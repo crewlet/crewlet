@@ -2,6 +2,7 @@ package shortcopy
 
 import (
 	"maps"
+	"slices"
 
 	"github.com/nats-io/nats-server/v2/server"
 
@@ -14,29 +15,17 @@ type writing int
 const (
 	// writingUntold is a server that didn't say: its check ends before the streams while the
 	// metadata group has no leader. Measured: 0.1 s after that leader stopped, 0.7 s after a
-	// member's start, 4.5 s after that of all three.
+	// member's start, 4.5 s after that of all three. Where none may come, its raft groups say it
+	// ([health.runs]).
 	writingUntold writing = iota
 	writingOn
 	// writingStopped is a copy that stands still until its server starts again (the package
 	// doc has what follows from that).
 	writingStopped
-	// writingHidden is a copy whose server no longer writes its list of streams. The check ends
-	// there until that server starts again, so NOBODY CAN TELL WHETHER THE COPY IS WRITTEN, and
-	// it counts as one that stands still: waiting for its word, no letter led there was read
-	// (measured, 143 of 144), and no node could be restarted.
-	writingHidden
 )
 
-// ended is whether a copy counts as one that is no longer written.
-func (w writing) ended() bool { return w == writingStopped || w == writingHidden }
-
-// why goes on after the name of an ended copy's broker.
-func (w writing) why() string {
-	if w == writingHidden {
-		return " no longer writes its list of streams, so nobody can tell whether it writes its copy: "
-	}
-	return " no longer writes its copy: "
-}
+// notWritten goes on after the name of the broker of such a copy.
+const notWritten = " no longer writes its copy: "
 
 // health is what a member's server said last of the copies it writes.
 type health struct {
@@ -47,6 +36,11 @@ type health struct {
 	told    bool
 	stopped map[string]bool
 	list    bool
+	// runs is whether it still runs each raft group that it was asked about, for the counts that
+	// follow ([record.unsaid]). A server ends its part in the group of a copy that it no longer
+	// writes. Measured for a failed file of messages, and for a failed raft log on the stream's
+	// leader and on another member.
+	runs map[string]bool
 }
 
 // healthOf reads a server's check, was being what it said before. A STOP STANDS UNTIL THE
@@ -61,7 +55,7 @@ func healthOf(server string, check *server.HealthStatus, was health) health {
 	}
 	if !is.told && was.server == server {
 		maps.Copy(is.stopped, was.stopped)
-		is.list = is.list || was.list
+		is.list, is.runs = is.list || was.list, was.runs
 	}
 	return is
 }
@@ -70,21 +64,30 @@ func healthOf(server string, check *server.HealthStatus, was health) health {
 // The answer to a later question needs a word of its own.
 func (h *health) mark(copies map[string]streamCopy) {
 	for stream, c := range copies {
-		switch {
-		case h.server != c.server:
-			c.writes = writingUntold
-		case h.stopped[stream]:
-			c.writes = writingStopped
-		case h.list:
-			c.writes = writingHidden
-		case h.told:
-			c.writes = writingOn
-		default:
-			c.writes = writingUntold
+		if c.writes = h.of(stream, c); c.writes == writingStopped {
+			h.stopped[stream] = true
 		}
 		copies[stream] = c
 	}
-	h.told = false
+	h.told, h.runs = false, nil
+}
+
+// of is whether the server writes c, its copy of stream. A GROUP THAT DOESN'T RUN IS NO STOP BY
+// ITSELF: a server that has only just started has yet to open it. One that found its own list
+// stopped opens no more.
+func (h *health) of(stream string, c streamCopy) writing {
+	runs, asked := h.runs[c.group]
+	switch {
+	case h.server != c.server:
+		return writingUntold
+	case h.stopped[stream]:
+		return writingStopped
+	case h.told || runs:
+		return writingOn
+	case asked && h.list:
+		return writingStopped
+	}
+	return writingUntold
 }
 
 // stoppedOf is the streams whose copies are no longer written, by stops, and whether the list
@@ -102,4 +105,42 @@ func stoppedOf(stops []stoppedwrites.Stop) (streams map[string]bool, list bool) 
 		}
 	}
 	return streams, list
+}
+
+// unsaid is the raft groups to ask member's server start about before what it holds, theirs, can be
+// judged: those of the streams of own, where no word on the streams themselves is to come. That is
+// where the server's own list stopped, or this member's (unlisted) or another's: the list may
+// have no leader then until somebody is restarted. NOT WHILE A FLEET STARTS, when a word comes by
+// itself within seconds, and the members ask each other a hundred times meanwhile.
+//
+// Each group is a question of its own, answered in about a kilobyte: a server runs one for each
+// consumer too.
+func (r *record) unsaid(member peerID, start string, own, theirs map[string]streamCopy, unlisted bool) (groups []string) {
+	h := r.healths[member]
+	if h.server != start || h.told || !h.list && !unlisted && len(r.unlisted()) == 0 {
+		return nil
+	}
+	for stream, c := range theirs {
+		if _, held := own[stream]; held && len(c.members) > 1 {
+			groups = append(groups, c.group)
+		}
+	}
+	slices.Sort(groups)
+	return groups
+}
+
+// runsHere is whether this member's own server runs each of the groups of copies ([health.runs]).
+// A stream of one copy has none.
+func (w *Watch) runsHere(copies map[string]streamCopy) map[string]bool {
+	runs := map[string]bool{}
+	for _, c := range copies {
+		if len(c.members) < 2 {
+			continue
+		}
+		said := w.ns.Raftz(&server.RaftzOptions{AccountFilter: server.DEFAULT_GLOBAL_ACCOUNT, GroupFilter: c.group})
+		if said != nil {
+			runs[c.group] = raftLog{State: (*said)[server.DEFAULT_GLOBAL_ACCOUNT][c.group].State}.runs()
+		}
+	}
+	return runs
 }

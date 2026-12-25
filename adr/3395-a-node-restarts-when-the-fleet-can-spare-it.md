@@ -49,10 +49,15 @@ copy itself doesn't wait for another's, nor for a node that was told to restart 
 only waits, or the two would wait for each other. The one that waits still runs, so
 one goes at a time all the same.
 
-Where a node's broker no longer writes its list of streams, nobody can tell which
-copies it writes, and it refuses to have the streams listed, whichever node asks. It
-goes before all others. Itself it asks each stream it holds, and waits only for a
-node that is down or behind.
+The cluster's list of streams counts as a stream does. A node whose broker no longer
+writes it still writes its streams' copies, and may hold the only whole one of some.
+So it is judged like any other. But no copy can be refilled meanwhile, except by its
+own node's start. So a node whose copy lacks messages waits for none that holds them,
+whatever that one no longer writes, since that one waits for it.
+
+How the copies stand is read from the brokers' own counts, asked of each member. The
+listing comes from the one that leads the list: there may be none, and a member that
+no longer writes the list refuses it before the leader answers, whoever asks.
 
 ## Why the obvious alternatives are wrong
 

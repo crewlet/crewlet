@@ -91,7 +91,8 @@ func TestAStopSaysWhatItCouldNotList(t *testing.T) {
 // off.
 type brokenServer struct{ err error }
 
-func (brokenServer) Name() string { return "a" }
+func (brokenServer) Name() string                                   { return "a" }
+func (brokenServer) Raftz(*server.RaftzOptions) *server.RaftzStatus { return nil }
 
 func (s brokenServer) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 	return &server.JSInfo{Disabled: true}, s.err

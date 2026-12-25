@@ -41,6 +41,19 @@ func (c ownCopy) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 	return info, nil
 }
 
+// Raftz has the copy's raft group run for as long as it is written.
+func (c ownCopy) Raftz(opts *server.RaftzOptions) *server.RaftzStatus {
+	return groupsSaid(opts.GroupFilter, c.streamCopy != nil && opts.GroupFilter == c.group && c.writes != writingStopped)
+}
+
+// groupsSaid is a server's answer about group, which it runs or doesn't.
+func groupsSaid(group string, runs bool) *server.RaftzStatus {
+	if !runs {
+		return &server.RaftzStatus{}
+	}
+	return &server.RaftzStatus{server.DEFAULT_GLOBAL_ACCOUNT: {group: {State: server.Follower.String()}}}
+}
+
 // Only another member's answer is taken, never this one's own. A member whose server switched
 // its streams off is still one, by a group held here, by one that another reports, or by what
 // it said before. A server that runs no JetStream answers the same and is none: it may be gone

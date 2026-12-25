@@ -3,6 +3,7 @@ package shortcopy
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -15,15 +16,22 @@ import (
 
 // A MEMBER'S COUNTS ARE READ BY WHAT ITS SERVER SAID JUST BEFORE THEM. A stop stands until the
 // server says that it writes the copy, or has started again, and what it wrote at the last
-// question proves nothing at this one. Where its list of streams stopped it says nothing of any
-// copy again until it starts, so all of them count as standing still from there on.
+// question proves nothing at this one.
+//
+// WHERE NO WORD IS TO COME, ITS RAFT GROUPS SAY IT: with its own list of streams stopped, or with
+// another member's, which can leave the list without a leader for good. A group that runs is
+// written; one that doesn't isn't, or has yet to be opened where the server's own list goes on.
+// Counts that came before that are asked for again. And only the groups of streams held here are
+// asked about.
 //
 // Mutation: let one word do for the counts of later questions; forget a stop where the check
-// can't tell; keep it past the server's start; or wait for the word of one whose list stopped.
+// can't tell; keep it past the server's start; take every copy for stopped whose server's list
+// did, or none; ask while no list stopped; or judge by the counts of before.
 func TestAServersWordHoldsForTheCountsThatFollowIt(t *testing.T) {
 	t.Parallel()
 	mine := held("a", 266, 1, 266)
-	w := &Watch{ns: ownCopy{&mine}, stopped: writesAll, record: recordOf("a"), answers: "in"}
+	asks, asked := systemOf(t)
+	w := &Watch{ns: ownCopy{&mine}, system: asks, stopped: writesAll, record: recordOf("a"), answers: "in"}
 	hears := func(end string, v any) {
 		t.Helper()
 		body, err := json.Marshal(v)
@@ -38,6 +46,9 @@ func TestAServersWordHoldsForTheCountsThatFollowIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	counted.AccountDetails[0].Streams[0].Config.Storage = server.FileStorage
+	elsewhere := counted.AccountDetails[0].Streams[0]
+	elsewhere.Name, elsewhere.RaftGroup = "ELSEWHERE", "E-1"
+	counted.AccountDetails[0].Streams = append(counted.AccountDetails[0].Streams, elsewhere)
 	well := &server.HealthStatus{StatusCode: 200, Status: "ok"}
 	says := func(kind server.HealthZErrorType, stream, what string) *server.HealthStatus {
 		return &server.HealthStatus{StatusCode: 503, Errors: []server.HealthzError{{Type: kind, Account: server.DEFAULT_GLOBAL_ACCOUNT, Stream: stream, Error: what}}}
@@ -54,39 +65,74 @@ func TestAServersWordHoldsForTheCountsThatFollowIt(t *testing.T) {
 		counts string
 		// list is whether it counts among those that no longer write their list of streams.
 		list bool
+		// group is what it says of the copy's raft group, empty where it isn't to be asked.
+		group string
 	}{
-		{"nothing said yet", "B1", nil, writingUntold, "", false},
-		{"well", "B1", well, writingOn, "", false},
-		{"nothing said at the next question", "B1", nil, writingUntold, "", false},
-		{"can't tell", "B1", cannotTell, writingUntold, "", false},
-		{"another stream stopped", "B1", says(server.HealthzErrorStream, "T", "JetStream stream '$G > T' write error: x"), writingOn, "", false},
+		{"nothing said yet", "B1", nil, writingUntold, "", false, ""},
+		{"well", "B1", well, writingOn, "", false, ""},
+		{"nothing said at the next question", "B1", nil, writingUntold, "", false, ""},
+		{"can't tell", "B1", cannotTell, writingUntold, "", false, ""},
+		{"another stream stopped", "B1", says(server.HealthzErrorStream, "T", "JetStream stream '$G > T' write error: x"), writingOn, "", false, ""},
 		{"a consumer of it stopped", "B1", &server.HealthStatus{StatusCode: 503, Errors: []server.HealthzError{{Type: server.HealthzErrorConsumer,
-			Account: server.DEFAULT_GLOBAL_ACCOUNT, Stream: "S", Consumer: "one", Error: "JetStream consumer '$G > S > one' write error: x"}}}, writingOn, "", false},
-		{"stopped", "B1", still, writingStopped, "", false},
-		{"stopped, and nothing said since", "B1", nil, writingStopped, "", false},
-		{"stopped, and can't tell", "B1", cannotTell, writingStopped, "", false},
-		{"well again", "B1", well, writingOn, "", false},
-		{"stopped once more", "B1", still, writingStopped, "", false},
-		{"started again, and can't tell", "B2", cannotTell, writingUntold, "", false},
-		{"well, and started again before it counts", "B2", well, writingUntold, "B3", false},
-		{"stopped, and started again before it counts", "B3", still, writingUntold, "B4", false},
-		{"its list of streams stopped", "B5", noList, writingHidden, "", true},
-		{"its list stopped, and nothing said since", "B5", nil, writingHidden, "", true},
-		{"its list stopped, and can't tell why", "B5", cannotTell, writingHidden, "", true},
-		{"its list stopped, and started again", "B6", cannotTell, writingUntold, "", false},
-		{"the copy stopped", "B6", still, writingStopped, "", false},
-		{"the copy stopped, and then the list", "B6", noList, writingStopped, "", true},
+			Account: server.DEFAULT_GLOBAL_ACCOUNT, Stream: "S", Consumer: "one", Error: "JetStream consumer '$G > S > one' write error: x"}}}, writingOn, "", false, ""},
+		{"stopped", "B1", still, writingStopped, "", false, ""},
+		{"stopped, and nothing said since", "B1", nil, writingStopped, "", false, ""},
+		{"stopped, and can't tell", "B1", cannotTell, writingStopped, "", false, ""},
+		{"well again", "B1", well, writingOn, "", false, ""},
+		{"stopped once more", "B1", still, writingStopped, "", false, ""},
+		{"started again, and can't tell", "B2", cannotTell, writingUntold, "", false, ""},
+		{"well, and started again before it counts", "B2", well, writingUntold, "B3", false, ""},
+		{"stopped, and started again before it counts", "B3", still, writingUntold, "B4", false, ""},
+		{"its list of streams stopped", "B5", noList, writingOn, "", true, "FOLLOWER"},
+		{"its list stopped, and nothing said since", "B5", nil, writingOn, "", true, "LEADER"},
+		{"its list stopped, and can't tell why", "B5", cannotTell, writingOn, "", true, "CANDIDATE"},
+		{"its list stopped, and it says nothing of the group", "B5", noList, writingUntold, "", true, silent},
+		{"its list stopped, and the copy's group", "B5", noList, writingStopped, "", true, notRun},
+		{"its list and the copy stopped, and it says nothing of the group", "B5", noList, writingStopped, "", true, silent},
+		{"its list stopped, and started again", "B6", cannotTell, writingUntold, "", false, ""},
+		{"its list stopped, and the copy's group just closed", "B6", noList, writingStopped, "", true, "CLOSED"},
+		{"started again", "B7", well, writingOn, "", false, ""},
+		{"the copy stopped", "B7", still, writingStopped, "", false, ""},
+		{"the copy stopped, and then the list", "B7", noList, writingStopped, "", true, notRun},
+		// From here on it is c's list that stopped.
+		{"another's list stopped, and it can tell", "B8", well, writingOn, "", false, ""},
+		{"another's list stopped, and it can't tell", "B8", cannotTell, writingOn, "", false, "FOLLOWER"},
+		{"another's list stopped, and the group isn't open yet", "B8", cannotTell, writingUntold, "", false, notRun},
 	} {
+		if c.from == "B8" {
+			w.record.healths[idOf("c")], w.record.said[idOf("c")] = health{server: "C1", list: true}, report{server: "C1"}
+		}
 		from := &server.ServerInfo{Name: "b", ID: c.from}
 		if c.word != nil {
 			hears(writesSaid, server.ServerAPIHealthzResponse{Server: from, Data: c.word})
 		}
 		counted.ID = cmp.Or(c.counts, c.from)
-		hears(countsSaid, server.ServerAPIJszResponse{Server: &server.ServerInfo{Name: "b", ID: counted.ID}, Data: counted})
+		counts := server.ServerAPIJszResponse{Server: &server.ServerInfo{Name: "b", ID: counted.ID}, Data: counted}
+		judged := w.record.said[idOf("b")].at
+		hears(countsSaid, counts)
+		want := []string(nil)
+		if c.group != "" {
+			want = []string{fmt.Sprintf(logsAsked, c.from) + " S-1", fmt.Sprintf(countsAsked, c.from) + " "}
+		}
+		if got := asked(); !slices.Equal(got, want) {
+			t.Errorf("%s: asked %q before the counts are judged, want %q", c.name, got, want)
+		}
+		if c.group != "" {
+			if !w.record.said[idOf("b")].at.Equal(judged) {
+				t.Errorf("%s: its counts are judged before it says whether it runs the group", c.name)
+			}
+			hears(logSaid+"S-1", groupSays(from, "S-1", c.group))
+			another := "FOLLOWER"
+			if c.group == another {
+				another = notRun
+			}
+			hears(logSaid+"S-1", groupSays(&server.ServerInfo{Name: "b", ID: "B0"}, "S-1", another))
+			hears(judgedSaid, counts)
+		}
 		if got := w.record.said[idOf("b")].copies["S"]; got.group == "" || got.writes != c.want {
 			t.Errorf("%s: the copy is %+v, want writes %d", c.name, got, c.want)
 		}
-		if got := len(w.record.unlisted()) > 0; got != c.list {
+		if got := slices.Contains(w.record.unlisted(), idOf("b")); got != c.list {
 			t.Errorf("%s: counted among those without a list %t, want %t", c.name, got, c.list)
 		}
 	}
@@ -98,24 +144,139 @@ func TestAServersWordHoldsForTheCountsThatFollowIt(t *testing.T) {
 	w.stopped = func() ([]stoppedwrites.Stop, error) {
 		return []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}, stoppedwrites.ErrUnread
 	}
-	if own, err := w.ownCopies(); err != nil || own["S"].writes != writingHidden || !w.due(time.Now()) {
-		t.Errorf("its own list stopped: its copy is %+v (%v), and the others are asked again at once %t", own["S"], err, w.due(time.Now()))
+	for _, want := range []writing{writingOn, writingStopped} {
+		mine.writes = want
+		if own, err := w.ownCopies(); err != nil || own["S"].writes != want || !w.due(time.Now()) {
+			t.Errorf("its own list stopped: its copy is %+v (%v), want writes %d, and the others are asked again at once %t", own["S"], err, want, w.due(time.Now()))
+		}
 	}
-	// The look before a member's server starts goes by the same two answers.
-	from, asks := &server.ServerInfo{Name: "b", ID: "B4"}, noAnswers(names{})
-	counted.ID = from.ID
-	hears = func(end string, v any) {
+	mine.members = ids("a")
+	if own, err := w.ownCopies(); err != nil || own["S"].writes != writingUntold {
+		t.Errorf("its own list stopped: a stream of one copy, which has no group, is %+v (%v), want it untold", own["S"], err)
+	}
+}
+
+// THE LOOK BEFORE A MEMBER'S SERVER STARTS goes by the same words, and what each server says of the
+// copy's raft log is its word on that copy too. Nobody is waited for whose copy stopped.
+//
+// Mutation: go by the first two answers alone; or wait for the log of a copy that stopped.
+func TestTheLookBeforeAStartGoesByTheGroupsToo(t *testing.T) {
+	t.Parallel()
+	const well, copyStill, noList, cannotTell = "", "JetStream stream '$G > S' write error: x", "JetStream meta layer write error: x", "JetStream has not established contact with a meta leader"
+	for name, c := range map[string]struct {
+		// says is what c's check ends with, and group what it says of the copy's group.
+		says, group string
+		want        writing
+		// waits is whether the look goes on for c.
+		waits bool
+	}{
+		"well":                                {well, "FOLLOWER", writingOn, false},
+		"well, and nothing of the group":      {well, notRun, writingOn, true},
+		"well, and silent on the group":       {well, silent, writingOn, true},
+		"the copy stopped":                    {copyStill, notRun, writingStopped, false},
+		"the copy stopped, and silent since":  {copyStill, silent, writingStopped, false},
+		"its list stopped":                    {noList, "FOLLOWER", writingOn, false},
+		"its list and the copy stopped":       {noList, notRun, writingStopped, false},
+		"its list stopped, and silent since":  {noList, silent, writingUntold, true},
+		"can't tell, and the group runs":      {cannotTell, "FOLLOWER", writingOn, false},
+		"can't tell, and the group isn't yet": {cannotTell, notRun, writingUntold, true},
+	} {
+		asks := noAnswers(names{})
+		hears := func(end string, v any) {
+			t.Helper()
+			body, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			asks.take(&nats.Msg{Subject: "in" + end, Data: body})
+		}
+		for _, member := range []string{"b", "c"} {
+			from, check, group := &server.ServerInfo{Name: member, ID: member + "1"}, &server.HealthStatus{StatusCode: 200}, "LEADER"
+			if member == "c" {
+				group = c.group
+				if c.says != well {
+					kind, stream := server.HealthzErrorJetStream, ""
+					if c.says == copyStill {
+						kind, stream = server.HealthzErrorStream, "S"
+					}
+					check = &server.HealthStatus{StatusCode: 503, Errors: []server.HealthzError{{Type: kind, Account: server.DEFAULT_GLOBAL_ACCOUNT, Stream: stream, Error: c.says}}}
+				}
+			}
+			info, err := (ownCopy{ptr(held(member, 266, 1, 266))}).Jsz(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			led := info.AccountDetails[0].Streams[0].Cluster
+			led.Replicas, led.Leader = []*server.PeerInfo{{Name: "a", Peer: string(idOf("a"))}, {Name: "c", Peer: string(idOf("c"))}}, "b"
+			info.ID, info.AccountDetails[0].Streams[0].Config.Storage = from.ID, server.FileStorage
+			hears(writesSaid, server.ServerAPIHealthzResponse{Server: from, Data: check})
+			hears(countsSaid, server.ServerAPIJszResponse{Server: from, Data: info})
+			hears(logSaid+"S-1", groupSays(from, "S-1", group))
+		}
+		if got := asks.of("S")[idOf("c")]; got.writes != c.want {
+			t.Errorf("%s: %+v, want writes %d", name, got, c.want)
+		}
+		if waits := !asks.all(idOf("a"), map[string]known{"S": {Stream: "S", Group: "S-1"}}); waits != c.waits {
+			t.Errorf("%s: waits for more %t, want %t", name, waits, c.waits)
+		}
+	}
+}
+
+const (
+	// notRun is an answer of a server that doesn't run the group it is asked about, and silent one that
+	// says nothing of any.
+	notRun = "not run"
+	silent = "silent"
+)
+
+// groupSays is what the server from answers about group: that it runs it so, or [notRun] or [silent].
+func groupSays(from *server.ServerInfo, group, state string) any {
+	said := map[string]any{"server": from}
+	switch state {
+	case silent:
+	case notRun:
+		said["data"] = map[string]any{}
+	default:
+		said["data"] = map[string]any{server.DEFAULT_GLOBAL_ACCOUNT: map[string]any{group: map[string]any{"state": state, "wal_error": map[string]any{}}}}
+	}
+	return said
+}
+
+// systemOf is a connection to the members' servers, and what was asked over it since the last time: each
+// subject, and the raft group that is asked about.
+func systemOf(t *testing.T) (conn *nats.Conn, asked func() []string) {
+	t.Helper()
+	ns, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true, ServerName: "system"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns.Start()
+	t.Cleanup(ns.Shutdown)
+	if conn, err = nats.Connect("", nats.InProcessServer(ns)); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(conn.Close)
+	sub, err := conn.SubscribeSync("$SYS.REQ.SERVER.>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn, func() (all []string) {
 		t.Helper()
-		body, err := json.Marshal(v)
-		if err != nil {
+		if err := conn.Flush(); err != nil { // Its answer comes behind whatever was asked before it.
 			t.Fatal(err)
 		}
-		asks.take(&nats.Msg{Subject: "in" + end, Data: body})
-	}
-	hears(writesSaid, server.ServerAPIHealthzResponse{Server: from, Data: still})
-	hears(countsSaid, server.ServerAPIJszResponse{Server: from, Data: counted})
-	if got := asks.of("S")[idOf("b")]; got.writes != writingStopped {
-		t.Errorf("the look before a start: %+v, want the copy standing still", got)
+		for n, _, _ := sub.Pending(); n > 0; n-- {
+			m, err := sub.NextMsg(time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var of server.RaftzOptions
+			if err := json.Unmarshal(m.Data, &of); err != nil {
+				t.Fatal(err)
+			}
+			all = append(all, m.Subject+" "+of.GroupFilter)
+		}
+		return all
 	}
 }
 
@@ -133,8 +294,7 @@ func TestACopyThatStandsStillMeasuresNobody(t *testing.T) {
 			t.Fatalf("after %s: gives the lead for %+v, and found %+v", after, hand, r.differs)
 		}
 	}
-	for name, c := range map[string][2]streamCopy{"theirs": {on, still}, "this one": {still, on}, "both": {still, stopped(on)},
-		"theirs, whose list stopped": {on, hidden(still)}, "this one, whose list stopped": {hidden(still), on}} {
+	for name, c := range map[string][2]streamCopy{"theirs": {on, still}, "this one": {still, on}, "both": {still, stopped(on)}} {
 		if v := judge(c[0], c[1]); v != (verdict{}) {
 			t.Errorf("%s stands still, and is compared: %+v", name, v)
 		}
@@ -186,7 +346,6 @@ func TestWhatAnUntoldCopyShowsCountsOnlyAgainstThisOne(t *testing.T) {
 		"written once, a moment before":    {[]streamCopy{full, stopped(full)}, false},
 		"written for less than half":       {append(minute(full)[:6], stopped(full)), false},
 		"written for half a minute":        {append(minute(full)[:7], stopped(full)), true},
-		"written so, and the list stopped": {append(minute(full)[:7], hidden(full)), true},
 		"never told for half a minute":     {append(minute(untold(full))[:7], stopped(full)), false},
 		"written for a minute":             {append(minute(full), stopped(full)), true},
 		"untold at first, written since":   {append(append([]streamCopy{untold(full)}, minute(full)...), stopped(full)), true},
@@ -254,7 +413,6 @@ func TestTheReadingGoesFromACopyThatStandsStill(t *testing.T) {
 		"written there, seen to lack messages": {mine: still, theirs: theirs, was: copyLacking},
 		"not known to be written there":        {mine: still, theirs: untold(theirs), was: copyWhole},
 		"standing still there too":             {mine: still, theirs: stopped(theirs), was: copyWhole},
-		"no list of streams there":             {mine: still, theirs: hidden(theirs), was: copyWhole},
 		"no copy there":                        {mine: still},
 		"of another group":                     {mine: still, theirs: with(theirs, func(c *streamCopy) { c.group = "S-2" })},
 		"written here":                         {mine: held("a", 266, 1, 266), theirs: theirs, was: copyWhole},
@@ -264,9 +422,9 @@ func TestTheReadingGoesFromACopyThatStandsStill(t *testing.T) {
 		"the third held more, and is gone":       {mine: still, theirs: held("b", 250, 1, 300), third: third(300), silent: true, want: []string{"S"}},
 		"the third holds more, and stands still": {mine: still, theirs: held("b", 250, 1, 300), third: stopped(third(300)), want: []string{"S"}},
 		"the third holds fewer":                  {mine: still, theirs: theirs, third: third(250), want: []string{"S"}},
-		"no list of streams here":                {mine: hidden(still), theirs: theirs, third: third(300), want: []string{"S"}, anywhere: true},
-		"no list here, and the third lacks some": {mine: hidden(still), theirs: theirs, third: third(250), anywhere: true},
-		"no list here, and that one is gone":     {mine: hidden(still), theirs: theirs, third: third(250), silent: true, want: []string{"S"}, anywhere: true},
+		"no list of streams here":                {mine: still, theirs: theirs, third: third(300), want: []string{"S"}, anywhere: true},
+		"no list here, and the third lacks some": {mine: still, theirs: theirs, third: third(250), anywhere: true},
+		"no list here, and that one is gone":     {mine: still, theirs: theirs, third: third(250), silent: true, want: []string{"S"}, anywhere: true},
 	} {
 		r, own := recordOf("a"), map[string]streamCopy{"S": c.mine}
 		r.full["S"] = map[peerID]fullness{idOf("b"): c.was}
@@ -281,7 +439,7 @@ func TestTheReadingGoesFromACopyThatStandsStill(t *testing.T) {
 		}
 		clear(r.said)
 		r.look(own, map[string]streamCopy{"S": c.theirs}, noon)
-		if got, want := r.suspect("S", noon), c.mine.writes.ended(); got != want {
+		if got, want := r.suspect("S", noon), c.mine.writes == writingStopped; got != want {
 			t.Errorf("%s: a consumer won is a reason to ask %t, want %t", name, got, want)
 		}
 	}

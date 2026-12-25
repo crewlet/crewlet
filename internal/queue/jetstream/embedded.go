@@ -425,6 +425,15 @@ func (q *Queue) OthersLack(ctx context.Context) (shortcopy.Others, error) {
 	return q.embedded.copies.OthersLack(ctx)
 }
 
+// StreamCopies is how the copies of every stream stand that this node's embedded broker writes
+// one of ([shortcopy.Watch.Streams]). Nothing where [Queue.ShortCopies] has none.
+func (q *Queue) StreamCopies(ctx context.Context) ([]shortcopy.Stream, error) {
+	if q.embedded == nil {
+		return nil, nil
+	}
+	return q.embedded.copies.Streams(ctx)
+}
+
 // RefillShortCopies lets this node's embedded broker take a copy that stays short
 // anew ([shortcopy.Watch.Refill]), until it stops. For a node that runs publishers.
 func (q *Queue) RefillShortCopies(ctx context.Context) {
@@ -457,6 +466,18 @@ func (s *Server) LeadsStream(stream string) bool {
 		return false
 	}
 	return s.embedded.ns.GlobalAccount().JetStreamIsStreamLeader(stream)
+}
+
+// LeadsConsumer is [Server.LeadsStream] for a consumer of stream, or whether this member
+// holds its only copy.
+//
+// Test-facing, for a case with a member that refuses every request: whoever asks who leads
+// is answered by that one first.
+func (s *Server) LeadsConsumer(stream, consumer string) bool {
+	if s.embedded == nil {
+		return false
+	}
+	return s.embedded.ns.JetStreamIsConsumerLeader(server.DEFAULT_GLOBAL_ACCOUNT, stream, consumer)
 }
 
 // StoredThrough is the last sequence this member's OWN copy of stream holds,

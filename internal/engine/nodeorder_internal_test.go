@@ -20,7 +20,6 @@ import (
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -28,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 	"github.com/crewlet/crewlet/internal/version"
@@ -69,7 +69,7 @@ func (f *toldFleet) node(t *testing.T, id, boot string, member brokerMembership)
 	profile := placement.NodeProfile{ID: id, Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerMember}
 	e := &Engine{id: id, incarnation: id + ":" + boot, profile: profile, nodeWire: wire, orders: newNodeOrders(),
 		leaseTTL: awayTTL, starts: nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db")),
-		backends: &Backends{Queue: q, Coord: f.leases, Fleet: f.record, broker: member, streams: &listedStreams{}}}
+		backends: &Backends{Queue: q, Coord: f.leases, Fleet: f.record, broker: member}}
 	n, err := node.New(node.Config{Queue: q, Coord: f.leases, NodeID: id, Owner: e.incarnation, Profile: profile,
 		Seats:    func() []placement.Seat { return f.seats },
 		Turn:     func(context.Context, string, []*events.Event) queue.Result { return queue.Ack() },
@@ -380,12 +380,12 @@ func TestOfTwoNodesWithACopyThatStandsStillOneGoes(t *testing.T) {
 	logs := captureLogs(t)
 	synctest.Test(t, func(t *testing.T) {
 		f := newToldFleet()
-		var streams []jsapi.Stream
+		var streams []shortcopy.Stream
 		still := map[string]string{"node-a": "A", "node-b": "B"}
 		for _, name := range []string{"A", "B"} {
-			s := jsapi.Stream{Name: name, Replicas: 3, Leader: "node-c"}
+			s := shortcopy.Stream{Name: name, Replicas: 3, Leader: "node-c"}
 			for _, node := range []string{"node-a", "node-b"} {
-				s.Peers = append(s.Peers, jsapi.StreamPeer{Node: node, ID: raftpeer.IDOf(node), Current: still[node] != name})
+				s.Peers = append(s.Peers, shortcopy.StreamPeer{Node: node, ID: raftpeer.IDOf(node), Current: still[node] != name})
 			}
 			streams = append(streams, s)
 		}
@@ -399,8 +399,7 @@ func TestOfTwoNodesWithACopyThatStandsStillOneGoes(t *testing.T) {
 				group.Peers[i].Self = p.Name == node
 			}
 			e := f.started(t, node, &fakeMember{group: group})
-			e.backends.streams = &listedStreams{readings: [][]jsapi.Stream{streams}}
-			e.backends.Queue = &comparedQueue{EventQueue: e.backends.Queue, still: map[string][]string{still[other]: {other}},
+			e.backends.Queue = &comparedQueue{EventQueue: e.backends.Queue, readings: [][]shortcopy.Stream{streams}, still: map[string][]string{still[other]: {other}},
 				stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: still[node]}},
 				during:  func() { both.Done(); both.Wait() }}
 		}
@@ -453,12 +452,11 @@ func TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt(t *testing.T) {
 						group.Peers[i].Self = p.Name == id
 					}
 					e := f.started(t, id, &fakeMember{group: group})
-					s := jsapi.Stream{Name: "S", Replicas: 3, Leader: "node-c"}
+					s := shortcopy.Stream{Name: "S", Replicas: 3, Leader: "node-c"}
 					for _, other := range []string{"node-a", "node-b"} {
-						s.Peers = append(s.Peers, jsapi.StreamPeer{Node: other, ID: raftpeer.IDOf(other), Current: true})
+						s.Peers = append(s.Peers, shortcopy.StreamPeer{Node: other, ID: raftpeer.IDOf(other), Current: true})
 					}
-					e.backends.streams = &listedStreams{readings: [][]jsapi.Stream{{s}}}
-					q := &comparedQueue{EventQueue: e.backends.Queue}
+					q := &comparedQueue{EventQueue: e.backends.Queue, readings: [][]shortcopy.Stream{{s}}}
 					e.backends.Queue = q
 					return e, q
 				}
@@ -562,7 +560,7 @@ func TestAnOrderNobodyCouldJudgeIsUndecided(t *testing.T) {
 		}, drain},
 		"what the broker needs": {func(e *Engine) {
 			e.backends.broker = &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
-			e.backends.streams = &listedStreams{fail: errStoreDown}
+			unreadWhile(e, func() bool { return true })
 		}, restart},
 		"whether it would start again": {func(e *Engine) {
 			e.checkStart = func(context.Context) error { return errStoreDown }
@@ -585,17 +583,14 @@ func TestAnOrderNobodyCouldJudgeIsUndecided(t *testing.T) {
 	}
 }
 
-// unlistedFor is a broker whose streams can't be listed for as long as down says.
-type unlistedFor struct {
-	streamLister
-	down func() bool
-}
-
-func (u unlistedFor) Streams(ctx context.Context, visit func(jsapi.Stream) error) error {
-	if u.down() {
-		return errStoreDown
-	}
-	return u.streamLister.Streams(ctx, visit)
+// unreadWhile has nobody say how the copies on e's broker stand for as long as down says.
+func unreadWhile(e *Engine, down func() bool) {
+	e.backends.Queue = &comparedQueue{EventQueue: e.backends.Queue, unread: func() error {
+		if down() {
+			return errStoreDown
+		}
+		return nil
+	}}
 }
 
 // NOR DOES A DRAINED NODE GO ON A GUESS: while any of that can't be told it waits, and goes
@@ -608,9 +603,7 @@ func TestADrainedNodeWaitsWhileNobodyCouldJudge(t *testing.T) {
 		"who is away": func(e *Engine, down func() bool) {
 			e.away.records = unreachableFor{e.away.records, down}
 		},
-		"what the broker needs": func(e *Engine, down func() bool) {
-			e.backends.streams = unlistedFor{e.backends.streams, down}
-		},
+		"what the broker needs": unreadWhile,
 		"whether it would start again": func(e *Engine, down func() bool) {
 			e.checkStart = func(context.Context) error {
 				if down() {

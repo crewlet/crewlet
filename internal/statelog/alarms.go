@@ -2144,12 +2144,12 @@ var table = []rule{
 			"repaired, and goes on answering reads. A refused write gets no answer, so what depends on it ends " +
 			"at its deadline and names the wait, not the disk. Where a stream has several copies, restart one " +
 			"node at a time and keep the others running: a second copy that stops ends the stream's writes for " +
-			"everybody. Restart one whose list of streams stopped before any other. " +
-			"Until then the node gives up the reading it leads on such a stream to one that still " +
+			"everybody. Until then the node gives up the reading it leads on such a stream to one that still " +
 			"writes it (consumer_leads_handed_over), and no other copy is measured by this one. " +
 			"Restart it even while another node raises stream_copy_short, a refill under way included, " +
-			"which may be waiting for just that; where that alarm says to copy this node's stream.store_dir " +
-			"first, copy it while the node is stopped. See docs/guides/deployment.md, A stream that is no " +
+			"which may be waiting for just that; but where that alarm says to restart the node that raises it, " +
+			"do that first, and where it says to copy this node's stream.store_dir first, copy it while the " +
+			"node is stopped. See docs/guides/deployment.md, A stream that is no " +
 			"longer written.",
 	},
 	{
@@ -3243,9 +3243,9 @@ func (r Reading) stoppedWritesSaid() string {
 	case r.StoppedWritesAll:
 		said = "this node's broker switched all its streams off: it writes and reads none of them"
 	case r.StoppedWritesStream == "":
-		said = "this node's broker no longer writes its copy of the list of streams: nobody can tell whether " +
-			"it still writes the streams it holds, and every node is refused much of what it asks the broker, " +
-			"such as reading one message or making a stream"
+		said = "this node's broker no longer writes its copy of the list of streams, and refuses nearly every " +
+			"request about them, whoever asks: every node waits longer or in vain, such as to read one message " +
+			"or to make a stream, and no short copy is refilled"
 	case r.StoppedWritesConsumer != "":
 		said = fmt.Sprintf("this node's broker no longer writes its copy of where consumer %s of stream %s stands",
 			r.StoppedWritesConsumer, r.StoppedWritesStream)

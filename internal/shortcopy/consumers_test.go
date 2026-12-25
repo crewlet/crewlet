@@ -194,8 +194,15 @@ type leadsOf struct {
 	consumers map[string][]*server.ConsumerInfo
 	stays     map[string]bool
 	told      []string
-	// stream is whether it leads the stream it is asked about.
-	stream bool
+	// stream is whether it leads the stream it is asked about, and yields whether that ends when it is
+	// told to give it up.
+	stream, yields bool
+}
+
+func (l *leadsOf) JetStreamStepdownStream(_, stream string) error {
+	l.told = append(l.told, stream)
+	l.stream = l.stream && !l.yields
+	return nil
 }
 
 func (l *leadsOf) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
@@ -301,10 +308,11 @@ func TestAMemberWhoseListStoppedGivesUpItsConsumersItself(t *testing.T) {
 
 // ANOTHER MEMBER'S REFUSAL ISN'T THE LEADER'S ANSWER: one whose list of streams stopped refuses first
 // what this member is asked, and gives its lead up all the same. So its own server says whether
-// it did. Any other refusal is its own.
+// it did. Any other refusal is its own. ONE WHOSE OWN LIST STOPPED REFUSES ITSELF, so its server is
+// told in process.
 //
 // Mutation: take that refusal for the answer, any other for somebody else's, or the lead for gone
-// unasked.
+// unasked; or ask a server that refuses.
 //
 //nolint:paralleltest // It reads the log, which is one for the whole process.
 func TestALeadThatWentIsNotCalledKept(t *testing.T) {
@@ -338,17 +346,28 @@ func TestALeadThatWentIsNotCalledKept(t *testing.T) {
 		refusal *server.ApiError
 		leads   bool
 		want    string
+		// unlisted is whether this member's own list stopped, and yields whether its stream goes
+		// when its server is told in process.
+		unlisted, yields bool
 	}{
-		"no refusal":                 {nil, true, "stream_lead_handed_over"},
-		"another's, and it went":     {server.NewJSClusterNotAvailError(), false, "stream_lead_handed_over"},
-		"another's, and it stayed":   {server.NewJSClusterNotAvailError(), true, "stream_lead_kept_by_short_copy"},
-		"its own, and another leads": {server.NewJSClusterNotLeaderError(), false, "stream_lead_kept_by_short_copy"},
+		"no refusal":                          {nil, true, "stream_lead_handed_over", false, false},
+		"another's, and it went":              {server.NewJSClusterNotAvailError(), false, "stream_lead_handed_over", false, false},
+		"another's, and it stayed":            {server.NewJSClusterNotAvailError(), true, "stream_lead_kept_by_short_copy", false, false},
+		"its own, and another leads":          {server.NewJSClusterNotLeaderError(), false, "stream_lead_kept_by_short_copy", false, false},
+		"its own list stopped":                {nil, true, "stream_lead_handed_over", true, true},
+		"its own list stopped, and it stayed": {nil, true, "stream_lead_kept_by_short_copy", true, false},
 	} {
-		w := &Watch{engine: conn, leads: &leadsOf{stream: c.leads}}
-		refusal <- c.refusal
-		w.handOver(handOver{pair: pair{"S", idOf("b")}, to: "b"})
+		leads := &leadsOf{stream: c.leads, yields: c.yields}
+		w := &Watch{engine: conn, leads: leads}
+		if !c.unlisted {
+			refusal <- c.refusal
+		}
+		w.handOver(handOver{pair: pair{"S", idOf("b")}, to: "b"}, c.unlisted)
 		if said := slices.Collect(maps.Keys(lines.taken(t))); !slices.Equal(said, []string{c.want}) {
 			t.Errorf("%s: the log says %q, want %s", name, said, c.want)
+		}
+		if told := len(leads.told) > 0; told != c.unlisted {
+			t.Errorf("%s: its server was told in process %t, want %t", name, told, c.unlisted)
 		}
 	}
 }

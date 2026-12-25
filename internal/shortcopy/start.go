@@ -23,10 +23,11 @@ import (
 )
 
 const (
-	// logsAsked asks a server, or everyone, how far its raft logs go, and logsSaid ends the
-	// subject of the answer.
+	// logsAsked asks a server, or everyone, about one of its raft groups: whether it runs it, and
+	// how far its log goes. logSaid and the group's name end the subject of the answer, which
+	// doesn't name a group that the server doesn't run.
 	logsAsked = "$SYS.REQ.SERVER.%s.RAFTZ"
-	logsSaid  = ".logs"
+	logSaid   = ".group-"
 
 	// askFor bounds the asking server's start and both questions. Three members of one
 	// host answered within 0.1 s; past this the member starts with the copy it has, and its
@@ -355,6 +356,29 @@ type raftLog struct {
 	CatchingUp bool   `json:"catching_up"`
 }
 
+// runs is whether the server runs the group. It says nothing of one that it doesn't, and one whose
+// log failed is closed for a moment before.
+func (l raftLog) runs() bool { return l.State != "" && l.State != server.Closed.String() }
+
+// askLog asks whom about group, and logIn reads the answer to that: the group's name, and what the
+// server from says of it. False is an answer to another question, or one that says nothing.
+func askLog(system *nats.Conn, whom, inbox, group string) error {
+	return askServer(system, logsAsked, whom, inbox+logSaid+group,
+		server.RaftzOptions{AccountFilter: server.DEFAULT_GLOBAL_ACCOUNT, GroupFilter: group})
+}
+
+func logIn(m *nats.Msg) (from server.ServerInfo, group string, log raftLog, ok bool) {
+	_, group, is := strings.Cut(m.Subject, logSaid)
+	var resp struct {
+		Server *server.ServerInfo            `json:"server"`
+		Data   map[string]map[string]raftLog `json:"data"`
+	}
+	if !is || json.Unmarshal(m.Data, &resp) != nil || resp.Server == nil || resp.Data == nil {
+		return from, group, log, false
+	}
+	return *resp.Server, group, resp.Data[server.DEFAULT_GLOBAL_ACCOUNT][group], true
+}
+
 // ask asks the other members, until each copy in short may be emptied or askFor is over.
 func ask(ctx context.Context, self peerID, short map[string]known, join Join) map[string]found {
 	ctx, cancel := context.WithTimeout(ctx, askFor)
@@ -413,12 +437,11 @@ func look(ctx context.Context, system *nats.Conn, self peerID, short map[string]
 	defer func() { _ = sub.Unsubscribe() }()
 	err = askWrites(system, everyServer, in)
 	if err == nil {
-		err = askCounts(system, everyServer, in)
+		err = askCounts(system, everyServer, in+countsSaid)
 	}
 	for _, k := range short {
 		if err == nil {
-			err = askServer(system, logsAsked, everyServer, in+logsSaid,
-				server.RaftzOptions{AccountFilter: server.DEFAULT_GLOBAL_ACCOUNT, GroupFilter: k.Group})
+			err = askLog(system, everyServer, in, k.Group)
 		}
 	}
 	for err == nil && !got.all(self, short) {
@@ -434,6 +457,10 @@ func look(ctx context.Context, system *nats.Conn, self peerID, short map[string]
 }
 
 func (a answers) take(m *nats.Msg) {
+	if from, group, log, ok := logIn(m); ok {
+		a.logged(idOf(from.Name), group, log)
+		return
+	}
 	var from struct {
 		Server struct {
 			Name string `json:"name"`
@@ -465,16 +492,27 @@ func (a answers) take(m *nats.Msg) {
 		if a.off[member] = info.Disabled; !info.Disabled {
 			a.copies[member] = held
 		}
-		return
 	}
-	var logs map[string]map[string]raftLog
-	if json.Unmarshal(from.Data, &logs) != nil {
+}
+
+// logged takes what member's server says of group, after it said what its copies hold. It is its word
+// on that copy too, where its check ended before the streams ([health.runs]).
+func (a answers) logged(member peerID, group string, log raftLog) {
+	word := a.healths[member]
+	word.runs = map[string]bool{group: log.runs()}
+	for stream, c := range a.copies[member] {
+		if c.group == group && c.writes == writingUntold {
+			c.writes = word.of(stream, c)
+			a.copies[member][stream] = c
+		}
+	}
+	if !log.runs() {
 		return
 	}
 	if a.logs[member] == nil {
 		a.logs[member] = map[string]raftLog{}
 	}
-	maps.Copy(a.logs[member], logs[server.DEFAULT_GLOBAL_ACCOUNT])
+	a.logs[member][group] = log
 }
 
 // of is the copies of stream that the members told of.
@@ -497,9 +535,9 @@ func (a answers) all(self peerID, short map[string]known) bool {
 			return false
 		}
 		for _, member := range leader.members {
-			_, counted := copies[member]
+			c, counted := copies[member]
 			_, logged := a.logs[member][k.Group]
-			if member != self && (!counted || !logged) {
+			if member != self && (!counted || !logged && c.writes != writingStopped) {
 				return false
 			}
 		}
@@ -553,22 +591,22 @@ func (k known) behind(self peerID, leader streamCopy, last uint64, head raftLog,
 	copies, full := now.of(k.Stream), map[peerID]fullness{}
 	for member, m := range k.Members {
 		full[member] = m.Copy
-		if c := copies[member]; c.writes.ended() || judge(c, k.mine(self)).missing > 0 {
+		if c := copies[member]; c.writes == writingStopped || judge(c, k.mine(self)).missing > 0 {
 			full[member] = c.fullness(k.mine(self), m.Copy) // It lacks what even this copy held, or stands still.
 		}
 	}
 	others := slices.DeleteFunc(slices.Clone(leader.members), func(m peerID) bool { return m == self || m == leader.member })
 	for _, member := range others { // First what waits for a person ([record.holdsUp]).
-		_, answered := copies[member]
+		c, answered := copies[member]
 		_, logged := now.logs[member][k.Group]
 		start, restart := again(copyFirst(member, full, func(other peerID) bool { return copies[other].group != "" }))
 		switch {
 		case now.off[member]:
 			return now.names.member(member) + "'s broker switched its streams off: " + restart
+		case c.writes == writingStopped: // Its server keeps no log of it any more.
+			return now.names.member(member) + "'s broker" + notWritten + restart
 		case !answered || !logged:
 			return now.names.member(member) + " is stopped or can't be reached: " + start
-		case copies[member].writes.ended():
-			return now.names.member(member) + "'s broker" + copies[member].writes.why() + restart
 		}
 	}
 	for _, member := range others {

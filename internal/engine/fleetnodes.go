@@ -46,10 +46,11 @@ func nodeOrderSubject(node string) string {
 const (
 	// nodeJudgeWait is how long a node may take to judge an order. A broker that is
 	// well answers at once. At worst the copies are compared for four seconds
-	// ([jetstream.Queue.OthersLack]), then a stream that can't answer is read three
-	// times, each up to four seconds (jsapi's wait for the streams' leaders), two pauses
-	// of one second between them, and what is left writes the record. The node's next
-	// start is checked meanwhile ([startsAgainWait]).
+	// ([jetstream.Queue.OthersLack]), then the members are asked three times how a
+	// stream's copies stand, each up to one second ([jetstream.Queue.StreamCopies]), two
+	// pauses of one second between them, and what is left writes the record, through an
+	// election of the store that keeps it if need be. The node's next start is checked
+	// meanwhile ([startsAgainWait]).
 	nodeJudgeWait = 20 * time.Second
 
 	// nodeReplyMargin is what the asker waits beyond that for the answer to cross.

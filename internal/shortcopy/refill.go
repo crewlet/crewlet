@@ -264,7 +264,7 @@ func (r *record) haltedBy(stream string, own map[string]streamCopy, now time.Tim
 			without.away = append(without.away, member)
 		case r.said[member].off:
 			without.off, halted = append(without.off, member), true
-		case copies[member].writes.ended():
+		case copies[member].writes == writingStopped:
 			without.stopped = append(without.stopped, member)
 		}
 	}
@@ -397,8 +397,11 @@ func (w *Watch) ownCopies() (map[string]streamCopy, error) {
 	}
 	own, told := copiesIn(info, w.ns.Name())
 	stops, _ := w.stopped() // What was known stands where this look can't tell.
-	streams, list := stoppedOf(stops)
-	(&health{server: info.ID, told: true, stopped: streams, list: list}).mark(own)
+	word := health{server: info.ID, told: true}
+	if word.stopped, word.list = stoppedOf(stops); word.list {
+		word.told, word.runs = false, w.runsHere(own)
+	}
+	word.mark(own)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	maps.Copy(w.record.names, told)
@@ -511,7 +514,7 @@ func (r *record) filled(stream string, member peerID, own map[string]streamCopy,
 // leading is the copy that leads. One that stands still leads nothing, whatever its server says.
 func leading(copies map[peerID]streamCopy) (streamCopy, bool) {
 	for _, member := range slices.Sorted(maps.Keys(copies)) {
-		if copies[member].leads && !copies[member].writes.ended() {
+		if copies[member].leads && copies[member].writes != writingStopped {
 			return copies[member], true
 		}
 	}
@@ -541,12 +544,6 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 			return leader, held
 		}
 		passing = cmp.Or(passing, held)
-	}
-	// WITH ONE THAT NO LONGER WRITES ITS LIST OF STREAMS, in this group or not, no change of a group
-	// gets its answer: that one refuses it first ([jsapi]'s pastNoLeader has the measurement).
-	if unlisted := r.unlisted(); len(unlisted) > 0 {
-		_, restart := again(false)
-		return leader, r.names.member(unlisted[0]) + "'s broker no longer writes its list of streams, so the cluster can't change who holds a copy: " + restart
 	}
 	if passing != "" {
 		return leader, passing
@@ -584,6 +581,13 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		return leader, "members " + words.And(names) + " have short copies: restart member " + r.names.of(poorest(short, copies)) +
 			", which is then filled at its start, and no other until its copy is whole"
 	}
+	// ONE THAT NO LONGER WRITES ITS LIST OF STREAMS, in this group or not, refuses every change of a
+	// group at once, and whoever asks sees that alone. It can't be restarted first where it holds
+	// what this copy lacks: that would leave the stream to a short one ([Others.Fuller]).
+	if refusing := r.refusing(now); len(refusing) > 0 {
+		return leader, r.names.member(refusing[0]) + "'s broker no longer writes its list of streams, so the cluster can't change who holds a copy: " +
+			"restart this member, which is then filled at its start"
+	}
 	return leader, ""
 }
 
@@ -618,8 +622,8 @@ func (r *record) holdsUp(stream string, member peerID, mine, c streamCopy, ends 
 		return itself + " has been up for less than two minutes", true
 	case c.group != mine.group:
 		return itself + " doesn't show its copy yet", true
-	case c.writes.ended():
-		return itself + "'s broker" + c.writes.why() + restart, false
+	case c.writes == writingStopped:
+		return itself + "'s broker" + notWritten + restart, false
 	case c.writes == writingUntold:
 		return itself + "'s broker can't say yet whether it writes its copy", true
 	case ends.ahead(c, stream) && now.Sub(stood) >= lookEvery:

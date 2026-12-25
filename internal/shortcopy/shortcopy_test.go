@@ -22,9 +22,6 @@ func held(member string, msgs, first, last uint64) streamCopy {
 func stopped(c streamCopy) streamCopy { c.writes = writingStopped; return c }
 func untold(c streamCopy) streamCopy  { c.writes = writingUntold; return c }
 
-// hidden is c as one whose server no longer writes its list of streams.
-func hidden(c streamCopy) streamCopy { c.writes = writingHidden; return c }
-
 func with(c streamCopy, change func(*streamCopy)) streamCopy {
 	change(&c)
 	return c

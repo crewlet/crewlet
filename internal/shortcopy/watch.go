@@ -26,9 +26,11 @@ const (
 	countsAsked = "$SYS.REQ.SERVER.%s.JSZ"
 	writesAsked = "$SYS.REQ.SERVER.%s.HEALTHZ"
 
-	// countsSaid and writesSaid end the subjects of the two answers.
+	// countsSaid and writesSaid end the subjects of the two answers, and judgedSaid that of the
+	// counts asked for once more, behind what the server says of its raft groups ([Watch.askLogs]).
 	countsSaid = ".counts"
 	writesSaid = ".writes"
+	judgedSaid = ".judged"
 
 	// announcements is where a server says it is there: a quarter of a second
 	// after it starts, when it meets another one, and every ten seconds.
@@ -56,11 +58,13 @@ const (
 type ownServer interface {
 	Name() string
 	Jsz(*server.JSzOptions) (*server.JSInfo, error)
+	Raftz(*server.RaftzOptions) *server.RaftzStatus
 }
 
-// ownLeads is this member's own server where it is told to give up a consumer without a request,
-// and asked whether it leads a stream, or leads a consumer or holds its only copy.
+// ownLeads is this member's own server where it is told to give up a stream or a consumer without a
+// request, and asked whether it leads a stream, or leads a consumer or holds its only copy.
 type ownLeads interface {
+	JetStreamStepdownStream(account, stream string) error
 	JetStreamStepdownConsumer(account, stream, consumer string) error
 	JetStreamIsConsumerLeader(account, stream, consumer string) bool
 	JetStreamIsStreamLeader(account, stream string) bool
@@ -280,7 +284,8 @@ func (w *Watch) run(ctx context.Context) {
 }
 
 // due is whether everyone, last asked at asked, is asked again at this tick: always while a copy
-// here is no longer written, since the mail whose reading this member leads waits for it.
+// here is no longer written, or may stop unsaid since the list of streams did, for the mail whose
+// reading this member leads waits for it.
 func (w *Watch) due(asked time.Time) bool {
 	stops, _ := w.stopped() // What was known stands where this look can't tell.
 	streams, list := stoppedOf(stops)
@@ -316,12 +321,32 @@ func (w *Watch) askAll() {
 func (w *Watch) ask(whom string) {
 	err := askWrites(w.system, whom, w.answers)
 	if err == nil {
-		err = askCounts(w.system, whom, w.answers)
+		err = askCounts(w.system, whom, w.answers+countsSaid)
 	}
+	w.unasked(err)
+}
+
+// unasked says where a question couldn't be put.
+func (w *Watch) unasked(err error) {
 	if err != nil && !w.system.IsClosed() {
 		logging.Get("shortcopy").Warn("stream_copies_unasked", "error", err,
 			"detail", "this member's copies are not compared with the others' until the next look")
 	}
+}
+
+// askLogs asks the server start whether it runs each of groups, and then for its counts once more,
+// which are read by that ([record.unsaid]).
+func (w *Watch) askLogs(start string, groups []string) {
+	var err error
+	for _, group := range groups {
+		if err == nil {
+			err = askLog(w.system, start, w.answers, group)
+		}
+	}
+	if err == nil {
+		err = askCounts(w.system, start, w.answers+judgedSaid)
+	}
+	w.unasked(err)
 }
 
 // askWrites asks whom which copies it still writes, and askCounts what they hold. IN THIS ORDER, on
@@ -331,8 +356,8 @@ func askWrites(system *nats.Conn, whom, inbox string) error {
 	return askServer(system, writesAsked, whom, inbox+writesSaid, stoppedwrites.Question)
 }
 
-func askCounts(system *nats.Conn, whom, inbox string) error {
-	return askServer(system, countsAsked, whom, inbox+countsSaid, asked)
+func askCounts(system *nats.Conn, whom, reply string) error {
+	return askServer(system, countsAsked, whom, reply, asked)
 }
 
 func askServer(system *nats.Conn, subject, whom, inbox string, question any) error {
@@ -343,13 +368,35 @@ func askServer(system *nats.Conn, subject, whom, inbox string, question any) err
 	return system.PublishRequest(fmt.Sprintf(subject, whom), inbox, body)
 }
 
-// said takes one server's answer to either question.
+// said takes one server's answer to any question.
 func (w *Watch) said(m *nats.Msg) {
 	if strings.HasSuffix(m.Subject, writesSaid) {
 		w.writes(m)
+	} else if strings.Contains(m.Subject, logSaid) {
+		w.logged(m)
+	} else {
+		w.answered(m)
+	}
+}
+
+// logged keeps whether one other member's server runs a raft group.
+func (w *Watch) logged(m *nats.Msg) {
+	from, group, log, ok := logIn(m)
+	if !ok {
 		return
 	}
-	w.answered(m)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	member := idOf(from.Name)
+	word, heard := w.record.healths[member]
+	if !heard || word.server != from.ID {
+		return
+	}
+	if word.runs == nil {
+		word.runs = map[string]bool{}
+	}
+	word.runs[group] = log.runs()
+	w.record.healths[member] = word
 }
 
 // writes keeps which copies one other member's server says it writes.
@@ -435,6 +482,13 @@ func (w *Watch) answered(m *nats.Msg) {
 	theirs, told := copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
 	maps.Copy(w.record.names, told)
+	if !strings.HasSuffix(m.Subject, judgedSaid) && !resp.Data.Disabled {
+		if groups := w.record.unsaid(member, resp.Server.ID, own, theirs, unlisted); len(groups) > 0 {
+			w.mu.Unlock()
+			w.askLogs(resp.Server.ID, groups)
+			return
+		}
+	}
 	word := w.record.healths[member]
 	word.mark(theirs)
 	w.record.healths[member] = word
@@ -453,7 +507,7 @@ func (w *Watch) answered(m *nats.Msg) {
 	w.mu.Unlock()
 	w.remember()
 	for _, h := range hand {
-		w.handOver(h)
+		w.handOver(h, unlisted)
 	}
 	if len(giveUp)+len(leave) > 0 {
 		w.handOverConsumers(giveUp, leave, resp.Server.Name, unlisted, now)
@@ -463,21 +517,20 @@ func (w *Watch) answered(m *nats.Msg) {
 	}
 }
 
-func (w *Watch) handOver(h handOver) {
-	body, err := json.Marshal(server.JSApiLeaderStepdownRequest{Placement: &server.Placement{Preferred: h.to}})
-	var reply *nats.Msg
-	if err == nil {
-		reply, err = w.engine.Request(fmt.Sprintf(server.JSApiStreamLeaderStepDownT, h.stream), body, handOverWait)
+// handOver gives up the lead h names. unlisted is a member whose list of streams stopped, which goes
+// about it as [Watch.handOverConsumers] does: whoever it is that leads next gives the lead up too,
+// if its copy is short.
+func (w *Watch) handOver(h handOver, unlisted bool) {
+	gone := func() bool {
+		return soon(func() bool { return !w.leads.JetStreamIsStreamLeader(server.DEFAULT_GLOBAL_ACCOUNT, h.stream) })
 	}
-	if err == nil {
-		var resp server.JSApiStreamLeaderStepDownResponse
-		if err = json.Unmarshal(reply.Data, &resp); err == nil && resp.Error != nil {
-			err = resp.Error
-			// A member whose list of streams stopped answers so before the one that was asked.
-			if server.IsNatsErr(err, server.JSClusterNotAvailErr) && soon(func() bool { return !w.leads.JetStreamIsStreamLeader(server.DEFAULT_GLOBAL_ACCOUNT, h.stream) }) {
-				err = nil
-			}
+	var err error
+	if unlisted {
+		if err = w.leads.JetStreamStepdownStream(server.DEFAULT_GLOBAL_ACCOUNT, h.stream); err == nil && !gone() {
+			err = errors.New("no other member took it")
 		}
+	} else if err = w.asksToLead(h); server.IsNatsErr(err, server.JSClusterNotAvailErr) && gone() {
+		err = nil // Another member whose list stopped answers so before the leader, this one, does.
 	}
 	log := logging.Get("shortcopy").With("stream", h.stream, "to", h.to, "messages", h.own,
 		"its_messages", h.other, "missing", h.missing)
@@ -488,6 +541,23 @@ func (w *Watch) handOver(h handOver) {
 	}
 	log.Warn("stream_lead_handed_over",
 		"detail", "this member led a stream it holds fewer messages of than another, and gave it the lead")
+}
+
+// asksToLead has the member h names lead the stream.
+func (w *Watch) asksToLead(h handOver) error {
+	body, err := json.Marshal(server.JSApiLeaderStepdownRequest{Placement: &server.Placement{Preferred: h.to}})
+	if err != nil {
+		return err
+	}
+	reply, err := w.engine.Request(fmt.Sprintf(server.JSApiStreamLeaderStepDownT, h.stream), body, handOverWait)
+	if err != nil {
+		return err
+	}
+	var resp server.JSApiStreamLeaderStepDownResponse
+	if err = json.Unmarshal(reply.Data, &resp); err == nil && resp.Error != nil {
+		err = resp.Error
+	}
+	return err
 }
 
 // handOverConsumers gives the consumers this member leads to member: those on short, streams it
@@ -551,7 +621,7 @@ func (w *Watch) handOverConsumers(short, still []string, member string, unlisted
 	for stream, names := range led {
 		why := "holds fewer messages of than another: they step over what it lacks"
 		if slices.Contains(still, stream) {
-			why = "no longer writes, or can't tell whether it does: they get nothing new here"
+			why = "no longer writes: they get nothing new here"
 		}
 		w.saysLeft(stream, names, "consumer_leads_handed_over", "this member led consumers of a stream it "+why,
 			"consumer_leads_kept", "this member leads consumers of a stream it "+why+". They are still led here; tried again every few seconds")

@@ -75,10 +75,11 @@
 // out to stand still ([record.look]).
 //
 // IT ENDS THERE TOO WHERE THE SERVER'S LIST OF STREAMS IS NO LONGER WRITTEN, the metadata group's
-// copy, and until the server starts again. Whether the streams' copies are written nobody can tell
-// then, so all of them count as standing still ([writingHidden]), for their own member too. That
-// server also refuses any request that changes a group, whoever asks, and its refusal comes before
-// the leader's answer. So its member gives up consumers without a request
+// copy, until the server starts again. So it is asked about each stream's raft group instead, which
+// runs for as long as the copy is written ([record.unsaid]). The stopped list alone costs that
+// member no lead and no reader: it may hold the only whole copy (measured: its reader, taken away
+// for that, read none of 800 letters). But its server refuses any request that changes a group,
+// whoever asks, before the leader answers. So it gives up leads without a request
 // ([Watch.handOverConsumers]), and nobody refills a copy meanwhile ([record.spare]).
 //
 // ITS MEMBER GIVES UP WHAT IS READ THROUGH IT ([record.leaves]). The server moves the stream's
@@ -377,6 +378,8 @@ type streamCopy struct {
 	bytes           uint64
 	copies          int
 	lowered, moving bool
+	// stands is how its server says that all the copies stand, which only the leader's knows.
+	stands Stream
 
 	// writes is whether its server still writes it.
 	writes writing
@@ -420,7 +423,7 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 			}
 			c := streamCopy{member: member, server: info.ID, at: info.Now, group: s.RaftGroup, leads: leader == member, leader: leader,
 				msgs: s.State.Msgs, first: s.State.FirstSeq, last: s.State.LastSeq, bytes: s.State.Bytes,
-				moving: s.Cluster.Desired != nil, members: []peerID{member}}
+				moving: s.Cluster.Desired != nil, members: []peerID{member}, stands: streamOf(s)}
 			if c.msgs > 0 {
 				c.firstAt = s.State.FirstTime
 			}
@@ -468,7 +471,7 @@ type verdict struct {
 // COMPARED WITH NONE, whichever of the two it is.
 func judge(own, other streamCopy) verdict {
 	if own.group == "" || own.group != other.group || !slices.Contains(own.members, other.member) ||
-		own.writes.ended() || other.writes.ended() {
+		own.writes == writingStopped || other.writes == writingStopped {
 		return verdict{}
 	}
 	v := verdict{compared: true, unsure: own.writes == writingUntold || other.writes == writingUntold}
@@ -734,7 +737,7 @@ func (r *record) look(own, others map[string]streamCopy, now time.Time) (hand []
 			d, found := r.differs[p]
 			_, tell := d.told()
 			switch {
-			case !found || !theirs.writes.ended() || tell && !d.unsure:
+			case !found || theirs.writes != writingStopped || tell && !d.unsure:
 			case d.unsure || d.last.Sub(d.since) < lookEvery/2:
 				delete(r.differs, p)
 			default:
@@ -838,7 +841,7 @@ func (r *record) weigh(theirs map[string]streamCopy, now time.Time) {
 			r.weighs(p, c, r.own[stream], r.before[stream])
 		case c.member == member:
 			r.weighs(p, c, c, c)
-		case !r.away(member, now) && !fullest.writes.ended():
+		case !r.away(member, now) && fullest.writes != writingStopped:
 			r.weighs(p, c, fullest, fullest)
 		case r.full[stream][c.member] == copyWhole && judge(r.own[stream], c) == verdict{compared: true}:
 			r.weighed(p, copyUnseen, lack{}) // No fuller than a short one now.
@@ -983,7 +986,7 @@ func (r *record) shortHere(stream string) bool {
 func (r *record) leaves(member peerID, own, theirs map[string]streamCopy, anywhere bool, now time.Time) (streams []string) {
 	for stream, mine := range own {
 		c := theirs[stream]
-		if !mine.writes.ended() || c.writes != writingOn || c.group != mine.group || r.lacksSome(stream, member, now) {
+		if mine.writes != writingStopped || c.writes != writingOn || c.group != mine.group || r.lacksSome(stream, member, now) {
 			continue
 		}
 		if anywhere && slices.ContainsFunc(mine.members, func(other peerID) bool { return !r.away(other, now) && r.lacksSome(stream, other, now) }) {
@@ -1007,7 +1010,7 @@ func (r *record) lacksSome(stream string, member peerID, now time.Time) bool {
 	return r.told(pair{stream, member}) == copyLacking
 }
 
-// unlisted is the members whose servers no longer write their list of streams.
+// unlisted is the members whose servers no longer wrote their list of streams when last heard.
 func (r *record) unlisted() (members []peerID) {
 	for member, h := range r.healths {
 		if h.list && h.server == r.said[member].server {
@@ -1016,6 +1019,11 @@ func (r *record) unlisted() (members []peerID) {
 	}
 	slices.Sort(members)
 	return members
+}
+
+// refusing is those of them that answer, and so refuse every change of a group.
+func (r *record) refusing(now time.Time) []peerID {
+	return slices.DeleteFunc(r.unlisted(), func(member peerID) bool { return r.away(member, now) })
 }
 
 // alone is whether member, whose copy of stream is no longer written, may be the only one that
@@ -1057,7 +1065,7 @@ func (r *record) moves(stream string, led []string, now time.Time) (names []stri
 // are won by the hundred just then, and everyone is asked when it is back ([Watch.announced]).
 func (r *record) suspect(stream string, now time.Time) bool {
 	members, held := r.groups[stream]
-	return !held || r.own[stream].writes.ended() || slices.ContainsFunc(members, func(member peerID) bool {
+	return !held || r.own[stream].writes == writingStopped || slices.ContainsFunc(members, func(member peerID) bool {
 		p := pair{stream, member}
 		if _, short := r.differs[p]; short {
 			return true
@@ -1211,15 +1219,15 @@ func (r *record) halt(stream string, now time.Time) string {
 		}
 		next = "; "
 	}
-	restarts := func(members []peerID, why func(member peerID) string) {
+	restarts := func(members []peerID, why string) {
 		for _, member := range members {
 			_, restart := again(r.copyFirst(stream, member, now))
-			says += next + "the broker of " + string(r.names.said(member)) + why(member) + restart
+			says += next + "the broker of " + string(r.names.said(member)) + why + restart
 			next = "; "
 		}
 	}
-	restarts(without.off, func(peerID) string { return " switched its streams off: " })
-	restarts(without.stopped, func(member peerID) string { return r.said[member].copies[stream].writes.why() })
+	restarts(without.off, " switched its streams off: ")
+	restarts(without.stopped, notWritten)
 	return says
 }
 
