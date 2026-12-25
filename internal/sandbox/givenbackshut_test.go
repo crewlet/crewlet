@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"testing/synctest"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -64,7 +63,8 @@ func TestABoxThatHoldsItsLoginFastIsNotGivenBack(t *testing.T) {
 				if err = turn("t3", base); err == nil {
 					t.Fatal("the launch did not fail")
 				}
-				synctest.Wait()
+				// NOT synctest.Wait, which returns while a process of the box is still waited for.
+				rig.awaitKeeps()
 				if isMarked != marked {
 					t.Errorf("the premise: the box was marked by its setup's end: %v, want %v", isMarked, marked)
 				}
