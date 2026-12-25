@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/statelog ./internal/engine'
-          - 'suite ./internal/chatlet ./cmd/crewlet'
+          - 'suite ./internal/engine ./internal/api'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 17738d3788180a7ecb0048f1a3eda68235109fa5
+          ref: f9367439645d283a71375d428b8a8ec6de016067
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
