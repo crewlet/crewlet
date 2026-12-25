@@ -373,8 +373,9 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 		Harness: existing.Harness, Status: existing.Status,
 		LaunchNode: existing.LaunchNode, Since: existing.BoxSince,
 		Handed: r.handed.of(existing.LaunchID), HandedShort: r.handed.incompleteFor(existing.LaunchID),
-		Entry:    existing.Launch.Entry,
-		SignInID: existing.Launch.SignInID,
+		HandedFiles: r.handed.filesFor(existing.LaunchID),
+		Entry:       existing.Launch.Entry,
+		SignInID:    existing.Launch.SignInID,
 		// What the box's copy carried, as the replaced record measured it
 		// ([PriorBox.Context]), and where it restarts last, with the release
 		// that wrote it ([PriorBox.Restart], [PriorBox.Writer]).
@@ -2454,10 +2455,11 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 // handedOf is the set box brings r's job, zero for none: what a capture or a keep of the
 // box scrubs out, written beside the row once the write naming the box lands.
 func (r *PendingRun) handedOf(box BoxRef) handedSet {
-	if box.Handed == "" && box.HandedShort == "" {
+	if box.Handed == "" && box.HandedShort == "" && box.HandedFiles.none() {
 		return handedSet{}
 	}
-	return handedSet{Launch: r.LaunchID, LaunchSeq: r.LaunchSeq, Sealed: box.Handed, Incomplete: box.HandedShort}
+	return handedSet{Launch: r.LaunchID, LaunchSeq: r.LaunchSeq, Sealed: box.Handed, Incomplete: box.HandedShort,
+		Files: box.HandedFiles}
 }
 
 // nameBox puts box on the row, with its cell, host, room and date and the job's
@@ -2645,6 +2647,10 @@ type handedSet struct {
 	// nothing and refuses its own ([Coordinator.carryHanded]).
 	Incomplete string `json:"incomplete,omitempty"`
 
+	// Files is where in the box an issued credential was written, UNSEALED and
+	// holding no value ([HandedFiles]): kept where Sealed is not.
+	Files HandedFiles `json:"files,omitzero"`
+
 	// Extra is every key this build does not know, kept verbatim through a
 	// renewal's write (wirekeys.go) and dropped with the set by the next job's
 	// attach. Filled by the decode, never by a caller.
@@ -2666,6 +2672,36 @@ func (h handedSet) incompleteFor(launch string) string {
 		return ""
 	}
 	return h.Incomplete
+}
+
+// filesFor is where launch's job and those before it had an issued credential written,
+// nothing known where the record is not launch's.
+func (h handedSet) filesFor(launch string) HandedFiles {
+	if launch == "" || h.Launch != launch {
+		return HandedFiles{}
+	}
+	return h.Files
+}
+
+// grow adds files, those lapsed by now dropped, and has add grow the sealed set, where
+// there is one. It reports whether either changed.
+func (h *handedSet) grow(files HandedFiles, now time.Time, add func(sealed string) (string, string)) bool {
+	grown := h.Files.with(files)
+	grown.drop(now)
+	changed := !grown.equal(h.Files)
+	h.Files = grown
+	if h.Sealed == "" {
+		return changed // MARKED, or kept nowhere: every capture of the job is refused already.
+	}
+	next, why := add(h.Sealed)
+	if next == h.Sealed {
+		return changed
+	}
+	h.Sealed, h.Incomplete = next, ""
+	if next == "" {
+		h.Incomplete = why
+	}
+	return true
 }
 
 // readHanded reads the handed set beside turnID's run — the zero set where
@@ -2691,7 +2727,8 @@ func (s *CoordStore) readHanded(ctx context.Context, turnID string) (handedSet, 
 // its box has landed, never before: a set for an attach that did not land would be
 // read by the next opening as what the row's box was handed. NEVER OVER A LATER
 // JOB'S set, NOR OVER ITS OWN JOB'S MARK ([handedSet.Incomplete], written by a
-// poll after a token found no set to join), which a late write would lose.
+// poll after a token found no set to join), which a late write would lose; the files
+// either names are kept.
 //
 // A FAILURE IS LOGGED, NOT RETURNED: the attach landed and its job runs, and a
 // refusal would abandon a box the row names. A job without its set has every
@@ -2701,20 +2738,23 @@ func (s *CoordStore) writeHanded(ctx context.Context, turnID string, job handedS
 	if job.Launch == "" {
 		return
 	}
-	raw, err := json.Marshal(job)
-	if err == nil {
-		_, _, err = s.runs.MutateSandboxRunPart(ctx, turnID, coord.RunHanded,
-			func(current coord.Record, found bool) ([]byte, error) {
-				if found {
-					var held handedSet
-					if json.Unmarshal(current.Value, &held) == nil && (held.LaunchSeq > job.LaunchSeq ||
-						held.incompleteFor(job.Launch) != "") {
-						return nil, nil
-					}
+	_, _, err := s.runs.MutateSandboxRunPart(ctx, turnID, coord.RunHanded,
+		func(current coord.Record, found bool) ([]byte, error) {
+			next := job
+			next.Files = job.Files.with(HandedFiles{}) // a copy, dropped from below
+			var held handedSet
+			if found && json.Unmarshal(current.Value, &held) == nil {
+				if held.LaunchSeq > job.LaunchSeq {
+					return nil, nil
 				}
-				return raw, nil
-			})
-	}
+				next.Files = job.Files.with(held.filesFor(job.Launch))
+				if held.incompleteFor(job.Launch) != "" {
+					next.Sealed, next.Incomplete, next.Extra = "", held.Incomplete, held.Extra
+				}
+			}
+			next.Files.drop(s.clock())
+			return json.Marshal(next)
+		})
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_handed_not_kept", "turn_id", turnID, "launch", job.Launch,
 			"error", err.Error(),
@@ -2772,7 +2812,7 @@ func (s *CoordStore) Leads(ctx context.Context, run PendingRun) (TurnLeads, erro
 // capture reads it after the ending's decision, so a later token would land in
 // a set nobody reads. The gap between the reads is one round trip, which no
 // claim, collection and relaunch fits in.
-func (s *CoordStore) AddHanded(ctx context.Context, run PendingRun,
+func (s *CoordStore) AddHanded(ctx context.Context, run PendingRun, files HandedFiles,
 	add func(sealed string) (next, incomplete string)) (bool, error) {
 
 	current, found, err := s.Get(ctx, run.TurnID)
@@ -2796,20 +2836,12 @@ func (s *CoordStore) AddHanded(ctx context.Context, run PendingRun,
 				held = handedSet{}
 			}
 			switch {
-			case held.Launch == run.LaunchID && held.Sealed == "":
-				// MARKED ALREADY, or kept empty: every capture of the job
-				// is refused, so the token adds nothing to keep.
-				return nil, nil
 			case held.Launch == run.LaunchID:
 				// THE JOB'S OWN PART, written back with a later build's keys
-				// (wirekeys.go): a renewal changes only the seal and the mark.
-				next, why := add(held.Sealed)
-				if next == held.Sealed {
+				// (wirekeys.go): a renewal changes only the seal, the mark and
+				// the files.
+				if !held.grow(files, s.clock(), add) {
 					return nil, nil
-				}
-				held.Sealed, held.Incomplete = next, ""
-				if next == "" {
-					held.Incomplete = why
 				}
 			case held.LaunchSeq > run.LaunchSeq:
 				// A LATER JOB'S SET: this job is over, whatever the row read said.
@@ -2819,7 +2851,8 @@ func (s *CoordStore) AddHanded(ctx context.Context, run PendingRun,
 				// NONE FOR THE JOB (sealed none, or its write did not land) is
 				// MARKED as the job's, refusing every capture, so a late write
 				// of the launch's own set cannot land without this token.
-				held = handedSet{Launch: run.LaunchID, LaunchSeq: run.LaunchSeq, Incomplete: handedUnkept}
+				held = handedSet{Launch: run.LaunchID, LaunchSeq: run.LaunchSeq, Incomplete: handedUnkept,
+					Files: files}
 			}
 			wrote = true
 			return json.Marshal(held)
@@ -2836,7 +2869,7 @@ func (s *CoordStore) AddHanded(ctx context.Context, run PendingRun,
 
 // JoinHanded grows job's sealed set by what a relaunch in its box writes. See the
 // contract on [PendingStore].
-func (s *CoordStore) JoinHanded(ctx context.Context, turnID, job string,
+func (s *CoordStore) JoinHanded(ctx context.Context, turnID, job string, files HandedFiles,
 	add func(sealed string) (next, incomplete string)) error {
 
 	_, _, err := s.runs.MutateSandboxRunPart(ctx, turnID, coord.RunHanded,
@@ -2845,16 +2878,11 @@ func (s *CoordStore) JoinHanded(ctx context.Context, turnID, job string,
 			if found && json.Unmarshal(record.Value, &held) != nil {
 				held = handedSet{} // None the job's captures could read either.
 			}
-			if held.of(job) == "" {
-				return nil, nil
+			if held.Launch == "" {
+				held.Launch = job // NONE WAS WRITTEN: the files alone, never as the whole of them.
 			}
-			next, why := add(held.Sealed)
-			if next == held.Sealed {
+			if held.Launch != job || !held.grow(files, s.clock(), add) {
 				return nil, nil
-			}
-			held.Sealed, held.Incomplete = next, ""
-			if next == "" {
-				held.Incomplete = why
 			}
 			return json.Marshal(held)
 		})

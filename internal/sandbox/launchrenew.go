@@ -101,33 +101,30 @@ func (r *givenRenewal) forJob(ctx context.Context, box Sandbox) error {
 }
 
 // emptyWithdrawn empties, in the turn's own box, each file an earlier job was handed an
-// issued credential in ([HandedSecrets.Files]) and this launch has none for: taken away,
+// issued credential in ([HandedFiles]) and this launch has none for: taken away,
 // or its agent, its integration or its step gone since ([Given.IssuedFiles]). The box
 // runs no setup, and its poll leaves alone a file it has no token for. ONLY OF WHAT IT
 // WAS HANDED THERE: anything else is somebody's own, a person's home linked into the box
-// among them. With no record to tell, a file of a clear no is emptied all the same. One
-// that cannot be emptied is [errNotEmptied], and the job must not start.
+// among them. A RECORD THAT WAS LOST ([HandedFiles.Whole]) may not tell: a file of a
+// clear no is emptied all the same, and one of what is gone since stays. One that cannot
+// be emptied is [errNotEmptied], and the job must not start.
 func (c *Coordinator) emptyWithdrawn(ctx context.Context, box Sandbox, req LaunchRequest, prior PriorBox) error {
-	kept, gone := map[string]bool{}, map[string]bool{}
+	files := req.handed.set.Files.with(prior.HandedFiles)
+	kept, refused, paths := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for p, keeps := range req.given.IssuedFiles {
-		if keeps {
-			kept[homeRel(p)] = true
-		} else {
-			gone[homeRel(p)] = true
-		}
+		p = homeRel(p)
+		kept[p], refused[p], paths[p] = keeps, !keeps, true
 	}
-	handed, err := c.carryHanded(req.Turn.TurnID, req.handed.set, prior.Handed)
-	known := err == nil && prior.HandedShort == ""
-	for p := range handed.Files {
-		gone[p] = true
+	for p := range files.Digests {
+		paths[p] = true
 	}
-	for _, p := range slices.Sorted(maps.Keys(gone)) {
+	for _, p := range slices.Sorted(maps.Keys(paths)) {
 		if kept[p] {
 			continue
 		}
 		held, err := ReadHomeFile(ctx, box, p)
 		content := strings.TrimSpace(string(held))
-		ours := !known || err != nil || slices.Contains(handed.Files[p], expiryKey(content))
+		ours := err != nil || files.names(p, content) || refused[p] && !prior.HandedFiles.Whole
 		if errors.Is(err, fs.ErrNotExist) || err == nil && content == "" || !ours {
 			continue
 		}

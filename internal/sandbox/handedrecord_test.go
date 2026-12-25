@@ -561,12 +561,12 @@ type joinsRefused struct {
 	refuse atomic.Bool
 }
 
-func (s *joinsRefused) JoinHanded(ctx context.Context, turnID, job string,
+func (s *joinsRefused) JoinHanded(ctx context.Context, turnID, job string, files HandedFiles,
 	add func(sealed string) (next, incomplete string)) error {
 	if s.refuse.Load() {
 		return errRefusedCall
 	}
-	return s.PendingStore.JoinHanded(ctx, turnID, job, add)
+	return s.PendingStore.JoinHanded(ctx, turnID, job, files, add)
 }
 
 // ranIn is a node whose turn has run in its box, one it made or, where taken, one its
@@ -692,10 +692,8 @@ func TestALaunchInItsTurnsBoxRecordsWhatItHandsItFirst(t *testing.T) {
 						if err := record(ctx, "the-refreshed-token", rig.now.Add(time.Hour), ".tool/token"); err != nil {
 							t.Errorf("recording the token's other file: %v", err)
 						}
-						if r, _ := at.store.record(at.box); taken {
-							if set, err := rig.coordinator.openBoxHanded(r); err != nil || len(set.Files[".tool/token"]) != 1 {
-								t.Errorf("the box's record names the files %q (%v), want the token's other one", set.Files, err)
-							}
+						if in := rig.handedPart(t, at.turn).Files; !in.names(".tool/token", "the-refreshed-token") {
+							t.Errorf("the turn's record names the files %v, want the token's other one", in.Digests)
 						}
 					}
 					if !fails {
@@ -815,7 +813,7 @@ func TestEveryFieldALaunchHandsItsBoxIsAccountedFor(t *testing.T) {
 	}{
 		{Opening{}, map[string]string{"Servers": inSet, "Token": inSet, "Steer": url, "Hold": url, "Memory": url,
 			"SkillLoads": url, "Browser": url, "Fresh": inSet}},
-		{Given{}, map[string]string{"Env": inSet, "Setup": inSet, "MCPServers": inSet, "Secrets": inSet, "Issued": inner,
+		{Given{}, map[string]string{"Env": inSet, "Setup": inSet, "MCPServers": inSet, "Secrets": inSet, "Issued": inner, "Minted": inner,
 			"IssuedFiles": paths, "SignInID": ids,
 			"EntryVars": ids, "HomePaths": paths}},
 		{MCPServer{}, map[string]string{"Name": ids, "Transport": ids, "Command": ids, "Args": ids, "Env": inSet,
@@ -953,12 +951,12 @@ type joinsNth struct {
 	at    func(n int32) error
 }
 
-func (s *joinsNth) JoinHanded(ctx context.Context, turnID, job string,
+func (s *joinsNth) JoinHanded(ctx context.Context, turnID, job string, files HandedFiles,
 	add func(sealed string) (next, incomplete string)) error {
 	if err := s.at(s.calls.Add(1)); err != nil {
 		return err
 	}
-	return s.PendingStore.JoinHanded(ctx, turnID, job, add)
+	return s.PendingStore.JoinHanded(ctx, turnID, job, files, add)
 }
 
 // namedFor is every value whoever scrubs the box at ran in goes by: its run's set and, where

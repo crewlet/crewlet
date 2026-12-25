@@ -57,6 +57,18 @@ func (v launchValues) issued() map[string]string {
 	return out
 }
 
+// minted is what of issued an integration itself issued, by variable: not a value the
+// company holds under the same name, which answers where the integration issues none.
+func (v launchValues) minted() map[string]string {
+	out := map[string]string{}
+	for name, value := range v.issued() {
+		if v.mint.issuedAs(name, value) {
+			out[name] = value
+		}
+	}
+	return out
+}
+
 // withdrawn is each variable of files the seat does not have as v was read, by its
 // vendor's clear no or the company's ([issuedNow]).
 func (v launchValues) withdrawn(files map[string][]string) map[string]bool {
@@ -169,6 +181,9 @@ type launchRenewal struct {
 	files map[string][]string
 	no    map[string]bool
 
+	// minted is each value of held its integration issued ([launchValues.minted]).
+	minted map[string]string
+
 	// given is what the box is given of values.
 	given func(ctx context.Context, values launchValues) sandbox.Given
 }
@@ -185,7 +200,7 @@ func (e *Engine) renewalOf(c *Company, seat *org.Role, first launchValues, files
 		held[name] = first.env.Lookup(name)
 	}
 	r := &launchRenewal{e: e, c: c, seat: seat, first: first, held: held, ends: map[string]time.Time{},
-		told: map[string]bool{}, files: files, no: no, given: given}
+		told: map[string]bool{}, files: files, no: no, minted: first.minted(), given: given}
 	for name := range first.issued() {
 		r.endsWith(first.mint, name)
 	}
@@ -227,6 +242,9 @@ func (r *launchRenewal) read(ctx context.Context) sandbox.Given {
 			r.no[name] = value == ""
 		}
 		r.held[name] = value
+		if delete(r.minted, name); mint.issuedAs(name, value) {
+			r.minted[name] = value
+		}
 		r.endsWith(mint, name)
 	}
 	slices.Sort(gone)
@@ -245,6 +263,7 @@ func (r *launchRenewal) read(ctx context.Context) sandbox.Given {
 	again := r.given(ctx, launchValues{env: env.Trying(r.held), mint: mint, declared: r.first.declared,
 		names: r.first.names})
 	again.IssuedFiles = issuedFilesNow(r.files, r.no)
+	again.Minted = slices.Collect(maps.Values(r.minted))
 	return again
 }
 
@@ -499,6 +518,7 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 	// AND WHAT THE RUN SIGNS IN AS, of the entry whose credentials these are.
 	given.SignInID, given.NoLogin, given.EntryVars = signIn, run.signIn.replacesLogin(), run.entryVars
 	given.Issued = slices.Collect(maps.Values(values.issued()))
+	given.Minted = slices.Collect(maps.Values(values.minted()))
 	files := e.issuedFiles(c, seat, boxSetup(defaults, settings))
 	no := values.withdrawn(files)
 	given.IssuedFiles = issuedFilesNow(files, no)

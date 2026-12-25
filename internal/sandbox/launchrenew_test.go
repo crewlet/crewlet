@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // issuedAs is what a box is given of a seat issued token, "" for a seat that has
@@ -379,19 +381,24 @@ func TestAFileThatCannotBeEmptiedStartsNoJob(t *testing.T) {
 // first read; by a clear no alone; leave the files out of the first launch's record, of
 // the poll's, or of what the next one carries; empty one nobody answered for; empty
 // whatever is there, or whatever the box was handed anywhere; keep a file nothing is
-// known of; go on past one that cannot be emptied, or have the next launch take its box.
+// known of; keep no files where the company keeps no session, or the set overflows; have
+// a job after a lost record call its own the whole; go on past one that cannot be
+// emptied, or have the next launch take its box.
 func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 	t.Parallel()
 	const file, earlier, other = ".tool/token", "the-first-jobs-token", "a-key-of-another-kind"
 	files := func(keeps bool) map[string]bool { return map[string]bool{"~/" + file: keeps} }
 	gone := Given{IssuedFiles: files(false)}
-	had := Given{IssuedFiles: files(true), Setup: []SetupStep{{Name: "login", Files: map[string]string{"~/" + file: earlier + "\n"}}}}
+	had := Given{IssuedFiles: files(true), Minted: []string{earlier},
+		Setup: []SetupStep{{Name: "login", Files: map[string]string{"~/" + file: earlier + "\n"}}}}
 	for name, tc := range map[string]struct {
 		given      Given
 		first      Given    // what the turn's first job was given
 		polled     []string // the files its poll recorded the token for
 		holds      string
-		unrecorded bool
+		unrecorded bool // the first job's record is lost
+		overflows  bool // its values are more than a set holds
+		noSessions bool // the company keeps none
 		unwritable bool
 		want       string
 	}{
@@ -399,27 +406,30 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 		"gone right before the job": {first: had, given: Given{Renew: func(context.Context) Given { return gone }}, holds: earlier},
 		"had again by then": {first: had, given: Given{IssuedFiles: gone.IssuedFiles,
 			Renew: func(context.Context) Given { return Given{IssuedFiles: files(true)} }}, holds: earlier, want: earlier},
-		"nobody answered":                {first: had, given: Given{IssuedFiles: files(true)}, holds: earlier, want: earlier},
-		"its integration or step gone":   {first: had, holds: earlier},
-		"gone since the poll renewed it": {polled: []string{file}, holds: earlier},
-		"nothing left, somebody's own":   {first: had, holds: "a-persons-own", want: "a-persons-own"},
-		"nothing left, another it has":   {first: had, holds: other, want: other},
-		"never an issued one":            {holds: earlier, want: earlier},
-		"somebody's own":                 {first: had, given: gone, holds: "a-persons-own", want: "a-persons-own"},
-		"nothing is known":               {given: gone, holds: "whoever's", unrecorded: true},
-		"it cannot be emptied":           {first: had, given: gone, holds: earlier, unwritable: true, want: earlier},
+		"nobody answered":                          {first: had, given: Given{IssuedFiles: files(true)}, holds: earlier, want: earlier},
+		"its integration or step gone":             {first: had, holds: earlier},
+		"gone, of a company that keeps no session": {first: had, holds: earlier, noSessions: true},
+		"gone since the poll renewed it":           {polled: []string{file}, holds: earlier},
+		"nothing left, somebody's own":             {first: had, holds: "a-persons-own", want: "a-persons-own"},
+		"nothing left, another it has":             {first: had, holds: other, want: other},
+		"never an issued one":                      {holds: earlier, want: earlier},
+		"somebody's own":                           {first: had, given: gone, holds: "a-persons-own", want: "a-persons-own"},
+		"nothing is known":                         {first: had, given: gone, holds: "whoever's", unrecorded: true},
+		"nothing is known of one gone since":       {first: had, holds: earlier, unrecorded: true, want: earlier},
+		"somebody's own, of a file partly known":   {first: had, polled: []string{file}, holds: "a-persons-own", unrecorded: true, want: "a-persons-own"},
+		"gone, past what a set may hold":           {first: had, holds: earlier, overflows: true},
+		"it cannot be emptied":                     {first: had, given: gone, holds: earlier, unwritable: true, want: earlier},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				var rig *coordRig
-				if tc.unrecorded {
-					rig = newCoordRig(t)
-				} else {
-					rig, _, _ = keepingRigWith(t, func(*CoordinatorOptions) {})
-				}
+				rig, _, keep := keepingRigWith(t, func(*CoordinatorOptions) {})
+				keep.policy.Keep = !tc.noSessions
 				first := launchReq("t1")
 				tc.first.Secrets = []string{earlier, other}
+				if tc.overflows {
+					tc.first.Secrets = append(tc.first.Secrets, strings.Repeat("k", MaxHandedBytes))
+				}
 				first.Given = gives(tc.first)
 				launched, err := rig.coordinator.Launch(t.Context(), rig.manager, first)
 				if err != nil {
@@ -427,6 +437,12 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 				}
 				rig.suspend("t1")
 				run := rig.get("t1")
+				if tc.unrecorded {
+					if _, _, err = rig.pending.runs.MutateSandboxRunPart(t.Context(), "t1", coord.RunHanded,
+						func(coord.Record, bool) ([]byte, error) { return []byte(`{}`), nil }); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if len(tc.polled) > 0 {
 					if err = rig.coordinator.RecordHanded(t.Context(), run, earlier, rig.now.Add(time.Hour), tc.polled...); err != nil {
 						t.Fatal(err)
@@ -474,6 +490,13 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 				}
 				if got, err := box.ReadFile(t.Context(), file); err != nil || string(got) != tc.want {
 					t.Errorf("the job starts with the file %q (%v), want %q", got, err, tc.want)
+				}
+				in := rig.handedPart(t, "t1").Files
+				if tc.first.Setup != nil && !tc.unrecorded && !in.names(file, earlier) {
+					t.Errorf("the job's record names %+v, want the file the first job was handed carried on", in)
+				}
+				if whole := in.Whole; whole == tc.unrecorded {
+					t.Errorf("the job's record calls its files the whole: %v, with the first job's lost: %v", whole, tc.unrecorded)
 				}
 			})
 		})

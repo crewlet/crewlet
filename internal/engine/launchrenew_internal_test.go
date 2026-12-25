@@ -68,7 +68,8 @@ const renewedSandbox = `
 // Not parallel: it reads the process-wide logger. Mutations, each red: keep the old
 // value on a no; drop it on no answer; keep one that has run out, or drop it the
 // moment it has; read a sealed secret again; renew the environment, the file or the
-// server alone; leave a server as first read; say nothing, or a refusal twice.
+// server alone; leave a server as first read; say nothing, or a refusal twice; name
+// the company's own value as issued, or none.
 func TestABoxsIssuedCredentialsAreReadAgain(t *testing.T) {
 	refused := errors.New("the vendor said no")
 	for name, tc := range map[string]struct {
@@ -86,6 +87,10 @@ func TestABoxsIssuedCredentialsAreReadAgain(t *testing.T) {
 			want: "first-token", says: "sandbox_credential_not_renewed", over: expiryRoom - time.Minute},
 		"no answer, and run out": {then: func(_ *testing.T, _ *Engine, v *turningIssuer) { v.err = refused },
 			says: "sandbox_credential_gone_as_box_started", over: expiryRoom + time.Second},
+		"refused, and the company holds its own": {then: func(_ *testing.T, e *Engine, v *turningIssuer) {
+			v.err, v.no = refused, true
+			e.environ.(config.MapSource)["VENDOR"] = "a-persons-own"
+		}, want: "a-persons-own"},
 		"cut off by its own bound": {then: func(_ *testing.T, _ *Engine, v *turningIssuer) {
 			v.err, v.no = fmt.Errorf("the vendor said no: %w", context.DeadlineExceeded), true
 		}, want: "first-token", says: "sandbox_credential_not_renewed"},
@@ -144,6 +149,14 @@ func TestABoxsIssuedCredentialsAreReadAgain(t *testing.T) {
 			}
 			if again := first.Renew(t.Context()); again.Env["VENDOR_TOKEN"] != tc.want {
 				t.Errorf("read once more the credential is %q, want %q", again.Env["VENDOR_TOKEN"], tc.want)
+			}
+			// ONLY WHAT THE INTEGRATION ISSUED IS NAMED SO.
+			var minted []string
+			if tc.want != "" && tc.want != "a-persons-own" {
+				minted = []string{tc.want}
+			}
+			if !slices.Equal(first.Minted, []string{"first-token"}) || !slices.Equal(got.Minted, minted) {
+				t.Errorf("named as issued: %q, then %q; want the first token, then %q", first.Minted, got.Minted, minted)
 			}
 			// EMPTIED ON A NO ALONE.
 			keeps := map[string]bool{".vendor/token": tc.want != "" || name == "no answer, and run out"}

@@ -363,8 +363,13 @@ func TestARenewedValueStaysUntilItsIssuerCountsItLapsed(t *testing.T) {
 		t.Fatalf("at %v by the node's clock, the issuer %v behind it still honours the token, but the set "+
 			"dropped it", expires.Add(behind), behind)
 	}
+	set.Files.drop(expires.Add(behind))
+	if !set.Files.names(".tool/token", "a-token-an-issuer-behind-renewed") {
+		t.Error("the file of a token still good to its issuer was dropped")
+	}
 	set.drop(expires.Add(behind + time.Second))
-	if len(set.Values) != 0 || len(set.Files) != 0 {
+	set.Files.drop(expires.Add(behind + time.Second))
+	if len(set.Values) != 0 || len(set.Files.Digests) != 0 {
 		t.Errorf("a second past the issuer's own expiry the set still holds %q, of the files %v", set.Values, set.Files)
 	}
 }
@@ -567,7 +572,7 @@ func TestAnOlderBuildsScrubTakesTheRenewedValues(t *testing.T) {
 func TestACaptureTakenAfterARenewalHoldsNoRenewedValue(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
-		rig, _, keep := keepingRig(t)
+		rig, _, _ := keepingRig(t)
 		run := rig.launchKept(t, "t1")
 		const file = ".aws/crewlet-credentials.json"
 		renewed := awsSessionDocument("ASIARENEWEDKEY000001", "the-renewed-secret-key",
@@ -596,8 +601,8 @@ func TestACaptureTakenAfterARenewalHoldsNoRenewedValue(t *testing.T) {
 		if held, _ := rig.provider.Box(run.SandboxID).ReadFile(t.Context(), file); string(held) != renewed {
 			t.Fatalf("the poll left %q in the token file, want the renewal", held)
 		}
-		if set := openedSet(t, rig, keep, "t1"); len(set.Files[file]) != 1 {
-			t.Errorf("the job's set names the files %q, want the one the poll wrote", set.Files)
+		if in := rig.handedPart(t, "t1").Files; !in.names(file, renewed) {
+			t.Errorf("the job's record names the files %v, want the one the poll wrote", in.Digests)
 		}
 		session := rig.runner.Session
 		rig.runner.Finish(Result{Success: true, SessionID: "s-1", Captured: &session.Archive})
@@ -854,8 +859,8 @@ func TestATokenTheLaunchWritesInAKeptBoxIsSealedWithItsJob(t *testing.T) {
 		if _, lapses := set.Expires[expiryKey("the-relaunchs-own-token")]; lapses {
 			t.Error("a secret the launch handed was given a lapse")
 		}
-		if len(set.Files[file]) != 1 {
-			t.Errorf("the relaunch's set names the files %q, want the one its refresh wrote", set.Files)
+		if in := rig.handedPart(t, "t1").Files; !in.names(file, renewed) {
+			t.Errorf("the relaunch's record names the files %v, want the one its refresh wrote", in.Digests)
 		}
 	})
 }

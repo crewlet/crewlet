@@ -536,6 +536,11 @@ type Given struct {
 	// kept by the box ([Spec.Issued]).
 	Issued []string
 
+	// Minted is each value an integration itself issued, drawn at random: never one the
+	// company holds under the same variable, which a person may have chosen and a digest
+	// would give away. A file holding any other is on no record ([HandedFiles]).
+	Minted []string
+
 	// Renew reads Env, Setup, MCPServers, Secrets and IssuedFiles anew, asking only for what is
 	// issued: everything else is as first read, and Setup has the same steps. Asked
 	// once the box runs, for its setup, and right before the job starts, one after
@@ -1610,10 +1615,10 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// reaches the box.
 	// AND WITH WHAT THE JOB IS HANDED, sealed: an engine gone before the job starts leaves
 	// a box that can still be scrubbed.
-	sealed, short := c.sealHanded(ctx, req, jobEnv, opened.Prior, reused, renewed, dropped)
+	sealed, short, handedFiles := c.sealHanded(ctx, req, jobEnv, opened.Prior, reused, renewed, dropped)
 	ref := BoxRef{SandboxID: box.ID(), Placement: string(req.Spec.Placement), Node: c.node,
 		Harness: req.Spec.Harness, PauseTTLSec: req.Spec.PauseTTLSec, BoxRoom: admission.Holds(),
-		Handed: sealed, HandedShort: short}
+		Handed: sealed, HandedShort: short, HandedFiles: handedFiles}
 	ref.Since = took.since
 	if err = opening.preparing(ctx); err != nil {
 		opening.fail(ctx, err)
@@ -1741,7 +1746,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// in it: the box holds them still, and the session it resumes their
 		// lines ([PriorBox.Handed]); and the tokens the refresh above wrote
 		// into it.
-		Handed: sealed, HandedShort: short,
+		Handed: sealed, HandedShort: short, HandedFiles: handedFiles,
 		// AND WHICH BRIEF IT WAS HANDED, for the record its collection
 		// publishes beside whether its run did continue the session, with the
 		// launch's verdict on the session it did not.

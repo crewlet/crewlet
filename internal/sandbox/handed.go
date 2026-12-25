@@ -53,11 +53,9 @@ type HandedSecrets struct {
 	// never dropping one.
 	Expires map[string]time.Time `json:"expires,omitempty"`
 
-	// Files is each file, relative to the box's home, that a credential issued at
-	// use was handed in, by a launch's setup or a refresh, to the [expiryKey] of each
-	// value handed there: a later job in the box has those its launch hands nothing
-	// for emptied ([Coordinator.emptyWithdrawn]).
-	Files map[string][]string `json:"files,omitempty"`
+	// Files is where the credentials issued at use among them are written, for the
+	// record kept BESIDE this set, never in it ([HandedFiles]).
+	Files HandedFiles `json:"-"`
 
 	// Extra is every key of the set this build does not know, kept verbatim
 	// through every write this build makes (a renewal's record, a launch's
@@ -181,22 +179,11 @@ func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
 	handed.Values = dedupe(withoutServerNames(values, req.given.MCPServers))
 	holds := setupFiles(req.given.Setup)
 	for p := range req.given.IssuedFiles {
-		handed.wrote(p, holds[homeRel(p)])
+		if content := strings.TrimSpace(holds[homeRel(p)]); slices.Contains(req.given.Minted, content) {
+			handed.Files.wrote(p, content, time.Time{})
+		}
 	}
 	return handed
-}
-
-// wrote adds that value is handed in the file p, and reports whether that was not known.
-func (h *HandedSecrets) wrote(p, value string) bool {
-	p, value = homeRel(p), strings.TrimSpace(value)
-	if value == "" || slices.Contains(h.Files[p], expiryKey(value)) {
-		return false
-	}
-	if h.Files == nil {
-		h.Files = map[string][]string{}
-	}
-	h.Files[p] = append(slices.Clip(h.Files[p]), expiryKey(value))
-	return true
 }
 
 // withoutServerNames is values less every one that is exactly the name of an
@@ -220,22 +207,14 @@ func withoutServerNames(values []string, servers map[string]MCPServer) []string 
 // good — one a launch handed — is held for good; one both hold until a lapse
 // lapses at the later of the two.
 func (h HandedSecrets) union(carried HandedSecrets) HandedSecrets {
-	out := HandedSecrets{Values: dedupe(append(slices.Clone(h.Values), carried.Values...))}
+	out := HandedSecrets{Values: dedupe(append(slices.Clone(h.Values), carried.Values...)),
+		Files: h.Files.with(carried.Files)}
 	if len(h.Logins)+len(carried.Logins) > 0 {
 		out.Logins = maps.Clone(carried.Logins)
 		if out.Logins == nil {
 			out.Logins = map[string]string{}
 		}
 		maps.Copy(out.Logins, h.Logins)
-	}
-	if len(h.Files)+len(carried.Files) > 0 {
-		out.Files = maps.Clone(carried.Files)
-		if out.Files == nil {
-			out.Files = map[string][]string{}
-		}
-		for p, keys := range h.Files {
-			out.Files[p] = dedupe(slices.Concat(out.Files[p], keys))
-		}
 	}
 	if len(h.Extra)+len(carried.Extra) > 0 {
 		out.Extra = maps.Clone(carried.Extra)
@@ -274,7 +253,7 @@ func (h *HandedSecrets) record(value string, expires time.Time, files ...string)
 	held := valueSet(h.Values)
 	changed := false
 	for _, p := range files {
-		changed = h.wrote(p, value) || changed
+		h.Files.wrote(p, value, expires)
 	}
 	for _, v := range redact.HandedValue(value) {
 		if strings.TrimSpace(v) == "" {
@@ -304,7 +283,7 @@ func (h *HandedSecrets) record(value string, expires time.Time, files ...string)
 }
 
 // drop removes every value that lapsed more than [handedLapse] before now, and
-// every expiry and file that names no value, and reports whether it removed a value.
+// every expiry that names no value, and reports whether it removed a value.
 func (h *HandedSecrets) drop(now time.Time) bool {
 	if len(h.Expires) == 0 {
 		return false
@@ -330,27 +309,7 @@ func (h *HandedSecrets) drop(now time.Time) bool {
 	if len(h.Expires) == 0 {
 		h.Expires = nil
 	}
-	if dropped {
-		h.dropFiles()
-	}
 	return dropped
-}
-
-// dropFiles keeps of Files what names a value still held.
-func (h *HandedSecrets) dropFiles() {
-	held := make(map[string]bool, len(h.Values))
-	for _, v := range h.Values {
-		held[expiryKey(strings.TrimSpace(v))] = true
-	}
-	files := map[string][]string{}
-	for p, keys := range h.Files {
-		for _, key := range keys {
-			if held[key] {
-				files[p] = append(files[p], key)
-			}
-		}
-	}
-	h.Files = files
 }
 
 // setLapse records that the value whose key is key lapses at at, or that it
@@ -447,17 +406,24 @@ func boxLoginPath(box Sandbox, rel string) string {
 // "" where none can be kept: nothing takes the session or the harness's memory
 // ([Coordinator.capturing], [Coordinator.takesMemory]), or, logged and refusing
 // every capture of the job, a continued box's set or a login taken out is unread,
-// the keyring cannot seal, or the set is short ([BoxRef.HandedShort]).
-func (c *Coordinator) sealHanded(ctx context.Context, req LaunchRequest, env map[string]string,
-	prior PriorBox, continues bool, renewed HandedSecrets, dropped droppedLogin) (sealed, short string) {
+// the keyring cannot seal, or the set is short ([BoxRef.HandedShort]). files are kept
+// in every case, and hold no value ([HandedFiles]).
+func (c *Coordinator) sealHanded(ctx context.Context, req LaunchRequest, env map[string]string, prior PriorBox,
+	continues bool, renewed HandedSecrets, dropped droppedLogin) (sealed, short string, files HandedFiles) {
 
-	if !c.capturing() && !c.takesMemory(req.Spec.Harness) {
-		return "", ""
-	}
 	for _, value := range slices.Concat(dropped.values, dropped.copies) {
 		renewed.record(value, time.Time{})
 	}
 	handed := req.handed.union(handedSecrets(req, env).union(renewed))
+	files = handed.Files
+	files.Whole = true
+	if continues {
+		files = files.with(prior.HandedFiles)
+		files.Whole = prior.HandedFiles.Whole
+	}
+	if !c.capturing() && !c.takesMemory(req.Spec.Harness) {
+		return "", "", files
+	}
 	err := dropped.unread
 	if err == nil && continues {
 		if short = prior.HandedShort; short != "" {
@@ -475,13 +441,13 @@ func (c *Coordinator) sealHanded(ctx context.Context, req LaunchRequest, env map
 	}
 	if err == nil {
 		if sealed, err = c.keep.SealHanded(req.Turn.TurnID, raw); err == nil {
-			return sealed, ""
+			return sealed, "", files
 		}
 	}
 	log.WarnContext(ctx, "executor_session_scrub_unsealed", "turn_id", req.Turn.TurnID, "error", err.Error(),
 		"detail", "the secrets the launch handed its box could not be kept for its session's scrub, so no "+
 			"capture of this job is kept, nor what it changes of its harness's memory")
-	return "", short
+	return "", short, files
 }
 
 // carryHanded is handed with what the jobs before it handed the box it
@@ -525,10 +491,14 @@ func (c *Coordinator) RecordHanded(ctx context.Context, run PendingRun, value st
 	// write it loses: why the set it answered was marked, and what failed.
 	var why string
 	var cause error
-	recorded, err := c.pending.AddHanded(ctx, run, func(sealed string) (string, string) {
+	var in HandedFiles
+	for _, p := range files {
+		in.wrote(p, value, expires)
+	}
+	recorded, err := c.pending.AddHanded(ctx, run, in, func(sealed string) (string, string) {
 		var next string
 		next, why, cause = c.addHanded(run.TurnID, sealed, func(set *HandedSecrets) bool {
-			return set.record(value, expires, files...)
+			return set.record(value, expires)
 		})
 		return next, why
 	})

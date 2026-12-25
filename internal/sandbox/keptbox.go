@@ -757,7 +757,7 @@ func (c *Coordinator) joinScrubbed(ctx context.Context, run PendingRun, values [
 	for _, v := range values {
 		more.record(v, time.Time{})
 	}
-	return c.pending.JoinHanded(ctx, run.TurnID, run.LaunchID, func(sealed string) (string, string) {
+	return c.pending.JoinHanded(ctx, run.TurnID, run.LaunchID, HandedFiles{}, func(sealed string) (string, string) {
 		next, why, cause := c.addHanded(run.TurnID, sealed, func(held *HandedSecrets) bool {
 			grown := held.union(more)
 			changed := len(grown.Values) > len(held.Values)
