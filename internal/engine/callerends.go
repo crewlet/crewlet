@@ -221,6 +221,10 @@ func (t *endedThrough) revoke(person string, epoch uint64, at statelog.Position)
 // what is dropped here is in the rows read. Dropped is every end the rows of a
 // copy IN SERVICE are current through: out of service, the position a copy
 // names may be another log's, and proves nothing.
+//
+// THE POSITIONS ALONE ORDER THE TWO, with neither one's log beside them
+// ([iamdomain.Through.Covers]): rows of a log built again serve nothing before
+// a reanchor, whose later generation orders after every end made before it.
 func (t *endedThrough) before(own ownCallerRows, out bool) endedView {
 	if t == nil {
 		return endedView{}
