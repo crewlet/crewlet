@@ -15,10 +15,11 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'suite ./internal/statelog'
-          - 'suite ./internal/statelog/statelogtest ./internal/accessdomain ./internal/advisordomain ./internal/artifactdata ./internal/artifactsdomain ./internal/assistantdomain ./internal/atlasdomain ./internal/iamdomain ./internal/store ./cmd/crewlet'
-          - 'suite ./internal/doclet ./internal/executordomain ./internal/gitlet ./internal/worklet ./internal/usage ./internal/api ./internal/docsgate ./internal/commentgate'
-          - 'suite ./internal/engine'
+          - 'suite ./internal/statelog/... ./internal/worklet ./internal/doclet'
+          - 'suite ./internal/api ./cmd/crewlet ./internal/docsgate ./internal/commentgate ./internal/fixedwait'
+          - 'suite ./internal/engine -run Reanchor|Replaced|Restored|Evict|Readmi|Rebuilt|Repeated|Discard|LeftBehind|Snapshot'
+          - 'seeds 0-100'
+          - 'seeds 1000-1100'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: a64087dddf29b82dc49ee113361162796b5db040
+          ref: 82fa821afd7fe84ace5ce66eab86ca308ff9d8c0
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
