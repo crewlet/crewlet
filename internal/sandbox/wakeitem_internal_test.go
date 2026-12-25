@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/incarnation"
 )
@@ -217,6 +219,12 @@ func TestARunKeepsAWakeUntilItHandsItBack(t *testing.T) {
 		if got := run.KeepsWake(id); got != want {
 			t.Errorf("KeepsWake(%s) = %v, want %v", id, got, want)
 		}
+	}
+	kept, back, meant := uuid.New(), uuid.New(), PendingRun{}
+	meant.Steer.Notes = []RunNote{{ID: "n-1"}, {ID: "wake:job-1:x", Wake: &WakeItem{Wakes: []SealedWake{
+		{ID: kept.String()}, {ID: back.String(), HandedBack: &WakeHandBack{At: at, Launch: "job-1"}}, {ID: "w-3"}}}}}
+	if got := meant.keptWakes(); !slices.Equal(got, []uuid.UUID{kept}) {
+		t.Errorf("the deliveries it keeps are %v, want %s alone", got, kept)
 	}
 	if !run.HoldsWake("w-2") {
 		t.Error("the record no longer says it held the wake the run handed back")

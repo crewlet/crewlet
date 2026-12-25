@@ -167,8 +167,8 @@ func (h *refusedOnce) Release(ctx context.Context, handle string, at queue.Attac
 	return h.inner.Release(ctx, handle, at)
 }
 
-func (h *refusedOnce) Readmit(ctx context.Context, handle, key, turn string) (int, error) {
-	return h.inner.Readmit(ctx, handle, key, turn)
+func (h *refusedOnce) Readmit(ctx context.Context, handle, key, turn string, except ...uuid.UUID) (int, error) {
+	return h.inner.Readmit(ctx, handle, key, turn, except...)
 }
 
 // EACH REFUSAL NAMES WHAT IT WAITS ON, which is what lets a retried resume wait
@@ -317,6 +317,85 @@ func TestAPausedAnswerResumesWhenThePersonResumesTheSeat(t *testing.T) {
 	})
 }
 
+// A PAUSE THAT LANDS WHILE AN ANSWER WAITS FOR ONE OF THE NODE'S TURNS HOLDS IT
+// BACK: the answer's retry asks the seat's conditions before that wait, which has
+// no bound on a full node, so they are asked again once it has its turn. Its run
+// stays answered and unclaimed, and the lift resumes it.
+//
+// Mutation: ask the gate the budget and the limits alone, and the answer resumes
+// on the paused seat as soon as the turn frees.
+func TestAPauseThatLandsWhileAnAnswerWaitsForATurnHoldsItBack(t *testing.T) {
+	t.Parallel()
+	refused := make(chan sandbox.Refusal, 1)
+	e := newSandboxNodeWith(t, nil, func(o *Options) {
+		o.Bootstrap.Node.MaxConcurrent = 1
+		o.resumeGate = func(next sandbox.TurnGate) sandbox.TurnGate {
+			return func(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute,
+			) (context.Context, func(), error) {
+				admitted, release, err := next(ctx, handle, conversation, route)
+				var said *sandbox.TurnRefused
+				if errors.As(err, &said) {
+					select {
+					case refused <- said.Refusal:
+					default:
+					}
+				}
+				return admitted, release, err
+			}
+		}
+	})
+	if err := e.Start(t.Context()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	applyOK(t, e, sandboxWithModelDoc)
+	waitHeld(t, e, "swe")
+	coordinator, resumer := spyRuntimeGated(t, e, e.turnGate())
+
+	// THE NODE'S ONE TURN IS TAKEN, and the answer let past the seat's
+	// conditions waits for it.
+	_, release, err := e.node.AdmitTurn(t.Context(), "swe", "")
+	if err != nil {
+		t.Fatalf("AdmitTurn: %v", err)
+	}
+	t.Cleanup(release)
+	pending := e.sandbox.Load().pending
+	answeredRun(t, e.answers, pending, "t-waits")
+	recoverHeld(t, e, coordinator, "swe")
+	eventually(t, "the answer to wait for the node's one turn", func() bool {
+		return e.node.TurnsWaiting() > 0
+	})
+
+	swe := seatIn(t, e, "swe")
+	e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: swe,
+		Pause: &coord.SeatPause{Seat: swe, By: "ana"}})
+	release()
+	eventually(t, "the answer to be refused or resumed", func() bool {
+		return len(refused) > 0 || resumer.count() > 0
+	})
+	if n := resumer.count(); n != 0 {
+		t.Fatalf("%d resumes ran on a seat paused while its answer waited for a turn", n)
+	}
+	if got := <-refused; got.Condition != waitPause {
+		t.Errorf("the answer waits on %q (%s), want the pause", got.Condition, got.Reason)
+	}
+	// ITS TURN GIVEN BACK AT ONCE: held, a paused seat would keep a full node's place.
+	soon, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, next, err := e.node.AdmitTurn(soon, "swe", "")
+	if err != nil {
+		t.Fatalf("AdmitTurn = %v once the answer was refused, want the node's one turn free", err)
+	}
+	next()
+	if run, _, err := pending.Get(t.Context(), "t-waits"); err != nil || run.Status != sandbox.StatusAnswered {
+		t.Errorf("the run is %q (%v), want it answered and unclaimed", run.Status, err)
+	}
+
+	e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: swe})
+	eventually(t, "the answer to resume once the pause lifted", func() bool {
+		return resumer.count() == 1
+	})
+}
+
 // recoverHeld recovers a seat's runs on coordinator under the lease the
 // engine's seat host holds the seat by, as the seat's acquisition does — the
 // lease the coordinator then writes on the seat's behalf under.
@@ -338,6 +417,12 @@ func recoverHeld(t *testing.T, e *Engine, coordinator *sandbox.Coordinator, hand
 // the engine's half: the refusal it names and the signal it sends.
 func spyRuntime(t *testing.T, e *Engine) (*sandbox.Coordinator, *resumeSpy) {
 	t.Helper()
+	return spyRuntimeGated(t, e, nil)
+}
+
+// spyRuntimeGated is [spyRuntime] with its resumes admitted through gate.
+func spyRuntimeGated(t *testing.T, e *Engine, gate sandbox.TurnGate) (*sandbox.Coordinator, *resumeSpy) {
+	t.Helper()
 	rt := e.sandbox.Load()
 	if rt == nil {
 		t.Fatal("the node runs no sandbox")
@@ -348,7 +433,7 @@ func spyRuntime(t *testing.T, e *Engine) (*sandbox.Coordinator, *resumeSpy) {
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Answers: e.answers, Queue: e.backends.Queue, Pending: rt.pending,
 		Manager: rt.coordinator.Manager(), Resume: resumer,
-		Hold: seatHold{engine: e}, Admit: e.mayResumeAnswer, Lease: e.launchFence,
+		Hold: seatHold{engine: e}, Admit: e.mayResumeAnswer, Lease: e.launchFence, Gate: gate,
 	})
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)
