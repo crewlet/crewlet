@@ -176,10 +176,11 @@ func (h *launchHanded) rejoins(ctx context.Context, m *Manager, turn string, pri
 	keeper, store := keeperAndRecordsIn(m, Placement(prior.Placement))
 	if keeper != nil && store != nil {
 		records, err := store.List(ctx)
-		if err != nil {
+		r, took := tookBox(records, turn, prior.SandboxID)
+		if err = unreadOf(err, prior.SandboxID); err != nil && !took {
 			return fmt.Errorf("%w: reading the box's record: %w", errUnrecorded, err)
 		}
-		if r, took := tookBox(records, turn, prior.SandboxID); took && !r.newer() {
+		if took && !r.newer() {
 			if was, openErr := h.c.openBoxHanded(r); openErr == nil {
 				h.store, h.read, h.was = store, r, was
 			}

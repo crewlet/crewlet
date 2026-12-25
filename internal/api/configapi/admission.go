@@ -39,6 +39,11 @@ import (
 // re-activates it on every node, the gesture of `POST /config/reload`, so
 // anybody bound to a seat could force a fleet-wide rebuild with
 // `{"vision": null}`.
+
+// RAISING AN AGENT'S ACCESS AT AN INTEGRATION IS ADMIN'S, as on the
+// integration's Agents tab: turning one on for an agent, or leaving its block
+// saying more than it did ([config.OrgDiff.Raised]), on whichever seat, unit or
+// document the write is of. Turning one off and lowering it stay the lead's.
 //
 // FROM THE TWO DOCUMENTS, NEVER THE RUNNING COMPANY, so a node behind on its
 // applies decides a write as a current one does.
@@ -109,13 +114,18 @@ type RefusedChange struct {
 	// `manages`, `named`, `duplicate` — `credential` for a credential the
 	// change sets, clears or alters, `key` for a key another system finds
 	// the object by, `grant` for a grant the seat's role carries, `widens` for
-	// an MCP limit the change lifts or loosens for the seat, or `unchanged` for
-	// a write that changes nothing.
+	// an MCP limit the change lifts or loosens for the seat, `raises` for the
+	// agent's access at an integration raised, or `unchanged` for a write that
+	// changes nothing.
 	Why string `json:"why,omitempty"`
 	// Value is the reference, the id, the credential's path, the key's
 	// field, or the limit as the seat is held to it
-	// (`mcp_limits.<server>.enabled`, `mcp_limits.<server>.tools.<tool>`).
+	// (`mcp_limits.<server>.enabled`, `mcp_limits.<server>.tools.<tool>`), or
+	// the integration's setting (`integrations.<lane>.<field>`).
 	Value string `json:"value,omitempty"`
+	// Detail says what a `raises` part would raise, in words: the integration,
+	// and a level beside the one held.
+	Detail string `json:"detail,omitempty"`
 	// Reason is the authority table's own reason for refusing it.
 	Reason authz.Reason `json:"reason"`
 	// Grants are the permissions any one of which would admit this part —
@@ -261,6 +271,11 @@ func admit(ctx context.Context, own fleettime.Clock, p iam.Principal, prior, nex
 		refused = append(refused, refusedPart{change: RefusedChange{Kind: string(config.OrgSeat),
 			ID: w.Seat, Why: "widens", Value: w.Field()}, decision: company})
 	}
+	access := raisedAccessOf(prior, next)
+	for _, r := range diff.Raised {
+		refused = append(refused, refusedPart{change: RefusedChange{Kind: string(config.OrgSeat),
+			ID: r.Seat, Why: "raises", Value: r.Field(), Detail: access.says(r)}, decision: company})
+	}
 	for _, change := range diff.Changes {
 		for _, path := range change.Credentials {
 			refused = append(refused, refusedPart{change: RefusedChange{
@@ -332,9 +347,12 @@ func refuseAdmission(w http.ResponseWriter, err *AdmissionError) {
 		detail["refused"] = err.Refused
 		detail["hint"] = "Leads can change seats and units in their own units " +
 			"only, and can hold an MCP server back from them but never give one " +
-			"back. Settings, credentials, ${VAR} references, projects, spaces, " +
-			"channels, addresses, contact ids, a seat's health_tools grant and " +
-			"lifting an MCP limit need admin."
+			"back. They can turn an integration off for an agent or lower what " +
+			"the agent may do there; turning one on or raising it is an " +
+			"administrator's, on the integration's Agents tab. Settings, " +
+			"credentials, ${VAR} references, projects, spaces, channels, " +
+			"addresses, contact ids, a seat's health_tools grant and lifting " +
+			"an MCP limit need admin."
 	}
 	httpjson.FailWithFields(w, status, code, detail)
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // Request is what [Check] is handed of one launch's box.
@@ -97,7 +98,9 @@ func (c checker) run(ctx context.Context, r Request) (outcome, error) {
 	cctx, cancel := context.WithTimeout(ctx, CheckTimeout)
 	defer cancel()
 	p.serve(cctx)
-	o.stdout, o.exit, o.runErr = r.Run(cctx, Command(), handOver(p, beyond, host), CheckTimeout)
+	out, exit, err := r.Run(cctx, Command(), handOver(p, beyond, host), CheckTimeout)
+	o.said, _ = shellword.LoginSaid(out)
+	o.exit, o.runErr = exit, err
 	switch {
 	case ctx.Err() != nil:
 	case cctx.Err() != nil:
@@ -171,9 +174,10 @@ type outcome struct {
 	undrained   error
 	// timedOut says the check did not finish within CheckTimeout.
 	timedOut bool
-	stdout   string
-	exit     int
-	runErr   error
+	// said is what the half printed, past what its login profile did.
+	said   string
+	exit   int
+	runErr error
 }
 
 // The withheld verdicts' details.
@@ -265,7 +269,7 @@ func decide(o outcome) Verdict {
 		return withheld(browser.CauseUnchecked, "this engine could not listen on its loopback for the check: "+
 			o.listenErr.Error())
 	}
-	line, state := parseLine(o.stdout)
+	line, state := parseLine(o.said)
 	if state == lineRead && line.kernel != string(o.engine) {
 		if line.kernel == string(wordUnreadable) {
 			return withheld(browser.CauseAnotherKernel, remedyUnreadableKernel)
@@ -289,7 +293,7 @@ func decide(o outcome) Verdict {
 	case o.timedOut:
 		return withheld(browser.CauseUnchecked, fmt.Sprintf("the check of the box's network answered nothing "+
 			"within %s: give the box more CPU and memory", CheckTimeout))
-	case o.runErr != nil && o.stdout == "":
+	case o.runErr != nil && o.said == "":
 		return withheld(browser.CauseUnchecked, "the check of the box's network could not run: "+o.runErr.Error())
 	case state == lineNone && o.exit != 0:
 		return withheld(browser.CauseUnchecked, fmt.Sprintf("the check of the box's network exited %d and "+

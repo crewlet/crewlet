@@ -803,10 +803,11 @@ func retentionReanchor(environ config.Source, args []string, stdout, stderr io.W
 				"re-anchor although this node may not be the most caught-up "+
 					"on the stream its rows came from, the positions "+
 					"register cannot be read, or the usage log no longer "+
-					"holds records these rows lack. It never overrides a "+
-					"peer that has already re-anchored the stream, or another "+
-					"one: that peer's rows are the fleet's history in the new "+
-					"generation, and this node adopts its snapshot instead")
+					"holds records these rows lack. It overrides a peer that "+
+					"has already re-anchored the stream, or another one, only where the "+
+					"refusal says so (that log was built again and has lost its first "+
+					"records since). Otherwise that peer's rows are the fleet's history "+
+					"in the new generation, and this node adopts its snapshot instead")
 			discard = fs.Bool("discard", false,
 				"re-anchor a RESTORED log although it holds records this "+
 					"node's rows do not (written after the restore, by a node "+
@@ -914,6 +915,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Cursor     uint64                `json:"cursor"`
 		Discarded  *statelog.TailRecord  `json:"discarded"`
 		Gone       *statelog.GoneRecords `json:"gone"`
+		GivenUp    []statelog.GivenUp    `json:"given_up"`
 	}
 	if err := client.patiently(reanchorRequestTimeout).post(ctx,
 		path, &answer); err != nil {
@@ -951,6 +953,14 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 	if answer.Gone != nil {
 		fmt.Fprintf(stdout, "Its records from %d to %d were gone from it and never in this node's "+
 			"rows: it goes on without them, as you accepted.\n", answer.Gone.From, answer.Gone.To)
+	}
+	if len(answer.GivenUp) > 0 {
+		past := make([]words.Said, len(answer.GivenUp))
+		for i, peer := range answer.GivenUp {
+			past[i] = words.Said(fmt.Sprintf("%s at generation %d", peer.Node, peer.Generation))
+		}
+		fmt.Fprintf(stdout, "It went past %s, with the force flag: what only their rows hold is given up.\n",
+			words.And(past))
 	}
 	return nil
 }

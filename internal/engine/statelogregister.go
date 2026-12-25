@@ -627,7 +627,7 @@ func checkLedgerEntry(entry registration) error {
 // on its own rows, or the trim never stops counting an evicted node and the
 // log silently grows to its ceiling; answers [statelog.EvictionProbe], since a
 // node a peer re-anchored past never applies that peer's eviction
-// ([statelog.EvictedOnLog], [stateLog.evictedOn]); has a gate writer
+// ([statelog.Standings], [stateLog.evictedOn]); has a gate writer
 // ([registration.NewGate]), or an eviction leaves the node counted here; and
 // keeps a generation record, the first-writer-wins between two operators
 // re-anchoring the log at once ([statelog.GenerationEncoder]). A domain

@@ -18,6 +18,7 @@ import (
 // ([statelog.VersionedField.Retired]), from which it never comes back.
 var fieldsRead = map[string][]string{
 	"access": {
+		"Generation.Gates: (generation) mutation.gates gate",
 		"Subject.Kind growth: subject.k=growth",
 		"Subject.Kind verdict: subject.k=verdict",
 	},
@@ -28,6 +29,7 @@ var fieldsRead = map[string][]string{
 		"Expiry.MachinesFor: mutation.machines_for",
 		"Expiry.ReportsFor: mutation.reports_for",
 		"Expiry.RunsFor: mutation.runs_for",
+		"Generation.Gates: (generation) mutation.gates gate",
 		"Hold.For: mutation.hold.for",
 		"Hold.ForGood: mutation.hold.for_good",
 		"Look.EffectDueAt: (look) mutation.effect_due_at",
@@ -48,11 +50,14 @@ var fieldsRead = map[string][]string{
 		"RunProgress.Why: mutation.why",
 		"RunStatus interrupted: (record) mutation.status=interrupted",
 	},
-	"artifactdata": {},
+	"artifactdata": {
+		"Generation.Gates: (generation) mutation.gates gate",
+	},
 	"artifacts": {
 		"CommentNotify.WorkingFor.Grants: mutation.notify.working_for.grants",
 		"CreatePayload.Folder: (create) mutation.folder",
 		"CreatePayload.Kind brand: (create) mutation.kind=brand",
+		"Generation.Gates: (generation) mutation.gates gate",
 		"RecordEnvelope.Op inbox_marks: op=inbox_marks",
 		"RecordEnvelope.Op move: op=move",
 		"Subject.Kind brand: subject.k=brand",
@@ -61,6 +66,7 @@ var fieldsRead = map[string][]string{
 		"VersionPayload.Brand: mutation.version.brand",
 	},
 	"assistant": {
+		"Generation.Gates: (generation) mutation.gates gate",
 		"MessageRecorded.Outside: (message_recorded) mutation.outside",
 		"ProposalCreated.Scope browser: mutation.scope=browser",
 		"RecordEnvelope.Op conversation_planned: op=conversation_planned",
@@ -73,11 +79,13 @@ var fieldsRead = map[string][]string{
 	"atlas": {
 		"Claim.Source agent: (claim) mutation.source.kind=agent",
 		"Claim.Source.Tool: mutation.source.tool",
+		"Generation.Gates: (generation) mutation.gates gate",
 		"Op read: op=read",
 		"Read.Claims.Source.Tool: mutation.claims.source.tool",
 		"Read.Source code: (read) mutation.source.kind=code",
 	},
 	"chat": {
+		"Generation.Gates: (generation) mutation.gates gate",
 		"MessagePost.Asks: (post) mutation.asks",
 		"MutationRecord.WorkingFor: working_for",
 		"Notify.Answering: notify.answering",
@@ -100,6 +108,7 @@ var fieldsRead = map[string][]string{
 		"CheckStarted.Required: (check_started) mutation.required",
 		"Ejection.Reason checks_undefined: (eject) mutation.entries.reason=checks_undefined",
 		"Ejection.TestedIn: (eject) mutation.entries.tested_in",
+		"Generation.Gates: (generation) mutation.gates gate",
 		"MatchedOwner.Paths: (revise) mutation.requested_owners.paths",
 		"Mutation.WorkingFor.Grants: mutation.working_for.grants",
 		"Mutation.WorkingFor: mutation.working_for",
@@ -141,6 +150,7 @@ var fieldsRead = map[string][]string{
 		"End.WorkItem: (end) mutation.work_item",
 		"End.WorkedFor: (end) mutation.worked_for",
 		"FollowUpSet.WorkItem: (followup_set) mutation.work_item",
+		"Generation.Gates: (generation) mutation.gates gate",
 		"HarnessFiles.AsOf: (harness_apply) mutation.as_of",
 		"HarnessFiles.ByPerson: mutation.by_person",
 		"HarnessFiles.LeftOut.Files.Size: mutation.left_out.files.size",
@@ -166,6 +176,7 @@ var fieldsRead = map[string][]string{
 	"iam": {
 		"Credential.RevokedAt under person: mutation.person.credentials.revoked_at",
 		"Credential.RevokedAt: mutation.credentials.revoked_at",
+		"Generation.Gates: (generation) mutation.gates gate",
 		"Identifiers.Issuer: (enrol) mutation.holds.issuer",
 		"RecordEnvelope.Op link: op=link",
 		"Session.IssuerSession: mutation.issuer_session",
@@ -174,6 +185,7 @@ var fieldsRead = map[string][]string{
 	"pages": {
 		"CommentPatch.Asks: mutation.comment.asks",
 		"CommentPatch.Closes: mutation.comment.closes",
+		"Generation.Gates: (generation) mutation.gates gate",
 		"MutationRecord.ActorApps: actor_apps",
 		"MutationRecord.WorkingFor: working_for",
 		"Notify.Asks: notify.asks",
@@ -186,6 +198,7 @@ var fieldsRead = map[string][]string{
 		"Comment.Removed: mutation.comment.removed",
 		"Comment.Withdrawal: mutation.comment.withdrawal",
 		"FlowRecord.Past: (flow) mutation.past",
+		"Generation.Gates: (generation) mutation.gates gate",
 		"MutationRecord.ActorApps: actor_apps",
 		"MutationRecord.WorkingFor: working_for",
 		"Project.StuckAfterHours: mutation.stuck_after_hours",

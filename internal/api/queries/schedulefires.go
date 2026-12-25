@@ -1,9 +1,12 @@
 package queries
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/advisor"
@@ -16,12 +19,19 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// firesPage is how many fires one read of the week takes, and maxFirePages how
-// many reads it takes before it names the source read in part.
-const (
-	firesPage    = 200
-	maxFirePages = 10
-)
+// firesPage is how many fires one read of the week takes, and so the most turns
+// the tracker, the pages and the code host are asked about at once. A thousand,
+// since each page is four questions, each a request between nodes where the estate
+// is another's: measured over a week of 806,400 fires, 200 a page takes a fifth
+// longer, 2,000 saves no more, and none holds more than 8 MiB.
+const firesPage = 1000
+
+// firesFor bounds the read of the week's fires, whose length is the company's to
+// set: past it the source is unread, and the ones read after it still have their
+// time. Ninety seconds, of the five minutes a reading has (duty.ObserveFor) and the
+// half of it the other sources take at worst: the week [firesPage] was measured over
+// takes 49 on the node that holds the data.
+const firesFor = 90 * time.Second
 
 // fireSettles is how long a fire's turn is given to finish before its fire is
 // counted: a turn still running has not moved anything yet, so counting its
@@ -46,12 +56,16 @@ type (
 // movesOf is one half's read of which of a set of turns moved work there.
 type movesOf func(ctx context.Context, turns []string) (map[string]bool, error)
 
-// scheduleFires is every settled fire in the window before now whose turn is
-// known, by its schedule, and whether that turn moved work: read from what the
-// turn wrote to the tracker, the pages and the code host, never from the
-// turn's own account of itself. A company whose tracker is a vendor's is not
-// judged: its fires are none. Settled is judged on the run's fleet reading
-// ([advisor.FleetReading]), never on now.
+// scheduleFires is how many fires each schedule had in the window before now, and
+// how many of them moved work, counting those that settled and whose turn is
+// known: read from what the turn wrote to the tracker, the pages and the code
+// host, never from the turn's own account of itself. A company whose tracker is a
+// vendor's is not judged: its fires are none. Settled is judged on the run's fleet
+// reading ([advisor.FleetReading]), never on now.
+//
+// COUNTED A PAGE AT A TIME and no fire kept: what is held grows with the schedules,
+// never with how often they ran. A week not counted whole within [firesFor] is an
+// error, never a share of the part that was.
 func (s Sources) scheduleFires(ctx context.Context, now time.Time) ([]advisor.ScheduleFire, error) {
 	if s.Usage == nil {
 		return nil, errors.New("queries: no usage half to read the schedules' fires from")
@@ -60,48 +74,62 @@ func (s Sources) scheduleFires(ctx context.Context, now time.Time) ([]advisor.Sc
 	if err != nil || !judged {
 		return nil, err
 	}
-	runs, err := s.weekOfFires(ctx, now)
-	if err != nil {
-		return nil, err
-	}
-	fleet := advisor.FleetReading(s.FleetTime)
-	var turns []string
-	settled := runs[:0]
-	for _, r := range runs {
-		if r.TurnID != "" && r.FiredAt.Older(fleet, fireSettles) {
-			turns = append(turns, r.TurnID)
-			settled = append(settled, r)
-		}
-	}
-	moved := map[string]bool{}
-	for _, read := range halves {
-		some, rerr := read(ctx, turns)
-		if rerr != nil {
-			return nil, rerr
-		}
-		for turn := range some {
-			moved[turn] = true
-		}
-	}
-	chart := s.chartHandles()
-	var out []advisor.ScheduleFire
-	for _, r := range settled {
-		fire := advisor.ScheduleFire{Name: r.Name, Moved: moved[r.TurnID]}
-		switch types.ScheduleScope(r.ScopeType) {
-		case types.ScheduleScopeRole:
-			seat, ok := chart[r.ScopeID]
-			if !ok || seat.handle == "" {
+	ctx, cancel := context.WithTimeoutCause(ctx, firesFor,
+		errors.New("the week's fires were not counted within "+statelog.Spoken(firesFor)))
+	defer cancel()
+	fleet, chart := advisor.FleetReading(s.FleetTime), s.chartHandles()
+	type schedule struct{ seat, unit, name string }
+	tallies := map[schedule]advisor.ScheduleFire{}
+	err = s.weekOfFires(ctx, now, func(page []usage.ScheduleRun) error {
+		var turns []string
+		var of []schedule // the schedule of each turn
+		for _, r := range page {
+			if r.TurnID == "" || !r.FiredAt.Older(fleet, fireSettles) {
 				continue
 			}
-			fire.Seat = seat.handle
-		case types.ScheduleScopeUnit:
-			fire.Unit = r.ScopeID
-		default:
-			continue
+			k := schedule{name: r.Name}
+			switch types.ScheduleScope(r.ScopeType) {
+			case types.ScheduleScopeRole:
+				k.seat = chart[r.ScopeID].handle
+			case types.ScheduleScopeUnit:
+				k.unit = r.ScopeID
+			}
+			if k.seat == "" && k.unit == "" {
+				continue // a seat the chart no longer holds
+			}
+			turns, of = append(turns, r.TurnID), append(of, k)
 		}
-		out = append(out, fire)
+		if len(turns) == 0 {
+			return nil
+		}
+		moved := map[string]bool{}
+		for _, read := range halves {
+			some, rerr := read(ctx, turns)
+			if rerr != nil {
+				return rerr
+			}
+			maps.Copy(moved, some)
+		}
+		for i, k := range of {
+			t := tallies[k]
+			t.Seat, t.Unit, t.Name = k.seat, k.unit, k.name
+			t.Runs++
+			if moved[turns[i]] {
+				t.Moved++
+			}
+			tallies[k] = t
+		}
+		return nil
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			err = fmt.Errorf("%w (%w)", context.Cause(ctx), err)
+		}
+		return nil, err
 	}
-	return out, nil
+	return slices.SortedFunc(maps.Values(tallies), func(a, b advisor.ScheduleFire) int {
+		return cmp.Or(cmp.Compare(a.Seat, b.Seat), cmp.Compare(a.Unit, b.Unit), cmp.Compare(a.Name, b.Name))
+	}), nil
 }
 
 // moveReads is the read of each half this company runs on the engine, and
@@ -203,30 +231,30 @@ func weekBefore(now time.Time) time.Time {
 	return now.Add(-advisor.Window)
 }
 
-// weekOfFires is every fire sent in the window before now, newest first, read
-// a page at a time back to the window's start; past the bound it is an error.
-func (s Sources) weekOfFires(ctx context.Context, now time.Time) ([]usage.ScheduleRun, error) {
+// weekOfFires hands take every fire sent in the window before now, newest first, a
+// page at a time back to the window's start.
+func (s Sources) weekOfFires(ctx context.Context, now time.Time, take func([]usage.ScheduleRun) error) error {
 	since := weekBefore(now)
 	q := usage.ScheduleRunsQuery{Outcome: string(schedule.OutcomeFired), Limit: firesPage}
-	var out []usage.ScheduleRun
-	for page := 0; page < maxFirePages; page++ {
+	for {
 		runs, more, err := s.Usage.ScheduleRuns(ctx, q)
 		if err != nil {
-			return nil, fmt.Errorf("queries: read the week's fires: %w", err)
+			return fmt.Errorf("queries: read the week's fires: %w", err)
 		}
-		for _, r := range runs {
-			if r.FiredAt.Shown().Before(since) {
-				return out, nil
-			}
-			if !r.FiredAt.Shown().After(now) {
-				out = append(out, r)
-			}
-		}
-		if !more || len(runs) == 0 {
-			return out, nil
+		if len(runs) == 0 {
+			return nil
 		}
 		last := runs[len(runs)-1]
+		in := slices.DeleteFunc(runs, func(r usage.ScheduleRun) bool {
+			at := r.FiredAt.Shown()
+			return at.Before(since) || at.After(now)
+		})
+		if err := take(in); err != nil {
+			return err
+		}
+		if !more || last.FiredAt.Shown().Before(since) {
+			return nil
+		}
 		q.BeforeAt, q.BeforeKey = last.FiredAt.Shown(), last.Key()
 	}
-	return nil, fmt.Errorf("queries: the week holds more than %d fires", firesPage*maxFirePages)
 }

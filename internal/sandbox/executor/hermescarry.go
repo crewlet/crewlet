@@ -480,14 +480,16 @@ func hermesCarryAlone(paths Paths) string {
 // and under the run's own home ([hermesCarryAlone]). An exec's own PATH may hold
 // none, or another. [hermesCarryAnswer] reads it.
 func hermesCarryAsk(paths Paths, args string) string {
-	return "sh -lc " + shellword.Quote("PATH="+shellword.Quote(paths.BinDir())+`:"$PATH"; export PATH`+"\n"+
-		hermesCarryAlone(paths)+"hcarry "+args)
+	return shellword.Login("PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH` + "\n" +
+		hermesCarryAlone(paths) + "hcarry " + args)
 }
 
-// hermesCarryAnswer is what [hermesCarryAsk] answered: its last line, since the
-// profile a login shell reads may print before it.
+// hermesCarryAnswer is what [hermesCarryAsk] answered: the one line `hcarry` prints,
+// past what the login profile printed and before what it prints as the shell ends.
 func hermesCarryAnswer(res sandbox.ExecResult) string {
-	return string(lastLine([]byte(strings.TrimSpace(res.Stdout))))
+	said, _ := shellword.LoginSaid(res.Stdout)
+	answer, _, _ := strings.Cut(said, "\n")
+	return strings.TrimSpace(answer)
 }
 
 // meter is the take's meter of a Hermes archive ([carrier.meter]): no figure.

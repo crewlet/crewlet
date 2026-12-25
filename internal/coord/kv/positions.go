@@ -62,6 +62,20 @@ func (f *FleetStore) Positions(ctx context.Context) ([]coord.NodePositions, erro
 	return out, err
 }
 
+// PositionsOf reads one node's row at its own key: one request, to the bucket's leader.
+func (f *FleetStore) PositionsOf(ctx context.Context, nodeID string) (coord.NodePositions, bool, error) {
+	key := coord.PositionKey(nodeID)
+	entry, err := f.get(ctx, f.positions, key)
+	switch {
+	case errors.Is(err, jetstream.ErrKeyNotFound):
+		return coord.NodePositions{}, false, nil
+	case err != nil:
+		return coord.NodePositions{}, false, unavailable("read a node's log positions", err)
+	}
+	row, err := positionRow(key, entry.Value(), stampOf[coord.InPositions](entry))
+	return row, err == nil, err
+}
+
 // positionRow decodes a node's row, stored at stored.
 func positionRow(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodePositions, error) {
 	var row coord.NodePositions

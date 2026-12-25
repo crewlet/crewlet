@@ -87,7 +87,7 @@ import { MachineUseCard } from "./MachineUse.tsx";
 import { MachineHistoryCard } from "./MachineHistory.tsx";
 import { BoxPodsCard } from "./BoxPods.tsx";
 import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
-import { AwayNodes, AwayNote, AwayTag, NodeOrders } from "./NodeOrders.tsx";
+import { AwayNodes, AwayNote, AwayTag, NodeOrders, NodeStart } from "./NodeOrders.tsx";
 import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
 
 /**
@@ -890,7 +890,14 @@ export function NodeScreen({ id }: { id: string }) {
               </Card>
             </>
           ) : (
-            <GoneNode key={id} id={id} away={away} now={now} none={<NoSuchNode id={id} />} />
+            <GoneNode
+              key={id}
+              id={id}
+              away={away}
+              actions={away && <NodeStart away={away} answer={data} onTold={told} />}
+              now={now}
+              none={<NoSuchNode id={id} />}
+            />
           ))}
       </QueryState>
     </>
@@ -948,6 +955,7 @@ export function NodePeek({ id }: { id: string }) {
                 icon="server"
                 title={id}
                 status={<AwayTag away={away} />}
+                actions={<NodeStart away={away} answer={data} onTold={told} />}
               />
               <AwayNote away={away} now={now} />
             </>

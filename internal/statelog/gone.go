@@ -1,0 +1,294 @@
+package statelog
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"sync"
+	"time"
+)
+
+// PeerStands is where a node's row on the position register stands on one log: what an
+// eviction says of the node it evicts, and what is held against it later ([Standings.Gone]).
+// The zero value is a node with no row, which is a standing like any other.
+type PeerStands struct {
+	StreamCreatedAt time.Time `json:"stream_created_at,omitzero"`
+	Generation      uint32    `json:"generation,omitempty"`
+
+	// Seq and StoredAt name the newest record its rows consumed, and OpenerSeq and
+	// OpenerStoredAt the generation record they have yet to ([Checkpoint.Opener]).
+	Seq            uint64    `json:"seq,omitempty"`
+	StoredAt       time.Time `json:"stored_at,omitzero"`
+	OpenerSeq      uint64    `json:"opener_seq,omitempty"`
+	OpenerStoredAt time.Time `json:"opener_stored_at,omitzero"`
+}
+
+// Same is whether both are one standing, by the sequences and the broker's instants.
+func (p PeerStands) Same(other PeerStands) bool {
+	return p.Generation == other.Generation && p.Seq == other.Seq && p.OpenerSeq == other.OpenerSeq &&
+		sameInstant(p.StreamCreatedAt, other.StreamCreatedAt) && sameInstant(p.StoredAt, other.StoredAt) &&
+		sameInstant(p.OpenerStoredAt, other.OpenerStoredAt)
+}
+
+func sameInstant(a, b time.Time) bool {
+	return a.IsZero() == b.IsZero() && a.Truncate(identityResolution).Equal(b.Truncate(identityResolution))
+}
+
+// PeerReader reads a node's standing off the register as it is now, for the eviction that
+// names it and for whoever judges one. An error is a register that couldn't be read, never a
+// node without a row.
+type PeerReader func(ctx context.Context, node string) (PeerStands, error)
+
+// Register is what [Standings.Gone] asks beside the log: where a peer stands now, and what
+// was already read of the log for it, nil to read it afresh.
+type Register struct {
+	Stands PeerReader
+	Walks  *GoneWalks
+
+	// Passing is whether a reanchor of these rows asks. It makes the generations past them
+	// void, so an eviction written in one of those lets it past nobody: the peer would count
+	// again beside this node.
+	Passing bool
+}
+
+// NodeGate is an eviction or a readmission as [EvictionProbe.Evicts] reads it.
+type NodeGate struct {
+	By     string
+	Evicts bool
+
+	// Stands is where the register had the node when the record was written, nil where the
+	// record doesn't say: an older build's, or one written while the register was unread.
+	Stands *PeerStands
+}
+
+// Gone is whether an eviction lets this node go on without node: re-anchor past it, count its
+// generation as nobody's, do without the rows only it holds. below bounds its records weighed
+// to those under this node's own generation record, once that is on the log; 0 bounds nothing.
+//
+// NOT WHETHER THE EVICTION HOLDS, which every applier decides by the log's order alone
+// ([Standings.Evicted]). A peer that stands past this node may never have applied it, and go on
+// answering writes `applied`. So there it counts only while BOTH hold: by the log, nothing above
+// the eviction was written by the peer or readmits it; by the register, the peer's row is exactly
+// the one the eviction names, which shows what a restore took off the log. ANYTHING ELSE SAYS NO:
+// evicting it again is the way on, one eviction too many at worst, never a write given up unasked.
+func (s *Standings) Gone(ctx context.Context, node string, reg Register, below uint64) (bool, error) {
+	if !s.gated {
+		return false, nil
+	}
+	word, found, err := s.word(ctx, node)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		if word.evicts, err = s.rowsEvict(ctx, node); err != nil {
+			return false, err
+		}
+	}
+	if !word.evicts {
+		return false, nil
+	}
+	row, err := reg.Stands(ctx, node)
+	if err != nil {
+		return false, fmt.Errorf("statelog: read where %s stands on %s: %w", node, s.gates.stream, err)
+	}
+	stood := word.names
+	if !found {
+		last, _, lastErr := s.gates.last(ctx, node)
+		if lastErr != nil {
+			return false, lastErr
+		}
+		stood = last.names
+	}
+	past, err := s.past(ctx, node, row, stood)
+	if err != nil || !past {
+		return err == nil, err
+	}
+	if !found {
+		// ONE THE ROWS READ is still the record that has to name where the peer stood.
+		gates, readErr := s.ordered(ctx)
+		if readErr != nil {
+			return false, readErr
+		}
+		word = gates.standing[s.gates.subject(node)]
+	}
+	// THE CHEAP HALF FIRST: the row differs in nearly every case that is refused.
+	if !word.evicts || word.names == nil || !word.names.Same(row) {
+		return false, nil
+	}
+	gates, err := s.ordered(ctx)
+	if err != nil || gates.cameBack(node, word.seq) {
+		return false, err
+	}
+	if reg.Passing {
+		own := s.cp.At.Generation
+		if s.rebuilt {
+			own = 0
+		}
+		if !gates.left(own, math.MaxUint64).standing[s.gates.subject(node)].evicts {
+			return false, nil
+		}
+	}
+	wrote, err := s.gates.wroteAfter(ctx, node, word, below, reg.Walks)
+	return !wrote && err == nil, err
+}
+
+// past is whether node stands past these rows: by its row, by where its eviction had it, since
+// a register that lost the row can't take that back, or by a generation record of its that
+// they haven't settled.
+func (s *Standings) past(ctx context.Context, node string, row PeerStands, stood *PeerStands) (bool, error) {
+	own := s.cp.At.Generation
+	created, _, _, err := s.gates.log.Span(ctx)
+	if err != nil {
+		return false, fmt.Errorf("statelog: read which stream %s is: %w", s.gates.stream, err)
+	}
+	above := own
+	if s.rebuilt {
+		above = 0
+	}
+	further := func(p PeerStands) bool {
+		switch at := p.StreamCreatedAt; {
+		case at.IsZero():
+			return false
+		case IdentityOf(at, created, true) == StreamSame:
+			return p.Generation > above
+		case IdentityOf(at, s.cp.KeyedTo, true) == StreamSame:
+			return p.Generation > own
+		default:
+			return p.Generation > 0 && at.UnixNano() > s.cp.KeyedTo.UnixNano()
+		}
+	}
+	if further(row) || stood != nil && further(*stood) {
+		return true, nil
+	}
+	gates, err := s.folded(ctx)
+	if err != nil || gates == nil {
+		return false, err
+	}
+	for _, e := range gates.events {
+		if e.opens && e.writer == node && e.gen > above {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// rowsEvict is whether this node's own rows hold node evicted.
+func (s *Standings) rowsEvict(ctx context.Context, node string) (bool, error) {
+	if s.rows == nil {
+		return false, nil
+	}
+	rows, err := s.rows(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if row.NodeID == node {
+			return !row.Back, nil
+		}
+	}
+	return false, nil
+}
+
+// cameBack is whether a gate or generation record above sequence after says that node went on:
+// one it wrote, or a readmission of it, whoever wrote that and whatever became of it.
+func (f foldedGates) cameBack(node string, after uint64) bool {
+	for _, e := range f.events {
+		if e.seq > after && (e.writer == node || !e.opens && !e.evicts && e.node == node) {
+			return true
+		}
+	}
+	return false
+}
+
+// GoneWalks remembers how far each log was read for records of an evicted peer, so that a
+// question asked on every heartbeat reads what came since. Safe for concurrent use; a nil one
+// remembers nothing.
+type GoneWalks struct {
+	mu sync.Mutex
+	at map[string]goneWalk
+}
+
+// goneWalk is one walk: from the eviction at seq from, stored at the instant, to the record
+// at to, and what it found.
+type goneWalk struct {
+	from, to         uint64
+	fromAt, storedAt time.Time
+	wrote            bool
+}
+
+// wroteAfter is whether node wrote any record above gate, its eviction, and below sequence
+// below ([Standings.Gone]).
+//
+// THE WORST CASE is one read of a record for each on the log above the eviction, once: nodes
+// that go on with the peer's rows write there while this one is left behind. It is reached only
+// where the peer's row still is what the eviction names, and walks carries the end of it on.
+func (g gateReader) wroteAfter(ctx context.Context, node string, gate standingRecord, below uint64,
+	walks *GoneWalks) (bool, error) {
+
+	_, first, last, err := g.log.Span(ctx)
+	if err != nil {
+		return false, fmt.Errorf("statelog: read where %s ends: %w", g.stream, err)
+	}
+	key := g.stream + "/" + node
+	walk, err := g.resume(ctx, walks.get(key), gate)
+	if err != nil || walk.wrote {
+		return walk.wrote, err
+	}
+	for seq := max(walk.to+1, first); seq <= last && (below == 0 || seq < below); seq++ {
+		_, payload, stored, held, err := g.log.At(ctx, seq)
+		if err != nil {
+			return false, fmt.Errorf("statelog: read the record at sequence %d of %s: %w", seq, g.stream, err)
+		}
+		if !held {
+			continue
+		}
+		env, err := g.domain.Envelope(payload)
+		if err != nil {
+			return false, fmt.Errorf("statelog: decode the envelope at sequence %d of %s: %w", seq, g.stream, err)
+		}
+		walk.to, walk.storedAt, walk.wrote = seq, stored, env.Writer == node
+		if walk.wrote {
+			break
+		}
+	}
+	walks.put(key, walk)
+	return walk.wrote, nil
+}
+
+// resume is where to go on from: known, where it is of this eviction and the log still holds
+// the record it ended on, or the eviction itself. A restore gives its sequences to others.
+func (g gateReader) resume(ctx context.Context, known goneWalk, gate standingRecord) (goneWalk, error) {
+	fresh := goneWalk{from: gate.seq, to: gate.seq, fromAt: gate.at, storedAt: gate.at}
+	if known.from != gate.seq || !known.fromAt.Equal(gate.at) {
+		return fresh, nil
+	}
+	_, _, stored, held, err := g.log.At(ctx, known.to)
+	if err != nil {
+		return fresh, fmt.Errorf("statelog: read the record at sequence %d of %s: %w", known.to, g.stream, err)
+	}
+	if !held || !stored.Equal(known.storedAt) {
+		return fresh, nil
+	}
+	return known, nil
+}
+
+func (w *GoneWalks) get(key string) goneWalk {
+	if w == nil {
+		return goneWalk{}
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.at[key]
+}
+
+func (w *GoneWalks) put(key string, walk goneWalk) {
+	if w == nil {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.at == nil {
+		w.at = map[string]goneWalk{}
+	}
+	w.at[key] = walk
+}

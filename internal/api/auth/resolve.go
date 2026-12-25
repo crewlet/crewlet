@@ -79,28 +79,32 @@ type BindingDirectory interface {
 var errBindingUnavailable = errors.New("auth: this node could not resolve " +
 	"which seat this credential is bound to")
 
-// principalFor composes the principal a Tier A token acts as, three-valued
-// exactly as a session is: resolved, resolved and refused its seat, or unknown.
+// tokenPrincipal is who a Tier A token is by itself, whatever seat it is bound to.
 //
-// THE ADMIN POSTURE IS APPLIED HERE, at the moment the request is resolved,
-// which is what `api.auth.admin` being a decision-time bound means: nothing
-// was written when it changed, so a node turned to `refuse` clamps admin away
-// on the next request it serves. A token listing admin on a refusing node is
-// refused by `crewlet validate` — this is the second half, for the node whose
-// posture is not the one the document was validated against, which is every
-// node mid-rollout. [iam.AdminPosture.Effective] expands admin into every app
-// BEFORE it clamps, so a founder's `[admin]` keeps the tracker and the
+// THE ADMIN POSTURE IS APPLIED HERE, as the request is resolved, which is what
+// `api.auth.admin` being a decision-time bound means: nothing was written when it
+// changed, so a node turned to `refuse` clamps admin away on the next request it
+// serves. `crewlet validate` refuses a token listing admin on a refusing node; this
+// is for the node whose posture isn't the one its document was validated against,
+// which is every node mid-rollout. [iam.AdminPosture.Effective] expands admin into
+// every app BEFORE it clamps, so a founder's `[admin]` keeps the tracker and the
 // knowledge base on a refusing node.
-func (g *Guard) principalFor(ctx context.Context, entry config.APIToken,
-	proved fleettime.Proved) (iam.Principal, iam.Resolution, *Refusal) {
-
-	p := iam.Principal{
+func (g *Guard) tokenPrincipal(entry config.APIToken) iam.Principal {
+	return iam.Principal{
 		ID:     uuid.NewSHA1(TokenNamespace, []byte(entry.ID)),
 		Login:  iam.TokenLogin(entry.ID),
 		Kind:   iam.KindMachine,
 		Grants: g.admin.Effective(entry.Grants),
 		Stage:  iam.StageActive,
 	}
+}
+
+// principalFor composes the principal a Tier A token acts as, three-valued
+// exactly as a session is: resolved, resolved and refused its seat, or unknown.
+func (g *Guard) principalFor(ctx context.Context, entry config.APIToken,
+	proved fleettime.Proved) (iam.Principal, iam.Resolution, *Refusal) {
+
+	p := g.tokenPrincipal(entry)
 	// PRESENTING THE TOKEN IS THE PROOF, so it is fresh for the step-up
 	// window.
 	//

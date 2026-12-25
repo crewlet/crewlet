@@ -224,8 +224,8 @@ func joinData(tb testing.TB, q *js.Queue, id string) *dataNode {
 	}
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: d, Spec: spec, Log: log,
-		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
-		Signer:  signer, Rows: rows, Fence: fence,
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Signer: signer, Rows: rows, Fence: fence,
 		Gates:  artifactdata.NewGates(db.Replicated().Reader()),
 		Waiter: runner, Voids: runner, Identity: runner, NodeID: id, Admission: reserve,
 		Generation:    func() uint32 { return runner.Committed().Generation },

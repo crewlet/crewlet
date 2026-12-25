@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/browser/hostreach"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
@@ -46,12 +47,12 @@ func browserReq(turnID string, cell Placement) LaunchRequest {
 	return req
 }
 
-// ensureAnswers has box answer ensure with stdout, and every other command
+// ensureAnswers has box answer ensure with stdout past its login profile, and every other command
 // with an empty success.
 func ensureAnswers(box *FakeSandbox, stdout string) {
 	box.ExecFunc = func(_ context.Context, cmd string, _ ExecOptions) (ExecResult, error) {
 		if cmd == boxhelper.EnsureCommand(box.Home()) {
-			return ExecResult{Stdout: stdout}, nil
+			return ExecResult{Stdout: shellword.LoginAnswer(stdout)}, nil
 		}
 		return ExecResult{}, nil
 	}
@@ -259,7 +260,7 @@ func TestABoxThatMayReachItsHostsLoopbackNeverRunsEnsure(t *testing.T) {
 	cases := map[string]tc{
 		"another kernel":  {reach: printing(hostreach.Answer(otherKernel)), cause: browser.CauseAnotherKernel},
 		"nothing printed": {reach: printing(""), cause: browser.CauseUnchecked},
-		"a held dial": {reach: printing("crewlet-browser-reach/1 kernel=" + string(FakeKernel) + " held\n"),
+		"a held dial": {reach: printing(shellword.LoginAnswer("crewlet-browser-reach/1 kernel=" + string(FakeKernel) + " held\n")),
 			cause: browser.CauseUnchecked},
 		"no kernel to say": {kernelless: true, cause: browser.CauseUnchecked},
 	}
@@ -740,7 +741,7 @@ func TestEnsureRunsWithTheRunsEnvironmentInTheBoxsHome(t *testing.T) {
 			mu.Lock()
 			got = append(got, opts)
 			mu.Unlock()
-			return ExecResult{Stdout: readyEnsure}, nil
+			return ExecResult{Stdout: shellword.LoginAnswer(readyEnsure)}, nil
 		}
 	}
 	req := browserReq("t1", Container)
@@ -886,7 +887,7 @@ func TestEnsureRunsAfterTheBoxIsReadyAndBeforeTheHarness(t *testing.T) {
 				note("read")
 			case boxhelper.EnsureCommand(box.Home()):
 				note(fmt.Sprintf("ensure after %d starts", len(rig.runner.Started())))
-				return ExecResult{Stdout: readyEnsure}, nil
+				return ExecResult{Stdout: shellword.LoginAnswer(readyEnsure)}, nil
 			}
 			return ExecResult{}, nil
 		}

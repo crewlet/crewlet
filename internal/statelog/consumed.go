@@ -15,6 +15,9 @@ import (
 // own newest record. A position cannot say, since a restored log gives it to another
 // record, and neither can the operation ledger, which forgets. The rows hold a history
 // from its start, so the newest one answers for all before it.
+//
+// WHO IS EVICTED IS ASKED RECORD BY RECORD ([Standings.settled]), of any age: a broker comes
+// back from a copy older than the last trim too. So those records are named for good.
 
 // ConsumedRecord names one record of one history: where these rows consumed it, and
 // the broker's instant for it.
@@ -41,33 +44,56 @@ const (
 		WHERE stream = ? AND position < ? ORDER BY position DESC LIMIT 1`
 	consumedInSQL = `SELECT 1 FROM statelog_consumed WHERE stream = ? AND position >= ? AND position < ? LIMIT 1`
 
-	// purgeConsumedSQL keeps the newest row at or below the bound. A log can end in
-	// barriers alone, and a node the trim waited for may hold nothing newer.
+	// purgeConsumedSQL keeps the newest row at or below the bound, since a log can end in
+	// barriers alone, and a node the trim waited for may hold nothing newer. And every
+	// gate's ([consumedName]).
 	purgeConsumedSQL = `DELETE FROM statelog_consumed WHERE rowid IN (
 		SELECT rowid FROM statelog_consumed
 		WHERE stream = ? AND position < (
 			SELECT position FROM statelog_consumed
 			WHERE stream = ? AND position <= ? ORDER BY position DESC LIMIT 1)
+			AND gate = 0
 		ORDER BY position LIMIT ?)`
 )
 
 // holdsRecord is whether consuming rec leaves the rows holding it: not a record of the
 // framework's own, nor one a reanchor made void ([Runner.applyOne]).
 func (r *Runner) holdsRecord(rec Record) bool {
-	_, void := r.reanchors.voids(rec.Gen, rec.Position.Seq)
+	_, void := r.reanchors.voids(rec.Gen, rec.Position.Seq, r.domain.NodeGate(rec.Envelope))
 	return r.domain.ClaimsIdentity() && !frameworkRecord(rec.Subject.Kind) && !void
 }
 
+// consumedName is one record the rows are to name. A GATE'S IS KEPT FOR GOOD: an eviction, a
+// readmission or a generation record, which operators write one at a time.
+type consumedName struct {
+	Record
+	gate bool
+}
+
+// nameOf is rec as the rows name it.
+func (r *Runner) nameOf(rec Record) consumedName {
+	name := consumedName{Record: rec, gate: r.domain.NodeGate(rec.Envelope)}
+	if probe, gated := r.domain.(EvictionProbe); gated && !name.gate {
+		opens, keeps := probe.Generations().GenerationSubject(rec.Gen)
+		name.gate = keeps && rec.Subject == opens
+	}
+	return name
+}
+
 // writeConsumed names the records of one transaction, in it.
-func (t tables) writeConsumed(ctx context.Context, tx *sql.Tx, held []Record, maxVariables int) error {
+func (t tables) writeConsumed(ctx context.Context, tx *sql.Tx, held []consumedName, maxVariables int) error {
 	if len(held) == 0 {
 		return nil
 	}
 	if _, err := store.InsertRows(ctx, tx, maxVariables,
-		`INSERT INTO statelog_consumed (stream, position, stored_at) VALUES`, `(?, ?, ?)`,
-		`ON CONFLICT (stream, position) DO UPDATE SET stored_at = excluded.stored_at`,
+		`INSERT INTO statelog_consumed (stream, position, stored_at, gate) VALUES`, `(?, ?, ?, ?)`,
+		`ON CONFLICT (stream, position) DO UPDATE SET stored_at = excluded.stored_at, gate = excluded.gate`,
 		len(held), func(i int) []any {
-			return []any{t.stream, held[i].Position.Packed(), encodeInstant(held[i].StoredAt)}
+			gate := 0
+			if held[i].gate {
+				gate = 1
+			}
+			return []any{t.stream, held[i].Position.Packed(), encodeInstant(held[i].StoredAt), gate}
 		}); err != nil {
 		return fmt.Errorf("statelog: name the %d records consumed on %s: %w", len(held), t.stream, err)
 	}
@@ -85,6 +111,21 @@ func (t tables) consumedAt(ctx context.Context, tx *sql.Tx, p Position) (time.Ti
 		return time.Time{}, fmt.Errorf("statelog: read the record consumed at %s: %w", p, err)
 	}
 	return decodeInstant(stored), nil
+}
+
+// consumedRecord is whether the rows consumed the record at seq that the broker stored at the
+// instant, at whichever generation up to upTo they then stood.
+func (t tables) consumedRecord(ctx context.Context, tx *sql.Tx, upTo uint32, seq uint64, at time.Time) (bool, error) {
+	for gen := int64(upTo); gen >= 0; gen-- {
+		stored, err := t.consumedAt(ctx, tx, Position{Stream: t.stream, Generation: uint32(gen), Seq: seq})
+		if err != nil {
+			return false, err
+		}
+		if !stored.IsZero() && SameRecord(stored, at) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // consumedIn is whether the rows name a record consumed at generation gen.
@@ -224,9 +265,10 @@ func holdsInFile(ctx context.Context, path string, domains map[string]Registered
 }
 
 // PurgeConsumed removes the names of the records before the newest one at or below
-// trimmed, and reports how many went. trimmed is the last record a trim was licensed to
-// remove: every node it counted had consumed the log up to there, so the newest record any
-// of them holds is that one or a later one. A node it did not count can be told no.
+// trimmed, the gates' excepted, and reports how many went. trimmed is the last record a trim
+// was licensed to remove: every node it counted had consumed the log up to there, so the
+// newest record any of them holds is that one or a later one. A node it did not count can be
+// told no.
 func (r *Runner) PurgeConsumed(ctx context.Context, trimmed Position) (int64, error) {
 	if !r.domain.ClaimsIdentity() {
 		return 0, nil

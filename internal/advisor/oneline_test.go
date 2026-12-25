@@ -99,10 +99,7 @@ func TestEveryFindingLeadsWithOneShortLine(t *testing.T) {
 		paused = append(paused, PausedSeat{Handle: "app", Name: "App", Failure: kind})
 	}
 	oom := EndedRun{Seat: "app", Kind: types.ExecutorErrorOutOfMemory}
-	fires := make([]ScheduleFire, minUnproductiveFires)
-	for i := range fires {
-		fires[i] = ScheduleFire{Seat: "pm", Name: "standup"}
-	}
+	fires := []ScheduleFire{{Seat: "pm", Name: "standup", Runs: minUnproductiveFires}}
 	ev := Evidence{Until: now, Backup: Backup{Standing: true, Logs: 3}, Paused: paused,
 		Runs: []EndedRun{oom, oom}, Fires: fires,
 		Skips:    []ScheduleSkip{{Seat: "pm", Name: "standup", Target: "pm", Runs: 2}},

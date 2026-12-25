@@ -656,6 +656,10 @@ type Eviction struct {
 	// eviction needs.
 	By string `json:"by,omitempty"`
 
+	// Stands is where the evicted node stood as this was written ([statelog.Standings.Gone]).
+	// An older build applies the record without it.
+	Stands *statelog.PeerStands `json:"stands,omitempty"`
+
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
@@ -674,6 +678,9 @@ type Generation struct {
 	// build that doesn't say, and GivenUp whose rows the operator accepted losing ([statelog.Decided]).
 	From    []uint32           `json:"from,omitempty"`
 	GivenUp []statelog.GivenUp `json:"given_up,omitempty"`
+
+	// Gates is what it says of the node gates on its log ([statelog.Decided]).
+	Gates statelog.DecidedGates `json:"gates,omitzero"`
 }
 
 // The encode/decode pairs follow [jsoncarry]'s rule: a decode keeps what it

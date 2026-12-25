@@ -40,6 +40,7 @@ advisordomain.Eviction.evicted_at
 advisordomain.Eviction.evicted_by
 advisordomain.Eviction.node_id
 advisordomain.Eviction.readmitted
+advisordomain.Eviction.stands
 advisordomain.Explanation.episode
 advisordomain.Explanation.text
 advisordomain.Explanation.verdict_digest
@@ -247,7 +248,22 @@ op request
 op revise
 op trimmed
 op write
+statelog.CarriedEviction.at
+statelog.CarriedEviction.by
+statelog.CarriedEviction.lost
+statelog.CarriedEviction.node
+statelog.CarriedEviction.older
+statelog.DecidedGates.back
+statelog.DecidedGates.evicted
+statelog.DecidedGates.since
+statelog.DecidedGates.through
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+statelog.PeerStands.generation
+statelog.PeerStands.opener_seq
+statelog.PeerStands.opener_stored_at
+statelog.PeerStands.seq
+statelog.PeerStands.stored_at
+statelog.PeerStands.stream_created_at

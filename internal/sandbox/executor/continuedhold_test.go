@@ -9,6 +9,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // A RUN THAT CONTINUES A SESSION ASKS ITS HOLD UNDER EITHER TOKEN, for every harness
@@ -77,7 +78,7 @@ func routedUnderEitherToken(t *testing.T, runner *executor.Runner, route string,
 		case strings.Contains(cmd, "uname -sm"): // which picks the box's note helper
 			return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
 		case strings.Contains(cmd, "for mfp in"): // where the harness starts, by which its notes' place goes
-			return sandbox.ExecResult{Stdout: "R" + sandbox.DefaultHome + "/work\x00"}, nil
+			return sandbox.ExecResult{Stdout: shellword.LoginAnswer("R" + sandbox.DefaultHome + "/work\x00")}, nil
 		}
 		return sandbox.ExecResult{}, nil
 	}

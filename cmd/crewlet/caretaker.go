@@ -17,15 +17,13 @@ import (
 )
 
 // runCaretaker is `crewlet caretaker`, which answers for a node from an engine that failed
-// to the next one, until its parent process lets it go ([engineparent]). told is what that
-// one says of the engine.
+// to the next one: until its parent process lets it go ([engineparent]), or somebody has the
+// node restarted. told is what that one says of the engine.
 //
 // IT HOLDS NOTHING ANYBODY WAITS FOR but the node's claim: no store, no member of the broker,
 // no presence. So a command that works while the engine is down works beside it, and no peer
 // takes the node for one that runs.
-func runCaretaker(args []string, told io.Reader, stderr io.Writer, bind bindFunc,
-	parent engineparent.Parent,
-) error {
+func runCaretaker(args []string, told io.Reader, stderr io.Writer, bind bindFunc, parent caretakerParent) error {
 	if !parent.Beside() {
 		return errors.New("`crewlet run` starts this command by itself, while its engine can't run")
 	}
@@ -47,21 +45,37 @@ func runCaretaker(args []string, told io.Reader, stderr io.Writer, bind bindFunc
 		// Each empty where nothing answers there.
 		"addr", c.listeners.api.addr(), "public_addr", c.listeners.public.addr(),
 		"artifacts_addr", c.listeners.artifacts.addr(),
-		"detail", "this node's engine can't run and is started again by itself; until then /health and "+
-			"/ready answer 503 engine_failed, and so does every route the node serves")
+		"detail", "this node's engine can't run. It is started again by itself, or at once when the node is "+
+			"told to restart; until then /health and /ready answer 503 engine_failed, and so does every "+
+			"route the node serves")
 	if err != nil {
 		log.Warn("engine_failure_not_answered", "error", err.Error(),
 			"detail", "nothing says for this node there that its engine failed: a caller finds nobody")
 	}
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case <-c.restartAsked():
+	}
+	restarts := false
 	select {
 	case <-parent.Stopped():
 		c.leave(starts())
 	default:
-		// By a signal of its own, which whoever stops the node sent its parent too.
-		c.leave(false)
+		// NOT BY A SIGNAL OF ITS OWN, which whoever stops the node sent its parent too.
+		restarts = ctx.Err() == nil
+		c.leave(restarts)
 	}
-	return nil
+	if !restarts {
+		return nil
+	}
+	return parent.Again()
+}
+
+// caretakerParent is the parent process a caretaker ends for ([engineparent.Parent]).
+type caretakerParent interface {
+	Beside() bool
+	Stopped() <-chan struct{}
+	Again(args ...string) error
 }
 
 // caretaker is what stands in for a node's engine: on the node's listeners, for whoever asks
@@ -71,6 +85,14 @@ type caretaker struct {
 	node      *engine.FailedNode
 	// ends undo what was taken for the two, the last of them first.
 	ends []func()
+}
+
+// restartAsked is closed once the node was told to restart.
+func (c *caretaker) restartAsked() <-chan struct{} {
+	if c.node == nil {
+		return nil
+	}
+	return c.node.RestartAsked()
 }
 
 // leave ends it. starts is whether the engine is started now, rather than the node stopped.
@@ -117,16 +139,16 @@ func standIn(ctx context.Context, flags *nodeFlags, failed engineparent.Waiting,
 		log.Warn("node_unkept", "error", unkept.Error(),
 			"detail", "what stands in for this node's engine does so without the lock beside its store")
 	}
+	c.node = engine.NewFailedNode(boot, nodeID, coord.NodeFailure{Error: failed.Error, Version: failed.Version,
+		Tries: failed.Tries, Since: failed.Since.UTC(), NextTry: failed.Next.UTC()})
 	if boot.API.Port != 0 {
 		var surface *api.Boot
-		if surface, err = api.NewStandIn(boot, nodeID, failed); err == nil {
+		if surface, err = api.NewStandIn(boot, nodeID, failed, c.node); err == nil {
 			c.listeners, err = openListeners(ctx, boot, nodeID, surface, bind, log)
 			c.ends = append(c.ends, func() { c.listeners.close(context.WithoutCancel(ctx), log) })
 		}
 	}
 	// WHETHER OR NOT ANYBODY CAN ASK HERE, the rest of the fleet is told.
-	c.node = engine.NewFailedNode(boot, nodeID, coord.NodeFailure{Error: failed.Error, Version: failed.Version,
-		Tries: failed.Tries, Since: failed.Since.UTC(), NextTry: failed.Next.UTC()})
 	c.node.Start(ctx)
 	return c, err
 }

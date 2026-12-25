@@ -1373,9 +1373,9 @@ type GenerationHolders struct {
 	Evicted uint32
 
 	// Runs is whether a node runs, and Openers who wrote the records that opened
-	// generations past above, looked for as far as through ([GenerationOpeners]).
+	// generations past above ([GenerationOpeners]).
 	Runs    func(ctx context.Context, node string) (bool, error)
-	Openers func(ctx context.Context, above, through uint32) (map[uint32]string, error)
+	Openers func(ctx context.Context, above uint32) (map[uint32]string, error)
 }
 
 // RecheckPassed re-derives who holds the generation a passed verdict names, given who
@@ -1399,7 +1399,7 @@ func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (chan
 	next.holder, next.vanished, next.unread = passedByEvicted, false, failures{}
 	attempt := held.holder == passedByOwnAttempt
 	if attempt || now.Fleet < held.fleet && now.Evicted < held.fleet {
-		openers, err := now.Openers(ctx, own, held.fleet)
+		openers, err := now.Openers(ctx, own)
 		if err != nil {
 			return false, false, fmt.Errorf("statelog: read who opened the generations of %s past %d: %w",
 				r.spec.Name, own, err)
@@ -2653,7 +2653,8 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 // applyRun commits as much of run as the budget allows, then does the four
 // things that must happen after the commit, in order.
 func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([]Record, error) {
-	var consumed, held []Record
+	var consumed []Record
+	var held []consumedName
 	var committedAt Position
 	var committedRecord, newest time.Time
 	var tally results
@@ -2708,7 +2709,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 				}
 			}
 
-			void, isVoid := r.reanchors.voids(rec.Gen, rec.Position.Seq)
+			void, isVoid := r.reanchors.voids(rec.Gen, rec.Position.Seq, r.domain.NodeGate(rec.Envelope))
 			switch {
 			case isVoid:
 				// THE REANCHORS' RULES BEFORE EVERY OTHER ARM: a generation one abandoned,
@@ -2794,7 +2795,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 
 			consumed = append(consumed, rec)
 			if r.holdsRecord(rec) {
-				held = append(held, rec)
+				held = append(held, r.nameOf(rec))
 			}
 			highWater = rec.Position
 			switch {
@@ -3044,13 +3045,13 @@ func (r *Runner) announce(ctx context.Context, notes []applyNote) {
 }
 
 // Voided reports whether this applier drops a record stamped with generation gen
-// at sequence seq under a rule a reanchor made (abandoned or
+// at sequence seq, a node gate or not, under a rule a reanchor made (abandoned or
 // overtaken), and which: the rules applyOne asks ([Voids]).
-func (r *Runner) Voided(gen uint32, seq uint64) (Reason, bool) {
+func (r *Runner) Voided(gen uint32, seq uint64, nodeGate bool) (Reason, bool) {
 	r.mu.Lock()
 	reanchors := r.reanchors
 	r.mu.Unlock()
-	return reanchors.voids(gen, seq)
+	return reanchors.voids(gen, seq, nodeGate)
 }
 
 // gatedRecord says that a durable record applies nowhere, and under which gate.

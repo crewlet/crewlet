@@ -64,7 +64,7 @@ func (a *Applier) applyInvalidation(ctx context.Context, tx *sql.Tx, at applyCon
 // BOTH BOUNDARIES ARE THIS RECORD'S OWN POSITION ([Eviction] says why neither
 // is a payload field). A readmission is an INVERSE COMMIT, not a delete, so an
 // evict-readmit-evict history survives a replay rather than reading as one
-// long absence; readmitting a node never evicted changes no row.
+// long absence.
 func (a *Applier) applyEviction(ctx context.Context, tx *sql.Tx, at applyContext) (int, error) {
 	if at.record.Op != OpEviction {
 		return 0, fmt.Errorf("iamdomain: the record at %s is op %q on an "+
@@ -82,36 +82,9 @@ func (a *Applier) applyEviction(ctx context.Context, tx *sql.Tx, at applyContext
 			"there is nothing for the gate to drop", at.position)
 	}
 	if eviction.Readmit {
-		result, execErr := tx.ExecContext(ctx, `
-			UPDATE iam_evictions
-			SET readmitted_position = ?, version = ?
-			WHERE node_id = ? AND version < ?`,
-			at.packed, at.packed, node, at.packed)
-		if execErr != nil {
-			return 0, fmt.Errorf("iamdomain: readmit node %s at %s: %w",
-				node, at.position, execErr)
-		}
-		written, _ := result.RowsAffected()
-		return int(written), nil
+		return evictions.Readmit(ctx, tx, at.position, node, at.brokerAt)
 	}
-	result, err := tx.ExecContext(ctx, `
-		INSERT INTO iam_evictions
-			(node_id, at, by, from_position, readmitted_position, version)
-		VALUES (?, ?, ?, ?, NULL, ?)
-		ON CONFLICT(node_id) DO UPDATE SET
-			at                  = excluded.at,
-			by                  = excluded.by,
-			from_position       = excluded.from_position,
-			readmitted_position = NULL,
-			version             = excluded.version
-		WHERE excluded.version > iam_evictions.version`,
-		node, at.unix(), eviction.By, at.packed, at.packed)
-	if err != nil {
-		return 0, fmt.Errorf("iamdomain: record the eviction of node %s: %w",
-			node, err)
-	}
-	written, _ := result.RowsAffected()
-	return int(written), nil
+	return evictions.Evict(ctx, tx, at.position, node, eviction.By, at.brokerAt)
 }
 
 // applyGeneration writes a reanchor's audit row: what a recovery replay
@@ -141,7 +114,8 @@ func (a *Applier) applyGeneration(ctx context.Context, tx *sql.Tx, at applyConte
 			generation.Generation, err)
 	}
 	written, _ := result.RowsAffected()
-	return int(written), nil
+	carried, err := evictions.Carry(ctx, tx, at.position, generation.Gates)
+	return int(written) + carried, err
 }
 
 // encodeGrants renders a grant list for a column, KEEPING A GRANT THIS BUILD

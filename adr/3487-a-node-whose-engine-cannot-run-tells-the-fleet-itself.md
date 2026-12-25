@@ -12,6 +12,9 @@
   - `internal/queue/jetstream/jetstreamtest.TestANodeWhoseEngineIsDownReachesTheFleetAsAGuest`
   - `cmd/crewlet.TestTheFleetHearsFromWhatStandsInForAnEngine`
   - `internal/e2e.TestAFleetOfThree`
+  - `internal/engine.TestAFailedNodeIsRestartedByWhoeverAsks`
+  - `internal/engine.TestAFailedNodeTakesOrdersForAsLongAsItAnswersForItself`
+  - `internal/api.TestNobodyElseHasAFailedNodeStarted`
 - **Measured:** three servers of a release build on linux/amd64. One whose start fails was said to be failing by another 0.2 s after it was started. What stands in for its engine holds 13 to 14 MiB of anonymous memory, and 12 over a leaf's link.
 - **Tag-status:** unreleased
 
@@ -24,6 +27,14 @@ the node on the fleet's record of the nodes away
 failed, why, how often, and when it is tried again. So every other node can say it,
 and none is restarted meanwhile. An engine with nothing beside it says it once, as
 it ends.
+
+It takes one order meanwhile, a restart: whoever has put right what the engine
+failed at has the next one started at once. Another node passes it on as it does
+to one that runs, or an administrator of the node's own gives it at the node's
+address. Nothing is judged first. The node is down already, so nobody has to spare
+it, and the start itself says what is still wrong. It comes back in the mode it was
+last asked for unless the order names another, and once the order is taken the
+record says that the node restarts, and no longer what its last engine failed at.
 
 It reaches the record as a guest of the fleet's broker, with the node's own keys and
 over the way that the node's own file gives. For a member of the cluster that is a
@@ -60,7 +71,12 @@ often what can't start.
 **Its absence** says that something is wrong, and not whether the machine is gone or
 somebody left a line of a file half edited.
 
+**An order of its own to start the engine** would have whoever gives it find out first
+whether one runs, and be wrong a moment later. A restart is right either way.
+
+**Trying again as soon as the node's file changes** would start an engine on a file
+somebody has half written, and never where a disk or a key was what was wrong.
+
 ## What this does not decide
 
-How a person has such a node tried at once, or stops it. Who is told of it without
-asking.
+How a person stops such a node. Who is told of it without asking.

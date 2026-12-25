@@ -254,7 +254,7 @@ func nodeOn(t testing.TB, log *js.DomainLog, id string) *node {
 	records := statelog.VerifiedLog{Log: log, Verifier: testVerifier(t)}
 	pub, err := statelog.NewPublisher(statelog.Deps{
 		Domain: gitlet.Domain{}, Spec: gitlet.Domain{}.Stream(), Log: log,
-		Signer: testSigner(t), Records: records,
+		Signer: testSigner(t), Standings: log, Peers: statelogtest.NoPeers, Records: records,
 		Rows: rows, Fence: fence, Gates: gitlet.NewGates(db.Reader()),
 		Waiter: waiter, Voids: waiter, Identity: waiter, NodeID: id,
 		Admission: reserve, Generation: func() uint32 { return 0 },
@@ -614,7 +614,7 @@ func (w *testWaiter) StreamIdentity() error { return nil }
 func (w *testWaiter) Truncated() error      { return nil }
 
 // Voided voids nothing: no generation is ever abandoned here.
-func (w *testWaiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (w *testWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 func (w *testWaiter) WaitReached(ctx context.Context, p statelog.Position) error {
 	for {

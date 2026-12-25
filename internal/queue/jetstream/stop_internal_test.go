@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/events"
@@ -272,11 +273,11 @@ func (m returnedMsg) Nak() error { *m.did = append(*m.did, "message handed back"
 // return is an answer the broker has to take. The connection stays open through them
 // all.
 //
-// Mutations: wait for the loops once, or for the keeps before the pulls alone, or ask
-// about the answers before either, and the one that began behind is closed under.
+// Mutations: wait for the loops once, or for the keeps before the pulls alone, or for
+// the answers before either, and the one that began behind is closed under.
 func TestAStopWaitsForEachThingTheOneBeforeLeft(t *testing.T) {
 	t.Parallel()
-	q := openForTest(t, Config{})
+	q := answering(t)
 	a := &attachment{q: q, done: make(chan struct{})}
 	q.mu.Lock()
 	q.retired[a] = struct{}{}
@@ -297,7 +298,9 @@ func TestAStopWaitsForEachThingTheOneBeforeLeft(t *testing.T) {
 			q.keeping.Begin()
 			q.ending.End()
 		case 5:
-			q.answered.record(pullKey{"KEPT", "ada"}, "$JS.ACK.KEPT.ada.1.7.4.1798.0")
+			if err := q.answers.settle(nobody, time.Now().Add(time.Hour), nobodysDelivery, server.AckAck); err != nil {
+				t.Errorf("settle: %v", err)
+			}
 			q.keeping.End()
 		}
 	}

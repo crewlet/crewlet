@@ -91,6 +91,7 @@ type wakeSealBody struct {
 	Earlier      []steer.EarlierRun `json:"earlier"`
 	Meet         string             `json:"meet"`
 	Seq          int                `json:"seq"`
+	MeetSince    int                `json:"meet_since"`
 
 	Happened *types.NotificationEvent `json:"happened,omitempty"`
 }
@@ -125,7 +126,8 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 			HandedOver: w.HandedOver, Brief: w.Brief, Text: w.Text, Cut: w.Cut, Relation: w.Relation,
 			OtherPin: w.OtherPin, Name: w.Name, Platform: w.Platform, Account: w.Account,
 			WritesFor: w.WritesFor, RunsFor: w.RunsFor,
-			Message: w.Message, Earlier: w.Earlier, Meet: w.Meet, Seq: w.Seq, Happened: w.Happened,
+			Message: w.Message, Earlier: w.Earlier, Meet: w.Meet, Seq: w.Seq, MeetSince: w.MeetSince,
+			Happened: w.Happened,
 		})
 		if marshalErr != nil {
 			return sandbox.SealedWake{}, fmt.Errorf("engine: sealing wake %s to turn %s: %w", w.ID, turnID,
@@ -181,8 +183,8 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 		Given: body.Given, HandedOver: body.HandedOver, Brief: body.Brief, Text: body.Text, Cut: body.Cut,
 		Relation: body.Relation, OtherPin: body.OtherPin, Name: body.Name,
 		Platform: body.Platform, Account: body.Account, WritesFor: body.WritesFor, RunsFor: body.RunsFor,
-		Message: body.Message, Earlier: body.Earlier, Meet: body.Meet, Seq: body.Seq, Happened: body.Happened,
-		HandedBack: sealed.HandedBack != nil, Answered: sealed.Answered}, true
+		Message: body.Message, Earlier: body.Earlier, Meet: body.Meet, Seq: body.Seq, MeetSince: body.MeetSince,
+		Happened: body.Happened, HandedBack: sealed.HandedBack != nil, Answered: sealed.Answered}, true
 }
 
 // wakeUnverified says once that a wake on turnID's record does not open.

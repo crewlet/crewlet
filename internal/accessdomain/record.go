@@ -22,6 +22,7 @@ import (
 var versionedFields = statelog.RecordFields{
 	{Name: "Subject.Kind verdict", Path: []string{"subject", "k"}, Equals: string(KindVerdict)},
 	{Name: "Subject.Kind growth", Path: []string{"subject", "k"}, Equals: string(KindGrowth)},
+	statelog.GatesField(string(OpGeneration)),
 }
 
 // OpKind is what a record does.

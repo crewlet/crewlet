@@ -77,7 +77,7 @@ func codexPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poin
 	if err != nil {
 		return sandbox.BoxPoint{}, err
 	}
-	res, err := box.Exec(ctx, sandbox.BoundedInBox("sh -lc "+shellword.Quote(script), wait),
+	res, err := box.Exec(ctx, sandbox.BoundedInBox(shellword.Login(script), wait),
 		sandbox.ExecOptions{Env: ask.Env, TimeoutSec: codexPointWait.Seconds()})
 	defer clearPointAnswers(ctx, box, paths.CodexPoint())
 	if err != nil {
@@ -89,7 +89,8 @@ func codexPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poin
 	}
 	release := ask.Release
 	if release == "" {
-		for l := range strings.Lines(res.Stdout) {
+		answer, _ := shellword.LoginSaid(res.Stdout)
+		for l := range strings.Lines(answer) {
 			if said, ok := strings.CutPrefix(l, codexPointRelease); ok {
 				release = releaseOf(said)
 				break
