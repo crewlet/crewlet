@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	apiOperator "github.com/crewlet/crewlet/internal/api/operator"
@@ -143,7 +144,8 @@ func (a *App) auditNodeOrder(r *http.Request, node string, order engine.NodeOrde
 // EACH HAS ITS OWN CODE because each asks something else of the person: a name to put
 // right, a node to wait for, one to force past, or an answer to read before asking
 // again. The two 503s wait an election ([statelog.ElectionRetryHint]): what couldn't be
-// read or reached is the broker's, or behind it.
+// read or reached is the broker's, or behind it, and a person is told that rather than the
+// chain of errors it came as ([builtin.ConditionSentence]), which the log has.
 func RenderNodeRefusal(err error) (FleetRefusal, bool) {
 	refuse := func(status int, code httpjson.Code, detail, hint string) (FleetRefusal, bool) {
 		out := FleetRefusal{Status: status, Code: code, Fields: httpjson.Detail{"detail": detail, "hint": hint}}
@@ -158,6 +160,12 @@ func RenderNodeRefusal(err error) (FleetRefusal, bool) {
 		out, known := refuse(status, code, detail, hint)
 		out.Fields["actions"] = []statelog.GateAction{statelog.GateWait, statelog.GateForce}
 		return out, known
+	}
+	unreached := func() string {
+		if said, passes := builtin.ConditionSentence(err); passes {
+			return said
+		}
+		return err.Error()
 	}
 	const forced = "wait for it, or force the order to go all the same"
 	var away *engine.OthersAway
@@ -197,10 +205,10 @@ func RenderNodeRefusal(err error) (FleetRefusal, bool) {
 		return refuse(http.StatusConflict, httpjson.CodeNodeRestarted, err.Error(),
 			"look at how it is now, and ask again if you still want it")
 	case errors.Is(err, engine.ErrNodeUndecided):
-		return forceable(http.StatusServiceUnavailable, httpjson.CodeNodeUndecided, err.Error(),
+		return forceable(http.StatusServiceUnavailable, httpjson.CodeNodeUndecided, unreached(),
 			"ask again, or force the order to go without knowing")
 	case errors.Is(err, engine.ErrNodeNotAsked):
-		return refuse(http.StatusServiceUnavailable, httpjson.CodeNodeNotAsked, err.Error(),
+		return refuse(http.StatusServiceUnavailable, httpjson.CodeNodeNotAsked, unreached(),
 			"ask again, or ask the node itself at its own address")
 	case errors.Is(err, engine.ErrNodeUnanswered):
 		return refuse(http.StatusGatewayTimeout, httpjson.CodeNodeUnanswered, err.Error(),

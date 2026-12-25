@@ -100,11 +100,12 @@ func TestAnOrderReachesTheEngineAsItWasAsked(t *testing.T) {
 // EVERY REFUSAL SENDS A PERSON SOMEWHERE OF ITS OWN and leaves a record that says so. One
 // nobody answered isn't a refusal: the node may be doing it, and a record that calls it
 // refused hides what stopped the node. ONE THAT FORCING GETS PAST says so, and no other: a
-// surface offers what the refusal names.
+// surface offers what the refusal names. A FLEET THAT DOESN'T ANSWER is said in words, not in
+// the errors its stores answer with.
 //
 // Mutation: answer two of them alike; record an unanswered order as refused; send a 503
-// without its wait; offer forcing for a node that is starting, or not for one the broker
-// needs.
+// without its wait, or with the store's own error; offer forcing for a node that is starting,
+// or not for one the broker needs.
 func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 	t.Parallel()
 	seam, audit, b := &fakeFleetNodes{}, &operateAudit{}, closedPosture()
@@ -141,6 +142,10 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 			types.AuditRefused, "node_undecided"},
 		{wrapped(engine.ErrNodeNotAsked), http.StatusServiceUnavailable, "node_not_asked", "why",
 			types.AuditRefused, "node_not_asked"},
+		{fmt.Errorf("%w: %w", engine.ErrNodeUndecided, coord.ErrUnavailable), http.StatusServiceUnavailable,
+			"node_undecided", "This node couldn't reach the rest of the fleet.", types.AuditRefused, "node_undecided"},
+		{fmt.Errorf("%w: %w", engine.ErrNodeNotAsked, coord.ErrUnavailable), http.StatusServiceUnavailable,
+			"node_not_asked", "This node couldn't reach the rest of the fleet.", types.AuditRefused, "node_not_asked"},
 		{wrapped(engine.ErrNodeUnanswered), http.StatusGatewayTimeout, "node_unanswered", "why", types.AuditUnknown, ""},
 		{errors.New("the disk is full"), http.StatusInternalServerError, "node_order_failed", "The disk is full",
 			types.AuditFailed, ""},
