@@ -806,7 +806,7 @@ func TestEveryFieldALaunchHandsItsBoxIsAccountedFor(t *testing.T) {
 	}{
 		{Opening{}, map[string]string{"Servers": inSet, "Token": inSet, "Steer": url, "Hold": url, "Memory": url,
 			"SkillLoads": url, "Browser": url, "Fresh": inSet}},
-		{Given{}, map[string]string{"Env": inSet, "Setup": inSet, "MCPServers": inSet, "Secrets": inSet, "SignInID": ids,
+		{Given{}, map[string]string{"Env": inSet, "Setup": inSet, "MCPServers": inSet, "Secrets": inSet, "Issued": inner, "SignInID": ids,
 			"EntryVars": ids, "HomePaths": paths}},
 		{MCPServer{}, map[string]string{"Name": ids, "Transport": ids, "Command": ids, "Args": ids, "Env": inSet,
 			"URL": inSet, "Headers": inSet, "Secrets": inSet, "Description": prose, "Tools": ids}},
@@ -814,7 +814,7 @@ func TestEveryFieldALaunchHandsItsBoxIsAccountedFor(t *testing.T) {
 			"MemorySaves": url}},
 		{Spec{}, map[string]string{"Placement": ids, "Harness": ids, "TurnID": ids, "Seat": ids, "Conversation": ids,
 			"Check": ids, "Env": inSet, "CredentialFiles": inSet, "CredentialRules": paths, "LoginPaths": paths,
-			"Secrets": inSet, "Repos": ids}},
+			"Secrets": inSet, "Issued": ids, "Repos": ids}},
 		{LaunchRequest{}, map[string]string{"Turn": ids, "System": prose, "Brief": prose, "Handover": prose,
 			"Task": prose, "Label": prose, "Ask": prose, "Spec": inSet, "Skills": prose, "Model": ids, "Effort": ids,
 			"MemoryAuthors": ids, "GitHubMirrors": paths, "Browser": ids, "ProviderKey": ids, "Fleet": ids, "Entry": ids,

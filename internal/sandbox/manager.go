@@ -700,7 +700,7 @@ func (m *Manager) provision(ctx context.Context, spec Spec, setup []SetupStep, r
 	// keepalive stamp into a just-removed box directory.
 	stopKeepalive := keepProvisioning(ctx, box)
 	if runner != nil {
-		if err := runner.Install(ctx, box); err != nil {
+		if err = runner.Install(ctx, box); err != nil {
 			stopKeepalive()
 			log.ErrorContext(ctx, "sandbox_install_failed", "sandbox_id", box.ID(), "error", err.Error())
 			m.discard(ctx, box)
