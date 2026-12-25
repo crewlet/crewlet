@@ -41,7 +41,7 @@ B('any-later-gate-over-the-peers-word',F,' && (f.ignored[own.seq] || f.void[own.
 B('a-dropped-gate-not-taken',F,'(f.ignored[own.seq] || f.void[own.gen])','f.void[own.gen]',CH+' '+SP,CASES+'|'+MODEL+'|'+ROWS),
 B('a-void-gate-not-taken',F,'(f.ignored[own.seq] || f.void[own.gen])','f.ignored[own.seq]',CH+' '+SP,CASES+'|'+MODEL+'|'+ROWS),
 B('a-drop-forgotten-at-a-restore',F,'				if seq < e.decided.Gates.Since {','				if false && seq < e.decided.Gates.Since {',CH+' '+SP,CASES+'|'+MODEL+'|'+ROWS),
-B('a-left-behind-gate-its-rows-settled',S,'settled(ctx, left); err != nil || !read {','settled(ctx, left); err != nil || !read || true {',CH+' '+SP,CASES+'|'+MODEL+'|'+ROWS),
+B('a-left-behind-gate-its-rows-settled',S,'settled(ctx, left); readErr != nil || !read {','settled(ctx, left); readErr != nil || !read || true {',CH+' '+SP,CASES+'|'+MODEL+'|'+ROWS),
 B('a-later-generations-gate-taken-for-its-own',F,'		if e.gen <= gen && e.seq < below {','		if e.seq < below {',CH+' '+SP,CASES+'|'+ROWS+'|'+MODEL),
 B('a-pending-gate-not-asked-of-the-log',G,'	if !req.NodeGate || res.Outcome != OutcomePending','	if true || !req.NodeGate || res.Outcome != OutcomePending',CH,CASES+'|'+MODEL),
 B('a-later-eviction-refuses-a-gate',G,'gates.left(p.generation(), res.Position.Seq)','gates.left(p.generation(), res.Position.Seq+1<<40)',CH,CASES+'|'+MODEL),
@@ -69,7 +69,7 @@ B('reanchor-though-its-record-leaves-it-evicted',R,'\tif !self.evicts {\n\t\tret
 B('evicted-while-it-reanchors-goes-on',R,'; self.evicts {\n\t\treturn nil, nil, evictedOnLog(','; false && self.evicts {\n\t\treturn nil, nil, evictedOnLog('),
 B('gates-past-its-record-count-at-it',R,'gates.replay(gates.events[:upTo], false)','gates.replay(gates.events[:max(upTo, len(gates.events))], false)',CH+' '+SP,CASES+'|'+MODEL+'|'+CORE),
 B('the-deleted-logs-evictions-stay-in-the-rows',A,'return row.From != own })','return false })',CH+' '+SP,CASES+'|'+MODEL+'|'+CORE),
-B('a-restored-logs-evictions-not-set',A,'(plan.Case == ReanchorRecreated || plan.Case == ReanchorRestored || held','(plan.Case == ReanchorRecreated || held',CH,CASES),
+B('a-restored-logs-evictions-not-set',A,'(plan.Case == ReanchorRecreated || plan.Case == ReanchorRestored || comesBack','(plan.Case == ReanchorRecreated || comesBack',CH,CASES),
 B('an-eviction-asks-for-the-discard-flag',ST+'tail.go',' || d.NodeGate(env) {',' || false && d.NodeGate(env) {',CH,CASES),
 B('a-restored-logs-dropped-record-not-known',S,'		if unread, err := s.unreadOpener(ctx); err != nil || !unread {\n			return Rebuilt{}, err','		if unread, err := s.unreadOpener(ctx); true || err != nil || !unread {\n			return Rebuilt{}, err',CH+' '+SP,CASES+'|'+MODEL+'|'+CORE),
 B('a-record-that-says-who-stood-carries',ST+'evictiontable.go','	if gates.Since > 0 {','	if false {','./internal/chatlet/','TestTheChatDomainIsACertifiedDomain'),
@@ -114,7 +114,7 @@ B('gone-never-by-one-the-rows-read','internal/statelog/gone.go','		word = gates.
 B('gone-asked-without-its-row','internal/statelog/gone.go','	if err != nil {\n		return false, fmt.Errorf("statelog: read where %s stands on %s: %w"','	if false {\n		return false, fmt.Errorf("statelog: read where %s stands on %s: %w"',SP,GONE),
 B('gone-past-this-nodes-record','internal/statelog/gone.go','seq <= last && (below == 0 || seq < below)','seq <= last && (below == 0 || true)',CH+' '+SP,CASES+'|'+GONE),
 B('a-walk-goes-on-past-the-logs-end','internal/statelog/gone.go','	if !held || !stored.Equal(known.storedAt) {','	if held && !stored.Equal(known.storedAt) {',SP,'TestAPeerIsLookedForAgainOnceTheLogIsRestored'),
-B('a-walk-goes-on-over-a-restored-log','internal/statelog/gone.go','	if !held || !stored.Equal(known.storedAt) {','	if !held {',SP,'TestAPeerIsLookedForAgainOnceTheLogIsRestored'),
+B('a-walk-goes-on-over-a-restored-log','internal/statelog/gone.go','	if !held || !stored.Equal(known.storedAt) {','	if !held || stored.IsZero() {',SP,'TestAPeerIsLookedForAgainOnceTheLogIsRestored'),
 B('nobody-looked-for-a-peer-that-came-back',A,'		for _, peer := range in.GonePeers {','		for _, peer := range in.GonePeers[:0] {',CH+' '+SP,CASES+'|'+MODEL),
 B('one-that-came-back-is-not-named',A,'	if len(in.CameBack) == 0 ||','	if true || len(in.CameBack) == 0 ||'),
 B('an-eviction-says-nothing-of-the-peer',G,'	return &row\n','	_ = row\n	return nil\n',CH,CASES),
@@ -138,7 +138,24 @@ B('a-readmission-on-the-new-log-not-asked',R,'	if gates.readmits(d.NodeID) {','	
 B('a-readmitted-one-writes-nothing',G,' && !gates.readmits(p.nodeID) {',' {',CH,CASES),
 B('what-a-reanchor-took-asked-of-the-clock','internal/statelog/standings.go','	if s.reanchors.tookOver(gate.seq, gate.at) {','	if false {',CH+' '+SP,CASES+'|TestWhatAReanchorTookOverIsReadAsTaken'),
 B('taken-over-by-its-sequence-alone','internal/statelog/reanchored.go','gate.Seq == seq && SameRecord(decodeInstant(gate.StoredAt), at)','gate.Seq == seq',SP,'TestWhatAReanchorTookOverIsReadAsTaken'),
-B('the-record-read-by-the-clock','internal/statelog/standings.go','	if err != nil || read || named && gate.seq >= since {','	if err != nil || read || false && named && gate.seq >= since {',CH+' '+SP,CASES+'|'+CORE),
+B('the-record-read-by-the-clock','internal/statelog/standings.go','	return read, err\n}\n','	return read || !s.cp.NewestAt.IsZero() && !gate.at.Truncate(identityResolution).After(s.cp.NewestAt), err\n}\n',CH+' '+SP,CASES+'|'+CORE),
+B('below-the-oldest-name-by-the-clock','internal/statelog/standings.go','	return read, err\n}\n',"""	var low int64
+	_ = s.db.Read(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT position FROM statelog_consumed WHERE stream = ? AND gate = 0 ORDER BY position LIMIT 1", s.cp.At.Stream).Scan(&low)
+	})
+	if err == nil && !read && low > 0 && gate.seq < Unpack(s.cp.At.Stream, low).Seq && !gate.at.Truncate(identityResolution).After(s.cp.NewestAt) {
+		println("REACHED")
+		return true, nil
+	}
+	return read, err
+}
+""",CH,CASES+'|'+MODEL),
+B('back-by-what-the-rows-hold',A,'|| comesBack) {','|| held != nil) {',CH,CASES+'|'+MODEL),
+B('kept-names-cut-the-page','internal/statelog/consumed.go',"""			AND gate = 0
+		ORDER BY position LIMIT ?)`""","""		ORDER BY position LIMIT ?) AND gate = 0`""",SP,'TestTheSweep'),
+B('a-gates-name-is-swept','internal/statelog/consumed.go','gate: r.domain.NodeGate(rec.Envelope)}','gate: false && r.domain.NodeGate(rec.Envelope)}',CH+' '+SP,CASES+'|TestTheSweepKeepsTheNameOfEveryGate'),
+B('an-openers-name-is-swept','internal/statelog/consumed.go','name.gate = keeps && rec.Subject == opens','name.gate = false && keeps && rec.Subject == opens',CH+' '+SP,CASES+'|TestTheSweepKeepsTheNameOfEveryGate'),
+B('every-name-is-kept','internal/statelog/consumed.go','gate: r.domain.NodeGate(rec.Envelope)}','gate: true}',SP,'TestTheSweep'),
 B('gone-by-the-eviction-alone','internal/statelog/gone.go','	if err != nil || !past {\n		return err == nil, err','	if true || err != nil || !past {\n		return err == nil, err',CH+' '+SP,CASES+'|'+GONE+'|'+MODEL),
 B('gone-though-its-row-vanished','internal/statelog/gone.go','	if further(row) || stood != nil && further(*stood) {','	if further(row) {',CH+' '+SP,CASES+'|'+GONE),
 B('left-behind-by-another-log','internal/engine/reanchorwhole.go','	return sameStream(stance.KeyedTo, log.CreatedAt) &&\n','	return true &&\n','./internal/engine/','TestALogARestoreLeftBehindTheseRowsIsTold'),
