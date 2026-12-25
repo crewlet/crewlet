@@ -104,6 +104,21 @@ type usageRecords struct {
 	log *jetstream.DomainLog
 }
 
+// usageSaver copies this node's usage rows into its own file, resolved per read as
+// [Engine.usageEstate] is.
+func (s *stateLog) usageSaver() usage.Saver {
+	return usage.Saver{Estate: s.estate().Reader(), Owed: s.db}
+}
+
+// before is what one domain's applier runs before it changes a row
+// (statelog.RunnerDeps.Before): the usage log's keeps what only its rows still hold.
+func (s *stateLog) before(domain statelog.Domain) func(context.Context, statelog.Position) error {
+	if domain.Name() != (usage.Domain{}).Name() {
+		return nil
+	}
+	return func(ctx context.Context, at statelog.Position) error { return s.usageSaver().Lost(ctx, at) }
+}
+
 // Bounds implements [usage.Records].
 func (r usageRecords) Bounds(ctx context.Context) (first, last uint64, err error) {
 	return r.log.Bounds(ctx)

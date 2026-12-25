@@ -32,9 +32,8 @@ import (
 // want.Holding the newest record on each log a peer did pass, for the donors to answer for.
 // An unread log or estate is an error: unread is not "nothing is lost".
 //
-// The usage log keeps nothing waiting, for what it loses can be made again: a usage day is
-// published again after an adoption (internal/usage, republish.go) while its node is up and
-// its event log holds it.
+// The usage log keeps nothing waiting: the days only these rows hold are kept beside them
+// before the snapshot replaces them, and put back on the log (internal/usage, owed.go).
 //
 // From the stats just read, every log at once ([askEveryLog]). Kept is what those that
 // answered in time say, enough to keep the node out; unread names the others.

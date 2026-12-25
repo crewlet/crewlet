@@ -1101,6 +1101,8 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 				statelog.StandingOf(appendTo, verifier), []string{node})
 			return evicted[node], readErr
 		},
+		// The usage rows the log lost, kept before the first record can replace them.
+		Before: s.before(domain),
 		// The first drain ends `unhydrated`, the snapshot loop's commonest
 		// boot skip ([stateLog.snapshotNudge]), and wakes the usage
 		// publisher ([stateLog.onDrained]).
@@ -2215,7 +2217,12 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 		StillUsable: func(ctx context.Context, m statelog.Manifest) (map[string]statelog.Placement, error) {
 			return s.stillUsable(ctx, logs, m)
 		},
-		Hold:  s.holdTail,
+		Hold: s.holdTail,
+		// The usage days the copy lacks. The appliers are stopped here, at a boot and
+		// on a running node alike, so no row moves between this and the install.
+		Keep: func(ctx context.Context, copied statelog.ReadEstate) error {
+			return s.usageSaver().Unheld(ctx, copied)
+		},
 		Close: func(context.Context) error { return e.backends.Store.CloseReplicated() },
 		Reopen: func(ctx context.Context) error {
 			return openEstate(ctx, e.backends.Store)
