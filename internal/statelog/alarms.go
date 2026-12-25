@@ -869,8 +869,7 @@ type Reading struct {
 	//
 	// Fleet-wide, as a limit met on one node and a refusal on another are both
 	// the entry's: every data node reads the live leases' model rows and the
-	// secret store's write instants. [ModelCondition.NoSignIn] is the gathering
-	// node's own reading.
+	// secret store's write instants.
 	Models   []ModelCondition
 	ModelsAt time.Time
 
@@ -923,14 +922,15 @@ type ModelCondition struct {
 	// RefusedAt is the latest auth failure on any live node when no older
 	// than the latest answer on any node, both by age on the node status
 	// bucket's clock (internal/engine's modelConditions), zero otherwise: the
-	// writer's instant, shown only, never judged. RefusedSaid is what the
-	// harness said.
-	RefusedAt   time.Time
-	RefusedSaid string
+	// writer's instant, shown only, never judged. RefusedOn is the node that
+	// met it, and RefusedSaid what the harness said.
+	RefusedAt              time.Time
+	RefusedOn, RefusedSaid string
 
-	// NoSignIn is an entry nothing signs in on the gathering node while a seat
-	// or the assistant names it. An entry nobody runs is no alarm.
-	NoSignIn bool
+	// NoSignInOn is each live node nothing signs the entry in on where an agent,
+	// Ask Crewlet or the Advisor would run it there, sorted. A node nobody runs
+	// it on is no alarm.
+	NoSignInOn []string
 
 	// SittingOut is the window with the most left across live nodes, nil if
 	// none, and WaitingSince when the longest wait began; zero when none
@@ -2575,7 +2575,7 @@ var table = []rule{
 		model: func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
 			switch {
 			case !m.RefusedAt.IsZero():
-				detail := fmt.Sprintf("%s's sign-in was refused at %s", m.Key,
+				detail := fmt.Sprintf("%s's sign-in was refused on %q at %s", m.Key, m.RefusedOn,
 					m.RefusedAt.UTC().Format(time.RFC3339))
 				if m.RefusedSaid != "" {
 					detail += ": " + m.RefusedSaid
@@ -2584,15 +2584,16 @@ var table = []rule{
 			case !m.ExpiresAt.IsZero() && !now.Before(m.ExpiresAt):
 				return AlarmEntry{Detail: fmt.Sprintf("%s's %s expired on %s", m.Key, credentialName(m),
 					m.ExpiresAt.UTC().Format("2 Jan 2006")), Since: m.ExpiresAt}, true
-			case m.NoSignIn:
-				return AlarmEntry{Detail: fmt.Sprintf("nothing signs %s in on this node, and a seat or "+
-					"Ask Crewlet runs on it", m.Key)}, true
+			case len(m.NoSignInOn) > 0:
+				return AlarmEntry{Detail: fmt.Sprintf("nothing signs %s in on %s, where an agent, "+
+					"Ask Crewlet or the Advisor runs on it", m.Key,
+					words.AndMore(m.NoSignInOn, signInNodesNamed))}, true
 			}
 			return AlarmEntry{}, false
 		},
 		remedy: modelRemedy("Give the model a credential that signs in: Settings › Models & Fleets › " +
-			"the entry › Rotate for a token or a key, or sign the harness in on the node " +
-			"(`crewlet llm login <key>`) for a host login. Every call on it is refused " +
+			"the entry › Rotate for a token or a key, or sign the harness in on each node " +
+			"the alarm names (`crewlet llm login <key>`) for a host login. Every call on it is refused " +
 			"until then, and its seats fall back to the next entry in their chain if " +
 			"they have one."),
 	},
@@ -3118,6 +3119,11 @@ func modelRemedy(what string) string {
 	return what + " Settings › Models & Fleets names the entry, and `crewlet llm doctor <key>` " +
 		"checks it end to end on a node."
 }
+
+// signInNodesNamed is how many of the nodes nothing signs a model in on the
+// detail names one by one: it is one log line, and Settings › Models & Fleets
+// shows the model's sign-in on every node.
+const signInNodesNamed = 3
 
 // credentialName is how a model alarm names an entry's credential: its
 // variable, or "credential" where it reads none.
