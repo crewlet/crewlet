@@ -294,18 +294,7 @@ func TestADrainingNodesRelaunchReadsAPeersPassesOnce(t *testing.T) {
 					result: Result{Success: true, Text: "fixed it", InputTokens: 40, OutputTokens: 2}}
 				rig.onNode(t, "node-b", host, nil)
 				run := rig.launchedBy("t1", "node-a")
-				if _, won, err := rig.pending.MarkFinishing(ctx, "t1", run.LaunchID, []HarnessPass{PassMemory},
-					5*time.Minute); err != nil || !won {
-					t.Fatalf("MarkFinishing = %v, %v", won, err)
-				}
-				if _, won, err := rig.pending.ClaimForResume(ctx, "t1", CompletionTail(run.LaunchID), rigLease); err != nil ||
-					!won {
-					t.Fatalf("ClaimForResume = %v, %v", won, err)
-				}
-				if won, err := rig.pending.EndPasses(ctx, "t1", run.LaunchID, PassDone, "ended"); err != nil || !won {
-					t.Fatalf("EndPasses = %v, %v", won, err)
-				}
-				rig.coordinator.syncSeat(ctx, "swe")
+				inPassesOver(t, rig, run)
 
 				began := time.Now()
 				switch {
@@ -332,6 +321,55 @@ func TestADrainingNodesRelaunchReadsAPeersPassesOnce(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A RELAUNCH'S FRAME ASKS A SILENT HOST AGAIN AT THE PACE OF A CHECK, every
+// [silentHostTick] until the host grace is over: sixty-one asks for the passes, not one
+// every two seconds. The turn then goes on in a new job.
+//
+// Mutation: ask again on the capture tick whatever the host said, and it asks hundreds
+// of times.
+func TestARelaunchAsksASilentHostAtACheckPace(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, end := context.WithTimeout(t.Context(), time.Hour)
+		defer end()
+		rig := newCoordRig(t)
+		asks := &boxAsks{err: errHostSilent}
+		rig.onNode(t, "node-b", asks, nil)
+		began, start := time.Now(), rig.now
+		rig.coordinator.now = func() time.Time { return start.Add(time.Since(began)) }
+		run := rig.launchedBy("t1", "node-a")
+		inPassesOver(t, rig, run)
+		rig.coordinator.frameBegins("t1")
+		again, err := rig.coordinator.Launch(ctx, rig.manager, launchReq("t1"))
+		rig.coordinator.frameEnds("t1")
+		if err != nil || again.LaunchID == run.LaunchID {
+			t.Fatalf("the relaunch = %+v, %v after %d asks; want a new job", again, err, len(asks.reads()))
+		}
+		if got, want := len(asks.reads()), int(DefaultHostGrace/silentHostTick)+1; got != want {
+			t.Errorf("the silent host was asked %d times, want %d", got, want)
+		}
+	})
+}
+
+// inPassesOver moves run on to its turn's resume with its harness's passes over and
+// not collected, as a relaunch's frame finds them.
+func inPassesOver(t *testing.T, rig *coordRig, run PendingRun) {
+	t.Helper()
+	ctx := t.Context()
+	if _, won, err := rig.pending.MarkFinishing(ctx, run.TurnID, run.LaunchID, []HarnessPass{PassMemory},
+		5*time.Minute); err != nil || !won {
+		t.Fatalf("MarkFinishing = %v, %v", won, err)
+	}
+	if _, won, err := rig.pending.ClaimForResume(ctx, run.TurnID, CompletionTail(run.LaunchID), rigLease); err != nil ||
+		!won {
+		t.Fatalf("ClaimForResume = %v, %v", won, err)
+	}
+	if won, err := rig.pending.EndPasses(ctx, run.TurnID, run.LaunchID, PassDone, "ended"); err != nil || !won {
+		t.Fatalf("EndPasses = %v, %v", won, err)
+	}
+	rig.coordinator.syncSeat(ctx, "swe")
 }
 
 // A LOST RUN'S SILENT HOST IS ASKED AGAIN UNTIL THE HOST GRACE IS OVER, as a

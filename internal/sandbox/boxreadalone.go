@@ -81,26 +81,28 @@ func (c *Coordinator) readAlone(ctx context.Context, run PendingRun) (func(), er
 var errLeavingReads = errors.New("this node is draining")
 
 // LeavePeerReads has this node wait for no other node's read of a box from now
-// on that somebody asks for again ([askedAgain]): said as its drain begins, which
-// waits for every turn and would wait for that answer too. The claim goes back
-// uncounted before the seat does, and the seat's next holder asks again. Its reads
-// of its own boxes go on.
+// on, unless [drainCuts] says otherwise: said as its drain begins, which waits for
+// every turn and would wait for that answer too. The claim goes back uncounted before
+// the seat does, and the seat's next holder asks again. Its reads of its own boxes go
+// on.
 func (c *Coordinator) LeavePeerReads() { c.leaveReads() }
 
-// askedAgain is who a peer's read is for, as far as a drain asks: whether somebody
-// asks for it again once this node is gone. TRUE for a claim handed back and a decided
-// ending, the seat's next holder's to go on with. FALSE for a read nothing hands on: a
-// relaunch's frame waits on through a drain for its last job's passes, so a cut one
-// would hold the drain until the passes are given up; a stop's and a loss's are no
-// turn's, so no drain waits for them.
-type askedAgain bool
+// drainCuts is whether this node's drain cuts a peer's read, its caller's to say.
+//
+// CUT where the drain would wait for it and the seat's next holder goes on with it: a
+// collection's, an answer's and a carried loss's, whose claim goes back, and an
+// ending's passes', whose ending is on the row. NOT CUT: a relaunch's frame's passes,
+// since that frame waits on through a drain, which a cut read would hold until the
+// passes are given up; and a stop's and a loss's last read, made on the ending's retry,
+// which no drain waits for.
+type drainCuts bool
 
-// askPeer asks run's box read of the node whose host it is on, cut by this node's
-// drain where again says somebody asks for it again.
-func (c *Coordinator) askPeer(ctx context.Context, run PendingRun, read BoxRead, again askedAgain) (
+// askPeer asks run's box read of the node whose host it is on, ended by this node's
+// drain where cut says so.
+func (c *Coordinator) askPeer(ctx context.Context, run PendingRun, read BoxRead, cut drainCuts) (
 	Result, bool, error) {
 
-	if !again {
+	if !cut {
 		return c.boxes.ReadBox(ctx, run, read)
 	}
 	asking, end := context.WithCancelCause(ctx)
