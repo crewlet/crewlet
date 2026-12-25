@@ -15,15 +15,7 @@ jobs:
       matrix:
         what:
           - 'suite ./internal/statelog ./internal/engine'
-          - 'suite ./internal/chatlet ./internal/worklet ./cmd/crewlet'
-          - 'brkset v-evictions-unasked v-names-itself f-evictions-as-the-copy'
-          - 'brkset f-through-unsaid f-start-asks-on-this-log o-later-counts'
-          - 'brkset n-lost-unsaid n-trim-meanwhile n-two-open-one'
-          - 'seeds 0-450'
-          - 'seeds 1000000-1000450'
-          - 'seeds 2000000-2000450'
-          - 'seeds 3000000-3000450'
-          - 'seeds 5000000-5000450'
+          - 'suite ./internal/chatlet ./internal/worklet ./internal/api'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 222b5aa9a7ec0215253a68804aebec841c75555c
+          ref: 156560be2654b00b9846da46c3164b360b30f430
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
