@@ -536,13 +536,18 @@ type Given struct {
 	// kept by the box ([Spec.Issued]).
 	Issued []string
 
-	// Renew reads Env, Setup, MCPServers and Secrets anew, asking only for what is
+	// Renew reads Env, Setup, MCPServers, Secrets and Withdrawn anew, asking only for what is
 	// issued: everything else is as first read, and Setup has the same steps. Asked
 	// once the box runs, for its setup, and right before the job starts, one after
 	// the other. IT ANSWERS WHATEVER HAPPENS: a credential nobody answered for keeps
 	// the value read before, and one the seat no longer has is left out as the first
 	// read leaves it out. Nil where nothing is issued.
 	Renew func(context.Context) Given
+
+	// Withdrawn is each file of the box's home kept for a credential the seat does not
+	// have, by its vendor's own no or the company's: in the turn's own box, which runs
+	// no setup, one an earlier job was handed is EMPTIED BEFORE THE JOB.
+	Withdrawn []string
 
 	// SignInID is the sign-in identity of what Env and the box's login sign the
 	// run's harness in with, written onto the job's record by the attach naming
@@ -1547,7 +1552,13 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 			opening.fail(ctx, err)
 			return LaunchResult{}, err
 		}
-		req.Spec.Env, boxServers = r.env, r.given.MCPServers
+		req.Spec.Env, boxServers, req.given.Withdrawn = r.env, r.given.MCPServers, r.given.Withdrawn
+	}
+	if reused {
+		if err = c.emptyWithdrawn(ctx, box, req, opened.Prior); err != nil {
+			opening.fail(ctx, err)
+			return LaunchResult{}, err
+		}
 	}
 	req.given.MCPServers = withServers(boxServers, servers)
 	if fresh != nil {

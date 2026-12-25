@@ -163,8 +163,8 @@ func TestARenewedCredentialIsRecordedBeforeATakenBoxHoldsIt(t *testing.T) {
 }
 
 // A LAUNCH THAT CANNOT USE WHAT IT READ ANEW COUNTS NO FAILURE OF THE BOX IT TOOK: an
-// operator's git entry whose credential the seat no longer has leaves git a count with a
-// hole, which ends the launch, and no other box would have fared better.
+// environment with a hole in git's count ends the launch, and no other box would have
+// fared better.
 //
 // Mutation: count every failed read against the box.
 func TestARenewalItsLaunchCannotUseCountsNothingOfATakenBox(t *testing.T) {
@@ -284,5 +284,170 @@ func TestTheLaunchsGitSettingsCarryARenewedCredential(t *testing.T) {
 	if err != nil || strings.Contains(got[GitConfigParametersVar], "tok-1") ||
 		!strings.Contains(got[GitConfigParametersVar], "Bearer tok-2") || got[GitURLVar] != added.Env[GitURLVar] {
 		t.Errorf("the job's git settings = %v (%v), want the renewed credential in them", got, err)
+	}
+}
+
+// A RESTORED BOX IS SET UP WITH ITS CREDENTIAL READ ANEW, as a new one is: its home may
+// have taken longer to come back than one lasts.
+//
+// Mutation: set it up on the launch's first read.
+func TestARestoredBoxIsSetUpWithItsCredentialReadAnew(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, _, _, m, sealed := sealingNode(t, 32<<30)
+		_, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
+		evict(t, rig)
+		row, _ := sealed.row("t2")
+		req := restoringRequest(t, rig, logbook, "t3", ended, &row)
+		req.Given = renewing("first-token", "second-token", "third-token")
+		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
+			t.Fatalf("Launch: %v", err)
+		}
+		box := rig.get("t3").SandboxID
+		if provider.restoredFrom(box) == "" {
+			t.Fatal("the premise: the turn's box is restored from its sealed home")
+		}
+		execs := provider.Box(box).Execs()
+		ran := slices.IndexFunc(execs, func(e FakeExec) bool { return e.Command == "use the token" })
+		if ran < 0 || execs[ran].Env["TOOL_TOKEN"] != "second-token" {
+			t.Errorf("the restored box was set up as %+v, want its step handed the credential as read once it ran", execs)
+		}
+	})
+}
+
+// A NEW BOX WHOSE SETUP COULD NOT BE READ ANEW IS TAKEN DOWN, nothing of its setup run:
+// left, it stands with nobody to reclaim it.
+//
+// Mutation: leave the box.
+func TestANewBoxWhoseSetupCouldNotBeReadAnewIsTakenDown(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	req := launchReq("t1")
+	req.Given = func(context.Context) (Given, error) {
+		given := issuedAs("first-token")
+		given.Renew = func(context.Context) Given {
+			holed := issuedAs("second-token")
+			holed.Env[GitConfigCountVar] = "1"
+			return holed
+		}
+		return given, nil
+	}
+	req.RunEnv = func(_ string, _ EngineHost, run map[string]string) (LaunchEnv, error) {
+		return BoxGit{Base: "https://git.example.com", User: "run", Token: "jobs-token"}.Launch(run)
+	}
+	_, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+	if !errors.Is(err, errNotRenewed) || len(rig.runner.Started()) != 0 {
+		t.Fatalf("Launch = %v, want it ended by the read, and no job", err)
+	}
+	if !rig.provider.Box("box-1").Closed() {
+		t.Error("the box the launch made still stands")
+	}
+}
+
+// A FILE WHOSE WITHDRAWN CREDENTIAL CANNOT BE EMPTIED KEEPS THE JOB FROM STARTING: it
+// would run on what the seat no longer has.
+//
+// Mutation: say so and go on.
+func TestAFileThatCannotBeEmptiedStartsNoJob(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	req := launchReq("t1")
+	req.Given = func(context.Context) (Given, error) {
+		given, reads := issuedAs("first-token"), 0
+		given.Renew = func(context.Context) Given {
+			if reads++; reads == 1 {
+				return issuedAs("second-token")
+			}
+			rig.provider.Box("box-1").WriteErr = func(string) error { return errors.New("the disk is read-only") }
+			return issuedAs("")
+		}
+		return given, nil
+	}
+	_, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+	if err == nil || !strings.Contains(err.Error(), "emptying .tool/token") || len(rig.runner.Started()) != 0 {
+		t.Errorf("Launch = %v with %d jobs started, want it ended naming the file", err, len(rig.runner.Started()))
+	}
+}
+
+// IN THE TURN'S OWN BOX, WHICH RUNS NO SETUP, a file an earlier job was handed is
+// emptied once the seat no longer has its credential, whether the launch's first read
+// or its last says so; what somebody else wrote there stays, unless no record tells.
+//
+// Mutations, each red: empty none; only where the launch renews something; go by the
+// first read; empty whatever is there; keep a file nothing is known of; go on past one
+// that cannot be emptied.
+func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
+	t.Parallel()
+	const file, earlier = ".tool/token", "the-first-jobs-token"
+	gone := Given{Withdrawn: []string{"~/" + file}}
+	for name, tc := range map[string]struct {
+		given      Given
+		holds      string
+		unrecorded bool
+		unwritable bool
+		want       string
+	}{
+		"gone at the launch":        {given: gone, holds: earlier},
+		"gone right before the job": {given: Given{Renew: func(context.Context) Given { return gone }}, holds: earlier},
+		"had again by then": {given: Given{Withdrawn: gone.Withdrawn, Renew: func(context.Context) Given { return Given{} }},
+			holds: earlier, want: earlier},
+		"never gone":           {holds: earlier, want: earlier},
+		"somebody's own":       {given: gone, holds: "a-persons-own", want: "a-persons-own"},
+		"nothing is known":     {given: gone, holds: "whoever's", unrecorded: true},
+		"it cannot be emptied": {given: gone, holds: earlier, unwritable: true, want: earlier},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				var rig *coordRig
+				if tc.unrecorded {
+					rig = newCoordRig(t)
+				} else {
+					rig, _, _ = keepingRigWith(t, func(*CoordinatorOptions) {})
+				}
+				run := rig.launch("t1")
+				if !tc.unrecorded {
+					rig.handOver(t, "t1", HandedSecrets{Values: []string{earlier}})
+				}
+				box := rig.provider.Box(run.SandboxID)
+				if err := box.WriteFile(t.Context(), file, []byte(tc.holds)); err != nil {
+					t.Fatal(err)
+				}
+				if tc.unwritable {
+					box.WriteErr = func(p string) error {
+						if strings.HasSuffix(p, file) {
+							return errors.New("the disk is read-only")
+						}
+						return nil
+					}
+				}
+				var relaunch LaunchResult
+				var err error
+				rig.resumer.during = func(ctx context.Context, r PendingRun) {
+					req := launchReq(r.TurnID)
+					req.Given = gives(tc.given)
+					relaunch, err = rig.coordinator.Launch(ctx, rig.manager, req)
+				}
+				rig.runner.Finish(Result{Success: true, Text: "first pass"})
+				payload, ev := rig.completion("t1")
+				if done := rig.coordinator.OnCompleted(t.Context(), payload, ev); done != nil {
+					t.Fatalf("OnCompleted: %v", done)
+				}
+				rig.awaitKeeps()
+				if tc.unwritable {
+					if err == nil || !strings.Contains(err.Error(), "emptying "+file) || len(rig.runner.Started()) != 0 {
+						t.Errorf("the relaunch = %+v (%v) with %d jobs started, want it ended naming the file, and no job",
+							relaunch, err, len(rig.runner.Started()))
+					}
+					return
+				}
+				if err != nil || !relaunch.Reused || relaunch.SandboxID != run.SandboxID {
+					t.Fatalf("relaunch = %+v (%v), want it continued in the turn's box", relaunch, err)
+				}
+				if got, err := box.ReadFile(t.Context(), file); err != nil || string(got) != tc.want {
+					t.Errorf("the job starts with the file %q (%v), want %q", got, err, tc.want)
+				}
+			})
+		})
 	}
 }

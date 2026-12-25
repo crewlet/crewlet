@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path"
 	"slices"
@@ -77,6 +78,7 @@ func (r *givenRenewal) forJob(ctx context.Context, box Sandbox) error {
 	if r.ran == nil {
 		return nil
 	}
+	// was is every file the setup wrote, and is what each would hold by now.
 	was, is := setupFiles(r.ran), setupFiles(r.given.Setup)
 	paths := maps.Clone(was)
 	maps.Copy(paths, is)
@@ -84,11 +86,13 @@ func (r *givenRenewal) forJob(ctx context.Context, box Sandbox) error {
 		if was[p] == is[p] {
 			continue
 		}
-		err := ReplaceCredentialFile(ctx, box, p, []byte(is[p]))
-		switch {
-		case err != nil && is[p] == "":
-			return fmt.Errorf("sandbox: emptying %s, whose credential the seat no longer has: %w", p, err)
-		case err != nil:
+		if is[p] == "" {
+			if err := emptyCredential(ctx, box, p); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := ReplaceCredentialFile(ctx, box, p, []byte(is[p])); err != nil {
 			log.WarnContext(ctx, "sandbox_launch_file_not_renewed", "sandbox_id", box.ID(), "file", p,
 				"error", err.Error(), "detail", "the job starts with the file as its setup wrote it")
 		}
@@ -96,12 +100,51 @@ func (r *givenRenewal) forJob(ctx context.Context, box Sandbox) error {
 	return nil
 }
 
+// emptyWithdrawn empties, in the turn's own box, each file of [Given.Withdrawn] that
+// holds what this launch or an earlier job was handed (prior's record): the box runs
+// no setup, and its poll leaves a file alone that it has no token for. ANYTHING ELSE
+// THERE IS SOMEBODY'S OWN, a person's home linked into the box among them, but where
+// no record says so the file is emptied: the company names it for this credential. One
+// that cannot be emptied is an error, and the job must not start.
+func (c *Coordinator) emptyWithdrawn(ctx context.Context, box Sandbox, req LaunchRequest, prior PriorBox) error {
+	if len(req.given.Withdrawn) == 0 {
+		return nil
+	}
+	handed, err := c.carryHanded(req.Turn.TurnID, req.handed.set, prior.Handed)
+	known := err == nil && prior.HandedShort == ""
+	for _, p := range req.given.Withdrawn {
+		p = homeRel(p)
+		held, err := ReadHomeFile(ctx, box, p)
+		content := strings.TrimSpace(string(held))
+		ours := !known || err != nil ||
+			slices.ContainsFunc(handed.Values, func(v string) bool { return strings.TrimSpace(v) == content })
+		if errors.Is(err, fs.ErrNotExist) || err == nil && content == "" || !ours {
+			continue
+		}
+		if err = emptyCredential(ctx, box, p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// emptyCredential empties p, whose credential the seat no longer has.
+func emptyCredential(ctx context.Context, box Sandbox, p string) error {
+	if err := ReplaceCredentialFile(ctx, box, p, []byte{}); err != nil {
+		return fmt.Errorf("sandbox: emptying %s, whose credential the seat no longer has: %w", p, err)
+	}
+	return nil
+}
+
+// homeRel is p, a file as a setup step names it, relative to the box's home.
+func homeRel(p string) string { return path.Clean(strings.TrimPrefix(p, "~/")) }
+
 // setupFiles is each file steps write to what it holds once all have run.
 func setupFiles(steps []SetupStep) map[string]string {
 	files := map[string]string{}
 	for _, step := range steps {
 		for p, content := range step.Files {
-			files[path.Clean(strings.TrimPrefix(p, "~/"))] = content
+			files[homeRel(p)] = content
 		}
 	}
 	return files
