@@ -14,8 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/statelog ./internal/chatlet'
-          - 'suite ./internal/engine'
+          - 'brkset f-same-number f-replaced-is-died f-peers-cant-be-passed f-asks-again-what-was-given-up v-own-rows-only v-goes-on-unasked n-two-open-one'
+          - 'brkset f-next-always f-knows-not-asked f-through-unsaid f-evicted-from-its-old-number v-old-generation-stays v-says-replaced n-zero-unsaid'
+          - 'brkset f-asks-nothing f-says-this-one-alone f-holders-unnamed f-start-is-empty v-evictions-unasked v-more-unsaid'
+          - 'brkset f-trim-unasked f-evictions-as-the-copy f-back-unsaid f-any-node-whatever-is-lost v-gave-up-asked o-over-unset'
+          - 'brkset f-asks-always f-old-gates-unread f-asks-over-the-newest f-any-node-never v-latest-view o-later-counts'
+          - 'brkset f-wrote-only f-lacked-unsaid f-more-off-unsaid v-late-unsaid v-names-known n-lost-unsaid'
+          - 'brkset f-died-is-replaced f-off-stays-at-its-checkpoint f-more-than-the-line-unsaid f-unnamed-holder v-names-nobody n-trim-meanwhile'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: a25334aee883febd5a530d758585f6ff62f63620
+          ref: e7d63d054570104acf6807787aae86cd129d495d
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
