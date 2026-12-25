@@ -418,7 +418,7 @@ func NodesAwayEntryOf(key string) (string, bool) {
 // Every read RAISES rather than answering empty when the store cannot be read:
 // "nobody is away" lets a node go that the second fact must not.
 type NodesAwayRecords interface {
-	// NodesAway reads the record, empty where none was ever written.
+	// NodesAway reads the record, empty and at version 0 where none was ever written.
 	NodesAway(ctx context.Context) (NodesAway, error)
 
 	// SetNodesAway writes a at the version it was read at (0: none written yet),

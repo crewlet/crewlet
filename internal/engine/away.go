@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sync"
@@ -323,9 +324,12 @@ func (a *awayKept) write(ctx context.Context,
 
 // writeAway puts what change makes of the record on it, again from what is there now for as
 // long as another node's write comes first.
+//
+// A WRITE WHOSE ANSWER IS LOST may stand all the same, so the record is read back and written
+// once more: what change makes of its own work is that again.
 func writeAway(ctx context.Context, records coord.NodesAwayRecords, clock func() fleettime.Clock,
 	change func(coord.NodesAway, fleettime.Clock) (coord.NodesAway, error)) error {
-	for {
+	for lost := false; ; {
 		away, err := records.NodesAway(ctx)
 		if err != nil {
 			return fmt.Errorf("engine: read the nodes away: %w", err)
@@ -339,6 +343,10 @@ func writeAway(ctx context.Context, records coord.NodesAwayRecords, clock func()
 		}
 		_, landed, err := records.SetNodesAway(ctx, next)
 		if err != nil {
+			if !lost && errors.Is(err, coord.ErrUnavailable) {
+				lost = true
+				continue
+			}
 			return fmt.Errorf("engine: write the nodes away: %w", err)
 		}
 		if landed {

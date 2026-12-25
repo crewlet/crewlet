@@ -109,6 +109,54 @@ func stopIdle(srv *server.Server) {
 	srv.WaitForShutdown()
 }
 
+// A READER THAT HEEDS A REFUSAL IS TOLD OF IT AT ONCE, in words that nothing asks again for, and
+// reads as any other where there is none. The one it was made of waits the refusal out still.
+//
+// Mutation: ask again after the refusal, or change the reader it is made of.
+func TestAReaderThatHeedsARefusalIsToldOfIt(t *testing.T) {
+	t.Parallel()
+	srv, leader := leaderServer(t)
+	heeds := leader.Heeding()
+	if msg, err := heeds.Last(t.Context(), "log.a"); err != nil || string(msg.Data) != "held" {
+		t.Fatalf("a read that nobody refuses = %v, %v", msg, err)
+	}
+	held := jsapitest.Hold(t, srv, jsapitest.MsgGet("LOG"))
+	refuse := func() {
+		t.Helper()
+		read, err := held.Next(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := read.Leaderless(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answers := make(chan error, 1)
+	ask := func(by *jsapi.Leader) {
+		go func() {
+			_, err := by.Last(t.Context(), "log.a")
+			answers <- err
+		}()
+	}
+	ask(heeds)
+	refuse()
+	if err := <-answers; !errors.Is(err, jsapi.ErrRefused) || jsprovision.Leaderless(err) {
+		t.Errorf("a refusal reads as %v, want ErrRefused and nothing to ask again for", err)
+	}
+	ask(leader)
+	refuse()
+	read, err := held.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := read.Pass(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-answers; err != nil {
+		t.Errorf("a refusal waited out reads as %v", err)
+	}
+}
+
 // A LEADER READ A MEMBER DROPS IS ASKED AGAIN.
 //
 // The broker decides a read when a worker takes it from its API queue, and a

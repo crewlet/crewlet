@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -253,6 +254,88 @@ func TestOfNodesToldAtOnceOneGoes(t *testing.T) {
 			t.Errorf("%d of %d nodes went", went, len(nodes))
 		}
 	})
+}
+
+// readBefore is a record whose first reading is one from before the last write.
+type readBefore struct {
+	coord.NodesAwayRecords
+	old   coord.NodesAway
+	reads atomic.Int32
+}
+
+func (r *readBefore) NodesAway(ctx context.Context) (coord.NodesAway, error) {
+	if r.reads.Add(1) == 1 {
+		return r.old, nil
+	}
+	return r.NodesAwayRecords.NodesAway(ctx)
+}
+
+// AN OLD READING LETS NOBODY GO: a claim is taken only at the version it was judged by, so a node
+// that was shown nobody away, though one is, reads again and stays.
+//
+// Mutation: go once the others were judged, whatever became of the write.
+func TestAnOldReadingLetsNobodyGo(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fleet := coordmem.NewFleet()
+		old, _, err := fleet.SetNodesAway(t.Context(), coord.NodesAway{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := awayOn(t, fleet, "node-a", "1").claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), everybody); err != nil {
+			t.Fatal(err)
+		}
+		late := &readBefore{NodesAwayRecords: fleet, old: old}
+		err = awayOn(t, late, "node-b", "1").claim(t.Context(), ordered("node-b", "1", coord.AwayRestart), everybody)
+		if away, refused := errors.AsType[*OthersAway](err); !refused || len(away.Nodes) != 1 || away.Nodes[0].Node != "node-a" {
+			t.Errorf("a claim judged by an old reading = %v, want it refused for node-a", err)
+		}
+		if _, away := standsAs(t, fleet, "node-b"); away {
+			t.Error("node-b is on the record too")
+		}
+	})
+}
+
+// writeUnheard is a record that takes a write and loses its answer, for as many as lost says.
+type writeUnheard struct {
+	coord.NodesAwayRecords
+	lost atomic.Int32
+}
+
+func (r *writeUnheard) SetNodesAway(ctx context.Context, away coord.NodesAway) (coord.NodesAway, bool, error) {
+	set, landed, err := r.NodesAwayRecords.SetNodesAway(ctx, away)
+	if r.lost.Add(-1) >= 0 {
+		return coord.NodesAway{}, false, coord.ErrUnavailable
+	}
+	return set, landed, err
+}
+
+// A CLAIM WHOSE ANSWER IS LOST IS READ BACK, once: the node goes on it, and one whose second
+// answer is lost too doesn't.
+//
+// Mutation: give the claim up at the first lost answer, or never.
+func TestAClaimWhoseAnswerIsLostIsReadBack(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		lost int32
+		goes bool
+	}{"one answer": {1, true}, "both answers": {2, false}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				fleet := &writeUnheard{NodesAwayRecords: coordmem.NewFleet()}
+				a := awayOn(t, fleet, "node-a", "1")
+				fleet.lost.Store(c.lost)
+				err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), everybody)
+				if (err == nil) != c.goes || err != nil && !errors.Is(err, coord.ErrUnavailable) {
+					t.Fatalf("the claim = %v, want it to stand: %t", err, c.goes)
+				}
+				if entry, away := standsAs(t, fleet, "node-a"); c.goes && (!away || entry.Boot != "node-a:1") {
+					t.Errorf("the record says %+v (standing: %t), want node-a on it", entry, away)
+				}
+			})
+		})
+	}
 }
 
 // unreachableFor is a record that can't be read or written for as long as down says.
