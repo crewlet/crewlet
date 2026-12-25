@@ -30,6 +30,7 @@ func TestEachLineThatGoesSaysItsOwnReason(t *testing.T) {
 		"an endpoint's, unset": {file: endpoint + "    key_env: MINE\n" + picture, setting: "image_gen.openai.provider", why: "the launch sees no key of the endpoint it names: set MINE in .env or role.sandbox.env"},
 		"an endpoint's, none":  {file: endpoint + picture, setting: "image_gen.openai.provider", why: whyNoKey("")},
 		"a line that lends":    {login: "OPENAI_API_KEY=${OPENROUTER_API_KEY}\nOPENAI_BASE_URL=https://step.example.com/v1\n", file: "model: {provider: openai-api, default: m}\n", setting: "OPENAI_API_KEY", why: whyLent},
+		"another key":          {login: "OPENROUTER_API_KEY_2=own-1\n", setting: "OPENROUTER_API_KEY_2", why: whyOther("OPENROUTER_API_KEY")},
 		"a line's address":     {login: "OPENROUTER_API_KEY=sk-launch-1\nOPENROUTER_BASE_URL=https://step.example.com/v1\n", setting: "OPENROUTER_BASE_URL", why: whyAddress},
 	} {
 		by := Launched{Keys: []string{"OPENAI_API_KEY", "OPENROUTER_API_KEY"}, Env: map[string]string{"OPENAI_API_KEY": "sk-launch-2",
@@ -55,7 +56,7 @@ func TestEachLineThatGoesSaysItsOwnReason(t *testing.T) {
 			t.Errorf("%s: the file holds\n%s\nwant why %s went", name, got, tc.setting)
 		}
 	}
-	for _, why := range []string{whyAddress, whyKey, whyLent, whyOpen, whyUnalike, whyUnset(""), whyUnset("MINE"), whyNoKey(""), whyNoKey("MINE"), whyUnread,
+	for _, why := range []string{whyAddress, whyKey, whyLent, whyOpen, whyUnalike, whyUnset(""), whyUnset("MINE"), whyNoKey(""), whyNoKey("MINE"), whyUnread, whyOther("GLM_API_KEY"),
 		whyNone("", HoldsText), whyNone("MINE", HoldsText)} {
 		if mark := markOf(why); strings.ContainsAny(mark, "'\"`\\$\r\n") || !strings.HasPrefix(mark, commentMark) {
 			t.Errorf("%q may end the value it stands in, or change how it is read", mark)

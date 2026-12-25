@@ -1619,6 +1619,10 @@ type RunRequest struct {
 
 	Env map[string]string
 
+	// Held is each variable that the run's wrapper sets to this value once the box's login
+	// shell has read its profile, unset where that is "" ([fitEnvironment]).
+	Held map[string]string
+
 	// SeededLogin is a run whose launch put its entry's login into the box's
 	// home ([Spec.CredentialFiles]), false where nobody is signed in to it: a
 	// sign-in Env does not show, which a runner holds to its entry's address as it

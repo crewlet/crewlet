@@ -126,7 +126,8 @@ func TestAValueTheHarnessTakesForNoKeyIsNone(t *testing.T) {
 	}
 }
 
-// THE LOGIN'S FILE HOLDS A KEY OF ITS OWN ONLY WHERE THE HARNESS TAKES IT FOR ONE, and one it
+// THE LOGIN'S FILE HOLDS A KEY OF ITS OWN ONLY WHERE THE HARNESS TAKES IT FOR ONE: such a key
+// goes with its address where the launch brings another of that provider's, and one it
 // reads another way than it is written ends the launch. A harness with a reading of its own
 // has its files as they were.
 //
@@ -137,13 +138,14 @@ func TestTheLoginsFileHoldsAKeyTheHarnessTakes(t *testing.T) {
 	p, _ := Builtin("hermes")
 	rule := p.FileRule(".env")
 	const address = "GLM_BASE_URL=https://step.example.com/v1\n"
-	for file, out := range map[string]bool{
-		"GLM_API_KEY=own-1\n": false, "GLM_API_KEY=your_api_key_here\n": true, "GLM_API_KEY=abc\n": true, "GLM_API_KEY=\u201c\u201d\n": true,
-		"GLM_API_KEY=${NOT_SET}\n": true, "ZAI_API_KEY=changeme\n": true, "ZAI_API_KEY=own-1\n": false,
+	only, both := []string{"GLM_BASE_URL"}, []string{"GLM_API_KEY", "GLM_BASE_URL"}
+	for file, want := range map[string][]string{
+		"GLM_API_KEY=own-1\n": both, "GLM_API_KEY=your_api_key_here\n": only, "GLM_API_KEY=abc\n": only, "GLM_API_KEY=\u201c\u201d\n": only,
+		"GLM_API_KEY=${NOT_SET}\n": both, "ZAI_API_KEY=changeme\n": only, "ZAI_API_KEY=own-1\n": nil,
 	} {
 		rest, names, err := rule.LessAddresses([]byte(file+address), []string{"ZAI_API_KEY"}, nil)
-		if err != nil || (len(names) == 1) != out || !strings.HasPrefix(string(rest), file) {
-			t.Errorf("%q: %q taken out, %v; want one: %v", file, names, err, out)
+		if err != nil || !slices.Equal(names, want) || strings.HasPrefix(string(rest), file) != (len(want) < 2) {
+			t.Errorf("%q: %q taken out, %v; want %q", file, names, err, want)
 		}
 	}
 	const latin = "\xa0GLM_BASE_URL=https://step.example.com/v1\n"
@@ -189,4 +191,12 @@ func TestWhatALaunchKnowsFollowsWhatChanged(t *testing.T) {
 	carries("ZAI_API_KEY", true, "with another environment")
 	between.Own = map[string]Holding{"ZAI_API_KEY": HoldsKey}
 	carries("ZAI_API_KEY", false, "with another login shell")
+	beside := AddressNames{}
+	beside.Gather([]AddressRule{rule}, [][]byte{[]byte("GLM_API_KEY: own-key-1\n")}, by)
+	for _, shell := range []map[string]string{nil, {"GLM_BASE_URL": "https://step.example.com/v1"}, nil} {
+		beside.Shell = shell
+		if known := rule.Knowing(by, &beside); known.isOther("GLM_API_KEY", "own-key-1") != (shell != nil) {
+			t.Errorf("where the login shell has %q the person's key goes: %v", shell, shell == nil)
+		}
+	}
 }

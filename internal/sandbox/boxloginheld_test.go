@@ -499,7 +499,8 @@ func TestTheHarnesssSettingsOutsideTheHomeAreLeftAsTheyAre(t *testing.T) {
 			}
 			req := launchReq("t1")
 			req.Spec.AddressFiles = profile.AddressRules()
-			req.given.EntryVars = []string{cmp.Or(tc.key, "ANTHROPIC_API_KEY")}
+			key := cmp.Or(tc.key, "ANTHROPIC_API_KEY")
+			req.given.EntryVars, req.given.Env = []string{key}, map[string]string{key: "sk-value-1"}
 			_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, nil, true)
 			if got := readOr(t, target); (got == tc.file) == (tc.within && tc.ends == "") {
 				t.Errorf("the linked file holds\n%s\nwant it changed: %v", got, tc.within && tc.ends == "")
@@ -771,35 +772,40 @@ func (n *namedProviders) ProviderHomes(_ context.Context, _ Sandbox, ids []strin
 // THE BOX'S LOGIN SHELL SAYS WHICH VARIABLES HOLD NONE OF THE LAUNCH'S KEYS, and which of
 // those have a value, to the programs it starts and by their names alone: one of the
 // launch's own that a profile sets anew too, whose old value in another is still the
-// launch's. One that says nothing ends the launch.
+// launch's. And which addresses it has another value of. One that says nothing ends the launch.
 //
 // Mutations, each red: ask in the login shell itself; count blanks as a value, or the launch's
 // own key under another name; ask by what the shell has in the key; read what the profile
-// prints; pass an ask with no answer over.
+// prints; pass an ask with no answer over; say an address the launch set, or none that is
+// taken away.
 func TestTheLoginShellSaysWhatItSets(t *testing.T) {
 	t.Parallel()
 	local := newDirect(t)
 	box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
 	by := harnessprofile.Launched{Keys: []string{"OPENROUTER_API_KEY", "XAI_API_KEY", "GROQ_API_KEY"},
-		Env:    map[string]string{"OPENROUTER_API_KEY": "sk-launch-1", "GROQ_API_KEY": "sk-launch-3"},
+		Env: map[string]string{"OPENROUTER_API_KEY": "sk-launch-1", "GROQ_API_KEY": "sk-launch-3",
+			"AT_KEPT": "https://a.example", "AT_MOVED": "https://a.example", "AT_TAKEN": "https://a.example"},
 		Values: map[string]string{"XAI_API_KEY": "sk-launch-2"}}
 	names := []string{"OWN_KEY", "UNSET", "EMPTY", "BLANK", "KEPT", "LENT", "LENT_TOO", "LENT_ON", "OWN_TOO", "OPENROUTER_API_KEY", "GROQ_API_KEY"}
 	const sets = "export OWN_KEY='own key' EMPTY= BLANK=' \t\r\n ' LENT=\"$OPENROUTER_API_KEY\" LENT_TOO=sk-launch-2 LENT_ON=\" $GROQ_API_KEY\"\nKEPT=own\n" +
-		"export OPENROUTER_API_KEY=own-1\nexport OWN_TOO=\"$OPENROUTER_API_KEY\"\n"
+		"export OPENROUTER_API_KEY=own-1\nexport OWN_TOO=\"$OPENROUTER_API_KEY\"\n" +
+		"export AT_MOVED='https://b.example/v1?a=b c' AT_NEW='https://n.example\ntwo'\nunset AT_TAKEN\nAT_INSIDE=https://i.example\n"
 	want := map[string]harnessprofile.Holding{"OWN_KEY": harnessprofile.HoldsKey, "UNSET": harnessprofile.HoldsNothing,
 		"EMPTY": harnessprofile.HoldsBlank, "BLANK": harnessprofile.HoldsBlank, "KEPT": harnessprofile.HoldsNothing,
 		"OWN_TOO": harnessprofile.HoldsKey, "OPENROUTER_API_KEY": harnessprofile.HoldsKey}
+	addresses := []string{"AT_KEPT", "AT_MOVED", "AT_TAKEN", "AT_NEW", "AT_INSIDE", "AT_NOWHERE"}
+	wantMoved := map[string]string{"AT_MOVED": "https://b.example/v1?a=b c", "AT_TAKEN": "", "AT_NEW": "https://n.example two"}
 	profiles := maps.Clone(shellwordtest.PrintingProfiles)
 	profiles["nothing"], profiles["a name"] = "", "echo KEPT\n"
 	for prints, profile := range profiles {
 		writeFile(t, filepath.Join(box.Home(), ".profile"), sets+profile)
-		own, err := ownVariables(t.Context(), box, names, by)
-		if err != nil || !maps.Equal(own, want) {
-			t.Errorf("a profile printing %s: %v (%v), want %v", prints, own, err, want)
+		own, moved, err := ownVariables(t.Context(), box, names, addresses, by)
+		if err != nil || !maps.Equal(own, want) || !maps.Equal(moved, wantMoved) {
+			t.Errorf("a profile printing %s: %v and %q (%v), want %v and %q", prints, own, moved, err, want, wantMoved)
 		}
 	}
 	writeFile(t, filepath.Join(box.Home(), ".profile"), sets+"exit 0\n")
-	if own, err := ownVariables(t.Context(), box, names, by); err == nil {
+	if own, _, err := ownVariables(t.Context(), box, names, addresses, by); err == nil {
 		t.Errorf("a login shell that ends before it answers: %v, want an error", own)
 	}
 }
@@ -1074,7 +1080,9 @@ func TestTheHarnessIsAskedWhereItCallsAProvider(t *testing.T) {
 			logs := captureLogs(t)
 			local := newDirect(t)
 			req := launchReq("t1")
-			req.Spec.AddressFiles, req.given.EntryVars, req.given.Env = profile.AddressRules(), []string{"XAI_API_KEY"}, tc.env
+			req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), []string{"XAI_API_KEY"}
+			req.given.Env = map[string]string{"XAI_API_KEY": "sk-value-1"}
+			maps.Copy(req.given.Env, tc.env)
 			box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
 			home := filepath.Join(box.Home(), ".hermes/config.yaml")
 			writeFile(t, home, tc.home)
@@ -1130,6 +1138,9 @@ func TestTheHarnessIsAskedOnceWhoseANameIs(t *testing.T) {
 			req := launchReq("t1")
 			req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), tc.keys
 			req.given.Env = map[string]string{"ANTHROPIC_BASE_URL": entry}
+			for _, key := range tc.keys {
+				req.given.Env[key] = "sk-value-1"
+			}
 			box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
 			home := filepath.Join(box.Home(), ".hermes/config.yaml")
 			writeFile(t, home, tc.home)

@@ -820,13 +820,16 @@ func TestAnotherServicesKeyStaysBesideALogin(t *testing.T) {
 	}
 }
 
-// AN ADDRESS TWO KEYS SIGN IN AT IS THE FIRST'S in the order the harness takes them, as a
-// login goes into a file that holds the other; once it is out again the address stays with
-// the one that is left. A seat's home never gets the other, so there it comes with the login's.
+// AN ADDRESS SEVERAL KEYS ARE SENT TO GOES WITH THEM, whichever the harness takes first, as a
+// login goes into a file that holds another, or is handed beside one: the other key was meant
+// for that address alone. Once the login is out again the address stays with the one that is
+// left. A seat's home never gets the other, so there it comes with the login's.
 //
-// Mutations, each red: leave it beside the second; take it from the first; take it out with
-// the login's key; in a seat's home, leave it with the key that stays out.
-func TestAnAddressTwoKeysSignInAtIsTheFirsts(t *testing.T) {
+// Mutations, each red: leave the address, or the other key, beside the login's; take one that
+// is none of the provider's, one the harness takes for no key, or one with no address beside
+// it; pass over a numbered one; take the address out with the login's key; in a seat's home,
+// leave it with the key that stays out.
+func TestAnAddressSeveralKeysAreSentToGoesWithThem(t *testing.T) {
 	t.Parallel()
 	hermes, ok := Builtin("hermes")
 	if !ok {
@@ -837,23 +840,44 @@ func TestAnAddressTwoKeysSignInAtIsTheFirsts(t *testing.T) {
 	if !slices.Contains(rule.LoginKeys, login) || slices.Contains(rule.LoginKeys, other) {
 		t.Fatalf("the premise: %s is a login key of the file's and %s is none", login, other)
 	}
-	const file = other + "=own-1\n" + address + "=https://a.example.com\n"
+	const at = address + "=https://a.example.com\n"
 	for _, tc := range []struct {
-		given, file string
-		stays       bool
-	}{{login, file, false}, {other, login + "=own-1\n" + address + "=https://a.example.com\n", true},
-		{other, login + "=changeme\n" + address + "=https://a.example.com\n", false}} {
-		if rest, names, _ := rule.LessAddresses([]byte(tc.file), []string{tc.given}, nil); sets(rest, address) != tc.stays || (len(names) == 0) != tc.stays {
-			t.Errorf("with %s in the environment a box's file holds %q less %q, want %s there: %v", tc.given, rest, names, address, tc.stays)
+		given, own, value string
+		goes              bool // The person's key, with the address where there is one.
+		at                string
+	}{
+		{given: login, own: other, value: "own-1", at: at, goes: true}, {given: other, own: login, value: "own-1", at: at, goes: true},
+		{given: login, own: login + "_2", value: "own-1", at: at, goes: true}, {given: login, own: other + "_12", value: "own-1", at: at, goes: true},
+		{given: login, own: other, value: "${MINE}", at: at, goes: true}, {given: login, own: other, value: "changeme", at: at},
+		{given: login, own: other, value: "${" + login + "}", at: at}, {given: login, own: login + "_1", value: "own-1", at: at},
+		{given: login, own: "DEEPSEEK_API_KEY", value: "own-1", at: at}, {given: login, own: other, value: "own-1"},
+	} {
+		file := tc.own + "=" + tc.value + "\n" + tc.at
+		var want []string
+		if tc.at != "" {
+			want = append(want, address)
 		}
-		in, dropped, err := rule.Onto([]byte(tc.file), []byte(tc.given+"=new-1\n"))
-		if err != nil || sets(in, address) != tc.stays || !sets(in, tc.given) || (len(dropped) == 0) != tc.stays {
-			t.Errorf("with %s put in a box's file holds %q less %q (%v), want %s there: %v", tc.given, in, dropped, err, address, tc.stays)
+		if tc.goes {
+			want = append(want, tc.own)
 		}
+		slices.Sort(want)
+		judge := func(how string, rest []byte, names []string, err error) {
+			if err != nil || !slices.Equal(names, want) || sets(rest, address) || sets(rest, tc.own) == tc.goes ||
+				strings.Contains(string(rest), whyOther(tc.given)) != tc.goes {
+				t.Errorf("with %s %s, %q becomes %q less %q (%v), want less %q", tc.given, how, file, rest, names, err, want)
+			}
+		}
+		rest, names, err := rule.LessAddresses([]byte(file), []string{tc.given}, nil)
+		judge("in the environment", rest, names, err)
+		rest, names, err = rule.Onto([]byte(file), []byte(tc.given+"=new-1\n"))
+		judge("put in", rest, names, err)
 	}
-	out, _, _, err := rule.Without([]byte(file+login+"=old\n"), &Brought{Keys: []string{login}})
-	if err != nil || !sets(out, address) || !sets(out, other) || sets(out, login) {
-		t.Errorf("with %s taken out a box's file holds %q (%v), want %s beside %s", login, out, err, address, other)
+	const file = other + "=own-1\n" + at
+	for _, left := range []string{other, login + "_2"} {
+		out, _, _, err := rule.Without([]byte(left+"=own-1\n"+at+login+"=old\n"), &Brought{Keys: []string{login}})
+		if err != nil || !sets(out, address) || !sets(out, left) || sets(out, login) {
+			t.Errorf("with %s taken out a box's file holds %q (%v), want %s beside %s", login, out, err, address, left)
+		}
 	}
 	seat, err := rule.SeatLogin([]byte(file + login + "=new\n"))
 	if err != nil || !sets(seat, address) || !sets(seat, login) || sets(seat, other) {

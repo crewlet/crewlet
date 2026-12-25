@@ -1428,7 +1428,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// is the entry's sign-in's.
 		req.given.SignInID = NoSignIn
 	}
-	if err = fitEnvironment(ctx, req, box); err != nil {
+	addressed, err := fitEnvironment(ctx, req, box)
+	if err != nil {
 		opening.unfit = true
 		opening.fail(ctx, err)
 		return LaunchResult{}, err
@@ -1589,6 +1590,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		Searched:     searched.sessions,
 		PlansReset:   continued.plansReset,
 		Env:          jobEnv,
+		Held:         addressed,
 		SeededLogin:  launchSeeded(req, box),
 		GitOwn:       added.GitOwn,
 		// FROM THE SPEC, which is where the provider default and the

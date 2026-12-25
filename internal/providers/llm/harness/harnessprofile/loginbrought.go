@@ -149,9 +149,11 @@ func (r FileRule) Without(content []byte, by *Brought) (rest, taken []byte, drop
 	}
 	var notes []byte
 	if r.dotenv() {
-		notes, dropped = commentedOut(content, func(line envLine) bool {
-			_, gone := out[line.name]
-			return gone && r.names(line.name) && by.Addresses[line.name] != digestOf(line.value())
+		notes, dropped = commentedOut(content, func(line envLine) string {
+			if _, gone := out[line.name]; gone && r.names(line.name) && by.Addresses[line.name] != digestOf(line.value()) {
+				return whyAddress
+			}
+			return ""
 		})
 	}
 	if len(doc) == 0 {
@@ -167,8 +169,9 @@ func (r FileRule) Without(content []byte, by *Brought) (rest, taken []byte, drop
 // its settings with its login, over what home holds beside it. A login of home's
 // own goes, but in a `.env` file, where another service's key stays with its
 // address. An address there of a key shared brings is commented out where shared
-// does not set it alike, since that key goes where shared says, or by default;
-// dropped names those, sorted.
+// does not set it alike, since that key goes where shared says, or by default, and each
+// other key the harness would send there with it ([FileRule.others]); dropped names
+// those, sorted.
 func (r FileRule) Onto(home, shared []byte) (out []byte, dropped []string, err error) {
 	doc, err := r.decode(home)
 	if err != nil {
@@ -188,10 +191,20 @@ func (r FileRule) Onto(home, shared []byte) (out []byte, dropped []string, err e
 	}
 	was := maps.Clone(doc)
 	r.dropAddresses(doc, from, nil, r.goesWith)
+	others := r.others(slices.DeleteFunc(slices.Collect(maps.Keys(was)), func(name string) bool { return doc[name] != nil }), from, doc)
+	for name := range others {
+		delete(doc, name)
+	}
 	overlay(doc, from)
-	notes, dropped := commentedOut(home, func(line envLine) bool {
+	notes, dropped := commentedOut(home, func(line envLine) string {
 		_, sets := from[line.name]
-		return r.names(line.name) && doc[line.name] != was[line.name] && (!sets || line.value() != from[line.name])
+		switch {
+		case others[line.name] != "":
+			return whyOther(others[line.name])
+		case r.names(line.name) && doc[line.name] != was[line.name] && (!sets || line.value() != from[line.name]):
+			return whyAddress
+		}
+		return ""
 	})
 	if out, err = r.encode(doc, home); err != nil {
 		return nil, nil, err
@@ -228,16 +241,17 @@ func (r FileRule) KeyValues(content []byte, keys []string) (map[string]string, e
 // names is the launch's own and stays, as does one of a key the file holds: the two are one
 // sign-in, and the file's. AS THE HARNESS READS IT ([readEnv]), never
 // decoded: the file is not the engine's, so one [envfile.ReadFile] refuses loses the
-// address too, and every other line stays as it is.
+// address too, and every other line stays as it is. Each other key the harness would take in
+// turn with one of keys goes with that address ([FileRule.others]).
 func (r FileRule) LessAddresses(content []byte, keys, own []string) (rest []byte, names []string, err error) {
 	if len(r.Addresses) == 0 {
 		return content, nil, nil
 	}
-	if err = Fits(content); err != nil && r.Order != nil {
+	if err = Fits(content); err != nil && r.Pool != nil {
 		return nil, nil, err
 	}
 	read, err := readEnv(content)
-	if err == nil && r.Order != nil {
+	if err == nil && r.Pool != nil {
 		err = asWritten(read.lines)
 	}
 	if err != nil {
@@ -250,7 +264,7 @@ func (r FileRule) LessAddresses(content []byte, keys, own []string) (rest []byte
 	ends, held := read.ends(func(set envSet) bool { return set.bare }), map[string]any{}
 	for name, end := range ends {
 		holds := least(end.values, func(value string) Holding { return holdingIn(value, func(string) Holding { return HoldsNothing }) })
-		if end.sure && (holds == HoldsKey || holds == HoldsText && (r.Order == nil || len(r.Addresses[name]) == 0)) {
+		if end.sure && (holds == HoldsKey || holds == HoldsText && (r.Pool == nil || len(r.Addresses[name]) == 0)) {
 			held[name] = end.values[0]
 		}
 	}
@@ -269,9 +283,20 @@ func (r FileRule) LessAddresses(content []byte, keys, own []string) (rest []byte
 			held[name] = was
 		}
 	}
+	beside := map[string]any{}
+	for name, end := range ends {
+		if i := slices.IndexFunc(end.values, maySign); i >= 0 && !slices.Contains(own, name) {
+			beside[name] = end.values[i]
+		}
+	}
+	others := r.others(slices.DeleteFunc(slices.Collect(maps.Keys(goes)), func(name string) bool { return !goes[name] }), brought, beside)
 	rest, taken := read.less(content, func(set envSet) string {
-		if !set.bare && goes[set.name] {
+		switch {
+		case set.bare:
+		case goes[set.name]:
 			return whyAddress
+		case others[set.name] != "":
+			return whyOther(others[set.name])
 		}
 		return ""
 	})
@@ -358,30 +383,63 @@ func (r FileRule) names(name string) bool {
 // goesWith reports whether name is an address of a key that keys holds, and no other
 // key's, which doc holds beside it: AN ADDRESS BELONGS TO THE KEY BESIDE IT that
 // signs its route in, before one that only may ([FileRule.MaySign]). One whose host may
-// name the key is the key's too, by its value in doc ([FileRule.ByHost]). Of keys that sign
-// one route in, the address is the first's ([FileRule.Order]).
+// name the key is the key's too, by its value in doc ([FileRule.ByHost]). WHERE THE HARNESS
+// TAKES A ROUTE'S KEYS IN TURN ([FileRule.Pool]) no other keeps it from the one in keys, and
+// each such goes with it ([FileRule.others]).
 func (r FileRule) goesWith(name string, keys, doc map[string]any) bool {
-	for _, key := range r.Order[name] {
-		if heldValue(keys[key]) {
-			return true
-		} else if r.holdsKey(doc, key) {
-			return false
+	return r.signer(name, keys) != "" || r.leavesWith(name, keys, doc)
+}
+
+// signer is the key of keys by which the calls to the address name are signed in, "" for none.
+func (r FileRule) signer(name string, keys map[string]any) string {
+	var signing []string
+	for key, value := range keys {
+		if heldValue(value) && r.pools(name, key) {
+			signing = append(signing, key)
 		}
 	}
-	return r.leavesWith(name, keys, doc)
+	if len(signing) == 0 {
+		return ""
+	}
+	return slices.Min(signing)
+}
+
+// pools reports whether key is one the harness takes in turn for the address name, a numbered
+// one too ([SignInRoute.isSignedBy]).
+func (r FileRule) pools(name, key string) bool {
+	return slices.Contains(r.Pool[name], key) || slices.Contains(r.Pool[name], unnumbered(key))
+}
+
+// others is each key that doc holds beside those of keys where one of addresses, which go
+// with a key of keys, says where both are sent: with that one. A KEY GOES WITH ITS ADDRESS, or
+// it would be sent to another.
+func (r FileRule) others(addresses []string, keys, doc map[string]any) map[string]string {
+	others := map[string]string{}
+	for _, address := range addresses {
+		signer := r.signer(address, keys)
+		if signer == "" {
+			continue
+		}
+		for name, value := range doc {
+			if text := fmt.Sprint(value); !heldValue(keys[name]) && r.pools(address, name) && maySign(text) &&
+				!slices.ContainsFunc(refsIn(text), func(ref string) bool { return heldValue(keys[ref]) }) {
+				others[name] = signer
+			}
+		}
+	}
+	return others
 }
 
 // leavesWith is [FileRule.goesWith] for keys that sign nothing in any more: whichever other
-// of its route doc holds keeps the address, since that one is the first now.
+// of its route doc holds keeps the address, since that one signs it in now.
 func (r FileRule) leavesWith(name string, keys, doc map[string]any) bool {
 	goes := false
 	for key, declared := range r.Addresses {
 		if !standsIn(declared, name) {
 			continue
 		}
-		if heldValue(keys[key]) {
-			goes = true
-		} else if r.holdsKey(doc, key) && !standsIn(r.MaySign[key], name) {
+		goes = goes || heldValue(keys[key])
+		if !standsIn(r.MaySign[key], name) && r.holdsOther(doc, key, keys) {
 			return false
 		}
 	}
@@ -397,13 +455,20 @@ func (r FileRule) leavesWith(name string, keys, doc map[string]any) bool {
 	return len(keysAt(fmt.Sprint(doc[name]), held)) > 0
 }
 
-// holdsKey reports whether doc sets key to what the harness takes for a key: anything, for
-// one whose reading isn't known ([FileRule.Order]).
-func (r FileRule) holdsKey(doc map[string]any, key string) bool {
-	if r.Order == nil || !heldValue(doc[key]) {
-		return heldValue(doc[key])
+// holdsOther reports whether doc sets key, or a numbered one, to what the harness takes for a
+// key, and keys doesn't hold that one: anything, by key alone, for a harness whose reading
+// isn't known ([FileRule.Pool]).
+func (r FileRule) holdsOther(doc map[string]any, key string, keys map[string]any) bool {
+	if r.Pool == nil {
+		return heldValue(doc[key]) && !heldValue(keys[key])
 	}
-	return holdingIn(fmt.Sprint(doc[key]), func(name string) Holding { return HoldingOf(textOf(doc[name])) }) == HoldsKey
+	for name, value := range doc {
+		if (name == key || unnumbered(name) == key) && heldValue(value) && !heldValue(keys[name]) &&
+			holdingIn(fmt.Sprint(value), func(name string) Holding { return HoldingOf(textOf(doc[name])) }) == HoldsKey {
+			return true
+		}
+	}
+	return false
 }
 
 // dropAddresses moves each address in doc that goes with a key that keys holds into out, nil
@@ -452,14 +517,16 @@ func digestOf(value any) string {
 }
 
 // commentedOut is each line of content that commentMark opens, then each that out
-// picks, commented out, every one once; and the names out picked, sorted.
-func commentedOut(content []byte, out func(envLine) bool) (notes []byte, names []string) {
+// says why of, commented out, every one once; and the names of those, sorted.
+func commentedOut(content []byte, out func(envLine) string) (notes []byte, names []string) {
 	var kept, made []string
 	for _, line := range envLines(content) {
 		if text := string(bytes.TrimRight(line.text, "\r\n")); strings.HasPrefix(text, commentMark) {
 			kept = append(kept, text)
-		} else if line.name != "" && out(line) {
-			made, names = append(made, line.note(whyAddress)), append(names, line.name)
+		} else if line.name == "" {
+			continue
+		} else if why := out(line); why != "" {
+			made, names = append(made, line.note(why)), append(names, line.name)
 		}
 	}
 	said := map[string]bool{}

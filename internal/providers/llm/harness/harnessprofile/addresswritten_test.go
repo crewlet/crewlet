@@ -364,10 +364,11 @@ func TestAKeyTheLoginShellSetsAnewIsAPersonsOwn(t *testing.T) {
 			t.Errorf("%s: %q left out of the environment", name, left)
 		}
 	}
+	const others = "ANTHROPIC_TOKEN,ANTHROPIC_TOKEN_2,CLAUDE_CODE_OAUTH_TOKEN,CLAUDE_CODE_OAUTH_TOKEN_2" // And a numbered one of each.
 	for login, want := range map[string]string{
-		"":                                   "ANTHROPIC_API_KEY,ANTHROPIC_TOKEN,CLAUDE_CODE_OAUTH_TOKEN",
-		"ANTHROPIC_API_KEY=own-1\n":          "ANTHROPIC_TOKEN,CLAUDE_CODE_OAUTH_TOKEN",
-		"NOTE='\nANTHROPIC_API_KEY=own-1'\n": "ANTHROPIC_API_KEY,ANTHROPIC_TOKEN,CLAUDE_CODE_OAUTH_TOKEN",
+		"":                                   "ANTHROPIC_API_KEY,ANTHROPIC_API_KEY_2," + others,
+		"ANTHROPIC_API_KEY=own-1\n":          "ANTHROPIC_API_KEY_2," + others,
+		"NOTE='\nANTHROPIC_API_KEY=own-1'\n": "ANTHROPIC_API_KEY,ANTHROPIC_API_KEY_2," + others,
 	} {
 		by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-launch-1"}}
 		var between AddressNames

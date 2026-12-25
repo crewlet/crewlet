@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"fmt"
+	"iter"
 	"maps"
 	"net"
 	"net/url"
@@ -114,6 +115,10 @@ type AddressNames struct {
 	// One the shell leaves as the launch set it is not in it.
 	Own map[string]Holding
 
+	// Shell is each address variable ([AddressRule.AsksAddresses]) that the box's login shell
+	// has another value of than the launch gives it, and that value, "" for one it takes away.
+	Shell map[string]string
+
 	declared map[string][]*addressPlace // by its name, each endpoint so named
 	naming   map[string][]*addressPlace // and each mapping that is it or names it
 
@@ -128,6 +133,7 @@ type AddressNames struct {
 
 	asks    map[string]bool
 	given   map[string][]string // each variable a file of settings sets, to what
+	meant   []string            // each that a line sets which a launch commented out
 	dotenvs []dotenvDoc         // each file of variables
 	files   []addressDoc        // each file of settings
 
@@ -178,7 +184,7 @@ type lineSet struct {
 // each of findUnalike's.
 func (n *AddressNames) goes(r AddressRule, by Launched) func(envSet) bool {
 	return func(set envSet) bool {
-		return by.isAstray(set) || n.unalike[lineSet{r.Path, set.from, set.name, set.raw}]
+		return by.isAstray(set) || by.hasOther(set) || n.unalike[lineSet{r.Path, set.from, set.name, set.raw}]
 	}
 }
 
@@ -348,10 +354,12 @@ func (n *AddressNames) fillsIn(variable string, by Launched) []string {
 	if n.over[variable].sure || n.outside(variable, by) != HoldsNothing {
 		return nil
 	}
-	if !by.astray[variable] {
+	if !by.astray[variable] && by.others[variable] == "" {
 		return n.fills[variable]
 	}
-	return slices.DeleteFunc(slices.Clone(n.fills[variable]), func(value string) bool { return len(by.keysIn(value)) > 0 })
+	return slices.DeleteFunc(slices.Clone(n.fills[variable]), func(value string) bool {
+		return by.isOther(variable, value) || by.astray[variable] && len(by.keysIn(value)) > 0
+	})
 }
 
 // fillsFrom is each variable that fillsIn refers to.
@@ -386,21 +394,50 @@ func (n *AddressNames) heldAlone(variable string, by Launched) Holding {
 	return min(set, held)
 }
 
-// theirs reports whether a key of a person's own signs route in: the first of its keys that
-// the harness takes for one ([HoldsKey]) carries none of the launch's. One of the launch's
-// that the login's file takes from it counts as theirs where no other signs.
+// theirs reports whether route is signed in by a person's own keys alone: one of them holds
+// what the harness takes for a key ([HoldsKey]), and none of the launch's is beside it. One
+// of the launch's that the login's file takes from it counts as theirs.
 func (n *AddressNames) theirs(route SignInRoute, by Launched) bool {
-	taken := false
-	for _, key := range route.Signs {
-		if slices.Contains(by.Keys, key) {
-			return false
+	return by.signerOf(route) == "" && (slices.ContainsFunc(by.past, route.isSignedBy) ||
+		slices.ContainsFunc(n.keysOf(route, by), func(key string) bool { return n.holding(key, by) == HoldsKey }))
+}
+
+// signerOf is the variable by which a key of by's is one of route's own, "" for none: the
+// key's itself, or else one that carries it.
+func (l Launched) signerOf(route SignInRoute) string {
+	signs := func(names []string) string {
+		var signing []string
+		for _, name := range names {
+			if route.isSignedBy(name) {
+				signing = append(signing, name)
+			}
 		}
-		if n.holding(key, by) == HoldsKey {
-			return len(by.carries(key)) == 0
+		if len(signing) == 0 {
+			return ""
 		}
-		taken = taken || slices.Contains(by.past, key)
+		return slices.Min(signing)
 	}
-	return taken
+	return cmp.Or(signs(l.Keys), signs(l.lent()))
+}
+
+// keysOf is each variable that is one of route's own keys by its name and that a file, the
+// environment or the box's login shell sets.
+func (n *AddressNames) keysOf(route SignInRoute, by Launched) []string {
+	names := slices.Clone(route.Signs)
+	for name := range n.sets {
+		if unnumbered(name) != name && route.isSignedBy(name) {
+			names = append(names, name)
+		}
+	}
+	for _, set := range []iter.Seq[string]{maps.Keys(by.Env), maps.Keys(n.Own)} {
+		for name := range set {
+			if unnumbered(name) != name && route.isSignedBy(name) {
+				names = append(names, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // names reports whether address is where the launch's sign-in says route's calls go: one by
@@ -417,7 +454,7 @@ func (n *AddressNames) names(address string, route SignInRoute, by Launched) boo
 
 // homeless reports whether by brings the route's own key and says no address of it.
 func (r SignInRoute) homeless(by Launched) bool {
-	return slices.ContainsFunc(r.Signs, func(key string) bool { return slices.Contains(by.Keys, key) }) && !by.places(r)
+	return slices.ContainsFunc(by.Keys, r.isSignedBy) && !by.places(r)
 }
 
 // AsksHomes is the id of each route by signs in at an address it doesn't say, sorted: where
@@ -457,6 +494,7 @@ func (n *AddressNames) Gather(rules []AddressRule, contents [][]byte, by Launche
 		if r.dotenv() {
 			if read, err := readEnv(contents[i]); err == nil {
 				n.dotenvs = append(n.dotenvs, dotenvDoc{rule: r, read: read})
+				n.meant = append(n.meant, takenOutOf(read.lines)...)
 			}
 			continue
 		}
@@ -831,7 +869,7 @@ func (w *addressWalk) read(p *addressPlace, path []any, text string, own bool) {
 	}
 	name := path[len(path)-1].(string)
 	isOwn := own && slices.Contains(w.part.Key, name) && p.entries != EntriesAlias
-	keys := slices.DeleteFunc(w.by.keysNamed(text, w.file.namesVariables(name)), func(key string) bool { return !w.routed[key] })
+	keys := slices.DeleteFunc(w.by.keysNamed(text, w.file.namesVariables(name)), func(key string) bool { return !w.routed[key] && !w.routed[unnumbered(key)] })
 	if (p.elsewhere || len(p.path) == 0) && !slices.Contains(w.keyNames, name) {
 		keys = nil
 	}

@@ -69,10 +69,10 @@ type FileRule struct {
 	// named for signs in too ([SignInRoute.ByHost]).
 	ByHost []string `json:"by_host,omitempty"`
 
-	// Order is, for a `.env` file of a harness with [AddressFile]s, the keys that sign the
-	// calls to each of Addresses in, in the order it takes them: THE FIRST THAT HOLDS ONE
-	// ([HoldsKey]) SIGNS. Nil for a harness whose order isn't read.
-	Order map[string][]string `json:"order,omitempty"`
+	// Pool is, for a `.env` file of a harness with [AddressFile]s, the keys that sign the
+	// calls to each of Addresses in: IT TAKES THEM IN TURN, so each that holds one ([HoldsKey])
+	// may be sent there. Nil for a harness of which that isn't read.
+	Pool map[string][]string `json:"pool,omitempty"`
 }
 
 // FileRule is the rule of the credential file named name.
@@ -88,10 +88,10 @@ func (p *Profile) FileRule(name string) FileRule {
 	if rule.dotenv() {
 		rule.Addresses, rule.MaySign = p.addressesByKey()
 		if len(p.AddressFiles) > 0 {
-			rule.Order = map[string][]string{}
+			rule.Pool = map[string][]string{}
 			for _, r := range p.SignInRoutes {
 				for _, name := range r.addresses() {
-					rule.Order[name] = append(rule.Order[name], r.Signs...)
+					rule.Pool[name] = append(rule.Pool[name], r.Signs...)
 				}
 			}
 		}

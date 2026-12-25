@@ -990,7 +990,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	}
 	out := r.harness.Output(paths)
 	inner := withBoxBin("sh "+shellword.Quote(paths.HarnessScript()), paths)
-	script, err := wrapperScript(inner, out, r.movedPins(setup.placing, paths, r.harness.Pins(ctx, req, paths)), paths, hooks, directHosts(req), req.Env)
+	script, err := wrapperScript(inner, out, r.movedPins(setup.placing, paths, r.harness.Pins(ctx, req, paths)), paths, hooks, directHosts(req), req.Env, req.Held)
 	if err != nil {
 		return sandbox.RunHandle{}, err
 	}
@@ -1426,7 +1426,7 @@ func jobClaim(paths Paths) string {
 // assignment can carry ([envfile.FormatAssignment]) refuses the run before its
 // job starts.
 func wrapperScript(inner string, out Output, pins []Pinned, paths Paths, hooks string,
-	direct []string, env map[string]string) (string, error) {
+	direct []string, env, held map[string]string) (string, error) {
 	stdin := "/dev/null"
 	if out.BriefOnStdin {
 		stdin = shellword.Quote(paths.Brief())
@@ -1439,7 +1439,7 @@ func wrapperScript(inner string, out Output, pins []Pinned, paths Paths, hooks s
 	// THE JOB'S CLAIM FIRST, so a start whose failure put the run's home back
 	// first never runs its harness ([Runner.putBackUnstarted]).
 	b.WriteString(jobClaim(paths) + " || exit 1; ")
-	b.WriteString(switches + boxExports(env))
+	b.WriteString(switches + boxExports(env, held))
 	// AFTER THE PROFILE, BEFORE THE HARNESS, for the reason the unset is: an
 	// entry exported around the shell would be replaced by a profile that
 	// sets the count.

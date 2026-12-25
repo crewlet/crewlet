@@ -200,8 +200,8 @@ func (r AddressRule) writesFor(by Launched) []string {
 	for _, part := range r.Parts {
 		for _, name := range slices.Concat(part.WriteAddress, part.KeyNeedsAddress) {
 			for _, route := range r.Routes {
-				signs := route.ID == name && route.takes(by.Keys) || part.Entries == EntriesVendor && slices.ContainsFunc(route.Signs, func(key string) bool {
-					return slices.Contains(by.Keys, key) && vendorOf(key) == vendorNamed(name)
+				signs := route.ID == name && route.takes(by.Keys) || part.Entries == EntriesVendor && slices.ContainsFunc(by.Keys, func(key string) bool {
+					return slices.Contains(route.Signs, key) && vendorOf(key) == vendorNamed(name)
 				})
 				if signs && slices.ContainsFunc(route.Address, by.says) {
 					names = append(names, name)
@@ -336,9 +336,10 @@ func (r AddressRule) AsksKeys(by Launched, between *AddressNames) []string {
 			names = append(names, key)
 		}
 		for _, route := range r.routesOf(key) {
-			for _, other := range route.Signs {
-				if !slices.Contains(by.Keys, other) {
-					names = append(names, other)
+			for _, other := range between.keysOf(route, by) {
+				names = append(names, other)
+				if base := unnumbered(other); base == other {
+					names = append(names, other+"_2") // The harness looks for no third without it.
 				}
 			}
 		}
@@ -349,6 +350,49 @@ func (r AddressRule) AsksKeys(by Launched, between *AddressNames) []string {
 	}
 	slices.Sort(asks)
 	return slices.Compact(asks)
+}
+
+// AsksAddresses is each variable the box's login shell is asked for that says where a
+// provider's calls go, sorted: a profile may set it, over the launch's.
+func (r AddressRule) AsksAddresses() []string {
+	var names []string
+	for _, route := range r.Routes {
+		names = append(names, route.addresses()...)
+	}
+	names = slices.DeleteFunc(names, func(name string) bool { return !variableName().MatchString(name) })
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// Held is each variable that says where the calls go which a key by brings may sign, by known
+// ([AddressRule.Knowing]), as a run sets it once its login shell has read its profile, "" for
+// one it takes away: the launch's own, or what that shell has where a file might say it too
+// ([AddressRule.moves]). moved is those the shell has another value of that doesn't stay,
+// sorted. EACH ONE, NOT THOSE ALONE: a profile may set another in the run than it did when it
+// was asked.
+func (r AddressRule) Held(by Launched, between *AddressNames) (held map[string]string, moved []string) {
+	held = map[string]string{}
+	for _, route := range r.Routes {
+		signs := by.signerOf(route) != "" || route.takes(by.Keys)
+		if !signs && !route.ByHost && !slices.ContainsFunc(by.past, route.isSignedBy) {
+			continue
+		}
+		for _, name := range route.addresses() {
+			if !variableName().MatchString(name) {
+				continue
+			}
+			value, differs := between.Shell[name]
+			if goes := differs && (value != "" && r.sendsTo(name, value, by, between) || value == "" && signs); goes || !differs {
+				value = by.Env[name]
+				if goes {
+					moved = append(moved, name)
+				}
+			}
+			held[name] = value
+		}
+	}
+	slices.Sort(moved)
+	return held, slices.Compact(moved)
 }
 
 // BringsAddress reports whether by brings a route's key and says where its calls go.

@@ -371,6 +371,110 @@ func TestTheEntrysAddressGoesWithTheEntrysKey(t *testing.T) {
 	}
 }
 
+// A RUN HAS ITS ADDRESS AFTER THE PROFILE AS BEFORE IT, whatever the login shell said when it
+// was asked: each of a provider the launch signs in to is the run's to set again, and none of
+// another's. The log names one that the shell has another value of, and no value. A key that
+// the shell sets anew is no longer in the run's environment.
+//
+// Not parallel: it captures the process-wide logger. Mutations, each red: hold none; hold only
+// one the shell has another value of; hold another provider's; ask no login shell where the
+// launch brings no address; leave the key there.
+func TestAProfilesAddressIsSetAgainForTheRun(t *testing.T) {
+	profile, _ := harnessprofile.Builtin("hermes")
+	for name, tc := range map[string]struct {
+		address, shell string
+		moved          bool
+		anew           bool
+	}{
+		"another":            {address: "https://entry.example.com", shell: "DEEPSEEK_BASE_URL=https://step.example.com\n", moved: true},
+		"one beside none":    {shell: "DEEPSEEK_BASE_URL=https://step.example.com\n", moved: true},
+		"none":               {address: "https://entry.example.com", shell: "DEEPSEEK_BASE_URL=\n", moved: true},
+		"the same":           {address: "https://entry.example.com", shell: "DEEPSEEK_BASE_URL=https://entry.example.com\n"},
+		"another provider's": {address: "https://entry.example.com", shell: "KIMI_BASE_URL=https://step.example.com\n"},
+		"with a key":         {address: "https://entry.example.com", shell: "DEEPSEEK_API_KEY key\nDEEPSEEK_BASE_URL=https://step.example.com\n", anew: true},
+	} {
+		logs := captureLogs(t)
+		rig := newCoordRig(t)
+		req := launchReq("t1")
+		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+		req.Spec.AddressFiles, req.Spec.Naming = profile.AddressRules(), profile.Naming()
+		env := map[string]string{"DEEPSEEK_API_KEY": "key-1"}
+		if tc.address != "" {
+			env["DEEPSEEK_BASE_URL"] = tc.address
+		}
+		req.Given = gives(Given{Env: env, EntryVars: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}})
+		shellSays(rig, tc.shell)
+		if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); err != nil {
+			t.Fatalf("%s: Launch: %v", name, err)
+		}
+		run, want := rig.runner.Started()[0], tc.address
+		if tc.anew {
+			want = "https://step.example.com"
+		}
+		at, held := run.Held["DEEPSEEK_BASE_URL"]
+		if _, others := run.Held["KIMI_BASE_URL"]; !held || at != want || others {
+			t.Errorf("%s: the run sets %q, want %q there and none of another provider's", name, run.Held, want)
+		}
+		if _, there := run.Env["DEEPSEEK_API_KEY"]; there == tc.anew {
+			t.Errorf("%s: the launch's key is in the run's environment: %v", name, there)
+		}
+		if said := logs.String(); strings.Contains(said, "sandbox_sign_in_address_held") != tc.moved || strings.Contains(said, "step.example.com") {
+			t.Errorf("%s: the log says\n%s", name, said)
+		}
+	}
+}
+
+// A KEY THAT STAYS BESIDE THE LAUNCH'S IS SAID, by its variable and never its value, once a
+// launch, where the seat's environment or a shell profile sets it and somebody names an
+// address of its provider: the entry, or a file by a line that goes. One that a file sets
+// goes with that line instead, and one of another provider's is nobody's concern.
+//
+// Not parallel: it captures the process-wide logger. Mutations, each red: say none where the
+// entry names the address; none where a file does; say it on each pass; say it where nobody
+// names one.
+func TestAKeyThatStaysBesideTheLaunchsIsSaid(t *testing.T) {
+	profile, _ := harnessprofile.Builtin("hermes")
+	const ours = "https://entry.example.com"
+	for name, tc := range map[string]struct {
+		address, env, shell, seat string
+		said                      string
+	}{
+		"by the profile":           {address: ours, shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
+		"by the seat":              {address: ours, seat: "GLM_API_KEY_2", said: "GLM_API_KEY_2"},
+		"a file names the address": {env: "GLM_BASE_URL=https://step.example.com\n", shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
+		"over two passes":          {env: "GLM_BASE_URL='https://step.example.com\n'NOTE'='x'\n", shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
+		"nobody names one":         {env: "NOTE=1\n", shell: "GLM_API_KEY_2 key\n"},
+		"by a file":                {address: ours, env: "GLM_API_KEY_2=own-key-value-2\n"},
+		"another provider's":       {address: ours, shell: "XAI_API_KEY key\n"},
+	} {
+		logs := captureLogs(t)
+		rig := newCoordRig(t)
+		req := launchReq("t1")
+		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+		req.Spec.AddressFiles, req.Spec.Naming = profile.AddressRules(), profile.Naming()
+		env := map[string]string{"GLM_API_KEY": "key-1"}
+		if tc.address != "" {
+			env["GLM_BASE_URL"] = tc.address
+		}
+		if tc.seat != "" {
+			env[tc.seat] = "own-key-value-2"
+		}
+		req.Given = gives(Given{Env: env, EntryVars: []string{"GLM_API_KEY", "GLM_BASE_URL"},
+			Setup: []SetupStep{{Name: "variables", Files: map[string]string{envRel: tc.env}}}})
+		shellSays(rig, tc.shell)
+		if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); err != nil {
+			t.Fatalf("%s: Launch: %v", name, err)
+		}
+		said, want := strings.Count(logs.String(), "sandbox_sign_in_key_beside"), 0
+		if tc.said != "" {
+			want = 1
+		}
+		if said != want || !strings.Contains(logs.String(), tc.said) || strings.Contains(logs.String(), "own-key-value-2") {
+			t.Errorf("%s: said %d times, want %d, naming %q and no value:\n%s", name, said, want, tc.said, logs)
+		}
+	}
+}
+
 // shellSays has the login shell of every box rig makes answer that it has said in the run's
 // variables ([ownVariables]; [TestTheLoginShellSaysWhatItSets] has a real shell's answer).
 func shellSays(rig *coordRig, said string) {

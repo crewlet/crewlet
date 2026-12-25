@@ -151,6 +151,10 @@ type Launched struct {
 	past   []string
 	astray map[string]bool
 
+	// others is each variable of a person's own whose lines go as well, since one of Keys signs
+	// the same provider in, by that one ([AddressNames.others]).
+	others map[string]string
+
 	// lending is also by the vendors of its names, as [Launched.lentTo] made it.
 	lending *lending
 }
@@ -220,6 +224,9 @@ func (l Launched) keysNamed(text string, words bool) []string {
 type lending struct {
 	to  map[string][]string
 	all []string
+
+	// numbered is each such variable that has another's name and a number, by the other's.
+	numbered map[string][]string
 }
 
 // lends reports whether variable, none of the launch's keys itself, carries one.
@@ -229,8 +236,11 @@ func (l Launched) lends(variable string) bool {
 
 // withLending is l with what [Launched.lentTo] answers by.
 func (l Launched) withLending() Launched {
-	l.lending = &lending{to: map[string][]string{}}
+	l.lending = &lending{to: map[string][]string{}, numbered: map[string][]string{}}
 	for _, name := range l.lent() {
+		if base := unnumbered(name); base != name {
+			l.lending.numbered[base] = append(l.lending.numbered[base], name)
+		}
 		if vendor := vendorOf(name); vendor != "" {
 			l.lending.to[vendor] = append(l.lending.to[vendor], l.also[name]...)
 			l.lending.all = append(l.lending.all, l.also[name]...)
@@ -285,7 +295,27 @@ func (r SignInRoute) takes(keys []string) bool {
 
 // isKey reports whether key signs the route in, or may.
 func (r SignInRoute) isKey(key string) bool {
-	return slices.Contains(r.Signs, key) || slices.Contains(r.MaySign, key)
+	return r.isSignedBy(key) || slices.Contains(r.MaySign, key) || slices.Contains(r.MaySign, unnumbered(key))
+}
+
+// isSignedBy reports whether key is one of the route's own. A NUMBERED ONE COUNTS AS THE ONE
+// IT IS NAMED AFTER: the harness takes NAME_2, NAME_3 and so on for more keys of a provider.
+func (r SignInRoute) isSignedBy(key string) bool {
+	return slices.Contains(r.Signs, key) || slices.Contains(r.Signs, unnumbered(key))
+}
+
+// unnumbered is name without the number, 2 or more, behind its last underscore, and name
+// itself where it has none.
+func unnumbered(name string) string {
+	at := strings.LastIndexByte(name, '_')
+	if at <= 0 {
+		return name
+	}
+	number := name[at+1:]
+	if number == "" || number[0] == '0' || number == "1" || strings.Trim(number, "0123456789") != "" {
+		return name
+	}
+	return name[:at]
 }
 
 // LessAddress is content, a copy of the file, with each address commented out where a key
@@ -350,7 +380,11 @@ func (r AddressRule) LessAddress(content []byte, by Launched, between *AddressNa
 	}
 	if r.Variables {
 		for _, name := range slices.Sorted(maps.Keys(doc)) {
-			if value := textOf(doc[name]); value != "" && r.moves(name, value, by, between) {
+			if value := textOf(doc[name]); value == "" {
+				continue
+			} else if by.isOther(name, value) {
+				goes([]any{name}, whyOther(by.others[name]))
+			} else if r.moves(name, value, by, between) {
 				goes([]any{name}, whyMoves(name, by))
 			}
 		}
@@ -386,6 +420,9 @@ func (r AddressRule) lessVariables(content []byte, by Launched, between *Address
 	rest, taken = read.less(content, func(set envSet) string {
 		if between.unalike[lineSet{r.Path, set.from, set.name, set.raw}] {
 			return whyUnalike
+		}
+		if by.hasOther(set) {
+			return whyOther(by.others[set.name])
 		}
 		if by.isAstray(set) || by.Login[set.name] != digestOf(set.raw) && slices.ContainsFunc(set.values, func(value string) bool {
 			// AN EMPTY ONE HIDES THE LAUNCH'S OWN where the file is read over it.
@@ -430,7 +467,11 @@ func (r AddressRule) mayName(content []byte, by Launched) bool {
 		return true
 	}
 	for _, route := range r.Routes {
-		if r.Variables && slices.ContainsFunc(route.addresses(), func(name string) bool { return bytes.Contains(content, []byte(name)) }) {
+		says := route.addresses()
+		if route.takes(by.Keys) {
+			says = append(says, route.Signs...) // Another key of a provider the launch signs in to.
+		}
+		if r.Variables && slices.ContainsFunc(says, func(name string) bool { return bytes.Contains(content, []byte(name)) }) {
 			return true
 		}
 	}
@@ -498,7 +539,7 @@ func (r AddressRule) goesHome(p *addressPlace, keys []string, by Launched, betwe
 				name = id
 			}
 			route := r.Routes[name]
-			return !r.goesByHost(name) && (slices.Contains(route.Signs, key) || route.isKey(key) && by.places(route))
+			return !r.goesByHost(name) && (route.isSignedBy(key) || route.isKey(key) && by.places(route))
 		})
 	})
 }
@@ -637,8 +678,9 @@ func (r AddressRule) isHomeOf(address string, route SignInRoute, by Launched, be
 }
 
 func (r AddressRule) isHomeOfLent(address string, route SignInRoute, by Launched, between *AddressNames) bool {
+	home := func(name string) bool { return !by.lends(name) || r.carriedHome(address, name, by, between) }
 	return every(slices.Concat(route.Signs, route.MaySign), func(name string) bool {
-		return !by.lends(name) || r.carriedHome(address, name, by, between)
+		return home(name) && every(by.lending.numbered[name], home)
 	})
 }
 
@@ -698,6 +740,11 @@ func (r AddressRule) moves(name, value string, by Launched, between *AddressName
 	if r.Login && by.Login[name] == digestOf(value) || !r.Login && (by.Env[name] != "" || by.Login[name] != "") {
 		return false
 	}
+	return r.sendsTo(name, value, by, between)
+}
+
+// sendsTo is [AddressRule.moves] of a variable whose value is what the harness reads.
+func (r AddressRule) sendsTo(name, value string, by Launched, between *AddressNames) bool {
 	keys := by.Keys
 	if r.Login { // Of a key it doesn't set, [FileRule.LessAddresses] answers for the address.
 		keys = slices.DeleteFunc(slices.Clone(keys), func(key string) bool { _, set := between.over[key]; return !set })

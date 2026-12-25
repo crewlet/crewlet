@@ -57,6 +57,12 @@ const (
 	setIt      = " in .env or role.sandbox.env"
 )
 
+// whyOther is why a person's own key goes that signs in to a provider the launch's key in
+// signer does ([AddressNames.others]).
+func whyOther(signer string) string {
+	return "the keys of a provider all go to one address, and the entry signs in to this one: to use your own, set " + signer + " to it" + setIt
+}
+
 // whyUnset is why a setting goes that names a key by variable, which has no value.
 func whyUnset(variable string) string {
 	if !sayable(variable) {
@@ -99,4 +105,22 @@ var plainVariable = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCom
 const commentMark = "# Commented out by Crewlet ("
 
 // markOf is what stands before a setting commented out for why.
-func markOf(why string) string { return commentMark + why + " and take this mark away): " }
+func markOf(why string) string { return commentMark + why + markEnd }
+
+const markEnd = " and take this mark away): "
+
+// takenOutOf is each variable that a line of lines sets which a launch commented out.
+func takenOutOf(lines []envLine) []string {
+	var names []string
+	for _, line := range lines {
+		if text := string(line.text); strings.HasPrefix(text, commentMark) {
+			_, was, _ := strings.Cut(text, markEnd)
+			for _, one := range envLines([]byte(was)) {
+				if one.name != "" {
+					names = append(names, one.name)
+				}
+			}
+		}
+	}
+	return names
+}

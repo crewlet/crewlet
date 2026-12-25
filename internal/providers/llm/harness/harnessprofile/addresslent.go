@@ -16,14 +16,15 @@ import (
 // A LINE THAT GIVES A KEY OF BY'S TO ANOTHER PROVIDER THAT IS CALLED ELSEWHERE GOES
 // ([AddressNames.strays]), and all is read as if it weren't there: without the address
 // beside it, that provider is called at its own. One the environment sets has no line, and
-// still holds the key.
+// still holds the key. So goes ANOTHER KEY OF A PROVIDER THE LAUNCH SIGNS IN TO, where
+// somebody names an address of it ([AddressNames.others]).
 func (r AddressRule) Knowing(by Launched, between *AddressNames) Launched {
 	// EACH PART OF A LAUNCH'S WORK ASKS IT, so its last answer is kept for as long as nothing
 	// it goes by has changed.
 	of := knownOf{path: r.Path, by: Launched{Keys: slices.Clone(by.Keys), Env: maps.Clone(by.Env), Login: maps.Clone(by.Login),
-		Values: maps.Clone(by.Values)}, own: maps.Clone(between.Own), ids: maps.Clone(between.IDs), homes: maps.Clone(between.Homes),
+		Values: maps.Clone(by.Values)}, own: maps.Clone(between.Own), shell: maps.Clone(between.Shell), ids: maps.Clone(between.IDs), homes: maps.Clone(between.Homes),
 		files: len(between.files) + len(between.dotenvs)}
-	if raw := by.also == nil && by.past == nil && by.astray == nil; !raw {
+	if raw := by.also == nil && by.past == nil && by.astray == nil && by.others == nil; !raw {
 		between.last = nil
 		return r.knowing(by, between)
 	}
@@ -38,6 +39,7 @@ type knownOf struct {
 	path       string
 	by         Launched
 	own        map[string]Holding
+	shell      map[string]string
 	ids, homes map[string]string
 	files      int // They are only ever added to.
 }
@@ -49,7 +51,7 @@ type lastKnown struct {
 
 func (k knownOf) same(as knownOf) bool {
 	return k.path == as.path && k.files == as.files && reflect.DeepEqual(k.by, as.by) && maps.Equal(k.own, as.own) &&
-		maps.Equal(k.ids, as.ids) && maps.Equal(k.homes, as.homes)
+		maps.Equal(k.shell, as.shell) && maps.Equal(k.ids, as.ids) && maps.Equal(k.homes, as.homes)
 }
 
 func (r AddressRule) knowing(by Launched, between *AddressNames) Launched {
@@ -66,6 +68,11 @@ func (r AddressRule) knowing(by Launched, between *AddressNames) Launched {
 			by.astray[name] = true
 			delete(by.also, name)
 		}
+		known = r.learnt(by, between)
+		between.place(known)
+	}
+	if others := between.others(r, known); len(others) > 0 {
+		by.others = others
 		known = r.learnt(by, between)
 		between.place(known)
 	}
@@ -166,15 +173,91 @@ func (l Launched) isAstray(set envSet) bool {
 	return l.astray[set.name] && slices.ContainsFunc(set.values, func(value string) bool { return len(l.keysIn(value)) > 0 })
 }
 
+// others is each variable of n's files that may hold a key of a person's own ([Launched.isOther]
+// says of which value) for a provider one of by's signs in to, with by's variable there. ONE PROVIDER'S KEYS HAVE ONE OWNER where an
+// address is at play: the harness takes them in turn, each to the provider's one address, so
+// beside the launch's a person's would go where it isn't meant. WHERE NOBODY NAMES AN
+// ADDRESS several keys are as the person has them.
+func (n *AddressNames) others(r AddressRule, by Launched) map[string]string {
+	others := map[string]string{}
+	for _, id := range slices.Sorted(maps.Keys(r.Routes)) {
+		route := r.Routes[id]
+		signer := by.signerOf(route)
+		if signer == "" || !n.placed(r, route, by) {
+			continue
+		}
+		for _, name := range n.keysOf(route, by) {
+			if others[name] == "" && slices.ContainsFunc(n.sets[name], maySign) {
+				others[name] = signer
+			}
+		}
+	}
+	return others
+}
+
+// placed reports whether somebody names an address of route's: the launch or the seat by the
+// environment, a shell profile, or a file by a variable, in a line an earlier step commented out too, or in a
+// setting beside the provider.
+func (n *AddressNames) placed(r AddressRule, route SignInRoute, by Launched) bool {
+	if by.places(route) || slices.ContainsFunc(route.addresses(), func(name string) bool {
+		return n.isSet(name, by) || n.Shell[name] != "" || slices.Contains(n.meant, name)
+	}) {
+		return true
+	}
+	return slices.ContainsFunc(n.files, func(file addressDoc) bool {
+		return slices.ContainsFunc(file.places, func(p *addressPlace) bool {
+			return slices.ContainsFunc(slices.Concat(p.providers, p.endpoint), func(name string) bool {
+				if id, known := n.id(name); known {
+					name = id
+				}
+				return name == route.ID
+			}) && !every(p.at(), func(address string) bool { return n.names(address, route, by) })
+		})
+	})
+}
+
+// maySign reports whether value, as a file sets it, may be what the harness takes for a key:
+// one it surely doesn't signs nothing beside the launch's.
+func maySign(value string) bool {
+	return HoldingOf(value) == HoldsKey || braced().MatchString(value)
+}
+
+// isOther reports whether value, which a line sets the variable name to, is a key of a
+// person's own that goes ([AddressNames.others]).
+func (l Launched) isOther(name, value string) bool {
+	return l.others[name] != "" && strings.TrimSpace(value) != "" && len(l.keysIn(value)) == 0
+}
+
+func (l Launched) hasOther(set envSet) bool {
+	return slices.ContainsFunc(set.values, func(value string) bool { return l.isOther(set.name, value) })
+}
+
+// Beside is each variable that holds a key of a person's own beside by's where no line of a
+// file sets it: the seat's environment does, or a shell profile, which the launch leaves.
+func (r AddressRule) Beside(by Launched, between *AddressNames) []string {
+	by = r.Knowing(by, between)
+	var names []string
+	for _, route := range r.Routes {
+		if by.signerOf(route) == "" || !between.placed(r, route, by) {
+			continue
+		}
+		for _, name := range between.keysOf(route, by) {
+			if !between.over[name].sure && between.outside(name, by) == HoldsKey && len(by.carries(name)) == 0 {
+				names = append(names, name)
+			}
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
 // Overridden is each variable that says where the calls of a route go that by brings a key
-// for and a person's own signs in, by the login's file or before by's: AN ADDRESS BELONGS TO
-// THE KEY BESIDE IT, so the launch leaves its own out.
+// for and a person's own signs in, by the login's file, the seat's environment or a shell
+// profile: AN ADDRESS BELONGS TO THE KEYS BESIDE IT, so the launch leaves its own out.
 func (r AddressRule) Overridden(by Launched, between *AddressNames) []string {
 	var names []string
 	for _, route := range r.Routes {
-		if between.theirs(route, by) && slices.ContainsFunc(route.Signs, func(key string) bool {
-			return slices.Contains(by.Keys, key) || slices.Contains(by.past, key)
-		}) {
+		if between.theirs(route, by) && slices.ContainsFunc(by.past, route.isSignedBy) {
 			names = append(names, route.addresses()...)
 		}
 	}
