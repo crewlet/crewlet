@@ -2190,7 +2190,7 @@ renders, calls, copies, runs or links:
   profiles (`harnessprofile`: each harness's token and key variables and the
   variables that keep it inside a seat's home) from the engine's own refusals. A
   change, rename or move fails it until read against the files that copy it.
-- **How the engine runs in a pod.** `crewlet run -config`, the `CREWLET_*`
+- **How the engine runs in a pod.** `crewlet engine -config`, the `CREWLET_*`
   variables a pod sets, the ports, `/health` and `/ready` as the probes, the
   drain and its grace (the engine bounds no drain itself), and where the engine
   writes: it runs as a non-root user with a read-only root filesystem and only a
