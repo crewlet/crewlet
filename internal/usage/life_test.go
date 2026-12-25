@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -134,13 +135,18 @@ func (f *lifeFleet) spend(file *nodeFile, hours ...int) {
 // over is node's publisher over db, whose start was taken.
 func (f *lifeFleet) over(node string, db usage.Store, hour int) *usage.Publisher {
 	f.t.Helper()
+	return f.overBy(node, db, func() time.Time { return onLifeDay(hour) })
+}
+
+func (f *lifeFleet) overBy(node string, db usage.Store, now func() time.Time) *usage.Publisher {
+	f.t.Helper()
 	f.log.writer = node
 	p, err := usage.NewPublisher(usage.PublisherDeps{
-		Fleet: fleettime.New(func() time.Time { return onLifeDay(hour) }, nil),
+		Fleet: fleettime.New(now, nil),
 		Store: db, Log: f.log, Records: f.log, Estate: f.log.own.Replicated(), NodeID: node,
 		Caught: caught, Generations: unseen,
 		Zone:        func() *time.Location { return santiago },
-		Now:         func() time.Time { return onLifeDay(hour) },
+		Now:         now,
 		FireHistory: fireHistory,
 		Segments:    f.running,
 	})
@@ -289,6 +295,23 @@ func TestWhatANodeDoesCountsOnceWhateverBecameOfItsFile(t *testing.T) {
 				}
 				f.run("node-a", own, 15, true)
 			}},
+		"its volume comes back, and what it published since was trimmed": {tokens: 160, lives: 1,
+			then: func(f *lifeFleet, own *nodeFile, _ copies) {
+				volume, own := f.volume(own)
+				f.run("node-a", own, 14, true)
+				f.log.at = map[uint64]heldRecord{}
+				f.log.seq++
+				f.log.first = f.log.seq
+				f.run("node-a", volume, 15, true)
+			}},
+		// THE RECORD THAT SAYS SO is of an earlier life of the file that published it.
+		"its volume comes back once a backup published the rest": {tokens: 170, lives: 3,
+			then: func(f *lifeFleet, own *nodeFile, _ copies) {
+				volume, own := f.volume(own)
+				f.spend(own, 14)
+				f.run("node-a", f.restored(f.backup(own)), 15, true)
+				f.run("node-a", volume, 17, true)
+			}},
 		// THE WHOLE VOLUME COMES BACK, the proof with it: its record on the log says so.
 		"its volume comes back as it was": {tokens: 160, lives: 2,
 			then: func(f *lifeFleet, own *nodeFile, _ copies) {
@@ -301,9 +324,11 @@ func TestWhatANodeDoesCountsOnceWhateverBecameOfItsFile(t *testing.T) {
 			t.Parallel()
 			f := newLifeFleet(t)
 			own := f.newFile()
+			// ONE FROM BEFORE ANY START, as each is that the build before starts were numbered wrote.
+			f.spend(own, 0)
 			f.start("node-a", own, onLifeDay(0))
 			var had copies
-			f.spend(own, 0, 1)
+			f.spend(own, 1)
 			f.flush("node-a", own, 2)
 			had.early = f.backup(own)
 			f.spend(own, 2, 3, 4, 5, 6, 7, 8, 9)
@@ -508,8 +533,18 @@ func TestAHistoryDerivedAgainAfterALifeBeganCountsOnce(t *testing.T) {
 	}
 }
 
-// A NODE ROLLED BACK TO THE BUILD BEFORE is not stuck behind the days a newer one published:
-// its whole volume came back, so its file is the one that ran last.
+// beforeCode is the usage log as a build reads it that doesn't know [usage.Record.Code].
+type beforeCode struct{ usage.Domain }
+
+func (beforeCode) RecordFields() statelog.RecordFields {
+	return slices.DeleteFunc(usage.Domain{}.RecordFields(), func(f statelog.VersionedField) bool {
+		return strings.HasPrefix(f.Name, "Record.Code")
+	})
+}
+
+// A NODE ROLLED BACK TO THE BUILD BEFORE is not stuck behind the days the newer one
+// published: its whole volume came back, so its file is the one that ran last. AND BACK ON
+// THE NEWER BUILD it reads those days again, and nothing counts twice or not at all.
 //
 // Mutation: ask the rows alone, which hold the last record this build could read.
 func TestADayOnlyANewerBuildReadsHidesNothingAfterARollback(t *testing.T) {
@@ -518,7 +553,8 @@ func TestADayOnlyANewerBuildReadsHidesNothingAfterARollback(t *testing.T) {
 	at := func(m int) time.Time { return putBackNow.Add(-6*time.Hour + time.Duration(m)*time.Minute) }
 	db := openStore(t)
 	ev := &events{t: t, db: db}
-	n := joinFleetWith(t, q, "node-a", putBackNow, fleetSeams{db: db})
+	older := fleetSeams{db: db, domain: beforeCode{}}
+	n := joinFleetWith(t, q, "node-a", putBackNow, older)
 	ev.turn(at(0), "seat-1", "alice", "t0", false, time.Second)
 	if err := n.publisher.Flush(t.Context()); err != nil {
 		t.Fatal(err)
@@ -526,37 +562,51 @@ func TestADayOnlyANewerBuildReadsHidesNothingAfterARollback(t *testing.T) {
 	n.halt()
 
 	upgraded := joinFleet(t, q, "node-a", putBackNow)
-	newer := usage.Record{RecordEnvelope: usage.RecordEnvelope{Needs: []string{"Record.OfANewerBuild"},
+	putRecord(t, upgraded, usage.Record{RecordEnvelope: usage.RecordEnvelope{
 		Subject: usage.Subject{Kind: usage.KindSeat, Node: "node-a", Day: lifeDay, Seat: "seat-1"}},
-		Handle: "alice", Role: "Dev", Turns: &usage.Turns{Count: 14}, FileEdition: 1 << 60}
-	if res := sendRecord(t, upgraded, newer); res.Position.Seq == 0 {
-		t.Fatalf("the premise: the newer build's day is not on the log: %+v", res)
-	}
+		Handle: "alice", Role: "Dev", Turns: &usage.Turns{Count: 14}, Code: &usage.CodeDay{ChangesOpened: 1},
+		FileEdition: 1 << 60})
 	upgraded.halt()
 
-	n = joinFleetWith(t, q, "node-a", putBackNow, fleetSeams{db: db})
-	reachEnd(t, log, n)
-	for i := range 3 {
-		ev.turn(at(10+i), "seat-1", "alice", fmt.Sprintf("t%d", 10+i), false, time.Second)
-		if err := n.publisher.Flush(t.Context()); err != nil {
-			t.Errorf("flush %d: %v", i, err)
+	works := func(n *fleetNode, turns ...int) {
+		t.Helper()
+		reachEnd(t, log, n)
+		for _, i := range turns {
+			ev.turn(at(i), "seat-1", "alice", fmt.Sprintf("t%d", i), false, time.Second)
+			if err := n.publisher.Flush(t.Context()); err != nil {
+				t.Errorf("turn %d: %v", i, err)
+			}
+		}
+		reachEnd(t, log, n)
+	}
+	holds := func(n *fleetNode, lives int, want int64, when string) {
+		t.Helper()
+		file, err := db.UsageFile(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var turns int64
+		if err := n.db.Replicated().Reader().Read(t.Context(), func(tx *sql.Tx) error {
+			return tx.QueryRowContext(t.Context(), `SELECT COALESCE(SUM(turns), 0) FROM usage_turns`).Scan(&turns)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(file.Lives) != lives || turns != want {
+			t.Errorf("%s: the file has %d lives and %d turns are read, want %d and %d", when, len(file.Lives),
+				turns, lives, want)
 		}
 	}
-	reachEnd(t, log, n)
-	file, err := db.UsageFile(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var turns int64
-	if err := n.db.Replicated().Reader().Read(t.Context(), func(tx *sql.Tx) error {
-		return tx.QueryRowContext(t.Context(), `SELECT COALESCE(SUM(turns), 0) FROM usage_turns`).Scan(&turns)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if len(file.Lives) != 2 || turns != 4 {
-		t.Errorf("rolled back, the file has %d lives and its peers read %d turns, want 2, and the one from before "+
-			"with the 3 since", len(file.Lives), turns)
-	}
+	n = joinFleetWith(t, q, "node-a", putBackNow, older)
+	works(n, 10, 11, 12)
+	holds(n, 2, 4, "rolled back, which reads the one turn from before")
+	n.halt()
+
+	n = joinFleetWith(t, q, "node-a", putBackNow, fleetSeams{db: db})
+	works(n, 20)
+	holds(n, 2, 18, "on the newer build again")
+	peer := joinFleet(t, q, "node-b", putBackNow)
+	reachEnd(t, log, peer)
+	holds(peer, 2, 18, "on a peer that reads the whole log")
 }
 
 // A ROW DATED A DAY OR TWO AHEAD COUNTS ONCE, in the life that wrote it: a clock that ran
@@ -594,6 +644,31 @@ func TestALifeBegunByAClockAheadCountsItsBusyTime(t *testing.T) {
 	f.flush("node-a", own, 17)
 	if got, want := f.busy(), 2*time.Hour; got != want {
 		t.Errorf("the turn counts for %s, want %s", got, want)
+	}
+}
+
+// SET RIGHT ONLY AFTER A DAY WAS PUBLISHED, the clock has that day derived again.
+//
+// Mutation: keep the day's fingerprint, and it stays short until a row of it moves.
+func TestAClockSetBackHasItsDaysDerivedAgain(t *testing.T) {
+	t.Parallel()
+	f := newLifeFleet(t)
+	own := f.newFile()
+	f.start("node-a", own, onLifeDay(17))
+	(&events{t: t, db: own.DB}).turn(onLifeDay(16), "seat-1", "dev", "t-1", false, time.Hour)
+	c := &clock{t: onLifeDay(18)}
+	p := f.overBy("node-a", own.DB, c.now)
+	for _, flush := range []struct {
+		hour int
+		want time.Duration
+	}{{18, 0}, {14, time.Hour}} {
+		c.set(onLifeDay(flush.hour))
+		if err := p.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.busy(); got != flush.want {
+			t.Errorf("published at %d, the turn counts for %s, want %s", flush.hour, got, flush.want)
+		}
 	}
 }
 
