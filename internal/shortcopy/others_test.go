@@ -1,6 +1,7 @@
 package shortcopy
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -87,6 +88,7 @@ func justStarted(t *testing.T, takes time.Duration, mine func(after time.Duratio
 			}
 			w.mu.Lock()
 			for member, said := range says(time.Since(began)) {
+				r.processes[idOf(member)] = processOf(idOf(member))
 				if said.off {
 					r.hearsOff(idOf(member), "", nil, time.Now())
 					continue
@@ -101,16 +103,36 @@ func justStarted(t *testing.T, takes time.Duration, mine func(after time.Duratio
 	return w
 }
 
+// processOf is the process that runs one of the tests' other members.
+func processOf(member peerID) string { return string(member) + ":1" }
+
+// silentOf is who of mine's other members isn't among heard, which says of each that is what
+// process runs it.
+func silentOf(t *testing.T, mine streamCopy, heard map[string]string) (silent []string) {
+	t.Helper()
+	for _, member := range mine.members {
+		switch process, answered := heard[string(member)]; {
+		case member == mine.member:
+		case !answered:
+			silent = append(silent, cmp.Or(nameOf(member), string(member)))
+		case process != processOf(member):
+			t.Errorf("%s is said to be run by %q, want %q", member, process, processOf(member))
+		}
+	}
+	return silent
+}
+
 // WHAT ANOTHER MEMBER LACKS IS FOUND NOW, by whoever wants to stop this one: within seconds,
 // never the minute after which that member says it itself. Only what lasts counts: whole copies
 // differ for a moment while a message is dropped. This member's own proves nothing where it is
 // short, behind or no longer written; theirs is told of as that then. Where no look can tell, a
 // copy seen lacking still is, until it has made up for it. One nobody can name goes by its id.
+// Whoever answered the last question is told of, by the process that runs it, and nobody else.
 //
 // Mutation: compare a copy that is no longer written, or take one that can't be told for whole;
 // count the first look, or a copy here that is behind; forget what was seen before, or never
-// forget it; let an open count end what was found; look the other way round; or begin a look
-// past the three seconds.
+// forget it; let an open count end what was found; look the other way round; begin a look
+// past the three seconds; or tell of everyone that ever answered.
 func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 	t.Parallel()
 	whole := func(member string) streamCopy { return held(member, 266, 1, 266) }
@@ -143,7 +165,8 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		compared bool
 		lacks    []string
 		stops    []string
-		silent   []string
+		// silent gave no answer, and untold one that doesn't say whether the copy is written.
+		silent, untold []string
 		// unlisted is who no longer writes its list of streams, fuller who holds what this member's
 		// copy lacks meanwhile, and first who may hold the only whole copy that stands still.
 		unlisted []string
@@ -292,7 +315,7 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 			},
 			says: always(said(short("b")), said(short("c"))), within: lacksFor + lacksEvery},
 		"one that can't say whether it is written": {says: always(said(whole("b")), said(untold(whole("c")))),
-			silent: []string{"c"}, within: 3 * time.Second},
+			untold: []string{"c"}, within: 3 * time.Second},
 		"one that can say at last": {
 			says: func(after time.Duration) map[string]report {
 				c := whole("c")
@@ -340,9 +363,11 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 					}
 					return map[string][]string{"S": members}
 				}
+				silent := silentOf(t, tc.mine(0), got.Heard)
 				if !maps.EqualFunc(got.Lacking, of(tc.lacks), slices.Equal[[]string]) || !maps.EqualFunc(got.Stopped, of(tc.stops), slices.Equal[[]string]) ||
-					!slices.Equal(got.Silent, tc.silent) {
-					t.Errorf("found %+v, want %q lacking, %q stopped and %q silent", got, tc.lacks, tc.stops, tc.silent)
+					!slices.Equal(silent, tc.silent) || !slices.Equal(got.Untold, tc.untold) {
+					t.Errorf("found %+v with %q silent, want %q lacking, %q stopped, %q silent and %q untold", got, silent,
+						tc.lacks, tc.stops, tc.silent, tc.untold)
 				}
 				others := slices.DeleteFunc(slices.Clone(tc.unlisted), func(member string) bool { return member == "a" })
 				if !slices.Equal(got.Unlisted, others) || !slices.Equal(got.Fuller, tc.fuller) || !slices.Equal(got.CopyFirst, tc.first) {
@@ -364,6 +389,7 @@ func TestAMemberNeverHeardIsWaitedFor(t *testing.T) {
 	t.Parallel()
 	whole, short := held("b", 266, 1, 266), held("c", 197, 70, 266)
 	const takes = 10 * time.Millisecond
+	mine := func(time.Duration) streamCopy { return held("a", 266, 1, 266) }
 	for name, tc := range map[string]struct {
 		others []streamCopy
 		lacks  map[string][]string
@@ -378,17 +404,18 @@ func TestAMemberNeverHeardIsWaitedFor(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				w, began := justStarted(t, takes, func(time.Duration) streamCopy { return held("a", 266, 1, 266) },
-					func(time.Duration) map[string]report {
-						answers := map[string]report{}
-						for _, c := range tc.others {
-							answers[nameOf(c.member)] = report{copies: copies(c, false)}
-						}
-						return answers
-					}), time.Now()
+				w, began := justStarted(t, takes, mine, func(time.Duration) map[string]report {
+					answers := map[string]report{}
+					for _, c := range tc.others {
+						answers[nameOf(c.member)] = report{copies: copies(c, false)}
+					}
+					return answers
+				}), time.Now()
 				got, err := w.OthersLack(t.Context())
-				if err != nil || !maps.EqualFunc(got.Lacking, tc.lacks, slices.Equal[[]string]) || len(got.Stopped) > 0 || !slices.Equal(got.Silent, tc.silent) {
-					t.Errorf("found %+v (%v), want %v lacking and %q silent", got, err, tc.lacks, tc.silent)
+				silent := silentOf(t, mine(0), got.Heard)
+				if err != nil || !maps.EqualFunc(got.Lacking, tc.lacks, slices.Equal[[]string]) || len(got.Stopped)+len(got.Untold) > 0 ||
+					!slices.Equal(silent, tc.silent) {
+					t.Errorf("found %+v with %q silent (%v), want %v lacking and %q silent", got, silent, err, tc.lacks, tc.silent)
 				}
 				if took := time.Since(began); took > tc.within {
 					t.Errorf("told after %v, want it within %v", took, tc.within)
@@ -398,12 +425,38 @@ func TestAMemberNeverHeardIsWaitedFor(t *testing.T) {
 	}
 }
 
-// noCopies is the server of member a, which holds no stream.
-type noCopies struct{}
+// noCopies is the server of member a, which holds no stream, and whose cluster counts voters.
+type noCopies struct{ voters []*server.PeerInfo }
 
 func (noCopies) Name() string                                   { return "a" }
 func (noCopies) Raftz(*server.RaftzOptions) *server.RaftzStatus { return nil }
-func (noCopies) Jsz(*server.JSzOptions) (*server.JSInfo, error) { return &server.JSInfo{}, nil }
+func (n noCopies) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
+	return &server.JSInfo{Meta: &server.MetaClusterInfo{Replicas: n.voters}}, nil
+}
+
+// A MEMBER THAT SHARES NO STREAM WITH THIS ONE IS WAITED FOR AS WELL, by a member that has just
+// started: it counts toward the cluster's own majority, and what runs it is only its to say. Not
+// one that the cluster has lost, which would be waited for to the end each time.
+//
+// Mutation: wait for nobody but who holds a copy of a stream held here, or for the lost one too.
+func TestAVoterWithoutACopyIsWaitedForUnlessItIsLost(t *testing.T) {
+	t.Parallel()
+	const takes = 10 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		w := justStarted(t, takes, nil, func(time.Duration) map[string]report { return map[string]report{"b": {}} })
+		w.ns, w.stopped = noCopies{voters: []*server.PeerInfo{{Name: "b", Peer: string(idOf("b"))},
+			{Name: "c", Peer: string(idOf("c")), Offline: true}}}, writesAll
+		began := time.Now()
+		got, err := w.OthersLack(t.Context())
+		took := time.Since(began)
+		if want := map[string]string{string(idOf("b")): processOf(idOf("b"))}; err != nil || len(got.Lacking) > 0 || !maps.Equal(got.Heard, want) {
+			t.Errorf("found %+v (%v), want an answer from %v and nothing else", got, err, want)
+		}
+		if took > takes+askSpacing {
+			t.Errorf("told after %v, want it within %v", took, takes+askSpacing)
+		}
+	})
+}
 
 // A member that has just let its only copy go still waits for the others it knows, or it
 // can't tell whether theirs went with it.
@@ -445,7 +498,7 @@ func TestAComparisonThatEndsEarlySaysSo(t *testing.T) {
 			t.Errorf("with its own copies unread: %+v", got)
 		}
 	})
-	if got, err := (*Watch)(nil).OthersLack(t.Context()); len(got.Lacking)+len(got.Stopped)+len(got.Silent) > 0 || err != nil {
+	if got, err := (*Watch)(nil).OthersLack(t.Context()); len(got.Lacking)+len(got.Stopped)+len(got.Heard) > 0 || err != nil {
 		t.Errorf("a member with no others: %+v, %v", got, err)
 	}
 }

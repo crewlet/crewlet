@@ -352,12 +352,12 @@ type AwayNode struct {
 	Mode string `json:"mode,omitempty"`
 
 	// By, ByKind and OperatorID are who asked, and empty where nobody did: the node
-	// was stopped by what runs it.
+	// was stopped or started by what runs it, or its engine failed.
 	By         string        `json:"by,omitempty"`
 	ByKind     iam.ActorKind `json:"by_kind,omitempty"`
 	OperatorID string        `json:"operator_id,omitempty"`
 
-	// Since is when the node was told.
+	// Since is when the node was told, its engine first failed, or what runs it started it.
 	Since time.Time `json:"since"`
 
 	// InFlight is how much work a draining node waits for, and Waits says what a
@@ -454,31 +454,26 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 	return f.ask(ctx, node, process, order)
 }
 
-// answering is the process that answers for node now: the one its presence names, and for a
-// node that holds none, because it drains or its engine failed, the one on the record.
+// answering is the process that answers for node now: the one its presence names, or for a
+// node that starts, drains or whose engine failed, the one on the record.
 func (f *FleetNodes) answering(ctx context.Context, node string) (string, error) {
-	live, err := f.e.FleetBroker().livePresence(ctx)
+	at, err := f.e.whereIs(ctx, node)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
 	}
-	if n, ok := live[node]; ok {
-		return n.owner, nil
-	}
-	away, err := f.e.nodesAway(ctx)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
-	}
-	switch n, ok := away.Of(node); {
-	case !ok || !n.Standing(f.e.FleetTime()):
+	switch n := at.entry(); {
+	case n == nil && at.held != nil:
+		return at.held.Owner, nil
+	case n == nil:
+		return "", fmt.Errorf("%w: %s", ErrNodeNotRunning, node)
 	case n.State != coord.AwayGone:
 		return n.Boot, nil
-	case n.Failed != nil:
+	case n.Failed != nil || n.Reason == coord.AwayStart:
 		return "", fmt.Errorf("%w: the engine of %s failed, and what runs that node starts it again",
 			ErrNodeNotRunning, node)
 	default:
-		return "", &nodeRestarts{entry: n}
+		return "", &nodeRestarts{entry: *n}
 	}
-	return "", fmt.Errorf("%w: %s", ErrNodeNotRunning, node)
 }
 
 // ask passes order to process, which answers for node, and reads its answer within ctx.

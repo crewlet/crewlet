@@ -208,7 +208,7 @@ func TestTheNewestSummaryIsTheMainThreadsLast(t *testing.T) {
 				b.release = "0.170.0"
 				return b
 			},
-			unread: `this build reads the summary of release "0.171.0" alone`},
+			unread: `this build reads the summary of release 0.171.0 or newer`},
 		{name: "qwen code, two compactions (built from recorded lines)",
 			box: func(t *testing.T) summaryBox {
 				return qwenSummaryBox(t, func(lines [][]byte) [][]byte {

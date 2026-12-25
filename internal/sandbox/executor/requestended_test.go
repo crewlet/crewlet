@@ -388,6 +388,41 @@ func TestAReplyDroppedForANewerMessageIsMarked(t *testing.T) {
 	}
 }
 
+// A CODEX THAT LOGS NO REQUEST OF ITS OWN AS OVER IS SAID SO: a turn that ended with a
+// reply on record and a log that was read holding no such line is a release that writes
+// none this build knows, so a dropped reply would go unsaid. A turn not ended, or a log
+// that is not there, says nothing of it.
+//
+// Mutation: pass over a log with no such line, or say it of a turn still at work or a
+// log not read, and a row goes red.
+func TestACodexThatLogsNoRequestOverIsSaid(t *testing.T) {
+	t.Parallel()
+	turn := codexContext + codexAsked + codexAnswered
+	other := codexRecord("codex_core::server", "post sampling token estimate of next year", "turn_id", "t") + "\n"
+	for name, c := range map[string]struct {
+		log, main string
+		want      types.SpendGapWhy
+	}{
+		"logged":        {codexStepped("t"), turn + codexFinished, ""},
+		"not logged":    {other, turn + codexFinished, types.SpendWhyLostUnread},
+		"still at work": {other, turn, ""},
+		"no log":        {"", turn + codexFinished, ""},
+	} {
+		h := harnessOf(t, executor.CodexName)
+		added := recordsAdded(t, h, nil, func(p executor.Paths) map[string]string {
+			records := map[string]string{endedRows[executor.CodexName].in(p)[0]: "{}\n" + c.main}
+			if c.log != "" {
+				records[p.CodexServerLog()] = c.log
+			}
+			return records
+		})
+		runner, b := reportedRun(t, h, statedStream(executor.CodexName)+"\n"+added)
+		if res, _ := collectedFrom(t, runner, b, nil); res.SpendGapWhy != c.want {
+			t.Errorf("%s: the run is marked %q (%q), want %q:\n%s", name, res.SpendGap, res.SpendGapWhy, c.want, added)
+		}
+	}
+}
+
 // A NOTE HANDED TO CODEX MID-REPLY MARKS ITS RUN ONCE, off what Codex 0.171.0 wrote
 // of three such runs: charged the replies it stated, short by the one it dropped,
 // and where a request was lost beside it, for the loss, which is named first.

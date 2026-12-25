@@ -72,7 +72,8 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 	for i := range c.Servers {
 		queues = append(queues, c.Client(t, i))
 	}
-	// othersLack holds every member to what the others' copies lack of its own.
+	// othersLack holds every member to what the others' copies lack of its own, and to
+	// having heard them all.
 	othersLack := func(when string, streams ...string) {
 		t.Helper()
 		for member, q := range queues {
@@ -83,8 +84,10 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 				}
 			}
 			got, err := q.OthersLack(t.Context())
-			if err != nil || len(got.Silent)+len(got.Stopped) > 0 || !maps.EqualFunc(got.Lacking, want, slices.Equal) {
-				t.Errorf("%s member %d finds of the others %+v (%v); want them to lack %v", when, member, got, err, want)
+			if err != nil || len(got.Untold)+len(got.Stopped) > 0 || !maps.Equal(got.Heard, c.runsOthers(member)) ||
+				!maps.EqualFunc(got.Lacking, want, slices.Equal) {
+				t.Errorf("%s member %d finds of the others %+v (%v); want them to lack %v, and an answer from %v",
+					when, member, got, err, want, c.runsOthers(member))
 			}
 		}
 	}

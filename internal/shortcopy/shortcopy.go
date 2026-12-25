@@ -267,6 +267,10 @@
 // member's ([record.madeUp]). A copy that is no longer written is told of as that: its member
 // goes first.
 //
+// EACH ANSWER NAMES THE PROCESS THAT RUNS ITS MEMBER ([RunBy]). A member that was killed can
+// be back within seconds, run by a process whose start may fail yet, while all else that is
+// known of its node is still the dead one's word.
+//
 // # What it does not cover
 //
 // While the whole copy is down, the short ones have nobody to compare with that holds
@@ -585,10 +589,12 @@ func (h handed) again(server string, now time.Time) handed {
 // record is what the looks so far found. It is not safe for concurrent use.
 type record struct {
 	self peerID
-	// names is every name heard, of members that are gone too.
-	names   names
-	differs map[pair]difference
-	handed  map[pair]handed
+	// names is every name heard, of members that are gone too, and processes the process
+	// each member's last answer named as running it ([RunBy]).
+	names     names
+	processes map[peerID]string
+	differs   map[pair]difference
+	handed    map[pair]handed
 	// asks is how often a stream's election may still ask again.
 	asks map[string]int
 	// groups is the members of each stream this one was in the group of at the last
@@ -703,7 +709,7 @@ func (r *record) away(member peerID, now time.Time) bool {
 type consumer struct{ stream, name string }
 
 func newRecord(self string) *record {
-	return &record{self: idOf(self), names: names{idOf(self): self}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{},
+	return &record{self: idOf(self), names: names{idOf(self): self}, processes: map[peerID]string{}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
 		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, moved: map[consumer]time.Time{}, kept: map[consumer]int{}, said: map[peerID]report{}, healths: map[peerID]health{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},

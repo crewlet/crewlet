@@ -1165,7 +1165,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	}
 	// WHAT RUNS THE NODE HAS THE LAST WORD: a restart it was told to do through the API
 	// ends as a stop once a signal or the parent process says so, however far it has got.
-	defer context.AfterFunc(ctx, e.StopInstead)()
+	// NOT WHERE THE ENGINE STOPS ITSELF, which ends this context too: that one is to come back.
+	defer context.AfterFunc(ctx, signals.onlyIfTold(e.StopInstead))()
 
 	// The company's chat presence hub, on every node: a seat raises its
 	// working indicator on whichever node its turn runs, so the hub is the

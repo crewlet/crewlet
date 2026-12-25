@@ -408,6 +408,7 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 		return nil, err
 	}
 	nodeID := cfg.ServerName
+	cfg.Process = queue.Resolve(opts...).Process
 	// THE SAME RESOLVED ID NAMES WHAT THIS NODE PUBLISHES. Every event
 	// leaves carrying it as its origin (queue.WithNode), because the event
 	// store is written inline on the publishing node and a reader holding

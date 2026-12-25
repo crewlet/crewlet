@@ -14,11 +14,11 @@ import (
 )
 
 // THIS NODE'S ENTRY AMONG THE NODES AWAY ([coord.NodesAway], ADR-3395), which the node
-// keeps itself for as long as it takes no work: from the order that sends it away, or
-// the stop nobody ordered, to the end of the start that brings it back. It is written
-// beside what it tells of and never in its way, but for one write that decides
-// something: the claim of an order, or of a node that waited to go ([awayKept.claim]),
-// which in one step finds nobody else away and goes on the record.
+// keeps itself for as long as it takes no work: from the order that sends it away, the
+// stop nobody ordered or the start after a crash, until it has started and holds its
+// presence again. It is written beside what it tells of and never in its way, but for one
+// write that decides something: the claim of an order, or of a node that waited to go
+// ([awayKept.claim]), which in one step finds nobody else away and goes on the record.
 
 // returnWithin is how long a node that was told to restart may be gone before it holds
 // the others up no longer and reads as overdue: Kubernetes' own default for a rollout
@@ -36,8 +36,10 @@ type awayKept struct {
 	// ttl is how long an entry stands that nobody renews, a presence's: renewed at
 	// each third of it.
 	ttl time.Duration
-	// atWork is how much work the node still runs, asked at each write of a drain.
-	atWork func() int
+	// atWork is how much work the node still runs, asked at each write of a drain, and
+	// present whether it holds its presence.
+	atWork  func() int
+	present func() bool
 
 	// writing is held from a read of the record to the write decided from it, so no
 	// write here undoes another.
@@ -46,6 +48,8 @@ type awayKept struct {
 	mu sync.Mutex
 	// says is what the record is to say of this node, nil for nothing.
 	says *coord.NodeAway
+	// up is when this node's start was over, zero while it isn't.
+	up time.Time
 	// left is whether the record may hold an entry of this node: one is taken off it
 	// where says is nil.
 	left bool
@@ -61,9 +65,9 @@ type awayKept struct {
 }
 
 func newAwayKept(node, boot string, records coord.NodesAwayRecords, clock func() fleettime.Clock,
-	ttl time.Duration, atWork func() int) *awayKept {
+	ttl time.Duration, atWork func() int, present func() bool) *awayKept {
 	return &awayKept{node: node, boot: boot, records: records, clock: clock, ttl: ttl, atWork: atWork,
-		moved: make(chan struct{}, 1)}
+		present: present, moved: make(chan struct{}, 1)}
 }
 
 // start keeps the record saying what this node says, until halt.
@@ -80,6 +84,7 @@ func (a *awayKept) start(ctx context.Context) {
 				return
 			case <-a.moved:
 			case <-beat.C:
+				a.joined()
 			}
 			a.tell(ctx)
 		}
@@ -127,27 +132,18 @@ func (a *awayKept) set(change func(says *coord.NodeAway) *coord.NodeAway) {
 // asStopped is what a node says that was stopped by what runs it. It owes no return, so
 // a restart is a stop, and one that was coming back is nothing until it drains.
 func asStopped(n *coord.NodeAway) *coord.NodeAway {
-	if n == nil || n.Reason != coord.AwayRestart {
-		return n
-	}
-	if n.State == coord.AwayStarting {
+	switch {
+	case n == nil || n.State == coord.AwayStarting || n.State == coord.AwayJoining:
 		return nil
+	case n.Reason == coord.AwayRestart:
+		n.Reason, n.Mode, n.Waits = coord.AwayStop, "", ""
 	}
-	n.Reason, n.Mode, n.Waits = coord.AwayStop, "", ""
 	return n
 }
 
 // put has the record say entry of this node.
 func (a *awayKept) put(entry coord.NodeAway) {
 	a.set(func(*coord.NodeAway) *coord.NodeAway { return &entry })
-}
-
-// drop has the record say nothing of this node.
-func (a *awayKept) drop() {
-	a.mu.Lock()
-	a.left = true
-	a.mu.Unlock()
-	a.set(func(*coord.NodeAway) *coord.NodeAway { return nil })
 }
 
 // at has the record say how far this node has got on its way down, and what it waits
@@ -161,22 +157,51 @@ func (a *awayKept) at(state coord.AwayState, waits string) {
 	})
 }
 
-// drains has a node that drains be on the record: one that nobody told anything was
-// stopped by what runs it.
-func (a *awayKept) drains(since time.Time) {
+// drains has a node that drains be on the record, for reason where nobody told it
+// anything: what runs it stopped it, or it can't go on and is to be started again.
+func (a *awayKept) drains(reason coord.AwayReason, since time.Time) {
 	a.set(func(says *coord.NodeAway) *coord.NodeAway {
-		if says == nil {
-			says = &coord.NodeAway{Node: a.node, Boot: a.boot, Reason: coord.AwayStop,
+		if says == nil || says.State == coord.AwayJoining {
+			says = &coord.NodeAway{Node: a.node, Boot: a.boot, Reason: reason,
 				State: coord.AwayDraining, Since: since}
 		}
 		return says
 	})
 }
 
-// started has a node that came back be off the record.
+// started has a node whose start is over be off the record where it holds its presence, under
+// which it takes work, and join the others until it does.
 func (a *awayKept) started() {
+	a.mu.Lock()
+	a.up = time.Now()
+	a.mu.Unlock()
+	present := a.present()
 	a.set(func(says *coord.NodeAway) *coord.NodeAway {
-		if says != nil && says.State == coord.AwayStarting {
+		switch {
+		case says == nil || says.State != coord.AwayStarting:
+			return says
+		case present:
+			return nil
+		}
+		says.State, says.Failed = coord.AwayJoining, nil
+		return says
+	})
+	a.joined() // Where it got its presence in between.
+}
+
+// joined takes a node that joins the others off the record once it holds its presence. THE LEASE
+// OF A PROCESS THAT WAS KILLED keeps the next one from it until that lapses, so a node that is
+// started again at once joins for as long. Not for longer than two terms, in which it has lapsed
+// and been claimed: what holds the presence then is a second process under this node's name.
+func (a *awayKept) joined() {
+	a.mu.Lock()
+	joins, up := a.says != nil && a.says.State == coord.AwayJoining, a.up
+	a.mu.Unlock()
+	if !joins || !a.present() && time.Since(up) < 2*a.ttl {
+		return
+	}
+	a.set(func(says *coord.NodeAway) *coord.NodeAway {
+		if says != nil && says.State == coord.AwayJoining {
 			return nil
 		}
 		return says
@@ -269,8 +294,13 @@ func (a *awayKept) tell(ctx context.Context) {
 }
 
 // leave is the last write, as this process ends, once halt has ended what start began.
-// A node that was told to restart is gone and owes its return; one whose start failed
-// owes it still, by when it did; any other's entry goes with it.
+// A node that goes down to be started again is gone and owes its return; one whose start
+// failed owes it still, by when it did; any other's entry goes with it.
+//
+// A FAILED START THAT NOBODY WAITED FOR OWES NOTHING, but what stands in for the engine is
+// about to say that it failed ([FailedNode]). Until then the node is gone, for as long as
+// any word of a process that says no more: taken off the record now, it would let another
+// node go in between.
 func (a *awayKept) leave(ctx context.Context) error {
 	a.writing.Lock()
 	defer a.writing.Unlock()
@@ -281,39 +311,48 @@ func (a *awayKept) leave(ctx context.Context) error {
 		return nil
 	}
 	return a.write(ctx, func(away coord.NodesAway, now fleettime.Clock) (coord.NodesAway, error) {
-		if says == nil || says.Reason != coord.AwayRestart {
+		var until fleettime.Deadline
+		switch {
+		case says == nil || says.Reason != coord.AwayRestart && says.Reason != coord.AwayStart:
 			return away.Without(a.node, now), nil
+		case says.Reason == coord.AwayStart:
+			until = now.DeadlineIn(a.ttl)
+		case says.State == coord.AwayStarting:
+			until = owed
+		default:
+			until = now.DeadlineIn(returnWithin)
 		}
 		entry := *says
-		entry.Until = now.DeadlineIn(returnWithin)
-		if entry.State == coord.AwayStarting {
-			entry.Until = owed
-		}
-		entry.State, entry.InFlight, entry.Waits = coord.AwayGone, 0, ""
+		entry.State, entry.Until, entry.InFlight, entry.Waits = coord.AwayGone, until, 0, ""
 		return away.With(entry, now)
 	})
 }
 
-// takeOver has this process answer for the return the one before it owed. Any other
-// entry it left ended with it, as did one that can't be read.
-func (a *awayKept) takeOver(ctx context.Context) error {
+// takeOver has this process answer for its node's start, which begins now: for the return
+// that the one before it owed, or for a start that nobody was told of. Any other entry the
+// one before it left ended with it, as did one that can't be read.
+//
+// EITHER IS ON THE RECORD: until it has started, a node that crashed is as far from working
+// as one that was told to restart.
+func (a *awayKept) takeOver(ctx context.Context, begins time.Time) error {
 	ctx, cancel := context.WithTimeout(ctx, a.ttl/3)
 	defer cancel()
 	away, err := a.records.NodesAway(ctx)
 	entry, on := away.Of(a.node)
-	switch {
-	case err == nil && !on:
-		return nil
-	case err != nil || entry.Reason != coord.AwayRestart:
-		a.drop()
-		return err
+	if !on || entry.Reason != coord.AwayRestart {
+		entry = coord.NodeAway{Node: a.node, Reason: coord.AwayStart, Since: begins}
+	}
+	owed := entry.Until
+	if entry.State != coord.AwayGone {
+		// Its process was killed before it could say by when, so it has all of it from here.
+		owed = a.clock().DeadlineIn(returnWithin)
 	}
 	a.mu.Lock()
-	a.owed = entry.Until
+	a.owed = owed
 	a.mu.Unlock()
 	entry.Boot, entry.State, entry.Waits = a.boot, coord.AwayStarting, ""
 	a.put(entry)
-	return nil
+	return err
 }
 
 // write is [writeAway] on this node's record and clock. Under writing.
@@ -355,18 +394,25 @@ func writeAway(ctx context.Context, records coord.NodesAwayRecords, clock func()
 	}
 }
 
-// answerForNode has this process answer for its node from here on: for the return the
-// process before it owed, and for the orders the fleet passes it.
+// answerForNode has this process answer for its node from here on: for the start that has
+// begun, and for the orders the fleet passes it.
 func (e *Engine) answerForNode(ctx context.Context) error {
 	e.away = newAwayKept(e.id, e.incarnation, e.backends.Fleet, e.FleetTime, e.leaseTTL,
-		func() int { return e.node.Unfinished() })
-	if err := e.away.takeOver(ctx); err != nil {
+		func() int { return e.node.Unfinished() }, e.HoldsPresence)
+	if err := e.away.takeOver(ctx, e.now().UTC()); err != nil {
 		log.WarnContext(ctx, "node_away_not_read", "node", e.id, "error", err.Error(),
-			"detail", "whether this node was told to restart couldn't be read, so its start isn't "+
-				"on the fleet's record of the nodes away")
+			"detail", "whether this node was told to restart couldn't be read, so the fleet's record of "+
+				"the nodes away says that it is starting and not who told it to")
 	}
 	e.away.start(ctx)
 	return e.serveNodeOrders(ctx)
+}
+
+// presenceClaimed is the seat host's word that this node's presence was claimed at a new
+// epoch ([seat.Config].PresenceClaimed). Called on the beat, so it never blocks.
+func (e *Engine) presenceClaimed(epoch int64) {
+	e.statusRecordClaimed(epoch)
+	e.away.joined()
 }
 
 // takeOrders has a node that has started take orders of its own. In this order, or an

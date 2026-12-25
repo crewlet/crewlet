@@ -62,16 +62,17 @@ func TestAPassIsSpacedByItsDeliveriesAndIsNoFailure(t *testing.T) {
 	}
 }
 
-// A PASSED PARTITION IS SPACED, MESSAGE BY MESSAGE, BY EACH ONE'S OWN DELIVERY
-// COUNT, RECORDS NO FAILURE AND QUIESCES NOTHING.
+// A PASSED PARTITION IS SPACED ONCE, BY THE DELIVERY COUNT OF ITS MESSAGE THAT HAS
+// MOST, RECORDS NO FAILURE AND QUIESCES NOTHING.
 //
-// [attachment.applyPartition] answers a partition in a switch of its own, so it
-// owes each message what the single path owes a pass. An immediate return
-// (handBack) is sent at once, not owed behind the next drain, and reaches the
-// broker beside that drain's pull in either order, so queuetest's
+// Once, so the peer that can handle it runs one turn, not one per message. An
+// immediate return (handBack) is sent at once, not owed behind the next drain, and
+// reaches the broker beside that drain's pull in either order, so queuetest's
 // a_passed_partition_returns_for_a_peer_and_the_rest_of_its_drain_runs cannot
 // catch one here, and the spacing is read off the messages instead.
-func TestAPassedPartitionIsSpacedByEachMessagesDeliveries(t *testing.T) {
+//
+// Mutation: draw a wait for each message, and the two part.
+func TestAPassedPartitionIsSpacedOnce(t *testing.T) {
 	t.Parallel()
 	a := &attachment{
 		q:   &Queue{cfg: Config{NakDelay: time.Second, NakCeiling: 30 * time.Second}},
@@ -84,7 +85,7 @@ func TestAPassedPartitionIsSpacedByEachMessagesDeliveries(t *testing.T) {
 	evs := []*events.Event{{Type: "external_notification"}, {Type: "external_notification"}}
 	items := []delivery{{msg: second, ev: evs[0]}, {msg: fifth, ev: evs[1]}}
 
-	a.applyPartition(t.Context(), "conversation-1", items, evs,
+	a.applyPartition(t.Context(), "conversation-1", items,
 		queue.Pass("newer_record", errors.New("a peer on a newer build reads it")))
 	a.sendSpaced()
 
@@ -94,11 +95,14 @@ func TestAPassedPartitionIsSpacedByEachMessagesDeliveries(t *testing.T) {
 				"%d immediate ones and %d terminations; want one spaced return",
 				m.md.NumDelivered, m.delays, m.naked, m.termed)
 		}
-		spacing := a.q.nakSpacing(m.md.NumDelivered)
+		spacing := a.q.nakSpacing(5)
 		if low, high := spacing-spacing/5, spacing+spacing/5; m.delays[0] < low || m.delays[0] > high {
-			t.Errorf("a passed partition's delivery %d waits %v, want its own spacing %v "+
+			t.Errorf("a passed partition's delivery %d waits %v, want the fifth's spacing %v "+
 				"(within [%v, %v])", m.md.NumDelivered, m.delays[0], spacing, low, high)
 		}
+	}
+	if second.delays[0] != fifth.delays[0] {
+		t.Errorf("messages passed together wait %v and %v, want one wait", second.delays[0], fifth.delays[0])
 	}
 	a.failuresMu.Lock()
 	failures := len(a.failures)

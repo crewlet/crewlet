@@ -3,14 +3,18 @@ package engine
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
@@ -22,8 +26,12 @@ import (
 // is kept in fewer stops whenever that node goes, and waiting would end nothing. Nor does
 // it for a copy that is gone for good, but one that is being made anew is worth it.
 //
+// A MEMBER RUNS WHERE THE PROCESS THAT RUNS IT RUNS ITS NODE'S ENGINE: one that is starting may
+// fail yet, and its broker goes with it, whatever the one before it left standing.
+//
 // Mutation: ask for half the others, or count a copy that is behind, or judge a copy
-// this node doesn't hold; or wait for every copy that is missing, or for none.
+// this node doesn't hold; or wait for every copy that is missing, or for none; or count a
+// voter, a copy or a leader whose node's engine doesn't run, or runs in another process.
 func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 	t.Parallel()
 	up := func(node string) shortcopy.StreamPeer {
@@ -59,6 +67,7 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 	elsewhere.Peers[2].Offline = true
 	noLeader := shortcopy.Stream{Name: "A", Replicas: 3, Peers: []shortcopy.StreamPeer{up("node-a"), up("node-b"), up("node-c")}}
 	ofTwo := shortcopy.Stream{Name: "A", Replicas: 2, Peers: []shortcopy.StreamPeer{up("node-a"), down("node-b")}}
+	five := voters("", "node-a", "node-b", "node-c", "node-d", "node-e")
 
 	for name, tc := range map[string]struct {
 		group    jetstream.MetaGroup
@@ -67,60 +76,92 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 		// waits is what the node waits for, empty where it may go.
 		waits string
 		reads int
+		// idle are the nodes that hold no presence, each as away has it, quiet the ones
+		// whose broker gives no answer, and restarted the ones where another process runs
+		// it than the one that holds the presence.
+		idle, quiet, restarted []string
+		away                   []coord.NodeAway
 	}{
-		"everything level": {three, nil,
-			[][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), up("node-c")),
-				kept("B", "node-b", up("node-a"), up("node-c"))}}, "", 1},
-		"another member down": {voters("node-c", "node-a", "node-b", "node-c"), nil,
-			[][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), down("node-c"))}}, `"node-c" isn't running`, 1},
-		"a voter nobody has heard from": {unheard, nil, nil, `"Zz9Yy8Xx" isn't running`, 1},
-		"a copy still catching up": {three, nil,
-			[][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), behind("node-c")),
+		"everything level": {group: three, reads: 1,
+			readings: [][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), up("node-c")),
+				kept("B", "node-b", up("node-a"), up("node-c"))}}},
+		"another member down": {group: voters("node-c", "node-a", "node-b", "node-c"), reads: 1,
+			readings: [][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), down("node-c"))}}, waits: `"node-c" isn't running`},
+		"a voter nobody has heard from": {group: unheard, waits: `"Zz9Yy8Xx" isn't running`, reads: 1},
+		"a copy still catching up": {group: three, reads: 3,
+			readings: [][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), behind("node-c")),
 				kept("B", "node-b", up("node-a"), behind("node-c"))}},
-			`"node-c" is still catching up on 2 streams`, 3},
-		"a copy behind for a moment": {three, nil,
-			[][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), behind("node-c"))},
-				{kept("A", "node-a", behind("node-b"), up("node-c"))}}, "", 2},
-		"two copies behind and one down": {voters("node-e", "node-a", "node-b", "node-c", "node-d", "node-e"), nil,
-			[][]shortcopy.Stream{{kept("A", "node-a", behind("node-b"), behind("node-c"), up("node-d"), down("node-e")),
+			waits: `"node-c" is still catching up on 2 streams`},
+		"a copy behind for a moment": {group: three, reads: 2,
+			readings: [][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), behind("node-c"))},
+				{kept("A", "node-a", behind("node-b"), up("node-c"))}}},
+		"two copies behind and one down": {group: voters("node-e", "node-a", "node-b", "node-c", "node-d", "node-e"), reads: 3,
+			readings: [][]shortcopy.Stream{{kept("A", "node-a", behind("node-b"), behind("node-c"), up("node-d"), down("node-e")),
 				kept("B", "node-c", up("node-a"), behind("node-b"), up("node-d"), down("node-e")),
 				kept("C", "node-a", up("node-b"), up("node-c"), up("node-d"), down("node-e"))}},
-			`"node-e" isn't running and "node-b" and "node-c" are still catching up on 2 streams`, 3},
-		"a stream with no leader":  {three, nil, [][]shortcopy.Stream{{noLeader}}, `1 stream didn't say how the copies stand`, 3},
-		"a stream that says none":  {three, nil, [][]shortcopy.Stream{{{Name: "A", Replicas: 3}, {Name: "B", Replicas: 3}}}, `2 streams didn't say how the copies stand`, 3},
-		"a stream that says later": {three, nil, [][]shortcopy.Stream{{{Name: "A", Replicas: 3}}, {}}, "", 2},
-		"two copies, one down": {voters("node-b", "node-a", "node-b"), nil,
-			[][]shortcopy.Stream{{ofTwo}}, "", 1},
-		"two of three down": {twoDown, nil, nil, `"node-b" and "node-c" aren't running`, 1},
-		"two of three down, and this node is none of them": {elsewhere, nil, nil, "", 1},
-		"a copy being made anew": {three, nil,
-			[][]shortcopy.Stream{{of(3, true, kept("A", "node-a", up("node-b"))), of(3, true, kept("B", "node-b", up("node-a")))}},
-			`a copy of 2 streams is still being made`, 3},
-		"a copy made anew by now": {three, nil,
-			[][]shortcopy.Stream{{of(3, true, kept("A", "node-a", up("node-b")))},
-				{kept("A", "node-a", up("node-b"), up("node-c"))}}, "", 2},
-		"a copy on its way to a member that is named": {three, nil,
-			[][]shortcopy.Stream{{of(3, true, kept("A", "node-a", up("node-b"), behind("node-c")))}},
-			`"node-c" is still catching up on 1 stream`, 3},
-		"a copy being made for others": {three, nil,
-			[][]shortcopy.Stream{{of(3, true, kept("A", "node-b", up("node-c")))}}, "", 1},
-		"a fifth copy being made": {three, nil,
-			[][]shortcopy.Stream{{of(5, true, kept("A", "node-a", up("node-b"), up("node-c"), up("node-d")))}}, "", 1},
-		"a copy gone for good": {three, nil,
-			[][]shortcopy.Stream{{of(3, false, kept("A", "node-a", up("node-b")))}}, "", 1},
-		"copies on other nodes": {voters("", "node-a", "node-b", "node-c", "node-d"), nil,
-			[][]shortcopy.Stream{{kept("A", "node-b", down("node-c"), behind("node-d"))}}, "", 1},
-		"one of five down": {voters("node-e", "node-a", "node-b", "node-c", "node-d", "node-e"), nil,
-			[][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), up("node-c"), up("node-d"), down("node-e"))}}, "", 1},
-		"a node the group no longer counts": {voters("node-c", "node-b", "node-c", "node-d"), nil, nil, "", 1},
-		"no group at all":                   {jetstream.MetaGroup{}, jetstream.ErrNoMetaGroup, nil, "", 0},
+			waits: `"node-e" isn't running and "node-b" and "node-c" are still catching up on 2 streams`},
+		"a stream with no leader": {group: three, readings: [][]shortcopy.Stream{{noLeader}}, reads: 3,
+			waits: `1 stream didn't say how the copies stand`},
+		"a stream that says none": {group: three, reads: 3,
+			readings: [][]shortcopy.Stream{{{Name: "A", Replicas: 3}, {Name: "B", Replicas: 3}}},
+			waits:    `2 streams didn't say how the copies stand`},
+		"a stream that says later":                         {group: three, readings: [][]shortcopy.Stream{{{Name: "A", Replicas: 3}}, {}}, reads: 2},
+		"two copies, one down":                             {group: voters("node-b", "node-a", "node-b"), readings: [][]shortcopy.Stream{{ofTwo}}, reads: 1},
+		"two of three down":                                {group: twoDown, waits: `"node-b" and "node-c" aren't running`, reads: 1},
+		"two of three down, and this node is none of them": {group: elsewhere, reads: 1},
+		"a copy being made anew": {group: three, reads: 3,
+			readings: [][]shortcopy.Stream{{of(3, true, kept("A", "node-a", up("node-b"))), of(3, true, kept("B", "node-b", up("node-a")))}},
+			waits:    `a copy of 2 streams is still being made`},
+		"a copy made anew by now": {group: three, reads: 2,
+			readings: [][]shortcopy.Stream{{of(3, true, kept("A", "node-a", up("node-b")))},
+				{kept("A", "node-a", up("node-b"), up("node-c"))}}},
+		"a copy on its way to a member that is named": {group: three, reads: 3,
+			readings: [][]shortcopy.Stream{{of(3, true, kept("A", "node-a", up("node-b"), behind("node-c")))}},
+			waits:    `"node-c" is still catching up on 1 stream`},
+		"a copy being made for others": {group: three, reads: 1,
+			readings: [][]shortcopy.Stream{{of(3, true, kept("A", "node-b", up("node-c")))}}},
+		"a fifth copy being made": {group: five, reads: 1,
+			readings: [][]shortcopy.Stream{{of(5, true, kept("A", "node-a", up("node-b"), up("node-c"), up("node-d")))}}},
+		"a copy gone for good": {group: three, reads: 1,
+			readings: [][]shortcopy.Stream{{of(3, false, kept("A", "node-a", up("node-b")))}}},
+		"copies on other nodes": {group: voters("", "node-a", "node-b", "node-c", "node-d"), reads: 1,
+			readings: [][]shortcopy.Stream{{kept("A", "node-b", down("node-c"), behind("node-d"))}}},
+		"one of five down": {group: voters("node-e", "node-a", "node-b", "node-c", "node-d", "node-e"), reads: 1,
+			readings: [][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), up("node-c"), up("node-d"), down("node-e"))}}},
+		"a node the group no longer counts": {group: voters("node-c", "node-b", "node-c", "node-d"), reads: 1},
+		"no group at all":                   {groupErr: jetstream.ErrNoMetaGroup},
+
+		"a voter whose engine doesn't run yet": {group: three, idle: []string{"node-c"}, waits: `"node-c" isn't running`, reads: 1},
+		"a voter that is down, which the group has yet to notice": {group: three, idle: []string{"node-c"}, quiet: []string{"node-c"}, reads: 1,
+			waits: `"node-c" isn't running`},
+		"a voter that says it is starting": {group: three, idle: []string{"node-c"}, reads: 1,
+			away: []coord.NodeAway{isAway("node-c", coord.AwayStarting)}, waits: `"node-c" isn't running`},
+		"a voter that is drained": {group: three, idle: []string{"node-c"}, reads: 1,
+			away: []coord.NodeAway{isAway("node-c", coord.AwayDrained)}},
+		"a copy on a node whose engine doesn't run yet": {group: five, idle: []string{"node-c"}, reads: 1,
+			readings: [][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), up("node-c"))}}, waits: `"node-c" isn't running`},
+		"a stream led by one": {group: five, idle: []string{"node-c"}, reads: 1,
+			readings: [][]shortcopy.Stream{{kept("A", "node-c", up("node-a"), up("node-b"))}}, waits: `"node-c" isn't running`},
+		"one of five copies on one": {group: five, idle: []string{"node-c"}, reads: 1,
+			readings: [][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), up("node-c"), up("node-d"), up("node-e"))}}},
+
+		"a voter that was killed and is starting": {group: three, restarted: []string{"node-c"}, waits: `"node-c" isn't running`, reads: 1},
+		"a copy on one that was": {group: five, restarted: []string{"node-c"}, reads: 1,
+			readings: [][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), up("node-c"))}}, waits: `"node-c" isn't running`},
+		"a stream led by one that was": {group: five, restarted: []string{"node-c"}, reads: 1,
+			readings: [][]shortcopy.Stream{{kept("A", "node-c", up("node-a"), up("node-b"))}}, waits: `"node-c" isn't running`},
+		"one that joins": {group: three, idle: []string{"node-c"}, reads: 1, away: []coord.NodeAway{isAway("node-c", coord.AwayJoining)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				streams := &comparedQueue{readings: tc.readings}
-				e := &Engine{id: "node-a", backends: &Backends{
-					broker: &fakeMember{group: tc.group, groupOK: tc.groupErr}, Queue: streams}}
+				others := &comparedQueue{readings: tc.readings, heard: heardFrom(tc.group, tc.quiet...)}
+				for _, node := range tc.restarted {
+					others.heard[raftpeer.IDOf(node)] = node + ":2"
+				}
+				e := &Engine{id: "node-a", backends: &Backends{Queue: others,
+					broker: &fakeMember{group: tc.group, groupOK: tc.groupErr},
+					Coord:  presentBut(t, tc.group, tc.idle...), Fleet: recordsAway(t, tc.away...)}}
 				_, err := e.brokerSpares(t.Context())
 				needs, refused := errors.AsType[*BrokerNeedsNode](err)
 				switch {
@@ -131,12 +172,36 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 				case refused && needs.Why() != tc.waits:
 					t.Errorf("waits because %s, want because %s", needs.Why(), tc.waits)
 				}
-				if streams.read != tc.reads {
-					t.Errorf("the copies were read %d times, want %d", streams.read, tc.reads)
+				if others.read != tc.reads {
+					t.Errorf("the copies were read %d times, want %d", others.read, tc.reads)
 				}
 			})
 		})
 	}
+}
+
+// presentBut is the leases of a fleet in which every voter of group that has a name holds its
+// presence, those whose broker isn't heard among them, but for idle.
+func presentBut(t *testing.T, group jetstream.MetaGroup, idle ...string) coord.Backend {
+	t.Helper()
+	leases := coordmem.New()
+	for _, p := range group.Peers {
+		if p.Name != "" && !slices.Contains(idle, p.Name) {
+			holdsPresence(t, leases, p.Name, p.Name+":1")
+		}
+	}
+	return leases
+}
+
+// heardFrom is the process that runs each voter of group, those named in silent left out.
+func heardFrom(group jetstream.MetaGroup, silent ...string) map[string]string {
+	out := map[string]string{}
+	for _, p := range group.Peers {
+		if !p.Self && !slices.Contains(silent, p.Name) {
+			out[p.Peer] = p.Name + ":1"
+		}
+	}
+	return out
 }
 
 // comparedQueue is an embedded broker's queue that says how the streams' copies stand and what
@@ -149,9 +214,11 @@ type comparedQueue struct {
 	unread   func() error
 	read     int
 	lacking  map[string][]string
-	// still is who no longer writes which stream.
+	// still is who no longer writes which stream, heard the process that runs each member that
+	// answered, and untold who of them didn't say whether it still writes.
 	still  map[string][]string
-	silent []string
+	heard  map[string]string
+	untold []string
 	// unlisted is who no longer writes the list of streams, fuller who of them holds what this
 	// node's copies lack, and first whose store is to be copied before it starts.
 	unlisted, fuller, first []string
@@ -181,7 +248,8 @@ func (q *comparedQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 	if q.during != nil {
 		q.during()
 	}
-	return shortcopy.Others{Lacking: q.lacking, Stopped: q.still, Unlisted: q.unlisted, Fuller: q.fuller, CopyFirst: q.first, Silent: q.silent}, q.fail
+	return shortcopy.Others{Lacking: q.lacking, Stopped: q.still, Unlisted: q.unlisted, Fuller: q.fuller, CopyFirst: q.first,
+		Heard: q.heard, Untold: q.untold}, q.fail
 }
 
 func (q *comparedQueue) StoppedWrites() []stoppedwrites.Stop { return q.stopped }
@@ -195,15 +263,18 @@ var (
 // A NODE STAYS WHILE ANOTHER'S COPY LACKS WHAT ITS OWN HOLDS: with it gone, that one may
 // lead, and what only this node's copy held is lost once it is back. A member that runs and
 // gives no answer isn't taken for whole, and one that is down is nobody's to wait for here.
-// What this node no longer writes keeps it from nothing: only its own start mends that.
+// Nor is one that shares no stream with this node, unless the majority turns on it: whether it
+// is run by its node's engine is only its to say. What this node no longer writes keeps it from
+// nothing: only its own start mends that.
 //
 // ONE THAT ANOTHER NO LONGER WRITES IS NONE OF A MAJORITY, and that node is restarted first. A
 // node that has such a copy itself doesn't wait for it, or the two would wait for each other. So
 // it is whether the leader calls that copy level still or, from the next write on, behind.
 //
 // Mutation: count such a copy, or hold a node that has one itself for another's; take a silent
-// member for whole, or wait for one that is down; count a stream this node no longer writes, or
-// a majority it is no part of; or let what stopped with a consumer excuse its stream.
+// member for whole, or wait for one that is down; ask an answer of every voter, or of none; go
+// past a copy whose node doesn't run; count a stream this node no longer writes, or a majority it
+// is no part of; or let what stopped with a consumer excuse its stream.
 func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 	t.Parallel()
 	unread := errors.New("no answer")
@@ -240,13 +311,17 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 	three := []string{"node-a", "node-b", "node-c"}
 	ledByThird := shortcopy.Stream{Name: "U", Replicas: 3, Leader: "node-c", Peers: []shortcopy.StreamPeer{
 		{Node: "node-a", ID: raftpeer.IDOf("node-a"), Current: true}, {Node: "node-b", ID: raftpeer.IDOf("node-b")}}}
+	ledThere := level("U", "node-b")
+	ledThere.Replicas, ledThere.Leader = 3, "node-c"
+	ledThere.Peers = append(ledThere.Peers, ledByThird.Peers[0])
 	const listGone = ` no longer writes its list of streams and has to be restarted first`
 	for name, tc := range map[string]struct {
 		queue   comparedQueue
 		streams []shortcopy.Stream
 		down    []string
-		// members are the fleet's, five where it is empty.
-		members []string
+		// members are the fleet's, five where it is empty, idle those that run no engine, and
+		// silent those whose broker gives no answer.
+		members, idle, silent []string
 		// waits is what the node waits for, and fails what keeps that from being known;
 		// with neither it may go.
 		waits, fails string
@@ -260,21 +335,35 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			waits: `the copies of 3 streams on "node-c" lack messages`},
 		"two, of one stream": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-b", "node-c"}}},
 			waits: `the copies of 1 stream on "node-b" and "node-c" lack messages`},
-		"one beside a member that is down": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}}, silent: []string{"node-e"}},
-			streams: []shortcopy.Stream{atRisk}, down: []string{"node-e"},
+		"one beside a member that is down": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}}},
+			streams: []shortcopy.Stream{atRisk}, down: []string{"node-e"}, silent: []string{"node-e"},
 			waits: `"node-e" isn't running and the copy of 1 stream on "node-c" lacks messages`},
-		"one that is down says nothing":       {queue: comparedQueue{silent: []string{"node-e"}}, down: []string{"node-e"}},
-		"one that was taken out says nothing": {queue: comparedQueue{silent: []string{"node-z"}}},
-		"one that runs says nothing": {queue: comparedQueue{silent: []string{"node-c"}},
-			fails: `"node-c" didn't say what the copies there hold`},
-		"one that runs says nothing, and only its peer id is told": {queue: comparedQueue{silent: []string{raftpeer.IDOf("node-c")}},
-			fails: raftpeer.IDOf("node-c") + `" didn't say what the copies there hold`},
-		"one says nothing and another lacks some": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-b"}}, silent: []string{"node-c"}},
-			waits: `the copy of 1 stream on "node-b" lacks messages`},
+		"one that is down says nothing": {streams: []shortcopy.Stream{ofThree}, down: []string{"node-e"}, silent: []string{"node-e"}},
+		"one that runs says nothing": {streams: []shortcopy.Stream{ofThree}, silent: []string{"node-c"},
+			fails: `the broker on "node-c" gave no answer`},
+		"one that leads says nothing": {streams: []shortcopy.Stream{ledThere}, silent: []string{"node-c"},
+			fails: `the broker on "node-c" gave no answer`},
+		"one says nothing and another lacks some": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-b"}}},
+			streams: []shortcopy.Stream{ofThree}, silent: []string{"node-c"}, waits: `the copy of 1 stream on "node-b" lacks messages`},
+		"one that shares no stream says nothing": {streams: []shortcopy.Stream{ofThree}, silent: []string{"node-d"}},
+		"two of four that share none say nothing": {silent: []string{"node-d", "node-e"},
+			fails: `the broker on "node-d" and "node-e" gave no answer`},
+		"one doesn't say whether it writes": {queue: comparedQueue{untold: []string{"node-c"}}, streams: []shortcopy.Stream{ofThree},
+			fails: `the broker on "node-c" gave no answer, or not the whole of it`},
+		"one doesn't say whether it writes, and only its peer id is told": {queue: comparedQueue{untold: []string{raftpeer.IDOf("node-c")}},
+			streams: []shortcopy.Stream{ofThree}, fails: `the broker on "node-c" gave no answer, or not the whole of it`},
+		"one that shares no stream doesn't say whether it writes": {queue: comparedQueue{untold: []string{"node-d"}},
+			streams: []shortcopy.Stream{ofThree}},
 		"no comparison": {queue: comparedQueue{fail: unread}, fails: unread.Error()},
 
 		"one no longer written, of three": {queue: comparedQueue{still: map[string][]string{"T": {"node-b"}}}, streams: []shortcopy.Stream{ofThree},
 			waits: `"node-b" no longer writes its copy of 1 stream and has to be restarted first`},
+		"one no longer written, and said to lead still": {queue: comparedQueue{still: map[string][]string{"U": {"node-c"}}}, streams: []shortcopy.Stream{ledThere},
+			waits: `"node-c" no longer writes its copy of 1 stream and has to be restarted first`},
+		"one no longer written, on a node that is starting": {queue: comparedQueue{still: map[string][]string{"T": {"node-b"}}}, idle: []string{"node-b"},
+			streams: []shortcopy.Stream{ofThree}, waits: `"node-b" isn't running`},
+		"one no longer written, on a node that is starting, and one here": {queue: comparedQueue{still: map[string][]string{"T": {"node-b"}},
+			stopped: stop(stoppedwrites.Stream, "OTHER")}, idle: []string{"node-b"}, streams: []shortcopy.Stream{ofThree}, waits: `"node-b" isn't running`},
 		"one no longer written, and only its peer id is told": {queue: comparedQueue{still: map[string][]string{"T": {raftpeer.IDOf("node-b")}}},
 			streams: []shortcopy.Stream{ofThree}, waits: `"node-b" no longer writes its copy of 1 stream and has to be restarted first`},
 		"two no longer written": {queue: comparedQueue{still: map[string][]string{"T": {"node-b", "node-c"}}}, streams: []shortcopy.Stream{ledByNone},
@@ -386,8 +475,9 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			for i, p := range group.Peers {
 				group.Peers[i].Self, group.Peers[i].Offline = p.Name == "node-a", slices.Contains(tc.down, p.Name)
 			}
-			q.readings = [][]shortcopy.Stream{streams}
-			e := &Engine{id: "node-a", backends: &Backends{Queue: &q, broker: &fakeMember{group: group}}}
+			q.readings, q.heard = [][]shortcopy.Stream{streams}, heardFrom(group, tc.silent...)
+			e := &Engine{id: "node-a", backends: &Backends{Queue: &q, broker: &fakeMember{group: group},
+				Coord: presentBut(t, group, tc.idle...), Fleet: recordsAway(t)}}
 			lone, err := e.brokerSpares(t.Context())
 			if !slices.Equal(lone, tc.lone) {
 				t.Errorf("says that %q take no writes without the node, want %q", lone, tc.lone)
@@ -426,6 +516,29 @@ func leftBehind(streams []shortcopy.Stream, still map[string][]string) []shortco
 	return streams
 }
 
+// A BROKER NAMES THE PROCESS THAT ITS ENGINE IS, or the others would take every member for one
+// that something else than its node's engine runs.
+//
+// Mutation: open the engine's broker without its process.
+func TestABrokerNamesTheProcessItsEngineIs(t *testing.T) {
+	t.Parallel()
+	b := testBootstrap(t)
+	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
+	e, err := New(t.Context(), Options{Bootstrap: &b})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	t.Cleanup(func() { e.Stop(context.WithoutCancel(t.Context())) })
+	broker, embedded := e.backends.broker.(*jetstream.Server)
+	if !embedded {
+		t.Fatalf("the engine's broker is a %T", e.backends.broker)
+	}
+	if process, err := broker.Process(); err != nil || process != e.incarnation {
+		t.Errorf("the broker of %q says that %q runs it (%v)", e.incarnation, process, err)
+	}
+}
+
 // WHO GOES DOWN WHILE THE COPIES ARE COMPARED IS DOWN, and no majority is counted with it:
 // the comparison takes seconds where a member doesn't answer.
 //
@@ -434,8 +547,8 @@ func TestAMemberThatGoesDownMeanwhileCountsAsDown(t *testing.T) {
 	t.Parallel()
 	member := &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
 	member.group.Peers[0].Self = true
-	e := &Engine{id: "node-a", backends: &Backends{broker: member,
-		Queue: &comparedQueue{silent: []string{"node-c"}, during: func() { member.group.Peers[2].Offline = true }}}}
+	e := &Engine{id: "node-a", backends: &Backends{broker: member, Coord: presentBut(t, member.group), Fleet: recordsAway(t),
+		Queue: &comparedQueue{heard: heardFrom(member.group, "node-c"), during: func() { member.group.Peers[2].Offline = true }}}}
 	_, err := e.brokerSpares(t.Context())
 	needs, refused := errors.AsType[*BrokerNeedsNode](err)
 	if !refused || needs.Why() != `"node-c" isn't running` {
@@ -450,8 +563,11 @@ func TestAMemberThatGoesDownMeanwhileCountsAsDown(t *testing.T) {
 func TestABrokerThatCannotBeAskedSaysNothing(t *testing.T) {
 	t.Parallel()
 	engineWith := func(member *fakeMember, q *comparedQueue) *Engine {
-		return &Engine{id: "node-a", backends: &Backends{broker: member, Queue: q}}
+		return &Engine{id: "node-a", backends: &Backends{broker: member, Queue: q,
+			Coord: presentBut(t, member.group), Fleet: recordsAway(t)}}
 	}
+	unread := engineWith(&fakeMember{group: groupOf("node-a", "node-b", "node-c")}, &comparedQueue{})
+	unread.backends.Coord = unlistedLeases{unread.backends.Coord}
 	member := &fakeMember{group: jetstream.MetaGroup{Peers: []jetstream.MetaPeer{{Name: "node-a", Self: true}}}}
 	silent := errors.New("no answer")
 	for name, tc := range map[string]struct {
@@ -460,6 +576,7 @@ func TestABrokerThatCannotBeAskedSaysNothing(t *testing.T) {
 	}{
 		"the group":  {engineWith(&fakeMember{groupOK: jetstream.ErrMetaGroupDown}, &comparedQueue{}), jetstream.ErrMetaGroupDown},
 		"the copies": {engineWith(member, &comparedQueue{unread: func() error { return silent }}), silent},
+		"who runs":   {unread, errStoreDown},
 	} {
 		if _, err := tc.e.brokerSpares(t.Context()); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)

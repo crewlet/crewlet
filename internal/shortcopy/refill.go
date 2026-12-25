@@ -320,9 +320,10 @@ func (m *mender) asks(short bool, now time.Time) bool {
 	return short || m.keeping && now.Sub(m.heard) >= lookEvery
 }
 
-// hear asks every member for its counts and waits for the answers ([record.awaits]), for
-// one that gives none no longer than hearWait. It answers when it asked.
-func (w *Watch) hear(ctx context.Context) (asked time.Time) {
+// hear asks every member for its counts and waits for the answers ([record.awaits]), those
+// of also among them, for one that gives none no longer than hearWait. It answers when it
+// asked.
+func (w *Watch) hear(ctx context.Context, also ...peerID) (asked time.Time) {
 	own, _ := w.ownCopies()
 	asked = time.Now()
 	w.askEveryone()
@@ -333,7 +334,7 @@ func (w *Watch) hear(ctx context.Context) (asked time.Time) {
 		case <-time.After(askSpacing):
 		}
 		w.mu.Lock()
-		waiting := w.record.awaits(own, asked)
+		waiting := w.record.awaits(own, also, asked)
 		w.mu.Unlock()
 		if !waiting {
 			return asked
@@ -343,11 +344,11 @@ func (w *Watch) hear(ctx context.Context) (asked time.Time) {
 }
 
 // awaits is whether a member has yet to answer what was asked at asked: one that answered
-// before, or is in the group of a stream held here. A member that has just started has
-// heard nobody, and would take the others for silent at once.
-func (r *record) awaits(own map[string]streamCopy, asked time.Time) bool {
+// before, is in the group of a stream held here, or is one of also. A member that has just
+// started has heard nobody, and would take the others for silent at once.
+func (r *record) awaits(own map[string]streamCopy, also []peerID, asked time.Time) bool {
 	late := func(member peerID) bool { return member != r.self && r.said[member].at.Before(asked) }
-	return slices.ContainsFunc(slices.Collect(maps.Keys(r.said)), late) ||
+	return slices.ContainsFunc(slices.Collect(maps.Keys(r.said)), late) || slices.ContainsFunc(also, late) ||
 		slices.ContainsFunc(slices.Collect(maps.Values(own)), func(c streamCopy) bool { return slices.ContainsFunc(c.members, late) })
 }
 

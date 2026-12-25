@@ -146,7 +146,8 @@ func readsPastAStoppedList(t *testing.T, listFirst bool) {
 		}
 		eventually(t, time.Minute, "each member telling who to restart first", func() bool {
 			got, err := q.OthersLack(t.Context())
-			return err == nil && slices.Equal(got.Stopped[stream], stops) && slices.Equal(got.Unlisted, unlisted) && len(got.Lacking)+len(got.Silent)+len(got.Fuller) == 0
+			return err == nil && slices.Equal(got.Stopped[stream], stops) && slices.Equal(got.Unlisted, unlisted) &&
+				len(got.Lacking)+len(got.Untold)+len(got.Fuller) == 0 && len(got.Heard) == 2
 		})
 		for range 10 {
 			held, err := q.StreamCopies(t.Context())
@@ -169,7 +170,7 @@ func readsPastAStoppedList(t *testing.T, listFirst bool) {
 		got, err := clients[well].OthersLack(t.Context())
 		info, listed := kept.Info(t.Context())
 		return err == nil && listed == nil && len(info.Cluster.Replicas) == 2 && len(again.StoppedWrites()) == 0 &&
-			len(got.Lacking)+len(got.Stopped)+len(got.Silent)+len(got.Unlisted) == 0
+			len(got.Lacking)+len(got.Stopped)+len(got.Untold)+len(got.Unlisted) == 0 && len(got.Heard) == 2
 	})
 }
 
@@ -264,7 +265,7 @@ func TestTheOnlyWholeCopyIsKeptWhereTheListStopped(t *testing.T) {
 		t.Helper()
 		found, err := queues[member].OthersLack(t.Context())
 		if err != nil || !maps.EqualFunc(found.Lacking, want.Lacking, slices.Equal) || !slices.Equal(found.Unlisted, want.Unlisted) ||
-			!slices.Equal(found.Fuller, want.Fuller) || len(found.Stopped)+len(found.Silent)+len(found.CopyFirst) > 0 {
+			!slices.Equal(found.Fuller, want.Fuller) || len(found.Stopped)+len(found.Untold)+len(found.CopyFirst) > 0 || len(found.Heard) != 2 {
 			t.Errorf("member %d finds of the others %+v (%v), want %+v", member, found, err, want)
 		}
 	}

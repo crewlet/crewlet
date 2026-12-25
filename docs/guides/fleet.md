@@ -273,8 +273,8 @@ crewlet fleet broker list
 puts what each node advertises beside how the group counts it, and names every
 disagreement: a **dead member** (a voter no live node is, or whose node came
 back as a leaf or a client), a node advertising a member the group does not
-count, and a node that does not say. A node that
-[restarts or is drained](#restarting-or-draining-a-node) is none of them, and is
+count, and a node that does not say. A node that is starting, or that
+[restarts or is drained](#restarting-or-draining-a-node), is none of them, and is
 listed as away. Once a dead member is not coming back:
 
 ```
@@ -605,7 +605,7 @@ get right, which the engine cannot check:
 - A box is polled, collected and reclaimed on the host of the node that
   launched it, whoever holds the seat afterwards. A node that leaves for good
   has its runs' jobs lost with it (`launch_node_gone`) once the `workers` node
-  holding the `launch-node-watch` duty has found it away for
+  holding the `launch-node-watch` duty has found no engine of it running for
   `host_grace_seconds`, and their rounds are carried on in fresh boxes by the
   seats' next holders (see
   [Code Sandbox](../concepts/code-sandbox.md#durability-completion-and-observability)).
@@ -691,11 +691,14 @@ crewlet fleet drain node-b
   [maintenance mode](retention.md#the-three-modes), or out of one, for that start
   alone.
 - **`drain`**: the node drains and stays up, taking no work and serving its
-  dashboard, until somebody restarts it.
+  dashboard, until somebody restarts it. What its agents had running in boxes
+  there goes on until it is done.
 
 **One node goes at a time.** Either is refused while another node is restarting,
-draining, drained or stopping, whoever sent it away, and while one
-[can't run its engine](#a-node-whose-engine-cant-run).
+draining, drained or stopping, whoever sent it away, while one is starting, after a
+crash say, and while one [can't run its engine](#a-node-whose-engine-cant-run). A node
+that crashed and is started again at once takes work again after up to a minute, since
+the others count its last process until that one's lease has lapsed.
 
 **A node the broker needs doesn't go down.** On an embedded broker of several
 members a restart is refused:
@@ -742,9 +745,10 @@ turn had done outside Crewlet may be done twice. Asked again with `-now`, a node
 waits for anything stops waiting.
 
 **How far a node has got** is on [`GET /fleet`](../reference/api-endpoints.md#get-fleet)
-(`away`) for as long as it takes no work, whoever sent it away. One that isn't back
-ten minutes after it went down is **overdue**: look at its machine and at its log. It
-holds up no other restart from then on, and stays listed for a day.
+(`away`) for as long as it takes no work, whoever sent it away or started it. One that
+restarts and isn't back ten minutes after it went down is **overdue**: look at its
+machine and at its log. It holds up no other restart from then on, and stays listed for
+a day.
 
 ### A node whose engine can't run
 

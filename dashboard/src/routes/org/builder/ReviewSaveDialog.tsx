@@ -63,7 +63,6 @@ const REFERENCE_WORD: Record<string, string> = {
   lead: "Lead",
   manages: "Manages",
   unit: "Unit reference",
-  gitlab_access_level: "GitLab access level",
 };
 
 /** A value that may be none, as a changed, added or removed row. */
@@ -163,9 +162,6 @@ export function reviewParts(changes: ChangeSet): {
   if (changes.datadogFallback) {
     const { before, after } = changes.datadogFallback;
     company(pair("Datadog fallback", before ? `@${before}` : null, after ? `@${after}` : null));
-  }
-  for (const g of changes.gitlabAccessLevels) {
-    out.add(`@${g.handle}`, `@${g.handle}`, pair("GitLab access level", g.before, g.after));
   }
 
   const follows: ConsequenceFact[] = [];

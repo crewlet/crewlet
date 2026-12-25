@@ -73,7 +73,7 @@ func activateAtTheBound(t *testing.T, store *FleetStore) coord.Activation {
 		t.Fatal(err)
 	}
 	text := base64.StdEncoding.EncodeToString(random)[:coord.MaxValueBytes-frame]
-	published, err := store.Activate(t.Context(), coord.ActivationRequest{
+	published, err := store.Activate(brokertest.LargeWrite(t), coord.ActivationRequest{
 		RevisionID: "rev-1", Payload: []byte(`{"v":"` + text + `"}`), At: time.Now(),
 		Origin: pointerOrigin})
 	if err != nil {

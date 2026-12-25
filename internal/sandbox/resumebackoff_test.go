@@ -348,10 +348,12 @@ func TestAFailureAnotherNodeCanGetPastWaitsHereAlone(t *testing.T) {
 	}
 	rig.resumer.failWith(nil)
 	rig.restart(t, rig.queue, "", Fence{Owner: "node-b:1", Epoch: 2}, nil)
+	// Published before the recovery, whose own re-fire may end the run first.
+	payload, ev := rig.completion("t1")
 	if err := rig.recoverSeat(t.Context(), "node-b:1", 2); err != nil {
 		t.Fatalf("recovering the seat: %v", err)
 	}
-	if err := rig.deliver(t); err != nil {
+	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the next holder's delivery = %v", err)
 	}
 	rig.coordinator.inflight.Wait()

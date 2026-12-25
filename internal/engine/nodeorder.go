@@ -126,7 +126,11 @@ func (o *OthersAway) Why() string {
 // awayAs is what a node that is away is doing.
 func awayAs(n coord.NodeAway) string {
 	switch {
-	case n.Failed != nil && n.State != coord.AwayStarting:
+	case n.State == coord.AwayJoining:
+		return "is about to take work again"
+	case n.State == coord.AwayStarting || n.Reason == coord.AwayStart:
+		return "is starting"
+	case n.Failed != nil:
 		return "can't run its engine"
 	case n.Reason == coord.AwayRestart:
 		return "is restarting"
@@ -227,7 +231,8 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 		return coord.NodeAway{}, fmt.Errorf("%w: another order was still being judged: %w",
 			ErrNodeUndecided, ctx.Err())
 	}
-	before, told := e.away.current()
+	before, says := e.away.current()
+	told := says && before.State != coord.AwayJoining // What that is left of is over.
 	switch {
 	case o.stopped.is() || told && before.Reason == coord.AwayStop:
 		return coord.NodeAway{}, ErrNodeStopping
@@ -262,7 +267,7 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 		// asked for maintenance.
 		if err := e.starts.AskMode(order.Mode); err != nil {
 			e.away.set(func(*coord.NodeAway) *coord.NodeAway {
-				if !told {
+				if !says {
 					return nil
 				}
 				return &before
@@ -308,7 +313,7 @@ func (e *Engine) drainOrdered(ctx context.Context) { go e.Drain(context.WithoutC
 func (e *Engine) DrainAtOnce(ctx context.Context, by iam.Actor) {
 	entry := e.awayFor(NodeOrder{Op: NodeDrain, By: by})
 	e.away.set(func(says *coord.NodeAway) *coord.NodeAway {
-		if says == nil || says.State == coord.AwayStarting {
+		if says == nil || says.State == coord.AwayStarting || says.State == coord.AwayJoining {
 			return &entry
 		}
 		return says

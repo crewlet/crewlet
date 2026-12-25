@@ -543,6 +543,7 @@ func memberConfig(base js.Config, cluster string, i, n, clusterPort int, routes 
 		cfg.FleetAuth = fleetAuth()
 	}
 	cfg.ServerName = fmt.Sprintf("crewlet-test-%d", i)
+	cfg.Process = cfg.ServerName + ":1"
 	cfg.ClusterName = cluster
 	cfg.ClusterPort = clusterPort
 	cfg.ClusterURLs = routes

@@ -75,9 +75,14 @@ func removeBox(l boxLayout) error {
 func discardBox(l boxLayout) bool {
 	err := removeBox(l)
 	if err != nil {
-		localLog.Warn("local_sandbox_not_removed", "sandbox_id", l.id, "path", l.root, "error", err.Error())
+		saysUnremoved(l, err)
 	}
 	return err == nil
+}
+
+// saysUnremoved logs that files of a box that ended stay.
+func saysUnremoved(l boxLayout, err error) {
+	localLog.Warn("local_sandbox_not_removed", "sandbox_id", l.id, "path", l.root, "error", err.Error())
 }
 
 // openBoxDirs is [openDirs] over the box named name in boxes, through a root of

@@ -264,6 +264,9 @@ const (
 	loginRecordRemoved = "record removed"
 	loginRecorded      = "recorded"
 	loginSeeded        = "seeded"
+	loginKeptApart     = "kept apart"  // its box ended, and it waits ([boxLayout.keepApart])
+	loginMovedApart    = "moved apart" // its files are beside its record
+	loginLetGo         = "let go"      // it waits no more, and the rest is back in boxes/
 )
 
 func (l boxLayout) loginStepped(step string) {
@@ -318,7 +321,13 @@ func dropLogin(ctx context.Context, layout boxLayout, kept map[string]harnesspro
 	if err = layout.names(ctx, dropped.values, dropped.unread); err != nil {
 		return droppedLogin{}, err
 	}
-	if err = errors.Join(collectCopies(ctx, layout, seeded, held)...); err != nil {
+	theirs := refreshed(seeded, held)
+	if behind := layout.waitsFor(theirs); behind != nil {
+		err = layout.writeBackAmong(ctx, home, theirs, held, behind) // the newest first, this box's or another's
+	} else {
+		err = errors.Join(collectCopies(ctx, layout, seeded, held)...)
+	}
+	if err != nil {
 		return droppedLogin{}, fmt.Errorf("sandbox: box %s keeps its login: %w", layout.id, err)
 	}
 	layout.loginStepped(loginWrittenBack)
@@ -485,6 +494,9 @@ func holdLogin(ctx context.Context, layout boxLayout, files map[string]string,
 		if err = layout.unmarked(); err != nil {
 			return seeded, droppedLogin{}, err
 		}
+	}
+	if len(files) > 0 {
+		layout.beforeLogin(ctx) // what waits may be the login this launch is to sign in by
 	}
 	if !another && loginCurrent(ctx, layout, seeded, files) {
 		copies, stillErr := layout.stillAt(ctx, seeded, stepped)

@@ -154,8 +154,8 @@ func TestWhatIsReadGoesOnPastACopyThatStandsStill(t *testing.T) {
 			want = nil
 		}
 		got, err := c.Client(t, i).OthersLack(t.Context())
-		if err != nil || !maps.EqualFunc(got.Stopped, want, slices.Equal) || len(got.Lacking)+len(got.Silent) > 0 {
-			t.Errorf("member %d finds %+v (%v), want %v stopped alone", i, got, err, want)
+		if err != nil || !maps.EqualFunc(got.Stopped, want, slices.Equal) || len(got.Lacking)+len(got.Untold) > 0 || len(got.Heard) != 2 {
+			t.Errorf("member %d finds %+v (%v), want %v stopped alone, and both others heard", i, got, err, want)
 		}
 	}
 
@@ -165,6 +165,6 @@ func TestWhatIsReadGoesOnPastACopyThatStandsStill(t *testing.T) {
 	again := c.RestartMember(t, still)
 	eventually(t, time.Minute, name+"'s copy written again", func() bool {
 		got, err := leads.OthersLack(t.Context())
-		return err == nil && len(got.Lacking)+len(got.Stopped)+len(got.Silent) == 0 && len(again.StoppedWrites()) == 0
+		return err == nil && len(got.Lacking)+len(got.Stopped)+len(got.Untold) == 0 && len(got.Heard) == 2 && len(again.StoppedWrites()) == 0
 	})
 }

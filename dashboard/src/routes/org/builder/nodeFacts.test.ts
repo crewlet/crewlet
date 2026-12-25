@@ -19,7 +19,8 @@ import {
   companyIdentities,
   derivedSeatOf,
   derivedUnitOf,
-  gitLabAccessLevel,
+  GITLAB_ROLES,
+  gitLabAccess,
   hasGitLabProvisioning,
   homeUnitOf,
   identityProblemOf,
@@ -38,6 +39,7 @@ import {
   unpinnedProvider,
   vendorIdentities,
 } from "./nodeFacts.ts";
+import { gitLabRolesInSchema } from "./schemaKeys.ts";
 import { keyedState, recheck } from "./testState.ts";
 
 describe("the engine's answers about a node", () => {
@@ -153,9 +155,23 @@ describe("integrations", () => {
     expect(isConnected({ integrations: { jira: { enabled: false } } }, "jira")).toBe(true);
     expect(hasGitLabProvisioning(company)).toBe(true);
     expect(hasGitLabProvisioning({ integrations: { gitlab: {} } })).toBe(false);
-    expect(gitLabAccessLevel(company, "sre")).toBe("maintainer");
-    expect(gitLabAccessLevel(company, "ceo")).toBe("");
-    expect(gitLabAccessLevel(company, undefined)).toBe("");
+  });
+
+  // NO COMPANY DEFAULT: an agent has what its own block says, and one that is
+  // off has nothing, whatever role its block keeps for later.
+  test("an agent's GitLab access is its own block's, and none while it is off", () => {
+    const access = (gitlab?: Record<string, unknown>) =>
+      gitLabAccess({ name: "Dev", ...(gitlab ? { integrations: { gitlab } } : {}) });
+    expect(access()).toBe("No access");
+    expect(access({ enabled: false, access_level: 40 })).toBe("No access");
+    expect(access({ access_level: 40 })).toBe("No access");
+    expect(access({ enabled: true, access_level: 30 })).toBe("Developer");
+    expect(access({ enabled: true, member_role_id: 77 })).toBe("Custom role 77");
+    expect(access({ enabled: true })).toBe("On, with no role chosen");
+  });
+
+  test("the GitLab roles are the engine's, by its numbers and names", () => {
+    expect(GITLAB_ROLES).toEqual(gitLabRolesInSchema());
   });
 
   // GITLET ALONE READS A SEAT'S CODE ACCESS. GitHub registers a seat's app

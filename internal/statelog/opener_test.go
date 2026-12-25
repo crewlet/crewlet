@@ -728,6 +728,7 @@ func TestAReanchorKeepsWhatTheOnesBeforeItMadeVoid(t *testing.T) {
 		in := reanchorInputs()
 		in.KeyedTo, in.Generation, in.Abandoned = reanchorCreated, gen, evicted
 		in.Position, in.Highest, in.FirstSeq, in.LastSeq = 10, 10, 1, last
+		in.Skipped.Through = last // counted, and none of it anybody's
 		f.log.seq = last
 		if plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); err != nil ||
 			plan.Case != statelog.ReanchorAbandoned || plan.Generation != evicted+1 || plan.Cursor != 10 {
@@ -900,6 +901,7 @@ func TestAVoidRecordThisBuildCannotReadIsNotKept(t *testing.T) {
 			in := reanchorInputs()
 			in.KeyedTo, in.Generation, in.Abandoned = reanchorCreated, 1, 2
 			in.Position, in.Highest, in.FirstSeq, in.LastSeq = 10, 10, 1, 12
+			in.Skipped.Through = 12
 			f.log.seq = 12
 			if _, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); err != nil {
 				t.Fatal(err)

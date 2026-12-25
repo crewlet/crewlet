@@ -416,8 +416,20 @@ func (q *Queue) ShortCopies() []shortcopy.Short {
 // waits until the member is routed to enough others.
 func (s *Server) ShortCopies() []shortcopy.Short { return s.embedded.copies.Short() }
 
-// OthersLack is what the other members' copies lack of this node's embedded broker's, now
-// ([shortcopy.Watch.OthersLack]). Nothing where [Queue.ShortCopies] has none.
+// Process is the process this server says it is run by ([Config.Process]).
+//
+// Test-facing, for the case that an engine's own broker names that engine.
+func (s *Server) Process() (string, error) {
+	about, err := s.embedded.ns.Varz(&server.VarzOptions{})
+	if err != nil {
+		return "", fmt.Errorf("jetstream: read what the server says of itself: %w", err)
+	}
+	return shortcopy.RunnerOf(about.Metadata), nil
+}
+
+// OthersLack is what the other members' copies lack of this node's embedded broker's, now, and
+// the process that runs each member that answered ([shortcopy.Watch.OthersLack]). Nothing where
+// [Queue.ShortCopies] has none.
 func (q *Queue) OthersLack(ctx context.Context) (shortcopy.Others, error) {
 	if q.embedded == nil {
 		return shortcopy.Others{}, nil
@@ -670,6 +682,7 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 	}
 	opts := &server.Options{
 		ServerName: name,
+		Metadata:   shortcopy.RunBy(cfg.Process),
 		JetStream:  !leaf,
 		Port:       -1,
 		// No listener solo: a broker with no socket is reachable by nothing
