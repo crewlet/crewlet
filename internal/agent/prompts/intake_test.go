@@ -288,7 +288,7 @@ func TestAnIntakeSaysWhatTheNewWorkIsAboutAndWhichRunMayHaveIt(t *testing.T) {
 		outside = strings.Replace(outside, f, "", 1)
 	}
 	for _, want := range []string{"It asks for an answer. It is about work item ENG-7.", "\"Pin the parser",
-		"go.mod line 12", "is no part of the message", "It is about work item ENG-8.",
+		"go.mod line 12", "of the item titled", "It is about work item ENG-8.",
 		"Pick this up. It is about work item ENG-9 ## The new work.",
 		"\n- run_1, a run started 9m ago, for lead, on work item ENG-7:\n",
 		"\n- A run started 8m ago, for lead, which was handed a message of the new work's conversation and gave it back:\n"} {

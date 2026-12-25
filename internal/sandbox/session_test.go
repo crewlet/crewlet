@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -188,6 +189,10 @@ type sessionKeep struct {
 	summaryGate chan struct{}
 	// copied is each summary's text by the key it was put under.
 	copied map[objstore.Key]string
+	// boxSeals is how many boxes' sets were sealed.
+	boxSeals atomic.Int64
+	// openBoxErr, when set, fails every opening of a box's set.
+	openBoxErr error
 }
 
 func (k *sessionKeep) Policy(ctx context.Context) (SessionPolicy, error) {
@@ -227,11 +232,15 @@ func (k *sessionKeep) OpenHanded(turnID, sealed string) ([]byte, error) {
 }
 
 func (k *sessionKeep) SealBoxHanded(box string, handed []byte) (string, error) {
-	return k.SealHanded("box/"+box, handed)
+	sealed, err := k.SealHanded("box/"+box, handed)
+	return fmt.Sprintf("%s|%d", sealed, k.boxSeals.Add(1)), err // NO TWO ALIKE, as a cipher's
 }
 
 func (k *sessionKeep) OpenBoxHanded(box, sealed string) ([]byte, error) {
-	return k.OpenHanded("box/"+box, sealed)
+	if k.openBoxErr != nil {
+		return nil, k.openBoxErr
+	}
+	return k.OpenHanded("box/"+box, sealed[:max(0, strings.LastIndex(sealed, "|"))])
 }
 
 func (k *sessionKeep) MintedAt(ctx context.Context, _, _ string, _ time.Time) (time.Time, error) {

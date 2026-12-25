@@ -200,7 +200,7 @@ func TestARedactedSeedIsRestoredFromThisNodesActiveRevision(t *testing.T) {
 			if err := flags.Parse(tc.args); err != nil {
 				t.Fatal(err)
 			}
-			_, seed, err := c.loadForRun(t.Context(), flags, tc.importPath)
+			_, seed, err := c.loadForRun(t.Context(), flags, tc.importPath, storeAt(*c.bootstrap))
 			if err != nil {
 				t.Fatalf("a redacted company file did not load: %v", err)
 			}
@@ -226,7 +226,7 @@ func TestARedactedSeedOnAnEmptyStoreIsRefusedNamingItsField(t *testing.T) {
 	if err := flags.Parse([]string{"-config", cfg, "-company", masked}); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := c.loadForRun(t.Context(), flags, "")
+	_, _, err := c.loadForRun(t.Context(), flags, "", storeAt(*c.bootstrap))
 	if err == nil || !strings.Contains(err.Error(), "providers.llm.main.auth.api_key") {
 		t.Fatalf("a masked seed over an empty store = %v, want a refusal naming its field", err)
 	}

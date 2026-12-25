@@ -179,8 +179,9 @@ var resources = []resource{
 	{Path: "/config/revisions/{id}/revert", Action: "revert the configuration to"},
 	{Path: "/fleet/broker/remove-peer/{peer}", Action: "remove"},
 	{Path: "/fleet/restart/{node}", Says: nodeOrderSays("then goes down and starts again.",
-		"It goes although another node is away or the fleet's broker needs this one, which can "+
-			"leave the company unable to write until enough nodes are back.")},
+		"It goes although another node is away, the fleet's broker needs this one or it wouldn't "+
+			"start again, which can leave the company unable to write until enough nodes are back, "+
+			"lose for good the messages that only this node's copy holds, or leave this node down.")},
 	{Path: "/fleet/drain/{node}", Says: nodeOrderSays("and takes no work until it is restarted.",
 		"It does so although another node is away, which leaves fewer to do the work.")},
 	{Path: "/llm/providers/{key}/check", Action: "test", Noun: "model", Done: "Tested %s"},

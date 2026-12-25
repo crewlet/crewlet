@@ -25,10 +25,10 @@ var workSchema = map[string]any{
 			"type": "string",
 			"enum": []any{"delivered", "no_action", "blocked", "handed_over"},
 			"description": "delivered: the work is done, and what it had to deliver through a tool was " +
-				"sent. blocked: you cannot go on; say why in `evidence`. no_action: nobody asked you " +
-				"for anything and you changed nothing outside the engine, so the turn ends silently. " +
-				"Declining, asking a colleague or reacting is `delivered`. handed_over: another run of " +
-				"your seat, `handed_to`, takes over what you were asked and owes the answer.",
+				"sent. blocked: you cannot go on. no_action: nobody asked you for anything and you " +
+				"changed nothing outside the engine, so the turn ends silently. Declining, asking a " +
+				"colleague or reacting is `delivered`. handed_over: another run of your seat, " +
+				"`handed_to`, takes over what you were asked and owes the answer.",
 		},
 		"summary": map[string]any{
 			"type":        "string",

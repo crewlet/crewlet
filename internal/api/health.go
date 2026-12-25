@@ -23,15 +23,15 @@ import (
 // with no revision it refuses every one, and the posture still travels beside
 // it in its own field.
 //
-// StatusStarting is answered before any of them, by the surface a node's
-// listener serves from its bind until the node hands it its own ([Boot]);
-// shutting_down outranks it there too, and the other three are facts about a
-// running engine, which a starting node has none of yet.
+// All but the first are facts about a running engine. Where a node has none, [Boot]
+// answers: shutting_down before any other there too, StatusStarting until the engine
+// serves, and StatusEngineFailed while it can't run ([NewStandIn]).
 const (
 	StatusOK           = "ok"
 	StatusUnconfigured = "unconfigured"
 	StatusShuttingDown = "shutting_down"
 	StatusStarting     = "starting"
+	StatusEngineFailed = "engine_failed"
 )
 
 // The phases a starting node's /health names, in the order a boot passes
@@ -109,6 +109,10 @@ type Health struct {
 	// body built here: this one is answered only once the node serves, so
 	// its boot is over, and the absence is that answer.
 	Phase string `json:"phase,omitempty"`
+
+	// Failed is the engine that can't run, beside [StatusEngineFailed], on the
+	// body what stands in for it answers. ABSENT here for Phase's reason.
+	Failed *EngineFailed `json:"failed,omitempty"`
 
 	// Node names the process that answered — the field that turns "the
 	// config apply failed" into "the config apply failed on node-2" once a
@@ -297,11 +301,13 @@ type Readiness struct {
 //
 // ReasonStarting is the boot surface's ([Boot]): a node whose listener is
 // bound and whose own surface is not served yet, spelled as the code its
-// other routes answer with for the same reason.
+// other routes answer with for the same reason. So is ReasonEngineFailed, of
+// one whose engine can't run.
 const (
 	ReasonDraining     = string(httpjson.CodeDraining)
 	ReasonUnconfigured = StatusUnconfigured
 	ReasonStarting     = string(httpjson.CodeStarting)
+	ReasonEngineFailed = string(httpjson.CodeEngineFailed)
 )
 
 // The reasons only a node WITHOUT the ingress role refuses readiness on — see

@@ -696,7 +696,7 @@ func TestAnAssignedIssueIsTheSeatsOwnToChange(t *testing.T) {
 	issue := build(github.IssueAssigned, "issue_number", "3")
 	for _, want := range []string{
 		"been assigned an issue", "acme/api#3",
-		"You make any code change the issue needs yourself, in your own checkout",
+		"Make any code change it needs in your own checkout",
 		"open the pull request under your own identity",
 		"reassign it",
 	} {
@@ -741,7 +741,8 @@ func TestOnlyUnaddressedActivityIsToldToEvaluate(t *testing.T) {
 			},
 		}
 		got := (github.Prompt{}).Build(n, nil)
-		if evaluated := strings.Contains(got, "Evaluate Before Acting"); evaluated == (github.Prompt{}).Addressed(n) {
+		if evaluated := strings.Contains(got, "Act only if this asks something of you, or changes work you have in hand. "+
+			"Otherwise stay silent"); evaluated == (github.Prompt{}).Addressed(n) {
 			t.Errorf("%s: evaluation block = %v on a wake addressed = %v:\n%s",
 				reason, evaluated, !evaluated, got)
 		}
@@ -770,7 +771,7 @@ func TestTheFailedRunPromptExplainsTheException(t *testing.T) {
 			"url": "https://github.com/acme/api/actions/runs/1",
 		},
 	}, nil)
-	if !strings.Contains(got, "your own action deliberately") {
+	if !strings.Contains(got, "You triggered it, so it is yours to fix.") {
 		t.Errorf("the one self-addressed prompt does not say so:\n%s", got)
 	}
 }

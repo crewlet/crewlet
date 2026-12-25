@@ -92,8 +92,9 @@ func (c *Coordinator) sealOff(ctx context.Context, keeper boxKeeper) string {
 
 // evictKept takes kept box r out of the node's budget: sealed in the
 // background where it may be ([Coordinator.sealOff]), else deleted, its next
-// turn told it was evicted. True where it left the budget.
-func (c *Coordinator) evictKept(ctx context.Context, m *Manager, keeper boxKeeper, r KeptBox) bool {
+// turn told it was evicted. left says it left the budget, and gone that its bytes
+// did the disk, or are counted as leaving it ([Coordinator.sealing]).
+func (c *Coordinator) evictKept(ctx context.Context, m *Manager, keeper boxKeeper, r KeptBox) (left, gone bool) {
 	if why := c.sealOff(ctx, keeper); why != "" {
 		log.DebugContext(ctx, "sandbox_kept_unsealed", "sandbox_id", r.Box, "turn_id", r.Turn, "detail", why)
 		return c.dropKept(ctx, m, r, executorkeep.BoxEvicted)
@@ -112,7 +113,7 @@ func (c *Coordinator) evictKept(ctx context.Context, m *Manager, keeper boxKeepe
 	}
 	log.InfoContext(ctx, "sandbox_kept_sealing", "sandbox_id", r.Box, "turn_id", r.Turn, "bytes", r.Bytes,
 		"detail", "the box leaves the node's kept-box budget and is sealed for its conversation's next turn")
-	return true
+	return true, true
 }
 
 // runSealer seals the node's evicted kept boxes, longest kept first, until ctx
@@ -247,7 +248,7 @@ func (c *Coordinator) sealKept(ctx, sealCtx context.Context, job *sealJob) {
 			"reason", string(out.loss), "error", out.err.Error(), "detail", "the box is deleted, and its "+
 				"conversation's next turn starts in a new one")
 	}
-	if !c.dropKept(ctx, job.manager, r, out.loss) && out.loss == "" {
+	if _, gone := c.dropKept(ctx, job.manager, r, out.loss); !gone && out.loss == "" {
 		// ITS ARCHIVE IS THE BOX NOW, so no record may stand beside it: the box
 		// left behind, recorded by nothing, is the sweep's.
 		c.forgetKept(ctx, job.manager, r)
@@ -421,7 +422,7 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	var runner Runner
 	var reverted SetupReverted
 	if err == nil {
-		runner, reverted, err = revertTaken(ctx, m, req.Spec.Harness, box, row.MemoryLaunch)
+		runner, _, reverted, err = revertTaken(ctx, m, req.Spec.Harness, box, row.MemoryLaunch, "")
 	}
 	if err == nil {
 		err = setUpTaken(ctx, box, slices.Concat(credentials, rest[prefix:]), req.Spec.Env)
@@ -455,7 +456,7 @@ func (c *Coordinator) dropRestored(ctx context.Context, m *Manager, placement Pl
 	defer cancel()
 	provider, err := m.Provider(placement)
 	if err == nil {
-		err = provider.Kill(kill, box)
+		err = EndBox(kill, provider, box)
 	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_restored_unreclaimed", "sandbox_id", box, "error", err.Error())

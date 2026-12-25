@@ -41,13 +41,15 @@ type clusterHomes struct {
 	unasked error
 }
 
+var _ sandbox.SelfRecording = clusterHomes{}
+
 func (c clusterHomes) KeptRecords() sandbox.KeptBoxes { return c }
 func (c clusterHomes) TakeRecords() sandbox.KeptBoxes { return c }
 func (clusterHomes) Activated() time.Time             { return time.Time{} }
 
 func (clusterHomes) KeptLoss(context.Context, string) (executorkeep.BoxLoss, error) { return "", nil }
 
-func (clusterHomes) GiveBack(context.Context, sandbox.KeptBox, string) error {
+func (clusterHomes) GiveBack(context.Context, sandbox.KeptBox, sandbox.KeptBox, string) error {
 	return errors.New("no case here gives a home back")
 }
 
@@ -80,6 +82,14 @@ func (clusterHomes) Keep(context.Context, sandbox.KeptBox) error { return nil }
 
 func (clusterHomes) Hand(context.Context, string, string, string) error {
 	return errors.New("no case here hands a home anything")
+}
+
+func (clusterHomes) Change(context.Context, sandbox.KeptBox, func(*sandbox.KeptBox)) error {
+	return errors.New("no case here changes a home's record")
+}
+
+func (clusterHomes) Return(context.Context, sandbox.KeptBox, sandbox.KeptBox) error {
+	return errors.New("no case here gives a home back")
 }
 
 func (clusterHomes) Take(context.Context, sandbox.KeptBox, string, string) (executorkeep.BoxLoss, error) {

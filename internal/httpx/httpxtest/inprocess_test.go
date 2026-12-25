@@ -120,6 +120,45 @@ func TestAnInProcessCallEndsWithItsCallersContext(t *testing.T) {
 	}
 }
 
+// A CALLER THAT HAS LEFT ALREADY SENDS NOTHING, as the transport looks at its
+// context before it sends: a handler quick enough would answer it.
+//
+// Mutation: start the handler whatever the context says.
+func TestAnInProcessCallIsNotMadeForACallerThatLeft(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("the caller gave up")
+	var asked, closed atomic.Bool
+	synctest.Test(t, func(t *testing.T) {
+		client := InProcess(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Store(true) }))
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cancel(cause)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://api.example.invalid/x", closing{&closed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res, err := client.Do(req); !errors.Is(err, cause) {
+			if err == nil {
+				_ = res.Body.Close()
+			}
+			t.Errorf("round trip: %v, want the context's cause", err)
+		}
+	})
+	if asked.Load() || !closed.Load() {
+		t.Errorf("the handler was asked: %t, and the request's body closed: %t; want the body closed alone",
+			asked.Load(), closed.Load())
+	}
+}
+
+// closing is a request's body that says when it is closed.
+type closing struct{ closed *atomic.Bool }
+
+func (closing) Read([]byte) (int, error) { return 0, io.EOF }
+
+func (c closing) Close() error {
+	c.closed.Store(true)
+	return nil
+}
+
 // THE CASE DOES NOT END WHILE A HANDLER IT STARTED IS RUNNING. A caller that
 // gave up leaves its handler asleep behind it; the client's cleanup runs that
 // handler to its end on the bubble's clock, where a bubble whose case had

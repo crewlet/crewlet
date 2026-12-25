@@ -39,7 +39,12 @@ import { removedSecretsWords, SECRETS_PLACE, someFailed } from "~/lib/removedSec
 import { useLifetimeSignal } from "~/lib/useLifetimeSignal.ts";
 import { configGuardedReason } from "~/lib/useWriteAccess.ts";
 import { readEntity, type ConfigWriteOutcome } from "~/protocol/configWrite.ts";
-import { managedSentence, unsettledSentence, type ConfigRefusal } from "~/protocol/configAnswer.ts";
+import {
+  managedSentence,
+  notServingSentence,
+  unsettledSentence,
+  type ConfigRefusal,
+} from "~/protocol/configAnswer.ts";
 import type { ModelReference } from "~/protocol/models.ts";
 import type { RemovalSecrets } from "~/contract/config.ts";
 import { CATEGORY_OF, SEAT_JOBS, type SeatJob } from "~/lib/modelUses.ts";
@@ -432,9 +437,9 @@ function refusalWords(
         ? "No company is configured any more, so there is no model to remove."
         : `The configuration changed while this was open, so nothing was stored. Choose again and remove ${key} again.`;
     case "draining":
-      return `This node is draining and stored nothing${refusal.detail ? `: ${refusal.detail}` : "."}`;
     case "starting":
-      return `This node is still starting and stored nothing${refusal.detail ? `: ${refusal.detail}` : "."}`;
+    case "engine_failed":
+      return notServingSentence(refusal);
     case "unavailable":
       // CERTAIN, like a drain's: the engine refused before writing, and a wait clears it.
       return `Nothing was removed${refusal.detail ? `: ${refusal.detail}` : "."} Try again in a moment.`;

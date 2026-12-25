@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
 
@@ -157,6 +158,46 @@ func TestAStartGivenBackHandsItsMessageToTheRunOnce(t *testing.T) {
 				t.Errorf("swe has %d runs (%v), want swe-work alone", len(runs), err)
 			}
 		})
+	}
+}
+
+// COPIES OF A MEET'S MESSAGE HANDED OVER TOGETHER ARE ONE MESSAGE: a start delivered
+// twice publishes its message twice under one id, both wait while swe's inbox is held,
+// and one drain hands both over. The run on the work takes it once, and no turn starts.
+//
+// Mutation: hand the dispatch a delivery's copies as two messages, and this goes red.
+func TestCopiesOfAMeetsMessageInOneDeliveryReachTheRunOnce(t *testing.T) {
+	t.Parallel()
+	r, q := newSwelessRig(t, false)
+	m, deliver := r.startOnWork(t)
+	deliver(3)
+	joined := r.participant(t, m.ID, "swe")
+	q.refuse(false)
+	swe, err := r.e.seatID("swe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inboxTopic, group, at := topics.AgentInbox(swe), topics.AgentInboxGroup(swe), r.e.inboxOf(swe)
+	if err := q.PauseTopic(t.Context(), inboxTopic, group, at, "a case's hold"); err != nil {
+		t.Fatalf("PauseTopic: %v", err)
+	}
+	for range 2 {
+		if res := deliver(2); res.Outcome != queue.OutcomeAck {
+			t.Fatalf("the start delivered again was answered %+v, want acked", res)
+		}
+	}
+	if err := q.ResumeTopic(t.Context(), inboxTopic, group, at, "a case's hold"); err != nil {
+		t.Fatalf("ResumeTopic: %v", err)
+	}
+	wake := meetWakeID(m, 1, "swe")
+	eventually(t, "the first message to reach swe-work, or a turn of its own", func() bool {
+		return slices.Contains(r.wakesOn(t, "swe-work"), wake) || r.participant(t, m.ID, "swe").TurnID != "swe-work"
+	})
+	if got := r.wakesOn(t, "swe-work"); !slices.Equal(got, []string{wake}) {
+		t.Errorf("swe-work holds %v, want the first message once", got)
+	}
+	if now := r.participant(t, m.ID, "swe"); now.How != meet.HowRun || now.TurnID != "swe-work" || !now.At.Equal(joined.At) {
+		t.Errorf("swe is %+v, was %+v: want it left in swe-work", now, joined)
 	}
 }
 

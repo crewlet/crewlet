@@ -191,7 +191,7 @@ describe("an order to a node", () => {
   // ticked by somebody who only waited for the other node.
   //
   // Mutations: offer forcing after every refusal, or before any; hold the button until it is
-  // ticked; keep it ticked for the next order.
+  // ticked; keep it ticked for the next order; leave out what forcing can lose.
   test("a refusal says why, and is forced only where the engine says that gets past it", async () => {
     const elsewhere = {
       error: "nodes_away",
@@ -207,6 +207,7 @@ describe("an order to a node", () => {
     expect(within(dialog).getByText("core-2 is restarting")).toBeDefined();
     expect(within(dialog).getByText(/^wait for it, or force/)).toBeDefined();
     await give(dialog, "Restart");
+    expect(within(dialog).getByText(/stop writing.* may be lost for good\.$/)).toBeDefined();
     fireEvent.click(within(dialog).getByText("Restart it all the same"));
     await give(dialog, "Restart");
     await give(dialog, "Restart");
@@ -220,6 +221,39 @@ describe("an order to a node", () => {
     await give(other, "Restart");
     expect(within(other).getByText("core-1 is starting")).toBeDefined();
     expect(within(other).queryByText("Restart it all the same")).toBeNull();
+  });
+
+  // WHAT FORCING COSTS IS WHAT REFUSED IT: a node that wouldn't start again stays down, which
+  // no copy on the broker has to do with. One that waits, drained, can come to wait for
+  // either by the time somebody has it go.
+  //
+  // Mutations: say of either what the other costs; leave out of a waiting one's that it can
+  // stay down.
+  test("forcing one that wouldn't start again says that it stays down", async () => {
+    engine([
+      409,
+      {
+        error: "node_would_not_start",
+        detail: "core-1 wouldn't start again: api.port: 70000 is no port",
+        hint: "put that right and ask again, or force the order to go all the same",
+        actions: ["wait", "force"],
+      },
+    ]);
+    mount(<Fleet node="core-1" />, two);
+    const dialog = await open("Restart");
+    await give(dialog, "Restart");
+    expect(within(dialog).getByText(/api\.port: 70000 is no port/)).toBeDefined();
+    expect(within(dialog).getByText("Restart it all the same")).toBeDefined();
+    expect(within(dialog).getByText(/^It stays down until/)).toBeDefined();
+    expect(within(dialog).queryByText(/stop writing/)).toBeNull();
+
+    cleanup();
+    const waits = away({ state: "waiting", in_flight: 0, waits: "core-1 wouldn't start again" });
+    mount(<Fleet node="core-1" />, () => Promise.resolve(fleet([node("core-1")], [waits])));
+    const waiting = await open("Restart");
+    expect(within(waiting).getByText(/core-1 wouldn't start again/)).toBeDefined();
+    expect(within(waiting).getByText("Go down without waiting")).toBeDefined();
+    expect(within(waiting).getByText(/stop writing.* it stays down\.$/)).toBeDefined();
   });
 
   // NOBODY KNOWS WHETHER IT WAS GIVEN, so it is no refusal to try again: the node may be on

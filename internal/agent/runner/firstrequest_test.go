@@ -152,7 +152,7 @@ func toldAsASummary(t *testing.T, name string, told toldPath) {
 // conditionalOnTheBase opens what a turn's task told again says of the session
 // the conversation's last turn left, true only of a session that began as it
 // ([prompts.NextTurnAgain]); its bullets follow, to the next non-bullet line.
-const conditionalOnTheBase = "Where the session above began as the one your earlier "
+const conditionalOnTheBase = "Where the session above began as the one those "
 
 // outsideTheBase is brief's lines but [conditionalOnTheBase]'s and its bullets.
 func outsideTheBase(brief string) []string {

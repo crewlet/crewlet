@@ -30,7 +30,8 @@
  * ends, so the retry reaches a peer behind a load balancer, or this node once
  * it has restarted. So is a starting node's `503 starting`, for the same
  * reason the other way round: the node is about to serve, and the retry
- * reaches it once it does. And so is a `503 seat_holders_unavailable` that
+ * reaches it once it does. So is a `503 engine_failed`: the server starts its
+ * engine again by itself. And so is a `503 seat_holders_unavailable` that
  * names a wait: the node could not read just now who holds the seats the
  * draft removes, so it stored nothing, and the retry asks again once it can.
  * Each of those names its wait, and the retry waits exactly that.
@@ -60,6 +61,7 @@ import {
   classifyConfigRefusal,
   unsettledSentence,
   type ConfigConflictReason,
+  type ConfigNotServing,
 } from "~/protocol/configAnswer.ts";
 import { retryAfterMs } from "~/protocol/retry.ts";
 import type { IndexedDocument } from "./document.ts";
@@ -114,13 +116,13 @@ export type CheckStatus =
 /**
  * Why a check was left unchecked, which is what the toolbar says: the
  * engine's answer never arrived, what came back under its mark could not be
- * read (`unread`), the engine failed, the node refused it while draining or
- * starting, or it could not read, for now, something the check needs
- * (`unavailable`: who holds the seats the draft removes). Every one lets a
- * save through ([checkRetry] says when each is asked again).
+ * read (`unread`), the engine failed, the node serves no request now
+ * ([ConfigNotServing]), or it could not read, for now, something the check
+ * needs (`unavailable`: who holds the seats the draft removes). Every one lets
+ * a save through ([checkRetry] says when each is asked again).
  */
 export type UncheckedWhy =
-  "unanswered" | "unread" | "failed" | "draining" | "starting" | "unavailable";
+  "unanswered" | "unread" | "failed" | ConfigNotServing["kind"] | "unavailable";
 
 /**
  * Why the engine holds a revision the draft was not built on: every reason
@@ -174,6 +176,8 @@ export function uncheckedSentence(outcome: Extract<CheckOutcome, { status: "unch
       return "This node is draining.";
     case "starting":
       return "This node is still starting.";
+    case "engine_failed":
+      return "This node’s engine can’t run.";
     case "unavailable":
       return outcome.detail;
     case "unanswered":
@@ -280,6 +284,7 @@ export function classifyCheck(
       };
     case "draining":
     case "starting":
+    case "engine_failed":
     case "unavailable":
       return {
         status: "unchecked",

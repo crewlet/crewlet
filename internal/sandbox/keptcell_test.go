@@ -186,7 +186,7 @@ type homeOnlyCell struct {
 
 func (*homeOnlyCell) KeepsHomeOnly() {}
 
-func (c *homeOnlyCell) ScrubHome(ctx context.Context, _ Sandbox, secrets []string) error {
+func (c *homeOnlyCell) ScrubHome(ctx context.Context, _ Sandbox, secrets []string) ([]string, error) {
 	return c.ScrubTaken(ctx, KeptBox{}, secrets)
 }
 

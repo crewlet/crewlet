@@ -1604,7 +1604,7 @@ func TestEveryPollHandsTheRunningBoxToTheRefresh(t *testing.T) {
 		mu     sync.Mutex
 		handed []string
 	)
-	rig.waiter.hold = new(boxClaims).try
+	rig.waiter.hold = (&Coordinator{}).HoldBox
 	rig.waiter.refresh = func(_ context.Context, manager *Manager, run PendingRun, box Sandbox, _ RecordHanded) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -1626,7 +1626,7 @@ func TestEveryPollHandsTheRunningBoxToTheRefresh(t *testing.T) {
 
 	moved := newWaiterRig(t)
 	calls := 0
-	moved.waiter.hold = new(boxClaims).try
+	moved.waiter.hold = (&Coordinator{}).HoldBox
 	moved.waiter.refresh = func(context.Context, *Manager, PendingRun, Sandbox, RecordHanded) { calls++ }
 	listed := moved.launch("t2")
 	moved.runner.Finish(Result{Text: "done", Success: true})

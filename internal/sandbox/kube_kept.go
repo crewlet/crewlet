@@ -157,7 +157,7 @@ func (e homeTakenMeanwhile) Loss() executorkeep.BoxLoss { return executorkeep.Bo
 // KubeHomes is the [Kubernetes] cell keeping a conversation's box home on a
 // claim of its storage class, for the conversation's next turn on any node:
 // [KubeBoxes] with what keeps a box ([boxKeeper]) and the claims as their own
-// records ([selfRecording]).
+// records ([SelfRecording]).
 type KubeHomes struct {
 	*KubeBoxes
 
@@ -205,7 +205,8 @@ func (h *KubeHomes) Meter(ctx context.Context, roster NodeRoster) (*coord.BoxPod
 
 // sweepClaims deletes each of the fleet's claims seen unchanged for
 // [kubeClaimOrphanAge], on this node's clock, with no owner and no waiting
-// record: its box's node died between the claim's writes. A claim written
+// record: its box's node died between the claim's writes. One whose taker started no
+// job in it waits again instead, up to [maxKeptCuts]. A claim written
 // since it was seen so starts over, and the delete holds the version seen. One
 // a turn took before its node died is written taken first, for a sibling turn
 // ([kubeClaims.noteLoss]); one with no record names no turn to tell.
@@ -229,8 +230,23 @@ func (h *KubeHomes) sweepClaims(ctx context.Context, claims []corev1.PersistentV
 			seen[c.UID] = was
 			continue
 		}
+		if ok && r.unstarted() && r.Cut < maxKeptCuts {
+			// ITS TAKER'S LAUNCH DIED BEFORE A POD OWNED IT: the next turn's again.
+			back := r
+			back.TakenBy = ""
+			err := (&kubeClaims{boxes: h.KubeBoxes}).Return(ctx, r, back)
+			if err != nil && !errors.Is(err, errNotTaken) {
+				seen[c.UID] = was
+				log.WarnContext(ctx, "kubernetes_home_orphan_kept", "claim", c.Name, "error", err.Error())
+			}
+			continue
+		}
 		if ok && r.TakenBy != "" {
-			(&kubeClaims{boxes: h.KubeBoxes}).noteLoss(ctx, r.Turn, executorkeep.BoxTaken, true)
+			loss := executorkeep.BoxTaken
+			if r.unstarted() {
+				loss = executorkeep.BoxUnstartable
+			}
+			(&kubeClaims{boxes: h.KubeBoxes}).noteLoss(ctx, r.Turn, loss, true)
 		}
 		switch err := h.deleteClaim(ctx, c.Name, c.ResourceVersion); {
 		case err == nil:
@@ -246,7 +262,7 @@ func (h *KubeHomes) sweepClaims(ctx context.Context, claims []corev1.PersistentV
 
 var (
 	_ homeKeeper    = (*KubeHomes)(nil)
-	_ selfRecording = (*KubeHomes)(nil)
+	_ SelfRecording = (*KubeHomes)(nil)
 	_ takenEnder    = (*KubeHomes)(nil)
 	_ homeProvider  = (*KubeHomes)(nil)
 )
@@ -410,6 +426,9 @@ func (k *KubeBoxes) ownClaim(ctx context.Context, home *kubeHome, claim *corev1.
 		updated, err = k.rewriteClaim(ctx, claim.Name, func(c *corev1.PersistentVolumeClaim) error {
 			if taker.turn != "" {
 				r, ok := claimRecord(c)
+				if r.newer() {
+					return errClaimMoved // A LATER BUILD'S, never written as this one's
+				}
 				// GIVEN BACK MEANWHILE by an earlier launch of this turn, whose taker's
 				// name was this one's too: taken again, by this write.
 				if ok && r.waiting() && r.Turn == was.Turn {
@@ -950,6 +969,9 @@ func (h *KubeHomes) KeepBox(ctx context.Context, id string, secrets []string) (K
 		return KeptFacts{}, fmt.Errorf("sandbox: scanning box %s's home to keep it: %w", id, err)
 	}
 	if _, err := h.rewriteClaim(ctx, name, func(c *corev1.PersistentVolumeClaim) error {
+		if owner := claimOwner(c); owner != "" && owner != pod.UID {
+			return errClaimMoved // ANOTHER LAUNCH'S NOW
+		}
 		c.OwnerReferences = nil
 		return nil
 	}); err != nil {
@@ -979,9 +1001,9 @@ func scanHome(ctx context.Context, box Sandbox, secrets []string) ([]string, int
 }
 
 // ScrubHome implements [homeKeeper]: the keep's scan, in the pod the take made.
-func (h *KubeHomes) ScrubHome(ctx context.Context, box Sandbox, secrets []string) error {
-	_, _, err := scanHome(ctx, box, secrets)
-	return err
+func (h *KubeHomes) ScrubHome(ctx context.Context, box Sandbox, secrets []string) ([]string, error) {
+	removed, _, err := scanHome(ctx, box, secrets)
+	return removed, err
 }
 
 // KeepsHomeOnly marks a kept home's take as keeping the home alone
@@ -1183,13 +1205,13 @@ func (s *kubeClaims) Take(ctx context.Context, kept KeptBox, by, handed string) 
 		return s.wentAs(ctx, turn)
 	}
 	name := records[idx].claim
-	// won is the claim saying this take already: an answer lost, or one its turn's
-	// earlier launch made and this one adds nothing to. lost is another's.
+	// won is the claim saying this take already, its answer lost: by the text it sealed,
+	// which no other launch of the turn wrote. lost is another's.
 	var won, lost bool
 	judge := func(c *corev1.PersistentVolumeClaim) KeptBox {
 		r, ok := claimRecord(c)
-		won = ok && r.Turn == turn && r.TakenBy == by && r.Handed == handed && r.Gone == ""
-		lost = !won && (!ok || r.Turn != turn || !r.WaitsFor(by) || r.newer() || r.Handed != kept.Handed)
+		won = ok && r.Turn == turn && r.TakenBy == by && r.Handed == handed && r.Cut == kept.Cut+1 && r.Gone == ""
+		lost = !won && (!ok || r.Turn != turn || !r.WaitsFor(by) || r.newer() || r.Handed != kept.Handed || r.Cut != kept.Cut)
 		return r
 	}
 	err = s.ask(ctx, func() error {
@@ -1198,7 +1220,7 @@ func (s *kubeClaims) Take(ctx context.Context, kept KeptBox, by, handed string) 
 			if won || lost {
 				return errClaimMoved
 			}
-			r.TakenBy, r.Handed = by, handed
+			r.TakenBy, r.Handed, r.Cut = by, handed, r.Cut+1
 			return setClaimRecord(c, r)
 		})
 		return writeErr
@@ -1226,35 +1248,41 @@ func (s *kubeClaims) Take(ctx context.Context, kept KeptBox, by, handed string) 
 	return "", nil
 }
 
-// Hand writes handed on the claim whose record by holds for box, found as
-// [kubeClaims.Take] finds it: the winner's pod has the label by now.
-func (s *kubeClaims) Hand(ctx context.Context, box, by, handed string) error {
+// Change implements [KeptBoxes] on the claim, found as [kubeClaims.Take]
+// finds it: the winner's pod has the label by now.
+func (s *kubeClaims) Change(ctx context.Context, read KeptBox, change func(*KeptBox)) error {
 	ctx, stop := s.asking(ctx)
 	defer stop()
 	records, err := s.List(ctx)
 	if err != nil {
 		return err
 	}
-	idx := slices.IndexFunc(records, func(r KeptBox) bool { return r.Box == box })
+	idx := slices.IndexFunc(records, func(r KeptBox) bool { return r.Box == read.Box })
 	if idx < 0 {
-		return fmt.Errorf("%w: box %s", errNotTaken, box)
+		return fmt.Errorf("%w: box %s", errNotTaken, read.Box)
 	}
+	landed := false
 	err = s.ask(ctx, func() error {
 		_, writeErr := s.boxes.rewriteClaim(ctx, records[idx].claim, func(c *corev1.PersistentVolumeClaim) error {
 			r, ok := claimRecord(c)
-			if !ok || r.Box != box || r.TakenBy != by {
-				return fmt.Errorf("%w: box %s", errNotTaken, box)
+			if !ok {
+				return fmt.Errorf("%w: box %s", errNotTaken, read.Box)
 			}
-			if r.newer() {
-				return fmt.Errorf("%w: box %s", errLaterBuild, box)
+			var changeErr error
+			if r, landed, changeErr = r.changedFrom(read, change); landed {
+				return errClaimMoved
+			} else if changeErr != nil {
+				return changeErr
 			}
-			r.Handed = handed
 			return setClaimRecord(c, r)
 		})
 		return writeErr
 	})
+	if landed {
+		return nil
+	}
 	if err != nil && !errors.Is(err, errNotTaken) && !errors.Is(err, errLaterBuild) {
-		return kubeRefusal(ctx, "record on its claim what the home is handed", err)
+		return kubeRefusal(ctx, "rewrite the taken home's record on its claim", err)
 	}
 	return err
 }
@@ -1296,7 +1324,7 @@ func (s *kubeClaims) Forget(ctx context.Context, box KeptBox) error {
 	noted := box.TakenBy != ""
 	err := s.boxes.deleteClaimIf(ctx, name, func(c *corev1.PersistentVolumeClaim) bool {
 		r, ok := claimRecord(c)
-		another := box.TakenBy != "" && len(c.OwnerReferences) > 0 && c.OwnerReferences[0].Name != box.Box
+		another := box.TakenBy != "" && len(c.OwnerReferences) > 0 && c.OwnerReferences[0].Name != box.runs()
 		switch held := ok && r.Turn == box.Turn && r.TakenBy == box.TakenBy && !another; {
 		case held && !noted:
 			s.noteLoss(ctx, box.Turn, cmp.Or(box.Gone, executorkeep.BoxUnkept), false)

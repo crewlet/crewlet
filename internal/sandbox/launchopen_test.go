@@ -264,7 +264,7 @@ func TestARelaunchReclaimsABoxWhoseSignInCannotBeSettled(t *testing.T) {
 // the one its conversation's last turn left, with the work in it.
 //
 // Mutations, each red: kill the box with the launch; read a claim that names no box
-// as done with it; leave it running.
+// as done with it; let it wait uncleared.
 func TestAKeptBoxARelaunchGaveBackIsTheNextOnes(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -310,13 +310,11 @@ func TestAKeptBoxARelaunchGaveBackIsTheNextOnes(t *testing.T) {
 		if _, err := c.Launch(t.Context(), m, req); !errors.Is(err, cause) {
 			t.Fatalf("Launch = %v, want %v", err, cause)
 		}
+		synctest.Wait() // THE GIVE-BACK, in the background
 		provider.Box(kept.Box).WriteErr = nil
-		if r, _ := store.record(kept.Box); r.TakenBy != "t3" || rig.get("t3").HasBox() {
-			t.Fatalf("the premise: a relaunch took the kept box and stopped; it is taken by %q, the claim names %q, "+
+		if r, _ := store.record(kept.Box); !r.waiting() || r.Handed != "" || r.Cut != 1 || rig.get("t3").HasBox() {
+			t.Fatalf("the premise: a relaunch took the kept box and gave it back; it is taken by %q, the claim names %q, "+
 				"counted %v", r.TakenBy, rig.get("t3").SandboxID, meter.next)
-		}
-		if !provider.Box(kept.Box).Paused() {
-			t.Error("the kept box runs on with no job in it")
 		}
 		c.WatchKept(t.Context())
 		if slices.Contains(provider.KilledIDs(), kept.Box) {
@@ -469,19 +467,24 @@ func TestAnUnansweredOpeningIsAskedAgain(t *testing.T) {
 // A BOX WHOSE SIGN-IN A LAUNCH CHANGED IS NOT KEPT FOR THE TURN'S NEXT ONE, wherever
 // that launch stops, and NEITHER IS IT TAKEN FOR GONE where its kill is refused: the
 // row goes on naming it, and the next launch reclaims it and starts in a fresh one.
+// One that ended with files left ([ErrBoxFilesLeft]) is gone.
 //
-// Mutations, each red: keep the box; take a refused kill for one that worked; forget
-// the box, and the next launch continues in it.
+// Mutations, each red: keep the box; take a refused kill for one that worked, or one
+// that left files for one refused; forget the box, and the next launch continues in it.
 func TestABoxWhoseSignInChangedIsNotKeptForTheNextLaunch(t *testing.T) {
 	t.Parallel()
-	for name, refused := range map[string]bool{"its kill works": false, "its kill is refused": true} {
+	for name, refused := range map[string]bool{"its kill works": false, "its kill leaves files": false,
+		"its kill is refused": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			rig, cause := newCoordRig(t), errors.New("no")
 			claim := claimedRun(t, rig, true)
 			rig.provider.Box(claim.SandboxID).ScriptLogin(FakeLogin{Values: []string{"the login before"}})
-			if refused {
+			switch name {
+			case "its kill is refused":
 				rig.provider.KillFunc = func(context.Context, string) error { return cause }
+			case "its kill leaves files":
+				rig.provider.KillErr = errFilesLeft
 			}
 			inner := rig.coordinator.pending
 			rig.coordinator.pending = &refusingStore{inner: inner, refuse: []string{"MarkRelaunchBox"}}

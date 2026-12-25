@@ -149,13 +149,11 @@ func AuthorLabel(handle string, kind AuthorKind, parties notify.Parties) string 
 	}
 	switch kind {
 	case AuthorHuman:
-		return handle + " (a person — not a seat you can call into a meet)"
+		return handle + " (a person, not a seat you can call into a meet)"
 	case AuthorOperator:
-		return handle + " (a credential, through the API — not a seat you can " +
-			"call into a meet)"
+		return handle + " (a credential, not a seat you can call into a meet)"
 	case AuthorSystem:
-		return "the engine itself (a system line describing the room, not " +
-			"somebody speaking in it)"
+		return "the engine itself (a line about the room, not somebody speaking in it)"
 	}
 	if handle == "" {
 		return "someone"
@@ -187,23 +185,17 @@ func whyYou(meta map[string]string) string {
 	case ReasonAnswerer:
 		line = answererLine(Kind(meta[notify.ChannelTypeField]))
 	case ReasonAnswer:
-		line = "This answers a question you asked here. Nothing more is " +
-			"asked of you unless it says so."
+		line = "This answers a question you asked here, and asks nothing more of you unless it says so."
 	case ReasonNamed:
-		line = "An agent named you while telling the room something; it " +
-			"asks you nothing. Answer only if you have something to add."
+		line = "An agent named you while telling the room something. Answer only if you have something to add."
 	case ReasonOwing:
-		line = "You were asked something in this thread and have not " +
-			"answered yet; this adds to what you were asked."
+		line = "This adds to something you were asked in this thread and have not answered yet."
 	case ReasonAwaiting:
-		line = "You asked something in this thread that has not been " +
-			"answered yet; this is a reply in it."
+		line = "This is a reply in a thread where something you asked has not been answered yet."
 	case ReasonReply:
-		line = "You have spoken in this thread, so you are hearing the rest " +
-			"of it. That is not an ask."
+		line = "You have spoken in this thread. That is not an ask."
 	case ReasonCollective:
-		line = "An agent addressed the whole room (`@channel`) to tell it " +
-			"something, not to ask you anything."
+		line = "An agent told the whole room something (`@channel`), and asked you nothing."
 	case ReasonFollow:
 		line = "You follow this thread."
 	case ReasonFollowAll:
@@ -213,8 +205,7 @@ func whyYou(meta map[string]string) string {
 		// build routed this seat deliberately, and telling it nothing
 		// about why would leave it guessing from the text alone. It is
 		// carried unaddressed, so the honest framing is news.
-		line = "A newer build routed this to you for a reason this one does " +
-			"not know. Read it as news rather than as a question put to you."
+		line = "A newer build routed this to you, for a reason this one does not know. Read it as news."
 	}
 	var out string
 	if line != "" {
@@ -224,9 +215,7 @@ func whyYou(meta map[string]string) string {
 		// A PARTIAL BROADCAST READS EXACTLY LIKE A COMPLETE ONE unless
 		// it is said: the seats that were woken otherwise assume the
 		// rest of the room heard it too, and nobody repeats it.
-		out += "\n**Note:** this address reached fewer seats than the room " +
-			"has — it exceeded the limit on how many one `@channel` may wake. " +
-			"Do not assume everybody in the room has seen it."
+		out += "\n**Note:** not everybody in the room was told: it has more seats than one `@channel` may wake."
 	}
 	return out
 }
@@ -246,11 +235,8 @@ func collectiveRequestLine(asked string) string {
 	} else if err == nil && n == 1 {
 		who = "the only seat it asked"
 	}
-	return "A person addressed the whole room (`@channel`), so this is a " +
-		"request to every seat in it, and you are " + who + " to answer. " +
-		"Answer for your own role only: what you know, what you will do, or " +
-		"that you have nothing to add. Keep it short, and leave the parts " +
-		"that belong to other seats to them."
+	return "A person asked the whole room (`@channel`), and you are " + who + " to answer. Answer for your own " +
+		"role only, and briefly: what you know, what you will do, or that you have nothing to add."
 }
 
 // answererLine is why a seat was woken as the room's answerer, in the terms
@@ -265,10 +251,8 @@ func answererLine(kind Kind) string {
 	if kind == KindUnit {
 		why = "you lead the unit this room belongs to"
 	}
-	return "A person spoke in this room without naming a colleague, and it " +
-		"reached no other agent, so it comes to you: " + why + ". Answer it, " +
-		"or bring in the colleague who should; a room where this resolves to " +
-		"silence is a person talking to an empty screen."
+	return "A person spoke here without naming anybody, and it reached no other agent: it comes to you because " +
+		why + ". Answer it, or bring in the colleague who should."
 }
 
 // handling is what to do about it, with the tools this build ships.
@@ -284,30 +268,12 @@ func answererLine(kind Kind) string {
 // where an answer goes, with the tools it ships.
 func handling(meta map[string]string) string {
 	if meta[MetaAddressed] != "true" {
-		return "\n## How to handle this" +
-			"\nThis is news, not a request. Read it if it bears on work you " +
-			"have in hand, and otherwise do nothing — a message being said " +
-			"near you is not an instruction. If it CONTRADICTS something you " +
-			"are doing, say so: reply with `" + ReplyInThreadTool + "` where it was " +
-			"said, rather than starting a new topic about it.\n"
+		return "\nThis is news, not a request: do nothing unless it bears on work you have in hand. If it " +
+			"CONTRADICTS something you are doing, say so where it was said, with `" + ReplyInThreadTool + "`.\n"
 	}
-	b := strings.Builder{}
-	b.WriteString("\n## How to handle this" +
-		"\n1. **Answer where you were asked.** `" + ReplyInThreadTool + "` puts your " +
-		"answer under the thread named above, beside the question, where the " +
-		"next person to read it will find it. `" + PostMessageTool + "` starts a NEW " +
-		"top-level message in the room, which is the wrong place for an " +
-		"answer and reads as a second conversation.")
-	if meta[notify.ThreadField] == "" {
-		b.WriteString("\n   This message is top-level and has no thread yet: " +
-			"replying under it is what creates one.")
-	}
-	b.WriteString(readFirst(meta))
-	b.WriteString("\n3. **Take it out of the room only when it belongs out of it.** " +
-		"`" + SendDMTool + "` reaches one person privately; use it for something that " +
-		"is genuinely between the two of you, never to answer a question " +
-		"that was asked in the open.\n")
-	return b.String()
+	return "\n**Answer where you were asked**, with `" + ReplyInThreadTool + "`, never as a new message in the room " +
+		"with `" + PostMessageTool + "`, nor with `" + SendDMTool + "` for what was asked in the open." +
+		readFirst(meta) + "\n"
 }
 
 // readFirst is what the seat already holds of the conversation, and what it
@@ -323,20 +289,12 @@ func handling(meta map[string]string) string {
 // reading the room is the only way to it.
 func readFirst(meta map[string]string) string {
 	if meta[notify.ThreadField] != "" {
-		return "\n2. **The thread so far is already in front of you.** It was " +
-			"read for you at the start of this turn and is in your system " +
-			"prompt under `## The thread so far`, with the message that woke " +
-			"you. Answer from it: reach for `" + ReadChannelTool + "` only " +
-			"where that block says the thread could not be read or left " +
-			"messages out, when you need the exact words of a message it " +
-			"condensed, or when the answer depends on the room outside the " +
-			"thread."
+		return "\n**The thread is in your system prompt**, under `## The thread so far`: read more with `" +
+			ReadChannelTool + "` only where that block left something out, or the answer depends on the rest of " +
+			"the room."
 	}
-	return "\n2. **Read the room when the answer depends on it.** The " +
-		"triggering message is here in full, but it opens no thread, and " +
-		"nothing said before it in the room was handed to you — read the " +
-		"room with `" + ReadChannelTool + "` when the answer depends on what " +
-		"came before."
+	return "\n**Nothing said before it in the room was handed to you:** read the room with `" + ReadChannelTool +
+		"` when the answer depends on what came before."
 }
 
 // selfReference is how somebody addresses this agent here: `@handle`, in the
@@ -360,7 +318,5 @@ func selfReference(meta map[string]string) string {
 // `<@U123>` markup, which this domain stores as the literal text it is and
 // which resolves to nobody.
 func mentionHint(map[string]string) string {
-	return "**Mentions:** write them literally as `@handle` — a mention is " +
-		"resolved from the text as typed, so any other markup renders as " +
-		"itself and reaches nobody."
+	return "**Mentions:** write them literally as `@handle`: any other markup reaches nobody."
 }

@@ -5277,6 +5277,14 @@ export interface ChatSearchAnswer {
    * building", which a screen must say rather than "nobody said that".
    */
   building?: boolean;
+  /**
+   * What the search left unread, absent for nothing: words said in more
+   * messages than one search reads, and when the newest message one of them
+   * was not looked for in was posted. Every later one that says a word looked
+   * for was weighed; an older one may be missing, which a screen says for the
+   * same reason.
+   */
+  cut?: { words: string[]; since: string };
   /** What the VISIBLE SET was resolved at. */
   read_level: ReadLevel;
   /** This node's applied position, read BEFORE the visible set was resolved,

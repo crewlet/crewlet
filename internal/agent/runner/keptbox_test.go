@@ -42,19 +42,19 @@ func TestANextTurnIsBriefedForEveryBoxItMayGet(t *testing.T) {
 		says, never []string
 	}{
 		"in the kept box": {brief: s.Brief, says: []string{"in the box your last turn left", "`repo/.env`",
-			"and 2 more"}, never: []string{"You are in a new box", "[untrusted:x]"}},
+			"and 2 more"}, never: []string{"is in a new box", "[untrusted:x]"}},
 		"in the kept box, made again": {brief: s.Recreated, says: []string{"in the box your last turn left",
-			"made again from the same image", "`repo/.env`"}, never: []string{"You are in a new box"}},
-		"its box gone": {brief: s.Gone, says: []string{"its files are gone from where it was kept",
-			"You are in a new box"}},
-		"its box unreachable": {brief: s.Unreachable, says: []string{"kept on storage that no node could reach",
-			"You are in a new box"}, never: []string{"node's disk"}},
-		"its box taken": {brief: s.Taken, says: []string{"Another run took the box your last turn left",
-			"You are in a new box"}},
-		"its box elsewhere": {brief: s.Elsewhere, says: []string{"kept on the node your seat ran on then",
-			"asked that node to move it here", "not moved within the time", "You are in a new box"}},
-		"any other box": {brief: s.Replaced, says: []string{"You are in a new box"},
-			never: []string{"took the box", "kept on the node"}},
+			"made again from its image", "`repo/.env`"}, never: []string{"is in a new box"}},
+		"its box gone": {brief: s.Gone, says: []string{"This turn is in a new box",
+			"The box your last turn left was kept, but its files are gone."}},
+		"its box unreachable": {brief: s.Unreachable, says: []string{"This turn is in a new box",
+			"The box your last turn left is on storage no node could reach in time."}},
+		"its box taken": {brief: s.Taken, says: []string{"This turn is in a new box",
+			"The box your last turn left was taken by another run."}},
+		"its box elsewhere": {brief: s.Elsewhere, says: []string{"This turn is in a new box",
+			"The box your last turn left is kept on another node, and could not be moved here: the move took too long."}},
+		"any other box": {brief: s.Replaced, says: []string{"This turn is in a new box"},
+			never: []string{"The box your last turn left"}},
 	} {
 		for _, want := range c.says {
 			if !strings.Contains(c.brief, want) {
@@ -113,6 +113,8 @@ func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
 			want: func(s *runner.SessionContinuation) string { return s.Unreachable }},
 		"its setup unknown": {d: runner.SessionDecision{Moved: executorkeep.BoxSetupUnknown, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.SetupUnknown }},
+		"given up after failed launches": {d: runner.SessionDecision{Moved: executorkeep.BoxUnstartable, NewBox: true},
+			want: func(s *runner.SessionContinuation) string { return s.Unstartable }},
 		"any other": {d: runner.SessionDecision{NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Replaced }},
 	} {

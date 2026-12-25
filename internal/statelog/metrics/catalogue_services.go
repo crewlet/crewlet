@@ -461,9 +461,10 @@ func serviceInstruments() []Instrument {
 				"`keeper_busy`, `keeper_refused`, `keeper_withdrawn` or " +
 				"`keeper_gone` (no process of that node took the ask), " +
 				"`setup_unknown` (its last launch's listing of what its setup left " +
-				"in its harness's shared memory is unknown), or " +
+				"in its harness's shared memory is unknown), " +
 				"`claim_unreachable` (a kubernetes home whose claim no pod could " +
-				"mount within the take's wait). Mostly " +
+				"mount within the take's wait), or `unstartable` (three launches in " +
+				"a row failed in it). Mostly " +
 				"`evicted` is a node whose `kept_boxes_max_bytes`, or a namespace " +
 				"whose claim quota, is too small for its conversations.",
 		},
@@ -494,7 +495,8 @@ func serviceInstruments() []Instrument {
 				"waited for the node keeping its last turn's box to seal it to " +
 				"move here, by `answer`: `sealed` (restored next), `unsealed` (no " +
 				"box to move, its reason counted on `crewlet.executor.next_turn.box`), " +
-				"`busy`, `refused`, `withdrawn` (the keeper draining or restarting), " +
+				"`busy`, `returning` (a failed launch was still giving the box back as " +
+				"the turn's wait ran out), `refused`, `withdrawn` (the keeper draining or restarting), " +
 				"`none` (no answer within the six minutes a launch waits), " +
 				"`unserved` (no process of that node serves the ask: gone, or an " +
 				"older build) or `unsent`. Near six minutes is a keeper sealing at " +

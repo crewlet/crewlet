@@ -235,7 +235,7 @@ func Screen(c Conditions, evs []*events.Event) Screening {
 	// machinery's republish edges can put two copies of one event in a drain,
 	// identical by construction. The parking cases REPUBLISH, so deduping after
 	// them would multiply the copies across shed and sandbox cycles.
-	evs = dedupe(evs)
+	evs = Distinct(evs)
 	if len(evs) == 0 {
 		return Screening{Action: ActionDrop, Reason: "empty"}
 	}
@@ -304,12 +304,14 @@ func Screen(c Conditions, evs []*events.Event) Screening {
 	}
 }
 
-// dedupe drops repeat ids, preserving first-seen order.
+// Distinct is evs without its repeat ids, in first-seen order: what every step that
+// decides a delivery counts its messages by. [Screen] reads its events through it, and
+// a step that decides before the screening acts is handed the same list.
 //
 // Order matters because the surviving list is a CONVERSATION: the events are
 // one key-partition and the turn reads them in sequence. Sorting or set-ifying
 // here would reorder a thread.
-func dedupe(evs []*events.Event) []*events.Event {
+func Distinct(evs []*events.Event) []*events.Event {
 	out := make([]*events.Event, 0, len(evs))
 	seen := make(map[string]bool, len(evs))
 	for _, e := range evs {
@@ -415,7 +417,7 @@ func WorkSinceFor(evs []*events.Event, ledgered func(string) bool) time.Time {
 // order is the point — a requeue failure must NAK the partition before any
 // work has run, so a completed turn is never replayed by a later event's
 // failure. A partially-requeued tail can leave same-id copies behind after the
-// NAK; the dedupe in [Screen] collapses them on the next drain.
+// NAK; [Distinct] in [Screen] collapses them on the next drain.
 //
 // The head's work key is the HEAD'S ALONE, not the partition's: only the head
 // ran, and recording the partition's key would mark the tail worked while its

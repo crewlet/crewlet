@@ -58,9 +58,9 @@ type puller struct {
 	// connection's PublishRequest, and a scripted broker's in this package's
 	// tests, so a read can be held unanswered on a bubble's clock.
 	send func(subject, reply string, data []byte) error
-	// loss answers, for the pull about to be sent, whether the broker lost it
-	// ([Queue.pullLoss]); nil where there is no broker to ask.
-	loss    func() func(context.Context) bool
+	// loss answers, for the pull about to be sent, how to find out that the broker
+	// lost it ([Queue.pullLoss]); nil where there is no broker to ask.
+	loss    func() lossOf
 	log     *slog.Logger
 	subject string // the consumer's MSG.NEXT subject, in the connection's API
 	// inbox is the standing inbox's prefix: [puller.sub] holds every subject
@@ -559,10 +559,13 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 		return got, false, err
 	}
 	readNow := wait <= 0
-	judge := func() func(context.Context) bool { return nil }
+	judge := func() lossOf { return nil }
 	if readNow && p.loss != nil {
 		judge = p.loss
 	}
+	// A PULL AN ENDED READ LEFT IS COUNTED NO MORE: this one's mail would be counted
+	// against it, and this read stand on with its mail in hand.
+	p.requests = nil
 	lost := judge()
 	r, err := p.request(n-len(got), 0, wait)
 	if err != nil {
@@ -571,7 +574,7 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 	if readNow {
 		r.until = p.lastSent.Add(unanswered)
 	}
-	check, sendAgain := checkForLoss(ctx, lost), false
+	check, why := checkForLoss(ctx, lost), ""
 	defer check.end()
 	p.standing = n - len(got)
 	defer func() { p.standing = 0 }()
@@ -593,14 +596,18 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 			}
 			return got, ended, nil
 		}
-		if sendAgain {
-			sendAgain, lost = false, judge()
+		if why != "" {
+			before := p.lastSent
+			lost = judge()
 			p.requests = slices.DeleteFunc(p.requests, func(s *standingRequest) bool { return s == r })
 			again, err := p.request(r.batch, 0, wait)
 			if err != nil {
 				return append(got, p.take(n-len(got), 0)...), false, err
 			}
-			again.until, r = r.until, again
+			p.log.InfoContext(ctx, "pull_sent_again", "stream", p.key.stream, "consumer", p.key.consumer,
+				"after", p.lastSent.Sub(before).String(), "detail", "the broker lost a read of what the "+
+					"mailbox holds: "+why)
+			again.until, r, why = r.until, again, ""
 			check.again(lost)
 		}
 		p.mu.Unlock()
@@ -609,8 +616,8 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 		case <-timer.C:
 		case <-check.due():
 			check.ask()
-		case gone := <-check.answers():
-			if sendAgain = gone; !gone {
+		case why = <-check.answers():
+			if why == "" {
 				check.again(lost)
 			}
 		case <-ctx.Done():

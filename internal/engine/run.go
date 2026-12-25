@@ -66,6 +66,7 @@ import (
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/objectives"
 	"github.com/crewlet/crewlet/internal/observe"
@@ -84,7 +85,6 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/setup"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
-	"github.com/crewlet/crewlet/internal/startmode"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -832,8 +832,9 @@ type Engine struct {
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
-	// hasParent is [Options.HasParent].
-	hasParent bool
+	// hasParent is [Options.HasParent], and checkStart [Options.CheckStart].
+	hasParent  bool
+	checkStart func(context.Context) error
 
 	// stopEstate withdraws this data node as an estate server, nil where it
 	// serves none ([Engine.serveEstate]).
@@ -859,8 +860,8 @@ type Engine struct {
 	// failed before New reached it.
 	away *awayKept
 
-	// startMode is where the mode of this node's next start is kept.
-	startMode startmode.File
+	// starts is what this start leaves for the node's next one.
+	starts nodestart.Files
 
 	// brokerTwins is the last pair of boots logged answering as each member
 	// at once ([FleetBroker.twinBoots]).
@@ -1408,6 +1409,12 @@ type Options struct {
 	// too.
 	HasParent bool
 
+	// CheckStart says whether the node would start again, as the program its next start is
+	// from finds without starting it: nil where it would, an [*engineparent.WouldFail]
+	// where it wouldn't, and any other error where that couldn't be asked. A restart is
+	// judged by it. Nil is a node nothing starts again, and holds no order up.
+	CheckStart func(context.Context) error
+
 	// Recovered is called once from New between the two halves of a boot, on
 	// every boot that gets that far. Nil calls nothing.
 	//
@@ -1945,7 +1952,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		id:                  nodeID,
 		orders:              newNodeOrders(),
 		nodeWire:            nodeWire,
-		startMode:           startmode.Beside(opts.Bootstrap.Store.Path),
+		starts:              nodestart.Beside(opts.Bootstrap.Store.Path),
 		boxOwner:            fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
 		startedAt:           time.Now().UTC(),
 		// Before equip, which writes the company's numbers into it, and before
@@ -1955,7 +1962,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
-	e.nextStart, e.hasParent = opts.NextStart, opts.HasParent
+	e.nextStart, e.hasParent, e.checkStart = opts.NextStart, opts.HasParent, opts.CheckStart
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
 	e.ledger.OnRunning(e.statusRowsMoved)

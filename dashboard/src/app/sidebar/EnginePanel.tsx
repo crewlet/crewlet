@@ -33,7 +33,9 @@
  *   2. the engine knows who this is and will not serve them (a seat taken out
  *      of the chart), in danger — never for want of access, since the socket
  *      serves every signed-in reader the overview;
- *   3. the engine was lost: everything shown is the last push;
+ *   3. the engine was lost: everything shown is the last push. Where the
+ *      server answers that its engine can't run, that is said instead, in
+ *      danger, with when it is started again;
  *   4. nothing has reported yet: the tab is still connecting, which is not
  *      "healthy" and not a fault either, so its dot is neutral;
  *   5. this node is draining: it is leaving and hands its seats on;
@@ -94,10 +96,10 @@ import { href, useOpenHere } from "~/app/router.tsx";
 import { alarmTitle, alarmPlace, alarmPlaceWords, alarmsLink, namedAlarms } from "~/lib/alarms.ts";
 import { useAlarmPlaces } from "~/lib/useInboxCounts.ts";
 import { useNow } from "~/lib/clock.ts";
-import { fmtElapsed, fmtUptime, relTime, tsKey } from "~/lib/format.ts";
+import { fmtElapsed, fmtUptime, fmtWait, plural, relTime, tsKey } from "~/lib/format.ts";
 import { useClient } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
-import type { EngineHealth } from "~/contract/health.ts";
+import type { EngineFailed, EngineHealth } from "~/contract/health.ts";
 
 /** The postures a node holds while serving the configuration the fleet agreed on. */
 const AGREED = new Set(["", "serve", "wait"]);
@@ -106,6 +108,7 @@ const AGREED = new Set(["", "serve", "wait"]);
 export type EngineState =
   | "signed-out"
   | "refused"
+  | "failed"
   | "unreachable"
   | "connecting"
   | "draining"
@@ -126,8 +129,10 @@ export interface EngineReading {
   lead?: string;
   /** The push the reading was made from, or null where there is none to show. */
   health: EngineHealth | null;
-  /** When the engine was lost, for "Last update"; null while it is not. */
+  /** When the engine was lost, for "Last update"; null where no last state is shown. */
   lostAt: number | null;
+  /** The engine that can't run, on `failed` alone. */
+  failed?: EngineFailed;
 }
 
 /** What the status says, decided once and testable without a render. */
@@ -138,9 +143,12 @@ export function engineReading(input: {
   accessRefused?: string | null;
   lostAt: number | null;
   everConnected: boolean;
+  /** The engine that can't run, where the server says that is why it was lost. */
+  engineFailed?: EngineFailed | null;
   health: EngineHealth | null;
 }): EngineReading {
   const { connected, authRejected, accessRefused = null, lostAt, everConnected, health } = input;
+  const { engineFailed = null } = input;
   if (authRejected) {
     return {
       state: "signed-out",
@@ -162,15 +170,25 @@ export function engineReading(input: {
     };
   }
   if (!connected && lostAt !== null) {
+    // TRUE ONLY OF A TAB THAT RECEIVED ONE: a tab whose first dial failed is
+    // showing nothing, not the last of anything.
+    const shown = { health: null, lostAt: everConnected ? lostAt : null };
+    if (engineFailed !== null) {
+      return {
+        ...shown,
+        state: "failed",
+        tone: "danger",
+        title: "Engine can’t run",
+        lead: "The server starts it again by itself, and its log says why it failed",
+        failed: engineFailed,
+      };
+    }
     return {
+      ...shown,
       state: "unreachable",
       tone: "warning",
       title: "Engine unreachable",
-      // TRUE ONLY OF A TAB THAT RECEIVED ONE: a tab whose first dial failed
-      // is showing nothing, not the last of anything.
       ...(everConnected ? { lead: "Showing the last state received" } : {}),
-      health: null,
-      lostAt,
     };
   }
   if (!connected || !health) {
@@ -387,14 +405,26 @@ function PanelBody({
             )}
           </DescriptionList.Item>
         </DescriptionList>
-      ) : reading.state === "unreachable" && reading.lead && reading.lostAt !== null ? (
+      ) : reading.failed || reading.lostAt !== null ? (
         <DescriptionList fit dense>
-          <DescriptionList.Item term="Last update">
-            {relTime(new Date(reading.lostAt).toISOString(), now)}
-          </DescriptionList.Item>
+          {reading.failed ? (
+            <>
+              <DescriptionList.Item term="Failed">
+                {plural(reading.failed.tries, "time")}
+              </DescriptionList.Item>
+              <DescriptionList.Item term="Next try">
+                {fmtWait((tsKey(reading.failed.next_try) - now) / 1000)}
+              </DescriptionList.Item>
+            </>
+          ) : null}
+          {reading.lostAt !== null ? (
+            <DescriptionList.Item term="Last update">
+              {relTime(new Date(reading.lostAt).toISOString(), now)}
+            </DescriptionList.Item>
+          ) : null}
         </DescriptionList>
       ) : null}
-      {reading.state === "unreachable" ? (
+      {reading.state === "unreachable" || reading.state === "failed" ? (
         <Inline gap={2} wrap>
           <Button
             variant="secondary"

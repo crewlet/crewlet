@@ -383,10 +383,13 @@ is. The dashboard's retention screen shows it beside the floor when they differ.
 
 The published row also keeps how far the trim itself has removed records, and the
 creation time of the stream it removed them from. The floor can't say that: it also
-rises where a log keeps one record a subject and a newer one replaced its first. A
-node back on a rebuilt log of the usage days reads it to tell whether
-it [lacks anything](#a-node-a-peer-re-anchored-past). A row that can't be read says
-neither, and the node asks again.
+rises where a log keeps one record a subject and a newer one replaced its first. On the
+usage log a node reads it to tell whether it lacks anything: one back on
+[a rebuilt log](#a-node-a-peer-re-anchored-past), and one whose next record is no longer
+there. Only records the trim removed, or that may have aged out, are missing. A replaced
+one is not, since its newer one is still to be read. With no row nothing was removed,
+since the trim writes it first. A row that says neither, or can't be read, leaves the
+node to take the log's start as what is gone.
 
 **A floor belongs to one log and one generation of it.** One published for a log that
 was deleted since counts for nothing on the new one, whatever its generation. Right after a
@@ -426,8 +429,8 @@ for the slower of the two. The refusal names its reason, as reads do:
 - `behind` when the log still holds every record the node lacks: it is replaying
   up to the floor, or has applied past the state the write decided from. It
   clears on its own; retry on the same node.
-- `below_floor` when the node's next record is gone from the log. No replay can
-  supply it, so the node [adopts a snapshot](#the-join-runbook); another node can
+- `below_floor` when the node's next record is gone from the log (on the usage log:
+  removed or aged out, not replaced by a newer one). No replay can supply it, so the node [adopts a snapshot](#the-join-runbook); another node can
   make the write meanwhile.
 - `floor_unknown` when this domain's floor or the log could not be read. An
   unknown bound refuses rather than guessing, and only for the domain whose
@@ -637,7 +640,7 @@ A node that reports `below_floor` has lost its next record from the log. (One be
 2. If one does, the node fetches it on its own, at boot or the moment its heartbeat finds it below the log while running: it pauses its appliers, adopts, moves its consumers to the artefact's position and resumes, with no restart.
    - **Hold.** It first takes a **hold** on every domain's log, which pins the trim for the transfer and, once the snapshot is installed, until the node's own published position counts the tail it replays, so a join cannot race the trim that made it necessary. The hold is renewed every fifteen seconds; the trim reads past one it has watched go a minute unrenewed, at its second look at it.
    - **Offers.** It collects offers until every node that can donate has answered, or five seconds at most. That is every live data node (each runs a donor; one holding no artefact answers that it has none) and every node whose positions-register row the coordination store took within the last two hours and forty seconds, by the asking node's clock, and names an artefact. The second half is how a **draining** node is waited for: it gives up its presence as its drain begins, so peers stop counting it for seats, but it serves its donor until it stops, and in a rolling upgrade it is the likeliest holder of the newest artefact. The asking node counts itself only once its own donor is serving, which at boot it is not yet. A named node that never answers (one that stopped within those) costs the five seconds and no more. Liveness and the register are read while offers arrive, so a slow coordination store costs nothing past the five seconds, and one that cannot say leaves the five seconds to decide.
-   - **No donor.** A running node that finds none stays as it is, refusing, and asks again on an interval doubling up to five minutes.
+   - **No donor.** A running node that finds none stays as it is, refusing, and asks again on an interval doubling up to five minutes. **On the usage log it goes on without the records in the end**, since any later record would show nothing of them: after more than one ask in a row, over a minute, that found no peer with a snapshot, or after an hour of peers answering that one is coming. It logs `statelog_records_given_up` once, naming what is missing for good.
    - **Only a copy that loses nothing.** Where another log has lost a record this node's rows applied, a snapshot that stops before it is refused ([Adopting a peer's copy](replication.md#adopting-a-peers-copy)). With no other on offer the node logs `statelog_adoption_undecided`, naming the records and how to choose whose rows go on.
    - **Stopped mid-join** (a signal during boot, or a shutdown while asking or fetching): the join is given up at once rather than waiting out the offer window, and never reported as a fleet with nothing to donate; the next start decides afresh.
    - **Losing the node's own database.** A join that loses it is not reported that way either: an install that failed and whose live file could not be reopened, or an artefact installed and then not opened. (A failed install deletes the artefact it fetched before reopening the live file, so the reopen never competes with it for room.) At boot the node stops, naming both failures. While running it logs `statelog_estate_lost` at error level, naming the file: the node answers no tracker, page, usage or search read from its own copy until the file opens; its seats stay, and read the estate from the other data nodes. It reopens the file on its next heartbeat, since reopening asks nobody, but asks the fleet again only on the doubling interval; a join that fetched an artefact before losing the file doubles it like any failed ask, so a failure the transfer itself causes, such as a full disk, never becomes a transfer every heartbeat. If the line repeats, its error names what to fix (the disk, the file's permissions) and the node reopens on the next heartbeat after that. The file it reopens may be the artefact the failed join installed, so the reopen re-keys every domain's applier to it and wakes the snapshot loop, as a completed adoption does. An applier whose log could not be read at that moment judges the file again when it resumes; if it still refuses rows keyed to the stream the broker serves, the next heartbeat notices and a join re-keys it (`statelog_runner_not_rekeyed` says it happened).
@@ -1418,6 +1421,8 @@ Gitlet's line is for a company whose seats push 3 000 pushes a day (a hundred se
 So the line stops growing once the push history reaches its horizon (it grew by about 644 MB of pack rows a year while nothing merged a repository's packs), measured in `internal/gitlet`'s "What a push costs, measured" and set out with the code log's share, a seat's one counter row and a larger company's figures under [What every data node holds for Gitlet](../concepts/scaling.md#gitlet-nodes). The bytes of the packs are the [object store's](../concepts/object-store.md). A Gitlet node's cache is not here: its copies of the repositories, the index of which push introduced each commit and the memo of its seats' read answers (at most a sixteenth of the budget; [The memo](../concepts/gitlet.md#the-memo)) are disposable files inside `gitlet.cache_max_bytes`, derived again from the rows and the object store, which no retention keeps and no backup copies.
 
 **Chat is forecast separately, and it is the reason the horizon exists.** At the declared census of 20 000 messages a day, a year is 7.3 M message rows: roughly **7 GB per data node, per year** at this schema's row-and-index width, comparable to everything else the reference company writes in its first year. Under the default 365-day horizon that is a STEADY STATE, not a slope: the prune removes about as much as the company writes, on every data node, in every snapshot and in every join transfer. With `message_retention_days: 0` it is a slope, and the snapshot volume should be sized for it. It is DERIVED over a declared census and changes proportionally with it.
+
+**Chat's search index takes more than its rows.** Each data node builds its own, in its node file, so no snapshot or join copies it: about 1.7 KB for a message of a dozen words, measured, some **12 GB a year** at the same census, held to the same horizon.
 
 The mutation log itself, on a healthily-trimming fleet, holds **about 84 MB** — the `min_age` window's worth of records, not a year's: seven days, `min_age`'s default, of the 12.0 MB a day the reference company writes to it. `min_age` binds on a fleet that trims, because the trim removes only what all six terms permit and every other one sits nearer the log's head: the backup floor at the newest verified backup, at most a day old (`backup_max_age`) or the trim would be blocked, the snapshot floor within a day, and the rest where the nodes and the wake feed already are. The day is 9.9 MB of records and 2.1 MB of read barriers:
 

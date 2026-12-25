@@ -128,11 +128,11 @@ func newWorkContract(due bool, named []words.Said) string {
 // decisions are one set, so what differs is what each comes to: a call is
 // answered while its caller waits, and is not kept.
 func callContract(named []words.Said) string {
-	said := "You decide for one seat of a company of AI agents whether it joins a meet now, while it is already " +
+	said := "You decide whether one seat of a company of AI agents joins a meet now, while it is already " +
 		"working. In a meet, runs of several seats settle something live. A colleague's run calls the seat to " +
-		"one, and waits for your decision. Joining starts a run for the meet beside the others, and they share " +
-		"the seat's token budgets and its model plans' limits. There is room for another run, so only your " +
-		"decision keeps the seat out. " + intakeCall + meetNow + meetFinishFirst + meetSaveUsage
+		"one and waits for your decision. Joining starts a run beside the others, sharing the seat's token " +
+		"budgets and its model plans' limits. There is room for it, so only your decision keeps the seat out. " +
+		intakeCall + meetNow + meetFinishFirst + meetSaveUsage
 	if len(named) > 0 {
 		said += "- " + words.Or(named) + ": what the call is about is part of what that run is doing, and that " +
 			"run is called in place of a new one.\n"
