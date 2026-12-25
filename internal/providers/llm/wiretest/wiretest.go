@@ -110,6 +110,31 @@ func (r Request) Shell() (Tool, bool) {
 // first where one offers two.
 var shells = []string{"exec_command", "bash", "shell", "run_shell_command", "terminal", "run_command", "shell_command"}
 
+// Fetch is a call of the request's tool that reads a web page, of the one at
+// address, false where it offers none.
+func (r Request) Fetch(address string) (Call, bool) {
+	i := slices.IndexFunc(r.Tools, func(t Tool) bool { return slices.Contains(fetches, plain(t.Name)) })
+	if i < 0 {
+		return Call{}, false
+	}
+	return r.Tools[i].with(func(argument string) (any, bool) {
+		switch argument {
+		case "url":
+			return address, true
+		case "urls":
+			return []any{address}, true
+		case "prompt", "question", "objective":
+			return "What does the page say?", true
+		case "format":
+			return "text", true
+		}
+		return nil, false
+	}), true
+}
+
+// fetches is what the harnesses name the tool that reads a web page.
+var fetches = []string{"webfetch", "fetchurl", "webextract"}
+
 // Tool is one tool a request offers.
 type Tool struct {
 	// Name is the tool's own, and Namespace the group it is offered in, where
@@ -227,6 +252,9 @@ type Reply struct {
 	In, Out int
 	// Refused, where it states a status, is what the provider answers instead.
 	Refused Refusal
+	// Broken is a reply that begins and whose connection then drops, before it
+	// says what it took: its provider may have billed it, and no client can tell.
+	Broken bool
 }
 
 // Refusal is a provider refusing a request: the status, and the body as sent.

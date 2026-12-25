@@ -273,8 +273,8 @@ crewlet fleet broker list
 puts what each node advertises beside how the group counts it, and names every
 disagreement: a **dead member** (a voter no live node is, or whose node came
 back as a leaf or a client), a node advertising a member the group does not
-count, and a node that does not say. A node that
-[restarts or is drained](#restarting-or-draining-a-node) is none of them, and is
+count, and a node that does not say. A node that is starting, or that
+[restarts or is drained](#restarting-or-draining-a-node), is none of them, and is
 listed as away. Once a dead member is not coming back:
 
 ```
@@ -605,7 +605,7 @@ get right, which the engine cannot check:
 - A box is polled, collected and reclaimed on the host of the node that
   launched it, whoever holds the seat afterwards. A node that leaves for good
   has its runs' jobs lost with it (`launch_node_gone`) once the `workers` node
-  holding the `launch-node-watch` duty has found it away for
+  holding the `launch-node-watch` duty has found no engine of it running for
   `host_grace_seconds`, and their rounds are carried on in fresh boxes by the
   seats' next holders (see
   [Code Sandbox](../concepts/code-sandbox.md#durability-completion-and-observability)).
@@ -691,11 +691,14 @@ crewlet fleet drain node-b
   [maintenance mode](retention.md#the-three-modes), or out of one, for that start
   alone.
 - **`drain`**: the node drains and stays up, taking no work and serving its
-  dashboard, until somebody restarts it.
+  dashboard, until somebody restarts it. What its agents had running in boxes
+  there goes on until it is done.
 
 **One node goes at a time.** Either is refused while another node is restarting,
-draining, drained or stopping, whoever sent it away, and while one
-[can't run its engine](#a-node-whose-engine-cant-run).
+draining, drained or stopping, whoever sent it away, while one is starting, after a
+crash say, and while one [can't run its engine](#a-node-whose-engine-cant-run). A node
+that crashed and is started again at once takes work again after up to a minute, since
+the others count its last process until that one's lease has lapsed.
 
 **A node the broker needs doesn't go down.** On an embedded broker of several
 members a restart is refused:
@@ -731,9 +734,10 @@ turn had done outside Crewlet may be done twice. Asked again with `-now`, a node
 waits for anything stops waiting.
 
 **How far a node has got** is on [`GET /fleet`](../reference/api-endpoints.md#get-fleet)
-(`away`) for as long as it takes no work, whoever sent it away. One that isn't back
-ten minutes after it went down is **overdue**: look at its machine and at its log. It
-holds up no other restart from then on, and stays listed for a day.
+(`away`) for as long as it takes no work, whoever sent it away or started it. One that
+restarts and isn't back ten minutes after it went down is **overdue**: look at its
+machine and at its log. It holds up no other restart from then on, and stays listed for
+a day.
 
 ### A node whose engine can't run
 
@@ -741,21 +745,23 @@ An engine that failed [is started again by itself](../reference/cli.md#when-the-
 Until it runs, every other node says which node it is, why its engine can't run, how
 often it has failed and when it is tried again: on **Settings › Nodes**, on
 [`GET /fleet`](../reference/api-endpoints.md#get-fleet) (`away`, as `failed`), and to
-whoever waits for it with `crewlet fleet restart -wait`. It holds the other nodes up as
-one that restarts does.
+whoever waits for it with `-wait`. It holds the other nodes up as one that restarts does.
 
 **Once you have put right what it fails at, start it at once**: its next try can be five
-minutes away. Press **Start now** on the node's page, or restart it through any other node:
+minutes away. Press **Start now** on the node's page, or tell it through any other node:
 
 ```sh
-crewlet fleet restart node-b -wait
+crewlet fleet start node-b -wait
 ```
 
-The node is down already, so nothing holds this restart up or is checked first: the start
-itself says what is still wrong. Without `-mode` the node comes back in the mode it was
-last asked for. With no other node to ask, send the order to [the node's own
-address](../reference/api-endpoints.md#while-a-nodes-engine-cant-run), with a token from
-its own file.
+The node is down already, so nothing holds the start up or is checked first: it says
+itself what is still wrong. A node that is back by then is left as it is. Without `-mode`
+the node comes back in the mode it was last asked for.
+
+**With no other node to ask, open the node's own address in a browser.** Give the page a
+token that holds `admin` from [the node's own file](../reference/api-endpoints.md#while-a-nodes-engine-cant-run):
+it then says why the engine can't run, and starts the next one when you press **Start
+now**. The command works at that address too.
 
 The node tells them itself, over the way to the fleet's broker that its own `stream`
 block gives. So they can't say it of a node whose machine is down, whose Tier A file
@@ -918,19 +924,19 @@ lease lapses or is released. A rolling deploy converges that way.
   See [Delivery semantics](../concepts/event-system.md#delivery-semantics) and
   [Dead letters](../concepts/event-system.md#dead-letters).
 
-**Adding or retiring a state-log domain is a coordinated upgrade**, for the same
-reason as the seat-protocol rule: the fleet briefly runs two builds that
-disagree about what a node must hold.
+**Adding a state-log domain is a coordinated upgrade**, for the same reason as
+the seat-protocol rule: the fleet briefly runs two builds that disagree about
+what a node must hold.
 
 A snapshot artefact's manifest names a position per domain, and a joiner
-refuses one that names no position for a domain **it runs**, or one for a domain
-it does not. So on the day a domain is added or retired, every artefact already
-on disk is unadoptable by the new build. A node whose newest artefact names
-other domains than it runs takes a complete one immediately instead of waiting
-for the interval (`statelog_snapshot_recent_but_short`), and until it has one it
-reports itself as holding **no** snapshot at all (not even for the domains the
-old artefact covers), so the trim stops counting it as a donor and keeps the
-records a joiner would still need.
+refuses one that names no position for a domain **it runs**. So on the day a
+domain is added, every artefact already on disk is unadoptable by the new
+build. A node whose newest artefact is short of a domain it runs takes a
+complete one immediately instead of waiting for the interval
+(`statelog_snapshot_recent_but_short`), and until it has one it reports itself
+as holding **no** snapshot at all (not even for the domains the old artefact
+covers), so the trim stops counting it as a donor and keeps the records a
+joiner would still need.
 
 So **upgrade every node before letting any node fall below the trim floor**:
 the ordinary rolling deploy plus one check. Watch **Settings › Nodes** until
@@ -994,13 +1000,14 @@ nodes.
 - **What is firing on each node** rides its heartbeat: every
   [alarm](../reference/alarms.md) the node's own table has up, by kind and with
   when it was raised, longest-standing first. `GET /fleet` lists them on each
-  node's row (`alarms`), so one read says what is wrong anywhere, where
-  `/health` counts only the alarms of the node that answered. A node that
-  evaluated its table and found nothing lists none (`[]`); a node with no table
-  to evaluate (any node without `data`, or one whose first evaluation has not
-  run yet) carries no `alarms` at all, which reads as not saying, not as
-  healthy. Read the measurement and remedy on that node's own `alarm_raised`
-  line.
+  node's row (`alarms`). An alarm about a model or a tool server is on no row,
+  since every data node judges them all: `GET /fleet` lists each once beside the
+  rows, under the model's or the server's name. So one read says what is wrong
+  anywhere, where `/health` counts only the alarms of the node that answered. A
+  node that evaluated its table and found nothing lists none (`[]`); one whose
+  first evaluation has not run yet carries no `alarms` at all, which reads as not
+  saying, not as healthy. Read the measurement and remedy on a node's own
+  `alarm_raised` line.
 
 A node whose reported config epoch lags the fleet's is not an error on its own;
 every rollout produces lag. See [the control plane](../concepts/control-plane.md)
@@ -1067,7 +1074,7 @@ Two read-only tools give an assistant or agent the same view:
 
 | Tool | What it answers |
 |---|---|
-| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held), every alarm its own table has firing, by kind and since, longest first, and [what its machine is doing](#what-each-machine-is-doing): the processors, memory and disk it has and uses in a listing, every figure with `node`. A listing also says what the boxes on Kubernetes use together (`box_pods`). A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node. |
+| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held), every alarm firing on it, by kind and since, longest first, and [what its machine is doing](#what-each-machine-is-doing): the processors, memory and disk it has and uses in a listing, every figure with `node`. A listing also says which models and tool servers an alarm is about, each once, by kind, name and since (`alarms`), and what the boxes on Kubernetes use together (`box_pods`). A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node. |
 | `code_status` | The Gitlet nodes, each as it states itself: cache bytes against budget, repositories held, copies evicted and repaired over the last hour and day, and the fleet's hottest repositories (each node's own count served and its copy there; the hottest twenty of the hour and of the day). `repo`: one repository on every Gitlet node. Paged by node id as `fleet_health` is (`limit` 1 to 100, 25 by default; `next` back as `cursor`); the hot list rides the first page alone; with `node`, the answer is that Gitlet node with its own hot list. A page asks only its own Gitlet nodes (read off the presence leases) and waits only for them; the first page asks every Gitlet node, for the hot list. A node that does not answer holds up only the pages that list it. A page's `coverage` names each of its nodes that did not answer inside the fleet read budget; `complete` says whether every node it lists answered (on the first page, every Gitlet node). A fleet whose presence cannot be read is refused `unavailable`, as `fleet_health` refuses it. Offered where the company hosts code. |
 
 **They set no thresholds.** What is wrong is the [alarm table's](../reference/alarms.md) to say: `fleet_health` reports each node's alarms as the node raised them, beside its heartbeat facts, and judges nothing else (many turns or draining with nothing firing is reported with nothing firing). `code_status` reports what nodes counted; a cache past its budget is two numbers, never a flag.
@@ -1091,7 +1098,7 @@ Every seat's registry holds both tools, but the authority table refuses a seat w
 - `code_status`'s repository reads are code reads made for that somebody ([Reads made for somebody else](../concepts/gitlet.md#reads-made-for-somebody-else)), so in a colleague seat's turn it also leaves out what the colleague may not read.
 - An alarm's wake is nobody's errand: in the turn it starts, both tools read on the seat's own grant.
 
-**A granted seat is also woken by the alarms.** Each time an alarm fires or clears on a node, or a node's first evaluation since start finds one firing, every agent seat whose role carries `health_tools` is notified once, with the alarm, node, what was measured and the table's remedy, and is sent to `fleet_health` with `firing: true` before it acts (the notification is one change on one node; only the heartbeats say what is firing now). One alarm is one conversation, so copies pending when a seat's turn starts are one turn. With `notification_coalesce_window_seconds` at its default `0`, one fleet-wide condition raised by every data node costs each granted seat two turns (the first copy's, then one for copies that arrived during it); a window of ten seconds, the alarm interval, makes it one. Nothing holds a transition back, so an alarm that fires and clears more slowly than a turn runs wakes every granted seat once per fire and once per clear while it flaps. A seat may look and do nothing. See [Alarm wakes](../concepts/event-system.md#alarm-wakes) for how a transition reaches the seats, and why a node that dies mid-alarm loses at most a notification, never the state `fleet_health` reads.
+**A granted seat is also woken by the alarms.** Each time an alarm fires or clears on a node, or a node's first evaluation since start finds one firing, every agent seat whose role carries `health_tools` is notified once, with the alarm, the node it stands on or the model or tool server it is about, what was measured and the table's remedy, and is sent to `fleet_health` with `firing: true` before it acts (the notification is one change, as one node saw it; `fleet_health` says what is firing now). One alarm is one conversation, so copies pending when a seat's turn starts are one turn. With `notification_coalesce_window_seconds` at its default `0`, one fleet-wide condition raised by every data node costs each granted seat two turns (the first copy's, then one for copies that arrived during it); a window of ten seconds, the alarm interval, makes it one. Nothing holds a transition back, so an alarm that fires and clears more slowly than a turn runs wakes every granted seat once per fire and once per clear while it flaps. A seat may look and do nothing. See [Alarm wakes](../concepts/event-system.md#alarm-wakes) for how a transition reaches the seats, and why a node that dies mid-alarm loses at most a notification, never the state `fleet_health` reads.
 
 ## How a node that fell behind catches up
 

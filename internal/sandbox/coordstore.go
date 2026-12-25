@@ -196,7 +196,7 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 	// ([PendingRun.WroteKeys]).
 	created.WroteKeys = nil
 	created.Steer = RunSteer{Seat: bytes.Clone(run.Steer.Seat)}
-	openNotes(&created.Steer, run, run.LaunchID, s.dated(now))
+	openNotes(&created.Steer, run, run.LaunchID, created.LaunchSeq, s.dated(now))
 	// A TRIGGER'S WORDS, HELD TO THEIR SHARE OF THE ROW ([MaxRunTitleBytes]):
 	// the run's two names, which nothing else bounds below the broker's
 	// payload. Here because identity fields are never rewritten: a relaunch
@@ -531,7 +531,7 @@ func (s *CoordStore) reset(existing *PendingRun, r *launchReset) bool {
 	if !run.Continues {
 		existing.Steer.Tellings = nil
 	}
-	openNotes(&existing.Steer, run, run.LaunchID, s.dated(s.clock()))
+	openNotes(&existing.Steer, run, run.LaunchID, existing.LaunchSeq, s.dated(s.clock()))
 	existing.relaunched()
 	// AND ITS BOX, where it is made already, named in the write that opens the
 	// job, so the row never names the job without it.
@@ -1327,6 +1327,9 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 			}
 			run.Launch.ResumeFailingOn = run.Launch.resumeWait().recorded(release.Clock, at,
 				run.Launch.ResumeFailingSince)
+		}
+		if release.ResumeBackedOff {
+			run.Launch.ResumeBackoffs++
 		}
 		// THE RUN OF FAILURES ENDS AT A COLLECTION THAT READ THE BOX; the job is
 		// its turn's from then on ([LaunchRecord.Collected]).

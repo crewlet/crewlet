@@ -562,9 +562,7 @@ func collectLeaving(t *testing.T, rig *coordRig, turnID string) {
 	t.Helper()
 	rig.resumer.failWith(errors.New("held for the case to read the row"))
 	payload, ev := rig.completion(turnID)
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("the refused resume was acknowledged")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 }
 
 // EVERY LAUNCH OF A TURN IS NUMBERED ONE PAST THE LAUNCH BEFORE IT, in the write
@@ -832,9 +830,7 @@ func TestACollectionsKeepStartsOnceItsTakeIsSpooled(t *testing.T) {
 			t.Errorf("the row keeps %+v while the box's pause blocks, want the capture stamped landed", kept)
 		}
 		close(release)
-		if err := <-collected; err == nil {
-			t.Error("the refused resume was acknowledged")
-		}
+		spentByAFailedResume(t, <-collected)
 		rig.awaitKeeps()
 		if !box.Paused() {
 			t.Error("the collection did not pause the box once its pause was let go")

@@ -1878,7 +1878,7 @@ export interface ConfigProblem {
  */
 export interface ConfigWarning {
   kind: "dangling_reference" | "admission" | (string & {});
-  ref: "lead" | "unit" | "manages" | "gitlab_access_level" | "" | (string & {});
+  ref: "lead" | "unit" | "manages" | "" | (string & {});
   path: string;
   /** As on [ConfigProblem]: `null` when it names no place in the document. */
   segments: (string | number)[] | null;
@@ -2431,7 +2431,8 @@ export interface FleetNode {
    * The alarms firing on this node, as its own table found them at its last
    * beat — the longest-standing first. ABSENT RATHER THAN EMPTY on a node
    * that has evaluated no table (one running no state log, or mid-boot): an
-   * empty list is a node that looked and found nothing.
+   * empty list is a node that looked and found nothing. One about a model or a
+   * tool server is no node's: `FleetAnswer.alarms`.
    */
   alarms?: FleetNodeAlarm[];
   /**
@@ -2640,6 +2641,19 @@ export interface FleetNodeAlarm {
   person?: string;
   /** When it was raised, empty where the node did not say. */
   since: string;
+}
+
+/** An alarm about one model or tool server, as the fleet answer lists it. */
+export interface FleetCompanyAlarm {
+  kind: string;
+  /** Which one: the model's key, or the tool server's name. */
+  name: string;
+  /** When the first node to find it did. */
+  since: string;
+  /** What `name` names, and the kind's words for a company owner; absent for a kind this build does not raise. */
+  about?: "model" | "tool_server";
+  title?: string;
+  person?: string;
 }
 
 /**
@@ -3231,6 +3245,14 @@ export interface FleetAnswer {
   objects?: FleetObjects;
   /** Absent where no node counts any, and where none could read them. */
   box_pods?: BoxPods;
+  /**
+   * The alarms about the company's models and tool servers, each once whichever
+   * nodes found it, the longest-standing first. ABSENT RATHER THAN EMPTY where
+   * no node has judged them: an empty list is one that found nothing.
+   */
+  alarms?: FleetCompanyAlarm[];
+  /** How many more there are than the nodes' records name; absent where they name them all. */
+  alarms_more?: number;
 }
 
 // ---------------------------------------------------------------------------

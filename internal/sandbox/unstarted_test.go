@@ -483,6 +483,7 @@ func TestTheFreshRunWaitsForRoomAndAStopEndsIt(t *testing.T) {
 				}
 				jobOf(t, rig, "t2", nil, neverStarted(true), "")
 				before, jobs := rig.get("t2"), len(rig.runner.Started())
+				rig.pastItsWait()
 				// CLAIMED FOR ITS RESUME, as the turn that relaunches holds its row.
 				if _, won, err := rig.pending.ClaimForResume(t.Context(), "t2", CompletionTail(before.LaunchID),
 					rigLease); err != nil || !won {

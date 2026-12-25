@@ -45,8 +45,8 @@ import (
 // says `usage_rederive_short` ([Publisher.publish] compares under the same
 // labels).
 
-// What it cannot do: recover what was lost, or lower a figure. After a restore
-// the larger of the lost and the new rows is counted, not both; a day published
+// What it cannot do: recover what was lost, or lower a figure. New rows beside lost ones
+// would count for nothing here, so they count in another life's days (life.go); a day published
 // TOO HIGH (counting a custody batch another node kept) keeps that figure until
 // the node's own count passes it.
 

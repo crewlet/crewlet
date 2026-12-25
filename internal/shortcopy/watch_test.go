@@ -41,7 +41,7 @@ func (c ownCopy) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 // Only another member's answer is taken, never this one's own. A member whose server switched
 // its streams off is still one, by a group held here, by one that another reports, or by what
 // it said before. A server that runs no JetStream answers the same and is none: it may be gone
-// a moment later, and every look would wait for it.
+// a moment later, and every look would wait for it. What runs a member is what its answer names.
 func TestOnlyAnotherMembersAnswerCounts(t *testing.T) {
 	t.Parallel()
 	off := &server.JSInfo{Disabled: true}
@@ -63,11 +63,17 @@ func TestOnlyAnotherMembersAnswerCounts(t *testing.T) {
 		w := &Watch{ns: ownCopy{&own}, record: recordOf("a")}
 		w.record.said[idOf("b")] = report{copies: copies(with(held("b", 9, 1, 9), func(c *streamCopy) { c.members = ids("b", "d") }), false)}
 		w.record.said[idOf("e")] = report{}
+		if c.from != nil {
+			c.from.Metadata = RunBy(c.from.Name + ":1")
+		}
 		body, err := json.Marshal(server.ServerAPIJszResponse{Server: c.from, Data: c.data})
 		if err != nil {
 			t.Fatal(err)
 		}
 		w.answered(&nats.Msg{Data: body})
+		if c.counts && w.record.processes[idOf(c.from.Name)] != c.from.Name+":1" {
+			t.Errorf("%s: it is run by %q", name, w.record.processes[idOf(c.from.Name)])
+		}
 		counts, off := false, false
 		for member, said := range w.record.said {
 			if !said.at.IsZero() {

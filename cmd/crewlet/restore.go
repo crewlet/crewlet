@@ -108,13 +108,13 @@ func runRestore(args []string, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "\nThe backup verifies and fits the node. A restore onto %s would "+
 			"write the store files and %d streams from %s, taken %s. The dry run %s\n",
-			bootstrapPath, report.Streams, *from, m.TakenAt.Format(time.RFC3339), wrote)
+			bootstrapPath, len(m.Streams), *from, m.TakenAt.Format(time.RFC3339), wrote)
 		for _, h := range report.Held {
 			fmt.Fprintf(stdout, "  replacing %s\n", h)
 		}
 		for _, l := range report.Leftover {
 			if l.Replaced {
-				fmt.Fprintf(stdout, "  -force deletes the stream %s, which the restore does not put back\n", l.Name)
+				fmt.Fprintf(stdout, "  the backup does not name the stream %s; -force deletes it\n", l.Name)
 			} else {
 				fmt.Fprintf(stdout, "  the stream %s is not this engine's; left untouched\n", l.Name)
 			}

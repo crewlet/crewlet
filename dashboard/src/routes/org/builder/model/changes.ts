@@ -34,13 +34,7 @@ import type {
 import { plural } from "~/lib/format.ts";
 import { COMPANY_KEY, type NodeKey } from "./keys.ts";
 import { allSeats, allUnits, type Draft } from "./draft.ts";
-import {
-  DATADOG_ROUTE_TO,
-  GITLAB_ACCESS_LEVELS,
-  type PathIndex,
-  placeDerivation,
-  toDocument,
-} from "./document.ts";
+import { DATADOG_ROUTE_TO, type PathIndex, placeDerivation, toDocument } from "./document.ts";
 import { getPath, isRecord, jsonEqual } from "./json.ts";
 import {
   kindOf,
@@ -155,11 +149,6 @@ export interface ChangeSet {
     readonly before: string | null;
     readonly after: string | null;
   } | null;
-  readonly gitlabAccessLevels: readonly {
-    readonly handle: string;
-    readonly before: string | null;
-    readonly after: string | null;
-  }[];
   readonly massRemoval: { readonly removed: number; readonly total: number } | null;
   readonly acknowledgements: readonly Acknowledgement[];
   /** The default audit summary line. */
@@ -412,19 +401,6 @@ export function deriveChanges(inputs: ChangeInputs): ChangeSet {
         after: typeof routeAfter === "string" ? routeAfter : null,
       };
 
-  const levelsBefore = getPath(base.document, GITLAB_ACCESS_LEVELS);
-  const levelsAfter = getPath(next.document, GITLAB_ACCESS_LEVELS);
-  const lb = isRecord(levelsBefore) ? levelsBefore : {};
-  const la = isRecord(levelsAfter) ? levelsAfter : {};
-  const gitlabAccessLevels = [...new Set([...Object.keys(lb), ...Object.keys(la)])]
-    .sort()
-    .filter((handle) => !jsonEqual(lb[handle], la[handle]))
-    .map((handle) => ({
-      handle,
-      before: typeof lb[handle] === "string" ? (lb[handle] as string) : null,
-      after: typeof la[handle] === "string" ? (la[handle] as string) : null,
-    }));
-
   const baseSeatCount = baseSeats.size;
   const removedSeats = removed.filter((r) => r.kind === "seat").length;
   const massRemoval =
@@ -455,7 +431,6 @@ export function deriveChanges(inputs: ChangeInputs): ChangeSet {
     uncarriedCredentials,
     clearedReferences,
     datadogFallback,
-    gitlabAccessLevels,
     massRemoval,
     acknowledgements,
     summary: auditSummary({

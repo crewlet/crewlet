@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -82,7 +83,7 @@ func appendRecord(t *testing.T, nc *nats.Conn, body []byte) uint64 {
 func appendFrame(t *testing.T, nc *nats.Conn, framed []byte) uint64 {
 	t.Helper()
 	js := backup.SetupClient(t, nc)
-	ack, err := js.Publish(t.Context(), "crewlet.tracker.log.test", framed)
+	ack, err := js.Publish(brokertest.LargeWrite(t), "crewlet.tracker.log.test", framed)
 	if err != nil {
 		t.Fatalf("append to the tracker's log: %v", err)
 	}

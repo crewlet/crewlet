@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -19,14 +20,13 @@ import (
 // THE MODEL ALARMS' INPUTS (M15 of the Models design): each entry's condition
 // across the fleet, judged at the owner's fixed thresholds
 // ([statelog.KindLLMCredentialExpiring] and the four beside it), read off the
-// live nodes' status records, save whether anything signs an entry here, its
-// harness's token lifetime and when its token was written, which are this
-// node's own (the last its secret snapshot, [Engine.storedAt]). A
-// read that fails carries the last good one, so a blip neither clears nor
-// raises an alarm; a live node whose record is not counted keeps its last one
-// at the same epoch, all but this node, whose rows are its memory; and one
-// listing feeds the MCP alarms too ([mcpConditions]). The package doc's "The
-// model alarms' inputs" holds the why of each.
+// live nodes' status records, save its harness's token lifetime and when its
+// token was written, which are this node's own (the last its secret snapshot,
+// [Engine.storedAt]). A read that fails carries the last good one, so a blip
+// neither clears nor raises an alarm; a live node whose record is not counted
+// keeps its last one at the same epoch, all but this node, whose rows are its
+// memory; and one listing feeds the MCP alarms too ([mcpConditions]). The
+// package doc's "The model alarms' inputs" holds the why of each.
 
 // entryInputs is the last good read of each fleet-wide input the per-entry
 // alarms judge.
@@ -35,6 +35,8 @@ type entryInputs struct {
 	// statuses is every live node's status record, by node id, a live node
 	// whose record is not counted keeping the one it last had.
 	statuses map[string]coord.NodeStatusRecord
+	// profiles is what each live node is, off the listing statuses was read with.
+	profiles map[string]placement.NodeProfile
 	// grants are the MCP servers' OAuth grants, by server.
 	grants map[string]coord.OAuthGrant
 	// runs is the fleet's active runs, read for the calls they hold for a
@@ -53,18 +55,22 @@ func (e *Engine) entriesReading(ctx context.Context, now time.Time, out *statelo
 	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{MCP: len(c.Config.MCPServers) > 0,
 		Models: len(c.Config.Providers.LLM) > 0})
 	in.mu.Lock()
-	var statuses map[string]coord.NodeStatusRecord
 	if err != nil {
 		log.WarnContext(ctx, "entry_alarms_status_unread", "error", err,
 			"detail", "the model and MCP alarms are judged on the last status records this node read")
-		statuses = in.statuses
 	} else {
 		// NEVER THIS NODE'S OWN, which its memory answers below.
 		last := maps.Clone(in.statuses)
 		delete(last, e.selfNode())
-		statuses = coord.LiveNodeStatusesKept(records, leases, last)
-		in.statuses = statuses
+		in.statuses = coord.LiveNodeStatusesKept(records, leases, last)
+		in.profiles = make(map[string]placement.NodeProfile, len(leases))
+		for _, lease := range leases {
+			if profile, ok := placement.FromLease(lease); ok {
+				in.profiles[profile.ID] = profile
+			}
+		}
 	}
+	statuses, profiles := in.statuses, in.profiles
 	in.mu.Unlock()
 	if statuses == nil {
 		return
@@ -87,7 +93,7 @@ func (e *Engine) entriesReading(ctx context.Context, now time.Time, out *statelo
 			log.WarnContext(ctx, "model_alarms_status_clock_unread", "error", err,
 				"detail", "the model alarms stand as last judged; no other clock judges the rows")
 		} else {
-			e.modelsReading(c, statuses, statusNow, heard, now, out)
+			e.modelsReading(c, statuses, profiles, statusNow, heard, now, out)
 		}
 	}
 	if len(c.Config.MCPServers) > 0 {
@@ -120,18 +126,32 @@ func (e *Engine) heldRuns(ctx context.Context) []sandbox.PendingRun {
 }
 
 // modelsReading fills the model half of an alarm reading from the status
-// records [Engine.entriesReading] read, judged at statusNow, restated on this
-// node's clock at heard, and gathered at now.
+// records and the nodes' profiles [Engine.entriesReading] read, judged at
+// statusNow, restated on this node's clock at heard, and gathered at now.
 func (e *Engine) modelsReading(c *Company, statuses map[string]coord.NodeStatusRecord,
-	statusNow coord.StoreNow[coord.InNodeStatus], heard, now time.Time, out *statelog.Reading) {
+	profiles map[string]placement.NodeProfile, statusNow coord.StoreNow[coord.InNodeStatus],
+	heard, now time.Time, out *statelog.Reading) {
 
-	nodes := make(map[string][]coord.ModelStatus, len(statuses))
+	jobs := entryJobs(c)
+	nodes := make(map[string]nodeModels, len(statuses))
 	for node, status := range statuses {
-		nodes[node] = status.Models
+		profile := profiles[node]
+		if node == e.selfNode() {
+			// THIS NODE AS IT IS, whether or not its presence has landed.
+			profile = e.profile
+		}
+		profile.ID = node
+		nodes[node] = nodeModels{rows: status.Models, runs: entriesOn(jobs, profile)}
 	}
-	out.Models = modelConditions(c, nodes, e.selfNode(), e.storedAt(), e.namedEntries(c),
-		e.tokenLifetimes(c), statusNow, heard)
+	out.Models = modelConditions(c, nodes, e.storedAt(), e.tokenLifetimes(c), statusNow, heard)
 	out.ModelsAt = now
+}
+
+// nodeModels is one live node as the model alarms read it: its model rows, and
+// the entries something would run there ([entriesOn]).
+type nodeModels struct {
+	rows []coord.ModelStatus
+	runs map[string]bool
 }
 
 // modelConditions joins every node's rows into one condition per entry.
@@ -144,9 +164,9 @@ func (e *Engine) modelsReading(c *Company, statuses map[string]coord.NodeStatusR
 // heard, an instant this node read after the bucket's clock, so the alarm
 // judging them at the reading's earlier instant ends a window late and counts
 // a wait short, never the other way, and no writer's clock enters.
-func modelConditions(c *Company, nodes map[string][]coord.ModelStatus, self string,
-	stored map[string]time.Time, named map[string]bool, lifetimes map[string]time.Duration,
-	statusNow coord.StoreNow[coord.InNodeStatus], heard time.Time) []statelog.ModelCondition {
+func modelConditions(c *Company, nodes map[string]nodeModels, stored map[string]time.Time,
+	lifetimes map[string]time.Duration, statusNow coord.StoreNow[coord.InNodeStatus],
+	heard time.Time) []statelog.ModelCondition {
 
 	keys := slices.Sorted(maps.Keys(c.Config.Providers.LLM))
 	out := make([]statelog.ModelCondition, 0, len(keys))
@@ -165,10 +185,11 @@ func modelConditions(c *Company, nodes map[string][]coord.ModelStatus, self stri
 			}
 		}
 		var refused *coord.ModelFailure
+		var refusedOn string
 		var left, waited, answered, refusedAge time.Duration
 		waits, answers := false, false
 		for _, node := range slices.Sorted(maps.Keys(nodes)) {
-			for _, row := range nodes[node] {
+			for _, row := range nodes[node].rows {
 				if row.Key != key {
 					continue
 				}
@@ -178,7 +199,7 @@ func modelConditions(c *Company, nodes map[string][]coord.ModelStatus, self stri
 				if age, ok := row.FailureAge(statusNow); ok && row.LastFailure.Kind == "auth" &&
 					(refused == nil || age < refusedAge) {
 					failure := *row.LastFailure
-					refused, refusedAge = &failure, age
+					refused, refusedOn, refusedAge = &failure, node, age
 				}
 				if l := row.SitOutLeft(statusNow); l > left {
 					latest := *row.SittingOut
@@ -189,8 +210,8 @@ func modelConditions(c *Company, nodes map[string][]coord.ModelStatus, self stri
 				if w, ok := row.Waited(statusNow); ok && (!waits || w > waited) {
 					waited, waits = w, true
 				}
-				if node == self && !row.Resolves && named[key] {
-					m.NoSignIn = true
+				if !row.Resolves && nodes[node].runs[key] {
+					m.NoSignInOn = append(m.NoSignInOn, node)
 				}
 			}
 		}
@@ -202,7 +223,7 @@ func modelConditions(c *Company, nodes map[string][]coord.ModelStatus, self stri
 		}
 		// THE WRITER'S INSTANT, shown in the alarm's words and never judged.
 		if refused != nil && coord.SignInRefused(refusedAge, answered, answers) {
-			m.RefusedAt, m.RefusedSaid = refused.At, refused.Said
+			m.RefusedAt, m.RefusedOn, m.RefusedSaid = refused.At, refusedOn, refused.Said
 		}
 		out = append(out, m)
 	}
@@ -260,30 +281,59 @@ func (e *Engine) tokenLifetimes(c *Company) map[string]time.Duration {
 	return out
 }
 
-// namedEntries is every entry a seat's job or the assistant runs on: each agent
-// seat's resolved chain for every phase, and the assistant's chain while it is
-// on. An entry nothing runs on is no alarm when nothing signs it in.
-func (e *Engine) namedEntries(c *Company) map[string]bool {
-	out := map[string]bool{}
+// entryJob is one of the company's uses of a model: the entries it may run on,
+// and whether a node would run it.
+type entryJob struct {
+	entries []string
+	runs    func(placement.NodeProfile) bool
+}
+
+// entryJobs is every use the company makes of a model: each agent seat's phases,
+// by their chains, wherever the seat may be placed; and Ask Crewlet and the
+// Advisor, by the entry or the fleet each names, wherever the API is served
+// ([Engine.AdvisorClaim]).
+func entryJobs(c *Company) []entryJob {
+	var out []entryJob
 	if c.Models != nil && c.Org != nil {
 		for role := range c.Org.AllRoles() {
 			if !role.IsAgent() {
 				continue
 			}
+			// WHERE IT MAY RUN, never where it runs now: a node that is
+			// draining its seats takes them again, and a sign-in it lacks
+			// would come and go with them.
+			job := entryJob{runs: func(n placement.NodeProfile) bool {
+				return n.RunsSeats() && role.Placement.Matches(n.ID, n.Labels)
+			}}
 			for _, ph := range phase.All {
 				members, err := c.Models.Chain(role, ph)
 				if err != nil {
 					continue
 				}
 				for _, m := range members {
-					out[m.Key] = true
+					job.entries = append(job.entries, m.Key)
 				}
 			}
+			out = append(out, job)
 		}
 	}
-	if ref, err := c.Config.AssistantModel(); err == nil {
-		for _, key := range c.Config.FleetMembers(ref) {
-			out[key] = true
+	for _, model := range []func() (string, error){c.Config.AssistantModel, c.Config.AdvisorModel} {
+		if ref, err := model(); err == nil {
+			out = append(out, entryJob{entries: c.Config.FleetMembers(ref), runs: placement.NodeProfile.RunsIngress})
+		}
+	}
+	return out
+}
+
+// entriesOn is every entry one of jobs would run on node: one that nothing would
+// run there is no alarm when nothing signs it in there.
+func entriesOn(jobs []entryJob, node placement.NodeProfile) map[string]bool {
+	out := map[string]bool{}
+	for _, job := range jobs {
+		if job.runs(node) {
+			for _, key := range job.entries {
+				out[key] = true
+			}
 		}
 	}
 	return out
@@ -311,7 +361,7 @@ func (e *Engine) AlarmsEvaluated() bool {
 	return evaluated
 }
 
-// AlarmMarks is this node's alarms as its presence heartbeat gives them
+// AlarmMarks is the alarms that stand on this node, as its presence heartbeat gives them
 // ([statelog.Tracker.Marks]), false before an evaluation has run.
 func (e *Engine) AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool) {
 	tracker := e.alarms.Load()
@@ -321,12 +371,13 @@ func (e *Engine) AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool) {
 	return tracker.Marks()
 }
 
-// AlarmEntries is that evaluation by model entry and MCP server
-// ([statelog.Tracker.EntryRuns]), false before one has run.
-func (e *Engine) AlarmEntries() ([]statelog.EntryRun, bool) {
+// AlarmRuns is the alarms about the company's models and tool servers as this node's
+// table judges them ([statelog.Tracker.Runs]), nil before an evaluation has run, and on a
+// node without `data`, whose table judges none ([statelog.LocalKinds]).
+func (e *Engine) AlarmRuns() *coord.AlarmRuns {
 	tracker := e.alarms.Load()
-	if tracker == nil {
-		return nil, false
+	if tracker == nil || !HoldsEstate(e.boot) {
+		return nil
 	}
-	return tracker.EntryRuns()
+	return tracker.Runs()
 }

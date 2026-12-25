@@ -21,12 +21,13 @@ func Platform(n notice.Notice) (Item, bool) {
 	}
 	item := Item{Source: SourcePlatform, ID: n.Class + "/" + subjectID(n.Subject), Group: GroupNeedsYou,
 		Title: n.Title, Text: n.Person}
-	kind := n.Subject.Name
 	switch {
-	case n.Class == string(advisor.ClassEngineAlarm) && strings.HasPrefix(kind, "mcp_"):
-		item.Open = toolServersAddress
+	case n.Class == string(advisor.ClassEngineAlarm) && n.Subject.Kind == advisor.SubjectAlarm:
+		item.Open = condition("alarm-" + n.Alarm)
 	case n.Class == string(advisor.ClassEngineAlarm):
-		item.Open = condition("alarm-" + kind)
+		// ONE MODEL'S OR TOOL SERVER'S, which may have another alarm beside it.
+		item.ID = n.Class + "/" + n.Alarm + "/" + n.Subject.Name
+		item.Open = condition("alarm-" + n.Alarm + "-" + n.Subject.Name)
 	case n.Finding != nil:
 		// THE FINDING'S WORDS, which name what is wrong and the fix.
 		item.Title, item.Text = n.Finding.Title, n.Finding.Fix

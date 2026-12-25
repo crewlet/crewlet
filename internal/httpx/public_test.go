@@ -157,6 +157,11 @@ func TestEveryReservedRangeIsNotPublic(t *testing.T) {
 		// Not in the special-purpose registry, which leaves multicast to a
 		// registry of its own: no connection is made to a group.
 		{"224.0.0.0/4", "multicast (RFC 5771)"},
+		// In no registry of reserved blocks: a cloud numbered its inside from
+		// them, and answers there only its own machines.
+		{"168.63.129.16/32", "Azure's platform, under every machine of it"},
+		{"161.26.0.0/16", "IBM Cloud's service network"},
+		{"166.8.0.0/14", "IBM Cloud's service endpoints"},
 
 		{"::1/128", "loopback (RFC 4291)"},
 		{"::/128", "unspecified (RFC 4291)"},
@@ -262,7 +267,8 @@ func TestAnIPv6AddressWithAZoneIsNeverPublic(t *testing.T) {
 // A BLOCK IANA MARKS GLOBALLY REACHABLE IS PUBLIC, from its first address to
 // its last, unless it sits inside a block the rule refuses whole (the rows
 // above give each one's reason): the rule refuses what is special-purpose,
-// never the internet's own anycast services. The one other such block, the
+// never the internet's own anycast services, nor what lies beside a cloud's
+// inside or is only another way to its public API. The one other such block, the
 // NAT64 well-known prefix, is judged address by address, by the IPv4 address
 // each carries (TestANAT64AddressIsJudgedByTheIPv4AddressItCarries).
 func TestAGloballyReachableBlockIsPublic(t *testing.T) {
@@ -272,6 +278,10 @@ func TestAGloballyReachableBlockIsPublic(t *testing.T) {
 		{"192.52.193.0/24", "AMT (RFC 7450): multicast relays reached across the internet"},
 		{"192.175.48.0/24", "AS112 direct delegation (RFC 7534): the same sink, delegated to directly"},
 		{"2620:4f:8000::/48", "AS112 direct delegation (RFC 7534), in global unicast"},
+		{"168.63.129.14/31", "Azure's public space, beside its platform's address"},
+		{"168.63.129.17/32", "Azure's public space, beside its platform's address"},
+		{"199.36.153.4/30", "Google's public APIs, where a network points their names at it"},
+		{"199.36.153.8/30", "Google's public APIs, where a network points their names at it"},
 	} {
 		for _, addr := range ends(netip.MustParsePrefix(c.block)) {
 			if !public(t, addr) {
@@ -659,6 +669,21 @@ func TestAServerAddressIsNeverThisHostOrLinkLocal(t *testing.T) {
 		"fe80::1": false, "224.0.0.1": false, "ff02::1": false, "::ffff:127.0.0.1": false, "fe80::1%eth0": false,
 	} {
 		if got := httpx.ServerAddress(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("%s: %v, want %v", addr, got, want)
+		}
+	}
+}
+
+// WHERE A CLOUD ANSWERS FOR A MACHINE is link-local, and AWS's and Google's own
+// addresses in IPv6, in any form; loopback and a private network are not it.
+func TestAMetadataAddressIsLinkLocalOrACloudsOwn(t *testing.T) {
+	t.Parallel()
+	for addr, want := range map[string]bool{
+		"169.254.169.254": true, "169.254.170.23": true, "::ffff:169.254.169.254": true, "fe80::1%eth0": true,
+		"fd00:ec2::254": true, "fd20:ce::254": true, "fd20:ce::253": false, "fd00::1": false, "127.0.0.1": false,
+		"10.0.0.5": false, "8.8.8.8": false,
+	} {
+		if got := httpx.Metadata(netip.MustParseAddr(addr)); got != want {
 			t.Errorf("%s: %v, want %v", addr, got, want)
 		}
 	}

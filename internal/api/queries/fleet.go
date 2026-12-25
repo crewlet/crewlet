@@ -86,7 +86,7 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 	})
 
 	applied := s.applyStatus(ctx)
-	statuses := s.statuses(ctx, nodes)
+	statuses := s.statuses(ctx, nodes, coord.NodeStatusRead{Machine: true, BoxPods: true, Alarms: true})
 	target := s.activation(ctx)
 	nodeRows := make([]map[string]any, 0, len(nodes))
 	profiles := make([]placement.NodeProfile, 0, len(nodes))
@@ -263,6 +263,14 @@ func (s Sources) fleet(ctx context.Context, _ Params) (any, error) {
 	if s.FleetNodes != nil {
 		out["away"] = away
 	}
+	// WHICH MODELS AND TOOL SERVERS SOMETHING IS WRONG WITH, each once, whichever nodes say
+	// so. ABSENT where none has judged them, as a node's own list is.
+	if runs := s.companyRuns(statuses); runs != nil {
+		out["alarms"] = companyAlarms(runs.Runs)
+		if runs.More > 0 {
+			out["alarms_more"] = runs.More
+		}
+	}
 	if s.Objects != nil {
 		out["objects"] = s.objects(ctx)
 	}
@@ -319,15 +327,17 @@ func (s Sources) applyStatus(ctx context.Context) map[string]coord.NodeApply {
 	return out
 }
 
-// statuses is what each live node's status record says of its machine, and of the
-// boxes on Kubernetes where it counts them, by node id, counted against nodes'
-// presence ([coord.LiveNodeStatuses]). DEGRADES as [Sources.applyStatus] does: a node
-// whose record cannot be read is one not saying, and its row stands.
-func (s Sources) statuses(ctx context.Context, nodes []coord.Lease) map[string]coord.NodeStatusRecord {
+// statuses is what each live node's status record says of the parts read names, by node
+// id, counted against nodes' presence ([coord.LiveNodeStatuses]). DEGRADES as
+// [Sources.applyStatus] does: a node whose record cannot be read is one not saying, and
+// its row stands.
+func (s Sources) statuses(ctx context.Context, nodes []coord.Lease,
+	read coord.NodeStatusRead) map[string]coord.NodeStatusRecord {
+
 	if s.NodeStatuses == nil {
 		return nil
 	}
-	records, err := s.NodeStatuses.NodeStatusRecords(ctx, coord.NodeStatusRead{Machine: true, BoxPods: true})
+	records, err := s.NodeStatuses.NodeStatusRecords(ctx, read)
 	if err != nil {
 		log.WarnContext(ctx, "fleet_node_statuses_failed", "error", err)
 		return nil

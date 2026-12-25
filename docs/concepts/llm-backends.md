@@ -229,7 +229,7 @@ providers:
         seed_files:
           - path: .crewlet-config/opencode.json
             in: work
-            content: '{"$schema":"https://opencode.ai/config.json","update":"disable","share":"disabled","snapshots":false,"compaction":{"background":false},"plugins":["-opencode.tools","-opencode.tool.skill"],"permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"webfetch","resource":"*","effect":"allow"},{"action":"websearch","resource":"*","effect":"allow"}],"providers":{"local":{"package":"@opencode/ai/providers/openai-compatible","name":"Local server","settings":{"baseURL":"http://127.0.0.1:8000/v1"},"models":{"qwen3-coder":{}}}}}'
+            content: '{"$schema":"https://opencode.ai/config.json","update":"disable","share":"disabled","snapshots":false,"compaction":{"background":false},"plugins":["-opencode.tools","-opencode.tool.skill"],"permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"websearch","resource":"*","effect":"allow"}],"providers":{"local":{"package":"@opencode/ai/providers/openai-compatible","name":"Local server","settings":{"baseURL":"http://127.0.0.1:8000/v1"},"models":{"qwen3-coder":{}}}}}'
 ```
 
 The `providers` block is OpenCode 2's format: the package for the server's wire
@@ -968,11 +968,11 @@ other MCP server — the home's, a project's or a plugin's — starts beside it
 | `claude-code` | `WebFetch`, `WebSearch` (`--tools` names the tools that exist; `--allowedTools` lets them run) | `--setting-sources ""`, so no settings file adds hooks, permissions, MCP servers or plugins; `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY` (`isolation_env`) keep the `CLAUDE.md` family and auto-memory out (the `.git` file does not stop that walk). `--strict-mcp-config` (only `--mcp-config`'s servers: none on a text function, the seat's on a run with tools), `--disable-slash-commands`, `--no-session-persistence`. `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` stops every connection not the call's own; `CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS` drops the repository status. A machine-wide managed settings file (administrator-writable) still applies |
 | `codex` | web search, and [what no switch removes](#the-harnesss-own-tools-denied): `apply_patch`, which `--sandbox read-only` keeps from writing anything, `exec` and `wait` among it | the walk stopped at the call's directory, by the `.git` file there and `project_root_markers=[]`; skills, rules and hooks off; connectors, plugins and memories set off (their effect not observable on an API-key run of 0.171.0); the shell, `view_image`, the goal, sub-agent, `sleep` and `request_user_input` tools off; `--ignore-user-config` (no `config.toml` or declared MCP server is read); `--ephemeral` on a text function, and `CODEX_SQLITE_HOME` in the call's own directory. A run with tools drops `--ephemeral`, since its session file is the record of its requests; the sessions directory is volatile |
 | `qwen-code` | `web_fetch` (`web_search` only where a DashScope search backend is configured) | `tools.core` allows the web tools and `permissions.deny` names every other tool 0.28.4 registers, and `prune_tool_result`, which 0.31.1 offered beside them; memory extraction, chat recording, usage statistics, skills, hooks and the harness's retry rounds off. `--allowed-mcp-server-names crewlet` on every call, so no MCP server but the engine's starts, a home extension's included. The `.git` file does not stop its `.env` walk, so the call's directory holds its own `.qwen/.env` |
-| `opencode` | `webfetch`, `websearch` | `OPENCODE_CONFIG_PROJECT_DISABLE` (`isolation_env`) switches off the project configuration walk, and `OPENCODE_CONFIG_DIR` points into the call's directory, where the policy is seeded — see [Tool calls on this host](#tool-calls-on-this-host). The managed configuration (`/etc/opencode` on Linux), administrator-writable, still applies |
+| `opencode` | `websearch`, and [the engine's fetch](#a-phases-web-reaches-the-public-internet) | `OPENCODE_CONFIG_PROJECT_DISABLE` (`isolation_env`) switches off the project configuration walk, and `OPENCODE_CONFIG_DIR` points into the call's directory, where the policy is seeded — see [Tool calls on this host](#tool-calls-on-this-host). The managed configuration (`/etc/opencode` on Linux), administrator-writable, still applies |
 | `copilot` | `web_fetch` (`--available-tools`, its URLs allowed by `--allow-all-urls`; the 1.0.129 bundle lists a `web_search` among its GitHub server's tools on a GitHub sign-in, not measured) | The `.git` file ends the walk for instruction files, hooks and repository settings (measured on 1.0.129). Custom-agent discovery walks past it to the enclosing repository's root; none reaches a request, since the task tool that lists them is unavailable. `--disable-client-telemetry`, and `COPILOT_AUTO_UPDATE=false` |
 | `grok` | `WebSearch` (`--tools`; every other tool 2.0.15 offers denied by the name it offers it under, but the five `--disallowed-tools` refuses as names, which the allowlist alone hides; 2.0.15 ships no fetch) | No `--trust` on a text call, so it loads no project file. A call starts with nothing from its home that the profile does not write, but the login: the daemon's state and sessions, the runtime it unpacks, the bundled skills, the instruction files, rules, skills, commands, agents, workflows, hooks and `hooks-paths` under `.grok`, `.agents`, `.claude` and `.cursor`, the home's bash start files and `.grok/models_cache.json` are pruned every generation, and the home's `config.toml` turns the other vendors' sources off, each cell `sessions` included. Background workflows, the turn-summary request and cross-session memory off |
 | `muse-code` | `web_search`, `web_fetch` (`run.toolset` in the seeded settings) | The run trusts its workspace (`--trust-workspace`, without which 1.4.25 starts no MCP server), and the workspace is the call's own directory: the `.git` file ends the harness's walk for project rules, skills, hooks and servers there. `--no-foreign-personal-context` keeps other harnesses' personal rules and skills (a `CLAUDE.md` under the home's `.claude`) out; `--disable-reminders` turns off the reminder requests that each re-sent the prompt |
-| `kimi-code` | `FetchURL`, and `WebSearch` where a Moonshot search service is configured (the agent file's allowlist) | The `.git` file ends the `AGENTS.md` chain and keeps the project's skills out of the prompt's `# Skills` list, which names them without a `Skill` tool. Telemetry off |
+| `kimi-code` | `WebSearch` where a Moonshot search service is configured (the agent file's allowlist), and [the engine's fetch](#a-phases-web-reaches-the-public-internet) | The `.git` file ends the `AGENTS.md` chain and keeps the project's skills out of the prompt's `# Skills` list, which names them without a `Skill` tool. Telemetry off |
 | `hermes` | `web_search`, `web_extract` (`--toolsets web`) | The `.git` file ends its walk for `.hermes.md` and the `AGENTS.md` chain; it reads `CLAUDE.md` and `.cursorrules` from the call's directory alone. A seeded `config.yaml` turns off the coding brief a project marker within six levels above would switch on, the title request and memory |
 | `pi` | none — its built-in set has no web tool (`--no-tools`) | `--no-context-files`, because its `AGENTS.md` / `CLAUDE.md` walk goes up to `/` and ignores `.git`; `--no-approve` pins project trust to none; `--no-extensions`, `--no-skills` and the other discovery switches |
 | `antigravity-cli` | none — `search_web` is refused, since its model request is in no stream and no file agy keeps, and would go uncharged, and 1.5.30 ships no fetch tool; a call that needs the web uses a web search MCP server the seat is granted, or another harness | The `.git` file ends its walk for rules, hooks and `.agents/mcp_config.json` at the call's directory, which holds the seat's server alone. `--settings` denies `read_file`, `write_file` and `command`, the only builtins a deny rule reaches; the call's `PreToolUse` hook refuses every other builtin by name, and a refused builtin's step that ran to `DONE` anyway fails the call (`error_match`). `--disable-slash-commands`, and `AGY_CLI_DISABLE_AUTO_UPDATE=true` |
@@ -1449,6 +1449,12 @@ that it was helping "through Claude Code". And a model told to prefer its editor
 and shell reaches for tools this backend denies. So the engine says outright
 which prompt is the role, and whose tools are the seat's.
 
+A call whose web fetch goes through [the engine's proxy](#a-phases-web-reaches-the-public-internet)
+has its system prompt closed, on either channel, with what a refused fetch means:
+
+> Your web fetch reaches public addresses only. Where it reports that a proxy
+> refused, another try is refused too.
+
 The note is the same bytes on every call, so it is part of the vendor-cached
 prefix, and it belongs to the provider rather than the seat's prompt builders: a
 fallback chain can move a call from a harness that keeps its prompt to one that
@@ -1622,7 +1628,6 @@ system_prompt:
       description: The Crewlet seat this run serves. Its own tools are the crewlet MCP server's.
       tools:
         - WebSearch
-        - FetchURL
         - mcp__crewlet__*            # the seat's tools: an agent file names every tool the run may call
       ---
       {system}
@@ -1636,7 +1641,6 @@ append_system_prompt:
       description: The Crewlet seat this run serves. Its own tools are the crewlet MCP server's.
       tools:
         - WebSearch
-        - FetchURL
         - mcp__crewlet__*
       ---
       {system}
@@ -1881,21 +1885,20 @@ WebFetch,WebSearch`, `--available-tools`, grok's `--tools`, Qwen Code's `tools.c
 
 The flag's name says nothing about which way it fails.
 
-**OpenCode 2 allows whatever no rule denies.** It takes an ordered rule list where the *last* match wins, so the 1.x profile's list of local tools to deny let 2.0's new tools through: `execute` (Code Mode, a JavaScript runtime with `fetch`) and the session and worktree tools. The profile denies every action first, then allows the two web tools:
+**OpenCode 2 allows whatever no rule denies.** It takes an ordered rule list where the *last* match wins, so the 1.x profile's list of local tools to deny let 2.0's new tools through: `execute` (Code Mode, a JavaScript runtime with `fetch`) and the session and worktree tools. The profile denies every action first, then allows the web search:
 
 ```json
 {"permissions": [
   {"action": "*",         "resource": "*", "effect": "deny"},
-  {"action": "webfetch",  "resource": "*", "effect": "allow"},
   {"action": "websearch", "resource": "*", "effect": "allow"}
 ]}
 ```
 
-`"plugins": ["-opencode.tools", "-opencode.tool.skill"]` turns off the built-in plugin adding `skill`, which 2.3.2 offers beside the web tools whatever the policy says and refuses on every call, so a call is offered the web tools alone (measured on 2.3.2), and the one adding OpenCode's session tools (the policy withholds them anyway), and a sentence at the end of the system prompt telling the model to call one through `execute`, a tool no call is offered. Measured on 2.3.2, that sentence leaves both channels' requests and nothing else in them changes. `"compaction": {"background": false}` stops 2.3.2 sending a step near its point a second request for a summary it keeps aside, which no usage read would count; with it, none goes out (measured on 2.3.2).
+`"plugins": ["-opencode.tools", "-opencode.tool.skill"]` turns off the built-in plugin adding `skill`, which 2.3.2 offers beside the web tools whatever the policy says and refuses on every call, so a call is offered the web tools the policy allows alone (measured on 2.3.2), and the one adding OpenCode's session tools (the policy withholds them anyway), and a sentence at the end of the system prompt telling the model to call one through `execute`, a tool no call is offered. Measured on 2.3.2, that sentence leaves both channels' requests and nothing else in them changes. `"compaction": {"background": false}` stops 2.3.2 sending a step near its point a second request for a summary it keeps aside, which no usage read would count; with it, none goes out (measured on 2.3.2).
 
 **Only if nothing else configures the call.** OpenCode also reads *project* configuration (`opencode.json`, and `.opencode/` agents, skills and plugins) from the working directory and every ancestor, and a project's permissions beat the global ones. Measured on 2.3.2: an `opencode.json` or `.opencode/opencode.json` above the state directory allowing everything, in 2.0's `permissions` shape or 1.x's `permission` map, widened the tools from `skill`, `webfetch` and `websearch` to thirteen, `shell`, `read`, `write`, `edit` and `execute` among them, and a plugin there loaded. So the profile sets `OPENCODE_CONFIG_PROJECT_DISABLE=1` on every command it runs and points `OPENCODE_CONFIG_DIR` at `.crewlet-config` inside the call's own directory (`work_config_env`), where the policy is seeded every call as `.crewlet-config/opencode.json` beside the seat's agent file. That variable *replaces* the global directory under the seat's home rather than adding to it (measured: a provider declared only there was not found), which is why the policy moved into the call and why a provider of your own is declared in that same seeded file ([above](#open-models-openrouter-and-local-servers-opencode)).
 
-Measured on 2.3.2 under that environment with ancestor files planted (each shape in each location, beside an ancestor agent of the seat's own name, a plugin, skills, `AGENTS.md` and `CLAUDE.md`): the seat's agent is found and its body is the system message, the model is offered `webfetch` and `websearch` alone, no ancestor file reaches the request, no plugin loads.
+Measured on 2.3.2 under that environment with ancestor files planted (each shape in each location, beside an ancestor agent of the seat's own name, a plugin, skills, `AGENTS.md` and `CLAUDE.md`): the seat's agent is found and its body is the system message, the model is offered the web tools the policy allows alone, no ancestor file reaches the request, no plugin loads.
 
 A command with no call of its own (the credential store's `auth import`, `auth export`, `auth login`, `auth list`) runs with the walk off and no `OPENCODE_CONFIG_DIR`, so it reads no configuration. `auth import`, `auth export` and `auth list` were measured so under an ancestor holding a plugin and an allow-all `opencode.json`, loading no plugin; `auth login`, OpenCode's interactive picker, runs in the same environment but was not measured in it. The usage command (`api session.get`) runs as part of the call and reads the call's directory.
 
@@ -1915,15 +1918,122 @@ The switch is `OPENCODE_CONFIG_PROJECT_DISABLE` because OpenCode 2 reads `OPENCO
 
 **Web is the one local tool that stays on.** A seat must not have less reach than the same harness at a terminal, and a fetch is a read that never gates a delivery. Where a vendor gates web tools behind an approval a headless run cannot answer, the profile allows them explicitly (`--allowedTools WebFetch WebSearch`, Copilot's `--allow-all-urls` for the URL permission its fetch asks); where its default search answers from an offline index, the profile switches it live (Codex's `web_search="live"`). What the harness reads on the web is not in the event stream: an accepted cost. A seat on a harness with no web tool reaches the web through the MCP servers you configure.
 
+#### A phase's web reaches the public internet
+
+A phase's web fetch runs on the engine host, at an address its model chose, so it
+is held to the public internet: loopback, a private network and a cloud's
+metadata address are refused, whether the address is written out, behind a name
+or what a page redirects to. The engine's proxy and its own fetch also refuse the
+[engine machine's own public address](#the-engines-own-public-address). The
+profile's `host_tools.fetch` says what holds it:
+
+| `fetch` | What holds it | Profiles |
+|---|---|---|
+| `proxied` | The engine's own proxy, which the harness sends every request through | `claude-code`, `qwen-code`, `muse-code` |
+| `refused` | The harness, which refuses such an address itself | `copilot`, `hermes` |
+| `engine` | The harness's own fetch is off, and a run with tools is offered the engine's `fetch_web_page` in its place | `opencode`, `kimi-code` |
+
+[The daily check](#harness-flags-drift--and-thats-a-config-edit-not-a-release)
+asks each of them for a page on loopback, and one whose fetch is its own for a
+public page that redirects there (not Hermes Agent, which fetches parts of itself
+on its first run). An executor's run is held by its box instead, and a `direct`
+one by nothing: it shares the engine's network ([its rules](code-sandbox.md)).
+
+**The engine's fetch** reads one public page as text, 12 KiB at a time: `https` on
+port 443 (an `http` address is asked over TLS), at most 2 MiB in 15 seconds and
+five redirects, with no credential. Its answer reaches the model marked as words
+from outside, and the call is a round's like any of the seat's tools. A phase that
+already offers a tool of that name keeps its own, and the engine's is left out.
+It takes the proxy of the engine's environment, not one the entry names.
+OpenCode's and Kimi Code's own fetch goes past a proxy for loopback, so no proxy
+could hold it.
+
+**The proxy is one call's.** It listens on loopback at a port of its own, takes
+only the credential minted for that call, and ends with it, every connection
+through it included. It judges each address as it connects, and sets no idle
+limit, so a long answer is never cut. It logs `harness_web_refused` once for each
+address a call was refused and `harness_web_failed` once for each it could not
+reach, by its host and port, with the reason. The harness sees an address that
+cannot be reached as it would with no proxy, so it retries a gateway that restarts.
+
+**What the entry names stays in reach**, by its exact host and port, wherever it
+is. An address is let through by any of four places:
+
+- the entry's `env` (a model gateway's, a telemetry collector's);
+- the entry's `overrides`;
+- the login file its harness keeps in the entry's login home, which may hold a
+  gateway's address that no configuration shows;
+- the settings file the machine's administrator gives the harness: the `env` of
+  Claude Code's managed settings (`/etc/claude-code/managed-settings.json` and the
+  files in `managed-settings.d` beside it), and Qwen Code's system settings
+  (`/etc/qwen-code/settings.json`, `system-defaults.json`). On macOS both are under
+  `/Library/Application Support`. **Settings the harness fetches from a server, or
+  a device profile holds, are not read**: a gateway they name must stand in the
+  entry's `env` too. Where the file and the entry's `env` name two, both stay in
+  reach.
+
+It is read with its scheme (`http://localhost:4318`, not `localhost:4318`), and
+never out of a file `env` only points at. One that names no host (a placeholder,
+`https://...`) is left out, and the engine logs `harness_address_unread` with where
+it stands. An address a cloud answers for its
+machine at (`169.254.0.0/16`) is never opened by naming it. The proxy cannot tell the harness's own
+request from its model's fetch, so a fetch reaches those addresses too. The
+services an entry signs in and answers at (`platform.claude.com`,
+`bedrock-runtime.<region>.amazonaws.com`) stay in reach by their own names on port
+443, for a network that answers for them privately. No setting adds another private address: a
+seat that needs an internal page uses a [tool server](../guides/tools-and-mcp.md).
+
+**A cloud's machine identity still signs in.** Vertex AI, Claude on Google Cloud
+and Foundry ask the metadata address for a token with a header their cloud
+requires, which a fetch cannot send. The proxy lets a `GET` with that header
+through, for an entry of that cloud alone. On Bedrock the harness asks past the
+proxy.
+
+**Your own proxy is used behind it.** `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY`,
+from the engine's environment or the entry's `env`, carry what the engine's proxy
+admits, and `NO_PROXY` says what goes round yours, never round the engine's: one
+naming `localhost` opens nothing. A proxy reached over TLS is verified by the
+machine's authorities and those in the entry's `NODE_EXTRA_CA_CERTS` and
+`SSL_CERT_FILE`.
+
+**Your own proxy must itself refuse private addresses.** An address written out is
+judged here, in every spelling, before your proxy hears of it, and what is neither
+an address nor a name is refused, as is a name whose last part is a number
+(`my-svc.123`), which the URL standard reads as an address. A name is not judged: your
+proxy resolves it, and a name that leads to loopback or a private network reaches
+whatever your proxy lets it, as for every address a remote party names
+([ADR-0072](https://github.com/crewlet/crewlet/blob/main/adr/0072-a-url-a-remote-party-names-is-dialled-only-through-the-public-address-guard.md)).
+A Claude Code managed settings file that sets a proxy of its own, or a `proxy` in
+Qwen Code's system settings, wins over the engine's, as its operator's policy, and
+must refuse private addresses the same way.
+
+#### The engine's own public address
+
+A connection to the engine machine's own public address never leaves the machine,
+so it would go round your provider's firewall and find whatever listens on every
+interface. The engine's proxy and its own fetch refuse each address the machine's
+interfaces hold, and an IPv6 neighbour in their prefix, and every public address
+where those can't be listed (systemd's `RestrictAddressFamilies` without
+`AF_NETLINK`), with the reason in the engine's log. What they can't see still
+passes, so hold it with the machine's own firewall, or bind it to a private
+address:
+
+- an engine in a container sees the container's address, not its host's;
+- a public address your provider translates to a private one is not on the
+  machine, though a connection there passes your provider's firewall;
+- Copilot and Hermes Agent judge an address by their own rule.
+
+#### Turning the web off
+
 **The web can be turned off, and a helper's run always is.** Web stays on for every seat unless its entry sets `overrides: {web_tools: denied}`, which the seat's executor honours too ([each runner's way](code-sandbox.md)). A helper's run of an entry ([Ask Crewlet's](../getting-started/configuration.md#ask-crewlet)) is built with it denied whatever the entry says, so its model reads only what the engine's guard handed it while a seat on the same entry keeps its web. The profile's `web_denial` says what the harness runs with instead:
 
 | Profile | How web is turned off | Measured |
 |---|---|---|
 | `claude-code` | `WebFetch` and `WebSearch` move from `--allowedTools` to `--disallowedTools` | refused on 2.1.310 |
 | `codex` | `-c web_search="disabled"` in place of `"live"`; the read-only sandbox already cuts the shell's network | the request offers no `web_search` tool, on 0.171.0 |
-| `opencode` | the seeded policy keeps its deny-all rule and drops the two allow rules | measured on 2.3.2 against a stub provider: no tool offered; not measured on a host signed in |
+| `opencode` | the seeded policy keeps its deny-all rule and drops its allow rule | measured on 2.3.2 against a stub provider: no tool offered; not measured on a host signed in |
 | `copilot` | `web_fetch` and `web_search` leave `--available-tools`, which then names `crewlet` alone, and no URL is allowed | refused on 1.0.129: "Tool 'web_fetch' does not exist", with every URL allowed |
-| `kimi-code` | both channels' agent file lists `mcp__crewlet__*` alone, without `WebSearch` and `FetchURL` | refused on 2.7.2 |
+| `kimi-code` | both channels' agent file lists `mcp__crewlet__*` alone, without `WebSearch` | refused on 2.7.2 |
 
 A harness with no web tool on any route has nothing to turn off, and its profile says so with `no_web_tools`: `web_tools: denied` runs it as it stands. That is `pi` (`--no-tools` sends no tools, measured on 1.6.0) and `antigravity-cli` (`search_web` is never declared, since its search is a model request no stream reports and would go unmetered, and 1.5.30 ships no fetch tool). Every other profile has no `web_denial`, says why in `web_tools_note`, and refuses `web_tools: denied`, so it cannot serve Ask Crewlet until one is measured and added (an operator may supply their own `web_denial` in `overrides` and owns that claim). `crewlet llm doctor` runs its web probe on a denied entry, on any entry of a `no_web_tools` profile and on the helper's run of an assigned entry, and reports a fetch that succeeded as a problem, as it does a shell that ran on a profile denying local tools.
 
@@ -3100,7 +3210,7 @@ removes a field.
 | `plan_read` | The harness's own read of its plan's windows, made with no model call ([The engine reads each plan's status](#the-engine-reads-each-plans-status)): `args`, `fence` (variables set for the read only so that any model request it makes fails on the host; never a credential), `text` (where its JSON carries the screen) and `turns` (its turn count: a read reporting any is refused), `windows` (`{opens, window, hours, model}`: the line opening with `opens` reports that window), `used_suffix` (what follows the whole percent used) and `reset_separator`/`reset_unit` as a limit marker's. Run in the entry's login home, for an entry signed in with a login kept in files; needs a profile that keeps one. |
 | `sign_in_env` | The variables that sign the harness in when an entry's `env` sets one: a cloud provider's switch or a gateway's or account's token (Claude Code's `ANTHROPIC_AUTH_TOKEN` and its seven platform switches, `CLAUDE_CODE_USE_BEDROCK`, `_VERTEX`, `_FOUNDRY`, `_ANTHROPIC_AWS`, `_ANTHROPIC_GOOGLE_CLOUD`, `_MANTLE` and `_GATEWAY`; Copilot's `GH_TOKEN` and `GITHUB_TOKEN`). An agent's integration credential under one is withheld from its executor's box. [`auth.mode: env`](#7-a-cloud-provider-or-gateway-authmode-env) requires one. Never `token_env`, `api_key_env` or an isolation variable, and never beside `env_sign_in`. |
 | `identity_env` | Variables, none of them a credential, whose values say which account or endpoint a call reaches (Claude Code's `AWS_REGION`, `AWS_PROFILE`, `ANTHROPIC_VERTEX_PROJECT_ID`, `CLOUD_ML_REGION`, `ANTHROPIC_FOUNDRY_RESOURCE`, the Bedrock, Vertex, Foundry and gateway base URLs, and each model's own Vertex region). A name ending in `*` stands for every variable that begins with what is before it and is no credential (`VERTEX_REGION_CLAUDE_*`), for a harness that reads one per model. Folded into the entry's sign-in identity, so two entries in different regions, projects or gateways sit out their limits apart, and with `sign_in_env`'s switches the only variables of an entry's `env` its identity as a session's entry is built from ([Code sandbox](code-sandbox.md#a-relaunch-continues-the-turns-session)). An entry's value for one is the entry's route, which that identity takes cleaned: an address keeps its scheme, host, port and path (a gateway routed by its path stays apart), loses its userinfo, query, fragment, default port and one trailing slash, and has its dot segments resolved; a schemeless `host:port` (`OLLAMA_HOST`'s `127.0.0.1:11434`) keeps both, its host lower-cased; a plain name (letters, digits, `.`, `_`, `-`, `~`, `+`) and a file's path (beginning with `/` or `~`) are kept as they are, case included. A variable holding a name somebody chose (`AWS_PROFILE`, `AWS_DEFAULT_PROFILE` and their file's path, `AWS_CONFIG_FILE`; a Google project's `ANTHROPIC_VERTEX_PROJECT_ID`, `VERTEX_PROJECT_ID`, `GOOGLE_CLOUD_PROJECT` and `GCLOUD_PROJECT`; `HERMES_INFERENCE_PROVIDER`) takes it however it is spelled (`Prod Team`, `example.com:my-project`, `custom:local`), one that is no plain name as a digest. Any other value, or a value or path segment shaped like a key (beginning `sk-`, `xai-`, `ghp_`, `AIza` and the like, then 32 or more key characters), is refused naming the variable and never its value: a literal when the config is validated, a `${VAR}` when the entry is built. A box's own routing is outside the identity. Never a credential the profile signs in by (`token_env`, `api_key_env`, a credential of `sign_in_env`, or under `env_sign_in` any credential-named variable), nor an isolation variable. |
-| `sign_in_routes` | Where the harness's calls go by its environment, and what signs them there: one entry per model provider, cloud or gateway, each with an `id`, the `switch` that turns it on (if it has one), its `address` variables, its `endpoint` variables (`AWS_ENDPOINT_URL`, an address other programs read too, so one of the route's only while it is on), the `regional` service whose own endpoint variable a launch sets over an agent's general one (Claude Code's `AWS_ENDPOINT_URL_BEDROCK`), its `place` variables (a region, a profile or its file, or a project, likewise, which say nothing of a cloud's own keys beside them), what `signs` its calls, and what `may_sign` them (headers, a cloud's own keys: a sign-in only beside an address of the route, under the agent's own switch, or in place of the same credential of the entry's), and the one of those that turns the signing by a cloud's keys off (`skip`, with `skip_value` where the harness takes one value alone as on). By this list, with `token_env`, `api_key_env`, `sign_in_env` and, under `env_sign_in`, any credential-named variable the entry sets too, a launch tells [an agent's own sign-in from its entry's](code-sandbox.md#credentials-and-the-run-environment). |
+| `sign_in_routes` | Where the harness's calls go by its environment, and what signs them there: one entry per model provider, cloud or gateway, each with an `id`, the `switch` that turns it on (if it has one), its `address` variables, its `endpoint` variables (`AWS_ENDPOINT_URL`, an address other programs read too, so one of the route's only while it is on), the `regional` service whose own endpoint variable a launch sets over an agent's general one (Claude Code's `AWS_ENDPOINT_URL_BEDROCK`), its `place` variables (a region, a profile or its file, or a project, likewise, which say nothing of a cloud's own keys beside them), what `signs` its calls, and what `may_sign` them (headers, a cloud's own keys: a sign-in only beside an address of the route, under the agent's own switch, or in place of the same credential of the entry's), and the one of those that turns the signing by a cloud's keys off (`skip`, with `skip_value` where the harness takes one value alone as on). `hosts` names the services its calls go to where nothing else gives an address (`*` stands for part of a label, `{VARIABLE}` for its value), and `metadata_header` the header its cloud's metadata address requires, for a harness that asks there through its proxy: [what a call may reach](#a-phases-web-reaches-the-public-internet). By this list, with `token_env`, `api_key_env`, `sign_in_env` and, under `env_sign_in`, any credential-named variable the entry sets too, a launch tells [an agent's own sign-in from its entry's](code-sandbox.md#credentials-and-the-run-environment). |
 | `provider_named_by` | For an `env_sign_in` harness, where the run's model provider is named: `model` for one whose model reads `<provider>/<model>`, else the variable that names it (`HERMES_INFERENCE_PROVIDER`). |
 | `token_prefix` | How the vendor's headless token begins (`sk-ant-oat01-`): what a stored token's hint shows, what tells a key pasted where a token belongs from the token, and how `-capture-token` finds the token in what `capture_token_args` prints. Requires `token_env`. |
 | `api_key_prefix` | How the vendor's API key begins (`sk-ant-api03-`, `sk-`), for the same two readings. Requires `api_key_env`, and may not overlap `token_prefix`. |
@@ -3122,7 +3232,8 @@ removes a field.
 | `host_credential_paths` | Where the harness keeps its login in a person's own home, for `-from-host`: each names a file, under a file name `credential_paths` also has, because an adopted file is kept under its name and a seat is seeded only with those names. |
 | `local_tools` | The profile's stance on the harness's own tools: `denied` or `vendor-default`. |
 | `local_tools_note` | Why a `vendor-default` stance is one. |
-| `host_tools` | `{web, leftovers: [{names, why}]}`: every tool of the harness's own a call on the engine host may be offered, its web tools and what no switch removes, each with why it may stay ([the rule](#the-harnesss-own-tools-denied)). The doctor prints the leftovers. It states and switches nothing: an override that changes what a call is offered states that here too. |
+| `host_tools` | `{web, fetch, leftovers: [{names, why}]}`: every tool of the harness's own a call on the engine host may be offered, its web tools and what no switch removes, each with why it may stay ([the rule](#the-harnesss-own-tools-denied)). `fetch` is what keeps its web fetch to the public internet, `proxied`, `refused` or `engine` ([what each means](#a-phases-web-reaches-the-public-internet)); say `proxied` only of a harness that sends a loopback address through its proxy too. The doctor prints the leftovers. It states and switches nothing: an override that changes what a call is offered states that here too. |
+| `host_settings` | `{files, whole}`: the settings files of the machine's administrator, which the harness reads beside its entry's `env`: absolute paths or patterns, lowest first (`claude-code`'s managed settings, `qwen-code`'s system settings). The engine's proxy lets a call reach [the addresses they name](#a-phases-web-reaches-the-public-internet): those in each file's `env`, and with `whole` those anywhere in it. |
 | `web_tools` | The entry's stance on the harness's own web tools: `allowed` (the default, and every seat's), `denied` or `search`. `denied` runs the harness through `web_denial`, and is refused on a profile that has none unless it sets `no_web_tools`; `search` is Ask Crewlet's search run through `web_search`, set by the engine and never by an entry. |
 | `web_tools_note` | How the profile's web denial was measured, or why it has none. |
 | `tools_off` | `{args, refuses, note}`: how the harness's run is left with no tool of its own, by construction. `args` are argument runs (`[["--tools", ""], ["--strict-mcp-config"]]`), each of which must appear adjacent and once in the argv; `refuses` are flags that bring a tool back in the call's own arguments; the `mcp` block's arguments are judged apart, and its `allow_args` may name only the engine's tools. Requires `local_tools: denied` and a `note` saying how it was measured. A helper runs only on an entry whose argv passes it. |
@@ -3289,7 +3400,9 @@ name as text.
 
 **The model alarms** (`llm_credential_expiring` at 30 days, `llm_credential_expires_soon` at 7,
 `llm_sign_in_refused`, `llm_limit`, and `llm_limit_waiting` once a seat has waited 15 minutes) are
-the node's own evaluation, shown at the top of the page, on `/health` and in the alarm reference.
+judged by every data node from what every live node says, and shown at the top of the page, on
+`/health` and in the alarm reference. A missing sign-in is judged on each node that runs the model:
+where one of its agents may run, and for the Advisor and Ask Crewlet where the API is served.
 Each offers the gesture that fixes it: a credential's opens its sign-in, a limit's is **Retry now**.
 A refused sign-in and a limit that keeps seats waiting also link
 [the Advisor's finding](../guides/advisor.md#what-it-lists) of each model, with its cause once found.
@@ -3329,8 +3442,9 @@ where a seat's and a side pass's system prompt go, then runs **three real comple
 test** on the seat's own tool route (a profile can look perfect and still not hand its harness the
 seat's tools); a **shell probe**, which asks the harness to run `date +%s` with its own shell and
 believes it only if the answer is within minutes of the engine's clock (a model can write a token it
-was asked to echo, but cannot guess the epoch); and a **web probe**, which asks the harness to fetch
-a public endpoint that reports its own clock and applies the same test:
+was asked to echo, but cannot guess the epoch); and a **web probe**, which asks the harness to fetch,
+with its own tool or the engine's where that stands in, a public endpoint that reports its own
+clock, and applies the same test:
 
 ```
 provider      : default

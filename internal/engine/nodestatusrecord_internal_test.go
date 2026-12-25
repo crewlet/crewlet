@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/procgroup"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // recordedRows is r as a peer reads it back off a store: through the bytes its
@@ -42,7 +43,39 @@ func recordedRows(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord
 
 // everyPart reads every class of a node's status.
 var everyPart = coord.NodeStatusRead{MCP: true, Models: true, Growth: true, Machine: true, BoxPods: true,
-	Errors: true}
+	Errors: true, Alarms: true}
+
+// A DATA NODE'S RECORD SAYS WHAT IT FINDS OF THE COMPANY'S MODELS AND TOOL SERVERS, by name,
+// and its presence only what stands on the node. Before its table has run the record says
+// nothing of them, which is not that nothing is wrong.
+//
+// Mutations, each red: leave the runs off the record; put them on the presence; say none
+// before the table has run.
+func TestADataNodesRecordSaysWhatItFindsOfTheCompany(t *testing.T) {
+	t.Parallel()
+	since := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	e := &Engine{boot: &config.Bootstrap{}, objectives: newObjectives(nil), backends: &Backends{}}
+	e.mcp = mcp.NewBridge(nil, e.sharedSupervision())
+	defer func() { _, _ = e.mcp.StopAll(context.Background()) }()
+	tracker := statelog.NewTracker(nil, func() time.Time { return since })
+	e.alarms.Store(tracker)
+	if got := recordedRows(t, e.statusRecordRows(t.Context())).Alarms; got != nil {
+		t.Errorf("before its table has run the record says %+v, want nothing", got)
+	}
+	tracker.Observe(t.Context(), []statelog.Alarm{{Kind: statelog.KindVolumeLow, Detail: "low"},
+		{Kind: statelog.KindMCPServerFailing, Detail: "down", Entries: []statelog.AlarmEntry{{Key: "linear", Detail: "down"}}}})
+	want := []coord.AlarmRun{{Kind: string(statelog.KindMCPServerFailing), Entry: "linear", Since: since, Stands: true}}
+	if got := recordedRows(t, e.statusRecordRows(t.Context())).Alarms; got == nil || !slices.Equal(got.Runs, want) {
+		t.Errorf("the record says %+v, want %+v", got, want)
+	}
+	if got := presenceSaid(t, e).Alarms; len(got) != 1 || got[0].Kind != string(statelog.KindVolumeLow) {
+		t.Errorf("the presence says %+v, want the node's own disk alone", got)
+	}
+	tracker.Observe(t.Context(), nil)
+	if got := recordedRows(t, e.statusRecordRows(t.Context())).Alarms; got == nil || len(got.Runs) != 0 {
+		t.Errorf("with nothing wrong the record says %+v, want that none is", got)
+	}
+}
 
 // A NODE'S MCP, MODEL AND RUNNER ROWS AND WHAT IT RUNS ON LEAVE ITS PRESENCE
 // LEASE FOR ITS STATUS RECORD. The presence carries its placement half and

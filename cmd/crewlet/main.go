@@ -321,6 +321,8 @@ Usage:
                               to follow it); one goes at a time, unless -force
   crewlet fleet drain <node>  Have a node finish its work and take no more, still
                               serving, until it is restarted
+  crewlet fleet start <node>  Start the engine of a node that can't run it now,
+                              rather than at its next try
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good
@@ -1163,7 +1165,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	}
 	// WHAT RUNS THE NODE HAS THE LAST WORD: a restart it was told to do through the API
 	// ends as a stop once a signal or the parent process says so, however far it has got.
-	defer context.AfterFunc(ctx, e.StopInstead)()
+	// NOT WHERE THE ENGINE STOPS ITSELF, which ends this context too: that one is to come back.
+	defer context.AfterFunc(ctx, signals.onlyIfTold(e.StopInstead))()
 
 	// The company's chat presence hub, on every node: a seat raises its
 	// working indicator on whichever node its turn runs, so the hub is the
@@ -2005,9 +2008,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// Read through the engine's epoch, not a captured company: an
 			// apply replaces it.
 			Company: func() (*config.Company, *org.Organization) { return companyConfig(e) },
-			// The web pages Ask Crewlet reads, through the address check
-			// every outbound call takes (ADR-0151).
-			Research: research.New(httpx.Guarded(research.Timeout), time.Now),
+			// The web pages Ask Crewlet reads, through the check of every
+			// address a model picks (ADR-0072, ADR-0151).
+			Research: research.New(httpx.GuardedOffHost(research.Timeout), time.Now),
 			Searcher: e,
 			// Which of the company's services this node serves only once
 			// restarted, so the org projection does not show a workspace whose

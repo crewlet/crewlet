@@ -213,8 +213,8 @@ type ReadmissionUnjudged struct {
 	Log string
 
 	// Behind is a log the fleet has re-anchored and this node hasn't applied
-	// yet ([statelog.ReanchorNotApplied]): it read the bound, and the bound
-	// is in a generation this node doesn't hold.
+	// yet ([statelog.ReanchorNotApplied], [statelog.ErrFloorAhead]): it read
+	// the bound, and the bound is in a generation this node doesn't hold.
 	Behind bool
 
 	Err error
@@ -259,7 +259,10 @@ func (e *ReadmissionUnjudged) Remedy() statelog.GateRemedy {
 			Detail: fmt.Sprintf("this node hasn't applied the fleet's re-anchor of %s "+
 				"yet, so it can't judge the readmission of %s there and wrote "+
 				"nothing: ask a node that has applied it, or ask here again once "+
-				"this node has", e.Log, e.Node),
+				"this node has. %s can't be that node while it's evicted. Where no other "+
+				"is left, %s can't be counted again before you re-anchor the log here, "+
+				"and that gives up what was written since the re-anchor this node hasn't "+
+				"applied, %s's records too", e.Log, e.Node, e.Node, e.Node, e.Node),
 		}
 	}
 	return statelog.GateRemedy{

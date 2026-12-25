@@ -152,7 +152,7 @@ func (n *node) engine() (syscall.WaitStatus, report, error) {
 }
 
 // wait has a caretaker stand in for the engine until the next one is due, this process is
-// asked to stop, or somebody has the node restarted, which that one was told. One that can't
+// asked to stop, or somebody has it started now, which that one was told. One that can't
 // be started, or ends without a word, leaves the wait as long as it is.
 func (n *node) wait(w Waiting) {
 	due, letGo := n.until(context.Background(), w.Next)

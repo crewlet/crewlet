@@ -35,7 +35,7 @@ Secrets and lists their metrics; it never patches or updates a pod.
 **A box pod runs the plain box image and the engine drives it over exec.**
 The pod's one container sleeps out the pod's deadline; nothing of Crewlet runs
 in it. Every command, read and write is one `pods/exec` of the same argv, a
-`/bin/sh` frame that reads its script from the first line of stdin, the rest
+`/bin/sh` frame that reads its script from the start of stdin, the rest
 of stdin a write's bytes, so no command, path or credential reaches the API
 server's URL or its audit log. Reads and writes use only `sh`, `cat`, `dd`,
 `wc`, `stat`, `mv`, `mkdir`, `rm` and `/proc`. A read names the file it opened

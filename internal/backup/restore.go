@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"hash"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,9 +29,9 @@ import (
 // or SHA-256 differs from what the backup recorded. Nothing is restored.
 var ErrUnverified = errors.New("restore: the backup does not verify")
 
-// ErrIncompatible refuses a backup a newer build wrote: its manifest carries a
-// field, a store copy a schema version, or a state log this build does not
-// know. Restore it with the build that took it or a newer one.
+// ErrIncompatible refuses a backup holding what this build does not know: a
+// manifest field, a store copy's schema version or a state log. Restore it with
+// the build that took it.
 var ErrIncompatible = errors.New("restore: this build cannot restore the backup")
 
 // Progress receives one line per step a restore finishes, for a person
@@ -52,8 +51,6 @@ func (p Progress) Say(format string, args ...any) {
 type Verified struct {
 	dir      string
 	manifest Manifest
-	// retired is the logs [compatible] found this build has retired.
-	retired []string
 }
 
 // Dir is the backup directory.
@@ -61,18 +58,6 @@ func (v Verified) Dir() string { return v.dir }
 
 // Manifest is what the backup holds.
 func (v Verified) Manifest() Manifest { return v.manifest }
-
-// Retired is every state log the backup places that this build has retired, in
-// order. A restore needs none of them and puts none of their streams back.
-func (v Verified) Retired() []string { return v.retired }
-
-// Streams is every stream snapshot a restore puts back: the backup's, less the
-// [Verified.Retired] logs'.
-func (v Verified) Streams() []StreamArtifact {
-	return slices.DeleteFunc(slices.Clone(v.manifest.Streams), func(s StreamArtifact) bool {
-		return slices.Contains(v.retired, s.Name)
-	})
-}
 
 // restoreConcurrency is how many objects a restore verifies or writes at once.
 // Thirty-two, the backup's own depth ([backupFetchConcurrency]) for the same
@@ -92,12 +77,8 @@ func Verify(ctx context.Context, dir string, logs []string, progress Progress) (
 	}
 	progress.Say("read %s: taken %s on %s by engine %s", ManifestName,
 		m.TakenAt.Format("2006-01-02T15:04:05Z07:00"), m.NodeID, versionOf(m))
-	retired, err := compatible(m, logs)
-	if err != nil {
+	if err := compatible(m, logs); err != nil {
 		return Verified{}, err
-	}
-	for _, stream := range retired {
-		progress.Say("leaving out %s: this build has retired that state log", stream)
 	}
 	if err := verifyStores(ctx, dir, m, progress); err != nil {
 		return Verified{}, err
@@ -108,7 +89,7 @@ func Verify(ctx context.Context, dir string, logs []string, progress Progress) (
 	if err := verifyObjects(ctx, dir, m, progress); err != nil {
 		return Verified{}, err
 	}
-	return Verified{dir: dir, manifest: m, retired: retired}, nil
+	return Verified{dir: dir, manifest: m}, nil
 }
 
 // ReadManifest is dir's manifest, decoded strictly as [Verify] reads it, for a
@@ -142,7 +123,7 @@ func parseManifest(where string, body []byte) (Manifest, error) {
 	var m Manifest
 	if err := dec.Decode(&m); err != nil {
 		return Manifest{}, fmt.Errorf("%w: %s records something this build does not know "+
-			"(%w); it was written by engine %s, so restore it with that build or a newer one",
+			"(%w); it was written by engine %s, so restore it with that build",
 			ErrIncompatible, ManifestName, err, versionOf(loose))
 	}
 	return m, nil
@@ -169,54 +150,40 @@ func versionOf(m Manifest) string {
 	return m.EngineVersion
 }
 
-// compatible refuses a newer build's backup, by a schema version or a state log
-// this build does not know, and answers the logs m places that this build has
-// retired. An OLDER backup passes: the engine migrates its copies forward at
-// boot and creates a log it registers and the backup lacks.
-//
-// WHICH OF THE TWO an unregistered log is, the replicated copy's schema says. A
-// log is retired by a migration that deletes its checkpoint (left behind, it
-// would refuse every later backup, [Service.placed]), so a backup that places
-// one lacks that migration, and a newer build's lacks none this build carries.
-func compatible(m Manifest, logs []string) ([]string, error) {
-	behind := false
+// compatible refuses a backup carrying a schema version or a state log this
+// build does not. Any other passes, an OLDER one too: the engine migrates its
+// copies forward at boot and creates a log it registers and the backup lacks.
+func compatible(m Manifest, logs []string) error {
 	for _, st := range m.Stores {
 		if !st.Estate.Valid() {
-			return nil, fmt.Errorf("%w: the manifest names a store copy of estate %q; this build's "+
+			return fmt.Errorf("%w: the manifest names a store copy of estate %q; this build's "+
 				"estates are %s. It was written by engine %s", ErrIncompatible, st.Estate,
 				words.And(store.Estates), versionOf(m))
 		}
 		known, err := store.KnownMigrations(st.Estate)
 		if err != nil {
-			return nil, fmt.Errorf("restore: %w", err)
+			return fmt.Errorf("restore: %w", err)
 		}
-		if foreign := without(st.Migrations, known); len(foreign) > 0 {
-			return nil, fmt.Errorf("%w: its %s store copy is at schema %s, which this build does not "+
-				"carry; it was taken by engine %s, so restore it with that build or a newer one",
+		var foreign []string
+		for _, v := range st.Migrations {
+			if !slices.Contains(known, v) {
+				foreign = append(foreign, v)
+			}
+		}
+		if len(foreign) > 0 {
+			return fmt.Errorf("%w: its %s store copy is at schema %s, which this build does not "+
+				"carry; it was taken by engine %s, so restore it with that build",
 				ErrIncompatible, st.Estate, words.And(foreign), versionOf(m))
 		}
-		if st.Estate == store.EstateReplicated {
-			behind = len(without(known, st.Migrations)) > 0
+	}
+	for domain := range m.Domains {
+		if !slices.Contains(logs, domain) {
+			return fmt.Errorf("%w: it holds a position on the state log %s, which this build "+
+				"does not register; it was taken by engine %s, so restore it with that build",
+				ErrIncompatible, domain, versionOf(m))
 		}
 	}
-	unregistered := without(slices.Sorted(maps.Keys(m.Domains)), logs)
-	if len(unregistered) > 0 && !behind {
-		return nil, fmt.Errorf("%w: it holds a position on the state log(s) %s, which this build "+
-			"does not register; it was taken by engine %s, so restore it with that build "+
-			"or a newer one", ErrIncompatible, words.And(unregistered), versionOf(m))
-	}
-	return unregistered, nil
-}
-
-// without is each of names that is not in known, in names' order.
-func without(names, known []string) []string {
-	var out []string
-	for _, name := range names {
-		if !slices.Contains(known, name) {
-			out = append(out, name)
-		}
-	}
-	return out
+	return nil
 }
 
 // verifyStores checks both store copies a data node's backup carries.

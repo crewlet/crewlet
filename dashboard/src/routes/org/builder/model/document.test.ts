@@ -300,22 +300,6 @@ describe("buildPatch", () => {
     expect(buildPatch(base, cleared)).toEqual({ integrations: { datadog: { route_to: null } } });
   });
 
-  test("a removed GitLab access level is null by handle, and the remaining entries are not resent", () => {
-    const draft = cloneJson(base);
-    const levels = (
-      draft.integrations as { gitlab: { provisioning: { access_levels: Record<string, string> } } }
-    ).gitlab.provisioning.access_levels;
-    delete levels.dev;
-    levels["account-executive"] = "developer";
-    expect(buildPatch(base, draft)).toEqual({
-      integrations: {
-        gitlab: {
-          provisioning: { access_levels: { dev: null, "account-executive": "developer" } },
-        },
-      },
-    });
-  });
-
   test("with no base, every present edited key is named", () => {
     expect(buildPatch(null, { name: "New", units: [{ name: "U" }], other: 1 })).toEqual({
       name: "New",

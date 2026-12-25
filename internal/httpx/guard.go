@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -22,6 +23,11 @@ import (
 // not judge, because the network's resolver failed the lookup it needed
 // ([Rule.Public]), is refused with that failure instead, never with this.
 var ErrNotPublic = errors.New("httpx: the address is not on the public internet")
+
+// ErrUnjudged is an address the rule refuses without a verdict: something of this
+// machine's or its network's that the judgement needs could not be read, and the
+// error says what. Every address it needs that for fails until it can be.
+var ErrUnjudged = errors.New("httpx: the address cannot be judged")
 
 // The guarded dialer's bounds. They are the shared transport's own, the ones
 // net/http's default dialer carries, because the guard changes WHICH addresses
@@ -49,6 +55,13 @@ const (
 // An OPERATOR-configured address goes through [Client].
 func Guarded(timeout time.Duration) *http.Client {
 	g := newGuard(&net.Dialer{Timeout: guardDialTimeout, KeepAlive: guardKeepAlive}, onNetwork)
+	return g.wrap(Customized(timeout, g.install))
+}
+
+// GuardedOffHost is [Guarded] for an address a MODEL picks, which reaches this
+// machine by none of its own addresses ([NewOffHostRule]).
+func GuardedOffHost(timeout time.Duration) *http.Client {
+	g := newGuard(&net.Dialer{Timeout: guardDialTimeout, KeepAlive: guardKeepAlive}, offHost)
 	return g.wrap(Customized(timeout, g.install))
 }
 
@@ -86,6 +99,9 @@ type judgement func(ctx context.Context, ip netip.Addr) (bool, error)
 // resolver the dial resolves its name with, so the network's own NAT64
 // prefixes are asked of the network that translates through them.
 func onNetwork(r Resolver) judgement { return NewRule(r).Public }
+
+// offHost is [onNetwork] for an address a model picks.
+func offHost(r Resolver) judgement { return NewOffHostRule(r).Public }
 
 // newGuard builds the dialer, d's settings shared by both of its halves.
 func newGuard(d *net.Dialer, ruleOn func(Resolver) judgement) *guard {
@@ -181,28 +197,24 @@ func (refusing) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // judgeTarget refuses a target a proxy would be asked for when the URL writes
 // its address and that address is not public on this node's network, or
-// cannot be judged there. A host that does not parse as an address is a name,
-// which the proxy resolves: the parse failing is that verdict, not an error to
-// pass on, so only a written address reaches [guard.judgeAddr].
+// cannot be judged there ([judgeWritten]).
 func (g *guard) judgeTarget(ctx context.Context, u *url.URL) error {
-	if ip, err := netip.ParseAddr(u.Hostname()); err == nil {
-		return g.judgeAddr(ctx, ip)
-	}
-	return nil
+	return judgeWritten(ctx, u.Hostname(), g.ruleOn(g.resolver()))
 }
 
-// judgeAddr refuses ip when this node's rule, made on the resolver the guard
-// dials with, finds it not public, or cannot judge it.
-func (g *guard) judgeAddr(ctx context.Context, ip netip.Addr) error {
-	public, err := g.ruleOn(g.resolver())(ctx, ip)
-	switch {
-	case err != nil:
-		return err
-	case !public:
-		return fmt.Errorf("%w: %s", ErrNotPublic, ip)
-	}
-	return nil
+// DialOffHost connects to addr (host:port) where an address of the host's is on
+// the public internet and not this machine's ([NewOffHostRule]), judged at the
+// socket as [Guarded]'s dials are, and refuses it with [ErrNotPublic] otherwise.
+// It is the door for a proxy, which carries another program's bytes and so has no
+// client of its own to guard.
+func DialOffHost(ctx context.Context, network, addr string) (net.Conn, error) {
+	return offHostGuard().dial(ctx, network, addr)
 }
+
+// offHostGuard is the guard [DialOffHost] dials through.
+var offHostGuard = sync.OnceValue(func() *guard {
+	return newGuard(&net.Dialer{Timeout: guardDialTimeout, KeepAlive: guardKeepAlive}, offHost)
+})
 
 // proxyAddr is the address the transport dials for the proxy u, spelled as it
 // spells it: the host and the scheme's port when u names none. A spelling that

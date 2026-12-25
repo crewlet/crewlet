@@ -578,6 +578,80 @@ func TestNodesLeftBehindAnswerEachOthersGates(t *testing.T) {
 	w.agrees()
 }
 
+// AN EVICTION STANDS WHERE A TRIM TOOK AN EARLIER GATE ON THE SAME PEER: a node left behind lands
+// it on an empty subject, over what its rows read of the one before. A node that never read that
+// far is refused, since what the trim took can hold an eviction of its own.
+//
+// Mutation: clear the gate without asking where the log begins.
+func TestAnEvictionStandsWhereATrimTookTheGateBefore(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t, "d")
+	d := w.nodes[3]
+	a.takes("b", false)
+	a.takes("b", true)
+	for _, n := range []*fleetNode{a, b, c} {
+		n.sync()
+	}
+	saved := len(w.log.recs)
+	b.takes("z1", false)
+	b.sync()
+	w.restored(saved)
+	b.goesOn(false)
+	w.trimmedTo(uint64(saved) + 1)
+	w.say("  b is gone for good")
+	d.refusedGate("b", statelog.ReasonBelowFloor, "are gone from the log")
+	d.runner.ObserveFleetGeneration(1)
+	d.refusedGate("b", statelog.ReasonBelowFloor, "are gone from the log")
+	c.takes("b", false)
+	a.reads("b")
+	c.goesOn(false)
+	for _, n := range []*fleetNode{a, d} {
+		n.adoptsFrom("c")
+		n.reads("b")
+	}
+	w.agrees()
+}
+
+// OF TWO GATES ON A GONE PEER AT ONCE, each by a node it left behind, the broker takes one: the
+// other is decided again over it, and the last on the log counts on every node.
+//
+// Mutation: land the eviction whatever the subject holds.
+func TestTwoNodesLeftBehindDecideAboutAPeerInTurn(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ readmits, told bool }{
+		"both evict it":                         {},
+		"one readmits it":                       {readmits: true},
+		"both evict it, told they are left":     {told: true},
+		"one readmits it, told they are behind": {readmits: true, told: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t)
+			saved := len(w.log.recs)
+			b.takes("z1", false)
+			b.sync()
+			w.restored(saved)
+			b.goesOn(false)
+			w.say("  b is gone for good")
+			before := uint64(len(w.log.recs))
+			if tc.told {
+				a.sync()
+				c.sync()
+			}
+			w.log.before = func() { a.takes("b", tc.readmits) }
+			if res := c.takes("b", false); res.Position.Seq != before+2 || len(w.log.recs) != int(before)+2 || res.Rounds != 2 {
+				w.fails("c's eviction landed at %s of %d records in round %d, want it decided again after a's at %d",
+					res.Position, len(w.log.recs), res.Rounds, before+1)
+			}
+			a.reads("b")
+			c.goesOn(false)
+			a.adoptsFrom("c")
+			a.reads("b")
+			w.agrees()
+		})
+	}
+}
+
 // AN OPERATION ASKED TWICE IS TOLD OF A GATE THE PEER DOESN'T APPLY: the one that came between is
 // by a node the peer evicted, and counts for whoever is left behind.
 //

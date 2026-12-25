@@ -227,7 +227,7 @@ func TestABoxKeepsNoIssuedCredentialInItsEnvironment(t *testing.T) {
 			}
 			for how, box := range map[string]Sandbox{"made": made, "taken": taken} {
 				if c, ok := Inner(box).(*containerBox); ok {
-					// What each of its commands is handed beneath its own ([containerBox.envArgs]).
+					// What each of its commands is handed beneath its own ([containerBox.exec]).
 					if !maps.Equal(c.env, map[string]string{"MODE": "strict"}) || !slices.Equal(c.secrets(), handed) {
 						t.Errorf("the box %s hands its commands %v and knows its credentials as %q, want no "+
 							"credential in the one and %q", how, c.env, c.secrets(), handed)

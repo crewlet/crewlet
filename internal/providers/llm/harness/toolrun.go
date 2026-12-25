@@ -93,6 +93,7 @@ func (p *Provider) serveTools(
 		Concurrency:      callConcurrency(m.Concurrency),
 		CallIDMeta:       callIDMeta(p.profile.Requests),
 		RecordsCallsLate: p.profile.Requests != nil && p.profile.Requests.LateCalls,
+		Own:              p.ownTools(ctx),
 	})
 	if err != nil {
 		t.carry.stop()

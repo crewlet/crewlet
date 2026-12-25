@@ -3,6 +3,7 @@ package sqlledger_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -107,6 +108,27 @@ func TestALedgerWithNoDatabaseSaysSo(t *testing.T) {
 	}
 }
 
+// A CLAIM NAMES THE START THAT MADE IT, whose usage days the fire counts in.
+func TestAClaimNamesItsStart(t *testing.T) {
+	t.Parallel()
+	db := open(t)
+	for start := range 2 {
+		if err := db.TakeUsageStart(t.Context(), "node-a", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		minute := schedule.FireMinute{ScopeID: "qa", ScheduleName: "smoke", FireLabel: fmt.Sprint(start)}
+		if ok, err := sqlledger.New(db.SQL()).Claim(t.Context(), schedule.Run{
+			FireKey: schedule.FireKey{FireMinute: minute}, FiredAt: fleettime.New(nil, nil).Started()}); !ok || err != nil {
+			t.Fatalf("the claim answered %v, %v", ok, err)
+		}
+		var by int
+		if err := db.SQL().QueryRowContext(t.Context(), `SELECT usage_id FROM scheduled_runs WHERE fire_label = ?`,
+			minute.FireLabel).Scan(&by); err != nil || by != start+1 {
+			t.Errorf("the fire of start %d names start %d (%v)", start+1, by, err)
+		}
+	}
+}
+
 // TestAClaimAgainstNoTableIsUnknownNotARefusal is the tri-state at the
 // backend's own boundary, for the claim and for the minute read.
 //
@@ -175,7 +197,7 @@ func TestTheStatementsNameTheirColumns(t *testing.T) {
 
 	want := []string{
 		"fire_label", "fired_at", "outcome", "schedule_name", "scheduled_at",
-		"scope_id", "scope_type", "target_handle", "trace_id",
+		"scope_id", "scope_type", "target_handle", "trace_id", "usage_id",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("scheduled_runs columns = %v, want %v — the ledger's statements name the "+

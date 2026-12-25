@@ -1,6 +1,6 @@
 /**
- * Telling a node to restart or to drain, on the screens that offer it: what is sent, what a
- * refusal leaves to do, and how far each node that takes no work has got.
+ * Telling a node to restart, to drain or to start, on the screens that offer it: what is sent,
+ * what a refusal leaves to do, and how far each node that takes no work has got.
  */
 
 import type { ReactNode } from "react";
@@ -12,7 +12,7 @@ import { Router } from "~/app/router.tsx";
 import { AWAY_REASONS, AWAY_STATES, type AwayNode } from "~/contract/fleet.ts";
 import { fmtTime } from "~/lib/format.ts";
 import { SessionReading } from "~/lib/frameSession.ts";
-import { awaySentence, awayWord, notNow, type NodeOp } from "~/lib/nodeAway.ts";
+import { awaySentence, awayWord, notNow, type WorkingNodeOp } from "~/lib/nodeAway.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
@@ -166,13 +166,15 @@ afterEach(() => {
 describe("an order to a node", () => {
   // THE NAME IS SENT TWICE because the engine asks for it, and what nobody chose is not
   // sent: a restart naming a mode comes back in it, and one that waits for nothing ends turns.
+  // A node that works is offered no start, which would do nothing.
   //
   // Mutations: send a drain to the restart's route, `now` whether it is ticked or not, or a
-  // restart without the mode chosen.
+  // restart without the mode chosen; offer every order there is.
   test("goes to its own route with what was chosen and nothing else", async () => {
     let sent = engine([202, away()], [202, away({ mode: "maintenance" })]);
     mount(<Fleet node="core-1" />, two);
     let dialog = await open("Restart");
+    expect(screen.queryByRole("button", { name: /^Start/ })).toBeNull();
     await give(dialog, "Restart");
     expect(sent).toEqual([{ to: "POST /fleet/restart/core-1", with: { confirm: "core-1" } }]);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -330,15 +332,16 @@ describe("an order to a node", () => {
 
 describe("a node that takes no work", () => {
   // Mutations: refuse a second restart, which is how one is told not to wait any longer, or a
-  // restart out of a drain; offer a drain to a node that goes down.
+  // restart out of a drain; offer a drain to a node that goes down, or nothing to one that is back.
   test("can be told only what it can still follow, and says why not the rest", async () => {
     const can = (over: Partial<AwayNode>) =>
-      (["restart", "drain"] as NodeOp[]).filter((op) => notNow(op, away(over)) === "");
+      (["restart", "drain"] as WorkingNodeOp[]).filter((op) => notNow(op, away(over)) === "");
     expect(notNow("restart", undefined) + notNow("drain", undefined)).toBe("");
     expect(can({ state: "draining" })).toEqual(["restart"]);
     expect(can({ state: "waiting" })).toEqual(["restart"]);
     expect(can({ state: "gone" })).toEqual([]);
     expect(can({ state: "starting" })).toEqual([]);
+    expect(can({ state: "joining" })).toEqual(["restart", "drain"]);
     expect(can({ state: "gone", overdue: true })).toEqual(["restart", "drain"]);
     expect(can({ state: "failed", failed: FAILED })).toEqual(["restart"]);
     expect(can({ state: "gone", failed: FAILED })).toEqual([]);
@@ -386,7 +389,7 @@ describe("a node that takes no work", () => {
   });
 
   // Mutations: leave one of the engine's states or reasons without words; say an overdue one
-  // starts again.
+  // starts again, of one that starts that it goes down, or of one that runs that it starts.
   test("has words for every state the engine can say", () => {
     for (const reason of AWAY_REASONS) {
       for (const state of AWAY_STATES) {
@@ -401,6 +404,11 @@ describe("a node that takes no work", () => {
     expect(awaySentence(away({ state: "gone", overdue: true }))).toContain("should be back by now");
     expect(awaySentence(away({ state: "folding" }))).toBe("");
     expect(awayWord(away({ reason: "moving" }))).toBe("moving");
+    for (const reason of ["restart", "start"]) {
+      expect(awayWord(away({ reason, state: "starting" }))).toBe("starting");
+      expect(awayWord(away({ reason, state: "joining" }))).toBe("joining");
+    }
+    expect(awayWord(away({ reason: "start", state: "gone" }))).toBe("starting");
   });
 
   // ITS MACHINE IS UP AND ITS ENGINE ISN'T, so nothing else of it is on the screen: why, and
@@ -431,16 +439,16 @@ describe("a node that takes no work", () => {
       "It has failed once, and what runs the node starts it again.",
     );
     const next = await says({ state: "starting", failed: FAILED });
-    expect(next).toContain("restarting");
-    expect(next).not.toContain("no such directory");
+    expect(next).toContain("starting");
+    for (const words of ["restarting", "no such directory"]) expect(next).not.toContain(words);
   });
 
   // WHOEVER HAS PUT IT RIGHT NEEDN'T WAIT FOR THE NEXT TRY, up to five minutes away. Where what
   // runs the node starts the next one, or nothing answers for it any longer, there is nobody
   // to tell, and the engine would refuse it.
   //
-  // Mutations: offer it of either of those, or not where one can; ask it as a restart of a node
-  // that works, which comes back as usual.
+  // Mutations: offer it of either of those, or not where one can; ask for a restart, which ends
+  // an engine that runs by then, or say what a start comes back in as a restart's.
   test("has an engine that can't run started now, where something answers for it", async () => {
     const gone = (over: Partial<AwayNode>) => () =>
       Promise.resolve(
@@ -461,7 +469,7 @@ describe("a node that takes no work", () => {
       pick(mode, /^Maintenance/);
       await give(dialog, "Start");
       expect(sent).toEqual([
-        { to: "POST /fleet/restart/core-1", with: { confirm: "core-1", mode: "maintenance" } },
+        { to: "POST /fleet/start/core-1", with: { confirm: "core-1", mode: "maintenance" } },
       ]);
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(toastText()).toContain("core-1 is restarting");
@@ -474,6 +482,32 @@ describe("a node that takes no work", () => {
         cleanup();
       }
     }
+  });
+
+  // IT MAY RUN AGAIN BY THE TIME SOMEBODY SAYS SO, and this screen is behind: a node that runs is
+  // what they asked for. In the mode they chose it doesn't run, and what would do that is said.
+  //
+  // Mutations: say it as a refusal either way, or as done either way; leave the screen as it was.
+  test("says so where the engine runs by the time it is to be started", async () => {
+    const runs = {
+      error: "node_running",
+      detail: "the node's engine runs already",
+      hint: "restart the node if its engine is to start again all the same",
+    };
+    let stands = fleet([node("core-2")], [away({ state: "failed", in_flight: 0, failed: FAILED })]);
+    engine([409, runs], [409, runs]);
+    mount(<Fleet node="core-1" />, () => Promise.resolve(stands));
+    const dialog = await open("Start now");
+    pick(within(dialog).getByLabelText("Start it"), /^Maintenance/);
+    await give(dialog, "Start");
+    expect(within(dialog).getByText(/^restart the node/)).toBeDefined();
+
+    pick(within(dialog).getByLabelText("Start it"), "Same as the last try");
+    stands = fleet([node("core-1"), node("core-2")]);
+    await give(dialog, "Start");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(toastText()).toContain("core-1 runs already");
+    expect(await screen.findByRole("button", { name: "Restart" })).toBeDefined();
   });
 
   // A RESTART IS OVER IN SECONDS, and a drain that has ended stays as it is for days.

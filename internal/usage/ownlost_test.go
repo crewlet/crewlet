@@ -108,7 +108,7 @@ func TestANodeAwayDuringARestorePublishesEveryDayAgainThroughACrash(t *testing.T
 //
 // Mutations: any record at the sequence counts as this node's, or any of its day's
 // whoever wrote it; one trimmed counts as lost, and every node long away publishes its
-// whole history.
+// whole history; the current life's record is asked about alone.
 func TestOnlyALostRecordOwesEveryDayAgain(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -121,6 +121,14 @@ func TestOnlyALostRecordOwesEveryDayAgain(t *testing.T) {
 		"the log ends below it": {change: func(l *fleetLog) { delete(l.at, l.seq); l.seq-- }, owes: true},
 		"another node's is there": {change: func(l *fleetLog) {
 			l.at[l.seq] = heldRecord{subject: usage.Domain{}.Stream().SubjectPrefix + ".seat.node-ab.2026-09-23.seat-1"}
+		}, owes: true},
+		// THE FILE BEGAN A LIFE MEANWHILE, which has published nothing: the days are an earlier one's.
+		"nothing is there, and a life began": {change: func(l *fleetLog) {
+			delete(l.at, l.seq)
+			l.seq += 10
+			if err := l.own.TakeUsageStart(l.t.Context(), "node-b", time.Time{}); err != nil {
+				l.t.Fatal(err)
+			}
 		}, owes: true},
 		// A DAY OF THIS NODE'S A PEER PUT BACK, at the sequence its own was lost from.
 		"its day is there, written by another node": {change: func(l *fleetLog) {

@@ -107,17 +107,20 @@ func newBoot(bootstrap *config.Bootstrap, nodeID string, failed *failedEngine) (
 	// where it runs seats, the two routes its own boxes dial to this host's
 	// loopback alone ([Probes]); every other path is the mux's own 404 or
 	// 405, which says no more than the mux's 404 does once it serves.
+	refusing := func(orders bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { b.refuse(w, r, orders) }
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", b.serveHealth)
 	mux.HandleFunc("GET /ready", b.serveReady)
 	switch {
 	case ingress:
-		mux.HandleFunc("/", b.refuse)
+		mux.HandleFunc("/", refusing(failed != nil))
 		if failed != nil {
 			b.mountOrders(mux)
 		}
 	case profile.RunsSeats():
-		boxes := thisHostAlone(http.HandlerFunc(b.refuse))
+		boxes := thisHostAlone(refusing(false))
 		mux.Handle(mcpbridge.PathPrefix, boxes)
 		mux.Handle(auth.OTLPPrefix, boxes)
 	}
@@ -136,7 +139,7 @@ func newBoot(bootstrap *config.Bootstrap, nodeID string, failed *failedEngine) (
 	// binds ([PublicListener]): every route outside parties call. Anything
 	// else is the mux's own 404, what [partition] answers there, byte for
 	// byte.
-	refused := posture(http.HandlerFunc(b.refuse))
+	refused := posture(refusing(false))
 	b.public = servedOn(bootstrap, true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !ingress || !auth.Public(r.URL.Path) {
 			httpjson.NoRoute(w, r)
@@ -242,7 +245,9 @@ func (b *Boot) serveReady(w http.ResponseWriter, _ *http.Request) {
 // dial on a node that runs seats, served to this host's loopback alone
 // ([Probes]), so a box whose run outlived the last process calls back while it
 // restarts. No caller waits for a route that will never be there.
-func (b *Boot) refuse(w http.ResponseWriter, r *http.Request) {
+//
+// orders is whether the listener takes an administrator's ([Boot.mountOrders]).
+func (b *Boot) refuse(w http.ResponseWriter, r *http.Request, orders bool) {
 	// DEBUG, not info: a vendor holding a delivery retries it, and a line per
 	// retry for the whole of a long boot is noise. The path only, never the
 	// query, which is where a Confluence Cloud delivery carries its token —
@@ -251,7 +256,7 @@ func (b *Boot) refuse(w http.ResponseWriter, r *http.Request) {
 	log.DebugContext(r.Context(), "api_refused_before_serving", "code", code, "method", r.Method,
 		"route", loggedRoute(r.URL.Path))
 	if browses(r) {
-		b.servePage(w, r)
+		b.servePage(w, r, orders)
 		return
 	}
 	httpjson.UnavailableWith(w, code, httpjson.RetrySeconds(b.retryAfter()), detail)

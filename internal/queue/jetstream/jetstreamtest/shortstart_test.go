@@ -22,16 +22,29 @@ import (
 	"github.com/crewlet/crewlet/internal/shortcopy"
 )
 
+// runsOthers is the process that runs each member but member, by raft peer id.
+func (c *Cluster) runsOthers(member int) map[string]string {
+	out := map[string]string{}
+	for i, cfg := range c.Configs {
+		if i != member {
+			out[raftpeer.IDOf(cfg.ServerName)] = cfg.Process
+		}
+	}
+	return out
+}
+
 // ONE RESTART HEALS TWO SHORT COPIES. While both members run, neither copy is refilled, since
 // the other is one of the two that would stay. Both alarms name the member that holds less,
 // though it comes second by name, and that one may stop: no other lacks anything of its copy.
 // Restarted, it starts empty and is filled by the whole member, with its alarm raised from the
 // first moment on; then the other is refilled with nothing restarted. Each of the three leads
-// afterwards, and every claim is still held.
+// afterwards, and every claim is still held. Its answers name the process that runs it, before
+// and after.
 //
 // NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
 //
-// Mutation: empty nothing in shortcopy's fill, and both stay short; or name the first by name.
+// Mutation: empty nothing in shortcopy's fill, and both stay short; or name the first by name;
+// or leave the process out of what the server says of itself.
 func TestOneRestartHealsTwoShortCopies(t *testing.T) {
 	const bucket, stream, claims, whole, fuller, poorer = "healed_claims", "KV_healed_claims", 50, 0, 1, 2
 	c := StartCluster(t, 3, js.Config{SyncAlways: true, RefillSettled: time.Second})
@@ -89,13 +102,19 @@ func TestOneRestartHealsTwoShortCopies(t *testing.T) {
 	for _, member := range []int{fuller, poorer} {
 		await(fmt.Sprintf("member %d to say that the other is short too", member), says(member, "have short copies: restart member "+name(poorer)))
 	}
-	for member, want := range map[int]map[string][]string{poorer: {}, fuller: {stream: {name(poorer)}}} {
-		if lacking, silent, err := queues[member].OthersLack(t.Context()); err != nil || len(silent) > 0 || !maps.EqualFunc(lacking, want, slices.Equal) {
-			t.Errorf("before it stops, member %d finds that the others lack %v (%v), with no answer from %v; want %v", member, lacking, err, silent, want)
+	othersLack := func(when string, member int, want map[string][]string) {
+		t.Helper()
+		lacking, heard, err := queues[member].OthersLack(t.Context())
+		if err != nil || !maps.Equal(heard, c.runsOthers(member)) || !maps.EqualFunc(lacking, want, slices.Equal) {
+			t.Errorf("%s, member %d finds that the others lack %v (%v), having heard %v; want %v from %v",
+				when, member, lacking, err, heard, want, c.runsOthers(member))
 		}
 	}
+	othersLack("before one stops", poorer, nil)
+	othersLack("before one stops", fuller, map[string][]string{stream: {name(poorer)}})
 
 	c.StopMember(poorer)
+	c.Configs[poorer].Process = name(poorer) + ":2"
 	c.restartServer(t, poorer)
 	if short := c.Servers[poorer].ShortCopies(); len(short) != 1 || !strings.HasPrefix(short[0].Refill, "being refilled since") {
 		t.Errorf("the member has just started with an empty copy, and its alarm says %+v", short)
@@ -108,6 +127,7 @@ func TestOneRestartHealsTwoShortCopies(t *testing.T) {
 			t.Errorf("member %d's copy is whole, and nothing of the old one was kept", member)
 		}
 	}
+	othersLack("with every copy whole", fuller, nil)
 	held := late
 	for i := range claims {
 		held = append(held, fmt.Sprint("claim", i))

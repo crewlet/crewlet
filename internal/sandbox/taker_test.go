@@ -1617,9 +1617,7 @@ func TestATakeStampsTheTenureItReservesItsPlaceUnder(t *testing.T) {
 				"%d the take began under", again, first.Epoch)
 		}
 		close(scrub.gate)
-		if err := <-collected; err == nil {
-			t.Fatal("the refused resume was acknowledged")
-		}
+		spentByAFailedResume(t, <-collected)
 		rig.awaitKeeps()
 
 		got := rig.get("t1").Capture

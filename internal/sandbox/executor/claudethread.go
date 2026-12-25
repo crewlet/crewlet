@@ -1511,6 +1511,29 @@ func (l threadLine) IsVirtual() (bool, error) {
 	return wireBool("isVirtual", raw)
 }
 
+// ModOutput reports whether a reply is, or may be, a MOD'S OWN rather than what
+// the model answered a request: a plugin's module can answer a step in the
+// model's place, written as an ordinary reply under the model's name with
+// `answeredWithoutRequest` and `isUnmetered` true, and put text of its own ahead
+// of a request's reply, with `isUnmetered` alone (2.1.330). False where both are
+// absent or false; an error where one is no boolean.
+func (l threadLine) ModOutput() (bool, error) {
+	for _, mark := range []struct {
+		key string
+		raw json.RawMessage
+	}{
+		{"answeredWithoutRequest", l.facts().answeredWithoutRequest}, {"isUnmetered", l.facts().isUnmetered},
+	} {
+		if mark.raw == nil {
+			continue
+		}
+		if set, err := wireBool(mark.key, mark.raw); set || err != nil {
+			return set, err
+		}
+	}
+	return false, nil
+}
+
 // PutsBack reports whether a user record carries `rowsAheadOfPutBack`, rows
 // 2.1.330's walk puts back ahead of it under foamy_spring (Etn @321995710,
 // `rowsAheadOfPutBack===void 0`), whatever the key holds, null included;
@@ -2332,7 +2355,7 @@ var _ mainThreadHarness = ClaudeCode{}
 // readMainThread is Claude Code's read of the main thread of ask's session in
 // box, in the order mainthread.go's file comment states. The release and the saved
 // compaction mark the count alone: takes asked are read in the walk all the
-// same, the chain first on each line, unless no walk could decide one
+// same, the chain first on each line, unless a hook record cannot name them all
 // ([unreadTakes]), and so is the newest summary ([claudeSummaryReading]). A
 // count marked before the walk leaves no estimate of the next request, so the
 // floor reads the copy's last request's input.

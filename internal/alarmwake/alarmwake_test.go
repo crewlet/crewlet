@@ -3,6 +3,7 @@ package alarmwake_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -378,11 +379,14 @@ func TestAnAlarmInstanceIsNamedByItsAlarmAndLog(t *testing.T) {
 // evaluation wake each granted seat twice, under ids of their own so the inbox
 // and the completion ledger do not collapse the second into the first, each
 // wake naming its server in its metadata, its subject, its prompt and its origin.
+// The server is what it is about, and the node only who judged it: one every data
+// node finds down is no node's fault.
 //
 // Mutation: drop the entry from the transition's id, and the wake ids collide;
 // from the metadata or [alarmwake.InstanceID], and the prompt or the origin
 // cannot say which server; call every entry a model entry, and the prompt
-// misnames it.
+// misnames it; say it stands on the node, in the prompt, the subject or what a run
+// at work is told, and each is red.
 func TestAPerEntryAlarmWakesPerEntryAndNamesIt(t *testing.T) {
 	t.Parallel()
 	clock := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
@@ -410,11 +414,15 @@ func TestAPerEntryAlarmWakesPerEntryAndNamesIt(t *testing.T) {
 			if got := r.Metadata[alarmwake.EntryField]; got != tr.Entry {
 				t.Errorf("%s's wake names the entry %q, want %q", r.To.Handle, got, tr.Entry)
 			}
-			if !strings.Contains(r.Subject, tr.Entry) {
-				t.Errorf("the subject %q does not name %s", r.Subject, tr.Entry)
+			if want := "mcp_server_failing fired (" + tr.Entry + ", judged on node-a)"; r.Subject != want {
+				t.Errorf("the subject is %q, want %q", r.Subject, want)
 			}
-			if body := prompt.Build(r.Inbound, nil); !strings.Contains(body, "for the MCP server `"+tr.Entry+"`") {
-				t.Errorf("the prompt does not name the server %s:\n%s", tr.Entry, body)
+			if body := prompt.Build(r.Inbound, nil); !strings.Contains(body, "**Alarm:** `mcp_server_failing` for "+
+				"the MCP server `"+tr.Entry+"`, as node `node-a` judged it\n") {
+				t.Errorf("the prompt does not say it is the server %s's:\n%s", tr.Entry, body)
+			}
+			if told := fmt.Sprint(r.Happened); !strings.Contains(told, "{About "+tr.Entry+"} {Judged on node-a}") {
+				t.Errorf("a run at work is told %s, want what it is about and who judged it", told)
 			}
 			if want := "mcp_server_failing:" + tr.Entry; r.Origin.ID != want {
 				t.Errorf("the wake's origin is %q, want %q", r.Origin.ID, want)

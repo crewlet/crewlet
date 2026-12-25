@@ -134,6 +134,8 @@ const (
 	nodeCodeInvalid       nodeOrderCode = "invalid"
 	nodeCodeStarting      nodeOrderCode = "starting"
 	nodeCodeRestarting    nodeOrderCode = "restarting"
+	nodeCodeRunning       nodeOrderCode = "running"
+	nodeCodeDrained       nodeOrderCode = "drained"
 	nodeCodeStopping      nodeOrderCode = "stopping"
 	nodeCodeOthersAway    nodeOrderCode = "others_away"
 	nodeCodeNeeded        nodeOrderCode = "needed"
@@ -154,6 +156,8 @@ var nodeOrderRefusals = map[nodeOrderCode]error{
 	nodeCodeInvalid:        ErrInvalidNodeOrder,
 	nodeCodeStarting:       ErrNodeStarting,
 	nodeCodeRestarting:     ErrNodeRestarting,
+	nodeCodeRunning:        ErrNodeRunning,
+	nodeCodeDrained:        ErrNodeDrained,
 	nodeCodeStopping:       ErrNodeStopping,
 	nodeCodeUndecided:      ErrNodeUndecided,
 	nodeCodeAnotherProcess: ErrNodeRestarted,
@@ -176,6 +180,15 @@ var (
 	// can't be believed: whether the node took it isn't known.
 	ErrNodeUnanswered = errors.New("engine: the node was told and gave no answer")
 )
+
+// nodeRestarts is an order for a node that is down for a restart, with what the record has of it.
+type nodeRestarts struct{ entry coord.NodeAway }
+
+func (n *nodeRestarts) Error() string {
+	return fmt.Sprintf("%v: %s restarts, and is down now", ErrNodeNotRunning, n.entry.Node)
+}
+
+func (n *nodeRestarts) Unwrap() error { return ErrNodeNotRunning }
 
 // nodeReplyFor is the reply that says err.
 func nodeReplyFor(err error) nodeReply {
@@ -213,6 +226,8 @@ func (r nodeReply) result() (coord.NodeAway, error) {
 		return coord.NodeAway{}, r.Needs
 	case r.Code == nodeCodeWouldNotStart && r.Fails != nil:
 		return coord.NodeAway{}, r.Fails
+	case known && r.Detail == refusal.Error(): // Which is all that it says.
+		return coord.NodeAway{}, fmt.Errorf("%w (%s)", refusal, r.Node)
 	case known:
 		return coord.NodeAway{}, fmt.Errorf("%w (%s: %s)", refusal, r.Node, r.Detail)
 	}
@@ -316,7 +331,7 @@ func (d nodeOrderDesk) answer(ctx context.Context, raw []byte, taken *signedask.
 	return nodeReply{Request: req.ID, Entry: &entry}
 }
 
-// FleetNodes is the fleet's nodes as an operator tells them to restart or drain.
+// FleetNodes is the fleet's nodes as an operator tells them what to do ([NodeOps]).
 type FleetNodes struct{ e *Engine }
 
 // FleetNodes is this engine's side of it. Every node has one.
@@ -336,12 +351,12 @@ type AwayNode struct {
 	Mode string `json:"mode,omitempty"`
 
 	// By, ByKind and OperatorID are who asked, and empty where nobody did: the node
-	// was stopped by what runs it.
+	// was stopped or started by what runs it, or its engine failed.
 	By         string        `json:"by,omitempty"`
 	ByKind     iam.ActorKind `json:"by_kind,omitempty"`
 	OperatorID string        `json:"operator_id,omitempty"`
 
-	// Since is when the node was told.
+	// Since is when the node was told, its engine first failed, or what runs it started it.
 	Since time.Time `json:"since"`
 
 	// InFlight is how much work a draining node waits for, and Waits says what a
@@ -429,35 +444,35 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
 	defer cancel()
 	process, err := f.answering(ctx, node)
+	if down, is := errors.AsType[*nodeRestarts](err); is && order.Op == NodeStart && order.Mode == "" {
+		return down.entry, nil // It does so already.
+	}
 	if err != nil {
 		return coord.NodeAway{}, err
 	}
 	return f.ask(ctx, node, process, order)
 }
 
-// answering is the process that answers for node now: the one its presence names, and for a
-// node that holds none, because it drains or its engine failed, the one on the record.
+// answering is the process that answers for node now: the one its presence names, or for a
+// node that starts, drains or whose engine failed, the one on the record.
 func (f *FleetNodes) answering(ctx context.Context, node string) (string, error) {
-	live, err := f.e.FleetBroker().livePresence(ctx)
+	at, err := f.e.whereIs(ctx, node)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
 	}
-	if n, ok := live[node]; ok {
-		return n.owner, nil
-	}
-	away, err := f.e.nodesAway(ctx)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
-	}
-	switch n, ok := away.Of(node); {
-	case !ok || !n.Standing(f.e.FleetTime()):
+	switch n := at.entry(); {
+	case n == nil && at.held != nil:
+		return at.held.Owner, nil
+	case n == nil:
+		return "", fmt.Errorf("%w: %s", ErrNodeNotRunning, node)
 	case n.State != coord.AwayGone:
 		return n.Boot, nil
-	case n.Failed != nil:
+	case n.Failed != nil || n.Reason == coord.AwayStart:
 		return "", fmt.Errorf("%w: the engine of %s failed, and what runs that node starts it again",
 			ErrNodeNotRunning, node)
+	default:
+		return "", &nodeRestarts{entry: *n}
 	}
-	return "", fmt.Errorf("%w: %s", ErrNodeNotRunning, node)
 }
 
 // ask passes order to process, which answers for node, and reads its answer within ctx.
