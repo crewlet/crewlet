@@ -32,8 +32,7 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 	rows, _ := c.log.fleet.Positions(ctx)
 	unread := func(err error, other *runningLog) error {
 		return reanchorUnread(err, "whether a peer already re-anchored %s couldn't be read, "+
-			"and a second node re-anchoring %s would leave the two unable to adopt from each other. "+
-			"Check the broker and re-run", other.spec.Name, on.spec.Name)
+			"and a second node re-anchoring %s would leave the two unable to adopt from each other", other.spec.Name, on.spec.Name)
 	}
 	created, offLog := map[string]time.Time{}, map[string]bool{}
 	for _, running := range c.log.running() {
@@ -64,8 +63,7 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 			stands := peers[peer]
 			holds, err := peerHoldsPast(ctx, on, rows, peer)
 			if err != nil {
-				return nil, reanchorUnread(err, "whether %s holds records %s lost couldn't be read. "+
-					"Check the broker and re-run", peer, on.spec.Name)
+				return nil, reanchorUnread(err, "whether %s holds records %s lost couldn't be read", peer, on.spec.Name)
 			}
 			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
 				Behind: c.log.aheadOf(rows, peer, created), Level: stands.level, Deleted: stands.deleted,

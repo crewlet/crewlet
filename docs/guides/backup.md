@@ -292,8 +292,9 @@ anyway.
    converge; see [graceful shutdown](../concepts/agent-runtime.md#graceful-shutdown).
 3. **Copy, per node:** `store.path` and, on a node with the `data` role,
    `store.replicated_path`, each **with its `-wal` sidecar** (`-shm` and
-   `.lock` are transient), and `stream.store_dir` for every embedded member,
-   all from one instant so local, replicated and shared state tell one story.
+   `.lock` are transient; leave [`<store.path>.start`](#restoring-by-hand) out),
+   and `stream.store_dir` for every embedded member, all from one instant so
+   local, replicated and shared state tell one story.
    On the default `nats` object store the files are a stream, so
    `stream.store_dir` carries them.
 4. **Copy the bucket, on `s3`:** the objects under the configured prefix's
@@ -335,13 +336,10 @@ that does not verify:
   catch corruption and truncation, not tampering: whoever can write the backup
   directory can rewrite the manifest too, so keep it as you keep the secret
   store.
-- **Version.** A manifest field, a store schema version or a state log this
-  build does not know is a newer build's: the restore is refused naming the
-  engine version that took the backup. Restore it with that build or a newer
-  one. An older backup restores, and the engine migrates its copies forward
-  when it starts. A state log the older build kept and this one has retired is
-  left out, and the restore names it: a migration drops its rows, and nothing
-  reads its records.
+- **Version.** A backup holding a manifest field, a store schema version or a
+  state log this build does not know is refused, naming the engine version that
+  took it: restore it with that build. Any other backup restores, an older
+  build's too, and the engine migrates its copies forward when it starts.
 - **Fit.** The node's id (`node.id`, else `CREWLET_NODE_ID`) must be the
   backed-up node's (the manifest's `node_id`), and its `secrets.keys` must hold
   every key the backed-up node held, with the same material: the manifest's
@@ -359,6 +357,8 @@ id (its positions and backup point in the register), so the trim counts it as a
 node that stopped: evict it ([`crewlet retention evict`](retention.md#eviction))
 once the restored node runs. A member of a clustered broker is placed by name
 and is restored by hand under its own id.
+The usage it published under the old id stays there and counts once: what the node does
+from then on counts under the new one.
 
 **It refuses a node that already holds a company**, naming what it holds: a
 store file at `store.path` or the replicated path, a stream it would replace,
@@ -373,19 +373,18 @@ forced restore replaces depends on whose broker it is:
   engine names its own (`CREWLET_…`, `KV_crewlet_…`, `OBJ_crewlet_…`), and
   never any other.
 
-The refusal and the dry run list every stream the broker holds that the restore
-does not put back, saying which `-force` deletes and which it leaves untouched.
+The refusal and the dry run list every stream the broker holds that the backup
+does not name, saying which `-force` deletes and which it leaves untouched.
 
 **On an external broker** the streams are shared by every node that dials it:
 stop every one of them before restoring. The restore is refused while any node
 holds a presence lease there, naming it, and the refusal and the progress say
 so. A backup without streams (taken on such a broker) is refused until the
-cluster holds every state log the manifest places (but one this build has
-retired), restored there first.
+cluster holds every state log the manifest places, restored there first.
 
 **`-dry-run`** verifies the whole backup (every byte is read and hashed) and
 that it fits the node, reports what the restore would replace and the streams
-it would not put back, and fails where the restore would. It writes
+the backup does not name, and fails where the restore would. It writes
 nothing, opens no bucket and restores no stream; to see what the broker holds
 it starts the node's own broker when its store directory holds anything, or
 dials the external one.
@@ -409,10 +408,10 @@ It restores, a line of progress for each step:
    and one the bucket already holds at that size is left (a key never names
    other bytes). On `nats` they ride the `OBJ_crewlet_files` snapshot.
 3. **The streams**: with `-force`, the streams named above are deleted first;
-   then every snapshot but a retired state log's goes into the node's broker
-   (its own on `stream.store_dir`, or the external cluster `stream.url` dials),
-   each with the configuration it recorded, so every log keeps its identity, and
-   each checked to end where its snapshot ended. The node's own broker stores them
+   then every snapshot goes into the node's broker (its own on
+   `stream.store_dir`, or the external cluster `stream.url` dials), each with
+   the configuration it recorded, so every log keeps its identity, and each
+   checked to end where its snapshot ended. The node's own broker stores them
    without an fsync per write, whatever `stream.sync` says, and the whole
    `stream.store_dir` is synced once they are in, before the marker goes.
    nats-server ends a stream restore whose next chunk it has not taken within
@@ -587,19 +586,21 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
     a node snapshots no stream, so its backup has no last record to read the
     logs to and carries only the objects its copy names: copy the bucket
     (`aws s3 sync`) when the cluster's backup is taken, as the cold path does.
-- **A node's usage history never shrinks under a restore.** A fleet restore
-  puts one node's store beside another node's streams, so a restored event log
-  can stop before records its usage publisher sent after that copy, and the
-  first start derives again the days its watermark names (most often today or
-  yesterday). No day is published below what the fleet already holds: each
-  figure goes out at the larger of the node's log count and the fleet's, the
-  node logs `usage_rederive_short` once, and no day is derived until the usage
-  applier has replayed the usage log to its end. A node started with an empty
-  store gets the same protection, for the day it runs in and a day a
-  redelivered custody batch names. What the log lost is not recovered: a figure
-  the fleet held more of counts the node's new rows only once its own count
-  passes it. See
-  [Replication](replication.md#the-compacted-domain-each-data-nodes-day).
+- **A restored node's usage counts beside what it published before.** A fleet
+  restore puts one node's store beside another node's streams, so the restored event
+  log can stop before days the node already published, and a node started with an empty
+  store has none of them. Its published days stay as the fleet holds them, and what it
+  does from its first start on counts in days of its own, so neither hides the other
+  ([a node's usage days follow its
+  file](replication.md#a-nodes-usage-days-follow-its-file)). What is lost is what the
+  old store held and had not published yet: up to 15 seconds of a node that crashed,
+  nothing after an orderly stop. A node can tell a restored store from its own only by
+  `<store.path>.start`, which no `crewlet backup` holds. **A copy of the whole data
+  directory or volume takes that file along**, so after putting one back delete it before
+  the first start. Left there, the node still notices when the usage log holds newer days
+  of its own, but not when the broker's directory came back with it. If another node then
+  puts a later day back, what this node does on that day is hidden, up to what the day
+  held before.
 - **Config converges on its own.** The current revision's payload rides the
   coordination store beside the activation pointer, so a node restored with a
   stale store picks up the live revision; `crewlet config export` from any
@@ -755,6 +756,9 @@ An **atomic** volume or filesystem snapshot (LVM, ZFS, btrfs, EBS) capturing
 after a power loss (WAL replay on the store, unacked work redelivered from the
 mailboxes). A non-atomic copy of a live tree is **not** this and gets no such
 guarantee.
+
+Delete [`<store.path>.start`](#restoring-by-hand) from what you put back, before
+its first start.
 
 Treat snapshots as defense in depth: restoring one is crash recovery, the
 least-proven surface of a pre-1.0 database engine, and the store's vendor

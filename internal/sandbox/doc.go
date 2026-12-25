@@ -354,8 +354,8 @@
 //
 // # Holding a refused resume
 //
-// A refusal of this node's models is held in memory (ADR-0064); a seat's budget
-// on the row, by a fleet-time deadline (ADR-0203).
+// Model limits are held in memory (ADR-0064); a seat's budget and a failed
+// resume's wait on the row, by a fleet-time deadline (ADR-0203).
 //
 // # Holding a run open
 //

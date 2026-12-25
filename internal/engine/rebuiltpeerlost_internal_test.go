@@ -47,12 +47,13 @@ func TestAPeerLostAfterReanchoringARebuiltLogIsEvictedOverTheRowsItLeft(t *testi
 }
 
 // A LOST PEER WHOSE RECORD A TRIM LEFT IS GONE PAST with the force flag, since the log takes no
-// eviction from the node it left behind. The record and the answer name it: with what its row
+// eviction from the node it left behind, and what it wrote there with the discard flag, since it
+// still counts. The record and the answer name it: with what its row
 // said, and where it has none with all it can hold, up to the log's end.
 //
 // The retention report shows it on the new log until then, to the node it left behind.
 //
-// Mutation: name the peers with a row alone.
+// Mutations: name the peers with a row alone; let the force flag give its records up.
 func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 	t.Parallel()
 	for name, published := range map[string]bool{"its row is there": true, "it has no row": false} {
@@ -77,8 +78,15 @@ func TestAPeerLostOnATrimmedRebuiltLogIsGonePast(t *testing.T) {
 				report.Nodes[at].Domains[running.domain.Name()].GenerationState != statelog.GenerationAhead) {
 				t.Errorf("the retention report's nodes are %+v, want node-x ahead on the new log", report.Nodes)
 			}
-			plan, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: running.spec.Name, By: reanchorOperator,
-				Force: true, Confirm: statelog.ConfirmationOf(view.CreatedAt)})
+			ask := ReanchorRequest{Stream: running.spec.Name, By: reanchorOperator,
+				Force: true, Confirm: statelog.ConfirmationOf(view.CreatedAt)}
+			if plan, err := e.Reanchor(t.Context(), ask); !errors.Is(err, statelog.ErrReanchorRefused) ||
+				!strings.Contains(err.Error(), `by "node-x"`) || view.Discards == nil || view.Discards.Writer != "node-x" {
+				t.Fatalf("forced alone the reanchor answers %+v, %v beside %+v, want node-x's records asked about",
+					plan, err, view.Discards)
+			}
+			ask.Discard = true
+			plan, err := e.Reanchor(t.Context(), ask)
 			if err != nil || plan.Generation != 2 {
 				t.Fatalf("the forced reanchor = %+v, %v, want it into generation 2", plan, err)
 			}

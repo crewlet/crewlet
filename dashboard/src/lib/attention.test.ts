@@ -55,19 +55,33 @@ const SETUP_NOTICE: Notice = {
   finding: { id: "f-datadog", title: SETUP_BLOCKER.title, fix: SETUP_BLOCKER.fix.sentence },
 };
 
-/** An alarm's notice, as the engine sends one that has stood past its threshold. */
 /** The engine's words for the kinds these cases raise, as a notice carries them. */
 const ALARM_WORDS: Record<string, { title: string; person: string }> = {
   backup_age: { title: "No recent backup", person: "Take a backup, then schedule them." },
 };
 
+/** An alarm's notice, as the engine sends one that has stood past its threshold. */
 function alarmNotice(kind: string, nodes = ["node-a"]): Notice {
   return {
     class: "engine.alarm",
     subject: { kind: "alarm", name: kind },
+    alarm: kind,
     since: "2026-01-01T10:00:00Z",
     nodes,
     ...ALARM_WORDS[kind],
+    finding: null,
+  };
+}
+
+/** The notice of an alarm about one model or tool server, which stands on no node. */
+function entryNotice(kind: string, about: "model" | "tool_server", name: string): Notice {
+  return {
+    class: "engine.alarm",
+    subject: { kind: about, name },
+    alarm: kind,
+    since: "2026-01-01T10:00:00Z",
+    title: `It is amiss: ${name}`,
+    person: "What to do about it.",
     finding: null,
   };
 }
@@ -914,10 +928,10 @@ describe("an MCP server's alarms", () => {
       }),
     );
     const byKey = new Map(conditionsToDecide(items).map((i) => [i.id, i]));
-    const signIn = byKey.get("mcp-mcp_oauth_needs_sign_in-linear");
+    const signIn = byKey.get("alarm-mcp_oauth_needs_sign_in-linear");
     expect(signIn?.path).toEqual(["settings", "mcp-tools", "servers", "linear"]);
     expect(signIn?.query).toEqual({ flow: "signin" });
-    expect(byKey.get("mcp-mcp_server_failing-github")?.query).toBeUndefined();
+    expect(byKey.get("alarm-mcp_server_failing-github")?.query).toBeUndefined();
   });
 
   test("each server an alarm stands on is a row in Needs you", () => {
@@ -934,27 +948,34 @@ describe("an MCP server's alarms", () => {
     const decided = conditionsToDecide(items);
     expect(decided.map((i) => i.id).sort()).toEqual(
       [
-        "mcp-mcp_server_failing-github",
-        "mcp-mcp_server_partial-jira",
-        "mcp-mcp_server_waiting_long-atlassian",
-        "mcp-mcp_tools_refused-linear",
+        "alarm-mcp_server_failing-github",
+        "alarm-mcp_server_partial-jira",
+        "alarm-mcp_server_waiting_long-atlassian",
+        "alarm-mcp_tools_refused-linear",
       ].sort(),
     );
+    // THE ENGINE PANEL COUNTS THEM AMONG WHAT IS IN NEEDS YOU, by the alarm each is.
+    expect(decided.map((i) => i.alarm).sort()).toEqual([
+      "mcp_server_failing",
+      "mcp_server_partial",
+      "mcp_server_waiting_long",
+      "mcp_tools_refused",
+    ]);
     const byKey = new Map(decided.map((i) => [i.id, i]));
-    const failing = byKey.get("mcp-mcp_server_failing-github");
+    const failing = byKey.get("alarm-mcp_server_failing-github");
     expect(failing?.severity).toBe("critical");
     expect(failing?.title).toBe("github is not running");
     expect(failing?.path).toEqual(["settings", "mcp-tools", "servers", "github"]);
     expect(failing?.technical).toBe("the engine's measurement of github");
     expect(failing?.at).toBe("2026-01-01T11:50:00Z");
-    const partial = byKey.get("mcp-mcp_server_partial-jira");
+    const partial = byKey.get("alarm-mcp_server_partial-jira");
     expect(partial?.severity).toBe("critical");
     expect(partial?.title).toBe("jira is not running for backend-dev");
     expect(partial?.who).toBe("backend-dev");
-    const waiting = byKey.get("mcp-mcp_server_waiting_long-atlassian");
+    const waiting = byKey.get("alarm-mcp_server_waiting_long-atlassian");
     expect(waiting?.severity).toBe("caution");
     expect(waiting?.title).toBe("atlassian is still waiting for pm's credential");
-    const refused = byKey.get("mcp-mcp_tools_refused-linear");
+    const refused = byKey.get("alarm-mcp_tools_refused-linear");
     expect(refused?.severity).toBe("caution");
     expect(refused?.at).toBeUndefined();
   });
@@ -1018,9 +1039,9 @@ test("a finding is a condition only through its notice, which carries it", () =>
 });
 
 // AN ALARM THAT HAS STOOD REACHES THE ADMINISTRATORS: one row a kind, opening
-// the section that draws it, with the nodes it stands on and since when; an MCP
-// alarm is its server's row and is not drawn twice. One the Advisor has found opens
-// the finding, unless the alarm has a press of its own that ends it.
+// the section that draws it, with the nodes it stands on and since when. One the
+// Advisor has found opens the finding, unless the alarm has a press of its own that
+// ends it.
 test("an alarm that has stood is a condition a person decides", () => {
   const found = (kind: string): Notice => ({
     ...alarmNotice(kind),
@@ -1030,8 +1051,6 @@ test("an alarm that has stood is a condition a person decides", () => {
     input({
       notices: [
         alarmNotice("backup_age", ["node-a", "node-b"]),
-        alarmNotice("llm_sign_in_refused"),
-        alarmNotice("mcp_server_failing"),
         alarmNotice("wal_large"),
         found("volume_low"),
         found("objects_bucket_near_ceiling"),
@@ -1056,12 +1075,46 @@ test("an alarm that has stood is a condition a person decides", () => {
   expect(backup?.spread).toBe(2);
   expect(backup?.technical).toBe("Standing on node-a, node-b.");
   expect(backup?.at).toBe("2026-01-01T10:00:00Z");
-  expect(queue.find((a) => a.id === "alarm-llm_sign_in_refused")?.path).toEqual([
-    "settings",
-    "models",
-  ]);
-  expect(queue.find((a) => a.id === "alarm-mcp_server_failing")).toBeUndefined();
   expect(conditionsToDecide(queue)).toContainEqual(backup);
+});
+
+// ONE MODEL'S OR TOOL SERVER'S ALARM IS A ROW OF ITS OWN, opening that one: two servers
+// down are two rows, each put off by itself. One whose server has its row already, which
+// says more, is not drawn twice, and one that has none is still said. Mutations, each red:
+// one row a kind; draw a server's notice beside its row, or leave it out where it has none;
+// open the section; say it stands on nodes; leave it unable to be put off.
+test("an alarm about one model or tool server is that one's row", () => {
+  const found: Notice = {
+    ...entryNotice("mcp_server_failing", "tool_server", "slack"),
+    finding: { id: "f-slack", title: "It stays down.", fix: "Let Ask Crewlet look." },
+  };
+  const queue = attentionQueue(
+    input({
+      mcpAlarms: [mcpAlarm("mcp_server_failing", "github")],
+      notices: [
+        entryNotice("llm_sign_in_refused", "model", "claude"),
+        entryNotice("mcp_server_failing", "tool_server", "github"),
+        entryNotice("mcp_server_failing", "tool_server", "linear"),
+        found,
+      ],
+    }),
+  );
+  const alarms = queue.filter((a) => a.alarm);
+  expect(alarms.map((a) => [a.id, a.path?.join("/"), a.action]).sort()).toEqual([
+    ["alarm-llm_sign_in_refused-claude", "settings/models/claude", "Open the model"],
+    ["alarm-mcp_server_failing-github", "settings/mcp-tools/servers/github", "Open the server"],
+    ["alarm-mcp_server_failing-linear", "settings/mcp-tools/servers/linear", "Open the server"],
+    ["alarm-mcp_server_failing-slack", "advisor/findings/f-slack", "Open the finding"],
+  ]);
+  const model = alarms.find((a) => a.id === "alarm-llm_sign_in_refused-claude");
+  expect(model?.title).toBe("It is amiss: claude");
+  expect(model?.detail).toBe("What to do about it.");
+  expect(model?.technical).toBeUndefined();
+  expect(model?.spread).toBe(0);
+  expect(alarms.find((a) => a.id === "alarm-mcp_server_failing-github")?.title).toBe(
+    "github is not running",
+  );
+  expect(conditionsToDecide(queue)).toHaveLength(4);
 });
 
 // A SOURCE THE ADVISOR COULD NOT READ IS ONE ROW, saying what it leaves out, so

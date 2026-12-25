@@ -202,13 +202,13 @@ A model request whose connection drops, or that goes unanswered until its client
 
 A request the vendor **refused**, a 429 or a 500, is billed nothing and marks nothing. Nor does a request never sent, its port refused or its host unknown, or one the harness did not send again. On Codex and Grok Build an error the vendor sends inside a reply it had begun is marked too, since they word it as a reply cut off.
 
-Where Crewlet reads that a request was lost: by a field, or where the harness gives none, by its **words**; and the releases either was measured on:
+Where Crewlet reads that a request was lost: by a field, or where the harness gives none, by its **words** or a log line's **form**; and the releases each was measured on:
 
 | Harness | Read from | Measured on |
 |---|---|---|
 | Antigravity CLI | its stream, a reply cut off part-way; **words** of its own log, the rest | 1.5.30 |
 | Claude Code | its stream, the main thread's (`api_retry`, its `error_status`); **words** of its debug log at the `warn` level, the rest, which the run starts for this on these releases alone. Known gap: on any other release, a lost request of a hook of type `prompt` or `agent` in the box's own settings is not marked where it ran on the run's own model, as a `prompt` one does by default | 2.1.310, 2.1.322, 2.1.330 |
-| Codex | **words** of its stream and of its server's log, where the run switches on what its core and its HTTP client say of a retry (`RUST_LOG`) | 0.171.0 |
+| Codex | the **form** of its server's log lines on a retry, which the run switches on for its core and its HTTP client (`RUST_LOG`), and its stream's notice of one; on every release from 0.171.0 | 0.171.0, 0.180.0 |
 | Copilot | its stream's `model.call_failure` (`failureKind`, `statusCode`) | 1.0.129 |
 | Grok Build | **words** of its daemon logs | 2.0.15 |
 | Hermes Agent | **words** of its own warnings, through the run's plugin, on every release that still has them | 0.23.3, 1.0.8, 1.1.0 |
@@ -219,6 +219,7 @@ Where Crewlet reads that a request was lost: by a field, or where the harness gi
 | Qwen Code | its records of requests (`api_error`, its `status_code`); **words** of its debug log, a memory recall's, which the run switches on for this on this release alone (`QWEN_DEBUG_LOG_FILE`) | 0.28.4 |
 
 - **A connection never made reads as one that broke** in Claude Code, Grok Build and Hermes Agent, and in Muse Code's own retries, so there it marks the run as well.
+- **A Codex that words a retry in no form this build knows**, or whose log no longer says when a request is over, marks the run cut, `lost requests not read on this release`, and `spend_unread` names the release: a loss it cannot read is never taken for none.
 - **On any other release** a field is read all the same, and words are not, since another release may word a lost request otherwise. There a run that spent anything is marked cut, `lost requests not read on this release`, whether it lost one or not, and `spend_unread` names the release: every run of a harness read by words, but Hermes Agent's only where its plugin, asking the Hermes that runs, finds that it no longer words a lost request so or no longer lets the plugin hear it, and Claude Code's only where its stream would not say: its subagents made requests, it compacted, it called WebFetch or WebSearch (each asks a model itself), its result charges a model none of its answers named, or a reply came without streaming, as the one after a reply gone quiet does. Run one of these releases, or take the Crewlet build that measured yours. Claude Code's debug log is not kept there either, since it may hold a request's text, nor is Qwen Code's, whose run is marked so only where it started with a memory to recall.
 - **Only the fact is kept**, never a line of a log. Claude Code's and Qwen Code's debug logs and Codex's server log are deleted as the run ends, a teardown included. Where the box's own environment has Qwen Code's log on, its files stay.
 - **A log that is there and cannot be read** marks the run as any record refused does, its cap held all the same.
@@ -259,7 +260,7 @@ A message handed to a run while its model is answering, a person's note or a sub
 
 | Harness | What it does | What says so |
 |---|---|---|
-| Codex | breaks a streamed reply off, or waits for a whole one and throws it away | its server's log, where it writes a line as each request is over (`RUST_LOG`), against its rollouts' `token_usage_record`s: a turn with more lines than records dropped the rest. **Words**, on 0.171.0 alone: on another release the run is marked as a lost request's is |
+| Codex | breaks a streamed reply off, or waits for a whole one and throws it away | its server's log, where it writes a line as each request is over (`RUST_LOG`), against its rollouts' `token_usage_record`s: a turn with more lines than records dropped the rest. Read on every release from 0.171.0 (measured on 0.171.0 and 0.180.0); a log with no such line after a finished turn marks the run `lost requests not read on this release` |
 | Kimi Code | breaks the request off | each agent's `wire.jsonl`: a step ended `interrupted` with no usage, and another begun after it |
 
 Every other harness lets the reply end, and both are charged (measured on the releases [above](#requests-a-harness-lost-and-sent-again)).

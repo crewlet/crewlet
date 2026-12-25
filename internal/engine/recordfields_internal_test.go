@@ -235,6 +235,7 @@ var fieldsRead = map[string][]string{
 		"Record.Code.ChecksFailed: code.checks_failed",
 		"Record.Code.Ejections: code.ejections",
 		"Record.Code: code",
+		"Record.FileEdition: file_edition",
 		"Record.Ledger: ledger",
 		"Record.LedgerElided: ledger_elided",
 		"Record.LedgerUntallied: ledger_untallied",

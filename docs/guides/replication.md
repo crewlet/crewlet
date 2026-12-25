@@ -865,7 +865,8 @@ handed to the data node that keeps its events, and counted in that node's day.
 Every data node applies every data node's days, so any data node answers for the
 fleet, a node that leaves takes nothing with it (its days stay in every peer's
 rows) and a node that joins later replays them from the stream. The node is part
-of the subject, so one node alone derives an object; another writes it only to
+of the subject (by one [life](#a-nodes-usage-days-follow-its-file) of its file), so one
+node alone derives an object; another writes it only to
 put back what the log lost (below). An apply replaces the object's rows, so every
 write is refused where the log holds a record of the object its writer has not
 read. This log keeps no operation ledger: a write whose acknowledgement was lost,
@@ -946,8 +947,9 @@ fleet's where it does not, so a seat since removed from the org chart keeps its
 name in the history even where this node's rows of the day (spend alone, which
 carries no handle) name nobody. A handle never changes, so the fleet's is never
 another seat's, and a label carried this way is not a short derivation.
-A join cannot recover what was lost: a figure the fleet held more of counts the
-node's new rows only once its own count passes the fleet's. The node derives no
+A join cannot recover what was lost, and new rows added to a day the node lost rows
+of would vanish behind the fleet's larger record, so they count in days of their own
+([below](#a-nodes-usage-days-follow-its-file)). The node derives no
 day until its usage applier has replayed the log to its end, so the rows it
 joins with are the fleet's and not a restore's.
 
@@ -976,6 +978,45 @@ unsent, except for its usage totals; a record from a newer build waits for a bui
 reads it; a day whose rows can't be read isn't kept and is named in `usage_day_not_saved`,
 while the others are; and what only one node held is lost with that node's disk until it is on the
 log again.
+
+### A node's usage days follow its file
+
+A node's days are named after its file, not only after its id: each **life** of the file
+is the node id and a random part (`node-a~5f0c9a1e2b3d`), and every total sums them. A
+restart goes on in the same life. A new one begins:
+
+- **When the file isn't the one that ran here last**: a backup was restored, by `crewlet
+  restore` or by hand, or the node starts with an empty store. A random number, new at
+  each start and after each backup, stands in the file and in `<store.path>.start` beside
+  it. No backup takes the second one along, so a restored file doesn't match it. A
+  missing or unreadable one counts as no match: leave it where it is.
+- **When the node id changed**: `node.id` was edited, or the backup was restored with
+  `-rename-node`.
+- **When the log shows a newer file**, as after a whole volume was put back, both numbers
+  with it. Each usage record carries the file's edition, which the node raises in its own
+  file before it publishes. A start whose file is behind its newest record begins a life,
+  and so does one that can't tell: that record is gone from the log, was put back by
+  another node, was trimmed, or needs a newer build.
+
+Every event and schedule fire says which start of the node wrote it, so it counts in
+the life it was written in, once, whatever the file is called later and whatever a clock
+says. A day with rows of two lives is published once for each. The node goes on deriving
+its earlier lives' days too, since work they had not published yet is in its file alone,
+and forgets a life with the last row of it, which its event log keeps for 30 days. The
+node logs `usage_life_began` with the reason.
+
+A life more than needed splits a day into two rows and changes no total. What still
+counts wrong:
+
+| Case | What is wrong |
+|---|---|
+| A whole volume put back with a broker log from the same moment, and another node then puts a later day back | The node's work on that day after its return is hidden, up to what the day held before |
+| Files copied by hand while the engine ran, put back before any other start | The same |
+| A whole volume put back, and a backup taken before the node had caught up with the usage log | The work between the start and that backup can be hidden |
+| The clock was behind when a life began, or at a later start or publish in it | Busy time of a turn that ran or waited across the restore counts twice, by at most as much as the clock was behind |
+| The clock was ahead when a life began | Busy time is missing from the start until the clock is right or the node's first publish, by at most as much as the clock was ahead |
+| One event recorded before the change and again after it | It counts in both lives |
+| A [custody](deployment.md#custody-the-rows-of-a-node-without-data) batch the backup held unsettled | It counts in the earlier life, hidden where that life's day already held more |
 
 History older than 181 days leaves in the same transaction that applies the day
 that makes it old, on every data node alike; there is no sweep.
@@ -1015,10 +1056,9 @@ The decision is [ADR-0020](https://github.com/crewlet/crewlet/blob/main/adr/0020
    [Retention](retention.md). An artefact's manifest names a position per
    domain, and a joiner refuses one that names no position for a domain **it
    runs**, because a checkpoint for a domain the file has no rows for is worse
-   than no artefact at all. That is why adding or retiring a domain is a
-   coordinated upgrade: see
-   [Running a fleet](fleet.md#draining-and-rolling-upgrades), and
-   [above](#adopting-a-peers-copy) for the other direction.
+   than no artefact at all. That is why adding a domain is a coordinated
+   upgrade (see [Running a fleet](fleet.md#draining-and-rolling-upgrades), and
+   [above](#adopting-a-peers-copy) for the other direction).
 
 ### How the byte ceilings are sized
 

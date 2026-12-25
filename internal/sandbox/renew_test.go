@@ -1112,14 +1112,14 @@ func TestARefiresRefusedAnnouncementIsPublishedAgain(t *testing.T) {
 			// owed.
 			store.answer()
 			rig.resumer.failWith(errors.New("the model provider did not answer"))
-			if err := collectAgain(t, rig); err == nil {
-				t.Fatal("the collection whose resume failed was not handed back")
-			}
+			spentByAFailedResume(t, collectAgain(t, rig))
 			if delays := rig.retries.delays(); clocked(rig) ||
-				!slices.Equal(delays, []time.Duration{answerRetryDelay(1)}) {
+				!slices.Equal(delays, []time.Duration{answerRetryDelay(1), resumeRetryBase}) {
 				t.Fatalf("the premise: clocked %v with attempts armed after %v; want the clock gone with the "+
-					"host's answer and the refused announcement still owed", clocked(rig), delays)
+					"host's answer, the refused announcement still owed and the failed resume's next attempt due",
+					clocked(rig), delays)
 			}
+			rig.pastItsWait()
 			// THE HOST'S STORE GOES SILENT AGAIN, and a completion the gate
 			// refuses meanwhile, no clock running, is kept and re-fired once
 			// its condition clears, into a collection that starts the clock

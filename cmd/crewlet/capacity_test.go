@@ -54,8 +54,11 @@ type fakeCapacityNode struct {
 	// restore that the node's rows do not hold, and reanchorDiscard is
 	// whether the transition was asked to discard it.
 	reanchorDiscards bool
-	reanchorGone     bool
-	reanchorDiscard  bool
+
+	// reanchorEvicted is how many records of evicted nodes the answer says it skipped.
+	reanchorEvicted int
+	reanchorGone    bool
+	reanchorDiscard bool
 
 	// reanchorSplitting is why the status says no reanchor is taken here, and
 	// report the retention report it is printed beside, unanswered when nil.
@@ -70,6 +73,9 @@ type fakeCapacityNode struct {
 	// reanchorTakes is how long the transition takes to answer — a node
 	// rebuilding its consumer on a slow metadata group.
 	reanchorTakes time.Duration
+
+	// statusTakes is how long its status does: a node counting a long log.
+	statusTakes time.Duration
 
 	// statusUnread makes the status read answer that the node couldn't read
 	// the window, as a node does while coordination isn't answering.
@@ -139,6 +145,10 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 		reply(w, n.report)
 	})
 	mux.HandleFunc("GET /worklet/retention/reanchor", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("whole") != "true" {
+			t.Errorf("the command asks for %s, want the whole count", r.URL)
+		}
+		time.Sleep(n.statusTakes) //fixedwait:simulated a node that counts for longer than an ordinary call waits
 		body := map[string]any{
 			"stream": r.URL.Query().Get("stream"), "generation": 0,
 			"created_at": "2031-04-02T03:00:00Z",
@@ -188,6 +198,9 @@ func newFakeCapacityNode(t *testing.T) *fakeCapacityNode {
 			answer["gone"] = map[string]any{"from": 31, "to": 35}
 		case n.reanchorDiscard:
 			answer["discarded"] = discardedRecord()
+		}
+		if n.reanchorEvicted > 0 {
+			answer["void_of_evicted"] = n.reanchorEvicted
 		}
 		if r.URL.Query().Get("force") == "true" {
 			answer["given_up"] = []map[string]any{{"node": "node-b", "generation": 2}, {"node": "node-c", "generation": 3}}
@@ -1226,6 +1239,30 @@ func TestAReanchorDoneAgainSaysWhereItGoesOn(t *testing.T) {
 	}
 }
 
+// A REANCHOR THAT SKIPS A GENERATION SAYS WHAT WENT WITH IT: what the operator gave up, in no
+// words of a restore, and how much the evicted nodes had written there.
+//
+// Mutations: call it written after the restore; leave the evicted ones' count out.
+func TestAReanchorSaysWhatItSkipped(t *testing.T) {
+	t.Parallel()
+	for _, which := range []string{"abandoned", "recreated"} {
+		node := newFakeCapacityNode(t)
+		base := bootstrapForURL(t, node.server.URL)
+		node.reanchorCase, node.reanchorCursor, node.reanchorDiscards, node.reanchorEvicted = which, 30, true, 3
+		stdout, _, err := cli(t, "retention", "reanchor", base, "-stream", "CREWLET_TRACKER_LOG")
+		if err == nil || !strings.Contains(stdout, "discard flag") || !strings.Contains(stdout, " -discard\n") {
+			t.Errorf("%s: the prompt answered %v and says:\n%s", which, err, stdout)
+		}
+		stdout, _, err = cli(t, "retention", "reanchor", base,
+			"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-discard")
+		if err != nil || !strings.Contains(stdout, "in the generations it skips are applied on no node, as you accepted") ||
+			!strings.Contains(stdout, "op-b-1") || !strings.Contains(stdout, "It also skips 3 records by evicted nodes") ||
+			strings.Contains(stdout, "after the restore") {
+			t.Errorf("%s: the reanchor answered %v:\n%s", which, err, stdout)
+		}
+	}
+}
+
 // TestVerifyRestoreExitsNonZeroPastItsCadence is what turns a lapsed restore
 // test into a failing check somebody's cron notices, rather than a paragraph
 // in a runbook nobody read. The artefact is a real backup, verified and its
@@ -1316,7 +1353,7 @@ func TestAReanchorIsWaitedForPastTheOrdinaryTimeout(t *testing.T) {
 	const ordinary = 2 * time.Second
 	node := newFakeCapacityNode(t)
 	node.reanchorCase, node.reanchorCursor = "restored", 7000
-	node.reanchorTakes = 2 * ordinary
+	node.reanchorTakes, node.statusTakes = 2*ordinary, 2*ordinary
 	client := &nodeClient{base: node.server.URL, token: "t", http: httpx.Client(ordinary)}
 
 	var stdout bytes.Buffer
