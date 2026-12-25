@@ -1458,7 +1458,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	}
 	if errors.Is(err, ErrSetupUnknown) {
 		log.WarnContext(ctx, "sandbox_kept_setup_unknown", "turn_id", req.Turn.TurnID, "sandbox_id", r.runs(),
-			"detail", "the launch starts in a new box")
+			"error", err.Error(), "detail", "the launch starts in a new box")
 		c.dropKept(ctx, m, r, executorkeep.BoxSetupUnknown)
 		return keptTake{reason: executorkeep.BoxSetupUnknown}
 	}
@@ -1647,18 +1647,21 @@ func triesAgain(ctx context.Context, err error) bool {
 // restored from its seal, back to the box's last setup before its steps run
 // again: each shared scope of its harness's memory to what the listing of the
 // launch whose record digest from names holds, judged by content and put back
-// from that launch's copy. It answers each scope it could not;
-// [ErrSetupUnknown] is a last listing not had, whose box is not taken.
-// RevertsSetup says whether the harness has such a scope, so a box naming no
-// record is refused before it is taken.
+// from that launch's copy. A link a run made at any memory directory goes too, so none
+// is taken for the setup's. It answers each scope it could not;
+// [ErrSetupUnknown] is a box it can't vouch for, which is not taken: a last listing not
+// had, of one shared scope in the home or of all, whose files a run left would load into
+// the next; a record not the engine's; or a run's link it can't remove, which would pass
+// for the setup's. RevertsSetup says whether the harness has a memory directory in the
+// box, so a box naming no record is refused before it is taken.
 type SetupReverter interface {
 	RevertSetup(ctx context.Context, box Sandbox, from string) (SetupReverted, error)
 	RevertsSetup() bool
 }
 
-// ErrSetupUnknown is a box whose last launch's setup listing is unknown: what
-// of its harness's shared memory is the setup's cannot be told.
-var ErrSetupUnknown = errors.New("sandbox: the box's last setup listing is unknown")
+// ErrSetupUnknown is a box of which what its setup left at its harness's memory
+// directories, files or links, cannot be told from what a run did.
+var ErrSetupUnknown = errors.New("sandbox: what the box's setup left at its memory directories is unknown")
 
 // keptOf is the record of the box turn left on this node's disk, false for
 // none: the host's record alone, never a cell's own ([SelfRecording]).

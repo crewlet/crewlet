@@ -219,6 +219,35 @@ func TestAMarkedBoxIsDeletedNotGivenBack(t *testing.T) {
 	})
 }
 
+// A BOX THE REVERT REFUSES IS NOT GIVEN BACK but deleted, as a take of it would: waiting,
+// it would cost its conversation's next turn a take to learn the same.
+//
+// Mutation: have it wait as a box cleared in part does.
+func TestABoxTheRevertRefusesIsDeletedNotGivenBack(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, meter, _ := keepingNode(t, 32<<30)
+		reverter, m := reverting(t, rig, provider, true)
+		kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+		req := nextTurn(t, rig, logbook, "t4", base)
+		rig.runner.Prepare = func(context.Context) error {
+			reverter.mu.Lock()
+			defer reverter.mu.Unlock()
+			reverter.unknown = kept.MemoryLaunch // since the take, which it passed
+			return errJobNotStarted
+		}
+		if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t3", base)); err == nil {
+			t.Fatal("the launch did not fail")
+		}
+		synctest.Wait()
+		if r, _ := store.record(kept.Box); r.Gone != executorkeep.BoxSetupUnknown || !slices.Contains(provider.KilledIDs(), kept.Box) {
+			t.Errorf("the box is recorded as %+v, killed %v; want it deleted as one whose setup is unknown", r, provider.KilledIDs())
+		}
+		rig.runner.Prepare = nil
+		startsAnew(t, rig, m, req, kept, meter, executorkeep.BoxSetupUnknown)
+	})
+}
+
 // A BOX WHOSE SET DOES NOT OPEN IS NOT GIVEN BACK but deleted, and its conversation's next
 // turn is told it was lost: nobody could tell what its home still holds.
 //

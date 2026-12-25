@@ -138,7 +138,7 @@ func TestALinkIntoACheckoutOrAHarnessesOwnIsNotTaken(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			box, mem := storesBox(t), s.memory()
-			launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
+			first := launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
 			paths, dir := PathsFor(box), s.dir(t, box)
 			target := tc.at(t, paths.Home)
 			edited := s.linkTo(t, dir, target)
@@ -168,7 +168,7 @@ func TestALinkIntoACheckoutOrAHarnessesOwnIsNotTaken(t *testing.T) {
 				tc.why != "" && len(changes) != 0 {
 				t.Errorf("the take changes %v", keysOf(changes))
 			}
-			launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{})
+			launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{From: first})
 			if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() ||
 				readBoxFile(dir, s.under(s.files[1])) != mem.Files[1].Content {
 				t.Errorf("the next launch did not restore the seat's files in the link's place (%v)", err)

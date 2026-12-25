@@ -113,9 +113,11 @@ func TestAScopeWhoseParentLiesOutsideTheHomeIsNotTheBoxs(t *testing.T) {
 					if outside && !maps.Equal(treeOf(t, target), before) {
 						t.Fatalf("launch %d changed the person's directory:\n%v\nwant\n%v", i, treeOf(t, target), before)
 					}
-					for f := range readLaunchRecord(t, box).Setup {
-						if outside && within(path.Join(PathsFor(box).Home, f), at) {
-							t.Errorf("launch %d records the person's %s as the setup's", i, f)
+					for _, listed := range readLaunchRecord(t, box).Setup {
+						for f := range listed.Files {
+							if outside && within(path.Join(PathsFor(box).Home, f), at) {
+								t.Errorf("launch %d records the person's %s as the setup's", i, f)
+							}
 						}
 					}
 					kept, want := at, executorkeep.LeftOutReason("")
@@ -635,7 +637,7 @@ func TestAStoreIsRestoredBehindAnAbsoluteLinkInTheHome(t *testing.T) {
 // NOT PARALLEL: it reads the process's log, which parallel cases write to.
 //
 // Mutations, each red: log nothing; name every scope as outside the home; log no
-// link a launch found at a shared scope.
+// link a launch found at a shared scope, or say the setup's of none.
 func TestALaunchLogsWhyItLeftAScopeAlone(t *testing.T) {
 	var logs bytes.Buffer
 	logging.Configure(slog.LevelInfo, logging.FormatJSON, &logs)
@@ -662,15 +664,45 @@ func TestALaunchLogsWhyItLeftAScopeAlone(t *testing.T) {
 		}
 		t.Run("a link at "+name, func(t *testing.T) {
 			box := storesBox(t)
-			link(t, leadTarget(t, box, leadsHome), path.Join(s.row.Root(PathsFor(box)), s.scope.Dir))
+			first := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+			at := path.Join(s.row.Root(PathsFor(box)), s.scope.Dir)
+			if err := os.RemoveAll(at); err != nil {
+				t.Fatal(err)
+			}
+			link(t, leadTarget(t, box, leadsHome), at)
 			logs.Reset()
-			launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+			launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{From: first})
 			if scopes, said := leftAlone(t); len(said) != 1 || !strings.Contains(said[0], "a link stands") ||
 				!slices.Equal(scopes, []string{s.scope.stored()}) {
-				t.Errorf("the launch says %q of %v, want the link once", said, scopes)
+				t.Errorf("the launch says %q of %v, want the run's link once", said, scopes)
 			}
 		})
 	}
+	t.Run("a link the setup left", func(t *testing.T) {
+		r, box, home := hermesMemoryBox(t)
+		for _, dir := range []string{"memories", hermesSkillsDir} {
+			if err := os.RemoveAll(filepath.Join(home, dir)); err != nil {
+				t.Fatal(err)
+			}
+			link(t, t.TempDir(), filepath.Join(home, dir))
+		}
+		logs.Reset()
+		launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+		if scopes, said := leftAlone(t); len(said) != 1 || !strings.Contains(said[0], "setup made the directory a link") ||
+			!slices.Equal(slices.Sorted(slices.Values(scopes)), []string{"memories", hermesSkillsDir}) {
+			t.Errorf("the launch says %q of %v, want the setup's two links once", said, scopes)
+		}
+	})
+	t.Run("a shared directory whose setup holds a link", func(t *testing.T) {
+		r, box, home := hermesMemoryBox(t)
+		link(t, t.TempDir(), filepath.Join(home, hermesSkillsDir, "theirs"))
+		logs.Reset()
+		launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+		if scopes, said := leftAlone(t); len(said) != 1 || !strings.Contains(said[0], "could not be listed") ||
+			!slices.Equal(scopes, []string{hermesSkillsDir}) || !strings.Contains(logs.String(), `skills/theirs\", a link`) {
+			t.Errorf("the launch says %q of %v, want the skills once, naming the link:\n%s", said, scopes, logs.String())
+		}
+	})
 	const memories = "memories"
 	for name, tc := range map[string]struct {
 		at     func(t *testing.T, home string)
