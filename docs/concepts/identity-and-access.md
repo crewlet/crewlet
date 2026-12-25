@@ -790,8 +790,9 @@ the directory refuses (a taken login) writes nothing and the person chooses
 another. The link stays single-use: a redeemed or expired invitation is refused
 before anything is written, the record that creates the person spends it, and an
 address somebody is already enrolled under is refused in that record's own
-snapshot. A redemption that is saved but not applied on this node yet opens no
-session: the person is told they have joined and signs in.
+snapshot. Of two submissions of one link at once, one is signed in and the other
+is told the link is spent. A redemption that is saved but not applied on this node
+yet opens no session: the person is told they have joined and signs in.
 
 Absent, redeemed, expired and wrong-secret are **one refusal**: the remedy is
 the same, and telling them apart would send somebody whose link merely aged out

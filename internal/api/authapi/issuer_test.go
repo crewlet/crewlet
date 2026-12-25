@@ -79,13 +79,19 @@ func (e *estate) SetIssuerLink(_ context.Context, in iamdomain.IssuerLinkEdit) (
 	return e.outcome("SetIssuerLink", in.OpID, 13), nil
 }
 
-// Redeem records a redemption.
+// Redeem records a redemption, refusing a second under one operation as the
+// domain refuses one the ledger answers with another attempt's person.
 func (e *estate) Redeem(_ context.Context, in iamdomain.Redemption) (iamdomain.Redeemed, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	used := slices.ContainsFunc(e.redemptions,
+		func(earlier iamdomain.Redemption) bool { return earlier.OpID == in.OpID })
 	e.redemptions = append(e.redemptions, in)
 	if err := e.refuse["Redeem"]; err != nil {
 		return iamdomain.Redeemed{}, err
+	}
+	if used {
+		return iamdomain.Redeemed{}, fmt.Errorf("invitation %s: %w", in.Invitation, iamdomain.ErrRefused)
 	}
 	return iamdomain.Redeemed{Result: e.outcome("Redeem", in.OpID, 12),
 		At: iamdomain.Counters{Epoch: e.counters.Epoch, Generation: e.counters.Generation}}, nil

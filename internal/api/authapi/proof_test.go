@@ -217,6 +217,66 @@ func TestAProofThatIsOverIsTheWayInsOwnRefusal(t *testing.T) {
 	}
 }
 
+// TWO SUBMISSIONS OF ONE INVITATION AT ONCE: one is signed in and the other is
+// told the link is spent, which it is. Through the issuer the browser lands on
+// the same outcome. Mutation: answer the record's refusal as any other failure
+// and the second is a 503.
+func TestOneInvitationSubmittedTwiceAtOnceSignsOneIn(t *testing.T) {
+	t.Parallel()
+	const secrets = `"secret":"` + invitationSecret + `","login":"dana.lee","name":"Dana Lee"`
+	form := func(r *issuerRig, t *testing.T) *httptest.ResponseRecorder {
+		return r.post(t, "/auth/invite/"+invitationID,
+			`{`+secrets+`,"password":"a-perfectly-fine-passphrase"}`, "")
+	}
+	t.Run("two password forms", func(t *testing.T) {
+		t.Parallel()
+		r := newIssuerRig(t, invited)
+		answers := make(chan *httptest.ResponseRecorder, 2)
+		for range 2 {
+			go func() { answers <- form(r, t) }()
+		}
+		var in, spent int
+		for range 2 {
+			rec := <-answers
+			cookie := cookieOf(rec, session.HostCookieName)
+			signedIn := cookie != nil && cookie.Value != ""
+			switch {
+			case rec.Code == http.StatusOK && signedIn:
+				in++
+			case rec.Code == http.StatusGone && !signedIn &&
+				strings.Contains(rec.Body.String(), string(httpjson.CodeInviteSpent)):
+				spent++
+			default:
+				t.Errorf("answered %d %s, signed in: %t", rec.Code, rec.Body, signedIn)
+			}
+		}
+		if in != 1 || spent != 1 || len(r.estate.starts) != 1 {
+			t.Errorf("%d signed in, %d told the link is spent, %d sessions; want one of each",
+				in, spent, len(r.estate.starts))
+		}
+	})
+	t.Run("the issuer's, after a password form's", func(t *testing.T) {
+		t.Parallel()
+		r := newIssuerRig(t, invited)
+		where, flight := r.start(t, auth.PathAuthOIDCStart, `{"invitation":{"id":"`+
+			invitationID+`",`+secrets+`}}`, "")
+		back, err := r.issuer.Authorize(where, dana)
+		if err != nil {
+			t.Fatalf("authorize: %v", err)
+		}
+		if rec := form(r, t); rec.Code != http.StatusOK {
+			t.Fatalf("the form answered %d %s", rec.Code, rec.Body)
+		}
+		rec := r.returned(t, url.Values{"code": {back.Code}, "state": {back.State}}, flight, "")
+		if _, outcome := landedOn(t, rec); outcome != string(httpjson.CodeInviteSpent) {
+			t.Errorf("landed on %q, want %s", outcome, httpjson.CodeInviteSpent)
+		}
+		if len(r.estate.starts) != 1 {
+			t.Errorf("%d sessions opened, want the form's alone", len(r.estate.starts))
+		}
+	})
+}
+
 // AN ISSUER'S WORD HOLDS WHERE IT WAS GIVEN, however long the browser holds it:
 // signed out everywhere, or every session invalidated, between the issuer's
 // answer and the session it was to open, the sign-in is the generic refusal,
