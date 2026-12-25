@@ -14,15 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/statelog ./internal/engine'
-          - 'suite ./internal/chatlet ./internal/worklet ./cmd/crewlet'
-          - 'brkset f-wrote-only'
-          - 'seeds 0-400'
-          - 'seeds 1000000-1000400'
-          - 'seeds 2000000-2000400'
-          - 'seeds 3000000-3000400'
-          - 'seeds 4000000-4000400'
-          - 'seeds 5000000-5000400'
+          - 'suite ./internal/statelog ./internal/chatlet'
+          - 'suite ./internal/engine'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 9fe2d8d45643976e705d756159a8eab20056563d
+          ref: 686579333c21135cf3620259ce3c9cb2b71c1715
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
