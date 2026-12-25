@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/boxhelper"
 	"github.com/crewlet/crewlet/internal/browser/hostreach"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 
@@ -150,6 +151,7 @@ func EnsureBrowser(ctx context.Context, box Sandbox, step BrowserStep) (BrowserO
 	defer cancel()
 	res, err := box.Exec(ectx, boxhelper.EnsureCommand(home),
 		ExecOptions{Env: step.Env, Cwd: home, TimeoutSec: boxhelper.EnsureTimeout.Seconds()})
+	said, _ := shellword.LoginSaid(res.Stdout)
 	// THE ENGINE'S BOUND FIRST: the container cell's exec answers its caller's
 	// deadline as exit 124 (runHost), with whatever the box printed by then.
 	switch {
@@ -159,10 +161,10 @@ func EnsureBrowser(ctx context.Context, box Sandbox, step BrowserStep) (BrowserO
 			boxhelper.EnsureTimeout)), nil
 	case ctx.Err() != nil:
 		return BrowserOutcome{}, ctx.Err()
-	case err != nil && res.Stdout == "":
+	case err != nil && said == "":
 		return withheldBrowser(browser.ReasonEnsureUnreadable, browser.CauseNoLine, err.Error()), nil
 	}
-	answer, err := boxhelper.ParseEnsure(res.Stdout)
+	answer, err := boxhelper.ParseEnsure(said)
 	if err != nil {
 		cause, detail := browser.CauseBadLine, ""
 		if unreadable, ok := errors.AsType[*boxhelper.UnreadableError](err); ok {
