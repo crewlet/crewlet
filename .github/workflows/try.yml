@@ -14,13 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
+          - 'one (TestAReanchorMeanwhileStopsOneUnderTheForceFlag|TestWhatAReplacedDatabaseHadReadIsAskedAbout|TestWhatLandsAfterASecondRestoreIsApplied|TestACopyWithATrimmedBeginningOpensItsOwnGeneration|TestAReanchorIsntDoneAgainOverATrim|TestTheJudgeSeesTheSameRowsLostAgain|TestAnEmptyDatabaseAfterATrimmedBeginningOpensItsOwnGeneration)'
           - 'suite ./internal/statelog/... ./internal/coord/... ./internal/api ./cmd/crewlet'
-          - 'seeds 7000000-7000300'
-          - 'seeds 8000000-8000200'
-          - 'seeds 6000000-6000300'
-          - 'seeds 2000000-2000200'
-          - 'suite ./internal/engine'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 4b8a011576a73b3e72f0fc5e4e69f49e1c1e0f28
+          ref: 5095dcdd814244db2e081545797618e05b405142
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
