@@ -72,6 +72,7 @@ type Read =
   | { state: "loading" }
   | { state: "ready"; view: InvitationView }
   | { state: "spent"; sentence: string }
+  | { state: "joined"; sentence: string }
   | { state: "failed"; sentence: string };
 
 export function Invite({ link }: { link: string }) {
@@ -131,6 +132,8 @@ function Invitation({ id, secret }: { id: string; secret: string }) {
       );
     case "spent":
       return <Spent sentence={read.sentence} />;
+    case "joined":
+      return <Joined sentence={read.sentence} />;
     case "failed":
       return (
         // NOTHING WAS DECIDED ABOUT THE LINK: the engine could not be asked
@@ -157,6 +160,7 @@ function Invitation({ id, secret }: { id: string; secret: string }) {
           secret={secret}
           view={read.view}
           onSpent={(sentence) => setRead({ state: "spent", sentence })}
+          onJoined={(sentence) => setRead({ state: "joined", sentence })}
         />
       );
   }
@@ -181,16 +185,31 @@ function Spent({ sentence }: { sentence: string }) {
   );
 }
 
+/** Joined on a node that has not applied it yet, so no session was opened: the
+ *  link is spent, and signing in is the way on. */
+function Joined({ sentence }: { sentence: string }) {
+  const nav = useNavigator();
+  return (
+    <SignInPage title="You’ve joined" lede={sentence}>
+      <Button variant="primary" onClick={() => nav.to(["login"])}>
+        Sign in
+      </Button>
+    </SignInPage>
+  );
+}
+
 function Redeem({
   id,
   secret,
   view,
   onSpent,
+  onJoined,
 }: {
   id: string;
   secret: string;
   view: InvitationView;
   onSpent: (sentence: string) => void;
+  onJoined: (sentence: string) => void;
 }) {
   const signedIn = useSignedIn();
   const nav = useNavigator();
@@ -220,6 +239,10 @@ function Redeem({
         name: name.trim(),
         password,
       });
+      if (answer.status === "joined") {
+        onJoined(answer.detail);
+        return;
+      }
       signedIn(answer, LANDING);
     } catch (err) {
       if (err instanceof RestError && err.status === 410 && !err.unanswered) {

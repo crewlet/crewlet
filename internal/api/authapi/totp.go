@@ -213,6 +213,14 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 		OperatorID: iam.ActorFor(principal).OperatorID, Reason: reason,
 	})
 	log.InfoContext(r.Context(), "api_totp_enrolled", "person", person)
+	if restricted && stored.Outcome != statelog.OutcomeApplied {
+		// DURABLE AND NOT HERE YET: a replacement would be judged on rows that
+		// don't hold the factor. The restricted session is left as it is, for
+		// the sign-in that is next to end ([Service.openSignIn]).
+		httpjson.Write(w, http.StatusAccepted, totpEnrolled{Status: "enrolled",
+			Detail: "Sign in again with a code from your authenticator app."})
+		return
+	}
 	if restricted {
 		s.completeEnrolment(w, r, principal, replaced, id, stored.Position)
 		return
@@ -255,6 +263,10 @@ type totpEnrolled struct {
 	// its cookie on this response replacing it. See
 	// [Service.completeEnrolment].
 	Session *loginResponse `json:"session,omitempty"`
+
+	// Detail is what to do next where an enrolment-only session was NOT
+	// replaced, on a 202: this node has not applied the factor yet.
+	Detail string `json:"detail,omitempty"`
 }
 
 // enrolmentSession is the session this request presented when it is one that
@@ -293,8 +305,8 @@ func (s *Service) enrolmentSession(w http.ResponseWriter, r *http.Request,
 //
 // The restriction records what its SIGN-IN proved (a password alone), so the
 // gesture ENDS the restricted session first, as a step-up does (same deadline,
-// one live session), and opens the one factor, enrolled at at, earns: lifted in
-// place, a session would prove one thing and be trusted for another.
+// one live session), and opens the one its factor, recorded at position at,
+// earns: lifted in place, it would prove one thing and be trusted for another.
 //
 // It keeps the restricted session's PROOF: the checked code proves possession
 // of a seed handed over moments earlier, not who holds it, so the replacement

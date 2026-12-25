@@ -790,7 +790,8 @@ the directory refuses (a taken login) writes nothing and the person chooses
 another. The link stays single-use: a redeemed or expired invitation is refused
 before anything is written, the record that creates the person spends it, and an
 address somebody is already enrolled under is refused in that record's own
-snapshot.
+snapshot. A redemption that is saved but not applied on this node yet opens no
+session: the person is told they have joined and signs in.
 
 Absent, redeemed, expired and wrong-secret are **one refusal**: the remedy is
 the same, and telling them apart would send somebody whose link merely aged out
@@ -1493,7 +1494,7 @@ Every other invitation goes with plain parameters, and the engine compares the a
 
 **The request is signed under the keyring.** Each keyring entry derives its own P-256 key, never stored, so every node with the same keyring signs and publishes the same keys; the active entry's key signs, and every entry's is published at `GET /auth/oidc/jwks`, each named by its thumbprint. [Rotating the keyring](secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost) rotates it: the new key is published from the first restart, signs from the flip, and is withdrawn when the old entry is dropped, long after the five minutes a request lives. The engine publishes at most four keys, so a node with an issuer holds at most **four keyring entries** (`crewlet validate` refuses a fifth in `secrets.keys`, and the node refuses one a Vault keyring unwraps at start).
 
-**What the issuer answers** lands an invitation back on its screen, `/dashboard#/invite/<id>` (the link's id, never its secret), and a sign-in on the sign-in, naming why ([API Endpoints](../reference/api-endpoints.md#routes) lists each): the person cancelled or the company is full (`issuer_cancelled`), the issuer refused the signed request (`issuer_invitation_refused`, only for a flight that sent one: this node's clock or the request's claims, for the operator to look into), the issuer is down (`issuer_unavailable`), or it refused the request (`issuer_refused`).
+**What the issuer answers** lands an invitation back on its screen, `/dashboard#/invite/<id>` (the link's id, never its secret), and a sign-in on the sign-in, naming why ([API Endpoints](../reference/api-endpoints.md#routes) lists each): the person cancelled or the company is full (`issuer_cancelled`), the issuer refused the signed request (`issuer_invitation_refused`, only for a flight that sent one: this node's clock or the request's claims, for the operator to look into), the issuer is down (`issuer_unavailable`), or it refused the request (`issuer_refused`). An invitation redeemed on a node that has not applied it yet lands on the sign-in instead (`issuer_joined`): the person signs in through the issuer.
 
 ## The session cookie
 

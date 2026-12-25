@@ -352,6 +352,9 @@ const (
 	// outcomeFactorMissing: the company asks a second factor of this person,
 	// who holds none here; an administrator's sign-in link sets one up.
 	outcomeFactorMissing = "issuer_second_factor_missing"
+	// outcomeJoined: the invitation is redeemed and this node has not applied
+	// it yet, so it opened no session. Sign in with single sign-on.
+	outcomeJoined = "issuer_joined"
 )
 
 // The dashboard screens a callback lands a browser on: the screens around the
@@ -709,7 +712,13 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 	}
 	person, redeemed, ok := s.enrolInvited(nav, r, held, invitedAs{secret: f.Secret, login: f.Login,
 		name: f.Name, email: email, issuer: blind})
-	if !ok {
+	switch {
+	case !ok:
+		return
+	case redeemed.Outcome != statelog.OutcomeApplied:
+		// SAVED AND NOT HERE YET, as [Service.RedeemInvite] answers it: on
+		// the sign-in, since the link is spent.
+		nav.refuseOn(s.at(landSignIn), outcomeJoined)
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
@@ -780,6 +789,8 @@ type navigation struct {
 	status  int
 	body    bytes.Buffer
 	outcome string
+	// screen is where a refusal lands instead of the flight's own, or empty.
+	screen string
 }
 
 // refuse records one of the callback's own outcomes, which no JSON route
@@ -787,6 +798,12 @@ type navigation struct {
 func (n *navigation) refuse(outcome string) {
 	n.WriteHeader(http.StatusUnauthorized)
 	n.outcome = outcome
+}
+
+// refuseOn is [navigation.refuse] landing on a screen of its own.
+func (n *navigation) refuseOn(screen, outcome string) {
+	n.refuse(outcome)
+	n.screen = screen
 }
 
 func newNavigation() *navigation { return &navigation{header: http.Header{}} }
@@ -813,6 +830,9 @@ func (n *navigation) arrive(w http.ResponseWriter, r *http.Request, done, failed
 	if n.status == http.StatusOK {
 		http.Redirect(w, r, done, http.StatusSeeOther)
 		return
+	}
+	if n.screen != "" {
+		failed = n.screen
 	}
 	if n.outcome != "" {
 		land(w, r, failed, n.outcome)

@@ -276,6 +276,59 @@ func TestAnIssuersWordHoldsWhereItWasGiven(t *testing.T) {
 	}
 }
 
+// WHAT IS SAVED AND NOT APPLIED HERE YET IS SAID, NOT RETRIED: a redemption has
+// spent its link and an enrolment's factor is held, so "try again" would only
+// be refused. Each is a 202 naming the way on, through the issuer the sign-in
+// screen's own outcome, with no session opened and none closed. Mutation: open
+// the session whatever the write answered.
+func TestWhatIsSavedAndNotHereYetNamesTheWayOn(t *testing.T) {
+	t.Parallel()
+	saved := func(t *testing.T, rec *httptest.ResponseRecorder, status, wayOn string) {
+		t.Helper()
+		var body struct{ Status, Detail string }
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if rec.Code != http.StatusAccepted || body.Status != status || !strings.Contains(body.Detail, wayOn) {
+			t.Errorf("answered %d %s, want 202 %s naming %q", rec.Code, rec.Body, status, wayOn)
+		}
+		if len(rec.Result().Cookies()) != 0 {
+			t.Errorf("set %v, want the browser's cookies left alone", rec.Result().Cookies())
+		}
+	}
+	t.Run("a redemption", func(t *testing.T) {
+		t.Parallel()
+		r := newIssuerRig(t, invited)
+		r.estate.pending = map[string]bool{"Redeem": true}
+		saved(t, r.post(t, "/auth/invite/"+invitationID, `{"secret":"`+invitationSecret+
+			`","login":"dana.lee","name":"Dana Lee","password":"a-perfectly-fine-passphrase"}`, ""),
+			"joined", "Sign in with the password you chose")
+		if r.startCount() != 0 {
+			t.Errorf("opened %d sessions on it", r.startCount())
+		}
+	})
+	t.Run("a redemption through the issuer", func(t *testing.T) {
+		t.Parallel()
+		r := newIssuerRig(t, invited)
+		r.estate.pending = map[string]bool{"Redeem": true}
+		screen, outcome := landedOn(t, r.redeemThroughIssuer(t))
+		if screen != "/dashboard#/login" || outcome != "issuer_joined" || r.startCount() != 0 {
+			t.Errorf("landed on %q naming %q with %d sessions, want the sign-in naming issuer_joined",
+				screen, outcome, r.startCount())
+		}
+	})
+	t.Run("an enrolment", func(t *testing.T) {
+		t.Parallel()
+		r := newIssuerRig(t, nil)
+		passwordOnly(r.estate)
+		restricted := r.issuerSession(t, false, true, clock)
+		r.estate.pending = map[string]bool{"SetCredentials": true}
+		before := r.startCount()
+		saved(t, r.post(t, "/auth/totp", enrolmentBody(t), restricted), "enrolled", "Sign in again with a code")
+		if r.startCount() != before || len(r.estate.closes) != 0 {
+			t.Errorf("opened %d sessions and closed %v, want neither", r.startCount()-before, r.estate.closes)
+		}
+	})
+}
+
 // A SIGN-IN IS SETTLED BY WHAT ITS SESSION CAME TO. A proof that was over is a
 // failure on the pair's curve, so the fourth is told to wait; an outage is
 // neither a failure nor a success, so nobody waits for this node's trouble and

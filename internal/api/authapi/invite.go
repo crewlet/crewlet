@@ -238,10 +238,27 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if redeemed.Outcome != statelog.OutcomeApplied {
+		// DURABLE AND NOT HERE YET: the session would be judged on rows that
+		// don't hold its person, and the link is spent, so "try again" would
+		// find nothing to try.
+		httpjson.Write(w, http.StatusAccepted, inviteRedeemed{
+			Status: "joined",
+			Detail: "Sign in with the password you chose.",
+		})
+		return
+	}
 	// THE PASSWORD THIS REDEMPTION SET is what was proved.
 	password, _ := firstCredential(person.Credentials, iamdomain.MethodPassword)
 	s.completeSignIn(w, r, person, signIn{method: types.SignInInvite,
 		proof: iamdomain.SessionProof{Password: password.ID}, after: redeemed.Position})
+}
+
+// inviteRedeemed answers a redemption that is saved and opened no session here.
+type inviteRedeemed struct {
+	// Status is `joined`.
+	Status string `json:"status"`
+	Detail string `json:"detail"`
 }
 
 // invitedAs is who a redemption enrols: what the link's holder chose, the
@@ -254,8 +271,9 @@ type invitedAs struct {
 }
 
 // enrolInvited records held's redemption for the person in, answering who it
-// created and what the write answered, or false once it has written the
-// refusal: the one enrolment a password's and an issuer's redemption share.
+// created and what the write answered, which may not be applied here yet, or
+// false once it has written the refusal: the one enrolment a password's and an
+// issuer's redemption share.
 func (s *Service) enrolInvited(w http.ResponseWriter, r *http.Request,
 	held iamdomain.InvitationRow, in invitedAs) (
 	iamdomain.Sighting, iamdomain.Redeemed, bool) {
