@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -100,6 +101,7 @@ func TestASilentKeeperIsWaitedForNoLongerThanItsBoxLasts(t *testing.T) {
 		"the log":                               {left: boxesLeftOf{sealedErr: errSilent}},
 		"its keeper":                            {},
 		"its keeper, whose start hangs":         {away: coord.AwayStarting},
+		"its keeper, whose engine fails":        {away: coord.AwayFailed},
 		"its keeper, killed again in its start": {away: coord.AwayStarting, failed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -240,11 +242,11 @@ func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 // A NODE THAT DRAINS IS ASKED FOR THE BOXES IT KEEPS: its seats move because it does, their next
 // turns want those boxes, and it serves them until it goes. One that is down and started again
 // isn't asked and isn't taken for gone: the launch ends, for its message to wait, until the
-// node is back or its entry has lapsed, whatever the start before this one came to; nor is one
-// that stopped serving the ask on its way down. One whose engine can't run is gone.
+// node is back or its entry has lapsed, however many of its starts failed; nor is one that
+// stopped serving the ask on its way down.
 //
 // Mutation: ask a node only while it holds its presence, or whatever process the record names;
-// start a new box while the node starts or stops, or once a start of it failed, or wait for one that is overdue or failed.
+// start a new box while the node starts or stops, or once a start of it failed, or wait for one that is overdue.
 func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 	t.Parallel()
 	gone := movedBox{loss: executorkeep.BoxKeeperGone}
@@ -265,7 +267,7 @@ func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 		"starting":                           {state: coord.AwayStarting, waits: true},
 		"starting after a start that failed": {state: coord.AwayStarting, failed: true, waits: true},
 		"overdue":                            {state: coord.AwayStarting, overdue: true, want: gone},
-		"failed":                             {state: coord.AwayFailed, want: gone},
+		"failed":                             {state: coord.AwayFailed, waits: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -291,6 +293,79 @@ func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// WHETHER A MESSAGE WAITS DOESN'T HANG ON WHEN SOMEBODY LOOKS: a keeper whose engine fails at each
+// start is starting, failed or gone by turns, and is waited for in each, told as what it is. Once
+// nothing answers for it any more, it is gone.
+//
+// Mutations, each red: take a node whose engine failed for gone, or one that starts after that.
+func TestAKeeperWhoseStartsFailIsWaitedForAtEveryLook(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := into(newToldFleet())
+		w.leaves(t, goneFor(returnWithin))
+		e := archiveAsker(t, startedQueue(t, memory.NewBroker()), "")
+		e.backends.Fleet = w.Fleet
+		look := func(state coord.AwayState, failed int) {
+			t.Helper()
+			if entry, _ := standsAs(t, w, "node-a"); entry.State != state {
+				t.Fatalf("the record says %+v, want the node %s", entry, state)
+			}
+			want := "node node-a, which keeps the box, is starting again"
+			if failed > 0 {
+				want = fmt.Sprintf("node node-a, which keeps the box, has yet to get its engine started "+
+					"(failed starts in a row: %d)", failed)
+			}
+			if moved := e.moveKept(t.Context(), askedFor); moved.unread == nil || moved.unread.Error() != want {
+				t.Errorf("%s after %d failed starts, the ask ended %+v, want its message to wait: %s", state, failed, moved, want)
+			}
+		}
+		for try, failed := range []int{0, 3, 4} {
+			start := startsAs(t, w, fmt.Sprintf("start-%d", try), true)
+			look(coord.AwayStarting, failed)
+			start.fails(t)
+			n := w.failing(t, fmt.Sprintf("stand-in-%d", try))
+			n.follows = start.boot
+			n.Start(t.Context())
+			look(coord.AwayFailed, try+3)
+			if try < 2 {
+				n.Leave(t.Context(), true)
+				look(coord.AwayGone, try+3)
+				continue
+			}
+			n.end()
+			<-n.ended
+		}
+		time.Sleep(awayTTL + time.Second)
+		if moved := e.moveKept(t.Context(), askedFor); moved != (movedBox{loss: executorkeep.BoxKeeperGone}) {
+			t.Errorf("once nothing answers for the node, the ask ended %+v, want its keeper gone", moved)
+		}
+	})
+}
+
+// A NODE SOMEBODY GAVE UP HOLDS NO MESSAGE: evicted, it is gone, though it still says that its
+// engine is started again, or runs on. Until then its box is waited for.
+//
+// Mutation: go by the record of the nodes away alone.
+func TestAnEvictedKeeperIsWaitedForNoLonger(t *testing.T) {
+	t.Parallel()
+	node, _ := aRunningNode(t)
+	e := archiveAsker(t, startedQueue(t, memory.NewBroker()), "")
+	e.backends.Store = node.backends.Store
+	asks := func(state coord.AwayState) movedBox {
+		e.backends.Fleet = recordsAway(t.Context(), t, isAway("node-a", state))
+		return e.moveKept(t.Context(), askedFor)
+	}
+	if moved := asks(coord.AwayFailed); moved.unread == nil {
+		t.Fatalf("before the eviction the ask ended %+v, want its message to wait", moved)
+	}
+	evictsUnseen(t, node, "node-a")
+	for _, state := range []coord.AwayState{coord.AwayFailed, coord.AwayStarting, coord.AwayDrained} {
+		if moved := asks(state); moved != (movedBox{loss: executorkeep.BoxKeeperGone}) {
+			t.Errorf("evicted and %s, the ask ended %+v, want its keeper gone", state, moved)
+		}
 	}
 }
 

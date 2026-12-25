@@ -882,18 +882,10 @@ func TestANodeBelowTheKeptBoundIsLoggedOnceNamingIt(t *testing.T) {
 	}
 }
 
-// AN EVICTED READER IS AGED ON THE EXECUTOR LOG'S CLOCK (ADR-0210): a node an
-// hour ahead of the log still counts a reader the gate evicted moments ago on
-// it, so a reader that does not read media keeps it inline until
-// the fence window has passed on the log; and a node that runs no executor log
-// reads its clock unread, which uncounts nobody, however old the eviction.
-//
-// Mutation: age the tombstones on the node's clock, and this is red.
-func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
-	t.Parallel()
-	e, _ := aRunningNode(t)
+// evictsUnseen has e evict away, a node that reads no media and that nobody sees there, from every log.
+func evictsUnseen(t *testing.T, e *Engine, away string) {
+	t.Helper()
 	s := e.core.Load().log
-	const away = "node-away"
 	row := coord.NodePositions{NodeID: away, At: time.Now().UTC().Add(-time.Hour),
 		Domains: map[string]coord.DomainPosition{}}
 	for _, running := range identityLogs(t, s) {
@@ -911,6 +903,20 @@ func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
 		tombs, _ := logTombstones(t.Context(), e.backends.Store, executordomain.Domain{}, nil, 0)
 		return slices.ContainsFunc(tombs, func(tomb statelog.Tombstone) bool { return tomb.NodeID == away })
 	})
+}
+
+// AN EVICTED READER IS AGED ON THE EXECUTOR LOG'S CLOCK (ADR-0210): a node an
+// hour ahead of the log still counts a reader the gate evicted moments ago on
+// it, so a reader that does not read media keeps it inline until
+// the fence window has passed on the log; and a node that runs no executor log
+// reads its clock unread, which uncounts nobody, however old the eviction.
+//
+// Mutation: age the tombstones on the node's clock, and this is red.
+func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	const away = "node-away"
+	evictsUnseen(t, e, away)
 
 	ahead := func() time.Time { return time.Now().Add(time.Hour) }
 	onLog := &Engine{testNode: e.selfNode(), backends: e.backends, clock: ahead}

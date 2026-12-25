@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -110,13 +113,19 @@ const (
 // ([Engine.whereIs]), to seal it to move here: nothing where it is kept here or
 // nowhere, or this node has no channel to ask on. A NODE THAT DRAINS IS ASKED
 // TOO: its seats move because of it, and their next turns want its boxes. ONE THAT IS DOWN AND
-// STARTED AGAIN IS WAITED FOR, for as long as the record of the nodes away holds it, a start
-// after one that failed or was killed too: its boxes are on its disk, and a new one would leave
-// their work there.
+// STARTED AGAIN IS WAITED FOR, for as long as the record of the nodes away holds it, however many
+// of its starts fail: its boxes are on its disk, and a new one would leave their work there. ONE
+// SOMEBODY EVICTED IS NOT, whatever it does: nothing it says of a box reaches the log.
 func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 	if ask.keptOn == "" || ask.keptOn == e.id || e.archiveAsks == nil || e.backends == nil ||
 		e.backends.Queue == nil || e.backends.Coord == nil {
 		return movedBox{}
+	}
+	if e.evictedKeeper(ctx, ask.keptOn) {
+		log.InfoContext(ctx, "executor_box_archive_unasked", "turn_id", ask.asker.turn, "base_turn",
+			ask.baseTurn, "node", ask.keptOn, "detail", "the node keeping the box was evicted, so the turn "+
+				"starts in a new box")
+		return movedBox{loss: executorkeep.BoxKeeperGone}
 	}
 	// THE KEEPER'S PROCESS, `{node}:{boot}`: its presence lease and its entry
 	// among the nodes away both name the incarnation New mints, the one its
@@ -130,10 +139,14 @@ func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 		return movedBox{unread: fmt.Errorf("whether an engine runs on node %s, which keeps the box, could not be read: %w",
 			ask.keptOn, err)}
 	case !runs && at.startsAgain():
+		why := "is starting again"
+		if failed := at.away.Failed; failed != nil {
+			why = fmt.Sprintf("has yet to get its engine started (failed starts in a row: %d)", failed.Tries)
+		}
 		log.InfoContext(ctx, "executor_box_archive_unasked", "turn_id", ask.asker.turn, "base_turn",
-			ask.baseTurn, "node", ask.keptOn, "detail", "the node keeping the box is starting again, so the "+
+			ask.baseTurn, "node", ask.keptOn, "detail", "the node keeping the box "+why+", so the "+
 				"turn waits, and the box is asked for later")
-		return movedBox{unread: fmt.Errorf("node %s, which keeps the box, is starting again", ask.keptOn)}
+		return movedBox{unread: fmt.Errorf("node %s, which keeps the box, %s", ask.keptOn, why)}
 	case !runs:
 		log.InfoContext(ctx, "executor_box_archive_unasked", "turn_id", ask.asker.turn, "base_turn",
 			ask.baseTurn, "node", ask.keptOn, "detail", "no engine runs on the node keeping the box, so the "+
@@ -152,6 +165,13 @@ func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 		"keeper", keeper, "answer", string(answer), "waited", waited.String(), "object", moved.object,
 		"loss", string(moved.loss), "detail", reply.Detail)
 	return moved
+}
+
+// evictedKeeper reports whether node is evicted from the executor log, as far as this node can
+// tell: not known is no, which ends no wait.
+func (e *Engine) evictedKeeper(ctx context.Context, node string) bool {
+	tombs, _ := logTombstones(ctx, e.backends.Store, executordomain.Domain{}, e.runningOf(executordomain.Domain{}), 0)
+	return slices.ContainsFunc(tombs, func(tomb statelog.Tombstone) bool { return tomb.NodeID == node })
 }
 
 // askUntilReturned asks keeper, and again while it answers that the box is still being
