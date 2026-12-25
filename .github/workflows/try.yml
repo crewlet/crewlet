@@ -15,13 +15,9 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'seeds 0-400'
-          - 'seeds 1000000-1000200'
-          - 'seeds 2000000-2000400'
-          - 'seeds 3000000-3000400'
-          - 'seeds 4000000-4000300'
-          - 'seeds 5000000-5000400'
-          - 'say ./internal/engine TestANodeWhoseDatabaseWasReplacedGoesOn 8'
+          - 'suite ./internal/statelog ./internal/api ./cmd/crewlet ./internal/docsgate ./internal/worklet'
+          - 'seeds 2000000-2000150'
+          - 'seeds 4000000-4000150'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: bb565a90e3af164915398bf4a8d4ba794ddbae71
+          ref: a6e3cb2381c547648fd9d0abcd9df2bbf3567168
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
