@@ -440,7 +440,7 @@ func TestTheEntrysOwnAddressStaysWithoutItsKey(t *testing.T) {
 			req := launchReq("t1")
 			req.Spec.CredentialFiles, req.Spec.CredentialRules, req.Spec.LoginPaths = b.files, b.rules, b.rules
 			req.given.EntryVars = []string{"OPENAI_API_KEY"}
-			if _, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, b.Sandbox, nil, true); err != nil {
+			if err := settleAll(t, newCoordRig(t).coordinator, req, b.Sandbox, nil, true); err != nil {
 				t.Fatalf("settleAddresses: %v", err)
 			}
 			if got := b.holds(t)["OPENAI_BASE_URL"]; got != tc.want {

@@ -1442,7 +1442,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	if req.renewal != nil {
 		req.Spec.Env = req.renewal.env // AS ITS SETUP WAS GIVEN IT
 	}
-	settled, err := c.settleAddresses(ctx, req, box, runner, !reused)
+	settled, err := c.settleAddresses(ctx, req, box, !reused)
 	if err != nil {
 		// NO JOB CONTINUES IN THIS BOX, a kept one too: left for the next launch,
 		// it would fail that one the same way. NOT WHERE NOBODY ANSWERED, which says
@@ -1472,12 +1472,6 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// NOT SIGNED IN BY ITS ENTRY, so neither its usage, its limits nor a refusal
 		// is the entry's sign-in's.
 		req.given.SignInID = NoSignIn
-	}
-	addressed, err := fitEnvironment(ctx, req, box)
-	if err != nil {
-		opening.unfit = true
-		opening.fail(ctx, err)
-		return LaunchResult{}, err
 	}
 	var read *BoxFacts
 	if !reused && req.ReadBox {
@@ -1577,7 +1571,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 			opening.fail(ctx, err)
 			return LaunchResult{}, err
 		}
-		req.Spec.Env, boxServers, req.given.IssuedFiles = r.env, r.given.MCPServers, r.given.IssuedFiles
+		req.Spec.Env, req.given.Env = r.env, r.given.Env
+		boxServers, req.given.IssuedFiles = r.given.MCPServers, r.given.IssuedFiles
 	}
 	if reused {
 		if err = c.emptyWithdrawn(ctx, box, req, opened.Prior); err != nil {
@@ -1587,9 +1582,14 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 			return LaunchResult{}, err
 		}
 	}
-	// THE SIGN-IN'S ADDRESSES ONCE MORE, by the files the job starts with: a step's may
-	// have been written anew just now.
-	if err = c.holdToAddresses(ctx, req, box, runner, false); err != nil {
+	// WHERE THE SIGN-IN'S CALLS GO, by the files and the values the job starts with: a
+	// step's file may have been written anew just now. The environment last, since what is
+	// left out of it or named in it goes by the files.
+	var addressed map[string]string
+	if err = c.holdToAddresses(ctx, req, box, runner); err == nil {
+		addressed, err = fitEnvironment(ctx, req, box)
+	}
+	if err != nil {
 		opening.unfit, opening.fault = opening.unfit || !unasked(ctx, err), true
 		opening.fail(ctx, err)
 		return LaunchResult{}, err

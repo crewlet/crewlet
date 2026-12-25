@@ -279,3 +279,26 @@ func TestAClaudeCodeRunsRouteIsWhatItsReleaseNames(t *testing.T) {
 		t.Errorf("the Claude Code runner declares %v, and 2.1.356 names %v", got, read)
 	}
 }
+
+// NO HARNESS WHOSE SETTINGS ARE HELD TO THE ENTRY'S ADDRESS IS ASKED WHERE IT COMPACTS: that
+// starts it with the launch's environment before its settings are judged, which is right
+// before its job. One that is to be asked has them judged before that too.
+//
+// Mutation: have Hermes answer it.
+func TestAHarnessWhoseSettingsAreHeldIsNotAskedWhereItCompacts(t *testing.T) {
+	t.Parallel()
+	held := 0
+	for _, h := range Registered() {
+		profile, ok := harnessprofile.Builtin(h.Name())
+		if !ok || len(profile.AddressRules()) == 0 {
+			continue
+		}
+		held++
+		if _, asked := h.(boxPointHarness); asked {
+			t.Errorf("%s is asked where it compacts, and a launch judges its settings only after that", h.Name())
+		}
+	}
+	if held == 0 {
+		t.Error("no harness's settings are held, so this says nothing")
+	}
+}

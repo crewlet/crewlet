@@ -183,8 +183,10 @@ func (c *Coordinator) settleLogin(ctx context.Context, req LaunchRequest, prior 
 // WAS CONFIGURED WITH, in every cell. stepped is a box its setup steps ran in just now,
 // which may have written the harness's files, and whose login was seeded before them.
 //
-// Its harness's files are gone over as they are then ([Coordinator.holdToAddresses]).
-func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, box Sandbox, runner Runner, stepped bool) (droppedLogin, error) {
+// THE LOGIN'S FILE ALONE, since a harness may be started before the job, to say where it
+// compacts a session ([Coordinator.sendsWhole]): its settings and the run's environment are
+// judged right before the job ([Coordinator.holdToAddresses], [fitEnvironment]).
+func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, box Sandbox, stepped bool) (droppedLogin, error) {
 	var dropped droppedLogin
 	holder, holds := Inner(box).(loginHolder)
 	if holds && stepped {
@@ -193,7 +195,8 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 			return dropped, err
 		}
 	}
-	return dropped, c.holdToAddresses(ctx, req, box, runner, true)
+	req.Spec.AddressFiles = nil
+	return dropped, c.holdToAddresses(ctx, req, box, nil)
 }
 
 // holdToAddresses comments each address for a key the launch brings, but the launch's own, out
@@ -203,19 +206,17 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 // THE HOME, which are a person's and stay as they are ([WhySignInAddress]): a change would
 // reach every other program that reads the file.
 //
-// LOOKED AT TWICE A LAUNCH, first the one time: once the setup steps ran, since a harness may
-// be started before the job, to say where it compacts a session ([Coordinator.sendsWhole]),
-// and right before the job, since the launch writes files anew once it read their credentials
-// last ([givenRenewal.forJob]). The poll's refresh writes none that says an address: its files
-// are one credential whole.
-func (c *Coordinator) holdToAddresses(ctx context.Context, req LaunchRequest, box Sandbox, runner Runner, first bool) error {
+// BY THE FILES AND THE VALUES THE JOB STARTS WITH, so right before it: the launch writes files
+// anew once it read their credentials last ([givenRenewal.forJob]). The poll's refresh writes
+// none that says an address: its files are one credential whole.
+func (c *Coordinator) holdToAddresses(ctx context.Context, req LaunchRequest, box Sandbox, runner Runner) error {
 	for passes := 0; passes <= settlePasses; passes++ {
 		if passes == settlePasses {
 			if err := takeOutAll(ctx, req, box); err != nil {
 				return err
 			}
 		}
-		anew, err := c.settleFiles(ctx, req, box, runner, first && passes == 0)
+		anew, err := c.settleFiles(ctx, req, box, runner, passes == 0)
 		if err != nil {
 			return err
 		}

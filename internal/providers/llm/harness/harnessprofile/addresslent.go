@@ -183,7 +183,7 @@ func (n *AddressNames) others(r AddressRule, by Launched) map[string]string {
 	for _, id := range slices.Sorted(maps.Keys(r.Routes)) {
 		route := r.Routes[id]
 		signer := by.signerOf(route)
-		if signer == "" || !n.placed(r, route, by) {
+		if signer == "" || !n.placed(route, by) {
 			continue
 		}
 		for _, name := range n.keysOf(route, by) {
@@ -198,7 +198,7 @@ func (n *AddressNames) others(r AddressRule, by Launched) map[string]string {
 // placed reports whether somebody names an address of route's: the launch or the seat by the
 // environment, a shell profile, or a file by a variable, in a line an earlier step commented out too, or in a
 // setting beside the provider.
-func (n *AddressNames) placed(r AddressRule, route SignInRoute, by Launched) bool {
+func (n *AddressNames) placed(route SignInRoute, by Launched) bool {
 	if by.places(route) || slices.ContainsFunc(route.addresses(), func(name string) bool {
 		return n.isSet(name, by) || n.Shell[name] != "" || slices.Contains(n.meant, name)
 	}) {
@@ -238,7 +238,7 @@ func (r AddressRule) Beside(by Launched, between *AddressNames) []string {
 	by = r.Knowing(by, between)
 	var names []string
 	for _, route := range r.Routes {
-		if by.signerOf(route) == "" || !between.placed(r, route, by) {
+		if by.signerOf(route) == "" || !between.placed(route, by) {
 			continue
 		}
 		for _, name := range between.keysOf(route, by) {

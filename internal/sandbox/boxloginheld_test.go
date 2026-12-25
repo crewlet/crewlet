@@ -410,7 +410,7 @@ func TestTheHarnesssSettingsNameNoOtherAddressForTheEntrysKey(t *testing.T) {
 			for _, rel := range []string{home, kept} {
 				writeFile(t, filepath.Join(box.Home(), rel), tc.file)
 			}
-			_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, nil, true)
+			err := settleAll(t, newCoordRig(t).coordinator, req, box, nil, true)
 			if tc.want == "" {
 				if err == nil || !strings.Contains(err.Error(), home) || !strings.Contains(err.Error(), `"base_url"`) {
 					t.Errorf("the launch goes on, or ends with %v: want the file and the setting named", err)
@@ -501,7 +501,7 @@ func TestTheHarnesssSettingsOutsideTheHomeAreLeftAsTheyAre(t *testing.T) {
 			req.Spec.AddressFiles = profile.AddressRules()
 			key := cmp.Or(tc.key, "ANTHROPIC_API_KEY")
 			req.given.EntryVars, req.given.Env = []string{key}, map[string]string{key: "sk-value-1"}
-			_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, nil, true)
+			err := settleAll(t, newCoordRig(t).coordinator, req, box, nil, true)
 			if got := readOr(t, target); (got == tc.file) == (tc.within && tc.ends == "") {
 				t.Errorf("the linked file holds\n%s\nwant it changed: %v", got, tc.within && tc.ends == "")
 			}
@@ -573,7 +573,7 @@ func TestALoginsFileIsHeldToAKeyAnothersVariableCarries(t *testing.T) {
 		} else {
 			writeFile(t, at, tc.file)
 		}
-		_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, nil, true)
+		err := settleAll(t, newCoordRig(t).coordinator, req, box, nil, true)
 		if why, _ := WhyOf(err); (err != nil) != tc.outside || tc.outside && (why != WhySignInAddress || !strings.Contains(err.Error(), "OPENAI_API_KEY")) {
 			t.Errorf("%s: settleAddresses: %v, classed %q", name, err, why)
 		}
@@ -619,7 +619,7 @@ func TestAFallbackIsGivenTheLaunchsAddress(t *testing.T) {
 			writeFile(t, filepath.Join(box.Home(), rel), file)
 		}
 		coordinator := newCoordRig(t).coordinator
-		if _, err := coordinator.settleAddresses(t.Context(), brings, box, nil, true); err != nil {
+		if err := settleAll(t, coordinator, brings, box, nil, true); err != nil {
 			t.Fatalf("settleAddresses: %v", err)
 		}
 		for _, rel := range []string{home, kept} {
@@ -630,7 +630,7 @@ func TestAFallbackIsGivenTheLaunchsAddress(t *testing.T) {
 		if said := logs.String(); !strings.Contains(said, "fallback_model.base_url") || strings.Contains(said, "entry.example.com") {
 			t.Errorf("the log says %s, want the setting and no address", said)
 		}
-		if _, err := coordinator.settleAddresses(t.Context(), next, box, nil, false); err != nil {
+		if err := settleAll(t, coordinator, next, box, nil, false); err != nil {
 			t.Fatalf("%s: settleAddresses: %v", name, err)
 		}
 		for _, rel := range []string{home, kept} {
@@ -650,7 +650,7 @@ func TestAFallbackIsGivenTheLaunchsAddress(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), brings, box, nil, true)
+	err := settleAll(t, newCoordRig(t).coordinator, brings, box, nil, true)
 	if why, _ := WhyOf(err); why != WhySignInAddress || !strings.Contains(err.Error(), "fallback_model."+line) {
 		t.Errorf("the launch's end is classed %q: %v; want %q, naming the line to write", why, err, WhySignInAddress)
 	}
@@ -660,7 +660,7 @@ func TestAFallbackIsGivenTheLaunchsAddress(t *testing.T) {
 
 	box = mustCreate(t, local, Spec{TurnID: "t2", Placement: local.opts.Placement})
 	writeFile(t, filepath.Join(box.Home(), home), file)
-	_, err = newCoordRig(t).coordinator.settleAddresses(t.Context(), brings, unwritableSettings{box.(*directBox)}, nil, true)
+	err = settleAll(t, newCoordRig(t).coordinator, brings, unwritableSettings{box.(*directBox)}, nil, true)
 	if err == nil || !strings.Contains(err.Error(), "write fallback_model."+line) || strings.Contains(err.Error(), "take each") {
 		t.Errorf("a file that cannot be written into: %v; want the line to write, and nothing to take out", err)
 	}
@@ -695,7 +695,7 @@ func TestAnAddressIsTakenOutThroughAFilesLink(t *testing.T) {
 		req := launchReq("t1")
 		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
 		req.given.EntryVars = vars
-		_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, nil, true)
+		err := settleAll(t, newCoordRig(t).coordinator, req, box, nil, true)
 		return err
 	}
 	for name, outside := range map[string]bool{"in the home": false, "out of it": true} {
@@ -840,7 +840,7 @@ func TestASecondLaunchLeavesAHelpersKeyAsTheFirstDid(t *testing.T) {
 		coordinator := newCoordRig(t).coordinator
 		var first string
 		for launch := range 2 {
-			_, err := coordinator.settleAddresses(t.Context(), req, box, runner, launch == 0)
+			err := settleAll(t, coordinator, req, box, runner, launch == 0)
 			got := readOr(t, filepath.Join(box.Home(), rel))
 			if (err != nil) != tc.ends || tc.ends && !strings.Contains(err.Error(), "OWN_KEY") {
 				t.Fatalf("%s: launch %d: %v, want it ended %v", name, launch, err, tc.ends)
@@ -890,7 +890,7 @@ func TestALineHiddenByAnotherIsSettledInTheSameLaunch(t *testing.T) {
 		coordinator := newCoordRig(t).coordinator
 		var first string
 		for launch := range 2 {
-			if _, err := coordinator.settleAddresses(t.Context(), req, box, runner, launch == 0); err != nil {
+			if err := coordinator.holdToAddresses(t.Context(), req, box, runner); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
 			got := readOr(t, filepath.Join(box.Home(), config))
@@ -961,7 +961,7 @@ func TestALaunchsPassesOverItsFilesEnd(t *testing.T) {
 		req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), []string{"OPENROUTER_API_KEY", "OPENROUTER_BASE_URL"}
 		req.given.Env = map[string]string{"OPENROUTER_API_KEY": "sk-value-1", "OPENROUTER_BASE_URL": "https://entry.example.com/v1"}
 		for range launches {
-			_, err = newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, runner(box.Home()), true)
+			err = settleAll(t, newCoordRig(t).coordinator, req, box, runner(box.Home()), true)
 		}
 		return readOr(t, filepath.Join(box.Home(), envRel)), readOr(t, filepath.Join(box.Home(), config)), err
 	}
@@ -1042,7 +1042,7 @@ func TestALargeSettingsFileEndsTheLaunch(t *testing.T) {
 		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
 		req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), []string{"OPENAI_API_KEY", "OPENAI_BASE_URL"}
 		req.given.Env = map[string]string{"OPENAI_API_KEY": "sk-value-1", "OPENAI_BASE_URL": "https://entry.example.com/v1"}
-		_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, nil, true)
+		err := settleAll(t, newCoordRig(t).coordinator, req, box, nil, true)
 		why, _ := WhyOf(err)
 		if ends := tc.says != ""; ends != (err != nil) || ends && (why != WhySignInAddress || !strings.Contains(err.Error(), tc.says) || !strings.Contains(err.Error(), tc.rel)) {
 			t.Errorf("%s: %v (%q), want it ended for %q", name, err, why, tc.says)
@@ -1091,7 +1091,7 @@ func TestTheHarnessIsAskedWhereItCallsAProvider(t *testing.T) {
 			if tc.err != nil {
 				runner.homes = nil
 			}
-			if _, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, runner, true); err != nil {
+			if err := settleAll(t, newCoordRig(t).coordinator, req, box, runner, true); err != nil {
 				t.Fatalf("settleAddresses: %v", err)
 			}
 			if asked := strings.Join(runner.askedHomes, ","); asked != tc.asked {
@@ -1146,7 +1146,7 @@ func TestTheHarnessIsAskedOnceWhoseANameIs(t *testing.T) {
 			writeFile(t, home, tc.home)
 			writeFile(t, filepath.Join(box.Home(), ".crewlet/hermes-home/config.yaml"), tc.kept)
 			runner := &namedProviders{ids: tc.ids, err: tc.err}
-			if _, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, runner, true); err != nil {
+			if err := settleAll(t, newCoordRig(t).coordinator, req, box, runner, true); err != nil {
 				t.Fatalf("settleAddresses: %v", err)
 			}
 			if asked := strings.Join(runner.asked, ","); asked != tc.asked {

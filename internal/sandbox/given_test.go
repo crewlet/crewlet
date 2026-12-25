@@ -475,6 +475,85 @@ func TestAKeyThatStaysBesideTheLaunchsIsSaid(t *testing.T) {
 	}
 }
 
+// WHERE A RUN SIGNS IN IS JUDGED BY WHAT ITS LAUNCH READ LAST: by the files as written then, and
+// by the seat's variables as they are then. What the launch leaves out of the run's
+// environment, and the provider it names there, stand beside a credential read anew.
+//
+// Mutations, each red: judge the files before that read; the environment before it; go by the
+// variables as read first.
+func TestWhereARunSignsInGoesByTheLastRead(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	const config, ours, step = ".hermes/config.yaml", "https://entry.example.com", "https://step.example.com/v1"
+	const own = "fallback_providers:\n  - provider: deepseek\n    model: m\n    base_url: " + step + "\n    key_env: MINE\n"
+	for name, tc := range map[string]struct {
+		key         string // the entry's, beside its address
+		file, holds string // a step's file, "%s" for the credential
+		variable    string // the seat's for the credential
+		first, last string
+		stands      bool   // the address in the file, where one is
+		at          string // the entry's address in the job's environment
+		provider    string
+	}{
+		"a file renewed": {key: "DEEPSEEK", file: config, holds: "note: %s\nmodel:\n  provider: deepseek\n  base_url: " + step + "\n",
+			first: "token-1", last: "token-2", at: ours},
+		"a variable gone":             {key: "DEEPSEEK", file: config, holds: own, variable: "MINE", first: "token-1", at: ours},
+		"a variable back":             {key: "DEEPSEEK", file: config, holds: own, variable: "MINE", last: "token-2", stands: true, at: ours},
+		"a variable renewed":          {key: "DEEPSEEK", file: config, holds: own, variable: "MINE", first: "token-1", last: "token-2", stands: true, at: ours},
+		"a key of their own":          {key: "DEEPSEEK", file: envRel, holds: "DEEPSEEK_API_KEY=%s\n", first: "token-1", last: "token-2"},
+		"a key of their own, emptied": {key: "DEEPSEEK", file: envRel, holds: "DEEPSEEK_API_KEY=%s\n", first: "token-1"},
+		"a provider nobody names":     {key: "OPENROUTER", file: ".tool/note", holds: "%s", variable: "MINE", first: "token-1", last: "token-2", at: ours, provider: "openrouter"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			as := func(token string) Given {
+				given := Given{Env: map[string]string{tc.key + "_API_KEY": "key-1", tc.key + "_BASE_URL": ours},
+					EntryVars: []string{tc.key + "_API_KEY", tc.key + "_BASE_URL"}}
+				if tc.variable != "" && token != "" {
+					given.Env[tc.variable] = token
+				}
+				if tc.file != "" {
+					given.Setup = []SetupStep{{Files: map[string]string{tc.file: strings.ReplaceAll(tc.holds, "%s", token)}}}
+				}
+				return given
+			}
+			rig := newCoordRig(t)
+			req := launchReq("t1")
+			req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+			req.Spec.AddressFiles, req.Spec.Naming = profile.AddressRules(), profile.Naming()
+			reads := []string{tc.first, tc.last}
+			first := as(tc.first)
+			first.Renew = func(context.Context) Given {
+				token := reads[0]
+				reads = reads[1:]
+				return as(token)
+			}
+			req.Given = gives(first)
+			shellSays(rig, "")
+			launched, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+			if err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			if strings.Contains(tc.holds, step) {
+				got, readErr := ReadHomeFile(t.Context(), rig.provider.Box(launched.SandboxID), tc.file)
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				stands := slices.ContainsFunc(strings.Split(string(got), "\n"), func(line string) bool {
+					return !strings.Contains(line, "#") && strings.Contains(line, step)
+				})
+				if stands != tc.stands || !strings.Contains(string(got), step) {
+					t.Errorf("the job starts beside\n%s\nwant its address to stand: %v", got, tc.stands)
+				}
+			}
+			env := rig.runner.Started()[0].Env
+			if at := env[tc.key+"_BASE_URL"]; at != tc.at || env["HERMES_INFERENCE_PROVIDER"] != tc.provider || env[tc.variable] != tc.last && tc.variable != "" {
+				t.Errorf("the job's environment is %v, want the address %q, the provider %q and the credential %q", env, tc.at, tc.provider, tc.last)
+			}
+		})
+	}
+}
+
 // shellSays has the login shell of every box rig makes answer that it has said in the run's
 // variables ([ownVariables]; [TestTheLoginShellSaysWhatItSets] has a real shell's answer).
 func shellSays(rig *coordRig, said string) {
