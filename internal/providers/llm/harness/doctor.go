@@ -912,12 +912,28 @@ func BridgeURLVar() string { return bridgeURLVar }
 func (p *Provider) localToolsStance() string {
 	switch p.profile.LocalTools {
 	case harnessprofile.LocalToolsDenied:
-		return "denied by profile"
+		return "denied by profile" + p.leftovers()
 	case harnessprofile.LocalToolsVendorDefault:
 		return "vendor default (" + p.profile.LocalToolsNote + ")"
 	default:
 		return "not declared by profile"
 	}
+}
+
+// leftovers is what the profile says the harness still offers with its local
+// tools denied, each with its reason; "" where nothing is left.
+func (p *Provider) leftovers() string {
+	if p.profile.HostTools == nil {
+		return " (what is left on offer is not declared)"
+	}
+	left := make([]string, 0, len(p.profile.HostTools.Leftovers))
+	for _, one := range p.profile.HostTools.Leftovers {
+		left = append(left, strings.Join(one.Names, ", ")+" ("+one.Why+")")
+	}
+	if len(left) == 0 {
+		return ""
+	}
+	return ", which leaves " + strings.Join(left, ", ")
 }
 
 // shellProbe asks the harness to run a command with its own shell and reports

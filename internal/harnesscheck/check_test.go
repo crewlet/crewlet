@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/notehelper/helpersource"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/repoconfig"
@@ -69,6 +70,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	c := newCheck(t, name)
 	defer c.write(t)
 	c.fact(t, "host", func(f *fact) { f.answersOnTheHost(t) })
+	c.fact(t, "host-tools", func(f *fact) { f.offersOnlyItsStatedTools(t) })
 
 	first := c.box(t)
 	repository(t, first, sandbox.Workspace(first.Home())+"/checked", map[string]string{"AGENTS.md": checkoutRule, "CLAUDE.md": checkoutRule})
@@ -303,8 +305,8 @@ func newCheck(t *testing.T, name string) *check {
 	state := t.TempDir()
 	var err error
 	c.provider, err = harness.New(harness.Config{Key: "check", Harness: name, Model: c.rig.model, Env: c.rig.env,
-		Auth: c.rig.auth, StateDir: state, Overrides: c.rig.overrides(t, name, state), Timeout: 2 * time.Minute,
-		MaxConcurrent: 1})
+		Auth: c.rig.auth, StateDir: state, Overrides: c.rig.overrides(t, name, state, harnessprofile.WebToolsAllowed),
+		Timeout: 2 * time.Minute, MaxConcurrent: 1})
 	if err != nil {
 		t.Fatalf("harness.New: %v", err)
 	}

@@ -42,6 +42,9 @@ type rig struct {
 	// the file the profile seeds under a path.
 	hostArgs  []string
 	hostSeeds map[string]string
+	// toolSwitches is where to look for the switch of a tool its newest release
+	// adds, for a harness with no list of the tools a call has.
+	toolSwitches string
 	// wholeNames is an API whose model names an MCP server's tool by its whole
 	// name, where OpenAI's states the server beside it ([wiretest.Tool.Whole]).
 	wholeNames bool
@@ -106,9 +109,11 @@ var rigs = map[string]rig{
 		auth:   harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		home: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n\n" +
 			"[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
-		hostArgs: []string{"-c", `model_provider="standin"`, "-c",
-			`model_providers.standin={name="standin",base_url="{URL}/v1",wire_api="responses"}`},
-		handsUnseen: true,
+		// Its own provider at another address, not one of a config's: to any but its
+		// own it hands no web search, which its listed models call as `web.run`.
+		hostArgs:     []string{"-c", `openai_base_url="{URL}/v1"`},
+		toolSwitches: "`codex features list`, and the `agents` and `tools` tables of its configuration",
+		handsUnseen:  true,
 	},
 	executor.QwenCodeName: {
 		model: "stand-in",
@@ -234,15 +239,20 @@ func (r rig) at(url string) rig {
 
 // overrides are the entry's, which put the rig's home on the engine's host:
 // each file seeded beside the profile's own, whose list an override replaces
-// whole, and a login's kept where `crewlet llm login` keeps one, in state.
-func (r rig) overrides(t *testing.T, name, state string) map[string]any {
+// whole, and a login's kept where `crewlet llm login` keeps one, in state. web
+// is the entry's stance.
+func (r rig) overrides(t *testing.T, name, state string, web harnessprofile.WebTools) map[string]any {
 	t.Helper()
 	profile, ok := harnessprofile.Builtin(name)
 	if !ok {
 		t.Fatalf("this build has no profile named %q", name)
 	}
-	home, seeds := maps.Clone(r.home), []any{}
-	for _, seed := range profile.SeedFiles {
+	home, seeds, own := maps.Clone(r.home), []any{}, profile.SeedFiles
+	denial := web == harnessprofile.WebToolsDenied && profile.WebDenial != nil && profile.WebDenial.SeedFiles != nil
+	if denial {
+		own = profile.WebDenial.SeedFiles // the call's whole list, in place of the profile's
+	}
+	for _, seed := range own {
 		content := seed.Content
 		if more := r.hostSeeds[seed.Path]; more != "" {
 			content = joined(t, content, more)
@@ -257,7 +267,11 @@ func (r rig) overrides(t *testing.T, name, state string) map[string]any {
 		}
 		seeds = append(seeds, map[string]any{"path": path, "content": body})
 	}
-	out := map[string]any{"seed_files": seeds}
+	out := map[string]any{"web_tools": string(web), "seed_files": seeds}
+	if denial {
+		delete(out, "seed_files")
+		out["web_denial"] = map[string]any{"seed_files": seeds}
+	}
 	if len(r.hostArgs) > 0 {
 		args := []any{}
 		for _, arg := range slices.Concat(profile.ModelArgs, r.hostArgs) {

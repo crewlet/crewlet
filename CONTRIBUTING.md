@@ -1950,6 +1950,12 @@ CREWLET_CHECK_HARNESS=codex CREWLET_CHECK_KEEP=/tmp/k \
 `CREWLET_CHECK_KEEP` keeps the boxes, with every file the harness wrote. Then run
 the workflow on your branch: its leg proves the fix.
 
+**A tool of its own that a release adds** fails `host-tools`, which names it.
+Switch it off, by the vendor's allowlist where there is one; name it in the
+profile's `host_tools` as a leftover, with its reason, only where nothing removes
+it and it can reach nothing of the engine host's
+(`docs/concepts/llm-backends.md`, "The harness's own tools, denied").
+
 **Fix the read by what a file holds, never by the release that wrote it.** A
 runner that asks which release it is on is wrong again at the next one, and a
 box may hold either. A profile's `floor` moves only when what an older release

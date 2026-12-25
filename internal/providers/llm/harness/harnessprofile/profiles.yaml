@@ -109,6 +109,8 @@ claude-code:
     - "NotebookEdit"
     - "Agent"
   local_tools: denied
+  host_tools:
+    web: [WebFetch, WebSearch]
   # WEB OFF, for an entry that sets `overrides: {web_tools: denied}` and for
   # every helper's run of an entry. The seats' --tools allow list names
   # the two web tools and nothing else, so the denial empties it
@@ -767,7 +769,7 @@ codex:
   #     (state, logs, memories, goals, queue) in the call's own directory,
   #     removed with it, and none in the home.
   #
-  # THE TOOLS ARE WEB SEARCH, APPLY_PATCH AND EXEC. Everything else is
+  # THE TOOLS ARE WEB SEARCH AND WHAT host_tools NAMES. Everything else is
   # switched off: the shell (features.shell_tool=false; features.unified_exec=false
   # is set beside it and changes nothing on its own), view_image, the goal
   # tools, request_user_input, the sub-agents and `sleep`, each brought back by
@@ -867,6 +869,19 @@ codex:
   # answers whether a file outside the call exists and holds given lines,
   # which is a read of the engine host no request of the person's made.
   local_tools: denied
+  host_tools:
+    web: [web_search, web__run]
+    leftovers:
+      - names: [exec, wait]
+        why: "a JavaScript program with no file, process, module or connection, calling only the tools named here"
+      - names: [apply_patch]
+        why: "writes nothing, and answers whether a file is there and holds the whole lines a patch names"
+      - names: [send_message_to_user_async]
+        why: "words to a user who is not there"
+      - names: [clock__curr_time]
+        why: "the time"
+      - names: [list_mcp_resources, list_mcp_resource_templates, read_mcp_resource]
+        why: "of the crewlet server, the only one a call has"
   # WEB OFF is the same override with the search mode `disabled`, one of the
   # four the config accepts (disabled, cached, indexed, live). The provider
   # runs a search, never Codex, so the denial is the tool not offered:
@@ -1358,6 +1373,8 @@ qwen-code:
     - "--allowed-mcp-server-names"
     - "crewlet"
   local_tools: denied
+  host_tools:
+    web: [web_fetch, web_search]
   # The settings in the seat's home, each a switch 0.28.4 reads:
   #
   #   tools.core, permissions  the web tools and nothing else. tools.core is
@@ -1791,6 +1808,8 @@ opencode:
   # rather than on the argv tools_off is checked against, so a release that
   # read the policy format differently (as 2.0 read v1's) would go unseen.
   local_tools: denied
+  host_tools:
+    web: [webfetch, websearch]
   work_config_env:
     OPENCODE_CONFIG_DIR: .crewlet-config
   seed_files:
@@ -2263,6 +2282,8 @@ copilot:
     - "--deny-tool"
     - "read"
   local_tools: denied
+  host_tools:
+    web: [web_fetch, web_search]
   # WEB OFF: the web tools out of --available-tools and no URL allowed, nothing
   # left to --deny-tool. Measured on 1.0.129: with --allow-all-urls,
   # --allow-url, COPILOT_ALLOW_ALL=true and a home allowedUrls all set, a
@@ -2595,6 +2616,13 @@ grok:
     - "--disallowed-tools"
     - "Shell,Await,Delete,StrReplace,EditNotebook,Task,Execute,SwitchMode,AskQuestion,CreateGoal,UpdateGoal,SendFeedback,GetMcpTools,ListMcpResources,FetchMcpResource,CallMcpTool"
   local_tools: denied
+  host_tools:
+    web: [WebSearch]
+    leftovers:
+      - names: [GetMcpTools, CallMcpTool]
+        why: "how it lists and calls the crewlet server's tools, the only server a call has"
+      - names: [session_title]
+        why: "the form its request for a title is answered in"
   web_tools_note: "no web denial: --disable-web-search left 2.0.15 offering no web tool (measured), but the doctor's web probe has not been run against it, so this profile cannot serve the assistant"
   model_args: ["--model", "{model}"]
   # Measured on 2.0.15 only against a stand-in model with no levels: an unknown
@@ -3011,6 +3039,8 @@ muse-code:
   # made 11 connections there, and none with the setting; a --no-session-log
   # run made none either way, which this does not rely on.
   local_tools: denied
+  host_tools:
+    web: [web_fetch, web_search]
   web_tools_note: "no web denial: an empty run.toolset would be one, but it has not been measured against a muse-code harness, so this profile cannot serve the assistant"
   seed_files:
     - path: .config/muse/settings.json
@@ -3367,6 +3397,11 @@ kimi-code:
   # opposite of muse-code's gated `web_fetch` — there, naming it admitted
   # nothing ever.
   local_tools: denied
+  host_tools:
+    web: [FetchURL, WebSearch]
+    leftovers:
+      - names: [select_tools]
+        why: "loads a tool the agent file lists, and refuses any other"
   web_tools_note: "the agent file's allowlist without WebSearch and FetchURL; measured on Kimi Code 2.7.2: neither offered, both refused as disabled by the active tool policy, with a search service configured"
   # WEB OFF IN THE AGENT FILE, which is both channels' allowlist: the same
   # file without `WebSearch` and `FetchURL`. Measured on 2.7.2 against a
@@ -3962,6 +3997,8 @@ hermes:
   # "approvals are auto-bypassed", so there is no prompt for it to answer.
   complete_args: ["--toolsets", "web"]
   local_tools: denied
+  host_tools:
+    web: [web_extract, web_search]
   web_tools_note: "no web denial: an empty --toolsets would be one, but it has not been measured against a hermes harness, so this profile cannot serve the assistant"
   model_args: ["--model", "{model}"]
   # `--reasoning`, read on 0.23.3 (hermes_constants.py VALID_REASONING_EFFORTS,
@@ -4538,6 +4575,7 @@ pi:
     - "--no-approve"
     - "--no-session"
   local_tools: denied
+  host_tools: {}
   tools_off:
     args: [["--no-tools"], ["--no-extensions"]]
     note: "--no-tools sent the request's tool array empty and --no-extensions loads no extension, which could register tools; measured on 1.6.0"
@@ -4937,6 +4975,12 @@ antigravity-cli:
     - "--settings"
     - '{"permissions":{"deny":["read_file(*)","write_file(*)","command(*)"]}}'
   local_tools: denied
+  host_tools:
+    leftovers:
+      - names: [call_mcp_tool, list_resources, read_resource]
+        why: "how it reaches the crewlet server, the only one a call has"
+      - names: [manage_task]
+        why: "lists and stops background tasks, which nothing here starts; the PreToolUse hook refuses it"
   # NO WEB TOOL ON ANY ROUTE: search_web is never declared to the model, so
   # `web_tools: denied` is the run as it stands. Without tools_off this
   # profile still serves no helper.
