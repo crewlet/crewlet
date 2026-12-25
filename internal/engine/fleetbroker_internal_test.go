@@ -497,6 +497,39 @@ func TestAMemberThatIsAwayIsNotOneThatIsGone(t *testing.T) {
 	}
 }
 
+// A MEMBER WHOSE NODE WAS STOPPED IS DOWN FOR AS LONG AS SOMEBODY HAS IT SO, and counts in every
+// election meanwhile: the listing says that, and why, and it is removed as any that is gone, since
+// nothing starts there to rejoin before somebody says so.
+//
+// Mutation: pass over it as over one that comes back; refuse its removal; say of it that no live
+// node is it; go by whether anything answers for it.
+func TestAStoppedNodesMemberIsNamedAndRemoved(t *testing.T) {
+	t.Parallel()
+	fleet := newBrokerFleet(t)
+	e := fleet.node(t, member("node-a", placement.RoleData), &fakeMember{group: groupOf("node-a", "node-b", "node-c")})
+	unanswered := isStopped("node-c")
+	unanswered.Until = clockHere().DeadlineIn(-time.Hour)
+	writesAway(t.Context(), t, fleet.record, isStopped("node-b"), unanswered)
+	view, err := e.FleetBroker().List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range []string{"node-b", "node-c"} {
+		if !slices.ContainsFunc(view.Findings, func(f BrokerFinding) bool {
+			return f.Kind == BrokerDeadMember && f.Node == node && f.Peer == raftpeer.IDOf(node) &&
+				strings.Contains(f.Detail, "its node is stopped")
+		}) {
+			t.Errorf("the findings %+v don't say that %s counts and is stopped", view.Findings, node)
+		}
+		if _, err := e.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: node}); err != nil {
+			t.Errorf("removing %s, which is stopped: %v", node, err)
+		}
+	}
+	if len(view.Findings) != 2 || len(view.Away) != 2 {
+		t.Errorf("the listing holds the findings %+v and says that %+v are away, want each node once", view.Findings, view.Away)
+	}
+}
+
 // movingAway is a fleet store whose record of the nodes away reads as each of reads in
 // turn.
 type movingAway struct {

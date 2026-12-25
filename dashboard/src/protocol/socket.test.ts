@@ -663,10 +663,10 @@ describe("a handshake the engine could not decide yet", () => {
   });
 });
 
-// A SERVER WHOSE ENGINE CAN'T RUN SAYS SO to a dial it refuses, and the tab with it
+// A SERVER WHOSE ENGINE IS DOWN SAYS WHY to a dial it refuses, and the tab with it
 // for as long as the server does. Mutations: read it from a proxy's answer too, or
 // keep it when the next dial is refused for something else.
-describe("a server whose engine can't run", () => {
+describe("a server whose engine is down", () => {
   const failed = { tries: 3, since: "2026-11-02T10:00:00Z", next_try: "2026-11-02T10:05:00Z" };
   const cannotRun = () => {
     probeStatus = 503;
@@ -679,7 +679,7 @@ describe("a server whose engine can't run", () => {
     const { store } = started();
     dial(0).closeWith(1006);
     await vi.advanceTimersByTimeAsync(0);
-    expect(store.state.engineFailed).toEqual(failed);
+    expect(store.state.engineDown).toEqual({ failed });
     await vi.advanceTimersByTimeAsync(11_999);
     expect(ScriptedWebSocket.dials).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(1);
@@ -687,7 +687,7 @@ describe("a server whose engine can't run", () => {
     probeBody = { error: "starting", message: "This node is still starting." };
     dial(1).closeWith(1006);
     await vi.advanceTimersByTimeAsync(0);
-    expect(store.state.engineFailed).toBeNull();
+    expect(store.state.engineDown).toBeNull();
   });
 
   test("is not what a proxy in front of it says", async () => {
@@ -696,17 +696,39 @@ describe("a server whose engine can't run", () => {
     const { store } = started();
     dial(0).closeWith(1006);
     await vi.advanceTimersByTimeAsync(0);
-    expect(store.state.engineFailed).toBeNull();
+    expect(store.state.engineDown).toBeNull();
   });
 
-  // A NEWER ENGINE MAY SAY IT ANOTHER WAY: nothing is made up of what isn't there.
-  test("says nothing of a failure it can't read", async () => {
+  // ONE THAT SOMEBODY STOPPED, and one that failed, each by its own code. Mutation: read
+  // either under the other's.
+  test("is a server that somebody stopped where it says so", async () => {
     cannotRun();
-    probeBody = { error: "engine_failed", failed: { tries: "3" } };
+    const stopped = { since: "2026-11-02T09:00:00Z" };
+    probeBody = {
+      error: "engine_stopped",
+      message: "Somebody stopped this node.",
+      stopped,
+      failed,
+    };
     const { store } = started();
     dial(0).closeWith(1006);
     await vi.advanceTimersByTimeAsync(0);
-    expect(store.state.engineFailed).toBeNull();
+    expect(store.state.engineDown).toEqual({ stopped });
+  });
+
+  // A NEWER ENGINE MAY SAY IT ANOTHER WAY: nothing is made up of what isn't there.
+  test.each([
+    { error: "engine_failed", failed: { tries: "3", since: "2026-11-02T10:00:00Z" } },
+    { error: "engine_failed", stopped: { since: "2026-11-02T09:00:00Z" } },
+    { error: "engine_stopped", stopped: { since: 9 } },
+    { error: "engine_stopped" },
+  ])("says nothing of what it can't read: %j", async (body) => {
+    cannotRun();
+    probeBody = body;
+    const { store } = started();
+    dial(0).closeWith(1006);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.state.engineDown).toBeNull();
   });
 });
 

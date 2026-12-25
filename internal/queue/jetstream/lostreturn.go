@@ -17,7 +17,8 @@ import (
 // the end may take the message back from its successor and be handed it itself, which
 // costs it two deliveries.
 
-// returnedMail is one message a handed back and has not been given again.
+// returnedMail is one message a handed back and has not been given again, or one that
+// never arrived (lostdelivery.go).
 type returnedMail struct {
 	msg      mail
 	seq      uint64
@@ -29,6 +30,8 @@ type returnedMail struct {
 	// repeat, for a message the broker holds no more.
 	patience time.Duration
 	repeated bool
+	// never is one the broker gave out and this node was never handed.
+	never bool
 }
 
 // returnLate is how long past its due moment a message handed back may still be on its
@@ -45,6 +48,19 @@ func (a *attachment) awaitLocked(msg mail, delay time.Duration) {
 	a.returned = slices.DeleteFunc(a.returned, func(r returnedMail) bool { return r.seq == md.Sequence.Stream })
 	a.returned = append(a.returned, returnedMail{msg: msg, seq: md.Sequence.Stream, consumer: md.Consumer,
 		due: now.Add(delay), until: now.Add(a.q.ackWait()), patience: returnLate})
+}
+
+// awaitsLocked reports whether the message at seq is remembered; under spacedMu.
+func (a *attachment) awaitsLocked(seq uint64) bool {
+	return slices.ContainsFunc(a.returned, func(r returnedMail) bool { return r.seq == seq })
+}
+
+// holds reports whether the message at seq waits in box for the next read.
+func holds(box mailbox, seq uint64) bool {
+	return slices.ContainsFunc(box.held(), func(m mail) bool {
+		md, err := m.Metadata()
+		return err == nil && md.Sequence.Stream == seq
+	})
 }
 
 // repeatLost hands back again what box should have handed out by its last empty read. NOT
@@ -66,10 +82,16 @@ func (a *attachment) repeatLost(box mailbox) {
 	a.returned = slices.DeleteFunc(a.returned, func(r returnedMail) bool { return !now.Before(r.until) })
 	for i := range a.returned {
 		r := &a.returned[i]
-		if r.consumer != box.consumer() || !empty.After(r.due.Add(r.patience)) {
+		if r.consumer != box.consumer() || !empty.After(r.due.Add(r.patience)) || holds(box, r.seq) {
 			continue
 		}
-		if !r.repeated {
+		switch {
+		case r.repeated:
+		case r.never:
+			a.log.Info("delivery_lost", "consumer", r.consumer, "seq", r.seq, "detail", "the broker counts a "+
+				"message as given to this node that never arrived, as where a link breaks, so it is handed back "+
+				"to be given out again")
+		default:
 			a.log.Info("return_sent_again", "consumer", r.consumer, "seq", r.seq, "missing", now.Sub(r.due).String(),
 				"detail", "a read found no mail though a message this node handed back was due, "+
 					"so it is handed back again")

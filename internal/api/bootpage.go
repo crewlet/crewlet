@@ -16,7 +16,7 @@ import (
 )
 
 // What a person sees who opens the dashboard on a node that doesn't serve it yet, where a
-// program gets the refusal as JSON: a page that asks again by itself. WHERE THE ENGINE CAN'T RUN
+// program gets the refusal as JSON: a page that asks again by itself. WHERE THE ENGINE IS DOWN
 // IT IS ALSO HOW A NODE WITH NO OTHER BESIDE IT IS PUT RIGHT (ADR-3451): whoever holds a token of
 // the node's own with admin is shown why there, and has the next engine started.
 //
@@ -54,10 +54,12 @@ type bootView struct {
 	// At is the page's address as the node was asked for it, and set only where an administrator
 	// can do something there: the page then takes a token, and runs a script.
 	At string
-	// Why is what the engine of Version failed at, Start the order that starts the next one,
-	// as an address below the node's own, and Then the page once it is taken. All of them are an
-	// administrator's alone.
-	Why, Version, Start string
+	// Gives is what a token gets whoever has one, and Offer the button that sends it.
+	Gives, Offer string
+	// Start is the order that starts the next engine, as an address below the node's own, and
+	// Then the page once it is taken. Why is what the last one, of Version, failed at, where it
+	// did. All of them are an administrator's alone.
+	Start, Why, Version string
 	Then                *bootView
 }
 
@@ -79,21 +81,20 @@ func (b *Boot) page(r *http.Request, orders bool) bootView {
 	}
 	starting := bootView{Node: b.node, Refresh: httpjson.RetrySeconds(BootRetryAfter),
 		Title: "Crewlet is starting", Says: []string{"This page opens by itself once it has."}}
-	failed := b.failing()
-	if failed == nil {
+	down := b.down()
+	if down == nil {
 		return starting
 	}
-	view := bootView{Node: b.node, Refresh: httpjson.RetrySeconds(failed.pageAsks()),
-		Title: "Crewlet can't start on this server",
-		Says:  []string{failed.says(), "The server's log says why."}}
-	if !orders || !failed.admins.Any() {
-		return view
+	view := bootView{Node: b.node, Refresh: httpjson.RetrySeconds(down.pageAsks())}
+	_, admin := b.standIn.admins.Caller(r)
+	admin = admin && orders
+	down.page(&view, admin)
+	if orders && b.standIn.admins.Any() {
+		view.At = r.URL.EscapedPath()
 	}
-	view.At = r.URL.EscapedPath()
-	if _, admin := failed.admins.Caller(r); admin {
-		view.Says = view.Says[:1]
-		view.Why, view.Version, view.Then = failed.why, failed.version, &starting
+	if admin {
 		view.Start = strings.TrimPrefix(fleetNodePath(engine.NodeStart), "/") + b.node + "?confirm=" + b.node
+		view.Then = &starting
 	}
 	return view
 }
@@ -122,4 +123,18 @@ func spoken(d time.Duration) string {
 		return words.Count(max(httpjson.RetrySeconds(d), 1), "second", "seconds")
 	}
 	return words.Count(int((d+time.Minute-1)/time.Minute), "minute", "minutes")
+}
+
+// ago is how long past something is, as a person reads it: in the largest unit there are two of.
+func ago(d time.Duration) string {
+	const day = 24 * time.Hour
+	switch {
+	case d < 2*time.Minute:
+		return "just now"
+	case d < 2*time.Hour:
+		return words.Count(int(d/time.Minute), "minute", "minutes") + " ago"
+	case d < 2*day:
+		return words.Count(int(d/time.Hour), "hour", "hours") + " ago"
+	}
+	return words.Count(int(d/day), "day", "days") + " ago"
 }

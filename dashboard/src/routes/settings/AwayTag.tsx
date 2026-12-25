@@ -1,8 +1,11 @@
 import { Tag } from "@crewlethq/ui";
 
-import { awayWord, engineFailure, type NodeDoing } from "~/lib/nodeAway.ts";
+import { awayWord, engineFailure, isStopped, type NodeDoing } from "~/lib/nodeAway.ts";
 
-/** The tag a node that takes no work wears, on every surface that names it. */
+/**
+ * The tag a node that takes no work wears, on every surface that names it: quiet for one
+ * that somebody stopped, whether or not anything still answers for it.
+ */
 export function AwayTag({
   away,
   title,
@@ -10,12 +13,16 @@ export function AwayTag({
   away: NodeDoing & { overdue?: boolean };
   title?: string;
 }) {
-  return away.overdue ? (
-    <Tag variant="danger" title={title}>
-      not back
-    </Tag>
-  ) : (
-    <Tag variant={engineFailure(away) ? "danger" : "warning"} title={title}>
+  const stopped = isStopped(away);
+  if (away.overdue && !stopped) {
+    return (
+      <Tag variant="danger" title={title}>
+        not back
+      </Tag>
+    );
+  }
+  return (
+    <Tag variant={stopped ? "neutral" : engineFailure(away) ? "danger" : "warning"} title={title}>
       {awayWord(away)}
     </Tag>
   );

@@ -394,7 +394,7 @@ type awayNode struct {
 	Waits    string `json:"waits,omitempty"`
 	// Failed is what keeps its engine from running, absent where nothing is known to.
 	Failed *awayFailure `json:"failed,omitempty"`
-	// Overdue is a node that was to be back by now.
+	// Overdue is a node that was to be back by now, which one that somebody stopped never is.
 	Overdue bool `json:"overdue"`
 }
 
@@ -412,7 +412,7 @@ func awayNodes(away coord.NodesAway, now fleettime.Clock) []awayNode {
 	out := []awayNode{}
 	for _, n := range away.Now(now) {
 		row := awayNode{ID: n.Node, Reason: n.Reason, State: n.State, Mode: n.Mode, By: n.By, Since: n.Since.UTC(),
-			InFlight: n.InFlight, Waits: n.Waits, Overdue: !n.Standing(now)}
+			InFlight: n.InFlight, Waits: n.Waits, Overdue: n.State != coord.AwayStopped && !n.Standing(now)}
 		if f := n.Failed; f != nil {
 			row.Failed = &awayFailure{Error: f.Error, Version: f.Version, Tries: f.Tries, Since: f.Since.UTC(),
 				NextTry: f.NextTry.UTC()}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -12,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -39,6 +41,9 @@ func TestAParentPassesOverWhatItDoesNotKnow(t *testing.T) {
 		"a long line ending as one":   {strings.Repeat("x", reportMost) + `{"again":true}` + "\n", report{}},
 		"a restart started otherwise": {`{"again":true,"args":["-a","b"]}` + "\n", report{Again: true, Args: []string{"-a", "b"}}},
 		"a start that failed":         {`{"failed":{"error":"e","ran":true,"later":1},"args":["-a"]}` + "\n", failed},
+		"a stop, and then a restart":  {`{"stopped":{"by":"ada"}}` + "\n" + `{"again":true}` + "\n", again},
+		"a restart, and then a stop": {`{"again":true}` + "\n" + `{"stopped":{"by":"ada","by_kind":"human","later":1}}` + "\n",
+			report{Stopped: &Stopped{By: "ada", ByKind: iam.ActorHuman}}},
 	} {
 		if got := hear(strings.NewReader(c.said)); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: the engine asked for %+v, want %+v", name, got, c.want)
@@ -123,6 +128,40 @@ func TestTheWaitIsAsLongWithoutACaretaker(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A STOPPED NODE NOTHING CAN STAND IN FOR IS TRIED AGAIN FOR AS LONG AS IT IS DOWN, a while later
+// each time and never later than five minutes: each try is a process that starts and ends, and
+// whoever would have the engine started waits for the next. Nothing but a stop ends it.
+//
+// Mutation: try without a pause, double it without an end, give up, or start the engine.
+func TestAStoppedNodeGoesOnLookingForACaretaker(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		began, waits := time.Now(), []time.Duration(nil)
+		n := &node{own: "/no/such/crewlet", asked: make(chan os.Signal, 4)}
+		n.until = func(ctx context.Context, due time.Time) (context.Context, context.CancelFunc) {
+			if waits = append(waits, time.Until(due)); len(waits) == 8 {
+				n.asked <- syscall.SIGTERM
+			}
+			return context.WithDeadline(ctx, due)
+		}
+		if n.rest(Stopped{By: "ada"}) {
+			t.Error("the engine is started, though nobody asked for it")
+		}
+		took, waited := time.Since(began), time.Duration(0)
+		want := []time.Duration{10, 20, 40, 80, 160, 300, 300, 300}
+		for i := range want {
+			want[i] *= time.Second
+			waited += want[i]
+		}
+		if !slices.Equal(waits, want) {
+			t.Errorf("looked for one again after %v, want %v", waits, want)
+		}
+		if waited -= want[len(want)-1]; took != waited { // The stop cut the last one short.
+			t.Errorf("the tries took %v, want %v: each wait is waited out", took, waited)
+		}
+	})
 }
 
 // EACH ENGINE THAT FAILS IS WAITED FOR LONGER, up to five minutes, for as long as none

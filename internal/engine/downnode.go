@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/nodestart"
@@ -19,14 +20,15 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// A NODE WHOSE ENGINE CAN'T RUN IS ON THE RECORD OF THE NODES AWAY AS WELL (away.go): the
-// process that stands in for the engine says there that it failed, why, and when it is tried
-// again (ADR-3487). It reaches the record as a guest of the fleet's broker
-// ([jetstream.OpenGuest]), so it takes nothing that the engine's next start needs.
+// A NODE WHOSE ENGINE IS DOWN IS ON THE RECORD OF THE NODES AWAY AS WELL (away.go): the process
+// that stands in for the engine says there that it failed, why, and when it is tried again
+// (ADR-3487), or who stopped it (ADR-3625). It reaches the record as a guest of the fleet's
+// broker ([jetstream.OpenGuest]), so it takes nothing that the engine's next start needs.
 //
-// IT TAKES A START, AND A RESTART AS ONE (nodeorder.go), so that whoever has put right what the
-// engine failed at has it started now, and not when it is due. Nothing is judged: the node is
-// down already, and what a check of its next start would say, that start says.
+// IT TAKES A START, AND A RESTART AS ONE (nodeorder.go): whoever has put right what the engine
+// failed at has it started now, and not when it is due, and for one that was stopped it is the
+// only way back. AND A STOP, by which an engine that fails is started no more. Nothing is judged:
+// the node is down already, and what a check of its next start would say, that start says.
 
 const (
 	// lastWordWait bounds the word of a process that ends: the engine's next start waits for
@@ -38,12 +40,13 @@ const (
 	tellOnceWait = 10 * time.Second
 )
 
-// FailedNode is a node whose engine can't run, as the rest of the fleet is told of it: by
-// what stands in for the engine, for as long as it does ([FailedNode.Start]), or once, by an
-// engine with nothing beside it as it ends ([FailedNode.TellOnce]).
-type FailedNode struct {
+// DownNode is a node whose engine is down, as the rest of the fleet is told of it: by
+// what stands in for the engine, for as long as it does ([DownNode.Start]), or once, by an
+// engine with nothing beside it as it ends ([DownNode.TellOnce]).
+type DownNode struct {
 	id, process string
-	// follows is the engine that failed, empty where that one was nothing to the fleet yet.
+	// follows is the engine that failed as failed says, empty where that one was nothing to
+	// the fleet yet, and both where none did.
 	follows string
 	failed  coord.NodeFailure
 	// ttl is how long a word stands unless it is said again, which each third of it is.
@@ -57,16 +60,18 @@ type FailedNode struct {
 	end   context.CancelFunc
 	ended chan struct{}
 
-	// startAsked is its having been told to start its engine, and left its last word having been
-	// said.
-	startAsked, left said
+	// asked is its having been told what this process ends for: to start its engine, or no more
+	// to. left is its last word having been said.
+	asked, left said
 
 	mu sync.Mutex
 	// refuses is why it takes no order any more, nil while it does.
 	refuses error
-	// restarts is what it says of itself once it was told that, until a time by now.
-	restarts coord.NodeAway
-	now      fleettime.Clock
+	// told is what it says of itself by the last order it took, until a time by now: that it is
+	// stopped, or that its engine is started. The zero value where its engine failed and nobody
+	// has said anything since, and what it says is up to the record.
+	told coord.NodeAway
+	now  fleettime.Clock
 }
 
 // fleetReached is what a process that runs no engine asks of the fleet.
@@ -87,17 +92,35 @@ type fleetReached struct {
 
 // NewFailedNode is the node called id, configured as b, whose engine failed as failed says. The
 // fleet knew that one as follows, empty where it failed before it had a name there.
-func NewFailedNode(b *config.Bootstrap, id, follows string, failed coord.NodeFailure) *FailedNode {
+func NewFailedNode(b *config.Bootstrap, id, follows string, failed coord.NodeFailure) *DownNode {
 	failed.Error = coord.FitText(failed.Error, coord.MaxAwayErrorBytes)
+	n := configuredDown(b, id)
+	n.follows, n.failed = follows, failed
+	return n
+}
+
+// NewStoppedNode is the node called id, configured as b, that by had stopped.
+func NewStoppedNode(b *config.Bootstrap, id string, by engineparent.Stopped) *DownNode {
+	return configuredDown(b, id).stoppedBy(by)
+}
+
+// stoppedBy has it be a node that by had stopped, before anything else is said of it.
+func (n *DownNode) stoppedBy(by engineparent.Stopped) *DownNode {
+	n.told = stoppedEntry(n.id, n.process, by)
+	n.saysNow(fleettime.New(nil, nil)) // Its own clock, until the fleet is told by the fleet's.
+	return n
+}
+
+func configuredDown(b *config.Bootstrap, id string) *DownNode {
 	own := *b // a keyring kept in Vault is opened into it, which others read b beside
-	return newFailedNode(id, incarnation.New(id), follows, failed, leaseTTL(b), nodestart.Beside(b.Store.Path),
+	return newDownNode(id, incarnation.New(id), "", coord.NodeFailure{}, leaseTTL(b), nodestart.Beside(b.Store.Path),
 		func(ctx context.Context) (*fleetReached, error) { return reachFleet(ctx, &own) })
 }
 
-func newFailedNode(id, process, follows string, failed coord.NodeFailure, ttl time.Duration, starts nodestart.Files,
-	reach func(context.Context) (*fleetReached, error)) *FailedNode {
-	return &FailedNode{id: id, process: process, follows: follows, failed: failed, ttl: ttl, starts: starts,
-		reach: reach, startAsked: newSaid(), left: newSaid()}
+func newDownNode(id, process, follows string, failed coord.NodeFailure, ttl time.Duration, starts nodestart.Files,
+	reach func(context.Context) (*fleetReached, error)) *DownNode {
+	return &DownNode{id: id, process: process, follows: follows, failed: failed, ttl: ttl, starts: starts,
+		reach: reach, asked: newSaid(), left: newSaid()}
 }
 
 // reachFleet reaches the fleet of a node configured as b.
@@ -141,7 +164,7 @@ var errAnswered = errors.New("engine: another process answers for this node")
 // NEVER WHERE ANOTHER PROCESS ANSWERS FOR THE NODE: one that holds its presence, or whose own
 // entry stands. A node that was moved to another machine runs there, and this one may not
 // know. The one before this process has ended, and said so, or its word lapses soon.
-func (n *FailedNode) say(ctx context.Context, word func(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway) error {
+func (n *DownNode) say(ctx context.Context, word func(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway) error {
 	if err := n.alone(ctx); err != nil {
 		return err
 	}
@@ -149,7 +172,7 @@ func (n *FailedNode) say(ctx context.Context, word func(before coord.NodeAway, n
 }
 
 // alone is errAnswered where another process holds this node's presence.
-func (n *FailedNode) alone(ctx context.Context) error {
+func (n *DownNode) alone(ctx context.Context) error {
 	live, err := n.fleet.live(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: read who holds this node's presence: %w", err)
@@ -161,7 +184,7 @@ func (n *FailedNode) alone(ctx context.Context) error {
 }
 
 // write is say for a node whose presence nobody holds.
-func (n *FailedNode) write(ctx context.Context, word func(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway) error {
+func (n *DownNode) write(ctx context.Context, word func(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway) error {
 	now, err := storeTime(ctx, n.fleet.records)
 	if err != nil {
 		return fmt.Errorf("engine: read the clock of the nodes away: %w", err)
@@ -198,7 +221,7 @@ func storeTime(ctx context.Context, clocks coord.StoreClocks) (fleettime.Clock, 
 // which another parent process may have seen, or nobody. An engine that failed before it had said
 // that it starts is told of here alone, and so is one before it that was killed as it started
 // ([awayKept.takeOver]).
-func (n *FailedNode) counted(before coord.NodeAway) coord.NodeFailure {
+func (n *DownNode) counted(before coord.NodeAway) coord.NodeFailure {
 	failed, last := n.failed, before.Failed
 	switch {
 	case before.Boot == n.process && last != nil: // It has counted this one already.
@@ -215,7 +238,7 @@ func (n *FailedNode) counted(before coord.NodeAway) coord.NodeFailure {
 
 // entry is what the record says of this node from before on, in state. A return the node owes
 // already keeps who asked for it, and since when.
-func (n *FailedNode) entry(before coord.NodeAway, state coord.AwayState, failed coord.NodeFailure,
+func (n *DownNode) entry(before coord.NodeAway, state coord.AwayState, failed coord.NodeFailure,
 	until fleettime.Deadline) *coord.NodeAway {
 	entry := coord.NodeAway{Node: n.id, Reason: coord.AwayRestart, Since: failed.Since, Trying: before.Trying}
 	if before.Reason == coord.AwayRestart {
@@ -226,41 +249,62 @@ func (n *FailedNode) entry(before coord.NodeAway, state coord.AwayState, failed 
 	return &entry
 }
 
-// waits is this node while its engine's next start is waited for.
-func (n *FailedNode) waits(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
+// waits is this node while its engine's next start is waited for, or somebody's word for one.
+func (n *DownNode) waits(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
+	if says := n.wasTold(before, now); says != nil {
+		return says
+	}
 	return n.entry(before, coord.AwayFailed, n.counted(before), now.DeadlineIn(n.ttl))
 }
 
 // startsAgain is this node once its engine is started again. When that was to be is over.
-func (n *FailedNode) startsAgain(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
+func (n *DownNode) startsAgain(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
 	failed := n.counted(before)
 	failed.NextTry = time.Time{}
 	return n.entry(before, coord.AwayGone, failed, now.DeadlineIn(returnWithin))
 }
 
-// restarted is this node once it was told to start its engine: owed as any other that restarts,
-// whatever its engine failed at before.
-func (n *FailedNode) restarted(_ coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
+// wasTold is this node by the last order it took, whatever its engine failed at before, and nil
+// where it took none.
+func (n *DownNode) wasTold(_ coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	entry := n.owes(now)
-	return &entry
+	if n.told.Node == "" {
+		return nil
+	}
+	n.saysNow(now)
+	says := n.told
+	return &says
 }
 
-// owes is this node, told to start its engine, given returnWithin by now to come back. It is
-// called with mu held.
-func (n *FailedNode) owes(now fleettime.Clock) coord.NodeAway {
-	n.restarts.Until, n.now = now.DeadlineIn(returnWithin), now
-	return n.restarts
+// saysNow has what it says by that order stand from now on: one that is stopped says so again and
+// again, and one whose engine is started is given returnWithin to come back. It is called with mu
+// held.
+func (n *DownNode) saysNow(now fleettime.Clock) {
+	within := returnWithin
+	if n.told.State == coord.AwayStopped {
+		within = n.ttl
+	}
+	n.told.Until, n.now = now.DeadlineIn(within), now
 }
 
-// StartAsked is closed once this node was told to start its engine: whoever stands in for that
-// one ends, and has the next started.
-func (n *FailedNode) StartAsked() <-chan struct{} { return n.startAsked.done }
+// Asked is closed once this node was told what the process that stands in for its engine ends
+// for: to start that one ([DownNode.Stays] is nil then), or to start none until it is told to.
+func (n *DownNode) Asked() <-chan struct{} { return n.asked.done }
+
+// Stays is who has it stay down, nil where its engine is started again.
+func (n *DownNode) Stays() *engineparent.Stopped {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.told.State != coord.AwayStopped {
+		return nil
+	}
+	return whoStopped(n.told)
+}
 
 // Order has this node do what order says, asked at its own address, and answers what it says
 // of itself then.
-func (n *FailedNode) Order(ctx context.Context, order NodeOrder) (AwayNode, error) {
+func (n *DownNode) Order(ctx context.Context, order NodeOrder) (AwayNode, error) {
 	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
 	defer cancel()
 	if _, err := n.take(ctx, order, n.id); err != nil {
@@ -268,70 +312,108 @@ func (n *FailedNode) Order(ctx context.Context, order NodeOrder) (AwayNode, erro
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return awayNode(n.restarts, n.now), nil
+	return awayNode(n.told, n.now), nil
 }
 
 // take has this node do what order says, and answers what it says of itself then. from is the
 // node that took the request. IT ANSWERS ONCE THE LAST WORD IS SAID, so that whoever asks how
 // the node is after that isn't told of the failure somebody has put right.
-func (n *FailedNode) take(ctx context.Context, order NodeOrder, from string) (coord.NodeAway, error) {
+func (n *DownNode) take(ctx context.Context, order NodeOrder, from string) (coord.NodeAway, error) {
 	if err := order.check(); err != nil {
 		return coord.NodeAway{}, err
 	}
-	if order.Op == NodeDrain {
-		return coord.NodeAway{}, ErrNodeRestarting
-	}
-	mode, err := n.startNow(order)
+	says, err := n.does(ctx, order)
 	if err != nil {
 		return coord.NodeAway{}, err
 	}
-	log.WarnContext(ctx, "node_ordered", "node", n.id, "op", string(order.Op), "mode", string(mode),
+	stays, becomes := says.State == coord.AwayStopped, "is started now"
+	if stays {
+		becomes = "stays so"
+	}
+	log.WarnContext(ctx, "node_ordered", "node", n.id, "op", string(order.Op), "mode", says.Mode,
 		"now", order.Now, "force", order.Force, "by", order.By.Name, "by_kind", string(order.By.Kind),
-		"operator_id", order.By.OperatorID, "asked_by", from, "detail", "its engine can't run, and is started now")
+		"operator_id", order.By.OperatorID, "asked_by", from, "detail", "its engine is down, and "+becomes)
+	if !n.asked.is() {
+		return says, nil // As it has all along.
+	}
 	select {
 	case <-n.left.done:
 	case <-ctx.Done():
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if errors.Is(n.refuses, ErrNodeStopping) {
+	if !stays && errors.Is(n.refuses, ErrNodeStopping) {
 		return coord.NodeAway{}, ErrNodeStopping
 	}
-	return n.restarts, nil
+	return n.told, nil
 }
 
-// startNow has the engine started, in the mode it answers. THE ONE THAT WAS ASKED FOR
-// BEFORE HOLDS unless order names another: a node sent into maintenance doesn't come up at
-// work because its first start failed (internal/nodestart).
-func (n *FailedNode) startNow(order NodeOrder) (statelog.MaintenanceMode, error) {
+// does has the node do what order says from here on, and answers what it says of itself then.
+func (n *DownNode) does(ctx context.Context, order NodeOrder) (coord.NodeAway, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	stays := n.told.State == coord.AwayStopped
+	starts := n.told.Node != "" && !stays
 	switch {
-	case n.startAsked.is() && order.Mode == "":
-		return statelog.MaintenanceMode(n.restarts.Mode), nil // It does so already.
+	case stays && order.Op == NodeStop,
+		starts && (order.Op == NodeStart || order.Op == NodeRestart) && order.Mode == "":
+		return n.told, nil // It does so already.
+	case stays && order.Op == NodeDrain:
+		return coord.NodeAway{}, ErrNodeStopped
+	case order.Op == NodeDrain:
+		return coord.NodeAway{}, ErrNodeRestarting
 	case n.refuses != nil:
-		return "", n.refuses
+		return coord.NodeAway{}, n.refuses
 	}
-	mode := order.Mode
-	if mode != "" {
-		if err := n.starts.AskMode(mode); err != nil {
+	told := coord.NodeAway{Node: n.id, Boot: n.process, Reason: coord.AwayRestart, State: coord.AwayGone,
+		By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID, Since: time.Now().UTC()}
+	if order.Op == NodeStop {
+		n.forgetMode(ctx)
+		told.Reason, told.State = coord.AwayStop, coord.AwayStopped
+		n.refuses = ErrNodeStopping
+	} else {
+		mode, err := n.startMode(order.Mode)
+		if err != nil {
+			return coord.NodeAway{}, err
+		}
+		told.Mode = string(mode)
+		n.refuses = ErrNodeStarting
+	}
+	n.told = told
+	n.saysNow(fleettime.New(nil, nil)) // Its own clock, until the fleet is told by the fleet's.
+	n.asked.say()
+	return n.told, nil
+}
+
+// startMode is the mode its engine is started in, once that is asked for. THE ONE THAT WAS ASKED
+// FOR BEFORE HOLDS unless another is named, until somebody stops the node: one sent into
+// maintenance doesn't come up at work because its first start failed (internal/nodestart).
+func (n *DownNode) startMode(named statelog.MaintenanceMode) (statelog.MaintenanceMode, error) {
+	if named != "" {
+		if err := n.starts.AskMode(named); err != nil {
 			return "", fmt.Errorf("engine: %w", err)
 		}
-	} else if asked, err := n.starts.AskedMode(); err == nil { // The start says what is wrong with it.
-		mode = asked
+		return named, nil
 	}
-	n.restarts = coord.NodeAway{Node: n.id, Boot: n.process, Reason: coord.AwayRestart, State: coord.AwayGone,
-		Mode: string(mode), By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID,
-		Since: time.Now().UTC()}
-	n.owes(fleettime.New(nil, nil)) // Its own clock, until the fleet is told by the fleet's.
-	n.refuses = ErrNodeStarting
-	n.startAsked.say()
-	return mode, nil
+	if asked, err := n.starts.AskedMode(); err == nil {
+		return asked, nil
+	}
+	return "", nil // The start says what is wrong with it.
+}
+
+// forgetMode has its engine started as its command line says again: what asked for another mode ends
+// with the stop, as where a node at work is stopped (orderSelf). THAT IT CAN'T BE FORGOTTEN refuses
+// no stop: the folder it is kept in may be what the engine fails at, and a start says its mode.
+func (n *DownNode) forgetMode(ctx context.Context) {
+	if err := n.starts.AskMode(""); err != nil {
+		log.WarnContext(ctx, "start_mode_not_forgotten", "node", n.id, "error", err.Error(),
+			"detail", "the mode its last start was asked to run in is kept, so the next one runs in it too")
+	}
 }
 
 // Start keeps the fleet told, from now until Leave, whenever it can be reached: the way to it
 // may be what keeps the engine from running.
-func (n *FailedNode) Start(ctx context.Context) {
+func (n *DownNode) Start(ctx context.Context) {
 	ctx, n.end = context.WithCancel(context.WithoutCancel(ctx))
 	n.ended = make(chan struct{})
 	go func() {
@@ -346,12 +428,12 @@ func (n *FailedNode) Start(ctx context.Context) {
 				return
 			case err != nil && !warned:
 				warned = true
-				log.WarnContext(ctx, "node_failure_not_told", "node", n.id, "error", err.Error(),
-					"detail", "the rest of the fleet isn't told that this node's engine can't run; it is "+
+				log.WarnContext(ctx, "node_down_not_told", "node", n.id, "error", err.Error(),
+					"detail", "the rest of the fleet isn't told that this node's engine is down; it is "+
 						"tried again until the next start")
 			case err == nil && !told:
 				told = true
-				log.InfoContext(ctx, "node_failure_told", "node", n.id, "next_try", n.failed.NextTry)
+				log.InfoContext(ctx, "node_down_told", "node", n.id)
 			}
 			select {
 			case <-ctx.Done():
@@ -362,10 +444,10 @@ func (n *FailedNode) Start(ctx context.Context) {
 	}()
 }
 
-// beat answers for this node once more. ITS ORDERS ARE TAKEN BEFORE IT IS SAID TO HAVE FAILED,
+// beat answers for this node once more. ITS ORDERS ARE TAKEN BEFORE IT IS SAID TO BE DOWN,
 // since whoever reads that may order it started at once, and not where another process answers
 // for the node: that one hears each as well, and whoever asks believes the first to answer.
-func (n *FailedNode) beat(ctx context.Context) error {
+func (n *DownNode) beat(ctx context.Context) error {
 	err := n.alone(ctx)
 	if err == nil {
 		err = n.takeOrders(ctx)
@@ -380,7 +462,7 @@ func (n *FailedNode) beat(ctx context.Context) error {
 }
 
 // takeOrders has the fleet pass this node its orders, over the way to it there is now.
-func (n *FailedNode) takeOrders(ctx context.Context) (err error) {
+func (n *DownNode) takeOrders(ctx context.Context) (err error) {
 	if n.fleet.withdraw == nil {
 		n.fleet.withdraw, err = nodeOrderDesk{node: n.id, process: n.process, wire: n.fleet.wire, held: idsHeld(nil),
 			take: n.take}.serve(ctx, n.fleet.orders)
@@ -403,7 +485,7 @@ func (f *fleetReached) takeNone(ctx context.Context) {
 
 // tell is say within wait, over a way to the fleet that is made anew where the last one failed.
 // ONE WHOSE WORD WAS CUT SHORT BY ctx HASN'T: the last word goes over it.
-func (n *FailedNode) tell(ctx context.Context, wait time.Duration, say func(context.Context) error) (err error) {
+func (n *DownNode) tell(ctx context.Context, wait time.Duration, say func(context.Context) error) (err error) {
 	within, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	if n.fleet == nil {
@@ -417,7 +499,7 @@ func (n *FailedNode) tell(ctx context.Context, wait time.Duration, say func(cont
 	return err
 }
 
-func (n *FailedNode) letGo(ctx context.Context) {
+func (n *DownNode) letGo(ctx context.Context) {
 	if n.fleet != nil {
 		n.fleet.takeNone(ctx)
 		n.fleet.close()
@@ -425,11 +507,12 @@ func (n *FailedNode) letGo(ctx context.Context) {
 	}
 }
 
-// Leave ends what Start began with its last word: that the engine is started again now, or,
-// for a node that was stopped instead, nothing, since it owes nobody its return.
-func (n *FailedNode) Leave(ctx context.Context, starts bool) {
+// Leave ends what Start began with its last word. followed is whether another process of the node
+// follows this one: its engine, or where that is to stay down, another that stands in for it. One
+// that nothing follows was stopped by what runs it, and owes nobody its return.
+func (n *DownNode) Leave(ctx context.Context, followed bool) {
 	ctx = context.WithoutCancel(ctx)
-	word := n.lastWord(starts)
+	word := n.lastWord(followed)
 	n.end()
 	<-n.ended
 	defer n.letGo(ctx) // Which answers whoever told the node to start.
@@ -446,23 +529,36 @@ func (n *FailedNode) Leave(ctx context.Context, starts bool) {
 }
 
 // lastWord is what this node says last, from when on it takes no order.
-func (n *FailedNode) lastWord(starts bool) func(coord.NodeAway, fleettime.Clock) *coord.NodeAway {
+func (n *DownNode) lastWord(followed bool) func(coord.NodeAway, fleettime.Clock) *coord.NodeAway {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	switch {
-	case !starts:
-		n.refuses = ErrNodeStopping
-		return func(coord.NodeAway, fleettime.Clock) *coord.NodeAway { return nil }
-	case n.startAsked.is():
-		return n.restarted
-	}
+	told := n.told
+	stays := told.State == coord.AwayStopped
 	n.refuses = ErrNodeStarting
+	if stays || !followed {
+		n.refuses = ErrNodeStopping
+	}
+	switch {
+	case stays:
+		return func(_ coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
+			var within time.Duration // Nobody answers for it any longer.
+			if followed {
+				within = n.ttl
+			}
+			says := isDown(told, now.DeadlineIn(within))
+			return &says
+		}
+	case !followed:
+		return func(coord.NodeAway, fleettime.Clock) *coord.NodeAway { return nil }
+	case told.Node != "":
+		return n.wasTold
+	}
 	return n.startsAgain
 }
 
 // TellOnce has the record say that this node's engine failed and is started again by what runs
 // the node.
-func (n *FailedNode) TellOnce(ctx context.Context) error {
+func (n *DownNode) TellOnce(ctx context.Context) error {
 	defer n.letGo(ctx)
 	err := n.tell(ctx, tellOnceWait, func(ctx context.Context) error { return n.say(ctx, n.startsAgain) })
 	if errors.Is(err, jetstream.ErrNoFleet) {

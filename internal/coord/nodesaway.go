@@ -41,7 +41,8 @@ type NodesAway struct {
 // NodeAway is one node's entry.
 type NodeAway struct {
 	// Node is the node's id, and Boot the process that answers for it: the one
-	// that goes, then the one that came back.
+	// that goes, then the one that came back. A stopped node has none once its engine
+	// ended, until what stands in for that one answers, or once that ended too.
 	Node string `json:"node"`
 	Boot string `json:"boot"`
 
@@ -53,8 +54,8 @@ type NodeAway struct {
 	Mode string `json:"mode,omitempty"`
 
 	// By, ByKind and OperatorID are who asked, as [SeatPause.By]'s are, and
-	// empty where nobody did: the node was stopped or started by what runs it,
-	// or its engine failed.
+	// empty where nobody did ([NodeAway.Ordered]): the node was stopped or
+	// started by what runs it, or its engine failed.
 	By         string        `json:"by,omitempty"`
 	ByKind     iam.ActorKind `json:"by_kind,omitempty"`
 	OperatorID string        `json:"operator_id,omitempty"`
@@ -64,8 +65,8 @@ type NodeAway struct {
 	//fleettime:local it says when to a person, and nothing is judged by it
 	Since time.Time `json:"since"`
 
-	// InFlight is how much of its work a draining node waits for: its turns and
-	// the deliveries it is handling.
+	// InFlight is how much of its work a draining node waits for: its turns, the
+	// deliveries it is handling, and the runs in its boxes whose seats it keeps.
 	InFlight int `json:"in_flight"`
 
 	// Waits says, in a sentence, what a drained node waits for before it goes.
@@ -194,7 +195,9 @@ const (
 	AwayRestart AwayReason = "restart"
 	// AwayDrain is a node that was told to take no work and go on serving.
 	AwayDrain AwayReason = "drain"
-	// AwayStop is a node that was stopped by what runs it, and owes no return.
+	// AwayStop is a node that goes down and owes no return: somebody told it to, and what
+	// stands in for its engine then takes their word to start it ([AwayStopped]), or what
+	// runs it stopped it, and nothing is left there to ask ([NodeAway.Ordered]).
 	AwayStop AwayReason = "stop"
 	// AwayStart is a node that starts and never ran before. Somebody is adding it and sees
 	// whether it does, so it owes no return either.
@@ -229,22 +232,31 @@ const (
 	// AwayFailed is a node whose engine couldn't start, or go on, and is tried again
 	// ([NodeAway.Failed]): meanwhile a process that stands in for it answers for the node.
 	AwayFailed AwayState = "failed"
+	// AwayStopped is a node whose engine ended because somebody told it to stay down, until
+	// somebody starts it: a process that stands in for it answers for the node.
+	AwayStopped AwayState = "stopped"
 )
 
 // AwayStates is the closed set.
-var AwayStates = []AwayState{AwayDraining, AwayDrained, AwayWaiting, AwayGone, AwayStarting, AwayJoining, AwayFailed}
+var AwayStates = []AwayState{AwayDraining, AwayDrained, AwayWaiting, AwayGone, AwayStarting, AwayJoining, AwayFailed,
+	AwayStopped}
 
 // Valid reports whether s is one of [AwayStates].
 func (s AwayState) Valid() bool { return slices.Contains(AwayStates, s) }
 
 const (
-	// MaxNodesAway is the most entries the record holds: as many as one capacity
-	// window has participants, and at their widest they fit [MaxNodesAwayBytes].
+	// MaxNodesAway is the most entries the record holds of nodes on their way down or back:
+	// as many as one capacity window has participants.
 	MaxNodesAway = MaxMaintenanceParticipants
 
-	// MaxNodesAwayBytes is the most the record takes as stored: every node away at its
-	// widest, and a tenth more for what a later build says beside it.
-	MaxNodesAwayBytes = 32 << 10
+	// MaxNodesStopped is the most it holds beside them of nodes that were stopped. A ROOM OF
+	// THEIR OWN, since each may stay so for weeks, and three times as large: with most of a
+	// large fleet down for the night the rest can still be restarted.
+	MaxNodesStopped = 3 * MaxNodesAway
+
+	// MaxNodesAwayBytes is the most the record takes as stored: both rooms full, every entry
+	// at its widest, and a tenth more for what a later build says beside it.
+	MaxNodesAwayBytes = 64 << 10
 
 	// MaxAwayWaitsBytes is the most [NodeAway.Waits] takes as stored.
 	MaxAwayWaitsBytes = 256
@@ -263,22 +275,27 @@ const (
 	// once it has lapsed. It holds nobody up; it says to whoever looks for the node
 	// what became of it, for the day somebody may be asleep.
 	OverdueKept = 24 * time.Hour
+
+	// StoppedKept is how long a stopped node stays on it with nobody left to answer for it:
+	// its machine is switched off, as a stop is often for. A month is longer than servicing
+	// one takes, and a server nobody has started by then is one to start or to remove,
+	// which its absence from the record says.
+	StoppedKept = 30 * 24 * time.Hour
 )
 
 // ErrInvalidNodesAway refuses an entry [NodeAway.Validate] refuses.
 var ErrInvalidNodesAway = errors.New("coord: a node's entry among the nodes away was refused")
 
-// ErrNodesAwayFull is an entry the record has no room for: [MaxNodesAway] other
-// nodes are away.
-var ErrNodesAwayFull = fmt.Errorf("coord: %d other nodes are away already, the most the record holds",
-	MaxNodesAway)
+// ErrNodesAwayFull is an entry the record has no room for: [MaxNodesAway] other nodes are away,
+// or [MaxNodesStopped] others were stopped.
+var ErrNodesAwayFull = errors.New("coord: the record of the nodes away is full")
 
 // Validate refuses an entry that is not the shape this file promises.
 func (n NodeAway) Validate() error {
 	switch {
 	case n.Node == "" || !plainWithin(n.Node, MaxNodeIDBytes):
 		return fmt.Errorf("%w: it must name its node, in at most %d plain bytes", ErrInvalidNodesAway, MaxNodeIDBytes)
-	case n.Boot == "" || !plainWithin(n.Boot, MaxIncarnationBytes):
+	case n.Boot == "" && !n.stopped() || !plainWithin(n.Boot, MaxIncarnationBytes):
 		return fmt.Errorf("%w: it must name the process that answers for %s, in at most %d plain bytes",
 			ErrInvalidNodesAway, n.Node, MaxIncarnationBytes)
 	case !n.Reason.Valid():
@@ -302,6 +319,10 @@ func (n NodeAway) Validate() error {
 		return fmt.Errorf("%w: it doesn't say what keeps %s's engine from running", ErrInvalidNodesAway, n.Node)
 	case n.Failed != nil && n.Waits != "":
 		return fmt.Errorf("%w: %s has nothing left to wait for once its engine failed", ErrInvalidNodesAway, n.Node)
+	case n.stopped() && (n.Reason != AwayStop || !n.Ordered()):
+		return fmt.Errorf("%w: it doesn't say who stopped %s", ErrInvalidNodesAway, n.Node)
+	case n.stopped() && (n.Mode != "" || n.InFlight != 0 || n.Waits != "" || n.Failed != nil || n.Trying != 0):
+		return fmt.Errorf("%w: %s is stopped, so it neither works, nor waits, nor starts", ErrInvalidNodesAway, n.Node)
 	}
 	if n.Failed != nil {
 		if err := n.Failed.validate(); err != nil {
@@ -332,8 +353,10 @@ func (f NodeFailure) validate() error {
 // holds more nodes than it has room for. What each entry says is its own node's to answer
 // for ([NodesAway.With]).
 func (a NodesAway) Validate() error {
-	if len(a.Nodes) > MaxNodesAway {
-		return fmt.Errorf("%w: it holds %d nodes, and at most %d", ErrInvalidNodesAway, len(a.Nodes), MaxNodesAway)
+	for _, stopped := range []bool{false, true} {
+		if held, most, are := a.held(stopped); held > most {
+			return fmt.Errorf("%w: it holds %d nodes that are %s, and at most %d", ErrInvalidNodesAway, held, are, most)
+		}
 	}
 	for i, n := range a.Nodes {
 		if n.Node == "" {
@@ -346,27 +369,36 @@ func (a NodesAway) Validate() error {
 	return nil
 }
 
-// Standing reports whether the entry holds the rest of the fleet: it hasn't lapsed.
+// Standing reports whether somebody still answers for what the entry says: it hasn't lapsed.
 func (n NodeAway) Standing(now fleettime.Clock) bool { return !n.Until.Passed(now) }
+
+// Ordered reports whether somebody asked for it, and not only what runs the node.
+func (n NodeAway) Ordered() bool { return n.ByKind != "" }
+
+// stopped reports whether the node is down until somebody starts it.
+func (n NodeAway) stopped() bool { return n.State == AwayStopped }
 
 // Runs reports whether the node's engine runs while the entry stands: it takes no work, and
 // goes on serving and driving what it has. A state only a later build knows is taken for one
 // in which it does, since what follows from an engine that is down can't be undone.
 func (n NodeAway) Runs() bool {
-	return !slices.Contains([]AwayState{AwayGone, AwayStarting, AwayFailed}, n.State)
+	return !slices.Contains([]AwayState{AwayGone, AwayStarting, AwayFailed, AwayStopped}, n.State)
 }
 
-// kept reports whether the entry stays on the record: while it stands, and for
-// [OverdueKept] past that where it owed a return.
+// kept reports whether the entry stays on the record: while it stands, and past that for
+// [StoppedKept] where the node was stopped, and for [OverdueKept] where it owed a return.
 func (n NodeAway) kept(now fleettime.Clock) bool {
-	if n.Reason == AwayRestart {
+	switch {
+	case n.stopped():
+		return !n.Until.Plus(StoppedKept).Passed(now)
+	case n.Reason == AwayRestart:
 		return !n.Until.Plus(OverdueKept).Passed(now)
 	}
 	return n.Standing(now)
 }
 
-// Now is every entry that belongs on the record: who is away, and every restart that is
-// overdue.
+// Now is every entry that belongs on the record: who is away, every restart that is overdue,
+// and every stopped node nobody answers for any longer.
 func (a NodesAway) Now(now fleettime.Clock) []NodeAway { return a.trimmed(now, "").Nodes }
 
 // Of is node's entry, and whether it has one.
@@ -378,21 +410,37 @@ func (a NodesAway) Of(node string) (NodeAway, bool) {
 	return a.Nodes[i], true
 }
 
-// Others is every entry that stands and isn't node's.
+// Others is every node but node that is on its way down or back, and so keeps that one from
+// going. ONE THAT WAS STOPPED IS ON NEITHER, and may stay so for weeks: what the fleet can't
+// spare beside it is for its broker and its roles to say, as of a node that was removed.
 func (a NodesAway) Others(node string, now fleettime.Clock) []NodeAway {
 	var others []NodeAway
 	for _, n := range a.Nodes {
-		if n.Node != node && n.Standing(now) {
+		if n.Node != node && !n.stopped() && n.Standing(now) {
 			others = append(others, n)
 		}
 	}
 	return others
 }
 
+// held is how many nodes the record holds that were stopped, or that weren't, with the most it
+// has room for and what they are.
+func (a NodesAway) held(stopped bool) (nodes, most int, are string) {
+	for _, n := range a.Nodes {
+		if n.stopped() == stopped {
+			nodes++
+		}
+	}
+	if stopped {
+		return nodes, MaxNodesStopped, "stopped"
+	}
+	return nodes, MaxNodesAway, "away"
+}
+
 // With is the record with entry in its node's place, or last where the node had
 // none, and without what no longer belongs on it. An entry [NodeAway.Validate] refuses
-// isn't put on it. A full record gives up its oldest overdue restart, which holds nobody
-// up, and with none is [ErrNodesAwayFull].
+// isn't put on it. Where the entry's room is full, the oldest in it that has lapsed gives its
+// place up, which holds nobody up; with none it is [ErrNodesAwayFull].
 func (a NodesAway) With(entry NodeAway, now fleettime.Clock) (NodesAway, error) {
 	if err := entry.Validate(); err != nil {
 		return a, err
@@ -400,16 +448,20 @@ func (a NodesAway) With(entry NodeAway, now fleettime.Clock) (NodesAway, error) 
 	out := a.trimmed(now, "")
 	if i := slices.IndexFunc(out.Nodes, func(n NodeAway) bool { return n.Node == entry.Node }); i >= 0 {
 		out.Nodes[i] = entry
+	} else {
+		out.Nodes = append(out.Nodes, entry)
+	}
+	held, most, are := out.held(entry.stopped())
+	if held <= most {
 		return out, nil
 	}
-	if len(out.Nodes) >= MaxNodesAway {
-		overdue := slices.IndexFunc(out.Nodes, func(n NodeAway) bool { return !n.Standing(now) })
-		if overdue < 0 {
-			return a, ErrNodesAwayFull
-		}
-		out.Nodes = slices.Delete(out.Nodes, overdue, overdue+1)
+	lapsed := slices.IndexFunc(out.Nodes, func(n NodeAway) bool {
+		return n.Node != entry.Node && n.stopped() == entry.stopped() && !n.Standing(now)
+	})
+	if lapsed < 0 {
+		return a, fmt.Errorf("%w: %d other nodes are %s", ErrNodesAwayFull, most, are)
 	}
-	out.Nodes = append(out.Nodes, entry)
+	out.Nodes = slices.Delete(out.Nodes, lapsed, lapsed+1)
 	return out, nil
 }
 

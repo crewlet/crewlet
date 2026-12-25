@@ -72,7 +72,7 @@ const (
 // msgFiles is a message's `files`, which the meter reads: past the decode
 // walk's set, so a message's key facts read it as a name outside that set, as
 // the decode walk does.
-const msgFiles = msgMetadata + 1
+const msgFiles = msgCredentialID + 1
 
 // exportMembersMax is the most names a frame's set holds: a message's.
 const exportMembersMax = msgFiles + 1

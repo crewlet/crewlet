@@ -73,7 +73,7 @@ const (
 	// PassDone is a pass that finished by itself.
 	PassDone PassOutcome = "done"
 	// PassCut is one its bound ended: the harness's own timeout, the passes'
-	// bound, the turn's cap or its deadline.
+	// bound, the turn's cap or its deadline, or its node's stop.
 	PassCut PassOutcome = "cut"
 	// PassCrashed is one whose harness went mid-pass: only that pass is lost.
 	PassCrashed PassOutcome = "crashed"

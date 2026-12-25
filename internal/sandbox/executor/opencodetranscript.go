@@ -43,6 +43,10 @@ const (
 	openCodeCallFailed = "error"
 )
 
+// openCodeCompactionStatuses are the statuses of a compaction
+// (`SessionMessage.Compaction`): at work, settled with its summary, or failed.
+var openCodeCompactionStatuses = []string{"running", openCodeCompleted, "failed"}
+
 // openCodeMessage is one message of an OpenCode export: OpenCode 2's
 // `SessionMessage.Info`, a flat object whose `type` is its kind
 // ([openCodeKind]) and whose other fields are that kind's own. Decoded
@@ -182,11 +186,12 @@ const (
 	msgError
 	msgRetry
 	msgMetadata
+	msgCredentialID
 )
 
 var openCodeMessageNames = openCodeNames("id", "type", "time", "text", "content", "status", "summary",
 	"agent", "model", "snapshot", "finish", "rawFinish", "providerState", "native", "cost", "tokens", "error",
-	"retry", "metadata")
+	"retry", "metadata", "credentialID")
 
 // openCodeFileText is what a file a tool answered with reads as in text: an
 // image as a Claude Code tool's image reads ([claudeImagePlaceholder]), and

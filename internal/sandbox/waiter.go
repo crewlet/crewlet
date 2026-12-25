@@ -126,6 +126,11 @@ type WaiterOptions struct {
 	// all its own.
 	Roster NodeRoster
 
+	// SeatHolder is the process that holds an agent's seat now, "" where
+	// none does: who carries the run of a node that left on. Given with
+	// Roster.
+	SeatHolder func(ctx context.Context, agent string) (string, error)
+
 	// Interval is the poll cadence. Zero takes [DefaultPollInterval].
 	Interval time.Duration
 
@@ -273,6 +278,8 @@ type Waiter struct {
 
 	node   string
 	roster NodeRoster
+	// holderOf is [WaiterOptions.SeatHolder].
+	holderOf func(ctx context.Context, agent string) (string, error)
 
 	interval  time.Duration
 	claimDuty DutyFunc
@@ -381,10 +388,10 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 			"engine's FleetTime): a run's wall-clock cap is judged on it")
 	}
 	switch {
-	case (opts.Roster == nil) != (opts.ClaimDuty == nil):
-		return nil, errors.New("sandbox: a waiter judges launch nodes gone with both the fleet's roster " +
-			"(WaiterOptions.Roster) and the launch-node watch that makes it the one judge " +
-			"(WaiterOptions.ClaimDuty), or with neither")
+	case (opts.Roster == nil) != (opts.ClaimDuty == nil), (opts.Roster == nil) != (opts.SeatHolder == nil):
+		return nil, errors.New("sandbox: a waiter judges launch nodes gone with the fleet's roster " +
+			"(WaiterOptions.Roster), who holds a seat (WaiterOptions.SeatHolder) and the launch-node watch " +
+			"that makes it the one judge (WaiterOptions.ClaimDuty), or with none of them")
 	case opts.Refresh != nil && opts.Record == nil:
 		return nil, errors.New("sandbox: a waiter that refreshes the boxes it polls records each token " +
 			"before it is written there (WaiterOptions.Record), or no capture of the job is scrubbed of it")
@@ -398,6 +405,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		manager:   opts.Manager,
 		node:      opts.Node,
 		roster:    opts.Roster,
+		holderOf:  opts.SeatHolder,
 		interval:  opts.Interval,
 		claimDuty: opts.ClaimDuty,
 		dutyTTL:   opts.DutyTTL,
@@ -1202,7 +1210,7 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 					"polled; the run is ended and its turn resumed with what it did")
 			return pollDone
 		}
-		if run.Launch.beingEnded() {
+		if run.beingEnded() {
 			return pollDone
 		}
 		// A HELD RUN'S BOX THAT CANNOT BE POLLED is timed as one that can: its
@@ -1220,11 +1228,12 @@ func (w *Waiter) pollOne(ctx context.Context, manager *Manager, run PendingRun) 
 		// is not its result, and its round is carried on ([JobLoss]).
 		return pollLostJob
 	}
-	if run.Launch.beingEnded() {
+	if run.beingEnded() {
 		// ITS TURN CAP'S WATCH ENDED IT (capwatch.go), or this poll did once its
 		// script outlived its harness (closing.go) or its held box went silent
-		// (heldsilent.go), as a passed deadline does below, and said so when it did: announced again until a collection
-		// claims it, which ends the job.
+		// (heldsilent.go), as a passed deadline does below, or its node's stop cut
+		// it (hoststop.go), and said so when it did: announced again until a
+		// collection claims it, which ends the job.
 		return pollDone
 	}
 	if run.PastDeadline(w.fleet()) {

@@ -56,6 +56,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"log/slog"
 	"maps"
 	"slices"
@@ -209,6 +210,11 @@ type Config struct {
 	SeatPlaced   func(ctx context.Context, seat placement.Seat, lease coord.Lease)
 	SeatReleased func(ctx context.Context, seat placement.Seat, lease coord.Lease, reason seat.ReleaseReason)
 
+	// Keeps is the seats a drain goes on holding once the node's turns are over, by handle, each
+	// with how much work it is held for, for as long as there are any: every other is released
+	// as soon as they are named, and so is one that is named no more. Nil keeps none.
+	Keeps func(ctx context.Context) iter.Seq[map[string]int]
+
 	// BatchOptions tunes inbox coalescing. Nil uses the defaults.
 	BatchOptions *queue.BatchOptions
 
@@ -291,6 +297,9 @@ type Node struct {
 	// delivery's, threaded in.
 	cut     chan struct{}
 	cutOnce sync.Once
+
+	// kept is how much work a drain still holds seats for ([Config.Keeps]).
+	kept atomic.Int64
 
 	// attached records which seats this node currently consumes, so a
 	// release detaches exactly what an acquire attached. Guarded because
@@ -476,9 +485,9 @@ const drainLogInterval = 10 * time.Second
 // handed back, the ones it cut while being taken included.
 //  1. Stop claiming, give up presence ([Node.BeginDrain]); cut seats being taken.
 //  2. Quiesce held seats: no NEW work, renewals continue so turns finish.
-//  3. Once no handler or turn runs ([Node.waitInFlight]), release the seats
-//     (mailbox intact, lease given back); then wait for each cut seat's
-//     give-back ([seat.Host.AwaitCut]), which no release reaches.
+//  3. Once no handler or turn runs ([Node.waitInFlight]), release the seats (mailbox
+//     intact, lease given back), each that [Config.Keeps] names once it doesn't; then
+//     wait for each cut seat's give-back ([seat.Host.AwaitCut]), which no release reaches.
 //
 // Step 3 waits INDEFINITELY, bounded only by ctx: a turn parked mid-LLM-round makes
 // progress a timer cannot see. One it stops waiting for is CUT: left running, it would
@@ -571,6 +580,17 @@ func (n *Node) Drain(ctx context.Context) {
 		n.log.Info("drain_in_progress", "in_flight", remaining)
 	}
 
+	if n.cfg.Keeps != nil && !n.acksGone() {
+		for kept := range n.cfg.Keeps(ctx) {
+			work := 0
+			for _, pieces := range kept {
+				work += pieces
+			}
+			n.kept.Store(int64(work))
+			n.host.ReleaseAll(stop, seat.ReasonDrain, slices.Collect(maps.Keys(kept))...)
+		}
+		n.kept.Store(0)
+	}
 	n.host.ReleaseAll(stop, seat.ReasonDrain)
 	// BOUNDED BY ctx, as the wait for turns is: a cut hook that reads its
 	// context returns at once, and its give-back is a step of the stop's
@@ -588,9 +608,10 @@ func (n *Node) Drain(ctx context.Context) {
 }
 
 // Unfinished is how much work this node has running: whichever is more of the two
-// counts a drain waits for ([Node.waitInFlight]), since most turns are on both.
+// counts a drain waits for ([Node.waitInFlight]), since most turns are on both, and
+// what it holds seats for after that ([Config.Keeps]).
 func (n *Node) Unfinished() int {
-	return max(n.cfg.Queue.InFlightCount(), n.turns.inFlight())
+	return max(n.cfg.Queue.InFlightCount(), n.turns.inFlight()) + int(n.kept.Load())
 }
 
 // waitInFlight waits up to one [drainLogInterval] for this node's work to end,

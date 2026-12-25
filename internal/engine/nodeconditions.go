@@ -50,7 +50,8 @@ func (n nodesRead) reading(now time.Time, out *statelog.Reading) {
 
 // conditions is every other node that should run and whose engine doesn't, by id: each that a log
 // still counts, and each that owes its return ([coord.NodesAway.Now]), unless every log has let
-// go of it. A node that starts for the first time owes none: somebody is adding it.
+// go of it, or somebody stopped it. A node that starts for the first time owes none: somebody is
+// adding it.
 func (n nodesRead) conditions() ([]statelog.NodeCondition, error) {
 	if !n.rowsRead || n.where == nil {
 		return nil, errNodesUnread
@@ -83,7 +84,8 @@ func (n nodesRead) conditions() ([]statelog.NodeCondition, error) {
 	}
 	maps.DeleteFunc(should, func(node string, _ statelog.NodeCondition) bool {
 		_, runs := n.where.nodes[node].engine()
-		return runs || removed[node] || node == n.self
+		_, stopped := n.where.stopped[node]
+		return runs || stopped || removed[node] || node == n.self
 	})
 	out := slices.SortedFunc(maps.Values(should), func(a, b statelog.NodeCondition) int {
 		return strings.Compare(a.Node, b.Node)

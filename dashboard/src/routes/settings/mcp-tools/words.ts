@@ -456,6 +456,7 @@ export function writeRefusalWords(
     case "draining":
     case "starting":
     case "engine_failed":
+    case "engine_stopped":
       return notServingSentence(outcome);
     case "unavailable":
       return `Nothing was stored${outcome.detail ? `: ${outcome.detail}` : "."} Try again in a moment.`;

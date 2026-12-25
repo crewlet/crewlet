@@ -178,15 +178,23 @@ var resources = []resource{
 	// say what they do or to what ([acted]).
 	{Path: "/config/revisions/{id}/revert", Action: "revert the configuration to"},
 	{Path: "/fleet/broker/remove-peer/{peer}", Action: "remove"},
-	{Path: "/fleet/restart/{node}", Says: nodeOrderSays("then goes down and starts again.",
+	{Path: "/fleet/restart/{node}", Says: nodeOrderSays("the turns it runs", "then goes down and starts again.",
 		"It goes although another node is away, the fleet's broker needs this one or it wouldn't "+
 			"start again, which can leave the company unable to write until enough nodes are back, "+
 			"lose for good the messages that only this node's copy holds, or leave this node down."),
 		Note: "A node whose engine can't run is down already, and is started at once."},
-	{Path: "/fleet/drain/{node}", Says: nodeOrderSays("and takes no work until it is restarted.",
+	{Path: "/fleet/drain/{node}", Says: nodeOrderSays("the turns it runs", "and takes no work until it is restarted.",
 		"It does so although another node is away, which leaves fewer to do the work.")},
+	{Path: "/fleet/stop/{node}", Says: nodeOrderSays("the turns it runs and what agents run in boxes there",
+		"then goes down, and stays down until somebody starts it.",
+		"It goes although another node is away, the fleet's broker needs this one or no other node does "+
+			"what it does, which can leave the company unable to write until enough nodes are back, "+
+			"lose for good the messages that only this node's copy holds, or leave what only this node "+
+			"does undone until it is started."),
+		Note: "What agents keep in boxes there, such as uncommitted changes, can't be reached while it " +
+			"is stopped. A node whose engine can't run is tried no more."},
 	{Path: "/fleet/start/{node}", Says: func(subject) wire.Phrase {
-		return wire.Plain("If its engine can't run, the next one is started now, and not when it is due. " +
+		return wire.Plain("If somebody stopped it, or its engine can't run, the next one is started now. " +
 			"An engine that runs is left as it is.")
 	}},
 	{Path: "/llm/providers/{key}/check", Action: "test", Noun: "model", Done: "Tested %s"},
@@ -227,15 +235,15 @@ var resources = []resource{
 	{Path: "/artifacts/{id}/data/state", Action: "save your view of", Noun: "artifact"},
 }
 
-// nodeOrderSays is what a node told to restart or to drain does, ending as then says, and
-// what forcing the order goes in spite of. Whether it waits for its turns, and whether it is
-// forced, are in the query.
-func nodeOrderSays(then, forced string) func(s subject) wire.Phrase {
+// nodeOrderSays is what a node told to restart, to drain or to stop does: it finishes work,
+// and ends as then says. forced is what forcing the order goes in spite of. Whether it waits
+// for that work, and whether it is forced, are in the query.
+func nodeOrderSays(work, then, forced string) func(s subject) wire.Phrase {
 	return func(s subject) wire.Phrase {
-		words := "It finishes the turns it runs, hands its seats to the other nodes, "
+		words := "It finishes " + work + ", hands its seats to the other nodes, "
 		if s.query.Get("now") == "true" {
-			words = "It ends the turns it runs where they are, hands its seats to the other nodes, " +
-				"which run those turns again, "
+			words = "It ends " + work + " where they are, hands its seats to the other nodes, " +
+				"which run those again, "
 		}
 		words += then
 		if s.query.Get("force") == "true" {

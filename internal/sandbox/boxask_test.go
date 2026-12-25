@@ -76,7 +76,7 @@ func TestAnAskedBoxIsSealedAheadOfTheEvictionsAndAnsweredOnceNamed(t *testing.T)
 		c := rig.coordinator
 		evicted := askedBox(t, rig, m, logbook, "t2", "b1")
 		asked := askedBox(t, rig, m, logbook, "u2", "c1")
-		c.evictKept(t.Context(), c.mgr(), c.keeperOf(Direct), evicted)
+		c.evictKept(t.Context(), c.mgr(), c.keeperOf(Direct), evicted, false)
 
 		replied := asking(t.Context(), t, c, askOf(asked, nil))
 		select {
@@ -113,7 +113,7 @@ func TestWhileTheDiskIsShortTheEvictionsAreSealedBeforeAnyAsk(t *testing.T) {
 		c := rig.coordinator
 		evicted := askedBox(t, rig, m, logbook, "t2", "b1")
 		asked := askedBox(t, rig, m, logbook, "u2", "c1")
-		c.evictKept(t.Context(), c.mgr(), c.keeperOf(Direct), evicted)
+		c.evictKept(t.Context(), c.mgr(), c.keeperOf(Direct), evicted, false)
 		provider.free = keptFreeFloor - 1
 
 		replied := asking(t.Context(), t, c, askOf(asked, nil))
@@ -149,7 +149,7 @@ func TestASecondAskWaitingIsToldBusyAtOnce(t *testing.T) {
 			t.Fatalf("a second box's ask was answered %+v after %v while one waited, want busy at once",
 				reply, time.Since(start))
 		}
-		if boxes, _ := c.sealing(); boxes[second.Box] {
+		if boxes := c.sealing(); boxes[second.Box] {
 			t.Error("the busy ask's box was queued to seal")
 		}
 		sealNext(t, c, first.Box)
@@ -177,7 +177,7 @@ func TestAnAskNobodyWaitsForNamesNothingAndKeepsTheBox(t *testing.T) {
 		var reads atomic.Int32
 		moved := func(context.Context) error {
 			if reads.Add(1) > 1 {
-				return errors.New("the seat moved to another node")
+				return ErrAskerNotHolder
 			}
 			return nil
 		}
@@ -201,7 +201,7 @@ func TestAnAskNobodyWaitsForNamesNothingAndKeepsTheBox(t *testing.T) {
 		if reply := c.SealAsked(t.Context(), short); reply.Code != BoxArchiveBusy {
 			t.Errorf("an ask whose wait ran out was answered %+v, want busy", reply)
 		}
-		if boxes, _ := c.sealing(); boxes[left.Box] {
+		if boxes := c.sealing(); boxes[left.Box] {
 			t.Error("an ask whose wait ran out left its seal queued")
 		}
 	})
@@ -267,7 +267,7 @@ func TestAKeeperWithdrawingAnswersItsWaitingAsksWithdrawn(t *testing.T) {
 		if reply := <-replied; reply.Code != BoxArchiveWithdrawn {
 			t.Errorf("an ask cut by the withdrawal was answered %+v, want withdrawn", reply)
 		}
-		if boxes, _ := c.sealing(); boxes[kept.Box] {
+		if boxes := c.sealing(); boxes[kept.Box] {
 			t.Error("the withdrawn ask's seal stayed queued")
 		}
 	})
@@ -278,8 +278,10 @@ func TestAKeeperWithdrawingAnswersItsWaitingAsksWithdrawn(t *testing.T) {
 // here for the asked seat, and the asker holds the seat. Every other ask is
 // refused, nothing queued; one for a box this node no longer keeps is answered
 // from the log, sealed where an eviction named it and gone where nothing did.
+// WHERE A CHECK CANNOT BE READ the ask is neither: its asker is told to wait.
 //
-// Mutation: drop any one check of the licence, and this goes red.
+// Mutations, each red: drop any one check of the licence; read one that did not
+// answer as a no.
 func TestAnAskSealsOnlyUnderItsLicence(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -288,6 +290,9 @@ func TestAnAskSealsOnlyUnderItsLicence(t *testing.T) {
 		row  func(*logRow)
 		want BoxArchiveCode
 		loss executorkeep.BoxLoss
+		// silent is the log's rows unread, and unread its sealed boxes.
+		silent bool
+		unread error
 	}{
 		{name: "another conversation", want: BoxArchiveRefused, ask: func(a ArchiveAsk) ArchiveAsk {
 			a.Request.ConversationKey = "chat:D2"
@@ -298,9 +303,19 @@ func TestAnAskSealsOnlyUnderItsLicence(t *testing.T) {
 			return a
 		}},
 		{name: "an asker not holding the seat", want: BoxArchiveRefused, ask: func(a ArchiveAsk) ArchiveAsk {
-			a.Holds = func(context.Context) error { return errors.New("node-c:1 holds it") }
+			a.Holds = func(context.Context) error { return ErrAskerNotHolder }
 			return a
 		}},
+		{name: "the seat's lease unread", want: BoxArchiveLater, ask: func(a ArchiveAsk) ArchiveAsk {
+			a.Holds = func(context.Context) error { return errors.New("no answer") }
+			return a
+		}},
+		{name: "the turn's row unread", want: BoxArchiveLater, silent: true},
+		{name: "no box kept here, the log silent", want: BoxArchiveLater, unread: errors.New("no answer"),
+			ask: func(a ArchiveAsk) ArchiveAsk {
+				a.Request.BaseTurn = "t9"
+				return a
+			}},
 		{name: "a row naming another keeper", want: BoxArchiveRefused, row: func(r *logRow) { r.KeptOn = "node-c" }},
 		{name: "a row naming no session", want: BoxArchiveRefused, row: func(r *logRow) {
 			r.Object = objstore.Object{}
@@ -315,9 +330,13 @@ func TestAnAskSealsOnlyUnderItsLicence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				rig, logbook, _, _, _, m, _ := sealingNode(t, 32<<30)
+				rig, logbook, _, _, _, m, sealed := sealingNode(t, 32<<30)
 				c := rig.coordinator
 				kept := askedBox(t, rig, m, logbook, "t2", "b1")
+				sealed.set(func(l *sealedLog) { l.readErr = tc.unread })
+				logbook.mu.Lock()
+				logbook.unread = tc.silent
+				logbook.mu.Unlock()
 				if tc.row != nil {
 					logbook.mu.Lock()
 					row := logbook.rows["t2"]
@@ -333,7 +352,7 @@ func TestAnAskSealsOnlyUnderItsLicence(t *testing.T) {
 				if reply.Code != tc.want || reply.Loss != tc.loss {
 					t.Errorf("answered %+v, want %s %s", reply, tc.want, tc.loss)
 				}
-				if boxes, _ := c.sealing(); len(boxes) > 0 {
+				if boxes := c.sealing(); len(boxes) > 0 {
 					t.Errorf("a seal was queued: %v", boxes)
 				}
 			})
@@ -360,7 +379,7 @@ func stillTaken(t *testing.T, c *Coordinator, ask ArchiveAsk, box string, provid
 
 	t.Helper()
 	reply := asking(t.Context(), t, c, ask)
-	if boxes, _ := c.sealing(); len(boxes) > 0 {
+	if boxes := c.sealing(); len(boxes) > 0 {
 		t.Fatalf("a seal was queued: %v", boxes)
 	}
 	if got := <-reply; got.Code != BoxArchiveUnsealed || got.Loss != executorkeep.BoxTaken {

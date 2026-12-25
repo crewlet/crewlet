@@ -2985,8 +2985,8 @@ export interface RetentionNode {
    *  live-and-not-counted is one inside its eviction fence window. */
   counted: boolean;
   live: boolean;
-  /** What it does where it takes no work and still runs or comes back, ABSENT
-   *  otherwise. It has the last word over `live`. */
+  /** What it does where it takes no work and still runs or comes back, or that
+   *  somebody stopped it, ABSENT otherwise. It has the last word over `live`. */
   away?: RetentionNodeAway;
   /** ABSENT for a node that is live and has never reported, which renders as
    *  "counted, no position yet" rather than as a node at position zero. */

@@ -90,6 +90,26 @@ var nodesAwayCases = []fleetCase{{
 		}
 	},
 }, {
+	// A STOPPED NODE NOTHING ANSWERS FOR names no process, and is found stopped all the same.
+	name: "a node that was stopped is on the record with who had it stopped, and with no process of its own",
+	fn: func(h *fleetHarness) {
+		stopped := nodeAway(h, "node-a", time.Minute)
+		stopped.Boot, stopped.Reason, stopped.State = "", coord.AwayStop, coord.AwayStopped
+		stopped.Mode, stopped.InFlight = "", 0
+		if _, ok, err := h.f.SetNodesAway(h.ctx, coord.NodesAway{Nodes: []coord.NodeAway{stopped}}); err != nil || !ok {
+			h.t.Fatalf("SetNodesAway = (%v, %v), want the stopped node on it", ok, err)
+		}
+		held, err := h.f.NodesAway(h.ctx)
+		if err != nil || len(held.Nodes) != 1 {
+			h.t.Fatalf("NodesAway = (%+v, %v), want node-a", held, err)
+		}
+		got := held.Nodes[0]
+		got.Since, got.Until = stopped.Since, stopped.Until
+		if !reflect.DeepEqual(got, stopped) {
+			h.t.Errorf("read back %+v, want %+v", got, stopped)
+		}
+	},
+}, {
 	// THE NODES OF A FLEET CAN RUN TWO RELEASES, and each writes the whole record: what the
 	// later one's nodes say of themselves in words this one doesn't have stays there.
 	name: "a write keeps what a later release said of its node",
