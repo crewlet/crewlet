@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -160,7 +159,8 @@ func (a *archiveAsks) reply(ctx context.Context, raw []byte) sandbox.BoxArchiveR
 }
 
 // heldBy is the archive ask's licence for req ([sandbox.ArchiveAsk.Holds]):
-// nil while its asker holds the seat's lease, read anew at each call.
+// nil while its asker holds the seat's lease, read anew at each call, and
+// [sandbox.ErrAskerNotHolder] where it does not.
 func (a *archiveAsks) heldBy(req sandbox.BoxArchiveRequest) func(context.Context) error {
 	return func(ctx context.Context) error {
 		holder, err := a.holder(ctx, req.Handle)
@@ -168,14 +168,11 @@ func (a *archiveAsks) heldBy(req sandbox.BoxArchiveRequest) func(context.Context
 		case err != nil:
 			return fmt.Errorf("the seat's lease could not be read: %w", err)
 		case holder != req.From:
-			return errNotSeatHolder
+			return sandbox.ErrAskerNotHolder
 		}
 		return nil
 	}
 }
-
-// errNotSeatHolder is an asker that does not hold the seat it asks for.
-var errNotSeatHolder = errors.New("another process holds the seat's lease, or none does")
 
 // armArchiveAsks makes this process the answerer of asks to seal the boxes its
 // node keeps, on its node's own subject.

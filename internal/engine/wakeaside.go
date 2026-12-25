@@ -102,7 +102,7 @@ func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events
 		room, known := queue.AsideRoom(ctx)
 		return known && room < len(evs)
 	}
-	if full() && (d.HoldAside == nil || d.HoldAside(ctx, handle, full)) {
+	if full() && (d.HoldAside == nil || d.HoldAside(ctx, handle, at.Key, full)) {
 		return queue.Defer(queue.DeferExecutorHolds,
 			"the seat's inbox holds as many deliveries aside as it keeps")
 	}
@@ -335,6 +335,8 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		why, news = asideRoomLine, e.waitsTold.tell
 	case at.Rule == ruleQuota:
 		why, news = asideQuotaLine, e.waitsTold.tell
+	case at.Rule == ruleSealed:
+		why, news = asideSealedLine, e.waitsTold.tell
 	case at.Rule == ruleIntakeSaveUsage:
 		why, news = savesUsageLine, e.waitsTold.tell
 	case at.Key == sandbox.AnyRunKey:

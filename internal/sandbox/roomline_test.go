@@ -565,7 +565,7 @@ func TestAnInboxFullOfMailWaitingForRoomIsHeldUntilItIsCalled(t *testing.T) {
 		rig, holds := lineRig(t, 4, map[string]SeatStart{"swe": {}, "qa": {}})
 		runsIn(t, rig, "swe", "box-1", 3)
 		asksRoom(t, rig, "qa", "w1", 3)
-		if !rig.coordinator.HoldForAside(t.Context(), "qa", func() bool { return true }) || !holds.holding("qa") {
+		if !rig.coordinator.HoldForAside(t.Context(), "qa", RoomKey, func() bool { return true }) || !holds.holding("qa") {
 			t.Fatal("an inbox holding as many waiting for room as it keeps was left open")
 		}
 		runOver(rig, "swe", "box-1")

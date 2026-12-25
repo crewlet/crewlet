@@ -45,17 +45,17 @@ const (
 		SELECT turn_id, object_size FROM executor_box_archives INDEXED BY ` + archiveMadeIdx + `
 		WHERE agent_handle = ? ORDER BY made_at, turn_id`
 
-	// takeArchiveStatement records the turn restoring one archive, where the
-	// row still names the object the take read.
+	// takeArchiveStatement records the turn restoring one archive, "" for none any
+	// more, and the restores counted, where the row still names the object the act read.
 	takeArchiveStatement = `
-		UPDATE executor_box_archives INDEXED BY ` + archiveKey + ` SET taken_by = ?, version = ?
+		UPDATE executor_box_archives INDEXED BY ` + archiveKey + ` SET taken_by = ?, tries = ?, version = ?
 		WHERE agent_handle = ? AND turn_id = ? AND object = ?`
 
 	// releaseArchiveStatement takes one archive's row off, where it still
-	// names the object the release read.
+	// names the object the release read and is held as it read it.
 	releaseArchiveStatement = `
 		DELETE FROM executor_box_archives INDEXED BY ` + archiveKey + `
-		WHERE agent_handle = ? AND turn_id = ? AND object = ?`
+		WHERE agent_handle = ? AND turn_id = ? AND object = ? AND taken_by = ?`
 )
 
 // readArchive is one turn's archive, and false where it has none.
@@ -82,8 +82,10 @@ func applyBoxArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchi
 		return nameArchive(ctx, tx, c, p)
 	case BoxArchiveTake:
 		return takeArchive(ctx, tx, c, p)
+	case BoxArchiveReturn:
+		return returnArchive(ctx, tx, c, p)
 	case BoxArchiveRelease:
-		res, err := tx.ExecContext(ctx, releaseArchiveStatement, p.Handle, p.Turn, p.Object)
+		res, err := tx.ExecContext(ctx, releaseArchiveStatement, p.Handle, p.Turn, p.Object, p.holder())
 		if err != nil {
 			return 0, fmt.Errorf("executordomain: release %s's box archive of turn %s at %s: %w",
 				p.Handle, p.Turn, c.position, err)
@@ -179,28 +181,39 @@ func archiveBudget(ctx context.Context, tx *sql.Tx, c applyContext, handle, keep
 
 // takeArchive records p.By as the turn restoring the archive, where the row
 // names p.Object; p.By's row is live and holds this turn as its base, both read
-// here at this position; and no live turn took it first. A taker whose turn
-// has ended (or whose row is gone) is taken over: its restore never finished,
-// or it would have released the row.
+// here at this position; and the row is held as p.Held says its taker read it,
+// which judged that holder over. A turn takes again what it holds only for one
+// restore more, counted: a launch of its own died in the last.
 func takeArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive) (int, error) {
 	row, found, err := readArchive(ctx, tx, p.Handle, p.Turn)
-	if err != nil || !found || row.Object.Key.String() != p.Object || row.TakenBy == p.By {
+	if err != nil || !found || row.Object.Key.String() != p.Object ||
+		row.TakenBy != p.By && row.TakenBy != p.holder() || row.TakenBy == p.By && p.counted() <= row.Tries {
 		return 0, err
 	}
 	taker, live, err := readSession(ctx, tx, p.Handle, p.By)
 	if err != nil || !live || taker.ended || taker.baseTurn != p.Turn {
 		return 0, err
 	}
-	if row.TakenBy != "" {
-		holder, held, holdErr := readSession(ctx, tx, p.Handle, row.TakenBy)
-		if holdErr != nil || held && !holder.ended {
-			return 0, holdErr
-		}
+	return writeTaker(ctx, tx, c, p, p.By)
+}
+
+// returnArchive gives the archive back from p.By, whose restore came to no job, to the
+// conversation's next turn, counted as p says: where the row names p.Object and is p.By's,
+// or nobody's, whose count alone moves (a new box made beside it failed as well).
+func returnArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive) (int, error) {
+	row, found, err := readArchive(ctx, tx, p.Handle, p.Turn)
+	if err != nil || !found || row.Object.Key.String() != p.Object || row.TakenBy != "" && row.TakenBy != p.By {
+		return 0, err
 	}
-	res, err := tx.ExecContext(ctx, takeArchiveStatement, p.By, c.packed, p.Handle, p.Turn, p.Object)
+	return writeTaker(ctx, tx, c, p, "")
+}
+
+// writeTaker records taker, "" for none, and p's count on p's archive.
+func writeTaker(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive, taker string) (int, error) {
+	res, err := tx.ExecContext(ctx, takeArchiveStatement, taker, p.counted(), c.packed, p.Handle, p.Turn, p.Object)
 	if err != nil {
-		return 0, fmt.Errorf("executordomain: take %s's box archive of turn %s at %s: %w",
-			p.Handle, p.Turn, c.position, err)
+		return 0, fmt.Errorf("executordomain: %s %s's box archive of turn %s at %s: %w",
+			p.Act, p.Handle, p.Turn, c.position, err)
 	}
 	return affected(res), nil
 }

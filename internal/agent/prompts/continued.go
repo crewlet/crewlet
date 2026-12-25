@@ -1007,15 +1007,9 @@ type NextUnmoved string
 const (
 	// NextUnmovedNone is no ask: the run is told only where the box is.
 	NextUnmovedNone NextUnmoved = ""
-	// NextUnmovedSlow is no answer within the launch's wait.
-	NextUnmovedSlow NextUnmoved = "slow"
-	// NextUnmovedBusy is a node busy sealing other boxes asked for.
-	NextUnmovedBusy NextUnmoved = "busy"
 	// NextUnmovedRefused is a node that would not seal it for this turn.
 	NextUnmovedRefused NextUnmoved = "refused"
-	// NextUnmovedStopping is a node shutting down.
-	NextUnmovedStopping NextUnmoved = "stopping"
-	// NextUnmovedGone is a node gone, or one whose build seals no box on ask.
+	// NextUnmovedGone is a node gone.
 	NextUnmovedGone NextUnmoved = "gone"
 	// NextUnmovedTooLarge is a box that sealed past the size a box may move
 	// at, so it was deleted.
@@ -1026,8 +1020,8 @@ const (
 )
 
 // NextUnmovedAll are every reason this build tells.
-var NextUnmovedAll = []NextUnmoved{NextUnmovedSlow, NextUnmovedBusy, NextUnmovedRefused, NextUnmovedStopping,
-	NextUnmovedGone, NextUnmovedTooLarge, NextUnmovedLost}
+var NextUnmovedAll = []NextUnmoved{NextUnmovedRefused, NextUnmovedGone,
+	NextUnmovedTooLarge, NextUnmovedLost}
 
 // Valid reports whether u is one this build tells, or none.
 func (u NextUnmoved) Valid() bool { return u == NextUnmovedNone || slices.Contains(NextUnmovedAll, u) }
@@ -1036,11 +1030,8 @@ func (u NextUnmoved) Valid() bool { return u == NextUnmovedNone || slices.Contai
 // for none.
 func unmovedSaid(u NextUnmoved) string {
 	why := map[NextUnmoved]string{
-		NextUnmovedSlow:     "the move took too long",
-		NextUnmovedBusy:     "that node was busy moving others",
 		NextUnmovedRefused:  "that node refused",
-		NextUnmovedStopping: "that node was shutting down",
-		NextUnmovedGone:     "that node is gone or moves no boxes",
+		NextUnmovedGone:     "that node is gone",
 		NextUnmovedTooLarge: "it was too large to move and was deleted",
 		NextUnmovedLost:     "that node no longer had it",
 	}[u]
@@ -1078,16 +1069,12 @@ const (
 	// NextBoxUnsealed is a new box, the one the last turn left having been
 	// sealed to move with its home unreadable since.
 	NextBoxUnsealed NextBox = "unsealed"
-	// NextBoxUnrestored is a new box, the one the last turn left having been
-	// sealed to move while this node's restores stayed busy past the launch's
-	// wait.
-	NextBoxUnrestored NextBox = "unrestored"
 	// NextBoxMismatch is a new box, the one the last turn left no longer
 	// fitting this turn's harness, cell, image or setup steps.
 	NextBoxMismatch NextBox = "mismatch"
 	// NextBoxUnreachable is a new box, the one the last turn left having been
 	// kept on storage no node could mount within the launch's wait, or gone
-	// from under it.
+	// from under it, or where what holds it did not answer as long.
 	NextBoxUnreachable NextBox = "unreachable"
 	// NextBoxSetupUnknown is a new box, the one the last turn left, kept or
 	// sealed, naming no record of its setup that its harness's memory
@@ -1100,7 +1087,7 @@ const (
 
 // NextBoxes are every box this build tells.
 var NextBoxes = []NextBox{NextBoxNew, NextBoxKept, NextBoxRecreated, NextBoxRestored, NextBoxTaken,
-	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxUnrestored, NextBoxMismatch, NextBoxUnreachable,
+	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxMismatch, NextBoxUnreachable,
 	NextBoxSetupUnknown, NextBoxUnstartable}
 
 // Valid reports whether b is one this build tells.
@@ -1177,13 +1164,11 @@ func lastBox(m NextTurn) string {
 		return "was kept, but its files are gone"
 	case NextBoxUnsealed:
 		return "was sealed to move, and could not be read back"
-	case NextBoxUnrestored:
-		return "was sealed to move, and this node was too busy to restore it in time"
 	case NextBoxMismatch:
 		return "no longer fits what this " + nextTurnWordsFor(m).turn + " runs with (its harness, where it runs, its " +
 			"image or its setup changed)"
 	case NextBoxUnreachable:
-		return "is on storage no node could reach in time"
+		return "could not be reached in time"
 	case NextBoxSetupUnknown:
 		return "could not be brought back to its setup"
 	case NextBoxUnstartable:
