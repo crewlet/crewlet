@@ -204,24 +204,71 @@ func TestWhatStandsInForAnEngineAnswersWhereverItCan(t *testing.T) {
 	}
 }
 
-// WHERE THERE IS NOTHING TO ANSWER AT, NOTHING IS OPENED: a node that serves no HTTP says no
-// more, and one whose file can't be read says why it is silent.
+// THE NODE'S DISK MAY BE WHAT ITS ENGINE FAILS AT, and what stands in for that one says so all
+// the same: without the log file, and without a folder to keep the node in.
 //
-// Mutation: bind for either.
+// Mutation: answer nowhere for want of either.
+func TestWhatStandsInForAnEngineNeedsNoDisk(t *testing.T) {
+	t.Parallel()
+	cfg := bootstrapForURL(t, "http://127.0.0.1:1")
+	written, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Below a file, where nothing can be made.
+	gone := strings.ReplaceAll(string(written), filepath.Dir(cfg), filepath.Join(cfg, "disk"))
+	gone += "logging:\n  file:\n    path: " + filepath.Join(cfg, "disk", "crewlet.log") + "\n"
+	broken := cfg + ".gone"
+	if err := os.WriteFile(broken, []byte(gone), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	flags, err := parseNodeFlags("run", []string{broken}, t.Output())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log lockedBuffer
+	l, end, err := standIn(flags, engineparent.Waiting{Tries: 1}, func(ctx context.Context, _ string) (net.Listener, error) {
+		return bindTCP(ctx, "127.0.0.1:0")
+	}, slog.New(slog.NewTextHandler(&log, nil)))
+	defer end()
+	if err != nil || l.api == nil {
+		t.Fatalf("it answers nowhere (%v), and said:\n%s", err, log.String())
+	}
+	if status, body := asks(t, "http://"+l.api.addr()+"/health", ""); body["status"] != api.StatusEngineFailed {
+		t.Errorf("/health = %d %v, want %q", status, body, api.StatusEngineFailed)
+	}
+	for _, said := range []string{"log_file_unopened", "node_unkept"} {
+		if !strings.Contains(log.String(), said) {
+			t.Errorf("its log says nothing of what it goes without, want %q:\n%s", said, log.String())
+		}
+	}
+}
+
+// WHERE THERE IS NOTHING TO ANSWER AT, NOTHING IS OPENED: a node that serves no HTTP says no
+// more, and one whose file can't be read says why it is silent. So does one that another
+// process is, which answers for it here.
+//
+// Mutation: bind for any of them, or go without the claim whoever has it.
 func TestWhatStandsInForAnEngineOpensNothingItDoesNotServe(t *testing.T) {
 	t.Parallel()
 	bind := func(_ context.Context, addr string) (net.Listener, error) {
 		t.Errorf("it binds %s", addr)
 		return nil, errors.New("not here")
 	}
-	cfg := bootstrapForURL(t, "http://127.0.0.1:1")
+	cfg, kept := bootstrapForURL(t, "http://127.0.0.1:1"), bootstrapForURL(t, "http://127.0.0.1:1")
+	release, err := nodestart.Beside(filepath.Join(filepath.Dir(kept), "index.db")).Keep()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
 	for name, tc := range map[string]struct {
 		args  []string
 		fails bool
 	}{
-		"no port":        {[]string{cfg, "-api-port", strconv.Itoa(0)}, false},
-		"no such file":   {[]string{cfg + ".gone"}, true},
-		"a role unknown": {[]string{cfg, "-roles", "nonsense"}, true},
+		"no port":                     {[]string{cfg, "-api-port", strconv.Itoa(0)}, false},
+		"no such file":                {[]string{cfg + ".gone"}, true},
+		"a role unknown":              {[]string{cfg, "-roles", "nonsense"}, true},
+		"another process is the node": {[]string{kept}, true},
 	} {
 		flags, err := parseNodeFlags("run", tc.args, t.Output())
 		if err != nil {

@@ -11,6 +11,7 @@
   - `internal/api.TestWhyAnEngineFailedIsToldToTheNodesOwnAdminsAlone`
   - `cmd/crewlet.TestANodeWhoseEngineFailsAnswers`
   - `cmd/crewlet.TestANodeThatLosesItsBrokerForGoodSaysWhyAndComesBack`
+  - `cmd/crewlet.TestWhatStandsInForAnEngineNeedsNoDisk`
 - **Measured:** a release build on linux/amd64. An engine that couldn't start was answered for 116 ms after its node was started. The caretaker holds 9.1 MiB of anonymous memory.
 - **Tag-status:** unreleased
 
@@ -32,7 +33,8 @@ An engine that dies without a word ends its node, as ADR-3385 has it.
 
 One process at a time keeps a node, engine or caretaker, by a lock beside the
 store. So a second copy started by mistake ends, and never stands in for a node
-that runs.
+that runs. A caretaker does without the lock, and without the log file, where the
+disk gives it neither: that may be what the engine fails at.
 
 It costs a node a second small process while its engine is down. And whatever
 runs the node sees it running all the while: only its `/health` says that it

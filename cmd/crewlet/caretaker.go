@@ -67,8 +67,14 @@ func standIn(flags *nodeFlags, engine engineparent.Waiting, bind bindFunc, log *
 	if err != nil {
 		return l, end, err
 	}
-	if end, err = flags.logAsConfigured(boot); err != nil {
-		return l, end, err
+	// NOT FOR WANT OF THE NODE'S DISK: that one may be what the engine fails at, and nobody but
+	// this process says so then. Its log goes to stderr alone, and it goes without the claim,
+	// which no other process could have taken there either.
+	detach, unopened := flags.logAsConfigured(boot)
+	end = detach
+	if unopened != nil {
+		log.Warn("log_file_unopened", "error", unopened.Error(),
+			"detail", "what stands in for this node's engine logs to stderr alone")
 	}
 	if err = flags.fold(boot); err != nil || boot.API.Port == 0 {
 		return l, end, err
@@ -82,10 +88,15 @@ func standIn(flags *nodeFlags, engine engineparent.Waiting, bind bindFunc, log *
 		return l, end, err
 	}
 	release, err := nodestart.Beside(boot.Store.Path).Keep()
-	if err != nil {
+	switch {
+	case errors.Is(err, nodestart.ErrKept):
 		return l, end, err
+	case err != nil:
+		log.Warn("node_unkept", "error", err.Error(),
+			"detail", "what stands in for this node's engine does so without the lock beside its store")
+		release = func() {}
 	}
-	ctx, detach := context.Background(), end
+	ctx := context.Background()
 	l, err = openListeners(ctx, boot, nodeID, surface, bind, log)
 	return l, func() {
 		l.close(ctx, log)
