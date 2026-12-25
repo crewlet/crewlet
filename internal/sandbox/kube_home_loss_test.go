@@ -404,9 +404,10 @@ func TestAWatchThatJudgedAHomeBeforeItsTakeLeavesItTaken(t *testing.T) {
 }
 
 // A HOME A LAUNCH DATED AS IT WAS BEING EVICTED STAYS, and its record says nobody let it go:
-// that launch's new box may be starting beside it.
+// that launch's new box may be starting beside it. It made no room, so the next home goes.
 //
-// Mutations: delete it by its turn and taker alone; leave the reason written for it.
+// Mutations: delete it by its turn and taker alone; leave the reason written for it; count it
+// as evicted.
 func TestAHomeDatedWhileItIsEvictedStays(t *testing.T) {
 	t.Parallel()
 	f := newKeptKube(t)
@@ -414,8 +415,15 @@ func TestAHomeDatedWhileItIsEvictedStays(t *testing.T) {
 	peer := f.homes(t, "f1eet/node-1")
 	box, read := keepOneOf(t, peer, sandbox.KeptBox{Handle: "swe", Harness: "claude-code", Cut: 3,
 		TriedAt: f.cluster.Now(), BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+	f.cluster.Advance(time.Minute)
+	_, next := keepOneOf(t, peer, sandbox.KeptBox{Handle: "swe", Harness: "claude-code", Cut: 3,
+		TriedAt: f.cluster.Now(), BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+	next.Turn = "t5"
+	if err := peer.KeptRecords().Keep(t.Context(), next); err != nil {
+		t.Fatalf("Keep: %v", err)
+	}
 	f.cluster.Advance(2 * time.Hour)
-	f.cluster.SetClaimQuota(kubetest.ClaimQuota{Name: "homes", Count: 1})
+	f.cluster.SetClaimQuota(kubetest.ClaimQuota{Name: "homes", Count: 2})
 	uses, raced := &lossUses{KubeUses: f.uses}, false
 	uses.beforeWrite = func() {
 		if raced {
@@ -426,9 +434,12 @@ func TestAHomeDatedWhileItIsEvictedStays(t *testing.T) {
 			t.Errorf("Return: %v", err)
 		}
 	}
-	if _, _, err := f.homesOver(t, "f1eet/node-2", time.Time{}, uses).CreateProvisioned(t.Context(),
-		conversing("t9"), nil); err != nil {
+	made, _, err := f.homesOver(t, "f1eet/node-2", time.Time{}, uses).CreateProvisioned(t.Context(), conversing("t9"), nil)
+	if err != nil {
 		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	if claimOfPod(t, f, made.ID()) == "" {
+		t.Errorf("the new box has no claim, though %s's home could go", next.Turn)
 	}
 	if left := leftHome(t, f, peer); !raced || left.Box != box {
 		t.Errorf("the home left (raced %v) is %+v, want %s's", raced, left, box)
