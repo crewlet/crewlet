@@ -73,8 +73,8 @@ function alarmNotice(kind: string, nodes = ["node-a"]): Notice {
   };
 }
 
-/** The notice of an alarm about one model or tool server, which stands on no node. */
-function entryNotice(kind: string, about: "model" | "tool_server", name: string): Notice {
+/** The notice of an alarm about one model, tool server or node, which stands on no node. */
+function entryNotice(kind: string, about: "model" | "tool_server" | "node", name: string): Notice {
   return {
     class: "engine.alarm",
     subject: { kind: about, name },
@@ -1078,12 +1078,12 @@ test("an alarm that has stood is a condition a person decides", () => {
   expect(conditionsToDecide(queue)).toContainEqual(backup);
 });
 
-// ONE MODEL'S OR TOOL SERVER'S ALARM IS A ROW OF ITS OWN, opening that one: two servers
+// ONE MODEL'S, TOOL SERVER'S OR NODE'S ALARM IS A ROW OF ITS OWN, opening that one: two servers
 // down are two rows, each put off by itself. One whose server has its row already, which
 // says more, is not drawn twice, and one that has none is still said. Mutations, each red:
 // one row a kind; draw a server's notice beside its row, or leave it out where it has none;
 // open the section; say it stands on nodes; leave it unable to be put off.
-test("an alarm about one model or tool server is that one's row", () => {
+test("an alarm about one model, tool server or node is that one's row", () => {
   const found: Notice = {
     ...entryNotice("mcp_server_failing", "tool_server", "slack"),
     finding: { id: "f-slack", title: "It stays down.", fix: "Let Ask Crewlet look." },
@@ -1095,6 +1095,7 @@ test("an alarm about one model or tool server is that one's row", () => {
         entryNotice("llm_sign_in_refused", "model", "claude"),
         entryNotice("mcp_server_failing", "tool_server", "github"),
         entryNotice("mcp_server_failing", "tool_server", "linear"),
+        entryNotice("node_gone", "node", "data-2"),
         found,
       ],
     }),
@@ -1105,6 +1106,7 @@ test("an alarm about one model or tool server is that one's row", () => {
     ["alarm-mcp_server_failing-github", "settings/mcp-tools/servers/github", "Open the server"],
     ["alarm-mcp_server_failing-linear", "settings/mcp-tools/servers/linear", "Open the server"],
     ["alarm-mcp_server_failing-slack", "advisor/findings/f-slack", "Open the finding"],
+    ["alarm-node_gone-data-2", "settings/nodes/data-2", "Open the node"],
   ]);
   const model = alarms.find((a) => a.id === "alarm-llm_sign_in_refused-claude");
   expect(model?.title).toBe("It is amiss: claude");
@@ -1114,7 +1116,7 @@ test("an alarm about one model or tool server is that one's row", () => {
   expect(alarms.find((a) => a.id === "alarm-mcp_server_failing-github")?.title).toBe(
     "github is not running",
   );
-  expect(conditionsToDecide(queue)).toHaveLength(4);
+  expect(conditionsToDecide(queue)).toHaveLength(5);
 });
 
 // A SOURCE THE ADVISOR COULD NOT READ IS ONE ROW, saying what it leaves out, so
