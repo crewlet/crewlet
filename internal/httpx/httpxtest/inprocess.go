@@ -15,8 +15,8 @@ import (
 // may run it inside a testing/synctest bubble (see the package doc). It answers
 // as net/http would, as a caller observes: AS WRITTEN (on the handler's first
 // write, flush or return, later writes reaching the reader as made); ended by
-// the CALLER'S CONTEXT wherever the call is; DATED from the clock it runs on;
-// a HEAD, 204 or 304 has no body (a write fails with http.ErrBodyNotAllowed).
+// the CALLER'S CONTEXT wherever the call is, unsent if that is over; DATED from
+// the clock it runs on; a HEAD, 204 or 304 has no body (http.ErrBodyNotAllowed).
 //
 // THE TEST DOES NOT END WHILE A HANDLER IT STARTED IS RUNNING: tb's cleanup
 // waits for each, so in a bubble a handler asleep behind an abandoned caller
@@ -38,6 +38,12 @@ type inProcess struct {
 
 func (p *inProcess) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
+	if ctx.Err() != nil {
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, context.Cause(ctx)
+	}
 	in := req.Clone(ctx)
 	if in.Body == nil {
 		in.Body = http.NoBody
