@@ -289,6 +289,91 @@ func TestWhatSaysNothingOfTheSealedBoxCostsItNoTry(t *testing.T) {
 	}
 }
 
+// A TURN THAT MUST START IS NOT LOST FOR ITS SEALED BOX: whatever does not answer, a launch
+// whose messages can wait for nothing asks again for a quarter of an hour, restores the box
+// where that is over by then, and else starts in a new one, told so, the sealed one left as it
+// was. A seat that moves meanwhile ends it, as any launch.
+//
+// Mutations, each red: end the launch at the first silence; make a new box there; leave out
+// why; go on past the fence.
+func TestATurnThatMustStartAsksForItsBoxForAQuarterOfAnHour(t *testing.T) {
+	t.Parallel()
+	silent := errors.New("no answer")
+	for name, breaks := range map[string]func(l *sealedLog, down error){
+		"whether boxes are restored": func(l *sealedLog, down error) { l.unread = down },
+		"the log's read":             func(l *sealedLog, down error) { l.readErr = down },
+		"the log's take":             func(l *sealedLog, down error) { l.takeErr = down },
+		"the object store": func(l *sealedLog, down error) {
+			if l.openErr = nil; down != nil {
+				l.openErr = fmt.Errorf("%w: %w", ErrBoxArchiveUnanswered, down)
+			}
+		},
+	} {
+		start := func(t *testing.T, fence func() error, back time.Duration) (*sealedRig, time.Duration, error) {
+			t.Helper()
+			r := newSealedRig(t)
+			r.sealed.set(func(l *sealedLog) { breaks(l, silent) })
+			if back > 0 {
+				defer time.AfterFunc(back, func() { r.sealed.set(func(l *sealedLog) { breaks(l, nil) }) }).Stop()
+			}
+			req := r.request("t3")
+			req.MustStart = true
+			if fence != nil {
+				req.Fence = fence
+			}
+			began := time.Now()
+			err := r.launch(t.Context(), req)
+			return r, time.Since(began), err
+		}
+		t.Run(name+", for good", func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				r, waited, err := start(t, nil, 0)
+				if err != nil || waited < heldBound || waited > heldBound+time.Minute {
+					t.Fatalf("the launch = %v after %v, want its job started after %v", err, waited, heldBound)
+				}
+				started := r.runner.Started()
+				if got := started[len(started)-1].Brief; got != leadWords["Unreachable"] {
+					t.Errorf("the run was handed %q, want the lead of a box not reached", got)
+				}
+				if said := r.meter.said(); said[len(said)-1] != "fresh/unanswered" {
+					t.Errorf("the box was counted %v, want fresh/unanswered last", said)
+				}
+				r.left(t, "a new box in its place", 0)
+			})
+		})
+		t.Run(name+", back in five minutes", func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				r, waited, err := start(t, nil, 5*time.Minute)
+				if err != nil || waited > 6*time.Minute {
+					t.Fatalf("the launch = %v after %v, want the box restored once it can be", err, waited)
+				}
+				if from := r.provider.restoredFrom(r.get("t3").SandboxID); from != r.home {
+					t.Errorf("t3 ran in a box restored from %q, want %q", from, r.home)
+				}
+			})
+		})
+		t.Run(name+", its seat moved", func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				moves := time.Now().Add(2 * time.Minute)
+				moved := errors.New("the seat moved")
+				r, waited, err := start(t, func() error {
+					if time.Now().After(moves) {
+						return moved
+					}
+					return nil
+				}, 0)
+				if err == nil || waited > 3*time.Minute || len(r.runner.Started()) > 1 {
+					t.Errorf("the launch = %v after %v, %d jobs started; want it over once the seat moved", err, waited,
+						len(r.runner.Started()))
+				}
+			})
+		})
+	}
+}
+
 // AN OUTAGE THAT KEEPS A TURN'S END AND ITS RETURN OFF THE LOG LOSES NO BOX: the box stays
 // that turn's there, and the conversation's next turn finds no run of it left, takes the box
 // over and restores it. What the first one's return says once it lands changes nothing of what

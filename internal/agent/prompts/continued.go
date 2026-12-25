@@ -1074,7 +1074,7 @@ const (
 	NextBoxMismatch NextBox = "mismatch"
 	// NextBoxUnreachable is a new box, the one the last turn left having been
 	// kept on storage no node could mount within the launch's wait, or gone
-	// from under it.
+	// from under it, or where what holds it did not answer as long.
 	NextBoxUnreachable NextBox = "unreachable"
 	// NextBoxSetupUnknown is a new box, the one the last turn left, kept or
 	// sealed, naming no record of its setup that its harness's memory
@@ -1168,7 +1168,7 @@ func lastBox(m NextTurn) string {
 		return "no longer fits what this " + nextTurnWordsFor(m).turn + " runs with (its harness, where it runs, its " +
 			"image or its setup changed)"
 	case NextBoxUnreachable:
-		return "is on storage no node could reach in time"
+		return "could not be reached in time"
 	case NextBoxSetupUnknown:
 		return "could not be brought back to its setup"
 	case NextBoxUnstartable:

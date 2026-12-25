@@ -78,7 +78,7 @@ func TestARunInTheKeptBoxIsToldItsWorkIsThere(t *testing.T) {
 	}
 
 	unreachable := BuildNextTurn(NextTurn{BaseTurn: "t-1", Box: NextBoxUnreachable})
-	for _, want := range []string{"is on storage no node could reach", "went with its box", "is in a new box"} {
+	for _, want := range []string{"could not be reached in time", "went with its box", "is in a new box"} {
 		if !strings.Contains(unreachable, want) {
 			t.Errorf("the lead of a run whose box no node reached lacks %q:\n%s", want, unreachable)
 		}

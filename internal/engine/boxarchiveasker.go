@@ -35,12 +35,17 @@ import (
 const boxArchiveWait = 6 * time.Minute
 
 // boxAsker is the launch a box kept on another node is asked for: its seat,
-// its turn and the conversation the turn serves.
-type boxAsker struct{ handle, turn, conversation string }
+// its turn and the conversation the turn serves, and whether it must start, its messages
+// waiting for nothing ([sandbox.LaunchRequest.MustStart]).
+type boxAsker struct {
+	handle, turn, conversation string
+	mustStart                  bool
+}
 
 // boxAsker is the launch's asker of a box kept on another node.
 func (l *agentLauncher) boxAsker() boxAsker {
-	return boxAsker{handle: l.seat.Handle(), turn: l.turn.RunID, conversation: l.turn.ConversationKey}
+	return boxAsker{handle: l.seat.Handle(), turn: l.turn.RunID, conversation: l.turn.ConversationKey,
+		mustStart: !l.messages.wait}
 }
 
 // keptAsk is one ask: keptOn is the node keeping baseTurn's box, as the base's
@@ -71,12 +76,12 @@ type boxMover interface {
 }
 
 // boxPastAge reports whether the box of a turn that ended at ended is surely past the age
-// one is continued in, the box being no younger; false where ended isn't known. NO SILENCE
+// one is continued in, the box being no younger, or is not known to have ended. NO SILENCE
 // HOLDS A MESSAGE FOR GOOD: it is asked before anything that may not answer, the executor
 // log, the coordination store or the node keeping the box, by the launch ([keptBoxBasis])
 // and by the look while its message waits ([Engine.sealedAway]).
 func (e *Engine) boxPastAge(ended time.Time) bool {
-	return !ended.IsZero() && ended.Add(sandbox.KeptBoxMaxAge).Before(e.FleetTime().StartsAgedAt())
+	return ended.IsZero() || ended.Add(sandbox.KeptBoxMaxAge).Before(e.FleetTime().StartsAgedAt())
 }
 
 // boxArchiveAnswer is how an ask ended, as the wait is counted

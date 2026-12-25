@@ -2256,6 +2256,8 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 		brief, replace, inPlace, recreated = want.Recreated, true, true, true
 	case req.inKept:
 		brief, replace, inPlace = want.Brief, true, true
+	case req.keptLoss == executorkeep.BoxUnanswered && want.Unreachable != "":
+		brief, moved = want.Unreachable, executorkeep.BoxUnanswered
 	case req.keptLoss != "" && req.keptLoss == want.Unmoved && want.Elsewhere != "":
 		brief, moved = want.Elsewhere, req.keptLoss
 	case req.keptLoss == executorkeep.BoxTaken && want.Taken != "":

@@ -106,6 +106,27 @@ func (c *Coordinator) sealedUnread(ctx context.Context, req LaunchRequest, base 
 		waits: &keptWait{asks: c.stillAsked(ctx, req), turn: base}}
 }
 
+// restoreAsked is [Coordinator.restoreSealed], tried again while what it needs does not answer
+// where req's messages cannot wait for the box ([LaunchRequest.MustStart]); then a new one.
+func (c *Coordinator) restoreAsked(ctx context.Context, m *Manager, req LaunchRequest, keeper boxKeeper,
+	base string, setup sealedSetup) (took keptTake, tried bool) {
+
+	if !req.MustStart {
+		return c.restoreSealed(ctx, m, req, keeper, base, setup)
+	}
+	waiting, end := c.whileWaiting(ctx, req)
+	defer end()
+	if req.Held.Until(waiting, func() bool {
+		took, tried = c.restoreSealed(ctx, m, req, keeper, base, setup)
+		return took.waits == nil || !took.waits.asks
+	}) || !c.stillAsked(ctx, req) {
+		return took, tried
+	}
+	log.WarnContext(ctx, "sandbox_sealed_unanswered", "turn_id", req.Turn.TurnID, "sealed_turn", base,
+		"error", took.err.Error(), "detail", "the turn's messages cannot wait for its box, so it starts in a new one")
+	return keptTake{reason: executorkeep.BoxUnanswered}, true
+}
+
 // stillAsked reports whether req's launch would go on but for what failed it.
 func (c *Coordinator) stillAsked(ctx context.Context, req LaunchRequest) bool {
 	return ctx.Err() == nil && c.launchOver(ctx, req) == nil

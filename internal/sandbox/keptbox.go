@@ -1298,7 +1298,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	sealed := waits && !unled && !c.stopSealing(r.Box)
 	if !recorded || unled || sealed {
 		setup := sealedSetup{key: key, err: keyErr, credentials: steps, rest: rest, uncached: prefix}
-		if took, tried := c.restoreSealed(ctx, m, req, keeper, base, setup); tried {
+		if took, tried := c.restoreAsked(ctx, m, req, keeper, base, setup); tried {
 			return took
 		}
 		if unled && own != nil && want.HomeUnread != nil {
@@ -1333,6 +1333,8 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 			}
 		}
 		switch on := opened.Base.Session.KeptOn; {
+		case want.Unmoved == executorkeep.BoxUnanswered:
+			return keptTake{reason: executorkeep.BoxUnanswered}
 		case on != "" && on != c.node && c.archiveOff(ctx):
 			return keptTake{reason: executorkeep.BoxArchiveOff}
 		case on != "" && on != c.node && req.Session != nil && req.Session.Unmoved != "":

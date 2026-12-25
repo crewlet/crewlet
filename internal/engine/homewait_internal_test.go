@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"errors"
+	"io"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -147,7 +149,7 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 			k.ctx = ctx
 
 			l := k.launcher("t2", k.read("t2"))
-			l.fence, l.handsBack = k.e.seatFence(k.seat.Handle()), true
+			l.fence, l.messages = k.e.seatFence(k.seat.Handle()), launchMessages{goBack: true, wait: true}
 			basis := l.ProbeSession(k.ctx)
 			if !basis.ContinuesBase() {
 				t.Fatalf("the launch continues %+v, want the conversation's last turn", basis)
@@ -203,8 +205,8 @@ func TestADrainEndsAWaitForRoomOnlyWhereTheTurnsMessagesCanGoBack(t *testing.T) 
 				}
 				l := k.launcher("t1", nil)
 				tc.req.Events = []*events.Event{ev}
-				l.handsBack = handsBack(queue.WithHeadroom(t.Context(), []queue.Headroom{{ID: ev.ID, Left: tc.left}}),
-					tc.req)
+				l.messages = launchMessagesOf(queue.WithHeadroom(t.Context(),
+					[]queue.Headroom{{ID: ev.ID, Left: tc.left}}), tc.req)
 				l.relaunchRefusedIn = tc.resumed
 				// A BOUND FOR A WAIT NOTHING ENDS, which the case then fails by.
 				ctx, cancel := context.WithTimeout(k.ctx, time.Hour)
@@ -258,7 +260,7 @@ func (k conversingLaunch) settles(t *testing.T, err error, want queue.Result) {
 }
 
 // over has k's node run its boxes in homes alone.
-func (k conversingLaunch) over(t *testing.T, homes clusterHomes) {
+func (k conversingLaunch) over(t *testing.T, homes sandbox.Provider) {
 	t.Helper()
 	// AS [buildSandbox] MAKES EVERY NODE'S: one with no records of its own looks
 	// for no kept box at all.
@@ -300,7 +302,7 @@ func TestALaunchEndsOnTheHomeItsLeadCouldNotAskFor(t *testing.T) {
 				unasked: sandbox.Because(sandbox.WhyProviderUnavailable, errors.New("the API server is away"))})
 
 			l := k.launcher("t2", k.read("t2"))
-			l.fence, l.handsBack = k.e.seatFence(k.seat.Handle()), true
+			l.fence, l.messages = k.e.seatFence(k.seat.Handle()), launchMessages{goBack: true, wait: true}
 			basis := l.ProbeSession(k.ctx)
 			if !basis.ContinuesBase() || basis.Base.HomeUnread == nil || !basis.Base.HomeUnread.Waited || asked != 1 {
 				t.Fatalf("the premise: the lead read %+v after asking %d times, want its home unread after one wait",
@@ -398,29 +400,9 @@ func TestAMessageWaitsWhereItsBoxsKeeperStopsOrCrashes(t *testing.T) {
 	for name, serves := range map[string]bool{"it stops as it is asked": true, "it crashed, its lease standing": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			var silent atomic.Value
-			silent.Store("")
-			k := newConversingLaunch(t, 0, 0, func(opts *sandbox.CoordinatorOptions) {
-				opts.BoxArchives = unsealedYet{silentArchives{silent: &silent}}
-			})
-			k.log.endedTurn("t1", "s-t1", "t1's", 1000)
-			k.log.mu.Lock()
-			k.log.rows["t1"].Ending.KeptOn = "node-a"
-			k.log.mu.Unlock()
-			k.over(t, clusterHomes{FakeProvider: sandbox.NewFakeProvider(), answers: func() bool { return true }})
-
-			q := startedQueue(t, queuememory.NewBroker())
-			asker := archiveAsker(t, q, "node-a:1")
-			k.e.id, k.e.incarnation, k.e.archiveAsks = asker.id, asker.incarnation, asker.archiveAsks
-			k.e.backends.Queue, k.e.backends.Coord = q, asker.backends.Coord
-			keeper := cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveWithdrawn},
-				handed: make(chan sandbox.ArchiveAsk, 2)}
-			if serves {
-				keeps(t, q, "node-a:1", keeper)
-			}
-
+			k, keeper := newLaunchPastKeeper(t, serves, "")
 			l := k.launcher("t2", k.read("t2"))
-			l.fence, l.handsBack = k.e.seatFence(k.seat.Handle()), true
+			l.fence, l.messages = k.e.seatFence(k.seat.Handle()), launchMessages{goBack: true, wait: true}
 			_, err := k.launch(t, l, l.ProbeSession(k.ctx), "")
 			if !errors.Is(err, sandbox.ErrSealedWaits) {
 				t.Fatalf("the launch = %v, want it to end for its message to wait", err)
@@ -450,6 +432,104 @@ func TestAMessageWaitsWhereItsBoxsKeeperStopsOrCrashes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// newLaunchPastKeeper is a conversation whose turn t1 left its box on node-a, whose keeper
+// withdraws at each ask, or serves none; or whose box is sealed already, what silent names
+// ([silentArchives]) not answering.
+func newLaunchPastKeeper(t *testing.T, serves bool, silent string) (conversingLaunch, cannedKeeper) {
+	t.Helper()
+	var says atomic.Value
+	says.Store(silent)
+	k := newConversingLaunch(t, 0, 0, func(opts *sandbox.CoordinatorOptions) {
+		if opts.BoxArchives = (unsealedYet{silentArchives{silent: &says}}); silent != "" {
+			opts.BoxArchives = silentArchives{silent: &says}
+		}
+	})
+	k.log.endedTurn("t1", "s-t1", "t1's", 1000)
+	k.log.mu.Lock()
+	k.log.rows["t1"].Ending.KeptOn = "node-a"
+	k.log.mu.Unlock()
+	k.over(t, sealingHomes{clusterHomes{FakeProvider: sandbox.NewFakeProvider(), answers: func() bool { return true }}})
+
+	q := startedQueue(t, queuememory.NewBroker())
+	asker := archiveAsker(t, q, "node-a:1")
+	k.e.id, k.e.incarnation, k.e.archiveAsks = asker.id, asker.incarnation, asker.archiveAsks
+	k.e.backends.Queue, k.e.backends.Coord = q, asker.backends.Coord
+	keeper := cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveWithdrawn},
+		handed: make(chan sandbox.ArchiveAsk, 256)}
+	if serves {
+		keeps(t, q, "node-a:1", keeper)
+	}
+	return k, keeper
+}
+
+// A TURN WHOSE MESSAGES CANNOT WAIT IS NOT LOST FOR ITS BOX: a meet's start, or a resumed turn,
+// whose messages are settled, asks the box's keeper for a quarter of an hour and then starts its
+// job in a new box, told that the last one could not be reached.
+//
+// Mutations, each red: end the launch as one whose message can wait; start at the first ask that
+// fails; or start with no word of the box.
+func TestATurnWhoseMessagesCannotWaitStartsWithoutItsBox(t *testing.T) {
+	t.Parallel()
+	for name, silent := range map[string]string{"its keeper stopped": "", "its keeper withdraws": "",
+		"whether sealed boxes are restored is unread": "sealing"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				serves := name == "its keeper withdraws"
+				k, keeper := newLaunchPastKeeper(t, serves, silent)
+				l := k.launcher("t2", k.read("t2"))
+				l.fence = k.e.seatFence(k.seat.Handle())
+				l.messages = launchMessagesOf(t.Context(), Request{})
+				began := time.Now()
+				if _, err := k.launch(t, l, l.ProbeSession(k.ctx), ""); err != nil {
+					t.Fatalf("the launch = %v, want its job started", err)
+				}
+				if waited := time.Since(began); waited < 15*time.Minute || waited > 16*time.Minute {
+					t.Errorf("the turn asked for its box for %v, want 15 minutes", waited)
+				}
+				if serves && len(keeper.handed) < 10 {
+					t.Errorf("the keeper was asked %d times, want again and again", len(keeper.handed))
+				}
+				jobs := k.jobs.Started()
+				if len(jobs) != 1 || !strings.Contains(jobs[0].Brief, "could not be reached") {
+					t.Errorf("the jobs started are %+v, want one, told that its last box could not be reached", jobs)
+				}
+			})
+		})
+	}
+}
+
+// WHAT A TURN'S MESSAGES CAN DO AS ITS LAUNCH ENDS: a message on its last delivery does not go
+// back, which would retire it, and still waits aside for its box, which spends none; one that is
+// settled, a meet's start, does neither.
+//
+// Mutations, each red: have the last delivery not wait; have a settled message wait.
+func TestAMessageOnItsLastDeliveryStillWaitsForItsBox(t *testing.T) {
+	t.Parallel()
+	ev := events.New(types.TaskAssigned{TaskID: "task-1"}, events.TraceContext{})
+	last := queue.WithHeadroom(t.Context(), []queue.Headroom{{ID: ev.ID, Left: 0}})
+	if got := launchMessagesOf(last, Request{HandsBack: true, Events: []*events.Event{ev}}); got !=
+		(launchMessages{wait: true}) {
+		t.Errorf("on its last delivery a message %+v, want it to wait and not go back", got)
+	}
+	if got := launchMessagesOf(t.Context(), Request{Events: []*events.Event{ev}}); got != (launchMessages{}) {
+		t.Errorf("a settled message %+v, want neither", got)
+	}
+}
+
+// sealingHomes is a cell that seals and restores boxes, no case coming to one.
+type sealingHomes struct{ clusterHomes }
+
+func (sealingHomes) SealBox(context.Context, string, io.Writer) (sandbox.SealedHome, error) {
+	return sandbox.SealedHome{}, errors.New("no case here seals a box")
+}
+
+func (sealingHomes) RestoreBox(context.Context, sandbox.Spec, []sandbox.SetupStep, executorkeep.BoxArchiveRow,
+	io.Reader) (sandbox.Sandbox, error) {
+
+	return nil, errors.New("no case here restores a box")
 }
 
 // unsealedYet is a log that names no box sealed yet.

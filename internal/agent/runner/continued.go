@@ -683,7 +683,7 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		// ITS HOME SEALED TO MOVE: the lead in a new box it is restored into,
 		// with the paths its scan removed as the box's own code named them;
 		// and the ones for a new box where another turn takes it first, its home
-		// cannot be read back or the launches that tried it failed.
+		// cannot be read back or not in time, or the launches that tried it failed.
 		restored := next
 		restored.Box = prompts.NextBoxRestored
 		for _, path := range sealed.LeftOut {
@@ -691,7 +691,9 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		}
 		restored.RemovedMore = sealed.LeftOutMore
 		out.Restored = prompts.BuildNextTurn(restored) + "\n\n" + fresh
-		taken, unsealed, unstartable, setupUnknown := next, next, next, next
+		taken, unsealed, unstartable, setupUnknown, unreachable := next, next, next, next, next
+		unreachable.Box = prompts.NextBoxUnreachable
+		out.Unreachable = prompts.BuildNextTurn(unreachable) + "\n\n" + fresh
 		taken.Box, unsealed.Box = prompts.NextBoxTaken, prompts.NextBoxUnsealed
 		unstartable.Box, setupUnknown.Box = prompts.NextBoxUnstartable, prompts.NextBoxSetupUnknown
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
@@ -2133,6 +2135,8 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Recreated}
 			case d.InPlace:
 				handed = prompts.Prompt{Text: b.kept.Brief}
+			case d.Moved == executorkeep.BoxClaimUnreachable, d.Moved == executorkeep.BoxUnanswered:
+				handed = prompts.Prompt{Text: b.kept.Unreachable}
 			case d.Moved == executorkeep.BoxElsewhere,
 				d.Moved != "" && d.Moved == b.kept.Basis.Base.Unmoved:
 				handed = prompts.Prompt{Text: b.kept.Elsewhere}
@@ -2140,8 +2144,6 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Taken}
 			case d.Moved == executorkeep.BoxGone:
 				handed = prompts.Prompt{Text: b.kept.Gone}
-			case d.Moved == executorkeep.BoxClaimUnreachable:
-				handed = prompts.Prompt{Text: b.kept.Unreachable}
 			case d.Moved == executorkeep.BoxArchiveMissing:
 				handed = prompts.Prompt{Text: b.kept.Unsealed}
 			case d.Moved == executorkeep.BoxMismatch:

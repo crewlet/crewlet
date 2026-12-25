@@ -3988,7 +3988,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// recorded the window an earlier try of this delivery's launch was refused
 	// below its floor in, so this launch alone is held after it ([floorWaits]).
 	launcher := e.agentRunFor(company, req.Handle, turnIdentity.Context, conversation, told,
-		deliveryOf(req.Events), handsBack(ctx, req), nil, nil)
+		deliveryOf(req.Events), launchMessagesOf(ctx, req), nil, nil)
 	box := steer.New()
 	r, err := company.RunnerFor(ctx, req.Handle, e.seatRegistry(company, req.Handle), RunnerInput{
 		Task:    task,

@@ -91,6 +91,10 @@ const (
 	// BoxUnstartable is when the launches that took it failed in it as often as a kept box
 	// is tried (internal/sandbox's maxKeptCuts), and a job started in a new one beside it.
 	BoxUnstartable BoxLoss = "unstartable"
+	// BoxUnanswered is when what holds it, the node keeping it, the executor log or the object
+	// store, did not answer for as long as a turn may ask whose messages cannot wait for it. It
+	// stays where it is, for nobody.
+	BoxUnanswered BoxLoss = "unanswered"
 )
 
 // BoxArchiveMaxBytes is the most one sealed box archive may hold: 1,280 MiB,
@@ -104,7 +108,7 @@ const BoxArchiveMaxBytes int64 = 1280 << 20
 var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted, BoxAged,
 	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff,
 	BoxKeeperRefused, BoxKeeperGone, BoxSetupUnknown, BoxClaimUnreachable,
-	BoxUnstartable}
+	BoxUnstartable, BoxUnanswered}
 
 // Valid reports whether l is one this build names.
 func (l BoxLoss) Valid() bool { return slices.Contains(BoxLosses, l) }

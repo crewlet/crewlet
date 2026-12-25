@@ -461,8 +461,9 @@ func serviceInstruments() []Instrument {
 				"`setup_unknown` (its last launch's listing of what its setup left " +
 				"in its harness's shared memory is unknown), " +
 				"`claim_unreachable` (a kubernetes home whose claim no pod could " +
-				"mount within the take's wait), or `unstartable` (three launches in " +
-				"a row failed in it). Mostly " +
+				"mount within the take's wait), `unstartable` (three launches in " +
+				"a row failed in it), or `unanswered` (what holds it did not answer for 15 minutes, for a turn " +
+				"whose messages cannot wait: a meet's start, or a turn that resumed). Mostly " +
 				"`evicted` is a node whose `kept_boxes_max_bytes`, or a namespace " +
 				"whose claim quota, is too small for its conversations.",
 		},

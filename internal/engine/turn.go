@@ -1257,6 +1257,18 @@ func handsBack(ctx context.Context, req Request) bool {
 	return req.HandsBack && !onLastDelivery(ctx, req.Events)
 }
 
+// launchMessages is what becomes of a turn's messages where its launch ends with no job: they
+// go back to its seat's inbox (goBack), so that a drain may end what the launch waits for, or
+// wait aside for its conversation's box (wait). NEITHER WHERE THEY ARE SETTLED before the
+// launch, a meet's start and a resumed turn's: ending that launch would lose the turn.
+type launchMessages struct{ goBack, wait bool }
+
+// launchMessagesOf is what becomes of req's: one on its last delivery still waits aside, which
+// spends none.
+func launchMessagesOf(ctx context.Context, req Request) launchMessages {
+	return launchMessages{goBack: handsBack(ctx, req), wait: req.HandsBack}
+}
+
 // recordUnrun records evs worked without a turn, so a redelivery is dropped.
 func (d *Dispatcher) recordUnrun(ctx context.Context, handle string, evs []*events.Event) {
 	if d.Completions == nil {

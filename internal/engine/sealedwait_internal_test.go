@@ -345,19 +345,24 @@ func TestABoxOnAnotherNodeCostsAWaitingConversationOneTurn(t *testing.T) {
 
 // NO SILENCE HOLDS A MESSAGE FOR GOOD: once the turn that left its box ended as long ago as a
 // box is continued in, the message runs, whatever still does not answer for the box: whether
-// boxes are sealed, the log, or the node keeping it.
+// boxes are sealed, the log, or the node keeping it. Where that end is not known the wait
+// lasts as long from its first try.
 //
-// Mutation: ask any of them before the box's age, and the message waits on.
+// Mutations, each red: ask any of them before the box's age; wait on an end not known.
 func TestAWaitEndsAtTheAgeOfItsBoxWhateverIsSilent(t *testing.T) {
 	t.Parallel()
-	for _, what := range []string{"sealing", "log", "keeper"} {
+	for _, what := range []string{"sealing", "log", "keeper", "log, its end not known"} {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				var silent atomic.Value
 				silent.Store(what)
-				const left = 2 * time.Hour
+				left := 2 * time.Hour
 				ended := time.Now().Add(left - sandbox.KeptBoxMaxAge)
+				if what == "log, its end not known" {
+					silent.Store("log")
+					left, ended = sandbox.KeptBoxMaxAge, time.Time{}
+				}
 				r, tries := newSealedWaitRigOn(t, func(r *routerRig, opts *sandbox.CoordinatorOptions) {
 					opts.BoxArchives = silentArchives{silent: &silent}
 					if what == "keeper" {

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"sync"
@@ -88,7 +89,9 @@ func (e *Engine) waitForSealed(handle, conversation string, evs []*events.Event,
 	if held := w.waits[key]; held != nil {
 		held.alarm.Stop()
 		next.since, next.wait, next.wakes = held.since, min(2*held.wait, sealedWaitMost), held.wakes
+		next.ended = cmp.Or(next.ended, held.ended)
 	}
+	next.ended = cmp.Or(next.ended, next.since) // NOT KNOWN IS NOT FOR EVER
 	e.armSealedLocked(key, next)
 	return next.behind(conversation, evs)
 }

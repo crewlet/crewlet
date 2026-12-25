@@ -392,6 +392,12 @@ type LaunchRequest struct {
 	// on through a drain.
 	Draining func() error
 
+	// MustStart says the turn's messages can wait for nothing, being settled before its launch
+	// (a relaunch, a meet's start). A box that cannot be reached yet ([ErrSealedWaits]) is then
+	// asked for as long as Held allows, and the turn goes on in a new one, told so
+	// ([executorkeep.BoxUnanswered]): ending it would lose the turn.
+	MustStart bool
+
 	// Held is how long the turn has waited for boxes something else holds, which its
 	// opening began ([HomeReader.Held]). Nil is a launch with no wait before it.
 	Held *HeldWait

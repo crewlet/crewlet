@@ -235,9 +235,12 @@ The asker waits a stated bound, two seals at the bound at the slowest
 measured plus the crossings, before its lead is written; an ask nobody serves
 (a keeper gone, or an older build) is answered by nobody at once, so only a
 keeper that is there costs a wait. It restores only the row a `linearizable`
-read after the answer names with the answer's object. A keeper that is busy or
-slow still has the box, so the launch ends and its message waits; one that
-refuses, withdraws or is gone starts it in a new box, told why.
+read after the answer names with the answer's object. A keeper that is busy,
+slow, stopping or starting again still has the box, so the launch ends and its
+message waits, until the box is past its age. A turn whose messages are settled
+and cannot wait, a meet's start or a resumed one, asks for fifteen minutes
+instead and then starts in a new box, as one whose keeper refuses or is gone
+does at once, told why.
 
 **No credential is kept.** Every file the engine wrote from a credential is
 removed at the stop, and the box's home is scanned for every value the run was

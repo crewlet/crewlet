@@ -625,44 +625,83 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, as
 			base.KeptOn, "detail", "the box is past the age one is continued in, so the turn starts in a new box")
 		base.Unmoved = executorkeep.BoxAged
 	default:
-		sealed, named, err := coordinator.SealedBoxOf(ctx, asker.handle, base.Turn)
-		if err != nil {
-			log.WarnContext(ctx, "executor_sealed_box_unread", "turn", base.Turn, "error", err.Error(),
-				"detail", "the launch ends, and a later one looks for the box again")
-			base.BoxLost, base.HomeUnread = true, &sandbox.HomeUnread{Sealed: true, Err: err}
-			break
-		}
-		if !named {
-			var moved movedBox
-			over := coordinator.WhileAsking(ctx, func(ctx context.Context, held *sandbox.HeldWait) {
-				moved = mover.moveKept(ctx, keptAsk{keptOn: base.KeptOn, baseTurn: base.Turn,
-					asker: asker, held: held})
-			})
-			if over != nil && moved.object == "" {
-				base.BoxLost = true
-				errors.As(over, &base.HomeUnread)
-				break
-			}
-			if moved.unread != nil {
-				base.BoxLost, base.HomeUnread = true, &sandbox.HomeUnread{Sealed: true, Err: moved.unread}
-				break
-			}
-			if moved.object == "" && moved.loss == "" {
-				break
-			}
-			sealed, base.Unmoved, err = movedRow(ctx, coordinator, asker.handle, base.Turn, moved)
-			if err != nil {
-				base.BoxLost, base.HomeUnread = true, &sandbox.HomeUnread{Sealed: true, Err: err}
-				break
-			}
-			if base.Unmoved != "" {
-				break
-			}
-		}
-		base.Sealed, base.BoxLost, base.HomeUnread = &sealed, false, nil
+		base = boxFromElsewhere(ctx, coordinator, mover, asker, base)
 	}
 	basis.Base = &base
 	return basis
+}
+
+// boxFromElsewhere is base with the box the executor log names sealed, or its keeper seals. FOR
+// A TURN THAT MUST START ([boxAsker.mustStart]) what does not answer is asked again for as long
+// as the turn may wait for a box; then it starts in a new one, told so.
+func boxFromElsewhere(ctx context.Context, coordinator boxesLeft, mover boxMover, asker boxAsker,
+	base runner.BaseBasis) runner.BaseBasis {
+
+	if !asker.mustStart {
+		return askedElsewhere(ctx, coordinator, mover, asker, base)
+	}
+	var got runner.BaseBasis
+	answered := false
+	over := coordinator.WhileAsking(ctx, func(waiting context.Context, held *sandbox.HeldWait) {
+		answered = held.Until(waiting, func() bool {
+			got = askedElsewhere(ctx, coordinator, mover, asker, base)
+			return got.HomeUnread == nil || !got.HomeUnread.Sealed
+		})
+	})
+	if answered {
+		return got
+	}
+	if over != nil {
+		errors.As(over, &got.HomeUnread)
+		return got
+	}
+	log.WarnContext(ctx, "executor_box_unanswered", "turn_id", asker.turn, "base_turn", base.Turn, "node",
+		base.KeptOn, "error", got.HomeUnread.Error(), "detail", "the turn's messages cannot wait for its box, so it "+
+			"starts in a new one")
+	got.HomeUnread, got.Unmoved = nil, executorkeep.BoxUnanswered
+	return got
+}
+
+// askedElsewhere is one try of [boxFromElsewhere].
+func askedElsewhere(ctx context.Context, coordinator boxesLeft, mover boxMover, asker boxAsker,
+	base runner.BaseBasis) runner.BaseBasis {
+
+	sealed, named, err := coordinator.SealedBoxOf(ctx, asker.handle, base.Turn)
+	if err != nil {
+		log.WarnContext(ctx, "executor_sealed_box_unread", "turn", base.Turn, "error", err.Error(),
+			"detail", "the launch ends, and a later one looks for the box again")
+		base.BoxLost, base.HomeUnread = true, &sandbox.HomeUnread{Sealed: true, Err: err}
+		return base
+	}
+	if !named {
+		var moved movedBox
+		over := coordinator.WhileAsking(ctx, func(ctx context.Context, held *sandbox.HeldWait) {
+			moved = mover.moveKept(ctx, keptAsk{keptOn: base.KeptOn, baseTurn: base.Turn,
+				asker: asker, held: held})
+		})
+		if over != nil && moved.object == "" {
+			base.BoxLost = true
+			errors.As(over, &base.HomeUnread)
+			return base
+		}
+		if moved.unread != nil {
+			base.BoxLost, base.HomeUnread = true, &sandbox.HomeUnread{Sealed: true, Err: moved.unread}
+			return base
+		}
+		if moved.object == "" && moved.loss == "" {
+			return base
+		}
+		sealed, base.Unmoved, err = movedRow(ctx, coordinator, asker.handle, base.Turn, moved)
+		if err != nil {
+			base.BoxLost, base.HomeUnread = true, &sandbox.HomeUnread{Sealed: true, Err: err}
+			return base
+		}
+		if base.Unmoved != "" {
+			return base
+		}
+	}
+	base.Sealed, base.BoxLost, base.HomeUnread = &sealed, false, nil
+	return base
 }
 
 // movedRow is the sealed box the keeper's answer names, read at
