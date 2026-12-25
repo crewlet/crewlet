@@ -653,14 +653,29 @@ func TestANodeWhoseListStoppedGoesAndComesBackAlone(t *testing.T) {
 			return away.Nodes[0]
 		}
 		only(coord.AwayStarting, "node-c", coord.AwayStart)
+		if err := orderOf(t, well); !heldFor(err, "node-c") {
+			t.Fatalf("beside a node that starts, nobody having told it to, one that is well says %v, want it held", err)
+		}
+		stop := func(scope stoppedwrites.Scope) {
+			broken.backends.Queue.(*comparedQueue).stopped = []stoppedwrites.Stop{{Scope: scope, Stream: "S"}}
+		}
+		stop(stoppedwrites.Stream)
 		if err := orderOf(t, broken); !heldFor(err, "node-c") {
-			t.Fatalf("beside a node that starts, nobody having told it to, the one with a stopped list says %v, want it held", err)
+			t.Fatalf("beside a node that starts, one that no longer writes a stream says %v, want it held", err)
+		}
+		stop(stoppedwrites.Metadata)
+		for _, state := range []coord.AwayState{coord.AwayStarting, coord.AwayJoining, coord.AwayGone} {
+			if !broken.passes(coord.NodeAway{Node: "node-c", Reason: coord.AwayStart, State: state}) {
+				t.Errorf("the one with a stopped list waits for a node that is %s, which can't get up before", state)
+			}
+		}
+		for _, state := range []coord.AwayState{coord.AwayDraining, coord.AwayDrained} {
+			if broken.passes(coord.NodeAway{Node: "node-c", Reason: coord.AwayRestart, State: state}) {
+				t.Errorf("the one with a stopped list goes past a node that is %s and still runs", state)
+			}
 		}
 		starting.takeOrders(t.Context())
 		only(coord.AwayJoining, "node-c", coord.AwayStart)
-		if err := orderOf(t, broken); !heldFor(err, "node-c") {
-			t.Fatalf("beside a node that joins, the one with a stopped list says %v, want it held", err)
-		}
 		time.Sleep(3 * awayTTL)
 
 		mustTake(t, broken, restart)
@@ -700,9 +715,9 @@ func heldFor(err error, node string) bool {
 }
 
 // NOBODY GOES ON A GUESS: where who is away, what the broker needs or whether the node would
-// start again can't be told, the order is refused as undecided, never as spared.
+// start again can't be told, the order is refused as undecided, never as spared, and says so once.
 //
-// Mutation: go on a failed read.
+// Mutation: go on a failed read, or wrap an answer that says it already.
 func TestAnOrderNobodyCouldJudgeIsUndecided(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -727,8 +742,8 @@ func TestAnOrderNobodyCouldJudgeIsUndecided(t *testing.T) {
 				e := f.started(t, "node-a", nil)
 				tc.breaks(f, e)
 				if _, err := e.orderSelf(t.Context(), tc.order, "node-a"); !errors.Is(err, ErrNodeUndecided) ||
-					!errors.Is(err, errStoreDown) {
-					t.Errorf("answered %v, want undecided, naming what failed", err)
+					!errors.Is(err, errStoreDown) || strings.Count(err.Error(), ErrNodeUndecided.Error()) != 1 {
+					t.Errorf("answered %v, want undecided, said once, naming what failed", err)
 				}
 				if e.ShuttingDown() || e.orders.restart.is() {
 					t.Error("the node goes all the same")

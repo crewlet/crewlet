@@ -346,8 +346,8 @@ func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
 	}
 	if err == nil && len(lone) > 0 {
 		log.WarnContext(ctx, "node_restart_leaves_one_copy", "node", e.id, "streams", lone,
-			"detail", "another node no longer writes its copy of these streams, so they take no writes until "+
-				"this one is back; then restart that one")
+			"detail", "too few other nodes run and write their copies of these streams, so they take no "+
+				"writes until this one is back; then see to those")
 	}
 	return undecided(err)
 }
@@ -357,8 +357,13 @@ func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
 // longer writes a copy, only its restart ends that, and each would wait for the other for ever.
 // Not the other way round, which would leave a stream one written copy. That one goes on waiting
 // while this node is away ([Engine.AwaitSpared]), so still one goes at a time.
+//
+// NOR DOES A NODE WHOSE LIST OF STREAMS STOPPED WAIT FOR ONE THAT ISN'T UP YET: its broker refuses
+// what a start asks for and what a presence is claimed by, whoever asks, so none gets up before
+// this one has started again.
 func (e *Engine) passes(n coord.NodeAway) bool {
-	return n.Reason == coord.AwayRestart && n.State == coord.AwayWaiting && e.unwritten().any()
+	own := e.unwritten()
+	return own.any() && n.Reason == coord.AwayRestart && n.State == coord.AwayWaiting || own.metadata && (!n.Runs() || n.State == coord.AwayJoining)
 }
 
 // spared is nil where the rest of the fleet goes on without this node: no other node

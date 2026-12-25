@@ -25,6 +25,10 @@ import (
 // A MEMBER COUNTS ONLY WHERE THE PROCESS THAT RUNS IT RUNS ITS NODE'S ENGINE ([Engine.whereAll]):
 // the broker of a node that starts answers well before that is over, and goes where it fails.
 //
+// WHILE A MEMBER'S LIST OF STREAMS IS STOPPED THE LEASES DON'T SAY WHO RUNS. Its broker refuses what
+// a listing asks for and what a claim reads back, whoever asks, so a node that runs loses its
+// presence within the lease's time. Each member's own broker says then which process runs it.
+//
 // A MAJORITY IS WAITED FOR ONLY WHERE WAITING HELPS: what is kept in one copy or two stops
 // whenever any of them goes, and a copy that this node no longer writes ([Engine.unwritten])
 // is mended by its next start alone.
@@ -357,7 +361,11 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 	case err != nil:
 		return nil, nil, fmt.Errorf("engine: read which members the fleet's broker has: %w", err)
 	}
-	all, err := e.whereAll(ctx)
+	where := e.whereAll
+	if idle.metadata || len(copies.Unlisted) > 0 {
+		where = func(ctx context.Context) (fleetWhere, error) { return e.whereHeard(ctx, group, copies.Heard) }
+	}
+	all, err := where(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -397,9 +405,12 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 		}
 	}
 	// passes notes what kept as lone where o, how its copies stand, has a majority only with the
-	// stopped members that this node doesn't wait for, and counts those as up.
+	// members that this node doesn't wait for, and counts those as up.
 	passes := func(kept string, o *others) {
 		alone, waits := !o.enough(), []string(nil)
+		if idle.metadata {
+			o.up, o.down = o.up+len(o.down), nil // None of them starts before this node has ([Engine.passes]).
+		}
 		for _, member := range o.stopped {
 			if idle.any() || slices.ContainsFunc(copies.Fuller, func(fuller string) bool { return sameMember(fuller, member) }) {
 				o.up++

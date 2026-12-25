@@ -319,9 +319,10 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 		queue   comparedQueue
 		streams []shortcopy.Stream
 		down    []string
-		// members are the fleet's, five where it is empty, idle those that run no engine, and
-		// silent those whose broker gives no answer.
+		// members are the fleet's, five where it is empty, idle those that hold no presence, silent
+		// those whose broker gives no answer, and away what the record has of the nodes away.
 		members, idle, silent []string
+		away                  []coord.NodeAway
 		// waits is what the node waits for, and fails what keeps that from being known;
 		// with neither it may go.
 		waits, fails string
@@ -409,7 +410,25 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 		"a list there, and the one here": {members: three, queue: comparedQueue{unlisted: []string{"node-b"},
 			stopped: stop(stoppedwrites.Metadata, "")}, streams: []shortcopy.Stream{ofThree}},
 		"a list there, and the one here, beside one that is down": {members: three, down: []string{"node-c"},
-			queue: comparedQueue{unlisted: []string{"node-b"}, stopped: stop(stoppedwrites.Metadata, "")}, waits: `"node-c" isn't running`},
+			queue: comparedQueue{unlisted: []string{"node-b"}, stopped: stop(stoppedwrites.Metadata, "")}},
+		// ITS OWN LIST KEEPS EVERY OTHER NODE FROM STARTING, so it waits for none that doesn't run.
+		"the list here, beside one that is down": {members: three, down: []string{"node-c"}, queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")},
+			streams: []shortcopy.Stream{ofThree}, lone: []string{"T"}},
+		"the list here, and one that is starting": {members: three, away: []coord.NodeAway{isAway("node-c", coord.AwayStarting)},
+			queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")}, streams: []shortcopy.Stream{ofThree}, lone: []string{"T"}},
+		"the list here, and one that is up and says nothing": {members: three, silent: []string{"node-c"},
+			queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")}, streams: []shortcopy.Stream{ofThree}, fails: `the broker on "node-c" gave no answer`},
+		// NOBODY KEEPS A PRESENCE while a list is stopped, so the members' brokers say who runs.
+		"the list here, and no presence left": {members: three, idle: []string{"node-b", "node-c"},
+			queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")}, streams: []shortcopy.Stream{ofThree}},
+		"a list there, and no presence left": {members: three, idle: []string{"node-b", "node-c"},
+			queue: comparedQueue{unlisted: []string{"node-b"}}, waits: `"node-b"` + listGone},
+		"a list there, by one of five, and no presence left": {idle: []string{"node-b", "node-c", "node-d", "node-e"},
+			queue: comparedQueue{unlisted: []string{"node-b"}}, streams: []shortcopy.Stream{ofThree}},
+		"a list there, by one of five, and one that is starting": {away: []coord.NodeAway{isAway("node-c", coord.AwayStarting)},
+			queue: comparedQueue{unlisted: []string{"node-b"}}, waits: `"node-c" isn't running and "node-b"` + listGone},
+		"a list there, by one of five, and one that is up and says nothing": {silent: []string{"node-c"},
+			queue: comparedQueue{unlisted: []string{"node-b"}}, streams: []shortcopy.Stream{ofThree}, fails: `the broker on "node-c" gave no answer`},
 		// Nor does one that is filled at its start alone wait for those that hold what its copy lacks: they
 		// wait for it.
 		"the list of one that holds more than this node": {members: three, queue: comparedQueue{unlisted: []string{"node-b"}, fuller: []string{"node-b"}},
@@ -432,7 +451,7 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 		"the list here, and a copy that may wait for its member": {members: three, queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")},
 			streams: []shortcopy.Stream{moving}},
 		"the list here, and a majority short of a copy that takes writes": {queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")},
-			streams: []shortcopy.Stream{atRisk}, down: []string{"node-e"}, waits: `"node-e" isn't running`},
+			streams: []shortcopy.Stream{atRisk}, down: []string{"node-e"}, lone: []string{"C"}},
 		"one no longer written, of five": {queue: comparedQueue{still: map[string][]string{"F": {"node-b"}}}, streams: []shortcopy.Stream{ofFive}},
 		"one no longer written beside one that is down": {queue: comparedQueue{still: map[string][]string{"F": {"node-b"}}}, streams: []shortcopy.Stream{fifthDown},
 			down: []string{"node-e"}, waits: `"node-e" isn't running and "node-b" no longer writes its copy of 1 stream and has to be restarted first`},
@@ -459,8 +478,7 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 		"a majority short of a copy no longer written here": {queue: comparedQueue{stopped: stop(stoppedwrites.Stream, "C")},
 			streams: []shortcopy.Stream{atRisk}, down: []string{"node-e"}},
 		"the metadata group short of the copy no longer written here": {
-			queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")}, down: []string{"node-c", "node-d", "node-e"},
-			waits: `"node-c", "node-d" and "node-e" aren't running`},
+			queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")}, down: []string{"node-c", "node-d", "node-e"}},
 		"no copy written here": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-c"}}, fail: unread,
 			stopped: stop(stoppedwrites.Broker, "")}, streams: []shortcopy.Stream{atRisk}, down: []string{"node-c", "node-d", "node-e"}},
 	} {
@@ -477,7 +495,7 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			}
 			q.readings, q.heard = [][]shortcopy.Stream{streams}, heardFrom(group, tc.silent...)
 			e := &Engine{id: "node-a", backends: &Backends{Queue: &q, broker: &fakeMember{group: group},
-				Coord: presentBut(t, group, tc.idle...), Fleet: recordsAway(t.Context(), t)}}
+				Coord: presentBut(t, group, tc.idle...), Fleet: recordsAway(t.Context(), t, tc.away...)}}
 			lone, err := e.brokerSpares(t.Context())
 			if !slices.Equal(lone, tc.lone) {
 				t.Errorf("says that %q take no writes without the node, want %q", lone, tc.lone)

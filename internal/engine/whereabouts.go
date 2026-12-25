@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -134,6 +135,29 @@ func (e *Engine) whereAll(ctx context.Context) (fleetWhere, error) {
 		at := all.nodes[n.Node]
 		at.away = &n
 		all.nodes[n.Node] = at
+	}
+	return all, nil
+}
+
+// whereHeard is whereAll for the members of group by their own brokers' word in place of the leases:
+// heard is the process that runs each that answered, by its peer id. One that is up and gave no
+// answer runs as an unnamed process, which nobody counts on ([others.sure]).
+//
+// THE RECORD HAS THE LAST WORD even on that very process: a broker answers from before its engine
+// starts, where a lease is claimed after.
+func (e *Engine) whereHeard(ctx context.Context, group jetstream.MetaGroup, heard map[string]string) (fleetWhere, error) {
+	away, err := e.nodesAway(ctx)
+	if err != nil {
+		return fleetWhere{}, err
+	}
+	all := fleetWhere{nodes: map[string]whereabouts{}, away: away}
+	for _, p := range group.Peers {
+		if p.Name != "" && !p.Offline {
+			all.nodes[p.Name] = whereabouts{held: &coord.Lease{Resource: coord.NodeResource(p.Name), Owner: heard[p.Peer]}}
+		}
+	}
+	for _, n := range away.Others("", e.FleetTime()) {
+		all.nodes[n.Node] = whereabouts{away: &n}
 	}
 	return all, nil
 }

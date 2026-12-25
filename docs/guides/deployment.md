@@ -838,6 +838,8 @@ While other members still write the stream, the node with the failed copy does t
 **The list of streams can stop too.** It's a file like the others, and each member keeps a copy. The alarm then says that this node's broker no longer writes its copy of the list. The node goes on writing its streams, and what is read there goes on. But until it restarts, it costs the whole fleet:
 
 - **Its broker refuses nearly every request about streams and consumers at once**, whichever node asks, and mostly before the member that could answer does. Each node then sees the refusal alone. So reading a single message, which decisions rest on, is slow or fails on every node, and always fails for a stream that this node leads. Making or removing a stream or a consumer, opening a watch again, or listing the streams for a backup nearly always fails. Watches and consumers that are already open go on.
+- **No node that starts gets up.** It logs `broker_member_refuses` with the name of this node, gives up after about five minutes with the same name in its error, and is started again by whatever runs it.
+- **Nodes lose their presence** within `coordination.lease_ttl_seconds`, though they run: this one, and all of them while it leads the leases' stream. The fleet's screens then show them as gone. An agent on this node can end within minutes, and no other node takes it up before the restart.
 - **No short copy is refilled**, since the broker refuses that too. A node with a short copy says in its alarm that it's to be restarted itself, and its copy is filled as it starts.
 - **If one of its streams stops as well**, a watch or a feed of that stream that the broker keeps on this node alone stays there, because the broker refuses to remove it. It hears nothing new until the restart.
 
@@ -848,6 +850,7 @@ What to do: look at the volume under `stream.store_dir`, and once it is well, re
 - **Another node raises `stream_copy_short`**: don't wait for that alarm on a node that you haven't restarted, because its refill can be waiting for this restart, even one that is under way. If that alarm says to restart the node that raises it, do that first: this node may hold the only whole copy.
 - **That alarm says to copy this node's `store_dir` first**: copy it while the node is stopped. Have its machine stop it then, since `crewlet fleet restart` starts it again at once.
 - **Two nodes no longer write something**: neither waits for the other. The first one to restart logs `node_restart_leaves_one_copy` with the streams that the other no longer writes, the list among them: they take no writes until the first is back.
+- **Another node is down or can't get up while a list is stopped**: restart the node with the stopped list all the same. It doesn't wait for the other one, which gets up only after it, and logs `node_restart_leaves_one_copy` with the streams that take no writes meanwhile.
 
 What this doesn't cover:
 

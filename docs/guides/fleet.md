@@ -718,7 +718,9 @@ members a restart is refused:
 A copy that the node's broker [no longer writes](deployment.md#a-stream-that-is-no-longer-written)
 counts for neither, since only a restart mends that. Nor does such a node wait for
 another one's, or for another node that was told to restart and only waits: two of
-them would wait for each other.
+them would wait for each other. And one that no longer writes the broker's list of
+streams doesn't wait for a node that is down or isn't up yet, since none gets up
+before it has restarted.
 
 The broker's list of streams counts as a stream does, with a copy on every member.
 With three members the others wait for one that

@@ -77,6 +77,12 @@ So it is judged like any other. But no copy can be refilled meanwhile, except by
 own node's start. So a node whose copy lacks messages waits for none that holds them,
 whatever that one no longer writes, since that one waits for it.
 
+Until that broker restarts, no node that starts gets up, since it is refused what a
+start asks for. So the node with the stopped list waits for none that is down or
+isn't up yet: it would wait for ever. Nor do the leases say who runs meanwhile. A claim
+can't be read back, so nodes that run lose their presence. Each member's own broker
+then says which process runs it, for the majority and for whoever passes an order on.
+
 How the copies stand is read from the brokers' own counts, asked of each member. The
 listing comes from the one that leads the list: there may be none, and a member that
 no longer writes the list refuses it before the leader answers, whoever asks.
