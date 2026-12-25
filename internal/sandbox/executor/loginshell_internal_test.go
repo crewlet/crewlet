@@ -1,0 +1,168 @@
+package executor
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// LoginShellAnswer is what a stand-in box's login shell prints where the script [inLoginShell]
+// runs prints said.
+func LoginShellAnswer(said string) string { return "\n" + loginShellReady + "\n" + said }
+
+// placedStores are the stores a launch places by what the box's login shell answers,
+// one of each harness that asks it.
+func placedStores(t *testing.T) map[string]linkedStore {
+	t.Helper()
+	out := map[string]linkedStore{}
+	for _, s := range linkedStores(t) {
+		if s.row.Reads != nil && s.scope.placed() {
+			out[s.runner.harness.Name()] = s
+		}
+	}
+	for _, name := range []string{ClaudeCodeName, QwenCodeName} {
+		if _, ok := out[name]; !ok {
+			t.Fatalf("no store of %s is placed by its login shell's answer: %v", name, out)
+		}
+	}
+	return out
+}
+
+// A LOGIN PROFILE MAY PRINT: with or without a line end, words shaped like the answer's
+// own, or as the shell ends. The launch reads the facts it reads without one, restores the
+// seat's memory where the harness keeps it, and leaves a box the next turn can take,
+// whether or not it carries memory.
+//
+// Mutations, each red: read the answer from the output's start; take what follows its
+// last NUL for a record.
+func TestALaunchReadsItsFactsPastWhatTheLoginProfilePrints(t *testing.T) {
+	t.Parallel()
+	for name, s := range placedStores(t) {
+		for prints, profile := range map[string]string{
+			"a line":                 "echo welcome\n",
+			"no line end":            "printf hi\n",
+			"an answer of its own":   `printf 'R/elsewhere\0V9.9.9\0Gx'` + "\n",
+			"as the shell ends":      "trap 'echo bye' EXIT\n",
+			"an answer as it ends":   "trap 'printf R/elsewhere' EXIT\n",
+			"before and as it ends":  "echo welcome; printf hi; trap 'echo bye' EXIT\n",
+			"on its error stream":    "echo welcome >&2\n",
+			"a last command failing": "echo welcome; false\n",
+		} {
+			t.Run(name+"/"+prints, func(t *testing.T) {
+				t.Parallel()
+				box := storesBox(t)
+				paths := PathsFor(box)
+				facts := func() memoryFacts {
+					t.Helper()
+					f, err := s.runner.memoryFacts(t.Context(), box, paths, s.row, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return f
+				}
+				silent := facts()
+				put(t, paths.Home, ".profile", profile)
+				if got := facts(); !reflect.DeepEqual(got, silent) {
+					t.Errorf("the facts read %+v, want those of a silent profile, %+v", got, silent)
+				}
+				for _, mem := range []*sandbox.HarnessMemory{nil, s.memory()} {
+					digest := launchMemory(t, s.runner, box, mem, sandbox.MemorySetup{Made: true})
+					if mem != nil && !s.holds(s.dir(t, box), mem) {
+						t.Errorf("the launch left %s without the seat's files", s.dir(t, box))
+					}
+					if _, err := s.runner.RevertSetup(t.Context(), box, digest); err != nil {
+						t.Errorf("the next turn cannot take the box (memory carried: %v): %v", mem != nil, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A LOGIN PROFILE THAT ENDS THE SHELL FAILS THE LAUNCH BY NAME, since no harness starts
+// there: the error names the file and who may have written it. The box is kept as its last
+// launch left it, and once the file is corrected the next one starts there.
+//
+// Mutations, each red: say the shell's exit alone; remove the last launch's record
+// before the facts are read.
+func TestALoginProfileThatEndsTheShellIsNamedAndCostsNoBox(t *testing.T) {
+	t.Parallel()
+	for name, s := range placedStores(t) {
+		for ends, profile := range map[string]string{
+			"exits 0":                  "echo welcome\nexit 0\n",
+			"exits 3":                  "exit 3\n",
+			"does not parse":           "if then\n",
+			"sources what is not here": ". /nowhere/env\n",
+		} {
+			t.Run(name+"/"+ends, func(t *testing.T) {
+				t.Parallel()
+				box := storesBox(t)
+				paths := PathsFor(box)
+				last := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+				put(t, paths.Home, ".profile", profile)
+
+				req := sandbox.RunRequest{Memory: s.memory(), MemorySetup: sandbox.MemorySetup{Made: true}}
+				setup, err := s.runner.clearMemory(t.Context(), box, paths, req, "")
+				if err == nil {
+					_, err = s.runner.restoreMemory(t.Context(), box, paths, req, setup)
+				}
+				if !errors.Is(err, errFactsUnread) {
+					t.Fatalf("the launch answered %v, want %v", err, errFactsUnread)
+				}
+				for _, says := range []string{" in " + paths.Home + "/.profile ", "A setup step, the image or an earlier run"} {
+					if !strings.Contains(err.Error(), says) {
+						t.Errorf("the error does not say %q: %v", says, err)
+					}
+				}
+
+				put(t, paths.Home, ".profile", "echo welcome\n")
+				reverted, err := s.runner.RevertSetup(t.Context(), box, last)
+				if err != nil {
+					t.Fatalf("the box is lost: %v", err)
+				}
+				launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true, Reverted: reverted})
+				if !s.holds(s.dir(t, box), s.memory()) {
+					t.Errorf("the launch after it left %s without the seat's files", s.dir(t, box))
+				}
+			})
+		}
+	}
+}
+
+// answeringBox answers every command alike.
+type answeringBox struct {
+	*sandbox.FakeSandbox
+	out string
+	err error
+}
+
+func (b answeringBox) Exec(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error) {
+	return sandbox.ExecResult{Stdout: b.out}, b.err
+}
+
+// THE FILE NAMED IS THE ONE THAT ENDS THE SHELL: the machine's where it does so alone, the
+// home's where the machine's gets through, and both where the box does not say.
+//
+// Mutation, red: name the home's whatever the box answers.
+func TestTheLoginProfileNamedIsTheOneThatEndsTheShell(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		out, want string
+		err       error
+	}{
+		"the machine's": {out: "welcome\n", want: " in /etc/profile (exit 3: no such thing)"},
+		"the home's":    {out: "hi\n" + loginShellReady + "\n", want: " in /home/u/.profile (exit 3: no such thing)"},
+		"no answer":     {err: errors.New("gone"), want: " in /etc/profile or /home/u/.profile (exit 3: no such thing)"},
+	} {
+		box := answeringBox{sandbox.NewFakeSandbox("box"), c.out, c.err}
+		got := loginShellEnded(t.Context(), box, Paths{Home: "/home/u"},
+			sandbox.ExecResult{ExitCode: 3, Stderr: "no such thing\n"}, sandbox.ExecOptions{})
+		if !strings.Contains(got, c.want) {
+			t.Errorf("%s: said %q, want %q in it", name, got, c.want)
+		}
+	}
+}

@@ -482,6 +482,7 @@ docker run -d --init -v <box home>:/home/user -w /home/user/workspace -e HOME=/h
 (`--user` only on a rootful runtime, `--add-host` only under Docker), and runs every job and setup command in it with `docker exec`, its run environment in an `--env-file`. So the image needs:
 
 - **the harness on the login `PATH`**: the harness is started under `sh -lc`, which sources the run's wrapper from `$HOME/.crewlet/launch.sh`, and the wrapper runs the harness's script from `$HOME/.crewlet/harness.sh` (each a file, since a script under a long home passes the 128 KiB Linux takes in one argument; the clear before a launch runs its steps from `$HOME/.crewlet/clear.sh`, and each pack or save of a session from a file beside the archive it makes, for the same reason), and a Debian or Ubuntu image's `/etc/profile` resets `PATH` to the standard directories, so a harness in `/usr/local/bin` is found and one only on an `ENV PATH` entry is not;
+- **a login profile that lets the shell go on**: `/etc/profile` and the home's `.profile` may print, but one that exits, does not parse or sources a missing file keeps every harness from starting. The launch then fails naming that file;
 - **`git`**, and **`gh`** where seats open GitHub pull requests;
 - **a POSIX `sh`** and no `ENTRYPOINT`, since the engine supplies the command;
 - **a writable `$HOME`** and nothing it relies on under `/home/user`, which the box's own home is mounted over;
