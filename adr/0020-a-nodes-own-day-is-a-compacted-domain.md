@@ -2,7 +2,9 @@
 
 - **Status:** accepted
 - **Authority:** `internal/usage`
-- **Enforced-by:** `internal/usage.TestADepartedNodesSpendIsStillAnswered`
+- **Enforced-by:**
+  - `internal/usage.TestADepartedNodesSpendIsStillAnswered`, for the decision
+  - `internal/usage.TestTheOwnerAndAPutBackNeverReplaceEachOther` and `internal/usage.TestThreeNodesPutOneHistoryBackOnce`, for the amendment on a lost day
 - **Measured:** the stream holds one message per (node, company day, seat, schedule or person) for 181 days, so its size is a census rather than a rate: a three-node fleet of forty seats and twenty schedules is about 32 600 messages, and at a busy seat-day's ≈ 9.5 KiB (6.5 KiB of spend, turns and reads, and about 150 bytes for each of twenty MCP tools it called) that is about 320 MB against the 1 GiB default ceiling. A person's day is a handful of spend cells (well under 1 KiB) and only for the people who asked a question that day, so it moves neither figure. A seat-day's page reads are capped at 256 (page, via) entries, under 200 KiB with a full-length search query in every entry and under 1 MiB however those queries are spelled, and its tool calls at 512 (server, tool) entries, under 150 KiB at the longest names; with both at their caps a seat-day is still under 1 MiB, so no record approaches the largest the log takes (`statelog.MaxTransportRecordBytes`, the transport's 8 MiB message ceiling less what an append adds to a record).
 - **Cost-when-tried:** spend, turn and read history was a query over `crewlet_events`, the NODE estate's own audit log, so every answer described the node that happened to serve it. A three-node fleet showed a third of its spend on whichever node the dashboard reached; a "90 days" chart was drawn over the thirty the audit log keeps, with the previous window silently empty at 30 and 90 days; and a node that left the fleet took its share of the company's history with it, so every window after its departure under-reported by exactly what it had spent.
 - **Tag-status:** unreleased
@@ -21,8 +23,9 @@ only derive what its own event log holds, so each node publishes its own days
 and nothing else: one record per (node, day, seat), per (node, day, schedule)
 and per (node, day, person) — a human seat an auxiliary call spent for, which
 has no agent id to be a seat's — re-derived from that node's records and
-republished WHOLE every time it moves. Every object therefore has exactly one writer, so nothing arbitrates
-and nothing merges at write time; the reader sums across nodes. An apply
+republished WHOLE every time it moves. Every object therefore has exactly one
+node that derives it, and the reader sums across nodes. (Another node may only
+repeat a day the log lost: the last amendment below.) An apply
 REPLACES the object's rows under a monotone position guard. Every node's
 applier writes every node's days into its replicated estate, so any node
 answers for the fleet — including for a node that has gone, and a node that
@@ -108,12 +111,31 @@ publishes its own days and applies every data node's, and a node without
 that keeps its events in custody — which is what **A node's day is the rows it
 keeps** above already decides, so the node a subject names is the node that
 kept the events, not necessarily the node whose seat spent them. Nothing else
-here moves: one writer per object, nothing arbitrated, and a reader summing
-across the nodes that have days.
+here moves: one node deriving each object, and a reader summing across the
+nodes that have days.
 
 ## Amendment: a node's day meters outlive the horizon
 
 ADR-0190 adds one record kind, `meters`, per (node, day), whose rows the
 horizon leaves in place: the usage totals are their sum. Every other row still
-goes at 181 days, and one writer per object and a reader summing across nodes
-hold for it as for every other kind.
+goes at 181 days, and one node deriving each object and a reader summing across
+nodes hold for it as for every other kind.
+
+## Amendment: a day the log lost is put back by any node that still holds it
+
+A log restored from an older copy, or rebuilt, lost days that are in the nodes'
+rows alone. The node a day belongs to may be gone, or its event log may no longer
+reach the day, and a node that adopts a peer's snapshot replaces its rows with
+that peer's. So a node keeps, in its own file, the records of ANY node's days that
+its rows hold and the log lost, before a record of the new generation or a
+snapshot can replace them, and publishes them again. It derives nothing: it repeats
+what was on the log.
+
+Two nodes can now write one object, so **every publish is arbitrated**: it is
+conditional on the object's last record on the log, and its content is the join
+with what that record holds, so neither writer takes the other's figures away
+whichever comes first. The condition is read off the log each time and never taken
+from a row's version, which is a position in a number space a restored log counts
+through again. The alternative, carrying the days into the adopted snapshot, leaves
+them on one node: two nodes would answer differently for one day, and that node's
+disk would be the only copy.
