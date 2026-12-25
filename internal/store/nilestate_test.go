@@ -116,6 +116,26 @@ func TestAHandleThatIsNotOpenAnswersRatherThanPanics(t *testing.T) {
 		"SetUsageRepublished": func(t *testing.T) {
 			wantErrNoEstate(t, d.SetUsageRepublished(ctx, store.UsageAnswered{Generations: "node-a@1"}))
 		},
+		"UsageSaved": func(t *testing.T) {
+			_, ok, err := d.UsageSaved(ctx)
+			wantErrNoEstate(t, err)
+			if ok {
+				t.Error("a handle that is not open answered which usage rows were looked through")
+			}
+		},
+		"SetUsageSaved": func(t *testing.T) {
+			wantErrNoEstate(t, d.SetUsageSaved(ctx, store.UsageSaved{Generation: 1}))
+		},
+		"KeepUsageOwed": func(t *testing.T) {
+			wantErrNoEstate(t, d.KeepUsageOwed(ctx, []store.UsageOwed{{Object: "seat.x"}}, nil))
+		},
+		"UsageOwed": func(t *testing.T) {
+			_, err := d.UsageOwed(ctx, store.UsageOwed{}, 1)
+			wantErrNoEstate(t, err)
+		},
+		"SettleUsageOwed": func(t *testing.T) {
+			wantErrNoEstate(t, d.SettleUsageOwed(ctx, []store.UsageOwed{{Object: "seat.x"}}))
+		},
 		"UsageDayWindow": func(t *testing.T) {
 			_, ok, err := d.UsageDayWindow(ctx, "2026-09-23")
 			wantErrNoEstate(t, err)

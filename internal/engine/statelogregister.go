@@ -389,14 +389,14 @@ func register() []registration {
 		},
 		{
 			// What each node's seats and schedules did each company day
-			// (ADR-0020): compacted, written by every node for its own days
+			// (ADR-0020): compacted, derived by every node for its own days
 			// and summed by every reader.
 			Domain: usage.Domain{},
 			NewApplier: func(*stateLog) (statelog.Applier, error) {
 				return usage.NewApplier(), nil
 			},
-			NewSeams: func(s *stateLog, spec statelog.StreamSpec, _ *jetstream.DomainLog,
-				_ *statelog.Runner) (writeSeams, error) {
+			NewSeams: func(s *stateLog, spec statelog.StreamSpec, appendTo *jetstream.DomainLog,
+				runner *statelog.Runner) (writeSeams, error) {
 
 				rows, err := usage.NewRows(s.estate().Reader(), spec)
 				if err != nil {
@@ -405,11 +405,13 @@ func register() []registration {
 				// No eviction reader: the log is compacted and keeps no
 				// tombstone table, and an evicted node's usage is still what
 				// its seats did: a fence would erase it from every peer.
-				return writeSeams{Rows: rows, Fence: usage.NewFence(),
-					Gates: usage.NewGates()}, nil
+				return writeSeams{Rows: rows, Fence: usage.Fence{
+					Ends:      s.logEndsOf(usage.Domain{}.Name(), appendTo, runner),
+					Committed: runner.Committed,
+				}, Gates: usage.NewGates()}, nil
 			},
-			// One writer per object and a reader that sums across nodes: a
-			// read claims no position for a barrier to prove.
+			// A reader sums across nodes: a read claims no position for a
+			// barrier to prove.
 			NoBarrier: true,
 			// The domain's encoder declares no record: every node re-anchors
 			// its own copy of a compacted log.

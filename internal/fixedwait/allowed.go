@@ -1103,7 +1103,6 @@ var allowed = []Entry{
 	{File: "internal/usage/cadence_test.go", Func: "waitFor", ExemptWait: 1, ElapsedBound: 1, Piece: 14},
 	{File: "internal/usage/deferral_test.go", Func: "TestANewerBuildsDaysOfOneKindAreAllRetained", ExemptWait: 1, ExemptElapsed: 1, Piece: 14},
 	{File: "internal/usage/departed_test.go", Func: "fleetNode.spendOf", ExemptWait: 1, ExemptElapsed: 1, Piece: 14},
-	{File: "internal/usage/departed_test.go", Func: "joinFleet", ExemptWait: 1, ExemptElapsed: 1, Piece: 14},
 	{File: "internal/usage/olderday_test.go", Func: "unreadCut.UsageDayContaining", ExemptElapsed: 2, Piece: 14},
 	{File: "internal/usage/rederive_test.go", Func: "TestAnOrderlyStopPublishesTheDaysLastChange", ExemptWait: 1, Piece: 14},
 	{File: "internal/usage/rederive_test.go", Func: "countedDays.UsageForDay", ExemptElapsed: 2, Piece: 14},

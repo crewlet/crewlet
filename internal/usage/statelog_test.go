@@ -218,6 +218,13 @@ func (oneSeatDay) UsageRepublished(context.Context) (store.UsageAnswered, bool, 
 
 func (oneSeatDay) SetUsageRepublished(context.Context, store.UsageAnswered) error { return nil }
 
+// UsageOwed answers that the node keeps nothing for the log.
+func (oneSeatDay) UsageOwed(context.Context, store.UsageOwed, int) ([]store.UsageOwed, error) {
+	return nil, nil
+}
+
+func (oneSeatDay) SettleUsageOwed(context.Context, []store.UsageOwed) error { return nil }
+
 // UsageDayWindow, UsageDayContaining and PinUsageDay record no cut: every day
 // is the company clock's own, which never moves here.
 func (oneSeatDay) UsageDayWindow(context.Context, string) (store.UsageWindow, bool, error) {

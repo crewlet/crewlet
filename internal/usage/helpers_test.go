@@ -41,8 +41,15 @@ type intact string
 
 func (n intact) At(context.Context, uint64) (string, []byte, time.Time, bool, error) {
 	id := coord.DocumentKey(string(n), "2026-09-23", "seat-1")
-	return topics.LogSubject(topics.UsageLogPrefix, string(usage.KindSeat), id), nil, time.Time{}, true, nil
+	body, err := usage.Record{RecordEnvelope: usage.RecordEnvelope{Writer: string(n),
+		Subject: usage.Subject{Kind: usage.KindSeat, Node: string(n), Day: "2026-09-23", Seat: "seat-1"}},
+		Turns: &usage.Turns{}}.Encode()
+	return topics.LogSubject(topics.UsageLogPrefix, string(usage.KindSeat), id), body, time.Time{}, true, err
 }
+
+func (intact) LastSeq(context.Context, string) (uint64, bool, error) { return 0, false, nil }
+
+func (intact) Open(framed []byte) ([]byte, error) { return framed, nil }
 
 func (intact) Bounds(context.Context) (uint64, uint64, error) { return 1, 1, nil }
 
@@ -62,9 +69,9 @@ func openStore(t testing.TB) *store.DB {
 // about: every record a publisher sends is applied at once, at the next
 // position, by the shipped applier into the replicated estate of `into`.
 //
-// Nothing about arbitration is modelled because the domain has none — every
-// write is additive — and the outcome it answers is scripted, so a test can
-// say what an unresolved publish does to the next tick.
+// The decision is taken over the rows it applies into, as the framework's snapshot
+// is. The outcome it answers is scripted, so a test can say what an unresolved
+// publish does to the next tick.
 type loopback struct {
 	t    *testing.T
 	into *store.DB
@@ -89,6 +96,9 @@ type loopback struct {
 	// subject's last one.
 	refuse func(fresh bool) error
 
+	// before, when set, runs ahead of every decision, after the caller read the rows.
+	before func()
+
 	// held is every subject the log holds a record on.
 	held map[string]bool
 }
@@ -96,13 +106,20 @@ type loopback struct {
 func (l *loopback) Publish(ctx context.Context, req statelog.Request) (statelog.Result, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if req.Pattern != statelog.PatternAdditive {
-		l.t.Errorf("a usage record was published with pattern %v — one writer "+
-			"per subject has nothing to arbitrate", req.Pattern)
+	if req.Pattern != statelog.PatternArbitrated {
+		l.t.Errorf("a usage record was published with pattern %v: unconditional, it "+
+			"replaces a day another node put back meanwhile", req.Pattern)
 	}
 	// THE STAMP THE FRAMEWORK HANDS EVERY DECISION: this node as the
 	// writer, generation 1 as the loopback's only one.
-	decision, err := req.Decide(nil, statelog.Stamp{Writer: l.node, Gen: 1})
+	var decision statelog.Decision
+	if l.before != nil {
+		l.before()
+	}
+	err := l.into.Replicated().Read(ctx, func(tx *sql.Tx) (err error) {
+		decision, err = req.Decide(tx, statelog.Stamp{Writer: l.node, Gen: 1})
+		return err
+	})
 	if err != nil {
 		return statelog.Result{}, err
 	}

@@ -1104,6 +1104,8 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 				statelog.StandingOf(appendTo, verifier), []string{node}, false, 0)
 			return gone[node], readErr
 		},
+		// The usage rows the log lost, kept before the first record can replace them.
+		Before: s.before(domain),
 		// The first drain ends `unhydrated`, the snapshot loop's commonest
 		// boot skip ([stateLog.snapshotNudge]), and wakes the usage
 		// publisher ([stateLog.onDrained]).
@@ -1159,9 +1161,9 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 
 // publisherFor builds one domain's write authority. The fence and gates come
 // off the domain's register entry: the tracker's fence reads its eviction rows
-// and its gates a deletion marker, while the usage domain declares both open
-// (each subject has one writer, and what an evicted node's seats did still
-// counts). It also returns the domain's eviction reader, so readiness asks the
+// and its gates a deletion marker, while the usage domain gates nothing and
+// fences only a day the log holds no record of (what an evicted node's seats did
+// still counts). It also returns the domain's eviction reader, so readiness asks the
 // write path's question of the same row.
 func (s *stateLog) publisherFor(domain statelog.Domain, spec statelog.StreamSpec,
 	appendTo *jetstream.DomainLog, runner *statelog.Runner,
@@ -1639,7 +1641,7 @@ func (s *stateLog) logEndsOf(domain string, l *jetstream.DomainLog,
 // because this object holds all three inputs (positions register, published
 // floors, every log), and each bound is read as this node's write fence reads
 // it ([stateLog.readmissionBound]), since this node writes the readmission.
-// Every identity-claiming domain (only they form an expectation of zero); each
+// Every identity-claiming domain (only they drop an evicted node's writes); each
 // input read once and judged together. Every failed read refuses
 // ([ReadmissionUnjudged]): an unlisted register is not one without the node.
 func (s *stateLog) Readmissible(ctx context.Context, nodeID string) error {
@@ -2223,7 +2225,12 @@ func (e *Engine) join(ctx context.Context, s *stateLog,
 		StillUsable: func(ctx context.Context, m statelog.Manifest) (map[string]statelog.Placement, error) {
 			return s.stillUsable(ctx, logs, m)
 		},
-		Hold:  s.holdTail,
+		Hold: s.holdTail,
+		// The usage days the copy lacks. The appliers are stopped here, at a boot and
+		// on a running node alike, so no row moves between this and the install.
+		Keep: func(ctx context.Context, copied statelog.ReadEstate) error {
+			return s.usageSaver().Unheld(ctx, copied)
+		},
 		Close: func(context.Context) error { return e.backends.Store.CloseReplicated() },
 		Reopen: func(ctx context.Context) error {
 			return openEstate(ctx, e.backends.Store)

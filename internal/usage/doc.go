@@ -58,6 +58,14 @@
 // started again leaves its last day whole; one that crashed and never returns
 // loses up to a tick of it.
 //
+// # A day the log lost is put back by whichever node still holds it
+//
+// A usage log restored from an older copy lost days that only some node's rows hold.
+// That node keeps them in its own file before its rows are replaced (owed.go) and
+// publishes them again, of any node's days (putback.go). So a day can have two
+// writers, and every publish is conditional on the object's last record and joined
+// with it ([Publisher.append]).
+//
 // # Why the node is part of the identity
 //
 // A node can only derive what its own log holds. Putting the node in the

@@ -1435,7 +1435,10 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 		// THE GATE HOLDS THIS NODE AT ANOTHER OPERATION'S RECORD, so a refusal
 		// would claim this write's own append (below `at`, if it landed)
 		// applies nowhere: the ledger's silence read, so asked only where the
-		// ledger vouches, and unknown where it cannot.
+		// ledger vouches, and unknown where it cannot or there is none.
+		if p.domain.OpsTable() == "" {
+			return Result{Outcome: OutcomeUnknown, OpID: req.OpID, Waited: true}, nil
+		}
 		vouched, vouchErr := p.vouches(ctx, req)
 		if vouchErr != nil {
 			return Result{}, vouchErr
@@ -1498,11 +1501,16 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 		}
 	}
 
-	// A DOMAIN WITH NO LEDGER answers from the wait and the gates alone,
-	// licensed by its narrow contract (a total apply under a monotone version
-	// guard, never reporting a committed position); else every write would
-	// read its empty table as "somebody else won" for ever.
+	// A DOMAIN WITH NO LEDGER is answered by the record itself: this
+	// operation's, passed and not gated, applied. ANOTHER OPERATION'S says
+	// nothing of this write (an append that never landed leaves the older record
+	// newest, one that landed lies below a later one), so it is decided again on
+	// rows holding both, where the domain's contract makes a second copy harmless
+	// ([Domain.OpsTable]).
 	if p.domain.OpsTable() == "" {
+		if !ours {
+			return Result{}, nil
+		}
 		return Result{
 			Outcome:  OutcomeApplied,
 			Position: at,
@@ -1608,6 +1616,8 @@ func (p *Publisher) recordAt(ctx context.Context, at Position) (Envelope, []byte
 // application, and its clean append would publish a second copy. Cheap: one
 // row by key, plus the ledger row only below the bound.
 func (p *Publisher) vouches(ctx context.Context, req Request) (bool, error) {
+	// NO LEDGER, NOTHING IT COULD HAVE LOST: deciding again is safe by the domain's
+	// contract ([Domain.OpsTable]). It is no answer to whether the operation applied.
 	if p.domain.OpsTable() == "" {
 		return true, nil
 	}
