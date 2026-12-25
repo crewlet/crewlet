@@ -266,6 +266,7 @@ const (
 	loginSeeded        = "seeded"
 	loginKeptApart     = "kept apart"  // its box ended, and it waits ([boxLayout.keepApart])
 	loginMovedApart    = "moved apart" // its files are beside its record
+	loginLetGo         = "let go"      // it waits no more, and the rest is back in boxes/
 )
 
 func (l boxLayout) loginStepped(step string) {

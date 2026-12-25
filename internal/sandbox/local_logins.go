@@ -236,6 +236,7 @@ func (l boxLayout) apartCopies(seeded map[string]seededCredential) (map[string]b
 // loginApart is one box's login that waits.
 type loginApart struct {
 	boxLayout
+	was     string // its place in boxes/
 	seeded  map[string]seededCredential
 	held    map[string]boxCopy
 	written time.Time
@@ -283,7 +284,7 @@ func retryLogins(ctx context.Context, like boxLayout) {
 		default:
 			continue
 		}
-		if err := discardApart(b.boxLayout); err != nil {
+		if err := b.discard(); err != nil {
 			saysUnremoved(b.boxLayout, err)
 		}
 	}
@@ -312,7 +313,7 @@ func openApart(like boxLayout, id string) *loginApart {
 	if run, recorded, _ := recordedRun(like); recorded && run.Placement == Container {
 		like.seenHome = DefaultHome
 	}
-	b := &loginApart{boxLayout: like, since: time.Now()}
+	b := &loginApart{boxLayout: like, was: was, since: time.Now()}
 	if info, err := os.Stat(like.credentialsFile()); err == nil {
 		b.since = info.ModTime()
 	}
@@ -438,14 +439,26 @@ func (l boxLayout) waitsFor(seeded map[string]seededCredential) bool {
 	return false
 }
 
-// discardApart deletes a login that waits no more, and whatever is left beside it.
-func discardApart(l boxLayout) error {
-	root, err := os.OpenRoot(filepath.Dir(l.root))
+// discard deletes a login that waits no more. A HOME STILL BESIDE IT GOES BACK TO boxes/,
+// without the records that would have it kept again: files this process may never delete are
+// the orphan reaper's to try once a grace, and not every pass's.
+func (b *loginApart) discard() error {
+	root, err := os.OpenRoot(filepath.Dir(b.root))
 	if err != nil {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	return removeTree(root, filepath.Base(l.root))
+	if err := removeTree(root, filepath.Join(b.id, "records")); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(b.home()); err == nil && os.Rename(b.root, b.was) == nil {
+		b.loginStepped(loginLetGo)
+		home := b.boxLayout
+		home.root = b.was
+		discardBox(home)
+		return nil
+	}
+	return removeTree(root, b.id)
 }
 
 // RetryLogins writes back the logins of boxes that ended without ([retryLogins]).

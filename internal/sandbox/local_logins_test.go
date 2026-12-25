@@ -450,6 +450,174 @@ func TestALoginThatWaitsAWeekIsGivenUp(t *testing.T) {
 	s.holds("given up,", signedIn("seed"))
 }
 
+// A HOME THAT CANNOT BE REMOVED TAKES NO LOGIN WITH IT: the login's files lie beside their
+// record before a removal is tried, the box is over, and what stays of it is said once.
+//
+// Not parallel: it captures the process-wide logger ([captureLogs]).
+//
+// Mutations: remove the home before the files are moved; take a home left for a login unkept.
+func TestAHomeThatCannotBeRemovedTakesNoLoginWithIt(t *testing.T) {
+	if os.Geteuid() == 0 {
+		return // root is refused nothing in a directory
+	}
+	s := newSpentLogin(t)
+	logs := captureLogs(t)
+	box := s.ran(signedIn("refreshed"))
+	apart := s.local.layoutOf(box.ID()).apart()
+	t.Cleanup(func() { _ = setDirMode(apart.root, 0o700) })
+	safe := false
+	box.(*directBox).layout.loginStep = func(at string) {
+		switch at {
+		case loginKeptApart: // from here on nothing directly in it can be moved or removed
+			if err := setDirMode(apart.root, 0o500); err != nil {
+				t.Error(err)
+			}
+		case loginMovedApart:
+			safe = true
+			if _, err := os.Lstat(apart.home()); err != nil {
+				t.Errorf("the home went before the login was safe: %v", err)
+			}
+			held := map[string]bool{}
+			for i := range len(s.files) {
+				body, err := os.ReadFile(filepath.Join(apart.records(), apartName(i)))
+				if err != nil {
+					t.Error(err)
+				}
+				held[string(body)] = true
+			}
+			for file, body := range signedIn("refreshed") {
+				if !held[body] {
+					t.Errorf("%s does not lie beside its record before the home's removal", file)
+				}
+			}
+		}
+	}
+	over := s.refusing()
+	if err := box.Close(t.Context()); err != nil {
+		t.Errorf("Close = %v, want a box that is over", err)
+	}
+	if n := strings.Count(logs.String(), "local_sandbox_credential_home_left"); !safe || n != 1 {
+		t.Errorf("the login was moved: %v, and the home left said %d times; want true and once", safe, n)
+	}
+	if err := setDirMode(apart.root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	over()
+	s.local.RetryLogins(t.Context())
+	s.holds("after the next pass", signedIn("refreshed"))
+	if got := s.waiting(); len(got) != 0 {
+		t.Errorf("%v wait still, want nothing", got)
+	}
+}
+
+// WHAT STAYS OF A BOX WHOSE LOGIN WAITS NO MORE IS THE ORPHAN REAPER'S, back in boxes/ without
+// its records: a pass would try it, and say so, for as long as the files stay. The box here
+// kept its home, one file of its login being linked out of it.
+//
+// Mutation: remove it where it waited.
+func TestAHomeLeftBesideALoginGoesBackToTheReaper(t *testing.T) {
+	t.Parallel()
+	s := newSpentLogin(t)
+	box := s.ran(signedIn("refreshed"))
+	layout, linked := s.local.layoutOf(box.ID()), filepath.Join(s.home(box), ".fake", "auth.json")
+	if err := os.Remove(linked); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "auth.json"), linked); err != nil {
+		t.Fatal(err)
+	}
+	over := s.refusing()
+	defer over()
+	if err := box.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(layout.apart().home()); err != nil {
+		t.Fatalf("the premise: the home stays beside the login: %v", err)
+	}
+	old := time.Now().Add(-loginsApartMax - time.Hour)
+	if err := os.Chtimes(layout.apart().credentialsFile(), old, old); err != nil {
+		t.Fatal(err)
+	}
+	s.local.loginStep = func(at string) {
+		if at == loginLetGo {
+			panic(endedHere{})
+		}
+	}
+	func() {
+		defer func() {
+			if _, cut := recover().(endedHere); !cut {
+				t.Errorf("the login let go never came to %q", loginLetGo)
+			}
+		}()
+		s.local.RetryLogins(t.Context())
+	}()
+	s.local.loginStep = nil
+	if _, err := os.Lstat(layout.home()); err != nil {
+		t.Errorf("the home is not back in boxes/: %v", err)
+	}
+	if _, err := os.Lstat(layout.records()); err == nil {
+		t.Error("its records are back with it, and would have its login kept again")
+	}
+	hourAgo := time.Now().Add(-2 * time.Hour)
+	if err := os.Chtimes(layout.root, hourAgo, hourAgo); err != nil {
+		t.Fatal(err)
+	}
+	s.local.reapOrphans(t.Context(), time.Minute)
+	left, _ := os.ReadDir(filepath.Join(s.local.root, "boxes"))
+	if got := s.waiting(); len(got)+len(left) != 0 {
+		t.Errorf("%v wait and boxes/ holds %v, want nothing", got, left)
+	}
+}
+
+// A BOX ROOT THAT KEEPS NO LOGIN EITHER leaves the box over and its login said to be lost, as
+// an error that names the shared directory; one that only yielded to an earlier box's is
+// written back at once instead.
+//
+// Not parallel: it captures the process-wide logger ([captureLogs]).
+//
+// Mutations: say nothing; take an earlier refresh for a write that failed.
+func TestALoginThatCannotBeKeptIsSaidToBeLost(t *testing.T) {
+	s := newSpentLogin(t)
+	logs := captureLogs(t)
+	inTheWay := filepath.Join(s.local.root, loginsDir)
+	writeFile(t, inTheWay, "no directory")
+	box, earlier, later := s.ran(signedIn("refreshed")), s.ran(signedIn("earlier")), s.ran(signedIn("later"))
+	over := s.refusing()
+	if err := box.Close(t.Context()); err != nil {
+		t.Errorf("Close = %v, want a box that is over", err)
+	}
+	if _, err := os.Lstat(s.local.layoutOf(box.ID()).root); err == nil {
+		t.Error("the box stands still")
+	}
+	said := logs.String()
+	if strings.Count(said, "local_sandbox_credential_lost") != 1 || !strings.Contains(said, s.dir) ||
+		strings.Contains(said, "refreshed\"") {
+		t.Errorf("want the loss said once, naming %s and no token:\n%s", s.dir, said)
+	}
+	if err := os.Remove(inTheWay); err != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() == 0 {
+		over()
+		return // root is refused nothing in a directory
+	}
+	if err := earlier.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.waiting(); len(got) != 1 {
+		t.Fatalf("the premise: the earlier box's login waits: %v", got)
+	}
+	over()
+	t.Cleanup(func() { _ = setDirMode(inTheWay, 0o700) })
+	if err := setDirMode(inTheWay, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	if err := later.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.holds("where the later one cannot wait,", signedIn("later"))
+}
+
 // THE NODE'S WAITER TRIES THEM with each pass, so a login other phases sign in by on the host
 // waits for no launch.
 //
