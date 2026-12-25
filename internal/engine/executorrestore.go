@@ -623,7 +623,8 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, as
 		sealed, named, err := coordinator.SealedBoxOf(ctx, asker.handle, base.Turn)
 		if err != nil {
 			log.WarnContext(ctx, "executor_sealed_box_unread", "turn", base.Turn, "error", err.Error(),
-				"detail", "the launch starts in a new box")
+				"detail", "the launch ends, and a later one looks for the box again")
+			base.BoxLost, base.HomeUnread = true, &sandbox.HomeUnread{Sealed: true, Err: err}
 			break
 		}
 		if !named {
@@ -639,7 +640,11 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, as
 			if moved == (movedBox{}) {
 				break
 			}
-			sealed, base.Unmoved = movedRow(ctx, coordinator, asker.handle, base.Turn, moved)
+			sealed, base.Unmoved, err = movedRow(ctx, coordinator, asker.handle, base.Turn, moved)
+			if err != nil {
+				base.BoxLost, base.HomeUnread = true, &sandbox.HomeUnread{Sealed: true, Err: err}
+				break
+			}
 			if base.Unmoved != "" {
 				break
 			}
@@ -653,26 +658,26 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, as
 // movedRow is the sealed box the keeper's answer names, read at
 // `linearizable` after the answer ([boxArchives.Read]), so it holds the name
 // the keeper waited for; restored only where the row names the answer's
-// object. Else why the launch starts in a new box.
+// object. Else why the launch starts in a new box, or the read's own error.
 func movedRow(ctx context.Context, coordinator boxesLeft, handle, turn string,
-	moved movedBox) (executorkeep.BoxArchiveRow, executorkeep.BoxLoss) {
+	moved movedBox) (executorkeep.BoxArchiveRow, executorkeep.BoxLoss, error) {
 
 	if moved.loss != "" {
-		return executorkeep.BoxArchiveRow{}, moved.loss
+		return executorkeep.BoxArchiveRow{}, moved.loss, nil
 	}
 	row, named, err := coordinator.SealedBoxOf(ctx, handle, turn)
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "executor_sealed_box_unread", "turn", turn, "error", err.Error(),
-			"detail", "its keeper sealed it, and the launch starts in a new box")
-		return executorkeep.BoxArchiveRow{}, executorkeep.BoxFailed
+			"detail", "its keeper sealed it; the launch ends, and a later one looks for it again")
+		return executorkeep.BoxArchiveRow{}, "", err
 	case !named || row.Object.Key.String() != moved.object:
 		log.WarnContext(ctx, "executor_sealed_box_unnamed", "turn", turn, "object", moved.object,
 			"detail", "the log does not name the object its keeper answered with, so the launch "+
 				"starts in a new box")
-		return executorkeep.BoxArchiveRow{}, executorkeep.BoxArchiveMissing
+		return executorkeep.BoxArchiveRow{}, executorkeep.BoxArchiveMissing, nil
 	}
-	return row, ""
+	return row, "", nil
 }
 
 // sandboxSession is the session a launch continues in the sandbox layer's
@@ -691,7 +696,7 @@ func sandboxSession(s *runner.SessionContinuation) *sandbox.SessionContinuation 
 		return nil
 	case s.Basis.ContinuesBase():
 		return &sandbox.SessionContinuation{Base: true, Brief: s.Brief, Replaced: s.Replaced, Taken: s.Taken,
-			Elsewhere: s.Elsewhere, Gone: s.Gone, Unsealed: s.Unsealed, Unrestored: s.Unrestored,
+			Elsewhere: s.Elsewhere, Gone: s.Gone, Unsealed: s.Unsealed,
 			Mismatch: s.Mismatch, Unreachable: s.Unreachable, SetupUnknown: s.SetupUnknown,
 			Unstartable: s.Unstartable,
 			Recreated:   s.Recreated, Restored: s.Restored, Told: s.Told, Handover: s.Handover,

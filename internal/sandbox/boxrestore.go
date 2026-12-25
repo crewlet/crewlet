@@ -346,15 +346,26 @@ func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) sealOutcome {
 	return sealOutcome{object: obj}
 }
 
+// sealedSetup is a launch's setup as a restore needs it ([boxKeeper.SetupKey]): its key, or
+// why it could not be read, and its steps, the credential ones apart, of which those from
+// uncached on run in a box made from the cached home.
+type sealedSetup struct {
+	key               string
+	err               error
+	credentials, rest []SetupStep
+	uncached          int
+}
+
 // restoreSealed is a next turn's launch restoring the box its last turn left
 // from the sealed archive the log names ([SessionContinuation.Sealed], read
 // with its lead), where this node keeps no record of that box: matched to the
 // launch's harness, cell and setup, taken on the log for this turn (which
 // holds it to the row's object), opened, restored into a new box and set up as
-// a kept box taken is ([Coordinator.takeKeptBox]). tried is false where
-// nothing is sealed for it, so the caller's reason stands.
+// a kept box taken is ([Coordinator.takeKeptBox]). One that fails ends the launch
+// (sealedtry.go). tried is false where nothing is sealed for it, so the caller's
+// reason stands.
 func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchRequest, keeper boxKeeper,
-	base, key string, prefix int, credentials, rest []SetupStep) (took keptTake, tried bool) {
+	base string, setup sealedSetup) (took keptTake, tried bool) {
 
 	sealer, _ := keeper.(boxSealer)
 	want := req.Session
@@ -365,23 +376,35 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	if _, off := c.kept.archives.Sealing(ctx); off != "" {
 		return keptTake{reason: executorkeep.BoxArchiveOff}, true
 	}
-	row := *want.Sealed
-	// THE AGE ON THE RUNS BUCKET'S CLOCK, the one its date was stamped on.
+	unread := func(what string, err error) (keptTake, bool) {
+		return c.sealedUnread(ctx, req, base, fmt.Errorf("%s: %w", what, err)), true
+	}
+	// AS IT STANDS NOW, not as its lead read it: an earlier launch of this turn may have
+	// tried it since, which its count says.
+	row, err := c.kept.archives.Read(ctx, req.Turn.AgentHandle, base)
+	if errors.Is(err, ErrNoBoxArchive) {
+		return keptTake{}, false
+	}
+	if err != nil {
+		return unread("reading what the log names of it", err)
+	}
+	// THE AGE ON THE RUNS BUCKET'S CLOCK, the one its date was stamped on. FIRST, so that no
+	// message waits on a sealed box for longer than one is continued in.
 	runsNow, runsErr := c.pending.RunsNow(ctx)
 	switch {
-	case row.Harness != req.Spec.Harness || row.Cell != string(req.Spec.Placement):
-		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMismatch)
-		return keptTake{reason: executorkeep.BoxMismatch}, true
-	case row.Setup != key:
-		c.releaseSealed(ctx, row, executorkeep.BoxReleaseSetupChanged)
-		return keptTake{reason: executorkeep.BoxMismatch}, true
 	case runsErr != nil:
-		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID, "error", runsErr.Error(),
-			"detail", "the sealed box's age holds to no bound, so the launch starts in a new box")
-		return keptTake{reason: executorkeep.BoxFailed}, true
+		return unread("reading its age", runsErr)
 	case row.BoxSince.IsZero() || sealedSince(row).StoodFor(runsNow, KeptBoxMaxAge):
 		c.releaseSealed(ctx, row, executorkeep.BoxReleaseAged)
 		return keptTake{reason: executorkeep.BoxAged}, true
+	case row.Harness != req.Spec.Harness || row.Cell != string(req.Spec.Placement):
+		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMismatch)
+		return keptTake{reason: executorkeep.BoxMismatch}, true
+	case setup.err != nil:
+		return unread("reading what a box is set up with now", setup.err)
+	case row.Setup != setup.key:
+		c.releaseSealed(ctx, row, executorkeep.BoxReleaseSetupChanged)
+		return keptTake{reason: executorkeep.BoxMismatch}, true
 	case row.MemoryLaunch == "" && revertsSetup(m, req.Spec.Harness):
 		// NO RECORD TO BRING ITS MEMORY BACK BY, for good: refused before the
 		// take and the restore, and released as a mismatch is.
@@ -389,35 +412,28 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 			"detail", "the sealed box names no memory record, so the launch starts in a new box")
 		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMismatch)
 		return keptTake{reason: executorkeep.BoxSetupUnknown}, true
+	case row.Tries >= maxKeptCuts: // TRIED AS OFTEN AS IT IS: a new box says whose fault it is
+		return c.besideSealed(ctx, req, row)
 	}
 	// ONE OF THE NODE'S RESTORES, waited for before the take, so a launch
-	// that waits past [RestoreWait] has taken nothing: it starts in a new box,
-	// and the sealed box, which no later turn continues, is released.
+	// that waits past [RestoreWait] has taken nothing.
 	release, held := c.holdRestore(ctx)
-	switch {
-	case errors.Is(held, errRestoresBusy):
-		log.WarnContext(ctx, "sandbox_sealed_restore_busy", "turn_id", req.Turn.TurnID, "sealed_turn", row.Turn,
-			"waited", RestoreWait.String(), "detail", "every restore this node runs at once stayed busy, so "+
-				"the launch starts in a new box")
-		c.releaseSealed(ctx, row, executorkeep.BoxReleaseBusy)
-		return keptTake{reason: executorkeep.BoxRestoreBusy}, true
-	case held != nil:
-		return keptTake{reason: executorkeep.BoxFailed}, true
+	if held != nil {
+		return unread("waiting for one of the node's restores", held)
 	}
-	switch err := c.kept.archives.Take(ctx, row, req.Turn.TurnID); {
+	switch err = c.kept.archives.Take(ctx, row, req.Turn.TurnID); {
 	case errors.Is(err, ErrBoxArchiveTaken):
 		release()
 		return keptTake{reason: executorkeep.BoxTaken}, true
 	case errors.Is(err, ErrNoBoxArchive):
 		release()
 		return keptTake{}, false
-	case err != nil:
+	case err != nil: // IT MAY HAVE LANDED, and counts then, as an engine that died in the restore
 		release()
-		log.WarnContext(ctx, "sandbox_sealed_untaken", "turn_id", req.Turn.TurnID, "error", err.Error())
-		return keptTake{reason: executorkeep.BoxFailed}, true
+		return unread("recording that this turn takes it", err)
 	}
 	began := c.now()
-	box, err := c.openRestore(ctx, sealer, req, rest, row)
+	box, err := c.openRestore(ctx, sealer, req, setup.rest, row)
 	release()
 	var runner Runner
 	var reverted SetupReverted
@@ -425,13 +441,21 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 		runner, _, reverted, err = revertTaken(ctx, m, req.Spec.Harness, box, row.MemoryLaunch, "")
 	}
 	if err == nil {
-		err = setUpTaken(ctx, box, slices.Concat(credentials, rest[prefix:]), req.Spec.Env)
+		err = setUpTaken(ctx, box, slices.Concat(setup.credentials, setup.rest[setup.uncached:]), req.Spec.Env)
 	}
 	if err != nil {
 		if box != nil {
 			c.dropRestored(ctx, m, req.Spec.Placement, box.ID())
 		}
-		return keptTake{reason: c.sealedLoss(ctx, row, err)}, true
+		if loss := c.sealedLoss(ctx, row, err); loss != "" {
+			return keptTake{reason: loss}, true
+		}
+		waits, spent := c.sealedFailed(ctx, req, row, true, err)
+		if spent {
+			return keptTake{reason: executorkeep.BoxUnstartable, besideSealed: &row}, true
+		}
+		return keptTake{err: fmt.Errorf("sandbox: restoring the box the conversation's last turn left: %w", err),
+			waits: waits}, true
 	}
 	if c.kept.meter != nil {
 		c.kept.meter.BoxRestored(row.Base, c.now().Sub(began))
@@ -475,30 +499,27 @@ func (c *Coordinator) openRestore(ctx context.Context, sealer boxSealer, req Lau
 	return sealer.RestoreBox(ctx, req.Spec, rest, row, archive)
 }
 
-// sealedLoss is why a restore that failed with err starts in a new box,
-// releasing row where it can never restore: its object gone or not its own,
-// or this node's cached home another.
+// sealedLoss is why a restore that failed with err can never be made, which starts the
+// launch in a new box and releases row: its object gone or not its own, this node's cached
+// home another, or a setup nobody can tell. "" for one that may be made yet.
 func (c *Coordinator) sealedLoss(ctx context.Context, row executorkeep.BoxArchiveRow, err error) executorkeep.BoxLoss {
-	event := "sandbox_sealed_restore_failed"
-	if errors.Is(err, ErrSetupUnknown) {
-		event = "sandbox_sealed_setup_unknown"
-	}
-	log.WarnContext(ctx, event, "sealed_turn", row.Turn, "error", err.Error(), "detail", "the launch starts in a new box")
+	event, release := "sandbox_sealed_unrestorable", executorkeep.BoxReleaseMismatch
+	var loss executorkeep.BoxLoss
 	switch {
 	case errors.Is(err, ErrBoxArchiveMissing):
-		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMissing)
-		return executorkeep.BoxArchiveMissing
+		release, loss = executorkeep.BoxReleaseMissing, executorkeep.BoxArchiveMissing
 	case errors.Is(err, ErrBoxArchiveCorrupt) || errors.Is(err, errUntarRefused):
-		c.releaseSealed(ctx, row, executorkeep.BoxReleaseCorrupt)
-		return executorkeep.BoxArchiveMissing
+		release, loss = executorkeep.BoxReleaseCorrupt, executorkeep.BoxArchiveMissing
 	case errors.Is(err, ErrBoxBaseMismatch):
-		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMismatch)
-		return executorkeep.BoxMismatch
-	case errors.Is(err, ErrSetupUnknown):
-		c.releaseSealed(ctx, row, executorkeep.BoxReleaseMismatch) // its record is not the engine's, for good
-		return executorkeep.BoxSetupUnknown
+		loss = executorkeep.BoxMismatch
+	case errors.Is(err, ErrSetupUnknown): // its record is not the engine's, for good
+		event, loss = "sandbox_sealed_setup_unknown", executorkeep.BoxSetupUnknown
+	default:
+		return ""
 	}
-	return executorkeep.BoxFailed
+	log.WarnContext(ctx, event, "sealed_turn", row.Turn, "error", err.Error(), "detail", "the launch starts in a new box")
+	c.releaseSealed(ctx, row, release)
+	return loss
 }
 
 // releaseSealed takes row off the log for reason, said where it could not be:

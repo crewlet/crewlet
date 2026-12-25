@@ -1119,6 +1119,8 @@ type keptTake struct {
 	// beside is the kept box this launch makes a new one beside, nil for none
 	// ([Coordinator.besideKept]).
 	beside *KeptBox
+	// besideSealed is beside for a box sealed to move ([Coordinator.besideSealed]).
+	besideSealed *executorkeep.BoxArchiveRow
 	// waits is what err says of the box, left waiting, nil where nothing is known of it.
 	waits *keptWait
 	// homeOnly says the take kept the box's home alone ([homeKeeper]).
@@ -1241,10 +1243,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	// the box for a later turn that left it is never stopped.
 	sealed := waits && !unled && !c.stopSealing(r.Box)
 	if !recorded || unled || sealed {
-		if keyErr == nil {
-			if took, tried := c.restoreSealed(ctx, m, req, keeper, base, key, prefix, steps, rest); tried {
-				return took
-			}
+		setup := sealedSetup{key: key, err: keyErr, credentials: steps, rest: rest, uncached: prefix}
+		if took, tried := c.restoreSealed(ctx, m, req, keeper, base, setup); tried {
+			return took
 		}
 		if unled && own != nil && want.HomeUnread != nil {
 			// WAITING HERE AFTER ALL, for the next launch, which has a lead for it.

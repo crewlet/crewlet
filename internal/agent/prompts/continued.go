@@ -1078,10 +1078,6 @@ const (
 	// NextBoxUnsealed is a new box, the one the last turn left having been
 	// sealed to move with its home unreadable since.
 	NextBoxUnsealed NextBox = "unsealed"
-	// NextBoxUnrestored is a new box, the one the last turn left having been
-	// sealed to move while this node's restores stayed busy past the launch's
-	// wait.
-	NextBoxUnrestored NextBox = "unrestored"
 	// NextBoxMismatch is a new box, the one the last turn left no longer
 	// fitting this turn's harness, cell, image or setup steps.
 	NextBoxMismatch NextBox = "mismatch"
@@ -1100,7 +1096,7 @@ const (
 
 // NextBoxes are every box this build tells.
 var NextBoxes = []NextBox{NextBoxNew, NextBoxKept, NextBoxRecreated, NextBoxRestored, NextBoxTaken,
-	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxUnrestored, NextBoxMismatch, NextBoxUnreachable,
+	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxMismatch, NextBoxUnreachable,
 	NextBoxSetupUnknown, NextBoxUnstartable}
 
 // Valid reports whether b is one this build tells.
@@ -1177,8 +1173,6 @@ func lastBox(m NextTurn) string {
 		return "was kept, but its files are gone"
 	case NextBoxUnsealed:
 		return "was sealed to move, and could not be read back"
-	case NextBoxUnrestored:
-		return "was sealed to move, and this node was too busy to restore it in time"
 	case NextBoxMismatch:
 		return "no longer fits what this " + nextTurnWordsFor(m).turn + " runs with (its harness, where it runs, its " +
 			"image or its setup changed)"

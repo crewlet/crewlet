@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -284,6 +285,8 @@ func TestRecordsThatCannotBeReadAreAnErrorNeverNone(t *testing.T) {
 		records, err := files.List(t.Context())
 		if unreadOf(err, "box-1") == nil || unreadOf(err, "box-2") != nil {
 			t.Errorf("the list's error is %v; want it to say box-1's record is missing, and only that", err)
+		} else if !strings.Contains(err.Error(), "the record box-1"+keptExt) {
+			t.Errorf("the list's error %q does not name the file that did not read", err)
 		}
 		if len(records) != 1 || records[0].Box != "box-2" {
 			t.Errorf("the records beside one that could not be read are %+v, want box-2's", records)

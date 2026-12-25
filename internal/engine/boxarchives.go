@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/executordomain"
@@ -101,9 +102,25 @@ func (a boxArchives) Read(ctx context.Context, handle, turn string) (executorkee
 
 // Take records by as the turn restoring row's box.
 func (a boxArchives) Take(ctx context.Context, row executorkeep.BoxArchiveRow, by string) error {
-	_, err := a.engine.router.ExecutorWrites().TakeBoxArchive(ctx, boxCall(row, executordomain.BoxArchiveTake, by),
-		row.Handle, row.ConversationKey, row.Turn, row.Object.Key, by)
+	_, err := a.engine.router.ExecutorWrites().TakeBoxArchive(ctx,
+		boxCall(row, executordomain.BoxArchiveTake, takerPart(row, by)), executordomain.BoxTakerOf(row, by))
 	return boxErr(err)
+}
+
+// Return gives row's box back from by, tries counted from then on.
+func (a boxArchives) Return(ctx context.Context, row executorkeep.BoxArchiveRow, by string, tries int) error {
+	taker := executordomain.BoxTakerOf(row, by)
+	taker.Tries = tries
+	_, err := a.engine.router.ExecutorWrites().ReturnBoxArchive(ctx,
+		boxCall(row, executordomain.BoxArchiveReturn, takerPart(row, by)+"/"+strconv.Itoa(tries)), taker)
+	return boxErr(err)
+}
+
+// takerPart tells one take of by, or a return after it, from its next on the same box:
+// each reads the row at a version of its own. A return says its count besides, since a
+// launch may give one box back twice, the second time with one try more left in it.
+func takerPart(row executorkeep.BoxArchiveRow, by string) string {
+	return by + "@" + strconv.FormatInt(row.Version, 10)
 }
 
 // Release takes row off the log for reason; one already gone is no error.
@@ -116,11 +133,12 @@ func (a boxArchives) Release(ctx context.Context, row executorkeep.BoxArchiveRow
 
 // Open streams row's archive out of the session store, authenticated as it is
 // read: an object gone is [sandbox.ErrBoxArchiveMissing], one that does not
-// open as row's [sandbox.ErrBoxArchiveCorrupt], at the open or at the read.
+// open as row's [sandbox.ErrBoxArchiveCorrupt], and one no byte came of
+// [sandbox.ErrBoxArchiveUnanswered], at the open or at the read.
 func (a boxArchives) Open(ctx context.Context, row executorkeep.BoxArchiveRow) (io.ReadCloser, error) {
 	store, err := a.engine.executorSessionStore()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", sandbox.ErrBoxArchiveUnanswered, err)
 	}
 	body, err := store.OpenBox(ctx, row)
 	if err != nil {
@@ -147,13 +165,15 @@ func openedBoxErr(err error) error {
 		return fmt.Errorf("%w: %w", sandbox.ErrBoxArchiveMissing, err)
 	case errors.Is(err, executordomain.ErrUnreadable):
 		return fmt.Errorf("%w: %w", sandbox.ErrBoxArchiveCorrupt, err)
+	case errors.Is(err, executordomain.ErrUnanswered):
+		return fmt.Errorf("%w: %w", sandbox.ErrBoxArchiveUnanswered, err)
 	}
 	return err
 }
 
 // boxCall is the call a sealed box's act is published under: one operation per
-// act on one object, whatever retries ask it, part telling a take's taker or a
-// release's reason apart.
+// act on one object, whatever retries ask it, part telling a take or a return
+// ([takerPart]) or a release's reason apart.
 func boxCall(row executorkeep.BoxArchiveRow, act executordomain.BoxArchiveAct, part string) executordomain.Call {
 	return executordomain.Call{By: sandboxAuthor,
 		OpID: executordomain.BoxArchiveOpID(row.Handle, row.Turn, act, row.Object.Key, part)}

@@ -44,11 +44,17 @@ type HomeUnread struct {
 	// Over says the launch itself was over as its lead waited, for a box on any cell: it
 	// makes none, and the box waits for its message's next turn.
 	Over bool
+	// Sealed says the executor log did not say whether it names the box sealed to move,
+	// which no other cell can say either.
+	Sealed bool
 	// Err is what the cell answered, or why the wait for it was ended.
 	Err error
 }
 
 func (u *HomeUnread) Error() string {
+	if u.Sealed {
+		return fmt.Sprintf("the box could not be looked for on the log: %v", u.Err)
+	}
 	return fmt.Sprintf("the home could not be looked for: %v", u.Err)
 }
 
@@ -56,8 +62,9 @@ func (u *HomeUnread) Unwrap() error { return u.Err }
 
 // lostAtLead ends req's launch where its lead waited for the home it would take and
 // was not told of it ([HomeUnread.Waited]), waiting as long again only holding the turn
-// twice as long, or where it was over by then ([HomeUnread.Over]); nil for any other. Asked by [Coordinator.Launch] before it reads
-// what its box is given, which nobody would use.
+// twice as long, or by the log for a box sealed to move ([HomeUnread.Sealed]), or where it
+// was over by then ([HomeUnread.Over]); nil for any other. Asked by [Coordinator.Launch]
+// before it reads what its box is given, which nobody would use.
 func (c *Coordinator) lostAtLead(ctx context.Context, m *Manager, req LaunchRequest, opened PendingRun) error {
 	want := req.Session
 	if hostRecordsIn(m) == nil || want == nil || !want.Base || want.HomeUnread == nil {
@@ -66,10 +73,20 @@ func (c *Coordinator) lostAtLead(ctx context.Context, m *Manager, req LaunchRequ
 	if want.HomeUnread.Over {
 		return c.homeUnread(ctx, req, want.HomeUnread).err
 	}
+	keeper := keeperIn(m, req.Spec.Placement)
+	if want.HomeUnread.Sealed {
+		if c.kept.archives == nil || !c.takesLeft(keeper, opened) || opened.Base == nil || opened.Base.Session == nil {
+			return nil
+		}
+		if _, off := c.kept.archives.Sealing(ctx); off != "" {
+			return nil // RESTORED BY NONE NOW, wherever the log names it
+		}
+		unread := c.sealedUnread(ctx, req, opened.Base.Session.Turn, want.HomeUnread)
+		return unread.waits.said(unread.err)
+	}
 	if !want.HomeUnread.Waited {
 		return nil
 	}
-	keeper := keeperIn(m, req.Spec.Placement)
 	if !c.takesLeft(keeper, opened) || recordsHome(keeper, opened) == nil {
 		return nil
 	}

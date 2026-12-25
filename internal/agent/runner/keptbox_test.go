@@ -105,8 +105,6 @@ func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
 			want: func(s *runner.SessionContinuation) string { return s.Restored }},
 		"its sealed home unreadable": {d: runner.SessionDecision{Moved: executorkeep.BoxArchiveMissing, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Unsealed }},
-		"its node's restores busy": {d: runner.SessionDecision{Moved: executorkeep.BoxRestoreBusy, NewBox: true},
-			want: func(s *runner.SessionContinuation) string { return s.Unrestored }},
 		"no longer fitting": {d: runner.SessionDecision{Moved: executorkeep.BoxMismatch, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Mismatch }},
 		"its storage unreachable": {d: runner.SessionDecision{Moved: executorkeep.BoxClaimUnreachable, NewBox: true},

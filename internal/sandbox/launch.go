@@ -1391,6 +1391,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// until the row names the box, and restores another.
 	opening.box, opening.reused, opening.kept = box, reused, reused || took.box != nil && took.sealed == nil
 	opening.taken, opening.holds, opening.beside = took.taken, req.holds, took.beside
+	opening.sealed, opening.besideSealed = took.sealed, took.besideSealed
 	opening.waits = took.waits
 	if err != nil {
 		opening.unfit = dropped.changed()
@@ -1745,6 +1746,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}
 	req.handed.started(ctx)
 	c.dropBeside(ctx, m, took.beside)
+	if took.besideSealed != nil {
+		c.releaseSealed(ctx, *took.besideSealed, executorkeep.BoxReleaseUnstartable)
+	}
 
 	// WHICH JOB THIS IS, as the store opened it: the announcement is what a
 	// watcher pairs a start with its job's record by, and what a request for

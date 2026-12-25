@@ -682,8 +682,8 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 	if sealed := base.Sealed; sealed != nil {
 		// ITS HOME SEALED TO MOVE: the lead in a new box it is restored into,
 		// with the paths its scan removed as the box's own code named them;
-		// and the ones for a new box where another turn takes it first or its
-		// home cannot be read back.
+		// and the ones for a new box where another turn takes it first, its home
+		// cannot be read back or the launches that tried it failed.
 		restored := next
 		restored.Box = prompts.NextBoxRestored
 		for _, path := range sealed.LeftOut {
@@ -691,12 +691,12 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		}
 		restored.RemovedMore = sealed.LeftOutMore
 		out.Restored = prompts.BuildNextTurn(restored) + "\n\n" + fresh
-		taken, unsealed, unrestored, setupUnknown := next, next, next, next
+		taken, unsealed, unstartable, setupUnknown := next, next, next, next
 		taken.Box, unsealed.Box = prompts.NextBoxTaken, prompts.NextBoxUnsealed
-		unrestored.Box, setupUnknown.Box = prompts.NextBoxUnrestored, prompts.NextBoxSetupUnknown
+		unstartable.Box, setupUnknown.Box = prompts.NextBoxUnstartable, prompts.NextBoxSetupUnknown
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Unsealed = prompts.BuildNextTurn(unsealed) + "\n\n" + fresh
-		out.Unrestored = prompts.BuildNextTurn(unrestored) + "\n\n" + fresh
+		out.Unstartable = prompts.BuildNextTurn(unstartable) + "\n\n" + fresh
 		out.SetupUnknown = prompts.BuildNextTurn(setupUnknown) + "\n\n" + fresh
 	}
 	if base.KeptOn != "" {
@@ -2150,8 +2150,6 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Unreachable}
 			case d.Moved == executorkeep.BoxArchiveMissing:
 				handed = prompts.Prompt{Text: b.kept.Unsealed}
-			case d.Moved == executorkeep.BoxRestoreBusy:
-				handed = prompts.Prompt{Text: b.kept.Unrestored}
 			case d.Moved == executorkeep.BoxMismatch:
 				handed = prompts.Prompt{Text: b.kept.Mismatch}
 			case d.Moved == executorkeep.BoxSetupUnknown:

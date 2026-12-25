@@ -409,6 +409,15 @@ const runKeyPrefix = "run/"
 // conversation, waits aside under: freed when that run leaves [Holding].
 func RunKey(turn string) string { return runKeyPrefix + turn }
 
+// sealedPrefix begins a [SealedKey]. No conversation's key begins so: a source names itself
+// before its first colon.
+const sealedPrefix = "sealed/"
+
+// SealedKey is the key a message of conversation waits aside under while the box its last
+// turn left, sealed to move, cannot be restored ([ErrSealedWaits]). No run frees it: whoever
+// set it aside hands it back ([Coordinator.HandBack]).
+func SealedKey(conversation string) string { return sealedPrefix + conversation }
+
 // meetWordPrefix begins [MeetWordKey], a slash as in [runKeyPrefix].
 const meetWordPrefix = "meet-word/"
 
@@ -571,21 +580,22 @@ func (c *Coordinator) HandBackFrom(ctx context.Context, handle, turn string) (in
 	return c.handBackBut(ctx, handle, RunKey(turn), run.keptWakes())
 }
 
-// HoldForAside holds handle's inbox for a delivery that would wait aside
+// HoldForAside holds handle's inbox for a delivery that would wait aside under key
 // while the inbox holds as many aside as it keeps (internal/queue's MaxAside):
 // the mail behind it waits on the broker in order, as at the cap, until a
 // readmit hands some back or no run of the seat holds
 // ([Coordinator.readmitFreed]). The delivery's deferral stands meanwhile. A seat with
-// no run is held only for mail that waits for room, which its call hands back.
+// no run is held only for mail somebody else hands back: what waits for room, or on
+// the box its conversation left ([SealedKey]).
 //
 // full says whether the inbox still keeps no more, asked under the lock a
 // readmit lets the hold go under: a run leaving between the caller's own look
 // and this one hands everything back, and a hold taken after it has nothing
 // left to end it. False is an inbox with room again, not held.
-func (c *Coordinator) HoldForAside(ctx context.Context, handle string, full func() bool) bool {
+func (c *Coordinator) HoldForAside(ctx context.Context, handle, key string, full func() bool) bool {
 	c.mu.Lock()
 	still := full()
-	if still && (c.runs[handle].holding > 0 || c.room.seats[handle] != nil) {
+	if still && (c.runs[handle].holding > 0 || c.room.seats[handle] != nil || strings.HasPrefix(key, sealedPrefix)) {
 		c.asideFull[handle] = true
 	}
 	c.mu.Unlock()

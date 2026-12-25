@@ -63,6 +63,9 @@ type keptWait struct {
 	failed int
 	// both says a new box failed beside it as well.
 	both bool
+	// asks says the launch ended for nothing its conversation's sealed box is at fault for,
+	// so its message waits for it ([ErrSealedWaits]).
+	asks bool
 }
 
 // said is err with what becomes of the work in the box and of the next launch.
@@ -71,6 +74,8 @@ func (w *keptWait) said(err error) error {
 	switch {
 	case w == nil || err == nil:
 		return err
+	case w.asks:
+		return fmt.Errorf("%w: %w; %s, which the next launch tries again", ErrSealedWaits, err, kept)
 	case w.both:
 		return fmt.Errorf("%w; a new box failed as well, so %s, which the next launch tries again", err, kept)
 	case w.failed == 0:

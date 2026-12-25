@@ -486,7 +486,7 @@ var coordinatorEntries = map[string][]entryDrive{
 	"HoldForAside": {{
 		name: "a delivery that would wait aside on an inbox holding as many as it keeps",
 		call: func(t *testing.T, rig *coordRig) {
-			rig.coordinator.HoldForAside(t.Context(), "swe", func() bool { return true })
+			rig.coordinator.HoldForAside(t.Context(), "swe", AnyRunKey, func() bool { return true })
 		},
 	}},
 	"HandBack": {{

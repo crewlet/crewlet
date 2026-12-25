@@ -1315,18 +1315,17 @@ type SessionContinuation struct {
 	// gone; Replaced in every other box.
 	Base bool
 
-	// Taken, Elsewhere, Gone, Unsealed, Unrestored, Mismatch, Unreachable,
+	// Taken, Elsewhere, Gone, Unsealed, Mismatch, Unreachable,
 	// SetupUnknown and Unstartable are the run's prompt for a Base launch in a new box whose
 	// last turn's box another turn took first ([executorkeep.BoxTaken]), another
 	// node keeps ([executorkeep.BoxElsewhere]), whose home is gone
 	// ([executorkeep.BoxGone]), whose sealed home could not be read back
-	// ([executorkeep.BoxArchiveMissing]) or waited past the node's restores
-	// ([executorkeep.BoxRestoreBusy]), that no longer fits the launch
+	// ([executorkeep.BoxArchiveMissing]), that no longer fits the launch
 	// ([executorkeep.BoxMismatch]), whose storage no node could mount in time
 	// ([executorkeep.BoxClaimUnreachable]), that named no setup to bring back
 	// ([executorkeep.BoxSetupUnknown]), or that no launch could start a job in
 	// ([executorkeep.BoxUnstartable]): Replaced's, saying so. "" hands Replaced.
-	Taken, Elsewhere, Gone, Unsealed, Unrestored, Mismatch, Unreachable, SetupUnknown, Unstartable string
+	Taken, Elsewhere, Gone, Unsealed, Mismatch, Unreachable, SetupUnknown, Unstartable string
 
 	// Recreated is Brief where the box was made again over its home (a
 	// container made again, [executorkeep.BoxRecreated], or a kubernetes
@@ -1499,7 +1498,6 @@ type LaunchDecision struct {
 	// [executorkeep.BoxClaimUnreachable], handed [SessionContinuation.Unreachable],
 	// [executorkeep.BoxMismatch], handed [SessionContinuation.Mismatch],
 	// [executorkeep.BoxArchiveMissing], handed [SessionContinuation.Unsealed],
-	// [executorkeep.BoxRestoreBusy], handed [SessionContinuation.Unrestored],
 	// [executorkeep.BoxSetupUnknown], handed [SessionContinuation.SetupUnknown],
 	// or [executorkeep.BoxUnstartable], handed
 	// [SessionContinuation.Unstartable]; "" for every other brief.
@@ -2270,8 +2268,6 @@ func (c *Coordinator) continueBase(ctx context.Context, req LaunchRequest, opene
 		brief, moved = want.Unreachable, executorkeep.BoxClaimUnreachable
 	case req.keptLoss == executorkeep.BoxArchiveMissing && want.Unsealed != "":
 		brief, moved = want.Unsealed, executorkeep.BoxArchiveMissing
-	case req.keptLoss == executorkeep.BoxRestoreBusy && want.Unrestored != "":
-		brief, moved = want.Unrestored, executorkeep.BoxRestoreBusy
 	case req.keptLoss == executorkeep.BoxMismatch && want.Mismatch != "":
 		brief, moved = want.Mismatch, executorkeep.BoxMismatch
 	case req.keptLoss == executorkeep.BoxSetupUnknown && want.SetupUnknown != "":

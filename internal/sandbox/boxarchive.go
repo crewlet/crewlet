@@ -57,10 +57,16 @@ type BoxArchives interface {
 	// the row is gone.
 	Take(ctx context.Context, row executorkeep.BoxArchiveRow, by string) error
 
+	// Return gives row's box, as by read it before its take, back to the
+	// conversation's next turn, tries counted ([executorkeep.BoxArchiveRow.Tries]).
+	// A row by no longer holds is left, and no error.
+	Return(ctx context.Context, row executorkeep.BoxArchiveRow, by string, tries int) error
+
 	// Open streams row's archive, authenticated as it is read; provisional
 	// until io.EOF. A row whose object is gone is [ErrBoxArchiveMissing], and
 	// one that does not open as the row's, [ErrBoxArchiveCorrupt], at the call
-	// or at the Read that reaches the fault.
+	// or at the Read that reaches the fault; a store none of it came from,
+	// [ErrBoxArchiveUnanswered].
 	Open(ctx context.Context, row executorkeep.BoxArchiveRow) (io.ReadCloser, error)
 
 	// Release takes row off the log, for reason; a row already gone is no
@@ -77,6 +83,9 @@ var (
 	ErrBoxArchiveMissing = errors.New("sandbox: the sealed box's object is gone")
 	// ErrBoxArchiveCorrupt is a sealed box that does not open as its row's.
 	ErrBoxArchiveCorrupt = errors.New("sandbox: the sealed box does not open as its row's")
+	// ErrBoxArchiveUnanswered is a sealed box no byte of which came from the object
+	// store, which says nothing of the box.
+	ErrBoxArchiveUnanswered = errors.New("sandbox: the object store gave none of the sealed box")
 	// ErrBoxArchiveTooLarge is a home past [executorkeep.BoxArchiveMaxBytes]
 	// sealed.
 	ErrBoxArchiveTooLarge = errors.New("sandbox: the box is past the bound a sealed box is held to")

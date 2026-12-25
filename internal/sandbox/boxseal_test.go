@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -24,15 +25,20 @@ type sealedLog struct {
 	tooLarge bool
 	objects  map[string][]byte
 	rows     map[string]executorkeep.BoxArchiveRow
-	takenBy  map[string]string
 	released []string
+	// ended is the turns that are over, whose hold of a box is none.
+	ended map[string]bool
+	// readErr, takeErr and openErr fail that call, and breaksOff each object's read once
+	// some of it came; opened counts the opens.
+	readErr, takeErr, openErr, breaksOff error
+	opened                               int
 	// naming, where set, is called as a box is named, before it is.
 	naming func()
 }
 
 func newSealedLog() *sealedLog {
 	return &sealedLog{objects: map[string][]byte{}, rows: map[string]executorkeep.BoxArchiveRow{},
-		takenBy: map[string]string{}}
+		ended: map[string]bool{}}
 }
 
 func (l *sealedLog) Sealing(context.Context) (int64, string) {
@@ -74,33 +80,73 @@ func (l *sealedLog) Read(_ context.Context, _, turn string) (executorkeep.BoxArc
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	row, ok := l.rows[turn]
-	if !ok {
+	switch {
+	case l.readErr != nil:
+		return executorkeep.BoxArchiveRow{}, l.readErr
+	case !ok:
 		return executorkeep.BoxArchiveRow{}, ErrNoBoxArchive
 	}
 	return row, nil
 }
 
-// Take is the log's take as one turn's relaunch sees it: a box taken by
-// another turn is that turn's, one taken by this turn is taken again.
+// Take is the log's take: a box another live turn took is that turn's, one taken by this
+// turn is taken again, and each counts.
 func (l *sealedLog) Take(_ context.Context, row executorkeep.BoxArchiveRow, by string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, ok := l.rows[row.Turn]; !ok {
+	now, ok := l.rows[row.Turn]
+	switch {
+	case l.takeErr != nil:
+		return l.takeErr
+	case !ok:
 		return ErrNoBoxArchive
-	}
-	if holder := l.takenBy[row.Turn]; holder != "" && holder != by {
+	case now.TakenBy != "" && now.TakenBy != by && !l.ended[now.TakenBy]:
 		return ErrBoxArchiveTaken
 	}
-	l.takenBy[row.Turn] = by
+	now.TakenBy, now.Tries, now.Version = by, now.Tries+1, now.Version+1
+	l.rows[row.Turn] = now
 	return nil
+}
+
+// Return is the log's return: of a box another turn took, nothing.
+func (l *sealedLog) Return(ctx context.Context, row executorkeep.BoxArchiveRow, by string, tries int) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now, ok := l.rows[row.Turn]
+	if !ok || now.TakenBy != "" && now.TakenBy != by || ctx.Err() != nil {
+		return ctx.Err()
+	}
+	now.TakenBy, now.Tries, now.Version = "", tries, now.Version+1
+	l.rows[row.Turn] = now
+	return nil
+}
+
+// opens is how often an object was opened.
+func (l *sealedLog) opens() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.opened
+}
+
+// set changes what l answers.
+func (l *sealedLog) set(change func(l *sealedLog)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	change(l)
 }
 
 func (l *sealedLog) Open(_ context.Context, row executorkeep.BoxArchiveRow) (io.ReadCloser, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.opened++
 	body, ok := l.objects[row.Object.Key.String()]
-	if !ok {
+	switch {
+	case l.openErr != nil:
+		return nil, l.openErr
+	case !ok:
 		return nil, ErrBoxArchiveMissing
+	case l.breaksOff != nil:
+		return io.NopCloser(io.MultiReader(strings.NewReader(string(body[:1])), iotest.ErrReader(l.breaksOff))), nil
 	}
 	return io.NopCloser(strings.NewReader(string(body))), nil
 }
@@ -139,6 +185,10 @@ type sealingProvider struct {
 	hold       bool
 	began      chan struct{}
 	restoreErr error
+	// onRestored and onNew, where set, are handed each box a restore made, and each other
+	// one, as it is made ([newSealedRig]); restoring says a restore makes one now.
+	onRestored, onNew func(box *FakeSandbox)
+	restoring         bool
 	// gate, where set, holds each seal until it is closed, saying on began
 	// that it started, then seals as usual.
 	gate chan struct{}
@@ -178,7 +228,9 @@ func (p *sealingProvider) RestoreBox(ctx context.Context, spec Spec, _ []SetupSt
 	if restoreErr != nil {
 		return nil, restoreErr
 	}
+	p.restoring = true
 	box, err := p.Create(ctx, spec)
+	p.restoring = false
 	if err != nil {
 		return nil, err
 	}
@@ -186,6 +238,13 @@ func (p *sealingProvider) RestoreBox(ctx context.Context, spec Spec, _ []SetupSt
 	defer p.mu.Unlock()
 	p.restored[box.ID()] = string(body)
 	return box, nil
+}
+
+// restoreFails has every restore fail with err, nil for none.
+func (p *sealingProvider) restoreFails(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.restoreErr = err
 }
 
 func (p *sealingProvider) restoredFrom(box string) string {
@@ -521,10 +580,10 @@ func TestARestoreCutShortIsFinishedByItsTurnsRelaunch(t *testing.T) {
 // A SEALED BOX THAT CANNOT BE RESTORED IS RELEASED, its next turn in a new box
 // and told why: its object gone (`missing`), one that does not open as its row's
 // or that the untar refuses (`corrupt`), or this node's cached home not the one
-// it is held against (`mismatch`). A failure that may pass keeps it.
+// it is held against (`mismatch`). One that may be restored yet is not
+// ([TestTheThirdFailedRestoreMakesANewBoxBesideTheSealedOne]).
 //
-// Mutation: keep a corrupt box, or release one on a failure that may pass, and
-// this goes red.
+// Mutation: keep a corrupt box, and this goes red.
 func TestASealedBoxThatCannotBeRestoredIsReleased(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -538,7 +597,6 @@ func TestASealedBoxThatCannotBeRestoredIsReleased(t *testing.T) {
 		"refused by the untar": {fail: fmt.Errorf("%w: a fifo", errUntarRefused), release: "t2/corrupt",
 			counts: "fresh/archive_missing"},
 		"another cached home": {fail: ErrBoxBaseMismatch, release: "t2/mismatch", counts: "fresh/mismatch"},
-		"a disk full":         {fail: errors.New("no space left on device"), counts: "fresh/failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -611,11 +669,10 @@ func TestASecondSealWaitsForTheFirst(t *testing.T) {
 
 // A LAUNCH WAITS FOR ONE OF ITS NODE'S RESTORES, at most RestoreWait: one
 // freed while it waits restores its box; one that stays busy past the wait
-// starts it in a new box, handed the unrestored lead and counted
-// `restore_busy`, and releases the sealed box, which no later turn continues.
+// ends it, the sealed box neither taken nor released, for its message to wait.
 //
-// Mutation: restore past the node's restores, wait without bound, or keep the
-// sealed box, and this goes red.
+// Mutation: restore past the node's restores, wait without bound, take the box first or
+// start in a new one, and this goes red.
 func TestALaunchWaitsForOneOfItsNodesRestoresAtMostTheWait(t *testing.T) {
 	t.Parallel()
 	for name, freed := range map[string]bool{"freed while it waits": true, "busy past the wait": false} {
@@ -641,30 +698,22 @@ func TestALaunchWaitsForOneOfItsNodesRestoresAtMostTheWait(t *testing.T) {
 				if freed {
 					release()
 				}
-				if err := <-launched; err != nil {
-					t.Fatalf("launching t3: %v", err)
-				}
+				err = <-launched
 				waited := time.Since(began)
-				from := provider.restoredFrom(rig.get("t3").SandboxID)
-				started := rig.runner.Started()
-				brief := started[len(started)-1].Brief
-				counted := meter.said()
-				if freed {
-					if from != "home of "+kept.Box || waited >= RestoreWait || counted[len(counted)-1] != "restored/" {
-						t.Errorf("a launch whose restore freed after %v ran in a box restored from %q, counted %v; "+
-							"want the sealed home", waited, from, counted)
+				if !freed {
+					if left, _ := sealed.row("t2"); !errors.Is(err, ErrSealedWaits) || waited != RestoreWait ||
+						left.Tries != 0 || left.TakenBy != "" || len(sealed.releases()) != 0 {
+						t.Errorf("a launch waiting %v on busy restores ended with %v, the sealed box %+v, released %v; "+
+							"want it over after %v, the box untouched", waited, err, left, sealed.releases(), RestoreWait)
 					}
+					release()
 					return
 				}
-				if from != "" || waited != RestoreWait || counted[len(counted)-1] != "fresh/restore_busy" ||
-					brief != "your last turn's box waited past the node's restores, then the fresh brief" {
-					t.Errorf("a launch waiting %v on busy restores ran in a box restored from %q, counted %v, "+
-						"handed %q; want a new box after %v, told so", waited, from, counted, brief, RestoreWait)
+				from, counted := provider.restoredFrom(rig.get("t3").SandboxID), meter.said()
+				if err != nil || from != "home of "+kept.Box || waited >= RestoreWait || counted[len(counted)-1] != "restored/" {
+					t.Errorf("a launch whose restore freed after %v = %v, in a box restored from %q, counted %v; "+
+						"want the sealed home", waited, err, from, counted)
 				}
-				if got := sealed.releases(); !slices.Equal(got, []string{"t2/restore_busy"}) {
-					t.Errorf("the sealed box was released %v, want once, restore_busy", got)
-				}
-				release()
 			})
 		})
 	}
