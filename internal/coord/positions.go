@@ -157,10 +157,14 @@ type PositionRegister interface {
 	PutPositions(ctx context.Context, p NodePositions) error
 
 	// Positions reads every node's row, each with the instant the store took
-	// it ([NodePositions.StoredAt]). The whole register, because every caller
-	// wants it (the trim's minimum, the fleet view, a donor search); per-node
+	// it ([NodePositions.StoredAt]). The whole register, because most callers
+	// want it (the trim's minimum, the fleet view, a donor search); per-node
 	// reads would be N round trips for one answer.
 	Positions(ctx context.Context) ([]NodePositions, error)
+
+	// PositionsOf reads one node's row, false where the register has none: what a write
+	// that names one node asks, which may not wait on a listing.
+	PositionsOf(ctx context.Context, nodeID string) (NodePositions, bool, error)
 }
 
 // MaxEngineVersionBytes bounds the engine version a row names: a release's

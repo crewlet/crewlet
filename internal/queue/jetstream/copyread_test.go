@@ -235,6 +235,14 @@ func TestACopyReadAnswersWhatTheLeaderHoldsAndNothingElse(t *testing.T) {
 		t.Errorf("the newest on copyread.b, its every message removed = (%d, %t, %v), want none",
 			seq, found, err)
 	}
+	for from, want := range map[uint64]uint64{0: 1, 1: 1, 2: 3, 4: 0} {
+		if next, err := c.nextOn(ctx, "copyread.*", from); err != nil || next.place.Seq != want {
+			t.Errorf("the first message on copyread.* from %d = %+v, %v, want %d", from, next, err, want)
+		}
+	}
+	if next, err := c.nextOn(ctx, "copyread.c", 0); err != nil || next.place.Seq != 3 {
+		t.Errorf("the first message on copyread.c = %+v, %v, want 3", next, err)
+	}
 	// A NEWER MESSAGE ON THE SUBJECT is the subject's newest, and never the
 	// message a removed sequence held.
 	copyPublish(t, q, "copyread.b", 5)

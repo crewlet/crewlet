@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 )
 
 // AN EVICTION IS WRITTEN TO THIS LOG BY ITS OWN GATE WRITER, AND READ BACK FROM
@@ -26,13 +27,13 @@ func TestAnEvictionIsWrittenToThisLogAndReadBackFromIt(t *testing.T) {
 	r := newWriteRound(t, agents())
 	operator := chatlet.Actor{Handle: "founder", Kind: chatlet.AuthorOperator,
 		OperatorID: "founder"}
-	// AND THE SAME STANDING READ OFF THE LOG ITSELF ([statelog.EvictedOnLog]),
+	// AND THE SAME STANDING READ OFF THE LOG ITSELF ([statelog.Standings]),
 	// which is how a node a peer re-anchored past sees an eviction its
 	// stopped applier never reaches.
 	onLog := func(want bool) {
 		t.Helper()
-		evicted, found, err := statelog.EvictedOnLog(t.Context(), chatlet.Domain{},
-			chatlet.Domain{}.Stream(), statelog.StandingOf(r.log, r.verifier), "node-b")
+		evicted, found, err := statelogtest.OnLog(t.Context(), chatlet.Domain{},
+			statelog.StandingOf(r.log, r.verifier), "node-b")
 		if err != nil || !found || evicted != want {
 			t.Fatalf("node-b's standing read off the log = evicted %v, found %v (%v), "+
 				"want evicted %v", evicted, found, err, want)

@@ -320,7 +320,7 @@ func (t tables) setDerivation(ctx context.Context, tx *sql.Tx, v int) error {
 // write the derivation: it re-derives no rows, so a created row takes zero,
 // "unknown" ([tables.derivation]).
 func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
-	from, keeps uint32, staleAfter uint64, now time.Time) error {
+	from, keeps uint32, staleAfter uint64, takenOver []takenGate, now time.Time) error {
 
 	p := cp.At
 	// A CREATED ROW STARTS WITH NO APPLIED FIELD (no row means nothing
@@ -345,7 +345,7 @@ func (t tables) reanchorCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint,
 		return fmt.Errorf("statelog: write the reanchored cursor at %s: %w", p, err)
 	}
 	return t.writeReanchor(ctx, tx, reanchorRow{opened: p.Generation, from: from, staleAfter: staleAfter,
-		openerSeq: cp.Opener.Seq, openerAt: cp.Opener.StoredAt}, keeps)
+		openerSeq: cp.Opener.Seq, openerAt: cp.Opener.StoredAt, takenOver: takenOver}, keeps)
 }
 
 // advanceAnchor records that this node consumed a record at p on subject,

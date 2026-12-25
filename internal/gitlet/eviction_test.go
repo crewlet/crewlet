@@ -5,12 +5,13 @@ import (
 
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 )
 
 // AN EVICTION IS WRITTEN TO THIS LOG BY ITS OWN STORE, AND READ BACK FROM THIS
 // LOG'S OWN ROWS: install, lift, install again. The trim counts this log's
 // nodes, so without its own gate an evicted node would pin its floor for ever; [gitlet.Domain.Evictions] (what the
-// trim reads) and [statelog.EvictedOnLog] (what a re-anchored node reads)
+// trim reads) and [statelog.Standings] (what a re-anchored node reads)
 // after each step are the contract.
 func TestAnEvictionIsWrittenToThisLogAndReadBackFromIt(t *testing.T) {
 	t.Parallel()
@@ -31,8 +32,8 @@ func TestAnEvictionIsWrittenToThisLogAndReadBackFromIt(t *testing.T) {
 	}
 	onLog := func(want bool) {
 		t.Helper()
-		evicted, found, err := statelog.EvictedOnLog(t.Context(), gitlet.Domain{},
-			gitlet.Domain{}.Stream(), statelog.StandingOf(n.log, testVerifier(t)), "node-b")
+		evicted, found, err := statelogtest.OnLog(t.Context(), gitlet.Domain{},
+			statelog.StandingOf(n.log, testVerifier(t)), "node-b")
 		if err != nil || !found || evicted != want {
 			t.Fatalf("node-b's standing read off the log = evicted %v, found %v (%v), "+
 				"want evicted %v", evicted, found, err, want)

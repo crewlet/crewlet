@@ -112,6 +112,7 @@ artifactsdomain.Eviction.evicted_at
 artifactsdomain.Eviction.evicted_by
 artifactsdomain.Eviction.node_id
 artifactsdomain.Eviction.readmitted
+artifactsdomain.Eviction.stands
 artifactsdomain.FolderCreatePayload.authority
 artifactsdomain.FolderCreatePayload.folders
 artifactsdomain.FolderCreatePayload.max_children
@@ -295,10 +296,25 @@ op trash
 op trimmed
 op unpin
 op unshare
+statelog.CarriedEviction.at
+statelog.CarriedEviction.by
+statelog.CarriedEviction.lost
+statelog.CarriedEviction.node
+statelog.CarriedEviction.older
+statelog.DecidedGates.back
+statelog.DecidedGates.evicted
+statelog.DecidedGates.since
+statelog.DecidedGates.through
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+statelog.PeerStands.generation
+statelog.PeerStands.opener_seq
+statelog.PeerStands.opener_stored_at
+statelog.PeerStands.seq
+statelog.PeerStands.stored_at
+statelog.PeerStands.stream_created_at
 statelog.Position.generation
 statelog.Position.seq
 statelog.Position.stream

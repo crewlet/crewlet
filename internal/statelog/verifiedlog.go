@@ -28,7 +28,7 @@ type VerifiedLog struct {
 
 // VerifiedReader is a [LogReader] whose At answers each record's BODY, what
 // every reader that decodes straight off the log must be handed
-// ([EvictedOnLog], [GenerationOpeners], [OwnGeneration], [UnheldTail], a
+// ([Standings], [GenerationOpeners], [OwnGeneration], [UnheldTail], a
 // reanchor's [ReanchorStream]).
 //
 // Only a [VerifiedLog], or a type embedding one, satisfies it: the unexported

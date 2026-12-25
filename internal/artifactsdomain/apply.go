@@ -448,31 +448,10 @@ func (a *Applier) applyEviction(ctx context.Context, tx *sql.Tx, c applyContext)
 	if !ok || e.NodeID == "" {
 		return 0, fmt.Errorf("artifactsdomain: the eviction at %s names no node", c.position)
 	}
-	var res sql.Result
 	if e.Readmitted {
-		res, err = tx.ExecContext(ctx, `
-			UPDATE artifacts_evictions SET readmitted_position = ?, version = ?
-			WHERE node_id = ? AND version < ?`, c.packed, c.packed, e.NodeID, c.packed)
-	} else {
-		// A SECOND EVICTION CLEARS THE READMISSION, so the evicted,
-		// readmitted, evicted sequence reads as three facts.
-		res, err = tx.ExecContext(ctx, `
-			INSERT INTO artifacts_evictions
-				(node_id, at, by, from_position, readmitted_position, version)
-			VALUES (?, ?, ?, ?, NULL, ?)
-			ON CONFLICT (node_id) DO UPDATE SET
-				at = excluded.at, by = excluded.by,
-				from_position = excluded.from_position,
-				readmitted_position = NULL, version = excluded.version
-			WHERE excluded.version > artifacts_evictions.version`,
-			e.NodeID, c.at(), e.EvictedBy, c.packed, c.packed)
+		return evictions.Readmit(ctx, tx, c.position, e.NodeID, c.brokerAt)
 	}
-	if err != nil {
-		return 0, fmt.Errorf("artifactsdomain: apply the eviction of %s at %s: %w",
-			e.NodeID, c.position, err)
-	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	return evictions.Evict(ctx, tx, c.position, e.NodeID, e.EvictedBy, c.brokerAt)
 }
 
 // applyGeneration writes a reanchor's audit row, create-only.
@@ -498,7 +477,8 @@ func (a *Applier) applyGeneration(ctx context.Context, tx *sql.Tx, c applyContex
 			g.Generation, c.position, err)
 	}
 	n, _ := res.RowsAffected()
-	return int(n), nil
+	carried, err := evictions.Carry(ctx, tx, c.position, g.Gates)
+	return int(n) + carried, err
 }
 
 // ---- the history row every artifact record writes ----------------------- //

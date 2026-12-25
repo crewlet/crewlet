@@ -194,6 +194,56 @@ func TestAnEmptySubjectIsAFactRatherThanAnError(t *testing.T) {
 	}
 }
 
+// ONE KIND'S RECORDS ARE WALKED IN THE LOG'S ORDER, past what a trim removed and the
+// other kinds between, on a member's own connection and across a leaf's link; and the log
+// says which stream it is beside its ends.
+//
+// Mutation: answer the newest on the filter, or the next record of any kind.
+func TestOneKindsRecordsAreWalkedInOrder(t *testing.T) {
+	t.Parallel()
+	for name, leaf := range map[string]bool{"on a member's own connection": false, "across a leaf's link": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := domainQueue(t, probeDomain())
+			q.link.leaf = leaf
+			log, err := q.DomainLog(t.Context(), probeDomain().Name)
+			if err != nil {
+				t.Fatalf("open the log: %v", err)
+			}
+			for i, kind := range []string{"gate.a", "gate.b", "object.a", "gate.a", "object.b"} {
+				if _, _, err := log.Append(t.Context(), "crewlet.probe.log."+kind, fmt.Sprint("op-", i), nil, []byte("x")); err != nil {
+					t.Fatalf("append %s: %v", kind, err)
+				}
+			}
+			if err := log.Purge(t.Context(), 2); err != nil {
+				t.Fatalf("Purge: %v", err)
+			}
+			var walked []uint64
+			for from := uint64(1); ; {
+				seq, found, err := log.Next(t.Context(), "crewlet.probe.log.gate.>", from)
+				if err != nil {
+					t.Fatalf("Next from %d: %v", from, err)
+				}
+				if !found {
+					break
+				}
+				walked, from = append(walked, seq), seq+1
+			}
+			if want := []uint64{2, 4}; !slices.Equal(walked, want) {
+				t.Errorf("walked %v, want %v", walked, want)
+			}
+			stats, err := log.Stats(t.Context())
+			if err != nil {
+				t.Fatalf("Stats: %v", err)
+			}
+			created, first, last, err := log.Span(t.Context())
+			if err != nil || !created.Equal(stats.CreatedAt) || created.IsZero() || first != 2 || last != 5 {
+				t.Errorf("Span = (%v, %d, %d, %v), want (%v, 2, 5)", created, first, last, err, stats.CreatedAt)
+			}
+		})
+	}
+}
+
 // A CONDITIONAL APPEND IS ARBITRATED BY THE BROKER, and a nil expectation is
 // none at all: zero is a real one, "this subject holds nothing", and taking
 // one for the other costs a silent lost update rather than a refused write.

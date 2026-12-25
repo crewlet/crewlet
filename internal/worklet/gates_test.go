@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -243,20 +244,20 @@ func TestAReadmissionIsTheInverseCommitOnThisLog(t *testing.T) {
 		}
 		return false, false
 	}
-	// AND THE SAME STANDING READ OFF THE LOG ITSELF ([statelog.EvictedOnLog]),
+	// AND THE SAME STANDING READ OFF THE LOG ITSELF ([statelog.Standings]),
 	// which is how a node a peer re-anchored past sees an eviction its
 	// stopped applier never reaches.
 	onLog := func(node string, want bool) {
 		t.Helper()
-		evicted, found, err := statelog.EvictedOnLog(t.Context(), worklet.Domain{},
-			worklet.Domain{}.Stream(), statelog.StandingOf(r.log, r.verifier), node)
+		evicted, found, err := statelogtest.OnLog(t.Context(), worklet.Domain{},
+			statelog.StandingOf(r.log, r.verifier), node)
 		if err != nil || !found || evicted != want {
 			t.Fatalf("%s's standing read off the log = evicted %v, found %v (%v), "+
 				"want evicted %v", node, evicted, found, err, want)
 		}
 	}
-	if _, found, err := statelog.EvictedOnLog(t.Context(), worklet.Domain{},
-		worklet.Domain{}.Stream(), statelog.StandingOf(r.log, r.verifier), "node-b"); err != nil || found {
+	if _, found, err := statelogtest.OnLog(t.Context(), worklet.Domain{},
+		statelog.StandingOf(r.log, r.verifier), "node-b"); err != nil || found {
 		t.Fatalf("a node never gated has a standing on the log: found %v, %v", found, err)
 	}
 

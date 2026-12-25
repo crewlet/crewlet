@@ -17,6 +17,7 @@ assistantdomain.Eviction.evicted_at
 assistantdomain.Eviction.evicted_by
 assistantdomain.Eviction.node_id
 assistantdomain.Eviction.readmitted
+assistantdomain.Eviction.stands
 assistantdomain.FileRecorded.content_key
 assistantdomain.FileRecorded.file
 assistantdomain.FileRecorded.hash
@@ -154,10 +155,25 @@ op turn_closed
 op turn_opened
 op turn_parked
 op turn_resumed
+statelog.CarriedEviction.at
+statelog.CarriedEviction.by
+statelog.CarriedEviction.lost
+statelog.CarriedEviction.node
+statelog.CarriedEviction.older
+statelog.DecidedGates.back
+statelog.DecidedGates.evicted
+statelog.DecidedGates.since
+statelog.DecidedGates.through
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+statelog.PeerStands.generation
+statelog.PeerStands.opener_seq
+statelog.PeerStands.opener_stored_at
+statelog.PeerStands.seq
+statelog.PeerStands.stored_at
+statelog.PeerStands.stream_created_at
 wire.CardKind brief
 wire.CardKind entity
 wire.CardKind error

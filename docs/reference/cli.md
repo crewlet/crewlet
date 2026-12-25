@@ -2221,7 +2221,9 @@ one row per node per domain, and this node's replica line. `TRIM FLOOR` is
 `unreadable` where the floor register could not be read; the watermark block
 says which instead of listing terms. Each node row carries its position's
 generation (`GEN`); a position from a generation the log has left prints
-`left gen N` (or `ahead gen N`) in place of a lag; a node that reported its log diverged at its
+`left gen N` (or `ahead gen N`) in place of a lag. On a log that was built again the stream decides, not the
+number: rows of the deleted one print `left`, and to a node with such rows every node on the new one prints
+`ahead`. While the log can't be read, a node on another stream than this one's prints `-`. A node that reported its log diverged at its
 checkpoint is marked `LOG DIVERGED`. Above the node rows, `LOGS THAT LOST RECORDS`
 lists every log this node finds has lost records some node's rows hold, as after a broker restored from
 an older copy, with how far each node's rows reach on it and which reach furthest; it is absent when
@@ -2663,7 +2665,8 @@ A same-stream log that reaches the checkpoint, holding there the record the
 checkpoint names and the record of this node's last reanchor, and continues in
 no abandoned generation, is none of these:
 the verb prints that there is nothing to re-anchor. The answer names the case and the sequence the checkpoint went to, and,
-with `-discard`, the newest record it discarded.
+with `-discard`, the newest record it discarded, and with `-force`, every node
+whose rows it went past.
 
 `-discard` is separate from `-force`: `-force` says the
 fleet cannot be asked who is most caught up, which says nothing about what a
@@ -2687,14 +2690,16 @@ toward neither this rule nor the next. Otherwise only the most caught-up node
 on the stream its rows came from may run it, among the peers holding history
 the log does not (a peer whose checkpoint record the log holds is not weighed), and the refusal names the peer further along; `-force`
 overrides that rule, and
-an unreadable positions register, and never a re-anchored peer. It never
+an unreadable positions register. It overrides a re-anchored peer only on a log
+that was [built again and has lost its first records since](../guides/retention.md#evicting-a-peer-from-a-log-that-was-built-again),
+where the refusal says so. It never
 opens a generation another node already opened: if a peer got there first,
 the verb reads its record back, names it, and commits nothing.
 
 It also refuses while a peer has already re-anchored **another** of those logs,
 and says what to do instead: the other nodes adopt one node's database whole,
 so two nodes that each re-anchored a log could adopt from neither. `-force`
-does not override this, and an evicted peer does not count.
+overrides this in that one case too, and an evicted peer does not count.
 
 Without `-confirm` it also prints `LOGS THAT LOST RECORDS`: every log that some
 node's rows are past, or hold another history than, with how far each node's

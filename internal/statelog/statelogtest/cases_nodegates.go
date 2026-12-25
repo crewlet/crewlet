@@ -1,6 +1,9 @@
 package statelogtest
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -97,10 +100,65 @@ func NodeGates(c Candidate) error {
 					"the publisher refuses a node gate whose record is not one, so "+
 					"the gesture that unpins a log a gone node filled could never "+
 					"be written", name, label))
+			case c.Domain.ClaimsIdentity():
+				errs = append(errs, laterGate(c.Domain, label, payload))
 			}
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// laterGate certifies that a domain reads its own gate off the log with a key that a later
+// build put beside its own, as an older build reads one that says where the node stood
+// ([statelog.PeerStands]). Refused there, a rolling upgrade would stop every older node at the
+// first eviction a newer one makes.
+func laterGate(d statelog.Domain, label string, payload []byte) error {
+	probe, probes := d.(statelog.EvictionProbe)
+	if !probes {
+		return nil // said above
+	}
+	var record any
+	if err := json.Unmarshal(payload, &record); err != nil {
+		return fmt.Errorf("%s: %s is no JSON: %w", d.Name(), label, err)
+	}
+	if !growGates(record) {
+		return fmt.Errorf("%s: %s names no instant and nobody, so this case added its key nowhere", d.Name(), label)
+	}
+	grown, err := json.Marshal(record)
+	if err != nil {
+		return fmt.Errorf("%s: encode %s with a later build's key: %w", d.Name(), label, err)
+	}
+	want, err := probe.Evicts(payload)
+	if err != nil {
+		return fmt.Errorf("%s: read %s off the log: %w", d.Name(), label, err)
+	}
+	got, err := probe.Evicts(grown)
+	if err != nil || got.By != want.By || got.Evicts != want.Evicts {
+		return fmt.Errorf("%s reads %s as %+v (%w) once it holds a key a later build added, want %+v", d.Name(),
+			label, got, err, want)
+	}
+	return nil
+}
+
+// growGates adds a key nobody declares to every object of value that says when a node was
+// evicted, or by whom, reporting whether there was one.
+func growGates(value any) bool {
+	grew := false
+	switch v := value.(type) {
+	case map[string]any:
+		for _, inner := range v {
+			grew = growGates(inner) || grew
+		}
+		_, at := v["evicted_at"]
+		if _, by := v["by"]; at || by {
+			v["a_later_build"], grew = map[string]any{"says": 1}, true
+		}
+	case []any:
+		for _, inner := range v {
+			grew = growGates(inner) || grew
+		}
+	}
+	return grew
 }
 
 // GateNodeGates certifies, over a gating domain's own records, that exactly its
@@ -217,11 +275,19 @@ func (b bent) EvictionSubject(node string) statelog.Subject {
 	return statelog.Subject{}
 }
 
-func (b bent) Evicts(payload []byte) (bool, error) {
+func (b bent) Generations() statelog.GenerationEncoder {
+	return b.Domain.(statelog.EvictionProbe).Generations()
+}
+
+func (b bent) SetEvictions(ctx context.Context, tx *sql.Tx, stream string, evicted []statelog.EvictionRow) error {
+	return b.Domain.(statelog.EvictionProbe).SetEvictions(ctx, tx, stream, evicted)
+}
+
+func (b bent) Evicts(payload []byte) (statelog.NodeGate, error) {
 	if probe, ok := b.Domain.(statelog.EvictionProbe); ok {
 		return probe.Evicts(payload)
 	}
-	return false, fmt.Errorf("%s reads no node gate off its log", b.Name())
+	return statelog.NodeGate{}, fmt.Errorf("%s reads no node gate off its log", b.Name())
 }
 
 // applyGateAsNodeGate answers the node-gate question with the apply gate's

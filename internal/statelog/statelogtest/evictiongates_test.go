@@ -36,7 +36,6 @@ func TestTheEvictionGateFamilyPassesAWindowGatedControl(t *testing.T) {
 // applier wrote.
 func windowControl() statelogtest.EvictionGateCandidate {
 	c := control()
-	c.Applier = windowApplier{}
 	return statelogtest.EvictionGateCandidate{
 		Candidate: c,
 		Reader:    func(db store.ReplicatedReader) statelog.Gates { return windowGates{db} },
@@ -77,18 +76,6 @@ func windowGate(node, writer, opID string, readmit bool) ([]byte, error) {
 		},
 		Node: node, Readmit: readmit,
 	})
-}
-
-// windowApplier is the control's applier with the eviction window gated: a
-// record whose writer is evicted at its position applies nowhere.
-type windowApplier struct{ controlApplier }
-
-func (windowApplier) Gated(ctx context.Context, tx *sql.Tx, rec statelog.Record) (statelog.Reason, bool, error) {
-	held, err := windowHolds(ctx, tx, rec.Writer, rec.Position)
-	if err != nil || !held {
-		return "", false, err
-	}
-	return statelog.ReasonEvicted, true, nil
 }
 
 // windowGates is the publisher's side of the same window, over the rows the

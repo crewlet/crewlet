@@ -146,7 +146,7 @@ func Declaration(c Candidate) []error {
 			"caller's write would change every record: answer with RecordFields.Clone", name)
 	}
 	stated := slices.DeleteFunc(slices.Clone(fields), func(f statelog.VersionedField) bool { return f.Retired })
-	if len(stated) != 0 && c.Carrying == nil {
+	if len(stated) != 0 && !c.carries(stated) {
 		add("%s declares %d versioned field(s) and no record carrying one — the "+
 			"stamp is certified by encoding a record that carries each field, so "+
 			"a table without Carrying is a table nothing checks the paths of",

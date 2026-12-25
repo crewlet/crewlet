@@ -754,6 +754,7 @@ func strandingEvents() []strandingEvent {
 				running := e.core.Load().log.Domain(worklet.Domain{}.Name())
 				spec := running.spec
 				mustEvict(t, e, "a write before the rebuild", "op-before", "node-x")
+				saysItReads(t, e, running, "a-counted-peer")
 				rebuildLog(t, js, spec)
 				e.core.Load().log.publishPositions(t.Context())
 				view, err := e.ReanchorStatus(t.Context(), spec.Name)

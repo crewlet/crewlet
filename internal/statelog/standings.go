@@ -1,0 +1,368 @@
+package statelog
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/store"
+)
+
+// Standings reads nodes' standing on one log beside this node's own rows of it, for one
+// question: the rows are read once, when it is made.
+//
+// THE ROWS ANSWER FOR A GATE THEY SETTLED: the last one on a node's subject can apply
+// nowhere, so where they read past it, or a reanchor of theirs voids it, found is false. One
+// they have not read counts where its writer stood as it wrote it, in the log's order.
+//
+// ON A LOG BUILT AGAIN the rows know nothing, and the gates are read in the log's order
+// ([gateReader.fold]). Once a generation record stands on it, or on any other past what the
+// rows read, THAT LOG ALONE SAYS WHO IS EVICTED ([Standings.folded]).
+type Standings struct {
+	gates gateReader
+	gated bool
+
+	// cp and reanchors are the rows' own, on the stream the log is now where rebuilt is
+	// false; held is false where there are none.
+	cp        Checkpoint
+	reanchors reanchorRows
+	held      bool
+	rebuilt   bool
+
+	// fold is the log's gates in its order, nil until they are read. over is whether they are
+	// taken over the rows ([Standings.folded]), and asked whether that is known.
+	fold  *foldedGates
+	over  bool
+	asked bool
+
+	// db and tables read which records these rows consumed ([Standings.settled]).
+	db     ReadEstate
+	tables tables
+
+	// rows lists the evictions these rows hold.
+	rows func(ctx context.Context) ([]EvictionRow, error)
+}
+
+// evictionLister is a domain that lists the evictions its rows hold, as each that keeps an
+// eviction gate does.
+type evictionLister interface {
+	Evictions(ctx context.Context, db store.ReplicatedReader) ([]EvictionRow, error)
+}
+
+// NewStandings reads what db's rows know of domain d's log, the one spec names and log
+// reads. db is zero for a reader with no rows of it, which takes the log's word.
+func NewStandings(ctx context.Context, d Domain, spec StreamSpec, log StandingLog,
+	db store.ReplicatedReader) (*Standings, error) {
+
+	s := &Standings{}
+	if s.gates, s.gated = gateReaderOf(d, spec, log); !s.gated || db.IsZero() {
+		return s, nil
+	}
+	var err error
+	if s.cp, s.reanchors, s.held, err = reanchoredCheckpoint(ctx, db, spec.Name); err != nil || !s.held {
+		return s, err
+	}
+	created, _, _, err := log.Span(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("statelog: read which stream %s is: %w", spec.Name, err)
+	}
+	s.rebuilt = IdentityOf(s.cp.KeyedTo, created, true) == StreamRecreated
+	s.db, s.tables = db, tables{stream: spec.Name}
+	s.rows = func(ctx context.Context) ([]EvictionRow, error) {
+		lister, lists := d.(evictionLister)
+		if !lists {
+			return nil, fmt.Errorf("statelog: %s keeps an eviction gate and lists no evictions", d.Name())
+		}
+		return lister.Evictions(ctx, db)
+	}
+	return s, nil
+}
+
+// Evicted is node's standing on the log: true for an eviction and false for a readmission,
+// or for a node that a log which answers alone says nothing of. found is false where the rows
+// answer instead: the log holds no word of node, or one the rows settled, or the domain keeps
+// no eviction gate.
+func (s *Standings) Evicted(ctx context.Context, node string) (evicted, found bool, err error) {
+	word, found, err := s.word(ctx, node)
+	return word.evicts, found, err
+}
+
+// EvictedAt is the broker's instant of the eviction of node that is the log's last word on
+// it, on the deleted log for one a generation record carries, and zero where that is none or
+// a readmission.
+func (s *Standings) EvictedAt(ctx context.Context, node string) (time.Time, error) {
+	word, found, err := s.word(ctx, node)
+	if err != nil || !found || !word.evicts {
+		return time.Time{}, err
+	}
+	return word.at, nil
+}
+
+// InForce is the evictions in force on the log, where rows are what this node's hold: rows
+// themselves but where [Standings.word] takes the log's word over them.
+func (s *Standings) InForce(ctx context.Context, rows []EvictionRow) ([]EvictionRow, error) {
+	gates, err := s.folded(ctx)
+	if err != nil || gates == nil {
+		return rows, err
+	}
+	held, nodes := map[string]EvictionRow{}, map[string]bool{}
+	for _, row := range rows {
+		held[row.NodeID], nodes[row.NodeID] = row, true
+	}
+	for _, e := range gates.events {
+		if !e.opens {
+			nodes[e.node] = true
+		}
+	}
+	for _, word := range gates.standing {
+		nodes[word.node] = true
+	}
+	var out []EvictionRow
+	for _, node := range slices.Sorted(maps.Keys(nodes)) {
+		word, found, err := s.word(ctx, node)
+		row, has := held[node]
+		switch {
+		case err != nil:
+			return nil, err
+		case found && word.evicts:
+			out = append(out, EvictionRow{NodeID: node, At: word.at, By: word.by,
+				From: uint64(Position{Stream: s.gates.stream, Generation: word.gen, Seq: word.seq}.Packed())})
+		case !found && has:
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+// Rebuilt is what a log says of the generations opened on it and of the gates it
+// can no longer place.
+type Rebuilt struct {
+	// Dropped is the generations whose record applies nowhere, its writer evicted at it.
+	Dropped []uint32
+
+	// Trimmed is whether the log lost its beginning since, and Unplaced the nodes whose last
+	// eviction there then releases nobody. Lasting is those among them whose eviction is
+	// stamped generation 0, which no reanchor makes void: one made here applies it.
+	Trimmed           bool
+	Unplaced, Lasting []string
+}
+
+// Rebuilt says of a log that was not built again under these rows only what is Dropped.
+func (s *Standings) Rebuilt(ctx context.Context) (Rebuilt, error) {
+	if !s.gated || !s.held {
+		return Rebuilt{}, nil
+	}
+	if !s.rebuilt {
+		if unread, err := s.unreadOpener(ctx); err != nil || !unread {
+			return Rebuilt{}, err
+		}
+	}
+	gates, err := s.ordered(ctx)
+	if err != nil {
+		return Rebuilt{}, err
+	}
+	if !s.rebuilt {
+		return Rebuilt{Dropped: slices.Sorted(maps.Keys(gates.dropped))}, nil
+	}
+	out := Rebuilt{Dropped: slices.Sorted(maps.Keys(gates.dropped)), Trimmed: !gates.whole,
+		Unplaced: slices.Sorted(maps.Keys(gates.unplaced))}
+	for _, node := range out.Unplaced {
+		if gates.unplaced[node] == 0 {
+			out.Lasting = append(out.Lasting, node)
+		}
+	}
+	return out, nil
+}
+
+// folded is the gates of a log built again, or of one that holds a generation record these
+// rows have not read, and nil on any other. THAT RECORD OVERRULES THEM: it carries the
+// evictions of a deleted log ([DecidedGates.Evicted]) and makes gates void, and the rows of a
+// node left behind, or of the one that wrote it and has yet to apply it, know of neither.
+func (s *Standings) folded(ctx context.Context) (*foldedGates, error) {
+	if !s.gated || !s.held {
+		return nil, nil
+	}
+	if !s.asked {
+		over := s.rebuilt
+		if !over {
+			unread, err := s.unreadOpener(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if unread {
+				gates, err := s.ordered(ctx)
+				if err != nil {
+					return nil, err
+				}
+				read, err := s.settled(ctx, gates.opener)
+				if err != nil {
+					return nil, err
+				}
+				over = gates.opened >= s.cp.At.Generation && !read
+			}
+		}
+		s.over, s.asked = over, true
+	}
+	if !s.over {
+		return nil, nil
+	}
+	return s.ordered(ctx)
+}
+
+// ordered is the log's gates in its order, read once.
+func (s *Standings) ordered(ctx context.Context) (*foldedGates, error) {
+	if s.fold == nil {
+		var seed seedGates
+		if s.held && !s.rebuilt {
+			seed = s.seeds
+		}
+		fold, err := s.gates.fold(ctx, seed)
+		if err != nil {
+			return nil, err
+		}
+		s.fold = &fold
+	}
+	return s.fold, nil
+}
+
+// unreadOpener is whether the log holds a generation record the rows have not settled.
+func (s *Standings) unreadOpener(ctx context.Context) (bool, error) {
+	opener, keeps := s.gates.probe.Generations().GenerationSubject(1)
+	if !keeps {
+		return false, nil
+	}
+	filter := wireSubject(s.gates.prefix, Subject{Kind: opener.Kind, ID: ">"})
+	for from := uint64(1); ; {
+		seq, found, err := s.gates.log.Next(ctx, filter, from)
+		if err != nil || !found {
+			if err != nil {
+				err = fmt.Errorf("statelog: read %s's next generation record from %d: %w", s.gates.stream, from, err)
+			}
+			return false, err
+		}
+		event, _, held, err := s.gates.event(ctx, seq, true)
+		if err != nil {
+			return false, err
+		}
+		if held {
+			if read, err := s.settled(ctx, event.standingRecord); err != nil || !read {
+				return err == nil, err
+			}
+		}
+		from = seq + 1
+	}
+}
+
+// seeds is the evictions these rows hold off records below first, which the log has trimmed,
+// and whether the rows read every one of those: a node the trim went past can't say who stood.
+func (s *Standings) seeds(ctx context.Context, first uint64) ([]standingRecord, bool, error) {
+	if first <= 1 {
+		return nil, true, nil
+	}
+	rows, err := s.rows(ctx)
+	var out []standingRecord
+	for _, row := range rows {
+		from, back := Unpack(s.gates.stream, int64(row.From)), Unpack(s.gates.stream, int64(row.Readmitted))
+		if from.Seq < first && (!row.Back || back.Seq >= first) {
+			out = append(out, standingRecord{node: row.NodeID, by: row.By, seq: from.Seq, at: row.At,
+				gen: from.Generation, evicts: true})
+		}
+	}
+	return out, s.cp.At.Seq+1 >= first, err
+}
+
+// word is the gate record that says where node stands.
+func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool, error) {
+	if !s.gated {
+		return standingRecord{}, false, nil
+	}
+	gates, err := s.folded(ctx)
+	if err != nil {
+		return standingRecord{}, false, err
+	}
+	if s.rebuilt && gates != nil {
+		word, found := gates.standing[s.gates.subject(node)]
+		return word, found || gates.alone(), nil
+	}
+	if !s.held {
+		// NO ROWS YET: the log's own order says it, what a reanchor carried onto it included.
+		if gates, err = s.ordered(ctx); err != nil {
+			return standingRecord{}, false, err
+		}
+		if word, said := gates.standing[s.gates.subject(node)]; said || gates.whole {
+			return word, said, nil
+		}
+	}
+	last, found, err := s.gates.last(ctx, node)
+	if err != nil {
+		return standingRecord{}, false, err
+	}
+	unread := false
+	if found {
+		read, readErr := s.settled(ctx, last)
+		if readErr != nil {
+			return standingRecord{}, false, readErr
+		}
+		unread = !read
+	}
+	switch {
+	case unread:
+		if !s.held {
+			return last, true, nil
+		}
+		if gates != nil {
+			subject := s.gates.subject(node)
+			if gates.opened > s.cp.At.Generation {
+				// NOT ONE THESE ROWS READ: the peers' reanchor ended that, and asking for a new
+				// eviction counts a node too many at worst.
+				left := gates.leftWord(s.cp.At.Generation, subject)
+				if read, readErr := s.settled(ctx, left); readErr != nil || !read {
+					return left, true, readErr
+				}
+			}
+			return gates.standing[subject], true, nil
+		}
+		if gates, err = s.ordered(ctx); err != nil {
+			return standingRecord{}, false, err
+		}
+		word, said := gates.standing[s.gates.subject(node)]
+		if !said {
+			return word, false, nil
+		}
+		read, err := s.settled(ctx, word)
+		return word, !read, err
+	case gates != nil:
+		return gates.standing[s.gates.subject(node)], true, nil
+	}
+	return standingRecord{}, false, nil
+}
+
+// settled is whether the rows know what became of gate: they consumed that very record, a
+// reanchor of theirs took it over, or one makes it void whenever they come to it.
+//
+// THE RECORD ITSELF, by its position and the broker's instant, since a log restored from an
+// older copy gives the positions these rows consumed to others. NEVER BY WHICH INSTANT IS
+// LATER: the restored broker's clock can be behind. The rows name every gate they read for good.
+func (s *Standings) settled(ctx context.Context, gate standingRecord) (bool, error) {
+	if !s.held {
+		return false, nil
+	}
+	if _, void := s.reanchors.voids(gate.gen, gate.seq, true); void {
+		return true, nil
+	}
+	if gate.seq > s.cp.At.Seq {
+		return false, nil
+	}
+	if s.reanchors.tookOver(gate.seq, gate.at) {
+		return true, nil
+	}
+	var read bool
+	err := s.db.Read(ctx, func(tx *sql.Tx) (err error) {
+		read, err = s.tables.consumedRecord(ctx, tx, s.cp.At.Generation, gate.seq, gate.at)
+		return err
+	})
+	return read, err
+}

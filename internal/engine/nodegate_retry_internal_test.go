@@ -566,8 +566,6 @@ func TestAGateLogIsAdvisedARetryOnlyWhereOneCanFinishIt(t *testing.T) {
 		// A RECORD A REANCHOR'S RULE VOIDED landed too, from rows the
 		// reanchor did not keep: another node finishes it once the window
 		// has passed.
-		"overtaken": {gate: landed(statelog.ReasonOvertaken), actions: []statelog.GateAction{other},
-			detail: "run the gesture through a node on the log's current generation under the same operation id"},
 		"abandoned": {gate: landed(statelog.ReasonAbandoned), actions: []statelog.GateAction{other},
 			detail: "run the gesture through a node the fleet still counts under the same operation id"},
 		// ANOTHER NODE'S COPY, which this node's append was collapsed onto:
@@ -578,9 +576,6 @@ func TestAGateLogIsAdvisedARetryOnlyWhereOneCanFinishIt(t *testing.T) {
 		"evicted, another node's copy": {gate: copied(statelog.ReasonEvicted),
 			actions: []statelog.GateAction{retry},
 			detail:  "node node-x's copy, which this node's own write was collapsed onto, and it applies nowhere because that node is evicted, a fact about node node-x and not about this one. The broker holds its operation id for the log's duplicate window, 2m0s, from when it landed. Once that has passed, the same gesture under the same operation id finishes it here"},
-		"overtaken, another node's copy": {gate: copied(statelog.ReasonOvertaken),
-			actions: []statelog.GateAction{retry},
-			detail:  "because that node wrote it from rows a restored reanchor had overtaken"},
 		"abandoned, another node's copy": {gate: copied(statelog.ReasonAbandoned),
 			actions: []statelog.GateAction{retry},
 			detail:  "because that node wrote it in a generation a reanchor abandoned"},
@@ -593,6 +588,14 @@ func TestAGateLogIsAdvisedARetryOnlyWhereOneCanFinishIt(t *testing.T) {
 			detail:  "applies nowhere because a gate dropped it (a_later_gate), a fact about node node-x"},
 		"wrong stream": {gate: refused(statelog.ReasonWrongStream),
 			actions: []statelog.GateAction{statelog.GateReanchor}, detail: "re-anchor"},
+		"evicted on a log built again": {gate: DomainGate{Err: &statelog.Unavailable{Reason: statelog.ReasonEvicted,
+			Detail: "node-c evicted this node", Cause: statelog.ErrStreamRecreated}},
+			actions: []statelog.GateAction{statelog.GateOtherNode}, detail: "node-c evicted this node"},
+		"nobody knows whether, on one": {gate: DomainGate{Err: &statelog.Unavailable{Reason: statelog.ReasonWrongStream,
+			Detail: "no longer holds its first records", Cause: statelog.ErrStreamRecreated}},
+			actions: []statelog.GateAction{statelog.GateOtherNode}, detail: "no longer holds its first records"},
+		"pending a reanchor": {gate: DomainGate{Stream: "CREWLET_PAGES_LOG", Outcome: statelog.OutcomePending,
+			AfterReanchor: true}, detail: "applies the record once you re-anchor that log here"},
 		"log full": {gate: refused(statelog.ReasonLogFull),
 			actions: []statelog.GateAction{statelog.GateSetCapacity}, detail: "raise its ceiling"},
 		"superseded": {gate: refused(statelog.ReasonSuperseded),
@@ -672,8 +675,7 @@ func TestEveryGateRefusalIsAdvisedInItsOwnClassAndWords(t *testing.T) {
 		statelog.ReasonOpReused: true, statelog.ReasonSkew: true,
 		statelog.ReasonBehind: true, statelog.ReasonDeferred: true,
 		statelog.ReasonFloorUnknown: true, statelog.ReasonBelowFloor: true,
-		statelog.ReasonEvictionUnknown: true, statelog.ReasonOvertaken: true,
-		statelog.ReasonAbandoned: true,
+		statelog.ReasonEvictionUnknown: true, statelog.ReasonAbandoned: true,
 	}
 	for _, reason := range statelog.Reasons() {
 		remedy := DomainGate{Stream: "CREWLET_PAGES_LOG",

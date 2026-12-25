@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -145,8 +146,8 @@ func newWriteRound(t *testing.T, roster chatlet.Roster,
 	signer, verifier := testSigner(t), testVerifier(t)
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: chatlet.Domain{}, Spec: spec, Log: log,
-		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
-		Rows:    rows, Fence: fence, Signer: signer,
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Rows: rows, Fence: fence, Signer: signer,
 		Gates: chatlet.NewGates(db.Reader()), Waiter: waiter,
 		Voids: waiter, Identity: waiter, NodeID: "node-a",
 		Admission:     reserve,
@@ -397,7 +398,7 @@ func (w *chatWaiter) Reached() statelog.Position {
 }
 
 // Voided voids nothing: this harness applies by hand and never re-anchors.
-func (w *chatWaiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (w *chatWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 // StreamIdentity is always the live stream: this harness never rebuilds its
 // log, so every position the waiter holds is a sequence on it.

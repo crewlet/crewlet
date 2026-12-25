@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -214,6 +215,7 @@ type controlGate struct {
 	statelog.Envelope
 	Node    string
 	Readmit bool
+	By      string `json:"by"`
 }
 
 // encodeControlGate is the control domain's own eviction record.
@@ -229,7 +231,7 @@ func encodeControlGate(node string, readmit bool) ([]byte, error) {
 			OpID:    op, Gen: 1, Writer: "control",
 			Scope: statelog.ScopeSet{Paths: []string{controlGateKind}},
 		},
-		Node: node, Readmit: readmit,
+		Node: node, Readmit: readmit, By: "control",
 	})
 }
 
@@ -332,12 +334,54 @@ func (controlDomain) EvictionSubject(node string) statelog.Subject {
 	return statelog.Subject{Kind: controlGateKind, ID: node}
 }
 
-func (controlDomain) Evicts(payload []byte) (bool, error) {
+func (controlDomain) Evicts(payload []byte) (statelog.NodeGate, error) {
 	var gate controlGate
 	if err := json.Unmarshal(payload, &gate); err != nil {
-		return false, err
+		return statelog.NodeGate{}, err
 	}
-	return !gate.Readmit, nil
+	return statelog.NodeGate{By: "control", Evicts: !gate.Readmit}, nil
+}
+
+// Generations and SetEvictions are the half a reanchor asks for.
+func (controlDomain) Generations() statelog.GenerationEncoder { return controlGeneration{} }
+
+func (controlDomain) SetEvictions(ctx context.Context, tx *sql.Tx, _ string, evicted []statelog.EvictionRow) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM control_evictions`)
+	for _, e := range evicted {
+		if err == nil {
+			_, err = tx.ExecContext(ctx, `
+				INSERT INTO control_evictions (node_id, at, by, from_position, readmitted_position)
+				VALUES (?, ?, ?, ?, ?)`, e.NodeID, store.EncodeTime(e.At), e.By, int64(e.From),
+				sql.NullInt64{Int64: int64(e.Readmitted), Valid: e.Back})
+		}
+	}
+	return err
+}
+
+// controlGeneration is the control's generation record: the envelope and what was decided.
+type controlGeneration struct {
+	statelog.Envelope
+	Decided statelog.Decided
+}
+
+const controlGenerationKind = "generation"
+
+func (controlGeneration) GenerationSubject(gen uint32) (statelog.Subject, bool) {
+	return statelog.Subject{Kind: controlGenerationKind, ID: strconv.FormatUint(uint64(gen), 10)}, true
+}
+
+func (g controlGeneration) GenerationRecord(f statelog.GenerationFacts) (statelog.GenerationRecord, bool, error) {
+	subject, _ := g.GenerationSubject(f.Generation)
+	body, err := json.Marshal(controlGeneration{Decided: statelog.Decided{Gates: f.Gates},
+		Envelope: statelog.Envelope{Kind: subject.Kind, Subject: subject, OpID: f.OpID(), Gen: f.Generation,
+			Writer: f.Writer}})
+	return statelog.GenerationRecord{Subject: subject, OpID: f.OpID(), Payload: body}, true, err
+}
+
+func (controlGeneration) GenerationDecided(payload []byte) (statelog.Decided, error) {
+	var g controlGeneration
+	err := json.Unmarshal(payload, &g)
+	return g.Decided, err
 }
 
 // Evictions answers from this log's own rows, as a real domain does.
@@ -404,6 +448,20 @@ func (controlApplier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record
 	switch rec.Kind {
 	case controlGateKind:
 		return applyControlGate(ctx, tx, rec, false)
+	case controlGenerationKind:
+		decided, err := controlGeneration{}.GenerationDecided(rec.Payload)
+		if err != nil || decided.Gates.Since > 0 {
+			return 0, err
+		}
+		for _, e := range decided.Gates.Evicted {
+			if _, err = tx.ExecContext(ctx, `
+				INSERT INTO control_evictions (node_id, at, by, from_position) VALUES (?, ?, ?, ?)
+				ON CONFLICT (node_id) DO NOTHING`, e.Node, store.EncodeTime(e.At), e.By,
+				rec.Position.Packed()); err != nil {
+				return 0, err
+			}
+		}
+		return len(decided.Gates.Evicted), nil
 	case statelog.TrimmedKind:
 		// THE FRAMEWORK REMOVES THE ANCHORS; the control writes nothing.
 		return 0, nil
@@ -431,8 +489,33 @@ func applyWidget(ctx context.Context, tx *sql.Tx, rec statelog.Record) (int, err
 	return int(n), nil
 }
 
-func (controlApplier) Gated(context.Context, *sql.Tx, statelog.Record) (statelog.Reason, bool, error) {
-	return "", false, nil
+// carryingLiar is the control's applier that bends the evictions a generation record left.
+type carryingLiar struct {
+	controlApplier
+	bend func(ctx context.Context, tx *sql.Tx, node string) error
+}
+
+func (l carryingLiar) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record, opts statelog.ApplyOptions) (int, error) {
+	n, err := l.controlApplier.Apply(ctx, tx, rec, opts)
+	if err != nil || rec.Kind != controlGenerationKind {
+		return n, err
+	}
+	decided, err := controlGeneration{}.GenerationDecided(rec.Payload)
+	for _, e := range decided.Gates.Evicted {
+		if err == nil {
+			err = l.bend(ctx, tx, e.Node)
+		}
+	}
+	return n, err
+}
+
+// Gated drops a record whose writer is evicted at its position: it applies nowhere.
+func (controlApplier) Gated(ctx context.Context, tx *sql.Tx, rec statelog.Record) (statelog.Reason, bool, error) {
+	held, err := windowHolds(ctx, tx, rec.Writer, rec.Position)
+	if err != nil || !held {
+		return "", false, err
+	}
+	return statelog.ReasonEvicted, true, nil
 }
 
 func (controlApplier) Committed(context.Context) {}
@@ -455,8 +538,11 @@ func applyControlGate(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 			`DELETE FROM control_evictions WHERE node_id = ?`, gate.Node)
 	case gate.Readmit:
 		res, err = tx.ExecContext(ctx, `
-			UPDATE control_evictions SET readmitted_position = ?
-			WHERE node_id = ? AND from_position < ?`, at, gate.Node, at)
+			INSERT INTO control_evictions (node_id, at, from_position, readmitted_position)
+			VALUES (?, ?, ?, ?)
+			ON CONFLICT (node_id) DO UPDATE SET readmitted_position = excluded.readmitted_position
+			WHERE from_position < excluded.readmitted_position`,
+			gate.Node, store.EncodeTime(rec.StoredAt), at-1, at)
 	default:
 		res, err = tx.ExecContext(ctx, `
 			INSERT INTO control_evictions
@@ -630,6 +716,31 @@ func TestTheSuiteCatchesADomainThatMisdeclaresItself(t *testing.T) {
 			if err == nil {
 				t.Fatalf("the suite passed %s — the trim reads exactly this to stop "+
 					"counting an evicted node", name)
+			}
+		})
+	}
+
+	// AND AN APPLIER THAT READS A GENERATION RECORD'S EVICTIONS OTHERWISE than the log's
+	// readers do: it would drop what they accept, or count a node they don't.
+	for name, bend := range map[string]func(ctx context.Context, tx *sql.Tx, node string) error{
+		"drops what a generation record carries": func(ctx context.Context, tx *sql.Tx, node string) error {
+			_, err := tx.ExecContext(ctx, `DELETE FROM control_evictions WHERE node_id = ? AND by = 'ops-1'`, node)
+			return err
+		},
+		"carries an eviction over a readmission on the log": func(ctx context.Context, tx *sql.Tx, node string) error {
+			_, err := tx.ExecContext(ctx, `
+				UPDATE control_evictions SET readmitted_position = NULL WHERE node_id = ?`, node)
+			return err
+		},
+	} {
+		t.Run("an applier that "+name, func(t *testing.T) {
+			t.Parallel()
+			if err := statelogtest.CarriedEvictions(t, func(*testing.T) statelogtest.Candidate {
+				c := control()
+				c.Applier = carryingLiar{bend: bend}
+				return c
+			}); err == nil {
+				t.Fatalf("the suite passed an applier that %s", name)
 			}
 		})
 	}
