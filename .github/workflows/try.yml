@@ -16,6 +16,11 @@ jobs:
         what:
           - 'say ./internal/engine TestANodeWhoseDatabaseWasReplacedGoesOn 8'
           - 'hist 4000133'
+          - 'cases'
+          - 'seeds 0-300'
+          - 'seeds 2000000-2000300'
+          - 'seeds 3000000-3000300'
+          - 'seeds 4000000-4000300'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 609e68b1c99f8d94f06f111168a17131ad18e5b3
+          ref: afffda1772f51ae82d1dfacb5e99d924abb562dd
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
