@@ -20,8 +20,28 @@ import (
 // through the domain's session store, in the sandbox's words
 // ([sandbox.BoxArchives]); and the fleet's sweep of the ones past their age.
 
-// boxArchives is the engine's [sandbox.BoxArchives].
-type boxArchives struct{ engine *Engine }
+// boxArchives is the engine's [sandbox.BoxArchives]. log is where its acts on a sealed box's row
+// go, nil for the estate router.
+type boxArchives struct {
+	engine *Engine
+	log    boxArchiveLog
+}
+
+// boxArchiveLog is the executor log's acts on a sealed box ([estate.ExecutorWrites]).
+type boxArchiveLog interface {
+	NameBoxArchive(ctx context.Context, c executordomain.Call, n executordomain.NewBoxArchive) (statelog.Result, error)
+	TakeBoxArchive(ctx context.Context, c executordomain.Call, t executordomain.BoxTaker) (statelog.Result, error)
+	ReturnBoxArchive(ctx context.Context, c executordomain.Call, t executordomain.BoxTaker) (statelog.Result, error)
+	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversation, turn, held string,
+		object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error)
+}
+
+func (a boxArchives) acts() boxArchiveLog {
+	if a.log != nil {
+		return a.log
+	}
+	return a.engine.router.ExecutorWrites()
+}
 
 var _ sandbox.BoxArchives = boxArchives{}
 
@@ -86,7 +106,7 @@ func (a boxArchives) Put(ctx context.Context, handle, turn string, archive io.Re
 // a turn whose row keeps no session of its conversation, or already names a box,
 // is [sandbox.ErrNoBoxArchive].
 func (a boxArchives) Name(ctx context.Context, row executorkeep.BoxArchiveRow, budget int64) error {
-	_, err := a.engine.router.ExecutorWrites().NameBoxArchive(ctx, boxCall(row, executordomain.BoxArchiveName, ""),
+	_, err := a.acts().NameBoxArchive(ctx, boxCall(row, executordomain.BoxArchiveName, ""),
 		executordomain.NewBoxArchiveOf(row, budget))
 	if errors.Is(err, executordomain.ErrBoxArchiveNamed) {
 		return fmt.Errorf("%w: %w", sandbox.ErrNoBoxArchive, err)
@@ -108,7 +128,7 @@ func (a boxArchives) Read(ctx context.Context, handle, turn string) (executorkee
 // Take records by as the turn restoring row's box, from the turn row says holds it. An outcome this node has not seen
 // applied is an error: whether by holds the box is not known.
 func (a boxArchives) Take(ctx context.Context, row executorkeep.BoxArchiveRow, by string) error {
-	res, err := a.engine.router.ExecutorWrites().TakeBoxArchive(ctx,
+	res, err := a.acts().TakeBoxArchive(ctx,
 		boxCall(row, executordomain.BoxArchiveTake, takerPart(row, by)), executordomain.BoxTakerOf(row, by))
 	if err == nil && res.Outcome != statelog.OutcomeApplied {
 		return fmt.Errorf("the executor log answered the take %q, so whether it landed is not known", res.Outcome)
@@ -120,7 +140,7 @@ func (a boxArchives) Take(ctx context.Context, row executorkeep.BoxArchiveRow, b
 func (a boxArchives) Return(ctx context.Context, row executorkeep.BoxArchiveRow, by string, tries int) error {
 	taker := executordomain.BoxTakerOf(row, by)
 	taker.Tries = tries
-	res, err := a.engine.router.ExecutorWrites().ReturnBoxArchive(ctx,
+	res, err := a.acts().ReturnBoxArchive(ctx,
 		boxCall(row, executordomain.BoxArchiveReturn, takerPart(row, by)+"/"+strconv.Itoa(tries)), taker)
 	if err == nil && res.Outcome != statelog.OutcomeApplied {
 		return fmt.Errorf("the executor log answered the return %q, so whether it landed is not known", res.Outcome)
@@ -139,7 +159,7 @@ func takerPart(row executorkeep.BoxArchiveRow, by string) string {
 // already gone, or another turn's by now, is no error, and an outcome
 // this node has not seen applied is.
 func (a boxArchives) Release(ctx context.Context, row executorkeep.BoxArchiveRow, reason executorkeep.BoxRelease) error {
-	res, err := a.engine.router.ExecutorWrites().ReleaseBoxArchive(ctx,
+	res, err := a.acts().ReleaseBoxArchive(ctx,
 		boxCall(row, executordomain.BoxArchiveRelease, string(reason)+"@"+row.TakenBy), row.Handle,
 		row.ConversationKey, row.Turn, row.TakenBy, row.Object.Key, reason)
 	if err == nil && res.Outcome != statelog.OutcomeApplied {
