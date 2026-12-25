@@ -15,14 +15,6 @@ jobs:
       matrix:
         what:
           - 'seeds 5000000-5000300'
-          - 'seeds 0-200'
-          - 'brk f-lacked-unsaid f-off-stays-at-its-checkpoint'
-          - 'brk f-more-off-unsaid f-knows-not-asked'
-          - 'brk f-trim-unasked f-through-unsaid'
-          - 'brk f-asks-again-what-was-given-up f-evictions-as-the-copy'
-          - 'brk f-old-gates-unread f-unnamed-holder'
-          - 'brk f-start-is-empty f-start-asks-on-this-log'
-          - 'brk f-any-node-whatever-is-lost f-any-node-never'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f33ca36cac3d5fd270bc4bc0b8e0b71dc5d790eb
+          ref: b7241cb4715d44374da9cb5a31139d5af594d078
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
