@@ -1551,12 +1551,48 @@ func revertTaken(ctx context.Context, m *Manager, harness string, box Sandbox, f
 	return runner, from, reverted, nil
 }
 
+// takenStepRest is how long a failed setup step of a taken box rests before its second
+// try: past a dropped connection or a name server's own retry, small beside a step's limit.
+const takenStepRest = 5 * time.Second
+
 // setUpTaken runs a next turn's setup steps in box, the launch's credentials
-// among them, once [revertTaken] has it back at its last setup.
+// among them, once [revertTaken] has it back at its last setup. A STEP THAT FAILED RUNS
+// ONCE MORE, from its first file ([triesAgain]): every take runs each of them again, so a
+// step bears that already, and a failure that passes costs the box nothing.
 func setUpTaken(ctx context.Context, box Sandbox, steps []SetupStep, env map[string]string) error {
 	stop := keepProvisioning(ctx, box)
 	defer stop()
-	return ApplySetup(ctx, box, steps, env)
+	for i, step := range steps {
+		one := steps[i : i+1]
+		err := ApplySetup(ctx, box, one, env)
+		if triesAgain(ctx, err) {
+			log.WarnContext(ctx, "sandbox_kept_step_again", "sandbox_id", box.ID(), "step", step.Name,
+				"error", err.Error(), "detail", "the setup step failed in the kept box and is run there once more")
+			rest := time.NewTimer(takenStepRest)
+			select {
+			case <-ctx.Done():
+				rest.Stop()
+				return err
+			case <-rest.C:
+			}
+			err = ApplySetup(ctx, box, one, env)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// triesAgain reports whether a setup step that ended in err is run a second time: not
+// where no box answered or it is gone, not past the recipe's own tries ([exitTempFail]),
+// and not once it used its whole time limit, which twice would double a turn's wait.
+func triesAgain(ctx context.Context, err error) bool {
+	if err == nil || unasked(ctx, err) || errors.Is(err, ErrBoxGone) {
+		return false
+	}
+	failed, ok := errors.AsType[*SetupError](err)
+	return ok && (!failed.Exited || failed.Exit != exitTempFail && failed.Exit != exitTimedOut)
 }
 
 // SetupReverter is a runner that brings a box a next turn takes, kept or
