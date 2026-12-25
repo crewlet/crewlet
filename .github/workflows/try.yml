@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 2000199'
-          - 'brkset z-own-generation-again'
+          - 'hist 7000005 8000005'
+          - 'hist 7000002 8000008'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 4e12b9b15d220fa14eb5f565dd4395449fb4b5e9
+          ref: 0d4526c061c4dc748f945b18f7dbddd4752a43d1
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
