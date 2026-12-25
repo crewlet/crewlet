@@ -32,7 +32,9 @@ type fleetNode struct {
 // fleetSeams is what a case puts in place of a node's own parts, each left out of use
 // where it is nil.
 type fleetSeams struct {
-	db          *store.DB
+	db *store.DB
+	// domain is the log as the node's build reads it, this build's where nil.
+	domain      statelog.Domain
 	generations func() (usage.Generations, bool)
 	// records and log stand between the publisher and the real log.
 	records func(logRecords) usage.Records
@@ -72,6 +74,10 @@ func joinFleetWith(t *testing.T, q *js.Queue, id string, now time.Time, with fle
 	db := with.db
 	if db == nil {
 		db = openStore(t)
+	}
+	domain := with.domain
+	if domain == nil {
+		domain = usage.Domain{}
 	}
 
 	// RETRIED UNTIL THE STREAM HAS A LEADER: a node that joins just after a
@@ -114,7 +120,7 @@ func joinFleetWith(t *testing.T, q *js.Queue, id string, now time.Time, with fle
 	// write authority below signs under the same one.
 	drained := make(chan struct{})
 	runner, err := statelog.NewRunner(statelog.RunnerDeps{
-		Domain: usage.Domain{}, Spec: spec,
+		Domain: domain, Spec: spec,
 		Applier: usage.NewApplier(), Fetch: consumer,
 		Verifier: testVerifier(t), Log: log, Node: db, DB: db.Replicated(),
 		Checkpoint: checkpoint.At, CheckpointStoredAt: checkpoint.StoredAt, NewestStoredAt: checkpoint.NewestAt,
@@ -135,7 +141,7 @@ func joinFleetWith(t *testing.T, q *js.Queue, id string, now time.Time, with fle
 	}
 	// ON THE SAME LOG, which the publisher writes and the runner applies.
 	authority, err := statelog.NewPublisher(statelog.Deps{
-		Domain: usage.Domain{}, Spec: spec, Log: appendTo,
+		Domain: domain, Spec: spec, Log: appendTo,
 		Records: statelog.VerifiedLog{Log: log, Verifier: testVerifier(t)},
 		Signer:  testSigner(t), Rows: rows, Fence: usage.Fence{
 			Ends: func(ctx context.Context) (statelog.LogEnds, error) {
@@ -170,6 +176,7 @@ func joinFleetWith(t *testing.T, q *js.Queue, id string, now time.Time, with fle
 	if with.generations == nil {
 		with.generations = unseen
 	}
+	started(t, db, id, now)
 	publisher, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(func() time.Time { return now }, nil),
 		Store: own, Log: appends, Estate: db.Replicated().Reader(), NodeID: id, Caught: runner.Drained,

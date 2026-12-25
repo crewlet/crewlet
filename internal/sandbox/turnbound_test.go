@@ -223,9 +223,7 @@ func TestAResumeThatKeepsFailingIsGivenUp(t *testing.T) {
 	}
 	for i, after := range []time.Duration{0, 20 * time.Minute} {
 		rig.now = rig.now.Add(after)
-		if err := attempt(); err == nil {
-			t.Fatalf("failure %d was not handed back for a retry", i+1)
-		}
+		spentByAFailedResume(t, attempt())
 		if got := rig.get("t1"); got.Status != StatusRunning || got.Launch.ResumeFailures != i+1 {
 			t.Fatalf("after failure %d the row is %s with %d failures counted",
 				i+1, got.Status, got.Launch.ResumeFailures)
@@ -274,9 +272,7 @@ func TestAResumeTheNodeFailedIsNotCountedTowardItsGiveUp(t *testing.T) {
 	}
 	for i, after := range []time.Duration{0, 20 * time.Minute, 11 * time.Minute, 5 * time.Minute} {
 		rig.now = rig.now.Add(after)
-		if err := attempt(); err == nil {
-			t.Fatalf("failure %d was not handed back for a retry", i+1)
-		}
+		spentByAFailedResume(t, attempt())
 		if got := rig.get("t1"); got.Status != StatusRunning || got.Launch.ResumeFailures != 0 {
 			t.Fatalf("after the node's failure %d, thirty-six minutes at most into the outage, the row "+
 				"is %s with %d failures counted, want it running with none", i+1, got.Status,
@@ -287,9 +283,8 @@ func TestAResumeTheNodeFailedIsNotCountedTowardItsGiveUp(t *testing.T) {
 		t.Fatalf("a run whose resume only the node failed was ended: failures %+v", rig.failures())
 	}
 	rig.resumer.failWith(errors.New("the turn could not be re-entered"))
-	if err := attempt(); err == nil {
-		t.Fatal("the run's own failure was not handed back for a retry")
-	}
+	rig.pastItsWait()
+	spentByAFailedResume(t, attempt())
 	if got := rig.get("t1"); got.Launch.ResumeFailures != 1 {
 		t.Fatalf("the run's own failure after the outage counted %d, want 1", got.Launch.ResumeFailures)
 	}
@@ -343,7 +338,7 @@ func TestAResumeAnotherBuildCanMakeIsCountedOnlyOnceNoLiveNodeCan(t *testing.T) 
 	}
 	// THE ROLLBACK: no live node reads the state any more.
 	newerLive.Store(false)
-	for i, after := range []time.Duration{0, 20 * time.Minute} {
+	for i, after := range []time.Duration{resumeRetryCeiling, 20 * time.Minute} {
 		rig.now = rig.now.Add(after)
 		if err := attempt(); err == nil {
 			t.Fatalf("failure %d after the rollback was not handed back", i+1)
@@ -407,16 +402,16 @@ func TestAResumeOnlyAnOperatorClearsIsRaisedWhileTheRunWaits(t *testing.T) {
 		t.Helper()
 		rig.resumer.failWith(fmt.Errorf("resuming t1: %w", full))
 		first := rig.now
-		for i, after := range []time.Duration{0, 20 * time.Minute, 20 * time.Minute} {
+		for _, after := range []time.Duration{0, 20 * time.Minute, 20 * time.Minute} {
 			rig.now = rig.now.Add(after)
-			if err := attempt(t, rig); err == nil {
-				t.Fatalf("the premise: attempt %d on a full disk is handed back", i+1)
-			}
+			spentByAFailedResume(t, attempt(t, rig))
 		}
 		if rig.gone("t1") || rig.get("t1").Launch.ResumeFailures != 0 {
 			t.Fatal("the premise: a resume only the operator can unblock is never counted or ended")
 		}
 		blockedFor(t, rig, ResumesBlocked{Runs: 1, Seat: "swe", Kind: "disk_full", Since: first})
+		// PAST THE FAILURE'S WAIT, so the case's next attempt is made.
+		rig.pastItsWait()
 	}
 	t.Run("a resume that gets past it", func(t *testing.T) {
 		t.Parallel()
@@ -433,9 +428,7 @@ func TestAResumeOnlyAnOperatorClearsIsRaisedWhileTheRunWaits(t *testing.T) {
 		rig := rigFor(t)
 		waiting(t, rig)
 		rig.resumer.failWith(errors.New("the turn could not be re-entered"))
-		if err := attempt(t, rig); err == nil {
-			t.Fatal("the premise: the run's own failure is handed back")
-		}
+		spentByAFailedResume(t, attempt(t, rig))
 		blockedFor(t, rig, ResumesBlocked{})
 	})
 	t.Run("the seat let go of", func(t *testing.T) {
@@ -513,9 +506,7 @@ func TestAResumeOnlyAnOperatorClearsIsRaisedWhileTheRunWaits(t *testing.T) {
 		rig.coordinator.pending = store
 		rig.resumer.failWith(fmt.Errorf("resuming t1: %w", full))
 		met := rig.now
-		if err := attempt(t, rig); err == nil {
-			t.Fatal("the premise: the attempt on a full disk is not settled")
-		}
+		spentByAFailedResume(t, attempt(t, rig))
 		blockedFor(t, rig, ResumesBlocked{})
 		store.answer()
 		if fired := rig.fireRetries(); fired == 0 {
@@ -535,9 +526,7 @@ func TestAResumeOnlyAnOperatorClearsIsRaisedWhileTheRunWaits(t *testing.T) {
 			silent: []string{"ReleaseClaim"}}}
 		rig.coordinator.pending = store
 		rig.now = rig.now.Add(20 * time.Minute)
-		if err := attempt(t, rig); err == nil {
-			t.Fatal("the premise: the attempt on a full disk is not settled")
-		}
+		spentByAFailedResume(t, attempt(t, rig))
 		// STILL WAITING, as it was before this attempt: the run an earlier
 		// attempt counted is counted while this one's hand-back is owed.
 		blockedFor(t, rig, ResumesBlocked{Runs: 1, Seat: "swe", Kind: "disk_full", Since: first})
@@ -553,9 +542,7 @@ func TestAResumeOnlyAnOperatorClearsIsRaisedWhileTheRunWaits(t *testing.T) {
 		waiting(t, rig)
 		rig.coordinator.pending = &settledAsReleased{PendingStore: rig.coordinator.pending,
 			settle: func() { rig.coordinator.runSettled("t1") }}
-		if err := attempt(t, rig); err == nil {
-			t.Fatal("the premise: the attempt on a full disk is handed back")
-		}
+		spentByAFailedResume(t, attempt(t, rig))
 		blockedFor(t, rig, ResumesBlocked{})
 	})
 	// lettingGo has rig's lease seam answer by lost whether this node still
@@ -603,6 +590,12 @@ func TestAResumeOnlyAnOperatorClearsIsRaisedWhileTheRunWaits(t *testing.T) {
 		if err := attempt(t, rig); err == nil {
 			t.Fatal("the premise: the attempt on a full disk is handed back")
 		}
+		// THE RECOVERY MAKES THE JOB'S NEXT ATTEMPT ITSELF, in the background:
+		// kept from failing until the count is read, or it would be this
+		// holding's own.
+		read := make(chan struct{})
+		t.Cleanup(func() { close(read) })
+		rig.resumer.during = func(context.Context, PendingRun) { <-read }
 		live := t.Context()
 		if err := rig.recoverSeat(live, "node-a:2", rigLease.Epoch+1); err != nil {
 			t.Fatalf("taking the seat back: %v", err)
@@ -626,18 +619,15 @@ func TestAResumeOnlyAnOperatorClearsIsRaisedWhileTheRunWaits(t *testing.T) {
 		if err := rig.recoverSeat(live, "node-a:2", rigLease.Epoch+1); err != nil {
 			t.Fatalf("taking the seat back: %v", err)
 		}
-		if err := attempt(t, rig); err == nil {
-			t.Fatal("the premise: the next holding's attempt on a full disk is handed back")
-		}
+		// The recovery makes the job's next attempt itself, in the background.
+		rig.coordinator.inflight.Wait()
 		blockedFor(t, rig, ResumesBlocked{Runs: 1, Seat: "swe", Kind: "disk_full", Since: again})
 	})
 	t.Run("a failure of the node's a wait clears", func(t *testing.T) {
 		t.Parallel()
 		rig := rigFor(t)
 		rig.resumer.failWith(fmt.Errorf("resuming t1: %w", outage))
-		if err := attempt(t, rig); err == nil {
-			t.Fatal("the premise: the outage's failure is handed back")
-		}
+		spentByAFailedResume(t, attempt(t, rig))
 		blockedFor(t, rig, ResumesBlocked{})
 	})
 }
@@ -761,8 +751,10 @@ func TestWhatTheGiveUpCountsOfAResumeThisNodeCannotMake(t *testing.T) {
 			rig.runner.Finish(Result{Success: true, Text: "done"})
 			rig.resumer.failWith(tc.err)
 			payload, ev := rig.completion("t1")
-			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-				t.Fatal("the premise: a resume that failed is handed back")
+			_ = rig.coordinator.OnCompleted(t.Context(), payload, ev)
+			if got := rig.get("t1"); got.Status != StatusRunning || got.Launch.ResumeBackoffs != 1 {
+				t.Fatalf("the premise: the failed resume left the row %s after %d waits, want running after one",
+					got.Status, got.Launch.ResumeBackoffs)
 			}
 			if got := rig.get("t1").Launch.ResumeFailures; got != tc.counted {
 				t.Errorf("%v counted %d toward the give-up, want %d", tc.err, got, tc.counted)

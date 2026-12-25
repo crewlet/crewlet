@@ -45,11 +45,11 @@ export const BROKER_FINDING_KINDS = ["dead_member", "not_in_group", "unknown_kin
 export const BROKER_REMOVE_TIMEOUT_MS = 185_000;
 
 /** What a node can be told, `engine.NodeOps`: each is its route's own word. */
-export const NODE_OPS = ["restart", "drain"] as const;
+export const NODE_OPS = ["restart", "drain", "start"] as const;
 
 /**
- * What a node can run as, `statelog.MaintenanceModes`: a restart may name the one its
- * next start runs as, for that start alone.
+ * What a node can run as, `statelog.MaintenanceModes`: a restart or a start may name the
+ * one that the next start runs as, for that start alone.
  */
 export const NODE_MODES = ["normal", "maintenance", "seal"] as const;
 

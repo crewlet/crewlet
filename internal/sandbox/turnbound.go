@@ -41,12 +41,15 @@ const MinResumeFailures = 3
 // ([Release.Clock]); and, in this node's memory rather than on
 // the record, the kind of a condition only an operator clears that the resume
 // failed on, which counts the run in [Coordinator.ResumesBlocked] once the
-// hand-back lands ([blockedResume]). The zero value counts nothing.
+// hand-back lands ([blockedResume]). backedOff is a failed resume, whoever's
+// failure, whose next attempt waits ([Release.ResumeBackedOff]). The zero value
+// counts nothing.
 type failure struct {
 	collectFailed time.Time
 	resumeFailed  time.Time
 	clock         string
 	blocked       string
+	backedOff     bool
 }
 
 // pastDeadline reports whether the job ev announces belongs to a turn whose

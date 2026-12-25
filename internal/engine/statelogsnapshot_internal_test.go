@@ -904,12 +904,13 @@ func TestANodeHoldingAShortArtefactIsADonorForNothing(t *testing.T) {
 	}
 }
 
-// AN ARTEFACT NAMING ONE LOG TOO MANY IS A DONATION TO NOBODY EITHER. One the
-// build before took, of a log retired since, covers everything this node runs,
-// and [statelog.Offer.Usable] refuses it as wholesale as a short one. Counted as
-// held, it would let the trim remove records no joiner could then replay.
-func TestAnArtefactNamingALogRetiredSinceStampsNothing(t *testing.T) {
+// TestAnArtefactNamingADomainThisNodeDoesNotRunStillStamps is why the rule is a
+// subset test, not equality: a node put back to this build may hold an artefact a
+// NEWER one took, which names a domain this one does not register and serves a
+// peer still on that build; it need only cover everything this node runs.
+func TestAnArtefactNamingADomainThisNodeDoesNotRunStillStamps(t *testing.T) {
 	t.Parallel()
+	taken := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
 	row := coord.NodePositions{
 		NodeID:  "node-a",
 		Domains: map[string]coord.DomainPosition{"tracker": {Seq: 900, Generation: 2}},
@@ -917,20 +918,20 @@ func TestAnArtefactNamingALogRetiredSinceStampsNothing(t *testing.T) {
 	stampSnapshot(&row, &snapshotHeld{
 		Have: true,
 		Manifest: statelog.Manifest{
-			TakenAt: time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC),
+			TakenAt: taken,
 			Bytes:   1 << 20,
 			Domains: map[string]statelog.DomainPosition{
 				"tracker": {Seq: 850, Generation: 2},
-				"retired": {Seq: 12, Generation: 1},
+				"later":   {Seq: 12, Generation: 1},
 			},
 		},
 	})
-	if got := row.Domains["tracker"]; got.SnapshotSeq != 0 || !got.SnapshotAt.IsZero() || row.SnapshotBytes != 0 {
-		t.Errorf("the row carries the tracker's snapshot at %d taken %s, %d bytes: every joiner refuses "+
-			"that artefact, so this node holds nothing to donate", got.SnapshotSeq, got.SnapshotAt, row.SnapshotBytes)
+	if got := row.Domains["tracker"]; got.SnapshotSeq != 850 || !got.SnapshotAt.Equal(taken) {
+		t.Errorf("tracker snapshot = seq %d at %s, want 850 at %s", got.SnapshotSeq,
+			got.SnapshotAt, taken)
 	}
-	if _, stamped := row.Domains["retired"]; stamped {
-		t.Error("a log this build does not register was stamped onto the row, which the " +
+	if _, stamped := row.Domains["later"]; stamped {
+		t.Error("a domain this node does not run was stamped onto the row, which the " +
 			"trim reads as a node holding that log back at zero")
 	}
 }

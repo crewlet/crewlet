@@ -381,7 +381,16 @@ func (n *fleetNode) build() {
 	rows, err := chatlet.NewRows(n.estate.Reader(), spec)
 	w.must(err)
 	fence := chatlet.NewFence(n.estate.Reader(), n.id)
-	fence.Floor = func(context.Context, uint32) (uint64, error) { return 0, nil }
+	fence.Floor = func(_ context.Context, gen uint32) (uint64, error) {
+		// EVERY NODE'S TRIM publishes one at its own generation, and internal/engine's floorFor
+		// compares none with rows of the one before.
+		for id, at := range w.register {
+			if at.gen > gen && sameLog(at.created, n.runner.StreamCreatedAt()) {
+				return 0, fmt.Errorf("%w: %s published it at %d and this node is on %d", statelog.ErrFloorAhead, id, at.gen, gen)
+			}
+		}
+		return 0, nil
+	}
 	fence.Ends = func(ctx context.Context) (statelog.LogEnds, error) {
 		first, last, err := w.log.Bounds(ctx)
 		return statelog.LogEnds{First: first, Last: last}, err
@@ -661,11 +670,11 @@ func (n *fleetNode) forgets(seq uint64) {
 }
 
 // opensRoom is an ordinary write of n's, where it stands on the log: a record that evicts nobody.
-func (n *fleetNode) opensRoom(z int) {
+func (n *fleetNode) opensRoom(z int) (op string) {
 	w := n.w
 	if n.sync(); !n.up() || n.rows()[n.id] {
 		w.say("  %s opens no room: it isn't on the log", n.id)
-		return
+		return ""
 	}
 	at, name := n.stands(), "room-"+strconv.Itoa(z)
 	rec := applyCreateRoom(fmt.Sprintf("00000000-0000-7000-8000-%012d", z), name)
@@ -678,6 +687,7 @@ func (n *fleetNode) opensRoom(z int) {
 	seq, _, err := w.log.Append(w.t.Context(), subject, rec.OpID, nil, w.signer.Seal(body))
 	w.must(err)
 	w.say("  %s opens %s at %d", n.id, name, seq)
+	return rec.OpID
 }
 
 func (w *fleetWorld) op() string {
@@ -835,7 +845,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	}
 	for id, at := range w.register {
 		if evicted[id] && past.passed(at) {
-			in.Abandon(at.gen)
+			in.AbandonStood(at.gen, openers, evicted)
 		}
 	}
 	live := map[string]bool{}
@@ -902,7 +912,8 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	}
 	which, _, _ := in.Case()
 	if which != statelog.ReanchorRestored && which != statelog.ReanchorRepeated {
-		return in, nil
+		in.Skipped, err = statelog.SkippedBy(ctx, d, spec, enc, w.standing(), in, n.peerGone)
+		return in, err
 	}
 	next := in.Next()
 	opened, own, err := statelog.OwnGeneration(ctx, d, spec, enc, w.standing(), next, n.id)
@@ -975,11 +986,20 @@ func (n *fleetNode) reanchors(force bool) error { return n.reanchorsUntil(force,
 // reanchorsUntil is n's re-anchor, where dies stopped once its record is on the log and before
 // anything of it is committed.
 func (n *fleetNode) reanchorsUntil(force, dies bool) error {
+	_, err := n.reanchorsAs(force, dies, true)
+	return err
+}
+
+// reanchorsAs is [fleetNode.reanchorsUntil] that answers the plan too, where discard is whether
+// n's operator lets it give records up.
+func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPlan, error) {
 	w, ctx := n.w, n.w.t.Context()
 	in, err := n.inputs(ctx)
 	w.must(err)
 	landed := len(w.log.recs)
-	plan, err := statelog.Reanchor(ctx, n.reanchorDeps(n.stream(), fleetReset{dies}), in, fleetGuard(in, force))
+	guard := fleetGuard(in, force)
+	guard.Discard = discard
+	plan, err := statelog.Reanchor(ctx, n.reanchorDeps(n.stream(), fleetReset{dies}), in, guard)
 	for _, rec := range w.log.recs[min(landed, len(w.log.recs)):] {
 		if gen, opens := strings.CutPrefix(rec.subject, openerSubject); opens {
 			number, _ := strconv.ParseUint(gen, 10, 32)
@@ -999,7 +1019,7 @@ func (n *fleetNode) reanchorsUntil(force, dies bool) error {
 	}
 	if err != nil {
 		w.say("  %s re-anchors: refused: %.900s", n.id, err)
-		return err
+		return plan, err
 	}
 	w.say("  %s re-anchors (%s) into %d from %d at %d", n.id, plan.Case, plan.Generation, plan.From, plan.Cursor)
 	n.astray, n.wentOn = false, w.openedAt(plan.Generation)
@@ -1009,7 +1029,7 @@ func (n *fleetNode) reanchorsUntil(force, dies bool) error {
 		w.unasked = append(w.unasked, fmt.Sprintf("UNASKED: %s re-anchored into %d on a log that evicts it, and nobody was told",
 			n.id, plan.Generation))
 	}
-	return nil
+	return plan, nil
 }
 
 // evictedBefore is whether some node was told that its eviction of n is applied on the log built

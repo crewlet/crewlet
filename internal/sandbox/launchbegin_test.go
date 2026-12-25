@@ -232,7 +232,8 @@ func TestALaunchOverAsItsBoxIsReadyOpensNoJob(t *testing.T) {
 
 // A COMPLETION WHOSE RELAUNCH FOUND ITS SEAT LET GO IS HANDED TO THE SEAT'S HOLDER,
 // though the turn's fence says so before the store refused anything: deferred, at no
-// cost to the delivery.
+// cost to the delivery. While this node's lease still holds the seat it is a failed
+// resume as any other, held for its next attempt.
 //
 // Mutation: answer the fence's error alone, and the delivery is NAK'd as a failure.
 func TestARelaunchFencedOffALostSeatIsHandedToItsHolder(t *testing.T) {
@@ -242,7 +243,7 @@ func TestARelaunchFencedOffALostSeatIsHandedToItsHolder(t *testing.T) {
 		want  queue.Outcome
 	}{
 		"the seat let go":              {letGo: true, want: queue.OutcomeDefer},
-		"the seat held, by this lease": {want: queue.OutcomeNak},
+		"the seat held, by this lease": {want: queue.OutcomeAck},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -266,8 +267,12 @@ func TestARelaunchFencedOffALostSeatIsHandedToItsHolder(t *testing.T) {
 			rig.runner.Prepare = func(context.Context) error { closed.Store(true); return nil }
 			_, ev := rig.completion("t1")
 			err := rig.coordinator.OnEvent(t.Context(), ev)
-			if got := controlResult(err); !errors.Is(err, moved) || got.Outcome != c.want {
-				t.Errorf("the completion came to %v, left %v; want the seat's move, left %v", err, got.Outcome, c.want)
+			if got := controlResult(err); errors.Is(err, moved) != c.letGo || got.Outcome != c.want {
+				t.Errorf("the completion came to %v, left %v; want it to say the seat moved: %v, left %v", err,
+					got.Outcome, c.letGo, c.want)
+			}
+			if row := rig.get("t1"); (row.HeldFor == ResumeFailing) == c.letGo {
+				t.Errorf("the run is held for %q, want it held for its failed resume only where the seat is", row.HeldFor)
 			}
 		})
 	}
@@ -649,14 +654,13 @@ func TestARoundWhosePreparedBoxIsGoneIsReadFromItsRecord(t *testing.T) {
 		return cause
 	}
 	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("a completion whose relaunch failed was acknowledged as done")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 	if now := rig.get("t1"); now.Status != StatusRunning || now.HasBox() || !now.Launch.Collected {
 		t.Fatalf("the run is %q in box %q, collected %v; want the round given back, collected, in none", now.Status,
 			now.SandboxID, now.Launch.Collected)
 	}
 	rig.runner.Prepare = nil
+	rig.pastItsWait()
 	payload, ev = rig.completion("t1")
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the round collected again: %v", err)

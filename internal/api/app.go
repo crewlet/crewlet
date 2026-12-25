@@ -181,7 +181,7 @@ type App struct {
 	// fleetbroker.go.
 	fleetBroker FleetBrokerControl
 
-	// fleetNodes tells the fleet's nodes to restart or to drain. See
+	// fleetNodes gives the fleet's nodes an administrator's orders. See
 	// fleetnodes.go.
 	fleetNodes FleetNodeControl
 
@@ -688,7 +688,7 @@ type Options struct {
 	// [FleetBrokerControl].
 	FleetBroker FleetBrokerControl
 
-	// FleetNodes tells the fleet's nodes to restart or to drain, and says which
+	// FleetNodes gives the fleet's nodes an administrator's orders, and says which
 	// take no work — see [FleetNodeControl].
 	FleetNodes FleetNodeControl
 
@@ -940,9 +940,8 @@ func New(opts Options) (*App, error) {
 	// And what the fleet's answers say of this node's alarms, whether or not its
 	// heartbeat still gets out.
 	sources.AlarmMarks = opts.Runtime.AlarmMarks
-	// And which model entry and which tool server each of them is about, for the
-	// Advisor's finding of it.
-	sources.AlarmEntries = opts.Runtime.AlarmEntries
+	// And what it judges of the company's models and tool servers.
+	sources.AlarmRuns = opts.Runtime.AlarmRuns
 	// And every seat's pause, which the advisor reads for a failure's.
 	sources.Pauses = opts.Runtime.SeatPauses()
 	// And what each agent may do, for the go-live check's review.
@@ -1626,7 +1625,7 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	// The removal of a member the fleet broker's metadata group still counts,
 	// a change to the quorum every election runs on. See fleetbroker.go.
 	a.mountFleetBroker(mount)
-	// A node told to restart or to drain. See fleetnodes.go.
+	// A node told to restart, to drain or to start. See fleetnodes.go.
 	a.mountFleetNodes(mount)
 	// The wake feeds' dead letters: the listing, and an operator's discard
 	// of an entry whose wake they have decided to lose. See

@@ -761,7 +761,7 @@ func worstRow(t *testing.T) PendingRun {
 	read := func() *NoteRead {
 		return &NoteRead{At: worstAt, Order: math.MaxInt, Phase: "execute", Iteration: math.MaxInt, Round: 99,
 			Boundary: "tool_batch", Launch: uuid.NewString(), Take: uuid.NewString(), Unanswered: true,
-			Restarted: true, Seen: worstAt, SeenClock: plain(maxIncarnationBytes)}
+			Restarted: true, ToldSince: math.MaxInt64, Seen: worstAt, SeenClock: plain(maxIncarnationBytes)}
 	}
 	serves := func() []HookServed {
 		out := make([]HookServed, MaxNoteServes)
@@ -1059,7 +1059,8 @@ func worstRow(t *testing.T) PendingRun {
 		// Seen over beside the failures, one of which marks it ([Release.SeenOver]).
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(), SeenOver: true,
 		ResumeFailures: math.MaxInt, ResumeFailingSince: worstAt, ResumeFailingOn: worstWindow(),
-		Collected: true, CollectedAt: worstAt, TookAnswer: true,
+		ResumeBackoffs: math.MaxInt,
+		Collected:      true, CollectedAt: worstAt, TookAnswer: true,
 		// THE WIDEST WINDOW A RELEASE COUNTS ONTO THE RECORD, a day's: a
 		// release writes none that is no window (BudgetWindow.Valid), and of
 		// the three periods a day spells the widest pair, written as itself.

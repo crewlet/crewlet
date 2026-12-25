@@ -589,9 +589,7 @@ func TestAClockOnAHostsStoreGoesWithTheCollectionItTimed(t *testing.T) {
 		t.Parallel()
 		rig := lostOnASilentHost(t)
 		rig.resumer.failWith(errors.New("the model provider did not answer"))
-		if err := collectAgain(t, rig); err == nil {
-			t.Fatal("the carry whose resume failed was not handed back for a retry")
-		}
+		spentByAFailedResume(t, collectAgain(t, rig))
 		if !clocked(rig) {
 			t.Fatal("the clock went with a round its resume handed back to be collected again")
 		}

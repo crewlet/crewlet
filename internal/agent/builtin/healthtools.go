@@ -220,10 +220,10 @@ var _ tools.SeatCallable = (*fleetHealth)(nil)
 func (t *fleetHealth) Name() string { return FleetHealthTool }
 
 func (t *fleetHealth) Description() string {
-	return "Each live node as it states itself: its roles, running turns, seats, config and firing alarms, whether " +
-		"it is draining, and how much of its machine is in use. `alarms_evaluated: false` means it has judged " +
-		"none, not that none fires. `box_pods` is the boxes of runs on Kubernetes, which are on no node. `node` " +
-		"reads one node with all it measured. A figure left out is unknown, never zero."
+	return "Each live node as it states itself: its work, seats, config, firing alarms and machine. " +
+		"`alarms_evaluated: false` means it has judged none, not that none fires. On no node: `alarms`, each " +
+		"about the model or tool server it names, and `box_pods`, the boxes of runs on Kubernetes. `node` reads " +
+		"one node with all it measured. A figure or a list left out is unknown, never zero."
 }
 
 func (t *fleetHealth) Parameters() map[string]any {
@@ -232,7 +232,7 @@ func (t *fleetHealth) Parameters() map[string]any {
 		"properties": map[string]any{
 			"firing": map[string]any{
 				"type": "boolean",
-				"description": "Only the nodes with an alarm firing. One that has judged none is counted in " +
+				"description": "Of the nodes, only those with an alarm firing. One that has judged none is counted in " +
 					"`unevaluated`.",
 			},
 			"node":   map[string]any{"type": "string", "description": "One node's id."},
@@ -253,6 +253,12 @@ type fleetHealthAnswer struct {
 	// BoxPods is what the boxes on Kubernetes use together, on every page of a listing.
 	// Absent where no node counts any, or none could read them.
 	BoxPods *coord.BoxPods `json:"box_pods,omitempty"`
+	// Alarms is the alarms firing about the company's models and tool servers, each once
+	// whichever nodes found it ([coord.CompanyAlarmRuns]), on every page of a listing. Absent
+	// where no node has judged them, and where none could be read.
+	Alarms *[]entryAlarm `json:"alarms,omitempty"`
+	// AlarmsMore is how many more fire than the nodes' records name.
+	AlarmsMore int `json:"alarms_more,omitempty"`
 	// Next is the id the next page begins after, handed back as `cursor`;
 	// absent on the last page.
 	Next string `json:"next,omitempty"`
@@ -360,6 +366,30 @@ type alarmMark struct {
 	Since time.Time `json:"since,omitzero"`
 }
 
+// entryAlarm is one alarm firing about the model or the tool server it names, and when the
+// first node to find it did.
+type entryAlarm struct {
+	Kind  string    `json:"kind"`
+	Name  string    `json:"name"`
+	Since time.Time `json:"since,omitzero"`
+}
+
+// entryAlarms is the alarms firing about models and tool servers as the live nodes' records
+// have them, and how many more there are: nil where none of them says.
+func entryAlarms(statuses map[string]coord.NodeStatusRecord) (*[]entryAlarm, int) {
+	runs := coord.CompanyAlarmRuns("", nil, statuses)
+	if runs == nil {
+		return nil, 0
+	}
+	out := []entryAlarm{}
+	for _, r := range runs.Runs {
+		if r.Stands {
+			out = append(out, entryAlarm{Kind: r.Kind, Name: r.Entry, Since: r.Since.UTC()})
+		}
+	}
+	return &out, runs.More
+}
+
 // evaluated reports whether the node's heartbeat says it evaluated an alarm
 // table: false for a heartbeat that carried no status, as for one that said
 // it had none.
@@ -424,6 +454,7 @@ func (t *fleetHealth) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return read.page(ctx, t.Name(), answer, "That node's own row is past one answer.")
 	}
 	answer.BoxPods = coord.LatestBoxPods(statuses)
+	answer.Alarms, answer.AlarmsMore = entryAlarms(statuses)
 	if q.firing {
 		unevaluated := 0
 		nodes = slices.DeleteFunc(nodes, func(n nodeHealth) bool {
@@ -459,15 +490,16 @@ func (t *fleetHealth) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		"firing with `firing`, or for one node with `node`.")
 }
 
-// statuses is what each live node's status record says of its machine, and of the
-// boxes on Kubernetes where it counts them, by node id, counted against leases
-// ([coord.LiveNodeStatuses]). DEGRADES as the countdown does: records that cannot be
-// read cost the rows their machines, never the rows.
+// statuses is what each live node's status record says of its machine, of the models and
+// tool servers it judged, and of the boxes on Kubernetes where it counts them, by node id,
+// counted against leases ([coord.LiveNodeStatuses]). DEGRADES as the countdown does: records
+// that cannot be read cost the answer what they say, never the rows.
 func (t *fleetHealth) statuses(ctx context.Context, leases []coord.Lease) map[string]coord.NodeStatusRecord {
 	if t.deps.Records == nil {
 		return nil
 	}
-	records, err := t.deps.Records.NodeStatusRecords(ctx, coord.NodeStatusRead{Machine: true, BoxPods: true})
+	records, err := t.deps.Records.NodeStatusRecords(ctx,
+		coord.NodeStatusRead{Machine: true, BoxPods: true, Alarms: true})
 	if err != nil {
 		log.WarnContext(ctx, "fleet_health_node_statuses_unavailable", "error", err)
 		return nil
