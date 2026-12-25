@@ -105,6 +105,7 @@ func (b *Broker) drainPass(ctx context.Context, sub *subscription) {
 		}
 		for _, ev := range chunk {
 			sub.drained[ev] = struct{}{}
+			delete(sub.keptBy, ev)
 		}
 		b.mu.Unlock()
 		b.deliverBatch(ctx, sub, m, chunk)
@@ -186,13 +187,18 @@ func blockedByLocked(m *consumer) string {
 	case c.paused:
 		return "paused"
 	case len(c.pauses[m.key]) > 0:
-		return "held"
+		return blockedByHold
 	}
 	if _, quiesced := c.quiescing[m.key]; quiesced {
 		return "quiesced"
 	}
 	return "blocked"
 }
+
+// blockedByHold is [blockedByLocked] where a hold alone blocks the consumer: the
+// one block under which what a drain had taken is charged nothing
+// ([Broker.restoreLocked]).
+const blockedByHold = "held"
 
 // takeChunkLocked removes up to max_batch events from the head of the mailbox.
 //
@@ -311,6 +317,7 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 			lane = takeLaneLocked(sub, m)
 			for _, ev := range lane {
 				sub.drained[ev], inChunk[ev] = struct{}{}, struct{}{}
+				delete(sub.keptBy, ev)
 			}
 		}
 		b.mu.Unlock()
@@ -326,11 +333,11 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 			// The predicate is the pre-drain gate's, whole list at
 			// [deliverableLocked]; a detach lives on the MEMBERSHIP, so
 			// this loop's *consumer sees it only as [consumer.detached].
-			// The rest is CHARGED FOR THE HAND-BACK: [Broker.restoreLocked].
+			// The rest is CHARGED FOR THE HAND-BACK, but under a hold
+			// alone: [Broker.restoreLocked].
 			rest := left.Rest()
 			undrainLocked(sub, rest)
-			dead := b.restoreLocked(sub, rest, inChunk, m.client.maxRedeliveries,
-				blockedByLocked(m))
+			dead := b.restoreLocked(sub, m, rest, inChunk, blockedByLocked(m))
 			b.mu.Unlock()
 			b.logDeadLetters(ctx, sub, dead)
 			return
@@ -377,9 +384,9 @@ func undrainLocked(sub *subscription, evs []*events.Event) {
 // deferred, never before it, which would reverse the order this guard keeps.
 //
 // EACH PAYS A DELIVERY, so this returns what it dead-lettered: on JetStream the
-// counter moves when a message is FETCHED (jetstream.dispatchBatch naks the
-// rest through the same budget check). SETTLED UNDER THE LOCK, dead letters'
-// keeps included, so no drain reads it in flight
+// counter moves when a message is FETCHED. BUT UNDER A HOLD, where the broker's
+// attachment keeps them unspent ([subscription.keptBy]). SETTLED UNDER THE LOCK,
+// dead letters' keeps included, so no drain reads it in flight
 // ([queue.EventQueue.WaitForHandlers]).
 //
 // The splice point is found by SCANNING the leading run of chunk events, not by
@@ -387,16 +394,26 @@ func undrainLocked(sub *subscription, evs []*events.Event) {
 // land mid-loop and a delta would splice inside the pre-existing tail.
 func (b *Broker) restoreLocked(
 	sub *subscription,
+	m *consumer,
 	undispatched []*events.Event,
 	inChunk map[*events.Event]struct{},
-	budget int,
 	reason string,
 ) []deadLetter {
 	// Charged BEFORE the splice, so what is spliced back is what survived:
 	// an event whose budget the hand-back just spent belongs on the
 	// dead-letter subject, not at the head of a mailbox no budget can ever
 	// retire it from.
-	keep, dead := b.chargeLocked(sub, undispatched, budget, queue.OutcomeDefer, reason)
+	keep, dead := undispatched, []deadLetter(nil)
+	if reason != blockedByHold {
+		keep, dead = b.chargeLocked(sub, undispatched, m.client.maxRedeliveries, queue.OutcomeDefer, reason)
+	} else {
+		if sub.keptBy == nil {
+			sub.keptBy = map[*events.Event]*consumer{}
+		}
+		for _, ev := range keep {
+			sub.keptBy[ev] = m
+		}
+	}
 	restored := 0
 	for _, ev := range sub.mail {
 		if _, fromChunk := inChunk[ev]; !fromChunk {

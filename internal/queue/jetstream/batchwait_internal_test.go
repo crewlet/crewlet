@@ -289,3 +289,47 @@ func TestADrainGivesARedeliverysFellowsAMomentToComeDue(t *testing.T) {
 		})
 	}
 }
+
+// WHAT WAITS FOR ITS TURN IN A DRAIN KEEPS ITS ACK WINDOW, however long the turns
+// before it take: lapsed, each window costs the message a delivery it never had a
+// turn on, and a trial is up to a drain's cap of turns in a row.
+//
+// Mutation: renew only what is owed or held aside, and the second is never renewed.
+func TestADrainKeepsTheWindowOfWhatItHasNotDispatched(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) { // the keeper's cadence and the turn on one clock
+		a := failedAttachment()
+		a.done = make(chan struct{})
+		first, firstMsg := failing(1, false)
+		second, secondMsg := failing(2, false)
+		var ended sync.WaitGroup
+		ended.Go(a.keepHeld)
+		waited, atItsTurn := 0, 0
+		progressed := func() int {
+			a.undispatchedMu.Lock()
+			defer a.undispatchedMu.Unlock()
+			return secondMsg.progressed
+		}
+		a.dispatchBatch(t.Context(), []delivery{first, second},
+			func(_ context.Context, evs []*events.Event) queue.Result {
+				if evs[0].ID == first.ev.ID {
+					time.Sleep(a.q.ackWait())
+					waited = progressed()
+					return queue.Ack()
+				}
+				atItsTurn = progressed()
+				time.Sleep(a.q.ackWait()) // its handler's to keep from here on
+				return queue.Ack()
+			}, func(e *events.Event) string { return e.ID.String() }, queue.DefaultBatchOptions())
+		close(a.done)
+		ended.Wait()
+		if waited < 2 {
+			t.Errorf("a delivery that waited an ack window for its turn was renewed %d times, want one "+
+				"every third of it", waited)
+		}
+		if firstMsg.progressed != 0 || secondMsg.progressed != atItsTurn {
+			t.Errorf("the drain renewed a delivery whose handler had begun: %d and %d times, want 0 and %d",
+				firstMsg.progressed, secondMsg.progressed, atItsTurn)
+		}
+	})
+}

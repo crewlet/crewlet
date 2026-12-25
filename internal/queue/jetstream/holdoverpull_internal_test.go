@@ -30,10 +30,11 @@ const heldPullStepWithin = 30 * time.Second
 // costs a delivery as every return does. A message published under a hold the
 // loop has not come round to reaches its handler one delivery short; parked
 // first ([Queue.Loops]), the pull expires empty and the handler sees the whole
-// budget. queuetest's holdTakenIn parks before a case publishes for this.
+// budget. ON ITS LAST DELIVERY it waits out the hold here instead.
 //
 // Mutation: run the handler under a hold in dispatchOne, and the first arm sees
-// three calls; drop the park from the second, and it sees two.
+// three calls; drop the park from the second, and it sees two; hand back a last
+// delivery too, and the third sees none.
 func TestAHoldTakenOverAnOpenPullSpendsItsDeliveryUnseen(t *testing.T) {
 	t.Parallel()
 	topologies := map[string]func(*testing.T, Config) *Queue{
@@ -43,16 +44,23 @@ func TestAHoldTakenOverAnOpenPullSpendsItsDeliveryUnseen(t *testing.T) {
 	for name, open := range topologies {
 		t.Run(name+"/published_over_the_open_pull", func(t *testing.T) {
 			t.Parallel()
-			if got := passUnderAHold(t, open, false); !slices.Equal(got, []int{1, 0}) {
+			if got := passUnderAHold(t, open, 3, false); !slices.Equal(got, []int{1, 0}) {
 				t.Fatalf("the handler's calls left %v deliveries, want [1 0]: the hold's "+
 					"hand-back of the pull's delivery spends the first of three unseen", got)
 			}
 		})
 		t.Run(name+"/published_once_parked", func(t *testing.T) {
 			t.Parallel()
-			if got := passUnderAHold(t, open, true); !slices.Equal(got, []int{2, 1, 0}) {
+			if got := passUnderAHold(t, open, 3, true); !slices.Equal(got, []int{2, 1, 0}) {
 				t.Fatalf("the handler's calls left %v deliveries, want [2 1 0]: a loop parked "+
 					"before the publish fetches nothing, so the handler sees the whole budget", got)
+			}
+		})
+		t.Run(name+"/published_over_the_open_pull,_its_only_delivery", func(t *testing.T) {
+			t.Parallel()
+			if got := passUnderAHold(t, open, 1, false); !slices.Equal(got, []int{0}) {
+				t.Fatalf("the handler's calls left %v deliveries, want [0]: a hand-back under the "+
+					"hold would have dead-lettered it with no turn", got)
 			}
 		})
 	}
@@ -61,12 +69,12 @@ func TestAHoldTakenOverAnOpenPullSpendsItsDeliveryUnseen(t *testing.T) {
 // passUnderAHold takes a hold while the loop's pull is open at the broker,
 // parks the loop first when park is set, publishes one event, lifts the hold
 // once the loop stands at a shut top, and returns the deliveries left at each
-// handler call, which passes the event until its budget of three retires it.
-func passUnderAHold(t *testing.T, open func(*testing.T, Config) *Queue, park bool) []int {
+// handler call, which passes the event until its budget retires it.
+func passUnderAHold(t *testing.T, open func(*testing.T, Config) *Queue, budget int, park bool) []int {
 	t.Helper()
 	ctx := t.Context()
 	const topic, group = "hold.pull", "grp"
-	q := open(t, Config{MaxDeliver: 3, FetchWait: heldPullWindow})
+	q := open(t, Config{MaxDeliver: budget, FetchWait: heldPullWindow})
 	var mu sync.Mutex
 	var lefts []int
 	if err := q.Subscribe(ctx, topic, group, func(hctx context.Context, ev *events.Event) queue.Result {

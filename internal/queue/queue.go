@@ -46,8 +46,8 @@
 //     A caller that reads the first where it means the second is bounded by
 //     the worst message it happens to be batched with.
 //   - A FAILED PARTITION COMES BACK AS ONE TURN, and no message is retired for
-//     another's failure: which messages share a turn is decided in one place,
-//     Dispatch (alone.go), that every backend takes its partitions from.
+//     another's failure or for a hold: which messages share a turn is decided in
+//     one place, Dispatch (alone.go), that every backend takes its partitions from.
 //   - Attachment has four verbs with different destructiveness: Quiesce,
 //     Unquiesce, Detach, DeleteSubscription.
 //   - The durable subscriptions a broker holds can be LISTED
@@ -1260,11 +1260,12 @@ type EventQueue interface {
 	// says why). Holds are reason-scoped and keyed by the (topic, group) PAIR,
 	// so a second subsystem gating the same inbox cannot release the first one's
 	// hold by lifting its own, and a hold on one group does not gate every other
-	// group on a shared subject. The engine holds a seat's inbox under four,
-	// each lifted only by the subsystem that took it: a company with no turn
-	// engine, a person's pause, a spent budget window, and a detached executor
-	// holding the seat (or an answer's resume it owes) — see
-	// internal/agent/inbox's Hold and the engine's budget park.
+	// group on a shared subject. IT SPENDS NOTHING of what a drain had in hand,
+	// which waits with the consumer, first in its next drain; mail that comes in
+	// after it may go back for a peer, never to a dead letter. The engine holds a seat's
+	// inbox under four, each lifted only by the subsystem that took it: a company
+	// with no turn engine, a person's pause, a spent budget window, and a detached
+	// executor holding the seat (or an answer's resume it owes).
 	PauseTopic(ctx context.Context, topic, group string, at Attachment, reason string) error
 
 	// ResumeTopic releases one reason's hold on the attachment at names,

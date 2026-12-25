@@ -313,8 +313,8 @@ func TestTheBrokersBackstopStandsPastTheBudget(t *testing.T) {
 // A BACKEND'S OWN HAND-BACK IS IN FLIGHT UNTIL IT IS SETTLED, AND IS KEPT WITH
 // THE UNHANDLED DELIVERIES.
 //
-// A delivery a hold met before its handler ran is handed back by the backend
-// (dispatchOne, a drain's handBackUndispatched). It spends a delivery like every
+// A delivery a drain's pause met before its handler ran is handed back by the
+// backend (dispatchOne, a drain's handBackUndispatched). It spends a delivery like every
 // return, and the one spending the budget keeps a dead letter: outside the
 // in-flight count, a drain would stop the queue under the keep. It is no
 // failure, so its copy is kept with the unhandled deliveries, never the poison.
@@ -327,7 +327,7 @@ func TestABackendsOwnHandBackIsInFlightUntilSettled(t *testing.T) {
 	for name, handBack := range map[string]func(a *attachment, msg *answeredMsg){
 		"the single path": func(a *attachment, msg *answeredMsg) {
 			a.dispatchOne(t.Context(), msg, false, func(context.Context, *events.Event) queue.Result {
-				t.Error("a handler ran on a delivery a hold met")
+				t.Error("a handler ran on a delivery the pause met")
 				return queue.Ack()
 			})
 		},
@@ -344,15 +344,9 @@ func TestABackendsOwnHandBackIsInFlightUntilSettled(t *testing.T) {
 			const group = "grp"
 			topic := "held.letters"
 			q := openForTest(t, Config{})
-			at, err := q.Attachment(t.Context(), topic, group)
-			if err != nil {
-				t.Fatalf("Attachment: %v", err)
-			}
-			if err := q.PauseTopic(t.Context(), topic, group, at, "a person paused the seat"); err != nil {
-				t.Fatalf("PauseTopic: %v", err)
-			}
 			a := &attachment{q: q, key: attachKey{topic: topic, group: group},
 				log: slog.New(slog.DiscardHandler)}
+			a.setPaused(true)
 			_, msg := spentDelivery(t, a)
 			terming, release := make(chan struct{}), make(chan struct{})
 			msg.onTerm = func() {

@@ -11,14 +11,16 @@ import (
 )
 
 // delivery pairs a decoded event with the message it must be acked through,
-// its stream sequence (zero where its metadata will not parse), and whether it
-// is held for the next drain ([attachment.keepForNextDrain]), so its return
-// spends nothing.
+// its stream sequence (zero where its metadata will not parse), whether it is
+// held for the next drain ([attachment.keepForNextDrain]), so its return spends
+// nothing, and whether it was taken with the gate already shut, over a pull a
+// hold found open ([attachment.setBack]).
 type delivery struct {
 	msg        mail
 	ev         *events.Event
 	seq        uint64
 	readmitted bool
+	gateShut   bool
 }
 
 func eventOf(d delivery) *events.Event { return d.ev }
@@ -61,8 +63,8 @@ func (q *Queue) SubscribeBatch(
 				continue
 			}
 			// A stop or a hold that landed DURING the linger window must
-			// not be flushed past: a paused inbox starts no turn. Hand the
-			// batch straight back. A cancelled context is teardown, so the
+			// not be flushed past: a paused inbox starts no turn. Set the
+			// batch straight back ([attachment.setBack]). A cancelled context is teardown, so the
 			// loop ends; a hold is released in place (ResumeTopic), so the
 			// loop must `continue` as at its top — ending it would leave
 			// the seat attached, owning its lease, and silently reading
@@ -246,7 +248,7 @@ func (a *attachment) toDelivery(msg mail) (delivery, bool) {
 	if !ok {
 		return delivery{}, false
 	}
-	d := delivery{msg: msg, ev: ev}
+	d := delivery{msg: msg, ev: ev, gateShut: a.blocked()}
 	if md, err := msg.Metadata(); err == nil {
 		d.seq = md.Sequence.Stream
 	}
@@ -277,6 +279,7 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 	key queue.BatchKeyFunc, opts *queue.BatchOptions) {
 
 	left := queue.NewDispatch(batch, key, eventOf, a.attemptOf, &a.tried)
+	defer a.waitInDrain(nil)
 
 	for first := true; len(left.Rest()) > 0; first = false {
 		if !first && !a.blocked() {
@@ -303,17 +306,20 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 			left.Join(lane)
 		}
 		part, _ := left.Next()
-		// A deferral, a detach or a pause taken mid-drain stops the rest:
-		// the remaining partitions go back unhandled, to the successor.
+		// A deferral, a detach or a pause taken mid-drain stops the rest: the
+		// remaining partitions wait out a hold here ([attachment.setBack]), and
+		// otherwise go back unhandled, to the successor.
 		//
 		// UNHANDLED IS NOT UNCHARGED: a fetch already spent their
 		// delivery, so the hand-back only decides whether the last one
 		// dead-letters with a copy or is dropped by MaxDeliver in silence.
 		// That is the contract's rule ([queue.DeliveriesLeft]).
 		if a.blocked() {
-			a.setBack(ctx, part.Items, a.blockedBy())
-			continue
+			a.waitInDrain(nil)
+			a.setBack(ctx, slices.Concat(part.Items, left.Rest()), a.blockedBy())
+			return
 		}
+		a.waitInDrain(left.Rest())
 
 		evs := make([]*events.Event, len(part.Items))
 		for i, d := range part.Items {
@@ -334,6 +340,7 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 		// WHAT THE OUTCOME SETTLES, not always what ran: a failure may leave
 		// messages to be tried alone, next, or settle ones it leaves untried.
 		settled := left.Ran(part, res.Outcome)
+		a.waitInDrain(left.Rest())
 		a.applyPartition(ctx, part.Key, settled, res)
 		if res.Outcome != queue.OutcomeDefer {
 			a.settleHeads(settled...)
@@ -385,8 +392,8 @@ func (a *attachment) applyPartition(ctx context.Context, batchKey string, items 
 	}
 }
 
-// nakAll hands a whole batch back — a deferral, a hold or a pause that landed
-// mid-drain, or teardown — for reason. Nothing is wrong with any of these
+// nakAll hands a whole batch back — a deferral or a pause that landed mid-drain,
+// or teardown — for reason. Nothing is wrong with any of these
 // messages.
 //
 // THROUGH THE BUDGET CHECK ([attachment.handBack]), because a Nak spends a
@@ -400,8 +407,8 @@ func (a *attachment) nakAll(ctx context.Context, items []delivery, reason string
 }
 
 // handBackUndispatched hands back what a drain fetched and this consumer will
-// not dispatch — a stop, a hold, a pause, a quiesce or a detach met before a
-// handler ran — for reason ([attachment.nakAll]).
+// not dispatch — a stop, a pause, a quiesce or a detach met before a handler
+// ran — for reason ([attachment.nakAll]).
 //
 // IN FLIGHT UNTIL IT IS SETTLED, though no handler runs
 // ([attachment.dispatchOne]): a hand-back may dead-letter, and that keep

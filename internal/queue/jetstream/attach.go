@@ -247,6 +247,12 @@ type attachment struct {
 	// (behind.go).
 	behind []delivery
 	heads  map[uint64]struct{}
+
+	// undispatched is what the running drain has not dispatched yet, guarded by
+	// undispatchedMu, which [attachment.keepHeld] renews it under: one that has
+	// left it is never renewed again, behind its return.
+	undispatchedMu sync.Mutex
+	undispatched   []delivery
 }
 
 // failureRecord is what one attachment knows of one message's failures
@@ -351,10 +357,14 @@ func (a *attachment) blockedBy() string {
 	case a.paused.Load():
 		return "paused"
 	case a.q.held(a.key):
-		return "held"
+		return blockedByHold
 	}
 	return "blocked"
 }
+
+// blockedByHold is [attachment.blockedBy] where a hold alone blocks the consumer:
+// the one block what it had in hand waits out here ([attachment.setBack]).
+const blockedByHold = "held"
 
 // handBackStopping is the reason a delivery is handed back with when the
 // attachment stops with it in hand: teardown, its context ended.
@@ -1016,8 +1026,9 @@ func (a *attachment) dispatchOne(ctx context.Context, msg mail, readmitted bool,
 	// A hold taken while this message was in flight must still stop it.
 	// The engine pauses a seat's inbox precisely to keep a fresh turn from
 	// starting, and a message already fetched is exactly what would start
-	// one. Returning it costs a delivery, as every return does: this
-	// consumer picks it up again when the hold lifts, or a successor does.
+	// one ([attachment.setBack]). Returning it costs a delivery, as every
+	// return does: this consumer picks it up again when the hold lifts, or a
+	// successor does.
 	//
 	// IN FLIGHT UNTIL IT IS SETTLED, though no handler runs: the hand-back
 	// that spends the message's budget keeps its dead letter, a write that
@@ -1418,10 +1429,10 @@ func (a *attachment) sendSpacedLocked() {
 }
 
 // keepHeld restarts, every third of the ack window, the window of every
-// delivery a holds with no handler running on it, as [attachment.withProgress]
-// keeps a handler's: the returns its loop owes ([attachment.renewSpaced]) and
-// what it holds aside or readmitted (aside.go). It runs beside the consume loop
-// until that loop has ended, having sent the one and handed back the other.
+// delivery a holds with no handler running on it: the returns its loop owes
+// ([attachment.renewSpaced]), what its drain has not dispatched yet
+// ([attachment.renewUndispatched]) and what it holds aside or readmitted
+// (aside.go). It runs beside the consume loop until that loop has ended.
 //
 // LAPSED, AN OWED DELIVERY IS DELIVERED AGAIN, and the broker matches the owed
 // return to a message by its stream sequence alone, not by delivery: sent once
@@ -1442,8 +1453,7 @@ func (a *attachment) keepHeld() {
 			a.log.Warn("owed_progress_failed", "deliveries", failed, "error", last.Error(),
 				"detail", "an owed delivery whose ack window lapses is redelivered, at one delivery")
 		}
-		failed := 0
-		var last error
+		failed, last := a.renewUndispatched()
 		for _, msg := range a.heldMsgs() {
 			if err := msg.InProgress(); err != nil {
 				failed, last = failed+1, err
@@ -1454,6 +1464,30 @@ func (a *attachment) keepHeld() {
 				"detail", "a held delivery whose ack window lapses is redelivered, at one delivery")
 		}
 	}
+}
+
+// waitInDrain records what the running drain has not dispatched yet, none as it
+// ends.
+func (a *attachment) waitInDrain(items []delivery) {
+	a.undispatchedMu.Lock()
+	defer a.undispatchedMu.Unlock()
+	a.undispatched = items
+}
+
+// renewUndispatched restarts the ack window of every delivery the running drain
+// has not dispatched yet, and reports how many failed and the last error: a trial
+// runs up to a drain's cap of turns one after the other ([queue.Dispatch]).
+func (a *attachment) renewUndispatched() (int, error) {
+	a.undispatchedMu.Lock()
+	defer a.undispatchedMu.Unlock()
+	failed := 0
+	var last error
+	for _, d := range a.undispatched {
+		if err := d.msg.InProgress(); err != nil {
+			failed, last = failed+1, err
+		}
+	}
+	return failed, last
 }
 
 // renewSpaced restarts the ack window of every return the loop owes, under the

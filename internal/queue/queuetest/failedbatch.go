@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -40,8 +42,9 @@ func (s *suite) runFailedBatches(t *testing.T) {
 
 	t.Run("a_failed_partition_comes_back_as_one_turn", func(t *testing.T) {
 		t.Parallel()
-		// Six turns' worth of an outage, then an end to it: the partition is
-		// whole each time but for the three tried alone at its third failure.
+		// Eight turns' worth of an outage, then an end to it: the partition is
+		// whole each time but for those tried alone, three at its third failure
+		// and one at its fourth.
 		// Mutation: space each message's return by a draw of its own, and the
 		// second failure is already several turns.
 		q := s.start(ctx, t)
@@ -57,7 +60,7 @@ func (s *suite) runFailedBatches(t *testing.T) {
 				}
 				return queue.Ack()
 			}, queue.DefaultBatchOptions())
-		batches.awaitSizes(t, "the partition to come back whole after each failure", 6, 6, 6, 1, 1, 1, 6, 6, 6)
+		batches.awaitSizes(t, "the partition to come back whole after each failure", 6, 6, 6, 1, 1, 1, 6, 1, 6)
 	})
 
 	t.Run("a_failing_message_retires_no_other_of_its_partition", func(t *testing.T) {
@@ -66,7 +69,7 @@ func (s *suite) runFailedBatches(t *testing.T) {
 		deadLetters := s.needDeadLetters(t)
 		for name, bad := range map[string][]string{
 			"at_the_front": {"a"}, "in_the_middle": {"c"}, "at_the_end": {"e"}, "two": {"b", "d"},
-			// Taken for a common cause, and told apart at the last delivery.
+			// Taken for a common cause at the third failure, and told apart after.
 			"three_at_the_front": {"a", "b", "c"},
 		} {
 			t.Run(name, func(t *testing.T) {
@@ -110,6 +113,132 @@ func (s *suite) runFailedBatches(t *testing.T) {
 				}
 			})
 		}
+	})
+
+	t.Run("healthy_messages_are_done_the_round_after_an_outage_ends", func(t *testing.T) {
+		t.Parallel()
+		// Eight turns fail whatever they hold, c every one. The round after, the
+		// batch fails for c alone, and e, never tried yet, is the first tried.
+		// Mutation: remember what a trial left untried as tried, and the batch
+		// fails whole until the end of its budget.
+		q := s.start(ctx, t)
+		queueBacklog(ctx, t, q, "topic.outage", "g", batchOf("a", "b", "c", "d", "e")...)
+		batches := newBatchJournal()
+		turns := 0 // one consume loop runs the handler
+		subscribeBatch(ctx, t, q, "topic.outage", "g",
+			func(_ context.Context, evs []*events.Event) queue.Result {
+				batches.record(evs)
+				if turns++; turns <= 8 || slices.Contains(labelsOf(evs), "c") {
+					return queue.Nak(errors.New("fails"))
+				}
+				return queue.Ack()
+			}, queue.DefaultBatchOptions())
+		round := []string{"abcde", "abcde", "abcde", "a", "b", "c", "abcde", "d", "abcde", "e", "a", "b", "c", "d"}
+		var got []string
+		batches.await(t, "every healthy message to be tried alone the round after", func(all [][]string) bool {
+			got = nil
+			for _, turn := range all {
+				got = append(got, strings.Join(turn, ""))
+			}
+			return len(got) >= len(round)
+		})
+		if !slices.Equal(got[:len(round)], round) {
+			t.Errorf("the turns held %v, want %v", got, round)
+		}
+	})
+
+	t.Run("a_stop_in_the_last_trials_retires_no_message_untried", func(t *testing.T) {
+		t.Parallel()
+		// An outage lasts until a delivery near the end of the budget, and each
+		// turn that then works stops the drain with the others still waiting.
+		newQueueWithAttempts := s.needAttempts(t)
+		deadLetters := s.needDeadLetters(t)
+		labels := []string{"a", "b", "c", "d"}
+
+		// outage fails every turn until a message has left deliveries left.
+		outage := func(done *batchJournal, left int, stop func(context.Context)) queue.BatchHandler {
+			return func(hctx context.Context, evs []*events.Event) queue.Result {
+				if n, known := queue.DeliveriesLeft(hctx); !known || n > left {
+					return queue.Nak(errors.New("the provider is down"))
+				}
+				stop(hctx)
+				done.record(evs)
+				return queue.Ack()
+			}
+		}
+		check := func(t *testing.T, done *batchJournal, on ...queue.EventQueue) {
+			t.Helper()
+			done.await(t, "every message to be done, each in a turn of its own", func(all [][]string) bool {
+				return len(all) == len(labels)
+			})
+			for _, q := range on {
+				if err := s.caps.Settle(ctx, t, q); err != nil {
+					t.Fatalf("Settle: %v", err)
+				}
+			}
+			if dead := labelsOf(deadLetters(on[0], "topic.last", "g")); len(dead) != 0 {
+				t.Errorf("%v were retired, want none: none failed once the outage was over", dead)
+			}
+		}
+
+		t.Run("held", func(t *testing.T) {
+			t.Parallel()
+			// On the very last delivery: a hold spends nothing, and lasts until
+			// the consumer has taken it in.
+			// Mutation: hand back what a drain holds under a hold, and three are
+			// retired with no turn of their own.
+			q := s.startQueue(ctx, t, newQueueWithAttempts(t, 5))
+			queueBacklog(ctx, t, q, "topic.last", "g", batchOf(labels...)...)
+			done, holds := newBatchJournal(), make(chan struct{}, len(labels))
+			subscribeBatch(ctx, t, q, "topic.last", "g", outage(done, 0, func(hctx context.Context) {
+				if err := q.PauseTopic(hctx, "topic.last", "g",
+					attachmentOf(hctx, t, q, "topic.last", "g"), holdReason); err != nil {
+					t.Errorf("PauseTopic: %v", err)
+				}
+				holds <- struct{}{}
+			}), queue.DefaultBatchOptions())
+			for range labels {
+				select {
+				case <-holds:
+				case <-time.After(stallFor): //fixedwait:liveness
+					t.Fatalf("no turn worked after %v", done.all())
+				}
+				s.awaitParked(ctx, t, q, "topic.last", "g")
+				if err := q.ResumeTopic(ctx, "topic.last", "g",
+					attachmentOf(ctx, t, q, "topic.last", "g"), holdReason); err != nil {
+					t.Fatalf("ResumeTopic: %v", err)
+				}
+			}
+			check(t, done, q)
+		})
+
+		t.Run("moved", func(t *testing.T) {
+			t.Parallel()
+			// Within the last fifth of a budget of ten, with one delivery to
+			// spare: the seat's next holder gives each its turn.
+			// Mutation: try the messages alone at the last delivery only, and the
+			// four are one turn here, with none to spare for a move there.
+			peer := s.needPeer(t)
+			q := s.startQueue(ctx, t, newQueueWithAttempts(t, 10))
+			p := peer(t, q)
+			s.startQueue(ctx, t, p)
+			queueBacklog(ctx, t, q, "topic.last", "g", batchOf(labels...)...)
+			done, moved := newBatchJournal(), make(chan struct{})
+			subscribeBatch(ctx, t, q, "topic.last", "g", outage(done, 2, func(hctx context.Context) {
+				if _, err := q.Detach(hctx, "topic.last", "g"); err != nil {
+					t.Errorf("Detach: %v", err)
+				}
+				close(moved)
+			}), queue.DefaultBatchOptions())
+			select {
+			case <-moved:
+			case <-time.After(stallFor): //fixedwait:liveness
+				t.Fatal("no turn worked")
+			}
+			subscribeBatch(ctx, t, p, "topic.last", "g", outage(done, 2, func(context.Context) {}),
+				queue.DefaultBatchOptions())
+			check(t, done, q, p)
+		})
 	})
 
 	t.Run("a_failed_partition_stays_one_turn_on_the_seats_next_holder", func(t *testing.T) {

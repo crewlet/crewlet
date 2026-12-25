@@ -1,6 +1,7 @@
 package queue_test
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"testing"
@@ -21,10 +22,26 @@ type mailbox struct {
 	mail    []*letter
 	fails   func(turn []int) bool
 	arrives func(turn int) []*letter // what lands as the nth turn runs
+	// stops is what stops the drain once a turn has run.
+	stops func(turn []int, worked bool) stop
 
-	turns      [][]int
-	done, dead []int
+	drains, nth int // the drains so far, and the highest delivery in the one running
+	turns       [][]int
+	done, dead  []int
+	// alone is the deliveries each message failed a turn of its own on.
+	alone map[int][]int
 }
+
+// stop is what ends a drain ahead of its mail: a hold, over which the rest waits
+// unspent, or the seat moving, which hands it to another consumer, one delivery
+// spent.
+type stop int
+
+const (
+	goesOn stop = iota
+	held
+	moved
+)
 
 type letter struct {
 	n, nth int
@@ -58,7 +75,15 @@ func (m *mailbox) drain() {
 	left := queue.NewDispatch(m.mail, func(*events.Event) string { return "one" },
 		func(l *letter) *events.Event { return l.ev },
 		func(l *letter) queue.Attempt { return queue.Attempt{Nth: l.nth, Budget: m.budget} }, &m.tried)
+	m.nth = 0
+	for _, l := range m.mail {
+		m.nth = max(m.nth, l.nth)
+	}
 	m.mail = nil
+	m.drains++
+	if m.alone == nil {
+		m.alone = map[int][]int{}
+	}
 	for {
 		part, ok := left.Next()
 		if !ok {
@@ -69,18 +94,40 @@ func (m *mailbox) drain() {
 		if m.arrives != nil {
 			m.mail = append(m.mail, m.arrives(len(m.turns))...)
 		}
-		if !m.fails(turn) {
+		worked := !m.fails(turn)
+		if worked {
 			m.done = append(m.done, numbers(left.Ran(part, queue.OutcomeAck))...)
+		} else {
+			if len(turn) == 1 {
+				m.alone[turn[0]] = append(m.alone[turn[0]], part.Items[0].nth)
+			}
+			m.spend(left.Ran(part, queue.OutcomeNak))
+		}
+		if m.stops == nil {
 			continue
 		}
-		for _, l := range left.Ran(part, queue.OutcomeNak) {
-			if l.nth >= m.budget {
-				m.dead = append(m.dead, l.n)
-				continue
-			}
-			l.nth++
-			m.mail = append(m.mail, l)
+		switch m.stops(turn, worked) {
+		case held:
+			m.mail = append(m.mail, left.Rest()...)
+			return
+		case moved:
+			m.spend(left.Rest())
+			m.tried = queue.TriedAlone{}
+			return
+		case goesOn:
 		}
+	}
+}
+
+// spend puts ls back one delivery older, or with the dead letters.
+func (m *mailbox) spend(ls []*letter) {
+	for _, l := range ls {
+		if l.nth >= m.budget {
+			m.dead = append(m.dead, l.n)
+			continue
+		}
+		l.nth++
+		m.mail = append(m.mail, l)
 	}
 }
 
@@ -111,16 +158,16 @@ func sizes(turns [][]int) string {
 }
 
 // A MESSAGE THAT FAILS EVERY TURN TAKES NO OTHER WITH IT, wherever in its batch
-// it stands, and is found at the third failure.
+// it stands, and is found at the third failure, or one later for each that is to
+// blame at the front past the second.
 //
-// Mutation: never open a trial, or have [queue.Attempt]'s last delivery share a
-// turn, and the others are dead-lettered or answered only at the end.
+// Mutation: never open a trial, and the others are done only at the end; start
+// each trial with the oldest, and three at the front end every one.
 func TestAPoisonedMessageTakesNoOtherOfItsBatchWithIt(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		bad []int
-		// by is the drain every other message is done in: the third, unless
-		// the trial took the front three for a common cause.
+		// by is the drain every other message is done in.
 		by int
 	}{
 		"at the front":          {bad: []int{0}, by: 3},
@@ -129,8 +176,8 @@ func TestAPoisonedMessageTakesNoOtherOfItsBatchWithIt(t *testing.T) {
 		"two":                   {bad: []int{0, 1}, by: 3},
 		"two apart":             {bad: []int{3, 9}, by: 3},
 		"three past the front":  {bad: []int{4, 5, 6}, by: 3},
-		"three at the front":    {bad: []int{0, 1, 2}, by: 25},
-		"all but the last one":  {bad: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, by: 25},
+		"three at the front":    {bad: []int{0, 1, 2}, by: 4},
+		"all but the last one":  {bad: []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, by: 13},
 		"none, a batch of good": {by: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -152,26 +199,162 @@ func TestAPoisonedMessageTakesNoOtherOfItsBatchWithIt(t *testing.T) {
 	}
 }
 
-// AN OUTAGE COSTS A BATCH THREE TURNS MORE, never one per message, until its
-// last delivery, which every message makes alone.
+// AN OUTAGE COSTS A BATCH ONE TURN MORE A ROUND, never one per message, until the
+// last fifth of its budget, where every message has a turn alone, and has one
+// again at its last delivery.
 //
-// Mutation: go on past the first three, and the third drain has thirteen more.
+// Mutation: go on past the first three, and the third drain has thirteen more;
+// past the first one after it, and the fourth has three.
 func TestABatchAllOfWhichFailsStaysOneTurn(t *testing.T) {
 	t.Parallel()
 	m := &mailbox{budget: 25, mail: letters(13), fails: func([]int) bool { return true }}
 	for range 6 {
 		m.drain()
 	}
-	if got, want := sizes(m.turns), "13 13 13 1 1 1 13 13 13 "; got != want {
+	if got, want := sizes(m.turns), "13 13 13 1 1 1 13 1 13 1 13 1 "; got != want {
 		t.Fatalf("six drains took turns of %s, want %s", got, want)
 	}
 	m.empty(t)
-	// 24 drains of one turn, the trial's three, the last delivery's thirteen.
-	if got := len(m.turns); got != 24+3+13 {
-		t.Errorf("a batch of 13 took %d turns to its dead letters, want 40", got)
+	// Drains 1 to 19 and 21 to 24 run it whole; the first trial takes three turns
+	// and those of drains 4 to 19 and 21 to 24 one; drains 20 and 25 are thirteen.
+	if got, want := len(m.turns), 23+3+20+2*13; got != want {
+		t.Errorf("a batch of 13 took %d turns to its dead letters, want %d", got, want)
 	}
 	if len(m.dead) != 13 {
 		t.Errorf("%d messages were dead-lettered, want all 13", len(m.dead))
+	}
+}
+
+// ONCE AN OUTAGE ENDS, HEALTHY MAIL IS DONE BY THE NEXT TRIAL, beside messages
+// that always fail: in the next round, or one later for each of those whose turn
+// alone is due first. At no point in the budget does it wait for its end.
+//
+// Mutation: try the batch alone only as its delivery count doubles, or remember
+// what a trial left untried as tried, and it waits past the next rounds; share the
+// last delivery's turn, and an outage ending just before it takes all with it.
+func TestHealthyMailIsDoneAsSoonAsAnOutageEnds(t *testing.T) {
+	t.Parallel()
+	// One in every place: which message's turn alone is due as the outage ends
+	// goes round, and it is that one that must not end the others' trial for good.
+	toBlame := [][]int{{0, 1, 2, 3}}
+	for n := range 13 {
+		toBlame = append(toBlame, []int{n})
+	}
+	for _, bad := range toBlame {
+		for over := 1; over < 25; over++ {
+			t.Run(fmt.Sprintf("%v always fail, over after round %d", bad, over), func(t *testing.T) {
+				t.Parallel()
+				m := &mailbox{budget: 25, mail: letters(13)}
+				m.fails = func(turn []int) bool { return m.drains <= over || anyOf(bad...)(turn) }
+				for range min(max(over, 2)+1+len(bad), 25) {
+					m.drain()
+				}
+				if want := 13 - len(bad); len(m.done) != want {
+					t.Errorf("after round %d messages %v were done, want the %d healthy ones", m.drains, m.done, want)
+				}
+				m.empty(t)
+				slices.Sort(m.dead)
+				if !slices.Equal(m.dead, bad) {
+					t.Errorf("dead-lettered %v, want only what always fails, %v", m.dead, bad)
+				}
+			})
+		}
+	}
+}
+
+// NO MESSAGE IS DEAD-LETTERED FOR A STOP: a hold spends nothing however often the
+// seat is held, and five moves from the first late turn on still leave each a
+// turn. What is dead-lettered has failed a late turn of its own.
+//
+// Mutation: have the first turn alone late in the budget at the last delivery, and
+// one move takes the twelve that waited behind it.
+func TestAStopDeadLettersNothingThatHasNotFailedAlone(t *testing.T) {
+	t.Parallel()
+	const late = 20
+	for name, tc := range map[string]struct {
+		bad   []int
+		stop  stop
+		stops int // how many times at most
+	}{
+		"held after every turn that works":                     {stop: held, stops: 99},
+		"held after every turn that works, one always failing": {bad: []int{0}, stop: held, stops: 99},
+		"moved five times":                                     {stop: moved, stops: 5},
+		"moved five times, one always failing":                 {bad: []int{6}, stop: moved, stops: 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := &mailbox{budget: 25, mail: letters(13)}
+			m.fails = func(turn []int) bool {
+				return anyOf(tc.bad...)(turn) || m.nth < late
+			}
+			left := tc.stops
+			m.stops = func(_ []int, worked bool) stop {
+				if !worked || left == 0 {
+					return goesOn
+				}
+				left--
+				return tc.stop
+			}
+			m.empty(t)
+			slices.Sort(m.dead)
+			if !slices.Equal(m.dead, tc.bad) || len(m.done) != 13-len(tc.bad) {
+				t.Errorf("done %v, dead-lettered %v, want only what always fails dead-lettered, %v",
+					m.done, m.dead, tc.bad)
+			}
+			for _, n := range m.dead {
+				if !slices.ContainsFunc(m.alone[n], func(nth int) bool { return nth >= late }) {
+					t.Errorf("message %d was dead-lettered having failed alone at deliveries %v, want one from "+
+						"the %dth on", n, m.alone[n], late)
+				}
+			}
+		})
+	}
+}
+
+// A TRIAL A HOLD INTERRUPTS GOES ON AS IT LIFTS: its messages are not one failing
+// turn again, which would repeat, unspent, at every hold.
+//
+// Mutation: keep which messages are being tried in the drain, not the consumer.
+func TestATrialGoesOnAfterAHold(t *testing.T) {
+	t.Parallel()
+	m := &mailbox{budget: 25, mail: letters(5), fails: anyOf(4)}
+	m.stops = func(_ []int, worked bool) stop {
+		if worked {
+			return held
+		}
+		return goesOn
+	}
+	for range 7 {
+		m.drain()
+	}
+	if got, want := sizes(m.turns), "5 5 5 1 1 1 1 1 "; got != want {
+		t.Fatalf("a trial held after every turn that worked took turns of %s, want %s", got, want)
+	}
+}
+
+// ONLY WHAT FAILED ALONE IS TO BLAME once a turn of the key succeeds: what a trial
+// left untried shares no turn with it.
+//
+// Mutation: mark every message remembered of the key, and the healthy two wait
+// behind the one that fails.
+func TestOnlyWhatFailedAloneIsToBlame(t *testing.T) {
+	t.Parallel()
+	m := &mailbox{budget: 25, mail: letters(5)}
+	m.fails = func(turn []int) bool { return m.drains <= 3 || anyOf(0)(turn) }
+	for range 3 {
+		m.drain() // 0, 1 and 2 fail alone in the outage; 3 and 4 are left untried
+	}
+	batch := m.mail
+	m.mail = []*letter{newLetter(9)}
+	m.drain() // the outage over, a new message of the key succeeds
+	m.mail, m.turns = batch, nil
+	m.drain()
+	if !slices.ContainsFunc(m.turns, func(turn []int) bool { return slices.Equal(turn, []int{3, 4}) }) {
+		t.Fatalf("the round took turns %v, want one of the two left untried, 3 and 4", m.turns)
+	}
+	m.drain()
+	if slices.Sort(m.done); !slices.Equal(m.done, []int{1, 2, 3, 4, 9}) {
+		t.Errorf("done a round later: %v, want all but the one that always fails", m.done)
 	}
 }
 
@@ -219,8 +402,9 @@ func TestNewMailThatFailsJoinsTheFailingBatch(t *testing.T) {
 	m.turns = nil
 	m.drain()
 	m.drain()
-	if got := sizes(m.turns); got != "5 1 6 " {
-		t.Fatalf("the drain a message arrived in and the next took turns of %s, want 5 1 and then 6", got)
+	// Each round's last turn but the new message's own is the trial's one.
+	if got := sizes(m.turns); got != "5 1 1 6 1 " {
+		t.Fatalf("the drain a message arrived in and the next took turns of %s, want 5 1 1 and then 6 1", got)
 	}
 }
 
