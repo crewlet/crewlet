@@ -120,13 +120,60 @@ func fleetLives(t *testing.T, seed int64) {
 	// FROM A MILLION UP A NODE WITH AN EMPTY DATABASE JOINS a log built again: it writes there at
 	// generation 0, before anybody re-anchored it.
 	joins := seed >= 1_000_000
+	// ONE IN ELEVEN IS RESTORED SOON AFTER IT WAS BUILT AGAIN, by a broker whose clock is behind:
+	// what is written then lies below every name the rows still have of the deleted log.
+	early := seed%11 == 5 && !restored
+	trims = trims && !early
 	up := map[string]bool{"a": true, "b": true, "c": true}
 	seen := map[string]bool{}
-	// ONE HISTORY TO BEGIN WITH, which all three applied.
-	_, _ = w.nodes[0].gates("z0", false, w.op())
-	_, _ = w.nodes[1].gates("z1", false, w.op())
+	// ONE HISTORY TO BEGIN WITH, which all three applied. IN ONE OF THREE NOBODY WAS EVER EVICTED,
+	// as in most fleets: what else they write are rooms, and no rows hold an eviction to go by.
+	// One in eleven goes on from there with a node left alone, evicted on the log by a peer that is
+	// gone and yet to read that.
+	lonely := seed%11 == 6
+	bare := seed/7%3 == 1 || lonely
+	writes := func(n *fleetNode, z int) {
+		if bare {
+			n.opensRoom(z)
+			return
+		}
+		_, _ = n.gates("z"+strconv.Itoa(z), false, w.op())
+	}
+	writes(w.nodes[0], 0)
+	writes(w.nodes[1], 1)
+	// AND ONE OF THREE IS LONG: what it began with is trimmed, and the rows name none of it. On a
+	// log built again or restored, lower sequences come back.
+	long := seed/21%3 == 1 || early || lonely
+	for z := range 4 {
+		if long {
+			w.nodes[2].opensRoom(100 + z)
+		}
+	}
 	for _, n := range w.nodes {
 		n.sync()
+		if long {
+			n.forgets(5)
+		}
+	}
+	if long {
+		w.log.first = 6
+		w.say("  the trim removes up to 5")
+	}
+	if lonely {
+		order := r.Perm(3)
+		left, gone, last := w.nodes[order[0]], w.nodes[order[1]], w.nodes[order[2]]
+		at := len(w.log.recs)
+		gone.opensRoom(200)
+		gone.sync()
+		w.restored(at)
+		_ = gone.reanchors(false)
+		gone.sync()
+		_, _ = left.gates(gone.id, false, w.op())
+		_ = left.reanchors(false)
+		w.restored(len(w.log.recs) - 1)
+		_, _ = last.gates(left.id, false, w.op())
+		up[gone.id], up[last.id] = false, false
+		w.say("  %s and %s go down", gone.id, last.id)
 	}
 	ups := func() (out []*fleetNode) {
 		for _, n := range w.nodes {
@@ -204,7 +251,7 @@ func fleetLives(t *testing.T, seed int64) {
 			}
 		case k < 58:
 			z++
-			_, _ = n.gates("z"+strconv.Itoa(z), false, w.op())
+			writes(n, z)
 		case k < 80:
 			n.sync()
 			for i := 0; restored && i < len(some) && !n.stuck(); i++ {
@@ -241,6 +288,23 @@ func fleetLives(t *testing.T, seed int64) {
 			}
 			saved = nil
 			w.say("  THE LOG IS DELETED AND BUILT AGAIN")
+			if n.sync(); early && len(some) > 1 && n.reanchors(false) == nil {
+				early = false
+				for _, m := range some {
+					m.beat(true, up)
+				}
+				copied()
+				for range 1 + r.Intn(3) {
+					z++
+					_, _ = n.gates("z"+strconv.Itoa(z), false, w.op())
+				}
+				w.log.skew = -3 * time.Minute
+				w.say("  THE LOG IS RESTORED TO %d, its clock behind", len(saved.recs))
+				w.shorten(saved.recs, saved.ids, saved.first)
+				saved = nil
+				by := some[(slices.Index(some, n)+1)%len(some)]
+				_, _ = by.gates(w.nodes[r.Intn(3)].id, false, w.op())
+			}
 			if joins {
 				joins, up["d"] = false, true
 				d := w.join("d")
@@ -274,6 +338,11 @@ func fleetLives(t *testing.T, seed int64) {
 			if low > first {
 				w.log.first = first + 1 + uint64(r.Int63n(int64(low-first)))
 				w.say("  the trim removes up to %d", w.log.first-1)
+				for _, m := range ups() {
+					if m.keyed(created) && m.stands().gen == n.stands().gen {
+						m.forgets(w.log.first - 1)
+					}
+				}
 			}
 		case skews && k < 98:
 			w.log.skew = time.Duration(r.Intn(7)-3) * time.Minute

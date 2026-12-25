@@ -254,7 +254,10 @@ type fleetNode struct {
 	// left is the gates that landed while the rows had left the line their writer stood on, and
 	// given the ones a reanchor gave up with their generation: the rows forget either with the next.
 	left, given map[string]bool
-	walks       statelog.GoneWalks
+	// wentOn is the sequence of the record the last re-anchor of these rows was answered with, 0
+	// for none on the log as it is now.
+	wentOn uint64
+	walks  statelog.GoneWalks
 }
 
 type fleetWorld struct {
@@ -999,7 +1002,7 @@ func (n *fleetNode) reanchorsUntil(force, dies bool) error {
 		return err
 	}
 	w.say("  %s re-anchors (%s) into %d from %d at %d", n.id, plan.Case, plan.Generation, plan.From, plan.Cursor)
-	n.astray = false
+	n.astray, n.wentOn = false, w.openedAt(plan.Generation)
 	n.build()
 	out, err := n.evictedOn(ctx, n.id)
 	if w.must(err); !force && (out[n.id] || w.evictedBefore(n, in.StreamCreatedAt, w.openedAt(plan.Generation))) {
@@ -1075,7 +1078,7 @@ func (n *fleetNode) adopts(from *fleetNode) {
 		}
 		return nil
 	}))
-	n.astray, n.shared, n.took = from.astray, from.shared, maps.Clone(from.took)
+	n.astray, n.shared, n.took, n.wentOn = from.astray, from.shared, maps.Clone(from.took), 0
 	n.left, n.given = maps.Clone(from.left), maps.Clone(from.given)
 	n.build()
 }
@@ -1220,6 +1223,9 @@ func (w *fleetWorld) shorten(recs []fleetRecord, ids map[string]uint64, first ui
 	w.log.recs, w.log.ids, w.log.first = recs, ids, first
 	created, _ := w.log.CreatedAt(w.t.Context())
 	for _, m := range w.nodes {
+		if m.wentOn > uint64(len(recs)) {
+			m.wentOn = 0
+		}
 		cp, _ := m.checkpoint(w.t.Context())
 		if last := uint64(len(recs)); m.astray {
 			m.shared = min(m.shared, last)
@@ -1341,7 +1347,27 @@ func (w *fleetWorld) judge() (found []string) {
 			}
 		}
 	}
-	return append(append(found, w.unasked...), w.pastEachOther()...)
+	return append(append(append(found, w.unasked...), w.pastEachOther()...), w.turnedAway()...)
+}
+
+// turnedAway is every node that was told it went on, and whose rows then evict it by a gate from
+// before the record it went on with.
+func (w *fleetWorld) turnedAway() (found []string) {
+	for _, n := range w.nodes {
+		if n.wentOn == 0 || !n.stands().live {
+			continue
+		}
+		rows, err := chatlet.Domain{}.Evictions(w.t.Context(), n.estate.Reader())
+		w.must(err)
+		for _, row := range rows {
+			from := statelog.Unpack(chatlet.Domain{}.Stream().Name, int64(row.From))
+			if row.NodeID == n.id && !row.Back && from.Seq < n.wentOn {
+				found = append(found, fmt.Sprintf("TURNED AWAY: %s was told it went on at %d, and its rows evict it as of %d",
+					n.id, n.wentOn, from.Seq))
+			}
+		}
+	}
+	return found
 }
 
 // told is whether an operator gave a up: by the force flag, or in evicting its writer since the
