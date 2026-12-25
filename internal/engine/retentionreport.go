@@ -195,14 +195,18 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		}
 		d.SnapshotSkip = r.skipFor(in.Register, running)
 		// ONE CAUSE, ONE ALARM: a log another alarm names is left out of `apply_lag`,
-		// a halted one, raised or held off, and one that ends below this node's rows,
-		// from its first reading. The worst of the rest, because the reading describes
-		// one NODE: averaging would hide the one log that is behind.
+		// a halted one, raised or held off, one that ends below this node's rows,
+		// from its first reading, and one whose applier keeps failing. The worst of
+		// the rest, because the reading describes one NODE: averaging would hide the
+		// one log that is behind.
 		refuses, judged := running.runner.Judged()
 		if halt, halted := running.runner.Halted(now); halted {
-			d.Stopped = &halt
+			d.Stopped, judged = &halt, true
 		} else if rewind, rewound := running.runner.Rewound(now); rewound {
 			d.Rewound, judged = &rewind, rewind.Ahead
+		}
+		if failing, retrying := running.runner.Retrying(now); retrying && !judged {
+			d.Stopped, judged = &failing, true
 		}
 		if !judged {
 			applyLag = max(applyLag, applyLagOf(health,

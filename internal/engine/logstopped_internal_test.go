@@ -4,10 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -106,6 +110,154 @@ func TestAStoppedLogRaisesOneAlarmNamingIt(t *testing.T) {
 	// NOT EVEN AS ONE OF A RUN, which a later refusal would add itself to.
 	if run := running.reader.RefusedRun(time.Now()); run.Code == statelog.RefuseStalled {
 		t.Errorf("the read the stop refused is in a run read_refusals judges: %+v", run)
+	}
+}
+
+// A NODE WHOSE DATABASE A JOIN COULD NOT OPEN AGAIN SAYS SO, on every log and by one
+// alarm with the store's error: nothing else names it, and a company with one server has
+// no other copy. Every log reads as unreadable from this node's own database, never as
+// the broker's fault, and none as ready. The heartbeat that opens the file ends it.
+//
+// Mutations: tell no runner; say it of a file an adoption closed for a moment; describe
+// a log's rows with none open; count its logs in the lag too; keep it past the reopen.
+func TestADatabaseThatWouldNotOpenAgainIsSaidOnEveryLog(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := bootDirectoryNode(t, nil)
+	r := quietRetention(t, e)
+	s := r.state
+	holdHeartbeat(t, s)
+	request := func(rejoin func(context.Context) error) {
+		t.Helper()
+		s.rejoinMu.Lock()
+		s.rejoin, s.rejoinAfter = rejoin, time.Time{}
+		s.rejoinMu.Unlock()
+		s.requestRejoin(time.Now())
+		waitUntil(t, 20*time.Second, "the heartbeat's request to finish", func() bool {
+			s.rejoinMu.Lock()
+			defer s.rejoinMu.Unlock()
+			return !s.rejoining
+		})
+	}
+	var closed statelog.Report
+	request(func(context.Context) error {
+		s.recovering.Lock()
+		defer s.recovering.Unlock()
+		s.haltAppliers()
+		if err := s.db.CloseReplicated(); err != nil {
+			t.Errorf("close the replicated database: %v", err)
+		}
+		closed = r.Report(ctx)
+		return fmt.Errorf("%w: permission denied", statelog.ErrEstateNotRestored)
+	})
+	if alarmed(closed, statelog.KindLogStopped) {
+		t.Errorf("a join under way, with the file closed for the swap, raised %+v", closed.Alarms)
+	}
+	// ONE LOG WAS BEHIND AS THE FILE CLOSED, and its checkpoint cannot move since.
+	behind := &s.Domain(chatlet.Domain{}.Name()).progress
+	behind.mu.Lock()
+	behind.movedAt, behind.behind = time.Now().Add(-2*statelog.StallGrace), true
+	behind.mu.Unlock()
+	rep := r.Report(ctx)
+	stopped, _ := alarmOf(rep, statelog.KindLogStopped)
+	if !strings.Contains(stopped.Detail, "permission denied") {
+		t.Errorf("log_stopped says %q, want the store's own error", stopped.Detail)
+	}
+	for _, d := range rep.Domains {
+		if !alarmedOver(rep, statelog.KindLogStopped, d.Domain) {
+			t.Errorf("log_stopped does not stand on the %s log", d.Domain)
+		}
+		if d.NotReady == nil || d.NotReady.Code != string(statelog.RefuseStoreUnreadable) {
+			t.Errorf("the %s log is not ready over %+v, want %s", d.Domain, d.NotReady, statelog.RefuseStoreUnreadable)
+		}
+	}
+	for _, row := range s.Status(ctx) {
+		if row.Ready {
+			t.Errorf("the fleet view counts the %s log as caught up with no database open", row.Name)
+		}
+	}
+	if alarmed(rep, statelog.KindApplyLag) {
+		t.Errorf("one closed file raised apply_lag beside log_stopped: %+v", rep.Alarms)
+	}
+
+	request(func(context.Context) error { return errNoDonor })
+	if rep := r.Report(ctx); alarmed(rep, statelog.KindLogStopped) {
+		t.Errorf("with the file open again the node raises %+v", rep.Alarms)
+	}
+}
+
+// A CLOSED DATABASE IS OPENED AGAIN BY THE NEXT HEARTBEAT, WHATEVER THE LOGS SAY: this
+// node lacks nothing on any log, as one does whose join ran on a verdict lifted since.
+// While the file will not open, the heartbeat's own try is what `log_stopped` stands on.
+//
+// Mutation: ask for the reopen only of a node its logs put below them.
+func TestAClosedDatabaseIsOpenedAgainOnALevelNode(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := bootDirectoryNode(t, nil)
+	r := quietRetention(t, e)
+	s := r.state
+	stopped := func(want bool) func() bool {
+		return func() bool {
+			s.publishPositions(ctx)
+			return alarmed(r.Report(ctx), statelog.KindLogStopped) == want
+		}
+	}
+	path := s.db.ReplicatedFile()
+	if err := s.db.CloseReplicated(); err != nil {
+		t.Fatalf("close the replicated database: %v", err)
+	}
+	if err := os.Rename(path, path+".aside"); err != nil {
+		t.Fatalf("move the file aside: %v", err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatalf("put a directory in its place: %v", err)
+	}
+	waitUntil(t, 20*time.Second, "the heartbeat's failed reopen to raise log_stopped", stopped(true))
+	if err := os.Remove(path); err != nil {
+		t.Fatalf("remove the directory: %v", err)
+	}
+	if err := os.Rename(path+".aside", path); err != nil {
+		t.Fatalf("put the file back: %v", err)
+	}
+	waitUntil(t, 20*time.Second, "the heartbeat to open the file again", stopped(false))
+	if !replicatedOpen(s.db) {
+		t.Error("log_stopped ended with the database still closed")
+	}
+}
+
+// AN APPLIER THAT KEEPS FAILING IS ONE ALARM, WHICH SAYS THE ERROR: its copy left service
+// when its budget ran out, and `apply_lag` calls it behind at best, and says nothing over
+// a log that owes no record. The record is one this node cannot apply.
+//
+// Mutation: leave the failure out of the report, or count its log in the lag too.
+func TestAnApplierThatKeepsFailingRaisesOneAlarmWithItsError(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := bootDirectoryNode(t, nil)
+	r := quietRetention(t, e)
+	name := chatlet.Domain{}.Name()
+	running := r.state.Domain(name)
+	archived := true
+	raw := rawChat{t: t, running: running}
+	raw.append(raw.peer(chatlet.ChannelSubject("9e1f0c3a-0000-4000-8000-0000000000ff"), chatlet.OpPatch,
+		"op-archive-ghost", chatlet.ChannelPatch{V: chatlet.DocumentVersion, Archived: &archived}))
+	later := time.Now().Add(statelog.StallGrace + statelog.ApplyRetryBudget)
+	waitUntil(t, 20*time.Second, "the applier to fail on the record", func() bool {
+		_, failing := running.runner.Retrying(later)
+		return failing
+	})
+	if rep := r.Report(ctx); alarmed(rep, statelog.KindLogStopped) {
+		t.Fatalf("a failure seconds old raised %+v", rep.Alarms)
+	}
+	r.state.publishPositions(ctx)
+	r.now = func() time.Time { return later }
+	rep := r.Report(ctx)
+	if a, up := alarmOf(rep, statelog.KindLogStopped); !up || !standsOn(a, name) || !strings.Contains(a.Detail, "no row for") {
+		t.Errorf("log_stopped stands on %+v, want the %s log alone with the applier's own error", a, name)
+	}
+	if alarmed(rep, statelog.KindApplyLag) {
+		t.Errorf("one failure raised apply_lag beside log_stopped: %+v", rep.Alarms)
 	}
 }
 
