@@ -82,7 +82,7 @@ const (
 	// draining or restarting, before it sealed it.
 	BoxKeeperWithdrawn BoxLoss = "keeper_withdrawn"
 	// BoxKeeperGone is when no process of the node keeping it took the ask:
-	// the node holds no presence, or its build seals no box on ask.
+	// no engine runs on the node, or its build seals no box on ask.
 	BoxKeeperGone BoxLoss = "keeper_gone"
 	// BoxSetupUnknown is when what its setup left at its harness's memory
 	// directories, files or links, can't be told from what a run did, so its

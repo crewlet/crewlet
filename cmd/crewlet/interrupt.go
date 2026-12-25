@@ -139,6 +139,16 @@ func (i *interrupts) caught(s os.Signal) {
 // signal. Nobody has asked one that holds no signal yet.
 func (i *interrupts) toldToStop() bool { return i != nil && i.asked.Load() }
 
+// onlyIfTold is do where somebody has asked this process to stop by the time it is called, and
+// nothing where nobody has.
+func (i *interrupts) onlyIfTold(do func()) func() {
+	return func() {
+		if i.toldToStop() {
+			do()
+		}
+	}
+}
+
 // stopItself is a node that stops with nobody asking it to
 // ([engine.Engine.Fatal]), as its drain starts: it hands the signals back,
 // because the operator has pressed nothing yet and their FIRST press during that

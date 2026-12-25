@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -309,6 +310,57 @@ func (r FileRule) SameTokens(a, b []byte) bool {
 		held = held || inA
 	}
 	return held
+}
+
+// refreshedKeys are the names, last on a refresh key's path, under which harnesses keep when
+// a token was minted or ends: either grows with each refresh.
+var refreshedKeys = []string{"last_refresh", "obtained_at", "create_time", "expiresAt", "expires_at", "expires"}
+
+// RefreshedAt is when content's login was last refreshed, as the first of its refresh keys
+// that says it does, the latest where that stands for several entries. FOR ORDER ALONE,
+// between copies of one file: a harness's own unit, and an expiry as good as a mint. False
+// for a file that does not say.
+func (r FileRule) RefreshedAt(content []byte) (float64, bool) {
+	doc, err := r.decode(content)
+	if err != nil {
+		return 0, false
+	}
+	for _, key := range r.RefreshKeys {
+		path := strings.Split(key, ".")
+		last := path[len(path)-1]
+		if !slices.Contains(refreshedKeys, last) {
+			continue
+		}
+		latest, said := 0.0, false
+		if len(path) == 1 {
+			latest, said = momentOf(doc[last])
+		}
+		for _, at := range entriesAt(doc, path[:len(path)-1]) {
+			v, _ := lookupKey(doc, slices.Concat(at, path[len(path)-1:]))
+			if t, ok := momentOf(v); ok {
+				latest, said = max(latest, t), true
+			}
+		}
+		if said {
+			return latest, true
+		}
+	}
+	return 0, false
+}
+
+// momentOf is the moment a login file's value names: a number, or an RFC 3339 time.
+func momentOf(v any) (float64, bool) {
+	switch v := v.(type) {
+	case float64:
+		return v, true
+	case json.Number:
+		f, err := v.Float64()
+		return f, err == nil
+	case string:
+		t, err := time.Parse(time.RFC3339, v)
+		return float64(t.UnixMicro()), err == nil
+	}
+	return 0, false
 }
 
 // toml reports whether the file is TOML.

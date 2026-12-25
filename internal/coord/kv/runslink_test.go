@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 )
 
@@ -58,7 +59,7 @@ func TestARunsListingAcrossALeafsLinkDeliversItsRecordsInItsPass(t *testing.T) {
 	want := map[string][]byte{}
 	for _, turn := range []string{"t1", "t2"} {
 		value := runAtTheBound(t)
-		if _, err := member.runs.Put(t.Context(), encodeKey(turn), value); err != nil {
+		if _, err := member.runs.Put(brokertest.LargeWrite(t), encodeKey(turn), value); err != nil {
 			t.Fatalf("put a run's record at its bound: %v", err)
 		}
 		want[encodeKey(turn)] = value
@@ -173,7 +174,7 @@ func (s *headersSpy) watchHeaders(ctx context.Context, keys []string, beat time.
 func TestTheMarkerSweepAcrossALinkCarriesHeadersOnly(t *testing.T) {
 	t.Parallel()
 	member, leaf, link := overASlowLeaf(t, runLinkRate)
-	if _, err := member.runs.Put(t.Context(), encodeKey("t1"), runAtTheBound(t)); err != nil {
+	if _, err := member.runs.Put(brokertest.LargeWrite(t), encodeKey("t1"), runAtTheBound(t)); err != nil {
 		t.Fatalf("put a run's record at its bound: %v", err)
 	}
 	spy := &headersSpy{settledBucket: leaf.runs.(settledBucket)}

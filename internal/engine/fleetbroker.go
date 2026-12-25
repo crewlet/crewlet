@@ -659,29 +659,6 @@ type presentNode struct {
 // askedMember is a member a gesture asks, as its presence names it running.
 type askedMember struct{ node, owner string }
 
-// livePresence is every live node, by id: listed from the store now, because
-// both gestures decide something from it: who to ask, as it runs now, and
-// whether the node an operator named is still running.
-func (f *FleetBroker) livePresence(ctx context.Context) (map[string]presentNode, error) {
-	out := map[string]presentNode{}
-	if f.e.backends == nil || f.e.backends.Coord == nil {
-		return out, nil
-	}
-	held, err := f.e.backends.Coord.ListLive(ctx, coord.ClassNode)
-	if err != nil {
-		return nil, fmt.Errorf("engine: list the live nodes: %w", err)
-	}
-	for _, lease := range held {
-		if profile, ok := placement.FromLease(lease); ok {
-			out[profile.ID] = presentNode{profile: profile, owner: lease.Owner}
-		}
-	}
-	// THIS NODE AS IT IS, whether or not its presence has landed and
-	// whatever an earlier incarnation's row says, as [placement.Compute].
-	out[f.e.id] = presentNode{profile: f.e.profile, owner: f.e.incarnation}
-	return out, nil
-}
-
 // askOrder is who a gesture asks, in order: this node first when it is a
 // member it can reach in process, then every other node advertising a member,
 // by id, each as its presence names it running, leaving out the node whose
@@ -878,31 +855,28 @@ func (f *FleetBroker) List(ctx context.Context) (BrokerView, error) {
 // presentAndAway is every live node by id, the nodes away as last read, and each that
 // stands among them by its peer id. A voter in neither the first nor the last is a
 // member that is gone.
-//
-// THE RECORD IS READ ON BOTH SIDES OF THE PRESENCES: a node goes on it before it gives its
-// presence up, and comes off it once it holds one again, so one that went or came back
-// while they were read is on one side. An unread record is no empty one, or a node that
-// restarts would be named as one to remove.
 func (f *FleetBroker) presentAndAway(ctx context.Context) (map[string]presentNode, coord.NodesAway,
 	map[string]coord.NodeAway, error) {
 
-	before, err := f.e.nodesAway(ctx)
+	all, err := f.e.whereAll(ctx)
 	if err != nil {
 		return nil, coord.NodesAway{}, nil, err
 	}
-	live, err := f.livePresence(ctx)
-	if err != nil {
-		return nil, coord.NodesAway{}, nil, err
+	live, peers := map[string]presentNode{}, map[string]coord.NodeAway{}
+	for node, at := range all.nodes {
+		if at.held != nil {
+			if profile, ok := placement.FromLease(*at.held); ok {
+				live[profile.ID] = presentNode{profile: profile, owner: at.held.Owner}
+			}
+		}
+		if at.away != nil {
+			peers[raftpeer.IDOf(node)] = *at.away
+		}
 	}
-	after, err := f.e.nodesAway(ctx)
-	if err != nil {
-		return nil, coord.NodesAway{}, nil, err
-	}
-	now, peers := f.e.FleetTime(), map[string]coord.NodeAway{}
-	for _, n := range slices.Concat(before.Others("", now), after.Others("", now)) {
-		peers[raftpeer.IDOf(n.Node)] = n
-	}
-	return live, after, peers, nil
+	// THIS NODE AS IT IS, whether or not its presence has landed and
+	// whatever an earlier incarnation's row says, as [placement.Compute].
+	live[f.e.id] = presentNode{profile: f.e.profile, owner: f.e.incarnation}
+	return live, all.away, peers, nil
 }
 
 // readGroup reads the metadata group from this member in process, or else

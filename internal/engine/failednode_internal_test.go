@@ -231,12 +231,7 @@ func TestTheLastWordOfANodeWhoseEngineFailed(t *testing.T) {
 				if _, away := standsAs(t, w, "node-a"); !away {
 					t.Errorf("the engine is given less than %v to come back", returnWithin)
 				}
-				next := newAwayKept("node-a", "node-a:2", w, clockHere, awayTTL, func() int { return 0 })
-				if err := next.takeOver(t.Context()); err != nil {
-					t.Fatal(err)
-				}
-				next.start(t.Context())
-				t.Cleanup(next.halt)
+				next := startsOn(t, w)
 				if entry, away = standsAs(t, w, "node-a"); !away || entry.State != coord.AwayStarting || entry.Failed == nil {
 					t.Errorf("the record says %+v (standing: %v), want the next engine starting after one that failed", entry, away)
 				}
@@ -247,6 +242,33 @@ func TestTheLastWordOfANodeWhoseEngineFailed(t *testing.T) {
 			})
 		})
 	}
+}
+
+// FROM ITS FIRST START ON, A NODE WHOSE ENGINE CAN'T START IS NEVER OFF THE RECORD, though nobody
+// told it to start: what stands in for the engine takes the word over from the start that failed.
+//
+// Mutation: take a start off the record as it fails; have what stands in wait for its word to lapse.
+func TestAStartThatFailsIsFollowedByWhatStandsInForIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := into(newToldFleet())
+		w.writes = func(away coord.NodesAway) {
+			if _, on := away.Of("node-a"); !on {
+				t.Errorf("the record is written without the node: %+v", away)
+			}
+		}
+		startsOn(t, w).fails(t)
+		if entry, away := standsAs(t, w, "node-a"); !away {
+			t.Fatalf("a start that failed holds nobody up before anything says so: %+v", entry)
+		}
+		n := w.failing(t, "stand-in")
+		n.Start(t.Context())
+		entry, away := standsAs(t, w, "node-a")
+		if !away || entry.Reason != coord.AwayRestart || entry.State != coord.AwayFailed || entry.Boot != n.process ||
+			entry.By != "" || !entry.Since.Equal(n.failed.Since) {
+			t.Errorf("the record says %+v (standing: %v), want what stands in for the engine saying that it failed", entry, away)
+		}
+	})
 }
 
 // THE LAST WORD IS SAID WHEREVER THE FLEET CAN BE REACHED, though it comes while the one before it
@@ -380,13 +402,7 @@ func TestAFailureToldOnceFollowsTheOneBeforeIt(t *testing.T) {
 			}
 			time.Sleep(5 * time.Minute)
 		}
-		next := newAwayKept("node-a", "node-a:up", w, clockHere, awayTTL, func() int { return 0 })
-		if err := next.takeOver(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		next.start(t.Context())
-		t.Cleanup(next.halt)
-		next.started()
+		startsOn(t, w).started()
 		synctest.Wait()
 		tell("later")
 		if entry, _ := standsAs(t, w, "node-a"); entry.Failed == nil || entry.Failed.Tries != 1 {

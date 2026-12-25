@@ -586,7 +586,7 @@ func (c *Coordinator) HandBackFrom(ctx context.Context, handle, turn string) (in
 
 // HoldForAside holds handle's inbox for a delivery that would wait aside under key
 // while the inbox holds as many aside as it keeps (internal/queue's MaxAside):
-// the mail behind it waits on the broker in order, as at the cap, until a
+// the mail behind it waits in order, as at the cap, until a
 // readmit hands some back or no run of the seat holds
 // ([Coordinator.readmitFreed]). The delivery's deferral stands meanwhile. A seat with
 // no run is held only for mail somebody else hands back: what waits for room, or on

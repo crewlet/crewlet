@@ -9210,16 +9210,16 @@ boot revision or applied epoch, and the other columns empty.
 
 **`away` is every node that takes no work now**, in the order they went. A node that
 drains gives its presence up, so it leaves `nodes` until it is back, and is here
-meanwhile, whoever sent it away.
+meanwhile, whoever sent it away. So is one that is starting, whoever started it.
 
 | Field | What it is |
 |---|---|
 | `node`, `peer` | The node, and the raft peer id [the broker](#the-brokers-membership) counts it by |
-| `reason` | `restart` or `drain`, as it was [told](#restarting-and-draining-a-node), or `stop`: its own machine stops it. Also `restart` where its engine failed and nobody told it anything |
-| `state` | `draining` (its running work finishes), `drained`, `waiting` (drained, and going down once the fleet can spare it), `gone` (down), `starting` (its next process has begun) or `failed` ([its engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run)) |
+| `reason` | `restart` or `drain`, as it was [told](#restarting-and-draining-a-node), or `stop` or `start`: its own machine stops it, or started it, after a crash say. Also `restart` where its engine failed and nobody told it anything |
+| `state` | `draining` (its running work finishes), `drained`, `waiting` (drained, and going down once the fleet can spare it), `gone` (down), `starting` (its process has begun and hasn't started), `joining` (its engine runs again after a crash, and takes work once the lease that its last process left has lapsed) or `failed` ([its engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run)) |
 | `mode` | What a restart's next start runs as, absent where that is what its command line says |
 | `by`, `by_kind`, `operator_id` | Who told it, absent where nobody did |
-| `since` | When it was told, or its engine first failed |
+| `since` | When it was told, its engine first failed, or its machine started it |
 | `in_flight` | How many turns and messages a draining node still works on |
 | `waits` | What a `waiting` node waits for, in a sentence |
 | `failed` | From the first start of its engine that failed until one that doesn't: the `error`, how many `tries` have failed in a row and `since` when, the `version` that failed, and the `next_try`, absent where that is up to what runs the node |
@@ -9604,7 +9604,7 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `400` | `confirm_required` | `?confirm=` does not repeat the node id |
 | `400` | `node_order_invalid` | The name is no node id, the mode is none a node runs in, a drain was given one, or a start `now` or `force` |
 | `404` | `node_not_running` | No process answers for the node. Where it is down for a restart, or its engine failed and something else starts it again, `detail` says so |
-| `409` | `nodes_away` | Another node is restarting, draining, drained or stopping |
+| `409` | `nodes_away` | Another node is starting, restarting, draining, drained or stopping |
 | `409` | `node_needed` | The broker would lose its majority with the node, or messages that another member's copy lacks |
 | `409` | `node_would_not_start` | The node [wouldn't start again](cli.md#checking-a-start): `detail` says what is wrong, and which release says so where another one is installed by now |
 | `409` | `node_starting` | The node has not finished starting |

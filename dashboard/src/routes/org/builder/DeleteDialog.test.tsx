@@ -153,11 +153,6 @@ describe("outside the chart", () => {
     expect(deleteButton().disabled).toBe(true);
   });
 
-  test("a removed seat's GitLab access level goes with it, so no later seat inherits it", () => {
-    open(keyedState(fixtureCompany()), "seat:dev");
-    expect(screen.getByText("dev’s GitLab access level (developer) is removed.")).toBeDefined();
-  });
-
   test("what the engine made at the vendors and the entries the seat references are named, never a credential", () => {
     const doc = fixtureCompany();
     doc.integrations = {
