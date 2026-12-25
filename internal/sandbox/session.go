@@ -3231,10 +3231,12 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 		// NOT YET, as a stop's: the reclaim behind this read deletes the session.
 		return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
 	case !errors.Is(err, ErrStoreSilent):
-		sayNotKept(ctx, slog.LevelInfo, executorkeep.LossBoxLost, run.TurnID, "point", string(BoxReadLoss),
-			"node", run.LaunchNode, "error", err.Error(),
-			"detail", "the lost run's box is on another node's host, which did not read it before "+
-				"its ending reclaims it")
+		if !c.lossSettledSince(ctx, run, err) {
+			sayNotKept(ctx, slog.LevelInfo, executorkeep.LossBoxLost, run.TurnID, "point", string(BoxReadLoss),
+				"node", run.LaunchNode, "error", err.Error(),
+				"detail", "the lost run's box is on another node's host, which did not read it before "+
+					"its ending reclaims it")
+		}
 		return c.memoryUnread(ctx, run, fmt.Errorf("the box's host did not read it: %w", err))
 	case rowRead && !local && c.hostGivenUp(run, c.hostSilence(run, asked, err)):
 		log.WarnContext(ctx, "steer_receipt_unsettled", "turn_id", run.TurnID, "launch_id", run.LaunchID,
@@ -3248,6 +3250,17 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 		return nil
 	}
 	return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
+}
+
+// lossSettledSince reports whether err is the host refusing a lost run's read as one
+// before it, whose answer this node never heard, settled the session since run was
+// read: nothing was lost, so nothing says so.
+func (c *Coordinator) lossSettledSince(ctx context.Context, run PendingRun, err error) bool {
+	if !errors.Is(err, ErrBoxNotHosted) {
+		return false
+	}
+	now, found, readErr := c.pending.Get(ctx, run.TurnID)
+	return readErr == nil && found && now.LaunchID == run.LaunchID && !c.capturesLoss(now)
 }
 
 // readLostHere is keepLostSession's read of a box this node reaches itself

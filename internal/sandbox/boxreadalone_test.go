@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -404,6 +405,47 @@ func TestALostRunsSilentHostIsAskedAgainUntilItsGrace(t *testing.T) {
 		rig.fireRetries()
 		if _, found, _ := rig.pending.Get(t.Context(), "t1"); found || !released() {
 			t.Errorf("the run is kept %v and its box released %v past the host grace, want it given up", found, released())
+		}
+	})
+}
+
+// rowNow is a store whose rows read as now makes them.
+type rowNow struct {
+	PendingStore
+	now func(PendingRun) PendingRun
+}
+
+func (s rowNow) Get(ctx context.Context, turnID string) (PendingRun, bool, error) {
+	run, found, err := s.PendingStore.Get(ctx, turnID)
+	return s.now(run), found, err
+}
+
+// A LOST RUN'S SESSION KEPT BY A READ WHOSE ANSWER NEVER CAME IS NOT SAID TO BE LOST: the
+// host refuses the read asked again, the session settled. Any other refusal is said.
+//
+// Mutation: say it of every refusal, or of none, and a case goes red.
+func TestASessionAnEarlierReadKeptIsNotSaidLost(t *testing.T) {
+	inBubble(t, func(t *testing.T) {
+		for _, settled := range []bool{true, false} {
+			logs := captureLogs(t)
+			rig, _, _ := keepingRig(t)
+			rig.onNode(t, "node-b", &boxAsks{err: fmt.Errorf("%w: no loss to read", ErrBoxNotHosted)}, nil)
+			run := rig.launchedBy("t1", "node-a")
+			run.Ending = &RecordedEnding{ID: "e1", At: rig.now, Reason: "engine_restarted"}
+			rig.coordinator.pending = rowNow{rig.pending, func(now PendingRun) PendingRun {
+				now.Ending = run.Ending
+				if settled {
+					now.Capture = &SessionCapture{Launch: now.LaunchID, LaunchSeq: now.LaunchSeq, Final: true,
+						State: CaptureLanded}
+				}
+				return now
+			}}
+			if err := rig.coordinator.keepLostSession(t.Context(), run, true); err != nil {
+				t.Fatalf("keepLostSession = %v", err)
+			}
+			if said := strings.Contains(logs.String(), "executor_session_not_kept"); said == settled {
+				t.Errorf("settled %v: said lost %v in %q", settled, said, logs.String())
+			}
 		}
 	})
 }
