@@ -1952,16 +1952,20 @@ limit, so a long answer is never cut. It logs `harness_web_refused` once for eac
 address a call was refused, by its host and port.
 
 **What the entry names stays in reach**, by its exact host and port, wherever it
-is: every address in the entry's `env` (a model gateway's, a telemetry
-collector's), in its `overrides`, and in the login its harness keeps one in. It is
-read with its scheme (`http://localhost:4318`, not `localhost:4318`), and never
-out of a file `env` only points at. The proxy cannot tell the harness's own
+is. An address is let through by any of three places:
+
+- the entry's `env` (a model gateway's, a telemetry collector's);
+- the entry's `overrides`;
+- the login file its harness keeps in the entry's login home, which may hold a
+  gateway's address that no configuration shows.
+
+It is read with its scheme (`http://localhost:4318`, not `localhost:4318`), and
+never out of a file `env` only points at. The proxy cannot tell the harness's own
 request from its model's fetch, so a fetch reaches those addresses too. The
-services an entry's cloud signs in and answers
-at (`bedrock-runtime.<region>.amazonaws.com`) stay in reach by their own names,
-for a network that answers for them privately. No setting adds another private
-address: a seat that needs an internal page uses a [tool
-server](../guides/tools-and-mcp.md).
+services an entry's cloud signs in and answers at
+(`bedrock-runtime.<region>.amazonaws.com`) stay in reach by their own names, for a
+network that answers for them privately. No setting adds another private address: a
+seat that needs an internal page uses a [tool server](../guides/tools-and-mcp.md).
 
 **A cloud's machine identity still signs in.** Vertex AI, Claude on Google Cloud
 and Foundry ask the metadata address for a token with a header their cloud
