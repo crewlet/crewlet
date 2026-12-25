@@ -14,16 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/api ./cmd/crewlet ./internal/worklet ./internal/docsgate ./internal/commentgate ./internal/fixedwait ./internal/words ./internal/statelog'
-          - 'say ./internal/engine TestANodeWhoseDatabaseWasReplacedGoesOn|TestALoneNodeWhose|Discard|Evicted|TestARestoredReanchor 2'
-          - 'brkset v-own-rows-only v-old-generation-stays v-evictions-unasked'
-          - 'brkset v-gave-up-asked v-latest-view v-names-known'
-          - 'brkset v-names-nobody v-names-itself v-goes-on-unasked'
-          - 'brkset v-says-replaced v-more-unsaid f-lacked-unsaid'
-          - 'brkset f-off-stays-at-its-checkpoint f-more-off-unsaid f-knows-not-asked'
-          - 'brkset f-trim-unasked f-through-unsaid f-asks-again-what-was-given-up'
-          - 'brkset f-evictions-as-the-copy f-old-gates-unread f-unnamed-holder'
-          - 'brkset f-start-is-empty f-start-asks-on-this-log f-any-node-whatever-is-lost f-any-node-never'
+          - 'one TestGoingOnInAnEvictedOnesGenerationSaysWhatItsEvictionsVoid'
+          - 'hist 5000002 5000004'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: e9473cc0a342cca6012f65beef5c39a903e9fcfa
+          ref: c40fdb87b860cb723315fd9fc25ba2a855d6a547
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
