@@ -933,6 +933,12 @@ func (s *Service) refuseSignIn(w http.ResponseWriter, r *http.Request,
 func (s *Service) refuseSignInWith(w http.ResponseWriter, r *http.Request,
 	in admission, attempt authevents.Failure, why string, detail map[string]string) {
 
+	s.countRefused(r, in, attempt, why)
+	httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused, detail)
+}
+
+// countRefused is a refused sign-in on its curve, the audit trail and the log.
+func (s *Service) countRefused(r *http.Request, in admission, attempt authevents.Failure, why string) {
 	in.ticket.Fail()
 	s.audit.Failed(r.Context(), attempt)
 	log.WarnContext(r.Context(), "api_sign_in_refused",
@@ -942,7 +948,6 @@ func (s *Service) refuseSignInWith(w http.ResponseWriter, r *http.Request,
 		// operator's screen renders.
 		"reason", why, "method", string(attempt.Method), "route", r.URL.Path,
 		logging.Remote(auth.ClientOf(r)))
-	httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused, detail)
 }
 
 // admission is one attempt the throttle let through: its ticket, and where it

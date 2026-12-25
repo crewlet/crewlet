@@ -269,9 +269,8 @@ func TestASessionStatesTheOneThingProvedForIt(t *testing.T) {
 		"a token with a factor":      {iam.TokenLogin("deploy"), iamdomain.SessionProof{Token: true, Factor: "the-app"}},
 		"a session without a factor": {person, iamdomain.SessionProof{Continues: &iamdomain.Counters{}}},
 	} {
-		err := rig.opens(asked.person, asked.proof)
-		if err == nil || errors.Is(err, iamdomain.ErrProofOver) || errors.Is(err, statelog.ErrUnavailable) {
-			t.Errorf("a session proved by %s answered %v, want the caller's mistake", name, err)
+		if err := rig.opens(asked.person, asked.proof); !errors.Is(err, iamdomain.ErrProofUnstated) {
+			t.Errorf("a session proved by %s answered %v, want %v", name, err, iamdomain.ErrProofUnstated)
 		}
 	}
 }

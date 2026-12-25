@@ -177,7 +177,6 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	adm.ticket.Succeed()
 	fresh, hashed := s.hash(w, r, in.NewPassword, "password")
 	if !hashed {
 		return
@@ -226,6 +225,7 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	if changed.Outcome != statelog.OutcomeApplied {
 		// DURABLE AND NOT HERE YET: a session opened now would be opened at
 		// the epoch this change ended — see the file's own doc.
+		adm.ticket.Succeed()
 		s.clearSession(w)
 		httpjson.Write(w, http.StatusAccepted, passwordChanged{
 			Status: "password_changed",
@@ -237,7 +237,7 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// PROVED HERE AND NOW, as a step-up's replacement is — see the file's
 	// own doc.
 	s.completeSignIn(w, r, held, signIn{
-		method: types.SignInPassword, factor: factor.factor, stepUp: true,
+		adm: adm, method: types.SignInPassword, factor: factor.factor, stepUp: true,
 		// THE NEW PASSWORD, which this record put in the proved one's place.
 		proof: iamdomain.SessionProof{Password: freshID, Factor: factor.credential},
 		// UNDER THE ISSUER'S SESSION the replaced one was, so its logout

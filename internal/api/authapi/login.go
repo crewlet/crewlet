@@ -216,9 +216,8 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 		defer s.rehashPassword(r, held.ID, verifier, in.Password)
 	}
 
-	adm.ticket.Succeed()
 	s.completeSignIn(w, r, held, signIn{
-		method: types.SignInPassword, factor: factor.factor,
+		adm: adm, method: types.SignInPassword, factor: factor.factor,
 		proof: iamdomain.SessionProof{Password: verifier.ID, Factor: factor.credential},
 	})
 }
@@ -695,6 +694,12 @@ func (s *Service) refuseSecondFactor(w http.ResponseWriter, r *http.Request,
 
 // signIn is how a completed sign-in was proved, for the event it announces.
 type signIn struct {
+	// adm is the attempt, SETTLED BY WHAT ITS SESSION CAME TO
+	// ([Service.openSignIn]): opened, a success; its proof over, a counted
+	// failure; an outage, neither, released by whoever admitted it. Zero for a
+	// way in that is on no curve.
+	adm admission
+
 	method types.SignInMethod
 	factor types.SecondFactor
 
@@ -808,15 +813,21 @@ func proofOver(err error) bool { return errors.Is(err, iamdomain.ErrProofOver) |
 // refuseProofOver answers one ([proofOver]) with THE REFUSAL THE WAY IN ALREADY
 // HAS: a session being replaced is one that has ended, and a fresh sign-in is
 // the generic refusal every failed one answers.
+//
+// COUNTED EITHER WAY, as every failed sign-in is ([Service.countRefused]): by
+// how the person proved who they are, since no code was wrong.
 func (s *Service) refuseProofOver(w http.ResponseWriter, r *http.Request, how signIn, why error) {
-	log.InfoContext(r.Context(), "api_sign_in_proof_over",
-		"replaces", how.replaces, "reason", why)
-	if how.replaces != "" {
-		s.clearSession(w)
-		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSessionRevoked)
+	attempt := authevents.Failure{Source: s.sourceOf(r), Method: types.FailPassword}
+	if how.issuer {
+		attempt.Method = types.FailIssuer
+	}
+	if how.replaces == "" {
+		s.refuseSignIn(w, r, how.adm, attempt, why.Error())
 		return
 	}
-	httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSignInRefused)
+	s.countRefused(r, how.adm, attempt, why.Error())
+	s.clearSession(w)
+	httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSessionRevoked)
 }
 
 // completeSignIn opens the session, sets the cookie and answers.
@@ -903,16 +914,6 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 			unresolved(w, r, "api_step_up_close_unresolved", closed)
 			return loginResponse{}, false
 		}
-	} else {
-		// A FRESH SIGN-IN ENDS WHATEVER SESSION THIS BROWSER HELD, as a
-		// sign-out does: the cookie set below replaces it, so the session
-		// it named is held by no browser — and was left live on every node
-		// until its absolute deadline, listed as "signed in" on its
-		// person's Account. An invitation redeemed in a browser signed in
-		// as somebody else did exactly that to them. Best effort, as a
-		// sign-out is: the sign-in asked for is not refused over a close
-		// of somebody's other session.
-		s.endEveryHeld(r)
 	}
 	restricted := s.enrolmentOnly(how)
 	// THE PERSON SIGNING IN IS THE AUTHOR, through the session it opens;
@@ -954,6 +955,12 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 			s.refuseProofOver(w, r, how, err)
 			return loginResponse{}, false
 		}
+		if errors.Is(err, iamdomain.ErrProofUnstated) {
+			// THIS SURFACE'S OWN MISTAKE: no retry changes what it states.
+			log.ErrorContext(r.Context(), "api_sign_in_proof_unstated", "error", err)
+			httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
+			return loginResponse{}, false
+		}
 		// A COLLAPSED START ([iamdomain.ErrCollapsed]) arrives here too:
 		// the epoch and the generation a bearer carries are the decide's,
 		// and nothing can prove they are the landed record's — so no
@@ -992,6 +999,14 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		log.ErrorContext(r.Context(), "api_sign_in_mint_failed", "error", err)
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return loginResponse{}, false
+	}
+	how.adm.ticket.Succeed()
+	if how.replaces == "" {
+		// A FRESH SIGN-IN ENDS WHATEVER SESSION THIS BROWSER HELD, as a
+		// sign-out does, or it stays live and listed until its deadline with no
+		// browser holding it. ONLY NOW THE NEW ONE IS OPEN: a sign-in that is
+		// refused leaves the browser what it had. Best effort, as a sign-out is.
+		s.endEveryHeld(r)
 	}
 	session.Issue(w, s.boot.API.ExternalBase(), bearer, expires)
 	log.InfoContext(r.Context(), "api_sign_in",

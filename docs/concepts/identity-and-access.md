@@ -1287,14 +1287,15 @@ session judges that on the rows it is decided from:
 | a password, or an invitation that set one | it is still that person's password, and they hold no second factor that was not checked |
 | a second factor beside it | that authenticator app or set of recovery codes still stands |
 | the company's identity provider | the account it vouched for is still linked to them |
-| a session already open (a step-up on single sign-on, a required enrolment) | nothing has ended that session's sign-in since |
+| a session already open (a step-up on single sign-on, a required enrolment) | they have not been signed out everywhere, nor every session invalidated, since it opened |
 
 In every case the person must be one who may act. Otherwise nothing is recorded:
-a sign-in gets the generic refusal and a step-up `401 session_revoked`. A
-password rewritten [at a higher cost](#raising-the-cost-re-hashes-on-the-next-sign-in)
-is still the same password. A node that has not applied the person's own record
-yet answers 503, never a refusal. A Tier A token's session is its config entry's,
-so there is nothing here to judge.
+a sign-in gets the generic refusal, and a step-up, a password change or an
+enrolment `401 session_revoked`. Either counts as a failed sign-in. A password
+rewritten [at a higher cost](#raising-the-cost-re-hashes-on-the-next-sign-in) is
+still the same password. Where this node cannot write a session's record yet, the
+answer is 503, never a refusal. A Tier A token's session is its config entry's, so
+there is nothing here to judge.
 
 ### A sign-in endpoint is not a roster
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -35,8 +36,9 @@ type SessionProof struct {
 	Issuer string
 
 	// Continues is what the replaced session was opened at, for a session that
-	// keeps its sign-in's proof: whatever has ended that session since ended
-	// the proof. A second factor is always proved beside it.
+	// keeps its sign-in's proof, which has ended if
+	// the person has been signed out everywhere, or every session invalidated,
+	// since. A second factor is always proved beside it.
 	Continues *Counters
 
 	// Factor is the id of the second factor's credential that was proved, an
@@ -45,10 +47,14 @@ type SessionProof struct {
 }
 
 // ErrProofOver refuses a session whose proof no longer holds on the rows it
-// would open on: the credential was replaced or revoked, a second factor was
-// set up, or the person may not act. Nothing is published, and it is answered
-// as every failed sign-in is.
+// would open on: the credential was replaced or revoked, the issuer link moved,
+// a second factor was set up, what it was given at has ended, or the person may
+// not act. Nothing is published, and it is answered as every failed sign-in is.
 var ErrProofOver = errors.New("iamdomain: what was proved for this session no longer holds")
+
+// ErrProofUnstated refuses a session whose caller stated no proof, or one that
+// contradicts itself: a mistake in this program, which no retry changes.
+var ErrProofUnstated = errors.New("iamdomain: opening a session needs the one thing that was proved for it")
 
 // validate refuses a proof that says nothing, or two things, of person.
 func (p SessionProof) validate(person string) error {
@@ -60,15 +66,14 @@ func (p SessionProof) validate(person string) error {
 	}
 	switch {
 	case ways != 1:
-		return errors.New("iamdomain: opening a session needs the one thing " +
-			"that was proved for it: a token, a password, an issuer link or " +
-			"the session it continues")
+		return fmt.Errorf("%w: a token, a password, an issuer link or the "+
+			"session it continues", ErrProofUnstated)
 	case p.Token != strings.HasPrefix(person, iam.TokenLoginPrefix):
-		return errors.New("iamdomain: a Tier A token's session is its own " +
-			"login's, and nobody else's is a token's")
+		return fmt.Errorf("%w: a Tier A token's session is its own login's, "+
+			"and nobody else's is a token's", ErrProofUnstated)
 	case p.Token && p.Factor != "", p.Continues != nil && p.Factor == "":
-		return errors.New("iamdomain: a session that continues another's " +
-			"proof needs the second factor proved for it, and a token's has none")
+		return fmt.Errorf("%w: a session that continues another's proof needs "+
+			"the second factor proved for it, and a token's has none", ErrProofUnstated)
 	}
 	return nil
 }
@@ -108,13 +113,18 @@ func (p SessionProof) holds(held Person, link string, now Counters) bool {
 		return false
 	case p.Issuer != "" && p.Issuer != link:
 		return false
-	case p.Continues != nil &&
-		(now.Epoch > p.Continues.Epoch || now.Generation > p.Continues.Generation):
+	case movedPast(p.Continues, now):
 		return false
 	case p.Factor != "":
 		return holdsLive(held, p.Factor, SecondFactorMethods...)
 	}
 	return p.Password == "" || !holdsLive(held, "", SecondFactorMethods...)
+}
+
+// movedPast reports whether either counter has moved on from what a proof was
+// stated at, or false where none was.
+func movedPast(stated *Counters, now Counters) bool {
+	return stated != nil && (now.Epoch > stated.Epoch || now.Generation > stated.Generation)
 }
 
 // holdsLive reports whether held has a credential of one of methods that is not

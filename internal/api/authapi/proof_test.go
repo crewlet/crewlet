@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -90,16 +91,7 @@ func TestEveryWayInStatesWhatItProved(t *testing.T) {
 			r := newIssuerRig(t, nil)
 			passwordOnly(r.estate)
 			restricted := r.issuerSession(t, false, true, clock)
-			secret, err := credential.NewTOTPSecret()
-			if err != nil {
-				t.Fatal(err)
-			}
-			code, err := credential.TOTPCode(secret, credential.TOTPStep(clock))
-			if err != nil {
-				t.Fatal(err)
-			}
-			body, _ := json.Marshal(map[string]string{"secret": secret, "code": code})
-			r.post(t, "/auth/totp", string(body), restricted)
+			r.post(t, "/auth/totp", enrolmentBody(t), restricted)
 			held := r.estate.person.Credentials
 			return r.estate.lastStart(t), landedAt(iamdomain.SessionProof{
 				Continues: &iamdomain.Counters{}, Factor: held[len(held)-1].ID}, 10)
@@ -117,13 +109,7 @@ func TestEveryWayInStatesWhatItProved(t *testing.T) {
 		}},
 		{"an invitation through the issuer", func(t *testing.T) (opened, opened) {
 			r := newIssuerRig(t, invited)
-			where, flight := r.start(t, auth.PathAuthOIDCStart, `{"invitation":{"id":"`+
-				invitationID+`","secret":"`+invitationSecret+`","login":"dana.lee","name":"Dana Lee"}}`, "")
-			back, err := r.issuer.Authorize(where, dana)
-			if err != nil {
-				t.Fatalf("authorize: %v", err)
-			}
-			r.returned(t, url.Values{"code": {back.Code}, "state": {back.State}}, flight, "")
+			r.redeemThroughIssuer(t)
 			return r.estate.lastStart(t), landedAt(iamdomain.SessionProof{
 				Issuer: r.blindOf(t, issuerClient, dana)}, 12)
 		}},
@@ -162,8 +148,8 @@ func TestEveryWayInStatesWhatItProved(t *testing.T) {
 }
 
 // A SESSION THAT CARRIES ANOTHER ON STATES WHERE THAT ONE WAS OPENED, off its
-// signed bearer: what has ended it since ends the proof. Mutation: state the
-// counters as they stand now and a session signed out everywhere is confirmed.
+// signed bearer: what has ended it since ends the proof. Mutation: judge
+// against the counters as they are when the session opens.
 func TestASessionCarriedOnStatesWhereItWasOpened(t *testing.T) {
 	t.Parallel()
 	r := newIssuerRig(t, nil)
@@ -183,8 +169,9 @@ func TestASessionCarriedOnStatesWhereItWasOpened(t *testing.T) {
 
 // A PROOF THAT IS OVER IS REFUSED AS THE WAY IN ALREADY REFUSES, never a 503
 // somebody retries: the generic refusal for a sign-in, an ended session for one
-// that was to replace another. No cookie, and nothing announced. Mutation: read
-// [iamdomain.ErrProofOver] as any other error and every row is a 503.
+// that was to replace another. No cookie, nothing announced and one failure
+// counted. Mutation: read [iamdomain.ErrProofOver] as any other error and every
+// row is a 503.
 func TestAProofThatIsOverIsTheWayInsOwnRefusal(t *testing.T) {
 	t.Parallel()
 	over := map[string]error{"OpenSession": iamdomain.ErrProofOver}
@@ -193,22 +180,24 @@ func TestAProofThatIsOverIsTheWayInsOwnRefusal(t *testing.T) {
 		name string
 		does func(t *testing.T) (*signInRig, *httptest.ResponseRecorder)
 		code httpjson.Code
+		// counted is the proof the failure is counted under.
+		counted types.FailureMethod
 	}{
 		{"a sign-in", func(t *testing.T) (*signInRig, *httptest.ResponseRecorder) {
 			r := newSignInRig(t)
 			r.estate.refuse = over
 			return r, r.signIn(t, "jane.doe", password, appCode(t, clock))
-		}, httpjson.CodeSignInRefused},
+		}, httpjson.CodeSignInRefused, types.FailPassword},
 		{"a sign-in's code, its person suspended since", func(t *testing.T) (*signInRig, *httptest.ResponseRecorder) {
 			r := newSignInRig(t)
 			r.estate.refuse = spend
 			return r, r.signIn(t, "jane.doe", password, appCode(t, clock))
-		}, httpjson.CodeSignInRefused},
+		}, httpjson.CodeSignInRefused, types.FailSecondFactor},
 		{"a step-up", func(t *testing.T) (*signInRig, *httptest.ResponseRecorder) {
 			r := newStepUpRig(t, session.RowValid)
 			r.estate.refuse = over
 			return r.signInRig, r.stepUp(t)
-		}, httpjson.CodeSessionRevoked},
+		}, httpjson.CodeSessionRevoked, types.FailPassword},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -220,9 +209,137 @@ func TestAProofThatIsOverIsTheWayInsOwnRefusal(t *testing.T) {
 			if c := cookieOf(rec, session.HostCookieName); c != nil && c.Value != "" {
 				t.Error("a session cookie was set")
 			}
-			if emitted, _ := r.audit.snapshot(); len(emitted) != 0 {
-				t.Errorf("announced %v", emitted)
+			emitted, failures := r.audit.snapshot()
+			if len(emitted) != 0 || len(failures) != 1 || failures[0].Method != tc.counted {
+				t.Errorf("announced %v and counted %+v, want nothing and one failed sign-in", emitted, failures)
 			}
 		})
 	}
+}
+
+// A SIGN-IN IS SETTLED BY WHAT ITS SESSION CAME TO. A proof that was over is a
+// failure on the pair's curve, so the fourth is told to wait; an outage is
+// neither a failure nor a success, so nobody waits for this node's trouble and
+// nothing that was owed is forgiven. The browser's own session is left alone
+// until the new one is open. Mutation: settle the attempt before the session
+// opens, or end the held session first.
+func TestASignInIsSettledByWhatItsSessionCameTo(t *testing.T) {
+	t.Parallel()
+	behind := &statelog.Unavailable{Reason: statelog.ReasonBehind}
+	attempts := func(t *testing.T, r *signInRig, refused error, n, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		var last *httptest.ResponseRecorder
+		r.estate.refuse = map[string]error{"OpenSession": refused}
+		for i := range n {
+			if last = r.signIn(t, "jane.doe", password, ""); last.Code != want {
+				t.Fatalf("attempt %d answered %d %s, want %d", i+1, last.Code, last.Body, want)
+			}
+		}
+		return last
+	}
+	t.Run("a proof that was over", func(t *testing.T) {
+		t.Parallel()
+		r := newSignInRig(t)
+		passwordOnly(r.estate)
+		attempts(t, r, iamdomain.ErrProofOver, 3, http.StatusUnauthorized)
+		if _, failures := r.audit.snapshot(); len(failures) != 3 || failures[0].Method != types.FailPassword {
+			t.Errorf("counted %+v, want three failed sign-ins", failures)
+		}
+		attempts(t, r, iamdomain.ErrProofOver, 1, http.StatusTooManyRequests)
+	})
+	t.Run("an outage", func(t *testing.T) {
+		t.Parallel()
+		r := newSignInRig(t)
+		passwordOnly(r.estate)
+		attempts(t, r, behind, 5, http.StatusServiceUnavailable)
+		if _, failures := r.audit.snapshot(); len(failures) != 0 {
+			t.Errorf("counted %+v for this node's own trouble", failures)
+		}
+		attempts(t, r, iamdomain.ErrProofOver, 2, http.StatusUnauthorized)
+		attempts(t, r, behind, 1, http.StatusServiceUnavailable)
+		attempts(t, r, iamdomain.ErrProofOver, 1, http.StatusUnauthorized)
+		attempts(t, r, iamdomain.ErrProofOver, 1, http.StatusTooManyRequests)
+	})
+	t.Run("a session opened", func(t *testing.T) {
+		t.Parallel()
+		r := newSignInRig(t)
+		passwordOnly(r.estate)
+		attempts(t, r, iamdomain.ErrProofOver, 2, http.StatusUnauthorized)
+		attempts(t, r, nil, 1, http.StatusOK)
+		attempts(t, r, iamdomain.ErrProofOver, 3, http.StatusUnauthorized)
+		attempts(t, r, iamdomain.ErrProofOver, 1, http.StatusTooManyRequests)
+	})
+	t.Run("this surface's own mistake", func(t *testing.T) {
+		t.Parallel()
+		r := newSignInRig(t)
+		passwordOnly(r.estate)
+		attempts(t, r, iamdomain.ErrProofUnstated, 1, http.StatusInternalServerError)
+	})
+	t.Run("the browser's own session", func(t *testing.T) {
+		t.Parallel()
+		r, h, _ := holderRig(t)
+		held := signedInWith(t, h, r.recovery[0])
+		body := func(code string) string {
+			return `{"login":"jane.doe","password":"` + password + `","code":"` + code + `"}`
+		}
+		r.estate.refuse = map[string]error{"OpenSession": iamdomain.ErrProofOver}
+		send(t, h, http.MethodPost, "/auth/login", body(r.recovery[1]), held)
+		if len(r.estate.closes) != 0 {
+			t.Errorf("a refused sign-in closed %v", r.estate.closes)
+		}
+		r.estate.refuse = nil
+		if rec, _ := send(t, h, http.MethodPost, "/auth/login", body(r.recovery[2]), held); rec.Code != http.StatusOK ||
+			len(r.estate.closes) != 1 {
+			t.Errorf("a sign-in answered %d and closed %v, want the session this browser held", rec.Code, r.estate.closes)
+		}
+	})
+}
+
+// A CODE THAT WAS RIGHT CLIMBS NOBODY'S CURVE: its person suspended before it
+// could be recorded, the sign-in is refused and counted on its own pair, and the
+// person's curve, which every address shares, owes nothing. Mutation: refuse it
+// as a wrong code and the fourth address waits.
+func TestARightCodeRefusedForItsPersonClimbsNoCurveOfTheirs(t *testing.T) {
+	t.Parallel()
+	r := newSignInRig(t)
+	r.estate.refuse = map[string]error{"SpendSecondFactor": iamdomain.ErrProofOver}
+	mux := http.NewServeMux()
+	r.svc.Routes(mux)
+	for i, from := range []string{"203.0.113.1", "203.0.113.2", "203.0.113.3", "203.0.113.4"} {
+		if rec := signInFrom(t, mux, from, "jane.doe", password, appCode(t, clock)); rec.Code != http.StatusUnauthorized ||
+			codeOf(t, rec) != string(httpjson.CodeSignInRefused) {
+			t.Errorf("address %d answered %d %s, want the ordinary refusal", i+1, rec.Code, rec.Body)
+		}
+	}
+	if _, failures := r.audit.snapshot(); len(failures) != 4 {
+		t.Errorf("counted %+v, want each refused sign-in", failures)
+	}
+}
+
+// redeemThroughIssuer redeems the rig's invitation through the issuer as dana
+// and answers the callback's response.
+func (r *issuerRig) redeemThroughIssuer(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
+	where, flight := r.start(t, auth.PathAuthOIDCStart, `{"invitation":{"id":"`+
+		invitationID+`","secret":"`+invitationSecret+`","login":"dana.lee","name":"Dana Lee"}}`, "")
+	back, err := r.issuer.Authorize(where, dana)
+	if err != nil {
+		t.Fatalf("authorize: %v", err)
+	}
+	return r.returned(t, url.Values{"code": {back.Code}, "state": {back.State}}, flight, "")
+}
+
+// enrolmentBody is an enrolment's second leg: a fresh seed and its code.
+func enrolmentBody(t *testing.T) string {
+	t.Helper()
+	secret, err := credential.NewTOTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := credential.TOTPCode(secret, credential.TOTPStep(clock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]string{"secret": secret, "code": code})
+	return string(body)
 }

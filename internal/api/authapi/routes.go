@@ -362,9 +362,8 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	// fresh reauth instant on the row every node reads. A field written
 	// locally would be proof on ONE node, and the surface that asks for it
 	// is reached through whichever node a request lands on.
-	adm.ticket.Succeed()
 	s.completeSignIn(w, r, held, signIn{
-		method: types.SignInPassword, factor: factor.factor,
+		adm: adm, method: types.SignInPassword, factor: factor.factor,
 		proof:    iamdomain.SessionProof{Password: verifier.ID, Factor: factor.credential},
 		stepUp:   true,
 		replaces: replaced.Bearer.Lineage.String(),
@@ -402,9 +401,8 @@ func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
-	adm.ticket.Succeed()
 	s.completeSignIn(w, r, held, signIn{
-		method: types.SignInIssuer, factor: factor.factor, issuer: true,
+		adm: adm, method: types.SignInIssuer, factor: factor.factor, issuer: true,
 		proof:         continues(replaced, factor.credential),
 		issuerSession: replaced.Session.IssuerSession,
 		stepUp:        true,
