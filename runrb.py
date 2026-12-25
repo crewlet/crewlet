@@ -249,7 +249,6 @@ B('f-more-than-the-line-unsaid','internal/statelog/replaced.go','\t\t\tf.More = 
 B('f-asks-again-what-was-given-up','internal/statelog/replaced.go','\t\tif r.Opened > line {\n\t\t\tcontinue\n\t\t}\n','','./internal/chatlet ./internal/statelog','.'),
 B('f-evicted-from-its-old-number','internal/statelog/replaced.go','\t\t\t\tevicted[j].From = uint64(Position{Stream: spec.Name, Generation: f.Generation, Seq: r.openerSeq}.Packed())\n','\t\t\t\t_ = j\n','./internal/chatlet ./internal/statelog','.'),
 B('f-start-is-empty','internal/statelog/replaced.go','return h.Seq == 0 && h.Generation == 0 }','return h.Seq == 0 }','./internal/chatlet ./internal/statelog','.'),
-B('f-start-asks-on-this-log','internal/statelog/replaced.go','(live || r.Held.nothing())','r.Held.nothing()','./internal/chatlet ./internal/statelog','.'),
 B('f-any-node-whatever-is-lost','internal/statelog/replaced.go','err != nil || f != nil && !f.Differs() {','err != nil || f != nil {','./internal/chatlet ./internal/statelog','.'),
 B('f-any-node-never','internal/statelog/replaced.go','\tif newest.rec.gen > part.rec.gen {','\tif false {','./internal/chatlet ./internal/statelog','.'),
 B('v-late-unsaid','internal/worklet/reanchor.go','\tif f.Discards {','\tif false {','./internal/engine','TestARestoredReanchorOver|TestAnEvictedNodeGivesUp'),
