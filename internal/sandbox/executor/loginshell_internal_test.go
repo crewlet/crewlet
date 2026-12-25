@@ -179,10 +179,15 @@ var PrintingProfiles = map[string]string{
 	"no line end and as it ends": "printf hi; trap 'echo bye' EXIT\n",
 }
 
-// NO READ OF A BOX TAKES WHAT ITS LOGIN PROFILE PRINTS FOR THE ANSWER: each answers with a
-// profile that prints what it answers with a silent one.
+// ClaudePointMoves is [claudePointMoves], for the external table.
+var ClaudePointMoves = claudePointMoves
+
+// NO READ OF A BOX TAKES WHAT ITS LOGIN PROFILE PRINTS FOR THE ANSWER, the rest of
+// TestNoReadTakesWhatTheLoginProfilePrintsForItsAnswer's: each answers with a profile that
+// prints what it answers with a silent one.
 //
-// Mutation, red a row each: read an answer from the output's start.
+// Mutation, red a row each: read an answer from the output's start, or Hermes Agent's off
+// its last line.
 func TestNoGuardTakesWhatTheLoginProfilePrintsForItsAnswer(t *testing.T) {
 	t.Parallel()
 	// said is a read's whole answer, its error's words included.
@@ -200,6 +205,7 @@ func TestNoGuardTakesWhatTheLoginProfilePrintsForItsAnswer(t *testing.T) {
 		WriteHostProgram(t, PathsFor(box).BinDir()+"/"+name, "#!/bin/sh\n"+script)
 		return box
 	}
+	servers := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://127.0.0.1:1/mcp"}}
 	for name, r := range map[string]struct {
 		box  func(t *testing.T) sandbox.Sandbox
 		ask  func(ctx context.Context, box sandbox.Sandbox) said
@@ -212,6 +218,54 @@ func TestNoGuardTakesWhatTheLoginProfilePrintsForItsAnswer(t *testing.T) {
 			ask: func(ctx context.Context, box sandbox.Sandbox) said {
 				return of(nil, grokServersHeld(ctx, box, sandbox.RunRequest{}, PathsFor(box), []string{"ours"}, nil))
 			}, want: "/etc/other.toml"},
+		"Codex's configuration, in a box with no codex": {
+			box: func(t *testing.T) sandbox.Sandbox { _, box, _ := memoryBox(t); return box },
+			ask: func(ctx context.Context, box sandbox.Sandbox) said {
+				return of(codexGuard(ctx, box, sandbox.RunRequest{MCPServers: servers}, PathsFor(box), ""))
+			}, want: "memoryTool:false"},
+		"Codex's point": {
+			box: func(t *testing.T) sandbox.Sandbox {
+				return codexPointBox(t, map[string]string{"version": "codex-cli " + codexCarryRelease,
+					"config": `{"id":2,"result":{"config":{"model":"limited"},"layers":[]}}`, "models": codexPointCatalogue})
+			},
+			ask: func(ctx context.Context, box sandbox.Sandbox) said {
+				return of(NewCodex().ReadBoxPoint(ctx, box, sandbox.PointAsk{Writer: codexCarryRelease}))
+			}, want: "Tokens:400000"},
+		"Copilot's settings": {
+			box: func(t *testing.T) sandbox.Sandbox {
+				box := stand(t, "copilot", "echo '{}'\n")
+				put(t, "/", PathsFor(box).CopilotHeldSettings(), `{"unknown":1}`)
+				return box
+			},
+			ask: func(ctx context.Context, box sandbox.Sandbox) said {
+				return of(copilotGuard(ctx, box, sandbox.RunRequest{}, PathsFor(box), copilotPolicy{}))
+			}, want: "aside:true"},
+		"the home instructions a run holds": {
+			box: func(t *testing.T) sandbox.Sandbox { _, box, _ := memoryBox(t); return box },
+			ask: func(ctx context.Context, box sandbox.Sandbox) said {
+				return of(checkoutHome{agents: []string{"/none/AGENTS.md", "/none/OTHER.md"}}.homeFile(ctx, box,
+					sandbox.RunRequest{}, PathsFor(box)))
+			}, want: "/none/AGENTS.md"},
+		"OpenCode's documents, in a box with no opencode": {
+			box: func(t *testing.T) sandbox.Sandbox { _, box, _ := memoryBox(t); return box },
+			ask: func(ctx context.Context, box sandbox.Sandbox) said {
+				return of(openCodeDocs(ctx, box, sandbox.RunRequest{}, PathsFor(box)))
+			}, want: "[]"},
+		"OpenCode's rules, in a box with no opencode": {
+			box: func(t *testing.T) sandbox.Sandbox { _, box, _ := memoryBox(t); return box },
+			ask: func(ctx context.Context, box sandbox.Sandbox) said {
+				return of(openCodeAgentRules(ctx, box, sandbox.RunRequest{}, PathsFor(box), nil))
+			}, want: "[]"},
+		"Hermes Agent's count": {
+			box: func(t *testing.T) sandbox.Sandbox {
+				box := stand(t, "hermes", "echo 'crewlet-carry ok 4'\n")
+				put(t, "/", PathsFor(box).HermesRunStart(), hermesFixtureTitle+" 0\n")
+				return box
+			},
+			ask: func(ctx context.Context, box sandbox.Sandbox) said {
+				n, ok, err := (Hermes{}).storeRequests(ctx, box, PathsFor(box))
+				return of(fmt.Sprintf("%d %v", n.requests, ok), err)
+			}, want: "4 true"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -439,7 +439,7 @@ func (b *releaseBox) Home() string { return b.home }
 func (b *releaseBox) Exec(ctx context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 	if strings.Contains(cmd, ClaudeCode{}.VersionCommand()) {
 		b.asks++
-		return sandbox.ExecResult{Stdout: b.release}, b.unasked
+		return sandbox.ExecResult{Stdout: LoginShellAnswer(b.release)}, b.unasked
 	}
 	out, err := exec.CommandContext(ctx, "sh", "-c", cmd).Output()
 	return sandbox.ExecResult{Stdout: string(out)}, err

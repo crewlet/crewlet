@@ -111,8 +111,8 @@ func (h checkoutHome) homeFile(ctx context.Context, box sandbox.Sandbox, req san
 	}
 	// A LOGIN SHELL WITH THE RUN'S ENVIRONMENT, as the run's wrapper starts it
 	// ([codexGuard]).
-	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(`{ `+candidates+`; } | { rf=; while IFS= read -r rc; do `+
-		`[ -n "$rf" ] || rf=$rc; [ ! -e "$rc" ] || { rf=$rc; break; }; done; printf '%s%s\n' `+homeHoldMark+` "$rf"; }`),
+	res, err := box.Exec(ctx, inLoginShell(`{ `+candidates+`; } | { rf=; while IFS= read -r rc; do `+
+		`[ -n "$rf" ] || rf=$rc; [ ! -e "$rc" ] || { rf=$rc; break; }; done; printf '%s\n' "$rf"; }`),
 		sandbox.ExecOptions{Env: req.Env, TimeoutSec: harnessVersionWait.Seconds()})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
@@ -120,13 +120,10 @@ func (h checkoutHome) homeFile(ctx context.Context, box sandbox.Sandbox, req san
 	if err != nil {
 		return "", fmt.Errorf("executor: asking the box which home instruction file the run holds: %w", err)
 	}
-	// AFTER THE MARK, as a login shell's profile may print too.
-	_, live, _ := strings.Cut(res.Stdout, homeHoldMark)
-	return strings.TrimSuffix(live, "\n"), nil
+	said, _ := loginShellSaid(res.Stdout)
+	live, _, _ := strings.Cut(said, "\n") // its one line, before what a profile prints as the shell ends
+	return live, nil
 }
-
-// homeHoldMark comes before the file [checkoutHome.homeFile]'s ask names.
-const homeHoldMark = "crewlet-home-hold:"
 
 // heldLive marks which of several home instruction files a run holds
 // (held+heldLive names it), so the put-back restores the one that existed,
