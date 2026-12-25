@@ -115,6 +115,11 @@ claude-code:
     # too, unless NO_PROXY excepts one (measured on 2.1.358). Alone it fetches a
     # loopback, private or link-local address; only a host with no dot is refused.
     fetch: proxied
+    # Beside the web tools once any tool is deferred, on Sonnet 5.6 and not on
+    # Sonnet 4.5 (2.1.358); its code adds it to the request alone.
+    leftovers:
+      - names: [DeferredToolPlaceholder]
+        why: "a reserved name with no tool behind it, which keeps deferred tools loading"
   # Its managed settings, whose `env` stands over the call's own (measured on
   # 2.1.358): the paths are the ones its program names.
   host_settings:
