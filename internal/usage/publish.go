@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -151,6 +152,11 @@ type Store interface {
 	// (republish.go).
 	UsageRepublished(ctx context.Context) (store.UsageAnswered, bool, error)
 	SetUsageRepublished(ctx context.Context, answered store.UsageAnswered) error
+
+	// UsageOwed and SettleUsageOwed are the records this node keeps until they
+	// are on the log again (putback.go).
+	UsageOwed(ctx context.Context, after store.UsageOwed, limit int) ([]store.UsageOwed, error)
+	SettleUsageOwed(ctx context.Context, rec store.UsageOwed) error
 
 	// UsageDayWindow, UsageDayContaining and PinUsageDay are the cut each
 	// of this node's days was first given, which every later derivation of
@@ -362,6 +368,14 @@ type Publisher struct {
 	republishing Generations
 	copied       string
 
+	// putBackAt is the kept record the last tick stopped after, and left those it does
+	// not try again: refused for good, by reason, or readable only by another build.
+	// returned and found count, since the last line that said so, the records sent and
+	// those the log already held. See putback.go.
+	putBackAt       store.UsageOwed
+	left            map[string]statelog.Reason
+	returned, found int
+
 	// nudge wakes [Publisher.Run] before its next tick ([Publisher.Nudge]).
 	nudge chan struct{}
 }
@@ -436,7 +450,7 @@ func NewPublisher(d PublisherDeps) (*Publisher, error) {
 			"which is the one proof a full log has room again")
 	case strings.TrimSpace(d.NodeID) == "":
 		return nil, fmt.Errorf("usage: a publisher needs this node's id — it is " +
-			"half of every subject it writes and the only writer allowed on them")
+			"the node in every subject it derives a day for")
 	case d.Caught == nil:
 		return nil, fmt.Errorf("usage: a publisher needs to know whether this node's " +
 			"usage applier has caught up with the log — every day it publishes is " +
@@ -471,7 +485,7 @@ func NewPublisher(d PublisherDeps) (*Publisher, error) {
 	}
 	return &Publisher{deps: d, marks: map[string]store.UsageMark{},
 		published: map[string]publishedObject{}, refused: map[string]refusal{},
-		short: map[string]bool{}, reopened: map[string]bool{},
+		short: map[string]bool{}, reopened: map[string]bool{}, left: map[string]statelog.Reason{},
 		nudge: make(chan struct{}, 1)}, nil
 }
 
@@ -728,6 +742,12 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 	if marked && olderSettled && len(unsettled) == 0 && watermarked {
 		if _, err := p.deps.Store.ClearUsageRederive(ctx, mark.Seq); err != nil {
 			failed = append(failed, fmt.Errorf("usage: clear the re-derive marks: %w", err))
+		}
+	}
+	// LAST, on what the tick has left: what the log lost of any node's days.
+	if !final && caught {
+		if err := p.putBack(ctx); err != nil {
+			failed = append(failed, err)
 		}
 	}
 	return caught && len(unsettled) == 0, errors.Join(failed...)
@@ -1608,6 +1628,7 @@ func (p *Publisher) publishOnce(ctx context.Context, key, derivedSum string, der
 		delete(p.refused, skipped)
 		p.reopened[dayOf(skipped)] = true
 	}
+	maps.DeleteFunc(p.left, func(_ string, r statelog.Reason) bool { return r == statelog.ReasonLogFull })
 	return true, counted, nil
 }
 

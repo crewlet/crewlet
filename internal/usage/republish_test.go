@@ -55,6 +55,19 @@ func (l *fleetLog) At(_ context.Context, seq uint64) (string, []byte, time.Time,
 	return rec.subject, rec.body, time.Time{}, held, nil
 }
 
+func (l *fleetLog) LastSeq(_ context.Context, subject string) (last uint64, found bool, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for seq, rec := range l.at {
+		if rec.subject == subject {
+			last, found = max(last, seq), true
+		}
+	}
+	return last, found, nil
+}
+
+func (*fleetLog) Open(framed []byte) ([]byte, error) { return framed, nil }
+
 func (l *fleetLog) Bounds(context.Context) (uint64, uint64, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

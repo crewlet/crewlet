@@ -1158,9 +1158,9 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 
 // publisherFor builds one domain's write authority. The fence and gates come
 // off the domain's register entry: the tracker's fence reads its eviction rows
-// and its gates a deletion marker, while the usage domain declares both open
-// (each subject has one writer, and what an evicted node's seats did still
-// counts). It also returns the domain's eviction reader, so readiness asks the
+// and its gates a deletion marker, while the usage domain gates nothing and
+// fences only a day the log holds no record of (what an evicted node's seats did
+// still counts). It also returns the domain's eviction reader, so readiness asks the
 // write path's question of the same row.
 func (s *stateLog) publisherFor(domain statelog.Domain, spec statelog.StreamSpec,
 	appendTo *jetstream.DomainLog, runner *statelog.Runner,

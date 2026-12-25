@@ -61,14 +61,23 @@ func (v VerifiedLog) At(ctx context.Context, seq uint64) (string, []byte, time.T
 	if err != nil || !ok {
 		return subject, nil, storedAt, ok, err
 	}
-	body, verdict := v.Verifier.Open(framed)
+	body, err := OpenRecord(v.Verifier, framed)
+	if err != nil {
+		return subject, nil, storedAt, true, fmt.Errorf("sequence %d: %w", seq, err)
+	}
+	return subject, body, storedAt, true, nil
+}
+
+// OpenRecord answers the body of a signed record, [ErrRecordUnverified] or
+// [ErrRecordTampered] where it is not one this node may decide from.
+func OpenRecord(v *recordseal.Verifier, framed []byte) ([]byte, error) {
+	body, verdict := v.Open(framed)
 	switch verdict {
 	case recordseal.Verified:
-		return subject, body, storedAt, true, nil
+		return body, nil
 	case recordseal.KeyUnknown:
-		return subject, nil, storedAt, true, fmt.Errorf("%w (sequence %d; this node "+
-			"holds %s)", ErrRecordUnverified, seq, words.And(v.Verifier.KeyIDs()))
+		return nil, fmt.Errorf("%w (this node holds %s)", ErrRecordUnverified,
+			words.And(v.KeyIDs()))
 	}
-	return subject, nil, storedAt, true, fmt.Errorf("%w (sequence %d)",
-		ErrRecordTampered, seq)
+	return nil, ErrRecordTampered
 }

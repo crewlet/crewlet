@@ -18,6 +18,13 @@ type Records interface {
 	// At is the record at seq, false with a nil error where the log holds none.
 	At(ctx context.Context, seq uint64) (subject string, payload []byte, storedAt time.Time, ok bool, err error)
 
+	// LastSeq is where the last record on a subject is, false where there is none.
+	LastSeq(ctx context.Context, subject string) (seq uint64, found bool, err error)
+
+	// Open answers the body of a signed record of this log, an error where this node
+	// may not decide from it ([statelog.OpenRecord]).
+	Open(framed []byte) (body []byte, err error)
+
 	// Bounds is the log's first surviving sequence and its last.
 	Bounds(ctx context.Context) (first, last uint64, err error)
 }

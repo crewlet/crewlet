@@ -47,6 +47,10 @@ func (n intact) At(context.Context, uint64) (string, []byte, time.Time, bool, er
 	return topics.LogSubject(topics.UsageLogPrefix, string(usage.KindSeat), id), body, time.Time{}, true, err
 }
 
+func (intact) LastSeq(context.Context, string) (uint64, bool, error) { return 0, false, nil }
+
+func (intact) Open(framed []byte) ([]byte, error) { return framed, nil }
+
 func (intact) Bounds(context.Context) (uint64, uint64, error) { return 1, 1, nil }
 
 // openStore is a fresh node with both estates migrated.

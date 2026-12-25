@@ -104,6 +104,11 @@ type usageRecords struct {
 	log *jetstream.DomainLog
 }
 
+// LastSeq implements [usage.Records].
+func (r usageRecords) LastSeq(ctx context.Context, subject string) (uint64, bool, error) {
+	return r.log.LastSeq(ctx, subject)
+}
+
 // usageSaver copies this node's usage rows into its own file, resolved per read as
 // [Engine.usageEstate] is.
 func (s *stateLog) usageSaver() usage.Saver {
@@ -117,6 +122,11 @@ func (s *stateLog) before(domain statelog.Domain) func(context.Context, statelog
 		return nil
 	}
 	return func(ctx context.Context, at statelog.Position) error { return s.usageSaver().Lost(ctx, at) }
+}
+
+// Open implements [usage.Records].
+func (r usageRecords) Open(framed []byte) ([]byte, error) {
+	return statelog.OpenRecord(r.Verifier, framed)
 }
 
 // Bounds implements [usage.Records].
