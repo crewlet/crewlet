@@ -195,13 +195,19 @@ func (d *meetDesk) Wait(ctx context.Context, t *turnctx.Turn, job string, id uui
 		// hears the closing word rather than a refusal.
 		return builtin.MeetHeard{}, d.refused(ctx, tool, t, sandbox.PendingRun{}, id, err)
 	}
+	out := meetHeardOf(waited)
+	d.count(ctx, tool, meetCallOutcome(out.Ended), t, id.String(), nil)
+	return out, nil
+}
+
+// meetHeardOf is waited as the tools answer it.
+func meetHeardOf(waited meetWaited) builtin.MeetHeard {
 	out := builtin.MeetHeard{Ended: builtin.MeetWaitEnd(waited.Ended), Owed: waited.Owed}
 	for _, msg := range waited.Heard {
 		out.Messages = append(out.Messages, builtin.MeetMessage{Seq: msg.Seq, From: msg.From, To: msg.To,
 			Text: msg.Text, AsksAnswer: msg.AsksAnswer, Closing: msg.Closing})
 	}
-	d.count(ctx, tool, meetCallOutcome(out.Ended), t, id.String(), nil)
-	return out, nil
+	return out
 }
 
 // Leave takes t's run's participant out of meet id ([Engine.leaveMeetIf]), why
@@ -249,7 +255,9 @@ func (d *meetDesk) Leave(ctx context.Context, t *turnctx.Turn, job string, id uu
 // the close in one write ([meet.Meet.CloseSaid]), the word to everyone else in it
 // and the close's row, with the outcome, as the closer's ([Engine.sendOwed]). A
 // close of this seat's whose answer was lost, its row still waiting for the
-// outcome, is taken up where it stopped ([closedUnrecorded]).
+// outcome, is taken up where it stopped ([closedUnrecorded]). One over something
+// said to the closer that its run has not been handed leaves the meet open, once
+// for each message ([meet.Meet.HoldClose], [meetDesk.unread]).
 // It then waits up to bound for the others' answers ([awaitOutcome]), and
 // only then takes the meet off the closer's row.
 func (d *meetDesk) Close(ctx context.Context, t *turnctx.Turn, job string, id uuid.UUID, outcome string,
@@ -265,6 +273,10 @@ func (d *meetDesk) Close(ctx context.Context, t *turnctx.Turn, job string, id uu
 		return builtin.MeetAnswered{}, err
 	}
 	key := meetSpeaker(m, run)
+	read, err := d.engine.meetRead(ctx, run, m, key)
+	if err != nil {
+		return builtin.MeetAnswered{}, d.refused(ctx, tool, t, run, id, err)
+	}
 	at := d.engine.runSteers.now().UTC()
 	final, err := d.engine.changeMeet(ctx, id, func(cur meet.Meet) (meet.Meet, error) {
 		if p, in := cur.Participant(key); !in || p.State != meet.StateJoined {
@@ -273,11 +285,19 @@ func (d *meetDesk) Close(ctx context.Context, t *turnctx.Turn, job string, id uu
 		if closedUnrecorded(cur, key) {
 			return meet.Meet{}, errCloseUnrecorded
 		}
+		if held, holdErr := cur.HoldClose(key, read, at); !errors.Is(holdErr, meet.ErrNoChange) {
+			return held, holdErr
+		}
 		return cur.CloseSaid(key, meet.CloseOutcome, at)
-	}, closedAt(key, at))
-	if err != nil && !errors.Is(err, errCloseUnrecorded) {
+	}, func(cur meet.Meet) bool {
+		return closedAt(key, at)(cur) || cur.Open() && changedAt(key, meet.StateJoined, at)(cur)
+	})
+	switch {
+	case err != nil && !errors.Is(err, errCloseUnrecorded):
 		d.engine.sayOwed(ctx, final, wordSaid{})
 		return builtin.MeetAnswered{}, d.refused(ctx, tool, t, run, id, err)
+	case final.Open():
+		return d.unread(ctx, t, run, final, key, read)
 	}
 	d.engine.sayOwed(ctx, final, wordSaid{at: final.ClosedAt, by: meetWriterOf(run),
 		outcome: redact.Secrets(outcome)})
@@ -296,6 +316,30 @@ func (d *meetDesk) Close(ctx context.Context, t *turnctx.Turn, job string, id uu
 	d.readObjections(ctx, id, out.Answers)
 	d.count(ctx, tool, meetCallClosed, t, id.String(), nil)
 	return out, nil
+}
+
+// meetCloseHears is how long a close that leaves the meet open waits for what its
+// closer had not been handed. A nudge brings a message as it is said; one whose
+// nudge was missed waits for the held inbox's next read ([routeMeetBackstop]), and
+// half as long again leaves that read time to hand it over. Past it the closer reads
+// it in the meet.
+const meetCloseHears = routeMeetBackstop * 3 / 2
+
+// unread is a close of run's, in t, that left m open: something was said there to
+// key's participant past message read, the last the run had been handed. It is
+// answered with what comes of it within [meetCloseHears], as a wait in the meet is,
+// Crewlet's own word sent first where m still owes it.
+func (d *meetDesk) unread(ctx context.Context, t *turnctx.Turn, run sandbox.PendingRun, m meet.Meet, key string,
+	read int) (builtin.MeetAnswered, error) {
+
+	const tool = builtin.CloseMeetTool
+	d.engine.sayOwed(ctx, m, wordSaid{})
+	waited, err := d.engine.hearMeet(ctx, run, m.ID, key, meetCloseHears)
+	if err != nil {
+		return builtin.MeetAnswered{}, d.refused(ctx, tool, t, run, m.ID, err)
+	}
+	d.count(ctx, tool, meetCallUnread, t, m.ID.String(), nil)
+	return builtin.MeetAnswered{Unread: &builtin.MeetUnread{Heard: meetHeardOf(waited), After: read}}, nil
 }
 
 // readObjections fills each objection's reason in answers from the meet's
@@ -640,6 +684,7 @@ const (
 	meetCallSent       meetCallOutcome = "sent"
 	meetCallLeft       meetCallOutcome = "left"
 	meetCallClosed     meetCallOutcome = "closed"
+	meetCallUnread     meetCallOutcome = "unread"
 	meetCallAnswered   meetCallOutcome = "answered"
 	meetCallRead       meetCallOutcome = "read"
 	meetCallFailed     meetCallOutcome = "failed"
@@ -647,7 +692,7 @@ const (
 
 // meetCallOutcomes is every outcome but a wait's end and a refusal's.
 var meetCallOutcomes = []meetCallOutcome{meetCallStarted, meetCallNotStarted, meetCallSent, meetCallLeft,
-	meetCallClosed, meetCallAnswered, meetCallRead, meetCallFailed}
+	meetCallClosed, meetCallUnread, meetCallAnswered, meetCallRead, meetCallFailed}
 
 // Valid reports whether o is one this build counts.
 func (o meetCallOutcome) Valid() bool {
