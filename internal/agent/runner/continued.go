@@ -716,10 +716,6 @@ func unmoved(loss executorkeep.BoxLoss) prompts.NextUnmoved {
 	switch loss {
 	case "":
 		return prompts.NextUnmovedNone
-	case executorkeep.BoxArchiveSlow:
-		return prompts.NextUnmovedSlow
-	case executorkeep.BoxKeeperBusy:
-		return prompts.NextUnmovedBusy
 	case executorkeep.BoxKeeperRefused:
 		return prompts.NextUnmovedRefused
 	case executorkeep.BoxKeeperWithdrawn:

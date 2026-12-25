@@ -713,6 +713,16 @@ var coordinatorEntries = map[string][]entryDrive{
 		},
 		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.SealedBoxOf(t.Context(), "swe", "t1") },
 	}},
+	// AND SO IS THE LOOK AT WHETHER A SEALED BOX CAN BE RESTORED, for a message that waits.
+	"SealedAway": {{
+		name: "a look at a sealed box a message waits for",
+		arrange: func(_ *testing.T, rig *coordRig) {
+			log := newSealedLog()
+			log.rows["t1"] = executorkeep.BoxArchiveRow{Handle: "swe", Turn: "t1"}
+			rig.coordinator.kept.archives = log
+		},
+		call: func(t *testing.T, rig *coordRig) { _ = rig.coordinator.SealedAway(t.Context(), "swe", "t1") },
+	}},
 	// AN ASK TO SEAL A KEPT BOX MOVES NO RUN: it reads the kept boxes' records and the
 	// executor log, and seals only a waiting box, a settled run's, so the run
 	// in front of it, in whatever status, is answered from the log as no box

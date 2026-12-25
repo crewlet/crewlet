@@ -100,7 +100,7 @@ type ExecutorWriter interface {
 		n executordomain.NewBoxArchive) (statelog.Result, error)
 	TakeBoxArchive(ctx context.Context, c executordomain.Call, t executordomain.BoxTaker) (statelog.Result, error)
 	ReturnBoxArchive(ctx context.Context, c executordomain.Call, t executordomain.BoxTaker) (statelog.Result, error)
-	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
+	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn, holder string,
 		object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error)
 	ResetPlans(ctx context.Context, c executordomain.Call, handle, conversationKey,
 		turn string) (executordomain.PlanResetResult, error)
@@ -780,6 +780,7 @@ type executorBoxActArgs struct {
 	Handle          string
 	ConversationKey string
 	Turn            string
+	Holder          string
 	Object          string
 	Reason          executorkeep.BoxRelease
 }
@@ -792,6 +793,7 @@ type executorBoxTakerArgs struct {
 	ConversationKey string
 	Object          string
 	By              string
+	Held            string
 	Seen            int64
 	Tries           int
 }
@@ -799,7 +801,7 @@ type executorBoxTakerArgs struct {
 // takerArgs is t's act as it crosses.
 func takerArgs(c executordomain.Call, t executordomain.BoxTaker) executorBoxTakerArgs {
 	return executorBoxTakerArgs{Call: c, Handle: t.Handle, Turn: t.Turn, ConversationKey: t.ConversationKey,
-		Object: t.Object.String(), By: t.By, Seen: t.Seen, Tries: t.Tries}
+		Object: t.Object.String(), By: t.By, Held: t.Held, Seen: t.Seen, Tries: t.Tries}
 }
 
 // taker is a's taker as the domain names it, refused where its object names none.
@@ -809,7 +811,7 @@ func (a executorBoxTakerArgs) taker() (executordomain.BoxTaker, error) {
 		return executordomain.BoxTaker{}, err
 	}
 	return executordomain.BoxTaker{Handle: a.Handle, Turn: a.Turn, ConversationKey: a.ConversationKey,
-		Object: key, By: a.By, Seen: a.Seen, Tries: a.Tries}, nil
+		Object: key, By: a.By, Held: a.Held, Seen: a.Seen, Tries: a.Tries}, nil
 }
 
 // boxObject is a sealed box's object as the domain names it, refused where it names none.
@@ -857,7 +859,7 @@ var opExecutorReleaseBoxArchive = define("executor.release_box_archive", opIdemp
 		if err != nil {
 			return statelog.Result{}, err
 		}
-		return w.ReleaseBoxArchive(ctx, a.Call, a.Handle, a.ConversationKey, a.Turn, key, a.Reason)
+		return w.ReleaseBoxArchive(ctx, a.Call, a.Handle, a.ConversationKey, a.Turn, a.Holder, key, a.Reason)
 	}).byEngine()
 
 // ---- the asking half ---------------------------------------------------- //
@@ -1174,9 +1176,11 @@ func (x ExecutorWrites) ReturnBoxArchive(ctx context.Context, c executordomain.C
 
 // ReleaseBoxArchive takes a sealed box's row off, for reason.
 func (x ExecutorWrites) ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle,
-	conversationKey, turn string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
+	conversationKey, turn, holder string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result,
+	error) {
 	return x.written(call(ctx, x.r, opExecutorReleaseBoxArchive, nil, executorBoxActArgs{Call: c,
-		Handle: handle, ConversationKey: conversationKey, Turn: turn, Object: object.String(), Reason: reason}))
+		Handle: handle, ConversationKey: conversationKey, Turn: turn, Holder: holder, Object: object.String(),
+		Reason: reason}))
 }
 
 // ResetPlans records a person's reset of a conversation's plans.

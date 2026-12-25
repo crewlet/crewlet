@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
+	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/store"
@@ -267,6 +268,40 @@ func (m *movingTo) moveKept(_ context.Context, ask keptAsk) movedBox {
 	return m.moved
 }
 
+// A KEEPER THAT COULD NOT BE ASKED SAYS NOTHING OF ITS BOX: where its presence cannot be
+// read, or the ask not sent, the launch's lead says so, and the launch ends, its message to
+// wait, rather than start in a new box and leave that one to nobody.
+//
+// Mutation: read either as a box that failed, and this goes red.
+func TestAKeeperThatCouldNotBeAskedSaysNothingOfItsBox(t *testing.T) {
+	t.Parallel()
+	silent := errors.New("no answer")
+	e := &Engine{id: "node-b", incarnation: "node-b:1", backends: &Backends{Queue: startedQueue(t, queuememory.NewBroker()),
+		Coord: deafLeases{err: silent}}, archiveAsks: &archiveAsks{}}
+	moved := e.moveKept(t.Context(), askedFor)
+	if !errors.Is(moved.unread, silent) || moved.loss != "" || moved.object != "" {
+		t.Fatalf("a keeper whose presence is unread ended the ask %+v, want it unasked", moved)
+	}
+	if sent := movedOf(sandbox.BoxArchiveReply{Detail: "no route"}, answerUnsent); sent.unread == nil || sent.loss != "" {
+		t.Errorf("an ask never sent ended %+v, want its keeper unasked", sent)
+	}
+	left := boxesLeftOf{}
+	got := keptBoxBasis(t.Context(), &left, &movingTo{moved: moved, left: &left}, askedFor.asker,
+		runner.SessionBasis{Base: &runner.BaseBasis{Turn: "t2", KeptOn: "node-a"}})
+	if unread := got.Base.HomeUnread; unread == nil || !unread.Sealed || !errors.Is(unread, silent) ||
+		got.Base.Unmoved != "" {
+		t.Errorf("the launch's lead is %+v, want the box not told of", got.Base)
+	}
+}
+
+// deafLeases is a lease store that answers no read.
+type deafLeases struct {
+	coord.Backend
+	err error
+}
+
+func (d deafLeases) Get(context.Context, string) (*coord.Lease, error) { return nil, d.err }
+
 // A NEXT TURN RESTORES ONLY THE ROW ITS KEEPER NAMED: where the log names no
 // sealed box of its last turn and another node keeps it, the launch asks that
 // node, then reads the row again, after the answer, and writes the restored
@@ -292,11 +327,11 @@ func TestANextTurnRestoresOnlyTheRowItsKeeperNamed(t *testing.T) {
 		"sealed and named":      {moved: movedBox{object: named.Object.Key.String()}, then: named, seals: true},
 		"sealed, another named": {moved: movedBox{object: named.Object.Key.String()}, then: &other, unmoved: executorkeep.BoxArchiveMissing},
 		"sealed, nothing named": {moved: movedBox{object: named.Object.Key.String()}, unmoved: executorkeep.BoxArchiveMissing},
-		"not sealed":            {moved: movedBox{loss: executorkeep.BoxArchiveSlow}, unmoved: executorkeep.BoxArchiveSlow},
+		"not sealed":            {moved: movedBox{loss: executorkeep.BoxKeeperRefused}, unmoved: executorkeep.BoxKeeperRefused},
 		"kept boxes unread, sealed and named": {moved: movedBox{object: named.Object.Key.String()}, then: named,
 			seals: true, unread: errors.New("no API server")},
-		"kept boxes unread, not sealed": {moved: movedBox{loss: executorkeep.BoxArchiveSlow},
-			unmoved: executorkeep.BoxArchiveSlow, unread: errors.New("no API server")},
+		"kept boxes unread, not sealed": {moved: movedBox{loss: executorkeep.BoxKeeperRefused},
+			unmoved: executorkeep.BoxKeeperRefused, unread: errors.New("no API server")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

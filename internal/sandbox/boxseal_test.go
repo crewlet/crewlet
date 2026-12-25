@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -23,28 +24,33 @@ type sealedLog struct {
 	mu       sync.Mutex
 	off      string
 	tooLarge bool
-	objects  map[string][]byte
-	rows     map[string]executorkeep.BoxArchiveRow
-	released []string
-	// ended is the turns that are over, whose hold of a box is none.
-	ended map[string]bool
-	// readErr, takeErr and openErr fail that call, and breaksOff each object's read once
-	// some of it came; opened counts the opens.
-	readErr, takeErr, openErr, breaksOff error
-	opened                               int
+	// unread fails [sealedLog.Sealing], and putErr each object's upload.
+	unread, putErr error
+	objects        map[string][]byte
+	rows           map[string]executorkeep.BoxArchiveRow
+	released       []string
+	// unbegun is the turns the log does not hold yet, which take no box.
+	unbegun map[string]bool
+	// readErr, takeErr, returnErr, releaseErr and openErr fail that call, and breaksOff each
+	// object's read once some of it came; opened counts the opens.
+	readErr, takeErr, returnErr, releaseErr, openErr, breaksOff error
+	opened                                                      int
 	// naming, where set, is called as a box is named, before it is.
 	naming func()
 }
 
 func newSealedLog() *sealedLog {
 	return &sealedLog{objects: map[string][]byte{}, rows: map[string]executorkeep.BoxArchiveRow{},
-		ended: map[string]bool{}}
+		unbegun: map[string]bool{}}
 }
 
-func (l *sealedLog) Sealing(context.Context) (int64, string) {
+func (l *sealedLog) Sealing(context.Context) (int64, string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return 12 << 30, l.off
+	if l.unread != nil {
+		return 0, "", l.unread
+	}
+	return 12 << 30, l.off, nil
 }
 
 func (l *sealedLog) Put(_ context.Context, _, _ string, archive io.ReadCloser) (objstore.Object, error) {
@@ -55,7 +61,10 @@ func (l *sealedLog) Put(_ context.Context, _, _ string, archive io.ReadCloser) (
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.tooLarge {
+	switch {
+	case l.putErr != nil:
+		return objstore.Object{}, l.putErr
+	case l.tooLarge:
 		return objstore.Object{}, ErrBoxArchiveTooLarge
 	}
 	key := objstore.KeyAt(time.Now())
@@ -89,8 +98,8 @@ func (l *sealedLog) Read(_ context.Context, _, turn string) (executorkeep.BoxArc
 	return row, nil
 }
 
-// Take is the log's take: a box another live turn took is that turn's, one taken by this
-// turn is taken again, and each counts.
+// Take is the log's take: from the turn row says holds the box, or again by the one that
+// holds it, and each counts.
 func (l *sealedLog) Take(_ context.Context, row executorkeep.BoxArchiveRow, by string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -100,7 +109,7 @@ func (l *sealedLog) Take(_ context.Context, row executorkeep.BoxArchiveRow, by s
 		return l.takeErr
 	case !ok:
 		return ErrNoBoxArchive
-	case now.TakenBy != "" && now.TakenBy != by && !l.ended[now.TakenBy]:
+	case l.unbegun[by] || now.TakenBy != by && now.TakenBy != row.TakenBy:
 		return ErrBoxArchiveTaken
 	}
 	now.TakenBy, now.Tries, now.Version = by, now.Tries+1, now.Version+1
@@ -108,13 +117,17 @@ func (l *sealedLog) Take(_ context.Context, row executorkeep.BoxArchiveRow, by s
 	return nil
 }
 
-// Return is the log's return: of a box another turn took, nothing.
+// Return is the log's return: of a box another turn took, or one changed since by read it
+// where nobody holds it, nothing.
 func (l *sealedLog) Return(ctx context.Context, row executorkeep.BoxArchiveRow, by string, tries int) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := cmp.Or(l.returnErr, ctx.Err()); err != nil {
+		return err
+	}
 	now, ok := l.rows[row.Turn]
-	if !ok || now.TakenBy != "" && now.TakenBy != by || ctx.Err() != nil {
-		return ctx.Err()
+	if !ok || now.TakenBy != by && (now.TakenBy != "" || now.Version != row.Version) {
+		return nil
 	}
 	now.TakenBy, now.Tries, now.Version = "", tries, now.Version+1
 	l.rows[row.Turn] = now
@@ -151,9 +164,16 @@ func (l *sealedLog) Open(_ context.Context, row executorkeep.BoxArchiveRow) (io.
 	return io.NopCloser(strings.NewReader(string(body))), nil
 }
 
+// Release is the log's release: of a box another turn holds than the one row says, nothing.
 func (l *sealedLog) Release(_ context.Context, row executorkeep.BoxArchiveRow, reason executorkeep.BoxRelease) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.releaseErr != nil {
+		return l.releaseErr
+	}
+	if now, ok := l.rows[row.Turn]; !ok || now.TakenBy != row.TakenBy {
+		return nil
+	}
 	delete(l.rows, row.Turn)
 	l.released = append(l.released, row.Turn+"/"+string(reason))
 	return nil
@@ -192,6 +212,8 @@ type sealingProvider struct {
 	// gate, where set, holds each seal until it is closed, saying on began
 	// that it started, then seals as usual.
 	gate chan struct{}
+	// sealErr is why no box's home can be read.
+	sealErr error
 }
 
 func (p *sealingProvider) SealBox(ctx context.Context, id string, w io.Writer) (SealedHome, error) {
@@ -207,6 +229,9 @@ func (p *sealingProvider) SealBox(ctx context.Context, id string, w io.Writer) (
 		case <-ctx.Done():
 			return SealedHome{}, ctx.Err()
 		}
+	}
+	if p.sealErr != nil {
+		return SealedHome{}, p.sealErr
 	}
 	if _, err := io.WriteString(w, "home of "+id); err != nil {
 		return SealedHome{}, err
@@ -512,24 +537,26 @@ func TestATakeOnTheNodeStopsItsBoxsSealAndContinuesInPlace(t *testing.T) {
 // none (its objects on the broker, or a log reader that reads no sealed box),
 // which is evicted as before.
 //
-// Mutation: keep a box past the bound, or seal one with sealing off, and this
-// goes red.
+// Mutation: keep a box past the bound or whose home cannot be read, or seal one
+// with sealing off, and this goes red.
 func TestABoxNotSealedIsDeletedAtItsEviction(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		tooLarge bool
 		off      string
+		sealErr  error
 		want     executorkeep.BoxLoss
 	}{
-		"past the bound":       {tooLarge: true, want: executorkeep.BoxTooLarge},
-		"while sealing is off": {off: "the company's objects live on the broker", want: executorkeep.BoxEvicted},
+		"past the bound":        {tooLarge: true, want: executorkeep.BoxTooLarge},
+		"its home not readable": {sealErr: errors.New("input/output error"), want: executorkeep.BoxEvicted},
+		"while sealing is off":  {off: "the company's objects live on the broker", want: executorkeep.BoxEvicted},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
 				rig, logbook, provider, store, _, m, sealed := sealingNode(t, 32<<30)
 				kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
-				sealed.tooLarge, sealed.off = tc.tooLarge, tc.off
+				sealed.tooLarge, sealed.off, provider.sealErr = tc.tooLarge, tc.off, tc.sealErr
 				evict(t, rig)
 				if _, named := sealed.row("t2"); named {
 					t.Error("the box was named on the log")
@@ -547,11 +574,14 @@ func TestABoxNotSealedIsDeletedAtItsEviction(t *testing.T) {
 
 // A RESTORE CUT SHORT IS FINISHED BY ITS TURN'S RELAUNCH: the take names the
 // turn on the log before anything is restored, so a launch that dies between
-// the two leaves the box taken by its turn, which takes it again; another
-// turn, while the first lives, finds it taken.
+// the two leaves the box taken by its turn, which takes it again. A turn of
+// another conversation that box's turn served waits while the first may still
+// restore it, no box made, and starts in a new one once it has: the box is gone
+// from the log then, and not before.
 //
 // Mutation: refuse a take the turn holds already, and the relaunch starts
-// fresh; accept another turn's, and two turns restore one box.
+// fresh; take the box from a run still launching, and two turns restore one box; start
+// that one in a new box at once, and it loses a box the first may give back.
 func TestARestoreCutShortIsFinishedByItsTurnsRelaunch(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -563,18 +593,301 @@ func TestARestoreCutShortIsFinishedByItsTurnsRelaunch(t *testing.T) {
 		if err := sealed.Take(t.Context(), row, "t3"); err != nil {
 			t.Fatalf("Take: %v", err)
 		}
-		restoringTurn(t, rig, m, logbook, "t4", ended, &row, nil)
-		if got := meter.said(); got[len(got)-1] != "fresh/taken" {
-			t.Errorf("a turn finding the box another live turn took was counted %v, want fresh/taken", got)
+		if _, err := rig.pending.BeginLaunch(t.Context(), PendingRun{TurnID: "t3", AgentHandle: "swe",
+			Status: StatusLaunching, Base: frozenReadOf(logbook, ended)}, rigLease); err != nil {
+			t.Fatalf("BeginLaunch: %v", err)
 		}
-		finish(t, rig, "t4")
-		rig.coordinator.syncSeat(t.Context(), "swe")
+		made := len(meter.said())
+		if _, err := rig.coordinator.Launch(t.Context(), m, restoringRequest(t, rig, logbook, "t4", ended,
+			&row)); !errors.Is(err, ErrSealedWaits) {
+			t.Fatalf("a turn finding the box another turn may be restoring = %v, want its message to wait", err)
+		}
+		if got := meter.said(); len(got) != made {
+			t.Errorf("that turn was counted a box: %v", got[made:])
+		}
+		if now, _ := sealed.row("t2"); now.TakenBy != "t3" || now.Tries != 1 {
+			t.Errorf("that turn left the box %q's at %d tries, want t3's at 1", now.TakenBy, now.Tries)
+		}
 
 		restoringTurn(t, rig, m, logbook, "t3", ended, &row, nil)
 		if from := provider.restoredFrom(rig.get("t3").SandboxID); from != "home of "+kept.Box {
 			t.Fatalf("the relaunch ran in a box restored from %q, want the sealed home", from)
 		}
+		finish(t, rig, "t3")
+		rig.coordinator.syncSeat(t.Context(), "swe")
+
+		restoringTurn(t, rig, m, logbook, "t5", ended, &row, nil)
+		if from := provider.restoredFrom(rig.get("t5").SandboxID); from != "" {
+			t.Errorf("a turn past the restore ran in a box restored from %q, want a new one", from)
+		}
 	})
+}
+
+// outages are what a seal needs that may not answer: each breaks it on a node, or heals it.
+func outages() map[string]func(sealed *sealedLog, logbook *conversationLog, down bool) {
+	return map[string]func(sealed *sealedLog, logbook *conversationLog, down bool){
+		"whether the company seals boxes": func(sealed *sealedLog, _ *conversationLog, down bool) {
+			sealed.set(func(l *sealedLog) {
+				if l.unread = nil; down {
+					l.unread = errors.New("no answer")
+				}
+			})
+		},
+		"the turn's row": func(_ *sealedLog, logbook *conversationLog, down bool) {
+			logbook.mu.Lock()
+			defer logbook.mu.Unlock()
+			logbook.unread = down
+		},
+		"the object store": func(sealed *sealedLog, _ *conversationLog, down bool) {
+			sealed.set(func(l *sealedLog) {
+				if l.putErr = nil; down {
+					l.putErr = errors.New("no answer")
+				}
+			})
+		},
+	}
+}
+
+// sealAll runs the sealer until it starts no more, and says how many seals it did.
+func sealAll(t *testing.T, c *Coordinator) (seals int) {
+	t.Helper()
+	for {
+		job, sealCtx := c.nextSeal(t.Context())
+		if job == nil {
+			return seals
+		}
+		c.sealKept(t.Context(), sealCtx, job)
+		seals++
+	}
+}
+
+// A BUDGET SOMEBODY SET IS NOT PASSED IN AN OUTAGE, the default written down among them: a
+// limit written is a promise, to another tenant of the disk or a volume's own size limit. The
+// first silence asks the watch for a pass, which has the boxes past the budget go: tried for
+// two minutes, sealed where the outage ends by then and else deleted.
+//
+// Mutations, each red: keep the boxes past it; ask for no pass; delete them at the first
+// silence.
+func TestABudgetSomebodySetIsNotPassedInAnOutage(t *testing.T) {
+	t.Parallel()
+	for name, set := range outages() {
+		for ends, back := range map[string]time.Duration{"for good": 0, "back within a minute": time.Minute} {
+			t.Run(name+", "+ends, func(t *testing.T) {
+				t.Parallel()
+				inBubble(t, func(t *testing.T) {
+					rig, logbook, provider, _, _, m, sealed := sealingNode(t, 32<<30)
+					c := rig.coordinator
+					c.mgr().keptOutageBytes = new(c.keptBudget())
+					boxes := []KeptBox{askedBox(t, rig, m, logbook, "t2", "b1"), askedBox(t, rig, m, logbook, "u2", "c1")}
+					full := func() { c.roomFor(t.Context(), c.mgr(), c.diskKeeperOf(Direct), c.keptBudget()) }
+					set(sealed, logbook, true)
+					if back > 0 {
+						defer time.AfterFunc(back, func() { set(sealed, logbook, false) }).Stop()
+					}
+					began := time.Now()
+					full()
+					for len(c.kept.kick) > 0 {
+						<-c.kept.kick
+					}
+					sealAll(t, c)
+					if killed := provider.KilledIDs(); slices.Contains(killed, boxes[0].Box) || slices.Contains(killed, boxes[1].Box) {
+						t.Fatalf("a box was deleted at the first silence: killed %v", killed)
+					}
+					if len(c.kept.kick) != 1 {
+						t.Fatal("no pass was asked for, so the budget stays passed until the watch's next")
+					}
+					full()
+					sealAll(t, c)
+					waited := time.Since(began)
+					if least := cmp.Or(back, sealTriedFor); waited < least || waited > least+sealTriedEvery {
+						t.Errorf("the boxes went after %v, want %v", waited, least)
+					}
+					for _, box := range boxes {
+						if _, named := sealed.row(box.Turn); named != (back > 0) {
+							t.Errorf("%s's box is named on the log: %v, want %v", box.Turn, named, back > 0)
+						}
+						if !slices.Contains(provider.KilledIDs(), box.Box) {
+							t.Errorf("%s's box was kept past the budget somebody set", box.Turn)
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+// AN OUTAGE DELETES NO KEPT BOX where nobody set the budget: where what a seal needs does not
+// answer, the boxes past the node's budget stay kept, a next turn free to take one, and one
+// more is kept beside them. The first silence ends the pass, and none starts for the budget
+// before the watch's next. The node says how many wait, and since the first of it, for its
+// alarm. Once it answers, all are sealed, the longest idle first, and none waits.
+//
+// Mutations, each red: delete the box at any of the three; try every box of the pass; start
+// another at once, or not at the watch's next; refuse a turn's box for the budget meanwhile;
+// count the wait from the last pass, or go on counting it once the seals work or the boxes are
+// within the budget again.
+func TestAnOutageDeletesNoKeptBox(t *testing.T) {
+	t.Parallel()
+	for name, set := range outages() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, _, m, sealed := sealingNode(t, 32<<30)
+				c := rig.coordinator
+				first := askedBox(t, rig, m, logbook, "t2", "b1")
+				rig.now = rig.now.Add(time.Minute)
+				second := askedBox(t, rig, m, logbook, "u2", "c1")
+				c.mgr().keptBytes = 1 // both boxes are past it
+				full := func() bool { return c.roomFor(t.Context(), c.mgr(), c.diskKeeperOf(Direct), 1) }
+				kept := func(when string) {
+					t.Helper()
+					for _, box := range []KeptBox{first, second} {
+						if r, ok := store.record(box.Box); !ok || !r.waiting() || slices.Contains(provider.KilledIDs(), box.Box) {
+							t.Errorf("%s: %s's box is %+v (%v), want it kept, waiting for its next turn", when, box.Turn, r, ok)
+						}
+					}
+				}
+
+				set(sealed, logbook, true)
+				began := time.Now()
+				full()
+				if n := sealAll(t, c); n != 1 {
+					t.Errorf("a pass that met the outage tried %d seals, want it over at the first", n)
+				}
+				kept("after the outage's first pass")
+				if !full() {
+					t.Error("one more box was refused for the budget in the outage")
+				}
+				if n := sealAll(t, c); n != 0 {
+					t.Errorf("%d seals were tried again at once, want none before the next pass", n)
+				}
+
+				time.Sleep(KeptWatchEvery)
+				full()
+				if n := sealAll(t, c); n != 1 {
+					t.Errorf("the watch's next pass tried %d seals, want one", n)
+				}
+				kept("after the outage's second pass")
+				if got := c.SealsPutOff(); got.Boxes != 2 || got.Seat != "swe" || !got.Since.Equal(began) || got.Why == "" {
+					t.Errorf("the seals waiting are %+v, want both boxes, of swe's, since %s", got, began)
+				}
+				c.mgr().keptBytes = 32 << 30
+				if c.roomFor(t.Context(), c.mgr(), c.diskKeeperOf(Direct), 0); c.SealsPutOff() != (SealsPutOff{}) {
+					t.Errorf("within the budget again, the seals waiting are %+v, want none", c.SealsPutOff())
+				}
+				c.mgr().keptBytes = 1
+				time.Sleep(KeptWatchEvery)
+				full()
+				if n := sealAll(t, c); n != 1 || c.SealsPutOff().Boxes != 2 {
+					t.Errorf("past it again, %d seals were tried and %+v wait, want one and both boxes", n, c.SealsPutOff())
+				}
+
+				set(sealed, logbook, false)
+				var named []string
+				sealed.naming = func() {
+					for _, turn := range []string{"t2", "u2"} {
+						if _, done := sealed.row(turn); done {
+							named = append(named, turn)
+						}
+					}
+				}
+				time.Sleep(KeptWatchEvery)
+				full()
+				if n := sealAll(t, c); n != 2 || !slices.Equal(named, []string{"t2"}) {
+					t.Errorf("once it answered %d boxes were sealed, %v before the second; want both, t2's first", n, named)
+				}
+				if killed := provider.KilledIDs(); !slices.Contains(killed, first.Box) || !slices.Contains(killed, second.Box) {
+					t.Errorf("the sealed boxes stayed on the disk: killed %v", killed)
+				}
+				if got := c.SealsPutOff(); got != (SealsPutOff{}) {
+					t.Errorf("once all are sealed the seals waiting are %+v, want none", got)
+				}
+			})
+		})
+	}
+}
+
+// A SHORT DISK DOES NOT WAIT AN OUTAGE OUT: new boxes would stop starting. The longest idle
+// box is tried for two minutes, sealed where what it needs answers by then and else deleted;
+// the next one shares that time, so a node full of boxes frees its disk in the same two
+// minutes. A box only asked for frees nothing and stays kept, on any disk.
+//
+// Mutations, each red: leave the box of a short disk kept; delete it at the first silence;
+// try each box for its own two minutes; delete a box that was only asked for.
+func TestAShortDiskDoesNotWaitAnOutageOut(t *testing.T) {
+	t.Parallel()
+	for name, set := range outages() {
+		for ends, back := range map[string]time.Duration{"for good": 0, "back within a minute": time.Minute} {
+			t.Run(name+", "+ends, func(t *testing.T) {
+				t.Parallel()
+				inBubble(t, func(t *testing.T) {
+					rig, logbook, provider, store, _, m, sealed := sealingNode(t, 32<<30)
+					c := rig.coordinator
+					boxes := []KeptBox{askedBox(t, rig, m, logbook, "t2", "b1"), askedBox(t, rig, m, logbook, "u2", "c1")}
+					set(sealed, logbook, true)
+					if back > 0 {
+						defer time.AfterFunc(back, func() { set(sealed, logbook, false) }).Stop()
+					}
+					provider.free = keptFreeFloor - 1
+					for _, box := range boxes {
+						c.evictKept(t.Context(), c.mgr(), c.keeperOf(Direct), box, false)
+					}
+					began := time.Now()
+					sealAll(t, c)
+					waited := time.Since(began)
+					if least := cmp.Or(back, sealTriedFor); waited < least || waited > least+sealTriedEvery {
+						t.Errorf("the two seals took %v, want %v together", waited, least)
+					}
+					for _, box := range boxes {
+						if _, named := sealed.row(box.Turn); named != (back > 0) {
+							t.Errorf("%s's box is named on the log: %v, want %v", box.Turn, named, back > 0)
+						}
+						if !slices.Contains(provider.KilledIDs(), box.Box) {
+							t.Errorf("%s's box was left on the short disk", box.Turn)
+						}
+						if r, ok := store.record(box.Box); back == 0 && (!ok || r.Gone != executorkeep.BoxEvicted) {
+							t.Errorf("%s's record = %+v (%v), want its tombstone saying evicted", box.Turn, r, ok)
+						}
+					}
+				})
+			})
+		}
+	}
+	// ONE ONLY ASKED FOR IS NO FREE SPACE TO COME: a pass on a short disk evicts it as any other.
+	t.Run("a box asked for, then evicted", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			rig, logbook, provider, _, _, m, sealed := sealingNode(t, 32<<30)
+			c := rig.coordinator
+			kept := askedBox(t, rig, m, logbook, "t2", "b1")
+			sealed.set(func(l *sealedLog) { l.putErr = errors.New("no answer") })
+			provider.free = keptFreeFloor - 1
+			reply := asking(t.Context(), t, c, askOf(kept, nil))
+			c.roomFor(t.Context(), c.mgr(), c.diskKeeperOf(Direct), 0)
+			sealAll(t, c)
+			if got := <-reply; got.Code != BoxArchiveUnsealed || !slices.Contains(provider.KilledIDs(), kept.Box) {
+				t.Errorf("answered %+v, the box deleted: %v; want %s, the disk freed", got,
+					slices.Contains(provider.KilledIDs(), kept.Box), BoxArchiveUnsealed)
+			}
+		})
+	})
+	for room, free := range map[string]int64{"room to spare": 100 * keptFreeFloor, "a short disk": keptFreeFloor - 1} {
+		t.Run("a box only asked for, "+room, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, _, _, m, sealed := sealingNode(t, 32<<30)
+				kept := askedBox(t, rig, m, logbook, "t2", "b1")
+				sealed.set(func(l *sealedLog) { l.putErr = errors.New("no answer") })
+				provider.free = free
+				reply := asking(t.Context(), t, rig.coordinator, askOf(kept, nil))
+				sealNext(t, rig.coordinator, kept.Box)
+				if got := <-reply; got.Code != BoxArchiveLater || slices.Contains(provider.KilledIDs(), kept.Box) {
+					t.Errorf("answered %+v, the box deleted: %v; want %s, the box kept", got,
+						slices.Contains(provider.KilledIDs(), kept.Box), BoxArchiveLater)
+				}
+			})
+		})
+	}
 }
 
 // A SEALED BOX THAT CANNOT BE RESTORED IS RELEASED, its next turn in a new box

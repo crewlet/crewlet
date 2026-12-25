@@ -63,9 +63,8 @@ const (
 	BoxEvicted BoxLoss = "evicted"
 	// BoxAged is when it passed the age a box is continued in.
 	BoxAged BoxLoss = "aged"
-	// BoxFailed is when its record could not be read or taken, the taken box
-	// could not be started and set up again, or the node keeping it could not
-	// be asked to seal it.
+	// BoxFailed is when its record could not be read or taken, or the taken box
+	// could not be started and set up again.
 	BoxFailed BoxLoss = "failed"
 	// BoxArchiveMissing is when its sealed archive's object could not be
 	// read whole: gone from the store, or not what its record names.
@@ -76,14 +75,6 @@ const (
 	// BoxArchiveOff is when it is kept on another node and the company's
 	// object store keeps no archive (only s3 does), so it could not move.
 	BoxArchiveOff BoxLoss = "archive_off"
-	// BoxArchiveSlow is when it is kept on another node, which the launch
-	// asked to seal it to move, and no answer came within the launch's wait
-	// (internal/engine's boxArchiveWait).
-	BoxArchiveSlow BoxLoss = "archive_slow"
-	// BoxKeeperBusy is when the node keeping it sealed nothing for the ask:
-	// another asked seal waited there already, or the seals ahead of this one
-	// outlasted the wait.
-	BoxKeeperBusy BoxLoss = "keeper_busy"
 	// BoxKeeperRefused is when the node keeping it refused the ask, or
 	// answered with nothing the asking node believes.
 	BoxKeeperRefused BoxLoss = "keeper_refused"
@@ -115,7 +106,7 @@ const BoxArchiveMaxBytes int64 = 1280 << 20
 
 // BoxLosses are every reason this build names.
 var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted, BoxAged,
-	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff, BoxArchiveSlow, BoxKeeperBusy,
+	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff,
 	BoxKeeperRefused, BoxKeeperWithdrawn, BoxKeeperGone, BoxSetupUnknown, BoxClaimUnreachable,
 	BoxUnstartable}
 

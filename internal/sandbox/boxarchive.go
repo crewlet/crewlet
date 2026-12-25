@@ -34,11 +34,11 @@ import (
 // object store's sealed objects (executordomain.SessionStore's PutBox and
 // OpenBox). The engine's; nil seals no box.
 type BoxArchives interface {
-	// Sealing is the seat budget a sealed box is named under, and why no box
-	// may be sealed now where one may not ([executorkeep.BoxArchiveOff]: the
-	// object store keeps its objects on the broker, or a log reader does not
-	// read the record yet).
-	Sealing(ctx context.Context) (budget int64, off string)
+	// Sealing is the seat budget a sealed box is named under, or off, why the
+	// company seals and restores none ([executorkeep.BoxArchiveOff]). THREE
+	// ANSWERS: an error is one that could not be had, or that a rolling upgrade
+	// holds back, and says nothing of whether boxes are sealed.
+	Sealing(ctx context.Context) (budget int64, off string, err error)
 
 	// Put seals archive into a new object for handle's turn as it streams. Past
 	// [executorkeep.BoxArchiveMaxBytes] sealed it is [ErrBoxArchiveTooLarge].
@@ -52,14 +52,15 @@ type BoxArchives interface {
 	// where none is named.
 	Read(ctx context.Context, handle, turn string) (executorkeep.BoxArchiveRow, error)
 
-	// Take records by as the turn restoring row's box: [ErrBoxArchiveTaken]
-	// where another live turn took it or by may not, [ErrNoBoxArchive] where
-	// the row is gone.
+	// Take records by as the turn restoring row's box, from the turn row says holds
+	// it, which by's launch judged over: [ErrBoxArchiveTaken] where it may not yet,
+	// another having taken it since, [ErrNoBoxArchive] where the row is gone.
 	Take(ctx context.Context, row executorkeep.BoxArchiveRow, by string) error
 
 	// Return gives row's box, as by read it before its take, back to the
 	// conversation's next turn, tries counted ([executorkeep.BoxArchiveRow.Tries]).
-	// A row by no longer holds is left, and no error.
+	// A row by no longer holds, or that changed since by read it where nobody
+	// does, is left, and no error.
 	Return(ctx context.Context, row executorkeep.BoxArchiveRow, by string, tries int) error
 
 	// Open streams row's archive, authenticated as it is read; provisional
@@ -69,16 +70,18 @@ type BoxArchives interface {
 	// [ErrBoxArchiveUnanswered].
 	Open(ctx context.Context, row executorkeep.BoxArchiveRow) (io.ReadCloser, error)
 
-	// Release takes row off the log, for reason; a row already gone is no
-	// error.
+	// Release takes row off the log, for reason, while the turn row says holds it
+	// does. A row already gone is no error, nor is one another turn holds by now.
 	Release(ctx context.Context, row executorkeep.BoxArchiveRow, reason executorkeep.BoxRelease) error
 }
 
 var (
 	// ErrNoBoxArchive is a turn that left no sealed box the log names.
 	ErrNoBoxArchive = errors.New("sandbox: the log names no sealed box for the turn")
-	// ErrBoxArchiveTaken is a sealed box another live turn is restoring.
-	ErrBoxArchiveTaken = errors.New("sandbox: another turn took the sealed box")
+	// ErrBoxArchiveTaken is a sealed box another turn is restoring, or whose
+	// taker the log does not hold yet. Both pass: a box another turn's job started
+	// in is [ErrNoBoxArchive].
+	ErrBoxArchiveTaken = errors.New("sandbox: the sealed box is not this turn's to take now")
 	// ErrBoxArchiveMissing is a sealed box whose object is gone.
 	ErrBoxArchiveMissing = errors.New("sandbox: the sealed box's object is gone")
 	// ErrBoxArchiveCorrupt is a sealed box that does not open as its row's.

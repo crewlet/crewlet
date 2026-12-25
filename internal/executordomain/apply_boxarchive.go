@@ -52,10 +52,10 @@ const (
 		WHERE agent_handle = ? AND turn_id = ? AND object = ?`
 
 	// releaseArchiveStatement takes one archive's row off, where it still
-	// names the object the release read.
+	// names the object the release read and is held as it read it.
 	releaseArchiveStatement = `
 		DELETE FROM executor_box_archives INDEXED BY ` + archiveKey + `
-		WHERE agent_handle = ? AND turn_id = ? AND object = ?`
+		WHERE agent_handle = ? AND turn_id = ? AND object = ? AND taken_by = ?`
 )
 
 // readArchive is one turn's archive, and false where it has none.
@@ -85,7 +85,7 @@ func applyBoxArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchi
 	case BoxArchiveReturn:
 		return returnArchive(ctx, tx, c, p)
 	case BoxArchiveRelease:
-		res, err := tx.ExecContext(ctx, releaseArchiveStatement, p.Handle, p.Turn, p.Object)
+		res, err := tx.ExecContext(ctx, releaseArchiveStatement, p.Handle, p.Turn, p.Object, p.Held)
 		if err != nil {
 			return 0, fmt.Errorf("executordomain: release %s's box archive of turn %s at %s: %w",
 				p.Handle, p.Turn, c.position, err)
@@ -181,25 +181,18 @@ func archiveBudget(ctx context.Context, tx *sql.Tx, c applyContext, handle, keep
 
 // takeArchive records p.By as the turn restoring the archive, where the row
 // names p.Object; p.By's row is live and holds this turn as its base, both read
-// here at this position; and no live turn took it first. A taker whose turn
-// has ended (or whose row is gone) is taken over: its restore never finished,
-// or it would have released the row. A turn takes again what it holds only for
-// one restore more, counted: a launch of its own died in the last.
+// here at this position; and the row is held as p.Held says its taker read it,
+// which judged that holder over. A turn takes again what it holds only for one
+// restore more, counted: a launch of its own died in the last.
 func takeArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive) (int, error) {
 	row, found, err := readArchive(ctx, tx, p.Handle, p.Turn)
 	if err != nil || !found || row.Object.Key.String() != p.Object ||
-		row.TakenBy == p.By && p.Tries <= row.Tries {
+		row.TakenBy != p.By && row.TakenBy != p.Held || row.TakenBy == p.By && p.Tries <= row.Tries {
 		return 0, err
 	}
 	taker, live, err := readSession(ctx, tx, p.Handle, p.By)
 	if err != nil || !live || taker.ended || taker.baseTurn != p.Turn {
 		return 0, err
-	}
-	if row.TakenBy != "" && row.TakenBy != p.By {
-		holder, held, holdErr := readSession(ctx, tx, p.Handle, row.TakenBy)
-		if holdErr != nil || held && !holder.ended {
-			return 0, holdErr
-		}
 	}
 	return writeTaker(ctx, tx, c, p, p.By)
 }

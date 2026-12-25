@@ -1007,10 +1007,6 @@ type NextUnmoved string
 const (
 	// NextUnmovedNone is no ask: the run is told only where the box is.
 	NextUnmovedNone NextUnmoved = ""
-	// NextUnmovedSlow is no answer within the launch's wait.
-	NextUnmovedSlow NextUnmoved = "slow"
-	// NextUnmovedBusy is a node busy sealing other boxes asked for.
-	NextUnmovedBusy NextUnmoved = "busy"
 	// NextUnmovedRefused is a node that would not seal it for this turn.
 	NextUnmovedRefused NextUnmoved = "refused"
 	// NextUnmovedStopping is a node shutting down.
@@ -1026,7 +1022,7 @@ const (
 )
 
 // NextUnmovedAll are every reason this build tells.
-var NextUnmovedAll = []NextUnmoved{NextUnmovedSlow, NextUnmovedBusy, NextUnmovedRefused, NextUnmovedStopping,
+var NextUnmovedAll = []NextUnmoved{NextUnmovedRefused, NextUnmovedStopping,
 	NextUnmovedGone, NextUnmovedTooLarge, NextUnmovedLost}
 
 // Valid reports whether u is one this build tells, or none.
@@ -1036,8 +1032,6 @@ func (u NextUnmoved) Valid() bool { return u == NextUnmovedNone || slices.Contai
 // for none.
 func unmovedSaid(u NextUnmoved) string {
 	why := map[NextUnmoved]string{
-		NextUnmovedSlow:     "the move took too long",
-		NextUnmovedBusy:     "that node was busy moving others",
 		NextUnmovedRefused:  "that node refused",
 		NextUnmovedStopping: "that node was shutting down",
 		NextUnmovedGone:     "that node is gone or moves no boxes",

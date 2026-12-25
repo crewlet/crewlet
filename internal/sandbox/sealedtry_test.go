@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/objstore"
 )
 
 // sealedRig is a node with the box of t2's conversation sealed, and a launch of a turn after
@@ -53,12 +54,9 @@ func newSealedRig(t *testing.T) *sealedRig {
 		}}
 }
 
-// launch launches req, whose turn has ended where it fails.
+// launch launches req.
 func (r *sealedRig) launch(ctx context.Context, req LaunchRequest) error {
 	_, err := r.coordinator.Launch(ctx, r.manager, req)
-	if err != nil {
-		r.sealed.set(func(l *sealedLog) { l.ended[req.Turn.TurnID] = true })
-	}
 	return err
 }
 
@@ -197,19 +195,33 @@ func TestTheThirdFailedRestoreMakesANewBoxBesideTheSealedOne(t *testing.T) {
 	}
 }
 
-// WHAT SAYS NOTHING OF THE SEALED BOX COSTS IT NO TRY: the log, the runs clock, the object
-// store or the cell not answering, the setup's key unread, a download its setup makes down,
-// or the node's restores busy. Five launches end so, each asking for its message to wait
+// WHAT SAYS NOTHING OF THE SEALED BOX COSTS IT NO TRY: whether the company restores sealed
+// boxes, the log, the runs clock, the object store or the cell not answering, the turn's own
+// begin not on the log, the setup's key unread, a download its setup makes down, or the
+// node's restores busy. Five launches end so, each asking for its message to wait
 // ([ErrSealedWaits]), and the sixth, the fault over, restores the box.
 //
-// Mutations, each red: count any of them; start a new box for one; leave the box taken; end
-// one as an ordinary failure.
+// Mutations, each red: count any of them; start a new box for one, reading an answer that
+// could not be had as sealing being off among them; leave the box taken; end one as an
+// ordinary failure.
 func TestWhatSaysNothingOfTheSealedBoxCostsItNoTry(t *testing.T) {
 	t.Parallel()
 	silent := errors.New("no answer")
 	for name, tc := range map[string]struct {
 		breaks, heals func(r *sealedRig)
 	}{
+		"whether boxes are restored is not known": {
+			breaks: func(r *sealedRig) { r.sealed.set(func(l *sealedLog) { l.unread = silent }) },
+			heals:  func(r *sealedRig) { r.sealed.set(func(l *sealedLog) { l.unread = nil }) }},
+		"the turn's begin is not on the log": {
+			breaks: func(r *sealedRig) {
+				r.sealed.set(func(l *sealedLog) {
+					for i := range 5 {
+						l.unbegun[fmt.Sprintf("t%d", 3+i)] = true
+					}
+				})
+			},
+			heals: func(*sealedRig) {}},
 		"the log does not say what it names": {
 			breaks: func(r *sealedRig) { r.sealed.set(func(l *sealedLog) { l.readErr = silent }) },
 			heals:  func(r *sealedRig) { r.sealed.set(func(l *sealedLog) { l.readErr = nil }) }},
@@ -252,6 +264,9 @@ func TestWhatSaysNothingOfTheSealedBoxCostsItNoTry(t *testing.T) {
 					if !errors.Is(err, ErrSealedWaits) || !strings.Contains(err.Error(), "is kept in the conversation's box") {
 						t.Fatalf("%s's launch = %v, want it over, its message to wait", turn, err)
 					}
+					if box, ok := errors.AsType[*SealedWaitError](err); !ok || box.Turn != "t2" {
+						t.Fatalf("%s's launch says it waits for %+v, want t2's box", turn, box)
+					}
 					r.left(t, turn, 0)
 				}
 				tc.heals(r)
@@ -259,6 +274,41 @@ func TestWhatSaysNothingOfTheSealedBoxCostsItNoTry(t *testing.T) {
 			})
 		})
 	}
+}
+
+// AN OUTAGE THAT KEEPS A TURN'S END AND ITS RETURN OFF THE LOG LOSES NO BOX: the box stays
+// that turn's there, and the conversation's next turn finds no run of it left, takes the box
+// over and restores it. What the first one's return says once it lands changes nothing of what
+// the next did.
+//
+// Mutation: read a turn with no run left as one at work, and the next turn waits or starts in
+// a new box.
+func TestAnOutageThatKeepsAReturnOffTheLogLosesNoBox(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		r := newSealedRig(t)
+		silent := errors.New("no answer")
+		r.sealed.set(func(l *sealedLog) {
+			l.openErr, l.returnErr = fmt.Errorf("%w: %w", ErrBoxArchiveUnanswered, silent), silent
+		})
+		read, _ := r.sealed.row("t2")
+		if err := r.launch(t.Context(), r.request("t3")); !errors.Is(err, ErrSealedWaits) {
+			t.Fatalf("the launch in the outage = %v, want its message to wait", err)
+		}
+		if row, _ := r.sealed.row("t2"); row.TakenBy != "t3" {
+			t.Fatalf("after the outage the box is %q's, want t3's still", row.TakenBy)
+		}
+		r.sealed.set(func(l *sealedLog) { l.openErr, l.returnErr = nil, nil })
+		r.provider.onRestored = func(*FakeSandbox) {
+			if err := r.sealed.Return(t.Context(), read, "t3", 2); err != nil {
+				t.Errorf("t3's late return: %v", err)
+			}
+			if row, _ := r.sealed.row("t2"); row.TakenBy != "t4" || row.Tries != 2 {
+				t.Errorf("t3's late return left the box %q's at %d tries, want t4's at 2", row.TakenBy, row.Tries)
+			}
+		}
+		r.restores(t, "t4")
+	})
 }
 
 // A LAUNCH THAT IS CUT COSTS THE SEALED BOX NO TRY, and asks for no wait: a person stopped
@@ -288,34 +338,170 @@ func TestALaunchCutInItsRestoreCostsTheSealedBoxNoTry(t *testing.T) {
 	})
 }
 
-// AN ENGINE THAT DIES IN A RESTORE HAS TRIED IT: the take counts, and nobody takes it back.
-// After three, whether the same turn's launches or those of turns ended since, the next one
-// makes a new box and restores nothing; while the last taker lives, it is that turn's.
+// WHOSE A SEALED BOX IS, THE RUN OF THE TURN THAT TOOK IT SAYS, never which of the two began
+// first: the box's turn served a second conversation too, whose next turn runs beside the
+// first one's. While the first may still give the box back or start its job in it, the second
+// waits, which asks nothing of the store. Where the first works in the box made of it, or in
+// another, the second starts in a new one, so that no two turns work in copies of one box;
+// and the sealed one is released in the first case alone, since in the other it is still the
+// first's to take.
 //
-// Mutations, each red: count a restore as it fails alone; restore a fourth time; take a box
-// tried so often from a turn that lives.
-func TestAnEngineThatDiesInARestoreHasTriedIt(t *testing.T) {
+// Mutations, each red: judge a parked run over; start a new box beside a launch; release the
+// box of a run at work in another, or keep one a run works in; read a run that could not be
+// read as none.
+func TestWhoHoldsASealedBoxIsItsRunsToSay(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		died  []string // the turns whose engines died in a restore
-		lives bool
-		says  string
+		run      func(t *testing.T, r *sealedRig) // what became of t3, whose job runs in the restored box
+		waits    bool
+		released bool
 	}{
-		"one turn's launches":         {died: []string{"t3", "t3", "t3"}, says: "fresh/unstartable"},
-		"turns ended since":           {died: []string{"t4", "t5", "t6"}, says: "fresh/unstartable"},
-		"two, and one is tried again": {died: []string{"t4", "t5"}, says: "restored/"},
-		"the last of them lives":      {died: []string{"t4", "t5", "t6"}, lives: true, says: "fresh/taken"},
+		"its job runs in the box": {run: func(t *testing.T, r *sealedRig) {
+			reshape(t, r.coordRig, "t3", func(row *PendingRun) { row.Status = StatusRunning })
+		}, released: true},
+		"it asked a person, its box kept": {run: func(t *testing.T, r *sealedRig) {
+			reshape(t, r.coordRig, "t3", func(row *PendingRun) { row.Status = StatusAwaiting })
+		}, released: true},
+		"it asked a person in another box": {run: func(t *testing.T, r *sealedRig) {
+			reshape(t, r.coordRig, "t3", func(row *PendingRun) {
+				row.Status, row.BoxSince = StatusAwaiting, row.LaunchOpened
+			})
+		}},
+		"it is launching": {run: func(t *testing.T, r *sealedRig) {
+			reshape(t, r.coordRig, "t3", func(row *PendingRun) { row.Status = StatusLaunching })
+		}, waits: true},
+		"it may launch again": {run: func(t *testing.T, r *sealedRig) {
+			reshape(t, r.coordRig, "t3", func(row *PendingRun) {
+				row.Status, row.BoxSince = StatusResumed, row.LaunchOpened
+			})
+		}, waits: true},
+		"its run cannot be read": {run: func(_ *testing.T, r *sealedRig) {
+			r.coordinator.pending = &refusingStore{inner: r.pending, refuse: []string{"Get"}}
+		}, waits: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
 				r := newSealedRig(t)
-				for i, turn := range tc.died {
+				r.coordinator.seatCap = func(string) int { return 2 }
+				r.now = r.now.Add(time.Minute) // a box of t3's own is dated after the sealed one
+				r.sealed.set(func(l *sealedLog) { l.releaseErr = errors.New("no answer") })
+				if err := r.launch(t.Context(), r.request("t3")); err != nil {
+					t.Fatalf("t3's launch: %v", err)
+				}
+				if row, named := r.sealed.row("t2"); !named || row.TakenBy != "t3" {
+					t.Fatalf("the release unanswered, the box is named: %v, %q's; want t3's", named, row.TakenBy)
+				}
+				r.sealed.set(func(l *sealedLog) { l.releaseErr = nil })
+				tc.run(t, r)
+				opens := r.sealed.opens()
+				if away := r.coordinator.SealedAway(t.Context(), "swe", "t2"); (away != nil) != tc.waits {
+					t.Errorf("the look before a turn = %v, want the box away: %v", away, tc.waits)
+				}
+				opens = r.sealed.opens() - opens
+				if tc.waits && opens != 0 {
+					t.Errorf("the look opened the box %d times, which is not this turn's yet", opens)
+				}
+				beside := r.request("t4")
+				beside.Turn.ConversationKey, beside.Turn.PartitionKey = "chat:D2", "chat:D2:root-1"
+				err := r.launch(t.Context(), beside)
+				if waits := errors.Is(err, ErrSealedWaits); waits != tc.waits || !waits && err != nil {
+					t.Fatalf("t4's launch = %v, want its message to wait: %v", err, tc.waits)
+				}
+				if !tc.waits {
+					if from := r.provider.restoredFrom(r.get("t4").SandboxID); from != "" {
+						t.Errorf("t4 ran in a box restored from %q, beside t3's", from)
+					}
+					if said := r.meter.said(); said[len(said)-1] != "fresh/taken" {
+						t.Errorf("t4's box was counted %v, want fresh/taken last", said)
+					}
+				}
+				want := []string(nil)
+				if tc.released {
+					want = []string{"t2/restored"}
+				}
+				if got := r.sealed.releases(); !slices.Equal(got, want) {
+					t.Errorf("the sealed box was released %v, want %v", got, want)
+				}
+				if row, named := r.sealed.row("t2"); named == tc.released || named && row.TakenBy != "t3" {
+					t.Errorf("the sealed box is named: %v, %q's; want it released: %v, else t3's", named, row.TakenBy,
+						tc.released)
+				}
+			})
+		})
+	}
+}
+
+// A RELEASE THE LOG DID NOT ANSWER IS ASKED AGAIN until it does, however long that takes: the
+// row left behind names a box whose work went on. It takes nothing from a turn that holds the
+// box by then, and an engine that stops waits for no answer.
+//
+// Mutations, each red: ask once; ask again without the holder; ask past the engine's stop.
+func TestAnUnansweredReleaseIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		meanwhile func(r *sealedRig)
+		left      bool
+	}{
+		"until the log answers": {meanwhile: func(*sealedRig) {}},
+		"another turn holds it": {left: true, meanwhile: func(r *sealedRig) {
+			r.sealed.set(func(l *sealedLog) {
+				row := l.rows["t2"]
+				row.TakenBy = "t9"
+				l.rows["t2"] = row
+			})
+		}},
+		"the engine stops": {left: true, meanwhile: func(r *sealedRig) { r.coordinator.Stop() }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				r := newSealedRig(t)
+				r.sealed.set(func(l *sealedLog) { l.releaseErr = errors.New("no answer") })
+				if err := r.launch(t.Context(), r.request("t3")); err != nil {
+					t.Fatalf("t3's launch: %v", err)
+				}
+				time.Sleep(12 * time.Hour)
+				if _, named := r.sealed.row("t2"); !named {
+					t.Fatal("the premise: the box was released while the log did not answer")
+				}
+				tc.meanwhile(r)
+				r.sealed.set(func(l *sealedLog) { l.releaseErr = nil })
+				time.Sleep(releaseAgainMost + time.Minute)
+				if _, named := r.sealed.row("t2"); named != tc.left {
+					t.Errorf("once the log answers the box is named: %v, want %v", named, tc.left)
+				}
+			})
+		})
+	}
+}
+
+// AN ENGINE THAT DIES IN A RESTORE HAS TRIED IT: the take counts, and nobody takes it back.
+// After three, whether the same turn's launches or those of turns ended since, the next one
+// makes a new box and restores nothing; where that fails too, the sealed one is tried again,
+// whoever held it last.
+//
+// Mutations, each red: count a restore as it fails alone; restore a fourth time; leave the box
+// with the turn that died.
+func TestAnEngineThatDiesInARestoreHasTriedIt(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		died []string // the turns whose engines died in a restore, and whose runs are over
+		says string
+	}{
+		"one turn's launches":         {died: []string{"t3", "t3", "t3"}, says: "fresh/unstartable"},
+		"turns since":                 {died: []string{"t4", "t5", "t6"}, says: "fresh/unstartable"},
+		"two, and one is tried again": {died: []string{"t4", "t5"}, says: "restored/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				r := newSealedRig(t)
+				for _, turn := range tc.died {
 					row, _ := r.sealed.row("t2")
 					if err := r.sealed.Take(t.Context(), row, turn); err != nil {
 						t.Fatalf("Take: %v", err)
 					}
-					r.sealed.set(func(l *sealedLog) { l.ended[turn] = turn != "t3" && (!tc.lives || i < len(tc.died)-1) })
 				}
 				if err := r.launch(t.Context(), r.request("t3")); err != nil {
 					t.Fatalf("the next launch: %v", err)
@@ -329,6 +515,25 @@ func TestAnEngineThatDiesInARestoreHasTriedIt(t *testing.T) {
 			})
 		})
 	}
+	t.Run("the new box fails too", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			r := newSealedRig(t)
+			for _, turn := range []string{"t4", "t5", "t6"} {
+				row, _ := r.sealed.row("t2")
+				if err := r.sealed.Take(t.Context(), row, turn); err != nil {
+					t.Fatalf("Take: %v", err)
+				}
+			}
+			r.runner.StartErr = errJobNotStarted
+			if err := r.launch(t.Context(), r.request("t3")); err == nil {
+				t.Fatal("the premise: the launch in the new box did not fail")
+			}
+			r.left(t, "a new box failed beside it", maxKeptCuts-1)
+			r.runner.StartErr = nil
+			r.restores(t, "t7")
+		})
+	})
 }
 
 // A MESSAGE WAITS ON A SEALED BOX FOR NO LONGER THAN ONE IS CONTINUED IN: past its age the
@@ -354,27 +559,90 @@ func TestAMessageWaitsOnASealedBoxNoLongerThanItsAge(t *testing.T) {
 }
 
 // A LEAD WHOSE READ OF THE LOG FAILED ENDS ITS LAUNCH, no box made: whether the box is sealed
-// to move is not known, which is not that none is. Where nothing sealed is restored now, a
-// log that does not answer keeps no launch.
+// to move is not known, which is not that none is. Where the company restores none, a log
+// that does not answer keeps no launch; where that is not known either, it does.
 //
-// Mutations, each red: start a new box; end the launch where the fleet restores none.
+// Mutations, each red: start a new box; end the launch where the company restores none; read
+// an answer that could not be had as restoring none.
 func TestALeadWhoseReadOfTheLogFailedEndsItsLaunch(t *testing.T) {
 	t.Parallel()
-	for name, off := range map[string]string{"restoring": "", "restoring none": "the objects live on the broker"} {
+	for name, tc := range map[string]struct {
+		off    string
+		unread error
+	}{
+		"restoring":      {},
+		"restoring none": {off: "the objects live on the broker"},
+		"not known":      {unread: errors.New("a revision this node has yet to apply")},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
 				rig, logbook, _, _, _, m, sealed := sealingNode(t, 32<<30)
 				_, ended := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
 				evict(t, rig)
-				sealed.off = off
+				sealed.off, sealed.unread = tc.off, tc.unread
 				req := restoringRequest(t, rig, logbook, "t3", ended, nil)
 				req.Session.HomeUnread = &HomeUnread{Sealed: true, Err: errors.New("no quorum")}
 				_, err := rig.coordinator.Launch(t.Context(), m, req)
-				if waits := errors.Is(err, ErrSealedWaits); waits != (off == "") || (err == nil) != (off != "") {
-					t.Errorf("the launch = %v, want its message to wait: %v", err, off == "")
+				if waits := errors.Is(err, ErrSealedWaits); waits != (tc.off == "") || (err == nil) != (tc.off != "") {
+					t.Errorf("the launch = %v, want its message to wait: %v", err, tc.off == "")
 				}
 			})
+		})
+	}
+}
+
+// A SEALED BOX IS AWAY ONLY WHILE SOMETHING EVERY RESTORE NEEDS DOES NOT ANSWER. One that
+// answers is worth a launch, whatever it says: gone, past its age, not its row's, or an
+// object that breaks off part-way, which counts against the box. A seat another node holds
+// is asked about by nobody here.
+//
+// Mutations, each red: take any failed read for an outage; open no object; ask before the
+// age; ask for a seat of another node's.
+func TestASealedBoxIsAwayOnlyWhileItsRestoreIsUnanswered(t *testing.T) {
+	t.Parallel()
+	silent := errors.New("no answer")
+	for name, tc := range map[string]struct {
+		set   func(rig *coordRig, l *sealedLog)
+		away  bool
+		opens int
+	}{
+		"all is well":                     {set: func(*coordRig, *sealedLog) {}, opens: 1},
+		"whether boxes are sealed unread": {set: func(_ *coordRig, l *sealedLog) { l.unread = silent }, away: true},
+		"boxes are sealed no more":        {set: func(_ *coordRig, l *sealedLog) { l.off = "off" }, opens: 1},
+		"the log is silent":               {set: func(_ *coordRig, l *sealedLog) { l.readErr = silent }, away: true},
+		"its row is gone":                 {set: func(_ *coordRig, l *sealedLog) { delete(l.rows, "t1") }},
+		"the store is silent": {set: func(_ *coordRig, l *sealedLog) {
+			l.openErr = fmt.Errorf("%w: %w", ErrBoxArchiveUnanswered, silent)
+		}, away: true, opens: 1},
+		"its object is gone":    {set: func(_ *coordRig, l *sealedLog) { clear(l.objects) }, opens: 1},
+		"its object is damaged": {set: func(_ *coordRig, l *sealedLog) { l.openErr = ErrBoxArchiveCorrupt }, opens: 1},
+		"its object breaks off": {set: func(_ *coordRig, l *sealedLog) { l.breaksOff = silent }, opens: 1},
+		"its age is not known": {set: func(rig *coordRig, _ *sealedLog) {
+			rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}
+		}, away: true},
+		"it is past its age, the store silent": {set: func(rig *coordRig, l *sealedLog) {
+			rig.now = rig.now.Add(KeptBoxMaxAge)
+			l.openErr = fmt.Errorf("%w: %w", ErrBoxArchiveUnanswered, silent)
+		}},
+		"another node holds the seat, the log silent": {set: func(rig *coordRig, l *sealedLog) {
+			rig.coordinator.lease = func(string) (Fence, bool) { return Fence{}, false }
+			l.readErr = silent
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig, l := newCoordRig(t), newSealedLog()
+			key := objstore.KeyAt(rig.now)
+			l.rows["t1"] = executorkeep.BoxArchiveRow{Handle: "swe", Turn: "t1", BoxSince: rig.now,
+				Object: objstore.Object{Key: key}}
+			l.objects[key.String()] = []byte("sealed")
+			rig.coordinator.kept.archives = l
+			tc.set(rig, l)
+			err := rig.coordinator.SealedAway(t.Context(), "swe", "t1")
+			if (err != nil) != tc.away || l.opens() != tc.opens {
+				t.Errorf("the box is away for %v after %d opens; want away %v, %d opens", err, l.opens(), tc.away, tc.opens)
+			}
 		})
 	}
 }

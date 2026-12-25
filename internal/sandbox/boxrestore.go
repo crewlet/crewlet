@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
@@ -56,29 +58,68 @@ type sealJob struct {
 	done       chan struct{}
 	committing bool
 	evicted    bool
-	askers     map[*sealAsker]struct{}
-	outcome    sealOutcome
+	// pressed is an eviction whose bytes the node needs now: past what it keeps in an
+	// outage ([Manager.KeptBoxesOutageMaxBytes]).
+	pressed bool
+	askers  map[*sealAsker]struct{}
+	outcome sealOutcome
 	// taken is a job stopped by a take of its box here ([Coordinator.stopSealing]).
 	taken bool
 }
 
-// sealing are the boxes being sealed and their total bytes, which have left
-// the kept-box budget but not yet the disk.
-func (c *Coordinator) sealing() (map[string]bool, int64) {
+// sealing are the boxes being sealed, or waiting to be, evicted or only asked for.
+func (c *Coordinator) sealing() map[string]bool {
+	c.kept.mu.Lock()
+	defer c.kept.mu.Unlock()
+	boxes := make(map[string]bool, len(c.kept.sealing))
+	for box := range c.kept.sealing {
+		boxes[box] = true
+	}
+	return boxes
+}
+
+// leavingKept are the evicted ones of those, and their total bytes: out of the kept-box
+// budget, and owed to the disk.
+func (c *Coordinator) leavingKept() (map[string]bool, int64) {
 	c.kept.mu.Lock()
 	defer c.kept.mu.Unlock()
 	boxes := make(map[string]bool, len(c.kept.sealing))
 	var bytes int64
 	for box, job := range c.kept.sealing {
-		boxes[box] = true
-		bytes += job.record.Bytes
+		if job.evicted {
+			boxes[box] = true
+			bytes += job.record.Bytes
+		}
 	}
 	return boxes, bytes
 }
 
+// SealsPutOff is the kept boxes past the node's budget that an outage keeps from being
+// sealed: how many, the seat of the one kept longest, since when, and what did not answer.
+type SealsPutOff struct {
+	Boxes     int
+	Seat, Why string
+	Since     time.Time
+}
+
+// SealsPutOff is the node's, zero where none waits.
+func (c *Coordinator) SealsPutOff() SealsPutOff {
+	c.kept.mu.Lock()
+	defer c.kept.mu.Unlock()
+	return c.kept.putOff
+}
+
+// noSealWaits records that no kept box waits for its seal any more.
+func (c *Coordinator) noSealWaits() {
+	c.kept.mu.Lock()
+	defer c.kept.mu.Unlock()
+	c.kept.putOff = SealsPutOff{}
+}
+
 // sealOff is why kept box r is deleted rather than sealed at its eviction, ""
 // where it is sealed: the node seals none, its cell restores none, or the
-// fleet seals none now ([BoxArchives.Sealing]).
+// company seals none ([BoxArchives.Sealing]). One not known to is queued, and
+// its seal asks again ([Coordinator.trySeal]).
 func (c *Coordinator) sealOff(ctx context.Context, keeper boxKeeper) string {
 	if c.kept.archives == nil {
 		return "this node seals no box"
@@ -86,15 +127,61 @@ func (c *Coordinator) sealOff(ctx context.Context, keeper boxKeeper) string {
 	if _, ok := keeper.(boxSealer); !ok {
 		return "the box's cell seals no box"
 	}
-	_, off := c.kept.archives.Sealing(ctx)
+	_, off, err := c.kept.archives.Sealing(ctx)
+	if err != nil {
+		log.DebugContext(ctx, "sandbox_sealing_unread", "error", err.Error())
+	}
 	return off
+}
+
+// sealTriedFor bounds how long a seal the node needs the bytes of ([Coordinator.mustGo]) is
+// tried again where what it needs does not answer, and sealTriedEvery spaces the tries. TWO
+// MINUTES: a revision reaches a node within seconds, and a restarted broker or store answers
+// within a minute or two. Longer would keep new boxes from starting for it.
+const (
+	sealTriedFor   = 2 * time.Minute
+	sealTriedEvery = 5 * time.Second
+)
+
+// sealRestsFor is how long after a seal that met such an outage no box is evicted for the
+// budget alone: the launches and keeps in between would each try the store again. UNDER
+// [KeptWatchEvery], so the watch's next pass tries.
+const sealRestsFor = KeptWatchEvery - time.Minute
+
+// sealRests reports whether the node's last seal met an outage within [sealRestsFor], so the
+// kept boxes past a budget nobody set stay.
+func (c *Coordinator) sealRests() bool {
+	c.kept.mu.Lock()
+	defer c.kept.mu.Unlock()
+	return !c.kept.sealFailed.IsZero() && time.Since(c.kept.sealFailed) < sealRestsFor
+}
+
+// sealMet records how a try at a seal ended: failed for an outage, or not, which ends the one
+// before. It returns how long the node's seals have failed so, tries further apart than
+// [sealTriedFor] counted anew: the boxes of one short disk share that time.
+func (c *Coordinator) sealMet(outage bool) time.Duration {
+	c.kept.mu.Lock()
+	defer c.kept.mu.Unlock()
+	now := time.Now()
+	switch {
+	case !outage:
+		c.kept.sealFailing, c.kept.sealFailed, c.kept.putOff = time.Time{}, time.Time{}, SealsPutOff{}
+		return 0
+	case c.kept.sealFailed.IsZero() || now.Sub(c.kept.sealFailed) > sealTriedFor:
+		c.kept.sealFailing = now
+	}
+	c.kept.sealFailed = now
+	return now.Sub(c.kept.sealFailing)
 }
 
 // evictKept takes kept box r out of the node's budget: sealed in the
 // background where it may be ([Coordinator.sealOff]), else deleted, its next
 // turn told it was evicted. left says it left the budget, and gone that its bytes
-// did the disk, or are counted as leaving it ([Coordinator.sealing]).
-func (c *Coordinator) evictKept(ctx context.Context, m *Manager, keeper boxKeeper, r KeptBox) (left, gone bool) {
+// did the disk, or are counted as leaving it ([Coordinator.sealing]). pressed is
+// [sealJob.pressed].
+func (c *Coordinator) evictKept(ctx context.Context, m *Manager, keeper boxKeeper, r KeptBox,
+	pressed bool) (left, gone bool) {
+
 	if why := c.sealOff(ctx, keeper); why != "" {
 		log.DebugContext(ctx, "sandbox_kept_unsealed", "sandbox_id", r.Box, "turn_id", r.Turn, "detail", why)
 		return c.dropKept(ctx, m, r, executorkeep.BoxEvicted)
@@ -105,7 +192,7 @@ func (c *Coordinator) evictKept(ctx context.Context, m *Manager, keeper boxKeepe
 		job = &sealJob{record: r, manager: m, done: make(chan struct{})}
 		c.kept.sealing[r.Box] = job
 	}
-	job.evicted = true
+	job.evicted, job.pressed = true, job.pressed || pressed
 	c.kept.mu.Unlock()
 	select {
 	case c.kept.sealWake <- struct{}{}:
@@ -169,6 +256,16 @@ func (c *Coordinator) nextSeal(ctx context.Context) (*sealJob, context.Context) 
 	return next, sealCtx
 }
 
+// mustGo reports whether the node needs the bytes of job's box now, sealed or not: an
+// eviction, not a box only asked for, past what the node keeps in an outage or with its box
+// disk short.
+func (c *Coordinator) mustGo(job *sealJob) bool {
+	c.kept.mu.Lock()
+	evicted, pressed := job.evicted, job.pressed
+	c.kept.mu.Unlock()
+	return evicted && (pressed || c.diskShort())
+}
+
 // diskShort reports whether a box disk of the node's has less than
 // [keptFreeFloor] free now, the boxes being sealed not counted as freed: what
 // orders the evictions ahead of the asks ([Coordinator.nextSeal]). A disk
@@ -218,9 +315,11 @@ func (c *Coordinator) stopSealing(box string) bool {
 // sealed into an object as it streams, named on the executor log under the
 // seat's budget, then the box deleted and its record forgotten. A box past
 // [executorkeep.BoxArchiveMaxBytes] is deleted, its next turn told why; a seal
-// that fails otherwise deletes it as evicted. A seal cancelled by a take, or
-// asked for by nobody still waiting ([Coordinator.sealWanted]), leaves the box
-// as it was, and its object for the collector.
+// that fails otherwise deletes it as evicted, but for an outage, which leaves it
+// kept ([Coordinator.sealBox]) and ends the pass ([Coordinator.putOffSeals]). A
+// seal cancelled by a take, or asked for by nobody still waiting
+// ([Coordinator.sealWanted]), leaves the box as it was, and its object for the
+// collector.
 func (c *Coordinator) sealKept(ctx, sealCtx context.Context, job *sealJob) {
 	var out sealOutcome
 	defer func() {
@@ -239,6 +338,9 @@ func (c *Coordinator) sealKept(ctx, sealCtx context.Context, job *sealJob) {
 		log.InfoContext(ctx, "sandbox_kept_seal_stopped", "sandbox_id", r.Box, "turn_id", r.Turn,
 			"detail", "the box is taken here, or deleted, before its seal was named")
 		return
+	case out.left && out.err != nil:
+		c.putOffSeals(ctx, job, out)
+		return
 	case out.left:
 		log.InfoContext(ctx, "sandbox_kept_seal_unasked", "sandbox_id", r.Box, "turn_id", r.Turn,
 			"detail", "nobody waits for the asked seal now, so it is not named and the box stays kept")
@@ -256,16 +358,94 @@ func (c *Coordinator) sealKept(ctx, sealCtx context.Context, job *sealJob) {
 	c.meterKept(ctx)
 }
 
-// sealBox is [Coordinator.sealKept]'s seal ([sealOutcome]).
+// putOffSeals ends the sealer's pass at job, whose seal met an outage, every other waiting
+// one answered as it was: each would try the same silent store to its end. Their boxes stay
+// kept, past a budget nobody set, until the watch's next pass; past one somebody set, the
+// pass asked for here evicts them again, to go ([Coordinator.roomFor]).
+func (c *Coordinator) putOffSeals(ctx context.Context, job *sealJob, out sealOutcome) {
+	c.kept.mu.Lock()
+	var bytes int64
+	var first KeptBox
+	past := SealsPutOff{Since: c.kept.putOff.Since, Why: out.err.Error()}
+	for box, j := range c.kept.sealing {
+		if j != job && j.cancel != nil {
+			continue
+		}
+		if j.evicted {
+			if past.Boxes == 0 || j.record.KeptAt.Before(first.KeptAt) {
+				first = j.record
+			}
+			past.Boxes++
+			bytes += j.record.Bytes
+		}
+		if j != job {
+			j.outcome = out
+			delete(c.kept.sealing, box)
+			close(j.done)
+		}
+	}
+	if past.Seat = first.Handle; past.Boxes > 0 {
+		if past.Since.IsZero() {
+			past.Since = time.Now()
+		}
+		c.kept.putOff = past
+	}
+	c.kept.mu.Unlock()
+	// ONE LINE A PASS, never one a box.
+	log.WarnContext(ctx, "sandbox_kept_seals_put_off", "boxes_past_budget", past.Boxes, "bytes_past_budget", bytes,
+		"sandbox_id", job.record.Box, "error", out.err.Error(), "detail", "what sealing a kept box needs does not "+
+			"answer, so the node's boxes stay kept until a later pass seals them, past the kept-box budget "+
+			"unless kept_boxes_max_bytes sets one")
+	c.KickKeptWatch()
+	c.meterKept(ctx)
+}
+
+// sealBox is [Coordinator.sealKept]'s seal. ONE THAT MEETS AN OUTAGE DELETES NO WORK: the box
+// is left kept, its error said, and so past a budget nobody set. Only one that has to go
+// ([Coordinator.mustGo]) is tried again for [sealTriedFor] and then evicted.
 func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) sealOutcome {
+	for {
+		out := c.trySeal(ctx, job)
+		outage := out.left && out.err != nil
+		if ctx.Err() != nil {
+			return out // CUT, which says nothing of what it asked
+		}
+		failing := c.sealMet(outage)
+		switch {
+		case !outage, !c.mustGo(job):
+			return out
+		case failing >= sealTriedFor:
+			return sealOutcome{loss: executorkeep.BoxEvicted, err: out.err}
+		}
+		again := time.NewTimer(sealTriedEvery)
+		select {
+		case <-again.C:
+		case <-ctx.Done():
+			again.Stop()
+			return out
+		}
+	}
+}
+
+// errUploadEnded is what a seal's writes meet once its upload ended before it did.
+var errUploadEnded = errors.New("the sealed box's upload ended")
+
+// trySeal is one try at [Coordinator.sealBox]'s seal ([sealOutcome]).
+func (c *Coordinator) trySeal(ctx context.Context, job *sealJob) sealOutcome {
 	r := job.record
 	keeper, store := keeperAndRecordsIn(job.manager, r.Placement)
 	sealer, _ := keeper.(boxSealer)
-	budget, off := c.kept.archives.Sealing(ctx)
 	evicted := func(err error) sealOutcome { return sealOutcome{loss: executorkeep.BoxEvicted, err: err} }
-	switch {
-	case sealer == nil:
+	unanswered := func(what string, err error) sealOutcome {
+		return sealOutcome{left: true, err: fmt.Errorf("%s: %w", what, err)}
+	}
+	if sealer == nil {
 		return evicted(errors.New("the box's cell seals no box now"))
+	}
+	budget, off, err := c.kept.archives.Sealing(ctx)
+	switch {
+	case err != nil:
+		return unanswered("whether the company seals boxes could not be read", err)
 	case off != "":
 		return evicted(errors.New(off))
 	case c.restore == nil:
@@ -280,29 +460,39 @@ func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) sealOutcome {
 	case errors.Is(err, ErrTurnRowNotFound) || err == nil && !row.HasObject():
 		return sealOutcome{} // ITS SESSION RELEASED: a box nobody continues
 	case err != nil:
-		return evicted(fmt.Errorf("its turn's row could not be read: %w", err))
+		return unanswered("its turn's row could not be read", err)
 	}
 	release, err := c.holdSeal(ctx)
 	if err != nil {
 		return evicted(err)
 	}
 	pr, pw := io.Pipe()
-	made := make(chan SealedHome, 1)
+	var home SealedHome
+	var sealErr error
+	made := make(chan struct{})
 	go func() {
-		home, sealErr := sealer.SealBox(ctx, r.Box, pw)
-		made <- home
+		defer close(made)
+		home, sealErr = sealer.SealBox(ctx, r.Box, pw)
 		_ = pw.CloseWithError(sealErr)
 	}()
 	obj, err := c.kept.archives.Put(ctx, r.Handle, r.Turn, pr)
-	_ = pr.CloseWithError(errors.New("the sealed box's upload ended"))
-	home := <-made
+	_ = pr.CloseWithError(errUploadEnded)
+	<-made
 	release()
+	wanted, unread := true, error(nil)
+	if err == nil {
+		wanted, unread = c.sealWanted(ctx, job)
+	}
 	switch {
 	case errors.Is(err, ErrBoxArchiveTooLarge):
 		return sealOutcome{loss: executorkeep.BoxTooLarge, err: err}
+	case err != nil && sealErr != nil && !errors.Is(sealErr, errUploadEnded) && !errors.Is(sealErr, io.ErrClosedPipe):
+		return evicted(fmt.Errorf("its home could not be read: %w", sealErr)) // ITS OWN FAULT, met by every try
 	case err != nil:
-		return evicted(fmt.Errorf("its home could not be sealed: %w", err))
-	case !c.sealWanted(ctx, job):
+		return unanswered("its home could not be stored", err)
+	case unread != nil:
+		return unanswered("whether its asker holds the seat could not be read", unread)
+	case !wanted:
 		return sealOutcome{left: true}
 	}
 	// COMMITTING: from here a take waits for the name rather than cancel it,
@@ -373,11 +563,14 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 		want.Sealed.Turn != base || want.Sealed.Handle != req.Turn.AgentHandle {
 		return keptTake{}, false
 	}
-	if _, off := c.kept.archives.Sealing(ctx); off != "" {
-		return keptTake{reason: executorkeep.BoxArchiveOff}, true
-	}
 	unread := func(what string, err error) (keptTake, bool) {
 		return c.sealedUnread(ctx, req, base, fmt.Errorf("%s: %w", what, err)), true
+	}
+	switch _, off, err := c.kept.archives.Sealing(ctx); {
+	case err != nil: // THE BOX MAY WELL BE RESTORED, and a new one would leave it to nobody
+		return unread("reading whether the company restores sealed boxes", err)
+	case off != "":
+		return keptTake{reason: executorkeep.BoxArchiveOff}, true
 	}
 	// AS IT STANDS NOW, not as its lead read it: an earlier launch of this turn may have
 	// tried it since, which its count says.
@@ -388,13 +581,26 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	if err != nil {
 		return unread("reading what the log names of it", err)
 	}
+	// WHOSE IT IS, before anything takes it from there: nothing below releases a box a turn
+	// may still give back.
+	switch hold, holdErr := c.sealedHeld(ctx, row, req.Turn.TurnID); {
+	case holdErr != nil:
+		return unread("reading whether the turn that took it is still at work", holdErr)
+	case hold == heldRestoring:
+		return unread("waiting for the turn that took it", ErrBoxArchiveTaken)
+	case hold == heldRestored: // THE WORK GOES ON IN THAT TURN'S BOX, whose own release never landed
+		c.releaseSealed(ctx, row, executorkeep.BoxReleaseRestored)
+		return keptTake{reason: executorkeep.BoxTaken}, true
+	case hold == heldAside:
+		return keptTake{reason: executorkeep.BoxTaken}, true
+	}
 	// THE AGE ON THE RUNS BUCKET'S CLOCK, the one its date was stamped on. FIRST, so that no
 	// message waits on a sealed box for longer than one is continued in.
 	runsNow, runsErr := c.pending.RunsNow(ctx)
 	switch {
 	case runsErr != nil:
 		return unread("reading its age", runsErr)
-	case row.BoxSince.IsZero() || sealedSince(row).StoodFor(runsNow, KeptBoxMaxAge):
+	case sealedAged(row, runsNow):
 		c.releaseSealed(ctx, row, executorkeep.BoxReleaseAged)
 		return keptTake{reason: executorkeep.BoxAged}, true
 	case row.Harness != req.Spec.Harness || row.Cell != string(req.Spec.Placement):
@@ -422,16 +628,16 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 		return unread("waiting for one of the node's restores", held)
 	}
 	switch err = c.kept.archives.Take(ctx, row, req.Turn.TurnID); {
-	case errors.Is(err, ErrBoxArchiveTaken):
-		release()
-		return keptTake{reason: executorkeep.BoxTaken}, true
 	case errors.Is(err, ErrNoBoxArchive):
 		release()
 		return keptTake{}, false
-	case err != nil: // IT MAY HAVE LANDED, and counts then, as an engine that died in the restore
+	case err != nil:
+		// IT MAY HAVE LANDED, and counts then, as an engine that died in the restore. One
+		// refused ([ErrBoxArchiveTaken]) waits as well, for what became of it since the read.
 		release()
 		return unread("recording that this turn takes it", err)
 	}
+	row.TakenBy = req.Turn.TurnID
 	began := c.now()
 	box, err := c.openRestore(ctx, sealer, req, setup.rest, row)
 	release()
@@ -450,7 +656,7 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 		if loss := c.sealedLoss(ctx, row, err); loss != "" {
 			return keptTake{reason: loss}, true
 		}
-		waits, spent := c.sealedFailed(ctx, req, row, true, err)
+		waits, spent := c.sealedFailed(ctx, req, &row, true, err)
 		if spent {
 			return keptTake{reason: executorkeep.BoxUnstartable, besideSealed: &row}, true
 		}
@@ -522,8 +728,9 @@ func (c *Coordinator) sealedLoss(ctx context.Context, row executorkeep.BoxArchiv
 	return loss
 }
 
-// releaseSealed takes row off the log for reason, said where it could not be:
-// the seat's budget or the age sweep releases it later.
+// releaseSealed takes row off the log for reason, asked again until the log answers
+// ([Coordinator.releaseAgain]): a row left behind is another turn's to restore. Where the
+// engine stops first, the conversation's next turn or the age sweep releases it.
 func (c *Coordinator) releaseSealed(ctx context.Context, row executorkeep.BoxArchiveRow,
 	reason executorkeep.BoxRelease) {
 
@@ -531,7 +738,39 @@ func (c *Coordinator) releaseSealed(ctx context.Context, row executorkeep.BoxArc
 	defer cancel()
 	if err := c.kept.archives.Release(free, row, reason); err != nil {
 		log.WarnContext(ctx, "sandbox_sealed_unreleased", "sealed_turn", row.Turn, "reason", string(reason),
-			"error", err.Error())
+			"error", err.Error(), "detail", "the release is asked again until the executor log answers")
+		c.Detach(func(ctx context.Context) { c.releaseAgain(ctx, row, reason) })
+	}
+}
+
+// releaseAgainFirst and releaseAgainMost bound the wait between two asks of a release the
+// log did not answer: an outage's, so as far apart as a restore's own tries.
+const (
+	releaseAgainFirst = 30 * time.Second
+	releaseAgainMost  = 5 * time.Minute
+)
+
+// releaseAgain asks for row's release until it is answered, ctx ends or row is past the age
+// at which the sweep releases it. It names the turn that held the box, so one that lands
+// late takes nothing from a later one.
+func (c *Coordinator) releaseAgain(ctx context.Context, row executorkeep.BoxArchiveRow,
+	reason executorkeep.BoxRelease) {
+
+	began := time.Now()
+	for attempt := 1; time.Since(began) < KeptBoxMaxAge; attempt++ {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff.Doubling(attempt, releaseAgainFirst, releaseAgainMost)):
+		}
+		asking, done := context.WithTimeout(ctx, discardGrace)
+		err := c.kept.archives.Release(asking, row, reason)
+		done()
+		if err == nil {
+			return
+		}
+		log.DebugContext(ctx, "sandbox_sealed_unreleased", "sealed_turn", row.Turn, "reason", string(reason),
+			"attempt", attempt, "error", err.Error())
 	}
 }
 
@@ -560,4 +799,9 @@ func (c *Coordinator) SealedBoxOf(ctx context.Context, handle, turn string) (exe
 //coord:storeclock
 func sealedSince(row executorkeep.BoxArchiveRow) coord.Stored[coord.InRuns] {
 	return coord.StoredOn[coord.InRuns](row.BoxSince)
+}
+
+// sealedAged reports whether row's box is past the age one is continued in at now.
+func sealedAged(row executorkeep.BoxArchiveRow, now coord.StoreNow[coord.InRuns]) bool {
+	return row.BoxSince.IsZero() || sealedSince(row).StoodFor(now, KeptBoxMaxAge)
 }

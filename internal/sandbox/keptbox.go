@@ -462,6 +462,11 @@ type keptState struct {
 	archives BoxArchives
 	sealing  map[string]*sealJob
 	sealWake chan struct{}
+	// sealFailed is when a seal last met an outage, zero once one did not, and
+	// sealFailing since when they have ([Coordinator.sealMet]), on this process's clock.
+	sealFailed, sealFailing time.Time
+	// putOff is the evicted boxes an outage keeps from being sealed ([Coordinator.SealsPutOff]).
+	putOff SealsPutOff
 	// seals and restores hold the node's seals and restores at once to what
 	// its memory lines count (boxslots.go): [SealsAtOnce], and
 	// [CoordinatorOptions.Restores] made once, at the first restore.
@@ -815,12 +820,10 @@ func (c *Coordinator) keptBudget() int64 {
 // roomFor makes room for need more bytes of kept boxes, evicting the waiting
 // ones longest idle first ([Coordinator.evictKept]) while the node's kept and
 // parked boxes would pass its budget or its box disk has less than
-// [keptFreeFloor] free, and reports whether need fits. A box being sealed has
-// left the budget, and its bytes count as free: they will be. need zero is a
-// new box's launch or a park: no keep is asked for, and the budget and the
-// disk are held as they stand. A parked box is never evicted: past the budget
-// alone, every kept box goes and none is kept. keeper, the budget and the
-// records are m's.
+// [keptFreeFloor] free, and reports whether need fits. need zero is a new box's
+// launch or a park: no keep is asked for, and the budget and the disk are held
+// as they stand. A parked box is never evicted: past the budget alone, every
+// kept box goes and none is kept. keeper, the budgets and the records are m's.
 func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper, need int64) bool {
 	budget := m.KeptBoxesMaxBytes()
 	if need > budget {
@@ -844,11 +847,15 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 			return need == 0
 		}
 	}
-	sealing, leaving := c.sealing()
+	// ONE EVICTED BEFORE HAS LEFT THE BUDGET, its bytes owed to the disk whether it is
+	// sealed or not ([Coordinator.mustGo]): not counted, each pass would evict one more
+	// while the first is still being sealed, and an outage would delete them all. One only
+	// asked for has left neither: its seal may leave it here.
+	evicted, leaving := c.leavingKept()
 	owed := owedBytes(ctx, keeper, records, c.now())
 	total = parked
 	for _, r := range records {
-		if r.Gone == "" && !sealing[r.Box] {
+		if r.Gone == "" && !evicted[r.Box] {
 			total += r.Bytes
 		}
 	}
@@ -857,29 +864,51 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 			"detail", "the boxes of runs parked on a question, or whose ending has yet to keep them, hold more "+
 				"than the kept-box budget alone, so every kept box is evicted and none is kept until they leave")
 	}
-	idle := slices.DeleteFunc(slices.Clone(records), func(r KeptBox) bool { return !r.waiting() || sealing[r.Box] })
-	slices.SortFunc(idle, func(a, b KeptBox) int { return a.KeptAt.Compare(b.KeptAt) })
+	// WHILE SEALS MEET AN OUTAGE, A BUDGET NOBODY SET IS PASSED rather than a conversation's
+	// work deleted, by the boxes kept and by one more; what is evicted then goes
+	// ([sealJob.pressed]).
+	resting, most := c.sealRests(), budget
+	if resting {
+		most = m.KeptBoxesOutageMaxBytes()
+	}
+	idle := slices.DeleteFunc(slices.Clone(records), func(r KeptBox) bool { return !r.waiting() || evicted[r.Box] })
+	asked := map[string]bool{} // FIRST with no outage, their seals under way
+	if !resting {
+		asked = c.sealing()
+	}
+	slices.SortFunc(idle, func(a, b KeptBox) int {
+		if asked[a.Box] != asked[b.Box] {
+			if asked[a.Box] {
+				return -1
+			}
+			return 1
+		}
+		return a.KeptAt.Compare(b.KeptAt)
+	})
 	for _, r := range idle {
 		free, ferr := keeper.FreeBytes()
 		short := ferr == nil && free+leaving+owed < keptFreeFloor
-		if total+need <= budget && !short {
+		if total <= most-need && !short {
 			break
 		}
 		// ONE KILL REFUSED TAKES NO OTHER BOX WITH IT: a runtime that is away
 		// would else cost every conversation of the node its box, one pass after
 		// another where the disk is what is short ([owedBytes]).
-		left, gone := c.evictKept(ctx, m, keeper, r)
+		left, gone := c.evictKept(ctx, m, keeper, r, resting)
 		if left && !gone {
 			owed += r.Bytes
 		}
 		if left {
 			total -= r.Bytes
 			if c.kept.archives != nil {
-				_, leaving = c.sealing()
+				_, leaving = c.leavingKept()
 			}
 		}
 	}
-	return total+need <= budget
+	if total <= budget && leaving == 0 {
+		c.noSealWaits()
+	}
+	return total <= most-need
 }
 
 // owedBytes is what the boxes of records marked gone still hold on keeper's disk
@@ -1884,7 +1913,7 @@ func (c *Coordinator) takerLeft(ctx context.Context, store KeptBoxes, r KeptBox)
 // watchKept is [Coordinator.WatchKept]'s pass over one record of m's; a box
 // being sealed is its seal's.
 func (c *Coordinator) watchKept(ctx context.Context, m *Manager, r KeptBox, now coord.StoreNow[coord.InRuns]) {
-	if sealing, _ := c.sealing(); sealing[r.Box] {
+	if c.sealing()[r.Box] {
 		return
 	}
 	keeper := keeperIn(m, r.Placement)
@@ -1964,13 +1993,14 @@ func (c *Coordinator) sessionReleased(ctx context.Context, r KeptBox) bool {
 	return true
 }
 
-// archiveOff reports whether this node seals boxes and the fleet seals none
-// now ([BoxArchives.Sealing]): a box kept on another node cannot move.
+// archiveOff reports whether this node seals boxes and the company seals none
+// ([BoxArchives.Sealing]): a box kept on another node cannot move. Not known is
+// not off: the reason its ask was given is told instead.
 func (c *Coordinator) archiveOff(ctx context.Context) bool {
 	if c.kept.archives == nil {
 		return false
 	}
-	_, off := c.kept.archives.Sealing(ctx)
+	_, off, _ := c.kept.archives.Sealing(ctx)
 	return off != ""
 }
 

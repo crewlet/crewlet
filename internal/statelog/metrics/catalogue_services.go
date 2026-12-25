@@ -456,8 +456,7 @@ func serviceInstruments() []Instrument {
 				"not be read back whole), " +
 				"`too_large` (it sealed past 1,280 MiB), `archive_off` (kept on " +
 				"another node, and the object store is not s3), or kept on another node, asked to seal it, and " +
-				"`archive_slow` (no answer within the launch's wait), " +
-				"`keeper_busy`, `keeper_refused`, `keeper_withdrawn` or " +
+				"`keeper_refused`, `keeper_withdrawn` or " +
 				"`keeper_gone` (no process of that node took the ask), " +
 				"`setup_unknown` (its last launch's listing of what its setup left " +
 				"in its harness's shared memory is unknown), " +
@@ -495,7 +494,8 @@ func serviceInstruments() []Instrument {
 				"move here, by `answer`: `sealed` (restored next), `unsealed` (no " +
 				"box to move, its reason counted on `crewlet.executor.next_turn.box`), " +
 				"`busy`, `returning` (a failed launch was still giving the box back as " +
-				"the turn's wait ran out), `refused`, `withdrawn` (the keeper draining or restarting), " +
+				"the turn's wait ran out), `later` (the coordination store, the log or " +
+				"the object store did not answer the keeper, so the message waits), `refused`, `withdrawn` (the keeper draining or restarting), " +
 				"`none` (no answer within the six minutes a launch waits), " +
 				"`unserved` (no process of that node serves the ask: gone, or an " +
 				"older build) or `unsent`. Near six minutes is a keeper sealing at " +

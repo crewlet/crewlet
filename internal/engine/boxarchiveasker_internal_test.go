@@ -85,14 +85,14 @@ func (k cannedKeeper) SealAsked(ctx context.Context, ask sandbox.ArchiveAsk) san
 
 // A NEXT TURN STARTS FROM ITS KEEPER'S ANSWER: the object a sealed answer names
 // to restore, and otherwise why it starts in a new box; a keeper restarted
-// since its presence was read is asked once more at the boot it names; and no
-// answer within the wait is `archive_slow`, while a launch that ended first
-// is `failed`, never a slow keeper. Every ask names the boot the keeper's
+// since its presence was read is asked once more at the boot it names. A keeper
+// that is busy, or gives no answer within the wait, still has the box, so the
+// launch ends for its message to wait, as one that ended first does. Every ask names the boot the keeper's
 // presence names and comes from the launching process.
 //
 // Mutation: ask no more after `restarted`, ask from the node rather than its
-// process, read busy, refused or withdrawn as another reason, or an ended
-// launch as no answer, and a case goes red.
+// process, read refused or withdrawn as another reason, or start a new box
+// where the keeper is busy or slow, and a case goes red.
 func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -100,6 +100,8 @@ func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 		keeper  cannedKeeper
 		want    movedBox
 		waited  time.Duration
+		// unread says the keeper was not heard for nothing it said.
+		unread bool
 		// endedAt ends the launch's context that long into its wait.
 		endedAt time.Duration
 	}{
@@ -108,18 +110,19 @@ func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 		"too large": {keeper: cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveUnsealed,
 			Loss: executorkeep.BoxTooLarge}}, want: movedBox{loss: executorkeep.BoxTooLarge}},
 		"busy": {keeper: cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveBusy}},
-			want: movedBox{loss: executorkeep.BoxKeeperBusy}},
+			unread: true},
 		"refused": {keeper: cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveRefused}},
 			want: movedBox{loss: executorkeep.BoxKeeperRefused}},
+		"the keeper met an outage": {keeper: cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveLater}},
+			unread: true},
 		"withdrawn": {keeper: cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveWithdrawn}},
 			want: movedBox{loss: executorkeep.BoxKeeperWithdrawn}},
 		"restarted since its presence was read": {serving: "node-a:2", keeper: cannedKeeper{
 			reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveSealed, Object: "obj-1"}},
 			want: movedBox{object: "obj-1"}},
-		"no answer within the wait": {keeper: cannedKeeper{hold: true},
-			want: movedBox{loss: executorkeep.BoxArchiveSlow}, waited: boxArchiveWait},
+		"no answer within the wait": {keeper: cannedKeeper{hold: true}, unread: true, waited: boxArchiveWait},
 		"the launch ended while it waited": {keeper: cannedKeeper{hold: true}, endedAt: time.Minute,
-			want: movedBox{loss: executorkeep.BoxFailed}, waited: time.Minute},
+			unread: true, waited: time.Minute},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -152,8 +155,8 @@ func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 				}
 				began := time.Now()
 				moved := archiveAsker(t, q, "node-a:1").moveKept(launch, askedFor)
-				if moved != tc.want {
-					t.Errorf("the ask ended %+v, want %+v", moved, tc.want)
+				if unread := moved.unread != nil; unread != tc.unread || !unread && moved != tc.want {
+					t.Errorf("the ask ended %+v, want %+v, or the keeper unread: %v", moved, tc.want, tc.unread)
 				}
 				if waited := time.Since(began); waited != tc.waited {
 					t.Errorf("the launch waited %v, want %v", waited, tc.waited)
@@ -186,7 +189,7 @@ func (k returningKeeper) SealAsked(ctx context.Context, ask sandbox.ArchiveAsk) 
 }
 
 // A BOX STILL BEING GIVEN BACK IS ASKED FOR AGAIN, for as long as the turn may wait for a
-// held box, what it waited here before counted: then the launch starts in a new box.
+// held box, what it waited here before counted: then the launch ends, for its message to wait.
 //
 // Mutations: ask once; ask without counting the wait.
 func TestABoxStillGivenBackIsAskedForAgain(t *testing.T) {
@@ -195,11 +198,11 @@ func TestABoxStillGivenBackIsAskedForAgain(t *testing.T) {
 	for name, tc := range map[string]struct {
 		back, before time.Duration
 		want         movedBox
+		unread       bool
 	}{
 		"given back within its time": {back: 10 * time.Minute, want: movedBox{object: "obj-1"}},
-		"given back too late":        {back: time.Hour, want: movedBox{loss: executorkeep.BoxArchiveSlow}},
-		"waited here before": {back: 10 * time.Minute, before: 8 * time.Minute,
-			want: movedBox{loss: executorkeep.BoxArchiveSlow}},
+		"given back too late":        {back: time.Hour, unread: true},
+		"waited here before":         {back: 10 * time.Minute, before: 8 * time.Minute, unread: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -232,9 +235,11 @@ func TestABoxStillGivenBackIsAskedForAgain(t *testing.T) {
 				ask.held.Waited(time.Now().Add(-tc.before))
 				began := time.Now()
 				moved := archiveAsker(t, q, "node-a:1").moveKept(t.Context(), ask)
-				if waited := time.Since(began); moved != tc.want || tc.before+waited > bound {
-					t.Errorf("the ask ended %+v after %s, %s waited before; want %+v within %s", moved, waited, tc.before,
-						tc.want, bound)
+				unread := moved.unread != nil
+				if waited := time.Since(began); unread != tc.unread || !unread && moved != tc.want ||
+					tc.before+waited > bound {
+					t.Errorf("the ask ended %+v after %s, %s waited before; want %+v, or unread %v, within %s", moved,
+						waited, tc.before, tc.want, tc.unread, bound)
 				}
 			})
 		})
@@ -249,9 +254,9 @@ func TestABoxStillGivenBackIsAskedForAgain(t *testing.T) {
 func TestTheLaunchIsHandedWhyItsBoxWasNotMoved(t *testing.T) {
 	t.Parallel()
 	basis := runner.SessionBasis{Base: &runner.BaseBasis{Turn: "t2", KeptOn: "node-a",
-		Unmoved: executorkeep.BoxArchiveSlow}}
+		Unmoved: executorkeep.BoxKeeperRefused}}
 	got := sandboxSession(&runner.SessionContinuation{Basis: basis, Replaced: "r", Elsewhere: "e"})
-	if got == nil || got.Unmoved != executorkeep.BoxArchiveSlow || got.Elsewhere != "e" {
+	if got == nil || got.Unmoved != executorkeep.BoxKeeperRefused || got.Elsewhere != "e" {
 		t.Errorf("the sandbox was handed %+v, want the ask's reason and the lead saying it", got)
 	}
 }

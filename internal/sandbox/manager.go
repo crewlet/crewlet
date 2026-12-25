@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -96,6 +97,9 @@ type ManagerOptions struct {
 	// config): the bytes its boxes kept for their conversation's next turn
 	// may hold (keptbox.go). Zero keeps none.
 	KeptBoxesMaxBytes int64
+	// KeptBoxesOutageMaxBytes is what the kept boxes may hold while their seals meet an
+	// outage: the budget somebody set, or nil, none set, for no bound but the disk's.
+	KeptBoxesOutageMaxBytes *int64
 
 	// KeptBoxes is the host's record of those boxes ([KeptFiles]), of the one
 	// box root the local cells' boxes are under. The manager's, so that an
@@ -130,6 +134,8 @@ type Manager struct {
 
 	// keptBytes is [ManagerOptions.KeptBoxesMaxBytes].
 	keptBytes int64
+	// keptOutageBytes is [ManagerOptions.KeptBoxesOutageMaxBytes].
+	keptOutageBytes *int64
 
 	// kept is [ManagerOptions.KeptBoxes].
 	kept NodeKeptBoxes
@@ -137,6 +143,15 @@ type Manager struct {
 
 // KeptBoxesMaxBytes is the node's kept-box budget ([ManagerOptions.KeptBoxesMaxBytes]).
 func (m *Manager) KeptBoxesMaxBytes() int64 { return m.keptBytes }
+
+// KeptBoxesOutageMaxBytes is [ManagerOptions.KeptBoxesOutageMaxBytes], [math.MaxInt64] for
+// no bound.
+func (m *Manager) KeptBoxesOutageMaxBytes() int64 {
+	if m.keptOutageBytes == nil {
+		return math.MaxInt64
+	}
+	return max(*m.keptOutageBytes, m.keptBytes)
+}
 
 // KeptBoxes is the host's record of its kept boxes ([ManagerOptions.KeptBoxes]),
 // nil where it keeps none.
@@ -171,7 +186,10 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 
 		attributes: opts.AttributeCommits,
 		keptBytes:  max(opts.KeptBoxesMaxBytes, 0),
-		kept:       opts.KeptBoxes,
+
+		keptOutageBytes: opts.KeptBoxesOutageMaxBytes,
+
+		kept: opts.KeptBoxes,
 	}
 	if m.placement == "" && len(m.providers) == 1 {
 		// One backend is not a choice. More than one without a default is a

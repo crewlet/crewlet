@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -28,8 +29,8 @@ import (
 // under a disk spike (25% iowait, 75 s of full I/O pressure); uncontended the
 // same rule gives 162 s (66-71 s each at 22 MB/s, the slowest store pace the
 // docs assume). The headroom also covers a keeper whose cores are busy with
-// its boxes (inferred, not measured). A wait that runs out starts the turn in
-// a new box (`archive_slow`), never in a wrong one. Figures and runs:
+// its boxes (inferred, not measured). A wait that runs out ends the launch and
+// its message waits: the seal goes on, for the next ask to find. Figures and runs:
 // docs/concepts/code-sandbox.md, "A box asked for".
 const boxArchiveWait = 6 * time.Minute
 
@@ -53,11 +54,13 @@ type keptAsk struct {
 }
 
 // movedBox is how an ask ended: object, the sealed box's object as the keeper
-// named it, or loss, why the launch starts in a new box; zero where nothing
-// was asked.
+// named it, or loss, why the launch starts in a new box, or unread, why its
+// keeper could not be asked, which says nothing of the box: the launch ends and
+// a later one asks. Zero where nothing was asked.
 type movedBox struct {
 	object string
 	loss   executorkeep.BoxLoss
+	unread error
 }
 
 // boxMover asks the node keeping a box to seal it to move here
@@ -77,6 +80,8 @@ const (
 	// answerReturning is a box its keeper was still giving back as the ask's wait ran
 	// out: asked for again while the turn may wait for it ([Engine.askKeeper]).
 	answerReturning boxArchiveAnswer = "returning"
+	// answerLater is a keeper that something it needs did not answer: the message waits.
+	answerLater     boxArchiveAnswer = "later"
 	answerRefused   boxArchiveAnswer = "refused"
 	answerWithdrawn boxArchiveAnswer = "withdrawn"
 	// answerNone is no answer within the wait; answerUnserved an ask nobody
@@ -101,8 +106,9 @@ func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "executor_box_keeper_unread", "turn_id", ask.asker.turn, "base_turn", ask.baseTurn,
-			"node", ask.keptOn, "error", err.Error(), "detail", "the launch starts in a new box")
-		return movedBox{loss: executorkeep.BoxFailed}
+			"node", ask.keptOn, "error", err.Error(), "detail", "the launch ends, and a later one asks")
+		return movedBox{unread: fmt.Errorf("whether node %s, which keeps the box, is running could not be read: %w",
+			ask.keptOn, err)}
 	case keeper == "":
 		log.InfoContext(ctx, "executor_box_archive_unasked", "turn_id", ask.asker.turn, "base_turn",
 			ask.baseTurn, "node", ask.keptOn, "detail", "the node keeping the box holds no presence, so the "+
@@ -216,6 +222,8 @@ func answerOf(code sandbox.BoxArchiveCode) boxArchiveAnswer {
 		return answerBusy
 	case sandbox.BoxArchiveReturning:
 		return answerReturning
+	case sandbox.BoxArchiveLater:
+		return answerLater
 	case sandbox.BoxArchiveWithdrawn:
 		return answerWithdrawn
 	}
@@ -223,7 +231,7 @@ func answerOf(code sandbox.BoxArchiveCode) boxArchiveAnswer {
 }
 
 // movedOf is what the launch makes of the keeper's answer: the object to
-// restore, or why it starts in a new box.
+// restore, why it starts in a new box, or why the keeper was not asked.
 func movedOf(reply sandbox.BoxArchiveReply, answer boxArchiveAnswer) movedBox {
 	switch answer {
 	case answerSealed:
@@ -236,16 +244,15 @@ func movedOf(reply sandbox.BoxArchiveReply, answer boxArchiveAnswer) movedBox {
 			return movedBox{loss: executorkeep.BoxFailed}
 		}
 		return movedBox{loss: reply.Loss}
-	case answerBusy:
-		return movedBox{loss: executorkeep.BoxKeeperBusy}
 	case answerWithdrawn:
 		return movedBox{loss: executorkeep.BoxKeeperWithdrawn}
-	case answerNone, answerReturning:
-		return movedBox{loss: executorkeep.BoxArchiveSlow}
 	case answerUnserved:
 		return movedBox{loss: executorkeep.BoxKeeperGone}
+	// THE BOX IS THERE, AND TIME BRINGS IT: a new one would leave its work to nobody.
+	case answerBusy, answerNone, answerReturning, answerLater:
+		return movedBox{unread: errors.New("the node keeping the box could not seal it yet: " + reply.Detail)}
 	case answerUnsent:
-		return movedBox{loss: executorkeep.BoxFailed}
+		return movedBox{unread: errors.New("the node keeping the box could not be asked for it: " + reply.Detail)}
 	}
 	return movedBox{loss: executorkeep.BoxKeeperRefused}
 }

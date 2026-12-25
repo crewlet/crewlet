@@ -637,7 +637,11 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, as
 				errors.As(over, &base.HomeUnread)
 				break
 			}
-			if moved == (movedBox{}) {
+			if moved.unread != nil {
+				base.BoxLost, base.HomeUnread = true, &sandbox.HomeUnread{Sealed: true, Err: moved.unread}
+				break
+			}
+			if moved.object == "" && moved.loss == "" {
 				break
 			}
 			sealed, base.Unmoved, err = movedRow(ctx, coordinator, asker.handle, base.Turn, moved)

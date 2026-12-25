@@ -473,8 +473,8 @@ func (l *logbook) FollowUpFired(_ context.Context, c executordomain.Call, handle
 }
 
 func (l *logbook) ReleaseBoxArchive(_ context.Context, c executordomain.Call, handle, conversationKey,
-	turn string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
-	return l.wrote(fmt.Sprintf("release_box:%s:%s:%s:%s:%s", handle, conversationKey, turn, object, reason),
+	turn, holder string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
+	return l.wrote(fmt.Sprintf("release_box:%s:%s:%s:%s:%s:%s", handle, conversationKey, turn, holder, object, reason),
 		c), nil
 }
 
@@ -1021,7 +1021,7 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		MemoryLaunch: memoryLaunch}
 	whole(t, "the case's box", newBox)
 	taker := executordomain.BoxTaker{Handle: "swe", Turn: endedTurn, ConversationKey: conversation, Object: boxKey,
-		By: liveTurn, Seen: 7, Tries: 2}
+		By: liveTurn, Held: endedTurn, Seen: 7, Tries: 2}
 	whole(t, "the case's taker", taker)
 	for name, write := range map[string]func() (statelog.Result, error){
 		"end_lost:swe:" + conversation + ":" + liveTurn + ":2023-11-14T22:13:20Z": func() (statelog.Result, error) {
@@ -1036,9 +1036,9 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		"delete_seat:cto":                    func() (statelog.Result, error) { return writes.DeleteSeat(ctx, call, "cto") },
 		fmt.Sprintf("take_box:%+v", taker):   func() (statelog.Result, error) { return writes.TakeBoxArchive(ctx, call, taker) },
 		fmt.Sprintf("return_box:%+v", taker): func() (statelog.Result, error) { return writes.ReturnBoxArchive(ctx, call, taker) },
-		"release_box:swe:" + conversation + ":" + endedTurn + ":" + boxKey.String() + ":corrupt": func() (
+		"release_box:swe:" + conversation + ":" + endedTurn + ":" + liveTurn + ":" + boxKey.String() + ":corrupt": func() (
 			statelog.Result, error) {
-			return writes.ReleaseBoxArchive(ctx, call, "swe", conversation, endedTurn, boxKey,
+			return writes.ReleaseBoxArchive(ctx, call, "swe", conversation, endedTurn, liveTurn, boxKey,
 				executorkeep.BoxReleaseCorrupt)
 		},
 		"name_box": func() (statelog.Result, error) { return writes.NameBoxArchive(ctx, call, newBox) },

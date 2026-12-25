@@ -1062,7 +1062,7 @@ func TestANextTurnWhoseKeeperDidNotMoveItsBoxIsToldWhy(t *testing.T) {
 		read.Session.KeptOn = "node-b"
 		req := continuingBase("t2", read)
 		req.Session = runnerWrote(t, rig, read, req.Turn.TurnID, nil)
-		req.Session.Unmoved = executorkeep.BoxArchiveSlow
+		req.Session.Unmoved = executorkeep.BoxKeeperRefused
 		var decided []LaunchDecision
 		req.Decided = func(d LaunchDecision) { decided = append(decided, d) }
 		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
@@ -1072,11 +1072,11 @@ func TestANextTurnWhoseKeeperDidNotMoveItsBoxIsToldWhy(t *testing.T) {
 		if last := started[len(started)-1]; last.Brief != req.Session.Elsewhere {
 			t.Errorf("the run was handed %q, want the lead saying why its box stayed", last.Brief)
 		}
-		if len(decided) != 1 || decided[0].Moved != executorkeep.BoxArchiveSlow || decided[0].InPlace {
+		if len(decided) != 1 || decided[0].Moved != executorkeep.BoxKeeperRefused || decided[0].InPlace {
 			t.Errorf("the launch's caller was told %+v, want a new box, its last box not moved in time", decided)
 		}
-		if got := meter.said(); !slices.Equal(got, []string{"fresh/archive_slow"}) {
-			t.Errorf("the next turn's box was counted %v, want fresh/archive_slow", got)
+		if got := meter.said(); !slices.Equal(got, []string{"fresh/keeper_refused"}) {
+			t.Errorf("the next turn's box was counted %v, want fresh/keeper_refused", got)
 		}
 	})
 }

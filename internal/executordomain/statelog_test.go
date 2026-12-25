@@ -409,13 +409,17 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			ObjectSize: 1 << 20, Base: executorkeep.BoxBaseWhole, Harness: "claude-code", Cell: "container",
 			Setup: "setup-1", BoxSince: suiteStamped, Budget: executorkeep.BoxArchiveMaxBytes,
 			MemoryLaunch: strings.Repeat("ab", 32)}
-	case "BoxArchive.Tries", "BoxArchive.Act.Return":
-		// A TAKE COUNTING ITS RESTORE, AND THE BOX GIVEN BACK: an older build retains
-		// both rather than keep a row that counts no try, or one held for good.
+	case "BoxArchive.Tries", "BoxArchive.Held", "BoxArchive.Act.Return":
+		// A TAKE COUNTING ITS RESTORE OR NAMING THE HOLDER IT TAKES OVER FROM, AND THE BOX
+		// GIVEN BACK: an older build retains each rather than keep a row that counts no
+		// try, is another turn's than every other node's, or is held for good.
 		op, scope = executordomain.OpBoxArchive, seatScope(id)
 		p := executordomain.BoxArchive{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
 			Act: executordomain.BoxArchiveTake, Object: objstore.KeyAt(suiteStamped).String(),
 			By: suiteTurn(id + "/next"), Tries: 1}
+		if field.Name == "BoxArchive.Held" {
+			p.Held = suiteTurn(id + "/last")
+		}
 		if field.Name == "BoxArchive.Act.Return" {
 			p.Act, p.Tries = executordomain.BoxArchiveReturn, 0
 		}

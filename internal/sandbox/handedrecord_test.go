@@ -236,7 +236,7 @@ func TestABoxOfAnUnknownHomeIsNeitherTakenNorSealed(t *testing.T) {
 					}
 					return
 				}
-				if boxes, _ := rig.coordinator.sealing(); len(boxes) > 0 {
+				if boxes := rig.coordinator.sealing(); len(boxes) > 0 {
 					t.Fatalf("a seal was queued: %v", boxes)
 				}
 				if got := <-reply; got.Code != BoxArchiveUnsealed || got.Loss != executorkeep.BoxFailed {

@@ -147,11 +147,11 @@ type Dispatcher struct {
 	Room func(ctx context.Context, handle string, evs []*events.Event) (*sandbox.RoomClaim, besideAnswer)
 
 	// SealedWaits answers what a delivery waits aside under whose turn could not restore
-	// its conversation's box yet ([sandbox.ErrSealedWaits]), an empty key where nothing
+	// its conversation's box yet, for why ([sandbox.ErrSealedWaits]), an empty key where nothing
 	// would hand it back; SealedBehind what a newer one of its conversation waits under with
 	// it, empty where none waits; SealedOver is told every other end of a conversation's turn
 	// (sealedwait.go). Nil sends it back as any failed one.
-	SealedWaits  func(handle, conversation string, evs []*events.Event) besideAnswer
+	SealedWaits  func(handle, conversation string, evs []*events.Event, why error) besideAnswer
 	SealedBehind func(handle, conversation string, evs []*events.Event) besideAnswer
 	SealedOver   func(handle, conversation string)
 
@@ -1113,7 +1113,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 			// AND A SEALED BOX THAT COULD NOT BE RESTORED YET: waited for with
 			// no delivery spent, the seat's other conversations going on.
 			if errors.Is(err, sandbox.ErrSealedWaits) && d.SealedWaits != nil {
-				if at := d.SealedWaits(handle, req.ConversationKey, req.Events); at.Key != "" {
+				if at := d.SealedWaits(handle, req.ConversationKey, req.Events, err); at.Key != "" {
 					log.InfoContext(ctx, "turn_sealed_box_waits", "seat", handle,
 						"run_id", req.RunID, "work_key", req.WorkKey, "error", err.Error())
 					return d.waitAside(ctx, handle, req.Events, at, "its conversation's box cannot be restored yet")
@@ -1238,14 +1238,16 @@ func (d *Dispatcher) abandon(ctx context.Context, handle string, req Request, ca
 // goesBack reports whether the messages of req go back to its seat's inbox once
 // its turn ended on res and err, as [Dispatcher.Dispatch] decides when the turn
 // returns: it broke, nobody stopped it, [turn.Abandon] leaves it its retry, and they
-// can go back ([handsBack]). SAID HERE TOO because the
-// turn's completion is published before that decision, and no later record says it.
+// can go back ([handsBack]), or it waits for its conversation's sealed box, which spends no
+// delivery, the last one neither. SAID HERE TOO because the turn's completion is published
+// before that decision, and no later record says it.
 func goesBack(ctx context.Context, req Request, res turn.Result, err error) bool {
 	if err == nil || turn.Stopped(err) {
 		return false
 	}
 	_, abandon := turn.Abandon(res, err)
-	return !abandon && handsBack(ctx, req)
+	waits := req.HandsBack && errors.Is(err, sandbox.ErrSealedWaits)
+	return !abandon && (waits || handsBack(ctx, req))
 }
 
 // handsBack reports whether the messages of req can go back to its seat's inbox at

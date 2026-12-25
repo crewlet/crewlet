@@ -114,17 +114,18 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 		return nil, err
 	}
 	return sandbox.NewManager(sandbox.ManagerOptions{
-		Providers:         providers,
-		DefaultPlacement:  sandbox.Placement(spec.RunIn()),
-		Runners:           runners,
-		HostGrace:         spec.HostGrace(),
-		DefaultPauseTTL:   secondsPtr(spec.PauseTTL()),
-		DefaultMaxTurns:   spec.MaxTurns(),
-		AttributeCommits:  spec.AttributesCommits(),
-		DefaultSetup:      setupSteps(spec.Setup),
-		Telemetry:         otel,
-		KeptBoxesMaxBytes: spec.Local.KeptBoxesBudget(),
-		KeptBoxes:         kept,
+		Providers:               providers,
+		DefaultPlacement:        sandbox.Placement(spec.RunIn()),
+		Runners:                 runners,
+		HostGrace:               spec.HostGrace(),
+		DefaultPauseTTL:         secondsPtr(spec.PauseTTL()),
+		DefaultMaxTurns:         spec.MaxTurns(),
+		AttributeCommits:        spec.AttributesCommits(),
+		DefaultSetup:            setupSteps(spec.Setup),
+		Telemetry:               otel,
+		KeptBoxesMaxBytes:       spec.Local.KeptBoxesBudget(),
+		KeptBoxesOutageMaxBytes: spec.Local.KeptBoxesOutageBudget(),
+		KeptBoxes:               kept,
 	})
 }
 

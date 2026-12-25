@@ -44,8 +44,9 @@ type HomeUnread struct {
 	// Over says the launch itself was over as its lead waited, for a box on any cell: it
 	// makes none, and the box waits for its message's next turn.
 	Over bool
-	// Sealed says the executor log did not say whether it names the box sealed to move,
-	// which no other cell can say either.
+	// Sealed says it could not be told whether the box can move here: the executor log did
+	// not say whether it names it sealed, or the node keeping it could not be asked. No cell
+	// can say either.
 	Sealed bool
 	// Err is what the cell answered, or why the wait for it was ended.
 	Err error
@@ -53,7 +54,7 @@ type HomeUnread struct {
 
 func (u *HomeUnread) Error() string {
 	if u.Sealed {
-		return fmt.Sprintf("the box could not be looked for on the log: %v", u.Err)
+		return fmt.Sprintf("the box could not be looked for: %v", u.Err)
 	}
 	return fmt.Sprintf("the home could not be looked for: %v", u.Err)
 }
@@ -78,8 +79,8 @@ func (c *Coordinator) lostAtLead(ctx context.Context, m *Manager, req LaunchRequ
 		if c.kept.archives == nil || !c.takesLeft(keeper, opened) || opened.Base == nil || opened.Base.Session == nil {
 			return nil
 		}
-		if _, off := c.kept.archives.Sealing(ctx); off != "" {
-			return nil // RESTORED BY NONE NOW, wherever the log names it
+		if _, off, _ := c.kept.archives.Sealing(ctx); off != "" {
+			return nil // RESTORED BY NONE, wherever the log names it; not known is not off
 		}
 		unread := c.sealedUnread(ctx, req, opened.Base.Session.Turn, want.HomeUnread)
 		return unread.waits.said(unread.err)

@@ -135,6 +135,48 @@ func TestNoBoxArchiveOutlivesItsSession(t *testing.T) {
 	}
 }
 
+// THE NEWEST WORK IS WHAT THE NEXT TURN GOES ON FROM, NEVER AN OLDER SEALED BOX: one turn took
+// the box and went on in another, and a second, which began beside it, ended with a session of
+// its own. The conversation's next turn continues that one, so it asks for its box. The older
+// one stays named while the turn that took it is at work, whose base it is, and goes with its
+// session as the next turn ends.
+//
+// Mutation: read an ended turn with no session as the head, or drop turnArchiveStatement from
+// releaseSessionObjects, and this goes red.
+func TestTheNewestTurnsWorkWinsOverAnOlderSealedBox(t *testing.T) {
+	t.Parallel()
+	e := newEstate(t)
+	base, aside, beside, next := newTurn(), newTurn(), newTurn(), newTurn()
+	ends := func(turn string) {
+		e.capture(launching(e.head("ana", "chat:room"), capturing("ana", "chat:room", turn, 1, 1, 10, budget)))
+		e.end(ending("ana", "chat:room", turn, "", completed))
+	}
+	ends(base)
+	box := sealed("ana", "chat:room", base, 40, budget)
+	e.box(box)
+	e.begin(beginning(e.head("ana", "chat:room"), "ana", "chat:room", aside, ""))
+	if n := e.box(taking(box, aside)); n != 1 {
+		t.Fatalf("the premise: the take wrote %d rows, want one", n)
+	}
+
+	ends(beside)
+	if head := e.head("ana", "chat:room"); head.Session == nil || head.Session.Turn != beside {
+		t.Fatalf("the next turn continues %+v, want the newest, %s", head.Session, beside)
+	}
+	if _, found := e.archived("ana", base); !found {
+		t.Error("the box of a turn still at work went, whose base it is")
+	}
+
+	e.end(ending("ana", "chat:room", aside, "", completed))
+	if head := e.head("ana", "chat:room"); head.Session == nil || head.Session.Turn != beside {
+		t.Fatalf("once the box's holder is over the next turn continues %+v, want %s still", head.Session, beside)
+	}
+	ends(next)
+	if row, found := e.archived("ana", base); found {
+		t.Errorf("the older box outlived the turns since: %+v", row)
+	}
+}
+
 // A BOX IS NAMED ONCE, AND ONLY FOR A SESSION ITS CONVERSATION KEEPS: a turn
 // whose row names no object, or another conversation, gets no archive, and a
 // second name of the same turn neither replaces nor adds one.
@@ -211,14 +253,14 @@ func TestASeatsBoxesAreHeldToItsBudgetOldestFirst(t *testing.T) {
 	}
 }
 
-// A SEALED BOX IS TAKEN BY THE LIVE TURN CONTINUING IT, and by no other while
-// that turn lives: a taker whose row holds another base, or a take naming an
-// object the row no longer names, writes nothing. A taker that ended without
-// releasing the box never finished its restore, so the next continuation takes
-// it over.
+// A SEALED BOX IS TAKEN BY THE LIVE TURN CONTINUING IT: a taker whose row holds
+// another base, or a take naming an object the row no longer names, writes
+// nothing. FROM THE HOLDER ITS LAUNCH READ AND NO OTHER: a turn whose take names the
+// one holding the box takes it over, though the log never heard that one end, and
+// one that read an earlier state of the row, late or beside another, writes nothing.
 //
-// Mutation: drop the base check, the holder's liveness check, or the object
-// match from takeArchive, and a case goes red.
+// Mutation: drop the base check, the object match or the holder from takeArchive,
+// and a case goes red.
 func TestASealedBoxIsTakenByTheLiveTurnContinuingIt(t *testing.T) {
 	t.Parallel()
 	e := newEstate(t)
@@ -245,14 +287,15 @@ func TestASealedBoxIsTakenByTheLiveTurnContinuingIt(t *testing.T) {
 	}
 	e.begin(beginning(e.head("ana", "chat:room"), "ana", "chat:room", second, ""))
 	if n := e.box(taking(box, second)); n != 0 {
-		t.Errorf("a second continuation took the box from a live taker (%d rows)", n)
+		t.Errorf("a take that read the box as nobody's took it from the turn holding it (%d rows)", n)
 	}
-	if row, _ := e.archived("ana", base); row.TakenBy != first {
-		t.Errorf("the box is taken by %q, want the first continuation", row.TakenBy)
+	over := taking(box, second)
+	over.Held = first
+	if n := e.box(over); n != 1 {
+		t.Errorf("the next continuation could not take over from the holder it names (%d rows)", n)
 	}
-	e.end(ending("ana", "chat:room", first, "", completed))
-	if n := e.box(taking(box, second)); n != 1 {
-		t.Errorf("the next continuation could not take over from a taker that ended (%d rows)", n)
+	if n := e.box(taking(box, first)); n != 0 {
+		t.Errorf("the earlier continuation took the box back from the later one (%d rows)", n)
 	}
 	if row, _ := e.archived("ana", base); row.TakenBy != second {
 		t.Errorf("the box is taken by %q, want the second continuation", row.TakenBy)
@@ -314,12 +357,12 @@ func TestASealedBoxCountsTheRestoresThatCameToNoJob(t *testing.T) {
 	}
 }
 
-// A RELEASE TAKES OFF ONLY THE BOX IT READ: one naming another object than the
-// row's writes nothing, so a release decided against an older archive never
-// removes the one named since.
+// A RELEASE TAKES OFF ONLY THE BOX IT READ, HELD AS IT READ IT: one naming another
+// object than the row's, or another holder, writes nothing, so a release that lands
+// late removes neither an archive named since nor one a later turn restores.
 //
-// Mutation: drop the object from releaseArchiveStatement's guard, and the
-// row goes.
+// Mutation: drop the object or the holder from releaseArchiveStatement's guard,
+// and the row goes.
 func TestABoxReleaseTakesOffOnlyTheBoxItRead(t *testing.T) {
 	t.Parallel()
 	e := newEstate(t)
@@ -332,7 +375,11 @@ func TestABoxReleaseTakesOffOnlyTheBoxItRead(t *testing.T) {
 	if n := e.box(release); n != 0 {
 		t.Errorf("a release of another object wrote %d rows", n)
 	}
-	release.Object = box.Object
+	release.Object, release.Held = box.Object, newTurn()
+	if n := e.box(release); n != 0 {
+		t.Errorf("a release of a box the turn it names does not hold wrote %d rows", n)
+	}
+	release.Held = ""
 	if n := e.box(release); n != 1 {
 		t.Errorf("the release of the box wrote %d rows, want 1", n)
 	}

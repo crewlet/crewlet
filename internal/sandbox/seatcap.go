@@ -543,8 +543,12 @@ func (c *Coordinator) readmitFreed(ctx context.Context, handle string) {
 // (internal/engine's intake), and answers how many. It lifts the hold
 // [Coordinator.HoldForAside] took WHATEVER THAT IS: the delivery that found the
 // list full may have waited by the choice now ended, though all the list holds
-// waits on a run. One that still waits takes the hold again.
+// waits on a run. One that still waits takes the hold again. None where this node does not
+// hold the seat, or the company no longer has it: its mail went with it.
 func (c *Coordinator) HandBack(ctx context.Context, handle, key string) (int, error) {
+	if _, held := c.leaseOf(handle); !held {
+		return 0, nil
+	}
 	return c.handBackBut(ctx, handle, key, nil)
 }
 
