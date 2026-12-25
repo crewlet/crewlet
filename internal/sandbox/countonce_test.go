@@ -1172,7 +1172,11 @@ func TestAReleaseALaterJobsTakesThePlaceOfLeavesNothingOutOnItsRun(t *testing.T)
 			wantSeatCounts(t, rig, "with the relaunched job's claim given back,",
 				"the relaunched job holding the seat", 1, 0)
 
+			// The failed resume's re-fire runs in the background, and is refused
+			// while its hold stands: past the hold it would take the claim
+			// this case's own delivery is to win.
 			rig.fireRetries()
+			rig.coordinator.inflight.Wait()
 			rig.resumer.failWith(nil)
 			rig.pastItsWait()
 			payload, ev = rig.completion("t1")

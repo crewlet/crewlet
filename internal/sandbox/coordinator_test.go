@@ -2600,7 +2600,7 @@ func (r *coordRig) withResumer(t *testing.T, resume Resumer) *Coordinator {
 		Lease:    leased(rigLease),
 		Audience: &audienceSpy{},
 		Queue:    r.queue, Pending: r.pending, Manager: r.manager,
-		Resume: resume, Account: r.accountant,
+		Resume: resume, Account: r.accountant, After: r.retries.after,
 	})
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)
@@ -2957,7 +2957,7 @@ func TestAChargeIsRecordedByTheWriteThatHandsTheClaimBack(t *testing.T) {
 		Lease:    leased(rigLease),
 		Audience: &audienceSpy{},
 		Queue:    rig.queue, Pending: onlyTheClaim{rig.pending}, Manager: rig.manager,
-		Resume: resumer, Account: rig.accountant,
+		Resume: resumer, Account: rig.accountant, After: rig.retries.after,
 	})
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)

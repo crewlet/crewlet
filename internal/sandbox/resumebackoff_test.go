@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -166,6 +168,138 @@ func TestAFailedResumesWaitOutlivesItsNode(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A STORE THAT DOES NOT ANSWER LOSES NO FAILED RESUME. It is an ordinary cause of
+// one, and then does not answer the claim's hand-back either: the completion is
+// spent, and its re-fires are refused while that release is owed. The keep alone
+// carries the job on once the store answers, with no new delivery and no poll,
+// once, within the slowest poll's interval.
+//
+// Mutation: drop the completion where a re-fire is refused for the owed release,
+// and nothing resumes the job; claim it past the release, and it is lost with it.
+func TestAFailedResumeIsMadeAgainByItselfOnceTheStoreAnswers(t *testing.T) {
+	t.Parallel()
+	for name, landed := range map[string]bool{
+		"the release never landed":              false,
+		"the release landed, its answer missed": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				rig, attempts := failingResume(t, errors.New("the store did not answer"), nil)
+				store := &unansweredRelease{silentStore: &silentStore{PendingStore: rig.pending}, landed: landed}
+				rig.coordinator.pending = store
+				timers := &dueTimers{rig: rig}
+				rig.coordinator.after = timers.after
+				var offered atomic.Int32
+				rig.coordinator.gate = func(ctx context.Context, _, _ string, _ ResumeRoute) (context.Context, func(), error) {
+					offered.Add(1)
+					return ctx, func() {}, nil
+				}
+				// THE STORE GOES OUT DURING THE RESUME, and fails it.
+				rig.resumer.during = func(context.Context, PendingRun) {
+					if attempts.Add(1) == 1 {
+						store.silence("ReleaseClaim", "Get")
+					}
+				}
+				spentByAFailedResume(t, rig.deliver(t))
+				rig.resumer.failWith(nil)
+
+				timers.pass(answerWaitBackstop + 10*time.Second)
+				if refires := offered.Load() - 1; refires < 2 {
+					t.Fatalf("the premise: %d re-fires while the store was silent, want two at least", refires)
+				}
+				if got := attempts.Load(); got != 1 {
+					t.Fatalf("%d attempts while the store was silent, want none past the first", got)
+				}
+				if failed := rig.failures(); len(failed) != 0 {
+					t.Fatalf("announced %+v for a job whose store only did not answer", failed)
+				}
+
+				store.answer()
+				timers.pass(answerWaitBackstop)
+				if calls := rig.resumer.calls(); len(calls) != 1 || !calls[0].Success {
+					t.Fatalf("the turn was carried on %d times within %v of the store answering, want once by itself",
+						len(calls), answerWaitBackstop)
+				}
+				rig.finished("t1")
+				timers.pass(4 * answerWaitBackstop)
+				if got := attempts.Load(); got != 2 {
+					t.Fatalf("%d attempts in all, want the one that failed and the one that carried the turn on", got)
+				}
+			})
+		})
+	}
+}
+
+// dueTimers runs what a rig's coordinator schedules when it is due on the rig's
+// clock, in order, where [scheduled] runs everything waiting at once.
+type dueTimers struct {
+	rig     *coordRig
+	mu      sync.Mutex
+	elapsed time.Duration
+	waiting []*dueTimer
+}
+
+type dueTimer struct {
+	at  time.Duration
+	run func()
+}
+
+func (d *dueTimers) after(wait time.Duration, run func()) func() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	timer := &dueTimer{at: d.elapsed + wait, run: run}
+	d.waiting = append(d.waiting, timer)
+	return func() bool { return d.take(timer) }
+}
+
+// take takes timer off those waiting, reporting whether it still was.
+func (d *dueTimers) take(timer *dueTimer) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	i := slices.Index(d.waiting, timer)
+	if i < 0 {
+		return false
+	}
+	d.waiting = slices.Delete(d.waiting, i, i+1)
+	return true
+}
+
+// next is the earliest timer due by end, nil for none.
+func (d *dueTimers) next(end time.Duration) *dueTimer {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var first *dueTimer
+	for _, timer := range d.waiting {
+		if timer.at <= end && (first == nil || timer.at < first.at) {
+			first = timer
+		}
+	}
+	return first
+}
+
+// pass lets the rig's clock run on by length, each timer run as it comes due and
+// what it started finished before the next. In a synctest bubble: a release still
+// owed is work in flight to the coordinator, whose own wait would never end.
+func (d *dueTimers) pass(length time.Duration) {
+	end := d.elapsed + length
+	for timer := d.next(end); timer != nil; timer = d.next(end) {
+		d.runTo(timer.at)
+		if d.take(timer) {
+			timer.run()
+			synctest.Wait()
+		}
+	}
+	d.runTo(end)
+}
+
+func (d *dueTimers) runTo(at time.Duration) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.rig.now = d.rig.now.Add(at - d.elapsed)
+	d.elapsed = at
 }
 
 // WHAT MAY HAVE CHANGED THE CAUSE ENDS THE WAIT: the signal a person resuming the

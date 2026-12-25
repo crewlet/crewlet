@@ -595,6 +595,7 @@ func TestARelaunchOnAnotherNodeAfterASiblingEndedContinuesTheFrozenBase(t *testi
 			Resume: resumer, Audience: &audienceSpy{},
 			Lease: leased(Fence{Owner: "node-b:1", Epoch: 2}), Node: "node-b",
 			Sessions: logbook, Keep: keep, Restore: logbook, SpoolDir: t.TempDir(),
+			After: rig.retries.after,
 		})
 		if err != nil {
 			t.Fatalf("NewCoordinator: %v", err)
