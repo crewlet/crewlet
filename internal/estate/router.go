@@ -1200,6 +1200,10 @@ type heard struct {
 	// for another request, or undecodable — and empty for a reply that
 	// verified, decoded and answers this request ([Envelopes.openReply]).
 	unbelieved string
+
+	// unserved is whether the request was handed to nobody
+	// ([queue.ErrNobodyServes]): the node ran nothing.
+	unserved bool
 }
 
 // answered reports a reply this node believes.
@@ -1218,6 +1222,15 @@ func (h heard) answered() bool { return h.replied && h.unbelieved == "" }
 // another request is what somebody would replay to run a once-write twice. Its
 // node is up, so not suspected, but recorded [walk.silent]: it may have run it.
 func (r *Router) unheard(ctx context.Context, spec *opSpec, node string, h heard, w *walk) error {
+	if h.unserved {
+		// HANDED NOTHING, IT RAN NOTHING, whatever the class: the walk goes on, as after
+		// a node that said so.
+		if ctx.Err() != nil {
+			return w.askFailed(spec, fmt.Errorf("estate: %s: %w", spec.name, ctx.Err()))
+		}
+		w.note("%s: no process of it takes requests now", node)
+		return nil
+	}
 	if h.replied {
 		log.WarnContext(ctx, "estate_reply_refused", "node", node, "op", spec.name,
 			"detail", h.unbelieved)
@@ -1434,7 +1447,7 @@ func (r *Router) floorsFor(spec *opSpec) []statelog.Position {
 // and bound to an id of its own, on its lane's subject, waiting budget. heard
 // says whether a reply came back and is believed; err only that the request
 // could not be made. A SILENT NODE IS SUSPECTED ([Router.markSuspect]) only
-// where its silence shows it gone rather than slow: nothing serves its subject,
+// where that shows it gone rather than slow: nothing serves its subject,
 // a budget of the router's own ran out ([errAttemptSpent]), or it stayed silent
 // a whole attempt of its class (whole); a caller that hung up says nothing about
 // it. A node that RESTARTED since its placement read it ran nothing and is no
@@ -1464,14 +1477,18 @@ func (r *Router) ask(ctx context.Context, node, owner, subject string, req reque
 		}
 		sent := r.now()
 		replies, err := r.queue.Ask(attempt, subject, sealed, 1)
-		if err != nil && !errors.Is(err, queue.ErrNobodyServes) {
+		if errors.Is(err, queue.ErrNobodyServes) && !followed {
+			// NOBODY WAS HANDED IT, so the node ran nothing, and is asked last from now on.
+			r.markSuspect(node)
+			return reply{}, heard{unserved: true}, nil
+		}
+		if err != nil {
 			// THE ASK COULD NOT BE MADE AT ALL: a queue that is not live,
 			// a request over the size limit.
 			return unsent(node, owner, followed, err)
 		}
 		if len(replies) == 0 {
-			if attempt.Err() == nil || errors.Is(context.Cause(attempt), errAttemptSpent) ||
-				r.now().Sub(sent) >= whole {
+			if errors.Is(context.Cause(attempt), errAttemptSpent) || r.now().Sub(sent) >= whole {
 				r.markSuspect(node)
 			}
 			return reply{}, heard{}, nil
