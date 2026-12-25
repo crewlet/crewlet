@@ -875,8 +875,9 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 // and the host's sweep has yet to delete, a kill of theirs refused within the last
 // [refusedOwedFor]. LISTED BY THE RUN THEY WERE MADE FOR, as the sweep lists them: a
 // box that only left files ([ErrBoxFilesLeft]) lost that record, and its bytes may
-// never leave. One with no kept record left is not counted: it went for want of space
-// ([closeKept]), or as the box's archive was named ([Coordinator.sealKept]).
+// never leave. One with no kept record left is not counted: dropped with no reason to
+// tell, or for want of space ([closeKept]), or as the box's archive was named
+// ([Coordinator.sealKept]).
 func owedBytes(ctx context.Context, keeper diskKeeper, records []KeptBox, now time.Time) int64 {
 	marked := map[string]int64{}
 	for _, r := range records {
