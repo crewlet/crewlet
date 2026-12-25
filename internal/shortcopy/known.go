@@ -258,7 +258,7 @@ func (r *record) noteOf(s Short, own map[string]streamCopy) known {
 func (r *record) rosterOf(stream string, members []peerID) roster {
 	out := roster{}
 	for _, m := range members {
-		out[m] = noted{Name: r.names[m], Copy: r.full[stream][m]}
+		out[m] = noted{Name: r.names[m], Copy: r.full[stream][m], Lack: r.lacked[pair{stream, m}]}
 	}
 	return out
 }
@@ -304,7 +304,7 @@ func (r *record) learn(stream string, members roster) {
 			r.names[member] = m.Name
 		}
 		if member != r.self {
-			r.full[stream][member] = m.Copy
+			r.weighed(pair{stream, member}, m.Copy, m.Lack)
 		}
 	}
 }

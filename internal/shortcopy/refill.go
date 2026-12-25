@@ -151,6 +151,9 @@ func (w *Watch) Refill(ctx context.Context, stopped func() ([]stoppedwrites.Stop
 		w.stopMending = stop
 		w.mending.Go(func() {
 			m := newMender(w)
+			w.judging.Lock()
+			w.mends = true // What a member that refills nothing judges, [Watch.tidy] does.
+			w.judging.Unlock()
 			tick := time.NewTicker(relookEvery)
 			defer tick.Stop()
 			for {
@@ -168,14 +171,7 @@ func (w *Watch) Refill(ctx context.Context, stopped func() ([]stoppedwrites.Stop
 // mend does what one tick finds to do: put a lowered stream's count back, judge
 // what is set aside, and take one short copy anew.
 func (m *mender) mend(ctx context.Context, now time.Time) {
-	if m.asks(len(m.w.Short()) > 0, now) {
-		asked := m.w.hear(ctx)
-		m.w.mu.Lock()
-		m.w.record.asked = asked
-		m.w.mu.Unlock()
-		now = time.Now()
-		m.heard = now
-	}
+	now = m.hears(ctx, len(m.w.Short()) > 0, now)
 	own, err := m.w.ownCopies()
 	if ctx.Err() != nil {
 		return
@@ -189,6 +185,37 @@ func (m *mender) mend(ctx context.Context, now time.Time) {
 	kept, err := m.keep(ctx, own, now)
 	m.halts(own, now)
 	m.takeNext(ctx, own, kept, err, now)
+}
+
+// hears asks everyone where it is time to ([mender.asks]), and answers what time it is then.
+func (m *mender) hears(ctx context.Context, short bool, now time.Time) time.Time {
+	if !m.asks(short, now) {
+		return now
+	}
+	asked := m.w.hear(ctx)
+	m.w.mu.Lock()
+	m.w.record.asked = asked
+	m.w.mu.Unlock()
+	m.heard = time.Now()
+	return m.heard
+}
+
+// tidies judges what is set aside on a member that refills nothing, as one does for as long as a
+// maintenance mode lasts: a copy that was on its way when it started gets whole all the same,
+// and nothing else ends its alarm.
+func (m *mender) tidies(ctx context.Context, now time.Time) {
+	m.w.judging.Lock()
+	defer m.w.judging.Unlock()
+	if m.w.mends || m.w.storeDir == "" {
+		return
+	}
+	now = m.hears(ctx, m.filling() != "", now)
+	own, err := m.w.ownCopies()
+	if err != nil || ctx.Err() != nil {
+		return
+	}
+	m.ends.next()
+	_, _ = m.keep(ctx, own, now) // It logs what it can't read, and tries again.
 }
 
 // halts notes which of the short streams take no writes now, and without whom.
@@ -512,7 +539,7 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 	if !ok || judge(mine, leader).missing == 0 {
 		return leader, "no member that holds more leads the stream"
 	}
-	short := []string{r.names.of(r.self)}
+	short := []peerID{r.self}
 	for _, member := range mine.members {
 		c := copies[member]
 		if member == r.self || member == leader.member {
@@ -522,7 +549,7 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 			return leader, r.names.member(member) + " holds messages the leader doesn't"
 		}
 		if judge(c, leader).missing > 0 {
-			short = append(short, r.names.of(member))
+			short = append(short, member)
 			continue
 		}
 		if ends.ahead(c, stream) {
@@ -530,12 +557,28 @@ func (r *record) spare(stream string, own map[string]streamCopy, ends ends, now 
 		}
 	}
 	if len(short) > 1 {
-		// Each of them says so, and names the same one.
-		slices.Sort(short)
-		return leader, "members " + words.And(short) + " have short copies: restart member " + short[0] +
+		names := make([]string, len(short))
+		slices.SortFunc(short, func(a, b peerID) int { return cmp.Compare(r.names.of(a), r.names.of(b)) })
+		for i, member := range short {
+			names[i] = r.names.of(member)
+		}
+		return leader, "members " + words.And(names) + " have short copies: restart member " + r.names.of(poorest(short, copies)) +
 			", which is then filled at its start, and no other until its copy is whole"
 	}
 	return leader, ""
+}
+
+// poorest is which of the members with short copies is restarted first. Each of them names the
+// same one, and THE ONE THAT THE OTHERS CAN DO WITHOUT: whoever stops a member asks first
+// whether another copy lacks what that one holds ([Watch.OthersLack]). So one that lacks what
+// another short one holds goes before it, and only where none does the first by name.
+func poorest(short []peerID, copies map[peerID]streamCopy) peerID {
+	for _, member := range short {
+		if !slices.ContainsFunc(short, func(other peerID) bool { return judge(copies[other], copies[member]).missing > 0 }) {
+			return member
+		}
+	}
+	return short[0]
 }
 
 // holdsUp is why member, whose copy is c, can't be left alone with the others, and whether

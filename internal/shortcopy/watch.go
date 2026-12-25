@@ -78,6 +78,10 @@ type Watch struct {
 	stopped     func() ([]stoppedwrites.Stop, error)
 	stopMending context.CancelFunc
 	mending     sync.WaitGroup
+	// judging is held for a judgement of what is set aside on a member that refills nothing,
+	// and mends whether this one does ([mender.tidies]).
+	judging sync.Mutex
+	mends   bool
 }
 
 // Start begins comparing the copies ns keeps under storeDir, over a connection to
@@ -184,16 +188,18 @@ func (w *Watch) remember() {
 	w.unnoted = err != nil
 }
 
-// tidy drops what was known of a copy that there is no more of, on every member, whether it
-// refills its copies or not: one that the group let go, or whose stream was deleted.
+// tidy judges what is set aside where nothing else does ([mender.tidies]). And it drops what was
+// known of a copy that there is no more of, on every member, whether it refills its copies or
+// not: one that the group let go, or whose stream was deleted.
 func (w *Watch) tidy(ctx context.Context) {
-	tick := time.NewTicker(relookEvery)
+	tick, m := time.NewTicker(relookEvery), newMender(w)
 	defer tick.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+			m.tidies(ctx, time.Now())
 			w.forgetGone(ctx, time.Now())
 		}
 	}
@@ -231,7 +237,7 @@ func (w *Watch) run(ctx context.Context) {
 		w.mu.Lock()
 		clear(w.record.heard)
 		w.mu.Unlock()
-		w.ask(everyServer)
+		w.askAll()
 		select {
 		case <-ctx.Done():
 			return
@@ -263,6 +269,16 @@ func (w *Watch) askEveryone() {
 	case w.wake <- struct{}{}:
 	default:
 	}
+}
+
+// askAll asks every member, once this one's own copies were read ([record.madeUp]).
+func (w *Watch) askAll() {
+	if before, err := w.ownCopies(); err == nil {
+		w.mu.Lock()
+		w.record.before = before
+		w.mu.Unlock()
+	}
+	w.ask(everyServer)
 }
 
 func (w *Watch) ask(subject string) {

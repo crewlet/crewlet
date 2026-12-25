@@ -143,8 +143,8 @@
 // whole. While the first one leaves, the second is one of the two that stay. Measured with
 // that one leading: a removal sent at once or 100 ms late cost nothing in twelve runs, and
 // one 450 ms late the only whole copy in three of six, where 30 of 70 messages were left in
-// all three. A restart of either heals both: it is filled at its start, and then the other
-// is refilled as above.
+// all three. A restart of one heals both: it is filled at its start, and then the other
+// is refilled as above. Both alarms name the one that holds less ([poorest]).
 //
 // A consumer made with a replica count of its own keeps one fewer afterwards where
 // the stream drops messages by its limits: the server lowers it with the stream's and
@@ -185,7 +185,9 @@
 //     in 128 streams of 128, and each write was confirmed after this member had stopped.
 //   - MESSAGES THAT THE LEADER LACKS, on another member or in this copy: the new one would
 //     be filled without them, and the short copy may be the fullest left. Its own count is a
-//     clean stop's, or after a crash the last look's. One without a count isn't emptied.
+//     clean stop's, or after a crash the last look's. One without a count isn't emptied, nor
+//     one whose count can't tell. NOT SEEN: a loss of the leader's since this member stopped
+//     that as many new messages have made up for.
 //
 // By raft's rule, not by a measurement: two logs that hold the same last entry of the same
 // term hold the same entries, and a vote forgotten in a term that has its leader elects
@@ -227,7 +229,9 @@
 // after its start, and in a fleet restarted one member after the other the last one that
 // holds a message could be gone by then. ONE JUDGEMENT FOR BOTH: the same counts decide, and
 // where they can't, what the last look that could tell found stands for the stop as for the
-// alarm.
+// alarm. On a stream that is always written few looks can, since this member's own copy is
+// read last. So one that has made up for what it lacked is told by an earlier look at this
+// member's ([record.madeUp]).
 //
 // # What it does not cover
 //
@@ -549,6 +553,10 @@ type record struct {
 	// full is how full each other member's copy is, by stream, by the notes of the last run
 	// where this one has not seen it ([record.weigh]).
 	full map[string]map[peerID]fullness
+	// lacked is what each copy that full calls lacking did lack, and before this member's
+	// copies as they were before the others were last asked ([record.madeUp]).
+	lacked map[pair]lack
+	before map[string]streamCopy
 	// fresh is when a stream's lead was won, or a member of it was last away, this
 	// one's own start included: for a lookEvery after, a copy may still be catching
 	// up, its counts open.
@@ -643,7 +651,7 @@ type consumer struct{ stream, name string }
 func newRecord(self string) *record {
 	return &record{self: idOf(self), names: names{idOf(self): self}, differs: map[pair]difference{}, handed: map[pair]handed{}, asks: map[string]int{},
 		groups: map[string][]peerID{}, heard: map[pair]bool{}, fresh: map[string]time.Time{},
-		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, moved: map[consumer]time.Time{}, said: map[peerID]report{}, held: map[string]string{},
+		judged: map[pair]bool{}, full: map[string]map[peerID]fullness{}, lacked: map[pair]lack{}, moved: map[consumer]time.Time{}, said: map[peerID]report{}, held: map[string]string{},
 		filling: map[string]Short{}, halted: map[string]lacks{}, unled: map[string]time.Time{},
 		known: map[string]known{}, mending: map[pair]time.Time{}, settled: settledFor}
 }
@@ -752,20 +760,57 @@ func (r *record) weigh(theirs map[string]streamCopy, now time.Time) {
 		if _, held := r.own[stream]; !held && !short {
 			continue
 		}
-		if r.full[stream] == nil {
-			r.full[stream] = map[peerID]fullness{}
-		}
-		full, is := r.full[stream], r.full[stream][c.member]
+		p := pair{stream, c.member}
 		switch {
 		case !short:
-			full[c.member] = fullnessOf(judge(c, r.own[stream]), is)
+			r.weighs(p, c, r.own[stream], r.before[stream])
 		case c.member == member:
-			full[c.member] = copyWhole
+			r.weighed(p, copyWhole, lack{})
 		case !r.away(member, now):
-			full[c.member] = fullnessOf(judge(c, r.said[member].copies[stream]), is)
-		case is == copyWhole && judge(r.own[stream], c) == verdict{compared: true}:
-			full[c.member] = copyUnseen // No fuller than a short one now.
+			fullest := r.said[member].copies[stream]
+			r.weighs(p, c, fullest, fullest)
+		case r.full[stream][c.member] == copyWhole && judge(r.own[stream], c) == verdict{compared: true}:
+			r.weighed(p, copyUnseen, lack{}) // No fuller than a short one now.
 		}
+	}
+}
+
+// weighs notes how full c, the copy p names, is held against the fullest one, before being an
+// earlier look at that one.
+func (r *record) weighs(p pair, c, fullest, before streamCopy) {
+	v, was := judge(c, fullest), r.full[p.stream][p.member]
+	is := fullnessOf(v, was)
+	if was == copyLacking && v.missing == 0 {
+		is = copyLacking
+		if r.madeUp(p, c, fullest) || r.madeUp(p, c, before) {
+			is = copyWhole
+		}
+	}
+	r.weighed(p, is, lackOf(v, fullest))
+}
+
+// madeUp is whether c, a copy that lacked messages when a look could last tell, has them now:
+// it holds as many as the fullest one did at the look other, and goes as far.
+//
+// OTHER MAY BE AN EARLIER LOOK, since where messages are always written none finds both at the
+// same end, and a refilled copy would go on being called short. But then FEWER WERE WRITTEN SINCE
+// THAN IT STILL LACKS, had nobody filled it: as many would make up for the loss by themselves.
+func (r *record) madeUp(p pair, c, other streamCopy) bool {
+	v := judge(c, other)
+	return v.compared && !v.open && v.missing == 0 && (c.last <= other.last || c.last-other.last < r.lacked[p].left(other))
+}
+
+// weighed notes how full the copy p names is, and what it lacks. One that is short, and lacks
+// nothing by a look that can't tell, lacks what it did.
+func (r *record) weighed(p pair, is fullness, lacks lack) {
+	if r.full[p.stream] == nil {
+		r.full[p.stream] = map[peerID]fullness{}
+	}
+	r.full[p.stream][p.member] = is
+	if is != copyLacking {
+		delete(r.lacked, p)
+	} else if lacks.Missing > 0 {
+		r.lacked[p] = lacks
 	}
 }
 
@@ -775,7 +820,9 @@ func (r *record) weighAnew(stream string) {
 	member, _ := r.fullest(stream)
 	for other, said := range r.said {
 		if c, holds := said.copies[stream]; holds && other != member && r.full[stream] != nil {
-			r.full[stream][other] = fullnessOf(judge(c, r.said[member].copies[stream]), copyUnseen)
+			fullest := r.said[member].copies[stream]
+			v := judge(c, fullest)
+			r.weighed(pair{stream, other}, fullnessOf(v, copyUnseen), lackOf(v, fullest))
 		}
 	}
 }
@@ -817,6 +864,7 @@ func (r *record) forget(own map[string]streamCopy) {
 		_, short := r.fullest(stream)
 		return !held && !short || held && before && is.group != was.group // Gone, or made anew.
 	})
+	maps.DeleteFunc(r.lacked, func(p pair, _ lack) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool {
 		members := own[p.stream].members
 		return len(members) > 0 && !slices.Contains(members, p.member)

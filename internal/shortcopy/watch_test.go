@@ -1,7 +1,9 @@
 package shortcopy
 
 import (
+	"context"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -127,6 +129,33 @@ func TestAServerThatJoinsIsAskedAtOnce(t *testing.T) {
 		if asked != c.want {
 			t.Errorf("%s: asked at once %t, want %t", name, asked, c.want)
 		}
+	}
+}
+
+// THIS MEMBER'S COPIES ARE READ BEFORE THE OTHERS ARE ASKED, each time everyone is: what one of them
+// answers then is held against a look that is older than its own ([record.madeUp]).
+func TestTheOwnCopiesAreReadBeforeTheOthersAreAsked(t *testing.T) {
+	t.Parallel()
+	w := (&groupOfThree{}).watch(t)
+	var reads atomic.Uint64
+	w.ns = ownCopyNow(func() *streamCopy { n := reads.Add(1); return new(held("a", n, 1, n)) })
+	w.system, w.answers, w.wake = w.engine, w.engine.NewInbox(), make(chan struct{}, 1)
+	asked := make(chan uint64, 2)
+	if _, err := w.engine.Subscribe(everyServer, func(*nats.Msg) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		asked <- w.record.before["S"].msgs
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	go w.run(ctx)
+	for want := range uint64(2) {
+		if got := <-asked; got != want+1 {
+			t.Errorf("question %d is held against read %d of this member's copies, want %d", want+1, got, want+1)
+		}
+		w.askEveryone()
 	}
 }
 

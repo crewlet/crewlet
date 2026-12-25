@@ -183,12 +183,19 @@ func bucketOfClaims(t *testing.T, api jetstream.JetStream, bucket string, claims
 			t.Fatalf("claim %d: %v", i, err)
 		}
 	}
+	fillBlocks(t, kv)
+	return kv
+}
+
+// fillBlocks writes to thirty keys of a bucket until what comes next is in another block file, and
+// nothing but claims is left in the ones before.
+func fillBlocks(t *testing.T, kv jetstream.KeyValue) {
+	t.Helper()
 	for i := range 90 {
 		if _, err := kv.Put(t.Context(), fmt.Sprint("busy", i%30), bytes.Repeat([]byte("b"), 100<<10)); err != nil {
 			t.Fatalf("fill the bucket: %v", err)
 		}
 	}
-	return kv
 }
 
 // restartShort restarts a member whose copies of the streams lose their first block file.
@@ -200,10 +207,19 @@ func bucketOfClaims(t *testing.T, api jetstream.JetStream, bucket string, claims
 // away is given the short one's state.
 func restartShort(t *testing.T, c *Cluster, api jetstream.JetStream, member int, streams ...string) {
 	t.Helper()
+	restartWithout(t, c, api, member, 1, streams...)
+}
+
+// restartWithout is [restartShort] for a member that loses the first files block files.
+func restartWithout(t *testing.T, c *Cluster, api jetstream.JetStream, member, files int, streams ...string) {
+	t.Helper()
 	dir := c.Configs[member].StoreDir
 	stopEmptied(t, c, api, member, streams...)
 	for _, stream := range streams {
 		brokertest.LoseBlock(t, dir, stream, 1)
+		for range files - 1 {
+			removeFirstBlock(t, c, member, stream)
+		}
 	}
 	// As after a crash: told by the stop's list of the lost file, the start would have the
 	// copy filled at once.

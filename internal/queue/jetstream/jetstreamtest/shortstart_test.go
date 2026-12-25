@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,19 +23,27 @@ import (
 )
 
 // ONE RESTART HEALS TWO SHORT COPIES. While both members run, neither copy is refilled, since
-// the other is one of the two that would stay. Restarted, one of them starts empty and is
-// filled by the whole member, with its alarm raised from the first moment on; then the other
-// is refilled with nothing restarted. Each of the three leads afterwards, and every claim is
-// still held.
+// the other is one of the two that would stay. Both alarms name the member that holds less,
+// though it comes second by name, and that one may stop: no other lacks anything of its copy.
+// Restarted, it starts empty and is filled by the whole member, with its alarm raised from the
+// first moment on; then the other is refilled with nothing restarted. Each of the three leads
+// afterwards, and every claim is still held.
 //
 // NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
 //
-// Mutation: empty nothing in shortcopy's fill, and both stay short.
+// Mutation: empty nothing in shortcopy's fill, and both stay short; or name the first by name.
 func TestOneRestartHealsTwoShortCopies(t *testing.T) {
-	const bucket, stream, claims, whole, one, two = "healed_claims", "KV_healed_claims", 50, 0, 1, 2
+	const bucket, stream, claims, whole, fuller, poorer = "healed_claims", "KV_healed_claims", 50, 0, 1, 2
 	c := StartCluster(t, 3, js.Config{SyncAlways: true, RefillSettled: time.Second})
 	conn, api := memberAPI(t, c, whole)
 	kv := bucketOfClaims(t, api, bucket, claims)
+	late := []string{"late0", "late1", "late2"} // In the next block file.
+	for _, key := range late {
+		if _, err := kv.Create(t.Context(), key, []byte("node-a")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fillBlocks(t, kv)
 	deadline := time.After(6 * time.Minute)        //fixedwait:liveness
 	look := time.NewTicker(500 * time.Millisecond) //fixedwait:liveness
 	defer look.Stop()
@@ -62,9 +71,9 @@ func TestOneRestartHealsTwoShortCopies(t *testing.T) {
 		queues[member] = c.Client(t, member)
 	}
 	client(whole)
-	for _, member := range []int{one, two} {
+	for _, member := range []int{fuller, poorer} {
 		lead(whole)
-		restartShort(t, c, api, member, stream)
+		restartWithout(t, c, api, member, member, stream) // One file, then two.
 		client(member)
 	}
 	for _, q := range queues {
@@ -76,27 +85,36 @@ func TestOneRestartHealsTwoShortCopies(t *testing.T) {
 			return len(short) == 1 && strings.Contains(short[0].Refill, what)
 		}
 	}
-	for _, member := range []int{one, two} {
-		await(fmt.Sprintf("member %d to say that the other is short too", member), says(member, "have short copies: restart member "+c.Configs[one].ServerName))
+	name := func(member int) string { return c.Configs[member].ServerName }
+	for _, member := range []int{fuller, poorer} {
+		await(fmt.Sprintf("member %d to say that the other is short too", member), says(member, "have short copies: restart member "+name(poorer)))
+	}
+	for member, want := range map[int]map[string][]string{poorer: {}, fuller: {stream: {name(poorer)}}} {
+		if lacking, silent, err := queues[member].OthersLack(t.Context()); err != nil || len(silent) > 0 || !maps.EqualFunc(lacking, want, slices.Equal) {
+			t.Errorf("before it stops, member %d finds that the others lack %v (%v), with no answer from %v; want %v", member, lacking, err, silent, want)
+		}
 	}
 
-	c.StopMember(one)
-	c.restartServer(t, one)
-	if short := c.Servers[one].ShortCopies(); len(short) != 1 || !strings.HasPrefix(short[0].Refill, "being refilled since") {
+	c.StopMember(poorer)
+	c.restartServer(t, poorer)
+	if short := c.Servers[poorer].ShortCopies(); len(short) != 1 || !strings.HasPrefix(short[0].Refill, "being refilled since") {
 		t.Errorf("the member has just started with an empty copy, and its alarm says %+v", short)
 	}
-	client(one)
-	queues[one].RefillShortCopies(t.Context())
-	for _, member := range []int{one, two} {
+	client(poorer)
+	queues[poorer].RefillShortCopies(t.Context())
+	for _, member := range []int{poorer, fuller} {
 		await(fmt.Sprintf("member %d's copy to be whole", member), func() bool { return len(queues[member].ShortCopies()) == 0 })
 		if kept := setAsideOf(t, c, member, stream); len(kept) == 0 {
 			t.Errorf("member %d's copy is whole, and nothing of the old one was kept", member)
 		}
 	}
-	for _, member := range []int{one, two, whole} {
+	held := late
+	for i := range claims {
+		held = append(held, fmt.Sprint("claim", i))
+	}
+	for _, member := range []int{poorer, fuller, whole} {
 		lead(member)
-		for i := range claims {
-			key := fmt.Sprint("claim", i)
+		for _, key := range held {
 			if _, err := kv.Create(t.Context(), key, []byte("node-b")); !errors.Is(err, jetstream.ErrKeyExists) {
 				t.Fatalf("with member %d leading, a create over the held %s answers %v, want %v", member, key, err, jetstream.ErrKeyExists)
 			}

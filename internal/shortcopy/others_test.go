@@ -51,6 +51,7 @@ func answering(t *testing.T, mine func(after time.Duration) streamCopy, says fun
 				return
 			case <-w.wake:
 			}
+			own := mine(time.Since(began))
 			w.mu.Lock()
 			for member, said := range says(time.Since(began)) {
 				if said.off {
@@ -58,6 +59,7 @@ func answering(t *testing.T, mine func(after time.Duration) streamCopy, says fun
 					continue
 				}
 				r.hears(idOf(member), "", said.copies, time.Now())
+				r.look(map[string]streamCopy{"S": own}, said.copies, time.Now())
 			}
 			w.mu.Unlock()
 		}
@@ -70,11 +72,12 @@ func answering(t *testing.T, mine func(after time.Duration) streamCopy, says fun
 // whole copies differ for a moment while a message is dropped. This member's own copy
 // proves nothing where it is the shorter one, or is behind and holds what the stream has
 // dropped since. One known by its peer id alone is called by that. Where no look can tell, a
-// copy seen lacking before still is, for as long as the alarm has this member left alone.
+// copy seen lacking before still is, for as long as the alarm has this member left alone: until
+// it has made up for what it lacked, which an earlier look here tells.
 //
 // Mutation: count the first look; count a copy here that is behind; forget what was seen
-// before; let an open count end what was found; look the other way round; or begin a look past
-// the three seconds.
+// before, or never forget it; let an open count end what was found; look the other way round;
+// or begin a look past the three seconds.
 func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 	t.Parallel()
 	whole := func(member string) streamCopy { return held(member, 266, 1, 266) }
@@ -98,7 +101,10 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		says func(after time.Duration) map[string]report
 		// before is how c's copy compared at the last look that could tell, and short that
 		// this member's own was short then.
+		// It lacked as many, and asked is this member's copy as the others were asked.
 		before fullness
+		lacked lack
+		asked  streamCopy
 		short  bool
 		lacks  []string
 		silent []string
@@ -146,6 +152,13 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 				}
 				return map[string]report{"b": said(b), "c": said(c)}
 			}, within: 3 * time.Second},
+		"one filled again, of a stream that is always written": {before: copyLacking, lacked: lack{69, 266, 266}, asked: whole("a"),
+			mine: func(time.Duration) streamCopy { return held("a", 290, 1, 290) },
+			says: always(said(held("b", 278, 1, 278)), said(held("c", 278, 1, 278)))},
+		// It took on the twelve since it was asked, and still lacks the five.
+		"one that lacks fewer than are written meanwhile": {before: copyLacking, lacked: lack{5, 266, 266}, asked: whole("a"),
+			mine: func(time.Duration) streamCopy { return held("a", 278, 1, 286) },
+			says: always(said(held("b", 278, 1, 278)), said(held("c", 273, 6, 278))), lacks: []string{"c"}, within: 3 * time.Second},
 		"one that was whole, and no look can tell now": {before: copyWhole,
 			says: always(said(whole("b")), said(held("c", 200, 1, 200)))},
 		"one that lacked what this one lacked too": {before: copyLacking, short: true,
@@ -188,7 +201,8 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 					tc.mine = func(time.Duration) streamCopy { return whole("a") }
 				}
 				w, began := answering(t, tc.mine, tc.says), time.Now()
-				w.record.full["S"] = map[peerID]fullness{idOf("c"): tc.before}
+				w.record.weighed(pair{"S", idOf("c")}, tc.before, tc.lacked)
+				w.record.before = map[string]streamCopy{"S": tc.asked}
 				if tc.short {
 					w.record.differs[pair{"S", idOf("b")}] = difference{missing: 1}
 				}
