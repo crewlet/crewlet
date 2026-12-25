@@ -107,7 +107,7 @@ func (g BoxGit) Launch(run map[string]string) (LaunchEnv, error) {
 	if err != nil {
 		return LaunchEnv{}, err
 	}
-	return LaunchEnv{Env: env, GitAccess: g.Token, GitOwn: own}, nil
+	return LaunchEnv{Env: env, GitAccess: g.Token, GitOwn: own, Over: g.Env}, nil
 }
 
 // Env is the box's git environment over run, the run environment assembled

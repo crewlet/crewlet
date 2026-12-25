@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -425,7 +424,7 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 		runner, _, reverted, err = revertTaken(ctx, m, req.Spec.Harness, box, row.MemoryLaunch, "")
 	}
 	if err == nil {
-		err = setUpTaken(ctx, box, slices.Concat(credentials, rest[prefix:]), req.Spec.Env)
+		err = setUpTakenAnew(ctx, box, req.Spec, credentials, rest, prefix)
 	}
 	if err != nil {
 		if box != nil {

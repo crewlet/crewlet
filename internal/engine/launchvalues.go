@@ -36,6 +36,24 @@ type launchValues struct {
 
 	// declared is the layers the launch's environment resolves ([declaredEnv]).
 	declared map[string]declaredLayer
+
+	// names is every variable the launch reads ([launchNames]).
+	names map[string]bool
+}
+
+// issued is every variable the launch reads that an integration issues, or
+// would, to what it issued: "" for none.
+func (v launchValues) issued() map[string]string {
+	if v.mint == nil {
+		return nil
+	}
+	out := map[string]string{}
+	for t := v.mint.token; t != nil; t = t.next {
+		if v.names[t.name] {
+			out[t.name] = v.env.Lookup(t.name)
+		}
+	}
+	return out
 }
 
 // launchValues is a launch of seat under c, read right before its box is made,
@@ -56,6 +74,21 @@ func (e *Engine) launchValues(ctx context.Context, c, now *Company, seat *org.Ro
 		return launchValues{env: e.resolver(), declared: declared}
 	}
 	names := launchNames(c, seat, settings, defaults, boxDefaults, declared)
+	env, mint := e.launchMint(ctx, c, now, seat, names)
+	if mint.withdrawn != nil {
+		// ANSWERED WITH NOTHING, in front of every source: a value the store or
+		// the environment still holds under the name is not the seat's either.
+		env = env.Trying(mint.withdrawn)
+	}
+	return launchValues{env: env, mint: mint, declared: declared, names: names}
+}
+
+// launchMint issues whatever of names an integration issues seat under now, the
+// running company, or c where there is none: the seat's resolution, and what its
+// values wait for, those of names it may no longer have among it.
+func (e *Engine) launchMint(ctx context.Context, c, now *Company, seat *org.Role,
+	names map[string]bool) (*config.Resolver, *seatMint) {
+
 	holder := seat
 	var withdrawn map[string]string
 	var moved map[string]bool
@@ -84,13 +117,94 @@ func (e *Engine) launchValues(ctx context.Context, c, now *Company, seat *org.Ro
 		}
 	}
 	issuing.Wait()
-	if withdrawn != nil {
-		// ANSWERED WITH NOTHING, in front of every source: a value the store or
-		// the environment still holds under the name is not the seat's either.
-		env = env.Trying(withdrawn)
+	return env, &seatMint{kinds: e.mintedFor(now, seat.Handle()), token: tokens,
+		withdrawn: withdrawn, moved: moved}
+}
+
+// launchRenewal reads anew what of one launch's values an integration issues
+// ([sandbox.Given.Renew]), everything else as the launch first read it. Asked by
+// one goroutine at a time.
+type launchRenewal struct {
+	e    *Engine
+	c    *Company
+	seat *org.Role
+
+	// first is the launch's own read, and held every variable of it to its value
+	// as last read, "" for none.
+	first launchValues
+	held  map[string]string
+
+	// given is what the box is given of values.
+	given func(ctx context.Context, values launchValues) sandbox.Given
+}
+
+// renewalOf is the renewal of first, nil where nothing it reads is issued.
+func (e *Engine) renewalOf(c *Company, seat *org.Role, first launchValues,
+	given func(ctx context.Context, values launchValues) sandbox.Given) *launchRenewal {
+
+	if len(first.issued()) == 0 {
+		return nil
 	}
-	return launchValues{env: env, mint: &seatMint{kinds: e.mintedFor(now, seat.Handle()), token: tokens,
-		withdrawn: withdrawn, moved: moved}, declared: declared}
+	held := make(map[string]string, len(first.names))
+	for name := range first.names {
+		held[name] = first.env.Lookup(name)
+	}
+	return &launchRenewal{e: e, c: c, seat: seat, first: first, held: held, given: given}
+}
+
+// read is [sandbox.Given.Renew].
+//
+// NO ANSWER AND A NO ARE TWO ANSWERS. An issue a wait clears (its vendor not
+// reached, a throttle, this read's own bound) leaves the value read before,
+// which may still have life in it. One that is refused, and a variable the
+// running company no longer issues or reads, is a credential the seat does not
+// have: its old value goes no further, in any variable, file or server.
+func (r *launchRenewal) read(ctx context.Context) sandbox.Given {
+	env, mint := r.e.launchMint(ctx, r.c, r.e.Company(), r.seat, r.first.names)
+	var gone, unanswered []string
+	for name := range r.first.issued() {
+		value, answered := r.issuedNow(env, mint, name)
+		switch {
+		case !answered:
+			unanswered = append(unanswered, name)
+			continue
+		case value == "" && r.held[name] != "":
+			gone = append(gone, name)
+		}
+		r.held[name] = value
+	}
+	slices.Sort(gone)
+	slices.Sort(unanswered)
+	attrs := []any{"seat", r.seat.Handle()}
+	if gone != nil {
+		log.WarnContext(ctx, "sandbox_credential_gone_as_box_started", append(attrs, "variables", gone,
+			"detail", "the agent had these as its run was launched and no longer has them now that its box "+
+				"runs: the run goes on without them")...)
+	}
+	if unanswered != nil {
+		log.InfoContext(ctx, "sandbox_credential_not_renewed", append(attrs, "variables", unanswered,
+			"detail", "nobody answered for these now that the box runs: the run goes on with what was "+
+				"issued as it was launched, if anything")...)
+	}
+	return r.given(ctx, launchValues{env: env.Trying(r.held), mint: mint, declared: r.first.declared,
+		names: r.first.names})
+}
+
+// issuedNow is name's value over env and mint, a read made now, "" for a
+// credential the seat does not have, and whether anybody answered.
+func (r *launchRenewal) issuedNow(env *config.Resolver, mint *seatMint, name string) (value string, answered bool) {
+	if mint.took(name) {
+		return "", true
+	}
+	if t := mint.token.link(name); t != nil && t.issue != nil {
+		if _, ok := t.Lookup(name); !ok {
+			if _, passes := t.refusal(); passes {
+				return "", false
+			}
+		}
+	}
+	// NOT ISSUED, it is whatever else answers the name, as at the first read.
+	return env.Lookup(name), true
 }
 
 // namesNow is [launchNames] of seat as c configures it, none for a seat c does
@@ -256,10 +370,16 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 	}
 	values := e.launchValues(ctx, c, now, seat, settings, defaults, boxDefaults, declared)
 
-	own := e.runEnvironment(ctx, c, seat, settings, defaults, boxDefaults, values)
+	// assembled is what the box is given of values but its servers.
+	assembled := func(ctx context.Context, values launchValues) (runEnv, executorEnv, sandbox.Given) {
+		own := e.runEnvironment(ctx, c, seat, settings, defaults, boxDefaults, values)
+		run := newExecutorEnv(entry, own)
+		// WHAT OF IT IS A CREDENTIAL, which only this side can tell.
+		return own, run, sandbox.Given{Env: run.env, Setup: own.setup, Secrets: launchSecrets(entry, own, run.env)}
+	}
+	own, run, given := assembled(ctx, values)
 	own.logGap(ctx, handle, "the run starts without them")
 	own.logFacts(ctx, handle)
-	run := newExecutorEnv(entry, own)
 	if len(run.withheld) > 0 {
 		log.WarnContext(ctx, "sandbox_credential_withheld", "seat", handle, "variables", run.withheld,
 			"detail", "the run's harness signs in by these names, so the agent's own integration "+
@@ -278,18 +398,29 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 	// a scoped MCP server is a credential the box holds, and the bridge is the
 	// seat's engine-side surface (its colleagues, its channels, its memory,
 	// its submission).
-	var servers map[string]sandbox.MCPServer
 	if settings != nil {
-		servers = e.boxServers(ctx, c, seat, settings, values)
+		given.MCPServers = e.boxServers(ctx, c, seat, settings, values)
 	}
-	return sandbox.Given{
-		Env: run.env, Setup: own.setup, HomePaths: run.homePaths,
-		MCPServers: servers, MCPTools: boxServersListed(surface, servers),
-		// WHAT OF IT IS A CREDENTIAL, which only this side can tell.
-		Secrets: launchSecrets(entry, own, run.env),
-		// AND WHAT THE RUN SIGNS IN AS, of the entry whose credentials these are.
-		SignInID:  signIn,
-		NoLogin:   run.signIn.replacesLogin(),
-		EntryVars: run.entryVars,
-	}, nil
+	given.HomePaths, given.MCPTools = run.homePaths, boxServersListed(surface, given.MCPServers)
+	// AND WHAT THE RUN SIGNS IN AS, of the entry whose credentials these are.
+	given.SignInID, given.NoLogin, given.EntryVars = signIn, run.signIn.replacesLogin(), run.entryVars
+	given.Issued = slices.Collect(maps.Values(values.issued()))
+	servers := given.MCPServers
+	if renewal := e.renewalOf(c, seat, values, func(ctx context.Context, values launchValues) sandbox.Given {
+		_, _, again := assembled(ctx, values)
+		if settings != nil {
+			// ONLY A SERVER THE BOX WAS TO HAVE is said to be withheld now.
+			var withheld []*credentialMissing
+			again.MCPServers, withheld = e.boxServersOf(ctx, c, seat, settings, values)
+			e.sayServersWithheld(ctx, seat, slices.DeleteFunc(withheld, func(m *credentialMissing) bool {
+				_, had := servers[m.server]
+				return !had
+			}))
+			servers = again.MCPServers
+		}
+		return again
+	}); renewal != nil {
+		given.Renew = renewal.read
+	}
+	return given, nil
 }

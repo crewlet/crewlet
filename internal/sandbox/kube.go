@@ -325,7 +325,7 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: name, UID: made.UID}},
 		},
 		Type: corev1.SecretTypeOpaque, Immutable: &immutable,
-		Data: map[string][]byte{kubeEnvKey: []byte(kubeExports(name, spec.Env))},
+		Data: map[string][]byte{kubeEnvKey: []byte(kubeExports(name, spec.boxEnv()))},
 	})
 	if err != nil {
 		return nil, kubeRefusal(ctx, "store the box's Secret", err)

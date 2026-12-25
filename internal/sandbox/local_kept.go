@@ -295,10 +295,10 @@ func (l *Local) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, 
 	}
 	touchAlive(layout)
 	if l.opts.Placement == Direct {
-		return &directBox{layout: layout, env: spec.Env, credentials: seeded}, executorkeep.BoxInPlace, nil
+		return &directBox{layout: layout, env: spec.boxEnv(), credentials: seeded}, executorkeep.BoxInPlace, nil
 	}
-	box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(kept.Box), env: spec.Env,
-		credentials: seeded, secrets: spec.Secrets}
+	box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(kept.Box), env: spec.boxEnv(),
+		credentials: seeded, secrets: spec.handedNow()}
 	box.sweepEnvFiles()
 	image := kept.ImageID
 	if image == "" {

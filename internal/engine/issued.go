@@ -148,8 +148,8 @@ const (
 	// never carries one past its expiry.
 	toolTokenLife = 10 * time.Minute
 
-	// runTokenLife is what an executor's environment is given at launch,
-	// fixed when its box starts: the most an hour-long credential can promise
+	// runTokenLife is what an executor's environment is given at launch, for
+	// its setup and for its job ([launchRenewal]), fixed as each starts: the most an hour-long credential can promise
 	// while one issue still serves the next ten minutes' launches. A longer
 	// run reads it through a file the poll keeps.
 	runTokenLife = 50 * time.Minute

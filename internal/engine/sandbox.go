@@ -2791,11 +2791,25 @@ func boxHolds(server *config.MCPServer, seat *org.Role) *serverHeld {
 func (e *Engine) boxServers(
 	ctx context.Context, c *Company, seat *org.Role, settings *org.RoleSandbox, values launchValues,
 ) map[string]sandbox.MCPServer {
+	servers, withheld := e.boxServersOf(ctx, c, seat, settings, values)
+	e.sayServersWithheld(ctx, seat, withheld)
+	return servers
+}
+
+// boxServersOf is [Engine.boxServers] and the servers it withholds, unsaid.
+func (e *Engine) boxServersOf(
+	ctx context.Context, c *Company, seat *org.Role, settings *org.RoleSandbox, values launchValues,
+) (map[string]sandbox.MCPServer, []*credentialMissing) {
 	servers, withheld := sandboxMCP(ctx, values.env, c, seat, settings, values.mint)
 	// A SERVER A TOOL OF WHICH CHANGED is not the box's either (ADR-0078):
 	// the run's facts at launch, not the configuration's, so outside
 	// sandboxMCP, which decides from the revision alone.
-	servers = e.withoutChangedServers(ctx, seat.Handle(), servers)
+	return e.withoutChangedServers(ctx, seat.Handle(), servers), withheld
+}
+
+// sayServersWithheld writes a line for each of withheld, the servers seat's box
+// goes without for their credentials.
+func (e *Engine) sayServersWithheld(ctx context.Context, seat *org.Role, withheld []*credentialMissing) {
 	states := e.mintingStates(ctx, withheld)
 	for _, missing := range withheld {
 		missing = missing.judged(states)
@@ -2814,7 +2828,6 @@ func (e *Engine) boxServers(
 		log.Log(ctx, level, "sandbox_mcp_server_withheld", append(attrs,
 			"detail", "the harness is not given this server: "+missing.reason())...)
 	}
-	return servers
 }
 
 // pauseTTL reads the seat's override, distinguishing "inherit" from "never".

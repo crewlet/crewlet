@@ -678,14 +678,18 @@ func (m *Manager) provision(ctx context.Context, spec Spec, setup []SetupStep, r
 		return nil, err
 	}
 	var box Sandbox
+	still := func(setup []SetupStep) []SetupStep { return setup }
 	if homes, ok := provider.(homeProvider); ok && runner != nil {
 		// A RUN'S BOX MAY START FROM ITS NODE'S CACHED HOME, holding the
 		// first cached of the steps that are not the launch's credentials;
 		// those go first and the rest after, as they would have run.
-		credentials, rest := splitCredentials(setup)
+		_, rest := splitCredentials(setup)
 		var cached int
 		box, cached, err = homes.CreateProvisioned(ctx, spec, rest)
-		setup = slices.Concat(credentials, rest[cached:])
+		still = func(setup []SetupStep) []SetupStep {
+			credentials, rest := splitCredentials(setup)
+			return slices.Concat(credentials, rest[cached:])
+		}
 	} else {
 		box, err = provider.Create(ctx, spec)
 	}
@@ -703,7 +707,18 @@ func (m *Manager) provision(ctx context.Context, spec Spec, setup []SetupStep, r
 			return nil, err
 		}
 	}
-	if err := ApplySetup(ctx, box, setup, spec.Env); err != nil {
+	// WITH ITS CREDENTIALS READ ANEW, now that the box runs: a cell may have taken
+	// longer to start it than one lasts.
+	env := spec.Env
+	if spec.Renewing != nil && len(setup) > 0 {
+		if setup, env, err = spec.Renewing(ctx); err != nil {
+			stopKeepalive()
+			m.discard(ctx, box)
+			return nil, err
+		}
+	}
+	setup = still(setup)
+	if err := ApplySetup(ctx, box, setup, env); err != nil {
 		stopKeepalive()
 		// Apart from an install failure: this one is the operator's config,
 		// or the box's git.

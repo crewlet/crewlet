@@ -28,6 +28,38 @@ func TestTheRunsEnvironmentReachesEveryCommandAsWritten(t *testing.T) {
 	}
 }
 
+// A KUBERNETES BOX'S SECRET NAMES NO CREDENTIAL ISSUED FOR A WHILE: written before the pod
+// is ready and never again, it would hand a command one long over. The home's setup key
+// is the one that a launch reading the whole environment makes.
+//
+// Mutations, each red: store the whole environment; key the home by what is stored.
+func TestAKubernetesBoxsSecretHoldsNoIssuedCredential(t *testing.T) {
+	t.Parallel()
+	f := newKube(t)
+	env := map[string]string{"MODE": "strict", "TOOL_TOKEN": "first-token"}
+	box := f.kubeBox(t, sandbox.Spec{Env: env, Issued: []string{"TOOL_TOKEN"}})
+	const ask = `printf '%s|%s' "$MODE" "${TOOL_TOKEN-none}"`
+	for want, handed := range map[string]map[string]string{"strict|none": nil,
+		"strict|second-token": {"TOOL_TOKEN": "second-token"}} {
+		res, err := box.Exec(t.Context(), ask, sandbox.ExecOptions{Env: handed})
+		if err != nil || res.Stdout != want {
+			t.Errorf("a command handed %v saw %q (%v), want %q", handed, res.Stdout, err, want)
+		}
+	}
+	homes, steps := newKeptKube(t).homes(t, "f1eet/node-1"), []sandbox.SetupStep{{Name: "tools", Commands: []string{"echo tools"}}}
+	whole, _, err := homes.SetupKey(t.Context(), sandbox.Spec{Env: env}, steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key, _, err := homes.SetupKey(t.Context(), sandbox.Spec{Env: env, Issued: []string{"TOOL_TOKEN"}}, steps); err != nil || key != whole {
+		t.Errorf("the home's setup key is %q (%v), want %q as before", key, err, whole)
+	}
+	if key, _, err := homes.SetupKey(t.Context(), sandbox.Spec{Env: env, Issued: []string{"TOOL_TOKEN"}},
+		[]sandbox.SetupStep{{Name: "tools", Commands: []string{"echo tools v2"}}}); err != nil || key == whole {
+		t.Errorf("a changed step keys the home %q (%v), want another key", key, err)
+	}
+}
+
 // A WRITE REFUSES A TARGET THAT IS NO REGULAR FILE and leaves it as it was: a
 // directory, and a symbolic link, whose target a rename would never reach.
 //

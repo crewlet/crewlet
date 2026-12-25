@@ -1646,7 +1646,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 
 	if l.opts.Placement == Direct {
 		localLog.Info("local_sandbox_created", "sandbox_id", id, "placement", string(Direct), "home", layout.home())
-		return &directBox{layout: layout, env: spec.Env, credentials: seeded}, nil
+		return &directBox{layout: layout, env: spec.boxEnv(), credentials: seeded}, nil
 	}
 
 	name := l.containerName(id)
@@ -1680,7 +1680,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 	}
 	box := &containerBox{
 		layout: layout, cli: l.cli, container: name,
-		env: spec.Env, credentials: seeded, secrets: spec.Secrets,
+		env: spec.boxEnv(), credentials: seeded, secrets: spec.handedNow(),
 	}
 	// PROVEN BEFORE THE BOX IS HANDED OUT. Both properties this mode rests
 	// on fail silently and only much later — see verifyMount — so the box is

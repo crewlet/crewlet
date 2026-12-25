@@ -68,7 +68,7 @@ esac
 		t.Fatal(err)
 	}
 	return local, &containerBox{layout: layout, cli: local.cli, container: local.containerName(id),
-		secrets: []string{landedToken}}, func() []string {
+		secrets: func() []string { return []string{landedToken} }}, func() []string {
 		raw, err := os.ReadFile(filepath.Join(dir, "calls"))
 		if err != nil && !os.IsNotExist(err) {
 			t.Fatal(err)

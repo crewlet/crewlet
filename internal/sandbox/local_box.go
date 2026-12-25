@@ -745,9 +745,9 @@ type containerBox struct {
 	container   string
 	env         map[string]string
 	credentials map[string]seededCredential
-	// secrets is what the run of the box was handed ([Spec.Secrets]), on the box
-	// its launch holds: a setup file's landing is judged by it.
-	secrets []string
+	// secrets answers what the run of the box was handed so far ([Spec.Handed]), on
+	// the box its launch holds, nil on any other: a setup file's landing is judged by it.
+	secrets func() []string
 	// readCap is as [directBox]'s.
 	readCap int
 }
