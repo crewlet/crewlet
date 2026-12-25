@@ -1330,7 +1330,10 @@ type Engine struct {
 	// Nil without a broker (sandboxhost.go).
 	boxReads         *boxReads
 	stopBoxReadServe queue.Unsubscribe
-	stopNudgeListen  queue.Unsubscribe
+	// stopBoxReadChecks withdraws it as the answerer of whether it still has a
+	// box read in hand.
+	stopBoxReadChecks queue.Unsubscribe
+	stopNudgeListen   queue.Unsubscribe
 
 	// archiveAsks answers the asks to seal the boxes this node keeps, and
 	// stopArchiveAskServe withdraws this process as their answerer. Nil
@@ -3087,6 +3090,10 @@ func (e *Engine) Drain(ctx context.Context) {
 		// wait (the sandbox package doc's "A save as its node drains"), which a word
 		// not to wait leaves it: a turn cut short goes on from what is saved here.
 		saved := make(chan struct{})
+		if rt := e.sandbox.Load(); rt != nil {
+			// A collection waiting on another node's host is one of those turns.
+			rt.coordinator.LeavePeerReads()
+		}
 		go func() {
 			defer close(saved)
 			if rt := e.sandbox.Load(); rt != nil {

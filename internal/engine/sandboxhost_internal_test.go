@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/nodebudget/nodeshape"
 	"github.com/crewlet/crewlet/internal/queue"
 	queuemem "github.com/crewlet/crewlet/internal/queue/memory"
-	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
@@ -103,11 +102,12 @@ func hostFleetServing(t *testing.T, held, waiting int) (store sandbox.PendingSto
 			t.Fatalf("NewCoordinator: %v", err)
 		}
 		t.Cleanup(n.coordinator.Stop)
-		stop, err := q.Serve(t.Context(), topics.SandboxBoxRead, boxReadAnswers(held, waiting), n.reads.answer)
+		stop, err := q.Serve(t.Context(), boxReadSubject(id), boxReadAnswers(held, waiting), n.reads.answer)
 		if err != nil {
 			t.Fatalf("serve: %v", err)
 		}
 		t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
+		serveChecks(t, q, id, n.reads.answerHeld)
 		return n
 	}
 	return store, node("node-a"), node("node-b"), broker
@@ -267,7 +267,7 @@ func TestABoxOnAnotherHostIsReadBackByThatHost(t *testing.T) {
 
 // A HOST THAT DOES NOT ANSWER IS SAID TO BE SILENT, never a box that failed: a
 // request for a node with no answerer — stopped, restarting or gone — comes
-// back as [sandbox.ErrBoxHostSilent] once the ask's budget is spent.
+// back as [sandbox.ErrBoxHostSilent].
 func TestAHostThatDoesNotAnswerIsSilent(t *testing.T) {
 	t.Parallel()
 	store, a, b := hostFleet(t)
@@ -485,7 +485,7 @@ func TestOnlyTheAskedHostsSignedReplyIsTheAnswer(t *testing.T) {
 				t.Fatalf("start queue: %v", err)
 			}
 			taken := fleet.wire.Guard(signedasktest.Uncounted)
-			stop, err := q.Serve(t.Context(), topics.SandboxBoxRead, queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
+			stop, err := q.Serve(t.Context(), boxReadSubject("node-c"), queue.ConcurrentAnswers, func(ctx context.Context, raw []byte) ([]byte, error) {
 				admitted := fleet.wire.Admit(raw, taken, time.Now())
 				if admitted.Disposition != signedask.Admitted {
 					return nil, errors.New(admitted.Why)

@@ -1,0 +1,375 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/events/types"
+)
+
+// slowReads has every collection on the rig's runner wait for a word on next,
+// and counts them and the most made at once.
+type slowReads struct {
+	next chan struct{}
+
+	mu               sync.Mutex
+	made, now, atMax int
+}
+
+func readSlowly(rig *coordRig) *slowReads {
+	s := &slowReads{next: make(chan struct{})}
+	rig.runner.CollectFunc = func(ctx context.Context) error {
+		s.mu.Lock()
+		s.made++
+		s.now++
+		s.atMax = max(s.atMax, s.now)
+		s.mu.Unlock()
+		defer func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.now--
+		}()
+		select {
+		case <-s.next:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return s
+}
+
+func (s *slowReads) counts() (made, atMax int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.made, s.atMax
+}
+
+// hostedRead is one read of a job's box, made on the box's host, and its end.
+type hostedRead struct {
+	name string
+	make func(ctx context.Context) (Result, error)
+	got  Result
+	err  error
+	over bool
+}
+
+// A JOB'S BOX IS READ BY ONE READ AT A TIME, a peer's or the host's own, and the
+// second loses nothing: it waits for the first and reads the box itself, so an
+// asker that gave up on a cut link and asks again gets the whole account. So does
+// the host, handed the seat back while it still reads for a peer. Another job's
+// box is read meanwhile.
+//
+// Mutations, each red: read without waiting on either path; hold every job's
+// reads to one; refuse the second read, or hand it nothing.
+func TestAJobsBoxIsReadByOneReadAtATime(t *testing.T) {
+	t.Parallel()
+	for name, kinds := range map[string][2]string{
+		"a peer's, asked again":       {"peer", "peer"},
+		"a peer's, then the host's":   {"peer", "host"},
+		"the host's, then a peer's":   {"host", "peer"},
+		"a peer's, then a lost run's": {"peer", "loss"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				rig := newCoordRig(t)
+				rig.coordinator.node = "node-a"
+				rig.runner.Finish(Result{Success: true, Text: "the account"})
+				reads := readSlowly(rig)
+				claimed := func(turn string) PendingRun {
+					run := rig.launchedBy(turn, "node-a")
+					got, won, err := rig.pending.ClaimForResume(t.Context(), turn, CompletionTail(run.LaunchID), rigLease)
+					if err != nil || !won {
+						t.Fatalf("ClaimForResume = %v, %v", won, err)
+					}
+					return got
+				}
+				run, other := claimed("t1"), claimed("t2")
+				read := func(kind string, run PendingRun) *hostedRead {
+					r := &hostedRead{name: kind, make: func(ctx context.Context) (Result, error) {
+						switch kind {
+						case "peer":
+							got, _, err := rig.coordinator.ReadHostedBox(ctx, run.TurnID, run.LaunchID, run.SandboxID,
+								BoxReadCollect, false)
+							return got, err
+						case "loss":
+							done, err := rig.coordinator.readAlone(ctx, run)
+							if err == nil {
+								done()
+							}
+							return Result{Text: "the account"}, err
+						}
+						got, _, err := rig.coordinator.boxResult(ctx, run, BoxReadCollect)
+						return got, err
+					}}
+					go func() {
+						r.got, r.err = r.make(t.Context())
+						r.over = true
+					}()
+					synctest.Wait()
+					return r
+				}
+
+				first, second := read(kinds[0], run), read(kinds[1], run)
+				if made, _ := reads.counts(); made != 1 || second.over {
+					t.Fatalf("%d reads of one box under way, the second over %v; want the second waiting", made, second.over)
+				}
+				beside := read("peer", other)
+				if made, _ := reads.counts(); made != 2 {
+					t.Fatalf("%d reads made, want the other job's beside the first", made)
+				}
+				close(reads.next)
+				synctest.Wait()
+				for _, r := range []*hostedRead{first, second, beside} {
+					if !r.over || r.err != nil || r.got.Text != "the account" {
+						t.Errorf("the %s's read ended %v with %q, %v; want the whole account", r.name, r.over, r.got.Text, r.err)
+					}
+				}
+				if _, most := reads.counts(); most != 2 {
+					t.Errorf("%d reads at once, want one a job", most)
+				}
+				if n := len(rig.coordinator.jobReads.reading); n != 0 {
+					t.Errorf("%d reads are still held, want none", n)
+				}
+			})
+		})
+	}
+}
+
+// ONE READ OF A JOB WAITS BEHIND THE ONE UNDER WAY, THE NEWEST: only one claim
+// of a run stands, so an older one's asker has gone. The one sent away, and one
+// whose time ran out waiting, made no read, which its asker hears as a busy host
+// and never as a failure of the box.
+//
+// Mutations, each red: let every read wait; send the newer one away; answer the
+// one sent away as a read that failed.
+func TestOneReadOfAJobWaitsBehindTheOneUnderWay(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rig := newCoordRig(t)
+		rig.coordinator.node = "node-a"
+		rig.runner.Finish(Result{Success: true, Text: "the account"})
+		reads := readSlowly(rig)
+		run := rig.launchedBy("t1", "node-a")
+		if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(run.LaunchID), rigLease); err != nil || !won {
+			t.Fatalf("ClaimForResume = %v, %v", won, err)
+		}
+		ask := func(ctx context.Context) <-chan BoxReadReply {
+			reply := make(chan BoxReadReply, 1)
+			go func() {
+				reply <- AnswerBoxRead(ctx, rig.coordinator, BoxReadRequest{ID: "r", Node: "node-a", TurnID: "t1",
+					LaunchID: run.LaunchID, SandboxID: run.SandboxID, Read: BoxReadCollect})
+			}()
+			synctest.Wait()
+			return reply
+		}
+		first, older := ask(t.Context()), ask(t.Context())
+		short, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		newer := ask(short)
+		if reply := <-older; !reply.Busy || !errors.Is(reply.Err(), ErrBoxHostBusy) {
+			t.Errorf("the older waiting read is answered %+v, want a busy host", reply)
+		}
+		if reply := <-newer; !reply.Busy { // its minute runs out with the first still reading
+			t.Errorf("the read whose time ran out waiting is answered %+v, want a busy host", reply)
+		}
+		last := ask(t.Context())
+		close(reads.next)
+		for name, reply := range map[string]<-chan BoxReadReply{"first": first, "last": last} {
+			if got := <-reply; got.Result == nil || got.Result.Text != "the account" {
+				t.Errorf("the %s read is answered %+v, want the account", name, got)
+			}
+		}
+		if made, most := reads.counts(); made != 2 || most != 1 {
+			t.Errorf("%d reads made, %d at once; want the first's and the last's, one by one", made, most)
+		}
+	})
+}
+
+// waitsForHost is a host that answers no read before its ask ends.
+type waitsForHost struct{ asked chan BoxRead }
+
+func (h waitsForHost) ReadBox(ctx context.Context, _ PendingRun, read BoxRead) (Result, bool, error) {
+	h.asked <- read
+	<-ctx.Done()
+	return Result{}, false, fmt.Errorf("%w: node-a: %w", ErrBoxHostSilent, ctx.Err())
+}
+
+// A DRAINING NODE WAITS FOR NO PEER'S READ: a collection waiting on another
+// node's host hands its claim back at once, uncounted and no word of that host,
+// whether the drain began before it or during it. A lost run's read, which no
+// drain waits for, goes on.
+//
+// Mutations, each red: leave the ask waiting; count it a failed collection; read
+// it as the host's silence; cut the loss's read too.
+func TestADrainingNodeWaitsForNoPeersRead(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rig := newCoordRig(t)
+		host := waitsForHost{asked: make(chan BoxRead, 4)}
+		rig.onNode(t, "node-b", host, nil)
+		rig.launchedBy("t1", "node-a")
+		payload, ev := rig.completion("t1")
+		collected := make(chan error, 1)
+		go func() { collected <- rig.coordinator.OnCompleted(t.Context(), payload, ev) }()
+		<-host.asked
+
+		lossCtx, endLoss := context.WithCancel(t.Context())
+		lost := make(chan error, 1)
+		go func() {
+			_, _, err := rig.coordinator.askPeer(lossCtx, rig.get("t1"), BoxReadLoss)
+			lost <- err
+		}()
+		<-host.asked
+
+		began := time.Now()
+		rig.coordinator.LeavePeerReads()
+		if err := <-collected; err != nil {
+			t.Errorf("the collection cut by the drain = %v, want its claim handed back", err)
+		}
+		if got := rig.get("t1"); got.Status != StatusRunning || got.Launch.CollectFailures != 0 {
+			t.Errorf("the run is %s with %d failed collections, want it back as it was", got.Status, got.Launch.CollectFailures)
+		}
+		if _, _, err := rig.coordinator.askPeer(t.Context(), rig.get("t1"), BoxReadCollect); !errors.Is(err, ErrBoxNotAsked) ||
+			!errors.Is(err, errLeavingReads) {
+			t.Errorf("a read asked of a peer while draining = %v, want one this node did not ask", err)
+		}
+		if waited := time.Since(began); waited != 0 { //fixedwait:measure the bubble's clock, exact
+			t.Errorf("the drain waited %v for a peer's read, want none", waited)
+		}
+		synctest.Wait()
+		select {
+		case err := <-lost:
+			t.Errorf("the lost run's read was cut by the drain: %v", err)
+		default:
+		}
+		endLoss()
+		<-lost
+	})
+}
+
+// A LOST RUN'S SILENT HOST IS ASKED AGAIN UNTIL THE HOST GRACE IS OVER, as a
+// stop's is: the reclaim behind the read deletes the session, and a link cut for
+// a minute is no host gone.
+//
+// Mutations, each red: give the session up at the first silence; ask for ever.
+func TestALostRunsSilentHostIsAskedAgainUntilItsGrace(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, _ := keepingRig(t)
+		asks := &boxAsks{err: fmt.Errorf("%w: node-a", ErrBoxHostSilent)}
+		told := &nudges{}
+		rig.onNode(t, "node-b", asks, told)
+		launched := rig.launchedBy("t1", "node-a")
+		rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
+		released := func() bool {
+			return slices.ContainsFunc(told.all(), func(n Nudge) bool { return n.Why == NudgeReleased })
+		}
+		rig.coordinator.finish(t.Context(), rig.get("t1"), ending{fence: fenceOf(launched),
+			note: &failureNote{reason: "engine_restarted", detail: "the engine that ran the job restarted"}})
+		rig.fireRetries() // the ending's own frame asks no other node
+		rig.fireRetries()
+		if got := asks.reads(); len(got) < 2 || got[len(got)-1] != BoxReadLoss {
+			t.Fatalf("the silent host was asked %v, want its last read asked again", got)
+		}
+		if _, found, _ := rig.pending.Get(t.Context(), "t1"); !found || released() {
+			t.Fatalf("the run is kept %v and its box released %v with its host silent a moment", found, released())
+		}
+		rig.now = rig.now.Add(DefaultHostGrace)
+		rig.fireRetries()
+		rig.fireRetries()
+		if _, found, _ := rig.pending.Get(t.Context(), "t1"); found || !released() {
+			t.Errorf("the run is kept %v and its box released %v past the host grace, want it given up", found, released())
+		}
+	})
+}
+
+// A CLAIM HANDED BACK FOR A SILENT HOST IS NOT ASKED AGAIN IN A LOOP. A host that
+// is gone announces nothing, so its completion is claimed and asked once in the
+// whole grace, and the watch then records the job lost. A host that is back while
+// its reads go unanswered announces on its own schedule, and each announcement is
+// asked once: an interval after the first, then twice as long each time, up to
+// [reannounceCeilingPolls] of them.
+//
+// Mutations, each red: retry a silent host's collection from the hand-back; drop
+// the schedule from the host's announcements.
+func TestASilentHostsCompletionIsAskedOnTheSchedule(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		back bool
+		want []time.Duration
+	}{
+		"its host gone": {false, []time.Duration{0}},
+		"its host back, its reads unanswered": {true, []time.Duration{0, 15 * time.Second, 45 * time.Second,
+			105 * time.Second, 225 * time.Second, 465 * time.Second, 765 * time.Second}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			start := rig.now
+			var asked []time.Duration
+			asks := &boxAsks{err: fmt.Errorf("%w: node-a", ErrBoxHostSilent)}
+			asks.during = func() { asked = append(asked, rig.now.Sub(start)) }
+			rig.onNode(t, "node-b", asks, nil)
+			rig.launchedBy("t1", "node-a")
+			rig.runner.Finish(Result{Success: true})
+			fleet := &roster{}
+			fleet.set("node-a", tc.back)
+			waiter := func(node string) *Waiter {
+				w, err := NewWaiter(WaiterOptions{Fleet: fleetOf(func() time.Time { return rig.now }),
+					Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Node: node,
+					Readings: nodeReadings(t, rig.managers), Now: func() time.Time { return rig.now },
+					Roster: fleet, ClaimDuty: holding, DutyTTL: time.Minute})
+				if err != nil {
+					t.Fatalf("NewWaiter: %v", err)
+				}
+				return w
+			}
+			ticks := []*Waiter{waiter("node-b")}
+			if tc.back {
+				ticks = append(ticks, waiter("node-a"))
+			} else {
+				// THE ONE IT ANNOUNCED before it went.
+				_, ev := rig.completion("t1")
+				if err := rig.queue.Publish(t.Context(), sweControl(), ev); err != nil {
+					t.Fatal(err)
+				}
+			}
+			heard := 0
+			for ; rig.now.Sub(start) < DefaultHostGrace; rig.now = rig.now.Add(DefaultPollInterval) {
+				for _, w := range ticks {
+					tickOnce(t, w)
+				}
+				rig.queue.mu.Lock()
+				sent := slices.Clone(rig.queue.published[heard:])
+				heard = len(rig.queue.published)
+				rig.queue.mu.Unlock()
+				for _, p := range sent {
+					if payload, ok := p.event.Data.(*types.ExecutorFinished); ok && p.topic == sweControl() {
+						if err := rig.coordinator.OnCompleted(t.Context(), *payload, p.event); err != nil {
+							t.Fatalf("OnCompleted at %v: %v", rig.now.Sub(start), err)
+						}
+					}
+				}
+				rig.fireRetries()
+			}
+			if !slices.Equal(asked, tc.want) {
+				t.Errorf("the host was asked at %v within its grace, want %v", asked, tc.want)
+			}
+			if got := rig.get("t1"); got.Status != StatusRunning || got.Lost != nil {
+				t.Fatalf("within the grace the run is %s, lost %v; want it running", got.Status, got.Lost)
+			}
+			tickOnce(t, ticks[0])
+			if lost := rig.get("t1").Lost; (lost != nil) == tc.back {
+				t.Errorf("at the end of the grace the run's loss is %+v, its host back %v", lost, tc.back)
+			}
+		})
+	}
+}

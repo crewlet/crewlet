@@ -19,8 +19,7 @@ import (
 
 // A box is its launching node's (internal/sandbox, boxhost.go); this file is
 // how the fleet reaches it: a read of the box asked of its host
-// ([sandbox.BoxReader], [topics.SandboxBoxRead], answered only by the node
-// named), and a nudge to its waiter. A read pauses the box, so it crosses the
+// ([sandbox.BoxReader], [boxReadSubject], which only that host serves), and a nudge to its waiter. A read pauses the box, so it crosses the
 // fleet-signed channel (internal/signedask) and the host reads only where the
 // run's row licenses it ([sandbox.Coordinator.ReadHostedBox]).
 // [sandbox.BoxReadRequest.BudgetMS] carries the asker's wait as a duration the
@@ -28,6 +27,7 @@ import (
 // overran the asker's give-up or refused every read. The instant only binds a
 // replay ([sandbox.BoxReadClockAllowance]). The host registers wider than it
 // holds ([boxReadAnswers]), answering busy past that, so no read waits unseen.
+// While it waits the asker checks that the host still has the read (boxreadheld.go).
 // A [sandbox.Nudge] is a hint ([topics.SandboxNudge]), so it travels unsigned.
 
 // boxReadWire is the box-read channel's envelopes ([sandbox.BoxReadChannel]).
@@ -41,6 +41,11 @@ type boxReads struct {
 	wire  *boxReadWire
 	// taken is the ids of the requests this node has answered.
 	taken *signedask.Guard
+	// heldWire and heldTaken are the same for the check of a read in hand, and
+	// inHand is what this node answers it from.
+	heldWire  *boxReadHeldWire
+	heldTaken *signedask.Guard
+	inHand    readsInHand
 	// host is this node's coordinator, current: the runtime is published
 	// after the node is built, and replaced never.
 	host func() *sandbox.Coordinator
@@ -73,7 +78,13 @@ func newBoxReads(ring recordseal.Keyring, node string, q queue.EventQueue,
 	if err != nil {
 		return nil, fmt.Errorf("engine: the box-read channel's envelopes: %w", err)
 	}
+	heldWire, err := signedask.New[boxReadHeldRequest, boxReadHeldReply](boxReadHeldChannel, ring,
+		sandbox.BoxReadClockAllowance)
+	if err != nil {
+		return nil, fmt.Errorf("engine: the envelopes of a box read's check: %w", err)
+	}
 	return &boxReads{node: node, queue: q, wire: wire, taken: wire.Guard(held), host: host,
+		heldWire: heldWire, heldTaken: heldWire.Guard(held),
 		budget: boxReadBudget, now: time.Now, answerRead: sandbox.AnswerBoxRead,
 		slots: newBoxReadSlots(nodeshape.BoxReadsHeld, boxReadsWaiting)}, nil
 }
@@ -128,9 +139,15 @@ func (b *boxReads) ReadBox(ctx context.Context, run sandbox.PendingRun,
 	if err != nil {
 		return sandbox.Result{}, false, err
 	}
-	askCtx, cancel := context.WithTimeout(ctx, wait)
+	waiting, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	replies, err := b.queue.Ask(askCtx, topics.SandboxBoxRead, sealed, 1)
+	askCtx, end := context.WithCancelCause(waiting)
+	var watching sync.WaitGroup
+	watching.Go(func() { b.watchRead(askCtx, run.LaunchNode, req.ID, end) })
+	replies, err := b.queue.Ask(askCtx, boxReadSubject(run.LaunchNode), sealed, 1)
+	gone, unserved := errors.Is(context.Cause(askCtx), errBoxReadGone), askCtx.Err() == nil
+	end(nil)
+	watching.Wait()
 	if err != nil {
 		// THIS NODE COULD NOT ASK: no evidence about the box, and none about
 		// its host, handled as a host that did not answer.
@@ -156,6 +173,14 @@ func (b *boxReads) ReadBox(ctx context.Context, run sandbox.PendingRun,
 		}
 		return *rep.Result, rep.Ended, nil
 	}
+	switch {
+	case gone:
+		return sandbox.Result{}, false, fmt.Errorf("%w: %s no longer has the read in hand: it stopped or "+
+			"restarted, or its broker lost it", sandbox.ErrBoxHostSilent, run.LaunchNode)
+	case unserved && len(replies) == 0:
+		return sandbox.Result{}, false, fmt.Errorf("%w: no process of %s serves the reads of its boxes",
+			sandbox.ErrBoxHostSilent, run.LaunchNode)
+	}
 	return sandbox.Result{}, false, fmt.Errorf("%w: %s, within %v", sandbox.ErrBoxHostSilent,
 		run.LaunchNode, wait)
 }
@@ -168,8 +193,8 @@ var errBoxReadNotHere = errors.New("engine: the box read is addressed to another
 // answers nothing for it.
 var errBoxReadOtherWire = errors.New("engine: a box read of another build's wire")
 
-// answer is the serve handler: one scattered box read, answered only by the
-// node it names — and only where the fleet signed it.
+// answer is the serve handler: one box read, answered only by the node it names
+// — and only where the fleet signed it.
 func (b *boxReads) answer(ctx context.Context, raw []byte) ([]byte, error) {
 	// THE REQUEST'S ARRIVAL at this process, on its runtime clock, stamped by
 	// the queue before any wait for one of the registration's slots
@@ -198,6 +223,7 @@ func (b *boxReads) answer(ctx context.Context, raw []byte) ([]byte, error) {
 	if req.Node != b.node {
 		return nil, errBoxReadNotHere
 	}
+	defer b.inHand.hold(ctx, req.ID)()
 	share, carriesWait := req.AnswerBudget(0)
 	if !carriesWait || req.Version != sandbox.BoxReadWireVersion || len(req.Unread()) > 0 {
 		// ANOTHER BUILD'S READ: nothing is read rather than read short, and
@@ -404,7 +430,13 @@ func (e *Engine) armSandboxHost(ctx context.Context) error {
 	if e.boxReads == nil {
 		return nil
 	}
-	stopReads, err := e.backends.Queue.Serve(ctx, topics.SandboxBoxRead,
+	stopChecks, err := e.backends.Queue.Serve(ctx, boxReadHeldSubject(e.id), queue.ConcurrentAnswers,
+		e.boxReads.answerHeld)
+	if err != nil {
+		return fmt.Errorf("engine: serve the checks of box reads: %w", err)
+	}
+	e.stopBoxReadChecks = stopChecks
+	stopReads, err := e.backends.Queue.Serve(ctx, boxReadSubject(e.id),
 		boxReadAnswers(nodeshape.BoxReadsHeld, boxReadsWaiting), e.boxReads.answer)
 	if err != nil {
 		return fmt.Errorf("engine: serve box reads: %w", err)
@@ -420,11 +452,17 @@ func (e *Engine) armSandboxHost(ctx context.Context) error {
 
 // stopSandboxHost withdraws this node as an answerer of box reads and a
 // listener for nudges, before the seats are released and its boxes stop being
-// driven.
+// driven. THE READS BEFORE THEIR CHECKS: withdrawing waits for the answers under
+// way, and an asker is told yes for as long as its read has one coming.
 func (e *Engine) stopSandboxHost(ctx context.Context) {
-	for name, stop := range map[string]*queue.Unsubscribe{
-		"box_reads": &e.stopBoxReadServe, "nudges": &e.stopNudgeListen,
+	for _, served := range []struct {
+		name string
+		stop *queue.Unsubscribe
+	}{
+		{"box_reads", &e.stopBoxReadServe}, {"box_read_checks", &e.stopBoxReadChecks},
+		{"nudges", &e.stopNudgeListen},
 	} {
+		name, stop := served.name, served.stop
 		if *stop == nil {
 			continue
 		}

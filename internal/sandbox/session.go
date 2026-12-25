@@ -3195,10 +3195,10 @@ func (c *Coordinator) overBudget(ctx context.Context, run PendingRun, size, budg
 // is not woken. Made by the ending's own retry ([Coordinator.finishEnding]).
 //
 // THE STORE'S SILENCE ([ErrStoreSilent]) keeps the ending, as a read here that
-// never started does ([errReadUnstarted]); only its silence to another node's
-// host, rowRead answered, is given up as a stop's is. Any other failure is
-// logged and answers nil, the memory of a box unread or gone named on the run
-// ([Coordinator.memoryUnread]).
+// never started does ([errReadUnstarted]), and a silent host's does until the
+// host grace is over ([Coordinator.hostGivenUp]), as is the store's to another
+// node's host alone, rowRead answered. Any other failure is logged and answers nil,
+// the memory of a box unread or gone named on the run ([Coordinator.memoryUnread]).
 func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRead bool) error {
 	if !c.capturesLoss(run) {
 		if c.memoryGone(run) {
@@ -3216,7 +3216,7 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 			return c.memoryUnread(ctx, run, errors.New("the box is on another node's host, which this node cannot ask"))
 		}
 		var result Result
-		result, _, err = c.boxes.ReadBox(ctx, run, BoxReadLoss)
+		result, _, err = c.askPeer(ctx, run, BoxReadLoss)
 		if kept := result.Kept; err == nil && kept != nil && kept.NotKept != "" {
 			sayNotKept(ctx, slog.LevelInfo, kept.Loss, run.TurnID, "point", string(BoxReadLoss),
 				"node", run.LaunchNode, "detail", kept.NotKept)
@@ -3226,6 +3226,9 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 	case err == nil:
 		return nil
 	case errors.Is(err, errReadUnstarted):
+		return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
+	case errors.Is(err, ErrBoxHostSilent) && !c.hostGivenUp(run, c.hostSilence(run, asked, err)):
+		// NOT YET, as a stop's: the reclaim behind this read deletes the session.
 		return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
 	case !errors.Is(err, ErrStoreSilent):
 		sayNotKept(ctx, slog.LevelInfo, executorkeep.LossBoxLost, run.TurnID, "point", string(BoxReadLoss),
@@ -3251,6 +3254,11 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 // ([Coordinator.hosts]), holding one of the node's collections for the read
 // alone ([Coordinator.collectionSlot]), its session kept later.
 func (c *Coordinator) readLostHere(ctx context.Context, run PendingRun) error {
+	alone, err := c.readAlone(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer alone()
 	collecting, err := c.collectionSlot(ctx, run.TurnID)
 	if err != nil {
 		return err

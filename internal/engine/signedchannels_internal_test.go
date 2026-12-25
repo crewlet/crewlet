@@ -157,6 +157,7 @@ func claimedDomains(t *testing.T) map[string]string {
 		"the fleet broker":                     pair(broker.Domains()),
 		"a note to a running turn":             pair(desk.wire.Domains()),
 		"a box read asked of its host":         pair(boxReads.wire.Domains()),
+		"a check of a box read in hand":        pair(boxReads.heldWire.Domains()),
 		"an ask to seal a kept box":            pair(archiveAsks.wire.Domains()),
 		"the assistant's replay":               pair(assistant.replays.Domains()),
 		"the assistant's stop":                 pair(assistant.stops.Domains()),

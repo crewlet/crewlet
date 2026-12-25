@@ -203,7 +203,7 @@ A deployment has one keyring, and everything authenticated across a fleet derive
   - each message the engine hands such an executor as a wake about its work, onto the same row (`seat.wake.item`).
 - **Signs** the three per-run tokens a sandbox carries: its telemetry's, its tool bridge's and a coding box's git credential. Also signs, in their own domains:
   - what carried each session of an executor on, kept beside the run's record for the job whose brief told it (`seat.run.lead`), an answer's words among it, which a later brief to a session that may lack that brief tells again;
-  - every box read one node asks of the node whose host a `direct` or `container` box is on (`sandbox.box_read`);
+  - every box read one node asks of the node whose host a `direct` or `container` box is on (`sandbox.box_read`), and the check that the host still has it in hand (`sandbox.box_read_held`);
   - an invitation's request to the sign-in issuer, under a P-256 key each entry derives and the node publishes for the issuer, so a node with an issuer holds at most four entries ([An invitation is handed to the issuer signed](identity-and-access.md#an-invitation-is-handed-to-the-issuer-signed)).
 - **Signs every record on every state log**: the tracker's, the knowledge base's, and any domain a later build registers.
 - **Keys an embedded fleet's broker**: a route, a leaf link and the operator's nats tool are admitted only on a credential derived from one of its keys ([The fleet's broker admits only its own nodes](../guides/deployment.md#the-fleets-broker-admits-only-its-own-nodes)).

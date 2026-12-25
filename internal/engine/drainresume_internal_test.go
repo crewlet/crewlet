@@ -357,20 +357,27 @@ func withLaunchModels(t *testing.T, e *Engine, entry *harness.Provider) {
 // [sandbox.FakeRunner.Finish].
 func (r *drainRig) seedRun(t *testing.T, e *Engine, turnID string) {
 	t.Helper()
+	r.seedRunOn(t, e, turnID, e.id)
+}
+
+// seedRunOn is [drainRig.seedRun] of a run node launched, its box on that node's
+// host.
+func (r *drainRig) seedRunOn(t *testing.T, e *Engine, turnID, node string) {
+	t.Helper()
 	ctx := t.Context()
 	store := sandbox.NewCoordStore(e.backends.Fleet, e.FleetTime)
 	agentID, _ := org.DeriveAgentID("Nimbus", "swe")
 	if _, err := store.BeginLaunch(ctx, sandbox.PendingRun{
 		TurnID: turnID, AgentID: agentID.String(), AgentHandle: "swe", Role: "SWE",
 		Harness: "claude-code", CreatedAt: time.Now().UTC(),
-		Placement: string(sandbox.Direct), LaunchNode: e.id, Reply: "tool",
+		Placement: string(sandbox.Direct), LaunchNode: node, Reply: "tool",
 		TaskDescription: "fix the flaky test",
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
 	if err := store.AttachSandbox(ctx, turnID, sandbox.BoxRef{
 		SandboxID: r.boxID, CommandID: "cmd-1", Harness: "claude-code",
-		Placement: string(sandbox.Direct), Node: e.id,
+		Placement: string(sandbox.Direct), Node: node,
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
@@ -866,6 +873,79 @@ func TestADrainWaitsForAResumeAdmittedBeforeIt(t *testing.T) {
 	case <-drained:
 	case <-time.After(30 * time.Second):
 		t.Fatal("the drain never completed once the resume ended")
+	}
+}
+
+// A DRAIN WAITS FOR NO OTHER NODE'S READ OF A BOX, AND GIVES THE CLAIM BACK
+// BEFORE THE SEAT. A collection that waits on another node's host holds a slot, so
+// the drain would wait out the read's whole budget, over an hour. Its claim is back
+// before its slot is, and the seat goes after the last slot
+// ([TestADrainWaitsForAResumeAdmittedBeforeIt]), so the next holder finds a run it
+// may claim.
+//
+// Mutations, each red: say nothing of the drain to the coordinator; give the slot
+// back before the claim.
+func TestADrainGivesBackAClaimThatWaitsOnAnotherNodesHost(t *testing.T) {
+	t.Parallel()
+	r := newDrainRig(t)
+	var e *Engine
+	atRelease := make(chan sandbox.PendingRun, 8)
+	r.gate = func(next sandbox.TurnGate) sandbox.TurnGate {
+		return func(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute) (context.Context, func(), error) {
+			turn, release, err := next(ctx, handle, conversation, route)
+			if err != nil {
+				return turn, release, err
+			}
+			return turn, sync.OnceFunc(func() { atRelease <- r.run(t, e, "t1"); release() }), nil
+		}
+	}
+	e = r.start(t)
+	r.seedRunOn(t, e, "t1", "node-z")
+	asked, end := make(chan struct{}, 8), make(chan struct{})
+	stop, err := e.backends.Queue.Serve(t.Context(), boxReadSubject("node-z"), queue.ConcurrentAnswers,
+		func(context.Context, []byte) ([]byte, error) {
+			asked <- struct{}{}
+			<-end
+			return nil, errors.New("this host answers nothing")
+		})
+	if err != nil {
+		t.Fatalf("serve node-z's reads: %v", err)
+	}
+	t.Cleanup(func() { close(end); _ = stop(context.Background()) })
+	run := r.run(t, e, "t1")
+	agentID, _ := org.DeriveAgentID("Nimbus", "swe")
+	if err := e.backends.Queue.Publish(t.Context(), topics.AgentControl(agentID), events.New(types.ExecutorFinished{
+		Agent: run.AgentID, AgentHandle: "swe", RoleName: run.Role, TurnID: "t1", LaunchID: run.LaunchID,
+		SandboxID: run.SandboxID, Harness: run.Harness}, events.TraceContext{})); err != nil {
+		t.Fatalf("announce the completion: %v", err)
+	}
+	select {
+	case <-asked:
+	case <-time.After(30 * time.Second):
+		t.Fatal("node-z was never asked for its box")
+	}
+	if got := r.run(t, e, "t1"); got.Status != sandbox.StatusResumed {
+		t.Fatalf("the run is %s while its box is asked for, want it claimed", got.Status)
+	}
+
+	drained := make(chan struct{})
+	go func() { e.Drain(context.Background()); close(drained) }()
+	select {
+	case <-drained:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the drain waits for another node's read")
+	}
+	select {
+	case got := <-atRelease:
+		if got.Status != sandbox.StatusRunning || got.Launch.CollectFailures != 0 {
+			t.Errorf("as its slot was given back the run was %s with %d failed collections, want it unclaimed and "+
+				"uncounted", got.Status, got.Launch.CollectFailures)
+		}
+	default:
+		t.Error("the drain ended with the collection's slot still held")
+	}
+	if held := e.node.Host().Held(); len(held) != 0 {
+		t.Errorf("the drained node still holds %v", held)
 	}
 }
 
