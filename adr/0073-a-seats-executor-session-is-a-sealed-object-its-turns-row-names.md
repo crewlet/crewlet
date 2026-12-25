@@ -5603,16 +5603,17 @@ Claude Code's.
 it and on its own on the own-copy and in-place branches: one exec in the box,
 under the run's own environment with `OPENCODE_CONFIG_CONTENT` unset (the
 run's script hands its server the engine's document in its place), the box's
-login imported first, `model.list` and `config.get` each answered into a file,
-the plugin folders listed. The point is decided by the box's release: the
+login imported first, one server started and, once its plugins have started,
+`model.list` and `config.get` each answered into a file, the plugin folders
+listed. The point is decided by the box's release: the
 model's limit (the smaller of its input and context limits), less a buffer
 the highest document sets below it (tokens, or a `"N%"` share), else less the
 larger of fifteen hundredths of it and 16,000 tokens once the limit is twice
 that.
 `compaction.auto: false` is a point never reached. No point, each a mark
-(`sandbox.PointMark`): a box release outside the set or other than the
-writer's (no pair has been measured; the writer is the kept capture's stamp,
-or for the copy continued in its box the release the job before's record
+(`sandbox.PointMark`): a box release below the floor, or one that does
+not continue the writer's session (the writer is the kept capture's stamp, or
+for the copy continued in its box the release the job before's record
 names beside its count, `count_release`, which a company that keeps no
 session has too), a plugin other than the engine's own, a
 provider's `contextManagement`, no model, a model the catalog does not list, a native

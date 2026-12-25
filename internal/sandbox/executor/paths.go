@@ -929,9 +929,10 @@
 // (OPENCODE_CONFIG_CONTENT), in the run's working directory: the box's login
 // imported first, as the run's script imports it before its server reads a
 // provider's credential; `opencode --version` where the launch has no
-// release; `api model.list` and `api config.get` each answered into a file,
-// read back apart from the exec's own lines; and a
-// listing of every plugin folder a release of the set reads. Each answer is
+// release; one server started, and once its plugins have started
+// ([openCodePointScript]) `api model.list` and `api config.get` each answered
+// into a file, read back apart from the exec's own lines; and a listing of
+// every plugin folder OpenCode reads. Each answer is
 // held to 4 MiB and removed from the box once read: config.get answers a
 // document's references resolved, so nothing it answered is logged or kept
 // but the values the point is decided by and the plugins' names.

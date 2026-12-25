@@ -625,7 +625,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		srv)
 	line(`spid=$!`)
 	line(`wfrom=$(%s)`, times.clock)
-	line(`until grep -q '^server listening on ' %s 2> /dev/null && grep -q '^server password ' %s 2> /dev/null; do`, srv, srv)
+	line(`until %s; do`, openCodeListens(srv))
 	line(`  [ -z "$endasked" ] || endbefore`)
 	line(`  if ! kill -0 "$spid" 2> /dev/null; then echo 'crewlet: opencode serve exited before it listened:' >&2; cat %s >&2; exit 1; fi`, srv)
 	line(`  crewlet_since wfrom; if [ "$ce" -ge %d ]; then`, int(times.listen.Seconds()))
@@ -635,8 +635,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	line(`  fi`)
 	line(`  sleep 0.2`)
 	line(`done`)
-	line(`url=$(sed -n 's/^server listening on //p' %s)`, srv)
-	line(`OPENCODE_PASSWORD=$(sed -n 's/^server password //p' %s); export OPENCODE_PASSWORD`, srv)
+	line(`%s`, openCodeAddress(srv))
 	line(`rm -f %s`, srv)
 	// THE LOGIN, where the box was given one ([Paths.CredentialDocument]):
 	// imported through the run's own server, once every login its database
@@ -735,6 +734,18 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	line(`[ ! -e %s ] || printf '%%s\n' '%s'`, shellword.Quote(paths.OpenCodeRequestLost()), lostRequestMark)
 	line(`exit "$code"`)
 	return b.String()
+}
+
+// openCodeListens is the shell's test that the `opencode serve` printing into
+// srv, a quoted path, has said where it listens and its password.
+func openCodeListens(srv string) string {
+	return fmt.Sprintf(`grep -q '^server listening on ' %[1]s 2> /dev/null && grep -q '^server password ' %[1]s 2> /dev/null`, srv)
+}
+
+// openCodeAddress sets url and the exported OPENCODE_PASSWORD, which a client
+// reads first, from what the server printed into srv ([openCodeListens]).
+func openCodeAddress(srv string) string {
+	return fmt.Sprintf(`url=$(sed -n 's/^server listening on //p' %[1]s); OPENCODE_PASSWORD=$(sed -n 's/^server password //p' %[1]s); export OPENCODE_PASSWORD`, srv)
 }
 
 // openCodeRunStart records, for a run that continues its session (`continued

@@ -2,9 +2,14 @@ package executor
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/programtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -48,7 +53,7 @@ func configAnswer(documents ...string) []byte {
 // listingOf is the script's lines of a read whose steps all ran, run in /w,
 // with more after them.
 func listingOf(more ...string) string {
-	lines := append([]string{"status models 0", "status config 0", "dir /box/.config/opencode",
+	lines := append([]string{"status plugins 0", "status models 0", "status config 0", "dir /box/.config/opencode",
 		"dir /w/.opencode", "dir /.opencode"}, more...)
 	return strings.Join(lines, "\n") + "\n"
 }
@@ -362,5 +367,51 @@ func TestTheReadKeepsNoValueItWasHanded(t *testing.T) {
 	}
 	if strings.Contains(fmt.Sprintf("%#v", got), secret) {
 		t.Errorf("the point keeps a value it was answered: %#v", got)
+	}
+}
+
+// PLUGINS THAT NEVER START ARE AN UNREAD POINT, never an absent model: the
+// read gives up inside its own wait, asks the catalog nothing, stops the server
+// it started, and says which step failed.
+//
+// Mutation: ask model.list whatever plugin.list answered, or drop "plugins"
+// from the steps a read fails by, and this goes red.
+func TestPluginsThatNeverStartLeaveThePointUnread(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: t.TempDir()}
+	if err := os.MkdirAll(p.BinDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := programtest.WriteFile(p.BinDir()+"/opencode", []byte(`#!/bin/sh
+echo "$*" >> "$HOME/calls"
+case "$1" in
+serve) trap ': > "$HOME/stopped"; exit 0' TERM
+  echo 'server listening on http://127.0.0.1:4242'; echo 'server password pw'
+  i=0; while [ "$i" -lt 600 ]; do sleep 0.1; i=$((i+1)); done ;;
+*) echo '{"data":[]}' ;;
+esac
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	times := openCodePointTimes()
+	times.listen = time.Second
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	cmd := exec.Command(sh, "-c", openCodePointScript(p, p.OpenCodePoint(), "", times))
+	cmd.Dir, cmd.Env = p.Home, []string{"HOME=" + p.Home, "PATH=/usr/bin:/bin"}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("the read failed: %v", err)
+	}
+	point := openCodePointOf(sandbox.PointAsk{Model: "stub/m", Writer: "2.6.7"},
+		openCodeAnswers{release: "2.6.7", listing: string(out)})
+	if point.Mark != sandbox.PointUnread || !strings.Contains(point.Why, "plugins") {
+		t.Errorf("the point reads %+v, want it unread for its plugins", point)
+	}
+	calls, err := os.ReadFile(p.Home + "/calls")
+	if err != nil || !strings.Contains(string(calls), "plugin.list") || strings.Contains(string(calls), "model.list") {
+		t.Errorf("the server was asked %q (%v), want plugin.list and no model.list", calls, err)
+	}
+	if _, err = os.Stat(p.Home + "/stopped"); err != nil {
+		t.Errorf("the read's server was not stopped: %v", err)
 	}
 }
