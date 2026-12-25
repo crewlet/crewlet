@@ -511,6 +511,52 @@ func TestAHandBackThatWaitsIsRepeatedWhileItWaits(t *testing.T) {
 	}
 }
 
+// NO REPEAT GOES OUT WITHIN A SECOND OF THE MESSAGE BEING DUE, so one that is held up on
+// its way does not take the message from the turn that has it by then. A first failure
+// waits about that long, and its hand-back is sent once, unheard or not.
+//
+// Mutation: repeat it until the last quarter of its wait, and both cases are red.
+func TestNoHandBackIsRepeatedCloseToItsDue(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		wait time.Duration
+		once bool
+	}{
+		"a first failure's": {wait: time.Second, once: true},
+		"a longer one":      {wait: 1800 * time.Millisecond}, // half of it is less than the second
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := answering(t)
+			came := make(chan *nats.Msg, 64)
+			if _, err := q.nc.ChanSubscribe(nobodysDelivery, came); err != nil {
+				t.Fatalf("Subscribe: %v", err)
+			}
+			if err := q.answers.handBackAfter(nobody, time.Now().Add(time.Hour), nobodysDelivery, tc.wait); err != nil {
+				t.Fatalf("handBackAfter: %v", err)
+			}
+			until(t, "it to be done with", func() bool { open, _, _ := q.answers.waiting(); return open == 0 })
+			if err := q.nc.Flush(); err != nil {
+				t.Fatalf("Flush: %v", err)
+			}
+			n := len(came)
+			if n == 0 || tc.once && n != 1 {
+				t.Errorf("sent %d times, want once and no repeat of a first failure's", n)
+			}
+			for range n {
+				var asked struct{ Delay time.Duration }
+				if err := json.Unmarshal(bytes.TrimPrefix((<-came).Data, server.AckNak), &asked); err != nil {
+					t.Fatalf("what it was told: %v", err)
+				}
+				// Read again as it is sent, so a moment under what the rule saw.
+				if asked.Delay < repeatRoom-50*time.Millisecond {
+					t.Errorf("sent %s before the message was due, want %s at least", asked.Delay, repeatRoom)
+				}
+			}
+		})
+	}
+}
+
 // A HAND-BACK OF A SHORT WAIT IS LEFT TIME TO BE CONFIRMED, as any other: the wait being
 // over is no reason to call it lost, and the next read waits for the broker's word.
 //
@@ -568,7 +614,7 @@ func TestAHandBackMaybeTakenIsNotSentPastItsWait(t *testing.T) {
 					t.Fatalf("AutoUnsubscribe: %v", err)
 				}
 			}
-			const wait = time.Second
+			const wait = 3 * time.Second // room for the second, which nobody is there for
 			if err := q.answers.handBackAfter(nobody, time.Now().Add(time.Hour), nobodysDelivery, wait); err != nil {
 				t.Fatalf("handBackAfter: %v", err)
 			}

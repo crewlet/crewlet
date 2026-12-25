@@ -33,6 +33,14 @@ const (
 	// back within the first few, an election takes five seconds, eleven at most.
 	answerPauseFirst = 250 * time.Millisecond
 	answerPauseMost  = 2 * time.Second
+
+	// repeatRoom is how long before a hand-back's message is due it is last repeated.
+	// A repeat that a stall holds up longer than the first arrives with the message
+	// out again, and takes it from its turn. The latest a message came back past its
+	// due moment was 0.82 s, with eight busy loops on two cores; this is that, rounded
+	// up. It leaves a first failure, which waits about a second, no repeat: a seat's
+	// is found by lostreturn.go.
+	repeatRoom = time.Second
 )
 
 // answers is every answer this client sent a delivery's consumer ([inboxMail],
@@ -44,9 +52,9 @@ const (
 // SENT AGAIN UNTIL CONFIRMED, if it settles the delivery: a second one changes
 // nothing. A HAND-BACK ONLY WHILE NOBODY CAN HAVE THE MESSAGE, since the broker knows
 // one by its message, not its delivery, and a second takes it from whoever has it by
-// then: where nobody was there to take the first, and before the wait it asked for is
-// over. Past that it is the attachment's to find missing (lostreturn.go), or left to
-// the ack window.
+// then: where nobody was there to take the first, and until [repeatRoom] before the
+// wait it asked for is over. Past that it is the attachment's to find missing
+// (lostreturn.go), or left to the ack window.
 type answers struct {
 	nc  *nats.Conn
 	log *slog.Logger
@@ -73,7 +81,7 @@ type openAnswer struct {
 	back   bool      // a hand-back
 	until  time.Time // when the broker gives the delivery to somebody else
 	// due is when a hand-back that waits lets the message go, zero for any other
-	// answer, and word how long the broker's is waited for ([unheardWithin]).
+	// answer, and word how long the broker's is waited for before a repeat.
 	due   time.Time
 	word  time.Duration
 	timer *time.Timer
@@ -165,21 +173,12 @@ func (a *answers) handBack(key pullKey, until time.Time, reply string, bodies ..
 	return a.send(&openAnswer{key: key, reply: reply, until: until, word: answerUnheard, bodies: bodies, back: true})
 }
 
-// handBackAfter is handBack for a message nobody is to have for delay from now.
+// handBackAfter is handBack for a message nobody is to have for delay from now. The
+// broker's word on it is waited for a quarter of that and never longer than on any
+// other answer, so that a wait of a few seconds has room for a repeat or two.
 func (a *answers) handBackAfter(key pullKey, until time.Time, reply string, delay time.Duration) error {
 	return a.send(&openAnswer{key: key, reply: reply, until: until, due: time.Now().Add(delay),
-		word: unheardWithin(delay), bodies: [][]byte{nakAfter(delay)}, back: true})
-}
-
-// unheardWithin is how long the word on a hand-back that waits delay is waited for
-// before it is repeated: a quarter of it, so that a first failure's second has room for
-// two more, and never longer than any answer's. Half a second is too short to repeat in:
-// the repeat could arrive with the message due, and is left to lostreturn.go.
-func unheardWithin(delay time.Duration) time.Duration {
-	if delay < 500*time.Millisecond {
-		return answerUnheard
-	}
-	return min(answerUnheard, delay/4)
+		word: min(answerUnheard, delay/4), bodies: [][]byte{nakAfter(delay)}, back: true})
 }
 
 // superseded ends what is still open of the hand-backs of the delivery reply names: the
@@ -296,7 +295,7 @@ func (a *answers) due(id uint64, round int) {
 	switch {
 	case ans == nil || ans.round != round || a.stopped:
 		return
-	case ans.back && (!ans.pausing || ans.silent) && time.Until(ans.due) <= ans.word:
+	case ans.back && (!ans.pausing || ans.silent) && time.Until(ans.due) <= repeatRoom:
 		// NOT ONE THAT WOULD ARRIVE AS THE WAIT ENDS: the message may be somebody's.
 		// The word on the last one sent is waited for as long as any other's.
 		if rest := answerUnheard - time.Since(ans.last); rest > 0 {
