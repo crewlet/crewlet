@@ -166,6 +166,14 @@ func TestARecordTheRowsNoLongerAdmitIsNotMalformed(t *testing.T) {
 		Delete{Handle: "ana", Turn: turn, ConversationKey: "chat:a", Cutoff: monday.Add(-time.Hour)})
 	quiet("a delete before its time", rows)
 
+	_, rows = e.apply(ConversationSubject("ana", "chat:b", turn), OpDelete, seatScope("ana"),
+		Delete{Handle: "ana", Turn: turn, ConversationKey: "chat:b", Cutoff: stamped(99)})
+	loud("a delete of another conversation", rows)
+	gone := newTurn()
+	_, rows = e.apply(ConversationSubject("ana", "chat:a", gone), OpDelete, seatScope("ana"),
+		Delete{Handle: "ana", Turn: gone, ConversationKey: "chat:a", Cutoff: stamped(99)})
+	quiet("a delete of a turn already gone", rows)
+
 	if _, rows = e.end(ending("ana", "chat:a", turn, "jira:A-1", completed)); rows == 0 || len(e.said) != 0 {
 		t.Fatalf("a whole end wrote %d rows and said %q", rows, e.said)
 	}
@@ -181,7 +189,12 @@ func TestARecordTheRowsNoLongerAdmitIsNotMalformed(t *testing.T) {
 	_, rows = e.apply(SeatSubject("ana"), OpFollowUpCancel, seatScope("ana"), FollowUpCancel{Handle: "ana", ID: "gone"})
 	quiet("a cancel of a follow-up already gone", rows)
 
+	live := newTurn()
+	e.capture(capturing("ana", "chat:c", live, 1, 1, 100, budget))
 	e.removeSeat("ana")
+	_, rows = e.apply(ConversationSubject("ana", "chat:b", live), OpDelete, seatScope("ana"),
+		Delete{Handle: "ana", Turn: live, ConversationKey: "chat:b", Cutoff: stamped(99)})
+	loud("a delete of another conversation than its tombstone's", rows)
 	_, rows = e.capture(capturing("ana", "chat:a", newTurn(), 1, 1, 100, budget))
 	quiet("a capture of a removed seat", rows)
 }

@@ -1752,11 +1752,29 @@ func applyDelete(ctx context.Context, tx *sql.Tx, c applyContext, p Delete) (int
 	if why := unnamed(p.Handle, p.Turn); why != "" {
 		return c.refused(p.Handle, p.Turn, why)
 	}
+	conversation, found, err := conversationOf(ctx, tx, p.Handle, p.Turn)
+	if err != nil {
+		return 0, err
+	}
+	if found && conversation != p.ConversationKey {
+		return c.refused(p.Handle, p.Turn, otherThanItsRow)
+	}
 	due, err := expiredIn(ctx, tx, p.Handle, p.ConversationKey, p.Turn, store.EncodeTime(p.Cutoff))
 	if err != nil || !due {
 		return 0, err
 	}
 	return removeTurn(ctx, tx, c, p.Handle, p.Turn)
+}
+
+// conversationOf is the conversation a turn is of, by its row or, once that is
+// gone, by its tombstone; false where the seat holds neither.
+func conversationOf(ctx context.Context, tx *sql.Tx, handle, turn string) (string, bool, error) {
+	row, found, err := readSession(ctx, tx, handle, turn)
+	if err != nil || found {
+		return row.conversationKey, found, err
+	}
+	marker, tombed, err := readTomb(ctx, tx, handle, turn)
+	return marker.conversationKey, tombed, err
 }
 
 // removeTurn deletes one turn's row, its tombstone, its summary, what is kept of
