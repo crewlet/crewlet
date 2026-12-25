@@ -67,10 +67,12 @@ func (g googleCloudSeatIssuer) issuing(c *Company, seat *org.Role, env *config.R
 	if !googleCloudSeatOn(c, handle) {
 		return nil
 	}
-	client, err := googlecloud.ClientFor(c.Config, env, g.http)
-	if errors.Is(err, integration.ErrNotConfigured) {
+	if c.Config.Integrations.GoogleCloud.Provisioning == nil {
 		return nil
 	}
+	// A CONNECTION WHOSE VALUES DO NOT RESOLVE fails the issue rather than having
+	// none: its secret may only not have been read.
+	client, err := googlecloud.ClientFor(c.Config, env, g.http)
 	return func(ctx context.Context, life time.Duration) (issuedToken, error) {
 		if err != nil {
 			return issuedToken{}, err
@@ -114,16 +116,25 @@ func (g googleCloudSeatIssuer) record(ctx context.Context, handle string) (seata
 }
 
 // refusal is "" for Google still making the account ready, a wait that clears
-// it; the ledger not answering, a wait; and otherwise Google's answer, which
+// it, and for a connection a person has not finished; the ledger not answering,
+// a wait; and otherwise Google's answer, which
 // [googlecloud.TokenRefusal] tells apart.
 func (googleCloudSeatIssuer) refusal(err error) (string, bool) {
 	switch {
 	case errors.Is(err, errIssueSettling):
 		return "", true
+	case errors.Is(err, integration.ErrNotConfigured):
+		return "", false
 	case errors.Is(err, errGoogleCloudUnread):
 		return err.Error(), true
 	}
 	return googlecloud.TokenRefusal(err)
+}
+
+// withdrawn is [googlecloud.Withdrawn], but for what Google answers while it is
+// still applying a grant: it can refuse a token it issued a moment ago.
+func (googleCloudSeatIssuer) withdrawn(err error) bool {
+	return !errors.Is(err, errIssueSettling) && googlecloud.Withdrawn(err)
 }
 
 func (googleCloudSeatIssuer) words() issuedWords {

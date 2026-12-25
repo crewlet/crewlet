@@ -2652,7 +2652,7 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string) sandbox.T
 // RESOLVED HERE, for the scoped servers, with the seat's own inherited
 // credentials, by the rule every server start passes ([resolveServer]): the
 // harness cannot expand `${VAR}`. A SERVER WHOSE VALUE DOES NOT RESOLVE IS NOT
-// OFFERED (an empty token acts as nobody); [Engine.boxServers] says it.
+// OFFERED (an empty token acts as nobody); [Engine.sayServersWithheld] says it.
 func sandboxMCP(
 	ctx context.Context, env *config.Resolver, c *Company, seat *org.Role, settings *org.RoleSandbox,
 	mint *seatMint,
@@ -2788,24 +2788,9 @@ func boxHolds(server *config.MCPServer, seat *org.Role) *serverHeld {
 
 // boxServers is the scoped MCP surface one executor's box is given
 // ([sandboxMCP]), over the same values as the run's own environment
-// ([Engine.launchValues]). Every server withheld for its credentials is said,
-// at the level its story earns, as the seat's own child's is
-// ([Engine.withheldForCredentials]): waiting for provisioning is info, and the
-// rest a warning, since the run goes ahead without the server either way.
-//
-// NOTHING RESTARTS A BOX'S SERVERS, unlike a seat's own child, and the sentence
-// says so: a server withheld from this run is offered to the first launch after
-// what it waits for arrives ([credentialMissing.arrival]).
+// ([Engine.launchValues]), and every server withheld for its credentials, for the
+// launch to say ([Engine.sayServersWithheld]).
 func (e *Engine) boxServers(
-	ctx context.Context, c *Company, seat *org.Role, settings *org.RoleSandbox, values launchValues,
-) map[string]sandbox.MCPServer {
-	servers, withheld := e.boxServersOf(ctx, c, seat, settings, values)
-	e.sayServersWithheld(ctx, seat, withheld)
-	return servers
-}
-
-// boxServersOf is [Engine.boxServers] and the servers it withholds, unsaid.
-func (e *Engine) boxServersOf(
 	ctx context.Context, c *Company, seat *org.Role, settings *org.RoleSandbox, values launchValues,
 ) (map[string]sandbox.MCPServer, []*credentialMissing) {
 	servers, withheld := sandboxMCP(ctx, values.env, c, seat, settings, values.mint)
@@ -2816,7 +2801,13 @@ func (e *Engine) boxServersOf(
 }
 
 // sayServersWithheld writes a line for each of withheld, the servers seat's box
-// goes without for their credentials.
+// goes without for their credentials, at the level its story earns, as the seat's own
+// child's is ([Engine.withheldForCredentials]): waiting for provisioning is info, and
+// the rest a warning, since the run goes ahead without the server either way.
+//
+// NOTHING RESTARTS A BOX'S SERVERS, unlike a seat's own child, and the sentence
+// says so: a server withheld from this run is offered to the first launch after
+// what it waits for arrives ([credentialMissing.arrival]).
 func (e *Engine) sayServersWithheld(ctx context.Context, seat *org.Role, withheld []*credentialMissing) {
 	states := e.mintingStates(ctx, withheld)
 	for _, missing := range withheld {

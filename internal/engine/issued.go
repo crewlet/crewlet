@@ -62,6 +62,13 @@ type seatIssuer interface {
 	// Never the credential.
 	refusal(err error) (reason string, passes bool)
 
+	// withdrawn reports whether an issue that failed with err is a clear no: an
+	// answer on the issuer's own list of what its vendor refuses a credential
+	// with, by status and the vendor's code, the vendor's page beside it. ALL ELSE
+	// IS NO ANSWER, whatever refusal makes of it: on a no a launch takes the
+	// credential it holds away for its whole job ([launchRenewal.read]).
+	withdrawn(err error) bool
+
 	// words are its words in the stories every issued credential is told by.
 	words() issuedWords
 }
@@ -149,9 +156,10 @@ const (
 	toolTokenLife = 10 * time.Minute
 
 	// runTokenLife is what an executor's environment is given at launch, for
-	// its setup and for its job ([launchRenewal]), fixed as each starts: the most an hour-long credential can promise
-	// while one issue still serves the next ten minutes' launches. A longer
-	// run reads it through a file the poll keeps.
+	// its setup and for its job ([launchRenewal]), fixed as each starts: the
+	// most an hour-long credential can promise while one issue still serves
+	// the next ten minutes' launches. A longer run reads it through a file the
+	// poll keeps.
 	runTokenLife = 50 * time.Minute
 
 	// refreshTokenLife is what a running box's token file is kept at: the
@@ -258,6 +266,13 @@ func (s *seatToken) refusal() (string, bool) {
 		return said, true
 	}
 	return said, passes
+}
+
+// withdrawn reports whether the source's own issue failed on a clear no
+// ([seatIssuer.withdrawn]). One its caller's end cut off met none.
+func (s *seatToken) withdrawn() bool {
+	return s.err != nil && !errors.Is(s.err, context.DeadlineExceeded) && !errors.Is(s.err, context.Canceled) &&
+		s.issuer.withdrawn(s.err)
 }
 
 // failure is why the issue the resolution attempted for name failed and

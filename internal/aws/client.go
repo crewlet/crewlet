@@ -108,6 +108,10 @@ func (c *Client) SeatSession(ctx context.Context, slug, seatRoleARN string, seco
 	if err != nil {
 		return awssdk.Credentials{}, "", fmt.Errorf("aws: assume %s: %w", slug, err)
 	}
+	if out.Credentials == nil {
+		// WHAT THE SDK MAKES OF AN EMPTY ANSWER: no error, and nothing in it.
+		return awssdk.Credentials{}, "", fmt.Errorf("aws: assume %s: answered no credentials: %w", slug, ErrUnread)
+	}
 	return awssdk.Credentials{
 		AccessKeyID: awssdk.ToString(out.Credentials.AccessKeyId), SecretAccessKey: awssdk.ToString(out.Credentials.SecretAccessKey),
 		SessionToken: awssdk.ToString(out.Credentials.SessionToken), CanExpire: true,

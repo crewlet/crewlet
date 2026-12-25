@@ -3,8 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/url"
 	"time"
 
 	awsint "github.com/crewlet/crewlet/internal/aws"
@@ -63,8 +61,7 @@ func (a awsSeatIssuer) issuing(c *Company, seat *org.Role, env *config.Resolver)
 
 // refusal is why an issue failed: a stack output not pasted yet is the
 // integration's card's step, a role IAM is still propagating settles with a
-// wait, a throttle, a server error or a transport failure passes, and a
-// refusal is the person's to fix.
+// wait, what [awsint.Passes] names passes, and a refusal is the person's to fix.
 func (awsSeatIssuer) refusal(err error) (string, bool) {
 	if errors.Is(err, awsint.ErrNotConnected) || errors.Is(err, integration.ErrNotConfigured) {
 		return "", false
@@ -72,12 +69,12 @@ func (awsSeatIssuer) refusal(err error) (string, bool) {
 	if errors.Is(err, awsint.ErrSettling) {
 		return "", true
 	}
-	status := awsint.Status(err)
-	var unanswered *url.Error
-	passes := status == http.StatusTooManyRequests || status >= http.StatusInternalServerError ||
-		(status == 0 && errors.As(err, &unanswered))
-	return err.Error(), passes
+	return err.Error(), awsint.Passes(err)
 }
+
+// withdrawn is [awsint.Withdrawn]: a role that settles is refused in the words of
+// one taken away, and only a seat that held a session has one to lose.
+func (awsSeatIssuer) withdrawn(err error) bool { return awsint.Withdrawn(err) }
 
 func (awsSeatIssuer) words() issuedWords {
 	return issuedWords{

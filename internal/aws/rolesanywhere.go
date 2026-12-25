@@ -130,7 +130,7 @@ func (r rolesAnywhere) once(ctx context.Context, ca *CA, cn string, body []byte)
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return session{}, err
+		return session{}, fmt.Errorf("aws: CreateSession: %w: %w", ErrUnread, err)
 	}
 	if resp.StatusCode >= 300 {
 		return session{}, apiError(resp, data)
@@ -147,7 +147,7 @@ func (r rolesAnywhere) once(ctx context.Context, ca *CA, cn string, body []byte)
 		} `json:"credentialSet"`
 	}
 	if err := json.Unmarshal(data, &out); err != nil || len(out.CredentialSet) == 0 {
-		return session{}, errors.New("aws: CreateSession answered no credential set")
+		return session{}, fmt.Errorf("aws: CreateSession answered no credential set: %w", ErrUnread)
 	}
 	cs := out.CredentialSet[0]
 	return session{

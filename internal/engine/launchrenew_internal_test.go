@@ -4,22 +4,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// turningIssuer issues the variable VENDOR as now says: a token, or an error a wait
-// clears (passes) or none does, or nothing to a seat that is off.
+// turningIssuer issues the variable VENDOR as now says: a token, one that ran out
+// a while ago (over), or an error, a clear no where no says so, or nothing to a seat that is off.
+// Every error of its is told as a person's to fix, which decides nothing here.
 type turningIssuer struct {
 	vendorIssuer
-	err    error
-	passes bool
-	off    bool
-	gone   bool
+	err  error
+	no   bool
+	over time.Duration
+	off  bool
+	gone bool
 }
 
 func (v *turningIssuer) variable(*Company, string) string {
@@ -28,7 +33,7 @@ func (v *turningIssuer) variable(*Company, string) string {
 	}
 	return v.name
 }
-func (v *turningIssuer) refusal(err error) (string, bool) { return err.Error(), v.passes }
+func (v *turningIssuer) withdrawn(error) bool { return v.no }
 func (v *turningIssuer) issuing(c *Company, seat *org.Role, env *config.Resolver) issueFunc {
 	if v.off {
 		return nil
@@ -36,7 +41,14 @@ func (v *turningIssuer) issuing(c *Company, seat *org.Role, env *config.Resolver
 	if v.err != nil {
 		return func(context.Context, time.Duration) (issuedToken, error) { return issuedToken{}, v.err }
 	}
-	return v.vendorIssuer.issuing(c, seat, env)
+	issue := v.vendorIssuer.issuing(c, seat, env)
+	return func(ctx context.Context, life time.Duration) (issuedToken, error) {
+		token, err := issue(ctx, life)
+		if v.over > 0 {
+			token.ExpiresAt = time.Now().Add(-v.over)
+		}
+		return token, err
+	}
 }
 
 const renewedSandbox = `
@@ -47,40 +59,50 @@ const renewedSandbox = `
 `
 
 // WHAT A BOX IS GIVEN IS READ AGAIN FOR ITS ISSUED CREDENTIALS ALONE, and no answer
-// and a no are two answers: a renewed one takes the old one's place everywhere, one
-// nobody answered for keeps the value read before, and one that is refused, that the
-// seat is no longer issued or that its company no longer names goes nowhere. All
-// else is as first read, though the store holds another value by now, or a value
-// held under the name as at the first read.
+// and a no are two: a renewed one takes the old one's place everywhere; one nobody
+// answered for stays while it is good, with room for a clock ahead; one refused, or
+// that the seat or its company no longer has, goes nowhere. All else is as first
+// read, whatever the store holds by now. A refusal on no list is said once.
 //
 // Not parallel: it reads the process-wide logger. Mutations, each red: keep the old
-// value on a refusal, or for a seat that is off, or a name withdrawn; drop it on no
-// answer; read a sealed secret again; renew the environment, the file or the server
-// alone; leave a server as first read; say nothing.
+// value on a no; drop it on no answer; keep one that has run out, or drop it the
+// moment it has; read a sealed secret again; renew the environment, the file or the
+// server alone; leave a server as first read; say nothing, or a refusal twice.
 func TestABoxsIssuedCredentialsAreReadAgain(t *testing.T) {
 	refused := errors.New("the vendor said no")
 	for name, tc := range map[string]struct {
 		then func(t *testing.T, e *Engine, v *turningIssuer)
 		want string
 		says string
+		over time.Duration
 	}{
-		"renewed":         {func(_ *testing.T, _ *Engine, v *turningIssuer) { v.token = "second-token" }, "second-token", ""},
-		"no answer":       {func(_ *testing.T, _ *Engine, v *turningIssuer) { v.err, v.passes = refused, true }, "first-token", "sandbox_credential_not_renewed"},
-		"refused":         {func(_ *testing.T, _ *Engine, v *turningIssuer) { v.err = refused }, "", "sandbox_credential_gone_as_box_started"},
-		"the seat is off": {func(_ *testing.T, _ *Engine, v *turningIssuer) { v.off = true }, "", "sandbox_credential_gone_as_box_started"},
-		"the integration is off": {func(_ *testing.T, _ *Engine, v *turningIssuer) { v.gone = true }, "",
-			"sandbox_credential_gone_as_box_started"},
-		"the company names it no longer": {func(t *testing.T, e *Engine, _ *turningIssuer) {
+		"renewed": {then: func(_ *testing.T, _ *Engine, v *turningIssuer) { v.token = "second-token" }, want: "second-token"},
+		"no answer": {then: func(_ *testing.T, _ *Engine, v *turningIssuer) { v.err = refused }, want: "first-token",
+			says: "sandbox_credential_not_renewed"},
+		"refused": {then: func(_ *testing.T, _ *Engine, v *turningIssuer) { v.err, v.no = refused, true },
+			says: "sandbox_credential_gone_as_box_started"},
+		"no answer, and run out by this clock alone": {then: func(_ *testing.T, _ *Engine, v *turningIssuer) { v.err = refused },
+			want: "first-token", says: "sandbox_credential_not_renewed", over: expiryRoom - time.Minute},
+		"no answer, and run out": {then: func(_ *testing.T, _ *Engine, v *turningIssuer) { v.err = refused },
+			says: "sandbox_credential_gone_as_box_started", over: expiryRoom + time.Second},
+		"cut off by its own bound": {then: func(_ *testing.T, _ *Engine, v *turningIssuer) {
+			v.err, v.no = fmt.Errorf("the vendor said no: %w", context.DeadlineExceeded), true
+		}, want: "first-token", says: "sandbox_credential_not_renewed"},
+		"the seat is off": {then: func(_ *testing.T, _ *Engine, v *turningIssuer) { v.off = true }, says: "sandbox_credential_gone_as_box_started"},
+		"the integration is off": {then: func(_ *testing.T, _ *Engine, v *turningIssuer) { v.gone = true },
+			says: "sandbox_credential_gone_as_box_started"},
+		"the company names it no longer": {then: func(t *testing.T, e *Engine, _ *turningIssuer) {
 			now, _, _ := valuesCompany(t, `
       env: {TOOL_TOKEN: "${TOOL_SECRET}"}
       mcp: {servers: [tracker]}
 `)
 			e.epoch.current.Store(now)
-		}, "", "sandbox_credential_gone_as_box_started"},
+		}, says: "sandbox_credential_gone_as_box_started"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logs := captureEngineLogs(t)
-			vendor := &turningIssuer{vendorIssuer: vendorIssuer{name: "VENDOR", token: "first-token"}}
+			vendor := &turningIssuer{vendorIssuer: vendorIssuer{name: "VENDOR", token: "first-token"},
+				over: tc.over}
 			environ := config.MapSource{"TOOL_SECRET": "tool-value", "TRACKER_TOKEN": "tracker-value"}
 			c, seat, agent := valuesCompany(t, renewedSandbox)
 			e := &Engine{issuers: []seatIssuer{vendor}, environ: environ}
@@ -122,6 +144,25 @@ func TestABoxsIssuedCredentialsAreReadAgain(t *testing.T) {
 			if again := first.Renew(t.Context()); again.Env["VENDOR_TOKEN"] != tc.want {
 				t.Errorf("read once more the credential is %q, want %q", again.Env["VENDOR_TOKEN"], tc.want)
 			}
+			var withdrawn []string
+			if tc.want == "" && name != "no answer, and run out" {
+				withdrawn = []string{".vendor/token"} // ON A NO ALONE
+			}
+			if first.Withdrawn != nil || !slices.Equal(got.Withdrawn, withdrawn) {
+				t.Errorf("the files of a credential the seat has no longer are %q, then %q; want none, then %q",
+					first.Withdrawn, got.Withdrawn, withdrawn)
+			}
+			unlisted := 0
+			if strings.HasPrefix(name, "no answer") {
+				unlisted = 1
+			}
+			said := logs.records("sandbox_credential_refusal_unlisted", "builder")
+			if len(said) != unlisted || unlisted == 1 && !strings.Contains(fmt.Sprint(said[0]), refused.Error()) {
+				t.Errorf("a refusal on no list is said as %v over two reads, want %d line with its answer", said, unlisted)
+			}
+			if strings.Contains(fmt.Sprint(said), "first-token") {
+				t.Errorf("the line carries the credential: %v", said)
+			}
 		})
 	}
 }
@@ -135,7 +176,7 @@ func TestABoxsIssuedCredentialsAreReadAgain(t *testing.T) {
 func TestACredentialThatCameWhileItsBoxStartedIsHandedOver(t *testing.T) {
 	logs := captureEngineLogs(t)
 	vendor := &turningIssuer{vendorIssuer: vendorIssuer{name: "VENDOR", token: "late-token"},
-		err: errors.New("not yet"), passes: true}
+		err: errors.New("not yet")}
 	c, seat, agent := valuesCompany(t, renewedSandbox)
 	e := &Engine{issuers: []seatIssuer{vendor}, environ: config.MapSource{"TOOL_SECRET": "tool-value"}}
 	e.epoch.current.Store(c)
@@ -151,5 +192,84 @@ func TestACredentialThatCameWhileItsBoxStartedIsHandedOver(t *testing.T) {
 	e.epoch.current.Store(c)
 	if given := givenNow(t, e, c, seat, agent); given.Renew != nil || given.Issued != nil {
 		t.Error("a launch that names no issued credential reads its values again")
+	}
+}
+
+// GIT READS A CONFIGURATION WITH NO HOLE where one of its counted entries holds a
+// credential the seat does not have, at the launch's first read and at a later one: that
+// entry goes, the others stay, and Gitlet's own join them behind.
+//
+// Mutation: leave out the entry's value alone.
+func TestACountedGitEntryWithoutItsCredentialLeavesNoHole(t *testing.T) {
+	t.Parallel()
+	const block = `
+      env:
+        GIT_CONFIG_COUNT: "3"
+        GIT_CONFIG_KEY_0: core.abbrev
+        GIT_CONFIG_VALUE_0: "12"
+        GIT_CONFIG_KEY_1: http.extraHeader
+        GIT_CONFIG_VALUE_1: "Authorization: Bearer ${VENDOR}"
+        GIT_CONFIG_KEY_2: core.editor
+        GIT_CONFIG_VALUE_2: "true"
+`
+	check := func(when string, env map[string]string, entries ...string) {
+		t.Helper()
+		var got []string
+		n, _ := strconv.Atoi(env[sandbox.GitConfigCountVar])
+		for i := range n {
+			got = append(got, env[fmt.Sprintf("GIT_CONFIG_KEY_%d", i)]+"="+env[fmt.Sprintf("GIT_CONFIG_VALUE_%d", i)])
+		}
+		if !slices.Equal(got, entries) {
+			t.Errorf("%s: git is handed %q, want %q", when, got, entries)
+		}
+		with, err := sandbox.BoxGit{Base: "https://git.example.com/box/git", User: "run", Token: "made-up"}.Env(env)
+		if err != nil || with["GIT_CONFIG_KEY_"+strconv.Itoa(n)] == "" {
+			t.Errorf("%s: on a node with Gitlet the run is given %v (%v), want its entries behind", when, with, err)
+		}
+	}
+	vendor := &turningIssuer{vendorIssuer: vendorIssuer{name: "VENDOR", token: "first-token"}}
+	c, seat, agent := valuesCompany(t, block)
+	e := &Engine{issuers: []seatIssuer{vendor}, environ: config.MapSource{}}
+	e.epoch.current.Store(c)
+	first := givenNow(t, e, c, seat, agent)
+	check("with it", first.Env, "core.abbrev=12", "http.extraHeader=Authorization: Bearer first-token", "core.editor=true")
+	vendor.err, vendor.no = errors.New("the vendor said no"), true
+	check("read again without it", first.Renew(t.Context()).Env, "core.abbrev=12", "core.editor=true")
+	check("launched without it", givenNow(t, e, c, seat, agent).Env, "core.abbrev=12", "core.editor=true")
+}
+
+// WHAT KEEPS A SERVER FROM A BOX IS SAID ONCE A LAUNCH, though the box's servers are
+// read three times; one only its credential kept out is asked for again, and given to
+// the box once that came.
+//
+// Not parallel: it reads the process-wide logger. Mutations, each red: ask for every
+// server at each read; ask only for those the box has.
+func TestWhatKeepsAServerFromABoxIsSaidOnce(t *testing.T) {
+	logs := captureEngineLogs(t)
+	vendor := &turningIssuer{vendorIssuer: vendorIssuer{name: "VENDOR", token: "late-token"},
+		err: errors.New("the vendor said no"), no: true}
+	c, seat, agent := valuesCompany(t, renewedSandbox)
+	for i := range c.Config.MCPServers {
+		if c.Config.MCPServers[i].Name == "tracker" {
+			c.Config.MCPServers[i].Enabled = org.Off()
+		}
+	}
+	e := &Engine{issuers: []seatIssuer{vendor}, environ: config.MapSource{"TOOL_SECRET": "tool-value"}}
+	e.epoch.current.Store(c)
+	first := givenNow(t, e, c, seat, agent)
+	if len(first.MCPServers) != 0 || !slices.Equal(first.Withdrawn, []string{".vendor/token"}) {
+		t.Fatalf("the premise: the box is given no server and has no credential, not %+v", first)
+	}
+	first.Renew(t.Context())
+	vendor.err, vendor.no = nil, false
+	last := first.Renew(t.Context())
+	if _, has := last.MCPServers["vendor"]; !has || len(last.MCPServers) != 1 || last.Withdrawn != nil {
+		t.Errorf("the box's servers are %v and its withdrawn files %v, want the one whose credential came, and none",
+			last.MCPServers, last.Withdrawn)
+	}
+	for _, line := range []string{"sandbox_mcp_server_off", "sandbox_mcp_server_withheld"} {
+		if said := logs.records(line, "builder"); len(said) != 1 {
+			t.Errorf("%s is said %d times over three reads, want once: %v", line, len(said), said)
+		}
 	}
 }

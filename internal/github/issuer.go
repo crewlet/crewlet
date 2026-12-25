@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -94,6 +96,49 @@ const (
 // step a person takes at GitHub or in the dashboard, which the access sync
 // reports on the integration's Agents tab.
 var ErrNotInstalled = errors.New("github: this agent's app is not created and installed yet")
+
+// ErrNoKey is the [ErrNotInstalled] of an app that is installed and whose key
+// does not resolve, which a secret store that did not answer looks like too.
+var ErrNoKey = fmt.Errorf("%w: its private key does not resolve", ErrNotInstalled)
+
+// refusals are GitHub's clear noes to an installation token, each by its status
+// and words of its message, GitHub sending no code. The statuses are the token
+// endpoint's
+// (https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app);
+// the words aren't documented. A no GitHub words otherwise one day is taken for no
+// answer, which costs calls that fail and gives no access: the token kept is one
+// GitHub no longer takes.
+//
+// NOT ON THE LIST, so no no: a clock GitHub finds wrong (401), an organization's
+// list of addresses and a secondary limit (403), a page of something between.
+var refusals = []struct {
+	status int
+	says   string
+}{
+	{http.StatusUnauthorized, "could not be decoded"},                         // the app no longer has this key
+	{http.StatusForbidden, "suspended"},                                       // the installation is suspended
+	{http.StatusNotFound, "not found"},                                        // the installation or the app is gone
+	{http.StatusUnprocessableEntity, "not granted to this installation"},      // a permission was taken away
+	{http.StatusUnprocessableEntity, "accessible to the parent installation"}, // a repository was
+}
+
+// Withdrawn reports whether err is the clear no to a seat's token: one GitHub
+// gives ([refusals]), or that the company records no installed app for the seat.
+func Withdrawn(err error) bool {
+	if errors.Is(err, ErrNotInstalled) {
+		return !errors.Is(err, ErrNoKey)
+	}
+	var api *APIError
+	if !errors.As(err, &api) || api.RateLimited {
+		return false
+	}
+	for _, no := range refusals {
+		if api.Status == no.status && strings.Contains(strings.ToLower(api.Message), no.says) {
+			return true
+		}
+	}
+	return false
+}
 
 // ErrSeatOff reports a seat switched off on GitHub (D1): it is issued no
 // token until it is turned back on from the integration's Agents tab.
@@ -205,6 +250,9 @@ func (i *Issuer) Token(
 		return InstallationToken{}, ErrSeatOff
 	}
 	if !Issuable(seat) {
+		if seat.AppID != 0 && seat.InstallationID != 0 {
+			return InstallationToken{}, ErrNoKey
+		}
 		return InstallationToken{}, ErrNotInstalled
 	}
 	key := keyOf(seat)

@@ -98,6 +98,8 @@ func (f *fakeIssuer) refusal(err error) (string, bool) {
 	return err.Error(), f.passes
 }
 
+func (f *fakeIssuer) withdrawn(err error) bool { return f.refuse != nil && errors.Is(err, f.refuse) }
+
 func (*fakeIssuer) words() issuedWords {
 	return issuedWords{
 		source:  "the fake cloud token the engine issues for this seat",

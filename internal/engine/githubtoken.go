@@ -69,6 +69,9 @@ func (githubSeatIssuer) refusal(err error) (string, bool) {
 	return err.Error(), mintPasses(err)
 }
 
+// withdrawn is [github.Withdrawn].
+func (githubSeatIssuer) withdrawn(err error) bool { return github.Withdrawn(err) }
+
 func (githubSeatIssuer) words() issuedWords {
 	return issuedWords{
 		source:  "the GitHub App token the engine issues for this seat",
@@ -84,8 +87,9 @@ func (githubSeatIssuer) words() issuedWords {
 
 // mintPasses reports whether a mint that failed with err is one a wait clears:
 // GitHub not reached (a request that got no answer, its own timeout among
-// them), or answering that it could not just now (408, its rate limit, which
-// it answers 429 or 403 ([github.APIError.RateLimited]), a 5xx).
+// them), its answer not readable, or answering that it could not just now (408,
+// its rate limit, which it answers 429 or 403 ([github.APIError.RateLimited]),
+// a 5xx).
 //
 // ANYTHING ELSE IS A PERSON'S, refused at every ask until fixed: an answer
 // refusing the app (401, 403, 404, 422: a bad key, a suspended or removed
@@ -99,7 +103,7 @@ func mintPasses(err error) bool {
 			answered.Status >= http.StatusInternalServerError
 	}
 	var unanswered *url.Error
-	return errors.As(err, &unanswered)
+	return errors.Is(err, github.ErrUnread) || errors.As(err, &unanswered)
 }
 
 // githubIssuing reports whether this company issues its agents' GitHub App

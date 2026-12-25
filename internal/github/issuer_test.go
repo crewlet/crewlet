@@ -516,3 +516,24 @@ func TestAManifestGitHubCannotDeliverToHasNoWebhook(t *testing.T) {
 		t.Errorf("hook = %v, want it active at its address", on.HookAttributes)
 	}
 }
+
+// A SEAT THE COMPANY RECORDS NO INSTALLED APP FOR HAS NO TOKEN TO KEEP, and one whose
+// key only did not resolve may.
+//
+// Mutation: answer both alike.
+func TestAnAppGoneIsAClearNoAndAKeyUnreadIsNone(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		seat github.SeatApp
+		want bool
+	}{
+		"no app":          {github.SeatApp{Handle: "swe", InstallationID: 7, Key: "k"}, true},
+		"no installation": {github.SeatApp{Handle: "swe", AppID: 1, Key: "k"}, true},
+		"no key":          {github.SeatApp{Handle: "swe", AppID: 1, InstallationID: 7}, false},
+	} {
+		_, err := new(github.Issuer).Token(t.Context(), github.SeatAppOptions{}, tc.seat, time.Minute)
+		if !errors.Is(err, github.ErrNotInstalled) || github.Withdrawn(err) != tc.want {
+			t.Errorf("%s: %v, withdrawn = %v, want %v", name, err, github.Withdrawn(err), tc.want)
+		}
+	}
+}
