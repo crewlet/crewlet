@@ -245,7 +245,7 @@ const (
 // documents, the run would override every deny of a person's.
 func openCodeDocs(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest,
 	paths Paths) ([]openCodePolicyDoc, error) {
-	res, err := box.Exec(ctx, inLoginShell(`PATH=`+shellword.Quote(paths.BinDir())+`:"$PATH"; `+
+	res, err := box.Exec(ctx, shellword.Login(`PATH=`+shellword.Quote(paths.BinDir())+`:"$PATH"; `+
 		`unset OPENCODE_CONFIG_CONTENT; command -v opencode > /dev/null 2>&1 || exit 0; e=$(mktemp) || exit 1; `+
 		openCodeOwnData(paths)+`[ -z "$croleft" ] || printf '\n%s%s\n' '`+openCodeDBLeft+`' "$croleft"; `+
 		`echo `+openCodeDocMark+`; opencode api --standalone config.get < /dev/null 2> "$e"; c=$?; `+
@@ -254,7 +254,7 @@ func openCodeDocs(ctx context.Context, box sandbox.Sandbox, req sandbox.RunReque
 	if err != nil {
 		return nil, fmt.Errorf("executor: asking the box's OpenCode for its configuration's policies: %w", err)
 	}
-	said, _ := loginShellSaid(res.Stdout)
+	said, _ := shellword.LoginSaid(res.Stdout)
 	before, out, marked := strings.Cut(said, openCodeDocMark+"\n")
 	if _, left, named := strings.Cut(before, "\n"+openCodeDBLeft); named {
 		log.WarnContext(ctx, "opencode_database_left_alone", "sandbox_id", box.ID(),
@@ -300,7 +300,7 @@ func openCodeAgentRules(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 		env = map[string]string{}
 	}
 	env["OPENCODE_CONFIG_CONTENT"] = string(content)
-	res, err := box.Exec(ctx, inLoginShell(`PATH=`+shellword.Quote(paths.BinDir())+`:"$PATH"; `+
+	res, err := box.Exec(ctx, shellword.Login(`PATH=`+shellword.Quote(paths.BinDir())+`:"$PATH"; `+
 		`command -v opencode > /dev/null 2>&1 || exit 0; e=$(mktemp) || exit 1; `+
 		openCodeOwnData(paths)+
 		`echo `+openCodeDocMark+`; opencode debug agents --standalone < /dev/null 2> "$e"; c=$?; `+
@@ -309,7 +309,7 @@ func openCodeAgentRules(ctx context.Context, box sandbox.Sandbox, req sandbox.Ru
 	if err != nil {
 		return nil, fmt.Errorf("executor: asking the box's OpenCode for its agent's rules: %w", err)
 	}
-	said, _ := loginShellSaid(res.Stdout)
+	said, _ := shellword.LoginSaid(res.Stdout)
 	_, out, marked := strings.Cut(said, openCodeDocMark+"\n")
 	if !marked {
 		if res.ExitCode == 0 { // no opencode, whatever a login profile printed

@@ -9,11 +9,9 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/shellword/shellwordtest"
 )
-
-// LoginShellAnswer is what a stand-in box's login shell prints where the script [inLoginShell]
-// runs prints said.
-func LoginShellAnswer(said string) string { return "\n" + loginShellReady + "\n" + said }
 
 // placedStores are the stores a launch places by what the box's login shell answers,
 // one of each harness that asks it.
@@ -156,7 +154,7 @@ func TestTheLoginProfileNamedIsTheOneThatEndsTheShell(t *testing.T) {
 		err       error
 	}{
 		"the machine's": {out: "welcome\n", want: " in /etc/profile (exit 3: no such thing)"},
-		"the home's":    {out: "hi\n" + loginShellReady + "\n", want: " in /home/u/.profile (exit 3: no such thing)"},
+		"the home's":    {out: "hi\n" + shellword.LoginReady + "\n", want: " in /home/u/.profile (exit 3: no such thing)"},
 		"no answer":     {err: errors.New("gone"), want: " in /etc/profile or /home/u/.profile (exit 3: no such thing)"},
 	} {
 		box := answeringBox{sandbox.NewFakeSandbox("box"), c.out, c.err}
@@ -166,17 +164,6 @@ func TestTheLoginProfileNamedIsTheOneThatEndsTheShell(t *testing.T) {
 			t.Errorf("%s: said %q, want %q in it", name, got, c.want)
 		}
 	}
-}
-
-// PrintingProfiles are login profiles that print, by what they print: what no read of a
-// box may take for its answer.
-var PrintingProfiles = map[string]string{
-	"a line":                     "echo welcome\n",
-	"no line end":                "printf hi\n",
-	"a release":                  "echo 'running 9.9.9 on 24.04 LTS'\n",
-	"as the shell ends":          "trap 'echo bye' EXIT\n",
-	"a release as it ends":       "trap 'echo 9.9.9' EXIT\n",
-	"no line end and as it ends": "printf hi; trap 'echo bye' EXIT\n",
 }
 
 // ClaudePointMoves is [claudePointMoves], for the external table.
@@ -274,7 +261,7 @@ func TestNoGuardTakesWhatTheLoginProfilePrintsForItsAnswer(t *testing.T) {
 			if !strings.Contains(silent.answer+silent.failed, r.want) {
 				t.Fatalf("the premise: under a silent profile the answer is %+v, want %q in it", silent, r.want)
 			}
-			for prints, profile := range PrintingProfiles {
+			for prints, profile := range shellwordtest.PrintingProfiles {
 				put(t, box.Home(), ".profile", profile)
 				if got := r.ask(t.Context(), box); got != silent {
 					t.Errorf("a profile printing %s: the answer is %+v, want %+v", prints, got, silent)

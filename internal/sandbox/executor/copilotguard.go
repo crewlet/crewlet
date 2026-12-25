@@ -195,7 +195,7 @@ func copilotAskPrologue(ctx context.Context, req sandbox.RunRequest, paths Paths
 // trap leaves where it was killed is removed here.
 func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths, script,
 	what string) (map[string]string, error) {
-	res, err := box.Exec(ctx, inLoginShell(script),
+	res, err := box.Exec(ctx, shellword.Login(script),
 		sandbox.ExecOptions{Env: req.Env, TimeoutSec: copilotGuardWait.Seconds()})
 	if err != nil || res.ExitCode != 0 {
 		_, _ = box.Exec(context.WithoutCancel(ctx), "rm -rf "+shellword.Quote(paths.CopilotGuardDir()),
@@ -216,7 +216,7 @@ func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 		return nil, fmt.Errorf("executor: asking the box's Copilot %s: exit %d: %s (Copilot answers `config --list "+
 			"--json` from %s on)", what, res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit), copilotFloor())
 	}
-	said, _ := loginShellSaid(res.Stdout)
+	said, _ := shellword.LoginSaid(res.Stdout)
 	return copilotGuardSections(said), nil
 }
 

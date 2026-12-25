@@ -101,7 +101,7 @@ UNPLUG
 musedead=$( LOOK; [ ! -e MARK ] || echo OWN)
 [ -z "$musedead" ] || ( HELD; for musedead in $musedead; do museunplug "${musedead%.crewlet}"; done )
 exit 0`)
-	return execOK(ctx, box, "sh -lc "+shellword.Quote(script), "looking over "+own.dir+" for what dead runs left")
+	return execOK(ctx, box, shellword.Login(script), "looking over "+own.dir+" for what dead runs left")
 }
 
 // museLiveSettings is the home's settings as they stand, nil for none.

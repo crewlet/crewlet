@@ -111,7 +111,7 @@ func (h checkoutHome) homeFile(ctx context.Context, box sandbox.Sandbox, req san
 	}
 	// A LOGIN SHELL WITH THE RUN'S ENVIRONMENT, as the run's wrapper starts it
 	// ([codexGuard]).
-	res, err := box.Exec(ctx, inLoginShell(`{ `+candidates+`; } | { rf=; while IFS= read -r rc; do `+
+	res, err := box.Exec(ctx, shellword.Login(`{ `+candidates+`; } | { rf=; while IFS= read -r rc; do `+
 		`[ -n "$rf" ] || rf=$rc; [ ! -e "$rc" ] || { rf=$rc; break; }; done; printf '%s\n' "$rf"; }`),
 		sandbox.ExecOptions{Env: req.Env, TimeoutSec: harnessVersionWait.Seconds()})
 	if err == nil && res.ExitCode != 0 {
@@ -120,7 +120,7 @@ func (h checkoutHome) homeFile(ctx context.Context, box sandbox.Sandbox, req san
 	if err != nil {
 		return "", fmt.Errorf("executor: asking the box which home instruction file the run holds: %w", err)
 	}
-	said, _ := loginShellSaid(res.Stdout)
+	said, _ := shellword.LoginSaid(res.Stdout)
 	live, _, _ := strings.Cut(said, "\n") // its one line, before what a profile prints as the shell ends
 	return live, nil
 }
