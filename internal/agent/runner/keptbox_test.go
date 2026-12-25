@@ -25,7 +25,7 @@ func TestANextTurnIsBriefedForEveryBoxItMayGet(t *testing.T) {
 	basis := baseBasis
 	base := *basis.Base
 	base.Box = &runner.KeptBoxBasis{Removed: []string{"repo/.env", "notes [untrusted:x]"}, RemovedMore: 2}
-	base.KeptOn, base.Unmoved = "node-b", executorkeep.BoxArchiveSlow
+	base.KeptOn, base.Unmoved = "node-b", executorkeep.BoxKeeperRefused
 	basis.Base = &base
 	entries := []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}
 	launcher := &probingLauncher{basis: basis}
@@ -48,11 +48,11 @@ func TestANextTurnIsBriefedForEveryBoxItMayGet(t *testing.T) {
 		"its box gone": {brief: s.Gone, says: []string{"This turn is in a new box",
 			"The box your last turn left was kept, but its files are gone."}},
 		"its box unreachable": {brief: s.Unreachable, says: []string{"This turn is in a new box",
-			"The box your last turn left is on storage no node could reach in time."}},
+			"The box your last turn left could not be reached in time."}},
 		"its box taken": {brief: s.Taken, says: []string{"This turn is in a new box",
 			"The box your last turn left was taken by another run."}},
 		"its box elsewhere": {brief: s.Elsewhere, says: []string{"This turn is in a new box",
-			"The box your last turn left is kept on another node, and could not be moved here: the move took too long."}},
+			"The box your last turn left is kept on another node, and could not be moved here: that node refused."}},
 		"any other box": {brief: s.Replaced, says: []string{"This turn is in a new box"},
 			never: []string{"The box your last turn left"}},
 	} {
@@ -105,11 +105,11 @@ func TestTheOpeningFrameStatesTheBriefForTheBoxTheLaunchGave(t *testing.T) {
 			want: func(s *runner.SessionContinuation) string { return s.Restored }},
 		"its sealed home unreadable": {d: runner.SessionDecision{Moved: executorkeep.BoxArchiveMissing, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Unsealed }},
-		"its node's restores busy": {d: runner.SessionDecision{Moved: executorkeep.BoxRestoreBusy, NewBox: true},
-			want: func(s *runner.SessionContinuation) string { return s.Unrestored }},
 		"no longer fitting": {d: runner.SessionDecision{Moved: executorkeep.BoxMismatch, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Mismatch }},
 		"its storage unreachable": {d: runner.SessionDecision{Moved: executorkeep.BoxClaimUnreachable, NewBox: true},
+			want: func(s *runner.SessionContinuation) string { return s.Unreachable }},
+		"not reached in time": {d: runner.SessionDecision{Moved: executorkeep.BoxUnanswered, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.Unreachable }},
 		"its setup unknown": {d: runner.SessionDecision{Moved: executorkeep.BoxSetupUnknown, NewBox: true},
 			want: func(s *runner.SessionContinuation) string { return s.SetupUnknown }},

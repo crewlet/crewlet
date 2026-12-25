@@ -616,8 +616,8 @@ func rowsStandingText(rows string) string {
 	return rows
 }
 
-// liveCell is n's LIVE cell: what it does where it takes no work and isn't gone, since an
-// eviction is refused then too, and "?" where the node asked couldn't tell.
+// liveCell is n's LIVE cell: what it does where it takes no work, since an eviction is refused then
+// too unless it is stopped, and "?" where the node asked couldn't tell.
 func (r retentionReport) liveCell(n retentionNode) string {
 	switch {
 	case !r.PresenceReadable:

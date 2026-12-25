@@ -5,27 +5,31 @@ import (
 	"errors"
 	"flag"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/version"
 )
 
-// failureTold is the parent process of an engine, as one that fails tells it so
+// parentTold is the parent process of an engine, as that one tells it what is to follow it
 // ([engineparent.Parent]).
-type failureTold interface {
+type parentTold interface {
 	Beside() bool
+	Again(next ...string) error
+	StayDown(by engineparent.Stopped, next ...string) error
 	Failed(failure engineparent.Failure, next ...string) error
 }
 
 // engineStart is what one start of the engine has come to, for its parent process to hear
-// where the engine fails.
+// where the engine fails or was told to go down.
 type engineStart struct {
-	parent failureTold
+	parent parentTold
 	// flags is nil until the command line was read, and node nobody's until Tier A
 	// named its store, and for as long as it is asked only whether it would start
 	// ([checkStart]).
@@ -37,13 +41,33 @@ type engineStart struct {
 	// was told to import is the company, and started that the engine was up.
 	kept, imported, started bool
 	signals                 *interrupts
+	// staysDown is its parent process having been told to start no other for now.
+	staysDown atomic.Bool
+}
+
+// goesDown is [engine.Options.GoesDown]: it has the parent process start the next engine, or none
+// until somebody has it started. SAID AS THE NODE IS TOLD, and not as this process ends: however
+// it ends from there, that is what somebody asked for.
+func (s *engineStart) goesDown(stays *engineparent.Stopped) {
+	next := s.flags.startedAgain(true) // The engine runs, so what it was told to import has landed.
+	tell := func() error { return s.parent.Again(next...) }
+	if stays != nil {
+		tell = func() error { return s.parent.StayDown(*stays, next...) }
+	}
+	s.staysDown.Store(stays != nil)
+	if err := tell(); err != nil {
+		logging.Get("cli").Error("parent_not_told", "error", err.Error(),
+			"detail", "the process beside the engine couldn't be told what this node was, so the node ends "+
+				"with its engine and is started again by what runs it, or not at all")
+	}
 }
 
 // over says of an engine that ends with err that it failed: to its parent process, or to the
 // rest of the fleet where it has none, since what starts the next engine then says nothing to
-// anybody. Not of one that was told to stop, nor of one whose node is another process's already.
+// anybody. Not of one that was told to stop, whoever told it, nor of one whose node is another
+// process's already.
 func (s *engineStart) over(err error, log *slog.Logger) {
-	if err == nil || errors.Is(err, flag.ErrHelp) || s.signals.toldToStop() || s.anothers() {
+	if err == nil || errors.Is(err, flag.ErrHelp) || s.signals.toldToStop() || s.staysDown.Load() || s.anothers() {
 		return
 	}
 	ran := s.started

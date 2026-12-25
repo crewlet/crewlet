@@ -3450,7 +3450,7 @@
           ]
         },
         "kept_boxes_max_bytes": {
-          "description": "Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold on state_dir's disk together with the boxes of its runs parked on a question. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle kept box past it, or while the disk has under 5 GiB free; a parked box is never evicted.",
+          "description": "Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold on state_dir's disk together with the boxes of its runs parked on a question. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle kept box past it, or while the disk has under 5 GiB free; a parked box is never evicted. Where sealing an evicted box meets an outage (the coordination store, the executor log or the object store does not answer), a value set here is still never passed: the longest idle box is tried again for two minutes after its seal first fails, or for one upload of six minutes, then deleted with its uncommitted work. Unset, boxes are kept past 32 GiB instead, until the disk has under 5 GiB free; so writing the default down is not the same as leaving it unset.",
           "maximum": 17592186044416,
           "minimum": 0,
           "type": [

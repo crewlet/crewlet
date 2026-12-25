@@ -1391,7 +1391,9 @@ func TestTheEnginesCoordinatorCountsAReplyNoBuildLiveReads(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			backend := coordtest.NewFaulty(memory.New())
-			presentOnBuild(live, t, backend, "node-self", version.String())
+			if tc.away != "node-self" { // One that drains has given its presence up.
+				presentOnBuild(live, t, backend, "node-self", version.String())
+			}
 			for i, build := range tc.builds {
 				presentOnBuild(live, t, backend, "node-"+strconv.Itoa(i), build)
 			}

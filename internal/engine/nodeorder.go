@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/raftpeer"
@@ -17,17 +18,18 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// WHAT A NODE IS TOLD TO DO WITH ITSELF: take no work, go down and come back, or, where its
-// engine can't run, start one now (failednode.go). It judges the order and carries it out
-// itself, whichever node took the request (fleetnodes.go), so it does nothing for the
-// fleet that its own process wouldn't do for itself (ADR-3395).
+// WHAT A NODE IS TOLD TO DO WITH ITSELF: take no work, go down and come back, go down and stay
+// so, or, where its engine is down, start one now (downnode.go). It judges the order and
+// carries it out itself, whichever node took the request (fleetnodes.go), so it does nothing
+// for the fleet that its own process wouldn't do for itself (ADR-3395, ADR-3625).
 //
-// A RESTART IS A DRAIN AND THEN THE ONE SHUTDOWN: the engine only says it was told
-// ([Engine.RestartAsked]), and `crewlet engine` comes down as it does for a signal, with
-// the process above it starting the next one. A drain can take as long as an agent's
-// turn, so what was judged at the order is judged again as the node goes
-// ([Engine.AwaitSpared]): that the fleet can spare it, and that it would come back
-// (startsagain.go).
+// A RESTART IS A DRAIN AND THEN THE ONE SHUTDOWN, AND SO IS A STOP: the engine only says it was
+// told ([Engine.DownAsked]), and `crewlet engine` comes down as it does for a signal, with the
+// process above it starting the next one, or standing one in for it until somebody has it
+// started. A drain can take as long as an agent's turn, so what was judged at the order is
+// judged again as the node goes ([Engine.AwaitSpared]): that the fleet can spare it, that one
+// that restarts would come back (startsagain.go), and that one that stops leaves nothing at
+// work in its boxes (nodestop.go).
 
 // NodeOp is what a node is told.
 type NodeOp string
@@ -36,34 +38,41 @@ const (
 	// NodeRestart has the node finish its work, go down and be started again.
 	NodeRestart NodeOp = "restart"
 	// NodeDrain has it finish its work, take no more and go on serving, until it is
-	// restarted.
+	// restarted or stopped.
 	NodeDrain NodeOp = "drain"
-	// NodeStart has a node whose engine can't run start the next one now. IT DOES NOTHING TO
+	// NodeStop has it finish its work, go down and stay so until somebody has it started.
+	NodeStop NodeOp = "stop"
+	// NodeStart has a node whose engine is down start the next one now. IT DOES NOTHING TO
 	// ONE THAT RUNS: whoever gives it read that the node is down, and it may be back by now.
 	NodeStart NodeOp = "start"
 )
 
 // NodeOps is the closed set.
-var NodeOps = []NodeOp{NodeRestart, NodeDrain, NodeStart}
+var NodeOps = []NodeOp{NodeRestart, NodeDrain, NodeStop, NodeStart}
 
 // Valid reports whether o is one of [NodeOps].
 func (o NodeOp) Valid() bool { return slices.Contains(NodeOps, o) }
+
+// goesDown reports whether a node that is told o ends its engine.
+func (o NodeOp) goesDown() bool { return o == NodeRestart || o == NodeStop }
 
 // NodeOrder is one order.
 type NodeOrder struct {
 	Op NodeOp
 
 	// Mode is what the next start runs as, for that start alone, and empty for one
-	// that runs as its command line says. No drain's.
+	// that runs as its command line says. No drain's and no stop's.
 	Mode statelog.MaintenanceMode
 
 	// Now is not to wait: a turn still running is ended where it is, for the next
-	// holder of its seat to run again, and a restart doesn't wait for the rest of the
-	// fleet. Given to a node that carries out the order already, it ends the waiting.
+	// holder of its seat to run again, a stop ends what agents run in boxes there, and
+	// neither it nor a restart waits for the rest of the fleet. Given to a node that carries
+	// out the order already, it ends the waiting.
 	Now bool
 
-	// Force is to go although another node is away, although the broker can't spare this
-	// one, or although it wouldn't start again; or though any of it couldn't be told.
+	// Force is to go although another node is away, although the fleet's broker or its
+	// company can't do without this one, or although it wouldn't start again; or though any
+	// of it couldn't be told. What the node runs is waited for all the same.
 	Force bool
 
 	// By is who asked.
@@ -75,7 +84,7 @@ func (o NodeOrder) check() error {
 	switch {
 	case !o.Op.Valid():
 		return fmt.Errorf("%w: %q is not one of %s", ErrInvalidNodeOrder, o.Op, words.Or(NodeOps))
-	case o.Mode != "" && o.Op == NodeDrain:
+	case o.Mode != "" && (o.Op == NodeDrain || o.Op == NodeStop):
 		return fmt.Errorf("%w: a mode is what a node starts in, and this is a %s", ErrInvalidNodeOrder, o.Op)
 	case o.Op == NodeStart && (o.Now || o.Force):
 		return fmt.Errorf("%w: nothing holds a %s up, so none is hurried or forced", ErrInvalidNodeOrder, o.Op)
@@ -103,8 +112,16 @@ var (
 	// only a restart has it take work again.
 	ErrNodeDrained = errors.New("engine: the node's engine runs, and was told to drain")
 
-	// ErrNodeStopping is a node that is being stopped by what runs it.
-	ErrNodeStopping = errors.New("engine: the node is being stopped by what runs it")
+	// ErrNodeStopping is a node that is being stopped, by what runs it or since somebody
+	// said so.
+	ErrNodeStopping = errors.New("engine: the node is stopping")
+
+	// ErrNodeStopped is a drain ordered of a node that was stopped.
+	ErrNodeStopped = errors.New("engine: the node is stopped already")
+
+	// ErrNodeKeptRunning is a stop ordered of a node whose engine nothing would leave down:
+	// what runs it starts the next one whenever one ends.
+	ErrNodeKeptRunning = errors.New("engine: what runs the node starts its engine again whenever it ends")
 
 	// ErrNodeUndecided is an order nobody could judge: whether the rest of the fleet goes
 	// on without the node, or whether it would start again, couldn't be told.
@@ -128,6 +145,8 @@ func (o *OthersAway) Why() string {
 // awayAs is what a node that is away is doing.
 func awayAs(n coord.NodeAway) string {
 	switch {
+	case n.State == coord.AwayStopped:
+		return "is stopped"
 	case n.State == coord.AwayJoining:
 		return "is about to take work again"
 	case n.State == coord.AwayStarting || n.Reason == coord.AwayStart:
@@ -170,23 +189,53 @@ type nodeOrders struct {
 	// from one moment.
 	taking chan struct{}
 
-	// started is this node having started, before which it takes no order. restart is
-	// its being told to; hurry its being told not to wait; and stopped its being
-	// stopped by what runs it, which makes a restart a stop.
-	started, restart, hurry, stopped said
+	// started is this node having started, before which it takes no order. down is its
+	// being told to go down; hurry its being told not to wait for the work it runs; and
+	// stopped its being stopped by what runs it, which owes no return whatever it was told.
+	started, down, hurry, stopped said
 
-	// forced is a restart that waits for nothing it is judged by.
-	forced atomic.Bool
+	// goes is what it does now, by the last order it took, nil before the first.
+	goes atomic.Pointer[goesFor]
+
+	// going is its having waited for everything, from where no order turns it. Under
+	// taking.
+	going bool
+}
+
+// goesFor is an order as its node carries it out. IT NEVER CHANGES: an order that adds to it
+// takes its place, as one for something else does, so nothing that was judged under the one
+// is done under the other.
+type goesFor struct {
+	reason coord.AwayReason
+	// forced is to wait for nothing it is judged by, and hurried for no work either.
+	forced, hurried bool
+	// replaced is closed once another took its place.
+	replaced chan struct{}
 }
 
 func newNodeOrders() *nodeOrders {
 	return &nodeOrders{taking: make(chan struct{}, 1),
-		started: newSaid(), restart: newSaid(), hurry: newSaid(), stopped: newSaid()}
+		started: newSaid(), down: newSaid(), hurry: newSaid(), stopped: newSaid()}
 }
 
-// RestartAsked is closed once this node was told to restart and has judged that it may:
-// whoever runs the engine stops it as a signal does and has it started again.
-func (e *Engine) RestartAsked() <-chan struct{} { return e.orders.restart.done }
+// carriesOut has the node do what order says from here on, for reason: beside what it was told
+// before where it is told that again.
+func (o *nodeOrders) carriesOut(order NodeOrder, reason coord.AwayReason, again bool) {
+	next := &goesFor{reason: reason, forced: order.Force, hurried: order.Now, replaced: make(chan struct{})}
+	last := o.goes.Load()
+	if again && last != nil {
+		next.forced, next.hurried = next.forced || last.forced, next.hurried || last.hurried
+	}
+	o.goes.Store(next)
+	if last != nil {
+		close(last.replaced)
+	}
+}
+
+// DownAsked is closed once this node was told to restart or to stop and has judged that it
+// may: whoever runs the engine stops it as a signal does. What is to become of it then was
+// said as the order was taken ([Options.GoesDown]).
+func (e *Engine) DownAsked() <-chan struct{} { return e.orders.down.done }
 
 // StopInstead has whatever this node was told end as the stop it was given by what runs
 // it, which owes no return and waits for nobody else in the fleet.
@@ -235,14 +284,23 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	}
 	before, says := e.away.current()
 	told := says && before.State != coord.AwayJoining // What that is left of is over.
+	entry := e.awayFor(order)
+	again := told && before.Reason == entry.Reason
+	// ON ITS WAY DOWN A NODE CAN BE TOLD OTHERWISE, to come back or to stay down, until it has
+	// waited for everything. Nothing has it stay up.
+	holds := told && !again && (!order.Op.goesDown() || o.going)
 	switch {
-	case o.stopped.is() || told && before.Reason == coord.AwayStop:
+	case o.stopped.is() || told && before.Reason == coord.AwayStop && !before.Ordered():
 		return coord.NodeAway{}, ErrNodeStopping
 	case told && before.State == coord.AwayStarting && order.Op == NodeStart && order.Mode == "":
 		return before, nil // It does so already.
 	case !o.started.is():
 		return coord.NodeAway{}, ErrNodeStarting
-	case told && before.Reason == coord.AwayRestart && order.Op != NodeRestart:
+	case order.Op == NodeStop && !e.hasParent:
+		return coord.NodeAway{}, ErrNodeKeptRunning
+	case holds && before.Reason == coord.AwayStop:
+		return coord.NodeAway{}, ErrNodeStopping
+	case holds && before.Reason == coord.AwayRestart:
 		return coord.NodeAway{}, ErrNodeRestarting
 	case told && order.Op == NodeStart:
 		return coord.NodeAway{}, ErrNodeDrained
@@ -250,12 +308,12 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 		return coord.NodeAway{}, ErrNodeRunning
 	}
 
-	entry := e.awayFor(order)
-	again := told && before.Reason == entry.Reason
 	switch {
 	case again:
 		entry = before
 		entry.Mode = string(order.Mode)
+	case told && before.State == coord.AwayWaiting:
+		entry.State = coord.AwayDrained // What held it as it was told before needn't hold it now.
 	case told:
 		entry.State = before.State
 	}
@@ -264,9 +322,9 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	} else if err := e.claimAway(ctx, entry); err != nil {
 		return coord.NodeAway{}, err
 	}
-	if order.Op == NodeRestart {
-		// BEFORE THE NODE IS TOLD TO GO, or it comes back at work where somebody
-		// asked for maintenance.
+	if order.Op.goesDown() {
+		// BEFORE THE NODE IS TOLD TO GO, or it comes back at work where somebody asked for
+		// maintenance, or in maintenance, once it is started, where a stop took a restart's place.
 		if err := e.starts.AskMode(order.Mode); err != nil {
 			e.away.set(func(*coord.NodeAway) *coord.NodeAway {
 				if !says {
@@ -286,9 +344,9 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	if order.Now {
 		o.hurry.say()
 	}
-	if order.Op == NodeRestart {
-		o.forced.Store(o.forced.Load() || order.Force)
-		o.restart.say()
+	o.carriesOut(order, entry.Reason, again)
+	if order.Op.goesDown() {
+		e.goDown(entry)
 	} else {
 		e.drainOrdered(ctx)
 	}
@@ -296,11 +354,27 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	return entry, nil
 }
 
+// goDown has whoever runs this engine end it, once they know what is to become of the node: it
+// comes back, or stays down as entry says.
+func (e *Engine) goDown(entry coord.NodeAway) {
+	if e.goesDown != nil {
+		var stays *engineparent.Stopped
+		if entry.Reason == coord.AwayStop {
+			stays = whoStopped(entry)
+		}
+		e.goesDown(stays)
+	}
+	e.orders.down.say()
+}
+
 // awayFor is what this node says of itself once it was told order.
 func (e *Engine) awayFor(order NodeOrder) coord.NodeAway {
 	reason := coord.AwayDrain
-	if order.Op == NodeRestart {
+	switch order.Op {
+	case NodeRestart:
 		reason = coord.AwayRestart
+	case NodeStop:
+		reason = coord.AwayStop
 	}
 	return coord.NodeAway{Node: e.id, Boot: e.incarnation, Reason: reason, State: coord.AwayDraining,
 		Mode: string(order.Mode), By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID,
@@ -324,22 +398,18 @@ func (e *Engine) DrainAtOnce(ctx context.Context, by iam.Actor) {
 }
 
 // claimAway puts entry on the record where the fleet can spare this node and, for one that
-// goes down, where it would come back.
+// restarts, where it would come back.
 func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
-	down, starts := entry.Reason == coord.AwayRestart, make(chan error, 1)
-	holds := awayHolds(standsAway)
-	if down {
-		holds = e.holdsRestart(ctx)
-	}
+	holds, starts := e.holdsGoing(ctx, entry.Reason), make(chan error, 1)
 	// AT THE SAME TIME, so that whoever asked waits for the slower alone.
 	go func() {
 		var err error
-		if down {
+		if entry.Reason == coord.AwayRestart {
 			err = e.startsAgain(ctx)
 		}
 		starts <- err
 	}()
-	lone, held := e.spared(ctx, down, holds)
+	lone, held := e.spared(ctx, entry.Reason, holds)
 	err := <-starts
 	// WHAT SOMEBODY HAS TO PUT RIGHT is said before what has only to be waited for, and
 	// either before what couldn't be told.
@@ -360,21 +430,25 @@ func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
 // awayHolds is whether n, as the record has it at now, keeps a node from what it is told to do.
 type awayHolds func(n coord.NodeAway, now fleettime.Clock) bool
 
-// standsAway holds a node for as long as the entry stands.
-func standsAway(n coord.NodeAway, now fleettime.Clock) bool { return n.Standing(now) }
+// standsAway holds a node for as long as n is on its way down or back.
+func standsAway(n coord.NodeAway, now fleettime.Clock) bool { return n.Underway(now) }
 
-// holdsRestart is who keeps this node from going down. ONE THAT IS TOLD TO RESTART AND ONLY WAITS
-// RUNS STILL, and may be waiting for just this node: where this one no longer writes a copy, only
-// its restart ends that, and each would wait for the other for ever. Not the other way round,
-// which would leave a stream one written copy. That one goes on waiting while this node is away
-// ([Engine.AwaitSpared]), so still one goes at a time.
+// holdsGoing is who keeps this node from what it is told to do, for reason. ONE THAT ONLY WAITS RUNS
+// STILL, and may be waiting for just this node: where this one no longer writes a copy, only its
+// restart ends that, and each would wait for the other for ever. Not the other way round, which
+// would leave a stream one written copy. That one goes on waiting while this node is away
+// ([Engine.AwaitSpared]), so still one goes at a time. A stop ends nothing, and goes past nobody.
 //
 // A NODE WHOSE LIST OF STREAMS STOPPED WAITS ONLY FOR WHAT CAN FINISH WITHOUT ITS RESTART: its broker
 // refuses what a start asks for and what a presence is claimed by, whoever asks, so no other node
 // gets up before it has restarted. It waits for one that goes on running, and for the broker of
-// one that went and comes back ([brokerBack]), so that never both are down.
-func (e *Engine) holdsRestart(ctx context.Context) awayHolds {
+// one that went and comes back ([brokerBack]), so that never both are down. One that was told to
+// stay down is waited for until it is.
+func (e *Engine) holdsGoing(ctx context.Context, reason coord.AwayReason) awayHolds {
 	own := e.unwritten()
+	if reason != coord.AwayRestart || !own.any() {
+		return standsAway
+	}
 	var heard map[string]string
 	if b, ok := e.backends.Queue.(copyComparer); ok && own.metadata {
 		// WHO COULDN'T BE ASKED ISN'T HEARD, and holds. Why it couldn't is said where the copies are compared.
@@ -383,14 +457,16 @@ func (e *Engine) holdsRestart(ctx context.Context) awayHolds {
 		}
 	}
 	return func(n coord.NodeAway, now fleettime.Clock) bool {
-		stands, told := n.Standing(now), n.Reason == coord.AwayRestart
+		broker, waits := heard[raftpeer.IDOf(n.Node)], n.State == coord.AwayWaiting
 		switch {
 		case !own.metadata:
-			return stands && (!told || n.State != coord.AwayWaiting || !own.any())
-		case told && n.State != coord.AwayFailed:
-			return !brokerBack(n, heard[raftpeer.IDOf(n.Node)], now)
+			return n.Underway(now) && !waits
+		case n.Reason == coord.AwayRestart && n.State != coord.AwayFailed:
+			return !brokerBack(n, broker, now)
+		case waits:
+			return n.Underway(now) && broker == ""
 		}
-		return stands && n.Runs() && n.State != coord.AwayJoining
+		return n.Underway(now) && n.Runs() && n.State != coord.AwayJoining
 	}
 }
 
@@ -408,10 +484,10 @@ func brokerBack(n coord.NodeAway, process string, now fleettime.Clock) bool {
 	return process != "" && (itself || process != n.Boot) || until.Passed(now) || n.Trying >= returnWithin
 }
 
-// spared is nil where the rest of the fleet goes on without this node: no other node
-// that holds is away, and for one that goes down, the broker has what it needs, lone aside
-// ([Engine.brokerSpares]).
-func (e *Engine) spared(ctx context.Context, down bool, holds awayHolds) (lone []string, err error) {
+// spared is nil where the rest of the fleet goes on without this node, which goes for reason:
+// no other node that holds is away; for one that goes down, the broker has what it needs, lone
+// aside ([Engine.brokerSpares]); and for one that stays down, so has the company.
+func (e *Engine) spared(ctx context.Context, reason coord.AwayReason, holds awayHolds) (lone []string, err error) {
 	others, err := e.away.others(ctx, holds)
 	if err != nil {
 		return nil, undecided(err)
@@ -419,26 +495,40 @@ func (e *Engine) spared(ctx context.Context, down bool, holds awayHolds) (lone [
 	if len(others) > 0 {
 		return nil, &OthersAway{Nodes: others}
 	}
-	if !down {
-		return nil, nil
+	stays := reason == coord.AwayStop
+	if stays {
+		err = e.rolesSpare(ctx)
 	}
-	lone, err = e.brokerSpares(ctx)
+	if _, needed := whyHeld(err); needed || reason == coord.AwayDrain {
+		return nil, undecided(err)
+	}
+	// WHAT KEEPS THE COMPANY FROM BEING READ may be what the broker names: a list of streams that stopped.
+	lone, needs := e.brokerSpares(ctx, stays)
+	if _, needed := whyHeld(needs); needed || err == nil {
+		err = needs
+	}
 	return lone, undecided(err)
 }
 
-// whyHeld is err, a refusal of [Engine.spared] or [Engine.startsAgain], in a sentence's
-// words, and false for one that couldn't tell.
+// whyHeld is err, what keeps a node from going, in a sentence's words, and false for one that
+// couldn't tell.
 func whyHeld(err error) (string, bool) {
 	var away *OthersAway
+	var roles *RolesNeedNode
 	var needs *BrokerNeedsNode
 	var fails *WouldNotStart
+	var boxes *boxesHold
 	switch {
 	case errors.As(err, &away):
 		return away.Why(), true
+	case errors.As(err, &roles):
+		return roles.Why(), true
 	case errors.As(err, &needs):
 		return needs.Why(), true
 	case errors.As(err, &fails):
 		return fails.Why(), true
+	case errors.As(err, &boxes):
+		return boxes.Why(), true
 	}
 	return "", false
 }
@@ -453,51 +543,111 @@ func undecided(err error) error {
 }
 
 // spareAgain is how often a drained node asks whether it can go: what it waits for is
-// another node's start, a copy being filled or somebody's edit, which all take many
-// seconds, and one asking costs the broker one listing and each member one question, and
-// once the fleet can spare the node, this one a process that reads its files.
+// another node's start, a copy being filled, an agent's work or somebody's edit, which all
+// take many seconds, and one asking costs the broker one listing and each member one question,
+// and once the fleet can spare the node, one that restarts a process that reads its files.
 const spareAgain = 5 * time.Second
 
-// AwaitSpared waits, drained, until the fleet can spare a node that was told to restart,
-// and until it would start again. It ends at once for any other stop, for a forced restart
-// and for one told not to wait, and for a node whose own broker connection is gone, which
-// nothing here can cure.
+// AwaitSpared waits, drained, until a node that was told to go down may: a restart or a stop
+// that isn't forced until the fleet can spare it, a restart until it would start again, and a
+// stop, even a forced one, until nothing is left at work in its boxes. It ends at once for any
+// other stop, and for a node whose own broker connection is gone, which nothing here can cure.
+//
+// EACH ROUND IS JUDGED BY THE ORDER THAT HOLDS THEN: the node may be told not to wait, or to
+// come back instead of staying down, and goes by the order its last round was judged by.
 //
 // A DRAINED NODE DOESN'T HOLD IT: it stays drained until somebody restarts it, and what
 // it takes from the broker is nothing. ONE THAT HAS WAITED CLAIMS ITS TURN, in one step with
-// finding nobody else going: another may have gone past it meanwhile ([Engine.holdsRestart]).
+// finding nobody else going: another may have gone past it meanwhile ([Engine.holdsGoing]).
 func (e *Engine) AwaitSpared(ctx context.Context) {
-	if !e.orders.restart.is() {
+	o := e.orders
+	if !o.down.is() {
 		return
 	}
-	ctx, done := until(ctx, errNotToWait, e.orders.hurry.done, e.orders.stopped.done, e.Fatal())
+	ctx, done := until(ctx, errNotToWait, o.stopped.done, e.Fatal())
 	defer done()
-	for told := ""; !e.orders.forced.Load(); {
-		holds := e.holdsRestart(ctx)
-		goingToo := func(n coord.NodeAway, now fleettime.Clock) bool { return n.Reason != coord.AwayDrain && holds(n, now) }
-		_, err := e.spared(ctx, true, goingToo)
-		if err == nil {
-			err = e.startsAgain(ctx)
+	boxes := e.boxWait() //nolint:contextcheck // what a nudge starts runs on the waiter's own lifetime
+	for ctx.Err() == nil {
+		goes := o.goes.Load()
+		holds, held := e.held(ctx, goes, boxes)
+		if held == nil {
+			held = e.goesNow(ctx, goes, holds)
 		}
-		if entry, on := e.away.current(); err == nil && on && entry.State == coord.AwayWaiting {
-			entry.State, entry.Waits = coord.AwayDrained, ""
-			err = e.away.claim(ctx, entry, goingToo)
-		}
-		if err == nil || ctx.Err() != nil {
+		if held == nil {
 			return
 		}
-		if why := waitsFor(err); why != told {
-			told = why
-			e.away.at(coord.AwayWaiting, why)
-			log.WarnContext(ctx, "node_restart_waits", "node", e.id, "detail", why,
-				"hint", "it goes once that is over, or at once when it is told not to wait")
+		if ctx.Err() != nil || o.goes.Load() != goes {
+			continue
 		}
+		e.saysItWaits(ctx, held)
 		select {
 		case <-ctx.Done():
-			return
+		case <-goes.replaced:
 		case <-time.After(spareAgain):
 		}
 	}
+}
+
+// held is nil where this node may go as goes says, and what holds it where it may not. holds is who
+// it was judged by among the nodes away, nil for a node that waits for none.
+func (e *Engine) held(ctx context.Context, goes *goesFor, boxes *boxWait) (holds awayHolds, err error) {
+	if goes.reason == coord.AwayStop {
+		// WHOLE, whatever the node is told meanwhile: a job half ended is nobody's.
+		if err := boxes.hold(ctx, goes.hurried); err != nil {
+			return nil, err
+		}
+	}
+	if goes.forced || goes.hurried {
+		return nil, nil
+	}
+	ctx, done := until(ctx, errNotToWait, goes.replaced)
+	defer done()
+	holding := e.holdsGoing(ctx, goes.reason)
+	holds = func(n coord.NodeAway, now fleettime.Clock) bool {
+		return n.Reason != coord.AwayDrain && holding(n, now)
+	}
+	if _, err := e.spared(ctx, goes.reason, holds); err != nil || goes.reason != coord.AwayRestart {
+		return holds, err
+	}
+	return holds, e.startsAgain(ctx)
+}
+
+// errToldOtherwise is a node that was told something else since it was judged whether it may go.
+var errToldOtherwise = errors.New("engine: the node was told otherwise meanwhile")
+
+// goesNow has this node go as goes says, from where nothing turns it. Any error is a node that
+// doesn't: it was told otherwise since that was judged by holds, or another went past it as it waited.
+func (e *Engine) goesNow(ctx context.Context, goes *goesFor, holds awayHolds) error {
+	o := e.orders
+	select {
+	case o.taking <- struct{}{}:
+		defer func() { <-o.taking }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if o.goes.Load() != goes {
+		return errToldOtherwise
+	}
+	entry, on := e.away.current()
+	if on && holds != nil && entry.State == coord.AwayWaiting {
+		entry.State, entry.Waits = coord.AwayDrained, ""
+		if err := e.away.claim(ctx, entry, holds); err != nil {
+			return err
+		}
+	}
+	o.going = true
+	return nil
+}
+
+// saysItWaits has the record say what holds this node, where it doesn't yet.
+func (e *Engine) saysItWaits(ctx context.Context, held error) {
+	why := waitsFor(held)
+	if says, on := e.away.current(); on && says.State == coord.AwayWaiting && says.Waits == why {
+		return
+	}
+	e.away.at(coord.AwayWaiting, why)
+	log.WarnContext(ctx, "node_waits_to_go", "node", e.id, "detail", why,
+		"hint", "it goes once that is over, or at once when it is told not to wait")
 }
 
 // waitsFor is err, what holds a node, as the record says it.

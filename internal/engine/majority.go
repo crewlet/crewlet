@@ -16,18 +16,18 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// WHETHER THE FLEET'S BROKER CAN SPARE THIS NODE, asked as a restart is ordered and right before the
-// node goes (nodeorder.go; ADR-3395). What the broker keeps in three copies or more stops once a
-// majority of them is down, so a node goes only while the others are one, and none of them lacks what
-// its own holds: that one may lead then, and makes its own as short (internal/shortcopy).
+// WHETHER THE FLEET'S BROKER CAN SPARE THIS NODE, asked as a restart or a stop is ordered and right
+// before the node goes (nodeorder.go; ADR-3395). What the broker keeps in three copies or more stops
+// once a majority of them is down, so a node goes only while the others are one, and none of them lacks
+// what its own holds: that one may lead then, and makes its own as short (internal/shortcopy).
 //
 // A MEMBER COUNTS ONLY WHERE THE PROCESS THAT RUNS IT RUNS ITS NODE'S ENGINE ([Engine.whereAll], and
 // while a list of streams is stopped [Engine.whereHeard]): a node's broker answers well before its
 // start is over, and goes where that fails.
 //
-// A MAJORITY IS WAITED FOR ONLY WHERE WAITING HELPS: what is kept in one copy or two stops
-// whenever any of them goes, and a copy that this node no longer writes ([Engine.unwritten])
-// is mended by its next start alone.
+// A MAJORITY IS WAITED FOR ONLY WHERE WAITING HELPS. A copy that this node no longer writes
+// ([Engine.unwritten]) is mended by its next start alone. What is kept in one copy or two stops
+// whichever goes: for seconds with a restart, and a node that stays down doesn't go (ADR-3625).
 
 // copyComparer says what the other members' copies lack of this node's, and how all the copies
 // stand of each stream that it keeps one of: the embedded broker ([jetstream.Queue.OthersLack],
@@ -65,6 +65,11 @@ type BrokerNeedsNode struct {
 	ShortStreams int
 	// Unanswered is how many streams couldn't say how their copies stand.
 	Unanswered int
+	// FewMembers says that the broker has one or two members, and FewCopies is how many streams
+	// have one or two copies, this node's among them: none goes on without it, whoever else
+	// runs. Only a node that would stay down is kept for those.
+	FewMembers bool
+	FewCopies  int
 
 	// lone are the streams that have no majority without this node for a copy that isn't
 	// written any more, which holds nobody here ([Engine.brokerSpares]). [listOfStreams] is one.
@@ -82,8 +87,11 @@ func (b *BrokerNeedsNode) Error() string {
 // nothing reports whether the node may go.
 func (b *BrokerNeedsNode) nothing() bool {
 	return len(b.Down) == 0 && len(b.Behind) == 0 && len(b.Stopped) == 0 && len(b.Unlisted) == 0 && b.Moving == 0 &&
-		len(b.Short) == 0 && b.Unanswered == 0
+		len(b.Short) == 0 && b.Unanswered == 0 && !b.TooFew()
 }
+
+// TooFew reports whether it is for the number of members or copies, which no waiting changes.
+func (b *BrokerNeedsNode) TooFew() bool { return b.FewMembers || b.FewCopies > 0 }
 
 // namesSaid is how many members a sentence names before it counts the rest: past
 // three, whoever reads it has the fleet's own screen to look at.
@@ -125,6 +133,13 @@ func (b *BrokerNeedsNode) Why() string {
 		why = append(why, words.Said(words.Count(b.Unanswered, "stream", "streams")+
 			" didn't say how the copies stand"))
 	}
+	switch {
+	case b.FewMembers: // Its streams have no more copies than it has members.
+		why = append(why, words.Said("the broker has too few members to go on without "+b.Node))
+	case b.FewCopies > 0:
+		why = append(why, words.Said(words.Count(b.FewCopies, "stream has", "streams have")+
+			" too few copies to go on without "+b.Node))
+	}
 	return words.And(why)
 }
 
@@ -164,7 +179,10 @@ func (o others) sure() bool {
 
 // enough reports whether the others go on without this node's copy, or would stop
 // without it whenever it went.
-func (o others) enough() bool { return o.size < 3 || o.up > o.size/2 }
+func (o others) enough() bool { return o.size == 0 || o.few() || o.up > o.size/2 }
+
+// few reports whether there are too few copies to do without this node's, whoever else runs.
+func (o others) few() bool { return o.size == 1 || o.size == 2 }
 
 // told is what is known of the other members beside how the broker finds their copies.
 type told struct {
@@ -279,18 +297,19 @@ const (
 	sparePause    = jsprovision.ReAsk
 )
 
-// brokerSpares is nil where the fleet's broker goes on without this node and loses nothing
-// by it, and a [*BrokerNeedsNode] where it wouldn't; any other error is a broker that
-// couldn't be asked. It goes on with one exception, lone: the streams that take no writes
-// until this node is back.
+// brokerSpares is nil where the fleet's broker goes on without this node, for the seconds that a
+// restart takes or for as long as the node stays down, and loses nothing by it; and a
+// [*BrokerNeedsNode] where it wouldn't. Any other error is a broker that couldn't be asked. It goes
+// on with one exception, lone: the streams that take no writes until a node that restarts is back.
 //
 // ANOTHER NODE'S COPY THAT IS NO LONGER WRITTEN IS NONE OF A MAJORITY, as one that is down: its
 // member confirms no write (internal/shortcopy). So that node goes first, and the cluster's list
 // of streams counts as they do. A node that has such a copy itself doesn't wait for it, or two
 // would wait for each other for ever: that leaves lone. Nor does one whose copies only its own
 // start fills wait for those that hold more ([shortcopy.Others.Fuller]), as they wait for it. ITS
-// RESTART LOSES NOTHING: they hold more, and what it alone holds keeps it here (Lacking).
-func (e *Engine) brokerSpares(ctx context.Context) (lone []string, err error) {
+// RESTART LOSES NOTHING: they hold more, and what it alone holds keeps it here (Lacking). ONE THAT
+// STAYS DOWN mends nothing by going, and waits for all of them.
+func (e *Engine) brokerSpares(ctx context.Context, stays bool) (lone []string, err error) {
 	idle := e.unwritten()
 	if e.backends.broker == nil || idle.all {
 		return nil, nil
@@ -303,7 +322,7 @@ func (e *Engine) brokerSpares(ctx context.Context) (lone []string, err error) {
 			return nil, fmt.Errorf("engine: compare the copies on the fleet's broker: %w", err)
 		}
 	}
-	needs, silent, err := e.majorityNeeds(ctx, idle, copies)
+	needs, silent, err := e.majorityNeeds(ctx, stays, idle, copies)
 	if err != nil || needs == nil {
 		return nil, err
 	}
@@ -336,10 +355,10 @@ func sameMember(a, b string) bool { return a == b || raftpeer.IDOf(a) == b || a 
 // majorityNeeds is what the others lack to be a majority without this node, read again
 // where a moment may bring it, and which of them are counted on and haven't answered in full.
 // It is nil on a node whose broker has no others.
-func (e *Engine) majorityNeeds(ctx context.Context, idle unwritten, copies shortcopy.Others) (*BrokerNeedsNode, []string, error) {
+func (e *Engine) majorityNeeds(ctx context.Context, stays bool, idle unwritten, copies shortcopy.Others) (*BrokerNeedsNode, []string, error) {
 	level := map[[2]string]bool{}
 	for reading := 1; ; reading++ {
-		needs, silent, err := e.brokerNeeds(ctx, level, idle, copies)
+		needs, silent, err := e.brokerNeeds(ctx, stays, level, idle, copies)
 		if err != nil || needs == nil || reading == spareReadings ||
 			len(needs.Behind)+needs.Moving+needs.Unanswered == 0 {
 			return needs, silent, err
@@ -353,7 +372,8 @@ func (e *Engine) majorityNeeds(ctx context.Context, idle unwritten, copies short
 }
 
 // brokerNeeds is one reading of it.
-func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle unwritten, copies shortcopy.Others) (*BrokerNeedsNode, []string, error) {
+func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]string]bool, idle unwritten,
+	copies shortcopy.Others) (*BrokerNeedsNode, []string, error) {
 	group, err := e.backends.broker.MetaGroup()
 	switch {
 	case errors.Is(err, jetstream.ErrNoMetaGroup):
@@ -375,6 +395,10 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 		if process, runs := at.engine(); runs {
 			by.engines[raftpeer.IDOf(node)] = process
 		}
+	}
+	mends, fuller := idle, copies.Fuller
+	if stays {
+		mends, fuller = unwritten{}, nil // Its next start would, and may be weeks away.
 	}
 	needs := &BrokerNeedsNode{Node: e.id}
 	down, behind, still, silent := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -409,11 +433,11 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 	// members that this node doesn't wait for, and counts those as up.
 	passes := func(kept string, o *others) {
 		alone, waits := !o.enough(), []string(nil)
-		if idle.metadata {
-			o.up, o.down = o.up+len(o.down), nil // None of them starts before this node has ([Engine.holdsRestart]).
+		if mends.metadata {
+			o.up, o.down = o.up+len(o.down), nil // None of them starts before this node has ([Engine.holdsGoing]).
 		}
 		for _, member := range o.stopped {
-			if idle.any() || slices.ContainsFunc(copies.Fuller, func(fuller string) bool { return sameMember(fuller, member) }) {
+			if mends.any() || slices.ContainsFunc(fuller, func(holds string) bool { return sameMember(holds, member) }) {
 				o.up++
 			} else {
 				waits = append(waits, member)
@@ -424,7 +448,8 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 		}
 	}
 	voters := othersInGroup(group, by)
-	if passes(listOfStreams, &voters); idle.metadata {
+	needs.FewMembers = stays && voters.few()
+	if passes(listOfStreams, &voters); mends.metadata {
 		needs.lone = nil // It takes no change with this node either.
 	}
 	if !voters.enough() {
@@ -445,7 +470,7 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 			continue
 		}
 		o, said := othersOfStream(e.id, s, by, level)
-		if idle.metadata {
+		if mends.metadata {
 			if !said || s.Leader == "" {
 				continue // It takes no writes with this node either.
 			}
@@ -460,6 +485,9 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 		}
 		if !said {
 			needs.Unanswered++
+		}
+		if stays && o.few() {
+			needs.FewCopies++
 		}
 		passes(s.Name, &o)
 		missing(o)

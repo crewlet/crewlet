@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // launchOpening is a launch from its row's first write to the one that names its
@@ -63,6 +64,9 @@ type launchOpening struct {
 	// beside is the kept box this launch made its own beside, nil for none
 	// ([launchOpening.retryBeside]).
 	beside *KeptBox
+	// sealed is the sealed box the job's own was restored from, until the job has begun, and
+	// besideSealed the one this launch made its own beside; nil for none (sealedtry.go).
+	sealed, besideSealed *executorkeep.BoxArchiveRow
 	// waits is what the launch's error says of the box it leaves waiting, nil for none.
 	waits *keptWait
 	// fault says the launch failed on something in its box, and refused that the start did
@@ -325,6 +329,8 @@ func (o *launchOpening) fail(ctx context.Context, cause error) {
 	c, req := o.c, o.req
 	o.giveBack(ctx, cause)
 	o.retryBeside(ctx, cause)
+	o.returnSealed(ctx, cause)
+	o.retryBesideSealed(ctx, cause)
 	if o.reserved {
 		if unopened, ok := errors.AsType[*UnopenedLaunchError](cause); ok &&
 			c.endLaunch(ctx, o, unopened.LaunchID, false) {

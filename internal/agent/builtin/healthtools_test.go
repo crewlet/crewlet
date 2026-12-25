@@ -689,18 +689,18 @@ func failedNode(node, said string, since time.Time, now fleettime.Clock) coord.N
 			NextTry: since.Add(time.Minute)}}
 }
 
-// FLEET_HEALTH SAYS WHICH NODES TAKE NO WORK, AND WHY, on every page of a listing and beside
-// what is firing. A node whose engine can't start has no row, so without this the tool that an
-// alarm about it sends a seat to says nothing of it. Asked about one node it answers that
-// node's row, its entry, or both, and refuses a name that has neither. One that was to be back
-// by now says so, and one that owes nobody a return is left out once its word has lapsed. A
-// record that can't be read costs the answer what it says: nobody is taken to be there for it,
-// and no node is said not to exist.
+// FLEET_HEALTH SAYS WHICH NODES TAKE NO WORK, AND WHY, on every page of a listing and beside what is
+// firing: a node whose engine can't start has no row, so the tool that an alarm about it sends a seat
+// to would say nothing of it. Asked about one node it answers that node's row, its entry, or both, and
+// refuses a name that has neither. One that was to be back by now says so, one that owes nobody a
+// return is left out once its word has lapsed, and one that somebody stopped is so until somebody
+// starts it. A record that can't be read costs the answer what it says: nobody is taken to be there
+// for it, and no node is said not to exist.
 //
-// Mutations, each red: leave the list off a later page, or off what is firing; refuse a node
-// that is away for having no row; hand over the others' entries with the one asked about; call
-// a node overdue that isn't, or keep one that was stopped; answer that nobody is away, or that
-// there is no such node, where the record can't be read.
+// Mutations, each red: leave the list off a later page, or off what is firing; refuse a node that is
+// away for having no row; hand over the others' entries too; call a node overdue that isn't; keep one
+// its machine stopped, or leave out one that somebody did; answer that nobody is away, or that there
+// is no such node, where the record can't be read.
 func TestFleetHealthSaysWhichNodesTakeNoWorkAndWhy(t *testing.T) {
 	t.Parallel()
 	backend, now := heldBackend(), fleettime.New(nil, nil)
@@ -715,6 +715,8 @@ func TestFleetHealthSaysWhichNodesTakeNoWorkAndWhy(t *testing.T) {
 		{Node: "node-d", Boot: "node-d:1", Reason: coord.AwayRestart, State: coord.AwayGone, Mode: "seal", Since: at,
 			Until: now.DeadlineIn(-time.Hour)},
 		{Node: "node-e", Boot: "node-e:1", Reason: coord.AwayStop, State: coord.AwayDraining, Since: at,
+			Until: now.DeadlineIn(-time.Hour)},
+		{Node: "node-f", Reason: coord.AwayStop, State: coord.AwayStopped, By: "ada", ByKind: iam.ActorHuman, Since: at,
 			Until: now.DeadlineIn(-time.Hour)}}}
 	lost := awayRecord{err: errors.New("the store did not answer")}
 	_, chart := healthChart(t)
@@ -753,7 +755,9 @@ func TestFleetHealthSaysWhichNodesTakeNoWorkAndWhy(t *testing.T) {
 		`"since":"2026-03-04T05:06:07Z","state":"failed"}`
 	const late = `{"id":"node-d","in_flight":0,"mode":"seal","overdue":true,"reason":"restart",` +
 		`"since":"2026-03-04T05:06:07Z","state":"gone"}`
-	const all = "[" + drains + "," + fails + "," + late + "]"
+	const stopped = `{"by":"ada","id":"node-f","in_flight":0,"overdue":false,"reason":"stop",` +
+		`"since":"2026-03-04T05:06:07Z","state":"stopped"}`
+	const all = "[" + drains + "," + fails + "," + late + "," + stopped + "]"
 	for name, c := range map[string]struct {
 		record builtin.AwayRecord
 		args   map[string]any
@@ -766,7 +770,8 @@ func TestFleetHealthSaysWhichNodesTakeNoWorkAndWhy(t *testing.T) {
 		"one that drains":             {record, map[string]any{"node": "node-b"}, "[node-b]: [" + drains + "]"},
 		"one that can't start":        {record, map[string]any{"node": "node-c"}, "[]: [" + fails + "]"},
 		"one that takes work":         {record, map[string]any{"node": "node-a"}, "[node-a]: []"},
-		"one that was stopped":        {record, map[string]any{"node": "node-e"}, "refused: not_found"},
+		"one its machine stopped":     {record, map[string]any{"node": "node-e"}, "refused: not_found"},
+		"one somebody stopped":        {record, map[string]any{"node": "node-f"}, "[]: [" + stopped + "]"},
 		"a fleet with nobody away":    {awayRecord{}, nil, "[node-a node-b]: []"},
 		"a record that can't be read": {lost, nil, "[node-a node-b]: nothing"},
 		"a live one, without it":      {lost, map[string]any{"node": "node-a"}, "[node-a]: nothing"},

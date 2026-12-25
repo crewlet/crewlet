@@ -162,7 +162,7 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 				e := &Engine{id: "node-a", backends: &Backends{Queue: others,
 					broker: &fakeMember{group: tc.group, groupOK: tc.groupErr},
 					Coord:  presentBut(t, tc.group, tc.idle...), Fleet: recordsAway(t.Context(), t, tc.away...)}}
-				_, err := e.brokerSpares(t.Context())
+				_, err := e.brokerSpares(t.Context(), false)
 				needs, refused := errors.AsType[*BrokerNeedsNode](err)
 				switch {
 				case tc.waits == "" && err != nil:
@@ -176,6 +176,154 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 					t.Errorf("the copies were read %d times, want %d", others.read, tc.reads)
 				}
 			})
+		})
+	}
+}
+
+// WHAT IS KEPT IN ONE COPY OR TWO STOPS WITH A NODE THAT HOLDS ONE, whoever else runs: for the
+// seconds that a restart takes, which is let go, and for as long as a stopped node is left down,
+// which isn't. A copy that the node no longer writes stops nothing by going.
+//
+// Mutation: let a node that stays down go with such a copy, or keep one that restarts for it; count
+// a stream this node holds no copy of, or one it no longer writes; say the streams of a broker that
+// has too few members too.
+func TestANodeThatStaysDownLeavesNothingInTooFewCopies(t *testing.T) {
+	t.Parallel()
+	up := func(node string) shortcopy.StreamPeer {
+		return shortcopy.StreamPeer{Node: node, ID: raftpeer.IDOf(node), Current: true}
+	}
+	down := shortcopy.StreamPeer{Node: "node-c", ID: raftpeer.IDOf("node-c"), Offline: true}
+	kept := func(name, leader string, others ...shortcopy.StreamPeer) shortcopy.Stream {
+		return shortcopy.Stream{Name: name, Replicas: len(others) + 1, Leader: leader, Peers: others}
+	}
+	alone, third := kept("A", "node-a"), kept("B", "node-a", up("node-b"), up("node-c"))
+	for name, tc := range map[string]struct {
+		members []string
+		streams []shortcopy.Stream
+		stopped []stoppedwrites.Stop
+		down    bool
+		// waits is what one that is stopped waits for, and restart what one that restarts does.
+		waits, restart string
+	}{
+		"three copies of all": {streams: []shortcopy.Stream{third}},
+		"one copy": {streams: []shortcopy.Stream{alone, third},
+			waits: `1 stream has too few copies to go on without node-a`},
+		"one copy, on another node": {streams: []shortcopy.Stream{kept("A", "node-b")}},
+		"two copies": {streams: []shortcopy.Stream{alone, kept("C", "node-a", up("node-b")), kept("D", "node-b", up("node-a"))},
+			waits: `3 streams have too few copies to go on without node-a`},
+		"two copies, the other down": {streams: []shortcopy.Stream{kept("C", "node-a", down)},
+			waits: `1 stream has too few copies to go on without node-a`},
+		"two copies on other nodes": {streams: []shortcopy.Stream{kept("C", "node-b", up("node-c"))}},
+		"two members": {members: []string{"node-a", "node-b"}, streams: []shortcopy.Stream{alone},
+			waits: `the broker has too few members to go on without node-a`},
+		"no other member": {members: []string{"node-a"}, waits: `the broker has too few members to go on without node-a`},
+		"a copy no longer written here": {streams: []shortcopy.Stream{alone},
+			stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: "A"}}},
+		"beside a member that is down": {streams: []shortcopy.Stream{alone}, down: true, restart: `"node-c" isn't running`,
+			waits: `"node-c" isn't running and 1 stream has too few copies to go on without node-a`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			members := tc.members
+			if members == nil {
+				members = []string{"node-a", "node-b", "node-c"}
+			}
+			group := groupOf(members...)
+			for i, p := range group.Peers {
+				group.Peers[i].Self, group.Peers[i].Offline = p.Name == "node-a", tc.down && p.Name == "node-c"
+			}
+			for stays, waits := range map[bool]string{true: tc.waits, false: tc.restart} {
+				e := &Engine{id: "node-a", backends: &Backends{broker: &fakeMember{group: group},
+					Queue: &comparedQueue{readings: [][]shortcopy.Stream{tc.streams}, heard: heardFrom(group), stopped: tc.stopped},
+					Coord: presentBut(t, group), Fleet: recordsAway(t.Context(), t)}}
+				_, err := e.brokerSpares(t.Context(), stays)
+				needs, refused := errors.AsType[*BrokerNeedsNode](err)
+				switch {
+				case waits == "" && err != nil:
+					t.Errorf("staying down %t: may not go: %v", stays, err)
+				case waits != "" && (!refused || needs.Why() != waits):
+					t.Errorf("staying down %t: %v, want it held: %s", stays, err, waits)
+				case refused && needs.TooFew() != stays:
+					t.Errorf("staying down %t: said to be for the number of copies: %t", stays, needs.TooFew())
+				}
+			}
+		})
+	}
+}
+
+// ONE THAT STAYS DOWN MENDS NOTHING BY GOING, so whatever a restart goes past, for ending it or for
+// nobody starting before it is back, a stop waits for. One that was stopped is down, whatever its
+// broker or the group say of it, and holds neither where the others are a majority.
+//
+// Mutation: judge a stop by what a restart mends, here or on the node that holds more; or count a node
+// that is stopped among those that run.
+func TestAStopMendsNothing(t *testing.T) {
+	t.Parallel()
+	peer := func(node string, current, pending bool) shortcopy.StreamPeer {
+		return shortcopy.StreamPeer{Node: node, ID: raftpeer.IDOf(node), Current: current, Pending: pending}
+	}
+	led := func(leader string, peers ...shortcopy.StreamPeer) []shortcopy.Stream {
+		return []shortcopy.Stream{{Name: "T", Replicas: 3, Leader: leader, Peers: peers}}
+	}
+	level := led("node-a", peer("node-b", true, false), peer("node-c", true, false))
+	noList := []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}
+	stopped := isStopped("node-c")
+	for name, tc := range map[string]struct {
+		queue   comparedQueue
+		streams []shortcopy.Stream
+		members []string // three where it is empty
+		away    []coord.NodeAway
+		// waits is what one that is stopped waits for, and restart what one that restarts does.
+		waits, restart string
+	}{
+		"its list stopped": {queue: comparedQueue{stopped: noList}, streams: level},
+		"its list stopped, beside one that starts": {queue: comparedQueue{stopped: noList}, streams: level,
+			away: []coord.NodeAway{isAway("node-c", coord.AwayStarting)}, waits: `"node-c" isn't running`},
+		"its list stopped, and a copy that it is to take in": {queue: comparedQueue{stopped: noList},
+			streams: led("node-a", peer("node-b", true, false), peer("node-c", false, true)), waits: `"node-c" is still catching up on 1 stream`},
+		"its list stopped, and a stream that takes no writes": {queue: comparedQueue{stopped: noList}, streams: led(""),
+			waits: `1 stream didn't say how the copies stand`},
+		"its list stopped, and another's": {queue: comparedQueue{stopped: noList, unlisted: []string{"node-b"}}, streams: level,
+			waits: `"node-b" no longer writes its list of streams and has to be restarted first`},
+		"a copy here stopped, and one there": {queue: comparedQueue{still: map[string][]string{"T": {"node-b"}},
+			stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: "OTHER"}}}, streams: level,
+			waits: `"node-b" no longer writes its copy of 1 stream and has to be restarted first`},
+		"only its start fills its copy": {queue: comparedQueue{unlisted: []string{"node-b"}, fuller: []string{"node-b"}}, streams: level,
+			waits: `"node-b" no longer writes its list of streams and has to be restarted first`},
+		"beside a stopped node, of three": {queue: comparedQueue{}, streams: level, away: []coord.NodeAway{stopped},
+			waits: `"node-c" isn't running`, restart: `"node-c" isn't running`},
+		"its list stopped, beside a stopped node": {queue: comparedQueue{stopped: noList}, streams: level, away: []coord.NodeAway{stopped},
+			waits: `"node-c" isn't running`},
+		"beside a stopped node, of five": {members: []string{"node-a", "node-b", "node-c", "node-d", "node-e"},
+			away: []coord.NodeAway{stopped}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			members := tc.members
+			if members == nil {
+				members = []string{"node-a", "node-b", "node-c"}
+			}
+			group := groupOf(members...)
+			group.Peers[0].Self = true
+			for reason, waits := range map[coord.AwayReason]string{coord.AwayStop: tc.waits, coord.AwayRestart: tc.restart} {
+				synctest.Test(t, func(t *testing.T) {
+					q := tc.queue
+					q.readings, q.heard = [][]shortcopy.Stream{tc.streams}, heardFrom(group)
+					e := &Engine{id: "node-a", backends: &Backends{broker: &fakeMember{group: group}, Queue: &q,
+						Coord: presentBut(t, group, "node-c"), Fleet: recordsAway(t.Context(), t, tc.away...)}}
+					if tc.away == nil {
+						holdsPresence(t, e.backends.Coord, "node-c", "node-c:1")
+					}
+					_, err := e.brokerSpares(t.Context(), reason == coord.AwayStop)
+					needs, refused := errors.AsType[*BrokerNeedsNode](err)
+					switch {
+					case waits == "" && err != nil:
+						t.Errorf("a %s may not go: %v", reason, err)
+					case waits != "" && (!refused || needs.Why() != waits):
+						t.Errorf("a %s: %v, want it held: %s", reason, err, waits)
+					}
+				})
+			}
 		})
 	}
 }
@@ -519,7 +667,7 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			q.readings, q.heard = [][]shortcopy.Stream{streams}, heardFrom(group, tc.silent...)
 			e := &Engine{id: "node-a", backends: &Backends{Queue: &q, broker: &fakeMember{group: group},
 				Coord: presentBut(t, group, tc.idle...), Fleet: recordsAway(t.Context(), t, tc.away...)}}
-			lone, err := e.brokerSpares(t.Context())
+			lone, err := e.brokerSpares(t.Context(), false)
 			if !slices.Equal(lone, tc.lone) {
 				t.Errorf("says that %q take no writes without the node, want %q", lone, tc.lone)
 			}
@@ -590,7 +738,7 @@ func TestAMemberThatGoesDownMeanwhileCountsAsDown(t *testing.T) {
 	member.group.Peers[0].Self = true
 	e := &Engine{id: "node-a", backends: &Backends{broker: member, Coord: presentBut(t, member.group), Fleet: recordsAway(t.Context(), t),
 		Queue: &comparedQueue{heard: heardFrom(member.group, "node-c"), during: func() { member.group.Peers[2].Offline = true }}}}
-	_, err := e.brokerSpares(t.Context())
+	_, err := e.brokerSpares(t.Context(), false)
 	needs, refused := errors.AsType[*BrokerNeedsNode](err)
 	if !refused || needs.Why() != `"node-c" isn't running` {
 		t.Errorf("judged as %v, want it held for node-c", needs)
@@ -619,7 +767,7 @@ func TestABrokerThatCannotBeAskedSaysNothing(t *testing.T) {
 		"the copies": {engineWith(member, &comparedQueue{unread: func() error { return silent }}), silent},
 		"who runs":   {unread, errStoreDown},
 	} {
-		if _, err := tc.e.brokerSpares(t.Context()); !errors.Is(err, tc.want) {
+		if _, err := tc.e.brokerSpares(t.Context(), false); !errors.Is(err, tc.want) {
 			t.Errorf("%s: %v, want %v", name, err, tc.want)
 		}
 	}
@@ -627,7 +775,7 @@ func TestABrokerThatCannotBeAskedSaysNothing(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), sparePause/2)
 		defer cancel()
 		began := time.Now()
-		_, err := engineWith(member, &comparedQueue{readings: [][]shortcopy.Stream{{{Name: "A", Replicas: 3}}}}).brokerSpares(ctx)
+		_, err := engineWith(member, &comparedQueue{readings: [][]shortcopy.Stream{{{Name: "A", Replicas: 3}}}}).brokerSpares(ctx, false)
 		if !errors.Is(err, context.DeadlineExceeded) || time.Since(began) != sparePause/2 {
 			t.Errorf("after %v: %v, want the asker's own end", time.Since(began), err)
 		}

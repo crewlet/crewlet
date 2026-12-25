@@ -37,6 +37,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	scripts := map[string]string{"OpenCode's context": openCodeContext(p, openCodeTimes{}),
 		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot", map[string]string{"app": "https://github.com/acme/app.git"}), "a read of a box's files": boxFilesCommand([]string{"a"}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
+		"where OpenCode compacts":          openCodePointScript(p, p.OpenCodePoint(), "", openCodePointTimes()),
 		"a harness memory listing's files": memoryListEach(memoryListBounds), "a memory clear's listing": memoryNameEach(),
 		"a harness memory listing": memoryListCommand("/home/user", p.WorkDir(), p.memoryListing(),
 			[]memoryListScope{{dir: "a", stored: "a", enter: true, above: true}}, memoryListEach(memoryListBounds), memoryListBounds),
@@ -64,7 +65,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	scripts["where Copilot compacts"] = point
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	// The release a saver that judges its record's saves on; the others read none.
-	savedRelease := map[string]string{OpenCodeName: openCodeCountReleases[0], AntigravityCLIName: agyFloor()}
+	savedRelease := map[string]string{OpenCodeName: openCodeRelease(), AntigravityCLIName: agyFloor()}
 	for _, h := range Registered() {
 		req := sandbox.RunRequest{Brief: "x", Model: "m", MCPServers: servers, Limits: sandbox.Limits{MaxTurns: 3}}
 		scripts[h.Name()+"'s fresh run"] = h.Script(req, h.Session(req), p, "")
@@ -105,7 +106,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"codexguard.go": true, "copilot.go": true, "copilotpoint.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "homehold.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
-		"kimicarry.go": true, "lease.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodedata.go": true, "opencodeended.go": true,
+		"kimicarry.go": true, "lease.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodedata.go": true, "opencodeended.go": true, "opencodepoint.go": true,
 		"pi.go": true, "planshed.go": true, "qwen.go": true, "qwenrecall.go": true, "qwenusage.go": true, "releaserule.go": true, "runskills.go": true, "spawned.go": true, "threadscount.go": true, "trim.go": true,
 		"trimwhole.go": true}
 	files, err := os.ReadDir(".")

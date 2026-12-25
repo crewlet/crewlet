@@ -2097,8 +2097,8 @@ func TestAnOpenCodeThatFailsIsToldFromOneThatIsMissing(t *testing.T) {
 	})
 }
 
-// AN OPENCODE OLDER THAN THE RELEASE SUPPORTED IS REFUSED BY NAME at the run's
-// start, before anything is driven, saying the release it runs and the one
+// AN OPENCODE OLDER THAN THE OLDEST SUPPORTED IS REFUSED BY NAME at the run's
+// start, before anything is driven, saying the release it runs and the oldest
 // supported; a newer one runs, and so does one whose release does not read.
 //
 // Mutation: compare the release as text, refuse a newer one, or drop the
@@ -2110,7 +2110,7 @@ func TestAnOpenCodeOlderThanTheReleaseSupportedIsRefusedByName(t *testing.T) {
 			"opencode v2.0.0"} {
 			run := runScript(t, scriptOpts{shell: sh, env: []string{"FAKE_VERSION=" + older}})
 			if run.code == 0 || !strings.Contains(run.stderr, "OpenCode "+strings.TrimPrefix(older, "opencode v")) ||
-				!strings.Contains(run.stderr, "supports OpenCode 2.3.2, its newest") {
+				!strings.Contains(run.stderr, "supports OpenCode 2.3.2 or newer") {
 				t.Errorf("a box printing %q ran (exit %d) or was not told the release:\n%s", older, run.code, run.stderr)
 			}
 			if run.callIndex("serve ") >= 0 || run.callIndex("run ") >= 0 {

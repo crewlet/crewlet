@@ -132,6 +132,9 @@ const (
 	// quota of its boxes' namespace.
 	ruleRoom  routeRule = "room"
 	ruleQuota routeRule = "quota"
+	// The box its conversation left, sealed to move, could not be restored yet
+	// ([Engine.waitForSealed]).
+	ruleSealed routeRule = "sealed"
 )
 
 // routeRules is the closed set.
@@ -140,7 +143,7 @@ var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleRead, ruleWrote
 	ruleRun, rulePaused, ruleClosed, ruleSpent, ruleTooLarge,
 	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeSameWork, ruleIntakeFailed, ruleIntakeDue,
 	ruleIntakeSpent,
-	ruleRoom, ruleQuota}
+	ruleRoom, ruleQuota, ruleSealed}
 
 // Valid reports whether r is one of [routeRules].
 func (r routeRule) Valid() bool { return slices.Contains(routeRules, r) }

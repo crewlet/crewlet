@@ -27,10 +27,18 @@ const (
 	// relaunch that does not continue in it — so that host's waiter looks
 	// at once for a box no run names ([Waiter.sweep]).
 	NudgeReleased NudgeWhy = "released"
+	// NudgeEnded is a run whose job its node has just ended, to stop
+	// ([Coordinator.EndHosted]): polled as a submitted one is, so that it is
+	// announced, and read by its seat's holder, while the node is still there.
+	NudgeEnded NudgeWhy = "ended"
 )
 
-// NudgeWhys are the two.
-var NudgeWhys = []NudgeWhy{NudgeSubmitted, NudgeReleased}
+// NudgeWhys are the three.
+var NudgeWhys = []NudgeWhy{NudgeSubmitted, NudgeReleased, NudgeEnded}
+
+// follows reports whether the nudge has its run polled on [nudgeOffsets], rather than the host
+// swept for its box.
+func (why NudgeWhy) follows() bool { return why == NudgeSubmitted || why == NudgeEnded }
 
 // Valid reports whether this build knows why.
 func (why NudgeWhy) Valid() bool { return slices.Contains(NudgeWhys, why) }
@@ -87,11 +95,11 @@ func (w *Waiter) Nudge(n Nudge) {
 	w.mu.Lock()
 	life := w.life
 	if life == nil || w.closed || life.Err() != nil ||
-		(n.Why == NudgeSubmitted && w.following[n.TurnID]) {
+		(n.Why.follows() && w.following[n.TurnID]) {
 		w.mu.Unlock()
 		return
 	}
-	if n.Why == NudgeSubmitted {
+	if n.Why.follows() {
 		w.following[n.TurnID] = true
 	}
 	// COUNTED UNDER THE LOCK the loop's end closes, so a task is counted
@@ -100,7 +108,7 @@ func (w *Waiter) Nudge(n Nudge) {
 	w.mu.Unlock()
 	go func() {
 		defer w.tasks.Done()
-		if n.Why == NudgeReleased {
+		if !n.Why.follows() {
 			if manager := w.manager(); manager != nil {
 				w.sweep(life, manager, nil, n.TurnID)
 			}

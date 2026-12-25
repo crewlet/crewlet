@@ -39,6 +39,36 @@ func (w *HeldWait) Waited(since time.Time) {
 	}
 }
 
+// askedAgainEvery is how long a turn that must start leaves what did not answer alone before
+// it asks again: as long as a waiting message is first set aside.
+const askedAgainEvery = 30 * time.Second
+
+// Until runs ask until it was answered, which it says, for as long as the turn may still wait,
+// and says whether it was. What ask counts of its own time is counted once.
+func (w *HeldWait) Until(ctx context.Context, ask func() (answered bool)) bool {
+	if w == nil {
+		w = &HeldWait{}
+	}
+	for {
+		began, spent := time.Now(), w.spent.Load()
+		if ask() {
+			return true
+		}
+		if w.Left() > 0 {
+			pause := time.NewTimer(min(askedAgainEvery, w.Left()))
+			select {
+			case <-pause.C:
+			case <-ctx.Done():
+				pause.Stop()
+			}
+		}
+		w.Waited(began.Add(time.Duration(w.spent.Load() - spent)))
+		if w.Left() <= 0 || ctx.Err() != nil {
+			return false
+		}
+	}
+}
+
 // errStillHeld is a box not let go within [heldBound].
 var errStillHeld = errors.New("sandbox: the box was not let go in time")
 

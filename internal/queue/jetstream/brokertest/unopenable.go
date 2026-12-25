@@ -185,15 +185,17 @@ func messageDir(t testing.TB, storeDir, stream string) string {
 // loop puts a link to itself where name was, until mend: an open of it, or of
 // anything under it, fails for every user, root included, and never as "not
 // exist", which nats-server takes for a lost block and drops its messages
-// (filestore.go, loadBlock), another fault than this one.
+// (filestore.go, loadBlock), another fault than this one. THE NAME IS MISSING AT NO
+// INSTANT, as it goes and as it comes back ([swap]): a read the server makes just then
+// would lose what the case still expects of it.
 func loop(t testing.TB, name string) (mend func()) {
 	t.Helper()
 	aside := name + ".aside"
-	if err := os.Rename(name, aside); err != nil {
-		t.Fatalf("brokertest: set %s aside: %v", name, err)
+	if err := os.Symlink(filepath.Base(name), aside); err != nil {
+		t.Fatalf("brokertest: make the link that takes the place of %s: %v", name, err)
 	}
-	if err := os.Symlink(filepath.Base(name), name); err != nil {
-		t.Fatalf("brokertest: link %s to itself: %v", name, err)
+	if err := swap(name, aside); err != nil {
+		t.Fatalf("brokertest: set %s aside: %v", name, err)
 	}
 	runtime.GC()
 	mended := false
@@ -203,11 +205,12 @@ func loop(t testing.TB, name string) (mend func()) {
 			return
 		}
 		mended = true
-		if err := os.Remove(name); err != nil {
-			t.Errorf("brokertest: remove the link: %v", err)
-		}
-		if err := os.Rename(aside, name); err != nil {
+		if err := swap(name, aside); err != nil {
 			t.Errorf("brokertest: put %s back: %v", name, err)
+			return
+		}
+		if err := os.Remove(aside); err != nil {
+			t.Errorf("brokertest: remove the link: %v", err)
 		}
 	}
 	t.Cleanup(mend)

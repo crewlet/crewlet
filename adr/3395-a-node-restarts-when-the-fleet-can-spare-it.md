@@ -61,9 +61,10 @@ names the one that is there. And a member of the broker counts toward a majority
 where the process that runs it runs its node's engine: each broker's answer names it.
 
 A majority refuses nothing where waiting wouldn't help: what is kept in one copy
-or two stops without any one of them, whenever it goes. And a copy that the
-node's own broker no longer writes counts for neither rule, since only its next
-start mends that.
+or two stops without any one of them, whenever it goes. A node that is to stay down
+doesn't go then ([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
+And a copy that the node's own broker no longer writes counts for neither rule, since
+only its next start mends that.
 
 A copy that another node's broker no longer writes is none of the majority, though
 the stream's leader calls it level: that node goes first. A node that has such a
@@ -82,7 +83,11 @@ start asks for. So the node with the stopped list waits only for what can finish
 without its restart: not for one that is down or isn't up yet, nor for a copy that only
 a leader whose own list stopped can take in, but for a copy that catches up. Of a node
 that went to be started again it waits for the broker, ten minutes at most, or both
-would be down at once.
+would be down at once. One that was told to stop owes no return, so it waits until that
+one is down and no longer.
+
+All of this is for a restart, which mends what stopped. A stop mends nothing until
+somebody starts the node, so it goes past nobody.
 
 Nor do the leases say who runs meanwhile. A claim can't be read back, so nodes that run
 lose their presence. Each member's own broker then says which process runs it, for the

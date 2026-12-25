@@ -212,6 +212,13 @@ key the index does *not* name needs no read: the leader held nothing on that
 key at an instant inside the listing, so the key was not live throughout, and
 absent is a correct answer for it.
 
+A **lease that nobody holds** isn't taken from the pass either. Giving a lease up
+writes a value rather than removing the key, so a replica whose server was away
+for a moment still holds that value after somebody else has taken the lease.
+Read there, a seat that is held, or a node that runs, was listed as nobody's
+until the copy had caught up. So a lease the pass delivers as given up, half
+claimed or lapsed is read again from the stream leader, whose record decides.
+
 A pass can also **stop short and never end**, and the certification is what
 makes ending it safe. The client sends the marker that ends a pass on a
 delivery, so a pass whose pending messages are all removed before it reaches
@@ -512,7 +519,8 @@ writer keeps it within and read in the time that bound takes to cross:
 | model checks | 68 KiB, an answer's lines cut to fit | its crossing: 2.7 s |
 | OAuth grants | 208 KiB, a scope at most 256 bytes and an address 2,048 | its crossing: 8.2 s |
 | OAuth sign-ins | 56 KiB, one whose authorization server outgrows it refused as it starts | its crossing: 2.2 s |
-| every other record of the positions register: a node's positions, a trim hold, floor and backup point, a capacity window, its admissions and acknowledgements, a retired node id, a node's capture stamp version, the fields a node reads on a log, a feed mark, a seat's pause, a box reading, a seat's box use, a conversation hold, a grant request, a model retry, an MCP tool's acceptance and restart, a seat's repository config trust, an SSH test, an issue report, an insight record, a Google identity, a platform mail (its sealed body at most 8 KiB), a company export (at most 64 parts, its sealed recipient at most 1 KiB), a device a person is told on (its sealed address at most 8 KiB), the nodes away (at most 16) | 16 KiB, every field bounded, a capacity window at 16 participants counted, 32 recorded and 16 excluded | the read term |
+| the nodes away | 64 KiB: 16 on their way down or back and 48 stopped | its crossing: 2.5 s |
+| every other record of the positions register: a node's positions, a trim hold, floor and backup point, a capacity window, its admissions and acknowledgements, a retired node id, a node's capture stamp version, the fields a node reads on a log, a feed mark, a seat's pause, a box reading, a seat's box use, a conversation hold, a grant request, a model retry, an MCP tool's acceptance and restart, a seat's repository config trust, an SSH test, an issue report, an insight record, a Google identity, a platform mail (its sealed body at most 8 KiB), a company export (at most 64 parts, its sealed recipient at most 1 KiB), a device a person is told on (its sealed address at most 8 KiB) | 16 KiB, every field bounded, a capacity window at 16 participants counted, 32 recorded and 16 excluded | the read term |
 | the upload reservation ledger | 72 KiB | its crossing: 2.9 s |
 | upload records | 2.5 MiB, a publish's warnings cut to fit | its crossing: 100 s |
 | seats' save ledgers | 64 KiB | its crossing: 2.5 s |
@@ -844,7 +852,7 @@ Freshness is the heartbeat interval, like every other fleet-view column. A node 
 
 ### The presence's bound
 
-A renewal waits on the presence crossing the node's link, so the coordination store refuses a claim whose meta is past **10 KiB**, on every backend and before anything is sent. The figure is derived: the presence at its worst under the declared limits (every role, [16 labels](configuration.md#nodelabels) of a 63-byte key and 64-byte value, counts at the largest integer, the most [failed seats](seat-ownership.md#placement) a row lists, the build cut to 64 bytes, one mark for each [alarm](../reference/alarms.md) kind about the node, each settled) is about 9,240 bytes, rounded up to the next kibibyte. The record envelope (resource, owner, epoch, TTL, hint) adds about 420 bytes, so a presence record is at most about 9.7 KB, about a quarter of a second at the slowest pace the engine allows a link. A test builds that worst case through the node's own assembler, so a new alarm kind or status field moves the bound on purpose.
+A renewal waits on the presence crossing the node's link, so the coordination store refuses a claim whose meta is past **10 KiB**, on every backend and before anything is sent. The figure is derived: the presence at its worst under the declared limits (every role, [16 labels](configuration.md#nodelabels) of a 63-byte key and 64-byte value, counts at the largest integer, the most [failed seats](seat-ownership.md#placement) a row lists, the build cut to 64 bytes, one mark for each [alarm](../reference/alarms.md) kind about the node, each settled) is about 9,310 bytes, rounded up to the next kibibyte. The record envelope (resource, owner, epoch, TTL, hint) adds about 420 bytes, so a presence record is at most about 9.7 KB, about a quarter of a second at the slowest pace the engine allows a link. A test builds that worst case through the node's own assembler, so a new alarm kind or status field moves the bound on purpose.
 
 No legal configuration reaches it; `node.labels` is held to its limits when the file is read. If a node's status would push its presence past the bound, the node publishes its presence **without the status** for that beat, as when its status hook does not answer (it stays counted and keeps its seats), and logs `node_presence_status_dropped` at `ERROR` with the size and the bound. A presence past the bound even without status, which only labels outside the Tier A limits could cause, is refused by the store, and the node logs `node_presence_refused_too_large` at `ERROR` on every renewal until fixed.
 

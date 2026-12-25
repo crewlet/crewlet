@@ -28,11 +28,15 @@ func (e *estate) endColumns(handle, turn string) (outcome, ending, ask, item, wo
 // reads the session. A record is judged by itself, so every node keeps the same.
 //
 // Mutation: return from applyEnd where anything was left out, drop a check of
-// End.held, or store the record's bytes whole, and a case goes red.
+// End.held, store the record's bytes whole, or leave a part out without a word,
+// and a case goes red.
 func TestAnEndWithAMalformedPartEndsItsTurnWithoutIt(t *testing.T) {
 	t.Parallel()
 	word := strings.Repeat("w", executorkeep.WordMaxBytes+1)
 	const whole = `{"completed_work":"shipped","decision":"approve","outcome":"completed"}`
+	left := map[string]string{"a decision past its bound": "decision", "an outcome that is no word": "outcome",
+		"an ask past its bound": "ask_excerpt", "a work item JSON escapes": "work_item",
+		"whom it worked for of no kind": "worked_for", "a decision beside a newer build's member": "decision"}
 	for name, c := range map[string]struct {
 		change                             func(end, ending map[string]any)
 		outcome, ending, ask, item, worked string
@@ -64,6 +68,10 @@ func TestAnEndWithAMalformedPartEndsItsTurnWithoutIt(t *testing.T) {
 				"ending": ends, "work_item": "jira:A-1", "worked_for": map[string]any{"kind": "seat", "name": "ana"}}
 			c.change(p, ends)
 			e.apply(ConversationSubject("ana", "chat:a", run), OpEnd, seatScope("ana"), p)
+			if part := left[name]; part == "" && len(e.said) != 0 || part != "" && (len(e.said) != 1 ||
+				!strings.Contains(e.said[0], run) || !strings.Contains(e.said[0], "without "+part+" (")) {
+				t.Errorf("the apply said %q, want the turn and what is left out, %q", e.said, part)
+			}
 
 			if reason, tombed := e.tombed("ana", run); !tombed || reason != tombEnded {
 				t.Fatalf("the turn is tombstoned %v (%q), want its end taken", tombed, reason)

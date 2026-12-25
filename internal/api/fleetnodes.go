@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	apiOperator "github.com/crewlet/crewlet/internal/api/operator"
@@ -19,17 +20,17 @@ import (
 )
 
 // A NODE TOLD WHAT TO DO WITH ITSELF, through whichever node takes the request
-// ([engine.FleetNodes]); `crewlet fleet restart`, `drain` and `start` are clients. After
-// POST /fleet/{op}/{node}?confirm={node} the node
+// ([engine.FleetNodes]); `crewlet fleet restart`, `drain`, `stop` and `start` are clients.
+// After POST /fleet/{op}/{node}?confirm={node} the node
 //
 //   - restart: finishes its work, goes down and is started again, in `mode=` that once;
 //   - drain: finishes its work, takes no more and goes on serving, until it is restarted;
+//   - stop: finishes its work, goes down and stays so, until somebody has it started;
 //   - start: starts its next engine now, in `mode=` as well, and none beside one that runs.
 //
-// `now=true` has it not wait for its work, and `force=true` has it go although another
-// node is away, the fleet's broker needs it or it wouldn't start again. Each answers 202
-// with what the node says of itself as soon as it has judged the order; GET /fleet's
-// `away` says how far it is.
+// `now=true` has it not wait for its work, and `force=true` has it go although another node is away,
+// the fleet needs it or it wouldn't start again. Each answers 202 with what the node says of itself
+// as soon as it has judged the order; GET /fleet's `away` says how far it is.
 
 // FleetNodeControl tells the fleet's nodes what to do and says which take no work — see
 // [engine.FleetNodes]. Every engine has one, so it is required like the broker's seam.
@@ -39,8 +40,8 @@ type FleetNodeControl interface {
 }
 
 // mountFleetNodes registers the orders, through the mount [App.mountDeployment] hands it,
-// which decides the grant. ONE POST A VERB: a drain is taken back by a restart, and a
-// restart by the start that follows it.
+// which decides the grant. ONE POST A VERB: a drain is taken back by a restart, a stop by a
+// start, and a restart by the start that follows it.
 func (a *App) mountFleetNodes(mount func(string, authz.Effect, http.HandlerFunc)) {
 	for _, op := range engine.NodeOps {
 		mount("POST "+fleetNodePath(op)+"{node}", authz.EffectRewrites,
@@ -143,7 +144,8 @@ func (a *App) auditNodeOrder(r *http.Request, node string, order engine.NodeOrde
 // EACH HAS ITS OWN CODE because each asks something else of the person: a name to put
 // right, a node to wait for, one to force past, or an answer to read before asking
 // again. The two 503s wait an election ([statelog.ElectionRetryHint]): what couldn't be
-// read or reached is the broker's, or behind it.
+// read or reached is the broker's, or behind it, and a person is told that rather than the
+// chain of errors it came as ([builtin.ConditionSentence]), which the log has.
 func RenderNodeRefusal(err error) (FleetRefusal, bool) {
 	refuse := func(status int, code httpjson.Code, detail, hint string) (FleetRefusal, bool) {
 		out := FleetRefusal{Status: status, Code: code, Fields: httpjson.Detail{"detail": detail, "hint": hint}}
@@ -159,24 +161,38 @@ func RenderNodeRefusal(err error) (FleetRefusal, bool) {
 		out.Fields["actions"] = []statelog.GateAction{statelog.GateWait, statelog.GateForce}
 		return out, known
 	}
+	unreached := func() string {
+		if said, passes := builtin.ConditionSentence(err); passes {
+			return said
+		}
+		return err.Error()
+	}
 	const forced = "wait for it, or force the order to go all the same"
 	var away *engine.OthersAway
 	var needs *engine.BrokerNeedsNode
+	var roles *engine.RolesNeedNode
 	var fails *engine.WouldNotStart
 	switch {
 	case err == nil:
 		return FleetRefusal{}, false
 	case errors.As(err, &away):
 		return forceable(http.StatusConflict, httpjson.CodeNodesAway, away.Why(), forced)
+	case errors.As(err, &needs) && needs.TooFew(): // for a stop, which waiting brings no nearer
+		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(),
+			"have the broker keep three copies on three members, or force the order to do without it until "+
+				"this one is started")
 	case errors.As(err, &needs):
 		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), forced)
+	case errors.As(err, &roles):
+		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, roles.Why(),
+			"have another node do that first, or force the order to do without it until this one is started")
 	case errors.As(err, &fails):
 		return forceable(http.StatusConflict, httpjson.CodeNodeWouldNotStart, fails.Why(),
 			"put that right and ask again, or force the order to go all the same")
 	case errors.Is(err, engine.ErrInvalidNodeOrder):
 		return refuse(http.StatusBadRequest, httpjson.CodeNodeOrderInvalid, err.Error(),
-			"a restart and a start take a mode the node runs in, a drain takes none, and a start is "+
-				"neither hurried nor forced")
+			"a restart and a start take a mode the node runs in, a drain and a stop take none, and a "+
+				"start is neither hurried nor forced")
 	case errors.Is(err, engine.ErrNodeNotRunning):
 		return refuse(http.StatusNotFound, httpjson.CodeNodeNotRunning, err.Error(),
 			"name a node that runs, or ask again once this one is back")
@@ -192,15 +208,21 @@ func RenderNodeRefusal(err error) (FleetRefusal, bool) {
 			"restart the node to have it take work again")
 	case errors.Is(err, engine.ErrNodeStopping):
 		return refuse(http.StatusConflict, httpjson.CodeNodeStopping, err.Error(),
-			"what runs the node is stopping it, and starts it again")
+			"start it once it has stopped, or, where what runs the node is stopping it, there")
+	case errors.Is(err, engine.ErrNodeStopped):
+		return refuse(http.StatusConflict, httpjson.CodeNodeStopped, err.Error(),
+			"start the node to have it take work again")
+	case errors.Is(err, engine.ErrNodeKeptRunning):
+		return refuse(http.StatusConflict, httpjson.CodeNodeKeptRunning, err.Error(),
+			"stop it there: its service, or on Kubernetes the pod's own controller")
 	case errors.Is(err, engine.ErrNodeRestarted):
 		return refuse(http.StatusConflict, httpjson.CodeNodeRestarted, err.Error(),
 			"look at how it is now, and ask again if you still want it")
 	case errors.Is(err, engine.ErrNodeUndecided):
-		return forceable(http.StatusServiceUnavailable, httpjson.CodeNodeUndecided, err.Error(),
+		return forceable(http.StatusServiceUnavailable, httpjson.CodeNodeUndecided, unreached(),
 			"ask again, or force the order to go without knowing")
 	case errors.Is(err, engine.ErrNodeNotAsked):
-		return refuse(http.StatusServiceUnavailable, httpjson.CodeNodeNotAsked, err.Error(),
+		return refuse(http.StatusServiceUnavailable, httpjson.CodeNodeNotAsked, unreached(),
 			"ask again, or ask the node itself at its own address")
 	case errors.Is(err, engine.ErrNodeUnanswered):
 		return refuse(http.StatusGatewayTimeout, httpjson.CodeNodeUnanswered, err.Error(),

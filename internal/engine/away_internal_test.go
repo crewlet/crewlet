@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -81,7 +82,8 @@ func TestANodeIsAwayForAsLongAsItsProcessSaysSo(t *testing.T) {
 // can't go on, and any other nothing, one of those included that was stopped on the way.
 //
 // Mutation: leave a stop on the record, or take a restart off it; say of an engine that can't
-// go on that it was stopped.
+// go on that it was stopped, or of a stop by what runs the node that whoever had it restart asked
+// for it.
 func TestOnlyANodeThatRestartsIsOwedBack(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -112,15 +114,19 @@ func TestOnlyANodeThatRestartsIsOwedBack(t *testing.T) {
 				fleet := coordmem.NewFleet()
 				a := awayOn(t, fleet, "node-a", "1")
 				tc.does(a)
-				if _, away := standsAs(t, fleet, "node-a"); !away {
+				entry, away := standsAs(t, fleet, "node-a")
+				if !away {
 					t.Fatal("the premise: the node isn't on the record while it drains")
+				}
+				if entry.Reason == coord.AwayStop && entry.Ordered() {
+					t.Errorf("a stop by what runs the node is said to be what %s asked for", entry.By)
 				}
 				a.at(coord.AwayDrained, "")
 				a.halt()
 				if err := a.leave(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-				entry, away := standsAs(t, fleet, "node-a")
+				entry, away = standsAs(t, fleet, "node-a")
 				if tc.owed == 0 {
 					if away {
 						t.Fatalf("a node that owes no return is on the record: %+v", entry)
@@ -141,6 +147,80 @@ func TestOnlyANodeThatRestartsIsOwedBack(t *testing.T) {
 			})
 		})
 	}
+}
+
+// WHAT IS LEFT OF A NODE THAT SOMEBODY STOPPED IS WHO DID, AND WHEN, and nothing of what it did on
+// its way down: for as long as what stands in for its engine needs to take the word over, and as
+// the word of nobody where what runs the node stops that as well. It holds nobody up.
+//
+// Mutation: take the entry off, or leave it as it was; have it stand where nothing answers for the
+// node any longer, or lapse where something is about to.
+func TestWhatIsLeftOfANodeThatSomebodyStopped(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		does func(a *awayKept, says coord.NodeAway)
+		// answered is whether something is to answer for the node from here on.
+		answered bool
+	}{
+		"told to stop":                {func(a *awayKept, says coord.NodeAway) { a.put(says) }, true},
+		"and stopped by its machine":  {func(a *awayKept, says coord.NodeAway) { a.put(says); a.stop() }, false},
+		"its machine stopped it then": {func(a *awayKept, says coord.NodeAway) { a.stop(); a.put(says) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				fleet := coordmem.NewFleet()
+				a, says := awayOn(t, fleet, "node-a", "1"), ordered("node-a", "1", coord.AwayStop)
+				tc.does(a, says)
+				a.at(coord.AwayWaiting, "a copy of 1 stream is still being made")
+				if entry, away := standsAs(t, fleet, "node-a"); !away || entry.State != coord.AwayWaiting || entry.By != "ada" {
+					t.Fatalf("the premise: the record says %+v (standing: %v) while the node goes", entry, away)
+				}
+				a.halt()
+				if err := a.leave(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				entry, stands := standsAs(t, fleet, "node-a")
+				want := coord.NodeAway{Node: "node-a", Reason: coord.AwayStop, State: coord.AwayStopped, By: "ada",
+					ByKind: iam.ActorHuman, OperatorID: "op-1", Since: says.Since, Until: entry.Until}
+				if !reflect.DeepEqual(entry, want) || stands != tc.answered {
+					t.Errorf("the record says %+v (standing: %v), want %+v (%v)", entry, stands, want, tc.answered)
+				}
+				if others, err := awayOn(t, fleet, "node-b", "1").others(t.Context(), standsAway); err != nil || len(others) > 0 {
+					t.Errorf("a node that was stopped holds another up: %+v (%v)", others, err)
+				}
+				time.Sleep(awayTTL + time.Second)
+				if entry, stands = standsAs(t, fleet, "node-a"); entry.State != coord.AwayStopped || stands {
+					t.Errorf("the record says %+v (standing: %v) once nothing has answered for it for a while", entry, stands)
+				}
+			})
+		})
+	}
+}
+
+// A NODE IS STOPPED ONLY WHERE THE RECORD HAS ROOM TO GO ON SAYING SO, which is judged before it
+// goes: once it is down, nobody could tell it from one that is gone.
+//
+// Mutation: look for room among the nodes on their way alone.
+func TestANodeIsNotStoppedWithoutRoomToSaySo(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fleet, stopped := coordmem.NewFleet(), make([]coord.NodeAway, coord.MaxNodesStopped)
+		for i := range stopped {
+			stopped[i] = isStopped("down-" + strconv.Itoa(i))
+		}
+		writesAway(t.Context(), t, fleet, stopped...)
+		a := awayOn(t, fleet, "node-a", "1")
+		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayStop), standsAway); !errors.Is(err, coord.ErrNodesAwayFull) {
+			t.Errorf("a stop with no room to say so is answered %v", err)
+		}
+		if entry, says := a.current(); says {
+			t.Errorf("the node says %+v of itself after a stop that was refused", entry)
+		}
+		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), standsAway); err != nil {
+			t.Errorf("a restart, which needs none of it, is refused: %v", err)
+		}
+	})
 }
 
 // startsAs is node-a's process called boot as it begins to start, whatever records says of the

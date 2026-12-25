@@ -71,6 +71,16 @@ export interface EngineFailed {
 }
 
 /**
+ * A node that somebody stopped: `api.EngineStopped` in Go, held member for member
+ * by the same gate as `EngineHealth`. Never who did, which the node tells its own
+ * administrators alone.
+ */
+export interface EngineStopped {
+  /** When it was told to stop. */
+  since: string;
+}
+
+/**
  * What a node says about itself: the `health` push, which is `api.Health` in
  * Go, WHOLE — in the snapshot and on every five-second tick. There is no query
  * for it any more; read it with `useEngineHealth()`.
@@ -105,6 +115,12 @@ export interface EngineHealth {
    * reason `phase` is.
    */
   failed?: EngineFailed;
+  /**
+   * That somebody stopped the node, beside `status: "engine_stopped"`: what stands in
+   * for its engine answers this body until somebody starts one. Absent for the reason
+   * `phase` is.
+   */
+  stopped?: EngineStopped;
   node: string;
   configured: boolean;
   version: string;

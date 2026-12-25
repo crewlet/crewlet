@@ -296,10 +296,10 @@
 //
 // # Lost jobs
 //
-// A job cut off by something outside it (its engine's restart, its box or node
-// gone) is no result to judge. The waiter records the verdict on the row
+// A job cut off from outside (its engine restarted, its box gone, its node gone
+// or stopped) is no result to judge. The verdict goes on the row
 // ([PendingRun.Lost]), where no forged completion can restart a round, and the
-// seat's holder carries the round on ([Coordinator.carryOnLost]), at most
+// holder carries the round on ([Coordinator.carryOnLost]), at most
 // [MaxRoundLosses] times.
 //
 // # Parking a question

@@ -744,6 +744,12 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 		// otherwise offers none (server/nkey.go nonceRequired, v2.15.1), so no
 		// presented nkey could be proved.
 		AlwaysEnableNonce: true,
+
+		// A PEER THAT WENT AWAY IS DIALLED ONCE A SECOND for each connection to it,
+		// however long it is away, and by default every try that fails is a line: four a
+		// second beside one node somebody stopped. As for a peer never met: the first
+		// try, then one an hour.
+		ReconnectErrorReports: server.DEFAULT_CONNECT_ERROR_REPORTS,
 	}
 	if opts.JetStream {
 		// The fleet's one domain, served by every member so a leaf's clients

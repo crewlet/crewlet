@@ -607,4 +607,24 @@ type ApplyOptions struct {
 	// and falls back to one row per statement, never a statement the
 	// engine refuses.
 	MaxVariables int
+
+	// Malformed says that this record breaks a rule of its own domain, whose
+	// writer broke it: the operation it asked for, one of the domain's own names,
+	// and what is wrong with it, naming the object and the field. The applier
+	// leaves out what it says and returns NO ERROR, which would stop this log on
+	// every node for one bad record. NEVER for a record the rows no longer admit
+	// (late, or a second one), which is ordinary.
+	//
+	// SAID ONCE, after the transaction commits ([Runner.malformedRecord]), and on
+	// every node alike, so it is decided from what the rows are: the record and
+	// the transaction. Nil where nobody listens ([ApplyOptions.SayMalformed]).
+	Malformed func(operation, why string)
+}
+
+// SayMalformed is [ApplyOptions.Malformed], which a test's own options may leave
+// nil.
+func (o ApplyOptions) SayMalformed(operation, why string) {
+	if o.Malformed != nil {
+		o.Malformed(operation, why)
+	}
 }

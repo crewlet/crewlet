@@ -42,15 +42,16 @@ func evictedOn(n int) logEvictions {
 }
 
 // WHO SHOULD RUN AND DOESN'T IS TOLD BY WHAT THE COMPANY'S STORES KEEP OF IT: a node that a log still
-// counts, or that went to come back, whose engine doesn't run as far as either of them says. For
-// how long nothing has come from it is the later of its row and its word, each measured on its own
-// store's clock, and the register's to when anybody last wrote there: one that takes no writes
-// says of nobody that they are gone.
+// counts, or that went to come back, whose engine doesn't run as far as either of them says, and that
+// nobody stopped. For how long nothing has come from it is the later of its row and its word, each
+// measured on its own store's clock, and the register's to when anybody last wrote there: one that
+// takes no writes says of nobody that they are gone.
 //
 // Mutation: go by one of the two alone, or by the earlier; measure the rows to now; list one that
-// runs, that every log has let go of, that starts for the first time, or the node that reads; take
-// a node's word to have been written as it lapsed, or one that went as said by any other's term;
-// say of one that nobody told that somebody did.
+// runs, that every log has let go of, that starts for the first time, that was stopped, or the node
+// that reads; pass over one whose stop the record keeps no longer; take a node's word to have been
+// written as it lapsed, or one that went as said by any other's term; say of one that nobody told
+// that somebody did.
 func TestWhoShouldRunAndDoesNot(t *testing.T) {
 	t.Parallel()
 	every, carry := len(registeredNames()), len(evictedOn(0))
@@ -71,15 +72,25 @@ func TestWhoShouldRunAndDoesNot(t *testing.T) {
 			return n
 		}
 	}
-	const back, none = coord.AwayRestart, time.Duration(-1)
+	// stopped is word of what stood in for the engine of a node that somebody stopped.
+	stopped := func(left time.Duration) func() coord.NodeAway {
+		return func() coord.NodeAway {
+			n := isStopped("node-a")
+			n.Until = clockHere().DeadlineIn(left)
+			return n
+		}
+	}
+	const back, none, day = coord.AwayRestart, time.Duration(-1), 24 * time.Hour
 	for name, tc := range map[string]struct {
-		row     time.Duration // how long before the last write to the register its own was, none where it never wrote
-		still   time.Duration // how long ago that last write was
-		holds   string
-		word    func() coord.NodeAway
-		evicted int
-		logs    int           // how many logs are said to count it
-		silent  time.Duration // none where it isn't one of them
+		row   time.Duration // how long before the last write to the register its own was, none where it never wrote
+		still time.Duration // how long ago that last write was
+		holds string
+		word  func() coord.NodeAway
+		// forgotten is whether the record keeps that word no longer.
+		forgotten bool
+		evicted   int
+		logs      int           // how many logs are said to count it
+		silent    time.Duration // none where it isn't one of them
 	}{
 		"it takes work":                                     {holds: "node-a:1", silent: none},
 		"it was killed at work":                             {row: 20 * time.Minute, logs: every, silent: 20 * time.Minute},
@@ -100,6 +111,9 @@ func TestWhoShouldRunAndDoesNot(t *testing.T) {
 		"it is evicted from one log":                        {row: time.Hour, evicted: 1, logs: every - 1, silent: time.Hour},
 		"it is evicted from every log":                      {row: time.Hour, evicted: carry, silent: none},
 		"it is evicted from every log and its engine tried": {row: time.Hour, evicted: carry, word: wrote(coord.AwayFailed, 30*time.Second, back), silent: none},
+		"somebody stopped it":                               {row: time.Hour, word: stopped(30 * time.Second), silent: none},
+		"and nothing answers for it":                        {row: 20 * day, word: stopped(-20 * day), silent: none},
+		"and nothing has for longer than that is kept":      {row: 40 * day, word: stopped(-coord.StoppedKept - time.Minute), forgotten: true, logs: every, silent: 40 * day},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -117,8 +131,10 @@ func TestWhoShouldRunAndDoesNot(t *testing.T) {
 					Listened: 5 * time.Minute}
 				want.Heard = time.Now().Add(-tc.silent - tc.still)
 				if tc.word != nil {
+					writesAway(t.Context(), t, record, tc.word())
+				}
+				if tc.word != nil && !tc.forgotten {
 					word := tc.word()
-					writesAway(t.Context(), t, record, word)
 					want.Since, want.Told, want.Trying = time.Now().Add(-time.Hour), word.By != "", 3*time.Minute
 					want.Tries, want.FailedSince = 7, time.Now().Add(-50*time.Minute)
 				}

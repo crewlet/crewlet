@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/seat"
 )
@@ -132,15 +133,35 @@ func (a *awayKept) set(change func(says *coord.NodeAway) *coord.NodeAway) {
 }
 
 // asStopped is what a node says that was stopped by what runs it. It owes no return, so
-// a restart is a stop, and one that was coming back is nothing until it drains.
+// a restart is a stop, which nobody asked for, and one that was coming back is nothing until
+// it drains. One that somebody stopped is that still.
 func asStopped(n *coord.NodeAway) *coord.NodeAway {
 	switch {
 	case n == nil || n.State == coord.AwayStarting || n.State == coord.AwayJoining:
 		return nil
 	case n.Reason == coord.AwayRestart:
 		n.Reason, n.Mode, n.Waits = coord.AwayStop, "", ""
+		n.By, n.ByKind, n.OperatorID = "", "", ""
 	}
 	return n
+}
+
+// stoppedEntry is what node says of itself while process stands in for its engine, which by had
+// stopped, and whoStopped that by again.
+func stoppedEntry(node, process string, by engineparent.Stopped) coord.NodeAway {
+	return coord.NodeAway{Node: node, Boot: process, Reason: coord.AwayStop, State: coord.AwayStopped,
+		By: by.By, ByKind: by.ByKind, OperatorID: by.OperatorID, Since: by.Since.UTC()}
+}
+
+func whoStopped(entry coord.NodeAway) *engineparent.Stopped {
+	return &engineparent.Stopped{By: entry.By, ByKind: entry.ByKind, OperatorID: entry.OperatorID, Since: entry.Since}
+}
+
+// isDown is entry, a node's that somebody stopped, once its engine has ended: nobody answers for
+// it until what stands in for the engine says so in its place, as it does by until.
+func isDown(entry coord.NodeAway, until fleettime.Deadline) coord.NodeAway {
+	return coord.NodeAway{Node: entry.Node, Reason: coord.AwayStop, State: coord.AwayStopped, By: entry.By,
+		ByKind: entry.ByKind, OperatorID: entry.OperatorID, Since: entry.Since, Until: until, Extra: entry.Extra}
 }
 
 // put has the record say entry of this node.
@@ -250,6 +271,12 @@ func (a *awayKept) claim(ctx context.Context, entry coord.NodeAway, holds awayHo
 		if others := a.holding(away, now, holds); len(others) > 0 {
 			return away, &OthersAway{Nodes: others}
 		}
+		if entry.Reason == coord.AwayStop {
+			// THE ROOM IT NEEDS ONCE IT IS DOWN IS ANOTHER, and to find that full then is too late.
+			if _, err := away.With(isDown(entry, now.DeadlineIn(a.ttl)), now); err != nil {
+				return away, err
+			}
+		}
 		return away.With(a.renewed(entry, now), now)
 	})
 	if err == nil {
@@ -304,18 +331,26 @@ func (a *awayKept) tell(ctx context.Context) {
 
 // leave is the last write, as this process ends, once halt has ended what start began.
 // A node that goes down to be started again is gone and owes its return; one whose start
-// failed owes it still, by when it did; any other's entry goes with it.
+// failed owes it still, by when it did; one that somebody stopped is stopped; and any other's
+// entry goes with it.
 func (a *awayKept) leave(ctx context.Context) error {
 	a.writing.Lock()
 	defer a.writing.Unlock()
 	a.mu.Lock()
-	says, left, owed := a.says, a.left, a.owed
+	says, left, owed, stopped := a.says, a.left, a.owed, a.stopped
 	a.mu.Unlock()
 	if says == nil && !left {
 		return nil
 	}
 	return a.write(ctx, func(away coord.NodesAway, now fleettime.Clock) (coord.NodesAway, error) {
-		if says == nil || says.Reason != coord.AwayRestart {
+		switch {
+		case says != nil && says.Reason == coord.AwayStop && says.Ordered():
+			until := now.DeadlineIn(a.ttl)
+			if stopped {
+				until = now.DeadlineIn(0) // What stands in for it ends as well, so nobody answers for it.
+			}
+			return away.With(isDown(*says, until), now)
+		case says == nil || says.Reason != coord.AwayRestart:
 			return away.Without(a.node, now), nil
 		}
 		until := now.DeadlineIn(returnWithin)

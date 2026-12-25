@@ -31,8 +31,8 @@ failing to start.
 
 A node should run while a state log still counts it, or while the record of the nodes away
 ([ADR-3395](3395-a-node-restarts-when-the-fleet-can-spare-it.md)) says that it owes its
-return. One that somebody is adding, one that is drained and one that every log has let go
-of owe nothing.
+return. One that somebody is adding, one that is drained or stopped and one that every log
+has let go of owe nothing.
 
 How long a node has been silent is measured on the stores' own clocks. In the register of
 the logs' positions that is from its row to the newest row of all, so a register that takes

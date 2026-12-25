@@ -1,0 +1,201 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+
+	"golang.org/x/sync/errgroup"
+)
+
+// # A node stopped while its boxes hold work
+//
+// Only the host a box is on reaches it, and a job outlives its engine. A node that restarts leaves
+// its jobs at work for the engine that follows in seconds. One that is stopped has none to leave
+// them to: they would work on unwatched, their tools closed, until the host grace calls them lost
+// and their rounds are done again beside them. So the engine waits for them before it goes
+// ([Waiter.Hosted]), or has them ended ([Coordinator.EndHosted]).
+
+// HostedJob is a job that needs its box, which is on this node's host, before the node may go.
+type HostedJob struct {
+	Run PendingRun
+	// AtWork says that the job runs on. One that doesn't is over, and nobody has read its box yet.
+	AtWork bool
+	// Ending says that the end of the job is decided, by its turn's cap or a person's stop say, and
+	// carried out by its collection: nothing of it is waited for, and nothing is cut by ending it.
+	Ending bool
+}
+
+// Hosted is every job that needs a box of this node, as the store has the runs now.
+//
+// A JOB THAT IS OVER NEEDS ITS BOX UNTIL IT WAS READ ONCE. Its spend is counted then and its session
+// kept, and what is left of it, its turn's resume, may wait hours for a budget or a model's limit. A
+// run parked on a person may wait for days. Both go on without the box.
+func (w *Waiter) Hosted(ctx context.Context) ([]HostedJob, error) {
+	manager := w.manager()
+	if manager == nil {
+		return nil, errors.New("sandbox: the waiter's manager source answered no manager")
+	}
+	runs, err := w.pending.ListActive(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: list the runs whose boxes are on this node: %w", err)
+	}
+	var jobs []HostedJob
+	for _, run := range runs {
+		if w.drivesRun(run) && run.needsBox() {
+			jobs = append(jobs, HostedJob{Run: run, Ending: w.ending(run)})
+		}
+	}
+	var group errgroup.Group
+	group.SetLimit(MaxConcurrentPolls)
+	for i := range jobs {
+		job := &jobs[i]
+		if !job.Ending && job.Run.Status != StatusResumed && !w.saidOver(job.Run) {
+			// AT WORK, or the waiter's own poll of it would have said otherwise: only a job somebody
+			// ends or reads is asked after here.
+			job.AtWork = true
+			continue
+		}
+		group.Go(func() error {
+			job.AtWork = w.worksOn(ctx, manager, job.Run)
+			return nil
+		})
+	}
+	return jobs, group.Wait()
+}
+
+// needsBox reports whether run's box holds something still to come: a job at work, its harness's
+// passes after its turn, or the end of a job that no collection has read.
+func (r PendingRun) needsBox() bool {
+	switch {
+	case !r.HasBox():
+		return false
+	case r.passesRunning():
+		return true
+	case r.Status != StatusRunning && r.Status != StatusResumed:
+		return false
+	}
+	// READ BACK by a collection, which says how the harness ended and pauses the box, whatever
+	// became of the claim it was made under.
+	return !r.Launch.Collected && r.Launch.HarnessEnd == "" && !r.Paused()
+}
+
+// ending reports whether the end of run's job, or of its passes, is decided on the row.
+func (w *Waiter) ending(run PendingRun) bool {
+	if run.passesRunning() {
+		return run.JobPasses().Over != ""
+	}
+	return run.Ending != nil || run.beingEnded() || run.Launch.EndedAtDeadline || run.PastDeadline(w.fleet())
+}
+
+// saidOver reports whether this waiter announced run's job, seen over or given up.
+func (w *Waiter) saidOver(run PendingRun) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	last, said := w.announced[run.TurnID]
+	return said && last.launch == run.LaunchID && last.over == run.announcesOver() && !run.passesRunning()
+}
+
+// worksOn asks run's box whether its job works in it. Not where the box is gone, asleep or in a
+// container runtime this node doesn't run, nor once it hasn't answered for as long as a poll waits
+// for one ([ConnectGiveUp]): what this node can't reach, it can't wait for either.
+func (w *Waiter) worksOn(ctx context.Context, manager *Manager, run PendingRun) bool {
+	ctx, cancel := context.WithTimeout(ctx, w.pollBound)
+	defer cancel()
+	box, runner, err := manager.Attach(ctx, Placement(run.Placement), run.SandboxID, run.Harness)
+	if err == nil {
+		var state JobState
+		if state, err = runner.Poll(ctx, box, run.Handle()); err == nil {
+			w.succeed(run.TurnID)
+			return !state.Over()
+		}
+	}
+	switch {
+	case errors.Is(err, ErrBoxGone), errors.Is(err, ErrBoxPaused), errors.Is(err, errRuntimeElsewhere):
+		return false
+	case errors.Is(ctx.Err(), context.Canceled):
+		return true
+	}
+	_, givenUp := w.fail(run.TurnID, err)
+	return !givenUp
+}
+
+// passesForStop is the engine's sentence for passes cut with their node's stop.
+const passesForStop = "the node it ran on was stopped"
+
+// EndHosted ends each of jobs that works on, side by side, for the stop of the node that hosts them,
+// and returns once each is over or killed ([Coordinator.endJob]): the launches of those that work on
+// after their kill too, which nothing here can end.
+//
+// THE CUT IS RECORDED BEFORE THE JOB IS ASKED TO END, where its end wasn't decided. Read as a job
+// that ended by itself, a cut one would be its round's result; lost with its node it is none, and its
+// round is carried on ([Coordinator.carryOnLost]). One whose record or box can't be reached works on,
+// for the caller to ask again.
+func (c *Coordinator) EndHosted(ctx context.Context, jobs []HostedJob) (unended []string) {
+	manager := c.mgr()
+	if manager == nil {
+		return nil
+	}
+	var mu sync.Mutex
+	var group errgroup.Group
+	group.SetLimit(MaxConcurrentPolls)
+	for _, job := range jobs {
+		if !job.AtWork {
+			continue
+		}
+		group.Go(func() error {
+			if run := job.Run; (job.Ending || c.cutHosted(ctx, run)) && !c.endHosted(ctx, manager, run) {
+				mu.Lock()
+				defer mu.Unlock()
+				unended = append(unended, run.LaunchID)
+			}
+			return nil
+		})
+	}
+	_ = group.Wait()
+	return unended
+}
+
+// cutHosted records that run's job, or what its harness does after its turn, ends with this node's
+// stop, and reports whether this call did: not where the run moved on meanwhile.
+func (c *Coordinator) cutHosted(ctx context.Context, run PendingRun) bool {
+	recordCtx, done := c.rowContext(ctx, sessionRecordBudget)
+	defer done()
+	line := []any{"turn_id", run.TurnID, "agent", run.AgentHandle, "launch_id", run.LaunchID,
+		"sandbox_id", run.SandboxID}
+	var cut bool
+	var err error
+	if passes := run.passesRunning(); passes {
+		line = append(line, "over", string(PassCut), "why", passesForStop)
+		if cut, err = c.pending.EndPasses(recordCtx, run.TurnID, run.LaunchID, PassCut, passesForStop); cut {
+			log.InfoContext(ctx, "sandbox_passes_over", line...)
+		}
+	} else {
+		line = append(line, "node", c.node, "cause", string(LossNodeStopped))
+		if cut, err = c.pending.MarkLost(recordCtx, run.TurnID, run.LaunchID,
+			JobLoss{Cause: LossNodeStopped, Node: c.node, At: c.now()}); cut {
+			log.WarnContext(ctx, "sandbox_run_lost", append(line,
+				"detail", "the node is stopped without waiting for the run, so its job is ended; the "+
+					"seat's holder carries its round on")...)
+		}
+	}
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_hosted_job_uncut", append(line, "error", err.Error(),
+			"detail", "the node is stopped without waiting for the run, whose record could not say so: its "+
+				"job works on, and is asked after again")...)
+	}
+	return cut && err == nil
+}
+
+// endHosted ends run's job in its box, its end recorded, and reports whether it is over as far as
+// this node can tell. A box that doesn't answer is asked after again ([Waiter.Hosted]).
+func (c *Coordinator) endHosted(ctx context.Context, manager *Manager, run PendingRun) bool {
+	box, runner, err := manager.Attach(ctx, Placement(run.Placement), run.SandboxID, run.Harness)
+	if err != nil {
+		log.InfoContext(ctx, "sandbox_hosted_job_unreached", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+			"sandbox_id", run.SandboxID, "error", err.Error())
+		return true
+	}
+	return c.endJob(ctx, run, box, runner, nil)
+}
