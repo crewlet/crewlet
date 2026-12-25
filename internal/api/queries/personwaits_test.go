@@ -163,6 +163,7 @@ func everyWait(t *testing.T) adasCompany {
 		Budget:    w.spent,
 		Advisor:   emptyAdvisor{},
 		Coord:     fleetWith(t, coord.NodeStatus{AlarmsEvaluated: true, Alarms: alarmed}),
+		AlarmRuns: func() *coord.AlarmRuns { return &coord.AlarmRuns{} },
 	}
 	w.Artifacts.Reads = w.page
 	// THE SECOND IS PUT TO BO, and Ada's to answer as its agent's lead: listed

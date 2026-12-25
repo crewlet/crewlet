@@ -71,14 +71,15 @@ func TestModelAlarmsFireAtTheOwnersThresholds(t *testing.T) {
 		"a token expiring now":           {token(0), statelog.KindLLMSignInRefused},
 		"a token expired yesterday":      {token(-modelDay), statelog.KindLLMSignInRefused},
 		"a key with no known expiry":     {statelog.ModelCondition{Key: "default", Variable: "ANTHROPIC_API_KEY"}, ""},
-		"a refusal newer than any answer": {statelog.ModelCondition{Key: "default",
-			RefusedAt: modelsAt.Add(-time.Minute), RefusedSaid: "Failed to authenticate"}, statelog.KindLLMSignInRefused},
-		"nothing signs in a model a seat runs": {statelog.ModelCondition{Key: "default", NoSignIn: true}, statelog.KindLLMSignInRefused},
-		"a sit-out nobody waits on":            {statelog.ModelCondition{Key: "default", SittingOut: sitting}, statelog.KindLLMLimit},
-		"a sit-out that has ended":             {statelog.ModelCondition{Key: "default", SittingOut: &coord.ModelSitOut{Until: modelsAt}}, ""},
-		"a seat parked 14m59s":                 {parked(limitWait - time.Second), statelog.KindLLMLimit},
-		"a seat parked exactly 15m":            {parked(limitWait), statelog.KindLLMLimitWaiting},
-		"a seat parked an hour":                {parked(time.Hour), statelog.KindLLMLimitWaiting},
+		"a refusal newer than any answer": {statelog.ModelCondition{Key: "default", RefusedAt: modelsAt.Add(-time.Minute),
+			RefusedOn: "n2", RefusedSaid: "Failed to authenticate"}, statelog.KindLLMSignInRefused},
+		"nothing signs in a model on a node that runs it": {statelog.ModelCondition{Key: "default", NoSignInOn: []string{"n2"}},
+			statelog.KindLLMSignInRefused},
+		"a sit-out nobody waits on": {statelog.ModelCondition{Key: "default", SittingOut: sitting}, statelog.KindLLMLimit},
+		"a sit-out that has ended":  {statelog.ModelCondition{Key: "default", SittingOut: &coord.ModelSitOut{Until: modelsAt}}, ""},
+		"a seat parked 14m59s":      {parked(limitWait - time.Second), statelog.KindLLMLimit},
+		"a seat parked exactly 15m": {parked(limitWait), statelog.KindLLMLimitWaiting},
+		"a seat parked an hour":     {parked(time.Hour), statelog.KindLLMLimitWaiting},
 		"a seat parked 15m on a chain whose window this node no longer sees": {statelog.ModelCondition{Key: "default",
 			WaitingSince: modelsAt.Add(-limitWait)}, statelog.KindLLMLimitWaiting},
 	} {
@@ -95,6 +96,28 @@ func TestModelAlarmsFireAtTheOwnersThresholds(t *testing.T) {
 				t.Fatalf("raised %v, want %s on default alone", got, tc.want)
 			}
 		})
+	}
+}
+
+// A MODEL THAT CANNOT SIGN IN SAYS WHERE, since every data node says it for the whole
+// company and its remedy for a host login is on the node: the one that met the refusal, or
+// each of the nodes nothing signs it in on, by name up to three.
+//
+// Mutation: leave the node out of either, or name every one of a large fleet's.
+func TestAModelThatCannotSignInSaysOnWhichNodes(t *testing.T) {
+	t.Parallel()
+	for want, m := range map[string]statelog.ModelCondition{
+		`default's sign-in was refused on "n2" at 2026-10-28T11:59:00Z: 401`: {RefusedAt: modelsAt.Add(-time.Minute),
+			RefusedOn: "n2", RefusedSaid: "401"},
+		`nothing signs default in on "n2", where an agent, Ask Crewlet or the Advisor runs on it`: {
+			NoSignInOn: []string{"n2"}},
+		`nothing signs default in on "n1", "n2", "n3" and 2 more, where an agent, Ask Crewlet or the Advisor runs on it`: {
+			NoSignInOn: []string{"n1", "n2", "n3", "n4", "n5"}},
+	} {
+		m.Key = "default"
+		if got := statelog.Evaluate(models(m)); len(got) != 1 || got[0].Detail != want {
+			t.Errorf("the alarm says %+v, want %q", got, want)
+		}
 	}
 }
 
@@ -145,7 +168,7 @@ func TestAModelKindOnTwoEntriesIsOneAlarmListingBoth(t *testing.T) {
 	}
 	// AND A NODE THAT GATHERED NO MODELS EVALUATES NONE, whatever rows it
 	// was handed: an unstamped reading is one nobody measured.
-	if got := statelog.Evaluate(statelog.Reading{Models: []statelog.ModelCondition{{Key: "aux", NoSignIn: true}}}); len(got) != 0 {
+	if got := statelog.Evaluate(statelog.Reading{Models: []statelog.ModelCondition{{Key: "aux", NoSignInOn: []string{"n1"}}}}); len(got) != 0 {
 		t.Errorf("an unstamped reading raised %v", kindsOf(got))
 	}
 }
@@ -218,7 +241,7 @@ func TestLatestIsTheLatestEvaluation(t *testing.T) {
 	if got := tracker.Latest(); got != nil {
 		t.Fatalf("Latest before any evaluation = %v, want nil", got)
 	}
-	tracker.Observe(t.Context(), statelog.Evaluate(models(statelog.ModelCondition{Key: "aux", NoSignIn: true})))
+	tracker.Observe(t.Context(), statelog.Evaluate(models(statelog.ModelCondition{Key: "aux", NoSignInOn: []string{"n1"}})))
 	if got := tracker.Latest(); len(got) != 1 || got[0].Kind != statelog.KindLLMSignInRefused {
 		t.Fatalf("Latest = %v, want the refusal just evaluated", got)
 	}

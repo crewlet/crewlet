@@ -117,13 +117,13 @@ func (w *wayIn) failing(t *testing.T, boot string) *FailedNode {
 	return n
 }
 
-// restartsWhenAsked has n end once it was told to restart, as what stands in for its engine
+// startsWhenAsked has n end once it was told to start, as what stands in for its engine
 // does.
-func restartsWhenAsked(t *testing.T, n *FailedNode) {
+func startsWhenAsked(t *testing.T, n *FailedNode) {
 	t.Helper()
 	go func() {
 		select {
-		case <-n.RestartAsked():
+		case <-n.StartAsked():
 			n.Leave(t.Context(), true)
 		case <-t.Context().Done():
 		}
@@ -435,13 +435,13 @@ func TestAFailedNodeGoesByTheFleetsClock(t *testing.T) {
 }
 
 // WHOEVER HAS PUT RIGHT WHAT THE ENGINE FAILED AT HAS IT STARTED AT ONCE, from another node or at
-// the node's own address, in the mode they name or else in the one its last start was asked for.
-// The answer comes once the record says the same: a node that was told to restart, and nothing of
-// what its last engine failed at.
+// the node's own address, in the mode they name or else in the one its last start was asked for;
+// a restart, which ends in the same start, does it too. The answer comes once the record says the
+// same: a node on its way back, and nothing of what its last engine failed at.
 //
-// Mutation: answer before the last word is said, keep the failure, or start an engine at work
-// where one for maintenance failed.
-func TestAFailedNodeIsRestartedByWhoeverAsks(t *testing.T) {
+// Mutation: answer before the last word is said, keep the failure, start an engine at work where
+// one for maintenance failed, or take one of the two orders alone.
+func TestAFailedNodeIsStartedByWhoeverAsks(t *testing.T) {
 	t.Parallel()
 	for door, at := range map[string]func(*testing.T, *toldFleet, *FailedNode) func(context.Context, NodeOrder) (AwayNode, error){
 		"from another node": func(t *testing.T, f *toldFleet, _ *FailedNode) func(context.Context, NodeOrder) (AwayNode, error) {
@@ -454,11 +454,15 @@ func TestAFailedNodeIsRestartedByWhoeverAsks(t *testing.T) {
 			return n.Order
 		},
 	} {
-		for name, mode := range map[string]struct{ asked, named, want statelog.MaintenanceMode }{
-			"as usual":                    {},
-			"in the mode asked for":       {asked: statelog.ModeSeal, want: statelog.ModeSeal},
-			"in the one the order names":  {asked: statelog.ModeSeal, named: statelog.ModeNormal, want: statelog.ModeNormal},
-			"in the only one anybody did": {named: statelog.ModeMaintenance, want: statelog.ModeMaintenance},
+		for name, mode := range map[string]struct {
+			op                 NodeOp
+			asked, named, want statelog.MaintenanceMode
+		}{
+			"as usual":                    {op: NodeStart},
+			"by a restart":                {op: NodeRestart},
+			"in the mode asked for":       {op: NodeStart, asked: statelog.ModeSeal, want: statelog.ModeSeal},
+			"in the one the order names":  {op: NodeStart, asked: statelog.ModeSeal, named: statelog.ModeNormal, want: statelog.ModeNormal},
+			"in the only one anybody did": {op: NodeStart, named: statelog.ModeMaintenance, want: statelog.ModeMaintenance},
 		} {
 			t.Run(door+" "+name, func(t *testing.T) {
 				t.Parallel()
@@ -476,7 +480,7 @@ func TestAFailedNodeIsRestartedByWhoeverAsks(t *testing.T) {
 						}
 					}
 					n.Start(t.Context())
-					restartsWhenAsked(t, n)
+					startsWhenAsked(t, n)
 					if entry, away := standsAs(t, w, "node-a"); !away || entry.State != coord.AwayFailed {
 						t.Fatalf("the premise: the record says %+v (standing: %v)", entry, away)
 					}
@@ -485,7 +489,7 @@ func TestAFailedNodeIsRestartedByWhoeverAsks(t *testing.T) {
 					answered := make(chan error, 1)
 					go func() {
 						var err error
-						says, err = order(t.Context(), NodeOrder{Op: NodeRestart, Mode: mode.named, By: ada})
+						says, err = order(t.Context(), NodeOrder{Op: mode.op, Mode: mode.named, By: ada})
 						answered <- err
 					}()
 					synctest.Wait()
@@ -499,7 +503,7 @@ func TestAFailedNodeIsRestartedByWhoeverAsks(t *testing.T) {
 					entry, away := standsAs(t, w, "node-a")
 					if !away || entry.Reason != coord.AwayRestart || entry.State != coord.AwayGone || entry.Failed != nil ||
 						entry.By != "ada" || entry.OperatorID != "op-1" || entry.Mode != string(mode.want) {
-						t.Errorf("the record says %+v (standing: %v), want ada's restart under way", entry, away)
+						t.Errorf("the record says %+v (standing: %v), want the start that ada asked for under way", entry, away)
 					}
 					if want := awayNode(entry, clockHere()); says != want {
 						t.Errorf("whoever asked is answered %+v, want what the record says, %+v", says, want)
@@ -516,13 +520,14 @@ func TestAFailedNodeIsRestartedByWhoeverAsks(t *testing.T) {
 	}
 }
 
-// NOTHING BUT A RESTART IS TAKEN OF A NODE WHOSE ENGINE CAN'T RUN, and that once: it runs nothing
-// to drain, and a second one finds the engine starting. One that can't be carried out in the mode
-// it names isn't taken either, or the engine would come up at work where somebody asked for
-// maintenance.
+// A NODE WHOSE ENGINE CAN'T RUN IS STARTED AND TOLD NOTHING ELSE, and that once: it runs nothing
+// to drain, and whoever has it started again is told what the first was, but in another mode. A
+// start that can't be made in the mode it names isn't taken either, or the engine would come up
+// at work where somebody asked for maintenance.
 //
-// Mutation: take a drain for a restart, take a second one, or start in whatever mode there is.
-func TestAFailedNodeTakesARestartAndNothingElse(t *testing.T) {
+// Mutation: take a drain for a start, take a second one or refuse it, or start in whatever mode
+// there is.
+func TestAFailedNodeIsToldNothingButToStart(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		n := into(newToldFleet()).failing(t, "stand-in")
@@ -534,7 +539,8 @@ func TestAFailedNodeTakesARestartAndNothingElse(t *testing.T) {
 		}{
 			{drain, ErrNodeRestarting},
 			{NodeOrder{Op: "explode", By: ada}, ErrInvalidNodeOrder},
-			{NodeOrder{Op: NodeRestart, Mode: "asleep", By: ada}, ErrInvalidNodeOrder},
+			{NodeOrder{Op: NodeStart, Mode: "asleep", By: ada}, ErrInvalidNodeOrder},
+			{NodeOrder{Op: NodeStart, Force: true, By: ada}, ErrInvalidNodeOrder},
 		} {
 			if _, err := n.Order(t.Context(), tc.order); !errors.Is(err, tc.want) {
 				t.Errorf("%+v is answered %v, want %v", tc.order, err, tc.want)
@@ -546,29 +552,35 @@ func TestAFailedNodeTakesARestartAndNothingElse(t *testing.T) {
 			t.Fatal(err)
 		}
 		n.starts = nodestart.Beside(filepath.Join(file, "crewlet.db"))
-		if _, err := n.Order(t.Context(), NodeOrder{Op: NodeRestart, Mode: statelog.ModeSeal, By: ada}); err == nil {
-			t.Error("a restart whose mode couldn't be kept was taken")
+		if _, err := n.Order(t.Context(), NodeOrder{Op: NodeStart, Mode: statelog.ModeSeal, By: ada}); err == nil {
+			t.Error("a start whose mode couldn't be kept was taken")
 		}
 		if n.startAsked.is() {
 			t.Fatal("the engine is started for an order that was refused")
 		}
 		// THAT SAME FOLDER may be what the engine fails at, and is no reason to refuse a start
 		// that asks nothing of it.
-		restartsWhenAsked(t, n)
-		if _, err := n.Order(t.Context(), restart); err != nil {
-			t.Errorf("a restart as usual is answered %v", err)
+		startsWhenAsked(t, n)
+		first, err := n.Order(t.Context(), start)
+		if err != nil {
+			t.Errorf("a start as usual is answered %v", err)
 		}
-		if _, err := n.Order(t.Context(), restart); !errors.Is(err, ErrNodeStarting) {
-			t.Errorf("a second one is answered %v, want that the node is starting", err)
+		bo := start
+		bo.By.Name = "bo"
+		if again, err := n.Order(t.Context(), bo); err != nil || again != first {
+			t.Errorf("a second one is answered %+v (%v), want what the first was: %+v", again, err, first)
+		}
+		if _, err := n.Order(t.Context(), NodeOrder{Op: NodeStart, Mode: statelog.ModeSeal, By: ada}); !errors.Is(err, ErrNodeStarting) {
+			t.Errorf("one in another mode is answered %v, want that the node is starting", err)
 		}
 	})
 }
 
-// A STOP OUTRANKS A RESTART here as it does of an engine: whoever asked is told, and the node owes
-// nobody its return.
+// A STOP OUTRANKS A START here as it does an engine's restart: whoever asked is told, and the node
+// owes nobody its return.
 //
 // Mutation: answer the order as taken, or leave it on the record.
-func TestAFailedNodeThatIsStoppedIsNotRestarted(t *testing.T) {
+func TestAFailedNodeThatIsStoppedIsNotStarted(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := into(newToldFleet())
@@ -577,19 +589,19 @@ func TestAFailedNodeThatIsStoppedIsNotRestarted(t *testing.T) {
 		synctest.Wait()
 		answered := make(chan error, 1)
 		go func() {
-			_, err := n.Order(t.Context(), restart)
+			_, err := n.Order(t.Context(), start)
 			answered <- err
 		}()
-		<-n.RestartAsked()
+		<-n.StartAsked()
 		n.Leave(t.Context(), false)
 		if err := <-answered; !errors.Is(err, ErrNodeStopping) {
-			t.Errorf("the restart is answered %v, want that the node is stopping", err)
+			t.Errorf("the start is answered %v, want that the node is stopping", err)
 		}
 		if entry, away := standsAs(t, w, "node-a"); away {
 			t.Errorf("a node that was stopped is on the record: %+v", entry)
 		}
-		if _, err := n.Order(t.Context(), restart); !errors.Is(err, ErrNodeStopping) {
-			t.Errorf("a restart of a node that was stopped is answered %v", err)
+		if _, err := n.Order(t.Context(), start); !errors.Is(err, ErrNodeStopping) {
+			t.Errorf("a start of a node that was stopped is answered %v", err)
 		}
 	})
 }
@@ -664,7 +676,7 @@ func TestARestartOfAFailedNodeIsJudgedByTheFleetsClock(t *testing.T) {
 				w.Clock = func() time.Time { return time.Now().Add(tc.ahead) }
 				n := w.failing(t, "stand-in")
 				n.Start(t.Context())
-				restartsWhenAsked(t, n)
+				startsWhenAsked(t, n)
 				synctest.Wait()
 				if says, err := n.Order(t.Context(), restart); err != nil || says.Overdue || says.State != coord.AwayGone {
 					t.Errorf("the restart is answered %+v (%v), want a node that is due back", says, err)

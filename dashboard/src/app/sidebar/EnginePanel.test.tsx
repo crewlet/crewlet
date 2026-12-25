@@ -21,7 +21,10 @@ import { healthFrame } from "~/test/health.ts";
 import { engineAlarms } from "~/test/retentionAlarms.ts";
 import { settled } from "~/test/settle.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const healthy: EngineHealth = healthFrame({ nodes: 3, applied_epoch: 42, alarms: { count: 0 } });
 
@@ -402,14 +405,16 @@ describe("the row", () => {
     expect(facts(dialog)).toEqual({ "Last update": "2m ago" });
     // Nothing here leads anywhere while the engine cannot answer.
     expect(within(dialog).queryByRole("link")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "See why" })).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Reconnect now" }));
     expect(reconnect).toHaveBeenCalledOnce();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   // WHAT A PERSON IS TOLD OF AN ENGINE THAT CAN'T RUN: how often it failed, that
-  // it is tried again by itself and when, and where the reason is.
-  test("an engine that can't run says how often it failed and when it is tried again", () => {
+  // it is tried again by itself and when. The reason is on the server's own page, which
+  // answers at the tab's address until an engine runs, so a reload is the way to it.
+  test("an engine that can't run says when it is tried again, and leads to the reason", () => {
     // Half a minute inside "in 3m" either way, for the reason above.
     const engineFailed = cannotRun(150);
     const lost = { connected: false, health: null, engineFailed };
@@ -417,9 +422,7 @@ describe("the row", () => {
     const reconnect = vi.spyOn(socket, "reconnect").mockImplementation(() => {});
     fireEvent.click(screen.getByRole("button", { name: "Engine can’t run" }));
     const dialog = screen.getByRole("dialog", { name: "Engine" });
-    expect(
-      within(dialog).getByText(/starts it again by itself, and its log says why/),
-    ).toBeTruthy();
+    expect(within(dialog).getByText("The server starts it again by itself")).toBeTruthy();
     expect(facts(dialog)).toEqual({
       Failed: "3 times",
       "Next try": "in 3m",
@@ -428,6 +431,10 @@ describe("the row", () => {
     // A tab that never received anything has no last update to date.
     rerender(read({ ...lost, lostAt: Date.now(), everConnected: false }));
     expect(facts(dialog)).toEqual({ Failed: "3 times", "Next try": "in 3m" });
+    const reload = vi.fn();
+    vi.stubGlobal("location", { reload });
+    fireEvent.click(within(dialog).getByRole("button", { name: "See why" }));
+    expect(reload).toHaveBeenCalledOnce();
     fireEvent.click(within(dialog).getByRole("button", { name: "Reconnect now" }));
     expect(reconnect).toHaveBeenCalledOnce();
   });

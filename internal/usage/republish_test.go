@@ -1,6 +1,7 @@
 package usage_test
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"log/slog"
@@ -34,6 +35,8 @@ type fleetLog struct {
 	held       map[string]bool
 	sent       []string
 	unresolved int
+	// writer is the node that publishes, node-a where it is empty.
+	writer string
 	// onSend runs once, as the next record is sent.
 	onSend func()
 
@@ -93,7 +96,7 @@ func (l *fleetLog) Publish(ctx context.Context, req statelog.Request) (statelog.
 	defer l.mu.Unlock()
 	var decision statelog.Decision
 	err := l.own.Replicated().Read(ctx, func(tx *sql.Tx) (err error) {
-		decision, err = req.Decide(tx, statelog.Stamp{Writer: "node-a", Gen: 1})
+		decision, err = req.Decide(tx, statelog.Stamp{Writer: cmp.Or(l.writer, "node-a"), Gen: 1})
 		return err
 	})
 	if err != nil {
@@ -211,6 +214,7 @@ func buildFleetPublisher(t *testing.T, own *store.DB, l *fleetLog, records usage
 	c *clock, seen *seenGenerations, lines *refusalLines) *usage.Publisher {
 
 	t.Helper()
+	started(t, own, "node-a", c.now())
 	p, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(c.now, nil),
 		Store: own, Log: l, Records: records, Estate: own.Replicated(), NodeID: "node-a",

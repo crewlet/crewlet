@@ -24,9 +24,9 @@ import (
 // again (ADR-3487). It reaches the record as a guest of the fleet's broker
 // ([jetstream.OpenGuest]), so it takes nothing that the engine's next start needs.
 //
-// IT TAKES ONE ORDER, A RESTART (nodeorder.go), so that whoever has put right what the engine
-// failed at has it started now, and not when it is due. Nothing is judged: the node is down
-// already, and what a check of its next start would say, that start says.
+// IT TAKES A START, AND A RESTART AS ONE (nodeorder.go), so that whoever has put right what the
+// engine failed at has it started now, and not when it is due. Nothing is judged: the node is
+// down already, and what a check of its next start would say, that start says.
 
 const (
 	// lastWordWait bounds the word of a process that ends: the engine's next start waits for
@@ -55,13 +55,14 @@ type FailedNode struct {
 	end   context.CancelFunc
 	ended chan struct{}
 
-	// startAsked is its having been told to restart, and left its last word having been said.
+	// startAsked is its having been told to start its engine, and left its last word having been
+	// said.
 	startAsked, left said
 
 	mu sync.Mutex
 	// refuses is why it takes no order any more, nil while it does.
 	refuses error
-	// restarts is what it says of itself once it was told to restart, until a time by now.
+	// restarts is what it says of itself once it was told that, until a time by now.
 	restarts coord.NodeAway
 	now      fleettime.Clock
 }
@@ -215,8 +216,8 @@ func (n *FailedNode) startsAgain(before coord.NodeAway, now fleettime.Clock) *co
 	return n.entry(before, coord.AwayGone, failed, now.DeadlineIn(returnWithin))
 }
 
-// restarted is this node once it was told to restart: owed as any other that was, whatever its
-// engine failed at before.
+// restarted is this node once it was told to start its engine: owed as any other that restarts,
+// whatever its engine failed at before.
 func (n *FailedNode) restarted(_ coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -224,16 +225,16 @@ func (n *FailedNode) restarted(_ coord.NodeAway, now fleettime.Clock) *coord.Nod
 	return &entry
 }
 
-// owes is this node, told to restart, given returnWithin by now to come back. It is called
-// with mu held.
+// owes is this node, told to start its engine, given returnWithin by now to come back. It is
+// called with mu held.
 func (n *FailedNode) owes(now fleettime.Clock) coord.NodeAway {
 	n.restarts.Until, n.now = now.DeadlineIn(returnWithin), now
 	return n.restarts
 }
 
-// RestartAsked is closed once this node was told to restart: whoever stands in for its engine
-// ends, and has the next one started.
-func (n *FailedNode) RestartAsked() <-chan struct{} { return n.startAsked.done }
+// StartAsked is closed once this node was told to start its engine: whoever stands in for that
+// one ends, and has the next started.
+func (n *FailedNode) StartAsked() <-chan struct{} { return n.startAsked.done }
 
 // Order has this node do what order says, asked at its own address, and answers what it says
 // of itself then.
@@ -255,10 +256,10 @@ func (n *FailedNode) take(ctx context.Context, order NodeOrder, from string) (co
 	if err := order.check(); err != nil {
 		return coord.NodeAway{}, err
 	}
-	if order.Op != NodeRestart {
+	if order.Op == NodeDrain {
 		return coord.NodeAway{}, ErrNodeRestarting
 	}
-	mode, err := n.restart(order)
+	mode, err := n.startNow(order)
 	if err != nil {
 		return coord.NodeAway{}, err
 	}
@@ -277,13 +278,16 @@ func (n *FailedNode) take(ctx context.Context, order NodeOrder, from string) (co
 	return n.restarts, nil
 }
 
-// restart has the engine started now, in the mode it answers. THE ONE THAT WAS ASKED FOR
+// startNow has the engine started, in the mode it answers. THE ONE THAT WAS ASKED FOR
 // BEFORE HOLDS unless order names another: a node sent into maintenance doesn't come up at
 // work because its first start failed (internal/nodestart).
-func (n *FailedNode) restart(order NodeOrder) (statelog.MaintenanceMode, error) {
+func (n *FailedNode) startNow(order NodeOrder) (statelog.MaintenanceMode, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.refuses != nil {
+	switch {
+	case n.startAsked.is() && order.Mode == "":
+		return statelog.MaintenanceMode(n.restarts.Mode), nil // It does so already.
+	case n.refuses != nil:
 		return "", n.refuses
 	}
 	mode := order.Mode
@@ -406,7 +410,7 @@ func (n *FailedNode) Leave(ctx context.Context, starts bool) {
 	word := n.lastWord(starts)
 	n.end()
 	<-n.ended
-	defer n.letGo(ctx) // Which answers whoever told the node to restart.
+	defer n.letGo(ctx) // Which answers whoever told the node to start.
 	defer n.left.say()
 	if n.fleet == nil {
 		return
