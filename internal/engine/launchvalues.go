@@ -68,16 +68,19 @@ func (v launchValues) withdrawn(files map[string][]string) map[string]bool {
 	return out
 }
 
-// withdrawnFiles is each of files whose variable no names ([sandbox.Given.Withdrawn]).
-func withdrawnFiles(files map[string][]string, no map[string]bool) []string {
-	var out []string
+// issuedFilesNow is files as the box is told of them ([sandbox.Given.IssuedFiles]), each
+// kept but where no names its variable.
+func issuedFilesNow(files map[string][]string, no map[string]bool) map[string]bool {
+	var out map[string]bool
 	for name, paths := range files {
-		if no[name] {
-			out = append(out, paths...)
+		for _, p := range paths {
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[p] = !no[name]
 		}
 	}
-	slices.Sort(out)
-	return slices.Compact(out)
+	return out
 }
 
 // launchValues is a launch of seat under c, read right before its box is made,
@@ -241,7 +244,7 @@ func (r *launchRenewal) read(ctx context.Context) sandbox.Given {
 	}
 	again := r.given(ctx, launchValues{env: env.Trying(r.held), mint: mint, declared: r.first.declared,
 		names: r.first.names})
-	again.Withdrawn = withdrawnFiles(r.files, r.no)
+	again.IssuedFiles = issuedFilesNow(r.files, r.no)
 	return again
 }
 
@@ -498,7 +501,7 @@ func (e *Engine) launchGiven(ctx context.Context, c *Company, seat *org.Role, ag
 	given.Issued = slices.Collect(maps.Values(values.issued()))
 	files := e.issuedFiles(c, seat, boxSetup(defaults, settings))
 	no := values.withdrawn(files)
-	given.Withdrawn = withdrawnFiles(files, no)
+	given.IssuedFiles = issuedFilesNow(files, no)
 	servers := given.MCPServers
 	if renewal := e.renewalOf(c, seat, values, files, no, func(ctx context.Context, values launchValues) sandbox.Given {
 		_, _, again := assembled(ctx, values)

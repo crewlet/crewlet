@@ -536,7 +536,7 @@ type Given struct {
 	// kept by the box ([Spec.Issued]).
 	Issued []string
 
-	// Renew reads Env, Setup, MCPServers, Secrets and Withdrawn anew, asking only for what is
+	// Renew reads Env, Setup, MCPServers, Secrets and IssuedFiles anew, asking only for what is
 	// issued: everything else is as first read, and Setup has the same steps. Asked
 	// once the box runs, for its setup, and right before the job starts, one after
 	// the other. IT ANSWERS WHATEVER HAPPENS: a credential nobody answered for keeps
@@ -544,10 +544,11 @@ type Given struct {
 	// read leaves it out. Nil where nothing is issued.
 	Renew func(context.Context) Given
 
-	// Withdrawn is each file of the box's home kept for a credential the seat does not
-	// have, by its vendor's own no or the company's: in the turn's own box, which runs
-	// no setup, one an earlier job was handed is EMPTIED BEFORE THE JOB.
-	Withdrawn []string
+	// IssuedFiles is each file of the box's home kept for a credential issued at use,
+	// and whether the box may keep what it holds: FALSE ONLY ON A CLEAR NO, its
+	// vendor's or the company's, and true where nobody answered. A file an earlier job
+	// was handed one in that is not among them has none either.
+	IssuedFiles map[string]bool
 
 	// SignInID is the sign-in identity of what Env and the box's login sign the
 	// run's harness in with, written onto the job's record by the attach naming
@@ -1470,8 +1471,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// names the job's command writes: the refresh runs before that set exists.
 	var renewed HandedSecrets
 	if reused && c.refresh != nil {
-		c.refresh(ctx, m, opened, box, func(ctx context.Context, value string, expires time.Time) error {
-			renewed.record(value, expires)
+		c.refresh(ctx, m, opened, box, func(ctx context.Context, value string, expires time.Time, files ...string) error {
+			renewed.record(value, expires, files...)
 			return req.handed.add(ctx, renewed)
 		})
 	}
@@ -1549,13 +1550,19 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// with what the job and its browser joined over them.
 	if r := req.renewal; r != nil {
 		if err = r.forJob(ctx, box); err != nil {
+			if errors.Is(err, errNotEmptied) {
+				opening.unfit, opening.fault = true, true
+			}
 			opening.fail(ctx, err)
 			return LaunchResult{}, err
 		}
-		req.Spec.Env, boxServers, req.given.Withdrawn = r.env, r.given.MCPServers, r.given.Withdrawn
+		req.Spec.Env, boxServers, req.given.IssuedFiles = r.env, r.given.MCPServers, r.given.IssuedFiles
 	}
 	if reused {
 		if err = c.emptyWithdrawn(ctx, box, req, opened.Prior); err != nil {
+			if errors.Is(err, errNotEmptied) {
+				opening.unfit, opening.fault = true, true
+			}
 			opening.fail(ctx, err)
 			return LaunchResult{}, err
 		}

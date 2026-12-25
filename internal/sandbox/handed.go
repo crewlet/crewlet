@@ -53,6 +53,12 @@ type HandedSecrets struct {
 	// never dropping one.
 	Expires map[string]time.Time `json:"expires,omitempty"`
 
+	// Files is each file, relative to the box's home, that a credential issued at
+	// use was handed in, by a launch's setup or a refresh, to the [expiryKey] of each
+	// value handed there: a later job in the box has those its launch hands nothing
+	// for emptied ([Coordinator.emptyWithdrawn]).
+	Files map[string][]string `json:"files,omitempty"`
+
 	// Extra is every key of the set this build does not know, kept verbatim
 	// through every write this build makes (a renewal's record, a launch's
 	// carry via [HandedSecrets.union]), so a later build's fact survives this
@@ -173,7 +179,24 @@ func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
 		}
 	}
 	handed.Values = dedupe(withoutServerNames(values, req.given.MCPServers))
+	holds := setupFiles(req.given.Setup)
+	for p := range req.given.IssuedFiles {
+		handed.wrote(p, holds[homeRel(p)])
+	}
 	return handed
+}
+
+// wrote adds that value is handed in the file p, and reports whether that was not known.
+func (h *HandedSecrets) wrote(p, value string) bool {
+	p, value = homeRel(p), strings.TrimSpace(value)
+	if value == "" || slices.Contains(h.Files[p], expiryKey(value)) {
+		return false
+	}
+	if h.Files == nil {
+		h.Files = map[string][]string{}
+	}
+	h.Files[p] = append(slices.Clip(h.Files[p]), expiryKey(value))
+	return true
 }
 
 // withoutServerNames is values less every one that is exactly the name of an
@@ -204,6 +227,15 @@ func (h HandedSecrets) union(carried HandedSecrets) HandedSecrets {
 			out.Logins = map[string]string{}
 		}
 		maps.Copy(out.Logins, h.Logins)
+	}
+	if len(h.Files)+len(carried.Files) > 0 {
+		out.Files = maps.Clone(carried.Files)
+		if out.Files == nil {
+			out.Files = map[string][]string{}
+		}
+		for p, keys := range h.Files {
+			out.Files[p] = dedupe(slices.Concat(out.Files[p], keys))
+		}
 	}
 	if len(h.Extra)+len(carried.Extra) > 0 {
 		out.Extra = maps.Clone(carried.Extra)
@@ -236,10 +268,14 @@ func (h HandedSecrets) union(carried HandedSecrets) HandedSecrets {
 // ([redact.HandedValue]), and reports whether the set changed. Each lapses at
 // expires, or at a later expiry it was recorded with before; a value the set
 // already holds for good — one a launch handed — is never given one, and a
-// zero expires, an issuer that named none, holds the value for good too.
-func (h *HandedSecrets) record(value string, expires time.Time) bool {
+// zero expires, an issuer that named none, holds the value for good too. files are
+// those it is written into.
+func (h *HandedSecrets) record(value string, expires time.Time, files ...string) bool {
 	held := valueSet(h.Values)
 	changed := false
+	for _, p := range files {
+		changed = h.wrote(p, value) || changed
+	}
 	for _, v := range redact.HandedValue(value) {
 		if strings.TrimSpace(v) == "" {
 			continue
@@ -268,7 +304,7 @@ func (h *HandedSecrets) record(value string, expires time.Time) bool {
 }
 
 // drop removes every value that lapsed more than [handedLapse] before now, and
-// every expiry that names no value, and reports whether it removed a value.
+// every expiry and file that names no value, and reports whether it removed a value.
 func (h *HandedSecrets) drop(now time.Time) bool {
 	if len(h.Expires) == 0 {
 		return false
@@ -294,7 +330,27 @@ func (h *HandedSecrets) drop(now time.Time) bool {
 	if len(h.Expires) == 0 {
 		h.Expires = nil
 	}
+	if dropped {
+		h.dropFiles()
+	}
 	return dropped
+}
+
+// dropFiles keeps of Files what names a value still held.
+func (h *HandedSecrets) dropFiles() {
+	held := make(map[string]bool, len(h.Values))
+	for _, v := range h.Values {
+		held[expiryKey(strings.TrimSpace(v))] = true
+	}
+	files := map[string][]string{}
+	for p, keys := range h.Files {
+		for _, key := range keys {
+			if held[key] {
+				files[p] = append(files[p], key)
+			}
+		}
+	}
+	h.Files = files
 }
 
 // setLapse records that the value whose key is key lapses at at, or that it
@@ -449,8 +505,8 @@ func (c *Coordinator) carryHanded(turnID string, handed HandedSecrets, carried s
 
 // RecordHanded records value, a token the engine's poll (internal/engine's
 // issued.go, via [WaiterOptions.Record]) is about to write into run's box,
-// lapsing at expires, in the job's sealed set ([PendingStore.AddHanded]) BEFORE
-// it is written: re-read at a capture it would be a fresh issue, and no shape
+// lapsing at expires, with the files it goes into, in the job's sealed set
+// ([PendingStore.AddHanded]) BEFORE it is written: re-read at a capture it would be a fresh issue, and no shape
 // names a bare AWS secret key. Nil means write it (recorded now or before, or
 // the set already refuses every capture); an error means do not, and the next
 // poll asks again (the store did not answer, or [ErrJobNotRunning]). A set that
@@ -459,7 +515,9 @@ func (c *Coordinator) carryHanded(turnID string, handed HandedSecrets, carried s
 // good token more than a kept session. A still-working job's capture reads the
 // set before its pack ([Coordinator.takeCapture]), so a token renewed mid-pack
 // is caught only by a shape.
-func (c *Coordinator) RecordHanded(ctx context.Context, run PendingRun, value string, expires time.Time) error {
+func (c *Coordinator) RecordHanded(ctx context.Context, run PendingRun, value string, expires time.Time,
+	files ...string) error {
+
 	if strings.TrimSpace(value) == "" {
 		return nil
 	}
@@ -470,7 +528,7 @@ func (c *Coordinator) RecordHanded(ctx context.Context, run PendingRun, value st
 	recorded, err := c.pending.AddHanded(ctx, run, func(sealed string) (string, string) {
 		var next string
 		next, why, cause = c.addHanded(run.TurnID, sealed, func(set *HandedSecrets) bool {
-			return set.record(value, expires)
+			return set.record(value, expires, files...)
 		})
 		return next, why
 	})

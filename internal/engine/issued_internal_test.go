@@ -644,7 +644,7 @@ func TestASettlingIssuersToolGoesLiveOnTheNextRetry(t *testing.T) {
 
 // takesEveryToken is a recorder that takes every token, as the set beside a
 // running job's row does: the refresh writes whatever it is handed.
-func takesEveryToken(context.Context, string, time.Time) error { return nil }
+func takesEveryToken(context.Context, string, time.Time, ...string) error { return nil }
 
 // A TOKEN FILE KEPT AS A LINK IS WRITTEN AT LAUNCH AND KEPT BY THE POLL, in the
 // home and beyond it: both land where the link leads, the link kept, and a
@@ -662,7 +662,7 @@ func TestATokenFileKeptAsALinkIsKeptByThePoll(t *testing.T) {
 	defaults := []sandbox.SetupStep{{Name: "auth", Files: map[string]string{path: "${" + builderFake + "}"}}}
 	run := sandbox.PendingRun{TurnID: "turn-1", LaunchID: "job-1", AgentHandle: "builder"}
 	records := 0
-	record := func(context.Context, string, time.Time) error { records++; return nil }
+	record := func(context.Context, string, time.Time, ...string) error { records++; return nil }
 	for at, target := range map[string]string{"in the home": sandbox.DefaultHome + "/dotfiles/token",
 		"beyond": "/srv/secrets/token"} {
 		box := sandbox.NewFakeSandbox("box-1")
@@ -715,7 +715,7 @@ func TestATokenFileKeptAsALinkIsKeptByThePoll(t *testing.T) {
 // file of the box does. A poll that finds the files current records nothing.
 //
 // Mutation: write a file before its token is recorded, record the token once
-// per file, record it with no expiry, or record it on a poll that writes
+// per file, record it with no expiry or no file, or record it on a poll that writes
 // nothing, and a check below goes red.
 func TestATokenThePollRenewsIsRecordedBeforeItIsWritten(t *testing.T) {
 	t.Parallel()
@@ -735,15 +735,16 @@ func TestATokenThePollRenewsIsRecordedBeforeItIsWritten(t *testing.T) {
 		value   string
 		expires time.Time
 		held    []string
+		files   []string
 	}
 	var records []recorded
-	record := func(ctx context.Context, value string, expires time.Time) error {
+	record := func(ctx context.Context, value string, expires time.Time, files ...string) error {
 		var held []string
 		for _, path := range paths {
 			got, _ := box.ReadFile(ctx, path)
 			held = append(held, string(got))
 		}
-		records = append(records, recorded{value: value, expires: expires, held: held})
+		records = append(records, recorded{value: value, expires: expires, held: held, files: files})
 		return nil
 	}
 
@@ -752,6 +753,9 @@ func TestATokenThePollRenewsIsRecordedBeforeItIsWritten(t *testing.T) {
 		t.Fatalf("the renewed token was recorded %d times, want once for both its files", len(records))
 	}
 	got := records[0]
+	if !slices.Equal(got.files, paths) {
+		t.Errorf("recorded as going into %q, want each file it is written into, %q", got.files, paths)
+	}
 	for i, path := range paths {
 		if written, _ := box.ReadFile(t.Context(), path); string(written) != got.value {
 			t.Errorf("%s holds %q, want the token recorded, %q", path, written, got.value)
@@ -792,7 +796,7 @@ func TestARenewalTheStoreDidNotTakeIsNotWritten(t *testing.T) {
 	box := sandbox.NewFakeSandbox("box-1")
 	box.Put(path, "fake_expired")
 	run := sandbox.PendingRun{TurnID: "turn-1", LaunchID: "job-1", AgentHandle: "builder"}
-	unanswered := func(context.Context, string, time.Time) error {
+	unanswered := func(context.Context, string, time.Time, ...string) error {
 		return errors.New("sandbox: record what run turn-1's box is handed: coord: the store did not answer")
 	}
 
@@ -822,7 +826,7 @@ func TestARenewalTheStoreDidNotTakeIsNotWritten(t *testing.T) {
 	}
 
 	box.Put(path, "fake_expired")
-	moved := func(context.Context, string, time.Time) error { return sandbox.ErrJobNotRunning }
+	moved := func(context.Context, string, time.Time, ...string) error { return sandbox.ErrJobNotRunning }
 	e.refreshTokenFiles(t.Context(), defaults, run, box, moved)
 	if held, _ := box.ReadFile(t.Context(), path); string(held) != "fake_expired" {
 		t.Errorf("a token was written into the box of a job its row no longer holds running: %q", held)

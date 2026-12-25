@@ -688,6 +688,15 @@ func TestALaunchInItsTurnsBoxRecordsWhatItHandsItFirst(t *testing.T) {
 							t.Errorf("recording the refreshed token: %v", err)
 						}
 						named(ctx, "the-refreshed-token")
+						// A TOKEN ON RECORD, in one file more.
+						if err := record(ctx, "the-refreshed-token", rig.now.Add(time.Hour), ".tool/token"); err != nil {
+							t.Errorf("recording the token's other file: %v", err)
+						}
+						if r, _ := at.store.record(at.box); taken {
+							if set, err := rig.coordinator.openBoxHanded(r); err != nil || len(set.Files[".tool/token"]) != 1 {
+								t.Errorf("the box's record names the files %q (%v), want the token's other one", set.Files, err)
+							}
+						}
 					}
 					if !fails {
 						writeFile(t, filepath.Join(at.home, loginRel), `{"token":"refreshed-in-the-box"}`)
@@ -807,7 +816,7 @@ func TestEveryFieldALaunchHandsItsBoxIsAccountedFor(t *testing.T) {
 		{Opening{}, map[string]string{"Servers": inSet, "Token": inSet, "Steer": url, "Hold": url, "Memory": url,
 			"SkillLoads": url, "Browser": url, "Fresh": inSet}},
 		{Given{}, map[string]string{"Env": inSet, "Setup": inSet, "MCPServers": inSet, "Secrets": inSet, "Issued": inner,
-			"Withdrawn": paths, "SignInID": ids,
+			"IssuedFiles": paths, "SignInID": ids,
 			"EntryVars": ids, "HomePaths": paths}},
 		{MCPServer{}, map[string]string{"Name": ids, "Transport": ids, "Command": ids, "Args": ids, "Env": inSet,
 			"URL": inSet, "Headers": inSet, "Secrets": inSet, "Description": prose, "Tools": ids}},

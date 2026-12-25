@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // vendorSays is one answer of a vendor's: its status, a header, and its body, cut
@@ -129,6 +131,19 @@ func stsSays(status int, code string) vendorSays {
 		`</Code><Message>refused</Message></Error></ErrorResponse>`}
 }
 
+// stsGives is a session in which STS left keyID or expires out where it is "".
+func stsGives(keyID, expires string) vendorSays {
+	part := func(name, value string) string {
+		if value == "" {
+			return ""
+		}
+		return "<" + name + ">" + value + "</" + name + ">"
+	}
+	return vendorSays{status: 200, body: "<AssumeRoleResponse><AssumeRoleResult><Credentials>" + part("AccessKeyId", keyID) +
+		"<SecretAccessKey>x</SecretAccessKey><SessionToken>t</SessionToken>" + part("Expiration", expires) +
+		"</Credentials></AssumeRoleResult></AssumeRoleResponse>"}
+}
+
 func googleSays(status int, code, message string, reasons ...string) vendorSays {
 	details := []any{}
 	for _, r := range reasons {
@@ -149,7 +164,7 @@ func federationSays(code string) vendorSays {
 type issuerAnswers struct {
 	bubble bool // its client waits between attempts, so a case runs on a bubble's clock
 	vendor func() *turnedVendor
-	engine func(t *testing.T, v *turnedVendor) (*Engine, *Company)
+	engine func(t *testing.T, v http.Handler) (*Engine, *Company)
 	cases  []vendorCase
 }
 
@@ -170,7 +185,7 @@ func answersOfEveryIssuer() map[integration.Kind]issuerAnswers {
 							in(45*time.Minute))}.write(w)
 					}}
 			},
-			engine: func(t *testing.T, v *turnedVendor) (*Engine, *Company) {
+			engine: func(t *testing.T, v http.Handler) (*Engine, *Company) {
 				srv := httptest.NewServer(v)
 				t.Cleanup(srv.Close)
 				c := appCompany(t, srv.URL, true)
@@ -219,7 +234,7 @@ func answersOfEveryIssuer() map[integration.Kind]issuerAnswers {
 							`</Credentials></AssumeRoleResult></AssumeRoleResponse>`, n, in(9*time.Minute))
 					}}
 			},
-			engine: func(t *testing.T, v *turnedVendor) (*Engine, *Company) {
+			engine: func(t *testing.T, v http.Handler) (*Engine, *Company) {
 				return awsEngine(t, &http.Client{Transport: vendorHere{v}})
 			},
 			cases: slices.Concat(noVendorsWord("broker", "role"), []vendorCase{
@@ -229,6 +244,9 @@ func answersOfEveryIssuer() map[integration.Kind]issuerAnswers {
 				{name: "a request it does not take", at: "broker", says: rolesAnywhereSays(400, "ValidationException")},
 				{name: "a request it finds too old", at: "role", says: stsSays(400, "RequestExpired")},
 				{name: "a Region switched off", at: "role", says: stsSays(403, "RegionDisabledException")},
+				{name: "an empty set", at: "broker", passes: true, says: vendorSays{status: 201, body: `{"credentialSet": [{}]}`}},
+				{name: "a session of no expiry", at: "role", passes: true, says: stsGives("ASIASEAT", "")},
+				{name: "a session of no key ID", at: "role", passes: true, says: stsGives("", "2099-01-01T00:00:00Z")},
 				{name: "the certificate refused", at: "broker", no: true, says: rolesAnywhereSays(403, "AccessDeniedException")},
 				{name: "the profile gone", at: "broker", no: true, says: rolesAnywhereSays(404, "ResourceNotFoundException")},
 				// TOLD AS SETTLING, the words STS has for a role it does not know yet.
@@ -259,7 +277,7 @@ func answersOfEveryIssuer() map[integration.Kind]issuerAnswers {
 						says.write(w)
 					}}
 			},
-			engine: func(t *testing.T, v *turnedVendor) (*Engine, *Company) {
+			engine: func(t *testing.T, v http.Handler) (*Engine, *Company) {
 				c := googleCloudCompany(t)
 				return googleCloudEngine(t, c, &seatGoogle{client: &http.Client{Transport: vendorHere{v}}},
 					time.Now().Add(-time.Hour)), c
@@ -355,22 +373,230 @@ func TestOnlyAVendorsClearNoTakesACredentialAway(t *testing.T) {
 	}
 }
 
-// A REFUSAL WHILE GOOGLE IS STILL APPLYING THE GRANT IS NO CLEAR NO: it can refuse a
-// token it issued a moment ago.
+// issuedTo is what the build's issuer of kind gives c's builder in, and an executor
+// that names it: variable, in its environment and in a setup step's file.
+func issuedTo(t *testing.T, e *Engine, c *Company, kind integration.Kind) (seat *org.Role, variable string) {
+	t.Helper()
+	seat = c.Org.AgentSeatByHandle("builder")
+	for _, issuer := range e.seatIssuers() {
+		if issuer.kind() == kind {
+			variable = issuer.variable(c, "builder")
+		}
+	}
+	seat.Sandbox = &org.RoleSandbox{Env: map[string]string{"HELD": "${" + variable + "}"},
+		Setup: []org.SandboxSetupStep{{Name: "tool", Files: map[string]string{stepsFile: "${" + variable + "}"}}}}
+	return seat, variable
+}
+
+const stepsFile = ".tool/token"
+
+// A CREDENTIAL ITS VENDOR TOOK AWAY IS IN NO FILE OF THE JOB THAT STARTS THEN, NOR PUT
+// BACK BY THE JOB'S POLL, which asks for less life than the token issued before has
+// left: held for every issuer, at every clear no it knows, for its integration's own
+// file and a setup step's. On any other answer the poll goes on with that token.
 //
-// Mutation: ask Google's list alone.
+// Mutations, each red: have an issuer keep what it holds on a no, each of the three; or
+// drop it on every error.
+func TestThePollPutsNoWithdrawnCredentialBack(t *testing.T) {
+	t.Parallel()
+	answers := answersOfEveryIssuer()
+	for _, kind := range slices.Sorted(maps.Keys(answers)) {
+		a := answers[kind]
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			run := func(t *testing.T) {
+				v := a.vendor()
+				e, c := a.engine(t, v)
+				seat, variable := issuedTo(t, e, c, kind)
+				agent := launchable(t, c, seat)
+				files := e.issuedFiles(c, seat, boxSetup(nil, seat.Sandbox))[variable]
+				if len(files) < 2 || !slices.Contains(files, stepsFile) {
+					t.Fatalf("the premise: the credential has a file of its integration's and a step's, not %q", files)
+				}
+				poll := func(box *sandbox.FakeSandbox) {
+					e.refreshTokenFiles(t.Context(), nil, sandbox.PendingRun{TurnID: "turn-1", LaunchID: "job-2",
+						AgentHandle: "builder"}, box, takesEveryToken)
+				}
+				for _, tc := range a.cases {
+					name := tc.at + ": " + tc.name
+					v.at = ""
+					first := givenNow(t, e, c, seat, agent)
+					token := first.Env["HELD"]
+					if first.Renew == nil || token == "" {
+						t.Fatalf("%s: the premise: the box is given a credential, not %v", name, first.Env)
+					}
+					v.at, v.says = tc.at, tc.says
+					given := first.Renew(t.Context())
+					box, want := sandbox.NewFakeSandbox("box-1"), token
+					if tc.no {
+						want = ""
+					}
+					for _, p := range files {
+						if given.IssuedFiles[p] == tc.no {
+							t.Errorf("%s: %s may keep its token: %v", name, p, given.IssuedFiles[p])
+						}
+						box.Put(p, want) // as the launch leaves it
+						if !tc.no {
+							box.Put(p, "an-older-token")
+						}
+					}
+					poll(box)
+					for _, p := range files {
+						if got, _ := box.ReadFile(t.Context(), p); string(got) != want {
+							t.Errorf("%s: the poll leaves %q in %s, want %q", name, got, p, want)
+						}
+					}
+				}
+			}
+			if a.bubble {
+				synctest.Test(t, run)
+				return
+			}
+			run(t)
+		})
+	}
+}
+
+// overtakenVendor issues, and is asked for a credential twice at once: its yes to the
+// first is on its way until it has said no to the second.
+type overtakenVendor struct {
+	*turnedVendor
+	asked, said chan struct{}
+
+	mu    sync.Mutex
+	calls int
+}
+
+func (v *overtakenVendor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.where(r) == v.at {
+		if v.calls++; v.calls > 1 {
+			v.says.write(w)
+			return
+		}
+		v.mu.Unlock()
+		close(v.asked)
+		<-v.said
+		v.mu.Lock()
+	}
+	v.issued++
+	v.good(w, r, v.issued)
+}
+
+// A TOKEN ISSUED BEFORE ITS VENDOR'S NO DOES NOT COME BACK AFTER IT, where two asked at
+// once and the yes arrives last: neither its reader nor a later one is handed it.
+//
+// Mutation, red for each issuer: hold what it is answered whatever was said meanwhile.
+func TestATokenOvertakenByANoIsHandedToNobody(t *testing.T) {
+	t.Parallel()
+	answers := answersOfEveryIssuer()
+	last := map[integration.Kind]string{integration.KindGitHub: "token", integration.KindAWS: "role",
+		integration.KindGoogleCloud: "account"}
+	for _, kind := range slices.Sorted(maps.Keys(answers)) {
+		a := answers[kind]
+		t.Run(string(kind), func(t *testing.T) {
+			t.Parallel()
+			run := func(t *testing.T) {
+				v := &overtakenVendor{turnedVendor: a.vendor(), asked: make(chan struct{}), said: make(chan struct{})}
+				i := slices.IndexFunc(a.cases, func(tc vendorCase) bool { return tc.no && tc.at == last[kind] })
+				v.at, v.says = a.cases[i].at, a.cases[i].says
+				e, c := a.engine(t, v)
+				seat, variable := issuedTo(t, e, c, kind)
+				read := func(life time.Duration) string {
+					_, tokens := e.seatResolver(t.Context(), c, seat, life)
+					token, _ := tokens.link(variable).Lookup(variable)
+					return token
+				}
+				first := make(chan string, 1)
+				go func() { first <- read(runTokenLife) }()
+				<-v.asked
+				if got := read(runTokenLife); got != "" {
+					t.Errorf("the premise: the second is told no, not handed %q", got)
+				}
+				close(v.said)
+				if got := <-first; got != "" {
+					t.Errorf("the first is handed %q, issued before the no", got)
+				}
+				if got := read(refreshTokenLife); got != "" {
+					t.Errorf("a later reader is handed %q, issued before the no", got)
+				}
+			}
+			if a.bubble {
+				synctest.Test(t, run)
+				return
+			}
+			run(t)
+		})
+	}
+}
+
+// WHAT IS SWITCHED OFF KEEPS NO FILE of the credential it had, whichever is off: the
+// agent's own part leaves the setup step's file, which its company still names, and the
+// integration none. A poll writes neither.
+//
+// Mutation: tell a step's file kept while its agent is off.
+func TestASwitchedOffIntegrationKeepsNoTokensFile(t *testing.T) {
+	t.Parallel()
+	a := answersOfEveryIssuer()[integration.KindGitHub]
+	v := a.vendor()
+	e, c := a.engine(t, v)
+	seat, variable := issuedTo(t, e, c, integration.KindGitHub)
+	agent := launchable(t, c, seat)
+	files := e.issuedFiles(c, seat, boxSetup(nil, seat.Sandbox))[variable]
+	if given := givenNow(t, e, c, seat, agent); len(given.IssuedFiles) != len(files) || !given.IssuedFiles[stepsFile] {
+		t.Fatalf("the premise: the box may keep the token in %q, not %v", files, given.IssuedFiles)
+	}
+	for name, off := range map[string]func(){
+		"the agent":       func() { seat.GitHub.Enabled = false },
+		"the integration": func() { c.Config.Integrations.GitHub.Enabled = false },
+	} {
+		seat.GitHub.Enabled, c.Config.Integrations.GitHub.Enabled = true, true
+		off()
+		given := givenNow(t, e, c, seat, agent)
+		box := sandbox.NewFakeSandbox("box-1")
+		for _, p := range files {
+			if given.IssuedFiles[p] {
+				t.Errorf("%s off: the box may keep what %s holds", name, p)
+			}
+			box.Put(p, "")
+		}
+		e.refreshTokenFiles(t.Context(), nil, sandbox.PendingRun{TurnID: "turn-1", LaunchID: "job-2", AgentHandle: "builder"},
+			box, takesEveryToken)
+		for _, p := range files {
+			if got, _ := box.ReadFile(t.Context(), p); len(got) != 0 {
+				t.Errorf("%s off: the poll writes %q into %s", name, got, p)
+			}
+		}
+	}
+}
+
+// A REFUSAL WHILE GOOGLE IS STILL APPLYING THE GRANT IS NO CLEAR NO: it can refuse a
+// token it issued a moment ago, which every reader goes on with.
+//
+// Mutations, each red: ask Google's list alone; drop the token held on it.
 func TestARefusalOfAGrantStillSettlingKeepsTheToken(t *testing.T) {
 	t.Parallel()
 	a := answersOfEveryIssuer()[integration.KindGoogleCloud]
-	v := a.vendor()
-	v.at, v.says = "account", googleSays(403, "PERMISSION_DENIED", "denied", "IAM_PERMISSION_DENIED")
 	c := googleCloudCompany(t)
 	for made, no := range map[time.Duration]bool{0: false, googlecloud.GrantSettle + time.Minute: true} {
+		v := a.vendor()
 		e := googleCloudEngine(t, c, &seatGoogle{client: &http.Client{Transport: vendorHere{v}}}, time.Now().Add(-made))
-		_, tokens := e.seatResolver(t.Context(), c, c.Org.AgentSeatByHandle("builder"), runTokenLife)
-		tokens.Lookup(tokens.name)
+		read := func(life time.Duration) (*seatToken, string) {
+			_, tokens := e.seatResolver(t.Context(), c, c.Org.AgentSeatByHandle("builder"), life)
+			token, _ := tokens.Lookup(tokens.name)
+			return tokens, token
+		}
+		if _, token := read(runTokenLife); token == "" {
+			t.Fatal("the premise: Google issues a token")
+		}
+		v.at, v.says = "account", googleSays(403, "PERMISSION_DENIED", "denied", "IAM_PERMISSION_DENIED")
+		tokens, _ := read(runTokenLife)
 		if got := tokens.withdrawn(); got != no {
 			t.Errorf("refused %s after the grant: withdrawn = %v, want %v", made, got, no)
+		}
+		if _, token := read(refreshTokenLife); (token == "") != no {
+			t.Errorf("refused %s after the grant, the poll is handed %q, want one: %v", made, token, !no)
 		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -64,7 +65,7 @@ func (h *launchHanded) login(ctx context.Context, values []string, unread error)
 // error nothing of more may be written into the box.
 func (h *launchHanded) add(ctx context.Context, more HandedSecrets) error {
 	grown := h.set.union(more)
-	if len(grown.Values) > len(h.set.Values) {
+	if len(grown.Values) > len(h.set.Values) || !maps.EqualFunc(grown.Files, h.set.Files, slices.Equal) {
 		if err := h.write(ctx, grown); err != nil {
 			return err
 		}

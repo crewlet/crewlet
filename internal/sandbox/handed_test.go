@@ -348,14 +348,14 @@ func TestALoginKeptAsALinkIsReadForTheScrub(t *testing.T) {
 // then and dropped just after.
 //
 // Mutation: a lapse of an hour, or anything under twice the skew, drops the
-// still-good token and the first check goes red; never dropping fails the
-// second.
+// still-good token and the first check goes red; never dropping it, or its file's
+// record, fails the second.
 func TestARenewedValueStaysUntilItsIssuerCountsItLapsed(t *testing.T) {
 	t.Parallel()
 	expires := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
 	behind := 2 * objstore.AssumedClockSkew
 	set := HandedSecrets{}
-	set.record("a-token-an-issuer-behind-renewed", expires)
+	set.record("a-token-an-issuer-behind-renewed", expires, ".tool/token")
 	// The node reads expires+behind as the issuer reads expires: the token's
 	// last good instant.
 	set.drop(expires.Add(behind))
@@ -364,8 +364,8 @@ func TestARenewedValueStaysUntilItsIssuerCountsItLapsed(t *testing.T) {
 			"dropped it", expires.Add(behind), behind)
 	}
 	set.drop(expires.Add(behind + time.Second))
-	if len(set.Values) != 0 {
-		t.Errorf("a second past the issuer's own expiry the set still holds %q", set.Values)
+	if len(set.Values) != 0 || len(set.Files) != 0 {
+		t.Errorf("a second past the issuer's own expiry the set still holds %q, of the files %v", set.Values, set.Files)
 	}
 }
 
@@ -561,13 +561,13 @@ func TestAnOlderBuildsScrubTakesTheRenewedValues(t *testing.T) {
 // records the token in the set beside its row before the file is written, and a
 // later capture scrubs it whole and by every string.
 //
-// Mutation: hand the refresh a recorder that records nothing, bind it to
+// Mutation: hand the refresh a recorder that records nothing, or no file, bind it to
 // another job, or have the capture read a set the record did not grow, and a
 // check below goes red.
 func TestACaptureTakenAfterARenewalHoldsNoRenewedValue(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
-		rig, _, _ := keepingRig(t)
+		rig, _, keep := keepingRig(t)
 		run := rig.launchKept(t, "t1")
 		const file = ".aws/crewlet-credentials.json"
 		renewed := awsSessionDocument("ASIARENEWEDKEY000001", "the-renewed-secret-key",
@@ -577,7 +577,7 @@ func TestACaptureTakenAfterARenewalHoldsNoRenewedValue(t *testing.T) {
 			Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 			Now: func() time.Time { return rig.now },
 			Refresh: func(ctx context.Context, _ *Manager, _ PendingRun, box Sandbox, record RecordHanded) {
-				if err := record(ctx, renewed, rig.now.Add(15*time.Minute)); err != nil {
+				if err := record(ctx, renewed, rig.now.Add(15*time.Minute), file); err != nil {
 					t.Errorf("the poll's record of the renewal: %v", err)
 					return
 				}
@@ -595,6 +595,9 @@ func TestACaptureTakenAfterARenewalHoldsNoRenewedValue(t *testing.T) {
 		}
 		if held, _ := rig.provider.Box(run.SandboxID).ReadFile(t.Context(), file); string(held) != renewed {
 			t.Fatalf("the poll left %q in the token file, want the renewal", held)
+		}
+		if set := openedSet(t, rig, keep, "t1"); len(set.Files[file]) != 1 {
+			t.Errorf("the job's set names the files %q, want the one the poll wrote", set.Files)
 		}
 		session := rig.runner.Session
 		rig.runner.Finish(Result{Success: true, SessionID: "s-1", Captured: &session.Archive})
@@ -800,20 +803,20 @@ func TestARenewalPastTheSetsBoundIsWrittenAndRefusesEveryLaterCapture(t *testing
 // what its refresh wrote and seals it, its lapse beside it, with the job's own
 // secrets and those carried from the job before it.
 //
-// Mutation: hand the launch's refresh a recorder that keeps nothing, or seal
-// the job without what it kept, and a check below goes red.
+// Mutation: hand the launch's refresh a recorder that keeps nothing, or no file, or
+// seal the job without what it kept, and a check below goes red.
 func TestATokenTheLaunchWritesInAKeptBoxIsSealedWithItsJob(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
-		const renewed = "the-token-renewed-at-the-launch"
+		const renewed, file = "the-token-renewed-at-the-launch", ".config/crewlet/github-token"
 		expires := time.Date(2026, 8, 23, 12, 15, 0, 0, time.UTC)
 		rig, _, keep := keepingRigWith(t, func(o *CoordinatorOptions) {
 			o.Refresh = func(ctx context.Context, _ *Manager, _ PendingRun, box Sandbox, record RecordHanded) {
-				if err := record(ctx, renewed, expires); err != nil {
+				if err := record(ctx, renewed, expires, file); err != nil {
 					t.Errorf("the launch's record of the renewal: %v", err)
 					return
 				}
-				if err := box.WriteFile(ctx, ".config/crewlet/github-token", []byte(renewed)); err != nil {
+				if err := box.WriteFile(ctx, file, []byte(renewed)); err != nil {
 					t.Errorf("writing the renewal: %v", err)
 				}
 			}
@@ -850,6 +853,9 @@ func TestATokenTheLaunchWritesInAKeptBoxIsSealedWithItsJob(t *testing.T) {
 		}
 		if _, lapses := set.Expires[expiryKey("the-relaunchs-own-token")]; lapses {
 			t.Error("a secret the launch handed was given a lapse")
+		}
+		if len(set.Files[file]) != 1 {
+			t.Errorf("the relaunch's set names the files %q, want the one its refresh wrote", set.Files)
 		}
 	})
 }

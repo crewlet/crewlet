@@ -64,7 +64,8 @@ type seatIssuer interface {
 
 	// withdrawn reports whether an issue that failed with err is a clear no: an
 	// answer on the issuer's own list of what its vendor refuses a credential
-	// with, by status and the vendor's code, the vendor's page beside it. ALL ELSE
+	// with, by status and the vendor's code (GitHub sends none, so the words of its
+	// message), the vendor's page beside it where it has one. ALL ELSE
 	// IS NO ANSWER, whatever refusal makes of it: on a no a launch takes the
 	// credential it holds away for its whole job ([launchRenewal.read]).
 	withdrawn(err error) bool
@@ -529,7 +530,7 @@ func (e *Engine) recordToken(
 	t *seatToken, value string, expires time.Time, paths []string, record sandbox.RecordHanded,
 ) bool {
 	key := tokenRecordJob(job, t.name)
-	err := record(ctx, value, expires)
+	err := record(ctx, value, expires, paths...)
 	switch {
 	case err == nil:
 		e.tokenWaits.settle(key)

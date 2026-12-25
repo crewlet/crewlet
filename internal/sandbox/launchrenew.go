@@ -100,24 +100,34 @@ func (r *givenRenewal) forJob(ctx context.Context, box Sandbox) error {
 	return nil
 }
 
-// emptyWithdrawn empties, in the turn's own box, each file of [Given.Withdrawn] that
-// holds what this launch or an earlier job was handed (prior's record): the box runs
-// no setup, and its poll leaves a file alone that it has no token for. ANYTHING ELSE
-// THERE IS SOMEBODY'S OWN, a person's home linked into the box among them, but where
-// no record says so the file is emptied: the company names it for this credential. One
-// that cannot be emptied is an error, and the job must not start.
+// emptyWithdrawn empties, in the turn's own box, each file an earlier job was handed an
+// issued credential in ([HandedSecrets.Files]) and this launch has none for: taken away,
+// or its agent, its integration or its step gone since ([Given.IssuedFiles]). The box
+// runs no setup, and its poll leaves alone a file it has no token for. ONLY OF WHAT IT
+// WAS HANDED THERE: anything else is somebody's own, a person's home linked into the box
+// among them. With no record to tell, a file of a clear no is emptied all the same. One
+// that cannot be emptied is [errNotEmptied], and the job must not start.
 func (c *Coordinator) emptyWithdrawn(ctx context.Context, box Sandbox, req LaunchRequest, prior PriorBox) error {
-	if len(req.given.Withdrawn) == 0 {
-		return nil
+	kept, gone := map[string]bool{}, map[string]bool{}
+	for p, keeps := range req.given.IssuedFiles {
+		if keeps {
+			kept[homeRel(p)] = true
+		} else {
+			gone[homeRel(p)] = true
+		}
 	}
 	handed, err := c.carryHanded(req.Turn.TurnID, req.handed.set, prior.Handed)
 	known := err == nil && prior.HandedShort == ""
-	for _, p := range req.given.Withdrawn {
-		p = homeRel(p)
+	for p := range handed.Files {
+		gone[p] = true
+	}
+	for _, p := range slices.Sorted(maps.Keys(gone)) {
+		if kept[p] {
+			continue
+		}
 		held, err := ReadHomeFile(ctx, box, p)
 		content := strings.TrimSpace(string(held))
-		ours := !known || err != nil ||
-			slices.ContainsFunc(handed.Values, func(v string) bool { return strings.TrimSpace(v) == content })
+		ours := !known || err != nil || slices.Contains(handed.Files[p], expiryKey(content))
 		if errors.Is(err, fs.ErrNotExist) || err == nil && content == "" || !ours {
 			continue
 		}
@@ -128,10 +138,14 @@ func (c *Coordinator) emptyWithdrawn(ctx context.Context, box Sandbox, req Launc
 	return nil
 }
 
+// errNotEmptied is a file that keeps a credential the seat no longer has: no job may
+// start in its box, so the box is given up ([launchOpening.unfit]).
+var errNotEmptied = errors.New("sandbox: a credential the seat no longer has stays in its file")
+
 // emptyCredential empties p, whose credential the seat no longer has.
 func emptyCredential(ctx context.Context, box Sandbox, p string) error {
 	if err := ReplaceCredentialFile(ctx, box, p, []byte{}); err != nil {
-		return fmt.Errorf("sandbox: emptying %s, whose credential the seat no longer has: %w", p, err)
+		return fmt.Errorf("%w: emptying %s: %w", errNotEmptied, p, err)
 	}
 	return nil
 }

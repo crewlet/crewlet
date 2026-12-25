@@ -1555,7 +1555,7 @@ func TestAWaiterThatRefreshesIsRefusedWithoutARecorderOrAHold(t *testing.T) {
 	if _, err := NewWaiter(opts); err == nil {
 		t.Error("a waiter that refreshes the boxes it polls was built with nothing to record each token in")
 	}
-	opts.Record = func(context.Context, PendingRun, string, time.Time) error { return nil }
+	opts.Record = func(context.Context, PendingRun, string, time.Time, ...string) error { return nil }
 	if _, err := NewWaiter(opts); err == nil {
 		t.Error("a waiter that refreshes the boxes it polls was built with nothing to hold each by meanwhile")
 	}

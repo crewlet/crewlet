@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // issuedAs is what a box is given of a seat issued token, "" for a seat that has
@@ -369,32 +370,44 @@ func TestAFileThatCannotBeEmptiedStartsNoJob(t *testing.T) {
 	}
 }
 
-// IN THE TURN'S OWN BOX, WHICH RUNS NO SETUP, a file an earlier job was handed is
-// emptied once the seat no longer has its credential, whether the launch's first read
-// or its last says so; what somebody else wrote there stays, unless no record tells.
+// IN THE TURN'S OWN BOX, WHICH RUNS NO SETUP, a file an earlier job was handed a
+// credential in is emptied once a launch has none for it: refused, by the launch's
+// first read or its last, or with nothing left that keeps the file. One nobody answered
+// for stays, as does what somebody else wrote there, unless no record tells.
 //
 // Mutations, each red: empty none; only where the launch renews something; go by the
-// first read; empty whatever is there; keep a file nothing is known of; go on past one
-// that cannot be emptied.
+// first read; by a clear no alone; leave the files out of the first launch's record, of
+// the poll's, or of what the next one carries; empty one nobody answered for; empty
+// whatever is there, or whatever the box was handed anywhere; keep a file nothing is
+// known of; go on past one that cannot be emptied, or have the next launch take its box.
 func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 	t.Parallel()
-	const file, earlier = ".tool/token", "the-first-jobs-token"
-	gone := Given{Withdrawn: []string{"~/" + file}}
+	const file, earlier, other = ".tool/token", "the-first-jobs-token", "a-key-of-another-kind"
+	files := func(keeps bool) map[string]bool { return map[string]bool{"~/" + file: keeps} }
+	gone := Given{IssuedFiles: files(false)}
+	had := Given{IssuedFiles: files(true), Setup: []SetupStep{{Name: "login", Files: map[string]string{"~/" + file: earlier + "\n"}}}}
 	for name, tc := range map[string]struct {
 		given      Given
+		first      Given    // what the turn's first job was given
+		polled     []string // the files its poll recorded the token for
 		holds      string
 		unrecorded bool
 		unwritable bool
 		want       string
 	}{
-		"gone at the launch":        {given: gone, holds: earlier},
-		"gone right before the job": {given: Given{Renew: func(context.Context) Given { return gone }}, holds: earlier},
-		"had again by then": {given: Given{Withdrawn: gone.Withdrawn, Renew: func(context.Context) Given { return Given{} }},
-			holds: earlier, want: earlier},
-		"never gone":           {holds: earlier, want: earlier},
-		"somebody's own":       {given: gone, holds: "a-persons-own", want: "a-persons-own"},
-		"nothing is known":     {given: gone, holds: "whoever's", unrecorded: true},
-		"it cannot be emptied": {given: gone, holds: earlier, unwritable: true, want: earlier},
+		"gone at the launch":        {first: had, given: gone, holds: earlier},
+		"gone right before the job": {first: had, given: Given{Renew: func(context.Context) Given { return gone }}, holds: earlier},
+		"had again by then": {first: had, given: Given{IssuedFiles: gone.IssuedFiles,
+			Renew: func(context.Context) Given { return Given{IssuedFiles: files(true)} }}, holds: earlier, want: earlier},
+		"nobody answered":                {first: had, given: Given{IssuedFiles: files(true)}, holds: earlier, want: earlier},
+		"its integration or step gone":   {first: had, holds: earlier},
+		"gone since the poll renewed it": {polled: []string{file}, holds: earlier},
+		"nothing left, somebody's own":   {first: had, holds: "a-persons-own", want: "a-persons-own"},
+		"nothing left, another it has":   {first: had, holds: other, want: other},
+		"never an issued one":            {holds: earlier, want: earlier},
+		"somebody's own":                 {first: had, given: gone, holds: "a-persons-own", want: "a-persons-own"},
+		"nothing is known":               {given: gone, holds: "whoever's", unrecorded: true},
+		"it cannot be emptied":           {first: had, given: gone, holds: earlier, unwritable: true, want: earlier},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -405,12 +418,22 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 				} else {
 					rig, _, _ = keepingRigWith(t, func(*CoordinatorOptions) {})
 				}
-				run := rig.launch("t1")
-				if !tc.unrecorded {
-					rig.handOver(t, "t1", HandedSecrets{Values: []string{earlier}})
+				first := launchReq("t1")
+				tc.first.Secrets = []string{earlier, other}
+				first.Given = gives(tc.first)
+				launched, err := rig.coordinator.Launch(t.Context(), rig.manager, first)
+				if err != nil {
+					t.Fatal(err)
 				}
-				box := rig.provider.Box(run.SandboxID)
-				if err := box.WriteFile(t.Context(), file, []byte(tc.holds)); err != nil {
+				rig.suspend("t1")
+				run := rig.get("t1")
+				if len(tc.polled) > 0 {
+					if err = rig.coordinator.RecordHanded(t.Context(), run, earlier, rig.now.Add(time.Hour), tc.polled...); err != nil {
+						t.Fatal(err)
+					}
+				}
+				box := rig.provider.Box(launched.SandboxID)
+				if err = box.WriteFile(t.Context(), file, []byte(tc.holds)); err != nil {
 					t.Fatal(err)
 				}
 				if tc.unwritable {
@@ -421,12 +444,15 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 						return nil
 					}
 				}
-				var relaunch LaunchResult
-				var err error
+				var relaunch, next LaunchResult
+				var nextErr error
 				rig.resumer.during = func(ctx context.Context, r PendingRun) {
 					req := launchReq(r.TurnID)
 					req.Given = gives(tc.given)
 					relaunch, err = rig.coordinator.Launch(ctx, rig.manager, req)
+					if tc.unwritable {
+						next, nextErr = rig.coordinator.Launch(ctx, rig.manager, req)
+					}
 				}
 				rig.runner.Finish(Result{Success: true, Text: "first pass"})
 				payload, ev := rig.completion("t1")
@@ -435,9 +461,11 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 				}
 				rig.awaitKeeps()
 				if tc.unwritable {
-					if err == nil || !strings.Contains(err.Error(), "emptying "+file) || len(rig.runner.Started()) != 0 {
-						t.Errorf("the relaunch = %+v (%v) with %d jobs started, want it ended naming the file, and no job",
-							relaunch, err, len(rig.runner.Started()))
+					if err == nil || !strings.Contains(err.Error(), "emptying "+file) || relaunch.LaunchID != "" {
+						t.Errorf("the relaunch = %+v (%v), want it ended naming the file, and no job", relaunch, err)
+					}
+					if nextErr != nil || next.Reused || next.SandboxID == run.SandboxID {
+						t.Errorf("the next launch = %+v (%v), want it in a box of its own", next, nextErr)
 					}
 					return
 				}

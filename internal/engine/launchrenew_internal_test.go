@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -144,13 +145,11 @@ func TestABoxsIssuedCredentialsAreReadAgain(t *testing.T) {
 			if again := first.Renew(t.Context()); again.Env["VENDOR_TOKEN"] != tc.want {
 				t.Errorf("read once more the credential is %q, want %q", again.Env["VENDOR_TOKEN"], tc.want)
 			}
-			var withdrawn []string
-			if tc.want == "" && name != "no answer, and run out" {
-				withdrawn = []string{".vendor/token"} // ON A NO ALONE
-			}
-			if first.Withdrawn != nil || !slices.Equal(got.Withdrawn, withdrawn) {
-				t.Errorf("the files of a credential the seat has no longer are %q, then %q; want none, then %q",
-					first.Withdrawn, got.Withdrawn, withdrawn)
+			// EMPTIED ON A NO ALONE.
+			keeps := map[string]bool{".vendor/token": tc.want != "" || name == "no answer, and run out"}
+			if !first.IssuedFiles[".vendor/token"] || !maps.Equal(got.IssuedFiles, keeps) {
+				t.Errorf("the credential's files may keep it as %v, then %v; want it kept, then %v",
+					first.IssuedFiles, got.IssuedFiles, keeps)
 			}
 			unlisted := 0
 			if strings.HasPrefix(name, "no answer") {
@@ -257,15 +256,15 @@ func TestWhatKeepsAServerFromABoxIsSaidOnce(t *testing.T) {
 	e := &Engine{issuers: []seatIssuer{vendor}, environ: config.MapSource{"TOOL_SECRET": "tool-value"}}
 	e.epoch.current.Store(c)
 	first := givenNow(t, e, c, seat, agent)
-	if len(first.MCPServers) != 0 || !slices.Equal(first.Withdrawn, []string{".vendor/token"}) {
+	if len(first.MCPServers) != 0 || !maps.Equal(first.IssuedFiles, map[string]bool{".vendor/token": false}) {
 		t.Fatalf("the premise: the box is given no server and has no credential, not %+v", first)
 	}
 	first.Renew(t.Context())
 	vendor.err, vendor.no = nil, false
 	last := first.Renew(t.Context())
-	if _, has := last.MCPServers["vendor"]; !has || len(last.MCPServers) != 1 || last.Withdrawn != nil {
-		t.Errorf("the box's servers are %v and its withdrawn files %v, want the one whose credential came, and none",
-			last.MCPServers, last.Withdrawn)
+	if _, has := last.MCPServers["vendor"]; !has || len(last.MCPServers) != 1 || !last.IssuedFiles[".vendor/token"] {
+		t.Errorf("the box's servers are %v and its credential's files %v, want the one whose credential came, and it kept",
+			last.MCPServers, last.IssuedFiles)
 	}
 	for _, line := range []string{"sandbox_mcp_server_off", "sandbox_mcp_server_withheld"} {
 		if said := logs.records(line, "builder"); len(said) != 1 {
