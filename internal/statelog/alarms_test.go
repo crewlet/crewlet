@@ -56,8 +56,9 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		},
 		"reads refused for something other than lag": {
 			statelog.KindReadRefusals,
-			statelog.Reading{RefusalsSince: time.Minute},
-			"refused",
+			statelog.Reading{Refused: statelog.RefusedRun{Level: statelog.ReadLinearizable,
+				Code: statelog.RefuseStoreUnreadable, Count: 3, First: reportAt, Last: reportAt.Add(time.Minute)}},
+			"3 `linearizable` reads of this log have been refused since",
 		},
 		"a barrier spending a quarter of the read budget": {
 			statelog.KindBarrierSlow,

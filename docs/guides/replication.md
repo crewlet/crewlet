@@ -1227,7 +1227,7 @@ A bug that corrupts silently and is noticed after the backup window has rolled c
 
 ## See also
 
-- **[Read consistency](consistency.md)** — the four levels and the fifteen refusals.
+- **[Read consistency](consistency.md)** — the four levels and every refusal.
 - **[Retention](retention.md)** — the trim, the six terms, snapshots and the join runbook.
 - **[Backups & restore](backup.md)** — the artefact, and what its interval actually means.
 - **[Running a fleet](fleet.md)** — topologies, seat placement, rolling upgrades.
