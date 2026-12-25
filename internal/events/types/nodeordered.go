@@ -4,8 +4,8 @@ import "github.com/crewlet/crewlet/internal/events"
 
 func init() { events.Register[NodeOrdered]() }
 
-// NodeOrdered is one node told to restart or to drain by a person, through whichever
-// node took the request, refused ones included.
+// NodeOrdered is one node told to restart, to drain or to start by a person, through
+// whichever node took the request, refused ones included.
 //
 // ITS OWN EVENT, as a backup's is ([BackupRequested]): a REST verb, whose only other
 // record says who is away now and is gone once the node is back.
@@ -19,10 +19,9 @@ type NodeOrdered struct {
 	// Ordered is the node that was told, and the envelope's `node` the one that took
 	// the request.
 	Ordered string `json:"ordered_node"`
-	// Action is what it was told: `restart` or `drain`.
+	// Action is what it was told: `restart`, `drain` or `start`.
 	Action string `json:"action"`
-	// Mode is what a restart's next start runs as, empty for one that runs as its
-	// command line says.
+	// Mode is what the next start was to run as, empty where the order named none.
 	Mode string `json:"mode,omitempty"`
 	// Now is a node told not to wait for the work it ran, and Force one sent although
 	// another was away or the fleet's broker needed it.

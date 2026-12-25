@@ -551,16 +551,19 @@ func TestAPostIsNamedForWhatItsRouteDeclares(t *testing.T) {
 // WHOEVER APPROVES A NODE'S RESTART READS WHAT IT DOES TO THE COMPANY, and reads that
 // it waits for nothing, or goes in spite of the fleet, where that is what they approve. A
 // drained node keeps serving, so forcing one never stops the company writing, nor loses it
-// a message. And a restart is also how a node whose engine can't run is started.
+// a message. A restart also starts a node whose engine can't run, and a start does that alone:
+// nobody approves it for fear of what a restart does.
 //
 // Mutations: say one sentence whatever the query asks for; say a drain as a restart, or its
-// forcing as a restart's; say a restart's note of neither, or of both.
-func TestARestartsApprovalSaysWhatTheNodeDoes(t *testing.T) {
+// forcing as a restart's; say a restart's note of none, or of all; say a start as a restart.
+func TestANodeOrdersApprovalSaysWhatTheNodeDoes(t *testing.T) {
 	t.Parallel()
 	table, err := catalog.NewRouteTable([]catalog.Route{
 		{Pattern: "POST /fleet/restart/{node}", Action: authz.ActionFleetOperate,
 			Effect: authz.EffectRewrites},
 		{Pattern: "POST /fleet/drain/{node}", Action: authz.ActionFleetOperate,
+			Effect: authz.EffectRewrites},
+		{Pattern: "POST /fleet/start/{node}", Action: authz.ActionFleetOperate,
 			Effect: authz.EffectRewrites},
 	})
 	if err != nil {
@@ -584,6 +587,9 @@ func TestARestartsApprovalSaysWhatTheNodeDoes(t *testing.T) {
 			says: []string{"finishes the turns", "takes no work until it is restarted",
 				"although another node is away"},
 			not: []string{"goes down", "unable to write", "lose for good", "this node down"}},
+		{op: "start", title: "Start node node-b",
+			says: []string{"If its engine can't run", "started now", "An engine that runs is left as it is"},
+			not:  []string{"goes down", "turns", "seats"}},
 	} {
 		query := map[string]any{"confirm": "node-b"}
 		maps.Copy(query, c.query)

@@ -747,21 +747,23 @@ An engine that failed [is started again by itself](../reference/cli.md#when-the-
 Until it runs, every other node says which node it is, why its engine can't run, how
 often it has failed and when it is tried again: on **Settings › Nodes**, on
 [`GET /fleet`](../reference/api-endpoints.md#get-fleet) (`away`, as `failed`), and to
-whoever waits for it with `crewlet fleet restart -wait`. It holds the other nodes up as
-one that restarts does.
+whoever waits for it with `-wait`. It holds the other nodes up as one that restarts does.
 
 **Once you have put right what it fails at, start it at once**: its next try can be five
-minutes away. Press **Start now** on the node's page, or restart it through any other node:
+minutes away. Press **Start now** on the node's page, or tell it through any other node:
 
 ```sh
-crewlet fleet restart node-b -wait
+crewlet fleet start node-b -wait
 ```
 
-The node is down already, so nothing holds this restart up or is checked first: the start
-itself says what is still wrong. Without `-mode` the node comes back in the mode it was
-last asked for. With no other node to ask, send the order to [the node's own
-address](../reference/api-endpoints.md#while-a-nodes-engine-cant-run), with a token from
-its own file.
+The node is down already, so nothing holds the start up or is checked first: it says
+itself what is still wrong. A node that is back by then is left as it is. Without `-mode`
+the node comes back in the mode it was last asked for.
+
+**With no other node to ask, open the node's own address in a browser.** Give the page a
+token that holds `admin` from [the node's own file](../reference/api-endpoints.md#while-a-nodes-engine-cant-run):
+it then says why the engine can't run, and starts the next one when you press **Start
+now**. The command works at that address too.
 
 The node tells them itself, over the way to the fleet's broker that its own `stream`
 block gives. So they can't say it of a node whose machine is down, whose Tier A file
@@ -924,19 +926,19 @@ lease lapses or is released. A rolling deploy converges that way.
   See [Delivery semantics](../concepts/event-system.md#delivery-semantics) and
   [Dead letters](../concepts/event-system.md#dead-letters).
 
-**Adding or retiring a state-log domain is a coordinated upgrade**, for the same
-reason as the seat-protocol rule: the fleet briefly runs two builds that
-disagree about what a node must hold.
+**Adding a state-log domain is a coordinated upgrade**, for the same reason as
+the seat-protocol rule: the fleet briefly runs two builds that disagree about
+what a node must hold.
 
 A snapshot artefact's manifest names a position per domain, and a joiner
-refuses one that names no position for a domain **it runs**, or one for a domain
-it does not. So on the day a domain is added or retired, every artefact already
-on disk is unadoptable by the new build. A node whose newest artefact names
-other domains than it runs takes a complete one immediately instead of waiting
-for the interval (`statelog_snapshot_recent_but_short`), and until it has one it
-reports itself as holding **no** snapshot at all (not even for the domains the
-old artefact covers), so the trim stops counting it as a donor and keeps the
-records a joiner would still need.
+refuses one that names no position for a domain **it runs**. So on the day a
+domain is added, every artefact already on disk is unadoptable by the new
+build. A node whose newest artefact is short of a domain it runs takes a
+complete one immediately instead of waiting for the interval
+(`statelog_snapshot_recent_but_short`), and until it has one it reports itself
+as holding **no** snapshot at all (not even for the domains the old artefact
+covers), so the trim stops counting it as a donor and keeps the records a
+joiner would still need.
 
 So **upgrade every node before letting any node fall below the trim floor**:
 the ordinary rolling deploy plus one check. Watch **Settings › Nodes** until

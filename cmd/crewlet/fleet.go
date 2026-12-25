@@ -17,7 +17,7 @@ import (
 )
 
 // `crewlet fleet broker`: the fleet broker's membership, and the removal of a member
-// that is gone for good. `crewlet fleet restart` and `drain` are fleetnodes.go's.
+// that is gone for good. The orders to one node are fleetnodes.go's.
 //
 // It goes through a running node: the metadata group is read and changed from
 // inside a MEMBER, and a removal only through its system account, which nothing
@@ -38,11 +38,12 @@ const fleetBrokerUsage = "usage: crewlet fleet broker list|remove [<config.yaml>
 // runFleet dispatches `crewlet fleet`.
 func runFleet(environ config.Source, args []string, stdout, stderr io.Writer) error {
 	sub, rest := splitSubject(args)
+	if op := engine.NodeOp(sub); op.Valid() {
+		return fleetOrder(environ, op, rest, stdout, stderr)
+	}
 	switch sub {
 	case "broker":
 		return runFleetBroker(environ, rest, stdout, stderr)
-	case string(engine.NodeRestart), string(engine.NodeDrain):
-		return fleetOrder(environ, engine.NodeOp(sub), rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprintln(stderr, fleetNodesUsage)
 		fmt.Fprintln(stderr, fleetBrokerUsage)

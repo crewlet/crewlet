@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
@@ -31,7 +33,8 @@ type fakeFleet struct {
 }
 
 // fleetStands is one answer of GET /fleet: the nodes that run and the one that is away,
-// no answer, or that of what stands in for a node whose engine failed.
+// no answer, or that of what stands in for a node whose engine failed. A command hears of
+// no answer from the second in a row: its connection asks once more by itself.
 type fleetStands struct {
 	runs   []string
 	away   *engine.AwayNode
@@ -42,7 +45,7 @@ type fleetStands struct {
 func newFakeFleet(t *testing.T, stands ...fleetStands) *fakeFleet {
 	t.Helper()
 	f := &fakeFleet{stands: stands}
-	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.server = httptest.NewServer(asEngine(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if r.Method == http.MethodPost {
@@ -79,16 +82,17 @@ func newFakeFleet(t *testing.T, stands ...fleetStands) *fakeFleet {
 			answer.Away = append(answer.Away, *now.away)
 		}
 		_ = json.NewEncoder(w).Encode(answer)
-	}))
+	})))
 	t.Cleanup(f.server.Close)
 	return f
 }
 
 // AN ORDER IS SENT AS IT WAS TYPED, the node named twice in the request and once at the
 // terminal, and what the node says of itself is what is printed. A drain has no mode to
-// start in, and an order that names nobody reaches no node.
+// start in, a start has nothing to hurry or to force, and an order that names nobody reaches
+// no node.
 //
-// Mutation: swap the verbs; drop -now or -force; send a drain a mode.
+// Mutation: swap the verbs; drop -now or -force; send a drain a mode, or a start either.
 func TestAFleetOrderIsSentAsItWasTyped(t *testing.T) {
 	t.Parallel()
 	node := newFakeFleet(t)
@@ -101,6 +105,7 @@ func TestAFleetOrderIsSentAsItWasTyped(t *testing.T) {
 		{[]string{"restart", "node-b", "-mode", "seal", "-now", conf},
 			"/fleet/restart/node-b?confirm=node-b&mode=seal&now=true"},
 		{[]string{"drain", "node-b", conf, "-force"}, "/fleet/drain/node-b?confirm=node-b&force=true"},
+		{[]string{"start", "node-b", conf, "-mode", "normal"}, "/fleet/start/node-b?confirm=node-b&mode=normal"},
 	} {
 		out, stderr, err := cli(t, append([]string{"fleet"}, tc.args...)...)
 		if err != nil || out != "node-b is restarting (2 still running).\n" {
@@ -113,6 +118,8 @@ func TestAFleetOrderIsSentAsItWasTyped(t *testing.T) {
 	asked := len(node.asked)
 	for _, args := range [][]string{
 		{"drain", "node-b", conf, "-mode", "seal"},
+		{"start", "node-b", conf, "-now"},
+		{"start", "node-b", conf, "-force"},
 		{"restart", "-config", conf},
 	} {
 		if _, stderr, err := cli(t, append([]string{"fleet"}, args...)...); err == nil || len(node.asked) != asked {
@@ -131,13 +138,37 @@ func TestARefusedFleetOrderSaysWhatToDo(t *testing.T) {
 	conf := bootstrapForURL(t, node.server.URL)
 	node.refuse = &engine.OthersAway{Nodes: []coord.NodeAway{{Node: "node-c", Reason: coord.AwayRestart}}}
 	_, _, err := cli(t, "fleet", "restart", "node-b", conf)
-	if err == nil || !strings.Contains(err.Error(), "node-c is restarting") || !strings.Contains(err.Error(), "force") {
+	if refused, _ := errors.AsType[*nodeRefusal](err); refused == nil || refused.Code != string(httpjson.CodeNodesAway) ||
+		!strings.Contains(err.Error(), "node-c is restarting") || !strings.Contains(err.Error(), "force") {
 		t.Errorf("a restart refused for another node's = %v, want that node and the way past it", err)
 	}
 	node.server.CloseClientConnections()
 	node.server.Close()
 	if _, stderr, err := cli(t, "fleet", "restart", "node-b", conf); err == nil || !strings.Contains(stderr, "unknown") {
 		t.Errorf("an order nobody answered = %v, and says %q", err, stderr)
+	}
+}
+
+// A NODE THAT RUNS IS WHAT A START IS FOR, so finding it does is no failure: a script that starts
+// a node goes on. In the mode it named the node doesn't run, and one that was told to drain takes
+// no work: both are.
+//
+// Mutation: fail in every case, or in none; wait for a node that was told nothing.
+func TestAStartOfANodeThatRunsIsDone(t *testing.T) {
+	t.Parallel()
+	node := newFakeFleet(t)
+	node.refuse = engine.ErrNodeRunning
+	conf := bootstrapForURL(t, node.server.URL)
+	if out, _, err := cli(t, "fleet", "start", "node-b", "-wait", conf); err != nil || out != "node-b runs already.\n" {
+		t.Errorf("a start of a node that runs = %v, printed %q", err, out)
+	}
+	if out, _, err := cli(t, "fleet", "start", "node-b", "-mode", "maintenance", conf); err == nil ||
+		!strings.Contains(err.Error(), "Restart the node") || out != "" {
+		t.Errorf("a start in maintenance of a node that runs = %v, printed %q, want that a restart does it", err, out)
+	}
+	node.refuse = engine.ErrNodeDrained
+	if out, _, err := cli(t, "fleet", "start", "node-b", conf); err == nil || !strings.Contains(err.Error(), "drain") || out != "" {
+		t.Errorf("a start of a drained node = %v, printed %q, want that it takes no work", err, out)
 	}
 }
 
@@ -187,6 +218,10 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 		}, says: []string{"node-b is restarting (1 still running).", "node-b is restarting.",
 			"node-b is restarting (waiting: node-c isn't running).", "node-b is restarting (down now).",
 			"BASE doesn't answer now. It is asked again until it does.", "node-b is starting.", "node-b is back."}},
+		"a start": {op: engine.NodeStart, stands: []fleetStands{
+			is(restart, coord.AwayGone), silent, silent, is(restart, coord.AwayStarting), back,
+		}, says: []string{"node-b is restarting (down now).",
+			"BASE doesn't answer now. It is asked again until it does.", "node-b is starting.", "node-b is back."}},
 		"a drain": {op: engine.NodeDrain, stands: []fleetStands{
 			is(drain, coord.AwayDraining, running(1)), is(drain, coord.AwayDrained), neither,
 		}, says: []string{"node-b is draining (1 still running).", "node-b is drained."}},
@@ -202,7 +237,7 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 		"one the fleet says that of": {op: engine.NodeRestart, stands: []fleetStands{
 			is(restart, coord.AwayFailed, failed(again))},
 			fails: "node-b can't run its engine: no such key\n\nIt has failed 2 times. It is started again at 11:59:14, " +
-				"or at once by `crewlet fleet restart node-b`."},
+				"or at once by `crewlet fleet start node-b`."},
 		"one that what runs it starts again": {op: engine.NodeRestart, stands: []fleetStands{
 			is(restart, coord.AwayGone, failed(time.Time{}))}, fails: "What runs the node starts it again"},
 		"one that failed and starts again": {op: engine.NodeRestart, stands: []fleetStands{

@@ -565,8 +565,8 @@ sequenceDiagram
     to have ended its own run (it is not known to hold its job's brief, which told the notes the session it continued lacked);
   - if its harness ended its own run, every note from the first
     read its record marks unanswered (a review's take whose answer never
-    reached it, below) or restarted (a note its session shows a hook took only
-    before its last restart), or from the first note a hook served that no step
+    reached it, below) or restarted (a note its session shows was read,
+    and a resume of it is not known to hold), or from the first note a hook served that no step
     has read, since it may lack that note and holds the ones after it;
   - a note the run's bridge served its harness (OpenCode's or a hook's, below),
     which it may hold with nothing yet saying so, among the new ones as much as among the read;

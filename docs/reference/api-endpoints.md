@@ -126,7 +126,7 @@ Every field of that body is a field of [the health envelope](#the-health-envelop
 
 A node told to stop before it serves (a signal during the boot) answers a drain's answers as far as it can: `/health` says `status: "shutting_down"` but keeps its phase's status code (`503` while it recovers, since a stop does not cut a recovery short and the startup probe still bounds it, `200` after), `/ready` answers `reason: "draining"` and `draining: true`, and every route it would have served answers `503 draining` with the drain's `Retry-After` of 30 seconds.
 
-**A browser gets a page** in place of that JSON (any `GET` whose `Accept` names `text/html`): whether the node is starting, stopping or [can't run its engine](#while-a-nodes-engine-cant-run). It asks again by itself, with no script, so it turns into the dashboard once the node serves one.
+**A browser gets a page** in place of that JSON (any `GET` whose `Accept` names `text/html`): whether the node is starting, stopping or [can't run its engine](#while-a-nodes-engine-cant-run). It asks again by itself, so it turns into the dashboard once the node serves one.
 
 ---
 
@@ -139,7 +139,7 @@ A node told to stop before it serves (a signal during the boot) answers a drain'
 | `GET /health`, on `api.port` | `503`, `status: "engine_failed"` |
 | `GET /ready`, on `api.port` | `503`, `reason: "engine_failed"` |
 | A route this listener will serve | `503 engine_failed`. The `Retry-After` is what is left until the next engine starts |
-| `POST /fleet/restart/{node}` for this node, on `api.port` where that serves the API | [Starts the engine at once](#restarting-and-draining-a-node), for a token of the node's own that holds `admin`: `202`, and from then on every answer is a starting node's |
+| `POST /fleet/start/{node}` for this node, on `api.port` where that serves the API | [Starts the engine at once](#restarting-and-draining-a-node), for a token of the node's own that holds `admin`: `202`, and from then on every answer is a starting node's |
 | Anything else | What [a starting node](#while-a-node-is-starting) answers |
 
 `/health` says how many engines have failed in a row, since when, and when the next one starts. `version` is the release that failed:
@@ -164,14 +164,16 @@ curl -H "Authorization: Bearer $CREWLET_API_TOKEN" http://localhost:8000/fleet
   "error": "engine_failed",
   "message": "This node's engine can't run. It is started again by itself.",
   "detail": "Engine: the store cannot be opened: …",
-  "hint": "The engine has failed 3 times since 2026-04-01T11:58:03Z. It is started again at 2026-04-01T11:59:14Z, or at once when an administrator restarts the node (`crewlet fleet restart core-1`).",
+  "hint": "The engine has failed 3 times since 2026-04-01T11:58:03Z. It is started again at 2026-04-01T11:59:14Z, or at once when an administrator has it started (`crewlet fleet start core-1`).",
   "failed": {"tries": 3, "since": "2026-04-01T11:58:03Z", "next_try": "2026-04-01T11:59:14Z"}
 }
 ```
 
 To anybody else the `detail` says where to find it: in the node's log, or here with such a token. A person's session doesn't count, since only the engine can check one.
 
-A restart ordered here is on the node's log alone, as `api_node_ordered`: no engine runs to record it as [`node_ordered`](#the-runtime-audit-sourceoperator). Ordered [through another node](../guides/fleet.md#a-node-whose-engine-cant-run), it is recorded there.
+**In a browser**, the page on `api.port` takes such a token, then says why and starts the next engine when you press **Start now**. The page keeps the token only while it is open.
+
+An order given here is on the node's log alone, as `api_node_ordered`: no engine runs to record it as [`node_ordered`](#the-runtime-audit-sourceoperator). Ordered [through another node](../guides/fleet.md#a-node-whose-engine-cant-run), it is recorded there.
 
 Nothing answers at an address the node can't bind, nor anywhere where its Tier A file can't be read. The log says so, as `engine_failure_not_answered`.
 
@@ -192,7 +194,7 @@ A node told to stop (SIGTERM, or `Ctrl+C` once) or [to restart](#restarting-and-
 | A new git fetch: `GET`/`HEAD /git/{repo}/info/refs` asking for `git-upload-pack` (or no service) | `503`, `text/plain` | The advertisement begins every fetch, and a fetch runs git's upload-pack here after syncing the repository from the object store: new work the shutdown would wait out. Refused at its first request, a clone fails at once and is retried against a peer rather than cut part way. A box's under `/box/git/` (a coding box's or a check's) is the same. |
 | A download: `GET /git/{repo}/-/raw`, `GET /git/{repo}/-/archive.zip` | `503`, `text/plain` | New work: a sync and a git process on the transfer lane. One begun before the drain finishes before the listener closes. |
 | A git push: `GET`/`HEAD /git/{repo}/info/refs` asking for any other service, `POST /git/{repo}/git-receive-pack`, and every other path under `/git/` but the two downloads | `503`, `text/plain` | Every request of a push is refused, its advertisement included, because the `GET` is where git prints the reason (`remote: this node is draining …`); on the `POST` it prints only `RPC failed; HTTP 503`. In git's own form, not the JSON below, which git prints as nothing. A coding box's push under `/box/git/` is refused the same. |
-| `POST /fleet/restart/{node}` and `POST /fleet/drain/{node}`, and everything under `/auth/` | Served | An order to restart is what brings a drained node back, and it needs a sign-in and a recent proof. In a company of one node there is no other to ask. |
+| `POST /fleet/restart/{node}`, `POST /fleet/drain/{node}` and `POST /fleet/start/{node}`, and everything under `/auth/` | Served | An order to restart is what brings a drained node back, and it needs a sign-in and a recent proof. In a company of one node there is no other to ask. |
 | Every `/operate/*` route, writes included | Served | The operate grant's holder runs the drain itself: a backup after it is the copy to roll back to, and the stop of every box ends what the drain does not wait for ([Operating an engine](../guides/operate.md)). |
 | Every `/webhooks/*` route, whatever its method | `503` | A delivery is new work, and one of the two `GET` landings acts: the GitHub App return seals a credential and writes a config revision, and an install arrival asks the reconcile loop for a pass. The Slack OAuth landing only renders a page and is refused with the rest, since a per-route carve-out is what refusing by default avoids. |
 | Every other write: `/config`, `/secrets`, `/setup`, `/backup`, the `/worklet/*` writes, `POST /operator/mcp`, `POST /operator/act/{tool}` | `503` | Each starts work or changes the company the drain is leaving. Refusing by default keeps a later write route from slipping through. `POST /secrets/reveal` rides with them although it changes nothing (it is a `POST` so the names travel in a body), and the CLI run asking it is told to try another node, as for a write. |
@@ -261,6 +263,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/fleet/broker` | The fleet broker's membership: every live node's broker kind as its presence advertises it, the JetStream metadata group as a member reports it, and every disagreement (a member gone for good first). **Takes `admin`** (see [The broker's membership](#the-brokers-membership)) |
 | `POST` | `/fleet/restart/{node}` | Have a node finish its work, go down and be started again. `?confirm=` repeats the node id. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) (see [Restarting and draining a node](#restarting-and-draining-a-node)) |
 | `POST` | `/fleet/drain/{node}` | Have a node finish its work, take no more and go on serving, until it is restarted. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
+| `POST` | `/fleet/start/{node}` | Start the engine of a node that can't run it now, rather than at its next try. An engine that runs is left as it is. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/broker/remove/{node}` | Remove a member from the metadata group through a live member's system account. `?confirm=` repeats the node id; refused while the node holds a live presence lease as a member unless `?force=true`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
 | `POST` | `/fleet/broker/remove-peer/{peer}` | The same removal by the raft peer id `GET /fleet/broker` shows, for a voter whose name no member has heard. `?confirm=` repeats the peer id. **Takes `admin`** and a recent proof |
 | `GET` | `/fleet/history` | Every node whose [machine has a history](#what-each-nodes-machine-did), the last heard of first, a node that is gone included, each with from when until when it is kept. **Takes `admin`** |
@@ -293,7 +296,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/advisor/findings/{id}/applied` | Report that a re-checked change was sent, `{"digest"}`: the finding is marked `applied`, its effect checked by its class's runs until `effect_due_at` (an hour for the setup's classes and an alarm, two hours for an error, a week for a pattern of the week's, on the fleet's time), once the configuration holds the change. `409 {"outcome": "recheck"}` where the finding moved since the re-check or the configuration does not hold the change, and the re-check's `409` for a finding no longer open (`applied` or `closed`). **Takes `advisor.run`** |
 | `GET` | `/diagnostics/issue-reports` | The defects the engine found in itself, and the company's [engine issue reports](../guides/engine-issue-reports.md): whether they are on, the relay, every defect with its `status` (`unsent`, `sending`, `filed`, `duplicate`, `failed` or `held`), when it was first and last recorded (`first_at`, `last_at`), its report as it was sent or kept and the issue the relay named, and what a report of each class would say. **Takes `admin`**. The setting itself is `diagnostics.issue_reports.enabled`, written under `/config` |
 | `GET` | `/diagnostics/errors` | What the live nodes logged at error in the last hour, by the error's name, those that keep coming back first: `{errors, silent}`. Each error is `{name, component, lines, recurring, nodes, explained_by}`, `component` the part of the engine that logs it, `lines` how often over every node, `recurring` whether it came five times or more within an hour with no hour without it since, each of `nodes` `{node, lines, since, last, said}`, on the node's own clock, `said` the newest line's words, redacted, which can be a vendor's or a harness's, and `explained_by` each alarm [it is put down to](../guides/advisor.md#what-it-lists), `{kind, title}`, empty for none. A name an alarm, an integration's finding or a failed turn always speaks for is left out, and each node says at most 16. `silent` is each live node that has not said yet, as one that has just started. **Takes `admin`** |
-| `GET` | `/diagnostics/changes` | What changed under the company between `since` and `until` (RFC 3339; the day before `until`, and now, unless given), newest first: `{since, until, kept_from, changes, more, coverage}`. Each change is `{id, at, kind, node, author, revision, said}`: `kind` is `company` for a revision of the configuration that began to serve (`author` whose, `revision` its id), `order` for a node that `author` [told to restart or drain](#restarting-and-draining-a-node), `node` for something `node` runs on that is not what it was (its release, a setting of its own file, or a harness's release as its seats' runs report it), and `start` for a start of `node`; `said` is what changed in one sentence, a credential's only that it did. At most 100 are listed, and `more` says the window holds older ones. `kept_from` is how far back the event log reaches: of a window that ends before it nothing is known. `coverage` says which nodes' logs it was read from, as `GET /events` does. **Takes `admin`** |
+| `GET` | `/diagnostics/changes` | What changed under the company between `since` and `until` (RFC 3339; the day before `until`, and now, unless given), newest first: `{since, until, kept_from, changes, more, coverage}`. Each change is `{id, at, kind, node, author, revision, said}`: `kind` is `company` for a revision of the configuration that began to serve (`author` whose, `revision` its id), `order` for a node that `author` [told to restart, drain or start](#restarting-and-draining-a-node), `node` for something `node` runs on that is not what it was (its release, a setting of its own file, or a harness's release as its seats' runs report it), and `start` for a start of `node`; `said` is what changed in one sentence, a credential's only that it did. At most 100 are listed, and `more` says the window holds older ones. `kept_from` is how far back the event log reaches: of a window that ends before it nothing is known. `coverage` says which nodes' logs it was read from, as `GET /events` does. **Takes `admin`** |
 | `GET` | `/diagnostics/insights` | The company's [operating insights](../guides/operating-insights.md): the consent (`share`, `accepted`, and `always`, the classes sent without review), this build's catalogue schema and catalogue, the relay, and every record the fleet keeps with its status (`observed`, `queued`, `scheduled`, `sending`, `sent`, `failed` or `declined`), when it is due, the relay's last status code (`answer`) and the record itself. A send that never settled reads as `failed` three hours after the coordination store took its claim. **Takes `admin`**. The setting itself is `diagnostics.insights`, written under `/config` |
 | `POST` | `/diagnostics/insights/decisions` | An administrator's answer to a queued insight record, `{"class", "week", "choice": "send" or "decline"}`: send schedules it at its own random time within a day. **Takes `admin` and a step-up**. Refused `409` when the record is not waiting for a decision (sharing is not in review mode, or it was decided) |
 | `GET` | `/backups` | What the fleet has backed up: each node's newest point and the operator's newest acknowledgement of each log, as each log's trim reads them, and every backup a person asked a node for, failures included. **Takes `admin`** (see [below](#get-backups)) |
@@ -3870,7 +3873,7 @@ or not it went through:
 | `operator_acted` | Every [operator tool](#operatormcp--your-own-assistant) call that is not a proven read and not a person's own bookkeeping (`own_record_marked`, below), on **all three** transports: a dashboard button (`/operator/act`), a person's own assistant (`/operator/mcp`) and a script on the [human write surface](#the-human-write-surface) (`/worklet`, `/doclet/pages`), whose verbs with no tool behind them are recorded too. A write Ask Crewlet sent after you approved it is recorded under the transport `assistant`, its credential `assist:<grant>`, with an `assistant` reference (`conversation_id`, `turn_id`, `grant_id`, `session`, `proposal_id`) and `conversation_id` beside it as a listing field. The [operate grant's](../guides/operate.md) drain, stop of every box and limits write are recorded under the transport `operate`, actor `operate`, `tool` `drain`, `stop_boxes` or `set_limits`, with the caller's `remote` address and, for a stop, the `count` of seats stopped |
 | `own_record_marked` | Every such call to a tool that keeps only the caller's OWN bookkeeping: `mark_chat_read`, `mark_inbox`, the code inbox's marks and `set_pins`, each taking no name. Same fields as `operator_acted`, under a type the activity feed leaves out ([stored, not in the activity feed](../guides/deployment.md#what-gets-stored-and-under-which-category)): reading one's rooms is not something the company did. A write to a person's record BY NAME (`PUT /worklet/people/{handle}/inbox` and `/pins`) is `operator_acted`, whoever's record it names |
 | `backup_requested` | Every [`POST /backup`](#post-backup) and `POST /operate/v1/backup` that began copying, finished or not, with the caller's `remote` address |
-| `node_ordered` | Every [`POST /fleet/restart/{node}` and `POST /fleet/drain/{node}`](#restarting-and-draining-a-node) whose confirmation matched, refused ones included: the node told (`ordered_node`), the `action`, its `mode`, `now` and `force`, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a node that gave no answer |
+| `node_ordered` | Every [`POST /fleet/restart/{node}`, `POST /fleet/drain/{node}` and `POST /fleet/start/{node}`](#restarting-and-draining-a-node) whose confirmation matched, refused ones included: the node told (`ordered_node`), the `action`, its `mode`, `now` and `force`, the caller's `remote` address, and the `outcome`, with its `refusal`. `unknown` is a node that gave no answer |
 | `code_repair_requested` | Every [`POST /gitlet/repair`](#post-gitletrepair), refused ones included: how many damaged `copies` the Gitlet servers are repairing, and the `outcome`, with its `refusal` |
 | `assistant_conversation_read` | Every administrator's compliance read of a person's Ask Crewlet conversation: the reader, `conversation_id`, `owner_id` and the reason given, and `file_id` for a compliance download of one file. The conversation itself is never copied here |
 | `assistant_turn_completed` | Every segment of a person's Ask Crewlet turn: answered, stopped, failed, out of budget, or parked on a proposal. It names the conversation, the turn (`assistant_turn_id`, never a seat's `turn_id`), how it ended and every step's tool, route pattern, outcome, HTTP status and bytes read; never an argument, an answer or the person's question |
@@ -9566,33 +9569,36 @@ channel](#ws-wsstream) answers them too. A log that cannot be read answers `503`
 ```
 POST /fleet/restart/{node}?confirm={node}[&mode=MODE][&now=true][&force=true]
 POST /fleet/drain/{node}?confirm={node}[&now=true][&force=true]
+POST /fleet/start/{node}?confirm={node}[&mode=MODE]
 ```
 
-Tell any node through any other. [Restarting or draining a node](../guides/fleet.md#restarting-or-draining-a-node) says what each does and when it is refused; `crewlet fleet restart` and `crewlet fleet drain` are clients. The answer is `202` with the node's entry in [`GET /fleet`](#get-fleet)'s `away`, as soon as the node has judged the order; how far it gets is read there.
+Tell any node through any other. [Restarting or draining a node](../guides/fleet.md#restarting-or-draining-a-node) says what the first two do and when they are refused; `crewlet fleet restart`, `drain` and `start` are clients. The answer is `202` with the node's entry in [`GET /fleet`](#get-fleet)'s `away`, as soon as the node has judged the order; how far it gets is read there.
 
 | Parameter | |
 |---|---|
 | `confirm` | The node id again |
-| `mode` | What a restart's next start runs as, for that start alone: `normal`, `maintenance` or `seal` ([the three modes](../guides/retention.md#the-three-modes)). Left out, what its command line says |
+| `mode` | What the next start runs as, for that start alone: `normal`, `maintenance` or `seal` ([the three modes](../guides/retention.md#the-three-modes)). Left out, what its command line says |
 | `now` | Don't wait: turns still running are ended, and run again by the next holder of each seat |
 | `force` | Go although another node is away, the broker needs this one, or it wouldn't start again, or although none of that could be told |
 
 Asked again of a node that does it already, an order changes `mode`, `now` and `force` and nothing else. A drained node can be told to restart.
 
-A restart of a node [whose engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run) starts the next one at once. Nothing holds that up, so `now` and `force` change nothing, and a `mode` left out stays the one the node was last asked for.
+**A start** is for a node [whose engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run): the next one is started at once, and a `mode` left out is the one the node was last asked for. Nothing holds that up, so there is nothing to hurry or to force. An engine that runs is left as it is, since it may have come back by itself after you looked, and a node that is starting, or down for a restart, goes on. A restart starts an engine that can't run as well, and ends one that does.
 
-**Both take `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). Every refusal carries `detail` and `hint`, and one that `force` gets past carries `"actions": ["wait", "force"]` too:
+**All three take `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). Every refusal carries `detail` and `hint`, and one that `force` gets past carries `"actions": ["wait", "force"]` too:
 
 | Status | `error` | When |
 |---|---|---|
 | `400` | `confirm_required` | `?confirm=` does not repeat the node id |
-| `400` | `node_order_invalid` | The name is no node id, the mode is none a node runs in, or a drain was given one |
-| `404` | `node_not_running` | No process answers for the node. Where its engine failed and something else starts it again, `detail` says so |
+| `400` | `node_order_invalid` | The name is no node id, the mode is none a node runs in, a drain was given one, or a start `now` or `force` |
+| `404` | `node_not_running` | No process answers for the node. Where it is down for a restart, or its engine failed and something else starts it again, `detail` says so |
 | `409` | `nodes_away` | Another node is restarting, draining, drained or stopping |
 | `409` | `node_needed` | The broker would lose its majority with the node, or messages that another member's copy lacks |
 | `409` | `node_would_not_start` | The node [wouldn't start again](cli.md#checking-a-start): `detail` says what is wrong, and which release says so where another one is installed by now |
 | `409` | `node_starting` | The node has not finished starting |
-| `409` | `node_restarting` | A drain of a node that is restarting, or whose engine can't run |
+| `409` | `node_restarting` | A drain or a start of a node that is restarting, or a drain of one whose engine can't run |
+| `409` | `node_running` | A start of a node whose engine runs: nothing was done |
+| `409` | `node_drained` | A start of a node that was told to drain: its engine runs, and only a restart has it take work again |
 | `409` | `node_stopping` | The node's own machine is stopping it |
 | `409` | `node_restarted` | The node restarted while it was asked: nothing was done |
 | `503` | `node_undecided` | Who else is away, what the broker needs, or whether the node would start again could not be told: nothing was done |

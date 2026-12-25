@@ -147,13 +147,17 @@ var (
 	ada     = iam.Actor{Name: "ada", Kind: iam.ActorHuman, OperatorID: "op-1"}
 	restart = NodeOrder{Op: NodeRestart, By: ada}
 	drain   = NodeOrder{Op: NodeDrain, By: ada}
+	start   = NodeOrder{Op: NodeStart, By: ada}
 )
 
 // A NODE JUDGES WHAT IT IS TOLD BY WHAT IT IS DOING: a restart takes over a drain, no
-// order takes a restart or a stop back, and one node goes at a time unless it is forced.
+// order takes a restart or a stop back, one node goes at a time unless it is forced, and a
+// start does nothing to an engine that runs, whatever else holds of the fleet. Whoever starts a
+// drained node reads that it goes on taking no work.
 //
 // Mutation: take any of these orders, refuse the ones a node takes, or judge one it does
-// already; have a drain judged by the next start, or say who is away before what is wrong.
+// already; have a drain judged by the next start, or say who is away before what is wrong;
+// take a start for a restart; say of a drained node only that it runs.
 func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 	t.Parallel()
 	with := func(o NodeOrder, change func(*NodeOrder)) NodeOrder {
@@ -200,9 +204,21 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 		}, restart, &WouldNotStart{}, ""},
 		"a forced restart it wouldn't come back from": {broken, forced(restart), nil, coord.AwayRestart},
 		"a drain of a node that wouldn't start again": {broken, drain, nil, coord.AwayDrain},
-		"a mode nobody knows":                         {nil, with(restart, func(o *NodeOrder) { o.Mode = "asleep" }), ErrInvalidNodeOrder, ""},
-		"a drain in a mode":                           {nil, with(drain, func(o *NodeOrder) { o.Mode = statelog.ModeSeal }), ErrInvalidNodeOrder, ""},
-		"no order at all":                             {nil, NodeOrder{Op: "explode"}, ErrInvalidNodeOrder, ""},
+		"a start of a node at work":                   {nil, start, ErrNodeRunning, ""},
+		"a start of a drained node": {func(t *testing.T, _ *toldFleet, e *Engine) { mustTake(t, e, drain) }, start,
+			ErrNodeDrained, coord.AwayDrain},
+		"a start of a node that restarts": {func(t *testing.T, _ *toldFleet, e *Engine) { mustTake(t, e, restart) }, start,
+			ErrNodeRestarting, coord.AwayRestart},
+		"a start of a node that is stopped": {func(_ *testing.T, _ *toldFleet, e *Engine) { e.StopInstead() }, start,
+			ErrNodeStopping, ""},
+		"a start beside a drained node": {otherAway, start, ErrNodeRunning, ""},
+		"a start in a mode, of a node at work": {nil, with(start, func(o *NodeOrder) { o.Mode = statelog.ModeSeal }),
+			ErrNodeRunning, ""},
+		"a hurried start":     {nil, with(start, func(o *NodeOrder) { o.Now = true }), ErrInvalidNodeOrder, ""},
+		"a forced start":      {nil, forced(start), ErrInvalidNodeOrder, ""},
+		"a mode nobody knows": {nil, with(restart, func(o *NodeOrder) { o.Mode = "asleep" }), ErrInvalidNodeOrder, ""},
+		"a drain in a mode":   {nil, with(drain, func(o *NodeOrder) { o.Mode = statelog.ModeSeal }), ErrInvalidNodeOrder, ""},
+		"no order at all":     {nil, NodeOrder{Op: "explode"}, ErrInvalidNodeOrder, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -274,16 +290,36 @@ func mustTake(t *testing.T, e *Engine, order NodeOrder) {
 }
 
 // A NODE THAT HASN'T STARTED IS TOLD NOTHING, or the start would take the order for its
-// own: its mode is forgotten and its entry ended as the node comes up.
+// own: its mode is forgotten and its entry ended as the node comes up. To start is what it
+// does already, unless it is to be in another mode or is being stopped.
 //
-// Mutation: take orders from the first moment.
+// Mutation: take orders from the first moment; refuse a start, or take one in any mode; say
+// that a node which is being stopped starts.
 func TestANodeThatStartsTakesNoOrder(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newToldFleet()
+		before := awayOn(t, f.record, "node-a", "0")
+		before.put(ordered("node-a", "0", coord.AwayRestart))
+		synctest.Wait()
+		before.halt()
+		if err := before.leave(t.Context()); err != nil {
+			t.Fatal(err)
+		}
 		e := f.node(t, "node-a", "1", nil)
-		if _, err := e.orderSelf(t.Context(), restart, "node-a"); !errors.Is(err, ErrNodeStarting) {
-			t.Fatalf("a node that is starting answered %v", err)
+		for _, order := range []NodeOrder{restart, drain, {Op: NodeStart, Mode: statelog.ModeSeal, By: ada}} {
+			if _, err := e.orderSelf(t.Context(), order, "node-a"); !errors.Is(err, ErrNodeStarting) {
+				t.Errorf("a node that is starting answered %+v with %v", order, err)
+			}
+		}
+		if entry, err := e.orderSelf(t.Context(), start, "node-a"); err != nil || entry.State != coord.AwayStarting ||
+			entry.Boot != "node-a:1" {
+			t.Errorf("a node that is starting answered a start with %+v (%v), want that it does", entry, err)
+		}
+		stopped := f.node(t, "node-b", "1", nil)
+		stopped.StopInstead()
+		if _, err := stopped.orderSelf(t.Context(), start, "node-b"); !errors.Is(err, ErrNodeStopping) {
+			t.Errorf("one that is stopped as it starts answered a start with %v", err)
 		}
 		e.takeOrders(t.Context())
 		mustTake(t, e, restart)

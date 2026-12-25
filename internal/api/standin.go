@@ -30,8 +30,8 @@ type EngineFailed struct {
 // administrator orders: see [engine.FailedNode].
 type FailedNode interface {
 	Order(ctx context.Context, order engine.NodeOrder) (engine.AwayNode, error)
-	// RestartAsked is closed once it was told to restart, whoever told it.
-	RestartAsked() <-chan struct{}
+	// StartAsked is closed once it was told to start its engine, whoever told it.
+	StartAsked() <-chan struct{}
 }
 
 // failedEngine is the engine a [Boot] stands in for.
@@ -40,11 +40,11 @@ type failedEngine struct {
 	// version is the release that failed, not this process's own, which may be the one
 	// before it.
 	version string
-	// why is its error, told to whoever admin says is an administrator. That one may have the
-	// next engine started as well, which node does.
-	why   string
-	admin func(*http.Request) (iam.Principal, bool)
-	node  FailedNode
+	// why is its error, told to admins alone. They may have the next engine started as well,
+	// which node does.
+	why    string
+	admins auth.NodeAdmins
+	node   FailedNode
 }
 
 // NewStandIn is the boot surface of node, whose engine can't run, until the next is started
@@ -54,19 +54,19 @@ func NewStandIn(bootstrap *config.Bootstrap, nodeID string, failed engineparent.
 		EngineFailed: EngineFailed{Tries: failed.Tries, Since: failed.Since.UTC(), NextTry: failed.Next.UTC()},
 		version:      cmp.Or(failed.Version, version.String()),
 		why:          failed.Error,
-		admin:        auth.NodeAdmin(bootstrap),
+		admins:       auth.NodeAdminsOf(bootstrap),
 		node:         node,
 	})
 }
 
-// failing is the engine this stands in for, nil on a node whose engine starts: one that was
-// told to restart is starting, and what the last engine failed at may be over.
+// failing is the engine this stands in for, nil on a node whose engine starts: what the last
+// one failed at may be over once somebody has the next started.
 func (b *Boot) failing() *failedEngine {
 	if b.failed == nil {
 		return nil
 	}
 	select {
-	case <-b.failed.node.RestartAsked():
+	case <-b.failed.node.StartAsked():
 		return nil
 	default:
 		return b.failed
@@ -86,12 +86,12 @@ func (b *Boot) mountOrders(mux *http.ServeMux) {
 func (b *Boot) serveNodeOrder(w http.ResponseWriter, r *http.Request, op engine.NodeOp) {
 	failed := b.failing()
 	if failed == nil || b.stopping.Load() || r.PathValue("node") != b.node {
-		b.refuse(w, r)
+		b.refuse(w, r, true)
 		return
 	}
-	caller, admin := failed.admin(r)
+	caller, admin := failed.admins.Caller(r)
 	if !admin {
-		b.refuse(w, r)
+		b.refuse(w, r, true)
 		return
 	}
 	node, order, ok := nodeOrdered(w, r, op)
@@ -111,23 +111,22 @@ func (e *failedEngine) retryAfter() time.Duration { return max(time.Until(e.Next
 func (e *failedEngine) refusal(node string, r *http.Request) httpjson.Detail {
 	why := "why the engine failed is in this node's log, and in this answer to a token of the node's own " +
 		"(api.auth.tokens) that holds admin"
-	if _, admin := e.admin(r); admin {
+	if _, admin := e.admins.Caller(r); admin {
 		why = e.why
 	}
 	return httpjson.Detail{
 		"detail": why,
 		"hint": fmt.Sprintf("the engine has failed %s since %s. It is started again at %s, or at once when an "+
-			"administrator restarts the node (`crewlet fleet restart %s`)", words.Count(e.Tries, "time", "times"),
+			"administrator has it started (`crewlet fleet start %s`)", words.Count(e.Tries, "time", "times"),
 			e.Since.Format(time.RFC3339), e.NextTry.Format(time.RFC3339), node),
 		"failed": e.EngineFailed,
 	}
 }
 
-// page is what a person who opens the dashboard is told of it.
-func (e *failedEngine) page() []string {
-	return []string{"Its engine has failed " + words.Count(e.Tries, "time", "times") + ". The next try is in " +
-		spoken(time.Until(e.NextTry)) + ", and this page opens by itself once one works.",
-		"The server's log says why."}
+// says is what a person who opens the dashboard is told of it, whoever they are.
+func (e *failedEngine) says() string {
+	return "Its engine has failed " + words.Count(e.Tries, "time", "times") + ". The next try is in " +
+		spoken(time.Until(e.NextTry)) + ", and this page opens by itself once one works."
 }
 
 // pageAsks is how long that page waits before it asks again: never into the moment the

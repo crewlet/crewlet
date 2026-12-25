@@ -18,7 +18,7 @@ import (
 
 // runCaretaker is `crewlet caretaker`, which answers for a node from an engine that failed
 // to the next one: until its parent process lets it go ([engineparent]), or somebody has the
-// node restarted. told is what that one says of the engine.
+// next one started. told is what that one says of the engine.
 //
 // IT HOLDS NOTHING ANYBODY WAITS FOR but the node's claim: no store, no member of the broker,
 // no presence. So a command that works while the engine is down works beside it, and no peer
@@ -45,8 +45,8 @@ func runCaretaker(args []string, told io.Reader, stderr io.Writer, bind bindFunc
 		// Each empty where nothing answers there.
 		"addr", c.listeners.api.addr(), "public_addr", c.listeners.public.addr(),
 		"artifacts_addr", c.listeners.artifacts.addr(),
-		"detail", "this node's engine can't run. It is started again by itself, or at once when the node is "+
-			"told to restart; until then /health and /ready answer 503 engine_failed, and so does every "+
+		"detail", "this node's engine can't run. It is started again by itself, or at once when somebody "+
+			"has it started; until then /health and /ready answer 503 engine_failed, and so does every "+
 			"route the node serves")
 	if err != nil {
 		log.Warn("engine_failure_not_answered", "error", err.Error(),
@@ -54,18 +54,18 @@ func runCaretaker(args []string, told io.Reader, stderr io.Writer, bind bindFunc
 	}
 	select {
 	case <-ctx.Done():
-	case <-c.restartAsked():
+	case <-c.startAsked():
 	}
-	restarts := false
+	asked := false
 	select {
 	case <-parent.Stopped():
 		c.leave(starts())
 	default:
 		// NOT BY A SIGNAL OF ITS OWN, which whoever stops the node sent its parent too.
-		restarts = ctx.Err() == nil
-		c.leave(restarts)
+		asked = ctx.Err() == nil
+		c.leave(asked)
 	}
-	if !restarts {
+	if !asked {
 		return nil
 	}
 	return parent.Again()
@@ -87,12 +87,12 @@ type caretaker struct {
 	ends []func()
 }
 
-// restartAsked is closed once the node was told to restart.
-func (c *caretaker) restartAsked() <-chan struct{} {
+// startAsked is closed once the node was told to start its engine.
+func (c *caretaker) startAsked() <-chan struct{} {
 	if c.node == nil {
 		return nil
 	}
-	return c.node.RestartAsked()
+	return c.node.StartAsked()
 }
 
 // leave ends it. starts is whether the engine is started now, rather than the node stopped.
