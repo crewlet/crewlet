@@ -232,11 +232,11 @@ func TestAFrameStartsNoProgramButCat(t *testing.T) {
 	}
 }
 
-// WHAT NO COMMAND COULD BE HANDED IS AN ERROR THAT NAMES THE VARIABLE, never a
+// A VARIABLE NOT EVERY BOX'S SHELL HANDS ON IS AN ERROR THAT NAMES IT, never a
 // command run without it, and never says its value.
 //
 // Mutation: leave the variable out and go on.
-func TestAVariableNoCommandCouldBeHandedIsRefusedByName(t *testing.T) {
+func TestAVariableNotEveryBoxHandsOnIsRefusedByName(t *testing.T) {
 	t.Parallel()
 	for name, value := range map[string]string{"npm_config_//registry.example.com/:_authToken": "s3cret",
 		"A-B": "s3cret", "1ST": "s3cret", "": "s3cret", "UID": "s3cret", "NUL": "s3cret\x00"} {
@@ -248,10 +248,12 @@ func TestAVariableNoCommandCouldBeHandedIsRefusedByName(t *testing.T) {
 }
 
 // A LAUNCH WHOSE ENVIRONMENT COULD NOT BE HANDED OVER ENDS BEFORE ANY BOX: a stored
-// company may carry a name that its next save is refused for.
+// company may carry a name that its next save is refused for. IT IS THE CONFIGURATION'S
+// FAULT, for a run and for a check, so whoever starts it again and again stops and says
+// so to a person.
 //
-// Mutation: launch without the variable.
-func TestALaunchWithAVariableNoCommandCouldBeHandedMakesNoBox(t *testing.T) {
+// Mutations, each red: launch, or check, without the variable; leave the fault unnamed.
+func TestALaunchWithAVariableNotEveryBoxHandsOnMakesNoBox(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
 	req := launchReq("t1")
@@ -259,6 +261,16 @@ func TestALaunchWithAVariableNoCommandCouldBeHandedMakesNoBox(t *testing.T) {
 	_, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
 	if !errors.Is(err, errUnhandable) || !strings.Contains(err.Error(), "A-B") {
 		t.Errorf("Launch = %v, want it refused naming A-B", err)
+	}
+	if why, _ := WhyOf(err); why != WhyConfiguration {
+		t.Errorf("the launch fails for %q, want the configuration", why)
+	}
+	for name, value := range map[string]string{"A-B": "x", "NUL": "x\x00"} {
+		_, err = rig.manager.AcquireBox(t.Context(), Spec{Check: "c1", Placement: Container,
+			Env: map[string]string{name: value}}, nil)
+		if why, _ := WhyOf(err); !errors.Is(err, errUnhandable) || why != WhyConfiguration {
+			t.Errorf("a check's box with %s = %v for %q, want it refused as the configuration's fault", name, err, why)
+		}
 	}
 	if box := rig.provider.Box("box-1"); box != nil {
 		t.Errorf("a box was made for a launch that could not run in it")

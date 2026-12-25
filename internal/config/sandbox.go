@@ -1098,7 +1098,7 @@ func (c *Company) eachBoxEnv(visit func(path Path, env map[string]string)) {
 	}
 }
 
-// validateBoxEnvNames refuses a name no command of a box could be handed
+// validateBoxEnvNames refuses a name that not every box's shell hands on
 // ([envref.Exported]) in every env a box's is assembled from, an entry's own
 // (`providers.llm.<key>.env`) among them.
 //

@@ -86,20 +86,21 @@ func exports(env map[string]string) (string, error) {
 }
 
 // errUnhandable is an environment some box's shell would not hand on as it is.
-var errUnhandable = errors.New("sandbox: a variable no command in a box could be handed")
+var errUnhandable = errors.New("sandbox: a variable not every box's shell hands on")
 
 // handable refuses a variable of env that not every cell hands every command as it
 // is, naming it and never its value: one rule for all three, so a seat's run does
-// not depend on the box it lands in.
+// not depend on the box it lands in. THE CONFIGURATION'S FAULT ([WhyConfiguration]),
+// which no later try heals.
 func handable(env map[string]string) error {
 	for _, name := range slices.Sorted(maps.Keys(env)) {
 		if why := envref.Exported(name); why != "" {
-			return fmt.Errorf("%w: %q %s. Rename it, or write what reads it a file with a setup step's `files`",
-				errUnhandable, name, why)
+			return Because(WhyConfiguration, fmt.Errorf("%w: %q %s. Rename it, or write what reads it a file with "+
+				"a setup step's `files`", errUnhandable, name, why))
 		}
 		if strings.IndexByte(env[name], 0) >= 0 {
-			return fmt.Errorf("%w: %s holds a NUL byte, which no environment carries. Write it as a file with a "+
-				"setup step's `files`, or store it encoded", errUnhandable, name)
+			return Because(WhyConfiguration, fmt.Errorf("%w: %s holds a NUL byte, which no environment carries. "+
+				"Write it as a file with a setup step's `files`, or store it encoded", errUnhandable, name))
 		}
 	}
 	return nil

@@ -80,15 +80,15 @@ var shellNames = map[string]bool{
 	"RANDOM": true, "SECONDS": true, "SHELLOPTS": true, "SHLVL": true, "SRANDOM": true, "UID": true, "_": true,
 }
 
-// Exported is why no command of a box could be handed a variable called name, for
-// a person to read, and "" where every one can: a box's commands run in its
-// image's sh, and what one shell drops another keeps, so a name is judged by all.
+// Exported is why not every box's shell hands on a variable called name, for a person
+// to read, and "" where each does: a box's commands run in its image's sh, and what
+// one shell drops another keeps, so a name is judged by all.
 func Exported(name string) string {
 	switch {
 	case !ValidName(name):
-		return "is not a name a shell exports (letters, digits and underscores, not starting with a digit)"
+		return "is not a name every shell exports (letters, digits and underscores, not starting with a digit)"
 	case shellNames[name]:
-		return "is a variable the shell keeps for itself, so no command would see the value set here"
+		return "is a variable bash or dash keeps for itself, so a command in some boxes would not see the value set here"
 	}
 	return ""
 }

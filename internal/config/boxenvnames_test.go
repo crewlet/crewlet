@@ -8,13 +8,13 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 )
 
-// A NAME NO COMMAND IN A BOX COULD BE HANDED IS REFUSED ON SAVING, in every env a box
+// A NAME NOT EVERY BOX'S SHELL HANDS ON IS REFUSED ON SAVING, in every env a box
 // is given, and a stored company that carries one is applied all the same and
 // warned about it, by its seat and the variable: an update of the engine never
 // takes a company down over one.
 //
 // Mutation: hold the rule on a company applied, or skip one of the envs.
-func TestABoxsVariableNoCommandCouldBeHandedIsAnAdmissionRule(t *testing.T) {
+func TestAVariableNotEveryBoxHandsOnIsAnAdmissionRule(t *testing.T) {
 	t.Parallel()
 	const doc = `
 name: Acme
@@ -43,7 +43,7 @@ roles:
           env: {UID: x}
 `
 	if _, err := config.ParseCompany([]byte(doc)); err == nil {
-		t.Fatal("a submitted company with names no command could be handed was accepted")
+		t.Fatal("a submitted company with names not every box hands on was accepted")
 	}
 	cfg, err := config.ParseCompanyDocument([]byte(doc))
 	if err != nil {
