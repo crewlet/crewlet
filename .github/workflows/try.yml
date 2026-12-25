@@ -15,8 +15,12 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'suite ./internal/engine'
-          - 'hist 3000315'
+          - 'suite ./internal/statelog ./internal/engine'
+          - 'brkset o-over-unset o-later-counts v-late-unsaid'
+          - 'brkset v-own-rows-only v-old-generation-stays v-evictions-unasked'
+          - 'brkset v-gave-up-asked v-latest-view v-names-known'
+          - 'brkset v-names-nobody v-names-itself v-goes-on-unasked'
+          - 'brkset f-evictions-as-the-copy f-through-unsaid f-start-asks-on-this-log'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 8ecddf3108f29db43a67388a79c7c2dd8e7b51cf
+          ref: 9a9e33b3425700435f1a6357a2f0416cfa69aef5
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

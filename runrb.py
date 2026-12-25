@@ -252,7 +252,7 @@ B('f-start-is-empty','internal/statelog/replaced.go','return h.Seq == 0 && h.Gen
 B('f-start-asks-on-this-log','internal/statelog/replaced.go','(live || r.Held.nothing())','r.Held.nothing()','./internal/chatlet ./internal/statelog','.'),
 B('f-any-node-whatever-is-lost','internal/statelog/replaced.go','err != nil || f != nil && !f.Differs() {','err != nil || f != nil {','./internal/chatlet ./internal/statelog','.'),
 B('f-any-node-never','internal/statelog/replaced.go','\tif newest.rec.gen > part.rec.gen {','\tif false {','./internal/chatlet ./internal/statelog','.'),
-B('v-late-unsaid','internal/worklet/reanchor.go','\tif f.Discards {','\tif false {','./internal/engine','TestARestoredLog|TestAReanchor|Discard'),
+B('v-late-unsaid','internal/worklet/reanchor.go','\tif f.Discards {','\tif false {','./internal/engine','TestARestoredReanchorOver|TestAnEvictedNodeGivesUp'),
 B('f-unnamed-holder','internal/statelog/replaced.go',' || node == "" // a record can name no writer\n','\n','./internal/chatlet ./internal/statelog','.'),
 B('v-own-rows-only','internal/statelog/tail.go','\tif in.Followed != nil && in.Followed.Another {\n\t\treturn','\tif false {\n\t\treturn','./internal/chatlet ./internal/statelog','.'),
 B('v-old-generation-stays','internal/statelog/replaced.go','\t\t\t_, void := rows.voids(env.Gen, seq, d.NodeGate(env))','\t\t\tvoid := rows == nil','./internal/chatlet ./internal/statelog','.'),
