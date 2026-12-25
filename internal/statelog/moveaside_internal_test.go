@@ -7,8 +7,9 @@ import (
 
 // WHOEVER IS TOLD TO MOVE A DATABASE AWAY IS TOLD OF ITS `-wal`, in every alarm and every
 // stop: one left behind belongs to the old file and corrupts the new one.
+// Where evicting the node does as well, it is told what only that keeps.
 //
-// Mutation: say it in words of its own anywhere.
+// Mutations: say it in words of its own anywhere; offer the two as equal.
 func TestEveryTextThatMovesADatabaseNamesItsWAL(t *testing.T) {
 	t.Parallel()
 	texts := map[string]string{"the undecided stops": keepPeers}
@@ -23,6 +24,9 @@ func TestEveryTextThatMovesADatabaseNamesItsWAL(t *testing.T) {
 		named += strings.Count(text, MoveAside)
 		if rest := strings.ReplaceAll(text, MoveAside, ""); strings.Contains(rest, "replicated database aside") {
 			t.Errorf("%s moves the database and not its -wal: %q", where, text)
+		}
+		if strings.Contains(strings.ReplaceAll(text, EvictOrMoveAside, ""), "readmit it") {
+			t.Errorf("%s offers an eviction or a move without what the move gives up: %q", where, text)
 		}
 	}
 	if named < 3 {
