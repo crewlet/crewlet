@@ -150,19 +150,21 @@ type MeetSaid struct {
 }
 
 // MeetSpoken is what a message came to: its number, the members it went to,
-// those out of the meet with why, and whether it was the last the budget
-// allows, after which the engine closed the meet. Whether a member's run takes
-// it is decided later, on that member's node: one that cannot comes back to
-// the speaker as the engine's message in the meet.
+// those called and still to join, told of it as they do, those out of the meet
+// with why, and whether it was the last the budget allows, after which the
+// engine closed the meet. Whether a member's run takes it is decided later, on
+// that member's node: one that cannot comes back to the speaker as the engine's
+// message in the meet.
 type MeetSpoken struct {
 	Seq    int
 	To     []string
+	Called []string
 	Absent []MeetAbsent
 	Closed bool
 }
 
 // MeetAbsent is a member a message did not go to, being out of the meet, and
-// why.
+// why: never one still to join ([MeetSpoken.Called]).
 type MeetAbsent struct {
 	Seat   string      `json:"seat"`
 	Reason meet.Reason `json:"reason"`
@@ -761,21 +763,22 @@ func (t *speakInMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 			"read the meet before you say it again"+ifOffers(ctx, ReadMeetTool, ", with `"+ReadMeetTool+"`")+
 			"."), nil
 	}
-	answer := meetAnswer{Meet: id.String(), Sent: spoken.Seq, To: spoken.To, Absent: spoken.Absent}
+	answer := meetAnswer{Meet: id.String(), Sent: spoken.Seq, To: spoken.To, Called: spoken.Called,
+		Absent: spoken.Absent}
 	switch {
 	case spoken.Closed:
 		answer.Next = "Your message was delivered, and it spent the meet's budget, so Crewlet closed the " +
 			"meet: whoever called it writes the outcome where the work lives, citing it, with what is still open."
 		return answer.render(ctx, turn, SpeakInMeetTool)
 	case !argBool(args, "wait"):
-		answer.Next = "Your message is sent. An answer reaches you as a note at your next step" +
-			ifOffers(ctx, WaitInMeetTool, ", or now with `"+WaitInMeetTool+"`") + "."
+		answer.Next = "Your message is sent." + calledSaid(spoken.Called) + " An answer reaches you as a note at " +
+			"your next step" + ifOffers(ctx, WaitInMeetTool, ", or now with `"+WaitInMeetTool+"`") + "."
 		return answer.render(ctx, turn, SpeakInMeetTool)
 	}
 	heard, err := t.desk.Wait(ctx, turn, job, id, false, waitCallBound)
 	if err != nil {
-		answer.Next = "Your message is sent; the wait after it was not: " + meetRefusal(ctx, SpeakInMeetTool,
-			err, "").Output
+		answer.Next = "Your message is sent." + calledSaid(spoken.Called) + " The wait after it did not start: " +
+			meetRefusal(ctx, SpeakInMeetTool, err, "").Output
 		return answer.render(ctx, turn, SpeakInMeetTool)
 	}
 	answer.heard(ctx, heard)
@@ -788,12 +791,14 @@ func meetIDParam() map[string]any {
 }
 
 // meetAnswer is what `speak_in_meet`, `wait_in_meet` and `close_meet`
-// answer: the message sent, whom it went to and who is out of the meet, what
-// was heard, a close's answers, the seats still owing one, and what to do next.
+// answer: the message sent, whom it went to, who is still to join and who is
+// out of the meet, what was heard, a close's answers, the seats still owing
+// one, and what to do next.
 type meetAnswer struct {
 	Meet     string        `json:"meet_id"`
 	Sent     int           `json:"sent,omitempty"`
 	To       []string      `json:"to,omitempty"`
+	Called   []string      `json:"called,omitempty"`
 	Absent   []MeetAbsent  `json:"absent,omitempty"`
 	Ended    MeetWaitEnd   `json:"wait,omitempty"`
 	Messages []MeetMessage `json:"messages,omitempty"`
@@ -826,11 +831,26 @@ func owedSaid(owed []string) string {
 	if len(owed) == 0 {
 		return ""
 	}
-	said := make([]words.Said, len(owed))
-	for i, seat := range owed {
-		said[i] = words.Said(seat)
+	return " Not answered yet: " + membersSaid(owed) + "."
+}
+
+// calledSaid names the members still to join as a message was said, and that none
+// misses it, "" for none.
+func calledSaid(called []string) string {
+	if len(called) == 0 {
+		return ""
 	}
-	return " Not answered yet: " + words.And(said) + "."
+	return " Still to join, with a run starting for each: " + membersSaid(called) + ". Each is told of your " +
+		"message as it joins."
+}
+
+// membersSaid is keys in a sentence.
+func membersSaid(keys []string) string {
+	said := make([]words.Said, len(keys))
+	for i, key := range keys {
+		said[i] = words.Said(key)
+	}
+	return words.And(said)
 }
 
 // heardNext is what a run that heard messages does next: answer, or, where one of

@@ -131,7 +131,7 @@ func TestAnEndingGivesBackOnlyTheBoxItsRowNames(t *testing.T) {
 }
 
 // A HOME THAT ANSWERS THAT IT CANNOT BE CLEARED IS NOT TRIED FOR EVER: each such launch
-// counts, and at the bound the home goes and the turn starts in a new box. One whose cell
+// counts, and at the bound the turn starts in a new box beside it. One whose cell
 // did not answer counts nothing.
 //
 // Mutations: count no launch that failed to clear the home; count one that heard nothing.

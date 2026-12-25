@@ -1,6 +1,7 @@
 package builtin_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -208,6 +209,8 @@ type meetDesk struct {
 	asked  []string
 	// unheard is who did not get a leaving seat's reason.
 	unheard []string
+	// waitErr refuses a wait alone.
+	waitErr error
 }
 
 func (d *meetDesk) Leave(context.Context, *turnctx.Turn, string, uuid.UUID, string) ([]string, error) {
@@ -231,7 +234,7 @@ func (d *meetDesk) Wait(_ context.Context, _ *turnctx.Turn, _ string, _ uuid.UUI
 	bound time.Duration) (builtin.MeetHeard, error) {
 	d.waits = append(d.waits, park)
 	d.bounds = append(d.bounds, bound)
-	return d.heard, d.refuse
+	return d.heard, cmp.Or(d.waitErr, d.refuse)
 }
 
 func (d *meetDesk) Close(_ context.Context, _ *turnctx.Turn, _ string, _ uuid.UUID, _ string,
@@ -634,5 +637,44 @@ func TestASpokenMessageSaysWhomItWentToAndWhoIsOutOfTheMeet(t *testing.T) {
 	got, _ = meetTool(t, desk, builtin.SpeakInMeetTool).CallForTurn(ctx, turn, args)
 	if got.Failed || !strings.Contains(got.Output, "Crewlet closed the meet") {
 		t.Errorf("a send that spent the budget answered %q", got.Output)
+	}
+}
+
+// A MEMBER STILL TO JOIN IS NEVER ANSWERED AS ABSENT: its run is starting, and is told of the
+// message as it joins, so the answer lists it apart and, where the call does not wait to
+// hear it, says so in words. A speaker told that its colleague is out of the meet would
+// close it, or say everything again.
+//
+// Mutation: leave the called members out of the answer, or out of its words, and this
+// goes red.
+func TestASpokenMessageSaysWhoIsStillToJoin(t *testing.T) {
+	t.Parallel()
+	turn, _ := readerTurn(t)
+	turn.RunID = "0190f3a8-0000-7000-8000-0000000000a1"
+	ctx := tools.WithOffered(turnctx.WithJob(t.Context(), sweepJob), builtin.MeetToolNames())
+	starting := "Still to join, with a run starting for each: agent-ceo and agent-cto. Each is told of your message " +
+		"as it joins."
+	for name, tc := range map[string]struct {
+		desk *meetDesk
+		wait bool
+		says bool
+	}{
+		"without a wait":      {desk: &meetDesk{}, says: true},
+		"its wait refused":    {desk: &meetDesk{waitErr: errors.New("the record did not answer")}, wait: true, says: true},
+		"its wait heard them": {desk: &meetDesk{}, wait: true},
+	} {
+		tc.desk.spoken = builtin.MeetSpoken{Seq: 2, Called: []string{"agent-ceo", "agent-cto"}}
+		got, _ := meetTool(t, tc.desk, builtin.SpeakInMeetTool).CallForTurn(ctx, turn,
+			map[string]any{"meet_id": sweepMeet, "text": "Friday?", "wait": tc.wait})
+		var answer struct {
+			Called []string        `json:"called"`
+			Absent json.RawMessage `json:"absent"`
+			Next   string          `json:"next"`
+		}
+		if err := json.Unmarshal([]byte(got.Output), &answer); err != nil || got.Failed || answer.Absent != nil ||
+			!slices.Equal(answer.Called, []string{"agent-ceo", "agent-cto"}) ||
+			strings.Contains(answer.Next, starting) != tc.says {
+			t.Errorf("%s: a message two members are still to join for answered %q (%v)", name, got.Output, err)
+		}
 	}
 }

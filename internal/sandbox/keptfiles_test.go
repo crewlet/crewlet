@@ -69,14 +69,14 @@ func TestAKeptBoxsRecordIsReadBackWhole(t *testing.T) {
 		first.TakenBy, first.Gone, first.MemoryLaunch = "turn-2", executorkeep.BoxUnkept, "sha256:launch-1"
 		first.Past, first.Handed, first.Version = []string{"turn-0"}, "sealed-1", keptRecordVersion
 		first.Cut, first.MemoryNext = 1, "sha256:next-1"
-		first.GoneAt = at.Add(time.Minute)
+		first.GoneAt, first.TriedAt = at.Add(time.Minute), at.Add(2*time.Minute)
 		again := KeptBox{Box: "box-1", Seat: "seat-2", Handle: "ops", Turn: "turn-2", Harness: "hermes-agent",
 			Placement: Kubernetes, ImageID: "sha256:img-2", SetupKey: "key-2", Bytes: 2 << 30,
 			KeptAt: at.Add(time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at.Add(-2 * time.Hour)),
 			Removed: []string{".config/other/token"}, RemovedMore: 5, TakenBy: "turn-3",
 			Gone: executorkeep.BoxTaken, MemoryLaunch: "sha256:launch-2", Past: []string{"turn-0", "turn-1"},
 			Handed: "sealed-2", Version: keptRecordVersion, Cut: 2, MemoryNext: "sha256:next-2",
-			GoneAt: at.Add(2 * time.Hour)}
+			GoneAt: at.Add(2 * time.Hour), TriedAt: at.Add(3 * time.Hour)}
 		if unset := keptFieldsUnset(first); len(unset) != 0 {
 			t.Fatalf("the first keep leaves %v unset, so its round trip proves nothing", unset)
 		}
@@ -263,8 +263,9 @@ func TestAnIDThatIsAPathNamesNoRecord(t *testing.T) {
 }
 
 // RECORDS THAT CANNOT BE READ ARE AN ERROR, NEVER NONE: their boxes may be kept,
-// and a sweep answered "none" would reclaim every one. Mutation: answer none for
-// a directory or a record that cannot be read, and it goes red.
+// and a sweep answered "none" would reclaim every one. The others are answered beside it,
+// and the error says whose is missing. Mutations: answer none for a directory or a record
+// that cannot be read; leave the others, or the missing one's name, out.
 func TestRecordsThatCannotBeReadAreAnErrorNeverNone(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -277,8 +278,15 @@ func TestRecordsThatCannotBeReadAreAnErrorNeverNone(t *testing.T) {
 		if err := os.Chmod(record, 0); err != nil {
 			t.Fatal(err)
 		}
-		if records, err := files.List(t.Context()); err == nil {
-			t.Errorf("a record that could not be read was answered as %+v", records)
+		if err := files.Keep(t.Context(), keptRecord("box-2", "t2", time.Unix(0, 0))); err != nil {
+			t.Fatalf("Keep: %v", err)
+		}
+		records, err := files.List(t.Context())
+		if unreadOf(err, "box-1") == nil || unreadOf(err, "box-2") != nil {
+			t.Errorf("the list's error is %v; want it to say box-1's record is missing, and only that", err)
+		}
+		if len(records) != 1 || records[0].Box != "box-2" {
+			t.Errorf("the records beside one that could not be read are %+v, want box-2's", records)
 		}
 		if err := files.Tidy(t.Context()); err != nil {
 			t.Errorf("Tidy: %v", err)
@@ -293,7 +301,7 @@ func TestRecordsThatCannotBeReadAreAnErrorNeverNone(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, keptDir), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if records, err := files.List(t.Context()); err == nil {
+	if records, err := files.List(t.Context()); unreadOf(err, "box-3") == nil {
 		t.Errorf("records that could not be listed were answered as %+v", records)
 	}
 }
@@ -535,8 +543,9 @@ func TestABoxWhoseHomeLeftTheDiskIsFoundGone(t *testing.T) {
 // in a new box, counted `failed`, the kept one left as it was for whoever can
 // read the record next.
 //
-// Mutation: wait for the lock without a bound, and the case never ends; write
-// past a lock not held, and the record names a taker.
+// Mutations: wait for the lock without a bound, and the case never ends; write
+// past a lock not held, and the record names a taker; end the launch as for a
+// record that could not be written, and no turn of the conversation runs.
 func TestALaunchNeverWaitsOnAStuckRecord(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
