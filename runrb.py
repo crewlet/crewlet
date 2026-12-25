@@ -139,7 +139,20 @@ B('a-readmitted-one-writes-nothing',G,' && !gates.readmits(p.nodeID) {',' {',CH,
 B('what-a-reanchor-took-asked-of-the-clock','internal/statelog/standings.go','	if s.reanchors.tookOver(gate.seq, gate.at) {','	if false {',CH+' '+SP,CASES+'|TestWhatAReanchorTookOverIsReadAsTaken'),
 B('taken-over-by-its-sequence-alone','internal/statelog/reanchored.go','gate.Seq == seq && SameRecord(decodeInstant(gate.StoredAt), at)','gate.Seq == seq',SP,'TestWhatAReanchorTookOverIsReadAsTaken'),
 B('the-record-read-by-the-clock','internal/statelog/standings.go','	return read, err\n}\n','	return read || !s.cp.NewestAt.IsZero() && !gate.at.Truncate(identityResolution).After(s.cp.NewestAt), err\n}\n',CH+' '+SP,CASES+'|'+CORE),
+B('below-the-oldest-name-by-the-clock','internal/statelog/standings.go','	return read, err\n}\n',"""	var low int64
+	_ = s.db.Read(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, "SELECT position FROM statelog_consumed WHERE stream = ? AND gate = 0 ORDER BY position LIMIT 1", s.cp.At.Stream).Scan(&low)
+	})
+	if err == nil && !read && low > 0 && gate.seq < Unpack(s.cp.At.Stream, low).Seq && !gate.at.Truncate(identityResolution).After(s.cp.NewestAt) {
+		println("REACHED")
+		return true, nil
+	}
+	return read, err
+}
+""",CH,CASES+'|'+MODEL),
 B('back-by-what-the-rows-hold',A,'|| comesBack) {','|| held != nil) {',CH,CASES+'|'+MODEL),
+B('kept-names-cut-the-page','internal/statelog/consumed.go',"""			AND gate = 0
+		ORDER BY position LIMIT ?)`""","""		ORDER BY position LIMIT ?) AND gate = 0`""",SP,'TestTheSweep'),
 B('a-gates-name-is-swept','internal/statelog/consumed.go','gate: r.domain.NodeGate(rec.Envelope)}','gate: false && r.domain.NodeGate(rec.Envelope)}',CH+' '+SP,CASES+'|TestTheSweepKeepsTheNameOfEveryGate'),
 B('an-openers-name-is-swept','internal/statelog/consumed.go','name.gate = keeps && rec.Subject == opens','name.gate = false && keeps && rec.Subject == opens',CH+' '+SP,CASES+'|TestTheSweepKeepsTheNameOfEveryGate'),
 B('every-name-is-kept','internal/statelog/consumed.go','gate: r.domain.NodeGate(rec.Envelope)}','gate: true}',SP,'TestTheSweep'),
