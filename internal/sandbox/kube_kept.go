@@ -1320,19 +1320,17 @@ func (s *kubeClaims) wentAs(ctx context.Context, turn string) (executorkeep.BoxL
 	return cmp.Or(executorkeep.BoxLoss(kept.Loss), executorkeep.BoxUnkept), nil
 }
 
-// Forget deletes box's claim where its record is still box's (its turn and
-// its taker), at the version read and judged again on each write between: a
-// claim a take wrote since stays, as does a waiting one a launch dated since
-// ([KeptBox.TriedAt]), and one the pod of another launch of
-// the same taker owns by now. Every node's watch forgets alike, so only
-// one delete of a record as read wins, and none of a record taken since.
+// Forget deletes box's claim where its record is still box's (its turn and its
+// taker), at the version read and judged again on each write between: a claim a take
+// wrote since stays, as does a waiting one dated since ([KeptBox.TriedAt]) and one the
+// pod of another launch of the same taker owns by now. Every node's watch forgets
+// alike, so one delete of a record as read wins.
 //
-// WHY IT WENT IS WRITTEN FIRST ([kubeClaims.noteLoss]): box's reason, else a
-// home released with its session, not kept. The taker's own drop writes it (or
-// taken, where it has none and its box's end did not, [KeptBox.noted]) before
-// it looks for the claim, which may be gone already; any other writes it only
-// where the claim is still box's, and gives it back to taken where a take won
-// in between.
+// WHY IT WENT IS WRITTEN FIRST ([kubeClaims.noteLoss]): box's reason, else a home
+// released with its session, not kept. The taker's own drop writes it (or taken, where
+// it has none and its box's end did not, [KeptBox.noted]) before it looks for the claim,
+// which may be gone already; any other only where the claim is still box's, and gives it
+// back to taken, or to waiting, where a write won in between.
 func (s *kubeClaims) Forget(ctx context.Context, box KeptBox) error {
 	if box.TakenBy != "" && !box.noted {
 		s.noteEnd(ctx, box.Turn, cmp.Or(box.Gone, executorkeep.BoxTaken))
