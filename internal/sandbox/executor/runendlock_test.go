@@ -154,7 +154,7 @@ func TestAMuseCodeRunWhoseSettingsAreBackLeavesTheNextRunsAlone(t *testing.T) {
 	t.Parallel()
 	const own = `{"own":1}`
 	waits := func(file, forFile string) string {
-		return `echo x > "$HOME/` + file + `"; zw=0; while [ ! -e "$HOME/` + forFile + `" ] && [ "$zw" -lt 1200 ]; do sleep 0.05; zw=$((zw+1)); done`
+		return `echo x > "$HOME/` + file + `"; while [ ! -e "$HOME/` + forFile + `" ]; do sleep 0.05; done`
 	}
 	for how, end := range map[string]struct{ last, exits string }{
 		"ended by itself": {":", "0\n"}, "stopped": {"kill -s TERM $$", "143\n"},
