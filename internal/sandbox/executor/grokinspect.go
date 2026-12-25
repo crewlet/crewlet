@@ -47,15 +47,18 @@ func grokServersHeld(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRe
 	q := shellword.Quote
 	ask := "PATH=" + q(paths.BinDir()) + `:"$PATH"; export PATH; unset ` + strings.Join(grokSwitchesOff, " ") +
 		"; cd " + q(paths.Home) + " && exec grok inspect --json < /dev/null"
-	res, err := box.Exec(ctx, "sh -lc "+q(ask), sandbox.ExecOptions{Env: req.Env,
+	res, err := box.Exec(ctx, inLoginShell(ask), sandbox.ExecOptions{Env: req.Env,
 		TimeoutSec: harnessVersionWait.Seconds()})
 	if err != nil {
 		return fmt.Errorf("executor: asking the box's Grok Build which MCP servers it runs: %w", err)
 	}
-	// AN ANSWER THIS BUILD CANNOT READ refuses nothing (above): whether it
-	// failed or decoded to no list, the reading is simply absent.
+	// AN ANSWER THIS BUILD CANNOT READ refuses nothing (above), whether it
+	// failed or decoded to no list, and is said in the log.
 	var got grokInspected
-	if res.ExitCode != 0 || !decodesInspected(res.Stdout, &got) {
+	if said, _ := loginShellSaid(res.Stdout); res.ExitCode != 0 || !decodesInspected(said, &got) {
+		log.InfoContext(ctx, "grok_servers_not_read", "sandbox_id", box.ID(), "exit", res.ExitCode, "why",
+			"the box's Grok Build did not list its MCP servers in a form this build reads, so the run starts without "+
+				"comparing them")
 		return nil
 	}
 	listed := map[string]bool{}

@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -164,5 +165,67 @@ func TestTheLoginProfileNamedIsTheOneThatEndsTheShell(t *testing.T) {
 		if !strings.Contains(got, c.want) {
 			t.Errorf("%s: said %q, want %q in it", name, got, c.want)
 		}
+	}
+}
+
+// PrintingProfiles are login profiles that print, by what they print: what no read of a
+// box may take for its answer.
+var PrintingProfiles = map[string]string{
+	"a line":                     "echo welcome\n",
+	"no line end":                "printf hi\n",
+	"a release":                  "echo 'running 9.9.9 on 24.04 LTS'\n",
+	"as the shell ends":          "trap 'echo bye' EXIT\n",
+	"a release as it ends":       "trap 'echo 9.9.9' EXIT\n",
+	"no line end and as it ends": "printf hi; trap 'echo bye' EXIT\n",
+}
+
+// NO READ OF A BOX TAKES WHAT ITS LOGIN PROFILE PRINTS FOR THE ANSWER: each answers with a
+// profile that prints what it answers with a silent one.
+//
+// Mutation, red a row each: read an answer from the output's start.
+func TestNoGuardTakesWhatTheLoginProfilePrintsForItsAnswer(t *testing.T) {
+	t.Parallel()
+	// said is a read's whole answer, its error's words included.
+	type said struct{ answer, failed string }
+	of := func(answer any, err error) said {
+		s := said{answer: fmt.Sprintf("%+v", answer)}
+		if err != nil {
+			s.failed = err.Error()
+		}
+		return s
+	}
+	stand := func(t *testing.T, name, script string) sandbox.Sandbox {
+		t.Helper()
+		_, box, _ := memoryBox(t)
+		WriteHostProgram(t, PathsFor(box).BinDir()+"/"+name, "#!/bin/sh\n"+script)
+		return box
+	}
+	for name, r := range map[string]struct {
+		box  func(t *testing.T) sandbox.Sandbox
+		ask  func(ctx context.Context, box sandbox.Sandbox) said
+		want string
+	}{
+		"Grok Build's servers": {
+			box: func(t *testing.T) sandbox.Sandbox {
+				return stand(t, "grok", `echo '{"mcpServers":[{"name":"ours","source":{"type":"requirements","path":"/etc/other.toml"}}]}'`+"\n")
+			},
+			ask: func(ctx context.Context, box sandbox.Sandbox) said {
+				return of(nil, grokServersHeld(ctx, box, sandbox.RunRequest{}, PathsFor(box), []string{"ours"}, nil))
+			}, want: "/etc/other.toml"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := r.box(t)
+			silent := r.ask(t.Context(), box)
+			if !strings.Contains(silent.answer+silent.failed, r.want) {
+				t.Fatalf("the premise: under a silent profile the answer is %+v, want %q in it", silent, r.want)
+			}
+			for prints, profile := range PrintingProfiles {
+				put(t, box.Home(), ".profile", profile)
+				if got := r.ask(t.Context(), box); got != silent {
+					t.Errorf("a profile printing %s: the answer is %+v, want %+v", prints, got, silent)
+				}
+			}
+		})
 	}
 }
