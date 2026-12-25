@@ -213,8 +213,8 @@ type ReadmissionUnjudged struct {
 	Log string
 
 	// Behind is a log the fleet has re-anchored and this node hasn't applied
-	// yet ([statelog.ReanchorNotApplied], [statelog.ErrFloorAhead]): it read
-	// the bound, and the bound is in a generation this node doesn't hold.
+	// yet ([statelog.ReanchorNotApplied], [statelog.ErrFloorAhead]), and that the
+	// log doesn't show either: a trim or a restore took the record.
 	Behind bool
 
 	Err error
@@ -241,8 +241,8 @@ func (e *ReadmissionUnjudged) Tell() string {
 	}
 	if e.Behind {
 		return fmt.Sprintf("couldn't judge whether %s can be counted again on %s, "+
-			"because the fleet has re-anchored that log and this node hasn't "+
-			"applied it yet, so nothing was written", e.Node, e.Log)
+			"because the fleet has re-anchored that log, this node hasn't applied "+
+			"it yet and the log doesn't show it, so nothing was written", e.Node, e.Log)
 	}
 	return fmt.Sprintf("couldn't judge whether %s can be counted again on %s, "+
 		"because this node couldn't read that log's bound, so nothing was "+
@@ -257,12 +257,10 @@ func (e *ReadmissionUnjudged) Remedy() statelog.GateRemedy {
 		return statelog.GateRemedy{
 			Actions: []statelog.GateAction{statelog.GateRetrySameOp, statelog.GateOtherNode},
 			Detail: fmt.Sprintf("this node hasn't applied the fleet's re-anchor of %s "+
-				"yet, so it can't judge the readmission of %s there and wrote "+
-				"nothing: ask a node that has applied it, or ask here again once "+
-				"this node has. %s can't be that node while it's evicted. Where no other "+
-				"is left, %s can't be counted again before you re-anchor the log here, "+
-				"and that gives up what was written since the re-anchor this node hasn't "+
-				"applied, %s's records too", e.Log, e.Node, e.Node, e.Node, e.Node),
+				"yet, and finds no record of it on the log. So it can't judge the "+
+				"readmission of %s there and wrote nothing: ask a node that has applied "+
+				"it, or ask here again once this node has. Where no such node is left, "+
+				"evict those that are gone for good and re-anchor the log here first", e.Log, e.Node),
 		}
 	}
 	return statelog.GateRemedy{
