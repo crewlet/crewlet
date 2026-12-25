@@ -550,7 +550,7 @@ func TestACallThatReachedNobodyIsAnsweredClosed(t *testing.T) {
 			err = r.e.meets.Create(t.Context(), m)
 		}
 		if err == nil && reached {
-			_, err = r.e.joinMeetSeat(t.Context(), id, "other", meet.HowStarted, "", "run-2")
+			_, _, err = r.e.joinMeetSeat(t.Context(), id, "other", meet.HowStarted, "", "run-2")
 		}
 		if err != nil {
 			t.Fatalf("the meet: %v", err)

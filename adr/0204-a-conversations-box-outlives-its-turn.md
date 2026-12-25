@@ -112,7 +112,7 @@
   - `internal/sandbox.TestAHomeThatCannotBeGivenBackIsNotDeleted`
   - `internal/sandbox.TestABoxesEndOutwaitsAStoreThatIsAway`
   - `internal/sandbox.TestANoteOfATakenHomeLeavesTheDeleteHalfTheTeardown`
-  - `internal/sandbox.TestAFailedSetupsDropWritesTheTakenHomeOnce`
+  - `internal/sandbox.TestATakesDropWritesTheTakenHomeOnce`
   - `internal/sandbox.TestAHomeWhoseLastSetupIsUnknownEndsWithTheBoxThatTookIt`
   - `internal/sandbox.TestABoxWaitingOnThisNodeIsLetGoWhenItsConversationMovesToTheCluster`
   - `internal/sandbox.TestABoxKeptOnANodesDiskIsNotAskedOfTheCell`
@@ -284,10 +284,15 @@ from two nodes, so each take seals a text of its own, and a launch writes or giv
 back the record only as it last knew it. **The bound is three failed launches in
 a row** (`KeptBox.Cut`): one more in each take's own write, since an engine that
 dies in the launch writes nothing after it; taken off where nothing in the box
-failed the launch, which a home that answers that it cannot be cleared did, and gone once a job starts. At three the box is deleted and the next turn
-told (`unstartable`): a box no job starts in would hold its conversation for
-seven days. A relaunch in the box its own turn worked in is not this: that box
-holds a half-made setup over the turn's own job, and goes.
+failed the launch, which a home that answers that it cannot be cleared did, and
+gone once a job starts. **The count alone deletes nothing**: three launches fail
+as well on what every box would fail on, such as a registry that is down. At three
+the box waits and a new one is made beside it, since a box no job starts in would
+hold its conversation for seven days. Only a job started there, on record first,
+shows that the box was at fault: then it goes and the turn is told
+(`unstartable`). Where the new box fails too, the kept one is tried again. A
+relaunch in the box its own turn worked in is not this: that box holds a half-made
+setup over the turn's own job, and goes.
 
 **The record lies beside the boxes, never in the node's database.** Only the
 host whose disk holds a box has to agree that it is kept, and the record must

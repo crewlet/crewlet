@@ -46,8 +46,9 @@ func TestAnOrderReachesTheNodeItIsFor(t *testing.T) {
 	})
 }
 
-// A NODE NO PROCESS ANSWERS FOR IS SAID TO BE THAT, rather than asked and waited for:
-// one nobody has, and one that is gone and hasn't come back.
+// A NODE NO ENGINE RUNS ON IS SAID TO BE THAT, rather than asked and waited for: one nobody
+// has, one that is gone and hasn't come back, and one whose engine failed, for which only
+// what stands in for that one answers.
 //
 // Mutation: ask whatever process the record names.
 func TestANodeNothingRunsIsNotAsked(t *testing.T) {
@@ -57,10 +58,13 @@ func TestANodeNothingRunsIsNotAsked(t *testing.T) {
 		b := f.started(t, "node-b", nil)
 		gone := ordered("node-a", "1", coord.AwayRestart)
 		gone.State, gone.Until = coord.AwayGone, clockHere().DeadlineIn(returnWithin)
-		if _, landed, err := f.record.SetNodesAway(t.Context(), coord.NodesAway{Nodes: []coord.NodeAway{gone}}); err != nil || !landed {
+		failed := ordered("node-c", "1", coord.AwayRestart)
+		failed.State, failed.Until = coord.AwayFailed, clockHere().DeadlineIn(awayTTL)
+		failed.Failed = &coord.NodeFailure{Error: "no such key", Tries: 1, Since: failed.Since}
+		if _, landed, err := f.record.SetNodesAway(t.Context(), coord.NodesAway{Nodes: []coord.NodeAway{gone, failed}}); err != nil || !landed {
 			t.Fatal(landed, err)
 		}
-		for _, node := range []string{"node-a", "node-z"} {
+		for _, node := range []string{"node-a", "node-c", "node-z"} {
 			if _, err := b.FleetNodes().Order(t.Context(), node, restart); !errors.Is(err, ErrNodeNotRunning) {
 				t.Errorf("%s: %v, want it said not to run", node, err)
 			}

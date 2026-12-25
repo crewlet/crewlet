@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -32,8 +33,6 @@ type kubeFixture struct {
 	// start decides what a pod does once its Secret exists; nil marks it
 	// ready, as its kubelet does.
 	start func(pod corev1.Pod, secret corev1.Secret)
-	// budget is an engine's start budget (the cell's own where zero).
-	budget time.Duration
 	// uses is the fleet's store every engine of the fixture keeps its boxes'
 	// uses and counts in.
 	uses *memory.Fleet
@@ -69,9 +68,6 @@ func (f *kubeFixture) engineOf(t *testing.T, owner string, uses sandbox.KubeUses
 	boxes, err := sandbox.NewKubeBoxes(f.options(owner, uses))
 	if err != nil {
 		t.Fatalf("NewKubeBoxes: %v", err)
-	}
-	if f.budget != 0 {
-		sandbox.StartKubeBoxesWithin(boxes, f.budget)
 	}
 	return boxes
 }
@@ -448,7 +444,6 @@ func TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod(t *testing.T) {
 		said string
 	}{
 		"not ready within the budget": {func(f *kubeFixture) {
-			f.budget = 50 * time.Millisecond
 			f.start = func(corev1.Pod, corev1.Secret) {}
 		}, sandbox.WhyProviderUnavailable, "not ready within"},
 		"deleted while it starts": {func(f *kubeFixture) {
@@ -465,16 +460,17 @@ func TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newKube(t)
-			c.arm(f)
-			f.boxes = f.engine(t)
-			_, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-5"})
-			if why, _ := sandbox.WhyOf(err); why != c.why || !strings.Contains(err.Error(), c.said) {
-				t.Fatalf("Create = %v (%s), want %s saying %q", err, why, c.why, c.said)
-			}
-			if pods := f.cluster.Pods(); len(pods) != 0 {
-				t.Errorf("the failed start left pods %v", pods)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				f := newKube(t)
+				c.arm(f)
+				_, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-5"})
+				if why, _ := sandbox.WhyOf(err); why != c.why || !strings.Contains(err.Error(), c.said) {
+					t.Fatalf("Create = %v (%s), want %s saying %q", err, why, c.why, c.said)
+				}
+				if pods := f.cluster.Pods(); len(pods) != 0 {
+					t.Errorf("the failed start left pods %v", pods)
+				}
+			})
 		})
 	}
 	t.Run("ready behind an expired watch", func(t *testing.T) {

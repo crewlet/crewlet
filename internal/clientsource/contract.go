@@ -1065,6 +1065,7 @@ var contract = []Entry{
 	{"NODE_ORDER_TIMEOUT_MS", ReadScalar, "internal/api.TestTheDashboardWaitsPastAnOrderToANode"},
 	{"AWAY_REASONS", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeAwayIsDoing"},
 	{"AWAY_STATES", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeAwayIsDoing"},
+	{"AwayFailure", ReadInterface, "internal/api/queries.TestTheFleetSaysWhichNodesAreAway"},
 	{"AwayNode", ReadInterface, "internal/api/queries.TestTheFleetSaysWhichNodesAreAway"},
 	{"OBJECTS_STATES", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryObjectsState"},
 	{"OBJECT_FINDINGS", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryObjectFinding"},

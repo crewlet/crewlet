@@ -329,13 +329,13 @@ func TestAnEngineThatFailedIsFollowedByAnother(t *testing.T) {
 		t.Errorf("the next engine is started at %v, want 10 seconds after the failure, %v", next, want)
 	}
 	p.due()
-	p.line("let go")
+	p.line("let go, and the engine starts: true")
 	_, still, _ := p.caretaker("fails,old", "broker 2 is away [v2]", 2)
 	if !still.Equal(since) {
 		t.Errorf("after the second failure no engine has run since %v, want since the first, %v", still, since)
 	}
 	p.due()
-	p.line("let go")
+	p.line("let go, and the engine starts: true")
 	p.line("up %d below %d", &up, &below)
 	p.signal(syscall.SIGTERM)
 	p.line("stopping")
@@ -370,27 +370,35 @@ func TestANodeThatRanIsStartedAgain(t *testing.T) {
 	p := run(t, "ran")
 	_, first, _ := p.caretaker("ran", "no such file []", 1)
 	p.due()
-	p.line("let go")
+	p.line("let go, and the engine starts: true")
 	_, second, _ := p.caretaker("ran", "broker lost []", 1)
 	if second.Equal(first) {
 		t.Errorf("no engine has run since %v, though one ran after that", first)
 	}
 	p.due()
-	p.line("let go")
+	p.line("let go, and the engine starts: true")
 	p.line("up %d below %d", &up, &below)
 }
 
 // A STOP ENDS A NODE THAT WAITS, at once and as its engine ended: nothing runs that it
-// would have to wait for, and whatever stops the node reads that it had failed.
+// would have to wait for, and whatever stops the node reads that it had failed. Its caretaker
+// is told that no engine starts now, and takes the same from a parent that dies.
 //
-// Mutation: wait for the next engine first, or answer that all is well.
+// Mutation: wait for the next engine first, answer that all is well, or say of every end that
+// the engine starts.
 func TestAStopEndsANodeThatWaits(t *testing.T) {
 	t.Parallel()
 	p := run(t, "fails", "old", "once")
 	p.caretaker("fails,old", "broker 1 is away [v1]", 1)
 	p.signal(syscall.SIGTERM)
-	p.line("let go")
+	p.line("let go, and the engine starts: false")
 	p.endedWith(failing)
+
+	p = run(t, "fails", "old", "once")
+	p.caretaker("fails,old", "broker 1 is away [v1]", 1)
+	p.signal(syscall.SIGKILL)
+	p.line("let go, and the engine starts: false")
+	p.endedBy(syscall.SIGKILL)
 }
 
 // A CARETAKER THAT DOESN'T LET GO IS ENDED, and the next engine starts only then: it would
@@ -446,7 +454,7 @@ func TestAnEngineWhoseProgramIsMissingIsFollowedByAnother(t *testing.T) {
 	}
 	p.due()
 	if runtime.GOOS == "linux" {
-		p.line("let go")
+		p.line("let go, and the engine starts: true")
 	}
 	p.line("up %d below %d", &pid, &ppid)
 }

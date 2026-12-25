@@ -381,9 +381,10 @@ func judgeServers(w *decltype.World, f *decltype.File, out *serverWalk) {
 	for _, decl := range f.AST.Decls {
 		label := declLabel(decl)
 		// What the declaration does to Options values, for the assignment
-		// rule: every store it assigns, and whether it sets a limit anywhere.
-		var stores []serverSite
-		sized := false
+		// rule: every store it assigns, every one it takes away, and whether it
+		// sets a limit, or turns JetStream off, anywhere.
+		var stores, taken []serverSite
+		sized, off := false, false
 		ast.Inspect(decl, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.CompositeLit:
@@ -435,15 +436,18 @@ func judgeServers(w *decltype.World, f *decltype.File, out *serverWalk) {
 							}
 							judgeStore(made, label)
 						}
+						site := serverSite{file: f.Rel, line: line(sel), fn: label,
+							what: "it assigns a nats-server Options value's " + field +
+								" and sets no JetStreamMaxStore"}
 						switch {
 						case field == "JetStreamMaxStore":
 							sized = true
 						case field == "JetStream" && isFalse(value):
-							// Turns JetStream off.
+							off = true
+						case field == "StoreDir" && isEmpty(value):
+							taken = append(taken, site)
 						default:
-							stores = append(stores, serverSite{file: f.Rel, line: line(sel), fn: label,
-								what: "it assigns a nats-server Options value's " + field +
-									" and sets no JetStreamMaxStore"})
+							stores = append(stores, site)
 						}
 					case member.Kind == decltype.Field:
 						// A field of another type: a store of the module's own.
@@ -455,6 +459,11 @@ func judgeServers(w *decltype.World, f *decltype.File, out *serverWalk) {
 			}
 			return true
 		})
+		// A server with no directory keeps its store in nats-server's default one,
+		// unless its JetStream is off and it has none to keep.
+		if !off {
+			stores = append(stores, taken...)
+		}
 		switch {
 		case len(stores) > 0 && !sized:
 			out.hits = append(out.hits, stores...)
@@ -625,6 +634,15 @@ func isFalse(e ast.Expr) bool {
 	return ok && id.Name == "false"
 }
 
+// isEmpty reports whether e is the empty string, written out.
+func isEmpty(e ast.Expr) bool {
+	if e == nil {
+		return false
+	}
+	lit, ok := ast.Unparen(e).(*ast.BasicLit)
+	return ok && (lit.Value == `""` || lit.Value == "``")
+}
+
 // declLabel names the declaration a site sits in.
 func declLabel(decl ast.Decl) string {
 	switch d := decl.(type) {
@@ -745,6 +763,18 @@ func undeclaredAssignment(t *testing.T, opts *natsserver.Options) {
 
 func jetStreamTurnedOff(opts *natsserver.Options) {
 	opts.JetStream = false
+}
+
+func jetStreamAndItsStoreTakenAway(opts *natsserver.Options) {
+	opts.JetStream, opts.StoreDir = false, ""
+}
+
+func storeTakenAway(opts *natsserver.Options) {
+	opts.StoreDir = ""
+}
+
+func storeGivenWithJetStreamOff(opts *natsserver.Options) {
+	opts.JetStream, opts.StoreDir = false, "/var/lib/crewlet/stream"
 }
 
 func declaredAssignment(t *testing.T, opts *natsserver.Options) {
@@ -1054,6 +1084,8 @@ var (
 		"internal/a.elidedUndeclared",
 		// One statement, two stores.
 		"internal/a.undeclaredAssignment", "internal/a.undeclaredAssignment",
+		"internal/a.storeTakenAway",
+		"internal/a.storeGivenWithJetStreamOff",
 		"internal/a.viaTestHelper",
 		"internal/a.externalUndeclared",
 		"internal/a.undeclaredConfiguration",

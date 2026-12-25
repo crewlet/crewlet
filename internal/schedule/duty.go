@@ -16,8 +16,8 @@ import (
 // It is a CLAIM PER TICK, not a leader election: no term, quorum, failure
 // detector or step-down. A node that dies releases the duty by letting its lease
 // lapse, and the next node to tick takes it. A node told that a peer holds it
-// drops its window ([Scheduler.Tick]) and, on winning again, starts with a
-// catchup pass, whose claims the ledger refuses for what the peer fired.
+// drops its window ([Scheduler.Tick]) and, on winning again, starts at the mark
+// the peer left (package doc, "The mark").
 
 // dutyTTLTicks is how many missed ticks the duty survives.
 //
@@ -33,12 +33,10 @@ const dutyTTLTicks = 3
 // store traffic for nothing, since the duty works as well at 30 s as at 3 s.
 //
 // The ceiling on the same value matters more and cannot be enforced here: when
-// the holder dies the duty is unclaimable for up to one TTL, and a schedule
-// whose period is shorter can lose a fire (the successor's catchup replays only
-// the most recent missed fire). At the default 10 s tick the TTL is 30 s, half a
-// cron minute, so a dead holder costs one delayed fire that catchup makes up. A
-// tick raised toward MaxTick already accepts minute-scale latency, and the TTL
-// scales with it.
+// the holder dies the duty is unclaimable for up to one TTL, and every fire due
+// meanwhile goes out that late, which no schedule counts as missed. At the default 10 s tick the TTL
+// is 30 s, half a cron minute. A tick raised toward MaxTick already accepts
+// minute-scale latency, and the TTL scales with it.
 const dutyTTLFloor = 30 * time.Second
 
 // DutyTTL is the lease TTL a duty claim is made with, for a given tick

@@ -53,7 +53,8 @@ type Fleet struct {
 	meetWatchers map[uuid.UUID]map[*watcher[coord.MeetUpdate]]struct{}
 	follows      map[string]followEntry
 	chatReads    map[string]coord.ChatReadState
-	fires        map[string]map[string]uuid.UUID
+	fires        map[string]map[string]coord.FireClaim
+	fireMark     firesMark
 	custody      map[string]string
 	rebases      map[string]rebaseEntry
 	runs         map[string]coord.Record
@@ -336,7 +337,7 @@ func NewFleet() *Fleet {
 		meets:             map[uuid.UUID][]byte{},
 		follows:           map[string]followEntry{},
 		chatReads:         map[string]coord.ChatReadState{},
-		fires:             map[string]map[string]uuid.UUID{},
+		fires:             map[string]map[string]coord.FireClaim{},
 		custody:           map[string]string{},
 		rebases:           map[string]rebaseEntry{},
 		runs:              map[string]coord.Record{},
@@ -1105,34 +1106,54 @@ func (f *Fleet) toldOfMeet(id uuid.UUID, raw []byte) {
 // holds it.
 //
 // KEPT BY MINUTE, each minute's runners together, which is the shape the KV
-// backend's keys have and what lets [Fleet.FireMinuteClaimed] answer without
+// backend's keys have and what lets [Fleet.FireMinuteClaims] answer without
 // reading every claim.
-func (f *Fleet) ClaimFire(_ context.Context, minute, runner string, claim uuid.UUID, _ time.Time) (bool, error) {
-	if minute == "" || claim == uuid.Nil {
+func (f *Fleet) ClaimFire(_ context.Context, minute string, claim coord.FireClaim) (bool, error) {
+	if minute == "" || claim.ID == uuid.Nil {
 		return false, errors.New("coord/memory: a fire claim needs a minute and an id")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	runners := f.fires[minute]
-	if holder, taken := runners[runner]; taken {
-		return holder == claim, nil
+	if holder, taken := runners[claim.Runner]; taken {
+		ours := holder.HeldBy(claim)
+		if ours && claim.Open != nil {
+			holder.Open = claim.Open
+			runners[claim.Runner] = holder
+		}
+		return ours, nil
 	}
 	if runners == nil {
-		runners = map[string]uuid.UUID{}
+		runners = map[string]coord.FireClaim{}
 		f.fires[minute] = runners
 	}
-	runners[runner] = claim
+	claim.At = time.Time{} // no read answers it
+	runners[claim.Runner] = claim
 	return true, nil
 }
 
-// FireMinuteClaimed reports whether any runner, or none, holds the minute.
-func (f *Fleet) FireMinuteClaimed(_ context.Context, minute string) (bool, error) {
-	if minute == "" {
-		return false, errors.New("coord/memory: a fire minute read needs a minute")
+// FinishFire takes Open off the runner's claim, where claim holds it.
+func (f *Fleet) FinishFire(_ context.Context, minute, runner string, claim uuid.UUID) error {
+	if minute == "" || claim == uuid.Nil {
+		return errors.New("coord/memory: finishing a fire needs its minute and its claim's id")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.fires[minute]) > 0, nil
+	if held, ok := f.fires[minute][runner]; ok && held.ID == claim {
+		held.Open = nil
+		f.fires[minute][runner] = held
+	}
+	return nil
+}
+
+// FireMinuteClaims answers every claim on the minute, one of no runner for a skip.
+func (f *Fleet) FireMinuteClaims(_ context.Context, minute string) ([]coord.FireClaim, error) {
+	if minute == "" {
+		return nil, errors.New("coord/memory: a fire minute read needs a minute")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Collect(maps.Values(f.fires[minute])), nil
 }
 
 // ---- the custody claims ----------------------------------------------- //

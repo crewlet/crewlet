@@ -1074,6 +1074,37 @@ func TestAFreshArtefactShortOfADomainDoesNotSuppressATake(t *testing.T) {
 	}
 }
 
+// THE SAME HAZARD THE OTHER WAY ROUND, on the day a log is retired: every young
+// artefact names one log too many, which [statelog.Offer.Usable] refuses as
+// wholesale as one too few, so its age suppresses no take either.
+func TestAFreshArtefactNamingARetiredLogDoesNotSuppressATake(t *testing.T) {
+	t.Parallel()
+	h := newSnapHarness(t)
+	h.rebuildWith(24*time.Hour, probeDomain{}, secondDomain{})
+	before, err := h.snap.Take(t.Context())
+	if err != nil || len(before.Domains) != 2 {
+		t.Fatalf("the take before the upgrade = %+v, %v, want both logs named", before.Domains, err)
+	}
+
+	// Now the build registers the first alone, and stands where the artefact says
+	// on that one.
+	h.rebuildWith(24*time.Hour, probeDomain{})
+	h.clock = h.clock.Add(time.Minute)
+	after, err := h.snap.Take(t.Context())
+	if err != nil {
+		t.Fatalf("the first take after the upgrade = %v, want one: no joiner of this build adopts the "+
+			"artefact from before it", err)
+	}
+	if _, named := after.Domains[probeDomain{}.Name()]; !named || len(after.Domains) != 1 {
+		t.Errorf("the artefact taken after the upgrade names %v, want the one log this build runs", after.Domains)
+	}
+	// THE CONTROL: one naming that log and no other still suppresses, or this
+	// would disable the interval.
+	if _, err := h.snap.Take(t.Context()); !isRecentSkip(err) {
+		t.Errorf("a take beside that artefact = %v, want a recent skip", err)
+	}
+}
+
 func isRecentSkip(err error) bool {
 	reason, ok := statelog.Skipped(err)
 	return ok && reason == statelog.SkipRecent

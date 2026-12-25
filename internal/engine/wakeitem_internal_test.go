@@ -60,13 +60,13 @@ func joinedRecords(p *pub) map[uuid.UUID]types.AgentTurnJoined {
 // the run's seat gave it, or another of its runs with its work, says so.
 //
 // Mutation: seal wakes in the note's domain, drop the job from openWake's
-// check (wake-any-job), or leave Seq, Given, HandedOver or Brief out of the seal,
-// and this goes red.
+// check (wake-any-job), or leave Seq, MeetSince, Given, HandedOver or Brief out of
+// the seal, and this goes red.
 func TestAWakeOpensOnlyUnderItsOwnSealForItsTurnJobAndID(t *testing.T) {
 	t.Parallel()
 	runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet))
 	w := wakeAbout("w-1", "use staging, not production")
-	w.Meet, w.Seq, w.Given, w.HandedOver, w.Brief = "meet-1", 3, true, true, "Post the standup."
+	w.Meet, w.Seq, w.MeetSince, w.Given, w.HandedOver, w.Brief = "meet-1", 3, 5, true, true, "Post the standup."
 	sealed, err := runs.sealWake("run-1", "job-1", w)
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +74,8 @@ func TestAWakeOpensOnlyUnderItsOwnSealForItsTurnJobAndID(t *testing.T) {
 	got, ok := runs.openWake("run-1", "job-1", sealed)
 	if !ok || got.Text != w.Text || got.By != "bob" || !got.OwesAnswer || !slices.Equal(got.Keys, w.Keys) ||
 		got.Label.Source != provenance.SourceChatThread || got.Conversation != "chat:C1" ||
-		got.Meet != "meet-1" || got.Seq != 3 || !got.Given || !got.HandedOver || got.Brief != w.Brief {
+		got.Meet != "meet-1" || got.Seq != 3 || got.MeetSince != 5 || !got.Given || !got.HandedOver ||
+		got.Brief != w.Brief {
 		t.Fatalf("the wake opens as %+v, %v, want what was sealed", got, ok)
 	}
 	note, err := runs.seal("run-1", steer.Note{ID: "w-1", Text: "use staging, not production", By: "bob"})

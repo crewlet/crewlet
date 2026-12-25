@@ -1256,6 +1256,11 @@ func (u Usage) ScheduleRuns(ctx context.Context, q usage.ScheduleRunsQuery) (
 	return page.Runs, page.More, err
 }
 
+// ScheduleSkips counts the schedules' skipped fires, every node's.
+func (u Usage) ScheduleSkips(ctx context.Context, q usage.ScheduleSkipsQuery) ([]usage.ScheduleSkips, error) {
+	return call(ctx, u.r, opUsageScheduleSkips, nil, q)
+}
+
 // ScheduleHistory answers the newest rows of the schedules' history, every
 // node's, and whether there are more.
 func (u Usage) ScheduleHistory(ctx context.Context, q usage.ScheduleHistoryQuery) (

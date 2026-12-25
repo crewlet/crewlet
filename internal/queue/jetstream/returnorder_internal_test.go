@@ -3,8 +3,9 @@ package jetstream
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ import (
 // other answers to take first, so a pull sent straight behind the hand-back is
 // served ahead of it (#1259).
 //
-// Mutation: fetch without asking (awaitReturned), and the requests show it every
+// Mutation: fetch without waiting (awaitReturned), and the requests show it every
 // time, the order whenever the leader takes the pull first.
 func TestMailHandedBackComesBackFirst(t *testing.T) {
 	t.Parallel()
@@ -114,19 +115,18 @@ func TestMailHandedBackComesBackFirst(t *testing.T) {
 				t.Errorf("ran %v, want %v", got, tc.want)
 			}
 			// AND BY THE REQUESTS, whichever the leader happened to take first.
-			back, asked, naks := false, false, 0
+			back, naks := "", 0
 			for _, m := range sent() {
 				switch {
 				case strings.HasPrefix(m.Subject, "$JS.API.CONSUMER.MSG.NEXT."):
-					if back && !asked {
-						t.Error("a fetch followed a hand-back the leader had not been asked about")
+					if back != "" {
+						t.Error("a fetch followed a hand-back the leader had not confirmed")
 					}
-					back = false
 				case bytes.Equal(m.Data, server.AckNak):
-					back, asked = true, false
+					back = m.Reply
 					naks++
-				case bytes.Equal(m.Data, changesNothing) && m.Reply != "" && m.Reply != answersReply:
-					asked = true
+				case m.Subject == back:
+					back = ""
 				}
 			}
 			if naks == 0 {
@@ -137,7 +137,7 @@ func TestMailHandedBackComesBackFirst(t *testing.T) {
 }
 
 // watchRequests keeps what clients send the pair's consumer, in the order each sent
-// it: the answers to its deliveries, and the fetches.
+// it: the answers to its deliveries, the broker's replies to those, and the fetches.
 func watchRequests(t *testing.T, q *Queue, topic, group string) (sent func() []*nats.Msg) {
 	t.Helper()
 	stream, err := q.streamFor(t.Context(), topic)
@@ -151,7 +151,7 @@ func watchRequests(t *testing.T, q *Queue, topic, group string) (sent func() []*
 	t.Cleanup(conn.Close)
 	seen := make(chan *nats.Msg, 2*answersAhead)
 	on := stream + "." + consumerName(topic, group)
-	for _, subject := range []string{"$JS.ACK." + on + ".>", "$JS.API.CONSUMER.MSG.NEXT." + on} {
+	for _, subject := range []string{"$JS.ACK." + on + ".>", "$JS.API.CONSUMER.MSG.NEXT." + on, nats.InboxPrefix + ">"} {
 		if _, err := conn.ChanSubscribe(subject, seen); err != nil {
 			t.Fatalf("Subscribe: %v", err)
 		}
@@ -191,6 +191,12 @@ func keepAnswering(ctx context.Context, t *testing.T, q *Queue, topic, group str
 	}
 }
 
+// changesNothing is a progress report, and noSuchDelivery a stream sequence no
+// delivery has: the leader replies to one on the other and does nothing.
+var changesNothing = server.AckProgress
+
+const noSuchDelivery = math.MaxInt64
+
 const (
 	// answersAhead is enough to keep a leader busy for longer than a pull takes to
 	// reach it, replying to each.
@@ -198,55 +204,49 @@ const (
 	answersReply = "handback.answered"
 )
 
-// A FETCH WAITS FOR ITS HAND-BACK ONCE, AND NO LONGER THAN A STOP WAITS: a broker
-// that does not say it took one holds an inbox for that long, then is asked for
-// mail as before, and not about that hand-back again. One handed nothing back is
-// asked nothing.
+// A FETCH WAITS FOR EACH HAND-BACK ONCE, AND NO LONGER THAN A STOP WAITS: one nobody
+// takes holds an inbox for that long, then it is asked for mail as before. An
+// acknowledgement, and another inbox's hand-back, hold no fetch.
 //
-// Mutations: wait without a bound, and the call never returns; leave the consumer
-// marked (takeReturned), and every fetch waits again.
+// Mutations: wait without a bound, and the call never returns; leave the hand-back
+// unmarked, and every fetch waits again; wait for every answer.
 func TestAFetchWaitsOnceForAHandBackNobodyConfirms(t *testing.T) {
 	t.Parallel()
-	q := openForTest(t, Config{})
-	var logged bytes.Buffer
-	q.log = slog.New(slog.NewTextHandler(&logged, nil))
-	asked := make(chan struct{}, 8)
-	if _, err := q.nc.Subscribe("$JS.ACK.silent.>", func(*nats.Msg) { asked <- struct{}{} }); err != nil {
-		t.Fatalf("Subscribe: %v", err)
-	}
-	key := pullKey{"silent", "grp"}
-	q.answered.record(key, "$JS.ACK.silent.grp.1.7.4.1798.0")
-
-	asks := func(ctx context.Context, want int, what string) {
+	q := answering(t)
+	ends := time.Now().Add(time.Hour)
+	fetch := func(ctx context.Context, what string) {
 		t.Helper()
 		over := make(chan struct{})
-		go func() { defer close(over); q.awaitReturned(ctx, key) }()
+		go func() { defer close(over); q.awaitReturned(ctx, nobody) }()
 		select {
 		case <-over:
 		case <-time.After(30 * time.Second): //fixedwait:liveness
 			t.Fatalf("%s: the fetch still waits", what)
 		}
-		if err := q.nc.Flush(); err != nil {
-			t.Fatalf("Flush: %v", err)
-		}
-		if got := len(asked); got != want {
-			t.Errorf("%s: the broker was asked %d times in all, want %d", what, got, want)
-		}
 	}
-	asks(t.Context(), 0, "nothing handed back")
-	q.answered.returned(key)
-	asks(t.Context(), 1, "a hand-back")
-	asks(t.Context(), 1, "the fetch after it")
-	if n := strings.Count(logged.String(), "return_unconfirmed"); n != 1 {
-		t.Errorf("%d lines about the unconfirmed hand-back, want 1:\n%s", n, logged.String())
+	if err := errors.Join(q.answers.settle(nobody, ends, nobodysDelivery, server.AckAck),
+		q.answers.handBack(pullKey{"nobody", "else"}, ends, nobodysDelivery, server.AckNak)); err != nil {
+		t.Fatalf("answer: %v", err)
+	}
+	if n := len(q.answers.returned(nobody)); n != 0 {
+		t.Errorf("a fetch waits for %d answers that hand back nothing of its inbox", n)
+	}
+	if err := q.answers.handBack(nobody, ends, nobodysDelivery, server.AckNak); err != nil {
+		t.Fatalf("handBack: %v", err)
+	}
+	fetch(t.Context(), "a hand-back")
+	if open, _, _ := q.answers.waiting(); open != 3 {
+		t.Fatalf("%d answers are open, want all 3: the premise fails", open)
+	}
+	if n := len(q.answers.returned(nobody)); n != 0 {
+		t.Errorf("the next fetch waits for %d hand-backs waited for already", n)
 	}
 
-	// A stop ends the wait, with nothing to say.
-	q.answered.returned(key)
+	// A stop ends the wait.
+	if err := q.answers.handBack(nobody, ends, nobodysDelivery, server.AckNak); err != nil {
+		t.Fatalf("handBack: %v", err)
+	}
 	stopped, stop := context.WithCancel(t.Context())
 	stop()
-	q.awaitReturned(stopped, key)
-	if n := strings.Count(logged.String(), "return_unconfirmed"); n != 1 {
-		t.Errorf("a wait a stop ended was logged as one the broker left unanswered:\n%s", logged.String())
-	}
+	fetch(stopped, "a stop")
 }

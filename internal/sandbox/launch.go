@@ -1161,6 +1161,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// A RELAUNCH'S ROW STAYS THE CLAIM IT IS until its job starts: what the
 	// claim holds is given back where it gets none ([launchOpening]).
 	opening := &launchOpening{c: c, m: m, req: req, row: row, from: from, fence: fence}
+	defer func() { err = opening.waits.said(err) }()
 	opened, err := opening.begin(ctx)
 	if errors.Is(err, ErrPassesRunning) {
 		// THE TURN'S PREVIOUS JOB STILL RUNS ITS HARNESS'S PASSES in the box
@@ -1371,14 +1372,23 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		box, runner = took.box, took.runner
 	default:
 		var got acquired
-		got, err = c.acquire(ctx, m, req, opened.Prior)
+		// BESIDE A KEPT BOX, IN WHAT THE TURN MAY WAIT YET, the clearing of that one before
+		// it: past it the launch ends, which says nothing of either box.
+		making, made := ctx, func() {}
+		if took.beside != nil {
+			making, made = context.WithTimeout(ctx, req.Held.Left())
+		}
+		got, err = c.acquire(making, m, req, opened.Prior)
+		opening.fault = err != nil && making.Err() == nil
+		made()
 		box, runner, reused, dropped = got.box, got.runner, got.reused, got.dropped
 		opening.priorGone = got.priorGone
 	}
 	// A BOX RESTORED FROM ITS ARCHIVE IS THIS LAUNCH'S OWN: the archive stays
 	// until the row names the box, and restores another.
 	opening.box, opening.reused, opening.kept = box, reused, reused || took.box != nil && took.sealed == nil
-	opening.taken, opening.holds = took.taken, req.holds
+	opening.taken, opening.holds, opening.beside = took.taken, req.holds, took.beside
+	opening.waits = took.waits
 	if err != nil {
 		opening.unfit = dropped.changed()
 		// THIS LAUNCH IS OVER, and every failure past this point closes it: a
@@ -1731,6 +1741,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		return LaunchResult{}, fmt.Errorf("sandbox: recording the job: %w", err)
 	}
 	req.handed.started(ctx)
+	c.dropBeside(ctx, m, took.beside)
 
 	// WHICH JOB THIS IS, as the store opened it: the announcement is what a
 	// watcher pairs a start with its job's record by, and what a request for

@@ -5,9 +5,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/nodestart"
@@ -17,17 +20,16 @@ import (
 // to the next one, until its parent process lets it go ([engineparent]). told is what that
 // one says of the engine.
 //
-// IT HOLDS NOTHING ANYBODY WAITS FOR but the node's claim: no store, no broker, no presence.
-// So a command that works while the engine is down works beside it, and no peer takes the
-// node for one that runs. A signal ends it as it ends any process: the parent gets the
-// same one and decides.
+// IT HOLDS NOTHING ANYBODY WAITS FOR but the node's claim: no store, no member of the broker,
+// no presence. So a command that works while the engine is down works beside it, and no peer
+// takes the node for one that runs.
 func runCaretaker(args []string, told io.Reader, stderr io.Writer, bind bindFunc,
 	parent engineparent.Parent,
 ) error {
 	if !parent.Beside() {
 		return errors.New("`crewlet run` starts this command by itself, while its engine can't run")
 	}
-	engine, err := engineparent.Told(told)
+	failed, starts, err := engineparent.Told(told)
 	if err != nil {
 		return err
 	}
@@ -35,61 +37,96 @@ func runCaretaker(args []string, told io.Reader, stderr io.Writer, bind bindFunc
 	if err != nil {
 		return err
 	}
+	ctx, signals := interruptContext(parent.Stopped())
+	defer signals.end()
 	log := logging.Get("cli")
 	flags.logAsFlagged(log)
-	listeners, end, err := standIn(flags, engine, bind, log)
-	defer end()
-
-	log.Warn("engine_retry_scheduled", "error", engine.Error, "tries", engine.Tries,
-		"since", engine.Since, "next_try", engine.Next,
+	c, err := standIn(ctx, flags, failed, bind, log)
+	log.Warn("engine_retry_scheduled", "error", failed.Error, "tries", failed.Tries,
+		"since", failed.Since, "next_try", failed.Next,
 		// Each empty where nothing answers there.
-		"addr", listeners.api.addr(), "public_addr", listeners.public.addr(),
-		"artifacts_addr", listeners.artifacts.addr(),
+		"addr", c.listeners.api.addr(), "public_addr", c.listeners.public.addr(),
+		"artifacts_addr", c.listeners.artifacts.addr(),
 		"detail", "this node's engine can't run and is started again by itself; until then /health and "+
 			"/ready answer 503 engine_failed, and so does every route the node serves")
 	if err != nil {
 		log.Warn("engine_failure_not_answered", "error", err.Error(),
 			"detail", "nothing says for this node there that its engine failed: a caller finds nobody")
 	}
-	<-parent.Stopped()
+	<-ctx.Done()
+	select {
+	case <-parent.Stopped():
+		c.leave(starts())
+	default:
+		// By a signal of its own, which whoever stops the node sent its parent too.
+		c.leave(false)
+	}
 	return nil
 }
 
-// standIn answers for the node of flags on whichever of its listeners it can, until end,
-// which is never nil. err is where it can't, and why.
-func standIn(flags *nodeFlags, engine engineparent.Waiting, bind bindFunc, log *slog.Logger) (
-	l *nodeListeners, end func(), err error,
+// caretaker is what stands in for a node's engine: on the node's listeners, for whoever asks
+// there, and on the fleet's record of the nodes away.
+type caretaker struct {
+	listeners *nodeListeners
+	node      *engine.FailedNode
+	// ends undo what was taken for the two, the last of them first.
+	ends []func()
+}
+
+// leave ends it. starts is whether the engine is started now, rather than the node stopped.
+func (c *caretaker) leave(starts bool) {
+	if c.node != nil {
+		c.node.Leave(context.Background(), starts)
+	}
+	for _, end := range slices.Backward(c.ends) {
+		end()
+	}
+}
+
+// standIn answers for the node of flags wherever it can, until it leaves. It is never nil, and
+// err is where nothing answers for the node, and why.
+func standIn(ctx context.Context, flags *nodeFlags, failed engineparent.Waiting, bind bindFunc, log *slog.Logger) (
+	*caretaker, error,
 ) {
-	l, end = &nodeListeners{}, func() {}
+	c := &caretaker{listeners: &nodeListeners{}}
 	// THE NODE'S FILE AS IT IS NOW, which may be what the engine failed at, and what
 	// somebody is putting right.
 	boot, err := config.LoadBootstrap(*flags.cfg.bootstrap, config.EnvOnly())
 	if err != nil {
-		return l, end, err
+		return c, err
 	}
-	if end, err = flags.logAsConfigured(boot); err != nil {
-		return l, end, err
+	// NOT FOR WANT OF THE NODE'S DISK: that one may be what the engine fails at, and nobody but
+	// this process says so then. Its log goes to stderr alone, and it goes without the claim,
+	// which no other process could have taken there either.
+	if detach, unopened := flags.logAsConfigured(boot); unopened == nil {
+		c.ends = append(c.ends, detach)
+	} else {
+		log.Warn("log_file_unopened", "error", unopened.Error(),
+			"detail", "what stands in for this node's engine logs to stderr alone")
 	}
-	if err = flags.fold(boot); err != nil || boot.API.Port == 0 {
-		return l, end, err
-	}
-	nodeID, err := config.ResolveNodeID(boot, nil)
+	nodeID, err := flags.nodeOf(boot)
 	if err != nil {
-		return l, end, err
+		return c, err
 	}
-	surface, err := api.NewStandIn(boot, nodeID, engine)
-	if err != nil {
-		return l, end, err
+	switch release, unkept := nodestart.Beside(boot.Store.Path).Keep(); {
+	case unkept == nil:
+		c.ends = append(c.ends, release)
+	case errors.Is(unkept, nodestart.ErrKept):
+		return c, unkept
+	default:
+		log.Warn("node_unkept", "error", unkept.Error(),
+			"detail", "what stands in for this node's engine does so without the lock beside its store")
 	}
-	release, err := nodestart.Beside(boot.Store.Path).Keep()
-	if err != nil {
-		return l, end, err
+	if boot.API.Port != 0 {
+		var surface *api.Boot
+		if surface, err = api.NewStandIn(boot, nodeID, failed); err == nil {
+			c.listeners, err = openListeners(ctx, boot, nodeID, surface, bind, log)
+			c.ends = append(c.ends, func() { c.listeners.close(context.WithoutCancel(ctx), log) })
+		}
 	}
-	ctx, detach := context.Background(), end
-	l, err = openListeners(ctx, boot, nodeID, surface, bind, log)
-	return l, func() {
-		l.close(ctx, log)
-		release()
-		detach()
-	}, err
+	// WHETHER OR NOT ANYBODY CAN ASK HERE, the rest of the fleet is told.
+	c.node = engine.NewFailedNode(boot, nodeID, coord.NodeFailure{Error: failed.Error, Version: failed.Version,
+		Tries: failed.Tries, Since: failed.Since.UTC(), NextTry: failed.Next.UTC()})
+	c.node.Start(ctx)
+	return c, err
 }

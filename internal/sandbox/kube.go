@@ -139,8 +139,6 @@ type KubeBoxes struct {
 	// from the fleet ([KubeBoxes.sweep]).
 	absent map[string]time.Time
 
-	// startBudget is [kubeStartBudget], a field for a test.
-	startBudget time.Duration
 	// homeWaits are a kept home's waits ([kubeHomeWaitsOf]), a field for a test.
 	homeWaits kubeHomeWaits
 
@@ -189,7 +187,7 @@ func NewKubeBoxes(opts KubeBoxesOptions) (*KubeBoxes, error) {
 	}
 	return &KubeBoxes{
 		opts: opts, api: opts.API, owner: hex.EncodeToString(sum[:16]), uses: uses,
-		absent: map[string]time.Time{}, startBudget: kubeStartBudget, homeWaits: kubeHomeWaitsOf,
+		absent: map[string]time.Time{}, homeWaits: kubeHomeWaitsOf,
 	}, nil
 }
 
@@ -581,7 +579,7 @@ func (k *KubeBoxes) remove(ctx context.Context, name string, uid types.UID) {
 // ([kubeHomeWait]).
 func (k *KubeBoxes) awaitReady(ctx context.Context, pod *corev1.Pod, home *kubeHome,
 	claim *corev1.PersistentVolumeClaim) (*corev1.Pod, error) {
-	budget := k.startBudget
+	budget := kubeStartBudget
 	var wait *kubeHomeWait
 	if claim != nil {
 		wait = &kubeHomeWait{boxes: k, claim: claim.Name, taking: home.taking()}

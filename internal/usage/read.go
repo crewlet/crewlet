@@ -189,8 +189,7 @@ type ScheduleRun struct {
 	FiredAt fleettime.Started
 
 	// ScheduledAt is the instant the fire was due, and FireLabel that tick
-	// as the dispatch ledger keys it (the schedule's local wall-clock
-	// minute). They differ from FiredAt on a catch-up, where the tick being
+	// as the dispatch ledger keys it (its minute, in UTC). They differ from FiredAt on a catch-up, where the tick being
 	// made up is the fact a reader is after.
 	ScheduledAt time.Time
 	FireLabel   string
