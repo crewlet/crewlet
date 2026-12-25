@@ -294,9 +294,9 @@ type claudeEvents struct {
 	// began is whether the harness's opening line was read, since whether a
 	// request was answered with no result after it, and saved what its session's
 	// own totals say the run spent, nil where they say nothing
-	// ([claudeEvents.totals]): what a run stopped before its result is charged.
-	began, since bool
-	saved        *runSpend
+	// ([claudeEvents.totals]), then totalsUnread where they were there to read.
+	began, since, totalsUnread bool
+	saved                      *runSpend
 	// selected is whether the run's memory selector ran, whose request no
 	// figure counts ([claudeMemorySelected]).
 	selected bool
@@ -388,20 +388,18 @@ func (d *claudeEvents) request() contextRead {
 	return contextRead{why: "the stream reports no main-thread request with a usage: the run made none"}
 }
 
-// runSpend is the run's own spend summed over every result its stream carried,
-// and whether any carried per-run figures (2.1.310 and later). A run can print
-// several results (a note handed to it as it finished carries its loop on),
-// each stating only the calls since the one before, so the sum is the run's.
+// runSpend is the run's own spend summed over every result its stream carried
+// (each states only the calls since the one before), and whether any carried
+// per-run figures (2.1.310 and later). NONE ONCE ONE RESULT'S FIGURES ARE UNREAD
+// ([claudeResult.sinceLastResult]): the run is then charged by its result's
+// figures for its session ([Runner.ownSpend]), never some calls and not the rest.
 //
-// NONE ONCE ONE RESULT'S FIGURES ARE UNREAD (more models than
-// [claudeResultModelsMax], or no object: [claudeResult.sinceLastResult]): the
-// others' sum would charge some calls and not the rest. Stated by none, the run
-// is charged by its result's figures for its session ([Runner.ownSpend]).
-//
-// WHERE ITS LAST REQUESTS HAVE NO RESULT, stopped before one, its session's saved
-// totals state them all ([claudeTotalsEvent]).
+// OR WHAT ITS SESSION'S SAVED TOTALS GAINED ([claudeTotalsEvent]), where its last
+// requests have no result, and where that is more: a memory extraction runs once
+// the answer's result is printed, which counts its first request alone (measured
+// on 2.1.358). ONE OF THE TWO, NEVER BOTH: each holds every agent's requests.
 func (d *claudeEvents) runSpend() (runSpend, bool) {
-	if d.saved != nil && d.unresulted() {
+	if d.saved != nil && (d.unresulted() || d.stated && !d.unread && d.saved.covers(d.own)) {
 		return *d.saved, true
 	}
 	if d.unread {
@@ -439,6 +437,9 @@ func (d *claudeEvents) figureGap() (types.SpendGap, types.SpendGapWhy) {
 		return types.SpendCut, types.SpendWhyModelUsageUnread
 	case !d.stated && d.subagent:
 		return types.SpendCut, types.SpendWhySubagentsUnsaid
+	case d.stated && d.totalsUnread:
+		// What it asked after its last result, if anything, was theirs to say.
+		return shortBy(d.own, types.SpendWhyUsageTotalUnread)
 	}
 	return "", ""
 }
@@ -500,6 +501,7 @@ func (d *claudeEvents) Line(line []byte) {
 	}
 	var ev claudeEventWire
 	if wireAlias(line, &ev) != nil {
+		d.totalsUnread = d.totalsUnread || bytes.HasPrefix(line, []byte(`{"type":"`+claudeTotalsEvent+`"`))
 		// A partial object: read mid-write (the next read has it whole) or
 		// cut short where the harness was killed. Either may be a later
 		// request's line.

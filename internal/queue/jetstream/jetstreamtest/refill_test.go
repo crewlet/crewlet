@@ -1,6 +1,7 @@
 package jetstreamtest
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -333,8 +334,21 @@ func TestAStreamLeftLoweredIsRaisedByItsLeader(t *testing.T) {
 		}
 		cfg := was[name]
 		cfg.Replicas, cfg.Metadata = 2, map[string]string{"kept": "yes", jsprovision.RefillCopies: "3"}
-		if _, err := api.UpdateStream(t.Context(), cfg); err != nil {
-			t.Fatalf("lower %s: %v", name, err)
+		// Asked again where nobody answers: a broker drops the request without a word where the
+		// lead of the cluster or of the stream changes hands under it, as after a restart.
+		for {
+			_, err := api.UpdateStream(t.Context(), cfg)
+			if err == nil {
+				return
+			}
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("lower %s: %v", name, err)
+			}
+			select {
+			case <-deadline:
+				t.Fatalf("lower %s: nobody answers for three minutes: %v", name, err)
+			default:
+			}
 		}
 	}
 	leave := func(name string) {
@@ -348,7 +362,11 @@ func TestAStreamLeftLoweredIsRaisedByItsLeader(t *testing.T) {
 			t.Fatalf("leave the group of %s: %v", name, err)
 		}
 		var resp server.JSApiStreamRemovePeerResponse
-		if err := json.Unmarshal(reply.Data, &resp); err != nil || !resp.Success {
+		err = json.Unmarshal(reply.Data, &resp)
+		// Out of the group already is what this asks for: lowering a stream drops one member,
+		// and it may have been this one.
+		dropped := resp.Error != nil && resp.Error.ErrCode == uint16(server.JSClusterPeerNotMemberErr)
+		if err != nil || !resp.Success && !dropped {
 			t.Fatalf("leave the group of %s: %s (%v)", name, reply.Data, err)
 		}
 	}
