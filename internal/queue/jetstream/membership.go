@@ -2,7 +2,6 @@ package jetstream
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"github.com/nats-io/nkeys"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 )
 
 // THE METADATA GROUP'S MEMBERSHIP, read and changed from inside a member. A
@@ -123,56 +123,14 @@ var ErrRemovalUnconfirmed = errors.New("jetstream: this member proposed the " +
 var ErrRemovingSelf = errors.New("jetstream: a member cannot carry its own " +
 	"removal from the metadata group — ask another member")
 
-// peerIDAlphabet and peerIDLength are how nats-server spells a raft peer id:
-// the first eight bytes of a SHA-256, each mapped onto these 62 symbols
-// (server/accounts.go digits and base, server/events.go getHash, and idLen in
-// server/raft.go).
-const (
-	peerIDAlphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-	peerIDLength   = 8
-)
-
-// PeerIDOf is the raft peer id the metadata group counts the server of this
-// name by, derived exactly as nats-server hashes a server's name into its raft
-// node id.
-//
-// DERIVED, NOT LOOKED UP: a member learns another server's name only from that
-// server (server/events.go, processNewServer), so once a dead member's
-// survivors have restarted none can name it — the group lists it as "Server
-// name unknown at this time", and a removal by name finds no such server while
-// every election goes on counting it. The membership suites pin the derivation
-// against running servers, so a nats-server upgrade that changed it fails there.
-func PeerIDOf(name string) string {
-	sum := sha256.Sum256([]byte(name))
-	out := make([]byte, peerIDLength)
-	for i := range out {
-		out[i] = peerIDAlphabet[int(sum[i])%len(peerIDAlphabet)]
-	}
-	return string(out)
-}
-
-// ValidPeerID reports whether s is spelled as a raft peer id, the check an
-// operator's gesture naming a voter is held to before the group is asked.
-func ValidPeerID(s string) bool {
-	if len(s) != peerIDLength {
-		return false
-	}
-	for i := range len(s) {
-		if !strings.ContainsRune(peerIDAlphabet, rune(s[i])) {
-			return false
-		}
-	}
-	return true
-}
-
 // MetaPeer is one voter of the metadata group, as this member's broker sees it.
 type MetaPeer struct {
 	// Name is the server's name, the engine's node id; EMPTY for a voter this
-	// member has not heard from since it started ([PeerIDOf]), which is
+	// member has not heard from since it started ([raftpeer.IDOf]), which is
 	// still counted and named by Peer.
 	Name string `json:"name"`
 	// Peer is the raft peer id: what the group counts the voter by, and
-	// what a removal names ([PeerIDOf]).
+	// what a removal names ([raftpeer.IDOf]).
 	Peer string `json:"peer"`
 	// Self is the member that answered.
 	Self bool `json:"self,omitempty"`
@@ -243,7 +201,7 @@ func metaGroupOf(meta *server.MetaClusterInfo, selfName, selfPeer string) MetaGr
 			continue
 		}
 		name := p.Name
-		if PeerIDOf(name) != p.Peer {
+		if raftpeer.IDOf(name) != p.Peer {
 			name = ""
 		}
 		self := p.Peer == selfPeer
@@ -289,7 +247,7 @@ const removeResend = jsprovision.ReAsk
 const appliedPoll = removeResend / 10
 
 // RemovePeer removes a voter from the metadata group by its raft peer id, never
-// its name ([PeerIDOf]), and returns once the group committed the change AND
+// its name ([raftpeer.IDOf]), and returns once the group committed the change AND
 // this member applied it ([awaitApplied]); the leader answers, on the system
 // account. It refuses only its own removal ([ErrRemovingSelf]): a removed voter
 // still running rejoins on restart, so whether one may go is the caller's call.
@@ -305,7 +263,7 @@ func (s *Server) RemovePeer(ctx context.Context, peer string) error {
 	if e == nil || e.leaf || !e.metaGroup || e.auth == nil || !e.auth.system.declared() {
 		return ErrNoMetaGroup
 	}
-	if !ValidPeerID(peer) {
+	if !raftpeer.Valid(peer) {
 		return fmt.Errorf("jetstream: %q is not a raft peer id — name the voter to "+
 			"remove by the id the metadata group counts it by", peer)
 	}

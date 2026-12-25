@@ -83,7 +83,7 @@ type puller struct {
 	mu sync.Mutex
 	// buffered is what has been delivered and no fetch has taken, in
 	// delivery order.
-	buffered []*nats.Msg
+	buffered []*record
 	// settled is the newest delivery having reported nothing pending
 	// behind it: the burst it belonged to is complete.
 	settled bool
@@ -120,7 +120,7 @@ type puller struct {
 	// owner hands back the records of an attachment's pull (mailbox.go): those
 	// past room while lent, every one once given back. Nil for a domain
 	// consumer's, whose buffer is bounded by its own fetches.
-	owner func(*nats.Msg)
+	owner func(*record)
 	lent  bool
 	// room is the most one take has asked for ([puller.ask]): what the next
 	// take hands over, and so all a late answer may wait in the buffer for.
@@ -132,6 +132,8 @@ type puller struct {
 	// had deleted it when the pull was made ([pullPool]).
 	key pullKey
 	gen uint64
+	// window is how long the broker leaves an attachment's delivery to this client.
+	window time.Duration
 	// lastSent is when the newest request was sent; idle ends the pull an ack
 	// window past it while no attachment holds it ([Queue.expirePulls]).
 	lastSent time.Time
@@ -159,8 +161,11 @@ func (q *Queue) newPuller(stream, consumer string) (*puller, error) {
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: address the pulls on %s: %w", consumer, err)
 	}
+	if err = q.hearAnswers(); err != nil {
+		return nil, err
+	}
 	p := &puller{send: q.nc.PublishRequest, log: q.log, subject: subject, inbox: q.nc.NewInbox(),
-		wake: make(chan struct{}, 1), key: pullKey{stream, consumer}}
+		wake: make(chan struct{}, 1), key: pullKey{stream, consumer}, window: q.ackWait()}
 	p.loss = q.pullLoss(p.key)
 	// A CALLBACK SUBSCRIPTION: a channel one drops what finds it full, leaving
 	// a record in flight until the ack window, so it would have to be sized by
@@ -261,7 +266,7 @@ func (p *puller) closed() {
 
 // givenUp takes an attachment's pull off its reader: what it held is returned, and
 // what still arrives goes to owner.
-func (p *puller) givenUp(owner func(*nats.Msg)) []*nats.Msg {
+func (p *puller) givenUp(owner func(*record)) []*record {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	held := p.buffered
@@ -301,7 +306,7 @@ func (p *puller) release() {
 // A failed hand-back leaves the record in flight until the ack window, so it is
 // logged: ONCE FOR THE CALL, naming how many and the first, since a handle closed
 // as its connection fails hands everything back over that connection.
-func (p *puller) handBack(msgs []*nats.Msg) {
+func (p *puller) handBack(msgs []*record) {
 	failed, seq := 0, uint64(0)
 	var first error
 	for _, msg := range msgs {
@@ -356,13 +361,14 @@ func (p *puller) request(batch, maxBytes int, wait time.Duration) (*standingRequ
 
 // deliver is the inbox's callback: one delivery, or one status about the
 // request whose reply subject it arrived on.
-func (p *puller) deliver(msg *nats.Msg) {
-	status, failure := jsapi.PullStatus(msg)
+func (p *puller) deliver(delivered *nats.Msg) {
+	status, failure := jsapi.PullStatus(delivered)
+	msg := &record{Msg: delivered, answered: deliveredFor(p.window)}
 	p.mu.Lock()
 	if p.released {
 		p.mu.Unlock()
 		if status == "" {
-			p.handBack([]*nats.Msg{msg})
+			p.handBack([]*record{msg})
 		}
 		return
 	}
@@ -451,7 +457,7 @@ func (p *puller) deliver(msg *nats.Msg) {
 // returned beside the error. A loop that starts puts its reader back instead,
 // and the buffer goes with the pull ([DomainConsumer.ResumeAt]).
 func (p *puller) fetch(ctx context.Context, maxMessages, maxBytes int,
-	wait time.Duration) ([]*nats.Msg, error) {
+	wait time.Duration) ([]*record, error) {
 
 	p.fetching.Lock()
 	defer p.fetching.Unlock()
@@ -539,7 +545,7 @@ var errUnanswered = errors.New("jetstream: the broker did not answer a read of w
 // answered for, and a drain decided on that. unanswered bounds it, failing with
 // [errUnanswered], whatever is sent meanwhile in the place of a pull the broker LOST
 // ([Queue.pullLoss]), whose late answer waits in the buffer as any other.
-func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration) ([]*nats.Msg, bool, error) {
+func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration) ([]*record, bool, error) {
 	p.fetching.Lock()
 	defer p.fetching.Unlock()
 	p.mu.Lock()
@@ -652,13 +658,13 @@ func (p *puller) requestNumber(subject string) (uint64, bool) {
 }
 
 // held is what the buffer holds, left in it; drained is the same, taken out.
-func (p *puller) held() []*nats.Msg {
+func (p *puller) held() []*record {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return slices.Clone(p.buffered)
 }
 
-func (p *puller) drained() []*nats.Msg {
+func (p *puller) drained() []*record {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := p.buffered
@@ -667,11 +673,11 @@ func (p *puller) drained() []*nats.Msg {
 }
 
 // drainedOf is drained for the records at stream sequence seq alone.
-func (p *puller) drainedOf(seq uint64) []*nats.Msg {
+func (p *puller) drainedOf(seq uint64) []*record {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	var out []*nats.Msg
-	p.buffered = slices.DeleteFunc(p.buffered, func(msg *nats.Msg) bool {
+	var out []*record
+	p.buffered = slices.DeleteFunc(p.buffered, func(msg *record) bool {
 		md, err := msg.Metadata()
 		if err != nil || md.Sequence.Stream != seq {
 			return false
@@ -737,7 +743,7 @@ func (p *puller) full(maxMessages, maxBytes int) bool {
 // maxBytes of them, and always at least one — a record larger than the bound
 // is one the server would not have sent under it, so it came under another
 // request's and is handed over rather than stranded. Held under p.mu.
-func (p *puller) take(maxMessages, maxBytes int) []*nats.Msg {
+func (p *puller) take(maxMessages, maxBytes int) []*record {
 	n, total := 0, 0
 	for n < len(p.buffered) && n < maxMessages {
 		size := p.buffered[n].Size()
@@ -747,12 +753,12 @@ func (p *puller) take(maxMessages, maxBytes int) []*nats.Msg {
 		total += size
 		n++
 	}
-	taken := make([]*nats.Msg, n)
+	taken := make([]*record, n)
 	copy(taken, p.buffered[:n])
 	if n == len(p.buffered) {
 		p.buffered = nil
 	} else {
-		p.buffered = append([]*nats.Msg(nil), p.buffered[n:]...)
+		p.buffered = append([]*record(nil), p.buffered[n:]...)
 	}
 	return taken
 }

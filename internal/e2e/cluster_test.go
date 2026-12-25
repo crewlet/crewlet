@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -1647,11 +1648,13 @@ func TestAPartitionedMemberIsSilentRatherThanSlow(t *testing.T) {
 	})
 }
 
-// THE FLEET SAYS WHY A NODE'S ENGINE CAN'T RUN, on each of the others: that node holds no lease
-// and no presence, so what stands in for its engine is all that says it is still there. It reaches
-// the record they keep as a guest of their broker, by what the node's own file says.
+// THE FLEET SAYS WHY A NODE'S ENGINE CAN'T RUN, on each of the others, and either has it started
+// at once: that node holds no lease and no presence, so what stands in for its engine is all that
+// says it is still there. It reaches the record they keep, and hears them, as a guest of their
+// broker, by what the node's own file says.
 //
-// Mutation: open the guest without its account's JetStream, or leave the last word unsaid.
+// Mutation: open the guest without its account's JetStream, take no order there, or leave the last
+// word unsaid.
 func claimTheFleetSaysWhyANodesEngineCannotRun(t *testing.T, c *cluster) {
 	const down = 2
 	stopAll(c.stops[down : down+1])
@@ -1662,7 +1665,7 @@ func claimTheFleetSaysWhyANodesEngineCannotRun(t *testing.T, c *cluster) {
 		Error: "stream.store_dir: no such directory", Tries: 2, Since: at, NextTry: at.Add(5 * time.Minute)})
 	failed.Start(t.Context())
 	defer failed.Leave(t.Context(), false)
-	said := func(state coord.AwayState) {
+	said := func(state coord.AwayState, right func(engine.AwayNode) bool) {
 		t.Helper()
 		for i, n := range c.nodes[:down] {
 			var away []engine.AwayNode
@@ -1671,15 +1674,35 @@ func claimTheFleetSaysWhyANodesEngineCannotRun(t *testing.T, c *cluster) {
 				away, err = n.engine.FleetNodes().Away(t.Context())
 				return err == nil && len(away) == 1 && away[0].State == state
 			}, func() string { return fmt.Sprintf("%+v (%v)", away, err) })
-			if why := away[0].Failed; away[0].Node != c.nodes[down].id || why == nil || why.Tries != 2 ||
-				!strings.Contains(why.Error, "store_dir") {
-				t.Errorf("member %d says %+v of member %d, want why its engine can't run", i, away[0], down)
+			if away[0].Node != c.nodes[down].id || !right(away[0]) {
+				t.Errorf("member %d says %+v of member %d, which is %s", i, away[0], down, state)
 			}
 		}
 	}
-	said(coord.AwayFailed)
-	failed.Leave(t.Context(), true)
-	said(coord.AwayGone)
+	said(coord.AwayFailed, func(n engine.AwayNode) bool {
+		return n.Failed != nil && n.Failed.Tries == 2 && strings.Contains(n.Failed.Error, "store_dir")
+	})
+	// AS A PERSON DOES WHO HAS PUT IT RIGHT, at the member that isn't the first.
+	by := iam.Actor{Name: "somebody", Kind: iam.ActorHuman, OperatorID: "somebody"}
+	answered := make(chan error, 1)
+	go func() {
+		told, err := c.nodes[1].engine.FleetNodes().Order(t.Context(), c.nodes[down].id,
+			engine.NodeOrder{Op: engine.NodeRestart, By: by})
+		if err == nil && (told.State != coord.AwayGone || told.Failed != nil || told.By != by.Name) {
+			err = fmt.Errorf("it says %+v of itself", told)
+		}
+		answered <- err
+	}()
+	select {
+	case <-failed.RestartAsked():
+		failed.Leave(t.Context(), true)
+		if err := <-answered; err != nil {
+			t.Errorf("a node whose engine can't run is told to restart, and %v", err)
+		}
+	case err := <-answered:
+		t.Fatalf("a node whose engine can't run took no order: %v", err)
+	}
+	said(coord.AwayGone, func(n engine.AwayNode) bool { return n.Failed == nil && n.By == by.Name })
 }
 
 // A REFUSAL THAT REPEATS ENDS THE CASE; A LOST PORT IS RETRIED.

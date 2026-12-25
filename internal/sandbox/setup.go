@@ -158,6 +158,10 @@ func (e *SetupError) why() (Why, bool) {
 // to use it.
 const exitTempFail = 75
 
+// exitTimedOut is the status of a command a box stopped at its time limit, as
+// timeout(1) reports one.
+const exitTimedOut = 124
+
 // ApplySetup applies every step to a box, files then commands, in order: a
 // fresh box's provisioning, or a check box's git floor and checkout
 // ([Manager.AcquireBox]). Commands run WITH env, the harness's run env, so a

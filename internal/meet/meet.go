@@ -99,8 +99,9 @@ type Participant struct {
 	TurnID   string
 	// ClaimedBy is the holder that claimed a called seat's slot.
 	ClaimedBy *Claim
-	// Since is the seq at its latest join; Spoke the seq of its last message,
-	// and Asked of the last message that asked it.
+	// Since is the seq at its latest join, which its start tells it
+	// ([types.MeetMessage.Since]); Spoke the seq of its last message, and Asked
+	// of the last message that asked it.
 	Since int
 	Spoke int
 	Asked int

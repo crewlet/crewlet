@@ -600,7 +600,7 @@ func releaseIn(ctx context.Context, box sandbox.Sandbox, h Harness, carries carr
 	if r, ok := h.(releaseReader); ok {
 		wait = r.releaseWait()
 	}
-	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(ask), sandbox.ExecOptions{TimeoutSec: wait.Seconds()})
+	res, err := box.Exec(ctx, shellword.Login(ask), sandbox.ExecOptions{TimeoutSec: wait.Seconds()})
 	if err != nil {
 		return "", "", fmt.Errorf("executor: asking the box's %s for its release: %w", h.Name(), err)
 	}
@@ -608,7 +608,8 @@ func releaseIn(ctx context.Context, box sandbox.Sandbox, h Harness, carries carr
 		return "", fmt.Sprintf("the box's %s did not say its release: `%s` exited %d: %s", h.Name(),
 			carries.VersionCommand(), res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit)), nil
 	}
-	return releaseOf(res.Stdout), "", nil
+	said, _ := shellword.LoginSaid(res.Stdout)
+	return releaseOf(said), "", nil
 }
 
 // resumeReader is a [carrier] whose releases' resumes this build read.

@@ -9,17 +9,20 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
 // A GUEST LEAVES NOTHING BEHIND: it keeps no store, lets nobody in from outside the host, and
 // the member it is routed to neither counts it as a peer while it is there nor has a route to
-// it afterwards.
+// it afterwards. A node's two guests may be there at once.
 //
-// Mutation: count every route in routePeers, and the member has a peer.
+// Mutation: count every route in routePeers, and the member has a peer; or give both guests one
+// name, and the second gets no route.
 func TestAGuestIsNoPeer(t *testing.T) {
 	member := loneMember(t)
 	cfg := Config{ServerName: "node-b", StoreDir: t.TempDir(), ClusterName: member.embedded.ns.ClusterName(), ClusterPort: 7, ClusterHost: "0.0.0.0",
@@ -29,28 +32,50 @@ func TestAGuestIsNoPeer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts, _, err := guestOptions(cfg, auth)
+	opts, _, err := guestOptions(cfg, auth, guestToReach)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.ValidNodeID(opts.ServerName) {
-		t.Errorf("a node could be called %s", opts.ServerName)
+	guests := []string{guestName(cfg.ServerName, guestToAsk), guestName(cfg.ServerName, guestToReach)}
+	for _, name := range guests {
+		if config.ValidNodeID(name) {
+			t.Errorf("a node could be called %s", name)
+		}
 	}
 	if opts.JetStream || opts.StoreDir != "" || opts.LeafNode.Port != 0 || opts.Host != "127.0.0.1" ||
 		opts.Cluster.Host != "127.0.0.1" || opts.Cluster.Port != -1 || opts.Cluster.Advertise != "" {
 		t.Errorf("a guest has JetStream: %t, a store %q, a leaf port %d, a client listener on %s and routes on %s:%d, advertised as %q",
 			opts.JetStream, opts.StoreDir, opts.LeafNode.Port, opts.Host, opts.Cluster.Host, opts.Cluster.Port, opts.Cluster.Advertise)
 	}
-	guest, err := joinAsGuest(t.Context(), cfg)
+	guest, err := joinAsGuest(t.Context(), cfg, guestToReach)
 	if err != nil {
 		t.Fatal(err)
 	}
-	until(t, "the member to have a route", func() bool { return member.embedded.ns.NumRoutes() > 0 })
+	system, leave, err := JoinToAsk(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	until(t, "the member to have a route to each", func() bool {
+		routes, err := member.embedded.ns.Routez(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, r := range routes.Routes {
+			names = append(names, r.RemoteName)
+		}
+		slices.Sort(names)
+		return slices.Equal(slices.Compact(names), guests)
+	})
+	if !system.IsConnected() {
+		t.Error("the connection to ask over is closed")
+	}
 	if peers := member.embedded.routePeers(); len(peers) > 0 {
 		t.Errorf("the member counts %v as peers", peers)
 	}
+	leave()
 	guest.shutdown()
-	until(t, "the route to be gone", func() bool { return member.embedded.ns.NumRoutes() == 0 })
+	until(t, "the routes to be gone", func() bool { return member.embedded.ns.NumRoutes() == 0 })
 }
 
 // A GUEST CUTS NOBODY OFF. Its node may run elsewhere after all, and a member gives up a leaf's
@@ -85,11 +110,62 @@ func TestALeafsGuestLeavesItsNodesLinkAlone(t *testing.T) {
 	}
 	slices.Sort(names)
 	// Each has a link for every account it uses.
-	if names = slices.Compact(names); !slices.Equal(names, []string{"leaf", guestName("leaf")}) {
+	if names = slices.Compact(names); !slices.Equal(names, []string{"leaf", guestName("leaf", guestToReach)}) {
 		t.Errorf("the member is linked to %q, want the node beside its guest", names)
 	}
 	if now := linkID(leaf.embedded, server.DEFAULT_GLOBAL_ACCOUNT); linked == 0 || now != linked {
 		t.Errorf("the node's own link was %d and is %d now", linked, now)
+	}
+}
+
+// A GUEST'S ANSWER IS OVER ONCE ITS ASKER SAYS IT HAS IT, and every asker says so. The guest's own
+// server, which it stops next, may hold the answer still.
+//
+// Mutation: withdraw once the answer is sent, or have an asker say nothing.
+func TestAGuestsAnswerIsOverOnceItsAskerHasIt(t *testing.T) {
+	t.Parallel()
+	q, ctx := openForTest(t, Config{}), t.Context()
+	const guests, others = "crewlet.test.guests", "crewlet.test.others"
+	withdraw, err := (&Coordination{conn: q.nc}).Serve(ctx, guests, queue.ConcurrentAnswers,
+		func(context.Context, []byte) ([]byte, error) { return []byte("yes"), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := q.nc.SubscribeSync(nats.NewInbox())
+	if err == nil {
+		err = q.nc.PublishRequest(guests, mailbox.Subject, nil)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := mailbox.NextMsg(flushBudget)
+	if err != nil {
+		t.Fatalf("the guest answers nothing: %v", err)
+	}
+	atOnce, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := withdraw(atOnce); !errors.Is(err, context.Canceled) {
+		t.Errorf("the guest withdrew (%v) before its asker said that it has the answer", err)
+	}
+	if err := answer.Respond(nil); err != nil {
+		t.Fatalf("the answer asks nobody whether it is there: %v", err)
+	}
+	if err := withdraw(ctx); err != nil {
+		t.Errorf("the guest withdraws once its asker has the answer: %v", err)
+	}
+
+	heard := make(chan error, 1)
+	if _, err := q.nc.Subscribe(others, func(msg *nats.Msg) {
+		_, err := q.nc.Request(msg.Reply, []byte("yes"), flushBudget)
+		heard <- err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if replies, err := q.Ask(ctx, others, nil, 1); err != nil || len(replies) != 1 {
+		t.Fatalf("%d replies (%v), want one", len(replies), err)
+	}
+	if err := <-heard; err != nil {
+		t.Errorf("an asker that has its answer doesn't say so: %v", err)
 	}
 }
 

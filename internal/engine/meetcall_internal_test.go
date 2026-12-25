@@ -226,7 +226,7 @@ func TestAStartThatCouldNotBePublishedGivesItsClaimBack(t *testing.T) {
 	if err := r.e.meets.Create(ctx, m); err != nil {
 		t.Fatal(err)
 	}
-	if joined, err := r.e.joinMeetSeat(ctx, id, "reached", meet.HowStarted, "", "run-2"); err != nil || !joined {
+	if _, joined, err := r.e.joinMeetSeat(ctx, id, "reached", meet.HowStarted, "", "run-2"); err != nil || !joined {
 		t.Fatalf("joinMeetSeat = %v, %v", joined, err)
 	}
 	reached := meetSeatAnswer{Seat: "reached", State: meet.StateCalled, Claim: uuid.New()}
@@ -404,7 +404,7 @@ func (r *meetRig) started(t *testing.T) (uuid.UUID, func()) {
 	if err := r.e.meets.Create(t.Context(), m); err != nil {
 		t.Fatal(err)
 	}
-	if joined, err := r.e.joinMeetSeat(t.Context(), m.ID, "swe", meet.HowStarted, "", "run-1"); err != nil ||
+	if _, joined, err := r.e.joinMeetSeat(t.Context(), m.ID, "swe", meet.HowStarted, "", "run-1"); err != nil ||
 		!joined {
 		t.Fatalf("joinMeetSeat = %v, %v", joined, err)
 	}

@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // summaryBox is a box holding a session for a harness's main-thread read.
@@ -472,7 +473,7 @@ func hermesSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
 	box := sandbox.NewFakeSandbox("b")
 	box.Put(PathsFor(box).HermesRecordRead(), string(bytes.Join(
 		edit(fixtureLines(hermesFixture(t, "0.23.3", "session-compacted.jsonl"))), nil)))
-	answering(box, map[string]string{"hcarry dump": "crewlet-carry ok\n"})
+	answering(box, map[string]string{"hcarry dump": shellword.LoginAnswer("crewlet-carry ok\n")})
 	return summaryBox{Hermes{}, box, session, hermesFloor()}
 }
 
@@ -702,7 +703,7 @@ func TestReceiptsAndTheSummaryTakeOneWalkOfTheRecord(t *testing.T) {
 					return sandbox.ExecResult{ExitCode: 1}, nil
 				}
 				box.Put(file, string(record))
-				return sandbox.ExecResult{Stdout: "crewlet-carry ok\n"}, nil
+				return sandbox.ExecResult{Stdout: shellword.LoginAnswer("crewlet-carry ok\n")}, nil
 			}
 			return oneWalkBox{NewHermes(), box, sandbox.MainThreadAsk{Session: hermesFixtureTitle,
 				Release: hermesFloor(), Takes: []sandbox.AskedTake{{Take: "steered",

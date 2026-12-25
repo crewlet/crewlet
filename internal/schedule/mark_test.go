@@ -77,7 +77,7 @@ func TestWithNoMarkNothingBeforeTheStartIsJudged(t *testing.T) {
 	} {
 		h := build(t, roleOrg(), func(o *Options) { o.Activated = func() time.Time { return c.activated } })
 		if c.sent {
-			run := Run{FireKey: Entries(h.org)[0].fireKey(FireLabel(tickAt(9, 0, 0), time.UTC), "qa"), ClaimID: uuid.New(),
+			run := Run{FireKey: Entries(h.org)[0].fireKey(FireLabel(tickAt(9, 0, 0)), "qa"), ClaimID: uuid.New(),
 				ScheduledAt: tickAt(9, 0, 0), FiredAt: h.opts.Fleet.Started(), Outcome: OutcomeFired}
 			if won, err := h.ledger.inner.Claim(t.Context(), run); err != nil || !won {
 				t.Fatalf("the last holder's claim: %v, %v", won, err)
@@ -743,7 +743,7 @@ func TestAHolderThatKnowsNoMarkLeavesNothingToRepeat(t *testing.T) {
 	e := Entries(h.org)[0]
 	for _, hour := range []int{10, 11, 12} {
 		at := tickAt(hour, 0, 0)
-		key := e.fireKey(FireLabel(at, time.UTC), "qa")
+		key := e.fireKey(FireLabel(at), "qa")
 		if won, err := fleet.Fleet.ClaimFire(t.Context(), FireMinuteKey(key.FireMinute),
 			coord.FireClaim{Runner: key.TargetHandle, ID: uuid.New(), At: at}); err != nil || !won {
 			t.Fatalf("the older build's claim of %s: %v, %v", key.FireLabel, won, err)

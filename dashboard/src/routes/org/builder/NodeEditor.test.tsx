@@ -277,6 +277,57 @@ describe("a lead's draft of one unit", () => {
     expect(disabled(field("Reports to"))).toBe(false);
   });
 
+  // AN AGENT'S INTEGRATIONS ARE AN ADMINISTRATOR'S. The lead's draft holds no
+  // company settings, so the tab names what the agent is on at, says who
+  // changes it, and claims nothing of what the company connected.
+  test("the integrations an agent is on at are for reading, with who may change them", () => {
+    const reason =
+      /Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab\./;
+    const company = fixtureCompany();
+    company.units![0]!.roles![1]!.integrations = {
+      gitlab: { enabled: true, access_level: 30 },
+      jira: { enabled: true },
+      datadog: { enabled: false },
+    };
+    edit(scopedState(company, "engineering"), "seat:dev");
+    tab("Integrations");
+    const on = screen.getByRole("list", { name: "Integrations this agent is on at" });
+    expect([...on.children].map((li) => li.textContent)).toEqual(["Atlassian", "GitLab"]);
+    expect(screen.getByText(reason)).toBeDefined();
+    expect(screen.queryByText(/not in use/)).toBeNull();
+    cleanup();
+
+    delete company.units![0]!.roles![1]!.integrations;
+    edit(scopedState(company, "engineering"), "seat:dev");
+    tab("Integrations");
+    expect(screen.getByText("This agent is on at no integration.")).toBeDefined();
+    expect(screen.queryByText(/not in use/)).toBeNull();
+    cleanup();
+
+    edit(keyedState(company), "seat:dev");
+    tab("Integrations");
+    expect(screen.queryByText(reason)).toBeNull();
+  });
+
+  // UNDER ANOTHER HANDLE IT IS A NEW AGENT WITH THE INTEGRATION ON, so the
+  // engine refuses a lead the replacement and the editor offers none.
+  test("an agent with access at an integration is not replaced by its lead", () => {
+    const company = fixtureCompany();
+    company.units![0]!.roles![1]!.integrations = { gitlab: { enabled: true, access_level: 20 } };
+    const button = () => screen.getByRole("button", { name: "Replace this seat…" });
+    edit(scopedState(company, "engineering"), "seat:dev");
+    expect(disabled(button())).toBe(true);
+    expect(screen.getAllByText(/Under another handle this is a new agent/).length).toBeGreaterThan(
+      0,
+    );
+    cleanup();
+    edit(keyedState(company), "seat:dev");
+    expect(disabled(button())).toBe(false);
+    cleanup();
+    edit(scopedState(fixtureCompany(), "engineering"), "seat:dev");
+    expect(disabled(button())).toBe(false);
+  });
+
   // THE KEYS ANOTHER SYSTEM FINDS A NODE BY are the company grant's on every
   // node of the draft, so they are drawn and never edited, with the reason.
   // Each is looked for on the tab that draws it.

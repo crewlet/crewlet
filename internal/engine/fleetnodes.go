@@ -12,7 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
-	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -162,7 +162,7 @@ var nodeOrderRefusals = map[nodeOrderCode]error{
 
 var (
 	// ErrNodeNotRunning is an order for a node no process answers for.
-	ErrNodeNotRunning = errors.New("engine: no such node is running")
+	ErrNodeNotRunning = errors.New("engine: the node isn't running")
 
 	// ErrNodeRestarted is an order for a process that has ended since: the node runs as
 	// another one, which was told nothing.
@@ -219,21 +219,44 @@ func (r nodeReply) result() (coord.NodeAway, error) {
 	return coord.NodeAway{}, fmt.Errorf("engine: %s refused: %s", r.Node, r.Detail)
 }
 
-// serveNodeOrders has this node take the orders other nodes pass it, in every mode: one
-// started for maintenance has to be told to come back.
-func (e *Engine) serveNodeOrders(ctx context.Context) error {
-	taken := e.nodeWire.Guard(idsHeld(e.metrics))
-	stop, err := e.backends.Queue.Serve(ctx, nodeOrderSubject(e.id), queue.ConcurrentAnswers,
+// nodeOrderDesk takes the orders the fleet passes to one process of a node: the engine that
+// runs it, or what stands in for one that failed (failednode.go).
+type nodeOrderDesk struct {
+	node, process string
+	wire          *nodeOrderWire
+	// held counts the ids of the orders it took.
+	held signedask.Meter
+	// take judges an order and carries it out, and answers what the node says of itself from
+	// then on. from is the node that passed it.
+	take func(ctx context.Context, order NodeOrder, from string) (coord.NodeAway, error)
+}
+
+// nodeOrderServer is the broker client a desk takes its orders on.
+type nodeOrderServer interface {
+	Serve(ctx context.Context, subject string, answers int, h queue.AnswerFunc) (queue.Unsubscribe, error)
+}
+
+// serve has the desk take its node's orders from broker, until what it returns is called.
+func (d nodeOrderDesk) serve(ctx context.Context, broker nodeOrderServer) (queue.Unsubscribe, error) {
+	taken := d.wire.Guard(d.held)
+	stop, err := broker.Serve(ctx, nodeOrderSubject(d.node), queue.ConcurrentAnswers,
 		func(ctx context.Context, raw []byte) ([]byte, error) {
-			reply := e.answerNodeOrder(ctx, raw, taken, time.Now())
-			reply.Node, reply.Detail = e.id, textcut.Within(reply.Detail, nodeDetailMax)
-			return e.nodeWire.SealReply(reply)
+			reply := d.answer(ctx, raw, taken, time.Now())
+			reply.Node, reply.Detail = d.node, textcut.Within(reply.Detail, nodeDetailMax)
+			return d.wire.SealReply(reply)
 		})
 	if err != nil {
-		return fmt.Errorf("engine: serve the orders to this node: %w", err)
+		return nil, fmt.Errorf("engine: serve the orders to this node: %w", err)
 	}
-	e.stopNodeOrders = stop
-	return nil
+	return stop, nil
+}
+
+// serveNodeOrders has this node take the orders other nodes pass it, in every mode: one
+// started for maintenance has to be told to come back.
+func (e *Engine) serveNodeOrders(ctx context.Context) (err error) {
+	e.stopNodeOrders, err = nodeOrderDesk{node: e.id, process: e.incarnation, wire: e.nodeWire,
+		held: idsHeld(e.metrics), take: e.orderSelf}.serve(ctx, e.backends.Queue)
+	return err
 }
 
 // stopServingNodeOrders withdraws this node's subject. Nil-safe.
@@ -247,13 +270,13 @@ func (e *Engine) stopServingNodeOrders(ctx context.Context) {
 	e.stopNodeOrders = nil
 }
 
-// answerNodeOrder takes one order and ALWAYS answers: an asker that hears nothing can't
-// tell whether the node goes.
-func (e *Engine) answerNodeOrder(ctx context.Context, raw []byte, taken *signedask.Guard, now time.Time) nodeReply {
+// answer takes one order and ALWAYS answers: an asker that hears nothing can't tell
+// whether the node goes.
+func (d nodeOrderDesk) answer(ctx context.Context, raw []byte, taken *signedask.Guard, now time.Time) nodeReply {
 	arrived := queue.Arrived(ctx)
-	admitted := e.nodeWire.AdmitTo(raw, taken, now, func(req nodeRequest) bool { return req.To == e.incarnation })
+	admitted := d.wire.AdmitTo(raw, taken, now, func(req nodeRequest) bool { return req.To == d.process })
 	refused := func(code nodeOrderCode, why string) nodeReply {
-		log.WarnContext(ctx, "node_order_refused", "node", e.id, "disposition", string(admitted.Disposition),
+		log.WarnContext(ctx, "node_order_refused", "node", d.node, "disposition", string(admitted.Disposition),
 			"op", string(admitted.Request.Op), "asked_by", admitted.Request.From, "detail", why)
 		return nodeReply{Request: admitted.ID, Code: code, Detail: why}
 	}
@@ -261,14 +284,14 @@ func (e *Engine) answerNodeOrder(ctx context.Context, raw []byte, taken *signeda
 	case signedask.Admitted:
 	case signedask.Tampered:
 		// NOT THE FLEET'S: nothing in it is believed, not even its id.
-		log.ErrorContext(ctx, "node_order_refused", "node", e.id, "disposition", string(admitted.Disposition),
+		log.ErrorContext(ctx, "node_order_refused", "node", d.node, "disposition", string(admitted.Disposition),
 			"detail", admitted.Why+"; the node does nothing it says")
 		return nodeReply{Code: nodeCodeUntaken, Detail: "the order is not signed by this fleet"}
 	case signedask.KeyUnknown:
 		return refused(nodeCodeUntaken, "it doesn't hold the key the order is signed under (it holds "+
-			words.And(e.nodeWire.HeldKeys())+")")
+			words.And(d.wire.HeldKeys())+")")
 	case signedask.NotAddressed:
-		if to, _, ok := incarnation.Split(admitted.Request.To); ok && to == e.id {
+		if to, _, ok := incarnation.Split(admitted.Request.To); ok && to == d.node {
 			return refused(nodeCodeAnotherProcess, "the order is for the process it ran as before")
 		}
 		return refused(nodeCodeUntaken, "the order is for "+admitted.Request.To)
@@ -282,9 +305,9 @@ func (e *Engine) answerNodeOrder(ctx context.Context, raw []byte, taken *signeda
 	}
 	judgeCtx, cancel := context.WithDeadline(ctx, due.Add(-nodeReplyMargin))
 	defer cancel()
-	entry, err := e.orderSelf(judgeCtx, req.order(), req.From)
+	entry, err := d.take(judgeCtx, req.order(), req.From)
 	if err != nil {
-		log.WarnContext(ctx, "node_order_refused", "node", e.id, "op", string(req.Op), "by", req.By,
+		log.WarnContext(ctx, "node_order_refused", "node", d.node, "op", string(req.Op), "by", req.By,
 			"asked_by", req.From, "detail", err.Error())
 		reply := nodeReplyFor(err)
 		reply.Request = req.ID
@@ -349,7 +372,7 @@ type AwayFailure struct {
 }
 
 func awayNode(n coord.NodeAway, now fleettime.Clock) AwayNode {
-	out := AwayNode{Node: n.Node, Peer: jetstream.PeerIDOf(n.Node), Reason: n.Reason, State: n.State, Mode: n.Mode,
+	out := AwayNode{Node: n.Node, Peer: raftpeer.IDOf(n.Node), Reason: n.Reason, State: n.State, Mode: n.Mode,
 		By: n.By, ByKind: n.ByKind, OperatorID: n.OperatorID, Since: n.Since, InFlight: n.InFlight, Waits: n.Waits,
 		Overdue: !n.Standing(now)}
 	if f := n.Failed; f != nil {
@@ -405,17 +428,16 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 	}
 	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
 	defer cancel()
-	process, err := f.running(ctx, node)
+	process, err := f.answering(ctx, node)
 	if err != nil {
 		return coord.NodeAway{}, err
 	}
 	return f.ask(ctx, node, process, order)
 }
 
-// running is the process that runs node now: the one its presence names, and for a node
-// that drains, which gives its presence up, the one that answers for it on the record. What
-// stands in for an engine that failed runs nothing.
-func (f *FleetNodes) running(ctx context.Context, node string) (string, error) {
+// answering is the process that answers for node now: the one its presence names, and for a
+// node that holds none, because it drains or its engine failed, the one on the record.
+func (f *FleetNodes) answering(ctx context.Context, node string) (string, error) {
 	live, err := f.e.FleetBroker().livePresence(ctx)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
@@ -427,14 +449,18 @@ func (f *FleetNodes) running(ctx context.Context, node string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
 	}
-	n, ok := away.Of(node)
-	if ok && n.State != coord.AwayGone && n.State != coord.AwayFailed && n.Standing(f.e.FleetTime()) {
+	switch n, ok := away.Of(node); {
+	case !ok || !n.Standing(f.e.FleetTime()):
+	case n.State != coord.AwayGone:
 		return n.Boot, nil
+	case n.Failed != nil:
+		return "", fmt.Errorf("%w: the engine of %s failed, and what runs that node starts it again",
+			ErrNodeNotRunning, node)
 	}
 	return "", fmt.Errorf("%w: %s", ErrNodeNotRunning, node)
 }
 
-// ask passes order to process, which runs node, and reads its answer within ctx.
+// ask passes order to process, which answers for node, and reads its answer within ctx.
 func (f *FleetNodes) ask(ctx context.Context, node, process string, order NodeOrder) (coord.NodeAway, error) {
 	deadline, _ := ctx.Deadline()
 	wait := time.Until(deadline)

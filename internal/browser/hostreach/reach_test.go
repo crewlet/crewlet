@@ -25,6 +25,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/boxhelper/boxhelpertest"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // reachCopy is reach.js written into dir as a .cjs, which node loads as
@@ -720,9 +721,9 @@ func TestTheBoxsHalfDialsWhatItFindsAndSaysItsKernel(t *testing.T) {
 					}
 					out, err := cmd.Output()
 					if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-						return string(out), exit.ExitCode(), nil
+						return shellword.LoginAnswer(string(out)), exit.ExitCode(), nil
 					}
-					return string(out), 0, err
+					return shellword.LoginAnswer(string(out)), 0, err
 				},
 			})
 			if err != nil {
@@ -731,10 +732,10 @@ func TestTheBoxsHalfDialsWhatItFindsAndSaysItsKernel(t *testing.T) {
 			return o
 		}
 		o := half(filepath.Dir(env.Node) + string(os.PathListSeparator) + "/usr/bin:/bin")
-		line, state := parseLine(o.stdout)
+		line, state := parseLine(o.said)
 		switch {
 		case state != lineRead:
-			t.Errorf("the box's half printed %q (exit %d), which is no line of its grammar", o.stdout, o.exit)
+			t.Errorf("the box's half printed %q (exit %d), which is no line of its grammar", o.said, o.exit)
 		case runtime.GOOS != "linux" && (line.kernel != "unreadable" || line.word != wordUnreadable):
 			t.Errorf("off Linux the box's half says %+v, want its boot id and routing table unreadable", line)
 		case runtime.GOOS != "linux":
@@ -746,9 +747,9 @@ func TestTheBoxsHalfDialsWhatItFindsAndSaysItsKernel(t *testing.T) {
 			t.Errorf("the port was disturbed by %s", o.disturbance)
 		}
 		bare := half(t.TempDir())
-		if line, state := parseLine(bare.stdout); state != lineRead || line.word != wordNoNode ||
+		if line, state := parseLine(bare.said); state != lineRead || line.word != wordNoNode ||
 			(runtime.GOOS == "linux" && line.kernel != string(kernel)) {
-			t.Errorf("with no node on its PATH the box's half printed %q, want no_node on this kernel", bare.stdout)
+			t.Errorf("with no node on its PATH the box's half printed %q, want no_node on this kernel", bare.said)
 		}
 	})
 }

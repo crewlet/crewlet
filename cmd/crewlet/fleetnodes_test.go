@@ -169,7 +169,7 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 		fleetStands{runs: []string{"node-a"}}
 	restart, drain := coord.AwayRestart, coord.AwayDrain
 	standIn, err := api.NewStandIn(bootstrapFor(t, 1), "node-b", engineparent.Waiting{
-		Failure: engineparent.Failure{Error: "the broker didn't answer"}, Tries: 1})
+		Failure: engineparent.Failure{Error: "the broker didn't answer"}, Tries: 1}, &engine.FailedNode{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,8 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 				"BASE doesn't answer now. It is asked again until it does."}, fails: "The broker didn't answer"},
 		"one the fleet says that of": {op: engine.NodeRestart, stands: []fleetStands{
 			is(restart, coord.AwayFailed, failed(again))},
-			fails: "node-b can't run its engine: no such key\n\nIt has failed 2 times. It is started again by itself, at 11:59:14."},
+			fails: "node-b can't run its engine: no such key\n\nIt has failed 2 times. It is started again at 11:59:14, " +
+				"or at once by `crewlet fleet restart node-b`."},
 		"one that what runs it starts again": {op: engine.NodeRestart, stands: []fleetStands{
 			is(restart, coord.AwayGone, failed(time.Time{}))}, fails: "What runs the node starts it again"},
 		"one that failed and starts again": {op: engine.NodeRestart, stands: []fleetStands{

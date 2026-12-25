@@ -2,10 +2,14 @@ package executor
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // A GROK RUN STARTS ONLY WHERE THE BOX'S GROK RUNS ITS SERVERS AS ITS SETTINGS
@@ -55,7 +59,7 @@ func TestAGrokRunStartsOnlyWhereItsServersAreItsOwn(t *testing.T) {
 					return sandbox.ExecResult{Stdout: "Linux x86_64\n"}, nil
 				case strings.Contains(cmd, "grok inspect --json"):
 					asked = cmd
-					return sandbox.ExecResult{Stdout: tc.inspect, ExitCode: tc.exit}, nil
+					return sandbox.ExecResult{Stdout: shellword.LoginAnswer(tc.inspect), ExitCode: tc.exit}, nil
 				}
 				return sandbox.ExecResult{}, nil
 			}
@@ -78,5 +82,33 @@ func TestAGrokRunStartsOnlyWhereItsServersAreItsOwn(t *testing.T) {
 				t.Errorf("the run's brief holds %q, refused %t", brief, tc.refused != "")
 			}
 		})
+	}
+}
+
+// AN ANSWER THIS BUILD CANNOT READ IS SAID IN THE LOG, since the run starts on it: once
+// where Grok Build answers in another form or fails, never where it lists its servers.
+//
+// Mutation, red: pass over it in silence. Not parallel: the logger is the process's.
+func TestAGrokServerListThatDoesNotReadIsLogged(t *testing.T) {
+	var out strings.Builder
+	logging.Configure(slog.LevelInfo, logging.FormatText, &out)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	for name, tc := range map[string]struct {
+		answer sandbox.ExecResult
+		logged int
+	}{
+		"its list":        {answer: sandbox.ExecResult{Stdout: shellword.LoginAnswer(`{"mcpServers":[]}`)}},
+		"another release": {answer: sandbox.ExecResult{Stdout: shellword.LoginAnswer(`{"servers":[]}`)}, logged: 1},
+		"no answer":       {answer: sandbox.ExecResult{Stdout: shellword.LoginAnswer(""), ExitCode: 2}, logged: 1},
+	} {
+		out.Reset()
+		box := sandbox.NewFakeSandbox("box-1")
+		box.ExecFunc = func(context.Context, string, sandbox.ExecOptions) (sandbox.ExecResult, error) { return tc.answer, nil }
+		if err := grokServersHeld(t.Context(), box, sandbox.RunRequest{}, PathsFor(box), nil, nil); err != nil {
+			t.Errorf("%s: refused: %v", name, err)
+		}
+		if said := out.String(); strings.Count(said, "grok_servers_not_read") != tc.logged {
+			t.Errorf("%s: logged %q, want the line %d times", name, said, tc.logged)
+		}
 	}
 }

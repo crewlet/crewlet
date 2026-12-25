@@ -16,7 +16,8 @@
 //     box (internal/sandbox/executor).
 //
 // [OverFound] is the one way such a command runs a program over the files a
-// find names, whatever their number.
+// find names, whatever their number, and [Login] the one way it starts a login
+// shell, whose profile may print beside the answer.
 //
 // The suite's stand-ins and scripts quote through it too, so a test writes a
 // word as the engine does.

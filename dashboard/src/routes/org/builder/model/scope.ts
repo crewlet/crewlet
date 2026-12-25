@@ -24,8 +24,9 @@
  * engine refuses a lead every change outside what they lead; the parts of the
  * draft that are outside are few and known (the company's name and
  * settings, its top level, the unit's own place and lead, which decide who
- * leads it, and the KEYS another system finds a seat or unit by ([KEYED]),
- * which no two documents can say who else holds), so the builder disables
+ * leads it, the KEYS another system finds a seat or unit by ([KEYED]),
+ * which no two documents can say who else holds, and an integration turned
+ * on for an agent ([turnsOn]), an administrator's), so the builder disables
  * those controls with the reason and refuses the operation at its recording
  * door, rather than letting a lead build a draft the engine will only refuse.
  */
@@ -33,7 +34,7 @@
 import type { CompanyDocument, ConfigUnit, Derived } from "~/protocol/index.ts";
 import { pathOfSegments, type Segment } from "./document.ts";
 import { locate, type Draft } from "./draft.ts";
-import { isRecord } from "./json.ts";
+import { getPath, isRecord, setPath } from "./json.ts";
 import { COMPANY_KEY, type NodeKey } from "./keys.ts";
 import type { Intent } from "./operations.ts";
 import { unitPath, type ConfigRequest, type ConfigTransport } from "./transport.ts";
@@ -150,9 +151,11 @@ export function scopedTransport(
  * What about a node a lead's draft may not change: the company's own name
  * and settings (`edit` of the company), anything at its top level (`add`
  * under the company), the unit's own place and lead (`place` and `lead`
- * of the draft's one top-level unit), and any node's [KEYED] fields (`key`).
+ * of the draft's one top-level unit), any node's [KEYED] fields (`key`), an
+ * agent's access at an integration (`access`), and the handle of an agent that
+ * has some (`handle`).
  */
-export type ScopedChange = "edit" | "add" | "place" | "lead" | "key";
+export type ScopedChange = "edit" | "add" | "place" | "lead" | "key" | "access" | "handle";
 
 /**
  * The fields another system finds a seat or a unit by, which the engine
@@ -174,6 +177,46 @@ function holdsKeyed(data: Readonly<Record<string, unknown>>, kind: "seat" | "uni
 /** Whether a field set writes one of `kind`'s [KEYED] fields. */
 function writesKeyed(set: readonly { readonly path: readonly string[] }[], kind: "seat" | "unit") {
   return set.some((f) => (KEYED[kind] as readonly string[]).includes(f.path[0] ?? ""));
+}
+
+/** The integration blocks a seat holds, by lane (`roles[].integrations`). */
+function blocksOf(data: Readonly<Record<string, unknown>>): [string, Record<string, unknown>][] {
+  const blocks = data.integrations;
+  return isRecord(blocks)
+    ? Object.entries(blocks).filter((e): e is [string, Record<string, unknown>] => isRecord(e[1]))
+    : [];
+}
+
+/** The lanes an agent is on, by their key under `roles[].integrations`. */
+export function lanesOn(data: Readonly<Record<string, unknown>>): string[] {
+  return blocksOf(data).flatMap(([lane, block]) => (block.enabled === true ? [lane] : []));
+}
+
+/**
+ * Whether an agent the draft adds arrives with access at an integration: a
+ * block that says anything but off, since a level stored while it is off is
+ * held for whoever turns it on (`config.DiffOrg`'s `raised`).
+ */
+function holdsAccess(data: Readonly<Record<string, unknown>>): boolean {
+  return blocksOf(data).some(([, block]) =>
+    Object.entries(block).some(([field, value]) => field !== "enabled" || value === true),
+  );
+}
+
+/**
+ * Whether a field set turns an integration on for the agent.
+ *
+ * A LEVEL OR A SCOPE IS THE CHECK'S TO JUDGE: which of two is higher is the
+ * engine's knowledge, and its dry run names the raise on the seat.
+ */
+function turnsOn(
+  data: Readonly<Record<string, unknown>>,
+  set: readonly { readonly path: readonly string[]; readonly value?: unknown }[],
+): boolean {
+  const next = set
+    .filter((f) => f.path[0] === "integrations")
+    .reduce((seat, f) => setPath(seat, f.path, f.value), data);
+  return lanesOn(next).some((lane) => getPath(data, ["integrations", lane, "enabled"]) !== true);
 }
 
 /**
@@ -204,6 +247,12 @@ export function scopeLimit(
   if (change === "key") {
     return "Another system finds a seat or unit by this, so setting or changing it takes Admin access.";
   }
+  if (change === "access") {
+    return "Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab.";
+  }
+  if (change === "handle") {
+    return "Under another handle this is a new agent, and giving a new agent access at an integration takes Admin access.";
+  }
   return null;
 }
 
@@ -219,24 +268,30 @@ export function outsideScope(scope: string | null, draft: Draft, intent: Intent)
     case "addSeat":
       return (
         limit(intent.placement.parent, "add") ??
-        (holdsKeyed(intent.data, "seat") ? limit(intent.key, "key") : null)
+        (holdsKeyed(intent.data, "seat") ? limit(intent.key, "key") : null) ??
+        (holdsAccess(intent.data) ? limit(intent.key, "access") : null)
       );
     case "addUnit":
       return (
         limit(intent.placement.parent, "add") ??
         (holdsKeyed(intent.data, "unit") ? limit(intent.key, "key") : null)
       );
-    case "updateSeat":
-      return writesKeyed(intent.set, "seat") ? limit(intent.target, "key") : null;
+    case "updateSeat": {
+      if (writesKeyed(intent.set, "seat")) return limit(intent.target, "key");
+      const found = locate(draft, intent.target);
+      return found?.kind === "seat" && turnsOn(found.node.data, intent.set)
+        ? limit(intent.target, "access")
+        : null;
+    }
     case "updateUnit":
       return writesKeyed(intent.set, "unit") ? limit(intent.target, "key") : null;
-    // The new seat is an ADDITION carrying the old one's fields, its keys
-    // included, and the engine judges every field an addition carries.
+    // The new seat is an ADDITION carrying the old one's fields, its keys and
+    // its access included, and the engine judges every field an addition carries.
     case "replaceSeat": {
       const found = locate(draft, intent.target);
-      return found?.kind === "seat" && holdsKeyed(found.node.data, "seat")
-        ? limit(intent.target, "key")
-        : null;
+      if (found?.kind !== "seat") return null;
+      if (holdsKeyed(found.node.data, "seat")) return limit(intent.target, "key");
+      return holdsAccess(found.node.data) ? limit(intent.target, "handle") : null;
     }
     case "remove":
     case "reorder":

@@ -565,7 +565,7 @@ func (e *Engine) beginMeet(ctx context.Context, m meet.Meet, c standingCall, msg
 	// and say so in the meet: a run reads message 1 before the engine's word
 	// on another seat.
 	m = e.joinMeetRuns(ctx, m, c.caller)
-	joined, _ := meetAddressees(m, c.caller.AgentHandle, nil)
+	joined := meetAddressees(m, c.caller.AgentHandle, nil).To
 	unheard, err := e.deliverMeet(ctx, m, msg, meetWriterOf(c.caller), joined)
 	if err != nil {
 		log.WarnContext(ctx, "meet_first_message_undelivered", "meet", m.ID.String(), "to", unheard,

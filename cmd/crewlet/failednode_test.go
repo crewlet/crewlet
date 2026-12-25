@@ -20,8 +20,9 @@ import (
 )
 
 // THE FLEET HEARS OF A NODE WHOSE ENGINE CAN'T RUN FROM WHAT STANDS IN FOR THAT ONE: why it
-// can't, nothing more once the node is stopped, and that it owes its return as another engine
-// starts. That one gets no further here than to be started, so what was said last stands.
+// can't, nothing more once the node is stopped, which one signal does, and that it owes its
+// return as another engine starts. That one gets no further here than to be started, so what was
+// said last stands.
 //
 // Mutation: tell nobody, or have either end of the wait said for the other.
 func TestTheFleetHearsFromWhatStandsInForAnEngine(t *testing.T) {
@@ -115,7 +116,10 @@ func TestTheFleetHearsFromWhatStandsInForAnEngine(t *testing.T) {
 			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 				t.Fatal(err)
 			}
-			<-exited
+			if <-exited; cmd.ProcessState.ExitCode() != 1 {
+				t.Errorf("a node stopped while its engine couldn't run ended with %v, want its engine's status 1",
+					cmd.ProcessState)
+			}
 		}
 	}
 

@@ -16,7 +16,7 @@ import (
 func TestAShortCopysConsumersAreGivenUp(t *testing.T) {
 	t.Parallel()
 	mailbox := func(c *streamCopy) { c.dropsOnAcks = true }
-	r := newRecord("a")
+	r := recordOf("a")
 	own := map[string]streamCopy{"BUCKET": held("a", 197, 70, 266), "MAIL": with(held("a", 197, 70, 266), mailbox),
 		"WHOLE": held("a", 266, 1, 266)}
 	theirs := func(member string, msgs uint64) map[string]streamCopy {
@@ -73,20 +73,20 @@ func TestAConsumerWonIsAReasonToAskWhereSomebodyCanAnswer(t *testing.T) {
 		"compared, and its counts moved since": {[]map[string]streamCopy{whole, behind}, 0, false},
 		"stopped before it was compared":       {[]map[string]streamCopy{elsewhere}, maxUnseen, false},
 	} {
-		r := newRecord("a")
+		r := recordOf("a")
 		r.look(own, answer(held("b", 266, 1, 266)), noon)
 		for _, a := range c.answers {
 			r.look(own, a, noon)
-			r.said["c"] = report{at: noon, copies: a}
+			r.said[idOf("c")] = report{at: noon, copies: a}
 		}
 		clear(r.heard) // a question since then that nobody answered yet
 		if got := r.suspect("S", noon.Add(c.later)); got != c.want {
 			t.Errorf("%s: asks %t, want %t", name, got, c.want)
 		}
 	}
-	r := newRecord("a")
+	r := recordOf("a")
 	r.look(own, answer(held("b", 266, 1, 266)), noon)
-	r.hearsOff("c", "", own, noon)
+	r.hearsOff(idOf("c"), "", own, noon)
 	if r.suspect("S", noon) {
 		t.Error("one that has its streams off is asked")
 	}
@@ -96,7 +96,7 @@ func TestAConsumerWonIsAReasonToAskWhereSomebodyCanAnswer(t *testing.T) {
 // this member still leads it a second later. Another one won in between goes at once.
 func TestAConsumerIsGivenUpOnceForAllAnswers(t *testing.T) {
 	t.Parallel()
-	r := newRecord("a")
+	r := recordOf("a")
 	for _, c := range []struct {
 		after  time.Duration
 		stream string
@@ -131,7 +131,7 @@ func TestAConsumerWonBackIsGivenUpAtOnce(t *testing.T) {
 		"won by another":    {"b", "S", 0},
 		"on another stream": {"a", "OTHER", 0},
 	} {
-		w := &Watch{wake: make(chan struct{}, 1), record: newRecord("a")}
+		w := &Watch{ns: ownCopy{}, wake: make(chan struct{}, 1), record: recordOf("a")}
 		w.record.look(copies(held("a", 197, 70, 266), false), copies(held("b", 266, 1, 266), false), noon)
 		w.record.moves("S", []string{"one"}, noon)
 		adv, err := json.Marshal(server.JSConsumerLeaderElectedAdvisory{Stream: c.stream, Consumer: "one", Leader: c.leader,

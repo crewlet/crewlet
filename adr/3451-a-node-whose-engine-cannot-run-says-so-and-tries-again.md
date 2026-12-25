@@ -12,6 +12,7 @@
   - `cmd/crewlet.TestANodeWhoseEngineFailsAnswers`
   - `cmd/crewlet.TestANodeThatLosesItsBrokerForGoodSaysWhyAndComesBack`
   - `cmd/crewlet.TestWhatStandsInForAnEngineNeedsNoDisk`
+  - `internal/engineparent.TestANodeToldToRestartWhileItWaitsDoesAtOnce`
 - **Measured:** a release build on linux/amd64. An engine that couldn't start was answered for 116 ms after its node was started. The caretaker of a node on its own holds 9.3 MiB of anonymous memory.
 - **Tag-status:** unreleased
 
@@ -20,7 +21,9 @@
 An engine that ends with an error tells its parent
 ([ADR-3385](3385-a-nodes-engine-runs-below-a-small-parent-process.md)) why. On
 a node that has run before, the parent starts another after 10 seconds, then
-twice as long each time up to 5 minutes, for as long as it is left running.
+twice as long each time up to 5 minutes, for as long as it is left running. It
+starts one at once when somebody has the node restarted
+([ADR-3487](3487-a-node-whose-engine-cannot-run-tells-the-fleet-itself.md)).
 
 Until the next one, a caretaker answers at the node's addresses: a second small
 process of the program the parent itself runs, which opens no store and no
@@ -68,4 +71,4 @@ what it waited for is back.
 
 ## What this does not decide
 
-How a person stops such a node, or has it tried at once.
+How a person stops such a node.

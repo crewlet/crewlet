@@ -60,7 +60,7 @@ var clusterSeq atomic.Uint64
 // port for ever (server/route.go, tryForEver), and [freePorts] can hand that
 // port to a cluster starting in the same binary. Under one shared name the
 // member joins that mesh, and server names and so JetStream peer ids
-// ([js.PeerIDOf] hashes the name) collide. A route with another cluster name
+// (internal/raftpeer hashes the name) collide. A route with another cluster name
 // is refused (processRouteConnect), so a name per cluster turns that merge
 // into a refused dial. Process id and counter, never a port: a port is what a
 // stopped member gives back.

@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
@@ -51,13 +52,13 @@ func (l *listedStreams) Streams(_ context.Context, visit func(jsapi.Stream) erro
 func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 	t.Parallel()
 	up := func(node string) jsapi.StreamPeer {
-		return jsapi.StreamPeer{Node: node, ID: jetstream.PeerIDOf(node), Current: true}
+		return jsapi.StreamPeer{Node: node, ID: raftpeer.IDOf(node), Current: true}
 	}
 	behind := func(node string) jsapi.StreamPeer {
-		return jsapi.StreamPeer{Node: node, ID: jetstream.PeerIDOf(node)}
+		return jsapi.StreamPeer{Node: node, ID: raftpeer.IDOf(node)}
 	}
 	down := func(node string) jsapi.StreamPeer {
-		return jsapi.StreamPeer{Node: node, ID: jetstream.PeerIDOf(node), Offline: true}
+		return jsapi.StreamPeer{Node: node, ID: raftpeer.IDOf(node), Offline: true}
 	}
 	kept := func(name, leader string, peers ...jsapi.StreamPeer) jsapi.Stream {
 		return jsapi.Stream{Name: name, Replicas: len(peers) + 1, Leader: leader, Peers: peers}
@@ -69,7 +70,7 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 	voters := func(offline string, nodes ...string) jetstream.MetaGroup {
 		group := jetstream.MetaGroup{Leader: "node-a"}
 		for _, node := range nodes {
-			group.Peers = append(group.Peers, jetstream.MetaPeer{Name: node, Peer: jetstream.PeerIDOf(node),
+			group.Peers = append(group.Peers, jetstream.MetaPeer{Name: node, Peer: raftpeer.IDOf(node),
 				Self: node == "node-a", Offline: node == offline})
 		}
 		return group
@@ -202,8 +203,8 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 	}
 	// Stopped by the next member that goes, and by this one.
 	atRisk := jsapi.Stream{Name: "C", Replicas: 3, Leader: "node-b", Peers: []jsapi.StreamPeer{
-		{Node: "node-a", ID: jetstream.PeerIDOf("node-a"), Current: true},
-		{Node: "node-e", ID: jetstream.PeerIDOf("node-e"), Offline: true}}}
+		{Node: "node-a", ID: raftpeer.IDOf("node-a"), Current: true},
+		{Node: "node-e", ID: raftpeer.IDOf("node-e"), Offline: true}}}
 	for name, tc := range map[string]struct {
 		queue   comparedQueue
 		streams []jsapi.Stream
@@ -226,6 +227,8 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 		"one that was taken out says nothing": {queue: comparedQueue{silent: []string{"node-z"}}},
 		"one that runs says nothing": {queue: comparedQueue{silent: []string{"node-c"}},
 			fails: `"node-c" didn't say what the copies there hold`},
+		"one that runs says nothing, and only its peer id is told": {queue: comparedQueue{silent: []string{raftpeer.IDOf("node-c")}},
+			fails: raftpeer.IDOf("node-c") + `" didn't say what the copies there hold`},
 		"one says nothing and another lacks some": {queue: comparedQueue{lacking: map[string][]string{"A": {"node-b"}}, silent: []string{"node-c"}},
 			waits: `the copy of 1 stream on "node-b" lacks messages`},
 		"no comparison": {queue: comparedQueue{fail: unread}, fails: unread.Error()},

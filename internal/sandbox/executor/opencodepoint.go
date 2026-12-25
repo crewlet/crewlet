@@ -76,7 +76,7 @@ func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 			return sandbox.BoxPoint{}, err
 		}
 	}
-	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(openCodePointScript(paths, dir, version)),
+	res, err := box.Exec(ctx, shellword.Login(openCodePointScript(paths, dir, version)),
 		sandbox.ExecOptions{Env: env, TimeoutSec: openCodePointWait.Seconds()})
 	defer clearPointAnswers(ctx, box, dir)
 	if err != nil {
@@ -86,7 +86,8 @@ func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 		return pointMarked(sandbox.PointUnread, fmt.Sprintf("the read of the box's OpenCode point exited %d",
 			res.ExitCode)), nil
 	}
-	answers := openCodeAnswers{release: ask.Release, listing: res.Stdout}
+	listing, _ := shellword.LoginSaid(res.Stdout)
+	answers := openCodeAnswers{release: ask.Release, listing: listing}
 	files := []struct {
 		name string
 		into *[]byte
@@ -111,8 +112,8 @@ func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 // ([releaseAsk]) where the launch has none, model.list and config.get each
 // answered into a file (the exec's stdout carries the read's own lines, and
 // each answer is read back apart, held to its bound), the plugin folders
-// listed. Every line it prints is the read's: `status`, `dir`,
-// `plugin`.
+// listed. Every line it prints is the read's: `status`, `dir`, `plugin`, and `end`
+// last, after which a login profile may print as the shell ends.
 func openCodePointScript(paths Paths, dir, version string) string {
 	q := shellword.Quote
 	doc := q(paths.CredentialDocument())
@@ -134,7 +135,7 @@ func openCodePointScript(paths Paths, dir, version string) string {
 	line(`w=$PWD; while :; do echo "dir $w/.opencode"; ` +
 		`for p in "$w"/.opencode/plugins/* "$w"/.opencode/plugin/*; do [ -e "$p" ] && echo "plugin $p"; done; ` +
 		`[ "$w" = / ] && break; w=$(dirname "$w"); done`)
-	line(`exit 0`)
+	line(`echo end; exit 0`)
 	return b.String()
 }
 
@@ -362,6 +363,8 @@ func readPointListing(text string) (pointListing, error) {
 			l.dirs[path.Clean(value)] = true
 		case "plugin":
 			l.plugins = append(l.plugins, value)
+		case "end":
+			return l, nil
 		case "":
 		default:
 			return l, fmt.Errorf("a line %q", firstLine(line, transcriptDetailLimit))

@@ -139,6 +139,7 @@ A node told to stop before it serves (a signal during the boot) answers a drain'
 | `GET /health`, on `api.port` | `503`, `status: "engine_failed"` |
 | `GET /ready`, on `api.port` | `503`, `reason: "engine_failed"` |
 | A route this listener will serve | `503 engine_failed`. The `Retry-After` is what is left until the next engine starts |
+| `POST /fleet/restart/{node}` for this node, on `api.port` where that serves the API | [Starts the engine at once](#restarting-and-draining-a-node), for a token of the node's own that holds `admin`: `202`, and from then on every answer is a starting node's |
 | Anything else | What [a starting node](#while-a-node-is-starting) answers |
 
 `/health` says how many engines have failed in a row, since when, and when the next one starts. `version` is the release that failed:
@@ -163,12 +164,14 @@ curl -H "Authorization: Bearer $CREWLET_API_TOKEN" http://localhost:8000/fleet
   "error": "engine_failed",
   "message": "This node's engine can't run. It is started again by itself.",
   "detail": "Engine: the store cannot be opened: …",
-  "hint": "The engine has failed 3 times since 2026-04-01T11:58:03Z, and is started again at 2026-04-01T11:59:14Z.",
+  "hint": "The engine has failed 3 times since 2026-04-01T11:58:03Z. It is started again at 2026-04-01T11:59:14Z, or at once when an administrator restarts the node (`crewlet fleet restart core-1`).",
   "failed": {"tries": 3, "since": "2026-04-01T11:58:03Z", "next_try": "2026-04-01T11:59:14Z"}
 }
 ```
 
 To anybody else the `detail` says where to find it: in the node's log, or here with such a token. A person's session doesn't count, since only the engine can check one.
+
+A restart ordered here is on the node's log alone, as `api_node_ordered`: no engine runs to record it as [`node_ordered`](#the-runtime-audit-sourceoperator). Ordered [through another node](../guides/fleet.md#a-node-whose-engine-cant-run), it is recorded there.
 
 Nothing answers at an address the node can't bind, nor anywhere where its Tier A file can't be read. The log says so, as `engine_failure_not_answered`.
 
@@ -1618,8 +1621,8 @@ A write any part of which is not the caller's is refused whole, by the rule that
 | `op` | What the write does to the seat or unit: `added`, `removed`, `moved` or `changed` (its fields, or where it sits among its siblings, since order decides which of a seat's managers is its own) |
 | `side` | `before` (the revision replaced) or `after` (the one proposed): the document the place was read in |
 | `place` | The key of the unit the change reaches; `""` is the company root, which is nobody's subtree |
-| `why` | What reaches it: `place` (where the object sits), `self` (a unit's own fields), `lead` or `manages` (a new reference, name in `value`), `named` (another object's `lead:` or `manages:` entry that already states the id an added seat or unit takes, id in `value`), `duplicate` (two objects on one id, which only `admin` may write), `credential` (a credential field, compared whole so an `mcp_env` key with nothing under it counts, or a `${VAR}` in any other field, field path in `value`), `key` (a `project`, `space`, `channel`, `email` or `contact` set, cleared or changed, field in `value`), `grant` (a grant the seat's role carries, `health_tools`, set or cleared, field in `value`), `widens` (an [MCP limit](../guides/tools-and-mcp.md#narrowing-a-server-for-a-team) the write lifts or loosens for the seat, by editing a block or moving the seat out from under one; `value` is the limit as the seat is held to it: `mcp_limits.<server>.enabled` or `mcp_limits.<server>.tools.<tool>`), or `unchanged` (the `document` itself) |
-| `reason` | The authority table's reason: `not_lead` for a place outside the caller's subtree, the company root included, or `no_grant` for a credential, a key, a seat's grant, a widened MCP limit, a setting or an unchanged document |
+| `why` | What reaches it: `place` (where the object sits), `self` (a unit's own fields), `lead` or `manages` (a new reference, name in `value`), `named` (another object's `lead:` or `manages:` entry that already states the id an added seat or unit takes, id in `value`), `duplicate` (two objects on one id, which only `admin` may write), `credential` (a credential field, compared whole so an `mcp_env` key with nothing under it counts, or a `${VAR}` in any other field, field path in `value`), `key` (a `project`, `space`, `channel`, `email` or `contact` set, cleared or changed, field in `value`), `grant` (a grant the seat's role carries, `health_tools`, set or cleared, field in `value`), `widens` (an [MCP limit](../guides/tools-and-mcp.md#narrowing-a-server-for-a-team) the write lifts or loosens for the seat, by editing a block or moving the seat out from under one; `value` is the limit as the seat is held to it: `mcp_limits.<server>.enabled` or `mcp_limits.<server>.tools.<tool>`), `raises` (an agent's access at an integration turned on or raised; `value` is the setting, `integrations.<name>.<field>`, and `detail` says what would be raised, in words), or `unchanged` (the `document` itself) |
+| `reason` | The authority table's reason: `not_lead` for a place outside the caller's subtree, the company root included, or `no_grant` for a credential, a key, a seat's grant, a widened MCP limit, a raised access, a setting or an unchanged document |
 | `grants` | The permissions any one of which would admit this part: `admin` for every part a lead is refused |
 
 A lead reads what they may write the same way: `GET /config/roles/{handle}` and `GET /config/units/{id}` serve a seat or unit of their subtree, masked like every read here, and refuse one outside it `403 unauthorized`. Both the read and the write of one seat or unit are decided where the id sits **before** it is looked up or the body is read (at the company root for an id the company does not have), so a seat in another team, a seat at the root and an id that does not exist are refused in the same bytes, whatever the body, and only `admin` is told a seat or unit is missing.
@@ -9576,18 +9579,20 @@ Tell any node through any other. [Restarting or draining a node](../guides/fleet
 
 Asked again of a node that does it already, an order changes `mode`, `now` and `force` and nothing else. A drained node can be told to restart.
 
+A restart of a node [whose engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run) starts the next one at once. Nothing holds that up, so `now` and `force` change nothing, and a `mode` left out stays the one the node was last asked for.
+
 **Both take `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are). Every refusal carries `detail` and `hint`, and one that `force` gets past carries `"actions": ["wait", "force"]` too:
 
 | Status | `error` | When |
 |---|---|---|
 | `400` | `confirm_required` | `?confirm=` does not repeat the node id |
 | `400` | `node_order_invalid` | The name is no node id, the mode is none a node runs in, or a drain was given one |
-| `404` | `node_not_running` | No process answers for the node |
+| `404` | `node_not_running` | No process answers for the node. Where its engine failed and something else starts it again, `detail` says so |
 | `409` | `nodes_away` | Another node is restarting, draining, drained or stopping |
 | `409` | `node_needed` | The broker would lose its majority with the node, or messages that another member's copy lacks |
 | `409` | `node_would_not_start` | The node [wouldn't start again](cli.md#checking-a-start): `detail` says what is wrong, and which release says so where another one is installed by now |
 | `409` | `node_starting` | The node has not finished starting |
-| `409` | `node_restarting` | A drain of a node that is restarting |
+| `409` | `node_restarting` | A drain of a node that is restarting, or whose engine can't run |
 | `409` | `node_stopping` | The node's own machine is stopping it |
 | `409` | `node_restarted` | The node restarted while it was asked: nothing was done |
 | `503` | `node_undecided` | Who else is away, what the broker needs, or whether the node would start again could not be told: nothing was done |

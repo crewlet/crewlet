@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -1094,21 +1095,21 @@ func TestATakeWhoseStartFailsLeavesNoPodOnItsHome(t *testing.T) {
 // Mutation: leave such a refusal to the start budget, and the start fails.
 func TestANewHomeTheSchedulerRefusesForItsClaimGivesWayToThePodsOwnHome(t *testing.T) {
 	t.Parallel()
-	f := newKube(t)
-	f.cluster.RefuseClasses()
-	homes := f.homes(t, "f1eet/node-1")
-	sandbox.StartKubeBoxesWithin(homes.KubeBoxes, 2*time.Second)
-	sandbox.WaitKubeHomesWithin(homes.KubeBoxes, time.Hour, 200*time.Millisecond, 20*time.Millisecond, time.Hour)
-	box, _, err := homes.CreateProvisioned(t.Context(), conversing("t1"), nil)
-	if err != nil {
-		t.Fatalf("CreateProvisioned with its claim's class gone = %v; want the pod's own home", err)
-	}
-	if claim := claimOfPod(t, f, box.ID()); claim != "" {
-		t.Errorf("the box mounts claim %s, want its pod's own home", claim)
-	}
-	if claims := f.cluster.Claims(); len(claims) != 0 {
-		t.Errorf("claims %v are left, want the refused one gone", claims)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newKube(t)
+		f.cluster.RefuseClasses()
+		homes := f.homes(t, "f1eet/node-1")
+		box, _, err := homes.CreateProvisioned(t.Context(), conversing("t1"), nil)
+		if err != nil {
+			t.Fatalf("CreateProvisioned with its claim's class gone = %v; want the pod's own home", err)
+		}
+		if claim := claimOfPod(t, f, box.ID()); claim != "" {
+			t.Errorf("the box mounts claim %s, want its pod's own home", claim)
+		}
+		if claims := f.cluster.Claims(); len(claims) != 0 {
+			t.Errorf("claims %v are left, want the refused one gone", claims)
+		}
+	})
 }
 
 // A KEPT HOME RECORDS THE SETUP KEY ANOTHER NODE'S LAUNCH COMPARES: its claim
@@ -1313,6 +1314,117 @@ func TestAFullClaimQuotaEvictsTheHomeKeptLongestAgo(t *testing.T) {
 	records, _ := homes.KeptRecords().List(t.Context())
 	if len(records) != 1 || records[0].Box != newBox {
 		t.Errorf("the waiting homes are %+v, want %s's alone, %s's evicted", records, newBox, oldBox)
+	}
+}
+
+// A FULL CLAIM QUOTA TAKES A HOME TRIED THREE TIMES LAST: any other waiting one goes first,
+// kept later or not; else the one whose last try is longest ago, and none tried within the hour,
+// which a new box may be starting beside. With none to take, the new box has no claim.
+//
+// Mutations: leave the hour out; turn either order around; never take one tried three times.
+func TestAFullClaimQuotaTakesAHomeTriedThreeTimesLast(t *testing.T) {
+	t.Parallel()
+	// Each home in the order it was kept, an hour apart, and how long ago it was tried last.
+	type home struct {
+		failed int
+		tried  time.Duration
+	}
+	for name, tc := range map[string]struct {
+		homes []home
+		goes  int // the index, -1 for none
+	}{
+		"another home, kept later": {homes: []home{{3, 5 * time.Hour}, {3, 2 * time.Hour}, {2, 0}}, goes: 2},
+		"one tried two hours ago":  {homes: []home{{3, 20 * time.Minute}, {3, 2 * time.Hour}}, goes: 1},
+		"two past the hour":        {homes: []home{{3, 2 * time.Hour}, {3, 5 * time.Hour}}, goes: 1},
+		"all within the hour":      {homes: []home{{3, 20 * time.Minute}, {3, 59 * time.Minute}}, goes: -1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKeptKube(t)
+			homes := f.homes(t, "f1eet/node-1")
+			f.cluster.Advance(0) // FROZEN, as above
+			end := f.cluster.Now().Add(time.Duration(len(tc.homes)) * time.Hour)
+			var want []string
+			for i, h := range tc.homes {
+				id, _ := keepOneOf(t, homes, sandbox.KeptBox{Handle: "swe", Harness: "claude-code", Cut: h.failed,
+					TriedAt: end.Add(-h.tried), BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+				if i != tc.goes {
+					want = append(want, id)
+				}
+				f.cluster.Advance(time.Hour)
+			}
+			f.cluster.SetClaimQuota(kubetest.ClaimQuota{Name: "homes", Count: len(tc.homes)})
+			box, _, err := homes.CreateProvisioned(t.Context(), conversing("t3"), nil)
+			if err != nil {
+				t.Fatalf("CreateProvisioned: %v", err)
+			}
+			if claimed := claimOfPod(t, f, box.ID()) != ""; claimed != (tc.goes >= 0) {
+				t.Errorf("the new box has a claim: %v, want %v", claimed, tc.goes >= 0)
+			}
+			records, _ := homes.KeptRecords().List(t.Context())
+			var left []string
+			for _, r := range records {
+				left = append(left, r.Box)
+			}
+			slices.Sort(left)
+			slices.Sort(want)
+			if !slices.Equal(left, want) {
+				t.Errorf("the homes %v wait, want %v", left, want)
+			}
+		})
+	}
+}
+
+// A NEW BOX NEVER TAKES THE ROOM OF THE HOME IT STANDS BESIDE, however long ago that one was
+// tried: the launch dates it first.
+//
+// Mutation: go on beside a home without dating it.
+func TestANewBoxLeavesTheHomeItStandsBesideItsRoom(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	f.cluster.Advance(0) // FROZEN, as above
+	tried, _ := keepOneOf(t, homes, sandbox.KeptBox{Handle: "swe", Harness: "claude-code", Cut: 3,
+		TriedAt: f.cluster.Now(), BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+	f.cluster.Advance(30 * time.Hour)
+	node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+	if loss, _ := node.Take(t, "t1", "t2", conversing("t2")); loss != executorkeep.BoxUnstartable {
+		t.Fatalf("the take = %q, want unstartable", loss)
+	}
+	f.cluster.SetClaimQuota(kubetest.ClaimQuota{Name: "homes", Count: 1})
+	if _, _, err := homes.CreateProvisioned(t.Context(), conversing("t2"), nil); err != nil {
+		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	if left := leftHome(t, f, homes); left.Box != tried || left.Cut != 3 || !left.TriedAt.Equal(f.cluster.Now()) {
+		t.Errorf("the home left is %+v, want %s's, tried three times, dated %v", left, tried, f.cluster.Now())
+	}
+}
+
+// A HOME WHOSE THIRD LAUNCH DIED WITH ITS POD STANDING IS GIVEN BACK to its conversation by
+// the same turn, launched again: the pod ends, the home waits, and the launch goes on beside it.
+//
+// Mutation: go on beside a home its dead launch still holds.
+func TestAHomeWhoseThirdLaunchDiedIsGivenBackByItsTurn(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	box, read := keepOneOf(t, homes, sandbox.KeptBox{Handle: "swe", Harness: "claude-code", Cut: 2,
+		BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+	node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+	if lost, err := homes.KeptRecords().Take(t.Context(), read, "t2", ""); err != nil || lost != "" {
+		t.Fatalf("Take = %q, %v", lost, err)
+	}
+	if _, _, err := homes.TakeBox(t.Context(), read, conversing("t2")); err != nil {
+		t.Fatalf("TakeBox: %v", err)
+	}
+	if loss, _ := node.Take(t, "t1", "t2", conversing("t2")); loss != executorkeep.BoxUnstartable {
+		t.Fatalf("the turn's next take = %q, want unstartable", loss)
+	}
+	if left := leftHome(t, f, homes); left.Box != box || left.TakenBy != "" || left.Gone != "" || left.Cut != 3 {
+		t.Errorf("the home left is %+v, want %s's waiting, tried three times", left, box)
+	}
+	if pods := f.cluster.Pods(); len(pods) != 0 {
+		t.Errorf("the pods %v stand, want the dead launch's ended", pods)
 	}
 }
 

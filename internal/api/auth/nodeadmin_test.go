@@ -16,7 +16,8 @@ import (
 // one the node holds as its digest included: not any token it knows, nor one that carries
 // admin on a node that serves nobody's.
 //
-// Mutation: let in every token the node knows, or judge its grants without the node's posture.
+// Mutation: let in every token the node knows, judge its grants without the node's posture, or
+// name nobody.
 func TestWithNoEngineAnAdminHoldsATokenOfTheNodesOwn(t *testing.T) {
 	t.Parallel()
 	const own, digested, reader = "the-nodes-own-admin-token-value-1", "the-nodes-own-admin-token-value-2",
@@ -36,8 +37,12 @@ func TestWithNoEngineAnAdminHoldsATokenOfTheNodesOwn(t *testing.T) {
 			if bearer != "" {
 				r.Header.Set("Authorization", "Bearer "+bearer)
 			}
-			if got := is(r); got != (holds && serves) {
+			who, got := is(r)
+			if got != (holds && serves) {
 				t.Errorf("api.auth.admin %q: the bearer %q is an admin's: %t, want %t", posture, bearer, got, holds && serves)
+			}
+			if named := who.Login == "token:own" || who.Login == "token:digested"; got && (!named || who.Kind != iam.KindMachine) {
+				t.Errorf("the bearer %q acts as %+v, want the token it is", bearer, who)
 			}
 		}
 	}

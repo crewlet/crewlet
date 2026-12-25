@@ -157,7 +157,7 @@ Work sent to a paused agent waits; nothing is dropped.
 - Not judged: a schedule on an agent granted a vendor home for work (GitHub with a write permission, GitLab, Jira or Confluence), which writes where the engine keeps no per-turn record, and any schedule of a company whose tracker is a vendor's.
 - Each fire still started a turn on the agent's models.
 
-It replaces that schedule's `schedule.frequent` finding and offers the same change: once a day at 09:00 on the days it runs now, or remove it. If a server cannot read the week's fires or what their turns wrote, the answer's `unread` names `fires` and their findings are left out.
+It replaces that schedule's `schedule.frequent` finding and offers the same change: once a day at 09:00 on the days it runs now, or remove it. If a server cannot read the week's fires or what their turns wrote, or cannot count them all within 90 seconds, the answer's `unread` names `fires` and their findings are left out: no schedule is judged on part of a week.
 
 **A person took an agent's recommendation in nearly every decision** (`approval.rubber_stamp`, `note`) is yours to weigh, read from the decisions your agents asked. Listed when an agent asked one person 20 or more decisions in the last 7 days and nine in ten or more were answered with its recommended option; one per agent, naming every such person. Each still costs a press and makes the agent wait; whether it may act on some kinds without asking is your call. Its fix is a draft (`fix.kind: ask_crewlet`): **Ask Crewlet** asks Ask Crewlet, in the engine's words (`fix.prompt`), to read those decisions and draft a policy change you review in its own preview before anything is saved. Nothing changes until you approve it.
 

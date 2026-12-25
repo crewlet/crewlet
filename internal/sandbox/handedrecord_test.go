@@ -140,9 +140,10 @@ func TestARetakeSealsItsOwnText(t *testing.T) {
 	})
 }
 
-// A HOME THAT COULD NOT BE SCRUBBED IS NOT CONTINUED IN, nor handed anything.
+// A HOME THAT COULD NOT BE SCRUBBED IS NOT CONTINUED IN, nor handed anything: its launch
+// ends, and the box waits for the conversation's next one.
 //
-// Mutation: go on where the scrub fails.
+// Mutations: go on where the scrub fails; go on in a new box.
 func TestABoxThatCannotBeScrubbedIsNotContinuedIn(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -153,12 +154,10 @@ func TestABoxThatCannotBeScrubbedIsNotContinuedIn(t *testing.T) {
 		provider.scrubErr = errors.New("a file would not open")
 		var written bool
 		store.onHand = func(string) error { written = true; return nil }
-		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
-			t.Fatalf("Launch: %v", err)
+		if _, err := rig.coordinator.Launch(t.Context(), m, req); !errors.Is(err, provider.scrubErr) || written {
+			t.Errorf("Launch = %v (its set recorded there: %v), want it ended by the scrub", err, written)
 		}
-		if got := rig.get("t3").SandboxID; got == kept.Box || written {
-			t.Errorf("the turn went on in %s (its set recorded there: %v), want a new box", got, written)
-		}
+		returned(t, provider, store, kept)
 	})
 }
 
@@ -1280,9 +1279,9 @@ func TestANewBoxsSeedIsNotRecordedForTheLastOne(t *testing.T) {
 }
 
 // A TURN GOES ON IN ITS OWN BOX, and writes nothing on the record of the one it could not take,
-// though that record names it as the taker and opens.
+// though that record names it as the taker and opens; one that does not read ends no launch.
 //
-// Mutation: have a relaunch rejoin any record of its turn.
+// Mutations: have a relaunch rejoin any record of its turn; end it for another box's record.
 func TestARelaunchWritesNoOtherBoxsRecord(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -1309,9 +1308,15 @@ func TestARelaunchWritesNoOtherBoxsRecord(t *testing.T) {
 		again := launchReq("t3")
 		again.Spec, again.Given = first.Spec, gives(Given{Secrets: []string{thisLaunchs, "sk-of-the-relaunch"}})
 		again.Continue = &Continuation{SessionID: "sess-own", Brief: savePointSameBox}
+		store.mu.Lock()
+		store.unread = "box-of-another"
+		store.mu.Unlock()
 		if _, err := rig.coordinator.Launch(t.Context(), m, again); err != nil {
 			t.Fatalf("the relaunch: %v", err)
 		}
+		store.mu.Lock()
+		store.unread = ""
+		store.mu.Unlock()
 		if got := rig.get("t3").SandboxID; ran.SandboxID == kept.Box || got != ran.SandboxID {
 			t.Errorf("the relaunch runs in %s, want the turn's own box %s", got, ran.SandboxID)
 		}

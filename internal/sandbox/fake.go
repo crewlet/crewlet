@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // The in-process test doubles live in the package, not a _test.go file: the
@@ -239,15 +240,26 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 		return s.homeWritable(opts.Env), nil
 	}
 	if s.ExecFunc != nil && opts.Stdin != nil {
-		return fakeExecFed(ctx, cmd, opts, s.ExecFunc)
+		res, err := fakeExecFed(ctx, cmd, opts, s.ExecFunc)
+		return loginStarted(cmd, res), err
 	}
 	if s.ExecFunc != nil {
-		return s.ExecFunc(ctx, cmd, opts)
+		res, err := s.ExecFunc(ctx, cmd, opts)
+		return loginStarted(cmd, res), err
 	}
 	s.mu.Lock()
 	s.commands = append(s.commands, cmd)
 	s.mu.Unlock()
-	return ExecResult{}, nil
+	return loginStarted(cmd, ExecResult{}), nil
+}
+
+// loginStarted is res, a double's answer to cmd, with a login shell that said nothing as
+// one that started: silence is its script's, never a profile that ended the shell.
+func loginStarted(cmd string, res ExecResult) ExecResult {
+	if res.Stdout == "" && strings.Contains(cmd, shellword.LoginReady) {
+		res.Stdout = shellword.LoginAnswer("")
+	}
+	return res
 }
 
 // fakeExecFed runs run on a command handed opts.Stdin as a backend runs one:

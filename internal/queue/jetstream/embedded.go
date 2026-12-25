@@ -410,6 +410,12 @@ func (q *Queue) ShortCopies() []shortcopy.Short {
 	return q.embedded.copies.Short()
 }
 
+// ShortCopies is [Queue.ShortCopies] of a member no client can use yet.
+//
+// Test-facing, for jetstreamtest's cases of what a member says as it starts: a client
+// waits until the member is routed to enough others.
+func (s *Server) ShortCopies() []shortcopy.Short { return s.embedded.copies.Short() }
+
 // OthersLack is the streams another member holds fewer messages of than this node's
 // embedded broker, now, each with the members that do, and the members that gave no
 // answer ([shortcopy.Watch.OthersLack]). None where [Queue.ShortCopies] has none.
@@ -804,6 +810,22 @@ func routeURLs(peers []string, username, password string) ([]*url.URL, error) {
 	return routes, nil
 }
 
+// prepareCopies has a cluster member's short copies emptied before its server starts
+// (internal/shortcopy), where the others hold all that they lack. A node that runs alone
+// has nobody to ask.
+func prepareCopies(ctx context.Context, cfg Config, opts *server.Options, clustered bool) {
+	if clustered {
+		shortcopy.BeforeStart(ctx, opts.StoreDir, opts.ServerName, func(ctx context.Context) (*nats.Conn, func(), error) {
+			return JoinToAsk(ctx, cfg)
+		})
+		return
+	}
+	if err := shortcopy.Forget(opts.StoreDir); err != nil {
+		logging.Get("queue.jetstream").Warn("short_copies_unread", "error", err,
+			"detail", "what this node's last run left about its copies can't be removed")
+	}
+}
+
 func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// A test's broker declares its size and keeps its store in a
 	// brokertest.TempDir ([ErrUndeclaredSize], [ErrStoreOutsideTempDir]).
@@ -875,6 +897,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 		if dirLock, err = lockStoreDir(opts.StoreDir); err != nil {
 			return nil, err
 		}
+		prepareCopies(ctx, cfg, opts, metaGroup && auth.system.declared())
 	}
 
 	// The death is made before what can declare it: the logger and a leaf's
@@ -1540,8 +1563,13 @@ func (e *embeddedServer) shutdown() {
 // other broker writes there meanwhile. A nil sync, or no configured store
 // directory, syncs nothing.
 func (e *embeddedServer) shutdownSynced(sync func(dir string) error) error {
+	stopped := e.copies.LeaveList()
 	e.copies.Close()
 	shutdownAndClean(e.ns, e.started, e.scratch)
+	if err := stopped(); err != nil {
+		logging.Get("queue.jetstream").Warn("stream_blocks_unlisted", "error", err,
+			"detail", "the next start can't tell whether files of this member's streams went missing while it was stopped")
+	}
 	e.tunnel.close()
 	var err error
 	if sync != nil && e.storeDir != "" {
