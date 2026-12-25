@@ -228,6 +228,10 @@ func (stubWriter) Redeem(context.Context, iamdomain.Redemption) (statelog.Result
 	return applied(statelog.Position{}), nil
 }
 
+func (stubWriter) SpendSecondFactor(context.Context, iamdomain.FactorSpend) (iamdomain.FactorSpent, error) {
+	return iamdomain.FactorSpent{Result: applied(statelog.Position{})}, nil
+}
+
 func (stubWriter) SetCredentials(context.Context, iamdomain.CredentialSet) (statelog.Result, error) {
 	return applied(statelog.Position{}), nil
 }

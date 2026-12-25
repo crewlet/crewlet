@@ -1647,16 +1647,25 @@ func (w *Writer) SetCredentials(ctx context.Context, in CredentialSet) (
 			"a caller holding the current set read it in another transaction, " +
 			"which is the pairing the write authority forbids")
 	}
+	return w.rewriteCredentials(ctx, in.PersonID, in.OpID, in.Reason,
+		func(person Person) ([]Credential, error) { return in.Apply(person.Credentials) })
+}
+
+// rewriteCredentials publishes the credentials form makes of a person as the
+// record's own snapshot holds them, a refusal of form's unwrapped.
+func (w *Writer) rewriteCredentials(ctx context.Context, personID, opID, reason string,
+	form func(Person) ([]Credential, error)) (statelog.Result, error) {
+
 	var mutation []byte
 	decide := func(tx *sql.Tx) error {
-		person, err := heldPerson(ctx, tx, in.PersonID)
+		person, err := heldPerson(ctx, tx, personID)
 		if err != nil {
 			return err
 		}
-		if person.Credentials, err = in.Apply(person.Credentials); err != nil {
+		if person.Credentials, err = form(person); err != nil {
 			return err
 		}
-		counters, err := countersOf(ctx, tx, in.PersonID)
+		counters, err := countersOf(ctx, tx, personID)
 		if err != nil {
 			return err
 		}
@@ -1667,20 +1676,19 @@ func (w *Writer) SetCredentials(ctx context.Context, in CredentialSet) (
 		mutation, err = EncodePerson(person)
 		return err
 	}
-	rec, err := w.record(PersonSubject(in.PersonID), OpUpdate, in.PersonID,
-		PeopleScope(in.PersonID), nil, in.Reason)
+	rec, err := w.record(PersonSubject(personID), OpUpdate, personID,
+		PeopleScope(personID), nil, reason)
 	if err != nil {
 		return statelog.Result{}, err
 	}
-	req := w.request(ctx, &rec, in.OpID, statelog.PatternArbitrated, func(tx *sql.Tx) (err error) {
+	req := w.request(ctx, &rec, opID, statelog.PatternArbitrated, func(tx *sql.Tx) (err error) {
 		if err = decide(tx); err != nil {
 			return err
 		}
 		rec.Mutation = mutation
 		return nil
 	})
-	result, err := w.publish(ctx, req)
-	return result, err
+	return w.publish(ctx, req)
 }
 
 // CredentialSet is what changing somebody's credentials needs.

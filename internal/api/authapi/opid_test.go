@@ -169,7 +169,7 @@ func TestACollapsedWriteIsNeverBuiltOn(t *testing.T) {
 		name, write string
 		do          func(t *testing.T, r *signInRig) *httptest.ResponseRecorder
 	}{
-		{"a second factor's spend", "SetCredentials",
+		{"a second factor's spend", "SpendSecondFactor",
 			func(t *testing.T, r *signInRig) *httptest.ResponseRecorder {
 				return r.signIn(t, "jane.doe", password, appCode(t, clock))
 			}},
@@ -292,7 +292,7 @@ func TestAWriteNamingARemovedPersonIsNeverA503(t *testing.T) {
 			func(t *testing.T, r *signInRig) *httptest.ResponseRecorder {
 				return r.signIn(t, "jane.doe", password, appCode(t, clock))
 			}, http.StatusUnauthorized, httpjson.CodeSignInRefused},
-		{"a sign-in's spend", "SetCredentials",
+		{"a sign-in's spend", "SpendSecondFactor",
 			func(t *testing.T, r *signInRig) *httptest.ResponseRecorder {
 				return r.signIn(t, "jane.doe", password, appCode(t, clock))
 			}, http.StatusUnauthorized, httpjson.CodeSignInRefused},

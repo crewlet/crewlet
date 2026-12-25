@@ -1264,7 +1264,8 @@ the snapshot that checked them:
 
 Two sign-ins presenting the same code at once are arbitrated like any write to
 the same person: one lands, the other finds it spent and gets the same generic
-error as a wrong code. A sign-in whose spend cannot be recorded (the identity log
+error as a wrong code. So does one whose app or codes were replaced, or whose
+person was suspended, since the code was checked. A sign-in whose spend cannot be recorded (the identity log
 is unreachable) or whose outcome nobody can establish (the broker took the append
 and never answered) is answered 503 rather than opening a session on a code that
 would still work. Presenting the code again decides afresh: a spend that landed

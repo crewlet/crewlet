@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
 	"slices"
 	"sync"
@@ -521,7 +520,7 @@ type factorUse struct {
 	verifier string
 
 	// remaining is how many recovery codes are left once this one is
-	// spent, as the spend itself established.
+	// spent, as the spend itself established ([iamdomain.FactorSpent]).
 	remaining int
 }
 
@@ -557,16 +556,16 @@ func (s *Service) checkSecondFactor(ctx context.Context, held iamdomain.Sighting
 			// and it is read from the credential rather than kept in
 			// memory: the node that accepts the next code is rarely
 			// the node that accepted the last.
-			step, matched := credential.VerifyTOTP(seed, code, s.now(), lastStep(c))
+			step, matched := credential.VerifyTOTP(seed, code, s.now(), c.LastStep())
 			app = factorUse{factor: types.FactorTOTP, credential: c.ID, step: step}
 			appOK = matched
 		}
 	}
 	if c, ok := firstCredential(held.Credentials, iamdomain.MethodRecovery); ok {
-		verifiers := recoveryVerifiers(c)
+		verifiers := c.RecoveryVerifiers()
 		if i := credential.SpendRecoveryCode(verifiers, code); i >= 0 {
 			recovery = factorUse{factor: types.FactorRecovery, credential: c.ID,
-				verifier: verifiers[i], remaining: len(verifiers) - 1}
+				verifier: verifiers[i]}
 			recoveryOK = true
 		}
 	}
@@ -579,96 +578,27 @@ func (s *Service) checkSecondFactor(ctx context.Context, held iamdomain.Sighting
 	return factorUse{}, false
 }
 
-// errFactorSpent reports a second factor that checked out and had been spent
-// by the time the spend was recorded: a code used twice, the second time
-// concurrently.
-var errFactorSpent = errors.New("authapi: this second factor was already spent")
-
 // spendSecondFactor records a second factor as used, so it can never prove
-// anybody again.
-//
-// Single-use exists only if the use is WRITTEN (TOTP step onto the credential,
-// recovery verifier off it). If the DECIDE's snapshot already records this
-// step or lacks this code, it was spent between check and write: the answer is
-// [errFactorSpent], REFUSED so nothing is published; the verdict is the LAST
-// run's. A FRESH OPERATION ID PER USE ([statelog.NewOpID]), or two uses
-// collapse in the ledger. Only a spend that LANDED AS THIS CALL'S OWN counts
-// ([built]).
+// anybody again ([iamdomain.Writer.SpendSecondFactor]). Only a spend that LANDED
+// AS THIS CALL'S OWN counts ([built]), which its caller reads.
 func (s *Service) spendSecondFactor(ctx context.Context, person iamdomain.Sighting,
 	use factorUse) (factorUse, statelog.Result, error) {
 
-	remaining := use.remaining
 	opID := statelog.NewOpID(s.now(), "second-factor")
 	// AUTHORED AS THE PERSON WHOSE CODE IT IS, through no session yet.
-	result, err := s.behalf(madeBy(person, "")).SetCredentials(ctx, iamdomain.CredentialSet{
-		PersonID: person.ID,
-		Apply: func(held []iamdomain.Credential) ([]iamdomain.Credential, error) {
-			spent := true
-			out := make([]iamdomain.Credential, 0, len(held))
-			for _, c := range held {
-				if c.ID != use.credential || !c.RevokedAt.IsZero() {
-					out = append(out, c)
-					continue
-				}
-				switch use.factor {
-				case types.FactorTOTP:
-					if lastStep(c) < use.step {
-						spent = false
-						c = withExtra(c, "last_step", use.step)
-					}
-				case types.FactorRecovery:
-					verifiers := recoveryVerifiers(c)
-					if i := slices.Index(verifiers, use.verifier); i >= 0 {
-						spent = false
-						left := slices.Delete(slices.Clone(verifiers), i, i+1)
-						remaining = len(left)
-						c = withExtra(c, "verifiers", left)
-					}
-				}
-				out = append(out, c)
-			}
-			if spent {
-				// SPENT BY SOMEBODY ELSE between this node's check and
-				// this snapshot: refused here, so nothing is published
-				// — a record of a set that changed nothing, under an
-				// operation that was then answered as though the code
-				// were this sign-in's.
-				return nil, errFactorSpent
-			}
-			return out, nil
-		},
+	spent, err := s.behalf(madeBy(person, "")).SpendSecondFactor(ctx, iamdomain.FactorSpend{
+		PersonID: person.ID, Credential: use.credential,
+		Step: use.step, Verifier: use.verifier,
 		OpID:   opID,
 		Reason: "spent a " + string(use.factor) + " second factor",
 	})
-	if result.OpID == "" {
+	if spent.Result.OpID == "" {
 		// A REFUSAL CARRIES NO RESULT, and the answer still names the
 		// operation, which is how the trail finds it.
-		result.OpID = opID
+		spent.Result.OpID = opID
 	}
-	if err != nil {
-		return factorUse{}, result, err
-	}
-	// WHETHER A SESSION MAY BE OPENED ON THIS SPEND is the result's to say,
-	// and the caller reads it ([built]): an unknown one, or one that landed
-	// as a copy this call cannot prove is its own, has a verdict that may be
-	// another round's — and a session opened on it could be one opened on a
-	// code somebody else spent.
-	use.remaining = remaining
-	return use, result, nil
-}
-
-// withExtra is a credential with one carried field replaced, on a copy of its
-// map so the row the decide read is never written through.
-func withExtra(c iamdomain.Credential, key string, value any) iamdomain.Credential {
-	raw, err := json.Marshal(value)
-	if err != nil {
-		return c
-	}
-	extra := make(map[string]json.RawMessage, len(c.Extra)+1)
-	maps.Copy(extra, c.Extra)
-	extra[key] = raw
-	c.Extra = extra
-	return c
+	use.remaining = spent.Remaining
+	return use, spent.Result, err
 }
 
 // proveSecondFactor checks a presented code and spends it, answering false
@@ -711,18 +641,15 @@ func (s *Service) proveSecondFactor(w http.ResponseWriter, r *http.Request,
 	}
 	use, spend, err := s.spendSecondFactor(r.Context(), held, use)
 	switch {
-	case errors.Is(err, errFactorSpent):
+	case errors.Is(err, iamdomain.ErrFactorSpent):
 		s.refuseSecondFactor(w, r, adm, attempt, held, curve,
 			"second factor already spent")
 		return factorUse{}, false
-	case removed(err):
-		// THE PERSON WAS REMOVED between the read this was decided on and
-		// the spend: nobody is left to sign in as, which is a failed
-		// sign-in like every other — THE ONE refusal, counted on the
-		// attempt's curve and in the trail's count — and not the person's
-		// own curve, since no code was wrong. Rendered by hand it was the
-		// one arm a failure count never saw.
-		s.refuseSignIn(w, r, adm, attempt, "person removed")
+	case proofOver(err):
+		// THE PERSON WAS REMOVED OR SUSPENDED since the read this was
+		// decided on: a failed sign-in like every other, counted on the
+		// attempt's curve, and not the person's own, since no code was wrong.
+		s.refuseSignIn(w, r, adm, attempt, "person removed or suspended")
 		return factorUse{}, false
 	case err != nil:
 		// NOT A REFUSAL: the code was right, and this node could not
@@ -1117,34 +1044,3 @@ func (s *Service) passwordFloor() int { return s.policy().MinPasswordLength }
 // that person's own sign-in; keyed on a header anybody may send, the stranger
 // would pick their own curve. See internal/api/auth/client.go.
 func (s *Service) sourceOf(r *http.Request) string { return s.clients.Of(r) }
-
-// lastStep reads the last accepted TOTP step off a credential's carried
-// fields, or zero.
-//
-// ZERO MEANS "NOTHING ACCEPTED YET", which is the honest reading of an absent
-// field and the right one: a code cannot have been replayed if none has been
-// spent.
-func lastStep(c iamdomain.Credential) int64 {
-	raw, ok := c.Extra["last_step"]
-	if !ok {
-		return 0
-	}
-	var step int64
-	if err := json.Unmarshal(raw, &step); err != nil {
-		return 0
-	}
-	return step
-}
-
-// recoveryVerifiers reads the hashed recovery codes off a credential.
-func recoveryVerifiers(c iamdomain.Credential) []string {
-	raw, ok := c.Extra["verifiers"]
-	if !ok {
-		return nil
-	}
-	var out []string
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil
-	}
-	return out
-}

@@ -217,6 +217,7 @@ var sentinels = []sentinel{
 	{"iamdomain.ErrNotLinked", iamdomain.ErrNotLinked},
 	{"iamdomain.ErrOperationReused", iamdomain.ErrOperationReused},
 	{"iamdomain.ErrPeopleLimit", iamdomain.ErrPeopleLimit},
+	{"iamdomain.ErrFactorSpent", iamdomain.ErrFactorSpent},
 	{"iamdomain.ErrProofOver", iamdomain.ErrProofOver},
 	{"iamdomain.ErrRefused", iamdomain.ErrRefused},
 	{"iamdomain.ErrSeatRequired", iamdomain.ErrSeatRequired},

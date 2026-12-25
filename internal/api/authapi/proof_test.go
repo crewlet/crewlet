@@ -184,10 +184,11 @@ func TestASessionCarriedOnStatesWhereItWasOpened(t *testing.T) {
 // A PROOF THAT IS OVER IS REFUSED AS THE WAY IN ALREADY REFUSES, never a 503
 // somebody retries: the generic refusal for a sign-in, an ended session for one
 // that was to replace another. No cookie, and nothing announced. Mutation: read
-// [iamdomain.ErrProofOver] as any other error and both rows are a 503.
+// [iamdomain.ErrProofOver] as any other error and every row is a 503.
 func TestAProofThatIsOverIsTheWayInsOwnRefusal(t *testing.T) {
 	t.Parallel()
 	over := map[string]error{"OpenSession": iamdomain.ErrProofOver}
+	spend := map[string]error{"SpendSecondFactor": iamdomain.ErrProofOver}
 	for _, tc := range []struct {
 		name string
 		does func(t *testing.T) (*signInRig, *httptest.ResponseRecorder)
@@ -196,6 +197,11 @@ func TestAProofThatIsOverIsTheWayInsOwnRefusal(t *testing.T) {
 		{"a sign-in", func(t *testing.T) (*signInRig, *httptest.ResponseRecorder) {
 			r := newSignInRig(t)
 			r.estate.refuse = over
+			return r, r.signIn(t, "jane.doe", password, appCode(t, clock))
+		}, httpjson.CodeSignInRefused},
+		{"a sign-in's code, its person suspended since", func(t *testing.T) (*signInRig, *httptest.ResponseRecorder) {
+			r := newSignInRig(t)
+			r.estate.refuse = spend
 			return r, r.signIn(t, "jane.doe", password, appCode(t, clock))
 		}, httpjson.CodeSignInRefused},
 		{"a step-up", func(t *testing.T) (*signInRig, *httptest.ResponseRecorder) {

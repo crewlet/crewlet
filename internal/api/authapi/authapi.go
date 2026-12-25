@@ -440,6 +440,10 @@ type Writer interface {
 	// expectation.
 	SetCredentials(ctx context.Context, in iamdomain.CredentialSet) (statelog.Result, error)
 
+	// SpendSecondFactor records a second factor as used, judged in the
+	// record's own snapshot.
+	SpendSecondFactor(ctx context.Context, in iamdomain.FactorSpend) (iamdomain.FactorSpent, error)
+
 	// SetPassword replaces a person's password and moves their revocation
 	// epoch in ONE record, judged by the caller's own proof in its snapshot
 	// — a person's change, or a reset link's spend.

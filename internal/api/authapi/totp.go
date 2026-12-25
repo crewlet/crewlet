@@ -170,7 +170,7 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 				return nil, errFactorHeld
 			}
 			return append(without(held, iamdomain.MethodTOTP),
-				totpCredential(id, sealed, step)), nil
+				iamdomain.TOTPCredential(id, sealed, step)), nil
 		},
 		OpID:   opID,
 		Reason: reason,
@@ -364,7 +364,7 @@ func (s *Service) RegenerateRecovery(w http.ResponseWriter, r *http.Request) {
 				return nil, errNoAuthenticator
 			}
 			return append(without(held, iamdomain.MethodRecovery),
-				recoveryCredential(id, verifiers)), nil
+				iamdomain.RecoveryCredential(id, verifiers)), nil
 		},
 		OpID:   opID,
 		Reason: reason,
@@ -496,30 +496,4 @@ func without(held []iamdomain.Credential, method iamdomain.CredentialMethod) []i
 		}
 	}
 	return out
-}
-
-// totpCredential builds the stored second factor around a seed ALREADY SEALED
-// ([iamdomain.Sealer.SealCredential] under this id): the one argument that
-// could carry the seed in the clear is named for what it must hold instead.
-func totpCredential(id, sealedSeed string, step int64) iamdomain.Credential {
-	raw, _ := json.Marshal(step)
-	return iamdomain.Credential{
-		V: iamdomain.DocumentVersion, ID: id,
-		Method: iamdomain.MethodTOTP, Verifier: sealedSeed,
-		// THE LAST ACCEPTED STEP RIDES IN Extra, so a replay inside the
-		// same thirty-second window is refused: the enrolment's own code
-		// counts as spent, which is what stops somebody watching the
-		// enrolment from reusing it.
-		Extra: map[string]json.RawMessage{"last_step": raw},
-	}
-}
-
-// recoveryCredential builds the stored code set.
-func recoveryCredential(id string, verifiers []string) iamdomain.Credential {
-	raw, _ := json.Marshal(verifiers)
-	return iamdomain.Credential{
-		V: iamdomain.DocumentVersion, ID: id,
-		Method: iamdomain.MethodRecovery,
-		Extra:  map[string]json.RawMessage{"verifiers": raw},
-	}
 }
