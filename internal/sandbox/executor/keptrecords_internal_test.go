@@ -27,6 +27,7 @@ var unexportedPaths = map[string]func(Paths) string{
 	"claudeMemoryLooks":      Paths.claudeMemoryLooks,
 	"grokMemoryDir":          Paths.grokMemoryDir,
 	"memoryLaunchRecord":     Paths.memoryLaunchRecord,
+	"memoryLaunchLast":       Paths.memoryLaunchLast,
 	"memoryAnnounced":        Paths.memoryAnnounced,
 	"memoryListing":          Paths.memoryListing,
 	"memoryOwnerRead":        Paths.memoryOwnerRead,

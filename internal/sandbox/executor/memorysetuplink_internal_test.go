@@ -301,6 +301,50 @@ func TestABoxWhoseLinksNobodyCanVouchForIsNotTaken(t *testing.T) {
 	}
 }
 
+// A LAUNCH THAT ENDS BETWEEN ITS CLEAR AND ITS OWN RECORD COSTS NO BOX, however often: the
+// box is brought back by the record it was taken by, and the next turn's launch restores
+// the seat's memory there. Nor is what the clear emptied named as a run's removal.
+//
+// Mutations, each red: remove the record in the clear; leave it where a take reads it; read
+// the one set aside alone.
+func TestALaunchCutBeforeItsRecordLeavesTheBoxItsLast(t *testing.T) {
+	t.Parallel()
+	for name, s := range linkedStores(t) {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			box := storesBox(t)
+			paths, last := PathsFor(box), launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+			revert := func(when, from string) sandbox.MemorySetup {
+				t.Helper()
+				reverted, err := s.runner.RevertSetup(t.Context(), box, from)
+				if err != nil || len(reverted.Lost)+len(reverted.Unseen) != 0 {
+					t.Fatalf("%s the revert names %+v (%v), want nothing", when, reverted, err)
+				}
+				return sandbox.MemorySetup{Made: true, Reverted: reverted}
+			}
+			src := revert("before any failure", last)
+			for _, when := range []string{"after one cut launch", "after two"} {
+				req := sandbox.RunRequest{Memory: s.memory(), MemorySetup: src}
+				if _, err := s.runner.clearMemory(t.Context(), box, paths, req, ""); err != nil {
+					t.Fatal(err)
+				}
+				if take, err := s.runner.TakeMemory(t.Context(), box, nil, nil, true); err != nil || len(take.Changes) != 0 {
+					t.Errorf("%s a take changes %v (%v), want nothing", when, takenPaths(take), err)
+				}
+				src = revert(when, last)
+			}
+			if last = launchMemory(t, s.runner, box, s.memory(), src); !s.holds(s.dir(t, box), s.memory()) {
+				t.Errorf("the launch after them left %s without the seat's files", s.dir(t, box))
+			}
+			next := launchMemory(t, s.runner, box, &sandbox.HarnessMemory{}, revert("after a whole launch", last))
+			if _, err := s.runner.RevertSetup(t.Context(), box, last); !errors.Is(err, sandbox.ErrSetupUnknown) {
+				t.Errorf("held to the record a launch has replaced, the revert answered %v, want %v", err, sandbox.ErrSetupUnknown)
+			}
+			revert("held to the box's own record", next)
+		})
+	}
+}
+
 // WHAT STANDS BEHIND THE SETUP'S LINK IS A PERSON'S, a link there too, however late they
 // made it: a revert looks for the run's own no deeper than the setup's.
 //

@@ -42,6 +42,10 @@ import (
 // restored of the seat's memory.
 func (p Paths) memoryLaunchRecord() string { return p.WorkDir() + "/harness-memory-launch.json" }
 
+// memoryLaunchLast is where a clear sets that record aside until the launch writes its
+// own ([setAsideRecord]).
+func (p Paths) memoryLaunchLast() string { return p.WorkDir() + "/harness-memory-launch-last.json" }
+
 // memoryAnnounced is where a launch names, for the run's script, the
 // directory its harness keeps the announced scope in ([memoryStore.Announces]),
 // a line, and the place it restored the scope to as well, a second line.
@@ -1420,7 +1424,8 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 		linked = row.behindLinks(paths, setup.placing.places, links)
 	}
 	q := shellword.Quote
-	cmd := clearLaunchFiles(paths.WorkDir(), paths.memoryLaunchFiles()...) + "\n" + homeInsideShell(paths.Home)
+	cmd := setAsideRecord(paths) + "\n" + clearLaunchFiles(paths.WorkDir(), paths.memoryLaunchFiles()...) + "\n" +
+		homeInsideShell(paths.Home)
 	if on {
 		for i, s := range row.Scopes {
 			if s.Shared || slices.Contains(setup.checkout, s.stored()) {
@@ -1720,6 +1725,17 @@ func (p Paths) memoryLaunchFiles() []string {
 	return []string{p.memoryLaunchRecord(), p.memoryListing(), p.memoryOwnerRead(), p.memorySetupRead(), p.memoryStoreRead(),
 		p.memoryAnnounced(), p.memorySavesDir(), p.CodexRemembered(), p.codexRememberIDs(), p.codexRememberedAnswer(),
 		p.codexRememberedControl()}
+}
+
+// setAsideRecord moves the box's record of its last launch's memory aside, for the revert
+// of a box whose launch ends before it writes its own ([setupRecord]): without one the box
+// would go, the work in it too. MOVED, NOT LEFT, since a take that read it would name what
+// the clear has emptied as the run's removals.
+func setAsideRecord(paths Paths) string {
+	q := shellword.Quote
+	rec, last := q(paths.memoryLaunchRecord()), q(paths.memoryLaunchLast())
+	return "if [ -f " + rec + " ] && [ ! -L " + rec + " ]; then " + clearLaunchFiles(paths.WorkDir(), paths.memoryLaunchLast()) +
+		"; mv -f -- " + rec + " " + last + "; fi"
 }
 
 // clearLaunchFiles removes files the engine keeps, stages or leaves in the

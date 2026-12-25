@@ -114,12 +114,16 @@ var errLinksUnknown = fmt.Errorf("%w; the record of its last launch's memory is 
 // where src names none. A RECORD NOT THE ONE THE ENGINE HOLDS is none either: what the
 // box's code may have written is never the setup's, nor one it made unreadable (a pipe
 // or an oversize file in its place, its mode taken away). A box that did not answer is
-// no such record: its error is the launch's.
+// no such record: its error is the launch's. Where a launch since ended between its clear
+// and its own record, the box holds none and the one set aside is read ([setAsideRecord]).
 func setupRecord(ctx context.Context, box sandbox.Sandbox, paths Paths, src sandbox.MemorySetup) (memoryLaunch, error) {
 	if src.Made || src.From == "" {
 		return memoryLaunch{}, nil
 	}
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
+	if err == nil && len(raw) == 0 { // none there
+		raw, err = box.ReadFile(ctx, paths.memoryLaunchLast())
+	}
 	if setupRecordRefused(err) {
 		raw = nil // no record, which no digest the engine holds is of
 	} else if err != nil {
