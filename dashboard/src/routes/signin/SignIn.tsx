@@ -48,6 +48,12 @@
  * an invitation. Neither is a credential: a link carrying either fills a field
  * and changes a sentence, nothing more.
  *
+ * # A sign-out that left the session running is said
+ *
+ * `?after=still-open` is where a sign-out lands when the engine cleared this
+ * browser's cookie and could not say the session is over (`lib/session.ts`). A
+ * copy of that cookie would still sign in, so the page names what ends it.
+ *
  * # Signed out from somewhere else is said
  *
  * A tab that was read by somebody (`lib/reader.ts`) and finds no session here
@@ -95,7 +101,7 @@ import { useRoute } from "~/app/router.tsx";
 import { currentReader } from "~/lib/reader.ts";
 import { fmtWait } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
-import { useSignedIn, type SignedInAs } from "~/lib/session.ts";
+import { STILL_OPEN, useSignedIn, type SignedInAs } from "~/lib/session.ts";
 import {
   auth,
   currentSessionNeed,
@@ -111,6 +117,7 @@ export function SignIn() {
   const next = query.get("next");
   const typed = query.get("login") ?? "";
   const reset = query.get("after") === "reset";
+  const stillOpen = query.get("after") === STILL_OPEN;
   const signedIn = useSignedIn();
 
   const [unclaimed, setUnclaimed] = useState(false);
@@ -163,6 +170,11 @@ export function SignIn() {
             : "Sign in with your login or email."
       }
     >
+      {stillOpen && (
+        <Callout variant="warning" title="Signed out in this browser">
+          Your session couldn’t be ended everywhere. Sign in again and use Sign out everywhere.
+        </Callout>
+      )}
       {read && current === null && (
         <Callout variant="warning" title="You were signed out">
           Your session ended. Sign in again.
