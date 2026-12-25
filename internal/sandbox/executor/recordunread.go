@@ -84,7 +84,7 @@ func recordsRead() string { return "printf '\\n%s\\n' '" + recordsReadMark + "'\
 // message ([droppedMark]), and a side request given up, or that could not be
 // told ([sideMark]).
 type recordMarks struct {
-	unread, due, lost, lostUnread, lostHeard, unanswered, dropped, side, sideUnread, recallLogMissing bool
+	unread, due, lost, lostUnread, lostUnworded, lostHeard, unanswered, dropped, side, sideUnread, recallLogMissing bool
 }
 
 // take reads line where it is one of the marks, which no decoder is handed.
@@ -100,6 +100,8 @@ func (m *recordMarks) take(line []byte) bool {
 		m.lost = true
 	case lostUnreadMark:
 		m.lostUnread = true
+	case lostUnwordedMark:
+		m.lostUnworded = true
 	case lostHeardMark:
 		m.lostHeard = true
 	case unansweredMark:

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/mcprelay"
@@ -188,6 +189,21 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.broke("a run held to %d requests made %d and ended as if it had finished", turnCap, asked)
 		case asked < turnCap:
 			f.broke("a run held to %d requests failed after %d: %.600s", turnCap, asked, capped.Error)
+		}
+	})
+
+	// WHAT A HARNESS SAYS OF A REQUEST IT LOST IS READ BY ITS WORDS OR ITS FORM, and one
+	// that says it anew would leave a run's spend looking whole.
+	c.fact(t, "lost", func(f *fact) {
+		lost := c.run(t, c.box(t), "lost", sandbox.RunRequest{Brief: lostBrief})
+		switch asked := lost.agentRequests(); {
+		case lost.SpendGapWhy == types.SpendWhyLostUnread:
+			f.declined("%s", lost.SpendGapWhy)
+		case asked < 2:
+			f.broke("a reply broke off and its request was not sent again: the run made %d (%v): %.600s", asked, lost.err, lost.Error)
+		case lost.SpendGapWhy != types.SpendWhyRequestLost:
+			f.broke("a reply broke off, its request was sent again, and the run says nothing of the one it lost: "+
+				"its spend is marked %q (%q)", lost.SpendGap, lost.SpendGapWhy)
 		}
 	})
 
