@@ -196,11 +196,12 @@ func TestARecordWrittenWhileANodeReanchorsIsAskedAbout(t *testing.T) {
 		late = c.opensRoom(9)
 		c.sync()
 	}
-	a.staysOutUnasked("landed below it after the log was read", `by "c"`, "discard flag")
+	a.staysOutUnasked("landed below it after the log was read", "written by c", "discard flag")
 	if !c.holdsOp(late) {
 		w.fails("c wasn't told that its room is applied")
 	}
 	// NOW IT IS COUNTED BEFORE, and the word gives it up by name.
+	w.register["c"] = stale
 	a.staysOutUnasked(`1 record by "c"`, "discard flag")
 	plan, err := a.reanchorsAs(false, false, true)
 	if err != nil || plan.Discarded == nil || plan.Discarded.Writer != "c" {
