@@ -398,7 +398,7 @@ func TestAReanchorDoneAgainSaysSoInItsRecord(t *testing.T) {
 		t.Errorf("the record says: %s", said)
 	}
 	for which, says := range map[statelog.ReanchorCase]string{
-		statelog.ReanchorAbandoned: "only an evicted node held", statelog.ReanchorRecreated: "the stream was recreated"} {
+		statelog.ReanchorAbandoned: "a generation an evicted node opened", statelog.ReanchorRecreated: "the stream was recreated"} {
 		facts.Case = which
 		generation, _, err = worklet.GenerationRecord{}.GenerationRecord(facts)
 		said = string(generation.Payload)

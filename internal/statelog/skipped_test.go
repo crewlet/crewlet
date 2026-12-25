@@ -109,8 +109,8 @@ func TestAReanchorDoesNotGuessWhatItSkips(t *testing.T) {
 			skippingInputs(f), nodeXIsGone)
 	}
 	var missing *statelog.MissingRecord
-	if got, err := ask(f); !errors.As(err, &missing) || missing.Seq != 2 {
-		t.Errorf("with record 2 lost SkippedBy = %+v (%v), want it stopped there", got, err)
+	if got, err := ask(f); !errors.As(err, &missing) || missing.Seq != 2 || !got.AtLeast || got.Records != 1 {
+		t.Errorf("with record 2 lost SkippedBy = %+v (%v), want it stopped there, saying it counted no further", got, err)
 	}
 
 	f = newReanchorFixture(t)
@@ -119,6 +119,61 @@ func TestAReanchorDoesNotGuessWhatItSkips(t *testing.T) {
 	}
 	if got, err := ask(f); err != nil || !got.AtLeast || got.Records != 2001 || got.Newest.Seq != 2010 {
 		t.Errorf("of 2010 records SkippedBy counts %d (at least: %v, %v), want at least 2001", got.Records, got.AtLeast, err)
+	}
+}
+
+// WHAT LANDED SINCE THE COUNT IS COUNTED BY ITSELF, up to the record that opens the generation:
+// what was asked about before isn't asked again. A log that came back shorter meanwhile holds
+// others below that record, so all of it is.
+//
+// Mutations: count everything again; leave out the one right after the first count; skip a log
+// that got shorter.
+func TestAReanchorCountsWhatLandedSince(t *testing.T) {
+	t.Parallel()
+	f := newReanchorFixture(t)
+	for range 3 {
+		writtenIn(t, f, 2, "node-a")
+	}
+	in := skippingInputs(f)
+	var err error
+	if in.Skipped, err = statelog.SkippedBy(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true},
+		f.log, in, nodeXIsGone); err != nil || in.Skipped.Records != 3 || in.Skipped.Through != 3 {
+		t.Fatalf("SkippedBy = %+v (%v), want 3 records through 3", in.Skipped, err)
+	}
+	writtenIn(t, f, 2, "node-c")
+	writtenIn(t, f, 2, "node-x")
+	openedBy(t, f, 3, "node-a")
+	for opened, want := range map[uint64][3]uint64{6: {4, 1, 1}, 4: {0, 0, 0}, 3: {2, 2, 0}} {
+		got, err := statelog.SkippedMeanwhile(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true},
+			f.log, in, 3, opened, nodeXIsGone)
+		newest := uint64(0)
+		if got.Newest != nil {
+			newest = got.Newest.Seq
+		}
+		if err != nil || newest != want[0] || uint64(got.Records) != want[1] || uint64(got.Evicted) != want[2] {
+			t.Errorf("opened at %d SkippedMeanwhile = %+v (newest at %d, %v), want the newest at %d, %d records and %d of evicted nodes",
+				opened, got, newest, err, want[0], want[1], want[2])
+		}
+	}
+}
+
+// READING AHEAD CHANGES NO ANSWER: a walk that has found its record says nothing of one below
+// that it had read already, though that one is lost.
+//
+// Mutation: answer with the first fault of what was read together.
+func TestAWalkThatFoundItsRecordAsksNothingOfThoseBelow(t *testing.T) {
+	t.Parallel()
+	f := newReanchorFixture(t)
+	writtenIn(t, f, 2, "node-c")
+	writtenIn(t, f, 2, "node-a")
+	for range 3 {
+		writtenIn(t, f, 2, "node-x")
+	}
+	f.log.forget(1)
+	voids := statelog.RepeatVoids{From: 1, Opens: 3, Last: 5, Node: "node-b", Gone: nodeXIsGone}
+	got, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true}, f.log, voids)
+	if err != nil || got == nil || got.Seq != 2 {
+		t.Errorf("VoidedTail = %v (%v), want the record at 2, whatever is lost below it", got, err)
 	}
 }
 
@@ -174,7 +229,11 @@ func TestAReanchorThatSkipsRecordsAsksForTheWord(t *testing.T) {
 // ROWS OLDER THAN THIS NODE'S OWN REANCHOR ARE TOLD SO, where the log is the one they are keyed
 // to and nobody else is on it: the applier has stopped, so nothing "follows" it.
 //
-// Mutation: answer that there is nothing to re-anchor and the applier follows the log.
+// TOLD TO START EMPTY only over a log that still holds its first record: on a trimmed one an
+// empty database goes on nowhere, and the copy is all that is left.
+//
+// Mutations: answer that there is nothing to re-anchor and the applier follows the log; tell it
+// to start empty over a trimmed log.
 func TestRowsOlderThanTheNodesOwnReanchorAreToldSo(t *testing.T) {
 	t.Parallel()
 	in := skippingInputs(newReanchorFixture(t))
@@ -189,9 +248,15 @@ func TestRowsOlderThanTheNodesOwnReanchorAreToldSo(t *testing.T) {
 			t.Errorf("Case = %v, want %q in it", err, says)
 		}
 	}
+	in.FirstSeq = 2
+	if _, _, err = in.Case(); err == nil || strings.Contains(err.Error(), "start it empty") ||
+		!strings.Contains(err.Error(), "KEEP THIS COPY") || !strings.Contains(err.Error(), "put the replaced database back") {
+		t.Errorf("on a trimmed log Case = %v, want the copy kept and no empty database", err)
+	}
 	in.ReanchoredPeers = []string{"node-c"}
-	if _, _, err = in.Case(); err == nil || !strings.Contains(err.Error(), "Adopt its snapshot") {
-		t.Errorf("beside a peer that re-anchored it Case = %v, want its snapshot named", err)
+	if _, _, err = in.Case(); err == nil || !strings.Contains(err.Error(), "Adopt its snapshot") ||
+		!strings.Contains(err.Error(), "this node opened generation 2 itself") {
+		t.Errorf("beside a peer that re-anchored it Case = %v, want its snapshot named and whose generation it is", err)
 	}
 }
 

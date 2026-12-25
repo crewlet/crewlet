@@ -1684,7 +1684,9 @@ func (p *Publisher) clearForZero(ctx context.Context, req Request, cursor Positi
 	if req.NodeGate && errors.Is(fenced, ErrFloorAhead) {
 		// A PEER THAT RE-ANCHORED PAST THIS NODE leaves such a floor, for good where it is
 		// gone, and this gate is what ends the wait on it. It stands whatever a trimmed
-		// earlier one said, and the log's own ends have cleared it.
+		// earlier one said, and the log's own ends have cleared it. ONE GAP IS LEFT: a trim in
+		// the milliseconds from there to the append can take an eviction of THIS node it hadn't
+		// read, and then no node applies this gate though it is answered pending.
 		fenced = nil
 	}
 	if fenced == nil {

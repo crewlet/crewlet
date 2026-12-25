@@ -44,9 +44,12 @@ func generationReason(f statelog.GenerationFacts) string {
 		}
 		return reason
 	case statelog.ReanchorAbandoned:
-		return "the log continued in a generation only an evicted node held; it " +
-			"is followed from these rows' checkpoint and that generation's " +
-			"records are void" + skippedReason(f)
+		held := "a generation only an evicted node held"
+		if f.Discarded != nil {
+			held = "a generation an evicted node opened"
+		}
+		return "the log continued in " + held + "; it is followed from these rows' " +
+			"checkpoint and that generation's records are void" + skippedReason(f)
 	case statelog.ReanchorRepeated:
 		reason := "the broker was restored from a copy older than this node's last reanchor " +
 			"of the log, before these rows had read its record; the log is followed from their " +

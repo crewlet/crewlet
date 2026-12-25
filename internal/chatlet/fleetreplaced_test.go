@@ -171,3 +171,75 @@ func TestANodeLeftBehindIsAskedNothingAboutTheEvicted(t *testing.T) {
 			plan.VoidOfEvicted, plan.Discarded)
 	}
 }
+
+// A RECORD THAT LANDS BETWEEN THE COUNT AND THE REANCHOR'S OWN IS ASKED ABOUT TOO: c took the
+// evicted node's rows, its row on the register still says the generation before, and what it
+// writes there it was told is applied.
+//
+// Mutations: count once, before the record; count again from the newest one counted, that one
+// left out by name and not by place.
+func TestARecordWrittenWhileANodeReanchorsIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	b.lostTo(2)
+	b.opensRoom(3)
+	b.sync()
+	stale := w.register["c"]
+	c.adopts(b)
+	c.sync()
+	w.say("  b IS GONE FOR GOOD, and c's row is from before it took b's")
+	w.nodes = []*fleetNode{a, c}
+	a.takes("b", false)
+	w.register["c"] = stale
+	var late string
+	w.log.before = func() {
+		late = c.opensRoom(9)
+		c.sync()
+	}
+	a.staysOutUnasked("landed below it after the log was read", `by "c"`, "discard flag")
+	if !c.holdsOp(late) {
+		w.fails("c wasn't told that its room is applied")
+	}
+	// NOW IT IS COUNTED BEFORE, and the word gives it up by name.
+	a.staysOutUnasked(`1 record by "c"`, "discard flag")
+	plan, err := a.reanchorsAs(false, false, true)
+	if err != nil || plan.Discarded == nil || plan.Discarded.Writer != "c" {
+		w.fails("on the word a's reanchor gives up %v (%v), want c's room", plan.Discarded, err)
+	}
+	a.sync()
+	a.runs()
+}
+
+// A NODE THAT HAS TO PASS ITS OWN REANCHOR IS ASKED ABOUT WHAT THAT ONE HOLDS: it was evicted
+// since, on a log a trim shortened, so the record it left stands and opens nothing. The force
+// flag goes past the peers and not past those records.
+//
+// Mutation: keep the count made before the reanchor knew that it opens one more.
+func TestANodePastItsOwnReanchorIsAskedWhatThatHolds(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	w.deleted()
+	c.takes("z1", false)
+	c.takes("z2", false)
+	a.goesOn(false)
+	ops := []string{a.opensRoom(3), a.opensRoom(4)}
+	b.adoptsFrom("a")
+	ops = append(ops, b.opensRoom(5))
+	a.sync()
+	c.takes("a", false)
+	w.trimmedTo(2)
+	w.say("  b AND c ARE GONE FOR GOOD, b's row too")
+	w.nodes = []*fleetNode{a}
+	delete(w.register, "b")
+	a.replaced(nil)
+	_, err := a.reanchorsAs(true, false, false)
+	if !errors.Is(err, statelog.ErrReanchorRefused) {
+		w.fails("under the force flag alone a re-anchors (%v), and drops %d rooms unsaid", err, len(ops))
+	}
+	a.says(err.Error(), `records by "a"`, "discard flag")
+	if plan, err := a.reanchorsAs(true, false, true); err != nil || plan.Discarded == nil {
+		w.fails("on the word a's reanchor gives up %v (%v), want the newest of them", plan.Discarded, err)
+	}
+	a.sync()
+	a.runs()
+}
