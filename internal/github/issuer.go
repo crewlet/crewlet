@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/issued"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -151,11 +152,11 @@ var ErrSeatOff = errors.New("github: this agent is turned off on GitHub")
 // installation costs one mint an hour. MEMORY ONLY: never logged, stored or
 // put in an error ([Issuer.Token]). A REFUSAL IS HELD TOO, for
 // [Issuer.RetryWait]: an installation GitHub refuses until a person acts costs
-// one request per wait, not one per reader.
+// one request per wait, not one per reader. A CLEAR NO ([Withdrawn]) takes the
+// token held away, whoever met it.
 //
-// Safe for concurrent use. Callers missing at once may both mint; the later
-// token replaces the earlier and both stay valid, cheaper than a per-key lock
-// holding every caller behind GitHub's slowest answer.
+// Safe for concurrent use. Callers missing at once may both mint, and both tokens
+// stay valid: cheaper than a lock holding all behind GitHub's slowest answer.
 type Issuer struct {
 	// Now is the clock tokens and refusals are judged against. Nil takes the
 	// wall clock.
@@ -168,8 +169,9 @@ type Issuer struct {
 	// the restart schedule its seats' tool servers are retried on.
 	RetryWait func(n int) time.Duration
 
+	held issued.Cache[issueKey, InstallationToken]
+
 	mu      sync.Mutex
-	held    map[issueKey]InstallationToken
 	refused map[issueKey]refusal
 }
 
@@ -259,40 +261,39 @@ func (i *Issuer) Token(
 	signer := sha256.Sum256([]byte(seat.Key))
 	now := i.now()
 
+	held, ok := i.held.Held(key, now, now.Add(life))
 	i.mu.Lock()
-	held, ok := i.held[key]
 	refused, wasRefused := i.refused[key]
 	// SWEPT HERE, on the path every caller takes, so a cache that only
 	// ever grows by an installation replaced or a scope changed is bounded
 	// by what has been asked for within the hour.
-	for k, t := range i.held {
-		if !t.ExpiresAt.After(now) {
-			delete(i.held, k)
-		}
-	}
 	for k, r := range i.refused {
 		if now.Sub(r.retry) > refusalForgotten {
 			delete(i.refused, k)
 		}
 	}
 	i.mu.Unlock()
-	if ok && strings.TrimSpace(held.Token) != "" && held.ExpiresAt.After(now.Add(life)) {
+	if ok && strings.TrimSpace(held.Token) != "" {
 		return held, nil
 	}
 	if wasRefused && refused.signer == signer && now.Before(refused.retry) {
 		return InstallationToken{}, refused.err
 	}
 
+	ask := i.held.Ask(key)
+	defer ask.End()
 	minted, err := TokenFor(ctx, opts, seat)
 	if err != nil {
+		if Withdrawn(err) {
+			i.held.Withdraw(key, err)
+		}
 		i.refuse(ctx, key, signer, now, err)
 		return InstallationToken{}, err
 	}
-	i.mu.Lock()
-	if i.held == nil {
-		i.held = map[issueKey]InstallationToken{}
+	if err = ask.Answered(*minted, minted.ExpiresAt); err != nil {
+		return InstallationToken{}, err
 	}
-	i.held[key] = *minted
+	i.mu.Lock()
 	delete(i.refused, key)
 	i.mu.Unlock()
 	return *minted, nil
