@@ -72,34 +72,20 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 	for i := range c.Servers {
 		queues = append(queues, c.Client(t, i))
 	}
-	// othersLack holds every member to what the others' copies lack of its own. It asks again
-	// while one has yet to answer, as right after a start; what is found meanwhile must hold.
+	// othersLack holds every member to what the others' copies lack of its own.
 	othersLack := func(when string, streams ...string) {
 		t.Helper()
-		shorter, deadline := c.Configs[short].ServerName, time.Now().Add(time.Minute)
 		for member, q := range queues {
 			want := map[string][]string{}
 			for _, name := range streams {
 				if member != short {
-					want[name] = []string{shorter}
+					want[name] = []string{c.Configs[short].ServerName}
 				}
 			}
-			for {
-				got, silent, err := q.OthersLack(t.Context())
-				told := maps.Clone(want)
-				if slices.Contains(silent, shorter) {
-					maps.DeleteFunc(told, func(name string, _ []string) bool { return got[name] == nil })
-				}
-				right := err == nil && maps.EqualFunc(got, told, slices.Equal)
-				if right && len(silent) == 0 {
-					break
-				}
-				if !right || time.Until(deadline) <= 0 { //fixedwait:measure a poll's own deadline
-					t.Errorf("%s member %d finds that the others lack %v (%v), with no answer from %v; want %v",
-						when, member, got, err, silent, want)
-					break
-				}
-				time.Sleep(20 * time.Millisecond) //fixedwait:liveness
+			got, silent, err := q.OthersLack(t.Context())
+			if err != nil || len(silent) > 0 || !maps.EqualFunc(got, want, slices.Equal) {
+				t.Errorf("%s member %d finds that the others lack %v (%v), with no answer from %v; want %v",
+					when, member, got, err, silent, want)
 			}
 		}
 	}
