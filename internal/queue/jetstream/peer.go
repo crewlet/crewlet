@@ -137,6 +137,15 @@ func (q *Queue) consumerInfo(ctx context.Context, stream, name string) (*jetstre
 	}, nil)
 }
 
+// consumerGone is whether the broker holds no such consumer.
+func (q *Queue) consumerGone(ctx context.Context, key pullKey) (bool, error) {
+	_, err := q.consumerInfo(ctx, key.stream, key.consumer)
+	if errors.Is(err, jetstream.ErrConsumerNotFound) {
+		return true, nil
+	}
+	return false, err
+}
+
 // runningOn is the mail this client's handlers on one subscription are running
 // on, per mailbox, summed over its attachments.
 func (q *Queue) runningOn(key attachKey) (priority, background int) {

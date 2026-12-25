@@ -3,8 +3,9 @@ package jetstream
 import (
 	"context"
 	"errors"
-	"maps"
-	"slices"
+	"fmt"
+	"log/slog"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,178 +15,398 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// answersTerm bounds how long a stop waits, once for all its consumers, for
-// the broker to have taken what this client answered ([Queue.awaitAnswers]).
-// A broker that is there takes about a millisecond, a starved one tens of them;
-// what runs into the bound is one that has gone, which must not hold a drain.
-const answersTerm = 2 * time.Second
+const (
+	// answersTerm bounds how long a stop waits, once for all its consumers, for
+	// the broker to have taken what this client answered ([Queue.awaitAnswers]),
+	// and a fetch for what was handed back before it. A broker that is there takes
+	// about a millisecond, a starved one tens of them; what runs into the bound is
+	// one that has gone, which must not hold a drain.
+	answersTerm = 2 * time.Second
 
-// noSuchDelivery is a stream sequence no stream reaches, so no consumer holds
-// a delivery of it.
-const noSuchDelivery = 1<<63 - 1
+	// answerUnheard is how long an answer waits for the broker's word before it
+	// counts as unheard. Moving every consumer's leader under a hundred seats, a
+	// reply took a second at the slowest.
+	answerUnheard = 2 * time.Second
 
-// changesNothing is what a stop answers [noSuchDelivery] with: progress, which
-// touches the delivery it names and no other, and is replied to. The server
-// does not reply to an acknowledgement of a sequence past the stream's end.
-var changesNothing = server.AckProgress
+	// An answer nobody was there to take is sent again after answerPauseFirst, and
+	// after twice as long each time up to answerPauseMost: a lead handed over is
+	// back within the first few, an election takes five seconds, eleven at most.
+	answerPauseFirst = 250 * time.Millisecond
+	answerPauseMost  = 2 * time.Second
+)
 
-// answeredConsumers is, for each consumer this client answered a delivery of,
-// the subject [Queue.awaitAnswers] asks it on: an attachment's ([inboxMail]) and
-// a state log's group's ([DomainGroup]). Not a state log's reader's
-// ([DomainConsumer]), which is moved back to its checkpoint at every start.
-type answeredConsumers struct {
-	mu    sync.Mutex
-	askOn map[pullKey]string
-	// back is the consumers handed a delivery back at once since they were last
-	// asked ([Queue.awaitReturned]).
-	back map[pullKey]struct{}
+// answers is every answer this client sent a delivery's consumer ([inboxMail],
+// [DomainGroup]) and the broker has not confirmed yet. AN ANSWER IS A REQUEST: one
+// merely published is lost where the consumer has no leader, or a new one that does
+// not know the delivery yet, and its message waits out the ack window. Nobody waits
+// on it but a stop and the fetch behind a hand-back.
+//
+// SENT AGAIN UNTIL CONFIRMED, if it settles the delivery: a second one changes
+// nothing. A HAND-BACK ONLY WHERE NOBODY WAS THERE TO TAKE IT: the broker knows one
+// by its message, not its delivery, so a second takes the message from whoever has
+// it by then. Unheard, it is left to the ack window.
+type answers struct {
+	nc  *nats.Conn
+	log *slog.Logger
+	// gone is whether the consumer is no more, an error where nobody could say.
+	gone func(context.Context, pullKey) (bool, error)
+
+	// inbox is the prefix every reply comes in on, one token past it naming the
+	// answer, the round and the message of it.
+	inbox string
+
+	mu   sync.Mutex
+	sent uint64
+	open map[uint64]*openAnswer
+	// settled is closed as open empties, for a stop waiting on it.
+	settled chan struct{}
+	stopped bool
 }
 
-// sent records an answer sent on reply, a delivery's own reply subject, unless
-// sending it failed, and returns err, how the sending went.
-func (a *answeredConsumers) sent(key pullKey, reply string, err error) error {
+// openAnswer is one answer not confirmed yet.
+type openAnswer struct {
+	key    pullKey
+	reply  string    // the delivery's own reply subject
+	bodies [][]byte  // what it is told, in order
+	back   bool      // a hand-back
+	until  time.Time // when the broker gives the delivery to somebody else
+	timer  *time.Timer
+
+	round   int  // how many times it was sent, less one
+	unheard int  // the messages of this round nobody replied to yet
+	taken   bool // the broker replied to one of them
+	pausing bool // nobody was there for this round, and timer ends the wait for the next
+
+	// done is closed once it is confirmed or given up, and awaited is one a fetch
+	// has waited for ([answers.awaitReturned]).
+	done    chan struct{}
+	awaited bool
+}
+
+// answered is whether one delivery has been answered, and orders what is said of
+// it: a progress report behind an answer would restart the window of whoever has
+// the message by then, and a second answer could take it from them.
+type answered struct {
+	window time.Duration // how long the broker leaves a delivery to this client
+
+	mu    sync.Mutex
+	once  bool
+	until time.Time // when that ends, as of the delivery or its last progress report
+}
+
+func deliveredFor(window time.Duration) *answered {
+	return &answered{window: window, until: time.Now().Add(window)}
+}
+
+// first runs send as the delivery's one answer, which it is not if send fails.
+func (a *answered) first(send func(until time.Time) error) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.once {
+		return nats.ErrMsgAlreadyAckd
+	}
+	err := send(a.until)
+	a.once = err == nil
+	return err
+}
+
+// progress runs report unless the delivery has been answered.
+func (a *answered) progress(report func() error) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.once {
+		return nats.ErrMsgAlreadyAckd
+	}
+	err := report()
 	if err == nil {
-		a.record(key, reply)
+		a.until = time.Now().Add(a.window)
 	}
 	return err
 }
 
-func (a *answeredConsumers) record(key pullKey, reply string) {
+// nakAfter is the message that hands a delivery back for delay from now.
+func nakAfter(delay time.Duration) []byte {
+	return fmt.Appendf(nil, `%s {"delay": %d}`, server.AckNak, delay.Nanoseconds())
+}
+
+// hearAnswers opens the inbox the broker confirms q's answers on, before a consumer
+// is read whose deliveries they are. One for the connection, whose close ends it.
+func (q *Queue) hearAnswers() error {
+	a := &q.answers
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if _, known := a.askOn[key]; known {
+	if a.inbox != "" {
+		return nil
+	}
+	inbox := q.nc.NewInbox()
+	if _, err := q.nc.Subscribe(inbox+".*", a.heard); err != nil {
+		return fmt.Errorf("jetstream: subscribe the broker's replies to answers: %w", err)
+	}
+	a.nc, a.log, a.gone, a.inbox = q.nc, q.log, q.consumerGone, inbox
+	return nil
+}
+
+// settle tells the consumer key that the delivery reply names, this client's until
+// then, is dealt with.
+func (a *answers) settle(key pullKey, until time.Time, reply string, body []byte) error {
+	return a.send(&openAnswer{key: key, reply: reply, until: until, bodies: [][]byte{body}})
+}
+
+// handBack returns the delivery reply names to the consumer key.
+func (a *answers) handBack(key pullKey, until time.Time, reply string, bodies ...[]byte) error {
+	return a.send(&openAnswer{key: key, reply: reply, until: until, bodies: bodies, back: true})
+}
+
+func (a *answers) send(ans *openAnswer) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.sent++
+	id := a.sent
+	ans.done = make(chan struct{})
+	if err := a.publishLocked(id, ans); err != nil {
+		return err
+	}
+	if a.open == nil {
+		a.open = map[uint64]*openAnswer{}
+	}
+	if len(a.open) == 0 {
+		a.settled = make(chan struct{})
+	}
+	a.open[id] = ans
+	a.armLocked(id, ans, answerUnheard)
+	return nil
+}
+
+// publishLocked sends ans once more.
+func (a *answers) publishLocked(id uint64, ans *openAnswer) error {
+	ans.unheard, ans.pausing = len(ans.bodies), false
+	for i, body := range ans.bodies {
+		if err := a.nc.PublishRequest(ans.reply, fmt.Sprintf("%s.%d-%d-%d", a.inbox, id, ans.round, i), body); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *answers) armLocked(id uint64, ans *openAnswer, wait time.Duration) {
+	round := ans.round
+	ans.timer = time.AfterFunc(wait, func() { a.due(id, round) })
+}
+
+// heard is the broker's word on one message of an answer: its reply, or that
+// nobody was there.
+func (a *answers) heard(msg *nats.Msg) {
+	id, round, nth, ok := a.named(msg.Subject)
+	if !ok {
 		return
 	}
-	if subject, ok := noSuchDeliveryOf(reply); ok {
-		if a.askOn == nil {
-			a.askOn = map[pullKey]string{}
-		}
-		a.askOn[key] = subject
-	}
-}
-
-// dropped forgets a consumer that was deleted.
-func (a *answeredConsumers) dropped(key pullKey) {
+	absent := len(msg.Data) == 0 && msg.Header.Get("Status") == "503"
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	delete(a.askOn, key)
-	delete(a.back, key)
-}
-
-// returned records that key was handed a delivery back at once.
-func (a *answeredConsumers) returned(key pullKey) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.back == nil {
-		a.back = map[pullKey]struct{}{}
-	}
-	a.back[key] = struct{}{}
-}
-
-// takeReturned is the subject to ask key on, once per [answeredConsumers.returned].
-func (a *answeredConsumers) takeReturned(key pullKey) (string, bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if _, back := a.back[key]; !back {
-		return "", false
-	}
-	delete(a.back, key)
-	subject, known := a.askOn[key]
-	return subject, known
-}
-
-func (a *answeredConsumers) subjects() []string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return slices.Collect(maps.Values(a.askOn))
-}
-
-// noSuchDeliveryOf is reply, a delivery's reply subject, naming
-// [noSuchDelivery] of the same consumer. The stream sequence is the fourth
-// token from the subject's fixed part: $JS.ACK.<stream>.<consumer>.<deliveries>.
-// <stream sequence>…, nine tokens, or with a domain and an account ahead of the
-// stream, eleven or more.
-func noSuchDeliveryOf(reply string) (string, bool) {
-	tokens := strings.Split(reply, ".")
-	at := 5
+	ans := a.open[id]
 	switch {
-	case len(tokens) >= 11:
-		at = 7
-	case len(tokens) != 9:
-		return "", false
+	case ans == nil, absent && round != ans.round, ans.pausing && absent:
+		return
+	case !absent && nth == len(ans.bodies)-1:
+		// THE LAST ONE TAKEN, whichever round it was of: a consumer takes a
+		// client's messages in order, so all before it are.
+		a.closeLocked(id, ans)
+		return
 	}
-	tokens[at] = strconv.FormatInt(noSuchDelivery, 10)
-	return strings.Join(tokens, "."), true
+	ans.taken = ans.taken || !absent
+	if ans.unheard--; ans.unheard > 0 {
+		return
+	}
+	if ans.taken {
+		a.closeLocked(id, ans)
+		return
+	}
+	// NOBODY WAS THERE, for any of it, so it may be sent again whatever it is.
+	// Not by every seat at once: a leader that is back meets them all.
+	ans.timer.Stop()
+	ans.pausing = true
+	pause := min(answerPauseFirst<<min(ans.round, 8), answerPauseMost)
+	a.armLocked(id, ans, pause/2+rand.N(pause/2))
+	if ans.round%8 == 4 && !a.stopped {
+		go a.look(ans.key) // about four seconds in: is there anybody to wait for?
+	}
+}
+
+// named is the answer, its round and the message of it a reply subject names.
+func (a *answers) named(subject string) (id uint64, round, nth int, ok bool) {
+	parts := strings.Split(subject[strings.LastIndexByte(subject, '.')+1:], "-")
+	if len(parts) != 3 {
+		return 0, 0, 0, false
+	}
+	id, badID := strconv.ParseUint(parts[0], 10, 64)
+	round, badRound := strconv.Atoi(parts[1])
+	nth, badNth := strconv.Atoi(parts[2])
+	return id, round, nth, errors.Join(badID, badRound, badNth) == nil
+}
+
+// due is the end of a wait of an answer's round: for the broker's word, or for the
+// next round.
+func (a *answers) due(id uint64, round int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	ans := a.open[id]
+	switch {
+	case ans == nil || ans.round != round || a.stopped:
+		return
+	case ans.back && !ans.pausing:
+		if !ans.taken {
+			a.log.Warn("return_unconfirmed", "stream", ans.key.stream, "consumer", ans.key.consumer,
+				"detail", "the broker did not say in time that it took mail this node handed back; if it did "+
+					"not, that mail is delivered again once its ack window passes, behind newer mail")
+		}
+		a.closeLocked(id, ans)
+		return
+	case time.Now().After(ans.until):
+		a.log.Warn("answer_unconfirmed", "stream", ans.key.stream, "consumer", ans.key.consumer,
+			"handed_back", ans.back, "times_sent", ans.round+1,
+			"detail", "the broker never confirmed this node's answer within the message's ack window, "+
+				"so the message may be delivered again")
+		a.closeLocked(id, ans)
+		return
+	case !a.nc.IsConnected():
+		// What is sent now would wait on the connection, one more each round.
+		a.armLocked(id, ans, answerPauseMost)
+		return
+	}
+	ans.round++
+	if err := a.publishLocked(id, ans); err != nil {
+		a.log.Warn("answer_not_sent_again", "stream", ans.key.stream, "consumer", ans.key.consumer, "error", err.Error())
+	}
+	a.armLocked(id, ans, answerUnheard)
+}
+
+func (a *answers) closeLocked(id uint64, ans *openAnswer) {
+	ans.timer.Stop()
+	close(ans.done)
+	if delete(a.open, id); len(a.open) == 0 {
+		close(a.settled)
+	}
+}
+
+// look drops what is open to a consumer that is no more, deleted by another client:
+// nobody would ever take it.
+func (a *answers) look(key pullKey) {
+	ctx, cancel := context.WithTimeout(context.Background(), answersTerm)
+	defer cancel()
+	if gone, err := a.gone(ctx, key); err == nil && gone {
+		a.dropped(key)
+	}
+}
+
+// dropped forgets what is open to a consumer that was deleted.
+func (a *answers) dropped(key pullKey) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id, ans := range a.open {
+		if ans.key == key {
+			a.closeLocked(id, ans)
+		}
+	}
+}
+
+// waiting is how many answers are open, to how many consumers, and what closes
+// once none is.
+func (a *answers) waiting() (open, consumers int, settled <-chan struct{}) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	keys := map[pullKey]struct{}{}
+	for _, ans := range a.open {
+		keys[ans.key] = struct{}{}
+	}
+	return len(a.open), len(keys), a.settled
+}
+
+// stop sends nothing more: the connection is about to close.
+func (a *answers) stop() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.stopped = true
+	for _, ans := range a.open {
+		ans.timer.Stop()
+	}
 }
 
 // awaitAnswers waits until each consumer's leader has TAKEN every answer this
 // client sent, for a stop about to close the connection and perhaps the broker
-// with it: an answer is published, not confirmed, and waits in the broker's
-// memory, dropped if it stops first, its message then outstanding for the rest
-// of its ack window. A consumer takes answers in order, so ONE REQUEST EACH, sent
-// once the loops have ended, vouches for all before it.
+// with it: one still in the broker's memory as it stops is dropped, its message
+// then outstanding for the rest of its ack window.
 //
-// TAKEN BY THE LEADER, NOT AGREED: a replicated consumer has only proposed them
-// to its group when it replies, and a leader stopping right then can still lose
-// them. An acknowledgement's reply waits for the group, but settles a delivery.
-// No responders is a consumer that is gone, or has no leader to wait for.
+// TAKEN BY THE LEADER, NOT AGREED, for a hand-back: a replicated consumer has only
+// proposed it to its group when it replies, and a leader stopping right then can
+// still lose it. An acknowledgement's reply waits for the group.
 func (q *Queue) awaitAnswers(ctx context.Context) {
-	subjects := q.answered.subjects()
-	if len(subjects) == 0 {
+	defer q.answers.stop()
+	open, _, settled := q.answers.waiting()
+	if open == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, answersTerm)
 	defer cancel()
-	asked := make([]error, len(subjects))
-	var wg sync.WaitGroup
-	for i, subject := range subjects {
-		// A request on a connection that is down would wait for its return.
-		if !q.nc.IsConnected() {
-			asked[i] = nats.ErrDisconnected
-			continue
-		}
-		wg.Go(func() { _, asked[i] = q.nc.RequestWithContext(ctx, subject, changesNothing) })
-	}
 	q.waitsFor(waitForAnswers)
-	wg.Wait()
-	failed := slices.DeleteFunc(asked, func(err error) bool {
-		return err == nil || errors.Is(err, nats.ErrNoResponders)
-	})
-	if len(failed) > 0 {
-		q.log.WarnContext(ctx, "answers_unconfirmed", "consumers", len(failed), "of", len(subjects),
-			"error", failed[0].Error(),
+	// A connection that is down brings no reply.
+	why := nats.ErrDisconnected
+	if q.nc.IsConnected() {
+		select {
+		case <-settled:
+			return
+		case <-ctx.Done():
+			why = ctx.Err()
+		}
+	}
+	if open, consumers, _ := q.answers.waiting(); open > 0 {
+		q.log.WarnContext(ctx, "answers_unconfirmed", "answers", open, "consumers", consumers,
+			"error", why.Error(),
 			"detail", "the broker did not say in time that it took this node's last answers, so mail "+
 				"handed back or finished just now may be delivered again once its ack window passes")
 	}
 }
 
 // awaitReturned waits, before a consumer is asked for more, until its leader has
-// TAKEN what this client handed back at once: a deferral, or mail a hold met. The
-// leader takes answers and pulls apart, so a pull sent right behind a hand-back
-// could be served first, with mail nobody had been given yet, and a seat read its
-// messages out of order (#1259). Asked as a stop asks ([Queue.awaitAnswers]), at
-// one request per fetch that follows a hand-back.
+// TAKEN what this client handed back: a deferral, or mail a hold met. The leader
+// takes answers and pulls apart, so a pull sent right behind a hand-back could be
+// served first, with mail nobody had been given yet, and a seat read its messages
+// out of order (#1259).
 //
-// NO LONGER THAN A STOP WAITS, AND ONCE: unanswered, the fetch goes ahead as if
-// it had been, its order the only thing at stake. The delivery is not handed back
-// again, which would spend another. With the connection down nothing is asked, and
-// the next fetch asks instead.
+// NO LONGER THAN A STOP WAITS, AND ONCE for each: unanswered, the fetch goes ahead
+// as if it had been, its order the only thing at stake. With the connection down it
+// waits for nothing, and the next fetch does instead.
 func (q *Queue) awaitReturned(ctx context.Context, key pullKey) {
 	if !q.nc.IsConnected() {
 		return
 	}
-	subject, back := q.answered.takeReturned(key)
-	if !back {
-		return
+	var bound <-chan time.Time
+	for _, done := range q.answers.returned(key) {
+		if bound == nil {
+			timer := time.NewTimer(answersTerm)
+			defer timer.Stop()
+			bound = timer.C
+		}
+		select {
+		case <-done:
+		case <-bound:
+			return
+		case <-ctx.Done():
+			return
+		}
 	}
-	asking, cancel := context.WithTimeout(ctx, answersTerm)
-	defer cancel()
-	_, err := q.nc.RequestWithContext(asking, subject, changesNothing)
-	if err == nil || errors.Is(err, nats.ErrNoResponders) || ctx.Err() != nil {
-		return
+}
+
+// returned is what closes as each hand-back to key is taken, those no fetch has
+// waited for yet.
+func (a *answers) returned(key pullKey) []<-chan struct{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []<-chan struct{}
+	for _, ans := range a.open {
+		if ans.back && ans.key == key && !ans.awaited {
+			ans.awaited = true
+			out = append(out, ans.done)
+		}
 	}
-	q.log.WarnContext(ctx, "return_unconfirmed", "stream", key.stream, "consumer", key.consumer,
-		"error", err.Error(),
-		"detail", "the broker did not say in time that it took the mail this node handed back, "+
-			"so mail behind it may be delivered first")
+	return out
 }
