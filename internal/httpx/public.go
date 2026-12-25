@@ -48,6 +48,9 @@ var notGlobal4 = slices.Concat(cloudInside, []netip.Prefix{
 // lists them as public: what answers there answers the cloud's own machines
 // alone. Each row names the vendor's own page.
 //
+// NOT A COMPLETE LIST: the pages read for it (2026-12-25) were Microsoft's,
+// IBM's, Google's, Oracle's, Alibaba's and Hetzner's.
+//
 // Google's 199.36.153.4/30 and .8/30, which only its own network routes, are no
 // row: a network may point the ordinary names of Google's public APIs at them,
 // and nothing else answers there.
