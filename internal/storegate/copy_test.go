@@ -11,6 +11,9 @@ import (
 // copyStatement is the one statement that copies a database file.
 var copyStatement = regexp.MustCompile(`(?is)\bVACUUM\b.*\bINTO\s+(?:['"?:$@%` + unresolved + `]|$)`)
 
+// copySteps are the functions of a copy that end no start: only the step before may call one.
+var copySteps = []string{"copyVerified", "vacuumInto"}
+
 // ONE FUNCTION COPIES A DATABASE, [store.DB.Backup], which ends the start a node's file was
 // copied in: a copy made any other way would pass for the file itself, and what a node
 // brought up from it does would vanish in usage days the fleet has more of already.
@@ -39,8 +42,8 @@ func TestOneFunctionCopiesADatabase(t *testing.T) {
 				in += " " + fn.Name.Name
 			}
 			ast.Inspect(decl, func(n ast.Node) bool {
-				if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "vacuumInto" {
-					by = append(by, in+" calls it")
+				if sel, ok := n.(*ast.SelectorExpr); ok && slices.Contains(copySteps, sel.Sel.Name) {
+					by = append(by, in+" calls "+sel.Sel.Name)
 				}
 				text, ok := composedString(n, f.consts)
 				if !ok {
@@ -55,7 +58,8 @@ func TestOneFunctionCopiesADatabase(t *testing.T) {
 		}
 	}
 	slices.Sort(by)
-	want := []string{"internal/store/backup.go Backup calls it", "internal/store/backup.go vacuumInto makes a copy"}
+	const in = "internal/store/backup.go "
+	want := []string{in + "Backup calls copyVerified", in + "copyVerified calls vacuumInto", in + "vacuumInto makes a copy"}
 	if !slices.Equal(by, want) {
 		t.Errorf("a database is copied by %q, want %q: copy it with store.DB.Backup", by, want)
 	}
