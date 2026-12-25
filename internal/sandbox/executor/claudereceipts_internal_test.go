@@ -229,6 +229,11 @@ func TestABatchPairBeforeAClearedReplyIsRestartedAndAStopPairIsNot(t *testing.T)
 			[]rhRecord{rhReply(rcSaid("done"))}, rhPair(rhStop, rhStopFire, rhStopTake), []rhRecord{rhCleared(report)})
 		rhWant(t, name, rhRead(t, "2.1.322", true, lines, rhAskBatch, rhAskStop), []string{rhStopTake},
 			[]string{rhBatchTake}, nil)
+		// In a session no pair is held in, the Stop's is read by that reply.
+		torn := append(slices.Clone(rcPlain), rcReply(2, 3, "msg_torn", 1500, rcSaid("half"))[:180])
+		lines = rhOn(rhJob(torn, 2, true), rhPair(rhStop, rhStopFire, rhStopTake), []rhRecord{rhCleared(report)})
+		rhWant(t, name+", in a session with a torn line", rhRead(t, "2.1.322", true, lines, rhAskBatch, rhAskStop), nil,
+			[]string{rhBatchTake, rhStopTake}, nil)
 	}
 	kept := rhChained(rhCall("x1"), rhPair(rhBatch, rhBatchFire, rhBatchTake), []rhRecord{rhReply(rcSaid("done"))},
 		rhPair(rhStop, rhStopFire, rhStopTake), []rhRecord{rhCleared(`{"applied_edits":[]}`)})
@@ -237,8 +242,9 @@ func TestABatchPairBeforeAClearedReplyIsRestartedAndAStopPairIsNot(t *testing.T)
 }
 
 // A PAIR THE RESUME DOES NOT HAND IS NOT HELD, and is evidence its take
-// arrived, so never absent: a pair a retraction withdrew either record of, and
-// one off the chain the leaf walks, under a parent naming no record.
+// arrived, so never absent: a pair a retraction withdrew either record of, read
+// by the reply that stands under it, and one off the chain the leaf walks, under
+// a parent naming no record, whose reply hangs elsewhere and proves nothing.
 //
 // Mutation: hold a pair without asking the chain whether it is handed, read a
 // take whose pair is not handed as absent, or feed the reading a line before
@@ -255,12 +261,12 @@ func TestAPairTheResumeDoesNotHandIsNotHeld(t *testing.T) {
 			return rcFallback(parent, n, ms, rcQuoted(5))
 		}})
 	rhWant(t, "a withdrawn system message", rhRead(t, "2.1.322", true, withdrawn, rhAskBatch, later, rhAskStop),
-		[]string{rhLaterTake, rhStopTake}, nil, nil)
+		[]string{rhLaterTake, rhStopTake}, []string{rhBatchTake}, nil)
 	// Its context, record 6, taken back instead: its system message, handed,
 	// holds nothing alone.
 	withdrawn[len(withdrawn)-1] = rcFallback(15, 16, 1600, rcQuoted(6))
 	rhWant(t, "a withdrawn additional context", rhRead(t, "2.1.322", true, withdrawn, rhAskBatch, later,
-		rhAskStop), []string{rhLaterTake, rhStopTake}, nil, nil)
+		rhAskStop), []string{rhLaterTake, rhStopTake}, []string{rhBatchTake}, nil)
 	// Records 4 to 6 hang under a parent naming no record, and the reply after
 	// them names the batch's result, record 3, as its parent: a thread no size
 	// path reads alike either, so nothing in it is held.
@@ -273,8 +279,9 @@ func TestAPairTheResumeDoesNotHandIsNotHeld(t *testing.T) {
 
 // A PAIR IS HELD ONLY WHERE EVERY SIZE PATH READS IT ALIKE: a thread a
 // large-file reader of the resume may read otherwise holds no pair, since the
-// copy resumed may differ in size from the one read; a record keyed otherwise
-// or a later root makes every thread such a one. A compaction's boundary binds
+// copy resumed may differ in size from the one read, and only a reply proves
+// one read; a record keyed otherwise or a later root makes every thread such a
+// one. A compaction's boundary binds
 // only what lies before it (#1532): a pair after the last boundary is held, a
 // pair before it restarted where a reply of the model followed it there, else
 // undecided, its note only in the summary.
@@ -296,8 +303,10 @@ func TestAPairIsHeldOnlyWhereEverySizePathReadsItAlike(t *testing.T) {
 		held, restarted []string
 		undecidedBySize bool
 	}{
-		"a record keyed otherwise":      {lines: keyed, undecidedBySize: true},
-		"a later root after both pairs": {lines: rhOn(rhBase(), root), undecidedBySize: true},
+		"a record keyed otherwise, a reply after the batch's alone": {lines: keyed,
+			restarted: []string{rhBatchTake}, undecidedBySize: true},
+		"a later root after both pairs, a reply after the batch's alone": {lines: rhOn(rhBase(), root),
+			restarted: []string{rhBatchTake}, undecidedBySize: true},
 		"a compaction after both pairs, a reply after the batch's alone": {lines: rhOn(rhBase(), compaction),
 			restarted: []string{rhBatchTake}},
 		"both pairs after a compaction": {lines: rhOn(compacted, rhCall("x1"), rhPair(rhBatch, rhBatchFire,
@@ -315,6 +324,166 @@ func TestAPairIsHeldOnlyWhereEverySizePathReadsItAlike(t *testing.T) {
 			sandbox.AskedTake{Take: ctProbeBatchTake, Boundary: types.SteerBoundaryToolBatch}, sandbox.AskedTake{Take: ctProbeStopTake,
 				Boundary: types.SteerBoundaryFinish})
 		rhWant(t, thread+" whole", got, nil, []string{ctProbeBatchTake, ctProbeStopTake}, nil)
+	}
+}
+
+// rhJob is a job's records after lines, the job before's, the first a prompt
+// under record under: a call, a batch's pair, and a reply where replied.
+func rhJob(lines []string, under int, replied bool) []string {
+	n := len(lines) + 1
+	lines = append(slices.Clone(lines), rcPrompt(under, n, n*100))
+	reply := []rhRecord{rhReply(rcSaid("done"))}
+	if !replied {
+		reply = nil
+	}
+	return rhOn(lines, rhCall("j1"), rhPair(rhBatch, rhBatchFire, rhBatchTake), reply)
+}
+
+// A MESSAGE A REPLY FOLLOWED IS READ WHATEVER THE SESSION BEFORE IT HOLDS
+// (#3500): a job continues a session some record of which no model of the
+// resume can place, or a size path may read otherwise; its pair is never held,
+// and it is read where a reply of the model hangs under it, undecided where
+// none does. What the resume can't be known to hold is told again; what the
+// model answered starts no turn of its own.
+//
+// Mutation: ask the chain, its reason or [threadChain.Alike] before a reply
+// proves a take read, and a case goes red; restart a pair no reply followed, and
+// its other half does.
+func TestAMessageAReplyFollowedIsReadWhateverTheSessionBeforeItHolds(t *testing.T) {
+	t.Parallel()
+	cases := map[string]rcUnplaced{
+		"a line a stopped job tore": {append(slices.Clone(rcPlain),
+			rcReply(2, 3, "msg_torn", 1500, rcSaid("half"))[:180]), whyLine},
+		"a record keyed otherwise": {[]string{ctReplace(t, rcPlain[0], `{"parentUuid":null,"isSidechain":false,`,
+			`{"isSidechain":false,"parentUuid":null,`), rcPlain[1]}, ""},
+		"a reply left behind on another branch": {append(slices.Clone(rcPlain),
+			rcReply(1, 3, "msg_other", 1500, rcSaid("left behind"))), ""},
+		"parents broken by what kept the session": {[]string{rcPlain[0], ctReplace(t, rcPlain[1],
+			`{"parentUuid":"`+rcUUID(1)+`"`, `{"parentUuid":"[redacted]"`)}, ""},
+	}
+	for name, tc := range rcUnplacedThreads(t) {
+		cases[name] = tc
+	}
+	for name, tc := range cases {
+		// THE LAST RECORD OF THE SESSION BEFORE is what the job's prompt hangs
+		// under: record 2 in each, or the shape's own where it takes its place.
+		for _, replied := range []bool{true, false} {
+			lines := rhJob(tc.lines, 2, replied)
+			read := rcChain(t, "", lines...)
+			if why, _ := read.c.Unknown(); why != tc.why {
+				t.Errorf("%s: the chain says %q; want %q", name, why, tc.why)
+			}
+			if read.c.AnySize() {
+				t.Errorf("%s: read alike at every size, so it proves nothing here", name)
+			}
+			var restarted []string
+			if replied {
+				restarted = []string{rhBatchTake}
+			}
+			got := rhRead(t, "2.1.330", true, lines, rhAskBatch)
+			rhWant(t, fmt.Sprintf("%s, replied %t", name, replied), got, nil, restarted, nil)
+			if replied == (got.Why != "") {
+				t.Errorf("%s, replied %t: why %q", name, replied, got.Why)
+			}
+		}
+	}
+}
+
+// A MESSAGE IN A SESSION PAST THE CHAIN'S BOUND IS READ WHERE A REPLY FOLLOWED
+// IT: the chain files nothing past its bound, so the job's own records are the
+// ones it lacks, and the pair is followed without it.
+//
+// Mutation: follow a pair through the chain's records, and this goes red.
+func TestAMessageInASessionPastTheChainsBoundIsReadWhereAReplyFollowedIt(t *testing.T) {
+	t.Parallel()
+	past := append(slices.Clone(rcPlain), strings.Replace(rcRetry(2, 3, 2000, ""), `"retractedMessageUuids":[]`,
+		`"retractedMessageUuids":[`+strings.Repeat(rcQuoted(9999)+",", threadChainMaxRecords)+rcQuoted(9999)+`]`, 1))
+	for _, replied := range []bool{true, false} {
+		lines := rhJob(past, 3, replied)
+		if why, _ := rcChain(t, "", lines...).c.Unknown(); why != whyBound {
+			t.Fatalf("the chain says %q; want %q", why, whyBound)
+		}
+		var restarted []string
+		if replied {
+			restarted = []string{rhBatchTake}
+		}
+		rhWant(t, fmt.Sprintf("replied %t", replied), rhRead(t, "2.1.330", true, lines, rhAskBatch), nil, restarted, nil)
+	}
+}
+
+// NO REPLY BUT ONE THE MESSAGE'S OWN REQUEST BROUGHT PROVES IT READ, in a
+// session no pair is held in: not one on another branch, one the harness wrote
+// or marks an API's error, a later piece of the reply the hook ran after, one a
+// restart or a clearing of tool results lies before, nor one withdrawn.
+//
+// Mutation: drop any one check of [hookReading.answer], [hookReading.follow] or
+// [hookReading.withdraw], and its case goes red.
+func TestNoReplyButOneTheMessagesOwnRequestBroughtProvesItRead(t *testing.T) {
+	t.Parallel()
+	torn := append(slices.Clone(rcPlain), rcReply(2, 3, "msg_torn", 1500, rcSaid("half"))[:180])
+	// The pair's context is record 9, the job's call record 5, its result 6.
+	job := rhJob(torn, 2, false)
+	const pair, call = 9, 5
+	n := len(job) + 1
+	if n != pair+1 {
+		t.Fatalf("the job is %d records; want its pair's context last, record %d", n-1, pair)
+	}
+	done := func(parent, n int) string { return rcReply(parent, n, fmt.Sprintf("msg_%d", n), n*100, rcSaid("done")) }
+	piece := rcReply(pair, n, fmt.Sprintf("msg_%d", call), n*100, rcSaid("more of the call's reply"))
+	restart := rcSystem(pair, n, n*100, "microcompact_boundary", "")
+	cleared := rhCleared(`{"applied_edits":[{"type":"clear_tool_uses_20250919","cleared_tool_uses":3}]}`)(pair, n, n*100)
+	for name, tc := range map[string]struct {
+		after []string
+		read  bool
+	}{
+		"a reply under the pair": {[]string{done(pair, n)}, true},
+		"a reply under a record the harness hung under the pair": {[]string{rcAttach(pair, n, n*100, rcNote),
+			done(n, n+1)}, true},
+		"a reply on another branch":               {[]string{done(call+1, n)}, false},
+		"a reply under a parent naming no record": {[]string{done(rcNowhere, n)}, false},
+		"a reply the harness wrote": {[]string{ctReplace(t, done(pair, n), `"model":"claude-sonnet-4-5"`,
+			`"model":"<synthetic>"`)}, false},
+		"an API's error": {[]string{ctReplace(t, done(pair, n), `"type":"assistant"`,
+			`"type":"assistant","isApiErrorMessage":true`)}, false},
+		"an API's error, then a reply under it": {[]string{ctReplace(t, done(pair, n), `"type":"assistant"`,
+			`"type":"assistant","isApiErrorMessage":true`), done(n, n+1)}, true},
+		"a later piece of the reply before":        {[]string{piece}, false},
+		"that piece, then a reply under it":        {[]string{piece, done(n, n+1)}, true},
+		"a restart before the reply":               {[]string{restart, done(n, n+1)}, false},
+		"a reply that cleared tool results":        {[]string{cleared, done(n, n+1)}, false},
+		"a sidechain's reply":                      {[]string{ctReplace(t, done(pair, n), `"isSidechain":false`, `"isSidechain":true`)}, false},
+		"a reply withdrawn":                        {[]string{done(pair, n), rcFallback(pair, n+1, (n+1)*100, rcQuoted(n))}, false},
+		"a reply withdrawn, then another":          {[]string{done(pair, n), rcFallback(pair, n+1, (n+1)*100, rcQuoted(n)), done(n+1, n+2)}, true},
+		"a reply kept where a later one withdrawn": {[]string{done(pair, n), done(n, n+1), rcFallback(n, n+2, (n+2)*100, rcQuoted(n+1))}, true},
+		"a reply under a uuid given again elsewhere": {[]string{rcAttach(pair, n, n*100, rcNote),
+			strings.Replace(rcAttach(call, n+1, (n+1)*100, rcNote), rcUUID(n+1), rcUUID(n), 1), done(n, n+2)}, false},
+	} {
+		var restarted []string
+		if tc.read {
+			restarted = []string{rhBatchTake}
+		}
+		rhWant(t, name, rhRead(t, "2.1.330", true, append(slices.Clone(job), tc.after...), rhAskBatch), nil, restarted, nil)
+	}
+}
+
+// A READING FOLLOWS A BOUNDED NUMBER OF RECORDS UNDER A MESSAGE, whatever the
+// thread hangs there, and drops no other message's.
+//
+// Mutation: follow without [takeFollowMax], or count one take's records against
+// another's, and this goes red.
+func TestAReadingFollowsABoundedNumberOfRecordsUnderAMessage(t *testing.T) {
+	t.Parallel()
+	torn := append(slices.Clone(rcPlain), rcReply(2, 3, "msg_torn", 1500, rcSaid("half"))[:180])
+	notes := func(records int) []rhRecord { return slices.Repeat([]rhRecord{rhAttach(rcNote)}, records) }
+	later := sandbox.AskedTake{Take: rhLaterTake, Boundary: types.SteerBoundaryToolBatch}
+	for _, tc := range []struct {
+		notes     int
+		restarted []string
+	}{{takeFollowMax - 1, []string{rhBatchTake, rhLaterTake}}, {takeFollowMax, []string{rhLaterTake}}} {
+		lines := rhOn(rhJob(torn, 2, false), notes(tc.notes), rhCall("j2"), rhPair(rhBatch, rhLaterFire, rhLaterTake),
+			[]rhRecord{rhReply(rcSaid("done"))})
+		rhWant(t, fmt.Sprintf("%d records before the reply", tc.notes), rhRead(t, "2.1.330", true, lines, rhAskBatch,
+			later), nil, tc.restarted, nil)
 	}
 }
 
@@ -390,23 +559,19 @@ func TestANoteTakenAfterACompactionIsConfirmedPastFiveMebibytesByThePrune(t *tes
 	}
 }
 
-// NO TAKE IS HELD FOR A RELEASE THE RESUME WAS NOT READ IN: the chain
-// models 2.1.310's and 2.1.322's resume alone, so a job another release ran
-// confirms nothing, and so denies nothing, and a read of its takes alone
-// opens no thread for them.
+// NO TAKE IS HELD FOR A RELEASE THE RESUME WAS NOT READ IN, AND A REPLY PROVES
+// ONE READ ON ANY: what a resume hands is known of the releases read alone, and
+// a reply under a take's pair says the model had it whatever wrote the thread.
 //
-// Mutation: drop the release gate, or walk for takes it refuses, and a case
-// goes red.
+// Mutation: hold a pair without asking its release, or read no thread of one
+// whose resume was not read, and a case goes red.
 func TestNoTakeIsHeldForAReleaseTheResumeWasNotReadIn(t *testing.T) {
 	t.Parallel()
 	for _, release := range []string{"2.1.300", "2.1.323", ""} {
-		fake, paths := cntBox(cntThread(rhBase()...), nil)
-		box := &rhOpens{FakeSandbox: fake}
-		got := ClaudeCode{}.readMainThread(t.Context(), box, paths, sandbox.MainThreadAsk{Session: ctSession,
-			Release: release, Takes: []sandbox.AskedTake{rhAskBatch, rhAskStop, rhAskUntaken}, Ended: true})
-		rhWant(t, "release "+release, got.Receipts, nil, nil, nil)
-		if box.opens != 0 || got.Receipts.Why == "" {
-			t.Errorf("release %q: %d opens, why %q; want none, and why", release, box.opens, got.Receipts.Why)
+		got := rhRead(t, release, true, rhBase(), rhAskBatch, rhAskStop, rhAskUntaken)
+		rhWant(t, "release "+release, got, nil, []string{rhBatchTake}, nil)
+		if !strings.Contains(got.Why, "none whose resume was read") {
+			t.Errorf("release %q: why %q; want the release named", release, got.Why)
 		}
 	}
 }
@@ -418,7 +583,7 @@ func TestNoTakeIsHeldForAReleaseTheResumeWasNotReadIn(t *testing.T) {
 // job's harness ended, so its notes are confirmed read.
 //
 // Mutation: leave 2.1.330 out of the releases whose resume was read, and both
-// takes go undecided.
+// takes read as restarted.
 func TestAPinnedReleaseRunConfirmsItsHookTakes(t *testing.T) {
 	t.Parallel()
 	const batch, stop = "00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b2"
@@ -473,8 +638,9 @@ func TestAbsenceIsProvenOnlyByAThreadThatMeetsEveryCondition(t *testing.T) {
 	rhWant(t, "another take held at the other event alone", rhRead(t, "2.1.322", true, rhBase(), rhAskBatch,
 		rhAskUntaken), []string{rhBatchTake}, nil, nil)
 	for name, tc := range map[string]struct {
-		lines func(t *testing.T) []string
-		held  []string
+		lines     func(t *testing.T) []string
+		held      []string
+		restarted []string
 	}{
 		"a line that is no record, between the pairs": {lines: func(*testing.T) []string {
 			lines := rhBase()
@@ -500,11 +666,11 @@ func TestAbsenceIsProvenOnlyByAThreadThatMeetsEveryCondition(t *testing.T) {
 		}, held: held},
 		"a thread the chain cannot place": {lines: func(*testing.T) []string {
 			return append(rhBase(), `{"type":"progress","data":{},"sessionId":"`+ctSession+`"}`)
-		}},
+		}, restarted: []string{rhBatchTake}},
 	} {
 		got := rhRead(t, "2.1.322", true, tc.lines(t), append(slices.Clone(takes),
 			sandbox.AskedTake{Take: rhLaterTake, Boundary: types.SteerBoundaryToolBatch})...)
-		rhWant(t, name, got, tc.held, nil, nil)
+		rhWant(t, name, got, tc.held, tc.restarted, nil)
 	}
 	box, paths := cntBox(cntThread(rhBase()...)+strings.TrimSuffix(rcPrompt(10, 11, 1100), "}"), nil)
 	got := ClaudeCode{}.readMainThread(t.Context(), box, paths, sandbox.MainThreadAsk{Session: ctSession,

@@ -317,11 +317,9 @@ type Reading struct {
 	Unanswered bool
 
 	// Restarted says the record holds the read as a hook's serve its job's
-	// session showed taken before the session's last restart
-	// (sandbox.NoteRead.Restarted): the harness took the note, and a resume of
-	// that session rebuilds its conversation from the restart on, which is not
-	// known to hold it — so a launch that continues one tells it again, as a
-	// note it may already show.
+	// session showed read, and a resume of that session is not known to hold
+	// (sandbox.NoteRead.Restarted): so a launch that continues one tells it
+	// again, as a note it may already show.
 	Restarted bool
 }
 

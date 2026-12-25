@@ -2,7 +2,9 @@ package executor
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"slices"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -71,20 +73,30 @@ func askedEventOf(boundary types.SteerBoundary) hookEvent {
 
 // hookTake is what one walk keeps of one asked take: its pair's firing, by the
 // digest of its toolUseID and its event, the two records' handles, the system
-// message's line and the last restart's line as the pair closed; whether a
-// reply of the model followed the pair before any restart (answered) or no
-// later reply can (lost); and the firing of the first success whose stdout
-// names it. Fixed in size, whatever the thread holds (the package doc's "A
-// hook's note, confirmed off its job's main thread").
+// message's line and the last restart's line as the pair closed; the reply the
+// pair closed after (before), how many records are followed under it, and
+// whether a reply of the model under it proves the model had it (answered, by
+// that reply's record) or none can (lost); and the firing of the first success
+// whose stdout names it. Fixed in size, whatever the thread holds (the package
+// doc's "A hook's note, confirmed off its job's main thread").
 type hookTake struct {
 	firing, stdout          [32]byte
 	event, stdoutEvent      hookEvent
 	system, context         chainHandle
 	systemLine, closedAfter int
+	before                  [32]byte
+	followed                int
+	answer                  [16]byte
 	opened, closed          bool
 	answered, lost          bool
 	named, namedElsewhere   bool
 }
+
+// takeFollowMax is how many records under one take's pair a reading follows
+// for the reply that proves it read. That reply is the request's right after
+// the pair, a few of the harness's own records on, so 256 passes any thread
+// it writes, and all the takes' at once are 2^15 uuids.
+const takeFollowMax = 256
 
 // hookReading reads, in the one walk beside [chainReading], which of the
 // asked takes the job's main thread shows a hook handed its model, and which
@@ -94,6 +106,13 @@ type hookReading struct {
 	chain  *chainReading
 	tokens []string
 	takes  []hookTake
+
+	// under is, by uuid, the takes whose pair a record hangs under: a pair's
+	// context, then each later record whose parent is in it, so neither what
+	// lies before a pair nor the chain's bounds bear on it.
+	under map[[16]byte]takeSet
+	// reply is the id of the last main reply, by digest.
+	reply [32]byte
 
 	restarts                 threadRestarts
 	lastRestart, lastCleared int
@@ -108,17 +127,11 @@ type hookReading struct {
 
 var _ lineAsker = (*hookReading)(nil)
 
-// unreadTakes is why no walk is made for ask's takes, "" where one is: none
-// can be held off a release whose resume was not read, and so none absent;
-// past [maxAskedTakes], a hook record's masks cannot name them, so a later
-// build's longer list is refused before the thread is opened.
+// unreadTakes is why no walk is made for ask's takes, "" where one is: past
+// [maxAskedTakes], a hook record's masks cannot name them, so a later build's
+// longer list is refused before the thread is opened.
 func unreadTakes(ask sandbox.MainThreadAsk) string {
-	switch {
-	case len(ask.Takes) == 0:
-		return ""
-	case !claudeResumeRead(ask.Release):
-		return fmt.Sprintf("the release that ran the job, %q, is none whose resume was read", ask.Release)
-	case len(ask.Takes) > maxAskedTakes:
+	if len(ask.Takes) > maxAskedTakes {
 		return fmt.Sprintf("%v: %d asked, %d held", errAskedPastMasks, len(ask.Takes), maxAskedTakes)
 	}
 	return ""
@@ -128,7 +141,8 @@ func unreadTakes(ask sandbox.MainThreadAsk) string {
 // [maxAskedTakes] of them, which [unreadTakes] refuses first, it decides none
 // ([threadReader.Asking]).
 func newHookReading(chain *chainReading, takes []sandbox.AskedTake) *hookReading {
-	r := &hookReading{chain: chain, tokens: make([]string, len(takes)), takes: make([]hookTake, len(takes))}
+	r := &hookReading{chain: chain, tokens: make([]string, len(takes)), takes: make([]hookTake, len(takes)),
+		under: map[[16]byte]takeSet{}}
 	for i, take := range takes {
 		r.tokens[i] = claudeTakeToken(take.Take)
 	}
@@ -145,6 +159,8 @@ func (r *hookReading) line(l threadLine) {
 	if !l.Head.Main() || !l.Head.Chained() {
 		return
 	}
+	id, under := r.follow(l)
+	r.withdraw(l)
 	switch l.Head.Type {
 	case recordSystem:
 		if l.Head.Subtype == subtypeCompactBoundary {
@@ -158,15 +174,70 @@ func (r *hookReading) line(l threadLine) {
 		if cleared || err != nil {
 			r.lastCleared = l.N
 		}
-		r.answer(l, cleared || err != nil)
+		r.answer(l, id, under, cleared || err != nil)
 	case recordAttachment:
-		r.attachment(l, r.chain.last)
+		r.attachment(l, id, r.chain.last)
 	}
 }
 
-// attachment reads l, a main-thread chained attachment record whose handle
-// in the chain is h.
-func (r *hookReading) attachment(l threadLine, h chainHandle) {
+// follow is l's uuid, zero where it is no canonical one, and the takes whose
+// pair l hangs under, which it files l under too. A UUID GIVEN AGAIN after a
+// pair stands for both its records, so it keeps only the takes both hang under.
+func (r *hookReading) follow(l threadLine) (id [16]byte, under takeSet) {
+	if parent, _ := writtenParent(l.Head); parent.named {
+		under = r.under[parent.uuid]
+	}
+	text, err := l.UUID()
+	id, canonical := uuidBytes(text)
+	if err != nil || !canonical {
+		return [16]byte{}, under
+	}
+	if given, again := r.under[id]; again {
+		for i := range given {
+			given[i] &= under[i]
+		}
+		r.under[id] = given
+		return id, under
+	}
+	r.file(id, under)
+	return id, under
+}
+
+// file files the record of uuid id under takes, each but one that follows
+// [takeFollowMax] records already.
+func (r *hookReading) file(id [16]byte, takes takeSet) {
+	filed := r.under[id]
+	for i := range r.takes {
+		if t := &r.takes[i]; takes.has(i) && !filed.has(i) && t.followed < takeFollowMax {
+			filed.add(i)
+			t.followed++
+		}
+	}
+	if !filed.none() {
+		r.under[id] = filed
+	}
+}
+
+// withdraw takes back the proof of every take whose answer l's retraction list
+// names, or may name: a reply its harness withdrew, as a refused one, is none
+// the conversation went on from. A later reply under the pair proves it again.
+func (r *hookReading) withdraw(l threadLine) {
+	retracted, err := l.Retracted()
+	names, all := retracted.Prefixes()
+	if err == nil && all && len(names) == 0 {
+		return
+	}
+	for i := range r.takes {
+		t := &r.takes[i]
+		if err != nil || !all || slices.Contains(names, [chainPrefixBytes]byte(t.answer[:chainPrefixBytes])) {
+			t.answered = false
+		}
+	}
+}
+
+// attachment reads l, a main-thread chained attachment record of uuid id whose
+// handle in the chain is h.
+func (r *hookReading) attachment(l threadLine, id [16]byte, h chainHandle) {
 	kind, err := l.AttachmentType()
 	if _, formErr := l.AttachmentWellFormed(); err != nil || formErr != nil {
 		r.malformed = true
@@ -190,7 +261,7 @@ func (r *hookReading) attachment(l threadLine, h chainHandle) {
 	case hookSuccess:
 		r.said(stdout, firing, event)
 	case hookAdditionalContext:
-		r.close(firing, event, h)
+		r.close(firing, event, id, h)
 	}
 	if !content.none() {
 		r.stray = true
@@ -214,36 +285,48 @@ func (r *hookReading) open(named takeSet, firing [32]byte, event hookEvent, h ch
 	}
 }
 
-// close is an additional context of firing at event, record h: it closes
-// every pair that firing's system message opened before it.
-func (r *hookReading) close(firing [32]byte, event hookEvent, h chainHandle) {
+// close is an additional context of firing at event, record h of uuid id: it
+// closes every pair that firing's system message opened before it, and the
+// records under it are followed from here on.
+func (r *hookReading) close(firing [32]byte, event hookEvent, id [16]byte, h chainHandle) {
+	var closed takeSet
 	for i := range r.takes {
 		t := &r.takes[i]
 		if t.opened && !t.closed && t.firing == firing && t.event == event {
-			t.closed, t.context, t.closedAfter = true, h, r.lastRestart
+			t.closed, t.context, t.closedAfter, t.before = true, h, r.lastRestart, r.reply
+			closed.add(i)
 		}
+	}
+	if id != ([16]byte{}) {
+		r.file(id, closed)
 	}
 }
 
-// answer is a main reply on line l, cleared whether its request cleared tool
-// results or says so unreadably: it ANSWERS every closed pair no restart came
-// after, the proof its request carried the note as the conversation then
-// stood, but a batch's where it cleared, which loses it for every later
-// reply too. A reply its harness wrote proves nothing.
-func (r *hookReading) answer(l threadLine, cleared bool) {
+// answer is a main reply on line l, of uuid id, under the pairs of under;
+// cleared is whether its request cleared tool results or says so unreadably. It
+// ANSWERS every pair it hangs under that no restart came after, the proof its
+// request carried the note, but a batch's where it cleared, which loses it for
+// every later reply too. A reply its harness wrote proves nothing, nor does a
+// later piece of the reply the pair closed after, whose request went before.
+func (r *hookReading) answer(l threadLine, id [16]byte, under takeSet, cleared bool) {
 	failed, failedErr := l.APIError()
 	model, modelErr := l.Model()
 	if failed || failedErr != nil || modelErr != nil || model == "<synthetic>" {
 		return
 	}
+	said, err := l.MessageID()
+	if err != nil {
+		return
+	}
+	r.reply = sha256.Sum256([]byte(said))
 	for i := range r.takes {
 		t := &r.takes[i]
 		switch {
 		case !t.closed || t.answered || t.lost || t.closedAfter != r.lastRestart:
 		case cleared && t.event == hookEventBatch:
 			t.lost = true
-		default:
-			t.answered = true
+		case under.has(i) && t.before != r.reply && id != ([16]byte{}):
+			t.answered, t.answer = true, id
 		}
 	}
 }
@@ -280,9 +363,11 @@ func (r *hookReading) receipts(ctx context.Context, ask sandbox.MainThreadAsk) s
 	if r.err != nil {
 		return sandbox.TakeReceipts{Why: fmt.Sprintf("the thread was not read to its end: %v", r.err)}
 	}
-	chain := r.chain.c
+	chain, unheld := r.chain.c, ""
 	if err := chain.End(ctx); err != nil {
-		return sandbox.TakeReceipts{Why: fmt.Sprintf("the resume's model of the thread was not decided: %v", err)}
+		unheld = fmt.Sprintf("the resume's model of the thread was not decided: %v", err)
+	} else if !claudeResumeRead(ask.Release) {
+		unheld = fmt.Sprintf("the release that ran the job, %q, is none whose resume was read", ask.Release)
 	}
 	var out sandbox.TakeReceipts
 	why := func(take, reason string) {
@@ -306,28 +391,31 @@ func (r *hookReading) receipts(ctx context.Context, ask sandbox.MainThreadAsk) s
 			continue
 		}
 		compacted := t.systemLine < r.lastBoundary
+		alike := unheld == "" && !compacted && chain.Alike(t.system) && chain.Alike(t.context)
+		handed := alike && chain.Handed(t.system) == handedYes && chain.Handed(t.context) == handedYes
+		restarted := r.lastRestart > t.systemLine || (event == hookEventBatch && r.lastCleared > t.systemLine)
 		switch {
-		case compacted && chain.Alike(r.boundary) && t.answered:
-			out.Restarted = append(out.Restarted, take.Take)
-			out.Saw(take.Take, take.At)
-		case compacted && chain.Alike(r.boundary):
-			why(take.Take, "its pair lies before the last compaction, and no reply of the model followed it there")
-		case !chain.Alike(t.system) || !chain.Alike(t.context):
-			why(take.Take, "the thread is not one every size path of the resume reads alike where its pair lies")
-		case chain.Handed(t.system) != handedYes || chain.Handed(t.context) != handedYes:
-			why(take.Take, "the resume does not hand its pair: "+string(chain.Why(t.system))+", "+
-				string(chain.Why(t.context)))
-		case r.lastRestart > t.systemLine || (event == hookEventBatch && r.lastCleared > t.systemLine):
-			out.Restarted = append(out.Restarted, take.Take)
-			if t.answered {
-				out.Saw(take.Take, take.At)
-			}
-		default:
+		case handed && !restarted:
 			held[i], heldAt[event] = true, true
 			out.Held = append(out.Held, take.Take)
 			// THE SERVE'S INSTANT: its hook runs once every call of the step is
 			// answered, and the request that carries it waits on the hook.
 			out.Saw(take.Take, take.At)
+		case t.answered:
+			out.Restarted = append(out.Restarted, take.Take)
+			out.Saw(take.Take, take.At)
+		case handed:
+			out.Restarted = append(out.Restarted, take.Take)
+		case unheld != "":
+			why(take.Take, unheld+", and no reply of the model proves it read")
+		case compacted:
+			why(take.Take, "its pair lies before the last compaction, and no reply of the model followed it there")
+		case !alike:
+			why(take.Take, "the thread is not one every size path of the resume reads alike where its pair lies, "+
+				"and no reply of the model proves it read")
+		default:
+			why(take.Take, "the resume does not hand its pair: "+string(chain.Why(t.system))+", "+
+				string(chain.Why(t.context)))
 		}
 	}
 	unproven := ""

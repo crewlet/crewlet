@@ -979,25 +979,32 @@ func (c *threadChain) replyOf(line threadLine, r *chainRecord) {
 	}
 }
 
-// parentOf is record r's parent as written: `parentUuid` absent, null or ""
-// a root, falsy to every walk; a lowercase canonical uuid to resolve at End;
-// any other string a parent naming no record, kindNowhere.
+// parentOf is record r's parent as written ([writtenParent]), kindNowhere
+// where that names no record.
 func (c *threadChain) parentOf(head threadHead, r *chainRecord) chainWritten {
-	if head.Parentless() {
-		return chainWritten{}
+	parent, nowhere := writtenParent(head)
+	if nowhere {
+		r.kind |= kindNowhere
 	}
-	parent := head.Parent
+	return parent
+}
+
+// writtenParent is head's parent as written: `parentUuid` absent, null or ""
+// a root, falsy to every walk; a lowercase canonical uuid named; any other
+// string a parent naming no record, nowhere.
+func writtenParent(head threadHead) (parent chainWritten, nowhere bool) {
+	if head.Parentless() {
+		return chainWritten{}, false
+	}
+	raw := head.Parent
 	var text string
-	if bytes.IndexByte(parent, '\\') < 0 && len(parent) >= 2 {
-		text = string(parent[1 : len(parent)-1])
-	} else if s, err := wireRequiredString("parentUuid", parent); err == nil {
+	if bytes.IndexByte(raw, '\\') < 0 && len(raw) >= 2 {
+		text = string(raw[1 : len(raw)-1])
+	} else if s, err := wireRequiredString("parentUuid", raw); err == nil {
 		text = s
 	}
-	if u, ok := uuidBytes(text); ok {
-		return chainWritten{uuid: u, named: true}
-	}
-	r.kind |= kindNowhere
-	return chainWritten{}
+	parent = writtenUUID(text)
+	return parent, !parent.named
 }
 
 // retractionsOf collects into scratch the prefixes line's retraction list

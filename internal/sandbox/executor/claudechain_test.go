@@ -1300,22 +1300,22 @@ func TestAMalformedAttachmentIsNotHandedInTheMainThread(t *testing.T) {
 // rcPlain is a plain main thread: a prompt and its reply.
 var rcPlain = []string{rcPrompt(0, 1, 0), rcReply(1, 2, "msg_a", 1000, rcSaid("done"))}
 
-// A THREAD THE MODEL CANNOT PLACE IS CANNOT TELL, every record of it for one
-// reason, the first shape no model holds that it meets: each such shape, one
-// a case, and a case beside it that holds none.
-//
-// Mutation: drop any one check, and the thread holding that shape is read as
-// modelled, or as another reason's.
-func TestAThreadTheModelCannotPlaceIsCannotTell(t *testing.T) {
-	t.Parallel()
+// rcUnplaced is a thread the model cannot place, and why.
+type rcUnplaced struct {
+	lines []string
+	why   chainWhy
+}
+
+// rcSaysKept is a compaction's boundary, record 3 after [rcPlain], of metadata.
+func rcSaysKept(metadata string) string {
+	return rcSystem(0, 3, 2000, subtypeCompactBoundary, `"compactMetadata":`+metadata+`,`)
+}
+
+// rcUnplacedThreads is a thread for each shape no model holds, by its name.
+func rcUnplacedThreads(t *testing.T) map[string]rcUnplaced {
+	t.Helper()
 	reply := rcPlain[1]
-	boundary := func(metadata string) string {
-		return rcSystem(0, 3, 2000, subtypeCompactBoundary, `"compactMetadata":`+metadata+`,`)
-	}
-	for name, tc := range map[string]struct {
-		lines []string
-		why   chainWhy
-	}{
+	return map[string]rcUnplaced{
 		"a progress record": {append(slices.Clone(rcPlain), `{"type":"progress","uuid":"`+rcUUID(3)+
 			`","parentUuid":"`+rcUUID(2)+`","data":{}}`), whyProgress},
 		"a uuid of uppercase digits": {append(slices.Clone(rcPlain), strings.ReplaceAll(
@@ -1354,7 +1354,7 @@ func TestAThreadTheModelCannotPlaceIsCannotTell(t *testing.T) {
 		"a retraction list of a string": {append(slices.Clone(rcPlain), ctReplace(t,
 			rcRetry(2, 3, 2000, rcQuoted(2)), `"retractedMessageUuids":[`+rcQuoted(2)+`]`,
 			`"retractedMessageUuids":"`+rcUUID(2)+`"`)), whyRetractionShape},
-		"a compaction's metadata of a string": {append(slices.Clone(rcPlain), boundary(`"kept"`)),
+		"a compaction's metadata of a string": {append(slices.Clone(rcPlain), rcSaysKept(`"kept"`)),
 			whyPreservedShape},
 		"a content replacement of no list": {append(slices.Clone(rcPlain),
 			`{"type":"content-replacement","sessionId":"`+ctSession+`"}`), whyReplacementShape},
@@ -1362,14 +1362,25 @@ func TestAThreadTheModelCannotPlaceIsCannotTell(t *testing.T) {
 			`{"type":"content-replacement","sessionId":"`+ctSession+`","replacements":[{}`+
 				strings.Repeat(",{}", threadChainMaxSpread)+`]}`), whySpread},
 		"a relink under an anchor naming no record": {append(slices.Clone(rcPlain),
-			boundary(`{"preservedMessages":{"anchorUuid":"`+rcUUID(9)+`","uuids":[`+rcQuoted(2)+`]}}`),
+			rcSaysKept(`{"preservedMessages":{"anchorUuid":"`+rcUUID(9)+`","uuids":[`+rcQuoted(2)+`]}}`),
 			rcPrompt(3, 4, 3000)), whyRelinkShape},
-	} {
+	}
+}
+
+// A THREAD THE MODEL CANNOT PLACE IS CANNOT TELL, every record of it for one
+// reason, the first shape no model holds that it meets: each such shape, one
+// a case, and a case beside it that holds none.
+//
+// Mutation: drop any one check, and the thread holding that shape is read as
+// modelled, or as another reason's.
+func TestAThreadTheModelCannotPlaceIsCannotTell(t *testing.T) {
+	t.Parallel()
+	for name, tc := range rcUnplacedThreads(t) {
 		rcChain(t, "", tc.lines...).expectCannotTell(t, name, tc.why)
 	}
 	rcChain(t, "", rcPlain...).expect(t, "a thread holding none", map[int]rcAnswer{1: yes(whyChain),
 		2: yes(whyChain)}, rcOrder{[]int{1, 2}, allVariants})
-	rcChain(t, "", append(slices.Clone(rcPlain), boundary(`{"trigger":"manual"}`), rcPrompt(3, 4, 3000))...).expect(
+	rcChain(t, "", append(slices.Clone(rcPlain), rcSaysKept(`{"trigger":"manual"}`), rcPrompt(3, 4, 3000))...).expect(
 		t, "a compaction's boundary that names nothing kept", map[int]rcAnswer{1: no(whyOffConversation),
 			2: no(whyOffConversation), 3: yes(whyChain), 4: yes(whyChain)}, rcOrder{[]int{3, 4}, allVariants})
 	rcChain(t, "", append(slices.Clone(rcPlain), `{"type":"content-replacement","sessionId":"`+ctSession+

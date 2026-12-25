@@ -704,15 +704,14 @@ type NoteRead struct {
 	// reader never had the note.
 	Retold *NoteRead `json:"retold,omitempty"`
 
-	// Restarted says the read is a hook's serve its job's session shows taken
-	// BEFORE the session's last restart ([PendingStore.SettleHook]): the
-	// harness took the note, and a resume of that session rebuilds its
-	// conversation from the restart on, which is not known to hold it.
-	// Delivered all the same, and carried; but no capture of the session
-	// counts it held ([notesHeld]), so a launch that continues one tells it
-	// again. A take before a compaction's last boundary is Restarted only where
-	// a reply of the model followed it there (executor's package doc, "A
-	// hook's note").
+	// Restarted says the read is a hook's serve its job's session shows READ,
+	// AND A RESUME OF THAT SESSION IS NOT KNOWN TO HOLD
+	// ([PendingStore.SettleHook]): taken before its last restart, which a
+	// resume rebuilds the conversation from, or answered by the model in a
+	// session whose resume the read cannot place (executor's package doc, "A
+	// hook's note"). Delivered all the same, and carried; but no capture of the
+	// session counts it held ([notesHeld]), so a launch that continues one
+	// tells it again.
 	Restarted bool `json:"restarted,omitempty"`
 
 	// Extra is every key of the read this build does not know — see
@@ -889,8 +888,8 @@ type HookSettle struct {
 	// Held are takes the job's session shows taken, after its last restart.
 	Held []string
 
-	// Restarted are takes the job's session shows taken before its last
-	// restart ([NoteRead.Restarted]).
+	// Restarted are takes the job's session shows read, which a resume of it
+	// is not known to hold ([NoteRead.Restarted]).
 	Restarted []string
 
 	// Absent are takes the job's whole session proves it never took.
@@ -1542,9 +1541,9 @@ func (s *CoordStore) SettleHook(ctx context.Context, turnID string, settle HookS
 			if touched {
 				notes[i], changed, placed = next, true, placed || tookPlace
 			}
-			// A LATE CALL THE JOB'S SESSION SHOWS ITS HOOK TOOK AFTER ITS LAST
-			// RESTART, told at this write's own place, never the item's
-			// ([CallTelling.Place]); one shown taken only before it is not.
+			// A LATE CALL THE JOB'S SESSION HOLDS OFF ITS HOOK, told at this
+			// write's own place, never the item's ([CallTelling.Place]); one
+			// shown read and not known held is not.
 			if held.Waiting() && next.LateCall != nil && next.Read != nil && !next.Read.Restarted {
 				tellings, placed = withTelling(tellings, tellingOf(next, settle.Launch, order, true)), true
 			}
@@ -1624,9 +1623,8 @@ func settledServes(n RunNote, settle HookSettle, next int) (RunNote, bool, bool)
 	n, changed := unserved(n, settle.Launch, nil, settle.Unanswered)
 	// THE SESSION OUTRANKS A CANCEL, and an absence the same settle names: a
 	// note one of whose serves its session shows taken is read, from the
-	// EARLIEST such serve, whatever any of them lost. One shown taken only
-	// before the session's last restart is read so, marked, where none is
-	// shown taken after it.
+	// EARLIEST such serve, whatever any of them lost: marked restarted where
+	// none of them is held.
 	for _, restarted := range []bool{false, true} {
 		takes := settle.Held
 		if restarted {

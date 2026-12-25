@@ -356,8 +356,8 @@ func (r *Runner) inPlaceNotes(carry carried, fresh []steer.Note, holds sessionHo
 // toldWakes is the section telling a continued session again the wakes it may
 // not show ([Resume.Wakes], [prompts.WakesReadAgain]): each served and never
 // shown read, each read past cursor or at no known place, and each read where
-// no session of its job is known to hold it, before its last restart or,
-// where hooks, at a hook's step. Then, plainly, each meet's message nothing handed
+// no session of its job is known to hold it ([HeldWake.Restarted]) or, where
+// hooks, at a hook's step. Then, plainly, each meet's message nothing handed
 // the job ([HeldWake.Unserved]). Nil where none is.
 func (r *Runner) toldWakes(cursor int, hooks bool) []string {
 	if r.cfg.Resume == nil {
@@ -2004,9 +2004,9 @@ func (r *Runner) notesHeldBy(cursor int, hooks bool) (held int, unsure bool) {
 }
 
 // firstUnheld is the place of the earliest read the turn carries that no
-// session of its job holds: marked unanswered (steer.Reading.Unanswered, its
-// take's answer lost) or taken before the session's last restart
-// (steer.Reading.Restarted); and, where hooks, any read at a hook's step, which
+// session of its job is known to hold: marked unanswered
+// (steer.Reading.Unanswered, its take's answer lost) or
+// steer.Reading.Restarted; and, where hooks, any read at a hook's step, which
 // a box whose release the resume was not read in holds none of
 // ([UnheldTelling]). Zero for none.
 func (r *Runner) firstUnheld(hooks bool) int {

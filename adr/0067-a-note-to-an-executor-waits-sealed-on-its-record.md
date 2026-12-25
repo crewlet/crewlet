@@ -112,6 +112,9 @@
   - `internal/engine.TestANoteServedAfterALaterOneSaysItWasSentBefore`
   - `internal/engine.TestAnUnreadSessionLeavesItsServesUnconfirmed`
   - `internal/sandbox/executor.TestAPairBeforeTheLastRestartIsRestarted`
+  - `internal/sandbox/executor.TestAMessageAReplyFollowedIsReadWhateverTheSessionBeforeItHolds`
+  - `internal/sandbox/executor.TestAMessageInASessionPastTheChainsBoundIsReadWhereAReplyFollowedIt`
+  - `internal/sandbox/executor.TestNoReplyButOneTheMessagesOwnRequestBroughtProvesItRead`
   - `internal/sandbox/executor.TestAPairIsHeldOnlyWhereEverySizePathReadsItAlike`
   - `internal/sandbox/executor.TestAPairTheResumeDoesNotHandIsNotHeld`
   - `internal/sandbox/executor.TestAPassTakesTheLargeSlotOnceAndGivesItBack`
@@ -598,16 +601,19 @@ firing lie on the chain Claude Code's resume hands over (`threadChain.Handed`),
 the thread reads alike by every size path of the resume (`threadChain.AnySize`),
 the job's release is one whose resume this build has read
 (`claudeResumeRead`), and no restart by the layer's one rule
-(`threadRestarts.See`) follows the pair. RESTARTED where only the restart rule
-fails, or a batch's pair precedes a reply saying the server cleared tool
-results: read, marked, and told again to a continuation. ABSENT only on a
+(`threadRestarts.See`) follows the pair. READ is another question, and a later
+resume does not decide it: a reply of the model that hangs under the pair proves
+its request carried the note, on any release and whatever the session held
+before (`hookReading.answer`), unless a restart, or for a batch's pair a clearing
+of tool results, lies between. RESTARTED where it is read and not held, or where
+only the restart rule fails, or a batch's pair precedes a reply saying the server
+cleared tool results: read, marked, and told again to a continuation. ABSENT only on a
 thread that proves it: its harness ended its own run, it was read whole with no
 refused line and no torn last piece, it never restarts, another asked take of
 the same hook event is held there, no asked take is named outside its own pair,
 every hook record was read, and the chain places the thread. Anything else
 decides nothing, and the note stays served: told to a continuation as one it
 may already show, read by the review, and reported `unconfirmed` by the ending.
-A thread that compacted, or rooted again, decides nothing.
 
 **The harness's cancel is heard.** The bridge reads every POST before the MCP
 SDK does (internal/api/mcpbridge's "A hook's cancel is heard before the SDK"),
@@ -659,7 +665,7 @@ past it alike). The
 server's clearing of tool results is read coarsely, every batch's note before
 it told again, and the harness's own memory management that writes nothing in
 the thread is not seen: no measured release does so under `claude -p`. A
-release whose resume this build has not read decides nothing. A hook whose call
+note on a release whose resume this build has not read is never held. A hook whose call
 id the bridge cannot read is served with no call, so a cancel of it is not
 matched and only the session settles it (`mcp_bridge_steer_call_unread`). A
 serve whose verdict the read of a lost job on another node's host cannot land

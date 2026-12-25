@@ -2332,7 +2332,7 @@ var _ mainThreadHarness = ClaudeCode{}
 // readMainThread is Claude Code's read of the main thread of ask's session in
 // box, in the order mainthread.go's file comment states. The release and the saved
 // compaction mark the count alone: takes asked are read in the walk all the
-// same, the chain first on each line, unless no walk could decide one
+// same, the chain first on each line, unless a hook record cannot name them all
 // ([unreadTakes]), and so is the newest summary ([claudeSummaryReading]). A
 // count marked before the walk leaves no estimate of the next request, so the
 // floor reads the copy's last request's input.

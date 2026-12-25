@@ -519,8 +519,7 @@ type Resume struct {
 // HeldWake is a wake a run was handed ([Resume.Wakes]): the wake; its place
 // among the turn's reads, its read's or else its hook serve's, zero for
 // neither; whether a step read it; and whether that read is one no session of
-// its job is known to hold, taken before the session's last restart
-// (Restarted) or at a hook's step (Hook, for a box [UnheldTelling] names).
+// its job is known to hold, marked so (Restarted, steer.Reading's) or at a hook's step (Hook, for a box [UnheldTelling] names).
 type HeldWake struct {
 	steer.Wake
 	Place     int
