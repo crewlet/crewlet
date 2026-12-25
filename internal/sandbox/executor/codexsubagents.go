@@ -19,7 +19,7 @@ import (
 // there, marked). A cap, an end, the deadline or the cap's watch ends it.
 
 // CodexSettled is where a run's script keeps codex-settle's count, `spawned
-// <n> active <m> undelivered <u> responses <r>`, once it has read the run's
+// <n> active <m> undelivered <u> steps <s>`, once it has read the run's
 // sub-agent threads.
 func (p Paths) CodexSettled() string { return p.WorkDir() + "/codex-settled" }
 
@@ -95,7 +95,7 @@ const codexSubagentsEvent = "crewlet.subagents"
 
 // codexRun defines the script's `codexrun`, the run's harness under the end
 // protocol ([launchHarness]): `exec --remote` on the run's thread, its brief on
-// stdin; then, while its last turn completed, no cap fired, and its responses
+// stdin; then, while its last turn completed, no cap fired, and its steps
 // and turns (nt) are under its cap (limit, 0 none), codex-settle until its
 // sub-agents are idle and, where a result reached no request (after a further
 // turn, ft, only where it delivered one, sd), `exec --remote resume` on it
@@ -214,6 +214,6 @@ func codexSettle(paths Paths) string {
 func codexSettledLine(paths Paths) string {
 	q := shellword.Quote
 	settled, pointer := q(paths.CodexSettled()), q(paths.CountRecord())
-	return fmt.Sprintf(`if [ -s %[1]s ] && [ -s %[2]s ] && [ -x %[3]s ] && ! gone "$apid"; then %[4]s -once -rollout "$(sed -n 1p %[2]s)" -after "$(sed -n 2p %[2]s)" > %[5]s; sed -n 's/^spawned \([0-9][0-9]*\) active \([0-9][0-9]*\) undelivered \([0-9][0-9]*\) responses [0-9][0-9]*$/{"type":"%[6]s","spawned":\1,"active":\2,"undelivered":\3}/p' %[5]s 2> /dev/null; fi
+	return fmt.Sprintf(`if [ -s %[1]s ] && [ -s %[2]s ] && [ -x %[3]s ] && ! gone "$apid"; then %[4]s -once -rollout "$(sed -n 1p %[2]s)" -after "$(sed -n 2p %[2]s)" > %[5]s; sed -n 's/^spawned \([0-9][0-9]*\) active \([0-9][0-9]*\) undelivered \([0-9][0-9]*\) steps [0-9][0-9]*$/{"type":"%[6]s","spawned":\1,"active":\2,"undelivered":\3}/p' %[5]s 2> /dev/null; fi
 `, q(paths.CodexThread()), pointer, q(paths.CodexNoteHelper()), codexSettle(paths), settled, codexSubagentsEvent)
 }

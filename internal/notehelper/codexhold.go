@@ -178,9 +178,8 @@ func codexWork(ctx context.Context, a *appServer, thread string) ([]heldWork, er
 
 // codexStepsLeft is what the run on thread has left under its cap, -limit:
 // read as a report at rest goes out, since it reads the run's rollout. THE
-// SAME COUNT THE SCRIPT STOPS ITS TURNS BY, which on Codex is still its
-// requests: the responses stated, or the turns, each at least one request,
-// where that is more.
+// SAME COUNT THE SCRIPT STOPS ITS TURNS BY: the run's steps, or the turns, each
+// at least one step, where that is more.
 func codexStepsLeft(ctx context.Context, a *appServer, thread string, f flags) (*int, error) {
 	threads, err := loadedThreads(ctx, a)
 	if err != nil {
@@ -196,7 +195,7 @@ func codexStepsLeft(ctx context.Context, a *appServer, thread string, f flags) (
 	if err != nil {
 		return nil, err
 	}
-	return new(max(f.limit-max(s.responses(), f.turns), 0)), nil
+	return new(max(f.limit-max(s.steps(), f.turns), 0)), nil
 }
 
 // backgroundTerminals is the commands thread left running, page by page.
