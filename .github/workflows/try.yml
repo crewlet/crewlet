@@ -14,11 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog ./internal/statelog/statelogtest ./internal/coord/... ./cmd/crewlet'
-          - 'suite ./internal/engine'
-          - 'seeds 9000000-9000300'
-          - 'seeds 8000000-8000150'
+          - 'hist 3000084'
+          - 'hist 5000001'
+          - 'hist 6000161'
+          - 'hist 6000290'
+          - 'hist 6000233'
+          - 'hist 6000085'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f45262f13586c01ed0fc60d4e22fc067eceea0d5
+          ref: 38725e8a152e0ea45d64795c03e5fca08ad0d78a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
