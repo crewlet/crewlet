@@ -1067,18 +1067,20 @@ var reservedSandboxEnvReasons = map[string]string{
 // it wherever it sets the name, and elsewhere nothing of the engine's reads it.
 func (c *Company) validateReservedSandboxEnv() error {
 	var p problems
-	c.eachBoxEnv(func(path Path, env map[string]string) {
+	check := func(path Path, env map[string]string) {
 		for _, name := range ReservedSandboxEnv() {
 			if _, set := env[name]; set {
 				p.add(entry(path, name), ErrConflict, "%s is the engine's: %s. Remove it",
 					name, reservedSandboxEnvReasons[name])
 			}
 		}
-	})
+	}
+	c.eachBoxEnv(check)
+	check(field("code.checks.env"), c.Code.Checks.Env)
 	return p.err()
 }
 
-// eachBoxEnv visits every env an operator writes for a box alone.
+// eachBoxEnv visits every env an operator writes for a seat's box alone.
 func (c *Company) eachBoxEnv(visit func(path Path, env map[string]string)) {
 	steps := func(path Path, list []SandboxSetupStep) {
 		for i := range list {
@@ -1088,7 +1090,6 @@ func (c *Company) eachBoxEnv(visit func(path Path, env map[string]string)) {
 	if c.Providers.Sandbox != nil {
 		steps(field("providers.sandbox.setup"), c.Providers.Sandbox.Setup)
 	}
-	visit(field("code.checks.env"), c.Code.Checks.Env)
 	for role, path := range c.EachRole() {
 		if gate := role.Sandbox; gate != nil {
 			visit(at(path, "sandbox.env"), gate.Env)
@@ -1114,6 +1115,10 @@ func (c *Company) validateBoxEnvNames() error {
 		}
 	}
 	c.eachBoxEnv(check)
+	// ONE MISTAKE, ONE LINE: a name of no shape at all is [CodeChecks.validate]'s.
+	checks := maps.Clone(c.Code.Checks.Env)
+	maps.DeleteFunc(checks, func(name, _ string) bool { return !ValidCodeCheckEnvName(name) })
+	check(field("code.checks.env"), checks)
 	for _, key := range sortedKeys(c.Providers.LLM) {
 		check(at(entryPath(key), "env"), c.Providers.LLM[key].Env)
 	}
