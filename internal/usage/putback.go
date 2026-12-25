@@ -177,11 +177,14 @@ func readable(rec Record, err error) (Record, error) {
 // returnToLog appends rec joined with what the fleet holds of its object, reporting false
 // where the log's last record of it already says all of that.
 func (p *Publisher) returnToLog(ctx context.Context, rec Record) (bool, error) {
-	last, onLog, err := p.lastOnLog(ctx, rec.Subject)
+	// THE ROWS BEFORE THE LOG. A peer's record applied after this read is one the append
+	// refuses ([errRowsMoved]); applied between the two in the other order, it is in the
+	// rows and not in last, and what the log holds already is sent again.
+	seen, err := appliedNow(ctx, p.deps.Estate, rec.Subject)
 	if err != nil {
 		return false, err
 	}
-	seen, err := appliedNow(ctx, p.deps.Estate, rec.Subject)
+	last, onLog, err := p.lastOnLog(ctx, rec.Subject)
 	if err != nil {
 		return false, err
 	}
