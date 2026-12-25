@@ -116,6 +116,20 @@ func TestAHandleThatIsNotOpenAnswersRatherThanPanics(t *testing.T) {
 		"SetUsageRepublished": func(t *testing.T) {
 			wantErrNoEstate(t, d.SetUsageRepublished(ctx, store.UsageAnswered{Generations: "node-a@1"}))
 		},
+		"TakeUsageStart": func(t *testing.T) {
+			wantErrNoEstate(t, d.TakeUsageStart(ctx, "node-a", time.Now()))
+		},
+		"UsageFile": func(t *testing.T) {
+			_, err := d.UsageFile(ctx)
+			wantErrNoEstate(t, err)
+		},
+		"DecideUsageStarts": func(t *testing.T) {
+			wantErrNoEstate(t, d.DecideUsageStarts(ctx, ""))
+		},
+		"RaiseUsageEdition": func(t *testing.T) {
+			_, err := d.RaiseUsageEdition(ctx, time.Now())
+			wantErrNoEstate(t, err)
+		},
 		"UsageSaved": func(t *testing.T) {
 			_, ok, err := d.UsageSaved(ctx)
 			wantErrNoEstate(t, err)

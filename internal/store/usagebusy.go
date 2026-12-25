@@ -124,7 +124,7 @@ func spanBranches(w UsageWindow, col string) []usageBranch {
 	start, end := EncodeTime(w.Start), EncodeTime(w.End)
 	length := end - start
 	st, ms := "e."+col+"_start", "e."+col+"_ms"
-	overlaps := st + ` + ` + ms + ` * 1000 > ? AND e.turn_id != '' AND e.agent_id != '' AND ` + keptRowSQL
+	overlaps := st + ` + ` + ms + ` * 1000 > ? AND e.turn_id != '' AND e.agent_id != '' AND ` + w.counted()
 	return []usageBranch{
 		{where: ms + ` > 0 AND ` + st + ` >= ? AND ` + st + ` < ? AND ` + overlaps,
 			args: []any{start - length, end, start}},
@@ -180,10 +180,15 @@ type segmentKey struct {
 
 // usageBusy adds each seat's busy time in w: the part of every kept segment's
 // span and of every live one's inside it. A live segment whose record the
-// store holds counts by its record, and is named in held.
+// store holds counts by its record, and is named in held. Each counts from where w's
+// life began ([UsageWindow.lived]).
 func (d *DB) usageBusy(ctx context.Context, w UsageWindow,
 	seat func(string) *UsageSeat, name func(*UsageSeat, string, string)) (held []RunningSegment, err error) {
 
+	w, some := w.lived()
+	if !some {
+		return nil, nil
+	}
 	from, to := EncodeTime(w.Start), EncodeTime(w.End)
 	recorded := map[segmentKey]bool{}
 	query, args := usageSegmentsSQL(w)

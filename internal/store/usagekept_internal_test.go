@@ -49,7 +49,18 @@ func TestEveryUsageCountSeeksItsWindow(t *testing.T) {
 	} {
 		query, args := s.sql(w)
 		seeksWindowProbingEachRow(t, s.name, planOf(t, db, query, args))
+		// AND A DAY WITH ROWS OF TWO LIVES, the same way.
+		of := w
+		of.Rows = &UsageRows{From: 3, Until: 5}
+		query, args = s.sql(of)
+		seeksWindowProbingEachRow(t, s.name+" of one life", planOf(t, db, query, args))
+		if s.name != "the fingerprint" { // which counts every row
+			onlyOneLifes(t, s.name, query)
+		}
 	}
+	of := UsageWindow{Rows: &UsageRows{From: 3, Until: 5}}
+	onlyOneLifes(t, "the held wakes", usageHeldSQL(of))
+	onlyOneLifes(t, "the skipped wakes", usageSkippedSQL(of))
 
 	// A REPOSITORY'S NAME is a label read once per repository, off the row of
 	// its newest read — found by that read's INSTANT, a seek of the log's key
@@ -317,4 +328,14 @@ func spanColumn(step string) string {
 		return "work"
 	}
 	return "segment"
+}
+
+// onlyOneLifes fails a count of the starts 3 and 4 that reads another's row anywhere.
+func onlyOneLifes(t *testing.T, name, query string) {
+	t.Helper()
+	all := strings.Count(query, keptRowSQL)
+	one := strings.Count(query, keptRowSQL+" AND e.usage_id >= 3 AND e.usage_id < 5")
+	if all == 0 || one != all {
+		t.Errorf("%s reads the log's rows %d times, %d of them one life's alone:\n%s", name, all, one, query)
+	}
 }

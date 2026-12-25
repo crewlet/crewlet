@@ -56,8 +56,8 @@ var ErrNoDB = errors.New("sqlledger: no database")
 const claimSQL = `
 INSERT INTO scheduled_runs (
 	scope_type, scope_id, schedule_name, fire_label, target_handle,
-	scheduled_at, fired_at, outcome, trace_id
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	scheduled_at, fired_at, outcome, trace_id, usage_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ` + store.UsageStartNow + `)
 ON CONFLICT (scope_type, scope_id, schedule_name, fire_label, target_handle) DO NOTHING`
 
 // Claim atomically records a fire, reporting whether this call wrote the row.
