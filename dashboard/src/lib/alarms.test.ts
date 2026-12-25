@@ -34,6 +34,7 @@ describe("an alarm kind is read as words", () => {
     ["search_scoped", "Search scoped"],
     ["history_partial", "History partial"],
     ["records_gated", "Records gated"],
+    ["records_malformed", "Records malformed"],
     ["feed_unreadable", "Feed unreadable"],
     ["feed_dead_lettered", "Feed dead lettered"],
     ["inbound_dead_lettered", "Inbound dead lettered"],

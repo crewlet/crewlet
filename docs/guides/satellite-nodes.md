@@ -329,7 +329,8 @@ store), `box_line_short` and `box_room_held` (its room for boxes),
 and the administrators' notices. `/health` counts them, and no alarm makes a
 probe fail: neither restarting the node nor withdrawing its seats clears one.
 The data nodes raise every other alarm, among them the model, MCP server and
-`executor_resume_blocked` alarms of the satellite's seats.
+`executor_resume_blocked` alarms of the satellite's seats, and the one that [the
+satellite can't start](fleet.md#a-node-that-should-run-and-doesnt).
 
 Two failures to know by sight:
 

@@ -18,9 +18,10 @@
 // no-verified-backup finding, never a second notice beside it.
 //
 // An alarm about the nodes it stands on is one notice naming them all. One about
-// a model or a tool server ([statelog.About]) is that one's: every data node
-// judges it for the whole company, so the nodes that say it are no part of what
-// is wrong, and two servers down are two notices, each with its own fix.
+// a model, a tool server or a node that isn't there ([statelog.About]) is that
+// one's: every data node judges it for the whole company, so the nodes that say
+// it are no part of what is wrong, and two servers down are two notices, each
+// with its own fix.
 //
 // # What the growth products meet
 //
@@ -157,7 +158,7 @@ func (n Notice) key() key { return key{n.Class, n.Subject, n.Alarm} }
 type Alarms struct {
 	// Nodes is what each live node says of itself.
 	Nodes []NodeAlarms
-	// Company is each alarm about a model or a tool server ([coord.CompanyAlarmRuns]),
+	// Company is each alarm about one thing of the company's ([coord.CompanyAlarmRuns]),
 	// one that has only just cleared included.
 	Company []coord.AlarmRun
 }
@@ -173,10 +174,11 @@ type NodeAlarms struct {
 var subjects = map[statelog.About]advisor.SubjectKind{
 	statelog.AboutModel:      advisor.SubjectModel,
 	statelog.AboutToolServer: advisor.SubjectToolServer,
+	statelog.AboutNode:       advisor.SubjectNode,
 }
 
-// SubjectOf is the model or the tool server r's alarm is about, and the alarm itself for a
-// kind that only a newer build raises, whose names this one cannot place.
+// SubjectOf is what r's alarm is about, and the alarm itself for a kind that only a newer
+// build raises, whose names this one cannot place.
 func SubjectOf(r coord.AlarmRun) advisor.Subject {
 	if kind, known := subjects[statelog.AboutOf(statelog.Kind(r.Kind))]; known {
 		return advisor.Subject{Kind: kind, Name: r.Entry}
@@ -193,7 +195,7 @@ var alarmFindings = map[string]Notice{
 
 // FromAlarms is one notice per alarm raised at least [AlarmAfter] before now: of
 // one about the nodes that say it, its kind, since the earliest raise on any and
-// naming every one; of one about a model or a tool server, its kind and that one.
+// naming every one; of one about a thing of the company's, its kind and that one.
 // A mark that says no raise instant has no known age, so alone it is not past the
 // threshold. One that halts work ([statelog.Halts]) waits for nothing: no time
 // ends it.

@@ -374,7 +374,7 @@ type AwayNode struct {
 // AwayFailure is an engine that couldn't start, or go on ([coord.NodeFailure]).
 type AwayFailure struct {
 	// Error is what it ended on, and Version its release, empty where no process of one
-	// could be started.
+	// could be started or one was killed before it could say.
 	Error   string `json:"error" untrusted:"fence"`
 	Version string `json:"version,omitempty"`
 
@@ -470,7 +470,7 @@ func (f *FleetNodes) answering(ctx context.Context, node string) (string, error)
 		return "", fmt.Errorf("%w: %s", ErrNodeNotRunning, node)
 	case n.State != coord.AwayGone:
 		return n.Boot, nil
-	case n.Failed != nil || n.Reason == coord.AwayStart:
+	case n.Failed != nil:
 		return "", fmt.Errorf("%w: the engine of %s failed, and what runs that node starts it again",
 			ErrNodeNotRunning, node)
 	default:

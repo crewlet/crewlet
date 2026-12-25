@@ -668,6 +668,12 @@ var coordinatorEntries = map[string][]entryDrive{
 		name: "the manager a caller mints a box through",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.Manager() },
 	}},
+	"Retire": {{
+		name: "a cell of an earlier process, back for the boxes it left, whose runs the poll reads",
+		call: func(_ *testing.T, rig *coordRig) {
+			rig.coordinator.Retire(map[Placement]Provider{Direct: NewFakeProvider()})
+		},
+	}},
 	"SetManager": {{
 		name: "a live reload of providers.sandbox",
 		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.SetManager(rig.manager) },

@@ -126,6 +126,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{RecordsGated: 1},
 			"apply gate",
 		},
+		"a record refused as malformed": {
+			statelog.KindRecordsMalformed,
+			statelog.Reading{RecordsMalformed: 1},
+			"refused as malformed",
+		},
 		"a change record no build can read": {
 			statelog.KindFeedUnreadable,
 			statelog.Reading{FeedUnreadable: 3},

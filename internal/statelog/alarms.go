@@ -325,6 +325,7 @@ const (
 	KindSearchScoped        Kind = "search_scoped"
 	KindHistoryPartial      Kind = "history_partial"
 	KindRecordsGated        Kind = "records_gated"
+	KindRecordsMalformed    Kind = "records_malformed"
 	KindFeedUnreadable      Kind = "feed_unreadable"
 	KindFeedDeadLettered    Kind = "feed_dead_lettered"
 	KindInboundDeadLettered Kind = "inbound_dead_lettered"
@@ -394,6 +395,10 @@ const (
 	KindMCPOAuthExpiring     Kind = "mcp_oauth_expiring"
 	KindMCPApprovalWaiting   Kind = "mcp_approval_waiting"
 	KindMCPToolsChanged      Kind = "mcp_tools_changed"
+
+	// The node kinds, each about ONE other node of the fleet ([PerEntryKinds]).
+	KindNodeGone    Kind = "node_gone"
+	KindNodeFailing Kind = "node_failing"
 )
 
 // Reading is everything an alarm evaluation looks at, gathered once per tick.
@@ -509,11 +514,11 @@ type Reading struct {
 	HistoryPartialFraction float64
 	HistoryReadBudget      time.Duration
 
-	// RecordsGated and FeedUnreadable are counts over the last day. Any
-	// value above zero is an alarm: a gated record is recoverable by
-	// nothing, and a change record no build could translate is a wake
-	// nobody gets until a build that reads it runs.
-	RecordsGated, FeedUnreadable int
+	// RecordsGated, RecordsMalformed and FeedUnreadable are counts over the
+	// last day. Any value above zero is an alarm: a gated or a malformed
+	// record is recoverable by nothing, and a change record no build could
+	// translate is a wake nobody gets until a build that reads it runs.
+	RecordsGated, RecordsMalformed, FeedUnreadable int
 
 	// FeedDeadLetters is every record one log's wake feed has dead-lettered, as
 	// this node last read the dead-letter stream: how long ago each was kept
@@ -907,6 +912,13 @@ type Reading struct {
 	// node.
 	MCPServers   []MCPServerCondition
 	MCPServersAt time.Time
+
+	// Nodes is each other node that should run and whose engine doesn't, and NodesAt the
+	// instant they were gathered. A zero NodesAt could not tell of every one, and evaluates
+	// no node alarm. Read from what the fleet's stores keep, so that it reads the same on
+	// every data node.
+	Nodes   []NodeCondition
+	NodesAt time.Time
 }
 
 // FeedDeadLetter is one dead letter as the alarm reads it: a record a log's wake
@@ -1128,18 +1140,17 @@ type Alarm struct {
 	// writes its own `alarm_raised` or `alarm_cleared`.
 	Domains []AlarmDomain `json:"domains,omitempty"`
 
-	// Entries is every configured entry this alarm stands on, for a condition
-	// about one model entry or MCP server ([PerEntryKinds]), Domains' analogue:
-	// one alarm per kind, leading with the longest-standing entry's detail, and
-	// one pair of log lines per entry. Empty for every other kind.
+	// Entries is everything this alarm stands on, for a condition about one thing
+	// of the company's ([PerEntryKinds]), Domains' analogue: one alarm per kind,
+	// leading with the longest-standing entry's detail, and one pair of log lines
+	// per entry. Empty for every other kind.
 	Entries []AlarmEntry `json:"entries,omitempty"`
 }
 
-// AlarmEntry is one configured entry an alarm stands on: a model entry, or an
-// MCP server.
+// AlarmEntry is one thing an alarm stands on, by what its kind is about ([About]).
 type AlarmEntry struct {
-	// Key is the entry's key in `providers.llm`, or the server's name in
-	// `mcp_servers`.
+	// Key is what it is called: a model entry's key in `providers.llm`, an MCP
+	// server's name in `mcp_servers`, a node's id.
 	Key string `json:"key"`
 
 	// Detail is this entry's own measurement.
@@ -1147,14 +1158,15 @@ type AlarmEntry struct {
 
 	// Since is when the condition began for this entry: the report that opened
 	// a sit-out, the first park, the refusal, the instant an expiry came within
-	// the threshold, or an MCP instance went down or was held back. Zero where
-	// the condition has no instant of its own.
+	// the threshold, an MCP instance went down or was held back, or a node was
+	// last heard from or first failed to start. Zero where the condition has no
+	// instant of its own.
 	Since time.Time `json:"since,omitzero"`
 
 	// Seat is the agent seat, by handle, whose instance the measurement names:
 	// an agent's instance of an MCP server that is down or waiting. A shared
-	// server's instance and every model entry name none. A remedy aimed at one
-	// agent's instance acts on it.
+	// server's instance and an entry of any other kind name none. A remedy aimed
+	// at one agent's instance acts on it.
 	Seat string `json:"seat,omitempty"`
 }
 
@@ -1211,17 +1223,10 @@ type rule struct {
 	// against what the report raises per log by a test in both directions: a
 	// flag nothing checked would be the second opinion the table prevents.
 	perLog bool
-	// model and server mark a condition about one configured entry, evaluated
-	// once per [Reading.Models] row at [Reading.ModelsAt] or per
-	// [Reading.MCPServers] row at [Reading.MCPServersAt] and listed under the
-	// kind's one alarm ([Alarm.Entries]). A row sets one of the two and fires is
-	// unused. Each answers with the key left for [rule.evaluateEntries] to fill.
-	model  func(m ModelCondition, now time.Time) (AlarmEntry, bool)
-	server func(s MCPServerCondition, now time.Time) (AlarmEntry, bool)
-
-	// unread reports a server row whose condition this rule cannot judge from
-	// this reading: its instance is neither raised nor cleared ([Unjudged]).
-	unread func(s MCPServerCondition) bool
+	// each marks a condition about one of a [family], evaluated once for each of
+	// them and listed under the kind's one alarm ([Alarm.Entries]). fires is
+	// unused.
+	each entryRule
 
 	// halts marks a condition under which work stands still until a person ends
 	// it: nothing the engine does will, so it is settled as it is raised.
@@ -1252,18 +1257,11 @@ type rule struct {
 // about is what the rule is judged once for each of, "" for one about the node
 // or its logs.
 func (rule rule) about() About {
-	switch {
-	case rule.model != nil:
-		return AboutModel
-	case rule.server != nil:
-		return AboutToolServer
+	if rule.each == nil {
+		return ""
 	}
-	return ""
+	return rule.each.about()
 }
-
-// perEntry reports whether the rule is about one configured entry
-// ([PerEntryKinds]).
-func (rule rule) perEntry() bool { return rule.about() != "" }
 
 // table is every alarm this engine can raise, in the order they are reported.
 var table = []rule{
@@ -1648,6 +1646,24 @@ var table = []rule{
 			"`statelog_record_gated` log line names the `gate` that dropped it, " +
 			"the record's `position` and `kind`, and the `writer` (the node " +
 			"that wrote it); this is worth reading today.",
+	},
+	{
+		// Its own kind, not a gated record's: a gate drops a good record because of
+		// what happened around it, and this one was never good, so what to do about
+		// it is a defect of this build to report rather than an order of events.
+		kind:  KindRecordsMalformed,
+		title: "Some records could not be kept",
+		person: "Some agents' turns could not be recorded as they ended, and will show as lost. " +
+			"Please report this fault with today's server logs.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d record(s) were refused as malformed in the last day",
+				r.RecordsMalformed), r.RecordsMalformed > 0
+		},
+		remedy: "A malformed record is recoverable by nothing, and no retry changes " +
+			"it: each `executor_turn_end_refused` log line names the `agent`, the " +
+			"`turn_id` and, under `error`, what is wrong with the end. A turn the log " +
+			"holds a row of is ended as `lost` a day after its last record. It is a " +
+			"defect of this build: report it with those lines.",
 	},
 	{
 		// A record this build's translator fails on, counted on the node that met
@@ -2613,11 +2629,11 @@ var table = []rule{
 		title: "A model sign-in expires soon",
 		person: "A model's sign-in expires within a month, and agents using it then stop. " +
 			"Renew it before it expires.",
-		model: func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
+		each: models.each(func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
 			left := m.ExpiresAt.Sub(now)
 			return AlarmEntry{Detail: expiryDetail(m, left), Since: m.ExpiresAt.Add(-CredentialNoticeDays * day)},
 				!m.ExpiresAt.IsZero() && left <= CredentialNoticeDays*day && left > CredentialWarningDays*day
-		},
+		}),
 		remedy: modelRemedy("Rotate the credential before it expires: Settings › Models & Fleets › the " +
 			"entry › Rotate tests the new value before it replaces the old one, and the " +
 			"models that read it switch to it at once."),
@@ -2628,11 +2644,11 @@ var table = []rule{
 		title: "A model sign-in expires this week",
 		person: "A model's sign-in expires within days, and agents using it then stop. " +
 			"Renew it now.",
-		model: func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
+		each: models.each(func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
 			left := m.ExpiresAt.Sub(now)
 			return AlarmEntry{Detail: expiryDetail(m, left), Since: m.ExpiresAt.Add(-CredentialWarningDays * day)},
 				!m.ExpiresAt.IsZero() && left <= CredentialWarningDays*day && left > 0
-		},
+		}),
 		remedy: modelRemedy("Rotate the credential now: Settings › Models & Fleets › the entry › " +
 			"Rotate. Once it expires every seat on the model is refused."),
 	},
@@ -2642,7 +2658,7 @@ var table = []rule{
 		person: "A model's sign-in is refused, expired or missing, " +
 			"so agents using it stop unless they have a fallback model. " +
 			"Give it a working sign-in.",
-		model: func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
+		each: models.each(func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
 			switch {
 			case !m.RefusedAt.IsZero():
 				detail := fmt.Sprintf("%s's sign-in was refused on %q at %s", m.Key, m.RefusedOn,
@@ -2660,7 +2676,7 @@ var table = []rule{
 					words.AndMore(m.NoSignInOn, signInNodesNamed))}, true
 			}
 			return AlarmEntry{}, false
-		},
+		}),
 		remedy: modelRemedy("Give the model a credential that signs in: Settings › Models & Fleets › " +
 			"the entry › Rotate for a token or a key, or sign the harness in on each node " +
 			"the alarm names (`crewlet llm login <key>`) for a host login. Every call on it is refused " +
@@ -2673,14 +2689,14 @@ var table = []rule{
 		title: "A model reached its usage limit",
 		person: "A model hit its plan's usage limit, so its agents use their fallback until it resets. " +
 			"No action is needed unless this is unexpected.",
-		model: func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
+		each: models.each(func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
 			out := m.SittingOut
 			if out == nil || !now.Before(out.Until) {
 				return AlarmEntry{}, false
 			}
 			waiting := !m.WaitingSince.IsZero() && now.Sub(m.WaitingSince) >= LimitWaitingGrace
 			return AlarmEntry{Detail: limitDetail(m.Key, out), Since: out.Since}, !waiting
-		},
+		}),
 		remedy: modelRemedy("Nothing, if the plan's limit is expected: the engine reads the " +
 			"plan's status on its own and brings the model back when the plan resets or is " +
 			"raised, and its seats fall back meanwhile. To check now, Settings › Models & " +
@@ -2692,7 +2708,7 @@ var table = []rule{
 		title: "Agents are waiting on a usage limit",
 		person: "Agents with no fallback model are stopped until a model's usage limit resets. " +
 			"Add a fallback model or raise the plan.",
-		model: func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
+		each: models.each(func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
 			if m.WaitingSince.IsZero() {
 				return AlarmEntry{}, false
 			}
@@ -2703,7 +2719,7 @@ var table = []rule{
 				detail += "; " + limitDetail(m.Key, m.SittingOut)
 			}
 			return AlarmEntry{Detail: detail, Since: m.WaitingSince}, waited >= LimitWaitingGrace
-		},
+		}),
 		remedy: modelRemedy("Seats are not working. Add a fallback entry to their chain " +
 			"(a model on another sign-in), raise the plan, or wait for the reset the " +
 			"vendor named; Settings › Models & Fleets › the entry › Retry reads the plan now."),
@@ -2824,14 +2840,14 @@ var table = []rule{
 		title: "A tool server is down",
 		person: "A tool server is not running, so no agent can use its tools. " +
 			"Fix the error it reports, then try it again.",
-		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.needsSignIn() || s.Started > 0 || s.Failed == 0 || !heldPast(s.DownSince, now, MCPOutageGrace) {
 				return AlarmEntry{}, false
 			}
 			return AlarmEntry{Detail: fmt.Sprintf("no instance of %s is serving, and one has been down "+
 				"for %s%s", s.Server, spoken(now.Sub(s.DownSince)), noted(s.Down)),
 				Since: s.DownSince, Seat: s.Down.Seat}, true
-		},
+		}),
 		remedy: mcpRemedy("No agent is offered the server's tools until an instance serves. " +
 			"Fix what the failure names (its address, its command, or the credentials it " +
 			"reads); the engine keeps trying every five minutes, and Try again on the " +
@@ -2844,7 +2860,7 @@ var table = []rule{
 		title: "A tool server is down for some agents",
 		person: "A tool server is not running everywhere, so some agents cannot use its tools. " +
 			"Fix the error it reports, then try it again.",
-		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.needsSignIn() || s.Started == 0 || s.Failed == 0 || !heldPast(s.DownSince, now, MCPOutageGrace) {
 				return AlarmEntry{}, false
 			}
@@ -2855,7 +2871,7 @@ var table = []rule{
 			return AlarmEntry{Detail: fmt.Sprintf("%d of %d instances of %s %s not serving, and one has "+
 				"been down for %s%s", s.Failed, s.Started+s.Failed, s.Server, verb,
 				spoken(now.Sub(s.DownSince)), noted(s.Down)), Since: s.DownSince, Seat: s.Down.Seat}, true
-		},
+		}),
 		remedy: mcpRemedy("The agents and nodes whose instance serves are not affected. Fix " +
 			"what the failure names, usually one node's environment or one agent's " +
 			"credentials; Try again on the alarm (`POST /mcp-servers/<name>/retry`) tries " +
@@ -2870,14 +2886,14 @@ var table = []rule{
 		title: "A tool server waits for a credential",
 		person: "An agent cannot use a tool server because its integration has not delivered a credential. " +
 			"Open that integration to see why.",
-		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.Waiting == 0 || !heldPast(s.WaitingSince, now, MCPWaitingGrace) {
 				return AlarmEntry{}, false
 			}
 			return AlarmEntry{Detail: fmt.Sprintf("an instance of %s has waited %s for a credential a "+
 				"provisioning pass mints%s", s.Server, spoken(now.Sub(s.WaitingSince)), noted(s.Wait)),
 				Since: s.WaitingSince, Seat: s.Wait.Seat}, true
-		},
+		}),
 		remedy: mcpRemedy("Open the integration that mints the agent's credential (Settings › " +
 			"Integrations): its last pass says what it is waiting for. The instance starts " +
 			"once the credential is sealed and reaches its node; until then that agent is " +
@@ -2891,12 +2907,12 @@ var table = []rule{
 		title: "Some tools cannot be offered",
 		person: "Some of a tool server's tools have names agents cannot use, so no agent sees them. " +
 			"Shorten or change the server's tool prefix.",
-		server: func(s MCPServerCondition, _ time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, _ time.Time) (AlarmEntry, bool) {
 			if s.RefusedCount == 0 {
 				return AlarmEntry{}, false
 			}
 			return AlarmEntry{Detail: refusedDetail(s)}, true
-		},
+		}),
 		remedy: mcpRemedy("The server's Tools tab says why each name is refused. A name too " +
 			"long for the harnesses fits with a shorter `tool_prefix`, or none; a name a " +
 			"built-in holds needs a prefix; a name with characters a model cannot read is " +
@@ -2912,7 +2928,7 @@ var table = []rule{
 		person: "A tool server's sign-in is missing or can no longer be renewed, " +
 			"so no agent can use its tools. " +
 			"Have an administrator sign in.",
-		server: func(s MCPServerCondition, _ time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, _ time.Time) (AlarmEntry, bool) {
 			if !s.needsSignIn() {
 				return AlarmEntry{}, false
 			}
@@ -2926,7 +2942,7 @@ var table = []rule{
 			}
 			return AlarmEntry{Detail: fmt.Sprintf("nobody has signed in to %s, so it is not started",
 				s.Server)}, true
-		},
+		}),
 		remedy: mcpRemedy("Sign in on the server's page (`POST /mcp-servers/<name>/oauth`), as " +
 			"an administrator who can approve the server's access at its vendor. The engine " +
 			"renews the sign-in from then on."),
@@ -2939,7 +2955,7 @@ var table = []rule{
 		title: "A tool server sign-in runs out soon",
 		person: "A tool server's sign-in is running out, and agents lose its tools when it does. " +
 			"Sign in to it again.",
-		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.SignIn == nil || !s.SignIn.Held || s.SignIn.Failure != "" || s.SignIn.Expiry.IsZero() ||
 				s.SignIn.Expiry.Sub(now) > MCPSignInNotice {
 				return AlarmEntry{}, false
@@ -2952,7 +2968,7 @@ var table = []rule{
 			return AlarmEntry{Detail: fmt.Sprintf("%s's sign-in runs out in %s, at %s", s.Server,
 				spoken(left), s.SignIn.Expiry.UTC().Format(time.RFC3339)),
 				Since: s.SignIn.Expiry.Add(-MCPSignInNotice)}, true
-		},
+		}),
 		remedy: mcpRemedy("Sign in again on the server's page (`POST /mcp-servers/<name>/oauth`) " +
 			"before then; a new sign-in replaces the grant, and the agents keep the server " +
 			"throughout."),
@@ -2965,7 +2981,7 @@ var table = []rule{
 		title: "A tool call waits for approval",
 		person: "An agent's work is paused until someone answers a tool call it asked to make. " +
 			"Allow or deny it.",
-		server: func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
+		each: toolServers.each(func(s MCPServerCondition, now time.Time) (AlarmEntry, bool) {
 			if s.Approvals == 0 || !heldPast(s.ApprovalSince, now, MCPApprovalGrace) {
 				return AlarmEntry{}, false
 			}
@@ -2975,7 +2991,7 @@ var table = []rule{
 				detail += fmt.Sprintf(", and %d calls to its tools wait in all", s.Approvals)
 			}
 			return AlarmEntry{Detail: detail, Since: s.ApprovalSince, Seat: s.Approval.Seat}, true
-		},
+		}),
 		remedy: mcpRemedy("Answer the call from the Inbox or the server's page " +
 			"(`POST /mcp-approvals/<id>`, the ids in `GET /mcp-servers` `approvals`): Allow " +
 			"once, Always allow (which sets the tool to run without asking, at a recent " +
@@ -2990,9 +3006,8 @@ var table = []rule{
 		title: "A tool changed and needs review",
 		person: "A tool server changed or added tools, which now ask a person before every call. " +
 			"Review the change, then accept or block it.",
-		unread: func(s MCPServerCondition) bool { return s.ChangesUnread },
-		server: func(s MCPServerCondition, _ time.Time) (AlarmEntry, bool) {
-			if s.ChangesUnread || s.Changes == 0 {
+		each: toolServers.each(func(s MCPServerCondition, _ time.Time) (AlarmEntry, bool) {
+			if s.Changes == 0 {
 				return AlarmEntry{}, false
 			}
 			what := "changed since its level was decided"
@@ -3011,12 +3026,43 @@ var table = []rule{
 				detail += fmt.Sprintf("; %d of them now claim to be less risky than before", s.Loosened)
 			}
 			return AlarmEntry{Detail: detail, Since: s.ChangeSince}, true
-		},
+		}).unless(func(s MCPServerCondition) bool { return s.ChangesUnread }),
 		remedy: mcpRemedy("Review each change on the server's page, the definition its level " +
 			"was decided on beside the one listed now (`GET /mcp-servers/<name>` `changes`), " +
 			"and accept it or keep the tool blocked (`POST /mcp-servers/<name>/changes`, at a " +
 			"recent step-up). A change that claims less risk than before is the one to read " +
 			"first. Until then each changed tool asks before every call."),
+	},
+	{
+		kind:  KindNodeGone,
+		title: "A server is gone",
+		person: "The other servers carry on without it, with less room to spare. " +
+			"Start it again, or remove it for good if it won't return.",
+		each: nodes.each(func(n NodeCondition, _ time.Time) (AlarmEntry, bool) {
+			return AlarmEntry{Detail: n.goneSaid(), Since: n.Heard}, n.gone()
+		}).unless(NodeCondition.unheard),
+		remedy: "Look at the node's machine: whether it is on and reaches the others, whether what " +
+			"runs the engine there has given up on starting it, and what the engine's own log " +
+			"there says last. Once it runs again it catches up by itself. If it isn't coming " +
+			"back, remove it for good: " +
+			"`crewlet fleet broker remove` where the message broker counts it as a member, then " +
+			"`crewlet retention evict`, which lets every log go of what it keeps for the node.",
+	},
+	{
+		kind:  KindNodeFailing,
+		title: "A server can't start",
+		person: "The other servers carry on without it, with less room to spare. " +
+			"Read what keeps it from starting under Settings, and put that right.",
+		each: nodes.each(func(n NodeCondition, _ time.Time) (AlarmEntry, bool) {
+			said, since := n.failingSaid()
+			return AlarmEntry{Detail: said, Since: since}, n.failing()
+		}).unless(NodeCondition.unheard),
+		remedy: "Settings › Nodes (`GET /fleet` `away`) says what its engine failed at last, and " +
+			"the node's own log says the rest. A start that copies a large company's data from " +
+			"another node logs `statelog_join_progress`: let it finish, and raise " +
+			"`stream.tracker_retention.rejoin_window` if it takes that long. Once what is wrong " +
+			"is put right, `crewlet fleet start` has the engine started at once instead of at " +
+			"its next try.",
 	},
 }
 
@@ -3277,7 +3323,7 @@ func volumeLow(factor float64) func(Reading) (string, bool) {
 func Evaluate(r Reading) []Alarm {
 	var out []Alarm
 	for _, rule := range table {
-		if rule.perEntry() {
+		if rule.each != nil {
 			if a, firing := rule.evaluateEntries(r); firing {
 				out = append(out, a)
 			}
@@ -3354,31 +3400,11 @@ func (rule rule) judge(r Reading) (Alarm, bool) {
 	return rule.alarm(r, detail), true
 }
 
-// evaluateEntries is a per-entry rule over every row it judges, model entries
-// or MCP servers: one alarm listing the entries it holds for, ordered by key,
-// leading with the longest-standing entry's detail (the earliest Since, ties
-// to the lower key). A reading that gathered no rows of the rule's kind
-// (a zero instant) judges none.
+// evaluateEntries is a per-entry rule over every row it judges: one alarm
+// listing the entries it holds for, ordered by key, leading with the
+// longest-standing entry's detail (the earliest Since, ties to the lower key).
 func (rule rule) evaluateEntries(r Reading) (Alarm, bool) {
-	var entries []AlarmEntry
-	keep := func(key string, e AlarmEntry, firing bool) {
-		if firing {
-			e.Key = key
-			entries = append(entries, e)
-		}
-	}
-	switch {
-	case rule.model != nil && !r.ModelsAt.IsZero():
-		for _, m := range r.Models {
-			e, firing := rule.model(m, r.ModelsAt)
-			keep(m.Key, e, firing)
-		}
-	case rule.server != nil && !r.MCPServersAt.IsZero():
-		for _, s := range r.MCPServers {
-			e, firing := rule.server(s, r.MCPServersAt)
-			keep(s.Server, e, firing)
-		}
-	}
+	entries := rule.each.holds(r)
 	if len(entries) == 0 {
 		return Alarm{}, false
 	}
@@ -3412,22 +3438,17 @@ type AlarmRef struct {
 
 // Unjudged is every per-entry instance r cannot judge, which [Tracker.Observe]
 // keeps as it stands rather than clearing: a kind whose rows r did not gather
-// at all (a zero instant), and a server row a rule cannot read
-// ([MCPServerCondition.ChangesUnread]). A source unread at a boot or a stop is
-// not a condition cleared, so a standing alarm is not raised again after it.
+// at all, and a row a rule cannot read ([MCPServerCondition.ChangesUnread]) or
+// not judge yet ([NodeCondition.unheard]). A source unread at a boot or a stop
+// is not a condition cleared, so a standing alarm is not raised again after it.
 func Unjudged(r Reading) []AlarmRef {
 	var out []AlarmRef
 	for _, rule := range table {
-		switch {
-		case rule.model != nil && r.ModelsAt.IsZero(),
-			rule.server != nil && r.MCPServersAt.IsZero():
-			out = append(out, AlarmRef{Kind: rule.kind})
-		case rule.server != nil && rule.unread != nil:
-			for _, s := range r.MCPServers {
-				if rule.unread(s) {
-					out = append(out, AlarmRef{Kind: rule.kind, Entry: s.Server})
-				}
-			}
+		if rule.each == nil {
+			continue
+		}
+		for _, entry := range rule.each.unjudged(r) {
+			out = append(out, AlarmRef{Kind: rule.kind, Entry: entry})
 		}
 	}
 	return out
@@ -3460,49 +3481,6 @@ func PerLogKinds() []Kind {
 // table ([EvaluateLocal]), and every data node beside the rest.
 func LocalKinds() []Kind {
 	return kindsWhere(func(r rule) bool { return r.local })
-}
-
-// About is what an alarm is about where that is neither the node it stands on
-// nor one of its logs. Every data node judges each of them for the whole
-// company, so such an alarm stands on all of them and says nothing of any.
-type About string
-
-// What a per-entry kind is about.
-const (
-	// AboutModel is a model entry, by its key in `providers.llm`.
-	AboutModel About = "model"
-	// AboutToolServer is an MCP server, by its name in `mcp_servers`.
-	AboutToolServer About = "tool_server"
-)
-
-// AboutOf is what each entry of kind is, "" for a kind about the node it stands
-// on or its logs, and for one this build does not raise.
-func AboutOf(kind Kind) About {
-	for _, rule := range table {
-		if rule.kind == kind {
-			return rule.about()
-		}
-	}
-	return ""
-}
-
-// PerEntryKinds is the kinds evaluated once per configured entry, a model
-// entry or an MCP server, in table order.
-func PerEntryKinds() []Kind {
-	return kindsWhere(rule.perEntry)
-}
-
-// PerModelKinds is the per-entry kinds about one model entry, and
-// PerServerKinds the ones about one MCP server, each in table order: the two
-// halves of [PerEntryKinds], for the surface that reads one of them.
-func PerModelKinds() []Kind {
-	return kindsWhere(func(r rule) bool { return r.about() == AboutModel })
-}
-
-// PerServerKinds is the per-entry kinds about one MCP server; see
-// [PerModelKinds].
-func PerServerKinds() []Kind {
-	return kindsWhere(func(r rule) bool { return r.about() == AboutToolServer })
 }
 
 // EnvironmentKinds is every alarm about a state of the machine or of the fleet's

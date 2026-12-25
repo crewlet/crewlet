@@ -554,23 +554,32 @@ func TestACodexPostureKeepsAKeyInMemoryUnderEveryShell(t *testing.T) {
 	}
 }
 
-// A CODEX RUN IS COUNTED ONE REQUEST A RESPONSE, a compaction's included, off
-// its token_usage_records, live off the rollout and at collection off the
-// lines the script appends alike: never off its token_count lines, which
-// 0.171.0 writes twice before an inline compaction and zeroed after it. The
-// fixture is a measured rollout of 10 requests against a stand-in on a custom
-// provider, 3 of them compactions, holding 10 records and 16 token_counts.
+// A CODEX RUN IS COUNTED ONE STEP A RESPONSE, a compaction's summary none, off
+// its token_usage_records and the `compacted` lines that name a summary's, live
+// and at collection alike, never off its token_count lines, which 0.171.0 writes
+// twice before an inline compaction and zeroed after it. The fixture is a
+// measured rollout of 10 requests, 3 of them compactions, with 16 token_counts.
+// Each step but the answer calls a tool, on a line before its record, so a live
+// count past the calls so far has a summary in it.
 //
-// Mutation: count token_count lines, or a record that names no response, and
-// a count is not 10.
-func TestACodexRunIsCountedOneRequestAResponse(t *testing.T) {
+// Mutation: count token_count lines, a record that names no response, or a
+// summary's; count a response live as it is read, or settle it at a token_count,
+// and a count is not right.
+func TestACodexRunIsCountedOneStepAResponse(t *testing.T) {
 	t.Parallel()
 	rollout := codexFixture(t, "compacted-inline.rollout.jsonl")
 	live := &codexRolloutCount{}
 	var stream bytes.Buffer
-	for line := range bytes.SplitSeq(bytes.TrimSpace(rollout), []byte("\n")) {
+	lines, calls := bytes.Split(bytes.TrimSpace(rollout), []byte("\n")), 0
+	for i, line := range lines {
 		live.Line(line)
-		if codexKept().Match(line) {
+		if bytes.Contains(line, []byte(`"type":"response_item","payload":{"type":"function_call",`)) {
+			calls++
+		}
+		if i < len(lines)-1 && live.requests() > calls {
+			t.Fatalf("line %d: %d steps counted live after %d calls", i+1, live.requests(), calls)
+		}
+		if _, ends := codexCompactionOf(line, line); ends || codexKept().Match(line) {
 			stream.WriteString(`{"type":"` + codexRolloutEvent + `","line":` + string(line) + "}\n")
 		}
 	}
@@ -578,11 +587,60 @@ func TestACodexRunIsCountedOneRequestAResponse(t *testing.T) {
 	if err := eachLine(&stream, collected, maxLineBytes); err != nil {
 		t.Fatal(err)
 	}
-	if live.requests() != 10 || collected.Requests() != 10 {
-		t.Errorf("counted %d live and %d at collection, want the 10 requests", live.requests(), collected.Requests())
+	if live.requests() != 7 || collected.Requests() != 7 {
+		t.Errorf("counted %d live and %d at collection, want the 7 steps", live.requests(), collected.Requests())
 	}
 	if codexResponseLine([]byte(codexUsageLine("t1", 300, 40))) {
 		t.Error("a record that names no response counted as one")
+	}
+}
+
+// A SUB-AGENT'S OWN COMPACTION IS NO STEP EITHER, live and at the collection
+// alike: a run of 0.180.0 (testdata/codex/0.180.0/steps, its measured.txt) made
+// 25 requests, two of them one sub-agent's summaries, and took 23 steps.
+//
+// Mutation: count a sub-agent's summary live, or at the collection, and it goes red.
+func TestACodexSubAgentsCompactionIsNoStep(t *testing.T) {
+	t.Parallel()
+	const session = "01a2ad7b-e9ec-7a91-a6fd-a88bc45e5bdb"
+	var own *codexRolloutCount
+	var stream bytes.Buffer
+	live := 0
+	for _, c := range []struct {
+		name  string
+		steps int
+	}{{"main", 13}, {"compacting", 7}, {"plain", 3}} {
+		raw, err := os.ReadFile(filepath.Join("testdata", "codex", "0.180.0", "steps", c.name+".rollout.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := &codexRolloutCount{}
+		if own != nil {
+			count.session = []byte(`"session_id":"` + session + `"`)
+		}
+		for line := range bytes.SplitSeq(bytes.TrimSpace(raw), []byte("\n")) {
+			count.Line(line)
+			if _, ends := codexCompactionOf(line, line); ends || codexKept().Match(line) {
+				stream.WriteString(`{"type":"` + codexRolloutEvent + `","line":` + string(line) + "}\n")
+			}
+		}
+		steps := count.responses.own
+		if own == nil {
+			own = count
+		} else {
+			steps = count.responses.spawnedUnder(own.responses.turns)
+		}
+		if steps != c.steps {
+			t.Errorf("%s: %d steps live, want %d", c.name, steps, c.steps)
+		}
+		live += steps
+	}
+	collected := &codexEvents{}
+	if err := eachLine(&stream, collected, maxLineBytes); err != nil {
+		t.Fatal(err)
+	}
+	if collected.Requests() != 23 || live != 23 {
+		t.Errorf("counted %d live and %d at collection, want the 23 steps", live, collected.Requests())
 	}
 }
 

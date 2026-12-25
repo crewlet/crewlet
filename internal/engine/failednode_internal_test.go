@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -98,12 +101,12 @@ func (w *wayIn) reach(ctx context.Context) (*fleetReached, error) {
 		}}, nil
 }
 
-// failing is node-a, whose engine failed the third time in a row, as the process called boot
-// answers for it, until the case ends.
+// failing is node-a, whose engine, process 1, failed the third time in a row, as the process called
+// boot answers for it, until the case ends.
 func (w *wayIn) failing(t *testing.T, boot string) *FailedNode {
 	t.Helper()
 	at := time.Now().UTC()
-	n := newFailedNode("node-a", "node-a:"+boot, coord.NodeFailure{Error: "no such key", Version: "v1", Tries: 3,
+	n := newFailedNode("node-a", "node-a:"+boot, "node-a:1", coord.NodeFailure{Error: "no such key", Version: "v1", Tries: 3,
 		Since: at.Add(-time.Minute), NextTry: at.Add(time.Hour)}, awayTTL,
 		nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db")), w.reach)
 	t.Cleanup(func() {
@@ -257,6 +260,8 @@ func TestAStartThatFailsIsFollowedByWhatStandsInForIt(t *testing.T) {
 				t.Errorf("the record is written without the node: %+v", away)
 			}
 		}
+		began := time.Now()
+		time.Sleep(time.Second)
 		startsOn(t, w).fails(t)
 		if entry, away := standsAs(t, w, "node-a"); !away {
 			t.Fatalf("a start that failed holds nobody up before anything says so: %+v", entry)
@@ -265,10 +270,102 @@ func TestAStartThatFailsIsFollowedByWhatStandsInForIt(t *testing.T) {
 		n.Start(t.Context())
 		entry, away := standsAs(t, w, "node-a")
 		if !away || entry.Reason != coord.AwayRestart || entry.State != coord.AwayFailed || entry.Boot != n.process ||
-			entry.By != "" || !entry.Since.Equal(n.failed.Since) {
+			entry.By != "" || !entry.Since.Equal(began.Add(time.Second)) {
 			t.Errorf("the record says %+v (standing: %v), want what stands in for the engine saying that it failed", entry, away)
 		}
 	})
+}
+
+// AN ENGINE IS THE PROCESS IT IS TOLD THAT IT IS, so that whoever told it can say which one failed; and
+// never one of another node, whose leases it would hold.
+//
+// Mutation: mint a name whatever it is told, or take any.
+func TestAnEngineIsTheProcessItIsTold(t *testing.T) {
+	t.Parallel()
+	named := func(b *config.Bootstrap) { b.Node.ID = "node-a" }
+	const told = "node-a:7d1f"
+	e, _ := aRunningNodeBooted(t, nativeCleanupCompany, Options{Process: told}, named, nil)
+	if err := e.Start(t.Context()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	lease, err := e.backends.Coord.Get(t.Context(), coord.NodeResource("node-a"))
+	if err != nil || lease == nil || lease.Owner != told {
+		t.Errorf("node-a's presence is held as %+v (%v), want by %s", lease, err, told)
+	}
+	for _, other := range []string{"node-b:7d1f", "node-a", "node-a:"} {
+		if _, err := aNodeBooted(t, nativeCleanupCompany, Options{Process: other}, named, nil); err == nil ||
+			!strings.Contains(err.Error(), strconv.Quote(other)) || !strings.Contains(err.Error(), `"node-a"`) {
+			t.Errorf("node-a starts as %q: %v, want it refused, naming both", other, err)
+		}
+	}
+}
+
+// WHAT STANDS IN FOR THE ENGINE COUNTS ON FROM THE RECORD, whatever it has seen itself: a parent process
+// that is new knows of none of the starts before, and of one that was killed nobody else does. It
+// counts the one it stands in for once, however often it says so, and for how long the engine has
+// been starting stays as the starts told it. A node that is still said to start was killed there,
+// and nobody has counted that; but not where it is the word of the engine that failed, whose last
+// one never landed.
+//
+// Mutation: say what this process has seen alone; count at each beat; forget the time; leave out
+// the start that was killed, or count the one that failed for one.
+func TestWhatStandsInCountsOnFromTheRecord(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		recorded, seen, want int
+		starting             bool   // the record still says that it starts
+		follows              string // the engine that failed, where that one had a name
+	}{
+		"by a new parent process":                  {recorded: 5, seen: 1, want: 6, follows: "node-a:1"},
+		"by one that has seen more":                {recorded: 1, seen: 4, want: 4, follows: "node-a:1"},
+		"where there was none before":              {seen: 1, want: 1, follows: "node-a:1"},
+		"after a start that was killed":            {recorded: 5, seen: 1, want: 7, starting: true},
+		"after one that was killed as another was": {recorded: 5, seen: 1, want: 7, starting: true, follows: "node-a:0"},
+		"after the first, and that was killed":     {seen: 1, want: 2, starting: true},
+		"where its last word never landed":         {recorded: 5, seen: 1, want: 6, starting: true, follows: "node-a:1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				w := into(newToldFleet())
+				first := time.Now()
+				before := goneFor(returnWithin)
+				before.Trying = time.Minute
+				if tc.starting {
+					before.State, before.Until = coord.AwayStarting, clockHere().DeadlineIn(awayTTL)
+				}
+				if tc.recorded > 0 {
+					before.Failed = &coord.NodeFailure{Error: "killed", Tries: tc.recorded, Since: first}
+				}
+				time.Sleep(time.Second)
+				w.leaves(t, before)
+				n := w.failing(t, "stand-in")
+				n.failed.Tries, n.failed.Since, n.follows = tc.seen, time.Now().UTC(), tc.follows
+				if tc.recorded == 0 && !tc.starting {
+					first = n.failed.Since
+				}
+				says := func(state coord.AwayState) {
+					t.Helper()
+					entry, _ := standsAs(t, w, "node-a")
+					if f := entry.Failed; entry.State != state || entry.Trying != time.Minute || f == nil ||
+						f.Tries != tc.want || !f.Since.Equal(first) || f.Error != "no such key" {
+						t.Fatalf("the record says %+v with %+v, want it %s after %d that failed since %v", entry, f, state,
+							tc.want, first)
+					}
+				}
+				n.Start(t.Context())
+				if tc.starting {
+					time.Sleep(2 * awayTTL) // Another process's word is let lapse.
+				}
+				for range 3 {
+					says(coord.AwayFailed)
+					time.Sleep(awayTTL)
+				}
+				n.Leave(t.Context(), true)
+				says(coord.AwayGone)
+			})
+		})
+	}
 }
 
 // THE LAST WORD IS SAID WHEREVER THE FLEET CAN BE REACHED, though it comes while the one before it

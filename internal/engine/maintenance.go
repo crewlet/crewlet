@@ -189,9 +189,9 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// mailbox is a decision against the active revision.
 		jobs = append(jobs, e.mailboxes.Jobs()...)
 	}
-	// THE BOXES ON THIS NODE'S DISK THAT NOTHING HERE REMOVES, said and no more.
-	jobs = append(jobs, maintenance.Job{Name: "sandbox_boxes_left", Scope: maintenance.NodeLocal,
-		Run: func(ctx context.Context, now, _ time.Time) (int64, error) { e.sayLeftBoxes(ctx, now); return 0, nil }})
+	// THE BOXES ON THIS NODE'S OWN DISK, whichever cells its company runs now.
+	jobs = append(jobs, maintenance.Job{Name: "sandbox_host_boxes", Scope: maintenance.NodeLocal,
+		Run: func(ctx context.Context, now, _ time.Time) (int64, error) { return 0, e.tendHostBoxes(ctx, now) }})
 	return jobs
 }
 

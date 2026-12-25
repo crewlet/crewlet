@@ -1,0 +1,10 @@
+# codex 0.180.0 under the run's own script against a stand-in model that logs each request: a main agent of 12 steps
+# spawned two sub-agents, and the stand-in reported a sub-agent's 2nd and 4th request near its window. Each rollout
+# keeps its token_usage_record and token_count lines whole, a `compacted` line without its history, and of any other
+# item or event its kind alone.
+#
+# requests is what the stand-in answered the thread; steps leaves out those that made a compaction's summary
+rollout	requests	steps	what
+main	13	13	the main agent, its last the further turn that hands over its sub-agents' results
+compacting	9	7	a sub-agent that compacted twice
+plain	3	3	a sub-agent

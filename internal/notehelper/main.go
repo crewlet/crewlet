@@ -58,19 +58,20 @@
 //
 // # The step cap
 //
-// -step-cap N ends the run at its Nth model response, counted over all its
-// turns, a note's included, which a context compaction's request is not: the
-// adapter counts the responses ([events]), and at N the helper writes
-// -cap-marker, by a rename, and then interrupts the turn ([stepCap]); a turn
-// started after that is interrupted as it starts. The marker says the cap
-// fired, never that a turn was cut short: a turn whose Nth response was its
-// final answer completes, and the run reads its cap only where its record of
-// the turn says the interrupt aborted it. An interrupt that fails is asked
-// again at the turn's next response. -interrupt-once stands in for a helper
-// that ended before its turn did: it joins, interrupts the turn in flight and
-// exits, saying whether it cut one short, and the run's guard stops the harness
-// where it did not, so killing the helper never leaves a turn without its
-// bound.
+// -step-cap N ends a run that goes on past its Nth model response, counted over
+// all its turns, a note's included, and never a context compaction's: the
+// adapter counts the responses ([events]), and once the turn shows it goes on
+// the helper writes -cap-marker, by a rename, and then interrupts the turn
+// ([stepCap]); a turn started after that is interrupted as it starts. An Nth
+// response that called no tool may be the answer, so it fires nothing itself.
+// The marker says the cap fired, never that a turn was cut short: a turn may
+// complete before the interrupt reaches it, and the run reads its cap only
+// where its record of the turn says the interrupt aborted it. An interrupt that
+// fails is asked again at the turn's next item or response. -interrupt-once
+// stands in for a helper that ended before its turn did: it joins, interrupts
+// the turn in flight and exits, saying whether it cut one short, and the run's
+// guard stops the harness where it did not, so killing the helper never leaves
+// a turn without its bound.
 //
 // # Skill loads
 //
@@ -459,7 +460,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	set.StringVar(&f.socket, "socket", "", "the harness's unix socket")
 	set.StringVar(&f.threadFile, "thread-file", "", "the file the run's script writes the harness's thread id to")
 	set.StringVar(&f.notesEnv, "notes-env", "", "the environment variable holding the bridge's notes route")
-	set.IntVar(&f.stepCap, "step-cap", 0, "end the run at this many model responses, over all its turns (0: no cap)")
+	set.IntVar(&f.stepCap, "step-cap", 0, "end the run once it goes on past this many model responses, over all its turns (0: no cap)")
 	set.StringVar(&f.capMarker, "cap-marker", "", "the file written, before the interrupt, when the step cap ends a turn")
 	set.StringVar(&f.joined, "joined", "", "the file written once the helper has joined the harness's session")
 	set.BoolVar(&f.interruptOnce, "interrupt-once", false, "interrupt the turn in flight, if any, and exit")
@@ -525,7 +526,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stderr 
 	var capped *stepCap
 	if f.stepCap > 0 {
 		capped = newStepCap(f.stepCap, f.capMarker)
-		ev.begin, ev.step = capped.begin, capped.step
+		ev.begin, ev.step, ev.item = capped.begin, capped.step, capped.item
 	}
 	if skills != nil {
 		ev.skill = skills.loaded

@@ -3,13 +3,15 @@ package advisor
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/words"
 )
 
 // ClassEngineAlarm is the owner's: an alarm of the published table stays, on one or more
-// servers or for one model or tool server.
+// servers, or for one thing of the company's: a model, a tool server, or a server that isn't
+// there to say it itself.
 const ClassEngineAlarm Class = "engine.alarm"
 
 // SubjectAlarm is an alarm of the published table, by its kind: one condition however many
@@ -28,16 +30,16 @@ var alarmElsewhere = map[string]Class{
 	AlarmBoxQuotaHeld: ClassBoxQuotaHeld,
 }
 
-// AlarmID is one alarm of the fleet: its kind, and the model or the tool server it is about,
-// the zero Subject for one about the servers it stands on.
+// AlarmID is one alarm of the fleet: its kind, and the one thing of the company's it is
+// about, the zero Subject for one about the servers it stands on.
 type AlarmID struct {
 	Kind string
 	Of   Subject
 }
 
-// about is the subject and the focus of a's finding: a model or a tool server is what its
-// finding is about, so that everything found of it is found of one thing, and the alarm is
-// what is said of it.
+// about is the subject and the focus of a's finding: the thing its alarm is about is what
+// its finding is about, so that everything found of it is found of one thing, and the alarm
+// is what is said of it.
 func (a AlarmID) about() (Subject, string) {
 	if a.Of == (Subject{}) {
 		return Subject{Kind: SubjectAlarm, Name: a.Kind}, ""
@@ -69,7 +71,7 @@ func AlarmOf(f Finding) string {
 }
 
 // FleetAlarms is what stands in the fleet: each alarm about the servers it stands on by what
-// they say of themselves, and each about a model or a tool server by its name, whichever
+// they say of themselves, and each about one thing of the company's by its name, whichever
 // servers say so. An alarm whose own words say all there is to know of it (statelog.Known)
 // is a notice alone, and not among them.
 type FleetAlarms struct {
@@ -78,8 +80,8 @@ type FleetAlarms struct {
 	// Lapsed is each that stayed and has cleared so lately that a raise would be the same
 	// run ([coord.NodeStatus.AlarmsLapsed]), sorted.
 	Lapsed []AlarmID
-	// Begun is each model's and tool server's that has not stood long enough to say that it
-	// stays, sorted. The node that found one before may be another, so it is not over.
+	// Begun is each of the company's that has not stood long enough to say that it stays,
+	// sorted. The node that found one before may be another, so it is not over.
 	Begun []AlarmID
 	// Silent is each live node that has not said yet which alarms it has, sorted.
 	Silent []string
@@ -93,13 +95,15 @@ type FleetAlarm struct {
 	Title, Person string
 	// Halts reports that work waits for as long as it stands, and no time ends it.
 	Halts bool
-	// Nodes is where it stays, sorted, none for one about a model or a tool server.
+	// Nodes is where it stays, sorted, none for one about a thing of the company's.
 	Nodes []string
 }
 
 // engineAlarm is one finding per alarm that stays, in the alarm table's own words, over
 // every server it stays on: what fails in a part the fleet shares raises one on each. One
-// about a model or a tool server is a finding of each, since each is mended on its own.
+// about a thing of the company's is a finding of each, since each is mended on its own. A
+// server that is gone is mended on its machine or not at all, so its fix is one of its own
+// ([bringBack]).
 func engineAlarm(ev Evidence, _ func(string) SeatKind) []Finding {
 	var out []Finding
 	for _, a := range ev.Alarms.Settled {
@@ -119,7 +123,11 @@ func engineAlarm(ev Evidence, _ func(string) SeatKind) []Finding {
 			on, says = f.Item, "what the servers say of it"
 		} else {
 			f.Item = a.Of.Name
-			on = "the " + strings.ReplaceAll(string(a.Of.Kind), "_", " ") + " `" + a.Of.Name + "`"
+			thing := strings.ReplaceAll(string(a.Of.Kind), "_", " ")
+			if a.Of.Kind == SubjectNode {
+				f.Area, thing = AreaDurability, "server"
+			}
+			on = "the " + thing + " `" + a.Of.Name + "`"
 			says = "what the engine last heard of it"
 		}
 		if a.Halts {
@@ -133,6 +141,9 @@ func engineAlarm(ev Evidence, _ func(string) SeatKind) []Finding {
 				"draft the change that ends it: to the company's settings, or to a server's own. If no setting can "+
 				"end it, tell me exactly what I have to do. Show me the change before making it.",
 				a.Kind, a.Title, on, says)}
+		if a.Kind == AlarmNodeGone {
+			f.Fix, f.Evidence = bringBack(a.Of.Name, ev.Gone)
+		}
 		out = append(out, f)
 	}
 	return out
@@ -141,7 +152,8 @@ func engineAlarm(ev Evidence, _ func(string) SeatKind) []Finding {
 // cutAlarms marks on answer the alarm findings this run says nothing of ([Cut]): one of an
 // alarm that has just cleared, since one that comes back soon is the same run, one of an
 // alarm that has only just begun where this run looks, and one this build has no words for,
-// which a newer build found and will judge.
+// which a newer build found and will judge. What cleared because its server was evicted is
+// over for good: held, it would tell its owner to start what they have just removed.
 func cutAlarms(answer *Answer, ev Evidence) {
 	hold := func(alarms []AlarmID, why string) {
 		var said []words.Said
@@ -163,7 +175,8 @@ func cutAlarms(answer *Answer, ev Evidence) {
 			newer = append(newer, a.AlarmID)
 		}
 	}
-	hold(ev.Alarms.Lapsed, "Cleared lately, and closed once they stay clear")
+	lapsed := slices.DeleteFunc(slices.Clone(ev.Alarms.Lapsed), func(a AlarmID) bool { return ev.evicted(a.Of) })
+	hold(lapsed, "Cleared lately, and closed once they stay clear")
 	hold(ev.Alarms.Begun, "Raised only just now, and found once they stay")
 	hold(newer, "Raised by a server on a newer release, and left to it to judge")
 }

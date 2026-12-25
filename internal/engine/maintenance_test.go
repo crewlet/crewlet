@@ -167,7 +167,7 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// restore brings back the same id).
 		"repo_config_trusts",
 		// Deletes nothing: it says which boxes on this host nothing here removes.
-		"sandbox_boxes_left",
+		"sandbox_host_boxes",
 		// The logins kept past their box on this node's disk, whichever cells
 		// the company runs.
 		"sandbox_kept_logins",

@@ -68,7 +68,7 @@ var nodesAwayCases = []fleetCase{{
 	name: "a node whose engine failed is on the record with why, and when it is tried again",
 	fn: func(h *fleetHarness) {
 		entry := nodeAway(h, "node-a", time.Minute)
-		entry.State, entry.InFlight = coord.AwayFailed, 0
+		entry.State, entry.InFlight, entry.Trying = coord.AwayFailed, 0, 34*time.Minute
 		entry.Failed = &coord.NodeFailure{Error: "no key \"k2\" in <vault>", Version: "v1.2.3", Tries: 3,
 			Since: h.now(), NextTry: h.now().Add(time.Minute)}
 		if _, ok, err := h.f.SetNodesAway(h.ctx, coord.NodesAway{Nodes: []coord.NodeAway{entry}}); err != nil || !ok {
@@ -84,8 +84,9 @@ var nodesAwayCases = []fleetCase{{
 				want.Since, want.NextTry)
 		}
 		got.Since, got.NextTry = want.Since, want.NextTry
-		if held.Nodes[0].State != coord.AwayFailed || !reflect.DeepEqual(got, want) {
-			h.t.Errorf("read back as %s with %+v, want failed with %+v", held.Nodes[0].State, got, want)
+		if n := held.Nodes[0]; n.State != coord.AwayFailed || n.Trying != entry.Trying || !reflect.DeepEqual(got, want) {
+			h.t.Errorf("read back as %s after starting for %v, with %+v, want failed after %v with %+v", n.State,
+				n.Trying, got, entry.Trying, want)
 		}
 	},
 }, {

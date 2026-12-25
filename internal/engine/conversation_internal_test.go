@@ -452,7 +452,7 @@ func newConversingLaunch(t *testing.T, ceiling, spent int,
 		Fleet:   sandboxtest.Fleet(nil),
 		Answers: testAnswers(), Leads: testLeads(), Audience: noAudience{}, Pushes: noPushes{},
 		Queue: q, Pending: pending, Manager: manager, Resume: &resumer{engine: e},
-		Restore: headRestore{heads}, Sessions: executorRecordsOf(heads), Keep: conversingKeep{},
+		Restore: headRestore{heads}, Sessions: executorRecordsOf(heads, nil), Keep: conversingKeep{},
 	}
 	for _, set := range with {
 		set(&opts)
@@ -640,8 +640,8 @@ func TestATurnWhoseEndNamedNoLossIsStillSaidToHaveLostOne(t *testing.T) {
 			}
 			end := executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
 				NotContinued: []executorkeep.NotContinued{*n}}
-			if err := end.Validate(); err != nil || !end.Within() {
-				t.Errorf("the next turn's end carrying it: validate %v, within %v", err, end.Within())
+			if _, left := end.Held(); len(left) != 0 {
+				t.Errorf("the next turn's end carrying it leaves out %v", left)
 			}
 		})
 	}

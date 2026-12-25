@@ -1,6 +1,8 @@
 package executorkeep
 
 import (
+	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -9,6 +11,15 @@ import (
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
+
+// refused is what [Ending.Held] leaves out of e, nil where a record holds all of it.
+func refused(e Ending) error {
+	_, left := e.Held()
+	if len(left) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%v", left)
+}
 
 // AN ENDING'S PROSE IS CUT TO ITS BOUND, MARKED, AND NEVER INSIDE A RUNE: a
 // reviewer's account past its cap is recorded rather than refusing the turn's
@@ -27,27 +38,9 @@ func TestAnEndingsProseIsCutToItsBoundAndMarked(t *testing.T) {
 	if !strings.HasSuffix(fitted.CompletedWork, "…") {
 		t.Error("a cut account carries no marker")
 	}
-	if err := (Ending{Outcome: OutcomeCompleted,
-		Decision: strings.Repeat("d", WordMaxBytes+1)}).Validate(); err == nil {
-		t.Error("an engine word past its bound was accepted rather than refused")
-	}
-	if e := (Ending{Outcome: OutcomeCompleted, KeptOn: strings.Repeat("n", NodeIDMaxBytes+1)}); e.Validate() == nil ||
-		e.Within() {
-		t.Error("a keeping node past its bound was accepted rather than refused")
-	}
-	if e := (Ending{Outcome: OutcomeCompleted, HandedTo: strings.Repeat("t", TurnIDMaxBytes+1)}); e.Validate() == nil ||
-		e.Within() {
-		t.Error("a taker's turn id past its bound was accepted rather than refused")
-	}
-	if err := (Ending{Outcome: "abandoned"}).Validate(); err == nil {
-		t.Error("an outcome this build does not know was accepted")
-	}
-	if err := (Ending{Outcome: OutcomeCompleted, Unkept: &Unkept{Loss: LossStoreRefused, Reason: "refused"}}).Validate(); err == nil {
-		t.Error("an unkept capture placed nowhere was accepted")
-	}
 	cut := Ending{Outcome: OutcomeCompleted,
 		Unkept: &Unkept{Loss: LossStoreRefused, LaunchSeq: 1, CaptureSeq: 1, Reason: long}}.Fit()
-	if len(cut.Unkept.Reason) > UnkeptReasonMaxBytes || !cut.Within() {
+	if len(cut.Unkept.Reason) > UnkeptReasonMaxBytes || refused(cut) != nil {
 		t.Errorf("the unkept capture's reason is %d bytes past its %d-byte cap",
 			len(cut.Unkept.Reason), UnkeptReasonMaxBytes)
 	}
@@ -95,14 +88,14 @@ func TestARecordsWordsAreRedactedBeforeTheyAreCut(t *testing.T) {
 				prose[max(len(prose)-40, 0):])
 		}
 	}
-	if !fitted.Within() {
+	if refused(fitted) != nil {
 		t.Error("the fitted ending is not within its bounds")
 	}
 }
 
-// An ending's spent sessions are refused past their bounds, never cut: a shortened id
+// An ending's spent sessions are left out past their bounds, never cut: a shortened id
 // names another session, and one naming no loss is no retirement the next turn can say.
-// Mutation: drop the count, size, empty or loss check from spentWithin and a case goes red.
+// Mutation: drop the count, size, empty or loss check from checkSpent and a case goes red.
 func TestAnEndingsSpentSessionsAreBounded(t *testing.T) {
 	t.Parallel()
 	spent := func(session string) SpentSession { return SpentSession{Session: session, Loss: LossContextExhausted} }
@@ -125,11 +118,8 @@ func TestAnEndingsSpentSessionsAreBounded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e := Ending{Outcome: OutcomeFailed, SpentSessions: tc.sessions}
-			if err := e.Validate(); (err == nil) != tc.ok {
-				t.Errorf("Validate = %v, want ok %v", err, tc.ok)
-			}
-			if e.Within() != tc.ok {
-				t.Errorf("Within = %v, want %v", e.Within(), tc.ok)
+			if err := refused(e); (err == nil) != tc.ok {
+				t.Errorf("left out %v, want it held %v", err, tc.ok)
 			}
 			if got := e.Fit().SpentSessions; !slices.Equal(got, tc.sessions) {
 				t.Errorf("Fit changed the sessions to %q: a shortened id names another session", got)
@@ -138,28 +128,24 @@ func TestAnEndingsSpentSessionsAreBounded(t *testing.T) {
 	}
 }
 
-// AN ENDING'S FURTHER SURFACES ARE REFUSED PAST THEIR BOUNDS, NEVER CUT: a
-// surface dropped is a party the next turn is never told was waiting.
+// AN ENDING'S FURTHER SURFACES ARE LEFT OUT PAST THEIR BOUNDS, NEVER CUT: a
+// surface cut names another.
 // Mutation: drop the count, empty, size, escaping or UTF-8 check from
-// checkWord, plainWord or surfacesWithin and a case goes red.
+// checkWord, plainWord or checkDeliveredAlso and a case goes red.
 func TestAnEndingsFurtherSurfacesAreBounded(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		surfaces []string
 		ok       bool
-		// within is what Within says, which holds sizes alone, as it does
-		// DeliveredTo's: the write's Validate is what refuses bad UTF-8.
-		within bool
 	}{
-		"none":                        {ok: true, within: true},
-		"at the most":                 {surfaces: slices.Repeat([]string{"jira"}, DeliveredMaxSurfaces-1), ok: true, within: true},
+		"none":                        {ok: true},
+		"at the most":                 {surfaces: slices.Repeat([]string{"jira"}, DeliveredMaxSurfaces-1), ok: true},
 		"one past":                    {surfaces: slices.Repeat([]string{"jira"}, DeliveredMaxSurfaces)},
 		"an empty surface":            {surfaces: []string{""}},
-		"a surface at its bound":      {surfaces: []string{strings.Repeat("s", WordMaxBytes)}, ok: true, within: true},
+		"a surface at its bound":      {surfaces: []string{strings.Repeat("s", WordMaxBytes)}, ok: true},
 		"a surface past its bound":    {surfaces: []string{strings.Repeat("s", WordMaxBytes+1)}},
-		"a surface that is not UTF-8": {surfaces: []string{"jira-\xff"}, within: true},
-		// A BYTE JSON ESCAPES costs the record six: refused at the write and
-		// out of bounds at the applier, which sizes the record by them.
+		"a surface that is not UTF-8": {surfaces: []string{"jira-\xff"}},
+		// A BYTE JSON ESCAPES costs the record six, which its bound has no room for.
 		"a surface JSON escapes":      {surfaces: []string{"<jira>"}},
 		"a surface holding a quote":   {surfaces: []string{`ji"ra`}},
 		"a surface holding a control": {surfaces: []string{"ji\tra"}},
@@ -168,15 +154,12 @@ func TestAnEndingsFurtherSurfacesAreBounded(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e := Ending{Outcome: OutcomeCompleted, DeliveredTo: "slack", DeliveredAlso: tc.surfaces}
-			err := e.Validate()
+			err := refused(e)
 			if (err == nil) != tc.ok {
-				t.Errorf("Validate = %v, want ok %v", err, tc.ok)
+				t.Errorf("left out %v, want it held %v", err, tc.ok)
 			}
 			if err != nil && len(tc.surfaces) == 1 && !strings.Contains(err.Error(), "delivered_also") {
-				t.Errorf("Validate = %v, want it to name delivered_also", err)
-			}
-			if e.Within() != tc.within {
-				t.Errorf("Within = %v, want %v", e.Within(), tc.within)
+				t.Errorf("left out %v, want it to name delivered_also", err)
 			}
 			if got := e.Fit().DeliveredAlso; !slices.Equal(got, tc.surfaces) {
 				t.Errorf("Fit changed the surfaces to %q: a surface cut names another", got)
@@ -187,21 +170,19 @@ func TestAnEndingsFurtherSurfacesAreBounded(t *testing.T) {
 
 // THE SURFACE A REPLY WENT TO IS HELD TO THE FURTHER SURFACES' RULE, so the two
 // cannot drift: a word of 1 to WordMaxBytes bytes of UTF-8 that JSON writes as
-// itself, or none where nobody waited. Refused at the write naming the field,
-// out of bounds at the applier but for UTF-8, which the write alone refuses.
-// Mutation: hold DeliveredTo to its size alone, in Validate or surfacesWithin,
-// and an escaping case goes red.
+// itself, or none where nobody waited; left out otherwise, under its own name.
+// Mutation: hold DeliveredTo to its size alone and an escaping case goes red.
 func TestAnEndingsDeliveredToIsHeldToTheSurfaceRule(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		surface    string
-		ok, within bool
+		surface string
+		ok      bool
 	}{
-		"none":                        {ok: true, within: true},
-		"a surface":                   {surface: "slack", ok: true, within: true},
-		"a surface at its bound":      {surface: strings.Repeat("s", WordMaxBytes), ok: true, within: true},
+		"none":                        {ok: true},
+		"a surface":                   {surface: "slack", ok: true},
+		"a surface at its bound":      {surface: strings.Repeat("s", WordMaxBytes), ok: true},
 		"a surface past its bound":    {surface: strings.Repeat("s", WordMaxBytes+1)},
-		"a surface that is not UTF-8": {surface: "jira-\xff", within: true},
+		"a surface that is not UTF-8": {surface: "jira-\xff"},
 		"a surface JSON escapes":      {surface: "<jira>"},
 		"a surface holding a quote":   {surface: `ji"ra`},
 		"a surface holding a control": {surface: "ji\tra"},
@@ -210,15 +191,12 @@ func TestAnEndingsDeliveredToIsHeldToTheSurfaceRule(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e := Ending{Outcome: OutcomeCompleted, DeliveredTo: tc.surface}
-			err := e.Validate()
+			err := refused(e)
 			if (err == nil) != tc.ok {
-				t.Errorf("Validate = %v, want ok %v", err, tc.ok)
+				t.Errorf("left out %v, want it held %v", err, tc.ok)
 			}
 			if err != nil && !strings.Contains(err.Error(), "delivered_to") {
-				t.Errorf("Validate = %v, want it to name delivered_to", err)
-			}
-			if e.Within() != tc.within {
-				t.Errorf("Within = %v, want %v", e.Within(), tc.within)
+				t.Errorf("left out %v, want it to name delivered_to", err)
 			}
 		})
 	}
@@ -245,12 +223,10 @@ func TestASpentSessionsWhySaysHowItWasSpent(t *testing.T) {
 // AN ENDING'S LAST WORD IS PLACED FROM THE FIRST CAPTURE, as every capture of
 // a turn is: a reader holds the row's place to it, so a last word placed at
 // nothing — a zero launch or a zero capture — is no capture's place, and is
-// refused by the log's writer and by its applier alike rather than read as one
-// older than every row. One at the first capture or any later is kept as it
-// is.
+// left out rather than read as one older than every row. One at the first
+// capture or any later is kept as it is.
 //
-// Mutation: drop the last word's place check from Validate, or from Within,
-// and a case goes red.
+// Mutation: drop the last word's place check and a case goes red.
 func TestAnEndingsLastWordIsPlacedFromTheFirstCapture(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -267,11 +243,8 @@ func TestAnEndingsLastWordIsPlacedFromTheFirstCapture(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			e := Ending{Outcome: OutcomeFailed, WentOn: true, LastWord: tc.place}
-			if err := e.Validate(); (err == nil) != tc.ok {
-				t.Errorf("Validate = %v, want ok %v", err, tc.ok)
-			}
-			if e.Within() != tc.ok {
-				t.Errorf("Within = %v, want %v", e.Within(), tc.ok)
+			if err := refused(e); (err == nil) != tc.ok {
+				t.Errorf("left out %v, want it held %v", err, tc.ok)
 			}
 			if got := e.Fit().LastWord; (got == nil) != (tc.place == nil) || (got != nil && *got != *tc.place) {
 				t.Errorf("Fit moved the last word to %+v, want %+v", got, tc.place)
@@ -365,8 +338,7 @@ func TestALaterPlaceIsALaterLaunchsOrALaterCaptureOfIt(t *testing.T) {
 
 // EVERY ENGINE WORD ON AN ENDING WRITES AS ITSELF: the decision and each loss
 // and instead are code constants, so one JSON escapes is
-// refused by Validate and Within alike, and the end record's bound counts each
-// at its bytes (internal/executordomain.MaxRecordBytes).
+// left out, and the end record's bound counts each at its bytes (internal/executordomain.MaxRecordBytes).
 //
 // Mutation: hold wordWithin, or the decision, to size and UTF-8 alone, and a
 // case goes red.
@@ -392,27 +364,25 @@ func TestEveryEngineWordOnAnEndingWritesAsItself(t *testing.T) {
 			t.Parallel()
 			plain := Ending{Outcome: OutcomeCompleted}
 			with(&plain, "context_exhausted")
-			if err := plain.Validate(); err != nil || !plain.Within() {
-				t.Errorf("a plain word: Validate = %v, Within = %v, want both to take it", err, plain.Within())
+			if err := refused(plain); err != nil {
+				t.Errorf("a plain word was left out: %v", err)
 			}
 			for _, word := range []string{"<lost>", `lo"st`, "lo\u2028st"} {
 				escaped := Ending{Outcome: OutcomeCompleted}
 				with(&escaped, word)
-				if escaped.Validate() == nil || escaped.Within() {
-					t.Errorf("%q: Validate = %v, Within = %v, want both to refuse it", word,
-						escaped.Validate(), escaped.Within())
+				if refused(escaped) == nil {
+					t.Errorf("%q is held, want it left out", word)
 				}
 			}
 		})
 	}
 }
 
-// AN ID NO SESSION HAS NEVER COSTS A TURN ITS END: the writer refuses an ending that names
-// one, so it is left out first, with what was said of it alone, and an apply takes a
-// record that names one, as an older build's does.
+// AN ID NO SESSION HAS NEVER COSTS A TURN ITS END: the writer leaves it out with what was
+// said of it alone, and an apply takes a record that names one.
 //
-// Mutation: drop a field from NameableSessions, or its check from Validate, or hold Within
-// to it, and this goes red.
+// Mutation: drop a field from NameableSessions, or its call from Fitted, or hold Held to
+// it, and this goes red.
 func TestAnEndingLeavesOutASessionNoRecordMayName(t *testing.T) {
 	t.Parallel()
 	const odd = "s<1"
@@ -431,16 +401,12 @@ func TestAnEndingLeavesOutASessionNoRecordMayName(t *testing.T) {
 		}()}},
 	} {
 		tc.named.Outcome, tc.want.Outcome = OutcomeFailed, OutcomeFailed
-		if tc.named.Validate() == nil || !tc.named.Within() {
-			t.Errorf("%s: Validate = %v, Within = %v; want the writer alone to refuse it", name,
-				tc.named.Validate(), tc.named.Within())
+		if err := refused(tc.named); err != nil {
+			t.Errorf("%s: an apply leaves out %v; want the writer alone to", name, err)
 		}
-		got, left := tc.named.NameableSessions()
-		if left != 1 || !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("%s: left out %d of %+v, want %+v", name, left, got, tc.want)
-		}
-		if err := got.Validate(); err != nil {
-			t.Errorf("%s: what is left is refused: %v", name, err)
+		got, left := tc.named.Fitted()
+		if len(left) != 1 || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: left out %v and wrote %+v, want one part and %+v", name, left, got, tc.want)
 		}
 	}
 }
@@ -448,7 +414,7 @@ func TestAnEndingLeavesOutASessionNoRecordMayName(t *testing.T) {
 // A COUNT OF RUNS THAT DID NOT START NAMES ITS SESSION AND STAYS IN ITS BOUND,
 // zero, which clears it, included.
 //
-// Mutation: drop a bound from Unstarted.Within, or its check from Validate, and
+// Mutation: drop a bound from Unstarted.Within, or its part from endingParts, and
 // a case goes red.
 func TestACountOfRunsThatDidNotStartIsHeldToItsBounds(t *testing.T) {
 	t.Parallel()
@@ -462,8 +428,126 @@ func TestACountOfRunsThatDidNotStartIsHeldToItsBounds(t *testing.T) {
 		"below zero":    {Unstarted{Session: "s-1", Times: -1}, false},
 		"of no session": {Unstarted{Times: 1}, false},
 	} {
-		if err := (Ending{Outcome: OutcomeFailed, Unstarted: &tc.count}).Validate(); (err == nil) != tc.ok {
-			t.Errorf("%s: Validate = %v, want it taken: %v", name, err, tc.ok)
+		if err := refused(Ending{Outcome: OutcomeFailed, Unstarted: &tc.count}); (err == nil) != tc.ok {
+			t.Errorf("%s: left out %v, want it taken: %v", name, err, tc.ok)
 		}
+	}
+}
+
+// badParts is one ending per bounded part, that part alone outside its bound, by
+// the key the record holds it under.
+func badParts() map[string]Ending {
+	long := func(bound int) string { return strings.Repeat("x", bound+1) }
+	summary := wholeSummary()
+	summary.Harness = ""
+	return map[string]Ending{
+		"decision":       {Decision: long(WordMaxBytes)},
+		"handed_to":      {HandedTo: long(TurnIDMaxBytes)},
+		"delivered_to":   {DeliveredTo: long(WordMaxBytes)},
+		"delivered_also": {DeliveredAlso: []string{""}},
+		"completed_work": {CompletedWork: long(CompletedWorkMaxBytes)},
+		"blocked_on":     {BlockedOn: long(BlockedOnMaxBytes)},
+		"stopped_by":     {StoppedBy: long(ActorMaxBytes)},
+		"stop_reason":    {StopReason: long(StopReasonMaxBytes)},
+		"failure":        {Failure: long(FailureMaxBytes)},
+		"unkept":         {Unkept: &Unkept{Loss: LossStoreRefused}},
+		"last_word":      {LastWord: &CapturePlace{}},
+		"spent_sessions": {SpentSessions: []SpentSession{{Session: "s-1"}}},
+		"unstarted":      {Unstarted: &Unstarted{Times: 1}},
+		"not_continued":  {NotContinued: []NotContinued{{Loss: LossBoxLost}}},
+		"summary":        {Summary: &summary},
+		"kept_on":        {KeptOn: long(NodeIDMaxBytes)},
+	}
+}
+
+// EVERY PART OF AN ENDING IS HELD TO A RULE, AND LEFT OUT ALONE: each key an
+// ending is recorded under, but the marks that are only true or false, is a part
+// that says what is wrong with it, and leaving it out leaves every other part as
+// it was.
+//
+// Mutation: drop a row of endingParts, or have it clear another field, and this
+// goes red; so does a field added to Ending with neither a row nor a mark's name.
+func TestEveryPartOfAnEndingIsHeldToARule(t *testing.T) {
+	t.Parallel()
+	bad := badParts()
+	marks := []string{"outcome", "delivered", "delivery_unknown", "went_on"}
+	fields := reflect.TypeFor[Ending]()
+	for i := range fields.NumField() {
+		key, _, _ := strings.Cut(fields.Field(i).Tag.Get("json"), ",")
+		if _, held := bad[key]; !held && !slices.Contains(marks, key) {
+			t.Errorf("%s has no case here, so nothing says what a record holds of it", key)
+		}
+	}
+	beside := Ending{Outcome: OutcomeCompleted, Delivered: true, WentOn: true, DeliveryUnknown: true}
+	want, err := json.Marshal(beside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, e := range bad {
+		e.Outcome, e.Delivered, e.WentOn, e.DeliveryUnknown = beside.Outcome, true, true, true
+		held, left := e.Held()
+		if len(left) != 1 || left[0].Part != key || left[0].Why == "" {
+			t.Errorf("%s: left out %v, want that part and why", key, left)
+		}
+		if got, _ := json.Marshal(held); string(got) != string(want) {
+			t.Errorf("%s: what is held is %s, want %s", key, got, want)
+		}
+		// AND BESIDE EVERY OTHER PART, each of which stays.
+		if _, again := held.Held(); len(again) != 0 {
+			t.Errorf("%s: what is held leaves out %v again", key, again)
+		}
+	}
+}
+
+// A NEWER BUILD'S OUTCOME IS HELD AS WRITTEN AND READ AS LOST: a node that wrote
+// `lost` for it would hold another row than one that knows the word. What is no
+// word is held as lost by every build, and a writer never records either.
+//
+// Mutation: hold the outcome to Outcomes in Held, or write a word of another
+// build's in Fitted, and this goes red.
+func TestAnOutcomeThisBuildDoesNotKnowIsKeptAndReadAsLost(t *testing.T) {
+	t.Parallel()
+	newer := Ending{Outcome: "paused"}
+	if held, left := newer.Held(); held.Outcome != "paused" || len(left) != 0 {
+		t.Errorf("a newer build's outcome is held as %q, leaving out %v", held.Outcome, left)
+	}
+	if got := ReadOutcome("paused"); got != OutcomeLost {
+		t.Errorf("a newer build's outcome is read as %q, want lost", got)
+	}
+	for _, o := range Outcomes {
+		if got := ReadOutcome(string(o)); got != o {
+			t.Errorf("%q is read as %q", o, got)
+		}
+	}
+	for _, word := range []Outcome{"", "<lost>", Outcome(strings.Repeat("o", WordMaxBytes+1))} {
+		if held, left := (Ending{Outcome: word}).Held(); held.Outcome != OutcomeLost || len(left) != 1 {
+			t.Errorf("an outcome that is no word, %.40q, is held as %q, leaving out %v", word, held.Outcome, left)
+		}
+	}
+	if got, left := newer.Fitted(); got.Outcome != OutcomeLost || len(left) != 1 || left[0].Part != "outcome" {
+		t.Errorf("a writer records %q, leaving out %v, want lost and the outcome named", got.Outcome, left)
+	}
+}
+
+// WORDS THAT ARE NOT UTF-8 FIT ONCE ENCODED: the encoder writes three bytes for
+// a bad one, so an excerpt measured before that would leave its field past the
+// bound the applier reads.
+//
+// Mutation: drop the replacement from Excerpt and the decoded account is past its
+// bound.
+func TestWordsThatAreNotUTF8StayInsideTheirBound(t *testing.T) {
+	t.Parallel()
+	fitted, left := Ending{Outcome: OutcomeCompleted,
+		CompletedWork: strings.Repeat("a\xff", CompletedWorkMaxBytes/2)}.Fitted()
+	raw, err := json.Marshal(fitted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read Ending
+	if err := json.Unmarshal(raw, &read); err != nil {
+		t.Fatal(err)
+	}
+	if err := refused(read); err != nil || len(left) != 0 || read.CompletedWork == "" {
+		t.Errorf("the account reads back as %d bytes, leaving out %v and %v", len(read.CompletedWork), left, err)
 	}
 }

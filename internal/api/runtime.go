@@ -314,8 +314,8 @@ type NodeRuntime interface {
 	// AlarmMarks is what that evaluation found on this node, as its heartbeat
 	// gives it to its peers, false before one has run.
 	AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool)
-	// AlarmRuns is what it found of the company's models and tool servers, as
-	// this node's status record gives it to its peers, nil before one has run.
+	// AlarmRuns is what it found of the company ([coord.AlarmRuns]), as this
+	// node's status record gives it to its peers, nil before one has run.
 	AlarmRuns() *coord.AlarmRuns
 
 	// MCPChecker tests an MCP server where it runs and checks an address

@@ -28,8 +28,8 @@ path of its own:
   alarm firing there and when it was raised, and a restart keeps that instant
   (ADR-0095). An alarm kind whose earliest raise on any live node is at least
   the deferral grace old is one notice naming every node it stands on. An
-  alarm about one model or tool server is one notice for each, under its name
-  and on no node: every data node judges them all, a moment apart, and says so
+  alarm about one model, tool server or other node is one notice for each, under its
+  name and on no node: every data node judges them all, a moment apart, and says so
   on its status record, and the earliest raise is the notice's, whichever node
   is asked. The threshold is borrowed (ADR-0015): the deferral grace is where
   the engine itself stops waiting for a condition to clear on its own.
