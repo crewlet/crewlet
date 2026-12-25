@@ -495,8 +495,8 @@ type nodeRecords struct {
 }
 
 func (r nodeRecords) NodeStatusRecords(_ context.Context, read coord.NodeStatusRead) ([]coord.NodeStatusRecord, error) {
-	if read != (coord.NodeStatusRead{Machine: true, BoxPods: true}) {
-		return nil, fmt.Errorf("asked for %+v, want the machines and the boxes on Kubernetes alone", read)
+	if read != (coord.NodeStatusRead{Machine: true, BoxPods: true, Alarms: true}) {
+		return nil, fmt.Errorf("asked for %+v, want the machines, the boxes on Kubernetes and the alarms alone", read)
 	}
 	return r.records, r.err
 }
@@ -579,6 +579,96 @@ func TestFleetHealthSaysWhatEachNodesMachineIsDoing(t *testing.T) {
 	}
 	if reading.CPU.IOWait == nil || reading.Volumes[0].Read == nil {
 		t.Error("a listing cut the record it read")
+	}
+}
+
+// AN ALARM ABOUT A MODEL OR A TOOL SERVER IS SAID ONCE, UNDER ITS NAME: on every page of a
+// listing, since the first node that found it, however many did, and on none of their rows.
+// So it is there too where only the nodes with something wrong on them are asked for, and
+// none has. One that cleared fires no more, and an earlier incarnation's word is not counted.
+// A fleet that judged and found nothing says none, and one nobody can say it of says nothing.
+//
+// Mutations, each red: say one once a node, or since the newest; leave them off a later page,
+// or off a read of what is firing; say them of the one node a call names; count one that
+// cleared, or an earlier incarnation's; answer none where nobody judged, or nothing where all
+// found none; drop the count of those left out.
+func TestFleetHealthSaysOnceWhatIsWrongWithAModelOrAToolServer(t *testing.T) {
+	t.Parallel()
+	backend := heldBackend()
+	for _, id := range []string{"node-a", "node-b", "node-c"} {
+		node(t, backend, id, nil, &coord.NodeStatus{AlarmsEvaluated: true})
+	}
+	present, err := backend.ListLive(t.Context(), coord.ClassNode)
+	if err != nil || len(present) != 3 {
+		t.Fatalf("premise: the fleet's presence reads %+v, %v; want three nodes", present, err)
+	}
+	epoch := present[0].Epoch
+	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	says := func(node string, epoch int64, more int, runs ...coord.AlarmRun) coord.NodeStatusRecord {
+		return coord.NodeStatusRecord{Node: node, Epoch: epoch, Alarms: &coord.AlarmRuns{Runs: runs, More: more}}
+	}
+	run := func(kind statelog.Kind, name string, after time.Duration, stands bool) coord.AlarmRun {
+		return coord.AlarmRun{Kind: string(kind), Entry: name, Since: at.Add(after), Stands: stands, Settled: true}
+	}
+	_, chart := healthChart(t)
+	ask := func(records builtin.StatusRecords, args map[string]any) string {
+		t.Helper()
+		deps := healthFleet(backend, chart)
+		deps.Records = records
+		answer := healthAnswer(t, callTool(asAdmin(), t, healthTools(deps, chart)[builtin.FleetHealthTool], args))
+		var rows []string
+		for _, n := range answer["nodes"].([]any) {
+			row := n.(map[string]any)
+			rows = append(rows, row["id"].(string))
+			if own := row["status"].(map[string]any)["alarms"]; fmt.Sprint(own) != "[]" {
+				t.Errorf("%v: %s is said to have %v on it, want nothing", args, row["id"], own)
+			}
+		}
+		alarms, said := answer["alarms"]
+		if !said {
+			return fmt.Sprintf("%v: nothing", rows)
+		}
+		raw, err := json.Marshal(alarms)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if more, left := answer["alarms_more"]; left {
+			return fmt.Sprintf("%v: %s and %v more", rows, raw, more)
+		}
+		return fmt.Sprintf("%v: %s", rows, raw)
+	}
+	down, limit := statelog.KindMCPServerFailing, statelog.KindLLMLimitWaiting
+	records := nodeRecords{records: []coord.NodeStatusRecord{
+		says("node-a", epoch, 0, run(limit, "claude", 0, true), run(down, "linear", 9*time.Second, true),
+			run(down, "slack", 0, false)),
+		says("node-b", epoch, 0, run(down, "linear", 2*time.Second, true), run(limit, "claude", time.Second, true)),
+		says("node-c", epoch-1, 0, run(down, "github", 0, true))}}
+
+	both := `[{"kind":"llm_limit_waiting","name":"claude","since":"2026-03-04T05:06:07Z"},` +
+		`{"kind":"mcp_server_failing","name":"linear","since":"2026-03-04T05:06:09Z"}]`
+	for name, c := range map[string]struct {
+		records builtin.StatusRecords
+		args    map[string]any
+		want    string
+	}{
+		"a listing":                 {records, nil, "[node-a node-b node-c]: " + both},
+		"its first page":            {records, map[string]any{"limit": 1}, "[node-a]: " + both},
+		"a later page":              {records, map[string]any{"limit": 1, "cursor": "node-b"}, "[node-c]: " + both},
+		"what is firing":            {records, map[string]any{"firing": true}, "[]: " + both},
+		"the one node a call names": {records, map[string]any{"node": "node-a"}, "[node-a]: nothing"},
+		"a list that was cut": {nodeRecords{records: []coord.NodeStatusRecord{
+			says("node-b", epoch, 4, run(limit, "claude", 0, true))}}, map[string]any{"firing": true},
+			`[]: [{"kind":"llm_limit_waiting","name":"claude","since":"2026-03-04T05:06:07Z"}] and 4 more`},
+		"nothing wrong": {nodeRecords{records: []coord.NodeStatusRecord{says("node-b", epoch, 0)}},
+			map[string]any{"firing": true}, "[]: []"},
+		"nobody has judged": {nodeRecords{records: []coord.NodeStatusRecord{{Node: "node-b", Epoch: epoch}}},
+			map[string]any{"firing": true}, "[]: nothing"},
+		"records that cannot be read": {nodeRecords{err: errors.New("the store did not answer")},
+			map[string]any{"firing": true}, "[]: nothing"},
+	} {
+		if got := ask(c.records, c.args); got != c.want {
+			t.Errorf("%s says %s,\nwant %s", name, got, c.want)
+		}
 	}
 }
 

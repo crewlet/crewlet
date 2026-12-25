@@ -131,15 +131,16 @@ type NodeStatus struct {
 	// that refuses admin.
 	AdminPosture iam.AdminPosture
 
-	// Alarms are the alarms this node's own table has firing as of the beat:
-	// ONE MARK PER KIND, longest-standing first, the order the node's health
-	// envelope takes `worst` from. Meaningful only where AlarmsEvaluated is
-	// true. On the heartbeat because only the node an alarm describes
-	// evaluates it, and as the CURRENT set, which a stream of transitions
-	// cannot be (a clear lost with its process). KIND AND SINCE, NEVER THE
-	// MEASUREMENT: a detail moves every evaluation and is unbounded prose (the
-	// node's `alarm_raised` line and retention report carry it); the alarm
-	// table bounds the marks, so nothing here needs clipping.
+	// Alarms are the alarms this node's own table has firing on it as of the
+	// beat: ONE MARK PER KIND, longest-standing first. Meaningful only where
+	// AlarmsEvaluated is true. On the heartbeat because only the node such an
+	// alarm describes evaluates it (one about a model or a tool server is every
+	// data node's to judge, and on [NodeStatusRecord.Alarms]), and as the
+	// CURRENT set, which a stream of transitions cannot be (a clear lost with
+	// its process). KIND AND SINCE, NEVER THE MEASUREMENT: a detail moves every
+	// evaluation and is unbounded prose (the node's `alarm_raised` line and
+	// retention report carry it); the alarm table bounds the marks, so nothing
+	// here needs clipping.
 	Alarms []AlarmMark
 
 	// AlarmsLapsed is each alarm that has cleared within the last

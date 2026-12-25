@@ -139,9 +139,11 @@ func relayGone(t *testing.T, box sandbox.Sandbox) {
 
 // awaitRelayUp is a stand-in harness's wait for its job's relay to be up,
 // where its box holds a wiring the relay starts on: a relay ended before its
-// shell set its trap would record nothing.
-const awaitRelayUp = `for f in "$HOME"/.crewlet/browser-relay*.json; do [ -e "$f" ] || continue; i=0; ` +
-	`while [ ! -e "$HOME/` + relayUp + `" ] && [ "$i" -lt 400 ]; do sleep 0.05; i=$((i+1)); done; break; done` + "\n"
+// shell set its trap would record nothing. Like every stand-in's here it counts
+// no tries: a run that went on without its signal would be another case, and one
+// whose signal never comes fails as hung ([awaitOver]), its box ended with it.
+const awaitRelayUp = `for f in "$HOME"/.crewlet/browser-relay*.json; do [ -e "$f" ] || continue; ` +
+	`while [ ! -e "$HOME/` + relayUp + `" ]; do sleep 0.05; done; break; done` + "\n"
 
 // A RELAY STARTS ON THE WIRING ITS GATE CHOSE, under every sh: a run of one
 // session's on its own wiring; a continuing run's on the continued session's
@@ -188,8 +190,7 @@ func TestARelayStartsOnTheWiringItsGateChose(t *testing.T) {
 				run := startPieces(t, sh, "PATH="+q(bin)+`:"$PATH"`+"\n"+executor.EndFunction(5*time.Second)+
 					"k="+tc.k+"\n"+executor.RelayPrologue()+start+
 					`printf '%s\n' "$relay" > `+q(filepath.Join(home, "relay-var"))+"\n"+
-					`[ -z "$relay" ] || { i=0; while [ ! -e `+q(filepath.Join(home, relayUp))+
-					` ] && [ "$i" -lt 400 ]; do sleep 0.05; i=$((i+1)); done; }`+"\n"+
+					`[ -z "$relay" ] || while [ ! -e `+q(filepath.Join(home, relayUp))+` ]; do sleep 0.05; done`+"\n"+
 					`ls -A `+q(p.WorkDir())+` | grep '\.json$' > `+q(filepath.Join(home, "left"))+"\n"+stop).wait()
 				if run.code != 0 {
 					t.Fatalf("the step exited %d:\n%s", run.code, run.stderr)
@@ -333,8 +334,7 @@ func TestARelayStartsOnTheTokenOfTheSessionItsBoxStarted(t *testing.T) {
 // running it never ends before the relay can answer its TERM; then it records
 // that it is done.
 var relayScenario = `n=0; for f in "$HOME"/.crewlet/browser-relay*.json; do [ ! -e "$f" ] || n=$((n+1)); done` + "\n" +
-	`if [ "$n" = 1 ]; then i=0; while [ ! -e "$HOME/` + relayUp + `" ] && [ "$i" -lt 400 ]; do sleep 0.05; ` +
-	`i=$((i+1)); done; fi` + "\n" + `: > "$HOME/` + scenarioDone + `"` + "\n"
+	`if [ "$n" = 1 ]; then while [ ! -e "$HOME/` + relayUp + `" ]; do sleep 0.05; done; fi` + "\n" + `: > "$HOME/` + scenarioDone + `"` + "\n"
 
 // relayScenarioIn is, by runner, how its box runs [relayScenario] in the very
 // process its script starts beside the relay, where its [creditBoxes] box runs
@@ -430,7 +430,7 @@ func TestEveryRunnersJobRunsItsRelayBesideItsHarness(t *testing.T) {
 // recorded its own, so a relay TERMed first finds it still running.
 func relayedHarness(working bool) string {
 	wait := func(name string) string {
-		return `i=0; while [ ! -e "$HOME/` + name + `" ] && [ "$i" -lt 400 ]; do sleep 0.05; i=$((i+1)); done`
+		return `while [ ! -e "$HOME/` + name + `" ]; do sleep 0.05; done`
 	}
 	work := `echo "$$" > "$HOME/` + harnessPID + `"` + "\n" + wait(relayUp) + "\n"
 	if working {
@@ -501,8 +501,7 @@ func TestTheRelayIsEndedWithItsJob(t *testing.T) {
 			asked, endAsked := box.Home()+"/release-asked", box.Home()+"/end-asked"
 			writeBoxStandIn(t, box, p.BinDir()+"/claude", strings.Replace(relayedHarness(false),
 				`if [ "$1" = --version ]; then echo`, `if [ "$1" = --version ]; then : > `+shellword.Quote(asked)+
-					`; i=0; while [ ! -e `+shellword.Quote(endAsked)+` ] && [ "$i" -lt 400 ]; do sleep 0.05; `+
-					`i=$((i+1)); done; echo`, 1))
+					`; while [ ! -e `+shellword.Quote(endAsked)+` ]; do sleep 0.05; done; echo`, 1))
 			handle := startRelayed(t, runner, box)
 			boxFileAppears(t, box, p.JobScript(), "the script to publish its pid")
 			waitForFile(t, asked, "the script to ask its harness's release")
@@ -734,8 +733,7 @@ func TestTheJobsRelayDialsTheBridgeOnTheTokenItsBoxChose(t *testing.T) {
 			reached := box.Home() + "/bridge-reached"
 			writeBoxStandIn(t, box, p.BinDir()+"/claude", strings.Replace(wiredHarness("2.1.310"),
 				`printf '{"type":"result"`, `for f in "$HOME"/.crewlet/browser-relay*.json; do [ -e "$f" ] || continue; `+
-					`i=0; while [ ! -e `+shellword.Quote(reached)+` ] && [ "$i" -lt 1200 ]; do sleep 0.05; `+
-					`i=$((i+1)); done; break; done`+"\n"+`printf '{"type":"result"`, 1))
+					`while [ ! -e `+shellword.Quote(reached)+` ]; do sleep 0.05; done; break; done`+"\n"+`printf '{"type":"result"`, 1))
 			resume := uuid.NewString()
 			if tc.held {
 				_, first := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "begin", MCPServers: bridgeAt("first-job")})

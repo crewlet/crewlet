@@ -274,10 +274,9 @@ func TestAFellBackRunIsRestoreFailedAndCountedOnce(t *testing.T) {
 		FellBack: "the box's harness could not import the session"})
 	rig.resumer.failWith(errors.New("the node lost the seat mid-resume"))
 	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("a failed resume was acked")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 	rig.resumer.failWith(nil)
+	rig.pastItsWait()
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the retry: %v", err)
 	}
@@ -314,9 +313,7 @@ func TestARunWhoseScriptRefusedItsSessionIsLostUnderTheScriptsLoss(t *testing.T)
 	rig.runner.Finish(Result{Success: true, Text: "done", FellBack: why, FellBackRefusal: refusal})
 	rig.resumer.failWith(errors.New("held for the case to read the row"))
 	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("the held resume was acked")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 	recs := rig.collected()
 	if len(recs) != 1 || recs[0].SessionNotContinued == nil ||
 		recs[0].SessionNotContinued.Loss != refusal ||

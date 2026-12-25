@@ -51,6 +51,11 @@ import (
 // transaction ([DB.UsageRederive]). A batch settled as NOT kept changes no
 // count of any day, at most a fire's label (below).
 
+// # And in the life of the file that wrote it
+//
+// A day can be read for one life of this node's file ([UsageWindow.Rows], usagelife.go):
+// a restored or renamed file publishes what it does since apart from what it did before.
+
 // THREE EXCEPTIONS to that, each stated where it is read. A share of SPEND
 // counts in the day its charge named ([DB.usageTokens]), which can be before
 // the day its record falls on: its label moves that day's fingerprint, and a
@@ -75,6 +80,10 @@ type UsageWindow struct {
 	// counted by: each share of a spend record in the day its charge named
 	// ([DB.usageTokens]), whenever the record was written.
 	Label string
+
+	// Rows is the life of this node's file whose rows the day counts
+	// ([DB.UsageFile]), nil for every row.
+	Rows *UsageRows
 
 	// Live is the turn segments this node runs as it reads the day, nil for
 	// none. A pointer, so a window stays comparable.
@@ -420,7 +429,7 @@ func usageMarkSQL(w UsageWindow) (string, []any) {
 		}
 		branches = append(branches, `SELECT e.event_time FROM crewlet_events AS e
 		 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?`+where+`
-		   AND `+keptRowSQL)
+		   AND `+w.counted())
 		args = append(args, r.kind, EncodeTime(w.Start), EncodeTime(w.End))
 	}
 	// A SHARE OF SPEND CHARGED IN THE DAY, whenever its record was written
@@ -429,7 +438,7 @@ func usageMarkSQL(w UsageWindow) (string, []any) {
 		  FROM crewlet_spend_days AS d
 		 CROSS JOIN crewlet_events AS e INDEXED BY sqlite_autoindex_crewlet_events_1
 		 WHERE d.charge_day = ? AND e.event_time = d.event_time AND e.event_id = d.event_id
-		   AND `+keptRowSQL)
+		   AND `+w.counted())
 	args = append(args, w.Label)
 	// A SEGMENT RECORDED AFTER THE DAY changes its busy and working time too
 	// ([DB.usageBusy]).
@@ -455,7 +464,7 @@ func (d *DB) UsageMark(ctx context.Context, w UsageWindow) (UsageMark, error) {
 	if err := d.sql.QueryRowContext(ctx, `
 		SELECT COUNT(*), COALESCE(MAX(fired_at), 0)
 		  FROM scheduled_runs
-		 WHERE fired_at >= ? AND fired_at < ?`,
+		 WHERE fired_at >= ? AND fired_at < ?`+w.written("scheduled_runs"),
 		EncodeTime(w.Start), EncodeTime(w.End)).Scan(&m.Fires, &m.LastFire); err != nil {
 		return UsageMark{}, fmt.Errorf("store: fingerprint the usage day's fires: %w", err)
 	}
@@ -943,7 +952,7 @@ func usageTokensSQL(w UsageWindow) (string, []any) {
 		  FROM crewlet_spend_days AS d CROSS JOIN crewlet_events AS e INDEXED BY sqlite_autoindex_crewlet_events_1
 		 WHERE d.charge_day = ?
 		   AND e.event_time = d.event_time AND e.event_id = d.event_id
-		   AND e.agent_id != '' AND ` + keptRowSQL + `
+		   AND e.agent_id != '' AND ` + w.counted() + `
 		 GROUP BY e.agent_id, e.phase, e.worker, e.model, e.provider_key
 		 ORDER BY e.agent_id, e.phase, e.worker, e.model, e.provider_key`,
 		[]any{w.Label}
@@ -1000,7 +1009,7 @@ func usagePeopleSQL(w UsageWindow) (string, []any) {
 		 WHERE d.charge_day = ?
 		   AND e.event_time = d.event_time AND e.event_id = d.event_id
 		   AND e.event_type = ?
-		   AND e.agent_id = '' AND e.actor != '' AND ` + keptRowSQL + `
+		   AND e.agent_id = '' AND e.actor != '' AND ` + w.counted() + `
 		 GROUP BY e.actor, e.phase, e.worker, e.model, e.provider_key
 		 ORDER BY e.actor, e.phase, e.worker, e.model, e.provider_key`,
 		[]any{w.Label, auxiliarySpendType}
@@ -1103,7 +1112,8 @@ func (d *DB) usageTurns(ctx context.Context, w UsageWindow,
 
 // usageHeldSQL counts the window's held wakes per seat and origin, off the
 // `wake_held` records the notify spine writes once per change and seat.
-const usageHeldSQL = `
+func usageHeldSQL(w UsageWindow) string {
+	return `
 	SELECT e.agent_id, MAX(COALESCE(json_extract(e.payload, '$.agent_handle'), '')),
 	       COALESCE(json_extract(e.payload, '$.origin.kind'), ''),
 	       COALESCE(json_extract(e.payload, '$.origin.reason'), ''),
@@ -1112,15 +1122,16 @@ const usageHeldSQL = `
 	       COUNT(DISTINCT e.event_id)
 	  FROM crewlet_events AS e
 	 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
-	   AND e.agent_id != '' AND ` + keptRowSQL + `
+	   AND e.agent_id != '' AND ` + w.counted() + `
 	 GROUP BY e.agent_id, 3, 4, 5`
+}
 
 // usageHeld counts each seat's held wakes into its ledger, under the key a woken
 // turn from the same notice would take ([types.WakeHeld.Wake]).
 func (d *DB) usageHeld(ctx context.Context, w UsageWindow,
 	seat func(string) *UsageSeat, name func(*UsageSeat, string, string)) error {
 
-	rows, err := d.sql.QueryContext(ctx, usageHeldSQL, types.WakeHeld{}.EventType(),
+	rows, err := d.sql.QueryContext(ctx, usageHeldSQL(w), types.WakeHeld{}.EventType(),
 		EncodeTime(w.Start), EncodeTime(w.End))
 	if err != nil {
 		return fmt.Errorf("store: read the usage day's held wakes: %w", err)
@@ -1146,7 +1157,8 @@ func (d *DB) usageHeld(ctx context.Context, w UsageWindow,
 // usageSkippedSQL counts the window's wakes settled unrun under a disposition
 // the turn ledger counts, per seat, wake and disposition, off the
 // `turn_trigger_skipped` records that name one.
-const usageSkippedSQL = `
+func usageSkippedSQL(w UsageWindow) string {
+	return `
 	SELECT e.agent_id, MAX(COALESCE(json_extract(e.payload, '$.agent_handle'), '')),
 	       COALESCE(json_extract(e.payload, '$.wake'), ''),
 	       json_extract(e.payload, '$.disposition'),
@@ -1154,15 +1166,16 @@ const usageSkippedSQL = `
 	  FROM crewlet_events AS e
 	 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
 	   AND e.agent_id != '' AND json_extract(e.payload, '$.disposition') IN (?, ?, ?)
-	   AND ` + keptRowSQL + `
+	   AND ` + w.counted() + `
 	 GROUP BY e.agent_id, 3, 4`
+}
 
 // usageSkipped counts each seat's absorbed, breaker-held and joined wakes into
 // its ledger.
 func (d *DB) usageSkipped(ctx context.Context, w UsageWindow,
 	seat func(string) *UsageSeat, name func(*UsageSeat, string, string)) error {
 
-	rows, err := d.sql.QueryContext(ctx, usageSkippedSQL, types.TurnTriggerSkipped{}.EventType(),
+	rows, err := d.sql.QueryContext(ctx, usageSkippedSQL(w), types.TurnTriggerSkipped{}.EventType(),
 		EncodeTime(w.Start), EncodeTime(w.End), string(types.DispositionAbsorbed),
 		string(types.DispositionBreakerHeld), string(types.DispositionJoined))
 	if err != nil {
@@ -1235,7 +1248,7 @@ func usageEndedTurnsSQL(w UsageWindow) (string, []any) {
 		 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
 		   AND e.turn_id != '' AND e.agent_id != ''
 		   AND COALESCE(json_extract(e.payload, '$.suspended'), 0) = 0
-		   AND ` + keptRowSQL + `
+		   AND ` + w.counted() + `
 		 GROUP BY e.turn_id`,
 		[]any{turnCompleted, EncodeTime(w.Start), EncodeTime(w.End)}
 }
@@ -1318,7 +1331,7 @@ func usageReadsSQL(w UsageWindow) (string, []any) {
 		       COALESCE(json_extract(p.value, '$.id'), '')
 		  FROM crewlet_events e, json_each(e.payload, '$.pages') p
 		 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
-		   AND e.agent_id != '' AND ` + keptRowSQL + `
+		   AND e.agent_id != '' AND ` + w.counted() + `
 		 ORDER BY e.event_time, e.event_id`,
 		[]any{types.KnowledgeRead{}.EventType(), EncodeTime(w.Start), EncodeTime(w.End)}
 }
@@ -1377,13 +1390,13 @@ func usageCodeSQL(w UsageWindow) (string, []any) {
 				       1 AS opened, 0 AS reviewed, 0 AS findings, 0 AS failed, 0 AS ejected
 				  FROM crewlet_events AS e
 				 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
-				   AND e.agent_id != '' AND ` + keptRowSQL + `
+				   AND e.agent_id != '' AND ` + w.counted() + `
 				 UNION ALL
 				SELECT e.agent_id, COALESCE(json_extract(e.payload, '$.reviewer'), ''),
 				       'review:' || COALESCE(json_extract(e.payload, '$.review_id'), ''), 0, 1, 0, 0, 0
 				  FROM crewlet_events AS e
 				 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
-				   AND e.agent_id != '' AND ` + keptRowSQL + `
+				   AND e.agent_id != '' AND ` + w.counted() + `
 				 UNION ALL
 				SELECT json_extract(e.payload, '$.owner_agent_id'),
 				       COALESCE(json_extract(e.payload, '$.owner'), ''),
@@ -1393,7 +1406,7 @@ func usageCodeSQL(w UsageWindow) (string, []any) {
 				 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
 				   AND COALESCE(json_extract(e.payload, '$.owner_agent_id'), '') != ''
 				   AND COALESCE(json_extract(e.payload, '$.findings'), 0) > 0
-				   AND ` + keptRowSQL + `
+				   AND ` + w.counted() + `
 				 UNION ALL
 				SELECT e.agent_id, COALESCE(json_extract(e.payload, '$.owner'), ''),
 				       'check:' || json_array(json_extract(e.payload, '$.repo_id'),
@@ -1402,7 +1415,7 @@ func usageCodeSQL(w UsageWindow) (string, []any) {
 				       0, 0, 0, 1, 0
 				  FROM crewlet_events AS e
 				 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
-				   AND ` + seatNamedSQL + ` AND ` + keptRowSQL + `
+				   AND ` + seatNamedSQL + ` AND ` + w.counted() + `
 				 UNION ALL
 				SELECT json_extract(e.payload, '$.owner_agent_id'),
 				       COALESCE(json_extract(e.payload, '$.owner'), ''),
@@ -1410,7 +1423,7 @@ func usageCodeSQL(w UsageWindow) (string, []any) {
 				  FROM crewlet_events AS e
 				 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
 				   AND COALESCE(json_extract(e.payload, '$.owner_agent_id'), '') != ''
-				   AND ` + keptRowSQL + `)
+				   AND ` + w.counted() + `)
 			 GROUP BY agent, item)
 		 GROUP BY agent
 		 ORDER BY agent`,
@@ -1502,7 +1515,7 @@ func usageRepoReadsSQL(w UsageWindow) (string, []any) {
 		       SUM(e.read_reads), SUM(e.read_bytes), MAX(e.event_time)
 		  FROM crewlet_events AS e
 		 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
-		   AND e.read_repo_id != '' AND e.read_reads > 0 AND ` + keptRowSQL + `
+		   AND e.read_repo_id != '' AND e.read_reads > 0 AND ` + w.counted() + `
 		 GROUP BY e.read_repo_id, e.read_principal_kind, e.read_principal, e.read_via, e.read_seat
 		 ORDER BY e.read_repo_id, e.read_principal_kind, e.read_principal, e.read_via, e.read_seat`,
 		[]any{repoReadType, EncodeTime(w.Start), EncodeTime(w.End)}
@@ -1639,7 +1652,7 @@ func usageToolsSQL(w UsageWindow) (string, []any) {
 		 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
 		   AND e.turn_id != '' AND e.agent_id != ''
 		   AND COALESCE(json_extract(e.payload, '$.suspended'), 0) = 0
-		   AND ` + keptRowSQL,
+		   AND ` + w.counted(),
 		[]any{turnCompleted, EncodeTime(w.Start), EncodeTime(w.End)}
 }
 
@@ -1664,7 +1677,7 @@ func (d *DB) usageSchedules(ctx context.Context, w UsageWindow) ([]UsageSchedule
 		                    AND e.turn_id != ''
 		                  ORDER BY e.event_time, e.event_id LIMIT 1), '')
 		  FROM scheduled_runs r
-		 WHERE r.fired_at >= ? AND r.fired_at < ?
+		 WHERE r.fired_at >= ? AND r.fired_at < ?`+w.written("r")+`
 		 ORDER BY r.scope_type, r.scope_id, r.schedule_name, r.fired_at, r.target_handle`,
 		EncodeTime(w.Start), EncodeTime(w.End))
 	if err != nil {
@@ -1757,7 +1770,7 @@ func usageSupersededSQL(w UsageWindow) (string, []any) {
 		  FROM crewlet_events AS e
 		 WHERE e.event_type = ? AND e.event_time >= ? AND e.event_time < ?
 		   AND e.trace_id != ''
-		   AND ` + keptRowSQL + `
+		   AND ` + w.counted() + `
 		 ORDER BY e.event_time, e.event_id`,
 		[]any{types.ScheduledFireSuperseded{}.EventType(), EncodeTime(w.Start), EncodeTime(w.End)}
 }

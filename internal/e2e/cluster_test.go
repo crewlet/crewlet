@@ -1699,17 +1699,17 @@ func claimTheFleetSaysWhyANodesEngineCannotRun(t *testing.T, c *cluster) {
 	answered := make(chan error, 1)
 	go func() {
 		told, err := c.nodes[1].engine.FleetNodes().Order(t.Context(), c.nodes[down].id,
-			engine.NodeOrder{Op: engine.NodeRestart, By: by})
+			engine.NodeOrder{Op: engine.NodeStart, By: by})
 		if err == nil && (told.State != coord.AwayGone || told.Failed != nil || told.By != by.Name) {
 			err = fmt.Errorf("it says %+v of itself", told)
 		}
 		answered <- err
 	}()
 	select {
-	case <-failed.RestartAsked():
+	case <-failed.StartAsked():
 		failed.Leave(t.Context(), true)
 		if err := <-answered; err != nil {
-			t.Errorf("a node whose engine can't run is told to restart, and %v", err)
+			t.Errorf("a node whose engine can't run is told to start, and %v", err)
 		}
 	case err := <-answered:
 		t.Fatalf("a node whose engine can't run took no order: %v", err)

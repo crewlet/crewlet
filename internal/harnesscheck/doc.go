@@ -13,8 +13,9 @@
 // WHAT IS CHECKED IS WHAT EVERY RUNNER PROMISES, whatever its harness: a run
 // that is handed its repository's instructions, and those of one it clones,
 // reaches its shell and the seat's tools, takes a person's note, tells in its
-// transcript what a colleague said to it in a meet, is charged what it spent and is
-// held to its cap; its session, kept with every field its harness
+// transcript what a colleague said to it in a meet, is charged what it spent, says
+// where a request of its was lost, a reply broken off here once, and is held to its
+// cap; its session, kept with every field its harness
 // wrote and carried into another box, remembered there; an account its provider
 // says is spent, read as one; and, on the engine's host, the doctor's own probes
 // and every kind of call a phase makes, offered only the tools of its harness's

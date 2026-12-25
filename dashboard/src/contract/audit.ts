@@ -2,8 +2,8 @@
  * The runtime audit: what a person did through a running node on the surfaces
  * that keep no record of their own — every operator tool call that is not a
  * proven read, every `POST /backup`, every repair asked of the damaged
- * repository copies (the Advisor's own among them), every node told to restart or
- * to drain, every gesture on a model or an MCP server, every watch, take and
+ * repository copies (the Advisor's own among them), every node told to restart, to
+ * drain or to start, every gesture on a model or an MCP server, every watch, take and
  * hand-back of an agent's browser, and every trust and revoke of a repository's
  * harness config for a seat. The Audit log's fifth source.
  *

@@ -2421,6 +2421,7 @@ func TestAReanchorGoesPastAGenerationThatOpenedNothing(t *testing.T) {
 	f.log.put(probePrefix+".eviction.node-b", "evict-b", []byte(`{"gen":0,"writer":"node-a","evicts":true,"stands":{}}`))
 	in := reanchorInputs()
 	in.Position, in.Highest, in.Abandoned, in.Through = 4, 4, 2, []uint32{0}
+	in.LastSeq, in.Skipped.Through = 4, 4 // counted, and the operator was asked about node-c's
 	deps := f.deps(evictingProbe{})
 	deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
 	deps.PeerGone = func(ctx context.Context, node string, below uint64) (bool, error) {
@@ -2593,7 +2594,7 @@ func TestAReanchorPastAnEvictionNobodyCanPlaceIsAskedFor(t *testing.T) {
 			f.log.forget(1)
 			before := f.log.records()
 			in := reanchorInputs()
-			in.Position, in.Highest, in.Trimmed = 4, 4, true
+			in.Position, in.Highest, in.Trimmed, in.FirstSeq, in.LastSeq = 4, 4, true, 2, 2
 			deps := f.deps(evictingProbe{})
 			deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
 			guard := confirmed()

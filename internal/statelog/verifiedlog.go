@@ -51,6 +51,18 @@ var ErrRecordUnverified = errors.New("statelog: the record is signed under a key
 // holds, or bytes that are not a frame at all: not written by this fleet.
 var ErrRecordTampered = errors.New("statelog: the record is not signed by this fleet")
 
+// UnopenedRecord is [ErrRecordUnverified] or [ErrRecordTampered] naming the record and the key
+// its frame claims: asking again reads the same, and a person needs both to do anything about it.
+type UnopenedRecord struct {
+	Seq   uint64
+	KeyID string
+	Err   error
+}
+
+func (e *UnopenedRecord) Error() string { return fmt.Sprintf("sequence %d: %v", e.Seq, e.Err) }
+
+func (e *UnopenedRecord) Unwrap() error { return e.Err }
+
 // At answers the body of the record at seq, or why it cannot.
 func (v VerifiedLog) At(ctx context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
 	if v.Log == nil || v.Verifier == nil {
@@ -63,7 +75,7 @@ func (v VerifiedLog) At(ctx context.Context, seq uint64) (string, []byte, time.T
 	}
 	body, err := OpenRecord(v.Verifier, framed)
 	if err != nil {
-		return subject, nil, storedAt, true, fmt.Errorf("sequence %d: %w", seq, err)
+		return subject, nil, storedAt, true, &UnopenedRecord{Seq: seq, KeyID: recordseal.ClaimedKeyID(framed), Err: err}
 	}
 	return subject, body, storedAt, true, nil
 }

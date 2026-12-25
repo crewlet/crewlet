@@ -76,8 +76,9 @@ import (
 // rows the record counted (a restore beside a later-copied usage log, an empty
 // start). Published, it would replace the day on every node with less. So
 // EVERY publish is the derivation JOINED with what the fleet holds ([Applied],
-// [Join]): per figure, the larger. A join cannot recover what was lost, and a figure published TOO
-// HIGH is never lowered below it. A short derivation is said once per run as
+// [Join]): per figure, the larger. A join cannot recover what was lost, so what the node
+// does next counts in days of its own (life.go), and a figure published TOO HIGH is never
+// lowered below it. A short derivation is said once per run as
 // `usage_rederive_short` ([Publisher.noteShort]).
 
 // Not before the applier has caught up. What the fleet holds is read off the
@@ -116,6 +117,9 @@ import (
 // is asked of the replicated rows ([Applied]) before the append, never of this
 // process's memory: after a restart every subject is unpublished, and each
 // would reopen every skip and be refused, and said, again.
+
+// One whose record on the log only a newer build reads (`deferred`), as after a rollback,
+// is said once too, but its day stays owed: that build has to publish what this node did.
 
 // What this process remembers: each object's last published derivation, last
 // refusal and whether it was short, for every day the floor still lets it
@@ -157,6 +161,13 @@ type Store interface {
 	// are on the log again (putback.go).
 	UsageOwed(ctx context.Context, after store.UsageOwed, limit int) ([]store.UsageOwed, error)
 	SettleUsageOwed(ctx context.Context, records []store.UsageOwed) error
+
+	// UsageFile, DecideUsageStarts, LowerUsageSince and RaiseUsageEdition are which usage days this
+	// node's rows count in, and what says whether its file is an older copy (life.go).
+	UsageFile(ctx context.Context) (store.UsageFile, error)
+	DecideUsageStarts(ctx context.Context, life string) error
+	LowerUsageSince(ctx context.Context, at time.Time) error
+	RaiseUsageEdition(ctx context.Context, at time.Time) (int64, error)
 
 	// UsageDayWindow, UsageDayContaining and PinUsageDay are the cut each
 	// of this node's days was first given, which every later derivation of
@@ -200,7 +211,7 @@ type PublisherDeps struct {
 	Log   Log
 
 	// Records is the same log read by position, which says at a start whether it
-	// still holds this node's newest record ([Publisher.ownLost]). Required.
+	// still holds this node's newest record ([Publisher.checkOwn]). Required.
 	Records Records
 
 	// Estate is the replicated estate this node's applier writes the
@@ -209,7 +220,7 @@ type PublisherDeps struct {
 	// its derivation with, and whether the subject is new to the log.
 	Estate Estate
 
-	// NodeID is this node's id: the node in every subject it publishes.
+	// NodeID is this node's id, which the lives of its file are named after (life.go).
 	NodeID string
 
 	// Caught reports whether this node's applier of the usage log has
@@ -297,7 +308,7 @@ type Publisher struct {
 	// marks is the fingerprint each of the two days a tick fingerprints had
 	// when it was last derived and every one of its objects was confirmed
 	// published.
-	marks map[string]store.UsageMark
+	marks map[string]dayMarks
 
 	// held is the live segments this tick's derivations found recorded.
 	held []store.RunningSegment
@@ -342,6 +353,11 @@ type Publisher struct {
 	// has not settled.
 	ownChecked, ownGone bool
 
+	// lives are the file's, oldest first, set once ownChecked is; edition is the one
+	// the last derivation's records go out under, 0 before the first of them (life.go).
+	lives   []store.UsageLife
+	edition int64
+
 	// caughtUp is whether the boot's read of the store's watermark has been
 	// answered. Until it has, nothing writes the watermark either: written
 	// over unread, the day it named would be gone.
@@ -378,6 +394,14 @@ type Publisher struct {
 
 	// nudge wakes [Publisher.Run] before its next tick ([Publisher.Nudge]).
 	nudge chan struct{}
+}
+
+// dayMarks is what one of a tick's two days read as when it last settled.
+type dayMarks struct {
+	// day is the whole day's fingerprint, nil where it has not settled, and earlier that
+	// of each earlier life's part which has ([Publisher.deriveDay]).
+	day     *store.UsageMark
+	earlier map[string]store.UsageMark
 }
 
 // publishedObject is what this process last published for one object: the
@@ -483,7 +507,7 @@ func NewPublisher(d PublisherDeps) (*Publisher, error) {
 		// THE PACKAGE'S OWN LOGGER, never a discarding one — see [log].
 		d.Logger = log
 	}
-	return &Publisher{deps: d, marks: map[string]store.UsageMark{},
+	return &Publisher{deps: d, marks: map[string]dayMarks{},
 		published: map[string]publishedObject{}, refused: map[string]refusal{},
 		short: map[string]bool{}, reopened: map[string]bool{}, left: map[owedKey]statelog.Reason{},
 		nudge: make(chan struct{}, 1)}, nil
@@ -658,11 +682,18 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 	// which lowers the bound below, or a node catching up across a midnight loses it.
 	// NOR BEFORE THIS NODE'S OWN NEWEST RECORD WAS LOOKED FOR ([Publisher.checkOwn]).
 	caught = caught && p.ownChecked
+	if caught {
+		if err := p.lowerSince(ctx, now); err != nil {
+			failed = append(failed, err)
+			caught = false
+		}
+	}
 	if len(older) > 0 && !caught {
 		older, olderSettled = nil, false
 	}
 	for _, day := range older {
-		settled, err := p.rederiveDay(ctx, day, now, live)
+		// IN FULL, with no fingerprint: nothing in this process saw the day move.
+		settled, err := p.deriveDay(ctx, day, now, live, nil)
 		failed = append(failed, err)
 		olderSettled = olderSettled && settled
 	}
@@ -672,7 +703,7 @@ func (p *Publisher) flush(ctx context.Context, final bool) (bool, error) {
 			unsettled = append(unsettled, day)
 			continue
 		}
-		settled, err := p.flushDay(ctx, day, live)
+		settled, err := p.flushDay(ctx, day, now, live)
 		failed = append(failed, err)
 		if !settled {
 			unsettled = append(unsettled, day)
@@ -1083,59 +1114,40 @@ func runsIn(live *store.UsageLive, day period.Window) bool {
 
 // flushDay re-derives one day of the two a tick fingerprints if it moved, and
 // publishes each object that changed — reporting whether the day settled.
-func (p *Publisher) flushDay(ctx context.Context, day period.Window, live *store.UsageLive) (bool, error) {
+func (p *Publisher) flushDay(ctx context.Context, day period.Window, now time.Time, live *store.UsageLive) (bool, error) {
 	w := usageWindow(day, live)
 	mark, err := p.deps.Store.UsageMark(ctx, w)
 	if err != nil {
 		return false, fmt.Errorf("usage: fingerprint %s: %w", day.Label, err)
 	}
-	if last, seen := p.marks[day.Label]; seen && last == mark && !runsIn(live, day) {
+	seen := p.marks[day.Label]
+	if seen.day != nil && *seen.day == mark && !runsIn(live, day) {
 		return true, nil
 	}
-	derived, err := p.deps.Store.UsageForDay(ctx, w)
-	if err != nil {
-		return false, fmt.Errorf("usage: derive %s: %w", day.Label, err)
+	if seen.earlier == nil {
+		seen.earlier = map[string]store.UsageMark{}
 	}
-	p.held = append(p.held, derived.Held...)
-	settled, err := p.publishDay(ctx, day.Label, derived)
+	settled, err := p.deriveDay(ctx, day, now, live, seen.earlier)
+	seen.day = nil
 	if settled {
 		// EVERY OBJECT LANDED, OR WAS REFUSED FOR GOOD AND SAID SO: the
 		// mark is kept, so an unchanged day costs the next tick two counts.
-		p.marks[day.Label] = mark
+		seen.day = &mark
 	}
+	p.marks[day.Label] = seen
 	// OTHERWISE THE MARK IS NOT KEPT, so the next tick derives this day
 	// again and retries whatever did not land. An object that did land is
 	// remembered by its digest and is not sent twice.
 	return settled, err
 }
 
-// rederiveDay derives an older day IN FULL — no fingerprint, since nothing in
-// this process saw the day move — and publishes each object whose derivation
-// differs from what this process last published for it, reporting whether the
-// day settled. A process
-// that has not published the day yet publishes every object of it (see the
-// file's header). A day older than the dispatch ledger keeps a fire is derived
-// without its schedules; see the file's header.
-func (p *Publisher) rederiveDay(ctx context.Context, day period.Window, now time.Time,
-	live *store.UsageLive) (bool, error) {
-	derived, err := p.deps.Store.UsageForDay(ctx, usageWindow(day, live))
-	if err != nil {
-		return false, fmt.Errorf("usage: derive %s again: %w", day.Label, err)
-	}
-	p.held = append(p.held, derived.Held...)
-	if day.Start.Before(now.Add(-p.deps.FireHistory)) {
-		derived.Schedules = nil
-	}
-	return p.publishDay(ctx, day.Label, derived)
-}
-
-// publishDay publishes each object of one derived day whose derivation
+// publishDay publishes each object of one life's derived day whose derivation
 // changed, joined with what the fleet holds of it ([Publisher.publish]),
 // reporting whether every one settled — landed, unchanged, or refused for good
 // and said.
-func (p *Publisher) publishDay(ctx context.Context, day string, derived store.UsageDay) (bool, error) {
+func (p *Publisher) publishDay(ctx context.Context, life, day string, derived store.UsageDay) (bool, error) {
 
-	records, err := p.Records(day, derived)
+	records, err := p.Records(life, day, derived)
 	if err != nil {
 		return false, err
 	}
@@ -1162,7 +1174,7 @@ func (p *Publisher) publishDay(ctx context.Context, day string, derived store.Us
 	// fleet's, plus every seat and person the fleet holds of the day that this
 	// derivation lost whole (an emptied store); the meters' own join keeps the
 	// larger of that and the fleet's.
-	held, heldErr := heldCounts(ctx, p.deps.Estate, p.deps.NodeID, day)
+	held, heldErr := heldCounts(ctx, p.deps.Estate, life, day)
 	if heldErr != nil {
 		return false, errors.Join(append(failed, heldErr)...)
 	}
@@ -1174,7 +1186,7 @@ func (p *Publisher) publishDay(ctx context.Context, day string, derived store.Us
 	if !meters.zero() {
 		sent, _, err := p.publish(ctx, day, Record{
 			RecordEnvelope: RecordEnvelope{
-				Subject: Subject{Kind: KindMeters, Node: p.deps.NodeID, Day: day},
+				Subject: Subject{Kind: KindMeters, Node: life, Day: day},
 				Writer:  p.deps.NodeID,
 			},
 			Meters: &meters,
@@ -1185,18 +1197,18 @@ func (p *Publisher) publishDay(ctx context.Context, day string, derived store.Us
 	return settled, errors.Join(failed...)
 }
 
-// Records turns one derived day into this node's records for it, in subject
+// Records turns one derived day into the records of life's day, in subject
 // order.
 //
 // DETERMINISTIC, which is the property everything above leans on: an
 // unchanged day yields byte-identical records, so its digest is unchanged and
 // nothing is published.
-func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
+func (p *Publisher) Records(life, day string, d store.UsageDay) ([]Record, error) {
 	var out []Record
 	for _, s := range d.Seats {
 		rec := Record{
 			RecordEnvelope: RecordEnvelope{
-				Subject: Subject{Kind: KindSeat, Node: p.deps.NodeID, Day: day, Seat: s.AgentID},
+				Subject: Subject{Kind: KindSeat, Node: life, Day: day, Seat: s.AgentID},
 				Writer:  p.deps.NodeID,
 			},
 			Handle: s.Handle,
@@ -1277,7 +1289,7 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 	for _, person := range d.People {
 		rec := Record{
 			RecordEnvelope: RecordEnvelope{
-				Subject: Subject{Kind: KindPerson, Node: p.deps.NodeID, Day: day,
+				Subject: Subject{Kind: KindPerson, Node: life, Day: day,
 					Person: person.Handle},
 				Writer: p.deps.NodeID,
 			},
@@ -1296,7 +1308,7 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 	for _, s := range d.Schedules {
 		rec := Record{
 			RecordEnvelope: RecordEnvelope{
-				Subject: Subject{Kind: KindSchedule, Node: p.deps.NodeID, Day: day,
+				Subject: Subject{Kind: KindSchedule, Node: life, Day: day,
 					ScopeType: s.ScopeType, ScopeID: s.ScopeID, Schedule: s.Name},
 				Writer: p.deps.NodeID,
 			},
@@ -1311,7 +1323,7 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 		}
 		out = append(out, rec)
 	}
-	out = append(out, p.repoReadRecords(day, d.RepoReads)...)
+	out = append(out, p.repoReadRecords(life, day, d.RepoReads)...)
 	for i := range out {
 		// IN THE ORDER [Join] WRITES THEM, which is the order the store
 		// derives them in — so the join of a day with an earlier derivation
@@ -1337,13 +1349,13 @@ func (p *Publisher) Records(day string, d store.UsageDay) ([]Record, error) {
 // elided rather than written: this build has no field to name that would hold
 // back the builds it would be lost on, and an answer
 // that names fewer readers than the day had must say so.
-func (p *Publisher) repoReadRecords(day string, reads []store.UsageRepoRead) []Record {
+func (p *Publisher) repoReadRecords(life, day string, reads []store.UsageRepoRead) []Record {
 	var out []Record
 	for i := 0; i < len(reads); {
 		repo := reads[i].RepoID
 		rec := Record{
 			RecordEnvelope: RecordEnvelope{
-				Subject: Subject{Kind: KindRepoRead, Node: p.deps.NodeID, Day: day, Repo: repo},
+				Subject: Subject{Kind: KindRepoRead, Node: life, Day: day, Repo: repo},
 				Writer:  p.deps.NodeID,
 			},
 			RepoName: reads[i].RepoName,
@@ -1571,10 +1583,10 @@ func (p *Publisher) publishOnce(ctx context.Context, key, derivedSum string, der
 	// reanchor carries: collapsed onto the copy the peer skipped, an
 	// unchanged day would land nowhere. See republish.go.
 	opID := "usage-" + saltedDigest(body, p.salt())
-	if p.refused[key].opID == opID {
+	if last := p.refused[key]; last.opID == opID {
 		// REFUSED FOR GOOD AT THIS CONTENT, and logged when it was: see
 		// the file's header.
-		return true, countOf(rec, uncapped), nil
+		return last.reason != statelog.ReasonDeferred, countOf(rec, uncapped), nil
 	}
 	// WHETHER THE SUBJECT IS NEW TO THE LOG is the replicated rows' answer
 	// from before the append — see the file's header.
@@ -1584,6 +1596,16 @@ func (p *Publisher) publishOnce(ctx context.Context, key, derivedSum string, der
 		return false, Meters{}, err
 	}
 	if err != nil {
+		// THE LOG HOLDS ONE ONLY A NEWER BUILD READS: that build publishes the day, so it
+		// stays owed, and until then no try of this one can.
+		if refused := (*statelog.Unavailable)(nil); errors.As(err, &refused) && refused.Reason == statelog.ReasonDeferred {
+			p.deps.Logger.WarnContext(ctx, "usage_publish_refused",
+				"subject", rec.Subject.String(), "op_id", opID, "reason", string(refused.Reason),
+				"err", err, "detail", "a newer build published this object, and it is sent again "+
+					"once this node runs a build that reads it")
+			p.refused[key] = refusal{opID: opID, reason: refused.Reason}
+			return false, countOf(rec, uncapped), nil
+		}
 		if reason, permanent := permanentRefusal(err); permanent {
 			p.deps.Logger.WarnContext(ctx, "usage_publish_refused",
 				"subject", rec.Subject.String(), "op_id", opID, "reason", string(reason),
@@ -1650,7 +1672,15 @@ var errRowsMoved = errors.New("the rows it was joined with were replaced meanwhi
 // anchor, so the framework reads it there (statelog's Publisher), and a version is a
 // position in a number space a restored log counts through again.
 func (p *Publisher) append(ctx context.Context, rec Record, opID string, seen applied) (statelog.Result, error) {
-	rec.OpID = opID
+	rec.OpID, rec.FileEdition = opID, 0
+	if p.mine(rec.Subject.Node) {
+		// THE ONE PLACE a record of this file's days leaves, so none goes without it.
+		// Neither the content nor its op id: an unchanged day stays unchanged.
+		var err error
+		if rec.FileEdition, err = p.raise(ctx); err != nil {
+			return statelog.Result{}, err
+		}
+	}
 	// THE REQUEST IS FORMED FROM THE RECORD'S OWN ENVELOPE, so the subject, the
 	// scope and the op id are the record's rather than a second spelling of them.
 	// The stamp moves none of the three.
@@ -1745,9 +1775,7 @@ func (p *Publisher) noteShort(ctx context.Context, key string, derived, applied,
 			"the fleet holds of it — a store restored beside a newer usage log, one "+
 			"started empty, or a turn whose earlier records the event log's sweep "+
 			"removed — so each figure is published at the larger of the two: the "+
-			"day never shrinks, the rows the log lost are not recovered, and a "+
-			"figure the fleet held more of counts this node's new rows only once "+
-			"its own count passes the fleet's")
+			"day never shrinks, and the rows the log lost are not recovered")
 }
 
 // summary is what a log line says one record amounts to.

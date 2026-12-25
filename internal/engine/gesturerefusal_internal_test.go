@@ -145,6 +145,9 @@ func TestAGestureRefusalIsToldWithoutWhatItStandsOn(t *testing.T) {
 		clean(t, err, "re-anchored that log and this node hasn't applied it yet")
 		if remedy := err.Remedy(); !strings.Contains(remedy.Detail, "ask a node that has applied it") {
 			t.Errorf("the remedy %q doesn't send the operator to another node", remedy.Detail)
+		} else if !strings.Contains(remedy.Detail, "node-4 can't be that node") || !strings.Contains(remedy.Detail, "gives up") {
+			t.Errorf("the remedy %q doesn't say that the evicted node can't be asked, nor what re-anchoring here costs",
+				remedy.Detail)
 		}
 	})
 }
