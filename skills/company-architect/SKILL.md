@@ -63,9 +63,9 @@ one of `missing`, `out_of_range`, `conflict`, `shape`, `unknown_field`,
 the problem is about a seat, a unit, or a line the parser pointed at. Two
 seats sharing a name are one problem beside each seat. A **warning** never
 fails validation, but it is a reference that resolves to nothing (a `lead`,
-a `unit:`, a `manages` entry, a GitLab access level — each a handle or a
-key that matches nothing): fix every one before you
-report the company finished, since nothing else will ever point at it.
+a `unit:`, a `manages` entry — each a handle or a key that matches
+nothing): fix every one before you report the company finished, since
+nothing else will ever point at it.
 
 **2. No `crewlet`, but you can run code** (catches nearly everything):
 validate the parsed YAML against the fetched schema with any JSON Schema
