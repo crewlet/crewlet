@@ -503,10 +503,10 @@ func (k *KubeBoxes) reach(ctx context.Context, id string) (*corev1.Pod, error) {
 
 // lost is an exec of box id that did not run to its exit, judged by its pod
 // read again: a pod that ended or went is the box gone; one that runs is a
-// stream the API server dropped, waited on.
+// stream the API server dropped, waited on. One that ran out of time is no answer.
 func (k *KubeBoxes) lost(ctx context.Context, id string, err error) error {
 	if ctx.Err() != nil {
-		return err
+		return unanswered(ctx, err)
 	}
 	if _, gone := k.reach(ctx, id); gone != nil {
 		return gone

@@ -1,9 +1,12 @@
 package sandbox_test
 
 import (
+	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -121,6 +124,42 @@ func TestAKubernetesReadSaysAFileItsUserMayNotRead(t *testing.T) {
 		var refused *sandbox.PathRefusedError
 		if got := errors.As(err, &refused) && refused.Refusal == sandbox.PathDenied; got == root {
 			t.Errorf("%s of a file closed to its user (root %v) = %v, want it refused as denied", name, root, err)
+		}
+	}
+}
+
+// A REQUEST OF A BOX THAT RAN OUT OF TIME HAD NO ANSWER, as one the API server
+// refused for being away had none; one its caller cancelled is the caller's own end.
+//
+// Mutation: answer the exec's own error unmarked.
+func TestAKubernetesRequestThatRanOutOfTimeIsUnanswered(t *testing.T) {
+	t.Parallel()
+	f := newKube(t)
+	hung := false
+	api := f.cluster.API()
+	exec := api.Exec
+	api.Exec = func(ctx context.Context, namespace, pod string, argv []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+		if hung {
+			<-ctx.Done()
+			return 0, ctx.Err()
+		}
+		return exec(ctx, namespace, pod, argv, stdin, stdout, stderr)
+	}
+	box := f.kubeBox(t, sandbox.Spec{})
+	hung = true
+	due, stop := context.WithDeadline(t.Context(), time.Now())
+	defer stop()
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	for name, tc := range map[string]struct {
+		ctx context.Context
+		why sandbox.Why
+	}{"out of time": {due, sandbox.WhyProviderUnavailable}, "cancelled": {cancelled, ""}} {
+		_, started := box.StartBackground(tc.ctx, "true", sandbox.ExecOptions{})
+		for what, err := range map[string]error{"a write": box.WriteFile(tc.ctx, "f", nil), "a start": started} {
+			if why, _ := sandbox.WhyOf(err); err == nil || why != tc.why || !errors.Is(err, tc.ctx.Err()) {
+				t.Errorf("%s %s = %v (%q), want %q", what, name, err, why, tc.why)
+			}
 		}
 	}
 }
