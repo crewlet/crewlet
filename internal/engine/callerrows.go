@@ -47,6 +47,10 @@ type callerRows struct {
 	// whose ask is its own: joining one already under way could be answered
 	// from before a sign-out the caller has just seen confirmed.
 	round *openRound
+
+	// over is what this node ended or was told ended through another node
+	// ([endedThrough]), which its own rows may never say; nil says nothing.
+	over *endedThrough
 }
 
 // callerRows is the rows a caller is checked against now, or false on an engine
@@ -66,7 +70,7 @@ func (e *Engine) callerRows(ctx context.Context) (callerRows, bool) {
 	case c != nil && c.iamReader != nil:
 		rows := callerRows{own: c.iamReader}
 		if e.identityOut(ctx) {
-			rows.peers = e.router
+			rows.peers, rows.over = e.router, &e.endedThrough
 			if _, open := iam.OpenConnection(ctx); open {
 				rows.round = e.openRounds.current()
 			}
@@ -196,6 +200,9 @@ func (r callerRows) session(ctx context.Context, lineage, person string) (sessio
 		func(ctx context.Context, out bool) (session.Identity, error) {
 			identity, err := r.own.Resolve(ctx, lineage, person)
 			identity.Unproven = out && err == nil
+			if err == nil {
+				r.over.session(lineage, person, &identity)
+			}
 			return identity, err
 		})
 }
@@ -230,6 +237,9 @@ func (r callerRows) standing(ctx context.Context, lineage string, end uint64) (
 			if err == nil && out && held.Owner == "" {
 				return iamdomain.HeldSession{}, errAbsentWhileOut
 			}
+			if err == nil {
+				err = r.over.standing(ctx, r.own, lineage, &held)
+			}
 			return held, err
 		})
 }
@@ -252,6 +262,9 @@ func (r callerRows) machineToken(ctx context.Context, presented credential.Token
 			row, err := r.own.MachineToken(bounded, presented.ID)
 			if err == nil && out && (!row.Found || !row.Owner.Found) {
 				return credential.TokenRow{}, errAbsentWhileOut
+			}
+			if err == nil {
+				r.over.token(&row)
 			}
 			return row, err
 		})

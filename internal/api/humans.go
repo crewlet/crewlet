@@ -243,7 +243,11 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		// AND THAT WRITER WRITING FOR A PERSON, for every gesture a person
 		// makes through these routes: the node only writes it down, and
 		// the trail names who made it — see [iamdomain.Writer.For].
-		Behalf:   func(person iam.Principal) authapi.Writer { return writer.For(person) },
+		Behalf: func(person iam.Principal) authapi.Writer { return writer.For(person) },
+		// A SIGN-OUT ENDS SESSIONS THROUGH ANOTHER DATA NODE while this
+		// node's own identity copy is out of service.
+		Ends:     e.SessionEnds(writer),
+		EndsFor:  func(person iam.Principal) authapi.Ender { return e.SessionEnds(writer.For(person)) },
 		Signer:   signer,
 		Hasher:   credential.NewHasher(credential.Default(), credential.VerifyCap()),
 		Throttle: throttle,

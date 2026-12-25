@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -35,7 +36,8 @@ var openBearer = session.Bearer{Lineage: uuid.MustParse(callerLineage), Person: 
 
 // openRig is a node whose identity copy is out of service, its watch, and one
 // connection held open on [callerLineage]'s session, decided at each move as the
-// API decides one: again on a recheck, closed unread on one naming everyone.
+// API decides one: again on a recheck and on one naming it, closed unread on one
+// naming everyone.
 type openRig struct {
 	engine *Engine
 	served *directoryCopy
@@ -55,7 +57,7 @@ func newOpenRig(t *testing.T) *openRig {
 		if m.Everyone {
 			rig.closed = "dropped unread"
 		}
-		if m.Recheck {
+		if m.Recheck || slices.Contains(m.Sessions, callerLineage) || slices.Contains(m.People, callerPerson) {
 			rig.decide(t.Context())
 		}
 	})
@@ -69,7 +71,8 @@ func newOpenRig(t *testing.T) *openRig {
 func (rig *openRig) rows() callerRows {
 	rows := callerRows{own: &ownRows{tokenDirectory: rig.own}}
 	if rig.out {
-		rows.peers, rows.round = rig.engine.router, rig.engine.openRounds.current()
+		rows.peers, rows.over = rig.engine.router, &rig.engine.endedThrough
+		rows.round = rig.engine.openRounds.current()
 	}
 	return rows
 }

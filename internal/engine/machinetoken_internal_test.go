@@ -87,10 +87,18 @@ func (d tokenDirectory) MachineToken(_ context.Context, id string) (credential.T
 }
 
 // directoryCopy is a data node's copy serving whichever identity directory a
-// case hands it — none at all for the zero copy.
+// case hands it — none at all for the zero copy — and ending sessions through
+// ends, where the case hands it that.
 type directoryCopy struct {
-	mu  sync.Mutex
-	dir estate.IdentityReader
+	mu   sync.Mutex
+	dir  estate.IdentityReader
+	ends estate.IdentityEnder
+}
+
+func (c *directoryCopy) endBy(ends estate.IdentityEnder) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ends = ends
 }
 
 func (c *directoryCopy) set(dir estate.IdentityReader) {
@@ -102,7 +110,7 @@ func (c *directoryCopy) set(dir estate.IdentityReader) {
 func (c *directoryCopy) For(context.Context, string) (estate.Backend, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return estate.Backend{Identity: c.dir}, true
+	return estate.Backend{Identity: c.dir, Ends: c.ends}, true
 }
 
 // statelessWithDirectory is a node holding no data whose router asks one data

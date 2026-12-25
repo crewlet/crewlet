@@ -978,7 +978,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// as somebody else did exactly that to them. Best effort, as a
 		// sign-out is: the sign-in asked for is not refused over a close
 		// of somebody's other session.
-		s.endEveryHeld(r)
+		s.endEveryHeld(r, s.replacing)
 	}
 	restricted := s.enrolmentOnly(how)
 	// THE PERSON SIGNING IN IS THE AUTHOR, through the session it opens;

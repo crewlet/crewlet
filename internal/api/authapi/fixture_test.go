@@ -118,6 +118,15 @@ func tryBuild(t *testing.T, b config.Bootstrap,
 		writer := opts.Writer
 		opts.Behalf = func(iam.Principal) authapi.Writer { return writer }
 	}
+	if opts.Ends == nil {
+		// A SIGN-OUT THROUGH THE SAME WRITER, as on a node whose own copy is
+		// in service, and as whoever the case records its gestures under.
+		opts.Ends = opts.Writer
+	}
+	if opts.EndsFor == nil {
+		behalf := opts.Behalf
+		opts.EndsFor = func(p iam.Principal) authapi.Ender { return behalf(p) }
+	}
 	svc, err := authapi.New(opts)
 	if err != nil {
 		return nil, err

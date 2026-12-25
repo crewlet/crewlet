@@ -1748,8 +1748,21 @@ to. The first verdict that finds the copy sound again ends it.
   rows more than 30 seconds behind, another node's or this one's own, keep none
   open, so a sign-out, a suspension or a revocation reaches an open tab here
   within the 60 seconds it takes on a node behind its log.
+- **A sign-out is written by another data node too**: of this session, of one
+  you name, and everywhere. It is written under the name of whoever signed out,
+  and only for a session that node's rows hold as that person's. The open tabs
+  it ends on this node close at once. Where no other node writes it, this node
+  tries, since a copy that only stopped can still end what it holds.
+- **`POST /auth/logout` says what became of the session** (`session`): `ended`,
+  `not_ended`, or `unknown` when a node was asked and its answer was lost. The
+  cookie is cleared whichever it is. After either of the last two the dashboard
+  says the session couldn't be ended everywhere, and to sign in again and use
+  **Sign out everywhere**. A sign-out everywhere, or of a named session, that
+  nobody can confirm is a `503`.
+- **A sign-out takes 15 seconds at most**, the other nodes and this one's own
+  attempt together, after the check every request gets.
 
-Signing in, signing out and changing people still need this node's own copy.
+Signing in and changing people still need this node's own copy.
 
 ### The three credential shapes meet at one frame
 
