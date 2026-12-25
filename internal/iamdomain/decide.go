@@ -1323,7 +1323,7 @@ func (w *Writer) OpenSession(ctx context.Context, in SessionStart) (
 	req := w.request(ctx, &rec, in.OpID, statelog.PatternCreate, decide)
 	// The one write here that does not wait for its own row: see
 	// [SessionStart.NoWait].
-	req.NoWait, req.Session = in.NoWait, in.After
+	req.NoWait = in.NoWait
 	result, err := w.publish(ctx, req)
 	if err == nil && result.Collapsed {
 		// A collapsed answer is a copy this call cannot prove its own, so the
@@ -1426,10 +1426,6 @@ type SessionStart struct {
 
 	// Proof is what the holder proved, judged where the session is recorded.
 	Proof SessionProof
-
-	// After is where the write that made the proof landed (a redemption, an
-	// enrolment), which the judging snapshot waits for, or zero for none.
-	After statelog.Position
 
 	// ProvedAt is when the holder proved who they are, or zero for a session
 	// opened on no proof ([Session.ProvedAt]). Stamped by the WRITER, like

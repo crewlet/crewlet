@@ -82,7 +82,7 @@ type inviteView struct {
 
 	// SignedInAs is the login of the session this BROWSER is signed in
 	// with, or absent for one signed in as nobody. Redeeming ends that
-	// session ([Service.openSignIn]), so the form says so before anybody
+	// session once it has landed, so the form says so before anybody
 	// presses Join: it switched a browser from one person to another with
 	// no word. About the caller's own cookie, and nothing about anybody
 	// the link names.
@@ -242,6 +242,7 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 		// DURABLE AND NOT HERE YET: the session would be judged on rows that
 		// don't hold its person, and the link is spent, so "try again" would
 		// find nothing to try.
+		s.leaveHeld(w, r)
 		httpjson.Write(w, http.StatusAccepted, inviteRedeemed{
 			Status: "joined",
 			Detail: "Sign in with the password you chose.",
@@ -251,7 +252,7 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 	// THE PASSWORD THIS REDEMPTION SET is what was proved.
 	password, _ := firstCredential(person.Credentials, iamdomain.MethodPassword)
 	s.completeSignIn(w, r, person, signIn{method: types.SignInInvite,
-		proof: iamdomain.SessionProof{Password: password.ID}, after: redeemed.Position})
+		proof: iamdomain.SessionProof{Password: password.ID}})
 }
 
 // inviteRedeemed answers a redemption that is saved and opened no session here.

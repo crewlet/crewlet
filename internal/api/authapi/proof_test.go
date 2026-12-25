@@ -40,17 +40,13 @@ func invited(o *authapi.Options) {
 
 // EVERY WAY IN STATES WHAT IT PROVED, which the session's record is judged on:
 // the password that was checked and the factor beside it, the link the issuer
-// vouched for, the credential the gesture itself just set (whose record the
-// open then waits for), or the session it carries on. Mutation: leave the
-// factor out of any row's proof, name the replaced password after a change, or
-// drop where a redemption or an enrolment landed, and its row goes red.
+// vouched for, the credential the gesture itself just set, or the session it
+// carries on. Mutation: leave the factor out of any row's proof, or name the
+// replaced password after a change, and its row goes red.
 func TestEveryWayInStatesWhatItProved(t *testing.T) {
 	t.Parallel()
 	type opened = iamdomain.SessionStart
 	proof := func(p iamdomain.SessionProof) opened { return opened{Proof: p} }
-	landedAt := func(p iamdomain.SessionProof, seq uint64) opened {
-		return opened{Proof: p, After: statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: seq}}
-	}
 	for _, tc := range []struct {
 		name string
 		does func(t *testing.T) (got, want opened)
@@ -93,8 +89,8 @@ func TestEveryWayInStatesWhatItProved(t *testing.T) {
 			restricted := r.issuerSession(t, false, true, clock)
 			r.post(t, "/auth/totp", enrolmentBody(t), restricted)
 			held := r.estate.person.Credentials
-			return r.estate.lastStart(t), landedAt(iamdomain.SessionProof{
-				Continues: &iamdomain.Counters{}, Factor: held[len(held)-1].ID}, 10)
+			return r.estate.lastStart(t), proof(iamdomain.SessionProof{
+				Continues: &iamdomain.Counters{}, Factor: held[len(held)-1].ID})
 		}},
 		{"an invitation", func(t *testing.T) (opened, opened) {
 			r := newSignInRigWith(t, invited)
@@ -104,14 +100,14 @@ func TestEveryWayInStatesWhatItProved(t *testing.T) {
 			if len(r.estate.redemptions) != 1 || r.estate.redemptions[0].Password.ID == "" {
 				t.Fatalf("redeemed %+v, want one password under its own id", r.estate.redemptions)
 			}
-			return r.estate.lastStart(t), landedAt(iamdomain.SessionProof{
-				Password: r.estate.redemptions[0].Password.ID}, 12)
+			return r.estate.lastStart(t), proof(iamdomain.SessionProof{
+				Password: r.estate.redemptions[0].Password.ID})
 		}},
 		{"an invitation through the issuer", func(t *testing.T) (opened, opened) {
 			r := newIssuerRig(t, invited)
 			r.redeemThroughIssuer(t)
-			return r.estate.lastStart(t), landedAt(iamdomain.SessionProof{
-				Issuer: r.blindOf(t, issuerClient, dana), VouchedAt: &iamdomain.Counters{}}, 12)
+			return r.estate.lastStart(t), proof(iamdomain.SessionProof{
+				Issuer: r.blindOf(t, issuerClient, dana), VouchedAt: &iamdomain.Counters{}})
 		}},
 		{"the issuer", func(t *testing.T) (opened, opened) {
 			r := newIssuerRig(t, nil)
@@ -139,9 +135,6 @@ func TestEveryWayInStatesWhatItProved(t *testing.T) {
 			got, want := tc.does(t)
 			if !reflect.DeepEqual(got.Proof, want.Proof) {
 				t.Errorf("the session states %+v, want %+v", got.Proof, want.Proof)
-			}
-			if got.After != want.After {
-				t.Errorf("the session waits for %v, want %v", got.After, want.After)
 			}
 		})
 	}
@@ -277,15 +270,21 @@ func TestOneInvitationSubmittedTwiceAtOnceSignsOneIn(t *testing.T) {
 	})
 }
 
-// AN ISSUER'S WORD HOLDS WHERE IT WAS GIVEN, however long the browser holds it:
-// signed out everywhere, or every session invalidated, between the issuer's
-// answer and the session it was to open, the sign-in is the generic refusal,
-// counted, with no session and no cookie. Mutation: state the counters read as
-// the session opens, or judge the link alone, and every row signs in.
+// AN ISSUER'S WORD HOLDS WHERE IT WAS GIVEN, and what ends a person's sessions
+// ends it too: the generic refusal, counted, with no session and no cookie, and
+// a code presented beside it not used up where it was over already. Mutations:
+// state the counters read as the session opens; spend the code first.
 func TestAnIssuersWordHoldsWhereItWasGiven(t *testing.T) {
 	t.Parallel()
 	signedOut := func(e *estate) { e.counters.Epoch++ }
 	invalidated := func(e *estate) { e.counters.Generation++ }
+	unlinked := func(e *estate) { e.links = nil }
+	relinked := func(e *estate) {
+		e.person.ID = "0192f00d-0000-7000-8000-0000000000cc"
+		for blind := range e.links {
+			e.links[blind] = e.person.ID
+		}
+	}
 	heldForACode := func(since func(*estate)) func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string) {
 		return func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string) {
 			r := factorRig(t, config.IssuerFactorEveryone, false)
@@ -294,6 +293,9 @@ func TestAnIssuersWordHoldsWhereItWasGiven(t *testing.T) {
 			since(r.estate)
 			r.estate.mu.Unlock()
 			rec := r.presentFactor(t, flight, appCode(t, clock))
+			if len(r.estate.credentialOps) != 0 {
+				t.Error("the code was used up on a sign-in that was over")
+			}
 			return r, rec, codeOf(t, rec)
 		}
 	}
@@ -303,6 +305,15 @@ func TestAnIssuersWordHoldsWhereItWasGiven(t *testing.T) {
 	}{
 		{"held for a code, signed out everywhere", heldForACode(signedOut)},
 		{"held for a code, every session invalidated", heldForACode(invalidated)},
+		{"held for a code, unlinked", heldForACode(unlinked)},
+		{"held for a code, linked to somebody else", heldForACode(relinked)},
+		{"held for a code, signed out as it is recorded", func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string) {
+			r := factorRig(t, config.IssuerFactorEveryone, false)
+			flight := factorFlightOf(r.signIn(t, dana))
+			r.estate.sinceProved = func() { signedOut(r.estate) }
+			rec := r.presentFactor(t, flight, appCode(t, clock))
+			return r, rec, codeOf(t, rec)
+		}},
 		{"a sign-in", func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string) {
 			r := newIssuerRig(t, nil)
 			r.link(t, dana)
@@ -339,8 +350,10 @@ func TestAnIssuersWordHoldsWhereItWasGiven(t *testing.T) {
 // WHAT IS SAVED AND NOT APPLIED HERE YET IS SAID, NOT RETRIED: a redemption has
 // spent its link and an enrolment's factor is held, so "try again" would only
 // be refused. Each is a 202 naming the way on, through the issuer the sign-in
-// screen's own outcome, with no session opened and none closed. Mutation: open
-// the session whatever the write answered.
+// screen's own outcome, with no session opened. A redemption leaves nobody signed
+// in, as it said it would; an enrolment leaves the session it was made from.
+// Mutations: open the session whatever the write answered; leave the held session,
+// or its cookie, after either redemption.
 func TestWhatIsSavedAndNotHereYetNamesTheWayOn(t *testing.T) {
 	t.Parallel()
 	saved := func(t *testing.T, rec *httptest.ResponseRecorder, status, wayOn string) {
@@ -350,30 +363,37 @@ func TestWhatIsSavedAndNotHereYetNamesTheWayOn(t *testing.T) {
 		if rec.Code != http.StatusAccepted || body.Status != status || !strings.Contains(body.Detail, wayOn) {
 			t.Errorf("answered %d %s, want 202 %s naming %q", rec.Code, rec.Body, status, wayOn)
 		}
-		if len(rec.Result().Cookies()) != 0 {
-			t.Errorf("set %v, want the browser's cookies left alone", rec.Result().Cookies())
+	}
+	// signedOut is a browser whose session was ended and its cookie cleared.
+	signedOut := func(t *testing.T, r *issuerRig, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if len(r.estate.closes) != 1 || r.startCount() != 1 {
+			t.Errorf("closed %v with %d sessions opened, want the one it held closed and none opened",
+				r.estate.closes, r.startCount()-1)
+		}
+		if c := cookieOf(rec, session.HostCookieName); c == nil || c.Value != "" || c.MaxAge >= 0 {
+			t.Errorf("the session cookie is %+v, want it cleared", c)
 		}
 	}
 	t.Run("a redemption", func(t *testing.T) {
 		t.Parallel()
 		r := newIssuerRig(t, invited)
 		r.estate.pending = map[string]bool{"Redeem": true}
-		saved(t, r.post(t, "/auth/invite/"+invitationID, `{"secret":"`+invitationSecret+
-			`","login":"dana.lee","name":"Dana Lee","password":"a-perfectly-fine-passphrase"}`, ""),
-			"joined", "Sign in with the password you chose")
-		if r.startCount() != 0 {
-			t.Errorf("opened %d sessions on it", r.startCount())
-		}
+		rec := r.post(t, "/auth/invite/"+invitationID, `{"secret":"`+invitationSecret+
+			`","login":"dana.lee","name":"Dana Lee","password":"a-perfectly-fine-passphrase"}`,
+			r.issuerSession(t, false, false, clock))
+		saved(t, rec, "joined", "Sign in with the password you chose")
+		signedOut(t, r, rec)
 	})
 	t.Run("a redemption through the issuer", func(t *testing.T) {
 		t.Parallel()
 		r := newIssuerRig(t, invited)
 		r.estate.pending = map[string]bool{"Redeem": true}
-		screen, outcome := landedOn(t, r.redeemThroughIssuer(t))
-		if screen != "/dashboard#/login" || outcome != "issuer_joined" || r.startCount() != 0 {
-			t.Errorf("landed on %q naming %q with %d sessions, want the sign-in naming issuer_joined",
-				screen, outcome, r.startCount())
+		rec := r.redeemThroughIssuerIn(t, r.issuerSession(t, false, false, clock))
+		if screen, outcome := landedOn(t, rec); screen != "/dashboard#/login" || outcome != "issuer_joined" {
+			t.Errorf("landed on %q naming %q, want the sign-in naming issuer_joined", screen, outcome)
 		}
+		signedOut(t, r, rec)
 	})
 	t.Run("an enrolment", func(t *testing.T) {
 		t.Parallel()
@@ -382,7 +402,11 @@ func TestWhatIsSavedAndNotHereYetNamesTheWayOn(t *testing.T) {
 		restricted := r.issuerSession(t, false, true, clock)
 		r.estate.pending = map[string]bool{"SetCredentials": true}
 		before := r.startCount()
-		saved(t, r.post(t, "/auth/totp", enrolmentBody(t), restricted), "enrolled", "Sign in again with a code")
+		rec := r.post(t, "/auth/totp", enrolmentBody(t), restricted)
+		saved(t, rec, "enrolled", "Sign in again with a code")
+		if len(rec.Result().Cookies()) != 0 {
+			t.Errorf("set %v, want the browser's cookies left alone", rec.Result().Cookies())
+		}
 		if r.startCount() != before || len(r.estate.closes) != 0 {
 			t.Errorf("opened %d sessions and closed %v, want neither", r.startCount()-before, r.estate.closes)
 		}
@@ -492,13 +516,19 @@ func TestARightCodeRefusedForItsPersonClimbsNoCurveOfTheirs(t *testing.T) {
 // and answers the callback's response.
 func (r *issuerRig) redeemThroughIssuer(t *testing.T) *httptest.ResponseRecorder {
 	t.Helper()
+	return r.redeemThroughIssuerIn(t, "")
+}
+
+// redeemThroughIssuerIn is redeemThroughIssuer in a browser holding cookie.
+func (r *issuerRig) redeemThroughIssuerIn(t *testing.T, cookie string) *httptest.ResponseRecorder {
+	t.Helper()
 	where, flight := r.start(t, auth.PathAuthOIDCStart, `{"invitation":{"id":"`+
-		invitationID+`","secret":"`+invitationSecret+`","login":"dana.lee","name":"Dana Lee"}}`, "")
+		invitationID+`","secret":"`+invitationSecret+`","login":"dana.lee","name":"Dana Lee"}}`, cookie)
 	back, err := r.issuer.Authorize(where, dana)
 	if err != nil {
 		t.Fatalf("authorize: %v", err)
 	}
-	return r.returned(t, url.Values{"code": {back.Code}, "state": {back.State}}, flight, "")
+	return r.returned(t, url.Values{"code": {back.Code}, "state": {back.State}}, flight, cookie)
 }
 
 // enrolmentBody is an enrolment's second leg: a fresh seed and its code.

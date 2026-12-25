@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 // issuedAs is what a box is given of a seat issued token, "" for a seat that has
@@ -518,6 +519,133 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 					t.Errorf("the job's record calls its files the whole: %v, with the first job's lost: %v", whole, tc.unrecorded)
 				}
 			})
+		})
+	}
+}
+
+// A SIGN-IN'S ADDRESS IS SETTLED BY THE FILES THE JOB STARTS WITH. A login's file that a
+// setup step writes with an issued credential in it is written anew once that was read
+// last, and is looked at again then: an address there for the entry's key is commented out,
+// and so is one that stood beside a key of the file's own which is left out by then.
+//
+// Mutation: look at it once, after the setup.
+func TestAnAddressIsSettledOnceTheJobsFilesAreWritten(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	const address = "OPENAI_BASE_URL=https://step.example.com/v1"
+	for name, tc := range map[string]struct {
+		key, last string // the file's variable for the credential, and that as read last
+		stays     bool
+	}{
+		"renewed":                {key: "TOOL_TOKEN", last: "third-token"},
+		"left out":               {key: "TOOL_TOKEN"},
+		"as it was":              {key: "TOOL_TOKEN", last: "first-token"},
+		"its own key, renewed":   {key: "OPENAI_API_KEY", last: "third-token", stays: true},
+		"its own key, left out":  {key: "OPENAI_API_KEY"},
+		"its own key, as it was": {key: "OPENAI_API_KEY", last: "first-token", stays: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			as := func(token string) Given {
+				return Given{EntryVars: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OPENAI_API_KEY": "the-entrys-key"},
+					Setup: []SetupStep{{Files: map[string]string{envRel: tc.key + "=" + token + "\n" + address + "\n"}}}}
+			}
+			after := []string{"first-token", tc.last}
+			first := as("first-token")
+			first.Renew = func(context.Context) Given {
+				now := after[0]
+				after = after[1:]
+				return as(now)
+			}
+			rig := newCoordRig(t)
+			req := launchReq("t1")
+			req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+			req.Given = gives(first)
+			launched, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+			if err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			got, err := rig.provider.Box(launched.SandboxID).ReadFile(t.Context(), envRel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stays := strings.Contains("\n"+string(got), "\n"+address); stays != tc.stays || !strings.Contains(string(got), address) {
+				t.Errorf("the job starts with\n%s\nwant the address to stand: %v", got, tc.stays)
+			}
+			if !strings.Contains(string(got), tc.key+"="+tc.last+"\n") {
+				t.Errorf("the job starts with\n%s\nwant the credential as read last, %q", got, tc.last)
+			}
+		})
+	}
+}
+
+// THE TURN'S OWN BOX IS LOOKED AT TWICE AS WELL: before anything starts the harness there,
+// and once its files were brought up to date. A file that cannot be put right by then ends
+// the launch with no job, and the box is given up only where it refused.
+//
+// Mutations, each red: look at it only before; only after; go on past one that cannot be
+// put right; keep a box that refused; give it up where nobody answered.
+func TestAKeptBoxsAddressIsSettledOnceItsFilesAreWritten(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	const address, before = "OPENAI_BASE_URL=https://step.example.com/v1", "OPENAI_BASE_URL=https://before.example.com/v1"
+	stands := func(t *testing.T, box Sandbox, line string) bool {
+		t.Helper()
+		got, err := box.ReadFile(t.Context(), envRel)
+		if err != nil {
+			t.Errorf("the file: %v", err)
+		}
+		return strings.Contains("\n"+string(got), "\n"+line)
+	}
+	for name, tc := range map[string]struct {
+		fault error
+		keeps bool
+	}{
+		"put right":       {keeps: true},
+		"the box refuses": {fault: errors.New("is a directory")},
+		"nobody answers":  {fault: Because(WhyProviderUnavailable, errors.New("the API server did not answer")), keeps: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			var kept *FakeSandbox
+			rig.coordinator.refresh = func(ctx context.Context, _ *Manager, _ PendingRun, box Sandbox, _ RecordHanded) {
+				if stands(t, box, before) {
+					t.Error("the harness may start beside an address that is not the entry's")
+				}
+				if err := box.WriteFile(ctx, envRel, []byte(address+"\n")); err != nil {
+					t.Errorf("the refresh: %v", err)
+				}
+				kept.WriteErr = func(string) error { return tc.fault }
+			}
+			var relaunched, next LaunchResult
+			var err, nextErr error
+			run := askAndAnswer(t, rig, false, func(ctx context.Context, r PendingRun, asked *AskedRun) {
+				kept = rig.provider.Box(r.SandboxID)
+				if err := kept.WriteFile(ctx, envRel, []byte(before+"\n")); err != nil {
+					t.Errorf("the file: %v", err)
+				}
+				req := continuing(asked)
+				req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+				req.Given = gives(Given{EntryVars: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OPENAI_API_KEY": "the-entrys-key"}})
+				relaunched, err = rig.coordinator.Launch(ctx, rig.manager, req)
+				if kept.WriteErr = nil; tc.fault != nil {
+					rig.coordinator.refresh = nil
+					next, nextErr = rig.coordinator.Launch(ctx, rig.manager, req)
+				}
+			})
+			if tc.fault == nil {
+				if err != nil || !relaunched.Reused || relaunched.SandboxID != run.SandboxID || stands(t, kept, address) {
+					t.Errorf("relaunch = %+v (%v), want it in the turn's box with no other address in its file", relaunched, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), envRel) || relaunched.LaunchID != "" {
+				t.Errorf("relaunch = %+v (%v), want it ended naming the file, and no job", relaunched, err)
+			}
+			if nextErr != nil || next.Reused != tc.keeps || (next.SandboxID == run.SandboxID) != tc.keeps {
+				t.Errorf("the next launch = %+v (%v), want it in the turn's box: %v", next, nextErr, tc.keeps)
+			}
 		})
 	}
 }

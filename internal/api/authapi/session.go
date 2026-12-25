@@ -307,6 +307,14 @@ func (s *Service) endEveryHeld(r *http.Request,
 	return end
 }
 
+// leaveHeld signs this browser out of what it holds, for a redemption that landed
+// and opened no session here: joining signs whoever is here out, and nobody else's
+// session is what the person who joined goes on in.
+func (s *Service) leaveHeld(w http.ResponseWriter, r *http.Request) {
+	s.endEveryHeld(r, s.replacing)
+	s.clearSession(w)
+}
+
 // replacing is whom a sign-in closes the session it replaces through: this
 // node's own writer ([Ender] says why).
 func (s *Service) replacing(r *http.Request, lineage string) Ender {

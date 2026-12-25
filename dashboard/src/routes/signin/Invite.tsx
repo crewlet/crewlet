@@ -49,7 +49,7 @@
  * # A browser already signed in is told so
  *
  * The view names the login this browser's session is signed in as, and
- * redeeming ends that session before the new one opens — so the form says
+ * redeeming ends that session once it has landed — so the form says
  * both before Join is pressed. It switched a browser from one person to
  * another with no word, and left the first person's session live on the
  * engine for its whole deadline.

@@ -115,8 +115,8 @@ const (
 // Every failure (unknown login, wrong password, suspended or removed person,
 // bad second factor) answers [httpjson.CodeSignInRefused] with a 401 after one
 // derivation, distinguishable only in this node's log; the package doc says why
-// both halves are needed. Where a password can't be checked here, every one but
-// the second factor's is [Service.refuseUnchecked]'s 503 instead.
+// both halves are needed. Where a password can't be checked here, every one short
+// of a right password is [Service.refuseUnchecked]'s 503 instead.
 func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	source := s.sourceOf(r)
 
@@ -723,10 +723,8 @@ type signIn struct {
 	method types.SignInMethod
 	factor types.SecondFactor
 
-	// proof is what was proved, which the session's record is judged on, and
-	// after where the write that made it landed ([iamdomain.SessionStart.After]).
+	// proof is what was proved, which the session's record is judged on.
 	proof iamdomain.SessionProof
-	after statelog.Position
 
 	// stepUp marks a signed-in person confirming who they are again, which
 	// announces itself as a step-up rather than as a fresh sign-in; replaces
@@ -942,7 +940,6 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		Lineage: lineage.String(), Person: held.ID,
 		AbsoluteExpiresAt: expires,
 		Proof:             how.proof,
-		After:             how.after,
 		// EVERY PATH HERE IS A PROOF — a password and its second factor,
 		// an invitation, a step-up — so the session
 		// is fresh from the instant it was proved, and a step-up surface
