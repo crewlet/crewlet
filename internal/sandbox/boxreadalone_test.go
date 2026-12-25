@@ -409,6 +409,96 @@ func TestALostRunsSilentHostIsAskedAgainUntilItsGrace(t *testing.T) {
 	})
 }
 
+// A HOST IS SILENT FROM ITS LAST WORD ON, not from the start of a read it was heard to
+// make for longer than the host grace: a link cut once at that read's end is asked
+// again. A stop's, a loss's and a relaunch's passes' reads count alike.
+//
+// Mutation: count from the ask's start whatever was heard, and each is given up at once.
+func TestAHostIsSilentFromItsLastWordOn(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		const long = DefaultHostGrace + time.Minute
+		// afterLong is a host heard for long, then silent.
+		afterLong := func(rig *coordRig) *boxAsks {
+			asks := &boxAsks{}
+			asks.during = func() {
+				rig.now = rig.now.Add(long)
+				asks.answer(Result{}, HostHeard(errHostSilent, rig.now))
+			}
+			return asks
+		}
+
+		stopped := newCoordRig(t)
+		asks := afterLong(stopped)
+		stopped.onNode(t, "node-b", asks, &nudges{})
+		stopped.launchedBy("t1", "node-a")
+		stopped.stop(t)
+		stopped.fireRetries()
+		if !stopIsKept(t, stopped, stopped.accountant) {
+			t.Error("a stop's read was given up with its host silent a moment")
+		}
+		asks.during = nil
+		asks.answer(Result{Text: "halfway", InputTokens: 4000}, nil)
+		stopped.fireRetries()
+		if got := stopped.accountant.total(); got != 4000 {
+			t.Errorf("the stop asked again charged %d tokens, want the 4000 its host read", got)
+		}
+
+		lost, _, _ := keepingRig(t)
+		lost.onNode(t, "node-b", afterLong(lost), &nudges{})
+		launched := lost.launchedBy("t1", "node-a")
+		lost.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
+		lost.coordinator.finish(t.Context(), lost.get("t1"), ending{fence: fenceOf(launched),
+			note: &failureNote{reason: "engine_restarted", detail: "the engine that ran the job restarted"}})
+		lost.fireRetries() // the ending's own frame asks no other node
+		if _, found, _ := lost.pending.Get(t.Context(), "t1"); !found {
+			t.Error("a lost run's box was given up with its host silent a moment")
+		}
+
+		passes := newCoordRig(t)
+		passes.onNode(t, "node-b", afterLong(passes), nil)
+		run, asked := passes.launchedBy("t1", "node-a"), passes.now
+		passes.now = passes.now.Add(long)
+		if passes.coordinator.passesGivenUp(run, asked, HostHeard(errHostSilent, passes.now)) {
+			t.Error("a relaunch's passes were given up with their host silent a moment")
+		}
+	})
+}
+
+// WHAT MOVES A HOST'S SILENCE ([silence.after]): its word while it is asked, and never
+// its word that its store says nothing, which would keep such a host for ever.
+//
+// Mutation: let a store's silence move, or drop a word heard before an ask this node
+// could not finish, and a case goes red.
+func TestOnlyAHostsWordMovesItsSilence(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	at := func(minutes int) time.Time { return start.Add(time.Duration(minutes) * time.Minute) }
+	for name, tc := range map[string]struct {
+		since time.Time // of the same read, zero for none yet
+		err   error     // of an ask started at minute 10
+		want  time.Time
+	}{
+		"first, nothing heard":                 {time.Time{}, errHostSilent, at(10)},
+		"first, heard":                         {time.Time{}, HostHeard(errHostSilent, at(26)), at(26)},
+		"first, its store silent":              {time.Time{}, HostHeard(ErrStoreSilent, at(26)), at(26)},
+		"first, not asked":                     {time.Time{}, HostHeard(ErrBoxNotAsked, at(26)), time.Time{}},
+		"again, nothing heard":                 {at(5), errHostSilent, at(5)},
+		"again, heard":                         {at(5), HostHeard(errHostSilent, at(26)), at(26)},
+		"again, its store still silent":        {at(5), HostHeard(ErrStoreSilent, at(26)), at(5)},
+		"again, heard, then this node cut off": {at(5), HostHeard(ErrBoxNotAsked, at(26)), at(26)},
+		"again, busy":                          {at(5), ErrBoxHostBusy, time.Time{}},
+	} {
+		s := silence{}
+		if !tc.since.IsZero() {
+			s = silence{read: "e1", since: tc.since}
+		}
+		if got := s.after("e1", at(10), tc.err); !got.Equal(tc.want) {
+			t.Errorf("%s: silent since %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
 // rowNow is a store whose rows read as now makes them.
 type rowNow struct {
 	PendingStore

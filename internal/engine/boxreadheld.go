@@ -23,11 +23,12 @@ import (
 // boxReadCheckEvery is how often a waiting asker checks, and boxReadMisses how
 // many checks in a row must find the read gone before it stops waiting.
 //
-// 45 SECONDS IN ALL, past any ordinary reconnect: a broker's client and a route
-// between two brokers each try again every second, and a client of this process's
-// own broker that found none for 30 seconds stops its node. A machine that lost
-// its power is noticed by its broker's peers after 90 seconds at most (a route's
-// ping every 30, two unanswered), and the misses count from there.
+// THREE MISSES SPAN 30 TO 45 SECONDS, by when in the first interval the host went,
+// past any ordinary reconnect: a broker's client and a route between two brokers
+// each try again every second. A read ended early is asked again. A machine that
+// lost its power is noticed by its broker's peers after 90 seconds at most, a
+// satellite's after six minutes (a route's ping every 30 seconds, a leaf's every
+// two minutes, two unanswered), and the misses count from there.
 const (
 	boxReadCheckEvery = 15 * time.Second
 	boxReadMisses     = 3
@@ -127,47 +128,57 @@ func (b *boxReads) answerHeld(_ context.Context, raw []byte) ([]byte, error) {
 // errBoxReadGone ends an ask whose host no longer has the read in hand.
 var errBoxReadGone = errors.New("engine: the box's host no longer has the read in hand")
 
+// errReadUnsaid is a check that brought no word of the read.
+var errReadUnsaid = errors.New("engine: no word of whether the box's host has the read in hand")
+
 // watchRead ends the ask for read id of node, with [errBoxReadGone], once
-// [boxReadMisses] checks in a row found it gone. It returns once ctx has ended.
+// [boxReadMisses] checks in a row found it gone. It returns once ctx has ended, with
+// when the host last said it had the read, zero where it never did.
 //
 // ONLY A CHECK THAT SAYS SO IS A MISS. One that goes unanswered is none: the
 // host's answer to the read itself may be crossing a slow link in front of it.
-func (b *boxReads) watchRead(ctx context.Context, node, id string, end context.CancelCauseFunc) {
+func (b *boxReads) watchRead(ctx context.Context, node, id string, end context.CancelCauseFunc) (heard time.Time) {
 	tick := time.NewTicker(boxReadCheckEvery)
 	defer tick.Stop()
-	for misses := 0; ; {
+	for misses := 0; misses < boxReadMisses; {
 		select {
 		case <-ctx.Done():
-			return
+			return heard
 		case <-tick.C:
 		}
-		if misses++; !b.readGone(ctx, node, id) {
+		switch held, err := b.readHeld(ctx, node, id); {
+		case err != nil:
 			misses = 0
-		}
-		if misses == boxReadMisses {
-			end(errBoxReadGone)
-			return
+		case held:
+			misses, heard = 0, b.now()
+		default:
+			misses++
 		}
 	}
+	end(errBoxReadGone)
+	return heard
 }
 
-// readGone reports whether read id is known to be in nobody's hands at node: its
-// process says so, or the broker has nobody there to ask.
-func (b *boxReads) readGone(ctx context.Context, node, id string) bool {
+// readHeld reports whether node has read id in hand: no where its process says so or
+// the broker has nobody there to ask, and an error where nothing says either.
+func (b *boxReads) readHeld(ctx context.Context, node, id string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, boxReadCheckEvery)
 	defer cancel()
 	req := boxReadHeldRequest{ID: signedask.NewID(), Deadline: b.now().Add(boxReadCheckEvery), Node: node, Read: id}
 	sealed, err := b.heldWire.SealRequest(req)
 	if err != nil {
-		return false
+		return false, err
 	}
 	replies, err := b.queue.Ask(ctx, boxReadHeldSubject(node), sealed, 1)
 	if err != nil {
-		return false // THIS NODE could not ask, which says nothing of the host.
+		return false, err // THIS NODE could not ask, which says nothing of the host.
 	}
 	if len(replies) == 0 {
-		return ctx.Err() == nil // Nobody serves it: an ask with a listener waits.
+		return false, ctx.Err() // Nobody serves it: an ask with a listener waits.
 	}
 	rep, why, err := b.heldWire.OpenReply(replies[0], req.ID)
-	return err == nil && why == "" && rep.Node == node && !rep.Held
+	if err != nil || why != "" || rep.Node != node {
+		return false, errReadUnsaid
+	}
+	return rep.Held, nil
 }

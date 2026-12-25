@@ -277,7 +277,9 @@ bound holds, judged as each such ask returns (`Coordinator.hostGivenUp`):
 
 - ONE CLOCK: this node has heard nothing from the host for the host grace, by
   its own clock, since the START of its first ask under this ending that
-  reached the broker and came back with nothing (`Coordinator.hostSilence`).
+  reached the broker and came back with nothing, or since the host last said, in
+  an ask, that it had the read in hand (`Coordinator.hostSilence`): a read may
+  outlast the grace.
   The silence is kept on the stop's retry series (`answerRetry.silent`), keyed
   by the ending. A host that answered busy (`sandbox.ErrBoxHostBusy`) is there,
   and the silence is cleared; an ask this node could not make
@@ -376,12 +378,16 @@ own drain.
   (`Coordinator.LeavePeerReads`): the claim goes back uncounted before the seat
   does. A relaunch's read of its last job's passes is asked by nobody again and
   the drain waits for its turn, so it isn't cut.
+- A HOST'S STORE IS NOT HEARD BY A YES: a host whose store alone is silent is
+  given up on the first bound of the amendment above however often it says yes.
 - A LOST RUN'S LAST READ KEEPS A SILENT HOST AS A STOP'S DOES, until either bound
   of the amendment above: the reclaim behind it deletes the session, and a silent
   host is now heard of within a minute.
 
-**Mixed builds.** A read between a node with this rule and one without is not
-answered; each is asked again once both run it.
+**Mixed builds.** A host without this rule serves neither subject, so it is
+silent to an asker with it: a collection is asked again until the host is updated,
+and a stop's, a loss's and a frame's passes' reads are given up after the host
+grace.
 
 **Why the asker doesn't go by whether the node is there.** A node that came back
 at once is, and knows nothing of the read.

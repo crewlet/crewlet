@@ -109,9 +109,19 @@ var runnerThreadTraits = sync.OnceValue(func() map[string]sandbox.ThreadTraits {
 })
 
 // ReadBox asks the node whose host run's box is on to read it back — see
-// [sandbox.BoxReader].
+// [sandbox.BoxReader] — a failure saying when that host was last heard
+// ([sandbox.HostHeard]).
 func (b *boxReads) ReadBox(ctx context.Context, run sandbox.PendingRun,
 	read sandbox.BoxRead) (sandbox.Result, bool, error) {
+
+	result, ended, heard, err := b.askHost(ctx, run, read)
+	return result, ended, sandbox.HostHeard(err, heard)
+}
+
+// askHost is [boxReads.ReadBox]'s ask, and when the host last said, while it was
+// asked, that it had the read in hand: zero where it did not.
+func (b *boxReads) askHost(ctx context.Context, run sandbox.PendingRun,
+	read sandbox.BoxRead) (result sandbox.Result, ended bool, heard time.Time, err error) {
 
 	// THE ASKER CARRIES ITS OWN REMAINING WAIT, the budget or its context's
 	// where that ends sooner, so the host's share is of what this asker will
@@ -126,7 +136,7 @@ func (b *boxReads) ReadBox(ctx context.Context, run sandbox.PendingRun,
 	if wait < time.Millisecond {
 		// NOTHING LEFT TO ASK WITH: a request carrying no wait is one every
 		// host refuses, so it never crosses.
-		return sandbox.Result{}, false, fmt.Errorf("%w: %s, with no time left to ask",
+		return sandbox.Result{}, false, heard, fmt.Errorf("%w: %s, with no time left to ask",
 			sandbox.ErrBoxNotAsked, run.LaunchNode)
 	}
 	req := sandbox.BoxReadRequest{
@@ -137,13 +147,13 @@ func (b *boxReads) ReadBox(ctx context.Context, run sandbox.PendingRun,
 	}
 	sealed, err := b.wire.SealRequest(req)
 	if err != nil {
-		return sandbox.Result{}, false, err
+		return sandbox.Result{}, false, heard, err
 	}
 	waiting, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	askCtx, end := context.WithCancelCause(waiting)
 	var watching sync.WaitGroup
-	watching.Go(func() { b.watchRead(askCtx, run.LaunchNode, req.ID, end) })
+	watching.Go(func() { heard = b.watchRead(askCtx, run.LaunchNode, req.ID, end) })
 	replies, err := b.queue.Ask(askCtx, boxReadSubject(run.LaunchNode), sealed, 1)
 	gone, unserved := errors.Is(context.Cause(askCtx), errBoxReadGone), askCtx.Err() == nil
 	end(nil)
@@ -151,7 +161,7 @@ func (b *boxReads) ReadBox(ctx context.Context, run sandbox.PendingRun,
 	if err != nil {
 		// THIS NODE COULD NOT ASK: no evidence about the box, and none about
 		// its host, handled as a host that did not answer.
-		return sandbox.Result{}, false, fmt.Errorf("%w: asking %s: %w",
+		return sandbox.Result{}, false, heard, fmt.Errorf("%w: asking %s: %w",
 			sandbox.ErrBoxNotAsked, run.LaunchNode, err)
 	}
 	for _, body := range replies {
@@ -169,19 +179,19 @@ func (b *boxReads) ReadBox(ctx context.Context, run sandbox.PendingRun,
 			continue
 		}
 		if err := rep.Err(); err != nil {
-			return sandbox.Result{}, false, err
+			return sandbox.Result{}, false, heard, err
 		}
-		return *rep.Result, rep.Ended, nil
+		return *rep.Result, rep.Ended, heard, nil
 	}
 	switch {
 	case gone:
-		return sandbox.Result{}, false, fmt.Errorf("%w: %s no longer has the read in hand: it stopped or "+
+		return sandbox.Result{}, false, heard, fmt.Errorf("%w: %s no longer has the read in hand: it stopped or "+
 			"restarted, or its broker lost it", sandbox.ErrBoxHostSilent, run.LaunchNode)
 	case unserved && len(replies) == 0:
-		return sandbox.Result{}, false, fmt.Errorf("%w: no process of %s serves the reads of its boxes",
+		return sandbox.Result{}, false, heard, fmt.Errorf("%w: no process of %s serves the reads of its boxes",
 			sandbox.ErrBoxHostSilent, run.LaunchNode)
 	}
-	return sandbox.Result{}, false, fmt.Errorf("%w: %s, within %v", sandbox.ErrBoxHostSilent,
+	return sandbox.Result{}, false, heard, fmt.Errorf("%w: %s, within %v", sandbox.ErrBoxHostSilent,
 		run.LaunchNode, wait)
 }
 

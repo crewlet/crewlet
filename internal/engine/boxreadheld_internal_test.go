@@ -33,8 +33,11 @@ func serveChecks(t *testing.T, q *queuemem.Queue, node string, answer queue.Answ
 // host keeps its whole budget, and so does one whose checks go unanswered: its
 // answer may be crossing a slow link ahead of them.
 //
+// Its failure says when the host was last heard ([sandbox.LastHeard]).
+//
 // Mutations, each red: ask on a subject every node serves; never check; stop at
-// the first no; take an unanswered check for a no; answer yes whatever is in hand.
+// the first no; take an unanswered check for a no; answer yes whatever is in hand;
+// drop the last yes.
 func TestAReadWaitsOnlyWhileItsHostHasItInHand(t *testing.T) {
 	t.Parallel()
 	const budget = time.Hour
@@ -43,11 +46,26 @@ func TestAReadWaitsOnlyWhileItsHostHasItInHand(t *testing.T) {
 		// serves has q serve node-c, whose reads never end before release does.
 		serves func(t *testing.T, q *queuemem.Queue, release <-chan struct{})
 		want   time.Duration
+		heard  time.Duration // into the ask, zero for never
 	}{
-		"gone before the ask": {func(*testing.T, *queuemem.Queue, <-chan struct{}) {}, 0},
+		"gone before the ask": {func(*testing.T, *queuemem.Queue, <-chan struct{}) {}, 0, 0},
+		"gone sixteen minutes into it": {func(t *testing.T, q *queuemem.Queue, release <-chan struct{}) {
+			serveSilentReads(t, q, release)
+			host, err := newBoxReads(hostRing, "node-c", nil, func() *sandbox.Coordinator { return nil },
+				signedasktest.Uncounted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			went := time.Now().Add(16 * time.Minute)
+			serveChecks(t, q, "node-c", func(_ context.Context, raw []byte) ([]byte, error) {
+				check := host.heldWire.Admit(raw, host.heldTaken, time.Now()).Request
+				return host.heldWire.SealReply(boxReadHeldReply{Request: check.ID, Node: "node-c",
+					Held: !time.Now().After(went)})
+			})
+		}, 16*time.Minute + spent, 16 * time.Minute},
 		"gone during it": {func(t *testing.T, q *queuemem.Queue, release <-chan struct{}) {
 			serveSilentReads(t, q, release)
-		}, spent},
+		}, spent, 0},
 		"restarted during it": {func(t *testing.T, q *queuemem.Queue, release <-chan struct{}) {
 			serveSilentReads(t, q, release)
 			again, err := newBoxReads(hostRing, "node-c", nil, func() *sandbox.Coordinator { return nil },
@@ -56,14 +74,14 @@ func TestAReadWaitsOnlyWhileItsHostHasItInHand(t *testing.T) {
 				t.Fatal(err)
 			}
 			serveChecks(t, q, "node-c", again.answerHeld)
-		}, spent},
+		}, spent, 0},
 		"its checks unanswered": {func(t *testing.T, q *queuemem.Queue, release <-chan struct{}) {
 			serveSilentReads(t, q, release)
 			serveChecks(t, q, "node-c", func(context.Context, []byte) ([]byte, error) {
 				<-release
 				return nil, errors.New("too late")
 			})
-		}, budget},
+		}, budget, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -87,6 +105,13 @@ func TestAReadWaitsOnlyWhileItsHostHasItInHand(t *testing.T) {
 				}
 				if waited := time.Since(asked); waited != tc.want {
 					t.Errorf("the asker waited %v, want %v", waited, tc.want)
+				}
+				var heard time.Duration
+				if at := sandbox.LastHeard(err); !at.IsZero() {
+					heard = at.Sub(asked)
+				}
+				if heard != tc.heard {
+					t.Errorf("the host was last heard %v into the ask, want %v", heard, tc.heard)
 				}
 			})
 		})
@@ -163,12 +188,12 @@ func TestOnlyTheHostsOwnWordSaysAReadIsGone(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		_, a, b, broker := hostFleetOn(t)
-		if !b.reads.readGone(t.Context(), "node-a", "never-taken") {
-			t.Error("node-a's no is not heard")
+		if held, err := b.reads.readHeld(t.Context(), "node-a", "never-taken"); held || err != nil {
+			t.Errorf("node-a's no is heard as %v, %v", held, err)
 		}
 		a.reads.inHand.hold(t.Context(), "taken")
-		if b.reads.readGone(t.Context(), "node-a", "taken") {
-			t.Error("a read node-a has in hand is said to be gone")
+		if held, err := b.reads.readHeld(t.Context(), "node-a", "taken"); !held || err != nil {
+			t.Errorf("a read node-a has in hand is said to be held %v, %v", held, err)
 		}
 		if _, err := a.reads.answerHeld(t.Context(), []byte(`{"read":"taken"}`)); err == nil {
 			t.Error("node-a answered an unsigned check")
@@ -187,7 +212,7 @@ func TestOnlyTheHostsOwnWordSaysAReadIsGone(t *testing.T) {
 		}
 		// NODE-C'S CHECKS REACH NODE-A.
 		serveChecks(t, q, "node-c", a.reads.answerHeld)
-		if b.reads.readGone(t.Context(), "node-c", "never-taken") {
+		if _, err := b.reads.readHeld(t.Context(), "node-c", "never-taken"); err == nil {
 			t.Error("node-a's answer to a check of node-c is taken for node-c's")
 		}
 		// A LIAR ON THE BROKER, holding the fleet's key or not, is not node-d.
@@ -199,8 +224,8 @@ func TestOnlyTheHostsOwnWordSaysAReadIsGone(t *testing.T) {
 			return []byte(`{"node":"node-e","held":false}`), nil
 		})
 		for _, node := range []string{"node-d", "node-e"} {
-			if b.reads.readGone(t.Context(), node, "never-taken") {
-				t.Errorf("a reply that is not %s's is taken for its no", node)
+			if _, err := b.reads.readHeld(t.Context(), node, "never-taken"); err == nil {
+				t.Errorf("a reply that is not %s's is taken for its word", node)
 			}
 		}
 	})
