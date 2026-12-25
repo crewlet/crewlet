@@ -11,7 +11,8 @@
 // does not fit (failurehold.go, conversationhold.go; ADR-0117); absorbing a
 // wake a completed turn read past (seenthrough.go; ADR-0120); settling a task
 // on its pull request with no turn (changesettle.go; ADR-0121); whether the
-// fleet can spare a node that is told to restart (nodeorder.go; ADR-3395); and
+// fleet can spare a node that is told to restart (nodeorder.go; ADR-3395), and
+// what it hears of one whose engine can't run (failednode.go; ADR-3487); and
 // a remote MCP server's or an integration's OAuth grant, its refresh token
 // sealed, its access token in memory (oauthgrant.go; ADR-0075, ADR-0178).
 //

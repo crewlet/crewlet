@@ -235,13 +235,14 @@ var (
 	oauthSignInValue   = class{bound: coord.MaxOAuthSignInBytes, reply: replyDeciding}
 	grantRequestValue  = class{bound: coord.MaxGrantRequestBytes, reply: replyTerm}
 	usageTotalsValue   = class{bound: coord.MaxUsageTotalsBytes, reply: replyDeciding}
+	nodesAwayValue     = class{bound: coord.MaxNodesAwayBytes, reply: replyDeciding}
 	smallValue         = class{bound: coord.SmallValueBytes, reply: replyTerm}
 
 	// positionsHolding is the positions register's: a class for every key
 	// family it holds, each record's widest within its bound. Every class a
-	// boot reads (a node's row, a floor, a capacity window, an admission) is
-	// small, read at the term, so no boot window moves. No key the store
-	// writes falls to the rest.
+	// boot waits on (a node's row, a floor, a capacity window, an admission) is
+	// small, read at the term, so no boot window moves; its read of the nodes
+	// away has a window of its own. No key the store writes falls to the rest.
 	positionsHolding = holding{classes: []keyClass{
 		{keys: coord.DocumentFilter(coord.MCPListingClass), class: mcpListingValue},
 		{keys: coord.DocumentFilter(coord.MCPDefinitionClass), class: mcpDefinitionValue},
@@ -291,7 +292,7 @@ var (
 		{keys: coord.DocumentFilter(coord.CompanyExportClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.GoogleIdentityClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.OperatorLimitsClass), class: smallValue},
-		{keys: coord.DocumentFilter(coord.NodesAwayClass), class: smallValue},
+		{keys: coord.DocumentFilter(coord.NodesAwayClass), class: nodesAwayValue},
 		{keys: coord.DocumentFilter(coord.UsageTotalsClass), class: usageTotalsValue},
 	}, rest: smallValue}
 

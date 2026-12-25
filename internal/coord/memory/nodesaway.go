@@ -19,7 +19,7 @@ func (f *Fleet) SetNodesAway(_ context.Context, a coord.NodesAway) (coord.NodesA
 	if err := a.Validate(); err != nil {
 		return coord.NodesAway{}, false, err
 	}
-	if err := holdRecord(coord.NodesAwayKey(), a, coord.SmallValueBytes); err != nil {
+	if err := holdRecord(coord.NodesAwayKey(), a, coord.MaxNodesAwayBytes); err != nil {
 		return coord.NodesAway{}, false, err
 	}
 	f.mu.Lock()
