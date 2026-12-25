@@ -35,10 +35,9 @@ import (
 // ErrLeaderless is a page a member answered from its own copy while its group
 // had no leader — a stream's info is the leader's EXCEPT then
 // (server/jetstream_api.go, jsStreamInfoRequest), and a member that had not
-// applied the last writes names less than the quorum holds. Refused rather
-// than taken: a listing during an election is not one, and its caller treats
-// it as a store that did not answer, or waits the election out
-// ([LeaderlessInfo]).
+// applied the last writes names less than the quorum holds. Never taken: the
+// read asks again as after a member's refusal ([Leader.answerTo]), and ends so only
+// where its bound ends first ([LeaderlessInfo]).
 var ErrLeaderless = errors.New("jsapi: a member answered from its own copy while " +
 	"its group had no leader, which can name less than the quorum holds")
 
@@ -97,44 +96,57 @@ func requesterOf(js jetstream.JetStream) requester {
 func ask(ctx context.Context, conn requester, subject string, req []byte,
 	arrival, bound time.Duration) (*nats.Msg, error) {
 
-	reply, _, err := askWith(ctx, conn, subject, req, jsprovision.Clustered(false).Timing().Arriving(arrival),
-		bound)
-	return reply, err
+	a, err := askWith(ctx, conn, subject, req, jsprovision.Clustered(false).Timing().Arriving(arrival),
+		bound, whole)
+	return a.v, err
+}
+
+// whole reads a reply as it is.
+func whole(reply *nats.Msg) (*nats.Msg, error) { return reply, nil }
+
+// answer is what a request's first reply reads as, and how long that request took
+// to be answered: its own round trip, never the time the requests before it were
+// asked for — a page whose first request a member dropped and whose second was
+// answered at once is a page the leader answers at once. heard is whether it was
+// answered by a leader, if only to refuse.
+type answer[T any] struct {
+	v     T
+	took  time.Duration
+	heard bool
 }
 
 // askTimed is a request asked as [ask] asks one whose answer arrives at once,
-// with term as its term in place of the read term, and how long the request
-// whose reply it answers took to be answered: that request's own round trip,
-// never the time the requests before it were asked for — a page whose first
-// request a member dropped and whose second was answered at once is a page
-// the leader answers at once.
-func askTimed(ctx context.Context, conn requester, subject string, req []byte,
-	term, bound time.Duration) (*nats.Msg, time.Duration, error) {
+// with term as its term in place of the read term.
+func askTimed[T any](ctx context.Context, conn requester, subject string, req []byte,
+	term, bound time.Duration, read func(*nats.Msg) (T, error)) (answer[T], error) {
 
 	timing := jsprovision.Clustered(false).Timing()
 	timing.ReadTerm = term
-	return askWith(ctx, conn, subject, req, timing, bound)
+	return askWith(ctx, conn, subject, req, timing, bound, read)
 }
 
 // askWith asks one request on subject at timing's term and ceiling, held
 // where its caller set no deadline to bound ([jsprovision.ReadBoundedWith]),
-// answering the first reply and that request's own round trip.
-func askWith(ctx context.Context, conn requester, subject string, req []byte,
-	timing jsprovision.Timing, bound time.Duration) (*nats.Msg, time.Duration, error) {
+// answering what read makes of the first reply. READ WHERE IT IS ASKED: a reply
+// that read finds to be an election ([jsprovision.Leaderless]) is waited out as a
+// member's refusal is.
+func askWith[T any](ctx context.Context, conn requester, subject string, req []byte,
+	timing jsprovision.Timing, bound time.Duration, read func(*nats.Msg) (T, error)) (answer[T], error) {
 
-	type answer struct {
-		reply *nats.Msg
-		took  time.Duration
-	}
-	a, err := jsprovision.ReadBoundedWith(ctx, timing, bound, func(ctx context.Context) (answer, error) {
+	return jsprovision.ReadBoundedWith(ctx, timing, bound, func(ctx context.Context) (answer[T], error) {
 		start := time.Now()
 		reply, err := conn.RequestWithContext(ctx, subject, req)
+		a := answer[T]{took: time.Since(start)}
 		if err == nil {
 			err = leaderless(reply)
 		}
-		return answer{reply: reply, took: time.Since(start)}, err
+		if err != nil {
+			return a, err
+		}
+		a.heard = true
+		a.v, err = read(reply)
+		return a, err
 	}, nil)
-	return a.reply, a.took, err
 }
 
 // noLeaderCode is how an API answer spells [server.JSClusterNotAvailErr].
@@ -170,14 +182,14 @@ func page(ctx context.Context, conn requester, subject string, req any, term, bo
 		return 0, false, fmt.Errorf("jsapi: encode the page request: %w", err)
 	}
 	start := time.Now()
-	reply, took, err := askTimed(ctx, conn, subject, body, term, bound)
+	a, err := askTimed(ctx, conn, subject, body, term, bound, whole)
 	if err != nil {
 		return time.Since(start), false, err
 	}
-	if err := json.Unmarshal(reply.Data, resp); err != nil {
-		return took, true, fmt.Errorf("jsapi: decode the page: %w", err)
+	if err := json.Unmarshal(a.v.Data, resp); err != nil {
+		return a.took, true, fmt.Errorf("jsapi: decode the page: %w", err)
 	}
-	return took, true, nil
+	return a.took, true, nil
 }
 
 // sorted walks a listing its leader cuts into pages out of a list sorted anew
@@ -263,12 +275,18 @@ func bounds[T any](entries map[string]T) (least, greatest string) {
 	return least, greatest
 }
 
-// outlasted records that one of l's subjects pages went unanswered for took:
-// a page takes at least that long, so the term the next page is given beside
-// the read term rises to it — and never falls for it, since a page that went
-// unanswered for less than the last one took says nothing that one did not.
-// Only an answered page lowers it ([Leader.Subjects]).
-func (l *Leader) outlasted(took time.Duration) {
+// outlasted records that one of l's subjects pages went unanswered for took, and
+// ended with err: a page takes at least that long, so the term the next page is
+// given beside the read term rises to it — and never falls for it, since a page
+// that went unanswered for less than the last one took says nothing that one did
+// not. Only an answered page lowers it ([Leader.Subjects]).
+//
+// A PAGE THAT ENDED AS NO LEADER'S SAYS NOTHING of how long one takes: nobody was
+// there ("no responders"), or it met an election.
+func (l *Leader) outlasted(took time.Duration, err error) {
+	if errors.Is(err, nats.ErrNoResponders) || jsprovision.Leaderless(err) {
+		return
+	}
 	for {
 		was := l.paged.Load()
 		if int64(took) <= was || l.paged.CompareAndSwap(was, int64(took)) {
@@ -280,8 +298,8 @@ func (l *Leader) outlasted(took time.Duration) {
 // Subjects calls visit with the subjects under filter that the stream's
 // LEADER holds a message on, each with its count, a page at a time, until the
 // last page or an error from visit. Every subject held throughout is visited
-// once ([sorted]). A page a leaderless member answered ends it at once
-// ([LeaderlessInfo]): whether to wait the election out is its caller's to say.
+// once ([sorted]). A page met by an election is asked again within its own bound
+// ([Leader.answerTo]), and the pages before it are kept.
 //
 // A page's term is what its answer takes: the leader sorts EVERY subject under
 // the filter to cut each (BenchmarkASubjectListing: 0.13 s a page at 100,000
@@ -313,7 +331,7 @@ func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 	term := jsprovision.ReadTerm + time.Duration(l.paged.Load())
 	err := sorted(func(offset int) (map[string]uint64, int, error) {
 		info, took, heard, err := l.subjectsPage(ctx, filter, offset, term)
-		if !heard && !errors.Is(err, nats.ErrNoResponders) {
+		if !heard {
 			// A PAGE NOBODY ANSWERED IS A MEASUREMENT TOO: whatever kept
 			// it — a sort longer than its bound, or a member that dropped
 			// it — it was not answered in took, so the next listing's
@@ -323,9 +341,8 @@ func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 			// term alone, asking the page that cannot be answered in
 			// time at none, two and four seconds — three sorts of every
 			// subject in flight on the leader where one was enough —
-			// for as long as the stream stayed that size. "No
-			// responders" reached no leader at all, and says nothing.
-			l.outlasted(took)
+			// for as long as the stream stayed that size.
+			l.outlasted(took, err)
 		}
 		if err != nil {
 			return nil, 0, err
@@ -351,18 +368,42 @@ func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 func (l *Leader) subjectsPage(ctx context.Context, filter string, offset int, term time.Duration) (
 	info *server.JSApiStreamInfoResponse, took time.Duration, heard bool, err error) {
 
-	var resp server.JSApiStreamInfoResponse
-	took, heard, err = page(ctx, l.conn, l.info,
-		server.JSApiStreamInfoRequest{ApiPagedRequest: server.ApiPagedRequest{Offset: offset},
-			SubjectsFilter: filter}, term, l.timeout, &resp)
-	if err == nil {
-		err = refused(&resp)
-	}
+	info, took, heard, err = l.answerTo(ctx, server.JSApiStreamInfoRequest{
+		ApiPagedRequest: server.ApiPagedRequest{Offset: offset}, SubjectsFilter: filter}, term)
 	if err != nil {
 		return nil, took, heard, fmt.Errorf("jsapi: list %s's subjects under %q from its leader: %w",
 			l.stream, filter, err)
 	}
-	return &resp, took, heard, nil
+	return info, took, heard, nil
+}
+
+// answerTo is the leader's answer to req, the stream's info, given term: with how
+// long it took and whether anybody answered, as a [page]'s are.
+//
+// AN INFO THAT NAMES NO LEADER ([refused]) IS ASKED AGAIN within the read's one
+// bound, as a refused read of a leader is: as a server leaves or comes back, a group
+// can be without one for under a tenth of a second, and a read that ended there
+// failed for want of one more request.
+func (l *Leader) answerTo(ctx context.Context, req server.JSApiStreamInfoRequest, term time.Duration) (
+	info *server.JSApiStreamInfoResponse, took time.Duration, heard bool, err error) {
+
+	body, err := json.Marshal(req)
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("encode the request: %w", err)
+	}
+	start := time.Now()
+	a, err := askTimed(ctx, l.conn, l.info, body, term, l.timeout,
+		func(reply *nats.Msg) (*server.JSApiStreamInfoResponse, error) {
+			resp := new(server.JSApiStreamInfoResponse)
+			if decodeErr := json.Unmarshal(reply.Data, resp); decodeErr != nil {
+				return nil, fmt.Errorf("decode the answer: %w", decodeErr)
+			}
+			return resp, refused(resp)
+		})
+	if !a.heard {
+		return nil, time.Since(start), false, err
+	}
+	return a.v, a.took, true, err
 }
 
 // refused is why an answer to a request for the stream's info states no leader's
@@ -431,10 +472,8 @@ func (l *Leader) Names(ctx context.Context, filter string) (bool, error) {
 func (l *Leader) stated(ctx context.Context, filter string) (*server.JSApiStreamInfoResponse, error) {
 	ctx, cancel := l.within(ctx)
 	defer cancel()
-	return jsprovision.ThroughElection(ctx, l.stream, func(ctx context.Context) (*server.JSApiStreamInfoResponse, error) {
-		info, _, _, err := l.subjectsPage(ctx, filter, math.MaxInt32, jsprovision.ReadTerm)
-		return info, err
-	})
+	info, _, _, err := l.subjectsPage(ctx, filter, math.MaxInt32, jsprovision.ReadTerm)
+	return info, err
 }
 
 // SubjectCount is how many subjects under filter the stream's LEADER holds a
@@ -450,8 +489,8 @@ func (l *Leader) SubjectCount(ctx context.Context, filter string) (held int, las
 	info, took, heard, err := l.subjectsPage(ctx, filter, math.MaxInt32,
 		jsprovision.ReadTerm+time.Duration(l.paged.Load()))
 	if err != nil {
-		if !heard && !errors.Is(err, nats.ErrNoResponders) {
-			l.outlasted(took)
+		if !heard {
+			l.outlasted(took, err)
 		}
 		return 0, 0, err
 	}

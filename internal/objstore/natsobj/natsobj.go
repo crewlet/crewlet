@@ -977,8 +977,8 @@ func (r leaderReads) Next(ctx context.Context, subject string, from uint64) (jsa
 	})
 }
 
-// Subjects lists filter's subjects a page at a time, asked again whole after a
-// leaderless answer: visit must take a page it was handed before.
+// Subjects lists filter's subjects a page at a time, asked again whole after an
+// election that outlasts one page's bound: visit must take a page it was handed before.
 func (r leaderReads) Subjects(ctx context.Context, filter string, visit func(map[string]uint64) error) error {
 	_, err := jsprovision.ThroughElection(ctx, Stream, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, jsapi.ClientError(r.l.Subjects(ctx, filter, visit))
