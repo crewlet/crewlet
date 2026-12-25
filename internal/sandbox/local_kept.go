@@ -299,7 +299,6 @@ func (l *Local) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, 
 	}
 	box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(kept.Box), env: spec.Env,
 		credentials: seeded, secrets: spec.Secrets}
-	box.sweepEnvFiles()
 	image := kept.ImageID
 	if image == "" {
 		image = l.opts.Image
