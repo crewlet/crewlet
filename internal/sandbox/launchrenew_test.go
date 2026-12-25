@@ -162,6 +162,45 @@ func TestARenewedCredentialIsRecordedBeforeATakenBoxHoldsIt(t *testing.T) {
 	}
 }
 
+// A LAUNCH THAT CANNOT USE WHAT IT READ ANEW COUNTS NO FAILURE OF THE BOX IT TOOK: an
+// operator's git entry whose credential the seat no longer has leaves git a count with a
+// hole, which ends the launch, and no other box would have fared better.
+//
+// Mutation: count every failed read against the box.
+func TestARenewalItsLaunchCannotUseCountsNothingOfATakenBox(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+		kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+		withEntry := func(given Given, value string) Given {
+			given.Env = maps.Clone(given.Env)
+			given.Env[GitConfigCountVar], given.Env[gitConfigKey+"0"] = "1", "http.extraHeader"
+			if value != "" {
+				given.Env[gitConfigValue+"0"] = value
+			}
+			return given
+		}
+		req := nextTurn(t, rig, logbook, "t3", base)
+		req.Given = func(context.Context) (Given, error) {
+			given := withEntry(issuedAs("first-token"), "Bearer first-token")
+			given.Renew = func(context.Context) Given { return withEntry(issuedAs(""), "") }
+			return given, nil
+		}
+		req.RunEnv = func(_ string, _ EngineHost, run map[string]string) (LaunchEnv, error) {
+			return BoxGit{Base: "https://git.example.com", User: "run", Token: "jobs-token"}.Launch(run)
+		}
+		jobs := len(rig.runner.Started())
+		_, err := rig.coordinator.Launch(t.Context(), m, req)
+		if !errors.Is(err, errNotRenewed) || !strings.Contains(err.Error(), gitConfigValue+"0") ||
+			len(rig.runner.Started()) != jobs {
+			t.Fatalf("Launch = %v, want it ended naming the entry's missing value, and no job", err)
+		}
+		if r := returned(t, provider, store, kept); r.Cut != kept.Cut {
+			t.Errorf("the box counts %d failed launches, want %d: it failed nothing", r.Cut, kept.Cut)
+		}
+	})
+}
+
 // A BOX HANDS NO COMMAND A CREDENTIAL IT WAS ISSUED FOR A WHILE, on the engine
 // host or in a container, made or taken: a command sees it where the launch hands
 // it over, and nowhere else. What tells its files' credentials apart is asked as
