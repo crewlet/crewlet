@@ -478,7 +478,12 @@ func signOut(t *testing.T, n *node, b *browser) {
 // servedWithoutACopy takes one member's replicated file away and presents it a
 // session signed in on the other: it is served as Jane, never 401 on the way,
 // though this member holds no row at all, and signing out on the other member
-// ends it here.
+// ends it here, an open tab included.
+//
+// TWO SESSIONS, ENDED ONE AFTER THE OTHER, because the member also decides every
+// tab once as its copy goes out, which may fall after the first sign-out. The
+// first tab's close says that is over, so only the member's clock can close the
+// second. Mutation: stop the clock in vouching.observe.
 //
 // THE FILE BY ITS PATH, since a directory in its place is the one thing the
 // member cannot open or repair around. Last, for that reason.
@@ -496,7 +501,10 @@ func servedWithoutACopy(t *testing.T, minted, out *node, b *browser) {
 		t.Fatal(err)
 	}
 	servedElsewhere(t, out, b)
-	left := b.copy()
+	second := newBrowser(t)
+	signInAgain(t, minted, second)
+	servedElsewhere(t, out, second)
+	tab, secondTab, left := openTab(t, out, b), openTab(t, out, second), b.copy()
 
 	signOut(t, minted, b)
 	settle(t, "member "+out.id+" to refuse the signed-out cookie", func() (bool, string) {
@@ -509,6 +517,15 @@ func servedWithoutACopy(t *testing.T, minted, out *node, b *browser) {
 		}
 		return false, fmt.Sprintf("the signed-out cookie answered %d: %v", status, who)
 	})
+	// Bounded by each tab's own read ([openTab]), which answers -1 for one that
+	// was never closed.
+	if got := <-tab; got != stream.CloseUnauthenticated {
+		t.Fatalf("the tab left open on member %s closed %d, want %d", out.id, got, stream.CloseUnauthenticated)
+	}
+	signOut(t, minted, second)
+	if got := <-secondTab; got != stream.CloseUnauthenticated {
+		t.Errorf("the second tab on member %s closed %d, want %d", out.id, got, stream.CloseUnauthenticated)
+	}
 }
 
 // toldOn is the id of every browser one member lists as b's person's.

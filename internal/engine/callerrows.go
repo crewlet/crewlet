@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -38,6 +40,12 @@ type callerRows struct {
 	// peers is the router other data nodes are asked through, and nil while
 	// this node's own copy is in service: a peer is asked only in its place.
 	peers *estate.Router
+
+	// round is where a decision about a connection already open shares its
+	// answers with every other of the same credential, and nil for a request,
+	// whose ask is its own: joining one already under way could be answered
+	// from before a sign-out the caller has just seen confirmed.
+	round *openRound
 }
 
 // callerRows is the rows a caller is checked against now, or false on an engine
@@ -58,6 +66,9 @@ func (e *Engine) callerRows(ctx context.Context) (callerRows, bool) {
 		rows := callerRows{own: c.iamReader}
 		if e.identityOut(ctx) {
 			rows.peers = e.router
+			if _, open := iam.OpenConnection(ctx); open {
+				rows.round = e.openRounds.current()
+			}
 		}
 		return rows, true
 	case e.router != nil && e.local == nil:
@@ -115,12 +126,30 @@ const peerCheckBudget = 2 * estate.CallerAttempt
 // for one record it cannot read still holds everybody else's rows, and the
 // tables refuse what it cannot vouch for. own is told whether the copy it reads
 // is out of service, whose ABSENCES prove nothing.
-func orOwn[T any](ctx context.Context, rows callerRows, what string,
+//
+// key names the credential asked about WHOLE, a machine token's secret
+// included, since two decisions with one key share one answer; lag is how far
+// behind the answer's rows are.
+func orOwn[T any](ctx context.Context, rows callerRows, key any, what string,
+	lag func(T) time.Duration,
 	ask func(context.Context, estate.Callers) (T, error),
 	own func(ctx context.Context, out bool) (T, error)) (T, error) {
 
 	if rows.peers == nil {
 		return own(ctx, false)
+	}
+	if round := rows.round; round != nil {
+		rows.round = nil
+		return askOnce(ctx, round, key, func(ctx context.Context) (T, error) {
+			return orOwn(ctx, rows, key, what, lag,
+				func(ctx context.Context, peer estate.Callers) (T, error) {
+					answer, err := ask(ctx, peer)
+					if err == nil && lag(answer) > openCheckLag {
+						err = errTooFarBehind
+					}
+					return answer, err
+				}, own)
+		})
 	}
 	var none T
 	answer, err := throughPeer(ctx, rows, ask)
@@ -138,6 +167,16 @@ func orOwn[T any](ctx context.Context, rows callerRows, what string,
 	return mine, nil
 }
 
+// What a decision about an open connection asks for, as [orOwn]'s key.
+type (
+	sessionKey  struct{ lineage, person string }
+	standingKey struct {
+		lineage string
+		end     uint64
+	}
+	loginKey string
+)
+
 // errAbsentWhileOut is a row a copy out of service does not hold, which says
 // nothing about whether it exists.
 var errAbsentWhileOut = errors.New("it doesn't hold the row, which proves nothing " +
@@ -145,7 +184,8 @@ var errAbsentWhileOut = errors.New("it doesn't hold the row, which proves nothin
 
 // session is the facts one session bearer is checked against.
 func (r callerRows) session(ctx context.Context, lineage, person string) (session.Identity, error) {
-	return orOwn(ctx, r, "the rows a session is checked against",
+	return orOwn(ctx, r, sessionKey{lineage, person}, "the rows a session is checked against",
+		func(i session.Identity) time.Duration { return i.Lag },
 		func(ctx context.Context, peer estate.Callers) (session.Identity, error) {
 			return peer.Session(ctx, lineage, person)
 		},
@@ -164,7 +204,8 @@ func (r callerRows) session(ctx context.Context, lineage, person string) (sessio
 func (r callerRows) standing(ctx context.Context, lineage string, end uint64) (
 	iamdomain.HeldSession, error) {
 
-	return orOwn(ctx, r, "whose session "+lineage+" is",
+	return orOwn(ctx, r, standingKey{lineage, end}, "whose session "+lineage+" is",
+		func(h iamdomain.HeldSession) time.Duration { return h.Vouch.Lag },
 		func(ctx context.Context, peer estate.Callers) (iamdomain.HeldSession, error) {
 			held, err := peer.SessionStanding(ctx, lineage, end)
 			switch {
@@ -195,7 +236,8 @@ func (r callerRows) standing(ctx context.Context, lineage string, end uint64) (
 func (r callerRows) machineToken(ctx context.Context, presented credential.Token) (
 	credential.TokenRow, error) {
 
-	return orOwn(ctx, r, "the rows machine token "+presented.ID+" is checked against",
+	return orOwn(ctx, r, presented, "the rows machine token "+presented.ID+" is checked against",
+		func(row credential.TokenRow) time.Duration { return row.Lag },
 		func(ctx context.Context, peer estate.Callers) (credential.TokenRow, error) {
 			return peer.MachineToken(ctx, presented)
 		},
@@ -224,7 +266,8 @@ type vouchedBinding struct {
 func (r callerRows) PersonByLoginVouched(ctx context.Context, login string) (
 	iamdomain.Sighting, iamdomain.Vouch, error) {
 
-	bound, err := orOwn(ctx, r, "the row "+login+" is bound by",
+	bound, err := orOwn(ctx, r, loginKey(login), "the row "+login+" is bound by",
+		func(b vouchedBinding) time.Duration { return b.vouch.Lag },
 		func(ctx context.Context, peer estate.Callers) (vouchedBinding, error) {
 			binding, vouch, err := peer.BindingByLogin(ctx, login)
 			row := sightingOf(binding)

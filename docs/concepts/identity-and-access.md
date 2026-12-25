@@ -627,7 +627,7 @@ A suspension is ONE record on the identity log (`crewlet iam suspend`, or a `PAT
 |---|---|---|
 | Signing in | refused from the apply on | the stage is read from the row, and only `active` may act |
 | Every session and machine token they hold | ended, and refused at the next request, `401 session_revoked` | the record moves their revocation epoch as a `crewlet iam revoke` does, so reactivating them revives none: they sign in again and mint new tokens; a browser told `401` has dropped its cookie |
-| An open dashboard tab | closed `4401` as the record applies, or `1013` on a node that cannot read the record yet, whose reconnect answers that person `503` until it can | each node's identity applier says whose credentials a committed batch moved (the person, their login, the session it ended) and the node decides again exactly the sockets opened with one; a move that can name nobody (the company's session generation, a record the node retains instead of applying, its identity log passing the stall grace) closes every open tab `1013` without reading anything, and each reconnect's handshake decides |
+| An open dashboard tab | closed `4401` as the record applies, or `1013` on a node that cannot read the record yet, whose reconnect answers that person `503` until it can | each node's identity applier says whose credentials a committed batch moved (the person, their login, the session it ended) and the node decides again exactly the sockets opened with one; a node whose identity copy is [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) checks every open tab again on a clock; a move that can name nobody (the company's session generation, a record the node retains instead of applying, its identity log passing the stall grace) closes every open tab `1013` without reading anything, and each reconnect's handshake decides |
 | Their seat's contact identities — the Slack member, the Jira account, the GitHub login | withdrawn within one apply on a data node, with a 30-second re-read behind it; within that 30-second re-read on a node holding no data | a data node's identity applier signals after the commit and the node rebuilds its party registry for the same company from a fresh directory read; a node without `data` has no applier, so it re-reads the directory through a data node every thirty seconds and rebuilds from that |
 | What agents are shown of them — a lead's roster, `lookup_colleague` | their accounts left out from the next turn once the node's registry has moved | every turn pins the registry's reading beside its org, so the prompt and the tools leave out the same people |
 | Their `inbox_changed` watch | gone with the socket | a watch needs a resolved caller |
@@ -1741,6 +1741,13 @@ to. The first verdict that finds the copy sound again ends it.
   the copy is in service. A node that has gone silent costs the request three
   seconds and is asked last for the next thirty; after six with no answer from
   any node, this node's own rows are read.
+- **An open dashboard tab, and a view of an agent's browser, is checked again
+  every ten seconds**, since this node's own applier may never hear what ends
+  it, and once more as the copy comes back. All the tabs of one session cost one
+  question. One the check cannot answer for is closed `1013` and reconnects, and
+  an answer more than 30 seconds behind keeps none open, so a sign-out, a
+  suspension or a revocation reaches an open tab here within the 60 seconds it
+  takes on a node behind its log.
 
 Signing in, signing out and changing people still need this node's own copy.
 

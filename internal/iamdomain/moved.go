@@ -52,6 +52,12 @@ type Moved struct {
 	// reopened estate replaced the rows with no committed batch to say what
 	// moved, and when this node stops vouching for its rows.
 	Everyone bool
+
+	// Recheck names nobody and ends nothing: every credential held open is
+	// decided again from the rows. No record sets it; the engine does, on a
+	// clock while this node's identity copy is out of service, and as it
+	// comes back.
+	Recheck bool
 }
 
 // Empty reports whether nothing moved.
@@ -61,7 +67,7 @@ func (m Moved) Empty() bool { return !m.Seats && !m.Credentials() }
 // every field but [Moved.Seats], which is about routing rather than about who
 // may act.
 func (m Moved) Credentials() bool {
-	return m.Everyone || len(m.People) > 0 || len(m.Logins) > 0 ||
+	return m.Everyone || m.Recheck || len(m.People) > 0 || len(m.Logins) > 0 ||
 		len(m.Sessions) > 0
 }
 
