@@ -1608,6 +1608,9 @@ func (e *floorAheadError) Error() string {
 		"against the floor", e.domain, e.floor, e.node)
 }
 
+// Unwrap says which fault it is to the write fence ([statelog.ZeroFence]).
+func (e *floorAheadError) Unwrap() error { return statelog.ErrFloorAhead }
+
 // logEndsOf is a domain log's two ends as the write fences read them beside
 // [stateLog.trimFloor]. The first end may only raise the floor (a stale answer
 // is lower than the truth, [statelog.Health.FirstSeq]); it tells a node below
@@ -1662,6 +1665,9 @@ func (s *stateLog) Readmissible(ctx context.Context, nodeID string) error {
 			continue
 		}
 		bound, err := s.readmissionBound(ctx, running, floors)
+		if errors.Is(err, statelog.ErrFloorAhead) {
+			return &ReadmissionUnjudged{Node: nodeID, Log: running.domain.Name(), Behind: true, Err: err}
+		}
 		if err != nil {
 			return unjudged(running.domain.Name(), fmt.Errorf("read its readmission bound: %w", err))
 		}
