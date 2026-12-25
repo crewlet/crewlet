@@ -1302,7 +1302,11 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 			return took
 		}
 		if unled && own != nil && want.HomeUnread != nil {
-			// WAITING HERE AFTER ALL, for the next launch, which has a lead for it.
+			// WAITING HERE AFTER ALL, for the next launch, which has a lead for it. A turn
+			// that must start has none, and goes on beside it.
+			if req.MustStart {
+				return keptTake{reason: executorkeep.BoxUnanswered}
+			}
 			return c.homeUnread(ctx, req, want.HomeUnread)
 		}
 		if unled {
