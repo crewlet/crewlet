@@ -14,14 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog ./internal/statelog/statelogtest'
-          - 'say ./internal/engine TestANodeWhoseDatabaseWasReplacedGoesOn|TestALoneNodeWhose 4'
+          - 'say ./internal/engine TestANodeWhoseDatabaseWasReplacedGoesOn/it_opened_the_generation,_a_copy_from_before_the_reanchor 12'
+          - 'say ./internal/engine TestANodeLeftBehindEvictsAPeerThatTrimmed|Readmi 2'
           - 'seeds 0-200'
-          - 'seeds 2000000-2000300'
-          - 'seeds 3000000-3000300'
-          - 'seeds 4000000-4000300'
-          - 'hist 62 64'
+          - 'hist 2000117'
+          - 'hist 3000026'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 73247480a4fcd583739cef2edf7a12307e893ac4
+          ref: 363e019d26d010e30404edb7bf0d8d1e040624ab
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
