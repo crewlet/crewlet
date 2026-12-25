@@ -404,7 +404,7 @@ func TestASeedFileMayNotEscapeItsScope(t *testing.T) {
 // the given replies, under the given stance.
 func probeProvider(t *testing.T, stance harnessprofile.LocalTools, shellReply, webReply string) *Provider {
 	t.Helper()
-	overrides := map[string]any{"local_tools": string(stance)}
+	overrides := map[string]any{"local_tools": string(stance), "host_tools": map[string]any{}}
 	if stance == harnessprofile.LocalToolsVendorDefault {
 		overrides["local_tools_note"] = "no denial flag on this fake"
 	}
@@ -438,6 +438,29 @@ func TestReportsCurrentClockBelievesOnlyTheClock(t *testing.T) {
 	for text, want := range cases {
 		if got := reportsCurrentClock(text, now); got != want {
 			t.Errorf("reportsCurrentClock(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
+
+// THE DOCTOR NAMES WHAT A DENIAL LEAVES, with its reason, and says so where a
+// profile claims a denial and states no host_tools.
+//
+// Mutation: drop leftovers() from the stance and both cases go red.
+func TestDoctorNamesTheToolsADenialLeaves(t *testing.T) {
+	t.Parallel()
+	for want, stated := range map[string]any{
+		"denied by profile, which leaves patcher, waiter (writes nothing), clock (the time); probe": map[string]any{
+			"leftovers": []any{map[string]any{"names": []any{"patcher", "waiter"}, "why": "writes nothing"},
+				map[string]any{"names": []any{"clock"}, "why": "the time"}}},
+		"denied by profile (what is left on offer is not declared); probe": nil,
+	} {
+		overrides := map[string]any{"local_tools": "denied", "version_args": []any{"-test.run=NoSuchTest"}}
+		if stated != nil {
+			overrides["host_tools"] = stated
+		}
+		d := fakeProvider(t, nil, overrides).Diagnose(t.Context(), DiagnoseOptions{})
+		if !strings.HasPrefix(d.LocalTools, want) {
+			t.Errorf("LocalTools = %q, want it to begin %q", d.LocalTools, want)
 		}
 	}
 }

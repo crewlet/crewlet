@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -1336,22 +1337,26 @@ func TestACaptureStatesTheNotesItHoldsOnlyWhereItsHarnessEndedItsOwnRun(t *testi
 }
 
 // A CAPTURE'S NOTE CURSOR STOPS BEFORE A READ ITS HARNESS NEVER HAD. A take
-// whose write landed after its answer was lost is marked unanswered: the
-// session lacks those notes however cleanly its harness ended, yet holds the
-// answered reads after them, which one number cannot say. So the cursor stops
-// before the first read marked unanswered, whichever job's take it was (a mark
-// can land after a later brief was built). A launch continuing the session
-// tells every note past it. A read a later brief told again is no longer
-// marked; a capture cut off states none either way.
+// whose write landed after its answer was lost is marked unanswered, which the
+// session lacks however cleanly its harness ended, yet it holds the answered
+// reads after it, which one number cannot say. So the cursor stops before the
+// first read so marked, whichever job's take it was, and before a restarted one
+// no launch up to this told again. A read a later brief told again is no longer
+// marked unanswered; a capture cut off states none either way.
 //
-// Mutation: count a read marked unanswered as held, stop before the last such
-// read rather than the first, stop only before the capture's own job's, or stop
-// before a read a brief told again, and a case goes red.
+// Mutation: count a marked read as held, stop before the last such read rather
+// than the first, stop only before the capture's own job's, or stop before a
+// read told again, and a case goes red.
 func TestACapturesNoteCursorStopsBeforeAReadItsHarnessNeverHad(t *testing.T) {
 	t.Parallel()
 	read := func(id string, order int, launch string, unanswered bool) RunNote {
 		return RunNote{ID: id, Read: &NoteRead{Order: order, Boundary: string(types.SteerBoundaryToolBatch),
 			Launch: launch, Unanswered: unanswered}}
+	}
+	restarted := func(since int64) RunNote {
+		n := read("b", 2, "job-1", false)
+		n.Read.Restarted, n.Read.ToldSince = true, since
+		return n
 	}
 	for name, tc := range map[string]struct {
 		notes []RunNote
@@ -1372,10 +1377,18 @@ func TestACapturesNoteCursorStopsBeforeAReadItsHarnessNeverHad(t *testing.T) {
 				Retold: &NoteRead{Order: 1, Boundary: string(types.SteerBoundaryToolBatch), Launch: "job-1",
 					Unanswered: true}}},
 			read("b", 2, "job-2", false), read("c", 3, "job-2", false)}, want: 3},
+		"a restarted read": {notes: []RunNote{read("a", 1, "job-1", false), restarted(0),
+			read("c", 3, "job-2", false)}, want: 1},
+		"a restarted read an earlier launch told again": {notes: []RunNote{read("a", 1, "job-1", false), restarted(3),
+			read("c", 3, "job-2", false)}, want: 3},
+		"a restarted read this launch told again": {notes: []RunNote{read("a", 1, "job-1", false), restarted(4),
+			read("c", 3, "job-2", false)}, want: 3},
+		"a restarted read only a later launch told again": {notes: []RunNote{read("a", 1, "job-1", false), restarted(5),
+			read("c", 3, "job-2", false)}, want: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			run := PendingRun{LaunchID: "job-2", Steer: RunSteer{Reads: 3, Notes: tc.notes}}
+			run := PendingRun{LaunchID: "job-2", LaunchSeq: 4, Steer: RunSteer{Reads: 3, Notes: tc.notes}}
 			if got := notesHeld(run, false); got != tc.want {
 				t.Errorf("a session its harness ended its own run in holds notes through %d, want %d", got, tc.want)
 			}
@@ -1538,6 +1551,73 @@ func TestEveryStampOfACaptureStatesTheNotesItsSessionHolds(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A RESTARTED READ IS HELD BY THE SESSIONS OF THE LAUNCH THAT TOLD IT AGAIN, and
+// of every later one, over three launches of one turn: the first's capture stops
+// before the note its session held only before a restart, the second's brief
+// tells it, and the captures of the second and the third count it, so nothing
+// after it is told a session again for its sake. The read stays the first job's
+// hook's, seen when it was, and the first launch that told it stays the one
+// named, whatever a later launch says it tells.
+//
+// Mutation: write no launch on the read, write the newest that told it, or
+// record it read by the job that told it, and this goes red.
+func TestARestartedReadIsHeldFromTheLaunchThatToldItAgainOn(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, keep := keepingRig(t)
+		rig.runner.Carries = true
+		restore := &keptRestore{rows: map[string]executorkeep.TurnRow{}, archives: map[string][]byte{}}
+		rig.coordinator.restore = restore
+		first := rig.launchKept(t, "t1")
+		fileNote(t, rig.pending, "t1", "note")
+		if served, err := rig.pending.ServeHook(t.Context(), "t1", HookServe{IDs: []string{"note"},
+			Launch: first.LaunchID, Statuses: []string{StatusRunning}, Serve: HookServed{Take: "take-1",
+				Boundary: string(types.SteerBoundaryToolBatch)}}); err != nil || len(served) != 1 {
+			t.Fatalf("serving the note served %d (%v), want it", len(served), err)
+		}
+		if settled, err := rig.pending.SettleHook(t.Context(), "t1", HookSettle{Launch: first.LaunchID,
+			Restarted: []string{"take-1"}}); err != nil || len(settled) != 1 {
+			t.Fatalf("the verdict on the note = %d, %v, want its note", len(settled), err)
+		}
+		read := *rig.get("t1").Steer.Notes[0].Read
+		if !read.Restarted || read.ToldSince != 0 {
+			t.Fatalf("the premise: the note is read %+v, want restarted and told by no launch again", read)
+		}
+		for launch, cursor := range []int{0, 1, 1} {
+			if launch > 0 {
+				kept := *rig.get("t1").Kept
+				restore.rows["t1"], restore.archives[kept.Object] = keptRow(t, kept), keep.uploads()[launch-1]
+				req := continuingKept(kept)
+				req.ToldAgain = []string{"note"}
+				if _, err := launchRestoring(t, rig, restore, req); err != nil {
+					t.Fatalf("launch %d: %v", launch+1, err)
+				}
+				rig.suspend("t1")
+				rig.handOver(t, "t1", HandedSecrets{Values: []string{handedToken}})
+			}
+			archive := rig.runner.Session.Archive
+			rig.runner.Finish(Result{Success: true, Text: "done", SessionID: "s-1", HarnessVersion: "2.1.310",
+				Captured: &archive})
+			collectHeld(t, rig, "t1")
+			run := rig.get("t1")
+			if run.LaunchSeq != int64(launch+1) || run.Kept == nil || run.Kept.LaunchSeq != run.LaunchSeq {
+				t.Fatalf("launch %d of the turn is numbered %d and keeps %+v", launch+1, run.LaunchSeq, run.Kept)
+			}
+			if run.Kept.NoteCursor != cursor {
+				t.Errorf("the capture of launch %d holds the notes read through %d, want %d", launch+1,
+					run.Kept.NoteCursor, cursor)
+			}
+			want := read
+			if launch > 0 {
+				want.ToldSince = 2
+			}
+			if got := *run.Steer.Notes[0].Read; !reflect.DeepEqual(got, want) {
+				t.Errorf("after launch %d the note is read %+v, want %+v", launch+1, got, want)
+			}
+		}
+	})
 }
 
 // WHAT A READER IS TOLD OF A RELAUNCH IS THE RELAUNCH'S OWN DECISION, and the

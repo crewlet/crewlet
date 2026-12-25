@@ -245,6 +245,7 @@ func (p Profile) Clone() Profile {
 		image.Args = slices.Clone(image.Args)
 		out.ImageInput = &image
 	}
+	out.HostTools = p.HostTools.clone()
 	if p.ToolsOff != nil {
 		args := make([][]string, len(p.ToolsOff.Args))
 		for i, run := range p.ToolsOff.Args {

@@ -167,10 +167,7 @@ func TestALogTheCopyHasAppliedNothingOnIsAsserted(t *testing.T) {
 		t.Fatalf("the manifest names the unapplied log as %+v, want its zero position", at)
 	}
 
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	js := backup.SetupClient(t, nc)
 	stream, err := js.Stream(t.Context(), topics.PagesLogStream)
 	if err != nil {
 		t.Fatal(err)
@@ -264,7 +261,7 @@ func TestABackupNamingALogRetiredSinceRestoresWithoutIt(t *testing.T) {
 		t.Fatalf("restore the streams: %v", err)
 	}
 	for _, name := range names(manifest.Streams) {
-		_, err := client(t, dst).Stream(ctx, name)
+		_, err := backup.SetupClient(t, dst).Stream(ctx, name)
 		if name == retired && !errors.Is(err, jetstream.ErrStreamNotFound) {
 			t.Errorf("the restored broker holds %s (%v), a log nothing reads", name, err)
 		}

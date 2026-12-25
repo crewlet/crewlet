@@ -24,6 +24,31 @@ const rebuildHoldsData = true
 // that has set its limits ([TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut]).
 const limitedRebuildEnv = "CREWLET_TEST_REBUILD_LIMITED"
 
+// limitedChild is this test binary run again for one case as a rebuild's child in
+// mode, at a rebuild's GOMAXPROCS.
+func limitedChild(t *testing.T, test, mode string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), sandbox.SelfExe(), "-test.run=^"+test+"$", "-test.timeout=2m")
+	cmd.Env = append(os.Environ(), limitedRebuildEnv+"="+mode, "GOMAXPROCS="+strconv.Itoa(storeRebuildProcs))
+	return cmd
+}
+
+// childMode is the mode this process was started in as [limitedChild], "" where it
+// is no such child. The child goes on under a rebuild's stack limit, as a rebuild does
+// before it sets any other: under a host's larger one its threads' stacks alone
+// pass the data a rebuild may start with.
+func childMode() string {
+	mode := os.Getenv(limitedRebuildEnv)
+	if mode == "" || strings.HasPrefix(mode, "stack") {
+		return mode
+	}
+	if err := holdStack(); err != nil {
+		fmt.Println("LIMITS", err)
+		os.Exit(1)
+	}
+	return mode
+}
+
 // A REBUILD GOES BEFORE ITS ENGINE WHEN MEMORY RUNS OUT: once the child has
 // set its limits, it runs at the oom_score_adj a box beside its engine runs
 // at, the engine's plus the kernel's whole scale held to the ceiling, so the
@@ -36,7 +61,8 @@ const limitedRebuildEnv = "CREWLET_TEST_REBUILD_LIMITED"
 // Mutations, each red: raise no OOM score; go on past a raise that failed;
 // set the CPU time's hard limit at its soft one.
 func TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut(t *testing.T) {
-	if os.Getenv(limitedRebuildEnv) == "fail" {
+	mode := childMode()
+	if mode == "fail" {
 		raiseOOMScore = func() (int, error) { return 0, errors.New("planted refusal") }
 		err := limitStoreRebuild(storeRebuildRequest{Room: 1 << 20, DataBytes: 1 << 30, CPUSeconds: 60})
 		var fsize syscall.Rlimit
@@ -44,13 +70,13 @@ func TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut(t *testing.T) {
 		fmt.Printf("REFUSED %v FSIZE %d\n", err, fsize.Cur)
 		return
 	}
-	if os.Getenv(limitedRebuildEnv) == "unenforced" {
+	if mode == "unenforced" {
 		probeData = func(int) error { return nil }
 		err := limitStoreRebuild(storeRebuildRequest{Room: 1 << 20, DataBytes: 1 << 30, CPUSeconds: 60})
 		fmt.Printf("UNENFORCED %v\n", err)
 		return
 	}
-	if os.Getenv(limitedRebuildEnv) != "" {
+	if mode != "" {
 		if err := limitStoreRebuild(storeRebuildRequest{Room: 1 << 20, DataBytes: 1 << 30, CPUSeconds: 60}); err != nil {
 			fmt.Println("LIMITS", err)
 			return
@@ -66,9 +92,7 @@ func TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut(t *testing.T) {
 		return
 	}
 	t.Parallel()
-	cmd := exec.CommandContext(t.Context(), sandbox.SelfExe(),
-		"-test.run=^TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut$", "-test.timeout=2m")
-	cmd.Env = append(os.Environ(), limitedRebuildEnv+"=1")
+	cmd := limitedChild(t, "TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut", "1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("the child: %v\n%s", err, out)
@@ -98,9 +122,7 @@ func TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut(t *testing.T) {
 		t.Errorf("the child set its limits and said %q, want its CPU time held %q: killed a grace past it", out,
 			strings.TrimSpace(want))
 	}
-	failing := exec.CommandContext(t.Context(), sandbox.SelfExe(),
-		"-test.run=^TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut$", "-test.timeout=2m")
-	failing.Env = append(os.Environ(), limitedRebuildEnv+"=fail")
+	failing := limitedChild(t, "TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut", "fail")
 	out, err = failing.CombinedOutput()
 	var fsize syscall.Rlimit
 	if gerr := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &fsize); gerr != nil {
@@ -127,9 +149,7 @@ func TestARebuildUnheldByItsDataLimitRebuildsNothing(t *testing.T) {
 		return
 	}
 	t.Parallel()
-	cmd := exec.CommandContext(t.Context(), sandbox.SelfExe(),
-		"-test.run=^TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut$", "-test.timeout=2m")
-	cmd.Env = append(os.Environ(), limitedRebuildEnv+"=unenforced")
+	cmd := limitedChild(t, "TestARebuildGoesBeforeItsEngineWhenMemoryRunsOut", "unenforced")
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "UNENFORCED ") ||
 		!strings.Contains(string(out), "needs Linux 4.7 or later with ignore_rlimit_data unset") {
@@ -141,8 +161,8 @@ func TestARebuildUnheldByItsDataLimitRebuildsNothing(t *testing.T) {
 // A REBUILD IS HELD TO ITS DATA, ABSOLUTE: a release build sets the limit it
 // was asked, and holding more than its base before it sets it rebuilds
 // nothing, naming both and the constant the base is, as a bug to report; a
-// race build, whose detector's shadow is data, is held to what it holds and
-// twice the rest.
+// race build, whose detector's shadow is data, is held to what it holds, twice
+// the rest and one heap arena's shadow.
 //
 // Mutations, each red: drop the base's check; take the race build's form
 // for a release's.
@@ -159,8 +179,42 @@ func TestARebuildIsHeldToItsDataFromItsBase(t *testing.T) {
 		"at, a bug to report", base+1, base); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("a release build past its base came to %v, want refused saying %q", err, want)
 	}
-	if got, err := dataLimitOf(limit, 3*base, true); err != nil || got != 3*base+2*(limit-base) {
-		t.Errorf("a race build holding %d is held to %d (%v), want %d", 3*base, got, err, 3*base+2*(limit-base))
+	want := 3*base + 2*(limit-base) + 128<<20
+	if got, err := dataLimitOf(limit, 3*base, true); err != nil || got != want {
+		t.Errorf("a race build holding %d is held to %d (%v), want %d", 3*base, got, err, want)
+	}
+}
+
+// THE SMALLEST STORE'S REBUILD MAY GROW ITS HEAP BY ONE ARENA, the 64 MiB its
+// data is counted with, in a race build too, where the detector maps that arena's
+// shadow beside it: a rebuild that did ended without an answer (#3311).
+//
+// Mutation: give a race build the factor alone, and the detector ends this child.
+func TestTheSmallestRebuildMayGrowItsHeapByAnArena(t *testing.T) {
+	const arena = 64 << 20
+	if mode := childMode(); mode != "" {
+		if mode != "arena" {
+			return
+		}
+		before, err := heldData()
+		if err == nil {
+			err = holdData(uint64(executorkeep.StoreRebuildDataBytes(1)))
+		}
+		if err != nil {
+			fmt.Println("LIMITS", err)
+			return
+		}
+		grown := make([]byte, arena)
+		after, err := heldData()
+		fmt.Printf("GREW %d %v %v\n", len(grown), after >= before+arena, err)
+		return
+	}
+	t.Parallel()
+	cmd := limitedChild(t, "TestTheSmallestRebuildMayGrowItsHeapByAnArena", "arena")
+	out, err := cmd.CombinedOutput()
+	if want := fmt.Sprintf("GREW %d true <nil>", arena); err != nil || !strings.Contains(string(out), want) {
+		t.Errorf("a child held to the smallest store's data grew its heap by an arena and said %q (%v), want %q",
+			out, err, want)
 	}
 }
 

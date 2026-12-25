@@ -519,19 +519,22 @@ type Resume struct {
 // HeldWake is a wake a run was handed ([Resume.Wakes]): the wake; its place
 // among the turn's reads, its read's or else its hook serve's, zero for
 // neither; whether a step read it; and whether that read is one no session of
-// its job is known to hold, taken before the session's last restart
-// (Restarted) or at a hook's step (Hook, for a box [UnheldTelling] names).
+// its job is known to hold, marked so (Restarted, steer.Reading's, with its
+// ToldSince) or at a hook's step (Hook, for a box [UnheldTelling] names).
 type HeldWake struct {
 	steer.Wake
 	Place     int
 	Read      bool
 	Restarted bool
+	ToldSince int64
 	Hook      bool
 
-	// Item is the record's item of a meet's message no step read, "" for any other
-	// wake: its delivery is spent, so every brief of the next launch tells it, and
-	// the launch records the item read there ([AgentRunRequest.Wakes]). Unserved is
-	// whether nothing handed it to the job either, so no session may show it.
+	// Item is the record's item where every brief of the next launch tells the
+	// wake and its launch records so, "" for any other: a meet's message no step
+	// read, whose delivery is spent, recorded read there ([AgentRunRequest.Wakes]),
+	// or a restarted read no launch has told again ([AgentRunRequest.ToldAgain]).
+	// Unserved is whether nothing handed it to the job either, so no session may
+	// show it.
 	Item     string
 	Unserved bool
 }
@@ -1884,6 +1887,27 @@ func (r *Runner) retold() []string {
 	for _, read := range r.steered {
 		if read.Unanswered {
 			out = append(out, read.ID)
+		}
+	}
+	return out
+}
+
+// toldAgain is every restarted read no launch has told again yet, a note's or a
+// wake's item's ([AgentRunRequest.ToldAgain]).
+func (r *Runner) toldAgain() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, read := range r.steered {
+		if read.Restarted && read.ToldSince == 0 {
+			out = append(out, read.ID)
+		}
+	}
+	if r.cfg.Resume != nil {
+		for _, w := range r.cfg.Resume.Wakes {
+			if w.Read && w.Item != "" && !slices.Contains(out, w.Item) {
+				out = append(out, w.Item)
+			}
 		}
 	}
 	return out
