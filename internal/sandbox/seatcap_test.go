@@ -618,10 +618,11 @@ func TestWhatWaitsOnARunIsHandedBackThoughItWorksOn(t *testing.T) {
 		return nil
 	}
 	kept := uuid.New()
-	rig.launchWith("t1", func(run *PendingRun) {
-		run.ConversationKey = "c"
-		run.Steer.Notes = []RunNote{{ID: "wake:job-1:w", Wake: &WakeItem{Wakes: []SealedWake{{ID: kept.String()}}}}}
-	})
+	run := rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "c" })
+	if _, err := rig.pending.FileWake(ctx, "t1", WakeFiling{Launch: run.LaunchID,
+		Wake: SealedWake{ID: kept.String(), Sealed: []byte("words"), Units: 64}}); err != nil {
+		t.Fatalf("FileWake: %v", err)
+	}
 	rig.launchWith("t2", func(run *PendingRun) { run.ConversationKey = "d" })
 	for _, turn := range []string{"t1", "t2"} {
 		if err := c.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {

@@ -46,8 +46,21 @@ func runHandsBack(t *testing.T, r *routerRig, evs ...*events.Event) {
 	}
 }
 
-// isOver ends the run of turn, whose record goes, and has the coordinator recount the seat.
-func isOver(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator, turn string) {
+// isOver ends the run of each turn, whose record goes, and has the coordinator recount the
+// seat once.
+func isOver(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator, turns ...string) {
+	t.Helper()
+	for _, turn := range turns {
+		recordGoes(t, r, turn)
+	}
+	if err := coordinator.OnStarted(t.Context(), types.ExecutorLaunched{AgentHandle: "swe",
+		TurnID: turns[len(turns)-1]}); err != nil {
+		t.Fatalf("OnStarted: %v", err)
+	}
+}
+
+// recordGoes ends the run of turn, whose record goes.
+func recordGoes(t *testing.T, r *routerRig, turn string) {
 	t.Helper()
 	ctx := t.Context()
 	run, decided, err := r.store.DecideEnding(ctx, turn, sandbox.Decision{License: sandbox.License{
@@ -57,9 +70,6 @@ func isOver(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator, turn s
 	}
 	if _, finished, err := r.store.Finish(ctx, turn, run.Ending.ID); err != nil || !finished {
 		t.Fatalf("finishing %s: %v, %v", turn, finished, err)
-	}
-	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
-		t.Fatalf("OnStarted: %v", err)
 	}
 }
 
@@ -219,10 +229,8 @@ func TestTwoMessagesHandedBackTogetherAreTwoTurns(t *testing.T) {
 	anotherRun(t, r, coordinator, "run-2", "ceo", "chat:C5")
 	runHandsBack(t, r, first, second)
 	startedOn(t, "at the cap", ran)
-	isOver(t, r, coordinator, "run-1")
-	startedOn(t, "with one place free", ran, first)
-	isOver(t, r, coordinator, "run-2")
-	startedOn(t, "beside the first one's run alone", ran, first, second)
+	isOver(t, r, coordinator, "run-1", "run-2")
+	startedOn(t, "the second beside the first one's run alone", ran, first, second)
 	if held := r.heldBy(t, "run-own"); held != 0 {
 		t.Errorf("the first one's run was handed %d messages, want none", held)
 	}
