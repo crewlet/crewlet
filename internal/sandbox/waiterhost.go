@@ -410,6 +410,7 @@ func (w *Waiter) sweep(ctx context.Context, manager *Manager, runs []PendingRun,
 			w.sweeping = false
 			w.mu.Unlock()
 		}()
+		manager.RetryLogins(ctx)
 	}
 	boxes, err := manager.HostBoxes(ctx)
 	if err != nil {
