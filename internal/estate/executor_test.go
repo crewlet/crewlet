@@ -1466,6 +1466,7 @@ func (c *sessionCopy) apply() {
 // losing, loses the reply on its way back: the write ran, and the asking node
 // never heard.
 type lossy struct {
+	t    *testing.T
 	q    *memory.Queue
 	node *sessionCopy
 }
@@ -1477,7 +1478,7 @@ func (l lossy) Serve(ctx context.Context, subject string, answers int, h queue.A
 		losing := l.node.losing
 		l.node.mu.Unlock()
 		if losing {
-			return nil, errors.New("the reply was lost on its way back")
+			return nil, unanswered(l.t, "the reply was lost on its way back")
 		}
 		return answer, err
 	})
@@ -1493,7 +1494,7 @@ func twoCopies(t *testing.T) (f *fleet, shared *sessionLog, copies map[string]*s
 	copies = map[string]*sessionCopy{}
 	for _, name := range []string{"data-a", "data-b"} {
 		copies[name] = shared.replica()
-		serveExecutor(t, lossy{q: f.start(t), node: copies[name]}, name, copies[name])
+		serveExecutor(t, lossy{t: t, q: f.start(t), node: copies[name]}, name, copies[name])
 	}
 	f.placement.set(func(p *fakePlacement) { p.nodes = []string{"data-a", "data-b"} })
 	firstName, _ := f.first(t, f.client)
@@ -1510,30 +1511,32 @@ func twoCopies(t *testing.T) (f *fleet, shared *sessionLog, copies map[string]*s
 // ErrOutcomeUnknown, the second node never asked.
 func TestAnUnansweredCaptureIsAskedAgainUnderTheSameOperationAndLandsOnce(t *testing.T) {
 	t.Parallel()
-	f, shared, copies, first := twoCopies(t)
-	first.set(func(c *sessionCopy) { c.losing = true })
-	call := engineCall(executordomain.CaptureOpID(crossedAt, "swe", liveTurn, "launch-1", 1))
+	inBubble(t, func(t *testing.T) {
+		f, shared, copies, first := twoCopies(t)
+		first.set(func(c *sessionCopy) { c.losing = true })
+		call := engineCall(executordomain.CaptureOpID(crossedAt, "swe", liveTurn, "launch-1", 1))
 
-	got, err := f.client.ExecutorWrites().Capture(t.Context(), call, captureOf(liveTurn))
-	if err != nil {
-		t.Fatalf("a capture whose first node lost its reply failed: %v", err)
-	}
-	if got.Outcome != statelog.OutcomeApplied || !got.Recorded || !got.Collapsed ||
-		got.Position != atLog(1) {
-		t.Errorf("the capture answered %+v, want the first copy's record, collapsed onto it", got.Result)
-	}
-	for name, c := range copies {
-		if asked := c.asked(); !slices.Equal(asked, []string{"capture:" + call.OpID}) {
-			t.Errorf("%s ran %v, want the one capture under %s", name, asked, call.OpID)
+		got, err := f.client.ExecutorWrites().Capture(t.Context(), call, captureOf(liveTurn))
+		if err != nil {
+			t.Fatalf("a capture whose first node lost its reply failed: %v", err)
 		}
-	}
-	shared.mu.Lock()
-	records, ran := len(shared.ledger), slices.Clone(shared.ran)
-	shared.mu.Unlock()
-	if records != 1 || !slices.Equal(ran, []string{call.OpID, call.OpID}) {
-		t.Errorf("the log holds %d records from the operations %v, want one record from %s asked twice",
-			records, ran, call.OpID)
-	}
+		if got.Outcome != statelog.OutcomeApplied || !got.Recorded || !got.Collapsed ||
+			got.Position != atLog(1) {
+			t.Errorf("the capture answered %+v, want the first copy's record, collapsed onto it", got.Result)
+		}
+		for name, c := range copies {
+			if asked := c.asked(); !slices.Equal(asked, []string{"capture:" + call.OpID}) {
+				t.Errorf("%s ran %v, want the one capture under %s", name, asked, call.OpID)
+			}
+		}
+		shared.mu.Lock()
+		records, ran := len(shared.ledger), slices.Clone(shared.ran)
+		shared.mu.Unlock()
+		if records != 1 || !slices.Equal(ran, []string{call.OpID, call.OpID}) {
+			t.Errorf("the log holds %d records from the operations %v, want one record from %s asked twice",
+				records, ran, call.OpID)
+		}
+	})
 }
 
 // AN UNVOUCHED EXECUTOR WRITE MOVES ON, UNDER THE SAME OPERATION, and the
