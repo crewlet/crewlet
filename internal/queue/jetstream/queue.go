@@ -162,6 +162,12 @@ type Config struct {
 	// is the node's own durable id, not something generated at boot.
 	ServerName string
 
+	// Process is the engine process this member runs in (internal/incarnation),
+	// which its server names in every answer to the other members
+	// ([Queue.OthersLack]): ServerName outlives it. Embedded only, and empty for
+	// one that runs in no node's engine.
+	Process string
+
 	// Replicas is the stream replica count. 1 for solo; 3 for a fleet,
 	// where it is what makes a publish quorum-durable before Publish
 	// returns.

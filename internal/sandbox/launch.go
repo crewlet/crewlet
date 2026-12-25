@@ -1994,6 +1994,10 @@ func launchEnv(req LaunchRequest, launchID string, host EngineHost) (_ map[strin
 	out := make(map[string]string, len(req.Spec.Env)+len(added.Env))
 	maps.Copy(out, req.Spec.Env)
 	maps.Copy(out, added.Env)
+	// BEFORE ANY BOX: a stored company may carry a name its next save is refused for.
+	if err = handable(out); err != nil {
+		return nil, LaunchEnv{}, err
+	}
 	return out, added, nil
 }
 

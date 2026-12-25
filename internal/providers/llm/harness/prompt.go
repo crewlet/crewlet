@@ -121,6 +121,28 @@ func withHarnessNote(req llm.Request, toolsLine string) llm.Request {
 	return req
 }
 
+// webNote says what a refused fetch means, on a call whose fetch the engine's
+// proxy holds. The proxy's own words do not reach the model: a harness shows a
+// tunnel it was refused as its own error (measured on Claude Code, Qwen Code and
+// Muse Code), which reads like one worth another try.
+const webNote = "Your web fetch reaches public addresses only. Where it reports that a proxy refused, another " +
+	"try is refused too."
+
+// withWebNote closes the request's system prompt with [webNote], on whichever
+// channel it travels. A request with no system prompt gets nothing, as in
+// [withHarnessNote].
+func withWebNote(req llm.Request) llm.Request {
+	for i, msg := range req.Messages {
+		if msg.Role != llm.RoleSystem || strings.TrimSpace(msg.Content) == "" {
+			continue
+		}
+		req.Messages = slices.Clone(req.Messages)
+		req.Messages[i].Content = strings.TrimSpace(msg.Content) + "\n\n" + webNote
+		return req
+	}
+	return req
+}
+
 // renderMessage renders one message under its heading.
 func renderMessage(msg llm.Message) string {
 	var body strings.Builder

@@ -301,8 +301,8 @@ func qwenProvider(t *testing.T, env map[string]string, overrides map[string]any,
 // QWEN_SYSTEM_MD replaces the whole default. A call sets one and never both:
 // with QWEN_SYSTEM_MD set, the harness ignores the identity file. The seat's text
 // opens with the note that says which prompt is the role, and the side pass's
-// is exactly its instruction. Driven through Complete, so what is checked is
-// the environment a call is handed.
+// is its instruction; both close with what a refused fetch means. Driven through
+// Complete, so what is checked is the environment a call is handed.
 func TestQwenCodeSeatAppendsAndASidePassReplaces(t *testing.T) {
 	t.Parallel()
 	const identity = "You are Agent PM at Nimbus."
@@ -312,9 +312,9 @@ func TestQwenCodeSeatAppendsAndASidePassReplaces(t *testing.T) {
 		want       string
 	}{
 		"a seat at work": {agent: true, take: "QWEN_SYSTEM_IDENTITY_MD", skip: "QWEN_SYSTEM_MD",
-			want: harnessNote + "\n\n" + identity},
+			want: harnessNote + "\n\n" + identity + "\n\n" + webNote},
 		"a side pass": {agent: false, take: "QWEN_SYSTEM_MD", skip: "QWEN_SYSTEM_IDENTITY_MD",
-			want: identity},
+			want: identity + "\n\n" + webNote},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

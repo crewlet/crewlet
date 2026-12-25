@@ -285,6 +285,35 @@ func TestAParentsWordStopsARunAndIsNoPress(t *testing.T) {
 	}
 }
 
+// ONLY A STOP THAT SOMEBODY ASKED FOR TAKES BACK WHAT A NODE WAS TOLD. One whose engine can't go on
+// stops itself, by the same end of its context, and is to come back.
+//
+// Mutation: do it however the run ends, or never.
+func TestOnlyAStopSomebodyAskedForTakesTheNodesWordBack(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		ends func(held *interrupts, stopped chan struct{})
+		done bool
+	}{
+		"its parent's word": {func(_ *interrupts, stopped chan struct{}) { close(stopped) }, true},
+		"it stops itself":   {func(held *interrupts, _ chan struct{}) { held.stopItself() }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			stopped := make(chan struct{})
+			ctx, held := interruptContext(stopped)
+			defer held.end()
+			tc.ends(held, stopped)
+			<-ctx.Done()
+			done := false
+			held.onlyIfTold(func() { done = true })()
+			if done != tc.done {
+				t.Errorf("once the run has ended, its word is taken back: %t, want %t", done, tc.done)
+			}
+		})
+	}
+}
+
 // launchInterruptProbe sets the dispositions the case starts with and execs
 // this binary again with them: execve keeps an ignored signal ignored and
 // resets one this process catches to its default, so the image it starts

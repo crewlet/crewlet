@@ -20,7 +20,7 @@ func TestAPodsReaperEndsCleanWithItsPod(t *testing.T) {
 	c.Add(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "box-a", Namespace: "ns"}})
 	c.Ready("box-a")
 	code, err := c.api.Exec(t.Context(), "ns", "box-a", []string{"/bin/sh", "-c", "exit 0"},
-		strings.NewReader("\n"), io.Discard, io.Discard)
+		strings.NewReader("1\n\n"), io.Discard, io.Discard)
 	if err != nil || code != 0 {
 		t.Fatalf("exec = %d, %v; want the pod's reaper to run it", code, err)
 	}

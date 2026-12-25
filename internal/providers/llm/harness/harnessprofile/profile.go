@@ -380,8 +380,40 @@ func (t LocalTools) Valid() bool {
 type HostTools struct {
 	// Web is the harness's web tools, by the names its model is offered them.
 	Web []string `yaml:"web,omitempty"`
+	// Fetch is what keeps the harness's web fetch to the public internet.
+	Fetch HostFetch `yaml:"fetch,omitempty"`
 	// Leftovers is every other tool that may be on offer.
 	Leftovers []Leftover `yaml:"leftovers,omitempty"`
+}
+
+// HostFetch is what keeps a harness's own web fetch, whose address its model
+// chooses, off the engine's network.
+type HostFetch string
+
+const (
+	// FetchProxied is a harness that sends every request through the proxy it is
+	// told of, loopback included, so the engine's holds it (package webgate).
+	FetchProxied HostFetch = "proxied"
+	// FetchRefused is a harness that refuses such an address itself.
+	FetchRefused HostFetch = "refused"
+	// FetchEngine is a harness whose own fetch neither holds, so it is off, and a
+	// run with tools is offered the engine's in its place.
+	FetchEngine HostFetch = "engine"
+)
+
+// Valid reports whether f is a value this package knows.
+func (f HostFetch) Valid() bool { return f == FetchProxied || f == FetchRefused || f == FetchEngine }
+
+// FetchesThroughProxy reports whether a call of this profile runs behind the
+// engine's proxy: its web is on, and a proxy is what holds its fetch.
+func (p *Profile) FetchesThroughProxy() bool {
+	return p.HostTools != nil && p.HostTools.Fetch == FetchProxied && p.EffectiveWebTools() == WebToolsAllowed
+}
+
+// FetchesThroughEngine reports whether a call of this profile with tools is
+// offered the engine's own web fetch: its web is on, and its harness's is off.
+func (p *Profile) FetchesThroughEngine() bool {
+	return p.HostTools != nil && p.HostTools.Fetch == FetchEngine && p.EffectiveWebTools() == WebToolsAllowed
 }
 
 // Leftover is tools no switch removes, and why they may stay: what they reach.
@@ -418,11 +450,48 @@ func (h *HostTools) clone() *HostTools {
 	if h == nil {
 		return nil
 	}
-	out := &HostTools{Web: slices.Clone(h.Web), Leftovers: slices.Clone(h.Leftovers)}
+	out := &HostTools{Web: slices.Clone(h.Web), Fetch: h.Fetch, Leftovers: slices.Clone(h.Leftovers)}
 	for i := range out.Leftovers {
 		out.Leftovers[i].Names = slices.Clone(out.Leftovers[i].Names)
 	}
 	return out
+}
+
+// HostSettings is the settings files of the machine's administrator, which a
+// harness reads: a model gateway one names is where its calls go, so the engine's
+// proxy admits the addresses they name as it does the entry's ([FetchProxied]). A
+// variable that moves such a file (Qwen Code has two) is not followed.
+type HostSettings struct {
+	// Files are their absolute paths on every system, lowest first: each may be a
+	// pattern ([path/filepath.Match]) for a directory's, read in name order.
+	Files []string `yaml:"files"`
+
+	// Whole is a harness that names a gateway outside the files' `env` too, so
+	// their whole text is read for addresses. The `env` is read of every harness.
+	Whole bool `yaml:"whole,omitempty"`
+}
+
+// clone is a copy sharing nothing.
+func (h *HostSettings) clone() *HostSettings {
+	if h == nil {
+		return nil
+	}
+	return &HostSettings{Files: slices.Clone(h.Files), Whole: h.Whole}
+}
+
+// validateHostSettings holds a host_settings block to its shape.
+func (p *Profile) validateHostSettings(add func(string, ...any)) {
+	if p.HostSettings == nil {
+		return
+	}
+	if len(p.HostSettings.Files) == 0 {
+		add("host_settings names no files")
+	}
+	for i, file := range p.HostSettings.Files {
+		if _, err := filepath.Match(file, ""); err != nil || !filepath.IsAbs(file) {
+			add("host_settings.files[%d] is %q: give an absolute path, or a pattern of one", i, file)
+		}
+	}
 }
 
 // WebTools says whether a run keeps the harness's OWN web tools (fetch and
@@ -1363,6 +1432,10 @@ type Profile struct {
 	// be offered ([HostTools]). Nil is unsaid, which the doctor reports.
 	HostTools *HostTools `yaml:"host_tools,omitempty"`
 
+	// HostSettings is the settings of the machine's administrator, which the
+	// harness reads beside its entry's ([HostSettings]).
+	HostSettings *HostSettings `yaml:"host_settings,omitempty"`
+
 	// ToolsOff is how the run is left with NO tool of its own, by construction
 	// in its argv, or nil where no measured way exists ([ToolsOff]).
 	ToolsOff *ToolsOff `yaml:"tools_off,omitempty"`
@@ -2032,6 +2105,7 @@ func (p *Profile) problems() []string {
 	}
 	p.validateWebStance(add)
 	p.validateHostTools(add)
+	p.validateHostSettings(add)
 	p.validateToolsOff(add)
 	p.validateImageInput(add)
 	for i, f := range p.SeedFiles {
@@ -2242,6 +2316,13 @@ func (p *Profile) validateHostTools(add func(string, ...any)) {
 	}
 	for _, name := range h.Web {
 		named("host_tools.web", name)
+	}
+	switch {
+	case h.Fetch == "":
+	case !h.Fetch.Valid():
+		add("host_tools.fetch is %q: use %q, %q or %q", h.Fetch, FetchProxied, FetchRefused, FetchEngine)
+	case len(h.Web) == 0 && h.Fetch != FetchEngine:
+		add("host_tools.fetch is set, but host_tools.web names no web tool")
 	}
 	for i, left := range h.Leftovers {
 		where := fmt.Sprintf("host_tools.leftovers[%d]", i)

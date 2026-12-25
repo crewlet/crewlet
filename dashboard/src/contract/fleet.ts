@@ -64,14 +64,15 @@ export const NODE_ORDER_TIMEOUT_MS = 32_000;
 /**
  * Why a node takes no work now, `coord.AwayReasons`: it goes down and is started
  * again, because it was told to or because its engine failed, it was told to take
- * none and go on serving, or it was stopped by what runs it and owes no return.
+ * none and go on serving, or it was stopped, or started, by what runs it.
  */
-export const AWAY_REASONS = ["restart", "drain", "stop"] as const;
+export const AWAY_REASONS = ["restart", "drain", "stop", "start"] as const;
 
 /**
  * How far it has got, `coord.AwayStates`, in the order a restart passes them:
  * its work finishes, it runs nothing, it waits until the fleet can spare it, its
- * process has ended, and its next one is starting, or couldn't.
+ * process has ended, and its next one is starting, runs and takes no work yet, or
+ * couldn't start.
  */
 export const AWAY_STATES = [
   "draining",
@@ -79,6 +80,7 @@ export const AWAY_STATES = [
   "waiting",
   "gone",
   "starting",
+  "joining",
   "failed",
 ] as const;
 

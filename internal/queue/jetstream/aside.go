@@ -172,14 +172,18 @@ func (a *attachment) readmittedOne(take func(mail)) {
 	}
 }
 
-// setBack returns what a cycle took and will not dispatch, met by a hold, a
-// pause or a quiesce: readmitted deliveries go back to the readmitted list,
-// spending nothing, and fetched ones are handed back for reason
-// ([attachment.handBackUndispatched]).
+// setBack is what a cycle took and will not dispatch, met by a hold, a pause or a
+// quiesce. WHAT WAS IN HAND AS A HOLD LANDED WAITS HERE for it to lift, unspent, as
+// readmitted deliveries always do: a hold is no failure of the message's to spend
+// a delivery on. What came in under the hold, over a pull left open, goes back as
+// the rest does, for reason ([attachment.handBackUndispatched]), since a hold gates
+// this client and no peer; but not on its last delivery, where that would
+// dead-letter it.
 func (a *attachment) setBack(ctx context.Context, items []delivery, reason string) {
 	var fetched, readmitted []delivery
 	for _, d := range items {
-		if d.readmitted {
+		at := a.attemptOf(d)
+		if d.readmitted || reason == blockedByHold && (!d.gateShut || at.Nth >= at.Budget) {
 			readmitted = append(readmitted, d)
 			continue
 		}

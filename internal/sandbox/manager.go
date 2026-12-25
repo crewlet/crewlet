@@ -676,6 +676,9 @@ func (m *Manager) AcquireBox(ctx context.Context, spec Spec, setup []SetupStep) 
 			"command, which there would run as the engine's own user on the engine host, reading what the "+
 			"engine reads", Direct)
 	}
+	if err := handable(spec.Env); err != nil {
+		return nil, err
+	}
 	return m.provision(ctx, spec, setup, nil)
 }
 
