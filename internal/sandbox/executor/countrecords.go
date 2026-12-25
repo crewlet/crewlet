@@ -208,10 +208,9 @@ func (Copilot) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally
 const copilotUsagePrefix = `{"type":"session.usage_record"`
 
 // copilotJournalCount is a journal's count. A CHECKPOINT, the copy of an earlier
-// record a rotation writes into a new head, is no request of its own, nor is
-// the record of a cancelled compaction's summary, which its start counts
-// ([copilotEvents.Requests]).
-type copilotJournalCount struct{ n, compactions, unread int }
+// record a rotation writes into a new head, is no step of its own, nor is a
+// cancelled compaction's summary ([copilotEvents.Requests]).
+type copilotJournalCount struct{ n, unread int }
 
 func (c *copilotJournalCount) Line(line []byte) {
 	var ev struct {
@@ -225,28 +224,29 @@ func (c *copilotJournalCount) Line(line []byte) {
 	if json.Unmarshal(line, &ev) != nil || ev.Checkpoint {
 		return
 	}
-	switch {
-	case ev.Type == "session.compaction_start":
-		c.compactions++
-	case bytes.HasPrefix(line, []byte(copilotUsagePrefix)) && wireObject(ev.Data.Usage) && ev.Data.CompactionAttempt == "":
+	if bytes.HasPrefix(line, []byte(copilotUsagePrefix)) && wireObject(ev.Data.Usage) && ev.Data.CompactionAttempt == "" {
 		c.n++
 	}
+}
+
+// copilotAttemptNamed reports whether a usage record too long to read names the
+// compaction whose summary it is of, at its end, where Copilot writes it.
+func copilotAttemptNamed(line LongLine) bool {
+	return bytes.Contains(line.Tail, []byte(`"compactionAttemptId":"`))
 }
 
 func (c *copilotJournalCount) Skipped(line LongLine) {
 	switch t := lineType(line); {
 	case bytes.Contains(line.Head, []byte(`"checkpoint":true`)):
-	case t == "session.compaction_start":
-		c.compactions++
 	case t == "session.usage_record" && bytes.HasPrefix(line.Head, []byte(copilotUsagePrefix)) &&
-		!bytes.Contains(line.Tail, []byte(`"compactionAttemptId":"`)):
+		!copilotAttemptNamed(line):
 		c.n++
 	case t == "":
 		c.unread++
 	}
 }
 
-func (c *copilotJournalCount) requests() int  { return c.n + c.compactions }
+func (c *copilotJournalCount) requests() int  { return c.n }
 func (c *copilotJournalCount) undecided() int { return c.unread }
 
 // liveRecord implements [recordCounted]: the main thread's session.jsonl the

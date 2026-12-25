@@ -419,7 +419,7 @@ func TestAWaitInAMeetHearsTheWordSetAsideForItsRun(t *testing.T) {
 			run := mustRow(t, r.store, "run-1")
 			readAll(t, r, run)
 			if park {
-				if _, err := r.e.parkInMeet(ctx, run, m, "swe"); err != nil {
+				if _, err := r.e.parkInMeet(ctx, run, m, "swe", time.Minute); err != nil {
 					t.Fatal(err)
 				}
 				eventually(t, "the parked run to be carried on by the word", func() bool {
@@ -500,7 +500,7 @@ func TestASecondMessageForAWaitThatHeardOneWaitsForTheNextJob(t *testing.T) {
 				ctx := t.Context()
 				r, m, _ := fullMeetRig(t, false)
 				ran := subscribeBeside(t, r, routesMeets)
-				if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe"); err != nil {
+				if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe", time.Minute); err != nil {
 					t.Fatal(err)
 				}
 				r.collects(t, "run-1")
@@ -691,7 +691,7 @@ func TestAMessageTheRunsRowDidNotAnswerForArrivesOnce(t *testing.T) {
 				ctx := t.Context()
 				r, m, _ := fullMeetRig(t, false)
 				if waits {
-					if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe"); err != nil {
+					if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe", time.Minute); err != nil {
 						t.Fatal(err)
 					}
 					r.collects(t, "run-1")
@@ -739,7 +739,7 @@ func TestALastMessageBehindTheCloseReachesTheNextJob(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	r, m, _ := fullMeetRig(t, false)
-	if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe"); err != nil {
+	if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe", time.Minute); err != nil {
 		t.Fatal(err)
 	}
 	r.collects(t, "run-1")
@@ -784,7 +784,7 @@ func TestAWaitInAMeetHearsWhatComesAsItsJobEnds(t *testing.T) {
 				ctx := t.Context()
 				r, m, _ := fullMeetRig(t, false)
 				ran := subscribeBeside(t, r, routesMeets)
-				if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe"); err != nil {
+				if _, err := r.e.parkInMeet(ctx, mustRow(t, r.store, "run-1"), m, "swe", time.Minute); err != nil {
 					t.Fatal(err)
 				}
 				if collected {
@@ -872,7 +872,7 @@ func TestACommentAFullRunRefusedIsHandedOverOnceItEnds(t *testing.T) {
 			if meets {
 				run := mustRow(t, r.store, "run-1")
 				readAll(t, r, run)
-				if _, err := r.e.parkInMeet(ctx, run, m, "swe"); err != nil {
+				if _, err := r.e.parkInMeet(ctx, run, m, "swe", time.Minute); err != nil {
 					t.Fatal(err)
 				}
 				r.collects(t, "run-1")

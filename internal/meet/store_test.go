@@ -50,6 +50,7 @@ func TestAMeetIsReadBackWhole(t *testing.T) {
 	m.WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ceo", Grants: &grants}
 	m.Participants[0].Waiting = &meet.Waiting{Job: "job-1", Until: opened.Add(4 * time.Minute)}
 	m.Participants[0].Since, m.Participants[0].Spoke, m.Participants[0].Asked = 1, 2, 3
+	m.Participants[0].Unread = 4
 	m.Seq, m.Used = 3, 2
 	m.ClosedAt, m.ClosedBy, m.CloseReason = opened.Add(time.Hour), "lead", meet.CloseOutcome
 	m.OutcomePosted = &meet.Ref{Kind: named.WorkItem, ID: "t-1"}

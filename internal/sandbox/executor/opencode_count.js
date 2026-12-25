@@ -1,7 +1,8 @@
-// crewlet.count — the plugin every OpenCode run's server loads so its model
-// requests are counted, for its turn cap where it has one: one for each `session.usage.updated`
-// the server emits, every session's (measured on 2.3.2: one an answered request,
-// a retried one once). It keeps the count as one line rewritten whole,
+// crewlet.count — the plugin every OpenCode run's server loads so its agents'
+// steps are counted, for its turn cap where it has one: one for each
+// `session.usage.updated` the server emits, every session's (measured on 2.3.2:
+// one an answered request, a retried one once), but for a compaction's, which is
+// spend ([SPAN]). It keeps the count as one line rewritten whole,
 // {"started":true,"requests":N,"undecided":0}, written as it loads, so a capped
 // run that never loaded it reads as such (docs/concepts/code-sandbox.md,
 // "OpenCode"; opencodecountplugin.go). A count it cannot write ends a capped run's
@@ -17,8 +18,19 @@ import { renameSync, writeFileSync } from "node:fs"
 // SEEN_IDS bounds the event ids kept to drop a second delivery of one event:
 // OpenCode 2.3.2 publishes each event once to every subscription of its
 // location, so copies reach a second instance's subscription within the same
-// publish, far inside a window of this many requests (about 40 bytes an id).
+// publish, far inside a window of this many events (about 40 bytes an id).
 const SEEN_IDS = 4096
+
+// SPAN is the events that say whether a session is compacting: its summary's
+// requests, a second attempt's too, each update its usage between the
+// compaction's start and its end or failure (measured on 2.6.7). The session's
+// next step ends one as well, so an end never heard hides no later step.
+const SPAN = {
+  "session.compaction.started": true,
+  "session.compaction.ended": false,
+  "session.compaction.failed": false,
+  "session.step.started": false,
+}
 
 // ONE COUNT A COUNTER, PROCESS-WIDE: OpenCode 2.3.2 sets a plugin up once for
 // each instance it runs in one server process, and may evaluate the module again
@@ -57,7 +69,7 @@ const mark = (file) => {
 const counterFor = (file, capped) => {
   let counter = counters.get(file)
   if (counter) return counter
-  counter = { requests: 0, seen: new Set(), order: [], said: false }
+  counter = { requests: 0, seen: new Set(), order: [], compacting: new Set(), said: false }
   counter.keep = () => {
     try {
       writeFileSync(file + ".next", JSON.stringify({ started: true, requests: counter.requests, undecided: 0 }) + "\n")
@@ -78,14 +90,23 @@ const counterFor = (file, capped) => {
       process.exit(2)
     }
   }
-  counter.count = (event) => {
-    const id = event?.id
+  counter.hear = (event) => {
+    const type = event?.type
+    if (type !== "session.usage.updated" && !Object.hasOwn(SPAN, type ?? "")) return
+    const id = event.id
     if (typeof id === "string" && id !== "") {
       if (counter.seen.has(id)) return
       counter.seen.add(id)
       counter.order.push(id)
       if (counter.order.length > SEEN_IDS) counter.seen.delete(counter.order.shift())
     }
+    const session = event.data?.sessionID
+    if (type !== "session.usage.updated") {
+      if (SPAN[type]) counter.compacting.add(session)
+      else counter.compacting.delete(session)
+      return
+    }
+    if (counter.compacting.has(session)) return
     counter.requests++
     counter.keep()
   }
@@ -111,8 +132,7 @@ export default {
           for await (const event of ctx.event.subscribe({})) {
             wait = 100
             if (lost(event)) mark(ctx.options.lost)
-            if (event?.type !== "session.usage.updated") continue
-            counter.count(event)
+            counter.hear(event)
           }
         } catch {
           // Said by what follows: the subscription is opened again.

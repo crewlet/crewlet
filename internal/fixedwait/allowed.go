@@ -1065,7 +1065,6 @@ var allowed = []Entry{
 	{File: "internal/statelog/witness_test.go", Func: "TestAnUnverifiableRecordIsWitnessedOncePerKey", ExemptWait: 1, Piece: 7},
 	{File: "internal/store/backup_test.go", Func: "TestACopyTakenUnderWritesAndCheckpointsIsOneMoment", ExemptWait: 1, Piece: 9},
 	{File: "internal/store/backup_test.go", Func: "TestACopyTakesOneConnectionFromItsPool", ExemptWait: 1, ElapsedBound: 1, Piece: 9},
-	{File: "internal/store/begin_test.go", Func: "TestAContendedWriteRunsItsBodyOnce", ExemptWait: 1, ExemptElapsed: 1, Piece: 9},
 	{File: "internal/store/begin_test.go", Func: "TestAReadTransactionDoesNotExcludeAWriter", ElapsedBound: 1, Piece: 9},
 	{File: "internal/store/begin_test.go", Func: "TestTheImmediateBeginIsWhatSurvivesAForeignCommit", HeadStart: 1, Piece: 9},
 	{File: "internal/store/companyconfig_test.go", Func: "TestTheSweepTerminatesOnARevisionThatIsItsOwnParent", ExemptWait: 1, Piece: 9},
