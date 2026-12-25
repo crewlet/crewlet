@@ -179,7 +179,7 @@ export function engineReading(input: {
         state: "failed",
         tone: "danger",
         title: "Engine can’t run",
-        lead: "The server starts it again by itself, and its log says why it failed",
+        lead: "The server starts it again by itself",
         failed: engineFailed,
       };
     }
@@ -438,6 +438,14 @@ function PanelBody({
           >
             Reconnect now
           </Button>
+          {reading.state === "failed" ? (
+            // THE SERVER'S OWN PAGE answers at this address while its engine can't run: it takes
+            // one of the server's own tokens, says why, and starts the next engine. No session
+            // can be checked meanwhile, so nothing here could.
+            <Button variant="secondary" size="small" onClick={() => location.reload()}>
+              See why
+            </Button>
+          ) : null}
         </Inline>
       ) : health ? (
         <Inline gap={2} wrap>

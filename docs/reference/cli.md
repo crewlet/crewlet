@@ -38,6 +38,7 @@ subcommand below is served by it.
 | `crewlet gitlet credential [-token-env NAME] get` | git's credential helper for Gitlet: answers with the API token in `$CREWLET_API_TOKEN` as password, over HTTPS (or plain http to this machine) only, storing nothing |
 | `crewlet fleet restart <node> [config] [-mode MODE] [-now] [-force] [-wait]` | Have a node finish its work, go down and be started again, through any running node. Refused while another node is away, the broker needs this one or it wouldn't start again, unless `-force`. Token takes `admin` |
 | `crewlet fleet drain <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, take no more and go on serving, until it is restarted. Token takes `admin` |
+| `crewlet fleet start <node> [config] [-mode MODE] [-wait]` | Start the engine of a node that can't run it now, rather than at its next try, through any running node or at its own address. An engine that runs is left as it is. Token takes `admin` |
 | `crewlet fleet broker list [config] [-json]` | Each live node's broker kind (`member`, `leaf`, `client`, or `unknown` for a kind this build does not know) beside how the JetStream metadata group counts it (read through a member), and every disagreement in words: a member gone for good that the group still counts in every election, with the command that removes it. Token takes `admin` |
 | `crewlet fleet broker remove <node> -confirm <node> [-force]`, or `-peer <peer> -confirm <peer>` | Stop the metadata group counting a member gone for good, through a live member's system account, by node id or by the peer id `list` shows for a voter no member can name. Refused while the node holds a live presence lease as a member, or is away and expected back; `-force` is for a member wedged yet still renewing it. Token takes `admin` |
 | `crewlet fleet broker credential [config] -o FILE` | Write the operator key a clustered member's broker admits on its loopback client listener, derived from this host's `secrets.keys`, to a `0600` file (never the terminal), and print the `nats` invocation that reaches the broker with it, from this host only. Token takes `admin` |
@@ -402,10 +403,11 @@ Until the next try, its addresses say that the engine can't run, how often it
 failed and when it is tried again, and tell why to a token of the node's own that
 holds `admin` ([While a node's engine can't
 run](api-endpoints.md#while-a-nodes-engine-cant-run)). [The other nodes of its fleet
-say it too](../guides/fleet.md#a-node-whose-engine-cant-run), and `crewlet fleet restart
-<node>` starts the next one at once. `ps` shows what answers for the node as `crewlet
-caretaker`. The log has each engine's error, and `engine_retry_scheduled` with the time of
-the next try.
+say it too](../guides/fleet.md#a-node-whose-engine-cant-run). [`crewlet fleet
+start`](#crewlet-fleet-start) starts the next one at once, and so does **Start now** on
+the page a browser gets at the node's address. `ps` shows what answers for the node as
+`crewlet caretaker`. The log has each engine's error, and `engine_retry_scheduled` with
+the time of the next try.
 
 **The service counts as running meanwhile.** systemd and Docker see `crewlet run`,
 which does, so watch the node's [`/health`](api-endpoints.md#the-health-envelope)
@@ -1879,6 +1881,16 @@ crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 | `-wait` | Go on until the node is back (`restart`) or drained (`drain`), printing what it does whenever that changes |
 
 With `-wait` the command fails where the node's engine can't run, saying why, where the node isn't back ten minutes after it went down, where its own machine stopped it, and where nothing has answered for ten minutes. A shorter silence is said and waited out, since the node asked may be the one that restarts.
+
+## `crewlet fleet start`
+
+```
+crewlet fleet start <node> [-mode MODE] [-wait] [<config.yaml>] [-api URL]
+```
+
+Start the engine of [a node that can't run it](../guides/fleet.md#a-node-whose-engine-cant-run) now, and not at its next try. Any running node takes the order for any other, and so does the node itself at its own address. The token in `CREWLET_API_TOKEN` takes `admin`. `-mode` and `-wait` are [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s, and without `-mode` the node comes back in the mode it was last asked for.
+
+**An engine that runs is left as it is.** The command says so and ends with status `0`: the node runs, as you asked. It fails where you named a `-mode`, or where the node was told to drain: only a restart has it run in that mode, or take work again.
 
 ## `crewlet fleet broker`
 

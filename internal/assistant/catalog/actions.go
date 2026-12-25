@@ -185,6 +185,10 @@ var resources = []resource{
 		Note: "A node whose engine can't run is down already, and is started at once."},
 	{Path: "/fleet/drain/{node}", Says: nodeOrderSays("and takes no work until it is restarted.",
 		"It does so although another node is away, which leaves fewer to do the work.")},
+	{Path: "/fleet/start/{node}", Says: func(subject) wire.Phrase {
+		return wire.Plain("If its engine can't run, the next one is started now, and not when it is due. " +
+			"An engine that runs is left as it is.")
+	}},
 	{Path: "/llm/providers/{key}/check", Action: "test", Noun: "model", Done: "Tested %s"},
 	{Path: "/llm/providers/{key}/host-login/check", Action: "check the sign-in of", Noun: "model",
 		Done: "Checked the sign-in of %s"},
