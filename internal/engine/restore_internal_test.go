@@ -152,10 +152,11 @@ func TestARestoreRefusesACorruptedBackupAndWritesNothing(t *testing.T) {
 	}
 }
 
-// A RESTORE REFUSES A BACKUP A NEWER BUILD TOOK, naming the build: a store copy
+// A RESTORE REFUSES A BACKUP HOLDING WHAT THIS BUILD DOES NOT KNOW: a store copy
 // at a schema version this binary does not carry, a position on a state log it
 // does not register, and a manifest field it does not know. Each would restore
-// something this build cannot read or would leave behind.
+// something this build cannot read or would leave behind. It sends the reader to
+// the build that took the backup and no newer one, which may know it no better.
 func TestARestoreRefusesAnIncompatibleBackup(t *testing.T) {
 	t.Parallel()
 	e := mixedNode(t)
@@ -185,8 +186,9 @@ func TestARestoreRefusesAnIncompatibleBackup(t *testing.T) {
 			})
 			target := restoreTarget(t, boot)
 			_, err := Restore(t.Context(), target, RestoreOptions{From: newer})
-			if !errors.Is(err, backup.ErrIncompatible) || !strings.Contains(err.Error(), "v9.9.9") {
-				t.Fatalf("restore of a backup with %s = %v, want ErrIncompatible naming v9.9.9", name, err)
+			const says = "by engine v9.9.9, so restore it with that build"
+			if !errors.Is(err, backup.ErrIncompatible) || !strings.HasSuffix(err.Error(), says) {
+				t.Fatalf("restore of a backup with %s = %v, want ErrIncompatible ending %q", name, err, says)
 			}
 			wroteNothing(t, target)
 		})

@@ -335,11 +335,10 @@ that does not verify:
   catch corruption and truncation, not tampering: whoever can write the backup
   directory can rewrite the manifest too, so keep it as you keep the secret
   store.
-- **Version.** A manifest field, a store schema version or a state log this
-  build does not know is a newer build's: the restore is refused naming the
-  engine version that took the backup. Restore it with that build or a newer
-  one. An older backup restores, and the engine migrates its copies forward
-  when it starts.
+- **Version.** A backup holding a manifest field, a store schema version or a
+  state log this build does not know is refused, naming the engine version that
+  took it: restore it with that build. Any other backup restores, an older
+  build's too, and the engine migrates its copies forward when it starts.
 - **Fit.** The node's id (`node.id`, else `CREWLET_NODE_ID`) must be the
   backed-up node's (the manifest's `node_id`), and its `secrets.keys` must hold
   every key the backed-up node held, with the same material: the manifest's
