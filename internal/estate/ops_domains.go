@@ -754,3 +754,25 @@ var opIdentitySession = define("identity.session", opRead, identityDomain, false
 		}
 		return directory.Resolve(ctx, a.Lineage, a.Person)
 	}).oneAnswer().checksACaller()
+
+// sessionStandingArgs names one session, and the identity log's last sequence
+// as the asker read it before asking.
+type sessionStandingArgs struct {
+	Lineage   string
+	End       uint64
+	NotBefore iamdomain.Through
+}
+
+// WHOSE A NAMED SESSION IS AND WHAT ENDS IT, for a caller holding its name
+// alone: a view ticket's, an assistant grant's, a named sign-out's. Nobody's is
+// answered only by rows that hold the log through End, and is an error
+// otherwise. The asker judges its deadline, on its own reading of the fleet's
+// time.
+var opIdentitySessionStanding = define("identity.session_standing", opRead, identityDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a sessionStandingArgs) (iamdomain.HeldSession, error) {
+		directory, err := callerDirectory(b, a.NotBefore)
+		if err != nil {
+			return iamdomain.HeldSession{}, err
+		}
+		return directory.SessionStanding(ctx, a.Lineage, a.End)
+	}).oneAnswer().checksACaller()

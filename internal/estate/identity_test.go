@@ -131,11 +131,44 @@ func (d directory) Resolve(_ context.Context, lineage, person string) (session.I
 
 func (d directory) Through() iamdomain.Through { return d.through }
 
+// SessionStanding is who holds [sessionLineage], and nobody for any other.
+func (d directory) SessionStanding(_ context.Context, lineage string, _ uint64) (iamdomain.HeldSession, error) {
+	if d.err != nil || lineage != sessionLineage {
+		return iamdomain.HeldSession{}, d.err
+	}
+	return liveHeld(d.vouch), nil
+}
+
+// liveHeld is every fact of a session held by its name, each set.
+func liveHeld(vouch iamdomain.Vouch) iamdomain.HeldSession {
+	return iamdomain.HeldSession{Owner: sessionPerson, EndedAt: tokenNow, Superseded: true,
+		ExpiresAt: fleettime.StoredDeadline(tokenNow.Add(time.Hour)), Vouch: vouch}
+}
+
+// A SESSION HELD BY ITS NAME CROSSES WITH EVERYTHING THAT ENDS IT, and one
+// nobody holds is an answer. Mutation: leave Superseded off the answer and a
+// session the company's invalidation ended is opened by its view ticket.
+func TestANamedSessionsStandingCrossesWhole(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t, "data-a")
+	vouch := iamdomain.Vouch{Lag: 3 * time.Second, Deferred: true}
+	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
+	callers := f.client.Callers(iamdomain.Through{})
+	got, err := callers.SessionStanding(t.Context(), sessionLineage, tokenApplied)
+	if want := liveHeld(vouch); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("a held session = (%+v, %v), want %+v", got, err, want)
+	}
+	if got, err := callers.SessionStanding(t.Context(), "018f3a9c-0000-7000-8000-00000000dead",
+		tokenApplied); err != nil || got.Owner != "" {
+		t.Errorf("a session nobody holds = (%+v, %v), want nobody's", got, err)
+	}
+}
+
 // NO ANSWER ABOUT A CALLER COMES FROM ROWS OLDER THAN THE ASKER'S OWN: every
 // such question passes over a data node whose rows are not known to hold what
 // the asker's did, on another log included, and is answered by the next that
 // does. With none left it is unserved, never answered. Mutation: drop the check
-// from any one of the three operations and that one is answered by the old rows.
+// from any one of the four operations and that one is answered by the old rows.
 func TestACallersFactsNeverComeFromRowsOlderThanTheAskers(t *testing.T) {
 	t.Parallel()
 	log := time.Unix(1000, 0).UTC()
@@ -148,6 +181,10 @@ func TestACallersFactsNeverComeFromRowsOlderThanTheAskers(t *testing.T) {
 	asks := map[string]func(Callers) error{
 		"session": func(c Callers) error {
 			_, err := c.Session(t.Context(), sessionLineage, sessionPerson)
+			return err
+		},
+		"session standing": func(c Callers) error {
+			_, err := c.SessionStanding(t.Context(), sessionLineage, tokenApplied)
 			return err
 		},
 		"machine token": func(c Callers) error {

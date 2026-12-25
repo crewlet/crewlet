@@ -1301,7 +1301,7 @@ func TestACallersCheckWaitsItsOwnShortAttempt(t *testing.T) {
 	r := newFleet(t).client
 	args := map[*opSpec]any{
 		opIdentityBinding.spec: bindingArgs{}, opIdentityMachineToken.spec: machineTokenArgs{},
-		opIdentitySession.spec: sessionArgs{},
+		opIdentitySession.spec: sessionArgs{}, opIdentitySessionStanding.spec: sessionStandingArgs{},
 	}
 	for spec, a := range args {
 		x, err := exchangesOf(spec, nil, a, nil, "")

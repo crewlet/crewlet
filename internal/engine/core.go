@@ -506,7 +506,8 @@ func (e *Engine) AnyPerson(ctx context.Context) (bool, error) {
 
 // SessionStanding is who holds one named session and whether this node's rows
 // hold it live (a named sign-out's question), with "nobody holds it" PROVED
-// against the identity log's end, read first ([iamdomain.Reader.SessionStanding]).
+// against the identity log's end, read first ([iamdomain.Reader.SessionStanding]),
+// from this node's rows or a data node's ([callerRows]).
 //
 // Proved for [Engine.AnyPerson]'s reason: a session opened through a peer is
 // absent here until the applier catches up, and read bare it would tell an
@@ -515,15 +516,16 @@ func (e *Engine) AnyPerson(ctx context.Context) (bool, error) {
 func (e *Engine) SessionStanding(ctx context.Context, lineage string,
 	fleet fleettime.Clock) (string, bool, error) {
 
-	c := e.core.Load()
-	if c == nil {
+	rows, ok := e.callerRows(ctx)
+	if !ok || rows.own == nil {
 		return "", false, errNoCoreRuntime
 	}
 	end, err := e.IdentityLogEnd(ctx)
 	if err != nil {
 		return "", false, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
 	}
-	return c.iamReader.SessionStanding(ctx, lineage, fleet, end)
+	held, err := rows.standing(ctx, lineage, end)
+	return held.Owner, held.Live(fleet), err
 }
 
 // SessionsToSignOut is the sessions a back-channel logout ends, proved at the

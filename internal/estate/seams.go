@@ -1194,6 +1194,15 @@ func (c Callers) Session(ctx context.Context, lineage, person string) (session.I
 		NotBefore: c.notBefore})
 }
 
+// SessionStanding answers whose a named session is and what ends it, with the
+// answering node's vouch. end is the identity log's last sequence, read before
+// asking ([iamdomain.Reader.SessionStanding]).
+func (c Callers) SessionStanding(ctx context.Context, lineage string, end uint64) (
+	iamdomain.HeldSession, error) {
+	return call(ctx, c.r, opIdentitySessionStanding, nil, sessionStandingArgs{Lineage: lineage,
+		End: end, NotBefore: c.notBefore})
+}
+
 // Knowledge is the Doclet knowledge search, answered by a data node's index.
 type Knowledge struct{ r *Router }
 

@@ -33,11 +33,17 @@ type tokenDirectory struct {
 	// session answers one session's facts, and nil answers the zero facts.
 	session func(lineage, person string) session.Identity
 
-	// through is where the rows are current to.
-	through iamdomain.Through
+	// standing is what a named session's holder reads, and through where the
+	// rows are current to.
+	standing iamdomain.HeldSession
+	through  iamdomain.Through
 }
 
 func (d tokenDirectory) Through() iamdomain.Through { return d.through }
+
+func (d tokenDirectory) SessionStanding(context.Context, string, uint64) (iamdomain.HeldSession, error) {
+	return d.standing, d.err
+}
 
 func (d tokenDirectory) Resolve(_ context.Context, lineage, person string) (session.Identity, error) {
 	if d.err != nil || d.session == nil {

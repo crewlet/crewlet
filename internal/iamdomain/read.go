@@ -1085,27 +1085,47 @@ func fromMillis(ms int64) time.Time {
 	return time.UnixMilli(ms).UTC()
 }
 
-// SessionStanding is who holds one session (empty for a lineage this node
-// does not hold) and whether its rows hold it LIVE, in ONE snapshot.
+// HeldSession is what a node's rows say of one session held by its NAME: who
+// holds it (empty for nobody), what ends it, and how far the node vouches for
+// its holder's rows. FACTS: the clock [HeldSession.Live] judges on is the
+// caller's.
+type HeldSession struct {
+	Owner      string
+	EndedAt    time.Time
+	ExpiresAt  fleettime.Deadline
+	Superseded bool
+	Vouch      Vouch
+}
+
+// Live reports a session somebody holds that nothing has ended, by the
+// listing's own reading ([SessionRecord.Live]), so the sessions a screen offers
+// to end are the ones this answers live.
+func (h HeldSession) Live(fleet fleettime.Clock) bool {
+	return h.Owner != "" && SessionRecord{EndedAt: h.EndedAt, ExpiresAt: h.ExpiresAt,
+		Superseded: h.Superseded}.Live(fleet)
+}
+
+// SessionStanding is who holds one session (nobody for a lineage this node
+// does not hold) and what ends it, in ONE snapshot.
 //
 // Unlike [Reader.Resolve], which takes the person a bearer names, this asks
 // whose a TYPED lineage is. A lineage is no secret (cookies, proxy logs,
 // screenshots), so comparing this owner with the caller this node resolved is
-// what stops anybody ending anybody's session. LIVE is [SessionRecord.Live],
-// the listing's reading, because ending a session claims it was live until
-// now. An absent row is never live, and is nobody's only where these rows
+// what stops anybody ending anybody's session, and [HeldSession.Live] is asked
+// too because ending a session claims it was live until now. An absent row is
+// never live, and is nobody's only where these rows
 // cover end, the log's last sequence read BEFORE this snapshot ([CoversLog]):
 // otherwise [ErrNotCurrent] under [statelog.ErrUnavailable] ("ask again"),
 // never "ended" for a session whose start this node has not applied.
 func (r *Reader) SessionStanding(ctx context.Context, lineage string,
-	fleet fleettime.Clock, end uint64) (string, bool, error) {
+	end uint64) (HeldSession, error) {
 
 	if lineage == "" {
-		return "", false, nil
+		return HeldSession{}, nil
 	}
 	var (
 		owner string
-		live  bool
+		out   HeldSession
 	)
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
 		var epoch, start, expires, ended int64
@@ -1129,20 +1149,20 @@ func (r *Reader) SessionStanding(ctx context.Context, lineage string,
 		if err != nil {
 			return err
 		}
-		// THE LISTING'S OWN READING ([SessionRecord.Live]), so the
-		// sessions a screen offers to end are the ones this answers live.
-		live = SessionRecord{
+		out = HeldSession{Owner: owner,
 			EndedAt:   fromMillis(ended),
 			ExpiresAt: deadlineAt(expires),
 			Superseded: sessionSuperseded(uint64(start), uint64(epoch),
 				invalidated, current),
-		}.Live(fleet)
-		return nil
+		}
+		out.Vouch.Deferred, err = deferredFor(ctx, tx, owner)
+		return err
 	})
 	if err != nil {
-		return "", false, err
+		return HeldSession{}, err
 	}
-	return owner, live, nil
+	out.Vouch.Lag = r.lag()
+	return out, nil
 }
 
 // readInvalidated is the company's session generation — the position of its

@@ -99,7 +99,7 @@ func TestACounterThatEndsASessionOrATokenEndsItInTheListingToo(t *testing.T) {
 					t.Errorf("the session %s is listed live=%v (listed: %v), "+
 						"want %v", lineage, live, ok, want)
 				}
-				_, standing, err := reader.SessionStanding(t.Context(), lineage,
+				_, standing, err := sessionStandingOf(t, reader, lineage,
 					fleetAt(wall), end)
 				if err != nil || standing != want {
 					t.Errorf("a named sign-out of the session %s reads it "+

@@ -249,6 +249,57 @@ func TestACopyOutOfServiceChecksTokensThroughAPeer(t *testing.T) {
 	}
 }
 
+// A SESSION HELD BY ITS NAME ALONE is asked for the same way, so a view ticket
+// and an assistant grant are not refused beside a page that is served: a peer's
+// answer stands only where that node vouches for it, since a session exchanged
+// from a Tier A token is resolved on it alone; with none, this node's own rows
+// answer, and a session they do not hold is unknown, never over. Mutation: drop
+// the vouch in callerRows.standing and the lagging peer's word opens a view.
+func TestACopyOutOfServiceAsksAPeerWhoseANamedSessionIs(t *testing.T) {
+	t.Parallel()
+	held := iamdomain.HeldSession{Owner: callerPerson,
+		ExpiresAt: fleettime.StoredDeadline(routedNow.Add(time.Hour))}
+	over, lagging, deferred := held, held, held
+	over.EndedAt = routedNow
+	lagging.Vouch.Lag = statelog.StallGrace + time.Second
+	deferred.Vouch.Deferred = true
+	clock := fleettime.New(func() time.Time { return routedNow }, nil)
+	standing := func(h iamdomain.HeldSession) tokenDirectory {
+		return rowsAt(50, tokenDirectory{standing: h})
+	}
+	broken := rowsAt(40, tokenDirectory{err: errors.New("shut")})
+	for name, tc := range map[string]struct {
+		own, peer tokenDirectory
+		noPeer    bool
+		live      bool
+		fails     bool
+	}{
+		"held by a peer":                        {own: broken, peer: standing(held), live: true},
+		"ended, a peer says":                    {own: standing(held), peer: standing(over)},
+		"nobody's, a peer says":                 {own: broken, peer: standing(iamdomain.HeldSession{})},
+		"a lagging peer, and no rows here":      {own: broken, peer: standing(lagging), fails: true},
+		"a peer with an unread record, no rows": {own: broken, peer: standing(deferred), fails: true},
+		"no peer, held here":                    {own: standing(held), noPeer: true, live: true},
+		"no peer, ended here":                   {own: standing(over), noPeer: true},
+		"no peer, not held here":                {own: standing(iamdomain.HeldSession{}), noPeer: true, fails: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			served := &directoryCopy{}
+			if !tc.noPeer {
+				served.set(tc.peer)
+			}
+			rows := callerRows{own: &ownRows{tokenDirectory: tc.own},
+				peers: statelessWithDirectory(t, served).router}
+			got, err := rows.standing(t.Context(), callerLineage, 50)
+			if (err != nil) != tc.fails || got.Live(clock) != tc.live {
+				t.Errorf("the session is live = %v (%v), want %v, failing = %v", got.Live(clock), err,
+					tc.live, tc.fails)
+			}
+		})
+	}
+}
+
 // ONLY A COPY JUDGED OUT OF SERVICE IS READ PAST, and it is read again the
 // moment a verdict finds it sound: a copy nobody has judged and one whose other
 // domain is wrong are this node's rows. Mutation: ask the seat copy's verdict in

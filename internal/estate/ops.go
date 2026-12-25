@@ -259,6 +259,7 @@ type IdentityReader interface {
 	Requester(ctx context.Context, seat string) (iamdomain.Requester, bool, error)
 	MachineToken(ctx context.Context, id string) (credential.TokenRow, error)
 	Resolve(ctx context.Context, lineage, person string) (session.Identity, error)
+	SessionStanding(ctx context.Context, lineage string, end uint64) (iamdomain.HeldSession, error)
 	Through() iamdomain.Through
 }
 

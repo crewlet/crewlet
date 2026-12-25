@@ -1727,7 +1727,9 @@ to. The first verdict that finds the copy sound again ends it.
 
 - **The other node answers facts and this node decides**, by the tables above,
   on the answering node's lag and the records it could not apply. The cookie and
-  a token's secret stay on the node they were presented to.
+  a token's secret stay on the node they were presented to. A ticket that opens
+  a live view, and what the Dashboard Assistant acts through, are checked the
+  same way.
 - **An answer older than this node's own rows is not used**, nor one from
   another history of the identity log, so a revocation this node has honoured
   once holds whichever node answers.

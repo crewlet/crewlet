@@ -24,6 +24,7 @@ type ownCallerRows interface {
 	bindingDirectory
 	Resolve(ctx context.Context, lineage, person string) (session.Identity, error)
 	MachineToken(ctx context.Context, id string) (credential.TokenRow, error)
+	SessionStanding(ctx context.Context, lineage string, end uint64) (iamdomain.HeldSession, error)
 	AwaitApplied(ctx context.Context, position uint64) error
 	Through() iamdomain.Through
 }
@@ -152,6 +153,38 @@ func (r callerRows) session(ctx context.Context, lineage, person string) (sessio
 			identity, err := r.own.Resolve(ctx, lineage, person)
 			identity.Unproven = out && err == nil
 			return identity, err
+		})
+}
+
+// standing is who holds the session named lineage and what ends it, proved at
+// end where nobody does ([Engine.SessionStanding]).
+//
+// A PEER'S ANSWER IS HELD TO ITS VOUCH HERE, by the session table's two facts:
+// a session exchanged from a Tier A token is resolved on this answer alone.
+func (r callerRows) standing(ctx context.Context, lineage string, end uint64) (
+	iamdomain.HeldSession, error) {
+
+	return orOwn(ctx, r, "whose session "+lineage+" is",
+		func(ctx context.Context, peer estate.Callers) (iamdomain.HeldSession, error) {
+			held, err := peer.SessionStanding(ctx, lineage, end)
+			switch {
+			case err != nil:
+				return iamdomain.HeldSession{}, err
+			case held.Vouch.Lag > statelog.StallGrace:
+				return iamdomain.HeldSession{}, fmt.Errorf("the node that answered is %s "+
+					"behind on identity changes (limit %s)", held.Vouch.Lag, statelog.StallGrace)
+			case held.Vouch.Deferred:
+				return iamdomain.HeldSession{}, errors.New("the node that answered holds " +
+					"an identity change it can't read that may affect this person")
+			}
+			return held, nil
+		},
+		func(ctx context.Context, out bool) (iamdomain.HeldSession, error) {
+			held, err := r.own.SessionStanding(ctx, lineage, end)
+			if err == nil && out && held.Owner == "" {
+				return iamdomain.HeldSession{}, errAbsentWhileOut
+			}
+			return held, err
 		})
 }
 
