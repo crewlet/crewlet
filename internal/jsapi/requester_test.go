@@ -82,8 +82,12 @@ type leaders struct {
 func (l *leaders) RequestWithContext(ctx context.Context, subject string, _ []byte) (*nats.Msg, error) {
 	l.asked.Add(1)
 	name := subject[strings.LastIndex(subject, ".")+1:]
-	if want, err := Embedded().Subject(fmt.Sprintf(server.JSApiStreamInfoT, name)); err != nil || subject != want {
-		return nil, fmt.Errorf("asked on %s (%v), want only the streams' own leaders asked", subject, err)
+	want, err := Embedded().Subject(fmt.Sprintf(server.JSApiStreamInfoT, name))
+	if err != nil {
+		return nil, err
+	}
+	if subject != want {
+		return nil, fmt.Errorf("asked on %s, want only the streams' own leaders asked", subject)
 	}
 	if l.silent[name] {
 		<-ctx.Done()
