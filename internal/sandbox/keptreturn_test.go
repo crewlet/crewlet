@@ -436,15 +436,18 @@ func TestABoxLeftInALaunchIsGivenBackByTheNodesPass(t *testing.T) {
 // A RUN THAT ENDS WITH NO JOB STARTED IN THE BOX IT TOOK DOES NOT TAKE THE BOX WITH IT,
 // where its engine died after its row named the box; one whose job started does.
 //
-// Mutation: leave the box to the ending's reclaim, or give back a box a job ran in.
+// Mutations: leave the box to the ending's reclaim; give back a box a job ran in; leave it
+// for another box's record that does not read.
 func TestARunEndedBeforeItsJobStartedLeavesItsConversationsBox(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		started bool
 		stop    *RunStop
+		unread  string // a box whose record does not read
 		cut     int
 	}{
 		"nothing says why no job started": {cut: 1},
+		"another box's record is unread":  {unread: "box-of-another", cut: 1},
 		"a person stopped it":             {stop: &RunStop{By: "jane"}},
 		"its job started":                 {started: true},
 	} {
@@ -457,6 +460,7 @@ func TestARunEndedBeforeItsJobStartedLeavesItsConversationsBox(t *testing.T) {
 				run := PendingRun{TurnID: "t3", Stop: tc.stop, Base: &ConversationBase{}, SandboxID: kept.Box, Placement: string(Direct),
 					LaunchNode: "node-a"}
 				run.Launch.Started = tc.started
+				store.unread = tc.unread
 				if gave := rig.coordinator.returnsUnstarted(t.Context(), run); gave == tc.started {
 					t.Fatalf("the ending gives the box back: %v", gave)
 				}
