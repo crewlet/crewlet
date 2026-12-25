@@ -150,8 +150,9 @@ func TestPiRunsAsItDidWithItsWebDenial(t *testing.T) {
 
 // A DENIAL CAN REPLACE THE SYSTEM PROMPT'S CHANNELS: kimi-code's allowlist rides
 // its agent file, so an entry denying the web runs both channels' file without
-// Kimi's web tools, while a seat keeping the web runs them listed. The clone
-// keeps the denial's channels apart from the profile it was copied from.
+// Kimi's web search, while a seat keeping the web runs it listed. Its own fetch is
+// in neither, the engine's standing in for it. The clone keeps the denial's
+// channels apart from the profile it was copied from.
 //
 // Mutation: leave the channels in withWebDenied, or share them in Clone — the
 // case fails.
@@ -168,8 +169,8 @@ func TestAWebDenialReplacesTheSystemPromptChannels(t *testing.T) {
 	for name, c := range map[string][2]Channel{"system_prompt": {seat.SystemPrompt, denied.SystemPrompt},
 		"append_system_prompt": {seat.AppendSystemPrompt, denied.AppendSystemPrompt}} {
 		kept, off := c[0].File.Template, c[1].File.Template
-		for _, tool := range []string{"FetchURL", "WebSearch"} {
-			if !strings.Contains(kept, tool) || strings.Contains(off, tool) {
+		for tool, listed := range map[string]bool{"FetchURL": false, "WebSearch": true} {
+			if strings.Contains(kept, tool) != listed || strings.Contains(off, tool) {
 				t.Errorf("%s: %s listed for the seat %v and under denial %v", name, tool,
 					strings.Contains(kept, tool), strings.Contains(off, tool))
 			}
