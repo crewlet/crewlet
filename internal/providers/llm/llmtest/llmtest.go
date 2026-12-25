@@ -92,6 +92,10 @@ type Call struct {
 	// reaches the host's session.
 	Native bool
 
+	// Unknown makes the call one the harness answers itself, having no tool of
+	// that name: its record shows a call of the host's, which never arrives.
+	Unknown bool
+
 	// Sent is the name the harness calls the host's session with, where it is
 	// not Name: a harness that rewrites a name its list does not hold to one it
 	// does, and runs that with the model's arguments.
@@ -192,6 +196,10 @@ type Script struct {
 	// in every run — as a backend numbers the requests of a harness whose record
 	// carries no id — rather than given ids no other run shares.
 	NumberedRequests bool
+
+	// Own is the tools the backend offers beside the phase's
+	// ([llm.ServeOptions.Own]).
+	Own []llm.BackendTool
 
 	// OnCall, when set, is told what the host tells a backend's
 	// [llm.ServeOptions.OnCall]: when the first call the harness is waiting on
@@ -318,6 +326,7 @@ func (s *Script) play(ctx context.Context, req llm.Request, run Run, n int) (*ll
 	served, err := host.Serve(ctx, llm.ServeOptions{
 		ToolTimeout: s.ToolTimeout, ObservesRequests: !s.Unobserved,
 		Concurrency: s.Concurrency, CallIDMeta: s.callIDMeta(), RecordsCallsLate: s.LateRecord,
+		Own: s.Own,
 		OnCall: func(busy bool) {
 			if s.OnCall != nil {
 				s.OnCall(n, busy)
@@ -505,6 +514,9 @@ func (s *Script) call(ctx context.Context, cs *mcp.ClientSession, conn net.Conn,
 			// The harness's own tool: it runs it itself — for as long as
 			// Before takes — and the host never hears of it beyond the
 			// record.
+			return
+		}
+		if c.Unknown {
 			return
 		}
 		raw := c.Args
