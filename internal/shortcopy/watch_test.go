@@ -3,7 +3,6 @@ package shortcopy
 import (
 	"context"
 	"encoding/json"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -137,26 +136,40 @@ func TestAServerThatJoinsIsAskedAtOnce(t *testing.T) {
 func TestTheOwnCopiesAreReadBeforeTheOthersAreAsked(t *testing.T) {
 	t.Parallel()
 	w := (&groupOfThree{}).watch(t)
-	var reads atomic.Uint64
-	w.ns = ownCopyNow(func() *streamCopy { n := reads.Add(1); return new(held("a", n, 1, n)) })
 	w.system, w.answers, w.wake = w.engine, w.engine.NewInbox(), make(chan struct{}, 1)
-	asked := make(chan uint64, 2)
-	if _, err := w.engine.Subscribe(everyServer, func(*nats.Msg) {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		asked <- w.record.before["S"].msgs
-	}); err != nil {
+	questions, err := w.engine.SubscribeSync(everyServer)
+	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	go w.run(ctx)
-	for want := range uint64(2) {
-		if got := <-asked; got != want+1 {
-			t.Errorf("question %d is held against read %d of this member's copies, want %d", want+1, got, want+1)
+	type look struct{ asked, before int }
+	reads, looks := 0, make(chan look, 3)
+	w.ns = ownCopyNow(func() *streamCopy {
+		reads++
+		if err := w.engine.Flush(); err != nil { // What was asked by now has come back.
+			t.Error(err)
 		}
-		w.askEveryone()
+		asked, _, err := questions.Pending()
+		if err != nil {
+			t.Error(err)
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		looks <- look{asked, int(w.record.before["S"].msgs)}
+		return new(held("a", uint64(reads), 1, uint64(reads)))
+	})
+	ctx, stop := context.WithCancel(t.Context())
+	ran := make(chan struct{})
+	go func() { defer close(ran); w.run(ctx) }()
+	for n := range 3 {
+		if got := <-looks; got != (look{n, n}) {
+			t.Errorf("read %d of this member's copies comes after %d questions and finds read %d kept, want %d and %d", n+1, got.asked, got.before, n, n)
+		}
+		if n < 2 {
+			w.askEveryone()
+		}
 	}
+	stop()
+	<-ran
 }
 
 // Everyone is asked again once a minute, and at each tick while a copy this leader waits for
