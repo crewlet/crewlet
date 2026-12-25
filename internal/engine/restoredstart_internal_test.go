@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -532,7 +533,9 @@ func TestANodeARestoredLogWasTrimmedPastFindsItAnotherHistory(t *testing.T) {
 // Mutation: weigh by the instant the position is on now.
 func TestAHealthIsWeighedByTheStreamItsPositionIsOn(t *testing.T) {
 	t.Parallel()
-	days, made := usage.Domain{}, time.Date(2026, 9, 1, 8, 0, 0, 0, time.UTC)
+	days := usage.Domain{}
+	// Past the log's age limit, so what was consumed as it was made has aged out.
+	made := time.Now().UTC().Truncate(time.Second).Add(-days.Stream().MaxAge - 48*time.Hour)
 	fleet := coordmem.NewFleet()
 	if err := fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: days.Name(), At: made,
 		Floor: 40, Removed: 40, RemovedFrom: made}); err != nil {
@@ -540,15 +543,20 @@ func TestAHealthIsWeighedByTheStreamItsPositionIsOn(t *testing.T) {
 	}
 	read := (&stateLog{fleet: fleet}).readFloors(t.Context())
 	for name, tc := range map[string]struct {
-		keyed time.Time
-		want  statelog.FloorState
+		keyed, consumed time.Time
+		first, at       uint64
+		want            statelog.FloorState
 	}{
 		"the stream trimmed": {keyed: made, want: statelog.FloorReplaying},
 		"another stream":     {keyed: made.Add(-time.Hour), want: statelog.FloorOK},
+		// A REPLACED RECORD RAISES THE LOG'S START, and is no reason to refuse.
+		"what was removed is gone":     {keyed: made, first: 50, want: statelog.FloorBelow},
+		"past that, only replaced":     {keyed: made, first: 50, at: 39, want: statelog.FloorReplaying},
+		"past that, by an aged record": {keyed: made, first: 50, at: 39, consumed: made, want: statelog.FloorBelow},
 	} {
-		first, last := uint64(1), uint64(100)
-		got, err := floored(statelog.Health{Position: statelog.Position{Stream: days.Stream().Name, Seq: 10},
-			KeyedTo: tc.keyed, FirstSeq: &first, LastSeq: &last}, days, read)
+		first, last := max(tc.first, 1), uint64(100)
+		got, err := floored(statelog.Health{Position: statelog.Position{Stream: days.Stream().Name, Seq: max(tc.at, 10)},
+			KeyedTo: tc.keyed, ConsumedAt: cmp.Or(tc.consumed, time.Now()), FirstSeq: &first, LastSeq: &last}, days, read)
 		if err != nil || got.Floor.State != tc.want {
 			t.Errorf("on %s the copy reads %v (%v), want %v", name, got.Floor.State, err, tc.want)
 		}
@@ -568,13 +576,16 @@ func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 		row   *coord.TrimFloor
 		last  uint64
 		below uint64
+		// unsaid is a row that does not say, which is not one that removed nothing.
+		unsaid bool
 	}{
 		"no tick has run":             {last: 100},
+		"it names no stream":          {row: &coord.TrimFloor{Floor: 90}, last: 100, unsaid: true},
 		"it removed some":             {row: &coord.TrimFloor{Floor: 90, Removed: 40, RemovedFrom: made}, last: 100, below: 40},
 		"it removed all":              {row: &coord.TrimFloor{Floor: 90, Removed: 90, RemovedFrom: made}, last: 89, below: 90},
 		"it removed none":             {row: &coord.TrimFloor{Floor: 90, RemovedFrom: made}, last: 100},
 		"it removed another stream's": {row: &coord.TrimFloor{Floor: 90, Removed: 40, RemovedFrom: made.Add(-time.Hour)}, last: 100},
-		"the log came back shorter":   {row: &coord.TrimFloor{Floor: 90, Removed: 40, RemovedFrom: made}, last: 30},
+		"the log came back shorter":   {row: &coord.TrimFloor{Floor: 90, Removed: 40, RemovedFrom: made}, last: 30, unsaid: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -586,8 +597,8 @@ func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 				}
 			}
 			read := (&stateLog{fleet: fleet}).readFloors(t.Context())
-			if gone, err := read.removed(days.Name(), made, tc.last); err != nil || gone.Below != tc.below {
-				t.Errorf("removed below %d (%v), want %d", gone.Below, err, tc.below)
+			if gone, err := read.removed(days.Name(), made, tc.last); err != nil || gone.Below != tc.below || gone.Unstated != tc.unsaid {
+				t.Errorf("removed %+v (%v), want below %d, unsaid %v", gone, err, tc.below, tc.unsaid)
 			}
 			if reach, err := read.reach(days, 0, made, tc.last); err != nil || reach != tc.below {
 				t.Errorf("a copy is held to %d (%v), want %d", reach, err, tc.below)
@@ -598,7 +609,7 @@ func TestWhatATrimRemovedIsSaidOfItsOwnStreamAlone(t *testing.T) {
 	// WHO COMPARES ROWS WITH THE LOG goes on without it, or an applier applied nothing
 	// until somebody removed the row.
 	s := &stateLog{fleet: &oneFloorUnread{fleetRegister: coordmem.NewFleet(), domain: days.Name()}}
-	if gone, err := s.removedOf(days)(t.Context(), made, 100); err != nil || gone != (statelog.Removed{}) {
+	if gone, err := s.removedOf(days)(t.Context(), made, 100); err != nil || gone != (statelog.Removed{Unstated: true}) {
 		t.Errorf("under a row nobody could read the rows are compared with %+v (%v), want nothing", gone, err)
 	}
 	if s.removedOf(worklet.Domain{}) != nil {

@@ -498,6 +498,7 @@ const UNCHECKED_LABELS: Readonly<Record<UncheckedWhy, string>> = {
   failed: "The engine failed to check",
   draining: "Not checked: this node is draining",
   starting: "Not checked: this node is starting",
+  engine_failed: "Not checked: this node’s engine can’t run",
   unavailable: "Not checked: who holds the seats could not be read",
 };
 

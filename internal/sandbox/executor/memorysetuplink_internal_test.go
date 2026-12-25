@@ -261,7 +261,7 @@ func TestABoxWhoseLinksNobodyCanVouchForIsNotTaken(t *testing.T) {
 			"its links not known": func(t *testing.T, box sandbox.Sandbox, _, _ string) string {
 				rec := readLaunchRecord(t, box)
 				rec.SetupLinks = nil
-				last, err := writeMemoryLaunch(t.Context(), box, PathsFor(box), rec)
+				last, err := writeMemoryLaunch(t.Context(), box, PathsFor(box), nil, rec)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -818,7 +818,7 @@ func TestATakeNamesNoReasonARunMadeUp(t *testing.T) {
 		listed := rec.Setup[hermesSkillsDir]
 		listed.Unfit = unfit
 		rec.Setup[hermesSkillsDir] = listed
-		if _, err := writeMemoryLaunch(t.Context(), box, PathsFor(box), rec); err != nil {
+		if _, err := writeMemoryLaunch(t.Context(), box, PathsFor(box), nil, rec); err != nil {
 			t.Fatal(err)
 		}
 		take, err := r.TakeMemory(t.Context(), box, nil, nil, true)

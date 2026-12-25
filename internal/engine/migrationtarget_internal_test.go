@@ -75,8 +75,10 @@ func TestAMigrationTargetIsARegularFileWithinItsBound(t *testing.T) {
 					(tc.says != read && !strings.Contains(err.Error(), path)) {
 					t.Fatalf("answered %v, want a refusal of %s saying %q", err, path, tc.says)
 				}
-			case <-time.After(10 * time.Second): //fixedwait:liveness
-				t.Fatal("the target has not been answered in 10s")
+			// Only an open that waits for the pipe's writer gets here: a megabyte
+			// read by nine engines at once under the race detector takes seconds.
+			case <-time.After(time.Minute): //fixedwait:liveness
+				t.Fatal("the target has not been answered in a minute")
 			}
 		})
 	}

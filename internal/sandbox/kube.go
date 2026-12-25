@@ -369,7 +369,8 @@ func (k *KubeBoxes) boxOf(pod *corev1.Pod) *kubeBox {
 
 // Kill deletes a box's pod without resuming it; its Secret goes with it. One
 // already gone is no error. The box is counted to its end, and what it used
-// kept for its seat, first.
+// kept for its seat, first. A home the box took and started no job in waits again
+// ([KubeBoxes.unstartedHome]), whoever ends the box.
 func (k *KubeBoxes) Kill(ctx context.Context, sandboxID string) error {
 	_, err := k.endTaken(ctx, sandboxID, "", executorkeep.BoxTaken)
 	return err
@@ -400,7 +401,12 @@ func (k *KubeBoxes) endTaken(ctx context.Context, sandboxID, turn string, loss e
 	if !noted {
 		loss = executorkeep.BoxTaken
 	}
-	return noted, k.retire(ctx, pod, peak, loss)
+	if turn != "" { // LET GO BY ITS TAKER
+		return noted, k.retire(ctx, pod, peak, loss)
+	}
+	return noted, k.givingHome(ctx, pod, func(loss executorkeep.BoxLoss) error {
+		return k.retire(ctx, pod, peak, loss)
+	})
 }
 
 // RunBoxes lists the box pods this node made for a run, for its host's sweep
@@ -518,7 +524,9 @@ func (k *KubeBoxes) ended(ctx context.Context, pod *corev1.Pod, at time.Time) {
 			"detail", "the ended pod is kept until its end is counted")
 		return
 	}
-	if err := k.retire(ctx, pod, peak, executorkeep.BoxTaken); err != nil {
+	if err := k.givingHome(ctx, pod, func(loss executorkeep.BoxLoss) error {
+		return k.retire(ctx, pod, peak, loss)
+	}); err != nil {
 		log.WarnContext(ctx, "kubernetes_box_not_removed", "sandbox_id", pod.Name, "error", err.Error())
 	}
 }

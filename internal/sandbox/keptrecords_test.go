@@ -10,7 +10,7 @@ import (
 )
 
 // selfRecordingProvider is a [keepingProvider] whose cell records the boxes it
-// keeps itself ([selfRecording]), where every node reads them.
+// keeps itself ([SelfRecording]), where every node reads them.
 type selfRecordingProvider struct {
 	*keepingProvider
 	own       *keptStore
@@ -18,6 +18,8 @@ type selfRecordingProvider struct {
 	// losses is why each box a turn left went once no record of it is left.
 	losses map[string]executorkeep.BoxLoss
 }
+
+var _ SelfRecording = (*selfRecordingProvider)(nil)
 
 func (p *selfRecordingProvider) KeptLoss(_ context.Context, turn string) (executorkeep.BoxLoss, error) {
 	return p.losses[turn], nil
@@ -27,9 +29,9 @@ func (p *selfRecordingProvider) KeptRecords() KeptBoxes { return p.own }
 
 func (p *selfRecordingProvider) TakeRecords() KeptBoxes { return p.own }
 
-func (p *selfRecordingProvider) GiveBack(ctx context.Context, kept KeptBox, _ string) error {
-	kept.TakenBy = ""
-	return p.own.Keep(ctx, kept)
+func (p *selfRecordingProvider) GiveBack(ctx context.Context, _, back KeptBox, _ string) error {
+	back.TakenBy = ""
+	return p.own.Keep(ctx, back)
 }
 
 func (p *selfRecordingProvider) Activated() time.Time { return p.activated }
@@ -83,7 +85,7 @@ func TestABoxWhoseCellRecordsItIsKeptAndTakenInItsCellsRecords(t *testing.T) {
 		if r.TakenBy != "t3" {
 			t.Fatalf("the cell's record names taker %q, want t3", r.TakenBy)
 		}
-		if !rig.coordinator.dropKept(t.Context(), rig.coordinator.mgr(), r, "") {
+		if _, gone := rig.coordinator.dropKept(t.Context(), rig.coordinator.mgr(), r, ""); !gone {
 			t.Fatal("the kept box was not dropped")
 		}
 		if _, ok := own.record(box); ok {

@@ -13,11 +13,7 @@ import (
 // lateCall is a late call as the engine hands one to a running job: its
 // heading, a line of its words, and the call's outcome and the call, each on
 // a line of its own.
-func lateCall(outcome, call string) string {
-	return "## A call the run that made it stopped waiting for\n" +
-		"A run of this work made this call through your tools and stopped waiting for it before it finished.\n\n" +
-		"Outcome: " + outcome + "\nCall: " + call
-}
+func lateCall(outcome, call string) string { return prompts.LateCallArrived(outcome, call, false) }
 
 // hookContext is a Claude Code record keeping a hook's additional context, as
 // 2.1.310 keeps one: an attachment whose content lists the context's text.

@@ -374,7 +374,7 @@ func stillTaken(t *testing.T, c *Coordinator, ask ArchiveAsk, box string, provid
 	}
 }
 
-// A BOX A TURN HAS TAKEN IS SEALED FOR NOBODY, the turn that took it included:
+// A BOX A TURN RUNS IN IS SEALED FOR NOBODY, the turn that took it included:
 // the ask is answered taken, nothing is named, and the box is left alone.
 //
 // Mutation: seal the box for the turn that took it.
@@ -390,6 +390,10 @@ func TestATakenBoxIsSealedForNobody(t *testing.T) {
 				if lost, err := store.Take(t.Context(), KeptBox{Box: kept.Box, Turn: "t2"}, cmp.Or(taker, ask.Request.Turn), ""); err != nil ||
 					lost != "" {
 					t.Fatalf("Take = %q, %v", lost, err)
+				}
+				taken, _ := store.record(kept.Box)
+				if err := store.Change(t.Context(), taken, func(r *KeptBox) { r.Cut = 0 }); err != nil { // its job started
+					t.Fatal(err)
 				}
 				stillTaken(t, rig.coordinator, ask, kept.Box, provider, sealed)
 			})

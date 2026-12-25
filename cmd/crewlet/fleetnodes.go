@@ -11,6 +11,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -80,7 +81,8 @@ func fleetOrder(environ config.Source, op engine.NodeOp, args []string, stdout, 
 		}
 		now = fs.Bool("now", false, "don't wait for the work it runs: each turn is ended where it is "+
 			"and run again by the seat's next holder")
-		force = fs.Bool("force", false, "go although another node is away, or the fleet's broker needs this one")
+		force = fs.Bool("force", false, "go although another node is away, the fleet's broker needs this "+
+			"one, or it wouldn't start again")
 		wait = fs.Bool("wait", false, until)
 	})
 	if err != nil {
@@ -135,7 +137,8 @@ const followEvery = 2 * time.Second
 // fails where it won't.
 //
 // NO ANSWER ISN'T THE END OF IT, since the node asked may be the one that restarts. It is
-// once nothing has answered for as long as a restart may take.
+// once nothing has answered for as long as a restart may take, and at once where what
+// answers says that its engine can't run: it is tried again, but whoever waits has to know.
 func followOrder(ctx context.Context, client *nodeClient, op engine.NodeOp, said awayNodeView,
 	every time.Duration, stdout io.Writer) error {
 
@@ -150,7 +153,11 @@ func followOrder(ctx context.Context, client *nodeClient, op engine.NodeOp, said
 		}
 		var fleet fleetView
 		if err := client.get(ctx, "/fleet", &fleet); err != nil {
-			if !comesBack(err) || time.Since(heard) > engine.NodeReturnWait() {
+			refused, _ := errors.AsType[*nodeRefusal](err)
+			switch {
+			case refused != nil && refused.Code == string(httpjson.CodeEngineFailed):
+				return errors.New(withRefusalDetail(client.base+" says that its engine can't run", refused.words))
+			case !comesBack(err) || time.Since(heard) > engine.NodeReturnWait():
 				return err
 			}
 			if !silent {

@@ -586,6 +586,10 @@ type holding struct {
 func (d *Dispatcher) gates(ctx context.Context, handle string, evs []*events.Event,
 	held *holding) ([]*events.Event, queue.Result, bool) {
 
+	// ONE OF EACH MESSAGE FROM HERE, for the meet's step as for the screening's: a
+	// copy published twice under one id shares its partition, and the two counted as
+	// two messages ran as an ordinary turn, which no rule of the meet had decided.
+	evs = inbox.Distinct(evs)
 	conditions := d.conditions(handle)
 	screening := inbox.Screen(conditions, evs)
 	// A MEET'S MESSAGE IS DECIDED BEFORE THE SCREENING ACTS: a pause would

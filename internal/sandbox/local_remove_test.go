@@ -378,21 +378,12 @@ func TestTheReaperTriesABoxItCannotDeleteOnceAGrace(t *testing.T) {
 	box := mustCreate(t, local, Spec{})
 	layout := layoutOf(t, box)
 	release := holdBoxes(t, local)
-	said := func(event string) int {
-		n := 0
-		for line := range strings.Lines(logs.String()) {
-			if strings.Contains(line, event) && strings.Contains(line, layout.id) {
-				n++
-			}
-		}
-		return n
-	}
 	for grace := 1; grace <= 2; grace++ {
 		ageBox(t, box, 2*time.Hour)
 		for range 3 {
 			local.reapOrphans(t.Context(), time.Minute)
 		}
-		tried, reaped := said("local_sandbox_not_removed"), said("local_sandbox_orphan_reaped")
+		tried, reaped := said(logs, "local_sandbox_not_removed", layout), said(logs, "local_sandbox_orphan_reaped", layout)
 		if tried != grace || reaped != 0 {
 			t.Fatalf("after %d graces of three launches the box was tried %d times and said reaped %d; want %d and 0",
 				grace, tried, reaped, grace)
@@ -401,9 +392,9 @@ func TestTheReaperTriesABoxItCannotDeleteOnceAGrace(t *testing.T) {
 	release()
 	ageBox(t, box, 2*time.Hour)
 	local.reapOrphans(t.Context(), time.Minute)
-	if _, err := os.Stat(layout.root); !errors.Is(err, fs.ErrNotExist) || said("local_sandbox_orphan_reaped") != 1 {
+	if _, err := os.Stat(layout.root); !errors.Is(err, fs.ErrNotExist) || said(logs, "local_sandbox_orphan_reaped", layout) != 1 {
 		t.Errorf("once it may be deleted the box is %v, said reaped %d times; want it gone, said once", err,
-			said("local_sandbox_orphan_reaped"))
+			said(logs, "local_sandbox_orphan_reaped", layout))
 	}
 }
 
@@ -470,28 +461,25 @@ func TestABoxThatLeftFilesIsOverToEveryCaller(t *testing.T) {
 	}
 }
 
-// AN EVICTED BOX THAT LEFT FILES WAITS FOR NO TURN: its home is half deleted, so
-// its record says evicted, as its next turn is told, and no pass evicts it again.
-// One whose kill was refused is whole, and waits on.
+// AN EVICTED BOX WAITS FOR NO TURN, whatever its kill came to: its home may be half
+// deleted, so its record says evicted, as its next turn is told, and no pass evicts it
+// again. One whose kill was refused is the host's sweep's.
 //
 // Mutation: keep its record for another try, and this goes red.
-func TestAnEvictedBoxThatLeftFilesWaitsForNoTurn(t *testing.T) {
+func TestAnEvictedBoxWaitsForNoTurnWhateverItsKillCameTo(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct {
-		err   error
-		waits bool
-	}{"files left": {errFilesLeft, false}, "the kill refused": {errRefusedCall, true}} {
+	for name, refusal := range map[string]error{"files left": errFilesLeft, "the kill refused": errRefusedCall} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
 				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 				kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
-				provider.KillErr = tc.err
+				provider.KillErr = refusal
 				evict(t, rig)
 				evict(t, rig)
 				r, held := store.record(kept.Box)
-				if !held || r.waiting() != tc.waits || !tc.waits && r.Gone != executorkeep.BoxEvicted {
-					t.Errorf("the box's record = %+v, %v; want it waiting %v", r, held, tc.waits)
+				if !held || r.Gone != executorkeep.BoxEvicted {
+					t.Errorf("the box's record = %+v, %v; want it evicted", r, held)
 				}
 				tries := 0
 				for _, id := range provider.KilledIDs() {
@@ -499,8 +487,8 @@ func TestAnEvictedBoxThatLeftFilesWaitsForNoTurn(t *testing.T) {
 						tries++
 					}
 				}
-				if want := map[bool]int{false: 1, true: 2}[tc.waits]; tries != want {
-					t.Errorf("two evictions killed the box %d times, want %d", tries, want)
+				if tries != 1 {
+					t.Errorf("two evictions killed the box %d times, want once", tries)
 				}
 			})
 		})

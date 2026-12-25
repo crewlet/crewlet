@@ -126,6 +126,52 @@ Every field of that body is a field of [the health envelope](#the-health-envelop
 
 A node told to stop before it serves (a signal during the boot) answers a drain's answers as far as it can: `/health` says `status: "shutting_down"` but keeps its phase's status code (`503` while it recovers, since a stop does not cut a recovery short and the startup probe still bounds it, `200` after), `/ready` answers `reason: "draining"` and `draining: true`, and every route it would have served answers `503 draining` with the drain's `Retry-After` of 30 seconds.
 
+**A browser gets a page** in place of that JSON (any `GET` whose `Accept` names `text/html`): whether the node is starting, stopping or [can't run its engine](#while-a-nodes-engine-cant-run). It asks again by itself, with no script, so it turns into the dashboard once the node serves one.
+
+---
+
+## While a node's engine can't run
+
+`crewlet run` starts an engine that failed again by itself ([When the engine fails](cli.md#when-the-engine-fails)). Until the next one starts, a small process of the same program answers at the node's addresses. It opens neither the node's store nor its broker, so a command that works offline works beside it.
+
+| Request | While no engine runs |
+|---|---|
+| `GET /health`, on `api.port` | `503`, `status: "engine_failed"` |
+| `GET /ready`, on `api.port` | `503`, `reason: "engine_failed"` |
+| A route this listener will serve | `503 engine_failed`. The `Retry-After` is what is left until the next engine starts |
+| Anything else | What [a starting node](#while-a-node-is-starting) answers |
+
+`/health` says how many engines have failed in a row, since when, and when the next one starts. `version` is the release that failed:
+
+```json
+{
+  "status": "engine_failed",
+  "node": "core-1",
+  "version": "v0.4.0",
+  "failed": {"tries": 3, "since": "2026-04-01T11:58:03Z", "next_try": "2026-04-01T11:59:14Z"}
+}
+```
+
+**It never says why**, because anybody may ask it, and an error names files, addresses and what a document holds. Every other route tells a token of the node's own that holds `admin` (one of `api.auth.tokens`), in the refusal's `detail`. So any `crewlet` command that asks this node prints the reason, and so does:
+
+```sh
+curl -H "Authorization: Bearer $CREWLET_API_TOKEN" http://localhost:8000/fleet
+```
+
+```json
+{
+  "error": "engine_failed",
+  "message": "This node's engine can't run. It is started again by itself.",
+  "detail": "Engine: the store cannot be opened: …",
+  "hint": "The engine has failed 3 times since 2026-04-01T11:58:03Z, and is started again at 2026-04-01T11:59:14Z.",
+  "failed": {"tries": 3, "since": "2026-04-01T11:58:03Z", "next_try": "2026-04-01T11:59:14Z"}
+}
+```
+
+To anybody else the `detail` says where to find it: in the node's log, or here with such a token. A person's session doesn't count, since only the engine can check one.
+
+Nothing answers at an address the node can't bind, nor anywhere where its Tier A file can't be read. The log says so, as `engine_failure_not_answered`.
+
 ---
 
 ## During a drain
@@ -177,7 +223,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 
 **Every answer carries `X-Request-Id`**, the caller's where it is one token, else minted, and the node's log lines for the request carry it as `request_id` ([What a line at info carries](../guides/deployment.md#what-a-line-at-info-carries)).
 
-**Every answer the node's API writes carries `X-Crewlet-Engine: 1`**: a route's answer, every refusal, the router's own `404` and `405`, the canonical-path refusal and the `503 starting`. A body alone cannot say whose answer it is (a proxy can answer JSON with an `error` field); nothing in front of the node sets this header. The dashboard and CLI read an answer as the node's only when it carries both the header and a code, so a proxy's `401`, `403` or `413` is never read as a refused token or session, a grant to ask for or a smaller document: an auth proxy's `401` sends no browser to the dashboard's sign-in, and is said as the proxy's. A proxy must pass the header through unchanged; one that strips it makes every answer read as one the node never gave, so a write's outcome is reported unknown, never refused, and a session the node ended is not sent to sign in. A dashboard on another origin (`api.auth.allowed_origins`) reads it because the node exposes it to permitted origins (`Access-Control-Expose-Headers`, beside the `ETag`, `Retry-After` and `X-Request-Id` it reads too); a proxy that rewrites that header must keep `X-Crewlet-Engine` in it.
+**Every answer the node's API writes carries `X-Crewlet-Engine: 1`**: a route's answer, every refusal, the router's own `404` and `405`, the canonical-path refusal, the `503 starting` and the `503 engine_failed`. A body alone cannot say whose answer it is (a proxy can answer JSON with an `error` field); nothing in front of the node sets this header. The dashboard and CLI read an answer as the node's only when it carries both the header and a code, so a proxy's `401`, `403` or `413` is never read as a refused token or session, a grant to ask for or a smaller document: an auth proxy's `401` sends no browser to the dashboard's sign-in, and is said as the proxy's. A proxy must pass the header through unchanged; one that strips it makes every answer read as one the node never gave, so a write's outcome is reported unknown, never refused, and a session the node ended is not sent to sign in. A dashboard on another origin (`api.auth.allowed_origins`) reads it because the node exposes it to permitted origins (`Access-Control-Expose-Headers`, beside the `ETag`, `Retry-After` and `X-Request-Id` it reads too); a proxy that rewrites that header must keep `X-Crewlet-Engine` in it.
 
 **Except under `/git/*`, where the node answers in git's form.** A git client prints a refusal's body only when it is `text/plain` (each line as `remote: …`) and prints the API's JSON as nothing, so every refusal the node writes there is one `text/plain` line, no envelope: the guard's `401` Basic challenge ([the auth note under Routes](#routes)); its `403` for a credential acting as a seat the org chart no longer holds as a human seat, or a session that may only enrol a second factor, and its `503` for a node that cannot tell who the credential is (`Retry-After: 2`), each the envelope's sentence; a refusal of the route's own authority verb, its sentence with the code in brackets after it; a node that serves none of Gitlet now, likewise ([git's smart HTTP](#gits-smart-http)); and the drain's `503` ([During a drain](#during-a-drain)). So the inference above (no code means something in front of the node wrote it) holds on every route but `/git/*`, where the node's refusal is told from a proxy's by its own `text/plain` sentence (`authentication required: …`, `this node is draining …`), which git prints to the person who ran the command. `/gitlet/*`, Gitlet's REST reads, answers JSON with a code like every other route.
 
@@ -186,8 +232,8 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/health` | Liveness + the engine-health envelope (see [below](#the-health-envelope)). Stays `200` through a drain (see [During a drain](#during-a-drain)); use `/ready` to steer traffic. Before the node serves it answers a shorter body: `503` while recovering, `200` after (see [While a node is starting](#while-a-node-is-starting)) |
-| `GET` | `/ready` | Readiness for a load balancer: `503` with `reason: "starting"` before the node serves (see [While a node is starting](#while-a-node-is-starting)), then `503` while draining, before the first config revision applies, on a `shed` or `stuck` posture, or while this node can no longer route the estate's reads and writes; `200` otherwise. A `503` names why in `reason`: `draining`, `unconfigured`, `shed` or `stuck`, then `estate_behind`, in that order of precedence. `estate_behind` also gives a node's seats back ([`unserviceable`](../concepts/seat-ownership.md#a-copy-that-is-behind-and-a-copy-that-is-wrong)): its calls need another data node (its own copy is out of service) and its view of who serves the estate has been unreadable over 60 seconds. A copy that is merely behind never takes a node out of rotation. The deciding term is logged at debug (`ready_withheld_for_the_estate`), never in the body. It never reads the fleet's presence or alarm counts. A node without the `ingress` role answers a different question here, whether it is doing its work: see [Probes on a node without ingress](#probes-on-a-node-without-ingress) |
+| `GET` | `/health` | Liveness + the engine-health envelope (see [below](#the-health-envelope)). Stays `200` through a drain (see [During a drain](#during-a-drain)); use `/ready` to steer traffic. Before the node serves it answers a shorter body: `503` while recovering, `200` after (see [While a node is starting](#while-a-node-is-starting)), and `503` while [its engine can't run](#while-a-nodes-engine-cant-run) |
+| `GET` | `/ready` | Readiness for a load balancer: `503` with `reason: "starting"` before the node serves (see [While a node is starting](#while-a-node-is-starting)) and `"engine_failed"` while [its engine can't run](#while-a-nodes-engine-cant-run), then `503` while draining, before the first config revision applies, on a `shed` or `stuck` posture, or while this node can no longer route the estate's reads and writes; `200` otherwise. A `503` names why in `reason`: `draining`, `unconfigured`, `shed` or `stuck`, then `estate_behind`, in that order of precedence. `estate_behind` also gives a node's seats back ([`unserviceable`](../concepts/seat-ownership.md#a-copy-that-is-behind-and-a-copy-that-is-wrong)): its calls need another data node (its own copy is out of service) and its view of who serves the estate has been unreadable over 60 seconds. A copy that is merely behind never takes a node out of rotation. The deciding term is logged at debug (`ready_withheld_for_the_estate`), never in the body. It never reads the fleet's presence or alarm counts. A node without the `ingress` role answers a different question here, whether it is doing its work: see [Probes on a node without ingress](#probes-on-a-node-without-ingress) |
 | `GET` | `/agents` | List agent roles, each merged with live state from the in-memory projection (including the in-flight `live_calls`). [Human seats](../concepts/humans-in-the-org.md) are excluded; they appear only in `/org` with `"kind": "human"` |
 | `GET` | `/agents/{id}` | Single agent: `handle`, `agent_id`, `role` (its name), the live overlay (incl. `live_calls`), and `llm_history`, the seat's finished phases newest first, capped at 50. `{id}` is the seat's **handle** (every roster row's `id`); a role name is NOT accepted (two seats may share one). A handle no agent seat answers to is `404` |
 | `GET` | `/agents/{id}/memory/harness` | The seat's **harness memory**: the files each of its harnesses keeps between turns, each with its entries, the turn that wrote each and what that turn had read; no contents. The seat's trail, `audit.seat.read` (see [below](#get-agentsidmemoryharness)) |
@@ -3618,7 +3664,7 @@ Before anybody is in the company, the body says so. The remedy is the first pers
 
 | Field | Meaning |
 |-------|---------|
-| `status` | In order of precedence: `shutting_down`, `unconfigured`, a diverged posture (`shed`, `stuck` or `isolated`), or `ok`. `starting` is the shorter body a node answers before it serves ([While a node is starting](#while-a-node-is-starting)) and never appears in this envelope. The ordinary postures `serve` and `wait` read as `ok`. A node applying its first company reads `unconfigured` until that apply completes; a later apply reads `ok` throughout. |
+| `status` | In order of precedence: `shutting_down`, `unconfigured`, a diverged posture (`shed`, `stuck` or `isolated`), or `ok`. `starting` and `engine_failed` are shorter bodies, answered before the node serves ([While a node is starting](#while-a-node-is-starting)) and while [its engine can't run](#while-a-nodes-engine-cant-run), and never appear in this envelope. The ordinary postures `serve` and `wait` read as `ok`. A node applying its first company reads `unconfigured` until that apply completes; a later apply reads `ok` throughout. |
 | `node` | The name this node's engine runs under: `node.id`, else `CREWLET_NODE_ID`, else `node-0`. It is what its presence lease carries and how a caller tells which node a load balancer sent it to. |
 | `configured` | Whether this node's engine runs a company revision, read off the live epoch on every call. When `false` the node **refuses** every inbound webhook with `503`. |
 | `version` | The `crewlet` version this process runs. |
@@ -3644,7 +3690,7 @@ Before anybody is in the company, the body says so. The remedy is the first pers
 
 Per-socket facts (envelopes *this* connection dropped, its queue depth) are deliberately **not** here: the tick encodes one JSON string for every client, and a per-client field would force one encode per client per tick. A connection that lost envelopes to backpressure is logged as `stream_client_left_behind`, with the count, when it disconnects.
 
-`GET /health` always returns **200** once the node serves, including when `status` is `unconfigured` or a diverged posture: the code is liveness, and an engine waiting for configuration is alive. Before then it answers `503` only while the node recovers what it holds ([While a node is starting](#while-a-node-is-starting)). Steer traffic with [`GET /ready`](#routes), which answers `503` and names the reason.
+`GET /health` always returns **200** once the node serves, including when `status` is `unconfigured` or a diverged posture: the code is liveness, and an engine waiting for configuration is alive. Before then it answers `503` only while the node recovers what it holds ([While a node is starting](#while-a-node-is-starting)) or [can't run its engine](#while-a-nodes-engine-cant-run). Steer traffic with [`GET /ready`](#routes), which answers `503` and names the reason.
 
 ### Probes on a node without ingress
 
@@ -3678,7 +3724,7 @@ A node whose `node.roles` leave out `ingress` (a [satellite](../guides/satellite
 
 | `reason` | The node is not ready because |
 |---|---|
-| `starting` | It has not started yet; its probes are still the boot's ([While a node is starting](#while-a-node-is-starting)). |
+| `starting`, `engine_failed` | It has not started yet, or [its engine can't run](#while-a-nodes-engine-cant-run); its probes are still the boot's ([While a node is starting](#while-a-node-is-starting)). |
 | `draining` | It is stopping. |
 | `broker_unlinked` | It cannot reach the fleet's broker: a leaf whose link to every member is down, a connection to an external cluster that is reconnecting, or the fleet's JetStream not answering across its data path or its lease link. `detail` names which, and the cause. Ahead of what follows, since each of those is what a lost broker looks like. |
 | `unconfigured` | Its engine runs no company revision. |
@@ -4430,7 +4476,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `chat_links` | `{channel_id, cursor, limit, read_level, …}` | `GET /chatlet/channels/{channel_id}/links`. `{channel_id, links, next_cursor}`: every link the room's messages carried, newest first, each `{url, message_id, thread_root, author, author_kind, at, channel_seq}` |
 | `chat_message` | `{channel_id, message_id, read_level, …}` | `GET /chatlet/channels/{channel_id}/messages/{message_id}`. `{channel_name, channel_kind, view, root, before}`: one message, with its thread's root and the two replies before it when it is a reply |
 | `chat_unfurls` | `{urls}` | The socket only. `{unfurls}`: the previews of one message's links (at most 8), each `{url, kind, href, code, title, status, tone, owner, meta}`. A link is previewed only when it is one of this dashboard's own addresses (the origin of `api.external_url` and a task's, a page's or an artifact's route) and the caller may open its record: each record is asked of its own screen's question (`work_item`, `page`, `artifact`) as the caller, and `href` is built from the record, never taken from the message. A github.com pull request under an owner the GitHub configuration names is previewed with its repository and number (`code`), title, state and size (`meta`), read through the company's GitHub wiring ([pull request previews](../integrations/github.md#pull-request-previews-in-chat)). Every other link is absent and drawn by the link rules |
-| `chat_search` | `{q, channel_id, author, limit, read_level, …}` | `GET /chatlet/search`. `{hits, searched, building, note, read_level, position}`: each hit its `message_id`, `channel_id`, the room's `channel_name` (none for a direct conversation) and `channel_kind`, as a mention carries them, `thread_root` (empty for a room post), `author` and `author_kind` (`system` for the engine's own line, which no seat said whatever name it is stored under), `snippet` — the message around the words that matched, cut by the index and marked where it was — `matched`, those words as the message writes them, `at` and `score`. `searched` is how many rooms the search ran over, which tells "nothing matched" from "nothing was looked at"; `building` (with a `note` saying it in words) says the answering node's index had not caught up with its transcript — a message, an edit or an erasure past what it has indexed, a rebuild under way, or an index built from a copy of the estate that has since been replaced, measured on both sides of the search and `true` too when the node could not tell — so the hits may be drawn from part of it. The visible set is resolved by the data node that answers, from the caller's seat: every public and unit room, joined or not, and the private rooms and conversations the caller is in; a `channel_id` the caller may not read narrows to nothing rather than being refused. `q` takes at most 400 bytes and is refused past that, never cut. `limit` is 20 when absent and 40 at most — a larger one is answered with 40, the most one answer holds — and there is no next page, so a full page may have more matches behind it. Unregistered on a node with no chat index |
+| `chat_search` | `{q, channel_id, author, limit, read_level, …}` | `GET /chatlet/search`. `{hits, searched, building, cut, note, read_level, position}`: each hit its `message_id`, `channel_id`, the room's `channel_name` (none for a direct conversation) and `channel_kind`, as a mention carries them, `thread_root` (empty for a room post), `author` and `author_kind` (`system` for the engine's own line, which no seat said whatever name it is stored under), `snippet` — the message around the words that matched, cut by the index and marked where it was — `matched`, those words as the message writes them, `at` and `score`. `searched` is how many rooms the search ran over, which tells "nothing matched" from "nothing was looked at"; `building` (with a `note` saying it in words) says the answering node's index had not caught up with its transcript — a message, an edit or an erasure past what it has indexed, a rebuild under way, or an index built from a copy of the estate that has since been replaced, measured on both sides of the search and `true` too when the node could not tell — so the hits may be drawn from part of it. `cut`, `{words, since}`, says what the search left unread, in the `note` too: words said in more messages than one search reads, and the instant up to which a message may be missing for it ([a common word](../concepts/chatlet.md#search)); it is absent where none left unread could be among the hits. The visible set is resolved by the data node that answers, from the caller's seat: every public and unit room, joined or not, and the private rooms and conversations the caller is in; a `channel_id` the caller may not read narrows to nothing rather than being refused. `q` takes at most 400 bytes and is refused past that, never cut. `limit` is 20 when absent and 40 at most — a larger one is answered with 40, the most one answer holds — and there is no next page, so a full page may have more matches behind it. Unregistered on a node with no chat index |
 | `chat_room_names` | `{read_level, …}` | `GET /chatlet/room-names`. `{rooms, truncated}` plus the read's `read_level`, `complete` and `position`: every named room the caller may read, each its `id`, `name`, `kind` and `archived`: every public and unit room, joined or not, and the private rooms the caller is in. The live rooms come in name order, then the archived ones, the most recently archived first, at most 1000 (`chatlet.MaxRoomNames`, the most live rooms a company holds), and `truncated` says rooms were left out. What a reader draws a room named in prose by: a room's name may be spelled as a colour (`#e2e`) or an issue's number (`#2026`) |
 | `chat_rooms` | `{read_level, …}` | `GET /chatlet/rooms`. `{rooms, truncated, unreadable}` plus the read's `read_level`, `complete` and `position`: every named room the caller may read, joined or not, the archived ones included, in `chat_room_names`' set and order and at its bound. Each is the whole `channel`, its `members` (how many seats are in it), `member` (the caller is one) and `last_at` (when somebody last said something there, absent for a room nobody has spoken in; a room event is not activity). What a person browses to find a room to join |
 | `config` | `{}` | `GET /config` *(needs `admin`)* |
@@ -5595,6 +5641,7 @@ surface](#the-human-write-surface) answers with too. The transport's own codes:
 | `no_active_revision` | `503` | This node has not been handed a company yet; `Retry-After: 15` |
 | `draining` | `503` | This node is [draining](#during-a-drain) |
 | `starting` | `503` | This node is [still starting](#while-a-node-is-starting): its listener is bound and the surface that serves this route is not up yet; `Retry-After: 10` |
+| `engine_failed` | `503` | This node's [engine can't run](#while-a-nodes-engine-cant-run) and is started again by itself; the `Retry-After` is when |
 
 And the tool's own refusal, carrying its person's words as `detail` where it
 has them, never the tool's model-facing sentence. A `conflict` or an `exists` a
@@ -9519,7 +9566,7 @@ Tell any node through any other. [Restarting or draining a node](../guides/fleet
 | `confirm` | The node id again |
 | `mode` | What a restart's next start runs as, for that start alone: `normal`, `maintenance` or `seal` ([the three modes](../guides/retention.md#the-three-modes)). Left out, what its command line says |
 | `now` | Don't wait: turns still running are ended, and run again by the next holder of each seat |
-| `force` | Go although another node is away, or the broker needs this one, or neither could be read |
+| `force` | Go although another node is away, the broker needs this one, or it wouldn't start again, or although none of that could be told |
 
 Asked again of a node that does it already, an order changes `mode`, `now` and `force` and nothing else. A drained node can be told to restart.
 
@@ -9531,14 +9578,15 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `400` | `node_order_invalid` | The name is no node id, the mode is none a node runs in, or a drain was given one |
 | `404` | `node_not_running` | No process answers for the node |
 | `409` | `nodes_away` | Another node is restarting, draining, drained or stopping |
-| `409` | `node_needed` | The broker would lose its majority with the node |
+| `409` | `node_needed` | The broker would lose its majority with the node, or messages that another member's copy lacks |
+| `409` | `node_would_not_start` | The node [wouldn't start again](cli.md#checking-a-start): `detail` says what is wrong, and which release says so where another one is installed by now |
 | `409` | `node_starting` | The node has not finished starting |
 | `409` | `node_restarting` | A drain of a node that is restarting |
 | `409` | `node_stopping` | The node's own machine is stopping it |
 | `409` | `node_restarted` | The node restarted while it was asked: nothing was done |
-| `503` | `node_undecided` | Who else is away, or what the broker needs, could not be read: nothing was done |
+| `503` | `node_undecided` | Who else is away, what the broker needs, or whether the node would start again could not be told: nothing was done |
 | `503` | `node_not_asked` | The order did not reach the node, or the node did not take it: nothing was done |
-| `504` | `node_unanswered` | The node gave no answer within 17 seconds and may be doing it: read `GET /fleet` first |
+| `504` | `node_unanswered` | The node gave no answer within 22 seconds and may be doing it: read `GET /fleet` first |
 | `500` | `node_order_failed` | Anything else |
 
 ### The broker's membership

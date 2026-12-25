@@ -1398,6 +1398,21 @@ func TestABoxEndedAsAPlaceLeavesItsRecordForgetsNone(t *testing.T) {
 	}
 }
 
+// A MARKED BOX'S KEEP SAYS THAT IT IS MARKED, which whoever gives it back tells from a keep
+// that failed ([Coordinator.returnTaken]).
+//
+// Mutation: refuse it by an error of no name.
+func TestAMarkedBoxsKeepSaysSo(t *testing.T) {
+	t.Parallel()
+	b := replacedLink(t, firstLogin)
+	if err := writeRecord(b.layout, leftLoginsRecord, []byte(`{"dot.json":""}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); !errors.Is(err, errMarkedBox) {
+		t.Errorf("KeepBox = %v, want %v", err, errMarkedBox)
+	}
+}
+
 // A KEPT BOX TAKEN AGAIN HOLDS NO LOGIN AN EARLIER TAKE PUT IN, wherever it lies by then,
 // or is not taken: the launch before ended after its take.
 //
@@ -2425,7 +2440,10 @@ func TestALoginThatStaysIsNamedBeforeAnyIsTakenOut(t *testing.T) {
 			}
 			t.Cleanup(func() { _ = setDirMode(shut, 0o700) })
 			var named []string
-			b.Sandbox.(loginHolder).TellLogins(func(_ context.Context, values []string) error {
+			b.Sandbox.(loginHolder).TellLogins(func(_ context.Context, values []string, unread error) error {
+				if unread != nil {
+					t.Errorf("a login that reads is said unread: %v", unread)
+				}
 				if named = append(named, values...); !inHome(b, second) {
 					t.Error("a login is out of the box before it is named")
 				}

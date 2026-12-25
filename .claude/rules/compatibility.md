@@ -4,10 +4,12 @@ paths:
   - "internal/*domain/**"
   - "internal/store/schema/**"
   - "internal/sandbox/pending.go"
+  - "internal/engineparent/**"
   - ".claude/worktrees/*/internal/{statelog,estate,coord,events,queue,engine,worklet,doclet,chatlet,gitlet,usage,search,artifactdata}/**"
   - ".claude/worktrees/*/internal/*domain/**"
   - ".claude/worktrees/*/internal/store/schema/**"
   - ".claude/worktrees/*/internal/sandbox/pending.go"
+  - ".claude/worktrees/*/internal/engineparent/**"
 ---
 
 # Forward Mechanisms: This Build Is a Good Older Peer to the Next One
@@ -20,6 +22,7 @@ An older UNRELEASED build gets no compatibility (`CLAUDE.md`, "Breaking Changes 
 - An apply refuses only a revision that cannot run.
 - A kept box's record names the version it was written as (`sandbox.KeptBox.Version`), and a box whose record a later build wrote is neither taken nor sealed.
 - A `coord.ProtocolVersion` bump makes the newer node refuse to claim beside a live lower lease.
+- A node restarted after an upgrade starts the next release from this one: this build's parent and engine run the program installed by then as `crewlet engine`, first with `-check`, over the two pipes of `internal/engineparent`. That command, that flag and what the pipes carry stay as they are, and either side passes over a word it does not know.
 - Every data node records which record fields its build reads on each log (`coord.RecordReads`) before it applies a record, and again on any heartbeat that finds the record gone or different. A node with no record has not said, never that it reads nothing newer, so a writer that asks waits for it.
 - Every node records the capture stamp version it asks again whole (`coord.CaptureStampRecord`) durably, before it claims presence, and a take keeps media apart (version 1), or a session at the kept bound (version 2, `sandbox.KeptStampVersion`), only once every live node and every recorded one says that version. While a reader says N-1, a v(N-1) reader's take, takeover and standby figures bound every gated vN figure (`sandbox.TestAGatedTakeStaysWithinEveryFigureAVersionOneReaderHoldsItTo`).
 - A run's capture stamp holding keys this build cannot ask its record again with (`SessionCapture.Extra`) is never asked short nor refused unasked: it is settled off the turn's row on the executor log, landed where the row names it, refused only where the row does not and its object is past the log's record window, otherwise left for the build that wrote it.

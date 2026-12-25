@@ -203,7 +203,7 @@ func TestAScheduleIsToldItsEarlierFires(t *testing.T) {
 	}
 	switch {
 	case !strings.HasPrefix(block,
-		"## How this schedule's earlier fires ended\nYour earlier fires of this same schedule"):
+		"## How this schedule's earlier fires ended\n"):
 		t.Fatalf("a schedule's block is headed as another's:\n%s", block)
 	case !strings.Contains(block, "### Fire f-9") || strings.Contains(block, "### Turn"):
 		t.Fatalf("a schedule's block does not tell each of its fires as one:\n%s", block)
@@ -223,7 +223,7 @@ func TestAScheduleIsToldItsEarlierFires(t *testing.T) {
 
 	lead := BuildNextTurn(NextTurn{BaseTurn: "f-9", Fire: true})
 	for _, said := range []string{"## A new fire of this schedule begins here", "through fire `f-9`",
-		"The schedule has fired again", "set up anew for this fire", "## This fire is in a new box"} {
+		"this fire's task", "## This fire is in a new box"} {
 		if !strings.Contains(lead, said) {
 			t.Errorf("a fire's lead does not say %q:\n%s", said, lead)
 		}
@@ -303,8 +303,7 @@ func TestAnEarlierRunThatGaveItsMessagesAwayIsToldAsThat(t *testing.T) {
 		{Turn: "t-2", Outcome: executorkeep.OutcomeLost, Messages: 3, Of: 3}}, b)
 	want := earlierRunHeader + "\nYour earlier turn t-1 gave 2 of these 3 messages to your run t-2 as it ended, and " +
 		"that run has not answered. Either may already have acted on what it read.\nYour earlier turn t-2 read " +
-		"these messages while it was working and ended without answering. Its run was lost. It may already have " +
-		"acted on what it read."
+		"these messages and ended without answering. Its run was lost. It may already have acted on what it read."
 	if got != want {
 		t.Errorf("the turn is told:\n%s\nwant:\n%s", got, want)
 	}

@@ -19,9 +19,11 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
+	"github.com/crewlet/crewlet/internal/usage"
 )
 
 // THE COPY'S OWN POSITION IS IN THE MANIFEST, read from the file rather than
@@ -400,6 +402,61 @@ func TestATrimmedLogRefusesTheManifest(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(short, backup.ManifestName)); statErr == nil {
 		t.Fatal("a manifest was written for a copy one record short of the log")
+	}
+}
+
+// A LOG WHOSE FIRST RECORDS WERE ONLY REPLACED IS COPIED. The usage log keeps one record
+// a subject, so turns counted while the copy runs raise its start with no trim, and a
+// restore reads the newer ones. What its caller can't tell refuses, and is not a hole.
+//
+// Mutation: judge every log by where it starts.
+func TestALogWhoseRecordsWereReplacedIsBackedUp(t *testing.T) {
+	t.Parallel()
+	nc := embeddedNATS(t)
+	spec := usage.Domain{}.Stream()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatalf("jetstream: %v", err)
+	}
+	if _, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: spec.Name, Subjects: spec.Subjects,
+		Storage: jetstream.FileStorage, MaxMsgsPerSubject: 1}); err != nil {
+		t.Fatalf("create the usage log: %v", err)
+	}
+	// FORTY WRITES OF ONE SUBJECT leave the last alone.
+	subject := strings.ReplaceAll(strings.ReplaceAll(spec.Subjects[0], ">", "day"), "*", "a")
+	for range 40 {
+		if _, err := js.Publish(t.Context(), subject, []byte("a day")); err != nil {
+			t.Fatalf("publish on %s: %v", subject, err)
+		}
+	}
+	unread := errors.New("the row is unread")
+	for name, tc := range map[string]struct {
+		below  uint64
+		unread error
+		want   error
+	}{
+		"only replaced":    {below: 0},
+		"removed below it": {below: 11},
+		"removed past it":  {below: 12, want: backup.ErrLogGap},
+		"nobody can tell":  {unread: unread, want: unread},
+	} {
+		db := openStore(t)
+		seedCursor(t, db, spec.Name, 1, 10)
+		fleet := memory.NewFleet()
+		_, err := build(t, backup.Options{
+			Store: db, Estate: backup.HoldsReplicated, Conn: nc, API: jsapi.Embedded(), Timing: soloTiming,
+			NodeID: "node-0", Holds: fleet, Backups: fleet, Now: func() time.Time { return clock },
+			Logs: append(suiteLogs(), spec.Name),
+			GoneBelow: func(_ context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error) {
+				if stream != spec.Name || at.Position.Seq != 10 || first != 40 || last != 40 {
+					t.Errorf("%s: asked of %s at %s, %d to %d", name, stream, at.Position, first, last)
+				}
+				return tc.below, tc.unread
+			},
+		}).Take(t.Context(), filepath.Join(t.TempDir(), "b"))
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: the backup answered %v, want %v", name, err, tc.want)
+		}
 	}
 }
 

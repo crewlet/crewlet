@@ -176,6 +176,9 @@ func (s *CoordStore) BeginLaunch(ctx context.Context, run PendingRun, fence Fenc
 		case !reset:
 			return PendingRun{}, endedUnderLaunch(run.TurnID)
 		}
+		if run.Box != nil {
+			s.writeHanded(ctx, run.TurnID, opened.handedOf(*run.Box))
+		}
 		return opened, nil
 	}
 	// THE TURN'S NOTES START HERE: the sealed seat anchor, the brief's notes
@@ -2386,20 +2389,13 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 	}
 	var job handedSet
 	_, attached, err := s.mutateFenced(ctx, turnID, fence, func(run *PendingRun) bool {
-		job = handedSet{}
 		run.nameBox(box)
+		job = run.handedOf(box)
 		// A COMMAND IS A JOB THAT STARTED, on the job's own record where nothing
 		// forgetting the box reaches it ([LaunchRecord.Started]). Only ever set:
 		// the attach before the job names no command and unsays nothing.
 		if box.CommandID != "" {
 			run.Launch.Started = true
-			// WHAT THE JOB WAS HANDED, named for the job: what a capture of its
-			// box scrubs out, written beside the row once this write lands
-			// ([CoordStore.Handed]).
-			if box.Handed != "" || box.HandedShort != "" {
-				job = handedSet{Launch: run.LaunchID, LaunchSeq: run.LaunchSeq, Sealed: box.Handed,
-					Incomplete: box.HandedShort}
-			}
 			// The brief and what it and the fresh one omitted from the carried
 			// round ([LaunchRecord.Brief], [LaunchRecord.BriefOmitted]).
 			run.Launch.Brief, run.Launch.NotContinued = box.Brief, box.NotContinued
@@ -2451,10 +2447,17 @@ func (s *CoordStore) AttachSandbox(ctx context.Context, turnID string, box BoxRe
 	case !attached:
 		return fmt.Errorf("sandbox: attach box %s to run %s: the run has no record", box.SandboxID, turnID)
 	}
-	if job.Launch != "" {
-		s.writeHanded(ctx, turnID, job)
-	}
+	s.writeHanded(ctx, turnID, job)
 	return nil
+}
+
+// handedOf is the set box brings r's job, zero for none: what a capture or a keep of the
+// box scrubs out, written beside the row once the write naming the box lands.
+func (r *PendingRun) handedOf(box BoxRef) handedSet {
+	if box.Handed == "" && box.HandedShort == "" {
+		return handedSet{}
+	}
+	return handedSet{Launch: r.LaunchID, LaunchSeq: r.LaunchSeq, Sealed: box.Handed, Incomplete: box.HandedShort}
 }
 
 // nameBox puts box on the row, with its cell, host, room and date and the job's
@@ -2684,8 +2687,8 @@ func (s *CoordStore) readHanded(ctx context.Context, turnID string) (handedSet, 
 	return held, nil
 }
 
-// writeHanded writes job's set beside turnID's run once the attach naming the
-// job has landed, never before: a set for an attach that did not land would be
+// writeHanded writes job's set, a zero one not, beside turnID's run once the write naming
+// its box has landed, never before: a set for an attach that did not land would be
 // read by the next opening as what the row's box was handed. NEVER OVER A LATER
 // JOB'S set, NOR OVER ITS OWN JOB'S MARK ([handedSet.Incomplete], written by a
 // poll after a token found no set to join), which a late write would lose.
@@ -2695,6 +2698,9 @@ func (s *CoordStore) readHanded(ctx context.Context, turnID string) (handedSet, 
 // capture refused ([ErrHandedUnknown]): the session is not kept, rather than
 // kept scrubbed of less than its box was handed.
 func (s *CoordStore) writeHanded(ctx context.Context, turnID string, job handedSet) {
+	if job.Launch == "" {
+		return
+	}
 	raw, err := json.Marshal(job)
 	if err == nil {
 		_, _, err = s.runs.MutateSandboxRunPart(ctx, turnID, coord.RunHanded,

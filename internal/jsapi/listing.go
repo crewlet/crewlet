@@ -534,8 +534,12 @@ type Stream struct {
 	// its wait ([leadersWait]), or that the broker holds and cannot run: nothing
 	// below is known of it.
 	Unanswered bool
-	// Replicas is how many copies it is kept in.
+	// Replicas is how many copies it is to be kept in, and Moving whether one of them is
+	// on its way: one that was short is made anew, with one fewer meanwhile
+	// ([jsprovision.RefillCopies]), or the stream is to have more copies than it had, or
+	// fewer, or others are to hold them.
 	Replicas int
+	Moving   bool
 	// Leader is the member whose copy leads, empty while none does.
 	Leader string
 	// Peers are the copies beside the leader's.
@@ -601,11 +605,12 @@ func (m *Meta) Streams(ctx context.Context, visit func(Stream) error) error {
 // streamOf is a stream's info as a listing gives it out. One kept outside a
 // cluster names no leader and no peers.
 func streamOf(info *server.StreamInfo) Stream {
-	s := Stream{Name: info.Config.Name, Replicas: info.Config.Replicas}
+	s := Stream{Name: info.Config.Name, Replicas: jsprovision.Copies(info.Config.Replicas, info.Config.Metadata)}
+	s.Moving = s.Replicas > info.Config.Replicas
 	if info.Cluster == nil {
 		return s
 	}
-	s.Leader = info.Cluster.Leader
+	s.Leader, s.Moving = info.Cluster.Leader, s.Moving || info.Cluster.Desired != nil
 	for _, p := range info.Cluster.Replicas {
 		if p != nil {
 			s.Peers = append(s.Peers, StreamPeer{Node: p.Name, ID: p.Peer, Current: p.Current, Offline: p.Offline})

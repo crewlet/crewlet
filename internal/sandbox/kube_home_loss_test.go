@@ -556,6 +556,7 @@ func TestATakenHomeIsRecordedTakenHoweverItsTakeEnds(t *testing.T) {
 		{"its node gone", func(t *testing.T, r taker) {
 			r.uses.down.Store(true)
 			takenBy(t, r.homes, r.read, "t2")
+			jobStarted(t, r.homes, r.read.Box, "t2")
 			r.uses.down.Store(false)
 			for range 2 {
 				if _, err := r.homes.Meter(t.Context(), nil); err != nil {
@@ -787,6 +788,7 @@ func tookWhileAway(t *testing.T, f *kubeFixture) (*sandbox.KubeHomes, *lossUses,
 	if err != nil {
 		t.Fatalf("TakeBox: %v", err)
 	}
+	jobStarted(t, homes, read.Box, "t2")
 	uses.down.Store(false)
 	if got := lossOf(t, f, "t1"); got != executorkeep.BoxGone {
 		t.Fatalf("the record says the home went as %q, want gone: the store was away at the take", got)

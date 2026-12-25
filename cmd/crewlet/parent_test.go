@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -16,10 +15,12 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/childpipe"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
+	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
@@ -169,33 +170,95 @@ func drainedNode(t *testing.T, command string) (outside int64) {
 // comes back from a restart without making it the company again, which would undo all the
 // company has become since, and otherwise as it was started.
 //
-// Mutation: ask for the next engine with this one's command line, or don't ask.
+// AND IT GOES ONLY FOR A START THAT WOULD BE ONE: with its file broken it says what is wrong
+// and stays up, until that is put right and it is told again.
+//
+// Mutation: ask for the next engine with this one's command line, or don't ask; go down
+// without having the next start checked, or have it checked with this one's command line.
 func TestARestartDoesNotImportTheCompanyAgain(t *testing.T) {
 	// Not parallel, as every case that boots a whole node here.
 	var out lockedBuffer
 	cfg := bootstrapForURL(t, "http://"+lastingAddr(t))
-	node := runProgram(t, &out, "run", cfg, "-import-company",
-		companyFile(t, filepath.Dir(cfg), "company.yaml", nil), "-log-format", "json", "-roles", "data,ingress,workers")
+	company := companyFile(t, filepath.Dir(cfg), "company.yaml", nil)
+	node := runProgram(t, &out, "run", cfg, "-import-company", company,
+		"-log-format", "json", "-roles", "data,ingress,workers")
 	alive, stop := startedNode(t, node, &out)
 	said := func(message string) int { return strings.Count(out.String(), `"msg":"`+message+`"`) }
 	eventually(t, "the engine to start", alive, func() bool { return said("engine_started") > 0 })
 
-	// A node takes orders once it has started, which it says a moment before.
-	var refused error
-	eventually(t, "the node to take the order", alive, func() bool {
-		_, _, refused = cli(t, "fleet", "restart", "cli-test", cfg, "-wait")
-		return refused == nil || !strings.Contains(refused.Error(), engine.ErrNodeStarting.Error())
-	})
-	if refused != nil {
-		t.Fatalf("the restart: %v", refused)
+	// The file was imported, so no start of this node needs it any more.
+	if err := os.Remove(company); err != nil {
+		t.Fatal(err)
 	}
+	whole, err := os.ReadFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The command that asks reads a file of its own, or the broken one would stop it too.
+	asks := writeFile(t, t.TempDir(), "crewlet.yaml", string(whole))
+	restarted := func() (refused error) {
+		// A node takes orders once it has started, which it says a moment before.
+		eventually(t, "the node to answer the order", alive, func() bool {
+			_, _, refused = cli(t, "fleet", "restart", "cli-test", asks)
+			return refused == nil || !strings.Contains(refused.Error(), engine.ErrNodeStarting.Error())
+		})
+		return refused
+	}
+	writeFile(t, filepath.Dir(cfg), filepath.Base(cfg), string(whole)+"no_such_block: 1\n")
+	if err := restarted(); err == nil || !strings.Contains(err.Error(), "no_such_block") {
+		t.Fatalf("told to restart with its file broken, the node answered %v, want what is wrong with it", err)
+	}
+	writeFile(t, filepath.Dir(cfg), filepath.Base(cfg), string(whole))
+	if err := restarted(); err != nil {
+		t.Fatalf("the restart: %v", err)
+	}
+	eventually(t, "the next engine to start", alive, func() bool { return said("engine_started") > 1 })
 	// An engine told to import the file again finds the company it is, and says so.
-	engines, imports, again := said("engine_started"), said("company_config_seeded"), said("company_import_unchanged")
-	if engines != 2 || imports != 1 || again != 0 {
-		t.Errorf("%d engines started, the file was imported %d times and then again %d times, want 2, 1 and none",
-			engines, imports, again)
+	if imports, again := said("company_config_seeded"), said("company_import_unchanged"); imports != 1 || again != 0 {
+		t.Errorf("the file was imported %d times and then again %d times, want once and never", imports, again)
 	}
 	stop()
+	if engines := said("engine_started"); engines != 2 {
+		t.Errorf("%d engines started, want one more than before the restart", engines)
+	}
+}
+
+// A RUN ASKED ONLY WHETHER IT WOULD START ENDS WITH THE ANSWER, whatever its node has been
+// through: after an engine that failed another one is started, and none after this.
+//
+// Mutation: say of a check that its node has run, or have it pass for a start.
+func TestARunAskedWhetherItWouldStartEndsWithTheAnswer(t *testing.T) {
+	t.Parallel()
+	dir := brokertest.TempDir(t)
+	cfg := bootstrapForStore(t, dir)
+	if err := nodestart.Beside(filepath.Join(dir, "index.db")).Started(); err != nil {
+		t.Fatal(err)
+	}
+	for want, tc := range map[string]struct {
+		status int
+		args   []string
+	}{
+		"start_checked": {0, nil},
+		"asleep":        {1, []string{"-mode", "asleep"}},
+	} {
+		var out lockedBuffer
+		node := runProgram(t, &out, append([]string{"run", cfg, "-company", companyFile(t, dir, "company.yaml", nil),
+			"-check"}, tc.args...)...)
+		if err := node.Start(); err != nil {
+			t.Fatal(err)
+		}
+		ended := make(chan struct{})
+		go func() { _ = node.Wait(); close(ended) }()
+		select {
+		case <-ended:
+		case <-time.After(time.Minute): //fixedwait:liveness
+			_ = node.Process.Kill()
+			t.Fatalf("a check of %q goes on; it said\n%s", tc.args, out.String())
+		}
+		if status := node.ProcessState.ExitCode(); status != tc.status || strings.Count(out.String(), want) != 1 {
+			t.Errorf("a check of %q ended with status %d, want %d and %q once in\n%s", tc.args, status, tc.status, want, out.String())
+		}
+	}
 }
 
 // lastingAddr is a loopback address a case's node can let go of and take again: its port
@@ -215,25 +278,24 @@ func lastingAddr(t *testing.T) string {
 }
 
 // THE NEXT ENGINE GETS WHAT THIS ONE WAS GIVEN, a flag that says nothing included, and
-// not what it was told to do once, nor a flag nobody gave.
+// not what it was told to do once and did, nor a flag nobody gave.
 //
-// Mutation: pass on every flag, or those alone that say something.
+// Mutation: pass on every flag, or those alone that say something; or leave out an import
+// that never came to be.
 func TestAnEngineIsStartedAgainAsItWasStarted(t *testing.T) {
 	t.Parallel()
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	addConfigFlags(fs)
-	fs.String("log-file", "", "")
-	fs.String("roles", "", "")
-	fs.Bool("debug", false, "")
-	fs.Int("api-port", -1, "")
-	fs.String(importCompanyFlag, "", "")
-	if err := fs.Parse([]string{"-config", "a.yaml", "-debug", "-api-port", "0", "-log-file", "",
-		"-import-company", "b.yaml"}); err != nil {
+	flags, err := parseNodeFlags(engineparent.Command, []string{"a.yaml", "-debug", "-api-port", "0", "-log-file", "",
+		"-import-company", "b.yaml"}, t.Output())
+	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"-config=a.yaml", "-api-port=0", "-debug=true", "-log-file="}
-	if got := startedAgain(fs, "a.yaml"); !slices.Equal(got, want) {
-		t.Errorf("the next engine is started with %q, want %q", got, want)
+	for imported, want := range map[bool][]string{
+		true:  {"-config=a.yaml", "-api-port=0", "-debug=true", "-log-file="},
+		false: {"-config=a.yaml", "-api-port=0", "-debug=true", "-import-company=b.yaml", "-log-file="},
+	} {
+		if got := flags.startedAgain(imported); !slices.Equal(got, want) {
+			t.Errorf("imported: %t, the next engine is started with %q, want %q", imported, got, want)
+		}
 	}
 }
 

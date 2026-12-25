@@ -660,11 +660,13 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		// gone, whether before this probe or after. The keeper's record says
 		// which, so they are the sandbox's to pick (internal/sandbox's
 		// takeKeptBox).
-		taken, gone, unreachable, setupUnknown := next, next, next, next
+		taken, gone, unreachable, setupUnknown, unstartable := next, next, next, next, next
 		taken.Box, gone.Box = prompts.NextBoxTaken, prompts.NextBoxGone
 		unreachable.Box, setupUnknown.Box = prompts.NextBoxUnreachable, prompts.NextBoxSetupUnknown
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Gone = prompts.BuildNextTurn(gone) + "\n\n" + fresh
+		unstartable.Box = prompts.NextBoxUnstartable
+		out.Unstartable = prompts.BuildNextTurn(unstartable) + "\n\n" + fresh
 		out.Unreachable = prompts.BuildNextTurn(unreachable) + "\n\n" + fresh
 		out.SetupUnknown = prompts.BuildNextTurn(setupUnknown) + "\n\n" + fresh
 	}
@@ -1080,7 +1082,7 @@ func (r *Runner) calledAfter(round roundCalls, through *int, owed []int,
 	var (
 		held, late, after, owe, readHeld []BridgedCall
 		subs                             []subagentCalls
-		out                              = prompts.AfterSave{Interrupted: as.mayShow, Read: as.read != nil}
+		out                              = prompts.AfterSave{Interrupted: as.mayShow}
 	)
 	if through != nil {
 		out.Dropped = droppedAfterSave(round, *through)
@@ -2142,6 +2144,8 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Mismatch}
 			case d.Moved == executorkeep.BoxSetupUnknown:
 				handed = prompts.Prompt{Text: b.kept.SetupUnknown}
+			case d.Moved == executorkeep.BoxUnstartable:
+				handed = prompts.Prompt{Text: b.kept.Unstartable}
 			}
 		case d.Continues && d.Kept && b.kept != nil:
 			holds, readHeld, brief, replaced := b.keptHolds, []BridgedCall(nil), b.kept.Brief, b.kept.Replaced

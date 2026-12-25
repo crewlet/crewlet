@@ -4,8 +4,8 @@
  *
  * THE ENGINE'S OWN WORDS WHERE IT WROTE ANY. A refusal of the document names
  * each failure in a sentence of its own (`problems`, in a person's words
- * where the rule wrote them), a node that is draining or starting says so,
- * and a managed document names who manages it; this adds only what the
+ * where the rule wrote them), a node that serves no write now says why, and a
+ * managed document names who manages it; this adds only what the
  * answer cannot know: that a conflict is cleared by reading again, and that a
  * write nobody answered may have landed.
  *
@@ -17,7 +17,12 @@
  * is in the problems' own words and in the screen around them.
  */
 
-import { managedSentence, unsettledSentence, type ConfigRefusal } from "~/protocol/configAnswer.ts";
+import {
+  managedSentence,
+  notServingSentence,
+  unsettledSentence,
+  type ConfigRefusal,
+} from "~/protocol/configAnswer.ts";
 import { configGuardedReason } from "./useWriteAccess.ts";
 
 /** A refusal as a screen says it. */
@@ -49,15 +54,9 @@ export function configRefusalWords(
         reload: true,
       };
     case "draining":
-      return {
-        message: `This node is draining and stored nothing${refusal.detail ? `: ${refusal.detail}` : "."}`,
-        reload: false,
-      };
     case "starting":
-      return {
-        message: `This node is still starting and stored nothing${refusal.detail ? `: ${refusal.detail}` : "."}`,
-        reload: false,
-      };
+    case "engine_failed":
+      return { message: notServingSentence(refusal), reload: false };
     case "unavailable":
       // The engine's own sentence: what stopped it, that nothing was
       // stored, and that waiting clears it.

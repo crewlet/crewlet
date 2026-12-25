@@ -189,8 +189,9 @@ func TestAContainerTakenAgainIsScrubbedOfItsUnfinishedLaunch(t *testing.T) {
 	runtime := newStateRuntime(t, layout.home(), "exited")
 	local := &Local{opts: LocalOptions{Placement: Container, Image: "configured:latest"}, root: root,
 		cli: containerCLI{path: runtime.path}}
-	if err = local.ScrubTaken(t.Context(), KeptBox{Box: "box1", ImageID: "sha256:kept"}, []string{deadLaunchs}); err != nil {
-		t.Fatalf("ScrubTaken: %v", err)
+	removed, err := local.ScrubTaken(t.Context(), KeptBox{Box: "box1", ImageID: "sha256:kept"}, []string{deadLaunchs})
+	if err != nil || len(removed) != 1 || !strings.HasSuffix(removed[0], "conf/server.json") {
+		t.Fatalf("ScrubTaken = %q, %v; want the one path it removed", removed, err)
 	}
 	calls := runtime.calls(t)
 	if start, stop := slices.Index(calls, "start"), slices.Index(calls, "stop"); start < 0 || stop < start {
@@ -205,7 +206,7 @@ func TestAContainerTakenAgainIsScrubbedOfItsUnfinishedLaunch(t *testing.T) {
 	if err = os.RemoveAll(layout.home()); err != nil {
 		t.Fatal(err)
 	}
-	if err = local.ScrubTaken(t.Context(), KeptBox{Box: "box1"}, []string{deadLaunchs}); !errors.Is(err, ErrBoxGone) {
+	if _, err = local.ScrubTaken(t.Context(), KeptBox{Box: "box1"}, []string{deadLaunchs}); !errors.Is(err, ErrBoxGone) {
 		t.Errorf("scrubbing a box whose home is gone = %v, want it gone", err)
 	}
 	if after := runtime.calls(t); len(after) != len(calls) {

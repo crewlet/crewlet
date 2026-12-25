@@ -2108,7 +2108,8 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 	placing := setup.placing
 	mem := req.Memory
 	if mem == nil {
-		return writeMemoryLaunch(ctx, box, paths, memoryLaunch{Harness: r.harness.Name(), Setup: setup.listings(paths, row),
+		return writeMemoryLaunch(ctx, box, paths, req.MemoryNext, memoryLaunch{Harness: r.harness.Name(),
+			Setup:     setup.listings(paths, row),
 			SetupLost: slices.Sorted(maps.Keys(setup.Lost)), SetupLinks: setup.Links, LinksUnsure: setup.Unsure,
 			SetupUnseen: slices.Sorted(maps.Keys(setup.Unseen)), Unread: true})
 	}
@@ -2277,7 +2278,7 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 			return "", err
 		}
 	}
-	return writeMemoryLaunch(ctx, box, paths, rec)
+	return writeMemoryLaunch(ctx, box, paths, req.MemoryNext, rec)
 }
 
 // setIn is in with value under key, made where it is nil.
@@ -2339,16 +2340,24 @@ func announceMemory(ctx context.Context, box sandbox.Sandbox, paths Paths, row m
 }
 
 // writeMemoryLaunch writes rec as the box's record of its launch's restore,
-// answering its digest.
-func writeMemoryLaunch(ctx context.Context, box sandbox.Sandbox, paths Paths, rec memoryLaunch) (string, error) {
+// answering its digest, which next is told first ([sandbox.RunRequest.MemoryNext]).
+func writeMemoryLaunch(ctx context.Context, box sandbox.Sandbox, paths Paths,
+	next func(context.Context, string) error, rec memoryLaunch) (string, error) {
+
 	raw, err := json.Marshal(rec)
 	if err != nil {
 		return "", fmt.Errorf("executor: recording the seat's memory restore: %w", err)
 	}
+	digest := memoryLaunchDigest(raw)
+	if next != nil {
+		if err = next(ctx, digest); err != nil {
+			return "", err
+		}
+	}
 	if err = box.WriteFile(ctx, paths.memoryLaunchRecord(), raw); err != nil {
 		return "", fmt.Errorf("executor: recording the seat's memory restore: %w", err)
 	}
-	return memoryLaunchDigest(raw), nil
+	return digest, nil
 }
 
 // installedIn reports whether p lies in the directory of a skill the launch

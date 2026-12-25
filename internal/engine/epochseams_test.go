@@ -368,6 +368,7 @@ var classified = map[string]struct {
 	"search.ChatIndexer.estate":      {seamNone, "the replicated rows the index walks"},
 	"search.ChatIndexer.pruneCursor": {seamNone, "how far the index's prune has walked"},
 	"search.ChatIndexer.rebuild":     {seamNone, "whether the index must be built again"},
+	"search.ChatIndexer.scan":        {seamNone, "how many of a word's postings one search reads"},
 
 	"search.ChangeIndexer.db":         {seamNone, "the node's own file the index is kept in"},
 	"search.ChangeIndexer.estate":     {seamNone, "the replicated rows the index walks"},

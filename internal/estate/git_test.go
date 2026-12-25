@@ -2044,7 +2044,7 @@ func TestAnEngineWritesAttemptFollowsItsKind(t *testing.T) {
 				kind, got, want)
 		}
 		w := gitlet.EngineWrite{Kind: kind, RepoID: uuid.Must(uuid.NewV7()).String()}
-		x, err := exchangesOf(opCodeGitWrite.spec, opCodeGitWrite, nil, w, nil, w.RepoID)
+		x, err := exchangesOf(opCodeGitWrite.spec, nil, w, nil, w.RepoID)
 		if err != nil {
 			t.Fatal(err)
 		}
