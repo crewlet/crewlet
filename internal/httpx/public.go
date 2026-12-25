@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+
+	"golang.org/x/net/idna"
 )
 
 // notGlobal4 are the IPv4 blocks no address on the public internet is in.
@@ -275,4 +277,50 @@ func LoopbackHost(host string) bool {
 func LoopbackURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	return err == nil && u.Host != "" && LoopbackHost(u.Hostname())
+}
+
+// JudgeWritten refuses host, what a proxy would be asked for, where it is an
+// address, in any spelling, and not public on the rule's network: with
+// [ErrNotPublic], or with the failure that kept it from being judged. A name is
+// the proxy's to resolve and passes (ADR-0072).
+func (r *Rule) JudgeWritten(ctx context.Context, host string) error {
+	return judgeWritten(ctx, host, r.Public)
+}
+
+// judgeWritten is [Rule.JudgeWritten] under the judgement public. An address in
+// a spelling netip does not read is refused unread, since what it means is the
+// proxy's to say.
+func judgeWritten(ctx context.Context, host string, public judgement) error {
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		// As the transport spells it, which writes a digit outside ASCII as one.
+		// What it cannot convert is judged as far as it got.
+		if ascii, _ := idna.Lookup.ToASCII(host); ascii != "" {
+			host = ascii
+		}
+		host = strings.TrimRight(host, ".")
+		ip, err = netip.ParseAddr(host)
+	}
+	if err != nil {
+		if endsInNumber(host) {
+			return fmt.Errorf("%w: %s", ErrNotPublic, host)
+		}
+		return nil
+	}
+	ok, err := public(ctx, ip)
+	if err == nil && !ok {
+		err = fmt.Errorf("%w: %s", ErrNotPublic, ip)
+	}
+	return err
+}
+
+// endsInNumber reports whether host's last label is a number, decimal or
+// hexadecimal, which no name's is: the URL Standard's test of an IPv4 address.
+func endsInNumber(host string) bool {
+	last := strings.ToLower(host[strings.LastIndex(host, ".")+1:])
+	digits := "0123456789"
+	if hex, ok := strings.CutPrefix(last, "0x"); ok {
+		last, digits = hex+"0", digits+"abcdef"
+	}
+	return last != "" && strings.Trim(last, digits) == ""
 }

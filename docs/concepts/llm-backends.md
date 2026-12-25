@@ -1978,8 +1978,11 @@ from the engine's environment or the entry's `env`, carry what the engine's prox
 admits, and `NO_PROXY` says what goes round yours, never round the engine's: one
 naming `localhost` opens nothing. A proxy reached over TLS is verified by the
 machine's authorities and those in the entry's `NODE_EXTRA_CA_CERTS` and
-`SSL_CERT_FILE`. A name is resolved by your proxy, which decides
-what it may reach. A Claude Code managed settings file that sets a proxy of its
+`SSL_CERT_FILE`. An address is judged in every spelling before your proxy hears of
+it. A name is resolved by your proxy, which decides what it may reach, as for every
+address a remote party names
+([ADR-0072](https://github.com/crewlet/crewlet/blob/main/adr/0072-a-url-a-remote-party-names-is-dialled-only-through-the-public-address-guard.md)).
+A Claude Code managed settings file that sets a proxy of its
 own wins over the engine's, as its operator's policy.
 
 #### Turning the web off

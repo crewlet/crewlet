@@ -117,7 +117,8 @@ func TestTheOperatorsProxyIsDialledAsItselfAndAnAddressItIsAskedForIsJudged(t *t
 		t.Fatalf("the request answered %q, want the proxy's answer", body)
 	}
 
-	for _, target := range []string{"http://169.254.169.254/latest/meta-data/", "http://[::1]:8200/", "http://10.0.0.5/"} {
+	for _, target := range []string{"http://169.254.169.254/latest/meta-data/", "http://[::1]:8200/", "http://10.0.0.5/",
+		"http://127.1:8200/", "http://0x7f000001/", "http://10.0.0.5./"} {
 		resp, err := client.Get(target)
 		if err == nil {
 			_ = resp.Body.Close()
@@ -132,6 +133,28 @@ func TestTheOperatorsProxyIsDialledAsItselfAndAnAddressItIsAskedForIsJudged(t *t
 	defer mu.Unlock()
 	if len(asked) != 1 || asked[0] != "http://cdn.example.com/a.js" {
 		t.Fatalf("the proxy was asked for %q, want the name alone", asked)
+	}
+}
+
+// AN ADDRESS A PROXY IS ASKED FOR IS JUDGED IN EVERY SPELLING, and a name that
+// only begins with digits is a name.
+//
+// Mutation: judge what netip reads alone, or read a host as it was written.
+func TestAnAddressIsJudgedInEverySpelling(t *testing.T) {
+	t.Parallel()
+	rule := NewRule(answering())
+	for _, host := range []string{"127.0.0.1", "127.1", "127.0.1", "2130706433", "017700000001", "0177.0.0.1", "0x7f000001",
+		"0X7F.0.0.1", "0x7f.1", "127.0.0.0x", "127.0.0.1.", "127.1.", "2130706433.", "::1", "::ffff:127.0.0.1",
+		"１２７.０.０.１", "127。0。0。1", "１２７.1"} {
+		if err := rule.JudgeWritten(t.Context(), host); !errors.Is(err, ErrNotPublic) {
+			t.Errorf("%s was judged %v, want ErrNotPublic", host, err)
+		}
+	}
+	for _, host := range []string{"1password.com", "3.example.com", "127.0.0.1.example.com", "0x7f.example.com", "example.com.",
+		"0xample", "1e100.net", "bücher.example", "a_b.example.com", "8.8.8.8", "8.8.8.8."} {
+		if err := rule.JudgeWritten(t.Context(), host); err != nil {
+			t.Errorf("%s was refused: %v", host, err)
+		}
 	}
 }
 

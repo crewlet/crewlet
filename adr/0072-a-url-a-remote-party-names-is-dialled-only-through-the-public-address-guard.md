@@ -6,6 +6,7 @@
   - `internal/httpx.TestAGuardedClientReachesNoAddressThatIsNotPublic`
   - `internal/httpx.TestTheGuardJudgesTheAddressItConnectsToNotTheName`
   - `internal/httpx.TestTheOperatorsProxyIsDialledAsItselfAndAnAddressItIsAskedForIsJudged`
+  - `internal/httpx.TestAnAddressIsJudgedInEverySpelling`
   - `internal/httpx.TestAURLNamingTheProxysAddressDirectlyIsJudged`
   - `internal/httpx.TestAGuardedClientRefusesEverythingWhereTheGuardCannotBeInstalled`
   - `internal/httpx.TestOnlyAnAddressOnThePublicInternetIsPublic`
@@ -107,8 +108,8 @@ says so where it builds its client.
 It does not make a forward proxy safe. A proxy the operator set is dialled as
 itself, for the request the transport sent through it and never by its
 address alone, so a URL naming the proxy on a host sent direct is judged like
-any other. An address written into the URL is judged before the proxy hears of
-it, and a name is resolved by the proxy alone, so a rebinding answer can still
+any other. An address written into the URL is judged, in every spelling, before
+the proxy hears of it, and a name is resolved by the proxy alone, so a rebinding answer can still
 reach whatever the proxy reaches. An operator whose proxy reaches internal
 addresses holds the proxy to the same rule.
 

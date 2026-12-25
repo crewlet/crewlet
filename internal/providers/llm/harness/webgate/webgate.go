@@ -20,7 +20,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -369,27 +368,7 @@ func (g *Gate) judgeWritten(ctx context.Context, address string) error {
 		return nil
 	}
 	host, _, _ := net.SplitHostPort(address)
-	if ip, err := netip.ParseAddr(host); err == nil {
-		public, err := httpx.NewRule(net.DefaultResolver).Public(ctx, ip)
-		if err != nil || public {
-			return err
-		}
-		return fmt.Errorf("%w: %s", httpx.ErrNotPublic, host)
-	}
-	if endsInNumber(host) {
-		// An address spelled as no name can be (127.1, 0x7f000001), which the
-		// operator's proxy might read as one.
-		return fmt.Errorf("%w: %s", httpx.ErrNotPublic, host)
-	}
-	return nil
-}
-
-// endsInNumber reports whether host's last label is a number, decimal or
-// hexadecimal, which makes it an address in any spelling and never a name.
-func endsInNumber(host string) bool {
-	last := host[strings.LastIndex(host, ".")+1:]
-	_, err := strconv.ParseUint(last, 0, 64)
-	return err == nil || last != "" && strings.Trim(last, "0123456789") == ""
+	return httpx.NewRule(net.DefaultResolver).JudgeWritten(ctx, host)
 }
 
 // fail answers a request that reached nothing: with [Refusal] for an address the
