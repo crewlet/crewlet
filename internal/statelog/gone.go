@@ -93,9 +93,9 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	}
 	stood := word.names
 	if !found {
-		last, _, err := s.gates.last(ctx, node)
-		if err != nil {
-			return false, err
+		last, _, lastErr := s.gates.last(ctx, node)
+		if lastErr != nil {
+			return false, lastErr
 		}
 		stood = last.names
 	}
@@ -105,9 +105,9 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 	}
 	if !found {
 		// ONE THE ROWS READ is still the record that has to name where the peer stood.
-		gates, err := s.ordered(ctx)
-		if err != nil {
-			return false, err
+		gates, readErr := s.ordered(ctx)
+		if readErr != nil {
+			return false, readErr
 		}
 		word = gates.standing[s.gates.subject(node)]
 	}

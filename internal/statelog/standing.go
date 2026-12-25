@@ -295,9 +295,9 @@ func openedMeanwhile(ctx context.Context, d ReanchorDeps, spec StreamSpec, in Re
 	}
 	dropped := map[uint32]standingRecord{}
 	if g, gated := gateReaderOf(d.Domain, spec, log); gated {
-		gates, err := g.fold(ctx, nil)
-		if err != nil {
-			return nil, err
+		gates, foldErr := g.fold(ctx, nil)
+		if foldErr != nil {
+			return nil, foldErr
 		}
 		until, _ := slices.BinarySearchFunc(gates.events, before, func(e gateEvent, seq uint64) int {
 			return cmp.Compare(e.seq, seq)

@@ -302,9 +302,9 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 	}
 	unread := false
 	if found {
-		read, err := s.settled(ctx, last)
-		if err != nil {
-			return standingRecord{}, false, err
+		read, readErr := s.settled(ctx, last)
+		if readErr != nil {
+			return standingRecord{}, false, readErr
 		}
 		unread = !read
 	}
@@ -319,8 +319,8 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 				// NOT ONE THESE ROWS READ: the peers' reanchor ended that, and asking for a new
 				// eviction counts a node too many at worst.
 				left := gates.leftWord(s.cp.At.Generation, subject)
-				if read, err := s.settled(ctx, left); err != nil || !read {
-					return left, true, err
+				if read, readErr := s.settled(ctx, left); readErr != nil || !read {
+					return left, true, readErr
 				}
 			}
 			return gates.standing[subject], true, nil

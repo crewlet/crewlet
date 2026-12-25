@@ -2388,6 +2388,7 @@ func TestAReanchorGoesPastAPeerOnlyByAnEvictionThatOutlastsIt(t *testing.T) {
 			deps := f.deps(evictingProbe{})
 			deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
 			deps.PeerGone = func(ctx context.Context, node string, below uint64) (bool, error) {
+				//nolint:contextcheck // The rows' read is the fixture's, under the test's context.
 				return standingsOn(t, evictingProbe{}, f.log, f.estate.Reader()).Gone(ctx, node,
 					statelog.Register{Stands: noPeers, Passing: true}, below)
 			}
@@ -2423,6 +2424,7 @@ func TestAReanchorGoesPastAGenerationThatOpenedNothing(t *testing.T) {
 	deps := f.deps(evictingProbe{})
 	deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
 	deps.PeerGone = func(ctx context.Context, node string, below uint64) (bool, error) {
+		//nolint:contextcheck // The rows' read is the fixture's, under the test's context.
 		return standingsOn(t, evictingProbe{}, f.log, f.estate.Reader()).Gone(ctx, node,
 			statelog.Register{Stands: noPeers, Passing: true}, below)
 	}
