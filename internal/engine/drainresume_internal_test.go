@@ -921,7 +921,7 @@ func TestADrainGivesBackAClaimThatWaitsOnAnotherNodesHost(t *testing.T) {
 	}
 	select {
 	case <-asked:
-	case <-time.After(30 * time.Second):
+	case <-time.After(30 * time.Second): //fixedwait:liveness
 		t.Fatal("node-z was never asked for its box")
 	}
 	if got := r.run(t, e, "t1"); got.Status != sandbox.StatusResumed {
@@ -932,7 +932,7 @@ func TestADrainGivesBackAClaimThatWaitsOnAnotherNodesHost(t *testing.T) {
 	go func() { e.Drain(context.Background()); close(drained) }()
 	select {
 	case <-drained:
-	case <-time.After(30 * time.Second):
+	case <-time.After(30 * time.Second): //fixedwait:liveness
 		t.Fatal("the drain waits for another node's read")
 	}
 	select {

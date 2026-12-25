@@ -221,10 +221,11 @@ func TestADrainingNodeWaitsForNoPeersRead(t *testing.T) {
 		go func() { collected <- rig.coordinator.OnCompleted(t.Context(), payload, ev) }()
 		<-host.asked
 
+		run := rig.get("t1")
 		lossCtx, endLoss := context.WithCancel(t.Context())
 		lost := make(chan error, 1)
 		go func() {
-			_, _, err := rig.coordinator.askPeer(lossCtx, rig.get("t1"), BoxReadLoss)
+			_, _, err := rig.coordinator.askPeer(lossCtx, run, BoxReadLoss)
 			lost <- err
 		}()
 		<-host.asked
@@ -316,7 +317,7 @@ func TestASilentHostsCompletionIsAskedOnTheSchedule(t *testing.T) {
 			start := rig.now
 			var asked []time.Duration
 			asks := &boxAsks{err: fmt.Errorf("%w: node-a", ErrBoxHostSilent)}
-			asks.during = func() { asked = append(asked, rig.now.Sub(start)) }
+			asks.during = func() { asked = append(asked, rig.now.Sub(start)) } //fixedwait:stated the rig's own clock
 			rig.onNode(t, "node-b", asks, nil)
 			rig.launchedBy("t1", "node-a")
 			rig.runner.Finish(Result{Success: true})
@@ -343,7 +344,7 @@ func TestASilentHostsCompletionIsAskedOnTheSchedule(t *testing.T) {
 				}
 			}
 			heard := 0
-			for ; rig.now.Sub(start) < DefaultHostGrace; rig.now = rig.now.Add(DefaultPollInterval) {
+			for ; rig.now.Sub(start) < DefaultHostGrace; rig.now = rig.now.Add(DefaultPollInterval) { //fixedwait:stated the rig's own clock
 				for _, w := range ticks {
 					tickOnce(t, w)
 				}
@@ -354,7 +355,7 @@ func TestASilentHostsCompletionIsAskedOnTheSchedule(t *testing.T) {
 				for _, p := range sent {
 					if payload, ok := p.event.Data.(*types.ExecutorFinished); ok && p.topic == sweControl() {
 						if err := rig.coordinator.OnCompleted(t.Context(), *payload, p.event); err != nil {
-							t.Fatalf("OnCompleted at %v: %v", rig.now.Sub(start), err)
+							t.Fatalf("OnCompleted at %v: %v", rig.now.Sub(start), err) //fixedwait:stated the rig's own clock
 						}
 					}
 				}
