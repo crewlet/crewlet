@@ -26,16 +26,16 @@ func listDirs(t *testing.T, storeDir string) (list string) {
 	return list
 }
 
-// closedTo gives dir mode for the length of the case.
-func closedTo(t *testing.T, dir string, mode os.FileMode) {
+// closedTo gives path mode for the length of the case.
+func closedTo(t *testing.T, path string, mode os.FileMode) {
 	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Fatal("run the suite as a user of its own: nothing is closed to root")
 	}
-	if err := os.Chmod(dir, mode); err != nil { //nolint:gosec // the case's own directory
+	if err := os.Chmod(path, mode); err != nil { //nolint:gosec // the case's own directory
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) //nolint:gosec // and open again to be removed
+	t.Cleanup(func() { _ = os.Chmod(path, 0o700) }) //nolint:gosec // and open again to be removed
 }
 
 // A STORE DIRECTORY THAT CAN'T BE WRITTEN ENDS THE START BEFORE THE BROKER RUNS, wherever in
@@ -113,6 +113,26 @@ func TestTheTrialNeedsABlockOfTheVolume(t *testing.T) {
 	}
 	if n, err := io.ReadFull(pipe, make([]byte, 4<<10)); err != nil {
 		t.Errorf("the trial wrote %d bytes (%v), want a block of 4 KiB", n, err)
+	}
+}
+
+// A LOCK THAT CAN'T BE HAD IS NOT A VOLUME THAT CAN'T BE WRITTEN, and isn't told as one: who
+// looks for room or a read-only mount finds nothing wrong.
+//
+// Mutation: say every failed lock is the volume's.
+func TestALockThatCannotBeHadIsToldAsTheLocks(t *testing.T) {
+	t.Parallel()
+	dir := brokertest.TempDir(t)
+	if err := os.WriteFile(filepath.Join(dir, StoreDirLock), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	closedTo(t, filepath.Join(dir, StoreDirLock), 0)
+	srv, err := StartServer(t.Context(), Config{StoreDir: dir, StoreMaxBytes: brokertest.StoreMaxBytes})
+	if err == nil {
+		srv.Shutdown()
+	}
+	if err == nil || errors.Is(err, ErrStoreUnwritable) || !strings.Contains(err.Error(), "lock stream.store_dir "+dir) {
+		t.Errorf("the start: %v, want the lock's own error with the setting", err)
 	}
 }
 

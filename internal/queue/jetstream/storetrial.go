@@ -9,6 +9,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 
+	"github.com/crewlet/crewlet/internal/flock"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/words"
@@ -19,7 +20,7 @@ import (
 // A member of a fleet that starts on one answers nearly every request for a stream or a
 // consumer with "no leader", whichever member it was meant for (nats-server v2.15.4 refuses
 // before it looks whether it leads), and the first answer is the one that counts. So the
-// start tries the directory before anything joins ([tryStore]), and ends when the list
+// start tries the directory before anything joins ([takeStore]), and ends when the list
 // stops while the member gets ready ([embeddedServer.awaitClusterReady]).
 var ErrStoreUnwritable = errors.New("can't be written")
 
@@ -32,6 +33,27 @@ const (
 	// its inode, and would pass on a volume with no room left.
 	trialBytes = 4 << 10
 )
+
+// takeStore locks said's directory and tries it. A lock that can't be had where the directory
+// can be written is the lock's own fault (its file is another user's, or the file system has no
+// locks), and is told as that.
+func takeStore(said storeSaid) (*flock.Lock, error) {
+	lock, err := lockStoreDir(said.dir)
+	if errors.Is(err, ErrStoreDirHeld) {
+		return nil, err
+	}
+	tried := tryStore(said.dir)
+	switch {
+	case tried == nil && err == nil:
+		return lock, nil
+	case tried == nil:
+		return nil, fmt.Errorf("lock stream.store_dir %s: %w", said.dir, err)
+	case err == nil:
+		lock.Release()
+		err = tried
+	}
+	return nil, storeUnwritable(said, err)
+}
 
 // tryStore writes where the server of storeDir keeps its list of streams, as it does itself:
 // a new file, synced. Only an error decides. A slow volume isn't a bad one, and one that

@@ -914,16 +914,8 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// A scratch store is this process's own, and a leaf has none.
 	var dirLock *flock.Lock
 	if scratch == "" && opts.StoreDir != "" {
-		if dirLock, err = lockStoreDir(opts.StoreDir); err != nil {
-			if !errors.Is(err, ErrStoreDirHeld) {
-				err = storeUnwritable(storeOf(cfg, opts.StoreDir, metaGroup), err)
-			}
-			return nil, err
-		}
 		// Before anything joins the fleet: prepareCopies already does, as a guest.
-		if err = tryStore(opts.StoreDir); err != nil {
-			err = storeUnwritable(storeOf(cfg, opts.StoreDir, metaGroup), err)
-			dirLock.Release()
+		if dirLock, err = takeStore(storeOf(cfg, opts.StoreDir, metaGroup)); err != nil {
 			return nil, err
 		}
 		prepareCopies(ctx, cfg, opts, metaGroup && auth.system.declared())
@@ -1066,7 +1058,7 @@ func lockStoreDir(dir string) (*flock.Lock, error) {
 			"while the engine is stopped — before starting this one",
 			ErrStoreDirHeld, dir, held.Holder)
 	case err != nil:
-		return nil, err // It names the file, and [storeUnwritable] the setting.
+		return nil, err // It names the file, and [takeStore] the setting.
 	}
 	return lock, nil
 }
@@ -1279,15 +1271,22 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		e.wentOnWithout(ctx, routed, needs.placing, unled, err)
 		return true
 	}
+	// A list no longer written stays so until the process ends, and a member that has one
+	// answers the fleet's asks with "no leader": so the start ends. Looked at before ready,
+	// which doesn't tell.
+	stopped := func() error {
+		if stop, is := stoppedwrites.ReadList(e.ns); is {
+			return storeUnwritable(e.said, errors.New(stop.Cause))
+		}
+		return nil
+	}
 	deadline := time.Now().Add(r.timeout)
 	for time.Now().Before(deadline) {
+		if err := stopped(); err != nil {
+			return err
+		}
 		if ready(false) {
 			return nil
-		}
-		// A list no longer written stays so until the process ends, and a member that has
-		// one answers the fleet's asks with "no leader": so the start ends here.
-		if stop, stopped := stoppedwrites.ReadList(e.ns); stopped {
-			return storeUnwritable(e.said, errors.New(stop.Cause))
 		}
 		select {
 		case <-ctx.Done():
@@ -1297,6 +1296,9 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		}
 	}
 	// One last look, so the final poll's timing fails no member that got there.
+	if err := stopped(); err != nil {
+		return err
+	}
 	if ready(true) {
 		return nil
 	}
