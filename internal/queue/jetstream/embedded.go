@@ -172,6 +172,8 @@ type embeddedServer struct {
 	// stopped is which streams this member no longer writes; nil on a leaf, which
 	// holds none.
 	stopped *stoppedwrites.Watch
+	// said is what a start says of its store directory once that can't be written.
+	said storeSaid
 }
 
 // LeaseAccount is the local account a leaf's LEASE LINK binds: the second leaf
@@ -913,6 +915,15 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	var dirLock *flock.Lock
 	if scratch == "" && opts.StoreDir != "" {
 		if dirLock, err = lockStoreDir(opts.StoreDir); err != nil {
+			if !errors.Is(err, ErrStoreDirHeld) {
+				err = storeUnwritable(storeOf(cfg, opts.StoreDir, metaGroup), err)
+			}
+			return nil, err
+		}
+		// Before anything joins the fleet: prepareCopies already does, as a guest.
+		if err = tryStore(opts.StoreDir); err != nil {
+			err = storeUnwritable(storeOf(cfg, opts.StoreDir, metaGroup), err)
+			dirLock.Release()
 			return nil, err
 		}
 		prepareCopies(ctx, cfg, opts, metaGroup && auth.system.declared())
@@ -1015,6 +1026,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	if dirLock != nil {
 		e.storeDir = opts.StoreDir
 	}
+	e.said = storeOf(cfg, opts.StoreDir, metaGroup)
 	if !leaf {
 		e.stopped = stoppedwrites.For(ns)
 	}
@@ -1054,7 +1066,7 @@ func lockStoreDir(dir string) (*flock.Lock, error) {
 			"while the engine is stopped — before starting this one",
 			ErrStoreDirHeld, dir, held.Holder)
 	case err != nil:
-		return nil, fmt.Errorf("lock stream.store_dir %s: %w", dir, err)
+		return nil, err // It names the file, and [storeUnwritable] the setting.
 	}
 	return lock, nil
 }
@@ -1271,6 +1283,11 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 	for time.Now().Before(deadline) {
 		if ready(false) {
 			return nil
+		}
+		// A list no longer written stays so until the process ends, and a member that has
+		// one answers the fleet's asks with "no leader": so the start ends here.
+		if stop, stopped := stoppedwrites.ReadList(e.ns); stopped {
+			return storeUnwritable(e.said, errors.New(stop.Cause))
 		}
 		select {
 		case <-ctx.Done():

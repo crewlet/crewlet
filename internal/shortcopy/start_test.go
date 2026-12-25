@@ -241,7 +241,7 @@ func TestAnAnswerWithoutStreamsIsNotSilence(t *testing.T) {
 func stoppedCopyOf(t *testing.T) (storeDir, msgs, log string) {
 	t.Helper()
 	storeDir, msgs = blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two", "index.db": "i"})
-	log = filepath.Join(groupDir(storeDir, "S-1"), "tav.idx")
+	log = filepath.Join(GroupDir(storeDir, "S-1"), "tav.idx")
 	if err := os.WriteFile(log, []byte("term"), 0o600); err != nil {
 		t.Fatal(err)
 	}
