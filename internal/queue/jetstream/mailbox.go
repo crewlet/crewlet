@@ -61,6 +61,13 @@ type mailbox interface {
 	// again is, of what late would take out, the deliveries of the message at
 	// stream sequence seq.
 	again(seq uint64) []mail
+	// countFrom has every delivery counted on from what info says was given out before
+	// this attachment reads, and neverArrived is what was given out since and lost on
+	// its way here, owed deliveries of what this attachment hands back aside. accounted
+	// is n lost deliveries of a message that came since (lostdelivery.go).
+	countFrom(info *jetstream.ConsumerInfo)
+	neverArrived(ctx context.Context, owed uint64) ([]returnedMail, error)
+	accounted(n uint64)
 	// lend starts the attachment's reading: a late answer past what one take
 	// hands over goes to handBack. release ends it: everything does. end, for
 	// a stop, tells the broker first that nobody reads on ([Queue.endPull]).

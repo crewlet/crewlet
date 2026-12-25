@@ -6246,7 +6246,7 @@
           ]
         },
         "host_grace_seconds": {
-          "description": "How long a node that launched boxes may be absent or silent before its runs are recorded lost or released; also the orphan reaper's cutoff on its box root. Not a run cap. Unset = 900s.",
+          "description": "How long a node that launched boxes may be absent or silent before its runs, once another node holds their agents, are recorded lost or released; also the orphan reaper's cutoff on its box root. Not a run cap. Unset = 900s.",
           "minimum": 0,
           "type": [
             "number",
