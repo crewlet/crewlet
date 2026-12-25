@@ -71,7 +71,7 @@ func (l *sealedLog) Put(ctx context.Context, _, turn string, archive io.ReadClos
 	uploads := l.uploads
 	l.mu.Unlock()
 	if uploads > 0 {
-		ran := time.NewTimer(uploads)
+		ran := time.NewTimer(uploads) //fixedwait:simulated a slow store takes its time over an upload
 		defer ran.Stop()
 		select {
 		case <-ran.C:

@@ -289,6 +289,29 @@ func TestWhatSaysNothingOfTheSealedBoxCostsItNoTry(t *testing.T) {
 	}
 }
 
+// launchesInSilence launches a turn that must start with breaks' silence on its sealed
+// box, over after back (zero for never), and answers how long it took.
+//
+//fixedwait:bubble
+func launchesInSilence(t *testing.T, breaks func(l *sealedLog, down error), fence func() error, back time.Duration) (
+	*sealedRig, time.Duration, error) {
+
+	t.Helper()
+	r := newSealedRig(t)
+	r.sealed.set(func(l *sealedLog) { breaks(l, errors.New("no answer")) })
+	if back > 0 {
+		defer time.AfterFunc(back, func() { r.sealed.set(func(l *sealedLog) { breaks(l, nil) }) }).Stop()
+	}
+	req := r.request("t3")
+	req.MustStart = true
+	if fence != nil {
+		req.Fence = fence
+	}
+	began := time.Now()
+	err := r.launch(t.Context(), req)
+	return r, time.Since(began), err
+}
+
 // A TURN THAT MUST START IS NOT LOST FOR ITS SEALED BOX: whatever does not answer, a launch
 // whose messages can wait for nothing asks again for a quarter of an hour, restores the box
 // where that is over by then, and else starts in a new one, told so, the sealed one left as it
@@ -298,7 +321,6 @@ func TestWhatSaysNothingOfTheSealedBoxCostsItNoTry(t *testing.T) {
 // why; go on past the fence.
 func TestATurnThatMustStartAsksForItsBoxForAQuarterOfAnHour(t *testing.T) {
 	t.Parallel()
-	silent := errors.New("no answer")
 	for name, breaks := range map[string]func(l *sealedLog, down error){
 		"whether boxes are restored": func(l *sealedLog, down error) { l.unread = down },
 		"the log's read":             func(l *sealedLog, down error) { l.readErr = down },
@@ -309,26 +331,10 @@ func TestATurnThatMustStartAsksForItsBoxForAQuarterOfAnHour(t *testing.T) {
 			}
 		},
 	} {
-		start := func(t *testing.T, fence func() error, back time.Duration) (*sealedRig, time.Duration, error) {
-			t.Helper()
-			r := newSealedRig(t)
-			r.sealed.set(func(l *sealedLog) { breaks(l, silent) })
-			if back > 0 {
-				defer time.AfterFunc(back, func() { r.sealed.set(func(l *sealedLog) { breaks(l, nil) }) }).Stop()
-			}
-			req := r.request("t3")
-			req.MustStart = true
-			if fence != nil {
-				req.Fence = fence
-			}
-			began := time.Now()
-			err := r.launch(t.Context(), req)
-			return r, time.Since(began), err
-		}
 		t.Run(name+", for good", func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				r, waited, err := start(t, nil, 0)
+				r, waited, err := launchesInSilence(t, breaks, nil, 0)
 				if err != nil || waited < heldBound || waited > heldBound+time.Minute {
 					t.Fatalf("the launch = %v after %v, want its job started after %v", err, waited, heldBound)
 				}
@@ -345,7 +351,7 @@ func TestATurnThatMustStartAsksForItsBoxForAQuarterOfAnHour(t *testing.T) {
 		t.Run(name+", back in five minutes", func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				r, waited, err := start(t, nil, 5*time.Minute)
+				r, waited, err := launchesInSilence(t, breaks, nil, 5*time.Minute)
 				if err != nil || waited > 6*time.Minute {
 					t.Fatalf("the launch = %v after %v, want the box restored once it can be", err, waited)
 				}
@@ -359,7 +365,7 @@ func TestATurnThatMustStartAsksForItsBoxForAQuarterOfAnHour(t *testing.T) {
 			inBubble(t, func(t *testing.T) {
 				moves := time.Now().Add(2 * time.Minute)
 				moved := errors.New("the seat moved")
-				r, waited, err := start(t, func() error {
+				r, waited, err := launchesInSilence(t, breaks, func() error {
 					if time.Now().After(moves) {
 						return moved
 					}
