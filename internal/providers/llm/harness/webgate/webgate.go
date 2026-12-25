@@ -187,7 +187,7 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer g.running.Done()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	defer context.AfterFunc(g.ctx, cancel)()
+	defer context.AfterFunc(g.ctx, cancel)() //nolint:contextcheck // the gate's own lifetime (g.ctx), beside the request's
 	r = r.WithContext(ctx)
 	if !g.admits(r.Header.Get("Proxy-Authorization")) {
 		w.Header().Set("Proxy-Authenticate", `Basic realm="crewlet"`)
@@ -335,7 +335,7 @@ func (g *Gate) kept(dial func(ctx context.Context, network, addr string) (net.Co
 		defer g.running.Done()
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		defer context.AfterFunc(g.ctx, cancel)()
+		defer context.AfterFunc(g.ctx, cancel)() //nolint:contextcheck // the gate's own lifetime (g.ctx), beside the dial's
 		return dial(ctx, network, addr)
 	}
 }
@@ -369,20 +369,16 @@ func (g *Gate) judgeWritten(ctx context.Context, address string) error {
 		return nil
 	}
 	host, _, _ := net.SplitHostPort(address)
-	ip, err := netip.ParseAddr(host)
-	switch {
-	case err != nil && endsInNumber(host):
+	if ip, err := netip.ParseAddr(host); err == nil {
+		public, err := httpx.NewRule(net.DefaultResolver).Public(ctx, ip)
+		if err != nil || public {
+			return err
+		}
+		return fmt.Errorf("%w: %s", httpx.ErrNotPublic, host)
+	}
+	if endsInNumber(host) {
 		// An address spelled as no name can be (127.1, 0x7f000001), which the
 		// operator's proxy might read as one.
-		return fmt.Errorf("%w: %s", httpx.ErrNotPublic, host)
-	case err != nil:
-		return nil
-	}
-	public, err := httpx.NewRule(net.DefaultResolver).Public(ctx, ip)
-	switch {
-	case err != nil:
-		return err
-	case !public:
 		return fmt.Errorf("%w: %s", httpx.ErrNotPublic, host)
 	}
 	return nil

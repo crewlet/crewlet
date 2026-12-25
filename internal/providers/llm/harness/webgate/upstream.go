@@ -119,7 +119,7 @@ func dialThrough(ctx context.Context, d *net.Dialer, roots *x509.CertPool, via *
 	}
 	if via.Scheme == "https" {
 		secured := tls.Client(c, &tls.Config{ServerName: via.Hostname(), RootCAs: roots, MinVersion: tls.VersionTLS12})
-		if err := secured.HandshakeContext(ctx); err != nil {
+		if err = secured.HandshakeContext(ctx); err != nil {
 			_ = c.Close()
 			return nil, err
 		}
@@ -159,7 +159,7 @@ func ask(c net.Conn, via *url.URL, address string) (net.Conn, error) {
 		return nil, err
 	}
 	br := bufio.NewReader(c)
-	res, err := http.ReadResponse(br, req)
+	res, err := http.ReadResponse(br, req) //nolint:bodyclose // what follows a tunnel's answer is the tunnel, and [dialThrough] closes its connection
 	if err != nil {
 		return nil, err
 	}

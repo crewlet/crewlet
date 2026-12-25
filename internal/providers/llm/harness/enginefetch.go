@@ -73,7 +73,7 @@ func (p *Provider) fetchPages(ctx context.Context, pages pageReader) llm.Backend
 			if err == nil {
 				return out, false
 			}
-			refusal := ""
+			var refusal string
 			switch {
 			case errors.Is(err, httpx.ErrNotPublic):
 				refusal = webgate.Refusal
