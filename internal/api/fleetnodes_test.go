@@ -82,6 +82,8 @@ func TestAnOrderReachesTheEngineAsItWasAsked(t *testing.T) {
 			engine.NodeOrder{Op: engine.NodeRestart, Mode: statelog.ModeSeal, Now: true, By: by}},
 		"/fleet/drain/node-b?confirm=node-b&force=true": {"node-b",
 			engine.NodeOrder{Op: engine.NodeDrain, Force: true, By: by}},
+		"/fleet/start/node-b?confirm=node-b&mode=normal": {"node-b",
+			engine.NodeOrder{Op: engine.NodeStart, Mode: statelog.ModeNormal, By: by}},
 	} {
 		seam.orders = nil
 		status, body := removeBroker(t, a, path)
@@ -130,6 +132,8 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 		{wrapped(engine.ErrNodeStarting), http.StatusConflict, "node_starting", "why", types.AuditRefused, "node_starting"},
 		{wrapped(engine.ErrNodeRestarting), http.StatusConflict, "node_restarting", "why",
 			types.AuditRefused, "node_restarting"},
+		{wrapped(engine.ErrNodeRunning), http.StatusConflict, "node_running", "why", types.AuditRefused, "node_running"},
+		{wrapped(engine.ErrNodeDrained), http.StatusConflict, "node_drained", "why", types.AuditRefused, "node_drained"},
 		{wrapped(engine.ErrNodeStopping), http.StatusConflict, "node_stopping", "why", types.AuditRefused, "node_stopping"},
 		{wrapped(engine.ErrNodeRestarted), http.StatusConflict, "node_restarted", "why",
 			types.AuditRefused, "node_restarted"},

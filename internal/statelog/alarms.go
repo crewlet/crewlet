@@ -896,8 +896,7 @@ type Reading struct {
 	//
 	// Fleet-wide, as a limit met on one node and a refusal on another are both
 	// the entry's: every data node reads the live leases' model rows and the
-	// secret store's write instants. [ModelCondition.NoSignIn] is the gathering
-	// node's own reading.
+	// secret store's write instants.
 	Models   []ModelCondition
 	ModelsAt time.Time
 
@@ -950,14 +949,15 @@ type ModelCondition struct {
 	// RefusedAt is the latest auth failure on any live node when no older
 	// than the latest answer on any node, both by age on the node status
 	// bucket's clock (internal/engine's modelConditions), zero otherwise: the
-	// writer's instant, shown only, never judged. RefusedSaid is what the
-	// harness said.
-	RefusedAt   time.Time
-	RefusedSaid string
+	// writer's instant, shown only, never judged. RefusedOn is the node that
+	// met it, and RefusedSaid what the harness said.
+	RefusedAt              time.Time
+	RefusedOn, RefusedSaid string
 
-	// NoSignIn is an entry nothing signs in on the gathering node while a seat
-	// or the assistant names it. An entry nobody runs is no alarm.
-	NoSignIn bool
+	// NoSignInOn is each live node nothing signs the entry in on where an agent,
+	// Ask Crewlet or the Advisor would run it there, sorted. A node nobody runs
+	// it on is no alarm.
+	NoSignInOn []string
 
 	// SittingOut is the window with the most left across live nodes, nil if
 	// none, and WaitingSince when the longest wait began; zero when none
@@ -1249,9 +1249,21 @@ type rule struct {
 	local bool
 }
 
+// about is what the rule is judged once for each of, "" for one about the node
+// or its logs.
+func (rule rule) about() About {
+	switch {
+	case rule.model != nil:
+		return AboutModel
+	case rule.server != nil:
+		return AboutToolServer
+	}
+	return ""
+}
+
 // perEntry reports whether the rule is about one configured entry
 // ([PerEntryKinds]).
-func (rule rule) perEntry() bool { return rule.model != nil || rule.server != nil }
+func (rule rule) perEntry() bool { return rule.about() != "" }
 
 // table is every alarm this engine can raise, in the order they are reported.
 var table = []rule{
@@ -2631,7 +2643,7 @@ var table = []rule{
 		model: func(m ModelCondition, now time.Time) (AlarmEntry, bool) {
 			switch {
 			case !m.RefusedAt.IsZero():
-				detail := fmt.Sprintf("%s's sign-in was refused at %s", m.Key,
+				detail := fmt.Sprintf("%s's sign-in was refused on %q at %s", m.Key, m.RefusedOn,
 					m.RefusedAt.UTC().Format(time.RFC3339))
 				if m.RefusedSaid != "" {
 					detail += ": " + m.RefusedSaid
@@ -2640,15 +2652,16 @@ var table = []rule{
 			case !m.ExpiresAt.IsZero() && !now.Before(m.ExpiresAt):
 				return AlarmEntry{Detail: fmt.Sprintf("%s's %s expired on %s", m.Key, credentialName(m),
 					m.ExpiresAt.UTC().Format("2 Jan 2006")), Since: m.ExpiresAt}, true
-			case m.NoSignIn:
-				return AlarmEntry{Detail: fmt.Sprintf("nothing signs %s in on this node, and a seat or "+
-					"Ask Crewlet runs on it", m.Key)}, true
+			case len(m.NoSignInOn) > 0:
+				return AlarmEntry{Detail: fmt.Sprintf("nothing signs %s in on %s, where an agent, "+
+					"Ask Crewlet or the Advisor runs on it", m.Key,
+					words.AndMore(m.NoSignInOn, signInNodesNamed))}, true
 			}
 			return AlarmEntry{}, false
 		},
 		remedy: modelRemedy("Give the model a credential that signs in: Settings › Models & Fleets › " +
-			"the entry › Rotate for a token or a key, or sign the harness in on the node " +
-			"(`crewlet llm login <key>`) for a host login. Every call on it is refused " +
+			"the entry › Rotate for a token or a key, or sign the harness in on each node " +
+			"the alarm names (`crewlet llm login <key>`) for a host login. Every call on it is refused " +
 			"until then, and its seats fall back to the next entry in their chain if " +
 			"they have one."),
 	},
@@ -3175,6 +3188,11 @@ func modelRemedy(what string) string {
 		"checks it end to end on a node."
 }
 
+// signInNodesNamed is how many of the nodes nothing signs a model in on the
+// detail names one by one: it is one log line, and Settings › Models & Fleets
+// shows the model's sign-in on every node.
+const signInNodesNamed = 3
+
 // credentialName is how a model alarm names an entry's credential: its
 // variable, or "credential" where it reads none.
 func credentialName(m ModelCondition) string {
@@ -3442,6 +3460,30 @@ func LocalKinds() []Kind {
 	return kindsWhere(func(r rule) bool { return r.local })
 }
 
+// About is what an alarm is about where that is neither the node it stands on
+// nor one of its logs. Every data node judges each of them for the whole
+// company, so such an alarm stands on all of them and says nothing of any.
+type About string
+
+// What a per-entry kind is about.
+const (
+	// AboutModel is a model entry, by its key in `providers.llm`.
+	AboutModel About = "model"
+	// AboutToolServer is an MCP server, by its name in `mcp_servers`.
+	AboutToolServer About = "tool_server"
+)
+
+// AboutOf is what each entry of kind is, "" for a kind about the node it stands
+// on or its logs, and for one this build does not raise.
+func AboutOf(kind Kind) About {
+	for _, rule := range table {
+		if rule.kind == kind {
+			return rule.about()
+		}
+	}
+	return ""
+}
+
 // PerEntryKinds is the kinds evaluated once per configured entry, a model
 // entry or an MCP server, in table order.
 func PerEntryKinds() []Kind {
@@ -3452,13 +3494,13 @@ func PerEntryKinds() []Kind {
 // PerServerKinds the ones about one MCP server, each in table order: the two
 // halves of [PerEntryKinds], for the surface that reads one of them.
 func PerModelKinds() []Kind {
-	return kindsWhere(func(r rule) bool { return r.model != nil })
+	return kindsWhere(func(r rule) bool { return r.about() == AboutModel })
 }
 
 // PerServerKinds is the per-entry kinds about one MCP server; see
 // [PerModelKinds].
 func PerServerKinds() []Kind {
-	return kindsWhere(func(r rule) bool { return r.server != nil })
+	return kindsWhere(func(r rule) bool { return r.about() == AboutToolServer })
 }
 
 // EnvironmentKinds is every alarm about a state of the machine or of the fleet's

@@ -321,6 +321,8 @@ Usage:
                               to follow it); one goes at a time, unless -force
   crewlet fleet drain <node>  Have a node finish its work and take no more, still
                               serving, until it is restarted
+  crewlet fleet start <node>  Start the engine of a node that can't run it now,
+                              rather than at its next try
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good

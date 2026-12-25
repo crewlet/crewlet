@@ -93,18 +93,15 @@ type RestoreReport struct {
 	// Manifest is the backup's.
 	Manifest backup.Manifest
 	// Held is what the node held before the restore: its store files, the
-	// streams its broker holds that the restore puts back, and an unfinished
+	// streams the backup names that its broker holds, and an unfinished
 	// restore's marker, each named. A forced restore replaced them.
 	Held []string
-	// Leftover is every stream the broker held that the restore does not put
-	// back, and whether a forced one deletes it.
+	// Leftover is every stream the broker held that the backup does not
+	// name, and whether a forced restore deletes it.
 	Leftover []Leftover
 	// Fetched is where a copy fetched from a bucket is, which a dry run and a failed
 	// restore leave there; empty where there is none.
 	Fetched string
-	// Streams is how many of the backup's stream snapshots the restore puts back:
-	// all but those of the state logs this build has retired.
-	Streams int
 	// Broker names where the streams went, empty when the backup has none.
 	Broker string
 	// Objects is what the restore wrote into an `s3` object store.
@@ -180,7 +177,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 			backup.ErrUnverified, backup.ManifestName)
 	}
 	m = v.Manifest()
-	report.Manifest, report.Streams = m, len(v.Streams())
+	report.Manifest = m
 	if err = fits(b, m); err != nil {
 		return report, err
 	}
@@ -206,22 +203,22 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 			}
 		}
 		if len(m.Streams) > 0 {
-			if replace, report.Leftover, err = streamsToReplace(ctx, broker, v.Streams()); err != nil {
+			if replace, report.Leftover, err = streamsToReplace(ctx, broker, m); err != nil {
 				return report, err
 			}
-			// THE STREAMS IT PUTS BACK here; one it deletes and does not put
-			// back is listed once, among the leftovers.
+			// THE BACKUP'S OWN STREAMS here; a replaced stream it does not
+			// name is listed once, among the leftovers.
 			for _, name := range replace {
-				if putsBack(v.Streams(), name) {
+				if backupNames(m, name) {
 					report.Held = append(report.Held, "the stream "+name)
 				}
 			}
-		} else if err = logsRestored(ctx, broker, v); err != nil {
+		} else if err = logsRestored(ctx, broker, m); err != nil {
 			return report, err
 		}
 	}
 	if (len(report.Held) > 0 || len(replace) > 0) && !opts.Force {
-		holds := "its broker holds streams the restore does not put back"
+		holds := "its broker holds streams the backup does not name"
 		if len(report.Held) > 0 {
 			holds = "it holds " + words.And(report.Held)
 		}
@@ -370,8 +367,7 @@ func syncDir(dir string) error {
 	return err
 }
 
-// leftoverNote names the streams the broker holds that the restore does not put
-// back.
+// leftoverNote names the streams the broker holds that the backup does not.
 func leftoverNote(leftover []Leftover) string {
 	if len(leftover) == 0 {
 		return ""
@@ -386,8 +382,8 @@ func leftoverNote(leftover []Leftover) string {
 	}
 	var out string
 	if len(replaced) > 0 {
-		out += ". The broker also holds " + words.And(replaced) + ", which the restore does not " +
-			"put back and -force deletes"
+		out += ". The broker also holds " + words.And(replaced) + ", which the backup does not " +
+			"name and -force deletes"
 	}
 	if len(kept) > 0 {
 		out += ". It holds " + words.And(kept) + ", which " + agree(len(kept), "is", "are") +
@@ -404,10 +400,9 @@ func agree(n int, one, many string) string {
 	return many
 }
 
-// putsBack reports whether streams, the ones a restore puts back
-// ([backup.Verified.Streams]), hold one of that name.
-func putsBack(streams []backup.StreamArtifact, name string) bool {
-	return slices.ContainsFunc(streams, func(s backup.StreamArtifact) bool { return s.Name == name })
+// backupNames reports whether the backup holds a snapshot of the stream name.
+func backupNames(m backup.Manifest, name string) bool {
+	return slices.ContainsFunc(m.Streams, func(s backup.StreamArtifact) bool { return s.Name == name })
 }
 
 // externalNote is what a refusal and the progress say on an external broker
@@ -606,8 +601,7 @@ func openRestoreBroker(ctx context.Context, b *config.Bootstrap) (*jetstream.Coo
 	return broker, nil
 }
 
-// Leftover is a stream the broker holds that the restore does not put back (the
-// backup does not name it, or it is a state log this build has retired), and
+// Leftover is a stream the broker holds that the backup does not name, and
 // whether a forced restore deletes it.
 type Leftover struct {
 	Name     string
@@ -628,24 +622,24 @@ func deleteStream(ctx context.Context, js natsjs.JetStream, timing jsprovision.T
 	}, nil)
 }
 
-// streamsToReplace is what a forced restore deletes before putting streams back,
-// and what the broker holds beside them. On the node's OWN broker every stream
-// is the replaced company's, so all go and nothing of its timeline survives. On
-// an EXTERNAL one only those streams and the ones named as this engine names its
-// own ([enginesStream]) go; any other is somebody else's. Listed by the metadata
-// leader, each page asked again while nobody answers it, as a backup lists them
-// ([jsapi.Meta.StreamNames]).
-func streamsToReplace(ctx context.Context, broker *jetstream.Coordination, streams []backup.StreamArtifact) (
+// streamsToReplace is what a forced restore deletes before restoring, and the
+// streams the backup does not name. On the node's OWN broker every stream is
+// the replaced company's, so all go and nothing of its timeline survives. On
+// an EXTERNAL one only the backup's streams and those named as this engine
+// names its own ([enginesStream]) go; any other is somebody else's. Listed by
+// the metadata leader, each page asked again while nobody answers it, as a
+// backup lists them ([jsapi.Meta.StreamNames]).
+func streamsToReplace(ctx context.Context, broker *jetstream.Coordination, m backup.Manifest) (
 	replace []string, leftover []Leftover, err error) {
 	meta, err := jsapi.NewMeta(broker.JetStream())
 	if err == nil {
 		err = meta.StreamNames(ctx, func(name string) error {
-			back := putsBack(streams, name)
-			goes := back || !broker.External() || enginesStream(name)
+			ours := backupNames(m, name)
+			goes := ours || !broker.External() || enginesStream(name)
 			if goes {
 				replace = append(replace, name)
 			}
-			if !back {
+			if !ours {
 				leftover = append(leftover, Leftover{Name: name, Replaced: goes})
 			}
 			return nil
@@ -672,15 +666,11 @@ func enginesStream(name string) bool {
 }
 
 // logsRestored refuses a backup without streams until the cluster holds every
-// state log the manifest places, but one this build has retired: restored there
-// first, as the guide says, or the record would be pointed on a cluster about to
-// be replaced.
-func logsRestored(ctx context.Context, broker *jetstream.Coordination, v backup.Verified) error {
+// state log the manifest places: restored there first, as the guide says, or
+// the record would be pointed on a cluster about to be replaced.
+func logsRestored(ctx context.Context, broker *jetstream.Coordination, m backup.Manifest) error {
 	var missing []string
-	for log := range v.Manifest().Domains {
-		if slices.Contains(v.Retired(), log) {
-			continue
-		}
+	for log := range m.Domains {
 		_, err := jsprovision.LookupStream(ctx, broker.JetStream(), log)
 		switch {
 		case errors.Is(err, natsjs.ErrStreamNotFound):

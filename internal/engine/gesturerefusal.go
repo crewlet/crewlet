@@ -27,10 +27,11 @@ func stopped(fault error, format string, args ...any) error {
 }
 
 // reanchorUnread is a reanchor refused because something it is decided on
-// couldn't be read: told as format says, standing on
-// [statelog.ErrReanchorRefused] and on the fault.
+// couldn't be read: told as format says and what to do about that fault
+// ([statelog.WalkRemedy]), standing on [statelog.ErrReanchorRefused] and on
+// the fault.
 func reanchorUnread(fault error, format string, args ...any) error {
-	return &statelog.Telling{Say: fmt.Sprintf(format, args...),
+	return &statelog.Telling{Say: fmt.Sprintf(format, args...) + ". " + statelog.WalkRemedy(fault, false),
 		Err: fmt.Errorf("%w: %w", statelog.ErrReanchorRefused, fault)}
 }
 

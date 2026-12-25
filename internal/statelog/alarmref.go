@@ -238,7 +238,8 @@ var alarmMeaning = map[Kind]string{
 		"It replaces `llm_credential_expiring` for that model.",
 	KindLLMSignInRefused: "A model cannot sign in: its latest refusal on any node is " +
 		"newer than its latest answer on any node, its credential's computed expiry has " +
-		"passed, or nothing signs it in while a seat or Ask Crewlet runs on it.",
+		"passed, or nothing signs it in on a node where an agent, Ask Crewlet or the " +
+		"Advisor runs on it.",
 	KindLLMLimit: "A model sits out a plan limit on at least one node, and no seat has " +
 		"waited on it for fifteen minutes. Its seats fall back to the next entry in " +
 		"their chain meanwhile.",
@@ -463,12 +464,9 @@ These are about one model entry rather than the node:
 
 Each names every entry it stands on in its ` + "`entries`" + ` list, with that
 entry's own measurement, and writes its log lines per entry, carrying it as
-` + "`entry`" + `. Every data node evaluates them. A refusal, a limit, a wait and
-a stored credential's age come from the fleet's own records (each live node's
-heartbeat and the secret store), so those read the same on every node; whether
-anything signs a model in, and how long its token lasts, are the evaluating
-node's own reading, so a model nothing signs in on one node is said by that
-node. Their thresholds are fixed, with no setting: a credential's expiry
+` + "`entry`" + `. Every data node evaluates them from the fleet's own records
+(each live node's heartbeat and the secret store), so they read the same on
+every node. Their thresholds are fixed, with no setting: a credential's expiry
 is said at %d days and again at %d, and a limit turns into
 ` + "`llm_limit_waiting`" + ` once a seat has waited %s on it.
 `

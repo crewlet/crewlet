@@ -106,7 +106,8 @@ const UNDER_WAY_POLL_MS = 2_000;
 
 /**
  * The fleet as this screen reads it, and `told` for a node's own answer to an order: what
- * it says of itself stands on screen until the next reading, which is asked for at once.
+ * it says of itself, where it says anything, stands on screen until the next reading, which
+ * is asked for at once.
  */
 function useFleet(enabled = true) {
   const [moving, setMoving] = useState(false);
@@ -128,8 +129,8 @@ function useFleet(enabled = true) {
   );
   const some = data?.away.some(underWay) ?? false;
   useEffect(() => setMoving(some), [some]);
-  const told = (by: AwayNode) => {
-    if (read.data) setSaid({ over: read.data, by });
+  const told = (by?: AwayNode) => {
+    if (read.data && by) setSaid({ over: read.data, by });
     refetch();
   };
   return { ...read, data, told };

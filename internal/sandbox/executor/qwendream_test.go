@@ -426,7 +426,7 @@ printf '{"type":"crewlet_qwen_session","session_id":"%s"}\n' "$s"
 echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
 f=$(sed -n 's/.*"finishing":"\([^"]*\)".*/\1/p' "$3")
 echo '{"v":1,"code":0,"passes":["memory"],"bound_s":300}' > "$f.next" && mv "$f.next" "$f"
-n=0; until [ -e "$HOME/dream" ]; do n=$((n+1)); [ $n -lt 600 ] || exit 3; sleep 0.05; done
+until [ -e "$HOME/dream" ]; do sleep 0.05; done
 cp -pR "$c" "$HOME/dreamt"
 for m in "$HOME"/.qwen-memory/projects/*/meta.json; do
   printf '{"lastDreamAt":"%s","lastDreamSessionId":"%s"}' "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" "$s" > "$m"
@@ -488,8 +488,7 @@ echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
 trap 'exit 0' TERM
 f=$(sed -n 's/.*"finishing":"\([^"]*\)".*/\1/p' "$3")
 echo '{"v":1,"code":0,"passes":["memory"],"bound_s":300}' > "$f.next" && mv "$f.next" "$f"
-n=0; while [ $n -lt 600 ]; do n=$((n+1)); sleep 0.05; done
-echo dreamt > "$HOME/dreamt"; exit 3
+while :; do sleep 0.05; done
 `)
 	kept := time.Date(2026, 12, 20, 7, 30, 0, 0, time.UTC)
 	handle, err := runner.Start(t.Context(), box, qwenDreamRequest(qwenMemoryOf("", ""),
@@ -511,9 +510,6 @@ echo dreamt > "$HOME/dreamt"; exit 3
 		t.Fatalf("AskEnd: %v", err)
 	}
 	awaitEnd(t, runner, box, handle)
-	if _, err := os.Stat(filepath.Join(box.Home(), "dreamt")); err == nil {
-		t.Fatal("the dream ended by itself: the case cut nothing")
-	}
 	if got := chatsIn(t, chats); !slices.Equal(got, []string{answer.SessionID + ".jsonl"}) {
 		t.Errorf("the cut run leaves the chats %v, want its own", got)
 	}

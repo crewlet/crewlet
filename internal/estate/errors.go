@@ -176,6 +176,7 @@ var sentinels = []sentinel{
 	{"statelog.ErrDonorConnectionClosed", statelog.ErrDonorConnectionClosed},
 	{"statelog.ErrEstateNotRestored", statelog.ErrEstateNotRestored},
 	{"statelog.ErrExists", statelog.ErrExists},
+	{"statelog.ErrFloorAhead", statelog.ErrFloorAhead},
 	{"statelog.ErrForeignPosition", statelog.ErrForeignPosition},
 	{"statelog.ErrGenerationPassed", statelog.ErrGenerationPassed},
 	{"statelog.ErrJoinerFault", statelog.ErrJoinerFault},
@@ -398,6 +399,7 @@ var typedKinds = []typedKind{
 	{"statelog.Refused", reflect.TypeFor[*statelog.Refused]()},
 	{"statelog.Telling", reflect.TypeFor[*statelog.Telling]()},
 	{"statelog.Unavailable", reflect.TypeFor[*statelog.Unavailable]()},
+	{"statelog.UnopenedRecord", reflect.TypeFor[*statelog.UnopenedRecord]()},
 
 	{"iamdomain.ErrTaken", reflect.TypeFor[*iamdomain.ErrTaken]()},
 	{"iamdomain.ErrUnknownVersion", reflect.TypeFor[iamdomain.ErrUnknownVersion]()},

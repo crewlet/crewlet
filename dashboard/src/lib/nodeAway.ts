@@ -15,6 +15,9 @@ import { fmtTime } from "~/lib/format.ts";
 /** One of [NODE_OPS]. */
 export type NodeOp = (typeof NODE_OPS)[number];
 
+/** What a node that works can be told. A start is for one whose engine can't run ([startsNow]). */
+export type WorkingNodeOp = Exclude<NodeOp, "start">;
+
 const DOING: Record<(typeof AWAY_REASONS)[number], string> = {
   restart: "restarting",
   drain: "draining",
@@ -93,7 +96,7 @@ export function awaySentence(a: AwayNode): string {
 }
 
 /** Why a node can't be told `op` now, or "" where it can: what the engine would refuse. */
-export function notNow(op: NodeOp, a: AwayNode | undefined): string {
+export function notNow(op: WorkingNodeOp, a: AwayNode | undefined): string {
   if (!a || a.overdue) return "";
   if (a.reason === "stop") return "What runs it is stopping it.";
   if (op === "restart" && startsNow(a)) return "";
