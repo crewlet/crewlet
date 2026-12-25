@@ -430,6 +430,8 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")}, streams: []shortcopy.Stream{ofThree}, lone: []string{"T"}},
 		"the list here, and one that is up and says nothing": {members: three, silent: []string{"node-c"},
 			queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")}, streams: []shortcopy.Stream{ofThree}, fails: `the broker on "node-c" gave no answer`},
+		"the list here, and two of four that share none say nothing": {silent: []string{"node-d", "node-e"},
+			queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")}, fails: `the broker on "node-d" and "node-e" gave no answer`},
 		// NOBODY KEEPS A PRESENCE while a list is stopped, so the members' brokers say who runs.
 		"the list here, and no presence left": {members: three, idle: []string{"node-b", "node-c"},
 			queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")}, streams: []shortcopy.Stream{ofThree}},
