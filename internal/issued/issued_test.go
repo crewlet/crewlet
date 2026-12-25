@@ -55,6 +55,9 @@ func TestAWithdrawnCredentialDoesNotComeBack(t *testing.T) {
 	if got, ok := cache.Held("a", noon, noon); ok {
 		t.Errorf("a withdrawn credential is served: %q", got)
 	}
+	if got, ok := cache.Held("b", noon, noon); !ok || got != "b-token" {
+		t.Errorf("Held = %q, %v for another key, want its credential untouched", got, ok)
+	}
 	if err := before.Answered("an-older-token", noon.Add(time.Hour)); !errors.Is(err, errWas) {
 		t.Errorf("an answer the no overtook = %v, want the no", err)
 	}
