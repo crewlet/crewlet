@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -214,13 +215,11 @@ func TestAMessageWhoseGivingBackIsUnreadIsAskedAboutAgain(t *testing.T) {
 func TestTwoMessagesHandedBackTogetherAreTwoTurns(t *testing.T) {
 	t.Parallel()
 	r, coordinator := handBackRig(t, 2)
+	begins := sync.OnceFunc(func() { anotherRun(t, r, coordinator, "run-own", "boss", "chat:C2") })
 	ran := subscribeBeside(t, r, func(_ *routerRig, d *Dispatcher) {
-		runs, started := d.Turn, false
+		runs := d.Turn
 		d.Turn = func(ctx context.Context, req Request) (turn.Result, error) {
-			if !started {
-				started = true
-				anotherRun(t, r, coordinator, "run-own", "boss", "chat:C2")
-			}
+			begins()
 			return runs(ctx, req)
 		}
 	})
