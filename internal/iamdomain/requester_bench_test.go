@@ -66,7 +66,7 @@ func benchDirectory(b *testing.B, people, removed int) *iamdomain.Reader {
 		V: iamdomain.DocumentVersion, Kind: iam.KindPerson, Stage: iam.StageActive,
 		NameSealed: strings.Repeat("n", 120), EmailSealed: strings.Repeat("e", 140),
 		Credentials: []iamdomain.Credential{{V: iamdomain.DocumentVersion, ID: uuid.NewString(),
-			Method: iamdomain.MethodPassword, Verifier: strings.Repeat("v", 98)}},
+			Method: iamdomain.MethodPassword, Verifier: strings.Repeat("v", 190)}},
 		Grants: []iam.Grant{iam.GrantWorklet, iam.GrantDoclet, iam.GrantChatlet},
 	})
 	if err != nil {

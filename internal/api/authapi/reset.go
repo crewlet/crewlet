@@ -103,8 +103,12 @@ func (s *Service) SpendReset(w http.ResponseWriter, r *http.Request) {
 		refuseWeak(w, err)
 		return
 	}
-	verifier, hashed := s.hash(w, r, in.Password, "reset")
+	digest, hashed := s.hash(w, r, in.Password, "reset")
 	if !hashed {
+		return
+	}
+	password, sealed := s.sealPassword(w, r, held.PersonID, digest, "reset")
+	if !sealed {
 		return
 	}
 	// A FRESH OPERATION PER SPEND, as a password change's is. Derived from
@@ -131,7 +135,7 @@ func (s *Service) SpendReset(w http.ResponseWriter, r *http.Request) {
 		reason = "set their first password"
 	}
 	set, err := holder.SetPassword(r.Context(), iamdomain.PasswordSet{
-		PersonID: held.PersonID, Verifier: verifier,
+		PersonID: held.PersonID, CredentialID: password.ID, Verifier: password.Verifier,
 		// THE LINK AGAIN, IN THE RECORD'S OWN SNAPSHOT: one spent by
 		// another tab, revoked by an administrator, ended by a counter or
 		// its person suspended since the read above opens nothing here

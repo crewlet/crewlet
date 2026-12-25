@@ -784,7 +784,7 @@ curl -X POST "$CREWLET_URL/config/reload" \
 # 4. drop the old key only once the runbook's conditions hold
 ```
 
-**Both re-seals are required.** The company document, the secret store (the engine's own blind-index key included, once anybody has been added) and every person's name, address and second factor in the identity estate are all sealed under this keyring, so a key dropped while any is still under it leaves that thing unreadable.
+**Both re-seals are required.** The company document, the secret store (the engine's own blind-index key included, once anybody has been added) and every person's name, address, password and second factor in the identity estate are all sealed under this keyring, so a key dropped while any is still under it leaves that thing unreadable, and a password under it [can't be checked](identity-and-access.md#what-is-in-the-clear-and-what-is-not).
 
 - A reload stores the fleet's document again under the node's active key and activates it.
 - On a stopped node, `crewlet config rekey` re-seals the revision that node boots on, and its next start publishes the re-sealed copy only while the fleet still runs the revision it was built on ([offline commands make an offer](#offline-commands-make-an-offer)); `crewlet config rekey -dry-run` reports whether it would re-encrypt without writing. The envelope carries the id of the key that sealed it, so either way the document is decrypted under whichever key sealed it and re-encrypted under the active key.

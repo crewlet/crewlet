@@ -724,7 +724,9 @@ earlier link, so it is `410 reset_spent` when its person opens it.
 
 Then read `crewlet iam people`: a restore under a different keyring shows every
 person as *can't be read: this node's keyring is missing its key* rather than
-as somebody with no name; putting that key back on the ring ends it. Somebody
+as somebody with no name, and refuses their passwords as [ones it can't
+check](../concepts/identity-and-access.md#what-is-in-the-clear-and-what-is-not);
+putting that key back on the ring ends both. Somebody
 removed **before** the artefact was taken stays removed: its rows hold their
 tombstone and none of their values, though its stream snapshot still holds the
 identity log's records that wrote them if the trim had not passed them, and the

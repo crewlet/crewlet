@@ -167,8 +167,9 @@ func TestAPasswordChangeEndsEveryOtherSessionAndKeepsThisBrowser(t *testing.T) {
 	if len(sets) != 1 {
 		t.Fatalf("the estate was asked %d password sets, want one", len(sets))
 	}
+	stored := iamdomain.Credential{ID: sets[0].CredentialID, Verifier: sets[0].Verifier}
 	if ok, _, _ := credential.NewHasher(cheap, 1).Verify(t.Context(),
-		sets[0].Verifier, newPassword); !ok {
+		openedPassword(t, r.estate.person.ID, stored), newPassword); !ok {
 		t.Error("the record carries a verifier the new password does not match")
 	}
 	changed := emitted[types.IAMPasswordChanged](r.audit)

@@ -536,7 +536,9 @@ const (
 // and a way to test it. The specific ones below disclose nothing a stranger did
 // not know, or leave a person stuck without the detail.
 const (
-	// CodeSignInRefused is EVERY failed sign-in, whatever went wrong.
+	// CodeSignInRefused is EVERY failed sign-in, whatever went wrong, on a node
+	// that can check every password ([CodeIdentityUnavailable] is every one's on
+	// a node that can't).
 	//
 	// ONE CODE FOR ALL, paired with the cost defence in internal/iam/credential
 	// (every arm spends one argon2id derivation, a miss against a dummy
