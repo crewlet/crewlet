@@ -223,3 +223,27 @@ B("r-record-leaves-the-reason-out","internal/worklet/reanchor.go","records are v
 B('r-floor-ahead-does-not-cross','internal/estate/errors.go','	{"statelog.ErrFloorAhead", statelog.ErrFloorAhead},\n','','./internal/estate','TestAFloorOfALaterGenerationIsStillThatAcrossTheWire'),
 B('r-unopened-does-not-cross','internal/estate/errors.go','	{"statelog.UnopenedRecord", reflect.TypeFor[*statelog.UnopenedRecord]()},\n','','./internal/estate','TestARecordThatDoesNotOpenKeepsItsKeyAcrossTheWire'),
 ]
+CF='Replaced|Readmi|LostTail|ThatDied|RowsPastTheLogsEnd|ComesBackAfterALoss|StrandedANode|OwnReanchorIsAsked'
+BREAKS+=[
+B('f-same-number','internal/statelog/reanchor.go','\tif !in.Followed.Differs() {\n\t\tif in.Abandoned','\tif true {\n\t\tif in.Abandoned','./internal/chatlet',CF),
+B('f-next-always','internal/statelog/reanchor.go','\tif !in.Followed.Differs() {\n\t\tif in.Abandoned','\tif false {\n\t\tif in.Abandoned','./internal/chatlet',CF),
+B('f-asks-nothing','internal/statelog/replaced.go','func (f *Followed) Asks() bool { return f != nil && (len(f.Lost) > 0 || f.Trimmed) }','func (f *Followed) Asks() bool { return false }','./internal/chatlet',CF),
+B('f-trim-unasked','internal/statelog/replaced.go','func (f *Followed) Asks() bool { return f != nil && (len(f.Lost) > 0 || f.Trimmed) }','func (f *Followed) Asks() bool { return f != nil && len(f.Lost) > 0 }','./internal/chatlet',CF),
+B('f-asks-over-the-newest','internal/statelog/replaced.go','\tfor _, r := range f.unknown(at) {\n\t\tswitch {','\tfor _, r := range f.unknown(at)[:1] {\n\t\tswitch {','./internal/chatlet',CF),
+B('f-asks-always','internal/statelog/replaced.go','\t\t\tif onIt || in.FirstSeq > r.Held.Seq {','\t\t\tif false {','./internal/chatlet',CF),
+B('f-wrote-only','internal/statelog/replaced.go','\treturn f.Wrote(gen) || found && !word.evicts && word.gen == gen','\treturn f.Wrote(gen) && (found || !found)','./internal/chatlet',CF),
+B('f-no-evicted-opener','internal/statelog/replaced.go','\t\tours := r.writer == in.Node\n','\t\tours := r.writer == in.Node\n\t\tif !ours {\n\t\t\tcontinue\n\t\t}\n','./internal/chatlet',CF),
+B('f-died-is-replaced','internal/statelog/replaced.go','len(facts.In(r.gen)) == 0 {','false {','./internal/chatlet',CF),
+B('f-replaced-is-died','internal/statelog/replaced.go','says.Rows[0].Held.is(mine) && len(facts.In(r.gen)) == 0 {','len(facts.In(r.gen)) == 0 {','./internal/chatlet',CF),
+B('f-knows-not-asked','internal/statelog/replaced.go','\tif !f.knows(own, at) {','\tif false {','./internal/chatlet',CF),
+B('f-says-this-one-alone','internal/statelog/replaced.go','\t\tif r.opened <= plan.keeps() {\n\t\t\tsays = append(says, r.said())\n\t\t}','\t\t_ = r','./internal/chatlet',CF),
+B('f-evictions-as-the-copy','internal/statelog/replaced.go','gated && (f.Off || f.Anew || back) {','gated && back {','./internal/chatlet',CF),
+B('f-old-gates-unread','internal/statelog/replaced.go','\t\trows[i].evicted = at\n','\t\t_ = at\n','./internal/chatlet',CF),
+B('f-lacked-unsaid','internal/statelog/reanchor.go','\t\t\tplan.Cursor); err != nil {\n\t\t\treturn ReanchorPlan{}, stoppedReanchor(err, "which records','\t\t\tplan.Cursor); err != nil || true {\n\t\t\tlacked = 0\n\t\t}\n\t\tif err != nil {\n\t\t\treturn ReanchorPlan{}, stoppedReanchor(err, "which records','./internal/chatlet',CF),
+B('f-off-stays-at-its-checkpoint','internal/statelog/replaced.go','\t\t\t\tf.Cursor = r.Seq - 1\n','\t\t\t\tf.Cursor = min(cp.At.Seq, r.Seq-1)\n','./internal/chatlet',CF),
+B('f-peers-cant-be-passed','internal/statelog/reanchor.go','func (in ReanchorInputs) goesOn() bool {\n','func (in ReanchorInputs) goesOn() bool {\n\tif in.Followed != nil && len(in.ReanchoredPeers) > 0 {\n\t\treturn false\n\t}\n','./internal/chatlet',CF),
+B('f-through-unsaid','internal/statelog/reanchor.go','\t\tin.Through = in.Followed.through()\n','\t\tin.Through = nil\n','./internal/chatlet',CF),
+B('f-holders-unnamed','internal/statelog/replaced.go','\treturn f, f.loses(','\tf.Holders = nil\n\treturn f, f.loses(','./internal/chatlet',CF),
+B('f-back-unsaid','internal/statelog/reanchorstanding.go','		says.Back = !gates.whole\n	} else {','	} else {','./internal/chatlet',CF),
+B('f-more-unsaid','internal/statelog/replaced.go','!unknown[len(unknown)-1].Held.is(mine)','false','./internal/chatlet',CF),
+]
