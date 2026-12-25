@@ -1013,7 +1013,7 @@ counts wrong:
 | A whole volume put back with a broker log from the same moment, and another node then puts a later day back | The node's work on that day after its return is hidden, up to what the day held before |
 | Files copied by hand while the engine ran, put back before any other start | The same |
 | A whole volume put back, and a backup taken before the node had caught up with the usage log | The work between the start and that backup can be hidden |
-| The clock was behind when a life began | Busy time of a turn that ran or waited across the restore counts twice, by at most as much as the clock was behind |
+| The clock was behind when a life began, or at a later start or publish in it | Busy time of a turn that ran or waited across the restore counts twice, by at most as much as the clock was behind |
 | The clock was ahead when a life began | Busy time is missing from the start until the clock is right or the node's first publish, by at most as much as the clock was ahead |
 | One event recorded before the change and again after it | It counts in both lives |
 | A [custody](deployment.md#custody-the-rows-of-a-node-without-data) batch the backup held unsettled | It counts in the earlier life, hidden where that life's day already held more |
