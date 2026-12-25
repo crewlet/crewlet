@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -195,7 +196,7 @@ func member(id string, roles ...placement.NodeRole) placement.NodeProfile {
 func groupOf(names ...string) jetstream.MetaGroup {
 	g := jetstream.MetaGroup{Cluster: "acme", Leader: names[0]}
 	for _, n := range names {
-		g.Peers = append(g.Peers, jetstream.MetaPeer{Name: n, Peer: jetstream.PeerIDOf(n),
+		g.Peers = append(g.Peers, jetstream.MetaPeer{Name: n, Peer: raftpeer.IDOf(n),
 			Leader: n == names[0], Current: true})
 	}
 	return g
@@ -250,7 +251,7 @@ func TestTheBrokerListingNamesEveryDisagreement(t *testing.T) {
 	kinds := map[string]string{}
 	for _, n := range view.Nodes {
 		kinds[n.Node] = n.Kind
-		if n.Peer != jetstream.PeerIDOf(n.Node) {
+		if n.Peer != raftpeer.IDOf(n.Node) {
 			t.Errorf("%s's row names peer %q, want the id the group counts it by", n.Node, n.Peer)
 		}
 	}
@@ -262,10 +263,10 @@ func TestTheBrokerListingNamesEveryDisagreement(t *testing.T) {
 		got = append(got, string(f.Kind)+":"+f.Node+"@"+f.Peer)
 	}
 	want := []string{
-		"dead_member:@" + jetstream.PeerIDOf("node-f"),
-		"dead_member:node-c@" + jetstream.PeerIDOf("node-c"),
-		"dead_member:node-e@" + jetstream.PeerIDOf("node-e"),
-		"dead_member:node-g@" + jetstream.PeerIDOf("node-g"),
+		"dead_member:@" + raftpeer.IDOf("node-f"),
+		"dead_member:node-c@" + raftpeer.IDOf("node-c"),
+		"dead_member:node-e@" + raftpeer.IDOf("node-e"),
+		"dead_member:node-g@" + raftpeer.IDOf("node-g"),
 		"not_in_group:node-d@",
 		"unknown_kind:unk-1@",
 	}
@@ -380,7 +381,7 @@ func TestAMemberIsRemovedOnlyOnceItIsGoneAndThroughAnotherMember(t *testing.T) {
 
 	var live *BrokerMemberLive
 	for _, req := range []BrokerRemoval{
-		{Node: "node-b"}, {Peer: jetstream.PeerIDOf("node-b")},
+		{Node: "node-b"}, {Peer: raftpeer.IDOf("node-b")},
 		// A NODE THAT DOES NOT SAY WHAT ITS BROKER IS may be a member,
 		// so it is refused as one.
 		{Node: "unk-1"},
@@ -399,7 +400,7 @@ func TestAMemberIsRemovedOnlyOnceItIsGoneAndThroughAnotherMember(t *testing.T) {
 		t.Fatalf("removing a member that is gone: %v", err)
 	}
 	if done.By != "node-a" || !slices.Equal(a.removed, []string{"node-c"}) ||
-		done.Node != "node-c" || done.Peer != jetstream.PeerIDOf("node-c") {
+		done.Node != "node-c" || done.Peer != raftpeer.IDOf("node-c") {
 		t.Fatalf("carried by %q (a removed %v), answered %+v: the first live member "+
 			"by id carries it", done.By, a.removed, done)
 	}
@@ -532,21 +533,21 @@ func TestAVoterNobodyCanNameIsRemovedByItsPeerID(t *testing.T) {
 		Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}, nil)
 
 	done, err := leaf.FleetBroker().Remove(t.Context(),
-		BrokerRemoval{Peer: jetstream.PeerIDOf("node-c")})
+		BrokerRemoval{Peer: raftpeer.IDOf("node-c")})
 	if err != nil {
 		t.Fatalf("remove a nameless voter by its peer id: %v", err)
 	}
-	if done.Peer != jetstream.PeerIDOf("node-c") || done.Node != "" {
+	if done.Peer != raftpeer.IDOf("node-c") || done.Node != "" {
 		t.Errorf("answered %+v, want the peer id and no node id nobody knows", done)
 	}
 	if _, err := leaf.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "node-d"}); err != nil {
 		t.Fatalf("remove a nameless voter by the node id it was: %v", err)
 	}
-	if a.group.Counts(jetstream.PeerIDOf("node-c")) || a.group.Counts(jetstream.PeerIDOf("node-d")) {
+	if a.group.Counts(raftpeer.IDOf("node-c")) || a.group.Counts(raftpeer.IDOf("node-d")) {
 		t.Fatalf("the group still counts a removed voter: %+v", a.group.Peers)
 	}
 	for _, req := range []BrokerRemoval{
-		{}, {Node: "node-c", Peer: jetstream.PeerIDOf("node-c")},
+		{}, {Node: "node-c", Peer: raftpeer.IDOf("node-c")},
 		{Peer: "node-c"}, {Node: "Not A Node"},
 	} {
 		if _, err := leaf.FleetBroker().Remove(t.Context(), req); err == nil {
@@ -775,7 +776,7 @@ func TestARemovalTheFleetDidNotSignRemovesNothing(t *testing.T) {
 	a := &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
 	fleet.node(t, member("node-a", placement.RoleData), a)
 	removal := brokerRequest{ID: signedask.NewID(), Deadline: time.Now().Add(time.Minute),
-		Op: brokerOpRemove, Peer: jetstream.PeerIDOf("node-b"), Node: "node-b", By: "mallory"}
+		Op: brokerOpRemove, Peer: raftpeer.IDOf("node-b"), Node: "node-b", By: "mallory"}
 
 	unsigned, err := json.Marshal(removal)
 	if err != nil {
@@ -790,8 +791,8 @@ func TestARemovalTheFleetDidNotSignRemovesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	altered = bytes.Replace(altered, []byte(jetstream.PeerIDOf("node-b")),
-		[]byte(jetstream.PeerIDOf("node-c")), 1)
+	altered = bytes.Replace(altered, []byte(raftpeer.IDOf("node-b")),
+		[]byte(raftpeer.IDOf("node-c")), 1)
 
 	asker := fleet.client(t)
 	for name, sent := range map[string][]byte{
@@ -1083,7 +1084,7 @@ func TestABrokerRequestIsTakenOnlyByTheMemberItNamesAsItRunsNow(t *testing.T) {
 		held := &signedasktest.Held{}
 		taken := wire.Guard(held.Meter)
 		raw, err := wire.SealRequest(brokerRequest{ID: signedask.NewID(), Deadline: time.Now().Add(time.Minute),
-			Member: tc.member, Op: brokerOpRemove, Peer: jetstream.PeerIDOf("node-c"), Node: "node-c",
+			Member: tc.member, Op: brokerOpRemove, Peer: raftpeer.IDOf("node-c"), Node: "node-c",
 			From: "leaf-1"})
 		if err != nil {
 			t.Fatal(err)

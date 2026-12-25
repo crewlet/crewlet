@@ -145,7 +145,7 @@ func reportedRun(t testing.TB, h executor.Harness, stream string) (*executor.Run
 		b.Put(p.HermesRunStart(), fixtureSession+" 0\n")
 		b.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			if strings.Contains(cmd, "hcarry requests") {
-				return sandbox.ExecResult{Stdout: fmt.Sprintf("crewlet-carry ok %d\n", made)}, nil
+				return sandbox.ExecResult{Stdout: executor.LoginShellAnswer(fmt.Sprintf("crewlet-carry ok %d\n", made))}, nil
 			}
 			return sandbox.ExecResult{}, nil
 		}

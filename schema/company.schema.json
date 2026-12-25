@@ -6529,7 +6529,7 @@
       "additionalProperties": false,
       "properties": {
         "catchup_max_seconds": {
-          "description": "Upper clamp on the missed-tick catchup window, and how late any fire may be sent (never under three ticks or 30 seconds).",
+          "description": "Upper clamp on the missed-tick catchup window, and how late any fire may be sent (never under one tick more than three ticks or 30 seconds, whichever is longer).",
           "minimum": 0,
           "type": [
             "integer",

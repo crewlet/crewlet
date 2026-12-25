@@ -70,7 +70,7 @@ func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poi
 	if err != nil {
 		return sandbox.BoxPoint{}, err
 	}
-	res, err := box.Exec(ctx, sandbox.BoundedInBox("sh -lc "+shellword.Quote(script), wait),
+	res, err := box.Exec(ctx, sandbox.BoundedInBox(inLoginShell(script), wait),
 		sandbox.ExecOptions{Env: ask.Env, TimeoutSec: claudePointWait.Seconds()})
 	if err != nil {
 		return sandbox.BoxPoint{}, fmt.Errorf("executor: asking the box's Claude Code where it compacts: %w", err)
@@ -79,7 +79,8 @@ func claudePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poi
 		return pointMarked(sandbox.PointUnread, fmt.Sprintf("the box's Claude Code did not say where it compacts: "+
 			"it exited %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))), nil
 	}
-	point := claudePointOf(res.Stdout)
+	said, _ := loginShellSaid(res.Stdout)
+	point := claudePointOf(said)
 	point.Release = ask.Release
 	return point, nil
 }

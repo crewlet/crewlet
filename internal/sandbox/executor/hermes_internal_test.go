@@ -2138,7 +2138,7 @@ func hermesReceiptsOf(t *testing.T, record []byte, ask sandbox.MainThreadAsk) sa
 	box.Put(PathsFor(box).HermesRunStart(), hermesFixtureTitle+" 0\n")
 	box.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 		box.Put(PathsFor(box).HermesRecordRead(), string(record))
-		return sandbox.ExecResult{Stdout: "crewlet-carry ok\n"}, nil
+		return sandbox.ExecResult{Stdout: LoginShellAnswer("crewlet-carry ok\n")}, nil
 	}
 	ask.Session = hermesFixtureTitle
 	receipts, _ := recordReceipts(t.Context(), Hermes{}, box, ask, nil)

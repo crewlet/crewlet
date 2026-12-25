@@ -296,16 +296,22 @@ func (e Expr) Matches(local time.Time) bool {
 // minute granularity, so a tick clock carrying seconds behaves the same as one
 // that does not.
 func (e Expr) FireTimes(after, until time.Time, loc *time.Location) []time.Time {
-	if !until.After(after) {
-		return nil
-	}
 	var out []time.Time
-	for m := firstMinuteAfter(after); !m.After(until); m = m.Add(time.Minute) {
-		if e.Matches(m.In(loc)) {
-			out = append(out, m)
-		}
+	for at, ok := e.First(after, until, loc); ok; at, ok = e.First(at, until, loc) {
+		out = append(out, at)
 	}
 	return out
+}
+
+// First is the earliest of [Expr.FireTimes], for a caller that takes a long
+// window one fire at a time, reporting false where the window holds none.
+func (e Expr) First(after, until time.Time, loc *time.Location) (time.Time, bool) {
+	for m := firstMinuteAfter(after); !m.After(until); m = m.Add(time.Minute) {
+		if e.Matches(m.In(loc)) {
+			return m, true
+		}
+	}
+	return time.Time{}, false
 }
 
 // Next returns the first UTC fire time strictly after `after`, reporting
@@ -321,14 +327,7 @@ func (e Expr) FireTimes(after, until time.Time, loc *time.Location) []time.Time 
 // a gap), and skipping whole hours fails on offsets like Asia/Kathmandu
 // +05:45. So the scan is linear and bounded.
 func (e Expr) Next(after time.Time, loc *time.Location) (time.Time, bool) {
-	m := firstMinuteAfter(after)
-	limit := m.Add(Horizon)
-	for ; !m.After(limit); m = m.Add(time.Minute) {
-		if e.Matches(m.In(loc)) {
-			return m, true
-		}
-	}
-	return time.Time{}, false
+	return e.First(after, firstMinuteAfter(after).Add(Horizon), loc)
 }
 
 // Prev returns the most recent UTC fire time at or before `at`, reporting

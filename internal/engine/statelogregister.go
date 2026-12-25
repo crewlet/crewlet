@@ -165,6 +165,10 @@ type gateWrite func(ctx context.Context, by iam.Principal, opID, node string,
 // Later domains are appended in the order they joined, from entries declared
 // beside their wiring (the *register.go files; Gitlet's below), so no
 // existing position moves.
+//
+// A DOMAIN LEAVES IT WITH A REPLICATED MIGRATION that deletes its checkpoint.
+// A backup refuses a checkpoint of a log no longer here, and a restore knows a
+// log as retired by the migration the older backup lacks ([backup.Verify]).
 func register() []registration {
 	return slices.Concat([]registration{
 		{

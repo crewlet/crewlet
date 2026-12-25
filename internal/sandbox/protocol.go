@@ -417,8 +417,8 @@ type RunHandle struct {
 	FreshSessionID string
 
 	// MemoryLaunch is the digest of the box's record of what the job's launch
-	// restored of its harness's memory, or of its setup listing alone where
-	// the seat's memory could not be read ([LaunchRecord.MemoryLaunch]); empty
+	// restored of its harness's memory, or of what its box's setup left there alone
+	// where the seat's memory could not be read ([LaunchRecord.MemoryLaunch]); empty
 	// where it recorded neither.
 	MemoryLaunch string
 
@@ -1486,7 +1486,8 @@ type ShellLimiter interface{ ShellLimit() string }
 type CallCeilinged interface{ MCPCallCeiling() time.Duration }
 
 // MemorySetup says where a job's listing of what its box's setup left in the
-// harness's shared memory comes from. Taken in the box after its last setup
+// harness's shared memory, and its note of the links the setup left at a memory
+// directory of any kind, come from. Taken in the box after its last setup
 // step and before anything of the seat's runs, it is never taken over a home
 // a job wrote in: a kept or sealed box is brought back to its last setup
 // first ([SetupReverter]), and a box the turn continues in carries the

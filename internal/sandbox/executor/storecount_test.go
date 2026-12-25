@@ -29,7 +29,7 @@ func storeBox(t *testing.T, runner *executor.Runner, answers ...int) (*sandbox.F
 		}
 		n := answers[min(*asked, len(answers)-1)]
 		*asked++
-		return sandbox.ExecResult{Stdout: fmt.Sprintf("crewlet-carry ok %d\n", n)}, nil
+		return sandbox.ExecResult{Stdout: executor.LoginShellAnswer(fmt.Sprintf("crewlet-carry ok %d\n", n))}, nil
 	}
 	return b, asked
 }

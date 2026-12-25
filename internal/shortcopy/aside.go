@@ -72,8 +72,8 @@ const (
 	// outcomeShort is one that came out short like the old one.
 	outcomeShort outcome = "short"
 	// outcomeCut is one that came out short because it was made on the old one's raft
-	// log, after a crash while that one was let go. It says nothing of the volume, so it
-	// doesn't count as a try.
+	// log, after a crash while that one was let go, or since the log couldn't be moved
+	// ([aside.takeLog]). It says nothing of the volume's files, so it doesn't count as a try.
 	outcomeCut outcome = "cut"
 )
 
@@ -86,12 +86,17 @@ type aside struct {
 	At      time.Time `json:"at"`
 	Since   time.Time `json:"since"`
 	Missing uint64    `json:"missing"`
-	Member  string    `json:"member"`
+	Member  peerID    `json:"member"`
 	// Group is its raft group, which the new copy has too, and Members who was in it, this
-	// member among them: another one there since got the new copy.
-	Group   string   `json:"group"`
-	Members []string `json:"members"`
-	Outcome outcome  `json:"outcome"`
+	// member among them: another one there since got the new copy. Held is what the copy
+	// held then.
+	Group   string  `json:"group"`
+	Members roster  `json:"members"`
+	Held    *counts `json:"held,omitempty"`
+	Outcome outcome `json:"outcome"`
+	// Emptying is whether a start set it aside, whose raft log has to follow the blocks
+	// ([finishHalves]).
+	Emptying bool `json:"emptying,omitempty"`
 	// Whole is since when the looks found the stream's group whole, Seen the last
 	// one that did.
 	Whole time.Time `json:"whole"`
@@ -106,7 +111,7 @@ type aside struct {
 
 // short is what the alarm says while the new copy hasn't been seen whole.
 func (a *aside) short() Short {
-	return Short{Stream: a.Stream, Member: a.Member, Missing: a.Missing, Since: a.Since,
+	return Short{Stream: a.Stream, member: a.Member, Missing: a.Missing, Since: a.Since,
 		Refill: "being refilled since " + a.At.Format(time.RFC3339)}
 }
 
@@ -188,6 +193,14 @@ func (a *aside) onOldLog(storeDir string) bool {
 	return err == nil && marked
 }
 
+// mark marks dir, one of the server's, as the one whose content a has.
+func (a *aside) mark(dir string) error {
+	if err := hostbox.ReplaceFile(filepath.Join(dir, markFile), strings.NewReader(filepath.Base(a.dir))); err != nil {
+		return err
+	}
+	return hostbox.SyncDir(dir)
+}
+
 // marks is whether dir, one of the server's, is still the one marked when these blocks
 // were set aside. Only a mark that isn't there says no: one that can't be read may be.
 func (a *aside) marks(dir string) (bool, error) {
@@ -208,29 +221,39 @@ func groupDir(storeDir, group string) string {
 	return filepath.Join(storeDir, server.JetStreamStoreDir, server.DEFAULT_SYSTEM_ACCOUNT, raftDir, group)
 }
 
+// aside is the copy k set aside at now, in a directory named for the time.
+func (k known) aside(storeDir string, now time.Time) *aside {
+	return &aside{Stream: k.Stream, At: now.UTC(), Since: k.Since, Missing: k.Missing, Member: k.Member, Group: k.Group, Members: k.Members,
+		Held: k.Held, dir: filepath.Join(storeDir, AsideDir, k.Stream, now.UTC().Format("20060102T150405.000Z"))}
+}
+
+// known is what a start is told of a copy whose refill the last run had only begun.
+func (a *aside) known() known {
+	return known{Stream: a.Stream, Group: a.Group, Member: a.Member, Missing: a.Missing, Since: a.Since, Members: a.Members, Held: a.Held}
+}
+
 // setAside gives the blocks of a short copy a second name each in a directory
 // of their own, while the server uses them. It appends to the last one, which is
 // copied; one it compacts or removes meanwhile keeps its content here, or is skipped
-// (nats-server 2.15.3, filestore.go). It cuts an older one in place only to replay
+// (nats-server 2.15.4, filestore.go). It cuts an older one in place only to replay
 // its log, as after a kill (prepareForWALReplay): what goes is newer than the log's
 // snapshot, and the group has it. The index beside them is left: a server makes it
-// anew. group is the stream's raft group, of members.
-func setAside(storeDir string, s Short, group string, members []string, now time.Time) (*aside, error) {
-	from := filepath.Join(streamDir(storeDir, s.Stream), blocksDir)
+// anew.
+func setAside(storeDir string, k known, now time.Time) (*aside, error) {
+	from := filepath.Join(streamDir(storeDir, k.Stream), blocksDir)
 	blocks, last, err := blocksIn(from)
 	if err != nil {
-		return nil, fmt.Errorf("shortcopy: read the blocks of stream %s: %w", s.Stream, err)
+		return nil, fmt.Errorf("shortcopy: read the blocks of stream %s: %w", k.Stream, err)
 	}
-	a := &aside{Stream: s.Stream, At: now.UTC(), Since: s.Since, Missing: s.Missing, Member: s.Member, Group: group, Members: members,
-		dir: filepath.Join(storeDir, AsideDir, s.Stream, now.UTC().Format("20060102T150405.000Z"))}
+	a := k.aside(storeDir, now)
 	part := *a
 	part.dir += unfinished
 	if err = part.fill(from, blocks, last); err == nil {
 		// Before the directory has its name: one in use without the mark would pass
 		// for the blocks of a copy that is gone.
-		for _, dir := range []string{groupDir(storeDir, group), filepath.Dir(from)} {
+		for _, dir := range []string{groupDir(storeDir, k.Group), filepath.Dir(from)} {
 			if err == nil {
-				err = errors.Join(hostbox.ReplaceFile(filepath.Join(dir, markFile), strings.NewReader(filepath.Base(a.dir))), hostbox.SyncDir(dir))
+				err = a.mark(dir)
 			}
 		}
 	}
@@ -243,7 +266,7 @@ func setAside(storeDir string, s Short, group string, members []string, now time
 		}
 	}
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("shortcopy: set the blocks of stream %s aside: %w", s.Stream, err),
+		return nil, errors.Join(fmt.Errorf("shortcopy: set the blocks of stream %s aside: %w", k.Stream, err),
 			os.RemoveAll(part.dir), os.RemoveAll(a.dir))
 	}
 	a.Bytes = part.Bytes
@@ -324,7 +347,7 @@ func blocksIn(dir string) (names []string, last string, err error) {
 // halfway left: a directory without all its blocks, or after againAfter one whose
 // copy the server still uses, unless its stream is lowered. Until then what the
 // last try sent may still let that copy go. A directory without a note is somebody
-// else's. Only the one that sets aside may call it.
+// else's. Only the one that sets aside may call it, or judges in its place ([mender.tidies]).
 func setAsideIn(storeDir string, lowered func(stream string) bool, now time.Time) ([]*aside, error) {
 	dirs, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "*", "*"))
 	if err != nil {

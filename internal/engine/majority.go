@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -154,7 +155,7 @@ func othersOfStream(self string, s jsapi.Stream, level map[[2]string]bool) (othe
 	}
 	for _, p := range s.Peers {
 		member := p.Node
-		if jetstream.PeerIDOf(p.Node) != p.ID {
+		if raftpeer.IDOf(p.Node) != p.ID {
 			member = p.ID
 		}
 		if p.Current {
@@ -303,7 +304,8 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 	needs.Down, needs.Behind = slices.Sorted(maps.Keys(down)), slices.Sorted(maps.Keys(behind))
 	running := map[string]bool{}
 	for _, p := range group.Peers {
-		running[p.Name] = !p.Offline
+		// By both, as the comparison calls one by its peer id where nobody told it the name.
+		running[p.Name], running[p.Peer] = !p.Offline, !p.Offline
 	}
 	return needs, running, nil
 }

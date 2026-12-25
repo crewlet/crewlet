@@ -572,6 +572,16 @@ const (
 	// the setup's is not known, so it is neither emptied, restored nor taken.
 	LeftSetupUnknown LeftOutReason = "setup_unknown"
 
+	// LeftSetupLink is a link the box's setup left in such a directory, which kept it
+	// from being listed. Its target is never named.
+	LeftSetupLink LeftOutReason = "setup_link"
+
+	// LeftSetupUnread is a file of the setup's that did so as it cannot be read.
+	LeftSetupUnread LeftOutReason = "setup_unread"
+
+	// LeftSetupTooLarge is one that did so as it is past the per-file bound.
+	LeftSetupTooLarge LeftOutReason = "setup_too_large"
+
 	// LeftUnlisted is a memory directory a listing of the box did not read
 	// whole: it holds more than its share of what a listing reads, the box
 	// cannot enter it or did not hand over each of its files, a link or a file
@@ -720,6 +730,9 @@ var leftOutHolds = map[LeftOutReason]bool{
 	LeftOtherKey:          false,
 	LeftInCheckout:        false,
 	LeftSetupUnknown:      false,
+	LeftSetupLink:         false, // the setup's, never the seat's
+	LeftSetupUnread:       false,
+	LeftSetupTooLarge:     false,
 	LeftUnlisted:          false,
 	LeftOutsideHome:       false,
 	LeftHoldsHarnessFiles: false,
@@ -779,7 +792,8 @@ func (r LeftOutReason) HoldsRemovals() bool {
 // LeftOutReasons are this build's reasons.
 var LeftOutReasons = []LeftOutReason{LeftTooLarge, LeftNotText, LeftBadPath, LeftOverSet, LeftNoRoom,
 	LeftDelivered, LeftUnbased, LeftUnapplied, LeftPending, LeftStillRunning, LeftUnkeyed, LeftOtherKey,
-	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftUnlisted, LeftEvicted, LeftOutsideHome,
+	LeftInCheckout, LeftNeverCarried, LeftSetupUnknown, LeftSetupLink, LeftSetupUnread, LeftSetupTooLarge,
+	LeftUnlisted, LeftEvicted, LeftOutsideHome,
 	LeftHoldsHarnessFiles, LeftPlaceUnchecked, LeftPlaceUnusable, LeftHeldBySeat, LeftPlaceUntimed,
 	LeftStoreRefused, LeftNotRestored, LeftChangedMeanwhile, LeftRemovalHeld, LeftStateFile,
 	LeftRebuilt, LeftUntaken, LeftUnanswered, LeftUnmergedEvicted,

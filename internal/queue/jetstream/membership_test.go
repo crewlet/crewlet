@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+
+	"github.com/crewlet/crewlet/internal/raftpeer"
 )
 
 // EVERY ANSWER TO A REMOVAL MEANS WHAT IT SAYS ON THE FIRST ASK, and two mean
@@ -111,11 +113,11 @@ func TestEachAnswerToARemovalIsReadByWhichAskItCouldBeAbout(t *testing.T) {
 // member behind its own group, never as a removal it has not seen.
 func TestARemovalWaitsForThisMembersOwnViewToDropTheVoter(t *testing.T) {
 	t.Parallel()
-	gone := PeerIDOf("gone")
+	gone := raftpeer.IDOf("gone")
 	var reads atomic.Int32
 	lagging := func() (MetaGroup, error) {
 		g := MetaGroup{Cluster: "c", Peers: []MetaPeer{
-			{Name: "a", Peer: PeerIDOf("a")}, {Name: "b", Peer: PeerIDOf("b")}}}
+			{Name: "a", Peer: raftpeer.IDOf("a")}, {Name: "b", Peer: raftpeer.IDOf("b")}}}
 		if reads.Add(1) <= 3 {
 			// NAMELESS, as after a restart: the wait follows the id.
 			g.Peers = append(g.Peers, MetaPeer{Peer: gone})
@@ -150,25 +152,6 @@ func TestARemovalWaitsForThisMembersOwnViewToDropTheVoter(t *testing.T) {
 	}
 }
 
-// A PEER ID IS SPELLED AS NATS-SERVER SPELLS ONE, and a name hashes to one.
-// Whether the hash is nats-server's OWN is pinned in the cluster suite.
-func TestAPeerIDIsSpelledAsTheServerSpellsOne(t *testing.T) {
-	t.Parallel()
-	for _, name := range []string{"node-a", "crewlet-test-0", "", "a.b"} {
-		if id := PeerIDOf(name); !ValidPeerID(id) {
-			t.Errorf("PeerIDOf(%q) = %q, which is not spelled as a peer id", name, id)
-		}
-	}
-	if PeerIDOf("node-a") == PeerIDOf("node-b") {
-		t.Error("two names hash to one peer id")
-	}
-	for _, bad := range []string{"", "abc", "abcdefghi", "abcd-fgh", "abcdefg ", "node-a"} {
-		if ValidPeerID(bad) {
-			t.Errorf("%q reads as a peer id", bad)
-		}
-	}
-}
-
 // THE GROUP COUNTS THIS MEMBER ONLY WHILE IT DOES, AND NAMES NOBODY IT CANNOT:
 // with a leader, the member is a voter exactly while the peers beside it fall
 // one short of the group's size; leaderless, it is listed like any other. A
@@ -178,10 +161,10 @@ func TestTheGroupCountsThisMemberOnlyWhileItDoes(t *testing.T) {
 	t.Parallel()
 	self, b, c := "node-a", "node-b", "node-c"
 	peer := func(name string, current bool) *server.PeerInfo {
-		return &server.PeerInfo{Name: name, Peer: PeerIDOf(name), Current: current}
+		return &server.PeerInfo{Name: name, Peer: raftpeer.IDOf(name), Current: current}
 	}
-	unknownC := &server.PeerInfo{Peer: PeerIDOf(c), Offline: true,
-		Name: "Server name unknown at this time (peerID: " + PeerIDOf(c) + ")"}
+	unknownC := &server.PeerInfo{Peer: raftpeer.IDOf(c), Offline: true,
+		Name: "Server name unknown at this time (peerID: " + raftpeer.IDOf(c) + ")"}
 	for _, tc := range []struct {
 		name string
 		meta server.MetaClusterInfo
@@ -189,15 +172,15 @@ func TestTheGroupCountsThisMemberOnlyWhileItDoes(t *testing.T) {
 		self bool
 	}{
 		{name: "a follower, counted",
-			meta: server.MetaClusterInfo{Leader: b, Peer: PeerIDOf(b), Size: 3,
+			meta: server.MetaClusterInfo{Leader: b, Peer: raftpeer.IDOf(b), Size: 3,
 				Replicas: []*server.PeerInfo{peer(b, true), peer(c, true)}},
 			want: []string{"node-a", "node-b*", "node-c"}, self: true},
 		{name: "the leader, counted",
-			meta: server.MetaClusterInfo{Leader: self, Peer: PeerIDOf(self), Size: 3,
+			meta: server.MetaClusterInfo{Leader: self, Peer: raftpeer.IDOf(self), Size: 3,
 				Replicas: []*server.PeerInfo{peer(b, true), peer(c, true)}},
 			want: []string{"node-a*", "node-b", "node-c"}, self: true},
 		{name: "removed while it still answers",
-			meta: server.MetaClusterInfo{Leader: b, Peer: PeerIDOf(b), Size: 2,
+			meta: server.MetaClusterInfo{Leader: b, Peer: raftpeer.IDOf(b), Size: 2,
 				Replicas: []*server.PeerInfo{peer(b, true), peer(c, true)}},
 			want: []string{"node-b*", "node-c"}},
 		{name: "leaderless, listing itself",
@@ -209,12 +192,12 @@ func TestTheGroupCountsThisMemberOnlyWhileItDoes(t *testing.T) {
 				Replicas: []*server.PeerInfo{peer(b, false), peer(c, false)}},
 			want: []string{"node-b", "node-c"}},
 		{name: "a voter nobody has heard from since a restart",
-			meta: server.MetaClusterInfo{Leader: b, Peer: PeerIDOf(b), Size: 3,
+			meta: server.MetaClusterInfo{Leader: b, Peer: raftpeer.IDOf(b), Size: 3,
 				Replicas: []*server.PeerInfo{peer(b, true), unknownC}},
-			want: []string{"@" + PeerIDOf(c), "node-a", "node-b*"}, self: true},
+			want: []string{"@" + raftpeer.IDOf(c), "node-a", "node-b*"}, self: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			group := metaGroupOf(&tc.meta, self, PeerIDOf(self))
+			group := metaGroupOf(&tc.meta, self, raftpeer.IDOf(self))
 			var got []string
 			var selfSeen bool
 			for _, p := range group.Peers {
@@ -228,7 +211,7 @@ func TestTheGroupCountsThisMemberOnlyWhileItDoes(t *testing.T) {
 				got = append(got, label)
 				if p.Self {
 					selfSeen = true
-					if p.Peer != PeerIDOf(self) || !p.Current {
+					if p.Peer != raftpeer.IDOf(self) || !p.Current {
 						t.Errorf("this member is reported as %+v", p)
 					}
 				}
@@ -239,7 +222,7 @@ func TestTheGroupCountsThisMemberOnlyWhileItDoes(t *testing.T) {
 			if selfSeen != tc.self {
 				t.Errorf("this member reported as a voter: %v, want %v", selfSeen, tc.self)
 			}
-			if group.Counts(PeerIDOf(self)) != tc.self {
+			if group.Counts(raftpeer.IDOf(self)) != tc.self {
 				t.Errorf("Counts(self) = %v, want %v", !tc.self, tc.self)
 			}
 		})

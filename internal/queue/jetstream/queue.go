@@ -403,8 +403,8 @@ type Queue struct {
 	// may not have been handed back yet ([Queue.endPull]).
 	ending queue.Inflight
 
-	// answered is the consumers this client answered ([Queue.awaitAnswers]).
-	answered answeredConsumers
+	// answers is what this client answered and the broker has not confirmed yet.
+	answers answers
 
 	// stopWaits, when set, is called as a stop begins to wait for something,
 	// with what: this package's tests' witness.

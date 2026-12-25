@@ -694,7 +694,8 @@ crewlet fleet drain node-b
   dashboard, until somebody restarts it.
 
 **One node goes at a time.** Either is refused while another node is restarting,
-draining, drained or stopping, whoever sent it away.
+draining, drained or stopping, whoever sent it away, and while one
+[can't run its engine](#a-node-whose-engine-cant-run).
 
 **A node the broker needs doesn't go down.** On an embedded broker of several
 members a restart is refused:
@@ -733,6 +734,24 @@ waits for anything stops waiting.
 (`away`) for as long as it takes no work, whoever sent it away. One that isn't back
 ten minutes after it went down is **overdue**: look at its machine and at its log. It
 holds up no other restart from then on, and stays listed for a day.
+
+### A node whose engine can't run
+
+An engine that failed [is started again by itself](../reference/cli.md#when-the-engine-fails).
+Until it runs, every other node says which node it is, why its engine can't run, how
+often it has failed and when it is tried again: on **Settings › Nodes**, on
+[`GET /fleet`](../reference/api-endpoints.md#get-fleet) (`away`, as `failed`), and to
+whoever waits for it with `crewlet fleet restart -wait`. It holds the other nodes up as
+one that restarts does.
+
+The node tells them itself, over the way to the fleet's broker that its own `stream`
+block gives. So they can't say it of a node whose machine is down, whose Tier A file
+can't be read, or that doesn't reach the broker. Ask [the node's own
+address](../reference/api-endpoints.md#while-a-nodes-engine-cant-run), or its log.
+
+Where something else starts the engine again (Kubernetes, systemd), each engine that
+fails says so as it ends, and no time is given for the next
+([ADR-3487](https://github.com/crewlet/crewlet/blob/main/adr/3487-a-node-whose-engine-cannot-run-tells-the-fleet-itself.md)).
 
 ### Removing a data node for good
 
@@ -885,19 +904,19 @@ lease lapses or is released. A rolling deploy converges that way.
   See [Delivery semantics](../concepts/event-system.md#delivery-semantics) and
   [Dead letters](../concepts/event-system.md#dead-letters).
 
-**Adding a state-log domain is a coordinated upgrade**, for the same reason as
-the seat-protocol rule: the fleet briefly runs two builds that disagree about
-what a node must hold.
+**Adding or retiring a state-log domain is a coordinated upgrade**, for the same
+reason as the seat-protocol rule: the fleet briefly runs two builds that
+disagree about what a node must hold.
 
 A snapshot artefact's manifest names a position per domain, and a joiner
-refuses one that names no position for a domain **it runs**. So on the day a
-domain is added, every artefact already on disk is unadoptable by the new
-build. A node whose newest artefact is short of a domain it runs takes a
-complete one immediately instead of waiting for the interval
-(`statelog_snapshot_recent_but_short`), and until it has one it reports itself
-as holding **no** snapshot at all (not even for the domains the old artefact
-covers), so the trim stops counting it as a donor and keeps the records a
-joiner would still need.
+refuses one that names no position for a domain **it runs**, or one for a domain
+it does not. So on the day a domain is added or retired, every artefact already
+on disk is unadoptable by the new build. A node whose newest artefact names
+other domains than it runs takes a complete one immediately instead of waiting
+for the interval (`statelog_snapshot_recent_but_short`), and until it has one it
+reports itself as holding **no** snapshot at all (not even for the domains the
+old artefact covers), so the trim stops counting it as a donor and keeps the
+records a joiner would still need.
 
 So **upgrade every node before letting any node fall below the trim floor**:
 the ordinary rolling deploy plus one check. Watch **Settings › Nodes** until
@@ -1076,7 +1095,7 @@ Three things make that work, all per data node (a node without `data` holds no c
 
 **Any data node to any other.** Every data node runs every state-log domain whatever its other roles, so a node holding `data` alone is as good a donor as one running every role. A node without `data` neither donates nor adopts.
 
-A **donor that runs fewer domains than the recipient** is refused: with every data node running all of them, a donor on an older build during a rolling upgrade. It is refused from its manifest alone, before any byte moves, because an artefact naming no position for a domain the recipient runs would leave the recipient believing it was caught up, with a checkpoint and no rows. The joiner moves to the next offer, logging `statelog_adoption_refused` naming the donor, and only if **every** offer was unusable says so, with `statelog_no_snapshot_offered`.
+A **donor that runs other domains than the recipient** is refused: with every data node running all of them, a donor on another build during a rolling upgrade. It is refused from its manifest alone, before any byte moves: an artefact naming no position for a domain the recipient runs would leave the recipient believing it was caught up, with a checkpoint and no rows, and one naming a domain the recipient does not run holds rows nothing there keeps. The joiner moves to the next offer, logging `statelog_adoption_refused` naming the donor, and only if **every** offer was unusable says so, with `statelog_no_snapshot_offered`.
 
 So is a snapshot **from before a broker restore**, where a log that is one history for the fleet holds another record at the snapshot's checkpoint: also before the transfer, and once more after it. The donor's next snapshot is of the restored log. On the usage log, which each node follows from its own rows, such a snapshot is adopted and followed from the first record written since the restore (`statelog_copy_placed`). It is refused where records written since may be gone from the log: where a trim had removed records past the copy the broker came back from, or has removed some since. The refusal says so. [Re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) that log on the donor, and the next snapshot it takes is adopted.
 

@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -81,8 +82,9 @@ type drainRig struct {
 	heard queue.PublishListener
 
 	// broker, when set, wraps the queue each engine on the rig publishes and
-	// consumes on, from before anything runs on it.
-	broker func(queue.EventQueue) queue.EventQueue
+	// consumes on, from before anything runs on it ([Options.wrapQueue]). Handed
+	// by its own type, so a wrapper that embeds it keeps all its methods.
+	broker func(*jetstream.Queue) queue.EventQueue
 
 	mu sync.Mutex
 	// controls is each engine's watch on its seats' control handlers
@@ -202,18 +204,20 @@ func (r *drainRig) start(t *testing.T) *Engine {
 	t.Helper()
 	b := r.b
 	watch := &controlWatch{}
+	var wrap func(queue.EventQueue) queue.EventQueue
+	if r.broker != nil {
+		wrap = func(under queue.EventQueue) queue.EventQueue { return r.broker(under.(*jetstream.Queue)) }
+	}
 	e, err := New(t.Context(), Options{
 		Bootstrap: &b, Company: parseCompany(t, cmp.Or(r.doc, companyWithoutSandboxDoc)),
 		SandboxPollInterval: 50 * time.Millisecond,
 		resumeGate:          r.gate,
 		controlHandler:      watch.wrap,
+		wrapQueue:           wrap,
 		Bridge:              r.bridge,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
-	}
-	if r.broker != nil {
-		e.backends.Queue = r.broker(e.backends.Queue)
 	}
 	r.mu.Lock()
 	if r.controls == nil {

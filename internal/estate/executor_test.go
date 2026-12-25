@@ -419,7 +419,7 @@ func followUpOf(handle string) executordomain.FollowUp {
 			Seat: "ci", Login: "ci-bot", Apps: []iam.Grant{"github"}, Grants: &[]iam.Grant{"github"}},
 		WorkItem: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"},
 		ByKind:   string(iam.ActorAgent), By: handle, ScheduledAt: crossedAt, Position: atLog(8),
-		Next: crossedAt.Add(2 * time.Hour), LastFire: crossedAt.Add(time.Minute), LastLabel: "20231114T2214"}
+		Next: crossedAt.Add(2 * time.Hour), LastFire: crossedAt.Add(time.Minute), LastLabel: "20231114T2214Z"}
 }
 
 func (l *logbook) FollowUps(_ context.Context, handle string,

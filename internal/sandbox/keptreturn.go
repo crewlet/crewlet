@@ -24,7 +24,7 @@ const returnRest = 5 * time.Minute
 // conversation's next turn again, cleared as a turn's end clears one it keeps and scrubbed
 // of all its record says it was handed. box is the box as taken, a new pod's where the
 // cell moved the home. counted says the box itself may be what failed the launch
-// ([KeptBox.Cut]): at [maxKeptCuts] such launches it is given up.
+// ([KeptBox.Cut]).
 //
 // CLEARED ONLY IN PART, it waits with its set, which the next take scrubs first, and with
 // the launch counted, so that no fault is tried for ever. Where its record cannot be
@@ -40,7 +40,7 @@ func (c *Coordinator) returnTaken(ctx context.Context, m *Manager, r KeptBox, bo
 	bounded, cancel := context.WithTimeout(ctx, returnBound)
 	defer cancel()
 	records, err := store.List(bounded)
-	if err != nil {
+	if err = unreadOf(err, r.Box); err != nil {
 		log.WarnContext(ctx, "sandbox_kept_not_given_back", "turn_id", r.TakenBy, "sandbox_id", box,
 			"error", err.Error(), "detail", "the kept boxes could not be read; the node's next pass tries again")
 		return
@@ -58,10 +58,6 @@ func (c *Coordinator) returnTaken(ctx context.Context, m *Manager, r KeptBox, bo
 		if _, gone := c.dropKept(ctx, m, r, why); gone {
 			c.boxGone(box)
 		}
-	}
-	if counted && r.Cut >= maxKeptCuts {
-		drop(executorkeep.BoxUnstartable)
-		return
 	}
 	set, err := c.openBoxHanded(r)
 	if err != nil {
@@ -300,10 +296,6 @@ func (c *Coordinator) settleAsked(ctx context.Context, m *Manager, store KeptBox
 		// holds the box no more is over.
 		release()
 		return ctx.Err()
-	case r.waiting() && r.Cut >= maxKeptCuts:
-		c.dropKept(ctx, m, r, executorkeep.BoxUnstartable)
-		release()
-		return ctx.Err()
 	case r.waiting():
 		if r, err = c.takeAgain(ctx, store, r, turn); err != nil {
 			release()
@@ -386,6 +378,7 @@ func (c *Coordinator) returnsUnstarted(ctx context.Context, run PendingRun) bool
 		return false
 	}
 	records, err := store.List(ctx)
+	err = unreadOf(err, run.SandboxID)
 	if err != nil && run.Launch.Started {
 		return false // ITS JOB RAN IN IT, and an ending reclaims a box it cannot record
 	}

@@ -232,6 +232,33 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 	}
 }
 
+// WHOEVER HAS TO WAIT FOR ANOTHER NODE READS WHAT THAT ONE IS DOING: one whose engine can't run
+// isn't back in a moment, as one that restarts is, and the one that is starting may be.
+//
+// Mutation: say of every node that owes a return that it is restarting.
+func TestANodeThatIsAwayIsSaidToDoWhatItDoes(t *testing.T) {
+	t.Parallel()
+	failed := &coord.NodeFailure{Error: "no such key", Tries: 1}
+	for _, tc := range []struct {
+		away coord.NodeAway
+		want string
+	}{
+		{coord.NodeAway{Reason: coord.AwayRestart, State: coord.AwayWaiting}, "is restarting"},
+		{coord.NodeAway{Reason: coord.AwayRestart, State: coord.AwayFailed, Failed: failed}, "can't run its engine"},
+		{coord.NodeAway{Reason: coord.AwayRestart, State: coord.AwayGone, Failed: failed}, "can't run its engine"},
+		{coord.NodeAway{Reason: coord.AwayRestart, State: coord.AwayStarting, Failed: failed}, "is restarting"},
+		{coord.NodeAway{Reason: coord.AwayDrain, State: coord.AwayDraining}, "is draining"},
+		{coord.NodeAway{Reason: coord.AwayDrain, State: coord.AwayDrained}, "is drained"},
+		{coord.NodeAway{Reason: coord.AwayStop, State: coord.AwayDraining}, "is stopping"},
+	} {
+		tc.away.Node = "node-b"
+		if got := (&OthersAway{Nodes: []coord.NodeAway{tc.away}}).Why(); got != "node-b "+tc.want {
+			t.Errorf("%s and %s, its engine failed: %t, reads %q, want that it %s", tc.away.Reason, tc.away.State,
+				tc.away.Failed != nil, got, tc.want)
+		}
+	}
+}
+
 // mustTake has e take order.
 func mustTake(t *testing.T, e *Engine, order NodeOrder) {
 	t.Helper()

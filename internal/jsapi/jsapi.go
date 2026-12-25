@@ -2,7 +2,7 @@
 //
 // # Why there are two
 //
-// A node reaches JetStream in one of three ways, and they are two APIs:
+// A node reaches JetStream in one of four ways, and they are two APIs:
 //
 //   - A MEMBER of the engine's own embedded fleet — solo, or one of a
 //     clustered set — runs JetStream in its own process.
@@ -10,6 +10,9 @@
 //     stream replica and is in no raft group — runs a broker with JetStream
 //     switched OFF and reaches the members' JetStream across its leaf link.
 //   - A CLIENT of an external cluster dials somebody else's broker.
+//   - A GUEST of the fleet's cluster (internal/queue/jetstream's OpenGuest),
+//     for a node whose engine can't run, runs a broker with JetStream switched
+//     OFF as well, beside the members and not across a link.
 //
 // A leaf's own broker answers nothing on `$JS.API.>`: that subject is served
 // by a JetStream in the connection's account, and a leaf has none. What
@@ -25,7 +28,10 @@
 //
 // An external cluster is the other API. Its domain, if it has one, is its
 // operator's; the engine addresses the connection account's own JetStream,
-// which is what `stream.type: nats` has always meant.
+// which is what `stream.type: nats` has always meant. A guest takes it too: it
+// must not have the members' domain, or they count it as one of them, and a
+// cluster's server without JetStream passes its account's requests on to those
+// that run it.
 //
 // # Why it is a package
 //
@@ -139,8 +145,8 @@ type API struct {
 // Embedded is the API of the engine's own embedded fleet: its domain.
 func Embedded() API { return API{domain: Domain, named: true} }
 
-// Account is the API of the connection account's own JetStream — an
-// external cluster the engine dials.
+// Account is the API of the connection account's own JetStream: an external
+// cluster the engine dials, or the fleet's own that it is a guest of.
 func Account() API { return API{named: true} }
 
 // Named reports whether this API was chosen.

@@ -81,9 +81,9 @@ type ledgerUsage struct {
 	asked *usage.SpendQuery
 }
 
-// ScheduleRuns answers no run: a week whose schedules skipped nothing.
-func (ledgerUsage) ScheduleRuns(context.Context, usage.ScheduleRunsQuery) ([]usage.ScheduleRun, bool, error) {
-	return nil, false, nil
+// ScheduleSkips answers none: a week whose schedules skipped nothing.
+func (ledgerUsage) ScheduleSkips(context.Context, usage.ScheduleSkipsQuery) ([]usage.ScheduleSkips, error) {
+	return nil, nil
 }
 
 func (l ledgerUsage) TurnLedger(_ context.Context, q usage.SpendQuery) ([]usage.TurnLedgerRow, error) {

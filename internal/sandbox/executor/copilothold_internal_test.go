@@ -41,7 +41,10 @@ func holdCopilot(t *testing.T, turnCap int) *copilotHeld {
 	if err := os.MkdirAll(h.paths.WorkDir(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	// THE HELPER SAYS WHAT THE CASE WRITES, and hears nothing.
+	// THE HELPER SAYS WHAT THE CASE WRITES, AND ENDS WITH ITS INPUT, as the
+	// box's does. Ended by the pipe's end alone, one that opened the pipe after
+	// the case had closed it waited on it for good, and the probe's cleanup for
+	// the error stream it held.
 	words, helper := filepath.Join(dir, "words"), filepath.Join(dir, "notehelper")
 	if err := syscall.Mkfifo(words, 0o600); err != nil {
 		t.Fatal(err)
@@ -55,13 +58,11 @@ func holdCopilot(t *testing.T, turnCap int) *copilotHeld {
 			t.Fatal(err)
 		}
 	}
-	writeHostProgram(t, helper, []byte("#!/bin/sh\nexec cat '"+words+"'\n"), 0o700)
+	t.Cleanup(func() { _ = pipe.Close() })
+	writeHostProgram(t, helper, []byte("#!/bin/sh\ncat '"+words+"' &\ncat > /dev/null\nkill $! 2> /dev/null\n"), 0o700)
 	hold := copilotHoldOf("http://127.0.0.1:1/hold", h.paths)
 	hold.Helper = helper
 	h.copilotProbe = startCopilotProbe(t, copilotExtensionSettings{URL: h.route.url, Cap: turnCap, Hold: hold})
-	// CLOSED BEFORE THE PROBE IS WAITED FOR: the helper holds its error stream
-	// until it reads the pipe's end.
-	t.Cleanup(func() { _ = pipe.Close() })
 	h.expect("joined")
 	h.expectArmed()
 	h.copilotProbe.send(map[string]any{"op": "tasks", "tasks": []any{copilotHeldShell}})

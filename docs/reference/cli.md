@@ -401,8 +401,9 @@ with nobody on its machine.
 Until the next try, its addresses say that the engine can't run, how often it
 failed and when it is tried again, and tell why to a token of the node's own that
 holds `admin` ([While a node's engine can't
-run](api-endpoints.md#while-a-nodes-engine-cant-run)). `ps` shows what answers
-there as `crewlet caretaker`. The log has each engine's error, and
+run](api-endpoints.md#while-a-nodes-engine-cant-run)). [The other nodes of its fleet
+say it too](../guides/fleet.md#a-node-whose-engine-cant-run). `ps` shows what answers
+for the node as `crewlet caretaker`. The log has each engine's error, and
 `engine_retry_scheduled` with the time of the next try.
 
 **The service counts as running meanwhile.** systemd and Docker see `crewlet run`,
@@ -1345,16 +1346,16 @@ bucket](../guides/backup.md#restoring-from-a-bucket).
 manifest must be present; every store copy, stream snapshot and (on `s3`)
 object must match the size and SHA-256 the backup recorded, read inside the
 backup directory only; the backup must be one this build can restore (a schema
-version, state log or manifest field it does not know is refused, naming the
-engine version that took it); the node's object store must be the backup's
-kind; its keyring must hold every key the backed-up node held, compared by id
-and a non-secret fingerprint; and its node id must be the backed-up node's,
-unless `-rename-node`. A refusal exits non-zero and says which file, field or
-setting.
+version, state log or manifest field only a newer build has is refused, naming
+the engine version that took it, and a state log this build has retired is left
+out); the node's object store must be the backup's kind; its keyring must hold
+every key the backed-up node held, compared by id and a non-secret fingerprint;
+and its node id must be the backed-up node's, unless `-rename-node`. A refusal
+exits non-zero and says which file, field or setting.
 
 **A node that already holds a company is refused**, naming its store files,
 the streams a forced restore would replace and an unfinished restore's marker,
-and listing every stream the backup does not name. `-force` replaces them: on
+and listing every stream it would not put back. `-force` replaces them: on
 the node's own broker every stream, on an external one the backup's streams
 and those named as this engine names its own, never others. On an external
 broker every node using those streams must be stopped first, and the restore
@@ -1480,7 +1481,7 @@ record the move ends with.
 - `-target` is an absolute path **on the engine's host** to the Tier A file every node will run with after the move: a regular file of at most 1 MiB, or a link to one. One that does not load is refused naming the settings at fault, never their values; `crewlet validate` on that host says what to change. Its `store.objects` block names the bucket, and its `${VAR}` references resolve from the engine's environment, so the bucket's credential never crosses the API.
 - Either pass is refused on a node whose memory could not keep its floors with both stores' buffers counted, and on a node running seats the seal and restores it keeps on the bucket, naming the shortfall and what to raise.
 - Without `-final` it runs a **copy pass** on a live fleet: every object a file names that the bucket lacks is read from the fleet's store, checked against its row and written to the bucket, as is every object a [derived](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names (which the engine would otherwise rebuild on every node) and one a [waiting harness memory](../concepts/object-store.md#named-by-a-jobs-record) names. Run it as often as you like; it copies only what is missing.
-- `-final` runs the pass that moves the fleet. Every node must be running with `-mode maintenance`, so no record naming a new file can be written meanwhile; it refuses while a node still runs seats, or is stopping with a run's results left to keep. It copies what is left, seals the NATS bucket so an unrestarted node can store nothing there, and moves the fleet's record to the bucket. It refuses while the node cannot read every row that may name a file (a data node running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot see](../concepts/object-store.md#what-a-build-cannot-see)): run it from a build that knows every log the fleet runs.
+- `-final` runs the pass that moves the fleet. Every node must be running with `-mode maintenance`, so no record naming a new file can be written meanwhile; it refuses while a node still runs seats, or is stopping with a run's results left to keep. It copies what is left, seals the NATS bucket so an unrestarted node can store nothing there, and moves the fleet's record to the bucket. It refuses while the node cannot read every row that may name a file (a data node running a state log this build does not, or this node's copy of the estate migrated by a newer build; [What a build cannot see](../concepts/object-store.md#what-a-build-cannot-see)), and says what settles that.
 
 It prints what the pass found: objects the files name, how many the bucket
 already held and how many were copied, the same for derived objects and for what
@@ -1876,7 +1877,7 @@ crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 | `-force` | Go although another node is away, the broker needs this one, or it wouldn't start again |
 | `-wait` | Go on until the node is back (`restart`) or drained (`drain`), printing what it does whenever that changes |
 
-With `-wait` the command fails where the node isn't back ten minutes after it went down, where its own machine stopped it, and where nothing has answered for ten minutes. A shorter silence is said and waited out, since the node asked may be the one that restarts.
+With `-wait` the command fails where the node's engine can't run, saying why, where the node isn't back ten minutes after it went down, where its own machine stopped it, and where nothing has answered for ten minutes. A shorter silence is said and waited out, since the node asked may be the one that restarts.
 
 ## `crewlet fleet broker`
 
