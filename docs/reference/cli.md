@@ -1349,16 +1349,16 @@ bucket](../guides/backup.md#restoring-from-a-bucket).
 manifest must be present; every store copy, stream snapshot and (on `s3`)
 object must match the size and SHA-256 the backup recorded, read inside the
 backup directory only; the backup must be one this build can restore (a schema
-version, state log or manifest field only a newer build has is refused, naming
-the engine version that took it, and a state log this build has retired is left
-out); the node's object store must be the backup's kind; its keyring must hold
-every key the backed-up node held, compared by id and a non-secret fingerprint;
-and its node id must be the backed-up node's, unless `-rename-node`. A refusal
-exits non-zero and says which file, field or setting.
+version, state log or manifest field it does not know is refused, naming the
+engine version that took it); the node's object store must be the backup's
+kind; its keyring must hold every key the backed-up node held, compared by id
+and a non-secret fingerprint; and its node id must be the backed-up node's,
+unless `-rename-node`. A refusal exits non-zero and says which file, field or
+setting.
 
 **A node that already holds a company is refused**, naming its store files,
 the streams a forced restore would replace and an unfinished restore's marker,
-and listing every stream it would not put back. `-force` replaces them: on
+and listing every stream the backup does not name. `-force` replaces them: on
 the node's own broker every stream, on an external one the backup's streams
 and those named as this engine names its own, never others. On an external
 broker every node using those streams must be stopped first, and the restore

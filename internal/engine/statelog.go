@@ -3904,18 +3904,24 @@ func stampSnapshot(row *coord.NodePositions, held *snapshotHeld) {
 	if !held.Have {
 		return
 	}
-	// An artefact naming other domains than this node runs stamps nothing:
-	// [statelog.Offer.Usable] refuses it wholesale, one short or one over (a
-	// log retired since, or a newer build's), so stamping the rest would let
-	// the trim count a donor that can never hand over and trim past what no
-	// joiner could replay.
-	if !maps.EqualFunc(row.Domains, held.Manifest.Domains,
-		func(coord.DomainPosition, statelog.DomainPosition) bool { return true }) {
-		return
+	// A short artefact stamps nothing: [statelog.Offer.Usable] refuses
+	// wholesale one that lacks a domain the recipient registers, so stamping
+	// the domains it covers would let the trim count a donor that can never
+	// hand over and trim past what no joiner could replay.
+	for name := range row.Domains {
+		if _, covered := held.Manifest.Domains[name]; !covered {
+			return
+		}
 	}
 	row.SnapshotBytes = held.Manifest.Bytes
 	for name, at := range held.Manifest.Domains {
-		pos := row.Domains[name]
+		// Only a domain this node runs: an artefact from another build can
+		// name one this build does not register, which the trim would read
+		// as a node holding that log back at zero.
+		pos, runs := row.Domains[name]
+		if !runs {
+			continue
+		}
 		pos.SnapshotSeq = at.Seq
 		pos.SnapshotGeneration = at.Generation
 		pos.SnapshotAt = held.Manifest.TakenAt.UTC()

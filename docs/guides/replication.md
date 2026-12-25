@@ -1056,10 +1056,9 @@ The decision is [ADR-0020](https://github.com/crewlet/crewlet/blob/main/adr/0020
    [Retention](retention.md). An artefact's manifest names a position per
    domain, and a joiner refuses one that names no position for a domain **it
    runs**, because a checkpoint for a domain the file has no rows for is worse
-   than no artefact at all. That is why adding or retiring a domain is a
-   coordinated upgrade: see
-   [Running a fleet](fleet.md#draining-and-rolling-upgrades), and
-   [above](#adopting-a-peers-copy) for the other direction.
+   than no artefact at all. That is why adding a domain is a coordinated
+   upgrade (see [Running a fleet](fleet.md#draining-and-rolling-upgrades), and
+   [above](#adopting-a-peers-copy) for the other direction).
 
 ### How the byte ceilings are sized
 
