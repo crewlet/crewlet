@@ -74,6 +74,7 @@ func (a *attachment) supersede(d delivery) {
 		again := d.sameMessage(delivery{seq: r.seq})
 		if again {
 			r.msg.CameAgain()
+			a.cameLate(r, d.msg)
 		}
 		return again
 	})

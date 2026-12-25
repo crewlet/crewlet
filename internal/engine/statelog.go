@@ -1315,7 +1315,7 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 		// [endsStale] ([stateLog.servedHealth]), or every read would queue
 		// on a broker round trip. Under [stateLog.run], since the closure
 		// outlives the boot context. An error is a readiness nobody could
-		// read (`broker_unreachable`); an unrefreshed floor is an aged one
+		// read ([statelog.UnreadRefusal]); an unrefreshed floor is an aged one
 		// (`floor_unknown`).
 		Health: func() (statelog.Health, error) {
 			return s.servedHealth(s.run, running)
@@ -1831,7 +1831,7 @@ func (s *stateLog) Established(ctx context.Context, strict bool) (bool, statelog
 	})
 	for _, read := range s.readHealths(ctx, gating) {
 		if read.err != nil {
-			return false, statelog.RefuseBrokerUnreachable
+			return false, statelog.UnreadRefusal(read.err)
 		}
 		if ok, refusal := read.health.Established(strict); !ok {
 			return false, refusal
@@ -2007,7 +2007,7 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	if running.evicted != nil {
 		evicted, err := running.evicted(ctx)
 		if err != nil {
-			return health, err
+			return health, fmt.Errorf("%w: %w", statelog.ErrStoreUnreadable, err)
 		}
 		health.Evicted = evicted
 	}

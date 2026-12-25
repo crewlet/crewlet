@@ -1243,7 +1243,10 @@ pause TTL passes (`role.sandbox.pause_ttl_seconds`, else
 `providers.sandbox.default_pause_ttl_seconds`, 1800 seconds unless set), and
 the kept boxes' budget, `providers.sandbox.local.kept_boxes_max_bytes` (32 GiB unless
 set, 0 to keep none), which the parked runs' boxes share: a park evicts kept
-boxes to fit, never the parked one. The default assumes a box volume of at least 64 GiB: room for the kept
+boxes to fit, never the parked one. In an outage of the coordination
+store, the executor log or the object store, kept boxes may pass the default until
+5 GiB of the disk are left, and never a budget you set, which then costs the longest
+idle boxes ([A box sealed to move](../concepts/code-sandbox.md#a-box-sealed-to-move)). The default assumes a box volume of at least 64 GiB: room for the kept
 boxes beside a few working boxes of the largest measured size (a Go build's box
 held 4.08 GB at its turn's end). A container box's writable layer counts toward
 the budget but lives on the container runtime's own disk, so size that one too.
@@ -1530,7 +1533,7 @@ logged as `sandbox_reading_dropped` with what it held, and that run's
 collection reads its event stream
 from the first byte, as it would with no reading: slower, never wrong. A
 capped run's reading goes last, demoted to its turn cap's count, which is never
-let go: it is charged about 76 bytes a step or request it counted on a base of
+let go: it is charged about 76 bytes a step it counted on a base of
 about 68 KB, so below a cap of about 162 000 a count is charged less than a typical
 reading. Counts alone past the budget raise `reading_counts_over_budget`: give
 the node more memory, or lower the caps.
@@ -2952,6 +2955,12 @@ itself, counted in `crewlet.broker.peer.refusals` and logged as
 so the broker's copy would be the same event at a rate a peer chooses. The
 dialling side keeps its level: a member failing to join a peer
 (`Route Error 'Authorization Violation'`) is this node's own problem.
+
+A server that can't be reached (`Error trying to connect to route`) is a warning, since one
+is away whenever it restarts or somebody stops it. The others dial it every second and each
+connection says so at its first try, then about once an hour. Whether a server that is away
+should be running is what the
+[`node_gone` alarm](fleet.md#a-node-that-should-run-and-doesnt) says.
 
 The broker's **own debug output is a separate switch**, `stream.debug`, off by
 default:

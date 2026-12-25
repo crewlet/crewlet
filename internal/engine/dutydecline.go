@@ -67,6 +67,8 @@ type declineReason struct {
 	// level is the level of the `_declined` line, and resumed of the
 	// `_resumed` line.
 	level, resumed slog.Level
+	// brief is a copy's reason in one clause, for `trim_blocked`.
+	brief string
 	// detail and resumedDetail are the two lines' details.
 	detail, resumedDetail string
 	// again is how soon a turn declined for a reason that clears by itself
@@ -90,6 +92,7 @@ func copyDeclineReason(ctx context.Context, of declinable,
 	return declineReason{
 		key: "copy:" + domain, attrs: []any{"domain", domain},
 		level: slog.LevelWarn, resumed: slog.LevelInfo,
+		brief: fmt.Sprintf("this node's copy of the %s log is out of service, so it does not run %s", domain, of.duty),
 		detail: fmt.Sprintf("this node's copy of %s is out of service, so it does "+
 			"not hold %s — %s; it gives the duty back if it holds it, a node whose "+
 			"copies serve takes it at its next tick, and this node takes it again "+

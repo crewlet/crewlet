@@ -327,6 +327,79 @@ func TestFailedMailComesBackAfterALinkBreaksWithItsReturn(t *testing.T) {
 	}
 }
 
+// MAIL LOST ON ITS FIRST WAY TO A NODE COMES BACK, minutes ahead of its ack window, on the
+// seat's inbox as on its lane: the broker counts it as the node's before it writes it to
+// the link, and the link breaks with it. The other of the two is led at the seat's own
+// member, so its reads are answered throughout.
+//
+// Mutation: look for nothing, and the message waits out its ack window, half an hour.
+func TestMailLostOnItsFirstWayComesBackAfterALinkBreaks(t *testing.T) {
+	for name, priority := range map[string]bool{"on the inbox": false, "on the lane": true} {
+		t.Run(name, func(t *testing.T) { comesBackAfterItsFirstWay(t, priority) })
+	}
+}
+
+func comesBackAfterItsFirstWay(t *testing.T, priority bool) {
+	c := StartPartitionableCluster(t, 3, js.Config{})
+	q, ctx := c.Client(t, 0), t.Context()
+	seat := uuid.New() // Only a seat's own inbox carries a lane, and has one reader.
+	topic, group := topics.AgentInbox(seat), topics.AgentInboxGroup(seat)
+	running, end, got := make(chan struct{}), make(chan struct{}), make(chan struct{}, 8)
+	first := true
+	if err := q.SubscribeBatch(ctx, topic, group, func(context.Context, []*events.Event) queue.Result {
+		if first {
+			first = false
+			close(running)
+			<-end
+			return queue.Ack()
+		}
+		got <- struct{}{}
+		return queue.Ack()
+	}, nil, nil); err != nil {
+		t.Fatalf("SubscribeBatch: %v", err)
+	}
+	endTurn := sync.OnceFunc(func() { close(end) })
+	t.Cleanup(endTurn)
+	const leader = 1
+	nc, err := c.Servers[leader].Conn()
+	if err != nil {
+		t.Fatalf("conn: %v", err)
+	}
+	t.Cleanup(nc.Close)
+
+	// THE MESSAGE WAITS BEHIND A TURN until the link loses what its leader sends, so the
+	// read that is given it is the first one after.
+	if err := q.Publish(ctx, topic, events.New(handedBack{N: 1}, events.TraceContext{})); err != nil {
+		t.Fatalf("publish the first message: %v", err)
+	}
+	<-running
+	away, near := topic, topics.AgentInboxLane(topic)
+	mail := events.New(handedBack{N: 2}, events.TraceContext{})
+	if priority {
+		away, near = near, away
+		mail.Payload = map[string]any{queue.PriorityField: true}
+	}
+	ledBy(t, nc, near, c.Configs[0].ServerName)
+	stream, consumer := ledBy(t, nc, away, c.Configs[leader].ServerName)
+	if err := q.Publish(ctx, topic, mail); err != nil {
+		t.Fatalf("publish the second message: %v", err)
+	}
+	lost := c.Lose(t, leader, 0)
+	endTurn()
+	retry(t, "the message to be lost on its way", func() error {
+		if !lost("$JS.ACK." + stream + "." + consumer + ".1.") {
+			return errors.New("the leader has given it to no read yet")
+		}
+		return nil
+	})
+	c.Reconnect(t, 0, leader)
+	select {
+	case <-got:
+	case <-time.After(time.Minute): //fixedwait:liveness
+		t.Fatal("the message had not run within a minute of the link's return: the broker still holds it as this node's")
+	}
+}
+
 // ledBy hands the lead of the consumer reading topic to the member name, and answers its
 // stream and its own name.
 func ledBy(t *testing.T, nc *nats.Conn, topic, name string) (stream, consumer string) {

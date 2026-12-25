@@ -93,8 +93,13 @@ var alarmMeaning = map[Kind]string{
 		"days' log, where each node keeps its own copy, only a node with such rows " +
 		"does. A node that also stopped " +
 		"applying the log raises `log_stopped` instead.",
-	KindReadRefusals: "Reads are being refused for something other than " +
-		"ordinary lag, and have been for longer than a heartbeat. A read refused " +
+	KindReadRefusals: "Reads of a log at one level have been refused for something " +
+		"other than ordinary lag, the first and the last more than a heartbeat apart, " +
+		"and none was served in between. The detail says since when, how many and with " +
+		"which code. It clears at the next such read served, or an hour after the last " +
+		"refused one, when nobody reads any more: that is not a repair. A read of " +
+		"something else does not clear reads refused over a record the node cannot " +
+		"decode. A read refused " +
 		"over what `log_stopped` or `log_truncated` judges is not counted, whether " +
 		"that alarm is raised or holds off.",
 	KindBarrierSlow: "The read barrier (the append every linearizable read " +
@@ -114,7 +119,10 @@ var alarmMeaning = map[Kind]string{
 		"log, leading with the one whose backup is missing or oldest, and a " +
 		"log it names whose trim the backup term is holding past its replay " +
 		"window raises no `trim_blocked` of its own.",
-	KindTrimBlocked: "A log's trim has been blocked for longer than its " +
+	KindTrimBlocked: "A log's trim has not run, or has run without removing " +
+		"what it may remove, for " + spoken(TrimStuckAfter) + " (five ticks) as far as this node has " +
+		"seen, and the line says why this node does not run it. Or the trim " +
+		"has been blocked for longer than its " +
 		"`min_age` replay window plus one trim tick, and the log is keeping " +
 		"records older than that window, so it is holding what a working trim " +
 		"would have removed and growing toward its ceiling. One alarm names " +
@@ -274,12 +282,18 @@ var alarmMeaning = map[Kind]string{
 		"has turned away every report its box made for a whole check interval (two hours unless set otherwise), so " +
 		"its agent has not been asked whether to go on. It names how many and the seat longest without a report " +
 		"taken, and clears when a report is taken and when the run ends, which it does after three intervals.",
+	KindSealedBoxWaits: "A conversation of an agent on this node has waited more than " + spoken(SealedBoxAlarm) +
+		" for the box its last turn left, sealed to move, because something its restore needs does not answer, the " +
+		"object store and the node that keeps the box among them. Its messages wait and the agent's other conversations go on. Or a box that " +
+		"has to make room, past the node's kept-box budget or on a disk short of space, has waited that long to be sealed. " +
+		"It names how many of either wait, the seat of the first and what failed last, and clears when none has " +
+		"waited that long.",
 	KindSpendUnread: "A launch this node's event log keeps from the last " + spoken(SpendUnreadWindow) +
 		" spent tokens Crewlet could not read whole: none of them (`unknown`, counted as zero) or only " +
 		"part (`cut`, counted as a lower bound). " + types.SpendUnreadWords +
 		" It names how many of each kind and the newest one's seat, harness release and reason, and clears " +
 		spoken(SpendUnreadWindow) + " after the newest.",
-	KindReadingCountsOver: "The step or request counts of this node's capped runs, each kept while its run " +
+	KindReadingCountsOver: "The step counts of this node's capped runs, each kept while its run " +
 		"works, hold more than the budget the node sizes for its readings of its runs. It names " +
 		"how many, what they hold and the budget, and clears once they fit.",
 	KindStreamCopyShort: "This node's embedded broker has held fewer messages of a stream than " +

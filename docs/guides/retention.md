@@ -87,7 +87,7 @@ channel. The full alarm list is in [Alarms](../reference/alarms.md).
 **An alarm is one per kind, however many logs it stands on.** A condition that
 is a property of a log (`log_stopped`, `log_truncated`, `log_headroom`,
 `log_ceiling_short`, `backup_age`, `trim_blocked`, `deferred_old`, `floor_unknown`,
-`feed_dead_lettered`, `census_drift`) lists every log
+`read_refusals`, `feed_dead_lettered`, `census_drift`) lists every log
 it stands on in its `domains`, each with its own measurement; a measurement in
 the same words on several logs no term holds is given once, naming them. So four
 held logs are one `trim_blocked` on the health count, the gauge and the
@@ -217,8 +217,8 @@ sits at position zero). `crewlet retention status` shows the block and its term
 from the first tick. The node holding the trim logs it once, both at `WARN`:
 `retention_trim_blocked` when a block starts or its term changes, and
 `retention_trim_unblocked` when the trim advances again, carrying how long it
-was blocked. The **`trim_blocked` alarm** is quieter, and fires only when both
-hold:
+was blocked. The **`trim_blocked` alarm** is quieter, and fires on a blocked trim
+only when both hold:
 
 - the trim has been blocked longer than `min_age` **plus one trim tick**
   (fifteen minutes). `min_age` is what the configuration already holds every
@@ -236,10 +236,27 @@ hold:
   read, every record the log holds counts once the first of them is older than
   `min_age`.
 
-Its detail names the log, the blocking term and up to how many records it keeps:
-exactly that many on a strict log, at most that many on a compacted one (the
-usage log), whose superseded records are already gone. The
-term's row in `crewlet retention status` says what it has and wants.
+A trim that does **not run** raises the same alarm whatever its last row said,
+after 75 minutes (five ticks). A node that dies while it holds the trim leaves a
+45-minute lease, and another takes over up to a tick later, so an hour without a
+run is an ordinary handover. The trim runs on a data node whose copies of every
+log it decides from are in service, so one log's copy out of service on every
+data node stops it on **all** logs. Each node counts from when it first saw the
+log's published row as it is now, on its own clock: a fleet that was off for a
+night raises nothing at its start, and a node that restarts more often than that
+never raises it. While the row can't be read only `floor_unknown` speaks, and the
+count starts again after such an outage.
+
+The line says when the trim last ran and on which node, and why this node does
+not run it: which log's copy is out of service here, which node holds the trim
+instead (look there), or what failed. A trim that runs while the broker refuses
+every purge is raised after the same time. In maintenance mode the trim is meant
+to stand still, and such a node raises no alarm for it.
+
+For a trim that a term holds, the detail names the log, the blocking term and up
+to how many records it keeps: exactly that many on a strict log, at most that
+many on a compacted one (the usage log), whose superseded records are already
+gone. The term's row in `crewlet retention status` says what it has and wants.
 
 ### `min_age` is a floor on trimming, and therefore a *lower bound* on retention
 
@@ -1062,7 +1079,7 @@ A node in either maintenance mode **keeps its presence lease** (`crewlet fleet b
 - The operator's MCP endpoint serves none of the tracker's, knowledge base's or chat's room tools, reads included.
 - Kept, because they append to no state log: knowledge search and answers, the coordination store's gestures (pausing and resuming a seat, steering a running turn, answering a parked run), a backup somebody asks for (the node's own [schedule](backup.md#every-data-node-backs-itself-up) takes none) and, on Chatlet, a person's own read state (`mark_chat_read`).
 - Not served: the purge route, a project file's upload and removal, chat's erase, prune and horizon routes. The chart's projects and containers and the repositories `code.repos` declares apply at the next normal boot. A data node answers "not here" to writes a normal-mode stateless node routes to it.
-- Reads are served (a project file's download too) at every level but `linearizable`, which appends a barrier and is refused [`maintenance`](consistency.md#the-fifteen-refusals).
+- Reads are served (a project file's download too) at every level but `linearizable`, which appends a barrier and is refused [`maintenance`](consistency.md#the-refusals).
 - Operator gestures that append a record are refused: eviction and readmission answer `409 not_publishing`, a reanchor `409 reanchor_refused` naming the mode. A window needs none (a participant that won't acknowledge is excluded from the operation, not evicted), and each would move the usage being measured.
 
 A company revision **activated during the window** is applied (the node serves the new epoch's reads and reports `ok`) but starts nothing the mode keeps off: no inbound edge (no webhook or chat message routed to a seat) and no scheduler (a schedule it adds fires from the next normal boot).
@@ -1538,7 +1555,7 @@ The numbers here are of three kinds:
 ## See also
 
 - **[Replication](replication.md)**: the two regimes, the write outcomes, what the design does not promise.
-- **[Read consistency](consistency.md)**: what a full log costs, the fifteen read refusals, every write refusal.
+- **[Read consistency](consistency.md)**: what a full log costs, every read and write refusal.
 - **[Backups & restore](backup.md)**: the artefact and the runbook.
 - **[CLI reference](../reference/cli.md#crewlet-retention)**: every verb's flags and refusals.
 - **[Alarms](../reference/alarms.md)**: every condition and its remedy.

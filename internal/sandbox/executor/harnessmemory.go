@@ -670,7 +670,7 @@ var harnessMemory = map[string]memoryStore{
 			toolname.CodeCheckout + ", ADR-0093, moved by autoMemoryDirectory, CLAUDE_COWORK_MEMORY_PATH_OVERRIDE " +
 			"and CLAUDE_CODE_REMOTE_MEMORY_DIR as testdata/claudememorydir/measured.jsonl records; the agent " +
 			"memories under the configuration, remote and start directories, measured the same way), the " +
-			"index's `- [Title](file.md)` lines and the loader's 200 lines and 25,000 characters. Three " +
+			"index's `- [Title](file.md)` lines and the loader's 200 lines and 25,000 characters. Four " +
 			"passes of its own: the selector (selectRelevantMemories), which runs where Anthropic's flag " +
 			"tengu_moth_copse or CLAUDE_MEMORY_STORES is set, a request no result, per-model usage, cost " +
 			"or session total counts; the dream pass (autoDream), which refuses every SDK entrypoint, and " +
@@ -679,8 +679,12 @@ var harnessMemory = map[string]memoryStore{
 			"(CLAUDE_CODE_REMOTE, which the wrapper unsets) mounts it: with CLAUDE_CODE_POST_TURN_MEMORY " +
 			"and its config set, a seat's own server named memory listing memory_write, with or without " +
 			"the hosted server's x-mcp-server-id, was connected and the pass still found no write tool " +
-			"(measured); an account's connectors are named claude.ai, never memory. Either of the last " +
-			"two runs by itself, unmarked, if a later release opens it, since the script reads a release " +
+			"(measured); an account's connectors are named claude.ai, never memory; and the memory " +
+			"extraction, where Anthropic's flags tengu_passport_quail and tengu_slate_thimble are both set, " +
+			"once a run has answered: its first request is in the result, the rest in the session's saved " +
+			"totals alone (claudeEvents.runSpend), and none is a step (measured, 2.1.358: " +
+			"testdata/claude/2.1.358/extraction). Either of the dream and post-turn passes " +
+			"runs by itself, unmarked, if a later release opens it, since the script reads a release " +
 			"past 2.1.330 as 2.1.330"},
 	CodexName: {State: memoryOff,
 		Pins: []memoryPin{{Setting: "features.memories", Value: "false", Layer: layerCLIFlag,

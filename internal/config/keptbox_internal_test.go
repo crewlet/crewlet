@@ -41,6 +41,17 @@ func TestTheKeptBoxBudgetIsHeldToItsRange(t *testing.T) {
 			}
 		})
 	}
+	// THE DEFAULT WRITTEN DOWN IS A BUDGET SOMEBODY SET, which an outage never passes; none
+	// set is bounded by the disk alone then.
+	written := &LocalSandbox{KeptBoxesMaxBytes: new(DefaultKeptBoxesMaxBytes)}
+	if got := written.KeptBoxesOutageBudget(); got == nil || *got != DefaultKeptBoxesMaxBytes {
+		t.Errorf("a budget set to the default is %v in an outage, want the same", got)
+	}
+	for name, unset := range map[string]*LocalSandbox{"unset": {}, "no local block": nil} {
+		if got := unset.KeptBoxesOutageBudget(); got != nil {
+			t.Errorf("%s: the budget is %d in an outage, want none", name, *got)
+		}
+	}
 	if got := (*LocalSandbox)(nil).KeptBoxesBudget(); got != DefaultKeptBoxesMaxBytes {
 		t.Errorf("a company with no local block keeps %d bytes, want the default", got)
 	}

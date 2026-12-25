@@ -2,8 +2,8 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
-	"slices"
 	"sort"
 	"time"
 
@@ -119,6 +119,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// [retention.measureRates] for why a report never searches a log.
 		d.BytesPerDay = r.rateOf(name)
 		d.FloorState = statelog.TrimFloorNoneAtGeneration
+		d.TrimStuck = r.trims.stuck(name)
 		floor, published, floorErr := read.row(name)
 		if floorErr != nil {
 			d.FloorState = statelog.TrimFloorUnreadable
@@ -139,6 +140,15 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			// report, except on a log each node re-anchors for itself.
 			d.TrimFloor = floor.Floor
 			d.BlockedSince = floor.BlockedSince
+			if !floor.UnpurgedSince.IsZero() {
+				// TO THE LAST TICK, never to now: nothing was tried since.
+				d.TrimStuck.Owed = floor.At.Sub(floor.UnpurgedSince)
+				d.TrimStuck.Last, d.TrimStuck.By = floor.At, floor.By
+				if floor.By != r.nodeID && d.TrimStuck.Idle <= statelog.TrimStuckAfter {
+					// It runs, so why this node does not run it is no reason.
+					d.TrimStuck.Why = fmt.Sprintf("node %s was refused, so its own alarm and log say why", floor.By)
+				}
+			}
 			d.Decision = decisionOf(floor)
 			d.FloorState = statelog.TrimFloorPublished
 		}
@@ -149,7 +159,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		if healthErr != nil {
 			// THE PROBE'S OWN ANSWER to a health nobody could read.
 			d.NotReady = &statelog.DomainRefusal{
-				Code:   string(statelog.RefuseBrokerUnreachable),
+				Code:   string(statelog.UnreadRefusal(healthErr)),
 				Detail: healthErr.Error(),
 			}
 		} else {
@@ -198,7 +208,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			applyLag = max(applyLag, applyLagOf(health,
 				running.runner.Drain(), running.progress.frozenFor(now)))
 		}
-		r.deferral(&d, running, now)
+		r.remembered(&d, running, now)
 		// THE HEARTBEAT'S OBSERVATION OF THIS LOG'S FLOOR, read back rather
 		// than taken, because its age is an interval between observations —
 		// one taken per poll would make it whatever the poll rate is.
@@ -312,20 +322,22 @@ func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
 	return present, upTo
 }
 
-// deferral fills one log's held record: the oldest this node's applier retains
-// and cannot decode, and how long it has been held.
+// remembered fills what this process's own memory holds of one log: its run of
+// refused reads ([statelog.Reader.RefusedRun]), and the oldest record its applier
+// retains and cannot decode, with how long it has been held.
 //
-// THE MEASURED AGE, from the two facts the copy's judgement reads (the applier
-// holding an undecodable record NOW, the heartbeat's first sighting of it)
-// through the one arithmetic both share ([statelog.DeferredSince.Age]); the
-// grace never stands in for the age, or a rule past the grace would compare it
-// with itself and never fire. NOTHING HERE READS COORDINATION: both facts are
-// this process's memory, so a blip neither clears a firing alarm nor hides a
-// new one. PER LOG, and EVERY log's whatever it declares about seat admission:
-// a deferral past the grace takes that log's copy out of service only
-// ([stateLog.judgeCopy], ADR-0079).
-func (r *retention) deferral(d *statelog.DomainInputs, running *runningLog,
+// THE RECORD'S MEASURED AGE, from the two facts the copy's judgement reads
+// (what the applier holds NOW, the heartbeat's first sighting of it) through
+// the one arithmetic both share ([statelog.DeferredSince.Age]), never the
+// grace, which a rule past it would compare with itself. NOTHING HERE READS
+// COORDINATION, so a blip neither clears an alarm nor hides one. EVERY log's,
+// gating seats or not: each copy is judged alone ([stateLog.judgeCopy]).
+func (r *retention) remembered(d *statelog.DomainInputs, running *runningLog,
 	now time.Time) {
+
+	if running.reader != nil {
+		d.Refused = running.reader.RefusedRun(now)
+	}
 
 	record, holding := running.runner.Deferred()
 	if !holding {
@@ -727,19 +739,6 @@ func (r *retention) observed(out *statelog.Reading, window []metrics.Snapshot) {
 			out.RecordsMalformed += int(snapshot.Total)
 		case metrics.TrackerFeedUnreadable:
 			out.FeedUnreadable += int(snapshot.Total)
-		case metrics.StatelogReadRefusals:
-			// ANY REFUSAL AT ALL IS ONE, and the alarm's own
-			// condition is a DURATION rather than a count — so what
-			// this contributes is "there are refusals", and the
-			// tracker beside it is what turns that into how long
-			// they have been going on.
-			//
-			// NOT ONE ANOTHER ALARM NAMES, decided as the read was refused
-			// ([statelog.Runner.NamedBy]): judged against the log's state now,
-			// a day's refusals would raise this alarm when that stop ends.
-			if snapshot.Total > 0 && !refusalIsOrdinaryLag(snapshot) && !refusalIsNamed(snapshot) {
-				out.RefusalsSince = max(out.RefusalsSince, statelog.RefusalAlarmFloor)
-			}
 		}
 	}
 }
@@ -835,21 +834,4 @@ func (r *retention) census(running []*runningLog) map[string]logCensus {
 // caller could spell differently from the budget it is compared with.
 func p95Duration(s metrics.Snapshot) time.Duration {
 	return time.Duration(s.Quantile(0.95) * float64(time.Millisecond))
-}
-
-// refusalIsOrdinaryLag reports whether a refusal series is one a caller only
-// has to wait out.
-//
-// FROM THE CODE'S OWN CLASSIFICATION rather than from a list written here: the
-// alarm exists to separate a fault from a wait, and a second list of which
-// codes are waits is a second answer that drifts from the first. The names
-// come off the series' own attribute, which is what the recorder wrote.
-func refusalIsOrdinaryLag(s metrics.Snapshot) bool {
-	code := statelog.ReadRefusal(s.Attrs["code"])
-	return code == statelog.RefuseBehind || code == statelog.RefuseTooStale
-}
-
-// refusalIsNamed reports whether another alarm said why these reads were refused.
-func refusalIsNamed(s metrics.Snapshot) bool {
-	return slices.Contains(statelog.Kinds(), statelog.Kind(s.Attrs["alarm"]))
 }

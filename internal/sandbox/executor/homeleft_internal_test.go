@@ -443,7 +443,7 @@ func TestADirectoryARunLeftWhereOpenCodesPointIsReadBreaksNoRead(t *testing.T) {
 	t.Parallel()
 	p := Paths{Home: t.TempDir()}
 	leftDir(t, p.OpenCodePoint())
-	script := openCodePointScript(p, p.OpenCodePoint(), "")
+	script := openCodePointScript(p, p.OpenCodePoint(), "", openCodePointTimes())
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	cmd := exec.Command(sh, "-c", script)
 	cmd.Dir, cmd.Env = p.Home, []string{"HOME=" + p.Home, "PATH=/usr/bin:/bin"}
@@ -451,7 +451,7 @@ func TestADirectoryARunLeftWhereOpenCodesPointIsReadBreaksNoRead(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the read failed on what the run left: %v\n%s", err, out)
 	}
-	if !strings.Contains(string(out), "status models") {
+	if !strings.Contains(string(out), "status plugins") {
 		t.Errorf("the read asked nothing past what the run left:\n%s", out)
 	}
 }

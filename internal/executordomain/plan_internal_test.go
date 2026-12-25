@@ -263,8 +263,8 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 		// with its session; a seat's, oldest first, for its budget; every one
 		// past its age, oldest first.
 		"a turn's box archive":            seek(archiveKey, boxArchiveStatement, seat, turn),
-		"a turn's box archive taken":      seek(archiveKey, takeArchiveStatement, "taker", 1, seat, turn, "k1"),
-		"a turn's box archive released":   seek(archiveKey, releaseArchiveStatement, seat, turn, "k1"),
+		"a turn's box archive taken":      seek(archiveKey, takeArchiveStatement, "taker", 1, 1, seat, turn, "k1"),
+		"a turn's box archive released":   seek(archiveKey, releaseArchiveStatement, seat, turn, "k1", "taker"),
 		"a turn's box archive dropped":    seek(archiveKey, turnArchiveStatement, seat, turn),
 		"a seat's box archives by size":   inOrder(archiveMadeIdx, seatArchivesOldestStatement, seat),
 		"the box archives past their age": inOrder(archiveAgedIdx, agedBoxArchivesStatement, 1, 10),

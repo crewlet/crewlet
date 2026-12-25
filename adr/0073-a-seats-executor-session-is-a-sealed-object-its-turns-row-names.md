@@ -836,8 +836,9 @@
   - `internal/sandbox/executor.TestAnOpenCodeSessionWithNoReplySinceItsCompactionIsUnanchored`
   - `internal/sandbox/executor.TestAFileAfterTheReplyMarksTheCount`
   - `internal/sandbox/executor.TestAnOpenCodeCountNamesItsReplysProvider`
-  - `internal/sandbox/executor.TestAReleaseOutsideTheSetIsNoCount`
-  - `internal/sandbox/executor.TestTheOpenCodeSetIsTheReleasesProbed`
+  - `internal/sandbox/executor.TestAnOpenCodeBelowTheFloorIsNoCount`
+  - `internal/sandbox/executor.TestAFormThisBuildDoesNotKnowIsNoCount`
+  - `internal/sandbox/executor.TestALaterOpenCodesSessionIsCountedByItsForm`
   - `internal/sandbox/executor.TestTheOpenCodeCountHoldsNoStringOfAnExport`
   - `internal/sandbox/executor.TestAnOpenCodeCopyIsReadOffTheExportItsJobLeft`
   - `internal/sandbox.TestTheCollectionReadsAnOpenCodeCopyItsJobEndedItself`
@@ -864,7 +865,7 @@
   - `internal/sandbox/executor.TestTheShareHoldsBackFifteenHundredths`
   - `internal/sandbox/executor.TestTheLimitIsTheSmallerOfInputAndContext`
   - `internal/sandbox/executor.TestANativeCompactionOrContextManagementIsNoPoint`
-  - `internal/sandbox/executor.TestABoxOfAnotherReleaseThanTheWritersIsNoPoint`
+  - `internal/sandbox/executor.TestABoxsPointIsReadWhereItContinuesTheWritersSession`
   - `internal/agent/runner.TestTheGuardOfASummarizedHandoffArmsNothing`
   - `internal/agent/runner.TestAnOpenCodeRestartInTheJobVoidsWhatItsBriefToldHeld`
   - `internal/sandbox.TestAFreshLaunchKeepsItsTaskLead`
@@ -950,7 +951,7 @@
   - `internal/sandbox/executor.TestACallTheLogCannotStateMakesItsClassWild`
   - `internal/sandbox/executor.TestAPartMatchingTwoClassesCountsForNeither`
   - `internal/sandbox/executor.TestOnlyAPartOpenCodeHandsItsModelVerbatimCounts`
-  - `internal/sandbox/executor.TestAnOpenCodeReadingReadsOnlyReleasesItWasMeasuredOn`
+  - `internal/sandbox/executor.TestAnOpenCodeReadingReadsOneReleasesOwnSession`
   - `internal/sandbox/executor.TestAReadingHoldsNoMessage`
   - `internal/agent/runner.TestAnOpenCodeCallIsKeyedByItsPlaceInItsLog`
   - `internal/sandbox/executor.TestAnOpenCodeSaveIsExportedBesideItsServerToItsTakersOwnPath`
@@ -5532,12 +5533,13 @@ whole, a provider or a compaction's id or status that does not read, a job
 whose harness did not end its own run, whose export may lack what its copy
 holds) and `release`.
 
-**The set.** The count is read only for a session that release wrote
-(`openCodeCountRead`): a set, never a range, since any release may move a rule
-the count rests on (earlier OpenCode 2 releases moved the share of the window
-held back and how a model's limits combine), and a release
-joins it only once it has been read and probed the same way, the procedure
-the set's own doc states.
+**The releases.** The count is read of a session 2.3.2 or any later release
+wrote (`openCodeReads`), by its form: a kind of message, a compaction's status
+or a usage this build does not know is `unread`. A rule moved in OpenCode's own
+code leaves no form (earlier OpenCode 2 releases moved the share of the window
+held back and how a model's limits combine). The daily check of its newest
+release holds that a count and a point are read and that a session of a few
+lines counts as whole, never either figure against OpenCode's.
 
 **The identity, and the anchor beside the count.** Where an OpenCode session
 restarts is the id of its newest compaction message, whatever its status, the
@@ -5602,16 +5604,17 @@ Claude Code's.
 it and on its own on the own-copy and in-place branches: one exec in the box,
 under the run's own environment with `OPENCODE_CONFIG_CONTENT` unset (the
 run's script hands its server the engine's document in its place), the box's
-login imported first, `model.list` and `config.get` each answered into a file,
-the plugin folders listed. The point is decided by the box's release: the
+login imported first, one server started and, once its plugins have started,
+`model.list` and `config.get` each answered into a file, the plugin folders
+listed. The point is decided by the box's release: the
 model's limit (the smaller of its input and context limits), less a buffer
 the highest document sets below it (tokens, or a `"N%"` share), else less the
 larger of fifteen hundredths of it and 16,000 tokens once the limit is twice
 that.
 `compaction.auto: false` is a point never reached. No point, each a mark
-(`sandbox.PointMark`): a box release outside the set or other than the
-writer's (no pair has been measured; the writer is the kept capture's stamp,
-or for the copy continued in its box the release the job before's record
+(`sandbox.PointMark`): a box release below the floor, or one that does
+not continue the writer's session (the writer is the kept capture's stamp, or
+for the copy continued in its box the release the job before's record
 names beside its count, `count_release`, which a company that keeps no
 session has too), a plugin other than the engine's own, a
 provider's `contextManagement`, no model, a model the catalog does not list, a native
@@ -5837,13 +5840,9 @@ of 12 x (database + WAL) + 128 MiB (`sandbox.ErrSaveNoRoom`). A room not read
 refuses nothing. A final pack checks no room: refused, it would lose the job's
 newest state on an estimate.
 
-**Saved only on a release measured**: the set OpenCode's count is read on
-(`openCodeCountRead`). A save of a session whose record names another release
-is refused before its pack. Adding a release measures its saves too: a server
-importing at size beside standalone probes and exports, a standalone call
-beside a proxy that never answers, the export's peak within the need, and an
-export holding a compaction, imported, its newest compaction's identity
-compared before and after.
+**Saved on every release whose sessions are read** (`openCodeReads`): a save of
+a session whose record names an older one, or none, is refused before its pack.
+A save a later release fails says so, and the save before it stands.
 
 **A capture no read places is reserved at zero, and raised after its take.**
 This amends the amendment placing a capture whose harness did not end its own
@@ -5956,12 +5955,12 @@ step's `0` items, the slowest, in 10.7 to 11.0 s, inside the 30 s wait; beside a
 person's read of a 64 MiB export, which holds 18 to 19 MiB on the same walk,
 the two hold 18 to 19 MiB.
 
-**The releases.** A session is read only where OpenCode 2.3.2 wrote it
-(`openCodeHoldingsReleases`, a set and never a range, compared whole): it was
-driven, writer and box, through the engine's own
-bridge and render, and every part these rules count, on the export as the take
-keeps it, reached the continuation's first request exactly as the log recorded
-the call, on both of its model routes. The brief told by a reading goes only
+**The releases.** A session is read where OpenCode 2.3.2 or a later release
+wrote it (`openCodeReads`), and a message or a step of a form these rules do not
+know leaves it unread. 2.3.2 was driven, writer and box, through the engine's
+own bridge and render, and every part these rules count, on the export as the
+take keeps it, reached the continuation's first request exactly as the log
+recorded the call, on both of its model routes. The brief told by a reading goes only
 to a box of the writer's release whose first request sends the session whole
 (the box's verdict, above), and no other MCP server may join to the engine's
 prefix (the run's script refuses one).

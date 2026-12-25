@@ -371,6 +371,10 @@ type Engine struct {
 	// park waited on, for the next launch to read. See budgetpark.go.
 	floorWaits floorWaits
 
+	// sealedWaits is every conversation whose messages wait for its sealed box
+	// (sealedwait.go).
+	sealedWaits sealedWaits
+
 	// providerParks is every seat inbox held because every model of the
 	// seat's chain is limited, each with the alarm that lifts it for a probe
 	// when the first is tried again. See providerpark.go.
@@ -2808,6 +2812,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	if d.Room == nil {
 		d.Room = e.takeRoom
 	}
+	if d.SealedWaits == nil {
+		d.SealedWaits, d.SealedBehind, d.SealedOver = e.waitForSealed, e.behindSealed, e.sealedOver
+	}
 	if d.Intake == nil {
 		d.Intake = e.intake
 	}
@@ -3463,6 +3470,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// client that is closing would log a release it could not make.
 	e.stopBudgetParks()
 	e.stopProviderParks()
+	e.stopSealedWaits()
 	// And the pause watch, for the same reason: a resume landing on a
 	// client that is closing would lift a hold on nothing.
 	e.stopSeatPauses()
@@ -3993,7 +4001,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// recorded the window an earlier try of this delivery's launch was refused
 	// below its floor in, so this launch alone is held after it ([floorWaits]).
 	launcher := e.agentRunFor(company, req.Handle, turnIdentity.Context, conversation, told,
-		deliveryOf(req.Events), handsBack(ctx, req), nil, nil)
+		deliveryOf(req.Events), launchMessagesOf(ctx, req), nil, nil)
 	box := steer.New()
 	r, err := company.RunnerFor(ctx, req.Handle, e.seatRegistry(company, req.Handle), RunnerInput{
 		Task:    task,

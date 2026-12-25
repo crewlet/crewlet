@@ -216,7 +216,7 @@ func TestTheInboxIsHeldAtTheCapAndReleasedBelowIt(t *testing.T) {
 	}
 
 	holds.setAside("swe", "a", 1)
-	if !c.HoldForAside(t.Context(), "swe", func() bool { return true }) || !holds.holding("swe") {
+	if !c.HoldForAside(t.Context(), "swe", "a", func() bool { return true }) || !holds.holding("swe") {
 		t.Fatal("an inbox holding as many aside as it keeps was left open")
 	}
 	if err := enter(c, "t3", "b"); err != nil {
@@ -258,12 +258,12 @@ func TestAFullListHoldsTheInboxOnlyWhileItIsFull(t *testing.T) {
 	if err := enter(c, "t1", "a"); err != nil {
 		t.Fatal(err)
 	}
-	if c.HoldForAside(ctx, "swe", func() bool { return false }) || holds.holding("swe") {
+	if c.HoldForAside(ctx, "swe", AnyRunKey, func() bool { return false }) || holds.holding("swe") {
 		t.Fatal("an inbox with room again was held for a full list")
 	}
 
 	holds.setAside("swe", AnyRunKey, 2)
-	if !c.HoldForAside(ctx, "swe", func() bool { return true }) || !holds.holding("swe") {
+	if !c.HoldForAside(ctx, "swe", AnyRunKey, func() bool { return true }) || !holds.holding("swe") {
 		t.Fatal("an inbox whose list is full was left open")
 	}
 	if n, err := c.HandBack(ctx, "swe", AnyRunKey); n != 2 || err != nil || holds.holding("swe") {
@@ -272,7 +272,7 @@ func TestAFullListHoldsTheInboxOnlyWhileItIsFull(t *testing.T) {
 	}
 
 	holds.setAside("swe", "a", 2)
-	if !c.HoldForAside(ctx, "swe", func() bool { return true }) || !holds.holding("swe") {
+	if !c.HoldForAside(ctx, "swe", AnyRunKey, func() bool { return true }) || !holds.holding("swe") {
 		t.Fatal("an inbox full of what waits on a run was left open")
 	}
 	if n, err := c.HandBack(ctx, "swe", AnyRunKey); n != 0 || err != nil || holds.holding("swe") {

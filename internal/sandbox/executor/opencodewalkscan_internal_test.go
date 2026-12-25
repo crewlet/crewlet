@@ -84,6 +84,17 @@ func exportCorpus(t *testing.T) []exportDoc {
 			corpus = append(corpus, exportDoc{page, `{"info":{"id":"ses_page"},"messages":` + string(list.Data) + `}`})
 		}
 	}
+	later, err := filepath.Glob(filepath.Join(root, "2.6.7", "*.json"))
+	if err != nil || len(later) == 0 {
+		t.Fatalf("no export of 2.6.7: %v", err)
+	}
+	for _, export := range later {
+		raw, err := os.ReadFile(export)
+		if err != nil {
+			t.Fatal(err)
+		}
+		corpus = append(corpus, exportDoc{export, string(raw)})
+	}
 	return append(corpus, exportSynthetic()...)
 }
 
@@ -468,7 +479,7 @@ func TestAHoldingsReadingReadsAnExportAsItsWalkDid(t *testing.T) {
 	for _, d := range exportCorpus(t) {
 		check(d.name, d.doc, ohSession, ohBegan, asks[1])
 	}
-	for _, release := range openCodeHoldingsReleases {
+	for _, release := range ohReleases {
 		for name, f := range ohFixtures(t, release) {
 			zr, err := gzip.NewReader(bytes.NewReader(f.archive))
 			if err != nil {

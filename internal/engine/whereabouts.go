@@ -55,9 +55,13 @@ func (w whereabouts) lives(process string) bool {
 
 // comesBack reports whether the node is on its way back to work: restarting or starting, and
 // not failing at it.
-func (w whereabouts) comesBack() bool {
+func (w whereabouts) comesBack() bool { return w.startsAgain() && w.away.Failed == nil }
+
+// startsAgain reports whether the node is started again or starting, however many starts of it
+// have failed: what is on its disk is there again once one succeeds.
+func (w whereabouts) startsAgain() bool {
 	n := w.entry()
-	return n != nil && n.Failed == nil && (n.Reason == coord.AwayRestart || n.Reason == coord.AwayStart)
+	return n != nil && (n.Reason == coord.AwayRestart || n.Reason == coord.AwayStart)
 }
 
 // liveData reports whether the node holds its presence as a data node.
