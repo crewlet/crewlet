@@ -429,6 +429,9 @@ type nodeRefusal struct {
 	// `not_held` beside its `not_found`) without reading the sentence.
 	Reason string
 
+	// Node is the node that answers, where its engine is down.
+	Node string
+
 	// RetryAfter is the node's Retry-After, zero where it sent none: the
 	// node's word that waiting clears this refusal, and for how long — what a
 	// command that retries a refusal (a code verify a busy node refused)
@@ -477,6 +480,7 @@ func nodeError(status int, body []byte, sentToken bool) error {
 		refusalWords
 		Error     string   `json:"error"`
 		Reason    string   `json:"reason"`
+		Node      string   `json:"node"`
 		Actions   []string `json:"actions"`
 		OpID      string   `json:"op_id"`
 		Outcome   string   `json:"outcome"`
@@ -487,7 +491,7 @@ func nodeError(status int, body []byte, sentToken bool) error {
 		return errors.New(msg)
 	}
 	refusal := &nodeRefusal{Status: status, Code: payload.Error, Reason: payload.Reason,
-		Actions: payload.Actions, OpID: payload.OpID, Unvouched: payload.Unvouched,
+		Node: payload.Node, Actions: payload.Actions, OpID: payload.OpID, Unvouched: payload.Unvouched,
 		Unsettled: payload.Outcome == string(statelog.OutcomeUnknown),
 		words:     payload.refusalWords}
 	switch {

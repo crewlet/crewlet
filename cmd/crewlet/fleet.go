@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 )
 
@@ -198,11 +199,12 @@ func renderBroker(w io.Writer, v brokerView) error {
 		return err
 	}
 	// A VOTER WHOSE NODE IS AWAY is in neither column's trouble: its broker still
-	// runs, or is on its way back, and the group is right to count it.
+	// runs, or is on its way back, and the group is right to count it. Not one that
+	// was stopped, which is a finding.
 	fmt.Fprintln(w)
 	each := "Every member"
 	for _, a := range v.Away {
-		if !a.Overdue && !live[a.Peer] && voterOf(v.Group, a.Peer) >= 0 {
+		if a.State != coord.AwayStopped && !a.Overdue && !live[a.Peer] && voterOf(v.Group, a.Peer) >= 0 {
 			each = "Every other member"
 			fmt.Fprintf(w, "AWAY %s: it %s. The group goes on counting it, and there is nothing to remove.\n",
 				a.Node, a.doing())

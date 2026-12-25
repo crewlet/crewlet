@@ -110,17 +110,18 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 		return nil, err
 	}
 	return sandbox.NewManager(sandbox.ManagerOptions{
-		Providers:         providers,
-		DefaultPlacement:  sandbox.Placement(spec.RunIn()),
-		Runners:           runners,
-		HostGrace:         spec.HostGrace(),
-		DefaultPauseTTL:   secondsPtr(spec.PauseTTL()),
-		DefaultMaxTurns:   spec.MaxTurns(),
-		AttributeCommits:  spec.AttributesCommits(),
-		DefaultSetup:      setupSteps(spec.Setup),
-		Telemetry:         otel,
-		KeptBoxesMaxBytes: spec.Local.KeptBoxesBudget(),
-		KeptBoxes:         kept,
+		Providers:               providers,
+		DefaultPlacement:        sandbox.Placement(spec.RunIn()),
+		Runners:                 runners,
+		HostGrace:               spec.HostGrace(),
+		DefaultPauseTTL:         secondsPtr(spec.PauseTTL()),
+		DefaultMaxTurns:         spec.MaxTurns(),
+		AttributeCommits:        spec.AttributesCommits(),
+		DefaultSetup:            setupSteps(spec.Setup),
+		Telemetry:               otel,
+		KeptBoxesMaxBytes:       spec.Local.KeptBoxesBudget(),
+		KeptBoxesOutageMaxBytes: spec.Local.KeptBoxesOutageBudget(),
+		KeptBoxes:               kept,
 	})
 }
 
@@ -1742,7 +1743,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// its job's record, so this segment's relaunch waits for its brief's
 		// room no longer than that window ([agentLauncher.continuedFloor]).
 		Launcher: e.agentRunFor(company, in.Turn.Handle(), turnIdentity.Context, nil, nil,
-			nil, false, notes, &refusedIn),
+			nil, launchMessages{}, notes, &refusedIn),
 		Budget: tel.budget.budget(),
 
 		// THE SAME FENCE THE DISPATCH PATH GETS, and a parked run needs it
@@ -3380,9 +3381,9 @@ func (e *Engine) startsBeside(handle string) bool {
 // holdAside is the dispatcher's [Dispatcher.HoldAside], through the
 // coordinator current when the delivery arrives; with none no run holds the
 // seat, and the deferral alone stands.
-func (e *Engine) holdAside(ctx context.Context, handle string, full func() bool) bool {
+func (e *Engine) holdAside(ctx context.Context, handle, key string, full func() bool) bool {
 	rt := e.sandbox.Load()
-	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, full)
+	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, key, full)
 }
 
 // answerParkedRun offers a delivery to a parked executor, through the

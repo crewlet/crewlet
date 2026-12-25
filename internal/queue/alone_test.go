@@ -513,3 +513,52 @@ func TestLaneMailRunsBetweenTheTurnsOfATrial(t *testing.T) {
 		t.Fatalf("the rest ran as %v, want the person's message and then the trial, %v", got, want)
 	}
 }
+
+// WAITING IS NO FAILURE. A turn whose messages are set aside, for its conversation's box say,
+// has none of them tried alone however often they came back before, and they are one turn again
+// once handed back. One set aside in the middle of a trial ends it for no other: the rest have
+// their own turns, and its own is still to come.
+//
+// Mutation: take [queue.OutcomeAside] as a failure in Ran, or forget there what is being tried.
+func TestATurnSetAsideCountsAsNoFailure(t *testing.T) {
+	t.Parallel()
+	var tried queue.TriedAlone
+	drain := func(ls []*letter) *queue.Dispatch[*letter] {
+		return queue.NewDispatch(ls, func(*events.Event) string { return "one" },
+			func(l *letter) *events.Event { return l.ev },
+			func(l *letter) queue.Attempt { return queue.Attempt{Nth: l.nth, Budget: 25} }, &tried)
+	}
+	next := func(d *queue.Dispatch[*letter], want ...int) queue.Partition[*letter] {
+		t.Helper()
+		part, _ := d.Next()
+		if got := numbers(part.Items); !slices.Equal(got, want) {
+			t.Fatalf("the next turn holds %v, want %v", got, want)
+		}
+		return part
+	}
+	mail := letters(4)
+	for _, l := range mail {
+		l.nth = 3 // the delivery whose failure has them tried alone
+	}
+
+	for range 5 {
+		left := drain(mail)
+		if back := left.Ran(next(left, 0, 1, 2, 3), queue.OutcomeAside); len(back) != len(mail) {
+			t.Fatalf("a turn set aside settled %v, want all it held", numbers(back))
+		}
+		if rest := left.Rest(); len(rest) != 0 {
+			t.Fatalf("a turn set aside left %v to run", numbers(rest))
+		}
+	}
+
+	left := drain(mail)
+	left.Ran(next(left, 0, 1, 2, 3), queue.OutcomeNak)
+	waits := next(left, 0)
+	if back := left.Ran(waits, queue.OutcomeAside); !slices.Equal(numbers(back), []int{0}) {
+		t.Fatalf("a message set aside in a trial settled %v, want itself alone", numbers(back))
+	}
+	for n := 1; n < len(mail); n++ {
+		left.Ran(next(left, n), queue.OutcomeAck)
+	}
+	next(drain(append(waits.Items, newLetter(len(mail)))), 0)
+}

@@ -172,10 +172,12 @@ it is as it is, and fills it in: a [bootView]. Its script is there only where .A
 {{define "state" -}}
 <div role="status"><h1 id="title">{{.Title}}</h1></div>
     <div id="says">{{range .Says}}<p>{{.}}</p>{{end}}</div>
-    <section id="act" tabindex="-1"{{if .Start}} aria-labelledby="why"{{end}}>
+    <section id="act" tabindex="-1"{{if .Start}} aria-labelledby="{{if .Why}}why{{else}}title{{end}}"{{end}}>
     {{- if .Start}}
+      {{- if .Why}}
       <h2 id="why">Why {{.Version}} failed</h2>
       <pre>{{.Why}}</pre>
+      {{- end}}
       <form data-order="{{.Start}}">
         <button>Start now</button>
         <template>{{template "state" .Then}}</template>
@@ -186,9 +188,8 @@ it is as it is, and fills it in: a [bootView]. Its script is there only where .A
         <input id="bearer" type="password" autocomplete="off" spellcheck="false" required
                aria-describedby="whose">
         <p id="whose" class="muted">One of this server's own that holds <code>admin</code>, from
-          <code>api.auth.tokens</code> in its file. It shows you why the engine can't start, and
-          lets you start it now.</p>
-        <button>Show why</button>
+          <code>api.auth.tokens</code> in its file. {{.Gives}}</p>
+        <button>{{.Offer}}</button>
       </form>
     {{- end}}
     </section>

@@ -40,6 +40,6 @@ test("a health push that leaves the connection as it was draws no reader of it",
   expect(connected).toBe(false);
   // WHY THE ENGINE IS GONE IS PART OF THE POSTURE. Mutation: leave it out of
   // what the posture is compared by.
-  act(() => store.setEngineFailed({ tries: 1, since: "", next_try: "2026-11-02T10:05:00Z" }));
+  act(() => store.setEngineDown({ stopped: { since: "2026-11-02T10:05:00Z" } }));
   expect(draws).toBe(settled + 2);
 });

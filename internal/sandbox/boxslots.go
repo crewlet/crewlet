@@ -55,15 +55,13 @@ func RestoresAtMost(turns, cores int) (int, string) {
 }
 
 // RestoreWait is the longest a launch waits for one of the node's restores
-// to free before it starts in a new box, told so
-// ([executorkeep.BoxRestoreBusy]).
+// to free before it ends, its message waiting for the box ([ErrSealedWaits]).
 //
 // FOUR MINUTES: the slowest restore at the bound measured (a synthetic home
 // of 1,278 MiB sealed on a 2-core VM, a median 45 s, one run 3 min 59 s;
 // docs/concepts/code-sandbox.md, "What it costs"), so a launch next in line
 // waits out the restore ahead of it even at its slowest. One further back
-// would wait several, and a new box's setup, which starts at once, is then
-// the better bet.
+// would wait several, holding its turn's room meanwhile.
 const RestoreWait = 4 * time.Minute
 
 // errRestoresBusy is a launch's wait for a restore ending at [RestoreWait].

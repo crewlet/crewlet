@@ -207,15 +207,15 @@
 //
 // # A tombstone the pass delivered is not an answer
 //
-// The pass reads one random member's copy. A stale Put it delivers is only lag;
-// a MARKER is not: a key deleted and re-created before the listing began, read
-// on a member that has applied the delete and not the re-creation, comes back a
-// tombstone although it was live throughout. So [certify] treats a delivered
-// marker as an undelivered key: when the index names the key, the leader's
-// answer is what the listing holds; when it does not, absent is correct. That
-// read is paid once per marker the leader still holds, which is why markers.go
-// sweeps every bucket the broker never ages of markers older than
-// [coord.MarkerRetention].
+// The pass reads one random member's copy. A stale value it delivers is only
+// lag; a MARKER is not: a key deleted and re-created before the listing began,
+// read on a member that has applied the delete alone, comes back a tombstone
+// although live throughout. So [certify] treats a delivered marker as an
+// undelivered key: when the index names the key, the leader's answer is what
+// the listing holds; when it does not, absent is correct. A lease delivered
+// RELEASED is asked for too ([Store.listLive]). That read is paid once per
+// marker the leader holds, so markers.go sweeps a bucket the broker never ages
+// of markers older than [coord.MarkerRetention].
 // A swept marker reads as a key never written, here and in [createKey], so the
 // sweep's horizon bounds cost, never correctness
 // (TestATombstoneAReplicaServedIsReadFromTheLeaderOnACluster).
@@ -1479,15 +1479,25 @@ func (s *Store) Get(ctx context.Context, resource string) (*coord.Lease, error) 
 	if err := coord.CheckResource(resource); err != nil {
 		return nil, err
 	}
-	e, err := s.lookOne(ctx, s.laneFor(resource), resource)
+	e, err := s.leaderTenure(ctx, s.laneFor(resource), resource, s.viewClock())
 	if err != nil || e == nil {
 		return nil, err
 	}
-	live, err := s.tenure(ctx, *e, s.viewClock())
+	return e.lease(), nil
+}
+
+// leaderTenure is resource's tenure by the record the stream LEADER holds, read
+// for a reader holding nothing ([Store.lookOne]), or nil where nobody holds it.
+func (s *Store) leaderTenure(ctx context.Context, l *lane, resource string, clk *clock) (*entry, error) {
+	e, err := s.lookOne(ctx, l, resource)
+	if err != nil || e == nil {
+		return nil, err
+	}
+	live, err := s.tenure(ctx, *e, clk)
 	if err != nil || !live {
 		return nil, err
 	}
-	return e.lease(), nil
+	return e, nil
 }
 
 // ListOwned returns the live leases this owner holds; a drain watches it reach
@@ -1522,6 +1532,12 @@ func (s *Store) Now(ctx context.Context, class coord.Class) (time.Time, error) {
 // listLive reads the live leases keep accepts across lanes, which hold
 // disjoint classes ([Store.laneFor]), so nothing is listed twice. scan is the
 // caller's: a class listing narrows at the broker, an owner listing cannot.
+//
+// THAT NOBODY HOLDS A LEASE IS THE LEADER'S TO SAY, as it is of a marker
+// ([certify]). A release is a value, so the pass of a member that is behind
+// delivers one for a lease taken since: a member back within a lease's term had
+// a held seat, or a node that runs, listed as nobody's. So does a claim it holds
+// half made, and a deadline renewed since.
 func (s *Store) listLive(ctx context.Context, lanes []*lane,
 	scan func(context.Context, *lane) ([]entry, error), keep func(entry) bool) ([]coord.Lease, error) {
 	clk := s.viewClock()
@@ -1532,15 +1548,16 @@ func (s *Store) listLive(ctx context.Context, lanes []*lane,
 			return nil, err
 		}
 		for _, e := range all {
-			if !keep(e) {
-				continue
-			}
+			held := &e
 			live, err := s.tenure(ctx, e, clk)
+			if err == nil && !live {
+				held, err = s.leaderTenure(ctx, l, e.resource, clk)
+			}
 			if err != nil {
 				return nil, err
 			}
-			if live {
-				out = append(out, *e.lease())
+			if held != nil && keep(*held) {
+				out = append(out, *held.lease())
 			}
 		}
 	}

@@ -377,6 +377,18 @@ var coordinatorEntries = map[string][]entryDrive{
 			call:    stopsTheSeat,
 		},
 	},
+	"EndHosted": {
+		// IT ENDS THE JOB, NEVER THE RUN: the row says that its job, or its harness's passes, was
+		// cut, and stays for whoever holds the seat to collect.
+		{
+			name: "the stop of the node the run's job works on",
+			call: endsHosted(HostedJob{AtWork: true}),
+		},
+		{
+			name: "the stop of a node whose job was to end anyway",
+			call: endsHosted(HostedJob{AtWork: true, Ending: true}),
+		},
+	},
 	"RetireSeat": {{
 		name: "the runs of a seat that left the company",
 		call: func(t *testing.T, rig *coordRig) {
@@ -486,7 +498,7 @@ var coordinatorEntries = map[string][]entryDrive{
 	"HoldForAside": {{
 		name: "a delivery that would wait aside on an inbox holding as many as it keeps",
 		call: func(t *testing.T, rig *coordRig) {
-			rig.coordinator.HoldForAside(t.Context(), "swe", func() bool { return true })
+			rig.coordinator.HoldForAside(t.Context(), "swe", AnyRunKey, func() bool { return true })
 		},
 	}},
 	"HandBack": {{
@@ -719,6 +731,16 @@ var coordinatorEntries = map[string][]entryDrive{
 		},
 		call: func(t *testing.T, rig *coordRig) { _, _, _ = rig.coordinator.SealedBoxOf(t.Context(), "swe", "t1") },
 	}},
+	// AND SO IS THE LOOK AT WHETHER A SEALED BOX CAN BE RESTORED, for a message that waits.
+	"SealedAway": {{
+		name: "a look at a sealed box a message waits for",
+		arrange: func(_ *testing.T, rig *coordRig) {
+			log := newSealedLog()
+			log.rows["t1"] = executorkeep.BoxArchiveRow{Handle: "swe", Turn: "t1"}
+			rig.coordinator.kept.archives = log
+		},
+		call: func(t *testing.T, rig *coordRig) { _ = rig.coordinator.SealedAway(t.Context(), "swe", "t1") },
+	}},
 	// AN ASK TO SEAL A KEPT BOX MOVES NO RUN: it reads the kept boxes' records and the
 	// executor log, and seals only a waiting box, a settled run's, so the run
 	// in front of it, in whatever status, is answered from the log as no box
@@ -747,6 +769,10 @@ var coordinatorEntries = map[string][]entryDrive{
 			cancel()
 			rig.coordinator.RunKeptWatch(ctx)
 		},
+	}},
+	"SealsPutOff": {{
+		name: "the alarm reading which kept boxes wait for their seal",
+		call: func(t *testing.T, rig *coordRig) { t.Logf("SealsPutOff: %+v", rig.coordinator.SealsPutOff()) },
 	}},
 }
 
@@ -1080,6 +1106,18 @@ func stopsTheSeat(t *testing.T, rig *coordRig) {
 		By: "founder", ByKind: "human", OperatorID: "pat:founder-token",
 	}); err != nil {
 		t.Logf("StopSeat: %v", err)
+	}
+}
+
+// endsHosted is the stop of the node whose host t1's box is on, as job says the node found it.
+func endsHosted(job HostedJob) func(*testing.T, *coordRig) {
+	return func(t *testing.T, rig *coordRig) {
+		t.Helper()
+		run, _, _ := rig.pending.Get(t.Context(), "t1")
+		if unended := rig.coordinator.EndHosted(t.Context(), []HostedJob{
+			{Run: run, AtWork: job.AtWork, Ending: job.Ending}}); len(unended) != 0 {
+			t.Logf("EndHosted: %q work on", unended)
+		}
 	}
 }
 

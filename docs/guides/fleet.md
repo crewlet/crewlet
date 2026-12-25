@@ -275,7 +275,8 @@ disagreement: a **dead member** (a voter no live node is, or whose node came
 back as a leaf or a client), a node advertising a member the group does not
 count, and a node that does not say. A node that is starting, or that
 [restarts or is drained](#restarting-or-draining-a-node), is none of them, and is
-listed as away. Once a dead member is not coming back:
+listed as away; one that [somebody stopped](#stopping-a-node-and-starting-it-again) is a
+dead member until it is started. Once a dead member is not coming back:
 
 ```
 crewlet fleet broker remove node-c -confirm node-c
@@ -609,6 +610,7 @@ get right, which the engine cannot check:
   `host_grace_seconds` and another node holds their agents' seats, which carries
   their rounds on in fresh boxes (see
   [Code Sandbox](../concepts/code-sandbox.md#durability-completion-and-observability)).
+  [Stop it](#stopping-a-node-and-starting-it-again) first, and they finish.
 - `CREWLET_SANDBOX_OTEL_RECEIVER_URL` must point at an address the *sandbox*
   can reach, which means an ingress node. It is explicit config, never derived
   from the launching node, so a satellite never advertises itself by accident.
@@ -692,7 +694,8 @@ crewlet fleet drain node-b
   alone.
 - **`drain`**: the node drains and stays up, taking no work and serving its
   dashboard, until somebody restarts it. What its agents had running in boxes
-  there goes on until it is done.
+  there goes on until it is done, and the node keeps the seat of each of them that
+  no other node would take, since a run's tools come from its seat's holder.
 
 **One node goes at a time.** Either is refused while another node is restarting,
 draining, drained or stopping, whoever sent it away, while one is starting, after a
@@ -739,6 +742,54 @@ restarts and isn't back ten minutes after it went down is **overdue**: look at i
 machine and at its log. It holds up no other restart from then on, and stays listed for
 a day.
 
+### Stopping a node, and starting it again
+
+To service a node's machine, to leave it off for the night, or before you
+[remove it](#removing-a-data-node-for-good), have the node go down and stay down: with
+**Stop** on its page, or through any node:
+
+```sh
+crewlet fleet stop node-b -wait
+crewlet fleet start node-b -wait
+```
+
+It drains and goes down when the fleet can spare it, as for a
+[restart](#restarting-or-draining-a-node). Since it isn't back in seconds, it leaves
+nothing that only it can do:
+
+- **Another node has to have its roles.** A stop is refused while the company needs a role
+  of its that no other node at work has.
+- **The broker has to have a majority without it.** A stop is refused where the broker has
+  one or two members, or the node holds one of a stream's only one or two copies: what a
+  restart holds up for seconds would stand still until somebody starts the node.
+- **What its agents run in boxes there finishes first**, and is read by whoever holds the
+  seat by then. `-now` ends it, and it is carried on elsewhere from what it had pushed.
+
+`-force` gets past the first two, which is how a company's only node is stopped: the company
+stands still until it is started.
+
+**While it is stopped** the node is listed with who stopped it and when. It raises no alarm
+and holds no other node up: the others restart, and it can be evicted, or removed from the
+broker, at once. Nobody waits for it, so an agent that goes on elsewhere does so without
+what it left in a box there, uncommitted changes above all. To keep those, drain the node
+first and stop it later: where the company's files are in S3, a drained node still [hands a
+box over](../concepts/code-sandbox.md#a-box-asked-for) when its agent goes on elsewhere. An
+agent that no other node may run goes on where it was once this one is started.
+
+Once a data node was stopped for 30 days with nothing left there that answers, it counts
+as [one that should run](#a-node-that-should-run-and-doesnt).
+
+**Start it** on its page or through any other node. With no other to ask, open the node's
+[own address](../reference/api-endpoints.md#while-a-node-is-stopped) and give the page one of
+its own tokens that holds `admin`. It starts as its command line says, unless you name a
+`-mode`.
+
+**A stop lasts as long as `crewlet run` does.** Whoever starts the node's service again, or
+its machine, starts the node: to keep it down through a reboot, disable the service too.
+And a node whose engine something else always starts again (`crewlet engine`, on Kubernetes
+or under systemd) refuses a stop and says so, since only what runs it can keep it down
+([ADR-3625](https://github.com/crewlet/crewlet/blob/main/adr/3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
+
 ### A node whose engine can't run
 
 An engine that failed [is started again by itself](../reference/cli.md#when-the-engine-fails).
@@ -756,7 +807,8 @@ crewlet fleet start node-b -wait
 
 The node is down already, so nothing holds the start up or is checked first: it says
 itself what is still wrong. A node that is back by then is left as it is. Without `-mode`
-the node comes back in the mode it was last asked for.
+the node comes back in the mode it was last asked for. To have it tried no more, [stop
+it](#stopping-a-node-and-starting-it-again).
 
 **With no other node to ask, open the node's own address in a browser.** Give the page a
 token that holds `admin` from [the node's own file](../reference/api-endpoints.md#while-a-nodes-engine-cant-run):
@@ -791,8 +843,9 @@ it. A node is under one of them at a time: what failed and then says nothing mor
 Both clear by themselves once the node's engine runs again.
 
 **A data node that its machine stops raises `node_gone`** until it is started again or
-[removed](#removing-a-data-node-for-good), since the state logs keep every change for it. A
-node without `data` raises it only where it went to start again, and for a day at most: one
+[removed](#removing-a-data-node-for-good), since the state logs keep every change for it:
+[stop it through Crewlet](#stopping-a-node-and-starting-it-again) where it is meant to be
+down. A node without `data` raises it only where it went to start again, and for a day at most: one
 that goes down at its work, or that its machine stops, as an autoscaler does, is waited for by
 nothing.
 
@@ -800,14 +853,15 @@ nothing.
 when the first is back: a node is gone only beside another that was heard all that time. An
 alarm that stood before goes on standing.
 
-**Neither is raised** for a node somebody drained, for one in a
+**Neither is raised** for a node somebody drained or stopped, for one in a
 [maintenance mode](retention.md#the-three-modes), for one that starts for the first time, or
 for one evicted from every log.
 
 ### Removing a data node for good
 
-There is nothing to drain for the files. Stop the node, then end both things
-that go on counting it:
+There is nothing to drain for the files. [Stop the
+node](#stopping-a-node-and-starting-it-again), then end both things that go on
+counting it:
 
 1. **The broker's membership**, where the node is a member: remove it as
    [A member that is gone for good](#a-member-that-is-gone-for-good) describes,

@@ -44,7 +44,7 @@ func AlarmReference() string {
 	}
 	if perNode := KindsAbout(AboutNode); len(perNode) > 0 {
 		fmt.Fprintf(&b, perNodeNote, saidKinds(perNode),
-			spokenDays(coord.OverdueKept), spoken(NodeGoneGrace), NodeStartTries)
+			spokenDays(coord.OverdueKept), spoken(NodeGoneGrace), NodeStartTries, spokenDays(coord.StoppedKept))
 	}
 	fmt.Fprintf(&b, localNote, saidKinds(LocalKinds()))
 	fmt.Fprintf(&b, haltsNote, saidKinds(kindsWhere(func(r rule) bool { return r.halts })))
@@ -77,8 +77,11 @@ var alarmMeaning = map[Kind]string{
 		"behind does not take its copy out of service; a position that stops " +
 		"moving does. A log `log_stopped` judges is left out, raised or not.",
 	KindLogStopped: "This node stopped applying a log at a record or a stream it " +
-		"cannot go past, and only somebody can end that. It is raised within a " +
-		"heartbeat of the stop, one alarm naming every such log with why. A shutdown " +
+		"cannot go past, and only somebody can end that. Or its applier has kept " +
+		"failing for " + spoken(ApplyRetryBudget) + ", or the node could not open its " +
+		"replicated database again after replacing it: both are tried again, and the alarm ends " +
+		"with the try that succeeds. It is raised within a " +
+		"heartbeat, one alarm naming every such log with why. A shutdown " +
 		"and a snapshot install do not raise it, nor does a log a peer re-anchored: " +
 		"this node adopts that peer's snapshot by itself. The alarm is raised only " +
 		"where that needs somebody: the peer is gone, its own snapshots are held " +
@@ -158,9 +161,9 @@ var alarmMeaning = map[Kind]string{
 		"answer inside the fleet read budget.",
 	KindRecordsGated: "An apply gate dropped a record. A gated record is " +
 		"recoverable by nothing.",
-	KindRecordsMalformed: "A log refused a record as malformed, so what it would " +
-		"have said is lost: how a turn ended. A malformed record is recoverable " +
-		"by nothing.",
+	KindRecordsMalformed: "A record breaks a rule of its own log, so its writer " +
+		"refused it or every node leaves out what it says: a session, a follow-up, " +
+		"a part of how a turn ended. A malformed record is recoverable by nothing.",
 	KindFeedUnreadable: "A change record no build on this node can read. It is " +
 		"handed back for a node that can, with a backoff, and dead-lettered once " +
 		"it is an hour old, so its wake waits until a build that reads it runs.",
@@ -282,6 +285,12 @@ var alarmMeaning = map[Kind]string{
 		"has turned away every report its box made for a whole check interval (two hours unless set otherwise), so " +
 		"its agent has not been asked whether to go on. It names how many and the seat longest without a report " +
 		"taken, and clears when a report is taken and when the run ends, which it does after three intervals.",
+	KindSealedBoxWaits: "A conversation of an agent on this node has waited more than " + spoken(SealedBoxAlarm) +
+		" for the box its last turn left, sealed to move, because something its restore needs does not answer, the " +
+		"object store and the node that keeps the box among them. Its messages wait and the agent's other conversations go on. Or a box that " +
+		"has to make room, past the node's kept-box budget or on a disk short of space, has waited that long to be sealed. " +
+		"It names how many of either wait, the seat of the first and what failed last, and clears when none has " +
+		"waited that long.",
 	KindSpendUnread: "A launch this node's event log keeps from the last " + spoken(SpendUnreadWindow) +
 		" spent tokens Crewlet could not read whole: none of them (`unknown`, counted as zero) or only " +
 		"part (`cut`, counted as a lower bound). " + types.SpendUnreadWords +
@@ -542,7 +551,8 @@ restart. ` + "`node_gone`" + ` stands once nothing has come from it for %s in wh
 another was heard, and ` + "`node_failing`" + ` where it goes on trying: once %d of its
 starts in a row have failed, or they have taken the rejoin window together. A
 drained node raises neither, nor does one in maintenance mode, one that starts for
-the first time, or one that every log has evicted. Nor does a node without ` + "`data`" + `
+the first time, or one that every log has evicted. Nor does one that somebody
+stopped, unless nothing there has answered for %s, or a node without ` + "`data`" + `
 that stops at work without a word: nothing waits for it.
 `
 
