@@ -430,22 +430,29 @@ func TestAProfilesAddressIsSetAgainForTheRun(t *testing.T) {
 // goes with that line instead, and one of another provider's is nobody's concern.
 //
 // Not parallel: it captures the process-wide logger. Mutations, each red: say none where the
-// entry names the address; none where a file does; say it on each pass; say it where nobody
-// names one.
+// entry names the address; none where a file does; go by the first pass
+// alone, or by the last; say it on each pass; say it where nobody names one.
 func TestAKeyThatStaysBesideTheLaunchsIsSaid(t *testing.T) {
 	profile, _ := harnessprofile.Builtin("hermes")
-	const ours = "https://entry.example.com"
+	const ours, named = "https://entry.example.com", "model:\n  provider: zai\n  base_url: https://step.example.com\n"
 	for name, tc := range map[string]struct {
 		address, env, shell, seat string
+		file                      string // the one env is, "" for the login's
+		config                    string // the settings, "" for none
 		said                      string
 	}{
 		"by the profile":           {address: ours, shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
 		"by the seat":              {address: ours, seat: "GLM_API_KEY_2", said: "GLM_API_KEY_2"},
 		"a file names the address": {env: "GLM_BASE_URL=https://step.example.com\n", shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
-		"over two passes":          {env: "GLM_BASE_URL='https://step.example.com\n'NOTE'='x'\n", shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
-		"nobody names one":         {env: "NOTE=1\n", shell: "GLM_API_KEY_2 key\n"},
-		"by a file":                {address: ours, env: "GLM_API_KEY_2=own-key-value-2\n"},
-		"another provider's":       {address: ours, shell: "XAI_API_KEY key\n"},
+		"another file names it":    {file: ".hermes/.op.env", env: "GLM_BASE_URL=https://step.example.com\n", shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
+		"the settings name it":     {config: named, shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
+		"the settings, over two passes": {config: named, file: ".hermes/.op.env", env: "GLM_API_KEY_3='own-key-value-3\n'NOTE'='x'\n",
+			shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
+		"over two lines":     {file: ".hermes/.op.env", env: "GLM_BASE_URL='https://step.example.com\n'\n", shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
+		"over two passes":    {file: ".hermes/.op.env", env: "GLM_BASE_URL='https://step.example.com\n'NOTE'='x'\n", shell: "GLM_API_KEY_2 key\n", said: "GLM_API_KEY_2"},
+		"nobody names one":   {env: "NOTE=1\n", shell: "GLM_API_KEY_2 key\n"},
+		"by a file":          {address: ours, env: "GLM_API_KEY_2=own-key-value-2\n"},
+		"another provider's": {address: ours, shell: "XAI_API_KEY key\n"},
 	} {
 		logs := captureLogs(t)
 		rig := newCoordRig(t)
@@ -456,11 +463,18 @@ func TestAKeyThatStaysBesideTheLaunchsIsSaid(t *testing.T) {
 		if tc.address != "" {
 			env["GLM_BASE_URL"] = tc.address
 		}
+		if tc.file == "" {
+			tc.file = envRel
+		}
 		if tc.seat != "" {
 			env[tc.seat] = "own-key-value-2"
 		}
+		files := map[string]string{tc.file: tc.env}
+		if tc.config != "" {
+			files[".hermes/config.yaml"] = tc.config
+		}
 		req.Given = gives(Given{Env: env, EntryVars: []string{"GLM_API_KEY", "GLM_BASE_URL"},
-			Setup: []SetupStep{{Name: "variables", Files: map[string]string{envRel: tc.env}}}})
+			Setup: []SetupStep{{Name: "variables", Files: files}}})
 		shellSays(rig, tc.shell)
 		if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); err != nil {
 			t.Fatalf("%s: Launch: %v", name, err)

@@ -210,17 +210,19 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 // anew once it read their credentials last ([givenRenewal.forJob]). The poll's refresh writes
 // none that says an address: its files are one credential whole.
 func (c *Coordinator) holdToAddresses(ctx context.Context, req LaunchRequest, box Sandbox, runner Runner) error {
+	beside := map[string]bool{} // The variables of keys that stay beside the launch's.
 	for passes := 0; passes <= settlePasses; passes++ {
 		if passes == settlePasses {
 			if err := takeOutAll(ctx, req, box); err != nil {
 				return err
 			}
 		}
-		anew, err := c.settleFiles(ctx, req, box, runner, passes == 0)
+		anew, err := c.settleFiles(ctx, req, box, runner, beside)
 		if err != nil {
 			return err
 		}
 		if !anew {
+			keysBeside(ctx, box, slices.Sorted(maps.Keys(beside)))
 			return takeBackWritten(ctx, req, box, launchedBy(req, box))
 		}
 	}
@@ -286,9 +288,10 @@ func settledPaths(spec Spec) string {
 // settleFiles is one pass of holdToAddresses over box's files.
 // WHAT IT LEAVES IS JUDGED ONCE MORE, and anew says another pass is due: by that, more is to
 // change, or a line it commented out of a `.env` file has another read that was not
-// ([harnessprofile.ReadsAnew]), which the box is asked about first. The first pass alone sees
-// each address as the box had it, so it says which keys stay beside the launch's.
-func (c *Coordinator) settleFiles(ctx context.Context, req LaunchRequest, box Sandbox, runner Runner, first bool) (anew bool, err error) {
+// ([harnessprofile.ReadsAnew]), which the box is asked about first. beside takes the keys that
+// stay beside the launch's, on every pass: an address may show once its line has gone, or
+// only until then.
+func (c *Coordinator) settleFiles(ctx context.Context, req LaunchRequest, box Sandbox, runner Runner, beside map[string]bool) (anew bool, err error) {
 	holder, holds := Inner(box).(loginHolder)
 	left := map[string][]byte{} // what the pass leaves in each file, by its path
 	reads := func(rel string, before, after []byte) {
@@ -342,8 +345,10 @@ func (c *Coordinator) settleFiles(ctx context.Context, req LaunchRequest, box Sa
 	if err != nil {
 		return false, err
 	}
-	if first && len(rules) > 0 && !rules[0].BringsAddress(by) { // Else fitEnvironment, which asks the shell of an empty home too.
-		keysBeside(ctx, box, rules[0].Beside(by, between))
+	if len(rules) > 0 && !rules[0].BringsAddress(by) { // Else fitEnvironment, which asks the shell of an empty home too.
+		for _, name := range rules[0].Beside(by, between) {
+			beside[name] = true
+		}
 	}
 	for _, rule := range rules {
 		var settled harnessprofile.Settled
