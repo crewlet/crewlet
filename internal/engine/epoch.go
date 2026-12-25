@@ -233,6 +233,9 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		// Each cached home no seat of this revision launches in a container.
 		sandboxManager.CollectHomes(homeOwners(cfg))
 	}
+	// AND WHAT A CELL IT DOES NOT RUN LEFT HERE before this process began, which
+	// only a node's first company has not looked for.
+	e.takeUpLeftBoxes(ctx, cfg)
 
 	// The party index is rebuilt BEFORE the publish: a removed seat stays
 	// addressable an instant (a recorded skip) rather than an added seat being

@@ -1221,8 +1221,9 @@ left](../concepts/code-sandbox.md#a-conversations-next-turn-continues-in-the-box
 Beside `boxes/`, `<box root>/logins` holds the login of a box that ended before
 its refresh could be written back, for 7 days at most: keep the box root out of
 backups, as it holds sign-ins. The engine clears only the box root its company
-names now. After you change `state_dir`, or remove `providers.sandbox.local`
-with one set, delete the old directory by hand once no box runs in it.
+names now, the default one where it names none, whichever cells it runs. After
+you change `state_dir`, or remove `providers.sandbox.local` with one set, delete
+the old directory by hand once no box runs in it.
 
 **Engines on one machine may share a box root.** Each reclaims the boxes it made and
 leaves the others'. A node knows its own by an engine id it draws at its first start
