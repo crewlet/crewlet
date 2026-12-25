@@ -760,7 +760,7 @@ type LocalSandbox struct {
 	// [LocalSandbox.KeptBoxesBudget]: unset is [DefaultKeptBoxesMaxBytes], 0 a
 	// budget no box fits, so the node keeps none. The node evicts the longest
 	// idle kept box past it, never a parked one.
-	KeptBoxesMaxBytes *int64 `yaml:"kept_boxes_max_bytes,omitempty" json:"kept_boxes_max_bytes,omitempty" js:"min=0;max=17592186044416" desc:"Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold on state_dir's disk together with the boxes of its runs parked on a question. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle kept box past it, or while the disk has under 5 GiB free; a parked box is never evicted."`
+	KeptBoxesMaxBytes *int64 `yaml:"kept_boxes_max_bytes,omitempty" json:"kept_boxes_max_bytes,omitempty" js:"min=0;max=17592186044416" desc:"Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold on state_dir's disk together with the boxes of its runs parked on a question. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle kept box past it, or while the disk has under 5 GiB free; a parked box is never evicted. Where sealing an evicted box meets an outage (the coordination store, the executor log or the object store does not answer), a value set here is still never passed: the longest idle box is tried for two minutes, then deleted with its uncommitted work. Unset, boxes are kept past 32 GiB instead, until the disk has under 5 GiB free; so writing the default down is not the same as leaving it unset."`
 }
 
 // DefaultKeptBoxesMaxBytes is a node's kept-box budget where
@@ -786,6 +786,17 @@ func (l *LocalSandbox) KeptBoxesBudget() int64 {
 		return DefaultKeptBoxesMaxBytes
 	}
 	return *l.KeptBoxesMaxBytes
+}
+
+// KeptBoxesOutageBudget is what the kept boxes may hold while their seals meet an outage:
+// the budget somebody set, a promise an outage does not break, since what set it (another
+// tenant of the disk, a volume's own size limit) is nothing the engine sees; nil where none
+// is set, for no bound but the disk's.
+func (l *LocalSandbox) KeptBoxesOutageBudget() *int64 {
+	if l == nil {
+		return nil
+	}
+	return l.KeptBoxesMaxBytes
 }
 
 // containerOnly are the fields no direct box reads, named as an operator
