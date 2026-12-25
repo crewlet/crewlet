@@ -106,7 +106,8 @@ type ServeOptions struct {
 	// Own is tools of the backend's, which the host offers this run alone, beside
 	// the phase's: what stands in for a tool of the harness's own the backend
 	// switched off. The host decides, counts and records their calls as it does
-	// the phase's, and hands none to the phase's surface.
+	// the phase's, and hands none to the phase's surface. One whose name a tool of
+	// the phase's has is left out: the phase's stands.
 	Own []BackendTool
 }
 

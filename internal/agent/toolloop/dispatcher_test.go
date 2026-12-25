@@ -909,11 +909,16 @@ func TestABackendsOwnToolIsHeldToThePhasesGates(t *testing.T) {
 			res.RoundsUsed, res.ExhaustedRounds, len(toolResults(res.Messages)))
 	}
 
-	clash := script(runOf(calling("", "look")))
+	// The phase's own tool of that name stands, and the backend's is left out.
+	clash, theirs := script(runOf(calling("", "look"))), newSurface("look")
 	clash.Own = []llm.BackendTool{own}
-	if _, err := run(t, toolloop.Config{Provider: clash, Surface: newSurface("look"), MaxRounds: 1}); err == nil ||
-		!strings.Contains(err.Error(), `"look"`) {
-		t.Errorf("a phase and its backend both offered look: %v", err)
+	var none provenance.Boundary
+	under = none
+	if _, err := run(t, toolloop.Config{Provider: clash, Surface: theirs, MaxRounds: 1}); err != nil {
+		t.Fatalf("a phase that offers look too: %v", err)
+	}
+	if got := theirs.calls(); !slices.Equal(got, []string{"look"}) || under != none {
+		t.Errorf("the phase's look ran %v, the backend's under %q: want the phase's alone", got, under)
 	}
 }
 

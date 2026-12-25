@@ -427,15 +427,18 @@ func (d *dispatcher) Serve(ctx context.Context, opts llm.ServeOptions) (_ llm.Se
 	if title == "" {
 		title = d.cfg.Surface.Phase()
 	}
-	for _, own := range opts.Own {
+	// THE PHASE'S TOOL STANDS where the backend's has its name: a company's own
+	// tool server may offer one, and two under one name are neither's.
+	opts.Own = slices.DeleteFunc(slices.Clone(opts.Own), func(own llm.BackendTool) bool {
 		d.mu.Lock()
 		taken := d.offeredLocked(own.Def.Name)
 		d.mu.Unlock()
 		if taken {
-			return llm.Served{}, fmt.Errorf("toolloop: %s offers a tool named %q, and so does the backend",
-				d.cfg.Surface.Phase(), own.Def.Name)
+			log.InfoContext(ctx, "backend_tool_left_out", "phase", d.cfg.Surface.Phase(), "tool", own.Def.Name,
+				"reason", "the phase offers a tool of that name")
 		}
-	}
+		return taken
+	})
 	r := &run{opts: opts, start: d.now(), released: make(chan struct{}), ctx: ctx}
 	// THE RUN'S CONTEXT for its connection, which is the run's as much as its
 	// calls are; no call runs under it — see [callContext].
