@@ -297,6 +297,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	defer adm.ticket.Release()
 
 	held, err := s.directory.PersonByLogin(r.Context(), principal.Login)
+	adm.ticket.About(held.ID)
 	if err != nil {
 		log.WarnContext(r.Context(), "api_step_up_lookup_failed", "error", err)
 		auth.UnavailableIdentity(w, err)
@@ -318,10 +319,14 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	proved, stale, err := s.hasher.Verify(r.Context(), verifier.Verifier,
-		in.Password)
+	stored, missing := s.ownPassword(r.Context(), held.ID, verifier)
+	proved, stale, err := s.hasher.Verify(r.Context(), stored, in.Password)
 	if err != nil {
 		abandoned(w, r, err)
+		return
+	}
+	if !proved && len(missing) > 0 {
+		s.refuseUnchecked(w, r, adm, attempt, "step-up: key missing", missing, ownUnchecked)
 		return
 	}
 	if !proved {

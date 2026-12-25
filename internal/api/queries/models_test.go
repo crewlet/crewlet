@@ -155,7 +155,7 @@ func entryOf(t *testing.T, answer queries.ModelEntriesAnswer, key string) querie
 // own, never a row of zeros.
 func TestModelStateIsTheFleetsStatusRecords(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	s := modelSources(t, backend)
 	qa := agentIDOf(t, s, "qa")
 	soon, later := pinned.Add(time.Hour), pinned.Add(3*time.Hour)
@@ -228,7 +228,7 @@ func TestModelStateIsTheFleetsStatusRecords(t *testing.T) {
 // token reads a fresh year and the store is listed.
 func TestAModelsExpiryIsTheValueThisNodeResolves(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", SignIn: "token", Resolves: true, LastAnswer: pinned.Add(-time.Hour)},
 	}})
@@ -255,7 +255,7 @@ func TestAModelsExpiryIsTheValueThisNodeResolves(t *testing.T) {
 // holds (LocalModel.StoredAt), as its expiry alarm reads it.
 func TestAStoredTokensExpiryIsComputedFromItsRow(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", SignIn: "token", Resolves: true, LastAnswer: pinned.Add(-time.Hour)},
 	}})
@@ -284,7 +284,7 @@ func TestAStoredTokensExpiryIsComputedFromItsRow(t *testing.T) {
 // qa writes default for its executor and codex-review for its reviewing.
 func TestAModelsUsersAreTheEnginesResolution(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{})
 	got := answer(t, modelSources(t, backend), "llm_entries", nil).(queries.ModelEntriesAnswer)
 
@@ -331,7 +331,7 @@ func TestAModelsUsersAreTheEnginesResolution(t *testing.T) {
 // offered.
 func TestEveryModelEntrySaysWhetherAHelperCanRunOnIt(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{})
 	got := answer(t, modelSources(t, backend), "llm_entries", nil).(queries.ModelEntriesAnswer)
 	if p := entryOf(t, got, "default").HelperProblem; p != nil {
@@ -351,7 +351,7 @@ func TestEveryModelEntrySaysWhetherAHelperCanRunOnIt(t *testing.T) {
 // are dropped, and the answer says which reading it is.
 func TestAMemberReadsNoCredentialAccountOrSentence(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "default", Plan: "3f9a1c0e22b1", SignIn: "token", Resolves: true,
 			SittingOut: &coord.ModelSitOut{Until: pinned.Add(time.Hour), Left: time.Hour, Window: "session",
@@ -397,7 +397,7 @@ func TestAMemberReadsNoCredentialAccountOrSentence(t *testing.T) {
 // this is red.
 func TestBothReadingsNameTheHarnessesThisBuildRunsAnExecutorOn(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", nil)
 	s := modelSources(t, backend)
 	want := config.ExecutorHarnesses()
@@ -427,7 +427,7 @@ func TestBothReadingsNameTheHarnessesThisBuildRunsAnExecutorOn(t *testing.T) {
 // sit-out marked reached (added where no report named it).
 func TestAnEntrysLimitWindowsAreOneReadingOfTheFleet(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	used := func(f float64) *float64 { return &f }
 	week := pinned.Add(72 * time.Hour)
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
@@ -496,7 +496,7 @@ func TestAnEntrysLimitWindowsAreOneReadingOfTheFleet(t *testing.T) {
 // window named after the entry's model is shown reached instead.
 func TestTheWindowShownReachedIsTheOneTheRefusalNamed(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{{
 		Key: "default", SignIn: "token", Resolves: true,
 		Limits: []coord.ModelLimit{
@@ -544,7 +544,7 @@ func TestAModelsHealthIsTheFirstThatHolds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			backend := coordmemory.New()
+			backend := queries.StillLeases()
 			presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{tc.row}})
 			s := modelSources(t, backend)
 			// NO STORED TOKEN, so the expiry plays no part here.
@@ -567,7 +567,7 @@ func TestAModelsHealthIsTheFirstThatHolds(t *testing.T) {
 // out of the wire when false, and this is red.
 func TestRunnersAreEachNodesProbe(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Runners: &coord.RunnerStatus{
 		Direct:    coord.RunnerCell{State: coord.RunnerReady, Detail: "Landlock", CheckedAt: pinned},
 		Container: coord.RunnerCell{State: coord.RunnerNotReady, Detail: "no docker", Fix: "Install Docker"},
@@ -795,7 +795,7 @@ func TestAModelsCheckIsReadByItsEntryFromAnyNode(t *testing.T) {
 // THE ADMIN'S QUESTIONS ARE ADMIN'S, AND THE CONDITION IS EVERYBODY'S.
 func TestTheModelQuestionsTakeTheirGrants(t *testing.T) {
 	t.Parallel()
-	s := modelSources(t, coordmemory.New())
+	s := modelSources(t, queries.StillLeases())
 	s.Catalogue = fakeCatalogue{}
 	r := queries.NewRegistry()
 	queries.Register(r, s)
@@ -815,7 +815,7 @@ func TestTheModelQuestionsTakeTheirGrants(t *testing.T) {
 // a price and the rest do not. Usage is calls and tokens.
 func TestTheModelsAnswerCarriesNoMoney(t *testing.T) {
 	t.Parallel()
-	s := modelSources(t, coordmemory.New())
+	s := modelSources(t, queries.StillLeases())
 	r := queries.NewRegistry()
 	queries.Register(r, s)
 	admin := iam.WithPrincipal(t.Context(), iam.Principal{ID: uuid.New(), Login: "ops",
@@ -888,7 +888,7 @@ func TestTheModelsScreenNamesEveryCheckState(t *testing.T) {
 // show the writer's Until, and this is red.
 func TestAModelsWindowIsJudgedOnTheStatusBucketsClock(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	stamped := pinned.Add(-30 * time.Minute)
 	fleet := coordmemory.NewFleet()
 	fleet.Clock = func() time.Time { return stamped }

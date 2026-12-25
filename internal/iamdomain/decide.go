@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -408,9 +409,10 @@ type Redemption struct {
 	// Login is the one the invitee chose: dotted, a person's grammar.
 	Login string
 
-	// Password is the ONE credential a redemption carries: the chosen password
-	// as an argon2id verifier ([MethodPassword]). Nothing the invitee presented
-	// could vouch for any other. Empty for a redemption through the issuer.
+	// Password is the ONE credential a redemption carries: the chosen
+	// password's digest, sealed as this person's and this credential's
+	// ([MethodPassword]). Nothing the invitee presented could vouch for any
+	// other. Empty for a redemption through the issuer.
 	Password Credential
 
 	// Issuer is the issuer link a redemption through the issuer enrols the
@@ -464,10 +466,10 @@ func (in Redemption) validate() error {
 		return fmt.Errorf("%w: a redemption through the issuer carries no "+
 			"password", ErrInvalid)
 	case in.Issuer == "" && (in.Password.Method != MethodPassword ||
-		in.Password.ID == "" || in.Password.Verifier == ""):
+		in.Password.ID == "" || !secrets.IsEnvelope(in.Password.Verifier)):
 		return fmt.Errorf("%w: a redemption carries the password the invitee "+
-			"chose, as a %s credential with an id and a verifier, and nothing "+
-			"else", ErrInvalid, MethodPassword)
+			"chose, as a %s credential with an id and a sealed digest, and "+
+			"nothing else", ErrInvalid, MethodPassword)
 	}
 	return validateEnrolment(enrolment{
 		personID: in.PersonID, kind: iam.KindPerson, stage: in.Stage,
@@ -2560,10 +2562,9 @@ func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 	case in.PersonID == "" || in.OpID == "":
 		return statelog.Result{}, errors.New("iamdomain: setting a password " +
 			"needs a person and an operation id")
-	case in.CredentialID == "" || in.Verifier == "":
+	case in.CredentialID == "":
 		return statelog.Result{}, errors.New("iamdomain: setting a password " +
-			"needs the new credential's id and its verifier — the password " +
-			"itself is never published")
+			"needs the id of the credential its digest was sealed as")
 	}
 	rec, err := w.record(PersonSubject(in.PersonID), OpPassword, in.PersonID,
 		PeopleScope(in.PersonID), nil, in.Reason)
@@ -2638,8 +2639,9 @@ type PasswordSet struct {
 	PersonID string
 
 	// CredentialID is the new password's credential, minted by the caller,
-	// which names it as what a session it then opens was proved by, and
-	// Verifier its argon2id verifier, never the password.
+	// whose seal binds the digest to it and which names it as what a session it
+	// then opens was proved by, and Verifier that sealed digest
+	// ([MethodPassword]), never the password.
 	CredentialID string
 	Verifier     string
 

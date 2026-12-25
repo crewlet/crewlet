@@ -46,7 +46,7 @@ func redeemLinked(t *testing.T, rig *writeRig, issued iamdomain.InviteIssued,
 		OpID: "invite:" + issued.ID, Reason: "redeemed an invitation",
 	}
 	if password {
-		in.Password = aPassword()
+		in.Password = aPassword(person)
 	}
 	return person, rig.draining(func() error {
 		_, err := nodeWriter(rig).Redeem(t.Context(), in)

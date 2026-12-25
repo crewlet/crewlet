@@ -54,10 +54,11 @@ func redeemAs(t *testing.T, rig *writeRig, issued iamdomain.InviteIssued,
 
 // redemptionOf is one attempt at redeeming issued, a fresh person's.
 func redemptionOf(issued iamdomain.InviteIssued, address, secret, seat string) iamdomain.Redemption {
+	person := uuid.Must(uuid.NewV7()).String()
 	return iamdomain.Redemption{
-		PersonID: uuid.Must(uuid.NewV7()).String(), Stage: iam.StageActive,
+		PersonID: person, Stage: iam.StageActive,
 		Name: "A joiner", Email: address, Login: iam.LoginFromAddress(address),
-		Password:   aPassword(),
+		Password:   aPassword(person),
 		Grants:     []iam.Grant{iam.GrantWorklet},
 		Invitation: issued.ID, InvitationSecret: secret, Seat: seat,
 		OpID: "invite:" + issued.ID, Reason: "redeemed an invitation",
@@ -183,7 +184,7 @@ func TestARedemptionCarriesOnlyThePasswordItsInviteeChose(t *testing.T) {
 	}
 	for _, method := range []iamdomain.CredentialMethod{iamdomain.MethodToken,
 		iamdomain.MethodReset, iamdomain.MethodTOTP} {
-		carried := aPassword()
+		carried := aPassword(who)
 		carried.Method = method
 		err := rig.during(func() error {
 			_, err := nodeWriter(rig).Redeem(t.Context(), iamdomain.Redemption{

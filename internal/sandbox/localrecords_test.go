@@ -27,13 +27,12 @@ func containerLocal(t *testing.T) *Local {
 
 // THE ENGINE'S RECORDS ABOUT A CONTAINER BOX ARE NOT ITS JOB'S TO WRITE. The
 // job writes its whole home, the one directory mounted into it, while the
-// engine acts as the host's user on the records of the box's seeded logins and
-// the env file each exec rewrites: in the home, a job could name any host file
-// as the "shared login" copied over at teardown, or make the env file a link
-// the next exec follows out of the box.
+// engine acts as the host's user on the records of the box's seeded logins: in
+// the home, a job could name any host file as the "shared login" copied over at
+// teardown.
 //
-// Mutation: put the records back under the home's .crewlet/, and the victim
-// is overwritten — by the next exec, and again by the teardown.
+// Mutation: put the records back under the home's .crewlet/, and the teardown
+// overwrites the victim.
 func TestAContainerJobCannotRewriteWhatTheEngineKnowsAboutItsBox(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -58,21 +57,9 @@ func TestAContainerJobCannotRewriteWhatTheEngineKnowsAboutItsBox(t *testing.T) {
 	// names the engine's records had there.
 	writeFile(t, filepath.Join(home, ".crewlet", "credentials.json"), `{"payload":"`+victim+`"}`)
 	writeFile(t, filepath.Join(home, "payload"), "written by the box")
-	env := filepath.Join(home, ".crewlet", "env")
-	if err := os.Remove(env); err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(victim, env); err != nil {
-		t.Fatal(err)
-	}
 	// And a login the run refreshed, which is what is written back.
 	writeFile(t, filepath.Join(home, ".claude", ".credentials.json"), `{"token":"rotated"}`)
 
-	// An exec rewrites the env file; its exit status is the stub's, and
-	// beside the point.
-	if _, err := box.Exec(ctx, "true", ExecOptions{}); err != nil {
-		t.Fatalf("Exec: %v", err)
-	}
 	// Torn down by id, as the pause reaper and every reconnected teardown do.
 	if err := local.Kill(ctx, box.ID()); err != nil {
 		t.Fatalf("Kill: %v", err)

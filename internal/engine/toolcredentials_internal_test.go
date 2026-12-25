@@ -1071,7 +1071,8 @@ func TestABoxServerWithheldForAMintedCredentialIsSaidAtInfo(t *testing.T) {
 	e := &Engine{}
 
 	scoped := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"gitlab"}}}
-	e.boxServers(t.Context(), c, seat, scoped, e.launchValues(t.Context(), c, e.Company(), seat, scoped, nil, nil, declaredEnv(seat, scoped, nil, nil)))
+	_, held := e.boxServers(t.Context(), c, seat, scoped, e.launchValues(t.Context(), c, e.Company(), seat, scoped, nil, nil, declaredEnv(seat, scoped, nil, nil)))
+	e.sayServersWithheld(t.Context(), seat, held)
 	withheld := logs.records("sandbox_mcp_server_withheld", "swe")
 	if len(withheld) != 1 || withheld[0]["level"] != "INFO" ||
 		!strings.Contains(withheld[0]["detail"].(string), "a launch made once the seal") {
@@ -1205,7 +1206,8 @@ roles:
 `)
 	e, seat := &Engine{}, c.Org.AgentSeatByHandle("ceo")
 	scoped := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"search", "search", "no-such-server"}}}
-	e.boxServers(t.Context(), c, seat, scoped, e.launchValues(t.Context(), c, e.Company(), seat, scoped, nil, nil, declaredEnv(seat, scoped, nil, nil)))
+	_, held := e.boxServers(t.Context(), c, seat, scoped, e.launchValues(t.Context(), c, e.Company(), seat, scoped, nil, nil, declaredEnv(seat, scoped, nil, nil)))
+	e.sayServersWithheld(t.Context(), seat, held)
 	withheld := logs.records("sandbox_mcp_server_withheld", "ceo")
 	if len(withheld) != 1 || withheld[0]["level"] != "WARN" ||
 		!strings.Contains(withheld[0]["detail"].(string), "${SEARCH_KEY_NOBODY_SETS} is not set") {

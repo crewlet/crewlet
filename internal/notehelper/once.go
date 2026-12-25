@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -280,12 +281,18 @@ func reportLoad(ctx context.Context, cfg takeConfig, skill string) error {
 	return nil
 }
 
-// noRedirects is every one-shot request's client: the bridge never
-// redirects, and a redirect followed would carry the token in its path or
-// headers to wherever it pointed.
-var noRedirects = &http.Client{
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-}
+// noRedirects is every request's client: the bridge never redirects, and a
+// redirect followed would carry the token in its path or headers to wherever it
+// pointed, so a 3xx is a failure.
+//
+// ON [httpx]'S TRANSPORT, never the process's default, whose idle connections
+// anything beside it may close as a request takes one up. No timeout: every
+// request's context bounds it.
+var noRedirects = func() *http.Client {
+	c := httpx.Client(0)
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c
+}()
 
 // scrubURL is err with secret, an address holding the run's token, named as
 // name instead.

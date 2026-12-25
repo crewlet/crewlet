@@ -240,8 +240,8 @@ func openCipher(boot *config.Bootstrap) (secrets.Cipher, error) {
 }
 
 // PersonSealer is what this node seals and opens a person's own values with:
-// their name, their address, an invitation's address and a second factor's
-// seed, all under the fleet keyring ([iamdomain.Sealer]). Over the engine's
+// their name, their address, an invitation's address, a password's digest and a
+// second factor's seed, all under the fleet keyring ([iamdomain.Sealer]). Over the engine's
 // own cipher, so one keyring rotation covers it, the secret store and the
 // state log.
 //

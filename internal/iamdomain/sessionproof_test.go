@@ -27,7 +27,7 @@ func (r *writeRig) proved(person string) iamdomain.SessionProof {
 			}
 		}
 		return append(held, iamdomain.Credential{V: iamdomain.DocumentVersion, ID: id,
-			Method: iamdomain.MethodPassword, Verifier: "argon"})
+			Method: iamdomain.MethodPassword, Verifier: sealedDigest(person, id, "argon")})
 	})
 	return iamdomain.SessionProof{Password: id}
 }
@@ -144,7 +144,7 @@ func TestASessionOpensOnlyWhileWhatWasProvedForItHolds(t *testing.T) {
 		{name: "a password whose digest was rewritten", proof: password, since: func(rig *writeRig, p string) {
 			rig.setCredentials(p, func(held []iamdomain.Credential) []iamdomain.Credential {
 				for i := range held {
-					held[i].Verifier += "-rewritten"
+					held[i].Verifier = sealedDigest(p, held[i].ID, "argon-rewritten")
 				}
 				return held
 			})
@@ -336,8 +336,9 @@ func TestAProofIsJudgedInTheSnapshotItsRecordIsDecidedIn(t *testing.T) {
 	rig := newWriteRig(t)
 	person := enrolForSessions(t, rig)
 	proof := rig.proved(person)
+	id := uuid.NewString()
 	replaced, err := nodeWriter(rig).SetPassword(statelog.WithResolveBudget(t.Context(), time.Millisecond),
-		iamdomain.PasswordSet{PersonID: person, CredentialID: uuid.NewString(), Verifier: "argon-new",
+		iamdomain.PasswordSet{PersonID: person, CredentialID: id, Verifier: sealedDigest(person, id, "argon-new"),
 			OpID: operationKey(), Reason: "set a new password from a reset link"})
 	if err != nil || replaced.Outcome != statelog.OutcomePending {
 		t.Fatalf("the new password answered %+v (%v), want it on the log and not applied here", replaced, err)

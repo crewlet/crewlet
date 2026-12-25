@@ -115,6 +115,13 @@ func (c LossCause) Why() string {
 // it was, but nothing reads it.
 func (c LossCause) LeavesBox() bool { return c == LossEngineRestarted || c == LossNodeStopped }
 
+// boxWentSince reports whether a loss to cause takes the box that this one left: its node came to
+// be gone for good before anybody read it. Read as still there, a box that nothing can answer for
+// is asked after for as long as the turn has.
+func (l JobLoss) boxWentSince(cause LossCause) bool {
+	return cause == LossLaunchNodeGone && l.Cause.LeavesBox()
+}
+
 // JobLoss is the verdict that a running job was lost with its host — see
 // [PendingRun.Lost].
 type JobLoss struct {
@@ -161,7 +168,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		unread = errors.New(loss.Cause.Why())
 	)
 	if loss.Cause.LeavesBox() {
-		boxed, _, err := c.boxResult(ctx, run, BoxReadCollect)
+		boxed, _, err := c.boxResult(ctx, run, BoxReadCollect, true)
 		// ONE VERDICT ON A READ THAT FAILED, at one reading of the clock, and
 		// the hand-back below acts on that verdict rather than judging the
 		// failure again ([collectVerdict]).

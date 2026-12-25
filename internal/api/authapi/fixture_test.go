@@ -169,8 +169,8 @@ func (stubDirectory) PersonByLogin(context.Context, string) (iamdomain.Sighting,
 	return iamdomain.Sighting{}, nil
 }
 
-func (stubDirectory) PersonByEmailBlind(context.Context, string) (iamdomain.Sighting, error) {
-	return iamdomain.Sighting{}, nil
+func (stubDirectory) SignIn(context.Context, string, string) (iamdomain.SignIn, error) {
+	return iamdomain.SignIn{}, nil
 }
 
 func (stubDirectory) PersonByIssuer(context.Context, string) (iamdomain.Sighting,
@@ -284,6 +284,8 @@ func (stubSealer) Open(person string, field iamdomain.Field, sealed string) (str
 	return fixtureSealer.Open(person, field, sealed)
 }
 
+func (stubSealer) Holds(keyID string) bool { return fixtureSealer.Holds(keyID) }
+
 // fixtureSealer is the domain's sealer over the one key [stubSealer] seals
 // under.
 var fixtureSealer = func() *iamdomain.Sealer {
@@ -310,6 +312,28 @@ func sealedSeed(t *testing.T, person, credentialID, seed string) string {
 		t.Fatalf("seal a seed: %v", err)
 	}
 	return sealed
+}
+
+// sealedPassword is a password's digest sealed as a person's credential, as
+// every write of one stores it.
+func sealedPassword(person, credentialID, digest string) string {
+	sealed, err := fixtureSealer.SealCredential(person, credentialID,
+		iamdomain.FieldPassword, digest)
+	if err != nil {
+		panic(err)
+	}
+	return sealed
+}
+
+// openedPassword is the digest [sealedPassword] sealed.
+func openedPassword(t *testing.T, person string, held iamdomain.Credential) string {
+	t.Helper()
+	digest, err := fixtureSealer.OpenCredential(person, held.ID,
+		iamdomain.FieldPassword, held.Verifier)
+	if err != nil {
+		t.Fatalf("open the password %s holds: %v", person, err)
+	}
+	return digest
 }
 
 type stubSessions struct{}

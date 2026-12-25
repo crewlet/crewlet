@@ -989,7 +989,7 @@ holds.
 
 | Credential | What is stored | Why that and not something else |
 |---|---|---|
-| Password | argon2id, 64 MiB, t=3, p=1, as a PHC string | A person chose it, so its space is small enough to grind; memory is the cost a GPU cannot buy around |
+| Password | argon2id, 64 MiB, t=3, p=1, as a PHC string, sealed under the **fleet keyring** as an authenticator's seed is; see [below](#what-is-in-the-clear-and-what-is-not) | A person chose it, so its space is small enough to grind; memory is the cost a GPU cannot buy around |
 | Second factor | The TOTP shared secret, sealed under the **fleet keyring** and bound to the person, the credential it was enrolled as and the field; see [below](#what-is-in-the-clear-and-what-is-not) | Only a six-digit code is *presented*; the secret generates it, so it is encrypted rather than hashed |
 | Recovery code | SHA-256 | Minted from `crypto/rand`: no dictionary to grind, no memory cost to buy |
 | Machine token | SHA-256 over the prefix, the credential id and the secret, everything but the log position the value carries (a hint about *when* to look, proving nothing) | The same, plus: it is presented on *every* request a pipeline makes, and a hundred milliseconds of argon2id each is an outage |
@@ -1177,7 +1177,11 @@ tab opens nothing. The answer is the login and nothing else: the person signs in
 next, where a second factor they hold still applies, which a session handed out
 by the link would skip. Each spend is its own operation, so a second one (another
 tab, or a retry of a spend whose answer was lost) finds the link spent and is the
-same `410 reset_spent`; the first spend's password is the one that works. Issuing
+same `410 reset_spent`; the first spend's password is the one that works. **The
+tries before it are forgotten** on the node it was spent on: this browser's failed
+sign-ins that resolved to that person, by login or by address, come off [the
+curve](#a-failure-costs-a-wait-never-a-lockout), so the new password does not wait
+for the old one's. Another node keeps its own curve, at most 30 seconds. Issuing
 is an `iam_password_reset_issued` event and spending an `iam_password_reset` one;
 neither carries the link, and a first password link's two are marked `first`.
 
@@ -1310,7 +1314,7 @@ The failure to close is an attacker learning **who works here**, in unlimited re
 
 **The verify cap is one queue.** A node runs as many argon2id derivations at once as it has cores (each holds 64 MiB); every verification, dummy verification and new password's hash waits for a slot, first come first served. Under a flood every arm queues behind the same line, so the queue reveals nothing about which names exist. A request that goes away while waiting gives up its place: nothing is derived, it is answered `503`, and it counts as no attempt.
 
-The refusal is **one generic error for every arm**: no such login, wrong password, wrong code, code already spent. The one exception is choosing a *new* password, answered to somebody who has already proved who they are; it must say what is wrong.
+The refusal is **one generic error for every arm**: no such login, wrong password, wrong code, code already spent (on a node that [can't open every password](#what-is-in-the-clear-and-what-is-not), another one, for every arm of the password). The one exception is choosing a *new* password, answered to somebody who has already proved who they are; it must say what is wrong.
 
 ### A failure costs a wait, never a lockout
 
@@ -2327,11 +2331,18 @@ Every write that sets or frees an address, a login or a seat is **one record on 
 
 A person's **name** and **email address** are sealed under the **fleet keyring** (the Tier A `secrets.keys` every node holds) *before* the record is published, with the person's id and which value it is as additional authenticated data. They are ciphertext on the broker, in every node's database, snapshot and backup, and a value moved to another person's row or another column does not open. Sealing happens at the **writer**, so every data node writes the same ciphertext (the fleet's byte-for-byte identity) and the applier never opens anything.
 
-An authenticator app's **seed** is sealed the same way. It is the one credential kept as a secret rather than a verifier (TOTP is symmetric, so a digest could check nothing); the enrolment seals it before the write is formed, so the person's document, credential row and trail entry all carry ciphertext. Its associated data is the person, **the credential it was enrolled as**, and the field: without the credential, a replaced seed in an old backup could be pasted over the current one and would open. It is opened only to check a code, at a sign-in and a step-up. A seed that does not open (not this credential's, or sealed under a key this node's ring no longer holds) is never a match: it is refused like a wrong code and logged (`api_totp_seed_unopenable`, naming the person and the credential), because somebody has to repair the row and no retry could change it.
+A password's **digest** and an authenticator app's **seed** are sealed the same way. The seed is the one credential kept as a secret rather than a verifier (TOTP is symmetric, so a digest could check nothing). Each is sealed before the write is formed, so the person's document, credential row and trail entry all carry ciphertext. The associated data is the person, **the credential it was set as**, and the field: without the credential, a replaced one in an old backup could be pasted over the current one and would open. Each is opened only to check what somebody presents, at a sign-in, a step-up and a password change. A seed that does not open (not this credential's, or sealed under a key this node's ring no longer holds) is never a match: it is refused like a wrong code and logged (`api_totp_seed_unopenable`, naming the person and the credential), because somebody has to repair the row and no retry could change it.
+
+**A password under a key this node's ring lacks can't be checked here.** The ring is behind in a rotation, or the key is gone:
+
+- **At a sign-in, every refusal of a password on that node is one `503 identity_unavailable`**, whoever was named: the password may be wrong, or this server can't check it, and an administrator's reset link settles it. Said of the people under that key alone, it would name them. It carries no `Retry-After`, costs the same derivation, climbs the same curve and is a counted failure; the node logs `api_sign_in_key_missing` with the keys. A password that opens and is right signs in as ever.
+- **It ends by itself** once nobody who could sign in with a password has one under a key the ring lacks. Somebody suspended or removed and a revoked password don't count.
+- **At a step-up and a password change** only the caller's own password decides, since they are signed in: theirs under a missing key is that `503`, anybody else's changes nothing.
+- **`crewlet iam check` names who is left** (`sign_in_key_missing`), as the node it asks sees them, somebody whose second factor's seed is under such a key included. Put the key back in `secrets.keys` and restart. If it is gone, reset the second factor of whoever's is lost (`crewlet iam reset-mfa`; it ends any link issued before), then send each a reset link (`crewlet iam reset-password`). For somebody who won't be back, revoke the password (`crewlet iam revoke-credential`).
+
+**A keyring lost for good ends password sign-in for everybody whose password is under it**, second factors with it. The way back is a Tier A token, which needs no password: with it an administrator resets the second factor (`crewlet iam reset-mfa`) of whoever holds one, then issues the reset links. People sign in by login then, not by address: the key addresses are looked up by was sealed under that keyring too.
 
 An invitation's address is sealed under the same keyring, bound to the **invitation**, since there is no person yet.
-
-**A seed enrolled before seeds were sealed was stored in the clear**, and is in the identity log, every snapshot and every backup since. Such a seed no longer verifies; treat it as disclosed rather than sealing it after the fact, which would leave every written copy readable. The person signs in with a recovery code and enrols their app again, or an administrator resets their second factor (`crewlet iam reset-mfa`), which ends their sessions and has them enrol afresh.
 
 A **login** is in the clear, deliberately: it is a name the company chose, printed beside every change an operator reads, and blinding it would cost you your own audit trail for nothing.
 
@@ -2346,7 +2357,7 @@ The key is `iam/blind-index-key` in the company's secret store, in the [engine's
 | Table | What it holds |
 |---|---|
 | `iam_people` | One person or machine, with the login, address blind and seat the directory decided for them |
-| `iam_credentials` | The **verifier** for each way somebody proves themselves: a password digest, a machine token's hash, the recovery codes' digests, an app code's sealed seed. Never a secret that could be presented to anything |
+| `iam_credentials` | The **verifier** for each way somebody proves themselves: a password's sealed digest, a machine token's hash, the recovery codes' digests, an app code's sealed seed. Never a secret that could be presented to anything |
 | `iam_invites` | An address and a human seat spoken for by somebody with no person yet, and the permissions redeeming it confers. The seat is a column of its own (`seat_id`, from replicated migration 0042), written by the apply and recomputed from the row's document whenever a node's rows were derived under other rules (a reanchored checkpoint, or a snapshot from a peer on another build), so a seat an open invitation holds is one indexed read |
 | `iam_sessions` | One row per session **lineage**. A re-issue is not a row (the deadline it moves is inside the cookie's signature), so this grows with sign-ins, not requests |
 | `iam_revocation_epochs` | One person's **revocation epoch**, in its own table because every request compares against it |
@@ -2397,7 +2408,7 @@ removal **erases** their sealed values in the same transaction:
   (so an operator sees who invited whom), without its sealed address;
 - the **authentication trail** keeps a row per record that changed them (an
   audit trail needs its authors), but each row carried the record that wrote it,
-  whose payload held their name, address and any enrolled seed. Every sealed
+  whose payload held their name, address, password and any enrolled seed. Every sealed
   value is cleared; ids, logins, actors, operations and instants stay.
 
 Both rows are about an **address**, not a person, so the removal finds them by

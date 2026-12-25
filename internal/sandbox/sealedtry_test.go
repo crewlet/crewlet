@@ -445,6 +445,46 @@ func TestALaunchCutInItsRestoreCostsTheSealedBoxNoTry(t *testing.T) {
 	})
 }
 
+// A LAUNCH WHOSE CREDENTIALS COULD NOT BE READ ANEW COSTS THE SEALED BOX NO TRY, in the box
+// restored of it or in a new one beside it: neither was at fault. Its message waits.
+//
+// Mutations, each red: count such a failure in the restored box; take one in the new box for
+// the new box's own.
+func TestCredentialsNotReadAnewCostTheSealedBoxNoTry(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		r := newSealedRig(t)
+		holed := func(turn string) LaunchRequest {
+			req := r.request(turn)
+			req.Given = func(context.Context) (Given, error) {
+				given := issuedAs("first-token")
+				given.Renew = func(context.Context) Given {
+					again := issuedAs("second-token")
+					again.Env[GitConfigCountVar] = "1"
+					return again
+				}
+				return given, nil
+			}
+			req.RunEnv = func(_ string, _ EngineHost, run map[string]string) (LaunchEnv, error) {
+				return BoxGit{Base: "https://git.example.com", User: "run", Token: "jobs-token"}.Launch(run)
+			}
+			return req
+		}
+		if err := r.launch(t.Context(), holed("t3")); !errors.Is(err, errNotRenewed) || !errors.Is(err, ErrSealedWaits) {
+			t.Errorf("the launch = %v, want it ended by the read, its message waiting", err)
+		}
+		r.left(t, "a read that failed in the restored box", 0)
+
+		row, _ := r.sealed.row("t2")
+		row.Tries = maxKeptCuts
+		r.sealed.set(func(l *sealedLog) { l.rows["t2"] = row })
+		if err := r.launch(t.Context(), holed("t4")); !errors.Is(err, errNotRenewed) {
+			t.Errorf("the launch beside the sealed box = %v, want it ended by the read", err)
+		}
+		r.left(t, "a read that failed in a new box beside it", maxKeptCuts)
+	})
+}
+
 // WHOSE A SEALED BOX IS, THE RUN OF THE TURN THAT TOOK IT SAYS, never which of the two began
 // first: the box's turn served a second conversation too, whose next turn runs beside the
 // first one's. While the first may still give the box back or start its job in it, the second

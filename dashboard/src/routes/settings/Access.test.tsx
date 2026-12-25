@@ -416,6 +416,52 @@ test("a finding is drawn in words, never as its code or the engine's detail", as
   expect(within(ci).getByText("No seat")).toBeTruthy();
 });
 
+// A SIGN-IN THIS NODE CAN'T CHECK OFFERS WHAT ENDS IT: the reset link for a password,
+// and the second factor's reset FIRST where that is lost too, since it ends every
+// link issued before it. Mutation: offer the link for both and the second case's
+// button is missing.
+test.each([
+  {
+    methods: ["password"],
+    words:
+      /password is encrypted with a key this node doesn’t have. Send a reset link, or revoke the password./,
+    fix: "Get reset link",
+  },
+  {
+    methods: ["password", "totp"],
+    words:
+      /password and two-step verification are encrypted with a key this node doesn’t have. Reset two-step verification, then send a reset link./,
+    fix: "Reset two-step verification",
+  },
+  {
+    methods: ["totp"],
+    words: /two-step verification is encrypted with a key this node doesn’t have. Reset it./,
+    fix: "Reset two-step verification",
+  },
+])("a sign-in this node can't check offers $fix for $methods", async ({ methods, words, fix }) => {
+  stubIam((url) =>
+    url.pathname === "/iam/check"
+      ? json(200, {
+          ...CHECK,
+          findings: [
+            {
+              kind: "sign_in_key_missing",
+              person: "p-ana",
+              login: "ana.diaz",
+              detail: "",
+              methods,
+            },
+          ],
+        })
+      : null,
+  );
+  mount();
+  const finding = (await screen.findByText(words)).parentElement as HTMLElement;
+  expect(within(finding).getByText("Sign-in can’t be checked")).toBeTruthy();
+  fireEvent.click(within(finding).getByRole("button", { name: fix }));
+  expect(await screen.findByRole("dialog")).toBeTruthy();
+});
+
 // THE BOUND SEAT'S KIND IS THE CHART'S: a token bound to an AGENT seat is the
 // residue the report names, and a person's badge on it would say the opposite
 // of the chart on the very row the report calls dangling.
