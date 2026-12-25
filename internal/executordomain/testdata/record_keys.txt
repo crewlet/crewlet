@@ -29,7 +29,10 @@ executordomain.BoxArchive.setup
 executordomain.BoxArchive.turn
 executordomain.BoxArchiveAct name
 executordomain.BoxArchiveAct release
+executordomain.BoxArchiveAct return
 executordomain.BoxArchiveAct take
+executordomain.BoxHeld.by
+executordomain.BoxHeld.tries
 executordomain.Capture.absorbs
 executordomain.Capture.archive_format
 executordomain.Capture.capture_seq

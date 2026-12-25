@@ -409,21 +409,14 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			ObjectSize: 1 << 20, Base: executorkeep.BoxBaseWhole, Harness: "claude-code", Cell: "container",
 			Setup: "setup-1", BoxSince: suiteStamped, Budget: executorkeep.BoxArchiveMaxBytes,
 			MemoryLaunch: strings.Repeat("ab", 32)}
-	case "BoxArchive.Tries", "BoxArchive.Held", "BoxArchive.Act.Return":
-		// A TAKE COUNTING ITS RESTORE OR NAMING THE HOLDER IT TAKES OVER FROM, AND THE BOX
-		// GIVEN BACK: an older build retains each rather than keep a row that counts no
-		// try, is another turn's than every other node's, or is held for good.
+	case "BoxArchive.Held":
+		// A SEALED BOX GIVEN BACK BY THE TURN THAT TOOK IT, its restore counted: an older
+		// build retains the act rather than keep a row that is held for good and counts no
+		// try, or, of a take, one another turn's than every other node's.
 		op, scope = executordomain.OpBoxArchive, seatScope(id)
-		p := executordomain.BoxArchive{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
-			Act: executordomain.BoxArchiveTake, Object: objstore.KeyAt(suiteStamped).String(),
-			By: suiteTurn(id + "/next"), Tries: 1}
-		if field.Name == "BoxArchive.Held" {
-			p.Held = suiteTurn(id + "/last")
-		}
-		if field.Name == "BoxArchive.Act.Return" {
-			p.Act, p.Tries = executordomain.BoxArchiveReturn, 0
-		}
-		payload = p
+		payload = executordomain.BoxArchive{Handle: id, Turn: suiteTurn(id), ConversationKey: suiteConversation,
+			Act: executordomain.BoxArchiveReturn, Object: objstore.KeyAt(suiteStamped).String(),
+			By: suiteTurn(id + "/next"), Held: &executordomain.BoxHeld{Tries: 1}}
 	case "RecordEnvelope.Op plans_reset":
 		// A PERSON'S RESET OF A CONVERSATION'S PLANS: an older build retains the
 		// record rather than restore the plans the person reset.

@@ -401,14 +401,40 @@ type BoxArchive struct {
 	By     string                  `json:"by,omitempty"`
 	Reason executorkeep.BoxRelease `json:"reason,omitempty"`
 
-	// Held is the turn that held the box as a take's or a release's writer read the
-	// row, "" for none: held by any other by then, the act writes nothing, so one that
-	// lands late changes nothing of what a later turn does with the box.
-	Held string `json:"held,omitempty"`
+	// Held is every take's and return's, and a release's of a box some turn holds.
+	Held *BoxHeld `json:"held,omitempty"`
+}
+
+// BoxHeld is who held a sealed box as an act's writer read its row, and what the row
+// counts from the act on: ONE OBJECT, so one row of the field table, for all an act on
+// a held box arrives with. A return is the act no build without it knows, and always
+// carries it.
+type BoxHeld struct {
+	// By is the turn that held the box, "" for none, on a take or a release: held by any
+	// other by then, the act writes nothing, so one that lands late changes nothing of
+	// what a later turn does with the box. A return's holder is its own turn, which it
+	// names already.
+	By string `json:"by,omitempty"`
 
 	// Tries is what the row counts from a take or a return on
 	// ([executorkeep.BoxArchiveRow.Tries]).
 	Tries int `json:"tries,omitempty"`
+}
+
+// holder is the turn the act's writer read as the box's, "" for none.
+func (p BoxArchive) holder() string {
+	if p.Held == nil {
+		return ""
+	}
+	return p.Held.By
+}
+
+// counted is the restores the act leaves counted on the row.
+func (p BoxArchive) counted() int {
+	if p.Held == nil {
+		return 0
+	}
+	return max(p.Held.Tries, 0)
 }
 
 // PlansReset is a person's reset of a conversation's plans, on its

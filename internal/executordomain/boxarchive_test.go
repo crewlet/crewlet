@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
+	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -427,6 +428,67 @@ func TestASealedBoxsRowNamesItsLastLaunchsMemoryRecord(t *testing.T) {
 	for _, need := range env.Needs {
 		if !slices.Contains(waited, need) {
 			t.Errorf("a name carrying its memory record needs %q, which its wait %q does not ask", need, waited)
+		}
+	}
+}
+
+// AN ACT ON A HELD BOX NEVER REACHES A BUILD THAT WOULD MISREAD IT: a take, a return that
+// leaves nothing counted and a release of a box some turn holds each state BoxArchive.Held
+// on the log, so an older build retains the record. The return is why: no other row of the
+// field table is for that act.
+//
+// Mutation: leave Held off a return that counts nothing, or off a release that names a
+// holder.
+func TestEveryActOnAHeldBoxSaysSoOnTheLog(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "node-a")
+	ctx := t.Context()
+	base, taker := newTurnID(), newTurnID()
+	n.recorded(newCaptureOf("ana", "chat:a", base, 1, 1<<20, 64<<20))
+	n.completed("ana", base, "chat:a")
+	box := newBoxOf("ana", "chat:a", base, 1<<20)
+	if _, err := n.writer.NameBoxArchive(ctx, engineCall(), box); err != nil {
+		t.Fatalf("name the base's box: %v", err)
+	}
+	if _, err := n.writer.Begin(ctx, engineCall(), beginFrom(n.headOf("ana", "chat:a"), "ana", taker,
+		"chat:a")); err != nil {
+		t.Fatalf("begin the next turn: %v", err)
+	}
+	by := func() executordomain.BoxTaker {
+		row, err := n.reader().BoxArchive(ctx, "ana", base, statelog.Freshness{Level: statelog.ReadStale})
+		if err != nil {
+			t.Fatalf("read the box: %v", err)
+		}
+		return executordomain.BoxTakerOf(row, taker)
+	}
+	take := func() (statelog.Result, error) { return n.writer.TakeBoxArchive(ctx, engineCall(), by()) }
+	for _, act := range []struct {
+		name string
+		do   func() (statelog.Result, error)
+	}{
+		{"the take", take},
+		{"the return", func() (statelog.Result, error) { return n.writer.ReturnBoxArchive(ctx, engineCall(), by()) }},
+		{"the next take", take},
+		{"the release", func() (statelog.Result, error) {
+			return n.writer.ReleaseBoxArchive(ctx, engineCall(), "ana", "chat:a", base, taker, box.Object.Key,
+				executorkeep.BoxReleaseRestored)
+		}},
+	} {
+		before := n.consumed
+		if _, err := act.do(); err != nil || n.consumed != before+1 {
+			t.Fatalf("%s: %v, and %d records on the log, want one", act.name, err, n.consumed-before)
+		}
+		_, payload, _, _, err := n.log.At(ctx, n.consumed)
+		if err != nil {
+			t.Fatalf("read %s off the log: %v", act.name, err)
+		}
+		body, verdict := n.verifier.Open(payload)
+		if verdict != recordseal.Verified {
+			t.Fatalf("%s did not verify: %s", act.name, verdict)
+		}
+		env, err := executordomain.DecodeEnvelope(body)
+		if err != nil || !slices.Contains(env.Needs, "BoxArchive.Held") {
+			t.Errorf("%s needs %q (%v), want BoxArchive.Held among them", act.name, env.Needs, err)
 		}
 	}
 }

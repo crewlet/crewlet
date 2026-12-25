@@ -290,7 +290,7 @@ func TestASealedBoxIsTakenByTheLiveTurnContinuingIt(t *testing.T) {
 		t.Errorf("a take that read the box as nobody's took it from the turn holding it (%d rows)", n)
 	}
 	over := taking(box, second)
-	over.Held = first
+	over.Held = &BoxHeld{By: first}
 	if n := e.box(over); n != 1 {
 		t.Errorf("the next continuation could not take over from the holder it names (%d rows)", n)
 	}
@@ -325,7 +325,7 @@ func TestASealedBoxCountsTheRestoresThatCameToNoJob(t *testing.T) {
 
 	act := func(what BoxArchiveAct, by string, tries int) BoxArchive {
 		p := taking(box, by)
-		p.Act, p.Tries = what, tries
+		p.Act, p.Held = what, &BoxHeld{Tries: tries}
 		return p
 	}
 	elsewhere := act(BoxArchiveReturn, first, 0)
@@ -375,11 +375,11 @@ func TestABoxReleaseTakesOffOnlyTheBoxItRead(t *testing.T) {
 	if n := e.box(release); n != 0 {
 		t.Errorf("a release of another object wrote %d rows", n)
 	}
-	release.Object, release.Held = box.Object, newTurn()
+	release.Object, release.Held = box.Object, &BoxHeld{By: newTurn()}
 	if n := e.box(release); n != 0 {
 		t.Errorf("a release of a box the turn it names does not hold wrote %d rows", n)
 	}
-	release.Held = ""
+	release.Held = nil
 	if n := e.box(release); n != 1 {
 		t.Errorf("the release of the box wrote %d rows, want 1", n)
 	}

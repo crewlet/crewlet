@@ -85,7 +85,7 @@ func applyBoxArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchi
 	case BoxArchiveReturn:
 		return returnArchive(ctx, tx, c, p)
 	case BoxArchiveRelease:
-		res, err := tx.ExecContext(ctx, releaseArchiveStatement, p.Handle, p.Turn, p.Object, p.Held)
+		res, err := tx.ExecContext(ctx, releaseArchiveStatement, p.Handle, p.Turn, p.Object, p.holder())
 		if err != nil {
 			return 0, fmt.Errorf("executordomain: release %s's box archive of turn %s at %s: %w",
 				p.Handle, p.Turn, c.position, err)
@@ -187,7 +187,7 @@ func archiveBudget(ctx context.Context, tx *sql.Tx, c applyContext, handle, keep
 func takeArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive) (int, error) {
 	row, found, err := readArchive(ctx, tx, p.Handle, p.Turn)
 	if err != nil || !found || row.Object.Key.String() != p.Object ||
-		row.TakenBy != p.By && row.TakenBy != p.Held || row.TakenBy == p.By && p.Tries <= row.Tries {
+		row.TakenBy != p.By && row.TakenBy != p.holder() || row.TakenBy == p.By && p.counted() <= row.Tries {
 		return 0, err
 	}
 	taker, live, err := readSession(ctx, tx, p.Handle, p.By)
@@ -198,7 +198,7 @@ func takeArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive) 
 }
 
 // returnArchive gives the archive back from p.By, whose restore came to no job, to the
-// conversation's next turn, counting p.Tries: where the row names p.Object and is p.By's,
+// conversation's next turn, counted as p says: where the row names p.Object and is p.By's,
 // or nobody's, whose count alone moves (a new box made beside it failed as well).
 func returnArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive) (int, error) {
 	row, found, err := readArchive(ctx, tx, p.Handle, p.Turn)
@@ -210,7 +210,7 @@ func returnArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive
 
 // writeTaker records taker, "" for none, and p's count on p's archive.
 func writeTaker(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive, taker string) (int, error) {
-	res, err := tx.ExecContext(ctx, takeArchiveStatement, taker, max(p.Tries, 0), c.packed, p.Handle, p.Turn, p.Object)
+	res, err := tx.ExecContext(ctx, takeArchiveStatement, taker, p.counted(), c.packed, p.Handle, p.Turn, p.Object)
 	if err != nil {
 		return 0, fmt.Errorf("executordomain: %s %s's box archive of turn %s at %s: %w",
 			p.Act, p.Handle, p.Turn, c.position, err)

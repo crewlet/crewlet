@@ -273,7 +273,7 @@ func (w *Writer) actOnArchive(ctx context.Context, c Call, t BoxTaker, act BoxAr
 			}
 			return decision(stamp, c.By, subject, OpBoxArchive, scope, c.OpID, BoxArchive{Handle: t.Handle,
 				Turn: t.Turn, ConversationKey: t.ConversationKey, Act: act, Object: t.Object.String(),
-				By: t.By, Held: heldAsRead(act, t.Held), Tries: tries}, w.now())
+				By: t.By, Held: &BoxHeld{By: heldAsRead(act, t.Held), Tries: tries}}, w.now())
 		}))
 }
 
@@ -305,7 +305,10 @@ func (w *Writer) ReleaseBoxArchive(ctx context.Context, c Call, handle, conversa
 		return statelog.Result{}, invalid("release reason %q is not one a release record names", reason)
 	}
 	p := BoxArchive{Handle: handle, Turn: turn, ConversationKey: conversationKey,
-		Act: BoxArchiveRelease, Object: object.String(), Reason: reason, Held: holder}
+		Act: BoxArchiveRelease, Object: object.String(), Reason: reason}
+	if holder != "" {
+		p.Held = &BoxHeld{By: holder}
+	}
 	subject := ConversationSubject(handle, conversationKey, turn)
 	scope := seatScope(handle)
 	return publish(ctx, w.publisher, request(subject, scope, c.OpID,
