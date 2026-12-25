@@ -160,7 +160,7 @@ func TestAWakeItemStatesItsWriterTheirRelationAndWhoseAppsTheRunHolds(t *testing
 		{"a write for the requester under another pin", steer.Wake{By: "ops", Name: "Ops (ops)",
 			Relation: steer.RelationColleague, OtherPin: true, WritesFor: boss, RunsFor: boss, Label: colleague},
 			"Ops (ops)",
-			[]string{"Ops (ops) wrote it for whom this turn works for, under permissions this run does not hold."},
+			[]string{"Ops (ops) wrote it for whom this turn works for, under other permissions than this run's."},
 			nil},
 		{"an outside writer shown as the requester", steer.Wake{Name: bo, Platform: "slack",
 			Account: "U0STRANGER", Relation: steer.RelationOutside, RunsFor: boss, Label: external},
