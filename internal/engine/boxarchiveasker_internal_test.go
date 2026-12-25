@@ -87,18 +87,20 @@ func TestAKeeperNobodyAnswersForIsWaitedFor(t *testing.T) {
 // keeper, or one whose start hangs or is killed again and again, its entry standing each time.
 //
 // Mutations, each red: read the log, or ask the keeper, whatever the box's age; give the box
-// up before it.
+// up before it, or once a start of its keeper failed.
 func TestASilentKeeperIsWaitedForNoLongerThanItsBoxLasts(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		left boxesLeftOf
 		// away is what the record of the nodes away says of the keeper, "" for nothing.
 		away coord.AwayState
+		// failed says that a start of it before this one was killed.
+		failed bool
 	}{
 		"the log":                               {left: boxesLeftOf{sealedErr: errSilent}},
 		"its keeper":                            {},
 		"its keeper, whose start hangs":         {away: coord.AwayStarting},
-		"its keeper, killed again in its start": {away: coord.AwayGone},
+		"its keeper, killed again in its start": {away: coord.AwayStarting, failed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -109,7 +111,11 @@ func TestASilentKeeperIsWaitedForNoLongerThanItsBoxLasts(t *testing.T) {
 				}
 				e := archiveAsker(t, startedQueue(t, memory.NewBroker()), keeper)
 				if tc.away != "" {
-					e.backends.Fleet = recordsAway(t.Context(), t, isAway("node-a", tc.away))
+					away := isAway("node-a", tc.away)
+					if tc.failed {
+						away.Failed = &coord.NodeFailure{Error: "it was killed", Tries: 3, Since: away.Since}
+					}
+					e.backends.Fleet = recordsAway(t.Context(), t, away)
 				}
 				lead := func(age time.Duration) (*runner.BaseBasis, int) {
 					left := tc.left
@@ -234,29 +240,32 @@ func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 // A NODE THAT DRAINS IS ASKED FOR THE BOXES IT KEEPS: its seats move because it does, their next
 // turns want those boxes, and it serves them until it goes. One that is down and started again
 // isn't asked and isn't taken for gone: the launch ends, for its message to wait, until the
-// node is back or its entry has lapsed; nor is one that stopped serving the ask on its way
-// down. One whose engine can't run is gone.
+// node is back or its entry has lapsed, whatever the start before this one came to; nor is one
+// that stopped serving the ask on its way down. One whose engine can't run is gone.
 //
 // Mutation: ask a node only while it holds its presence, or whatever process the record names;
-// start a new box while the node starts or stops, or wait for one that is overdue or failed.
+// start a new box while the node starts or stops, or once a start of it failed, or wait for one that is overdue or failed.
 func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 	t.Parallel()
 	gone := movedBox{loss: executorkeep.BoxKeeperGone}
 	for name, tc := range map[string]struct {
 		state   coord.AwayState
 		overdue bool
-		want    movedBox
+		// failed says that a start of it before this one did.
+		failed bool
+		want   movedBox
 		// waits says the launch ends, its message to wait; deaf that nobody serves the ask.
 		waits, deaf bool
 	}{
-		"draining": {state: coord.AwayDraining, want: movedBox{object: "obj-1"}},
-		"drained":  {state: coord.AwayDrained, want: movedBox{object: "obj-1"}},
-		"stopping": {state: coord.AwayDrained, deaf: true, waits: true},
-		"joining":  {state: coord.AwayJoining, want: movedBox{object: "obj-1"}},
-		"down":     {state: coord.AwayGone, waits: true},
-		"starting": {state: coord.AwayStarting, waits: true},
-		"overdue":  {state: coord.AwayStarting, overdue: true, want: gone},
-		"failed":   {state: coord.AwayFailed, want: gone},
+		"draining":                           {state: coord.AwayDraining, want: movedBox{object: "obj-1"}},
+		"drained":                            {state: coord.AwayDrained, want: movedBox{object: "obj-1"}},
+		"stopping":                           {state: coord.AwayDrained, deaf: true, waits: true},
+		"joining":                            {state: coord.AwayJoining, want: movedBox{object: "obj-1"}},
+		"down":                               {state: coord.AwayGone, waits: true},
+		"starting":                           {state: coord.AwayStarting, waits: true},
+		"starting after a start that failed": {state: coord.AwayStarting, failed: true, waits: true},
+		"overdue":                            {state: coord.AwayStarting, overdue: true, want: gone},
+		"failed":                             {state: coord.AwayFailed, want: gone},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -269,6 +278,9 @@ func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 				}
 				e := archiveAsker(t, q, "")
 				away := isAway("node-a", tc.state)
+				if tc.failed {
+					away.Failed = &coord.NodeFailure{Error: "it was killed", Tries: 1, Since: away.Since}
+				}
 				if tc.overdue {
 					away.Until = clockHere().DeadlineIn(-time.Second)
 				}
