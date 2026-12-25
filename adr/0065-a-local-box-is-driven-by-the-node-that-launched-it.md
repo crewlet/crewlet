@@ -381,9 +381,8 @@ own drain.
 **Mixed builds.** A read between a node with this rule and one without is not
 answered; each is asked again once both run it.
 
-**Why the fleet's roster is not asked instead.** A draining node gives up its
-presence as its first step and goes on serving box reads until its teardown,
-and a node that came back at once is present and knows nothing of the read.
+**Why the asker doesn't go by whether the node is there.** A node that came back
+at once is, and knows nothing of the read.
 
 ## Amendment: a seat runs up to its cap of runs
 

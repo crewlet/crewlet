@@ -17,9 +17,8 @@ import (
 // This file is how the asker finds out: while it waits it asks the host, on a
 // subject of the host's own, whether it still has the read in hand.
 //
-// NOT THE FLEET'S ROSTER, which is wrong both ways: a draining node gives up its
-// presence first and serves box reads until its teardown, and a node that came
-// back at once is present and knows nothing of the read.
+// NOT WHETHER THE NODE IS THERE ([Engine.whereIs]): one that came back at once
+// is, and knows nothing of the read.
 
 // boxReadCheckEvery is how often a waiting asker checks, and boxReadMisses how
 // many checks in a row must find the read gone before it stops waiting.
