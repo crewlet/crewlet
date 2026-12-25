@@ -220,4 +220,6 @@ B('r-gate-expects-nothing',G,'	return &expect, err\n}','	return nil, err\n}',CH,
 B('r-engine-gate-asks-the-floor','internal/engine/statelog.go','func (e *floorAheadError) Unwrap() error { return statelog.ErrFloorAhead }','func (e *floorAheadError) Unwrap() error { return nil }','./internal/engine','TestANodeLeftBehindEvictsAPeerThatTrimmed|TestANodeThatLostItsDatabaseGivesUpNothingUnasked'),
 B('r-blames-a-replaced-database',A,'if slices.Contains(lost.Writers, in.Node) {','if true {',SP,UN),
 B("r-record-leaves-the-reason-out","internal/worklet/reanchor.go","records are void\" + skippedReason(f)","records are void\"","./internal/worklet","Test.*Reanchor.*|TestAGenerationRecord.*"),
+B('r-floor-ahead-does-not-cross','internal/estate/errors.go','	{"statelog.ErrFloorAhead", statelog.ErrFloorAhead},\n','','./internal/estate','TestAFloorOfALaterGenerationIsStillThatAcrossTheWire'),
+B('r-unopened-does-not-cross','internal/estate/errors.go','	{"statelog.UnopenedRecord", reflect.TypeFor[*statelog.UnopenedRecord]()},\n','','./internal/estate','TestARecordThatDoesNotOpenKeepsItsKeyAcrossTheWire'),
 ]
