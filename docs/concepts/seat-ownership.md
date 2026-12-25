@@ -164,12 +164,14 @@ A data node answers its seats out of its own copy of the company's records (the 
 
 Six states are *wrong*, each a fact about one log's rows rather than how far along they are:
 
-- the applier has **stopped** at a record it cannot apply (the `log_stopped` [alarm](../reference/alarms.md) names each such log, what to check first, and what ends its stop where a command does);
+- the applier has **stopped** at a record it cannot apply, or has **kept failing** for 30 seconds and goes on trying (the `log_stopped` [alarm](../reference/alarms.md) names each such log, what to check first, and what ends its stop where a command does);
 - the node has been **evicted** from the fleet, so its peers drop everything it writes;
 - its rows are **below the log**: records it never applied have been deleted, and the hole will never fill. A node only below the published trim floor, while the log still holds every record it lacks, is *behind*, not here: it is replaying them. Nor is a floor nobody can read: every read of that domain the node serves refuses once its floor has gone unread for four heartbeats, until it can be read (the `floor_unknown` [alarm](../reference/alarms.md), and [An unreadable trim floor](../guides/retention.md#an-unreadable-trim-floor)), and the copy keeps the verdict it last had, because an unread number is not a fault;
 - its checkpoint names **a stream that is not this one**, a log deleted and rebuilt underneath it (`crewlet retention reanchor` is the repair), or a position **past that log's end**, as after a broker restored from an older copy (the `log_truncated` [alarm](../reference/alarms.md) says how to choose which history to keep), or a history that log no longer continues from because a peer re-anchored it past this node's generation (the node repairs that itself, by [adopting](../guides/retention.md#a-node-a-peer-re-anchored-past) a snapshot from the new generation);
 - its applied position has **stopped moving** for a minute while records wait: a stall, the one of these that looks like lag and is not, since the node owes progress and is not making it;
 - it has held a record it **cannot decode** for longer than the deferral grace, meaning it runs a build that cannot read what its peers write.
+
+Every log's copy is out of service at once while the node has **no replicated database open**, after a [join that could not open it again](../guides/retention.md#the-join-runbook); `log_stopped` then stands on every log.
 
 **Lag is never one of them, at any size.** A node a million records behind keeps its seats and works through the backlog; a node one record behind (every data node, between a write landing on the log and its applier reaching it) is not in a different state from one that is level. The `apply_lag` [alarm](../reference/alarms.md) says being behind is worth looking at, by the rule a request is refused on, but it is not what moves work.
 

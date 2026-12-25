@@ -1259,8 +1259,9 @@ var table = []rule{
 	},
 	{
 		// Per log, and at once: nothing the node does on its own ends a halt
-		// ([Runner.Halted]). It takes a halted log out of [KindApplyLag] and of
-		// [KindReadRefusals], so one stop is one alarm.
+		// ([Runner.Halted]), and a failure being retried ([Runner.Retrying]) has
+		// taken the copy out of service already. It takes such a log out of
+		// [KindApplyLag] and of [KindReadRefusals], so one stop is one alarm.
 		kind:        KindLogStopped,
 		halts:       true,
 		environment: true,
