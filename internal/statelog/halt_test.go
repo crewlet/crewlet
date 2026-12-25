@@ -335,7 +335,7 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		passByPeer(t, h)
 		quiet(t, h, "the register's generation")
 		// THE READS REFUSED MEANWHILE ARE THAT ALARM'S TO JUDGE, or an ordinary
-		// reanchor raises `read_refusals` for a day in its place.
+		// reanchor raises `read_refusals` in its place.
 		namedByLogStopped(t, h)
 		quiet(t, halted(t, h, statelog.ErrGenerationPassed), "the stop over it")
 		namedByLogStopped(t, h)

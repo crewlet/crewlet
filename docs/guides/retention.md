@@ -87,7 +87,7 @@ channel. The full alarm list is in [Alarms](../reference/alarms.md).
 **An alarm is one per kind, however many logs it stands on.** A condition that
 is a property of a log (`log_stopped`, `log_truncated`, `log_headroom`,
 `log_ceiling_short`, `backup_age`, `trim_blocked`, `deferred_old`, `floor_unknown`,
-`feed_dead_lettered`, `census_drift`) lists every log
+`read_refusals`, `feed_dead_lettered`, `census_drift`) lists every log
 it stands on in its `domains`, each with its own measurement; a measurement in
 the same words on several logs no term holds is given once, naming them. So four
 held logs are one `trim_blocked` on the health count, the gauge and the
@@ -1079,7 +1079,7 @@ A node in either maintenance mode **keeps its presence lease** (`crewlet fleet b
 - The operator's MCP endpoint serves none of the tracker's, knowledge base's or chat's room tools, reads included.
 - Kept, because they append to no state log: knowledge search and answers, the coordination store's gestures (pausing and resuming a seat, steering a running turn, answering a parked run), a backup somebody asks for (the node's own [schedule](backup.md#every-data-node-backs-itself-up) takes none) and, on Chatlet, a person's own read state (`mark_chat_read`).
 - Not served: the purge route, a project file's upload and removal, chat's erase, prune and horizon routes. The chart's projects and containers and the repositories `code.repos` declares apply at the next normal boot. A data node answers "not here" to writes a normal-mode stateless node routes to it.
-- Reads are served (a project file's download too) at every level but `linearizable`, which appends a barrier and is refused [`maintenance`](consistency.md#the-fifteen-refusals).
+- Reads are served (a project file's download too) at every level but `linearizable`, which appends a barrier and is refused [`maintenance`](consistency.md#the-refusals).
 - Operator gestures that append a record are refused: eviction and readmission answer `409 not_publishing`, a reanchor `409 reanchor_refused` naming the mode. A window needs none (a participant that won't acknowledge is excluded from the operation, not evicted), and each would move the usage being measured.
 
 A company revision **activated during the window** is applied (the node serves the new epoch's reads and reports `ok`) but starts nothing the mode keeps off: no inbound edge (no webhook or chat message routed to a seat) and no scheduler (a schedule it adds fires from the next normal boot).
@@ -1555,7 +1555,7 @@ The numbers here are of three kinds:
 ## See also
 
 - **[Replication](replication.md)**: the two regimes, the write outcomes, what the design does not promise.
-- **[Read consistency](consistency.md)**: what a full log costs, the fifteen read refusals, every write refusal.
+- **[Read consistency](consistency.md)**: what a full log costs, every read and write refusal.
 - **[Backups & restore](backup.md)**: the artefact and the runbook.
 - **[CLI reference](../reference/cli.md#crewlet-retention)**: every verb's flags and refusals.
 - **[Alarms](../reference/alarms.md)**: every condition and its remedy.

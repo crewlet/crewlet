@@ -704,6 +704,9 @@ type DomainInputs struct {
 	DeferredAge    time.Duration
 	DeferredRecord string
 
+	// Refused is this log's run of refused reads ([Reading.Refused]).
+	Refused RefusedRun
+
 	// FloorUnknownFor and FloorUnknownCause are how long this node has been
 	// unable to read this log's trim floor and what the latest read said,
 	// as [Reading] defines them — zero while it can.
@@ -751,7 +754,7 @@ type ReportInputs struct {
 
 	// Reading is this node's alarm reading, minus the per-domain
 	// conditions (headroom, ceiling against window, a blocked trim, backup
-	// age, a record past the deferral grace, an unreadable floor, feed dead
+	// age, a record past the deferral grace, refused reads, an unreadable floor, feed dead
 	// letters, a read rate past the census), which are evaluated here from
 	// the domain rows and [DomainInputs] so an alarm names its log.
 	Reading Reading
@@ -1227,6 +1230,7 @@ func (in ReportInputs) alarms(domains []DomainReport) []Alarm {
 			Rewound:                   held.Rewound,
 			DeferredAge:               held.DeferredAge,
 			DeferredRecord:            held.DeferredRecord,
+			Refused:                   held.Refused,
 			FloorUnknownFor:           held.FloorUnknownFor,
 			FloorUnknownCause:         held.FloorUnknownCause,
 			FeedDeadLetters:           held.FeedDeadLetters,
@@ -1343,10 +1347,10 @@ func pastWindow(d DomainReport, oldest, window time.Duration) uint64 {
 // the log with the least headroom left, the ceiling that holds the least of its
 // window, the trim that does not run or else is held longest, the log with no
 // backup at all or else the oldest one, the log somebody outside the fleet wrote
-// to, the log below the fleet's rows longest, the record held longest, the floor
-// unreadable longest, the dead letter nearest its expiry and the read rate
-// furthest past its census.
-// A tie keeps the log the report reached first, which is the report's own order.
+// to, the log below the fleet's rows longest, the record held longest, the reads
+// refused furthest apart, the floor unreadable longest, the dead letter nearest
+// its expiry and the read rate furthest past its census. A tie keeps the log the
+// report reached first, which is the report's own order.
 func morePressing(kind Kind, r, current Reading) bool {
 	switch kind {
 	case KindLogHeadroom:
@@ -1381,6 +1385,8 @@ func morePressing(kind Kind, r, current Reading) bool {
 		return r.Rewound.For > current.Rewound.For
 	case KindDeferredOld:
 		return r.DeferredAge > current.DeferredAge
+	case KindReadRefusals:
+		return r.Refused.Span() > current.Refused.Span()
 	case KindFloorUnknown:
 		return r.FloorUnknownFor > current.FloorUnknownFor
 	case KindFeedDeadLettered:

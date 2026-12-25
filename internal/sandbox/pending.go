@@ -2941,18 +2941,18 @@ type PendingStore interface {
 	// and kept by every relaunch ([Coordinator.leadsAt]).
 	Leads(ctx context.Context, run PendingRun) (TurnLeads, error)
 
-	// RecordAsk records the question job `launch` asked a person through its bridge
-	// (ADR-0068) onto the fields a parked question is read from
-	// ([PendingRun.Question], [PendingRun.QuestionContext], [PendingRun.Decision],
-	// [PendingRun.Audience], [PendingRun.Branch]), as [Ask.Redacted] has it. The run
-	// parks on it when its harness ends and the job is collected.
+	// RecordAsk records the question job `launch` asked a person through its bridge (ADR-0068)
+	// onto the fields a parked question is read from ([PendingRun]'s Question, QuestionContext,
+	// Decision, Audience and Branch), as [Ask.Redacted] has it. The run parks on it when its
+	// harness ends and the job is collected.
 	//
 	// PINNED TO THE JOB AND ITS RUNNING, like a bridged call: recorded only while the row holds
 	// that job launching or running ([AskNotRunning]), so a call outliving its job never parks
 	// the next. ONE QUESTION AT A TIME PER JOB ([AskAlreadyAsked]): the first stands until its
 	// answer is said to the job held ([PendingRun.AnswerSaidWhileHeld]), which a new one spends
-	// (ADR-0213). An invalid ask ([Ask.Validate]) is an error, as is a held call whose sealed
-	// arguments exceed their share of the row ([ErrHeldCallTooLarge], [HeldArgsFit]).
+	// (ADR-0213). One the job's mail refuses in that write ([Ask.Unless]) is [AskMailWaits]. An
+	// invalid ask ([Ask.Validate]) is an error, as is a held call whose sealed arguments exceed
+	// their share of the row ([ErrHeldCallTooLarge], [HeldArgsFit]).
 	RecordAsk(ctx context.Context, turnID, launch string, ask Ask) (AskOutcome, error)
 
 	// ClaimPut claims putting the question job `launch` asked a person while its

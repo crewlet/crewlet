@@ -304,7 +304,7 @@ func TestAWaitInAMeetIsRefusedWhereNothingWouldReachIt(t *testing.T) {
 
 	now := time.Now().UTC()
 	if _, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		return cur.Wait("lead", "job-lead", time.Time{}, now, nil)
+		return cur.Wait("lead", "job-lead", time.Time{}, now, 0, nil)
 	}); err != nil {
 		t.Fatalf("lead parks: %v", err)
 	}
