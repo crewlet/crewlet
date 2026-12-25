@@ -200,6 +200,12 @@ type RunnerDeps struct {
 	NodeID  string
 	Evicted func(ctx context.Context, node string) (bool, error)
 
+	// Before runs at each start of the loop, once the checkpoint's record is verified
+	// and before any row changes, with that checkpoint. An error is retried as every
+	// other failure of a start is: nothing is applied until it answers nil. Nil runs
+	// nothing.
+	Before func(ctx context.Context, at Position) error
+
 	// OnDrained is told when this loop first reaches the end of its log after it
 	// starts ([Runner.Drained] turns true), not again until it runs again. Nil
 	// tells nobody. A push because a node's snapshot gate waits on it
@@ -257,6 +263,8 @@ type Runner struct {
 	epoch    func() map[string]any
 	nodeID   string
 	evicted  func(ctx context.Context, node string) (bool, error)
+	// before is [RunnerDeps.Before].
+	before func(ctx context.Context, at Position) error
 	// onDrained is [RunnerDeps.OnDrained].
 	onDrained func()
 	// onLevel is [RunnerDeps.OnLevel].
@@ -514,6 +522,7 @@ func NewRunner(d RunnerDeps) (*Runner, error) {
 		created:   d.StreamCreatedAt,
 		nodeID:    d.NodeID,
 		evicted:   d.Evicted,
+		before:    d.Before,
 		onDrained: d.OnDrained,
 		onLevel:   d.OnLevel,
 
@@ -2079,6 +2088,11 @@ func (r *Runner) ready(ctx context.Context, w *store.Writer) error {
 	case check == checkpointDiverged:
 		return fmt.Errorf("statelog: %s's checkpoint moved while its record "+
 			"was verified at start — verified again", r.spec.Name)
+	}
+	if r.before != nil {
+		if err := r.before(ctx, r.Committed()); err != nil {
+			return err
+		}
 	}
 	// Rows are brought to this build's derivation rules before anything is
 	// applied, retained records included: a reprocess maintains derived columns

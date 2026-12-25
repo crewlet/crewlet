@@ -3047,6 +3047,45 @@ func TestALoopHoldingARecordAboveAHoleHasNotDrained(t *testing.T) {
 	}
 }
 
+// NOTHING IS APPLIED BEFORE [statelog.RunnerDeps.Before] ANSWERED, a failure retried as any
+// other of a start, and each run asks it again at the checkpoint it goes on from.
+//
+// Mutations: apply past its error; ask once for the life of the runner.
+func TestNoRowChangesBeforeTheStartsOwnReadOfThem(t *testing.T) {
+	t.Parallel()
+	var h *applyHarness
+	drained := make(chan bool, 16)
+	var asked []statelog.Position
+	h = newApplyHarnessWith(t, probeDomain{}, func(d *statelog.RunnerDeps) {
+		d.OnDrained = func() { drained <- h.runner.Drained() }
+		d.Before = func(_ context.Context, at statelog.Position) error {
+			asked = append(asked, at)
+			if h.runner.Committed().Seq != at.Seq {
+				t.Errorf("asked at %s with the checkpoint at %s", at, h.runner.Committed())
+			}
+			if len(asked) == 1 {
+				return errors.New("the node's own file is busy")
+			}
+			return nil
+		}
+	})
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	for _, want := range []struct {
+		asks int
+		seq  uint64
+	}{{2, 0}, {3, 1}} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		errs := make(chan error, 1)
+		go func() { errs <- h.runner.Run(ctx) }()
+		awaitTold(t, drained, "the run to drain")
+		cancel()
+		<-errs
+		if len(asked) != want.asks || asked[len(asked)-1].Seq != want.seq {
+			t.Errorf("asked at %v, want %d asks, the last at sequence %d", asked, want.asks, want.seq)
+		}
+	}
+}
+
 // THE FIRST DRAIN OF A RUN IS TOLD, ONCE, AND ONLY ONCE THE LATCH READS IT.
 //
 // A node's snapshot gate declines until every applier has drained, and one
