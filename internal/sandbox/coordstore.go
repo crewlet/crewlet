@@ -3783,7 +3783,7 @@ func (s *CoordStore) MarkEndedAsked(ctx context.Context, turnID, launch string, 
 }
 
 // markBeingEnded marks the row of the job named, once, on a running row whose end
-// nothing decided yet ([LaunchRecord.beingEnded]), where mark does.
+// nothing decided yet ([PendingRun.beingEnded]), where mark does.
 func (s *CoordStore) markBeingEnded(ctx context.Context, turnID, launch string,
 	mark func(*PendingRun) bool) (bool, error) {
 
@@ -3791,7 +3791,7 @@ func (s *CoordStore) markBeingEnded(ctx context.Context, turnID, launch string,
 		return false, nil
 	}
 	_, marked, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
-		if run.LaunchID != launch || run.Status != StatusRunning || run.Ending != nil || run.Launch.beingEnded() {
+		if run.LaunchID != launch || run.Status != StatusRunning || run.Ending != nil || run.beingEnded() {
 			return false
 		}
 		return mark(run)

@@ -377,6 +377,18 @@ var coordinatorEntries = map[string][]entryDrive{
 			call:    stopsTheSeat,
 		},
 	},
+	"EndHosted": {
+		// IT ENDS THE JOB, NEVER THE RUN: the row says that its job, or its harness's passes, was
+		// cut, and stays for whoever holds the seat to collect.
+		{
+			name: "the stop of the node the run's job works on",
+			call: endsHosted(HostedJob{AtWork: true}),
+		},
+		{
+			name: "the stop of a node whose job was to end anyway",
+			call: endsHosted(HostedJob{AtWork: true, Ending: true}),
+		},
+	},
 	"RetireSeat": {{
 		name: "the runs of a seat that left the company",
 		call: func(t *testing.T, rig *coordRig) {
@@ -1094,6 +1106,18 @@ func stopsTheSeat(t *testing.T, rig *coordRig) {
 		By: "founder", ByKind: "human", OperatorID: "pat:founder-token",
 	}); err != nil {
 		t.Logf("StopSeat: %v", err)
+	}
+}
+
+// endsHosted is the stop of the node whose host t1's box is on, as job says the node found it.
+func endsHosted(job HostedJob) func(*testing.T, *coordRig) {
+	return func(t *testing.T, rig *coordRig) {
+		t.Helper()
+		run, _, _ := rig.pending.Get(t.Context(), "t1")
+		if unended := rig.coordinator.EndHosted(t.Context(), []HostedJob{
+			{Run: run, AtWork: job.AtWork, Ending: job.Ending}}); len(unended) != 0 {
+			t.Logf("EndHosted: %q work on", unended)
+		}
 	}
 }
 
