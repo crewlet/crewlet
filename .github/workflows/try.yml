@@ -14,7 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'seeds 2000199-2000200'
+          - 'cases'
+          - 'hist 2000199'
+          - 'seeds 2000000-2000300'
+          - 'seeds 7000000-7000300'
+          - 'seeds 8000000-8000300'
+          - 'suite ./internal/statelog/... ./internal/engine'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 308fefd9d9861d66ea9a8ef7532ed3a470a2a89f
+          ref: efc462c8aa6eea40c8f19e8865cae946e8328312
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
