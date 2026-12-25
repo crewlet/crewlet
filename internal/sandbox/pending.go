@@ -2921,15 +2921,17 @@ type PendingStore interface {
 	// beside it: a stale poll. An error is the store's; the next poll asks again. ONE
 	// COMPARE-AND-SWAP OF THE PART decides the set, so an opening or capture never misses a
 	// recorded token. Unfenced, like a code hold: what a box holds is true whoever holds
-	// the seat.
-	AddHanded(ctx context.Context, run PendingRun, add func(sealed string) (next, incomplete string)) (bool, error)
+	// the seat. files, where the token goes, join WHATEVER BECOMES OF THE SET.
+	AddHanded(ctx context.Context, run PendingRun, files HandedFiles,
+		add func(sealed string) (next, incomplete string)) (bool, error)
 
 	// JoinHanded grows the same set, that of job, the last to run in turnID's box, by what
 	// a relaunch that continues there is about to write into it, BEFORE it does: until the
 	// relaunch opens its own job the set is what a keep, a capture and the next relaunch
 	// read. A job with no set, or one marked, refuses all three already and is left so. An
-	// error is a set not grown: nothing may be written.
-	JoinHanded(ctx context.Context, turnID, job string, add func(sealed string) (next, incomplete string)) error
+	// error is a set not grown: nothing may be written. files join as in AddHanded.
+	JoinHanded(ctx context.Context, turnID, job string, files HandedFiles,
+		add func(sealed string) (next, incomplete string)) error
 
 	// Leads reads the turn's leads kept beside run's row as the row expects: every lead the
 	// part keeps, oldest first, and how many earlier ones it does not (its own cut plus
@@ -3951,6 +3953,10 @@ type BoxRef struct {
 	// hold, for whoever is refused by it to say ([ErrHandedIncomplete]).
 	HandedShort string
 
+	// HandedFiles is where in the box an issued credential was written, kept beside
+	// the record whatever Handed is.
+	HandedFiles HandedFiles
+
 	// SignInID is what the job's harness signs in as ([LaunchRecord.SignInID]),
 	// written with the command as Handed is: it is read with those secrets,
 	// right before the box is made.
@@ -4043,6 +4049,9 @@ type PriorBox struct {
 	Handed string
 	// HandedShort is why that job's set names less than its box holds, Handed then "".
 	HandedShort string
+	// HandedFiles is where in the box that job and those before it had an issued
+	// credential written.
+	HandedFiles HandedFiles
 	// Context is what the session left in the box carried at its newest measured
 	// request, as that job's record held it ([LaunchRecord.Context]): a job
 	// continuing that copy carries it forward on its own record, saying where from, so

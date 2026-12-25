@@ -170,7 +170,7 @@ type WaiterOptions struct {
 	// set beside the job's row that every capture of the job's session is
 	// scrubbed by. REQUIRED WITH Refresh, since a token the refresh wrote that
 	// nothing recorded would be a live secret no capture is scrubbed of.
-	Record func(ctx context.Context, run PendingRun, value string, expires time.Time) error
+	Record func(ctx context.Context, run PendingRun, value string, expires time.Time, files ...string) error
 
 	// Hold holds a box for one refresh of it, false while a launch writes in
 	// it, whose poll then refreshes nothing: the coordinator's
@@ -255,10 +255,11 @@ type RefreshFunc func(ctx context.Context, manager *Manager, run PendingRun, box
 // RecordHanded records value — a token a refresh is about to write into the
 // box, which its issuer said lapses at expires (zero for never) — among what
 // the job's box was handed ([HandedSecrets]), for every capture of the job's
-// session to be scrubbed of, whole and by every string it holds. Nil is a
+// session to be scrubbed of, whole and by every string it holds, and files as
+// those it is written into ([HandedSecrets.Files]). Nil is a
 // token the refresh may write; an error is one it does not write, and never
 // names the value. See [RefreshFunc].
-type RecordHanded func(ctx context.Context, value string, expires time.Time) error
+type RecordHanded func(ctx context.Context, value string, expires time.Time, files ...string) error
 
 // Waiter is one node's completion poll and pause reaper for the detached jobs
 // it launched: no other node reaches their boxes. Each pass also reclaims the
@@ -289,7 +290,7 @@ type Waiter struct {
 	mint      func() fleettime.Started
 	refresh   RefreshFunc
 
-	record func(ctx context.Context, run PendingRun, value string, expires time.Time) error
+	record func(ctx context.Context, run PendingRun, value string, expires time.Time, files ...string) error
 	// hold is [WaiterOptions.Hold].
 	hold  func(box string) (release func(), ok bool)
 	save  SaveFunc
@@ -832,8 +833,8 @@ func (w *Waiter) refreshBox(ctx context.Context, manager *Manager, run PendingRu
 	// RECORDED BESIDE THE JOB'S ROW before it is written, against the job this
 	// poll listed: a row that has moved on refuses it, so a refresh that begins
 	// once a launch has let the box go writes nothing.
-	w.refresh(ctx, manager, run, box, func(ctx context.Context, value string, expires time.Time) error {
-		return w.record(ctx, run, value, expires)
+	w.refresh(ctx, manager, run, box, func(ctx context.Context, value string, expires time.Time, files ...string) error {
+		return w.record(ctx, run, value, expires, files...)
 	})
 }
 

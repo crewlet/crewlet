@@ -57,10 +57,16 @@ var landings sync.Mutex
 // recordLanding implements [landingBox]: a file holding no value the box's run
 // was handed is no credential unless the caller says so.
 func (b *containerBox) recordLanding(at string, content []byte, credential bool) (func(error), error) {
-	if !credential && !slices.ContainsFunc(b.secrets, func(v string) bool {
-		return len(v) >= landedMinValue && bytes.Contains(content, []byte(v))
-	}) {
-		return nil, nil
+	if !credential {
+		var handed []string
+		if b.secrets != nil {
+			handed = b.secrets()
+		}
+		if !slices.ContainsFunc(handed, func(v string) bool {
+			return len(v) >= landedMinValue && bytes.Contains(content, []byte(v))
+		}) {
+			return nil, nil
+		}
 	}
 	digest := sha256.Sum256(content)
 	sum := hex.EncodeToString(digest[:])

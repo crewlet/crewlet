@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"math"
-	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/backoff"
@@ -743,7 +742,7 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 		runner, _, reverted, err = revertTaken(ctx, m, req.Spec.Harness, box, row.MemoryLaunch, "")
 	}
 	if err == nil {
-		err = setUpTaken(ctx, box, slices.Concat(setup.credentials, setup.rest[setup.uncached:]), req.Spec.Env)
+		err = setUpTakenAnew(ctx, box, req.Spec, setup.credentials, setup.rest, setup.uncached)
 	}
 	if err != nil {
 		if box != nil {
