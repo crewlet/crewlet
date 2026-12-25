@@ -11,6 +11,7 @@
   - `internal/engine.TestAnOrderReplayedAfterTheNodeRestartedDoesNothing`
   - `internal/coord.TestOnlyANodeThatStandsAwayHoldsTheOthers`
   - `internal/engine.TestANodeStaysWhileAnothersCopyLacksMessages`
+  - `internal/engine.TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt`
   - `internal/shortcopy.TestWhatTheOthersLackIsFoundAtOnce`
   - `internal/engineparent.TestAProgramSaysWhetherItWouldStart`
   - `cmd/crewlet.TestACheckRefusesWhatTheStartWould`
@@ -44,7 +45,14 @@ start mends that.
 
 A copy that another node's broker no longer writes is none of the majority, though
 the stream's leader calls it level: that node goes first. A node that has such a
-copy itself doesn't wait for another's, or the two would wait for each other.
+copy itself doesn't wait for another's, nor for a node that was told to restart and
+only waits, or the two would wait for each other. The one that waits still runs, so
+one goes at a time all the same.
+
+Where a node's broker no longer writes its list of streams, nobody can tell which
+copies it writes, and it refuses to have the streams listed, whichever node asks. It
+goes before all others. Itself it asks each stream it holds, and waits only for a
+node that is down or behind.
 
 ## Why the obvious alternatives are wrong
 

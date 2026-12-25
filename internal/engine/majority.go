@@ -28,9 +28,11 @@ import (
 // without any one of them, whenever that one goes. And a copy this node no longer writes
 // is left out of both ([Engine.unwritten]), since only the node's next start mends it.
 
-// streamLister lists the broker's streams and how their copies stand: [jsapi.Meta].
+// streamLister lists the broker's streams and how their copies stand, or asks for those named
+// without the metadata leader: [jsapi.Meta].
 type streamLister interface {
 	Streams(ctx context.Context, visit func(jsapi.Stream) error) error
+	StreamsNamed(ctx context.Context, names []string, visit func(jsapi.Stream) error) error
 }
 
 // copyComparer says what the other members' copies lack of this node's: the embedded
@@ -51,9 +53,13 @@ type BrokerNeedsNode struct {
 	Behind  []string
 	Streams int
 	// Stopped are those that no longer write their copy until they are restarted, and
-	// StoppedStreams how many streams have no majority for that.
+	// StoppedStreams how many streams have no majority for that. Unlisted are those that no
+	// longer write their list of streams, so that nobody can tell of their copies, and
+	// CopyFirst those of either that may be the only ones to hold a stream whole.
 	Stopped        []string
 	StoppedStreams int
+	Unlisted       []string
+	CopyFirst      []string
 	// Moving is how many streams have a copy on its way to a member still.
 	Moving int
 	// Short are the members whose copies lack messages this node's hold, and
@@ -74,7 +80,8 @@ func (b *BrokerNeedsNode) Error() string {
 
 // nothing reports whether the node may go.
 func (b *BrokerNeedsNode) nothing() bool {
-	return len(b.Down) == 0 && len(b.Behind) == 0 && len(b.Stopped) == 0 && b.Moving == 0 && len(b.Short) == 0 && b.Unanswered == 0
+	return len(b.Down) == 0 && len(b.Behind) == 0 && len(b.Stopped) == 0 && len(b.Unlisted) == 0 && b.Moving == 0 &&
+		len(b.Short) == 0 && b.Unanswered == 0
 }
 
 // namesSaid is how many members a sentence names before it counts the rest: past
@@ -95,7 +102,12 @@ func (b *BrokerNeedsNode) Why() string {
 		why = append(why, words.Said(words.AndMore(b.Stopped, namesSaid)+
 			oneOr(b.Stopped, " no longer writes its copy of ", " no longer write their copies of ")+
 			words.Count(b.StoppedStreams, "stream", "streams")+
-			oneOr(b.Stopped, " and has to be restarted first", " and have to be restarted first")))
+			oneOr(b.Stopped, " and has to be restarted first", " and have to be restarted first")+b.copied(b.Stopped)))
+	}
+	if len(b.Unlisted) > 0 {
+		why = append(why, words.Said(words.AndMore(b.Unlisted, namesSaid)+
+			oneOr(b.Unlisted, " no longer writes its list of streams and has to be restarted first",
+				" no longer write their lists of streams and have to be restarted first")+b.copied(b.Unlisted)))
 	}
 	if b.Moving > 0 {
 		why = append(why, words.Said("a copy of "+words.Count(b.Moving, "stream", "streams")+" is still being made"))
@@ -113,6 +125,17 @@ func (b *BrokerNeedsNode) Why() string {
 			" didn't say how the copies stand"))
 	}
 	return words.And(why)
+}
+
+// copied is how the sentence about members goes on where the store of one has to be copied
+// before it starts.
+func (b *BrokerNeedsNode) copied(members []string) string {
+	first := slices.DeleteFunc(slices.Clone(members), func(member string) bool { return !slices.Contains(b.CopyFirst, member) })
+	if len(first) == 0 {
+		return ""
+	}
+	return " (copy the stream.store_dir of " + words.AndMore(first, namesSaid) +
+		oneOr(first, " while it is stopped, since it", " while they are stopped, since each") + " may hold the only whole copy of a stream)"
 }
 
 // others is how the copies of one thing the broker keeps stand on the members
@@ -133,9 +156,10 @@ type others struct {
 // without it whenever it went.
 func (o others) enough() bool { return o.size < 3 || o.up > o.size/2 }
 
-// othersInGroup is how the metadata group's other voters stand. By who is running
-// alone: only the group's leader knows which of the others are level with it.
-func othersInGroup(group jetstream.MetaGroup) others {
+// othersInGroup is how the metadata group's other voters stand: by who is running and
+// who still writes its list, unlisted being those that don't, by name or peer id. Only the
+// group's leader knows which of the others are level with it.
+func othersInGroup(group jetstream.MetaGroup, unlisted []string) others {
 	var o others
 	counted := false
 	for _, p := range group.Peers {
@@ -144,6 +168,8 @@ func othersInGroup(group jetstream.MetaGroup) others {
 			counted = true
 		case p.Offline:
 			o.down = append(o.down, cmp.Or(p.Name, p.Peer))
+		case slices.Contains(unlisted, p.Name) || slices.Contains(unlisted, p.Peer):
+			o.stopped = append(o.stopped, cmp.Or(p.Name, p.Peer))
 		default:
 			o.up++
 		}
@@ -161,14 +187,24 @@ func othersInGroup(group jetstream.MetaGroup) others {
 // the time a copy that keeps up is a few records behind at most readings, and one
 // that is catching up is behind at every one. stopped are the members that no longer
 // write theirs, by name or peer id: the leader calls those behind from the next write on, and
-// only their members' start ends that.
-func othersOfStream(self string, s jsapi.Stream, level map[[2]string]bool, stopped []string) (others, bool) {
-	if s.Unanswered {
-		return others{}, false
+// only their members' start ends that. Where they are too many the stream has no leader to say
+// anything, and they are why: copies is how many copies it is kept in then.
+func othersOfStream(self string, s jsapi.Stream, level map[[2]string]bool, stopped []string, copies int) (others, bool) {
+	if s.Unanswered || s.Replicas >= 3 && s.Leader == "" {
+		o := others{size: cmp.Or(s.Replicas, copies), stopped: stopped}
+		o.up = o.size - 1 - len(stopped)
+		if len(stopped) == 0 || o.enough() {
+			return others{}, false
+		}
+		return o, true
 	}
 	o := others{size: s.Replicas, moving: s.Moving}
 	held := s.Leader == self
-	if s.Leader != "" && !held {
+	switch {
+	case s.Leader == "" || held:
+	case slices.Contains(stopped, s.Leader) || slices.Contains(stopped, raftpeer.IDOf(s.Leader)):
+		o.stopped = append(o.stopped, s.Leader)
+	default:
 		o.up++
 	}
 	for _, p := range s.Peers {
@@ -192,10 +228,7 @@ func othersOfStream(self string, s jsapi.Stream, level map[[2]string]bool, stopp
 			o.up++
 		}
 	}
-	switch {
-	case s.Replicas >= 3 && s.Leader == "":
-		return others{}, false
-	case !held:
+	if !held {
 		return others{}, true
 	}
 	return o, true
@@ -219,7 +252,9 @@ const (
 // ANOTHER NODE'S COPY THAT IS NO LONGER WRITTEN IS NONE OF A MAJORITY, as one that is down: its
 // member confirms no write (internal/shortcopy). So that node goes first. One that has such a
 // copy itself doesn't wait for it, or two of them would wait for each other for ever. That is
-// what leaves lone.
+// what leaves lone. ONE WHOSE LIST OF STREAMS STOPPED GOES BEFORE ALL: until it starts, nobody
+// can tell which copies it writes, and nobody gets the streams listed. Itself it waits only for a
+// node that is down, or behind on a stream that takes writes.
 func (e *Engine) brokerSpares(ctx context.Context) (lone []string, err error) {
 	idle := e.unwritten()
 	if e.backends.broker == nil || idle.all {
@@ -233,10 +268,11 @@ func (e *Engine) brokerSpares(ctx context.Context) (lone []string, err error) {
 			return nil, fmt.Errorf("engine: compare the copies on the fleet's broker: %w", err)
 		}
 	}
-	needs, running, err := e.majorityNeeds(ctx, idle, copies.Stopped)
+	needs, running, err := e.majorityNeeds(ctx, idle, copies)
 	if err != nil || needs == nil {
 		return nil, err
 	}
+	needs.CopyFirst = copies.CopyFirst
 	short := map[string]bool{}
 	for stream, members := range copies.Lacking {
 		if idle.streams[stream] {
@@ -263,10 +299,10 @@ func (e *Engine) brokerSpares(ctx context.Context) (lone []string, err error) {
 // majorityNeeds is what the others lack to be a majority without this node, read again
 // where a moment may bring it, and which of them are running. It is nil on a node whose
 // broker has no others.
-func (e *Engine) majorityNeeds(ctx context.Context, idle unwritten, stopped map[string][]string) (*BrokerNeedsNode, map[string]bool, error) {
+func (e *Engine) majorityNeeds(ctx context.Context, idle unwritten, copies shortcopy.Others) (*BrokerNeedsNode, map[string]bool, error) {
 	level := map[[2]string]bool{}
 	for reading := 1; ; reading++ {
-		needs, running, err := e.brokerNeeds(ctx, level, idle, stopped)
+		needs, running, err := e.brokerNeeds(ctx, level, idle, copies)
 		if err != nil || needs == nil || reading == spareReadings ||
 			len(needs.Behind)+needs.Moving+needs.Unanswered == 0 {
 			return needs, running, err
@@ -280,7 +316,7 @@ func (e *Engine) majorityNeeds(ctx context.Context, idle unwritten, stopped map[
 }
 
 // brokerNeeds is one reading of it.
-func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle unwritten, stopped map[string][]string) (*BrokerNeedsNode, map[string]bool, error) {
+func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle unwritten, copies shortcopy.Others) (*BrokerNeedsNode, map[string]bool, error) {
 	group, err := e.backends.broker.MetaGroup()
 	switch {
 	case errors.Is(err, jetstream.ErrNoMetaGroup):
@@ -315,14 +351,21 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 			needs.Moving++
 		}
 	}
-	if !idle.metadata {
-		missing(othersInGroup(group))
-	}
-	if err := e.backends.streams.Streams(ctx, func(s jsapi.Stream) error {
+	voters := othersInGroup(group, copies.Unlisted)
+	first := voters.stopped
+	voters.stopped = nil
+	missing(voters)
+	read := func(s jsapi.Stream) error {
 		if idle.streams[s.Name] {
 			return nil
 		}
-		o, said := othersOfStream(e.id, s, level, stopped[s.Name])
+		o, said := othersOfStream(e.id, s, level, copies.Stopped[s.Name], copies.Copies[s.Name])
+		if idle.metadata {
+			if !said || s.Leader == "" {
+				return nil // It takes no writes with this node either.
+			}
+			o.moving = false // The move may be waiting for this node, which can't take it.
+		}
 		if !said {
 			needs.Unanswered++
 		}
@@ -334,10 +377,23 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 		}
 		missing(o)
 		return nil
-	}); err != nil {
+	}
+	// ONE THAT NO LONGER WRITES THE LIST OF STREAMS REFUSES IT TO EVERYBODY ([jsapi.Meta.StreamsNamed]).
+	// So for any other node who goes first is the whole answer, and that one itself asks each
+	// stream it holds. Nobody gives the list out either where its group is left with no majority.
+	switch {
+	case idle.metadata:
+		err = e.backends.streams.StreamsNamed(ctx, slices.Sorted(maps.Keys(copies.Copies)), read)
+	case len(first) > 0:
+		needs.Unlisted = slices.Sorted(slices.Values(first))
+	case voters.size == 0 || voters.up+1 > voters.size/2:
+		err = e.backends.streams.Streams(ctx, read)
+	}
+	if err != nil {
 		return nil, nil, fmt.Errorf("engine: read how the copies on the fleet's broker stand: %w", err)
 	}
-	needs.Down, needs.Behind, needs.Stopped = slices.Sorted(maps.Keys(down)), slices.Sorted(maps.Keys(behind)), slices.Sorted(maps.Keys(still))
+	needs.Down, needs.Behind = slices.Sorted(maps.Keys(down)), slices.Sorted(maps.Keys(behind))
+	needs.Stopped = slices.Sorted(maps.Keys(still))
 	running := map[string]bool{}
 	for _, p := range group.Peers {
 		// By both, as the comparison calls one by its peer id where nobody told it the name.

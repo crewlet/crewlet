@@ -714,7 +714,10 @@ members a restart is refused:
 
 A copy that the node's broker [no longer writes](deployment.md#a-stream-that-is-no-longer-written)
 counts for neither, since only a restart mends that. Nor does such a node wait for
-another one's: two of them would wait for each other.
+another one's, or for another node that was told to restart and only waits: two of
+them would wait for each other. A node whose broker no longer writes its list of
+streams goes before all others: they wait for it, and it waits only for a node that
+is down or catching up.
 
 **A node that wouldn't start again doesn't go down either.** The program installed on
 its machine by now, a new release's where you have just put one there, first [checks

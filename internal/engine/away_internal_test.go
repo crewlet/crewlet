@@ -222,6 +222,9 @@ func TestAStartEndsTheDrainItsNodeWasIn(t *testing.T) {
 	}
 }
 
+// everybody is a claim that any other node holds.
+func everybody(coord.NodeAway) bool { return true }
+
 // OF NODES TOLD AT ONCE, ONE GOES, and who isn't told why by the one that does.
 //
 // Mutation: judge the others before the record is read for the write.
@@ -233,7 +236,7 @@ func TestOfNodesToldAtOnceOneGoes(t *testing.T) {
 		answers := make(chan error, len(nodes))
 		for _, node := range nodes {
 			a := awayOn(t, fleet, node, "1")
-			go func() { answers <- a.claim(t.Context(), ordered(node, "1", coord.AwayRestart)) }()
+			go func() { answers <- a.claim(t.Context(), ordered(node, "1", coord.AwayRestart), everybody) }()
 		}
 		went := 0
 		for range nodes {
@@ -274,7 +277,7 @@ func TestAStoreThatCannotBeReadHoldsAClaimAndNotADrain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fleet, back := coordmem.NewFleet(), time.Now().Add(3*awayTTL)
 		a := awayOn(t, unreachableFor{fleet, func() bool { return time.Now().Before(back) }}, "node-a", "1")
-		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart)); !errors.Is(err, errStoreDown) {
+		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), everybody); !errors.Is(err, errStoreDown) {
 			t.Fatalf("a claim nobody could judge = %v, want the store's failure", err)
 		}
 		if entry, says := a.current(); says {

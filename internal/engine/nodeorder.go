@@ -301,8 +301,8 @@ func (e *Engine) DrainAtOnce(ctx context.Context, by iam.Actor) {
 // claimAway puts entry on the record where the fleet can spare this node and, for one that
 // goes down, where it would come back.
 func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
-	everybody := func(coord.NodeAway) bool { return true }
 	down, starts := entry.Reason == coord.AwayRestart, make(chan error, 1)
+	holds := func(n coord.NodeAway) bool { return !down || !e.passes(n) }
 	// AT THE SAME TIME, so that whoever asked waits for the slower alone.
 	go func() {
 		var err error
@@ -311,7 +311,7 @@ func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
 		}
 		starts <- err
 	}()
-	lone, held := e.spared(ctx, down, everybody)
+	lone, held := e.spared(ctx, down, holds)
 	err := <-starts
 	// WHAT SOMEBODY HAS TO PUT RIGHT is said before what has only to be waited for, and
 	// either before what couldn't be told.
@@ -319,7 +319,7 @@ func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
 		err = held
 	}
 	if err == nil {
-		err = e.away.claim(ctx, entry)
+		err = e.away.claim(ctx, entry, holds)
 	}
 	if err == nil && len(lone) > 0 {
 		log.WarnContext(ctx, "node_restart_leaves_one_copy", "node", e.id, "streams", lone,
@@ -327,6 +327,15 @@ func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
 				"this one is back; then restart that one")
 	}
 	return undecided(err)
+}
+
+// passes is whether this node may go down past n, another one that is away. ONE THAT IS TOLD TO
+// RESTART AND ONLY WAITS RUNS STILL, and may be waiting for just this node: where this one no
+// longer writes a copy, only its restart ends that, and each would wait for the other for ever.
+// Not the other way round, which would leave a stream one written copy. That one goes on waiting
+// while this node is away ([Engine.AwaitSpared]), so still one goes at a time.
+func (e *Engine) passes(n coord.NodeAway) bool {
+	return n.Reason == coord.AwayRestart && n.State == coord.AwayWaiting && e.unwritten().any()
 }
 
 // spared is nil where the rest of the fleet goes on without this node: no other node
@@ -386,18 +395,23 @@ const spareAgain = 5 * time.Second
 // nothing here can cure.
 //
 // A DRAINED NODE DOESN'T HOLD IT: it stays drained until somebody restarts it, and what
-// it takes from the broker is nothing.
+// it takes from the broker is nothing. ONE THAT HAS WAITED CLAIMS ITS TURN, in one step with
+// finding nobody else going: another may have gone past it meanwhile ([Engine.passes]).
 func (e *Engine) AwaitSpared(ctx context.Context) {
 	if !e.orders.restart.is() {
 		return
 	}
 	ctx, done := until(ctx, errNotToWait, e.orders.hurry.done, e.orders.stopped.done, e.Fatal())
 	defer done()
-	goingToo := func(n coord.NodeAway) bool { return n.Reason != coord.AwayDrain }
+	goingToo := func(n coord.NodeAway) bool { return n.Reason != coord.AwayDrain && !e.passes(n) }
 	for told := ""; !e.orders.forced.Load(); {
 		_, err := e.spared(ctx, true, goingToo)
 		if err == nil {
 			err = e.startsAgain(ctx)
+		}
+		if entry, on := e.away.current(); err == nil && on && entry.State == coord.AwayWaiting {
+			entry.State, entry.Waits = coord.AwayDrained, ""
+			err = e.away.claim(ctx, entry, goingToo)
 		}
 		if err == nil || ctx.Err() != nil {
 			return

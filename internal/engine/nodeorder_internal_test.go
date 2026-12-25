@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -394,6 +395,120 @@ func TestOfTwoNodesWithACopyThatStandsStillOneGoes(t *testing.T) {
 			t.Errorf("the log says %v, want %v", said, want)
 		}
 	})
+}
+
+// A NODE WHOSE COPY STOPPED GOES PAST ONE THAT ONLY WAITS, which waits for just that node: else
+// neither would ever go. Still one goes at a time: the waiting one goes once the other is back,
+// one whose copies are all written goes past nobody, and one that waited and may go claims its
+// turn, which another can have taken while it asked.
+//
+// Mutation: hold the first for the second, told or drained, or let it past one that drains; let
+// anybody past; or have the one that waited go by what it read.
+func TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt(t *testing.T) {
+	t.Parallel()
+	for name, meanwhile := range map[string]bool{"told while the other waits": false, "told as the other may go": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				node := func(id string) (*Engine, *comparedQueue) {
+					group := groupOf("node-a", "node-b", "node-c")
+					for i, p := range group.Peers {
+						group.Peers[i].Self = p.Name == id
+					}
+					e := f.started(t, id, &fakeMember{group: group})
+					s := jsapi.Stream{Name: "S", Replicas: 3, Leader: "node-c"}
+					for _, other := range []string{"node-a", "node-b"} {
+						s.Peers = append(s.Peers, jsapi.StreamPeer{Node: other, ID: raftpeer.IDOf(other), Current: true})
+					}
+					e.backends.streams = &listedStreams{readings: [][]jsapi.Stream{{s}}}
+					q := &comparedQueue{EventQueue: e.backends.Queue}
+					e.backends.Queue = q
+					return e, q
+				}
+				waits, asks := node("node-a")
+				stopped, its := node("node-b")
+				well, _ := node("node-c")
+				mustTake(t, waits, restart)
+				if err := orderOf(t, stopped); !isAway(err, "node-a") {
+					t.Fatalf("told while the other drains, the node says %v, want it held", err)
+				}
+				its.stopped = []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: "S"}}
+				if err := orderOf(t, stopped); !isAway(err, "node-a") {
+					t.Fatalf("with a copy that stopped, told while the other drains, the node says %v, want it held", err)
+				}
+				var wait atomic.Bool
+				wait.Store(true)
+				asks.during = func() {
+					asks.still = nil
+					if wait.Load() {
+						asks.still = map[string][]string{"S": {"node-b"}}
+					} else if _, away := f.says(t, "node-b"); meanwhile && !away {
+						mustTake(t, stopped, restart)
+					}
+				}
+				waits.Drain(t.Context())
+				goes := make(chan struct{})
+				go func() {
+					defer close(goes)
+					waits.AwaitSpared(t.Context())
+				}()
+				time.Sleep(time.Minute)
+				if entry, _ := f.says(t, "node-a"); entry.State != coord.AwayWaiting {
+					t.Fatalf("the first node is %q, want it waiting", entry.State)
+				}
+				if err := orderOf(t, well); !isAway(err, "node-a") {
+					t.Fatalf("a node whose copies are written says %v, want it held", err)
+				}
+				if !meanwhile {
+					mustTake(t, stopped, restart)
+					stopped.Drain(t.Context())
+					ctx, done := context.WithTimeout(t.Context(), time.Minute)
+					stopped.AwaitSpared(ctx)
+					if ctx.Err() != nil {
+						t.Fatal("the node whose copy stopped, once drained, waits for the one that waits for it")
+					}
+					done()
+				}
+				wait.Store(false)
+				time.Sleep(time.Minute)
+				select {
+				case <-goes:
+					t.Fatal("both went")
+				default:
+				}
+				if entry, _ := f.says(t, "node-a"); entry.State != coord.AwayWaiting || !strings.Contains(entry.Waits, "node-b") {
+					t.Errorf("the first node is %q for %q, want it waiting for the other", entry.State, entry.Waits)
+				}
+				stopped.leaveAway(t.Context())
+				stopped.node.Stop(t.Context())
+				meanwhile = false
+				f.node(t, "node-b", "2", nil).takeOrders(t.Context())
+				time.Sleep(time.Minute)
+				select {
+				case <-goes:
+				default:
+					t.Fatal("the first node still waits, with the other back")
+				}
+				if entry, _ := f.says(t, "node-a"); entry.State != coord.AwayDrained || entry.Waits != "" {
+					t.Errorf("the node that goes is %q for %q, want it drained", entry.State, entry.Waits)
+				}
+			})
+		})
+	}
+}
+
+// orderOf is what e answers one who tells it to restart.
+func orderOf(t *testing.T, e *Engine) error {
+	t.Helper()
+	_, err := e.orderSelf(t.Context(), restart, e.id)
+	return err
+}
+
+// isAway is whether err is that node alone is away.
+func isAway(err error, node string) bool {
+	away, held := errors.AsType[*OthersAway](err)
+	return held && len(away.Nodes) == 1 && away.Nodes[0].Node == node
 }
 
 // NOBODY GOES ON A GUESS: where who is away, what the broker needs or whether the node would

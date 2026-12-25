@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,8 +16,8 @@ import (
 // keeps itself for as long as it takes no work: from the order that sends it away, or
 // the stop nobody ordered, to the end of the start that brings it back. It is written
 // beside what it tells of and never in its way, but for one write that decides
-// something: an order's claim ([awayKept.claim]), which in one step finds nobody else
-// away and goes on the record.
+// something: the claim of an order, or of a node that waited to go ([awayKept.claim]),
+// which in one step finds nobody else away and goes on the record.
 
 // returnWithin is how long a node that was told to restart may be gone before it holds
 // the others up no longer and reads as overdue: Kubernetes' own default for a rollout
@@ -206,14 +207,15 @@ func (a *awayKept) others(ctx context.Context) ([]coord.NodeAway, error) {
 	return away.Others(a.node, a.clock()), nil
 }
 
-// claim puts entry on the record as one step with finding nobody else away, and is
-// refused with an [*OthersAway] where somebody is. Nothing is claimed where the record
-// can't be read or written.
-func (a *awayKept) claim(ctx context.Context, entry coord.NodeAway) error {
+// claim puts entry on the record as one step with finding nobody else away who holds this
+// node, and is refused with an [*OthersAway] where somebody is. Nothing is claimed where the
+// record can't be read or written.
+func (a *awayKept) claim(ctx context.Context, entry coord.NodeAway, holds func(coord.NodeAway) bool) error {
 	a.writing.Lock()
 	defer a.writing.Unlock()
 	err := a.write(ctx, func(away coord.NodesAway, now fleettime.Clock) (coord.NodesAway, error) {
-		if others := away.Others(a.node, now); len(others) > 0 {
+		others := slices.DeleteFunc(away.Others(a.node, now), func(n coord.NodeAway) bool { return !holds(n) })
+		if len(others) > 0 {
 			return away, &OthersAway{Nodes: others}
 		}
 		return away.With(a.renewed(entry, now), now)
