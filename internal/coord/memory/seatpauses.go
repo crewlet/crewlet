@@ -76,7 +76,8 @@ func (f *Fleet) DeleteSeatPause(_ context.Context, seat uuid.UUID, version uint6
 		return false, nil
 	}
 	delete(f.pauses, seat)
-	f.notifyPauseLocked(coord.SeatPauseUpdate{Seat: seat})
+	f.version++
+	f.notifyPauseLocked(coord.SeatPauseUpdate{Seat: seat, Version: f.version})
 	return true, nil
 }
 
@@ -92,7 +93,7 @@ func (f *Fleet) WatchSeatPauses(ctx context.Context) (<-chan coord.SeatPauseUpda
 	defer f.mu.Unlock()
 	var current []coord.SeatPauseUpdate
 	for _, p := range f.sortedPausesLocked() {
-		current = append(current, coord.SeatPauseUpdate{Seat: p.Seat, Pause: &p})
+		current = append(current, coord.SeatPauseUpdate{Seat: p.Seat, Pause: &p, Version: p.Version})
 	}
 	w := newWatcher(append(current, coord.SeatPauseUpdate{Current: true})...)
 	if f.pauseWatchers == nil {
@@ -117,7 +118,7 @@ func (f *Fleet) storePauseLocked(p coord.SeatPause) coord.SeatPause {
 	}
 	f.pauses[p.Seat] = p
 	stored := p
-	f.notifyPauseLocked(coord.SeatPauseUpdate{Seat: p.Seat, Pause: &stored})
+	f.notifyPauseLocked(coord.SeatPauseUpdate{Seat: p.Seat, Pause: &stored, Version: p.Version})
 	return p
 }
 
