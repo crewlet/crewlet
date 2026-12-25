@@ -605,14 +605,13 @@ and the artifacts' comments keep none, handing the carrier on to the turn they w
 reads it. A follow-up's
 apply writes no row for one. So a faulty node's carrier widens nothing.
 
-**A run takes as its requester's only what its own pin carries.** Every path that hands one turn's words or answer to another
-holds both to one pin (`types.SamePin`, spelled as the partition key spells it): a wake joining a busy
-seat's run is told as the requester's only under the run's pin, and a write for the requester under
-another as its writer's, never a lead's either (`engine.pinApart`); a reply answers a
+**A run takes as its requester's only what its own pin carries.** Every path that reads one turn's words or answer as another's
+requester's holds both to one pin (`types.SamePin`, spelled as the partition key spells it): a wake
+joining a busy seat's run is told as the requester's only under the run's pin, and a write for the
+requester under another as its writer's, never a lead's either (`engine.pinApart`); a reply answers a
 parked run only written under its pin (`sandbox.Reply`); and two runs share a requester only under
-one pin (`sandbox.SameRequester`), so no run's message passes to a run under another pin, and no run waits
-on another seat's such run. A person's own message carries no carrier, and at most what they hold
-now, so it joins as before.
+one pin (`sandbox.SameRequester`), so no run waits on another seat's run under another. A person's own
+message carries no carrier, and at most what they hold now, so it joins as before.
 
 The widest carrier, a seat at `iam.MaxLogin` pinned to every grant, is 166 bytes, within Gitlet's
 `MaxCarrierBytes`. Every domain whose records keep a
@@ -628,7 +627,7 @@ duplicate, the safe direction).
 
 ## Amendment: a meet's call carries the requester in place of an ask
 
-A colleague is reached only in a meet ([ADR-0216](0216-agents-meet-live.md)): the call carries whom the calling turn works for, its pin included (`types.WorkingFor` on the meet's messages), and the turn a call starts works for them. There is no answer to carry it back: the caller hears its colleagues in the meet, in its own turn.
+A colleague is reached only in a meet ([ADR-0216](0216-agents-meet-live.md)): the call carries whom the calling turn works for, its pin included (`types.WorkingFor` on the meet's messages), and the turn a call starts works for them. A run the colleague already has on that work joins as it is, whomever it works for and under whichever pin, as a message about its work joins it (the next amendment): it keeps its own ceiling, and the meet's words give it no other. There is no answer to carry it back: the caller hears its colleagues in the meet, in its own turn.
 
 ## Amendment: a run reads every message about its work
 

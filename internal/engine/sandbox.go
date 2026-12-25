@@ -78,10 +78,10 @@ import (
 // fails the apply, because the alternative publishes a company whose seats
 // cannot run a single turn.
 //
-// fake is the engine's double ([fakeCell]); owner names this node's off-host
-// boxes ([fleetBoxOwner]); uses keeps what kubernetes boxes used.
+// fake is the engine's double ([fakeCell]); owner names this node's boxes
+// ([boxOwners]); uses keeps what kubernetes boxes used.
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
-	fake fakeCell, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses,
+	fake fakeCell, homes sandbox.HomeMeter, owner boxOwners, uses sandbox.KubeUses,
 	activated time.Time) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
 	if spec == nil || !spec.Enabled() {
@@ -105,11 +105,7 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 		runners = fakeRunners(fake.play)
 	}
 	// BESIDE THE BOXES, under the root this revision's local cells make them in.
-	var stateDir string
-	if spec.Local != nil {
-		stateDir = spec.Local.StateDir
-	}
-	kept, err := sandbox.NewKeptFiles(stateDir)
+	kept, err := sandbox.NewKeptFiles(boxStateDir(c), owner.host.id)
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +221,7 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 // have to be told which cell it serves on every call, a block-wide mode in
 // disguise.
 func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, reached map[config.Placement]string,
-	doubles map[config.Placement]*sandbox.FakeProvider, homes sandbox.HomeMeter, owner string,
+	doubles map[config.Placement]*sandbox.FakeProvider, homes sandbox.HomeMeter, owner boxOwners,
 	uses sandbox.KubeUses, activated time.Time) (map[sandbox.Placement]sandbox.Provider, error) {
 	built := make(map[sandbox.Placement]sandbox.Provider, len(reached))
 	// WALKED IN THE CLOSED SET'S ORDER, not the map's: a map iterates
@@ -247,7 +243,7 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 // activated is the instant the revision was activated ([Company.ActivatedAt]),
 // which a kubernetes home's claim records beside its setup key.
 func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
-	double *sandbox.FakeProvider, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses,
+	double *sandbox.FakeProvider, homes sandbox.HomeMeter, owner boxOwners, uses sandbox.KubeUses,
 	activated time.Time) (sandbox.Provider, error) {
 	if spec.Fake {
 		// The in-process double, for a deployment demonstrating the flow
@@ -262,9 +258,9 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 	}
 	switch placement {
 	case config.PlacementDirect, config.PlacementContainer:
-		return sandbox.NewLocal(localOptions(spec, env, placement, homes))
+		return sandbox.NewLocal(localOptions(spec, env, placement, homes, owner.host.id))
 	case config.PlacementKubernetes:
-		if owner == "" {
+		if owner.fleet == "" {
 			return nil, errors.New("providers.sandbox.kubernetes: this node has no name unique to its fleet " +
 				"to make boxes under, since its keyring (secrets.keys) derives none: give the keyring an " +
 				"active key, as every node's must have")
@@ -273,7 +269,7 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 		if err != nil {
 			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
 		}
-		opts := kubeOptions(spec.Kubernetes, owner, spec.HostGrace())
+		opts := kubeOptions(spec.Kubernetes, owner.fleet, spec.HostGrace())
 		opts.API, opts.Uses, opts.Activated = api, uses, activated
 		boxes, err := sandbox.NewKubeBoxes(opts)
 		switch {
@@ -329,11 +325,12 @@ func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration)
 // environment, and the sandbox package must not be able to read the secret
 // store to do better.
 func localOptions(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
-	homes sandbox.HomeMeter) sandbox.LocalOptions {
+	homes sandbox.HomeMeter, engine sandbox.EngineID) sandbox.LocalOptions {
 	local := spec.Local
 	return sandbox.LocalOptions{
 		Placement:  sandbox.Placement(placement),
 		StateDir:   local.StateDir,
+		Engine:     engine,
 		Image:      local.Image,
 		Runtime:    string(local.Runtime),
 		Network:    local.Network,

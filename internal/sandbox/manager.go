@@ -375,15 +375,17 @@ type checkBoxLister interface {
 
 // HostBoxes is every box this node made that records its run, through every
 // backend this manager reaches (retired cells included, since their boxes are
-// still there), each once however many backends share a root.
+// still there), each once however many backends share a root, those no backend
+// here can end left out ([Manager.reaching]).
 //
 // A BACKEND THAT CANNOT LIST holds back only its own boxes: the error names it,
 // and the boxes every other backend listed are still answered, so a Kubernetes
 // API that does not answer keeps no box on this host from its sweep. A box that is
 // not listed is never reclaimed, so a partial listing reclaims nothing wrongly.
 func (m *Manager) HostBoxes(ctx context.Context) ([]HostBox, error) {
-	seen := map[string]bool{}
+	seen, reached := map[string]bool{}, m.reaching(ctx)
 	var out []HostBox
+	var untold error
 	var unlisted []error
 	for _, providers := range []map[Placement]Provider{m.providers, m.retired} {
 		for _, placement := range slices.Sorted(maps.Keys(providers)) {
@@ -397,14 +399,21 @@ func (m *Manager) HostBoxes(ctx context.Context) ([]HostBox, error) {
 				continue
 			}
 			for _, box := range boxes {
-				if !seen[box.SandboxID] {
+				if seen[box.SandboxID] {
+					continue
+				}
+				here, err := reached(box.Placement, box.SandboxID)
+				if err != nil {
+					untold = err
+				}
+				if here {
 					seen[box.SandboxID] = true
 					out = append(out, box)
 				}
 			}
 		}
 	}
-	return out, errors.Join(unlisted...)
+	return out, errors.Join(append(unlisted, untold)...)
 }
 
 // CheckBoxes is every box this node made that records its check attempt
@@ -413,8 +422,9 @@ func (m *Manager) HostBoxes(ctx context.Context) ([]HostBox, error) {
 // backend that cannot list holding back only its own boxes, which the error
 // names.
 func (m *Manager) CheckBoxes(ctx context.Context) ([]CheckBox, error) {
-	seen := map[string]bool{}
+	seen, reached := map[string]bool{}, m.reaching(ctx)
 	var out []CheckBox
+	var untold error
 	var unlisted []error
 	for _, providers := range []map[Placement]Provider{m.providers, m.retired} {
 		for _, placement := range slices.Sorted(maps.Keys(providers)) {
@@ -428,14 +438,21 @@ func (m *Manager) CheckBoxes(ctx context.Context) ([]CheckBox, error) {
 				continue
 			}
 			for _, box := range boxes {
-				if !seen[box.SandboxID] {
+				if seen[box.SandboxID] {
+					continue
+				}
+				here, err := reached(box.Placement, box.SandboxID)
+				if err != nil {
+					untold = err
+				}
+				if here {
 					seen[box.SandboxID] = true
 					out = append(out, box)
 				}
 			}
 		}
 	}
-	return out, errors.Join(unlisted...)
+	return out, errors.Join(append(unlisted, untold)...)
 }
 
 // DefaultPlacement is where a seat that names none runs. Empty when the

@@ -16,17 +16,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/flock"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
+// keptEngine is the engine whose kept boxes the cases record.
+var keptEngine = uuid.MustParse("5b0f3c1e-9d0a-4f6e-8a53-2f1f6f0f7a11")
+
 // filesAt is the record of the boxes kept under root, read anew, as an engine
 // process that just started reads it.
 func filesAt(t *testing.T, root string) *KeptFiles {
 	t.Helper()
-	files, err := NewKeptFiles(root)
+	files, err := NewKeptFiles(root, func() (uuid.UUID, error) { return keptEngine, nil })
 	if err != nil {
 		t.Fatalf("NewKeptFiles: %v", err)
 	}
@@ -51,7 +56,7 @@ func everyHostRecord(t *testing.T, f func(t *testing.T, reopen func() NodeKeptBo
 
 // keptRecord is a kept box's record as a test writes it.
 func keptRecord(box, turn string, at time.Time) KeptBox {
-	return KeptBox{Box: box, Seat: "seat-1", Handle: "swe", Turn: turn, Harness: "claude-code",
+	return KeptBox{Engine: keptEngine, Box: box, Seat: "seat-1", Handle: "swe", Turn: turn, Harness: "claude-code",
 		Placement: Container, ImageID: "sha256:img", SetupKey: "key-1", Bytes: 1 << 30, KeptAt: at,
 		BoxSince: coord.StoredOn[coord.InRuns](at.Add(-time.Hour)), Removed: []string{".config/tool/token"},
 		RemovedMore: 2}
@@ -71,7 +76,7 @@ func TestAKeptBoxsRecordIsReadBackWhole(t *testing.T) {
 		first.Past, first.Handed, first.Version = []string{"turn-0"}, "sealed-1", keptRecordVersion
 		first.Cut, first.MemoryNext = 1, "sha256:next-1"
 		first.GoneAt, first.TriedAt = at.Add(time.Minute), at.Add(2*time.Minute)
-		again := KeptBox{Box: "box-1", Seat: "seat-2", Handle: "ops", Turn: "turn-2", Harness: "hermes-agent",
+		again := KeptBox{Engine: keptEngine, Box: "box-1", Seat: "seat-2", Handle: "ops", Turn: "turn-2", Harness: "hermes-agent",
 			Placement: Kubernetes, ImageID: "sha256:img-2", SetupKey: "key-2", Bytes: 2 << 30,
 			KeptAt: at.Add(time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at.Add(-2 * time.Hour)),
 			Removed: []string{".config/other/token"}, RemovedMore: 5, TakenBy: "turn-3",
@@ -81,8 +86,8 @@ func TestAKeptBoxsRecordIsReadBackWhole(t *testing.T) {
 		if unset := keptFieldsUnset(first); len(unset) != 0 {
 			t.Fatalf("the first keep leaves %v unset, so its round trip proves nothing", unset)
 		}
-		if d := keptFieldsDiffering(first, again); len(d) != len(keptStoredFields())-2 {
-			t.Fatalf("the second keep changes %v; it must change every field but Box and Version, this build's", d)
+		if d := keptFieldsDiffering(first, again); len(d) != len(keptStoredFields())-3 {
+			t.Fatalf("the second keep changes %v; it must change every field but Box, and Engine and Version, this build's", d)
 		}
 		for _, want := range []KeptBox{first, again} {
 			if err := reopen().Keep(t.Context(), want); err != nil {
