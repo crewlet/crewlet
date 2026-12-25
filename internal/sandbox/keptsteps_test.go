@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -66,6 +67,85 @@ func TestAStepThatFailsInATakenBoxRunsOnceMore(t *testing.T) {
 				}
 				if took := time.Since(began); took != tc.rests {
 					t.Errorf("the steps took %s, want the rest alone, %s", took, tc.rests)
+				}
+			})
+		})
+	}
+}
+
+// A FAILURE THAT MAY PASS DOES NOT COST THE BOX: where a setup step fails twice or the box
+// does not start, the launch ends, and the box waits for the next turn with its work, the
+// launch counted; not where the recipe says that the far side is down. Where the records,
+// their clock or the setup key do not read, nothing is known of the box, so nothing is taken.
+//
+// Mutations: delete the box; go on in a new one; count a far side that is down, or a read.
+func TestAFailureThatMayPassKeepsTheBox(t *testing.T) {
+	t.Parallel()
+	exits := func(code int) func(*coordRig, *keepingProvider, *keptStore, string) {
+		return func(_ *coordRig, provider *keepingProvider, _ *keptStore, box string) {
+			provider.Box(box).ExecFunc = func(_ context.Context, cmd string, _ ExecOptions) (ExecResult, error) {
+				if cmd == "fetch-tools" {
+					return ExecResult{ExitCode: code}, nil
+				}
+				return ExecResult{}, nil
+			}
+		}
+	}
+	for name, tc := range map[string]struct {
+		fails func(*coordRig, *keepingProvider, *keptStore, string)
+		cut   int
+	}{
+		"a step fails twice":     {fails: exits(1), cut: 1},
+		"a step ran out of time": {fails: exits(exitTimedOut), cut: 1},
+		"the far side is down":   {fails: exits(exitTempFail)},
+		"the box does not start": {cut: 1, fails: func(_ *coordRig, p *keepingProvider, _ *keptStore, _ string) {
+			p.takeErr = errors.New("its home would not mount")
+		}},
+		"the setup key does not read": {fails: func(_ *coordRig, p *keepingProvider, _ *keptStore, _ string) {
+			p.keyErr = errors.New("the image could not be inspected")
+		}},
+		"the records do not read": {fails: func(_ *coordRig, _ *keepingProvider, s *keptStore, _ string) {
+			s.listErr = errors.New("input/output error")
+		}},
+		"their clock does not read": {fails: func(rig *coordRig, _ *keepingProvider, _ *keptStore, _ string) {
+			rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
+				kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+				launch := func(turn string) error {
+					req := nextTurn(t, rig, logbook, turn, base)
+					req.Given = gives(Given{Secrets: []string{thisLaunchs},
+						Setup: []SetupStep{{Name: "tools", Commands: []string{"fetch-tools"}}}})
+					if turn == "t3" {
+						tc.fails(rig, provider, store, kept.Box)
+					}
+					_, err := rig.coordinator.Launch(t.Context(), m, req)
+					return err
+				}
+				if err := launch("t3"); err == nil {
+					t.Fatal("the launch did not fail")
+				}
+				synctest.Wait()
+				rig.coordinator.pending = rig.pending
+				provider.Box(kept.Box).ExecFunc = nil
+				provider.mu.Lock()
+				provider.takeErr, provider.keyErr = nil, nil
+				provider.mu.Unlock()
+				store.mu.Lock()
+				store.listErr = nil
+				store.mu.Unlock()
+				if r := returned(t, provider, store, kept); r.Cut != tc.cut {
+					t.Errorf("the box waits with %d failed launches counted, want %d", r.Cut, tc.cut)
+				}
+				if err := launch("t4"); err != nil {
+					t.Fatalf("the next turn's launch: %v", err)
+				}
+				if got := rig.get("t4").SandboxID; got != kept.Box {
+					t.Errorf("the next turn went on in %s, want its conversation's box %s", got, kept.Box)
 				}
 			})
 		})

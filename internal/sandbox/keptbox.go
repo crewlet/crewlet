@@ -1203,9 +1203,12 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		// home, which no later turn then continues in.
 		return c.homeUnread(ctx, req, waitedUntil(asking, err))
 	}
+	if on := opened.Base.Session.KeptOn; err != nil && (on == c.node || on == "" && !c.keptOnRead(ctx)) {
+		return c.boxUnread(ctx, req, "", fmt.Errorf("reading this node's kept boxes: %w", err)) // AS A HOME'S ABOVE
+	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
-			"detail", "the launch starts in a new box")
+			"detail", "no box of the conversation is kept here, so the launch starts in a new box")
 		return keptTake{reason: executorkeep.BoxFailed}
 	}
 	r, recorded := recordFor(records, base)
@@ -1281,24 +1284,16 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"detail", "a later build wrote the kept box's record, so the launch starts in a new box")
 		return keptTake{reason: executorkeep.BoxFailed}
-	case own != nil && runsErr != nil:
-		// AS THE LIST UNREAD ABOVE: nothing is known of the home, which waits.
-		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
-			"error", runsErr.Error(), "detail", "the launch ends, and a later one looks for the home again")
-		return keptTake{err: fmt.Errorf("sandbox: reading the age of the home the conversation's last turn left: %w", runsErr)}
-	case runsErr != nil:
-		log.WarnContext(ctx, "sandbox_runs_clock_unread", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
-			"error", runsErr.Error(), "detail", "the kept box's age holds to no bound, so the launch starts in a new box")
-		return keptTake{reason: executorkeep.BoxFailed}
+	case runsErr != nil: // AS THE LIST UNREAD ABOVE: nothing is known of the box, which waits
+		return c.boxUnread(ctx, req, r.Box, fmt.Errorf("reading its age: %w", runsErr))
 	case r.Cut >= maxKeptCuts: // ITS OWN LAUNCHES DIED IN IT, with nobody to give it up
 		c.dropKept(ctx, m, r, executorkeep.BoxUnstartable)
 		return keptTake{reason: executorkeep.BoxUnstartable}
 	case r.BoxSince.IsZero() || r.BoxSince.StoodFor(runsNow, KeptBoxMaxAge):
 		c.dropKept(ctx, m, r, executorkeep.BoxAged)
 		return keptTake{reason: executorkeep.BoxAged}
-	case keyErr != nil:
-		log.WarnContext(ctx, "sandbox_kept_unkeyed", "turn_id", req.Turn.TurnID, "error", keyErr.Error())
-		return keptTake{reason: executorkeep.BoxFailed}
+	case keyErr != nil: // A NEW BOX WOULD NEED THE SAME IMAGE
+		return c.boxUnread(ctx, req, r.Box, fmt.Errorf("reading what a box is set up with now: %w", keyErr))
 	case c.unfitBox(r.Box): // An earlier launch of this turn took it.
 		c.dropKept(ctx, m, r, executorkeep.BoxFailed)
 		return keptTake{reason: executorkeep.BoxFailed}
@@ -1446,10 +1441,14 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)}
 	}
 	if err != nil {
+		// THE BOX MAY BE WHAT FAILED IT, so counted; not where the recipe says that the far
+		// side is down, or what the box is handed could not be recorded.
+		why, _ := WhyOf(err)
+		counted := why != WhySetupUnavailable && !errors.Is(err, errUnrecorded)
 		log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", req.Turn.TurnID, "sandbox_id", r.runs(),
-			"error", err.Error(), "detail", "the kept box is reclaimed and the launch starts in a new one")
-		c.dropKept(ctx, m, r, "")
-		return keptTake{reason: executorkeep.BoxFailed}
+			"error", err.Error(), "counted", counted, "detail", "the launch ends, and the kept box waits for a later one")
+		c.returnLater(ctx, m, req.handed.read, r.runs(), counted, req.holds.handOver(found.Box))
+		return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)}
 	}
 	log.InfoContext(ctx, "sandbox_kept_taken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 		"kept_turn", r.Turn, "kept_at", r.KeptAt, "outcome", string(outcome))
@@ -1495,6 +1494,15 @@ func (c *Coordinator) homeUnread(ctx context.Context, req LaunchRequest, err err
 	log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
 		"detail", "the launch ends, and a later one looks for the home again")
 	return keptTake{err: fmt.Errorf("sandbox: looking for the home the conversation's last turn left: %w", err)}
+}
+
+// boxUnread ends a launch that could not learn what it has to know of the box its
+// conversation's last turn left: NOT KNOWN IS NOT LOST, and a launch that went on in a new
+// box would leave the work in this one behind for good. Nothing was taken.
+func (c *Coordinator) boxUnread(ctx context.Context, req LaunchRequest, box string, err error) keptTake {
+	log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "sandbox_id", box,
+		"error", err.Error(), "detail", "the launch ends, and a later one looks for the kept box again")
+	return keptTake{err: fmt.Errorf("sandbox: looking for the box the conversation's last turn left: %w", err)}
 }
 
 // unasked reports whether err, of a step of a take, is no answer: its cell did
