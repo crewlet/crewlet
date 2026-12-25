@@ -14,7 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
+          - 'cases'
+          - 'suite ./internal/statelog ./internal/api ./internal/words'
           - 'seeds 5000000-5000300'
+          - 'seeds 0-200'
+          - 'seeds 4000000-4000200'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: b7241cb4715d44374da9cb5a31139d5af594d078
+          ref: 8c166c8c61d3b01cf14c70d1f7e2b7b383647b4e
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
