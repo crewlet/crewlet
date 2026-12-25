@@ -58,6 +58,27 @@ func (m Meet) Wait(key, job string, until, now time.Time, read int, speaks func(
 	return m.with(i, p), nil
 }
 
+// HoldClose is m left open where the participant key names closes it over
+// something said to it past message read, the last its run has been handed: its
+// outcome was written without it. It is unread no longer, as the close's answer
+// tells of it, so each message holds up one close at most. [ErrNoChange] is a
+// participant handed everything, whose close may go on.
+func (m Meet) HoldClose(key string, read int, at time.Time) (Meet, error) {
+	i := m.indexOf(key)
+	switch {
+	case !m.Open():
+		return Meet{}, ErrClosed
+	case i < 0 || m.Participants[i].State != StateJoined:
+		return Meet{}, ErrNotParticipant
+	}
+	p := m.Participants[i]
+	if p.Unread <= read {
+		return Meet{}, ErrNoChange
+	}
+	p.Unread, p.At = 0, at.UTC()
+	return m.with(i, p), nil
+}
+
 // Unwait is m with the wait for job of the participant key names over: the wait call returned, or the
 // run parked on it was carried on. A seat not waiting for job is
 // [ErrNoChange], so a wait cleared already (by a close, a leave or a later

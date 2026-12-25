@@ -228,8 +228,9 @@ func TestNoTransitionMovesAParticipant(t *testing.T) {
 		"Wait": func(m meet.Meet) (meet.Meet, error) {
 			return m.Wait("ops", "job", at.Add(time.Minute), at, 0, func(meet.Participant) bool { return true })
 		},
-		"Unwait": func(m meet.Meet) (meet.Meet, error) { return m.Unwait("ops", "job", at) },
-		"Answer": func(m meet.Meet) (meet.Meet, error) { return first(m.Answer("ops", meet.VerdictConfirm, at)) },
+		"Unwait":    func(m meet.Meet) (meet.Meet, error) { return m.Unwait("ops", "job", at) },
+		"HoldClose": func(m meet.Meet) (meet.Meet, error) { return m.HoldClose("ops", 0, at) },
+		"Answer":    func(m meet.Meet) (meet.Meet, error) { return first(m.Answer("ops", meet.VerdictConfirm, at)) },
 		"PostOutcome": func(m meet.Meet) (meet.Meet, error) {
 			return first(m.PostOutcome("lead", named.Ref{Kind: named.WorkItem, ID: "t-1", Text: "ENG-1"}))
 		},
@@ -238,7 +239,8 @@ func TestNoTransitionMovesAParticipant(t *testing.T) {
 	}
 	// What each needs done first.
 	before := map[string][]string{"FreshSessionSaid": {"Join"}, "Told": {"Join", "FreshSessionSaid"},
-		"Wait": {"Join"}, "Unwait": {"Join", "Wait"}, "Answer": {"Join", "CloseSaid"}, "PostOutcome": {"CloseSaid"}}
+		"Wait": {"Join"}, "Unwait": {"Join", "Wait"}, "HoldClose": {"Join", "Send"}, "Answer": {"Join", "CloseSaid"},
+		"PostOutcome": {"CloseSaid"}}
 	keys := func(m meet.Meet) (out []string) {
 		for _, p := range m.Participants {
 			out = append(out, p.Key())

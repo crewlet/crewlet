@@ -101,8 +101,9 @@
 // ENDS A WAIT AS IT IS SENT, not as its call returns: the record keeps the number of
 // the last message said to each until its run is known to have been handed it
 // ([Participant.Unread]), so the wait of whoever spoke is decided by what the others
-// are about to hear. Below two seats in it ([Meet.Seated]) nobody is left to answer
-// anybody, and the engine closes it.
+// are about to hear. The same number keeps a close from passing over words its closer
+// has not been handed ([Meet.HoldClose]). Below two seats in it ([Meet.Seated]) nobody
+// is left to answer anybody, and the engine closes it.
 //
 // # The numbers
 //

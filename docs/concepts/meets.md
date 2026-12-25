@@ -61,6 +61,8 @@ Every message is one durable wake on the recipient seat's inbox, stating who wro
 
 A member closes the meet with `close_meet` and the outcome: what was settled and what is still open. Crewlet's closing word tells each of the others who closed it and whether it is asked to answer. The other seats are: they read the outcome with `read_meet`, fenced as the closer's words, then confirm or object once with `answer_meet_outcome`, an objection with its reason; an objection does not reopen the meet. A seat answers in its own place, so a run in the meet by its key answers nothing, and neither does the closer's seat in any place. A meet Crewlet closed has no outcome to answer, and the word says why it closed. A run whose own call finds the meet closed before the word reached it is told the same word. `close_meet` with `wait` waits until every member asked has answered, or for the same four minutes.
 
+**A close does not pass over words that have not reached its closer.** Where a colleague said something the closer's run has not been handed, the outcome was written without it. So `close_meet` leaves the meet open and hands the message over, or says where to read it. The closer answers it, or closes the meet again with its outcome as it was or changed. Each message holds up one close at most.
+
 **The closer posts the outcome once where the work lives**, with its own delivery tool, citing the meet and naming who confirmed, who objected and why, and who did not answer. A meet is not a delivery: the outcome reaches the work, and the person waiting on it, only when it is posted ([Turn Engine](turn-engine.md#three-checks-in-increasing-cost)).
 
 **Two runs of one seat can settle in a meet that one of them does the work of both.** The other ends by [handing its work over](code-sandbox.md#a-seats-runs-see-each-other), since the outcome answers nobody outside the meet, and the run that took the work owes the answer.
@@ -85,7 +87,7 @@ Offered on an executor's run's own surface, beside `ask_and_wait`, on every laun
 | `speak_in_meet` | `meet_id`, `text` (at most 1,000, never cut), `to` (members' keys; everyone when absent), `asks_answer`, `wait` | the message's number, whom it went to, who is still to join (`called`), who is out of the meet and why (`absent`), and with `wait` what a wait answers |
 | `wait_in_meet` | `meet_id`, `park` | the messages heard; or that other mail came, that nothing came yet and who owes an answer, or that the run is parked |
 | `leave_meet` | `meet_id`, `why` (one line, optional) | that the seat left, and who may not have got its reason |
-| `close_meet` | `meet_id`, `meet_outcome` (at most 1,000), `wait` | the answers so far, each objection's reason, and who has not answered |
+| `close_meet` | `meet_id`, `meet_outcome` (at most 1,000), `wait` | the answers so far, each objection's reason, and who has not answered; or, with the meet still open, what was said to the closer and had not reached it |
 | `answer_meet_outcome` | `meet_id`, `verdict` (`confirm` or `object`), `reason` (needed with `object`) | that the answer is recorded |
 | `read_meet` | `meet_id`, `after` (a message number) | the meet as its rows hold it, each member by its key, a run's `how` being `run`, and why some of it may be missing |
 

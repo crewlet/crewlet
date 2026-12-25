@@ -307,7 +307,7 @@ A run joined in an open meet waits for its next message in one of two ways:
 
 A wait is a place on the meet's record, and any message ends it, so a meet is stuck only once every seat in it waits. A wait that would leave nobody able to speak is refused (`everyone_waits`): another seat must be called, or joined with no live wait and a run that holds its slot and waits on nothing else. The record's compare-and-set decides it, so of the last two seats to wait at once, exactly one is refused.
 
-**A message ends a wait as it is sent, not as it arrives.** The record keeps the number of the last message said to each joined seat until its run is known to have been handed it, which its own waits say. So a seat that speaks and then waits is not refused while the others' calls are still returning, and nobody is refused a wait that a message on its way to it will end. What a run has not been handed is what no delivery has settled in the completion ledger, or what its row still holds for a step of its job.
+**A message ends a wait as it is sent, not as it arrives.** The record keeps the number of the last message said to each joined seat until its run is known to have been handed it, which its own waits and closes say. So a seat that speaks and then waits is not refused while the others' calls are still returning, and nobody is refused a wait that a message on its way to it will end. What a run has not been handed is what no delivery has settled in the completion ledger, or what its row still holds for a step of its job.
 
 #### The engine closes a meet
 

@@ -154,6 +154,42 @@ func TestNobodyIsRefusedAWaitThatAMessageOnItsWayWillEnd(t *testing.T) {
 	}
 }
 
+// A CLOSE OVER A MESSAGE ITS CLOSER HAS NOT BEEN HANDED LEAVES THE MEET OPEN, ONCE
+// FOR EACH MESSAGE: the outcome was written without it. The close made again goes
+// on, as does one by a seat handed everything said to it, whatever was said to the
+// others.
+//
+// Mutation: hold every close, hold one again for the same message, or go by what was
+// said to anybody, and a verdict flips.
+func TestAClosesUnreadMessageHoldsItUpOnce(t *testing.T) {
+	t.Parallel()
+	at := opened.Add(time.Minute)
+	m := said(t, joined(t), "eng")
+	held, err := m.HoldClose("lead", 0, at)
+	if err != nil {
+		t.Fatalf("lead's close over eng's unread message = %v, want it held", err)
+	}
+	if p, _ := held.Participant("lead"); !held.Open() || p.Unread != 0 || !p.At.Equal(at) {
+		t.Fatalf("the held close left %+v (open %v), want nothing unread and the meet open", p, held.Open())
+	}
+	for name, c := range map[string]struct {
+		m    meet.Meet
+		key  string
+		read int
+		want error
+	}{
+		"the close made again":            {held, "lead", 0, meet.ErrNoChange},
+		"one handed the message":          {m, "lead", m.Seq, meet.ErrNoChange},
+		"the message's own writer":        {m, "eng", 0, meet.ErrNoChange},
+		"a seat not in the meet":          {m, "qa", 0, meet.ErrNotParticipant},
+		"a second message since the hold": {said(t, held, "eng"), "lead", m.Seq, nil},
+	} {
+		if _, err := c.m.HoldClose(c.key, c.read, at); !errors.Is(err, c.want) {
+			t.Errorf("%s: HoldClose = %v, want %v", name, err, c.want)
+		}
+	}
+}
+
 // A WAIT IS A JOINED SEAT'S, IN AN OPEN MEET, FOR A JOB: a seat that declined
 // or left has nothing to wait on, and a closed meet carries no more messages.
 func TestAWaitIsAJoinedSeatsInAnOpenMeet(t *testing.T) {

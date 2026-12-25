@@ -2,11 +2,14 @@ package engine
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -269,4 +272,141 @@ func TestNoRunIsParkedOverAMessageOfTheMeetItHasNotBeenHanded(t *testing.T) {
 		}
 		r.stoodDown(t)
 	})
+}
+
+// closeEnd is one close_meet call's answer.
+type closeEnd struct {
+	got builtin.MeetAnswered
+	err error
+}
+
+// sweCloses has run-1's job close the meet with an outcome, waiting for no answer to it.
+func (r *unreadRig) sweCloses(t *testing.T) <-chan closeEnd {
+	t.Helper()
+	end := make(chan closeEnd, 1)
+	go func() {
+		got, err := newMeetDesk(r.e).Close(t.Context(), &turnctx.Turn{RunID: "run-1"}, r.job, r.m.ID,
+			"ship on Friday", 0)
+		end <- closeEnd{got, err}
+	}()
+	return end
+}
+
+// closedBySwe reports whether the record says swe closed the meet with its outcome.
+func (r *unreadRig) closedBySwe(t *testing.T) bool {
+	t.Helper()
+	m, err := r.e.meets.Get(t.Context(), r.m.ID)
+	if err != nil {
+		t.Fatalf("meets.Get: %v", err)
+	}
+	return !m.Open() && m.ClosedBy == "swe" && m.CloseReason == meet.CloseOutcome
+}
+
+// A CLOSE OVER A MESSAGE ITS CLOSER HAS NOT BEEN HANDED LEAVES THE MEET OPEN AND
+// HANDS IT OVER, ONCE: its outcome was written without what a colleague had just
+// said, and the closer decides whether that changes it. The close made again closes
+// the meet, as the first does for a run handed everything. Its answer says the last
+// message the run had been handed, the oldest unread one's before it.
+//
+// Mutation: close over the message, hold the second close too, or hold a close by a run
+// handed everything, and a case goes red.
+func TestACloseOverAnUnreadMessageLeavesTheMeetOpenOnce(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		arrange arranged
+		ends    builtin.MeetWaitEnd // "" for a close that closes the meet
+		heard   []int
+		after   int
+	}{
+		"on its way": {func(t *testing.T, r *unreadRig) *events.Event {
+			return r.says(t, "ops", "not on a Friday")
+		}, builtin.MeetHeardMessages, []int{1}, 0},
+		"on its way, an earlier one read": {func(t *testing.T, r *unreadRig) *events.Event {
+			r.decide(t, r.says(t, "ops", "and the canary?"))
+			r.reads(t)
+			return r.says(t, "ops", "not on a Friday")
+		}, builtin.MeetHeardMessages, []int{2}, 1},
+		"two on the run's row": {func(t *testing.T, r *unreadRig) *events.Event {
+			r.decide(t, r.says(t, "ops", "and the canary?"))
+			r.decide(t, r.says(t, "ops", "not on a Friday"))
+			return nil
+		}, builtin.MeetHeardOtherMail, nil, 0},
+		"read": {func(t *testing.T, r *unreadRig) *events.Event {
+			r.decide(t, r.says(t, "ops", "Friday is fine"))
+			r.reads(t)
+			return nil
+		}, "", nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newUnreadRig(t)
+			coming := c.arrange(t, r)
+			end := r.sweCloses(t)
+			if coming != nil {
+				listens(t, r, end)
+				r.decide(t, coming)
+			}
+			got, closed := <-end, c.ends == ""
+			if got.err != nil || r.closedBySwe(t) != closed || (got.got.Unread == nil) != closed {
+				t.Fatalf("the close answered %+v (unread %+v), %v, the meet closed %v; want it closed %v", got.got,
+					got.got.Unread, got.err, r.closedBySwe(t), closed)
+			}
+			if closed {
+				return
+			}
+			var heard []int
+			for _, msg := range got.got.Unread.Heard.Messages {
+				heard = append(heard, msg.Seq)
+			}
+			if u := got.got.Unread; u.Heard.Ended != c.ends || !slices.Equal(heard, c.heard) || u.After != c.after {
+				t.Errorf("the close heard %v (%s) after message %d; want %v (%s) after %d", heard, u.Heard.Ended,
+					u.After, c.heard, c.ends, c.after)
+			}
+			if !slices.Contains(mustRow(t, r.store, "run-1").Meets, r.m.ID) {
+				t.Error("a close that left the meet open took it off the closer's row")
+			}
+			if again := <-r.sweCloses(t); again.err != nil || again.got.Unread != nil || !r.closedBySwe(t) {
+				t.Errorf("the close made again answered %+v, %v, the meet closed %v; want it closed", again.got,
+					again.err, r.closedBySwe(t))
+			}
+		})
+	}
+}
+
+// A CLOSE HELD UP WHILE SOMEBODY ELSE CLOSES THE MEET HEARS THAT CLOSE, as a wait
+// does, and its run is out of the meet: there is nothing left to close again.
+//
+// Mutation: answer the held close with the message alone, and this goes red.
+func TestACloseHeldUpHearsThatSomebodyElseClosedTheMeet(t *testing.T) {
+	t.Parallel()
+	r := newUnreadRig(t)
+	r.says(t, "ops", "not on a Friday")
+	end := r.sweCloses(t)
+	listens(t, r, end)
+	closes(t, r.routerRig, r.m)
+	got := <-end
+	if got.err != nil || got.got.Unread == nil || !slices.ContainsFunc(got.got.Unread.Heard.Messages,
+		func(m builtin.MeetMessage) bool { return m.Closing }) {
+		t.Fatalf("the held close answered %+v (unread %+v), %v; want it to hear ops's close", got.got,
+			got.got.Unread, got.err)
+	}
+	if row := mustRow(t, r.store, "run-1"); len(row.Meets) != 0 {
+		t.Errorf("the run that heard the close is still in %v", row.Meets)
+	}
+}
+
+// A HELD CLOSE WHOSE WRITE LANDED IS ANSWERED AS HELD THOUGH THE STORE'S ANSWER WAS
+// LOST: the message is marked as told, so a call answered as failed would close over
+// it when made again.
+//
+// Mutation: go by the closed record alone where the write's answer was lost, and this
+// goes red.
+func TestAHeldCloseWhoseAnswerWasLostIsAnsweredAsHeld(t *testing.T) {
+	t.Parallel()
+	r := newUnreadRig(t)
+	r.decide(t, r.says(t, "ops", "not on a Friday"))
+	r.e.meets = meet.NewStore(&unsureMeets{Meets: r.e.backends.Fleet, unsure: true})
+	if got := <-r.sweCloses(t); got.err != nil || got.got.Unread == nil || r.closedBySwe(t) {
+		t.Fatalf("the close answered %+v, %v, the meet closed %v; want it held", got.got, got.err, r.closedBySwe(t))
+	}
 }
