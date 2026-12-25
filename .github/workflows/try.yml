@@ -14,15 +14,15 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 9000012'
-          - 'hist 9000069'
-          - 'hist 9000232'
-          - 'hist 9000257'
-          - 'hist 9000274'
-          - 'hist 9000289'
-          - 'hist 2000199'
-          - 'hist 9000097 9000116'
-          - 'one TestAnEvictedPeersGeneration|TestTheLastNode|TestWhereANode'
+          - 'one TestWhatLandsAfterASecondRestoreIsApplied|TestAReanchorIsntDoneAgainOverATrim'
+          - 'cases'
+          - 'seeds 9000000-9000300'
+          - 'suite ./internal/statelog/...'
+          - 'seeds 7000000-7000300'
+          - 'seeds 4000000-4000150'
+          - 'seeds 2000000-2000300'
+          - 'seeds 6000000-6000400'
+          - 'suite ./internal/engine'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 8e410247100946e1d33558d7883fdb7934e26940
+          ref: 81ded4d9de35afeccaeb5704f77b2a27b46912c4
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
