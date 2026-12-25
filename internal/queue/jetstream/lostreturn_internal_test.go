@@ -21,10 +21,12 @@ type emptyBox struct {
 	mailbox
 	name  string
 	since time.Time
+	waits []mail
 }
 
 func (b *emptyBox) emptySince() time.Time { return b.since }
 func (b *emptyBox) consumer() string      { return b.name }
+func (b *emptyBox) held() []mail          { return b.waits }
 
 // MAIL THE BROKER SHOULD HAVE HANDED OUT IS HANDED BACK AGAIN, once a read sent after it
 // was due came back empty, and by nothing less: not by a read sent before, not by the
@@ -33,7 +35,8 @@ func (b *emptyBox) consumer() string      { return b.name }
 //
 // Mutations, each red: judge by the moment the answer came; read either mailbox's; take a
 // topic with several readers; repeat past the window; ask for a gone message at every
-// read; keep a message that came again; go on once detached, or once quiesced.
+// read; keep a message that came again; take one that waits here; go on once detached, or
+// once quiesced.
 func TestMailTheBrokerNeverTookBackIsHandedBackAgain(t *testing.T) {
 	t.Parallel()
 	const wait, window = 4 * time.Second, 10 * time.Minute
@@ -42,6 +45,7 @@ func TestMailTheBrokerNeverTookBackIsHandedBackAgain(t *testing.T) {
 		lane    bool            // the reads are the lane's, not the topic's
 		readers bool            // the topic has others
 		again   bool            // the message came again before them
+		here    bool            // it waits here for the next read
 		letGo   func(*attachment)
 		want    int
 	}{
@@ -52,6 +56,7 @@ func TestMailTheBrokerNeverTookBackIsHandedBackAgain(t *testing.T) {
 		"the other mailbox's":                 {empty: []time.Duration{time.Minute}, lane: true, want: 0},
 		"a topic others read too":             {empty: []time.Duration{time.Minute}, readers: true, want: 0},
 		"it came again":                       {empty: []time.Duration{time.Minute}, again: true, want: 0},
+		"it waits here for the next read":     {empty: []time.Duration{time.Minute}, here: true, want: 0},
 		"the node let go of the seat":         {empty: []time.Duration{time.Minute}, letGo: func(a *attachment) { a.detached.Store(true) }, want: 0},
 		"the node was told to stop reading":   {empty: []time.Duration{time.Minute}, letGo: func(a *attachment) { a.quiesced.Store(true) }, want: 0},
 		"the broker gives it out by now":      {empty: []time.Duration{window}, want: 0},
@@ -82,6 +87,9 @@ func TestMailTheBrokerNeverTookBackIsHandedBackAgain(t *testing.T) {
 				box := cons
 				if tc.lane {
 					box = lane
+				}
+				if tc.here {
+					box.waits = []mail{msg}
 				}
 				for _, at := range tc.empty {
 					time.Sleep(time.Until(back.Add(at)))
