@@ -308,8 +308,8 @@ B('z-done-again-over-a-trim','internal/statelog/replaced.go','unseen &&\n\t\t\tR
 B('z-opened-over-nothing','internal/statelog/replaced.go','f.More = f.More || in.FirstSeq > 1 && !mine.nothing()\n','','./internal/chatlet ./internal/statelog','.'),
 # What stops the same command first is the log's end: these rows stand at it and lack nothing.
 B('z-repeat-at-the-end','internal/statelog/reanchor.go','if pastEnd(in.reach(), in.LastSeq) || in.Diverged {','if in.reach() >= in.LastSeq || in.Diverged {','./internal/chatlet','TestARepeatedReanchorOverATrimmedLogOpensNothing'),
-B('z-out-unsaid','internal/statelog/standings.go','Out: s.out(gates.left(s.cp.At.Generation, math.MaxUint64), node)}, nil','Out: ""}, nil','./internal/chatlet','NodeLeft'),
-B('z-out-whole-log','internal/statelog/standings.go','s.out(gates.left(s.cp.At.Generation, math.MaxUint64), node)','s.out(gates.gateView, node)','./internal/chatlet','NodeLeft'),
+B('z-out-unsaid','internal/statelog/standings.go','Out: s.out(gates.left(s.cp.At.Generation, math.MaxUint64), node)}, nil','Out: s.out(gates.left(s.cp.At.Generation, math.MaxUint64), "")}, nil','./internal/chatlet','NodeLeft'),
+B('z-out-whole-log','internal/statelog/standings.go','s.out(gates.left(s.cp.At.Generation, math.MaxUint64), node)','s.out(gates.left(math.MaxUint32, math.MaxUint64), node)','./internal/chatlet','NodeLeft'),
 B('z-out-rebuilt-unsaid','internal/statelog/standings.go','Out: s.out(gates.gateView, node)}','Out: ""}','./internal/chatlet','NodeLeft'),
 B('z-out-rebuilt-left','internal/statelog/standings.go','Out: s.out(gates.gateView, node)}','Out: s.out(gates.left(0, math.MaxUint64), node)}','./internal/chatlet','NodeLeft|KeepsNobodyOut'),
 B('z-floor-uncounted',EN,'in.PassedAt = max(in.PassedAt, floor.Generation)','_ = floor','./internal/engine','TestAReanchorOpensNoGenerationAFloorStandsAt'),
