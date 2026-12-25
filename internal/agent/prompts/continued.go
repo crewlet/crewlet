@@ -1009,9 +1009,7 @@ const (
 	NextUnmovedNone NextUnmoved = ""
 	// NextUnmovedRefused is a node that would not seal it for this turn.
 	NextUnmovedRefused NextUnmoved = "refused"
-	// NextUnmovedStopping is a node shutting down.
-	NextUnmovedStopping NextUnmoved = "stopping"
-	// NextUnmovedGone is a node gone, or one whose build seals no box on ask.
+	// NextUnmovedGone is a node gone.
 	NextUnmovedGone NextUnmoved = "gone"
 	// NextUnmovedTooLarge is a box that sealed past the size a box may move
 	// at, so it was deleted.
@@ -1022,8 +1020,8 @@ const (
 )
 
 // NextUnmovedAll are every reason this build tells.
-var NextUnmovedAll = []NextUnmoved{NextUnmovedRefused, NextUnmovedStopping,
-	NextUnmovedGone, NextUnmovedTooLarge, NextUnmovedLost}
+var NextUnmovedAll = []NextUnmoved{NextUnmovedRefused, NextUnmovedGone,
+	NextUnmovedTooLarge, NextUnmovedLost}
 
 // Valid reports whether u is one this build tells, or none.
 func (u NextUnmoved) Valid() bool { return u == NextUnmovedNone || slices.Contains(NextUnmovedAll, u) }
@@ -1033,8 +1031,7 @@ func (u NextUnmoved) Valid() bool { return u == NextUnmovedNone || slices.Contai
 func unmovedSaid(u NextUnmoved) string {
 	why := map[NextUnmoved]string{
 		NextUnmovedRefused:  "that node refused",
-		NextUnmovedStopping: "that node was shutting down",
-		NextUnmovedGone:     "that node is gone or moves no boxes",
+		NextUnmovedGone:     "that node is gone",
 		NextUnmovedTooLarge: "it was too large to move and was deleted",
 		NextUnmovedLost:     "that node no longer had it",
 	}[u]

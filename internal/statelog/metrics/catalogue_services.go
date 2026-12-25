@@ -456,8 +456,8 @@ func serviceInstruments() []Instrument {
 				"not be read back whole), " +
 				"`too_large` (it sealed past 1,280 MiB), `archive_off` (kept on " +
 				"another node, and the object store is not s3), or kept on another node, asked to seal it, and " +
-				"`keeper_refused`, `keeper_withdrawn` or " +
-				"`keeper_gone` (no process of that node took the ask), " +
+				"`keeper_refused` or `keeper_gone` (no engine runs on that " +
+				"node and none is starting), " +
 				"`setup_unknown` (its last launch's listing of what its setup left " +
 				"in its harness's shared memory is unknown), " +
 				"`claim_unreachable` (a kubernetes home whose claim no pod could " +

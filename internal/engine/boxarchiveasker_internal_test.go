@@ -56,14 +56,13 @@ func keeps(t *testing.T, q *memory.Queue, process string, keeper askedSealer) {
 	t.Cleanup(func() { a.stopArchiveAsks(context.WithoutCancel(t.Context())) })
 }
 
-// A KEEPER WHOSE BUILD SERVES NO ARCHIVE ASK COSTS THE LAUNCH NO WAIT: node-a
-// holds its presence and runs a build that does not answer
-// `sandbox.box_archive`, so the ask is answered by nobody at once, and the
-// launch starts in a new box, told its keeper is gone, with its wait unspent.
+// A KEEPER THAT NOBODY ANSWERS FOR HAS STOPPED OR CRASHED, AND MAY BE BACK: its lease stands
+// until it lapses, and its box is on its disk. The launch ends at once, for its message to
+// wait, and starts in no new box while the lease or the node's entry says it may return.
 //
-// Mutation: wait the ask's deadline out where nobody serves it, and this goes
-// red (the bubble's clock moves six minutes).
-func TestAKeeperWhoseBuildServesNoArchiveAskCostsTheLaunchNoWait(t *testing.T) {
+// Mutation: take the unserved ask for a node that is gone, or wait the ask's deadline out
+// (the bubble's clock moves six minutes), and this goes red.
+func TestAKeeperNobodyAnswersForIsWaitedFor(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := archiveAsker(t, startedQueue(t, memory.NewBroker()), "node-a:1")
@@ -72,8 +71,8 @@ func TestAKeeperWhoseBuildServesNoArchiveAskCostsTheLaunchNoWait(t *testing.T) {
 		if waited := time.Since(began); waited != 0 {
 			t.Errorf("the launch waited %v on a keeper that serves no ask, want no wait", waited)
 		}
-		if want := (movedBox{loss: executorkeep.BoxKeeperGone}); moved != want {
-			t.Errorf("the ask ended %+v, want %+v", moved, want)
+		if moved.unread == nil || moved.loss != "" {
+			t.Errorf("the ask ended %+v, want the launch to end and its message to wait", moved)
 		}
 	})
 }
@@ -101,13 +100,13 @@ func (k cannedKeeper) SealAsked(ctx context.Context, ask sandbox.ArchiveAsk) san
 // A NEXT TURN STARTS FROM ITS KEEPER'S ANSWER: the object a sealed answer names
 // to restore, and otherwise why it starts in a new box; a keeper restarted
 // since its presence was read is asked once more at the boot it names. A keeper
-// that is busy, or gives no answer within the wait, still has the box, so the
+// that is busy, stops, or gives no answer within the wait, still has the box, so the
 // launch ends for its message to wait, as one that ended first does. Every ask names the boot the keeper's
 // presence names and comes from the launching process.
 //
 // Mutation: ask no more after `restarted`, ask from the node rather than its
-// process, read refused or withdrawn as another reason, or start a new box
-// where the keeper is busy or slow, and a case goes red.
+// process, read refused as another reason, or start a new box
+// where the keeper is busy, slow or stopping, and a case goes red.
 func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -131,7 +130,7 @@ func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 		"the keeper met an outage": {keeper: cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveLater}},
 			unread: true},
 		"withdrawn": {keeper: cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveWithdrawn}},
-			want: movedBox{loss: executorkeep.BoxKeeperWithdrawn}},
+			unread: true},
 		"restarted since its presence was read": {serving: "node-a:2", keeper: cannedKeeper{
 			reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveSealed, Object: "obj-1"}},
 			want: movedBox{object: "obj-1"}},

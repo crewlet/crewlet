@@ -718,8 +718,6 @@ func unmoved(loss executorkeep.BoxLoss) prompts.NextUnmoved {
 		return prompts.NextUnmovedNone
 	case executorkeep.BoxKeeperRefused:
 		return prompts.NextUnmovedRefused
-	case executorkeep.BoxKeeperWithdrawn:
-		return prompts.NextUnmovedStopping
 	case executorkeep.BoxKeeperGone:
 		return prompts.NextUnmovedGone
 	case executorkeep.BoxTooLarge:

@@ -78,11 +78,7 @@ const (
 	// BoxKeeperRefused is when the node keeping it refused the ask, or
 	// answered with nothing the asking node believes.
 	BoxKeeperRefused BoxLoss = "keeper_refused"
-	// BoxKeeperWithdrawn is when the node keeping it stopped answering asks,
-	// draining or restarting, before it sealed it.
-	BoxKeeperWithdrawn BoxLoss = "keeper_withdrawn"
-	// BoxKeeperGone is when no process of the node keeping it took the ask:
-	// no engine runs on the node and none is on its way, or its build seals no box on ask.
+	// BoxKeeperGone is when no engine runs on the node keeping it and none is on its way.
 	BoxKeeperGone BoxLoss = "keeper_gone"
 	// BoxSetupUnknown is when what its setup left at its harness's memory
 	// directories, files or links, can't be told from what a run did, so its
@@ -107,7 +103,7 @@ const BoxArchiveMaxBytes int64 = 1280 << 20
 // BoxLosses are every reason this build names.
 var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted, BoxAged,
 	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff,
-	BoxKeeperRefused, BoxKeeperWithdrawn, BoxKeeperGone, BoxSetupUnknown, BoxClaimUnreachable,
+	BoxKeeperRefused, BoxKeeperGone, BoxSetupUnknown, BoxClaimUnreachable,
 	BoxUnstartable}
 
 // Valid reports whether l is one this build names.

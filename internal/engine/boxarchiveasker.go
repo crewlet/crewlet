@@ -252,13 +252,13 @@ func movedOf(reply sandbox.BoxArchiveReply, answer boxArchiveAnswer) movedBox {
 			return movedBox{loss: executorkeep.BoxFailed}
 		}
 		return movedBox{loss: reply.Loss}
-	case answerWithdrawn:
-		return movedBox{loss: executorkeep.BoxKeeperWithdrawn}
-	case answerUnserved:
-		return movedBox{loss: executorkeep.BoxKeeperGone}
 	// THE BOX IS THERE, AND TIME BRINGS IT: a new one would leave its work to nobody.
 	case answerBusy, answerNone, answerReturning, answerLater:
 		return movedBox{unread: errors.New("the node keeping the box could not seal it yet: " + reply.Detail)}
+	// IT STOPPED, OR CRASHED WITH ITS LEASE STILL STANDING: every engine serves the ask from its
+	// start to its teardown, so the next ask finds it starting again, back, or gone ([Engine.whereIs]).
+	case answerWithdrawn, answerUnserved:
+		return movedBox{unread: errors.New("the node keeping the box stopped before it had sealed it: " + reply.Detail)}
 	case answerUnsent:
 		return movedBox{unread: errors.New("the node keeping the box could not be asked for it: " + reply.Detail)}
 	}
