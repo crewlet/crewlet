@@ -2787,7 +2787,9 @@ type PendingStore interface {
 
 	// MarkLost records on a RUNNING job the verdict that it was lost with its host
 	// ([PendingRun.Lost]), reporting whether the row carries a verdict for the job
-	// now, from this call or an earlier one, which stands.
+	// now, from this call or an earlier one, which stands. BUT ONE THAT LEFT THE BOX
+	// gives way to its node gone for good, which took the box: only the cause
+	// changes, the job having been lost when it was.
 	//
 	// PINNED TO THE JOB the caller judged (launch) and to the node whose host its
 	// box is on (loss.Node, the row's [PendingRun.LaunchNode]): after a relaunch,

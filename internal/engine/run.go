@@ -1346,7 +1346,10 @@ type Engine struct {
 	// Nil without a broker (sandboxhost.go).
 	boxReads         *boxReads
 	stopBoxReadServe queue.Unsubscribe
-	stopNudgeListen  queue.Unsubscribe
+	// stopBoxReadChecks withdraws it as the answerer of whether it still has a
+	// box read in hand.
+	stopBoxReadChecks queue.Unsubscribe
+	stopNudgeListen   queue.Unsubscribe
 
 	// archiveAsks answers the asks to seal the boxes this node keeps, and
 	// stopArchiveAskServe withdraws this process as their answerer. Nil
@@ -3145,6 +3148,11 @@ func (e *Engine) Drain(ctx context.Context) {
 			ev := events.New(types.OrgStopped{OrgName: company.Config.Name},
 				tracing.TraceOf(ctx))
 			announced.Go(func() { e.publishLifecycle(ctx, ev) })
+		}
+		if rt := e.sandbox.Load(); rt != nil {
+			// A collection waiting on another node's host is one of the turns the
+			// drain waits for.
+			rt.coordinator.LeavePeerReads()
 		}
 		// The sessions of the direct jobs this node launched are saved beside the
 		// wait for turns, not after: the stop usually takes such a job with its

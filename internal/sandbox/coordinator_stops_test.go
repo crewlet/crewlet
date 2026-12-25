@@ -609,6 +609,11 @@ var coordinatorEntries = map[string][]entryDrive{
 			}
 		},
 	}},
+	"LeavePeerReads": {{
+		// IT ENDS NOTHING: a read it cuts is one this node could not ask.
+		name: "a draining node waiting for no peer's read",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.LeavePeerReads() },
+	}},
 	"SaveHosted": {{
 		// IT ENDS NOTHING: a drain's save is a save as an offered one is, of a
 		// job the drain leaves running.

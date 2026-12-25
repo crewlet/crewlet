@@ -122,7 +122,7 @@ func TestACoordinatorsCollectionWaitsForTheConnectionsWrite(t *testing.T) {
 	})
 	rig.launch("t1")
 	rig.runner.Finish(Result{Success: true, Text: "done"})
-	if _, _, err := rig.coordinator.boxResult(t.Context(), rig.get("t1"), BoxReadCollect); err != nil {
+	if _, _, err := rig.coordinator.boxResult(t.Context(), rig.get("t1"), BoxReadCollect, true); err != nil {
 		t.Fatalf("boxResult: %v", err)
 	}
 	if len(asked) != 1 || asked[0] != "t1" {

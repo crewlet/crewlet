@@ -2310,11 +2310,14 @@ func (s *CoordStore) MarkLost(ctx context.Context, turnID, launch string, loss J
 		if run.LaunchID != launch || run.Status != StatusRunning || run.LaunchNode != loss.Node {
 			return false
 		}
-		if run.Lost != nil {
+		if run.Lost != nil && !run.Lost.boxWentSince(loss.Cause) {
 			stands = true
 			return false
 		}
 		at := loss.At
+		if run.Lost != nil {
+			at = run.Lost.At
+		}
 		if at.IsZero() {
 			at = s.clock()
 		}
