@@ -1317,7 +1317,7 @@ func TestAFullClaimQuotaEvictsTheHomeKeptLongestAgo(t *testing.T) {
 }
 
 // A FULL CLAIM QUOTA TAKES A HOME TRIED THREE TIMES LAST: any other waiting one goes first,
-// kept later or not; else the one tried last the longest ago, and none tried within the hour,
+// kept later or not; else the one whose last try is longest ago, and none tried within the hour,
 // which a new box may be starting beside. With none to take, the new box has no claim.
 //
 // Mutations: leave the hour out; turn either order around; never take one tried three times.
@@ -1396,6 +1396,34 @@ func TestANewBoxLeavesTheHomeItStandsBesideItsRoom(t *testing.T) {
 	}
 	if left := leftHome(t, f, homes); left.Box != tried || left.Cut != 3 || !left.TriedAt.Equal(f.cluster.Now()) {
 		t.Errorf("the home left is %+v, want %s's, tried three times, dated %v", left, tried, f.cluster.Now())
+	}
+}
+
+// A HOME WHOSE THIRD LAUNCH DIED WITH ITS POD STANDING IS GIVEN BACK to its conversation by
+// the same turn, launched again: the pod ends, the home waits, and the launch goes on beside it.
+//
+// Mutation: go on beside a home its dead launch still holds.
+func TestAHomeWhoseThirdLaunchDiedIsGivenBackByItsTurn(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	box, read := keepOneOf(t, homes, sandbox.KeptBox{Handle: "swe", Harness: "claude-code", Cut: 2,
+		BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+	node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+	if lost, err := homes.KeptRecords().Take(t.Context(), read, "t2", ""); err != nil || lost != "" {
+		t.Fatalf("Take = %q, %v", lost, err)
+	}
+	if _, _, err := homes.TakeBox(t.Context(), read, conversing("t2")); err != nil {
+		t.Fatalf("TakeBox: %v", err)
+	}
+	if loss, _ := node.Take(t, "t1", "t2", conversing("t2")); loss != executorkeep.BoxUnstartable {
+		t.Fatalf("the turn's next take = %q, want unstartable", loss)
+	}
+	if left := leftHome(t, f, homes); left.Box != box || left.TakenBy != "" || left.Gone != "" || left.Cut != 3 {
+		t.Errorf("the home left is %+v, want %s's waiting, tried three times", left, box)
+	}
+	if pods := f.cluster.Pods(); len(pods) != 0 {
+		t.Errorf("the pods %v stand, want the dead launch's ended", pods)
 	}
 }
 

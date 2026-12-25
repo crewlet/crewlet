@@ -172,3 +172,80 @@ func TestABoxLeftBesideANewOneIsTakenByNoTurn(t *testing.T) {
 		}
 	})
 }
+
+// A THIRD LAUNCH ITS ENGINE DIED IN IS NOT TRIED A FOURTH TIME by its own turn, launched
+// again: the box, still that launch's, is given back first, cleared of what it was handed,
+// and only then is a new one made beside it, which says whose fault it was as ever.
+//
+// Mutations: take the box again; go on beside it while it is the dead launch's still.
+func TestATurnWhoseThirdLaunchDiedGoesOnBesideItsBox(t *testing.T) {
+	t.Parallel()
+	for name, code := range map[string]int{"the new box works": 0, "the new box fails as well": 1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, provider, store, kept, launch := besideRig(t)
+				kept.Cut = maxKeptCuts - 1
+				if err := store.Keep(t.Context(), kept); err != nil {
+					t.Fatal(err)
+				}
+				takenBefore(t, rig, store, kept, "t3", deadLaunchs)
+				var beside KeptBox // the kept box, as the new one is made
+				provider.Made = func(box *FakeSandbox) {
+					beside, _ = store.record(kept.Box)
+					stepFails(box, code)
+				}
+				if err := launch("t3", nil); (err == nil) != (code == 0) {
+					t.Fatalf("the turn's next launch = %v, its new box's step answering %d", err, code)
+				}
+				if !beside.waiting() || beside.Handed != "" || beside.Cut != maxKeptCuts {
+					t.Errorf("the box is %+v as the new one is made; want it cleared, waiting, %d counted", beside,
+						maxKeptCuts)
+				}
+				if got, _ := provider.keptOf(kept.Box); !slices.Contains(got, deadLaunchs) {
+					t.Errorf("the box was scrubbed of %q, want what the dead launch handed it", got)
+				}
+				synctest.Wait()
+				if code == 0 {
+					if r, _ := store.record(kept.Box); r.Gone != executorkeep.BoxUnstartable {
+						t.Errorf("a job runs beside the kept box, recorded as %+v; want it gone as unstartable", r)
+					}
+					return
+				}
+				if r := returned(t, provider, store, kept); r.Cut != maxKeptCuts-1 {
+					t.Errorf("the kept box counts %d failed launches, want one try back", r.Cut)
+				}
+			})
+		})
+	}
+}
+
+// ANOTHER CONVERSATION'S RECORD THAT DOES NOT READ COSTS THIS ONE NOTHING: its next turn goes
+// on in its box, and gives it back first where a launch died in it.
+//
+// Mutations: end the launch for any record that does not read; judge the dead launch, or give
+// its box back, only from a list that is whole.
+func TestAnotherConversationsUnreadRecordEndsNoLaunch(t *testing.T) {
+	t.Parallel()
+	for name, died := range map[string]bool{"its box waits": false, "a launch died in its box": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, _, store, _, m := keepingNode(t, 32<<30)
+				kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
+				if died {
+					takenBefore(t, rig, store, kept, "t3", deadLaunchs)
+				}
+				store.mu.Lock()
+				store.unread = "box-of-another"
+				store.mu.Unlock()
+				if _, err := rig.coordinator.Launch(t.Context(), m, nextTurn(t, rig, logbook, "t4", base)); err != nil {
+					t.Fatalf("Launch: %v", err)
+				}
+				if got := rig.get("t4").SandboxID; got != kept.Box {
+					t.Errorf("the turn went on in %s, want its conversation's box %s", got, kept.Box)
+				}
+			})
+		})
+	}
+}

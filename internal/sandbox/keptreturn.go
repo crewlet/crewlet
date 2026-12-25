@@ -40,7 +40,7 @@ func (c *Coordinator) returnTaken(ctx context.Context, m *Manager, r KeptBox, bo
 	bounded, cancel := context.WithTimeout(ctx, returnBound)
 	defer cancel()
 	records, err := store.List(bounded)
-	if err != nil {
+	if err = unreadOf(err, r.Box); err != nil {
 		log.WarnContext(ctx, "sandbox_kept_not_given_back", "turn_id", r.TakenBy, "sandbox_id", box,
 			"error", err.Error(), "detail", "the kept boxes could not be read; the node's next pass tries again")
 		return
@@ -378,6 +378,7 @@ func (c *Coordinator) returnsUnstarted(ctx context.Context, run PendingRun) bool
 		return false
 	}
 	records, err := store.List(ctx)
+	err = unreadOf(err, run.SandboxID)
 	if err != nil && run.Launch.Started {
 		return false // ITS JOB RAN IN IT, and an ending reclaims a box it cannot record
 	}

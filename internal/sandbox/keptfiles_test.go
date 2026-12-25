@@ -263,8 +263,9 @@ func TestAnIDThatIsAPathNamesNoRecord(t *testing.T) {
 }
 
 // RECORDS THAT CANNOT BE READ ARE AN ERROR, NEVER NONE: their boxes may be kept,
-// and a sweep answered "none" would reclaim every one. Mutation: answer none for
-// a directory or a record that cannot be read, and it goes red.
+// and a sweep answered "none" would reclaim every one. The others are answered beside it,
+// and the error says whose is missing. Mutations: answer none for a directory or a record
+// that cannot be read; leave the others, or the missing one's name, out.
 func TestRecordsThatCannotBeReadAreAnErrorNeverNone(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -277,8 +278,15 @@ func TestRecordsThatCannotBeReadAreAnErrorNeverNone(t *testing.T) {
 		if err := os.Chmod(record, 0); err != nil {
 			t.Fatal(err)
 		}
-		if records, err := files.List(t.Context()); err == nil {
-			t.Errorf("a record that could not be read was answered as %+v", records)
+		if err := files.Keep(t.Context(), keptRecord("box-2", "t2", time.Unix(0, 0))); err != nil {
+			t.Fatalf("Keep: %v", err)
+		}
+		records, err := files.List(t.Context())
+		if unreadOf(err, "box-1") == nil || unreadOf(err, "box-2") != nil {
+			t.Errorf("the list's error is %v; want it to say box-1's record is missing, and only that", err)
+		}
+		if len(records) != 1 || records[0].Box != "box-2" {
+			t.Errorf("the records beside one that could not be read are %+v, want box-2's", records)
 		}
 		if err := files.Tidy(t.Context()); err != nil {
 			t.Errorf("Tidy: %v", err)
@@ -293,7 +301,7 @@ func TestRecordsThatCannotBeReadAreAnErrorNeverNone(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, keptDir), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if records, err := files.List(t.Context()); err == nil {
+	if records, err := files.List(t.Context()); unreadOf(err, "box-3") == nil {
 		t.Errorf("records that could not be listed were answered as %+v", records)
 	}
 }

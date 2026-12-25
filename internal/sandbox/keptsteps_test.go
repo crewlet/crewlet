@@ -76,9 +76,10 @@ func TestAStepThatFailsInATakenBoxRunsOnceMore(t *testing.T) {
 // A FAILURE THAT MAY PASS DOES NOT COST THE BOX: where a setup step fails twice or the box
 // does not start, the launch ends, and the box waits for the next turn with its work, the
 // launch counted; not where the recipe says that the far side is down. Where the records,
-// their clock or the setup key do not read, nothing is known of the box, so nothing is taken.
+// their clock or the setup key do not read, or the take is not written, nothing is taken.
 //
-// Mutations: delete the box; go on in a new one; count a far side that is down, or a read.
+// Mutations: delete the box; go on in a new one; count a far side that is down, or a read; go
+// on past a take that was not written.
 func TestAFailureThatMayPassKeepsTheBox(t *testing.T) {
 	t.Parallel()
 	exits := func(code int) func(*coordRig, *keepingProvider, *keptStore, string) {
@@ -106,6 +107,9 @@ func TestAFailureThatMayPassKeepsTheBox(t *testing.T) {
 		}},
 		"the records do not read": {fails: func(_ *coordRig, _ *keepingProvider, s *keptStore, _ string) {
 			s.listErr = errors.New("input/output error")
+		}},
+		"the take cannot be written": {fails: func(_ *coordRig, _ *keepingProvider, s *keptStore, _ string) {
+			s.takeErr = errors.New("no space left on device")
 		}},
 		"their clock does not read": {fails: func(rig *coordRig, _ *keepingProvider, _ *keptStore, _ string) {
 			rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}
@@ -136,7 +140,7 @@ func TestAFailureThatMayPassKeepsTheBox(t *testing.T) {
 				provider.takeErr, provider.keyErr = nil, nil
 				provider.mu.Unlock()
 				store.mu.Lock()
-				store.listErr = nil
+				store.listErr, store.takeErr = nil, nil
 				store.mu.Unlock()
 				if r := returned(t, provider, store, kept); r.Cut != tc.cut {
 					t.Errorf("the box waits with %d failed launches counted, want %d", r.Cut, tc.cut)

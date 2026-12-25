@@ -276,7 +276,8 @@ type KeptBoxes interface {
 	// Else [errNotTaken], another take having won. A cell's own record is dated by it
 	// ([KeptBox.TriedAt]).
 	Return(ctx context.Context, read, back KeptBox) error
-	// List is every record.
+	// List is every record. With an error it is those that were read: enough for who asks
+	// for one of them ([recordOf]), never for a sweep, whose box the missing one may name.
 	List(ctx context.Context) ([]KeptBox, error)
 	// Forget removes box's record; one already gone is no error. A store
 	// every node writes removes it only as box gives it: a record a take wrote
@@ -1212,6 +1213,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	}
 	defer end()
 	records, err := store.List(asking)
+	if _, found := recordFor(records, base); found {
+		err = nil // ITS OWN IS READ: another conversation's that is not ends no launch of this one
+	}
 	if own != nil && unasked(asking, err) {
 		// NOT KNOWN IS NOT NONE: a launch that went on would end its turn past the
 		// home, which no later turn then continues in.
@@ -1312,7 +1316,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	case r.Harness != req.Spec.Harness || r.Placement != req.Spec.Placement || r.SetupKey != key:
 		c.dropKept(ctx, m, r, executorkeep.BoxMismatch)
 		return keptTake{reason: executorkeep.BoxMismatch}
-	case r.Cut >= maxKeptCuts: // TRIED AS OFTEN AS IT IS: a new box says whose fault it is
+	case r.Cut >= maxKeptCuts && r.waiting(): // TRIED AS OFTEN AS IT IS: a new box says whose fault it is
 		if own != nil {
 			// DATED BEFORE THE NEW BOX ASKS FOR A HOME: tried last days ago, this one would
 			// go for that room ([KubeBoxes.evictOldest]).
@@ -1336,6 +1340,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	// the take goes by what it reads here. A record gone, or not read, is the take's to say.
 	if left, found, readErr := recordOf(ctx, store, base); readErr == nil && found {
 		r = left
+	}
+	if r.Cut >= maxKeptCuts && r.WaitsFor(req.Turn.TurnID) {
+		return c.besideDead(ctx, m, req, store, base, r)
 	}
 	// GIVEN BACK ONLY UNTIL A SETUP BEGINS IN IT: from then on it may hold a
 	// credential the setup wrote. An earlier launch of the turn, which took it
@@ -1367,6 +1374,8 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return giveBack(ctx, own, r, found, "", err) // ITS WRITE MAY HAVE LANDED
 	case own != nil && unasked(ctx, err): // ITS TURN'S STILL, for the turn's next launch or the sweep
 		return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left again: %w", err)}
+	case err != nil && own == nil: // NOTHING WAS TAKEN, and a new box would need the same disk
+		return c.boxUnread(ctx, req, r.Box, fmt.Errorf("recording that this turn takes it: %w", err))
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 			"error", err.Error())
@@ -1661,14 +1670,14 @@ func (c *Coordinator) keptOf(ctx context.Context, turn string) (KeptBox, bool, e
 	return recordOf(ctx, store, turn)
 }
 
-// recordOf is store's record of the box turn left, false for none.
+// recordOf is store's record of the box turn left, false for none. An error says that it
+// may be one that was not read.
 func recordOf(ctx context.Context, store KeptBoxes, turn string) (KeptBox, bool, error) {
 	records, err := store.List(ctx)
-	if err != nil {
-		return KeptBox{}, false, err
+	if r, found := recordFor(records, turn); found {
+		return r, true, nil
 	}
-	r, found := recordFor(records, turn)
-	return r, found, nil
+	return KeptBox{}, false, err
 }
 
 // KeepsBox reports whether box is kept for its turn's conversation's next turn,
@@ -1859,8 +1868,8 @@ func (c *Coordinator) takerLeft(ctx context.Context, store KeptBoxes, r KeptBox)
 	}
 	// THE RECORD AGAIN, after the row: the taker's own keep writes over the take
 	// before its row goes, so r as read earlier may be a box kept since.
-	records, err := store.List(ctx)
-	return err == nil && slices.ContainsFunc(records, func(k KeptBox) bool {
+	records, _ := store.List(ctx) // NOT READ, it is not among them
+	return slices.ContainsFunc(records, func(k KeptBox) bool {
 		return k.Box == r.Box && k.Turn == r.Turn && k.TakenBy == r.TakenBy && k.Gone == ""
 	})
 }

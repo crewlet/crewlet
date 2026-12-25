@@ -26,6 +26,10 @@ type keptStore struct {
 	// record landed, and the keep's error.
 	failKeep func() (landed bool, err error)
 	listErr  error
+	// unread, where set, is a box whose record is there and does not read, the others doing.
+	unread string
+	// takeErr, where set, fails each take, which writes nothing.
+	takeErr error
 	// forgetErr, where set, fails each forget, which removes nothing.
 	forgetErr error
 	// onHand, where set, answers each write of what a taken box is handed before it lands.
@@ -69,6 +73,8 @@ func (s *keptStore) Take(_ context.Context, kept KeptBox, by, handed string) (ex
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch r, ok := s.boxes[kept.Box]; {
+	case s.takeErr != nil:
+		return "", s.takeErr
 	case !ok:
 		return executorkeep.BoxUnkept, nil
 	case r.Turn != kept.Turn || !r.WaitsFor(by) || r.newer() || r.Handed != kept.Handed || r.Cut != kept.Cut:
@@ -129,7 +135,13 @@ func (s *keptStore) List(context.Context) ([]KeptBox, error) {
 			}
 		}
 	}) {
+		if id == s.unread {
+			continue
+		}
 		out = append(out, s.boxes[id])
+	}
+	if s.unread != "" {
+		return out, &unreadRecords{boxes: []string{s.unread}, err: errors.New("input/output error")}
 	}
 	return out, nil
 }

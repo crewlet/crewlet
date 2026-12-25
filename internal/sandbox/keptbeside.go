@@ -1,7 +1,9 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -31,6 +33,26 @@ func (c *Coordinator) besideKept(ctx context.Context, req LaunchRequest, store K
 		return keptTake{reason: executorkeep.BoxUnstartable, beside: &r}
 	}
 	return ends
+}
+
+// errLeftInBox is a launch of this turn that died in the box after two others had failed
+// there, for a box not given back in time.
+var errLeftInBox = errors.New("sandbox: an earlier launch of this turn ended in the conversation's box, which could " +
+	"not be given back yet")
+
+// besideDead goes on beside r, tried as often as a box is, where the last launch to try it
+// was this turn's own: one an engine died in left r taken, so it is given back first, as
+// the box a launch fails in is; one that gave it back while this launch waited, it waits.
+func (c *Coordinator) besideDead(ctx context.Context, m *Manager, req LaunchRequest, store KeptBoxes, turn string,
+	r KeptBox) keptTake {
+
+	release := req.holds.handOver(r.Box)
+	if r.TakenBy == "" {
+		release()
+	} else {
+		c.returnLater(ctx, m, r, cmp.Or(r.pod, r.Box), true, release)
+	}
+	return c.besideKept(ctx, req, store, turn, errLeftInBox)
 }
 
 // keptWait is what a failed launch says of the box it leaves waiting for its conversation,

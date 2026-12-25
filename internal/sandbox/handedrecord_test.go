@@ -1279,9 +1279,9 @@ func TestANewBoxsSeedIsNotRecordedForTheLastOne(t *testing.T) {
 }
 
 // A TURN GOES ON IN ITS OWN BOX, and writes nothing on the record of the one it could not take,
-// though that record names it as the taker and opens.
+// though that record names it as the taker and opens; one that does not read ends no launch.
 //
-// Mutation: have a relaunch rejoin any record of its turn.
+// Mutations: have a relaunch rejoin any record of its turn; end it for another box's record.
 func TestARelaunchWritesNoOtherBoxsRecord(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -1308,9 +1308,15 @@ func TestARelaunchWritesNoOtherBoxsRecord(t *testing.T) {
 		again := launchReq("t3")
 		again.Spec, again.Given = first.Spec, gives(Given{Secrets: []string{thisLaunchs, "sk-of-the-relaunch"}})
 		again.Continue = &Continuation{SessionID: "sess-own", Brief: savePointSameBox}
+		store.mu.Lock()
+		store.unread = kept.Box // NOT READ EITHER, which says nothing of its own box
+		store.mu.Unlock()
 		if _, err := rig.coordinator.Launch(t.Context(), m, again); err != nil {
 			t.Fatalf("the relaunch: %v", err)
 		}
+		store.mu.Lock()
+		store.unread = ""
+		store.mu.Unlock()
 		if got := rig.get("t3").SandboxID; ran.SandboxID == kept.Box || got != ran.SandboxID {
 			t.Errorf("the relaunch runs in %s, want the turn's own box %s", got, ran.SandboxID)
 		}
