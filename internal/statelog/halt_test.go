@@ -101,8 +101,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			h.runner.SnapshotAsked(statelog.StopNoDonor)
 			return halted(t, h, statelog.ErrGenerationPassed)
 		}, "goes on asking"},
-		// REBUILT AS WELL, where this node cannot write the eviction the last one
-		// advises, so the line says where else it is written.
+		// REBUILT AS WELL, where the peer's eviction is this node's to write too.
 		{statelog.StopNoDonorRebuilt, func(t *testing.T) *applyHarness {
 			h := newApplyHarness(t, probeDomain{})
 			h.rebuild(probeDomain{}, born)
@@ -112,7 +111,7 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 			passByPeer(t, h)
 			h.runner.SnapshotAsked(statelog.StopNoDonor)
 			return h
-		}, "evict it there (`crewlet retention evict <peer> -confirm <peer> -force`)"},
+		}, "evict it here (`crewlet retention evict <peer> -confirm <peer>`)"},
 		{statelog.StopNotInstalled, func(t *testing.T) *applyHarness {
 			h := appliedThrough(t, 1)
 			passByPeer(t, h)
@@ -174,16 +173,11 @@ func TestAHaltSaysWhyTheApplierStoppedAndWhatEndsIt(t *testing.T) {
 				strings.Contains(fired[0].Detail, "`log_truncated` names over the same restore too"); says != whole {
 				t.Errorf("the alarm over %s says %q: one node for every log is %v", tc.cause, fired[0].Detail, whole)
 			}
-			// WHERE THE EVICTION IS REFUSED, the line says so and where else to run it.
 			rebuilt := tc.cause == statelog.StopNoDonorRebuilt || tc.cause == statelog.StopUndecidedRebuilt
 			if evicts := strings.Contains(fired[0].Detail, "retention evict"); evicts !=
 				(tc.cause == statelog.StopNoDonor || tc.cause == statelog.StopUndecided || rebuilt) {
 				t.Errorf("the alarm over %s says %q: an eviction answers a peer gone for good, or given up, alone",
 					tc.cause, fired[0].Detail)
-			}
-			if refused := strings.Contains(fired[0].Detail, "This node can't evict one over these rows"); refused != rebuilt {
-				t.Errorf("the alarm over %s says %q: this node's own eviction is refused over a rebuilt log: %v",
-					tc.cause, fired[0].Detail, rebuilt)
 			}
 			if upgrade := strings.Contains(fired[0].Detail, "Upgrade"); upgrade != (tc.cause == statelog.StopNewerBuild) {
 				t.Errorf("the alarm over %s says %q: an upgrade ends a newer build's record alone",
@@ -410,15 +404,15 @@ func TestAStopThatNeedsNobodyIsNoHalt(t *testing.T) {
 		namedByLogStopped(t, h)
 		// AND THE REFUSAL SAYS THE SAME, leading with the peer: asked for a
 		// reanchor, an operator would be refused one. It still IS a recreation,
-		// which no write is excused over.
+		// which a node's gate is written by.
 		refusal := h.runner.StreamIdentity()
 		if !errors.Is(refusal, statelog.ErrGenerationPassed) || !errors.Is(refusal, statelog.ErrStreamRecreated) {
 			t.Fatalf("StreamIdentity = %v, want the passed generation and the recreation", refusal)
 		}
 		if said := refusal.Error(); !strings.HasPrefix(said, statelog.ErrGenerationPassed.Error()) ||
-			!strings.Contains(said, "adopts a snapshot") || !strings.Contains(said, "This node can't evict one over these rows") {
+			!strings.Contains(said, "adopts a snapshot") || !strings.Contains(said, "evict it here (`crewlet retention evict") {
 			t.Errorf("the refusal says %q, want first that this node adopts the peer's snapshot, and then "+
-				"that the peer's eviction comes from elsewhere", said)
+				"how the peer is evicted", said)
 		}
 		// ONCE ONLY EVICTED NODES HELD IT, the reanchor here is the answer to both.
 		if _, _, err := h.runner.RecheckPassed(t.Context(), holds(1, everyNodeRuns)); err != nil {

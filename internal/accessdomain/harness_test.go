@@ -138,8 +138,8 @@ func newWriteNodeWith(t *testing.T, log *js.DomainLog, nodeID string, cipher sec
 	}
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: d, Spec: spec, Log: log,
-		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
-		Rows:    rows, Fence: fence, Signer: signer,
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Rows: rows, Fence: fence, Signer: signer,
 		Gates: accessdomain.NewGates(db.Reader()), Waiter: waiter, Voids: waiter,
 		Identity: waiter, NodeID: nodeID, Admission: reserve,
 		Generation: func() uint32 { return 0 }, ResolveBudget: 2 * time.Second,
@@ -339,9 +339,9 @@ func (w *nodeWaiter) Reached() statelog.Position {
 	return w.at
 }
 
-func (w *nodeWaiter) StreamIdentity() error                         { return nil }
-func (w *nodeWaiter) Truncated() error                              { return nil }
-func (w *nodeWaiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (w *nodeWaiter) StreamIdentity() error                               { return nil }
+func (w *nodeWaiter) Truncated() error                                    { return nil }
+func (w *nodeWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 // WaitReached drains the log once: a publisher waits only on a record it has
 // already appended, so one drain reaches it or nothing will.

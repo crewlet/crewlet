@@ -180,23 +180,24 @@ func (a *applier) waitBudgets() []time.Duration {
 }
 
 // voidedQuestion is one question a resolution asked the reanchor rules: a
-// record stamped with generation Gen, at sequence Seq.
+// record stamped with generation Gen, at sequence Seq, a node gate or not.
 type voidedQuestion struct {
-	Gen uint32
-	Seq uint64
+	Gen      uint32
+	Seq      uint64
+	NodeGate bool
 }
 
 // Voided answers what the staged rules answer, recording the question; with
 // none staged, no record is void.
-func (a *applier) Voided(gen uint32, seq uint64) (statelog.Reason, bool) {
+func (a *applier) Voided(gen uint32, seq uint64, nodeGate bool) (statelog.Reason, bool) {
 	a.mu.Lock()
 	rules := a.rules
-	a.voidedAsked = append(a.voidedAsked, voidedQuestion{Gen: gen, Seq: seq})
+	a.voidedAsked = append(a.voidedAsked, voidedQuestion{Gen: gen, Seq: seq, NodeGate: nodeGate})
 	a.mu.Unlock()
 	if rules == nil {
 		return "", false
 	}
-	return rules.Voided(gen, seq)
+	return rules.Voided(gen, seq, nodeGate)
 }
 
 // voidedQuestions is every question the reanchor rules were asked.
@@ -664,6 +665,8 @@ type countingAppender struct {
 	// a case moves the log between the write's snapshot and the moment it
 	// learns what the subject holds.
 	beforeLastSeq func()
+	// before, when set, runs once as the next append leaves, before the broker has it.
+	before func()
 	// lastSeqErr, when set, is what that question answers instead: a
 	// broker nobody can probe, which leaves an ambiguous publish unknown.
 	lastSeqErr error
@@ -673,9 +676,13 @@ func (c *countingAppender) Append(ctx context.Context, subject, msgID string, ex
 	c.appends.Add(1)
 	c.mu.Lock()
 	fail, swallow := c.failNext, c.swallow
-	c.failNext = nil
+	before := c.before
+	c.failNext, c.before = nil, nil
 	c.expects = append(c.expects, expect)
 	c.mu.Unlock()
+	if before != nil {
+		before()
+	}
 	if fail != nil && swallow {
 		return 0, false, fail
 	}
@@ -820,6 +827,12 @@ func buildHarness(t *testing.T, domain statelog.Domain, cfg js.Config,
 			t.Errorf("stop the broker: %v", err)
 		}
 	})
+	return harnessOver(t, domain, q, logger)
+}
+
+// harnessOver is [buildHarness] over a queue already open: a cluster member's.
+func harnessOver(t *testing.T, domain statelog.Domain, q *js.Queue, logger *slog.Logger) *harness {
+	t.Helper()
 	spec := specOf(domain)
 	if err := q.EnsureDomainStream(t.Context(), js.DomainStream{
 		Name:            spec.Name,
@@ -856,6 +869,7 @@ func buildHarness(t *testing.T, domain statelog.Domain, cfg js.Config,
 		// THE LOG READ BY POSITION THROUGH THE SAME KEYRING, as the
 		// engine's publisher reads it: every record on it is a signed
 		// frame, and the resolution decodes a copy's envelope.
+		Standings: log, Peers: noPeers,
 		Records:       statelog.VerifiedLog{Log: h.records, Verifier: testVerifier(t, domain)},
 		Rows:          h.rows,
 		Fence:         h.fence,
@@ -1014,3 +1028,6 @@ func appliedAs(h *applyHarness, result string) uint64 {
 	}
 	return total
 }
+
+// noPeers is the register of a fleet of one.
+func noPeers(context.Context, string) (statelog.PeerStands, error) { return statelog.PeerStands{}, nil }

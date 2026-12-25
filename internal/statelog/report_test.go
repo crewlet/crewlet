@@ -1387,38 +1387,51 @@ func nulls(path string, v any) []string {
 	return out
 }
 
-// ON A LOG BUILT AGAIN A ROW OF THE DELETED STREAM IS LEFT BEHIND, whatever its number:
-// numbers start again there, so its 2 is not ahead of the new stream's 1, nor its 1 current
-// with a lag. A node whose own rows are of the deleted one judges nobody by its stream.
+// ON A LOG BUILT AGAIN A ROW IS JUDGED BY ITS STREAM, whatever its number: numbers start again
+// there. One of the deleted stream is left behind, and one on the new stream is ahead of a node
+// whose own rows are of the deleted one, which reads here whether any node still counts there.
 //
-// Mutations: compare the numbers alone; judge by the stream this node's own rows are of.
+// Mutations: compare the numbers alone; judge by the stream this node's own rows are of; say
+// left of another stream's row while the log can't be read.
 func TestARowOfADeletedStreamIsLeftBehindWhateverItsNumber(t *testing.T) {
 	t.Parallel()
-	states := func(rebuilt bool, created time.Time) map[string]statelog.GenerationState {
+	deleted, live := reanchorCreated, reanchorCreated.Add(time.Hour)
+	const own = 2
+	for name, tc := range map[string]struct {
+		rows time.Time
+		read bool
+		want map[string]statelog.GenerationState
+	}{
+		"from the new stream": {live, true, map[string]statelog.GenerationState{
+			"node-1": statelog.GenerationCurrent, "old-at-1": statelog.GenerationLeft, "old-at-3": statelog.GenerationLeft,
+			"new-at-1": statelog.GenerationLeft, "new-at-3": statelog.GenerationAhead}},
+		"from the deleted one": {deleted, true, map[string]statelog.GenerationState{
+			"node-1": statelog.GenerationLeft, "old-at-1": statelog.GenerationLeft, "old-at-3": statelog.GenerationLeft,
+			"new-at-1": statelog.GenerationAhead, "new-at-3": statelog.GenerationAhead}},
+		"from the deleted one, the log unread": {deleted, false, map[string]statelog.GenerationState{
+			"node-1": statelog.GenerationCurrent, "old-at-1": statelog.GenerationLeft, "old-at-3": statelog.GenerationAhead,
+			"new-at-1": statelog.GenerationUnknown, "new-at-3": statelog.GenerationUnknown}},
+	} {
 		d := healthyDomain("tracker", true)
-		d.Generation, d.LastSeq, d.CreatedAt, d.Rebuilt = 1, 40, created, rebuilt
+		d.Generation, d.LastSeq, d.CreatedAt, d.StreamReadable = own, 40, tc.rows, tc.read
+		if tc.read {
+			d.LiveCreatedAt, d.Rebuilt = live, tc.rows.Equal(deleted)
+		}
 		at := func(node string, gen uint32, on time.Time) coord.NodePositions {
 			return coord.NodePositions{NodeID: node, At: reportAt, Domains: map[string]coord.DomainPosition{
 				"tracker": {Generation: gen, Seq: 5, AppliedThrough: 5, StreamCreatedAt: on}}}
 		}
-		out := map[string]statelog.GenerationState{}
+		got := map[string]statelog.GenerationState{}
 		for _, n := range statelog.NewReport(statelog.ReportInputs{
 			NodeID: "node-1", At: reportAt, RegisterReadable: true, Domains: []statelog.DomainInputs{d},
-			Register: []coord.NodePositions{at("node-1", 1, created), at("old-at-2", 2, reanchorCreated),
-				at("old-at-1", 1, reanchorCreated), at("new-at-2", 2, reanchorCreated.Add(time.Hour))},
+			Register: []coord.NodePositions{at("node-1", own, tc.rows), at("old-at-1", 1, deleted), at("old-at-3", 3, deleted),
+				at("new-at-1", 1, live), at("new-at-3", 3, live)},
 		}).Nodes {
-			out[n.NodeID] = n.Domains["tracker"].GenerationState
+			got[n.NodeID] = n.Domains["tracker"].GenerationState
 		}
-		return out
-	}
-	if got, want := states(false, reanchorCreated.Add(time.Hour)), (map[string]statelog.GenerationState{
-		"node-1": statelog.GenerationCurrent, "old-at-2": statelog.GenerationLeft,
-		"old-at-1": statelog.GenerationLeft, "new-at-2": statelog.GenerationAhead,
-	}); !maps.Equal(got, want) {
-		t.Errorf("on the new stream the rows read %v, want %v", got, want)
-	}
-	if got := states(true, reanchorCreated)["new-at-2"]; got != statelog.GenerationAhead {
-		t.Errorf("from rows of the deleted stream a peer on the new one reads %q, want ahead", got)
+		if !maps.Equal(got, tc.want) {
+			t.Errorf("%s the rows read %v, want %v", name, got, tc.want)
+		}
 	}
 }
 

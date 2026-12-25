@@ -431,7 +431,8 @@ func (a *Applier) applyRankOrder(ctx context.Context, tx *sql.Tx, c applyContext
 
 // applyEviction writes the gate that drops a node's records. A readmission is
 // the inverse commit rather than a delete, so an eviction's history survives a
-// replay and an evicted, readmitted and re-evicted node is not one long absence.
+// replay and an evicted, readmitted and re-evicted node is not one long absence;
+// one of a node never evicted here is kept too ([statelog.EvictionTable.Readmit]).
 func (a *Applier) applyEviction(ctx context.Context, tx *sql.Tx, c applyContext) (int, error) {
 	var eviction Eviction
 	if err := decodePayload(c.record.Mutation, &eviction); err != nil {
@@ -439,11 +440,15 @@ func (a *Applier) applyEviction(ctx context.Context, tx *sql.Tx, c applyContext)
 	}
 	if eviction.Readmitted {
 		res, err := tx.ExecContext(ctx, `
-			UPDATE tracker_evictions
-			SET readmitted_position = ?, readmitted_at = ?
-			WHERE node_id = ? AND log_stream = ?`,
-			c.packed, store.EncodeTime(c.brokerAt), eviction.NodeID,
-			c.position.Stream)
+			INSERT INTO tracker_evictions
+				(node_id, log_stream, from_position, at, by, readmitted_position,
+				 readmitted_at)
+			VALUES (?,?,?,?,'',?,?)
+			ON CONFLICT (node_id, log_stream) DO UPDATE SET
+				readmitted_position = excluded.readmitted_position,
+				readmitted_at = excluded.readmitted_at`,
+			eviction.NodeID, c.position.Stream, c.packed-1,
+			store.EncodeTime(c.brokerAt), c.packed, store.EncodeTime(c.brokerAt))
 		if err != nil {
 			return 0, fmt.Errorf("worklet: readmit node %s at %s: %w",
 				eviction.NodeID, c.position, err)
@@ -490,7 +495,12 @@ func (a *Applier) applyGeneration(ctx context.Context, tx *sql.Tx, c applyContex
 		return 0, fmt.Errorf("worklet: record generation %d at %s: %w",
 			gen.Gen, c.position, err)
 	}
-	return affected(res)
+	written, err := affected(res)
+	if err != nil {
+		return 0, err
+	}
+	carried, err := carryEvictions(ctx, tx, c, gen.Gates)
+	return written + carried, err
 }
 
 // applyAlias claims a key for a task: upserted, never deleted by a task apply

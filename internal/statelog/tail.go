@@ -13,8 +13,8 @@ import (
 // the copy's age may have written past it, records then lost silently. Past
 // the copy every record postdates the restore, so the rows hold a prefix of the
 // log and the question is its NEWEST row-writing record. Framework records
-// (barriers; trimmed records, ADR-0080) write no domain row and carry no
-// operation id, so they are stepped over. "Held": the ledger, which travels in
+// (barriers; trimmed records, ADR-0080) write no domain row, and a node gate stays
+// taken ([DecidedGates.Since]), so they are stepped over. "Held": the ledger, which travels in
 // snapshots ([Domain.OpsTable]) so a donor's applies count, or a retained record
 // matches it at any generation up to the rows' ([logRecord.heldBy]). A "no" may be
 // false (lost ledger rows, [TailRecord.LedgerLostBefore]; a gate dropped the
@@ -111,7 +111,7 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 			return nil, fmt.Errorf("statelog: %s's record at %d does not decode, so "+
 				"whether it writes rows cannot be told: %w", t.stream, seq, decodeErr)
 		}
-		if frameworkRecord(env.Subject.Kind) {
+		if frameworkRecord(env.Subject.Kind) || d.NodeGate(env) {
 			continue
 		}
 		record := logRecord{opID: env.OpID, seq: seq, storedAt: storedAt}
@@ -154,10 +154,11 @@ type RepeatVoids struct {
 	From, Opens uint32
 	After, Last uint64
 
-	// Node is the node re-anchoring, and Evicted whether the fleet evicted a peer, nil
-	// where the domain evicts nobody.
-	Node    string
-	Evicted func(ctx context.Context, node string) (bool, error)
+	// Node is the node re-anchoring, Gone whether it goes on without a peer
+	// ([Standings.Gone]), nil where the domain evicts nobody, and Below what that is asked by.
+	Node  string
+	Gone  func(ctx context.Context, node string, below uint64) (bool, error)
+	Below uint64
 }
 
 // VoidedTail walks a log back over v and answers the newest record a reanchor done again
@@ -196,8 +197,8 @@ func VoidedTail(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEn
 			continue
 		}
 		gone, asked := evicted[env.Writer]
-		if !asked && env.Writer != "" && v.Evicted != nil {
-			if gone, err = v.Evicted(ctx, env.Writer); err != nil {
+		if !asked && env.Writer != "" && v.Gone != nil {
+			if gone, err = v.Gone(ctx, env.Writer, v.Below); err != nil {
 				return nil, fmt.Errorf("statelog: read whether %s, which wrote %s's record at %d, is evicted: %w",
 					env.Writer, spec.Name, seq, err)
 			}

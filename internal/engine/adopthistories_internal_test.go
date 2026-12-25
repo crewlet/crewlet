@@ -108,18 +108,14 @@ func TestARebuiltLogsOtherOpenerIsVoidOnceItIsEvicted(t *testing.T) {
 	d.a.Stream.StoreDir, d.b.Stream.StoreDir = empty, empty
 	reanchorsAndOffers(t, &d.b, d.cfg)
 	writesOnEveryLog(t, &d.b, d.cfg)
-	eb, backB := bootNode(t, &d.b, d.cfg)
-	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
-	res, err := eb.core.Load().gate.Evict(t.Context(), GateRequest{Node: d.b.Node.ID,
-		OpID: statelog.NewOpID(time.Now(), "evict-b"), By: gateOperator, Force: true})
-	if err != nil || !res.Complete() {
-		t.Fatalf("B's eviction of itself: %v (%+v)", err, res)
-	}
-	stopNode(eb, backB)
 
 	ea, _ := bootNode(t, &d.a, d.cfg)
 	a := ea.core.Load().log
 	tracker := findsItsTrackerElsewhere(t, ea)
+	if _, err := ea.core.Load().gate.Evict(t.Context(), GateRequest{Node: d.b.Node.ID,
+		OpID: statelog.NewOpID(time.Now(), "evict-b"), By: gateOperator, Force: true}); err != nil {
+		t.Fatalf("A's eviction of B: %v", err)
+	}
 	for _, running := range a.running() {
 		if running.runner.StreamIdentity() == nil {
 			continue

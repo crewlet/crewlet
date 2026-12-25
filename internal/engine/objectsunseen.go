@@ -123,7 +123,7 @@ func (e *Engine) countedOn(ctx context.Context, rows []coord.NodePositions,
 			continue
 		}
 		on := statelog.LogEvictions{}
-		on.Tombstones, on.Read = logTombstones(ctx, db, domain, 0)
+		on.Tombstones, on.Read = logTombstones(ctx, db, domain, e.runningOf(domain), 0)
 		if len(on.Tombstones) > 0 {
 			on.Clock = clockOf(ctx, domain.Name())
 		}

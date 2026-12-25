@@ -727,8 +727,8 @@ func newDomainNode(t *testing.T, clock *clock) *domainNode {
 	}
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: d, Spec: spec, Log: log,
-		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
-		Rows:    rows, Fence: fence, Signer: signer,
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Rows: rows, Fence: fence, Signer: signer,
 		Gates: artifactsdomain.NewGates(db.Reader()), Waiter: w, Voids: w,
 		Identity: w, NodeID: "node-a", Admission: reserve,
 		Generation: func() uint32 { return 0 }, ResolveBudget: 2 * time.Second,
@@ -865,9 +865,9 @@ func (w *waiter) Committed() statelog.Position {
 // in one step, so it reaches nothing its commit has not.
 func (w *waiter) Reached() statelog.Position { return w.Committed() }
 
-func (w *waiter) StreamIdentity() error                         { return nil }
-func (w *waiter) Truncated() error                              { return nil }
-func (w *waiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (w *waiter) StreamIdentity() error                               { return nil }
+func (w *waiter) Truncated() error                                    { return nil }
+func (w *waiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 func (w *waiter) WaitReached(ctx context.Context, p statelog.Position) error {
 	for {

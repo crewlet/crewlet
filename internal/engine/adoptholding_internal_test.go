@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -322,19 +323,38 @@ func TestAnOrdinaryRestoreNeedsNobody(t *testing.T) {
 // can be the very one that asks for its newest record.
 //
 // Mutations: sweep to the floor; sweep the record at the bound too; sweep by a floor of
-// another generation, or of another stream.
+// another generation, or of another stream; sweep the eviction, which is named for good.
 func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
 	t.Parallel()
 	e, back, running := trimmedTracker(t)
-	var last uint64
-	for i := range 3 {
-		last = appendEviction(t, running, fmt.Sprintf("op-evict-%d", i), fmt.Sprintf("node-%d", i))
-	}
-	waitUntil(t, 20*time.Second, "the node to apply them", func() bool { return trackerStands(e).Seq >= last })
+	last := appendEviction(t, running, "op-evict", "node-gone")
+	waitUntil(t, 20*time.Second, "the node to apply it", func() bool { return trackerStands(e).Seq >= last })
+	addsAProject(t, e, "NEW")
+	addsATask(t, e, "t-1", "NEW", "to be swept")
+	addsATask(t, e, "t-2", "NEW", "the last")
 	name := running.domain.Name()
-	names := func() int {
+	names := func() (seqs []uint64) {
 		t.Helper()
-		return countRows(t, e, `SELECT COUNT(*) FROM statelog_consumed WHERE stream = ?`, running.spec.Name)
+		if err := e.backends.Store.Replicated().Reader().Read(t.Context(), func(tx *sql.Tx) error {
+			seqs = nil
+			rows, err := tx.QueryContext(t.Context(), `SELECT position FROM statelog_consumed
+				WHERE stream = ? ORDER BY position`, running.spec.Name)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var packed int64
+				if err = rows.Scan(&packed); err != nil {
+					return err
+				}
+				seqs = append(seqs, statelog.Unpack(running.spec.Name, packed).Seq)
+			}
+			return rows.Err()
+		}); err != nil {
+			t.Fatalf("read the names: %v", err)
+		}
+		return seqs
 	}
 	sweep := func(when string, floor coord.TrimFloor) {
 		t.Helper()
@@ -350,39 +370,44 @@ func TestTheNamesOfRecordsAreSweptByWhatATrimLicensed(t *testing.T) {
 			t.Fatalf("%s: sweep: %v", when, err)
 		}
 	}
-	if held := names(); held != 3 {
-		t.Fatalf("the rows name %d records, want the 3 evictions: the premise fails", held)
+	all := names()
+	if len(all) < 4 || all[0] != last {
+		t.Fatalf("the rows name %v, want the eviction at %d, the project and the tasks: the premise fails", all, last)
 	}
+	before := all[len(all)-2]
+	last = all[len(all)-1]
+	evicted := all[0]
 	sweep("blocked", coord.TrimFloor{Floor: last + 1, BlockedBy: string(statelog.TermApplied)})
-	if held := names(); held != 3 {
-		t.Errorf("after a blocked tick whose floor is past them all the rows name %d records, want all 3", held)
+	if held := names(); !slices.Equal(held, all) {
+		t.Errorf("after a blocked tick whose floor is past them all the rows name %v, want all of %v", held, all)
 	}
 	sweep("of a log deleted since", coord.TrimFloor{TrimTo: last, Floor: last,
 		RemovedFrom: running.runner.StreamCreatedAt().Add(-time.Hour)})
-	if held := names(); held != 3 {
-		t.Errorf("after a trim of the log deleted since the rows name %d records, want all 3", held)
+	if held := names(); !slices.Equal(held, all) {
+		t.Errorf("after a trim of the log deleted since the rows name %v, want all of %v", held, all)
 	}
 	sweep("of a log built since", coord.TrimFloor{TrimTo: last, Floor: last,
 		RemovedFrom: running.runner.StreamCreatedAt().Add(time.Hour)})
-	if held := names(); held != 3 {
-		t.Errorf("after a trim of a log built since the rows name %d records, want all 3", held)
+	if held := names(); !slices.Equal(held, all) {
+		t.Errorf("after a trim of a log built since the rows name %v, want all of %v", held, all)
 	}
 	sweep("up to the last", coord.TrimFloor{TrimTo: last, Floor: last})
-	if held := names(); held != 2 {
-		t.Errorf("after a trim up to the last record the rows name %d records, want it and the one before", held)
+	if held := names(); !slices.Equal(held, []uint64{evicted, before, last}) {
+		t.Errorf("after a trim up to the last record the rows name %v, want it (%d), the one before and the eviction", held, last)
 	}
 	sweep("past the last", coord.TrimFloor{TrimTo: last + 1, Floor: last + 1})
 	newest, found, err := statelog.NewestConsumed(t.Context(), e.backends.Store.Replicated().Reader(), running.domain)
-	if err != nil || !found || newest.Seq != last || names() != 1 {
-		t.Errorf("after a trim past them all the rows name %d records, the newest %+v (%v), want the one at %d",
+	if err != nil || !found || newest.Seq != last || !slices.Equal(names(), []uint64{evicted, last}) {
+		t.Errorf("after a trim past them all the rows name %v, the newest %+v (%v), want the one at %d and the eviction",
 			names(), newest, err, last)
 	}
 
 	// A PEER RE-ANCHORED THE LOG and its floor is of a generation these rows never reached.
-	last = appendEviction(t, running, "op-evict-later", "node-later")
-	waitUntil(t, 20*time.Second, "the node to apply it", func() bool { return trackerStands(e).Seq >= last })
+	addsATask(t, e, "t-later", "NEW", "after the trims")
+	all = names()
+	last = all[len(all)-1]
 	sweep("at the next generation", coord.TrimFloor{Generation: 1, TrimTo: last + 1, Floor: last + 1})
-	if held := names(); held != 2 {
-		t.Errorf("after a trim at a later generation the rows name %d records, want both they had", held)
+	if held := names(); !slices.Equal(held, all) {
+		t.Errorf("after a trim at a later generation the rows name %v, want all of %v", held, all)
 	}
 }

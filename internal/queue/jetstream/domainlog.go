@@ -313,6 +313,35 @@ func (l *DomainLog) newest(ctx context.Context, subject string) (seq uint64, fou
 	return msg.Sequence, true, nil
 }
 
+// Next is the first sequence at or after from holding a record on a subject filter
+// matches, and false with a nil error where none does: a walk of one kind's records in
+// log order. "None" is the leader's index's word as well ([jsapi.Leader.Next]).
+//
+// FOR SMALL RECORDS: the leader's reply carries the whole one. Across a leaf's link it
+// reads headers alone ([copyRead.nextOn]).
+func (l *DomainLog) Next(ctx context.Context, filter string, from uint64) (seq uint64, found bool, err error) {
+	if l.copies != nil {
+		var next copyAt
+		next, err = l.copies.nextOn(ctx, filter, from)
+		seq, found = next.place.Seq, next.held
+	} else {
+		timing := l.q.provisioning()
+		var cancel context.CancelFunc
+		ctx, cancel = timing.Ceiling(ctx, timing.Lookup)
+		defer cancel()
+		var msg jsapi.Message
+		msg, err = l.leader.Next(ctx, filter, from)
+		seq, found = msg.Sequence, err == nil
+		if errors.Is(err, jsapi.ErrNoMessage) {
+			err = nil
+		}
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("jetstream: read the next message on %q from %d: %w", filter, from, err)
+	}
+	return seq, found, nil
+}
+
 // End is the stream's own last sequence, across every subject.
 //
 // Not [DomainLog.LastSeq], which is per subject: a reader measuring how far
@@ -461,6 +490,16 @@ func (l *DomainLog) Before(ctx context.Context, seq uint64) (storedAt time.Time,
 		return time.Time{}, false, fmt.Errorf("jetstream: read %q below %d: %w", l.name, seq, err)
 	}
 	return newest.At, newest.Seq > 0, nil
+}
+
+// Span is which stream the log is, by its creation instant, and both its ends, from one
+// read ([DomainLog.Stats]).
+func (l *DomainLog) Span(ctx context.Context) (created time.Time, first, last uint64, err error) {
+	stats, err := l.Stats(ctx)
+	if err != nil {
+		return time.Time{}, 0, 0, err
+	}
+	return stats.CreatedAt, stats.FirstSeq, stats.LastSeq, nil
 }
 
 // LogStats is everything the retention gate reads about a log, in ONE answer,

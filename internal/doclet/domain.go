@@ -1,6 +1,8 @@
 package doclet
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -146,21 +148,32 @@ func (Domain) EvictionSubject(node string) statelog.Subject {
 
 // Evicts decodes one record from a node's eviction subject: true for an
 // eviction, false for the readmission that inverts one.
-func (Domain) Evicts(payload []byte) (bool, error) {
+func (Domain) Evicts(payload []byte) (statelog.NodeGate, error) {
 	record, err := Decode(payload)
 	if err != nil {
-		return false, fmt.Errorf("doclet: decode a record from an eviction subject: %w", err)
+		return statelog.NodeGate{}, fmt.Errorf("doclet: decode a record from an eviction subject: %w", err)
 	}
 	mutation, err := DecodeMutation(record)
 	if err != nil {
-		return false, fmt.Errorf("doclet: decode the eviction: %w", err)
+		return statelog.NodeGate{}, fmt.Errorf("doclet: decode the eviction: %w", err)
 	}
 	eviction, ok := mutation.(Eviction)
 	if !ok {
-		return false, fmt.Errorf("doclet: the record on an eviction subject carries a %T",
+		return statelog.NodeGate{}, fmt.Errorf("doclet: the record on an eviction subject carries a %T",
 			mutation)
 	}
-	return !eviction.Readmitted, nil
+	return statelog.NodeGate{By: eviction.EvictedBy, Evicts: !eviction.Readmitted, Stands: eviction.Stands}, nil
+}
+
+// Generations is this log's reanchor record.
+func (Domain) Generations() statelog.GenerationEncoder { return GenerationRecord{} }
+
+// evictions is the table [Applier] keeps this log's evictions in.
+var evictions = statelog.EvictionTable{Name: "pages_evictions"}
+
+// SetEvictions leaves exactly evicted, for a reanchor ([statelog.EvictionProbe]).
+func (Domain) SetEvictions(ctx context.Context, tx *sql.Tx, _ string, evicted []statelog.EvictionRow) error {
+	return evictions.Set(ctx, tx, evicted)
 }
 
 // Tables is every durable table this domain writes, with its class.

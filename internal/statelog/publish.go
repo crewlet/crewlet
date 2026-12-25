@@ -86,12 +86,13 @@ type Waiter interface {
 type Voids interface {
 	// Voided reports whether this node's applier drops a record stamped
 	// with generation gen at sequence seq under a reanchor's rule, and
-	// which ([ReasonAbandoned], [ReasonOvertaken]).
+	// which ([ReasonAbandoned], [ReasonOvertaken]). nodeGate says it is a
+	// node gate, which is never overtaken.
 	//
 	// The framework's own gates, which no domain's [Gates] sees: a record
 	// they dropped wrote no ledger row, and a resolution that asked only
 	// the domain reported it as a ledger contract violation.
-	Voided(gen uint32, seq uint64) (Reason, bool)
+	Voided(gen uint32, seq uint64, nodeGate bool) (Reason, bool)
 }
 
 // Identity is whether this node's positions are sequences on the stream the
@@ -202,7 +203,8 @@ type Request struct {
 	// about a MACHINE, arbitrated on its own subject, decided from nothing
 	// in this node's rows. So it alone passes the fences between an
 	// operator and the gesture that ends a fault: a passed generation
-	// ([Publisher.checkIdentity]), a peer's truncated rows
+	// ([Publisher.checkIdentity]), a log built again under these rows
+	// ([Publisher.gateRebuilt]), a peer's truncated rows
 	// ([Publisher.checkTruncated]) and the gate reserve every other write
 	// is refused `log_full` short of ([Reservation.Bytes]). The publisher
 	// refuses the flag on a record the domain does not call a node gate
@@ -258,6 +260,10 @@ type Stamp struct {
 	// own transaction, so the record carries the generation of the rows it
 	// was decided from.
 	Gen uint32
+
+	// Stands is, for a [Request.NodeGate], where the register has the node it is about,
+	// which the record names ([Standings.Gone]): nil where that couldn't be read.
+	Stands *PeerStands
 }
 
 // Admission holds a log's ordinary appends out of its gate reserve. Declared
@@ -290,16 +296,18 @@ type Publisher struct {
 	// record is held to before anything is sent.
 	maxRecord int64
 
-	log      Appender
-	records  VerifiedReader
-	rows     Rows
-	fence    Fence
-	gates    Gates
-	waiter   Waiter
-	voids    Voids
-	identity Identity
-	metrics  *metrics.Recorder
-	logger   *slog.Logger
+	log       Appender
+	records   VerifiedReader
+	standings StandingReads
+	peers     PeerReader
+	rows      Rows
+	fence     Fence
+	gates     Gates
+	waiter    Waiter
+	voids     Voids
+	identity  Identity
+	metrics   *metrics.Recorder
+	logger    *slog.Logger
 
 	// duplicates is the log's duplicate window ([StreamSpec.Duplicates]):
 	// how long the broker collapses an append onto the record its operation
@@ -388,6 +396,13 @@ type Deps struct {
 	// a signed frame read raw decodes as nothing.
 	Records VerifiedReader
 
+	// Standings is where the same log's records stand, read past this node's rows:
+	// required of a domain with an [EvictionProbe], whose evictions are read off it.
+	Standings StandingReads
+
+	// Peers reads where a node stands off the register: required where Standings is.
+	Peers PeerReader
+
 	Rows   Rows
 	Fence  Fence
 	Gates  Gates
@@ -432,6 +447,12 @@ func NewPublisher(d Deps) (*Publisher, error) {
 		return nil, fmt.Errorf("statelog: publisher has no reader of its log: a " +
 			"write collapsed onto another node's copy of its operation is judged " +
 			"by that copy's writer, which only the record on the log names")
+	case d.Standings == nil && evictions(d.Domain):
+		return nil, fmt.Errorf("statelog: %s's evictions are read off its log, and its "+
+			"publisher can't ask where the log's records stand", d.Domain.Name())
+	case d.Peers == nil && evictions(d.Domain):
+		return nil, fmt.Errorf("statelog: an eviction on %s says where the evicted node stood, and its "+
+			"publisher can't ask", d.Domain.Name())
 	case d.Rows == nil:
 		return nil, fmt.Errorf("statelog: publisher has no rows")
 	case d.Fence == nil:
@@ -490,6 +511,8 @@ func NewPublisher(d Deps) (*Publisher, error) {
 		duplicates:    spec.Duplicates,
 		log:           log,
 		records:       d.Records,
+		standings:     d.Standings,
+		peers:         d.Peers,
 		rows:          d.Rows,
 		fence:         d.Fence,
 		gates:         d.Gates,
@@ -509,6 +532,9 @@ func NewPublisher(d Deps) (*Publisher, error) {
 func (p *Publisher) Publish(ctx context.Context, req Request) (Result, error) {
 	started := time.Now()
 	res, err := p.publish(ctx, req)
+	if p.onRebuilt(req, err) {
+		res, err = p.gateRebuilt(ctx, req, err)
+	}
 	p.observe(started, req, res, err)
 	return res, err
 }
@@ -684,6 +710,7 @@ func (p *Publisher) refusedUnlessUnvouched(ctx context.Context, req Request,
 // this node's id and the generation of the checkpoint the same transaction
 // read.
 func (p *Publisher) snapshot(ctx context.Context, req Request) (Snap, error) {
+	stands := p.standsNow(ctx, req)
 	return p.rows.Snapshot(ctx, req.Subject, req.Scope, req.OpID,
 		func(tx *sql.Tx, held OpEntry) error {
 			if err := p.heldHere(req, held); err != nil {
@@ -695,7 +722,9 @@ func (p *Publisher) snapshot(ctx context.Context, req Request) (Snap, error) {
 			return nil
 		},
 		func(tx *sql.Tx, checkpoint Position) (Decision, error) {
-			return req.Decide(tx, p.stampAt(checkpoint))
+			stamp := p.stampAt(checkpoint)
+			stamp.Stands = stands
+			return req.Decide(tx, stamp)
 		})
 }
 
@@ -807,18 +836,8 @@ func (p *Publisher) attempt(ctx context.Context, req Request, snap Snap, expect 
 	// before the reserve, which is sized by it. The broker also refuses it
 	// at max_msg_size ([StreamSpec.MaxAppendBytes]), but only after sending
 	// and naming a stream setting. No retry shrinks it, so the write ends.
-	if size := int64(len(snap.Decision.Payload)); size > p.maxRecord {
-		return Result{Rounds: round}, dispDone, &Unavailable{
-			Reason: ReasonRecordTooLarge,
-			Detail: fmt.Sprintf("the record is %d bytes and %s takes none larger "+
-				"than %d (the %s log's declared largest record, which its gate "+
-				"reserve is sized by and the broker enforces as the stream's "+
-				"max_msg_size), so no retry places it, here or on any node: split "+
-				"the change into smaller writes", size, p.stream, p.maxRecord,
-				p.domain.Name()),
-			OpID:  req.OpID,
-			Cause: queue.ErrTooLarge,
-		}
+	if refusal := p.oversized(req, snap.Decision.Payload); refusal != nil {
+		return Result{Rounds: round}, dispDone, refusal
 	}
 	// THE RESERVE, for every append but a node gate's, held until the
 	// broker answers and not past it (the resolution can wait a whole
@@ -834,6 +853,9 @@ func (p *Publisher) attempt(ctx context.Context, req Request, snap Snap, expect 
 	seq, duplicate, appendErr := p.log.Append(ctx, p.subjectOf(req.Subject), req.OpID, expect, snap.Decision.Payload)
 	release()
 	f, detail := classify(appendErr)
+	if refusal := p.brokerRefusal(req, snap.Decision.Payload, f, detail, appendErr); refusal != nil {
+		return Result{Rounds: round}, dispDone, refusal
+	}
 	switch f {
 	case faultNone:
 		at := Position{Stream: p.stream, Generation: gen, Seq: seq}
@@ -854,50 +876,6 @@ func (p *Publisher) attempt(ctx context.Context, req Request, snap Snap, expect 
 		// concluded, which may already have found it collapsed.
 		res.Collapsed = res.Collapsed || (duplicate && res.Outcome != "")
 		return res, dispDone, err
-
-	case faultFull:
-		// The blocking term is named by `crewlet retention status`, not
-		// fetched here: it is a property of the last tick, and a refusal
-		// path takes no coordination round trip.
-		remedy := "raise the stream's byte ceiling (`crewlet retention " +
-			"set-capacity`) or unblock the trim (`crewlet retention status` " +
-			"names the term holding it)"
-		if req.NodeGate && p.admission != nil {
-			// A GATE RECORD found its reserve spent too, and its gesture is
-			// often what unblocks the trim: only a larger ceiling helps.
-			remedy = "this was a gate record, refused past even the reserve " +
-				"kept for it, so raise the stream's byte ceiling with " +
-				"`crewlet retention set-capacity`: no retry makes room"
-		}
-		return Result{Rounds: round}, dispDone, &Unavailable{
-			Reason: ReasonLogFull,
-			Detail: fmt.Sprintf("the broker refused to store the record: %s. A "+
-				"full log refuses appends rather than dropping records, so %s",
-				detail, remedy),
-			OpID: req.OpID,
-		}
-
-	case faultTooLarge:
-		return Result{Rounds: round}, dispDone, &Unavailable{
-			Reason: ReasonRecordTooLarge,
-			// THE RECORD'S OWN SIZE, known only here before signing, beside
-			// the limit [classify] names; the log's ceiling is not involved.
-			Detail: fmt.Sprintf("the record is %d bytes before its signature and "+
-				"no retry places it, here or on any node: %s",
-				len(snap.Decision.Payload), detail),
-			OpID:  req.OpID,
-			Cause: queue.ErrTooLarge,
-		}
-
-	case faultRefused:
-		return Result{Rounds: round}, dispDone, &Unavailable{
-			Reason: ReasonBrokerRefused,
-			Detail: fmt.Sprintf("the broker refused to store the record (%s), a "+
-				"refusal this build has no remedy for, so the broker's own words "+
-				"are the one to act on, and asking again changes nothing", detail),
-			OpID:  req.OpID,
-			Cause: appendErr,
-		}
 
 	case faultUnknown:
 		res, err := p.classifyAmbiguous(ctx, req, snap, gen, detail)
@@ -934,11 +912,82 @@ func (p *Publisher) attempt(ctx context.Context, req Request, snap Snap, expect 
 		})
 		return Result{Rounds: round}, dispRejected, nil
 	}
-	// UNREACHABLE while every fault has an arm; refused rather than
-	// defaulted, so a new fault is never retried as a lost race.
+	// UNREACHABLE while every fault has an arm, here or in
+	// [Publisher.brokerRefusal]; refused rather than defaulted, so a new
+	// fault is never retried as a lost race.
 	return Result{Rounds: round}, dispDone, fmt.Errorf("statelog: a publish to %s "+
 		"ended in fault %d, which this build does not classify: %s", req.Subject,
 		f, detail)
+}
+
+// oversized refuses a record past the domain's largest, before it is sent.
+func (p *Publisher) oversized(req Request, payload []byte) error {
+	size := int64(len(payload))
+	if size <= p.maxRecord {
+		return nil
+	}
+	return &Unavailable{
+		Reason: ReasonRecordTooLarge,
+		Detail: fmt.Sprintf("the record is %d bytes and %s takes none larger "+
+			"than %d (the %s log's declared largest record, which its gate "+
+			"reserve is sized by and the broker enforces as the stream's "+
+			"max_msg_size), so no retry places it, here or on any node: split "+
+			"the change into smaller writes", size, p.stream, p.maxRecord,
+			p.domain.Name()),
+		OpID:  req.OpID,
+		Cause: queue.ErrTooLarge,
+	}
+}
+
+// brokerRefusal is the refusal of an append the broker would not store, and nil for every
+// other answer.
+func (p *Publisher) brokerRefusal(req Request, payload []byte, f fault, detail string, appendErr error) error {
+	switch f {
+	case faultFull:
+		// The blocking term is named by `crewlet retention status`, not
+		// fetched here: it is a property of the last tick, and a refusal
+		// path takes no coordination round trip.
+		remedy := "raise the stream's byte ceiling (`crewlet retention " +
+			"set-capacity`) or unblock the trim (`crewlet retention status` " +
+			"names the term holding it)"
+		if req.NodeGate && p.admission != nil {
+			// A GATE RECORD found its reserve spent too, and its gesture is
+			// often what unblocks the trim: only a larger ceiling helps.
+			remedy = "this was a gate record, refused past even the reserve " +
+				"kept for it, so raise the stream's byte ceiling with " +
+				"`crewlet retention set-capacity`: no retry makes room"
+		}
+		return &Unavailable{
+			Reason: ReasonLogFull,
+			Detail: fmt.Sprintf("the broker refused to store the record: %s. A "+
+				"full log refuses appends rather than dropping records, so %s",
+				detail, remedy),
+			OpID: req.OpID,
+		}
+
+	case faultTooLarge:
+		return &Unavailable{
+			Reason: ReasonRecordTooLarge,
+			// THE RECORD'S OWN SIZE, known only here before signing, beside
+			// the limit [classify] names; the log's ceiling is not involved.
+			Detail: fmt.Sprintf("the record is %d bytes before its signature and "+
+				"no retry places it, here or on any node: %s",
+				len(payload), detail),
+			OpID:  req.OpID,
+			Cause: queue.ErrTooLarge,
+		}
+
+	case faultRefused:
+		return &Unavailable{
+			Reason: ReasonBrokerRefused,
+			Detail: fmt.Sprintf("the broker refused to store the record (%s), a "+
+				"refusal this build has no remedy for, so the broker's own words "+
+				"are the one to act on, and asking again changes nothing", detail),
+			OpID:  req.OpID,
+			Cause: appendErr,
+		}
+	}
+	return nil
 }
 
 // withOpID puts the write's operation id on a refusal that was made without
@@ -1002,6 +1051,10 @@ func (p *Publisher) refuseFromSnapshot(req Request, snap Snap) error {
 func (p *Publisher) expectation(ctx context.Context, req Request, snap Snap, gen uint32) (*uint64, *Position, error) {
 	if !req.Pattern.expects() {
 		return nil, nil, nil
+	}
+	if p.leftBehind(req) {
+		expect, err := p.expectOnLog(ctx, req, snap)
+		return expect, nil, err
 	}
 	// AN ANCHOR AT THE CURRENT GENERATION, and seq > 0 is what makes it
 	// one. Zero is a PROBE, not a licence to publish at zero.
@@ -1201,6 +1254,14 @@ func (p *Publisher) unresolved(ctx context.Context, req Request, at Position,
 	return pending
 }
 
+// gateReader reads the evictions and readmissions on this publisher's log, for a domain
+// that keeps them ([evictions]).
+func (p *Publisher) gateReader() gateReader {
+	probe, _ := p.domain.(EvictionProbe)
+	return gateReader{domain: p.domain, probe: probe, prefix: p.prefix, stream: p.stream,
+		log: standing{VerifiedReader: p.records, StandingReads: p.standings}}
+}
+
 // copyStands reports whether another node's copy of this operation at `at`
 // applies on every node as far as this node can tell, and if not, why.
 //
@@ -1208,7 +1269,7 @@ func (p *Publisher) unresolved(ctx context.Context, req Request, at Position,
 // this node's rows have reached `at`, they are the whole answer (the
 // checkpoint is read BEFORE the rows, so a commit between cannot hide a
 // record). Otherwise the log: the writer's last eviction-subject record
-// ([lastStanding]) is held by the rows if at or below their checkpoint;
+// ([gateReader.last]) is held by the rows if at or below their checkpoint;
 // between them and `at` it is the standing at the copy (an eviction holds it,
 // a readmission does not); above `at`, what held at the copy cannot be read,
 // so the copy is not vouched for.
@@ -1223,20 +1284,21 @@ func (p *Publisher) copyStands(ctx context.Context, req Request, at Position,
 	if gated {
 		return false, fmt.Sprintf("this node's rows hold the copy under the %s gate", reason), nil
 	}
-	probe, probed := p.domain.(EvictionProbe)
-	if !probed {
+	if !evictions(p.domain) {
 		return true, "", nil
 	}
 	if committed.Stream == at.Stream && committed.Generation == at.Generation &&
 		committed.Seq >= at.Seq {
 		return true, "", nil
 	}
-	last, found, err := lastStanding(ctx, probe, p.prefix, p.stream,
-		standing{VerifiedReader: p.records, last: p.log}, env.Writer)
+	last, found, err := p.gateReader().last(ctx, env.Writer)
+	if err != nil || !found {
+		return err == nil, "", err
+	}
+	_, void := p.voids.Voided(last.gen, last.seq, true)
 	switch {
-	case err != nil:
-		return false, "", err
-	case !found:
+	case void:
+		// It says nothing of the writer on any node standing here.
 		return true, "", nil
 	case committed.Stream == at.Stream && committed.Generation == at.Generation &&
 		last.seq <= committed.Seq:
@@ -1269,7 +1331,7 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 		// THE ANSWER THE ACKNOWLEDGEMENT ESTABLISHES ([Request.NoWait]): the
 		// same outcome as a timed-out wait, a different fact ([Result.Waited]).
 		// A copy is still asked whose it is.
-		return p.unresolved(ctx, req, at, landed, false), nil
+		return p.gateStands(ctx, req, p.unresolved(ctx, req, at, landed, false))
 	}
 	// WITHIN WHAT THE ASKER LEFT ([WithReplyMargin]): `pending` said after
 	// the asker stopped listening is a node heard as gone.
@@ -1280,7 +1342,7 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 		// DURABLE, UNRESOLVED HERE, budget spent or caller gone: never
 		// "applied", never a failure. Waited, so this pending says the NODE did
 		// not arrive in the time it was given.
-		return p.unresolved(ctx, req, at, landed, true), nil
+		return p.gateStands(ctx, req, p.unresolved(ctx, req, at, landed, true))
 	}
 	// unread answers a failed read past the wait by what is known of the
 	// record, not by the failure: the caller stopping, or a store busy or
@@ -1291,7 +1353,7 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 				"domain", p.domain.Name(), "subject", req.Subject.String(),
 				"op_id", req.OpID, "position", at.String(), "err", err.Error())
 		}
-		return p.unresolved(ctx, req, at, landed, true), nil
+		return p.gateStands(ctx, req, p.unresolved(ctx, req, at, landed, true))
 	}
 
 	// THE LEDGER IS ONLY ASKED WHERE THERE IS ONE: a ledgerless domain's
@@ -1505,7 +1567,7 @@ func (p *Publisher) voided(ctx context.Context, req Request, at Position,
 	ours bool, writer string, gen uint32, body []byte) (Reason, bool, error) {
 
 	if ours {
-		if reason, gated := p.voids.Voided(gen, at.Seq); gated {
+		if reason, gated := p.voids.Voided(gen, at.Seq, req.NodeGate); gated {
 			return reason, true, nil
 		}
 	}
@@ -1624,12 +1686,12 @@ func (p *Publisher) clearForZero(ctx context.Context, req Request, cursor Positi
 // Except a node gate over a passed generation ([ErrGenerationPassed]): it is
 // decided from nothing in this node's rows, arbitrated on the gated node's own
 // subject, and applied at its own position in the new generation, and it is
-// the one gesture that releases a fleet stranded by a decommissioned peer. A
-// RECREATED stream is never excused, whichever of the two the error leads with.
+// the one gesture that releases a fleet stranded by a decommissioned peer. Over a
+// RECREATED stream it isn't excused here, whichever of the two the error leads with:
+// it takes none of the path below ([Publisher.gateRebuilt]).
 func (p *Publisher) checkIdentity(req Request) error {
 	err := p.identity.StreamIdentity()
-	excused := req.NodeGate && errors.Is(err, ErrGenerationPassed) && !errors.Is(err, ErrStreamRecreated)
-	if err == nil || excused {
+	if err == nil || p.leftBehind(req) {
 		return nil
 	}
 	return &Unavailable{
@@ -1688,13 +1750,21 @@ func (p *Publisher) waitSession(ctx context.Context, req Request) error {
 //
 // The same budget and refusal as the session wait, the same situation from
 // the other side: `behind` with the position, which a caller can retry
-// against, instead of a conflict after every round.
+// against, instead of a conflict after every round. A node gate of a node left
+// behind, which may learn that here, waits for nothing: its rows never get there
+// ([Publisher.expectOnLog]).
 func (p *Publisher) waitBehind(ctx context.Context, req Request, at Position) error {
+	if p.leftBehind(req) {
+		return nil
+	}
 	waitCtx, cancel, bound := WaitWithin(ctx, p.budget(ctx))
 	defer cancel()
 	if err := p.waiter.WaitReached(waitCtx, at); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if p.leftBehind(req) {
+			return nil
 		}
 		return &Unavailable{
 			Reason: ReasonBehind,
