@@ -14,7 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestZReach'
+          - 'say ./internal/engine TestTheMediaGatesReads|TestANodesRow 1'
+          - 'say ./internal/coord/... Widest|Positions 1'
+          - 'say ./internal/store/... Migration 1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 6363545f212f4be6813b41ce85ab5f424a5acfdb
+          ref: 367285ac90a0c12084f1eb843f9cc43d06f65b53
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
