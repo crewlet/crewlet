@@ -168,7 +168,17 @@ func TestAPeerLostAfterEvictingTheNodeItLeftIsEvictedFromANodeStartedEmpty(t *te
 	b.Node.ID, b.Store.Path = "node-d", filepath.Join(filepath.Dir(b.Store.Path), "..", "d", "crewlet.db")
 	SeedStore(t, &b)
 	e, _ = bootNode(t, &b, cfg)
-	if res := evictsTheLostPeer(t, e); !res.Complete() {
+	// ASKED AGAIN WHILE IT IS BEHIND, as the verb says to: it reads every log from the start, and on a
+	// busy machine that outlasts the seconds an eviction waits.
+	var res GateResult
+	waitUntil(t, 60*time.Second, "node-d to have read its logs", func() bool {
+		res = evictsTheLostPeer(t, e)
+		return !slices.ContainsFunc(res.Domains, func(d DomainGate) bool {
+			var refusal *statelog.Unavailable
+			return errors.As(d.Err, &refusal) && refusal.Reason == statelog.ReasonBehind
+		})
+	})
+	if !res.Complete() {
 		t.Fatalf("the eviction from a node started empty = %+v, want every log to hold it", res)
 	}
 }
