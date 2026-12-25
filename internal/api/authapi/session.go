@@ -230,8 +230,9 @@ func (s *Service) stepUpDue(p iam.Principal) bool {
 // still records the close, announcing nothing it cannot say was live.
 func (s *Service) Logout(w http.ResponseWriter, r *http.Request) {
 	s.signOut(w)
-	r, cancel := signingOutOf(r)
+	ctx, cancel := signOutContext(r.Context())
 	defer cancel()
+	r = r.WithContext(ctx)
 	end := s.endEveryHeld(r, s.signingOut)
 	httpjson.Write(w, http.StatusOK, map[string]string{"status": "signed out",
 		"session": string(end)})
@@ -286,11 +287,10 @@ func (e SessionEnd) worse(other SessionEnd) SessionEnd {
 // drops its cookie on the answer, so a longer wait leaves a page signed in.
 const signOutBudget = 15 * time.Second
 
-// signingOutOf is r bounded by [signOutBudget] and no longer ended by its
-// client: a person who closes the window as they sign out meant it.
-func signingOutOf(r *http.Request) (*http.Request, context.CancelFunc) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), signOutBudget)
-	return r.WithContext(ctx), cancel
+// signOutContext is a request's context bounded by [signOutBudget] and no longer
+// ended by its client: a person who closes the window as they sign out meant it.
+func signOutContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), signOutBudget)
 }
 
 // endEveryHeld closes every session this browser holds a cookie for, under
@@ -446,21 +446,22 @@ func (s *Service) LogoutEverywhere(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.signOut(w)
-	r, cancel := signingOutOf(r)
+	ctx, cancel := signOutContext(r.Context())
 	defer cancel()
+	r = r.WithContext(ctx)
 
 	// THE CALLER'S OWN SUBJECT, which for a Tier A token is its login: the
 	// epoch under it is what every session exchanged from that token is
 	// checked against.
 	person := subjectOf(r, principal)
 	opID := statelog.NewOpID(s.now(), "logout-all")
-	revoked, err := s.endsFor(principal).Revoke(r.Context(), person, opID,
+	revoked, err := s.endsFor(principal).Revoke(ctx, person, opID,
 		"signed out everywhere")
 	switch {
 	case removed(err):
 		// THEIR PERSON WAS REMOVED, and every session they held went with
 		// them — this one included, whose cookie is gone above.
-		log.InfoContext(r.Context(), "api_sign_out_all_person_removed",
+		log.InfoContext(ctx, "api_sign_out_all_person_removed",
 			"person", person)
 		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSessionRevoked)
 		return
@@ -479,12 +480,12 @@ func (s *Service) LogoutEverywhere(w http.ResponseWriter, r *http.Request) {
 		unresolved(w, r, "api_sign_out_all_unresolved", revoked)
 		return
 	}
-	s.audit.Emit(r.Context(), types.IAMSessionEnded{
+	s.audit.Emit(ctx, types.IAMSessionEnded{
 		Person: person, Reason: types.EndLogoutAll,
 		By:         iam.ActorFor(principal).Name,
 		OperatorID: iam.ActorFor(principal).OperatorID,
 	})
-	log.InfoContext(r.Context(), "api_sign_out_all", "person", person)
+	log.InfoContext(ctx, "api_sign_out_all", "person", person)
 	httpjson.Write(w, http.StatusOK, map[string]string{"status": "signed out everywhere"})
 }
 
@@ -550,9 +551,10 @@ func (s *Service) LogoutOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	r, cancel := signingOutOf(r)
+	ctx, cancel := signOutContext(r.Context())
 	defer cancel()
-	owner, live, err := s.directory.SessionStanding(r.Context(), lineage, s.signer.Clock())
+	r = r.WithContext(ctx)
+	owner, live, err := s.directory.SessionStanding(ctx, lineage, s.signer.Clock())
 	if err != nil {
 		auth.UnavailableIdentity(w, err)
 		return
@@ -580,7 +582,7 @@ func (s *Service) LogoutOne(w http.ResponseWriter, r *http.Request) {
 	if owner == subjectOf(r, principal) {
 		about = principal.ID.String()
 	}
-	d := authz.Decide(r.Context(), principal, authz.ActionSessionEnd,
+	d := authz.Decide(ctx, principal, authz.ActionSessionEnd,
 		authz.Object{Kind: authz.KindPerson, Owner: about, ID: about},
 		authz.NoChart{}, s.signer.Clock())
 	if d.Unknown() || !d.Allowed {
@@ -601,7 +603,7 @@ func (s *Service) LogoutOne(w http.ResponseWriter, r *http.Request) {
 	// lineage, the close of a session older than an hour carried an id the
 	// ledger could not vouch for.
 	opID := statelog.NewOpID(s.now(), "logout-one")
-	closed, err := s.endsFor(principal).CloseSession(r.Context(), lineage, owner,
+	closed, err := s.endsFor(principal).CloseSession(ctx, lineage, owner,
 		"signed out from another session", opID)
 	switch {
 	case removed(err), errors.Is(err, iamdomain.ErrSessionEnded):
@@ -628,13 +630,13 @@ func (s *Service) LogoutOne(w http.ResponseWriter, r *http.Request) {
 	if d.Reason != authz.ReasonSelf {
 		reason = types.EndRevoked
 	}
-	s.audit.Emit(r.Context(), types.IAMSessionEnded{
+	s.audit.Emit(ctx, types.IAMSessionEnded{
 		Person: owner, Lineage: lineage, Reason: reason,
 		By:         iam.ActorFor(principal).Name,
 		OperatorID: iam.ActorFor(principal).OperatorID,
 	})
 	s.clearIfPresented(w, r, lineage)
-	log.InfoContext(r.Context(), "api_sign_out_one",
+	log.InfoContext(ctx, "api_sign_out_one",
 		"lineage", lineage, "by", principal.Login)
 	httpjson.Write(w, http.StatusOK, map[string]string{"status": "ended"})
 }
