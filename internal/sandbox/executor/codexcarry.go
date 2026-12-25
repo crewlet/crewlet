@@ -28,12 +28,20 @@ var (
 	_ recordTrimmer = Codex{}
 )
 
-// codexCarryRelease is the one Codex release a box continues a carried
-// session on, and the one whose session it continues: the newest, 0.171.0,
-// on which the rollout's name, its portability to a fresh CODEX_HOME and
-// another cwd, and a resume after SIGTERM were measured. Only the newest
-// release of each harness is supported, so no ordering of releases is read.
+// codexCarryRelease is the oldest Codex release whose sessions a box continues
+// ([Codex.releases]), on which the rollout's name, its portability to a fresh
+// CODEX_HOME and another cwd, and a resume after SIGTERM were measured.
 const codexCarryRelease = "0.171.0"
+
+// codexReads reports whether what this build reads of a Codex session (its count,
+// its newest summary, how a resume replays it) is read of release's: of the floor
+// and every later one ([Codex.releases]), never a list of them, which each release
+// would leave behind. WHAT A RELEASE WRITES ANEW IS TOLD BY ITS FORM: a count or a
+// summary that is not where it is read says so itself ([codexCounting.count]).
+func codexReads(release string) bool {
+	ok, _ := Codex{}.releases().inPlace(release)
+	return ok
+}
 
 // codexArchiveFormat is the layout a Codex run packs its session in: a gzipped
 // tar of the rollout's whole lines as one member, named by the rollout's path
@@ -75,10 +83,10 @@ func (c Codex) Continues(box, writer string) (bool, string) {
 // writes no new session_meta (measured on 0.171.0).
 func (c Codex) ContinuesWriter(writer string) (bool, string) { return c.releases().writer(writer) }
 
-// resumeRead reports whether release is the one whose resume this build read,
-// [codexCarryRelease]: it replays the rollout whole, appends the new turn to
-// the same file, and replays a call cut off by SIGTERM as `aborted`.
-func (Codex) resumeRead(release string) bool { return release == codexCarryRelease }
+// resumeRead reports whether release's resume is read ([codexReads]): it replays
+// the rollout whole, appends the new turn to the same file, and replays a call cut
+// off by SIGTERM as `aborted` (measured on 0.171.0 and 0.180.0).
+func (Codex) resumeRead(release string) bool { return codexReads(release) }
 
 // Pack packs session now ([carrier]), as the run's script does once Codex
 // exits ([codexCapture]): into staged and over dest, its digest kept;

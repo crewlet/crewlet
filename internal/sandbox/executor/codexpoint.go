@@ -68,7 +68,7 @@ func codexPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poin
 	wait time.Duration) (sandbox.BoxPoint, error) {
 
 	if ask.Release != "" {
-		if point, marked := chatReleaseMarked("Codex", codexCarryRelease, ask.Release, ask.Writer); marked {
+		if point, marked := codexReleaseMarked(ask.Release, ask.Writer); marked {
 			return point, nil
 		}
 	}
@@ -96,7 +96,7 @@ func codexPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poin
 				break
 			}
 		}
-		if point, marked := chatReleaseMarked("Codex", codexCarryRelease, release, ask.Writer); marked {
+		if point, marked := codexReleaseMarked(release, ask.Writer); marked {
 			return point, nil
 		}
 	}
@@ -110,6 +110,21 @@ func codexPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Poin
 	point := codexPointOf(answers[0], answers[1])
 	point.Release = release
 	return point, nil
+}
+
+// codexReleaseMarked is no point where box is no release this build reads, or one
+// that does not continue writer's session ([Codex.releases]). FROM 0.180.0 A BOX
+// COMPACTS FOR A BRIEF that would pass the point, where 0.171.0 looked at the session
+// alone (measured on both): [sandbox.BoxPoint.SendsWhole] adds the brief for either.
+func codexReleaseMarked(box, writer string) (sandbox.BoxPoint, bool) {
+	rule := Codex{}.releases()
+	if ok, why := rule.inPlace(box); !ok {
+		return pointMarked(sandbox.PointRelease, why), true
+	}
+	if ok, why := rule.continues(box, writer); !ok {
+		return pointMarked(sandbox.PointPair, why), true
+	}
+	return sandbox.BoxPoint{}, false
 }
 
 // codexPointScript is the question: the box's release printed where the launch
