@@ -170,26 +170,21 @@ func leaderless(reply *nats.Msg) error {
 	return nil
 }
 
-// page asks one page of a paged listing and decodes its answer into resp,
-// reporting whether anybody answered it and how long it took: the round trip
-// of the request that was answered, or — where none was — how long the page
-// was asked for.
-func page(ctx context.Context, conn requester, subject string, req any, term, bound time.Duration,
-	resp any) (took time.Duration, heard bool, err error) {
-
+// page asks the metadata leader for one page of a listing, given term, and decodes
+// its answer into resp.
+func page(ctx context.Context, conn requester, subject string, req any, term, bound time.Duration, resp any) error {
 	body, err := json.Marshal(req)
 	if err != nil {
-		return 0, false, fmt.Errorf("jsapi: encode the page request: %w", err)
+		return fmt.Errorf("jsapi: encode the page request: %w", err)
 	}
-	start := time.Now()
 	a, err := askTimed(ctx, conn, subject, body, term, bound, whole)
 	if err != nil {
-		return time.Since(start), false, err
+		return err
 	}
 	if err := json.Unmarshal(a.v.Data, resp); err != nil {
-		return a.took, true, fmt.Errorf("jsapi: decode the page: %w", err)
+		return fmt.Errorf("jsapi: decode the page: %w", err)
 	}
-	return a.took, true, nil
+	return nil
 }
 
 // sorted walks a listing its leader cuts into pages out of a list sorted anew
@@ -364,7 +359,7 @@ func (l *Leader) SubjectsSince(ctx context.Context, filter string,
 
 // subjectsPage asks the stream's leader for the page at offset of the subjects
 // under filter, given term, answering besides it how long the page took and
-// whether anybody answered it ([page]).
+// whether anybody answered it ([Leader.answerTo]).
 func (l *Leader) subjectsPage(ctx context.Context, filter string, offset int, term time.Duration) (
 	info *server.JSApiStreamInfoResponse, took time.Duration, heard bool, err error) {
 
@@ -377,8 +372,9 @@ func (l *Leader) subjectsPage(ctx context.Context, filter string, offset int, te
 	return info, took, heard, nil
 }
 
-// answerTo is the leader's answer to req, the stream's info, given term: with how
-// long it took and whether anybody answered, as a [page]'s are.
+// answerTo is the leader's answer to req, the stream's info, given term: with whether
+// anybody answered, and how long it took: the round trip of the request that was
+// answered, or where none was how long it was asked for.
 //
 // AN INFO THAT NAMES NO LEADER ([refused]) IS ASKED AGAIN within the read's one
 // bound, as a refused read of a leader is: as a server leaves or comes back, a group
@@ -542,7 +538,7 @@ func NewMeta(js jetstream.JetStream) (*Meta, error) {
 func (m *Meta) StreamNames(ctx context.Context, visit func(name string) error) error {
 	return sorted(func(offset int) (map[string]struct{}, int, error) {
 		var resp server.JSApiStreamNamesResponse
-		if _, _, err := page(ctx, m.conn, m.names,
+		if err := page(ctx, m.conn, m.names,
 			server.JSApiStreamNamesRequest{ApiPagedRequest: server.ApiPagedRequest{Offset: offset}},
 			jsprovision.ReadTerm, m.timeout, &resp); err != nil {
 			return nil, 0, fmt.Errorf("jsapi: list the streams from the metadata leader: %w", err)
@@ -612,7 +608,7 @@ func (m *Meta) Streams(ctx context.Context, visit func(Stream) error) error {
 	}
 	return sorted(func(offset int) (map[string]Stream, int, error) {
 		var resp server.JSApiStreamListResponse
-		if _, _, err := page(ctx, m.conn, subject,
+		if err := page(ctx, m.conn, subject,
 			server.JSApiStreamListRequest{ApiPagedRequest: server.ApiPagedRequest{Offset: offset}},
 			jsprovision.ReadTerm+leadersWait, m.timeout, &resp); err != nil {
 			return nil, 0, fmt.Errorf("jsapi: list the streams' copies from the metadata leader: %w", err)
@@ -710,7 +706,7 @@ func (m *Meta) Consumers(ctx context.Context, stream string, visit func(Consumer
 	}
 	return sorted(func(offset int) (map[string]entry, int, error) {
 		var resp consumerList
-		if _, _, err := page(ctx, m.conn, subject,
+		if err := page(ctx, m.conn, subject,
 			server.JSApiConsumersRequest{ApiPagedRequest: server.ApiPagedRequest{Offset: offset}},
 			jsprovision.ReadTerm+leadersWait, m.timeout, &resp); err != nil {
 			return nil, 0, fmt.Errorf("jsapi: list %s's consumers from the metadata leader: %w",
