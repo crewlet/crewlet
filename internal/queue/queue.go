@@ -45,6 +45,9 @@
 //     MESSAGE's (DeliveriesLeftFor) answers "how much is left of this one".
 //     A caller that reads the first where it means the second is bounded by
 //     the worst message it happens to be batched with.
+//   - A FAILED PARTITION COMES BACK AS ONE TURN, and no message is retired for
+//     another's failure: which messages share a turn is decided in one place,
+//     Dispatch (alone.go), that every backend takes its partitions from.
 //   - Attachment has four verbs with different destructiveness: Quiesce,
 //     Unquiesce, Detach, DeleteSubscription.
 //   - The durable subscriptions a broker holds can be LISTED
@@ -972,7 +975,7 @@ type EventQueue interface {
 	// preserving arrival order, dispatch one call per partition oldest first,
 	// ack per partition. A failing partition never blocks or replays another.
 	// On a laned topic a drain takes the lane's mail first and again before each
-	// partition ([JoinLane]), and a partition holding a priority event goes
+	// partition ([Dispatch.Join]), and a partition holding a priority event goes
 	// first ([OrderForDispatch]). Each read ends on the broker's answer, so an
 	// event [Waiting] counts on the lane while a partition runs is the next
 	// partition; an event deeper than the drain's cap is delivered in its own
@@ -1433,20 +1436,6 @@ func eventType(ev *events.Event) string {
 	return ev.Type
 }
 
-// JoinLane is what a drain has left to dispatch once lane mail that landed
-// mid-drain joins it: partitioned and ordered again, so the lane's partitions
-// run next and an event the drain held under the same key joins their turn.
-func JoinLane[T any](rest []Partition[T], lane []T, key BatchKeyFunc, eventOf func(T) *events.Event) []Partition[T] {
-	if len(lane) == 0 {
-		return rest
-	}
-	var items []T
-	for _, p := range rest {
-		items = append(items, p.Items...)
-	}
-	return OrderForDispatch(PartitionByKey(append(items, lane...), key, eventOf), eventOf)
-}
-
 // OrderForDispatch is the one place BOTH levels of a drained batch's ordering
 // are decided. Between partitions: one holding a priority event ([Prioritized])
 // first, so a person waiting is answered before background work, then oldest
@@ -1460,10 +1449,15 @@ func JoinLane[T any](rest []Partition[T], lane []T, key BatchKeyFunc, eventOf fu
 // nothing holds back (a stall, poison charged to healthy mail). Stable sorts
 // that fall back to arrival order: ordering must never block delivery.
 func OrderForDispatch[T any](parts []Partition[T], eventOf func(T) *events.Event) []Partition[T] {
-	out := slices.Clone(parts)
-	oldest := make(map[string]time.Time, len(out))
-	urgent := make(map[string]bool, len(out))
-	for i, p := range out {
+	// AGED BY PARTITION, never by key: one key's mail may take several turns
+	// ([Dispatch]).
+	type aged struct {
+		part   Partition[T]
+		oldest time.Time
+		urgent bool
+	}
+	order := make([]aged, len(parts))
+	for i, p := range parts {
 		items := slices.Clone(p.Items)
 		slices.SortStableFunc(items, func(a, b T) int {
 			ea, eb := eventOf(a), eventOf(b)
@@ -1472,31 +1466,29 @@ func OrderForDispatch[T any](parts []Partition[T], eventOf func(T) *events.Event
 			}
 			return ea.Timestamp.Compare(eb.Timestamp)
 		})
-		out[i].Items = items
-
-		var min time.Time
+		a := aged{part: Partition[T]{Key: p.Key, Items: items}}
 		for _, item := range items {
 			ev := eventOf(item)
 			if ev == nil {
 				continue
 			}
 			if Prioritized(ev) {
-				urgent[p.Key] = true
+				a.urgent = true
 			}
-			if min.IsZero() || ev.Timestamp.Before(min) {
-				min = ev.Timestamp
+			if a.oldest.IsZero() || ev.Timestamp.Before(a.oldest) {
+				a.oldest = ev.Timestamp
 			}
 		}
-		oldest[p.Key] = min
+		order[i] = a
 	}
-	slices.SortStableFunc(out, func(a, b Partition[T]) int {
-		if ua, ub := urgent[a.Key], urgent[b.Key]; ua != ub {
-			if ua {
+	slices.SortStableFunc(order, func(a, b aged) int {
+		if a.urgent != b.urgent {
+			if a.urgent {
 				return -1
 			}
 			return 1
 		}
-		ta, tb := oldest[a.Key], oldest[b.Key]
+		ta, tb := a.oldest, b.oldest
 		switch {
 		// A partition with no comparable timestamp sorts LAST, and
 		// stably among its own kind — so it keeps arrival order relative
@@ -1524,6 +1516,10 @@ func OrderForDispatch[T any](parts []Partition[T], eventOf func(T) *events.Event
 			return 0
 		}
 	})
+	out := make([]Partition[T], len(order))
+	for i, a := range order {
+		out[i] = a.part
+	}
 	return out
 }
 

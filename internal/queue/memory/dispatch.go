@@ -271,6 +271,7 @@ func (b *Broker) deliverOne(ctx context.Context, sub *subscription, m *consumer,
 		func(lctx context.Context, res queue.Result) {
 			queue.LogResult(lctx, log, sub.topic, sub.group, ev, res)
 		},
+		nil,
 	)
 }
 
@@ -281,7 +282,12 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 	if len(chunk) == 0 {
 		return
 	}
-	parts := queue.OrderForDispatch(queue.PartitionByKey(chunk, m.batchKey, sameEvent), sameEvent)
+	// WHICH MESSAGES SHARE A TURN is the contract's to decide ([queue.Dispatch]).
+	left := queue.NewDispatch(chunk, m.batchKey, sameEvent, func(ev *events.Event) queue.Attempt {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return queue.Attempt{Nth: sub.redeliveries[ev.ID] + 1, Budget: m.client.maxRedeliveries + 1}
+	}, &m.tried)
 
 	// The identities of this chunk's events, so a mid-batch quiesce can
 	// tell what a deferral pushed back to the FRONT from what was already
@@ -297,17 +303,20 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 		inChunk[ev] = struct{}{}
 	}
 
-	for i := 0; i < len(parts); i++ {
+	for first := true; len(left.Rest()) > 0; first = false {
 		b.mu.Lock()
-		if i > 0 && deliverableLocked(m) {
+		var lane []*events.Event
+		if !first && deliverableLocked(m) {
 			// THE LANE BEFORE EVERY PARTITION, as the broker's drain asks it.
-			lane := takeLaneLocked(sub, m)
+			lane = takeLaneLocked(sub, m)
 			for _, ev := range lane {
 				sub.drained[ev], inChunk[ev] = struct{}{}, struct{}{}
 			}
-			parts = append(parts[:i:i], queue.JoinLane(parts[i:], lane, m.batchKey, sameEvent)...)
 		}
-		part := parts[i]
+		b.mu.Unlock()
+		left.Join(lane)
+
+		b.mu.Lock()
 		if !deliverableLocked(m) {
 			// BLOCKED, by an earlier partition or by something that landed
 			// between them: put the rest back for whoever attaches next, as
@@ -318,20 +327,21 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 			// [deliverableLocked]; a detach lives on the MEMBERSHIP, so
 			// this loop's *consumer sees it only as [consumer.detached].
 			// The rest is CHARGED FOR THE HAND-BACK: [Broker.restoreLocked].
-			for _, rest := range parts[i:] {
-				undrainLocked(sub, rest.Items)
-			}
-			dead := b.restoreLocked(sub, parts[i:], inChunk, m.client.maxRedeliveries,
+			rest := left.Rest()
+			undrainLocked(sub, rest)
+			dead := b.restoreLocked(sub, rest, inChunk, m.client.maxRedeliveries,
 				blockedByLocked(m))
 			b.mu.Unlock()
 			b.logDeadLetters(ctx, sub, dead)
 			return
 		}
+		part, _ := left.Next()
 		// RUNNING NOW, so no longer waiting ([Queue.Waiting]).
 		undrainLocked(sub, part.Items)
 		b.mu.Unlock()
 
 		evs := part.Items
+		var settled []*events.Event
 		outcome := b.invoke(ctx, sub, m, evs,
 			func(hctx context.Context) queue.Result { return m.batchHandler(hctx, evs) },
 			// THE CONTRACT'S PARTITION LINE, the one the backend that
@@ -341,9 +351,13 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 			func(lctx context.Context, res queue.Result) {
 				queue.LogBatchResult(lctx, log, sub.topic, sub.group, part.Key, evs, res)
 			},
+			func(outcome queue.Outcome) []*events.Event {
+				settled = left.Ran(part, outcome)
+				return settled
+			},
 		)
 		if outcome == queue.OutcomeNak || outcome == queue.OutcomePass {
-			for _, ev := range evs {
+			for _, ev := range settled {
 				delete(inChunk, ev)
 			}
 		}
@@ -373,15 +387,11 @@ func undrainLocked(sub *subscription, evs []*events.Event) {
 // land mid-loop and a delta would splice inside the pre-existing tail.
 func (b *Broker) restoreLocked(
 	sub *subscription,
-	remaining []queue.Partition[*events.Event],
+	undispatched []*events.Event,
 	inChunk map[*events.Event]struct{},
 	budget int,
 	reason string,
 ) []deadLetter {
-	var undispatched []*events.Event
-	for _, part := range remaining {
-		undispatched = append(undispatched, part.Items...)
-	}
 	// Charged BEFORE the splice, so what is spliced back is what survived:
 	// an event whose budget the hand-back just spent belongs on the
 	// dead-letter subject, not at the head of a mailbox no budget can ever
@@ -420,6 +430,7 @@ func (b *Broker) invoke(
 	evs []*events.Event,
 	call func(context.Context) queue.Result,
 	logResult func(context.Context, queue.Result),
+	settles func(queue.Outcome) []*events.Event,
 ) queue.Outcome {
 	client := m.client
 
@@ -456,8 +467,22 @@ func (b *Broker) invoke(
 	})
 
 	res := runHandler(ctx, call)
+	ran := evs
+	if settles != nil {
+		// WHAT THE OUTCOME SETTLES, not always what ran ([queue.Dispatch.Ran]).
+		evs = settles(res.Outcome)
+	}
 
 	b.mu.Lock()
+	for _, ev := range ran {
+		if !slices.Contains(evs, ev) {
+			// TO RUN AGAIN IN THIS DRAIN, alone, so waiting till then.
+			sub.drained[ev] = struct{}{}
+		}
+	}
+	for _, ev := range evs {
+		delete(sub.drained, ev)
+	}
 	var dead []deadLetter
 	switch res.Outcome {
 	case queue.OutcomeDefer:

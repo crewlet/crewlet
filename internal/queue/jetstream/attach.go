@@ -225,6 +225,10 @@ type attachment struct {
 	// [attachment.keepHeld] renews them under.
 	spacedMu sync.Mutex
 	spaced   []spacedReturn
+	// waits is the wait each partition key's failed messages share, and tried
+	// the messages tried alone (batchwait.go, [queue.Dispatch]).
+	waits map[string]keyWait
+	tried queue.TriedAlone
 	// spacedFrom is how many pulls cons had sent before the first fetch
 	// since the newest of them was owed, marked by that fetch
 	// ([attachment.sendSpacedIfEmptied]).
@@ -1221,11 +1225,7 @@ func (a *attachment) pass(ctx context.Context, msg mail, ev *events.Event, reaso
 	// spacing, for [attachment.nakOrDeadLetter]'s reason: returnMsg reads
 	// the same metadata for the budget and treats an unreadable one as "not
 	// yet spent".
-	var delivered uint64 = 1
-	if md, err := msg.Metadata(); err == nil {
-		delivered = md.NumDelivered
-	}
-	a.returnMsg(ctx, msg, ev, a.q.nakBackoff(delivered), queue.OutcomePass, reason, false)
+	a.returnMsg(ctx, msg, ev, a.q.nakBackoff(nthDelivery(msg)), queue.OutcomePass, reason, false)
 }
 
 // nakOrDeadLetter redelivers a FAILED message until its budget is spent, then
@@ -1242,19 +1242,27 @@ func (a *attachment) pass(ctx context.Context, msg mail, ev *events.Event, reaso
 func (a *attachment) nakOrDeadLetter(ctx context.Context, msg mail, ev *events.Event,
 	itself bool) {
 
-	// A MESSAGE WHOSE METADATA WILL NOT PARSE STILL GOES BACK, at the
-	// shortest spacing: the alternative is dropping a delivery over a
-	// header, and returnMsg reads the same metadata for the budget and
-	// already treats an unreadable one as "not yet spent".
-	var failures uint64 = 1
-	if md, err := msg.Metadata(); err == nil {
-		var mark bool
-		failures, mark = a.failed(md.Sequence.Stream, itself)
-		if mark {
-			a.markFailed(ctx, md)
-		}
-	}
+	failures := a.countFailure(ctx, msg, itself)
 	a.returnMsg(ctx, msg, ev, a.q.nakBackoff(failures), queue.OutcomeNak, "", itself)
+}
+
+// countFailure records a failure of msg here, marked on the broker where it is
+// the message's own for the first time, and answers how many it has had.
+//
+// A MESSAGE WHOSE METADATA WILL NOT PARSE STILL GOES BACK, at the shortest
+// spacing: the alternative is dropping a delivery over a header, and returnMsg
+// reads the same metadata for the budget and already treats an unreadable one
+// as "not yet spent".
+func (a *attachment) countFailure(ctx context.Context, msg mail, itself bool) uint64 {
+	md, err := msg.Metadata()
+	if err != nil {
+		return 1
+	}
+	failures, mark := a.failed(md.Sequence.Stream, itself)
+	if mark {
+		a.markFailed(ctx, md)
+	}
+	return failures
 }
 
 // markFailed writes the failure mark of the message md describes, which failed
@@ -1319,12 +1327,20 @@ func (a *attachment) handBack(ctx context.Context, msg mail, ev *events.Event, r
 func (a *attachment) returnMsg(ctx context.Context, msg mail, ev *events.Event,
 	delay time.Duration, spent queue.Outcome, reason string, itself bool) (retired bool) {
 
+	return a.giveBack(ctx, msg, ev, spacedReturn{delay: delay}, spent, reason, itself)
+}
+
+// giveBack is [attachment.returnMsg] for a return whose wait may be its partition
+// key's (batchwait.go).
+func (a *attachment) giveBack(ctx context.Context, msg mail, ev *events.Event,
+	owed spacedReturn, spent queue.Outcome, reason string, itself bool) (retired bool) {
+
 	md, err := msg.Metadata()
 	if err == nil && md.NumDelivered >= uint64(budgetFor(a.q.cfg)) {
 		a.retire(ctx, msg, ev, md, spent, reason, itself)
 		return true
 	}
-	if delay <= 0 {
+	if owed.key == "" && owed.delay <= 0 {
 		if err := msg.Nak(); err != nil {
 			a.log.Warn("nak_failed", "error", err.Error())
 		}
@@ -1340,7 +1356,7 @@ func (a *attachment) returnMsg(ctx context.Context, msg mail, ev *events.Event,
 			"detail", "the owed delivery's ack window restarts at the keeper's next renewal")
 	}
 	a.spacedMu.Lock()
-	owed := spacedReturn{msg: msg, delay: delay}
+	owed.msg = msg
 	if md != nil {
 		owed.seq = md.Sequence.Stream
 	}
@@ -1350,13 +1366,15 @@ func (a *attachment) returnMsg(ctx context.Context, msg mail, ev *events.Event,
 	return false
 }
 
-// spacedReturn is a failure's or a pass's return of msg at delay, which the
-// loop owes until [attachment.sendSpaced], and its stream sequence, as
-// [delivery] has it.
+// spacedReturn is a failure's or a pass's return of msg, which the loop owes
+// until [attachment.sendSpaced], and its stream sequence, as [delivery] has it.
+// It waits delay, or with key set what that partition key's failed messages wait
+// ([attachment.delayOf]).
 type spacedReturn struct {
 	msg   mail
 	seq   uint64
 	delay time.Duration
+	key   string
 }
 
 // sendSpaced sends the spaced returns the loop owes. The loop calls it once its
@@ -1392,7 +1410,7 @@ func (a *attachment) sendSpacedIfEmptied() {
 
 func (a *attachment) sendSpacedLocked() {
 	for _, r := range a.spaced {
-		if err := r.msg.NakWithDelay(r.delay); err != nil {
+		if err := r.msg.NakWithDelay(a.delayOf(r, time.Now())); err != nil {
 			a.log.Warn("nak_failed", "error", err.Error())
 		}
 	}

@@ -153,6 +153,13 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 	// HOLDS NOW, ended by the broker's answer, fills the rest of the cap.
 	// With linger 0 (the default) that read is the whole tail, at no added
 	// latency: what piled up while the last handler ran comes back in it.
+	//
+	// A REDELIVERY FIRST IN HAND is given a moment ahead of it, for the messages
+	// that failed with it to come due too ([gatherReturns]).
+	returned := !batch[0].readmitted && nthDelivery(batch[0].msg) > 1 && len(batch) < maxBatch
+	if returned && linger < gatherReturns && sleep(ctx, gatherReturns) != nil {
+		return batch
+	}
 	clock := a.q.windowClock()
 	deadline := clock.Now().Add(linger)
 	defer a.lingering.Store(false)
@@ -179,6 +186,17 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 		// every 25 ms.
 		if clock.Now().Before(deadline) {
 			a.lingering.Store(true)
+		}
+	}
+	if returned && len(batch) < maxBatch {
+		// AND THE LANE'S SHARE OF THEM, due with the topic's and handed out by a
+		// consumer of its own.
+		if err := a.fetchLane(readLane, maxBatch-len(batch), collect); err != nil {
+			a.logLaneFetchErr(ctx, err)
+			if errors.Is(err, errUnanswered) {
+				a.keepPastFailedRead(batch)
+				return nil
+			}
 		}
 	}
 	a.sendSpaced()
@@ -253,13 +271,14 @@ func (d delivery) sameMessage(e delivery) bool { return d.seq != 0 && d.seq == e
 
 // dispatchBatch partitions a drain and runs one handler per partition, asking
 // the priority lane again before each one after the first, so lane mail that
-// landed while a partition ran is the next turn ([queue.JoinLane]).
+// landed while a partition ran is the next turn ([queue.Dispatch.Join]). Which
+// messages share a turn is the contract's to decide ([queue.Dispatch]).
 func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queue.BatchHandler,
 	key queue.BatchKeyFunc, opts *queue.BatchOptions) {
 
-	parts := queue.OrderForDispatch(queue.PartitionByKey(batch, key, eventOf), eventOf)
+	left := queue.NewDispatch(batch, key, eventOf, a.attemptOf, &a.tried)
 
-	for first := true; len(parts) > 0; first = false {
+	for first := true; len(left.Rest()) > 0; first = false {
 		if !first && !a.blocked() {
 			var lane []delivery
 			if err := a.fetchLane(readLaneBetween, opts.EffectiveMaxBatch(), func(msg mail) {
@@ -269,29 +288,21 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 				}
 				// ONE STILL WAITING ITS TURN whose window a long handler
 				// outlasted is that partition's already.
-				for _, p := range parts {
-					if i := slices.IndexFunc(p.Items, d.sameMessage); i >= 0 {
-						p.Items[i] = d
-						return
-					}
+				if !left.Replace(d.sameMessage, d) {
+					lane = append(lane, d)
 				}
-				lane = append(lane, d)
 			}); err != nil {
 				a.logLaneFetchErr(ctx, err)
 				// NO PARTITION RUNS PAST A LANE READ THE BROKER DID NOT
 				// ANSWER: one may wait there (lane.go in internal/queue).
 				if errors.Is(err, errUnanswered) {
-					for _, p := range parts {
-						lane = append(lane, p.Items...)
-					}
-					a.keepPastFailedRead(lane)
+					a.keepPastFailedRead(append(lane, left.Rest()...))
 					return
 				}
 			}
-			parts = queue.JoinLane(parts, lane, key, eventOf)
+			left.Join(lane)
 		}
-		part := parts[0]
-		parts = parts[1:]
+		part, _ := left.Next()
 		// A deferral, a detach or a pause taken mid-drain stops the rest:
 		// the remaining partitions go back unhandled, to the successor.
 		//
@@ -319,9 +330,13 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 		a.beginDispatch()
 		res := runBatchHandler(a.withDelivery(ctx, part.Items...), a.log, evs, h)
 
-		a.applyPartition(ctx, part.Key, part.Items, evs, res)
+		queue.LogBatchResult(ctx, a.log, a.key.topic, a.key.group, part.Key, evs, res)
+		// WHAT THE OUTCOME SETTLES, not always what ran: a failure may leave
+		// messages to be tried alone, next, or settle ones it leaves untried.
+		settled := left.Ran(part, res.Outcome)
+		a.applyPartition(ctx, part.Key, settled, res)
 		if res.Outcome != queue.OutcomeDefer {
-			a.settleHeads(part.Items...)
+			a.settleHeads(settled...)
 		}
 		// IN FLIGHT UNTIL THE OUTCOME IS SETTLED, a dead letter's keep
 		// included ([attachment.dispatchOne]).
@@ -332,12 +347,10 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 	}
 }
 
-// applyPartition applies one outcome to every message in a partition.
-//
-// The handler saw the partition as a unit and its verdict covers all of it;
+// applyPartition applies one outcome to every message it settles
+// ([queue.Dispatch.Ran]), alike: the handler saw a partition as a unit, and
 // acking some and NAKing others would hand the successor a partial one.
-func (a *attachment) applyPartition(ctx context.Context, batchKey string, items []delivery, evs []*events.Event, res queue.Result) {
-	queue.LogBatchResult(ctx, a.log, a.key.topic, a.key.group, batchKey, evs, res)
+func (a *attachment) applyPartition(ctx context.Context, batchKey string, items []delivery, res queue.Result) {
 	items = a.newest(items)
 
 	switch res.Outcome {
@@ -363,15 +376,10 @@ func (a *attachment) applyPartition(ctx context.Context, batchKey string, items 
 		}
 		a.deferAtHead(items, retired)
 	case queue.OutcomeNak:
-		for _, d := range items {
-			a.nakOrDeadLetter(ctx, d.msg, d.ev, res.FailsMessage())
-		}
+		a.nakPartition(ctx, batchKey, items, res.FailsMessage())
 	case queue.OutcomePass:
-		// Each message by its own delivery count, under the partition's
-		// reason, and the attachment goes on taking mail ([attachment.pass]).
-		for _, d := range items {
-			a.pass(ctx, d.msg, d.ev, res.Reason)
-		}
+		// The attachment goes on taking mail ([attachment.pass]).
+		a.passPartition(ctx, items, res.Reason)
 	case queue.OutcomeAside:
 		a.setAside(ctx, items, res.Key)
 	}

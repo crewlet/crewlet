@@ -341,6 +341,8 @@ type consumer struct {
 	batched      bool
 	batchKey     queue.BatchKeyFunc
 	options      *queue.BatchOptions
+	// tried is the messages this consumer has tried alone ([queue.Dispatch]).
+	tried queue.TriedAlone
 
 	// window is the open linger window, owned by this consumer and
 	// cancelled with it. Per consumer, not per subscription: two clients

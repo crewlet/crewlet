@@ -517,6 +517,7 @@ func RunWith(t *testing.T, newQueue Factory, caps Capabilities) {
 	// again. See runWithdrawal.
 	group("Withdrawal", s.runWithdrawal)
 	group("Batch", s.runBatch)
+	group("FailedBatch", s.runFailedBatches)
 	group("Lane", s.runLane)
 	// A delivery kept unacknowledged under a key until a Readmit. See
 	// runAside.

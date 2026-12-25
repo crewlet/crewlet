@@ -412,7 +412,7 @@ func (s *suite) runBatch(t *testing.T) {
 					// was returned. On the twin the order is the return's
 					// place in the mailbox; on JetStream the spacing's,
 					// pinned in internal/queue/jetstream by
-					// TestAPassedPartitionIsSpacedByEachMessagesDeliveries.
+					// TestAPassedPartitionIsSpacedOnce.
 					// Recorded rather than fataled: not the test goroutine.
 					if err := q.Publish(hctx, "t", newConvEvent("c", "c3")); err != nil {
 						attempts.record("publish failed: " + err.Error())
