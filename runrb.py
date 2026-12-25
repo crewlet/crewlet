@@ -259,10 +259,12 @@ B('v-old-generation-stays','internal/statelog/replaced.go','\t\t\t_, void := row
 B('v-evictions-unasked','internal/statelog/replaced.go','void = void || view.standing[subject].evicts || unplaced','void = void || unplaced','./internal/chatlet ./internal/statelog','.'),
 B('v-gave-up-asked','internal/statelog/replaced.go','\t\t\t\tgaveUp = f.stood.left.standing[subject].evicts','\t\t\t\tgaveUp = false','./internal/chatlet ./internal/statelog','.'),
 B('v-latest-view','internal/statelog/replaced.go','gates.replay(gates.events[:before], gates.seeded)','gates.replay(gates.events, gates.seeded)','./internal/chatlet ./internal/statelog','.'),
-B('v-names-known','internal/statelog/replaced.go','!known && !f.stood.left.standing[subject].evicts','true','./internal/chatlet ./internal/statelog','.'),
+B('v-names-known','internal/statelog/replaced.go','!known && !f.stood.left.standing[subject].evicts','(known || !known) && (f.stood.left.standing[subject].evicts || true)','./internal/chatlet ./internal/statelog','.'),
 B('v-names-nobody','internal/statelog/replaced.go','if word.evicts && word.node != node && !known','if false && !known','./internal/chatlet ./internal/statelog','.'),
 B('v-names-itself','internal/statelog/replaced.go','word.evicts && word.node != node && !known','word.evicts && !known','./internal/chatlet ./internal/statelog','.'),
 B('v-goes-on-unasked','internal/statelog/reanchor.go','\tif discards := in.Discarding(); discards != nil && !guard.Discard {\n\t\treturn ReanchorPlan{}, discards\n\t}\n\tplan := ReanchorPlan{Generation: in.Followed','\tplan := ReanchorPlan{Generation: in.Followed','./internal/chatlet ./internal/statelog','.'),
 B('v-says-replaced','internal/statelog/reanchor.go','if which == ReanchorReplaced && in.Followed.Another {','if false {','./internal/chatlet ./internal/statelog','.'),
 B('v-more-unsaid','internal/statelog/reanchor.go','plan.HoldsMore, plan.GivenUp = !in.Followed.Asks(),','plan.HoldsMore, plan.GivenUp = false,','./internal/chatlet ./internal/statelog','.'),
+B('o-over-unset','internal/statelog/gone.go','max(own, reg.Over)','own','./internal/chatlet ./internal/statelog','.'),
+B('o-later-counts','internal/chatlet/fleetworld_test.go','Passing: in.Followed.Differs(), Over','Passing: false, Over','./internal/chatlet','.'),
 ]
