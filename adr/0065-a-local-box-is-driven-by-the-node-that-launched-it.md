@@ -60,10 +60,12 @@ from the host starts in a fresh box, and one on it continues in its box; until
 a relaunch attaches a box of its own, its row names the previous box with that
 box's host.
 
-**A launching node is judged gone by its presence lease alone, held absent
-for the host grace** (`providers.sandbox.host_grace_seconds`): how long a
-restarting node is waited for. The fleet's `launch-node-watch` duty, which one
-`workers` node's waiter claims, records on a running job's row that it was lost with the node (`launch_node_gone`), and the seat's
+**A launching node is judged gone once no engine of it has run for the host
+grace** (`providers.sandbox.host_grace_seconds`): how long a restarting node is
+waited for. A node that drains, or was drained and stays up, holds no presence
+lease and drives its boxes all the same, so the lease alone doesn't say
+([ADR-3395](3395-a-node-restarts-when-the-fleet-can-spare-it.md)). The fleet's
+`launch-node-watch` duty, which one `workers` node's waiter claims, records on a running job's row that it was lost with the node (`launch_node_gone`), and the seat's
 holder carries the job's round on in a box of its own; a parked run loses only
 its box, and waits for its answer. A node that comes back inside that time
 keeps its runs.

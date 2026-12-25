@@ -92,9 +92,9 @@ type Publisher interface {
 // ([Waiter.forgetAbsences]).
 type DutyFunc func(ctx context.Context) (bool, error)
 
-// NodeRoster answers whether a node of the fleet is present: whether it holds
-// its presence lease (internal/coord's node class) now. An error is a roster
-// that could not say, never an absent node.
+// NodeRoster answers whether a node of the fleet is present: whether its engine
+// runs, and so drives the boxes it launched, with work to take or drained of it.
+// An error is a roster that could not say, never an absent node.
 type NodeRoster interface {
 	Present(ctx context.Context, node string) (bool, error)
 }
