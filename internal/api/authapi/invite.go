@@ -252,7 +252,7 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 	// THE PASSWORD THIS REDEMPTION SET is what was proved.
 	password, _ := firstCredential(person.Credentials, iamdomain.MethodPassword)
 	s.completeSignIn(w, r, person, signIn{method: types.SignInInvite,
-		proof: iamdomain.SessionProof{Password: password.ID}, after: redeemed.Position})
+		proof: iamdomain.SessionProof{Password: password.ID}})
 }
 
 // inviteRedeemed answers a redemption that is saved and opened no session here.

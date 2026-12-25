@@ -320,7 +320,7 @@ func issuerUnavailable(w http.ResponseWriter, r *http.Request, err error) {
 
 // The outcomes a callback names where it lands a browser that did not finish,
 // beside the code a gesture's own refusal answers (`sign_in_refused`,
-// `invite_spent`, ...). The dashboard's screens say each in words.
+// `invite_spent`, ...), in the landing address's `issuer_error` ([land]).
 const (
 	// outcomeFlightLost: no flight this node can open, one past its
 	// lifetime, or a state that is not the flight's. Start again.
@@ -717,7 +717,7 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
-		proof: iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At}, after: redeemed.Position,
+		proof:  iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At},
 		issuer: true, issuerSession: under, enrol: true}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}

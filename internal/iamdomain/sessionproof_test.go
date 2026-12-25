@@ -298,61 +298,38 @@ func TestASessionStatesTheOneThingProvedForIt(t *testing.T) {
 	}
 }
 
-// A SESSION WAITS FOR THE WRITE THAT MADE ITS PROOF: a redemption or an
-// enrolment may be durable and not applied here, and judged before it, the
-// credential it set reads as one nobody holds. Mutation: drop
-// [iamdomain.SessionStart.After] from the request and the session opens on rows
-// below it.
-func TestASessionWaitsForTheWriteThatMadeItsProof(t *testing.T) {
-	t.Parallel()
-	rig := newWriteRig(t)
-	person := enrolForSessions(t, rig)
-	proof := rig.proved(person)
-	end, err := rig.log.End(t.Context())
-	if err != nil {
-		t.Fatalf("read the log's end: %v", err)
-	}
-	after := statelog.Position{Stream: iamdomain.Domain{}.Stream().Name, Seq: end + 1}
-	lineage := uuid.Must(uuid.NewV7()).String()
-	_, err = rig.writer.OpenSession(statelog.WithResolveBudget(t.Context(), time.Millisecond),
-		iamdomain.SessionStart{
-			Lineage: lineage, Person: person, Proof: proof, After: after,
-			AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)),
-			OpID:              statelog.StepOpID(lineage, "session"), NoWait: true,
-		})
-	var refused *statelog.Unavailable
-	if !errors.As(err, &refused) || refused.Reason != statelog.ReasonBehind || refused.Position != after {
-		t.Errorf("a session after a write not applied here answered %v, want %s at %v",
-			err, statelog.ReasonBehind, after)
-	}
-}
-
 // THE PROOF IS JUDGED WHERE THE RECORD IS DECIDED, never on an earlier read of
-// its own: here the password is replaced while the write waits for this node,
-// after the call began and before its decide. Mutation: judge the proof in a
-// read before the publish and the session opens on a password nobody holds.
+// its own: here the password is replaced once the write has begun, before its
+// snapshot. Mutation: judge the proof in a read before the publish and the session
+// opens on a password nobody holds.
 func TestAProofIsJudgedInTheSnapshotItsRecordIsDecidedIn(t *testing.T) {
 	t.Parallel()
 	rig := newWriteRig(t)
 	person := enrolForSessions(t, rig)
 	proof := rig.proved(person)
-	id := uuid.NewString()
-	replaced, err := nodeWriter(rig).SetPassword(statelog.WithResolveBudget(t.Context(), time.Millisecond),
-		iamdomain.PasswordSet{PersonID: person, CredentialID: id, Verifier: sealedDigest(person, id, "argon-new"),
-			OpID: operationKey(), Reason: "set a new password from a reset link"})
-	if err != nil || replaced.Outcome != statelog.OutcomePending {
-		t.Fatalf("the new password answered %+v (%v), want it on the log and not applied here", replaced, err)
+	begun := 0
+	rig.waiter.begun = func() {
+		if begun++; begun > 1 {
+			return
+		}
+		id := uuid.NewString()
+		if err := rig.draining(func() error {
+			_, err := nodeWriter(rig).SetPassword(t.Context(), iamdomain.PasswordSet{
+				PersonID: person, CredentialID: id, Verifier: sealedDigest(person, id, "argon-new"),
+				OpID: operationKey(), Reason: "set a new password from a reset link"})
+			return err
+		}); err != nil {
+			t.Errorf("replace the password: %v", err)
+		}
 	}
-	waits := 0
-	rig.waiter.waited = func() { waits++; rig.drain() }
 	lineage := uuid.Must(uuid.NewV7()).String()
-	_, err = rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
-		Lineage: lineage, Person: person, Proof: proof, After: replaced.Position,
+	_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
+		Lineage: lineage, Person: person, Proof: proof,
 		AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)),
-		OpID:              statelog.StepOpID(lineage, "session"),
+		OpID:              statelog.StepOpID(lineage, "session"), NoWait: true,
 	})
-	if waits == 0 {
-		t.Fatal("the write never waited, so nothing moved between the call and its decide")
+	if begun == 0 {
+		t.Fatal("nothing moved between the call and its decide")
 	}
 	if !errors.Is(err, iamdomain.ErrProofOver) {
 		t.Errorf("the session was answered %v, want %v", err, iamdomain.ErrProofOver)

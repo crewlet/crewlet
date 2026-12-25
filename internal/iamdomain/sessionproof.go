@@ -38,7 +38,8 @@ type SessionProof struct {
 	// VouchedAt is where the person's counters stood when the issuer vouched,
 	// stated with Issuer and never without it. An issuer's word is said once,
 	// where a password can be presented again, so what has ended the person's
-	// sessions since has ended it too.
+	// sessions since has ended it too. The counters are read right after the
+	// issuer's answer.
 	VouchedAt *Counters
 
 	// Continues is what the replaced session was opened at, for a session that

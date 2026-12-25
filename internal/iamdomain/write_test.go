@@ -685,9 +685,9 @@ type rigWaiter struct {
 	mu sync.Mutex
 	at statelog.Position
 
-	// waited, where a case sets it, is what happens once a write has to wait
-	// for this node: whatever a decide reads is read after it.
-	waited func()
+	// begun, where a case sets it, is what happens once a write has begun and
+	// before its snapshot: whatever a decide reads is read after it.
+	begun func()
 }
 
 func (w *rigWaiter) reach(p statelog.Position) {
@@ -710,8 +710,13 @@ func (w *rigWaiter) Reached() statelog.Position { return w.Committed() }
 
 // StreamIdentity and Truncated are the stream identity the publisher asks
 // before every append: the rig's log is the one its rows came from, always.
-func (w *rigWaiter) StreamIdentity() error { return nil }
-func (w *rigWaiter) Truncated() error      { return nil }
+func (w *rigWaiter) StreamIdentity() error {
+	if w.begun != nil {
+		w.begun()
+	}
+	return nil
+}
+func (w *rigWaiter) Truncated() error { return nil }
 
 // Voided voids nothing: the rig applies by hand and never re-anchors, so no
 // generation is ever abandoned or overtaken under it.
@@ -721,9 +726,6 @@ func (w *rigWaiter) WaitReached(ctx context.Context, p statelog.Position) error 
 	for {
 		if w.Committed().Packed() >= p.Packed() {
 			return nil
-		}
-		if w.waited != nil {
-			w.waited()
 		}
 		select {
 		case <-ctx.Done():

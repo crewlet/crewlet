@@ -40,17 +40,13 @@ func invited(o *authapi.Options) {
 
 // EVERY WAY IN STATES WHAT IT PROVED, which the session's record is judged on:
 // the password that was checked and the factor beside it, the link the issuer
-// vouched for, the credential the gesture itself just set (whose record the
-// open then waits for), or the session it carries on. Mutation: leave the
-// factor out of any row's proof, name the replaced password after a change, or
-// drop where a redemption or an enrolment landed, and its row goes red.
+// vouched for, the credential the gesture itself just set, or the session it
+// carries on. Mutation: leave the factor out of any row's proof, or name the
+// replaced password after a change, and its row goes red.
 func TestEveryWayInStatesWhatItProved(t *testing.T) {
 	t.Parallel()
 	type opened = iamdomain.SessionStart
 	proof := func(p iamdomain.SessionProof) opened { return opened{Proof: p} }
-	landedAt := func(p iamdomain.SessionProof, seq uint64) opened {
-		return opened{Proof: p, After: statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: seq}}
-	}
 	for _, tc := range []struct {
 		name string
 		does func(t *testing.T) (got, want opened)
@@ -93,8 +89,8 @@ func TestEveryWayInStatesWhatItProved(t *testing.T) {
 			restricted := r.issuerSession(t, false, true, clock)
 			r.post(t, "/auth/totp", enrolmentBody(t), restricted)
 			held := r.estate.person.Credentials
-			return r.estate.lastStart(t), landedAt(iamdomain.SessionProof{
-				Continues: &iamdomain.Counters{}, Factor: held[len(held)-1].ID}, 10)
+			return r.estate.lastStart(t), proof(iamdomain.SessionProof{
+				Continues: &iamdomain.Counters{}, Factor: held[len(held)-1].ID})
 		}},
 		{"an invitation", func(t *testing.T) (opened, opened) {
 			r := newSignInRigWith(t, invited)
@@ -104,14 +100,14 @@ func TestEveryWayInStatesWhatItProved(t *testing.T) {
 			if len(r.estate.redemptions) != 1 || r.estate.redemptions[0].Password.ID == "" {
 				t.Fatalf("redeemed %+v, want one password under its own id", r.estate.redemptions)
 			}
-			return r.estate.lastStart(t), landedAt(iamdomain.SessionProof{
-				Password: r.estate.redemptions[0].Password.ID}, 12)
+			return r.estate.lastStart(t), proof(iamdomain.SessionProof{
+				Password: r.estate.redemptions[0].Password.ID})
 		}},
 		{"an invitation through the issuer", func(t *testing.T) (opened, opened) {
 			r := newIssuerRig(t, invited)
 			r.redeemThroughIssuer(t)
-			return r.estate.lastStart(t), landedAt(iamdomain.SessionProof{
-				Issuer: r.blindOf(t, issuerClient, dana), VouchedAt: &iamdomain.Counters{}}, 12)
+			return r.estate.lastStart(t), proof(iamdomain.SessionProof{
+				Issuer: r.blindOf(t, issuerClient, dana), VouchedAt: &iamdomain.Counters{}})
 		}},
 		{"the issuer", func(t *testing.T) (opened, opened) {
 			r := newIssuerRig(t, nil)
@@ -139,9 +135,6 @@ func TestEveryWayInStatesWhatItProved(t *testing.T) {
 			got, want := tc.does(t)
 			if !reflect.DeepEqual(got.Proof, want.Proof) {
 				t.Errorf("the session states %+v, want %+v", got.Proof, want.Proof)
-			}
-			if got.After != want.After {
-				t.Errorf("the session waits for %v, want %v", got.After, want.After)
 			}
 		})
 	}
