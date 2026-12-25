@@ -607,6 +607,85 @@ func TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt(t *testing.T) {
 	}
 }
 
+// A NODE WHOSE LIST OF STREAMS STOPPED IS ONE ENTRY FROM THE ORDER TO ITS RETURN: the process that
+// comes back takes over what the one before it said, so its own word never holds it, and holds the
+// others until it takes work again.
+//
+// ONE GOES AT A TIME, THOUGH NOBODY TOLD THE OTHER TO: one that was started again after a crash
+// holds even a node whose list stopped, from its start on and until it holds its presence, which
+// the process that was killed can keep from it for a while.
+//
+// Mutation: have the next process say what it does beside what the one before it said, or lose who
+// told it; let a node with a stopped list past every node that is away, or past one that joins.
+func TestANodeWhoseListStoppedGoesAndComesBackAlone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		group := func(self string) *fakeMember {
+			g := groupOf("node-a", "node-b", "node-c")
+			for i, p := range g.Peers {
+				g.Peers[i].Self = p.Name == self
+			}
+			return &fakeMember{group: g}
+		}
+		heard := heardFrom(groupOf("node-a", "node-b", "node-c"))
+		started := func(id string, stopped ...stoppedwrites.Stop) *Engine {
+			e := f.started(t, id, group(id))
+			e.backends.Queue = &comparedQueue{EventQueue: e.backends.Queue, heard: heard, stopped: stopped}
+			return e
+		}
+		broken := started("node-a", stoppedwrites.Stop{Scope: stoppedwrites.Metadata})
+		well := started("node-b")
+
+		// The process that was killed gave its presence back to nobody.
+		if held, _, err := f.leases.TryAcquire(t.Context(), coord.NodeResource("node-c"), coord.AcquireOptions{Owner: "node-c:1", TTL: awayTTL}); err != nil || held == nil {
+			t.Fatalf("take node-c's presence up: %v, %v", held, err)
+		}
+		starting := f.node(t, "node-c", "2", group("node-c"))
+		heard[raftpeer.IDOf("node-c")] = "node-c:2"
+		only := func(state coord.AwayState, node string, reason coord.AwayReason) coord.NodeAway {
+			t.Helper()
+			synctest.Wait()
+			away, err := f.record.NodesAway(t.Context())
+			if err != nil || len(away.Nodes) != 1 || away.Nodes[0].Node != node || away.Nodes[0].State != state || away.Nodes[0].Reason != reason {
+				t.Fatalf("the record says %+v (%v), want %s alone, %s for a %s", away.Nodes, err, node, state, reason)
+			}
+			return away.Nodes[0]
+		}
+		only(coord.AwayStarting, "node-c", coord.AwayStart)
+		if err := orderOf(t, broken); !heldFor(err, "node-c") {
+			t.Fatalf("beside a node that starts, nobody having told it to, the one with a stopped list says %v, want it held", err)
+		}
+		starting.takeOrders(t.Context())
+		only(coord.AwayJoining, "node-c", coord.AwayStart)
+		if err := orderOf(t, broken); !heldFor(err, "node-c") {
+			t.Fatalf("beside a node that joins, the one with a stopped list says %v, want it held", err)
+		}
+		time.Sleep(3 * awayTTL)
+
+		mustTake(t, broken, restart)
+		broken.Drain(t.Context())
+		only(coord.AwayDrained, "node-a", coord.AwayRestart)
+		broken.leaveAway(t.Context())
+		broken.node.Stop(t.Context())
+		only(coord.AwayGone, "node-a", coord.AwayRestart)
+		back := f.node(t, "node-a", "2", group("node-a"))
+		heard[raftpeer.IDOf("node-a")] = "node-a:2"
+		if entry := only(coord.AwayStarting, "node-a", coord.AwayRestart); entry.Boot != "node-a:2" || entry.By != ada.Name {
+			t.Errorf("the process that comes back says %+v, want itself, for who told the one before it", entry)
+		}
+		if err := orderOf(t, well); !heldFor(err, "node-a") {
+			t.Errorf("beside the one that comes back, a node says %v, want it held", err)
+		}
+		back.takeOrders(t.Context())
+		synctest.Wait()
+		if away, err := f.record.NodesAway(t.Context()); err != nil || len(away.Nodes) != 0 {
+			t.Errorf("with the node back, the record says %+v (%v), want nobody", away.Nodes, err)
+		}
+		mustTake(t, well, restart)
+	})
+}
+
 // orderOf is what e answers one who tells it to restart.
 func orderOf(t *testing.T, e *Engine) error {
 	t.Helper()
