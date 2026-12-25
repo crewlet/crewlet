@@ -195,6 +195,19 @@ func TestTheThirdFailedRestoreMakesANewBoxBesideTheSealedOne(t *testing.T) {
 	}
 }
 
+// A TAKE WHOSE ANSWER IS LOST IS READ BACK, and the launch goes on with the box the log says is
+// its turn's: answered so at every launch, the box is restored by the first.
+//
+// Mutation: end the launch on the answer, and three of them have the box given up unrestored.
+func TestATakeWhoseAnswerIsLostIsReadBack(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		r := newSealedRig(t)
+		r.sealed.set(func(l *sealedLog) { l.takeLost = errors.New("pending") })
+		r.restores(t, "t3")
+	})
+}
+
 // WHAT SAYS NOTHING OF THE SEALED BOX COSTS IT NO TRY: whether the company restores sealed
 // boxes, the log, the runs clock, the object store or the cell not answering, the turn's own
 // begin not on the log, the setup's key unread, a download its setup makes down, or the

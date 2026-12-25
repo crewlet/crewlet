@@ -1,10 +1,12 @@
 package sandbox
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -167,12 +169,12 @@ func (c *Coordinator) sealRests() bool {
 	return !c.kept.sealFailed.IsZero() && time.Since(c.kept.sealFailed) < sealRestsFor
 }
 
-// sealMet records how a try at a seal, begun at tried, ended: failed for an outage, or not,
+// sealMet records how a try at a seal of box, begun at tried, ended: failed for an outage, or not,
 // which ends the one before. It returns how long the node's seals have failed so, one begun more
 // than [sealTriedFor] after the last failure counted anew: the boxes of one short disk share
 // that time. FROM ITS BEGINNING: judged by its end, tries that each take longer than that to
 // fail would never add up, and a box that has to go would stay as long as the outage.
-func (c *Coordinator) sealMet(tried time.Time, outage bool) time.Duration {
+func (c *Coordinator) sealMet(box string, tried time.Time, outage bool) time.Duration {
 	c.kept.mu.Lock()
 	defer c.kept.mu.Unlock()
 	now := time.Now()
@@ -184,7 +186,33 @@ func (c *Coordinator) sealMet(tried time.Time, outage bool) time.Duration {
 		c.kept.sealFailing = now
 	}
 	c.kept.sealFailed = now
+	if c.kept.unsealed == nil {
+		c.kept.unsealed = map[string]time.Time{}
+	}
+	c.kept.unsealed[box] = now
 	return now.Sub(c.kept.sealFailing)
+}
+
+// sealOrder is the order the kept boxes of records are evicted in: longest idle first, those
+// whose last seal met an outage behind the others, the longest ago first. ONE THAT CAN NEVER BE
+// STORED, too large for what is left of the store's quota, looks like an outage: first at each
+// pass, which ends at the first failure, it would keep every other box from being sealed.
+func (c *Coordinator) sealOrder(records []KeptBox) func(a, b KeptBox) int {
+	kept := map[string]bool{}
+	for _, r := range records {
+		kept[r.Box] = true
+	}
+	c.kept.mu.Lock()
+	defer c.kept.mu.Unlock()
+	maps.DeleteFunc(c.kept.unsealed, func(box string, _ time.Time) bool { return !kept[box] })
+	return sealsBefore(maps.Clone(c.kept.unsealed))
+}
+
+// sealsBefore is [Coordinator.sealOrder] by when each box's seal last met an outage.
+func sealsBefore(unsealed map[string]time.Time) func(a, b KeptBox) int {
+	return func(a, b KeptBox) int {
+		return cmp.Or(unsealed[a.Box].Compare(unsealed[b.Box]), a.KeptAt.Compare(b.KeptAt))
+	}
 }
 
 // evictKept takes kept box r out of the node's budget: sealed in the
@@ -216,7 +244,7 @@ func (c *Coordinator) evictKept(ctx context.Context, m *Manager, keeper boxKeepe
 	return true, true
 }
 
-// runSealer seals the node's evicted kept boxes, longest kept first, until ctx
+// runSealer seals the node's evicted kept boxes in their order ([Coordinator.nextSeal]) until ctx
 // ends, which cancels the one being sealed; each seal holds one of the node's
 // [SealsAtOnce] ([Coordinator.sealBox]).
 func (c *Coordinator) runSealer(ctx context.Context) {
@@ -235,8 +263,8 @@ func (c *Coordinator) runSealer(ctx context.Context) {
 
 // nextSeal starts the next job not yet started, under a context its stop
 // cancels; nil for none. An asked one goes first while the box disk has
-// [keptFreeFloor] free, then the longest kept. While the disk is short the
-// evictions go first, longest kept, so free space never waits on an ask past
+// [keptFreeFloor] free, then in the evictions' order ([Coordinator.sealOrder]). While the
+// disk is short the evictions go first, so free space never waits on an ask past
 // the one seal running, however many asks come.
 func (c *Coordinator) nextSeal(ctx context.Context) (*sealJob, context.Context) {
 	short := c.diskShort()
@@ -251,13 +279,11 @@ func (c *Coordinator) nextSeal(ctx context.Context) (*sealJob, context.Context) 
 		}
 		return 1
 	}
+	before := sealsBefore(c.kept.unsealed)
 	var next *sealJob
 	for _, job := range c.kept.sealing {
-		if job.cancel != nil {
-			continue
-		}
-		if next == nil || rank(job) < rank(next) ||
-			rank(job) == rank(next) && job.record.KeptAt.Before(next.record.KeptAt) {
+		if job.cancel == nil &&
+			(next == nil || cmp.Or(rank(job)-rank(next), before(job.record, next.record)) < 0) {
 			next = job
 		}
 	}
@@ -410,40 +436,47 @@ func (c *Coordinator) sealKept(ctx, sealCtx context.Context, job *sealJob) {
 // pass asked for here evicts them again, to go ([Coordinator.roomFor]).
 func (c *Coordinator) putOffSeals(ctx context.Context, job *sealJob, out sealOutcome) {
 	c.kept.mu.Lock()
-	var bytes int64
-	var first KeptBox
-	past := SealsPutOff{Since: c.kept.putOff.Since, Why: out.err.Error()}
+	boxes, bytes := c.sealsWaitLocked(job, out.err)
 	for box, j := range c.kept.sealing {
-		if j != job && j.cancel != nil {
-			continue
-		}
-		if j.evicted {
-			if past.Boxes == 0 || j.record.KeptAt.Before(first.KeptAt) {
-				first = j.record
-			}
-			past.Boxes++
-			bytes += j.record.Bytes
-		}
-		if j != job {
+		if j != job && j.cancel == nil {
 			j.outcome = out
 			delete(c.kept.sealing, box)
 			close(j.done)
 		}
 	}
-	if past.Seat = first.Handle; past.Boxes > 0 {
-		if past.Since.IsZero() {
-			past.Since = time.Now()
-		}
-		c.kept.putOff = past
-	}
 	c.kept.mu.Unlock()
 	// ONE LINE A PASS, never one a box.
-	log.WarnContext(ctx, "sandbox_kept_seals_put_off", "boxes_past_budget", past.Boxes, "bytes_past_budget", bytes,
+	log.WarnContext(ctx, "sandbox_kept_seals_put_off", "boxes_past_budget", boxes, "bytes_past_budget", bytes,
 		"sandbox_id", job.record.Box, "error", out.err.Error(), "detail", "what sealing a kept box needs does not "+
 			"answer, so the node's boxes stay kept until a later pass seals them, past the kept-box budget "+
 			"unless kept_boxes_max_bytes sets one")
 	c.KickKeptWatch()
 	c.meterKept(ctx)
+}
+
+// sealsWaitLocked records that job's seal met an outage, for why: the evicted boxes that wait,
+// job's and those no seal has begun of, for the node's alarm ([Coordinator.SealsPutOff]). It
+// says how many and their bytes. Caller holds kept.mu.
+func (c *Coordinator) sealsWaitLocked(job *sealJob, why error) (boxes int, bytes int64) {
+	var first KeptBox
+	for _, j := range c.kept.sealing {
+		if !j.evicted || j != job && j.cancel != nil {
+			continue
+		}
+		if boxes == 0 || j.record.KeptAt.Before(first.KeptAt) {
+			first = j.record
+		}
+		boxes++
+		bytes += j.record.Bytes
+	}
+	if boxes > 0 {
+		since := c.kept.putOff.Since
+		if since.IsZero() {
+			since = time.Now()
+		}
+		c.kept.putOff = SealsPutOff{Boxes: boxes, Seat: first.Handle, Why: why.Error(), Since: since}
+	}
+	return boxes, bytes
 }
 
 // sealBox is [Coordinator.sealKept]'s seal. ONE THAT MEETS AN OUTAGE DELETES NO WORK: the box
@@ -458,7 +491,7 @@ func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) sealOutcome {
 		if ctx.Err() != nil {
 			return out // CUT, which says nothing of what it asked
 		}
-		failing := c.sealMet(tried, outage)
+		failing := c.sealMet(job.record.Box, tried, outage)
 		switch {
 		case errors.Is(out.err, errSealOverran) && c.bytesDue(job):
 			return sealOutcome{loss: executorkeep.BoxEvicted, err: out.err}
@@ -467,6 +500,9 @@ func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) sealOutcome {
 		case failing >= sealTriedFor:
 			return sealOutcome{loss: executorkeep.BoxEvicted, err: out.err}
 		}
+		c.kept.mu.Lock()
+		c.sealsWaitLocked(job, out.err)
+		c.kept.mu.Unlock()
 		again := time.NewTimer(sealTriedEvery)
 		select {
 		case <-again.C:
@@ -688,7 +724,7 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 	if held != nil {
 		return unread("waiting for one of the node's restores", held)
 	}
-	switch err = c.kept.archives.Take(ctx, row, req.Turn.TurnID); {
+	switch err = c.takeSealed(ctx, &row, req.Turn.TurnID); {
 	case errors.Is(err, ErrNoBoxArchive):
 		release()
 		return keptTake{}, false
@@ -698,7 +734,6 @@ func (c *Coordinator) restoreSealed(ctx context.Context, m *Manager, req LaunchR
 		release()
 		return unread("recording that this turn takes it", err)
 	}
-	row.TakenBy = req.Turn.TurnID
 	began := c.now()
 	box, err := c.openRestore(ctx, sealer, req, setup.rest, row)
 	release()

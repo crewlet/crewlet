@@ -194,6 +194,24 @@ func (c *Coordinator) returnSealed(ctx context.Context, req LaunchRequest, row *
 	row.TakenBy = ""
 }
 
+// takeSealed takes row for turn ([BoxArchives.Take]), which holds it from then on. ONE WHOSE
+// ANSWER WAS LOST IS READ BACK: landed, it counts as a try, so a log slow to answer would have
+// the box given up after three launches that never restored it once.
+func (c *Coordinator) takeSealed(ctx context.Context, row *executorkeep.BoxArchiveRow, turn string) error {
+	err := c.kept.archives.Take(ctx, *row, turn)
+	if err != nil && !errors.Is(err, ErrNoBoxArchive) && !errors.Is(err, ErrBoxArchiveTaken) {
+		if now, unread := c.kept.archives.Read(ctx, row.Handle, row.Turn); unread == nil && now.TakenBy == turn {
+			log.InfoContext(ctx, "sandbox_sealed_take_read_back", "turn_id", turn, "sealed_turn", row.Turn,
+				"error", err.Error(), "detail", "the take's answer was lost, and the log holds it")
+			err = nil
+		}
+	}
+	if err == nil {
+		row.TakenBy = turn
+	}
+	return err
+}
+
 // besideSealed starts a new box beside row, tried as often as a box is. One the log still has
 // a turn that is over holding is taken from it first and given straight back. tried is false
 // where the row is gone.
@@ -201,13 +219,12 @@ func (c *Coordinator) besideSealed(ctx context.Context, req LaunchRequest,
 	row executorkeep.BoxArchiveRow) (took keptTake, tried bool) {
 
 	if row.TakenBy != "" {
-		switch err := c.kept.archives.Take(ctx, row, req.Turn.TurnID); {
+		switch err := c.takeSealed(ctx, &row, req.Turn.TurnID); {
 		case errors.Is(err, ErrNoBoxArchive):
 			return keptTake{}, false
 		case err != nil:
 			return c.sealedUnread(ctx, req, row.Turn, fmt.Errorf("recording that this turn takes it: %w", err)), true
 		}
-		row.TakenBy = req.Turn.TurnID
 		c.returnSealed(ctx, req, &row, maxKeptCuts)
 	}
 	return keptTake{reason: executorkeep.BoxUnstartable, besideSealed: &row}, true

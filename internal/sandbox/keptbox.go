@@ -473,6 +473,9 @@ type keptState struct {
 	sealFailed, sealFailing time.Time
 	// putOff is the evicted boxes an outage keeps from being sealed ([Coordinator.SealsPutOff]).
 	putOff SealsPutOff
+	// unsealed is when a seal of each kept box last met an outage, on the same clock: such a
+	// box goes behind the others ([Coordinator.sealOrder]).
+	unsealed map[string]time.Time
 	// seals and restores hold the node's seals and restores at once to what
 	// its memory lines count (boxslots.go): [SealsAtOnce], and
 	// [CoordinatorOptions.Restores] made once, at the first restore.
@@ -824,11 +827,11 @@ func (c *Coordinator) keptBudget() int64 {
 }
 
 // roomFor makes room for need more bytes of kept boxes, evicting the waiting
-// ones longest idle first ([Coordinator.evictKept]) while the node's kept and
-// parked boxes would pass its budget or its box disk has less than
-// [keptFreeFloor] free, and reports whether need fits. need zero is a new box's
-// launch or a park: no keep is asked for, and the budget and the disk are held
-// as they stand. A parked box is never evicted: past the budget alone, every
+// ones longest idle first, those whose seal failed behind the others
+// ([Coordinator.sealOrder]), while the node's kept and parked boxes would pass
+// its budget or its box disk has less than [keptFreeFloor] free, and reports
+// whether need fits. need zero is a new box's launch or a park: no keep is
+// asked for, and the budget and the disk are held as they stand. A parked box is never evicted: past the budget alone, every
 // kept box goes and none is kept. keeper, the budgets and the records are m's.
 func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper, need int64) bool {
 	budget := m.KeptBoxesMaxBytes()
@@ -848,9 +851,14 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 	var total, parked int64
 	if budget > 0 {
 		if parked, err = c.parkedBytes(ctx, records); err != nil {
-			log.WarnContext(ctx, "sandbox_parked_unread", "error", err.Error(),
-				"detail", "the boxes of runs parked or ending could not be counted, so no kept box is evicted this time")
-			return need == 0
+			parked = c.lastParked()
+			log.WarnContext(ctx, "sandbox_parked_unread", "error", err.Error(), "last_bytes", parked,
+				"detail", "the boxes of runs parked or ending could not be counted, so the budget is held by "+
+					"their last count and no box more is kept this time")
+			// THE LAST COUNT IS STILL ABOUT RIGHT: no run parks or ends while its row's store is silent.
+			if need > 0 {
+				return false
+			}
 		}
 	}
 	// ONE EVICTED BEFORE HAS LEFT THE BUDGET, its bytes owed to the disk whether it is
@@ -882,6 +890,7 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 	if !resting {
 		asked = c.sealing()
 	}
+	order := c.sealOrder(records)
 	slices.SortFunc(idle, func(a, b KeptBox) int {
 		if asked[a.Box] != asked[b.Box] {
 			if asked[a.Box] {
@@ -889,7 +898,7 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 			}
 			return 1
 		}
-		return a.KeptAt.Compare(b.KeptAt)
+		return order(a, b)
 	})
 	for _, r := range idle {
 		free, ferr := keeper.FreeBytes()
@@ -1006,6 +1015,16 @@ func (c *Coordinator) parkedBytes(ctx context.Context, records []KeptBox) (int64
 		total += b
 	}
 	return total, nil
+}
+
+// lastParked is what [Coordinator.parkedBytes] counted last, 0 before it ever did.
+func (c *Coordinator) lastParked() (total int64) {
+	c.kept.mu.Lock()
+	defer c.kept.mu.Unlock()
+	for _, b := range c.kept.parked {
+		total += b
+	}
+	return total
 }
 
 // heldToKeep reports whether run is settled and its box, where it may still be
