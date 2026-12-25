@@ -1,0 +1,44 @@
+package iamdomain_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// TWO NODES' POSITIONS ORDER ONLY WITHIN ONE LOG. A log made anew counts from 1
+// again, so a higher number on another log proves nothing about a revocation,
+// except past an operator's reanchor, whose generation makes every position
+// before it stale. A copy that cannot name its log is unknown, never at zero: it
+// covers nothing and nothing covers it, while a copy that has applied nothing of
+// a log it can name is covered by any. Mutation: compare the positions alone and
+// "another log, further on" covers.
+func TestAPositionCoversAnotherOnlyOnOneLog(t *testing.T) {
+	t.Parallel()
+	log, remade := time.Unix(1000, 0).UTC(), time.Unix(2000, 0).UTC()
+	on := func(keyedTo time.Time, generation uint32, seq uint64) iamdomain.Through {
+		return iamdomain.Through{KeyedTo: keyedTo, At: statelog.Position{
+			Stream: iamdomain.Domain{}.Stream().Name, Generation: generation, Seq: seq}}
+	}
+	for name, tc := range map[string]struct {
+		rows, earlier iamdomain.Through
+		want          bool
+	}{
+		"the same position":                       {on(log, 1, 40), on(log, 1, 40), true},
+		"further on":                              {on(log, 1, 41), on(log, 1, 40), true},
+		"one record short":                        {on(log, 1, 39), on(log, 1, 40), false},
+		"another log, further on":                 {on(remade, 1, 900), on(log, 1, 40), false},
+		"past a reanchor, on a log made anew":     {on(remade, 2, 3), on(log, 1, 40), true},
+		"before the reanchor this node was past":  {on(log, 1, 900), on(remade, 2, 3), false},
+		"rows that applied nothing, of one log":   {on(log, 1, 1), on(log, 1, 0), true},
+		"earlier rows whose log is unknown":       {on(log, 1, 41), on(time.Time{}, 0, 0), false},
+		"rows whose own log is unknown":           {on(time.Time{}, 1, 41), on(log, 1, 40), false},
+		"unknown, and a later generation claimed": {on(time.Time{}, 2, 41), on(log, 1, 40), false},
+	} {
+		if got := tc.rows.Covers(tc.earlier); got != tc.want {
+			t.Errorf("%s: covers = %v, want %v", name, got, tc.want)
+		}
+	}
+}

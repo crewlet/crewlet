@@ -1026,7 +1026,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// sign-out does, or it stays live and listed until its deadline with no
 		// browser holding it. ONLY NOW THE NEW ONE IS OPEN: a sign-in that is
 		// refused leaves the browser what it had. Best effort, as a sign-out is.
-		s.endEveryHeld(r)
+		s.endEveryHeld(r, s.replacing)
 	}
 	session.Issue(w, s.boot.API.ExternalBase(), bearer, expires)
 	log.InfoContext(r.Context(), "api_sign_in",

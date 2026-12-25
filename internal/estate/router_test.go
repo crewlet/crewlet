@@ -128,6 +128,10 @@ type fakeNode struct {
 	// runtime is not up.
 	directory IdentityReader
 
+	// ends is the node's identity writer, nil for a node that publishes
+	// nothing.
+	ends IdentityEnder
+
 	// hang, when set, holds every request unanswered until closed: a wedged
 	// node, waited for until the asker's deadline, where a gone node is known
 	// at once to have answered nothing.
@@ -502,7 +506,7 @@ func (f *fakeNode) halves() Backend {
 	f.mu.Unlock()
 	return Backend{
 		Tracker: f, PageWriter: f, Knowledge: f, Backlinks: f, Usage: fakeUsage{f}, Code: half,
-		Identity: f.directory,
+		Identity: f.directory, Ends: f.ends,
 		Writer: func(a Actor) TrackerWriter {
 			f.mu.Lock()
 			f.actors = append(f.actors, a)
@@ -1287,6 +1291,34 @@ func TestProductionsReadAttemptHoldsALinearizableReadsWaits(t *testing.T) {
 	if read := Production().ReadAttempt; read < waits {
 		t.Errorf("production's read attempt is %v, under the %v a linearizable read's waits "+
 			"take at their whole budgets with the reply's margin", read, waits)
+	}
+}
+
+// A CALLER'S CHECK WAITS LESS ON ONE NODE THAN ANOTHER READ, since a person's
+// page waits for it, and never longer than its router's own read attempt.
+func TestACallersCheckWaitsItsOwnShortAttempt(t *testing.T) {
+	t.Parallel()
+	if waits := statelog.ReadBudget + gitlet.ReplyMargin; CallerAttempt < waits || CallerAttempt > 3*time.Second {
+		t.Errorf("a caller's check waits %v on one node, want its waits' whole budgets (%v) and "+
+			"no more than three seconds of a person's time", CallerAttempt, waits)
+	}
+	r := newFleet(t).client
+	args := map[*opSpec]any{
+		opIdentityBinding.spec: bindingArgs{}, opIdentityMachineToken.spec: machineTokenArgs{},
+		opIdentitySession.spec: sessionArgs{}, opIdentitySessionStanding.spec: sessionStandingArgs{},
+	}
+	for spec, a := range args {
+		x, err := exchangesOf(spec, nil, a, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.wholeAttempt(spec, x); got != CallerAttempt {
+			t.Errorf("%s waits %v on one node, want %v", spec.name, got, CallerAttempt)
+		}
+		short := &Router{timing: Timing{ReadAttempt: time.Millisecond}}
+		if got := short.wholeAttempt(spec, x); got != time.Millisecond {
+			t.Errorf("%s waits %v on a router whose reads wait a millisecond", spec.name, got)
+		}
 	}
 }
 

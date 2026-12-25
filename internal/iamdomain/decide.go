@@ -1079,8 +1079,14 @@ type IdentityEdit struct {
 func (w *Writer) Revoke(ctx context.Context, personID, opID, reason string) (
 	statelog.Result, error) {
 
+	ended, err := w.revoke(ctx, personID, opID, reason)
+	return ended.Result, err
+}
+
+// revoke is [Writer.Revoke] with the epoch it moved the person to.
+func (w *Writer) revoke(ctx context.Context, personID, opID, reason string) (Ended, error) {
 	if personID == "" || opID == "" {
-		return statelog.Result{}, errors.New("iamdomain: a revocation needs " +
+		return Ended{}, errors.New("iamdomain: a revocation needs " +
 			"a person and an operation id")
 	}
 	// FORMED INSIDE THE DECIDE, which may rerun on a fresh snapshot, so the
@@ -1089,11 +1095,11 @@ func (w *Writer) Revoke(ctx context.Context, personID, opID, reason string) (
 	rec, err := w.record(PersonSubject(personID), OpRevoke, personID,
 		PeopleScope(personID), nil, reason)
 	if err != nil {
-		return statelog.Result{}, err
+		return Ended{}, err
 	}
+	var current uint64
 	decide := func(tx *sql.Tx) (err error) {
-		current, err := epochOf(ctx, tx, personID)
-		if err != nil {
+		if current, err = epochOf(ctx, tx, personID); err != nil {
 			return err
 		}
 		rec.Mutation, err = EncodeRevocation(Revocation{
@@ -1103,7 +1109,14 @@ func (w *Writer) Revoke(ctx context.Context, personID, opID, reason string) (
 	}
 	result, err := w.publish(ctx,
 		w.request(ctx, &rec, opID, statelog.PatternArbitrated, decide))
-	return result, err
+	ended := Ended{Result: result, Epoch: current + 1}
+	if result.Collapsed {
+		// AN EARLIER ASK'S RECORD LANDED, so this decision's epoch was never
+		// published. The one before it is stated: at most what that record
+		// moved the person to, so no later session is taken for an ended one.
+		ended.Epoch = current
+	}
+	return ended, err
 }
 
 // InvalidateAll ends every session in the company at once, and every machine
@@ -1464,6 +1477,14 @@ var ErrSessionEnded = errors.New("iamdomain: the session has already ended")
 func (w *Writer) CloseSession(ctx context.Context, lineage, person, reason,
 	opID string) (statelog.Result, error) {
 
+	return w.closeSession(ctx, lineage, person, reason, opID, nil)
+}
+
+// closeSession is [Writer.CloseSession]; absent is what a session with no row
+// here is refused with, nil to record its close all the same.
+func (w *Writer) closeSession(ctx context.Context, lineage, person, reason, opID string,
+	absent error) (statelog.Result, error) {
+
 	if lineage == "" || person == "" || opID == "" {
 		return statelog.Result{}, errors.New("iamdomain: closing a session " +
 			"needs a lineage, the person it belongs to and an operation id")
@@ -1485,7 +1506,7 @@ func (w *Writer) CloseSession(ctx context.Context, lineage, person, reason,
 			Scan(&owner, &endedAt)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			return nil
+			return absent
 		case err != nil:
 			return fmt.Errorf("iamdomain: read session %s's owner: %w",
 				lineage, err)

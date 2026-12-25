@@ -154,7 +154,7 @@ func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 	signedIn := s.signer.Clock().Started()
 	expires := signedIn.Deadline(tokenLifetime)
 	opID := sessionOpID(lineage)
-	s.endEveryHeld(r)
+	s.endEveryHeld(r, s.replacing)
 	opened, err := s.behalf(principal).OpenSession(r.Context(), iamdomain.SessionStart{
 		Lineage: lineage.String(), Person: subject,
 		AbsoluteExpiresAt: expires,

@@ -32,6 +32,7 @@ import type {
   SecondFactorEnrolled,
   SecondFactorSeed,
   SessionAnswer,
+  SessionEnd,
   SignedIn,
 } from "./types.ts";
 
@@ -184,11 +185,11 @@ export const auth = {
 
   /**
    * End this browser's session. The engine clears the cookie whatever its
-   * own write did, so an answer at all means this browser holds no session.
+   * own write did, so an answer at all means this browser holds no session;
+   * what it says is whether the session itself is over.
    */
-  logout: async (): Promise<void> => {
-    await rest.post("/auth/logout", {});
-  },
+  logout: async (): Promise<SessionEnd> =>
+    ((await rest.post("/auth/logout", {})) as { session: SessionEnd }).session,
 
   /**
    * End ONE named session of yours — a laptop left signed in somewhere —

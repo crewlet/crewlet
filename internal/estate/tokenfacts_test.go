@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -113,7 +114,7 @@ func TestNoVerifierCrossesTheBroker(t *testing.T) {
 	stored := liveToken()
 
 	presented := presentedToken()
-	row, err := router.Identity().MachineToken(t.Context(), presented)
+	row, err := router.Callers(iamdomain.Through{}).MachineToken(t.Context(), presented)
 	if err != nil {
 		t.Fatalf("machine token: %v", err)
 	}
@@ -130,7 +131,7 @@ func TestNoVerifierCrossesTheBroker(t *testing.T) {
 	// A WRONG SECRET gets no verifier, and is refused as a data node refuses it.
 	wrong := presented
 	wrong.Secret = strings.Repeat("9f", credential.TokenBytes)
-	row, err = router.Identity().MachineToken(t.Context(), wrong)
+	row, err = router.Callers(iamdomain.Through{}).MachineToken(t.Context(), wrong)
 	if err != nil {
 		t.Fatalf("machine token: %v", err)
 	}
@@ -344,12 +345,12 @@ func TestAReplayedTokenAnswerFailsAnotherNonce(t *testing.T) {
 
 	replay := &replayingBroker{q: f.start(t)}
 	router := f.routerOver(t, "git-1", replay)
-	first, err := router.Identity().MachineToken(t.Context(), presented)
+	first, err := router.Callers(iamdomain.Through{}).MachineToken(t.Context(), presented)
 	if err != nil || first.Verifier != stored.Verifier {
 		t.Fatalf("the first question was answered (verifier %q, %v), want the stored "+
 			"verifier confirmed", first.Verifier, err)
 	}
-	second, err := router.Identity().MachineToken(t.Context(), presented)
+	second, err := router.Callers(iamdomain.Through{}).MachineToken(t.Context(), presented)
 	if err != nil {
 		t.Fatalf("the replayed answer: %v", err)
 	}
@@ -396,13 +397,13 @@ func TestAMachineTokenNobodyCanAnswerForIsUnknown(t *testing.T) {
 	git := f.routerOver(t, "git-1", f.start(t))
 
 	node.set(func(n *fakeNode) { n.directory = directory{err: store.ErrNoEstate} })
-	row, err := git.Identity().MachineToken(t.Context(), presentedToken())
+	row, err := git.Callers(iamdomain.Through{}).MachineToken(t.Context(), presentedToken())
 	if !errors.Is(err, store.ErrNoEstate) || !reflect.DeepEqual(row, credential.TokenRow{}) {
 		t.Fatalf("an unreadable directory = (%+v, %v), want its error and no row", row, err)
 	}
 
 	node.set(func(n *fakeNode) { n.directory = nil })
-	_, err = git.Identity().MachineToken(t.Context(), presentedToken())
+	_, err = git.Callers(iamdomain.Through{}).MachineToken(t.Context(), presentedToken())
 	var unserved *ErrUnserved
 	if !errors.As(err, &unserved) || !strings.Contains(unserved.Detail, "no native backend") {
 		t.Fatalf("a node with no directory = %v, want the estate unserved", err)
@@ -419,7 +420,7 @@ func TestAMachineTokenNobodyCanAnswerForIsUnknown(t *testing.T) {
 	}
 
 	local := f.router(t, "data-a", node)
-	row, err = local.Identity().MachineToken(t.Context(), presentedToken())
+	row, err = local.Callers(iamdomain.Through{}).MachineToken(t.Context(), presentedToken())
 	if err != nil || row.Verifier != liveToken().Verifier {
 		t.Fatalf("a data node's own router answered (verifier %q, %v), want the stored "+
 			"verifier confirmed in-process", row.Verifier, err)
