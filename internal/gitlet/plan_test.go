@@ -1492,11 +1492,10 @@ func registeredStatements() map[string]statement {
 		"comments of a change after": {commentsOfAfterSQL, []any{"repo-1-change-000001", "comment-1", "comment-1",
 			3000, 50}, []string{"code_comments_thread_idx (change_id=? AND thread_id>=?)"}},
 		// THE FENCES the applier and a writer read — a node's eviction
-		// window and the readmission that closes one, and the activation
+		// window, and the activation
 		// fence every config-managed record is held to — each a point read
 		// of its key.
 		"eviction":      {evictionSQL, []any{"node-1"}, []string{evictionKey + " (node_id=?)"}},
-		"readmit":       {readmitSQL, []any{1, 1, "node-1", 1}, []string{evictionKey + " (node_id=?)"}},
 		"guard company": {guardCompanySQL, []any{activationID}, []string{activationKey + " (id=?)"}},
 		"fence":         {fenceSQL, []any{activationID}, []string{activationKey + " (id=?)"}},
 		// THE TRIM'S LISTING of who was evicted from the log: every row, in

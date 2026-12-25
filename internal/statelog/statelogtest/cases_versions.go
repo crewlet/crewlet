@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -60,6 +61,35 @@ func stampsBaseRecords(c Candidate) []error {
 	return out
 }
 
+// carrying is [Candidate.Carrying], and for the gates a generation record decides
+// ([statelog.GatesField]) that record itself, as the domain's own encoder writes it.
+func (c Candidate) carrying(field statelog.VersionedField) ([]byte, error) {
+	probe, gated := c.Domain.(statelog.EvictionProbe)
+	if !gated || !decidesGates(field) {
+		return c.Carrying(field)
+	}
+	record, _, err := probe.Generations().GenerationRecord(suiteGeneration(statelog.DecidedGates{Through: []uint32{1}}))
+	return record.Payload, err
+}
+
+// suiteGeneration is what a reanchor into generation 2 that decided gates says.
+func suiteGeneration(gates statelog.DecidedGates) statelog.GenerationFacts {
+	created := time.Unix(1_700_000_000, 0).UTC()
+	return statelog.GenerationFacts{Generation: 2, By: "ops-2", ByKind: "human", OperatorID: "ops-2",
+		Writer: "suite-node-opener", At: created, Gates: gates,
+		Inputs: statelog.ReanchorInputs{StreamCreatedAt: created}}
+}
+
+// carries is whether the candidate has a record carrying each of fields.
+func (c Candidate) carries(fields statelog.RecordFields) bool {
+	return c.Carrying != nil || !slices.ContainsFunc(fields,
+		func(f statelog.VersionedField) bool { return !f.Retired && !decidesGates(f) })
+}
+
+func decidesGates(field statelog.VersionedField) bool {
+	return field.Name == statelog.GatesField("").Name
+}
+
 // stampsCarriedFields: a record carrying a versioned field names it, and names
 // nothing it does not carry: retained by every build that does not read the
 // field, applied by this one. A retired field is carried by no record, so the
@@ -69,7 +99,7 @@ func stampsCarriedFields(c Candidate) []error {
 	fields := c.Domain.RecordFields()
 	var out []error
 	live := slices.ContainsFunc(fields, func(f statelog.VersionedField) bool { return !f.Retired })
-	if live && c.Carrying == nil {
+	if live && !c.carries(fields) {
 		return append(out, fmt.Errorf("%s declares versioned fields and no "+
 			"record carrying one", name))
 	}
@@ -77,7 +107,7 @@ func stampsCarriedFields(c Candidate) []error {
 		if field.Retired {
 			continue
 		}
-		body, err := c.Carrying(field)
+		body, err := c.carrying(field)
 		if err != nil {
 			out = append(out, fmt.Errorf("%s could not encode a record carrying "+
 				"%s: %w", name, field.Name, err))

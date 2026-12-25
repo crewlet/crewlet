@@ -293,39 +293,9 @@ func (a *Applier) applyEviction(ctx context.Context, tx *sql.Tx, at applyContext
 		return 0, fmt.Errorf("doclet: the eviction at %s names no node", at.position)
 	}
 	if e.Readmitted {
-		//nolint:govet // shadow: `x, err := f()` declares x too; see .golangci.yml
-		res, err := tx.ExecContext(ctx, `
-			UPDATE pages_evictions
-			SET readmitted_position = ?, version = ?
-			WHERE node_id = ? AND version < ?`,
-			at.packed, at.packed, e.NodeID, at.packed)
-		if err != nil {
-			return 0, fmt.Errorf("doclet: readmit node %s at %s: %w",
-				e.NodeID, at.position, err)
-		}
-		n, _ := res.RowsAffected()
-		return int(n), nil
+		return evictions.Readmit(ctx, tx, at.position, e.NodeID, at.brokerAt)
 	}
-	// A SECOND EVICTION CLEARS THE READMISSION, which is what makes the
-	// evicted-readmitted-evicted sequence read as three facts rather than
-	// as one window with a hole in it.
-	res, err := tx.ExecContext(ctx, `
-		INSERT INTO pages_evictions
-			(node_id, at, by, from_position, readmitted_position, version)
-		VALUES (?, ?, ?, ?, NULL, ?)
-		ON CONFLICT (node_id) DO UPDATE SET
-			at = excluded.at, by = excluded.by,
-			from_position = excluded.from_position,
-			readmitted_position = NULL,
-			version = excluded.version
-		WHERE excluded.version > pages_evictions.version`,
-		e.NodeID, store.EncodeTime(at.brokerAt), e.EvictedBy, at.packed, at.packed)
-	if err != nil {
-		return 0, fmt.Errorf("doclet: evict node %s at %s: %w",
-			e.NodeID, at.position, err)
-	}
-	n, _ := res.RowsAffected()
-	return int(n), nil
+	return evictions.Evict(ctx, tx, at.position, e.NodeID, e.EvictedBy, at.brokerAt)
 }
 
 // applyGeneration writes a reanchor's audit row.
@@ -356,7 +326,8 @@ func (a *Applier) applyGeneration(ctx context.Context, tx *sql.Tx, at applyConte
 			g.Generation, at.position, err)
 	}
 	n, _ := res.RowsAffected()
-	return int(n), nil
+	carried, err := evictions.Carry(ctx, tx, at.position, g.Gates)
+	return int(n) + carried, err
 }
 
 // applyContainer upserts a space's settings.

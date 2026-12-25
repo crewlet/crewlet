@@ -120,26 +120,19 @@ const reanchorOnOne = "Start every data node first, since what only a stopped on
 const reanchorOwn = "Each data node re-anchors its own copy of this log. Run here "
 
 // rebuiltRemedy is how this node's rows go on where a log was rebuilt under them AND
-// re-anchored by a peer. THE PEER'S EVICTION COMES FROM ELSEWHERE: rows keyed to a deleted
-// stream write none on the new one ([Publisher.checkIdentity]), and the reanchor waits for
-// it ([PermitReanchor]). The peer writes its own, or this node does over empty rows, whose
-// `-wal` goes before the old file comes back: that one may have none to replace it with.
-const rebuiltRemedy = "To go on with this node's rows instead, which gives up what only the peer's hold, evict " +
-	"every node that stands at the new generation, then re-anchor here every log this node refuses. This node " +
-	"can't evict one over these rows, which are keyed to a stream that was deleted. If a peer still runs, evict " +
-	"it there (`crewlet retention evict <peer> -confirm <peer> -force`) and stop it. If it's gone for good, " +
-	evictFromEmpty
-
-// evictFromEmpty is how a node whose rows are of a deleted stream evicts a peer that is gone.
-const evictFromEmpty = "stop this node, " + MoveAside + " and start it. Evict the peer from here and stop this " +
-	"node. Remove the new database and its `-wal`, put back what was moved aside, and start it"
+// re-anchored by a peer. The reanchor waits for the peer's eviction ([PermitReanchor]),
+// which this node writes itself ([Publisher.gateRebuilt]).
+const rebuiltRemedy = "To go on with this node's rows instead, which gives up what only the peer's hold, stop " +
+	"every node that stands at the new generation and evict it here (`crewlet retention evict <peer> -confirm " +
+	"<peer>`). Then re-anchor here every log this node refuses"
 
 // undecidedWhat and keepPeers open the two undecided stops: what happened, and how
 // to choose the peer's rows, which is the same over a rebuilt log.
 const undecidedWhat = "a peer re-anchored the log past this node's rows, and this node does not adopt that " +
 	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which no other node is known to hold and nobody has given up{besides}"
 const keepPeers = "Decide whose rows go on. To keep the peer's, re-anchor there every other log this node " +
-	"names. Where the peer has nothing to re-anchor or has done it already, stop this node. Then " + EvictOrMoveAside + ". "
+	"names. Where the peer has nothing to re-anchor or has done it already, stop this node. Then " +
+	EvictOrMoveAside + ". An eviction that only this node's rows hold has to be made again then. "
 
 // EvictOrMoveAside is how a stopped node comes to adopt over rows it keeps. ONLY AN
 // ADOPTION saves the usage days that no other node holds; a file moved aside takes them along.

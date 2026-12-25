@@ -1,0 +1,18 @@
+-- The rows name every eviction, readmission and generation record they read for good.
+--
+-- # What was missing
+--
+-- The sweep removes a record's name once the trim has passed it (0248), and whether these rows
+-- had read a gate below the oldest name left was then told by the broker's instant. A log comes
+-- back from a copy older than the last trim, or is deleted and built again, whose sequences then
+-- lie below names of the deleted one. Where the broker's clock is behind too, an eviction
+-- answered as applied looked read, and counted for nobody.
+--
+-- # The shape
+--
+-- gate is 1 for such a record, and the sweep leaves it. WHAT BOUNDS IT: what operators evicted,
+-- readmitted and re-anchored, one record an act.
+--
+-- A row from before this column says 0, NOT KNOWN TO BE A GATE, and goes as it did. A gate whose
+-- name is gone counts as unread, and the log answers for it.
+ALTER TABLE statelog_consumed ADD COLUMN gate INTEGER NOT NULL DEFAULT 0;

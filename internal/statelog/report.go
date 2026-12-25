@@ -502,12 +502,14 @@ const (
 	GenerationLeft GenerationState = "left"
 
 	// GenerationAhead — the node's position is from a generation above the
-	// one this node runs the domain at: the fleet has re-anchored past the
-	// node answering, whose own row is the stale one.
+	// one this node runs the domain at, or on the stream the log is now while
+	// this node's rows are of a deleted one: the fleet has gone past the node
+	// answering, whose own row is the stale one.
 	GenerationAhead GenerationState = "ahead"
 
-	// GenerationUnknown — the domain is not one the answering node runs,
-	// so there is no generation to compare against.
+	// GenerationUnknown — the domain is not one the answering node runs, so
+	// there is no generation to compare against, or the log couldn't be read
+	// and the position is of another stream than this node's.
 	GenerationUnknown GenerationState = "unknown"
 )
 
@@ -635,9 +637,11 @@ type DomainInputs struct {
 	// where that is unknown: how long one no backup covers has gone without.
 	CreatedAt time.Time
 
-	// Rebuilt is that this node's own rows are of a stream the log had before it was
-	// built again, so CreatedAt is that one's and no peer's row is judged by it.
-	Rebuilt bool
+	// LiveCreatedAt is when the stream was made that the log is now, read with LastSeq and
+	// zero where that couldn't be: what each node's row is judged by. Rebuilt is that this
+	// node's own rows are of a stream the log had before, whose instant CreatedAt then is.
+	LiveCreatedAt time.Time
+	Rebuilt       bool
 
 	// SnapshotSkip is this node's snapshot loop's own reason for taking
 	// none, empty when it is taking them.
@@ -1028,8 +1032,10 @@ func (in ReportInputs) nodes() []NodeReport {
 	readable := make(map[string]bool, len(in.Domains))
 	generation := make(map[string]uint32, len(in.Domains))
 	created := make(map[string]time.Time, len(in.Domains))
+	rebuilt := make(map[string]bool, len(in.Domains))
 	for _, d := range in.Domains {
-		if !d.Rebuilt {
+		created[d.Domain], rebuilt[d.Domain] = d.LiveCreatedAt, d.Rebuilt
+		if d.LiveCreatedAt.IsZero() {
 			created[d.Domain] = d.CreatedAt
 		}
 		lastSeq[d.Domain], readable[d.Domain] = d.LastSeq, d.StreamReadable
@@ -1052,13 +1058,19 @@ func (in ReportInputs) nodes() []NodeReport {
 					CheckpointStoredAt: d.CheckpointStoredAt.UTC(),
 				}
 				// The generation first: it decides whether the sequence
-				// compares with the log's at all.
+				// compares with the log's at all. THE STREAM BEFORE THE NUMBER, which
+				// starts again on a new one: an operator reads here who still stands
+				// on it. With the log unread, nobody can tell which of two is newer.
 				current, runs := generation[name]
+				another := IdentityOf(d.StreamCreatedAt, created[name], true) == StreamRecreated
 				switch {
-				case !runs:
+				case !runs, another && !readable[name]:
 					nd.GenerationState = GenerationUnknown
-				case d.Generation < current,
-					IdentityOf(d.StreamCreatedAt, created[name], true) == StreamRecreated:
+				case another:
+					nd.GenerationState = GenerationLeft
+				case rebuilt[name]:
+					nd.GenerationState = GenerationAhead
+				case d.Generation < current:
 					nd.GenerationState = GenerationLeft
 				case d.Generation > current:
 					nd.GenerationState = GenerationAhead

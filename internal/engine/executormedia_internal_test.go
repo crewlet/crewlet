@@ -834,7 +834,7 @@ func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
 		t.Fatalf("evict %s: %v (%+v)", away, err, res)
 	}
 	waitUntil(t, 20*time.Second, "the executor log to hold the tombstone", func() bool {
-		tombs, _ := logTombstones(t.Context(), e.backends.Store, executordomain.Domain{}, 0)
+		tombs, _ := logTombstones(t.Context(), e.backends.Store, executordomain.Domain{}, nil, 0)
 		return slices.ContainsFunc(tombs, func(tomb statelog.Tombstone) bool { return tomb.NodeID == away })
 	})
 

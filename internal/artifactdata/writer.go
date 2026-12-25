@@ -920,7 +920,7 @@ func (w *Writer) gateNode(ctx context.Context, by iam.Actor, opID, node string, 
 		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return w.decision(stamp, c, subject, OpEviction, opID, Eviction{
 				NodeID: node, EvictedBy: by.Name, EvictedAt: at,
-				Readmitted: readmit,
+				Readmitted: readmit, Stands: stamp.Stands,
 			})
 		},
 	})

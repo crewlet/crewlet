@@ -62,10 +62,10 @@ func StopsANumberedBuild(c Candidate) error {
 		if field.Retired {
 			continue
 		}
-		if c.Carrying == nil {
+		if !c.carries(statelog.RecordFields{field}) {
 			return fmt.Errorf("%s declares versioned fields and no record carrying one", name)
 		}
-		body, err := c.Carrying(field)
+		body, err := c.carrying(field)
 		add("a record carrying "+field.Name, body, err)
 	}
 	if c.EncodeGate != nil {

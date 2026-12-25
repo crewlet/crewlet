@@ -134,21 +134,24 @@ func (Domain) EvictionSubject(node string) statelog.Subject {
 
 // Evicts decodes one record from a node's eviction subject: true for an
 // eviction, false for the readmission that inverts one.
-func (Domain) Evicts(payload []byte) (bool, error) {
+func (Domain) Evicts(payload []byte) (statelog.NodeGate, error) {
 	record, err := Decode(payload)
 	if err != nil {
-		return false, fmt.Errorf("worklet: decode a record from an eviction subject: %w", err)
+		return statelog.NodeGate{}, fmt.Errorf("worklet: decode a record from an eviction subject: %w", err)
 	}
 	if record.Subject.Kind != KindEviction {
-		return false, fmt.Errorf("worklet: the record on an eviction subject is a %s",
+		return statelog.NodeGate{}, fmt.Errorf("worklet: the record on an eviction subject is a %s",
 			record.Subject.Kind)
 	}
 	var eviction Eviction
 	if err := decodePayload(record.Mutation, &eviction); err != nil {
-		return false, fmt.Errorf("worklet: decode the eviction: %w", err)
+		return statelog.NodeGate{}, fmt.Errorf("worklet: decode the eviction: %w", err)
 	}
-	return !eviction.Readmitted, nil
+	return statelog.NodeGate{By: eviction.EvictedBy, Evicts: !eviction.Readmitted, Stands: eviction.Stands}, nil
 }
+
+// Generations is this log's reanchor record.
+func (Domain) Generations() statelog.GenerationEncoder { return GenerationRecord{} }
 
 // Tables is every durable table this domain writes, with its class.
 //

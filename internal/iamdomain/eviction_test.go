@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 )
 
 // A NODE'S EVICTION IS WRITTEN ON THIS LOG, BY THE DEPLOYMENT, AT ITS OWN
@@ -114,8 +115,8 @@ func standingOf(t *testing.T, rig *writeRig, node string) statelog.EvictionRow {
 // contract.
 func evictedOnLog(t *testing.T, rig *writeRig, node string) (bool, bool) {
 	t.Helper()
-	evicted, found, err := statelog.EvictedOnLog(t.Context(), iamdomain.Domain{},
-		iamdomain.Domain{}.Stream(), statelog.StandingOf(rig.log, rig.verifier), node)
+	evicted, found, err := statelogtest.OnLog(t.Context(), iamdomain.Domain{},
+		statelog.StandingOf(rig.log, rig.verifier), node)
 	if err != nil {
 		t.Fatalf("read %s's standing off the log: %v", node, err)
 	}

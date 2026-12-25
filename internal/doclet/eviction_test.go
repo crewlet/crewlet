@@ -5,6 +5,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 )
 
 // AN EVICTION IS WRITTEN TO THIS LOG BY ITS OWN STORE, AND READ BACK FROM THIS
@@ -35,15 +36,15 @@ func TestAnEvictionIsWrittenToThisLogAndReadBackFromIt(t *testing.T) {
 		}
 		return statelog.EvictionRow{}, false
 	}
-	// AND THE SAME STANDING READ OFF THE LOG ITSELF ([statelog.EvictedOnLog]),
+	// AND THE SAME STANDING READ OFF THE LOG ITSELF ([statelog.Standings]),
 	// which is how a node a peer re-anchored past sees an eviction its
 	// stopped applier never reaches — through the VERIFIED log, because what
 	// the broker holds at that sequence is the signed frame and the probe
 	// decodes a body.
 	onLog := func(want bool) {
 		t.Helper()
-		evicted, found, err := statelog.EvictedOnLog(t.Context(), doclet.Domain{},
-			doclet.Domain{}.Stream(), statelog.StandingOf(r.log, r.verifier), "node-b")
+		evicted, found, err := statelogtest.OnLog(t.Context(), doclet.Domain{},
+			statelog.StandingOf(r.log, r.verifier), "node-b")
 		if err != nil || !found || evicted != want {
 			t.Fatalf("node-b's standing read off the log = evicted %v, found %v (%v), "+
 				"want evicted %v", evicted, found, err, want)

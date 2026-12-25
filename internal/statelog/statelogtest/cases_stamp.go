@@ -98,7 +98,7 @@ func Stamped(t *testing.T, new Factory) error {
 		NodeID:     SuiteWriter,
 		Generation: func() uint32 { return SuiteGeneration },
 		// Read back through the verifier: the log holds signed frames.
-		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Standings: log, Peers: NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
 		// Under test is what the decision writes, not the log's room.
 		Admission: admissionFor(t, c),
 	}
@@ -242,7 +242,7 @@ func (suiteWaiter) StreamIdentity() error                                { retur
 func (suiteWaiter) Truncated() error                                     { return nil }
 
 // Voided voids nothing: no reanchor places a rule on the suite's log.
-func (suiteWaiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (suiteWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 func (suiteWaiter) WaitApplied(context.Context, statelog.ScopeSet, statelog.Position) error {
 	return errNoApplier

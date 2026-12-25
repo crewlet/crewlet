@@ -46,6 +46,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Look.FixDigest", Op: string(OpLook), Path: []string{"mutation", "fix_digest"}},
 	{Name: "Look.EffectDueAt", Op: string(OpLook), Path: []string{"mutation", "effect_due_at"}},
 	{Name: "Look.Fixes", Op: string(OpLook), Path: []string{"mutation", "fixes"}},
+	statelog.GatesField(string(OpGeneration)),
 }
 
 // OpKind is what a record does.

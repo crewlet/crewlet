@@ -242,6 +242,9 @@ type stateLog struct {
 	// the runners and write of the row must not interleave with another's.
 	publishing sync.Mutex
 
+	// goneWalks is how far each log was read for an evicted peer's records.
+	goneWalks statelog.GoneWalks
+
 	// clock is the engine's measure of this node's clock against the fleet's,
 	// which every publish records (fleetclock.go) under publishing.
 	clock *fleetClock
@@ -1097,9 +1100,9 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		// whose signature the probe would read as an unreadable eviction.
 		NodeID: s.nodeID,
 		Evicted: func(ctx context.Context, node string) (bool, error) {
-			evicted, readErr := s.evictedOn(ctx, domain, spec,
-				statelog.StandingOf(appendTo, verifier), []string{node})
-			return evicted[node], readErr
+			gone, readErr := s.goneOn(ctx, domain, spec,
+				statelog.StandingOf(appendTo, verifier), []string{node}, false, 0)
+			return gone[node], readErr
 		},
 		// The usage rows the log lost, kept before the first record can replace them.
 		Before: s.before(domain),
@@ -1236,7 +1239,9 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 		Waiter: runner, NodeID: s.nodeID,
 		// The same log read by position through its verifier: decoding the
 		// raw frame would read every record as nobody's.
-		Records: statelog.VerifiedLog{Log: appendTo, Verifier: verifier},
+		Records:   statelog.VerifiedLog{Log: appendTo, Verifier: verifier},
+		Standings: appendTo,
+		Peers:     s.standsOn(domain),
 		// The rules its reanchors void records by, the runner's own, so a
 		// write they dropped is refused under them.
 		Voids: runner,

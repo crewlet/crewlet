@@ -12,13 +12,15 @@ import (
 )
 
 // versionedFields is every field a datastore record has gained since the base
-// format, which is every one this build reads. EMPTY.
+// format, which is every one this build reads.
 //
 // The table also pins the RULES: two builds judging one record differently
 // would give it two verdicts and their copies would part, so a change to how
 // a record is judged (a new column type, op or predicate) is a field the record
 // carries and a row here, and a build without the row retains the record.
-var versionedFields = statelog.RecordFields{}
+var versionedFields = statelog.RecordFields{
+	statelog.GatesField(string(OpGeneration)),
+}
 
 // OpKind is what a record does.
 type OpKind string

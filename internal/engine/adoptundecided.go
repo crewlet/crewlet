@@ -215,12 +215,12 @@ func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jet
 	if err != nil || out {
 		return nil, err
 	}
-	writers, err := statelog.DecidedBy(ctx, domain, spec, enc, standing, s.nodeID, cp, newest, fleet)
+	writers, err := statelog.DecidedBy(ctx, domain, spec, enc, standing, s.nodeID, cp, newest)
 	if err != nil {
 		return nil, err
 	}
 	// A record of a node since evicted decides nothing: its generation is abandoned.
-	evicted, err := s.evictedOn(ctx, domain, spec, standing, writers)
+	evicted, err := s.goneOn(ctx, domain, spec, standing, writers, false, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +249,11 @@ func (s *stateLog) evictedForGood(ctx context.Context, domain statelog.Domain, s
 	if err != nil || !evicted[s.nodeID] {
 		return false, err
 	}
-	at, err := statelog.EvictionInForce(ctx, domain, spec, standing, s.nodeID)
+	standings, err := statelog.NewStandings(ctx, domain, spec, standing, s.estate().Reader())
+	if err != nil {
+		return false, err
+	}
+	at, err := standings.EvictedAt(ctx, s.nodeID)
 	if err != nil || at.IsZero() {
 		// The rows alone know of it, and of no readmission.
 		return err == nil, err

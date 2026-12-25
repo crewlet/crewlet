@@ -132,6 +132,10 @@ func TestAConsumersReadOfAnUnreadableRecordFails(t *testing.T) {
 			found, err := copies.next(t.Context(), at)
 			return found.held, err
 		},
+		"as the first on its subject from there": func() (bool, error) {
+			found, err := copies.nextOn(t.Context(), "crewlet.probe.log.object.b", at)
+			return found.held, err
+		},
 		"as the oldest since an instant": func() (bool, error) {
 			oldest, err := copies.since(t.Context(), time.Unix(1, 0))
 			return oldest.Seq > 0, err
