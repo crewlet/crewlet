@@ -333,6 +333,9 @@ func TestTheRowOfAnswersIsOnePulls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("send a pull that stands: %v", err)
 	}
+	// THE BROKER TAKES A PULL IN AFTER IT WAS SENT, so on a busy machine questions asked
+	// right behind it find none.
+	awaitConsumer(t, q, topic, group, "the pull to be open", pullOpen)
 	lost := asking()
 	for question := 1; question <= heldByNone+1; question++ {
 		if why := lost(t.Context()); why != "" {

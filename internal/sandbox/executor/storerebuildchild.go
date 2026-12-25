@@ -99,6 +99,12 @@ type storeRebuildLimits struct {
 // build's rebuild is given ([raceBuild] has the measurement).
 const storeRebuildRaceFactor = 2
 
+// storeRebuildRaceStepBytes is what a race build's rebuild is given beside the
+// factor: the shadow the detector maps in one piece, twice an arena's size, for
+// each 64 MiB arena the Go heap grows by. A small store's own share is one arena
+// and little else, which the factor alone leaves no room for that shadow beside.
+const storeRebuildRaceStepBytes = 128 << 20
+
 // storeRebuildLimitsOf is the limits of the rebuild of a store and its log of
 // n bytes: the room its copy may take (executorkeep.StoreCopyBytes) and the
 // data the node's rebuild room reserved for it

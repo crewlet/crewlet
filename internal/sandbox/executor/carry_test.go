@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -74,20 +73,7 @@ func runToEnd(t *testing.T, runner *executor.Runner, box sandbox.Sandbox,
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		state, err := runner.Poll(t.Context(), box, handle)
-		if err != nil {
-			t.Fatalf("Poll: %v", err)
-		}
-		if state.Over() {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the run never finished")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	awaitEnd(t, runner, box, handle)
 	res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
 	if err != nil {
 		t.Fatalf("Collect: %v", err)

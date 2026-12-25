@@ -414,10 +414,7 @@ func TestALogWhoseRecordsWereReplacedIsBackedUp(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
 	spec := usage.Domain{}.Stream()
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
+	js := backup.SetupClient(t, nc)
 	if _, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: spec.Name, Subjects: spec.Subjects,
 		Storage: jetstream.FileStorage, MaxMsgsPerSubject: 1}); err != nil {
 		t.Fatalf("create the usage log: %v", err)
@@ -519,10 +516,7 @@ func TestTheBackupAgeIsReadFromTheNewestManifest(t *testing.T) {
 // does when every counted node has committed past it.
 func trimTo(t *testing.T, nc *nats.Conn, name string, seq uint64) {
 	t.Helper()
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
+	js := backup.SetupClient(t, nc)
 	stream, err := js.Stream(t.Context(), name)
 	if err != nil {
 		t.Fatalf("open %s: %v", name, err)
