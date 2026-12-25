@@ -61,13 +61,9 @@ func OpenCoordination(ctx context.Context, cfg Config) (*Coordination, error) {
 		return nil, fmt.Errorf("start embedded nats: %w", err)
 	}
 	c := &Coordination{owned: e, api: cfg.API(), where: "this node's broker on " + cfg.StoreDir}
-	if c.conn, err = e.connect(watched{}, e.auth.engine); err != nil {
+	if err := c.connect(); err != nil {
 		c.Close()
-		return nil, fmt.Errorf("connect nats: %w", err)
-	}
-	if c.js, err = cfg.API().Client(c.conn); err != nil {
-		c.Close()
-		return nil, fmt.Errorf("open jetstream: %w", err)
+		return nil, err
 	}
 	// THE SAME WAITS A QUEUE MAKES: a request sent before a leaf's link is
 	// up, or before the metadata group has a leader, is dropped rather than
@@ -97,8 +93,18 @@ func OpenRestore(ctx context.Context, cfg Config) (*Coordination, error) {
 	return OpenCoordination(ctx, cfg)
 }
 
-// JetStream is the client the coordination store is built over, in the API
-// the broker speaks ([Config.API]).
+// connect opens the connection to the broker this started, and the client over it.
+func (c *Coordination) connect() (err error) {
+	if c.conn, err = c.owned.connect(watched{}, c.owned.auth.engine); err != nil {
+		return fmt.Errorf("connect nats: %w", err)
+	}
+	if c.js, err = c.api.Client(c.conn); err != nil {
+		return fmt.Errorf("open jetstream: %w", err)
+	}
+	return nil
+}
+
+// JetStream is the client the coordination store is built over ([Coordination.API]).
 func (c *Coordination) JetStream() jetstream.JetStream { return c.js }
 
 // Conn is the connection the client rides, and API the JetStream API it
@@ -110,7 +116,7 @@ func (c *Coordination) Conn() *nats.Conn { return c.conn }
 // than starting this node's own.
 func (c *Coordination) External() bool { return c.owned == nil }
 
-// API is the JetStream API the broker serves ([Config.API]).
+// API is the JetStream API this addresses the broker's by.
 func (c *Coordination) API() jsapi.API { return c.api }
 
 // Where names the broker this reached: the external broker's addresses (never

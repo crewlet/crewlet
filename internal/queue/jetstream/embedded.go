@@ -500,7 +500,7 @@ func (e *embeddedServer) routePeers() []string {
 	}
 	seen := map[string]struct{}{}
 	for _, r := range rz.Routes {
-		if r.RemoteName != "" {
+		if r.RemoteName != "" && !strings.Contains(r.RemoteName, guestMark) {
 			seen[r.RemoteName] = struct{}{}
 		}
 	}
@@ -1382,28 +1382,17 @@ func (e *embeddedServer) awaitLeaseLink(ctx context.Context, js jetstream.JetStr
 // other. Bounded as a clustered member's wait ([clusterReadyTimeout]), since
 // the far side is a cluster ([Config.Clustered]).
 func (e *embeddedServer) awaitLinked(ctx context.Context, js jetstream.JetStream, account, which string) error {
-	r := e.readiness()
-	deadline := time.Now().Add(r.timeout)
-	var last error
-	for time.Now().Before(deadline) {
-		if e.linked(account) {
-			askCtx, cancel := context.WithTimeout(ctx, r.ask)
-			//metaterm:bound a readiness poll, each ask clusterReadyAsk (a read's term) inside its timeout
-			_, last = js.AccountInfo(askCtx)
-			cancel()
-			if last == nil {
-				return nil
-			}
-		}
-		select {
-		case <-ctx.Done():
-			// The caller's deadline says nothing about the link (absent or
-			// not formed YET), so no setting is named.
-			return fmt.Errorf("waiting for leaf %q's %slink (account %s) to reach the "+
-				"fleet: %w", e.ns.Name(), which, account, ctx.Err())
-		case <-time.After(r.poll):
-		}
+	answered, last := e.awaitAnswer(ctx, js, func() bool { return e.linked(account) })
+	switch {
+	case answered:
+		return nil
+	case ctx.Err() != nil:
+		// The caller's deadline says nothing about the link (absent or
+		// not formed YET), so no setting is named.
+		return fmt.Errorf("waiting for leaf %q's %slink (account %s) to reach the "+
+			"fleet: %w", e.ns.Name(), which, account, ctx.Err())
 	}
+	timeout := e.readiness().timeout
 	if !e.linked(account) {
 		// The key is named: a refusing member looks like an absent one from
 		// here, and only the members' broker_peer_refused lines say which.
@@ -1412,10 +1401,39 @@ func (e *embeddedServer) awaitLinked(ctx context.Context, js jetstream.JetStream
 			"stream.leaf.port, a firewall is between them, or every member "+
 			"refused this node's key (it presents secrets.keys id %q; see "+
 			"broker_peer_refused on the members)",
-			e.ns.Name(), which, account, r.timeout, e.presentedKey())
+			e.ns.Name(), which, account, timeout, e.presentedKey())
 	}
 	return fmt.Errorf("leaf %q's %slink (account %s) is up but the fleet's JetStream did "+
-		"not answer across it within %s: %w", e.ns.Name(), which, account, r.timeout, last)
+		"not answer across it within %s: %w", e.ns.Name(), which, account, timeout, last)
+}
+
+// awaitAnswer asks the fleet's JetStream over js until it answers, at each look that finds
+// a way to it, for as long as this broker waits for the fleet ([readiness]) and ctx lasts.
+// last is why the last ask went without an answer, nil where nothing could be asked. An ask
+// that ctx cuts short says nothing of the fleet, so it stands for none.
+func (e *embeddedServer) awaitAnswer(ctx context.Context, js jetstream.JetStream, reached func() bool) (answered bool, last error) {
+	r := e.readiness()
+	deadline := time.Now().Add(r.timeout)
+	for time.Now().Before(deadline) {
+		if reached() {
+			askCtx, cancel := context.WithTimeout(ctx, r.ask)
+			//metaterm:bound a readiness poll, each ask clusterReadyAsk (a read's term) inside its timeout
+			_, err := js.AccountInfo(askCtx)
+			cancel()
+			if err == nil {
+				return true, nil
+			}
+			if ctx.Err() == nil {
+				last = err
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return false, last
+		case <-time.After(r.poll):
+		}
+	}
+	return false, last
 }
 
 // linked reports whether this leaf's link in account is up: the leaf holds a
