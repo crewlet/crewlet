@@ -590,6 +590,12 @@ func TestAResumeOnlyAnOperatorClearsIsRaisedWhileTheRunWaits(t *testing.T) {
 		if err := attempt(t, rig); err == nil {
 			t.Fatal("the premise: the attempt on a full disk is handed back")
 		}
+		// THE RECOVERY MAKES THE JOB'S NEXT ATTEMPT ITSELF, in the background:
+		// kept from failing until the count is read, or it would be this
+		// holding's own.
+		read := make(chan struct{})
+		t.Cleanup(func() { close(read) })
+		rig.resumer.during = func(context.Context, PendingRun) { <-read }
 		live := t.Context()
 		if err := rig.recoverSeat(live, "node-a:2", rigLease.Epoch+1); err != nil {
 			t.Fatalf("taking the seat back: %v", err)
@@ -613,7 +619,8 @@ func TestAResumeOnlyAnOperatorClearsIsRaisedWhileTheRunWaits(t *testing.T) {
 		if err := rig.recoverSeat(live, "node-a:2", rigLease.Epoch+1); err != nil {
 			t.Fatalf("taking the seat back: %v", err)
 		}
-		spentByAFailedResume(t, attempt(t, rig))
+		// The recovery makes the job's next attempt itself, in the background.
+		rig.coordinator.inflight.Wait()
 		blockedFor(t, rig, ResumesBlocked{Runs: 1, Seat: "swe", Kind: "disk_full", Since: again})
 	})
 	t.Run("a failure of the node's a wait clears", func(t *testing.T) {
