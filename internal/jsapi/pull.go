@@ -84,6 +84,23 @@ func PullStatus(msg *nats.Msg) (string, error) {
 // nothing (`404`).
 func NothingWaited(status string) bool { return status == statusTimeout || status == statusNoMsgs }
 
+// HeldNothing reports a status in which the consumer's leader says it had nothing due
+// for the pull: its wait ran out, or a no-wait one found none. NARROWER THAN
+// [NothingWaited]: a `408` also refuses a pull that others stand ahead of ("Requests
+// Pending"), which says nothing of the mail. A consumer at its bound of unacknowledged
+// messages says it truthfully: what is due again goes out ahead of that bound
+// (nats-server v2.15.4, consumer.go's getNextMsg).
+func HeldNothing(msg *nats.Msg) bool {
+	description := msg.Header.Get(descriptionHeader)
+	switch msg.Header.Get(statusHeader) {
+	case statusNoMsgs:
+		return description == "No Messages"
+	case statusTimeout:
+		return description == "Request Timeout"
+	}
+	return false
+}
+
 // pastMaxBytes reports a status that ended a pull because the next record
 // would pass the pull's byte bound — the `409` whose text says so, which the
 // server sends in place of that record rather than deliver it (nats-server

@@ -29,6 +29,12 @@ type mail interface {
 	NakWithDelay(delay time.Duration) error
 	InProgress() error
 	Term() error
+	// NakAgain is Nak for a delivery already handed back, which the broker never
+	// took (lostreturn.go).
+	NakAgain() error
+	// CameAgain ends what is still open of its hand-back, a newer delivery of the
+	// message having come.
+	CameAgain()
 }
 
 // mailbox is one consumer an attachment reads: a standing pull its queue lends
@@ -43,6 +49,11 @@ type mailbox interface {
 	// left to deliver, on time or late ([puller.emptiedAfter]).
 	asked() uint64
 	emptiedAfter(asked uint64) bool
+	// emptySince is when the newest request was sent that the broker answered
+	// with nothing to deliver, zero for none ([puller.emptySince]).
+	emptySince() time.Time
+	// consumer is the durable name of the consumer it reads.
+	consumer() string
 	// late is what earlier requests delivered and no take returned, taken
 	// out; held is the same, left in.
 	late() []mail
@@ -95,7 +106,11 @@ func (m inboxMail) settle(body []byte) error {
 	return m.msg.answered.first(func(until time.Time) error { return m.answers.settle(m.key, until, m.msg.Reply, body) })
 }
 
-func (m inboxMail) NakWithDelay(delay time.Duration) error { return m.handBack(nakAfter(delay)) }
+func (m inboxMail) NakWithDelay(delay time.Duration) error {
+	return m.msg.answered.first(func(until time.Time) error {
+		return m.answers.handBackAfter(m.key, until, m.msg.Reply, delay)
+	})
+}
 
 func (m inboxMail) handBack(bodies ...[]byte) error {
 	return m.msg.answered.first(func(until time.Time) error { return m.answers.handBack(m.key, until, m.msg.Reply, bodies...) })
@@ -119,6 +134,16 @@ const handBackKept = time.Second
 // it take the bare one back. After a restart, mail never delivered may go out
 // ahead until the broker has looked over what it restored.
 func (m inboxMail) Nak() error { return m.handBack(nakAfter(handBackKept), server.AckNak) }
+
+func (m inboxMail) NakAgain() error {
+	m.msg.answered.mu.Lock()
+	until := m.msg.answered.until
+	m.msg.answered.mu.Unlock()
+	m.CameAgain()
+	return m.answers.handBack(m.key, until, m.msg.Reply, nakAfter(handBackKept), server.AckNak)
+}
+
+func (m inboxMail) CameAgain() { m.answers.superseded(m.msg.Reply) }
 
 // standingMailbox is a standing pull q lent an attachment.
 type standingMailbox struct {
@@ -146,6 +171,8 @@ func (b standingMailbox) take(ctx context.Context, n int, wait time.Duration) ([
 
 func (b standingMailbox) asked() uint64                  { return b.p.asked() }
 func (b standingMailbox) emptiedAfter(asked uint64) bool { return b.p.emptiedAfter(asked) }
+func (b standingMailbox) emptySince() time.Time          { return b.p.emptySince() }
+func (b standingMailbox) consumer() string               { return b.p.key.consumer }
 func (b standingMailbox) late() []mail                   { return b.mails(b.p.drained()) }
 func (b standingMailbox) held() []mail                   { return b.mails(b.p.held()) }
 func (b standingMailbox) again(seq uint64) []mail        { return b.mails(b.p.drainedOf(seq)) }

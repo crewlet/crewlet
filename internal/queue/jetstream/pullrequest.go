@@ -101,6 +101,9 @@ type puller struct {
 	// with nothing left to deliver it, on time or after a fetch presumed it
 	// gone ([puller.emptiedAfter]).
 	emptied uint64
+	// empty is when the newest request was sent the broker answered as
+	// [jsapi.HeldNothing] has it ([puller.emptySince]).
+	empty time.Time
 	// failure is a status that ended a request as a failure, for the next
 	// fetch to report, dropping what the buffer held.
 	failure error
@@ -152,6 +155,7 @@ type standingRequest struct {
 	bytesLeft int
 	bounded   bool
 	until     time.Time
+	sent      time.Time
 }
 
 // newPuller subscribes the standing inbox of one consumer.
@@ -353,7 +357,7 @@ func (p *puller) request(batch, maxBytes int, wait time.Duration) (*standingRequ
 	p.lastSent = time.Now()
 	r := &standingRequest{
 		reply: reply, batch: batch, bytesLeft: maxBytes, bounded: maxBytes > 0,
-		until: p.lastSent.Add(max(wait, 0) + pullGrace),
+		until: p.lastSent.Add(max(wait, 0) + pullGrace), sent: p.lastSent,
 	}
 	p.requests = append(p.requests, r)
 	return r, nil
@@ -429,6 +433,9 @@ func (p *puller) deliver(delivered *nats.Msg) {
 		// (TestAPullHonoursBothOfItsBounds).
 		for i, r := range p.requests {
 			if r.reply == msg.Subject {
+				if jsapi.HeldNothing(delivered) {
+					p.empty = r.sent
+				}
 				p.requests = append(p.requests[:i:i], p.requests[i+1:]...)
 				break
 			}
@@ -645,6 +652,14 @@ func (p *puller) emptiedAfter(asked uint64) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.emptied > asked
+}
+
+// emptySince is when the newest request was sent that the broker answered with
+// nothing to deliver, zero for none: whatever was due by then it did not hold as due.
+func (p *puller) emptySince() time.Time {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.empty
 }
 
 // requestNumber is the number of p's request whose reply subject is subject.

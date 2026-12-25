@@ -128,6 +128,8 @@ type answeredMsg struct {
 	onTerm     func()
 	delays     []time.Duration
 	naked      int
+	again      int
+	came       int
 	termed     int
 	acked      int
 	progressed int
@@ -145,6 +147,10 @@ func (m *answeredMsg) NakWithDelay(delay time.Duration) error {
 }
 
 func (m *answeredMsg) Nak() error { m.naked++; return nil }
+
+func (m *answeredMsg) NakAgain() error { m.again++; return nil }
+
+func (m *answeredMsg) CameAgain() { m.came++ }
 
 func (m *answeredMsg) InProgress() error { m.progressed++; return nil }
 
