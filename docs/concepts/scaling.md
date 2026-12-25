@@ -422,8 +422,8 @@ flowchart TD
 
 A read waits up to fifteen seconds on one data node before the next is asked
 (three for what a request's caller is checked against, since a page waits for
-it), a write up to a minute (or the caller's own deadline); none is ever longer
-than the caller's deadline. The request carries that wait, and the data node
+it), a write up to a minute (or the caller's own deadline; four seconds for a
+sign-out); none is ever longer than the caller's deadline. The request carries that wait, and the data node
 counts it from the request's arrival on its own clock, so a node whose clock
 stands ahead of the asker's still has all of it; it takes the request until the
 asker's deadline by the asker's clock and two hours more by its own, so only

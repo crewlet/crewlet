@@ -403,6 +403,10 @@ type Backend struct {
 	// not run.
 	Identity IdentityReader
 
+	// Ends is the identity log's two ending writes ([IdentityEnder]), nil until
+	// the core runtime is up and where the node publishes nothing.
+	Ends IdentityEnder
+
 	// Artifacts is the artifacts estate, run from boot by every data node
 	// ([ArtifactsHalf]): each side nil until the core runtime is up, and the
 	// writer nil where the node publishes nothing.

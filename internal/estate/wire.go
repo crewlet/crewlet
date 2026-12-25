@@ -257,8 +257,9 @@ const (
 	opOnceWrite
 )
 
-// opOrigin is who originates a write: a SURFACE, on somebody's behalf, or the
-// ENGINE, recording what its own runs did. A different question from the
+// opOrigin is who originates a write: a SURFACE, on somebody's behalf, the
+// ENGINE, recording what its own runs did, or the WAY IN, ending what it let
+// in. A different question from the
 // class: it says who may make the write at all (package doc, "Who originates a
 // write: a surface, or the engine").
 type opOrigin int
@@ -272,6 +273,11 @@ const (
 	// facade only the engine is handed ([ExecutorWrites]): the executor
 	// log's, which records what a seat's box did.
 	originEngine
+
+	// originWayIn is a write the sign-in surface makes, ending a session or
+	// everything a person holds ([Ends]). No tool makes one, so no tool's
+	// surface classes its refusals: the way in says them itself.
+	originWayIn
 )
 
 // request is one operation, as the asking node sends it — signed whole
@@ -585,8 +591,9 @@ type opSpec struct {
 
 	// attempt is a git write's attempt on one Gitlet node FOR ITS ARGUMENTS
 	// ([op.attemptBy]) — an engine write's, which follows its kind's build
-	// (Timing.GitWriteAttemptFor) — or a caller check's [CallerAttempt]
-	// ([op.checksACaller]), and nil for every operation whose attempt is its
+	// (Timing.GitWriteAttemptFor) — a caller check's [CallerAttempt]
+	// ([op.checksACaller]) or a sign-out's [EndAttempt]
+	// ([op.endsWhatACallerHolds]), and nil for every operation whose attempt is its
 	// class's alone ([Router.wholeAttempt]).
 	attempt func(args any, t Timing) time.Duration
 }
@@ -668,8 +675,9 @@ var registry = map[string]*opSpec{}
 // EXPORTED for the gates covering every domain a surface writes:
 // internal/agent/builtin's WriterClass and ObjectArgs declare each, and one
 // missing there answers a person's content refusal as a fault. The engine's
-// own writes ([originEngine]) are not in it: no surface makes one, so none has
-// a refusal of them to class or an object of them to name.
+// own writes ([originEngine]) and the way in's ([originWayIn]) are not in it:
+// no tool makes one, so none has a refusal of them to class or an object of
+// them to name.
 func SurfaceWriteDomains() []string {
 	seen := map[string]bool{}
 	for _, spec := range registry {
@@ -900,6 +908,23 @@ func (s *opSpec) originatedByEngine() {
 			"a read the engine makes is an ordinary read", s.name))
 	}
 	s.origin = originEngine
+}
+
+// byTheWayIn declares a write the sign-in surface makes ([originWayIn]).
+func (o op[A, R]) byTheWayIn() op[A, R] {
+	if o.spec.class == opRead {
+		panic(fmt.Sprintf("estate: %s is a read, and only a write has an originator", o.spec.name))
+	}
+	o.spec.origin = originWayIn
+	return o
+}
+
+// endsWhatACallerHolds declares a write a person waits on as they sign out: it
+// waits [EndAttempt] on one node, whatever its caller's own deadline, so a
+// silent node leaves time to ask another.
+func (o op[A, R]) endsWhatACallerHolds() op[A, R] {
+	o.spec.attempt = func(_ any, t Timing) time.Duration { return min(t.WriteAttempt, EndAttempt) }
+	return o
 }
 
 // repeatableWhen declares a once-write IDEMPOTENT for the calls whose
