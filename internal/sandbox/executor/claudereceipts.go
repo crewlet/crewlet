@@ -73,12 +73,13 @@ func askedEventOf(boundary types.SteerBoundary) hookEvent {
 
 // hookTake is what one walk keeps of one asked take: its pair's firing, by the
 // digest of its toolUseID and its event, the two records' handles, the system
-// message's line and the last restart's line as the pair closed; the reply the
-// pair closed after (before), how many records are followed under it, and
-// whether a reply of the model under it proves the model had it (answered, by
-// that reply's record) or none can (lost); and the firing of the first success
-// whose stdout names it. Fixed in size, whatever the thread holds (the package
-// doc's "A hook's note, confirmed off its job's main thread").
+// message's line, the context's uuid and the last restart's line as the pair
+// closed; the reply the pair closed after (before), how many records are
+// followed under it, and whether a reply of the model under it proves the model
+// had it (answered, by that reply's record) or no later one can (lost); and the
+// firing of the first success whose stdout names it. Fixed in size, whatever the
+// thread holds (the package doc's "A hook's note, confirmed off its job's main
+// thread").
 type hookTake struct {
 	firing, stdout          [32]byte
 	event, stdoutEvent      hookEvent
@@ -86,7 +87,7 @@ type hookTake struct {
 	systemLine, closedAfter int
 	before                  [32]byte
 	followed                int
-	answer                  [16]byte
+	answer, contextID       [16]byte
 	opened, closed          bool
 	answered, lost          bool
 	named, namedElsewhere   bool
@@ -181,8 +182,10 @@ func (r *hookReading) line(l threadLine) {
 }
 
 // follow is l's uuid, zero where it is no canonical one, and the takes whose
-// pair l hangs under, which it files l under too. A UUID GIVEN AGAIN after a
-// pair stands for both its records, so it keeps only the takes both hang under.
+// pair l hangs under, which it files l under too. A UUID GIVEN AGAIN stands for
+// both its records, so it keeps only the takes both hang under, where the first
+// hangs under a pair; one whose first hangs under none is not known given
+// before, and counts by the second alone (no session is known to write it).
 func (r *hookReading) follow(l threadLine) (id [16]byte, under takeSet) {
 	if parent, _ := writtenParent(l.Head); parent.named {
 		under = r.under[parent.uuid]
@@ -220,7 +223,9 @@ func (r *hookReading) file(id [16]byte, takes takeSet) {
 
 // withdraw takes back the proof of every take whose answer l's retraction list
 // names, or may name: a reply its harness withdrew, as a refused one, is none
-// the conversation went on from. A later reply under the pair proves it again.
+// the conversation went on from. A later reply under the pair proves it again,
+// but where the list names, or may name, the pair's own context: no later request
+// carries it, though a reply before had it.
 func (r *hookReading) withdraw(l threadLine) {
 	retracted, err := l.Retracted()
 	names, all := retracted.Prefixes()
@@ -231,6 +236,9 @@ func (r *hookReading) withdraw(l threadLine) {
 		t := &r.takes[i]
 		if err != nil || !all || slices.Contains(names, [chainPrefixBytes]byte(t.answer[:chainPrefixBytes])) {
 			t.answered = false
+		}
+		if t.closed && (err != nil || !all || slices.Contains(names, [chainPrefixBytes]byte(t.contextID[:chainPrefixBytes]))) {
+			t.lost = true
 		}
 	}
 }
@@ -293,7 +301,7 @@ func (r *hookReading) close(firing [32]byte, event hookEvent, id [16]byte, h cha
 	for i := range r.takes {
 		t := &r.takes[i]
 		if t.opened && !t.closed && t.firing == firing && t.event == event {
-			t.closed, t.context, t.closedAfter, t.before = true, h, r.lastRestart, r.reply
+			t.closed, t.context, t.contextID, t.closedAfter, t.before = true, h, id, r.lastRestart, r.reply
 			closed.add(i)
 		}
 	}
@@ -306,12 +314,14 @@ func (r *hookReading) close(firing [32]byte, event hookEvent, id [16]byte, h cha
 // cleared is whether its request cleared tool results or says so unreadably. It
 // ANSWERS every pair it hangs under that no restart came after, the proof its
 // request carried the note, but a batch's where it cleared, which loses it for
-// every later reply too. A reply its harness wrote proves nothing, nor does a
-// later piece of the reply the pair closed after, whose request went before.
+// every later reply too, one before it withdrawn or not. A reply its harness or
+// a mod wrote ([threadLine.ModOutput]) proves nothing, nor does a later piece of
+// the reply the pair closed after, whose request went before.
 func (r *hookReading) answer(l threadLine, id [16]byte, under takeSet, cleared bool) {
 	failed, failedErr := l.APIError()
 	model, modelErr := l.Model()
-	if failed || failedErr != nil || modelErr != nil || model == "<synthetic>" {
+	mod, modErr := l.ModOutput()
+	if failed || failedErr != nil || modelErr != nil || model == "<synthetic>" || mod || modErr != nil {
 		return
 	}
 	said, err := l.MessageID()
@@ -322,9 +332,10 @@ func (r *hookReading) answer(l threadLine, id [16]byte, under takeSet, cleared b
 	for i := range r.takes {
 		t := &r.takes[i]
 		switch {
-		case !t.closed || t.answered || t.lost || t.closedAfter != r.lastRestart:
+		case !t.closed || t.lost || t.closedAfter != r.lastRestart:
 		case cleared && t.event == hookEventBatch:
 			t.lost = true
+		case t.answered:
 		case under.has(i) && t.before != r.reply && id != ([16]byte{}):
 			t.answered, t.answer = true, id
 		}

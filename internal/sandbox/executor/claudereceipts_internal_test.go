@@ -413,8 +413,9 @@ func TestAMessageInASessionPastTheChainsBoundIsReadWhereAReplyFollowedIt(t *test
 
 // NO REPLY BUT ONE THE MESSAGE'S OWN REQUEST BROUGHT PROVES IT READ, in a
 // session no pair is held in: not one on another branch, one the harness wrote
-// or marks an API's error, a later piece of the reply the hook ran after, one a
-// restart or a clearing of tool results lies before, nor one withdrawn.
+// or marks an API's error, one a mod wrote, a later piece of the reply the hook
+// ran after, one a restart or a clearing of tool results lies before, one
+// withdrawn, nor one after the message itself was.
 //
 // Mutation: drop any one check of [hookReading.answer], [hookReading.follow] or
 // [hookReading.withdraw], and its case goes red.
@@ -431,11 +432,24 @@ func TestNoReplyButOneTheMessagesOwnRequestBroughtProvesItRead(t *testing.T) {
 	done := func(parent, n int) string { return rcReply(parent, n, fmt.Sprintf("msg_%d", n), n*100, rcSaid("done")) }
 	piece := rcReply(pair, n, fmt.Sprintf("msg_%d", call), n*100, rcSaid("more of the call's reply"))
 	restart := rcSystem(pair, n, n*100, "microcompact_boundary", "")
-	cleared := rhCleared(`{"applied_edits":[{"type":"clear_tool_uses_20250919","cleared_tool_uses":3}]}`)(pair, n, n*100)
+	const clearing = `{"applied_edits":[{"type":"clear_tool_uses_20250919","cleared_tool_uses":3}]}`
+	cleared := rhCleared(clearing)(pair, n, n*100)
+	marked := func(marks string) string {
+		return ctReplace(t, done(pair, n), `"type":"assistant"`, `"type":"assistant",`+marks)
+	}
 	for name, tc := range map[string]struct {
 		after []string
 		read  bool
 	}{
+		"a reply a mod wrote, no request sent": {[]string{marked(`"answeredWithoutRequest":true`)}, false},
+		"a mod's text ahead of a request":      {[]string{marked(`"isUnmetered":true`)}, false},
+		"a mod's mark that does not read":      {[]string{marked(`"isUnmetered":"no"`)}, false},
+		"a mod's text, then the model's reply": {[]string{marked(`"isUnmetered":true`), done(n, n+1)}, true},
+		"a reply marked no mod's":              {[]string{marked(`"answeredWithoutRequest":false,"isUnmetered":false`)}, true},
+		"the message withdrawn, then a reply":  {[]string{rcFallback(pair, n, n*100, rcQuoted(pair)), done(n, n+1)}, false},
+		"a reply, then the message withdrawn":  {[]string{done(pair, n), rcFallback(n, n+1, (n+1)*100, rcQuoted(pair))}, true},
+		"a reply, a clearing, that reply withdrawn, then another": {[]string{done(pair, n),
+			rhCleared(clearing)(n, n+1, (n+1)*100), rcFallback(n+1, n+2, (n+2)*100, rcQuoted(n)), done(n+2, n+3)}, false},
 		"a reply under the pair": {[]string{done(pair, n)}, true},
 		"a reply under a record the harness hung under the pair": {[]string{rcAttach(pair, n, n*100, rcNote),
 			done(n, n+1)}, true},
