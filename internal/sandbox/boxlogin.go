@@ -321,6 +321,12 @@ func dropLogin(ctx context.Context, layout boxLayout, kept map[string]harnesspro
 	if err = layout.names(ctx, dropped.values, dropped.unread); err != nil {
 		return droppedLogin{}, err
 	}
+	if theirs := refreshed(seeded, held); layout.waitsFor(theirs) {
+		// AN EARLIER BOX'S REFRESH GOES FIRST, or this one would stand for a newer.
+		if retryLogins(ctx, layout); layout.waitsFor(theirs) {
+			return droppedLogin{}, fmt.Errorf("sandbox: box %s keeps its login: %w", layout.id, errEarlierRefresh)
+		}
+	}
 	if err = errors.Join(collectCopies(ctx, layout, seeded, held)...); err != nil {
 		return droppedLogin{}, fmt.Errorf("sandbox: box %s keeps its login: %w", layout.id, err)
 	}
@@ -490,7 +496,7 @@ func holdLogin(ctx context.Context, layout boxLayout, files map[string]string,
 		}
 	}
 	if len(files) > 0 {
-		retryLogins(ctx, layout) // what waits may be the login this launch is to sign in by
+		layout.beforeLogin(ctx) // what waits may be the login this launch is to sign in by
 	}
 	if !another && loginCurrent(ctx, layout, seeded, files) {
 		copies, stillErr := layout.stillAt(ctx, seeded, stepped)

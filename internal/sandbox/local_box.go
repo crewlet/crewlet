@@ -728,7 +728,7 @@ func (b *directBox) Close(ctx context.Context) error {
 	unwritten := b.layout.collectCredentials(ctx, b.credentials)
 	sweepPlaced(b.layout)
 	localLog.Debug("local_sandbox_closed", "sandbox_id", b.layout.id)
-	return b.layout.removeEnded(ctx, unwritten)
+	return b.layout.removeEnded(ctx, b.credentials, unwritten)
 }
 
 // ---------------------------------------------------------------------
@@ -1536,7 +1536,7 @@ func (b *containerBox) Close(ctx context.Context) error {
 	}
 	unwritten := b.layout.collectCredentials(ctx, b.credentials)
 	localLog.Debug("local_sandbox_closed", "sandbox_id", b.layout.id)
-	return b.layout.removeEnded(ctx, unwritten)
+	return b.layout.removeEnded(ctx, b.credentials, unwritten)
 }
 
 // remove removes the box's container: nil once its runtime lists it no more,

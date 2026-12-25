@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -512,7 +513,7 @@ func TestAHomeThatCannotBeRemovedTakesNoLoginWithIt(t *testing.T) {
 
 // WHAT STAYS OF A BOX WHOSE LOGIN WAITS NO MORE IS THE ORPHAN REAPER'S, back in boxes/ without
 // its records: a pass would try it, and say so, for as long as the files stay. The box here
-// kept its home, one file of its login being linked out of it.
+// kept its home, both files of its login being one.
 //
 // Mutation: remove it where it waited.
 func TestAHomeLeftBesideALoginGoesBackToTheReaper(t *testing.T) {
@@ -523,7 +524,7 @@ func TestAHomeLeftBesideALoginGoesBackToTheReaper(t *testing.T) {
 	if err := os.Remove(linked); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(t.TempDir(), "auth.json"), linked); err != nil {
+	if err := os.Symlink("config.toml", linked); err != nil {
 		t.Fatal(err)
 	}
 	over := s.refusing()
@@ -575,13 +576,17 @@ func TestAHomeLeftBesideALoginGoesBackToTheReaper(t *testing.T) {
 //
 // Not parallel: it captures the process-wide logger ([captureLogs]).
 //
-// Mutations: say nothing; take an earlier refresh for a write that failed.
+// Mutations: say nothing, as the box is made or as it ends; take an earlier refresh for a
+// write that failed.
 func TestALoginThatCannotBeKeptIsSaidToBeLost(t *testing.T) {
 	s := newSpentLogin(t)
 	logs := captureLogs(t)
 	inTheWay := filepath.Join(s.local.root, loginsDir)
 	writeFile(t, inTheWay, "no directory")
 	box, earlier, later := s.ran(signedIn("refreshed")), s.ran(signedIn("earlier")), s.ran(signedIn("later"))
+	if n := strings.Count(logs.String(), "local_sandbox_credential_unkeepable"); n != 3 {
+		t.Errorf("that no login could wait was said %d times, want once for each of 3 boxes", n)
+	}
 	over := s.refusing()
 	if err := box.Close(t.Context()); err != nil {
 		t.Errorf("Close = %v, want a box that is over", err)
@@ -634,4 +639,415 @@ func TestTheWaitersPassTriesTheLoginsThatWait(t *testing.T) {
 	manager := &Manager{providers: map[Placement]Provider{Direct: s.local}}
 	(&Waiter{}).sweep(context.WithoutCancel(t.Context()), manager, nil, "")
 	s.holds("after the waiter's pass", signedIn("refreshed"))
+}
+
+// THE FIRST LOGIN TO WAIT NEEDS NO NEW DIRECTORY, which a full disk has no room for: its place
+// is there since a box was given a login, made with it or continued in by it. The box root
+// here takes no new entry, as a stand-in for the disk.
+//
+// Mutation: make logins/ and its lock as a login is kept.
+func TestTheFirstLoginToWaitNeedsNoRoom(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		return // root is refused nothing in a directory
+	}
+	for _, continued := range []bool{false, true} {
+		t.Run(fmt.Sprintf("continued %v", continued), func(t *testing.T) {
+			t.Parallel()
+			s := newSpentLogin(t)
+			box := s.ran(nil)
+			if continued {
+				dir := filepath.Join(s.local.root, loginsDir)
+				for _, made := range []string{dir, dir + ".lock"} {
+					if err := os.Remove(made); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := box.(loginHolder).HoldLogin(t.Context(), s.files, s.rules(), s.rules(), false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for name, body := range signedIn("refreshed") {
+				writeFile(t, filepath.Join(s.home(box), ".fake", name), body)
+			}
+			over := s.refusing()
+			t.Cleanup(func() { _ = setDirMode(s.local.root, 0o700) })
+			if err := setDirMode(s.local.root, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			if err := box.Close(t.Context()); err != nil {
+				t.Errorf("Close = %v, want a box that is over", err)
+			}
+			over()
+			s.local.RetryLogins(t.Context())
+			s.holds("after the next pass", signedIn("refreshed"))
+		})
+	}
+}
+
+// A BOX WITH NOTHING TO WRITE BACK IS OVER AS IT ENDS, whatever waits beside it: kept, it would
+// hold its checkout for days and tell a person to sign in to a login that works. ANOTHER PASS
+// HOLDS THE LOCK as it ends, or the try that follows a keep would hide one.
+//
+// Not parallel: it captures the process-wide logger ([captureLogs]).
+//
+// Mutation: ask what waits before what the box holds.
+func TestABoxThatRefreshedNothingIsNeverKept(t *testing.T) {
+	bend := func(links map[string]string) func(home string) error {
+		return func(home string) error {
+			if err := os.RemoveAll(filepath.Join(home, ".fake")); err != nil {
+				return err
+			}
+			for name, to := range links {
+				if err := os.Symlink(to, filepath.Join(home, name)); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	for name, change := range map[string]func(home string) error{
+		"idle":              func(string) error { return nil },
+		"deleted":           bend(nil),
+		"linked out of it":  bend(map[string]string{".fake": t.TempDir()}),
+		"a loop of links":   bend(map[string]string{".fake": ".loop", ".loop": ".fake"}),
+		"a link to nothing": bend(map[string]string{".fake": "gone"}),
+	} {
+		s := newSpentLogin(t)
+		logs := captureLogs(t)
+		waits, box := s.ran(signedIn("refreshed")), s.ran(nil)
+		if err := change(s.home(box)); err != nil {
+			t.Fatal(err)
+		}
+		over := s.refusing()
+		if err := waits.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		unlock, err := hostbox.LockFile(t.Context(), filepath.Join(s.local.root, loginsDir)+".lock", 0, "the pass")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = box.Close(t.Context())
+		unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.waiting(); len(got) != 1 || got[0] != waits.ID() {
+			t.Errorf("%s: %v wait, want the refreshed login's box %s alone", name, got, waits.ID())
+		}
+		if n := strings.Count(logs.String(), "local_sandbox_credential_writeback_failed"); n != 1 {
+			t.Errorf("%s: a login kept was said %d times, want once", name, n)
+		}
+		over()
+	}
+}
+
+// A FILE AT NO PLACE IN THE HOME IS NOT TAKEN FOR ONE DELETED once the login waits: the account
+// is judged by the other file, and the refresh written back. Nothing else of the box waits.
+//
+// Mutation: leave no word of the link where the login waits.
+func TestALoginThatWaitsBesideALinkOutIsWrittenBack(t *testing.T) {
+	t.Parallel()
+	s := newSpentLogin(t)
+	rules := s.rules()
+	for rel, rule := range rules {
+		rule.IdentityKeys = []string{"account"}
+		rules[rel] = rule
+	}
+	box, err := s.local.Create(t.Context(), Spec{TurnID: "t-1", CredentialFiles: s.files, CredentialRules: rules})
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := filepath.Join(s.home(box), ".fake", "auth.json")
+	if err := os.Remove(linked); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(t.TempDir(), "auth.json"), linked); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(s.home(box), ".fake", "config.toml"), signedIn("refreshed")["config.toml"])
+	over := s.refusing()
+	if err := box.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	apart := s.local.layoutOf(box.ID()).apart()
+	if _, err := os.Lstat(apart.home()); err == nil || len(s.waiting()) != 1 {
+		t.Errorf("%v wait, and the home beside it: %v; want the one, without", s.waiting(), err)
+	}
+	over()
+	s.local.RetryLogins(t.Context())
+	s.holds("after the next pass", map[string]string{
+		"auth.json": signedIn("seed")["auth.json"], "config.toml": signedIn("refreshed")["config.toml"]})
+}
+
+// A SECOND END OF A BOX CALLS NO LOGIN LOST that the first one kept or wrote back, wherever the
+// first has come to; one still in the box is.
+//
+// Not parallel: it captures the process-wide logger ([captureLogs]).
+//
+// Mutation: take a record that is gone for a login that is.
+func TestASecondEndOfABoxCallsNoLoginLost(t *testing.T) {
+	s := newSpentLogin(t)
+	logs := captureLogs(t)
+	box := s.ran(signedIn("refreshed"))
+	layout, seeded := s.local.layoutOf(box.ID()), box.(*directBox).credentials
+	second := func(when string) {
+		if err := layout.removeEnded(t.Context(), seeded, errRefusedHere); err != nil {
+			t.Errorf("a second end %s: %v", when, err)
+		}
+		if said := logs.String(); strings.Contains(said, "local_sandbox_credential_lost") {
+			t.Errorf("a second end %s called the login lost:\n%s", when, said)
+		}
+	}
+	steps := 0
+	box.(*directBox).layout.loginStep = func(at string) {
+		if at == loginKeptApart || at == loginMovedApart {
+			steps++
+			second(at)
+		}
+	}
+	over := s.refusing()
+	if err := box.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if steps != 2 {
+		t.Errorf("the first end passed %d of its 2 steps", steps)
+	}
+	second("after the first")
+	over()
+	s.local.RetryLogins(t.Context())
+	s.holds("after the next pass", signedIn("refreshed"))
+	writeFile(t, filepath.Join(layout.home(), "checkout"), "deleted by the first end still")
+	second("beside the first's removal")
+
+	job := s.ran(signedIn("another"))
+	layout, seeded = s.local.layoutOf(job.ID()), job.(*directBox).credentials
+	if err := os.RemoveAll(layout.records()); err != nil {
+		t.Fatal(err)
+	}
+	if err := layout.removeEnded(t.Context(), seeded, errRefusedHere); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logs.String(), "local_sandbox_credential_lost") {
+		t.Error("a login still in a box without its record went unsaid")
+	}
+}
+
+// errRefusedHere is why a login was not written back, where a case says so itself.
+var errRefusedHere = errors.New("refused here")
+
+// A BOX THAT IS KEPT YIELDS TO THE NEWER REFRESH THAT WAITS, as one that ends does: that goes
+// first, and while it can't, the box isn't kept and its login waits behind it.
+//
+// Mutations: write back a kept box's login at once; go on where the newer one is stuck.
+func TestAKeptBoxNeverPassesTheRefreshThatWaits(t *testing.T) {
+	t.Parallel()
+	for _, stuck := range []bool{false, true} {
+		t.Run(fmt.Sprintf("stuck %v", stuck), func(t *testing.T) {
+			t.Parallel()
+			s := newSpentLogin(t)
+			older := s.ran(signedIn("older"))
+			s.files[".fake/extra.json"] = filepath.Join(s.dir, "extra.json")
+			newest := s.ran(signedIn("newest"))
+			if err := writeRecord(s.local.layoutOf(older.ID()), setupRecord, []byte("k")); err != nil {
+				t.Fatal(err)
+			}
+			hourAgo := time.Now().Add(-time.Hour)
+			for file := range signedIn("") {
+				if err := os.Chtimes(filepath.Join(s.home(older), ".fake", file), hourAgo, hourAgo); err != nil {
+					t.Fatal(err)
+				}
+			}
+			over := s.refusing()
+			if err := newest.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			over()
+			extra := filepath.Join(s.dir, "extra.json")
+			if stuck {
+				if err := os.Mkdir(extra, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := s.local.KeepBox(t.Context(), older.ID(), nil)
+			if !stuck {
+				if err != nil {
+					t.Errorf("KeepBox: %v", err)
+				}
+				s.holds("once the older box was kept,", signedIn("newest"))
+				return
+			}
+			if !errors.Is(err, errEarlierRefresh) {
+				t.Errorf("KeepBox = %v, want it to yield", err)
+			}
+			s.holds("while the newest is stuck,", signedIn("seed"))
+			if err := s.local.Kill(t.Context(), older.ID()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(extra); err != nil {
+				t.Fatal(err)
+			}
+			s.local.RetryLogins(t.Context())
+			s.holds("once it is not,", signedIn("newest"))
+		})
+	}
+}
+
+// NO HOME IS DELETED UNDER THE LOCK of the logins that wait: a launch beside a large one would
+// give up on it, and be given the login the refresh spent. The home here has a directory that
+// has to be opened first, which is when the lock is asked for.
+//
+// Mutation: delete it where it is put back.
+func TestAHomeGoesOnceTheLockIsFree(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		return // root needs to open nothing
+	}
+	s := newSpentLogin(t)
+	box := s.ran(signedIn("refreshed"))
+	shut := filepath.Join(s.home(box), WorkspaceSubdir, "module")
+	writeFile(t, filepath.Join(shut, "file"), "read only")
+	if err := setDirMode(shut, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	over := s.refusing()
+	s.local.loginStep = func(at string) {
+		if at == loginKeptApart {
+			panic(endedHere{})
+		}
+	}
+	func() {
+		defer func() { _ = recover().(endedHere) }()
+		_ = s.local.Kill(t.Context(), box.ID())
+	}()
+	s.local.loginStep = nil
+	over()
+	asked := 0
+	s.local.opening = func(string) {
+		asked++
+		unlock, err := hostbox.LockFile(t.Context(), filepath.Join(s.local.root, loginsDir)+".lock", 0, "the pass")
+		if err != nil {
+			t.Errorf("the home goes under the lock: %v", err)
+			return
+		}
+		unlock()
+	}
+	s.local.RetryLogins(t.Context())
+	left, _ := os.ReadDir(filepath.Join(s.local.root, "boxes"))
+	if asked == 0 || len(left) != 0 {
+		t.Errorf("the removal opened %d directories and left %v, want some and nothing", asked, left)
+	}
+	s.holds("after the pass", signedIn("refreshed"))
+}
+
+// A DIRECTORY NOBODY MAY WRITE IN HOLDS NO CHECKOUT BACK: the login is moved out of it all the
+// same, and the home goes.
+//
+// Mutations: move no file out of it; move no home without write permission.
+func TestALoginInAReadOnlyDirectoryWaitsAlone(t *testing.T) {
+	t.Parallel()
+	for _, shut := range []string{".fake", "."} {
+		s := newSpentLogin(t)
+		box := s.ran(signedIn("refreshed"))
+		if err := setDirMode(filepath.Join(s.home(box), shut), 0o500); err != nil {
+			t.Fatal(err)
+		}
+		over := s.refusing()
+		if err := box.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Lstat(s.local.layoutOf(box.ID()).apart().home()); err == nil || len(s.waiting()) != 1 {
+			t.Errorf("%s: %v wait, and the home beside it: %v; want the one, without", shut, s.waiting(), err)
+		}
+		over()
+		s.local.RetryLogins(t.Context())
+		s.holds(shut+" read-only, after the next pass", signedIn("refreshed"))
+	}
+}
+
+// WHAT NOBODY HERE MAY DELETE IS SAID ONCE, and again a grace later, not at every pass.
+//
+// Not parallel: it captures the process-wide logger ([captureLogs]).
+//
+// Mutations: try it at every pass; never again.
+func TestWhatStaysOfALoginLetGoIsSaidOnceAGrace(t *testing.T) {
+	if os.Geteuid() == 0 {
+		return // root is refused nothing in a directory
+	}
+	s := newSpentLogin(t)
+	logs := captureLogs(t)
+	box := s.ran(signedIn("refreshed"))
+	over := s.refusing()
+	if err := box.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	over()
+	dir := filepath.Join(s.local.root, loginsDir)
+	t.Cleanup(func() { _ = setDirMode(dir, 0o700) })
+	if err := setDirMode(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	said := func(when string, want int) {
+		t.Helper()
+		if n := strings.Count(logs.String(), "local_sandbox_not_removed"); n != want {
+			t.Errorf("%s what stays was said %d times, want %d", when, n, want)
+		}
+	}
+	for range 3 {
+		s.local.RetryLogins(t.Context())
+	}
+	s.holds("after the first pass", signedIn("refreshed"))
+	said("after three passes", 1)
+	past := time.Now().Add(-loginLeftWait - time.Minute)
+	if err := os.Chtimes(filepath.Join(dir, box.ID()), past, past); err != nil {
+		t.Fatal(err)
+	}
+	s.local.RetryLogins(t.Context())
+	said("a grace later", 2)
+	if err := setDirMode(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(dir, box.ID()), past, past); err != nil {
+		t.Fatal(err)
+	}
+	s.local.RetryLogins(t.Context())
+	if got := s.waiting(); len(got) != 0 {
+		t.Errorf("%v is left once it can be deleted, want nothing", got)
+	}
+}
+
+// A LOGIN THAT WAITS NEEDS NO LOCAL CELL: tried by the box root alone, it is written back, and
+// given up after its week.
+//
+// Mutation: try them through a backend alone.
+func TestALoginWaitsForNoCell(t *testing.T) {
+	t.Parallel()
+	for _, aged := range []bool{false, true} {
+		s := newSpentLogin(t)
+		box := s.ran(signedIn("refreshed"))
+		over := s.refusing()
+		if err := box.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		want := signedIn("refreshed")
+		if aged {
+			old := time.Now().Add(-loginsApartMax - time.Hour)
+			if err := os.Chtimes(s.local.layoutOf(box.ID()).apart().credentialsFile(), old, old); err != nil {
+				t.Fatal(err)
+			}
+			want = signedIn("seed")
+		} else {
+			over()
+		}
+		if err := RetryKeptLogins(t.Context(), s.local.root); err != nil {
+			t.Fatal(err)
+		}
+		if aged {
+			over()
+		}
+		s.holds(fmt.Sprintf("aged %v,", aged), want)
+		if got := s.waiting(); len(got) != 0 {
+			t.Errorf("aged %v: %v wait still, want none", aged, got)
+		}
+	}
 }

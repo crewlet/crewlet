@@ -36,6 +36,9 @@ const (
 	// loginsLockWait bounds the wait for another pass over logins/, which one stuck shared
 	// login holds up by loginRetryWait.
 	loginsLockWait = 2 * loginRetryWait
+	// loginLeftWait is how long files beside a login that waits no more, which nobody here
+	// may delete, are left alone and unsaid between two tries: a box's own [DefaultHostGrace].
+	loginLeftWait = DefaultHostGrace
 )
 
 // errEarlierRefresh says that a box's login was not tried at once: an older box's refresh of
@@ -53,17 +56,86 @@ func (l boxLayout) apart() boxLayout {
 	return l
 }
 
-// removeEnded removes a box that ended, unwritten being why a login its run refreshed was not
-// written back ([collectCredentials]), nil for none: that login is kept first. An error is
-// [removeBox]'s.
-func (l boxLayout) removeEnded(ctx context.Context, unwritten error) error {
+// beforeLogin is what comes before the box at l is given a login: the place it would wait in
+// is made, and what waits there tried once more.
+//
+// MADE NOW AND NOT AS A LOGIN IS KEPT, which a full disk is one reason for: a rename into a
+// directory that is there needs no room, and a new directory does. Where it can't be made the
+// box is made all the same, and that is said.
+func (l boxLayout) beforeLogin(ctx context.Context) {
+	if l.fixedHome == "" { // else [boxLayout.keepApart] keeps none
+		if err := makeLoginsDir(ctx, filepath.Dir(l.apart().root)); err != nil {
+			localLog.Warn("local_sandbox_credential_unkeepable", "sandbox_id", l.id, "error", err.Error(),
+				"detail", "a login this box's run refreshes is lost where it can't be written back as the box ends: "+
+					"free space in the box root, or give the engine's user write permission there")
+		}
+	}
+	retryLogins(ctx, l)
+}
+
+// makeLoginsDir makes dir, a box root's logins/, and the lock beside it.
+func makeLoginsDir(ctx context.Context, dir string) error {
+	made, err := os.Stat(dir)
+	if err == nil && made.IsDir() {
+		if _, err = os.Stat(dir + ".lock"); err == nil {
+			return nil
+		}
+	}
+	if err = os.MkdirAll(dir, hostbox.DirMode); err != nil {
+		return err
+	}
+	unlock, err := hostbox.LockFile(ctx, dir+".lock", 0, "")
+	var held *hostbox.LockWaitError
+	if errors.As(err, &held) {
+		return nil // it is there, then
+	} else if err != nil {
+		return err
+	}
+	unlock()
+	return nil
+}
+
+// refreshed is the logins of seeded a box holds a refresh of by held, its copies, or a file
+// that does not read and may be one, each with all its files. Any other has nothing to be
+// written back: idle, deleted, or at no place in the home.
+func refreshed(seeded map[string]seededCredential, held map[string]boxCopy) map[string]seededCredential {
+	out := map[string]seededCredential{}
+	for _, login := range loginsOf(sourcesOf(seeded)) {
+		for rel := range login.files {
+			rec, c := seeded[rel], held[rel]
+			if rec.Seed == "" || c.err == nil && (!c.present || seedDigest(rec.Rule, c.content) == rec.Seed) {
+				continue
+			}
+			for rel := range login.files {
+				out[rel] = seeded[rel]
+			}
+			break
+		}
+	}
+	return out
+}
+
+// holdsRefresh reports whether the box at l, given seeded, has a login still to be written
+// back. NOT WHERE ANOTHER END OF IT CAME FIRST, a kill beside a close: that one took the
+// login along, kept or written back, and the box, or its home without it.
+func (l boxLayout) holdsRefresh(seeded map[string]seededCredential) bool {
+	held, err := l.copies(seeded, func(string, *unplacedLoginError) {})
+	return err != nil || len(refreshed(seeded, held)) > 0
+}
+
+// removeEnded removes a box that ended, given seeded, unwritten being why a login its run
+// refreshed was not written back ([collectCredentials]), nil for none: that login is kept
+// first. An error is [removeBox]'s.
+func (l boxLayout) removeEnded(ctx context.Context, seeded map[string]seededCredential, unwritten error) error {
 	if unwritten == nil {
 		return removeBox(l)
 	}
 	kept, err := l.keepApart(ctx)
 	switch {
 	case !kept && errors.Is(unwritten, errEarlierRefresh):
-		return l.removeEnded(ctx, l.writeBack(ctx, readCredentialMap(l)))
+		return l.removeEnded(ctx, seeded, l.writeBack(ctx, seeded))
+	case !kept && !l.holdsRefresh(seeded):
+		return removeBox(l)
 	case !kept:
 		localLog.Error("local_sandbox_credential_lost", "sandbox_id", l.id, "error", unwritten.Error(),
 			"unkept", fmt.Sprint(err), "detail", "a login this box's run refreshed could be neither written back nor "+
@@ -145,6 +217,7 @@ func (l boxLayout) finishApart(was string, seeded map[string]seededCredential) (
 		}
 		l.loginStepped(loginMovedApart)
 		if err = os.Mkdir(was, hostbox.DirMode); err == nil {
+			_ = root.Chmod("home", hostbox.DirMode) // moving a directory writes in it
 			err = os.Rename(l.home(), filepath.Join(was, "home"))
 		}
 		back = err == nil
@@ -169,8 +242,10 @@ func (l boxLayout) finishApart(was string, seeded map[string]seededCredential) (
 	return back, err
 }
 
-// moveLogins moves the box's copy of each file of seeded in beside the record. One the
-// engine cannot place, or that is two files' at once, stays in the home, and so does that.
+// moveLogins moves the box's copy of each file of seeded in beside the record. One that lies
+// nowhere in the home is a link there, which says so ([boxLayout.apartCopies]): what waits
+// beside it is not judged as if it were deleted. One that is two files' stays in the home, and
+// so does that.
 func (l boxLayout) moveLogins(root *os.Root, seeded map[string]seededCredential) error {
 	held, err := l.copies(seeded, func(string, *unplacedLoginError) {})
 	if err != nil {
@@ -191,11 +266,20 @@ func (l boxLayout) moveLogins(root *os.Root, seeded map[string]seededCredential)
 		c := held[rel]
 		switch {
 		case c.nowhere && seeded[rel].Seed != "":
-			return fmt.Errorf("%s leads to no place in the home", rel)
+			if err := root.Symlink(".", name); err != nil {
+				return fmt.Errorf("recording that %s leads to no place in the home: %w", rel, err)
+			}
+			continue
 		case !c.present && c.err == nil:
 			continue
 		}
-		if err := root.Rename(filepath.Join("home", c.at), name); err != nil {
+		from := filepath.Join("home", c.at)
+		err := root.Rename(from, name)
+		if err != nil { // its directory may be one nobody may write in, as [removeTree] meets them
+			_ = root.Chmod(filepath.Dir(from), hostbox.DirMode)
+			err = root.Rename(from, name)
+		}
+		if err != nil {
 			return fmt.Errorf("moving %s: %w", rel, err)
 		}
 	}
@@ -220,6 +304,10 @@ func (l boxLayout) apartCopies(seeded map[string]seededCredential) (map[string]b
 	var written time.Time
 	for i, rel := range slices.Sorted(maps.Keys(seeded)) {
 		name := filepath.Join("records", apartName(i))
+		if info, err := root.Lstat(name); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			held[rel] = boxCopy{nowhere: true}
+			continue
+		}
 		content, present, err := readBoxFile(root, name)
 		if present || err != nil {
 			held[rel] = boxCopy{loginFile: loginFile{at: rel, content: content, present: present, err: err}}
@@ -252,22 +340,39 @@ type loginApart struct {
 //
 // THE NEWEST OF ONE LOGIN FIRST ([newestFirst]): boxes seeded alike may each have refreshed
 // it, and the first written back is what the others are then too late for.
+//
+// THE HOMES GO ONCE THE LOCK IS FREE: a large one takes longer to delete than a launch beside
+// this waits for it, which would then be given the login the refresh spent.
 func retryLogins(ctx context.Context, like boxLayout) {
+	for _, home := range retryLocked(ctx, like) {
+		discardBox(home)
+	}
+}
+
+// retryLocked is retryLogins, answering the homes it put back in boxes/ to be removed.
+func retryLocked(ctx context.Context, like boxLayout) (homes []boxLayout) {
 	dir := filepath.Dir(like.apart().root)
 	if len(apartIn(dir)) == 0 {
-		return
+		return nil
 	}
 	unlock, err := lockLogins(ctx, dir)
 	if err != nil {
-		return // another pass is at it
+		return nil // another pass is at it
 	}
 	defer unlock()
 	var all []*loginApart
 	by := map[string][]*loginApart{}
 	for _, id := range apartIn(dir) {
-		b := openApart(like, id)
+		at, was := apartLayout(like, id)
+		if leftAlone(at) {
+			continue
+		}
+		b, back := openApart(at, was)
+		if back {
+			homes = append(homes, b.inBoxes())
+		}
 		all = append(all, b)
-		for _, login := range loginsOf(sourcesOf(b.seeded)) {
+		for _, login := range loginsOf(sourcesOf(refreshed(b.seeded, b.held))) {
 			by[login.dir] = append(by[login.dir], b)
 		}
 	}
@@ -284,10 +389,27 @@ func retryLogins(ctx context.Context, like boxLayout) {
 		default:
 			continue
 		}
-		if err := b.discard(); err != nil {
+		back, err := b.discard()
+		if back {
+			homes = append(homes, b.inBoxes())
+		}
+		if err != nil {
 			saysUnremoved(b.boxLayout, err)
+			now := time.Now()
+			_ = os.Chtimes(b.root, now, now) // [leftAlone] from now
 		}
 	}
+	return homes
+}
+
+// leftAlone reports whether l, under logins/, is what a discard could not delete, tried less
+// than [loginLeftWait] ago. ITS RECORD WENT FIRST, so without one nothing waits there.
+func leftAlone(l boxLayout) bool {
+	if _, err := os.Lstat(l.credentialsFile()); !absent(err) {
+		return false
+	}
+	info, err := os.Stat(l.root)
+	return err == nil && time.Since(info.ModTime()) < loginLeftWait
 }
 
 // apartIn names the boxes whose logins wait in dir.
@@ -305,28 +427,38 @@ func apartIn(dir string) []string {
 	return ids
 }
 
-// openApart reads what waits of box id, clearing the rest of it away where that was cut short.
-func openApart(like boxLayout, id string) *loginApart {
-	was := filepath.Join(filepath.Dir(like.root), id)
+// apartLayout is where the login of box id waits, under like's box root, and its place in
+// boxes/.
+func apartLayout(like boxLayout, id string) (at boxLayout, was string) {
+	was = filepath.Join(filepath.Dir(like.root), id)
 	like.id, like.root = id, filepath.Join(filepath.Dir(like.apart().root), id)
 	like.fixedHome, like.seenHome = "", resolvedPath(filepath.Join(was, "home"))
 	if run, recorded, _ := recordedRun(like); recorded && run.Placement == Container {
 		like.seenHome = DefaultHome
 	}
-	b := &loginApart{boxLayout: like, was: was, since: time.Now()}
-	if info, err := os.Stat(like.credentialsFile()); err == nil {
+	return like, was
+}
+
+// openApart reads what waits at l, was being its box's place in boxes/, and goes on with a move
+// there that was cut short. True says that the home is back at was.
+func openApart(l boxLayout, was string) (b *loginApart, back bool) {
+	b = &loginApart{boxLayout: l, was: was, since: time.Now()}
+	if info, err := os.Stat(l.credentialsFile()); err == nil {
 		b.since = info.ModTime()
 	}
-	if b.seeded, b.waits = seededLogins(like); b.waits != nil {
-		return b
+	if b.seeded, b.waits = seededLogins(l); b.waits != nil {
+		return b, false
 	}
-	if back, _ := like.finishApart(was, b.seeded); back {
-		home := like
-		home.root = was
-		discardBox(home)
-	}
-	b.held, b.written, b.waits = like.apartCopies(b.seeded)
-	return b
+	back, _ = l.finishApart(was, b.seeded)
+	b.held, b.written, b.waits = l.apartCopies(b.seeded)
+	return b, back
+}
+
+// inBoxes is b's box at its place in boxes/.
+func (b *loginApart) inBoxes() boxLayout {
+	l := b.boxLayout
+	l.root = b.was
+	return l
 }
 
 // retryLogin writes back the login of the shared directory dir from boxes, newest first. A
@@ -336,9 +468,6 @@ func retryLogin(ctx context.Context, dir string, boxes []*loginApart) {
 	newestFirst(dir, boxes)
 	var stuck error
 	for _, b := range boxes {
-		if b.held == nil {
-			continue // unread, and it waits for that
-		}
 		if stuck != nil {
 			b.waits = errors.Join(b.waits, stuck)
 			continue
@@ -349,7 +478,6 @@ func retryLogin(ctx context.Context, dir string, boxes []*loginApart) {
 		cancel()
 		if err == nil {
 			b.saysWriteBack(b.seeded, got)
-			b.waits = errors.Join(b.waits, unplacedIn(login, b, got))
 			continue
 		}
 		err = fmt.Errorf("writing back the login of %s: %w", dir, err)
@@ -381,22 +509,6 @@ func unreadIn(login boxLogin, held map[string]boxCopy) bool {
 	return false
 }
 
-// unplacedIn is why b's copy of login is not settled by got, nil where it is: the run
-// refreshed none of the files the engine can place, and one lies nowhere it can.
-func unplacedIn(login boxLogin, b *loginApart, got map[string]writeBack) error {
-	for _, outcome := range got {
-		if outcome != writeBackIdle {
-			return nil
-		}
-	}
-	for _, rel := range slices.Sorted(maps.Keys(login.files)) {
-		if b.held[rel].nowhere && b.seeded[rel].Seed != "" {
-			return fmt.Errorf("%s leads to no place in the home", rel)
-		}
-	}
-	return nil
-}
-
 // newestFirst sorts boxes by when each refreshed the login of dir: as its files say
 // ([harnessprofile.FileRule.RefreshedAt]) where every box's do, else as they were last
 // written.
@@ -420,18 +532,23 @@ func newestFirst(dir string, boxes []*loginApart) {
 }
 
 // waitsFor reports whether a refresh of one of seeded's logins, by a box before this one,
-// waits to be written back.
+// waits to be written back. It takes no lock: a file moved as it reads is found where it went,
+// the home being read before the records.
 func (l boxLayout) waitsFor(seeded map[string]seededCredential) bool {
-	dir := filepath.Dir(l.apart().root)
-	for _, id := range apartIn(dir) {
-		other := l
-		other.root = filepath.Join(dir, id)
-		waiting, err := seededLogins(other)
+	if len(seeded) == 0 {
+		return false
+	}
+	for _, id := range apartIn(filepath.Dir(l.apart().root)) {
+		other, _ := apartLayout(l, id)
+		theirs, err := seededLogins(other)
 		if err != nil {
 			continue
 		}
+		if held, _, err := other.apartCopies(theirs); err == nil {
+			theirs = refreshed(theirs, held)
+		}
 		for _, login := range loginsOf(sourcesOf(seeded)) {
-			if len(loginIn(waiting, login.dir).files) > 0 {
+			if len(loginIn(theirs, login.dir).files) > 0 {
 				return true
 			}
 		}
@@ -440,25 +557,35 @@ func (l boxLayout) waitsFor(seeded map[string]seededCredential) bool {
 }
 
 // discard deletes a login that waits no more. A HOME STILL BESIDE IT GOES BACK TO boxes/,
-// without the records that would have it kept again: files this process may never delete are
-// the orphan reaper's to try once a grace, and not every pass's.
-func (b *loginApart) discard() error {
+// which true says, without the records that would have it kept again: files this process may
+// never delete are the orphan reaper's to try once a grace, and not every pass's.
+func (b *loginApart) discard() (back bool, err error) {
 	root, err := os.OpenRoot(filepath.Dir(b.root))
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = root.Close() }()
+	_ = root.Remove(filepath.Join(b.id, "records", credentialsRecord)) // the first to go: [leftAlone]
 	if err := removeTree(root, filepath.Join(b.id, "records")); err != nil {
-		return err
+		return false, err
 	}
 	if _, err := os.Lstat(b.home()); err == nil && os.Rename(b.root, b.was) == nil {
 		b.loginStepped(loginLetGo)
-		home := b.boxLayout
-		home.root = b.was
-		discardBox(home)
-		return nil
+		return true, nil
 	}
-	return removeTree(root, b.id)
+	return false, removeTree(root, b.id)
+}
+
+// RetryKeptLogins tries once more every login kept past its box under the box root of stateDir
+// ([BoxRoot]), whichever cells the company runs: one that moved off this host's, restarted,
+// has no [Local] to try them, and each goes after [loginsApartMax] all the same.
+func RetryKeptLogins(ctx context.Context, stateDir string) error {
+	root, err := absBoxRoot(stateDir)
+	if err != nil {
+		return err
+	}
+	retryLogins(ctx, boxLayout{id: "pass", root: filepath.Join(root, "boxes", "pass")})
+	return nil
 }
 
 // RetryLogins writes back the logins of boxes that ended without ([retryLogins]).

@@ -442,7 +442,7 @@ func seedCredentials(
 ) (map[string]seededCredential, error) {
 	seeded := map[string]seededCredential{}
 	if len(files) > 0 {
-		retryLogins(ctx, l)
+		l.beforeLogin(ctx)
 	}
 	for _, login := range loginsOf(files) {
 		err := seedLogin(ctx, l, login, rules, seeded)
@@ -741,15 +741,19 @@ func digestOf(content []byte) string {
 // writer's lock, is bounded. Its error is why a login was not written back, and the
 // box's removal then keeps that login ([boxLayout.removeEnded]).
 func (l boxLayout) collectCredentials(ctx context.Context, seeded map[string]seededCredential) error {
-	if len(seeded) > 0 && l.waitsFor(seeded) {
+	held, err := l.copies(seeded, l.saysUnplaced)
+	if err != nil {
+		return err
+	}
+	if l.waitsFor(refreshed(seeded, held)) {
 		return errEarlierRefresh
 	}
-	return l.writeBack(ctx, seeded)
+	return errors.Join(collectCopies(ctx, l, seeded, held)...)
 }
 
-// writeBack is collectCredentials of a box whose logins no other's wait beside.
+// writeBack is collectCredentials of a box that yields to no other's login.
 func (l boxLayout) writeBack(ctx context.Context, seeded map[string]seededCredential) error {
-	held, err := l.copies(seeded, l.saysUnplaced)
+	held, err := l.copies(seeded, func(string, *unplacedLoginError) {}) // said already
 	if err != nil {
 		return err
 	}
@@ -1875,12 +1879,13 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 	// `docker rm -f`, so a harness keeping its login in a database has it on disk
 	// only as far as its runner exported it, which is why such a runner exports
 	// while the run works (executor's OpenCode).
-	unwritten := layout.collectCredentials(ctx, readCredentialMap(layout))
+	seeded := readCredentialMap(layout)
+	unwritten := layout.collectCredentials(ctx, seeded)
 	if l.opts.Placement == Direct {
 		sweepPlaced(layout)
 	}
 	localLog.Debug("local_sandbox_killed", "sandbox_id", sandboxID)
-	return layout.removeEnded(ctx, unwritten)
+	return layout.removeEnded(ctx, seeded, unwritten)
 }
 
 // awaitJobExit waits for a signalled job group to actually be gone.
@@ -2155,11 +2160,12 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 		if l.boxIsAlive(layout, live) {
 			continue
 		}
-		unwritten := layout.collectCredentials(ctx, readCredentialMap(layout))
+		seeded := readCredentialMap(layout)
+		unwritten := layout.collectCredentials(ctx, seeded)
 		if l.opts.Placement == Direct {
 			sweepPlaced(layout)
 		}
-		if err := layout.removeEnded(ctx, unwritten); err != nil {
+		if err := layout.removeEnded(ctx, seeded, unwritten); err != nil {
 			saysUnremoved(layout, err)
 			markSeen(layout) // A grace later again, not at every create from now on.
 			continue
