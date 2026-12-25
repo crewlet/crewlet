@@ -14,13 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkset f-same-number f-died-is-replaced f-lacked-unsaid f-asks-over-the-newest'
-          - 'brkset f-next-always f-replaced-is-died f-off-stays-at-its-checkpoint f-more-off-unsaid'
-          - 'brkset f-asks-nothing f-knows-not-asked f-peers-cant-be-passed f-more-than-the-line-unsaid'
-          - 'brkset f-trim-unasked f-says-this-one-alone f-through-unsaid f-asks-again-what-was-given-up'
-          - 'brkset f-asks-always f-evictions-as-the-copy f-holders-unnamed f-evicted-from-its-old-number'
-          - 'brkset f-wrote-only f-old-gates-unread f-back-unsaid f-unnamed-holder'
-          - 'brkpkg f-same-number ./internal/chatlet TestAPeerThatComesBackAfterALoss'
+          - 'say ./internal/engine TestANodeWhoseDatabaseWasReplacedGoesOn/it_opened_the_generation,_a_copy_from_before_the_reanchor 20'
+          - 'cases'
+          - 'seeds 2000000-2000300'
+          - 'seeds 3000000-3000300'
+          - 'seeds 4000000-4000300'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 178887f3c354653b7e4d5a85d5e054ca1b5f5033
+          ref: e65b8a3a3b05c19af7eff427413c6e4754205d21
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
