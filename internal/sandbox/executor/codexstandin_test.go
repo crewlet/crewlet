@@ -372,7 +372,10 @@ func codexStandIn(t *testing.T, box sandbox.Sandbox, release, record string) {
 		`{"timestamp":"2026-11-22T09:00:02.000Z","ordinal":92,"type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":258400},"rate_limits":{"limit_id":"codex","primary":{"used_percent":37.5,"window_minutes":300,"resets_at":1795287240},"secondary":{"used_percent":12,"window_minutes":10080,"resets_at":1795372440}}}}`,
 	}, "\n")
 	script := "#!/bin/sh\nif [ \"$1\" = app-server ]; then " + executor.CodexStandInFlags + "fi\n" + fmt.Sprintf(`rec=%[1]s
-dies() { [ ! -e "$rec/await-guard" ] || { i=0; until [ -s "$rec/resumes" ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; [ -s "$rec/resumes" ] || : > "$rec/helper-unjoined"; }; sp=$(cat "$rec/server-pid"); kill -9 "$sp"; i=0; while kill -0 "$sp" 2> /dev/null && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i+1)); done; ! kill -0 "$sp" 2> /dev/null || : > "$rec/server-outlived-kill"; [ ! -e "$rec/await-guard" ] || { i=0; until [ -e %[10]s ] || [ -e %[11]s ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; [ -e %[10]s ] || [ -e %[11]s ] || : > "$rec/guard-unseen"; }; }
+joined() { [ -s "$rec/resumes" ]; }; gone() { ! kill -0 "$sp" 2> /dev/null; }; marked() { [ -e %[10]s ] || [ -e %[11]s ]; }
+beaten() { [ -e "$rec/beat" ]; }; steered() { [ -s "$rec/steers" ]; }; refused() { [ -s "$rec/interrupt-refused" ]; }
+await() { echo "$1" > "$rec/awaits"; until "$1" || [ ! -d "$rec" ]; do sleep 0.05; done; }
+dies() { [ ! -e "$rec/await-guard" ] || await joined; sp=$(cat "$rec/server-pid"); kill -9 "$sp"; await gone; [ ! -e "$rec/await-guard" ] || await marked; }
 if [ "$1" = app-server ] && [ "$2" != --listen ] && [ "$CODEX_HOME" = %[12]s ]; then
   i=0; while [ "$i" -lt 3 ] && IFS= read -r l; do i=$((i+1)); done
   printf '%%s\n' '{"id":2,"result":{"config":{},"layers":[{"name":{"type":"user","file":"/h/config.toml"},"config":{}}]}}'; exit 0
@@ -393,7 +396,7 @@ app-server)
 exec)
   printf '%%s\n' "$*" >> "$rec/execs"; env >> "$rec/env-every"; cat > "$rec/stdin.in"
   if grep -q '^HOLDNOTE' "$rec/stdin.in"; then cat "$rec/stdin.in" >> "$rec/stdin-note"; rm "$rec/stdin.in"; printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$6"
-    if [ -e "$rec/await-beat" ]; then i=0; until [ -e "$rec/beat" ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; fi
+    [ ! -e "$rec/await-beat" ] || await beaten
     if [ -e "$rec/note-server-dies" ]; then dies; printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
     if [ -e "$rec/note-fails" ]; then printf '%%s\n' '{"type":"turn.failed","error":{"message":"stream disconnected"}}'; exit 1; fi
     f=$(find "$CODEX_HOME/sessions" -name "rollout-*-$6.jsonl" | head -n 1); [ ! -e "$rec/note-notifies" ] || cat "$rec/note-notifies" >> "$f"
@@ -414,8 +417,8 @@ exec)
 %[9]s
   tid=%[6]s; [ "$5" != resume ] || tid=$6
   printf '{"type":"thread.started","thread_id":"%%s"}\n{"type":"turn.started"}\n' "$tid"
-  if [ -e "$rec/wait-steer" ]; then i=0; until [ -s "$rec/steers" ] || [ "$i" -ge 200 ]; do sleep 0.05; i=$((i+1)); done; fi
-  if [ -e "$rec/final" ]; then i=0; until [ -s "$rec/interrupt-refused" ] || [ "$i" -ge 400 ]; do sleep 0.05; i=$((i+1)); done; fi
+  [ ! -e "$rec/wait-steer" ] || await steered
+  [ ! -e "$rec/final" ] || await refused
   f=$(find "$CODEX_HOME/sessions" -name "rollout-*-$tid.jsonl" | head -n 1)
   [ -z "$f" ] || cp "$f" "$rec/rollout-resumed"
   [ -n "$f" ] || { mkdir -p "$CODEX_HOME/sessions/2026/11/22"; f="$CODEX_HOME/sessions/2026/11/22/rollout-2026-11-22T09-00-00-$tid.jsonl"; printf '%%s\n' %[8]s > "$f"; }
@@ -488,6 +491,13 @@ func codexBox(t *testing.T, release string) (*executor.Runner, sandbox.Sandbox, 
 		t.Fatalf("Install: %v", err)
 	}
 	record := t.TempDir()
+	// The stand-in's waits have no bound of their own, so no slow machine decides
+	// a case: a signal that never comes ends it at its run's, and this names it.
+	t.Cleanup(func() {
+		if raw, err := os.ReadFile(filepath.Join(record, "awaits")); t.Failed() && err == nil {
+			t.Logf("the stand-in's last wait was until %s", strings.TrimSpace(string(raw)))
+		}
+	})
 	codexStandIn(t, box, release, record)
 	return runner, box, record
 }
