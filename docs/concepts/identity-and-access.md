@@ -1745,9 +1745,9 @@ to. The first verdict that finds the copy sound again ends it.
   every ten seconds**, since this node's own applier may never hear what ends
   it, and once more as the copy comes back. All the tabs of one session cost one
   question. One the check cannot answer for is closed `1013` and reconnects, and
-  an answer more than 30 seconds behind keeps none open, so a sign-out, a
-  suspension or a revocation reaches an open tab here within the 60 seconds it
-  takes on a node behind its log.
+  rows more than 30 seconds behind, another node's or this one's own, keep none
+  open, so a sign-out, a suspension or a revocation reaches an open tab here
+  within the 60 seconds it takes on a node behind its log.
 
 Signing in, signing out and changing people still need this node's own copy.
 

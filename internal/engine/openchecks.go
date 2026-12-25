@@ -24,26 +24,28 @@ import (
 //
 //	30 s  [openCheckLag], how far behind an answer used may be
 //	11 s  [openCheckEvery] and [vouchInterval], until the next round begins
-//	 6 s  [openCheckBudget], a decision already running, which runs first
-//	 6 s  [openCheckBudget], the decision that finds it
+//	 8 s  [openCheckBudget], a decision already running, which runs first
+//	 8 s  [openCheckBudget], the decision that finds it
 const (
 	// openCheckEvery is how often a round begins. TEN SECONDS: one keyed read
 	// per credential held open, less than the page around it asks for.
 	openCheckEvery = 10 * time.Second
 
-	// openCheckLag is how far behind a peer's rows may be and still keep a
-	// connection open, where a request takes the whole grace: a request asks
-	// again by itself. THIRTY SECONDS, what the bound leaves with seven to
-	// spare; a sound copy is seconds behind at most.
+	// openCheckLag is how far behind the rows that answer, a peer's or this
+	// node's own, may be and still keep a connection open, where a request
+	// takes the whole grace: a request asks again by itself. THIRTY SECONDS,
+	// what the bound leaves with three to spare; a sound copy is seconds
+	// behind at most.
 	openCheckLag = 30 * time.Second
 
-	// openCheckBudget bounds one decision, every ask in it included, as one
-	// ask alone is.
-	openCheckBudget = peerCheckBudget
+	// openCheckBudget bounds one decision, every ask in it included: a whole
+	// check through the peers and, where each stayed silent to its end, the
+	// read of this node's own rows that a request then gets.
+	openCheckBudget = peerCheckBudget + requestReadBudget
 )
 
 // errTooFarBehind is an answer too old to keep a connection open on.
-var errTooFarBehind = errors.New("the node that answered is too far behind to keep a " +
+var errTooFarBehind = errors.New("the rows that answered are too far behind to keep a " +
 	"connection open on")
 
 // openRound is what one round's decisions read, each credential's facts asked

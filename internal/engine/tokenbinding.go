@@ -57,6 +57,11 @@ type bindingDirectory interface {
 		iamdomain.Vouch, error)
 }
 
+// binds reports whether a directory row binds a Tier A token to a seat.
+func binds(seen iamdomain.Sighting) bool {
+	return seen.ID != "" && seen.Kind == iam.KindMachine && seen.Stage.MayAct() && seen.Seat != ""
+}
+
 // boundRowOf is [Engine.BoundSeat] over its seam.
 //
 // Only an ACTIVE MACHINE binds: `token:<id>` is a machine's login grammar
@@ -82,8 +87,7 @@ func boundRowOf(ctx context.Context, dir bindingDirectory, login string) (
 			"row for %s, and whether this node holds a record about it that it "+
 			"has not applied: %w", login, err)
 	}
-	if seen.ID == "" || seen.Kind != iam.KindMachine || !seen.Stage.MayAct() ||
-		seen.Seat == "" {
+	if !binds(seen) {
 		return session.PersonRow{}, nil
 	}
 	switch {

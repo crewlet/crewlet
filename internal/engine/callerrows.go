@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/estate"
@@ -140,15 +141,18 @@ func orOwn[T any](ctx context.Context, rows callerRows, key any, what string,
 	}
 	if round := rows.round; round != nil {
 		rows.round = nil
+		// WHOEVER'S ROWS THEY ARE: this node's own keep a connection open no
+		// longer than a peer's do.
+		fresh := func(answer T, err error) (T, error) {
+			if err == nil && lag(answer) > openCheckLag {
+				err = errTooFarBehind
+			}
+			return answer, err
+		}
 		return askOnce(ctx, round, key, func(ctx context.Context) (T, error) {
 			return orOwn(ctx, rows, key, what, lag,
-				func(ctx context.Context, peer estate.Callers) (T, error) {
-					answer, err := ask(ctx, peer)
-					if err == nil && lag(answer) > openCheckLag {
-						err = errTooFarBehind
-					}
-					return answer, err
-				}, own)
+				func(ctx context.Context, peer estate.Callers) (T, error) { return fresh(ask(ctx, peer)) },
+				func(ctx context.Context, out bool) (T, error) { return fresh(own(ctx, out)) })
 		})
 	}
 	var none T
@@ -268,7 +272,13 @@ func (r callerRows) PersonByLoginVouched(ctx context.Context, login string) (
 	iamdomain.Sighting, iamdomain.Vouch, error) {
 
 	bound, err := orOwn(ctx, r, loginKey(login), "the row "+login+" is bound by",
-		func(b vouchedBinding) time.Duration { return b.vouch.Lag },
+		// A TOKEN BOUND TO NOTHING IS NEVER TOO OLD, as [boundRowOf] serves it.
+		func(b vouchedBinding) time.Duration {
+			if strings.HasPrefix(login, iam.TokenLoginPrefix) && !binds(b.row) {
+				return 0
+			}
+			return b.vouch.Lag
+		},
 		func(ctx context.Context, peer estate.Callers) (vouchedBinding, error) {
 			binding, vouch, err := peer.BindingByLogin(ctx, login)
 			row := sightingOf(binding)

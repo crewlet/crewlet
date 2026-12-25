@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -144,31 +145,102 @@ func TestWhatEndsASessionReachesAConnectionOpenedThroughAPeer(t *testing.T) {
 
 // ROWS TOO OLD FOR THE CLOCK KEEP NO CONNECTION OPEN, though a request is still
 // served on them until the grace: a request asks again by itself. Past the grace
-// the only other node's rows serve neither. Mutation: compare a round's answer
-// with the grace, and the connection stays.
+// the only rows there are serve neither. THIS NODE'S OWN ROWS are held to it as
+// a peer's are, where no peer answers and where the one that does is too far
+// behind too. Mutations: compare a round's answer with the grace, or hold the
+// peer's alone to the clock, and the connection stays.
 func TestAConnectionIsNotKeptOnRowsTooOldForTheClock(t *testing.T) {
 	t.Parallel()
+	const kept, late, past = openCheckLag, openCheckLag + time.Second, statelog.StallGrace + time.Second
+	behind := func(lag time.Duration) estate.IdentityReader {
+		if lag < 0 {
+			return nil
+		}
+		i := liveCaller(50)
+		i.Lag = lag
+		return answering(i)
+	}
+	const none = time.Duration(-1)
 	for _, tc := range []struct {
-		lag                time.Duration
+		peer, own          time.Duration
 		request, connected session.Row
 	}{
-		{openCheckLag, session.RowValid, ""},
-		{openCheckLag + time.Second, session.RowValid, session.RowStalled},
-		{statelog.StallGrace + time.Second, session.RowStalled, session.RowStalled},
+		{kept, none, session.RowValid, ""},
+		{late, none, session.RowValid, session.RowStalled},
+		{past, none, session.RowStalled, session.RowStalled},
+		{none, kept, session.RowValid, ""},
+		{none, late, session.RowValid, session.RowStalled},
+		{none, past, session.RowStalled, session.RowStalled},
+		{late, late, session.RowValid, session.RowStalled},
+		{past, kept, session.RowStalled, ""},
 	} {
 		rig := newOpenRig(t)
-		behind := liveCaller(50)
-		behind.Lag = tc.lag
-		rig.served.set(answering(behind))
+		if tc.own != none {
+			rig.own = behind(tc.own).(tokenDirectory)
+		}
+		rig.served.set(behind(tc.peer))
 		request := rig.rows()
 		request.round = nil
 		if got := callerRowOf(t, request); got != tc.request {
-			t.Errorf("a request on rows %s behind is on %q, want %q", tc.lag, got, tc.request)
+			t.Errorf("a request on a peer's rows %s behind and own rows %s behind is on %q, want %q",
+				tc.peer, tc.own, got, tc.request)
 		}
 		if rig.decide(t.Context()); rig.closed != tc.connected {
-			t.Errorf("a connection on rows %s behind is let go on %q, want %q", tc.lag, rig.closed, tc.connected)
+			t.Errorf("a connection on a peer's rows %s behind and own rows %s behind is let go on %q, want %q",
+				tc.peer, tc.own, rig.closed, tc.connected)
 		}
 	}
+}
+
+// A TOKEN BOUND TO NOTHING KEEPS ITS CONNECTION ON ROWS OF ANY AGE, as its
+// requests are served: nothing bound is the narrower answer, and that token is
+// what comes to fix this node's copy. One that is bound is held to the clock.
+// Mutation: weigh a binding's lag whatever it binds, and the first is let go.
+func TestATokenBoundToNothingKeepsItsConnection(t *testing.T) {
+	t.Parallel()
+	rig := newOpenRig(t)
+	rig.own = rowsAt(50, tokenDirectory{vouch: iamdomain.Vouch{Lag: 2 * statelog.StallGrace}})
+	ctx := iam.WithOpenConnection(t.Context(), time.Now())
+	if bound, err := boundRowOf(ctx, rig.rows(), "token:ops"); err != nil || bound.Found {
+		t.Errorf("a token bound to nothing = (%+v, %v), want it to act as itself", bound, err)
+	}
+	rig.engine.openRounds.next()
+	rig.own.vouch.Lag = openCheckLag + time.Second
+	rig.own.bound = iamdomain.Sighting{ID: "018f3a9c-0000-7000-8000-00000000a11c", Kind: iam.KindMachine,
+		Stage: iam.StageActive, Login: "token:ops", Seat: "platform-lead"}
+	if bound, err := boundRowOf(ctx, rig.rows(), "token:ops"); !errors.Is(err, errTooFarBehind) {
+		t.Errorf("a bound token on rows past the clock = (%+v, %v), want %v", bound, err, errTooFarBehind)
+	}
+}
+
+// PEERS SILENT TO THE END LEAVE THIS NODE'S OWN ROWS THEIR WHOLE READ, in a
+// round as in a request: without it every open connection closes at every round
+// and comes back on a request those same rows serve. Mutation: bound a decision
+// by [peerCheckBudget] alone, and the own read begins on a context already over.
+func TestSilentPeersLeaveTheOwnRowsTheirRead(t *testing.T) {
+	t.Parallel()
+	rows := newOpenRig(t).rows()
+	synctest.Test(t, func(t *testing.T) {
+		rows.round = &openRound{asks: map[any]*roundAsk{}}
+		var left time.Duration
+		got, err := orOwn(iam.WithOpenConnection(t.Context(), time.Now()), rows, "a caller", "a caller's rows",
+			func(string) time.Duration { return 0 },
+			func(ctx context.Context, _ estate.Callers) (string, error) {
+				<-ctx.Done()
+				return "", ctx.Err()
+			},
+			func(ctx context.Context, _ bool) (string, error) {
+				deadline, _ := ctx.Deadline()
+				left = time.Until(deadline)
+				return "own", ctx.Err()
+			})
+		if err != nil || got != "own" {
+			t.Errorf("two silent peers = (%q, %v), want this node's own rows", got, err)
+		}
+		if left < requestReadBudget {
+			t.Errorf("the own rows had %s to be read in, want a request's %s", left, requestReadBudget)
+		}
+	})
 }
 
 // THE COPY COMING BACK DECIDES EVERY CONNECTION ONCE MORE, on its own rows: a
