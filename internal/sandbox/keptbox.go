@@ -223,6 +223,7 @@ func (k KeptBox) changedFrom(read KeptBox, change func(*KeptBox)) (now KeptBox, 
 	switch {
 	case k.newer():
 		return k, false, fmt.Errorf("%w: box %s", errLaterBuild, read.Box)
+	case read.TakenBy == "": // NOBODY'S LAUNCH, so nothing is handed to a box that waits
 	case k.Box == read.Box && k.asRead(read):
 		change(&k)
 		return k, false, nil

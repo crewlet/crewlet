@@ -147,6 +147,7 @@ func TestABoxLeftBesideANewOneIsTakenByNoTurn(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
 		rig, provider, store, kept, launch := besideRig(t)
+		rig.withCap(2)
 		_, _ = launch("t3", nil), launch("t4", nil)
 		synctest.Wait()
 		var release func()
