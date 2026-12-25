@@ -2,6 +2,7 @@ package brokertest
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -10,10 +11,12 @@ import (
 
 // StopWrites brings the broker with its store under storeDir to refuse every write to
 // stream from now on, on a disk that is well again: its message files can't be made
-// while api fills it through subject, one of stream's, until stopped says so of the
-// last write's error, and can be once this returns. Only starting that broker again
-// ends it.
-func StopWrites(t testing.TB, api jetstream.JetStream, storeDir, stream, subject string, stopped func(error) bool) {
+// while api fills it through subject, one of stream's, until a write goes unanswered,
+// and can be once this returns. Only starting that broker again ends it.
+//
+// FOR A STREAM OF ONE COPY. One of several may go on without a write unanswered: where the
+// failing member's own snapshot meets the closed files, another leads before the next write.
+func StopWrites(t testing.TB, api jetstream.JetStream, storeDir, stream, subject string) {
 	t.Helper()
 	mend := Unopenable(t, storeDir, stream)
 	defer mend()
@@ -23,7 +26,7 @@ func StopWrites(t testing.TB, api jetstream.JetStream, storeDir, stream, subject
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 		_, err := api.Publish(ctx, subject, make([]byte, chunk))
 		cancel()
-		if stopped(err) {
+		if errors.Is(err, context.DeadlineExceeded) {
 			return
 		}
 	}
