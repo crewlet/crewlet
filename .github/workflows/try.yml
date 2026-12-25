@@ -14,14 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 9000001 9000005'
-          - 'hist 9000022 9000032'
-          - 'hist 9000038 9000265'
-          - 'hist 9000266 9000055'
-          - 'seeds 9000000-9000300'
-          - 'hist 2000199 3000084'
-          - 'suite ./internal/coord/... ./cmd/crewlet'
-          - 'TestAnEvictedPeersGeneration|TestTheLastNode|TestWhereANode'
+          - 'hist 9000012 9000069 9000090'
+          - 'hist 9000097 9000116 9000153'
+          - 'hist 9000162 9000179'
+          - 'hist 9000189 9000232'
+          - 'hist 9000257 9000274'
+          - 'hist 9000284 9000289'
+          - 'one TestAnEvictedPeersGeneration|TestTheLastNode|TestWhereANode'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 78cebd9a1bcd0c30dc3397116fa86185d0c0b2a2
+          ref: 90739df0ca831b5e35012149e2eca40a39f8b2ca
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
