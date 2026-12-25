@@ -341,8 +341,9 @@ type Directory interface {
 	PersonByEmailBlind(ctx context.Context, blind string) (iamdomain.Sighting, error)
 
 	// PersonByIssuer resolves an issuer link's blind, on the same three
-	// answers ([iamdomain.Reader.PersonByIssuer]).
-	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, error)
+	// answers, with where the person's counters stood
+	// ([iamdomain.Reader.PersonByIssuer]).
+	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, iamdomain.Counters, error)
 
 	// SessionsToSignOut is the live sessions the issuer's back-channel
 	// logout ends, and whether this node vouches for the list at end, the
@@ -432,7 +433,7 @@ type Writer interface {
 	// is `/iam`'s ([iamdomain.Writer.Create]), and the company's first
 	// person arrives either way onto a human seat, like everybody after
 	// them: invited or created by an administrator or a Tier A token.
-	Redeem(ctx context.Context, in iamdomain.Redemption) (statelog.Result, error)
+	Redeem(ctx context.Context, in iamdomain.Redemption) (iamdomain.Redeemed, error)
 
 	// SetCredentials replaces a person's credential set, forming the new
 	// whole from their own row INSIDE the snapshot — which is what keeps

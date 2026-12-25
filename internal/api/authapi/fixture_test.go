@@ -173,8 +173,10 @@ func (stubDirectory) PersonByEmailBlind(context.Context, string) (iamdomain.Sigh
 	return iamdomain.Sighting{}, nil
 }
 
-func (stubDirectory) PersonByIssuer(context.Context, string) (iamdomain.Sighting, error) {
-	return iamdomain.Sighting{}, nil
+func (stubDirectory) PersonByIssuer(context.Context, string) (iamdomain.Sighting,
+	iamdomain.Counters, error) {
+
+	return iamdomain.Sighting{}, iamdomain.Counters{}, nil
 }
 
 // InvitationByID answers nobody issued it, on rows that vouch for that — as a
@@ -224,8 +226,8 @@ func (stubWriter) Revoke(context.Context, string, string, string) (statelog.Resu
 	return applied(statelog.Position{}), nil
 }
 
-func (stubWriter) Redeem(context.Context, iamdomain.Redemption) (statelog.Result, error) {
-	return applied(statelog.Position{}), nil
+func (stubWriter) Redeem(context.Context, iamdomain.Redemption) (iamdomain.Redeemed, error) {
+	return iamdomain.Redeemed{Result: applied(statelog.Position{})}, nil
 }
 
 func (stubWriter) SpendSecondFactor(context.Context, iamdomain.FactorSpend) (iamdomain.FactorSpent, error) {

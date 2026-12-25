@@ -665,6 +665,10 @@ func (r *writeRig) column(query string, args ...any) []string {
 type rigWaiter struct {
 	mu sync.Mutex
 	at statelog.Position
+
+	// waited, where a case sets it, is what happens once a write has to wait
+	// for this node: whatever a decide reads is read after it.
+	waited func()
 }
 
 func (w *rigWaiter) reach(p statelog.Position) {
@@ -698,6 +702,9 @@ func (w *rigWaiter) WaitReached(ctx context.Context, p statelog.Position) error 
 	for {
 		if w.Committed().Packed() >= p.Packed() {
 			return nil
+		}
+		if w.waited != nil {
+			w.waited()
 		}
 		select {
 		case <-ctx.Done():

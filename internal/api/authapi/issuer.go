@@ -538,7 +538,7 @@ func (s *Service) issuerSessionBlind(ctx context.Context, sid string) (string, e
 // engine's own factor ([Service.stepUpWithFactor]).
 func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, under string) {
 
-	held, err := s.directory.PersonByIssuer(r.Context(), blind)
+	held, vouched, err := s.directory.PersonByIssuer(r.Context(), blind)
 	switch {
 	case err != nil:
 		log.WarnContext(r.Context(), "api_issuer_lookup_failed", "error", err)
@@ -555,11 +555,12 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, u
 		nav.refuse(string(httpjson.CodeSignInRefused))
 		return
 	case s.policy().IssuerSecondFactor.Asks(slices.Contains(held.Grants, iam.GrantAdmin)):
-		s.askIssuerFactor(nav, r, held, blind, under)
+		s.askIssuerFactor(nav, r, held, vouched, blind, under)
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, held, signIn{method: types.SignInIssuer, issuer: true,
-		proof: iamdomain.SessionProof{Issuer: blind}, issuerSession: under, provedAt: &fleettime.Proved{}}); ok {
+		proof:         iamdomain.SessionProof{Issuer: blind, VouchedAt: &vouched},
+		issuerSession: under, provedAt: &fleettime.Proved{}}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
 }
@@ -569,7 +570,7 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, u
 // browser where it asks for the code. A person holding no factor is refused
 // and told why: nothing here can enrol one from the issuer's word.
 func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, held iamdomain.Sighting,
-	blind, under string) {
+	vouched iamdomain.Counters, blind, under string) {
 
 	if !holdsSecondFactor(held) {
 		s.issuerRefused(r)
@@ -578,7 +579,7 @@ func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, held iamdoma
 		return
 	}
 	sealed, err := s.flights.seal(flight{Purpose: purposeFactor, Person: held.ID, Link: blind, Under: under,
-		Began: s.flightClock().Started()})
+		Vouched: &vouched, Began: s.flightClock().Started()})
 	if err != nil {
 		log.ErrorContext(r.Context(), "api_issuer_flight_seal_failed", "error", err)
 		nav.refuse(outcomeUnavailable)
@@ -618,7 +619,7 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f, held := s.readFlight(r)
-	if !held || f.Purpose != purposeFactor || f.Person == "" || f.Link == "" {
+	if !held || !f.provesFactor() {
 		httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused,
 			map[string]string{"detail": "That sign-in has expired. Sign in with single sign-on again."})
 		return
@@ -639,7 +640,7 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, flightCookie(""))
 	s.completeSignIn(w, r, person, signIn{method: types.SignInIssuer, factor: factor.factor,
-		proof:  iamdomain.SessionProof{Issuer: f.Link, Factor: factor.credential},
+		proof:  iamdomain.SessionProof{Issuer: f.Link, VouchedAt: f.Vouched, Factor: factor.credential},
 		issuer: true, issuerSession: f.Under})
 }
 
@@ -696,7 +697,7 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 	}
 	// A SUBJECT SOMEBODY HOLDS signs them in, never a second person; asked
 	// first for its own outcome, and decided again by the record.
-	switch holder, err := s.directory.PersonByIssuer(r.Context(), blind); {
+	switch holder, _, err := s.directory.PersonByIssuer(r.Context(), blind); {
 	case err != nil:
 		nav.refuse(outcomeUnavailable)
 		return
@@ -706,13 +707,13 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 		nav.refuse(outcomeTaken)
 		return
 	}
-	person, at, ok := s.enrolInvited(nav, r, held, invitedAs{secret: f.Secret, login: f.Login,
+	person, redeemed, ok := s.enrolInvited(nav, r, held, invitedAs{secret: f.Secret, login: f.Login,
 		name: f.Name, email: email, issuer: blind})
 	if !ok {
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
-		proof: iamdomain.SessionProof{Issuer: blind}, after: at,
+		proof: iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At}, after: redeemed.Position,
 		issuer: true, issuerSession: under, enrol: true}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}

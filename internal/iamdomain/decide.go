@@ -141,7 +141,7 @@ func (w *Writer) Create(ctx context.Context, in Creation) (Created, error) {
 			return Created{}, err
 		}
 	}
-	result, err := w.enrol(ctx, enrolment{
+	result, _, err := w.enrol(ctx, enrolment{
 		personID: in.PersonID, kind: in.Kind, stage: in.Stage,
 		name: in.Name, email: in.Email, blind: blind,
 		login: in.Login, seat: seat,
@@ -338,16 +338,16 @@ func (in Creation) validate(fleet fleettime.Clock) error {
 // invitation. Only a PERSON holds the seat against it: an older open
 // invitation on the same seat must not deadlock both. A retry answered from
 // the ledger is refused as a link already used ([Writer.enrol]).
-func (w *Writer) Redeem(ctx context.Context, in Redemption) (statelog.Result, error) {
+func (w *Writer) Redeem(ctx context.Context, in Redemption) (Redeemed, error) {
 	if err := w.mayAdminister(OpEnrol); err != nil {
-		return statelog.Result{}, err
+		return Redeemed{}, err
 	}
 	if err := in.validate(); err != nil {
-		return statelog.Result{}, err
+		return Redeemed{}, err
 	}
 	_, blind, err := w.enrolmentBlind(ctx, in.Email)
 	if err != nil {
-		return statelog.Result{}, err
+		return Redeemed{}, err
 	}
 	seat, err := w.humanSeat(ctx, in.Seat)
 	switch {
@@ -355,15 +355,15 @@ func (w *Writer) Redeem(ctx context.Context, in Redemption) (statelog.Result, er
 		// The seat was checked against a company at issue, so a node running
 		// none has not applied it yet. Never "create a company first": that is
 		// advice to an administrator.
-		return statelog.Result{}, fmt.Errorf("%w: this invitation is for "+
+		return Redeemed{}, fmt.Errorf("%w: this invitation is for "+
 			"seat %q, and this node has no company yet. Try again shortly "+
 			"(%v)", statelog.ErrUnavailable, in.Seat, err)
 	case errors.Is(err, statelog.ErrUnavailable):
-		return statelog.Result{}, err
+		return Redeemed{}, err
 	case err != nil:
 		// The link's refusal alone: wrapping the seat check's error would tell
 		// the invitee they sent a bad request.
-		return statelog.Result{}, forbidden("this invitation is for a "+
+		return Redeemed{}, forbidden("this invitation is for a "+
 			"seat that's no longer available").about("invitation %s: %v",
 			in.Invitation, err)
 	}
@@ -371,7 +371,7 @@ func (w *Writer) Redeem(ctx context.Context, in Redemption) (statelog.Result, er
 	if in.Issuer == "" {
 		credentials = []Credential{in.Password}
 	}
-	return w.enrol(ctx, enrolment{
+	result, at, err := w.enrol(ctx, enrolment{
 		personID: in.PersonID, kind: iam.KindPerson, stage: in.Stage,
 		name: in.Name, email: in.Email, blind: blind,
 		login: in.Login, seat: seat, issuer: in.Issuer,
@@ -379,6 +379,16 @@ func (w *Writer) Redeem(ctx context.Context, in Redemption) (statelog.Result, er
 		invitation: in.Invitation, invitationSecret: in.InvitationSecret,
 		opID: in.OpID, reason: in.Reason,
 	})
+	return Redeemed{Result: result, At: at}, err
+}
+
+// Redeemed is what a redemption answers.
+type Redeemed struct {
+	statelog.Result
+
+	// At is the counters its record was decided at: where an issuer's word
+	// that redeemed it stands ([SessionProof.VouchedAt]).
+	At Counters
 }
 
 // Redemption is what redeeming an invitation needs.
@@ -520,19 +530,19 @@ func (w *Writer) enrolmentBlind(ctx context.Context, email string) (
 // the session generation after its issue ([Credential.EndedBy]), so stamped
 // zero it would end at the first company-wide invalidation. Sealing stays
 // outside: it reads no snapshot and would draw a fresh nonce on every run.
-func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error) {
+func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, Counters, error) {
 	// SEALED ONCE, before the decide. A machine has no mailbox, but its name
 	// (`Release pipeline, raised by Dana`) can name a person, and a removal
 	// erases it.
 	sealedName, err := w.sealer.Seal(e.personID, FieldName, e.name)
 	if err != nil {
-		return statelog.Result{}, err
+		return statelog.Result{}, Counters{}, err
 	}
 	var sealedEmail string
 	if e.email != "" {
 		if sealedEmail, err = w.sealer.Seal(e.personID, FieldEmail,
 			e.email); err != nil {
-			return statelog.Result{}, err
+			return statelog.Result{}, Counters{}, err
 		}
 	}
 	// THE SCOPE: the new person's bucket, every leaver whose tombstone the
@@ -557,6 +567,8 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 	// invitation's issuer for a redemption ([Writer.redeemable]), never the
 	// redeemer.
 	decidedBy, decidedVia := w.Actor, w.OperatorID
+	// THE LAST RUN'S COUNTERS, which the landed record was decided at.
+	var at Counters
 	decide := func(tx *sql.Tx) (_ []byte, err error) {
 		if err = wholeDirectory(ctx, tx); err != nil {
 			return nil, err
@@ -607,8 +619,7 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 				}
 			}
 		}
-		counters, err := countersOf(ctx, tx, e.personID)
-		if err != nil {
+		if at, err = countersOf(ctx, tx, e.personID); err != nil {
 			return nil, err
 		}
 		return EncodeEnrolled(Enrolled{
@@ -616,7 +627,7 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 			Person: Person{
 				V: DocumentVersion, Kind: e.kind, Stage: e.stage,
 				NameSealed: sealedName, EmailSealed: sealedEmail,
-				Credentials: stampIssued(nil, e.credentials, counters),
+				Credentials: stampIssued(nil, e.credentials, at),
 				Grants:      e.grants,
 			},
 			Holds: Identifiers{EmailBlind: e.blind, Login: e.login,
@@ -633,7 +644,7 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 		// session for whoever holds the link, past any second factor enrolled
 		// since. This call's own ambiguous append is refused too, truly: the
 		// person is enrolled.
-		return statelog.Result{}, e.alreadyEnrolled()
+		return statelog.Result{}, Counters{}, e.alreadyEnrolled()
 	}
 	// An enrolment conferring anything is a grant change from nothing,
 	// announced by whoever decided it.
@@ -643,7 +654,7 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, error
 			OperatorID: decidedVia, Version: result.Position.Packed(),
 		})
 	}
-	return result, err
+	return result, at, err
 }
 
 // createsNobodyTwice refuses a create of a person who already exists: the

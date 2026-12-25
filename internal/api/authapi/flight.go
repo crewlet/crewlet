@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
@@ -83,14 +84,23 @@ type flight struct {
 	Person  string `json:"person,omitempty"`
 	Lineage string `json:"lineage,omitempty"`
 
-	// Link and Under are a factor's: the issuer link the issuer vouched for,
+	// Link, Under and Vouched are a factor's: the issuer link the issuer vouched for,
 	// and the blind of the issuer's session the sign-in opens under
 	// ([iamdomain.Session.IssuerSession]).
 	Link  string `json:"link,omitempty"`
 	Under string `json:"under,omitempty"`
+	// Vouched is where the person's counters stood when the issuer vouched
+	// for the link ([iamdomain.SessionProof.VouchedAt]).
+	Vouched *iamdomain.Counters `json:"vouched,omitempty"`
 
 	// Request is whether the flight went as a signed request object.
 	Request bool `json:"request"`
+}
+
+// provesFactor reports whether f is an issuer's sign-in held for the engine's
+// own factor, with everything the session it opens states it was proved by.
+func (f flight) provesFactor() bool {
+	return f.Purpose == purposeFactor && f.Person != "" && f.Link != "" && f.Vouched != nil
 }
 
 // protocol is the flight as internal/oidc reads it.

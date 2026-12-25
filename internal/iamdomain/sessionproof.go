@@ -35,10 +35,15 @@ type SessionProof struct {
 	// which the surface decides.
 	Issuer string
 
+	// VouchedAt is where the person's counters stood when the issuer vouched,
+	// stated with Issuer and never without it. An issuer's word is said once,
+	// where a password can be presented again, so what has ended the person's
+	// sessions since has ended it too.
+	VouchedAt *Counters
+
 	// Continues is what the replaced session was opened at, for a session that
-	// keeps its sign-in's proof, which has ended if
-	// the person has been signed out everywhere, or every session invalidated,
-	// since. A second factor is always proved beside it.
+	// keeps its sign-in's proof, judged as VouchedAt is. A second factor is
+	// always proved beside it.
 	Continues *Counters
 
 	// Factor is the id of the second factor's credential that was proved, an
@@ -71,6 +76,9 @@ func (p SessionProof) validate(person string) error {
 	case p.Token != strings.HasPrefix(person, iam.TokenLoginPrefix):
 		return fmt.Errorf("%w: a Tier A token's session is its own login's, "+
 			"and nobody else's is a token's", ErrProofUnstated)
+	case (p.Issuer != "") != (p.VouchedAt != nil):
+		return fmt.Errorf("%w: an issuer link goes with the counters it was "+
+			"vouched for at", ErrProofUnstated)
 	case p.Token && p.Factor != "", p.Continues != nil && p.Factor == "":
 		return fmt.Errorf("%w: a session that continues another's proof needs "+
 			"the second factor proved for it, and a token's has none", ErrProofUnstated)
@@ -113,7 +121,7 @@ func (p SessionProof) holds(held Person, link string, now Counters) bool {
 		return false
 	case p.Issuer != "" && p.Issuer != link:
 		return false
-	case movedPast(p.Continues, now):
+	case movedPast(p.VouchedAt, now), movedPast(p.Continues, now):
 		return false
 	case p.Factor != "":
 		return holdsLive(held, p.Factor, SecondFactorMethods...)

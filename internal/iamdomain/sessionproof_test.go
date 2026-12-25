@@ -69,9 +69,11 @@ func TestASessionOpensOnlyWhileWhatWasProvedForItHolds(t *testing.T) {
 	}
 	issued := func(factor string) func(string) iamdomain.SessionProof {
 		return func(string) iamdomain.SessionProof {
-			return iamdomain.SessionProof{Issuer: link, Factor: factor}
+			return iamdomain.SessionProof{Issuer: link, VouchedAt: &iamdomain.Counters{}, Factor: factor}
 		}
 	}
+	// PAST EVERY COUNTER, so only what a row is about can end it.
+	later := &iamdomain.Counters{Epoch: 99, Generation: 99}
 	continued := func(string) iamdomain.SessionProof {
 		return iamdomain.SessionProof{Continues: &iamdomain.Counters{}, Factor: app}
 	}
@@ -116,6 +118,21 @@ func TestASessionOpensOnlyWhileWhatWasProvedForItHolds(t *testing.T) {
 			return err
 		})
 	}
+	invalidated := func(rig *writeRig, _ string) {
+		rig.does(func() error {
+			_, err := rig.writer.InvalidateAll(rig.t.Context(), operationKey(), "a restore's last step")
+			return err
+		})
+	}
+	suspended := func(rig *writeRig, p string) {
+		rig.does(func() error {
+			_, err := rig.writer.SetStage(rig.t.Context(), p, iam.StageSuspended, operationKey(), "on leave")
+			return err
+		})
+	}
+	withApp := []func(*writeRig, string){enrolled(app, iamdomain.MethodTOTP)}
+	withLink := []func(*writeRig, string){linked(link)}
+	withBoth := []func(*writeRig, string){linked(link), enrolled(app, iamdomain.MethodTOTP)}
 	for _, tc := range []struct {
 		name   string
 		before []func(*writeRig, string)
@@ -155,33 +172,35 @@ func TestASessionOpensOnlyWhileWhatWasProvedForItHolds(t *testing.T) {
 		{name: "a password named as the factor too", proof: func(p string) iamdomain.SessionProof {
 			return iamdomain.SessionProof{Password: "password-" + p, Factor: "password-" + p}
 		}, over: true},
-		{name: "a person suspended since", proof: password, since: func(rig *writeRig, p string) {
-			rig.does(func() error {
-				_, err := rig.writer.SetStage(rig.t.Context(), p, iam.StageSuspended, operationKey(), "on leave")
-				return err
-			})
-		}, over: true},
-		{name: "an issuer link", proof: issued(""), before: []func(*writeRig, string){linked(link)}},
-		{name: "an issuer link, an app nobody asked for", proof: issued(""),
-			before: []func(*writeRig, string){linked(link), enrolled(app, iamdomain.MethodTOTP)}},
-		{name: "an issuer link and an app revoked since", proof: issued(app),
-			before: []func(*writeRig, string){linked(link), enrolled(app, iamdomain.MethodTOTP)},
-			since:  revoked(app), over: true},
-		{name: "an issuer link moved to another account", proof: issued(""),
-			before: []func(*writeRig, string){linked(link)}, since: linked("another-blind"), over: true},
-		{name: "a session continued", proof: continued,
-			before: []func(*writeRig, string){enrolled(app, iamdomain.MethodTOTP)}},
-		{name: "a session continued, signed out everywhere since", proof: continued,
-			before: []func(*writeRig, string){enrolled(app, iamdomain.MethodTOTP)},
-			since:  revokedEverywhere, over: true},
-		{name: "a session continued, every session ended since", proof: continued,
-			before: []func(*writeRig, string){enrolled(app, iamdomain.MethodTOTP)},
-			since: func(rig *writeRig, _ string) {
-				rig.does(func() error {
-					_, err := rig.writer.InvalidateAll(rig.t.Context(), operationKey(), "a restore's last step")
-					return err
-				})
-			}, over: true},
+		{name: "a password and the app, the password replaced", proof: with(app), before: withApp,
+			since: reset, over: true},
+		{name: "a person suspended since", proof: password, since: suspended, over: true},
+		{name: "a person suspended since, vouched for by the issuer", proof: func(string) iamdomain.SessionProof {
+			return iamdomain.SessionProof{Issuer: link, VouchedAt: later}
+		}, before: withLink, since: suspended, over: true},
+		{name: "a person suspended since, carrying a session on", proof: func(string) iamdomain.SessionProof {
+			return iamdomain.SessionProof{Continues: later, Factor: app}
+		}, before: withApp, since: suspended, over: true},
+		{name: "an issuer link", proof: issued(""), before: withLink},
+		{name: "an issuer link, an app nobody asked for", proof: issued(""), before: withBoth},
+		{name: "an issuer link and an app", proof: issued(app), before: withBoth},
+		{name: "an issuer link and an app revoked since", proof: issued(app), before: withBoth,
+			since: revoked(app), over: true},
+		{name: "an issuer link moved to another account", proof: issued(""), before: withLink,
+			since: linked("another-blind"), over: true},
+		{name: "an issuer link moved, its app the same", proof: issued(app), before: withBoth,
+			since: linked("another-blind"), over: true},
+		{name: "an issuer link, signed out everywhere since", proof: issued(""), before: withLink,
+			since: revokedEverywhere, over: true},
+		{name: "an issuer link, every session ended since", proof: issued(""), before: withLink,
+			since: invalidated, over: true},
+		{name: "an issuer link and an app, signed out everywhere since", proof: issued(app), before: withBoth,
+			since: revokedEverywhere, over: true},
+		{name: "a session continued", proof: continued, before: withApp},
+		{name: "a session continued, signed out everywhere since", proof: continued, before: withApp,
+			since: revokedEverywhere, over: true},
+		{name: "a session continued, every session ended since", proof: continued, before: withApp,
+			since: invalidated, over: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -261,9 +280,13 @@ func TestASessionStatesTheOneThingProvedForIt(t *testing.T) {
 		person string
 		proof  iamdomain.SessionProof
 	}{
-		"nothing":                    {person, iamdomain.SessionProof{}},
-		"a factor alone":             {person, iamdomain.SessionProof{Factor: "the-app"}},
-		"a password and a link":      {person, iamdomain.SessionProof{Password: password, Issuer: "issuer-blind"}},
+		"nothing":        {person, iamdomain.SessionProof{}},
+		"a factor alone": {person, iamdomain.SessionProof{Factor: "the-app"}},
+		"a password and a link": {person, iamdomain.SessionProof{Password: password, Issuer: "issuer-blind",
+			VouchedAt: &iamdomain.Counters{}}},
+		"a link vouched for no telling when": {person, iamdomain.SessionProof{Issuer: "issuer-blind"}},
+		"a password vouched for": {person, iamdomain.SessionProof{Password: password,
+			VouchedAt: &iamdomain.Counters{}}},
 		"a token for a person":       {person, iamdomain.SessionProof{Token: true}},
 		"a password for a token":     {iam.TokenLogin("deploy"), iamdomain.SessionProof{Password: password}},
 		"a token with a factor":      {iam.TokenLogin("deploy"), iamdomain.SessionProof{Token: true, Factor: "the-app"}},
@@ -301,6 +324,37 @@ func TestASessionWaitsForTheWriteThatMadeItsProof(t *testing.T) {
 	if !errors.As(err, &refused) || refused.Reason != statelog.ReasonBehind || refused.Position != after {
 		t.Errorf("a session after a write not applied here answered %v, want %s at %v",
 			err, statelog.ReasonBehind, after)
+	}
+}
+
+// THE PROOF IS JUDGED WHERE THE RECORD IS DECIDED, never on an earlier read of
+// its own: here the password is replaced while the write waits for this node,
+// after the call began and before its decide. Mutation: judge the proof in a
+// read before the publish and the session opens on a password nobody holds.
+func TestAProofIsJudgedInTheSnapshotItsRecordIsDecidedIn(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	proof := rig.proved(person)
+	replaced, err := nodeWriter(rig).SetPassword(statelog.WithResolveBudget(t.Context(), time.Millisecond),
+		iamdomain.PasswordSet{PersonID: person, CredentialID: uuid.NewString(), Verifier: "argon-new",
+			OpID: operationKey(), Reason: "set a new password from a reset link"})
+	if err != nil || replaced.Outcome != statelog.OutcomePending {
+		t.Fatalf("the new password answered %+v (%v), want it on the log and not applied here", replaced, err)
+	}
+	waits := 0
+	rig.waiter.waited = func() { waits++; rig.drain() }
+	lineage := uuid.Must(uuid.NewV7()).String()
+	_, err = rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
+		Lineage: lineage, Person: person, Proof: proof, After: replaced.Position,
+		AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)),
+		OpID:              statelog.StepOpID(lineage, "session"),
+	})
+	if waits == 0 {
+		t.Fatal("the write never waited, so nothing moved between the call and its decide")
+	}
+	if !errors.Is(err, iamdomain.ErrProofOver) {
+		t.Errorf("the session was answered %v, want %v", err, iamdomain.ErrProofOver)
 	}
 }
 

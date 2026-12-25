@@ -1286,7 +1286,7 @@ session judges that on the rows it is decided from:
 |---|---|
 | a password, or an invitation that set one | it is still that person's password, and they hold no second factor that was not checked |
 | a second factor beside it | that authenticator app or set of recovery codes still stands |
-| the company's identity provider | the account it vouched for is still linked to them |
+| the company's identity provider | the account it vouched for is still linked to them, and they have not been signed out everywhere, nor every session invalidated, since it did |
 | a session already open (a step-up on single sign-on, a required enrolment) | they have not been signed out everywhere, nor every session invalidated, since it opened |
 
 In every case the person must be one who may act. Otherwise nothing is recorded:

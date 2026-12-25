@@ -111,20 +111,20 @@ func TestEveryWayInStatesWhatItProved(t *testing.T) {
 			r := newIssuerRig(t, invited)
 			r.redeemThroughIssuer(t)
 			return r.estate.lastStart(t), landedAt(iamdomain.SessionProof{
-				Issuer: r.blindOf(t, issuerClient, dana)}, 12)
+				Issuer: r.blindOf(t, issuerClient, dana), VouchedAt: &iamdomain.Counters{}}, 12)
 		}},
 		{"the issuer", func(t *testing.T) (opened, opened) {
 			r := newIssuerRig(t, nil)
 			r.link(t, dana)
 			r.signIn(t, dana)
 			return r.estate.lastStart(t), proof(iamdomain.SessionProof{
-				Issuer: r.blindOf(t, issuerClient, dana)})
+				Issuer: r.blindOf(t, issuerClient, dana), VouchedAt: &iamdomain.Counters{}})
 		}},
 		{"the issuer and an app code", func(t *testing.T) (opened, opened) {
 			r := factorRig(t, config.IssuerFactorEveryone, false)
 			r.presentFactor(t, factorFlightOf(r.signIn(t, dana)), appCode(t, clock))
 			return r.estate.lastStart(t), proof(iamdomain.SessionProof{
-				Issuer: r.blindOf(t, issuerClient, dana), Factor: "app"})
+				Issuer: r.blindOf(t, issuerClient, dana), VouchedAt: &iamdomain.Counters{}, Factor: "app"})
 		}},
 		{"a step-up of an issuer's session", func(t *testing.T) (opened, opened) {
 			r := newIssuerRig(t, nil)
@@ -212,6 +212,65 @@ func TestAProofThatIsOverIsTheWayInsOwnRefusal(t *testing.T) {
 			emitted, failures := r.audit.snapshot()
 			if len(emitted) != 0 || len(failures) != 1 || failures[0].Method != tc.counted {
 				t.Errorf("announced %v and counted %+v, want nothing and one failed sign-in", emitted, failures)
+			}
+		})
+	}
+}
+
+// AN ISSUER'S WORD HOLDS WHERE IT WAS GIVEN, however long the browser holds it:
+// signed out everywhere, or every session invalidated, between the issuer's
+// answer and the session it was to open, the sign-in is the generic refusal,
+// counted, with no session and no cookie. Mutation: state the counters read as
+// the session opens, or judge the link alone, and every row signs in.
+func TestAnIssuersWordHoldsWhereItWasGiven(t *testing.T) {
+	t.Parallel()
+	signedOut := func(e *estate) { e.counters.Epoch++ }
+	invalidated := func(e *estate) { e.counters.Generation++ }
+	heldForACode := func(since func(*estate)) func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string) {
+		return func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string) {
+			r := factorRig(t, config.IssuerFactorEveryone, false)
+			flight := factorFlightOf(r.signIn(t, dana))
+			r.estate.mu.Lock()
+			since(r.estate)
+			r.estate.mu.Unlock()
+			rec := r.presentFactor(t, flight, appCode(t, clock))
+			return r, rec, codeOf(t, rec)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		does func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string)
+	}{
+		{"held for a code, signed out everywhere", heldForACode(signedOut)},
+		{"held for a code, every session invalidated", heldForACode(invalidated)},
+		{"a sign-in", func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string) {
+			r := newIssuerRig(t, nil)
+			r.link(t, dana)
+			r.estate.sinceProved = func() { signedOut(r.estate) }
+			rec := r.signIn(t, dana)
+			_, outcome := landedOn(t, rec)
+			return r, rec, outcome
+		}},
+		{"a redemption", func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string) {
+			r := newIssuerRig(t, invited)
+			r.estate.sinceProved = func() { signedOut(r.estate) }
+			rec := r.redeemThroughIssuer(t)
+			_, outcome := landedOn(t, rec)
+			return r, rec, outcome
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r, rec, outcome := tc.does(t)
+			if outcome != string(httpjson.CodeSignInRefused) || r.startCount() != 0 {
+				t.Errorf("answered %q with %d sessions, want %s and none", outcome,
+					r.startCount(), httpjson.CodeSignInRefused)
+			}
+			if c := cookieOf(rec, session.HostCookieName); c != nil && c.Value != "" {
+				t.Error("a session cookie was set")
+			}
+			if _, failures := r.audit.snapshot(); len(failures) != 1 || failures[0].Method != types.FailIssuer {
+				t.Errorf("counted %+v, want one failed sign-in through the issuer", failures)
 			}
 		})
 	}

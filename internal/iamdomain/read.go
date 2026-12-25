@@ -473,8 +473,26 @@ func (r *Reader) PersonByEmailBlind(ctx context.Context, blind string) (Sighting
 // PersonByIssuer resolves an issuer link's blind ([Blinder.IssuerSubject]) to
 // the person who holds it, on [Reader.PersonByLogin]'s three answers: a
 // subject nobody holds is the zero [Sighting], and signs nobody in (ADR-0185).
-func (r *Reader) PersonByIssuer(ctx context.Context, blind string) (Sighting, error) {
-	return r.sighting(ctx, sightingByIssuer, blind)
+//
+// WITH THEIR COUNTERS, read in the same snapshot: a sign-in the issuer vouched
+// for states them ([SessionProof.VouchedAt]).
+func (r *Reader) PersonByIssuer(ctx context.Context, blind string) (Sighting, Counters, error) {
+	if blind == "" {
+		return Sighting{}, Counters{}, nil
+	}
+	var held Sighting
+	var at Counters
+	err := r.withTx(ctx, func(tx *sql.Tx) (err error) {
+		if err = sightingIn(ctx, tx, sightingByIssuer, blind, &held); err != nil || held.ID == "" {
+			return err
+		}
+		at, err = countersOf(ctx, tx, held.ID)
+		return err
+	})
+	if err != nil {
+		return Sighting{}, Counters{}, err
+	}
+	return held, at, nil
 }
 
 // sightingQuery is one of the three sightings: the holders of one value (LIMIT

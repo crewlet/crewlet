@@ -70,6 +70,10 @@ type estate struct {
 	// is opened at, which the writer reads in its own snapshot.
 	counters iamdomain.SessionOpened
 
+	// sinceProved, where a case sets it, runs as a session is opened, before
+	// it is judged: what somebody else's write did since the proof was read.
+	sinceProved func()
+
 	// starts are the sessions this estate was asked to open, in order.
 	starts []iamdomain.SessionStart
 
@@ -174,6 +178,9 @@ func (e *estate) outcome(write, opID string, seq uint64) statelog.Result {
 	result := applied(statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: seq})
 	result.OpID = opID
 	result.Collapsed = e.collapsed[write]
+	if e.pending[write] {
+		result.Outcome = statelog.OutcomePending
+	}
 	return result
 }
 
@@ -231,6 +238,16 @@ func (e *estate) PersonByLogin(_ context.Context, login string) (iamdomain.Sight
 func (e *estate) OpenSession(_ context.Context, in iamdomain.SessionStart) (iamdomain.SessionOpened, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.sinceProved != nil {
+		e.sinceProved()
+	}
+	// WHERE A PROOF WAS GIVEN IS JUDGED as the domain judges it, against the
+	// counters as they are when the session opens.
+	for _, at := range []*iamdomain.Counters{in.Proof.VouchedAt, in.Proof.Continues} {
+		if at != nil && (e.counters.Epoch > at.Epoch || e.counters.Generation > at.Generation) {
+			return iamdomain.SessionOpened{}, iamdomain.ErrProofOver
+		}
+	}
 	e.starts = append(e.starts, in)
 	if err := e.refuse["OpenSession"]; err != nil {
 		return iamdomain.SessionOpened{}, err
@@ -336,9 +353,6 @@ func (e *estate) SetPassword(_ context.Context, in iamdomain.PasswordSet) (
 		}
 	}
 	result := e.outcome("SetPassword", in.OpID, 12)
-	if e.pending["SetPassword"] {
-		result.Outcome = statelog.OutcomePending
-	}
 	if result.Outcome == statelog.OutcomeUnknown {
 		return result, nil
 	}
