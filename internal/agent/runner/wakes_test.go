@@ -79,6 +79,43 @@ func TestAContinuationIsToldEveryWakeItsSessionMayLack(t *testing.T) {
 	}
 }
 
+// A RESTARTED WAKE IS TOLD AGAIN ONCE, as a restarted note is: the first launch
+// after its job tells it and names its item, and the session of that launch
+// holds it, where one of the launch before still lacks it.
+//
+// Mutation: read no launch in toldWakes, or leave the item out of the request,
+// and a case goes red.
+func TestARestartedWakeIsToldAgainOnce(t *testing.T) {
+	t.Parallel()
+	const words = "the message its session held before it restarted"
+	wake := func(item string, since int64) runner.HeldWake {
+		return runner.HeldWake{Wake: steer.Wake{ID: "w-1", By: "bob", Conversation: "chat:C1",
+			Label: provenance.Label{Source: provenance.SourceChatThread}, Text: words}, Place: 1, Read: true,
+			Restarted: true, Item: item, ToldSince: since}
+	}
+	for name, tc := range map[string]struct {
+		wake   runner.HeldWake
+		launch int64
+		told   bool
+		names  []string
+	}{
+		"told by no launch yet":                  {wake("item-1", 0), 1, true, []string{"item-1"}},
+		"the session of the launch that told it": {wake("", 2), 2, false, nil},
+		"the session of the launch before":       {wake("", 2), 1, true, nil},
+	} {
+		basis := keptBasis
+		basis.LaunchSeq = tc.launch
+		req := answeredRelaunch(t, basis, nil, func(r *runner.Resume) { r.Wakes = []runner.HeldWake{tc.wake} })
+		if brief := continuedBrief(t, req, true); strings.Contains(brief, words) != tc.told {
+			t.Errorf("%s: the wake is told again: %v, want %v:\n%s", name, !tc.told, tc.told, brief)
+		}
+		if !slices.Equal(req.ToldAgain, tc.names) || len(req.Wakes) != 0 {
+			t.Errorf("%s: the launch says it tells %v again and reads %v, want %v and none", name, req.ToldAgain,
+				req.Wakes, tc.names)
+		}
+	}
+}
+
 // A MEET'S MESSAGE NO STEP READ IS TOLD BY EVERY BRIEF OF THE NEXT LAUNCH, once in each,
 // and its item named for the launch to record read: one nothing handed the job plainly,
 // one its harness was served as a message the session may already show.

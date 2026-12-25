@@ -593,7 +593,7 @@ func readOf(at steer.Reading) sandbox.NoteRead {
 func readingOf(read sandbox.NoteRead) steer.Reading {
 	return steer.Reading{Phase: types.Phase(read.Phase), Iteration: read.Iteration, Round: read.Round,
 		Boundary: types.SteerBoundary(read.Boundary), Launch: read.Launch, At: read.At, Order: read.Order,
-		Unanswered: read.Unanswered, Restarted: read.Restarted}
+		Unanswered: read.Unanswered, Restarted: read.Restarted, ToldSince: read.ToldSince}
 }
 
 // takeName names one take of a run's notes ([sandbox.NoteRead.Take]): fresh for

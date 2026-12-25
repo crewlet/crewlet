@@ -53,7 +53,7 @@
 // ([Box.Reopen]); one that fails after it leaves them to the record's ending.
 // A read the record marks unanswered or restarted ([Reading].Unanswered,
 // Restarted) is carried as read all the same, and no continuation of that job
-// holds it.
+// holds it until a launch has told it again (ToldSince).
 //
 // # Who may steer
 //
@@ -317,12 +317,15 @@ type Reading struct {
 	Unanswered bool
 
 	// Restarted says the record holds the read as a hook's serve its job's
-	// session showed taken before the session's last restart
-	// (sandbox.NoteRead.Restarted): the harness took the note, and a resume of
-	// that session rebuilds its conversation from the restart on, which is not
-	// known to hold it — so a launch that continues one tells it again, as a
-	// note it may already show.
+	// session showed read, and a resume of that session is not known to hold
+	// (sandbox.NoteRead.Restarted): so a launch that continues one tells it
+	// again, as a note it may already show.
 	Restarted bool
+
+	// ToldSince is the first launch, by its place among the turn's, whose brief
+	// told a restarted read again (sandbox.NoteRead.ToldSince), zero for none:
+	// a session of that launch or a later one holds the note.
+	ToldSince int64
 }
 
 // Briefing is what a launch's brief takes of a turn's notes: Notes, the ones it

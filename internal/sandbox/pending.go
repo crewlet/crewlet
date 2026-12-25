@@ -1976,6 +1976,12 @@ type PendingRun struct {
 	// where the record still marks it. Never persisted as itself.
 	RetoldNotes []RunNote `json:"-"`
 
+	// ToldAgain is TRANSIENT: the notes and wake items, by ID, whose restarted
+	// read ([NoteRead.Restarted]) every brief of the launch tells again, no launch
+	// before it having. The opening notes the launch on each read
+	// ([NoteRead.ToldSince]). Never persisted as itself.
+	ToldAgain []string `json:"-"`
+
 	// HandedNotes is TRANSIENT: notes the first segment's box still held unread
 	// when the launch began ([LaunchRequest.HandedNotes]), filed WAITING by the
 	// opening after the brief's notes and ahead of any a person files once the
