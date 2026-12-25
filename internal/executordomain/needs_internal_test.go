@@ -112,7 +112,8 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 			whole(HarnessSubject(seat, "claude-code"), OpHarnessRemoveEntry, harness),
 		}},
 		"a sealed box": {BoxArchiveNeeds(), [][]string{
-			whole(about, OpBoxArchive, everyFieldOf[BoxArchive](t))}},
+			whole(about, OpBoxArchive, everyFieldOf[BoxArchive](t)),
+			whole(about, OpBoxArchive, BoxArchive{Act: BoxArchiveReturn})}},
 		"a plan reset": {PlanResetNeeds(), [][]string{
 			whole(about, OpPlansReset, everyFieldOf[PlansReset](t))}},
 		"a seat's follow-ups": {FollowUpNeeds(), [][]string{

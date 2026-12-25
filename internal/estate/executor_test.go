@@ -355,7 +355,7 @@ func boxOf(handle, turn string) executorkeep.BoxArchiveRow {
 		Object: object, Base: executorkeep.BoxBaseDelta, BaseKey: "home-1", ImageID: "sha256:img",
 		Harness: "claude-code", Cell: "container", Setup: "setup-1", BoxSince: crossedAt,
 		MadeAt: crossedAt.Add(time.Hour), LeftOut: []string{".config/tool/token"}, LeftOutMore: 2,
-		MemoryLaunch: memoryLaunch, TakenBy: liveTurn}
+		MemoryLaunch: memoryLaunch, TakenBy: liveTurn, Tries: 2, Version: 7}
 }
 
 func (l *logbook) BoxArchive(_ context.Context, handle, turn string,
@@ -388,13 +388,18 @@ func (l *logbook) NameBoxArchive(_ context.Context, c executordomain.Call,
 	return res, nil
 }
 
-func (l *logbook) TakeBoxArchive(_ context.Context, c executordomain.Call, handle, conversationKey,
-	turn string, object objstore.Key, by string) (statelog.Result, error) {
-	if by == endedTurn {
+func (l *logbook) TakeBoxArchive(_ context.Context, c executordomain.Call,
+	t executordomain.BoxTaker) (statelog.Result, error) {
+	if t.By == endedTurn {
 		return statelog.Result{}, fmt.Errorf("%w: %s's box of turn %s", executordomain.ErrBoxArchiveTaken,
-			handle, turn)
+			t.Handle, t.Turn)
 	}
-	return l.wrote(fmt.Sprintf("take_box:%s:%s:%s:%s:%s", handle, conversationKey, turn, object, by), c), nil
+	return l.wrote(fmt.Sprintf("take_box:%+v", t), c), nil
+}
+
+func (l *logbook) ReturnBoxArchive(_ context.Context, c executordomain.Call,
+	t executordomain.BoxTaker) (statelog.Result, error) {
+	return l.wrote(fmt.Sprintf("return_box:%+v", t), c), nil
 }
 
 func (l *logbook) ResetPlans(_ context.Context, c executordomain.Call, handle, conversationKey,
@@ -1015,6 +1020,9 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		BoxSince: crossedAt, Budget: 4 << 30, LeftOut: []string{".config/tool/token"}, LeftOutMore: 2,
 		MemoryLaunch: memoryLaunch}
 	whole(t, "the case's box", newBox)
+	taker := executordomain.BoxTaker{Handle: "swe", Turn: endedTurn, ConversationKey: conversation, Object: boxKey,
+		By: liveTurn, Seen: 7, Tries: 2}
+	whole(t, "the case's taker", taker)
 	for name, write := range map[string]func() (statelog.Result, error){
 		"end_lost:swe:" + conversation + ":" + liveTurn + ":2023-11-14T22:13:20Z": func() (statelog.Result, error) {
 			return writes.EndLost(ctx, call, "swe", conversation, liveTurn, crossedAt)
@@ -1025,11 +1033,9 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		"expire_removal:cto:2023-11-14T22:13:20Z": func() (statelog.Result, error) {
 			return writes.ExpireRemoval(ctx, call, "cto", crossedAt)
 		},
-		"delete_seat:cto": func() (statelog.Result, error) { return writes.DeleteSeat(ctx, call, "cto") },
-		"take_box:swe:" + conversation + ":" + endedTurn + ":" + boxKey.String() + ":" + liveTurn: func() (
-			statelog.Result, error) {
-			return writes.TakeBoxArchive(ctx, call, "swe", conversation, endedTurn, boxKey, liveTurn)
-		},
+		"delete_seat:cto":                    func() (statelog.Result, error) { return writes.DeleteSeat(ctx, call, "cto") },
+		fmt.Sprintf("take_box:%+v", taker):   func() (statelog.Result, error) { return writes.TakeBoxArchive(ctx, call, taker) },
+		fmt.Sprintf("return_box:%+v", taker): func() (statelog.Result, error) { return writes.ReturnBoxArchive(ctx, call, taker) },
 		"release_box:swe:" + conversation + ":" + endedTurn + ":" + boxKey.String() + ":corrupt": func() (
 			statelog.Result, error) {
 			return writes.ReleaseBoxArchive(ctx, call, "swe", conversation, endedTurn, boxKey,
@@ -1051,8 +1057,9 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		executordomain.ErrNotDue) {
 		t.Errorf("a delete no longer due crossed as %v", err)
 	}
-	if _, err := writes.TakeBoxArchive(ctx, call, "swe", conversation, endedTurn, boxKey,
-		endedTurn); !errors.Is(err, executordomain.ErrBoxArchiveTaken) {
+	held := taker
+	held.By = endedTurn
+	if _, err := writes.TakeBoxArchive(ctx, call, held); !errors.Is(err, executordomain.ErrBoxArchiveTaken) {
 		t.Errorf("a take another turn holds crossed as %v", err)
 	}
 	if _, err := writes.NameBoxArchive(ctx, call, executordomain.NewBoxArchive{Handle: "swe",

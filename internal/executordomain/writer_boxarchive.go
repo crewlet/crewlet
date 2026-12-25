@@ -13,8 +13,8 @@ import (
 )
 
 // BoxArchiveOpID is the operation one act on a sealed box is published under:
-// the seat, the turn, the act, its object and what the act adds (a take's
-// taker, a release's reason), minted at the object's own minting, which every
+// the seat, the turn, the act, its object and what the act adds (a take's or a
+// return's turn and the row's version it read, a release's reason), minted at the object's own minting, which every
 // retry of the act shares and no other act does.
 func BoxArchiveOpID(handle, turn string, act BoxArchiveAct, object objstore.Key, part string) string {
 	return statelog.DeriveOpID(object.Minted(), "executor-box-archive", "crewlet.executor",
@@ -160,57 +160,113 @@ func (w *Writer) NameBoxArchive(ctx context.Context, c Call, n NewBoxArchive) (s
 	return res, nil
 }
 
-// TakeBoxArchive records by as the turn restoring the sealed box turn left,
-// where the row still names object, by's row is live and continues turn's
-// session, and no live turn took it first, under [BoxArchiveOpID]. A take
-// that did not land is [ErrBoxArchiveTaken] (or [ErrNotFound] where the row
-// is gone): its taker starts in a new box. A retry of the same taker takes
-// again, so a restore cut short by its node's end is finished by its relaunch.
-func (w *Writer) TakeBoxArchive(ctx context.Context, c Call, handle, conversationKey, turn string,
-	object objstore.Key, by string) (statelog.Result, error) {
+// BoxTaker is a turn taking one sealed box for its restore, or giving it back.
+type BoxTaker struct {
+	Handle          string
+	Turn            string // whose box it is
+	ConversationKey string
+	Object          objstore.Key
 
-	if err := c.validate(); err != nil {
-		return statelog.Result{}, err
+	// By is the turn, and Seen the row's version as it read it before its take
+	// ([executorkeep.BoxArchiveRow.Version]).
+	By   string
+	Seen int64
+
+	// Tries is what a return leaves counted ([executorkeep.BoxArchiveRow.Tries]).
+	Tries int
+}
+
+// BoxTakerOf is by as the taker of row, as it read it.
+func BoxTakerOf(row executorkeep.BoxArchiveRow, by string) BoxTaker {
+	return BoxTaker{Handle: row.Handle, Turn: row.Turn, ConversationKey: row.ConversationKey,
+		Object: row.Object.Key, By: by, Seen: row.Version}
+}
+
+// validate refuses a taker the applier could make nothing of.
+func (t BoxTaker) validate() error {
+	if err := checkTurn(t.Handle, t.Turn, t.ConversationKey, ""); err != nil {
+		return err
 	}
-	if err := checkTurn(handle, turn, conversationKey, ""); err != nil {
-		return statelog.Result{}, err
+	switch {
+	case !canonicalTurn(t.By) || t.By == t.Turn:
+		return invalid("the taker %q is not another turn's canonical id", t.By)
+	case t.Tries < 0:
+		return invalid("a sealed box cannot count %d restores", t.Tries)
 	}
-	if !canonicalTurn(by) || by == turn {
-		return statelog.Result{}, invalid("the taker %q is not another turn's canonical id", by)
-	}
-	p := BoxArchive{Handle: handle, Turn: turn, ConversationKey: conversationKey,
-		Act: BoxArchiveTake, Object: object.String(), By: by}
-	subject := ConversationSubject(handle, conversationKey, turn)
-	scope := seatScope(handle)
-	res, err := publish(ctx, w.publisher, request(subject, scope, c.OpID,
-		func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
-			row, found, readErr := readArchive(ctx, tx, handle, turn)
-			switch {
-			case readErr != nil:
-				return statelog.Decision{}, readErr
-			case !found || row.Object.Key != object:
-				return statelog.Decision{}, fmt.Errorf("%w: %s's box archive of turn %s", ErrNotFound,
-					handle, turn)
-			case row.TakenBy == by:
-				// TAKEN ALREADY by this turn: a retry, which restores again.
-				return statelog.Decision{}, nil
+	return nil
+}
+
+// TakeBoxArchive records t.By as the turn restoring the sealed box t.Turn left, one
+// restore more counted, where the row still names t.Object, t.By's row is live and
+// continues that turn's session, and no other live turn took it first, under
+// [BoxArchiveOpID]. A take that did not land is [ErrBoxArchiveTaken] (or [ErrNotFound]
+// where the row is gone): its taker starts in a new box. A turn whose launch died in its
+// restore takes again, counted again; a retry of one take finds the row its own by an act
+// since t.Seen, and writes nothing.
+func (w *Writer) TakeBoxArchive(ctx context.Context, c Call, t BoxTaker) (statelog.Result, error) {
+	res, err := w.actOnArchive(ctx, c, t, BoxArchiveTake,
+		func(row executorkeep.BoxArchiveRow, found bool) (tries int, write bool, err error) {
+			if !found {
+				return 0, false, fmt.Errorf("%w: %s's box archive of turn %s", ErrNotFound, t.Handle, t.Turn)
 			}
-			return decision(stamp, c.By, subject, OpBoxArchive, scope, c.OpID, p, w.now())
-		}))
+			return row.Tries + 1, row.TakenBy != t.By || row.Version == t.Seen, nil
+		})
 	if err != nil || res.Outcome != statelog.OutcomeApplied {
 		return res, err
 	}
-	row, found, err := w.archive(ctx, handle, turn)
+	row, found, err := w.archive(ctx, t.Handle, t.Turn)
 	switch {
 	case err != nil:
 		return res, err
 	case !found:
-		return res, fmt.Errorf("%w: %s's box archive of turn %s", ErrNotFound, handle, turn)
-	case row.TakenBy != by:
-		return res, fmt.Errorf("%w: %s's box of turn %s is %q's", ErrBoxArchiveTaken, handle, turn,
+		return res, fmt.Errorf("%w: %s's box archive of turn %s", ErrNotFound, t.Handle, t.Turn)
+	case row.TakenBy != t.By:
+		return res, fmt.Errorf("%w: %s's box of turn %s is %q's", ErrBoxArchiveTaken, t.Handle, t.Turn,
 			row.TakenBy)
 	}
 	return res, nil
+}
+
+// ReturnBoxArchive gives the sealed box t.Turn left back from t.By to the conversation's
+// next turn, t.Tries counted from then on, under [BoxArchiveOpID]. A row that is gone, names
+// another object or is another turn's is left, and no error: nothing of it is t.By's.
+func (w *Writer) ReturnBoxArchive(ctx context.Context, c Call, t BoxTaker) (statelog.Result, error) {
+	return w.actOnArchive(ctx, c, t, BoxArchiveReturn,
+		func(row executorkeep.BoxArchiveRow, found bool) (tries int, write bool, err error) {
+			theirs := row.TakenBy != "" && row.TakenBy != t.By
+			done := row.TakenBy == "" && row.Tries == t.Tries
+			return t.Tries, found && !theirs && !done, nil
+		})
+}
+
+// actOnArchive publishes act of t.By on the archive t names, decided on its row as the
+// decide's snapshot holds it: decide answers what the act counts, and whether to write one.
+func (w *Writer) actOnArchive(ctx context.Context, c Call, t BoxTaker, act BoxArchiveAct,
+	decide func(row executorkeep.BoxArchiveRow, found bool) (tries int, write bool, err error),
+) (statelog.Result, error) {
+
+	if err := c.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	if err := t.validate(); err != nil {
+		return statelog.Result{}, err
+	}
+	subject := ConversationSubject(t.Handle, t.ConversationKey, t.Turn)
+	scope := seatScope(t.Handle)
+	return publish(ctx, w.publisher, request(subject, scope, c.OpID,
+		func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
+			row, found, err := readArchive(ctx, tx, t.Handle, t.Turn)
+			if err != nil {
+				return statelog.Decision{}, err
+			}
+			tries, write, err := decide(row, found && row.Object.Key == t.Object)
+			if err != nil || !write {
+				return statelog.Decision{}, err
+			}
+			return decision(stamp, c.By, subject, OpBoxArchive, scope, c.OpID, BoxArchive{Handle: t.Handle,
+				Turn: t.Turn, ConversationKey: t.ConversationKey, Act: act, Object: t.Object.String(),
+				By: t.By, Tries: tries}, w.now())
+		}))
 }
 
 // ReleaseBoxArchive takes the row of the sealed box turn left off, where it

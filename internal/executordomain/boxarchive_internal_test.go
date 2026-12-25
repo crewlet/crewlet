@@ -259,6 +259,61 @@ func TestASealedBoxIsTakenByTheLiveTurnContinuingIt(t *testing.T) {
 	}
 }
 
+// A SEALED BOX COUNTS THE RESTORES THAT CAME TO NO JOB. Each take writes the count
+// it names, one of the turn that holds the box already too, whose launch died in the
+// last; a record of that take applied late writes nothing. A return gives the box to
+// the conversation's next turn while its taker still lives, and moves the count alone
+// once nobody holds the box; one of a turn that does not hold it, or naming another
+// object, writes nothing.
+//
+// Mutations, each red: drop the count from takeArchiveStatement; refuse every second
+// take of one turn, or take the late one; return a box another turn holds; leave the
+// taker on a returned row; drop the object match from returnArchive.
+func TestASealedBoxCountsTheRestoresThatCameToNoJob(t *testing.T) {
+	t.Parallel()
+	e := newEstate(t)
+	base, first, second := newTurn(), newTurn(), newTurn()
+	e.capture(capturing("ana", "chat:room", base, 1, 1, 10, budget))
+	e.end(ending("ana", "chat:room", base, "", completed))
+	box := sealed("ana", "chat:room", base, 40, budget)
+	e.box(box)
+	e.begin(beginning(e.head("ana", "chat:room"), "ana", "chat:room", first, ""))
+	e.begin(beginning(e.head("ana", "chat:room"), "ana", "chat:room", second, ""))
+
+	act := func(what BoxArchiveAct, by string, tries int) BoxArchive {
+		p := taking(box, by)
+		p.Act, p.Tries = what, tries
+		return p
+	}
+	elsewhere := act(BoxArchiveReturn, first, 0)
+	elsewhere.Object = keyAt(monday.Add(1)).String()
+	for _, step := range []struct {
+		name  string
+		p     BoxArchive
+		wrote int
+		by    string
+		tries int
+	}{
+		{"the first take", act(BoxArchiveTake, first, 1), 1, first, 1},
+		{"that take applied late", act(BoxArchiveTake, first, 1), 0, first, 1},
+		{"its relaunch's take", act(BoxArchiveTake, first, 2), 1, first, 2},
+		{"a return of a turn that holds nothing", act(BoxArchiveReturn, second, 0), 0, first, 2},
+		{"a return naming another object", elsewhere, 0, first, 2},
+		{"the holder's return", act(BoxArchiveReturn, first, 1), 1, "", 1},
+		{"the next turn's take, the last taker alive", act(BoxArchiveTake, second, 2), 1, second, 2},
+		{"its return", act(BoxArchiveReturn, second, 3), 1, "", 3},
+		{"a return of a box nobody holds", act(BoxArchiveReturn, second, 2), 1, "", 2},
+	} {
+		if n := e.box(step.p); n != step.wrote {
+			t.Errorf("%s wrote %d rows, want %d", step.name, n, step.wrote)
+		}
+		if row, found := e.archived("ana", base); !found || row.TakenBy != step.by || row.Tries != step.tries {
+			t.Errorf("after %s the box is %q's at %d tries (found %v), want %q's at %d", step.name,
+				row.TakenBy, row.Tries, found, step.by, step.tries)
+		}
+	}
+}
+
 // A RELEASE TAKES OFF ONLY THE BOX IT READ: one naming another object than the
 // row's writes nothing, so a release decided against an older archive never
 // removes the one named since.

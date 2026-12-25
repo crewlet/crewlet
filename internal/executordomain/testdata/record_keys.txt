@@ -172,10 +172,10 @@ executorkeep.BoxRelease corrupt
 executorkeep.BoxRelease mismatch
 executorkeep.BoxRelease missing
 executorkeep.BoxRelease over_budget
-executorkeep.BoxRelease restore_busy
 executorkeep.BoxRelease restored
 executorkeep.BoxRelease session
 executorkeep.BoxRelease setup_changed
+executorkeep.BoxRelease unstartable
 executorkeep.CapturePlace.capture_seq
 executorkeep.CapturePlace.launch_seq
 executorkeep.Ending.blocked_on

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/executordomain"
@@ -61,6 +62,74 @@ func TestASealedBoxOpensOnlyUnderItsOwnRow(t *testing.T) {
 	}
 }
 
+// failingObjects is a store of objects whose reads fail with err once gives bytes of an
+// object came, at the call itself where atCall says so.
+type failingObjects struct {
+	objstore.Backend
+	gives  int64
+	atCall bool
+	err    error
+}
+
+func (f failingObjects) Get(ctx context.Context, name string, off, n int64) (io.ReadCloser, error) {
+	if f.atCall {
+		return nil, f.err
+	}
+	body, err := f.Backend.Get(ctx, name, off, n)
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(io.LimitReader(body, f.gives), iotest.ErrReader(f.err)), body}, nil
+}
+
+// A STORE THAT GAVE NOT ONE BYTE OF A SEALED BOX DID NOT ANSWER, whether its call or its
+// first read failed; one whose object began and broke off did, though less came than the seal
+// opens, and may never give it whole. Neither says the object is not the row's.
+//
+// Mutations, each red: judge by what the seal opened; call every failure unanswered, or
+// only a failed call.
+func TestAStoreThatGaveNothingOfASealedBoxDidNotAnswer(t *testing.T) {
+	t.Parallel()
+	away := errors.New("connection refused")
+	for name, tc := range map[string]struct {
+		fails      failingObjects
+		unanswered bool
+	}{
+		"the call fails":            {fails: failingObjects{atCall: true, err: away}, unanswered: true},
+		"it fails before a byte":    {fails: failingObjects{err: away}, unanswered: true},
+		"it breaks off at a byte":   {fails: failingObjects{gives: 1, err: away}},
+		"it breaks off past a part": {fails: failingObjects{gives: secrets.StreamChunkBytes + 99, err: away}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			store, objects := sessionStore(t, "k1")
+			turn := statelog.NewOpID(time.Now(), "")
+			object, err := store.PutBox(t.Context(), "ana", turn,
+				io.NopCloser(bytes.NewReader(archive(t, 2*secrets.StreamChunkBytes+5))))
+			if err != nil {
+				t.Fatalf("PutBox: %v", err)
+			}
+			tc.fails.Backend = objects
+			failing, err := objstore.NewStore(tc.fails)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := over(t, failing, "k1").OpenBox(t.Context(), executorkeep.BoxArchiveRow{Handle: "ana", Turn: turn, Object: object})
+			if err == nil {
+				_, err = io.Copy(io.Discard, r)
+				_ = r.Close()
+			}
+			if !errors.Is(err, away) || errors.Is(err, executordomain.ErrUnreadable) ||
+				errors.Is(err, executordomain.ErrUnanswered) != tc.unanswered {
+				t.Errorf("the read = %v, want the store's failure, unanswered: %v", err, tc.unanswered)
+			}
+		})
+	}
+}
+
 // newBoxOf is the sealed box of handle's turn in conversation, of size bytes,
 // minted at the writers' clock.
 func newBoxOf(handle, conversation, turn string, size int64) executordomain.NewBoxArchive {
@@ -98,7 +167,11 @@ func TestATakeCutShortIsFinishedByItsRelaunch(t *testing.T) {
 		t.Fatalf("begin the taker: %v", err)
 	}
 	take := func(by string) error {
-		_, err := n.writer.TakeBoxArchive(ctx, engineCall(), "ana", "chat:a", base, box.Object.Key, by)
+		row, err := n.reader().BoxArchive(ctx, "ana", base, statelog.Freshness{Level: statelog.ReadStale})
+		if err != nil {
+			return err
+		}
+		_, err = n.writer.TakeBoxArchive(ctx, engineCall(), executordomain.BoxTakerOf(row, by))
 		return err
 	}
 	if err := take(taker); err != nil {
@@ -132,6 +205,82 @@ func TestATakeCutShortIsFinishedByItsRelaunch(t *testing.T) {
 	if _, err := n.reader().BoxArchive(ctx, "ana", base,
 		statelog.Freshness{Level: statelog.ReadStale}); !errors.Is(err, executordomain.ErrNotFound) {
 		t.Errorf("the released box reads %v, want ErrNotFound", err)
+	}
+}
+
+// ONE TAKE IS COUNTED ONCE, however often it is asked: a retry that lost its answer finds
+// the row its own by an act since the version it read, and writes nothing, while a relaunch,
+// which reads the row anew, is counted. A return leaves the count it names for the next
+// turn's take, on whichever node that runs, and one repeated writes nothing; a return to
+// nobody's row is no error, nor is one of a box that is gone.
+//
+// Mutations, each red: count a retried take again; decide a take without the version it
+// read; return the box to no count; refuse a return whose box is gone.
+func TestOneTakeOfASealedBoxIsCountedOnce(t *testing.T) {
+	t.Parallel()
+	log := openExecutorLog(t)
+	n, other := newWriteNode(t, log, "node-a"), newWriteNode(t, log, "node-b")
+	ctx := t.Context()
+	base, taker, next := newTurnID(), newTurnID(), newTurnID()
+	n.recorded(newCaptureOf("ana", "chat:a", base, 1, 1<<20, 64<<20))
+	n.completed("ana", base, "chat:a")
+	if _, err := n.writer.NameBoxArchive(ctx, engineCall(), newBoxOf("ana", "chat:a", base, 1<<20)); err != nil {
+		t.Fatalf("name the base's box: %v", err)
+	}
+	for _, turn := range []string{taker, next} {
+		if _, err := n.writer.Begin(ctx, engineCall(), beginFrom(n.headOf("ana", "chat:a"), "ana", turn,
+			"chat:a")); err != nil {
+			t.Fatalf("begin %s: %v", turn, err)
+		}
+	}
+	read := func(on *writeNode) executorkeep.BoxArchiveRow {
+		t.Helper()
+		on.drain()
+		row, err := on.reader().BoxArchive(t.Context(), "ana", base, statelog.Freshness{Level: statelog.ReadStale})
+		if err != nil {
+			t.Fatalf("read the box: %v", err)
+		}
+		return row
+	}
+	take := func(on *writeNode, row executorkeep.BoxArchiveRow, by string) {
+		t.Helper()
+		if _, err := on.writer.TakeBoxArchive(ctx, engineCall(), executordomain.BoxTakerOf(row, by)); err != nil {
+			t.Fatalf("take the box: %v", err)
+		}
+	}
+	holds := func(on *writeNode, what, by string, tries int) executorkeep.BoxArchiveRow {
+		t.Helper()
+		row := read(on)
+		if row.TakenBy != by || row.Tries != tries {
+			t.Errorf("%s: the box is %q's at %d tries, want %q's at %d", what, row.TakenBy, row.Tries, by, tries)
+		}
+		return row
+	}
+
+	named := read(n)
+	take(n, named, taker)
+	take(n, named, taker)
+	taken := holds(n, "a take asked twice", taker, 1)
+	take(n, taken, taker)
+	holds(n, "its relaunch's take", taker, 2)
+
+	back := executordomain.BoxTakerOf(taken, taker)
+	back.Tries = 1
+	for range 2 {
+		if _, err := n.writer.ReturnBoxArchive(ctx, engineCall(), back); err != nil {
+			t.Fatalf("give the box back: %v", err)
+		}
+	}
+	returned := holds(other, "given back", "", 1)
+	take(other, returned, next)
+	holds(other, "the next turn's take on a second node", next, 2)
+
+	if _, err := n.writer.ReleaseBoxArchive(ctx, engineCall(), "ana", "chat:a", base, named.Object.Key,
+		executorkeep.BoxReleaseRestored); err != nil {
+		t.Fatalf("release the box: %v", err)
+	}
+	if _, err := n.writer.ReturnBoxArchive(ctx, engineCall(), back); err != nil {
+		t.Errorf("a return of a box that is gone: %v, want no error", err)
 	}
 }
 
@@ -170,10 +319,15 @@ func TestASealedBoxsRowNamesItsLastLaunchsMemoryRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := executordomain.BoxArchiveNeeds()
-	slices.Sort(want)
-	if env, err := executordomain.DecodeEnvelope(raw); err != nil || !slices.Equal(env.Needs, want) {
-		t.Errorf("a name carrying its memory record needs %q (%v), want the %q its wait asks", env.Needs, err, want)
+	env, err := executordomain.DecodeEnvelope(raw)
+	if err != nil || !slices.Contains(env.Needs, "BoxArchive.MemoryLaunch") {
+		t.Errorf("a name carrying its memory record needs %q (%v), want that field among them", env.Needs, err)
+	}
+	waited := executordomain.BoxArchiveNeeds()
+	for _, need := range env.Needs {
+		if !slices.Contains(waited, need) {
+			t.Errorf("a name carrying its memory record needs %q, which its wait %q does not ask", need, waited)
+		}
 	}
 }
 
@@ -206,8 +360,7 @@ func TestASealedBoxsRowCrossesTheLogWhole(t *testing.T) {
 		"chat:a")); err != nil {
 		t.Fatalf("begin the taker: %v", err)
 	}
-	if _, err := n.writer.TakeBoxArchive(ctx, engineCall(), "ana", "chat:a", base, want.Object.Key,
-		taker); err != nil {
+	if _, err := n.writer.TakeBoxArchive(ctx, engineCall(), executordomain.BoxTakerOf(want, taker)); err != nil {
 		t.Fatalf("the taker's take: %v", err)
 	}
 	got, err := n.reader().BoxArchive(ctx, "ana", base, statelog.Freshness{Level: statelog.ReadStale})
@@ -217,7 +370,7 @@ func TestASealedBoxsRowCrossesTheLogWhole(t *testing.T) {
 	if got.MadeAt.IsZero() {
 		t.Error("the row names no instant the log named it at")
 	}
-	want.MadeAt = got.MadeAt
+	want.MadeAt, want.Tries, want.Version = got.MadeAt, 1, got.Version
 	rv := reflect.ValueOf(want)
 	for i := range rv.NumField() {
 		if rv.Field(i).IsZero() {

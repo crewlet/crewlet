@@ -40,6 +40,8 @@ const (
 	fieldByPerson          = "HarnessFiles.ByPerson"
 	opBoxArchiveField      = "RecordEnvelope.Op box_archive"
 	fieldBoxArchiveMemory  = "BoxArchive.MemoryLaunch"
+	fieldBoxArchiveTries   = "BoxArchive.Tries"
+	fieldBoxArchiveReturn  = "BoxArchive.Act.Return"
 	opPlansResetField      = "RecordEnvelope.Op plans_reset"
 	opFollowUpSetField     = "RecordEnvelope.Op followup_set"
 	opFollowUpCancelField  = "RecordEnvelope.Op followup_cancel"
@@ -79,7 +81,9 @@ func HarnessRecordNeeds() []string {
 func HarnessLateRecordNeeds() []string { return append(HarnessRecordNeeds(), fieldHarnessAsOf) }
 
 // BoxArchiveNeeds is what any record of a sealed box may need.
-func BoxArchiveNeeds() []string { return []string{opBoxArchiveField, fieldBoxArchiveMemory} }
+func BoxArchiveNeeds() []string {
+	return []string{opBoxArchiveField, fieldBoxArchiveMemory, fieldBoxArchiveTries, fieldBoxArchiveReturn}
+}
 
 // PlanResetNeeds is what a plan reset needs.
 func PlanResetNeeds() []string { return []string{opPlansResetField} }
@@ -181,6 +185,9 @@ var versionedFields = statelog.RecordFields{
 	{Name: fieldByPerson, Path: []string{"mutation", "by_person"}},
 	{Name: fieldBoxArchiveMemory, Op: string(OpBoxArchive),
 		Path: []string{"mutation", "memory_launch"}},
+	{Name: fieldBoxArchiveTries, Op: string(OpBoxArchive), Path: []string{"mutation", "tries"}},
+	{Name: fieldBoxArchiveReturn, Op: string(OpBoxArchive), Path: []string{"mutation", "act"},
+		Equals: string(BoxArchiveReturn)},
 	{Name: opFollowUpSetField, Path: []string{"op"},
 		Equals: string(OpFollowUpSet)},
 	{Name: opFollowUpCancelField, Path: []string{"op"},

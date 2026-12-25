@@ -76,10 +76,6 @@ const (
 	// BoxArchiveOff is when it is kept on another node and the company's
 	// object store keeps no archive (only s3 does), so it could not move.
 	BoxArchiveOff BoxLoss = "archive_off"
-	// BoxRestoreBusy is when it was sealed to move and every restore the
-	// launching node runs at once stayed busy past the launch's wait
-	// (internal/sandbox's RestoreWait).
-	BoxRestoreBusy BoxLoss = "restore_busy"
 	// BoxArchiveSlow is when it is kept on another node, which the launch
 	// asked to seal it to move, and no answer came within the launch's wait
 	// (internal/engine's boxArchiveWait).
@@ -119,7 +115,7 @@ const BoxArchiveMaxBytes int64 = 1280 << 20
 
 // BoxLosses are every reason this build names.
 var BoxLosses = []BoxLoss{BoxUnkept, BoxTaken, BoxElsewhere, BoxGone, BoxUnknownHost, BoxMismatch, BoxEvicted, BoxAged,
-	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff, BoxRestoreBusy, BoxArchiveSlow, BoxKeeperBusy,
+	BoxFailed, BoxArchiveMissing, BoxTooLarge, BoxArchiveOff, BoxArchiveSlow, BoxKeeperBusy,
 	BoxKeeperRefused, BoxKeeperWithdrawn, BoxKeeperGone, BoxSetupUnknown, BoxClaimUnreachable,
 	BoxUnstartable}
 

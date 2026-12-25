@@ -98,8 +98,8 @@ type ExecutorWriter interface {
 		handle, harness, path, digest string) (executordomain.HarnessResult, error)
 	NameBoxArchive(ctx context.Context, c executordomain.Call,
 		n executordomain.NewBoxArchive) (statelog.Result, error)
-	TakeBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
-		object objstore.Key, by string) (statelog.Result, error)
+	TakeBoxArchive(ctx context.Context, c executordomain.Call, t executordomain.BoxTaker) (statelog.Result, error)
+	ReturnBoxArchive(ctx context.Context, c executordomain.Call, t executordomain.BoxTaker) (statelog.Result, error)
 	ReleaseBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey, turn string,
 		object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error)
 	ResetPlans(ctx context.Context, c executordomain.Call, handle, conversationKey,
@@ -781,13 +781,40 @@ type executorBoxActArgs struct {
 	ConversationKey string
 	Turn            string
 	Object          string
-	By              string
 	Reason          executorkeep.BoxRelease
 }
 
-// key is a's object as the domain names it, refused where it names none.
-func (a executorBoxActArgs) key() (objstore.Key, error) {
-	key, err := objstore.ParseKey(a.Object)
+// executorBoxTakerArgs is a take or a return of a sealed box.
+type executorBoxTakerArgs struct {
+	Call            executordomain.Call
+	Handle          string
+	Turn            string
+	ConversationKey string
+	Object          string
+	By              string
+	Seen            int64
+	Tries           int
+}
+
+// takerArgs is t's act as it crosses.
+func takerArgs(c executordomain.Call, t executordomain.BoxTaker) executorBoxTakerArgs {
+	return executorBoxTakerArgs{Call: c, Handle: t.Handle, Turn: t.Turn, ConversationKey: t.ConversationKey,
+		Object: t.Object.String(), By: t.By, Seen: t.Seen, Tries: t.Tries}
+}
+
+// taker is a's taker as the domain names it, refused where its object names none.
+func (a executorBoxTakerArgs) taker() (executordomain.BoxTaker, error) {
+	key, err := boxObject(a.Object)
+	if err != nil {
+		return executordomain.BoxTaker{}, err
+	}
+	return executordomain.BoxTaker{Handle: a.Handle, Turn: a.Turn, ConversationKey: a.ConversationKey,
+		Object: key, By: a.By, Seen: a.Seen, Tries: a.Tries}, nil
+}
+
+// boxObject is a sealed box's object as the domain names it, refused where it names none.
+func boxObject(object string) (objstore.Key, error) {
+	key, err := objstore.ParseKey(object)
 	if err != nil {
 		return objstore.Key{}, fmt.Errorf("%w: the sealed box's object: %w", executordomain.ErrInvalid, err)
 	}
@@ -795,16 +822,29 @@ func (a executorBoxActArgs) key() (objstore.Key, error) {
 }
 
 var opExecutorTakeBoxArchive = define("executor.take_box_archive", opIdempotentWrite, executorDomain, false,
-	func(ctx context.Context, b Backend, _ *Actor, a executorBoxActArgs) (statelog.Result, error) {
+	func(ctx context.Context, b Backend, _ *Actor, a executorBoxTakerArgs) (statelog.Result, error) {
 		w, err := b.executorWriter()
 		if err != nil {
 			return statelog.Result{}, err
 		}
-		key, err := a.key()
+		t, err := a.taker()
 		if err != nil {
 			return statelog.Result{}, err
 		}
-		return w.TakeBoxArchive(ctx, a.Call, a.Handle, a.ConversationKey, a.Turn, key, a.By)
+		return w.TakeBoxArchive(ctx, a.Call, t)
+	}).byEngine()
+
+var opExecutorReturnBoxArchive = define("executor.return_box_archive", opIdempotentWrite, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a executorBoxTakerArgs) (statelog.Result, error) {
+		w, err := b.executorWriter()
+		if err != nil {
+			return statelog.Result{}, err
+		}
+		t, err := a.taker()
+		if err != nil {
+			return statelog.Result{}, err
+		}
+		return w.ReturnBoxArchive(ctx, a.Call, t)
 	}).byEngine()
 
 var opExecutorReleaseBoxArchive = define("executor.release_box_archive", opIdempotentWrite, executorDomain, false,
@@ -813,7 +853,7 @@ var opExecutorReleaseBoxArchive = define("executor.release_box_archive", opIdemp
 		if err != nil {
 			return statelog.Result{}, err
 		}
-		key, err := a.key()
+		key, err := boxObject(a.Object)
 		if err != nil {
 			return statelog.Result{}, err
 		}
@@ -1121,10 +1161,15 @@ func (x ExecutorWrites) NameBoxArchive(ctx context.Context, c executordomain.Cal
 }
 
 // TakeBoxArchive records the next turn restoring a sealed box.
-func (x ExecutorWrites) TakeBoxArchive(ctx context.Context, c executordomain.Call, handle, conversationKey,
-	turn string, object objstore.Key, by string) (statelog.Result, error) {
-	return x.written(call(ctx, x.r, opExecutorTakeBoxArchive, nil, executorBoxActArgs{Call: c, Handle: handle,
-		ConversationKey: conversationKey, Turn: turn, Object: object.String(), By: by}))
+func (x ExecutorWrites) TakeBoxArchive(ctx context.Context, c executordomain.Call,
+	t executordomain.BoxTaker) (statelog.Result, error) {
+	return x.written(call(ctx, x.r, opExecutorTakeBoxArchive, nil, takerArgs(c, t)))
+}
+
+// ReturnBoxArchive gives a sealed box back from the turn that took it.
+func (x ExecutorWrites) ReturnBoxArchive(ctx context.Context, c executordomain.Call,
+	t executordomain.BoxTaker) (statelog.Result, error) {
+	return x.written(call(ctx, x.r, opExecutorReturnBoxArchive, nil, takerArgs(c, t)))
 }
 
 // ReleaseBoxArchive takes a sealed box's row off, for reason.

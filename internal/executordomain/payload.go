@@ -397,9 +397,13 @@ type BoxArchive struct {
 	// record ([executorkeep.BoxArchiveRow.MemoryLaunch]).
 	MemoryLaunch string `json:"memory_launch,omitempty"`
 
-	// By is a take's next turn; Reason a release's.
+	// By is a take's next turn, or a return's; Reason a release's.
 	By     string                  `json:"by,omitempty"`
 	Reason executorkeep.BoxRelease `json:"reason,omitempty"`
+
+	// Tries is what the row counts from a take or a return on
+	// ([executorkeep.BoxArchiveRow.Tries]).
+	Tries int `json:"tries,omitempty"`
 }
 
 // PlansReset is a person's reset of a conversation's plans, on its
@@ -463,12 +467,15 @@ const (
 	BoxArchiveName BoxArchiveAct = "name"
 	// BoxArchiveTake records the next turn restoring it.
 	BoxArchiveTake BoxArchiveAct = "take"
+	// BoxArchiveReturn gives it back from a turn whose restore came to no job, for
+	// the conversation's next.
+	BoxArchiveReturn BoxArchiveAct = "return"
 	// BoxArchiveRelease takes its row off.
 	BoxArchiveRelease BoxArchiveAct = "release"
 )
 
 // BoxArchiveActs are every act this build names.
-var BoxArchiveActs = []BoxArchiveAct{BoxArchiveName, BoxArchiveTake, BoxArchiveRelease}
+var BoxArchiveActs = []BoxArchiveAct{BoxArchiveName, BoxArchiveTake, BoxArchiveReturn, BoxArchiveRelease}
 
 // Valid reports whether a is one this build names.
 func (a BoxArchiveAct) Valid() bool { return slices.Contains(BoxArchiveActs, a) }

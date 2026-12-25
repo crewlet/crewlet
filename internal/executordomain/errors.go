@@ -81,6 +81,11 @@ var (
 	// launch.
 	ErrUnreadable = errors.New("executordomain: the session's object cannot be read")
 
+	// ErrUnanswered reports a sealed object no byte of which came from the object
+	// store: refused, timed out or failed before the first. It says nothing of the
+	// object, where one that began and broke off may be one that never comes whole.
+	ErrUnanswered = errors.New("executordomain: the object store gave none of the object")
+
 	// ErrConflict reports a write that lost its compare-and-set every round:
 	// something kept changing the conversation, or the harness's files.
 	ErrConflict = errors.New("executordomain: what this write decides from kept " +
