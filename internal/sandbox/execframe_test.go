@@ -7,7 +7,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -44,17 +46,19 @@ func oddValues() map[string]string {
 	return map[string]string{
 		"EMPTY": "", "KEY": "-----BEGIN KEY-----\nMIIE\nqwer==\n-----END KEY-----\n", "NEWLINES": "\n\n x \n\n",
 		"QUOTES": `it's "$HOME" ` + "`id` $(id) \\n \\", "FORGED": "a\nPATH=/nowhere\nexport X='", "CR": "a\r\nb\r",
-		"BYTES": string(every), "END": "x\n" + frameEnd + "\ny", "TEXT": "déjà vu 完",
+		"CUT": "caf\xe9\nx\n", "BYTES": string(every), "END": "x\n" + frameEnd + "\ny", "TEXT": "déjà vu 完",
 	}
 }
 
 // BOTH FRAMES HAND A COMMAND THE SAME ENVIRONMENT, BYTE FOR BYTE, in every shell an
 // image may have: a command with an input of its own is handed that whole and
 // nothing of the frame's, and one without is at its input's end, its script read in
-// one go: a byte at a time costs each command of a launch tens of milliseconds.
+// one go: a byte at a time costs each command of a launch tens of milliseconds. Nor
+// does the image's locale change any of it, which the command itself still sees.
 //
-// Mutations, each red: strip what a value ends in; read the lines without -r; hand
-// the frame that reads to the end a payload, or read by lines where there is none.
+// Mutations, each red: strip what a value ends in; read the lines without -r, or in the
+// image's locale; hand the frame that reads to the end a payload, or read by lines where
+// there is none.
 func TestEveryShellHandsACommandItsEnvironmentAndInputExactly(t *testing.T) {
 	t.Parallel()
 	env := oddValues()
@@ -63,10 +67,19 @@ func TestEveryShellHandsACommandItsEnvironmentAndInputExactly(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := bytes.Repeat([]byte("\x00\n\\n '\xff\r"), 4096)
+	type form struct {
+		input  []byte
+		locale string
+	}
 	for name, shell := range boxShells(t, everyShell...) {
-		for form, in := range map[string]io.Reader{"without input": nil, "with input": bytes.NewReader(payload)} {
-			t.Run(name+" "+form, func(t *testing.T) {
+		for in, form := range map[string]form{"without input": {}, "with input": {input: payload},
+			"without input in UTF-8": {locale: "C.UTF-8"}, "with input in UTF-8": {payload, "C.UTF-8"}} {
+			t.Run(name+" "+in, func(t *testing.T) {
 				t.Parallel()
+				var in io.Reader
+				if form.input != nil {
+					in = bytes.NewReader(form.input)
+				}
 				frame, stdin, err := framed(script+`env -0; echo; exec cat`, in)
 				if err != nil {
 					t.Fatal(err)
@@ -76,6 +89,9 @@ func TestEveryShellHandsACommandItsEnvironmentAndInputExactly(t *testing.T) {
 				}
 				cmd := shell(t.Context(), "-c", frame)
 				cmd.Stdin = stdin
+				if form.locale != "" {
+					cmd.Env = append(cmd.Env, "LC_ALL="+form.locale)
+				}
 				out, err := cmd.Output()
 				if err != nil {
 					t.Fatalf("the frame failed: %v", err)
@@ -87,8 +103,11 @@ func TestEveryShellHandsACommandItsEnvironmentAndInputExactly(t *testing.T) {
 						t.Errorf("the command was not handed %s=%q: %q", v, want, handed)
 					}
 				}
-				if want := map[bool][]byte{true: payload}[in != nil]; !bytes.Equal(input, want) {
-					t.Errorf("the command read %d bytes of input, want its own %d exactly", len(input), len(want))
+				if form.locale != "" && !slices.Contains(handed, "LC_ALL="+form.locale) {
+					t.Errorf("the command's own locale is not the image's: %q", handed)
+				}
+				if !bytes.Equal(input, form.input) {
+					t.Errorf("the command read %d bytes of input, want its own %d exactly", len(input), len(form.input))
 				}
 			})
 		}
@@ -174,6 +193,41 @@ func TestAVariableAShellKeepsForItselfIsRefused(t *testing.T) {
 		}
 		if refused := envref.Exported(v) != ""; refused != (len(keeps) > 0) {
 			t.Errorf("%s is refused: %t, and the shells that keep it for themselves are %v", v, refused, keeps)
+		}
+	}
+}
+
+// A FRAME STARTS NO PROGRAM BUT `cat`, in any shell: each start costs every command of a
+// launch a millisecond or more. The shells find `cat` alone, so another, one that is a
+// shell's own command elsewhere among them, is not found and said so.
+//
+// Mutations, each red: join the lines, or count them, with a program of the image's.
+func TestAFrameStartsNoProgramButCat(t *testing.T) {
+	t.Parallel()
+	only := t.TempDir()
+	cat := prereqtest.OnPath(t, "cat", "the frame reads a script with it", "install coreutils")
+	if err := os.Symlink(cat, filepath.Join(only, "cat")); err != nil {
+		t.Fatal(err)
+	}
+	script, err := exports(map[string]string{"A": "it's\nb"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, shell := range boxShells(t, everyShell...) {
+		for form, in := range map[string]io.Reader{"without input": nil, "with input": strings.NewReader("in\n")} {
+			t.Run(name+" "+form, func(t *testing.T) {
+				t.Parallel()
+				frame, stdin, err := framed(script+`echo "$A"`, in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var said bytes.Buffer
+				cmd := shell(t.Context(), "-c", frame)
+				cmd.Env, cmd.Stdin, cmd.Stderr = []string{"PATH=" + only}, stdin, &said
+				if out, err := cmd.Output(); err != nil || string(out) != "it's\nb\n" || said.Len() != 0 {
+					t.Errorf("with no program but cat it said %q and %q (%v), want the command run", out, said.String(), err)
+				}
+			})
 		}
 	}
 }

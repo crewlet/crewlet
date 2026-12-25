@@ -15,14 +15,15 @@ import (
 
 // A CONTAINER'S AND A POD'S COMMAND IS HANDED ITS ENVIRONMENT in a script on its
 // exec's stdin, before its own input, which a fixed frame, the exec's argv, runs. So
-// a value arrives byte for byte and is on no command line and in no file. Never
+// a value arrives byte for byte, and no file of them is on the engine's host. Never
 // `exec -e NAME`, which hands on a value of the runtime's client's own environment:
 // a seat's PATH, DOCKER_HOST or proxy would steer that client on the engine's host.
 //
 // TWO FRAMES READ ONE FORM ([framed]), since only the shell's `read` takes nothing
 // past the script and only `cat` is fast: at 20 KB `read`, a byte at a time, adds 10
-// to 40 ms to a command, `cat` one to four. Neither hands another program a value as
-// an argument, nor runs the command of a script that was cut off.
+// to 40 ms to a command, `cat` one to four. Neither runs the command of a script that
+// was cut off, nor starts a program but that `cat`: each start is a cost every command
+// of a launch pays.
 
 const (
 	// frameUnread is what a frame says on stderr where it was not handed its
@@ -40,9 +41,11 @@ const (
 		`case $crewlet_s in *"` + frameEnd + `") ;; *) ` + frameRefuse + ` ;; esac; eval "$crewlet_s"`
 
 	// frameLines reads the script's lines and leaves what follows on stdin. Their
-	// count is under ten digits: past 2³¹ a shell of 32-bit integers counts wrong.
+	// count is under ten digits: past 2³¹ a shell of 32-bit integers counts wrong. IN
+	// THE C LOCALE, for the read alone: in a UTF-8 one bash 5.1 and 5.2 take a line
+	// break that cuts a character short as part of it, and one line too many.
 	frameLines = `IFS= read -r crewlet_n && [ "${#crewlet_n}" -lt 10 ] || ` + frameRefuse + `; crewlet_s=; ` +
-		`while [ "$crewlet_n" -gt 0 ]; do IFS= read -r crewlet_l || ` + frameRefuse + `; ` +
+		`while [ "$crewlet_n" -gt 0 ]; do LC_ALL=C IFS= read -r crewlet_l || ` + frameRefuse + `; ` +
 		"crewlet_s=\"$crewlet_s$crewlet_l\n\"; crewlet_n=$((crewlet_n - 1)); done; " + `eval "$crewlet_s"`
 )
 
