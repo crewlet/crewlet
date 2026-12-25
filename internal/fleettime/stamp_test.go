@@ -169,6 +169,33 @@ func TestTheTimeLeftBeforeADeadlineNeverEndsItEarly(t *testing.T) {
 	}
 }
 
+// HOW LONG A DEADLINE ANOTHER NODE STAMPED HAS PASSED IS NEVER SAID TO BE LONGER THAN IT HAS: none
+// before it, and at the least after, short of it by the two measures' bounds at most. None for a
+// deadline that never was.
+//
+// Mutation: read the clock's latest edge, or answer what is left with its sign turned.
+func TestHowLongADeadlineHasPassedIsNeverTooMuch(t *testing.T) {
+	t.Parallel()
+	for _, p := range pairs() {
+		dl := p.stamp.at(t0).DeadlineIn(window)
+		late := 2 * (p.stamp.within + p.judge.within)
+		for _, set := range []time.Duration{0, window - time.Nanosecond, window, window + late, 3*window + late} {
+			clock := p.judge.at(t0.Add(set))
+			past, been := dl.Past(clock), max(set-window, 0)
+			if past < 0 || past > been || past < been-late {
+				t.Errorf("%+v stamped, %+v judged at %s: it passed %s ago, want within %s of %s, and never more",
+					p.stamp, p.judge, set, past, late, been)
+			}
+			if past > 0 && !dl.Passed(clock) {
+				t.Errorf("%+v stamped, %+v judged at %s: it passed %s ago and hasn't passed", p.stamp, p.judge, set, past)
+			}
+		}
+	}
+	if past := (fleettime.Deadline{}).Past(fleettime.New(func() time.Time { return t0 }, nil)); past != 0 {
+		t.Errorf("the zero Deadline passed %s ago, want never", past)
+	}
+}
+
 // A PROOF ANOTHER NODE STAMPED IS NEVER FRESH LATE: stale at its window's end,
 // fresh until the bounds short of it.
 func TestAProofAnotherNodeStampedIsNeverFreshLate(t *testing.T) {
