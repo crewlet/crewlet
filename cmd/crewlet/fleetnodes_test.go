@@ -200,7 +200,7 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 		fleetStands{runs: []string{"node-a"}}
 	restart, drain := coord.AwayRestart, coord.AwayDrain
 	standIn, err := api.NewStandIn(bootstrapFor(t, 1), "node-b", engineparent.Waiting{
-		Failure: engineparent.Failure{Error: "the broker didn't answer"}, Tries: 1}, &engine.FailedNode{})
+		Failure: engineparent.Failure{Error: "the broker didn't answer"}, Tries: 1}, &engine.DownNode{})
 	if err != nil {
 		t.Fatal(err)
 	}

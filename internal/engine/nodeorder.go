@@ -16,7 +16,7 @@ import (
 )
 
 // WHAT A NODE IS TOLD TO DO WITH ITSELF: take no work, go down and come back, or, where its
-// engine can't run, start one now (failednode.go). It judges the order and carries it out
+// engine can't run, start one now (downnode.go). It judges the order and carries it out
 // itself, whichever node took the request (fleetnodes.go), so it does nothing for the
 // fleet that its own process wouldn't do for itself (ADR-3395).
 //

@@ -82,7 +82,7 @@ type caretakerParent interface {
 // there, and on the fleet's record of the nodes away.
 type caretaker struct {
 	listeners *nodeListeners
-	node      *engine.FailedNode
+	node      *engine.DownNode
 	// ends undo what was taken for the two, the last of them first.
 	ends []func()
 }

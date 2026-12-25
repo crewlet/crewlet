@@ -103,10 +103,10 @@ func (w *wayIn) reach(ctx context.Context) (*fleetReached, error) {
 
 // failing is node-a, whose engine, process 1, failed the third time in a row, as the process called
 // boot answers for it, until the case ends.
-func (w *wayIn) failing(t *testing.T, boot string) *FailedNode {
+func (w *wayIn) failing(t *testing.T, boot string) *DownNode {
 	t.Helper()
 	at := time.Now().UTC()
-	n := newFailedNode("node-a", "node-a:"+boot, "node-a:1", coord.NodeFailure{Error: "no such key", Version: "v1", Tries: 3,
+	n := newDownNode("node-a", "node-a:"+boot, "node-a:1", coord.NodeFailure{Error: "no such key", Version: "v1", Tries: 3,
 		Since: at.Add(-time.Minute), NextTry: at.Add(time.Hour)}, awayTTL,
 		nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db")), w.reach)
 	t.Cleanup(func() {
@@ -122,7 +122,7 @@ func (w *wayIn) failing(t *testing.T, boot string) *FailedNode {
 
 // startsWhenAsked has n end once it was told to start, as what stands in for its engine
 // does.
-func startsWhenAsked(t *testing.T, n *FailedNode) {
+func startsWhenAsked(t *testing.T, n *DownNode) {
 	t.Helper()
 	go func() {
 		select {
@@ -556,14 +556,14 @@ func TestAFailedNodeGoesByTheFleetsClock(t *testing.T) {
 // one for maintenance failed, or take one of the two orders alone.
 func TestAFailedNodeIsStartedByWhoeverAsks(t *testing.T) {
 	t.Parallel()
-	for door, at := range map[string]func(*testing.T, *toldFleet, *FailedNode) func(context.Context, NodeOrder) (AwayNode, error){
-		"from another node": func(t *testing.T, f *toldFleet, _ *FailedNode) func(context.Context, NodeOrder) (AwayNode, error) {
+	for door, at := range map[string]func(*testing.T, *toldFleet, *DownNode) func(context.Context, NodeOrder) (AwayNode, error){
+		"from another node": func(t *testing.T, f *toldFleet, _ *DownNode) func(context.Context, NodeOrder) (AwayNode, error) {
 			b := f.started(t, "node-b", nil)
 			return func(ctx context.Context, order NodeOrder) (AwayNode, error) {
 				return b.FleetNodes().Order(ctx, "node-a", order)
 			}
 		},
-		"at its own address": func(_ *testing.T, _ *toldFleet, n *FailedNode) func(context.Context, NodeOrder) (AwayNode, error) {
+		"at its own address": func(_ *testing.T, _ *toldFleet, n *DownNode) func(context.Context, NodeOrder) (AwayNode, error) {
 			return n.Order
 		},
 	} {

@@ -235,7 +235,7 @@ func (r nodeReply) result() (coord.NodeAway, error) {
 }
 
 // nodeOrderDesk takes the orders the fleet passes to one process of a node: the engine that
-// runs it, or what stands in for one that failed (failednode.go).
+// runs it, or what stands in for one that failed (downnode.go).
 type nodeOrderDesk struct {
 	node, process string
 	wire          *nodeOrderWire

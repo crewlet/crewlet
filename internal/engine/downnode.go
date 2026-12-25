@@ -38,10 +38,10 @@ const (
 	tellOnceWait = 10 * time.Second
 )
 
-// FailedNode is a node whose engine can't run, as the rest of the fleet is told of it: by
-// what stands in for the engine, for as long as it does ([FailedNode.Start]), or once, by an
-// engine with nothing beside it as it ends ([FailedNode.TellOnce]).
-type FailedNode struct {
+// DownNode is a node whose engine can't run, as the rest of the fleet is told of it: by
+// what stands in for the engine, for as long as it does ([DownNode.Start]), or once, by an
+// engine with nothing beside it as it ends ([DownNode.TellOnce]).
+type DownNode struct {
 	id, process string
 	// follows is the engine that failed, empty where that one was nothing to the fleet yet.
 	follows string
@@ -87,16 +87,16 @@ type fleetReached struct {
 
 // NewFailedNode is the node called id, configured as b, whose engine failed as failed says. The
 // fleet knew that one as follows, empty where it failed before it had a name there.
-func NewFailedNode(b *config.Bootstrap, id, follows string, failed coord.NodeFailure) *FailedNode {
+func NewFailedNode(b *config.Bootstrap, id, follows string, failed coord.NodeFailure) *DownNode {
 	failed.Error = coord.FitText(failed.Error, coord.MaxAwayErrorBytes)
 	own := *b // a keyring kept in Vault is opened into it, which others read b beside
-	return newFailedNode(id, incarnation.New(id), follows, failed, leaseTTL(b), nodestart.Beside(b.Store.Path),
+	return newDownNode(id, incarnation.New(id), follows, failed, leaseTTL(b), nodestart.Beside(b.Store.Path),
 		func(ctx context.Context) (*fleetReached, error) { return reachFleet(ctx, &own) })
 }
 
-func newFailedNode(id, process, follows string, failed coord.NodeFailure, ttl time.Duration, starts nodestart.Files,
-	reach func(context.Context) (*fleetReached, error)) *FailedNode {
-	return &FailedNode{id: id, process: process, follows: follows, failed: failed, ttl: ttl, starts: starts,
+func newDownNode(id, process, follows string, failed coord.NodeFailure, ttl time.Duration, starts nodestart.Files,
+	reach func(context.Context) (*fleetReached, error)) *DownNode {
+	return &DownNode{id: id, process: process, follows: follows, failed: failed, ttl: ttl, starts: starts,
 		reach: reach, startAsked: newSaid(), left: newSaid()}
 }
 
@@ -141,7 +141,7 @@ var errAnswered = errors.New("engine: another process answers for this node")
 // NEVER WHERE ANOTHER PROCESS ANSWERS FOR THE NODE: one that holds its presence, or whose own
 // entry stands. A node that was moved to another machine runs there, and this one may not
 // know. The one before this process has ended, and said so, or its word lapses soon.
-func (n *FailedNode) say(ctx context.Context, word func(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway) error {
+func (n *DownNode) say(ctx context.Context, word func(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway) error {
 	if err := n.alone(ctx); err != nil {
 		return err
 	}
@@ -149,7 +149,7 @@ func (n *FailedNode) say(ctx context.Context, word func(before coord.NodeAway, n
 }
 
 // alone is errAnswered where another process holds this node's presence.
-func (n *FailedNode) alone(ctx context.Context) error {
+func (n *DownNode) alone(ctx context.Context) error {
 	live, err := n.fleet.live(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: read who holds this node's presence: %w", err)
@@ -161,7 +161,7 @@ func (n *FailedNode) alone(ctx context.Context) error {
 }
 
 // write is say for a node whose presence nobody holds.
-func (n *FailedNode) write(ctx context.Context, word func(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway) error {
+func (n *DownNode) write(ctx context.Context, word func(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway) error {
 	now, err := storeTime(ctx, n.fleet.records)
 	if err != nil {
 		return fmt.Errorf("engine: read the clock of the nodes away: %w", err)
@@ -198,7 +198,7 @@ func storeTime(ctx context.Context, clocks coord.StoreClocks) (fleettime.Clock, 
 // which another parent process may have seen, or nobody. An engine that failed before it had said
 // that it starts is told of here alone, and so is one before it that was killed as it started
 // ([awayKept.takeOver]).
-func (n *FailedNode) counted(before coord.NodeAway) coord.NodeFailure {
+func (n *DownNode) counted(before coord.NodeAway) coord.NodeFailure {
 	failed, last := n.failed, before.Failed
 	switch {
 	case before.Boot == n.process && last != nil: // It has counted this one already.
@@ -215,7 +215,7 @@ func (n *FailedNode) counted(before coord.NodeAway) coord.NodeFailure {
 
 // entry is what the record says of this node from before on, in state. A return the node owes
 // already keeps who asked for it, and since when.
-func (n *FailedNode) entry(before coord.NodeAway, state coord.AwayState, failed coord.NodeFailure,
+func (n *DownNode) entry(before coord.NodeAway, state coord.AwayState, failed coord.NodeFailure,
 	until fleettime.Deadline) *coord.NodeAway {
 	entry := coord.NodeAway{Node: n.id, Reason: coord.AwayRestart, Since: failed.Since, Trying: before.Trying}
 	if before.Reason == coord.AwayRestart {
@@ -227,12 +227,12 @@ func (n *FailedNode) entry(before coord.NodeAway, state coord.AwayState, failed 
 }
 
 // waits is this node while its engine's next start is waited for.
-func (n *FailedNode) waits(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
+func (n *DownNode) waits(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
 	return n.entry(before, coord.AwayFailed, n.counted(before), now.DeadlineIn(n.ttl))
 }
 
 // startsAgain is this node once its engine is started again. When that was to be is over.
-func (n *FailedNode) startsAgain(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
+func (n *DownNode) startsAgain(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
 	failed := n.counted(before)
 	failed.NextTry = time.Time{}
 	return n.entry(before, coord.AwayGone, failed, now.DeadlineIn(returnWithin))
@@ -240,7 +240,7 @@ func (n *FailedNode) startsAgain(before coord.NodeAway, now fleettime.Clock) *co
 
 // restarted is this node once it was told to start its engine: owed as any other that restarts,
 // whatever its engine failed at before.
-func (n *FailedNode) restarted(_ coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
+func (n *DownNode) restarted(_ coord.NodeAway, now fleettime.Clock) *coord.NodeAway {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	entry := n.owes(now)
@@ -249,18 +249,18 @@ func (n *FailedNode) restarted(_ coord.NodeAway, now fleettime.Clock) *coord.Nod
 
 // owes is this node, told to start its engine, given returnWithin by now to come back. It is
 // called with mu held.
-func (n *FailedNode) owes(now fleettime.Clock) coord.NodeAway {
+func (n *DownNode) owes(now fleettime.Clock) coord.NodeAway {
 	n.restarts.Until, n.now = now.DeadlineIn(returnWithin), now
 	return n.restarts
 }
 
 // StartAsked is closed once this node was told to start its engine: whoever stands in for that
 // one ends, and has the next started.
-func (n *FailedNode) StartAsked() <-chan struct{} { return n.startAsked.done }
+func (n *DownNode) StartAsked() <-chan struct{} { return n.startAsked.done }
 
 // Order has this node do what order says, asked at its own address, and answers what it says
 // of itself then.
-func (n *FailedNode) Order(ctx context.Context, order NodeOrder) (AwayNode, error) {
+func (n *DownNode) Order(ctx context.Context, order NodeOrder) (AwayNode, error) {
 	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
 	defer cancel()
 	if _, err := n.take(ctx, order, n.id); err != nil {
@@ -274,7 +274,7 @@ func (n *FailedNode) Order(ctx context.Context, order NodeOrder) (AwayNode, erro
 // take has this node do what order says, and answers what it says of itself then. from is the
 // node that took the request. IT ANSWERS ONCE THE LAST WORD IS SAID, so that whoever asks how
 // the node is after that isn't told of the failure somebody has put right.
-func (n *FailedNode) take(ctx context.Context, order NodeOrder, from string) (coord.NodeAway, error) {
+func (n *DownNode) take(ctx context.Context, order NodeOrder, from string) (coord.NodeAway, error) {
 	if err := order.check(); err != nil {
 		return coord.NodeAway{}, err
 	}
@@ -303,7 +303,7 @@ func (n *FailedNode) take(ctx context.Context, order NodeOrder, from string) (co
 // startNow has the engine started, in the mode it answers. THE ONE THAT WAS ASKED FOR
 // BEFORE HOLDS unless order names another: a node sent into maintenance doesn't come up at
 // work because its first start failed (internal/nodestart).
-func (n *FailedNode) startNow(order NodeOrder) (statelog.MaintenanceMode, error) {
+func (n *DownNode) startNow(order NodeOrder) (statelog.MaintenanceMode, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	switch {
@@ -331,7 +331,7 @@ func (n *FailedNode) startNow(order NodeOrder) (statelog.MaintenanceMode, error)
 
 // Start keeps the fleet told, from now until Leave, whenever it can be reached: the way to it
 // may be what keeps the engine from running.
-func (n *FailedNode) Start(ctx context.Context) {
+func (n *DownNode) Start(ctx context.Context) {
 	ctx, n.end = context.WithCancel(context.WithoutCancel(ctx))
 	n.ended = make(chan struct{})
 	go func() {
@@ -365,7 +365,7 @@ func (n *FailedNode) Start(ctx context.Context) {
 // beat answers for this node once more. ITS ORDERS ARE TAKEN BEFORE IT IS SAID TO HAVE FAILED,
 // since whoever reads that may order it started at once, and not where another process answers
 // for the node: that one hears each as well, and whoever asks believes the first to answer.
-func (n *FailedNode) beat(ctx context.Context) error {
+func (n *DownNode) beat(ctx context.Context) error {
 	err := n.alone(ctx)
 	if err == nil {
 		err = n.takeOrders(ctx)
@@ -380,7 +380,7 @@ func (n *FailedNode) beat(ctx context.Context) error {
 }
 
 // takeOrders has the fleet pass this node its orders, over the way to it there is now.
-func (n *FailedNode) takeOrders(ctx context.Context) (err error) {
+func (n *DownNode) takeOrders(ctx context.Context) (err error) {
 	if n.fleet.withdraw == nil {
 		n.fleet.withdraw, err = nodeOrderDesk{node: n.id, process: n.process, wire: n.fleet.wire, held: idsHeld(nil),
 			take: n.take}.serve(ctx, n.fleet.orders)
@@ -403,7 +403,7 @@ func (f *fleetReached) takeNone(ctx context.Context) {
 
 // tell is say within wait, over a way to the fleet that is made anew where the last one failed.
 // ONE WHOSE WORD WAS CUT SHORT BY ctx HASN'T: the last word goes over it.
-func (n *FailedNode) tell(ctx context.Context, wait time.Duration, say func(context.Context) error) (err error) {
+func (n *DownNode) tell(ctx context.Context, wait time.Duration, say func(context.Context) error) (err error) {
 	within, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	if n.fleet == nil {
@@ -417,7 +417,7 @@ func (n *FailedNode) tell(ctx context.Context, wait time.Duration, say func(cont
 	return err
 }
 
-func (n *FailedNode) letGo(ctx context.Context) {
+func (n *DownNode) letGo(ctx context.Context) {
 	if n.fleet != nil {
 		n.fleet.takeNone(ctx)
 		n.fleet.close()
@@ -427,7 +427,7 @@ func (n *FailedNode) letGo(ctx context.Context) {
 
 // Leave ends what Start began with its last word: that the engine is started again now, or,
 // for a node that was stopped instead, nothing, since it owes nobody its return.
-func (n *FailedNode) Leave(ctx context.Context, starts bool) {
+func (n *DownNode) Leave(ctx context.Context, starts bool) {
 	ctx = context.WithoutCancel(ctx)
 	word := n.lastWord(starts)
 	n.end()
@@ -446,7 +446,7 @@ func (n *FailedNode) Leave(ctx context.Context, starts bool) {
 }
 
 // lastWord is what this node says last, from when on it takes no order.
-func (n *FailedNode) lastWord(starts bool) func(coord.NodeAway, fleettime.Clock) *coord.NodeAway {
+func (n *DownNode) lastWord(starts bool) func(coord.NodeAway, fleettime.Clock) *coord.NodeAway {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	switch {
@@ -462,7 +462,7 @@ func (n *FailedNode) lastWord(starts bool) func(coord.NodeAway, fleettime.Clock)
 
 // TellOnce has the record say that this node's engine failed and is started again by what runs
 // the node.
-func (n *FailedNode) TellOnce(ctx context.Context) error {
+func (n *DownNode) TellOnce(ctx context.Context) error {
 	defer n.letGo(ctx)
 	err := n.tell(ctx, tellOnceWait, func(ctx context.Context) error { return n.say(ctx, n.startsAgain) })
 	if errors.Is(err, jetstream.ErrNoFleet) {

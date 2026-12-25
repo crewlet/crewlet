@@ -26,9 +26,9 @@ type EngineFailed struct {
 	NextTry time.Time `json:"next_try"`
 }
 
-// FailedNode is the node whose engine can't run, as its own address has it do what an
-// administrator orders: see [engine.FailedNode].
-type FailedNode interface {
+// DownNode is the node whose engine can't run, as its own address has it do what an
+// administrator orders: see [engine.DownNode].
+type DownNode interface {
 	Order(ctx context.Context, order engine.NodeOrder) (engine.AwayNode, error)
 	// StartAsked is closed once it was told to start its engine, whoever told it.
 	StartAsked() <-chan struct{}
@@ -44,12 +44,12 @@ type failedEngine struct {
 	// which node does.
 	why    string
 	admins auth.NodeAdmins
-	node   FailedNode
+	node   DownNode
 }
 
 // NewStandIn is the boot surface of node, whose engine can't run, until the next is started
 // (ADR-3451): failed is the last that did.
-func NewStandIn(bootstrap *config.Bootstrap, nodeID string, failed engineparent.Waiting, node FailedNode) (*Boot, error) {
+func NewStandIn(bootstrap *config.Bootstrap, nodeID string, failed engineparent.Waiting, node DownNode) (*Boot, error) {
 	return newBoot(bootstrap, nodeID, &failedEngine{
 		EngineFailed: EngineFailed{Tries: failed.Tries, Since: failed.Since.UTC(), NextTry: failed.Next.UTC()},
 		version:      cmp.Or(failed.Version, version.String()),
