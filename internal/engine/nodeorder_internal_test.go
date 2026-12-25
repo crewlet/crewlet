@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -336,7 +337,8 @@ func TestARestartTheBrokerCannotSpareIsRefused(t *testing.T) {
 // for the other's copy, and the other waits for the first to be back. The one that goes names the
 // streams that take no writes until it is.
 //
-// Mutation: hold each for the other's copy, or say it of the stream that it no longer writes itself.
+// Mutation: hold each for the other's copy; say it of the stream that it no longer writes itself; or
+// say it before it is on the record.
 func TestOfTwoNodesWithACopyThatStandsStillOneGoes(t *testing.T) {
 	logs := captureLogs(t)
 	synctest.Test(t, func(t *testing.T) {
@@ -351,6 +353,9 @@ func TestOfTwoNodesWithACopyThatStandsStillOneGoes(t *testing.T) {
 			streams = append(streams, s)
 		}
 		answers := make(chan error, len(still))
+		// Each is judged before either goes on the record.
+		var both sync.WaitGroup
+		both.Add(len(still))
 		for node, other := range map[string]string{"node-a": "node-b", "node-b": "node-a"} {
 			group := groupOf("node-a", "node-b", "node-c")
 			for i, p := range group.Peers {
@@ -359,7 +364,8 @@ func TestOfTwoNodesWithACopyThatStandsStillOneGoes(t *testing.T) {
 			e := f.started(t, node, &fakeMember{group: group})
 			e.backends.streams = &listedStreams{readings: [][]jsapi.Stream{streams}}
 			e.backends.Queue = &comparedQueue{EventQueue: e.backends.Queue, still: map[string][]string{still[other]: {other}},
-				stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: still[node]}}}
+				stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: still[node]}},
+				during:  func() { both.Done(); both.Wait() }}
 		}
 		for node, e := range f.engines {
 			go func() {
