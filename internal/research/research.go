@@ -2,7 +2,7 @@
 // harness's own web fetch is off: any public https page, GET only, no cookies
 // or credentials, redirects only to public https addresses, bounded in size and
 // time, and cached on this node. The client refuses a private, loopback or
-// link-local address at connect time.
+// link-local address, and this machine's own, at connect time.
 package research
 
 import (
@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 
 	"github.com/crewlet/crewlet/internal/httpx"
 )
@@ -38,8 +39,9 @@ const (
 	// PartBytes is the most text one read answers; `from` reads the next part.
 	// Twelve KiB leaves the model's 16 KiB room for the fence and the facts.
 	PartBytes = 12 << 10
-	// MaxCached bounds the cache's entries, the oldest dropped first.
-	MaxCached = 256
+	// MaxCachedBytes bounds the text the cache holds, the oldest page dropped
+	// first: sixteen of the largest a read takes, some hundreds of the usual.
+	MaxCachedBytes = 32 << 20
 	// MaxRedirects is how many redirects a read follows.
 	MaxRedirects = 5
 	// MaxLinks is how many of a page's links a read answers.
@@ -83,17 +85,28 @@ type cached struct {
 	at          time.Time
 }
 
+// size is the bytes c is held in beside its key, near enough to bound them by.
+func (c cached) size() int {
+	n := len(c.title) + len(c.text) + 256 // the entry's own
+	for _, link := range c.links {
+		n += len(link) + 16
+	}
+	return n
+}
+
 // Reader reads pages through client, caching them by URL.
 type Reader struct {
 	client *http.Client
 	now    func() time.Time
 	mu     sync.Mutex
 	cache  map[string]cached
-	order  []string
+	// order is the cache's keys, the oldest read first, and held their pages' bytes.
+	order []string
+	held  int
 }
 
 // New is a reader over client, which must refuse private addresses
-// (httpx.Guarded) everywhere but a test.
+// (httpx.GuardedOffHost) everywhere but a test.
 func New(client *http.Client, now func() time.Time) *Reader {
 	return &Reader{client: client, now: now, cache: map[string]cached{}}
 }
@@ -143,9 +156,10 @@ func Public(raw string) (*url.URL, error) {
 // page is the page from the cache, or read now.
 func (r *Reader) page(ctx context.Context, key string) (cached, error) {
 	r.mu.Lock()
+	r.dropExpired()
 	c, hit := r.cache[key]
 	r.mu.Unlock()
-	if hit && r.now().Sub(c.at) < CacheTTL {
+	if hit {
 		return c, nil
 	}
 	c, err := r.fetch(ctx, key)
@@ -155,15 +169,33 @@ func (r *Reader) page(ctx context.Context, key string) (cached, error) {
 	c.at = r.now().UTC()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, held := r.cache[key]; !held {
-		r.order = append(r.order, key)
+	if _, held := r.cache[key]; held {
+		// Read twice at once: the later answer stands.
+		r.drop(slices.Index(r.order, key))
 	}
 	r.cache[key] = c
-	for len(r.order) > MaxCached {
-		delete(r.cache, r.order[0])
-		r.order = r.order[1:]
+	r.order = append(r.order, key)
+	r.held += len(key) + c.size()
+	r.dropExpired()
+	for r.held > MaxCachedBytes {
+		r.drop(0)
 	}
 	return c, nil
+}
+
+// dropExpired forgets every page past its life. Under the lock.
+func (r *Reader) dropExpired() {
+	for len(r.order) > 0 && r.now().Sub(r.cache[r.order[0]].at) >= CacheTTL {
+		r.drop(0)
+	}
+}
+
+// drop forgets the i-th oldest page. Under the lock.
+func (r *Reader) drop(i int) {
+	key := r.order[i]
+	r.held -= len(key) + r.cache[key].size()
+	delete(r.cache, key)
+	r.order = slices.Delete(r.order, i, i+1)
 }
 
 func (r *Reader) fetch(ctx context.Context, key string) (cached, error) {
@@ -204,13 +236,31 @@ func (r *Reader) fetch(ctx context.Context, key string) (cached, error) {
 	media, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	switch {
 	case media == "text/html", media == "application/xhtml+xml":
-		title, text := Text(string(body))
-		return cached{title: title, text: text, links: Links(string(body), resp.Request.URL)}, nil
+		page := decoded(body, resp.Header.Get("Content-Type"))
+		title, text := Text(page)
+		return cached{title: title, text: text, links: Links(page, resp.Request.URL)}, nil
 	case strings.HasPrefix(media, "text/"), slices.Contains(written, media),
 		strings.HasSuffix(media, "+json"), strings.HasSuffix(media, "+xml"):
-		return cached{text: strings.ToValidUTF8(string(body), "")}, nil
+		return cached{text: decoded(body, resp.Header.Get("Content-Type"))}, nil
 	}
 	return cached{}, fmt.Errorf("%w: %s is %s", ErrNotPage, key, kindOf(media))
+}
+
+// mark is the byte order mark a text may open with, no part of its words.
+const mark = "\ufeff"
+
+// decoded is body as UTF-8, from the encoding its content type or a byte order
+// mark names. One that reads as UTF-8 is that, whatever its markup says or a
+// browser would guess from its first KiB: a text about HTML may quote another
+// page's. Any other is read as its markup says, or by that guess.
+func decoded(body []byte, contentType string) string {
+	from, _, stated := charset.DetermineEncoding(body, contentType)
+	if stated || !utf8.Valid(body) {
+		if text, err := from.NewDecoder().Bytes(body); err == nil {
+			body = text
+		}
+	}
+	return strings.TrimPrefix(strings.ToValidUTF8(string(body), ""), mark)
 }
 
 // failure is a read that reached no page: what a model is told of it, and the
@@ -235,7 +285,7 @@ func unread(key string, err error) error {
 	case errors.Is(err, ErrNotPublic):
 		why = "redirects to an address that is not a public https page"
 	case errors.Is(err, httpx.ErrNotPublic):
-		why = "is not on the public internet"
+		why = "is not on the public internet, or is on this machine's own network"
 	case errors.Is(err, errRedirects):
 		why = "redirects too many times"
 	case errors.As(err, &certificate):
