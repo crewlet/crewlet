@@ -340,10 +340,10 @@ type Capabilities struct {
 	LingerClock func(t *testing.T, clock *Clock) queue.EventQueue
 
 	// Parked returns once q's consumer of (topic, group) has taken in the
-	// verbs sent to q before the call: its gate is shut and it holds nothing
-	// it took before, so it hands a handler nothing until a verb opens the
-	// gate. It fails, naming what it still waited for, when ctx ends first,
-	// and at once on a pair nothing of q's is attached to.
+	// verbs sent to q before the call: its gate is shut and it runs nothing,
+	// so it hands a handler nothing until a verb opens the gate. It fails,
+	// naming what it still waited for, when ctx ends first, and at once on a
+	// pair nothing of q's is attached to.
 	//
 	// A case ends a window or publishes under a hold behind it
 	// ([Capabilities.LingerClock], [suite.holdTakenIn]), else a fetch open
@@ -517,6 +517,7 @@ func RunWith(t *testing.T, newQueue Factory, caps Capabilities) {
 	// again. See runWithdrawal.
 	group("Withdrawal", s.runWithdrawal)
 	group("Batch", s.runBatch)
+	group("FailedBatch", s.runFailedBatches)
 	group("Lane", s.runLane)
 	// A delivery kept unacknowledged under a key until a Readmit. See
 	// runAside.

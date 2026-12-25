@@ -106,14 +106,23 @@ func (q *Queue) Readmit(ctx context.Context, topic, group, key string, except ..
 	return len(back), nil
 }
 
-// handBackAsideLocked hands back everything m holds aside, charged one
-// delivery each as a hand-back, at the front of the mailbox in the order the
-// subscription received it, for reason; it returns what the charge retired.
+// handBackAsideLocked hands back everything m holds aside, or kept over a hold
+// ([subscription.keptBy]), charged one delivery each as a hand-back, at the front
+// of the mailbox in the order the subscription received it, for reason; it
+// returns what the charge retired.
 func (b *Broker) handBackAsideLocked(sub *subscription, m *consumer, reason string) []deadLetter {
-	if len(m.aside) == 0 {
+	held := m.aside
+	sub.mail = slices.DeleteFunc(sub.mail, func(ev *events.Event) bool {
+		if sub.keptBy[ev] != m {
+			return false
+		}
+		delete(sub.keptBy, ev)
+		held = append(held, asideEntry{ev: ev, arrival: sub.arrived[ev]})
+		return true
+	})
+	m.aside, m.readmits = nil, nil
+	if len(held) == 0 {
 		return nil
 	}
-	held := inArrival(m.aside)
-	m.aside, m.readmits = nil, nil
-	return b.handBackLocked(sub, held, m.client.maxRedeliveries, reason)
+	return b.handBackLocked(sub, inArrival(held), m.client.maxRedeliveries, reason)
 }

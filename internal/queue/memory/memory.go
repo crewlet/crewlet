@@ -45,9 +45,10 @@
 // the dead-letter subject rather than being destroyed, and EVERY return that
 // puts a message back spends one — a deferral as much as a nak, and the
 // partitions a blocked drain never dispatched as much as the one that blocked
-// it. That last clause is the contract's rather than this backend's
-// convenience: a free handoff here would model a broker nobody runs and
-// certify a bound production does not have. On the only broker this engine
+// it, but for those a hold stopped, which the broker's attachment keeps
+// ([subscription.keptBy]). That last clause is the contract's rather than this
+// backend's convenience: a free handoff here would model a broker nobody runs
+// and certify a bound production does not have. On the only broker this engine
 // ships, leaving the mailbox IS the delivery — its counter moves when a
 // message is FETCHED — so nothing it drained can be given back for free, and a
 // twin whose mailbox is a slice has to charge for a take deliberately.
@@ -302,6 +303,11 @@ type subscription struct {
 	// partition handed back leaves it for the mailbox.
 	drained map[*events.Event]struct{}
 
+	// keptBy is the mailbox's events a consumer had taken when a hold stopped its
+	// drain, and which: unspent, as the broker's attachment keeps them, and
+	// charged should that consumer be dropped before it takes them again.
+	keptBy map[*events.Event]*consumer
+
 	// arrived is when this subscription received each event it holds, by
 	// lastArrival's count, forgotten as the event leaves: the order a
 	// readmitted aside delivery goes back in ([Queue.Readmit]), the stream
@@ -341,6 +347,8 @@ type consumer struct {
 	batched      bool
 	batchKey     queue.BatchKeyFunc
 	options      *queue.BatchOptions
+	// tried is the messages this consumer has tried alone ([queue.Dispatch]).
+	tried queue.TriedAlone
 
 	// window is the open linger window, owned by this consumer and
 	// cancelled with it. Per consumer, not per subscription: two clients
