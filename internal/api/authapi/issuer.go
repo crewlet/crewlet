@@ -718,6 +718,7 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 	case redeemed.Outcome != statelog.OutcomeApplied:
 		// SAVED AND NOT HERE YET, as [Service.RedeemInvite] answers it: on
 		// the sign-in, since the link is spent.
+		s.leaveHeld(nav, r)
 		nav.refuseOn(s.at(landSignIn), outcomeJoined)
 		return
 	}
