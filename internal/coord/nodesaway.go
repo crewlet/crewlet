@@ -325,6 +325,13 @@ func (a NodesAway) Validate() error {
 // Standing reports whether the entry holds the rest of the fleet: it hasn't lapsed.
 func (n NodeAway) Standing(now fleettime.Clock) bool { return !n.Until.Passed(now) }
 
+// Runs reports whether the node's engine runs while the entry stands: it takes no work, and
+// goes on serving and driving what it has. A state only a later build knows is taken for one
+// in which it does, since what follows from an engine that is down can't be undone.
+func (n NodeAway) Runs() bool {
+	return !slices.Contains([]AwayState{AwayGone, AwayStarting, AwayFailed}, n.State)
+}
+
 // kept reports whether the entry stays on the record: while it stands, and for
 // [OverdueKept] past that where it owed a return.
 func (n NodeAway) kept(now fleettime.Clock) bool {

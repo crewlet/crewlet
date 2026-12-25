@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -16,7 +15,7 @@ import (
 // A conversation's next turn launched on another node asks the node keeping
 // its last turn's box to seal it now (internal/sandbox, boxask.go): this file
 // is the asker's half, run by the launch's probe before its lead is written
-// ([keptBoxBasis]). It asks the keeper's boot its presence names, once more at
+// ([keptBoxBasis]). It asks the keeper's boot as the fleet names it, once more at
 // the boot a `restarted` answer names, and waits [boxArchiveWait] at most; an
 // ask nobody serves (an older build, a node gone) returns at once
 // (internal/queue's Ask), so only a keeper that is there costs a wait.
@@ -86,26 +85,28 @@ const (
 	answerUnsent   boxArchiveAnswer = "unsent"
 )
 
-// moveKept asks the node keeping ask's box, as its presence names it running,
-// to seal it to move here: nothing where it is kept here or nowhere, or this
-// node has no channel to ask on.
+// moveKept asks the node keeping ask's box, as the process that runs its engine
+// ([Engine.whereIs]), to seal it to move here: nothing where it is kept here or
+// nowhere, or this node has no channel to ask on. A NODE THAT DRAINS IS ASKED
+// TOO: its seats move because of it, and their next turns want its boxes.
 func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 	if ask.keptOn == "" || ask.keptOn == e.id || e.archiveAsks == nil || e.backends == nil ||
 		e.backends.Queue == nil || e.backends.Coord == nil {
 		return movedBox{}
 	}
-	// THE KEEPER'S PROCESS, `{node}:{boot}`: its presence lease is held under
-	// the incarnation New mints (internal/seat's renewNodePresence), the one
-	// its replies name and its serve admits asks to.
-	keeper, err := coord.Holder(ctx, e.backends.Coord, coord.NodeResource(ask.keptOn))
+	// THE KEEPER'S PROCESS, `{node}:{boot}`: its presence lease and its entry
+	// among the nodes away both name the incarnation New mints, the one its
+	// replies name and its serve admits asks to.
+	at, err := e.whereIs(ctx, ask.keptOn)
+	keeper, runs := at.engine()
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "executor_box_keeper_unread", "turn_id", ask.asker.turn, "base_turn", ask.baseTurn,
 			"node", ask.keptOn, "error", err.Error(), "detail", "the launch starts in a new box")
 		return movedBox{loss: executorkeep.BoxFailed}
-	case keeper == "":
+	case !runs:
 		log.InfoContext(ctx, "executor_box_archive_unasked", "turn_id", ask.asker.turn, "base_turn",
-			ask.baseTurn, "node", ask.keptOn, "detail", "the node keeping the box holds no presence, so the "+
+			ask.baseTurn, "node", ask.keptOn, "detail", "no engine runs on the node keeping the box, so the "+
 				"launch starts in a new box")
 		return movedBox{loss: executorkeep.BoxKeeperGone}
 	}

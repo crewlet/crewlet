@@ -605,7 +605,7 @@ get right, which the engine cannot check:
 - A box is polled, collected and reclaimed on the host of the node that
   launched it, whoever holds the seat afterwards. A node that leaves for good
   has its runs' jobs lost with it (`launch_node_gone`) once the `workers` node
-  holding the `launch-node-watch` duty has found it away for
+  holding the `launch-node-watch` duty has found no engine of it running for
   `host_grace_seconds`, and their rounds are carried on in fresh boxes by the
   seats' next holders (see
   [Code Sandbox](../concepts/code-sandbox.md#durability-completion-and-observability)).
@@ -691,7 +691,8 @@ crewlet fleet drain node-b
   [maintenance mode](retention.md#the-three-modes), or out of one, for that start
   alone.
 - **`drain`**: the node drains and stays up, taking no work and serving its
-  dashboard, until somebody restarts it.
+  dashboard, until somebody restarts it. What its agents had running in boxes
+  there goes on until it is done.
 
 **One node goes at a time.** Either is refused while another node is restarting,
 draining, drained or stopping, whoever sent it away, and while one

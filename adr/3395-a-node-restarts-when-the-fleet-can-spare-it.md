@@ -14,6 +14,8 @@
   - `internal/shortcopy.TestWhatTheOthersLackIsFoundAtOnce`
   - `internal/engineparent.TestAProgramSaysWhetherItWouldStart`
   - `cmd/crewlet.TestACheckRefusesWhatTheStartWould`
+  - `internal/engine.TestWhatRunsANodeIsWhatItsLeaseOrTheRecordNames`
+  - `internal/engine.TestANodeThatDrainsIsAskedForItsBoxes`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -37,6 +39,12 @@ an entry for every node that takes no work, whatever sent it away. An entry
 stands while the node's process renews it, and a restart's last write gives the
 node ten minutes to come back.
 
+A node's presence lease says that it takes work, and that record what the nodes
+without one do. A drained node may stay up for days, serving and driving the boxes
+its agents' jobs run in. So whatever is decided from a node having gone, or asked
+of the process that runs it, reads both. A state that only a later build knows
+counts as running, since a job that was given up can't be taken back.
+
 A majority refuses nothing where waiting wouldn't help: what is kept in one copy
 or two stops without any one of them, whenever it goes. And a copy that the
 node's own broker no longer writes counts for neither rule, since only its next
@@ -54,6 +62,13 @@ stays held or is given up with the node still down.
 
 **Counting who is present** isn't one step with going: of two nodes told at
 once, each finds the other there and goes.
+
+**Taking a node that holds no presence for one that is gone** gives up the jobs of
+every node somebody drains, and runs them twice: a drain gives the lease up first, so
+that no work comes while it waits for what it has.
+
+**A drained node that keeps its lease** would be handed work by everybody who finds
+work's next home by it.
 
 **One node that restarts the others** has to be running to do it, and has to be
 restarted too.

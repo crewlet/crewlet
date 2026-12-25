@@ -3288,7 +3288,7 @@ func (e *Engine) startSandboxWaiter(ctx context.Context) error {
 	if duty != nil {
 		opts.ClaimDuty = sandbox.DutyFunc(duty)
 		opts.DutyTTL = waiterDutyTTL(interval)
-		opts.Roster = nodeRoster{coord: e.backends.Coord}
+		opts.Roster = nodeRoster{e}
 	}
 	waiter, err := sandbox.NewWaiter(opts)
 	if err != nil {
