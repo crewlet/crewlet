@@ -14,11 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog/... ./internal/chatlet'
-          - 'suite ./internal/engine -run Reanchor|Retention|Report|Rebuilt|LostPeer|PeerLost|Evict'
-          - 'suite ./internal/store/... ./internal/docsgate ./internal/commentgate ./internal/fixedwait ./internal/adr'
-          - 'step 4600e7b31263c534ec504d5a8cdb69e6346f38ff'
+          - 'brkpkg a-walk-goes-on-over-a-restored-log ./internal/statelog TestAPeerIsLookedForAgainOnceTheLogIsRestored'
+          - 'brkpkg a-walk-goes-on-past-the-logs-end ./internal/statelog TestAPeerIsLookedForAgainOnceTheLogIsRestored'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: cdfd825b1f3b381c1264762d0de4d50873f3de56
+          ref: 3ece940a0b4d7a1509ec39e7fa13491faefbfc7e
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

@@ -114,7 +114,7 @@ B('gone-never-by-one-the-rows-read','internal/statelog/gone.go','		word = gates.
 B('gone-asked-without-its-row','internal/statelog/gone.go','	if err != nil {\n		return false, fmt.Errorf("statelog: read where %s stands on %s: %w"','	if false {\n		return false, fmt.Errorf("statelog: read where %s stands on %s: %w"',SP,GONE),
 B('gone-past-this-nodes-record','internal/statelog/gone.go','seq <= last && (below == 0 || seq < below)','seq <= last && (below == 0 || true)',CH+' '+SP,CASES+'|'+GONE),
 B('a-walk-goes-on-past-the-logs-end','internal/statelog/gone.go','	if !held || !stored.Equal(known.storedAt) {','	if held && !stored.Equal(known.storedAt) {',SP,'TestAPeerIsLookedForAgainOnceTheLogIsRestored'),
-B('a-walk-goes-on-over-a-restored-log','internal/statelog/gone.go','	if !held || !stored.Equal(known.storedAt) {','	if !held {',SP,'TestAPeerIsLookedForAgainOnceTheLogIsRestored'),
+B('a-walk-goes-on-over-a-restored-log','internal/statelog/gone.go','	if !held || !stored.Equal(known.storedAt) {','	if !held || stored.IsZero() {',SP,'TestAPeerIsLookedForAgainOnceTheLogIsRestored'),
 B('nobody-looked-for-a-peer-that-came-back',A,'		for _, peer := range in.GonePeers {','		for _, peer := range in.GonePeers[:0] {',CH+' '+SP,CASES+'|'+MODEL),
 B('one-that-came-back-is-not-named',A,'	if len(in.CameBack) == 0 ||','	if true || len(in.CameBack) == 0 ||'),
 B('an-eviction-says-nothing-of-the-peer',G,'	return &row\n','	_ = row\n	return nil\n',CH,CASES),

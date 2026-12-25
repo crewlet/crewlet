@@ -35,6 +35,9 @@ brkone)
 	python3 "$PWD/../rig/brk.py" "$PWD/../rig" "$1" || exit 4
 	model; echo "BREAK $1"; CREWLET_FLEET_SEEDS=0-1 run "$2" 10m; grep -c REACHED /tmp/m.log
 	grep -oE '^\s*--- FAIL: [^ ]*' /tmp/m.log; clean | grep -v REACHED | tail -n 50 ;;
+brkpkg)
+	python3 "$PWD/../rig/brk.py" "$PWD/../rig" "$1" || exit 4
+	echo "BREAK $1"; go test -vet=off -count=1 -timeout 10m -run "$3" "$2" > /tmp/m.log 2>&1; grep -E "^\s*--- FAIL|^(ok|FAIL)|\.go:[0-9]+:" /tmp/m.log | cut -c1-300 | head -20 ;;
 one)
 	model
 	for t in "$@"; do CREWLET_FLEET_SEEDS=0-1 run "^$t\$" 5m; echo "== ONE $t $(grep -c '^--- PASS' /tmp/m.log)"; clean | tail -n 60; done ;;
