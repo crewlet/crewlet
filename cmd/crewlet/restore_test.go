@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,6 +20,8 @@ import (
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 )
 
 // takeTestBackup boots a node, takes a backup of it into a new directory under
@@ -187,6 +191,50 @@ func TestRestoreDryRunsRestoresAndRefusesANodeThatHoldsACompany(t *testing.T) {
 	}
 }
 
+// THE DRY RUN COUNTS THE STREAMS IT WOULD WRITE, not the backup's: one of a state
+// log this build has retired since is named as left out and counted out.
+//
+// Mutation: print how many the manifest names, and the count is one over.
+func TestRestoreDryRunCountsOutALogRetiredSince(t *testing.T) {
+	t.Parallel()
+	dir, m, boot := takeTestBackup(t, t.TempDir())
+	cfg, _ := freshNodeConfig(t, m.NodeID, boot)
+	const before = "write the store files and %d streams"
+	stdout, _, err := cli(t, "restore", cfg, "-from", dir, "-dry-run")
+	if want := fmt.Sprintf(before, len(m.Streams)); err != nil || !strings.Contains(stdout, want) {
+		t.Fatalf("the dry run = %v and never says %q:\n%s", err, want, stdout)
+	}
+
+	// An older build's: its replicated copy lacks this build's newest migration,
+	// and it places a log on a stream of the backup no domain here registers.
+	retired := m.Streams[slices.IndexFunc(m.Streams, func(s backup.StreamArtifact) bool {
+		_, placed := m.Domains[s.Name]
+		return !placed
+	})].Name
+	m.Domains[retired] = statelog.Position{Stream: retired, Generation: 1, Seq: 1}
+	for i, st := range m.Stores {
+		if st.Estate == store.EstateReplicated {
+			m.Stores[i].Migrations = st.Migrations[:len(st.Migrations)-1]
+		}
+	}
+	body, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, backup.ManifestName), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, _, err = cli(t, "restore", cfg, "-from", dir, "-dry-run")
+	if err != nil {
+		t.Fatalf("the dry run of an older build's backup: %v", err)
+	}
+	for _, want := range []string{"leaving out " + retired, fmt.Sprintf(before, len(m.Streams)-1)} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("the dry run never says %q:\n%s", want, stdout)
+		}
+	}
+}
+
 // `crewlet restore` REFUSES A NODE IT DOES NOT FIT, before writing anything: one
 // named otherwise than the backed-up node (unless -rename-node), one whose
 // keyring lacks a key the backed-up node held, and one holding other material
@@ -258,7 +306,7 @@ func TestRestoreDryRunListsALeftoverStreamOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore -dry-run -force: %v", err)
 	}
-	if want := "the backup does not name the stream ACME_STALE; -force deletes it"; strings.Count(stdout, want) != 1 ||
+	if want := "-force deletes the stream ACME_STALE, which the restore does not put back"; strings.Count(stdout, want) != 1 ||
 		strings.Count(stdout, "ACME_STALE") != 1 {
 		t.Errorf("the dry run does not list ACME_STALE once as %q:\n%s", want, stdout)
 	}
