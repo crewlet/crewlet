@@ -14,12 +14,14 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 9000012 9000069 9000090'
-          - 'hist 9000097 9000116 9000153'
-          - 'hist 9000162 9000179'
-          - 'hist 9000189 9000232'
-          - 'hist 9000257 9000274'
-          - 'hist 9000284 9000289'
+          - 'hist 9000012'
+          - 'hist 9000069'
+          - 'hist 9000232'
+          - 'hist 9000257'
+          - 'hist 9000274'
+          - 'hist 9000289'
+          - 'hist 2000199'
+          - 'hist 9000097 9000116'
           - 'one TestAnEvictedPeersGeneration|TestTheLastNode|TestWhereANode'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 90739df0ca831b5e35012149e2eca40a39f8b2ca
+          ref: 8e410247100946e1d33558d7883fdb7934e26940
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
