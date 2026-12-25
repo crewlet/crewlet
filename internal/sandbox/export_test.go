@@ -48,31 +48,31 @@ func NewContainerBoxOnHost(t *testing.T, root string) (Sandbox, string) {
 
 // containerOnHost is a stand-in runtime whose `exec` runs its command in this
 // host's /bin/sh, with the box's home spelled as home, the mount's host side,
-// in the command, its directory and its environment file, as kubetest's pods
-// run theirs; its stdin is handed on only under -i, as a runtime hands it.
+// in the command, its directory and the script its frame reads ([framed]),
+// as kubetest's pods run theirs; its stdin is handed on only under -i, as a
+// runtime hands it.
 func containerOnHost(home string) string {
 	return `#!/bin/sh
 [ "$1" = exec ] || exit 0
 shift
-in= cwd=` + DefaultHome + ` envf=
+in= cwd=` + DefaultHome + `
 while :; do
 	case $1 in
 	-i) in=1; shift ;;
 	-w) cwd=$2; shift 2 ;;
-	--env-file) envf=$2; shift 2 ;;
 	*) break ;;
 	esac
 done
 shift
 move() { printf '%s\n' "$1" | sed 's|` + DefaultHome + `|` + home + `|g'; }
-if [ -n "$envf" ]; then
-	while IFS= read -r kv; do export "$(move "$kv")"; done < "$envf"
-fi
 cwd=$(move "$cwd")
 mkdir -p -- "$cwd" && cd -- "$cwd" || exit 126
-cmd=$(move "$3")
-[ -n "$in" ] || exec /bin/sh -c "$cmd" < /dev/null
-exec /bin/sh -c "$cmd"
+[ -n "$in" ] || exec < /dev/null
+if [ $# -gt 3 ]; then
+	frame=$(printf '%s\n' "$3" | sed 's/eval "$crewlet_s"/eval "$(move "$crewlet_s")"/')
+	exec /bin/sh -c 'move() { printf "%s\n" "$1" | LC_ALL=C sed "s|` + DefaultHome + `|` + home + `|g"; }; '"$frame" sh "$(move "$5")"
+fi
+exec /bin/sh -c "$(move "$3")"
 `
 }
 

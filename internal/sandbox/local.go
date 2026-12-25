@@ -331,7 +331,6 @@ const (
 	aliveRecord       = "alive"
 	credentialsRecord = "credentials.json"
 	runRecord         = "run.json"
-	envRecord         = "env" // with a name drawn per exec ([containerBox.envArgs])
 	witnessRecord     = "witness"
 	startRecord       = "job.start"
 	leftRecord        = "job.left"
@@ -1134,8 +1133,7 @@ func recordLeader(l boxLayout, leader procgroup.Leader) error {
 // writeRecord puts blob at the engine's record called name about a box,
 // through the box's records ([boxLayout.openRecords]): replaced whole, and
 // only over a regular file where it lies ([replaceIn]), so a reader — another
-// goroutine's poll, the next engine after a restart, the runtime's CLI reading
-// the env file — finds the record before the write or after it, never half of
+// goroutine's poll, the next engine after a restart — finds the record before the write or after it, never half of
 // one. The records directory must exist.
 func writeRecord(l boxLayout, name string, blob []byte) error {
 	records, err := l.openRecords()
@@ -1809,12 +1807,10 @@ func (l *Local) reattach(sandboxID string) (Sandbox, error) {
 	if l.opts.Placement == Direct {
 		return &directBox{layout: layout, credentials: credentials}, nil
 	}
-	box := &containerBox{
+	return &containerBox{
 		layout: layout, cli: l.cli,
 		container: l.containerName(sandboxID), credentials: credentials,
-	}
-	box.sweepEnvFiles()
-	return box, nil
+	}, nil
 }
 
 // Kill terminates a box by id WITHOUT resuming it.

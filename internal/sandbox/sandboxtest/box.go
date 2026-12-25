@@ -62,6 +62,7 @@ func Box(t *testing.T, fresh func(t *testing.T) (sandbox.Sandbox, InPlace)) {
 		{"AnExecIsNeverHeldByAnInputThatStalls", testAnExecIsNeverHeldByAnInputThatStalls},
 		{"AnExecWhoseInputFailsIsAnError", testAnExecWhoseInputFailsIsAnError},
 		{"ExecsAtOnceEachRunInTheirOwnEnvironment", testExecsAtOnceEachRunInTheirOwnEnvironment},
+		{"ACommandIsHandedAValueByteForByte", testACommandIsHandedAValueByteForByte},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

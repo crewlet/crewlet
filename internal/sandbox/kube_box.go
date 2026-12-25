@@ -66,11 +66,14 @@ func (b *kubeBox) StartBackground(ctx context.Context, cmd string, opts ExecOpti
 	if err := backgroundStdin(opts); err != nil {
 		return "", err
 	}
-	body := kubeStart(cmd)
+	script, err := b.script(kubeStart(cmd), opts)
+	if err != nil {
+		return "", err
+	}
 	ctx, cancel := context.WithTimeout(ctx, ControlTimeout)
 	defer cancel()
 	var stdout, stderr capture
-	code, err := b.run(ctx, b.script(body, opts), nil, &stdout, &stderr)
+	code, err := b.run(ctx, script, nil, &stdout, &stderr)
 	if err != nil {
 		return "", fmt.Errorf("sandbox: kubernetes box %s could not start a background job: %w", b.id, err)
 	}
@@ -184,7 +187,11 @@ func (b *kubeBox) files() scripted {
 
 // runHome runs script from the box's home ([kubeBox.run]).
 func (b *kubeBox) runHome(ctx context.Context, script string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	return b.run(ctx, b.script(script, ExecOptions{Cwd: DefaultHome}), stdin, stdout, stderr)
+	script, err := b.script(script, ExecOptions{Cwd: DefaultHome})
+	if err != nil {
+		return 0, err
+	}
+	return b.run(ctx, script, stdin, stdout, stderr)
 }
 
 // capture runs script, bounded by [ControlTimeout], and is what it said; a

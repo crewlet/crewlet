@@ -1067,28 +1067,55 @@ var reservedSandboxEnvReasons = map[string]string{
 // it wherever it sets the name, and elsewhere nothing of the engine's reads it.
 func (c *Company) validateReservedSandboxEnv() error {
 	var p problems
-	check := func(path Path, env map[string]string) {
+	c.eachBoxEnv(func(path Path, env map[string]string) {
 		for _, name := range ReservedSandboxEnv() {
 			if _, set := env[name]; set {
 				p.add(entry(path, name), ErrConflict, "%s is the engine's: %s. Remove it",
 					name, reservedSandboxEnvReasons[name])
 			}
 		}
-	}
+	})
+	return p.err()
+}
+
+// eachBoxEnv visits every env an operator writes for a box alone.
+func (c *Company) eachBoxEnv(visit func(path Path, env map[string]string)) {
 	steps := func(path Path, list []SandboxSetupStep) {
 		for i := range list {
-			check(at(idx(path, i), "env"), list[i].Env)
+			visit(at(idx(path, i), "env"), list[i].Env)
 		}
 	}
 	if c.Providers.Sandbox != nil {
 		steps(field("providers.sandbox.setup"), c.Providers.Sandbox.Setup)
 	}
-	check(field("code.checks.env"), c.Code.Checks.Env)
+	visit(field("code.checks.env"), c.Code.Checks.Env)
 	for role, path := range c.EachRole() {
 		if gate := role.Sandbox; gate != nil {
-			check(at(path, "sandbox.env"), gate.Env)
+			visit(at(path, "sandbox.env"), gate.Env)
 			steps(at(path, "sandbox.setup"), gate.Setup)
 		}
+	}
+}
+
+// validateBoxEnvNames refuses a name no command of a box could be handed
+// ([envref.Exported]) in every env a box's is assembled from, an entry's own
+// (`providers.llm.<key>.env`) among them.
+//
+// AN ADMISSION RULE: a stored company that carries one is applied and warned
+// about, and only a run that would be handed it is refused, at its launch.
+func (c *Company) validateBoxEnvNames() error {
+	var p problems
+	check := func(path Path, env map[string]string) {
+		for _, name := range slices.Sorted(maps.Keys(env)) {
+			if why := envref.Exported(name); why != "" {
+				p.add(entry(path, name), ErrShape, "%q %s. Rename it, or write what reads it a file "+
+					"with a setup step's `files` (npm's settings go in an .npmrc)", name, why)
+			}
+		}
+	}
+	c.eachBoxEnv(check)
+	for _, key := range sortedKeys(c.Providers.LLM) {
+		check(at(entryPath(key), "env"), c.Providers.LLM[key].Env)
 	}
 	return p.err()
 }

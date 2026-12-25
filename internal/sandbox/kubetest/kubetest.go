@@ -900,19 +900,33 @@ func (c *Cluster) endProcesses(name string) {
 	}
 }
 
-// spawn runs argv in pod under r, its first stdin line, the box's script,
-// with the box's paths moved to the pod's directory.
+// spawn runs argv in pod under r, the box's script, which its stdin opens with
+// after how many lines it has, with the box's paths moved to the pod's directory.
 func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []string, stdin io.Reader,
 	stdout, stderr io.Writer) (int, error) {
 	in := bufio.NewReader(stdin)
-	line, _ := in.ReadString('\n')
-	script := unflatten(strings.TrimSuffix(line, "\n"))
+	lines, err := in.ReadString('\n')
+	if err != nil {
+		return 0, fmt.Errorf("kubetest: an exec that names no script: %w", err)
+	}
+	count, err := strconv.Atoi(strings.TrimSuffix(lines, "\n"))
+	if err != nil {
+		return 0, fmt.Errorf("kubetest: an exec that names no script: %w", err)
+	}
+	var script string
+	for range count {
+		line, err := in.ReadString('\n')
+		if err != nil {
+			return 0, fmt.Errorf("kubetest: an exec whose script is cut off: %w", err)
+		}
+		script += line
+	}
 	moves := c.moves(pod)
-	script, err := r.ends.inScript(strings.NewReplacer(moves...).Replace(script))
+	script, err = r.ends.inScript(strings.NewReplacer(moves...).Replace(script))
 	if err != nil {
 		return 0, err
 	}
-	line = strings.NewReplacer(`\`, `\\`, "\n", `\n`).Replace(script) + "\n"
+	script = fmt.Sprintf("%d\n%s", strings.Count(script, "\n"), script)
 
 	var pipes [4][2]*os.File // stdin, stdout, stderr, status: [ours, theirs] read/write as each needs
 	for i := range pipes {
@@ -947,7 +961,7 @@ func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []s
 		return 0, fmt.Errorf("kubetest: the pod's container is gone: %w", err)
 	}
 	go func() {
-		_, _ = io.WriteString(pipes[0][0], line)
+		_, _ = io.WriteString(pipes[0][0], script)
 		_, _ = io.Copy(pipes[0][0], in)
 		_ = pipes[0][0].Close()
 	}()
@@ -977,22 +991,6 @@ func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []s
 		copies.Wait()
 		return 0, ctx.Err()
 	}
-}
-
-// unflatten is the frame's printf %b over a flattened script: \\ and \n.
-func unflatten(line string) string {
-	var b strings.Builder
-	for i := 0; i < len(line); i++ {
-		if line[i] == '\\' && i+1 < len(line) {
-			i++
-			if line[i] == 'n' {
-				b.WriteByte('\n')
-				continue
-			}
-		}
-		b.WriteByte(line[i])
-	}
-	return b.String()
 }
 
 // Env is the environment a box's Secret sets: what a shell that sources it
