@@ -127,7 +127,7 @@ func (p *Publisher) checkOwn(ctx context.Context) error {
 		return err
 	}
 	if newest.lost {
-		if err := p.deps.Store.SetUsageRepublished(ctx, store.UsageAnswered{}); err != nil {
+		if err = p.deps.Store.SetUsageRepublished(ctx, store.UsageAnswered{}); err != nil {
 			return fmt.Errorf("usage: record that this node owes every day again: %w", err)
 		}
 		p.answered, p.republishing, p.copied = nil, nil, ""
@@ -139,7 +139,7 @@ func (p *Publisher) checkOwn(ctx context.Context) error {
 	if why != "" {
 		begun = store.NewUsageLife(p.deps.NodeID)
 	}
-	if err := p.deps.Store.DecideUsageStarts(ctx, begun); err != nil {
+	if err = p.deps.Store.DecideUsageStarts(ctx, begun); err != nil {
 		return err
 	}
 	if begun != "" {
