@@ -383,12 +383,12 @@ func (e *Engine) holdsRestart(ctx context.Context) awayHolds {
 		}
 	}
 	return func(n coord.NodeAway, now fleettime.Clock) bool {
-		stands, waits := n.Standing(now), n.Reason == coord.AwayRestart && n.State == coord.AwayWaiting
+		stands, told := n.Standing(now), n.Reason == coord.AwayRestart
 		switch {
 		case !own.metadata:
-			return stands && !(waits && own.any())
-		case n.Reason == coord.AwayRestart && n.State != coord.AwayFailed:
-			return !(stands && waits) && !brokerBack(n, heard[raftpeer.IDOf(n.Node)], now)
+			return stands && !(told && n.State == coord.AwayWaiting && own.any())
+		case told && n.State != coord.AwayFailed:
+			return !brokerBack(n, heard[raftpeer.IDOf(n.Node)], now)
 		}
 		return stands && n.Runs() && n.State != coord.AwayJoining
 	}

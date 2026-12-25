@@ -738,6 +738,7 @@ func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 		"it is drained":                                              {state: coord.AwayDrained, hears: "node-b:1", holds: true},
 		"it is drained and isn't heard":                              {state: coord.AwayDrained, holds: true},
 		"it only waits":                                              {state: coord.AwayWaiting, hears: "node-b:1"},
+		"it only waited, and isn't heard":                            {state: coord.AwayWaiting, holds: true},
 		"it went":                                                    {state: coord.AwayGone, holds: true},
 		"it goes down still":                                         {state: coord.AwayGone, hears: "node-b:1", holds: true},
 		"it went, and its next process is there":                     {state: coord.AwayGone, hears: "node-b:2"},
