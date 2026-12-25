@@ -405,10 +405,17 @@ func (w *Watch) writes(m *nats.Msg) {
 	if json.Unmarshal(m.Data, &resp) != nil || resp.Server == nil || resp.Server.Name == w.ns.Name() {
 		return
 	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	member := idOf(resp.Server.Name)
-	w.record.healths[member] = healthOf(resp.Server.ID, resp.Data, w.record.healths[member])
+	w.mu.Lock()
+	was := w.record.healths[member]
+	is := healthOf(resp.Server.ID, resp.Data, was)
+	w.record.healths[member] = is
+	w.mu.Unlock()
+	if is.list && (!was.list || was.server != is.server) {
+		logging.Get("shortcopy").Warn("broker_member_refuses", "member", resp.Server.Name, "detail", "that member no longer writes its "+
+			"list of streams. Until its node restarts, its broker refuses nearly every request about streams and "+
+			"consumers, whichever node asks, and no node that starts meanwhile gets up. Restart that node first")
+	}
 }
 
 // elected asks the members when this one wins a stream's election, and notes who

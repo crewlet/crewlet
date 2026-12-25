@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
@@ -218,6 +221,46 @@ func TestTheLookBeforeAStartGoesByTheGroupsToo(t *testing.T) {
 		}
 		if waits := !asks.all(idOf("a"), map[string]known{"S": {Stream: "S", Group: "S-1"}}); waits != c.waits {
 			t.Errorf("%s: waits for more %t, want %t", name, waits, c.waits)
+		}
+	}
+}
+
+// EVERY MEMBER SAYS WHO REFUSES THEM ALL, one that is starting included, which waits for that member
+// without a word of its own: once for each start of its server.
+//
+// Mutation: say it at every answer, or not again of a server that started since; or say it of a
+// member that writes its list, or can't tell.
+//
+//nolint:paralleltest // It reads the log, which is one for the whole process.
+func TestAMemberThatRefusesIsNamedOnce(t *testing.T) {
+	lines := &logLines{}
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, lines)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	noList := &server.HealthStatus{StatusCode: 503, Errors: []server.HealthzError{{Type: server.HealthzErrorJetStream,
+		Account: server.DEFAULT_GLOBAL_ACCOUNT, Error: "JetStream meta layer write error: no space left on device"}}}
+	w := &Watch{ns: ownCopy{ptr(held("a", 266, 1, 266))}, record: recordOf("a")}
+	for _, c := range []struct {
+		name, from string
+		word       *server.HealthStatus
+		said       bool
+	}{
+		{"well", "B1", &server.HealthStatus{StatusCode: 200}, false},
+		{"nothing said", "B1", nil, false},
+		{"its list stopped", "B1", noList, true},
+		{"still", "B1", noList, false},
+		{"nothing said since", "B1", nil, false},
+		{"and still", "B1", noList, false},
+		{"started again, and well", "B2", &server.HealthStatus{StatusCode: 200}, false},
+		{"stopped again", "B2", noList, true},
+		{"started, and stopped at once", "B3", noList, true},
+	} {
+		body, err := json.Marshal(server.ServerAPIHealthzResponse{Server: &server.ServerInfo{Name: "b", ID: c.from}, Data: c.word})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.writes(&nats.Msg{Data: body})
+		if _, said := lines.taken(t)["broker_member_refuses"]; said != c.said {
+			t.Errorf("%s: says so %t, want %t", c.name, said, c.said)
 		}
 	}
 }
