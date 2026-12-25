@@ -14,11 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'step 983823b0bd9c28598d831d2c67df5347704e8150'
-          - 'step bb2e56b2649507e94c22b2faccb8e0073b42bd2c'
-          - 'suite ./internal/statelog ./internal/statelog/statelogtest'
-          - 'suite ./internal/engine -run Swept|Reanchor|Adopt|Names|Repeated'
-          - 'cases'
+          - 'brkpkg kept-names-cut-the-page ./internal/statelog TestTheSweep'
+          - 'brkpkg every-name-is-kept ./internal/statelog TestTheSweep'
+          - 'suite ./internal/worklet ./internal/gitlet ./internal/docsgate ./internal/wordsgate ./internal/commentgate -run Docs|Print|Gate|Page|Word|Comment'
+          - 'suite ./cmd/crewlet -run AStartingNode|ARunDrains|Signalled'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 41cba733172dc57e474b5e3df01ab6fb67283ef3
+          ref: cded4c81544de3f0953b5b837e2e0ec29ac66acd
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

@@ -152,10 +152,10 @@ B('below-the-oldest-name-by-the-clock','internal/statelog/standings.go','	return
 """,CH,CASES+'|'+MODEL),
 B('back-by-what-the-rows-hold',A,'|| comesBack) {','|| held != nil) {',CH,CASES+'|'+MODEL),
 B('kept-names-cut-the-page','internal/statelog/consumed.go',"""			AND gate = 0
-		ORDER BY position LIMIT ?)`""","""		ORDER BY position LIMIT ?) AND gate = 0`""",SP,'TestTheSweep'),
+		ORDER BY position LIMIT ?)`""","""		ORDER BY position LIMIT ?) AND gate = 0`""",SP,'TestTheSweepKeepsTheNameOfEveryGate'),
 B('a-gates-name-is-swept','internal/statelog/consumed.go','gate: r.domain.NodeGate(rec.Envelope)}','gate: false && r.domain.NodeGate(rec.Envelope)}',CH+' '+SP,CASES+'|TestTheSweepKeepsTheNameOfEveryGate'),
 B('an-openers-name-is-swept','internal/statelog/consumed.go','name.gate = keeps && rec.Subject == opens','name.gate = false && keeps && rec.Subject == opens',CH+' '+SP,CASES+'|TestTheSweepKeepsTheNameOfEveryGate'),
-B('every-name-is-kept','internal/statelog/consumed.go','gate: r.domain.NodeGate(rec.Envelope)}','gate: true}',SP,'TestTheSweep'),
+B('every-name-is-kept','internal/statelog/consumed.go','gate: r.domain.NodeGate(rec.Envelope)}','gate: true}',SP,'TestTheSweepKeepsTheNameOfEveryGate'),
 B('gone-by-the-eviction-alone','internal/statelog/gone.go','	if err != nil || !past {\n		return err == nil, err','	if true || err != nil || !past {\n		return err == nil, err',CH+' '+SP,CASES+'|'+GONE+'|'+MODEL),
 B('gone-though-its-row-vanished','internal/statelog/gone.go','	if further(row) || stood != nil && further(*stood) {','	if further(row) {',CH+' '+SP,CASES+'|'+GONE),
 B('left-behind-by-another-log','internal/engine/reanchorwhole.go','	return sameStream(stance.KeyedTo, log.CreatedAt) &&\n','	return true &&\n','./internal/engine/','TestALogARestoreLeftBehindTheseRowsIsTold'),
