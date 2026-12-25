@@ -135,6 +135,8 @@ type puller struct {
 	// had deleted it when the pull was made ([pullPool]).
 	key pullKey
 	gen uint64
+	// tally is a seat's pull's count of its deliveries (lostdelivery.go).
+	tally tally
 	// window is how long the broker leaves an attachment's delivery to this client.
 	window time.Duration
 	// lastSent is when the newest request was sent; idle ends the pull an ack
@@ -395,6 +397,7 @@ func (p *puller) deliver(delivered *nats.Msg) {
 				}
 				p.begun, p.arrived = true, meta.Sequence.Consumer
 			}
+			p.tally.arrived(meta.Sequence.Consumer, meta.Sequence.Stream, meta.NumDelivered)
 		}
 		if len(p.requests) > 0 {
 			// A record names no request, and the server fills the
@@ -597,6 +600,9 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 				return s == r || !time.Now().Before(s.until)
 			})
 			got = append(got, p.take(n-len(got), 0)...)
+			if !ended {
+				p.tally.doubted()
+			}
 			if readNow && !ended {
 				return got, false, fmt.Errorf("%w (consumer %s, %s)", errUnanswered,
 					p.key.consumer, unanswered)
@@ -605,6 +611,7 @@ func (p *puller) ask(ctx context.Context, n int, wait, unanswered time.Duration)
 		}
 		if why != "" {
 			before := p.lastSent
+			p.tally.doubted()
 			lost = judge()
 			p.requests = slices.DeleteFunc(p.requests, func(s *standingRequest) bool { return s == r })
 			again, err := p.request(r.batch, 0, wait)

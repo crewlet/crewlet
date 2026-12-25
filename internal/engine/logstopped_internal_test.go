@@ -103,11 +103,9 @@ func TestAStoppedLogRaisesOneAlarmNamingIt(t *testing.T) {
 	if rep := r.Report(ctx); alarmed(rep, statelog.KindLogStopped) || alarmed(rep, statelog.KindReadRefusals) {
 		t.Errorf("once the stop ended the node raises %+v, want neither the stop nor the reads it refused", rep.Alarms)
 	}
-	// A REFUSAL NO ALARM NAMED IS STILL SAID, whatever the log did meanwhile.
-	e.metrics.Add(metrics.StatelogReadRefusals, 1, metrics.Attrs{"domain": name,
-		"level": string(statelog.ReadLinearizable), "code": string(statelog.RefuseWrongStream), "alarm": "none"})
-	if !alarmed(r.Report(ctx), statelog.KindReadRefusals) {
-		t.Error("a read refused with no alarm naming why raised no read_refusals")
+	// NOT EVEN AS ONE OF A RUN, which a later refusal would add itself to.
+	if run := running.reader.RefusedRun(time.Now()); run.Code == statelog.RefuseStalled {
+		t.Errorf("the read the stop refused is in a run read_refusals judges: %+v", run)
 	}
 }
 
@@ -221,7 +219,7 @@ func TestTheFloorOfALogAPeerReanchoredIsLogStoppedsToJudge(t *testing.T) {
 		t.Errorf("while the peer's snapshot comes: floor_unknown %v, log_stopped %v; want neither", floor, stopped)
 	}
 	// ONLY THE ALARM GOES: the log's reads are still refused, by the code the alarm that
-	// holds off judges, or `read_refusals` is raised over the reanchor for a day. And this
+	// holds off judges, or `read_refusals` is raised over the reanchor. And this
 	// node's trim still publishes nothing over the peer's floor.
 	health, err := r.state.health(ctx, running, r.state.readFloors(ctx))
 	if err != nil {

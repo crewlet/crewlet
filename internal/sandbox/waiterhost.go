@@ -190,10 +190,10 @@ func (w *Waiter) pollNow(ctx context.Context, manager *Manager, run PendingRun, 
 // passes after its turn are recorded lost ([PendingStore.EndPasses]) and their
 // end announced where an ending waits on them (again, where a verdict was written
 // before the node went and nobody has collected them), and a run on a question has its
-// box released ([PendingStore.ExpirePause]). Never while a
-// node merely restarts; an unanswering roster changes nothing; the clock is
-// this waiter's own ([Waiter.forgetAbsences]). See the package doc, "Lost
-// jobs". listed is when the store was asked for runs.
+// box released ([PendingStore.ExpirePause]). Never while a node merely restarts,
+// nor where nobody goes on without it ([Waiter.heldElsewhere]); an unanswering roster
+// changes nothing; the clock is this waiter's own ([Waiter.forgetAbsences]). See the
+// package doc, "Lost jobs". listed is when the store was asked for runs.
 func (w *Waiter) goneAfter(ctx context.Context, manager *Manager, runs []PendingRun, listed time.Time) {
 	now := w.now()
 	byNode := map[string][]PendingRun{}
@@ -242,9 +242,29 @@ func (w *Waiter) goneAfter(ctx context.Context, manager *Manager, runs []Pending
 			continue
 		}
 		for _, run := range byNode[node] {
-			w.endGone(ctx, run, listed, since, now)
+			if w.heldElsewhere(ctx, run) {
+				w.endGone(ctx, run, listed, since, now)
+			}
 		}
 	}
+}
+
+// heldElsewhere reports whether a node other than the one run was launched on holds its agent's
+// seat, and so goes on without what is on that one's host.
+//
+// WHERE NONE DOES THE RUN STAYS AS IT IS. Its node may be the only one the agent is allowed on, and
+// is then who goes on with it once it is back, from the box it finds there. Whoever takes the seat
+// sooner has the run judged on the next pass.
+func (w *Waiter) heldElsewhere(ctx context.Context, run PendingRun) bool {
+	holder, err := w.holderOf(ctx, run.AgentHandle)
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_seat_holder_unknown", "turn_id", run.TurnID,
+			"agent", run.AgentHandle, "node", run.LaunchNode, "error", err.Error(),
+			"detail", "who holds the seat of the run's agent couldn't be read, so nothing is decided about "+
+				"the run this pass, though its launch node is gone")
+		return false
+	}
+	return holder != "" && nodeOf(holder) != run.LaunchNode
 }
 
 // endGone ends what one run of a gone launch node was waiting on — see

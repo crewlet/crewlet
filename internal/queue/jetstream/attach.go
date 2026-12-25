@@ -449,6 +449,7 @@ func (a *attachment) fetch(n int, wait time.Duration, take func(mail)) (bool, er
 		take(msg)
 	}
 	a.repeatLost(a.cons)
+	a.awaitLost(a.cons)
 	return answered, err
 }
 
@@ -748,14 +749,16 @@ func (q *Queue) attach(ctx context.Context, topic, group string, loop func(conte
 	// read is inside by construction: EnsureSubscription has just created
 	// the consumer, so the member that made it can still be told it is not
 	// there. Silence and not-yet-visible need different remedies.
-	if err = q.findConsumer(ctx, stream, topic, group, consumerName(topic, group)); err != nil {
+	given, err := q.findConsumer(ctx, stream, topic, group, consumerName(topic, group))
+	if err != nil {
 		return err
 	}
+	var givenLane *jetstream.ConsumerInfo
 	if queue.HasLane(topic) {
 		// EnsureSubscription above made the lane with the topic's own
 		// consumer, so a laned attachment that cannot find it is refused
 		// the way one that cannot find the topic's is.
-		if err = q.findConsumer(ctx, stream, topic, group,
+		if givenLane, err = q.findConsumer(ctx, stream, topic, group,
 			consumerName(queue.LaneOf(topic), group)); err != nil {
 			return err
 		}
@@ -763,6 +766,10 @@ func (q *Queue) attach(ctx context.Context, topic, group string, loop func(conte
 	cons, lane, err := q.mailboxesFor(stream, topic, group)
 	if err != nil {
 		return fmt.Errorf("read %s/%s: %w", topic, group, err)
+	}
+	if lane != nil {
+		cons.countFrom(given)
+		lane.countFrom(givenLane)
 	}
 
 	key := attachKey{topic, group}
@@ -846,7 +853,7 @@ func (q *Queue) loopEnded(a *attachment) {
 // findConsumer finds one durable consumer an attachment reads from, by its
 // durable name: the topic's own, or its priority lane's. The topic and group
 // name it in an error.
-func (q *Queue) findConsumer(ctx context.Context, stream, topic, group, name string) error {
+func (q *Queue) findConsumer(ctx context.Context, stream, topic, group, name string) (*jetstream.ConsumerInfo, error) {
 	lookupCtx, cancelLookup := context.WithTimeout(ctx, q.provisioning().Lookup)
 	stopLookup := jsprovision.WhenSlow(lookupCtx, func(after time.Duration) {
 		q.log.WarnContext(ctx, "jetstream_consumer_attach_slow", "stream", stream,
@@ -858,19 +865,19 @@ func (q *Queue) findConsumer(ctx context.Context, stream, topic, group, name str
 		//metaterm:bound handed whole to jsprovision.ReadWith and SettleWith below
 		return q.js.Consumer(ctx, stream, name)
 	}
-	_, err := jsprovision.ReadWith(lookupCtx, q.provisioning(), consumer, nil)
+	cons, err := jsprovision.ReadWith(lookupCtx, q.provisioning(), consumer, nil)
 	stopLookup()
 	cancelLookup()
 	if jsprovision.NotYetVisible(err) {
 		// ON ctx, NOT lookupCtx, for the reason [jsprovision.SettleWith]
 		// gives: lookupCtx may be the deadline that just expired, and a
 		// read-back handed an expired context asks once and gives up.
-		_, err = jsprovision.SettleWith(ctx, q.provisioning(), consumer)
+		cons, err = jsprovision.SettleWith(ctx, q.provisioning(), consumer)
 	}
 	if err != nil {
-		return fmt.Errorf("open consumer %s/%s: %w", topic, group, q.brokerFailed(ctx, err))
+		return nil, fmt.Errorf("open consumer %s/%s: %w", topic, group, q.brokerFailed(ctx, err))
 	}
-	return nil
+	return cons.CachedInfo(), nil
 }
 
 // Subscribe attaches a competing-consumer handler.
@@ -986,6 +993,7 @@ func (a *attachment) readNow(read drainRead, box mailbox, n int, take func(mail)
 		take(msg)
 	}
 	a.repeatLost(box)
+	a.awaitLost(box)
 	return err
 }
 
