@@ -97,9 +97,9 @@ const (
 	// BoxKeeperGone is when no process of the node keeping it took the ask:
 	// the node holds no presence, or its build seals no box on ask.
 	BoxKeeperGone BoxLoss = "keeper_gone"
-	// BoxSetupUnknown is when its last launch's listing of what its setup left
-	// in its harness's shared memory is unknown, so its take could not bring
-	// that memory back to the setup's.
+	// BoxSetupUnknown is when what its setup left at its harness's memory
+	// directories, files or links, can't be told from what a run did, so its
+	// take could not bring them back to the setup's.
 	BoxSetupUnknown BoxLoss = "setup_unknown"
 	// BoxClaimUnreachable is when its home is kept on a kubernetes claim and
 	// no pod mounting the claim started within the take's wait: its volume's

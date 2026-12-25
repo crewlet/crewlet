@@ -29,8 +29,8 @@ type Scheduling struct {
 	JitterSeconds int `yaml:"jitter_seconds,omitempty" json:"jitter_seconds,omitempty" js:"min=0" desc:"Deterministic per-schedule jitter to spread a popular minute."`
 
 	// CatchupMinSeconds and CatchupMaxSeconds clamp the missed-tick window:
-	// after a restart the single most recent missed run fires if it falls
-	// inside it, and older ticks are never backfilled.
+	// of the fires nobody was up to send, the most recent still goes out if it
+	// falls inside it, and the older are recorded as missed.
 	//
 	// The maximum is also how late any fire that had to wait is still sent
 	// (never under internal/schedule's DutyTTL), and so the floor for how long
@@ -41,7 +41,7 @@ type Scheduling struct {
 	// DefaultCatchupMin), so 0 never meant "no floor"; one second is what "no
 	// floor" can honestly be: below it is the schedule's own half-period.
 	CatchupMinSeconds int `yaml:"catchup_min_seconds,omitempty" json:"catchup_min_seconds,omitempty" js:"min=1" desc:"Lower clamp on the missed-tick catchup window (at least 1)."`
-	CatchupMaxSeconds int `yaml:"catchup_max_seconds,omitempty" json:"catchup_max_seconds,omitempty" js:"min=0" desc:"Upper clamp on the missed-tick catchup window, and how late any fire may be sent (never under three ticks or 30 seconds)."`
+	CatchupMaxSeconds int `yaml:"catchup_max_seconds,omitempty" json:"catchup_max_seconds,omitempty" js:"min=0" desc:"Upper clamp on the missed-tick catchup window, and how late any fire may be sent (never under one tick more than three ticks or 30 seconds, whichever is longer)."`
 
 	// WorkPickup is how an idle agent seat is handed its next ready work
 	// item (ADR-0112). Independent of Enabled above, which switches the

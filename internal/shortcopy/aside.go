@@ -347,7 +347,7 @@ func blocksIn(dir string) (names []string, last string, err error) {
 // halfway left: a directory without all its blocks, or after againAfter one whose
 // copy the server still uses, unless its stream is lowered. Until then what the
 // last try sent may still let that copy go. A directory without a note is somebody
-// else's. Only the one that sets aside may call it.
+// else's. Only the one that sets aside may call it, or judges in its place ([mender.tidies]).
 func setAsideIn(storeDir string, lowered func(stream string) bool, now time.Time) ([]*aside, error) {
 	dirs, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "*", "*"))
 	if err != nil {

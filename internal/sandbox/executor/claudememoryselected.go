@@ -120,7 +120,7 @@ cp=; ! crplain ` + main + ` || cp=$(grep -a -F '"attachment":{"type":"instructio
   cmtrace '' '' | grep -v ' -$' | tail -n 1); cp=${cp##* }
 ck=$(date -u +%Y-%m-%dT%H:%M:%S); cw=$(cmwrote); : > ` + q(paths.claudeMemorySeen()) + `; rm -rf ` + q(paths.claudeMemoryLooks()) + `
 cm=; if at ` + floorArgs(claudeSelectorFloor) + `; then [ ! -s "$cmdir"/` + q(claudeMemoryIndex) +
-		` ] || ! find "$cmdir" -type f -name '*.md' ! -name ` + q(claudeMemoryIndex) +
+		` ] || ! find "$cmdir"/ -type f -name '*.md' ! -name ` + q(claudeMemoryIndex) +
 		` 2> /dev/null | grep -q . || cm=1; fi`
 }
 

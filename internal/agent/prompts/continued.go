@@ -1090,8 +1090,8 @@ const (
 	// from under it.
 	NextBoxUnreachable NextBox = "unreachable"
 	// NextBoxSetupUnknown is a new box, the one the last turn left, kept or
-	// sealed, naming no record of its setup that its harness's shared memory
-	// could be brought back to.
+	// sealed, naming no record of its setup that its harness's memory
+	// directories could be brought back to.
 	NextBoxSetupUnknown NextBox = "setup_unknown"
 	// NextBoxUnstartable is a new box, the one the last turn left given up after the
 	// launches that tried to go on in it failed.

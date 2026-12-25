@@ -66,12 +66,14 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) {
 	unread(err)
 	short, err := readKnown(storeDir)
 	unread(err)
+	onTheirWay := false // One that the note still calls short.
 	for _, a := range kept {
 		_, known := short[a.Stream]
 		switch {
 		case a.used && !known:
 			short[a.Stream] = a.known()
 		case a.Outcome == outcomeOpen && !a.used:
+			onTheirWay = onTheirWay || known
 			delete(short, a.Stream) // On its way, and the leader goes on with it.
 		}
 	}
@@ -91,16 +93,18 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) {
 		k.Group, k.Held, k.Members = was.Group, &was.counts, was.Members // Newer than the last look's.
 		short[stream] = k
 	}
-	if len(short) == 0 {
-		return
-	}
-	// First of all, for a start that ends in the middle of this.
 	unnoted := func(err error) {
 		if err != nil {
 			log.Warn("short_copies_unnoted", "error", err, "detail", "the alarm for this member's short copies is raised once they are found again")
 		}
 	}
-	unnoted(writeKnown(storeDir, short))
+	if len(short) > 0 || onTheirWay {
+		// First of all, for a start that ends in the middle of this.
+		unnoted(writeKnown(storeDir, short))
+	}
+	if len(short) == 0 {
+		return
+	}
 	left := fill(storeDir, idOf(self), short, kept, ask(ctx, idOf(self), short, join), time.Now())
 	unnoted(writeKnown(storeDir, left))
 }
@@ -531,7 +535,11 @@ func (k known) judge(self peerID, before, now answers) found {
 		f.why = k.behind(self, leader, was.last, head, now)
 	}
 	for _, m := range leader.members {
-		f.members[m] = noted{Name: now.names[m], Copy: copies[m].fullness(leader, copyUnseen)}
+		n := noted{Name: now.names[m], Copy: copies[m].fullness(leader, copyUnseen)}
+		if n.Copy == copyLacking {
+			n.Lack = lackOf(judge(copies[m], leader), leader)
+		}
+		f.members[m] = n
 	}
 	f.members[leader.member] = noted{Name: f.from, Copy: copyWhole}
 	f.may = f.why == "" && !f.gone
@@ -580,14 +588,21 @@ func (k known) behind(self peerID, leader streamCopy, last uint64, head raftLog,
 // heldMore is why this member's own copy may hold what the leader lacks: the fullest one there
 // is may be a short one. ITS COUNTS ARE A CLEAN STOP'S, OR AFTER A CRASH THOSE OF THE LAST LOOK,
 // seconds before: what it took on after that, it acknowledged, and the logs tell of that. A
-// difference no larger than what the leader took on since decides nothing, nor does one of a
-// mailbox, whose letters are read meanwhile: the old blocks are kept for that.
+// difference no larger than what the leader took on since can't be told, and no difference at
+// all is one that as many new ones make up for: for that one there is only what the last look
+// saw of the leader's copy. A mailbox's letters are read meanwhile, so its counts decide
+// nothing: the old blocks are kept for that.
 func (k known) heldMore(self peerID, leader streamCopy) string {
 	if k.Held == nil {
 		return "this node has no note of how many messages its copy held, so it can't be told whether the leader holds them all"
 	}
-	if v := judge(leader, k.mine(self)); v.missing > 0 && !v.settles {
+	switch v := judge(leader, k.mine(self)); {
+	case v.missing > 0 && !v.settles:
 		return "this node's copy held messages that the leader doesn't"
+	case v.open && !leader.dropsOnAcks:
+		return "it can't be told whether this node's copy held messages that the leader doesn't"
+	case k.Members[leader.member].Copy == copyLacking:
+		return "the leader's copy lacked messages when it was last compared with this node's"
 	}
 	return ""
 }

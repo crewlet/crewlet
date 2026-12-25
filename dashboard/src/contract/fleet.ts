@@ -62,18 +62,38 @@ export const NODE_MODES = ["normal", "maintenance", "seal"] as const;
 export const NODE_ORDER_TIMEOUT_MS = 32_000;
 
 /**
- * Why a node takes no work now, `coord.AwayReasons`: it was told to go down and
- * be started again, it was told to take none and go on serving, or it was
- * stopped by what runs it and owes no return.
+ * Why a node takes no work now, `coord.AwayReasons`: it goes down and is started
+ * again, because it was told to or because its engine failed, it was told to take
+ * none and go on serving, or it was stopped by what runs it and owes no return.
  */
 export const AWAY_REASONS = ["restart", "drain", "stop"] as const;
 
 /**
  * How far it has got, `coord.AwayStates`, in the order a restart passes them:
  * its work finishes, it runs nothing, it waits until the fleet can spare it, its
- * process has ended, and its next one is starting.
+ * process has ended, and its next one is starting, or couldn't.
  */
-export const AWAY_STATES = ["draining", "drained", "waiting", "gone", "starting"] as const;
+export const AWAY_STATES = [
+  "draining",
+  "drained",
+  "waiting",
+  "gone",
+  "starting",
+  "failed",
+] as const;
+
+/** What keeps a node's engine from running, `engine.AwayFailure`. */
+export interface AwayFailure {
+  /** What it ended on, in its own words. */
+  error: string;
+  /** Its release, absent where no process of one could be started. */
+  version?: string;
+  /** How many failed in a row, and when the first of them did. */
+  tries: number;
+  since: string;
+  /** When the node starts the next one, absent where what runs the node does. */
+  next_try?: string;
+}
 
 /** One such node, `engine.AwayNode`. */
 export interface AwayNode {
@@ -96,6 +116,8 @@ export interface AwayNode {
   in_flight: number;
   /** What a drained one waits for, in the engine's words. */
   waits?: string;
+  /** From the first start that failed until one that doesn't. */
+  failed?: AwayFailure;
   /** It was to be back by now, and holds nobody up any longer. */
   overdue: boolean;
 }

@@ -47,6 +47,10 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 	log := func(l raftLog, change func(*raftLog)) raftLog { change(&l); return l }
 	had := &counts{Messages: 197, First: 70, Last: 266}
 	known1 := known{Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Held: had, Members: groupIs(map[string]fullness{"b": copyWhole, "c": copyWhole})}
+	mailbox := func(c *streamCopy) { c.dropsOnAcks = true }
+	had990 := func(b fullness) known {
+		return known{Stream: "S", Group: "S-1", Held: &counts{Messages: 990, First: 11, Last: 1000}, Members: groupIs(map[string]fullness{"b": b, "c": copyLacking})}
+	}
 	noting := func(b, c fullness) known {
 		k := known1
 		k.Members = groupIs(map[string]fullness{"b": b, "c": c})
@@ -102,6 +106,18 @@ func TestWhenACopyMayBeEmptied(t *testing.T) {
 		// 990 here, 800 at the leader, 500 at the third: the only whole one, which held more, is gone.
 		"this short copy is the fullest there is": {k: known{Stream: "S", Group: "S-1", Member: idOf("d"), Missing: 10, Held: &counts{Messages: 990, First: 11, Last: 1000}},
 			b: leader(held("b", 800, 201, 1000)), c: held("c", 500, 501, 1000), logB: led, logC: follows, why: "this node's copy held messages that the leader doesn't"},
+		// Then the leader took on a hundred more than it had, and 110 of this copy's are still missing there.
+		"this copy may have held more, and the leader took on some since": {k: known{Stream: "S", Group: "S-1", Held: &counts{Messages: 990, First: 11, Last: 1000}},
+			b: leader(held("b", 900, 201, 1100)), c: held("c", 800, 301, 1100), logB: led, logC: follows,
+			why: "it can't be told whether this node's copy held messages that the leader doesn't"},
+		"the same of a mailbox, whose letters were read": {k: known{Stream: "S", Group: "S-1", Held: &counts{Messages: 990, First: 11, Last: 1000}},
+			b: with(leader(held("b", 900, 201, 1100)), mailbox), c: with(held("c", 900, 201, 1100), mailbox), logB: led, logC: follows},
+		// As many new ones hide what the leader lacks, and this member saw it before it stopped.
+		"the leader lacked some when it was last compared": {k: had990(copyLacking),
+			b: leader(held("b", 1000, 201, 1200)), c: held("c", 900, 301, 1200), logB: led, logC: follows,
+			why: "the leader's copy lacked messages when it was last compared with this node's"},
+		"the leader was whole when it was last compared": {k: had990(copyWhole),
+			b: leader(held("b", 1000, 201, 1200)), c: held("c", 900, 301, 1200), logB: led, logC: follows},
 		"nobody noted what this copy held": {k: known{Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69},
 			b: whole, c: third, logB: led, logC: follows, why: "this node has no note of how many messages its copy held"},
 		"this copy held as much before": {k: known{Stream: "S", Group: "S-1", Held: &counts{Messages: 260, First: 1, Last: 260}},
@@ -569,6 +585,31 @@ func TestARefillOnlyBegunGivesWay(t *testing.T) {
 	now, err := setAsideIn(storeDir, never, noon)
 	if len(left) > 0 || err != nil || len(now) != 1 || now[0].dir == begun.dir || !there(filepath.Join(now[0].dir, blocksDir, "1.blk")) {
 		t.Errorf("left short: %+v; set aside: %+v (%v)", left, now, err)
+	}
+}
+
+// A COPY ON ITS WAY IS NO LONGER NOTED AS SHORT once a start has seen that it is: the alarm says
+// that it is being refilled, and since when.
+//
+// Mutation: leave the note as it is where no other copy is short.
+func TestAStartTakesACopyOnItsWayOffTheNote(t *testing.T) {
+	t.Parallel()
+	storeDir, msgs, log := stoppedCopyOf(t)
+	k := known{Stream: "S", Group: "S-1", Member: idOf("b"), Missing: 69, Since: noon, Members: groupIs(nil)}
+	_, err := setAside(storeDir, k, noon)
+	if err := errOf(err, os.RemoveAll(filepath.Dir(msgs)), os.RemoveAll(log), writeKnown(storeDir, map[string]known{"S": k})); err != nil {
+		t.Fatal(err)
+	}
+	BeforeStart(t.Context(), storeDir, "a", func(context.Context) (*nats.Conn, func(), error) {
+		t.Error("the others are asked about a copy that is on its way")
+		return nil, nil, errors.New("no route")
+	})
+	w := &Watch{storeDir: storeDir, record: newRecord("a")}
+	if err := w.recall(); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.Short(); len(got) != 1 || !strings.HasPrefix(got[0].Refill, "being refilled since ") {
+		t.Errorf("reported as %+v", got)
 	}
 }
 

@@ -15,16 +15,16 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
-// RestoreStreams restores every stream snapshot the backup holds through conn,
-// in the JetStream API api addresses, in the manifest's order, by the server's
-// own protocol (package doc, "Restoring").
+// RestoreStreams restores every stream of [Verified.Streams] through conn, in
+// the JetStream API api addresses, in the manifest's order, by the server's own
+// protocol (package doc, "Restoring").
 //
 // A stream the broker already holds is an error naming it: a restore creates
 // its stream, and the server refuses one over a stream of the same name. So is
 // a restored stream that does not end at the sequence its snapshot ended at,
 // the one figure the manifest records that any restore must keep.
 func (v Verified) RestoreStreams(ctx context.Context, conn *nats.Conn, api jsapi.API, progress Progress) error {
-	for _, artifact := range v.manifest.Streams {
+	for _, artifact := range v.Streams() {
 		if err := restoreStream(ctx, conn, api, v.dir, artifact); err != nil {
 			return err
 		}

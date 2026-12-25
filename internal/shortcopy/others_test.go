@@ -30,18 +30,28 @@ func (now ownCopyNow) Jsz(opts *server.JSzOptions) (*server.JSInfo, error) {
 
 // answering is member a's watch over its copy of stream S, whose others b and c say what
 // theirs hold each time they are asked: says is called with how long after the first
-// question that is, and leaves out who gives no answer.
+// question that is, and leaves out who gives no answer. Both were heard before.
 //
 //fixedwait:bubble
 func answering(t *testing.T, mine func(after time.Duration) streamCopy, says func(after time.Duration) map[string]report) *Watch {
 	t.Helper()
-	began := time.Now()
-	r := newRecord("a")
+	w := justStarted(t, 0, mine, says)
 	for _, member := range mine(0).members {
-		if member != r.self {
-			r.said[member] = report{at: began.Add(-time.Second)}
+		if member != w.record.self {
+			w.record.said[member] = report{at: time.Now().Add(-time.Second)}
 		}
 	}
+	return w
+}
+
+// justStarted is [answering] of a member that has heard nobody yet, whose others take that
+// long to answer.
+//
+//fixedwait:bubble
+func justStarted(t *testing.T, takes time.Duration, mine func(after time.Duration) streamCopy, says func(after time.Duration) map[string]report) *Watch {
+	t.Helper()
+	began := time.Now()
+	r := newRecord("a")
 	w := &Watch{record: r, wake: make(chan struct{}, 1), ns: ownCopyNow(func() *streamCopy {
 		c := mine(time.Since(began))
 		return &c
@@ -58,6 +68,15 @@ func answering(t *testing.T, mine func(after time.Duration) streamCopy, says fun
 				return
 			case <-w.wake:
 			}
+			select {
+			case <-t.Context().Done():
+				return
+			case <-time.After(takes):
+			}
+			var own map[string]streamCopy
+			if mine != nil {
+				own = copies(mine(time.Since(began)), false)
+			}
 			w.mu.Lock()
 			for member, said := range says(time.Since(began)) {
 				if said.off {
@@ -65,6 +84,7 @@ func answering(t *testing.T, mine func(after time.Duration) streamCopy, says fun
 					continue
 				}
 				r.hears(idOf(member), "", said.copies, time.Now())
+				r.look(own, said.copies, time.Now())
 			}
 			w.mu.Unlock()
 		}
@@ -73,16 +93,15 @@ func answering(t *testing.T, mine func(after time.Duration) streamCopy, says fun
 }
 
 // WHAT ANOTHER MEMBER LACKS IS FOUND NOW, by whoever wants to stop this one: within seconds,
-// never the minute after which that member says it itself. Only what lasts counts: two
-// whole copies differ for a moment while a message is dropped. This member's own copy
-// proves nothing where it is the shorter one, or is behind and holds what the stream has
-// dropped since, or is no longer written; theirs is told of as that then. Where no look can
-// tell, a copy seen lacking before still is, for as long as the alarm has this member left
-// alone. One known by its peer id alone is called by that.
+// never the minute after which that member says it itself. Only what lasts counts: whole copies
+// differ for a moment while a message is dropped. This member's own proves nothing where it is
+// short, behind or no longer written; theirs is told of as that then. Where no look can tell, a
+// copy seen lacking still is, until it has made up for it. One nobody can name goes by its id.
 //
 // Mutation: compare a copy that is no longer written, or take one that can't be told for whole;
-// count the first look, or a copy here that is behind; forget what was seen before; let an open
-// count end what was found; look the other way round; or begin a look past the three seconds.
+// count the first look, or a copy here that is behind; forget what was seen before, or never
+// forget it; let an open count end what was found; look the other way round; or begin a look
+// past the three seconds.
 func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 	t.Parallel()
 	whole := func(member string) streamCopy { return held(member, 266, 1, 266) }
@@ -106,7 +125,10 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		says func(after time.Duration) map[string]report
 		// before is how c's copy compared at the last look that could tell, and short that
 		// this member's own was short then.
+		// It lacked as many, and asked is this member's copy as the others were asked.
 		before fullness
+		lacked lack
+		asked  streamCopy
 		short  bool
 		lacks  []string
 		stops  []string
@@ -155,6 +177,13 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 				}
 				return map[string]report{"b": said(b), "c": said(c)}
 			}, within: 3 * time.Second},
+		"one filled again, of a stream that is always written": {before: copyLacking, lacked: lack{69, 266, 266}, asked: whole("a"),
+			mine: func(time.Duration) streamCopy { return held("a", 290, 1, 290) },
+			says: always(said(held("b", 278, 1, 278)), said(held("c", 278, 1, 278)))},
+		// It took on the twelve since it was asked, and still lacks the five.
+		"one that lacks fewer than are written meanwhile": {before: copyLacking, lacked: lack{5, 266, 266}, asked: whole("a"),
+			mine: func(time.Duration) streamCopy { return held("a", 278, 1, 286) },
+			says: always(said(held("b", 278, 1, 278)), said(held("c", 273, 6, 278))), lacks: []string{"c"}, within: 3 * time.Second},
 		"one that was whole, and no look can tell now": {before: copyWhole,
 			says: always(said(whole("b")), said(held("c", 200, 1, 200)))},
 		"one that lacked what this one lacked too": {before: copyLacking, short: true,
@@ -187,6 +216,18 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		"one no longer written": {says: always(said(whole("b")), said(stopped(held("c", 200, 1, 200)))), stops: []string{"c"}},
 		"one no longer written that lacked some": {before: copyLacking,
 			says: always(said(whole("b")), said(stopped(held("c", 200, 1, 200)))), stops: []string{"c"}},
+		"one that lacked some, written again since it stood still": {before: copyStopped, lacked: lack{69, 266, 266},
+			says: always(said(whole("b")), said(held("c", 200, 1, 200))), lacks: []string{"c"}, within: 3 * time.Second},
+		"one that lacked some, written again while it is compared": {before: copyLacking, lacked: lack{69, 266, 266},
+			says: func(after time.Duration) map[string]report {
+				b, c := held("b", 266, 1, 266), held("c", 200, 1, 200)
+				if after < lacksFor {
+					b, c = untold(b), stopped(c)
+				}
+				return map[string]report{"b": said(b), "c": said(c)}
+			}, lacks: []string{"c"}, within: 3 * time.Second},
+		"one that was whole, written again since it stood still": {before: copyStopped,
+			says: always(said(whole("b")), said(held("c", 200, 1, 200)))},
 		"one that stops being written while it is compared": {
 			says: func(after time.Duration) map[string]report {
 				c := short("c")
@@ -239,7 +280,8 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 					tc.mine = func(time.Duration) streamCopy { return whole("a") }
 				}
 				w, began := answering(t, tc.mine, tc.says), time.Now()
-				w.record.full["S"] = map[peerID]fullness{idOf("c"): tc.before}
+				w.record.weighed(pair{"S", idOf("c")}, tc.before, tc.lacked)
+				w.record.before = map[string]streamCopy{"S": tc.asked}
 				if tc.short {
 					w.record.differs[pair{"S", idOf("b")}] = difference{missing: 1}
 				}
@@ -263,6 +305,73 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A MEMBER THAT HAS JUST STARTED WAITS FOR THE OTHERS, though it has heard none of them yet:
+// for their answers, and for one that is gone no longer than for one it knows.
+//
+// Mutation: wait only for who answered before, and both others are silent after 2 ms.
+func TestAMemberNeverHeardIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	whole, short := held("b", 266, 1, 266), held("c", 197, 70, 266)
+	const takes = 10 * time.Millisecond
+	for name, tc := range map[string]struct {
+		others []streamCopy
+		lacks  map[string][]string
+		silent []string
+		within time.Duration
+	}{
+		"both answer": {others: []streamCopy{whole, held("c", 266, 1, 266)}, within: takes + askSpacing},
+		"both answer, and one lacks a block": {others: []streamCopy{whole, short}, lacks: map[string][]string{"S": {"c"}},
+			within: lacksFor + lacksEvery + 2*(takes+askSpacing)},
+		"one is gone": {others: []streamCopy{whole}, silent: []string{"c"}, within: hearWait + askSpacing},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				w, began := justStarted(t, takes, func(time.Duration) streamCopy { return held("a", 266, 1, 266) },
+					func(time.Duration) map[string]report {
+						answers := map[string]report{}
+						for _, c := range tc.others {
+							answers[nameOf(c.member)] = report{copies: copies(c, false)}
+						}
+						return answers
+					}), time.Now()
+				got, err := w.OthersLack(t.Context())
+				if err != nil || !maps.EqualFunc(got.Lacking, tc.lacks, slices.Equal[[]string]) || len(got.Stopped) > 0 || !slices.Equal(got.Silent, tc.silent) {
+					t.Errorf("found %+v (%v), want %v lacking and %q silent", got, err, tc.lacks, tc.silent)
+				}
+				if took := time.Since(began); took > tc.within {
+					t.Errorf("told after %v, want it within %v", took, tc.within)
+				}
+			})
+		})
+	}
+}
+
+// noCopies is the server of member a, which holds no stream.
+type noCopies struct{}
+
+func (noCopies) Name() string                                   { return "a" }
+func (noCopies) Jsz(*server.JSzOptions) (*server.JSInfo, error) { return &server.JSInfo{}, nil }
+
+// A member that has just let its only copy go still waits for the others it knows, or it
+// can't tell whether theirs went with it.
+//
+// Mutation: wait only for the members of the streams held here, and nobody's copy is seen.
+func TestWhoAnsweredBeforeIsWaitedForWithoutACopyHere(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		answers := map[string]report{"b": {copies: copies(held("b", 266, 1, 266), false)}, "c": {copies: copies(held("c", 266, 1, 266), false)}}
+		w := justStarted(t, 10*time.Millisecond, nil, func(time.Duration) map[string]report { return answers })
+		w.ns, w.stopped = noCopies{}, writesAll
+		for member := range answers {
+			w.record.said[idOf(member)] = report{at: time.Now().Add(-time.Second)}
+		}
+		if got := w.others(t.Context(), "S"); len(got) != len(answers) {
+			t.Errorf("the others' copies are %v, want b's and c's", got)
+		}
+	})
 }
 
 // NO ANSWER IS NO YES: one who asked and is gone, or a server that doesn't say what this

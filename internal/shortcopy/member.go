@@ -122,6 +122,27 @@ type noted struct {
 	// Name is empty where nobody could tell it.
 	Name string   `json:"name,omitempty"`
 	Copy fullness `json:"copy,omitempty"`
+	// Lack is what a copy that lacks messages did lack then.
+	Lack lack `json:"lack,omitzero"`
+}
+
+// lack is how many messages a copy was missing at least, when the fullest one held Messages of
+// them, up to Last.
+type lack struct {
+	Missing  uint64 `json:"missing"`
+	Messages uint64 `json:"messages"`
+	Last     uint64 `json:"last"`
+}
+
+func lackOf(v verdict, fullest streamCopy) lack {
+	return lack{Missing: v.missing, Messages: fullest.msgs, Last: fullest.last}
+}
+
+// left is how many of them the copy is still missing at least, now that the fullest one is this,
+// unless it was filled: each message that the stream dropped since may be one of them.
+func (l lack) left(fullest streamCopy) uint64 {
+	had, has := l.Messages+fullest.last, fullest.msgs+l.Last
+	return l.Missing - min(l.Missing, had-min(had, has))
 }
 
 // again says how a member is started, and how one that runs is restarted, its store copied

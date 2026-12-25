@@ -114,6 +114,8 @@ func (o *OthersAway) Why() string {
 // awayAs is what a node that is away is doing.
 func awayAs(n coord.NodeAway) string {
 	switch {
+	case n.Failed != nil && n.State != coord.AwayStarting:
+		return "can't run its engine"
 	case n.Reason == coord.AwayRestart:
 		return "is restarting"
 	case n.Reason == coord.AwayStop:

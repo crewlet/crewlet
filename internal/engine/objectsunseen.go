@@ -17,18 +17,19 @@ import (
 // What a node cannot see that may name an object ([Engine.unseen]).
 //
 // The object store's passes judge an object by THIS BUILD's declared tables
-// (internal/objstore/references), so an older collector, mid-rollout or after a
-// rollback, would delete as nobody's an object only a newer build's domain names:
-// a log this node does not run, not an undecodable record (already refused). Two witnesses:
+// (internal/objstore/references), so mid-rollout or after a rollback they would
+// delete as nobody's an object only another build's log names: one a newer build
+// added, or one retired since that an older node still runs. (A record this build
+// cannot decode is refused already.) Two witnesses:
 //   - THE POSITION REGISTER: a node the fleet counts ([Engine.countedOn]) running a
 //     log this build does not register. An evicted node holds nothing back; an
 //     offline one does, as it holds the trim.
 //   - THIS NODE'S OWN COPY, migrated by a newer build before a rollback: its register
 //     row names only the logs it runs now, so with one data node it is the only witness.
-// Asked before a collection's first judgement ([collect.Options.Unseen]) and by a final migration.
 
 // unseen is what may name an object that this node cannot read, in a
-// sentence, or "" where there is nothing (see the file comment).
+// sentence, or "" where there is nothing (see the file comment). Asked before a
+// collection's first judgement ([collect.Options.Unseen]) and by a final migration.
 //
 // AN ANSWER IT CANNOT HAVE IS AN ERROR, never "": the caller then judges
 // nothing, so a store blip costs a pass and never an object.
@@ -90,7 +91,7 @@ func foreignLogs(rows []coord.NodePositions, counted map[string]bool, known []st
 			who = "data nodes " + words.And(nodes) + " run"
 		}
 		out = append(out, fmt.Sprintf("%s the state log %q, which this build does not; "+
-			"its rows may name objects until every data node runs a build that knows it",
+			"its rows may name objects until every data node runs the same build",
 			who, name))
 	}
 	return out

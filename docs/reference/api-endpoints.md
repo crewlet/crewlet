@@ -132,7 +132,7 @@ A node told to stop before it serves (a signal during the boot) answers a drain'
 
 ## While a node's engine can't run
 
-`crewlet run` starts an engine that failed again by itself ([When the engine fails](cli.md#when-the-engine-fails)). Until the next one starts, a small process of the same program answers at the node's addresses. It opens neither the node's store nor its broker, so a command that works offline works beside it.
+`crewlet run` starts an engine that failed again by itself ([When the engine fails](cli.md#when-the-engine-fails)). Until the next one starts, a small process of the same program answers at the node's addresses, and [tells the rest of the fleet](../guides/fleet.md#a-node-whose-engine-cant-run). It opens nothing the node keeps on its disk, so a command that works offline works beside it.
 
 | Request | While no engine runs |
 |---|---|
@@ -9209,14 +9209,15 @@ meanwhile, whoever sent it away.
 | Field | What it is |
 |---|---|
 | `node`, `peer` | The node, and the raft peer id [the broker](#the-brokers-membership) counts it by |
-| `reason` | `restart` or `drain`, as it was [told](#restarting-and-draining-a-node), or `stop`: its own machine stops it |
-| `state` | `draining` (its running work finishes), `drained`, `waiting` (drained, and going down once the fleet can spare it), `gone` (down) or `starting` (its next process has begun) |
+| `reason` | `restart` or `drain`, as it was [told](#restarting-and-draining-a-node), or `stop`: its own machine stops it. Also `restart` where its engine failed and nobody told it anything |
+| `state` | `draining` (its running work finishes), `drained`, `waiting` (drained, and going down once the fleet can spare it), `gone` (down), `starting` (its next process has begun) or `failed` ([its engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run)) |
 | `mode` | What a restart's next start runs as, absent where that is what its command line says |
-| `by`, `by_kind`, `operator_id` | Who told it, absent for a `stop` |
-| `since` | When it was told |
+| `by`, `by_kind`, `operator_id` | Who told it, absent where nobody did |
+| `since` | When it was told, or its engine first failed |
 | `in_flight` | How many turns and messages a draining node still works on |
 | `waits` | What a `waiting` node waits for, in a sentence |
-| `overdue` | It was told to restart and isn't back: ten minutes after it went down, or 45 seconds after a process that said no more. It holds no other node up, and is listed for a day |
+| `failed` | From the first start of its engine that failed until one that doesn't: the `error`, how many `tries` have failed in a row and `since` when, the `version` that failed, and the `next_try`, absent where that is up to what runs the node |
+| `overdue` | It restarts and isn't back: ten minutes after it went down, or 45 seconds after a process that said no more. It holds no other node up, and is listed for a day |
 
 Two fields report failures whose only symptom is an absence: `unmanned_roles`
 lists the roles the company needs that no live node performs (`gitlet` only
@@ -9351,7 +9352,12 @@ a cluster that does not answer.
     {"node": "core-2", "peer": "k1Xq0RD8", "reason": "restart", "state": "waiting", "mode": "maintenance",
      "by": "jane-founder", "by_kind": "human", "operator_id": "session:0192f0aa-61c2-7d1e-9b40-3c5d7e8f9a01",
      "since": "2026-09-23T08:12:31Z", "in_flight": 0,
-     "waits": "core-3 is still catching up on 2 streams", "overdue": false}
+     "waits": "core-3 can't run its engine", "overdue": false},
+    {"node": "core-3", "peer": "c3Vw9LmA", "reason": "restart", "state": "failed",
+     "since": "2026-09-23T08:13:02Z", "in_flight": 0,
+     "failed": {"error": "Engine: the store cannot be opened: …", "version": "v0.4.0", "tries": 2,
+                "since": "2026-09-23T08:13:02Z", "next_try": "2026-09-23T08:13:34Z"},
+     "overdue": false}
   ],
   "unplaceable": [{"handle": "gpu-eng", "placement": "labels=gpu=true"}],
   "unmanned_roles": [],
@@ -10721,7 +10727,7 @@ A row's `timeout_seconds` is the cap a run is held to: the schedule's own `timeo
   "recent_runs": [
     {
       "scope_type": "unit", "scope_id": "backend", "scope_name": "backend",
-      "schedule_name": "daily-standup", "fire_label": "20260608T0930",
+      "schedule_name": "daily-standup", "fire_label": "20260608T0730Z",
       "target_handle": "backend-dev",
       "scheduled_at": "2026-06-08T07:30:00Z",
       "fired_at": "2026-06-08T07:30:02Z", "outcome": "fired",
@@ -10731,7 +10737,7 @@ A row's `timeout_seconds` is the cap a run is held to: the schedule's own `timeo
 }
 ```
 
-A run's `outcome` is `fired`, `fired_manually` (a person [ran it now](#running-a-schedule-now), off its cron; its `fire_label` is the ask's own, never a minute), `skipped_catchup` (missed, and too late to send), `skipped_paused` (the runner seat was [paused](../concepts/agent-runtime.md#pausing-a-seat) when the fire came due), `skipped_held` (the company was [on hold](../guides/operate.md#holding-the-company) when it came due), or `skipped_superseded` (the fire, by the cron or by hand, waited in its seat's inbox while the seat could not work, and a later fire of the same schedule [ran in its place](../concepts/scheduling.md#fires-that-wait-in-a-seats-inbox)). The first five are recorded by the scheduler; the last by the seat's node, usually a different node and often a later day, and joined to the fire by `trace_id`, so a fire reads the same on every node. `scheduled_at` and `fire_label` are the tick the fire stands for (the label is the schedule's local wall-clock minute, the dispatch ledger's at-most-once key), which on a catch-up is earlier than `fired_at`. Fires one schedule skipped in a row, with one outcome and one `target_handle`, are ONE row in both answers, whatever other schedules' fires lie between them: `count` says how many, `since` when the first was due, and every other field is the last one's. Any other fire of the schedule ends the row, and a fire of its own carries neither field. A fire reaches the history within the usage publisher's 15-second tick. `recent_runs` is empty when the usage history cannot be read here (the configured list and `next_run` still render). A schedule with no next fire (disabled, an unparseable cron or timezone which `problem` names, or a date the calendar never reaches) carries **no** `next_run` key, never a zero instant.
+A run's `outcome` is `fired`, `fired_manually` (a person [ran it now](#running-a-schedule-now), off its cron; its `fire_label` is the ask's own, never a minute), `skipped_catchup` (missed, and too late to send), `skipped_paused` (the runner seat was [paused](../concepts/agent-runtime.md#pausing-a-seat) when the fire came due), `skipped_held` (the company was [on hold](../guides/operate.md#holding-the-company) when it came due), or `skipped_superseded` (the fire, by the cron or by hand, waited in its seat's inbox while the seat could not work, and a later fire of the same schedule [ran in its place](../concepts/scheduling.md#fires-that-wait-in-a-seats-inbox)). The first five are recorded by the scheduler; the last by the seat's node, usually a different node and often a later day, and joined to the fire by `trace_id`, so a fire reads the same on every node. `scheduled_at` and `fire_label` are the tick the fire stands for (the label is its minute in UTC, the dispatch ledger's at-most-once key), which on a catch-up is earlier than `fired_at`. Fires one schedule skipped in a row, with one outcome and one `target_handle`, are ONE row in both answers, whatever other schedules' fires lie between them: `count` says how many, `since` when the first was due, and every other field is the last one's. Any other fire of the schedule ends the row, and a fire of its own carries neither field. A fire reaches the history within the usage publisher's 15-second tick. `recent_runs` is empty when the usage history cannot be read here (the configured list and `next_run` still render). A schedule with no next fire (disabled, an unparseable cron or timezone which `problem` names, or a date the calendar never reaches) carries **no** `next_run` key, never a zero instant.
 
 `scope_id` is the scope's **identity**, a seat's agent id for a role schedule or a unit's key for a unit one; the at-most-once ledger keys a fire on it and `schedule_runs` takes it as its parameter. `scope_name` is the same scope as a person reads it (the handle, or the unit's key), resolved through the company this node is running.
 

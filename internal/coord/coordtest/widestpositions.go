@@ -727,19 +727,20 @@ func WidestPositionsRecords() []PositionsWidest {
 		},
 	})
 
-	// EVERY NODE AWAY AT ITS WIDEST: the longest reason, state and kind, a wait of
-	// escaped bytes.
+	// EVERY NODE AWAY AT ITS WIDEST: the longest reason, state and kind, and an engine that
+	// failed, whose error takes more than what a node could be waiting for.
 	away := coord.NodesAway{Nodes: make([]coord.NodeAway, coord.MaxNodesAway)}
 	until := fleettime.New(func() time.Time { return widestAt }, nil).DeadlineIn(0)
+	failed := &coord.NodeFailure{Version: plain(64), Tries: math.MaxInt64, Since: widestAt, NextTry: widestAt,
+		Error: escaped(coord.MaxAwayErrorBytes/6) + plain(coord.MaxAwayErrorBytes%6)}
 	for i := range away.Nodes {
 		away.Nodes[i] = coord.NodeAway{Node: numbered(i, coord.MaxNodeIDBytes), Boot: plain(coord.MaxIncarnationBytes),
-			Reason: coord.AwayRestart, State: coord.AwayDraining, Mode: plain(16), By: plain(coord.MaxActorBytes),
+			Reason: coord.AwayRestart, State: coord.AwayStarting, Mode: plain(16), By: plain(coord.MaxActorBytes),
 			ByKind: iam.ActorOperator, OperatorID: plain(coord.MaxActorBytes), Since: widestAt, InFlight: math.MaxInt64,
-			Waits: escaped(coord.MaxAwayWaitsBytes/6) + plain(coord.MaxAwayWaitsBytes%6),
-			Until: until}
+			Failed: failed, Until: until}
 	}
 	add(PositionsWidest{Class: coord.NodesAwayClass, Key: coord.NodesAwayKey(),
-		Bound: coord.SmallValueBytes, Record: away,
+		Bound: coord.MaxNodesAwayBytes, Record: away,
 		Write: func(ctx context.Context, f coord.Fleet) error {
 			_, _, err := f.SetNodesAway(ctx, away)
 			return err

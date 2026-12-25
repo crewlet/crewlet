@@ -757,7 +757,7 @@ func openedHoldings(t *testing.T, nc *nats.Conn) []holding {
 	}
 	for _, want := range []holding{runsHolding, configHolding, positionsHolding, uploadsHolding,
 		chatReadsHolding, harnessPendingHolding, secretsHolding, atlasSourcesHolding, atlasSmallHolding, integrationsHolding,
-		nodeStatusHolding, counterHolding, claimHolding, ledgerHolding, applyStatusHolding, chatterHolding,
+		nodeStatusHolding, counterHolding, claimHolding, firesHolding, ledgerHolding, applyStatusHolding, chatterHolding,
 		objectsHolding, leaseHolding, epochsHolding} {
 		if !slices.ContainsFunc(found, want.same) {
 			t.Fatalf("premise: no opened bucket holds %+v, so the walk read the handles wrong", want)

@@ -109,9 +109,9 @@ func (r *record) seenLacking() map[pair]bool {
 		if _, short := r.fullest(stream); short {
 			continue
 		}
-		for member, c := range copies {
-			if c == copyLacking {
-				out[pair{stream, member}] = true
+		for member := range copies {
+			if p := (pair{stream, member}); r.told(p) == copyLacking {
+				out[p] = true
 			}
 		}
 	}
@@ -125,8 +125,9 @@ func (r *record) seenLacking() map[pair]bool {
 //
 // A COPY HERE THAT DOESN'T GO AS FAR AS THEIRS PROVES NOTHING: what it holds more can be
 // what the stream has dropped since. Nor does a member that shows no copy of the stream, or
-// has its streams off. Then WHAT WAS SEEN BEFORE STANDS, until a look finds the copy whole, as
-// it does for the alarm: of a stream that is always written no look may be able to tell.
+// has its streams off. Then WHAT WAS SEEN BEFORE STANDS, until a look finds the copy whole or
+// it has made up for what it lacked ([record.madeUp]), as it does for the alarm: of a stream
+// that is always written no look may be able to tell.
 func (r *record) lookAtOthers(found map[pair]difference, seen map[pair]bool, own map[string]streamCopy, asked, now time.Time) (silent, stopped []pair) {
 	for stream, mine := range own {
 		if mine.writes == writingStopped {
@@ -135,7 +136,7 @@ func (r *record) lookAtOthers(found map[pair]difference, seen map[pair]bool, own
 		}
 		for _, member := range mine.members {
 			said, p := r.said[member], pair{stream, member}
-			d, before := found[p]
+			d := found[p]
 			switch v := judge(said.copies[stream], mine); {
 			case member == r.self:
 			case said.at.Before(asked):
@@ -143,21 +144,29 @@ func (r *record) lookAtOthers(found map[pair]difference, seen map[pair]bool, own
 			case said.copies[stream].writes == writingStopped:
 				stopped = append(stopped, p)
 				delete(found, p)
-				delete(seen, p)
 			case v.unsure && v.missing == 0:
 				silent = append(silent, p)
 				found[p] = d // Not decided yet, so it is asked again.
 			case !v.compared || v.open || mine.last < said.copies[stream].last:
+				if seen[p] && r.full[stream][member] != copyLacking {
+					delete(seen, p) // The very answer that decides nothing here showed that it has them now.
+				}
 				switch {
 				case seen[p]:
 					found[p] = d
-				case before && d.since.IsZero():
+				case d.since.IsZero():
 					delete(found, p)
 				}
 			case v.missing == 0:
+				if seen[p] {
+					r.weighed(p, copyWhole, lack{})
+				}
 				delete(found, p)
 				delete(seen, p)
 			default:
+				if seen[p] {
+					r.weighed(p, fullnessOf(v, copyLacking), lackOf(v, mine))
+				}
 				if d.since.IsZero() {
 					d.since = now
 				}

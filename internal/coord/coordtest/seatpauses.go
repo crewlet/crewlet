@@ -236,16 +236,18 @@ var seatPauseCases = []fleetCase{{
 			h.t.Fatalf("WatchSeatPauses: %v", err)
 		}
 		u := h.nextPauseUpdate(updates)
-		if u.Seat != seatID("ops") || u.Pause == nil || u.Pause.By != "jane-doe" || u.Current {
+		if u.Seat != seatID("ops") || u.Pause == nil || u.Pause.By != "jane-doe" || u.Current ||
+			u.Version == 0 || u.Version != u.Pause.Version {
 			h.t.Fatalf("first update = %+v, want the pause that already existed", u)
 		}
-		if u = h.nextPauseUpdate(updates); !u.Current {
+		if u = h.nextPauseUpdate(updates); !u.Current || u.Version != 0 {
 			h.t.Fatalf("second update = %+v, want the marker ending the current records", u)
 		}
 
 		paused, _ := h.pause("swe", "omar-ali", true)
 		u = h.nextPauseUpdate(updates)
-		if u.Seat != seatID("swe") || u.Pause == nil || !u.Pause.StopRunning || u.Pause.Version != paused.Version {
+		if u.Seat != seatID("swe") || u.Pause == nil || !u.Pause.StopRunning || u.Pause.Version != paused.Version ||
+			u.Version != paused.Version {
 			h.t.Fatalf("update after a pause = %+v, want swe's pause as stored", u)
 		}
 		if gone, err := h.f.DeleteSeatPause(h.ctx, seatID("swe"), paused.Version); err != nil || !gone {
@@ -254,6 +256,14 @@ var seatPauseCases = []fleetCase{{
 		u = h.nextPauseUpdate(updates)
 		if u.Seat != seatID("swe") || u.Pause != nil || u.Current {
 			h.t.Fatalf("update after a resume = %+v, want swe's pause cleared", u)
+		}
+		// A LIFT IS NEWER THAN THE PAUSE IT ENDS, AND OLDER THAN THE NEXT: what
+		// a node that wrote a pause itself orders the watch's changes by.
+		if u.Version <= paused.Version {
+			h.t.Fatalf("the lift's version is %d, want one past the pause's %d", u.Version, paused.Version)
+		}
+		if again, _ := h.pause("swe", "omar-ali", false); again.Version <= u.Version {
+			h.t.Fatalf("the next pause's version is %d, want one past the lift's %d", again.Version, u.Version)
 		}
 
 		// Ending the watch closes the channel: a consumer can tell a
