@@ -627,7 +627,7 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 			map[string]string{"detail": "That sign-in has expired. Sign in with single sign-on again."})
 		return
 	}
-	person, ok := s.factorPerson(w, r, f.Person)
+	person, ok := s.factorPerson(w, r, f)
 	if !ok {
 		return
 	}
@@ -647,25 +647,19 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 		issuer: true, issuerSession: f.Under})
 }
 
-// factorPerson is the person a factor flight names, read again: one removed,
-// suspended or holding no factor since the issuer's sign-in is refused as a
-// sign-in is.
-func (s *Service) factorPerson(w http.ResponseWriter, r *http.Request, id string) (
+// factorPerson is the person a factor flight names, read again BEFORE A CODE IS
+// SPENT: one the issuer's word no longer signs in (unlinked, signed out everywhere,
+// suspended, or holding no factor since) is refused as a sign-in is. The session's
+// own record still judges the word.
+func (s *Service) factorPerson(w http.ResponseWriter, r *http.Request, f flight) (
 	iamdomain.Sighting, bool) {
 
-	row, err := s.directory.Person(r.Context(), id)
-	var held iamdomain.Sighting
-	switch {
-	case errors.Is(err, iamdomain.ErrNotFound):
-		err = nil
-	case err == nil && row.ID != "":
-		held, err = s.directory.PersonByLogin(r.Context(), row.Login)
-	}
+	held, now, err := s.directory.PersonByIssuer(r.Context(), f.Link)
 	switch {
 	case err != nil:
 		auth.UnavailableIdentity(w, err)
 		return iamdomain.Sighting{}, false
-	case held.ID != id || !stageAdmits(held.Stage) || !holdsSecondFactor(held):
+	case held.ID != f.Person || now.MovedPast(*f.Vouched) || !stageAdmits(held.Stage) || !holdsSecondFactor(held):
 		s.issuerRefused(r)
 		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSignInRefused)
 		return iamdomain.Sighting{}, false

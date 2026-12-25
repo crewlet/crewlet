@@ -129,10 +129,10 @@ func (p SessionProof) holds(held Person, link string, now Counters) bool {
 	return p.Password == "" || !holdsLive(held, "", SecondFactorMethods...)
 }
 
-// movedPast reports whether either counter has moved on from what a proof was
-// stated at, or false where none was.
+// movedPast is [Counters.MovedPast] what a proof was stated at, or false where
+// none was.
 func movedPast(stated *Counters, now Counters) bool {
-	return stated != nil && (now.Epoch > stated.Epoch || now.Generation > stated.Generation)
+	return stated != nil && now.MovedPast(*stated)
 }
 
 // holdsLive reports whether held has a credential of one of methods that is not

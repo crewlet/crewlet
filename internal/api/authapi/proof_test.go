@@ -277,15 +277,21 @@ func TestOneInvitationSubmittedTwiceAtOnceSignsOneIn(t *testing.T) {
 	})
 }
 
-// AN ISSUER'S WORD HOLDS WHERE IT WAS GIVEN, however long the browser holds it:
-// signed out everywhere, or every session invalidated, between the issuer's
-// answer and the session it was to open, the sign-in is the generic refusal,
-// counted, with no session and no cookie. Mutation: state the counters read as
-// the session opens, or judge the link alone, and every row signs in.
+// AN ISSUER'S WORD HOLDS WHERE IT WAS GIVEN, and what ends a person's sessions
+// ends it too: the generic refusal, counted, with no session and no cookie, and
+// a code presented beside it not used up where it was over already. Mutations:
+// state the counters read as the session opens; spend the code first.
 func TestAnIssuersWordHoldsWhereItWasGiven(t *testing.T) {
 	t.Parallel()
 	signedOut := func(e *estate) { e.counters.Epoch++ }
 	invalidated := func(e *estate) { e.counters.Generation++ }
+	unlinked := func(e *estate) { e.links = nil }
+	relinked := func(e *estate) {
+		e.person.ID = "0192f00d-0000-7000-8000-0000000000cc"
+		for blind := range e.links {
+			e.links[blind] = e.person.ID
+		}
+	}
 	heldForACode := func(since func(*estate)) func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string) {
 		return func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string) {
 			r := factorRig(t, config.IssuerFactorEveryone, false)
@@ -294,6 +300,9 @@ func TestAnIssuersWordHoldsWhereItWasGiven(t *testing.T) {
 			since(r.estate)
 			r.estate.mu.Unlock()
 			rec := r.presentFactor(t, flight, appCode(t, clock))
+			if len(r.estate.credentialOps) != 0 {
+				t.Error("the code was used up on a sign-in that was over")
+			}
 			return r, rec, codeOf(t, rec)
 		}
 	}
@@ -303,6 +312,15 @@ func TestAnIssuersWordHoldsWhereItWasGiven(t *testing.T) {
 	}{
 		{"held for a code, signed out everywhere", heldForACode(signedOut)},
 		{"held for a code, every session invalidated", heldForACode(invalidated)},
+		{"held for a code, unlinked", heldForACode(unlinked)},
+		{"held for a code, linked to somebody else", heldForACode(relinked)},
+		{"held for a code, signed out as it is recorded", func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string) {
+			r := factorRig(t, config.IssuerFactorEveryone, false)
+			flight := factorFlightOf(r.signIn(t, dana))
+			r.estate.sinceProved = func() { signedOut(r.estate) }
+			rec := r.presentFactor(t, flight, appCode(t, clock))
+			return r, rec, codeOf(t, rec)
+		}},
 		{"a sign-in", func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string) {
 			r := newIssuerRig(t, nil)
 			r.link(t, dana)
