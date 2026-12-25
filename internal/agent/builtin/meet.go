@@ -79,7 +79,9 @@ type MeetDesk interface {
 	Leave(ctx context.Context, turn *turnctx.Turn, job string, id uuid.UUID, why string) (unheard []string, err error)
 
 	// Close closes the meet with outcome, then waits up to bound until every
-	// joined seat has answered it or left; zero answers at once.
+	// joined seat has answered it or left; zero answers at once. Something said to
+	// the closer that its run has not been handed leaves the meet open
+	// ([MeetAnswered.Unread]).
 	Close(ctx context.Context, turn *turnctx.Turn, job string, id uuid.UUID, outcome string,
 		bound time.Duration) (MeetAnswered, error)
 
@@ -211,10 +213,22 @@ type MeetMessage struct {
 }
 
 // MeetAnswered is a close's answers, as far as they came in, and the joined
-// seats that have not answered.
+// seats that have not answered. Unread, where set, is a close that left the meet
+// OPEN, with neither.
 type MeetAnswered struct {
 	Answers []MeetAnswer
 	Owed    []string
+	Unread  *MeetUnread
+}
+
+// MeetUnread is why a close left its meet open: something was said in it to the
+// closer that its run had not been handed, so the outcome was written without it.
+// Each message does so once. Heard is what came of waiting a moment for it, and
+// After the last message the run had been handed, which a read of the meet starts
+// past.
+type MeetUnread struct {
+	Heard MeetHeard
+	After int
 }
 
 // MeetAnswer is one seat's answer to a meet's outcome.
@@ -1086,10 +1100,33 @@ func (t *closeMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	if err != nil {
 		return meetRefusal(ctx, CloseMeetTool, err, "The meet may still be open: call it again."), nil
 	}
+	if answered.Unread != nil {
+		return stillOpen(ctx, id, *answered.Unread).render(ctx, turn, CloseMeetTool)
+	}
 	return meetAnswer{Meet: id.String(), Answers: answered.Answers, Owed: answered.Owed,
 		Next: "The meet is closed. Post its outcome once where the work lives, citing meet " + id.String() +
 			", and naming who confirmed, who objected and why, and who did not answer." +
 			owedSaid(answered.Owed) + unreadObjections(ctx, answered.Answers)}.render(ctx, turn, CloseMeetTool)
+}
+
+// stillOpen answers a close of meet id that left it open: what was said to the
+// closer and had not reached it, or where that is read, and that the close is made
+// again. A meet somebody else closed meanwhile is answered as closed.
+func stillOpen(ctx context.Context, id uuid.UUID, unread MeetUnread) meetAnswer {
+	answer := meetAnswer{Meet: id.String(), Messages: unread.Heard.Messages}
+	where := "It is in `messages`."
+	switch {
+	case slices.ContainsFunc(answer.Messages, func(m MeetMessage) bool { return m.Closing }):
+		answer.Next = heardNext(ctx, unread.Heard)
+		return answer
+	case len(answer.Messages) == 0:
+		where = "It reaches you as a note at your next step" + ifOffers(ctx, ReadMeetTool,
+			fmt.Sprintf(", or read it now with `%s` and `after` %d", ReadMeetTool, unread.After)) + "."
+	}
+	answer.Next = "THE MEET IS STILL OPEN: something was said to you in it that had not reached you as you " +
+		"closed it. " + where + " Weigh it, then answer it or close the meet again, with your outcome as it " +
+		"was or changed."
+	return answer
 }
 
 // unreadObjections names the seats whose objection came without the reason it

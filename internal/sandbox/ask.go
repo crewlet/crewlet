@@ -102,6 +102,11 @@ type Ask struct {
 	// the engine's ask ([CallWait.Ask]), [CallWaitQuestion] put to nobody and
 	// carried on by the engine once its run is collected.
 	Call *CallWait
+
+	// Unless refuses the ask as the job's mail stands on the row at the write
+	// ([AskMailWaits]): something the job would weigh first is still to be handed
+	// to it. Nil refuses none. Never recorded.
+	Unless func(RunSteer) bool
 }
 
 // Validate is the whole contract of an ask, every fault at once (ADR-0059),
@@ -273,11 +278,13 @@ const (
 	// nothing can park on the ask: the job ended, was stopped, or was
 	// replaced.
 	AskNotRunning AskOutcome = "not_running"
+	// AskMailWaits is an ask the job's mail refuses ([Ask.Unless]).
+	AskMailWaits AskOutcome = "mail_waits"
 )
 
 // Valid reports whether o is an outcome this build knows.
 func (o AskOutcome) Valid() bool {
-	return o == AskRecorded || o == AskAlreadyAsked || o == AskNotRunning
+	return o == AskRecorded || o == AskAlreadyAsked || o == AskNotRunning || o == AskMailWaits
 }
 
 // asked reports whether the job the row holds asked a question: the one fact

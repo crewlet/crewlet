@@ -399,8 +399,16 @@ func TestACloseAsksForAnAnswerOnlyOfWhomOneIsTakenFrom(t *testing.T) {
 			}
 			m, desk := *called.Meet, newMeetDesk(r.e)
 			turn, job := r.deskTurn(t, closer)
-			if _, err := desk.Close(t.Context(), turn, job, m.ID, "ship on Friday", 0); err != nil {
-				t.Fatalf("Close: %v", err)
+			heldUp := func() bool {
+				got, err := desk.Close(t.Context(), turn, job, m.ID, "ship on Friday", 0)
+				if err != nil {
+					t.Fatalf("Close: %v", err)
+				}
+				return got.Unread != nil
+			}
+			// lead-two has not read what it was called with, which holds up one close.
+			if held := heldUp(); held != (closer == "lead-two") || held && heldUp() {
+				t.Fatalf("%s's close was held up %v, or twice; want lead-two's, once", closer, held)
 			}
 			final := r.meetOf(t, m.ID)
 			for run, key := range inMeet {

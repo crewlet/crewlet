@@ -1,0 +1,20 @@
+Claude Code 2.1.358, run by the engine's own script in a direct box against a stand-in model that
+states its own token counts, with the two flags that open the memory extraction set in the box's
+flag cache (tengu_passport_quail, tengu_slate_thimble) and two notes in the memory directory.
+
+  first.stream.jsonl       a new session's run: 6 steps, then an extraction of 3 requests
+  continued.stream.jsonl   the next run of the same session, asked the same
+  subagents.stream.jsonl   a run whose main agent made 12 steps and its two sub-agents 10, then an
+                           extraction of 3 requests
+
+What the stand-in was asked, in input and output tokens:
+
+  first       546045  135
+  continued   546126  216
+  subagents   930325  575
+
+A third run of the session, and one after a run of the session that was killed outright, were
+charged what the stand-in was asked too.
+
+Kept of each stream: the opening line, the assistant lines, the result and the line of the
+session's saved totals the script adds, each cut to the keys read here, the session ids replaced.

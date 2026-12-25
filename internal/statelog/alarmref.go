@@ -287,7 +287,7 @@ var alarmMeaning = map[Kind]string{
 		"part (`cut`, counted as a lower bound). " + types.SpendUnreadWords +
 		" It names how many of each kind and the newest one's seat, harness release and reason, and clears " +
 		spoken(SpendUnreadWindow) + " after the newest.",
-	KindReadingCountsOver: "The step or request counts of this node's capped runs, each kept while its run " +
+	KindReadingCountsOver: "The step counts of this node's capped runs, each kept while its run " +
 		"works, hold more than the budget the node sizes for its readings of its runs. It names " +
 		"how many, what they hold and the budget, and clears once they fit.",
 	KindStreamCopyShort: "This node's embedded broker has held fewer messages of a stream than " +
