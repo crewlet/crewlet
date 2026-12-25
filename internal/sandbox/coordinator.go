@@ -4174,13 +4174,15 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 	ctx := adm.ctx
 	// WHAT THIS ATTEMPT SAYS OF A WAIT FOR THE OPERATOR: a failure only an
 	// operator clears counts the run in [Coordinator.ResumesBlocked] once its
-	// hand-back lands; every other outcome takes it out as the attempt returns.
+	// hand-back lands; every other outcome takes it out, before the claim goes back
+	// or, where it doesn't, as the attempt returns ([Coordinator.unblock]).
 	blockedOn := ""
-	defer func() {
+	unblock := sync.OnceFunc(func() {
 		if blockedOn == "" {
-			c.unblock(run.TurnID)
+			c.unblock(run)
 		}
-	}()
+	})
+	defer unblock()
 	if len(run.ExecuteState) == 0 {
 		// No parked turn to resume, so the run cannot be judged. Unreachable
 		// through any live path ([StatusLaunching] until the parked state is
@@ -4385,6 +4387,7 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 		// uncharged.
 		var held *HeldError
 		if errors.As(err, &held) && !resumedFromWait(run) {
+			unblock()
 			return c.holdResume(ctx, run, trigger, held.Refusal, failure{}, seen)
 		}
 		// Un-claim so a retry can win the flip again, else the redelivered
@@ -4413,6 +4416,7 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 			blockedOn = c.blockedBy(run, err)
 			failed.blocked = blockedOn
 		}
+		unblock()
 		// A FAILURE IS COUNTED AND BOUNDED; a wait is not, nor a node's own
 		// failure or one another node can get past ([Coordinator.resumeGivenUp]).
 		// A completion's only, for the deadline's reason.
