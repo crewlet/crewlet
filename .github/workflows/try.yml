@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/statelog ./internal/chatlet'
-          - 'suite ./internal/engine'
+          - 'stress TestAPeerLostAfterEvictingTheNodeItLeftIsEvictedFromANodeStartedEmpty 24 12'
+          - 'stress TestAPeerLostAfterEvictingTheNodeItLeftIsEvictedFromANodeStartedEmpty 24 12 node-d.to.have.read'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 686579333c21135cf3620259ce3c9cb2b71c1715
+          ref: a5742b43cc35e196a37166bf5a5d36346a993a0c
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
