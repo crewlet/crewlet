@@ -55,6 +55,7 @@ function refusalWords(refusal: ConfigRefusal, name: string): string {
     case "starting":
       return "This node is still starting and stored nothing. Save again in a moment.";
     case "engine_failed":
+    case "engine_stopped":
       return `${notServingSentence(refusal)} Save again once it runs, or on another node.`;
     case "unavailable":
       return refusal.detail;

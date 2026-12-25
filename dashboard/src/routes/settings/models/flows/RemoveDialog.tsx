@@ -439,6 +439,7 @@ function refusalWords(
     case "draining":
     case "starting":
     case "engine_failed":
+    case "engine_stopped":
       return notServingSentence(refusal);
     case "unavailable":
       // CERTAIN, like a drain's: the engine refused before writing, and a wait clears it.

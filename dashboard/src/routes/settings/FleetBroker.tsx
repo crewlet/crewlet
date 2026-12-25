@@ -35,8 +35,8 @@
  * MEMBER (or does not say), or is away and comes back, is refused unless forced
  * — a running member removed from the group rejoins it as a voter at its next
  * restart — so for one the dialog asks for that separately, and says why. A
- * node alive as a leaf or a client under a voter's name needs no force: its
- * broker never rejoins.
+ * node alive as a leaf or a client under a voter's name needs no force, since its
+ * broker never rejoins, and neither does one that somebody stopped.
  */
 
 import { useState } from "react";
@@ -77,7 +77,7 @@ import type {
 import { fmtDuration } from "~/lib/format.ts";
 import { engineWords } from "~/lib/refusal.ts";
 import { ROLE_LABELS } from "~/lib/listNouns.ts";
-import { awayWord } from "~/lib/nodeAway.ts";
+import { awayWord, isStopped } from "~/lib/nodeAway.ts";
 import type { AwayNode } from "~/contract/fleet.ts";
 
 /** One row of the panel: a live node, a voter no live node is, or both. */
@@ -91,7 +91,7 @@ export interface BrokerRow {
   peer: string;
   /** What the node advertises, or undefined for a voter no live node is. */
   kind?: string;
-  /** What that voter's node is doing, for one that takes no work and comes back. */
+  /** What that voter's node is doing, for one that comes back, or that somebody stopped. */
   away?: AwayNode;
   roles?: string[] | null;
   /** How the group counts it, or undefined for a node it does not. */
@@ -116,8 +116,9 @@ export function brokerRows(answer: FleetBrokerAnswer): BrokerRow[] {
   }
   for (const a of answer.away) {
     const row = rows.get(a.peer);
-    // ONE THAT WAS TO BE BACK BY NOW is a voter like any other that nothing is.
-    if (!row || row.kind || a.overdue) continue;
+    // ONE THAT WAS TO BE BACK BY NOW is a voter like any other that nothing is. A stopped
+    // one is what it is whether or not anything answers for it.
+    if (!row || row.kind || (a.overdue && !isStopped(a))) continue;
     row.node = a.node;
     row.away = a;
   }
@@ -260,12 +261,15 @@ export function BrokerMembership({
   const live = new Set((answer.nodes ?? []).map((n) => n.node));
   // WHETHER A REMOVAL NEEDS FORCE is the engine's rule, read off the same
   // rows: the voter's node is live AS A MEMBER, does not say what its broker
-  // is, or is away. A leaf or a client under its name never rejoins the group.
+  // is, or is away and wasn't stopped. A leaf or a client under its name never
+  // rejoins the group.
   const needsForce = (t: RemovalTarget) =>
     rows.some(
       (r) =>
         (r.peer === t.peer || (t.node !== "" && r.node === t.node)) &&
-        (r.kind === "member" || r.kind === "unknown" || r.away !== undefined),
+        (r.kind === "member" ||
+          r.kind === "unknown" ||
+          (r.away !== undefined && !isStopped(r.away))),
     );
   return (
     <Card padding="none">
@@ -440,9 +444,9 @@ export function removedWords(answer: BrokerRemoved): { title: string; message: s
  * nobody can name — by its peer id, which is then what is typed.
  *
  * `live` is whether this screen saw the voter's node holding a presence lease
- * as a member (or not saying), or away: the engine refuses such a node unless
- * forced, so the dialog asks for that too rather than sending a request it
- * knows will be refused.
+ * as a member (or not saying), or on its way back: the engine refuses such a
+ * node unless forced, so the dialog asks for that too rather than sending a
+ * request it knows will be refused.
  */
 export function BrokerRemoveDialog({
   node,

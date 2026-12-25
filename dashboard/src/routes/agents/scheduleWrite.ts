@@ -422,6 +422,7 @@ export function scheduleRefusalWords(
     case "draining":
     case "starting":
     case "engine_failed":
+    case "engine_stopped":
       return { message: notServingSentence(refusal), reload: false };
     case "unavailable":
       return { message: refusal.detail, reload: false };
