@@ -61,7 +61,9 @@ const (
 // would take a second of [queue.MaxAside]'s places and reach a handler too, and
 // its return would reschedule the newer under its handler. LOCKED IN THIS ORDER,
 // aside, then what is owed, then a mailbox, wherever two are held.
-func (a *attachment) supersede(d delivery) {
+//
+// It answers the wait this attachment had handed the message back on, zero for none.
+func (a *attachment) supersede(d delivery) (wait sharedWait) {
 	a.asideMu.Lock()
 	defer a.asideMu.Unlock()
 	a.aside = slices.DeleteFunc(a.aside, func(held asideDelivery) bool { return d.sameMessage(held.delivery) })
@@ -73,11 +75,13 @@ func (a *attachment) supersede(d delivery) {
 	a.returned = slices.DeleteFunc(a.returned, func(r returnedMail) bool {
 		again := d.sameMessage(delivery{seq: r.seq})
 		if again {
+			wait = r.wait
 			r.msg.CameAgain()
 			a.cameLate(r, d.msg)
 		}
 		return again
 	})
+	return wait
 }
 
 // setAside keeps items aside under key ([queue.OutcomeAside]). A Readmit of

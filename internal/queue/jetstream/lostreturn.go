@@ -30,6 +30,8 @@ type returnedMail struct {
 	// repeat, for a message the broker holds no more.
 	patience time.Duration
 	repeated bool
+	// wait is the one it was handed back on with its failed batch, zero for its own.
+	wait sharedWait
 	// never is one the broker gave out and this node was never handed.
 	never bool
 }
@@ -38,8 +40,9 @@ type returnedMail struct {
 // way at a broker that took it: the hand-back's own way there, and the broker's timer.
 const returnLate = 2 * time.Second
 
-// awaitLocked remembers msg, handed back now to be due after delay; under spacedMu.
-func (a *attachment) awaitLocked(msg mail, delay time.Duration) {
+// awaitLocked remembers msg, handed back now to be due after delay, on wait where that
+// is its batch's; under spacedMu.
+func (a *attachment) awaitLocked(msg mail, delay time.Duration, wait sharedWait) {
 	md, err := msg.Metadata()
 	if a.lane == nil || err != nil {
 		return
@@ -47,7 +50,7 @@ func (a *attachment) awaitLocked(msg mail, delay time.Duration) {
 	now := time.Now()
 	a.returned = slices.DeleteFunc(a.returned, func(r returnedMail) bool { return r.seq == md.Sequence.Stream })
 	a.returned = append(a.returned, returnedMail{msg: msg, seq: md.Sequence.Stream, consumer: md.Consumer,
-		due: now.Add(delay), until: now.Add(a.q.ackWait()), patience: returnLate})
+		due: now.Add(delay), until: now.Add(a.q.ackWait()), patience: returnLate, wait: wait})
 }
 
 // awaitsLocked reports whether the message at seq is remembered; under spacedMu.

@@ -8,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 )
 
 // runFailedBatches covers what a partition that fails comes back as: ONE TURN,
@@ -45,14 +48,16 @@ func (s *suite) runFailedBatches(t *testing.T) {
 		// Eight turns' worth of an outage, then an end to it: the partition is
 		// whole each time but for those tried alone, three at its third failure
 		// and one at its fourth.
+		// ON A SEAT'S INBOX, whose node knows what it handed back and waits for it: any
+		// other topic is one turn only as far as the broker hands it out at once.
 		// Mutation: space each message's return by a draw of its own, and the
 		// second failure is already several turns.
-		q := s.start(ctx, t)
+		q, topic := s.start(ctx, t), topics.AgentInbox(uuid.New())
 		all := []string{"a", "b", "c", "d", "e", "f"}
-		queueBacklog(ctx, t, q, "topic.whole", "g", batchOf(all...)...)
+		queueBacklog(ctx, t, q, topic, "g", batchOf(all...)...)
 		batches := newBatchJournal()
 		turns := 0 // one consume loop runs the handler
-		subscribeBatch(ctx, t, q, "topic.whole", "g",
+		subscribeBatch(ctx, t, q, topic, "g",
 			func(_ context.Context, evs []*events.Event) queue.Result {
 				batches.record(evs)
 				if turns++; turns <= 8 {
@@ -119,13 +124,14 @@ func (s *suite) runFailedBatches(t *testing.T) {
 		t.Parallel()
 		// Eight turns fail whatever they hold, c every one. The round after, the
 		// batch fails for c alone, and e, never tried yet, is the first tried.
+		// On a seat's inbox, as above.
 		// Mutation: remember what a trial left untried as tried, and the batch
 		// fails whole until the end of its budget.
-		q := s.start(ctx, t)
-		queueBacklog(ctx, t, q, "topic.outage", "g", batchOf("a", "b", "c", "d", "e")...)
+		q, topic := s.start(ctx, t), topics.AgentInbox(uuid.New())
+		queueBacklog(ctx, t, q, topic, "g", batchOf("a", "b", "c", "d", "e")...)
 		batches := newBatchJournal()
 		turns := 0 // one consume loop runs the handler
-		subscribeBatch(ctx, t, q, "topic.outage", "g",
+		subscribeBatch(ctx, t, q, topic, "g",
 			func(_ context.Context, evs []*events.Event) queue.Result {
 				batches.record(evs)
 				if turns++; turns <= 8 || slices.Contains(labelsOf(evs), "c") {
@@ -241,9 +247,11 @@ func (s *suite) runFailedBatches(t *testing.T) {
 		})
 	})
 
-	t.Run("a_failed_partition_stays_one_turn_on_the_seats_next_holder", func(t *testing.T) {
+	t.Run("a_failed_partition_reaches_the_seats_next_holder_whole", func(t *testing.T) {
 		t.Parallel()
-		// Mutation: keep the wait in the consumer that drew it.
+		// WHOLE, NOT IN ONE TURN: the next holder doesn't know what failed together, so
+		// how many turns they are is how far apart the broker hands them out.
+		// Mutation: settle a message as its return is owed.
 		peer := s.needPeer(t)
 		q := s.start(ctx, t)
 		p := peer(t, q)
@@ -268,6 +276,14 @@ func (s *suite) runFailedBatches(t *testing.T) {
 		}
 		after := newBatchJournal()
 		subscribeBatch(ctx, t, p, "topic.moves", "g", recordingBatchHandler(after), queue.DefaultBatchOptions())
-		after.awaitSizes(t, "the next holder's one turn", 4)
+		var got []string
+		after.await(t, "each of the batch to reach the next holder", func(all [][]string) bool {
+			got = slices.Concat(all...)
+			return len(got) >= 4
+		})
+		slices.Sort(got)
+		if want := []string{"a", "b", "c", "d"}; !slices.Equal(got, want) {
+			t.Errorf("the next holder was given %v, want %v", got, want)
+		}
 	})
 }
