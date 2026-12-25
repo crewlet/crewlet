@@ -1,7 +1,6 @@
 package harnessprofile
 
 import (
-	"bytes"
 	"maps"
 	"slices"
 	"strings"
@@ -26,44 +25,76 @@ func (r AddressRule) Knowing(by Launched, between *AddressNames) Launched {
 		}
 	}
 	if len(by.astray) > 0 {
+		// WHAT ANOTHER THAT GOES CARRIES IS GONE TOO, so a line that names one stays.
+		by.also = maps.Clone(known.also)
+		maps.DeleteFunc(by.also, func(name string, _ []string) bool { return slices.Contains(by.astray, name) })
 		known = r.learnt(by, between)
 		between.place(known)
 	}
 	return known
 }
 
-// learnt is by with what each variable carries. A key a route is signed in by stands for
-// itself alone, two of one value too, until a login's file sets it.
+// learnt is by with what each variable carries, and past each key of by's that a login's
+// file or the box's login shell sets to something else: ONLY WHERE EVERY READING OF THE
+// FILE SAYS SO ([setTo]). One that goes past may make another do so.
 func (r AddressRule) learnt(by Launched, between *AddressNames) Launched {
+	between.settle(by)
+	by.past = nil
+	for _, key := range by.Keys {
+		if _, changed := between.Own[key]; changed && !between.over[key].sure {
+			by.past = append(by.past, key)
+		}
+	}
+	for keys := by.Keys; ; {
+		by.Keys = slices.DeleteFunc(slices.Clone(keys), func(key string) bool { return slices.Contains(by.past, key) })
+		r.learn(&by, between)
+		past := len(by.past)
+		for _, key := range by.Keys {
+			if end := between.over[key]; end.sure && !slices.ContainsFunc(end.values, func(value string) bool {
+				return slices.Contains(by.loadedIn(value), key)
+			}) {
+				by.past = append(by.past, key)
+			}
+		}
+		if len(by.past) == past {
+			return by
+		}
+	}
+}
+
+// learn has by know what each variable carries. A key a route is signed in by stands for
+// itself alone, two of one value too, until a login's file sets it to another.
+func (r AddressRule) learn(by *Launched, between *AddressNames) {
 	by.also = map[string][]string{}
 	learn := func(name, value string) bool {
-		if slices.Contains(by.Keys, name) && len(r.routesOf(name)) > 0 {
+		held := by.keysIn(value)
+		if _, set := between.over[name]; slices.Contains(by.Keys, name) && len(r.routesOf(name)) > 0 &&
+			(!set || slices.Contains(held, name)) {
 			return false
 		}
-		keys := slices.DeleteFunc(by.keysIn(value), func(key string) bool { return slices.Contains(by.also[name], key) })
+		keys := slices.DeleteFunc(held, func(key string) bool { return slices.Contains(by.also[name], key) })
 		by.also[name] = append(by.also[name], keys...)
 		return len(keys) > 0
 	}
 	for name, value := range by.Env {
-		learn(name, value)
+		if _, changed := between.Own[name]; !changed && !between.over[name].sure {
+			learn(name, value)
+		}
 	}
 	for more := true; more; {
 		more = false
 		for name, values := range between.sets {
 			for _, value := range values {
-				more = !slices.Contains(by.astray, name) && learn(name, value) || more
+				more = !by.isAstray(envSet{name: name, values: []string{value}}) && learn(name, value) || more
 			}
 		}
 	}
-	by.past = nil
-	for _, key := range by.Keys {
-		value, set := between.over[key]
-		if held := by.keysIn(value); set && !slices.Contains(held, key) && !slices.Contains(by.astray, key) {
-			by.also[key], by.past = held, append(by.past, key)
-		}
-	}
-	by.Keys = slices.DeleteFunc(slices.Clone(by.Keys), func(key string) bool { return slices.Contains(by.past, key) })
-	return by
+}
+
+// isAstray reports whether set is a line that goes for the key it gives another provider
+// ([AddressRule.Knowing]).
+func (l Launched) isAstray(set envSet) bool {
+	return slices.Contains(l.astray, set.name) && slices.ContainsFunc(set.values, func(value string) bool { return len(l.keysIn(value)) > 0 })
 }
 
 // Overridden is each variable that says where the calls of a route go that by brings a key
@@ -99,26 +130,6 @@ func (l Launched) lent() []string {
 	})
 }
 
-// overriding is what content, a login's file read over the environment, sets each variable
-// to at last: an empty value too, and one the engine's reader refuses as it stands there.
-func overriding(content []byte) map[string]string {
-	lines, err := linesOf(content)
-	if err != nil {
-		return nil
-	}
-	set := map[string]string{}
-	for _, line := range lines {
-		if line.name == "" {
-			continue
-		}
-		if set[line.name] = line.valueText(); line.set && set[line.name] == "" {
-			_, value, _ := bytes.Cut(line.text, []byte("="))
-			set[line.name] = strings.TrimSpace(string(value))
-		}
-	}
-	return set
-}
-
 // strays reports whether the harness may call another provider that variable, which carries
 // a key of by's, signs in anywhere but at the address that key itself was configured with:
 // at an address the files or the environment name for it, or at its own where the settings
@@ -135,7 +146,7 @@ func (n *AddressNames) strays(r AddressRule, variable string, by Launched) bool 
 	for _, route := range r.Routes {
 		if others(route) && slices.ContainsFunc(route.addresses(), func(name string) bool {
 			at := n.sets[name]
-			if _, over := n.over[name]; !over && by.Env[name] != "" {
+			if !n.over[name].sure && by.Env[name] != "" {
 				at = append(slices.Clone(at), by.Env[name])
 			}
 			return !every(at, home)

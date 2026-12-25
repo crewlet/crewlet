@@ -429,10 +429,10 @@ func TestASettingThatLeavesTheProviderToTheHarnessGoes(t *testing.T) {
 		content, want string
 		names         string
 	}{
-		{rules[0], "model:\n  provider: auto # any\n  default: m\n", "model:\n  " + commentMark + "provider: auto # any\n  default: m\n", "model.provider"},
-		{rules[0], "provider: AUTO\nmodel: m\n", commentMark + "provider: AUTO\nmodel: m\n", "provider"},
-		{rules[0], "HERMES_INFERENCE_PROVIDER: auto\n", commentMark + "HERMES_INFERENCE_PROVIDER: auto\n", "HERMES_INFERENCE_PROVIDER"},
-		{rules[2], "X=1\nHERMES_INFERENCE_PROVIDER=auto\n", "X=1\n" + commentMark + "HERMES_INFERENCE_PROVIDER=auto\n", "HERMES_INFERENCE_PROVIDER"},
+		{rules[0], "model:\n  provider: auto # any\n  default: m\n", "model:\n  " + markOf(whyOpen) + "provider: auto # any\n  default: m\n", "model.provider"},
+		{rules[0], "provider: AUTO\nmodel: m\n", markOf(whyOpen) + "provider: AUTO\nmodel: m\n", "provider"},
+		{rules[0], "HERMES_INFERENCE_PROVIDER: auto\n", markOf(whyOpen) + "HERMES_INFERENCE_PROVIDER: auto\n", "HERMES_INFERENCE_PROVIDER"},
+		{rules[2], "X=1\nHERMES_INFERENCE_PROVIDER=auto\n", "X=1\n" + markOf(whyOpen) + "HERMES_INFERENCE_PROVIDER=auto\n", "HERMES_INFERENCE_PROVIDER"},
 		{rules[2], "HERMES_INFERENCE_PROVIDER=xai\n", "HERMES_INFERENCE_PROVIDER=xai\n", ""},
 		{rules[0], "model: {provider: xai}\nauxiliary: {vision: {provider: auto}}\n", "model: {provider: xai}\nauxiliary: {vision: {provider: auto}}\n", ""},
 	} {

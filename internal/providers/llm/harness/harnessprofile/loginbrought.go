@@ -222,46 +222,42 @@ func (r FileRule) KeyValues(content []byte, keys []string) (map[string]string, e
 	return values, nil
 }
 
-// Variables is each variable content, a copy of a `.env` file, sets, with what to, none
-// for any other file.
-func (r FileRule) Variables(content []byte) map[string][]string {
-	if !r.dotenv() {
-		return nil
-	}
-	return variablesOf(content)
-}
-
 // LessAddresses is content, a copy of a `.env` file, with each address there of a
 // key of keys, which a launch hands its run beside the file, commented out
 // ([commentedOut]), and their names sorted; content itself for none. One that own
 // names is the launch's own and stays, as does one of a key the file holds a value
-// of: the two are one sign-in, and the file's. LINE BY LINE, never decoded: the file
-// is not the engine's, so one [envfile.ReadFile] refuses loses the address too, and
-// every other line stays as it is.
+// of: the two are one sign-in, and the file's. AS THE HARNESS READS IT ([readEnv]), never
+// decoded: the file is not the engine's, so one [envfile.ReadFile] refuses loses the
+// address too, and every other line stays as it is.
 func (r FileRule) LessAddresses(content []byte, keys, own []string) (rest []byte, names []string, err error) {
 	if len(r.Addresses) == 0 {
 		return content, nil, nil
 	}
-	lines, err := linesOf(content)
+	read, err := readEnv(content)
 	if err != nil {
 		return nil, nil, err
 	}
-	held := map[string]any{}
-	for _, line := range lines {
-		if line.set {
-			held[line.name] = cmp.Or(line.valueText(), unread)
+	read = read.resolve(noEnv, true, noneGone)
+	// A bare name takes back no value above it: that line goes too ([AddressNames.findUnalike]).
+	ends, held := read.ends(func(set envSet) bool { return set.bare }), map[string]any{}
+	for name, end := range ends {
+		if end.sure && every(end.values, func(value string) bool { return strings.TrimSpace(value) != "" }) {
+			held[name] = end.values[0]
 		}
 	}
 	brought := setOf(slices.DeleteFunc(slices.Clone(keys), func(key string) bool { return held[key] != nil }))
-	rest, names = lessLines(content, lines, func(line envLine) bool {
-		return !slices.Contains(own, line.name) && r.goesWith(line.name, brought, held)
+	rest, taken := read.less(content, func(set envSet) string {
+		if !set.bare && !slices.Contains(own, set.name) && slices.ContainsFunc(ends[set.name].values, func(value string) bool {
+			beside := maps.Clone(held)
+			beside[set.name] = value
+			return r.goesWith(set.name, brought, beside)
+		}) {
+			return whyAddress
+		}
+		return ""
 	})
-	return rest, names, nil
+	return rest, taken.Settings(), nil
 }
-
-// unread stands for a value the engine's reader does not find, as beside a quoted name:
-// as an address, any host.
-const unread = "?"
 
 // linesOf is content, a copy of a `.env` file, by its lines. ONE IN ANOTHER ENCODING IS
 // REFUSED, since a harness may put it right before it reads it and no name here is found.
@@ -272,32 +268,50 @@ func linesOf(content []byte) ([]envLine, error) {
 	return envLines(content), nil
 }
 
-// lessLines is content with each of its lines that assigns a variable and out answers for
-// commented out, saying none twice, and the variables' names sorted; content for none.
-func lessLines(content []byte, lines []envLine, out func(envLine) bool) (rest []byte, names []string) {
-	said := map[string]bool{}
-	for _, line := range lines {
-		if line.name == "" || !out(line) {
-			if note := string(bytes.TrimRight(line.text, "\r\n")); strings.HasPrefix(note, commentMark) {
-				if said[note] {
-					continue
-				}
-				said[note] = true
-			}
-			rest = append(rest, line.text...)
-			continue
-		}
-		names = append(names, line.name)
-		if note := line.note(); !said[note] {
-			said[note] = true
-			rest = append(append(rest, note...), line.ending()...)
+// less is content with each line commented out of an assignment that why
+// gives a reason for, saying none twice, and taken each variable; content for none. OF ONE
+// ALONE its line goes, and the value around it keeps the comment.
+func (f readings) less(content []byte, why func(envSet) string) (rest []byte, taken AllTakenOut) {
+	goes, whys := map[int]int{}, map[int]string{} // To the line after the last of each, by its first.
+	for _, set := range f.sets {
+		if says := why(set); says != "" {
+			goes[set.from] = max(goes[set.from], set.to)
+			whys[set.from] = cmp.Or(whys[set.from], says)
+			taken = append(taken, TakenOut{Setting: set.name, Why: says})
 		}
 	}
-	if names == nil {
+	if taken == nil {
 		return content, nil
 	}
-	slices.Sort(names)
-	return rest, slices.Compact(names)
+	said := func(notes string) bool {
+		return strings.Contains("\n"+plainEnds(content), "\n"+notes) || strings.Contains("\n"+plainEnds(rest), "\n"+notes)
+	}
+	for i := 0; i < len(f.lines); {
+		to := goes[i]
+		if to == 0 {
+			rest = append(rest, f.lines[i].text...)
+			i++
+			continue
+		}
+		var notes []byte
+		for says := ""; i < to; i++ {
+			says = cmp.Or(whys[i], says)
+			if to = max(to, goes[i]); len(bytes.TrimSpace(f.lines[i].text)) > 0 {
+				notes = append(notes, f.lines[i].note(says)...)
+			}
+			notes = append(notes, f.lines[i].ending()...)
+		}
+		if !said(plainEnds(notes)) {
+			rest = append(rest, notes...)
+		}
+	}
+	return rest, taken.sorted()
+}
+
+// plainEnds is text with "\n" at the end of each line, the last one too.
+func plainEnds(text []byte) string {
+	plain := strings.ReplaceAll(strings.ReplaceAll(string(text), "\r\n", "\n"), "\r", "\n")
+	return strings.TrimSuffix(plain, "\n") + "\n"
 }
 
 // names reports whether name is an address or endpoint of any key's.
@@ -383,10 +397,6 @@ func digestOf(value any) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// commentMark opens a line Crewlet commented out of a `.env` file. NEVER DELETED: the
-// file may be a person's own, kept behind a link, and the setting theirs to restore.
-const commentMark = "# Commented out by Crewlet, as a run signs in at its entry's address: "
-
 // commentedOut is each line of content that commentMark opens, then each that out
 // picks, commented out, every one once; and the names out picked, sorted.
 func commentedOut(content []byte, out func(envLine) bool) (notes []byte, names []string) {
@@ -395,7 +405,7 @@ func commentedOut(content []byte, out func(envLine) bool) (notes []byte, names [
 		if text := string(bytes.TrimRight(line.text, "\r\n")); strings.HasPrefix(text, commentMark) {
 			kept = append(kept, text)
 		} else if line.name != "" && out(line) {
-			made, names = append(made, line.note()), append(names, line.name)
+			made, names = append(made, line.note(whyAddress)), append(names, line.name)
 		}
 	}
 	said := map[string]bool{}
@@ -420,17 +430,16 @@ func withNotes(content, notes []byte) []byte {
 	return append(content, notes...)
 }
 
-// envLine is one line of a `.env` file with its ending: the variable it assigns, ""
-// for none, and whether to a value.
+// envLine is one line of a `.env` file with its ending, and the variable it assigns by
+// itself, "" for none.
 type envLine struct {
 	text []byte
 	name string
-	set  bool
 }
 
-// note is the line commented out, without its ending.
-func (l envLine) note() string {
-	return commentMark + strings.TrimSpace(strings.TrimPrefix(string(l.text), "\ufeff"))
+// note is the line commented out for why, without its ending.
+func (l envLine) note(why string) string {
+	return markOf(why) + strings.TrimSpace(strings.TrimPrefix(string(l.text), "\ufeff"))
 }
 
 // value is what the line assigns, "" where the engine's reader refuses it.
@@ -454,7 +463,7 @@ func (l envLine) ending() []byte { return l.text[len(bytes.TrimRight(l.text, "\r
 // reader takes it: exported or not, its name quoted or not. BUILT AT FIRST USE:
 // every start of the binary, a hook's included, pays for what a package builds.
 var envAssignment = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^(?:\x{FEFF})?\s*(?:export\s+)?'?([^\s='#]+)'?\s*=\s*(.*)`)
+	return regexp.MustCompile(`^(?:\x{FEFF})?\s*(?:export\s+)?'?([^\s='#]+)'?\s*=`)
 })
 
 // envLines is content line by line, each ended by "\n", "\r" or both.
@@ -470,9 +479,7 @@ func envLines(content []byte) []envLine {
 		}
 		line := envLine{text: content[:end]}
 		if m := envAssignment().FindSubmatch(bytes.TrimRight(line.text, "\r\n")); m != nil {
-			value := strings.TrimSpace(string(m[2]))
 			line.name = string(m[1])
-			line.set = value != "" && value != `''` && value != `""` && !strings.HasPrefix(value, "#")
 		}
 		lines, content = append(lines, line), content[end:]
 	}

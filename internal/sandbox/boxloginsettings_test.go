@@ -192,7 +192,7 @@ func TestAStepRunAgainInAKeptBoxDoesNotMoveItsLogin(t *testing.T) {
 	t.Parallel()
 	const (
 		steps = "OPENAI_BASE_URL=https://step.example.com\nGEMINI_API_KEY=own\nGEMINI_BASE_URL=https://own.example.com\n"
-		note  = "# Commented out by Crewlet, as a run signs in at its entry's address: OPENAI_BASE_URL=https://step.example.com"
+		note  = "# Commented out by Crewlet (a run signs in at the address of its entry: set it there and take this mark away): OPENAI_BASE_URL=https://step.example.com"
 	)
 	local := newDirect(t)
 	b := newEnvBox(t, local, "OPENAI_API_KEY=key-a\nOPENAI_BASE_URL=https://a.example.com\n")

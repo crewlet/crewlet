@@ -13,7 +13,8 @@ import (
 func lessAlone(rule AddressRule, content []byte, by Launched) ([]byte, []string, error) {
 	var between AddressNames
 	between.Gather([]AddressRule{rule}, [][]byte{content}, by)
-	return rule.LessAddress(content, by, &between)
+	rest, taken, err := rule.LessAddress(content, by, &between)
+	return rest, taken.Settings(), err
 }
 
 func settingAt(doc map[string]any, path ...string) string {
@@ -40,7 +41,7 @@ func TestASettingsFileNamesNoOtherAddressForAKeyOfTheLaunchs(t *testing.T) {
 	}
 	rule := p.AddressRules()[0]
 	const url = "https://step.example.com/v1"
-	const note = commentMark + "base_url: " + url
+	note := markOf(whyAddress) + "base_url: " + url
 	model := func(lines string) string { return "# mine\nmodel:\n" + lines + "agent:\n  x: [1, 2]  # kept\n" }
 	keys := func(names ...string) Launched { return Launched{Keys: names} }
 	for name, tc := range map[string]struct {
@@ -66,13 +67,13 @@ func TestASettingsFileNamesNoOtherAddressForAKeyOfTheLaunchs(t *testing.T) {
 		"a flow mapping": {keys("ANTHROPIC_API_KEY"), "model: {provider: anthropic, base_url: \"" + url + "\"}\nx: 1\n",
 			"model:\n  provider: anthropic\n  " + note + "\n  base_url: \"\"\nx: 1\n"},
 		"no provider, a host named for the key": {keys("X_AI_API_KEY"), model("  default: m\n  base_url: https://X-AI.example:8443/v1\n"),
-			model("  default: m\n  " + commentMark + "base_url: https://X-AI.example:8443/v1\n")},
+			model("  default: m\n  " + markOf(whyAddress) + "base_url: https://X-AI.example:8443/v1\n")},
 		"the only setting": {keys("STEP_API_KEY"), "model:\n  base_url: " + url + "\nx: 1\n",
 			"model:\n  " + note + "\n  base_url: \"\"\nx: 1\n"},
 		"custom, a host named for the key": {keys("GROQ_API_KEY"), model("  provider: custom\n  base_url: api.groq.example\n"),
-			model("  provider: custom\n  " + commentMark + "base_url: api.groq.example\n")},
+			model("  provider: custom\n  " + markOf(whyAddress) + "base_url: api.groq.example\n")},
 		"custom, a host nobody can read": {keys("OPENAI_API_KEY"), model("  provider: Custom\n  base_url: https://${WHERE}/v1\n"),
-			model("  provider: Custom\n  " + commentMark + "base_url: https://${WHERE}/v1\n")},
+			model("  provider: Custom\n  " + markOf(whyAddress) + "base_url: https://${WHERE}/v1\n")},
 		"custom, another host":           {by: keys("OPENAI_API_KEY"), file: model("  provider: custom\n  base_url: " + url + "\n")},
 		"a machine's own address":        {by: keys("OLLAMA_API_KEY"), file: model("  provider: custom\n  base_url: http://[::1]:11434/v1\n")},
 		"an endpoint of its own":         {by: keys("OPENAI_API_KEY"), file: model("  provider: custom:mine\n  base_url: " + url + "\n")},
@@ -251,7 +252,7 @@ func TestAFileOfVariablesNamesNoOtherAddressForAKeyOfTheLaunchs(t *testing.T) {
 			t.Errorf("%s: %v taken out, %v; want %q", name, names, err, tc.want)
 		}
 		for _, gone := range names {
-			if sets(rest, gone) || !strings.Contains(string(rest), commentMark+gone) {
+			if sets(rest, gone) || !strings.Contains(string(rest), markOf(whyAddress)+gone) {
 				t.Errorf("%s: %s is not commented out:\n%s", name, gone, rest)
 			}
 		}
@@ -265,7 +266,7 @@ func TestAFileOfVariablesNamesNoOtherAddressForAKeyOfTheLaunchs(t *testing.T) {
 // too, wherever the key comes from; one of a key the file holds itself is the file's.
 //
 // Mutations, each red: hold it to the keys that sign its route alone; read another host as
-// the key's; take it from the file's own key; read a value the reader does not find as another's; read a file in another encoding as empty.
+// the key's; take it from the file's own key; take a line that is no setting for the file's own key; read a file in another encoding as empty.
 func TestAnAddressWhoseHostIsNamedForAKeyIsThatKeys(t *testing.T) {
 	t.Parallel()
 	p, _ := Builtin("hermes")
@@ -276,7 +277,9 @@ func TestAnAddressWhoseHostIsNamedForAKeyIsThatKeys(t *testing.T) {
 		file string
 		out  bool
 	}{{named, true}, {other, false}, {own + named, false}, {"CUSTOM_BASE_URL=https://${X}/v1\n", true},
-		{"'CUSTOM_BASE_URL'=https://llm.example.com\n", true}} {
+		{"'CUSTOM_BASE_URL'=https://llm.example.com\n", false}, {"'CUSTOM_BASE_URL'=https://llm.deepseek.example\n", true},
+		{"NOTE=\"a\n" + own + "b\"\n" + named, true}, {"DEEPSEEK_API_KEY=\"own\" mine\n" + named, true},
+		{own + "NOTE='a\n" + named + "b'\n", false}, {"NOTE='a\n" + named + "b'\n", true}} {
 		_, names, err := rule.LessAddresses([]byte(tc.file), []string{"DEEPSEEK_API_KEY"}, nil)
 		if err != nil || (len(names) == 1) != tc.out {
 			t.Errorf("%q: %v taken out, %v; want one %v", tc.file, names, err, tc.out)
@@ -341,13 +344,13 @@ func TestAFileWrittenAnewKeepsWhatAPersonWrote(t *testing.T) {
 	const url = "https://step.example.com/v1"
 	for name, tc := range map[string]struct{ file, want string }{
 		"above and beside": {"auxiliary:\n  vision:\n    # our own proxy\n    base_url: " + url + " # since May\nmodel: {provider: anthropic}\n",
-			"auxiliary:\n  vision:\n    # our own proxy\n    " + commentMark + "base_url: " + url + "\n    base_url: \"\" # since May\nmodel: {provider: anthropic}\n"},
+			"auxiliary:\n  vision:\n    # our own proxy\n    " + markOf(whyAddress) + "base_url: " + url + "\n    base_url: \"\" # since May\nmodel: {provider: anthropic}\n"},
 		"beside a merge": {"base: &b\n  base_url: " + url + "\nmodel:\n  provider: anthropic\n  <<: *b # as above\n",
-			"base:\n  base_url: " + url + "\nmodel:\n  provider: anthropic\n  # as above\n  " + commentMark + "base_url: " + url + "\n  base_url: \"\"\n"},
+			"base:\n  base_url: " + url + "\nmodel:\n  provider: anthropic\n  # as above\n  " + markOf(whyAddress) + "base_url: " + url + "\n  base_url: \"\"\n"},
 		"beside an alias": {"x: &x {y: 1}\nz: *x # the same\nmodel: {provider: anthropic, base_url: \"" + url + "\"}\n",
-			"x: {y: 1}\nz: {y: 1} # the same\nmodel:\n  provider: anthropic\n  " + commentMark + "base_url: " + url + "\n  base_url: \"\"\n"},
+			"x: {y: 1}\nz: {y: 1} # the same\nmodel:\n  provider: anthropic\n  " + markOf(whyAddress) + "base_url: " + url + "\n  base_url: \"\"\n"},
 		"a list": {"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own\n    keys:\n      - own-1 # mine\n      - ${ANTHROPIC_API_KEY}\n",
-			"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own\n    " + commentMark + "keys:\n    #   - own-1 # mine\n    #   - ${ANTHROPIC_API_KEY}\n    keys: \"\"\n"},
+			"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own\n    " + markOf(whyKey) + "keys:\n    #   - own-1 # mine\n    #   - ${ANTHROPIC_API_KEY}\n    keys: \"\"\n"},
 	} {
 		by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}}
 		rest, names, err := lessAlone(p.AddressRules()[0], []byte(tc.file), by)
@@ -527,9 +530,9 @@ func TestAnAddressIsHeldWhereverTheFileNamesAProvider(t *testing.T) {
 		}
 		// On a line of its own, whatever the setting was in.
 		for _, out := range names {
-			note := commentMark + out[strings.LastIndex(out, ".")+1:] + ": "
+			setting := " and take this mark away): " + out[strings.LastIndex(out, ".")+1:] + ": "
 			if !slices.ContainsFunc(strings.Split(string(rest), "\n"), func(line string) bool {
-				return strings.HasPrefix(strings.TrimLeft(line, " -"), note)
+				return strings.HasPrefix(strings.TrimLeft(line, " -"), commentMark) && strings.Contains(line, setting)
 			}) {
 				t.Errorf("%s: that %s was taken out is not said:\n%s", name, out, rest)
 			}
@@ -613,7 +616,7 @@ func TestANameTheProfileDoesNotKnowIsTheHarnesssToSay(t *testing.T) {
 			t.Errorf("%s: asks for %q, want %q", name, asks, tc.asks)
 		}
 		_, names, err := rule.LessAddress(tc.file, by, &between)
-		if err != nil || strings.Join(names, ",") != tc.out {
+		if err != nil || strings.Join(names.Settings(), ",") != tc.out {
 			t.Errorf("%s: %v taken out, %v; want %q", name, names, err, tc.out)
 		}
 	}
@@ -622,8 +625,9 @@ func TestANameTheProfileDoesNotKnowIsTheHarnesssToSay(t *testing.T) {
 // A VENDOR'S ENTRY KEEPS THE ENDPOINT IT NAMES where a variable the endpoint names its key
 // by is set, by the run's environment or by another of the box's files.
 //
-// Mutations, each red: look at the environment alone; at the files alone; take an empty one
-// as set.
+// Mutations, each red: look at the environment alone; at the files alone; take an empty one,
+// blanks, or a reference to nothing as set; pass a default over; take what one release alone
+// reads as set.
 func TestAnEndpointsVariableIsSetByAnyOfTheLaunchs(t *testing.T) {
 	t.Parallel()
 	p, _ := Builtin("hermes")
@@ -637,6 +641,15 @@ func TestAnEndpointsVariableIsSetByAnyOfTheLaunchs(t *testing.T) {
 		"by the environment":    {env: "k", stays: true},
 		"by another file":       {beside: "OWN_KEY=k\n", stays: true},
 		"by the login's":        {login: "OWN_KEY=k\n", stays: true},
+		"by a default":          {login: "OWN_KEY=${UNSET:-k}\n", stays: true},
+		"by what one refers to": {env: "k", login: "OWN_KEY=${OWN_KEY}\n", stays: true},
+		"to blanks":             {login: "OWN_KEY=\" \"\n"},
+		"to blanks, in the run": {env: " "},
+		"to one nothing sets":   {login: "OWN_KEY=${UNSET}\n"},
+		"over the environment":  {env: "k", login: "OWN_KEY=\n"},
+		"to nothing by one":     {login: "OWN_KEY=k\nOWN_KEY\n"},
+		"within another value":  {login: "NOTE=\"a\nOWN_KEY=k\nb\"\n"},
+		"to itself":             {beside: "OWN_KEY=${OWN_KEY}\n"},
 		"to nothing, by a file": {beside: "OWN_KEY=\n"},
 		"in a comment":          {login: "# OWN_KEY=k\n"},
 	} {
@@ -649,10 +662,9 @@ func TestAnEndpointsVariableIsSetByAnyOfTheLaunchs(t *testing.T) {
 			}
 		}
 		contents[0] = file
-		between.Sets(p.FileRule(".env").Variables([]byte(tc.login)))
-		between.Gather(rules, contents, by)
+		between.Gather(append(rules, rules[0].OfLogin(".hermes/.env")), append(contents, []byte(tc.login)), by)
 		_, names, err := rules[0].LessAddress(file, by, &between)
-		if out := strings.Join(names, ","); err != nil || (out == "") != tc.stays || out != "" && out != "image_gen.openai.provider" {
+		if out := strings.Join(names.Settings(), ","); err != nil || (out == "") != tc.stays || out != "" && out != "image_gen.openai.provider" {
 			t.Errorf("%s: %q taken out, %v; want the reference kept %v", name, out, err, tc.stays)
 		}
 	}
@@ -692,7 +704,14 @@ func TestAVariableThatHoldsAKeyOfTheLaunchsIsThatKey(t *testing.T) {
 		"cut by a command":          {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: echo ${MY_KEY%x}"), out: "providers.mine.key_cmd"},
 		"a command's own variable":  {login: "MY_KEY=sk-launch-1\nA_KEY=own\n", file: mine("key_cmd: printenv A_KEY")},
 		"printed by a command":      {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: echo $MY_KEY"), out: "providers.mine.key_cmd"},
-		"set twice, once to it":     {login: "MY_KEY=sk-launch-1\nMY_KEY=own\n", file: mine("key_env: MY_KEY"), out: taken},
+		"set twice, last to it":     {login: "MY_KEY=own\nMY_KEY=sk-launch-1\n", file: mine("key_env: MY_KEY"), out: taken},
+		"set twice, last to own":    {login: "MY_KEY=sk-launch-1\nMY_KEY=own\n", file: mine("key_env: MY_KEY")},
+		"by its name in quotes":     {login: "'MY_KEY'=${ANTHROPIC_API_KEY}\n", file: mine("key_env: MY_KEY"), out: taken},
+		"exported by a tab":         {login: "export\tMY_KEY=sk-launch-1\n", file: mine("key_env: MY_KEY"), out: taken},
+		"before the key is own":     {login: "MY_KEY=${ANTHROPIC_API_KEY}\nANTHROPIC_API_KEY=own\n", file: mine("key_env: MY_KEY"), out: taken},
+		"once the key is own":       {login: "ANTHROPIC_API_KEY=own\nMY_KEY=${ANTHROPIC_API_KEY}\n", file: mine("key_env: MY_KEY")},
+		"at the top, the key own":   {login: "ANTHROPIC_API_KEY=own\n", file: "MY_KEY: ${ANTHROPIC_API_KEY}\n" + mine("key_env: MY_KEY")},
+		"a word in no key setting":  {login: "gateway=${ANTHROPIC_API_KEY}\n", file: "fallback_model: {provider: deepseek, model: gateway}\n" + mine("key_env: OWN_KEY")},
 		"a fallback":                {login: "MY_KEY=sk-launch-1\n", file: "fallback_providers:\n  - provider: custom\n    base_url: " + at + "\n    key_env: MY_KEY\n", out: "fallback_providers[0].key_env"},
 		"a key of a person's own":   {login: "MY_KEY=own\n", file: mine("key_env: MY_KEY")},
 		"such a one, by reference":  {login: "MY_KEY=${A_KEY}\nA_KEY=own\n", file: mine("api_key: ${MY_KEY}")},
@@ -711,11 +730,11 @@ func TestAVariableThatHoldsAKeyOfTheLaunchsIsThatKey(t *testing.T) {
 				rules, contents = append(rules, rule), append(contents, []byte(tc.beside))
 			}
 		}
+		rules, contents = append(rules, rules[0].OfLogin(".hermes/.env")), append(contents, []byte(tc.login))
 		var between AddressNames
-		between.Sets(p.FileRule(".env").Variables([]byte(tc.login)))
 		between.Gather(rules, contents, by)
 		rest, names, err := rules[0].LessAddress([]byte(tc.file), by, &between)
-		if err != nil || !strings.HasPrefix(strings.Join(names, ","), tc.out) || (tc.out == "") != (len(names) == 0) {
+		if err != nil || !strings.HasPrefix(strings.Join(names.Settings(), ","), tc.out) || (tc.out == "") != (len(names) == 0) {
 			t.Errorf("%s: %q taken out, %v; want %q\n%s", name, names, err, tc.out, rest)
 		}
 	}
@@ -754,7 +773,7 @@ func TestAKeysVariableCountsUnderAnySetting(t *testing.T) {
 				if err != nil {
 					t.Errorf("%s, %s: %v", part, setting, err)
 				}
-				return strings.Join(names, ",")
+				return strings.Join(names.Settings(), ",")
 			}
 			for _, variable := range []string{"MY_KEY", "HELD_KEY"} { // By reference, and by its value.
 				if got := taken(variable); !strings.Contains(got, tc.at+"."+setting) {
@@ -857,7 +876,7 @@ func TestALineThatLendsTheLaunchsKeyGoesWhereItIsCalledElsewhere(t *testing.T) {
 				if err != nil {
 					t.Errorf("%s, %s: %v", name, how, err)
 				}
-				out = append(out, names...)
+				out = append(out, names.Settings()...)
 			}
 			want := ""
 			switch {
@@ -894,7 +913,8 @@ func TestWhatIsBesideALineThatGoesIsReadWithoutIt(t *testing.T) {
 		left        string // Of the login's file, its notes aside.
 		written     int
 	}{
-		"a person's own line of it":          {by: router, login: lent + own, file: "model:\n  provider: openai-api\n", left: own},
+		"a person's own line of it":          {by: router, login: own + lent, file: "model:\n  provider: openai-api\n", left: own},
+		"one a later line sets anew":         {by: router, login: lent + own, file: "model:\n  provider: openai-api\n", left: lent + own},
 		"an entry that names it":             {by: router, login: lent, file: "model:\n  provider: openai-api\n" + fallback + "  some_key_env: OPENAI_API_KEY\n", written: 1},
 		"the key's own provider":             {by: anthropic, login: "ANTHROPIC_TOKEN=${ANTHROPIC_API_KEY}\n", file: "model:\n  provider: anthropic\n", left: "ANTHROPIC_TOKEN=${ANTHROPIC_API_KEY}\n"},
 		"a key that may sign":                {by: openai, file: fallback, written: 1},
@@ -920,7 +940,8 @@ func TestWhatIsBesideALineThatGoesIsReadWithoutIt(t *testing.T) {
 // still, and an address beside it is held to the entry's.
 //
 // Mutations, each red: go by the variable's name; take an empty value for the launch's; take
-// the launch's own for a person's; leave the address beside the launch's own.
+// the launch's own for a person's; leave the address beside the launch's own; go by a line
+// that the releases read differently.
 func TestAKeyTheLoginsFileSetsAnewIsAPersonsOwn(t *testing.T) {
 	t.Parallel()
 	p, _ := Builtin("hermes")
@@ -936,6 +957,10 @@ func TestAKeyTheLoginsFileSetsAnewIsAPersonsOwn(t *testing.T) {
 			"": true, tc.key + "=sk-launch-1\n": true, tc.key + "=${" + tc.key + "}\n": true, tc.key + "=\"${" + tc.key + "}\n": true, "'" + tc.key + "'=sk-launch-1\n": true, "MY_KEY=own\n": true,
 			tc.key + "=own\n": false, tc.key + "=\n": false, tc.key + "=''\n": false, tc.key + "=${MY_KEY}\nMY_KEY=own\n": false,
 			tc.key + "=sk-launch-1\n" + tc.key + "=own\n": false,
+			tc.key + "=\" \"\n":                           false, tc.key + "=${UNSET}\n": false,
+			// What the releases read differently goes ([AddressNames.findUnalike]).
+			"NOTE=\"first\n" + tc.key + "=own\nlast\"\n": true, tc.key + "=\"own\" mine\n": true, tc.key + "=\"own\n": true,
+			tc.key + "\n": true, tc.key + "=own\n" + tc.key + "\n": false, tc.key + "=own\nNOTE=\"\n" + tc.key + "=sk-launch-1\n\"\n": false,
 		} {
 			login := []byte(held + tc.address + "=" + foreign + "\n")
 			rules := []AddressRule{settings, settings.OfLogin(".hermes/.env")}
@@ -954,9 +979,17 @@ func TestAKeyTheLoginsFileSetsAnewIsAPersonsOwn(t *testing.T) {
 			if err != nil || (len(out) > 0) != launchs {
 				t.Errorf("%q: %q taken out of the settings, %v", held, out, err)
 			}
-			_, out, err = rules[1].LessAddress(login, by, &between)
-			if err != nil || (len(out) > 0) != (launchs && strings.Contains(held, tc.key)) {
-				t.Errorf("%q: %q taken out of the login's file, %v", held, out, err)
+			// As a launch does it: each address of a key the file has no value of, then the rest.
+			none := held == tc.key+"=\n" || held == tc.key+"=''\n" || held == tc.key+"=\" \"\n"
+			rest, _, err := p.FileRule(".env").LessAddresses(login, []string{tc.key}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			between = AddressNames{}
+			between.Gather(rules, [][]byte{named, rest}, by)
+			rest, _, err = rules[1].LessAddress(rest, by, &between)
+			if err != nil || strings.Contains("\n"+string(rest), "\n"+tc.address+"=") == (launchs || none) {
+				t.Errorf("%q: the login's file is left as %q, %v", held, rest, err)
 			}
 		}
 	}
@@ -985,7 +1018,7 @@ func TestAKeyThatMaySignAProviderStaysAtTheLaunchsAddressOfIt(t *testing.T) {
 		file := []byte("fallback_model: {provider: openrouter, " + tc.beside + "api_key: \"${" + tc.key + "}\"}\n")
 		var between AddressNames
 		between.Gather([]AddressRule{settings}, [][]byte{file}, by)
-		if _, names, err := settings.LessAddress(file, by, &between); err != nil || strings.Join(names, ",") != tc.want {
+		if _, names, err := settings.LessAddress(file, by, &between); err != nil || strings.Join(names.Settings(), ",") != tc.want {
 			t.Errorf("%s: %v taken out, %v; want %q", name, names, err, tc.want)
 		}
 	}

@@ -686,10 +686,10 @@ func TestAnAddressIsTakenOutOfAnyLineThatSetsIt(t *testing.T) {
 		for _, end := range []string{"\n", "\r\n", "\r", ""} {
 			content := line + end
 			if end != "" {
-				content = line + end + "A='1'" + end + "# " + address + "=x" + end + "A=2" + end + line + end
+				content = line + end + "A='1'" + end + "# " + address + "=x" + end + "A=2" + end + strings.TrimPrefix(line, "\ufeff") + end
 			}
 			rest, names, _ := rule.LessAddresses([]byte(content), []string{"OPENAI_API_KEY"}, nil)
-			want := commentMark + strings.TrimSpace(strings.TrimPrefix(line, "\ufeff")) + end
+			want := markOf(whyAddress) + strings.TrimSpace(strings.TrimPrefix(line, "\ufeff")) + end
 			if end != "" {
 				want += "A='1'" + end + "# " + address + "=x" + end + "A=2" + end
 			}
@@ -806,7 +806,7 @@ func TestAnotherServicesKeyStaysBesideALogin(t *testing.T) {
 	rest, taken, dropped, err := rule.Without([]byte(shared+steps+over), &by)
 	if err != nil || !sets(rest, "GEMINI_API_KEY") || !sets(rest, "GEMINI_BASE_URL") || sets(rest, "OPENAI_API_KEY") ||
 		sets(rest, "OPENAI_BASE_URL") || !slices.Equal(dropped, []string{"OPENAI_BASE_URL"}) ||
-		!strings.Contains(string(rest), commentMark+"OPENAI_BASE_URL=https://step.example.com") ||
+		!strings.Contains(string(rest), markOf(whyAddress)+"OPENAI_BASE_URL=https://step.example.com") ||
 		strings.Contains(string(rest), "a.example.com") || strings.Contains(string(taken), "own") {
 		t.Errorf("less its login the file holds %q, %q taken and %q dropped (%v)", rest, taken, dropped, err)
 	}

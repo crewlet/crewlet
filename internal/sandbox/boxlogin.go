@@ -14,6 +14,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -197,6 +198,49 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 			return dropped, err
 		}
 	}
+	for passes, most := 0, 0; ; passes++ {
+		anew, lines, err := c.settleFiles(ctx, req, box, runner)
+		if err != nil {
+			return dropped, err
+		}
+		if !anew {
+			return dropped, takeBackWritten(ctx, req, box, launchedBy(req, box))
+		}
+		if passes == 0 {
+			most = lines // Each pass that another follows takes a line out.
+		} else if passes > most {
+			return dropped, Because(WhySignInAddress, fmt.Errorf("sandbox: the settings and the login file of the harness in box %s still "+
+				"change what they say after %d passes over their %d lines, so the engine can't tell where the run would sign "+
+				"in: have nothing in the box write %s while a launch goes on", box.ID(), passes+1, most, settledPaths(req.Spec)))
+		}
+	}
+}
+
+// settledPaths names each file settleAddresses goes over.
+func settledPaths(spec Spec) string {
+	paths := slices.Collect(maps.Keys(spec.LoginPaths))
+	for _, rule := range spec.AddressFiles {
+		paths = append(paths, rule.Path)
+	}
+	slices.Sort(paths)
+	return strings.Join(slices.Compact(paths), ", ")
+}
+
+// settleFiles is one pass of settleAddresses over box's files, of lines lines before it.
+// WHAT IT LEAVES IS JUDGED ONCE MORE, and anew says another pass is due: by that, more is to
+// change, or a line it commented out of a `.env` file has another read that was not
+// ([harnessprofile.ReadsAnew]), which the box is asked about first.
+func (c *Coordinator) settleFiles(ctx context.Context, req LaunchRequest, box Sandbox, runner Runner) (anew bool, lines int, err error) {
+	holder, holds := Inner(box).(loginHolder)
+	left := map[string][]byte{} // what the pass leaves in each file, by its path
+	reads := func(rel string, before, after []byte) {
+		if _, again := left[rel]; !again {
+			lines += len(bytes.FieldsFunc(before, func(c rune) bool { return c == '\r' || c == '\n' }))
+		}
+		left[rel] = after
+		anew = anew || strings.HasSuffix(rel, ".env") && harnessprofile.ReadsAnew(before, after)
+	}
+	var judged []func() bool
 	for _, rel := range slices.Sorted(maps.Keys(req.Spec.LoginPaths)) {
 		rule := req.Spec.LoginPaths[rel]
 		var brought, addresses []string
@@ -212,24 +256,27 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 		if holds {
 			own = slices.Sorted(maps.Keys(holder.LoginBrought(rel).Addresses))
 		}
-		names, err := takeOutAddresses(ctx, box, rel, rule, brought, own)
-		if err != nil {
+		names, takeErr := takeOutAddresses(ctx, box, rel, rule, brought, own, reads)
+		if takeErr != nil {
 			slices.Sort(addresses)
-			return dropped, fmt.Errorf("sandbox: %q in box %s may set an address for the sign-in the run's entry brings, "+
+			return false, 0, fmt.Errorf("sandbox: %q in box %s may set an address for the sign-in the run's entry brings, "+
 				"and the engine could not read it or comment that out: something in the box, such as a setup step, made "+
 				"it, or a directory on its way, one the box's user cannot read and write. Have the setup steps leave it "+
 				"a file that user can read and write, or a link to one, or remove it; set %s at the entry "+
 				"(providers.llm: its env or its login's file): %w", rel, box.ID(),
-				strings.Join(slices.Compact(addresses), ", "), err)
+				strings.Join(slices.Compact(addresses), ", "), takeErr)
 		}
 		addressTakenOut(ctx, log, box.ID(), rel, names)
+		judged = append(judged, func() bool {
+			rest, _, restErr := rule.LessAddresses(left[rel], brought, own)
+			return restErr == nil && bytes.Equal(rest, left[rel])
+		})
 	}
 	by := launchedBy(req, box)
 	rules := slices.DeleteFunc(slices.Clone(req.Spec.AddressFiles), func(rule harnessprofile.AddressRule) bool { return !rule.Concerns(by) })
 	if holds && len(rules) > 0 {
-		var err error
 		if by.Values, err = keyValues(ctx, box, holder, req.Spec.LoginPaths); err != nil {
-			return dropped, err
+			return false, 0, err
 		}
 	}
 	if len(rules) > 0 {
@@ -237,34 +284,34 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 	}
 	between, err := namesBetween(ctx, box, runner, rules, by)
 	if err != nil {
-		return dropped, err
+		return false, 0, err
 	}
 	for _, rule := range rules {
 		var settled harnessprofile.Settled
 		_, err := rewriteIn(ctx, box, rule.Path, (*HomeFiles).WriteWithin, func(content []byte) ([]byte, []string, error) {
 			var settleErr error
 			settled, settleErr = rule.Settle(content, by, between)
+			reads(rule.Path, content, settled.Content)
 			return settled.Content, nil, Because(WhySignInAddress, settleErr)
 		})
 		var outside *outsideHomeError
 		switch {
 		case errors.As(err, &outside):
-			return dropped, Because(WhySignInAddress, fmt.Errorf("sandbox: %q in box %s is a link to a file outside the "+
+			return false, 0, Because(WhySignInAddress, fmt.Errorf("sandbox: %q in box %s is a link to a file outside the "+
 				"box's home, which the engine leaves as it is, and %s: %w", rule.Path, box.ID(), outsideNeeds(settled), err))
 		case err != nil && len(settled.Written) > 0:
-			return dropped, settingsStay(fmt.Errorf("sandbox: %q in box %s could not be changed by the engine, and %s: %w",
+			return false, 0, settingsStay(fmt.Errorf("sandbox: %q in box %s could not be changed by the engine, and %s: %w",
 				rule.Path, box.ID(), outsideNeeds(settled), err))
 		case err != nil:
-			return dropped, settingsStay(fmt.Errorf("sandbox: %q in box %s may name another address for the sign-in the run's "+
+			return false, 0, settingsStay(fmt.Errorf("sandbox: %q in box %s may name another address for the sign-in the run's "+
 				"launch brings, or its provider with no address, and it could not be read or put right; write it as plain "+
 				"YAML, or take %s out of it, and set the address at the entry (providers.llm: its env or its login's file): %w",
 				rule.Path, box.ID(), rule.Named(), err))
 		}
-		takenOut(ctx, log, box.ID(), rule.Path, settled.TakenOut, "settings of the harness's name another address where a "+
-			"key the run's launch brings may sign the calls to it, an endpoint whose own key the launch doesn't see, or that "+
-			"key for a provider that is called at another address, or a key by a variable nothing sets, so "+
-			"those lines are commented out in the file: set that address at the entry (providers.llm: its login's file or "+
-			"its env), or "+endpointsOwnKey)
+		takenOut(ctx, log, box.ID(), rule.Path, settled.TakenOut.Settings(), "each of these settings of the harness's is "+
+			"commented out in the file, as a line of it there says too: "+reasonsOf(settled.TakenOut)+". A line stays so until "+
+			"its mark is taken away. The address of a sign-in is set at its entry (providers.llm: its login's file or its env); "+
+			"to keep another, "+endpointsOwnKey)
 		if len(settled.Written) > 0 {
 			log.InfoContext(ctx, "sandbox_sign_in_address_written", "sandbox_id", box.ID(), "file", rule.Path, "settings", settled.Written,
 				"detail", "settings of the harness's name a provider whose key and address the run's launch brings, and no "+
@@ -272,7 +319,17 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 					"person's own; one that brings none takes it back")
 		}
 	}
-	return dropped, takeBackWritten(ctx, req, box, by)
+	stands := &harnessprofile.AddressNames{IDs: between.IDs, Homes: between.Homes, Own: between.Own}
+	contents := make([][]byte, len(rules))
+	for i, rule := range rules {
+		contents[i] = left[rule.Path]
+	}
+	stands.Gather(rules, contents, by)
+	for i, rule := range rules {
+		settled, err := rule.Settle(contents[i], by, stands)
+		anew = anew || err != nil || !bytes.Equal(settled.Content, contents[i])
+	}
+	return anew || slices.ContainsFunc(judged, func(stays func() bool) bool { return !stays() }), lines, nil
 }
 
 // loginRules is the rule of each `.env` file spec's harness keeps its login in, one it reads
@@ -292,18 +349,27 @@ func loginRules(spec Spec) []harnessprofile.AddressRule {
 func outsideNeeds(settled harnessprofile.Settled) string {
 	var needs []string
 	if len(settled.TakenOut) > 0 {
-		needs = append(needs, fmt.Sprintf("its %s may name another address for the sign-in the run's launch brings than it "+
-			"was configured with, another provider for its key or a variable nothing sets: set that address at the entry (providers.llm: its env or its login's file), %s, or "+
-			"change the setup step so that it does not link the file", strings.Join(settled.TakenOut, ", "), endpointsOwnKey))
+		needs = append(needs, fmt.Sprintf("these settings of it can't stay: %s. Put each right in the file, set the address "+
+			"at the entry (providers.llm: its env or its login's file), %s, or change the setup step so that it does not "+
+			"link the file", reasonsOf(settled.TakenOut), endpointsOwnKey))
 	}
 	if len(settled.Written) > 0 {
 		needs = append(needs, "it names a provider whose key and address the run's launch brings, and no address beside it: "+
 			"write "+strings.Join(settled.Written, ", ")+" in it")
 	}
 	if len(needs) == 0 {
-		return "it holds an address an earlier launch wrote, which this one doesn't bring: take it out"
+		return "it holds an address an earlier launch wrote, which this one takes back: take it out"
 	}
 	return strings.Join(needs, ". And ")
+}
+
+// reasonsOf is each of taken with why it is, in one line.
+func reasonsOf(taken harnessprofile.AllTakenOut) string {
+	said := make([]string, 0, len(taken))
+	for _, one := range taken {
+		said = append(said, one.String())
+	}
+	return strings.Join(said, "; ")
 }
 
 // takeBackWritten takes each address an earlier launch wrote out of the settings this one
@@ -327,9 +393,18 @@ func takeBackWritten(ctx context.Context, req LaunchRequest, box Sandbox, by har
 }
 
 // launchedBy is what req's launch signs its run in box with: its environment, and what the
-// login files it brought hold.
+// login files it brought hold. OF THE ENTRY'S VARIABLES ONLY A CREDENTIAL, by its name or
+// its value ([harnessprofile.AddressRule.IsKey]): a person's own key may hold a short word
+// that another of them is.
 func launchedBy(req LaunchRequest, box Sandbox) harnessprofile.Launched {
-	by := harnessprofile.Launched{Keys: slices.Clone(req.given.EntryVars), Env: req.given.Env, Login: map[string]string{}}
+	by := harnessprofile.Launched{Env: req.given.Env, Login: map[string]string{}}
+	for _, name := range req.given.EntryVars {
+		if redact.Contains(req.given.Env[name]) || slices.ContainsFunc(req.Spec.AddressFiles, func(rule harnessprofile.AddressRule) bool {
+			return rule.IsKey(name)
+		}) {
+			by.Keys = append(by.Keys, name)
+		}
+	}
 	if holder, holds := Inner(box).(loginHolder); holds {
 		for rel := range req.Spec.LoginPaths {
 			brought := holder.LoginBrought(rel)
@@ -377,6 +452,11 @@ func fitEnvironment(ctx context.Context, req LaunchRequest, box Sandbox) error {
 	}
 	between := &harnessprofile.AddressNames{}
 	between.Gather(rules, contents, by)
+	if rules[0].BringsAddress(by) {
+		if err = ownBetween(ctx, box, rules[0].AsksKeys(by, between), by, between); err != nil {
+			return err
+		}
+	}
 	by = rules[0].Knowing(by, between)
 	left := slices.DeleteFunc(rules[0].Overridden(by, between), func(name string) bool {
 		return !slices.Contains(req.given.EntryVars, name) || req.Spec.Env[name] == ""
@@ -388,7 +468,7 @@ func fitEnvironment(ctx context.Context, req LaunchRequest, box Sandbox) error {
 			delete(by.Env, name)
 		}
 		log.InfoContext(ctx, "sandbox_sign_in_address_left_out", "sandbox_id", box.ID(), "variables", left,
-			"detail", "the harness's files or the seat's environment hold a key of their own for a provider whose key and "+
+			"detail", "the harness's files, the seat's environment or a shell profile hold a key of their own for a provider whose key and "+
 				"address the entry brings, so the entry's address is left out of the run's environment: set one beside that "+
 				"key, or in role.sandbox.env, to choose where it goes")
 	}
@@ -484,7 +564,13 @@ func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harne
 					"address beside one stays only where the entry names it")
 		}
 	}
-	if err = ownBetween(ctx, box, rules, contents, by, between); err != nil {
+	var asks []string
+	for i, rule := range rules {
+		if asks = append(asks, rule.AsksOwn(contents[i], by, between)...); len(bytes.TrimSpace(contents[i])) > 0 {
+			asks = append(asks, rules[0].AsksKeys(by, between)...)
+		}
+	}
+	if err = ownBetween(ctx, box, asks, by, between); err != nil {
 		return nil, err
 	}
 	if names {
@@ -493,14 +579,9 @@ func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harne
 	return between, nil
 }
 
-// ownBetween asks box's login shell which of the variables that contents name a key by and
-// the launch doesn't see set have a value there: the harness starts in such a shell.
-func ownBetween(ctx context.Context, box Sandbox, rules []harnessprofile.AddressRule, contents [][]byte,
-	by harnessprofile.Launched, between *harnessprofile.AddressNames) error {
-	var names []string
-	for i, rule := range rules {
-		names = append(names, rule.AsksOwn(contents[i], by, between)...)
-	}
+// ownBetween asks box's login shell what it has in each variable of names, for between: the
+// harness starts in such a shell, and a profile may set a key anew.
+func ownBetween(ctx context.Context, box Sandbox, names []string, by harnessprofile.Launched, between *harnessprofile.AddressNames) error {
 	if len(names) == 0 {
 		return nil
 	}
@@ -508,9 +589,9 @@ func ownBetween(ctx context.Context, box Sandbox, rules []harnessprofile.Address
 	names = slices.Compact(names)
 	var err error
 	if between.Own, err = ownVariables(ctx, box, names, by); err != nil {
-		return settingsStay(fmt.Errorf("sandbox: the harness's settings in box %s name keys by %s, which the run's environment "+
-			"doesn't set, and the box's login shell did not say whether it does: set them at the seat (role.sandbox.env), or "+
-			"take the settings out: %w", box.ID(), strings.Join(names, ", "), err))
+		return settingsStay(fmt.Errorf("sandbox: the run may sign in by %s, and the login shell of box %s did not say what it "+
+			"has there: have its profile leave a shell that runs a command, or set them in the harness's login file: %w",
+			strings.Join(names, ", "), box.ID(), err))
 	}
 	return nil
 }
@@ -518,23 +599,33 @@ func ownBetween(ctx context.Context, box Sandbox, rules []harnessprofile.Address
 // ownAnswered ends [ownVariables]'s answer.
 const ownAnswered = "crewlet-variables-asked"
 
-// ownVariables is which of names, each a variable's, a program that box's login shell starts
-// finds set to something that is no key of by's. IT ANSWERS WITH THE NAMES ALONE, never a
-// value. Asked in a shell of its own, which has what the profile exports and no more.
+// ownVariables is each of names, a variable's, that a program box's login shell starts finds
+// holding NONE OF THE KEYS BY BRINGS, and whether it has a value there. IT ANSWERS WITH THE
+// NAMES ALONE, never a value. Asked in a shell of its own, which has what the profile
+// exports and no more, and against the launch's keys as the launch has them, by names of the
+// question's own: the profile may have set the key's.
 func ownVariables(ctx context.Context, box Sandbox, names []string, by harnessprofile.Launched) (map[string]bool, error) {
-	var ask strings.Builder
-	for _, name := range names {
-		ask.WriteString(`[ -z "$` + name + `" ] || `)
-		for _, key := range by.Keys {
-			ask.WriteString(`[ "$` + name + `" = "$` + key + `" ] || `)
-		}
-		ask.WriteString("echo " + name + "\n")
-	}
 	env := maps.Clone(by.Env)
 	if env == nil {
 		env = map[string]string{}
 	}
-	maps.Copy(env, by.Values)
+	var held []string
+	for _, key := range by.Keys {
+		for _, value := range []string{by.Env[key], by.Values[key]} {
+			if value = strings.TrimSpace(value); value != "" {
+				name := fmt.Sprintf("CREWLET_ASKED_%d", len(held))
+				env[name], held = value, append(held, `*"$`+name+`"*`)
+			}
+		}
+	}
+	var ask strings.Builder
+	for _, name := range names {
+		ask.WriteString(`case "$` + name + `" in `)
+		if len(held) > 0 {
+			ask.WriteString(strings.Join(held, "|") + ") ;; ")
+		}
+		ask.WriteString("*[!\" \t\n\v\f\r\"]*) echo " + name + " set;; *) echo " + name + " none;; esac\n")
+	}
 	res, err := box.Exec(ctx, BoundedInBox(shellword.Login("sh -c "+shellword.Quote(ask.String()+"echo "+ownAnswered)+" < /dev/null"),
 		ControlTimeout), ExecOptions{Env: env, TimeoutSec: ControlTimeout.Seconds()})
 	if err != nil {
@@ -546,8 +637,10 @@ func ownVariables(ctx context.Context, box Sandbox, names []string, by harnesspr
 		return nil, fmt.Errorf("it gave no answer (exit %d)", res.ExitCode)
 	}
 	own := map[string]bool{}
-	for _, name := range strings.Fields(said) {
-		own[name] = true
+	for line := range strings.Lines(said) {
+		if name, has, two := strings.Cut(strings.TrimSpace(line), " "); two && slices.Contains(names, name) {
+			own[name] = has == "set"
+		}
 	}
 	return own, nil
 }
@@ -582,9 +675,12 @@ func homesBetween(ctx context.Context, box Sandbox, namer ProviderNamer, rules [
 
 // takeOutAddresses comments out each address of a key of brought in box's file at
 // rel but the launch's own, answering their names.
-func takeOutAddresses(ctx context.Context, box Sandbox, rel string, rule harnessprofile.FileRule, brought, own []string) ([]string, error) {
+func takeOutAddresses(ctx context.Context, box Sandbox, rel string, rule harnessprofile.FileRule, brought, own []string,
+	reads func(rel string, before, after []byte)) ([]string, error) {
 	return rewriteIn(ctx, box, rel, (*HomeFiles).WriteFile, func(content []byte) ([]byte, []string, error) {
-		return rule.LessAddresses(content, brought, own)
+		rest, names, err := rule.LessAddresses(content, brought, own)
+		reads(rel, content, rest)
+		return rest, names, err
 	})
 }
 

@@ -109,19 +109,25 @@ func textOf(value any) string {
 	return strings.TrimSpace(fmt.Sprint(value))
 }
 
-// settingsOut is content with the setting at each of paths taken out of it, held to mean
+// goneSetting is a setting to comment out: its path, and why.
+type goneSetting struct {
+	path []any
+	why  string
+}
+
+// settingsOut is content with each of settings taken out of it, held to mean
 // what it did without them: every line of its own commented out, and the file written anew
 // for what is none.
-func settingsOut(content []byte, paths [][]any) ([]byte, error) {
-	if rest, err := linesCommented(content, paths); err == nil {
+func settingsOut(content []byte, settings []goneSetting) ([]byte, error) {
+	if rest, err := linesCommented(content, settings); err == nil {
 		return rest, nil
 	}
-	var left [][]any
-	for _, path := range paths {
-		if rest, err := linesCommented(content, [][]any{path}); err == nil {
+	var left []goneSetting
+	for _, one := range settings {
+		if rest, err := linesCommented(content, []goneSetting{one}); err == nil {
 			content = rest
 		} else {
-			left = append(left, path)
+			left = append(left, one)
 		}
 	}
 	return settingsEmptied(content, left)
@@ -130,8 +136,8 @@ func settingsOut(content []byte, paths [][]any) ([]byte, error) {
 // errNoLine is a setting that is no line of its own.
 var errNoLine = errors.New("the setting is not a line of its own")
 
-// linesCommented is content with each line that sets one of paths commented out.
-func linesCommented(content []byte, paths [][]any) ([]byte, error) {
+// linesCommented is content with each line that sets one of settings commented out.
+func linesCommented(content []byte, settings []goneSetting) ([]byte, error) {
 	doc, err := decodeYAML(content)
 	if err != nil {
 		return nil, err
@@ -142,13 +148,13 @@ func linesCommented(content []byte, paths [][]any) ([]byte, error) {
 	}
 	lines := bytes.SplitAfter(content, []byte("\n"))
 	out := map[int]string{} // the note each line leaves
-	for _, path := range paths {
-		dropValue(doc, path)
-		key := keyAt(&root, path)
+	for _, one := range settings {
+		dropValue(doc, one.path)
+		key := keyAt(&root, one.path)
 		if key == nil || key.Line > len(lines) {
 			return nil, errNoLine
 		}
-		out[key.Line-1] = commentMark + string(bytes.TrimSpace(lines[key.Line-1]))
+		out[key.Line-1] = markOf(one.why) + string(bytes.TrimSpace(lines[key.Line-1]))
 	}
 	var rest []byte
 	for i, line := range lines {
@@ -174,10 +180,10 @@ func linesCommented(content []byte, paths [][]any) ([]byte, error) {
 	return rest, nil
 }
 
-// settingsEmptied is content written anew with the setting at each of paths empty and what
+// settingsEmptied is content written anew with each of settings empty and what
 // it was in a comment above it. WHAT IS SHARED IS WRITTEN OUT at each place that refers to
 // it, since a setting of one may stay where another's goes.
-func settingsEmptied(content []byte, paths [][]any) ([]byte, error) {
+func settingsEmptied(content []byte, settings []goneSetting) ([]byte, error) {
 	doc, err := decodeYAML(content) // Which refuses a file whose shared parts grow without bound.
 	if err != nil {
 		return nil, err
@@ -187,7 +193,8 @@ func settingsEmptied(content []byte, paths [][]any) ([]byte, error) {
 		return nil, err
 	}
 	whole := writtenOut(&root)
-	for _, path := range paths {
+	for _, one := range settings {
+		path := one.path
 		in, name := whole, path[len(path)-1].(string)
 		for _, step := range path[:len(path)-1] {
 			in = under(in, step)
@@ -198,7 +205,7 @@ func settingsEmptied(content []byte, paths [][]any) ([]byte, error) {
 		}
 		in = bodyOf(in)
 		unflowed(in)
-		note, noteErr := noteOf(name, in.Content[at+1])
+		note, noteErr := noteOf(one.why, name, in.Content[at+1])
 		if noteErr != nil {
 			return nil, noteErr
 		}
@@ -214,8 +221,8 @@ func settingsEmptied(content []byte, paths [][]any) ([]byte, error) {
 	}
 	now, err := decodeYAML(out.Bytes())
 	if err == nil {
-		for _, path := range paths {
-			dropValue(now, path)
+		for _, one := range settings {
+			dropValue(now, one.path)
 		}
 		if reflect.DeepEqual(now, doc) {
 			return out.Bytes(), nil
@@ -224,11 +231,11 @@ func settingsEmptied(content []byte, paths [][]any) ([]byte, error) {
 	return nil, errors.Join(errors.New("it could not be taken out of the file and all else left as it is"), err)
 }
 
-// noteOf is the comment that says what the setting name was, a list's or a mapping's text
+// noteOf is the comment that says why the setting name went and what it was, a list's or a mapping's text
 // line by line.
-func noteOf(name string, value *yaml.Node) (string, error) {
+func noteOf(why, name string, value *yaml.Node) (string, error) {
 	if value.Kind == yaml.ScalarNode {
-		return commentMark + name + ": " + strings.Join(strings.Fields(value.Value), " "), nil
+		return markOf(why) + name + ": " + strings.Join(strings.Fields(value.Value), " "), nil
 	}
 	var text bytes.Buffer
 	enc := yaml.NewEncoder(&text)
@@ -236,7 +243,7 @@ func noteOf(name string, value *yaml.Node) (string, error) {
 	if err := enc.Encode(map[string]*yaml.Node{name: value}); err != nil {
 		return "", err
 	}
-	return commentMark + strings.ReplaceAll(strings.TrimSpace(text.String()), "\n", "\n# "), nil
+	return markOf(why) + strings.ReplaceAll(strings.TrimSpace(text.String()), "\n", "\n# "), nil
 }
 
 // unflowed makes node, a mapping or a list in one line, one of lines, since such a line

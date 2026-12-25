@@ -61,9 +61,9 @@ func TestAnEntryWithNoAddressIsGivenTheLaunchs(t *testing.T) {
 			want: "fallback_providers:\n  # cheap\n  - provider: openrouter\n    model: m2\n    " + or},
 		"speech, in one line": {by: openai, file: "tts: {provider: openai}\n", want: "tts:\n  provider: openai\n  openai:\n    " + oai},
 		"another address before": {by: router, file: "fallback_model:\n  provider: openrouter\n  base_url: https://old.example.com/v1\n",
-			want: "fallback_model:\n  provider: openrouter\n  " + or + "  " + commentMark + "base_url: https://old.example.com/v1\n"},
+			want: "fallback_model:\n  provider: openrouter\n  " + or + "  " + markOf(whyAddress) + "base_url: https://old.example.com/v1\n"},
 		"another address before, in one line": {by: router, file: "fallback_model: {provider: openrouter, base_url: \"https://old.example.com/v1\"}\n",
-			want: "fallback_model:\n  provider: openrouter\n  " + commentMark + "base_url: https://old.example.com/v1\n  " + or},
+			want: "fallback_model:\n  provider: openrouter\n  " + markOf(whyAddress) + "base_url: https://old.example.com/v1\n  " + or},
 		"one entry of two that share": {by: router, file: "fallback_model: &f\n  provider: openrouter\nz: *f\n",
 			want: "fallback_model:\n  provider: openrouter\n  " + or + "z:\n  provider: openrouter\n"},
 		"the launch's address there":    {by: router, file: "fallback_model:\n  provider: openrouter\n  base_url: https://entry.example.com/v1\n"},
@@ -292,7 +292,7 @@ func TestAKeyOfAPersonsOwnHasAnAddressWhereItNeedsOne(t *testing.T) {
 			return settled, asks
 		}
 		first, asks := settle(tc.file)
-		if got := string(first.Content); !strings.Contains(got, tc.has) || tc.lacks != "" && strings.Contains(got, tc.lacks) || strings.Join(first.TakenOut, ",") != tc.out {
+		if got := string(first.Content); !strings.Contains(got, tc.has) || tc.lacks != "" && strings.Contains(got, tc.lacks) || strings.Join(first.TakenOut.Settings(), ",") != tc.out {
 			t.Errorf("%s: %q taken out, leaving\n%s\nwant %q in it and %q out", name, first.TakenOut, got, tc.has, tc.out)
 		}
 		asked := tc.at != "-" && (tc.shell != "" || strings.HasPrefix(name, "unset") || name == "a fallback's, unset" || name == "in one line, unset")
@@ -322,5 +322,57 @@ func TestAKeyOfAPersonsOwnHasAnAddressWhereItNeedsOne(t *testing.T) {
 	const keyless = "auxiliary:\n  vision:\n    provider: openrouter\n    " + own + "\n    model: m2\n"
 	if settled, err := settledAlone(t, keyless, by, nil); err != nil || strings.Contains(string(settled.Content), usual) || !strings.Contains(string(settled.Content), launchs) {
 		t.Errorf("without the person's key: %v, leaving\n%s", err, settled.Content)
+	}
+}
+
+// A KEY OF THE LAUNCH'S THAT THE BOX'S LOGIN SHELL SETS ANEW IS A PERSON'S OWN, as one the
+// login's file sets is, and so is what a file sets to it from there on: no address is written
+// beside it, and the launch's own is left out. The login's file is read over the shell.
+//
+// Mutations, each red: take the shell's for the launch's; follow a reference to the launch's
+// value; go by the shell over the file; ask for one the file sets; ask for the key alone.
+func TestAKeyTheLoginShellSetsAnewIsAPersonsOwn(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	settings := p.AddressRules()[0]
+	const file = "fallback_model:\n  provider: openrouter\n  model: m\n"
+	const mine = "providers: {mine: {base_url: https://step.example.com/v1, key_env: MY_KEY}}\n"
+	by := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{"OPENROUTER_API_KEY": "sk-launch-1", "OPENROUTER_BASE_URL": "https://entry.example.com/v1"}}
+	for name, tc := range map[string]struct {
+		own         map[string]bool
+		login, file string
+		launchs     bool // Its address is written, and stays in the environment.
+		out         string
+	}{
+		"the launch's":            {file: file, launchs: true},
+		"set anew":                {own: map[string]bool{"OPENROUTER_API_KEY": true}, file: file},
+		"emptied":                 {own: map[string]bool{"OPENROUTER_API_KEY": false}, file: file},
+		"and the launch's again":  {own: map[string]bool{"OPENROUTER_API_KEY": true}, login: "OPENROUTER_API_KEY=sk-launch-1\n", file: file, launchs: true},
+		"another variable":        {own: map[string]bool{"OWN_KEY": true}, file: file, launchs: true},
+		"what refers to it":       {own: map[string]bool{"OPENROUTER_API_KEY": true}, login: "MY_KEY=${OPENROUTER_API_KEY}\n", file: mine},
+		"what has the launch's":   {own: map[string]bool{"OPENROUTER_API_KEY": true}, login: "MY_KEY=sk-launch-1\n", file: mine, out: "providers.mine.key_env"},
+		"what refers to launch's": {login: "MY_KEY=${OPENROUTER_API_KEY}\n", file: mine, launchs: true, out: "providers.mine.key_env"},
+	} {
+		between := AddressNames{Own: tc.own}
+		between.Gather([]AddressRule{settings, settings.OfLogin(".hermes/.env")}, [][]byte{[]byte(tc.file), []byte(tc.login)}, by)
+		settled, err := settings.Settle([]byte(tc.file), by, &between)
+		if err != nil || (len(settled.Written) > 0) != (tc.launchs && tc.file == file) || strings.Join(settled.TakenOut.Settings(), ",") != tc.out {
+			t.Errorf("%s: %q written, %q taken out, %v", name, settled.Written, settled.TakenOut, err)
+		}
+		if left := settings.Overridden(settings.Knowing(by, &between), &between); (len(left) == 0) != tc.launchs {
+			t.Errorf("%s: %q left out of the environment", name, left)
+		}
+	}
+	for login, want := range map[string]string{
+		"":                                 "ANTHROPIC_API_KEY,ANTHROPIC_TOKEN,CLAUDE_CODE_OAUTH_TOKEN",
+		"ANTHROPIC_API_KEY=own\n":          "ANTHROPIC_TOKEN,CLAUDE_CODE_OAUTH_TOKEN",
+		"NOTE='\nANTHROPIC_API_KEY=own'\n": "ANTHROPIC_API_KEY,ANTHROPIC_TOKEN,CLAUDE_CODE_OAUTH_TOKEN",
+	} {
+		by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-launch-1"}}
+		var between AddressNames
+		between.Gather([]AddressRule{settings, settings.OfLogin(".hermes/.env")}, [][]byte{[]byte(file), []byte(login)}, by)
+		if got := strings.Join(settings.AsksKeys(by, &between), ","); got != want {
+			t.Errorf("%q: the login shell is asked for %q, want %q", login, got, want)
+		}
 	}
 }

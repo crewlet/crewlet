@@ -134,7 +134,8 @@ func (n ProviderNaming) Of(by Launched) (variable, provider string) {
 // address that isn't by's.
 func (n ProviderNaming) SaidIn(rule AddressRule, content []byte, by Launched) bool {
 	if rule.dotenv() {
-		return slices.ContainsFunc(variablesOf(content)[n.Variable], namesProvider)
+		said := lastSets(content)[n.Variable]
+		return said.sure && slices.ContainsFunc(said.values, namesProvider)
 	}
 	doc, err := decodeYAML(content)
 	if err != nil {
@@ -164,23 +165,26 @@ func (n ProviderNaming) SaidIn(rule AddressRule, content []byte, by Launched) bo
 func (n ProviderNaming) LessAuto(rule AddressRule, content []byte) (rest []byte, names []string, err error) {
 	picks := func(value string) bool { return value != "" && !namesProvider(value) }
 	if rule.dotenv() {
-		lines, linesErr := linesOf(content)
-		if linesErr != nil {
-			return nil, nil, linesErr
+		read, readErr := readEnv(content)
+		if readErr != nil {
+			return nil, nil, readErr
 		}
-		rest, names = lessLines(content, lines, func(line envLine) bool {
-			return line.set && line.name == n.Variable && picks(line.valueText())
+		less, taken := read.less(content, func(set envSet) string {
+			if set.name == n.Variable && picks(set.raw) {
+				return whyOpen
+			}
+			return ""
 		})
-		return rest, names, nil
+		return less, taken.Settings(), nil
 	}
 	doc, err := decodeYAML(content)
 	if err != nil {
 		//nolint:nilerr // [AddressRule.LessAddress] answers for a file nobody can read.
 		return content, nil, nil
 	}
-	var out [][]any
+	var out []goneSetting
 	if rule.Variables && picks(textOf(doc[n.Variable])) {
-		out = append(out, []any{n.Variable})
+		out = append(out, goneSetting{path: []any{n.Variable}, why: whyOpen})
 	}
 	for _, part := range rule.Parts {
 		settings, at := doc, []any{rule.Provider}
@@ -189,14 +193,14 @@ func (n ProviderNaming) LessAuto(rule AddressRule, content []byte) (rest []byte,
 			at = []any{part.Part, rule.Provider}
 		}
 		if (part.Part == "" || part.AsTop) && picks(textOf(settings[rule.Provider])) {
-			out = append(out, at)
+			out = append(out, goneSetting{path: at, why: whyOpen})
 		}
 	}
 	if len(out) == 0 {
 		return content, nil, nil
 	}
-	for _, path := range out {
-		names = append(names, pathText(path))
+	for _, one := range out {
+		names = append(names, pathText(one.path))
 	}
 	if rest, err = settingsOut(content, out); err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", strings.Join(names, ", "), err)

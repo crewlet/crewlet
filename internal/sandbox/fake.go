@@ -254,10 +254,14 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 }
 
 // loginStarted is res, a double's answer to cmd, with a login shell that said nothing as
-// one that started: silence is its script's, never a profile that ended the shell.
+// one that started: silence is its script's, never a profile that ended the shell. Asked
+// what it has in a run's variables, it leaves each as the launch set it.
 func loginStarted(cmd string, res ExecResult) ExecResult {
 	if res.Stdout == "" && strings.Contains(cmd, shellword.LoginReady) {
 		res.Stdout = shellword.LoginAnswer("")
+		if strings.Contains(cmd, ownAnswered) {
+			res.Stdout = shellword.LoginAnswer(ownAnswered + "\n")
+		}
 	}
 	return res
 }

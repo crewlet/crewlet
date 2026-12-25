@@ -96,16 +96,25 @@ type AddressNames struct {
 	// and [AddressRule.AsksUsual] that nothing gives an address, by the route's id.
 	Homes map[string]string
 
-	// Own is each variable of [AddressRule.AsksOwn] the box's login shell gives a value
-	// that is no key of the launch's.
+	// Own is each variable the box's login shell was asked for ([AddressRule.AsksOwn],
+	// [AddressRule.AsksKeys]) that holds none of the launch's keys there, and whether it has
+	// a value. One the shell leaves as the launch set it is not in it.
 	Own map[string]bool
 
 	declared map[string][]*addressPlace // by its name, each endpoint so named
 	naming   map[string][]*addressPlace // and each mapping that is it or names it
 	asks     map[string]bool
-	sets     map[string][]string // each variable a file sets, to what
-	over     map[string]string   // each one the login's file sets, over the environment
+	given    map[string][]string // each variable a file of settings sets, to what
+	dotenvs  []dotenvDoc         // each file of variables
 	files    []addressDoc        // each file of settings
+
+	// Of dotenvs and given, as the launch's keys are known ([AddressNames.settle]): what each
+	// variable MAY be set to, what each that fills in is, what the login's file leaves it at,
+	// over the environment, and each line of that file to go ([AddressNames.findUnalike]).
+	sets    map[string][]string
+	fills   map[string][]string
+	over    map[string]setTo
+	unalike map[lineSet]bool
 }
 
 // addressDoc is a file of settings as it was read, with the mappings of it that say where
@@ -116,26 +125,154 @@ type addressDoc struct {
 	places []*addressPlace
 }
 
-// Sets has n know what a file of the launch's sets each of variables to.
-func (n *AddressNames) Sets(variables map[string][]string) {
-	if n.sets == nil {
-		n.sets = map[string][]string{}
-	}
-	for name, values := range variables {
-		n.sets[name] = append(n.sets[name], values...)
+// dotenvDoc is a file of variables as it was read.
+type dotenvDoc struct {
+	rule AddressRule
+	read readings
+}
+
+// resolve is read, r's file, with what each assignment may come to in a run that by starts
+// ([readings.resolve]). The login's file is read over the environment, any other fills in.
+func (n *AddressNames) resolve(r AddressRule, read readings, by Launched) readings {
+	return read.resolve(func(name string) (string, bool) {
+		if _, changed := n.Own[name]; changed {
+			return "", false // By the box's login shell, to no key of the launch's.
+		}
+		value, set := by.Env[name]
+		return value, set
+	}, r.Login, n.goes(r, by))
+}
+
+// lineSet is an assignment on a line of the file at path.
+type lineSet struct {
+	path      string
+	line      int
+	name, raw string
+}
+
+// goes picks each assignment of r's file that is to go with its line: one by takes out, and
+// each of findUnalike's.
+func (n *AddressNames) goes(r AddressRule, by Launched) func(envSet) bool {
+	return func(set envSet) bool {
+		return by.isAstray(set) || n.unalike[lineSet{r.Path, set.from, set.name, set.raw}]
 	}
 }
 
-// isSet reports whether variable has a value, by the run's environment or a line of a file's
-// that stays ([AddressRule.Knowing]). The login's file is read over the environment, an empty
-// value too.
+// findUnalike has n know each line of read, the login's file, that says WHOSE KEY signs a
+// route in to one release of the harness and not to another, and reports whether there is a
+// new one: alone, bare or passed, where one may find a person's key and another the
+// launch's. THE LAST GOES FIRST, until all find the same: no address is right beside both.
+func (n *AddressNames) findUnalike(r AddressRule, read readings, by Launched) (found bool) {
+	named, goes := map[string]readings{}, n.goes(r, by)
+	for _, set := range read.sets {
+		of := named[set.name]
+		of.sets = append(of.sets, set)
+		named[set.name] = of
+	}
+	for name, of := range named {
+		if !slices.Contains(by.Keys, name) &&
+			!slices.ContainsFunc(r.routesOf(name), func(route SignInRoute) bool { return route.takes(by.Keys) }) {
+			continue
+		}
+		for _, last := range slices.Backward(of.sets) {
+			if n.alike(name, of.ends(goes)[name], by) {
+				break
+			}
+			if goes(last) || !last.alone && !last.bare && !last.passed {
+				continue
+			}
+			for _, set := range of.sets {
+				if set.from == last.from {
+					n.unalike[lineSet{r.Path, set.from, name, set.raw}], found = true, true
+				}
+			}
+		}
+	}
+	return found
+}
+
+// alike reports whether every release finds the same one's key in variable, the launch's, a
+// person's or none, where the login's file leaves it at end. Where that doesn't set it for
+// sure, one of them finds what the box's login shell or the run's environment has.
+func (n *AddressNames) alike(variable string, end setTo, by Launched) bool {
+	brings := slices.Contains(by.Keys, variable)
+	_, changed := n.Own[variable]
+	launchs, others := !end.sure && brings && !changed, end.empty || !end.sure && (!brings || changed)
+	theirs, open := false, false // Open is a reference nothing answers yet.
+	for _, value := range end.values {
+		held := by.loadedIn(value)
+		switch {
+		case strings.TrimSpace(value) == "":
+		case brings && slices.Contains(held, variable) || !brings && len(held) > 0:
+			launchs = true
+		default:
+			theirs, open = true, open || braced().MatchString(value)
+		}
+	}
+	if open && len(end.values) > 1 {
+		return false // It may come to either.
+	}
+	// A person's beside none leaves the route to the launch's own key, unless their shell sets one.
+	return (!launchs || !others && !theirs) && (!theirs || end.sure || changed)
+}
+
+// settle has n know what its files set each variable to, less each line that by takes out.
+func (n *AddressNames) settle(by Launched) {
+	n.sets, n.fills, n.over = map[string][]string{}, map[string][]string{}, map[string]setTo{}
+	n.unalike = map[lineSet]bool{}
+	add := func(to map[string][]string, name string, values []string) {
+		for _, value := range values {
+			if strings.TrimSpace(value) != "" {
+				to[name] = append(to[name], value)
+			}
+		}
+	}
+	for name, values := range n.given {
+		add(n.sets, name, values)
+		add(n.fills, name, values)
+	}
+	for _, doc := range n.dotenvs {
+		read := n.resolve(doc.rule, doc.read, by)
+		for doc.rule.Login && n.findUnalike(doc.rule, read, by) {
+			read = n.resolve(doc.rule, doc.read, by)
+		}
+		for name, end := range read.ends(n.goes(doc.rule, by)) {
+			add(n.sets, name, end.values)
+			if doc.rule.Login {
+				n.over[name] = end
+			} else if end.sure {
+				add(n.fills, name, end.values)
+			}
+		}
+	}
+}
+
+// isSet reports whether variable has a value AS THE HARNESS ASKS IT ([holdsValue]), by the
+// login's file, which is read over the rest, an empty value too, the box's login shell, the
+// run's environment, or a line of another file's that stays ([AddressRule.Knowing]).
 func (n *AddressNames) isSet(variable string, by Launched) bool {
-	if value, set := n.over[variable]; set && value == "" {
+	return n.hasValue(variable, by, nil)
+}
+
+// hasValue is isSet, within the variables of from, which refer to it: one that refers to
+// itself has none.
+func (n *AddressNames) hasValue(variable string, by Launched, from []string) bool {
+	if slices.Contains(from, variable) {
 		return false
 	}
-	return n.Own[variable] || by.Env[variable] != "" || slices.ContainsFunc(n.sets[variable], func(value string) bool {
-		return !slices.Contains(by.astray, variable) || len(by.keysIn(value)) == 0
-	})
+	own, asked := n.Own[variable]
+	outside := func(name string) bool {
+		value, changed := n.Own[name]
+		return value || !changed && strings.TrimSpace(by.Env[name]) != ""
+	}
+	if end := n.over[variable]; end.sure {
+		return every(end.values, func(value string) bool { return holdsValue(value, outside) })
+	}
+	return own || !asked && strings.TrimSpace(by.Env[variable]) != "" ||
+		slices.ContainsFunc(n.fills[variable], func(value string) bool {
+			return (!slices.Contains(by.astray, variable) || len(by.keysIn(value)) == 0) &&
+				holdsValue(value, func(name string) bool { return n.hasValue(name, by, append(slices.Clone(from), variable)) })
+		})
 }
 
 // theirs reports whether a key of a person's own signs route in: the first of its keys that
@@ -148,22 +285,6 @@ func (n *AddressNames) theirs(route SignInRoute, by Launched) bool {
 		}
 	}
 	return false
-}
-
-// variablesOf is each variable content, a file of variables, sets to a value, with each
-// value a line of it does.
-func variablesOf(content []byte) map[string][]string {
-	lines, err := linesOf(content)
-	if err != nil {
-		return nil
-	}
-	variables := map[string][]string{}
-	for _, line := range lines {
-		if value := line.valueText(); line.set && value != "" {
-			variables[line.name] = append(variables[line.name], value)
-		}
-	}
-	return variables
 }
 
 // names reports whether address is where the launch's sign-in says route's calls go: one by
@@ -218,9 +339,8 @@ func originOf(address string) (string, bool) {
 func (n *AddressNames) Gather(rules []AddressRule, contents [][]byte, by Launched) {
 	for i, r := range rules {
 		if r.dotenv() {
-			n.Sets(variablesOf(contents[i]))
-			if r.Login {
-				n.over = overriding(contents[i])
+			if read, err := readEnv(contents[i]); err == nil {
+				n.dotenvs = append(n.dotenvs, dotenvDoc{rule: r, read: read})
 			}
 			continue
 		}
@@ -231,7 +351,10 @@ func (n *AddressNames) Gather(rules []AddressRule, contents [][]byte, by Launche
 		n.files = append(n.files, addressDoc{rule: r, doc: doc})
 		for name, value := range doc {
 			if text := textOf(value); r.Variables && text != "" {
-				n.Sets(map[string][]string{name: {text}})
+				if n.given == nil {
+					n.given = map[string][]string{}
+				}
+				n.given[name] = append(n.given[name], text)
 			}
 		}
 	}
@@ -495,7 +618,7 @@ func (w *addressWalk) read(p *addressPlace, path []any, text string, own bool) {
 	}
 	name := path[len(path)-1].(string)
 	isOwn := own && slices.Contains(w.part.Key, name) && p.entries != EntriesAlias
-	keys := slices.DeleteFunc(w.by.keysNamed(text), func(key string) bool { return !w.routed(key) })
+	keys := slices.DeleteFunc(w.by.keysNamed(text, w.file.namesVariables(name)), func(key string) bool { return !w.routed(key) })
 	if (p.elsewhere || len(p.path) == 0) && !slices.Contains(w.file.keyNames(), name) {
 		keys = nil
 	}
@@ -519,7 +642,8 @@ func (w *addressWalk) read(p *addressPlace, path []any, text string, own bool) {
 }
 
 // variable is the variable text, a value of the key setting name, refers to, empty for a
-// key written out.
+// key written out. SO IS $NAME WITHOUT BRACES: every release of Hermes sends those very
+// characters as the key (read in 0.23.3, 1.0.8 and 1.1.0).
 func (f AddressFile) variable(name, text string) string {
 	if slices.Contains(f.KeyVariable, name) {
 		return strings.TrimSpace(text)

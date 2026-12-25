@@ -25,9 +25,12 @@ const usualMark = "# Written by Crewlet: this provider's own address, for the ke
 type Settled struct {
 	Content []byte
 
-	// TakenOut is each setting commented out ([AddressRule.LessAddress]), and Written each
-	// address written in, `setting: "${VARIABLE}"`, or a provider's usual one as it is.
-	TakenOut, Written []string
+	// TakenOut is each setting commented out ([AddressRule.LessAddress]).
+	TakenOut AllTakenOut
+
+	// Written is each address written in, `setting: "${VARIABLE}"`, or a provider's usual
+	// one as it is.
+	Written []string
 }
 
 // Settle is content held to the address of each sign-in by brings: what names another is
@@ -58,10 +61,10 @@ func (r AddressRule) Settle(content []byte, by Launched, between *AddressNames) 
 	if len(adds) == 0 {
 		return out, nil
 	}
-	var unset [][]any
+	var unset []goneSetting
 	for _, add := range adds {
-		for _, name := range add.less {
-			unset = append(unset, append(slices.Clone(add.in), name))
+		for name, variable := range add.less {
+			unset = append(unset, goneSetting{path: append(slices.Clone(add.in), name), why: whyUnset(variable)})
 		}
 	}
 	var unknown []string
@@ -76,12 +79,12 @@ func (r AddressRule) Settle(content []byte, by Launched, between *AddressNames) 
 		return out, fmt.Errorf("the harness in the box does not say where it calls %s", strings.Join(unknown, ", "))
 	}
 	if len(unset) > 0 {
-		for _, path := range unset {
-			out.TakenOut = append(out.TakenOut, pathText(path))
+		for _, one := range unset {
+			out.TakenOut = append(out.TakenOut, TakenOut{Setting: pathText(one.path), Why: one.why})
 		}
-		slices.Sort(out.TakenOut)
+		out.TakenOut = out.TakenOut.sorted()
 		if out.Content, err = settingsOut(out.Content, unset); err != nil {
-			return out, fmt.Errorf("%s: %w", strings.Join(out.TakenOut, ", "), err)
+			return out, fmt.Errorf("%s: %w", strings.Join(out.TakenOut.Settings(), ", "), err)
 		}
 	}
 	if out.Content, err = settingsAdded(out.Content, r.Provider, adds); err != nil {
@@ -100,8 +103,9 @@ type addedSetting struct {
 	// value is empty where the harness did not say it.
 	usual string
 
-	// less is each setting beside it that names a key nothing sets, to be commented out.
-	less []string
+	// less is each setting beside it that names a key nothing sets, to be commented out,
+	// with the key's variable.
+	less map[string]string
 }
 
 func (s addedSetting) mark() string {
@@ -215,20 +219,20 @@ func (r AddressRule) lacks(entry map[string]any, in []any, part AddressPart, key
 	if slices.ContainsFunc(part.Address, func(name string) bool { return textOf(entry[name]) != "" }) {
 		return nil
 	}
-	var unset []string
+	unset := map[string]string{}
 	var own, held bool
 	for _, name := range slices.Sorted(maps.Keys(entry)) {
 		text := strings.TrimSpace(textOf(entry[name]))
 		isKey := slices.Contains(r.keyNames(), name)
-		if text == "" || name == r.Provider || !isKey && !between.isSet(text, by) {
+		if text == "" || name == r.Provider || !isKey && (!r.namesVariables(name) || !between.isSet(text, by)) {
 			continue
 		}
 		variable := r.variable(name, text)
 		switch {
-		case len(by.keysNamed(text)) > 0:
+		case len(by.keysNamed(text, r.namesVariables(name))) > 0:
 			held = true
 		case id != "" && isKey && variable != "" && !between.isSet(variable, by):
-			unset = append(unset, name) // It names no key.
+			unset[name] = variable // It names no key.
 		default:
 			own = true
 		}
@@ -275,8 +279,9 @@ func (r AddressRule) lacksUsual(entry map[string]any, in []any, part AddressPart
 }
 
 // AsksOwn is each variable that a key setting of content names, in an entry the launch may
-// write an address into, and that neither the run's environment nor a file sets, sorted: the
-// box's login shell may ([AddressNames.Own]). One of no variable's name is none.
+// write an address into, and that neither the run's environment nor a file sets, or that one
+// sets to a reference to, sorted: the box's login shell may ([AddressNames.Own]). One of no
+// variable's name is none.
 func (r AddressRule) AsksOwn(content []byte, by Launched, between *AddressNames) []string {
 	if r.dotenv() {
 		return nil
@@ -293,16 +298,65 @@ func (r AddressRule) AsksOwn(content []byte, by Launched, between *AddressNames)
 		}
 		for _, name := range r.keyNames() {
 			variable := r.variable(name, textOf(entry[name]))
-			if _, emptied := between.over[variable]; emptied {
-				continue // Read over whatever the shell sets.
-			}
-			if variableName().MatchString(variable) && !between.isSet(variable, known) && len(known.keysNamed(variable)) == 0 {
-				names = append(names, variable)
+			if len(known.carries(variable)) == 0 {
+				names = append(names, between.unsaid(variable, known)...)
 			}
 		}
 	})
 	slices.Sort(names)
 	return slices.Compact(names)
+}
+
+// AsksKeys is each variable the box's login shell is asked for whose key signs the calls of
+// a route by brings a key for, sorted: that key itself, by the run's environment, WHICH A
+// SHELL PROFILE MAY SET ANEW, and what the harness may sign that route in by instead. None
+// that the login's file sets, which is read over the shell.
+func (r AddressRule) AsksKeys(by Launched, between *AddressNames) []string {
+	var names []string
+	for _, key := range by.Keys {
+		if by.Env[key] != "" {
+			names = append(names, key)
+		}
+		for _, route := range r.routesOf(key) {
+			for _, other := range route.Signs {
+				if !slices.Contains(by.Keys, other) {
+					names = append(names, other)
+				}
+			}
+		}
+	}
+	slices.Sort(names)
+	return slices.DeleteFunc(slices.Compact(names), func(name string) bool {
+		return between.over[name].sure || !variableName().MatchString(name)
+	})
+}
+
+// BringsAddress reports whether by brings a route's key and says where its calls go.
+func (r AddressRule) BringsAddress(by Launched) bool {
+	for _, route := range r.Routes {
+		if route.takes(by.Keys) && by.places(route) {
+			return true
+		}
+	}
+	return false
+}
+
+// unsaid is each variable that the box's login shell would have to say for variable, which
+// is not set, to have a value: itself, or those that what a file sets it to refers to.
+func (n *AddressNames) unsaid(variable string, by Launched) []string {
+	if n.isSet(variable, by) {
+		return nil
+	}
+	end, names := n.over[variable], []string{variable}
+	if end.sure {
+		names = nil // Read over whatever the shell sets.
+	}
+	for _, value := range slices.Concat(end.values, n.fills[variable]) {
+		for _, ref := range braced().FindAllStringSubmatch(value, -1) {
+			names = append(names, ref[1])
+		}
+	}
+	return slices.DeleteFunc(names, func(name string) bool { return !variableName().MatchString(name) })
 }
 
 // variableName finds a text that is a variable's name.

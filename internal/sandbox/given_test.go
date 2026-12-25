@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // givenOf is what a box is given with token in each credential position: its
@@ -258,8 +259,8 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 	t.Parallel()
 	profile, _ := harnessprofile.Builtin("hermes")
 	for name, tc := range map[string]struct {
-		named, file, env, want string
-		less                   bool // The entry's address is left out.
+		named, file, env, shell, want string
+		less                          bool // The entry's address is left out.
 	}{
 		"by nobody":                 {want: "openrouter"},
 		"by a person":               {named: "xai", want: "xai"},
@@ -274,6 +275,8 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 		"no key":                    {env: "OPENROUTER_API_KEY=\n", less: true},
 		"the entry's key":           {env: "OPENROUTER_API_KEY=key-1\n", want: "openrouter"},
 		"a reference to it":         {env: "OPENROUTER_API_KEY=${OPENROUTER_API_KEY}\n", want: "openrouter"},
+		"a key the shell sets":      {shell: "OPENROUTER_API_KEY set\n", less: true},
+		"one the shell empties":     {shell: "OPENROUTER_API_KEY none\n", less: true},
 		"their own, and named":      {env: "OPENROUTER_API_KEY=own\n", file: "model:\n  provider: openrouter\n  default: m\n", less: true},
 	} {
 		rig := newCoordRig(t)
@@ -292,6 +295,7 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 		}
 		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
 		req.Spec.AddressFiles, req.Spec.Naming, req.Given = profile.AddressRules(), profile.Naming(), gives(setup)
+		shellSays(rig, tc.shell)
 		if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); err != nil {
 			t.Fatalf("%s: Launch: %v", name, err)
 		}
@@ -304,7 +308,7 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 		}
 		if strings.Contains(tc.file, "provider: auto") {
 			got, err := rig.provider.Box("box-1").ReadFile(t.Context(), ".hermes/config.yaml")
-			if out := strings.Contains(string(got), "entry's address: provider: auto"); err != nil || out != (tc.want != "") || !out && string(got) != tc.file {
+			if out := strings.Contains(string(got), "take this mark away): provider: auto"); err != nil || out != (tc.want != "") || !out && string(got) != tc.file {
 				t.Errorf("named %s: the settings hold\n%s (%v)\nwant auto commented out only where the launch names one", name, got, err)
 			}
 		}
@@ -325,16 +329,24 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 // environment. An address the seat's own environment sets stays, and so does every other
 // variable.
 //
+// The key may be the login shell's too, as it says: a profile that sets it anew, or empties
+// it, and none that sets another provider's. No other variable of the entry is a key for what it holds.
+//
 // Mutations, each red: leave the address there; go by one provider's name; leave the seat's
-// own out; look only where the launch names a provider.
+// own out; look only where the launch names a provider; ask no login shell; take each
+// variable of the entry for a key.
 func TestTheEntrysAddressGoesWithTheEntrysKey(t *testing.T) {
 	t.Parallel()
 	profile, _ := harnessprofile.Builtin("hermes")
 	for name, tc := range map[string]struct {
-		env   string
-		entry []string
-		stays bool
+		env, shell string
+		entry      []string
+		stays      bool
 	}{
+		"a key the shell sets":   {shell: "DEEPSEEK_API_KEY set\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}},
+		"one the shell empties":  {shell: "DEEPSEEK_API_KEY none\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}},
+		"another by the shell":   {shell: "XAI_API_KEY set\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}, stays: true},
+		"one with a version's":   {env: "DEEPSEEK_API_KEY=own-v1\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "TOOL_VERSION"}},
 		"a key of their own":     {env: "DEEPSEEK_API_KEY=own\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}},
 		"the seat's own address": {env: "DEEPSEEK_API_KEY=own\n", entry: []string{"DEEPSEEK_API_KEY"}, stays: true},
 		"another's key":          {env: "XAI_API_KEY=own\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}, stays: true},
@@ -344,16 +356,30 @@ func TestTheEntrysAddressGoesWithTheEntrysKey(t *testing.T) {
 		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
 		req.Spec.AddressFiles, req.Spec.Naming = profile.AddressRules(), profile.Naming()
 		req.Given = gives(Given{
-			Env:       map[string]string{"DEEPSEEK_API_KEY": "key-1", "DEEPSEEK_BASE_URL": "https://entry.example.com", "TOOL": "1"},
+			Env:       map[string]string{"DEEPSEEK_API_KEY": "key-1", "DEEPSEEK_BASE_URL": "https://entry.example.com", "TOOL": "1", "TOOL_VERSION": "v1"},
 			EntryVars: tc.entry,
 			Setup:     []SetupStep{{Name: "variables", Files: map[string]string{envRel: tc.env}}},
 		})
+		shellSays(rig, tc.shell)
 		if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); err != nil {
 			t.Fatalf("%s: Launch: %v", name, err)
 		}
 		env := rig.runner.Started()[0].Env
 		if _, there := env["DEEPSEEK_BASE_URL"]; there != tc.stays || env["TOOL"] != "1" {
 			t.Errorf("%s: the job's environment is %v, want the address there: %v", name, env, tc.stays)
+		}
+	}
+}
+
+// shellSays has the login shell of every box rig makes answer that it has said in the run's
+// variables ([ownVariables]; [TestTheLoginShellSaysWhatItSets] has a real shell's answer).
+func shellSays(rig *coordRig, said string) {
+	rig.provider.Made = func(box *FakeSandbox) {
+		box.ExecFunc = func(_ context.Context, cmd string, _ ExecOptions) (ExecResult, error) {
+			if strings.Contains(cmd, ownAnswered) {
+				return ExecResult{Stdout: shellword.LoginAnswer(said + ownAnswered + "\n")}, nil
+			}
+			return ExecResult{}, nil
 		}
 	}
 }
