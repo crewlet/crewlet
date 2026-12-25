@@ -7,8 +7,8 @@ import "sync"
 // may not be evicted"). [Sentence] leaves such a prefix lowercase, because
 // capitalising it names a package that does not exist.
 //
-// HELD TO THE TREE: TestThePackagePrefixesAreTheModulesPackages fails when a
-// package is added, renamed or removed without this table following.
+// HELD TO THE TREE: internal/prefixgate reads this literal, and fails when a
+// package is added, renamed or removed without it following.
 //
 // BUILT ON FIRST USE, NOT AT INIT: a package-level map literal is built by the
 // init every process linking httpjson pays (every push's git hook), and
@@ -25,7 +25,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"live": true, "proposal": true, "tabular": true, "wire": true, "wiretest": true,
 		"appleads": true, "appstoreconnect": true, "atlaswake": true, "atlassian": true, "atlassianhost": true, "auth": true, "authapi": true, "aws": true,
 		"authevents": true, "authz": true, "auxspend": true, "backoff": true,
-		"backup": true, "backupschedule": true, "boxhelper": true, "boxhelpertest": true, "boxhome": true, "brandformat": true, "brokertest": true, "browser": true, "browserapi": true, "builtin": true, "cache": true, "cachetest": true, "chain": true, "changefeed": true, "childpipe": true,
+		"backup": true, "backupschedule": true, "boxhelper": true, "boxhelpertest": true, "boxhome": true, "brandformat": true, "brokergate": true, "brokertest": true, "browser": true, "browserapi": true, "builtin": true, "cache": true, "cachetest": true, "chain": true, "changefeed": true, "childpipe": true,
 		"canon": true, "canvasformat": true, "catalogue": true, "caveat": true, "caveattest": true, "cdp": true, "chatlet": true, "check": true, "checkrun": true, "chromiumtest": true, "commentanchor": true, "edits": true,
 		"harness": true, "harnesscheck": true, "clientsource": true, "clocktest": true, "cloudflare": true, "commentgate": true,
 		"harnessprofile": true, "executor": true, "coalesce": true, "gitlet": true, "gitletcluster": true, "gitletfault": true, "codeindex": true, "codesearch": true, "gitlettest": true, "colleague": true, "collect": true,
@@ -33,7 +33,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"confluence": true, "control": true, "coord": true, "copilottrust": true,
 		"coordtest": true, "costlimit": true, "credential": true, "cron": true,
 		"dashspec": true, "datadog": true, "datasetsapi": true, "decision": true, "decltype": true, "delegated": true,
-		"digitalocean": true, "docindex": true, "doclet": true, "docsgate": true, "e2e": true,
+		"digitalocean": true, "docindex": true, "doclet": true, "devtoolsgate": true, "docsgate": true, "e2e": true,
 		"engine": true, "enginedocs": true, "engineparent": true, "enginesource": true, "envfile": true, "envref": true, "errorcount": true, "es256": true, "estate": true, "executordomain": true, "executordomaintest": true, "executorkeep": true, "executorread": true,
 		"eventfan": true, "eventfantest": true, "events": true, "execstate": true, "expo": true,
 		"externaltest": true, "fixedwait": true, "fleet": true, "fleetsecrets": true, "fleettime": true, "flock": true,
@@ -45,7 +45,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"jsprovision": true, "jwks": true, "kept": true, "keyset": true,
 		"knowledge": true, "kubetest": true, "kubemsg": true, "kv": true, "kvtest": true,
 		"ledger": true, "ledgerstore": true,
-		"livestate": true, "llm": true, "llmtest": true, "logging": true, "machine": true, "maintenance": true,
+		"livestate": true, "llm": true, "llmtest": true, "loggate": true, "logging": true, "machine": true, "maintenance": true,
 		"lint": true, "linktest": true, "manifest": true, "mcprelay": true, "mediatype": true,
 		"llmapi": true, "metaads": true, "mcp": true, "mcpapi": true, "mcpbridge": true, "mcpreview": true, "meet": true, "memobj": true, "nodememory": true, "nodebudget": true, "nodeshape": true, "modelcatalog": true, "modelnote": true,
 		"memory": true, "metaterm": true, "metrics": true, "migrate": true, "mirror": true,
@@ -58,7 +58,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"period": true, "personpush": true, "phase": true, "pickup": true, "placement": true,
 		"plainjson": true, "platformmail": true, "prefetch": true, "procgroup": true,
 		"procgrouptest": true, "procfs": true, "prompts": true,
-		"prereqtest": true, "presence": true, "programtest": true, "provenance": true, "publishgate": true,
+		"prefixgate": true, "prereqtest": true, "presence": true, "programtest": true, "provenance": true, "publishgate": true,
 		"provision": true, "pushdevice": true, "pushduty": true, "queries": true, "queue": true, "queuetest": true, "readaudit": true, "reads": true, "recordseal": true, "redeliver": true,
 		"redact": true, "repoconfigapi": true, "research": true, "redacttest": true, "references": true, "reference": true, "regexlit": true, "regexlittest": true, "repoconfig": true, "rendezvous": true, "replicated": true, "routing": true, "runner": true, "runanswer": true, "runstep": true, "runtoken": true,
 		"s3fake": true, "s3obj": true, "sandbox": true, "scaleway": true, "sandboxtest": true, "boxscripttest": true, "scenario": true, "searchconsole": true,
@@ -68,13 +68,13 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"skillsync": true, "slack": true, "ssh": true, "sshdtest": true, "slideformat": true, "solo": true, "sockcount": true,
 		"sourcetree": true, "speech": true, "spendguard": true, "spendguardtest": true, "sqlledger": true,
 		"standintest": true, "statelog": true, "statelogtest": true, "static": true, "steer": true, "stoppedwrites": true,
-		"steersourcetest": true, "store": true, "storetest": true, "stream": true, "structured": true,
+		"steersourcetest": true, "store": true, "storegate": true, "storetest": true, "stream": true, "structured": true,
 		"svgsafe": true, "testbinary": true, "textcut": true, "textindex": true, "tokens": true,
 		"toolloop": true, "toolname": true, "toolnametest": true, "tools": true,
 		"toolsession": true, "toolsessiontest": true,
 		"topics": true, "tracing": true, "turn": true, "turnctx": true, "types": true,
-		"ticket": true, "trashreap": true,
+		"ticket": true, "trashreap": true, "treegate": true,
 		"usage": true, "vendortext": true, "vaultkeyring": true, "vaultkeyringtest": true, "version": true, "watch": true, "webhooks": true, "webpush": true, "webpushtest": true, "whsec": true, "wiregate": true,
-		"words": true, "workapi": true, "workkey": true, "worklet": true,
+		"words": true, "wordsgate": true, "workapi": true, "workkey": true, "worklet": true,
 	}
 })

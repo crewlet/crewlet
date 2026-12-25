@@ -323,7 +323,8 @@ const MaxPayloadBytes = 8 << 20
 // ([EventQueue.Serve] says how far it is buffered). THE COUNT BOUNDS SMALL
 // ANSWERS, of a few KiB. A PAYLOAD answer is bounded by bytes where it reads,
 // and holds its weight of the node's [AnswerBudget] until its reply is written:
-// the count times those bounds fits no node (package doc; answersweep_test.go).
+// the count times those bounds fits no node (package doc), and
+// internal/brokergate holds every registration to one of the two.
 // A REGISTRATION WHOSE ANSWERS WAIT (a push proposal behind its repository's
 // earlier pushes) passes its own queue's bound and is a registration of its
 // own: a slot held through the wait blocks every other request there.

@@ -1,0 +1,68 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/engineparent"
+	"github.com/crewlet/crewlet/internal/textcut"
+	"github.com/crewlet/crewlet/internal/version"
+)
+
+// WHETHER THIS NODE WOULD START AGAIN, which a restart is judged by when it is asked for
+// and again right before the node goes, beside whether the fleet can spare it (nodeorder.go;
+// ADR-3395). A node whose file was half edited, or whose next release reads it another way,
+// is told so while it still runs.
+//
+// WHAT ONLY A START CAN TELL, IT DOESN'T: its store, its log file and its ports are this
+// process's until it has gone ([Options.CheckStart]).
+
+// startsAgainWait is how long the check of the next start may take: a process that reads the
+// node's files, for some 30 ms and with 11 MiB of its own on a small server, and where Vault
+// keeps the keyring, a sign-in there and a request for each key.
+const startsAgainWait = 10 * time.Second
+
+// WouldNotStart is a restart refused because the node wouldn't come back from it.
+type WouldNotStart struct {
+	Node string `json:"node"`
+	// Reason is what its next start would fail at, as the release that would make it says.
+	Reason string `json:"reason"`
+	// Installed is that release, where it is another than the one that runs.
+	Installed string `json:"installed,omitempty"`
+}
+
+func (w *WouldNotStart) Error() string { return "engine: " + w.Why() }
+
+// Why is why it wouldn't, in a sentence's words.
+func (w *WouldNotStart) Why() string {
+	with := ""
+	if w.Installed != "" {
+		with = " with " + w.Installed + ", the release installed now"
+	}
+	return w.Node + " wouldn't start again" + with + ": " + w.Reason
+}
+
+// startsAgain is nil where this node's next start would be one, as far as that can be told
+// beside it, and a [*WouldNotStart] where it wouldn't; any other error is one that couldn't
+// be asked.
+func (e *Engine) startsAgain(ctx context.Context) error {
+	if e.checkStart == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, startsAgainWait)
+	defer cancel()
+	err := e.checkStart(ctx)
+	if fails, ok := errors.AsType[*engineparent.WouldFail](err); ok {
+		would := &WouldNotStart{Node: e.id, Reason: textcut.Within(fails.Reason, nodeDetailMax)}
+		if fails.Version != version.String() {
+			would.Installed = fails.Version
+		}
+		return would
+	}
+	if err != nil {
+		return fmt.Errorf("engine: ask whether %s would start again: %w", e.id, err)
+	}
+	return nil
+}
