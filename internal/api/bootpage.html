@@ -1,0 +1,195 @@
+{{- /*
+What a person sees who opens the dashboard on a node that doesn't serve it. bootpage.go says why
+it is as it is, and fills it in: a [bootView]. Its script is there only where .At is.
+*/ -}}
+<!doctype html>
+<html lang="en"{{with .At}} data-at="{{.}}"{{end}}>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    {{if .At}}<noscript><meta http-equiv="refresh" content="{{.Refresh}}"></noscript>
+    {{else}}<meta http-equiv="refresh" content="{{.Refresh}}">{{end}}
+    <title>{{.Title}}</title>
+    <style>
+      body { font: 1rem/1.5 system-ui, sans-serif; max-width: 34rem;
+             margin: 20vh auto 3rem; padding: 0 1.25rem; }
+      h1 { font-size: 1.375rem; font-weight: 600; }
+      h2 { font-size: 1rem; font-weight: 600; margin: 2rem 0 .5rem; }
+      pre { font: .875rem/1.5 ui-monospace, monospace; white-space: pre-wrap;
+            overflow-wrap: anywhere; margin: 0 0 1.25rem; padding: .75rem 1rem;
+            border-radius: .5rem; background: rgba(127, 127, 127, .15); }
+      label { display: block; font-weight: 600; margin: 2rem 0 .375rem; }
+      input { font: inherit; box-sizing: border-box; width: 100%; padding: .5rem .75rem;
+              border: 1px solid GrayText; border-radius: .5rem; }
+      button { font: inherit; font-weight: 600; padding: .5rem 1rem; border: 0;
+               border-radius: .5rem; background: #8347ff; color: #fff; cursor: pointer; }
+      .muted { opacity: .7; font-size: .9rem; }
+      #act:focus { outline: none; }
+      #act form { display: none; }
+      .scripted #act form { display: block; }
+      .busy button { opacity: .6; cursor: progress; }
+    </style>
+  </head>
+  <body>
+    {{template "state" .}}
+    {{if .At}}<p id="said" role="alert"></p>{{end}}
+    <p class="muted">{{.Node}}</p>
+    {{if .At}}<script>
+      (() => {
+        const html = document.documentElement;
+        const said = document.getElementById("said");
+        html.classList.add("scripted");
+
+        // WHERE THE NODE'S OWN PATHS BEGIN: a proxy in front may serve it below one of its own
+        // (api.external_url), and what lies above is somebody else's, who gets no token.
+        const at = location.pathname;
+        const asked = html.dataset.at;
+        const home = (at.endsWith(asked) ? at.slice(0, -asked.length) : at) + "/";
+
+        const again = 2000; // as often as "crewlet fleet restart -wait" asks
+        const patience = 30000; // past every answer the node gives, an order's few seconds too
+        const unanswered = "The server didn't answer. Try again.";
+
+        // In this page alone, and only while it is open.
+        let bearer = "";
+        const authorized = (token) =>
+          // A header holds bytes: a token goes as its UTF-8, as any other client sends it.
+          token && {
+            Authorization: "Bearer " + String.fromCharCode(...new TextEncoder().encode(token)),
+          };
+
+        // Each part of the page as the node last sent it. WHAT IS ON SCREEN IS NEVER COMPARED: it
+        // holds what somebody is typing, and what an extension of the browser added.
+        const parts = ["title", "says", "act"];
+        const sent = new Map(parts.map((id) => [id, document.getElementById(id).cloneNode(true)]));
+        const show = (state) => {
+          for (const id of parts) {
+            const part = state.getElementById(id);
+            if (part.isEqualNode(sent.get(id))) continue;
+            sent.set(id, part);
+            const shown = document.getElementById(id);
+            const held = shown.contains(document.activeElement);
+            const put = document.importNode(part, true);
+            shown.replaceWith(put);
+            if (held) put.focus();
+            if (id === "act") said.textContent = "";
+          }
+          document.title = document.getElementById("title").textContent;
+        };
+
+        // One question at a time, the next once the last is answered: what one asked before it
+        // still brings back is over.
+        let turn = 0;
+        let next;
+        const alone = () => {
+          clearTimeout(next);
+          return ++turn;
+        };
+        const later = () => {
+          next = setTimeout(() => ask(bearer), again);
+        };
+
+        // ask shows the page as the node makes it for whoever holds token, and says it; null is
+        // nobody's answer, or somebody else's. NEVER THE PAGE'S OWN ADDRESS: that may be a
+        // landing's, whose code is spent by asking, so only the browser itself opens it.
+        const ask = async (token) => {
+          const mine = alone();
+          let state = null;
+          try {
+            const answer = await fetch(home, {
+              headers: { Accept: "text/html", ...authorized(token) },
+              cache: "no-store",
+              redirect: "manual",
+              signal: AbortSignal.timeout(patience),
+            });
+            if (answer.ok || answer.type === "opaqueredirect") {
+              // The engine serves, and sends on whoever asks here.
+              location.reload();
+              return new Promise(() => {});
+            }
+            const page = new DOMParser().parseFromString(await answer.text(), "text/html");
+            if (parts.every((id) => page.getElementById(id))) state = page;
+          } catch {
+            // One process hands the address to the next, and between them nobody answers.
+          }
+          if (mine !== turn) return null;
+          later();
+          if (state) {
+            bearer = state.getElementById("token") ? "" : token;
+            show(state);
+          }
+          return state;
+        };
+
+        const signIn = async (form) => {
+          const field = form.elements.bearer;
+          const state = await ask(field.value.trim());
+          if (!state) return unanswered;
+          if (!state.getElementById("token")) return "";
+          field.focus();
+          field.select();
+          return "That token isn't one of this server's own, or doesn't hold admin.";
+        };
+
+        const order = async (form) => {
+          try {
+            const answer = await fetch(home + form.dataset.order, {
+              method: "POST",
+              headers: authorized(bearer),
+              redirect: "manual",
+              signal: AbortSignal.timeout(patience),
+            });
+            if (!answer.ok) return (await answer.json()).message || unanswered;
+          } catch {
+            return unanswered;
+          }
+          // SHOWN FROM WHAT THE ORDER CARRIES: whoever took it is gone in a moment.
+          alone();
+          later();
+          show(form.querySelector("template").content);
+          return "";
+        };
+
+        let busy = false;
+        document.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          if (busy) return;
+          busy = true;
+          html.classList.add("busy");
+          said.textContent = "";
+          const form = event.target;
+          said.textContent = await (form.id === "token" ? signIn(form) : order(form));
+          html.classList.remove("busy");
+          busy = false;
+        });
+
+        later();
+      })();
+    </script>{{end}}
+  </body>
+</html>
+{{define "state" -}}
+<div role="status"><h1 id="title">{{.Title}}</h1></div>
+    <div id="says">{{range .Says}}<p>{{.}}</p>{{end}}</div>
+    <section id="act" tabindex="-1"{{if .Start}} aria-labelledby="why"{{end}}>
+    {{- if .Start}}
+      <h2 id="why">Why {{.Version}} failed</h2>
+      <pre>{{.Why}}</pre>
+      <form data-order="{{.Start}}">
+        <button>Start now</button>
+        <template>{{template "state" .Then}}</template>
+      </form>
+    {{- else if .At}}
+      <form id="token">
+        <label for="bearer">API token</label>
+        <input id="bearer" type="password" autocomplete="off" spellcheck="false" required
+               aria-describedby="whose">
+        <p id="whose" class="muted">One of this server's own that holds <code>admin</code>, from
+          <code>api.auth.tokens</code> in its file. It shows you why the engine can't start, and
+          lets you start it now.</p>
+        <button>Show why</button>
+      </form>
+    {{- end}}
+    </section>
+{{- end}}
