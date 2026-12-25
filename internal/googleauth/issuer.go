@@ -3,6 +3,7 @@ package googleauth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -99,6 +100,9 @@ func (i *SeatIssuer) Token(
 	ask := i.held.Ask(key)
 	defer ask.End()
 	value, expires, err := c.SeatToken(ctx, account, scopes, MaxTokenLifetime)
+	if err == nil && !expires.After(now) {
+		err = fmt.Errorf("googleauth: generateAccessToken answered a token with no expiry to come: %w", ErrUnread)
+	}
 	if err != nil {
 		i.refuse(ctx, key, now, err)
 		return SeatToken{}, err
