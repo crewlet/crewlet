@@ -401,8 +401,9 @@ with nobody on its machine.
 Until the next try, its addresses say that the engine can't run, how often it
 failed and when it is tried again, and tell why to a token of the node's own that
 holds `admin` ([While a node's engine can't
-run](api-endpoints.md#while-a-nodes-engine-cant-run)). `ps` shows what answers
-there as `crewlet caretaker`. The log has each engine's error, and
+run](api-endpoints.md#while-a-nodes-engine-cant-run)). [The other nodes of its fleet
+say it too](../guides/fleet.md#a-node-whose-engine-cant-run). `ps` shows what answers
+for the node as `crewlet caretaker`. The log has each engine's error, and
 `engine_retry_scheduled` with the time of the next try.
 
 **The service counts as running meanwhile.** systemd and Docker see `crewlet run`,
@@ -1876,7 +1877,7 @@ crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 | `-force` | Go although another node is away, the broker needs this one, or it wouldn't start again |
 | `-wait` | Go on until the node is back (`restart`) or drained (`drain`), printing what it does whenever that changes |
 
-With `-wait` the command fails where the node isn't back ten minutes after it went down, where its own machine stopped it, and where nothing has answered for ten minutes. A shorter silence is said and waited out, since the node asked may be the one that restarts.
+With `-wait` the command fails where the node's engine can't run, saying why, where the node isn't back ten minutes after it went down, where its own machine stopped it, and where nothing has answered for ten minutes. A shorter silence is said and waited out, since the node asked may be the one that restarts.
 
 ## `crewlet fleet broker`
 

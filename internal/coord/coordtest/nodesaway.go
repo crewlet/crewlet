@@ -1,9 +1,9 @@
 package coordtest
 
 import (
+	"encoding/json"
 	"errors"
-	"slices"
-	"strings"
+	"reflect"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -35,7 +35,7 @@ var nodesAwayCases = []fleetCase{{
 		first.Nodes = []coord.NodeAway{nodeAway(h, "node-a", time.Minute)}
 		second.Nodes = []coord.NodeAway{nodeAway(h, "node-b", time.Minute)}
 		stored, ok, err := h.f.SetNodesAway(h.ctx, first)
-		if err != nil || !ok || stored.Version == 0 || !slices.Equal(stored.Nodes, first.Nodes) {
+		if err != nil || !ok || stored.Version == 0 || !reflect.DeepEqual(stored.Nodes, first.Nodes) {
 			h.t.Fatalf("SetNodesAway = (%+v, %v, %v), want node-a on it", stored, ok, err)
 		}
 		if _, over, overErr := h.f.SetNodesAway(h.ctx, second); overErr != nil || over {
@@ -51,7 +51,7 @@ var nodesAwayCases = []fleetCase{{
 				want.Since, want.Until.Shown())
 		}
 		got.Since, got.Until = want.Since, want.Until
-		if got != want {
+		if !reflect.DeepEqual(got, want) {
 			h.t.Errorf("read back %+v, want %+v", got, want)
 		}
 		back := held
@@ -64,30 +64,71 @@ var nodesAwayCases = []fleetCase{{
 		}
 	},
 }, {
-	// AN ENTRY NOBODY COULD READ BACK AS ONE is refused before anything is stored.
-	name: "an entry among the nodes away that says too little or too much is refused",
+	// WHY A NODE'S ENGINE CAN'T START crosses to whoever reads the record on another node.
+	name: "a node whose engine failed is on the record with why, and when it is tried again",
 	fn: func(h *fleetHarness) {
-		for why, spoil := range map[string]func(*coord.NodeAway){
-			"no node":               func(n *coord.NodeAway) { n.Node = "" },
-			"no process":            func(n *coord.NodeAway) { n.Boot = "" },
-			"an unknown reason":     func(n *coord.NodeAway) { n.Reason = "nap" },
-			"an unknown state":      func(n *coord.NodeAway) { n.State = "asleep" },
-			"a long mode":           func(n *coord.NodeAway) { n.Mode = strings.Repeat("m", 17) },
-			"an unknown author":     func(n *coord.NodeAway) { n.ByKind = "ghost" },
-			"less than no work":     func(n *coord.NodeAway) { n.InFlight = -1 },
-			"a long wait":           func(n *coord.NodeAway) { n.Waits = strings.Repeat("w", coord.MaxAwayWaitsBytes+1) },
-			"nobody knows when":     func(n *coord.NodeAway) { n.Since = time.Time{} },
-			"nobody knows how long": func(n *coord.NodeAway) { n.Until = fleettime.Deadline{} },
-		} {
-			bad := nodeAway(h, "node-a", time.Minute)
-			spoil(&bad)
-			if _, _, err := h.f.SetNodesAway(h.ctx, coord.NodesAway{Nodes: []coord.NodeAway{bad}}); !errors.Is(err, coord.ErrInvalidNodesAway) {
-				h.t.Errorf("an entry with %s = %v, want it refused", why, err)
-			}
+		entry := nodeAway(h, "node-a", time.Minute)
+		entry.State, entry.InFlight = coord.AwayFailed, 0
+		entry.Failed = &coord.NodeFailure{Error: "no key \"k2\" in <vault>", Version: "v1.2.3", Tries: 3,
+			Since: h.now(), NextTry: h.now().Add(time.Minute)}
+		if _, ok, err := h.f.SetNodesAway(h.ctx, coord.NodesAway{Nodes: []coord.NodeAway{entry}}); err != nil || !ok {
+			h.t.Fatalf("SetNodesAway = (%v, %v), want the failure on it", ok, err)
 		}
-		twice := coord.NodesAway{Nodes: []coord.NodeAway{nodeAway(h, "node-a", time.Minute), nodeAway(h, "node-a", time.Hour)}}
-		if _, _, err := h.f.SetNodesAway(h.ctx, twice); !errors.Is(err, coord.ErrInvalidNodesAway) {
-			h.t.Errorf("one node on it twice = %v, want it refused", err)
+		held, err := h.f.NodesAway(h.ctx)
+		if err != nil || len(held.Nodes) != 1 || held.Nodes[0].Failed == nil {
+			h.t.Fatalf("NodesAway = (%+v, %v), want node-a and what its engine failed at", held, err)
+		}
+		got, want := *held.Nodes[0].Failed, *entry.Failed
+		if !got.Since.Equal(want.Since) || !got.NextTry.Equal(want.NextTry) {
+			h.t.Errorf("read back as failing since %v, next tried at %v, want %v and %v", got.Since, got.NextTry,
+				want.Since, want.NextTry)
+		}
+		got.Since, got.NextTry = want.Since, want.NextTry
+		if held.Nodes[0].State != coord.AwayFailed || !reflect.DeepEqual(got, want) {
+			h.t.Errorf("read back as %s with %+v, want failed with %+v", held.Nodes[0].State, got, want)
+		}
+	},
+}, {
+	// THE NODES OF A FLEET CAN RUN TWO RELEASES, and each writes the whole record: what the
+	// later one's nodes say of themselves in words this one doesn't have stays there.
+	name: "a write keeps what a later release said of its node",
+	fn: func(h *fleetHarness) {
+		later := nodeAway(h, "node-later", time.Minute)
+		later.Reason, later.State, later.ByKind = "nap", "asleep", "ghost"
+		later.Extra = map[string]json.RawMessage{"dreams": json.RawMessage(`{"of":"sheep"}`)}
+		stored, ok, err := h.f.SetNodesAway(h.ctx, coord.NodesAway{Nodes: []coord.NodeAway{later},
+			Extra: map[string]json.RawMessage{"weather": json.RawMessage(`"mild"`)}})
+		if err != nil || !ok {
+			h.t.Fatalf("SetNodesAway = (%v, %v), want the later release's entry on it", ok, err)
+		}
+		both, err := stored.With(nodeAway(h, "node-a", time.Minute), fleettime.New(h.now, nil))
+		if err != nil {
+			h.t.Fatalf("With = %v", err)
+		}
+		if _, ok, err = h.f.SetNodesAway(h.ctx, both); err != nil || !ok {
+			h.t.Fatalf("SetNodesAway beside the later release's entry = (%v, %v), want node-a on it too", ok, err)
+		}
+		held, err := h.f.NodesAway(h.ctx)
+		if err != nil || len(held.Nodes) != 2 || string(held.Extra["weather"]) != `"mild"` {
+			h.t.Fatalf("NodesAway = (%+v, %v), want both and what the later release keeps beside them", held, err)
+		}
+		if got := held.Nodes[0]; got.Reason != later.Reason || got.State != later.State ||
+			got.ByKind != later.ByKind || string(got.Extra["dreams"]) != string(later.Extra["dreams"]) {
+			h.t.Errorf("the later release's entry reads back as %+v, want %+v", got, later)
+		}
+	},
+}, {
+	// A RECORD NOBODY COULD READ BACK AS ONE is refused before anything is stored.
+	name: "a record of the nodes away that names nobody, or one node twice, is refused",
+	fn: func(h *fleetHarness) {
+		nobody := nodeAway(h, "", time.Minute)
+		for why, nodes := range map[string][]coord.NodeAway{
+			"an entry of no node": {nobody},
+			"one node twice":      {nodeAway(h, "node-a", time.Minute), nodeAway(h, "node-a", time.Hour)},
+		} {
+			if _, _, err := h.f.SetNodesAway(h.ctx, coord.NodesAway{Nodes: nodes}); !errors.Is(err, coord.ErrInvalidNodesAway) {
+				h.t.Errorf("%s = %v, want it refused", why, err)
+			}
 		}
 	},
 }}

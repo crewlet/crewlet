@@ -233,6 +233,7 @@ one deciding none its arrival (the reply at the floor in brackets):
 | `llm_check` | `coord.MaxModelCheckBytes`, its answer and 4 KiB | deciding (2.7 s) |
 | `mcp_oauth`, `integration_grant` | `coord.MaxOAuthGrantBytes`, 208 KiB | deciding (8.2 s) |
 | `mcp_sign_in`, `integration_sign_in` | `coord.MaxOAuthSignInBytes`, its sealed half and 8 KiB | deciding (2.2 s) |
+| `nodes_away` | `coord.MaxNodesAwayBytes`, 32 KiB | deciding (1.3 s) |
 | `atlas_wake`, `llm_device_sign_in`, `grant_request` and every other family | `coord.SmallValueBytes` | the term |
 
 Every other family is a small value: a node's positions (`node`), a trim

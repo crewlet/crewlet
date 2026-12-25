@@ -694,7 +694,8 @@ crewlet fleet drain node-b
   dashboard, until somebody restarts it.
 
 **One node goes at a time.** Either is refused while another node is restarting,
-draining, drained or stopping, whoever sent it away.
+draining, drained or stopping, whoever sent it away, and while one
+[can't run its engine](#a-node-whose-engine-cant-run).
 
 **A node the broker needs doesn't go down.** On an embedded broker of several
 members a restart is refused:
@@ -733,6 +734,24 @@ waits for anything stops waiting.
 (`away`) for as long as it takes no work, whoever sent it away. One that isn't back
 ten minutes after it went down is **overdue**: look at its machine and at its log. It
 holds up no other restart from then on, and stays listed for a day.
+
+### A node whose engine can't run
+
+An engine that failed [is started again by itself](../reference/cli.md#when-the-engine-fails).
+Until it runs, every other node says which node it is, why its engine can't run, how
+often it has failed and when it is tried again: on **Settings › Nodes**, on
+[`GET /fleet`](../reference/api-endpoints.md#get-fleet) (`away`, as `failed`), and to
+whoever waits for it with `crewlet fleet restart -wait`. It holds the other nodes up as
+one that restarts does.
+
+The node tells them itself, over the way to the fleet's broker that its own `stream`
+block gives. So they can't say it of a node whose machine is down, whose Tier A file
+can't be read, or that doesn't reach the broker. Ask [the node's own
+address](../reference/api-endpoints.md#while-a-nodes-engine-cant-run), or its log.
+
+Where something else starts the engine again (Kubernetes, systemd), each engine that
+fails says so as it ends, and no time is given for the next
+([ADR-3487](https://github.com/crewlet/crewlet/blob/main/adr/3487-a-node-whose-engine-cannot-run-tells-the-fleet-itself.md)).
 
 ### Removing a data node for good
 

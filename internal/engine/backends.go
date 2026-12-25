@@ -462,6 +462,16 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 // ([OpenFleetStore]) both start from — two readings would be two brokers that
 // disagree about a setting, the server's name above all.
 func streamConfig(ctx context.Context, b *config.Bootstrap) (jetstream.Config, error) {
+	cfg, err := brokerOf(b)
+	if err == nil {
+		cfg.StoreMaxBytes = brokerLimit(ctx, b)
+	}
+	return cfg, err
+}
+
+// brokerOf is [streamConfig] less the member's store limit, whose reading measures the
+// node's disk: all that a guest of the fleet's broker takes ([jetstream.OpenGuest]).
+func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 	// THROUGH THE RESOLVER, never the raw field. `node.id` is only one of
 	// the three places a node's name comes from — the file, then
 	// CREWLET_NODE_ID, then the default — and the raw field is empty for
@@ -497,7 +507,6 @@ func streamConfig(ctx context.Context, b *config.Bootstrap) (jetstream.Config, e
 	cfg := jetstream.Config{
 		URL:              b.Stream.URL,
 		StoreDir:         b.Stream.StoreDir,
-		StoreMaxBytes:    brokerLimit(ctx, b),
 		ClusterName:      b.Stream.Cluster.Name,
 		ClusterURLs:      b.Stream.Cluster.Peers,
 		ClusterPort:      b.Stream.Cluster.Port,

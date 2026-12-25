@@ -1616,7 +1616,8 @@ a caller on its own host), and every other path is the
 **While its engine can't run**, a node under `crewlet run` answers both `503`,
 as `engine_failed`, and [starts the engine
 again](../reference/cli.md#when-the-engine-fails) by itself. What runs the node
-sees it running all the while, so alert on its `/health`.
+sees it running all the while, so alert on its `/health`. The other nodes of its
+fleet [say why](fleet.md#a-node-whose-engine-cant-run).
 
 On Kubernetes that is one probe block for every node, with `api.host: 0.0.0.0`
 so the kubelet can reach the pod's address, and `api.port: 8000` (the port the
