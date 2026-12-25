@@ -319,9 +319,9 @@ func TestAJoinWhoseAnswerWasLostStillStartsItsTurn(t *testing.T) {
 	r.meets.mu.Lock()
 	r.meets.unsure = true
 	r.meets.mu.Unlock()
-	joined, err := r.e.joinMeetSeat(t.Context(), r.m.ID, "qa", meet.HowStarted, "", "qa-started")
-	if err != nil || !joined {
-		t.Errorf("the join was answered %v, %v, want joined", joined, err)
+	place, joined, err := r.e.joinMeetSeat(t.Context(), r.m.ID, "qa", meet.HowStarted, "", "qa-started")
+	if err != nil || !joined || place.TurnID != "qa-started" {
+		t.Errorf("the join was answered %+v, %v, %v, want joined in its started turn", place, joined, err)
 	}
 	if p, _ := r.stored(t).Participant("qa"); p.State != meet.StateJoined || p.TurnID != "qa-started" {
 		t.Errorf("qa is %+v, want joined in its started turn", p)

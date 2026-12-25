@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -1094,21 +1095,21 @@ func TestATakeWhoseStartFailsLeavesNoPodOnItsHome(t *testing.T) {
 // Mutation: leave such a refusal to the start budget, and the start fails.
 func TestANewHomeTheSchedulerRefusesForItsClaimGivesWayToThePodsOwnHome(t *testing.T) {
 	t.Parallel()
-	f := newKube(t)
-	f.cluster.RefuseClasses()
-	homes := f.homes(t, "f1eet/node-1")
-	sandbox.StartKubeBoxesWithin(homes.KubeBoxes, 2*time.Second)
-	sandbox.WaitKubeHomesWithin(homes.KubeBoxes, time.Hour, 200*time.Millisecond, 20*time.Millisecond, time.Hour)
-	box, _, err := homes.CreateProvisioned(t.Context(), conversing("t1"), nil)
-	if err != nil {
-		t.Fatalf("CreateProvisioned with its claim's class gone = %v; want the pod's own home", err)
-	}
-	if claim := claimOfPod(t, f, box.ID()); claim != "" {
-		t.Errorf("the box mounts claim %s, want its pod's own home", claim)
-	}
-	if claims := f.cluster.Claims(); len(claims) != 0 {
-		t.Errorf("claims %v are left, want the refused one gone", claims)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newKube(t)
+		f.cluster.RefuseClasses()
+		homes := f.homes(t, "f1eet/node-1")
+		box, _, err := homes.CreateProvisioned(t.Context(), conversing("t1"), nil)
+		if err != nil {
+			t.Fatalf("CreateProvisioned with its claim's class gone = %v; want the pod's own home", err)
+		}
+		if claim := claimOfPod(t, f, box.ID()); claim != "" {
+			t.Errorf("the box mounts claim %s, want its pod's own home", claim)
+		}
+		if claims := f.cluster.Claims(); len(claims) != 0 {
+			t.Errorf("claims %v are left, want the refused one gone", claims)
+		}
+	})
 }
 
 // A KEPT HOME RECORDS THE SETUP KEY ANOTHER NODE'S LAUNCH COMPARES: its claim
