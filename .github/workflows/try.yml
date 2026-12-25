@@ -15,8 +15,10 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'suite ./internal/statelog ./internal/usage'
-          - 'suite ./internal/engine -run Reanchor|Adopt|Evict|Abandoned|Peer|Restored|Rebuilt|Floor|Trim|Gate|Database|Usage'
+          - 'suite ./internal/statelog'
+          - 'suite ./internal/statelog/statelogtest ./internal/accessdomain ./internal/advisordomain ./internal/artifactdata ./internal/artifactsdomain ./internal/assistantdomain ./internal/atlasdomain ./internal/iamdomain ./internal/store ./cmd/crewlet'
+          - 'suite ./internal/doclet ./internal/executordomain ./internal/gitlet ./internal/worklet ./internal/usage ./internal/api ./internal/docsgate ./internal/commentgate'
+          - 'suite ./internal/engine'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f8cb7d3ead760bee5ab638269b860aa228b307cc
+          ref: a64087dddf29b82dc49ee113361162796b5db040
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
