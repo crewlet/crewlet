@@ -14,9 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestARecordWrittenWhileANodeReanchorsIsAskedAbout TestANodePastItsOwnReanchorIsAskedWhatThatHolds'
           - 'cases'
-          - 'brkset r-counts-once-before r-reopens-uncounted r-meanwhile-goes-past-unasked r-abandon-whoever-opened r-evicted-counted-with-the-others'
+          - 'suite ./internal/statelog/... ./internal/worklet ./internal/usage'
+          - 'suite ./internal/engine -run Reanchor|Replaced|LostItsDatabase|LeftBehind|RecordsMayName|Evict'
+          - 'suite ./internal/api ./cmd/crewlet ./internal/docsgate ./internal/commentgate'
+          - 'seeds 0-120'
+          - 'seeds 2000000-2000120'
+          - 'hist 603466 910080'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 0c6b1211dc4c23ac879daf88224a011a5d56609f
+          ref: 66eb8c8c7d0d8a3de7abd77603e6e31611e49633
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
