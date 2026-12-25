@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"syscall"
 
 	"golang.org/x/net/http/httpproxy"
 	"golang.org/x/net/proxy"
@@ -72,12 +73,15 @@ var authorities = []string{"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"}
 
 // rootsOf is what a proxy's certificate is verified by: this machine's
 // authorities and those env's files hold, nil for the machine's alone. A file
-// that cannot be read adds none, and the proxy's handshake then says why.
+// [certificatesIn] refuses adds none, and the proxy's handshake then says why.
 func rootsOf(env map[string]string) *x509.CertPool {
 	var pool *x509.CertPool
 	for _, name := range authorities {
-		held, err := os.ReadFile(env[name])
-		if env[name] == "" || err != nil {
+		if env[name] == "" {
+			continue
+		}
+		held, err := certificatesIn(env[name])
+		if err != nil {
 			continue
 		}
 		if pool == nil {
@@ -88,6 +92,36 @@ func rootsOf(env map[string]string) *x509.CertPool {
 		pool.AppendCertsFromPEM(held)
 	}
 	return pool
+}
+
+// maxCertificates bounds a file of authorities: several times a system's whole
+// bundle, which is about 220 KiB.
+const maxCertificates = 1 << 20
+
+// certificatesIn reads a regular file of at most [maxCertificates]: a pipe named
+// by mistake would hold the call and a device would fill the engine's memory. It
+// opens without waiting, and checks the open file rather than its path.
+func certificatesIn(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // the entry's own variable, its administrator's choice
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("webgate: %s is not a regular file", path)
+	}
+	held, err := io.ReadAll(io.LimitReader(f, maxCertificates+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(held) > maxCertificates {
+		return nil, fmt.Errorf("webgate: %s is larger than %d bytes, the most a file of certificates may hold", path, maxCertificates)
+	}
+	return held, nil
 }
 
 // dialThrough connects to address through the operator's proxy at via, verifying

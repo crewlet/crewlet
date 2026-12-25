@@ -253,7 +253,7 @@ func (g *Gate) send(r *http.Request) (*http.Response, error) {
 	case proxy == nil:
 		return g.direct.RoundTrip(r)
 	}
-	if err := g.judgeWritten(r.Context(), address); err != nil {
+	if err = g.judgeWritten(r.Context(), address); err != nil {
 		return nil, err
 	}
 	res, err := g.via.RoundTrip(r)
