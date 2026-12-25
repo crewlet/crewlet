@@ -40,15 +40,13 @@ var ErrSettling = errors.New("aws: the agent's role is not assumable yet")
 // page of something between.
 var ErrUnread = errors.New("the answer could not be read")
 
-// Withdrawn reports whether err is AWS's clear no to a seat's session, by its
-// status and code: STS not letting the broker assume the seat's role, which it
-// answers for a role that is gone too
-// (https://docs.aws.amazon.com/IAM/latest/UserGuide/troubleshoot_roles.html,
-// https://docs.aws.amazon.com/STS/latest/APIReference/CommonErrors.html), or
-// Roles Anywhere refusing the company's certificate, or knowing its trust anchor
-// or profile no longer
-// (https://docs.aws.amazon.com/rolesanywhere/latest/APIReference/API_GetProfile.html
-// has both codes; CreateSession's page lists none).
+// Withdrawn reports whether err is AWS's clear no to a seat's session, by its status
+// and code: STS not letting the broker assume the seat's role, or one that is gone
+// (https://docs.aws.amazon.com/IAM/latest/UserGuide/troubleshoot_roles.html), or Roles
+// Anywhere refusing the company's certificate, or knowing its anchor or profile no longer
+// (https://docs.aws.amazon.com/rolesanywhere/latest/APIReference/API_GetProfile.html has
+// both codes). AWS doesn't say how CreateSession answers a wrong clock: were it by the
+// first code, a run would go without its session of fifteen minutes until that is right.
 //
 // A role still settling ([ErrSettling]) is refused in the same words, but one that
 // gave out a session is past that, and where none did nothing is taken away.

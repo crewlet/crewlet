@@ -150,11 +150,12 @@ func (r rolesAnywhere) once(ctx context.Context, ca *CA, cn string, body []byte)
 		return session{}, fmt.Errorf("aws: CreateSession answered no credential set: %w", ErrUnread)
 	}
 	cs := out.CredentialSet[0]
-	return session{
-		creds: awssdk.Credentials{AccessKeyID: cs.Credentials.AccessKeyID, SecretAccessKey: cs.Credentials.SecretAccessKey,
-			SessionToken: cs.Credentials.SessionToken, CanExpire: true, Expires: cs.Credentials.Expiration, Source: "RolesAnywhere"},
-		sourceIdentity: cs.SourceIdentity,
-	}, nil
+	creds := awssdk.Credentials{AccessKeyID: cs.Credentials.AccessKeyID, SecretAccessKey: cs.Credentials.SecretAccessKey,
+		SessionToken: cs.Credentials.SessionToken, CanExpire: true, Expires: cs.Credentials.Expiration, Source: "RolesAnywhere"}
+	if err := wholeSession(creds); err != nil {
+		return session{}, fmt.Errorf("aws: CreateSession: %w", err)
+	}
+	return session{creds: creds, sourceIdentity: cs.SourceIdentity}, nil
 }
 
 // apiError reads Roles Anywhere's JSON refusal and its error-type header.

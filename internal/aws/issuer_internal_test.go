@@ -3,14 +3,18 @@ package aws
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	awssdk "github.com/aws/aws-sdk-go-v2/aws"
 )
 
 // AN AGENT'S SESSION IS ISSUED ONCE AND KEPT WHILE IT LASTS what a caller asks:
@@ -56,5 +60,29 @@ func TestTheIssuerKeepsASessionWhileItLasts(t *testing.T) {
 	}
 	if _, err := i.session(ctx, client, "sre", 50*time.Minute); err == nil {
 		t.Error("a life longer than a session was promised")
+	}
+}
+
+// A SESSION LACKING ANY OF ITS FOUR PARTS IS AN ANSWER NOT READ, whichever it lacks:
+// held, it would be handed out for as long as it seems good.
+//
+// Mutation: leave any one part unasked.
+func TestASessionIsTakenWholeOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	whole := awssdk.Credentials{AccessKeyID: "ASIASEAT", SecretAccessKey: "x", SessionToken: "t", Expires: time.Now()}
+	if err := wholeSession(whole); err != nil {
+		t.Errorf("a whole session = %v, want it taken", err)
+	}
+	for name, without := range map[string]func(*awssdk.Credentials){
+		"access key ID":     func(c *awssdk.Credentials) { c.AccessKeyID = "" },
+		"secret access key": func(c *awssdk.Credentials) { c.SecretAccessKey = "" },
+		"session token":     func(c *awssdk.Credentials) { c.SessionToken = "" },
+		"expiration":        func(c *awssdk.Credentials) { c.Expires = time.Time{} },
+	} {
+		part := whole
+		without(&part)
+		if err := wholeSession(part); !errors.Is(err, ErrUnread) || !strings.Contains(err.Error(), name) || !Passes(err) {
+			t.Errorf("a session without its %s = %v, want it not read, naming the part", name, err)
+		}
 	}
 }
