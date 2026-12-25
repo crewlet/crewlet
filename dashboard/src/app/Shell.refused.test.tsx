@@ -90,7 +90,7 @@ beforeEach(() => {
           status: "signed_in",
         });
       }
-      if (method === "POST" && url.pathname === "/auth/logout") return json({});
+      if (method === "POST" && url.pathname === "/auth/logout") return json({ session: "ended" });
       // Everything else is refused, as the guard refuses it.
       return json(
         { error: "seat_unavailable", detail: "your seat is no longer in the chart" },

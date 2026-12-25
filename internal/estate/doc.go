@@ -90,7 +90,7 @@
 // ([opOrigin]). Every write but one log's is a SURFACE's ([SurfaceWriteDomains]),
 // Gitlet's own work too (a compaction, a mirror's sync, a queue's merge): it
 // carries out what somebody asked of a repository, so its refusals are that
-// repository's.
+// repository's. A sign-out is the WAY IN's ([Ends]), which no tool makes.
 // The executor log's writes are the ENGINE's, which no surface may make (ADR-0073): they go through a writer
 // facade the engine alone holds ([ExecutorWrites]), and two gates hold the class:
 // every write on that log is declared the engine's, and no package that serves a

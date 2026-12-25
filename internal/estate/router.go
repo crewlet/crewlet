@@ -396,6 +396,15 @@ func NewRouter(opts RouterOptions) (*Router, error) {
 // ReadDeadline and SlotWait fit inside one (TestAGitReadFitsInsideOneReadAttempt).
 const ReadAttempt = 15 * time.Second
 
+// CallerAttempt bounds the wait on one node for the facts one request's caller
+// is checked against ([op.checksACaller]), under [Timing.ReadAttempt] where a
+// router's is shorter. THREE SECONDS, the waits such a read makes at their
+// whole budgets: the floor's [statelog.ReadBudget] and gitlet.ReplyMargin. It
+// takes no barrier, which is most of [ReadAttempt], and a person's page waits
+// for it: a node gone silent costs one page three seconds, not fifteen, and is
+// asked last after that.
+const CallerAttempt = statelog.ReadBudget + gitlet.ReplyMargin
+
 // writeAttempt bounds one write's wait on one node for a caller with no
 // deadline of its own: [Production]'s [Timing.WriteAttempt], read by nothing
 // else.
@@ -1350,12 +1359,14 @@ func (x exchange) record(rep reply) {
 // deadline, that deadline (zero), since a gesture given five minutes must not
 // be abandoned after one.
 //
-// Never for a GIT write, which keeps the router's own attempt
+// Never for a write that declares an attempt of its own
+// ([op.endsWhatACallerHolds]), whose caller's deadline has time for more than one
+// node. And never for a GIT write, which keeps the router's own attempt
 // ([GitWriteAttempt]): its Gitlet node fits every stage into that attempt, so
 // one silent through it is wedged rather than slow, and the walk's next Gitlet
 // node builds the same push rather than the turn waiting out its deadline.
 func (r *Router) budgetFor(ctx context.Context, spec *opSpec, x exchange) time.Duration {
-	if _, bounded := ctx.Deadline(); bounded && spec.class != opRead && !spec.git {
+	if _, bounded := ctx.Deadline(); bounded && spec.class != opRead && !spec.git && x.attempt == nil {
 		return 0
 	}
 	return r.wholeAttempt(spec, x)

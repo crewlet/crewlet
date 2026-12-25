@@ -9,10 +9,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -62,15 +62,15 @@ func LineageOf(p iam.Principal) (string, error) {
 }
 
 // SessionStandings is the one read a session's name needs beyond the session
-// arm's directory: whose session a lineage is, and whether the rows still hold
-// it live (not ended, not past its absolute deadline, not opened before the
-// company's last invalidation, at its holder's current revocation epoch),
-// proved against the identity log's end so an absence is never a guess.
+// arm's directory: whose session a lineage is, what ends it (its end, its
+// absolute deadline, the company's last invalidation, its holder's revocation
+// epoch) and how far the rows are vouched for, proved against the identity
+// log's end so an absence is never a guess.
 //
 // CONSUMER-DEFINED and one method wide. The engine answers it
 // (engine.Engine.SessionStanding); an ERROR is the unknown arm, always.
 type SessionStandings interface {
-	SessionStanding(ctx context.Context, lineage string, fleet fleettime.Clock) (owner string, live bool, err error)
+	SessionStanding(ctx context.Context, lineage string) (iamdomain.HeldSession, error)
 }
 
 // Lineages re-composes, from the identity rows alone, the principal a
@@ -140,21 +140,29 @@ func (l *Lineages) session(ctx context.Context, name string, need session.Need) 
 	}
 	// JUDGED ON THE FLEET'S TIME, as the cookie is: another node stamped
 	// the row's absolute expiry as a fleettime.Deadline (ADR-0203).
-	owner, live, err := l.standing.SessionStanding(ctx, raw, s.signer.Clock())
+	held, err := l.standing.SessionStanding(ctx, raw)
 	switch {
 	case err != nil:
 		log.Log(ctx, UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
 			"error", err)
 		return iam.Principal{}, iam.Unknown
-	case !live:
+	case !held.Live(s.signer.Clock()):
 		return iam.Principal{}, iam.Anonymous
 	}
+	owner := held.Owner
 	if strings.HasPrefix(owner, iam.TokenLoginPrefix) {
 		// A SESSION EXCHANGED FROM A TIER A TOKEN stands for the token,
 		// composed from the entry this node still holds under its id, as
-		// the guard composes that session's cookie.
-		entry, held := l.guard.tokens.byLogin(owner)
-		if !held {
+		// the guard composes that session's cookie. HELD TO THE COOKIE'S
+		// FRESHNESS here, by the session table's two facts: a person's
+		// session meets them in the table below, and this one meets none.
+		if held.Vouch.Lag > statelog.StallGrace || held.Vouch.Deferred {
+			log.Log(ctx, UnreadLevel(ctx), "api_lineage_unavailable", "lineage", name,
+				"lag", held.Vouch.Lag, "unread_record", held.Vouch.Deferred)
+			return iam.Principal{}, iam.Unknown
+		}
+		entry, known := l.guard.tokens.byLogin(owner)
+		if !known {
 			return iam.Principal{}, iam.Anonymous
 		}
 		return l.tierA(ctx, entry, iam.SessionName(raw))

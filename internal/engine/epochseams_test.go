@@ -140,6 +140,8 @@ var classified = map[string]struct {
 		"iamdomain.ReaderOptions: who holds a login and each human seat, and the row a machine " +
 		"token is checked against, read from the copy's rows; the chart and the Tier A token " +
 		"list an answer is judged against, and whether a token is good, are the ASKING node's"},
+	"estate.Backend.Ends": {seamNone, "the identity log's two ending writes, decided on the " +
+		"copy's rows alone and only ever taking access away"},
 	"estate.Backend.Artifacts": {seamNone, "the artifacts reader and writer, built over " +
 		"artifactsdomain.ReaderOptions and artifactsdomain.WriterDeps; a caller's role on an " +
 		"artifact is decided and stamped on the asking side"},
@@ -324,8 +326,10 @@ var classified = map[string]struct {
 
 	"iamdomain.ReaderOptions.DB":      {seamNone, "the replicated rows an identity read answers from"},
 	"iamdomain.ReaderOptions.Reached": {seamNone, "the applier's position"},
-	"iamdomain.ReaderOptions.Lag":     {seamNone, "the applier's distance from its log"},
-	"iamdomain.ReaderOptions.Await":   {seamNone, "the applier's wait for a position"},
+	"iamdomain.ReaderOptions.ReachedOn": {seamNone, "the applier's position and the creation " +
+		"instant of the log it is on"},
+	"iamdomain.ReaderOptions.Lag":   {seamNone, "the applier's distance from its log"},
+	"iamdomain.ReaderOptions.Await": {seamNone, "the applier's wait for a position"},
 
 	"artifactsdomain.ReaderOptions.DB":  {seamNone, "the replicated rows an artifact read answers from"},
 	"artifactsdomain.ReaderOptions.Log": {seamNone, "the artifacts log's read authority"},
