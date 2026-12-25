@@ -1538,7 +1538,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		// THE BOX MAY BE WHAT FAILED IT, so counted; not where the recipe says that the far
 		// side is down, or what the box is handed could not be recorded.
 		why, _ := WhyOf(err)
-		counted := why != WhySetupUnavailable && !errors.Is(err, errUnrecorded) && !errors.Is(err, errNotRenewed)
+		counted := why != WhySetupUnavailable && !notHanded(err)
 		log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", req.Turn.TurnID, "sandbox_id", r.runs(),
 			"error", err.Error(), "counted", counted, "detail", "the launch ends, and the kept box waits for a later one")
 		c.returnLater(ctx, m, req.handed.read, r.runs(), counted, req.holds.handOver(found.Box))

@@ -15,6 +15,12 @@ import (
 // nothing the box did.
 var errNotRenewed = errors.New("sandbox: what the run's box is given could not be read anew")
 
+// notHanded reports whether err is of what a launch hands its box, not read anew or not
+// recorded: no box is at fault for it, so none is counted as tried.
+func notHanded(err error) bool {
+	return errors.Is(err, errNotRenewed) || errors.Is(err, errUnrecorded)
+}
+
 // givenRenewal is what one launch's box is given as last read ([Given.Renew]):
 // for its setup once the box runs, and for its job right before that starts,
 // since a cell may take longer to start a box, and a setup to run, than an

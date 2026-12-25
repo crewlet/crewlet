@@ -118,13 +118,14 @@ func (c *Coordinator) dropBeside(ctx context.Context, m *Manager, r *KeptBox) {
 
 // retryBeside gives the kept box this launch made a new one beside one more try, where the
 // new box failed on something of its own as well: the fault is not the kept one's. A launch
-// cut short, or one whose cell did not answer, says nothing of either.
+// cut short, one whose cell did not answer, or one that could not be handed its credentials
+// says nothing of either.
 func (o *launchOpening) retryBeside(ctx context.Context, cause error) {
 	if o.beside == nil {
 		return
 	}
 	o.waits = &keptWait{failed: maxKeptCuts}
-	if !o.fault || unasked(ctx, cause) || o.c.launchOver(ctx, o.req) != nil {
+	if !o.fault || unasked(ctx, cause) || notHanded(cause) || o.c.launchOver(ctx, o.req) != nil {
 		return
 	}
 	_, store := keeperAndRecordsIn(o.m, o.beside.Placement)
