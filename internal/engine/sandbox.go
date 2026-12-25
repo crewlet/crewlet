@@ -3383,9 +3383,9 @@ func (e *Engine) startsBeside(handle string) bool {
 // holdAside is the dispatcher's [Dispatcher.HoldAside], through the
 // coordinator current when the delivery arrives; with none no run holds the
 // seat, and the deferral alone stands.
-func (e *Engine) holdAside(ctx context.Context, handle string, full func() bool) bool {
+func (e *Engine) holdAside(ctx context.Context, handle, key string, full func() bool) bool {
 	rt := e.sandbox.Load()
-	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, full)
+	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, key, full)
 }
 
 // answerParkedRun offers a delivery to a parked executor, through the

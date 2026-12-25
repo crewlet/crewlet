@@ -1,0 +1,311 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/phase"
+	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
+
+// sealedTries is the turns of a [newSealedWaitRig]: when each began, since the rig was made,
+// and what it was on.
+type sealedTries struct {
+	mu    sync.Mutex
+	tried []sealedTry
+}
+
+type sealedTry struct {
+	at    time.Duration
+	wakes []string
+}
+
+func (s *sealedTries) all() []sealedTry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.tried)
+}
+
+// newSealedWaitRig is an engine whose seat has room, and whose turns end as ends says of the
+// one asked and how many ran before it, wired as the engine wires a seat's dispatcher.
+//
+//fixedwait:bubble
+func newSealedWaitRig(t *testing.T, ends func(req Request, before int) error) (*roomRig, *sealedTries) {
+	t.Helper()
+	return newSealedWaitRigOn(t, func(*routerRig, *sandbox.CoordinatorOptions) {}, ends)
+}
+
+// newSealedWaitRigOn is [newSealedWaitRig] whose coordinator set has set further.
+//
+//fixedwait:bubble
+func newSealedWaitRigOn(t *testing.T, set func(*routerRig, *sandbox.CoordinatorOptions),
+	ends func(req Request, before int) error) (*roomRig, *sealedTries) {
+
+	t.Helper()
+	tries, began := &sealedTries{}, time.Now()
+	r := newRoomRigOn(t, 3, set, func(r *routerRig, d *Dispatcher) {
+		d.SealedWaits, d.SealedBehind, d.SealedOver = r.e.waitForSealed, r.e.behindSealed, r.e.sealedOver
+		d.Turn = func(_ context.Context, req Request) (turn.Result, error) {
+			tries.mu.Lock()
+			before := len(tries.tried)
+			tries.tried = append(tries.tried, sealedTry{at: time.Since(began), wakes: wakeIDsOf(req.Events)})
+			tries.mu.Unlock()
+			if err := ends(req, before); err != nil {
+				return turn.Result{}, err
+			}
+			return turn.Result{Decision: phase.Done}, nil
+		}
+	})
+	t.Cleanup(r.e.stopSealedWaits)
+	runLeaves(t, r.routerRig, r.coordinator)
+	return r, tries
+}
+
+// errSealedAway is a launch that could not restore its conversation's box yet.
+var errSealedAway = fmt.Errorf("launch: %w", sandbox.ErrSealedWaits)
+
+// A MESSAGE WHOSE CONVERSATION'S BOX CANNOT BE RESTORED YET WAITS ON ITS AGENT'S INBOX for as
+// long as that lasts, far past the deliveries a failed one has: tried again after thirty
+// seconds, then twice as long each time, at most five minutes. Its writer is told why, once;
+// it is counted waiting once; the seat's other conversations go on; and it runs once the box
+// can be restored, after which nothing waits.
+//
+// Mutations, each red: send it back as any failed turn; hold the seat's inbox; tell or count
+// it at each try; keep the wait at its first, or let it double without bound; forget to hand
+// it back.
+func TestAMessageWaitsForItsConversationsBoxAsLongAsAnOutageLasts(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const outage = 12 * time.Hour
+		var over bool
+		var mu sync.Mutex
+		r, tries := newSealedWaitRig(t, func(req Request, _ int) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if over || req.ConversationKey != "chat:C2" {
+				return nil
+			}
+			return errSealedAway
+		})
+		ev := r.post(t, "lead", "chat:C2", "carry on with the build", 8)
+		synctest.Wait()
+		if told := toldOf(r.routerRig, ev); told != asideSealedLine {
+			t.Errorf("the writer was told %q, want %q", told, asideSealedLine)
+		}
+		other := r.post(t, "lead", "chat:C3", "what is the build status", 9)
+		synctest.Wait()
+		if ran := tries.all(); len(ran) != 2 || !slices.Equal(ran[1].wakes, []string{other.ID.String()}) {
+			t.Fatalf("beside a message that waits for its box turns ran on %v, want one on the other conversation", ran)
+		}
+
+		time.Sleep(outage)
+		synctest.Wait()
+		ran := tries.all()
+		ran = slices.Delete(ran, 1, 2)
+		wait := 30 * time.Second
+		for i := 1; i < len(ran); i++ {
+			if got := ran[i].at - ran[i-1].at; got != wait {
+				t.Fatalf("try %d came %v after the one before it, want %v", i+1, got, wait)
+			}
+			wait = min(2*wait, 5*time.Minute)
+		}
+		if len(ran) < 140 {
+			t.Errorf("the message was tried %d times in %v, want it tried to the end", len(ran), outage)
+		}
+		if counted := r.routed(routeWaited, ruleSealed); counted != 1 {
+			t.Errorf("the message was counted waiting %d times, want once", counted)
+		}
+
+		mu.Lock()
+		over = true
+		mu.Unlock()
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		done := len(tries.all())
+		if done != len(ran)+2 {
+			t.Errorf("with the box back %d turns ran, want one more than the %d before", done-1, len(ran))
+		}
+		r.e.sealedWaits.mu.Lock()
+		left := len(r.e.sealedWaits.waits)
+		r.e.sealedWaits.mu.Unlock()
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if again := len(tries.all()); left != 0 || again != done {
+			t.Errorf("with the message worked %d waits stayed, and %d turns more ran; want neither", left, again-done)
+		}
+	})
+}
+
+// A NEWER MESSAGE OF THE CONVERSATION WAITS WITH THE OLDER ONE: told as it was, it starts no
+// turn of its own while the box is out of reach, so none that would pass it by, and both run
+// as one turn, in their order, once the box can be restored. Another turn of the conversation
+// that gets further, such as an answer's, has both run at once.
+//
+// Mutations, each red: start a turn on the newer message at once; tell only the first; leave
+// both to their alarm where another turn got further.
+func TestANewerMessageWaitsWithTheOlderOneForTheConversationsBox(t *testing.T) {
+	t.Parallel()
+	for name, further := range map[string]bool{"the outage ends": false, "another turn gets further": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var over bool
+				var mu sync.Mutex
+				r, tries := newSealedWaitRig(t, func(Request, int) error {
+					mu.Lock()
+					defer mu.Unlock()
+					if over {
+						return nil
+					}
+					return errSealedAway
+				})
+				older := r.post(t, "lead", "chat:C2", "carry on with the build", 8)
+				synctest.Wait()
+				time.Sleep(10 * time.Second)
+				newer := r.post(t, "lead", "chat:C2", "on main, I mean", 9)
+				synctest.Wait()
+				if ran := tries.all(); len(ran) != 1 {
+					t.Fatalf("turns ran on %v, want one, on the older message alone", ran)
+				}
+				if told := toldOf(r.routerRig, newer); told != asideSealedLine {
+					t.Errorf("the newer message's writer was told %q, want %q", told, asideSealedLine)
+				}
+				both := []string{older.ID.String(), newer.ID.String()}
+				want := sealedWaitFirst + 2*sealedWaitFirst // tried once more, then not till here
+				if further {
+					want = 10 * time.Second
+				} else {
+					time.Sleep(sealedWaitFirst)
+					synctest.Wait()
+				}
+				mu.Lock()
+				over = true
+				mu.Unlock()
+				if further {
+					r.e.sealedOver("swe", "chat:C2")
+				} else {
+					time.Sleep(2 * sealedWaitFirst)
+				}
+				synctest.Wait()
+				ran := tries.all()
+				last := ran[len(ran)-1]
+				if !slices.Equal(last.wakes, both) || last.at-ran[0].at != want {
+					t.Errorf("turns ran on %v; want the last on %v, %v after the first", ran, both, want)
+				}
+				if counted := r.routed(routeWaited, ruleSealed); counted != 2 {
+					t.Errorf("the messages were counted waiting %d times, want each once", counted)
+				}
+			})
+		})
+	}
+}
+
+// AN INBOX THAT KEEPS NO MORE ASIDE IS HELD FOR A MESSAGE THAT WAITS FOR ITS BOX, though the
+// seat has no run whose leaving would lift the hold: the one past the bound spends no
+// delivery at each renewal of the seat's lease, and all of them run once the outage is over.
+//
+// Mutation: hold the inbox only for a run or for room, and the message past the bound is
+// deferred again at each renewal until its deliveries are spent, so this goes red.
+func TestAnInboxFullOfMessagesWaitingForTheirBoxesIsHeld(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var over atomic.Bool
+		r, tries := newSealedWaitRig(t, func(Request, int) error {
+			if over.Load() {
+				return nil
+			}
+			return errSealedAway
+		})
+		posted := make([]*events.Event, 0, queue.MaxAside+1)
+		for i := range queue.MaxAside + 1 {
+			posted = append(posted, r.post(t, "lead", fmt.Sprintf("chat:D%d", i), "carry on", uint64(8+i)))
+			synctest.Wait()
+		}
+		// renewed is what a seat's host does as it renews its lease: a deferral stopped the inbox.
+		renewed := func() {
+			if _, err := r.q.Unquiesce(t.Context(), r.subject, r.group); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+		}
+		for range 29 { // more than a message has deliveries, before the first wait is over
+			time.Sleep(time.Second)
+			renewed()
+		}
+		first := len(tries.all())
+		if first != len(posted) {
+			t.Fatalf("%d messages were tried %d times before any wait was over, want each once", len(posted), first)
+		}
+		over.Store(true)
+		for range 10 {
+			time.Sleep(sealedWaitFirst)
+			renewed()
+		}
+		var ran []string
+		for _, try := range tries.all()[first:] {
+			ran = append(ran, try.wakes...)
+		}
+		for i, ev := range posted {
+			if !slices.Contains(ran, ev.ID.String()) {
+				t.Errorf("message %d never ran", i)
+			}
+		}
+	})
+}
+
+// refusingReadmits is a seat's hold whose next refuses hand-backs of a sealed wait fail.
+type refusingReadmits struct {
+	sandbox.SeatHold
+	refuses *atomic.Int32
+}
+
+func (h refusingReadmits) Readmit(ctx context.Context, handle, key, turn string, except ...uuid.UUID) (int, error) {
+	if strings.HasPrefix(key, sandbox.SealedKey("")) && h.refuses.Add(-1) >= 0 {
+		return 0, errors.New("the broker did not answer")
+	}
+	return h.SeatHold.Readmit(ctx, handle, key, turn, except...)
+}
+
+// A WAIT WHOSE MESSAGES COULD NOT BE HANDED BACK IS TRIED AGAIN, after as long, and an engine
+// that stops arms none: its messages go back as failed ones do, to whichever node holds the
+// seat next.
+//
+// Mutations, each red: forget a wait whose hand-back failed; arm one while stopping.
+func TestAWaitThatCannotBeHandedBackIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var refuses atomic.Int32
+		refuses.Store(3)
+		r, tries := newSealedWaitRigOn(t, func(_ *routerRig, opts *sandbox.CoordinatorOptions) {
+			opts.Hold = refusingReadmits{SeatHold: opts.Hold, refuses: &refuses}
+		}, func(_ Request, before int) error {
+			if before == 0 {
+				return errSealedAway
+			}
+			return nil
+		})
+		r.post(t, "lead", "chat:C2", "carry on with the build", 8)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if ran := tries.all(); len(ran) != 2 || ran[1].at-ran[0].at != 4*sealedWaitFirst {
+			t.Errorf("turns ran on %v; want a second %v after the first, three hand-backs refused", ran, 4*sealedWaitFirst)
+		}
+		r.e.stopSealedWaits()
+		if at := r.e.waitForSealed("swe", "chat:C2", nil); at.Key != "" {
+			t.Errorf("a stopping engine set a message aside under %q", at.Key)
+		}
+	})
+}

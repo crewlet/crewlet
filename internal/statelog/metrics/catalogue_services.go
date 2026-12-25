@@ -208,9 +208,10 @@ func serviceInstruments() []Instrument {
 				"because it came back once let start, and " +
 				"`intake_spent` for work left waiting unasked past sixteen " +
 				"decisions beside the same runs; `room` for a wake waiting for " +
-				"room on the node and `quota` for one waiting for room in the " +
-				"quota of its box's namespace, where the seat may have no run " +
-				"at all; or `none`. `wakes_spent` climbing " +
+				"room on the node, `quota` for one waiting for room in the " +
+				"quota of its box's namespace and `sealed` for one whose " +
+				"conversation's sealed box could not be restored yet, where the " +
+				"seat may have no run at all; or `none`. `wakes_spent` climbing " +
 				"is a seat whose runs are written to faster than they read, and " +
 				"`intake_failed` climbing one whose `intake` chain is failing. The " +
 				"`seat_wake_left_queued`, `seat_wake_aside` and `seat_intake_decided` " +
@@ -454,9 +455,7 @@ func serviceInstruments() []Instrument {
 				"`sandbox_kept_take_failed`), `archive_missing` (its sealed home could " +
 				"not be read back whole), " +
 				"`too_large` (it sealed past 1,280 MiB), `archive_off` (kept on " +
-				"another node, and the object store is not s3), `restore_busy` " +
-				"(sealed, and the node's restores stayed busy past the launch's " +
-				"wait), or kept on another node, asked to seal it, and " +
+				"another node, and the object store is not s3), or kept on another node, asked to seal it, and " +
 				"`archive_slow` (no answer within the launch's wait), " +
 				"`keeper_busy`, `keeper_refused`, `keeper_withdrawn` or " +
 				"`keeper_gone` (no process of that node took the ask), " +

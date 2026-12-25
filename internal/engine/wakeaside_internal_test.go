@@ -57,7 +57,7 @@ func newBesideDispatcher(conds inbox.Conditions,
 			b.aside = append(b.aside, evs)
 			return b.asideErr
 		},
-		HoldAside: func(_ context.Context, _ string, full func() bool) bool {
+		HoldAside: func(_ context.Context, _, _ string, full func() bool) bool {
 			b.holds++
 			return full()
 		},
