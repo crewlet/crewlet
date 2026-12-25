@@ -94,6 +94,7 @@ func publisherWith(t *testing.T, own *store.DB, st usage.Store, c *clock, log *l
 		o.fleet = c
 	}
 	lines := &refusalLines{}
+	started(t, own, "node-a", c.now())
 	p, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(o.fleet.now, nil),
 		Store: st, Log: log, Estate: own.Replicated(), NodeID: "node-a", Caught: o.caught,

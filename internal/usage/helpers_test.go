@@ -53,6 +53,14 @@ func (intact) Open(framed []byte) ([]byte, error) { return framed, nil }
 
 func (intact) Bounds(context.Context) (uint64, uint64, error) { return 1, 1, nil }
 
+// started is db's file taking a start under node, as an engine's does before it writes a row.
+func started(t *testing.T, db *store.DB, node string, at time.Time) {
+	t.Helper()
+	if err := db.TakeUsageStart(t.Context(), node, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // openStore is a fresh node with both estates migrated.
 func openStore(t testing.TB) *store.DB {
 	t.Helper()

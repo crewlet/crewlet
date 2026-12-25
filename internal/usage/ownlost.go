@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -29,7 +30,7 @@ type Records interface {
 	Bounds(ctx context.Context) (first, last uint64, err error)
 }
 
-// newestOwnSQL is the newest version of any row of one node's days, over the head
+// newestOwnSQL is the newest version of any row of one life's days, over the head
 // table of every [Kind].
 const newestOwnSQL = `
 	SELECT COALESCE(MAX(version), 0) FROM (
@@ -40,7 +41,18 @@ const newestOwnSQL = `
 		UNION ALL SELECT MAX(version) FROM usage_repo_read_days WHERE node = ?1
 		UNION ALL SELECT MAX(version) FROM usage_meter_days WHERE node = ?1)`
 
-// ownLost reports whether the log lost records this node published.
+// ownNewest is what the log says of the newest record of this node's current life.
+type ownNewest struct {
+	// edition is the file's as it was published ([Record.FileEdition]), 0 where the rows
+	// hold none of the life. unread is why the log can't say it, "" where it does.
+	edition int64
+	unread  string
+
+	// lost is that the log lost the record, so this node owes every day again.
+	lost bool
+}
+
+// ownNewest looks the newest record of life up on the log.
 //
 // BY ITS NEWEST RECORD ALONE: a restore takes the END of a log, so it took this one if
 // it took any. In its place can stand a day of this node's that a peer put back
@@ -48,63 +60,98 @@ const newestOwnSQL = `
 // a start where nothing was. Gone from below the log's first record it was trimmed, which
 // happens only to what the fleet's snapshots hold, or aged out. The broker removes a
 // record no other way short of a hand purge, which counts as lost and costs one pass.
-func (p *Publisher) ownLost(ctx context.Context) (bool, error) {
+func (p *Publisher) ownNewest(ctx context.Context, life string) (ownNewest, error) {
 	var packed int64
 	if err := p.deps.Estate.Read(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, newestOwnSQL, p.deps.NodeID).Scan(&packed)
+		return tx.QueryRowContext(ctx, newestOwnSQL, life).Scan(&packed)
 	}); err != nil {
-		return false, fmt.Errorf("usage: read this node's newest record: %w", err)
+		return ownNewest{}, fmt.Errorf("usage: read this node's newest record: %w", err)
 	}
 	if packed == 0 {
-		return false, nil
+		return ownNewest{}, nil
 	}
 	seq := statelog.Unpack(topics.UsageLogStream, packed).Seq
 	subject, body, _, held, err := p.deps.Records.At(ctx, seq)
 	if err != nil {
-		return false, fmt.Errorf("usage: read this node's newest record, at %d: %w", seq, err)
+		return ownNewest{}, fmt.Errorf("usage: read this node's newest record, at %d: %w", seq, err)
 	}
+	lost := ownNewest{lost: true, unread: "the usage log lost the newest record this node published"}
 	if held {
-		if !ownSubject(subject, p.deps.NodeID) {
-			return true, nil
+		if !ownSubject(subject, life) {
+			return lost, nil
 		}
-		env, envErr := DecodeEnvelope(body)
-		if envErr != nil {
-			return false, fmt.Errorf("usage: read who wrote this node's newest record, at %d: %w", seq, envErr)
+		rec, decodeErr := readable(Decode(body))
+		switch {
+		case errors.Is(decodeErr, errUnreadable):
+			return ownNewest{unread: "a newer build published this node's newest usage record"}, nil
+		case decodeErr != nil:
+			return ownNewest{}, fmt.Errorf("usage: read who wrote this node's newest record, at %d: %w", seq, decodeErr)
+		case rec.Writer != p.deps.NodeID:
+			return lost, nil
 		}
-		return env.Writer != p.deps.NodeID, nil
+		return ownNewest{edition: rec.FileEdition}, nil
 	}
 	first, _, err := p.deps.Records.Bounds(ctx)
 	if err != nil {
-		return false, fmt.Errorf("usage: read the log's ends, which say whether this node's "+
+		return ownNewest{}, fmt.Errorf("usage: read the log's ends, which say whether this node's "+
 			"newest record was trimmed: %w", err)
 	}
-	return seq >= first, nil
+	if seq < first {
+		return ownNewest{unread: "the newest usage record this node published was trimmed from the log"}, nil
+	}
+	return lost, nil
 }
 
-// ownSubject reports whether subject is a day of node's.
-func ownSubject(subject, node string) bool {
+// ownSubject reports whether subject is a day of life's.
+func ownSubject(subject, life string) bool {
 	_, id, ok := topics.LogPath(topics.UsageLogPrefix, subject)
-	return ok && strings.HasPrefix(id, coord.DocumentKey(node)+coord.KeySeparator)
+	return ok && strings.HasPrefix(id, coord.DocumentKey(life)+coord.KeySeparator)
 }
 
-// checkOwn looks, once per process, whether the log lost records this node published,
-// and owes every day again if it did.
+// checkOwn looks, once per process, for this node's newest record on the log. Gone, the log
+// lost records this node published and it owes every day again; and where this file can't be
+// the one that published it, a new life of the file begins (life.go).
 //
-// OWED ON DISK BEFORE ANYTHING IS PUBLISHED: the first record this node writes is its
-// newest and the log holds it, so a node killed after it would find nothing lost. The
-// record of what it answered then names no copy of the rows, which every start reads as
-// owing the pass, until one settles ([Publisher.settleRepublish]).
+// OWED ON DISK BEFORE THE LIFE BEGINS and before anything is published. The first record
+// this node writes is its newest and the log holds it, and a new life has none, so a node
+// killed after either would find nothing lost. The record of what it answered then names
+// no copy of the rows, which every start reads as owing the pass, until one settles
+// ([Publisher.settleRepublish]).
 func (p *Publisher) checkOwn(ctx context.Context) error {
-	lost, err := p.ownLost(ctx)
+	file, err := p.readFile(ctx)
 	if err != nil {
 		return err
 	}
-	if lost {
+	newest, err := p.ownNewest(ctx, file.Lives[len(file.Lives)-1].Key)
+	if err != nil {
+		return err
+	}
+	if newest.lost {
 		if err := p.deps.Store.SetUsageRepublished(ctx, store.UsageAnswered{}); err != nil {
 			return fmt.Errorf("usage: record that this node owes every day again: %w", err)
 		}
 		p.answered, p.republishing, p.copied = nil, nil, ""
 	}
-	p.ownChecked, p.ownGone = true, lost
+	begun, why := "", newest.unread
+	if newest.edition > file.Edition {
+		why = "this node's file is an older copy than the one that published its newest usage record"
+	}
+	if why != "" {
+		begun = store.NewUsageLife(p.deps.NodeID)
+	}
+	if err := p.deps.Store.DecideUsageStarts(ctx, begun); err != nil {
+		return err
+	}
+	if begun != "" {
+		if file, err = p.readFile(ctx); err != nil {
+			return err
+		}
+		p.deps.Logger.InfoContext(ctx, "usage_life_began", "life", begun, "reason", why,
+			"detail", "what this node does from its last start on counts in usage days of their "+
+				"own, beside those it published before, so nothing it does is hidden behind "+
+				"figures its file no longer holds the rows of; totals sum both")
+	}
+	p.lives = file.Lives
+	p.ownChecked, p.ownGone = true, newest.lost
 	return nil
 }

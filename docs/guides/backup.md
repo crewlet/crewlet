@@ -357,6 +357,8 @@ id (its positions and backup point in the register), so the trim counts it as a
 node that stopped: evict it ([`crewlet retention evict`](retention.md#eviction))
 once the restored node runs. A member of a clustered broker is placed by name
 and is restored by hand under its own id.
+The usage it published under the old id stays there and counts once: what the node does
+from then on counts under the new one.
 
 **It refuses a node that already holds a company**, naming what it holds: a
 store file at `store.path` or the replicated path, a stream it would replace,
@@ -584,19 +586,15 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
     a node snapshots no stream, so its backup has no last record to read the
     logs to and carries only the objects its copy names: copy the bucket
     (`aws s3 sync`) when the cluster's backup is taken, as the cold path does.
-- **A node's usage history never shrinks under a restore.** A fleet restore
-  puts one node's store beside another node's streams, so a restored event log
-  can stop before records its usage publisher sent after that copy, and the
-  first start derives again the days its watermark names (most often today or
-  yesterday). No day is published below what the fleet already holds: each
-  figure goes out at the larger of the node's log count and the fleet's, the
-  node logs `usage_rederive_short` once, and no day is derived until the usage
-  applier has replayed the usage log to its end. A node started with an empty
-  store gets the same protection, for the day it runs in and a day a
-  redelivered custody batch names. What the log lost is not recovered: a figure
-  the fleet held more of counts the node's new rows only once its own count
-  passes it. See
-  [Replication](replication.md#the-compacted-domain-each-data-nodes-day).
+- **A restored node's usage counts beside what it published before.** A fleet
+  restore puts one node's store beside another node's streams, so the restored event
+  log can stop before days the node already published, and a node started with an empty
+  store has none of them. Its published days stay as the fleet holds them, and what it
+  does from its first start on counts in days of its own, so neither hides the other
+  ([a node's usage days follow its
+  file](replication.md#a-nodes-usage-days-follow-its-file)). What is lost is what the
+  old store held and had not published yet: up to 15 seconds of a node that crashed,
+  nothing after an orderly stop.
 - **Config converges on its own.** The current revision's payload rides the
   coordination store beside the activation pointer, so a node restored with a
   stale store picks up the live revision; `crewlet config export` from any

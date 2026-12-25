@@ -209,7 +209,8 @@ func (p *Publisher) lastOnLog(ctx context.Context, s Subject) (Record, bool, err
 	return rec, err == nil, err
 }
 
-// contentOf is a record's bytes without what its writer stamped on them.
+// contentOf is a record's bytes without its envelope. Its edition is left in: a join keeps
+// the log's, so it tells no two apart.
 func contentOf(r Record) ([]byte, error) {
 	r.RecordEnvelope = RecordEnvelope{Subject: r.Subject}
 	return r.Encode()

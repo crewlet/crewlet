@@ -865,7 +865,8 @@ handed to the data node that keeps its events, and counted in that node's day.
 Every data node applies every data node's days, so any data node answers for the
 fleet, a node that leaves takes nothing with it (its days stay in every peer's
 rows) and a node that joins later replays them from the stream. The node is part
-of the subject, so one node alone derives an object; another writes it only to
+of the subject (by one [life](#a-nodes-usage-days-follow-its-file) of its file), so one
+node alone derives an object; another writes it only to
 put back what the log lost (below). An apply replaces the object's rows, so every
 write is refused where the log holds a record of the object its writer has not
 read. This log keeps no operation ledger: a write whose acknowledgement was lost,
@@ -946,8 +947,9 @@ fleet's where it does not, so a seat since removed from the org chart keeps its
 name in the history even where this node's rows of the day (spend alone, which
 carries no handle) name nobody. A handle never changes, so the fleet's is never
 another seat's, and a label carried this way is not a short derivation.
-A join cannot recover what was lost: a figure the fleet held more of counts the
-node's new rows only once its own count passes the fleet's. The node derives no
+A join cannot recover what was lost, and new rows added to a day the node lost rows
+of would vanish behind the fleet's larger record, so they count in days of their own
+([below](#a-nodes-usage-days-follow-its-file)). The node derives no
 day until its usage applier has replayed the log to its end, so the rows it
 joins with are the fleet's and not a restore's.
 
@@ -975,6 +977,34 @@ history write it about once. The node logs `usage_days_saved` when it keeps some
 unsent, except for its usage totals; a record from a newer build waits for a build that
 reads it; and what only one node held is lost with that node's disk until it is on the
 log again.
+
+### A node's usage days follow its file
+
+A node's days are named after its file, not only after its id. The first life of a
+file is the node id itself (`node-a`); a later one adds a random part
+(`node-a~5f0c9a1e2b3d`), and every total sums them. A new life begins:
+
+- **When the file is an older copy or an empty one.** Each usage record carries the
+  file's edition, a number the node raises in its own file before it publishes. A
+  start whose file is behind the edition of the newest record it published knows the
+  file was restored or replaced.
+- **When it can't tell**, because that record is gone from the log, was put back by
+  another node, was trimmed, or needs a newer build.
+- **When the node id changed**: `node.id` was edited, or the backup was restored with
+  `-rename-node`.
+
+Every event and schedule fire says which start of the node wrote it, so it counts in
+the life it was written in, once, whatever the file is called later. A day with rows of
+two lives is published once for each. The node goes on deriving its earlier lives' days
+too, since work they had not published yet is in its file alone, and forgets a life once
+the 30 days of its event log have passed it. The node logs `usage_life_began` with the
+reason. A restart, or a whole company restored from one backup, begins none.
+
+A life more than needed splits a day into two rows and changes no total. Two things
+count on the side they were written on: an event recorded once before the change and
+once after counts in both lives, and a
+[custody](deployment.md#custody-the-rows-of-a-node-without-data) batch the backup held
+unsettled counts in the earlier one.
 
 History older than 181 days leaves in the same transaction that applies the day
 that makes it old, on every data node alike; there is no sweep.

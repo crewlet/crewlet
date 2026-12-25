@@ -5,6 +5,7 @@
 - **Enforced-by:**
   - `internal/usage.TestADepartedNodesSpendIsStillAnswered`, for the decision
   - `internal/usage.TestTheOwnerAndAPutBackNeverReplaceEachOther` and `internal/usage.TestThreeNodesPutOneHistoryBackOnce`, for the amendment on a lost day
+  - `internal/usage.TestWhatANodeDoesCountsOnceWhateverBecameOfItsFile` and `internal/usage.TestARecordsEditionIsRaisedAfterItsRowsWereRead`, for the amendment on a file's lives
 - **Measured:** the stream holds one message per (node, company day, seat, schedule or person) for 181 days, so its size is a census rather than a rate: a three-node fleet of forty seats and twenty schedules is about 32 600 messages, and at a busy seat-day's ≈ 9.5 KiB (6.5 KiB of spend, turns and reads, and about 150 bytes for each of twenty MCP tools it called) that is about 320 MB against the 1 GiB default ceiling. A person's day is a handful of spend cells (well under 1 KiB) and only for the people who asked a question that day, so it moves neither figure. A seat-day's page reads are capped at 256 (page, via) entries, under 200 KiB with a full-length search query in every entry and under 1 MiB however those queries are spelled, and its tool calls at 512 (server, tool) entries, under 150 KiB at the longest names; with both at their caps a seat-day is still under 1 MiB, so no record approaches the largest the log takes (`statelog.MaxTransportRecordBytes`, the transport's 8 MiB message ceiling less what an append adds to a record).
 - **Cost-when-tried:** spend, turn and read history was a query over `crewlet_events`, the NODE estate's own audit log, so every answer described the node that happened to serve it. A three-node fleet showed a third of its spend on whichever node the dashboard reached; a "90 days" chart was drawn over the thirty the audit log keeps, with the previous window silently empty at 30 and 90 days; and a node that left the fleet took its share of the company's history with it, so every window after its departure under-reported by exactly what it had spent.
 - **Tag-status:** unreleased
@@ -139,3 +140,29 @@ from a row's version, which is a position in a number space a restored log count
 through again. The alternative, carrying the days into the adopted snapshot, leaves
 them on one node: two nodes would answer differently for one day, and that node's
 disk would be the only copy.
+
+## Amendment: the node in a subject is one life of its file
+
+A join takes the larger of every figure, which is right only while the node's event
+log holds every row the fleet's record counted. A file restored from a backup, or
+started empty, does not: its new rows, added to the days it published before, counted
+for nothing until they passed what it had lost. A file under another node id had the
+opposite fault: its old rows were published a second time under the new id.
+
+So the node a subject names is one **life** of the node's file: the node's id, and from
+the second life on the id and a random part, which no node id can spell. A row counts in
+the life it was written in, for good, and the reader's sum over nodes is a sum over lives
+without knowing it. A life begins where the node cannot be the one that published its own
+newest record: the record carries a higher **edition** than the file, which raises its
+own on disk before every publish, or the record cannot be read any more; and where the
+node id changed. A life too many costs a second row for a day and moves no total, so
+every doubt begins one.
+
+The row says which START wrote it and a later check says which life that start belongs
+to, because rows are written before the usage log can be read. A start that dies first
+is decided by the next one.
+
+The alternatives each lose one end. Leaving a day whole to the old life hides what the
+node does in it since; cutting the days at an instant cannot place a charge, which counts
+by the day it names; and adding the new rows to the fleet's figures needs to know which
+of them the record already counted, which is what the lost rows would have said.

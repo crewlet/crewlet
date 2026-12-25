@@ -66,6 +66,21 @@
 // writers, and every publish is conditional on the object's last record and joined
 // with it ([Publisher.append]).
 //
+// # A node's file has lives
+//
+// The join above holds only while this node's event log has every row the fleet's record
+// counted. A file restored from a backup, or started empty, does not: its new rows would
+// count for nothing until they passed what it lost. And a file under another node id would
+// count its old rows a second time, since a reader sums the nodes.
+//
+// So the node a subject names is one LIFE of the node's file ([store.UsageLife]): the node's
+// id, and from the second life on the id and a random part. A row counts in the life that
+// wrote it, for good; a day with rows of two is derived and published once for each. The
+// older lives' days stay this node's to derive, since what they had not published yet is in
+// this file alone. Splitting by the row, not by the day or the instant, gets both ends right:
+// a day left whole to the old life hides what the node does in it since, and an instant can't
+// cut a charge, which counts by the day it names. life.go says when one begins.
+//
 // # Why the node is part of the identity
 //
 // A node can only derive what its own log holds. Putting the node in the

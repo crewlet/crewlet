@@ -170,6 +170,7 @@ func joinFleetWith(t *testing.T, q *js.Queue, id string, now time.Time, with fle
 	if with.generations == nil {
 		with.generations = unseen
 	}
+	started(t, db, id, now)
 	publisher, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(func() time.Time { return now }, nil),
 		Store: own, Log: appends, Estate: db.Replicated().Reader(), NodeID: id, Caught: runner.Drained,

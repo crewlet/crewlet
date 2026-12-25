@@ -290,7 +290,7 @@ func TestTheJoinOfADayWithAnEarlierDerivationOfItIsTheDay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	records, err := p.Records(window.Label, derived)
+	records, err := p.Records("node-a", window.Label, derived)
 	if err != nil {
 		t.Fatal(err)
 	}
