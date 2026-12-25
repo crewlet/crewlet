@@ -30,14 +30,23 @@ func TestABrokerThatSwitchedItsStreamsOffWritesNone(t *testing.T) {
 	if got, err := stoppedwrites.Read(ns); err != nil || len(got) != 0 {
 		t.Fatalf("a broker without a stream: %+v, %v; want nothing", got, err)
 	}
+	if got, stopped := stoppedwrites.ReadList(ns); stopped {
+		t.Fatalf("its list of streams: %+v, want it written", got)
+	}
 	if err := ns.ShutdownJetStream(); err != nil {
 		t.Fatalf("switch the streams off: %v", err)
 	}
 	if got, err := stoppedwrites.Read(ns); err != nil || len(got) != 1 || got[0].Scope != stoppedwrites.Broker {
 		t.Errorf("with the streams off: %+v, %v; want the broker", got, err)
 	}
+	if got, stopped := stoppedwrites.ReadList(ns); !stopped || got.Scope != stoppedwrites.Broker {
+		t.Errorf("its list with the streams off: %+v, %t; want the broker", got, stopped)
+	}
 	ns.Shutdown()
 	if got, err := stoppedwrites.Read(ns); !errors.Is(err, stoppedwrites.ErrUnread) || len(got) != 0 {
 		t.Errorf("a stopped broker: %+v, %v; want ErrUnread", got, err)
+	}
+	if got, stopped := stoppedwrites.ReadList(ns); stopped {
+		t.Errorf("the list of a stopped broker: %+v, want nothing said", got)
 	}
 }

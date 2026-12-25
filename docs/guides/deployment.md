@@ -737,6 +737,15 @@ Every wait is cancellable: Ctrl-C ends it at once, unless the member is still re
 
 **One broker per `store_dir`.** An embedded member takes a lock file, `crewlet-broker.lock`, inside its `store_dir` before building its broker and releases it once the broker has stopped; a second broker on the directory is refused before it reads anything, naming the holder (`pid N on HOST since T`). nats-server takes no lock and **accepts** a second server on one directory, which corrupts it silently. Whatever starts the broker holds the lock: the engine, or a `crewlet` command that reaches the fleet's secrets itself while this node's engine is stopped ([Secret Store § Which store the CLI writes](../concepts/secret-store.md#which-store-the-cli-writes)). So a second engine is refused, so is an engine started while such a command holds the lock, and so is a command that meets an engine part way through starting (once the engine holds its database, a command goes through its API). Two engines on one host each name their own `store_dir`. The file is inside the directory because a volume-root `store_dir` has a parent a non-root engine on a read-only root filesystem cannot write. The kernel releases it when its holder exits however it exits, so there is no stale lock to clear.
 
+**A `store_dir` that can't be written ends the start.** Before its broker joins the others, a node writes and removes a small file (`crewlet-trial.tmp`) in each directory its broker keeps the list of streams in. On a volume that is full, mounted read-only or closed to the engine's user, the boot fails with `stream.store_dir … can't be written`, the cause, and who goes on meanwhile:
+
+- **A member of a fleet:** the others go on while most of the members are up. If its last clean stop noted streams that no other member held whole, the error names them. After a crash it can't tell, so keep the directory until [no member's copy is short](#a-member-whose-copy-is-short).
+- **A single node:** nothing runs until the volume is well, and the directory has the only copy.
+
+Look at the volume. Once it can be written, the node's next start goes through. A member that started on such a volume would answer most of the fleet's requests for a stream or a consumer with an error, whichever member they were meant for. So a member that stops writing its list while it is still getting ready ends its start too, with the same message.
+
+Only an error ends the start, never the time a write takes. On a disk that hangs, the write waits with it: the node stays in its boot, joins nothing, and `/health` answers 503 until the disk does.
+
 **Divide `store_max_bytes` when several engines share a filesystem.** Every stream ceiling on the embedded broker is a *reservation*: the broker refuses a stream whose ceiling it cannot back, comparing against this limit. Unset, it sizes itself from the free space on `store_dir` when JetStream comes up (three quarters, measured once), which is wrong with more than one tenant because free space bounds the *sum* of the engines on a disk: two over-commit the volume, three by half again. The failure is not disk-full: on a single node it is `insufficient storage resources available`; on a fleet, where the metadata leader applies the limit when placing the stream, it is `no suitable peers for placement, insufficient storage`. Either way it names whichever stream that node provisioned last, not the cause. On a host running N engines against one filesystem (a test runner, a multi-tenant box), give each its own share:
 
 ```yaml
@@ -3009,7 +3018,7 @@ includes the credentials refusal that precedes a
 #### A broker that declares itself dead
 
 nats-server has a **fatal** severity for failures it cannot go on from:
-JetStream refusing its store directory, a listener that cannot bind, an
+JetStream refusing a directory of its store, a listener that cannot bind, an
 advertise address it cannot read. A standalone server exits the process; the
 embedded one does not (the engine owns the process), so the engine does the
 same thing:
@@ -3019,7 +3028,7 @@ same thing:
 
   ```
   engine: stream: start embedded nats: embedded nats server could not start:
-  nats-server: Can't start JetStream: storage directory is not a directory
+  nats-server: Can't start JetStream: could not create storage streams directory - …
   ```
 
   A clustered member is told its route port was taken only when a bind failed on

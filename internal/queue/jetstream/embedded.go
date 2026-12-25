@@ -172,6 +172,8 @@ type embeddedServer struct {
 	// stopped is which streams this member no longer writes; nil on a leaf, which
 	// holds none.
 	stopped *stoppedwrites.Watch
+	// said is what a start says of its store directory once that can't be written.
+	said storeSaid
 }
 
 // LeaseAccount is the local account a leaf's LEASE LINK binds: the second leaf
@@ -912,7 +914,8 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	// A scratch store is this process's own, and a leaf has none.
 	var dirLock *flock.Lock
 	if scratch == "" && opts.StoreDir != "" {
-		if dirLock, err = lockStoreDir(opts.StoreDir); err != nil {
+		// Before anything joins the fleet: prepareCopies already does, as a guest.
+		if dirLock, err = takeStore(storeOf(cfg, opts.StoreDir, metaGroup)); err != nil {
 			return nil, err
 		}
 		prepareCopies(ctx, cfg, opts, metaGroup && auth.system.declared())
@@ -1015,6 +1018,7 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	if dirLock != nil {
 		e.storeDir = opts.StoreDir
 	}
+	e.said = storeOf(cfg, opts.StoreDir, metaGroup)
 	if !leaf {
 		e.stopped = stoppedwrites.For(ns)
 	}
@@ -1054,7 +1058,7 @@ func lockStoreDir(dir string) (*flock.Lock, error) {
 			"while the engine is stopped — before starting this one",
 			ErrStoreDirHeld, dir, held.Holder)
 	case err != nil:
-		return nil, fmt.Errorf("lock stream.store_dir %s: %w", dir, err)
+		return nil, err // It names the file, and [takeStore] the setting.
 	}
 	return lock, nil
 }
@@ -1267,8 +1271,20 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		e.wentOnWithout(ctx, routed, needs.placing, unled, err)
 		return true
 	}
+	// A list no longer written stays so until the process ends, and a member that has one
+	// answers the fleet's asks with "no leader": so the start ends. Looked at before ready,
+	// which doesn't tell.
+	stopped := func() error {
+		if stop, is := stoppedwrites.ReadList(e.ns); is {
+			return storeUnwritable(e.said, errors.New(stop.Cause))
+		}
+		return nil
+	}
 	deadline := time.Now().Add(r.timeout)
 	for time.Now().Before(deadline) {
+		if err := stopped(); err != nil {
+			return err
+		}
 		if ready(false) {
 			return nil
 		}
@@ -1280,6 +1296,9 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 		}
 	}
 	// One last look, so the final poll's timing fails no member that got there.
+	if err := stopped(); err != nil {
+		return err
+	}
 	if ready(true) {
 		return nil
 	}
