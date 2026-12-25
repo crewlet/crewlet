@@ -3560,7 +3560,8 @@ func (e *Engine) turnGate() sandbox.TurnGate {
 // admitResume is the coordinator's [sandbox.TurnGate]: the node's own
 // admission ([node.Node.AdmitTurn]), with its refusal named as what an
 // answer's retry waits on, and then the seat's conditions the route's turn
-// would only fail on ([Engine.seatCannotRun]).
+// would only fail on ([Engine.seatCannotRun]), an answer's own among them
+// ([Engine.mayResumeAnswer]).
 //
 // The condition is what the control topic hands a refused completion back by
 // ([controlOutcome]). AN ENGINE WITH NO NODE ADMITS UNDER THE CALLER'S CONTEXT
@@ -3568,7 +3569,19 @@ func (e *Engine) turnGate() sandbox.TurnGate {
 // is built ([Engine.turnGate]): boot builds the coordinator before assigning
 // the node, so choosing then would leave every node ungated.
 func (e *Engine) admitResume(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute) (context.Context, func(), error) {
-	return e.admitHolding(ctx, handle, conversation, route, nil)
+	admitted, release, err := e.admitHolding(ctx, handle, conversation, route, nil)
+	if err != nil || route != sandbox.ResumeAnswer || e.node == nil {
+		return admitted, release, err
+	}
+	// AN ANSWER'S CONDITIONS AGAIN, now that it has its turn: a retry asked them
+	// before it waited for one of the node's, which has no bound, and a pause that
+	// landed meanwhile holds back what has not started. A meet's start asks its own
+	// there ([Engine.runMeetStart]).
+	if refusal, refused := e.mayResumeAnswer(admitted, handle); refused {
+		release()
+		return nil, nil, &sandbox.TurnRefused{Refusal: refusal}
+	}
+	return admitted, release, nil
 }
 
 // admitHolding is [Engine.admitResume] for a turn that comes holding what letGo gives
@@ -3659,7 +3672,7 @@ func (e *Engine) seatCannotRun(ctx context.Context, handle string, route sandbox
 	c := e.Company()
 	// A COMPLETION ON A SEAT THE ENGINE PAUSED FOR A FAILURE THAT WILL
 	// REPEAT waits for the pause to lift: see [Engine.failurePauseRefusal].
-	// An answer's is refused on any pause already ([Engine.mayResumeAnswer]).
+	// An answer's gate refuses it on any pause ([Engine.admitResume]).
 	if route == sandbox.ResumeCompletion {
 		if refusal, held := e.failurePauseRefusal(handle); held {
 			return refusal, true
