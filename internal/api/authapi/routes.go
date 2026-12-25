@@ -158,6 +158,7 @@ func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 	opened, err := s.behalf(principal).OpenSession(r.Context(), iamdomain.SessionStart{
 		Lineage: lineage.String(), Person: subject,
 		AbsoluteExpiresAt: expires,
+		Proof:             iamdomain.SessionProof{Token: true},
 		UserAgent:         r.UserAgent(), Remote: s.sourceOf(r),
 		OpID:   opID,
 		NoWait: true,
@@ -364,6 +365,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	adm.ticket.Succeed()
 	s.completeSignIn(w, r, held, signIn{
 		method: types.SignInPassword, factor: factor.factor,
+		proof:    iamdomain.SessionProof{Password: verifier.ID, Factor: factor.credential},
 		stepUp:   true,
 		replaces: replaced.Bearer.Lineage.String(),
 		signedIn: replaced.Bearer.SignedInAt,
@@ -403,12 +405,20 @@ func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
 	adm.ticket.Succeed()
 	s.completeSignIn(w, r, held, signIn{
 		method: types.SignInIssuer, factor: factor.factor, issuer: true,
+		proof:         continues(replaced, factor.credential),
 		issuerSession: replaced.Session.IssuerSession,
 		stepUp:        true,
 		replaces:      replaced.Bearer.Lineage.String(),
 		signedIn:      replaced.Bearer.SignedInAt,
 		absolute:      replaced.Bearer.AbsoluteExpiresAt,
 	})
+}
+
+// continues is the proof of a session that keeps replaced's sign-in and adds the
+// second factor held as credential factor.
+func continues(replaced session.Validation, factor string) iamdomain.SessionProof {
+	return iamdomain.SessionProof{Factor: factor, Continues: &iamdomain.Counters{
+		Epoch: replaced.Bearer.Epoch, Generation: replaced.Bearer.Generation}}
 }
 
 // ownSession is the session person made this request through, validated here,

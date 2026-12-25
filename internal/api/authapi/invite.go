@@ -233,12 +233,15 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 	if !hashed {
 		return
 	}
-	person, ok := s.enrolInvited(w, r, held, invitedAs{secret: in.Secret,
+	person, at, ok := s.enrolInvited(w, r, held, invitedAs{secret: in.Secret,
 		login: in.Login, name: in.Name, email: email, password: verifier})
 	if !ok {
 		return
 	}
-	s.completeSignIn(w, r, person, signIn{method: types.SignInInvite})
+	// THE PASSWORD THIS REDEMPTION SET is what was proved.
+	password, _ := firstCredential(person.Credentials, iamdomain.MethodPassword)
+	s.completeSignIn(w, r, person, signIn{method: types.SignInInvite,
+		proof: iamdomain.SessionProof{Password: password.ID}, after: at})
 }
 
 // invitedAs is who a redemption enrols: what the link's holder chose, the
@@ -251,10 +254,11 @@ type invitedAs struct {
 }
 
 // enrolInvited records held's redemption for the person in, answering who it
-// created, or false once it has written the refusal: the one enrolment a
-// password's and an issuer's redemption share.
+// created and where its record landed, or false once it has written the refusal:
+// the one enrolment a password's and an issuer's redemption share.
 func (s *Service) enrolInvited(w http.ResponseWriter, r *http.Request,
-	held iamdomain.InvitationRow, in invitedAs) (iamdomain.Sighting, bool) {
+	held iamdomain.InvitationRow, in invitedAs) (
+	iamdomain.Sighting, statelog.Position, bool) {
 
 	// A FRESH PERSON PER ATTEMPT: a redemption is one record, so an attempt
 	// the directory refused (a login somebody else holds) published
@@ -265,11 +269,13 @@ func (s *Service) enrolInvited(w http.ResponseWriter, r *http.Request,
 	person := uuid.Must(uuid.NewV7()).String()
 	opID := redemptionOpID(held.ID)
 	var password iamdomain.Credential
+	var holds []iamdomain.Credential
 	if in.password != "" {
 		password = iamdomain.Credential{
 			V: iamdomain.DocumentVersion, ID: uuid.New().String(),
 			Method: iamdomain.MethodPassword, Verifier: in.password,
 		}
+		holds = append(holds, password)
 	}
 
 	// AUTHORED AS THE PERSON IT CREATES, who redeemed the link, under the
@@ -308,17 +314,17 @@ func (s *Service) enrolInvited(w http.ResponseWriter, r *http.Request,
 			log.InfoContext(r.Context(), "api_invite_refused_at_the_record",
 				"invitation", held.ID, "error", err)
 			httpjson.Fail(w, http.StatusGone, httpjson.CodeInviteSpent)
-			return iamdomain.Sighting{}, false
+			return iamdomain.Sighting{}, statelog.Position{}, false
 		}
 		refuseEnrolment(w, r, "api_invite_enrol_failed", opID, held.ID, err)
-		return iamdomain.Sighting{}, false
+		return iamdomain.Sighting{}, statelog.Position{}, false
 	}
 	if !landed(enrolled) {
 		// NO SESSION ON AN ENROLMENT NOBODY CAN CONFIRM. The op id is the
 		// invitation's own, so following the link again is answered from
 		// the ledger if this one landed.
 		unresolved(w, r, "api_invite_enrol_unresolved", enrolled)
-		return iamdomain.Sighting{}, false
+		return iamdomain.Sighting{}, statelog.Position{}, false
 	}
 	log.InfoContext(r.Context(), "api_invite_redeemed",
 		"invitation", held.ID, "person", person, "login", in.login,
@@ -326,8 +332,8 @@ func (s *Service) enrolInvited(w http.ResponseWriter, r *http.Request,
 	return iamdomain.Sighting{
 		ID: person, Kind: iam.KindPerson, Stage: iam.StageActive,
 		Login: in.login, Grants: held.Grants,
-		Seat: held.Seat,
-	}, true
+		Seat: held.Seat, Credentials: holds,
+	}, enrolled.Position, true
 }
 
 // redemptionOpID is the operation an invitation's redemption is published

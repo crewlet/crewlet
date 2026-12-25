@@ -3,6 +3,7 @@ package authapi_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -648,6 +649,9 @@ func (e *sessionEstate) OpenSession(_ context.Context, in iamdomain.SessionStart
 	defer e.mu.Unlock()
 	if e.openErr != nil {
 		return iamdomain.SessionOpened{}, e.openErr
+	}
+	if in.Proof != (iamdomain.SessionProof{Token: true}) {
+		return iamdomain.SessionOpened{}, fmt.Errorf("a token's session states %+v", in.Proof)
 	}
 	e.seq++
 	epoch := e.epochs[in.Person]

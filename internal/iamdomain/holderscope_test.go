@@ -153,9 +153,10 @@ func TestASessionCloseIsFiledUnderItsPersonsBucket(t *testing.T) {
 	rig := newWriteRig(t)
 	lineage := uuid.New().String()
 	person := personAwayFrom(lineage)
+	enrolSarah(t, rig, person)
 	if err := rig.draining(func() error {
 		_, err := rig.writer.OpenSession(rig.t.Context(), iamdomain.SessionStart{
-			Lineage: lineage, Person: person,
+			Lineage: lineage, Person: person, Proof: rig.proved(person),
 			AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)), OpID: "op-open",
 		})
 		return err

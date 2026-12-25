@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
@@ -185,8 +187,9 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// whose own snapshot reads what the first left — the verifier it
 	// verified is gone if the first landed.
 	opID := statelog.NewOpID(s.now(), "password-change")
+	freshID := uuid.NewString()
 	changed, err := s.behalf(principal).SetPassword(r.Context(), iamdomain.PasswordSet{
-		PersonID: held.ID, Verifier: fresh,
+		PersonID: held.ID, CredentialID: freshID, Verifier: fresh,
 		Check: func(p iamdomain.Person, _ iamdomain.Counters) error {
 			for _, c := range p.Credentials {
 				if c.ID == current.ID && c.Method == iamdomain.MethodPassword &&
@@ -235,6 +238,8 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// own doc.
 	s.completeSignIn(w, r, held, signIn{
 		method: types.SignInPassword, factor: factor.factor, stepUp: true,
+		// THE NEW PASSWORD, which this record put in the proved one's place.
+		proof: iamdomain.SessionProof{Password: freshID, Factor: factor.credential},
 		// UNDER THE ISSUER'S SESSION the replaced one was, so its logout
 		// still ends this browser's session.
 		issuerSession: replaced.Session.IssuerSession,

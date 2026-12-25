@@ -12,8 +12,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -1254,16 +1252,20 @@ func heldIdentifiers(ctx context.Context, tx *sql.Tx, personID string) (
 // OpenSession records one session beginning, and answers the two counters the
 // bearer minted for it has to carry.
 //
-// NO GRANT: signing in is how a person acquires authority. The epoch and the
-// generation are READ HERE, in the snapshot, never stated by the caller: a
-// bearer is over once either moves past what it carries, and a caller's value
-// from another transaction, if stale, makes every new session read as ended.
+// NO GRANT: signing in is how a person acquires authority. What was proved is
+// JUDGED HERE ([SessionProof]), in the snapshot the epoch and the generation are
+// read from, neither ever stated by the caller: a bearer is over once either
+// moves past what it carries, and a caller's value from another transaction, if
+// stale, makes every new session read as ended.
 func (w *Writer) OpenSession(ctx context.Context, in SessionStart) (
 	SessionOpened, error) {
 
 	if in.Lineage == "" || in.Person == "" || in.OpID == "" {
 		return SessionOpened{}, errors.New("iamdomain: opening a session " +
 			"needs a lineage, a person and an operation id")
+	}
+	if err := in.Proof.validate(in.Person); err != nil {
+		return SessionOpened{}, err
 	}
 	rec, err := w.record(SessionSubject(in.Lineage), OpOpen, in.Person,
 		PeopleScope(in.Person), nil, "")
@@ -1273,17 +1275,16 @@ func (w *Writer) OpenSession(ctx context.Context, in SessionStart) (
 	// THE LAST RUN'S COUNTERS, which the landed record carries.
 	var opened SessionOpened
 	decide := func(tx *sql.Tx) (err error) {
-		epoch, err := epochOf(ctx, tx, in.Person)
+		now, err := countersOf(ctx, tx, in.Person)
 		if err != nil {
 			return err
 		}
-		generation, err := generationOf(ctx, tx)
-		if err != nil {
+		if err = in.Proof.judge(ctx, tx, in.Person, now); err != nil {
 			return err
 		}
-		opened = SessionOpened{Epoch: epoch, Generation: generation}
+		opened = SessionOpened{Epoch: now.Epoch, Generation: now.Generation}
 		rec.Mutation, err = EncodeSession(Session{
-			V: DocumentVersion, Person: in.Person, Epoch: epoch,
+			V: DocumentVersion, Person: in.Person, Epoch: now.Epoch,
 			AbsoluteExpiresAt: in.AbsoluteExpiresAt,
 			ProvedAt:          in.ProvedAt,
 			EnrolmentOnly:     in.EnrolmentOnly,
@@ -1296,7 +1297,7 @@ func (w *Writer) OpenSession(ctx context.Context, in SessionStart) (
 	req := w.request(ctx, &rec, in.OpID, statelog.PatternCreate, decide)
 	// The one write here that does not wait for its own row: see
 	// [SessionStart.NoWait].
-	req.NoWait = in.NoWait
+	req.NoWait, req.Session = in.NoWait, in.After
 	result, err := w.publish(ctx, req)
 	if err == nil && result.Collapsed {
 		// A collapsed answer is a copy this call cannot prove its own, so the
@@ -1396,6 +1397,13 @@ type SessionStart struct {
 	Person            string
 	AbsoluteExpiresAt fleettime.Deadline
 	OpID              string
+
+	// Proof is what the holder proved, judged where the session is recorded.
+	Proof SessionProof
+
+	// After is where the write that made the proof landed (a redemption, an
+	// enrolment), which the judging snapshot waits for, or zero for none.
+	After statelog.Position
 
 	// ProvedAt is when the holder proved who they are, or zero for a session
 	// opened on no proof ([Session.ProvedAt]). Stamped by the WRITER, like
@@ -2525,8 +2533,7 @@ func (e *InvitationRedeemed) Error() string {
 //
 // No grant: neither caller holds one. [PasswordSet.Check] bounds it, run in the
 // record's snapshot, so a password changed since the proof, or a link spent by
-// another tab, is refused with nothing published. The new credential's id is
-// minted once, before the decide that may rerun.
+// another tab, is refused with nothing published.
 func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 	statelog.Result, error) {
 
@@ -2534,12 +2541,11 @@ func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 	case in.PersonID == "" || in.OpID == "":
 		return statelog.Result{}, errors.New("iamdomain: setting a password " +
 			"needs a person and an operation id")
-	case in.Verifier == "":
+	case in.CredentialID == "" || in.Verifier == "":
 		return statelog.Result{}, errors.New("iamdomain: setting a password " +
-			"needs the new password's verifier — the password itself is " +
-			"never published")
+			"needs the new credential's id and its verifier — the password " +
+			"itself is never published")
 	}
-	id := uuid.NewString()
 	rec, err := w.record(PersonSubject(in.PersonID), OpPassword, in.PersonID,
 		PeopleScope(in.PersonID), nil, in.Reason)
 	if err != nil {
@@ -2577,7 +2583,7 @@ func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 			kept = append(kept, c)
 		}
 		kept = append(kept, Credential{
-			V: DocumentVersion, ID: id, Method: MethodPassword,
+			V: DocumentVersion, ID: in.CredentialID, Method: MethodPassword,
 			Verifier: in.Verifier,
 		})
 		if person.Credentials, err = fitHeld(kept, w.Fleet, counters, ErrInvalid); err != nil {
@@ -2612,8 +2618,11 @@ func RevokeResetLinks(held []Credential, now time.Time) []Credential {
 type PasswordSet struct {
 	PersonID string
 
-	// Verifier is the new password's argon2id verifier, never the password.
-	Verifier string
+	// CredentialID is the new password's credential, minted by the caller,
+	// which names it as what a session it then opens was proved by, and
+	// Verifier its argon2id verifier, never the password.
+	CredentialID string
+	Verifier     string
 
 	// Check is the caller's proof, judged in the record's snapshot against the
 	// person and their [Counters], for [CredentialSet.Apply]'s reason. It may

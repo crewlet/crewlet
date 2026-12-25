@@ -220,6 +220,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	adm.ticket.Succeed()
 	s.completeSignIn(w, r, held, signIn{
 		method: types.SignInPassword, factor: factor.factor,
+		proof: iamdomain.SessionProof{Password: verifier.ID, Factor: factor.credential},
 	})
 }
 
@@ -770,6 +771,11 @@ type signIn struct {
 	method types.SignInMethod
 	factor types.SecondFactor
 
+	// proof is what was proved, which the session's record is judged on, and
+	// after where the write that made it landed ([iamdomain.SessionStart.After]).
+	proof iamdomain.SessionProof
+	after statelog.Position
+
 	// stepUp marks a signed-in person confirming who they are again, which
 	// announces itself as a step-up rather than as a fresh sign-in; replaces
 	// is the session the confirmation was made from, which is ENDED before
@@ -866,17 +872,18 @@ func sessionOpID(lineage uuid.UUID) string {
 	return statelog.StepOpID(lineage.String(), "session")
 }
 
-// personRemoved answers a sign-in whose person was removed from the directory
-// between the read it was decided on and its record ([removed]) — which
-// nothing will ever write again, so it is not a 503 anybody retries.
-//
-// THE REFUSAL THE WAY IN ALREADY HAS: a session being replaced is one that
-// has ended, and a fresh sign-in is the generic refusal every failed one
-// answers, because a removed person cannot sign in and the caller holds
-// nothing that says otherwise.
-func (s *Service) personRemoved(w http.ResponseWriter, r *http.Request, how signIn) {
-	log.InfoContext(r.Context(), "api_sign_in_person_removed",
-		"replaces", how.replaces)
+// proofOver reports a session refused because what was proved for it no longer
+// holds where it would be recorded: a credential replaced, a second factor set
+// up or a person suspended ([iamdomain.ErrProofOver]) or removed ([removed])
+// since. No retry of the same request changes it, so it is never a 503.
+func proofOver(err error) bool { return errors.Is(err, iamdomain.ErrProofOver) || removed(err) }
+
+// refuseProofOver answers one ([proofOver]) with THE REFUSAL THE WAY IN ALREADY
+// HAS: a session being replaced is one that has ended, and a fresh sign-in is
+// the generic refusal every failed one answers.
+func (s *Service) refuseProofOver(w http.ResponseWriter, r *http.Request, how signIn, why error) {
+	log.InfoContext(r.Context(), "api_sign_in_proof_over",
+		"replaces", how.replaces, "reason", why)
 	if how.replaces != "" {
 		s.clearSession(w)
 		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSessionRevoked)
@@ -955,8 +962,8 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 			return loginResponse{}, false
 		}
 		if closeErr != nil {
-			if removed(closeErr) {
-				s.personRemoved(w, r, how)
+			if proofOver(closeErr) {
+				s.refuseProofOver(w, r, how, closeErr)
 				return loginResponse{}, false
 			}
 			gestureFailed(w, r, "api_step_up_close_failed", closeOp, closeErr)
@@ -986,6 +993,8 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 	opened, err := s.behalf(madeBy(held, lineage.String())).OpenSession(r.Context(), iamdomain.SessionStart{
 		Lineage: lineage.String(), Person: held.ID,
 		AbsoluteExpiresAt: expires,
+		Proof:             how.proof,
+		After:             how.after,
 		// EVERY PATH HERE IS A PROOF — a password and its second factor,
 		// an invitation, a step-up — so the session
 		// is fresh from the instant it was proved, and a step-up surface
@@ -1014,8 +1023,8 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		NoWait: how.replaces == "",
 	})
 	if err != nil {
-		if removed(err) {
-			s.personRemoved(w, r, how)
+		if proofOver(err) {
+			s.refuseProofOver(w, r, how, err)
 			return loginResponse{}, false
 		}
 		// A COLLAPSED START ([iamdomain.ErrCollapsed]) arrives here too:

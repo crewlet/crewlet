@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -131,7 +133,7 @@ func (s *Service) SpendReset(w http.ResponseWriter, r *http.Request) {
 		reason = "set their first password"
 	}
 	set, err := holder.SetPassword(r.Context(), iamdomain.PasswordSet{
-		PersonID: held.PersonID, Verifier: verifier,
+		PersonID: held.PersonID, CredentialID: uuid.NewString(), Verifier: verifier,
 		// THE LINK AGAIN, IN THE RECORD'S OWN SNAPSHOT: one spent by
 		// another tab, revoked by an administrator, ended by a counter or
 		// its person suspended since the read above opens nothing here

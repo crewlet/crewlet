@@ -363,7 +363,8 @@ func TestACreatedPersonGetsAFirstPasswordLink(t *testing.T) {
 	// SPENT THROUGH THE ORDINARY RESET PATH.
 	if err := rig.draining(func() error {
 		_, err := nodeWriter(rig).SetPassword(t.Context(), iamdomain.PasswordSet{
-			PersonID: person, Verifier: "argon-first", Spends: link.Credential,
+			PersonID: person, CredentialID: uuid.NewString(), Verifier: "argon-first",
+			Spends: link.Credential,
 			Check: func(p iamdomain.Person, c iamdomain.Counters) error {
 				if !iamdomain.ResetOf(p, link.Credential, c).Opens(link.Secret,
 					fleetAt(brokerAt)) {

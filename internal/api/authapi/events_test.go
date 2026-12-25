@@ -331,7 +331,7 @@ func (e *estate) SetPassword(_ context.Context, in iamdomain.PasswordSet) (
 		kept = append(kept, c)
 	}
 	e.person.Credentials = append(kept, iamdomain.Credential{
-		ID: "pw-new", Method: iamdomain.MethodPassword, Verifier: in.Verifier})
+		ID: in.CredentialID, Method: iamdomain.MethodPassword, Verifier: in.Verifier})
 	e.counters.Epoch++
 	if e.passwordOps == nil {
 		e.passwordOps = map[string]bool{}

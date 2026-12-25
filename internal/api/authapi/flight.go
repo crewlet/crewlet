@@ -83,8 +83,10 @@ type flight struct {
 	Person  string `json:"person,omitempty"`
 	Lineage string `json:"lineage,omitempty"`
 
-	// Under is a factor's: the blind of the issuer's session the sign-in
-	// opens under ([iamdomain.Session.IssuerSession]).
+	// Link and Under are a factor's: the issuer link the issuer vouched for,
+	// and the blind of the issuer's session the sign-in opens under
+	// ([iamdomain.Session.IssuerSession]).
+	Link  string `json:"link,omitempty"`
 	Under string `json:"under,omitempty"`
 
 	// Request is whether the flight went as a signed request object.

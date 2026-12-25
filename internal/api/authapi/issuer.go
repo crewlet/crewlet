@@ -555,11 +555,11 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, u
 		nav.refuse(string(httpjson.CodeSignInRefused))
 		return
 	case s.policy().IssuerSecondFactor.Asks(slices.Contains(held.Grants, iam.GrantAdmin)):
-		s.askIssuerFactor(nav, r, held, under)
+		s.askIssuerFactor(nav, r, held, blind, under)
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, held, signIn{method: types.SignInIssuer, issuer: true,
-		issuerSession: under, provedAt: &fleettime.Proved{}}); ok {
+		proof: iamdomain.SessionProof{Issuer: blind}, issuerSession: under, provedAt: &fleettime.Proved{}}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
 }
@@ -569,7 +569,7 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, u
 // browser where it asks for the code. A person holding no factor is refused
 // and told why: nothing here can enrol one from the issuer's word.
 func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, held iamdomain.Sighting,
-	under string) {
+	blind, under string) {
 
 	if !holdsSecondFactor(held) {
 		s.issuerRefused(r)
@@ -577,7 +577,7 @@ func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, held iamdoma
 		nav.refuse(outcomeFactorMissing)
 		return
 	}
-	sealed, err := s.flights.seal(flight{Purpose: purposeFactor, Person: held.ID, Under: under,
+	sealed, err := s.flights.seal(flight{Purpose: purposeFactor, Person: held.ID, Link: blind, Under: under,
 		Began: s.flightClock().Started()})
 	if err != nil {
 		log.ErrorContext(r.Context(), "api_issuer_flight_seal_failed", "error", err)
@@ -618,7 +618,7 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f, held := s.readFlight(r)
-	if !held || f.Purpose != purposeFactor || f.Person == "" {
+	if !held || f.Purpose != purposeFactor || f.Person == "" || f.Link == "" {
 		httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused,
 			map[string]string{"detail": "That sign-in has expired. Sign in with single sign-on again."})
 		return
@@ -639,6 +639,7 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, flightCookie(""))
 	s.completeSignIn(w, r, person, signIn{method: types.SignInIssuer, factor: factor.factor,
+		proof:  iamdomain.SessionProof{Issuer: f.Link, Factor: factor.credential},
 		issuer: true, issuerSession: f.Under})
 }
 
@@ -705,12 +706,13 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 		nav.refuse(outcomeTaken)
 		return
 	}
-	person, ok := s.enrolInvited(nav, r, held, invitedAs{secret: f.Secret, login: f.Login,
+	person, at, ok := s.enrolInvited(nav, r, held, invitedAs{secret: f.Secret, login: f.Login,
 		name: f.Name, email: email, issuer: blind})
 	if !ok {
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
+		proof: iamdomain.SessionProof{Issuer: blind}, after: at,
 		issuer: true, issuerSession: under, enrol: true}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}

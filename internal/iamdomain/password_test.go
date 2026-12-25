@@ -61,7 +61,7 @@ func setPassword(t *testing.T, rig *writeRig, person, verifier string,
 	t.Helper()
 	return rig.draining(func() error {
 		_, err := nodeWriter(rig).SetPassword(t.Context(), iamdomain.PasswordSet{
-			PersonID: person, Verifier: verifier, Check: check,
+			PersonID: person, CredentialID: uuid.NewString(), Verifier: verifier, Check: check,
 			OpID: operationKey(), Reason: "set a new password from a reset link",
 		})
 		return err
@@ -383,7 +383,7 @@ func TestAResetLinkItsPersonUsedIsListedAsUsed(t *testing.T) {
 	other, _ := issueReset(t, rig, owner)
 	if err := rig.draining(func() error {
 		_, err := nodeWriter(rig).SetPassword(t.Context(), iamdomain.PasswordSet{
-			PersonID: owner, Verifier: "argon-new", Spends: spent,
+			PersonID: owner, CredentialID: uuid.NewString(), Verifier: "argon-new", Spends: spent,
 			OpID: operationKey(), Reason: "set a new password from a reset link",
 		})
 		return err

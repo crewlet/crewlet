@@ -71,7 +71,7 @@ func TestARetriedSessionStartHandsOutNoCounters(t *testing.T) {
 	person := enrolSomebody(t, rig, "sarah.chen")
 	lineage := uuid.Must(uuid.NewV7()).String()
 	start := iamdomain.SessionStart{
-		Lineage: lineage, Person: person,
+		Lineage: lineage, Person: person, Proof: rig.proved(person),
 		AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(24 * time.Hour)),
 		OpID:              statelog.StepOpID(lineage, "session"),
 	}
@@ -200,6 +200,7 @@ func TestAWriteAboutARemovedPersonIsRefusedBeforeItIsPublished(t *testing.T) {
 	err = rig.during(func() error {
 		_, err := rig.writer.OpenSession(rig.t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person,
+			Proof:             iamdomain.SessionProof{Password: "theirs"},
 			AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(24 * time.Hour)),
 			OpID:              statelog.StepOpID(lineage, "session"),
 		})
@@ -310,7 +311,7 @@ func TestEveryOperationAGestureDerivesCarriesItsMintInstant(t *testing.T) {
 	if err := rig.during(func() error {
 		_, err := rig.writer.OpenSession(rig.t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person, AbsoluteExpiresAt: fleettime.StoredDeadline(wall.Add(time.Hour)),
-			OpID: statelog.StepOpID(lineage, "session"),
+			OpID: statelog.StepOpID(lineage, "session"), Proof: rig.proved(person),
 		})
 		return err
 	}); err != nil {
