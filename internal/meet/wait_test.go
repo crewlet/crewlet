@@ -7,7 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/named"
 )
 
 // waitCall is a wait call's bound, as the wait tool states it.
@@ -24,7 +27,7 @@ const waitCall = 4 * time.Minute
 func TestAWaitThatWouldLeaveEverySeatInTheMeetWaitingIsRefused(t *testing.T) {
 	t.Parallel()
 	m := joined(t) // lead and eng joined, qa declined
-	lead, err := m.Wait("lead", "job-1", opened.Add(waitCall), opened, nil)
+	lead, err := m.Wait("lead", "job-1", opened.Add(waitCall), opened, 0, nil)
 	if err != nil {
 		t.Fatalf("lead's wait with eng free = %v, want it waiting", err)
 	}
@@ -32,28 +35,122 @@ func TestAWaitThatWouldLeaveEverySeatInTheMeetWaitingIsRefused(t *testing.T) {
 		!p.Waiting.Until.Equal(opened.Add(waitCall)) {
 		t.Fatalf("lead waits %+v, want job-1 until its bound", p.Waiting)
 	}
-	if _, err := lead.Wait("eng", "job-2", opened.Add(waitCall), opened, nil); !errors.Is(err, meet.ErrEveryoneWaits) {
+	if _, err := lead.Wait("eng", "job-2", opened.Add(waitCall), opened, 0, nil); !errors.Is(err, meet.ErrEveryoneWaits) {
 		t.Errorf("eng's wait while lead waits = %v, want ErrEveryoneWaits", err)
 	}
-	if _, err := lead.Wait("eng", "job-2", time.Time{}, opened.Add(waitCall+time.Second), nil); err != nil {
+	if _, err := lead.Wait("eng", "job-2", time.Time{}, opened.Add(waitCall+time.Second), 0, nil); err != nil {
 		t.Errorf("eng's wait after lead's call passed its bound = %v, want it waiting", err)
 	}
-	parked, err := m.Wait("lead", "job-1", time.Time{}, opened, nil)
+	parked, err := m.Wait("lead", "job-1", time.Time{}, opened, 0, nil)
 	if err != nil {
 		t.Fatalf("lead parks = %v", err)
 	}
-	if _, err := parked.Wait("eng", "job-2", time.Time{}, opened.Add(time.Hour), nil); !errors.Is(err,
+	if _, err := parked.Wait("eng", "job-2", time.Time{}, opened.Add(time.Hour), 0, nil); !errors.Is(err,
 		meet.ErrEveryoneWaits) {
 		t.Errorf("eng's wait an hour after lead parked = %v, want ErrEveryoneWaits", err)
 	}
 
 	mute := func(p meet.Participant) bool { return p.Seat != "eng" }
-	if _, err := m.Wait("lead", "job-1", time.Time{}, opened, mute); !errors.Is(err, meet.ErrEveryoneWaits) {
+	if _, err := m.Wait("lead", "job-1", time.Time{}, opened, 0, mute); !errors.Is(err, meet.ErrEveryoneWaits) {
 		t.Errorf("lead's wait beside an eng whose run cannot speak = %v, want ErrEveryoneWaits", err)
 	}
 	starting, _ := called(t) // eng called, its turn starting
-	if _, err := starting.Wait("lead", "job-1", time.Time{}, opened, mute); err != nil {
+	if _, err := starting.Wait("lead", "job-1", time.Time{}, opened, 0, mute); err != nil {
 		t.Errorf("lead's wait while eng's turn starts = %v, want it waiting", err)
+	}
+}
+
+// said is m with a message from from to to's keys, to everyone else where to is
+// empty; an empty from is Crewlet's own word.
+func said(t *testing.T, m meet.Meet, from string, to ...string) meet.Meet {
+	t.Helper()
+	next, _, err := m.Send(from, to, false, false, opened)
+	if err != nil {
+		t.Fatalf("%q speaks: %v", from, err)
+	}
+	return next
+}
+
+// A WAIT IS OVER ONCE SOMETHING IS SAID TO WHOEVER WAITS, though its call has not
+// returned and its mark stands: a seat that speaks and then waits is not told that
+// everyone waits. A message to somebody else ends no wait, and a wait begun after
+// the message was handed over is live again.
+//
+// Mutation: go by the mark alone, end a wait at any message in the meet, leave out
+// Crewlet's own words, or keep as unread what a wait's run was handed, and a verdict
+// flips.
+func TestAWaitIsOverOnceSomethingIsSaidToWhoeverWaits(t *testing.T) {
+	t.Parallel()
+	waits := func(t *testing.T, m meet.Meet, key string, read int) meet.Meet {
+		t.Helper()
+		next, err := m.Wait(key, "job-"+key, opened.Add(waitCall), opened, read, nil)
+		if err != nil {
+			t.Fatalf("%s's wait, message %d read = %v, want it waiting", key, read, err)
+		}
+		return next
+	}
+	m := waits(t, joined(t), "eng", 0)
+	spoke := said(t, m, "lead")
+	if p, _ := spoke.Participant("eng"); p.Waiting == nil {
+		t.Fatal("a message took eng's wait off the record; its call is still waiting")
+	}
+	waits(t, spoke, "lead", 0)
+	waits(t, said(t, m, ""), "lead", 0)
+
+	three, _, err := meet.Open(uuid.New(), meet.Call{Caller: meet.Caller{Seat: "lead", TurnID: "turn-1",
+		LaunchID: "launch-1"}, Summary: "settle it", Work: meet.Ref{Kind: named.WorkItem, ID: "t-1"}},
+		[]meet.Participant{{Seat: "eng", State: meet.StateCalled}, {Seat: "ops", State: meet.StateCalled}}, opened)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	for _, seat := range []string{"eng", "ops"} {
+		if three, _, err = three.Join(seat, meet.HowStarted, "launch-"+seat, "turn-"+seat, opened); err != nil {
+			t.Fatalf("%s joins: %v", seat, err)
+		}
+	}
+	both := said(t, waits(t, waits(t, three, "eng", 0), "ops", 0), "lead", "eng")
+	if _, err := waits(t, both, "eng", both.Seq).Wait("lead", "job-lead", opened.Add(waitCall), opened, 0,
+		nil); !errors.Is(err, meet.ErrEveryoneWaits) {
+		t.Errorf("lead's wait beside ops, whom nothing was said to, and eng, who waits again = %v, "+
+			"want ErrEveryoneWaits", err)
+	}
+}
+
+// NOBODY IS REFUSED A WAIT THAT A MESSAGE ON ITS WAY WILL END, whoever else waits:
+// refused, it would be told that nobody is left to speak while somebody has. A
+// message it was handed is none, and neither is one said before it came back.
+//
+// Mutation: refuse beside waiting seats whatever was said to the waiter, take a
+// handed message for one on its way, or keep an old one across a leave, and a
+// verdict flips.
+func TestNobodyIsRefusedAWaitThatAMessageOnItsWayWillEnd(t *testing.T) {
+	t.Parallel()
+	spoke := said(t, joined(t), "lead", "eng")
+	m, err := spoke.Wait("lead", "job-1", time.Time{}, opened, 0, func(meet.Participant) bool { return true })
+	if err != nil {
+		t.Fatalf("lead parks: %v", err)
+	}
+	wait := func(m meet.Meet, read int) error {
+		_, err := m.Wait("eng", "job-2", opened.Add(waitCall), opened, read, nil)
+		return err
+	}
+	if err := wait(m, m.Seq-1); err != nil {
+		t.Errorf("eng's wait with lead's message on its way = %v, want it waiting", err)
+	}
+	if err := wait(m, m.Seq); !errors.Is(err, meet.ErrEveryoneWaits) {
+		t.Errorf("eng's wait with lead's message read = %v, want ErrEveryoneWaits", err)
+	}
+
+	back, _, err := m.Leave("eng", meet.ReasonLeft, opened)
+	if err != nil {
+		t.Fatalf("eng leaves: %v", err)
+	}
+	if back, _, err = back.Join("eng", meet.HowRun, "launch-3", "turn-3", opened); err != nil {
+		t.Fatalf("eng comes back: %v", err)
+	}
+	if err := wait(back, 0); !errors.Is(err, meet.ErrEveryoneWaits) {
+		t.Errorf("eng's wait after it came back = %v, want ErrEveryoneWaits: it was told how far the meet had got",
+			err)
 	}
 }
 
@@ -75,11 +172,11 @@ func TestAWaitIsAJoinedSeatsInAnOpenMeet(t *testing.T) {
 		"a seat not in it": {m, "ops", "job-4", meet.ErrNotParticipant},
 		"a closed meet":    {closed, "lead", "job-1", meet.ErrClosed},
 	} {
-		if _, err := c.m.Wait(c.seat, c.job, time.Time{}, opened, nil); !errors.Is(err, c.want) {
+		if _, err := c.m.Wait(c.seat, c.job, time.Time{}, opened, 0, nil); !errors.Is(err, c.want) {
 			t.Errorf("%s: Wait = %v, want %v", name, err, c.want)
 		}
 	}
-	if _, err := m.Wait("lead", "", time.Time{}, opened, nil); err == nil {
+	if _, err := m.Wait("lead", "", time.Time{}, opened, 0, nil); err == nil {
 		t.Error("a wait naming no job was taken")
 	}
 }
@@ -97,7 +194,7 @@ func TestOfTheLastTwoSeatsToWaitAtOnceExactlyOneIsRefused(t *testing.T) {
 	for i, seat := range []string{"lead", "eng"} {
 		wg.Go(func() {
 			_, errs[i] = s.Update(t.Context(), m.ID, func(m meet.Meet) (meet.Meet, error) {
-				return m.Wait(seat, "job-"+seat, time.Time{}, opened, nil)
+				return m.Wait(seat, "job-"+seat, time.Time{}, opened, 0, nil)
 			})
 		})
 	}
@@ -123,7 +220,7 @@ func TestOfTheLastTwoSeatsToWaitAtOnceExactlyOneIsRefused(t *testing.T) {
 // the earlier call's return.
 func TestAWaitIsClearedByItsOwnJobOnly(t *testing.T) {
 	t.Parallel()
-	m, err := joined(t).Wait("lead", "job-1", opened.Add(waitCall), opened, nil)
+	m, err := joined(t).Wait("lead", "job-1", opened.Add(waitCall), opened, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -97,9 +97,12 @@
 // A seat's wait in a meet is its place on the record ([Meet.Wait], [Waiting]),
 // cleared when the wait ends ([Meet.Unwait]). Any message ends a wait, so a
 // meet is stuck only once every seat in it waits: Wait refuses the wait that
-// would make it so ([ErrEveryoneWaits]), decided in the record's write. Below
-// two seats in it ([Meet.Seated]) nobody is left to answer anybody, and the
-// engine closes it.
+// would make it so ([ErrEveryoneWaits]), decided in the record's write. A MESSAGE
+// ENDS A WAIT AS IT IS SENT, not as its call returns: the record keeps the number of
+// the last message said to each until its run is known to have been handed it
+// ([Participant.Unread]), so the wait of whoever spoke is decided by what the others
+// are about to hear. Below two seats in it ([Meet.Seated]) nobody is left to answer
+// anybody, and the engine closes it.
 //
 // # The numbers
 //

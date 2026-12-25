@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 
@@ -95,6 +96,9 @@ type MeetParticipant struct {
 	Since     int        `json:"since,omitempty"`
 	Spoke     int        `json:"spoke,omitempty"`
 	Asked     int        `json:"asked,omitempty"`
+	// Unread is the number of the last message said to it, until its run is known
+	// to have been handed all that was.
+	Unread int `json:"unread,omitempty"`
 	// Waiting is its run's wait on the meet.
 	Waiting *MeetWaiting `json:"waiting,omitempty"`
 	At      time.Time    `json:"at"`
@@ -212,6 +216,11 @@ const MaxMeetIDBytes = 64
 // participant is out where a newer word says so again.
 const MaxMeetUnsent = 10
 
+// MaxMeetSeq is the most a message's number takes: ten digits, where no meet comes
+// near four, its members having a budget of sixteen. Each participant holds four such
+// numbers, and the widest record must fit its key's class.
+const MaxMeetSeq = math.MaxInt32
+
 // MaxMeetRunBytes is the most a run participant's turn id takes: a UUID's 36,
 // as the engine mints every turn id. Held apart from [MaxMeetIDBytes] since
 // every participant may carry one and the widest record must fit its key's
@@ -252,6 +261,9 @@ func (m Meet) Check() error {
 	case len(m.Unsent) > MaxMeetUnsent:
 		return fmt.Errorf("%w: a meet of %d words unsent, past the %d it holds", ErrValueTooLarge,
 			len(m.Unsent), MaxMeetUnsent)
+	}
+	if err := holdSeq("a meet", "last message", m.Seq); err != nil {
+		return err
 	}
 	var posted MeetRef
 	if m.OutcomePosted != nil {
@@ -321,6 +333,9 @@ func (w MeetWord) check(participants int) error {
 		return fmt.Errorf("%w: word %d of a meet names a place past its %d participants", ErrValueTooLarge, w.Seq,
 			participants)
 	}
+	if err := holdSeq("a meet's word", "number", w.Seq); err != nil {
+		return err
+	}
 	if err := holdField("a meet's word", "kind", w.Kind, MaxMeetCodeBytes); err != nil {
 		return err
 	}
@@ -349,6 +364,26 @@ func (p MeetParticipant) check() error {
 		if err := holdField("a meet's participant", f.field, f.value, f.max); err != nil {
 			return err
 		}
+	}
+	for _, f := range []struct {
+		field string
+		seq   int
+	}{
+		{"last message as it joined", p.Since}, {"last message spoken", p.Spoke},
+		{"last message asking it", p.Asked}, {"last message unread", p.Unread},
+	} {
+		if err := holdSeq("a meet's participant", f.field, f.seq); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// holdSeq refuses a number no message of a meet has ([MaxMeetSeq]); zero is none.
+func holdSeq(record, field string, seq int) error {
+	if seq < 0 || seq > MaxMeetSeq {
+		return fmt.Errorf("%w: %s's %s is number %d, where a meet numbers its messages from 1 to %d",
+			ErrValueTooLarge, record, field, seq, MaxMeetSeq)
 	}
 	return nil
 }

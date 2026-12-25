@@ -3348,6 +3348,9 @@ func (s *CoordStore) RecordAsk(ctx context.Context, turnID, launch string, ask A
 		case run.asked() && !run.AnswerSaidWhileHeld(launch):
 			refusal = AskAlreadyAsked
 			return false
+		case ask.Unless != nil && ask.Unless(run.Steer):
+			refusal = AskMailWaits
+			return false
 		}
 		run.askAgain() // a question in the turn a held answer gave spends that answer
 		run.Question, run.QuestionContext = ask.Question, ask.Context

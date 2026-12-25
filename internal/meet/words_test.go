@@ -226,7 +226,7 @@ func TestNoTransitionMovesAParticipant(t *testing.T) {
 			return m.Told([]meet.Sent{{Seq: m.Unsent[0].Seq, To: []string{"lead"}, Recorded: true}})
 		},
 		"Wait": func(m meet.Meet) (meet.Meet, error) {
-			return m.Wait("ops", "job", at.Add(time.Minute), at, func(meet.Participant) bool { return true })
+			return m.Wait("ops", "job", at.Add(time.Minute), at, 0, func(meet.Participant) bool { return true })
 		},
 		"Unwait": func(m meet.Meet) (meet.Meet, error) { return m.Unwait("ops", "job", at) },
 		"Answer": func(m meet.Meet) (meet.Meet, error) { return first(m.Answer("ops", meet.VerdictConfirm, at)) },
