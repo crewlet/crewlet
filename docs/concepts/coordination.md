@@ -205,6 +205,13 @@ key the index does *not* name needs no read: the leader held nothing on that
 key at an instant inside the listing, so the key was not live throughout, and
 absent is a correct answer for it.
 
+A **lease that nobody holds** isn't taken from the pass either. Giving a lease up
+writes a value rather than removing the key, so a replica whose server was away
+for a moment still holds that value after somebody else has taken the lease.
+Read there, a seat that is held, or a node that runs, was listed as nobody's
+until the copy had caught up. So a lease the pass delivers as given up, half
+claimed or lapsed is read again from the stream leader, whose record decides.
+
 A pass can also **stop short and never end**, and the certification is what
 makes ending it safe. The client sends the marker that ends a pass on a
 delivery, so a pass whose pending messages are all removed before it reaches
