@@ -164,9 +164,11 @@
 // the directory's [ObjectIndexName], which the manifest's digest covers) and
 // this build can restore it: a manifest decoded STRICTLY, since a field this
 // build does not know describes something it would leave behind, and no schema
-// version or state log the build does not carry. Every restore step is a method
-// of what it answers ([Verified]), so nothing restores an unverified backup.
-// Which node it goes onto, and in what order, is internal/engine's Restore.
+// version or state log of a newer build. A log this build has RETIRED since the
+// backup is left out: a migration drops its rows, and nothing reads its records.
+// Every restore step is a method of what it answers ([Verified]), so nothing
+// restores an unverified backup. Which node it goes onto, and in what order, is
+// internal/engine's Restore.
 //
 // A stream comes back by the server's own protocol, as its snapshot was taken:
 // a restore request naming the stream with the manifest's configuration and

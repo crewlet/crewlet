@@ -222,7 +222,7 @@ func TestTheJoinOfADayWithAnEarlierDerivationOfItIsTheDay(t *testing.T) {
 		t.Helper()
 		if _, err := sqlledger.New(own.SQL()).Claim(t.Context(), schedule.Run{
 			FireKey: schedule.FireKey{Scope: "role", ScopeID: "Dev", ScheduleName: "standup",
-				FireLabel: at.Format("20060102T1504"), TargetHandle: "dev"},
+				FireLabel: at.Format("20060102T1504Z"), TargetHandle: "dev"},
 			ScheduledAt: at, FiredAt: fleettime.StoredStarted(at), Outcome: schedule.OutcomeFired, TraceID: trace,
 		}); err != nil {
 			t.Fatalf("record a fire: %v", err)

@@ -109,7 +109,9 @@ func migrationNode(t *testing.T, mode statelog.MaintenanceMode) (*Engine, *coord
 
 // A FINAL PASS IS REFUSED WHILE A NEWER BUILD'S ROWS MAY NAME A FILE: a data
 // node the fleet counts running a log this build does not know is a refusal
-// naming that log, before anything is copied or sealed.
+// naming that log, before anything is copied or sealed. It says to run one build
+// everywhere, never one that knows the log: that may be an older one, the log
+// retired since.
 //
 // Mutation: drop the question from the final pass's fence, and the fleet moves
 // with the newer log's objects left in the old store.
@@ -124,6 +126,9 @@ func TestTheFinalPassWaitsForEveryDataNodeToRunAKnownBuild(t *testing.T) {
 	final, err := e.migrateTo(t.Context(), true, objects, collect.References{src}, report)
 	if !errors.Is(err, ErrMigrationRefused) || !strings.Contains(err.Error(), "a_newer_log") {
 		t.Fatalf("a final pass beside a newer build's log answered %v, want a refusal naming the log", err)
+	}
+	if said := "until every data node runs the same build. Run it again once that is settled"; !strings.HasSuffix(err.Error(), said) {
+		t.Errorf("the refusal ends %q, want %q", err, said)
 	}
 	if final.Moved || final.Sealed {
 		t.Fatalf("a refused final pass moved or sealed the store: %+v", final)

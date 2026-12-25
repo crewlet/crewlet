@@ -339,7 +339,9 @@ that does not verify:
   build does not know is a newer build's: the restore is refused naming the
   engine version that took the backup. Restore it with that build or a newer
   one. An older backup restores, and the engine migrates its copies forward
-  when it starts.
+  when it starts. A state log the older build kept and this one has retired is
+  left out, and the restore names it: a migration drops its rows, and nothing
+  reads its records.
 - **Fit.** The node's id (`node.id`, else `CREWLET_NODE_ID`) must be the
   backed-up node's (the manifest's `node_id`), and its `secrets.keys` must hold
   every key the backed-up node held, with the same material: the manifest's
@@ -371,18 +373,19 @@ forced restore replaces depends on whose broker it is:
   engine names its own (`CREWLET_…`, `KV_crewlet_…`, `OBJ_crewlet_…`), and
   never any other.
 
-The refusal and the dry run list every stream the broker holds that the backup
-does not name, saying which `-force` deletes and which it leaves untouched.
+The refusal and the dry run list every stream the broker holds that the restore
+does not put back, saying which `-force` deletes and which it leaves untouched.
 
 **On an external broker** the streams are shared by every node that dials it:
 stop every one of them before restoring. The restore is refused while any node
 holds a presence lease there, naming it, and the refusal and the progress say
 so. A backup without streams (taken on such a broker) is refused until the
-cluster holds every state log the manifest places, restored there first.
+cluster holds every state log the manifest places (but one this build has
+retired), restored there first.
 
 **`-dry-run`** verifies the whole backup (every byte is read and hashed) and
 that it fits the node, reports what the restore would replace and the streams
-the backup does not name, and fails where the restore would. It writes
+it would not put back, and fails where the restore would. It writes
 nothing, opens no bucket and restores no stream; to see what the broker holds
 it starts the node's own broker when its store directory holds anything, or
 dials the external one.
@@ -406,10 +409,10 @@ It restores, a line of progress for each step:
    and one the bucket already holds at that size is left (a key never names
    other bytes). On `nats` they ride the `OBJ_crewlet_files` snapshot.
 3. **The streams**: with `-force`, the streams named above are deleted first;
-   then every snapshot goes into the node's broker (its own on
-   `stream.store_dir`, or the external cluster `stream.url` dials), each with
-   the configuration it recorded, so every log keeps its identity, and each
-   checked to end where its snapshot ended. The node's own broker stores them
+   then every snapshot but a retired state log's goes into the node's broker
+   (its own on `stream.store_dir`, or the external cluster `stream.url` dials),
+   each with the configuration it recorded, so every log keeps its identity, and
+   each checked to end where its snapshot ended. The node's own broker stores them
    without an fsync per write, whatever `stream.sync` says, and the whole
    `stream.store_dir` is synced once they are in, before the marker goes.
    nats-server ends a stream restore whose next chunk it has not taken within
