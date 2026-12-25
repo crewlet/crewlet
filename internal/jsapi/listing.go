@@ -11,6 +11,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
@@ -601,6 +602,69 @@ func (m *Meta) Streams(ctx context.Context, visit func(Stream) error) error {
 		}
 		return nil
 	})
+}
+
+// StreamsNamed calls visit with each of names, in that order, as its own leader says it stands,
+// until visit returns an error, which StreamsNamed then returns. One that is gone isn't visited.
+//
+// IT NEEDS NO METADATA LEADER, which a member whose server no longer writes its list of streams
+// knows none of until it starts again. That one refuses a listing at once, whoever asks, and the
+// broker hands on a request's first reply alone, so the leader's comes too late (57 of 60 measured,
+// with one such member of three). One stream's info it refuses half a second late.
+//
+// A STREAM NOBODY LEADS IS VISITED AS UNANSWERED, after that half second: an election isn't waited
+// out, so that a stream without a leader holds nobody up.
+func (m *Meta) StreamsNamed(ctx context.Context, names []string, visit func(Stream) error) error {
+	found, failed := make([]*Stream, len(names)), make([]error, len(names))
+	var asking sync.WaitGroup
+	for i, name := range names {
+		asking.Go(func() { found[i], failed[i] = m.streamNamed(ctx, name) })
+	}
+	asking.Wait()
+	if err := errors.Join(failed...); err != nil {
+		return err
+	}
+	for _, s := range found {
+		if s == nil {
+			continue
+		}
+		if err := visit(*s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// streamNamed is one stream as its leader says it stands, nil where there is none by that name.
+func (m *Meta) streamNamed(ctx context.Context, name string) (*Stream, error) {
+	//metaterm:bound one stream's info, hedged at the read term (ReadBoundedWith; this file's head)
+	subject, err := m.api.Subject(fmt.Sprintf(server.JSApiStreamInfoT, name))
+	if err != nil {
+		return nil, err
+	}
+	reply, err := jsprovision.ReadBounded(ctx, m.timeout, func(ctx context.Context) (*nats.Msg, error) {
+		return m.conn.RequestWithContext(ctx, subject, nil)
+	}, nil)
+	switch {
+	case jsprovision.Unanswered(ctx, err):
+		return &Stream{Name: name, Unanswered: true}, nil
+	case err != nil:
+		return nil, fmt.Errorf("jsapi: ask %s's leader how its copies stand: %w", name, err)
+	}
+	var resp server.JSApiStreamInfoResponse
+	if err := json.Unmarshal(reply.Data, &resp); err != nil {
+		return nil, fmt.Errorf("jsapi: decode how %s's copies stand: %w", name, err)
+	}
+	switch {
+	case server.IsNatsErr(resp.Error, server.JSStreamNotFoundErr):
+		return nil, nil //nolint:nilnil // Said above: there is none.
+	case server.IsNatsErr(resp.Error, server.JSClusterNotAvailErr, server.JSStreamOfflineErr, server.JSStreamOfflineReasonErrF):
+		return &Stream{Name: name, Unanswered: true}, nil
+	case resp.Error != nil || resp.StreamInfo == nil:
+		return nil, fmt.Errorf("jsapi: ask %s's leader how its copies stand: %w", name, cmp.Or[error](resp.Error, ErrNoStream))
+	}
+	s := streamOf(resp.StreamInfo)
+	return &s, nil
 }
 
 // streamOf is a stream's info as a listing gives it out. One kept outside a
