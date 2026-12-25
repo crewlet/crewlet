@@ -9225,7 +9225,7 @@ meanwhile, whoever sent it away. So is one that is starting, whoever started it.
 | Field | What it is |
 |---|---|
 | `node`, `peer` | The node, and the raft peer id [the broker](#the-brokers-membership) counts it by |
-| `reason` | `restart` or `drain`, as it was [told](#restarting-and-draining-a-node), or `stop` or `start`: its own machine stops it, or started it, after a crash say. Also `restart` where its engine failed and nobody told it anything |
+| `reason` | `restart` or `drain`, as it was [told](#restarting-and-draining-a-node), `stop` where its own machine stops it, or `start` where it starts for the first time. Also `restart` where nobody told it anything and it starts again: after a crash, or since its engine failed |
 | `state` | `draining` (its running work finishes), `drained`, `waiting` (drained, and going down once the fleet can spare it), `gone` (down), `starting` (its process has begun and hasn't started), `joining` (its engine runs again after a crash, and takes work once the lease that its last process left has lapsed) or `failed` ([its engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run)) |
 | `mode` | What a restart's next start runs as, absent where that is what its command line says |
 | `by`, `by_kind`, `operator_id` | Who told it, absent where nobody did |

@@ -737,7 +737,7 @@ func WidestPositionsRecords() []PositionsWidest {
 		away.Nodes[i] = coord.NodeAway{Node: numbered(i, coord.MaxNodeIDBytes), Boot: plain(coord.MaxIncarnationBytes),
 			Reason: coord.AwayRestart, State: coord.AwayStarting, Mode: plain(16), By: plain(coord.MaxActorBytes),
 			ByKind: iam.ActorOperator, OperatorID: plain(coord.MaxActorBytes), Since: widestAt, InFlight: math.MaxInt64,
-			Failed: failed, Until: until}
+			Failed: failed, Trying: math.MaxInt64, Until: until}
 	}
 	add(PositionsWidest{Class: coord.NodesAwayClass, Key: coord.NodesAwayKey(),
 		Bound: coord.MaxNodesAwayBytes, Record: away,

@@ -38,6 +38,8 @@ type awayKept struct {
 	// present whether it holds its presence.
 	atWork  func() int
 	present func() bool
+	// began is when this process began to answer for the node.
+	began time.Time
 
 	// writing is held from a read of the record to the write decided from it, so no
 	// write here undoes another.
@@ -65,7 +67,7 @@ type awayKept struct {
 func newAwayKept(node, boot string, records coord.NodesAwayRecords, clock func() fleettime.Clock,
 	ttl time.Duration, atWork func() int, present func() bool) *awayKept {
 	return &awayKept{node: node, boot: boot, records: records, clock: clock, ttl: ttl, atWork: atWork,
-		present: present, moved: make(chan struct{}, 1)}
+		present: present, began: time.Now(), moved: make(chan struct{}, 1)}
 }
 
 // start keeps the record saying what this node says, until halt.
@@ -181,7 +183,7 @@ func (a *awayKept) started() {
 		case present:
 			return nil
 		}
-		says.State, says.Failed = coord.AwayJoining, nil
+		says.State, says.Failed, says.Trying = coord.AwayJoining, nil, 0
 		return says
 	})
 	a.joined() // Where it got its presence in between.
@@ -250,11 +252,14 @@ func (a *awayKept) claim(ctx context.Context, entry coord.NodeAway) error {
 }
 
 // renewed is entry as it is written now: standing for another ttl, and naming the work
-// a drain still waits for.
+// a drain still waits for, or how long its engine has been starting.
 func (a *awayKept) renewed(entry coord.NodeAway, now fleettime.Clock) coord.NodeAway {
 	entry.Until, entry.InFlight = now.DeadlineIn(a.ttl), 0
-	if entry.State == coord.AwayDraining {
+	switch entry.State {
+	case coord.AwayDraining:
 		entry.InFlight = a.atWork()
+	case coord.AwayStarting:
+		entry.Trying += time.Since(a.began)
 	}
 	return entry
 }
@@ -293,11 +298,6 @@ func (a *awayKept) tell(ctx context.Context) {
 // leave is the last write, as this process ends, once halt has ended what start began.
 // A node that goes down to be started again is gone and owes its return; one whose start
 // failed owes it still, by when it did; any other's entry goes with it.
-//
-// A FAILED START THAT NOBODY WAITED FOR OWES NOTHING, but what stands in for the engine is
-// about to say that it failed ([FailedNode]). Until then the node is gone, for as long as
-// any word of a process that says no more: taken off the record now, it would let another
-// node go in between.
 func (a *awayKept) leave(ctx context.Context) error {
 	a.writing.Lock()
 	defer a.writing.Unlock()
@@ -308,18 +308,14 @@ func (a *awayKept) leave(ctx context.Context) error {
 		return nil
 	}
 	return a.write(ctx, func(away coord.NodesAway, now fleettime.Clock) (coord.NodesAway, error) {
-		var until fleettime.Deadline
-		switch {
-		case says == nil || says.Reason != coord.AwayRestart && says.Reason != coord.AwayStart:
+		if says == nil || says.Reason != coord.AwayRestart {
 			return away.Without(a.node, now), nil
-		case says.Reason == coord.AwayStart:
-			until = now.DeadlineIn(a.ttl)
-		case says.State == coord.AwayStarting:
-			until = owed
-		default:
-			until = now.DeadlineIn(returnWithin)
 		}
-		entry := *says
+		until := now.DeadlineIn(returnWithin)
+		if says.State == coord.AwayStarting {
+			until = owed
+		}
+		entry := a.renewed(*says, now)
 		entry.State, entry.Until, entry.InFlight, entry.Waits = coord.AwayGone, until, 0, ""
 		return away.With(entry, now)
 	})
@@ -330,15 +326,24 @@ func (a *awayKept) leave(ctx context.Context) error {
 // one before it left ended with it, as did one that can't be read.
 //
 // EITHER IS ON THE RECORD: until it has started, a node that crashed is as far from working
-// as one that was told to restart.
-func (a *awayKept) takeOver(ctx context.Context, begins time.Time) error {
+// as one that was told to restart. One that has run before (ran) owes its return as well,
+// told or not: the company counts on it (internal/nodestart).
+//
+// EACH START COUNTS THE ONE BEFORE IT, as a boot loader counts its tries: a process that was
+// killed as it started could say nothing of that, and left an entry that says it still does.
+func (a *awayKept) takeOver(ctx context.Context, begins time.Time, ran bool) error {
 	ctx, cancel := context.WithTimeout(ctx, a.ttl/3)
 	defer cancel()
 	away, err := a.records.NodesAway(ctx)
-	entry, on := away.Of(a.node)
-	if !on || entry.Reason != coord.AwayRestart {
+	entry, _ := away.Of(a.node)
+	failed := failedBefore(entry, a.ttl)
+	if entry.Reason != coord.AwayRestart {
 		entry = coord.NodeAway{Node: a.node, Reason: coord.AwayStart, Since: begins}
+		if ran {
+			entry.Reason = coord.AwayRestart
+		}
 	}
+	entry.Failed = failed
 	owed := entry.Until
 	if entry.State != coord.AwayGone {
 		// Its process was killed before it could say by when, so it has all of it from here.
@@ -350,6 +355,25 @@ func (a *awayKept) takeOver(ctx context.Context, begins time.Time) error {
 	entry.Boot, entry.State, entry.Waits = a.boot, coord.AwayStarting, ""
 	a.put(entry)
 	return err
+}
+
+// failedBefore is what a node's start failed at last, by what an earlier process of it left on the
+// record, each word of which stood for ttl: nil for nothing, as for a node that owes no return. One
+// that still says that it is starting was killed there, within a beat of saying so.
+func failedBefore(left coord.NodeAway, ttl time.Duration) *coord.NodeFailure {
+	switch {
+	case left.Reason != coord.AwayRestart:
+		return nil
+	case left.State != coord.AwayStarting:
+		return left.Failed
+	}
+	failed := coord.NodeFailure{Tries: 1, Since: left.Until.Shown().Add(-ttl),
+		Error: "its process ended while it was starting, and nothing says why: it was killed, for want of " +
+			"memory say, or it crashed"}
+	if left.Failed != nil {
+		failed = failed.Following(*left.Failed)
+	}
+	return &failed
 }
 
 // write is [writeAway] on this node's record and clock. Under writing.
@@ -389,7 +413,13 @@ func writeAway(ctx context.Context, records coord.NodesAwayRecords, clock func()
 func (e *Engine) answerForNode(ctx context.Context) error {
 	e.away = newAwayKept(e.id, e.incarnation, e.backends.Fleet, e.FleetTime, e.leaseTTL,
 		func() int { return e.node.Unfinished() }, e.HoldsPresence)
-	if err := e.away.takeOver(ctx, e.now().UTC()); err != nil {
+	ran, err := e.starts.HasRun()
+	if err != nil {
+		log.WarnContext(ctx, "start_history_unread", "error", err.Error(),
+			"detail", "whether this node has run before couldn't be read, so unless it was told to restart "+
+				"it is taken for one that is being added, whose return nobody waits for")
+	}
+	if err = e.away.takeOver(ctx, e.now().UTC(), ran); err != nil {
 		log.WarnContext(ctx, "node_away_not_read", "node", e.id, "error", err.Error(),
 			"detail", "whether this node was told to restart couldn't be read, so the fleet's record of "+
 				"the nodes away says that it is starting and not who told it to")

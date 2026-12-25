@@ -139,6 +139,9 @@ type Failure struct {
 	Error string `json:"error"`
 	// Version is its release, empty where the parent couldn't start a process at all.
 	Version string `json:"version,omitempty"`
+	// Process is that engine as the fleet knew it (internal/incarnation), empty where it
+	// failed before it had a name there.
+	Process string `json:"process,omitempty"`
 	// Started reports that this engine had started, and Ran that one of its node had, this
 	// one or another before it.
 	Started bool `json:"started,omitempty"`
