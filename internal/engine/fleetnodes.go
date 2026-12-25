@@ -55,6 +55,14 @@ const (
 	// nodeReplyMargin is what the asker waits beyond that for the answer to cross.
 	nodeReplyMargin = 2 * time.Second
 
+	// nodeServedWait is how long an order is asked again while no process is subscribed to its
+	// node's subject. A broker member hears of a subscription made on another a moment after it is
+	// made: at most 48 ms on a loaded machine, measured, so this leaves forty times that.
+	nodeServedWait = 2 * time.Second
+
+	// nodeServedAgain is the pause between two such asks, which cost a round trip each.
+	nodeServedAgain = 50 * time.Millisecond
+
 	// nodeDetailMax bounds the words a reply carries, as [boxArchiveDetailMax] does its
 	// own: a sentence, or an error of the coordination store's at length.
 	nodeDetailMax = 1 << 10
@@ -181,8 +189,8 @@ var (
 	// take: nothing was done.
 	ErrNodeNotAsked = errors.New("engine: the node wasn't told")
 
-	// ErrNodeUnanswered is an order nobody answered in time, or answered with what
-	// can't be believed: whether the node took it isn't known.
+	// ErrNodeUnanswered is an order passed on that nobody answered in time, or answered
+	// with what can't be believed: whether the node took it isn't known.
 	ErrNodeUnanswered = errors.New("engine: the node was told and gave no answer")
 )
 
@@ -500,10 +508,32 @@ func (w whereabouts) answering(node string, now fleettime.Clock) (process string
 }
 
 // ask passes order to process, which answers for node, and reads its answer within ctx.
+//
+// AN ORDER NOBODY IS SUBSCRIBED TO REACHED NOBODY, so it is asked again for up to [nodeServedWait]:
+// the record can say that a node takes orders before this node's broker has heard that it does.
+// Past that the node wasn't told, unlike one that was and is silent.
 func (f *FleetNodes) ask(ctx context.Context, node, process string, order NodeOrder) (coord.NodeAway, error) {
+	for until := time.Now().Add(nodeServedWait); ; {
+		says, err := f.askOnce(ctx, node, process, order)
+		if !errors.Is(err, queue.ErrNobodyServes) {
+			return says, err
+		}
+		if time.Now().Before(until) {
+			select {
+			case <-time.After(nodeServedAgain):
+				continue
+			case <-ctx.Done():
+			}
+		}
+		return coord.NodeAway{}, fmt.Errorf("%w: no process of %s takes orders now", ErrNodeNotAsked, node)
+	}
+}
+
+// askOnce is one such ask, or [queue.ErrNobodyServes].
+func (f *FleetNodes) askOnce(ctx context.Context, node, process string, order NodeOrder) (coord.NodeAway, error) {
+	asked := time.Now()
 	deadline, _ := ctx.Deadline()
-	wait := time.Until(deadline)
-	req := nodeRequest{ID: signedask.NewID(), Deadline: deadline, WaitMS: signedask.WaitMS(wait), To: process,
+	req := nodeRequest{ID: signedask.NewID(), Deadline: deadline, WaitMS: signedask.WaitMS(deadline.Sub(asked)), To: process,
 		Op: order.Op, Mode: order.Mode, Now: order.Now, Force: order.Force,
 		By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID, From: f.e.id}
 	body, err := f.e.nodeWire.SealRequest(req)
@@ -511,12 +541,12 @@ func (f *FleetNodes) ask(ctx context.Context, node, process string, order NodeOr
 		return coord.NodeAway{}, fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
 	}
 	replies, err := f.e.backends.Queue.Ask(ctx, nodeOrderSubject(node), body, 1)
-	if err != nil {
+	switch {
+	case err != nil:
 		return coord.NodeAway{}, fmt.Errorf("%w: ask %s: %w", ErrNodeNotAsked, node, err)
-	}
-	if len(replies) == 0 {
+	case len(replies) == 0:
 		return coord.NodeAway{}, fmt.Errorf("%w: %s, within %s", ErrNodeUnanswered, node,
-			wait.Round(time.Second))
+			time.Since(asked).Round(time.Second/10))
 	}
 	reply, why, err := f.e.nodeWire.OpenReply(replies[0], req.ID)
 	switch {

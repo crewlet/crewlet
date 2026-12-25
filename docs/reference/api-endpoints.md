@@ -9662,7 +9662,7 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `409` | `node_kept_running` | A stop of a node whose engine something else always starts again (`crewlet engine`): stop it there |
 | `409` | `node_restarted` | The node restarted while it was asked: nothing was done |
 | `503` | `node_undecided` | Who else is away, what the broker needs, or whether the node would start again could not be told: nothing was done |
-| `503` | `node_not_asked` | The order did not reach the node, or the node did not take it: nothing was done |
+| `503` | `node_not_asked` | The order did not reach the node, no process there takes orders though it still counts as running, or the node did not take it: nothing was done |
 | `504` | `node_unanswered` | The node gave no answer within 22 seconds and may be doing it: read `GET /fleet` first |
 | `500` | `node_order_failed` | Anything else |
 
