@@ -63,6 +63,8 @@ type launchOpening struct {
 	// beside is the kept box this launch made its own beside, nil for none
 	// ([launchOpening.retryBeside]).
 	beside *KeptBox
+	// waits is what the launch's error says of the box it leaves waiting, nil for none.
+	waits *keptWait
 	// fault says the launch failed on something in its box, and refused that the start did
 	// on the write that names the box ([launchOpening.begins]), which says nothing of it.
 	fault, refused bool
@@ -394,6 +396,10 @@ func (o *launchOpening) giveBack(ctx context.Context, cause error) {
 	}
 	o.returned = true
 	counted := o.fault && !unasked(ctx, cause) && o.c.launchOver(ctx, o.req) == nil
+	o.waits = &keptWait{}
+	if counted {
+		o.waits.failed = o.taken.Cut // THIS LAUNCH'S with it, as the take wrote it
+	}
 	o.c.returnLater(ctx, o.m, *o.taken, o.box.ID(), counted, o.holds.handOver(o.taken.Box))
 }
 

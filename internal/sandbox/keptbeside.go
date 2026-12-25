@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
@@ -14,21 +15,50 @@ import (
 func (c *Coordinator) besideKept(ctx context.Context, req LaunchRequest, store KeptBoxes, turn string,
 	err error) keptTake {
 
+	ends := keptTake{err: err, waits: &keptWait{failed: maxKeptCuts}}
 	waiting, end := c.whileWaiting(ctx, req)
 	defer end()
 	if c.settleReturn(waiting, turn, req.Held) != nil {
-		return keptTake{err: err}
+		return ends
 	}
 	r, found, readErr := recordOf(waiting, store, turn)
 	switch {
 	case readErr != nil || !found:
-		return keptTake{err: err}
+		return ends
 	case r.Gone != "": // NOT TO BE CLEARED, so it is lost whatever a new box does
 		return keptTake{reason: r.Gone}
 	case r.waiting() && r.Cut >= maxKeptCuts:
 		return keptTake{reason: executorkeep.BoxUnstartable, beside: &r}
 	}
-	return keptTake{err: err}
+	return ends
+}
+
+// keptWait is what a failed launch says of the box it leaves waiting for its conversation,
+// in the error its turn records and a person reads there.
+type keptWait struct {
+	// failed is how many launches in a row have failed in the box, this one the last, 0
+	// for one that says nothing of it.
+	failed int
+	// both says a new box failed beside it as well.
+	both bool
+}
+
+// said is err with what becomes of the work in the box and of the next launch.
+func (w *keptWait) said(err error) error {
+	const kept = "the work not yet committed is kept in the conversation's box"
+	switch {
+	case w == nil || err == nil:
+		return err
+	case w.both:
+		return fmt.Errorf("%w; a new box failed as well, so %s, which the next launch tries again", err, kept)
+	case w.failed == 0:
+		return fmt.Errorf("%w; %s, which the next launch tries again", err, kept)
+	case w.failed >= maxKeptCuts:
+		return fmt.Errorf("%w; %s until a job starts in a new one, which the next launch makes", err, kept)
+	}
+	return fmt.Errorf("%w; %s, which the next launch tries again: this was failure %d of %d in it, and after the "+
+		"last the turn goes on in a new box without that work, unless what failed is fixed first", err, kept,
+		w.failed, maxKeptCuts)
 }
 
 // dropBeside deletes the kept box r a launch started a job beside, its run's row naming the
@@ -61,13 +91,18 @@ func (c *Coordinator) dropBeside(ctx context.Context, m *Manager, r *KeptBox) {
 // new box failed on something of its own as well: the fault is not the kept one's. A launch
 // cut short, or one whose cell did not answer, says nothing of either.
 func (o *launchOpening) retryBeside(ctx context.Context, cause error) {
-	if o.beside == nil || !o.fault || unasked(ctx, cause) || o.c.launchOver(ctx, o.req) != nil {
+	if o.beside == nil {
+		return
+	}
+	o.waits = &keptWait{failed: maxKeptCuts}
+	if !o.fault || unasked(ctx, cause) || o.c.launchOver(ctx, o.req) != nil {
 		return
 	}
 	_, store := keeperAndRecordsIn(o.m, o.beside.Placement)
 	if store == nil {
 		return
 	}
+	o.waits = &keptWait{both: true}
 	back := *o.beside
 	back.Cut = maxKeptCuts - 1
 	writing, done := detached(ctx)

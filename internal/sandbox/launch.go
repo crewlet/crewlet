@@ -1161,6 +1161,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// A RELAUNCH'S ROW STAYS THE CLAIM IT IS until its job starts: what the
 	// claim holds is given back where it gets none ([launchOpening]).
 	opening := &launchOpening{c: c, m: m, req: req, row: row, from: from, fence: fence}
+	defer func() { err = opening.waits.said(err) }()
 	opened, err := opening.begin(ctx)
 	if errors.Is(err, ErrPassesRunning) {
 		// THE TURN'S PREVIOUS JOB STILL RUNS ITS HARNESS'S PASSES in the box
@@ -1387,6 +1388,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// until the row names the box, and restores another.
 	opening.box, opening.reused, opening.kept = box, reused, reused || took.box != nil && took.sealed == nil
 	opening.taken, opening.holds, opening.beside = took.taken, req.holds, took.beside
+	opening.waits = took.waits
 	if err != nil {
 		opening.unfit = dropped.changed()
 		// THIS LAUNCH IS OVER, and every failure past this point closes it: a

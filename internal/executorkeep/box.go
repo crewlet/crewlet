@@ -106,7 +106,7 @@ const (
 	// node is gone or full, or its zone has no room. The claim is deleted.
 	BoxClaimUnreachable BoxLoss = "claim_unreachable"
 	// BoxUnstartable is when the launches that took it failed in it as often as a kept box
-	// is tried (internal/sandbox's maxKeptCuts), so it was deleted.
+	// is tried (internal/sandbox's maxKeptCuts), and a job started in a new one beside it.
 	BoxUnstartable BoxLoss = "unstartable"
 )
 

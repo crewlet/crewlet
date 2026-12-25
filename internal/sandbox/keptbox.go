@@ -1109,6 +1109,8 @@ type keptTake struct {
 	// beside is the kept box this launch makes a new one beside, nil for none
 	// ([Coordinator.besideKept]).
 	beside *KeptBox
+	// waits is what err says of the box, left waiting, nil where nothing is known of it.
+	waits *keptWait
 	// homeOnly says the take kept the box's home alone ([homeKeeper]).
 	homeOnly bool
 	// since is the taken box's date ([KeptBox.BoxSince]), which its new
@@ -1401,6 +1403,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 			found.Cut = r.Cut // THE HOME ANSWERED, and would the next launch as well: counted
 		}
 		back := giveBack(ctx, own, req.handed.read, found, made, err)
+		if found.Cut == r.Cut {
+			back.waits = &keptWait{failed: r.Cut}
+		}
 		if found.Cut >= maxKeptCuts {
 			return c.besideKept(ctx, req, store, base, back.err)
 		}
@@ -1437,7 +1442,8 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", req.Turn.TurnID, "sandbox_id", r.runs(),
 			"error", err.Error(), "detail", "the launch ends, and the kept box waits for a later one")
 		c.returnLater(ctx, m, req.handed.read, r.runs(), false, req.holds.handOver(found.Box))
-		return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)}
+		return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err),
+			waits: &keptWait{}}
 	}
 	if err != nil {
 		// THE BOX MAY BE WHAT FAILED IT, so counted; not where the recipe says that the far
@@ -1451,7 +1457,11 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		if counted && r.Cut >= maxKeptCuts {
 			return c.besideKept(ctx, req, store, base, err)
 		}
-		return keptTake{err: err}
+		waits := &keptWait{}
+		if counted {
+			waits.failed = r.Cut
+		}
+		return keptTake{err: err, waits: waits}
 	}
 	log.InfoContext(ctx, "sandbox_kept_taken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
 		"kept_turn", r.Turn, "kept_at", r.KeptAt, "outcome", string(outcome))
@@ -1472,7 +1482,8 @@ func homeWaits(ctx context.Context, store KeptBoxes, r KeptBox) bool {
 func homeOutlived(ctx context.Context, r KeptBox, err error) keptTake {
 	log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", r.TakenBy, "sandbox_id", r.Box, "error", err.Error(),
 		"detail", "the box ended in the take, and its home waits for a later launch")
-	return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)}
+	return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err),
+		waits: &keptWait{}}
 }
 
 // giveBack ends a launch whose take of taken, a box its cell records itself,
@@ -1488,7 +1499,8 @@ func giveBack(ctx context.Context, own SelfRecording, taken, found KeptBox, box 
 			"kept_turn", taken.Turn, "error", backErr.Error(), "detail", "the kept box stays the turn's that took "+
 				"it, until its pod ends or the cell's sweep finds it")
 	}
-	return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err)}
+	return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left: %w", err),
+		waits: &keptWait{}}
 }
 
 // homeUnread ends a launch that could not learn whether its conversation's home

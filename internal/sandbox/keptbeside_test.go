@@ -2,7 +2,9 @@ package sandbox
 
 import (
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -46,7 +48,7 @@ func besideRig(t *testing.T) (rig *coordRig, provider *keepingProvider, store *k
 //
 // Mutations: delete the kept box as the third launch fails; end that launch; leave the count
 // where the new box failed; take it back where the launch was cut or its time ran out; give
-// the new box time of its own.
+// the new box time of its own; leave the step, the kept work or the try out of a launch's error.
 func TestTheThirdFailedLaunchMakesANewBoxBesideTheKeptOne(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -79,8 +81,15 @@ func TestTheThirdFailedLaunchMakesANewBoxBesideTheKeptOne(t *testing.T) {
 			inBubble(t, func(t *testing.T) {
 				rig, provider, store, kept, launch := besideRig(t)
 				for i, turn := range []string{"t3", "t4"} {
-					if err := launch(turn, nil); err == nil {
+					err := launch(turn, nil)
+					if err == nil {
 						t.Fatalf("%s's launch did not fail", turn)
+					}
+					for _, said := range []string{`setup step "tools"`, "is kept in the conversation's box",
+						fmt.Sprintf("failure %d of 3", i+1)} {
+						if !strings.Contains(err.Error(), said) {
+							t.Errorf("%s's launch failed with %q, which does not say %q", turn, err, said)
+						}
 					}
 					if r := returned(t, provider, store, kept); r.Cut != i+1 {
 						t.Fatalf("after %s the box counts %d failed launches, want %d", turn, r.Cut, i+1)
@@ -112,6 +121,12 @@ func TestTheThirdFailedLaunchMakesANewBoxBesideTheKeptOne(t *testing.T) {
 						t.Errorf("a job runs beside the kept box, recorded as %+v; want it gone as unstartable", r)
 					}
 					return
+				}
+				if !strings.Contains(err.Error(), "is kept in the conversation's box") {
+					t.Errorf("the third launch failed with %q, which does not say the work is kept", err)
+				}
+				if both := strings.Contains(err.Error(), "a new box failed as well"); both != (tc.cut < maxKeptCuts) {
+					t.Errorf("the third launch failed with %q; want it to say the new box failed as well: %v", err, !both)
 				}
 				if r := returned(t, provider, store, kept); r.Cut != tc.cut {
 					t.Errorf("the kept box counts %d failed launches, want %d", r.Cut, tc.cut)
