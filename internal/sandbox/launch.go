@@ -1559,9 +1559,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// with what the job and its browser joined over them.
 	if r := req.renewal; r != nil {
 		if err = r.forJob(ctx, box); err != nil {
-			if errors.Is(err, errNotEmptied) {
-				opening.unfit, opening.fault = true, true
-			}
+			opening.fault = errors.Is(err, errNotEmptied)
 			opening.fail(ctx, err)
 			return LaunchResult{}, err
 		}
@@ -1569,9 +1567,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}
 	if reused {
 		if err = c.emptyWithdrawn(ctx, box, req, opened.Prior); err != nil {
-			if errors.Is(err, errNotEmptied) {
-				opening.unfit, opening.fault = true, true
-			}
+			// AS AN ADDRESS NOT SETTLED, above.
+			opening.unfit, opening.fault = opening.unfit || !unasked(ctx, err), true
 			opening.fail(ctx, err)
 			return LaunchResult{}, err
 		}

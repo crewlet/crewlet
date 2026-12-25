@@ -383,10 +383,11 @@ func TestAFileThatCannotBeEmptiedStartsNoJob(t *testing.T) {
 // whatever is there, or whatever the box was handed anywhere; keep a file nothing is
 // known of; keep no files where the company keeps no session, or the set overflows; have
 // a job after a lost record call its own the whole; go on past one that cannot be
-// emptied, or have the next launch take its box.
+// emptied, or have the next launch take its box; give it up where nobody answered.
 func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 	t.Parallel()
 	const file, earlier, other = ".tool/token", "the-first-jobs-token", "a-key-of-another-kind"
+	const refuses, unwritten, unread, cancelled = "refuses", "unwritten", "unread", "cancelled"
 	files := func(keeps bool) map[string]bool { return map[string]bool{"~/" + file: keeps} }
 	gone := Given{IssuedFiles: files(false)}
 	had := Given{IssuedFiles: files(true), Minted: []string{earlier},
@@ -396,10 +397,10 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 		first      Given    // what the turn's first job was given
 		polled     []string // the files its poll recorded the token for
 		holds      string
-		unrecorded bool // the first job's record is lost
-		overflows  bool // its values are more than a set holds
-		noSessions bool // the company keeps none
-		unwritable bool
+		unrecorded bool   // the first job's record is lost
+		overflows  bool   // its values are more than a set holds
+		noSessions bool   // the company keeps none
+		fault      string // why it cannot be emptied, "" for it can
 		want       string
 	}{
 		"gone at the launch":        {first: had, given: gone, holds: earlier},
@@ -418,7 +419,10 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 		"nothing is known of one gone since":       {first: had, holds: earlier, unrecorded: true, want: earlier},
 		"somebody's own, of a file partly known":   {first: had, polled: []string{file}, holds: "a-persons-own", unrecorded: true, want: "a-persons-own"},
 		"gone, past what a set may hold":           {first: had, holds: earlier, overflows: true},
-		"it cannot be emptied":                     {first: had, given: gone, holds: earlier, unwritable: true, want: earlier},
+		"the box refuses":                          {first: had, given: gone, holds: earlier, fault: refuses},
+		"nobody answers the write":                 {first: had, given: gone, holds: earlier, fault: unwritten},
+		"nobody answers the read or the write":     {first: had, given: gone, holds: earlier, fault: unread},
+		"the launch is cancelled":                  {first: had, given: gone, holds: earlier, fault: cancelled},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -452,21 +456,32 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 				if err = box.WriteFile(t.Context(), file, []byte(tc.holds)); err != nil {
 					t.Fatal(err)
 				}
-				if tc.unwritable {
-					box.WriteErr = func(p string) error {
-						if strings.HasSuffix(p, file) {
-							return errors.New("the disk is read-only")
-						}
-						return nil
-					}
-				}
 				var relaunch, next LaunchResult
 				var nextErr error
 				rig.resumer.during = func(ctx context.Context, r PendingRun) {
 					req := launchReq(r.TurnID)
 					req.Given = gives(tc.given)
-					relaunch, err = rig.coordinator.Launch(ctx, rig.manager, req)
-					if tc.unwritable {
+					first, cancel := context.WithCancel(ctx)
+					defer cancel()
+					fault := func(p string) error {
+						switch {
+						case tc.fault == "" || !strings.HasSuffix(p, file):
+							return nil
+						case tc.fault == refuses:
+							return errors.New("is a directory")
+						case tc.fault == cancelled:
+							cancel()
+							return first.Err()
+						}
+						return Because(WhyProviderUnavailable, errors.New("the API server did not answer"))
+					}
+					box.WriteErr = fault
+					if tc.fault == unread {
+						box.ReadErr = fault
+					}
+					relaunch, err = rig.coordinator.Launch(first, rig.manager, req)
+					box.WriteErr, box.ReadErr = nil, nil
+					if tc.fault != "" {
 						next, nextErr = rig.coordinator.Launch(ctx, rig.manager, req)
 					}
 				}
@@ -476,12 +491,16 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 					t.Fatalf("OnCompleted: %v", done)
 				}
 				rig.awaitKeeps()
-				if tc.unwritable {
+				if tc.fault != "" {
 					if err == nil || !strings.Contains(err.Error(), "emptying "+file) || relaunch.LaunchID != "" {
 						t.Errorf("the relaunch = %+v (%v), want it ended naming the file, and no job", relaunch, err)
 					}
-					if nextErr != nil || next.Reused || next.SandboxID == run.SandboxID {
-						t.Errorf("the next launch = %+v (%v), want it in a box of its own", next, nextErr)
+					keeps := tc.fault != refuses
+					if nextErr != nil || next.Reused != keeps || (next.SandboxID == run.SandboxID) != keeps {
+						t.Errorf("the next launch = %+v (%v), want it in the turn's box: %v", next, nextErr, keeps)
+					}
+					if got, readErr := box.ReadFile(t.Context(), file); keeps && (readErr != nil || len(got) > 0) {
+						t.Errorf("the next job starts with the file %q (%v), want it emptied", got, readErr)
 					}
 					return
 				}

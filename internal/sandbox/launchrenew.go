@@ -136,7 +136,7 @@ func (c *Coordinator) emptyWithdrawn(ctx context.Context, box Sandbox, req Launc
 }
 
 // errNotEmptied is a file that keeps a credential the seat no longer has: no job may
-// start in its box, so the box is given up ([launchOpening.unfit]).
+// start in its box, so the box is given up where it refused ([launchOpening.unfit]).
 var errNotEmptied = errors.New("sandbox: a credential the seat no longer has stays in its file")
 
 // emptyCredential empties p, whose credential the seat no longer has.
