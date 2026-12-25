@@ -476,8 +476,8 @@ echo b > "${`+claudeMemoryOverride+`:-`+dir+`}/b.md"
 	}
 	link(t, theirs, dir)
 	saved, err := r.SaveMemory(t.Context(), box, nil, sandbox.MemorySave{Files: []sandbox.MemorySent{{Path: cm + "theirs.md", Content: theOwnText}}})
-	if err != nil || len(saved.Changes) != 0 {
-		t.Errorf("behind a link put back a save takes %v (%v), want nothing", saved.Changes, err)
+	if !errors.Is(err, sandbox.ErrMemoryNotSaved) || len(saved.Changes) != 0 {
+		t.Errorf("behind a link put back a save takes %v (%v), want it declined", saved.Changes, err)
 	}
 }
 

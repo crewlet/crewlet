@@ -44,7 +44,7 @@ func launchThreads(t *testing.T, r *Runner, box sandbox.Sandbox, body string, ro
 // harness asked ([sandbox.MemoryTake.Asked]).
 func takeThreads(t *testing.T, r *Runner, box sandbox.Sandbox, room sandbox.MemoryRoom) sandbox.MemoryTake {
 	t.Helper()
-	take, err := r.takeRow(t.Context(), box, nil, room, true, threadsRow, nil)
+	take, err := r.takeRow(t.Context(), box, nil, room, true, threadsRow, nil, "")
 	if err != nil || take.Check == nil {
 		t.Fatalf("the take came to %+v (%v), want one with its harness to ask", take, err)
 	}
@@ -183,7 +183,7 @@ func TestAMemoryNothingAnsweredForIsAskedAgain(t *testing.T) {
 				codexConsolidated(1796198500, ""), `INSERT INTO stage1_outputs
 				(thread_id, source_updated_at, raw_memory, rollout_summary, generated_at, selected_for_phase2)
 				VALUES ('`+rememberedA+`', 1796112000, 'words', '', 1, 1)`))
-			take, err := r.takeRow(t.Context(), box, nil, room, true, threadsRow, nil)
+			take, err := r.takeRow(t.Context(), box, nil, room, true, threadsRow, nil, "")
 			if err != nil || len(take.Stores) != 1 {
 				t.Fatalf("the take came to %+v (%v), want one that changed the database", take, err)
 			}

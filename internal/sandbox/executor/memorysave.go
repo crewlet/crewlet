@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -26,6 +27,11 @@ func (r *Runner) SavedMemoryDir() (string, bool) {
 	row, on := memoryOf(r.harness.Name())
 	return row.Announces, on && row.SavedAsItWorks && row.Announces != ""
 }
+
+// errDirLeftOut is a save of a directory the launch left alone, a take would, or the
+// harness keeps no notes in: refused whole, since a text said to be merged there is in no
+// note of the seat's.
+var errDirLeftOut = fmt.Errorf("%w: its memory directory is not the seat's to keep", sandbox.ErrMemoryNotSaved)
 
 // SaveMemory is [sandbox.MemorySaver]'s. A FILE A TAKE WOULD NAME AS NOT THE SEAT'S IS
 // PASSED OVER IN SILENCE: the job's final take reads it again and names it once.
@@ -55,14 +61,21 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	places, _ := row.recordedPlaces(rec.Places, rec.Left)
 	if _, placed := places[dir]; !placed ||
 		slices.Contains(slices.Concat(rec.Uncleared, rec.Unlisted, rec.InCheckout), dir) {
-		return take, nil
+		return sandbox.MemoryTake{}, errDirLeftOut
 	}
 	links, err := rec.setupLinksNow(ctx, box, paths)
 	if err != nil {
 		return sandbox.MemoryTake{}, err
 	}
 	if row.behindLinks(paths, places, links)[dir] {
-		return take, nil // the run put a link back where the setup had left one
+		return sandbox.MemoryTake{}, errDirLeftOut // the run put a link back where the setup had left one
+	}
+	elsewhere, err := r.keepsElsewhere(ctx, box, paths, row, rec, dir)
+	if err != nil {
+		return sandbox.MemoryTake{}, err
+	}
+	if elsewhere {
+		return sandbox.MemoryTake{}, errDirLeftOut
 	}
 	if take.Web, err = streamShows(ctx, box, paths.Stream(), row.WebMarks); err != nil {
 		return sandbox.MemoryTake{}, err
@@ -93,6 +106,20 @@ func (r *Runner) SaveMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 		take.Changes = append(take.Changes, change)
 	}
 	return take, nil
+}
+
+// keepsElsewhere reports whether the run's harness said it keeps the notes of dir, row's
+// stated scope, elsewhere than the launch placed them. Its agent merges there too, where
+// the helper, which looks at the launch's place, sees no note change: the take reads it.
+func (r *Runner) keepsElsewhere(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
+	rec memoryLaunch, dir string) (bool, error) {
+	if row.Stated == nil || row.StatedScope != dir {
+		return false, nil
+	}
+	stated, read, err := row.Stated(ctx, box, paths, row, func() (memoryFacts, error) {
+		return r.memoryFacts(ctx, box, paths, row, nil)
+	})
+	return err == nil && read == statedSaid && stated != "" && rec.statedPath(paths, stated) != path.Clean(rec.Dirs[dir]), err
 }
 
 // joinSentIndexes is the files of save with each index a launch may have cut in two as
@@ -146,13 +173,8 @@ func (r *Runner) TakeSavedMemory(ctx context.Context, box sandbox.Sandbox, scrub
 	if !on {
 		return sandbox.MemoryTake{}, nil
 	}
-	take, err := r.takeRow(ctx, box, scrub, room, ended, row, saved)
-	if dir, saves := r.SavedMemoryDir(); err == nil && saves && take.Launch != "" {
-		if textsErr := r.takeTexts(ctx, box, PathsFor(box), dir, &take); textsErr != nil {
-			log.WarnContext(ctx, "harness_memory_texts_untaken", "harness", r.harness.Name(), "detail", textsErr.Error())
-		}
-	}
-	return take, err
+	dir, _ := r.SavedMemoryDir()
+	return r.takeRow(ctx, box, scrub, room, ended, row, saved, dir)
 }
 
 // savedAs has rec's bases be what the job saved last: a file its box no longer held

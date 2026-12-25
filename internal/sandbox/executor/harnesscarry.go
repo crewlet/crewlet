@@ -1700,7 +1700,7 @@ func (r *Runner) checkoutScopes(ctx context.Context, box sandbox.Sandbox, paths 
 // the setup stages and names for the run.
 func (p Paths) memoryLaunchFiles() []string {
 	return []string{p.memoryLaunchRecord(), p.memoryListing(), p.memoryOwnerRead(), p.memorySetupRead(), p.memoryStoreRead(),
-		p.memoryAnnounced(), p.CodexRemembered(), p.codexRememberIDs(), p.codexRememberedAnswer(),
+		p.memoryAnnounced(), p.memorySavesDir(), p.CodexRemembered(), p.codexRememberIDs(), p.codexRememberedAnswer(),
 		p.codexRememberedControl()}
 }
 
@@ -2124,6 +2124,14 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 		SetupLinks: setup.Links, LinksUnsure: setup.Unsure, Unlisted: delivered.unlisted, Uncleared: setup.uncleared,
 		InCheckout: slices.Concat(setup.checkout, delivered.inCheckout)}
 	if dir, saves := r.SavedMemoryDir(); saves {
+		// A DIRECTORY THE LAUNCH LEFT ALONE IS NAMED TO NO HELPER: what is there is a
+		// repository's or a person's, and a text merged into it is the seat's no more.
+		if _, placed := placing.places[dir]; placed && !passed[dir] &&
+			!slices.Contains(slices.Concat(delivered.inCheckout, delivered.unlisted), dir) {
+			if err = box.WriteFile(ctx, paths.memorySavesDir(), []byte(placing.dirs[dir]+"\n")); err != nil {
+				return "", fmt.Errorf("executor: naming the directory the run saves its notes from: %w", err)
+			}
+		}
 		for _, t := range mem.Open {
 			if strings.HasPrefix(t.Path, dir+"/") { // the run is handed no other
 				rec.Open = append(rec.Open, t.Path)
@@ -2676,13 +2684,14 @@ func (r *Runner) TakeMemory(ctx context.Context, box sandbox.Sandbox, scrub []st
 	if !on {
 		return sandbox.MemoryTake{}, nil
 	}
-	return r.takeRow(ctx, box, scrub, room, ended, row, nil)
+	return r.takeRow(ctx, box, scrub, room, ended, row, nil, "")
 }
 
 // takeRow is [Runner.TakeMemory] for the harness's row, or of a job that saved
-// ([Runner.TakeSavedMemory]).
+// ([Runner.TakeSavedMemory]), with what its agent did with the texts it was handed to merge
+// into the scope texts, "" for none ([Runner.takeTexts]).
 func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []string, room sandbox.MemoryRoom,
-	ended bool, row memoryStore, saved map[string]*executorkeep.FileBase) (sandbox.MemoryTake, error) {
+	ended bool, row memoryStore, saved map[string]*executorkeep.FileBase, texts string) (sandbox.MemoryTake, error) {
 	paths := PathsFor(box)
 	raw, err := box.ReadFile(ctx, paths.memoryLaunchRecord())
 	// WHAT A RUN LEFT IN THE RECORD'S PLACE reads as a record that does not
@@ -3059,6 +3068,14 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			return row.Threads.check(ctx, box, paths, rec, asked, stores.came, room)
 		}
 	}
+	// A TEXT MERGED WHERE THIS TAKE READS NO NOTE OF THE SEAT'S is in none it brings, so none
+	// is said to be merged: the apply would drop the seat's only copy. So in a scope left
+	// out, and in one first found where the harness kept it, whose changed notes stay there.
+	if texts != "" && !skipped[texts] && !atAlso[texts].first {
+		if err = r.takeTexts(ctx, box, paths, texts, &take); err != nil {
+			log.WarnContext(ctx, "harness_memory_texts_untaken", "harness", r.harness.Name(), "detail", err.Error())
+		}
+	}
 	return take, nil
 }
 
@@ -3202,10 +3219,7 @@ func (row memoryStore) heldToStated(ctx context.Context, box sandbox.Sandbox, pa
 	case stated == "":
 		return nil, nil // the harness kept no such memory: nothing it wrote is elsewhere
 	}
-	if rest, ok := strings.CutPrefix(stated, "~/"); ok {
-		stated = path.Join(cmp.Or(rec.Home, paths.Home), rest)
-	}
-	if stated = path.Clean(stated); stated == path.Clean(rec.Dirs[sc.Dir]) {
+	if stated = rec.statedPath(paths, stated); stated == path.Clean(rec.Dirs[sc.Dir]) {
 		return nil, nil
 	}
 	rel, under := homeRelative(row.Root(paths), stated)
@@ -3236,6 +3250,14 @@ func (row memoryStore) heldToStated(ctx context.Context, box sandbox.Sandbox, pa
 	delete(places, sc.Dir)
 	left[sc.Dir] = why
 	return nil, nil
+}
+
+// statedPath is stated, a directory as the harness of rec's launch names it, absolute.
+func (rec *memoryLaunch) statedPath(paths Paths, stated string) string {
+	if rest, ok := strings.CutPrefix(stated, "~/"); ok {
+		stated = path.Join(cmp.Or(rec.Home, paths.Home), rest)
+	}
+	return path.Clean(stated)
 }
 
 // overlapping names the stated scope at dir [executorkeep.LeftHoldsHarnessFiles]

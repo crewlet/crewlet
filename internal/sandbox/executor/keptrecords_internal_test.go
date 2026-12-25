@@ -37,6 +37,7 @@ var unexportedPaths = map[string]func(Paths) string{
 	"memoryCheckouts":        func(p Paths) string { return p.memoryCheckouts("x") },
 	"claudeMemoryDir":        Paths.claudeMemoryDir,
 	"memorySaves":            Paths.memorySaves,
+	"memorySavesDir":         Paths.memorySavesDir,
 	"memorySavesState":       Paths.memorySavesState,
 	"memoryMerge":            Paths.memoryMerge,
 	"memorySavesURL":         Paths.memorySavesURL,
