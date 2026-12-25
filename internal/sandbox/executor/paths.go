@@ -410,34 +410,33 @@
 // by the digest of its `toolUseID` and E, never the string, so what the reading
 // keeps is fixed in size whatever the thread wrote: per asked take (at most
 // [maxAskedTakes]) the firing's digest, its event as one of two constants, the
-// two records' handles, the system message's line, and the firing of the first
-// success whose stdout names the take. A context before its system message
-// pairs nothing. The success's stdout is the hook's whole answer, so it is
-// never a confirmation.
+// two records' handles, the system message's line, the firing of the first
+// success whose stdout names the take, and at most [takeFollowMax] records under
+// the pair. A context before its system message pairs nothing. The success's
+// stdout is the hook's whole answer, so never a confirmation.
+//
+// READ IS WHAT A REPLY PROVES, HELD WHAT A RESUME HANDS (#3500). A main reply
+// of the model's own that hangs under the pair says its request carried the
+// note ([hookReading.answer]): FOLLOWED FORWARDS, each record by its parent, so
+// nothing the session held before bears on it, nor the chain's bounds, nor the
+// release. Not where a restart ([threadRestarts.See]) lies between, nor, for a
+// BATCH pair, where the reply says its request cleared tool results or says it
+// unreadably ([threadLine.ToolResultsCleared]): a batch's note rides its last
+// tool result and is cleared with it, where a Stop's is a turn of its own.
 //
 // HELD where the pair's two records are handed ([threadChain.Handed]) and read
-// alike by every size path of the resume ([threadChain.Alike]: the box's copy
-// is read, and the archive's resume may take another path), the job's release
-// is one whose resume was read ([claudeResumeRead]), and no restart
-// ([threadRestarts.See]) lies after the system message. RESTARTED
-// where the same holds but one does, or, for a BATCH pair, a main reply after
-// it says its request cleared tool results or says it unreadably
-// ([threadLine.ToolResultsCleared]): a batch's note rides its batch's last
-// tool result into the request and is cleared with it, where a Stop's note is
-// a turn of its own. A pair the resume does not hand (a withdrawn record, a
-// parent naming no record) is neither, and is evidence its take arrived.
+// alike by every size path of the resume ([threadChain.Alike]: the archive's may
+// take another path than the box's copy), the release is one whose resume was
+// read ([claudeResumeRead]), and no restart or clearing follows. RESTARTED where
+// one does, or where a reply proves the pair read and it is not held. Any other
+// pair is neither, and is evidence its take arrived.
 //
-// A THREAD THAT COMPACTED DECIDES ITS TAKES BY ITS LAST BOUNDARY (#1532):
-// every size path hands the same records past it (measured on 2.1.310,
-// 2.1.322 and 2.1.330: c1 resumed small, by the dispatch and by the prune). A
-// pair after it is held as above; one before it RESTARTED where a reply of
-// the model followed it with no restart between ([hookReading.answer]), else
-// undecided, as only the summary carried it. A later root's thread still binds
-// the whole thread to the small path.
+// PAST ITS LAST COMPACTION every size path hands the same records (#1532,
+// measured on the three releases: c1 resumed small, by the dispatch and by the
+// prune), so a pair there is held as above; one before it never is.
 //
-// No walk is made for takes on a release whose resume was not read, where
-// none can be held and so none absent, nor for more than one hook record's
-// masks name ([maxAskedTakes], [unreadTakes]): each is undecided.
+// More takes than one hook record's masks name ([maxAskedTakes],
+// [unreadTakes]) are each undecided, with no walk.
 //
 // ABSENT only where the thread proves it: its harness ended its own run, it
 // was read to its end with no refused line and no torn last piece, it never
