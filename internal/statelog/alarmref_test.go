@@ -62,8 +62,8 @@ func TestTheAlarmReferenceNamesEveryGroupsKinds(t *testing.T) {
 	halting := slices.DeleteFunc(statelog.Kinds(), func(k statelog.Kind) bool { return !statelog.Halts(k) })
 	known := slices.DeleteFunc(statelog.Kinds(), func(k statelog.Kind) bool { return !statelog.Known(k) })
 	for group, kinds := range map[string][]statelog.Kind{
-		"a log": statelog.PerLogKinds(), "a model": statelog.PerModelKinds(),
-		"an MCP server": statelog.PerServerKinds(), "a node without data": statelog.LocalKinds(),
+		"a log": statelog.PerLogKinds(), "a model": statelog.KindsAbout(statelog.AboutModel),
+		"an MCP server": statelog.KindsAbout(statelog.AboutToolServer), "a node without data": statelog.LocalKinds(),
 		"work that stands still": halting, "what their own words say it all of": known,
 		"the machine or what the nodes share": statelog.EnvironmentKinds(),
 	} {

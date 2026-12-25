@@ -57,7 +57,7 @@ func TestWhatAnAlarmSaysOfTheFaultsBesideIt(t *testing.T) {
 	}
 	page := AlarmReference()
 	for _, r := range table {
-		if r.perEntry() && (r.environment || r.halts || len(r.explains) > 0) {
+		if r.each != nil && (r.environment || r.halts || len(r.explains) > 0) {
 			t.Errorf("%s is about one entry and speaks for the faults beside it, where no finding of it is raised", r.kind)
 		}
 		for _, line := range r.explains {

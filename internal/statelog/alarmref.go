@@ -32,11 +32,11 @@ func AlarmReference() string {
 	if perLog := PerLogKinds(); len(perLog) > 0 {
 		fmt.Fprintf(&b, perLogNote, saidKinds(perLog))
 	}
-	if perModel := PerModelKinds(); len(perModel) > 0 {
+	if perModel := KindsAbout(AboutModel); len(perModel) > 0 {
 		fmt.Fprintf(&b, perModelNote, saidKinds(perModel),
 			CredentialNoticeDays, CredentialWarningDays, spoken(LimitWaitingGrace))
 	}
-	if perServer := PerServerKinds(); len(perServer) > 0 {
+	if perServer := KindsAbout(AboutToolServer); len(perServer) > 0 {
 		fmt.Fprintf(&b, perServerNote, saidKinds(perServer),
 			spoken(MCPOutageGrace), spoken(MCPWaitingGrace), spoken(MCPApprovalGrace))
 	}

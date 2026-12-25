@@ -751,7 +751,7 @@ func TestTheToolsScreenReadsWhatTheServerStatusSends(t *testing.T) {
 	holdShape(t, "McpAlarmEntry", entries, false)
 	holdShape(t, "McpFix", fixes, false)
 	for name, want := range map[string][]string{
-		"McpAlarmKind":      stringsOf(statelog.PerServerKinds()),
+		"McpAlarmKind":      stringsOf(statelog.KindsAbout(statelog.AboutToolServer)),
 		"McpFixKind":        stringsOf(queries.MCPFixKinds),
 		"McpApprovalStatus": stringsOf(queries.MCPApprovalStatuses),
 	} {
