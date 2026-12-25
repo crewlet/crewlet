@@ -207,6 +207,8 @@ func TestWhatNamesTheNewestRevision(t *testing.T) {
 		"none it can read":           {server.NewJSStreamWrongLastSequenceError(0), 0, true},
 		"an earlier one's under way": {server.NewJSStreamWrongLastSequenceConstantError(), 0, false},
 		"another refusal":            {server.NewJSClusterNotAvailError(), 0, false},
+		"another one with a number":  {server.NewJSStreamWrongLastMsgIDError("57"), 0, false},
+		"without a number":           {&server.ApiError{Code: 400, ErrCode: uint16(server.JSStreamWrongLastSequenceErrF), Description: "wrong last sequence"}, 0, false},
 		"no answer":                  {context.DeadlineExceeded, 0, false},
 	} {
 		if got, named := newestNamed(jsapi.ClientError(c.err)); got != c.want || named != c.named {
