@@ -745,11 +745,11 @@ What the evicted peer applied that nobody else did (the tail it re-anchored from
 
 **`rejoin_window`** (default 30 m) is your budget for a node to become a complete replica. `crewlet retention status` prints this node's store size, the projected join against a conservative profile, and the window, so a fleet whose store has outgrown its window says so before an incident does.
 
-It is also a term of every data node's **startup probe** in a fleet of more than one. A join at boot runs inside the node's recovery, before `/health` turns `200`, so a probe that allows the store's recovery and not the window kills a joining node partway through its transfer, and the next boot restarts it from the first byte. Size the probe as [Sizing the startup probe](deployment.md#sizing-the-startup-probe) says, and raise it with the window. A lone data node never transfers, so its probe needs no such term. While a join runs, `statelog_join_progress` every ten seconds says how far it has got and at what rate, which checks a window against this fleet's own disks and network rather than the projection.
+It is also a term of every data node's **startup probe** in a fleet of more than one. A join at boot runs inside the node's recovery, before `/health` turns `200`, so a probe that allows the store's recovery and not the window kills a joining node partway through its transfer, and the next boot restarts it from the first byte. Size the probe as [Sizing the startup probe](deployment.md#sizing-the-startup-probe) says, and raise it with the window. A lone data node never transfers, so its probe needs no such term. While a join runs, `statelog_join_progress` every ten seconds says how far it has got and at what rate, which checks a window against this fleet's own disks and network rather than the projection. A node whose starts take longer than the window together raises [`node_failing`](fleet.md#a-node-that-should-run-and-doesnt) on the others.
 
 ## Eviction
 
-An absent node pins the `applied` term for ever: its position never advances, so nothing above it can be deleted. That is deliberate (a node coming back needs those records); eviction is the operator's gesture for a node that is not. The [Advisor](advisor.md) lists one gone for an hour or more (`fleet.node_gone`).
+An absent node pins the `applied` term for ever: its position never advances, so nothing above it can be deleted. That is deliberate (a node coming back needs those records); eviction is the operator's gesture for a node that is not. The alarm `node_gone` names one that has said nothing [for ten minutes](fleet.md#a-node-that-should-run-and-doesnt).
 
 ```
 crewlet retention evict node-4 -confirm node-4

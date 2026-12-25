@@ -2432,8 +2432,8 @@ export interface FleetNode {
    * The alarms firing on this node, as its own table found them at its last
    * beat — the longest-standing first. ABSENT RATHER THAN EMPTY on a node
    * that has evaluated no table (one running no state log, or mid-boot): an
-   * empty list is a node that looked and found nothing. One about a model or a
-   * tool server is no node's: `FleetAnswer.alarms`.
+   * empty list is a node that looked and found nothing. One about a model, a
+   * tool server or another node is none of its own: `FleetAnswer.alarms`.
    */
   alarms?: FleetNodeAlarm[];
   /**
@@ -2644,15 +2644,15 @@ export interface FleetNodeAlarm {
   since: string;
 }
 
-/** An alarm about one model or tool server, as the fleet answer lists it. */
+/** An alarm about one model, tool server or node, as the fleet answer lists it. */
 export interface FleetCompanyAlarm {
   kind: string;
-  /** Which one: the model's key, or the tool server's name. */
+  /** Which one: the model's key, the tool server's name, or the node's id. */
   name: string;
   /** When the first node to find it did. */
   since: string;
   /** What `name` names, and the kind's words for a company owner; absent for a kind this build does not raise. */
-  about?: "model" | "tool_server";
+  about?: "model" | "tool_server" | "node";
   title?: string;
   person?: string;
 }
@@ -3072,6 +3072,11 @@ export interface RetentionAlarm {
    * node-wide condition.
    */
   domains?: RetentionAlarmDomain[];
+  /**
+   * Everything the alarm stands on where it is about one model, tool server or node: which
+   * one, what was measured of it, and since when. Absent for every other alarm.
+   */
+  entries?: { key: string; detail: string; since?: string }[];
 }
 
 /**
@@ -3260,9 +3265,9 @@ export interface FleetAnswer {
   /** Absent where no node counts any, and where none could read them. */
   box_pods?: BoxPods;
   /**
-   * The alarms about the company's models and tool servers, each once whichever
-   * nodes found it, the longest-standing first. ABSENT RATHER THAN EMPTY where
-   * no node has judged them: an empty list is one that found nothing.
+   * The alarms about the company's models, tool servers and nodes, each once
+   * whichever nodes found it, the longest-standing first. ABSENT RATHER THAN EMPTY
+   * where no node has judged them: an empty list is one that found nothing.
    */
   alarms?: FleetCompanyAlarm[];
   /** How many more there are than the nodes' records name; absent where they name them all. */

@@ -1094,7 +1094,9 @@ stream:
                                     #   nothing to resume from
   #   rejoin_window: 30m            #   the budget for a node to become a
                                     #   complete replica (5m..24h) — what a join
-                                    #   is measured against and reported on, and
+                                    #   is measured against and reported on, what
+                                    #   a node may take to start before the others
+                                    #   raise `node_failing`, and
                                     #   what a fleet's data nodes size their
                                     #   startup probe by, since a join at boot
                                     #   runs inside the recovery. A setting

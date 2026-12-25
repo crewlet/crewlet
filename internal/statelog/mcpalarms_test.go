@@ -347,7 +347,7 @@ func TestAnUnreadServerIsUnjudgedNotClear(t *testing.T) {
 		statelog.MCPServerCondition{Server: "datadog", Changes: 2, ChangesUnread: true},
 		statelog.MCPServerCondition{Server: "docs"},
 	)
-	r.ModelsAt = mcpAt
+	r.ModelsAt, r.NodesAt = mcpAt, mcpAt
 	refs := statelog.Unjudged(r)
 	if !slices.Equal(refs, []statelog.AlarmRef{{Kind: changes, Entry: "datadog"}}) {
 		t.Errorf("unjudged = %v, want the unread server's change alone", refs)

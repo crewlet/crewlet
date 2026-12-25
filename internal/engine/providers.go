@@ -11,10 +11,11 @@
 // does not fit (failurehold.go, conversationhold.go; ADR-0117); absorbing a
 // wake a completed turn read past (seenthrough.go; ADR-0120); settling a task
 // on its pull request with no turn (changesettle.go; ADR-0121); whether the
-// fleet can spare a node that is told to restart (nodeorder.go; ADR-3395), and
-// what it hears of one whose engine can't run (failednode.go; ADR-3487); and
-// a remote MCP server's or an integration's OAuth grant, its refresh token
-// sealed, its access token in memory (oauthgrant.go; ADR-0075, ADR-0178).
+// fleet can spare a node told to restart (nodeorder.go; ADR-3395), what it
+// hears of one whose engine can't run (failednode.go; ADR-3487) and which one
+// should run and doesn't (nodeconditions.go; ADR-3582); and a remote MCP
+// server's or an integration's OAuth grant, its refresh token sealed, its
+// access token in memory (oauthgrant.go; ADR-0075, ADR-0178).
 //
 // # The core runtime
 //
@@ -242,7 +243,7 @@
 // [parkNotices] keeps the newest notice per seat: repeats dropped, newer ones
 // replacing waiting ones, published in decision order ([parkNotices.note]),
 // and held and retried on a backoff while the broker refuses, logged once per
-// outage, since a hot decision path once flooded both broker and log.
+// outage, or a hot path floods both.
 //
 // # A person's pause, carried out by whichever node holds the seat
 //

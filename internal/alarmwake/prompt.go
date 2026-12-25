@@ -111,7 +111,7 @@ func (Prompt) Build(n notify.Inbound, _ notify.Parties) string {
 	b.WriteString(cmp.Or(did[change], "An alarm changed ("+string(change)+").") + "\n\n")
 	b.WriteString("**Alarm:** `" + kind + "`")
 	if entry := meta[EntryField]; entry != "" {
-		// NOT THE NODE'S: each data node judges the company's models and tool servers.
+		// NOT THE NODE'S: each data node judges the company's alarms.
 		b.WriteString(" for " + entryNoun(statelog.Kind(kind)) + "`" + entry + "`, as node `" + node + "` judged it")
 	} else {
 		b.WriteString(" on node `" + node + "`")
@@ -161,6 +161,8 @@ func entryNoun(kind statelog.Kind) string {
 		return "the model entry "
 	case statelog.AboutToolServer:
 		return "the MCP server "
+	case statelog.AboutNode:
+		return "the node "
 	}
 	return ""
 }

@@ -44,6 +44,32 @@ var listingCases = []fleetCase{{
 		}
 	},
 }, {
+	// The stamps of the rows before are copied off the row its node read back, and every node
+	// measures by them against the stamps beside: one that came back as another instant would
+	// break the run off, or lengthen it.
+	name: "a positions row goes on with the run of rows its node read back",
+	fn: func(h *fleetHarness) {
+		var first, last coord.NodePositions
+		for i := range 3 {
+			row := coord.NodePositions{NodeID: "n0", Domains: map[string]coord.DomainPosition{},
+				KeptSince: last.Kept(time.Hour), KeptTo: last.StoredAt}
+			if err := h.f.PutPositions(h.ctx, row); err != nil {
+				h.t.Fatal(err)
+			}
+			got, found, err := h.node().PositionsOf(h.ctx, "n0")
+			if err != nil || !found || got.StoredAt.IsZero() || !got.KeptTo.Equal(last.StoredAt) {
+				h.t.Fatalf("row %d reads %+v, %t, %v, want one stored after %v", i+1, got, found, err, last.StoredAt)
+			}
+			if i == 0 {
+				first = got
+			}
+			if since := got.Kept(time.Hour); !since.Equal(first.StoredAt) {
+				h.t.Errorf("by row %d its node has kept it since %v, want the first's %v", i+1, since, first.StoredAt)
+			}
+			last = got
+		}
+	},
+}, {
 	// The trim takes a MINIMUM across these rows. A row the listing
 	// misses raises the floor past a node that has not applied what the
 	// trim then deletes; a row listed twice is a second, staler reading

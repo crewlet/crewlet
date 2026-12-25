@@ -1418,6 +1418,10 @@ type Options struct {
 	// too.
 	HasParent bool
 
+	// Process is this process as the fleet knows it ([incarnation.New]), given by a caller
+	// that says of an engine that couldn't start which one it was. Empty mints it.
+	Process string
+
 	// CheckStart says whether the node would start again, as the program its next start is
 	// from finds without starting it: nil where it would, an [*engineparent.WouldFail]
 	// where it wouldn't, and any other error where that couldn't be asked. A restart is
@@ -1826,7 +1830,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
-	process := incarnation.New(nodeID)
+	process := opts.Process
+	if process == "" {
+		process = incarnation.New(nodeID)
+	}
+	if node, _, ok := incarnation.Split(process); !ok || node != nodeID {
+		return nil, fmt.Errorf("engine: %q is no process of node %q, whose leases it would hold", process, nodeID)
+	}
 	steers, err := newSteerDesk(nodeID, records, idsHeld(opts.Metrics))
 	if err != nil {
 		return nil, err

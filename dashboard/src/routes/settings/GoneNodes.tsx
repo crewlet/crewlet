@@ -17,9 +17,10 @@ import { QueryState } from "~/components/common.tsx";
 import { fmtCount } from "~/lib/format.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { AwayNode } from "~/contract/fleet.ts";
-import type { MachineHistoriesAnswer } from "~/protocol/index.ts";
+import type { FleetAnswer, MachineHistoriesAnswer } from "~/protocol/index.ts";
 import { HISTORY_POLL_MS, HistoryCard, useMachineHistory } from "./MachineHistory.tsx";
 import { AwayTag } from "./AwayTag.tsx";
+import { NodeAlarms } from "./NodeAlarms.tsx";
 import { AwayNote } from "./NodeOrders.tsx";
 
 type Kept = MachineHistoriesAnswer["nodes"][number];
@@ -82,18 +83,21 @@ export function GoneNodes({ known, now }: { known: readonly { id: string }[]; no
 
 /**
  * One node that holds no lease: what it is doing where the fleet's record says it is away,
- * and what is kept of its machine; `none` where there is neither. ITS HISTORY IS OPENED ON
- * ITS LAST HOUR, since why it went is what is asked of it, and is asked for by its own
- * name: the list has a bound, and an address may be older.
+ * its alarm where it should run, and what is kept of its machine; `none` where neither the
+ * record nor a history knows it. ITS HISTORY IS OPENED ON ITS LAST HOUR, since why it went is
+ * what is asked of it, and is asked for by its own name: the list has a bound, and an address
+ * may be older.
  */
 export function GoneNode({
   id,
+  answer,
   away,
   actions,
   now,
   none,
 }: {
   id: string;
+  answer: FleetAnswer;
   away: AwayNode | undefined;
   /** What it can be told, where anything answers for it. */
   actions?: React.ReactNode;
@@ -102,10 +106,12 @@ export function GoneNode({
 }) {
   const history = useMachineHistory(id, "hour");
   const { data, loading, error, refusal } = history;
+  const alarms = <NodeAlarms answer={answer} node={id} />;
   if (!data && !away) {
     if (loading) return <Skeleton variant="text" rows={6} label="Loading" />;
     return (
       <>
+        {alarms}
         {none}
         {error !== "not_found" && <QueryState error={error} refusal={refusal} loading={false} />}
       </>
@@ -135,6 +141,7 @@ export function GoneNode({
         }
       />
       {away && <AwayNote away={away} now={now} />}
+      {alarms}
       {data && <HistoryCard {...history} />}
     </>
   );

@@ -11,6 +11,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // A PARENT READS WHAT IT KNOWS OF AN ENGINE OF ANOTHER RELEASE and passes over the
@@ -168,5 +170,27 @@ func TestALongErrorReachesTheParent(t *testing.T) {
 	said := hear(reports)
 	if said.Failed == nil || !said.Failed.Ran || !strings.HasPrefix(said.Failed.Error, "\x01") || len(said.Args) != 1 {
 		t.Errorf("the parent heard %+v, want the failure", said)
+	}
+}
+
+// AN ENGINE THAT CAN'T START IS SAID TO ANYBODY ELSE ONCE IT IS TRIED AS SELDOM AS IT WILL BE: the
+// alarm about it counts its failures ([statelog.NodeStartTries]), and what passes by itself has
+// passed by the time the waits between them no longer grow.
+//
+// Mutation: count one failure more or fewer, or change the schedule and leave the count.
+func TestTheAlarmOverAFailingEngineCountsToTheLongestWait(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	next := func(tries int) time.Time {
+		var w Waiting
+		for range tries {
+			w = w.after(Failure{Error: "no such key", Ran: true}, now)
+		}
+		return w.Next
+	}
+	longest := now.Add(longestWait)
+	if tries := statelog.NodeStartTries; !next(tries).Equal(longest) || next(tries-1).Equal(longest) {
+		t.Errorf("after %d failures the next start is at %v and after one fewer at %v, want the longest wait after the first alone",
+			tries, next(tries), next(tries-1))
 	}
 }

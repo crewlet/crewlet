@@ -4119,6 +4119,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	floors := s.readFloors(ctx)
 	generations, given, unreadGen := map[string]uint32(nil), map[string]uint32(nil), map[string]error{}
 	var own *clockRow
+	var before coord.NodePositions
 	var peers []clockRow
 	if rowsErr == nil {
 		s.observeUsageGenerations(rows)
@@ -4127,7 +4128,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			if c := positionsClock(row); row.NodeID != s.nodeID {
 				peers = append(peers, c)
 			} else {
-				own = &c
+				own, before = &c, row
 			}
 		}
 	}
@@ -4320,6 +4321,9 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// the stamp-to-ack it carries bounds (fleetclock.go).
 	at, ack := s.clock.stamp()
 	row.At, row.AckWithin = at.UTC(), ack
+	// The run of rows this one goes on with, a process before this one's included. Off a
+	// register that couldn't be read it begins another.
+	row.KeptSince, row.KeptTo = before.Kept(keptRowGap), before.StoredAt
 	unpublished := s.fleet.PutPositions(ctx, row)
 	switch {
 	case unpublished == nil:

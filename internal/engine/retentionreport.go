@@ -47,6 +47,8 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	if positions, err := r.fleet.Positions(ctx); err == nil {
 		in.Register, in.RegisterReadable = positions, true
 	}
+	nodes := nodesRead{self: r.nodeID, rows: in.Register, rowsRead: in.RegisterReadable, evicted: logEvictions{},
+		now: fleet, ttl: r.leaseTTL, startWithin: r.cfg.RejoinWindow()}
 	// WHERE EVERY NODE IS, READ ONCE and as an eviction is judged
 	// ([Engine.whereAll]): the live data nodes are both who the node block
 	// marks live and the half of every log's counted set that is not the
@@ -56,6 +58,9 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	if r.where != nil {
 		at, err := r.where(ctx)
 		in.Live, in.Away, in.PresenceReadable = at.liveData(), at.entries(), err == nil
+		if err == nil {
+			nodes.where = &at
+		}
 	}
 	// AN UNREADABLE FLOOR IS NOT AN ABSENT ONE: a domain whose floor could
 	// not be read reports its trim as unreadable rather than as a trim that
@@ -171,6 +176,9 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			perLog = append(perLog, tombs)
 			d.EvictionsUnreadable = !read
 			d.Tombstones = tombs
+			if read {
+				nodes.evicted.landed(name, tombs)
+			}
 			d.Clock, _ = readLog(ctx, r.logClockOf(running))
 		} else {
 			d.CarriesNone = true
@@ -244,7 +252,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// couldn't be read is named as such ([readWindows]), never read as one
 	// with no window.
 	windows := readWindows(ctx, r.fleet)
-	in.Reading = r.reading(ctx, now, applyLag, r.windows.observe(ctx, now, windows))
+	in.Reading = r.reading(ctx, now, applyLag, r.windows.observe(ctx, now, windows), nodes)
 	in.Maintenance = r.openMaintenance(ctx, windows)
 	in.MaintenanceUnread = windows.unread
 	return statelog.NewReport(in)
@@ -541,7 +549,7 @@ func (r *retention) replica() statelog.ReplicaReport {
 // backend and no maintenance in flight evaluate the same table as one with all
 // three.
 func (r *retention) reading(ctx context.Context, now time.Time,
-	applyLag time.Duration, windows []judgedWindow) statelog.Reading {
+	applyLag time.Duration, windows []judgedWindow, nodes nodesRead) statelog.Reading {
 
 	out := statelog.Reading{ApplyLag: applyLag}
 	// WHAT IS UP NOW, so an alarm that clears past its raise is judged against
@@ -585,6 +593,7 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	window := measures.window()
 	measures.read(ctx, &out, now, window)
 	oldestWindow(now, windows, &out)
+	nodes.reading(now, &out)
 	r.observed(&out, window)
 	// HOW FAR THIS NODE'S CLOCK, AND THE BROKER MEMBER'S, STAND FROM THE
 	// FLEET'S, as the position heartbeat last measured them — read back,

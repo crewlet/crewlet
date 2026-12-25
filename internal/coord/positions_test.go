@@ -8,6 +8,35 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
+// A NODE HAS KEPT ITS ROW SINCE THE FIRST OF THOSE THAT FOLLOWED ONE ANOTHER IN TIME: this one, where
+// it is the first, or comes too long after the last, or its node said nothing of any before.
+//
+// Mutation: go on with a run that had broken off, or begin another with each row.
+func TestSinceWhenANodeKeptItsRow(t *testing.T) {
+	t.Parallel()
+	const within = 40 * time.Second
+	first := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	at := func(d time.Duration) coord.Stored[coord.InPositions] {
+		return coord.StoredOn[coord.InPositions](first.Add(d))
+	}
+	for name, tc := range map[string]struct {
+		since, to coord.Stored[coord.InPositions]
+		want      time.Duration
+	}{
+		"the first of all":                 {want: time.Hour},
+		"one that follows the last":        {at(0), at(time.Hour - within), 0},
+		"one that comes too long after it": {at(0), at(time.Hour - within - time.Nanosecond), time.Hour},
+	} {
+		row := coord.NodePositions{StoredAt: at(time.Hour), KeptSince: tc.since, KeptTo: tc.to}
+		if got := row.Kept(within); !got.Equal(at(tc.want)) {
+			t.Errorf("%s: its node has kept its row since %v, want %v", name, got, at(tc.want))
+		}
+	}
+	if got := (coord.NodePositions{}).Kept(within); !got.IsZero() {
+		t.Errorf("a node with no row has kept it since %v", got)
+	}
+}
+
 // A POSITIONS ROW AND A TRIM FLOOR ARE THE PINNED BYTES. Both are shared in
 // the positions bucket with no age, written by one build and read by another
 // through every rolling upgrade, so what a current node writes is pinned as
@@ -23,6 +52,7 @@ func TestAPositionsRowAndAFloorAreThePinnedBytes(t *testing.T) {
 
 	row := coord.NodePositions{
 		NodeID: "node-a", At: at, EngineVersion: "v0.0.0-test",
+		KeptSince: coord.StoredOn[coord.InPositions](snapped), KeptTo: coord.StoredOn[coord.InPositions](stored),
 		Domains: map[string]coord.DomainPosition{
 			"tracker": {
 				Seq: 7, Generation: 1, AppliedThrough: 6,
@@ -51,7 +81,8 @@ func TestAPositionsRowAndAFloorAreThePinnedBytes(t *testing.T) {
 		want  string
 	}{
 		"a positions row": {row, `{"node_id":"node-a","at":"2026-09-28T12:00:00Z",` +
-			`"engine_version":"v0.0.0-test","domains":{` +
+			`"engine_version":"v0.0.0-test",` +
+			`"kept_since":"2026-09-28T03:00:00Z","kept_to":"2026-09-28T11:59:00Z","domains":{` +
 			`"pages":{"seq":3,"generation":1,"applied_through":3},` +
 			`"tracker":{"seq":7,"generation":1,"applied_through":6,` +
 			`"stream_created_at":"2026-09-01T08:00:00Z",` +

@@ -29,10 +29,12 @@ func (p *hearsFailure) Failed(f engineparent.Failure, next ...string) error {
 	return nil
 }
 
-// AN ENGINE THAT FAILS TELLS ITS PARENT WHY, whether its node ever ran, and what the next
-// one is started with: the import it was told to do included, until that has landed.
+// AN ENGINE THAT FAILS TELLS ITS PARENT WHY, which one it was to the fleet, whether its node
+// ever ran, and what the next one is started with: the import it was told to do included,
+// until that has landed.
 //
-// Mutation: forget that the node ran before, or leave out an import that never landed.
+// Mutation: forget that the node ran before, or which engine it is; leave out an import that
+// never landed.
 func TestAnEngineThatFailsTellsItsParentWhy(t *testing.T) {
 	t.Parallel()
 	flags, err := parseNodeFlags("run", []string{"a.yaml", "-import-company", "b.yaml"}, t.Output())
@@ -53,7 +55,7 @@ func TestAnEngineThatFailsTellsItsParentWhy(t *testing.T) {
 		"before it read its flags":    {start: engineStart{}},
 		"before it read its file":     {start: engineStart{flags: flags}, next: again},
 		"on a node that never ran":    {start: engineStart{flags: flags, node: nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db")), kept: true}, next: again},
-		"on one that did":             {start: engineStart{flags: flags, node: ranBefore, kept: true}, ran: true, next: again},
+		"on one that did":             {start: engineStart{flags: flags, node: ranBefore, kept: true, process: "node-a:1"}, ran: true, next: again},
 		"once the company was landed": {start: engineStart{flags: flags, node: ranBefore, kept: true, imported: true}, ran: true, next: again[:1]},
 		"once it had started": {start: engineStart{flags: flags, node: ranBefore, kept: true, imported: true, started: true},
 			started: true, ran: true, next: again[:1]},
@@ -63,7 +65,8 @@ func TestAnEngineThatFailsTellsItsParentWhy(t *testing.T) {
 			parent := &hearsFailure{beside: true}
 			tc.start.parent = parent
 			tc.start.over(broke, slog.New(slog.DiscardHandler))
-			want := engineparent.Failure{Error: broke.Error(), Version: version.String(), Started: tc.started, Ran: tc.ran}
+			want := engineparent.Failure{Error: broke.Error(), Version: version.String(), Process: tc.start.process,
+				Started: tc.started, Ran: tc.ran}
 			if !slices.Equal(parent.failed, []engineparent.Failure{want}) || !slices.Equal(parent.next, tc.next) {
 				t.Errorf("it told its parent %+v and %q, want %+v and %q", parent.failed, parent.next, want, tc.next)
 			}
