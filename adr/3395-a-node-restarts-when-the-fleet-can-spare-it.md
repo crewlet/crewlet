@@ -16,6 +16,10 @@
   - `cmd/crewlet.TestACheckRefusesWhatTheStartWould`
   - `internal/engine.TestWhatRunsANodeIsWhatItsLeaseOrTheRecordNames`
   - `internal/engine.TestANodeThatDrainsIsAskedForItsBoxes`
+  - `internal/engine.TestAStartNobodyOrderedIsOnTheRecord`
+  - `internal/engine.TestAStartedNodeIsAwayUntilItHoldsItsPresence`
+  - `internal/engine.TestANodeThatMovesAsItIsLookedForIsFound`
+  - `internal/engine.TestABrokerNamesTheProcessItsEngineIs`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -35,7 +39,8 @@ the second answer still serving. A person can force either. Whatever runs the no
 can stop it at any time: the rule holds up an order, never a machine.
 
 Who is away is one record for the whole fleet, written by compare-and-set, with
-an entry for every node that takes no work, whatever sent it away. An entry
+an entry for every node that takes no work, whatever sent it away: a node that
+crashed is on it from its next start until it takes work again. An entry
 stands while the node's process renews it, and a restart's last write gives the
 node ten minutes to come back.
 
@@ -44,6 +49,12 @@ without one do. A drained node may stay up for days, serving and driving the box
 its agents' jobs run in. So whatever is decided from a node having gone, or asked
 of the process that runs it, reads both. A state that only a later build knows
 counts as running, since a job that was given up can't be taken back.
+
+What a node says counts for the process that says it. The lease of a process that was
+killed stands until it lapses, and the next one is on the record before it asks for
+that lease and until it holds it, so where the two name different processes the record
+names the one that is there. And a member of the broker counts toward a majority only
+where the process that runs it runs its node's engine: each broker's answer names it.
 
 A majority refuses nothing where waiting wouldn't help: what is kept in one copy
 or two stops without any one of them, whenever it goes. And a copy that the
@@ -69,6 +80,14 @@ that no work comes while it waits for what it has.
 
 **A drained node that keeps its lease** would be handed work by everybody who finds
 work's next home by it.
+
+**Leaving a start that nobody ordered off the record**, since nobody waits for that
+one, lets a second node go while the first isn't back. A disruption budget counts a pod
+that isn't ready yet for the same reason.
+
+**Counting a broker that answers for a node that runs** has a node which is starting
+free another to go. Its broker answers, and has caught up, well before its engine runs,
+and goes with it where the start fails.
 
 **One node that restarts the others** has to be running to do it, and has to be
 restarted too.

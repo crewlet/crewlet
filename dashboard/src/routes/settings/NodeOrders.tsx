@@ -400,7 +400,7 @@ export function NodeOrderDialog({
   );
 }
 
-/** Who sent a node away and when, or that its engine failed, or what runs it stopped it. */
+/** Who sent a node away and when, or that its engine failed, or what runs it stopped or started it. */
 function askedBy(a: AwayNode, now: number): string {
   const when = relTime(a.since, now);
   if (a.by) return `Asked by ${authorLabel(a.by, a.operator_id, calledAuthor(a.by))}, ${when}.`;

@@ -72,7 +72,7 @@ func (a awayNodeView) why() string {
 // doing is what the node is doing, after its name.
 func (a awayNodeView) doing() string {
 	reason, known := map[coord.AwayReason]string{coord.AwayRestart: "is restarting",
-		coord.AwayDrain: "is draining", coord.AwayStop: "is stopping"}[a.Reason]
+		coord.AwayDrain: "is draining", coord.AwayStop: "is stopping", coord.AwayStart: "is starting"}[a.Reason]
 	if !known {
 		reason = "is away (" + string(a.Reason) + ")"
 	}
@@ -91,6 +91,8 @@ func (a awayNodeView) doing() string {
 		return reason + " (down now)"
 	case a.State == coord.AwayStarting:
 		return "is starting"
+	case a.State == coord.AwayJoining:
+		return "is about to take work again"
 	}
 	return reason
 }
