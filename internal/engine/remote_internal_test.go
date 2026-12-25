@@ -80,12 +80,12 @@ func TestAnAgentsTrackerWriteFromABuildWithoutTheCarrierRunsForNobody(t *testing
 	}
 }
 
-// THE TRIM AND THE GATE COUNT ONLY THE NODES THAT HOLD DATA. A node without it
+// THE TRIM COUNTS ONLY THE NODES THAT HOLD DATA. A node without it
 // applies no log and publishes no position, so a trim that counted it at zero
 // would never advance again — and a presence row whose roles this build
 // cannot read (a role a newer build added) reads as every role, data
 // included, so it still counts: leaving it out would trim past its rows.
-func TestTheTrimAndTheGateCountOnlyDataNodes(t *testing.T) {
+func TestTheTrimCountsOnlyDataNodes(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	backend := coordmem.New()

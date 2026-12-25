@@ -67,6 +67,10 @@ type retention struct {
 	// beyond the register.
 	holders liveData
 
+	// where is where every node is ([Engine.whereAll]), as the report says it.
+	// Nil knows of none.
+	where func(context.Context) (fleetWhere, error)
+
 	db  *store.DB
 	cfg config.TrackerRetention
 
@@ -305,6 +309,7 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 	r := &retention{
 		fleet:         e.backends.Fleet,
 		holders:       e.holdersOf(),
+		where:         e.whereAll,
 		state:         s,
 		db:            e.backends.Store,
 		estate:        func() statelog.ReadEstate { return s.estate().Reader() },
@@ -795,8 +800,7 @@ func (r *retention) read(ctx context.Context) (fleetInputs, error) {
 	// correctly, since trimming past it would delete what it has to apply. A node
 	// ADOPTING A SNAPSHOT AT BOOT is caught by neither this nor the register: its
 	// own hold, renewed until its first row counts it ([stateLog.holdUntilCounted]),
-	// keeps its tail. The listing is the gate's own ([livePresences]), so an
-	// eviction and the trim judge presence from one answer.
+	// keeps its tail.
 	//
 	// UNKNOWN IS NOT FATAL TO THE TICK, unlike the register: each log reads its
 	// counted set as UNKNOWN and publishes its floor BLOCKED on the applied

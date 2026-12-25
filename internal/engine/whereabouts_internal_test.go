@@ -2,13 +2,17 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"iter"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // holdsPresence has process take node's presence up.
@@ -33,13 +37,22 @@ func isAway(node string, state coord.AwayState) coord.NodeAway {
 }
 
 // recordsAway is a fleet's store whose record of the nodes away holds entries.
-func recordsAway(t *testing.T, entries ...coord.NodeAway) *coordmem.Fleet {
+func recordsAway(ctx context.Context, t *testing.T, entries ...coord.NodeAway) *coordmem.Fleet {
 	t.Helper()
 	record := coordmem.NewFleet()
-	if _, landed, err := record.SetNodesAway(t.Context(), coord.NodesAway{Nodes: entries}); err != nil || !landed {
-		t.Fatal(landed, err)
-	}
+	writesAway(ctx, t, record, entries...)
 	return record
+}
+
+// writesAway has record hold entries beside what the nodes said of themselves on it.
+func writesAway(ctx context.Context, t *testing.T, record coord.NodesAwayRecords, entries ...coord.NodeAway) {
+	t.Helper()
+	if err := writeAway(ctx, record, clockHere, func(away coord.NodesAway, _ fleettime.Clock) (coord.NodesAway, error) {
+		away.Nodes = append(slices.Clone(away.Nodes), entries...)
+		return away, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // WHAT RUNS A NODE'S ENGINE IS WHAT ITS LEASE NAMES, AND THE RECORD WHERE IT HOLDS NONE: a node
@@ -82,7 +95,7 @@ func TestWhatRunsANodeIsWhatItsLeaseOrTheRecordNames(t *testing.T) {
 			if tc.holds != "" {
 				holdsPresence(t, leases, "node-a", tc.holds)
 			}
-			e := &Engine{id: "node-b", backends: &Backends{Coord: leases, Fleet: recordsAway(t, tc.away...)}}
+			e := &Engine{id: "node-b", backends: &Backends{Coord: leases, Fleet: recordsAway(t.Context(), t, tc.away...)}}
 			at, err := e.whereIs(t.Context(), "node-a")
 			all, allErr := e.whereAll(t.Context())
 			for asked, at := range map[string]whereabouts{"asked for alone": at, "with all the others": all.nodes["node-a"]} {
@@ -92,6 +105,62 @@ func TestWhatRunsANodeIsWhatItsLeaseOrTheRecordNames(t *testing.T) {
 			}
 			if present, err := (nodeRoster{e}).Present(t.Context(), "node-a"); err != nil || present != (tc.runs != "") {
 				t.Errorf("the sandbox is told %v (%v) of a node whose engine is run by %q", present, err, tc.runs)
+			}
+		})
+	}
+}
+
+// AN EVICTION IS JUDGED, AND THE RETENTION REPORT SAYS, WHERE A NODE IS BY BOTH RECORDS: one that is
+// only away is said to do what it does, and one at work is live where it has a copy of the logs. A
+// killed process's lease says nothing beside the entry of the one after it.
+//
+// Mutation: go by the lease alone, or let it have the last word; count the lease of a node without
+// data, or an entry that lapsed.
+func TestANodeIsSeenByItsLeaseOrTheRecord(t *testing.T) {
+	t.Parallel()
+	lapsed := isAway("node-a", coord.AwayDrained)
+	lapsed.Until = clockHere().DeadlineIn(-time.Hour)
+	drained := isAway("node-a", coord.AwayDrained)
+	drained.Reason = coord.AwayDrain
+	for name, tc := range map[string]struct {
+		holds, roles string
+		away         []coord.NodeAway
+		seen         statelog.NodeSeen
+	}{
+		"it takes work":                     {holds: "node-a:1", roles: "data", seen: statelog.NodeSeen{Live: true}},
+		"it takes work and holds no log":    {holds: "node-a:1", roles: "seats"},
+		"it is nowhere":                     {},
+		"it was drained":                    {away: []coord.NodeAway{drained}, seen: statelog.NodeSeen{Away: "is drained"}},
+		"it restarts":                       {away: []coord.NodeAway{isAway("node-a", coord.AwayGone)}, seen: statelog.NodeSeen{Away: "is restarting"}},
+		"its engine can't run":              {away: []coord.NodeAway{isAway("node-a", coord.AwayFailed)}, seen: statelog.NodeSeen{Away: "can't run its engine"}},
+		"it was killed and starts again":    {holds: "node-a:0", roles: "data", away: []coord.NodeAway{isAway("node-a", coord.AwayStarting)}, seen: statelog.NodeSeen{Away: "is starting"}},
+		"it is back, its entry not off yet": {holds: "node-a:1", roles: "data", away: []coord.NodeAway{isAway("node-a", coord.AwayStarting)}, seen: statelog.NodeSeen{Live: true}},
+		"it stopped renewing its entry":     {away: []coord.NodeAway{lapsed}},
+		"another node drains":               {away: []coord.NodeAway{isAway("node-c", coord.AwayDrained)}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			leases := coordmem.New()
+			if tc.holds != "" {
+				if _, _, err := leases.TryAcquire(t.Context(), coord.NodeResource("node-a"), coord.AcquireOptions{
+					Owner: tc.holds, TTL: time.Hour, Meta: map[string]any{"roles": []string{tc.roles}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e := &Engine{id: "node-b", backends: &Backends{Coord: leases, Fleet: recordsAway(t.Context(), t, tc.away...)}}
+			if seen, err := e.nodeSeen(t.Context(), "node-a"); err != nil || seen != tc.seen {
+				t.Errorf("the fleet sees %+v (%v), want %+v", seen, err, tc.seen)
+			}
+			all, err := e.whereAll(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			said := statelog.NodeSeen{Live: slices.Contains(all.liveData(), statelog.Presence{NodeID: "node-a"})}
+			if n, is := all.entries()["node-a"]; is {
+				said = statelog.NodeSeen{Away: awayAs(n)}
+			}
+			if said != tc.seen {
+				t.Errorf("the report says %+v, want %+v", said, tc.seen)
 			}
 		})
 	}
@@ -241,27 +310,47 @@ func (r recordAsRead) NodesAway(ctx context.Context) (coord.NodesAway, error) {
 	return r.wholeFleet.NodesAway(ctx)
 }
 
-// A STORE THAT CAN'T SAY NEVER SAYS THAT A NODE IS GONE, whichever of the two reads fails: a node's
-// running jobs are given up on this answer.
+// A STORE THAT CAN'T SAY NEVER SAYS THAT A NODE IS GONE, whichever of the reads fails: a node's
+// running jobs are given up on this answer. The record is read twice for one that nothing names,
+// and either may be the one that fails.
 //
-// Mutation: answer that nobody runs it where either read failed.
+// Mutation: answer that nobody runs it where any one read failed.
 func TestAnUnreachableStoreNeverSaysThatANodeIsGone(t *testing.T) {
 	t.Parallel()
-	for name, b := range map[string]*Backends{
-		"the leases can't be read": {Coord: unlistedLeases{unreachable{coordmem.New()}}, Fleet: recordsAway(t)},
-		"the record can't be read": {Coord: coordmem.New(), Fleet: noRecord{recordsAway(t)}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			e := &Engine{id: "node-b", backends: b}
-			if present, err := (nodeRoster{e}).Present(t.Context(), "node-a"); err == nil {
-				t.Errorf("answered %v, want what failed", present)
-			}
-			if all, err := e.whereAll(t.Context()); err == nil {
-				t.Errorf("answered %+v for all of them, want what failed", all)
-			}
-		})
+	unread := func(nth int32) *Backends {
+		return &Backends{Coord: coordmem.New(), Fleet: &recordUnreadOnce{wholeFleet: recordsAway(t.Context(), t), nth: nth}}
 	}
+	for name, stores := range map[string]func() *Backends{
+		"the leases can't be read": func() *Backends {
+			return &Backends{Coord: unlistedLeases{unreachable{coordmem.New()}}, Fleet: recordsAway(t.Context(), t)}
+		},
+		"the record can't be read":       func() *Backends { return unread(1) },
+		"the record can't be read again": func() *Backends { return unread(2) },
+	} {
+		for question, ask := range map[string]func(e *Engine) (any, error){
+			"who drives its boxes": func(e *Engine) (any, error) { return nodeRoster{e}.Present(t.Context(), "node-a") },
+			"where they all are":   func(e *Engine) (any, error) { return e.whereAll(t.Context()) },
+			"may it be evicted":    func(e *Engine) (any, error) { return e.nodeSeen(t.Context(), "node-a") },
+		} {
+			if said, err := ask(&Engine{id: "node-b", backends: stores()}); !errors.Is(err, errStoreDown) {
+				t.Errorf("%s, asked %s: answered %+v (%v), want what failed", name, question, said, err)
+			}
+		}
+	}
+}
+
+// recordUnreadOnce is a fleet's store whose record of the nodes away can't be read the nth time.
+type recordUnreadOnce struct {
+	wholeFleet
+	nth   int32
+	reads atomic.Int32
+}
+
+func (r *recordUnreadOnce) NodesAway(ctx context.Context) (coord.NodesAway, error) {
+	if r.reads.Add(1) == r.nth {
+		return coord.NodesAway{}, errStoreDown
+	}
+	return r.wholeFleet.NodesAway(ctx)
 }
 
 // noRecord is a fleet's store whose record of the nodes away can't be read.

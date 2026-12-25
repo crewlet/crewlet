@@ -19,7 +19,8 @@ import { useQuery } from "~/lib/useQuery.ts";
 import type { AwayNode } from "~/contract/fleet.ts";
 import type { MachineHistoriesAnswer } from "~/protocol/index.ts";
 import { HISTORY_POLL_MS, HistoryCard, useMachineHistory } from "./MachineHistory.tsx";
-import { AwayNote, AwayTag } from "./NodeOrders.tsx";
+import { AwayTag } from "./AwayTag.tsx";
+import { AwayNote } from "./NodeOrders.tsx";
 
 type Kept = MachineHistoriesAnswer["nodes"][number];
 

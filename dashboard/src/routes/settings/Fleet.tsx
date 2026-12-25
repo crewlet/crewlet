@@ -87,7 +87,8 @@ import { MachineUseCard } from "./MachineUse.tsx";
 import { MachineHistoryCard } from "./MachineHistory.tsx";
 import { BoxPodsCard } from "./BoxPods.tsx";
 import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
-import { AwayNodes, AwayNote, AwayTag, NodeOrders, NodeStart } from "./NodeOrders.tsx";
+import { AwayTag } from "./AwayTag.tsx";
+import { AwayNodes, AwayNote, NodeOrders, NodeStart } from "./NodeOrders.tsx";
 import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
 
 /**
