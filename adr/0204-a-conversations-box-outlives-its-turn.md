@@ -112,7 +112,7 @@
   - `internal/sandbox.TestAHomeThatCannotBeGivenBackIsNotDeleted`
   - `internal/sandbox.TestABoxesEndOutwaitsAStoreThatIsAway`
   - `internal/sandbox.TestANoteOfATakenHomeLeavesTheDeleteHalfTheTeardown`
-  - `internal/sandbox.TestAFailedSetupsDropWritesTheTakenHomeOnce`
+  - `internal/sandbox.TestATakesDropWritesTheTakenHomeOnce`
   - `internal/sandbox.TestAHomeWhoseLastSetupIsUnknownEndsWithTheBoxThatTookIt`
   - `internal/sandbox.TestABoxWaitingOnThisNodeIsLetGoWhenItsConversationMovesToTheCluster`
   - `internal/sandbox.TestABoxKeptOnANodesDiskIsNotAskedOfTheCell`

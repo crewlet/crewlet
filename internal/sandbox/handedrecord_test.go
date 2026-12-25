@@ -140,9 +140,10 @@ func TestARetakeSealsItsOwnText(t *testing.T) {
 	})
 }
 
-// A HOME THAT COULD NOT BE SCRUBBED IS NOT CONTINUED IN, nor handed anything.
+// A HOME THAT COULD NOT BE SCRUBBED IS NOT CONTINUED IN, nor handed anything: its launch
+// ends, and the box waits for the conversation's next one.
 //
-// Mutation: go on where the scrub fails.
+// Mutations: go on where the scrub fails; go on in a new box.
 func TestABoxThatCannotBeScrubbedIsNotContinuedIn(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -153,12 +154,10 @@ func TestABoxThatCannotBeScrubbedIsNotContinuedIn(t *testing.T) {
 		provider.scrubErr = errors.New("a file would not open")
 		var written bool
 		store.onHand = func(string) error { written = true; return nil }
-		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
-			t.Fatalf("Launch: %v", err)
+		if _, err := rig.coordinator.Launch(t.Context(), m, req); !errors.Is(err, provider.scrubErr) || written {
+			t.Errorf("Launch = %v (its set recorded there: %v), want it ended by the scrub", err, written)
 		}
-		if got := rig.get("t3").SandboxID; got == kept.Box || written {
-			t.Errorf("the turn went on in %s (its set recorded there: %v), want a new box", got, written)
-		}
+		returned(t, provider, store, kept)
 	})
 }
 

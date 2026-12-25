@@ -1217,8 +1217,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		// home, which no later turn then continues in.
 		return c.homeUnread(ctx, req, waitedUntil(asking, err))
 	}
-	if on := opened.Base.Session.KeptOn; err != nil && (on == c.node || on == "" && !c.keptOnRead(ctx)) {
-		return c.boxUnread(ctx, req, "", fmt.Errorf("reading this node's kept boxes: %w", err)) // AS A HOME'S ABOVE
+	// A HOME'S REFUSED LIST IS AN ANSWER, and would be the next launch's too.
+	if on := opened.Base.Session.KeptOn; err != nil && own == nil && (on == c.node || on == "" && !c.keptOnRead(ctx)) {
+		return c.boxUnread(ctx, req, "", fmt.Errorf("reading this node's kept boxes: %w", err))
 	}
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_kept_unread", "turn_id", req.Turn.TurnID, "error", err.Error(),
