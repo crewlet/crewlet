@@ -1,6 +1,7 @@
 package authapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -179,6 +181,71 @@ func TestAStepUpAndAPasswordChangeSpeakOfTheirOwnPasswordAlone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A RESET LINK'S NEW PASSWORD DOESN'T WAIT FOR THE OLD ONE'S TRIES.
+//
+// Somebody whose password can't be checked tries it until they wait, by login
+// and by address, then spends their link: the next sign-in from that browser is
+// served, by either name. THEIR ADDRESS IS UNDER THE LOST KEY TOO, as it would be,
+// so nothing here can read it. The CONTROL is the same person from another source,
+// whose failures nobody's link clears.
+//
+// Mutation: leave the curve alone in the spend and the login is 429.
+func TestASpentResetLinkForgetsTheTriesBeforeIt(t *testing.T) {
+	t.Parallel()
+	const address = "jane.doe@example.com"
+	r := newSignInRigWith(t, func(o *authapi.Options) {
+		o.Directory = addressedEstate{o.Writer.(*estate), address}
+	})
+	passwordOnly(r.estate)
+	mux := http.NewServeMux()
+	r.svc.Routes(mux)
+	const here, elsewhere = "203.0.113.9", "198.51.100.40"
+	names := []string{"jane.doe", address}
+	for _, name := range names {
+		for _, source := range []string{here, elsewhere} {
+			for range 3 {
+				signInFrom(t, mux, source, name, "not-the-password-at-all", "")
+			}
+			if rec := signInFrom(t, mux, source, name, password, ""); rec.Code != http.StatusTooManyRequests {
+				t.Fatalf("after three tries %s from %s answered %d, want 429; this "+
+					"case tests nothing", name, source, rec.Code)
+			}
+		}
+	}
+	id, secret := withResetLink(t, r.estate, nil)
+	if rec, _ := spendReset(t, mux, id, secret, newPassword); rec.Code != http.StatusOK {
+		t.Fatalf("the spend answered %d %s", rec.Code, rec.Body)
+	}
+	for _, name := range names {
+		if rec := signInFrom(t, mux, here, name, newPassword, ""); rec.Code != http.StatusOK {
+			t.Errorf("the new password, by %s, answered %d %s", name, rec.Code, rec.Body)
+		}
+		if rec := signInFrom(t, mux, elsewhere, name, newPassword, ""); rec.Code != http.StatusTooManyRequests {
+			t.Errorf("another source's tries at %s were forgotten too: %d", name, rec.Code)
+		}
+	}
+}
+
+// addressedEstate is an estate whose person signs in by an address this node
+// can't open.
+type addressedEstate struct {
+	*estate
+	address string
+}
+
+func (e addressedEstate) SignIn(ctx context.Context, login, blind string) (iamdomain.SignIn, error) {
+	if blind != "" {
+		login = e.person.Login
+	}
+	return e.estate.SignIn(ctx, login, "")
+}
+
+func (e addressedEstate) Person(context.Context, string) (iamdomain.PersonRow, error) {
+	sealed, err := ringWithLostKey.Seal(e.person.ID, iamdomain.FieldEmail, e.address)
+	return iamdomain.PersonRow{ID: e.person.ID, Login: e.person.Login,
+		Kind: iam.KindPerson, EmailSealed: []byte(sealed)}, err
 }
 
 // A PASSWORD STORED ANOTHER WAY IS STILL THE ONE THAT WAS VERIFIED.

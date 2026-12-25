@@ -296,6 +296,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	defer adm.ticket.Release()
 
 	held, err := s.directory.PersonByLogin(r.Context(), principal.Login)
+	adm.ticket.About(held.ID)
 	if err != nil {
 		log.WarnContext(r.Context(), "api_step_up_lookup_failed", "error", err)
 		auth.UnavailableIdentity(w, err)

@@ -240,6 +240,46 @@ func TestASuccessClearsOnlyItsOwnPair(t *testing.T) {
 	}
 }
 
+// FORGETTING A PERSON'S TRIES TAKES EVERY NAME THEY WERE TYPED BY FROM ONE SOURCE,
+// AND NOTHING ELSE: the same person from another source, another person from this
+// one, and a name nobody holds owe what they owed. Mutations: leave the source out
+// of what is remembered and the other source owes nothing; remember nobody as
+// somebody and the unknown name does.
+func TestForgettingAPersonsTriesForgetsNobodyElses(t *testing.T) {
+	t.Parallel()
+	th, _, sleeps := newThrottle(t)
+	const here, elsewhere = "198.51.100.9", "203.0.113.9"
+	tries := []struct {
+		at     credential.Attempt
+		person string
+		stays  bool
+	}{
+		{credential.Attempt{Source: here, Subject: "sam.lee"}, "sam", false},
+		{credential.Attempt{Source: here, Subject: "sam@example.com"}, "sam", false},
+		{credential.Attempt{Source: elsewhere, Subject: "sam.lee"}, "sam", true},
+		{credential.Attempt{Source: here, Subject: "the.cfo"}, "cfo", true},
+		{credential.Attempt{Source: here, Subject: "nobody.here"}, "", true},
+	}
+	for _, try := range tries {
+		for range 3 {
+			ticket, err := th.Admit(t.Context(), try.at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ticket.About(try.person)
+			ticket.Fail()
+		}
+	}
+	th.Forget(here, "")
+	th.Forget("", "sam")
+	th.Forget(here, "sam")
+	for _, try := range tries {
+		if owed := owedBy(t, th, sleeps, try.at); (owed != 0) != try.stays {
+			t.Errorf("after Sam's tries from %s were forgotten, %+v owes %s", here, try.at, owed)
+		}
+	}
+}
+
 // owedBy admits one attempt and reports the wait it owed — served in the
 // request or named by a refusal — releasing it.
 func owedBy(t *testing.T, th *credential.Throttle, sleeps *counting,

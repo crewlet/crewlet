@@ -1175,7 +1175,11 @@ tab opens nothing. The answer is the login and nothing else: the person signs in
 next, where a second factor they hold still applies, which a session handed out
 by the link would skip. Each spend is its own operation, so a second one (another
 tab, or a retry of a spend whose answer was lost) finds the link spent and is the
-same `410 reset_spent`; the first spend's password is the one that works. Issuing
+same `410 reset_spent`; the first spend's password is the one that works. **The
+tries before it are forgotten** on the node it was spent on: this browser's failed
+sign-ins that resolved to that person, by login or by address, come off [the
+curve](#a-failure-costs-a-wait-never-a-lockout), so the new password does not wait
+for the old one's. Another node keeps its own curve, at most 30 seconds. Issuing
 is an `iam_password_reset_issued` event and spending an `iam_password_reset` one;
 neither carries the link, and a first password link's two are marked `first`.
 

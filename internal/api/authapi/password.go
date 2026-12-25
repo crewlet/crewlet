@@ -110,6 +110,7 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	defer adm.ticket.Release()
 
 	held, err := s.directory.PersonByLogin(r.Context(), principal.Login)
+	adm.ticket.About(held.ID)
 	if err != nil {
 		log.WarnContext(r.Context(), "api_password_lookup_failed", "error", err)
 		auth.UnavailableIdentity(w, err)

@@ -174,6 +174,9 @@ func (s *Service) SpendReset(w http.ResponseWriter, r *http.Request) {
 	log.InfoContext(r.Context(), "api_password_reset", "person", held.PersonID,
 		"credential", held.ID, "first", held.First,
 		"position", set.Position.String())
+	// THE TRIES AT THE OLD PASSWORD GO, or the new one waits for them: this
+	// browser's own, on this node, which keeps its own curve.
+	s.throttle.Forget(s.sourceOf(r), held.PersonID)
 	httpjson.Write(w, http.StatusOK, map[string]string{
 		"status": "password_set", "login": held.Login,
 	})

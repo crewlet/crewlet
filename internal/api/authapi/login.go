@@ -142,6 +142,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 
 	found, method := s.resolve(r.Context(), in.Login)
 	held := found.Person
+	adm.ticket.About(held.ID)
 	// THE ATTEMPT AS THE AUDIT TRAIL COUNTS IT: where it came from and
 	// which door it pushed on, and nothing about who — neither what was
 	// typed nor whom it resolved to.
