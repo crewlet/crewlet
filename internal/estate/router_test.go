@@ -1290,6 +1290,34 @@ func TestProductionsReadAttemptHoldsALinearizableReadsWaits(t *testing.T) {
 	}
 }
 
+// A CALLER'S CHECK WAITS LESS ON ONE NODE THAN ANOTHER READ, since a person's
+// page waits for it, and never longer than its router's own read attempt.
+func TestACallersCheckWaitsItsOwnShortAttempt(t *testing.T) {
+	t.Parallel()
+	if waits := statelog.ReadBudget + gitlet.ReplyMargin; CallerAttempt < waits || CallerAttempt > 3*time.Second {
+		t.Errorf("a caller's check waits %v on one node, want its waits' whole budgets (%v) and "+
+			"no more than three seconds of a person's time", CallerAttempt, waits)
+	}
+	r := newFleet(t).client
+	args := map[*opSpec]any{
+		opIdentityBinding.spec: bindingArgs{}, opIdentityMachineToken.spec: machineTokenArgs{},
+		opIdentitySession.spec: sessionArgs{},
+	}
+	for spec, a := range args {
+		x, err := exchangesOf(spec, nil, a, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := r.wholeAttempt(spec, x); got != CallerAttempt {
+			t.Errorf("%s waits %v on one node, want %v", spec.name, got, CallerAttempt)
+		}
+		short := &Router{timing: Timing{ReadAttempt: time.Millisecond}}
+		if got := short.wholeAttempt(spec, x); got != time.Millisecond {
+			t.Errorf("%s waits %v on a router whose reads wait a millisecond", spec.name, got)
+		}
+	}
+}
+
 // A WEDGED NODE COSTS A READ THE ROUTER'S OWN READ ATTEMPT, never
 // production's: a router waits the timing it is built with, which lets suites
 // in other packages hang a node without waiting a production attempt per case.

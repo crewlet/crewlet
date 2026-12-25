@@ -34,9 +34,10 @@ import (
 type Reader struct {
 	db store.ReplicatedReader
 
-	reached func() statelog.Position
-	lag     func() time.Duration
-	await   func(context.Context, statelog.Position) error
+	reached   func() statelog.Position
+	reachedOn func() (statelog.Position, time.Time)
+	lag       func() time.Duration
+	await     func(context.Context, statelog.Position) error
 }
 
 // ReaderOptions is what a reader is built from.
@@ -57,6 +58,11 @@ type ReaderOptions struct {
 	Reached func() statelog.Position
 	Lag     func() time.Duration
 
+	// ReachedOn is Reached with the creation instant of the log it is on, in
+	// one reading ([statelog.Runner.ReachedOn]), for [Reader.Through]. Nil
+	// answers Reached on no log it can name, which is unknown.
+	ReachedOn func() (statelog.Position, time.Time)
+
 	// Await blocks until this node's applier has reached a position
 	// ([statelog.Runner.WaitReached]). NIL ANSWERS AN ERROR, never arrival: a
 	// reader with no runner never reaches a position, and reporting arrival would
@@ -70,9 +76,12 @@ func NewReader(opts ReaderOptions) (*Reader, error) {
 		return nil, errors.New("iamdomain: a reader needs the replicated estate")
 	}
 	r := &Reader{db: opts.DB,
-		reached: opts.Reached, lag: opts.Lag, await: opts.Await}
+		reached: opts.Reached, reachedOn: opts.ReachedOn, lag: opts.Lag, await: opts.Await}
 	if r.reached == nil {
 		r.reached = func() statelog.Position { return statelog.Position{} }
+	}
+	if r.reachedOn == nil {
+		r.reachedOn = func() (statelog.Position, time.Time) { return r.reached(), time.Time{} }
 	}
 	if r.lag == nil {
 		r.lag = func() time.Duration { return 0 }

@@ -341,7 +341,7 @@ That is the whole exposure, so **the apply does not wait for in-flight turns**: 
 }
 ```
 
-`GET /ready` is what steers traffic, and it fails on `shed` and `stuck` only:
+`GET /ready` is what steers traffic, and `shed` and `stuck` are the only postures that fail it:
 
 | Posture | `/ready` | Why |
 |---|---|---|

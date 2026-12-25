@@ -39,25 +39,15 @@ var errNoDirectory = errors.New("engine: this engine holds no identity " +
 // never the zero row, when this node cannot say ([boundRowOf] has which rows
 // bind and when one is unknown).
 //
-// A data node reads its own rows within [requestReadBudget]. A node without
-// `data` asks one through the estate's router (internal/estate's Binding) and
-// weighs that row and its vouch by the same [boundRowOf], so a stale node
-// answering is refused as it would refuse its own request; the router and the
-// caller bound it, for [Engine.HolderRecord]'s reason.
+// The row is this node's or a data node's ([callerRows]), weighed with its vouch
+// by the one [boundRowOf], so a stale node answering is refused as it would
+// refuse its own request.
 func (e *Engine) BoundSeat(ctx context.Context, login string) (session.PersonRow, error) {
-	if e == nil {
-		return session.PersonRow{}, errNoDirectory
-	}
-	dir, ok := e.identityDirectory()
+	rows, ok := e.callerRows(ctx)
 	if !ok {
 		return session.PersonRow{}, errNoDirectory
 	}
-	if _, routed := dir.(routedIdentity); !routed {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, requestReadBudget)
-		defer cancel()
-	}
-	return boundRowOf(ctx, dir, login)
+	return boundRowOf(ctx, rows, login)
 }
 
 // bindingDirectory is the part of the identity reader a token's binding reads,
@@ -118,7 +108,7 @@ func boundRowOf(ctx context.Context, dir bindingDirectory, login string) (
 // requestReadBudget bounds one identity read in front of a request on a node
 // holding the rows: a Tier A token's binding ([Engine.BoundSeat]) and a
 // machine token's row ([Engine.MachineToken]). The router bounds a routed one
-// ([Engine.HolderRecord]'s reason).
+// ([throughPeer]).
 //
 // Two seconds: each is a keyed local read of a replicated table, so nearing a
 // second means the store is sick, and a longer budget would hold every such

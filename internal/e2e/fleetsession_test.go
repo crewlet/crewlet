@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -37,8 +38,8 @@ import (
 // away on it); a cookie WRITE there is AUTHORED BY THE PERSON; the socket opens
 // with the deployment's Origin and a foreign one is refused; signing out
 // everywhere reaches back to the minting member, and ends the browser she turned
-// notifications on in. One start serves all phases, stopping at the first
-// failure; TWO MEMBERS ([fleetSize]), so each learns one fact only from the log.
+// notifications on in; last, a member that lost its copy serves her through
+// another. One start serves all phases, which stop at the first failure.
 func TestASessionCrossesTheFleet(t *testing.T) {
 	noParallel(t)
 	c := startCluster(t, fleetSize)
@@ -68,8 +69,13 @@ func TestASessionCrossesTheFleet(t *testing.T) {
 	}) {
 		return
 	}
-	t.Run("and ends the browser she was told on", func(t *testing.T) {
+	if !t.Run("and ends the browser she was told on", func(t *testing.T) {
 		toldNoMore(t, minted, jane)
+	}) {
+		return
+	}
+	t.Run("a member whose copy is out of service serves her through another", func(t *testing.T) {
+		servedWithoutACopy(t, minted, other, jane)
 	})
 }
 
@@ -444,15 +450,65 @@ func toldOnEither(t *testing.T, minted, other *node, b *browser) {
 // told on nothing: what ended the session a browser was added from ended it too.
 func toldNoMore(t *testing.T, n *node, b *browser) {
 	t.Helper()
+	signInAgain(t, n, b)
+	if told := toldOn(t, n, b); len(told) != 0 {
+		t.Errorf("signed out everywhere, she is still told on %v", told)
+	}
+}
+
+// signInAgain opens one more session of Jane's in b, by her password.
+func signInAgain(t *testing.T, n *node, b *browser) {
+	t.Helper()
 	status, opened := b.send(n, http.MethodPost, auth.PathAuthLogin, map[string]any{
 		"login": janeLogin, "password": janePassword,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("signing in again answered %d: %v", status, opened)
 	}
-	if told := toldOn(t, n, b); len(told) != 0 {
-		t.Errorf("signed out everywhere, she is still told on %v", told)
+}
+
+// signOut ends the one session b holds, on n.
+func signOut(t *testing.T, n *node, b *browser) {
+	t.Helper()
+	if status, body := b.send(n, http.MethodPost, auth.PathAuthLogout, nil); status >= 300 {
+		t.Fatalf("POST %s on member %s answered %d: %v", auth.PathAuthLogout, n.id, status, body)
 	}
+}
+
+// servedWithoutACopy takes one member's replicated file away and presents it a
+// session signed in on the other: it is served as Jane, never 401 on the way,
+// though this member holds no row at all, and signing out on the other member
+// ends it here.
+//
+// THE FILE BY ITS PATH, since a directory in its place is the one thing the
+// member cannot open or repair around. Last, for that reason.
+func servedWithoutACopy(t *testing.T, minted, out *node, b *browser) {
+	t.Helper()
+	files := out.engine.Backends().Store
+	path := files.ReplicatedFile()
+	if err := files.CloseReplicated(); err != nil {
+		t.Fatalf("close member %s's replicated file: %v", out.id, err)
+	}
+	if err := os.Rename(path, path+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	servedElsewhere(t, out, b)
+	left := b.copy()
+
+	signOut(t, minted, b)
+	settle(t, "member "+out.id+" to refuse the signed-out cookie", func() (bool, string) {
+		status, who := left.send(out, http.MethodGet, auth.PathAuthSession, nil)
+		switch status {
+		case http.StatusUnauthorized:
+			return true, ""
+		case http.StatusOK, http.StatusServiceUnavailable:
+			return false, ""
+		}
+		return false, fmt.Sprintf("the signed-out cookie answered %d: %v", status, who)
+	})
 }
 
 // toldOn is the id of every browser one member lists as b's person's.

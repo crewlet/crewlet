@@ -249,7 +249,9 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		Throttle: throttle,
 		Blinder:  e.PersonBlinder(),
 		Sealer:   sealer,
-		Sessions: reader,
+		// THIS NODE'S ROWS, or a data node's while its own copy is out of
+		// service, for the guard and for these routes alike.
+		Sessions: e.SessionRows(),
 		// THE SAME PURE FUNCTION THE GUARD USES over the same Tier A,
 		// which is one PARSER rather than one instance — see
 		// [auth.Clients].
@@ -277,11 +279,11 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 	// separately, which is the shape nobody reproduces.
 	sessions, err := auth.NewSessions(auth.SessionsDeps{
 		Signer:    signer,
-		Directory: reader,
-		// THE SAME READER'S APPLIER, which a write presenting a session
-		// this node has not applied yet waits on — the sign-in above
+		Directory: e.SessionRows(),
+		// AND THE APPLIER BEHIND THOSE ROWS, which a write presenting a
+		// session they do not hold yet waits on — the sign-in above
 		// answers before it does.
-		Applier: reader,
+		Applier: e.SessionRows(),
 		// THE SEAT VIEW over the company this node runs — never nil, which
 		// internal/iam/session reads as the seatless arm; a node running no
 		// company yet answers UNKNOWN. See [engine.SeatViewOf].

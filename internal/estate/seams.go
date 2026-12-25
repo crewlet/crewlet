@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/knowledge"
@@ -1095,6 +1096,22 @@ type Identity struct{ r *Router }
 // Identity answers the identity directory's reads.
 func (r *Router) Identity() Identity { return Identity{r: r} }
 
+// Callers is what a request's caller is checked against, asked of the data
+// nodes whose identity rows hold everything notBefore's did
+// ([callerDirectory]).
+type Callers struct {
+	r         *Router
+	notBefore iamdomain.Through
+}
+
+// Callers answers for a request's caller. notBefore is where this node's own
+// identity copy had got to before it went out of service, and zero on a node
+// that holds none; one that is not known ([iamdomain.Through.Known]) is the
+// caller's to refuse, since no node covers it.
+func (r *Router) Callers(notBefore iamdomain.Through) Callers {
+	return Callers{r: r, notBefore: notBefore}
+}
+
 // BindingByLogin answers the directory row a login binds, narrowed to the
 // binding ([Binding]), and how far the node that answered could vouch for it.
 // A login nobody holds is the zero binding and no error. The vouch is the
@@ -1102,7 +1119,14 @@ func (r *Router) Identity() Identity { return Identity{r: r} }
 // table weighs it as it would its own.
 func (i Identity) BindingByLogin(ctx context.Context, login string) (Binding,
 	iamdomain.Vouch, error) {
-	out, err := call(ctx, i.r, opIdentityBinding, nil, bindingArgs{Login: login})
+	return i.r.Callers(iamdomain.Through{}).BindingByLogin(ctx, login)
+}
+
+// BindingByLogin is [Identity.BindingByLogin] for a request's caller.
+func (c Callers) BindingByLogin(ctx context.Context, login string) (Binding,
+	iamdomain.Vouch, error) {
+	out, err := call(ctx, c.r, opIdentityBinding, nil, bindingArgs{Login: login,
+		NotBefore: c.notBefore})
 	return out.Binding, out.Vouch, err
 }
 
@@ -1130,19 +1154,19 @@ func (i Identity) Requester(ctx context.Context, seat string) (iamdomain.Request
 }
 
 // MachineToken answers the row a presented machine token is checked against
-// ([credential.CheckToken]'s input), as a data node holds it, for a node that
-// holds no identity rows of its own. The presented token stays here: only its
+// ([credential.CheckToken]'s input), as a data node holds it, for a node with no
+// identity rows of its own in service. The presented token stays here: only its
 // id, a fresh nonce and the keyring entry cross, and the row comes back with a
 // MAC in its verifier's place ([TokenFacts]) (package doc, "What does not
 // cross the wire, and who supplies it"). A token named by id alone, a view
 // ticket's, is answered with no verifier, which [credential.CheckHeld] never
-// reads. The vouch is the answering node's, as [Identity.BindingByLogin]'s is.
+// reads. The vouch is the answering node's, as [Callers.BindingByLogin]'s is.
 // An error is always the unknown arm: no row read, no node answering, or no
 // key here to check an answer under is "cannot say", never "no such token".
-func (i Identity) MachineToken(ctx context.Context, presented credential.Token) (
+func (c Callers) MachineToken(ctx context.Context, presented credential.Token) (
 	credential.TokenRow, error) {
 
-	keyID, key, held := i.r.env.verifiers.asking()
+	keyID, key, held := c.r.env.verifiers.asking()
 	if !held {
 		return credential.TokenRow{}, fmt.Errorf("estate: this node holds no key to "+
 			"check a machine token's answer under: secrets.active_key_id %q names "+
@@ -1152,13 +1176,22 @@ func (i Identity) MachineToken(ctx context.Context, presented credential.Token) 
 	// hand back a nonce it could not fill.
 	var nonce [nonceBytes]byte
 	_, _ = rand.Read(nonce[:])
-	facts, err := call(ctx, i.r, opIdentityMachineToken, nil, machineTokenArgs{
-		ID: presented.ID, Nonce: nonce, KeyID: keyID,
+	facts, err := call(ctx, c.r, opIdentityMachineToken, nil, machineTokenArgs{
+		ID: presented.ID, Nonce: nonce, KeyID: keyID, NotBefore: c.notBefore,
 	})
 	if err != nil {
 		return credential.TokenRow{}, err
 	}
 	return facts.rowFor(presented, key, nonce), nil
+}
+
+// Session answers the facts one session bearer is checked against, read in one
+// snapshot on the node that answered, whose position, lag and unread records
+// they carry: the caller's table weighs them as it would its own. The bearer
+// stays here. An error is UNKNOWN, never a session that is over.
+func (c Callers) Session(ctx context.Context, lineage, person string) (session.Identity, error) {
+	return call(ctx, c.r, opIdentitySession, nil, sessionArgs{Lineage: lineage, Person: person,
+		NotBefore: c.notBefore})
 }
 
 // Knowledge is the Doclet knowledge search, answered by a data node's index.

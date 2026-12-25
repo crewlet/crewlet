@@ -1,0 +1,249 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// WHICH IDENTITY ROWS A REQUEST'S CALLER IS CHECKED AGAINST: this node's own,
+// or a data node's through the estate's router where this node holds none, or
+// where its own copy is OUT OF SERVICE (ADR-0079). Without the second case a
+// node whose identity copy is out refused every signed-in request while its
+// peers held sound rows. FACTS cross and the verdict is formed here, by the
+// tables a node's own rows are read through.
+
+// ownCallerRows is this node's own identity reader as [callerRows] reads it.
+type ownCallerRows interface {
+	bindingDirectory
+	Resolve(ctx context.Context, lineage, person string) (session.Identity, error)
+	MachineToken(ctx context.Context, id string) (credential.TokenRow, error)
+	AwaitApplied(ctx context.Context, position uint64) error
+	Through() iamdomain.Through
+}
+
+// callerRows is where one request's caller is checked, chosen once per request
+// ([Engine.callerRows]).
+type callerRows struct {
+	// own is this node's reader, nil on a node without `data`.
+	own ownCallerRows
+
+	// peers is the router other data nodes are asked through, and nil while
+	// this node's own copy is in service: a peer is asked only in its place.
+	peers *estate.Router
+}
+
+// callerRows is the rows a caller is checked against now, or false on an engine
+// that can read none: a data node whose core is not up yet included, since a
+// peer's answer must not stand in for rows it is about to apply.
+//
+// WITHOUT WAITING for a verdict on the copy ([localEstate.outOfService]): this
+// runs before every request, and a copy nobody has judged yet is read as sound,
+// as it always was. The copy's own rows are back the moment a verdict finds
+// them sound.
+func (e *Engine) callerRows(ctx context.Context) (callerRows, bool) {
+	if e == nil {
+		return callerRows{}, false
+	}
+	c := e.core.Load()
+	switch {
+	case c != nil && c.iamReader != nil:
+		rows := callerRows{own: c.iamReader}
+		if e.identityOut(ctx) {
+			rows.peers = e.router
+		}
+		return rows, true
+	case e.router != nil && e.local == nil:
+		return callerRows{peers: e.router}, true
+	}
+	return callerRows{}, false
+}
+
+// identityOut reports whether this node's identity copy is out of service, by
+// the verdict every request's rows are chosen on ([Engine.callerRows]).
+func (e *Engine) identityOut(ctx context.Context) bool {
+	return e.router != nil && e.local != nil &&
+		len(e.local.outOfService(ctx, iamdomain.Domain{}.Name())) > 0
+}
+
+// errPositionUnknown is an own copy that cannot say how far it had got, so no
+// other node's rows are known to be as new.
+var errPositionUnknown = errors.New("this node can't tell which position of the " +
+	"identity log its own copy reached, so no other node's rows are known to be as new")
+
+// throughPeer asks a data node for one caller's facts.
+//
+// NEVER OLDER THAN THE ROWS HERE: the position this node's copy reached goes
+// with the question, and a node whose rows are not known to cover it, on
+// another log included, is passed over ([estate.Callers]). So a revocation this
+// node has honoured holds whoever answers. A copy that cannot name its position
+// asks nobody. How current the answer is, is the caller's table's to weigh on
+// the answering node's lag, as it weighs its own.
+//
+// BOUNDED BY [peerCheckBudget], never by [requestReadBudget], which would end a
+// failover at the first silent node.
+func throughPeer[T any](ctx context.Context, rows callerRows,
+	ask func(context.Context, estate.Callers) (T, error)) (T, error) {
+
+	var notBefore iamdomain.Through
+	if rows.own != nil {
+		if notBefore = rows.own.Through(); !notBefore.Known() {
+			var none T
+			return none, errPositionUnknown
+		}
+	}
+	bounded, cancel := context.WithTimeout(ctx, peerCheckBudget)
+	defer cancel()
+	return ask(bounded, rows.peers.Callers(notBefore))
+}
+
+// peerCheckBudget bounds one check of a caller through other data nodes.
+// SIX SECONDS, two whole [estate.CallerAttempt]: one on a peer that has gone
+// silent, which the router then asks last, and one on the next. A request
+// longer in doubt is better answered 503.
+const peerCheckBudget = 2 * estate.CallerAttempt
+
+// orOwn is a caller's facts from a data node where one is asked, and from this
+// node's own rows where none is, or where none answered: a copy out of service
+// for one record it cannot read still holds everybody else's rows, and the
+// tables refuse what it cannot vouch for. own is told whether the copy it reads
+// is out of service, whose ABSENCES prove nothing.
+func orOwn[T any](ctx context.Context, rows callerRows, what string,
+	ask func(context.Context, estate.Callers) (T, error),
+	own func(ctx context.Context, out bool) (T, error)) (T, error) {
+
+	if rows.peers == nil {
+		return own(ctx, false)
+	}
+	var none T
+	answer, err := throughPeer(ctx, rows, ask)
+	if err == nil {
+		return answer, nil
+	}
+	if rows.own == nil {
+		return none, fmt.Errorf("engine: ask a data node for %s: %w", what, err)
+	}
+	mine, ownErr := own(ctx, true)
+	if ownErr != nil {
+		return none, fmt.Errorf("engine: this node's identity copy is out of service "+
+			"(%w), and no data node answered for %s: %w", ownErr, what, err)
+	}
+	return mine, nil
+}
+
+// errAbsentWhileOut is a row a copy out of service does not hold, which says
+// nothing about whether it exists.
+var errAbsentWhileOut = errors.New("it doesn't hold the row, which proves nothing " +
+	"while it is out of service")
+
+// session is the facts one session bearer is checked against.
+func (r callerRows) session(ctx context.Context, lineage, person string) (session.Identity, error) {
+	return orOwn(ctx, r, "the rows a session is checked against",
+		func(ctx context.Context, peer estate.Callers) (session.Identity, error) {
+			return peer.Session(ctx, lineage, person)
+		},
+		func(ctx context.Context, out bool) (session.Identity, error) {
+			identity, err := r.own.Resolve(ctx, lineage, person)
+			identity.Unproven = out && err == nil
+			return identity, err
+		})
+}
+
+// machineToken is the row a presented machine token is checked against. From a
+// peer it is NARROWED (internal/estate's TokenFacts): a MAC checks the whole
+// token's verifier there, so the table decides as over this node's own rows
+// and no secret or verifier crosses the broker.
+func (r callerRows) machineToken(ctx context.Context, presented credential.Token) (
+	credential.TokenRow, error) {
+
+	return orOwn(ctx, r, "the rows machine token "+presented.ID+" is checked against",
+		func(ctx context.Context, peer estate.Callers) (credential.TokenRow, error) {
+			return peer.MachineToken(ctx, presented)
+		},
+		func(ctx context.Context, out bool) (credential.TokenRow, error) {
+			bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
+			defer cancel()
+			row, err := r.own.MachineToken(bounded, presented.ID)
+			if err == nil && out && (!row.Found || !row.Owner.Found) {
+				return credential.TokenRow{}, errAbsentWhileOut
+			}
+			return row, err
+		})
+}
+
+// vouchedBinding is a login's directory row and how far whoever answered can
+// vouch for it.
+type vouchedBinding struct {
+	row   iamdomain.Sighting
+	vouch iamdomain.Vouch
+}
+
+// PersonByLoginVouched is the row a login binds, narrowed to the binding where a
+// data node answered ([routedIdentity]). A login no row binds is served from a
+// copy out of service too: unbound is the narrower answer, and the one a
+// break-glass token needs on the node it came to fix ([boundRowOf]).
+func (r callerRows) PersonByLoginVouched(ctx context.Context, login string) (
+	iamdomain.Sighting, iamdomain.Vouch, error) {
+
+	bound, err := orOwn(ctx, r, "the row "+login+" is bound by",
+		func(ctx context.Context, peer estate.Callers) (vouchedBinding, error) {
+			binding, vouch, err := peer.BindingByLogin(ctx, login)
+			row := sightingOf(binding)
+			return vouchedBinding{row: row, vouch: vouch}, err
+		},
+		func(ctx context.Context, _ bool) (vouchedBinding, error) {
+			bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
+			defer cancel()
+			row, vouch, err := r.own.PersonByLoginVouched(bounded, login)
+			return vouchedBinding{row: row, vouch: vouch}, err
+		})
+	return bound.row, bound.vouch, err
+}
+
+var _ bindingDirectory = callerRows{}
+
+// awaitApplied waits until the rows a session is checked against hold the
+// position its bearer states. Where a data node answers for this one it raises
+// the router's floor and returns: whichever node is asked next waits for it.
+func (r callerRows) awaitApplied(ctx context.Context, position uint64) error {
+	if r.peers == nil {
+		return r.own.AwaitApplied(ctx, position)
+	}
+	r.peers.Observe(statelog.Unpack(iamdomain.Domain{}.Stream().Name, int64(position)))
+	return nil
+}
+
+// SessionRows is the directory and the applier the API's session arm checks a
+// cookie through ([callerRows]).
+type SessionRows struct{ engine *Engine }
+
+// SessionRows is this engine's.
+func (e *Engine) SessionRows() SessionRows { return SessionRows{engine: e} }
+
+// Resolve implements [session.Directory]. An error is the unknown arm (503),
+// never "not signed in".
+func (s SessionRows) Resolve(ctx context.Context, lineage, person string) (session.Identity, error) {
+	rows, ok := s.engine.callerRows(ctx)
+	if !ok {
+		return session.Identity{}, errNoDirectory
+	}
+	return rows.session(ctx, lineage, person)
+}
+
+// AwaitApplied waits for the position a bearer states, as the session arm asks
+// before a write presenting a session just opened.
+func (s SessionRows) AwaitApplied(ctx context.Context, position uint64) error {
+	rows, ok := s.engine.callerRows(ctx)
+	if !ok {
+		return errNoDirectory
+	}
+	return rows.awaitApplied(ctx, position)
+}
+
+var _ session.Directory = SessionRows{}

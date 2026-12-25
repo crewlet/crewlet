@@ -585,8 +585,9 @@ type opSpec struct {
 
 	// attempt is a git write's attempt on one Gitlet node FOR ITS ARGUMENTS
 	// ([op.attemptBy]) — an engine write's, which follows its kind's build
-	// (Timing.GitWriteAttemptFor) — and nil for every operation whose
-	// attempt is its class's alone ([Router.wholeAttempt]).
+	// (Timing.GitWriteAttemptFor) — or a caller check's [CallerAttempt]
+	// ([op.checksACaller]), and nil for every operation whose attempt is its
+	// class's alone ([Router.wholeAttempt]).
 	attempt func(args any, t Timing) time.Duration
 }
 
@@ -637,6 +638,13 @@ func (s *opSpec) askedWith(args any) error {
 func (o op[A, R]) attemptBy(of func(A, Timing) time.Duration) op[A, R] {
 	o.spec.takesAttempt()
 	o.spec.attempt = func(args any, t Timing) time.Duration { return of(args.(A), t) }
+	return o
+}
+
+// checksACaller declares a read a request waits on before it is admitted: it
+// waits [CallerAttempt] on one node, not a whole read's attempt.
+func (o op[A, R]) checksACaller() op[A, R] {
+	o.spec.attempt = func(_ any, t Timing) time.Duration { return min(t.ReadAttempt, CallerAttempt) }
 	return o
 }
 

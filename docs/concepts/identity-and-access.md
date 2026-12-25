@@ -1510,7 +1510,7 @@ Every field is there because a node has to answer with it and has no other way t
 
 Nothing in it is secret and nothing grants anything alone: a bearer in a proxy log discloses a lineage, a person id, two deadlines and whether the session may only enrol a second factor, and is worthless without the mac. It carries nothing *about* the person (no login, address or permissions), because a cookie is the value most likely to end up somewhere unintended.
 
-**There is no validation cache**: the lookup is a local read of a replicated row and a map lookup on the running organization, and the store is never on a network path from the request.
+**There is no validation cache**: the lookup is a local read of a replicated row and a map lookup on the running organization, and the store is on a network path from the request only while this node's own identity copy is [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another).
 
 ### The dashboard is the browser half
 
@@ -1646,7 +1646,7 @@ within seconds of the activation pointer moving.
 | Row ended, the person's epoch ahead of the bearer's, the person suspended, or the generation moved | 401 `session_revoked` | 401 | 401 |
 | Row absent, and this node's iam position covers the bearer's start position | 401 `session_revoked` | 401 | 401 |
 | Row absent, this node below the bearer's start position, applier lag under 60 s | serve: the signature and the epoch are the proof, and the cookie's own scope what it may reach | wait up to 5 s for this node to apply the bearer's start position, then decide on the rows; 503 `identity_unavailable` if it has not | the same wait, then the same answer |
-| The iam applier stalled past 60 s, the person's bucket deferred, or the replicated store answers `ErrNoEstate` | 503 | 503 | 503 |
+| The iam applier stalled past 60 s, the person's bucket deferred, the replicated store answers `ErrNoEstate`, or a row is absent from a copy [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) that no other node could answer for | 503 | 503 | 503 |
 | Not a bearer of this format at all | 401 | 401 | 401 |
 
 | What the company this node runs says about the seat | Answer |
@@ -1714,6 +1714,33 @@ request; a node that does not arrive in time is behind for real and answers
 once, such as `crewlet iam token -login`, was refused on every real run. The
 position is the one inside the signed cookie, so no caller can name one to park
 a request on.
+
+### A node whose identity copy is out of service asks another
+
+A data node's identity copy goes out of service when its rows cannot become
+right by applying more records: its applier stopped, its file would not open, it
+was evicted ([ADR-0079](../../adr/0079-a-domains-fault-takes-only-its-own-copy-out-of-service.md)).
+While it is, a request that reaches the node is checked against another data
+node's rows, asked through the [estate router](scaling.md#how-a-request-reaches-the-estate):
+a cookie's session, a machine token's row, and the seat a Tier A token is bound
+to. The first verdict that finds the copy sound again ends it.
+
+- **The other node answers facts and this node decides**, by the tables above,
+  on the answering node's lag and the records it could not apply. The cookie and
+  a token's secret stay on the node they were presented to.
+- **An answer older than this node's own rows is not used**, nor one from
+  another history of the identity log, so a revocation this node has honoured
+  once holds whichever node answers.
+- **Where no other node answers, this node's own rows are read** and the tables
+  refuse what they cannot vouch for, so one record a node cannot read does not
+  sign everybody out of a company with one data node. A row missing from that
+  copy is `503`, never "not signed in".
+- **It costs one round trip to that node on each request**, and nothing while
+  the copy is in service. A node that has gone silent costs the request three
+  seconds and is asked last for the next thirty; after six with no answer from
+  any node, this node's own rows are read.
+
+Signing in, signing out and changing people still need this node's own copy.
 
 ### The three credential shapes meet at one frame
 
@@ -2457,14 +2484,16 @@ it holds as correctly as a current node; shedding seats because a human cannot
 sign in would be an outage caused by the wrong subsystem.
 
 A stall gates the request path, one request at a time: a node that has not yet
-applied a revocation answers a session with **503**, never 401. A 401 tells a
+applied a revocation, and that [no other node could answer
+for](#a-node-whose-identity-copy-is-out-of-service-asks-another), answers a
+session with **503**, never 401. A 401 tells a
 browser to sign in again, and one stalled applier would sign everybody on that
 node out at once.
 
 **Every data node runs this domain, whatever its other roles; a node without
 `data` runs none.** A data node applies every state log, the identity directory
 included, from boot, company or none, so it answers sign-ins, sessions and tokens
-from its own rows, which is why the `ingress` role requires `data`. A seats node
+from its own rows while they are in service, which is why the `ingress` role requires `data`. A seats node
 without data holds no copy and runs no applier, but still routes inbound
 deliveries by who holds each human seat. So it asks a data node, through the
 [estate router](scaling.md#how-a-request-reaches-the-estate), for a login's

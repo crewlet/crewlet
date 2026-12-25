@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
@@ -28,6 +29,21 @@ type tokenDirectory struct {
 	bound iamdomain.Sighting
 	vouch iamdomain.Vouch
 	err   error
+
+	// session answers one session's facts, and nil answers the zero facts.
+	session func(lineage, person string) session.Identity
+
+	// through is where the rows are current to.
+	through iamdomain.Through
+}
+
+func (d tokenDirectory) Through() iamdomain.Through { return d.through }
+
+func (d tokenDirectory) Resolve(_ context.Context, lineage, person string) (session.Identity, error) {
+	if d.err != nil || d.session == nil {
+		return session.Identity{}, d.err
+	}
+	return d.session(lineage, person), nil
 }
 
 func (d tokenDirectory) PersonByLoginVouched(_ context.Context, login string) (
