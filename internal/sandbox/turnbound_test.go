@@ -672,14 +672,14 @@ func TestAnEarlierAttemptLeavesALatersCountAlone(t *testing.T) {
 			}
 			if tc.relaunches {
 				rig.resumer.failWith(nil)
-				rig.resumer.during = func(context.Context, PendingRun) {
+				rig.resumer.during = func(ctx context.Context, _ PendingRun) {
 					if !met.IsZero() {
 						return // The later attempt's own.
 					}
-					if _, err := rig.launchVia(t.Context(), rig.manager, launchReq("t1")); err != nil {
+					if _, err := rig.launchVia(ctx, rig.manager, launchReq("t1")); err != nil {
 						t.Errorf("relaunch: %v", err)
 					}
-					rig.suspend("t1")
+					rig.suspendIn(ctx, "t1")
 					if tc.alone {
 						return
 					}
