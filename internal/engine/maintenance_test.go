@@ -168,6 +168,9 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		"repo_config_trusts",
 		// Deletes nothing: it says which boxes on this host nothing here removes.
 		"sandbox_boxes_left",
+		// The logins kept past their box on this node's disk, whichever cells
+		// the company runs.
+		"sandbox_kept_logins",
 		// No native backend sweeps rows: the knowledge base's prune rides
 		// each commit, a create is one transaction, and history is a
 		// Replicated table only an applier deletes.

@@ -32,6 +32,7 @@ const (
 	noteAnswer   = "check-answer-note"
 	capBrief     = "check-brief-cap: go on until you are stopped"
 	limitBrief   = "check-brief-limit: answer at once"
+	lostBrief    = "check-brief-lost: answer at once, once you are heard out"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
 
@@ -72,6 +73,8 @@ type script struct {
 	mu    sync.Mutex
 	tried map[string]int
 	said  map[string]string
+	// broke says the reply to [lostBrief] was broken off once.
+	broke bool
 }
 
 // mostTries is how often the model asks again for a call whose result never
@@ -98,6 +101,10 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		if shell, ok := r.Shell(); ok {
 			return called(shell.Run("true"))
 		}
+	case r.Prompted(lostBrief):
+		reply := answered(firstAnswer)
+		reply.Broken, s.broke = !s.broke, true
+		return reply
 	case r.Prompted(hostBrief):
 		return answered(hostAnswer)
 	case r.Prompted(goOnBrief), r.Prompted(freshBrief):

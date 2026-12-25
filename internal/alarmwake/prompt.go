@@ -2,7 +2,6 @@ package alarmwake
 
 import (
 	"cmp"
-	"slices"
 	"strings"
 	"time"
 
@@ -13,11 +12,11 @@ import (
 )
 
 // fleetHealthTool is the tool the prompt sends a seat to: the health tools'
-// read of every node's firing set, named by its authority row as the tool is.
+// read of every alarm firing, named by its authority row as the tool is.
 const fleetHealthTool = string(authz.ActionFleetHealth)
 
 // firingArg is the argument the prompt has the seat read fleet_health with:
-// only the nodes with an alarm firing, which is the question a wake asks and
+// of the nodes only those with an alarm firing, which is the question a wake asks and
 // an answer that stays small however many nodes the fleet has. A string here
 // rather than an import, since internal/agent/builtin sits above this package;
 // its TestAnAlarmWakeAsksFleetHealthOnlyForWhatIsFiring holds the prompt and
@@ -110,12 +109,15 @@ func (Prompt) Build(n notify.Inbound, _ notify.Parties) string {
 
 	var b strings.Builder
 	b.WriteString(cmp.Or(did[change], "An alarm changed ("+string(change)+").") + "\n\n")
-	b.WriteString("**Alarm:** `" + kind + "` on node `" + node + "`")
+	b.WriteString("**Alarm:** `" + kind + "`")
+	if entry := meta[EntryField]; entry != "" {
+		// NOT THE NODE'S: each data node judges the company's models and tool servers.
+		b.WriteString(" for " + entryNoun(statelog.Kind(kind)) + "`" + entry + "`, as node `" + node + "` judged it")
+	} else {
+		b.WriteString(" on node `" + node + "`")
+	}
 	if domain != "" {
 		b.WriteString(", on the `" + domain + "` log")
-	}
-	if entry := meta[EntryField]; entry != "" {
-		b.WriteString(", for the " + entryNoun(statelog.Kind(kind)) + " `" + entry + "`")
 	}
 	if at, since := meta[AtField], meta[SinceField]; at != "" {
 		b.WriteString("\n**When:** ")
@@ -145,19 +147,22 @@ func (Prompt) Build(n notify.Inbound, _ notify.Parties) string {
 		b.WriteString("\n")
 	}
 
-	b.WriteString("\nThis is one change on one node: read `" + fleetHealthTool + "` with `" + firingArg +
-		": true` for what is firing now on every node before you act. You were told because your role carries " +
+	b.WriteString("\nThis is one change, as one node saw it: read `" + fleetHealthTool + "` with `" + firingArg +
+		": true` for every alarm firing now before you act. You were told because your role carries " +
 		"the health grant: whether anything needs doing, and by whom, is yours to judge.\n")
 	return b.String()
 }
 
-// entryNoun is what a per-entry kind's entry is called, the table's own split
-// of [statelog.PerEntryKinds] into model entries and MCP servers.
+// entryNoun is what a per-entry kind's entry is called, by what the table says the kind is
+// about, and nothing for a kind only a newer build raises.
 func entryNoun(kind statelog.Kind) string {
-	if slices.Contains(statelog.PerServerKinds(), kind) {
-		return "MCP server"
+	switch statelog.AboutOf(kind) {
+	case statelog.AboutModel:
+		return "the model entry "
+	case statelog.AboutToolServer:
+		return "the MCP server "
 	}
-	return "model entry"
+	return ""
 }
 
 // stoodFor is how long an instance stood, from its two RFC 3339 instants, or

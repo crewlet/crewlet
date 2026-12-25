@@ -383,12 +383,21 @@ those are judged together:
   (`delivered`): its agent edits a bundled or fetched skill in place, and no
   take carries one. It is told by the hash Hermes keeps of what it wrote, and
   only where that hash answers for another skill of the box, or a release that
-  hashed otherwise would hold every removal for good. A file its launch left or
-  restored there is told by the copy the launch knew instead, and named itself
-  where it differs. So one Hermes updates after the launch is named too, and
-  holds that one turn's removals: the next launch knows the new copy. One the
-  launch restored is not named for that: Hermes writes over no skill it did not
-  write itself (tools/skills_sync.py at v0.23.3, read).
+  hashed otherwise would hold every removal for good. A file its launch left
+  there is told by the copy the launch knew instead, and named itself where it
+  differs. So one Hermes updates after the launch is named too, and holds that
+  one turn's removals: the next launch knows the new copy.
+
+  The seat's stored set decides whose a skill is, never its name: a file the
+  set holds, and any beside a `SKILL.md` it holds, is the seat's, though a later
+  Hermes ships that name. A launch clears it from a kept box with what lies
+  beside it and restores it, and a take carries what the run did to it, as in a
+  new box. So does a clear for what the box's last launch restored and the seat
+  has since deleted. The exception is a skill the run had Hermes fetch over the
+  seat's, told by an entry of Hermes's lock file the launch did not find: it is
+  somebody else's text, so it is named (`delivered`) and the stored one stands.
+  An entry Hermes's start wrote for a skill it found there says no such thing.
+  The run may write that file itself, which moves only text it wrote anyway.
 
   A seat's skill under the name of one the launch left is not kept either
   (`delivered`), and one restored so holds nothing until a run changes it.

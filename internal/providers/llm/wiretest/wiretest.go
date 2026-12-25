@@ -227,6 +227,9 @@ type Reply struct {
 	In, Out int
 	// Refused, where it states a status, is what the provider answers instead.
 	Refused Refusal
+	// Broken is a reply that begins and whose connection then drops, before it
+	// says what it took: its provider may have billed it, and no client can tell.
+	Broken bool
 }
 
 // Refusal is a provider refusing a request: the status, and the body as sent.

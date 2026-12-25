@@ -53,7 +53,7 @@ func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 		if len(measured) == 0 {
 			t.Errorf("%s's lost requests are read on no release: measure them, then add it to lostReleases", h.Name())
 		}
-		worded := slices.Contains([]string{AntigravityCLIName, ClaudeCodeName, CodexName, GrokName, HermesName, PiName}, h.Name())
+		worded := slices.Contains([]string{AntigravityCLIName, ClaudeCodeName, GrokName, HermesName, PiName}, h.Name())
 		if got := lostOn(h.Name(), chargedOn("99.0.0"), true, lostSigns{}); (got == types.SpendWhyLostUnread) != worded || !worded && got != "" {
 			t.Errorf("%s on a release not measured says %q of its lost requests, read by its words %v", h.Name(), got, worded)
 		}
@@ -88,9 +88,14 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{ClaudeCodeName, lostSigns{streamed: true, stated: true}, lost, lost},
 		{ClaudeCodeName, lostSigns{stated: true}, "", ""},
 		{ClaudeCodeName, recorded, lost, notRead},
-		{CodexName, streamed, lost, notRead},
-		{CodexName, recorded, lost, notRead},
-		{CodexName, unread, refused, notRead},
+		{CodexName, streamed, lost, lost},
+		{CodexName, recorded, lost, lost},
+		{CodexName, unread, refused, refused},
+		// Codex's log is read by its form, and one in no form known says so.
+		{CodexName, lostSigns{}, "", ""},
+		{CodexName, lostSigns{unworded: true}, notRead, notRead},
+		{CodexName, lostSigns{unworded: true, unread: true, dropped: true}, notRead, notRead},
+		{CodexName, lostSigns{unworded: true, recorded: true}, lost, lost},
 		{CopilotName, streamed, lost, lost},
 		{GrokName, recorded, lost, notRead},
 		{HermesName, recorded, lost, lost},
@@ -105,9 +110,9 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{QwenCodeName, recorded, lost, lost},
 		{QwenCodeName, unread, refused, refused},
 		// A request unanswered, and a reply dropped.
-		{CodexName, unanswered, cut, notRead},
+		{CodexName, unanswered, cut, cut},
 		{GrokName, unanswered, cut, notRead},
-		{CodexName, dropped, types.SpendWhyReplyDropped, notRead},
+		{CodexName, dropped, types.SpendWhyReplyDropped, types.SpendWhyReplyDropped},
 		{KimiName, dropped, types.SpendWhyReplyDropped, types.SpendWhyReplyDropped},
 		// A side request given up, or not to be told.
 		{GrokName, lostSigns{side: true}, types.SpendWhySideUnanswered, notRead},
@@ -117,8 +122,8 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		// The reason named where several hold.
 		{KimiName, lostSigns{unanswered: true, recorded: true, dropped: true, unread: true}, lost, lost},
 		{KimiName, lostSigns{unanswered: true, dropped: true, unread: true}, refused, refused},
-		{CodexName, lostSigns{unanswered: true, subagentCut: true}, types.SpendWhySubagentCut, notRead},
-		{CodexName, lostSigns{unanswered: true, subagentCut: true, recorded: true}, lost, notRead},
+		{CodexName, lostSigns{unanswered: true, subagentCut: true}, types.SpendWhySubagentCut, types.SpendWhySubagentCut},
+		{CodexName, lostSigns{unanswered: true, subagentCut: true, recorded: true}, lost, lost},
 		{KimiName, lostSigns{unanswered: true, dropped: true, side: true}, cut, cut},
 		{KimiName, lostSigns{dropped: true, side: true}, types.SpendWhySideUnanswered, types.SpendWhySideUnanswered},
 		{GrokName, lostSigns{side: true, unanswered: true}, cut, notRead},

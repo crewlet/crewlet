@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -357,7 +358,7 @@ func TestAConnectionNoLeafsLinkStandsOnReadsFromTheLeaderAndMakesNoConsumer(t *t
 // no consumer made.
 func readWholeFromTheLeader(t *testing.T, q *Queue) {
 	t.Helper()
-	ctx := t.Context()
+	ctx := brokertest.LargeWrite(t)
 	subject := topics.DeadLetter("whole.letters", "grp")
 	header := []byte(`{"v":1}`)
 	body := incompressible(t, queue.MaxPayloadBytes-queue.LetterFraming-len(header))

@@ -996,13 +996,14 @@ nodes.
 - **What is firing on each node** rides its heartbeat: every
   [alarm](../reference/alarms.md) the node's own table has up, by kind and with
   when it was raised, longest-standing first. `GET /fleet` lists them on each
-  node's row (`alarms`), so one read says what is wrong anywhere, where
-  `/health` counts only the alarms of the node that answered. A node that
-  evaluated its table and found nothing lists none (`[]`); a node with no table
-  to evaluate (any node without `data`, or one whose first evaluation has not
-  run yet) carries no `alarms` at all, which reads as not saying, not as
-  healthy. Read the measurement and remedy on that node's own `alarm_raised`
-  line.
+  node's row (`alarms`). An alarm about a model or a tool server is on no row,
+  since every data node judges them all: `GET /fleet` lists each once beside the
+  rows, under the model's or the server's name. So one read says what is wrong
+  anywhere, where `/health` counts only the alarms of the node that answered. A
+  node that evaluated its table and found nothing lists none (`[]`); one whose
+  first evaluation has not run yet carries no `alarms` at all, which reads as not
+  saying, not as healthy. Read the measurement and remedy on a node's own
+  `alarm_raised` line.
 
 A node whose reported config epoch lags the fleet's is not an error on its own;
 every rollout produces lag. See [the control plane](../concepts/control-plane.md)
@@ -1069,7 +1070,7 @@ Two read-only tools give an assistant or agent the same view:
 
 | Tool | What it answers |
 |---|---|
-| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held), every alarm its own table has firing, by kind and since, longest first, and [what its machine is doing](#what-each-machine-is-doing): the processors, memory and disk it has and uses in a listing, every figure with `node`. A listing also says what the boxes on Kubernetes use together (`box_pods`). A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node. |
+| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held), every alarm firing on it, by kind and since, longest first, and [what its machine is doing](#what-each-machine-is-doing): the processors, memory and disk it has and uses in a listing, every figure with `node`. A listing also says which models and tool servers an alarm is about, each once, by kind, name and since (`alarms`), and what the boxes on Kubernetes use together (`box_pods`). A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node. |
 | `code_status` | The Gitlet nodes, each as it states itself: cache bytes against budget, repositories held, copies evicted and repaired over the last hour and day, and the fleet's hottest repositories (each node's own count served and its copy there; the hottest twenty of the hour and of the day). `repo`: one repository on every Gitlet node. Paged by node id as `fleet_health` is (`limit` 1 to 100, 25 by default; `next` back as `cursor`); the hot list rides the first page alone; with `node`, the answer is that Gitlet node with its own hot list. A page asks only its own Gitlet nodes (read off the presence leases) and waits only for them; the first page asks every Gitlet node, for the hot list. A node that does not answer holds up only the pages that list it. A page's `coverage` names each of its nodes that did not answer inside the fleet read budget; `complete` says whether every node it lists answered (on the first page, every Gitlet node). A fleet whose presence cannot be read is refused `unavailable`, as `fleet_health` refuses it. Offered where the company hosts code. |
 
 **They set no thresholds.** What is wrong is the [alarm table's](../reference/alarms.md) to say: `fleet_health` reports each node's alarms as the node raised them, beside its heartbeat facts, and judges nothing else (many turns or draining with nothing firing is reported with nothing firing). `code_status` reports what nodes counted; a cache past its budget is two numbers, never a flag.
@@ -1093,7 +1094,7 @@ Every seat's registry holds both tools, but the authority table refuses a seat w
 - `code_status`'s repository reads are code reads made for that somebody ([Reads made for somebody else](../concepts/gitlet.md#reads-made-for-somebody-else)), so in a colleague seat's turn it also leaves out what the colleague may not read.
 - An alarm's wake is nobody's errand: in the turn it starts, both tools read on the seat's own grant.
 
-**A granted seat is also woken by the alarms.** Each time an alarm fires or clears on a node, or a node's first evaluation since start finds one firing, every agent seat whose role carries `health_tools` is notified once, with the alarm, node, what was measured and the table's remedy, and is sent to `fleet_health` with `firing: true` before it acts (the notification is one change on one node; only the heartbeats say what is firing now). One alarm is one conversation, so copies pending when a seat's turn starts are one turn. With `notification_coalesce_window_seconds` at its default `0`, one fleet-wide condition raised by every data node costs each granted seat two turns (the first copy's, then one for copies that arrived during it); a window of ten seconds, the alarm interval, makes it one. Nothing holds a transition back, so an alarm that fires and clears more slowly than a turn runs wakes every granted seat once per fire and once per clear while it flaps. A seat may look and do nothing. See [Alarm wakes](../concepts/event-system.md#alarm-wakes) for how a transition reaches the seats, and why a node that dies mid-alarm loses at most a notification, never the state `fleet_health` reads.
+**A granted seat is also woken by the alarms.** Each time an alarm fires or clears on a node, or a node's first evaluation since start finds one firing, every agent seat whose role carries `health_tools` is notified once, with the alarm, the node it stands on or the model or tool server it is about, what was measured and the table's remedy, and is sent to `fleet_health` with `firing: true` before it acts (the notification is one change, as one node saw it; `fleet_health` says what is firing now). One alarm is one conversation, so copies pending when a seat's turn starts are one turn. With `notification_coalesce_window_seconds` at its default `0`, one fleet-wide condition raised by every data node costs each granted seat two turns (the first copy's, then one for copies that arrived during it); a window of ten seconds, the alarm interval, makes it one. Nothing holds a transition back, so an alarm that fires and clears more slowly than a turn runs wakes every granted seat once per fire and once per clear while it flaps. A seat may look and do nothing. See [Alarm wakes](../concepts/event-system.md#alarm-wakes) for how a transition reaches the seats, and why a node that dies mid-alarm loses at most a notification, never the state `fleet_health` reads.
 
 ## How a node that fell behind catches up
 

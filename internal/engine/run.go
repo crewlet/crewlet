@@ -2623,6 +2623,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// Where this node can start a box, probed now and kept: what its status
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)
+	e.tryKeptLogins(ctx)
 	e.startHostLogins(ctx)
 	// Every sign-in's plan, read with no model call, so no call is a probe.
 	e.startPlanReads(ctx)

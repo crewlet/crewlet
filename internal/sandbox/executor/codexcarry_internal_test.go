@@ -15,6 +15,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -758,15 +759,27 @@ func TestACodexSessionIsRenewedToTheRunsInstructionsBeforeItIsResumed(t *testing
 	}
 }
 
-// WHAT A RESUME REPLAYS IS KNOWN OF 0.171.0 ALONE, though a newer Codex continues
-// its sessions.
+// WHAT CODEX'S SESSION SAYS IS READ OF THE FLOOR AND EVERY LATER RELEASE, one rule for
+// its count, its newest summary and how a resume replays it, so a release that comes
+// out leaves none unread; of an older one, and one that names none, nothing is.
 //
-// Mutation: answer for any release the rule continues, and it goes red.
-func TestACodexResumeIsReadOnlyOnTheReleaseItWasReadOn(t *testing.T) {
+// Mutation: answer for the floor alone, or for any release, and it goes red.
+func TestACodexSessionIsReadFromItsFloorOn(t *testing.T) {
 	t.Parallel()
-	for release, want := range map[string]bool{"0.171.0": true, "0.172.0": false, "0.170.0": false, "": false} {
+	for release, want := range map[string]bool{codexCarryRelease: true, "0.172.0": true, "0.180.0": true, "1.0.0": true,
+		"0.170.9": false, "0.172.0-rc.2": false, "nightly": false, "": false} {
 		if got := (Codex{}).resumeRead(release); got != want {
 			t.Errorf("resumeRead(%q) = %v, want %v", release, got, want)
+		}
+		if why := codexSummaryWhy(release); (why == "") != want {
+			t.Errorf("a summary by %q is not read for %q, want it read: %v", release, why, want)
+		}
+		if got := (Codex{}).recordSummary(sandbox.MainThreadAsk{Release: release, Summary: true}); got != want {
+			t.Errorf("the receipts' walk reads a summary by %q: %v, want %v", release, got, want)
+		}
+		read := codexMetered(t, codexRolloutFixture(t), release)
+		if counted := read.count != nil && read.count.Mark != sandbox.CountRelease; counted != want {
+			t.Errorf("a session by %q counts as %+v, want it counted: %v", release, read.count, want)
 		}
 	}
 }

@@ -84,7 +84,10 @@ func (s *suite) runNegativePaths(t *testing.T) {
 		// event a byte past is published there.
 		q := s.start(ctx, t)
 		limit := queue.MaxPayloadBytes - queue.EventFraming
-		if err := q.Publish(ctx, "crewlet.events.framing", eventOfSize(t, limit)); err != nil {
+		// A DEADLINE OF ITS OWN: see the keep at the ceiling (deadletter.go).
+		publishing, endPublishing := context.WithTimeout(ctx, keepFor)
+		defer endPublishing()
+		if err := q.Publish(publishing, "crewlet.events.framing", eventOfSize(t, limit)); err != nil {
 			t.Fatalf("an event of %d bytes, at the ceiling less the framing, was refused: %v", limit, err)
 		}
 		err := q.Publish(ctx, "crewlet.events.framing", eventOfSize(t, limit+1))

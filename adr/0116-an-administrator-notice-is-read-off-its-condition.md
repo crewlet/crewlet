@@ -9,6 +9,8 @@
   - `internal/notice.TestTheBackupAlarmIsTheAdvisorsFinding`
   - `internal/notice.TestOnlyAnOwnersBlockingFindingIsANotice`
   - `internal/api/queries.TestTheAdvisorNoticesTheFleetsAlarms`
+  - `internal/notice.TestAnAlarmAboutAModelOrAToolServerIsThatOnesNotice`
+  - `internal/coord.TestEveryNodeTellsOneAccountOfAnAlarm`
 - **Cost-when-tried:** not tried here. Before this record an alarm reached a person only as a count in the dashboard's sidebar, and a seat only where its role carried `health_tools`; a live company ran a week with its backup alarm standing and nobody told, because no seat held that grant.
 - **Tag-status:** unreleased
 
@@ -25,9 +27,12 @@ path of its own:
 - **An alarm that has stood.** Every node's heartbeat already carries each
   alarm firing there and when it was raised, and a restart keeps that instant
   (ADR-0095). An alarm kind whose earliest raise on any live node is at least
-  the deferral grace old is one notice naming every node it stands on. The
-  threshold is borrowed (ADR-0015): the deferral grace is where the engine
-  itself stops waiting for a condition to clear on its own.
+  the deferral grace old is one notice naming every node it stands on. An
+  alarm about one model or tool server is one notice for each, under its name
+  and on no node: every data node judges them all, a moment apart, and says so
+  on its status record, and the earliest raise is the notice's, whichever node
+  is asked. The threshold is borrowed (ADR-0015): the deferral grace is where
+  the engine itself stops waiting for a condition to clear on its own.
 - **A finding that blocks the company and is the owner's to fix.** A finding
   the engine is handling never reaches the owner as a to-do (ADR-0115).
 

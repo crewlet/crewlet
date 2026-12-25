@@ -493,3 +493,52 @@ func refusals(rec *metrics.Recorder) map[string]uint64 {
 	}
 	return out
 }
+
+// ONLY A NODE GATE GOES PAST A FLOOR OF A LATER GENERATION: a peer that re-anchored past this
+// node and is gone leaves one for good, and the gate is what ends the wait on it. A floor of
+// this node's own generation, one that can't be read and what the log itself lost refuse the
+// gate as they do every write.
+//
+// Mutations: let every write past it; refuse the gate over it; let the gate past any floor;
+// ask it before the log; name no way out.
+func TestOnlyANodeGateGoesPastAFloorAhead(t *testing.T) {
+	t.Parallel()
+	ahead := fmt.Errorf("%w: at 2, and this node is on 1", statelog.ErrFloorAhead)
+	whole := statelog.LogEnds{First: 1, Last: 9}
+	for name, tc := range map[string]struct {
+		reads       zeroReads
+		gate, write statelog.Reason
+	}{
+		"a floor ahead":      {reads: zeroReads{floorErr: ahead, ends: whole}, write: statelog.ReasonFloorUnknown},
+		"and the trim's too": {zeroReads{floorErr: ahead, ends: statelog.LogEnds{First: 5, Last: 9}}, statelog.ReasonBelowFloor, statelog.ReasonBelowFloor},
+		"its own generation's": {zeroReads{floor: 5, ends: whole}, statelog.ReasonBehind,
+			statelog.ReasonBehind},
+		"one that can't be read": {zeroReads{floorErr: errors.New("unreadable"), ends: whole}, statelog.ReasonFloorUnknown,
+			statelog.ReasonFloorUnknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarnessFor(t, smallGatingDomain{})
+			h.applier.auto = true
+			fence := tc.reads.fence(standingAt(statelog.Position{Stream: probeStream, Generation: 1}))
+			h.fence.zero = &fence
+			_, err := h.gate("node-b", "op-gate", "x", evictionRecord)
+			requireReason(t, "the gate", err, tc.gate)
+			_, err = h.write(probeSubject("a"), "op-write", "x")
+			requireReason(t, "the write", err, tc.write)
+			if tc.write == statelog.ReasonFloorUnknown && errors.Is(tc.reads.floorErr, statelog.ErrFloorAhead) &&
+				!strings.Contains(fmt.Sprint(err), "evict <node> -confirm <node>`), then run `crewlet retention reanchor -stream "+probeStream) {
+				t.Errorf("the write is refused %v, want the eviction and the reanchor that end it", err)
+			}
+		})
+	}
+}
+
+// requireReason holds what's err to an Unavailable naming want, or to nil where want is empty.
+func requireReason(t *testing.T, what string, err error, want statelog.Reason) {
+	t.Helper()
+	var refusal *statelog.Unavailable
+	if want == "" && err != nil || want != "" && (!errors.As(err, &refusal) || refusal.Reason != want) {
+		t.Errorf("%s is answered %v, want %q", what, err, want)
+	}
+}

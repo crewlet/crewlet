@@ -1,6 +1,7 @@
 package wiretest
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -105,22 +106,46 @@ func (s *Server) serve(w http.ResponseWriter, body []byte, read func([]byte) (Re
 		return
 	}
 	out := write(req, asks.Stream, reply)
+	if reply.Broken {
+		breakOff(w, out)
+	}
 	if out.document != nil {
 		writeJSON(w, http.StatusOK, out.document)
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	for _, e := range out.events {
-		data, err := json.Marshal(e.data)
-		if err != nil {
-			panic(fmt.Sprintf("wiretest: a reply that is no JSON: %v", err))
-		}
-		if e.name != "" {
-			_, _ = fmt.Fprintf(w, "event: %s\n", e.name)
-		}
-		_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+		writeEvent(w, e)
 	}
 	_, _ = io.WriteString(w, out.done)
+}
+
+func writeEvent(w io.Writer, e event) {
+	data, err := json.Marshal(e.data)
+	if err != nil {
+		panic(fmt.Sprintf("wiretest: a reply that is no JSON: %v", err))
+	}
+	if e.name != "" {
+		_, _ = fmt.Fprintf(w, "event: %s\n", e.name)
+	}
+	_, _ = fmt.Fprintf(w, "data: %s\n\n", data)
+}
+
+// breakOff sends out's first event, or a document's head, and drops the connection
+// ([Reply.Broken]). It does not return. EVERY API'S STREAM HAS ITS COUNT PAST ITS
+// FIRST EVENT, and the event is whole: half a one is a broken provider to a client,
+// which then does not ask again.
+func breakOff(w http.ResponseWriter, out written) {
+	contentType, begun := "application/json", []byte("{")
+	if len(out.events) > 0 {
+		var first bytes.Buffer
+		writeEvent(&first, out.events[0])
+		contentType, begun = "text/event-stream", first.Bytes()
+	}
+	w.Header().Set("Content-Type", contentType)
+	_, _ = w.Write(begun)
+	_ = http.NewResponseController(w).Flush()
+	panic(http.ErrAbortHandler)
 }
 
 // words is a text an API writes as a string or as a list of parts, joined.
@@ -545,11 +570,18 @@ func writeGemini(req Request, stream bool, reply Reply) written {
 	if len(parts) == 0 {
 		parts = []object{{"text": reply.Text}}
 	}
-	out := object{"candidates": []object{{"content": object{"role": "model", "parts": parts}, "finishReason": "STOP",
-		"index": 0}}, "modelVersion": req.Model, "usageMetadata": object{"promptTokenCount": reply.In,
-		"candidatesTokenCount": reply.Out, "totalTokenCount": reply.In + reply.Out}}
-	if !stream {
-		return written{document: out}
+	usage := object{"promptTokenCount": reply.In, "candidatesTokenCount": reply.Out, "totalTokenCount": reply.In + reply.Out}
+	chunk := func(parts []object, end object) object {
+		candidate := object{"content": object{"role": "model", "parts": parts}, "index": 0}
+		out := object{"candidates": []object{candidate}, "modelVersion": req.Model}
+		if end != nil {
+			candidate["finishReason"], out["usageMetadata"] = "STOP", end
+		}
+		return out
 	}
-	return written{events: []event{{data: out}}}
+	if !stream {
+		return written{document: chunk(parts, usage)}
+	}
+	// A stream's count and its end come in its last event, as the vendor sends them.
+	return written{events: []event{{data: chunk(parts, nil)}, {data: chunk([]object{{"text": ""}}, usage)}}}
 }
