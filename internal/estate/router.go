@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/rendezvous"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -1463,7 +1464,7 @@ func (r *Router) ask(ctx context.Context, node, owner, subject string, req reque
 		}
 		sent := r.now()
 		replies, err := r.queue.Ask(attempt, subject, sealed, 1)
-		if err != nil {
+		if err != nil && !errors.Is(err, queue.ErrNobodyServes) {
 			// THE ASK COULD NOT BE MADE AT ALL: a queue that is not live,
 			// a request over the size limit.
 			return unsent(node, owner, followed, err)

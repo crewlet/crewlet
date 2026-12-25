@@ -682,8 +682,8 @@ func (f *FleetBroker) askOrder(live map[string]presentNode, skip string) (local 
 type asked int
 
 const (
-	// askNotSent is a request that never left this node: nobody can have
-	// acted on it.
+	// askNotSent is a request that never left this node, or that its broker
+	// had nobody to hand to: nobody can have acted on it.
 	askNotSent asked = iota
 	// askSilent is a request sent that nobody answered before the wait ran
 	// out: the member may have acted on it.
@@ -727,6 +727,9 @@ func (f *FleetBroker) ask(ctx context.Context, member askedMember, req brokerReq
 			return unsentAsk(member, followed, err)
 		}
 		replies, err := f.e.backends.Queue.Ask(ctx, fleetBrokerSubject(member.node), body, 1)
+		if errors.Is(err, queue.ErrNobodyServes) {
+			err = errors.New("nobody there takes requests now") // A person reads it.
+		}
 		if err != nil {
 			return unsentAsk(member, followed, fmt.Errorf("engine: ask %s: %w", member.node, err))
 		}

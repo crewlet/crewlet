@@ -19,6 +19,7 @@ import (
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/nodestart"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -775,7 +776,7 @@ func TestAFailedNodeTakesOrdersForAsLongAsItAnswersForItself(t *testing.T) {
 		t.Cleanup(func() { _ = asks.Stop(context.WithoutCancel(t.Context())) })
 		taken := func() int {
 			answers, err := asks.Ask(t.Context(), nodeOrderSubject("node-a"), []byte("no order"), 1)
-			if err != nil {
+			if err != nil && !errors.Is(err, queue.ErrNobodyServes) {
 				t.Error(err)
 			}
 			return len(answers)

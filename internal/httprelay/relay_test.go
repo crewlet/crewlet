@@ -1882,9 +1882,9 @@ func TestAHolderThatStopsAnsweringCutsTheResponse(t *testing.T) {
 }
 
 // AN OPEN NOT ANSWERED IS SENT AGAIN NO SOONER THAN ITS ROUND TRIP, however it
-// came back: at once with nothing from a node nobody serves (its holder gone, as
-// both queue backends answer a subject nobody serves), with replies that do not
-// open, or refused by the broker. So Forward answers [Unanswered] once
+// came back: at once from a node nobody serves (its holder gone,
+// [queue.ErrNobodyServes]), with replies that do not open, or refused by the
+// broker. So Forward answers [Unanswered] once
 // [openTries] × [openWait] have passed, with the broker's reason or one naming
 // that span, then true; its CLOSE, sent once, waits for nothing past its ask,
 // and nothing is written. IN A BUBBLE, on its clock, the relay's: each instant
@@ -1901,7 +1901,7 @@ func TestAnUnansweredOpenWaitsOutItsRoundTrip(t *testing.T) {
 		entry entryCase
 		why   string
 	}{
-		{name: "a node nobody serves", why: spent},
+		{name: "a node nobody serves", why: "no process of holder takes requests now"},
 		{name: "a node whose replies do not open", entry: entryCase{answer: forAnotherRequest}, why: spent},
 		{name: "a broker that refuses", entry: entryCase{refusing: true},
 			why: "the broker refused the open: " + queue.ErrUnavailable.Error()},
@@ -2009,6 +2009,7 @@ func TestWhatAnOpenWaitsForEndsItsTriesAtOnce(t *testing.T) {
 func TestAnOpenWhoseCallerStopsWaitingIsSentNoMoreButAnswered(t *testing.T) {
 	t.Parallel()
 	gaveUp := "the holder answered no open before this node stopped waiting"
+	nobody := "no process of holder takes requests now"
 	servesAll := func(_ int, q openRequest) openReply { return openReply{Request: q.ID, Verdict: Serve} }
 	for _, c := range []struct {
 		name    string
@@ -2019,13 +2020,13 @@ func TestAnOpenWhoseCallerStopsWaitingIsSentNoMoreButAnswered(t *testing.T) {
 		took    time.Duration
 	}{
 		{name: "nobody serving, given up while a try waits out its round trip",
-			entry: entryCase{giveUpAt: openWait / 2}, outcome: Unanswered, why: gaveUp,
+			entry: entryCase{giveUpAt: openWait / 2}, outcome: Unanswered, why: nobody,
 			sent: []sent{{0, kindOpen}, {openWait / 2, kindClose}}, took: openWait / 2},
 		{name: "nobody serving, given up in the last try", entry: entryCase{giveUpAt: 2*openWait + openWait/2},
-			outcome: Unanswered, why: gaveUp, sent: []sent{{0, kindOpen}, {openWait, kindOpen},
+			outcome: Unanswered, why: nobody, sent: []sent{{0, kindOpen}, {openWait, kindOpen},
 				{2 * openWait, kindOpen}, {2*openWait + openWait/2, kindClose}}, took: 2*openWait + openWait/2},
 		{name: "nobody serving, given up before it began", entry: entryCase{gaveUp: true},
-			outcome: Unanswered, why: gaveUp, sent: []sent{{0, kindOpen}, {0, kindClose}}},
+			outcome: Unanswered, why: nobody, sent: []sent{{0, kindOpen}, {0, kindClose}}},
 		{name: "a broker that refuses, given up before it began", entry: entryCase{refusing: true, gaveUp: true},
 			outcome: Unanswered, why: "the broker refused the open: " + queue.ErrUnavailable.Error(),
 			sent: []sent{{0, kindOpen}, {0, kindClose}}},
