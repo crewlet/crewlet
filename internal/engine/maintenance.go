@@ -56,11 +56,6 @@ func (e *Engine) startMaintenance(ctx context.Context) {
 		return
 	}
 	e.maintenance.Store(w)
-	// NOW TOO, the first sweep being an interval away: the engine's own phases
-	// sign in by a login that waits. A stuck one costs a second.
-	if err := e.retryKeptLogins(ctx); err != nil {
-		log.WarnContext(ctx, "maintenance_kept_logins_untried", "error", err.Error())
-	}
 	// Detached like the node's other loops, so its lifetime matches theirs
 	// rather than ending at SIGTERM.
 	w.Start(context.WithoutCancel(ctx))
@@ -192,6 +187,15 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		jobs = append(jobs, e.mailboxes.Jobs()...)
 	}
 	return jobs
+}
+
+// tryKeptLogins tries them as the node starts, the first sweep being an interval away, and
+// BEFORE ANYTHING OF THE NODE SIGNS IN: the sign-ins' check, their plans' reads and the
+// engine's own phases would use the login a refresh spent. A stuck one costs a second.
+func (e *Engine) tryKeptLogins(ctx context.Context) {
+	if err := e.retryKeptLogins(ctx); err != nil {
+		log.WarnContext(ctx, "maintenance_kept_logins_untried", "error", err.Error())
+	}
 }
 
 // retryKeptLogins tries the logins kept under the box root of the company this node runs, or

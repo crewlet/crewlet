@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"go/ast"
 	"os"
 	"path/filepath"
 	"slices"
@@ -77,4 +78,36 @@ roles:
 		t.Fatal(err)
 	}
 	gone("after a sweep,")
+}
+
+// WHAT WAITS IS TRIED BEFORE THE NODE SIGNS IN: the first check of its sign-ins and the first
+// read of their plans would use the login a refresh spent.
+//
+// Read from the source: both run on loops of their own, so an order that is wrong shows in a
+// run only by luck.
+//
+// Mutation: try them after either is started.
+func TestAKeptLoginIsTriedBeforeTheNodeSignsIn(t *testing.T) {
+	t.Parallel()
+	var calls []string
+	for _, file := range enginePackage(t) {
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "New" {
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if call, ok := n.(*ast.CallExpr); ok {
+						if f, ok := call.Fun.(*ast.SelectorExpr); ok {
+							calls = append(calls, f.Sel.Name)
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+	tried := slices.Index(calls, "tryKeptLogins")
+	for _, after := range []string{"startHostLogins", "startPlanReads"} {
+		if at := slices.Index(calls, after); tried < 0 || at < tried {
+			t.Errorf("the node's start calls %s at %d and tryKeptLogins at %d, want the kept logins tried first", after, at, tried)
+		}
+	}
 }
