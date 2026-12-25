@@ -172,7 +172,7 @@ export function SignIn() {
     >
       {stillOpen && (
         <Callout variant="warning" title="Signed out in this browser">
-          Your session couldn’t be ended everywhere. Sign in again and use Sign out everywhere.
+          Your session may still be open. Sign in again and use Sign out everywhere.
         </Callout>
       )}
       {read && current === null && (
