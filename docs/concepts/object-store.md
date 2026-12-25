@@ -324,9 +324,9 @@ A store that answers no time of its own has the pass delete and abandon nothing,
 
 ### What a build cannot see
 
-A collection reads the tables **its own build** declares, and a newer build can add a domain whose rows name objects. So before judging anything it asks whether an unreadable row may name a file, and **deletes nothing while one may**, reporting why on the pass:
+A collection reads the tables **its own build** declares, and another build can run a domain whose rows name objects. So before judging anything it asks whether an unreadable row may name a file, and **deletes nothing while one may**, reporting why on the pass:
 
-- **A data node the fleet counts runs a state log this build does not**: a newer build, part way through a rolling upgrade. Counted as the log trim counts a log's readers: a merely offline node holds collection back, an operator-evicted one does not. Collection resumes once every data node runs a build that knows every log, so a rollout finishing within the day's grace costs nothing.
+- **A data node the fleet counts runs a state log this build does not**: another build, part way through a rolling upgrade, and the log is one it added or one retired since. Counted as the log trim counts a log's readers: a merely offline node holds collection back, an operator-evicted one does not. Collection resumes once every data node runs the same build, so a rollout finishing within the day's grace costs nothing.
 - **This node's own copy of the estate was migrated by a newer build**: the node was rolled back. The migration runner steps over a version this build does not carry, so the node boots but cannot read the tables that version made, and its own row names only the logs it runs now; on a one-data-node fleet its copy is the only witness. Collection resumes when a build carrying those versions runs on it again, or after you restore a [backup](../guides/backup.md) this build took.
 
 An answer the node cannot get (coordination store unreachable, its copy of the estate not open) is a failed pass, retried, never one that went ahead. A final pass of [`crewlet objects migrate`](#moving-the-files-to-a-bucket) asks the same question and refuses on the same answer.
