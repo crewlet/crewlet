@@ -381,7 +381,16 @@ func (n *fleetNode) build() {
 	rows, err := chatlet.NewRows(n.estate.Reader(), spec)
 	w.must(err)
 	fence := chatlet.NewFence(n.estate.Reader(), n.id)
-	fence.Floor = func(context.Context, uint32) (uint64, error) { return 0, nil }
+	fence.Floor = func(_ context.Context, gen uint32) (uint64, error) {
+		// EVERY NODE'S TRIM publishes one at its own generation, and internal/engine's floorFor
+		// compares none with rows of the one before.
+		for id, at := range w.register {
+			if at.gen > gen && sameLog(at.created, n.runner.StreamCreatedAt()) {
+				return 0, fmt.Errorf("%w: %s published it at %d and this node is on %d", statelog.ErrFloorAhead, id, at.gen, gen)
+			}
+		}
+		return 0, nil
+	}
 	fence.Ends = func(ctx context.Context) (statelog.LogEnds, error) {
 		first, last, err := w.log.Bounds(ctx)
 		return statelog.LogEnds{First: first, Last: last}, err

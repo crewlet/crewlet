@@ -1671,6 +1671,12 @@ func (p *Publisher) checkTruncated(req Request) error {
 // attempt's fence 0 is next, so nothing is asked here.
 func (p *Publisher) clearForZero(ctx context.Context, req Request, cursor Position) error {
 	fenced := p.fence.ClearForZero(ctx, cursor)
+	if req.NodeGate && errors.Is(fenced, ErrFloorAhead) {
+		// A PEER THAT RE-ANCHORED PAST THIS NODE leaves such a floor, for good where it is
+		// gone, and this gate is what ends the wait on it. It stands whatever a trimmed
+		// earlier one said, and the log's own ends have cleared it.
+		fenced = nil
+	}
 	if fenced == nil {
 		return nil
 	}

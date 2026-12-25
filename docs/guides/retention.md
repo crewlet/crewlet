@@ -434,7 +434,9 @@ for the slower of the two. The refusal names its reason, as reads do:
   make the write meanwhile.
 - `floor_unknown` when this domain's floor or the log could not be read. An
   unknown bound refuses rather than guessing, and only for the domain whose
-  bound it is.
+  bound it is. A floor that a peer published after it re-anchored the log past
+  this node refuses too, for everything but an eviction or a readmission: it
+  can't be compared with this node's rows.
 - `evicted` for a node the fleet has removed.
 - `wrong_stream` when the node's own checkpoint is past the log's end (judged on
   where the node's applier stands, not the state the write decided from, because
@@ -694,7 +696,7 @@ crewlet retention evict node-4 -confirm node-4
 crewlet retention reanchor -stream CREWLET_TRACKER_LOG
 ```
 
-1. **Evict the peer**, from any remaining node. The eviction is the one write a node the peer re-anchored past still makes, so it lands even though that node refuses everything else. The command reports the stranded logs as `pending`, because the node's applier is stopped and applies the record only after step 2. It is refused as `evicted` where that log already held an eviction of the node you run it on from before the peer's move, since no node would apply the record: run it on another remaining node.
+1. **Evict the peer**, from any remaining node. The eviction is the one write a node the peer re-anchored past still makes, so it lands even though that node refuses everything else. The command reports the stranded logs as `pending`, because the node's applier is stopped and applies the record only after step 2. It is refused as `evicted` where that log already held an eviction of the node you run it on from before the peer's move, since no node would apply the record: run it on another remaining node. It is refused as `below_floor` where the trim has removed records this node never read, since an eviction of this node can be among them: run it on a node that is further along.
 2. From then on an evicted node's position row, and any trim floor it published, counts toward neither the generation the fleet is on nor the reanchor guards. Every data node reads the peer's standing off the log itself (a stranded node's applier never reaches the eviction record), so the nodes stop asking for a donor at the peer's generation. **An eviction lets a node go past the peer only while the peer is as it was when you evicted it.** If it went on since (it consumed or wrote a record, re-anchored, or somebody readmitted it), it may have told somebody that a write is `applied`. So it counts again for the reanchor, which names it and says that its eviction doesn't let this node past. If its rows go on, readmit it and adopt them. If it's to go for good, stop it and evict it again, without the earlier `-op-id`.
 3. **Re-anchor the most caught-up remaining node.** `reanchor` names the `abandoned` case: the log is the one these rows are keyed to and still holds everything they are missing, but it continues in a generation only the evicted peer held. The reanchor opens the generation **after** the peer's (its number was used, and its record holds that generation's subject) and follows the log from this node's own checkpoint. Every record written in the generation it skips is **void**: consumed, applied into no row, because it was decided from rows nobody holds. Records other nodes wrote in this node's own generation before learning of the peer's move are kept.
 4. Every other node then adopts from the re-anchored one, as above. Until then a node that needs a snapshot takes none: where the evicted peer published a trim floor at its generation, every copy from before the reanchor is refused before it is transferred.

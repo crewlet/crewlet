@@ -1606,6 +1606,9 @@ func (e *floorAheadError) Error() string {
 		"against the floor", e.domain, e.floor, e.node)
 }
 
+// Unwrap says which fault it is to the write fence ([statelog.ZeroFence]).
+func (e *floorAheadError) Unwrap() error { return statelog.ErrFloorAhead }
+
 // logEndsOf is a domain log's two ends as the write fences read them beside
 // [stateLog.trimFloor]. The first end may only raise the floor (a stale answer
 // is lower than the truth, [statelog.Health.FirstSeq]); it tells a node below
