@@ -1,10 +1,12 @@
 package jetstreamtest
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -46,11 +48,71 @@ type forwarder struct {
 	emptied chan struct{}
 	// pipes are the two directions of every connection carried ([Cluster.Hold]).
 	pipes map[*pipe]struct{}
+
+	// sending and receiving are the two ways through this forwarder: what from
+	// writes to to, and what it reads back.
+	sending, receiving way
+}
+
+// way is one direction of a forwarder's connections, which may lose what it
+// carries ([Cluster.Lose]).
+type way struct {
+	mu     sync.Mutex
+	losing bool
+	lost   bytes.Buffer
+}
+
+// wayTo writes to a connection what its way does not lose.
+type wayTo struct {
+	*way
+	conn net.Conn
+}
+
+func (w wayTo) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	if w.losing {
+		defer w.mu.Unlock()
+		return w.lost.Write(p)
+	}
+	// Unlocked: a peer slow to read one connection holds up no other.
+	w.mu.Unlock()
+	return w.conn.Write(p)
+}
+
+// heal has w carry again what it is given.
+func (w *way) heal() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.losing = false
+	w.lost.Reset()
+}
+
+// Lose has every byte member from sends member to vanish from now on, the routes
+// between them left up, and answers whether one lost so far holds what: a member that
+// dies with requests on the wire, which neither end hears of. [Cluster.Partition]
+// ends it, and so does [Cluster.Reconnect].
+func (c *Cluster) Lose(t *testing.T, from, to int) (lost func(what string) bool) {
+	t.Helper()
+	ways := []*way{&c.forwarderOf(t, from, to).sending, &c.forwarderOf(t, to, from).receiving}
+	for _, w := range ways {
+		w.mu.Lock()
+		w.losing = true
+		w.mu.Unlock()
+	}
+	t.Logf("losing what member %d sends member %d", from, to)
+	return func(what string) bool {
+		return slices.ContainsFunc(ways, func(w *way) bool {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return bytes.Contains(w.lost.Bytes(), []byte(what))
+		})
+	}
 }
 
 // pipe carries one direction of a connection: what member from sends.
 type pipe struct {
 	from int
+	way  *way
 	// other is the connection's other direction, and ended closed once this one is
 	// through.
 	other *pipe
@@ -116,6 +178,23 @@ func (c *Cluster) Heal(t *testing.T, i int) {
 		}
 	}
 	t.Logf("healed member %d", i)
+}
+
+// Reconnect breaks the routes between members a and b and lets them form again at once,
+// which also ends a [Cluster.Lose] between the two: the link that breaks for a moment,
+// with both members up and every other route standing.
+func (c *Cluster) Reconnect(t *testing.T, a, b int) {
+	t.Helper()
+	between := []*forwarder{c.forwarderOf(t, a, b), c.forwarderOf(t, b, a)}
+	for _, f := range between {
+		f.stop()
+	}
+	for _, f := range between {
+		if err := f.start(t.Context()); err != nil {
+			t.Fatalf("reconnect %d->%d: %v", f.from, f.to, err)
+		}
+	}
+	t.Logf("broke the link between members %d and %d, and let it form again", a, b)
 }
 
 // drainBound is how long [Cluster.drain] waits for a forwarder's connections
@@ -237,6 +316,8 @@ func (f *forwarder) start(ctx context.Context) error {
 	f.closed = false
 	f.live = map[net.Conn]struct{}{}
 	f.carried = 0
+	f.sending.heal()
+	f.receiving.heal()
 	served := make(chan struct{})
 	f.served = served
 	f.mu.Unlock()
@@ -332,7 +413,8 @@ func (f *forwarder) track(in, out net.Conn) {
 // proxy copies a carried connection both ways until either side ends, which
 // closes both, and then counts it ended.
 func (f *forwarder) proxy(in, out net.Conn) {
-	there, back := &pipe{from: f.from, ended: make(chan struct{})}, &pipe{from: f.to, ended: make(chan struct{})}
+	there := &pipe{from: f.from, way: &f.sending, ended: make(chan struct{})}
+	back := &pipe{from: f.to, way: &f.receiving, ended: make(chan struct{})}
 	there.other, back.other = back, there
 	f.mu.Lock()
 	if f.pipes == nil {
@@ -373,11 +455,11 @@ func (f *forwarder) settle() {
 	}
 }
 
-// carry copies src to dst until either ends, then closes both: once what the other
-// direction holds back is through, since what is on its way arrives though its sender is
-// gone.
+// carry copies src to dst by the pipe's way until either ends, then closes both: once what
+// the other direction holds back is through, since what is on its way arrives though its
+// sender is gone.
 func (p *pipe) carry(dst, src net.Conn) {
-	_, _ = io.Copy(gated{dst, p}, src)
+	_, _ = io.Copy(gated{wayTo{p.way, dst}, p}, src)
 	close(p.ended)
 	if p.other.gate() != nil {
 		<-p.other.ended
@@ -393,15 +475,15 @@ func (p *pipe) gate() <-chan struct{} {
 	return p.held
 }
 
-// gated writes to a connection what its pipe lets through.
+// gated writes what its pipe lets through.
 type gated struct {
-	net.Conn
-	p *pipe
+	to wayTo
+	p  *pipe
 }
 
 func (g gated) Write(b []byte) (int, error) {
 	if held := g.p.gate(); held != nil {
 		<-held
 	}
-	return g.Conn.Write(b)
+	return g.to.Write(b)
 }

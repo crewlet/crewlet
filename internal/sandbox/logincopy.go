@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -180,14 +181,18 @@ func (l boxLayout) copiesToDrop(ctx context.Context, home *os.Root, places map[s
 		if theirs(c.err) {
 			c = boxCopy{nowhere: true}
 		}
-		switch b := c.beside; {
-		case c.moved:
+		if c.moved {
 			left[rel] = c.at
-		case b == nil:
-		case l.known(ctx, home, *b, rec, c):
-			left[rel] = b.at
-		case !stepped:
-			return nil, nil, l.keeps(rel, *b)
+		} else if b := c.beside; b != nil {
+			same, err := l.known(ctx, home, *b, rec, c)
+			switch {
+			case err != nil:
+				return nil, nil, err
+			case same:
+				left[rel] = b.at
+			case !stepped:
+				return nil, nil, l.keeps(rel, *b)
+			}
 		}
 		held[rel] = c
 	}
@@ -196,29 +201,32 @@ func (l boxLayout) copiesToDrop(ctx context.Context, home *os.Root, places map[s
 
 // known reports whether f, where a login lay before by its record rec, is a copy whose
 // going loses nothing: of what the box was given, of c, the box's copy at the path, or of
-// the shared login as it is now, for which one that cannot be read counts as none. THE
+// the shared login as it is now, for which one that cannot be read counts as none. AN
+// ERROR IS NO ANSWER, its lock held by another writer or the launch over: whoever asks
+// again may get one, so nothing is settled by it. THE
 // PATH'S OWN FILE BY ANOTHER NAME IS NO COPY: a hard link, or another spelling where the
 // file system ignores case, by which the login in use would go.
-func (l boxLayout) known(ctx context.Context, home *os.Root, f loginFile, rec seededCredential, c boxCopy) bool {
+func (l boxLayout) known(ctx context.Context, home *os.Root, f loginFile, rec seededCredential, c boxCopy) (bool, error) {
 	if f.err != nil || oneFile(home, f.at, c.at) {
-		return false
+		return false, nil
 	}
 	digest := seedDigest(rec.Rule, f.content)
 	switch {
 	case digest == "":
-		return false
+		return false, nil
 	case digest == rec.Seed, !c.moved && c.err == nil && c.present && digest == seedDigest(rec.Rule, c.content):
-		return true
+		return true, nil
 	}
 	dir, name := filepath.Split(rec.Source)
 	unlock, err := hostbox.LockCredentials(ctx, filepath.Clean(dir))
 	if err != nil {
-		return false
+		return false, fmt.Errorf("sandbox: asking whether what lies at %s in box %s, where its login lay before, is a "+
+			"copy of the shared login: %w", f.at, l.id, err)
 	}
 	defer unlock()
 	shared, err := hostbox.ReadCredentials(filepath.Clean(dir), []string{name})
 	content, present := shared[name]
-	return err == nil && present && digest == seedDigest(rec.Rule, content)
+	return err == nil && present && digest == seedDigest(rec.Rule, content), nil
 }
 
 // oneFile reports whether a and b, places in a box's home, are names of one file.
@@ -306,14 +314,28 @@ func (l boxLayout) leftLogins() (leftLogins, error) {
 	return left, nil
 }
 
-// unmarked is an error where the box is marked.
+// errMarkedBox is a box not to be kept or continued in, for good: marked so
+// ([leftLogins]), or one whose own files refuse its login's removal ([refusedLogin]).
+var errMarkedBox = errors.New("sandbox: the box is not to be kept or continued in")
+
+// refusedLogin is err, what taking a login out of a box at rest came to, as [errMarkedBox]
+// where the box's own files refuse it: nothing runs there before a next turn's take, which
+// would be refused alike.
+func refusedLogin(err error) error {
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("%w: %w", errMarkedBox, err)
+	}
+	return err
+}
+
+// unmarked is [errMarkedBox] where the box is marked.
 func (l boxLayout) unmarked() error {
 	left, err := l.leftLogins()
 	if err != nil {
 		return err
 	}
 	if len(left) > 0 {
-		return fmt.Errorf("sandbox: box %s is not kept or continued in, for what may be a login at %s, where its own lay before",
+		return fmt.Errorf("%w: box %s, for what may be a login at %s, where its own lay before", errMarkedBox,
 			l.id, strings.Join(slices.Sorted(maps.Keys(left)), ", "))
 	}
 	return nil

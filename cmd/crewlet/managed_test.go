@@ -168,7 +168,7 @@ func TestABootstrapSeedIsNeitherImportedNorRunOnAManagedDeployment(t *testing.T)
 		}
 		// THE DEFAULT, standing where the working directory's would.
 		*cfg.company = path
-		boot, seed, err := cfg.loadForRun(t.Context(), flags, "")
+		boot, seed, err := cfg.loadForRun(t.Context(), flags, "", storeAt(*cfg.bootstrap))
 		if err != nil {
 			t.Fatalf("a managed node refused a -company file it ignores: %v", err)
 		}

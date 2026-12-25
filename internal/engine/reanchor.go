@@ -297,8 +297,9 @@ func (e *Engine) reanchorInputs(ctx context.Context,
 		case which == statelog.ReanchorRecreated && !in.KeyedTo.IsZero():
 			name := running.domain.Name()
 			gone, floorErr := readFloorsOf(ctx, s.fleet, []string{name}).removed(name, stats.CreatedAt, stats.LastSeq)
-			in.LacksUnread = stats.FirstSeq > 1 && floorErr != nil
-			in.Lacks = lacksRemoved(running.domain, checkpoint.At, checkpoint.KeyedTo, stats, gone.Below, time.Now())
+			in.LacksUnread = stats.FirstSeq > 1 && (floorErr != nil || gone.Unstated)
+			in.Lacks = !in.LacksUnread && lacksRemoved(running.domain, rowsOn(checkpoint, stats),
+				stats.FirstSeq, gone, time.Now())
 			in.RemovedAt = gone.NewestAt
 			in.LacksSince = stats.CreatedAt
 		case which == statelog.ReanchorRestored:

@@ -64,8 +64,14 @@ const MODES = [
 const UNSPARED =
   "The broker may stop writing until enough of its members are back, and messages that only this node’s copy holds may be lost for good.";
 
+/** And where the node wouldn't start again (`engine.WouldNotStart`). */
+const NOT_BACK =
+  "It stays down until somebody puts right, on its machine, what keeps it from starting.";
+
 /** What the last order came back with, where the node didn't take it. */
 interface Refused {
+  /** The engine's own code for it, "" where it isn't the engine's answer. */
+  code: string;
   words: string;
   hint: string;
   /** Forcing gets past it, by the engine's own word. */
@@ -74,11 +80,12 @@ interface Refused {
 
 function refusedBy(err: unknown): Refused {
   if (!(err instanceof RestError) || err.fault) {
-    return { words: refusalText(err), hint: "", forceable: false };
+    return { code: "", words: refusalText(err), hint: "", forceable: false };
   }
   // NOT THE ENGINE'S ANSWER, or none at all: the order may have reached the node.
   if (err.unanswered) {
     return {
+      code: "",
       words: refusalText(err),
       hint: "The node may be doing it: look at the list of nodes before asking again.",
       forceable: false,
@@ -86,10 +93,17 @@ function refusedBy(err: unknown): Refused {
   }
   const { actions } = err.body;
   return {
+    code: err.code,
     words: engineWords(err),
     hint: err.hint,
     forceable: Array.isArray(actions) && actions.includes("force"),
   };
+}
+
+/** What giving the order all the same can cost, by what refused it. */
+function costOf(op: NodeOp, refused: Refused): string {
+  if (op !== "restart") return "Fewer nodes are left to do the work.";
+  return refused.code === "node_would_not_start" ? NOT_BACK : UNSPARED;
 }
 
 /** How an order is to be followed, beside what it is. */
@@ -240,7 +254,8 @@ export function NodeOrderDialog({
       kind: "choice",
       key: "now",
       label: "Go down without waiting",
-      description: UNSPARED,
+      // WHICHEVER IT WAITS FOR: the sentence above this says which, in the node's own words.
+      description: `${UNSPARED} If it wouldn’t start again, it stays down.`,
       tone: "danger",
       checked: how.now,
       onCheckedChange: (now) => setHow({ ...how, now }),
@@ -263,7 +278,7 @@ export function NodeOrderDialog({
       kind: "choice",
       key: "force",
       label: `${VERB[op]} it all the same`,
-      description: op === "restart" ? UNSPARED : "Fewer nodes are left to do the work.",
+      description: costOf(op, refused),
       tone: "danger",
       checked: how.force,
       onCheckedChange: (force) => setHow({ ...how, force }),

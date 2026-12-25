@@ -944,8 +944,13 @@ const (
 	// majority with the node, or messages that another copy lacks. 409: wait for the
 	// copies the detail names, or force it.
 	CodeNodeNeeded Code = "node_needed"
-	// CodeNodeUndecided is an order nobody could judge: who else is away or what the
-	// broker needs couldn't be read. 503, Retry-After of one election.
+	// CodeNodeWouldNotStart is a restart refused because the node wouldn't come back: the
+	// release its next start is from says what it would fail at. 409: put that right, or
+	// force it.
+	CodeNodeWouldNotStart Code = "node_would_not_start"
+	// CodeNodeUndecided is an order nobody could judge: who else is away, what the broker
+	// needs, or whether the node would start again couldn't be told. 503, Retry-After of
+	// one election.
 	CodeNodeUndecided Code = "node_undecided"
 	// CodeNodeNotAsked is an order that never reached its node, or that it didn't take.
 	// 503, Retry-After of one election.
@@ -1611,6 +1616,8 @@ var codes = map[Code]string{
 	CodeNodeNeeded: "Without that node the fleet's broker would stop, or lose " +
 		"messages that another copy lacks, so it was not restarted. The detail says " +
 		"what to wait for.",
+	CodeNodeWouldNotStart: "That node wouldn't start again, so it was not restarted. " +
+		"The detail says what to put right.",
 	CodeNodeUndecided: "Couldn't read whether that node can go now, so nothing " +
 		"was done. Ask again in a moment.",
 	CodeNodeNotAsked: "The order didn't reach that node, or it didn't take it, " +

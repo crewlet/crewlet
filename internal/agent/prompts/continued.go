@@ -1093,12 +1093,15 @@ const (
 	// sealed, naming no record of its setup that its harness's shared memory
 	// could be brought back to.
 	NextBoxSetupUnknown NextBox = "setup_unknown"
+	// NextBoxUnstartable is a new box, the one the last turn left given up after the
+	// launches that tried to go on in it failed.
+	NextBoxUnstartable NextBox = "unstartable"
 )
 
 // NextBoxes are every box this build tells.
 var NextBoxes = []NextBox{NextBoxNew, NextBoxKept, NextBoxRecreated, NextBoxRestored, NextBoxTaken,
 	NextBoxElsewhere, NextBoxGone, NextBoxUnsealed, NextBoxUnrestored, NextBoxMismatch, NextBoxUnreachable,
-	NextBoxSetupUnknown}
+	NextBoxSetupUnknown, NextBoxUnstartable}
 
 // Valid reports whether b is one this build tells.
 func (b NextBox) Valid() bool { return slices.Contains(NextBoxes, b) }
@@ -1183,6 +1186,8 @@ func lastBox(m NextTurn) string {
 		return "is on storage no node could reach in time"
 	case NextBoxSetupUnknown:
 		return "could not be brought back to its setup"
+	case NextBoxUnstartable:
+		return "was given up: several launches in a row could start no job in it"
 	}
 	return ""
 }
