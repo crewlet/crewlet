@@ -398,9 +398,9 @@ func whyHeld(err error) (string, bool) {
 }
 
 // undecided is err as an order's answer: who or what holds the node, as it is, and
-// [ErrNodeUndecided] for anything that kept that from being told.
+// [ErrNodeUndecided], once, for anything that kept that from being told.
 func undecided(err error) error {
-	if _, holds := whyHeld(err); err == nil || holds {
+	if _, holds := whyHeld(err); err == nil || holds || errors.Is(err, ErrNodeUndecided) {
 		return err
 	}
 	return fmt.Errorf("%w: %w", ErrNodeUndecided, err)
