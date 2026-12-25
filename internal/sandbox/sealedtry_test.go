@@ -375,6 +375,9 @@ func TestATurnThatMustStartAsksForItsBoxForAQuarterOfAnHour(t *testing.T) {
 					t.Errorf("the launch = %v after %v, %d jobs started; want it over once the seat moved", err, waited,
 						len(r.runner.Started()))
 				}
+				if said := r.meter.said(); slices.Contains(said, "fresh/unanswered") {
+					t.Errorf("the box was counted %v, want no new box for a launch that is over", said)
+				}
 			})
 		})
 	}
