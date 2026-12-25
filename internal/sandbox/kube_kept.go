@@ -647,17 +647,17 @@ func (k *KubeBoxes) deleteClaimIf(ctx context.Context, name string,
 
 	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		bounded, cancel := context.WithTimeout(ctx, kubeCallBudget)
-		fresh, err := k.claims().Get(bounded, name, metav1.GetOptions{})
+		fresh, readErr := k.claims().Get(bounded, name, metav1.GetOptions{})
 		cancel()
 		switch {
-		case err != nil:
-			return err
+		case readErr != nil:
+			return readErr
 		case fresh.DeletionTimestamp != nil || !judge(fresh):
 			return nil
 		}
-		err = k.deleteClaim(ctx, name, fresh.ResourceVersion)
-		deleted = err == nil
-		return err
+		deleteErr := k.deleteClaim(ctx, name, fresh.ResourceVersion)
+		deleted = deleteErr == nil
+		return deleteErr
 	})
 	if apierrors.IsNotFound(err) {
 		return false, nil
@@ -1354,9 +1354,9 @@ func (s *kubeClaims) forget(ctx context.Context, box KeptBox) (deleted bool, err
 	}
 	name := box.claim
 	if name == "" {
-		claim, err := s.claimOf(ctx, box.Box)
-		if err != nil || claim == nil {
-			return false, err
+		claim, readErr := s.claimOf(ctx, box.Box)
+		if readErr != nil || claim == nil {
+			return false, readErr
 		}
 		name = claim.Name
 	}

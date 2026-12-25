@@ -1321,7 +1321,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		if own != nil {
 			// DATED BEFORE THE NEW BOX ASKS FOR A HOME: tried last days ago, this one would
 			// go for that room ([KubeBoxes.evictOldest]).
-			if err := store.Return(asking, r, r); err != nil {
+			if err = store.Return(asking, r, r); err != nil {
 				return c.boxUnread(ctx, req, r.Box, fmt.Errorf("dating it for the new box beside it: %w", err))
 			}
 		}
