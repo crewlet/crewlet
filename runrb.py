@@ -231,7 +231,6 @@ B('f-asks-nothing','internal/statelog/replaced.go','func (f *Followed) Asks() bo
 B('f-trim-unasked','internal/statelog/replaced.go','func (f *Followed) Asks() bool { return f != nil && (len(f.Lost) > 0 || f.Gone != nil) }','func (f *Followed) Asks() bool { return f != nil && len(f.Lost) > 0 }','./internal/chatlet ./internal/statelog','.'),
 B('f-asks-always','internal/statelog/replaced.go','\t\t\tif onIt || in.FirstSeq > r.Held.Seq {','\t\t\tif _ = onIt; false {','./internal/chatlet ./internal/statelog','.'),
 B('f-wrote-only','internal/statelog/replaced.go','\treturn f.Wrote(gen) || found && !word.evicts && word.gen == gen','\t_, _ = word, found\n\treturn f.Wrote(gen)','./internal/chatlet ./internal/statelog','.'),
-B('z-wrote-only-reached','internal/statelog/replaced.go','\treturn f.Wrote(gen) || found && !word.evicts && word.gen == gen','\tif !f.Wrote(gen) && found && !word.evicts && word.gen == gen {\n\t\tprintln("REACHED readmitted only", gen)\n\t}\n\treturn f.Wrote(gen)','./internal/chatlet ./internal/statelog','.'),
 B('f-died-is-replaced','internal/statelog/replaced.go','len(facts.In(r.gen)) == 0 {','false {','./internal/chatlet ./internal/statelog','.'),
 B('f-replaced-is-died','internal/statelog/replaced.go','says.Rows[0].Held.is(mine) && len(facts.In(r.gen)) == 0 {','len(facts.In(r.gen)) == 0 {','./internal/chatlet ./internal/statelog','.'),
 B('f-knows-not-asked','internal/statelog/replaced.go','\tif !f.knows(own, at) {','\tif _ = own; false {','./internal/chatlet ./internal/statelog','.'),
