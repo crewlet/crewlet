@@ -47,18 +47,15 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	if positions, err := r.fleet.Positions(ctx); err == nil {
 		in.Register, in.RegisterReadable = positions, true
 	}
-	// THE LIVE DATA NODES, LISTED ONCE and from the trim's own source — the
-	// gate's own reading ([livePresences]): they are both who the node block
+	// WHERE EVERY NODE IS, READ ONCE and as an eviction is judged
+	// ([Engine.whereAll]): the live data nodes are both who the node block
 	// marks live and the half of every log's counted set that is not the
-	// register ([statelog.ReportInputs.Live]). Listed once for each question,
-	// every node's every tick paid a second certified listing a round trip
-	// after the first, and a screen assembling the set differently from the
-	// gate is how the two come to disagree about a peer. Unread, each log's
-	// mark counts its rows alone.
-	if r.holders != nil {
-		if live, err := r.holders.LiveData(ctx); err == nil {
-			in.Live = live
-		}
+	// register ([statelog.ReportInputs.Live]), and a node that is only away
+	// isn't one to evict. A listing for each question would cost every node's
+	// every tick another round trip, and could disagree about a peer.
+	if r.where != nil {
+		at, err := r.where(ctx)
+		in.Live, in.Away, in.PresenceReadable = at.liveData(), at.entries(), err == nil
 	}
 	// AN UNREADABLE FLOOR IS NOT AN ABSENT ONE: a domain whose floor could
 	// not be read reports its trim as unreadable rather than as a trim that

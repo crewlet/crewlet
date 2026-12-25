@@ -194,7 +194,7 @@ func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 					reply:  sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveSealed, Object: "obj-1"},
 					handed: make(chan sandbox.ArchiveAsk, 1)})
 				e := archiveAsker(t, q, "")
-				e.backends.Fleet = recordsAway(t, isAway("node-a", state))
+				e.backends.Fleet = recordsAway(t.Context(), t, isAway("node-a", state))
 				if moved := e.moveKept(t.Context(), askedFor); moved != want {
 					t.Errorf("the ask ended %+v, want %+v", moved, want)
 				}

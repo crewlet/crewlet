@@ -159,9 +159,9 @@ func (n *FailedNode) alone(ctx context.Context) error {
 
 // write is say for a node whose presence nobody holds.
 func (n *FailedNode) write(ctx context.Context, word func(before coord.NodeAway, now fleettime.Clock) *coord.NodeAway) error {
-	now, err := n.clock(ctx)
+	now, err := storeTime(ctx, n.fleet.records)
 	if err != nil {
-		return err
+		return fmt.Errorf("engine: read the clock of the nodes away: %w", err)
 	}
 	return writeAway(ctx, n.fleet.records, func() fleettime.Clock { return now },
 		func(away coord.NodesAway, now fleettime.Clock) (coord.NodesAway, error) {
@@ -176,15 +176,15 @@ func (n *FailedNode) write(ctx context.Context, word func(before coord.NodeAway,
 		})
 }
 
-// clock is the fleet's time as the clock of the record's own store has it, since this node's
-// may be what keeps its engine from running. NOT THE DATA NODES' MEDIAN, which an engine goes
-// by (ADR-0201): that takes a history of this node's own, and a process here for some minutes
-// has none.
-func (n *FailedNode) clock(ctx context.Context) (fleettime.Clock, error) {
+// storeTime is the fleet's time as the clock of the store that keeps the nodes away has it, for a
+// process that runs no engine: this machine's may be what keeps one from running. NOT THE DATA
+// NODES' MEDIAN, which an engine goes by (ADR-0201): that takes a history of this node's own, and
+// a process here for some minutes has none.
+func storeTime(ctx context.Context, clocks coord.StoreClocks) (fleettime.Clock, error) {
 	asked := time.Now()
-	stored, err := coord.ReadStoreNow[coord.InPositions](ctx, n.fleet.records)
+	stored, err := coord.ReadStoreNow[coord.InPositions](ctx, clocks)
 	if err != nil {
-		return fleettime.Clock{}, fmt.Errorf("engine: read the clock of the nodes away: %w", err)
+		return fleettime.Clock{}, err
 	}
 	within := time.Since(asked)
 	ahead := asked.Sub(stored.Shown())

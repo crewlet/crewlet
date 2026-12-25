@@ -1,6 +1,7 @@
 package harnessprofile
 
 import (
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -59,6 +60,81 @@ type SignInRoute struct {
 	// SkipValue is the one value of Skip the harness takes as on, where it takes
 	// one (pi's 1); empty for one that takes any but an off ([switchedOn]).
 	SkipValue string `yaml:"skip_value,omitempty"`
+
+	// Hosts is the service names its calls go to where nothing else names an
+	// address, which a private network may answer for itself (a VPC endpoint), so
+	// the engine's proxy admits them wherever they resolve ([Profile.RouteHosts]).
+	// A "*" stands for part of a label (a region), and {VARIABLE} for its value. A
+	// SERVICE'S NAME, NEVER A CLOUD'S DOMAIN: a private load balancer's name is
+	// under that too.
+	Hosts []string `yaml:"hosts,omitempty"`
+
+	// MetadataHeader is the header, "Name: value", its cloud's metadata address
+	// requires of a client asking for a token, where the harness asks through its
+	// proxy; empty for a route that asks nothing there or asks past it.
+	MetadataHeader string `yaml:"metadata_header,omitempty"`
+}
+
+// enabled reports whether env puts the harness on the route: its switch is on, or
+// it needs none.
+func (r SignInRoute) enabled(env map[string]string) bool {
+	return r.Switch == "" || switchedOn(env[r.Switch])
+}
+
+// RouteHosts is the [SignInRoute.Hosts] of every route env puts the harness on,
+// each {VARIABLE} filled; a name whose variable is unset or no label is left out.
+func (p *Profile) RouteHosts(env map[string]string) []string {
+	var out []string
+	for _, r := range p.SignInRoutes {
+		if !r.enabled(env) {
+			continue
+		}
+		for _, host := range r.Hosts {
+			filled := true
+			host = hostVariable.ReplaceAllStringFunc(host, func(v string) string {
+				value := strings.ToLower(env[strings.Trim(v, "{}")])
+				filled = filled && hostLabel.MatchString(value)
+				return value
+			})
+			if filled {
+				out = append(out, host)
+			}
+		}
+	}
+	return out
+}
+
+// MetadataHeaders is the [SignInRoute.MetadataHeader] of every route env puts the
+// harness on.
+func (p *Profile) MetadataHeaders(env map[string]string) []string {
+	var out []string
+	for _, r := range p.SignInRoutes {
+		if r.MetadataHeader != "" && r.enabled(env) && !slices.Contains(out, r.MetadataHeader) {
+			out = append(out, r.MetadataHeader)
+		}
+	}
+	return out
+}
+
+// hostVariable is a {VARIABLE} of a route's host, hostLabel one label of a name,
+// and routeHost a whole name: its last two labels are written out, so no pattern
+// stands for a domain.
+var (
+	hostVariable = regexp.MustCompile(`\{[A-Z][A-Z0-9_]*\}`)
+	hostLabel    = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+	routeHost    = regexp.MustCompile(`^([a-z0-9*-]+\.)*[a-z0-9-]+\.[a-z]+$`)
+)
+
+// validateReach holds the route's hosts and metadata header to their shape.
+func (r SignInRoute) validateReach(where string, add func(string, ...any)) {
+	for _, host := range r.Hosts {
+		if !routeHost.MatchString(hostVariable.ReplaceAllString(host, "x")) {
+			add("%s.hosts names %q: give a service's name in lower case, its last two labels written out", where, host)
+		}
+	}
+	if name, value, found := strings.Cut(r.MetadataHeader, ": "); r.MetadataHeader != "" && (!found || name == "" || value == "") {
+		add("%s.metadata_header is %q: give the header as \"Name: value\"", where, r.MetadataHeader)
+	}
 }
 
 // RegionalService is a service of AWS a harness signs in to beside its model's.
@@ -92,7 +168,7 @@ func (r SignInRoute) where() []string { return slices.Concat(r.Address, r.Endpoi
 // clone copies r so that no slice is shared.
 func (r SignInRoute) clone() SignInRoute {
 	r.Address, r.Place, r.Endpoint = slices.Clone(r.Address), slices.Clone(r.Place), slices.Clone(r.Endpoint)
-	r.Signs, r.MaySign = slices.Clone(r.Signs), slices.Clone(r.MaySign)
+	r.Signs, r.MaySign, r.Hosts = slices.Clone(r.Signs), slices.Clone(r.MaySign), slices.Clone(r.Hosts)
 	if r.Regional != nil {
 		regional := *r.Regional
 		regional.Over = slices.Clone(regional.Over)
@@ -504,6 +580,7 @@ func (p *Profile) validateSignInRoutes(add func(string, ...any)) {
 		if r.SkipValue != "" && r.Skip == "" {
 			add("sign_in_routes[%d] skip_value is set without skip", i)
 		}
+		r.validateReach(fmt.Sprintf("sign_in_routes[%d]", i), add)
 		if r.Switch != "" && !envref.ValidName(r.Switch) {
 			add("sign_in_routes[%d] %q is not an environment variable name", i, r.Switch)
 		}

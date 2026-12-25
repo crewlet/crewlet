@@ -21,6 +21,9 @@
   - `internal/engine.TestAStartedNodeIsAwayUntilItHoldsItsPresence`
   - `internal/engine.TestANodeThatMovesAsItIsLookedForIsFound`
   - `internal/engine.TestABrokerNamesTheProcessItsEngineIs`
+  - `internal/engine.TestANodeIsSeenByItsLeaseOrTheRecord`
+  - `internal/engine.TestAnAdmissionIsJudgedByWhereItsNodeIs`
+  - `internal/engine.TestANodeTakesBackWhatItsCrashedProcessLeft`
 - **Tag-status:** unreleased
 
 ## The decision

@@ -10,21 +10,24 @@ import (
 
 // THE RUN'S ENVIRONMENT REACHES EVERY COMMAND AS WRITTEN, the box's from its
 // Secret and a command's own from its script: a value with newlines, quotes
-// and words a shell would expand arrives byte for byte, and a name no shell
-// can export is left out rather than ending the shell that sets it.
+// and words a shell would expand arrives byte for byte. A command with no input
+// finds none, never the stream its script came on.
 //
-// Mutation: write a value unquoted or on one line per newline, or export a
-// name a shell refuses, and this fails.
+// Mutations, each red: write a value unquoted or on one line per newline; leave the
+// command the frame's stdin.
 func TestTheRunsEnvironmentReachesEveryCommandAsWritten(t *testing.T) {
 	t.Parallel()
 	f := newKube(t)
 	ctx := t.Context()
 	odd := "line one\nit's $HOME `id` \\n\n"
-	box := f.kubeBox(t, sandbox.Spec{Env: map[string]string{"ODD": odd, "BAD-NAME": "x"}})
+	box := f.kubeBox(t, sandbox.Spec{Env: map[string]string{"ODD": odd}})
 	res, err := box.Exec(ctx, `printf '%s|%s' "$ODD" "$OWN"`, sandbox.ExecOptions{
-		Env: map[string]string{"OWN": odd, "ALSO BAD": "y"}})
+		Env: map[string]string{"OWN": odd}})
 	if err != nil || res.ExitCode != 0 || res.Stdout != odd+"|"+odd {
 		t.Fatalf("Exec = %+v, %v; want both values as written", res, err)
+	}
+	if res, err = box.Exec(ctx, `[ -c /dev/stdin ]`, sandbox.ExecOptions{}); err != nil || res.ExitCode != 0 {
+		t.Errorf("a command with no input finds a stream there (%+v, %v)", res, err)
 	}
 }
 

@@ -111,6 +111,18 @@ claude-code:
   local_tools: denied
   host_tools:
     web: [WebFetch, WebSearch]
+    # Every request goes through the proxy it is told of, a loopback address's
+    # too, unless NO_PROXY excepts one (measured on 2.1.358). Alone it fetches a
+    # loopback, private or link-local address; only a host with no dot is refused.
+    fetch: proxied
+  # Its managed settings, whose `env` stands over the call's own (measured on
+  # 2.1.358): the paths are the ones its program names.
+  host_settings:
+    files:
+      - "/etc/claude-code/managed-settings.json"
+      - "/etc/claude-code/managed-settings.d/*.json"
+      - "/Library/Application Support/ClaudeCode/managed-settings.json"
+      - "/Library/Application Support/ClaudeCode/managed-settings.d/*.json"
   # WEB OFF, for an entry that sets `overrides: {web_tools: denied}` and for
   # every helper's run of an entry. The seats' --tools allow list names
   # the two web tools and nothing else, so the denial empties it
@@ -508,12 +520,15 @@ claude-code:
     - "VERTEX_REGION_CLAUDE_*"
   # Which of those are of one route, with what signs its calls in: the headers
   # every request carries, a cloud's keys, a workload's identity, and the switches
-  # that skip a cloud's signing.
+  # that skip a cloud's signing. On Google's and Azure's clouds it asks the
+  # machine's metadata address for a token through its proxy, with the cloud's
+  # header; on Bedrock it asks past the proxy (measured on 2.1.358).
   sign_in_routes:
     - {id: anthropic, address: [ANTHROPIC_BASE_URL],
        signs: [ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN],
        may_sign: [ANTHROPIC_CUSTOM_HEADERS, ANTHROPIC_PROFILE, ANTHROPIC_FEDERATION_RULE_ID,
-         ANTHROPIC_IDENTITY_TOKEN, ANTHROPIC_IDENTITY_TOKEN_FILE]}
+         ANTHROPIC_IDENTITY_TOKEN, ANTHROPIC_IDENTITY_TOKEN_FILE],
+       hosts: [api.anthropic.com, platform.claude.com]} # the second refreshes the sign-in (refresh.measured.txt)
     - {id: gateway, switch: CLAUDE_CODE_USE_GATEWAY, address: [ANTHROPIC_BASE_URL],
        may_sign: [ANTHROPIC_CUSTOM_HEADERS]}
     - {id: bedrock, switch: CLAUDE_CODE_USE_BEDROCK,
@@ -525,32 +540,41 @@ claude-code:
          ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, CLAUDE_CODE_SKIP_BEDROCK_AUTH,
-         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_BEDROCK_AUTH}
+         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_BEDROCK_AUTH,
+       hosts: ["bedrock-runtime.*.amazonaws.com", "bedrock.*.amazonaws.com", sts.amazonaws.com, "sts.*.amazonaws.com"]}
     - {id: mantle, switch: CLAUDE_CODE_USE_MANTLE, address: [ANTHROPIC_BEDROCK_MANTLE_BASE_URL],
        place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, ANTHROPIC_BEDROCK_REGION,
          ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, CLAUDE_CODE_SKIP_MANTLE_AUTH,
-         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_MANTLE_AUTH}
+         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_MANTLE_AUTH,
+       hosts: ["bedrock-mantle.*.api.aws", sts.amazonaws.com, "sts.*.amazonaws.com"]}
     - {id: aws, switch: CLAUDE_CODE_USE_ANTHROPIC_AWS, address: [ANTHROPIC_AWS_BASE_URL],
        place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, ANTHROPIC_AWS_WORKSPACE_ID],
        signs: [ANTHROPIC_AWS_API_KEY],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN,
          CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH, ANTHROPIC_CUSTOM_HEADERS],
-       skip: CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH}
+       skip: CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH,
+       hosts: ["aws-external-anthropic.*.api.aws", sts.amazonaws.com, "sts.*.amazonaws.com"]}
     - {id: vertex, switch: CLAUDE_CODE_USE_VERTEX, address: [ANTHROPIC_VERTEX_BASE_URL],
        place: [ANTHROPIC_VERTEX_PROJECT_ID, CLOUD_ML_REGION, "VERTEX_REGION_CLAUDE_*"],
        may_sign: [GOOGLE_APPLICATION_CREDENTIALS, CLAUDE_CODE_SKIP_VERTEX_AUTH, ANTHROPIC_CUSTOM_HEADERS],
-       skip: CLAUDE_CODE_SKIP_VERTEX_AUTH}
+       skip: CLAUDE_CODE_SKIP_VERTEX_AUTH,
+       hosts: ["*-aiplatform.googleapis.com", aiplatform.googleapis.com, oauth2.googleapis.com,
+         sts.googleapis.com, iamcredentials.googleapis.com],
+       metadata_header: "Metadata-Flavor: Google"}
     - {id: google-cloud, switch: CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD,
        address: [ANTHROPIC_GOOGLE_CLOUD_BASE_URL],
        place: [ANTHROPIC_GOOGLE_CLOUD_PROJECT, ANTHROPIC_GOOGLE_CLOUD_LOCATION, ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID],
        may_sign: [GOOGLE_APPLICATION_CREDENTIALS, CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH,
-         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH}
+         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH,
+       hosts: [claude.googleapis.com, oauth2.googleapis.com, sts.googleapis.com, iamcredentials.googleapis.com],
+       metadata_header: "Metadata-Flavor: Google"}
     - {id: foundry, switch: CLAUDE_CODE_USE_FOUNDRY,
        address: [ANTHROPIC_FOUNDRY_BASE_URL, ANTHROPIC_FOUNDRY_RESOURCE],
        signs: [ANTHROPIC_FOUNDRY_API_KEY, ANTHROPIC_FOUNDRY_AUTH_TOKEN],
-       may_sign: [CLAUDE_CODE_SKIP_FOUNDRY_AUTH, ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_FOUNDRY_AUTH}
+       may_sign: [CLAUDE_CODE_SKIP_FOUNDRY_AUTH, ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_FOUNDRY_AUTH,
+       hosts: ["{ANTHROPIC_FOUNDRY_RESOURCE}.services.ai.azure.com"], metadata_header: "Metadata: true"}
   # `auth login`, NOT `/login`. `claude` takes a bare argument as the PROMPT
   # ("Usage: claude [options] [command] [prompt]"), so `claude /login` never ran
   # a login command at all: it opened an INTERACTIVE SESSION carrying `/login`
@@ -1375,6 +1399,19 @@ qwen-code:
   local_tools: denied
   host_tools:
     web: [web_fetch, web_search]
+    # Every request goes through the proxy it is told of, a loopback address's
+    # too (measured on 0.31.1). Alone it fetches a loopback, private or
+    # link-local address.
+    fetch: proxied
+  # Its system settings, at the paths 0.31.1 names. A gateway stands in them
+  # outside `env` too (modelProviders, security.auth).
+  host_settings:
+    files:
+      - "/etc/qwen-code/system-defaults.json"
+      - "/etc/qwen-code/settings.json"
+      - "/Library/Application Support/QwenCode/system-defaults.json"
+      - "/Library/Application Support/QwenCode/settings.json"
+    whole: true
   # The settings in the seat's home, each a switch 0.28.4 reads:
   #
   #   tools.core, permissions  the web tools and nothing else. tools.core is
@@ -1640,7 +1677,10 @@ qwen-code:
   # Where that key is sent, as the runner fills it from the entry's env.
   identity_env: ["OPENAI_BASE_URL"]
   sign_in_routes:
-    - {id: openai, address: [OPENAI_BASE_URL], signs: [OPENAI_API_KEY]}
+    # The hosts are the subscription's, constants of its program: its sign-in is
+    # refreshed at the first (refresh.measured.txt) and its model answers at the
+    # second.
+    - {id: openai, address: [OPENAI_BASE_URL], signs: [OPENAI_API_KEY], hosts: [auth.qwen.ai, api.qwen.ai]}
   # A name other vendors' keys go in too, sent to whatever OPENAI_BASE_URL
   # names: an entry names its key, and nothing falls back to this variable.
   api_key_env_shared: true
@@ -1774,8 +1814,8 @@ opencode:
   # same environment; it was not measured under it.
   #
   # The tool policy is OpenCode's own permissions format, an ordered list in
-  # which the LAST matching rule wins: deny every action, then allow the two
-  # web tools — an allowlist of the web tools. Deny-all rather than a list of
+  # which the LAST matching rule wins: deny every action, then allow the web
+  # search, an allowlist of one. Deny-all rather than a list of
   # the local tools, because OpenCode allows whatever is not denied, and its
   # newer tools (`execute`, Code Mode's JavaScript runtime with `fetch`, and
   # the session and worktree tools it exposes) passed a v1-style list of
@@ -1783,9 +1823,9 @@ opencode:
   # policy cannot withhold: 2.3.2 offers it beside the web tools and refuses
   # its every call ("Permission denied: skill"), so `-opencode.tool.skill` in
   # `plugins` turns off the built-in plugin adding it. Measured on 2.3.2:
-  # every call is offered webfetch and websearch and nothing else, `question`
-  # and `skill` included, on both channels and a run with tools (the seat's
-  # tools beside them), the system prompt otherwise unchanged.
+  # every call is offered the web tools the policy allows and nothing else,
+  # `question` and `skill` included, on both channels and a run with tools (the
+  # seat's tools beside them), the system prompt otherwise unchanged.
   #
   # `-opencode.tools` turns off the built-in plugin that adds OpenCode's own
   # session tools, which the policy withholds anyway, and a sentence at the
@@ -1809,14 +1849,18 @@ opencode:
   # read the policy format differently (as 2.0 read v1's) would go unseen.
   local_tools: denied
   host_tools:
-    web: [webfetch, websearch]
+    web: [websearch]
+    # Its webfetch asks a loopback, private or link-local address, follows a
+    # redirect to one, and goes past the proxy it is told of for loopback
+    # (measured on 2.6.7), so it is off and the engine's stands in.
+    fetch: engine
   work_config_env:
     OPENCODE_CONFIG_DIR: .crewlet-config
   seed_files:
     - path: .crewlet-config/opencode.json
       in: work
-      content: '{"$schema":"https://opencode.ai/config.json","update":"disable","share":"disabled","snapshots":false,"compaction":{"background":false},"plugins":["-opencode.tools","-opencode.tool.skill"],"permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"webfetch","resource":"*","effect":"allow"},{"action":"websearch","resource":"*","effect":"allow"}]}'
-  # WEB OFF is the same policy without its two allow rules: every action
+      content: '{"$schema":"https://opencode.ai/config.json","update":"disable","share":"disabled","snapshots":false,"compaction":{"background":false},"plugins":["-opencode.tools","-opencode.tool.skill"],"permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"websearch","resource":"*","effect":"allow"}]}'
+  # WEB OFF is the same policy without its allow rule: every action
   # denied, the web tools with them. The policy is a file, so the denial
   # replaces the seeded file and leaves complete_args alone. Against a stub
   # provider on 2.3.2 it offered nothing (measured); NOT MEASURED on a host
@@ -1969,8 +2013,8 @@ opencode:
   # opencode.json and .opencode/opencode.json with servers of their own, an
   # .mcp.json and every other harness's MCP configuration at each level above the
   # call, and an opencode.json and opencode.jsonc in the home's global
-  # configuration directory: the model was offered the seat's tools, webfetch
-  # and websearch, and no other server started. With the project walk switched
+  # configuration directory: the model was offered the seat's tools and the web
+  # tools the policy allows, and no other server started. With the project walk switched
   # back on (isolation_env), the ancestor's server started.
   #
   # The server's timeout.execution is OpenCode's per-call timeout, in
@@ -1994,7 +2038,7 @@ opencode:
     seed:
       - path: .crewlet-config/opencode.jsonc
         in: work
-        content: '{"mcp":{"servers":{"crewlet":{"type":"local","command":{relay_argv_json},"codemode":false,"timeout":{"execution":{tool_timeout_ms}}}}},"permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"webfetch","resource":"*","effect":"allow"},{"action":"websearch","resource":"*","effect":"allow"},{"action":"crewlet_*","resource":"*","effect":"allow"}]}'
+        content: '{"mcp":{"servers":{"crewlet":{"type":"local","command":{relay_argv_json},"codemode":false,"timeout":{"execution":{tool_timeout_ms}}}}},"permissions":[{"action":"*","resource":"*","effect":"deny"},{"action":"websearch","resource":"*","effect":"allow"},{"action":"crewlet_*","resource":"*","effect":"allow"}]}'
     complete_args: ["run", "--server", "{url}", "--print-logs=false", "--format", "json", "--title", "crewlet"]
     usage_args: ["api", "--server", "{url}", "session.get", "--param", "sessionID=ses_{session}"]
     env:
@@ -2284,6 +2328,9 @@ copilot:
   local_tools: denied
   host_tools:
     web: [web_fetch, web_search]
+    # It resolves the host and refuses a loopback, private or link-local
+    # address, a redirect's too (measured on 1.0.129).
+    fetch: refused
   # WEB OFF: the web tools out of --available-tools and no URL allowed, nothing
   # left to --deny-tool. Measured on 1.0.129: with --allow-all-urls,
   # --allow-url, COPILOT_ALLOW_ALL=true and a home allowedUrls all set, a
@@ -3041,6 +3088,9 @@ muse-code:
   local_tools: denied
   host_tools:
     web: [web_fetch, web_search]
+    # Every request goes through the proxy it is told of, a loopback address's
+    # too (measured on 1.5.5). Alone it fetches a loopback or private address.
+    fetch: proxied
   web_tools_note: "no web denial: an empty run.toolset would be one, but it has not been measured against a muse-code harness, so this profile cannot serve the assistant"
   seed_files:
     - path: .config/muse/settings.json
@@ -3261,8 +3311,9 @@ muse-code:
   # subscription seat authenticates from that file.
   api_key_env: "META_API_KEY"
   # No variable moves its calls (measured on 1.4.25, muse.go).
+  # The hosts are constants of its program (1.5.5).
   sign_in_routes:
-    - {id: meta, signs: [META_API_KEY]}
+    - {id: meta, signs: [META_API_KEY], hosts: [api.meta.ai, auth.meta.com]}
   # `muse login` brokers the browser sign-in; `muse logout` removes the stored
   # credential and leaves an exported META_API_KEY alone. Both are real
   # subcommands, which matters because `muse` takes a bare argument as a
@@ -3331,8 +3382,8 @@ kimi-code:
   # standing in for the model, with the state directory inside a git checkout
   # whose every level above the call held an AGENTS.md, a .kimi-code/AGENTS.md,
   # skills, an agent definition, an .mcp.json, a .kimi-code/mcp.json and a .env:
-  # none of them reached a request, no MCP server started, FetchURL was the one
-  # tool offered, and the engine read each answer. 2.7.2 reads every variable
+  # none of them reached a request, no MCP server started, the agent file's
+  # tools were the ones offered, and the engine read each answer. 2.7.2 reads every variable
   # below. The retry cap and the failure classes are off the stub's 401, 429 and
   # 500, NOT Moonshot's service: its own words for a refused key or a spent
   # Kimi subscription are not measured, and no profile here can produce them on
@@ -3385,26 +3436,29 @@ kimi-code:
   # published tool table, so a denylist written from the docs would have
   # admitted four tools nobody knew to name.
   #
-  # `FetchURL` is the one that survives without more, and it is web — the one
-  # local tool this backend keeps unless the entry denies the web
-  # (web_denial). `WebSearch` is the other: the harness
-  # registers it only when the Moonshot search service is configured, which
-  # the OAuth login provisions (`[services.moonshot_search].oauth` is
+  # `FetchURL` is left out for what it reaches (host_tools). `WebSearch` is the
+  # one local tool this backend keeps unless the entry denies the web
+  # (web_denial): the harness registers it only when the Moonshot search service
+  # is configured, which the OAuth login provisions (`[services.moonshot_search].oauth` is
   # "injected automatically by the login flow"). Measured on 2.7.2 with that
-  # section in config.toml, the default grew to twenty-six and this agent file
-  # offered exactly `FetchURL` and `WebSearch`. So the name is load-bearing on a real
+  # section in config.toml, the default grew to twenty-six and an agent file
+  # naming the two web tools offered exactly those. So the name is load-bearing on a real
   # subscription seat and inert on a seat with no search service, which is the
   # opposite of muse-code's gated `web_fetch` — there, naming it admitted
   # nothing ever.
   local_tools: denied
   host_tools:
-    web: [FetchURL, WebSearch]
+    web: [WebSearch]
+    # Its FetchURL asks a loopback, private or link-local address, follows a
+    # redirect to one, and goes past the proxy it is told of for loopback
+    # (measured on 2.11.0), so it is off and the engine's stands in.
+    fetch: engine
     leftovers:
       - names: [select_tools]
         why: "loads a tool the agent file lists, and refuses any other"
-  web_tools_note: "the agent file's allowlist without WebSearch and FetchURL; measured on Kimi Code 2.7.2: neither offered, both refused as disabled by the active tool policy, with a search service configured"
+  web_tools_note: "the agent file's allowlist without WebSearch, and no fetch of the engine's; measured on Kimi Code 2.7.2: neither offered, both of its own refused as disabled by the active tool policy, with a search service configured"
   # WEB OFF IN THE AGENT FILE, which is both channels' allowlist: the same
-  # file without `WebSearch` and `FetchURL`. Measured on 2.7.2 against a
+  # file without `WebSearch`. Measured on 2.7.2 against a
   # stand-in, a search service set in the environment: a text function was
   # offered NO tool, a call to either was refused ("disabled by the active
   # tool policy") and nothing reached the network. No `Agent` tool is listed,
@@ -3550,7 +3604,6 @@ kimi-code:
         description: The Crewlet seat this run serves. Its own tools are the crewlet MCP server's.
         tools:
           - WebSearch
-          - FetchURL
           - mcp__crewlet__*
         ---
         {system}
@@ -3564,7 +3617,6 @@ kimi-code:
         description: The Crewlet seat this run serves. Its own tools are the crewlet MCP server's.
         tools:
           - WebSearch
-          - FetchURL
           - mcp__crewlet__*
         ---
         {system}
@@ -3999,6 +4051,9 @@ hermes:
   local_tools: denied
   host_tools:
     web: [web_extract, web_search]
+    # It refuses a host that is, or resolves to, a private or internal address
+    # (measured on 1.1.1), and a vendor's service makes the fetch.
+    fetch: refused
   web_tools_note: "no web denial: an empty --toolsets would be one, but it has not been measured against a hermes harness, so this profile cannot serve the assistant"
   model_args: ["--model", "{model}"]
   # `--reasoning`, read on 0.23.3 (hermes_constants.py VALID_REASONING_EFFORTS,

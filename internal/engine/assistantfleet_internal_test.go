@@ -167,7 +167,7 @@ func TestTheCompanysWindowsStillHoldACappedPerson(t *testing.T) {
 type unreachable struct{ coord.Backend }
 
 func (unreachable) Get(context.Context, string) (*coord.Lease, error) {
-	return nil, errors.New("the store is away")
+	return nil, errStoreDown
 }
 
 // AN ASSISTANT FRAME SEALED ON A CLOCK AN HOUR BEHIND IS SHOWN: the frame

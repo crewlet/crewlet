@@ -53,9 +53,11 @@ func TestEveryGateAndCapacityRefusalIsTold(t *testing.T) {
 		err  error
 		says string
 	}{
-		"a live lease": {statelog.PermitEviction("node-4",
-			[]statelog.Presence{{NodeID: "node-4"}}, false), "node-4 may not be evicted"},
-		"no node": {statelog.PermitEviction("", nil, false), "no node was named"},
+		"a live lease": {statelog.PermitEviction("node-4", statelog.NodeSeen{Live: true}, false),
+			"node-4 may not be evicted: it holds"},
+		"a node that is away": {statelog.PermitEviction("node-4", statelog.NodeSeen{Away: "is restarting"}, false),
+			"node-4 may not be evicted: it is restarting"},
+		"no node": {statelog.PermitEviction("", statelog.NodeSeen{}, false), "no node was named"},
 		"a node behind the floor": {&statelog.ReadmissionRefusal{NodeID: "node-4",
 			Domain: "tracker", Published: true, Seq: 1200,
 			Bound: statelog.ReadmissionBound{Domain: "tracker", Floor: 9000, First: 8800}},

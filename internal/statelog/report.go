@@ -60,6 +60,10 @@ type Report struct {
 	// not be listed" (the outage this command is run in).
 	RegisterReadable bool `json:"register_readable"`
 
+	// PresenceReadable says that the node could tell which nodes are live or
+	// away. Without it a row that says neither isn't one of a node that is gone.
+	PresenceReadable bool `json:"presence_readable"`
+
 	Snapshots []SnapshotReport `json:"snapshots"`
 	Replica   ReplicaReport    `json:"replica"`
 
@@ -438,6 +442,12 @@ type NodeReport struct {
 	Counted bool `json:"counted"`
 	Live    bool `json:"live"`
 
+	// Away is what it does where it takes no work and still runs or comes
+	// back, nil for a node at work and for one that is gone. It has the last
+	// word where Live is true beside it: the lease is then that of a process
+	// that was killed.
+	Away *NodeAwayReport `json:"away,omitempty"`
+
 	// At is when it last wrote its row, zero for a live node that has never
 	// reported: rendered as counted with no position yet, not position zero,
 	// since the two block the trim for very different times.
@@ -449,6 +459,32 @@ type NodeReport struct {
 
 	// Evicted is its tombstone, when it has one.
 	Evicted *EvictionReport `json:"evicted,omitempty"`
+}
+
+// NodeAwayReport is what a node that takes no work is doing, in the words of its
+// entry on the record of the nodes away ([coord.NodeAway]).
+type NodeAwayReport struct {
+	Reason coord.AwayReason `json:"reason"`
+	State  coord.AwayState  `json:"state"`
+
+	// Failed is what is known of an engine that couldn't start, or go on, but
+	// for its error's own words, which `GET /fleet` has.
+	Failed *NodeFailedReport `json:"failed,omitempty"`
+}
+
+// NodeFailedReport is how often in a row a node's engine has failed, and since when.
+type NodeFailedReport struct {
+	Tries int       `json:"tries"`
+	Since time.Time `json:"since"`
+}
+
+// awayReport is what n says its node does, as its row carries it.
+func awayReport(n coord.NodeAway) *NodeAwayReport {
+	out := &NodeAwayReport{Reason: n.Reason, State: n.State}
+	if f := n.Failed; f != nil {
+		out.Failed = &NodeFailedReport{Tries: f.Tries, Since: f.Since}
+	}
+	return out
 }
 
 // NodeDomainReport is one node's progress in one domain.
@@ -737,10 +773,14 @@ type ReportInputs struct {
 	RegisterReadable bool
 
 	// Live is every live data node, which the node block marks live and
-	// every log's counted set counts ([CountedSet]); nil where they could
-	// not be listed, when the mark counts the rows alone and each log's
-	// published floor says its counted set was unknown.
-	Live []Presence
+	// every log's counted set counts ([CountedSet]), and Away what each node
+	// does that takes no work and isn't gone, by its id. PresenceReadable is
+	// that they could be read. Where they couldn't, both are empty: the mark
+	// counts the rows alone then, and each log's published floor says its
+	// counted set was unknown.
+	Live             []Presence
+	Away             map[string]coord.NodeAway
+	PresenceReadable bool
 
 	// Tombstones is one per node evicted on EVERY identity log, the latest,
 	// which the node block renders as evicted; each log's own are its
@@ -764,6 +804,7 @@ func NewReport(in ReportInputs) Report {
 		BackupOwner:      in.BackupOwner,
 		Replica:          in.Replica,
 		RegisterReadable: in.RegisterReadable,
+		PresenceReadable: in.PresenceReadable,
 	}
 	for _, d := range in.Domains {
 		rep.Domains = append(rep.Domains, in.domain(d))
@@ -1045,6 +1086,9 @@ func (in ReportInputs) nodes() []NodeReport {
 	out := make([]NodeReport, 0, len(ids))
 	for _, id := range ids {
 		row := NodeReport{NodeID: id, Counted: counted[id], Live: live[id]}
+		if away, is := in.Away[id]; is {
+			row.Away = awayReport(away)
+		}
 		if r, ok := reported[id]; ok {
 			row.At = r.At.UTC()
 			for name, d := range r.Domains {

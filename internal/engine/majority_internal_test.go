@@ -161,7 +161,7 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 				}
 				e := &Engine{id: "node-a", backends: &Backends{Queue: others,
 					broker: &fakeMember{group: tc.group, groupOK: tc.groupErr},
-					Coord:  presentBut(t, tc.group, tc.idle...), Fleet: recordsAway(t, tc.away...)}}
+					Coord:  presentBut(t, tc.group, tc.idle...), Fleet: recordsAway(t.Context(), t, tc.away...)}}
 				_, err := e.brokerSpares(t.Context())
 				needs, refused := errors.AsType[*BrokerNeedsNode](err)
 				switch {
@@ -477,7 +477,7 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			}
 			q.readings, q.heard = [][]shortcopy.Stream{streams}, heardFrom(group, tc.silent...)
 			e := &Engine{id: "node-a", backends: &Backends{Queue: &q, broker: &fakeMember{group: group},
-				Coord: presentBut(t, group, tc.idle...), Fleet: recordsAway(t)}}
+				Coord: presentBut(t, group, tc.idle...), Fleet: recordsAway(t.Context(), t)}}
 			lone, err := e.brokerSpares(t.Context())
 			if !slices.Equal(lone, tc.lone) {
 				t.Errorf("says that %q take no writes without the node, want %q", lone, tc.lone)
@@ -547,7 +547,7 @@ func TestAMemberThatGoesDownMeanwhileCountsAsDown(t *testing.T) {
 	t.Parallel()
 	member := &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
 	member.group.Peers[0].Self = true
-	e := &Engine{id: "node-a", backends: &Backends{broker: member, Coord: presentBut(t, member.group), Fleet: recordsAway(t),
+	e := &Engine{id: "node-a", backends: &Backends{broker: member, Coord: presentBut(t, member.group), Fleet: recordsAway(t.Context(), t),
 		Queue: &comparedQueue{heard: heardFrom(member.group, "node-c"), during: func() { member.group.Peers[2].Offline = true }}}}
 	_, err := e.brokerSpares(t.Context())
 	needs, refused := errors.AsType[*BrokerNeedsNode](err)
@@ -564,7 +564,7 @@ func TestABrokerThatCannotBeAskedSaysNothing(t *testing.T) {
 	t.Parallel()
 	engineWith := func(member *fakeMember, q *comparedQueue) *Engine {
 		return &Engine{id: "node-a", backends: &Backends{broker: member, Queue: q,
-			Coord: presentBut(t, member.group), Fleet: recordsAway(t)}}
+			Coord: presentBut(t, member.group), Fleet: recordsAway(t.Context(), t)}}
 	}
 	unread := engineWith(&fakeMember{group: groupOf("node-a", "node-b", "node-c")}, &comparedQueue{})
 	unread.backends.Coord = unlistedLeases{unread.backends.Coord}

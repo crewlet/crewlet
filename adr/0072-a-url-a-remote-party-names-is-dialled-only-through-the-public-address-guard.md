@@ -6,6 +6,8 @@
   - `internal/httpx.TestAGuardedClientReachesNoAddressThatIsNotPublic`
   - `internal/httpx.TestTheGuardJudgesTheAddressItConnectsToNotTheName`
   - `internal/httpx.TestTheOperatorsProxyIsDialledAsItselfAndAnAddressItIsAskedForIsJudged`
+  - `internal/httpx.TestAnAddressIsJudgedInEverySpelling`
+  - `internal/httpx.TestAnAddressAModelPicksIsNeverThisMachines`
   - `internal/httpx.TestAURLNamingTheProxysAddressDirectlyIsJudged`
   - `internal/httpx.TestAGuardedClientRefusesEverythingWhereTheGuardCannotBeInstalled`
   - `internal/httpx.TestOnlyAnAddressOnThePublicInternetIsPublic`
@@ -33,9 +35,10 @@ and once internal has no second answer to slip through.
 
 **Which addresses are public is one rule in one place, `internal/httpx`**:
 not loopback, private, link-local, multicast, unspecified, carrier-grade NAT,
-documentation, or any block the IANA special-purpose registries mark as not
-globally reachable. IPv4 is held to that registry whole, which is the complete
-answer for a space with no unallocated remainder; IPv6 to an allowlist, the
+documentation, any block the IANA special-purpose registries mark as not
+globally reachable, or one a cloud answers only to its own machines, whatever a
+registry says of it. IPv4 is held to that registry whole, which is the complete
+answer for a space with no unallocated remainder, and to those clouds' blocks; IPv6 to an allowlist, the
 global unicast block less the blocks in it that are not on the internet. An
 IPv4 address in IPv6 form is judged as itself, and an address under a NAT64
 prefix by the IPv4 address it carries, which is where a translator delivers
@@ -54,6 +57,16 @@ again. A caller with an address and no dial (a configured server's address, a
 webhook's deliverability) asks `httpx.Public`, the verdict on a network that
 names no prefix of its own. No other package calls the address predicates the
 rule is built from.
+
+**An address a model picks is held to one thing more: it is not this machine's
+own.** A connection to an address of this machine's interfaces never leaves it, so
+it goes round the firewall in front of the machine; an IPv6 neighbour in the same
+prefix is reached round the router's. The doors for such an address
+(`httpx.GuardedOffHost`, `httpx.DialOffHost`, `httpx.NewOffHostRule`) refuse both,
+and every other caller keeps the plain rule, since a check of the company's own
+site or whether GitHub can deliver here asks about this very address. A public
+address the machine cannot see on its interfaces, a container's host's among them,
+is not known to be its own.
 
 **An address the operator configured is not a remote party's.** An MCP
 server's url, a webhook sink, a self-hosted vendor and a proxy are dialled as
@@ -107,12 +120,13 @@ says so where it builds its client.
 It does not make a forward proxy safe. A proxy the operator set is dialled as
 itself, for the request the transport sent through it and never by its
 address alone, so a URL naming the proxy on a host sent direct is judged like
-any other. An address written into the URL is judged before the proxy hears of
-it, and a name is resolved by the proxy alone, so a rebinding answer can still
-reach whatever the proxy reaches. An operator whose proxy reaches internal
-addresses holds the proxy to the same rule.
+any other. An address written into the URL is judged, in every spelling, before
+the proxy hears of it, and a host that is neither an address nor a name is refused,
+since a proxy may take one for its own machine. A name is resolved by the proxy
+alone, so a rebinding answer can still reach whatever the proxy reaches. An
+operator whose proxy reaches internal addresses holds the proxy to the same rule.
 
-It does not judge a host name a browser treats as this machine (`localhost`,
-`*.localhost`) except through what it resolves to: whether a configured
-address names this host is a question several packages ask for reasons of
-their own, and it is not this rule.
+It judges a host name a browser treats as this machine (`localhost`,
+`*.localhost`) by what it resolves to, and refuses it outright only where a proxy
+would be asked for it. Whether a configured address names this host is a question
+several packages ask for reasons of their own, and it is not this rule.
