@@ -1543,6 +1543,15 @@ func (c *Coordinator) SetManager(m *Manager) {
 	c.manager = m.carrying(c.manager)
 }
 
+// Retire has the manager reach boxes an earlier process left in cells it does not
+// reach, through their backends ([LeftCells]), as it reaches those of a cell a reload
+// dropped. A cell reached by now keeps the backend it has.
+func (c *Coordinator) Retire(cells map[Placement]Provider) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.manager = c.manager.retiring(cells)
+}
+
 // Manager is the coordinator's current manager, for a caller that needs to
 // mint a box: the manager is swapped on an apply, so a caller holding its own
 // reference would provision against a provider the company has replaced.

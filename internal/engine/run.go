@@ -2354,6 +2354,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		if err := e.startSandboxFor(ctx, company); err != nil {
 			return nil, fmt.Errorf("engine: sandbox: %w", err)
 		}
+		// And the boxes a cell this company no longer runs left here before the
+		// restart, before the poll, which would settle a job still running in one.
+		e.takeUpLeftBoxes(ctx, company.Config)
 		// Before equip too, likewise: the Worklet, Doclet and Chatlet tools are
 		// registered only where their halves exist.
 		//nolint:govet // shadow: scoped to this block; see .golangci.yml
