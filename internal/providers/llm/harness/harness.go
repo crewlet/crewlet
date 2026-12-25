@@ -233,6 +233,10 @@ type Provider struct {
 	// ([publicPages]). The suite's alone.
 	pages pageReader
 
+	// toldUnread is where an address that names no host stands, once logged
+	// ([Provider.openGate]).
+	toldUnread sync.Map
+
 	// now is the clock the bench is read against — time.Now, and a fixed
 	// clock in the suite, which has to watch a window end without waiting
 	// a minute for it — and the one a run's record reader dates each

@@ -28,7 +28,14 @@ func (p *Provider) openGate(ctx context.Context, seat string, checkout *Checkout
 	if !p.profile.FetchesThroughProxy() {
 		return callGate{}, nil
 	}
-	cfg := p.reach(childEnv(p.profile, checkout, p.callEnv(), p.auth), loginTexts(&p.profile, checkout.Home))
+	cfg, unread := p.reach(childEnv(p.profile, checkout, p.callEnv(), p.auth), loginTexts(&p.profile, checkout.Home))
+	for _, at := range unread {
+		if _, told := p.toldUnread.LoadOrStore(at, true); !told {
+			// WHERE IT STANDS, never what stands there, which may hold a key.
+			log.WarnContext(ctx, "harness_address_unread", "provider", p.key, "agent", p.harness, "at", at,
+				"detail", "an address there names no host, so no call is let through to it: write it out, or take it away")
+		}
+	}
 	told := func(event string) func(string, error) {
 		return func(address string, why error) {
 			// THE HOST AND PORT ALONE: a query may hold what a prompt put there.
@@ -46,43 +53,71 @@ func (p *Provider) openGate(ctx context.Context, seat string, checkout *Checkout
 
 // reach is what a call may reach beside the public internet: every address in its
 // environment (a model gateway's, a telemetry collector's) and in the machine's
-// own settings, which stand over it; in the arguments and files of its profile,
-// where an entry's overrides put one, and in logins, the text of its credential
-// files, where some harnesses keep their API's; and the services and metadata
-// header of the cloud it signs in on.
-func (p *Provider) reach(env map[string]string, logins []string) webgate.Config {
+// own settings; in the arguments and files of its profile, where an entry's
+// overrides put one, and in logins, the text of its credential files, where some
+// harnesses keep their API's; and the services and metadata header of the cloud it
+// signs in on. unread is where an address stands that names no host, as a
+// placeholder does.
+//
+// THE ENVIRONMENT'S ADDRESSES AND THE SETTINGS' BOTH, whichever the harness calls
+// by: Claude Code puts its settings' variables over its environment's, Qwen Code
+// its environment's over its settings' (both measured). A cloud's switch is read as
+// Claude Code reads it, the one harness behind the proxy that has any.
+func (p *Provider) reach(env map[string]string, logins []placed) (cfg webgate.Config, unread []string) {
 	hosts, texts := hostSettings(p.profile.HostSettings)
 	over := maps.Clone(env)
 	if over == nil {
 		over = map[string]string{}
 	}
-	maps.Copy(over, hosts)
-	cfg := webgate.Config{Env: env, Hosts: p.profile.RouteHosts(over)}
-	for name, value := range over {
-		cfg.Addresses = append(cfg.Addresses, addressesOf(name, value)...)
+	for _, v := range hosts {
+		over[v.name] = v.value
+	}
+	cfg = webgate.Config{Env: env, Hosts: p.profile.RouteHosts(over)}
+	admit := func(at string, addresses []string) {
+		for _, address := range addresses {
+			if webgate.IsAddress(address) {
+				cfg.Addresses = append(cfg.Addresses, address)
+			} else {
+				unread = append(unread, at)
+			}
+		}
+	}
+	for name, value := range env {
+		admit(name, addressesOf(name, value))
+	}
+	for _, v := range hosts {
+		admit(v.at, addressesOf(v.name, v.value))
 	}
 	for _, text := range slices.Concat(profileTexts(&p.profile), logins, texts) {
-		cfg.Addresses = append(cfg.Addresses, addressesIn(text)...)
+		admit(text.at, addressesIn(text.text))
 	}
 	slices.Sort(cfg.Addresses)
 	cfg.Addresses = slices.Compact(cfg.Addresses)
+	slices.Sort(unread)
+	unread = slices.Compact(unread)
 	for _, header := range p.profile.MetadataHeaders(over) {
 		name, value, _ := strings.Cut(header, ": ")
 		cfg.Metadata = append(cfg.Metadata, webgate.Header{Name: name, Value: value})
 	}
-	return cfg
+	return cfg, unread
 }
 
+// placed is a text an address may stand in, and where it stands.
+type placed struct{ at, text string }
+
+// hostVariable is a variable a settings file sets, and the file.
+type hostVariable struct{ name, value, at string }
+
 // hostSettings is what the machine's settings files say of a call: the variables
-// their `env` sets, a later file's over an earlier one's, and the text of each
-// where the harness names an address outside that ([harnessprofile.HostSettings]).
-// A file that cannot be read or parsed says nothing here: the harness reads it
-// next, and says so itself.
-func hostSettings(s *harnessprofile.HostSettings) (env map[string]string, texts []string) {
+// their `env` sets by name, a later file's over an earlier one's, and the text of
+// each where the harness names an address outside that
+// ([harnessprofile.HostSettings]). A file that cannot be read or parsed says
+// nothing here: the harness reads it next, and says so itself.
+func hostSettings(s *harnessprofile.HostSettings) (env map[string]hostVariable, texts []placed) {
 	if s == nil {
 		return nil, nil
 	}
-	env = map[string]string{}
+	env = map[string]hostVariable{}
 	for _, pattern := range s.Files {
 		files, _ := filepath.Glob(pattern) // in name order; its one error is a pattern Load refuses
 		for _, file := range files {
@@ -91,7 +126,7 @@ func hostSettings(s *harnessprofile.HostSettings) (env map[string]string, texts 
 				continue
 			}
 			if s.Whole {
-				texts = append(texts, unslashed(raw))
+				texts = append(texts, placed{file, unslashed(raw)})
 			}
 			var set struct {
 				Env map[string]any `json:"env"`
@@ -100,7 +135,7 @@ func hostSettings(s *harnessprofile.HostSettings) (env map[string]string, texts 
 				continue
 			}
 			for name, value := range set.Env {
-				env[name] = fmt.Sprint(value)
+				env[name] = hostVariable{name, fmt.Sprint(value), file}
 			}
 		}
 	}
@@ -108,30 +143,34 @@ func hostSettings(s *harnessprofile.HostSettings) (env map[string]string, texts 
 }
 
 // profileTexts is every argument and file of p a call is given.
-func profileTexts(p *harnessprofile.Profile) []string {
-	texts := slices.Clone(p.CompleteArgs)
+func profileTexts(p *harnessprofile.Profile) []placed {
+	args := slices.Clone(p.CompleteArgs)
 	files := slices.Clone(p.SeedFiles)
 	if p.MCP != nil {
-		texts = slices.Concat(texts, p.MCP.CompleteArgs, p.MCP.Args)
+		args = slices.Concat(args, p.MCP.CompleteArgs, p.MCP.Args)
 		files = append(files, p.MCP.Seed...)
 	}
+	var texts []placed
+	for _, arg := range args {
+		texts = append(texts, placed{"the profile's arguments", arg})
+	}
 	for _, f := range files {
-		texts = append(texts, f.Content)
+		texts = append(texts, placed{"the profile's file " + f.Path, f.Content})
 	}
 	return texts
 }
 
 // loginTexts is the text of each credential file of p in home. One that cannot be
 // read is left out: the harness, which reads it next, says why its call failed.
-func loginTexts(p *harnessprofile.Profile, home string) []string {
-	var texts []string
+func loginTexts(p *harnessprofile.Profile, home string) []placed {
+	var texts []placed
 	for _, rel := range p.CredentialPaths {
 		at, err := harnessprofile.UnderRoot(home, rel)
 		if err != nil {
 			continue
 		}
 		if raw, err := os.ReadFile(at); err == nil { //nolint:gosec // a path of the profile's under the seat's home
-			texts = append(texts, unslashed(raw))
+			texts = append(texts, placed{at, unslashed(raw)})
 		}
 	}
 	return texts

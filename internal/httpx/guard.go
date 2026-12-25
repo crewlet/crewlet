@@ -24,6 +24,11 @@ import (
 // ([Rule.Public]), is refused with that failure instead, never with this.
 var ErrNotPublic = errors.New("httpx: the address is not on the public internet")
 
+// ErrUnjudged is an address the rule refuses without a verdict: something of this
+// machine's or its network's that the judgement needs could not be read, and the
+// error says what. Every address it needs that for fails until it can be.
+var ErrUnjudged = errors.New("httpx: the address cannot be judged")
+
 // The guarded dialer's bounds. They are the shared transport's own, the ones
 // net/http's default dialer carries, because the guard changes WHICH addresses
 // are dialled and nothing about how long a dial may take: the whole request is

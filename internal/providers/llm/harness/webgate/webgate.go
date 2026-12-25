@@ -59,7 +59,8 @@ type Header struct{ Name, Value string }
 // Config is what one run may reach beside the public internet.
 type Config struct {
 	// Addresses are the ones its entry names, each host:port, admitted wherever
-	// they are but where a cloud answers for the machine ([httpx.Metadata]).
+	// they are but where a cloud answers for the machine ([httpx.Metadata]). One
+	// that is none ([IsAddress]) admits nothing.
 	Addresses []string
 
 	// Hosts are service names admitted on port 443 wherever they resolve, a "*"
@@ -136,11 +137,9 @@ func Open(ctx context.Context, cfg Config) (*Gate, error) {
 	}
 	g.connect = g.entry.DialContext
 	for _, address := range cfg.Addresses {
-		clean, err := cleanAddress(address)
-		if err != nil {
-			return nil, err
+		if clean, err := cleanAddress(address); err == nil {
+			g.addresses = append(g.addresses, clean)
 		}
-		g.addresses = append(g.addresses, clean)
 	}
 	for _, host := range cfg.Hosts {
 		g.hosts = append(g.hosts, hostPattern(host))
@@ -257,7 +256,12 @@ func (g *Gate) send(r *http.Request) (*http.Response, error) {
 	if err := g.judgeWritten(r.Context(), address); err != nil {
 		return nil, err
 	}
-	return g.via.RoundTrip(r)
+	res, err := g.via.RoundTrip(r)
+	if err == nil && res.StatusCode == http.StatusProxyAuthRequired {
+		// The harness has the answer as it is; the entry's owner reads its log.
+		g.tell(outcome{address: address}, proxyAnswered(res))
+	}
+	return res, err
 }
 
 // proxyFor is the operator's proxy for u, nil for none, asked by u's address as
@@ -423,7 +427,11 @@ func pastMetadata(_, address string, _ syscall.RawConn) error {
 // closed on unanswered it asked again without a pause (all measured).
 func (g *Gate) fail(w http.ResponseWriter, r *http.Request, address string, err error) {
 	if !errors.Is(err, httpx.ErrNotPublic) {
-		g.tell(outcome{address: address}, err)
+		if r.Context().Err() == nil {
+			// A harness that hung up says nothing of the address, and told as its
+			// one failure it would keep the next from the log.
+			g.tell(outcome{address: address}, err)
+		}
 		if r.Method == http.MethodConnect {
 			if down, _, hijackErr := http.NewResponseController(w).Hijack(); hijackErr == nil {
 				_, _ = io.WriteString(down, opened)
@@ -503,6 +511,13 @@ func AddressOf(u *url.URL) string {
 		}
 	}
 	return net.JoinHostPort(u.Hostname(), port)
+}
+
+// IsAddress reports whether address is a host and a port, as [Config.Addresses]
+// holds them.
+func IsAddress(address string) bool {
+	_, err := cleanAddress(address)
+	return err == nil
 }
 
 // cleanAddress is a host:port in the one spelling two of them are compared in:

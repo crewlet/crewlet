@@ -25,7 +25,10 @@ import (
 	"golang.org/x/net/html/charset"
 
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/logging"
 )
+
+var log = logging.Get("research")
 
 // The bounds of a read (ADR-0151).
 const (
@@ -219,6 +222,16 @@ func (r *Reader) fetch(ctx context.Context, key string) (cached, error) {
 	req.Header.Set("Accept", "text/html, text/plain, text/markdown, application/json, text/*;q=0.9, */*;q=0.1")
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, httpx.ErrUnjudged) {
+			// THIS MACHINE'S FAULT, NOT THE PAGE'S: every page fails until it is
+			// mended, and the reader is told only that this one did. The reason
+			// alone, without the address asked for, whose query may hold a secret.
+			reason := err
+			if asked, ok := errors.AsType[*url.Error](err); ok {
+				reason = asked.Err
+			}
+			log.WarnContext(ctx, "research_address_unjudged", "host", req.URL.Host, "reason", reason)
+		}
 		return cached{}, unread(key, err)
 	}
 	defer func() { _ = resp.Body.Close() }()

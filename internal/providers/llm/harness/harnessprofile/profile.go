@@ -458,17 +458,16 @@ func (h *HostTools) clone() *HostTools {
 }
 
 // HostSettings is the settings files of the machine's administrator, which a
-// harness reads and no variable moves: a model gateway one names is where its
-// calls go, so the engine's proxy admits the addresses they name as it does the
-// entry's ([FetchProxied]).
+// harness reads: a model gateway one names is where its calls go, so the engine's
+// proxy admits the addresses they name as it does the entry's ([FetchProxied]). A
+// variable that moves such a file (Qwen Code has two) is not followed.
 type HostSettings struct {
 	// Files are their absolute paths on every system, lowest first: each may be a
 	// pattern ([path/filepath.Match]) for a directory's, read in name order.
 	Files []string `yaml:"files"`
 
 	// Whole is a harness that names a gateway outside the files' `env` too, so
-	// their whole text is read for addresses. The `env`, whose variables stand over
-	// the entry's, is read of every harness.
+	// their whole text is read for addresses. The `env` is read of every harness.
 	Whole bool `yaml:"whole,omitempty"`
 }
 
@@ -1434,7 +1433,7 @@ type Profile struct {
 	HostTools *HostTools `yaml:"host_tools,omitempty"`
 
 	// HostSettings is the settings of the machine's administrator, which the
-	// harness reads over its entry's ([HostSettings]).
+	// harness reads beside its entry's ([HostSettings]).
 	HostSettings *HostSettings `yaml:"host_settings,omitempty"`
 
 	// ToolsOff is how the run is left with NO tool of its own, by construction

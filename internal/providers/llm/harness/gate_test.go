@@ -145,7 +145,7 @@ func TestAnEntrysOwnAddressesStayInReach(t *testing.T) {
 		"complete_args": []any{"-test.run=TestFakeHarness", `-c=url="https://Args.example.com/v1"`},
 		"seed_files":    []any{map[string]any{"path": "c.json", "content": `{"baseURL":"http://[fd00::1]:9000/v1"}`}},
 	}))
-	got := p.reach(childEnv(p.profile, &Checkout{}, p.callEnv(), p.auth), []string{`{"api_base_url":"http://login.internal"}`})
+	got, _ := p.reach(childEnv(p.profile, &Checkout{}, p.callEnv(), p.auth), []placed{{"login.json", `{"api_base_url":"http://login.internal"}`}})
 	want := []string{"10.1.2.3:4318", "[fd00::1]:9000", "a.example.com:443", "Args.example.com:443", "b.example.com:8443",
 		"gateway.internal:8080", "login.internal:80", "signed.internal:4000", "metadata.example.internal:80", "10.1.2.4:8080"}
 	slices.Sort(want)
@@ -154,11 +154,13 @@ func TestAnEntrysOwnAddressesStayInReach(t *testing.T) {
 	}
 }
 
-// THE MACHINE'S OWN SETTINGS NAME ADDRESSES AS THE ENTRY DOES: their `env` stands
-// over the entry's, a later file's over an earlier one's, so a cloud switched on
-// there is reached, and their other text is read where the profile says so.
+// THE MACHINE'S OWN SETTINGS NAME ADDRESSES AS THE ENTRY DOES: beside the entry's
+// own, since harnesses differ in which they call by, a later file's `env` over an
+// earlier one's. A cloud switched on there is reached, and their other text is read
+// where the profile says so.
 //
-// Mutation: leave the files unread, or read every file whole.
+// Mutation: leave the files unread, read every file whole, or let a variable of the
+// files replace the entry's.
 func TestTheMachinesSettingsNameWhatStaysInReach(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -171,12 +173,12 @@ func TestTheMachinesSettingsNameWhatStaysInReach(t *testing.T) {
 		whole bool
 		want  []string
 	}{
-		{false, []string{"10.9.8.8:4318", "last.internal:80"}},
-		{true, []string{"10.0.0.9:80", "10.9.8.7:4000", "10.9.8.8:4318", "first.internal:80", "last.internal:80"}},
+		{false, []string{"10.9.8.8:4318", "entry.internal:80", "last.internal:80"}},
+		{true, []string{"10.0.0.9:80", "10.9.8.7:4000", "10.9.8.8:4318", "entry.internal:80", "first.internal:80", "last.internal:80"}},
 	} {
 		p := fakeProvider(t, map[string]string{"MODEL_URL": "http://entry.internal"},
 			proxied(map[string]any{"host_settings": map[string]any{"files": files, "whole": one.whole}}))
-		got := p.reach(childEnv(p.profile, &Checkout{}, p.callEnv(), p.auth), nil)
+		got, _ := p.reach(childEnv(p.profile, &Checkout{}, p.callEnv(), p.auth), nil)
 		if !slices.Equal(got.Addresses, one.want) {
 			t.Errorf("read whole %t, in reach: %v, want %v", one.whole, got.Addresses, one.want)
 		}
@@ -186,7 +188,7 @@ func TestTheMachinesSettingsNameWhatStaysInReach(t *testing.T) {
 	p := fakeClaude(t, fakeScript{}, func(c *Config) {
 		c.Overrides["host_settings"] = map[string]any{"files": []any{dir + "/cloud.json"}}
 	})
-	got := p.reach(childEnv(p.profile, &Checkout{}, p.callEnv(), p.auth), nil)
+	got, _ := p.reach(childEnv(p.profile, &Checkout{}, p.callEnv(), p.auth), nil)
 	if !slices.Contains(got.Hosts, "*-aiplatform.googleapis.com") || len(got.Metadata) != 1 {
 		t.Errorf("a cloud the machine's settings switch on: reaches %v with %v", got.Hosts, got.Metadata)
 	}
@@ -198,8 +200,49 @@ func TestALoginsAddressIsReadFromItsHome(t *testing.T) {
 	home := t.TempDir()
 	profile := harnessprofile.Profile{CredentialPaths: []string{".fake/creds.json", ".fake/none.json"}}
 	writeFile(t, home+"/.fake/creds.json", `{"api_base_url":"http:\/\/login.internal:8000\/v1"}`)
-	if got := addressesIn(strings.Join(loginTexts(&profile, home), "\n")); !slices.Equal(got, []string{"login.internal:8000"}) {
+	got := loginTexts(&profile, home)
+	if len(got) != 1 || got[0].at != home+"/.fake/creds.json" || !slices.Equal(addressesIn(got[0].text), []string{"login.internal:8000"}) {
 		t.Errorf("read %v", got)
+	}
+}
+
+// AN ADDRESS THAT NAMES NO HOST FAILS NO CALL, wherever it stands: a placeholder in
+// a file nobody reads twice would stop every call of the entry otherwise. The log
+// says where it stands, once however many calls there are, and never what stands
+// there.
+//
+// Mutation: have [webgate.Open] refuse it, tell of it at each call, or log the text.
+func TestAnAddressThatNamesNoHostIsLeftOut(t *testing.T) {
+	logs := captureLogs(t)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
+	t.Cleanup(gateway.Close)
+	home, settings := t.TempDir(), t.TempDir()+"/settings.json"
+	writeFile(t, home+"/.fake/creds.json", `{"api_base_url":"https://.../v1?key=held"}`)
+	writeFile(t, settings, `{"env":{"SET":"https://...?key=held"}}`)
+	p := fakeProvider(t, map[string]string{"MODEL_URL": gateway.URL, "BASE_URL": "https://user:held@..."},
+		proxied(map[string]any{"credential_paths": []any{".fake/creds.json"},
+			"host_settings": map[string]any{"files": []any{settings}, "whole": true},
+			"seed_files":    []any{map[string]any{"path": "c.json", "content": `{"baseURL":"https://..."}`}}}))
+	for range 2 {
+		gate, err := p.openGate(context.WithoutCancel(t.Context()), "dev", &Checkout{Home: home})
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{}
+		gate.gate.Point(env)
+		if status, err := throughProxy(t, env["HTTP_PROXY"], gateway.URL); err != nil || status != http.StatusOK {
+			t.Errorf("the entry's gateway answered %d, %v, want it reached", status, err)
+		}
+		gate.close()
+	}
+	told := logs.String()
+	for _, at := range []string{"at=BASE_URL", "at=" + settings, "at=" + home + "/.fake/creds.json", `at="the profile's file c.json"`} {
+		if n := strings.Count(told, at); n != 1 {
+			t.Errorf("%s was logged %d times, want once:\n%s", at, n, told)
+		}
+	}
+	if strings.Contains(told, "held") || strings.Contains(told, "...") || strings.Count(told, "harness_address_unread") != 4 {
+		t.Errorf("logged:\n%s", told)
 	}
 }
 
@@ -225,7 +268,7 @@ func TestAnEntrysCloudDecidesWhatItsRunReaches(t *testing.T) {
 				c.Env[name] = value
 			}
 		})
-		got := p.reach(childEnv(p.profile, &Checkout{}, p.callEnv(), p.auth), nil)
+		got, _ := p.reach(childEnv(p.profile, &Checkout{}, p.callEnv(), p.auth), nil)
 		if !slices.Contains(got.Hosts, one.host) || !slices.Equal(got.Metadata, one.metadata) {
 			t.Errorf("%s reaches %v with %v, want %s with %v", what, got.Hosts, got.Metadata, one.host, one.metadata)
 		}

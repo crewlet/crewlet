@@ -164,9 +164,15 @@ func ask(c net.Conn, via *url.URL, address string) (net.Conn, error) {
 		return nil, err
 	}
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("webgate: the operator's proxy answered %s", res.Status)
+		return nil, proxyAnswered(res)
 	}
 	return &readFirst{Conn: c, r: br}, nil
+}
+
+// proxyAnswered is what kept a request from its address: the operator's proxy's
+// own answer.
+func proxyAnswered(res *http.Response) error {
+	return fmt.Errorf("webgate: the operator's proxy answered %s", res.Status)
 }
 
 // readFirst is a connection whose first bytes were read with the proxy's answer.

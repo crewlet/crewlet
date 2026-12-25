@@ -199,7 +199,7 @@ func (r *Rule) Public(ctx context.Context, ip netip.Addr) (bool, error) {
 	}
 	own, err := r.own()
 	if err != nil {
-		return false, fmt.Errorf("httpx: %s cannot be judged until this machine's own addresses can be listed: %w", ip, err)
+		return false, fmt.Errorf("%w: %s, until this machine's own addresses can be listed: %w", ErrUnjudged, ip, err)
 	}
 	if inAny(own, ip.Unmap()) {
 		return false, fmt.Errorf("%w: %s is this machine's own, or beside it on its network", ErrNotPublic, ip)
@@ -217,9 +217,9 @@ func (r *Rule) onInternet(ctx context.Context, ip netip.Addr) (bool, error) {
 	}
 	nat64, err := r.named(ctx)
 	if err != nil {
-		return false, fmt.Errorf("httpx: %s cannot be judged until the resolver answers an AAAA lookup of %s, "+
+		return false, fmt.Errorf("%w: %s, until the resolver answers an AAAA lookup of %s, "+
 			"even with no record: it names the NAT64 prefixes this network translates through (RFC 7050): %w",
-			ip, ipv4onlyArpa, err)
+			ErrUnjudged, ip, ipv4onlyArpa, err)
 	}
 	return public(ip, nat64), nil
 }
@@ -393,9 +393,8 @@ func (r *Rule) JudgeWritten(ctx context.Context, host string) error {
 
 // judgeWritten is [Rule.JudgeWritten] under the judgement public. WHAT IS NO
 // ADDRESS PASSES ONLY AS A NAME: an address in a spelling netip does not read is
-// refused unread, and so is a host no resolver could be asked for, since several
-// proxies take `*`, an empty host or a digit beside an invisible character for
-// their own machine (measured).
+// refused unread, and so is a host no resolver could be asked for, since a proxy
+// may take one for its own machine (ADR-0072).
 func judgeWritten(ctx context.Context, host string, public judgement) error {
 	ip, err := netip.ParseAddr(host)
 	if err != nil {

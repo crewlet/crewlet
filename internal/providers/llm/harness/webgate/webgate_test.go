@@ -627,6 +627,64 @@ func TestAnUnreachableHostIsNotCalledRefused(t *testing.T) {
 	}
 }
 
+// THE OPERATOR'S PROXY ASKING FOR A SIGN-IN IS TOLD, on a plain request as on a
+// tunnel: the harness is answered as that proxy answered it, or sees a server that
+// is down, and neither says to whose log it belongs.
+//
+// Mutation: pass the plain answer on untold.
+func TestTheOperatorsProxysRefusalIsTold(t *testing.T) {
+	t.Parallel()
+	operator := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "sign in first", http.StatusProxyAuthRequired)
+	})
+	var told []string
+	g := open(t, Config{Env: map[string]string{"HTTP_PROXY": "http://" + operator.address()},
+		Failed: func(address string, why error) { told = append(told, address+" "+why.Error()) }})
+	for range 2 {
+		if status, body := get(t, through(t, g), http.MethodGet, "http://site.example.com/x?secret=y", nil); status != http.StatusProxyAuthRequired ||
+			body != "sign in first\n" {
+			t.Errorf("a plain request answered %d %q, want the proxy's own answer", status, body)
+		}
+	}
+	connect(t, g, "gateway.example.com:443", g.credential())
+	const why = " webgate: the operator's proxy answered 407 Proxy Authentication Required"
+	if want := []string{"site.example.com:80" + why, "gateway.example.com:443" + why}; !slices.Equal(told, want) {
+		t.Errorf("told %q, want %q", told, want)
+	}
+}
+
+// A HARNESS THAT HANGS UP SAYS NOTHING OF THE ADDRESS: told as its failure, it would
+// keep the real one after it from the log, since each is told once.
+//
+// Mutation: tell whatever ended the request.
+func TestAHarnessThatHangsUpFailsNoAddress(t *testing.T) {
+	t.Parallel()
+	told := make(chan string, 2)
+	g := open(t, Config{Failed: func(address string, why error) { told <- address + " " + why.Error() }})
+	dialled, ended := make(chan struct{}), make(chan struct{})
+	g.public = func(ctx context.Context, _, _ string) (net.Conn, error) {
+		close(dialled)
+		<-ctx.Done()
+		close(ended)
+		return nil, ctx.Err()
+	}
+	c, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", g.ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fmt.Fprintf(c, "CONNECT gateway.example.com:443 HTTP/1.1\r\nHost: gateway.example.com:443\r\nProxy-Authorization: Basic %s\r\n\r\n",
+		base64.StdEncoding.EncodeToString([]byte(g.credential())))
+	<-dialled
+	_ = c.Close()
+	<-ended
+	g.running.Wait() // the request that hung up has been answered, and told of if it is
+	g.public = func(context.Context, string, string) (net.Conn, error) { return nil, io.ErrUnexpectedEOF }
+	connect(t, g, "gateway.example.com:443", g.credential())
+	if got, want := <-told, "gateway.example.com:443 unexpected EOF"; got != want {
+		t.Errorf("told %q, want %q", got, want)
+	}
+}
+
 // NO ENTRY OPENS A METADATA ADDRESS BY NAMING IT, written out or behind a name: a
 // fetch would be handed the machine's credentials.
 //
@@ -650,12 +708,13 @@ func TestAnEntryOpensNoMetadataAddress(t *testing.T) {
 	}
 }
 
-// A HOST OF DOTS IS NONE: the operator's proxy is never asked for an empty one.
+// A HOST OF DOTS IS NONE: the operator's proxy is never asked for an empty one, and
+// an entry that names one, as a placeholder does, opens its gate without it.
 func TestAHostOfDotsIsNone(t *testing.T) {
 	t.Parallel()
 	operator := operatorsProxy(t)
-	g := open(t, Config{Env: map[string]string{"HTTP_PROXY": "http://" + operator.address()}})
-	for _, host := range []string{".:443", "..:443"} {
+	g := open(t, Config{Env: map[string]string{"HTTP_PROXY": "http://" + operator.address()}, Addresses: []string{"...:443"}})
+	for _, host := range []string{".:443", "..:443", "...:443"} {
 		if res, _, _ := connect(t, g, host, g.credential()); res.StatusCode != http.StatusBadRequest {
 			t.Errorf("CONNECT %s answered %d, want 400", host, res.StatusCode)
 		}

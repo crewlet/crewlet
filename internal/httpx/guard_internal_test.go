@@ -208,7 +208,7 @@ func TestAnAddressAModelPicksIsNeverThisMachines(t *testing.T) { //nolint:parall
 	unlisted := errors.New("no netlink")
 	interfaceAddrs = func() ([]net.Addr, error) { return nil, unlisted }
 	if ok, err := NewOffHostRule(answering()).Public(t.Context(), netip.MustParseAddr("8.8.8.9")); ok ||
-		!errors.Is(err, unlisted) || errors.Is(err, ErrNotPublic) {
+		!errors.Is(err, unlisted) || !errors.Is(err, ErrUnjudged) || errors.Is(err, ErrNotPublic) {
 		t.Errorf("judged %t (%v) with this machine's addresses unlisted, want the failure", ok, err)
 	}
 }
@@ -668,7 +668,7 @@ func TestTheGuardAsksForTheNetworksPrefixesOnlyWhereTheyCanChangeAVerdict(t *tes
 		}
 		var op *net.OpError
 		if dnsErr, ok := errors.AsType[*net.DNSError](err); !ok || dnsErr.IsNotFound ||
-			errors.Is(err, ErrNotPublic) || !strings.Contains(err.Error(), "ipv4only.arpa") ||
+			errors.Is(err, ErrNotPublic) || !errors.Is(err, ErrUnjudged) || !strings.Contains(err.Error(), "ipv4only.arpa") ||
 			!errors.As(err, &op) || op.Addr == nil || op.Addr.String() != c.refused {
 			t.Errorf("a dial of %v, its resolver failing ipv4only.arpa, answered %v, want that failure, naming "+
 				"the lookup, at the socket of %s", c.hosts, err, c.refused)

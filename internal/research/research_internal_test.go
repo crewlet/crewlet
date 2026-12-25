@@ -1,12 +1,21 @@
 package research
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/logging"
 )
 
 // reading is a reader of answer's pages, at a clock the test moves, and the
@@ -126,6 +135,32 @@ func TestAPageIsReadInItsEncoding(t *testing.T) {
 	for name, page := range pages {
 		if got := strings.TrimSpace(read(t, r, name).Text); got != page.want {
 			t.Errorf("%s was read as %q, want %q", name, got, page.want)
+		}
+	}
+}
+
+// WHAT KEEPS EVERY ADDRESS FROM BEING JUDGED IS THE MACHINE'S FAULT, so the log says
+// it, without the address asked for: its query may hold a secret. The reader, a
+// model, is told the page was not reached, and a page that is only down is no
+// line at all.
+//
+// Mutation: log no cause, the client's whole error, or each failure.
+func TestTheLogSaysWhatKeptAnAddressFromBeingJudged(t *testing.T) {
+	var logs bytes.Buffer
+	logging.Configure(slog.LevelInfo, logging.FormatText, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+	unlisted := fmt.Errorf("%w: 8.8.8.8, until its own can be listed: %w", httpx.ErrUnjudged, errors.New("no netlink"))
+	for why, want := range map[error]string{
+		unlisted: `host=example.com reason="` + unlisted.Error() + `"`, io.ErrUnexpectedEOF: "",
+	} {
+		logs.Reset()
+		r := New(&http.Client{Transport: trip(func(*http.Request) (*http.Response, error) { return nil, why })}, time.Now)
+		_, err := r.Read(t.Context(), "https://example.com/x?key=held", 0)
+		if err == nil || !strings.HasSuffix(err.Error(), "could not be reached") {
+			t.Errorf("%v: a reader is told %v", why, err)
+		}
+		if got := logs.String(); !strings.Contains(got, want) || strings.Contains(got, "held") || (want == "") != (got == "") {
+			t.Errorf("%v: logged %q, want %q", why, got, want)
 		}
 	}
 }

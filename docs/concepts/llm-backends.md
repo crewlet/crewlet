@@ -1969,10 +1969,13 @@ is. An address is let through by any of four places:
   (`/etc/qwen-code/settings.json`, `system-defaults.json`). On macOS both are under
   `/Library/Application Support`. **Settings the harness fetches from a server, or
   a device profile holds, are not read**: a gateway they name must stand in the
-  entry's `env` too.
+  entry's `env` too. Where the file and the entry's `env` name two, both stay in
+  reach.
 
 It is read with its scheme (`http://localhost:4318`, not `localhost:4318`), and
-never out of a file `env` only points at. An address a cloud answers for its
+never out of a file `env` only points at. One that names no host (a placeholder,
+`https://...`) is left out, and the engine logs `harness_address_unread` with where
+it stands. An address a cloud answers for its
 machine at (`169.254.0.0/16`) is never opened by naming it. The proxy cannot tell the harness's own
 request from its model's fetch, so a fetch reaches those addresses too. The
 services an entry signs in and answers at (`platform.claude.com`,
@@ -2000,15 +2003,18 @@ an address nor a name is refused, as is a name whose last part is a number
 proxy resolves it, and a name that leads to loopback or a private network reaches
 whatever your proxy lets it, as for every address a remote party names
 ([ADR-0072](https://github.com/crewlet/crewlet/blob/main/adr/0072-a-url-a-remote-party-names-is-dialled-only-through-the-public-address-guard.md)).
-A Claude Code managed settings file that sets a proxy of its
-own wins over the engine's, as its operator's policy.
+A Claude Code managed settings file that sets a proxy of its own, or a `proxy` in
+Qwen Code's system settings, wins over the engine's, as its operator's policy, and
+must refuse private addresses the same way.
 
 #### The engine's own public address
 
 A connection to the engine machine's own public address never leaves the machine,
 so it would go round your provider's firewall and find whatever listens on every
 interface. The engine's proxy and its own fetch refuse each address the machine's
-interfaces hold, and an IPv6 neighbour in their prefix. What they can't see still
+interfaces hold, and an IPv6 neighbour in their prefix, and every public address
+where those can't be listed (systemd's `RestrictAddressFamilies` without
+`AF_NETLINK`), with the reason in the engine's log. What they can't see still
 passes, so hold it with the machine's own firewall, or bind it to a private
 address:
 
@@ -3227,7 +3233,7 @@ removes a field.
 | `local_tools` | The profile's stance on the harness's own tools: `denied` or `vendor-default`. |
 | `local_tools_note` | Why a `vendor-default` stance is one. |
 | `host_tools` | `{web, fetch, leftovers: [{names, why}]}`: every tool of the harness's own a call on the engine host may be offered, its web tools and what no switch removes, each with why it may stay ([the rule](#the-harnesss-own-tools-denied)). `fetch` is what keeps its web fetch to the public internet, `proxied`, `refused` or `engine` ([what each means](#a-phases-web-reaches-the-public-internet)); say `proxied` only of a harness that sends a loopback address through its proxy too. The doctor prints the leftovers. It states and switches nothing: an override that changes what a call is offered states that here too. |
-| `host_settings` | `{files, whole}`: the settings files of the machine's administrator, which the harness reads over its entry's `env`: absolute paths or patterns, lowest first (`claude-code`'s managed settings, `qwen-code`'s system settings). The engine's proxy lets a call reach [the addresses they name](#a-phases-web-reaches-the-public-internet): those in each file's `env`, and with `whole` those anywhere in it. |
+| `host_settings` | `{files, whole}`: the settings files of the machine's administrator, which the harness reads beside its entry's `env`: absolute paths or patterns, lowest first (`claude-code`'s managed settings, `qwen-code`'s system settings). The engine's proxy lets a call reach [the addresses they name](#a-phases-web-reaches-the-public-internet): those in each file's `env`, and with `whole` those anywhere in it. |
 | `web_tools` | The entry's stance on the harness's own web tools: `allowed` (the default, and every seat's), `denied` or `search`. `denied` runs the harness through `web_denial`, and is refused on a profile that has none unless it sets `no_web_tools`; `search` is Ask Crewlet's search run through `web_search`, set by the engine and never by an entry. |
 | `web_tools_note` | How the profile's web denial was measured, or why it has none. |
 | `tools_off` | `{args, refuses, note}`: how the harness's run is left with no tool of its own, by construction. `args` are argument runs (`[["--tools", ""], ["--strict-mcp-config"]]`), each of which must appear adjacent and once in the argv; `refuses` are flags that bring a tool back in the call's own arguments; the `mcp` block's arguments are judged apart, and its `allow_args` may name only the engine's tools. Requires `local_tools: denied` and a `note` saying how it was measured. A helper runs only on an entry whose argv passes it. |
