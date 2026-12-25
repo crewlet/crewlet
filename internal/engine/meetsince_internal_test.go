@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 )
@@ -24,7 +25,7 @@ import (
 // heldStart is a broker that has whileCalled run before a meet's start goes out, so the
 // seat called is still to join in it. Only the caller's own goroutine publishes a start.
 type heldStart struct {
-	queue.EventQueue
+	*jetstream.Queue
 	whileCalled func(types.MeetStart)
 }
 
@@ -32,7 +33,7 @@ func (q *heldStart) Publish(ctx context.Context, topic string, ev *events.Event)
 	if start, ok := events.DataAs[*types.MeetStart](ev); ok && q.whileCalled != nil {
 		q.whileCalled(*start)
 	}
-	return q.EventQueue.Publish(ctx, topic, ev)
+	return q.Queue.Publish(ctx, topic, ev)
 }
 
 // A MESSAGE SAID WHILE A SEAT IS STILL TO JOIN IS LOST ON NOBODY: it is sent to the joined
@@ -53,8 +54,8 @@ func TestAStartedRunIsToldWhatItsMeetSaidBeforeItJoined(t *testing.T) {
 			_ = on.bridge.Handler()
 			on.entry = harnessProvider(t, chainMember{key: "default", agent: executor.ClaudeCodeName,
 				model: "claude-golden", runIn: config.PlacementDirect})
-			on.broker = func(under queue.EventQueue) queue.EventQueue {
-				held.EventQueue = under
+			on.broker = func(under *jetstream.Queue) queue.EventQueue {
+				held.Queue = under
 				return held
 			}
 			r := meetRigOn(t, on, meetCompanyDoc+"providers: {sandbox: {fake: true}}\n", func(*Engine) int { return 0 })
