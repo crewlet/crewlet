@@ -1,4 +1,4 @@
-package queue
+package brokergate
 
 import (
 	"go/ast"
@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
@@ -25,7 +26,7 @@ type answerDecl struct {
 	small string
 }
 
-// answerDecls is every Serve registration outside this package, by its
+// answerDecls is every Serve registration outside internal/queue, by its
 // package directory and its subject as written: the sweep below fails one it
 // does not name, one it names that is gone, and a payload one whose package
 // never acquires its kind. A NEW REGISTRATION IS DECLARED HERE, payload or
@@ -81,19 +82,18 @@ var answerDecls = map[string]answerDecl{
 }
 
 // answerKindNames is every kind by the name a declaration gives it.
-var answerKindNames = map[string]AnswerKind{
-	"AnswerBoxRead": AnswerBoxRead, "AnswerHistory": AnswerHistory,
-	"AnswerReplay": AnswerReplay, "AnswerLiveRelay": AnswerLiveRelay, "AnswerBridge": AnswerBridge,
-	"AnswerTail": AnswerTail, "AnswerCodeSearch": AnswerCodeSearch, "AnswerSlice": AnswerSlice,
-	"AnswerMCPCheck": AnswerMCPCheck, "AnswerEstate": AnswerEstate, "AnswerBrowserView": AnswerBrowserView,
+var answerKindNames = map[string]queue.AnswerKind{
+	"AnswerBoxRead": queue.AnswerBoxRead, "AnswerHistory": queue.AnswerHistory,
+	"AnswerReplay": queue.AnswerReplay, "AnswerLiveRelay": queue.AnswerLiveRelay, "AnswerBridge": queue.AnswerBridge,
+	"AnswerTail": queue.AnswerTail, "AnswerCodeSearch": queue.AnswerCodeSearch, "AnswerSlice": queue.AnswerSlice,
+	"AnswerMCPCheck": queue.AnswerMCPCheck, "AnswerEstate": queue.AnswerEstate, "AnswerBrowserView": queue.AnswerBrowserView,
 }
 
 // EVERY SERVE REGISTRATION IS DECLARED AGAINST THE NODE'S ANSWER BUDGET: a
 // payload answer acquires its kind in the package that reads it, a small one
 // states the bound that keeps it small, and nothing registers unnamed. A
 // registration is a call X.Serve(ctx, subject, answers, handler) in a file
-// importing this package, outside this package's own tree (the backends and
-// the suite).
+// importing internal/queue, outside its own tree (the backends and the suite).
 //
 // Mutations, each red: drop an acquire from a payload package; register a
 // subject nobody declared; declare a registration that is gone; leave a kind
@@ -182,19 +182,19 @@ func TestEveryAnswerRegistrationIsDeclaredAgainstTheBudget(t *testing.T) {
 	}
 	for name, kind := range answerKindNames {
 		if !kind.Valid() {
-			t.Errorf("answerKindNames maps %s to %q, which AnswerKinds does not hold", name, kind)
+			t.Errorf("answerKindNames maps %s to %q, which queue.AnswerKinds does not hold", name, kind)
 		}
 		if !used[name] {
 			t.Errorf("no declaration acquires %s: a kind nobody holds is a meter nobody reads", name)
 		}
 	}
-	if len(answerKindNames) != len(AnswerKinds) {
-		t.Errorf("answerKindNames names %d kinds and AnswerKinds holds %d: name every kind", len(answerKindNames),
-			len(AnswerKinds))
+	if len(answerKindNames) != len(queue.AnswerKinds) {
+		t.Errorf("answerKindNames names %d kinds and queue.AnswerKinds holds %d: name every kind", len(answerKindNames),
+			len(queue.AnswerKinds))
 	}
 }
 
-// importsQueue reports whether file imports this package.
+// importsQueue reports whether file imports internal/queue.
 func importsQueue(file *ast.File) bool {
 	return slices.ContainsFunc(file.Imports, func(spec *ast.ImportSpec) bool {
 		return spec.Path.Value == `"github.com/crewlet/crewlet/internal/queue"`

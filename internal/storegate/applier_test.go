@@ -1,4 +1,4 @@
-package store_test
+package storegate
 
 import (
 	"go/ast"
@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
 // ONLY A STATE LOG'S APPLIER WRITES THE REPLICATED ESTATE.
@@ -29,7 +30,7 @@ import (
 func TestOnlyTheApplierWritesTheReplicatedEstate(t *testing.T) {
 	t.Parallel()
 
-	replicated := tablesIn(t, store.EstateReplicated)
+	replicated := storetest.Tables(t, store.EstateReplicated)
 	if len(replicated) == 0 {
 		t.Fatal("no tables were derived from the replicated schema; this guard " +
 			"is watching an estate it cannot see and would pass whatever the " +
