@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
@@ -25,13 +27,13 @@ import (
 // by reason. Called with the seat's handle and implemented on its id, a pure
 // function of the handle (ADR-0013). Each names the attachment the hold is for:
 // Hold refuses an ended one with [queue.ErrAttachmentGone], and Release under
-// one lifts nothing. Readmit hands back the inbox's mail set aside under key,
+// one lifts nothing. Readmit hands back the inbox's mail set aside under key, but except,
 // freed by turn's run leaving [Holding] ([Coordinator.readmitFreed]), turn empty
 // where no run's leaving did ([Coordinator.HandBack]), and answers how many.
 type SeatHold interface {
 	Hold(ctx context.Context, handle string, inbox queue.Attachment) error
 	Release(ctx context.Context, handle string, inbox queue.Attachment) error
-	Readmit(ctx context.Context, handle, key, turn string) (int, error)
+	Readmit(ctx context.Context, handle, key, turn string, except ...uuid.UUID) (int, error)
 }
 
 // wantsHoldLocked reports whether a seat's inbox must be held: its runs hold

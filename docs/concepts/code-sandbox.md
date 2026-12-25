@@ -3922,8 +3922,8 @@ again. A wake the node cannot open, or a ledger that cannot be read, fails the
 call with nothing marked.
 
 The ledger marks it handed back by the turn first, then the record marks it, all
-or nothing, so its delivery runs as its writer's own turn once the seat's inbox
-is let go and is recorded worked by that turn, once. In that order a write lost
+or nothing, so its delivery runs as its writer's own turn and is recorded worked by
+that turn, once. In that order a write lost
 between the two runs the message twice at worst, never drops it: a park lets the
 inbox go, and a record marked with no ledger mark would drop the delivery as
 joined. The hand-back and that drop take one ledger key, so only the first of
@@ -3934,6 +3934,12 @@ and runs a second time at worst. Its receipt says it waits for a turn of its own
 (`handed_back`), `agent_turn_joined` records it `handed_back`, the run's turn is
 no longer held to its answer, and a continued session is told it was handed
 back. A repeat changes nothing; there is no undo.
+
+**Its turn starts as soon as the seat has room**: the message goes back to the head
+of the seat's inbox as it is handed back, so below the seat's cap its turn starts
+beside the run, or the seat [decides when](#a-seat-can-decide-what-it-takes-on), and
+at the cap the next free place is its. Only a message about the work of one of the
+seat's runs still waits for that run. What the run read and kept stays with it.
 
 Another of the seat's runs may read a message after it was handed back, and owes
 its answer as for any it reads. Only that run's end settles it: a turn that
@@ -4121,7 +4127,8 @@ who [leads the seat](organization-model.md#management-hierarchy), a person or a
 seat, who mentions it, writes to it directly or asks it something about none of
 its runs' work joins the run whose chat room they wrote in, else the only run
 the seat has, one waiting on a person counted. With several runs and nothing to say which was meant, the message is a
-turn of its own.
+turn of its own. So is one that a run handed back, or left unanswered as it ended:
+the run its writer meant has had it.
 
 **The agent decides what to do with each.** The engine writes, outside the
 message's fence, [who wrote it, their relation to the run and whose permissions

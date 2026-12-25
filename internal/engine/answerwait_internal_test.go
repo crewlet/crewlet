@@ -167,8 +167,8 @@ func (h *refusedOnce) Release(ctx context.Context, handle string, at queue.Attac
 	return h.inner.Release(ctx, handle, at)
 }
 
-func (h *refusedOnce) Readmit(ctx context.Context, handle, key, turn string) (int, error) {
-	return h.inner.Readmit(ctx, handle, key, turn)
+func (h *refusedOnce) Readmit(ctx context.Context, handle, key, turn string, except ...uuid.UUID) (int, error) {
+	return h.inner.Readmit(ctx, handle, key, turn, except...)
 }
 
 // EACH REFUSAL NAMES WHAT IT WAITS ON, which is what lets a retried resume wait

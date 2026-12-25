@@ -551,9 +551,9 @@ beside `ask_and_wait`, for a run to hand back a message it was given while it
 worked that asks for work beyond its task
 ([Code Sandbox](../concepts/code-sandbox.md#notes-to-a-running-run)). It takes
 `messages`, 1 to 32 ids, each as stated under the message's heading, and hands
-them back all or nothing: each runs as its writer's own turn, which may start only
-once the run leaves the seat, or is taken by another run of the seat whose work it
-is part of, and the run owes it no answer. A message filed for an earlier
+them back all or nothing: each runs as its writer's own turn as soon as
+the seat has room, unless it is about the work of one of the seat's runs, which it
+then waits for, and the run owes it no answer. A message filed for an earlier
 job of the run, one never served to it, one with no turn of its own left to
 run, a meet's message (answered in the meet, or left with `leave_meet`) and any
 once the run is ending are refused, each named; a note states no id.

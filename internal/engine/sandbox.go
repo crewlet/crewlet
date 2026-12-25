@@ -3428,16 +3428,16 @@ func (h seatHold) Release(ctx context.Context, handle string, at queue.Attachmen
 	return h.engine.backends.Queue.ResumeTopic(ctx, subject, group, at, string(inbox.HoldSandbox))
 }
 
-// Readmit hands back the seat's mail set aside under key, freed by turn's run
+// Readmit hands back the seat's mail set aside under key, but except, freed by turn's run
 // leaving it ([queue.EventQueue.Readmit]): seat_wake_readmitted names both. With
 // no turn, whoever ended the wait says so ([Engine.handBackIntakes],
-// [Engine.handBackAsked]).
-func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, error) {
+// [Engine.readmitHandedBack], [Engine.handBackAsked]).
+func (h seatHold) Readmit(ctx context.Context, handle, key, turn string, except ...uuid.UUID) (int, error) {
 	subject, group, err := h.inboxOf(handle)
 	if err != nil {
 		return 0, err
 	}
-	n, err := h.engine.backends.Queue.Readmit(ctx, subject, group, key)
+	n, err := h.engine.backends.Queue.Readmit(ctx, subject, group, key, except...)
 	detail := "the run they waited on left the seat; they run at the head of its inbox"
 	if key == sandbox.AnyRunKey {
 		detail = "a run of the seat stopped working; what the seat put off is weighed again, ahead of its other mail"
