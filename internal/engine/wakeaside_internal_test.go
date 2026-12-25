@@ -346,6 +346,44 @@ func TestAWakeAboutWhatARunWroteWaitsAsideOnIt(t *testing.T) {
 	}
 }
 
+// A MESSAGE ABOUT A RUN UNDER REVIEW WAITS BEHIND THE ONES BEFORE IT. The run's job has
+// ended and its turn is being checked: it takes no message now, but it still holds its
+// slot and what waits on it. A person who takes back what they asked would otherwise
+// have the newer comment worked first, beside the review, and the one they took back
+// worked last.
+//
+// Mutation: relate a message only to the runs that can still take one, and this goes red.
+func TestAMessageAboutARunUnderReviewWaitsBehindTheOlderOne(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	r, coordinator := besideRig(t)
+	ran := subscribeBeside(t, r)
+	ledger := newBridgeLedger(r.store)
+	ledger.bind(sandbox.OpenedJob{LaunchID: r.job, Round: mustRow(t, r.store, "run-1").Round})
+	if err := ledger.Record(ctx, "run-1", mcpbridge.Call{Call: tools.Call{Name: "code_open_change"}, Seq: 1,
+		StartedAt: time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC),
+		Wrote:     []types.WrittenRecord{types.ConversationWritten(gitlet.ChangeConversation("c-1"))}}); err != nil {
+		t.Fatalf("record the call that opened the change: %v", err)
+	}
+
+	asked := r.commentOn(t, "lead", "c-1", "drop the old flag", 7)
+	if err := r.store.SetStatus(ctx, "run-1", sandbox.StatusResumed, sandbox.Fence{}); err != nil {
+		t.Fatalf("SetStatus: %v", err)
+	}
+	if err := coordinator.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
+		t.Fatalf("OnStarted: %v", err)
+	}
+	tookBack := r.commentOn(t, "lead", "c-1", "no, keep it for one release", 8)
+	if got := ran(); len(got) != 0 {
+		t.Fatalf("turns ran on %v beside the run under review, want both comments waiting for it", got)
+	}
+
+	runLeaves(t, r, coordinator)
+	if got, want := slices.Concat(ran()...), []string{asked.ID.String(), tookBack.ID.String()}; !slices.Equal(got, want) {
+		t.Fatalf("after the run left, turns ran on %v, want the comments in the order they were written: %v", got, want)
+	}
+}
+
 // A WAKE SCREENED AS ITS SEAT IS PAUSED WAITS ON THE INBOX, NOT ON THE RUN. A
 // person pauses the seat between the dispatcher's gates and the routing: the
 // message about the run's work is handed to no run, is not set aside where the
