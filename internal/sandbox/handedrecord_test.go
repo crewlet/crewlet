@@ -692,8 +692,9 @@ func TestALaunchInItsTurnsBoxRecordsWhatItHandsItFirst(t *testing.T) {
 						if err := record(ctx, "the-refreshed-token", rig.now.Add(time.Hour), ".tool/token"); err != nil {
 							t.Errorf("recording the token's other file: %v", err)
 						}
-						if in := rig.handedPart(t, at.turn).Files; !in.names(".tool/token", "the-refreshed-token") {
-							t.Errorf("the turn's record names the files %v, want the token's other one", in.Digests)
+						if part, err := rig.pending.readHanded(ctx, at.turn); err != nil ||
+							!part.Files.names(".tool/token", "the-refreshed-token") {
+							t.Errorf("the turn's record names the files %v (%v), want the token's other one", part.Files.Digests, err)
 						}
 					}
 					if !fails {
