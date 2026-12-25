@@ -99,6 +99,44 @@ func TestEveryStringTheDriverReadsIsTooLongForAStack(t *testing.T) {
 	}
 }
 
+// failingDriver fails its first opens, as the driver does when it misreads the
+// name of the memory backend.
+type failingDriver struct{ fails, opens int }
+
+func (d *failingDriver) Open(string) (driver.Conn, error) {
+	if d.opens++; d.opens <= d.fails {
+		return nil, errStub
+	}
+	return struct{ driver.Conn }{}, nil
+}
+
+// AN OPEN IN MEMORY THAT FAILS IS ASKED FOR AGAIN, a few times and no more: it
+// may be the driver misreading the one name too short for the heap, which leaves
+// nothing behind. A file's open is asked for once, since its error is about the
+// file.
+//
+// Mutations, each red: ask once; ask until it opens; ask again for a file.
+func TestAMisreadOpenInMemoryIsAskedForAgain(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		path         string
+		fails, opens int
+		opened       bool
+	}{
+		"read at once":     {memoryPath, 0, 1, true},
+		"misread once":     {memoryPath, 1, 2, true},
+		"misread twice":    {memoryPath, 2, 3, true},
+		"misread for good": {memoryPath, 100, 3, false},
+		"a file":           {filepath.Join(t.TempDir(), "x.db"), 1, 1, false},
+	} {
+		inner := &failingDriver{fails: tc.fails}
+		_, err := heapDriver{inner: inner}.Open(tc.path)
+		if opened := err == nil; opened != tc.opened || !opened && !errors.Is(err, errStub) || inner.opens != tc.opens {
+			t.Errorf("%s: open = %v after %d opens, want it opened: %v, after %d", name, err, inner.opens, tc.opened, tc.opens)
+		}
+	}
+}
+
 // offStackChild names, in the environment, the driver a child of the test below
 // opens its connections with.
 const offStackChild = "CREWLET_TEST_OFF_STACK"
