@@ -209,7 +209,7 @@ func (s *suite) runAside(t *testing.T) {
 				j := newAsideJournal()
 				a, b := newConvEvent("a", "c"), newConvEvent("b", "c")
 				subscribeBatch(ctx, t, q, "aside.t", "g", j.handler(func(ctx context.Context, evs []*events.Event, before int) string {
-					if before > 0 {
+					if before > 0 || labelOf(evs[0]) == "z" {
 						return ""
 					}
 					if running && labelOf(evs[len(evs)-1]) == "b" {
@@ -225,17 +225,22 @@ func (s *suite) runAside(t *testing.T) {
 				if err := q.ResumeTopic(ctx, "aside.t", "g", attachmentOf(ctx, t, q, "aside.t", "g"), holdReason); err != nil {
 					t.Fatalf("ResumeTopic: %v", err)
 				}
+				at := 1 // a's second partition
 				if !running {
+					// z PAST THEM: their handler's answer has been taken by then.
 					j.awaitSizes(t, "a and b, set aside", 2)
+					publish(ctx, t, q, "aside.t", newConvEvent("z", "cz"))
+					j.awaitSizes(t, "z, past a and b", 2, 1)
+					at = 2
 					if n, err := q.Readmit(ctx, "aside.t", "g", "k", b.ID); err != nil || n != 1 {
 						t.Fatalf("Readmit but b = %d, %v, want 1 and no error", n, err)
 					}
 				}
-				j.awaitSizes(t, "a and b, set aside, then a", 2, 1)
-				if got := j.all()[1]; !equalStrings(got, []string{"a"}) {
+				j.awaitSizes(t, "a, readmitted", []int{2, 1, 1}[:at+1]...)
+				if got := j.all()[at]; !equalStrings(got, []string{"a"}) {
 					t.Fatalf("the readmitted partition is %v, want [a]", got)
 				}
-				j.staysAt(ctx, t, 2, "an event the Readmit left aside came back")
+				j.staysAt(ctx, t, at+1, "an event the Readmit left aside came back")
 				if n, err := q.Readmit(ctx, "aside.t", "g", "k"); err != nil || n != 1 {
 					t.Fatalf("Readmit = %d, %v, want b, still aside", n, err)
 				}

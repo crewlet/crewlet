@@ -38,8 +38,8 @@ func joinedByLead(t *testing.T, r *routerRig, conversation, words string, seq ui
 	return ev
 }
 
-// handsBack has run-1 hand back each of evs, in one call.
-func handsBack(t *testing.T, r *routerRig, evs ...*events.Event) {
+// runHandsBack has run-1 hand back each of evs, in one call.
+func runHandsBack(t *testing.T, r *routerRig, evs ...*events.Event) {
 	t.Helper()
 	if err := r.runs.handBack(t.Context(), "run-1", r.job, wakeIDsOf(evs)); err != nil {
 		t.Fatalf("handBack: %v", err)
@@ -76,7 +76,7 @@ func TestAMessageHandedBackRunsOnceTheSeatHasRoom(t *testing.T) {
 		ran := subscribeBeside(t, r)
 		asked := joinedByLead(t, r, "chat:C2", "please review the other change", 7)
 		startedOn(t, "with the message run-1's", ran)
-		handsBack(t, r, asked)
+		runHandsBack(t, r, asked)
 		startedOn(t, "once run-1 handed it back", ran, asked)
 	})
 	t.Run("at the cap", func(t *testing.T) {
@@ -86,7 +86,7 @@ func TestAMessageHandedBackRunsOnceTheSeatHasRoom(t *testing.T) {
 		asked := joinedByLead(t, r, "chat:C2", "please review the other change", 7)
 		anotherRun(t, r, coordinator, "run-2", "ceo", "chat:C5")
 		later := r.post(t, "ceo", "chat:C6", "what is the build status", 8)
-		handsBack(t, r, asked)
+		runHandsBack(t, r, asked)
 		startedOn(t, "at the cap", ran)
 		parks(t, r, coordinator, "run-2")
 		startedOn(t, "once run-2 left", ran, asked, later)
@@ -107,7 +107,7 @@ func TestAHandedBackMessageJoinsNoUnrelatedRunAfterIt(t *testing.T) {
 		t.Fatalf("beside run-1 the lead's message waits on %+v (%v), want on run-1", at, err)
 	}
 	readBy(t, r, "run-1")
-	handsBack(t, r, asked)
+	runHandsBack(t, r, asked)
 	last := "run-1"
 	for _, next := range []string{"run-2", "run-3", "run-4"} {
 		isOver(t, r, coordinator, last)
@@ -217,7 +217,7 @@ func TestTwoMessagesHandedBackTogetherAreTwoTurns(t *testing.T) {
 	first := joinedByLead(t, r, "chat:C2", "please review the other change", 7)
 	second := joinedByLead(t, r, "chat:C3", "and update the handbook", 8)
 	anotherRun(t, r, coordinator, "run-2", "ceo", "chat:C5")
-	handsBack(t, r, first, second)
+	runHandsBack(t, r, first, second)
 	startedOn(t, "at the cap", ran)
 	isOver(t, r, coordinator, "run-1")
 	startedOn(t, "with one place free", ran, first)
@@ -239,12 +239,12 @@ func TestARunHandsBackItsMessagesOneByOne(t *testing.T) {
 	ran := subscribeBeside(t, r)
 	first := joinedByLead(t, r, "chat:C2", "please review the other change", 7)
 	second := joinedByLead(t, r, "chat:C3", "and update the handbook", 8)
-	handsBack(t, r, first)
+	runHandsBack(t, r, first)
 	startedOn(t, "once run-1 handed the first back", ran, first)
 	if by := r.marks(t, handedBackKey(second.ID.String())); len(by) != 0 {
 		t.Fatalf("the ledger says of the second, which run-1 keeps, %v, want nothing", by)
 	}
-	handsBack(t, r, second)
+	runHandsBack(t, r, second)
 	if got := ran(); len(got) != 2 || !slices.Equal(got[1], wakeIDsOf([]*events.Event{second})) {
 		t.Errorf("turns ran on %v, want one on the second too", got)
 	}
