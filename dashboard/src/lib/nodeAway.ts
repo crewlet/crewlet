@@ -37,6 +37,14 @@ export function engineFailure(a: Pick<AwayNode, "state" | "failed">): AwayFailur
   return a.state === STARTING ? undefined : a.failed;
 }
 
+/** And the one in which something answers for the node until its next engine is started. */
+const FAILED: (typeof AWAY_STATES)[number] = "failed";
+
+/** Whether an engine that can't run is started at once where somebody says so. */
+export function startsNow(a: Pick<AwayNode, "state" | "overdue">): boolean {
+  return a.state === FAILED && !a.overdue;
+}
+
 /** What a node that takes no work is doing, in a word: a newer node's reason as it came. */
 export function awayWord(a: Pick<AwayNode, "reason" | "state" | "failed">): string {
   if (engineFailure(a)) return "engine failed";
@@ -88,6 +96,7 @@ export function awaySentence(a: AwayNode): string {
 export function notNow(op: NodeOp, a: AwayNode | undefined): string {
   if (!a || a.overdue) return "";
   if (a.reason === "stop") return "What runs it is stopping it.";
+  if (op === "restart" && startsNow(a)) return "";
   if (["gone", "starting", "failed"].includes(a.state)) return awaySentence(a);
   if (op !== "drain") return "";
   if (drainEnded(a)) return awaySentence(a);

@@ -81,6 +81,14 @@ type OrgDiff struct {
 	// seat out of its unit frees it of a limit as surely as editing the block.
 	Widened []OrgWidening
 
+	// Raised is every raise of an agent seat's access at an integration, by
+	// seat, then lane, then field ([OrgRaise]): the integration turned on, or
+	// its block saying more than it did. A lead turns one off or lowers it, and
+	// raising is admin's, as it is on the integration's Agents tab. An agent
+	// whose block is as it was is never listed, so what an administrator set
+	// stays while its lead edits the rest.
+	Raised []OrgRaise
+
 	// Before and After are the two organizations every place was read in,
 	// so a decision about a place reads the very tree it was found in.
 	Before, After *org.Organization
@@ -185,7 +193,7 @@ func DiffOrg(before, after *Company) OrgDiff {
 	b.rankAgainst(a)
 	a.rankAgainst(b)
 	diff := OrgDiff{Settings: settingsChanged(before, after), Before: b.org, After: a.org,
-		Widened: widened(b.org, a.org, after)}
+		Widened: widened(b.org, a.org, after), Raised: raised(before, after)}
 
 	for _, kind := range []OrgKind{OrgSeat, OrgUnit} {
 		ids := map[string]bool{}

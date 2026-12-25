@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
@@ -113,6 +115,57 @@ func TestALeafsGuestLeavesItsNodesLinkAlone(t *testing.T) {
 	}
 	if now := linkID(leaf.embedded, server.DEFAULT_GLOBAL_ACCOUNT); linked == 0 || now != linked {
 		t.Errorf("the node's own link was %d and is %d now", linked, now)
+	}
+}
+
+// A GUEST'S ANSWER IS OVER ONCE ITS ASKER SAYS IT HAS IT, and every asker says so. The guest's own
+// server, which it stops next, may hold the answer still.
+//
+// Mutation: withdraw once the answer is sent, or have an asker say nothing.
+func TestAGuestsAnswerIsOverOnceItsAskerHasIt(t *testing.T) {
+	t.Parallel()
+	q, ctx := openForTest(t, Config{}), t.Context()
+	const guests, others = "crewlet.test.guests", "crewlet.test.others"
+	withdraw, err := (&Coordination{conn: q.nc}).Serve(ctx, guests, queue.ConcurrentAnswers,
+		func(context.Context, []byte) ([]byte, error) { return []byte("yes"), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := q.nc.SubscribeSync(nats.NewInbox())
+	if err == nil {
+		err = q.nc.PublishRequest(guests, mailbox.Subject, nil)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, err := mailbox.NextMsg(flushBudget)
+	if err != nil {
+		t.Fatalf("the guest answers nothing: %v", err)
+	}
+	atOnce, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := withdraw(atOnce); !errors.Is(err, context.Canceled) {
+		t.Errorf("the guest withdrew (%v) before its asker said that it has the answer", err)
+	}
+	if err := answer.Respond(nil); err != nil {
+		t.Fatalf("the answer asks nobody whether it is there: %v", err)
+	}
+	if err := withdraw(ctx); err != nil {
+		t.Errorf("the guest withdraws once its asker has the answer: %v", err)
+	}
+
+	heard := make(chan error, 1)
+	if _, err := q.nc.Subscribe(others, func(msg *nats.Msg) {
+		_, err := q.nc.Request(msg.Reply, []byte("yes"), flushBudget)
+		heard <- err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if replies, err := q.Ask(ctx, others, nil, 1); err != nil || len(replies) != 1 {
+		t.Fatalf("%d replies (%v), want one", len(replies), err)
+	}
+	if err := <-heard; err != nil {
+		t.Errorf("an asker that has its answer doesn't say so: %v", err)
 	}
 }
 

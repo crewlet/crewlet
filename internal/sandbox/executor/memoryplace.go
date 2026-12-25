@@ -93,8 +93,8 @@ func readMemoryFacts(ctx context.Context, box sandbox.Sandbox, paths Paths, row 
 		return memoryFacts{Paths: paths, Realpath: realpath}, err
 	}
 	opts := sandbox.ExecOptions{Env: env, TimeoutSec: memoryFactsWait.Seconds()}
-	res, err := box.Exec(ctx, inLoginShell(memoryFactsCommand(paths, dir, *row.Reads, switches)), opts)
-	said, ready := loginShellSaid(res.Stdout)
+	res, err := box.Exec(ctx, shellword.Login(memoryFactsCommand(paths, dir, *row.Reads, switches)), opts)
+	said, ready := shellword.LoginSaid(res.Stdout)
 	switch {
 	case err != nil:
 	case !ready:

@@ -68,13 +68,13 @@ func browses(r *http.Request) bool {
 func (b *Boot) servePage(w http.ResponseWriter, r *http.Request) {
 	asks := BootRetryAfter
 	view := bootView{Node: b.node}
-	switch {
+	switch failed := b.failing(); {
 	case b.stopping.Load():
 		asks, view.Title = DrainRetryAfter, "Crewlet is stopping on this server"
 		view.Says = []string{"It was told to stop before it had started. Open Crewlet on another server, or here " +
 			"once this one is started again."}
-	case b.failed != nil:
-		view.Title, view.Says, asks = "Crewlet can't start on this server", b.failed.page(), b.failed.pageAsks()
+	case failed != nil:
+		view.Title, view.Says, asks = "Crewlet can't start on this server", failed.page(), failed.pageAsks()
 	default:
 		view.Title = "Crewlet is starting"
 		view.Says = []string{"This page opens by itself once it has."}

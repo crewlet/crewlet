@@ -9,11 +9,9 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/shellword/shellwordtest"
 )
-
-// LoginShellAnswer is what a stand-in box's login shell prints where the script [inLoginShell]
-// runs prints said.
-func LoginShellAnswer(said string) string { return "\n" + loginShellReady + "\n" + said }
 
 // placedStores are the stores a launch places by what the box's login shell answers,
 // one of each harness that asks it.
@@ -134,6 +132,44 @@ func TestALoginProfileThatEndsTheShellIsNamedAndCostsNoBox(t *testing.T) {
 	}
 }
 
+// A GUARD NAMES THE LOGIN PROFILE THAT ENDS THE SHELL, whatever it exits with: a shell that
+// ended before the guard's script began is no box without the harness, nor one whose
+// harness failed to answer.
+//
+// Mutation, red a guard each: go by the exit alone.
+func TestAGuardNamesTheLoginProfileThatEndsTheShell(t *testing.T) {
+	t.Parallel()
+	servers := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://127.0.0.1:1/mcp",
+		AlwaysLoaded: true}}
+	for name, ask := range map[string]func(ctx context.Context, box sandbox.Sandbox) error{
+		"Codex": func(ctx context.Context, box sandbox.Sandbox) error {
+			_, err := codexGuard(ctx, box, sandbox.RunRequest{MCPServers: servers}, PathsFor(box), "")
+			return err
+		},
+		"Copilot": func(ctx context.Context, box sandbox.Sandbox) error {
+			_, err := copilotGuard(ctx, box, sandbox.RunRequest{}, PathsFor(box), copilotPolicy{})
+			return err
+		},
+		"OpenCode's documents": func(ctx context.Context, box sandbox.Sandbox) error {
+			_, err := openCodeDocs(ctx, box, sandbox.RunRequest{}, PathsFor(box))
+			return err
+		},
+		"OpenCode's rules": func(ctx context.Context, box sandbox.Sandbox) error {
+			_, err := openCodeAgentRules(ctx, box, sandbox.RunRequest{}, PathsFor(box), nil)
+			return err
+		},
+	} {
+		for ends, profile := range map[string]string{"exits 0": "exit 0\n", "prints and exits 0": "echo hi\nexit 0\n",
+			"exits 3": "exit 3\n"} {
+			_, box, _ := memoryBox(t)
+			put(t, box.Home(), ".profile", profile)
+			if err := ask(t.Context(), box); err == nil || !strings.Contains(err.Error(), "ended in "+box.Home()+"/.profile ") {
+				t.Errorf("%s, a profile that %s: %v, want an error naming it", name, ends, err)
+			}
+		}
+	}
+}
+
 // answeringBox answers every command alike.
 type answeringBox struct {
 	*sandbox.FakeSandbox
@@ -156,7 +192,7 @@ func TestTheLoginProfileNamedIsTheOneThatEndsTheShell(t *testing.T) {
 		err       error
 	}{
 		"the machine's": {out: "welcome\n", want: " in /etc/profile (exit 3: no such thing)"},
-		"the home's":    {out: "hi\n" + loginShellReady + "\n", want: " in /home/u/.profile (exit 3: no such thing)"},
+		"the home's":    {out: "hi\n" + shellword.LoginReady + "\n", want: " in /home/u/.profile (exit 3: no such thing)"},
 		"no answer":     {err: errors.New("gone"), want: " in /etc/profile or /home/u/.profile (exit 3: no such thing)"},
 	} {
 		box := answeringBox{sandbox.NewFakeSandbox("box"), c.out, c.err}
@@ -166,17 +202,6 @@ func TestTheLoginProfileNamedIsTheOneThatEndsTheShell(t *testing.T) {
 			t.Errorf("%s: said %q, want %q in it", name, got, c.want)
 		}
 	}
-}
-
-// PrintingProfiles are login profiles that print, by what they print: what no read of a
-// box may take for its answer.
-var PrintingProfiles = map[string]string{
-	"a line":                     "echo welcome\n",
-	"no line end":                "printf hi\n",
-	"a release":                  "echo 'running 9.9.9 on 24.04 LTS'\n",
-	"as the shell ends":          "trap 'echo bye' EXIT\n",
-	"a release as it ends":       "trap 'echo 9.9.9' EXIT\n",
-	"no line end and as it ends": "printf hi; trap 'echo bye' EXIT\n",
 }
 
 // ClaudePointMoves is [claudePointMoves], for the external table.
@@ -274,7 +299,7 @@ func TestNoGuardTakesWhatTheLoginProfilePrintsForItsAnswer(t *testing.T) {
 			if !strings.Contains(silent.answer+silent.failed, r.want) {
 				t.Fatalf("the premise: under a silent profile the answer is %+v, want %q in it", silent, r.want)
 			}
-			for prints, profile := range PrintingProfiles {
+			for prints, profile := range shellwordtest.PrintingProfiles {
 				put(t, box.Home(), ".profile", profile)
 				if got := r.ask(t.Context(), box); got != silent {
 					t.Errorf("a profile printing %s: the answer is %+v, want %+v", prints, got, silent)

@@ -143,7 +143,7 @@ func TestAnAskNeitherTakesNorIsRefusedByTheTicksClaim(t *testing.T) {
 	}
 	e, _ := Find(r.h.org, types.ScheduleScopeRole, "qa", "smoke")
 	held, err := r.h.ledger.MinuteClaims(t.Context(), FireMinute{Scope: e.Scope, ScopeID: e.ScopeID,
-		ScheduleName: "smoke", FireLabel: FireLabel(tickAt(10, 0, 0), mustZone(t, "UTC"))})
+		ScheduleName: "smoke", FireLabel: FireLabel(tickAt(10, 0, 0))})
 	if err != nil || len(held) > 0 {
 		t.Fatalf("MinuteClaims(10:00) = %v, %v: an ask must not hold a minute it never stood for", held, err)
 	}
@@ -254,7 +254,7 @@ func TestFindResolvesAScheduleByItsScopesIdOrName(t *testing.T) {
 			t.Fatalf("ManualFireLabel(%q) = %q, which a tick's label could be", ask, label)
 		}
 	}
-	if !tick.MatchString(FireLabel(tickAt(9, 0, 0), mustZone(t, "UTC"))) {
+	if !tick.MatchString(FireLabel(tickAt(9, 0, 0))) {
 		t.Fatal("the tick's label no longer has the shape this case holds an ask's apart from")
 	}
 }

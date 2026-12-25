@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // storeBox is a box for a Hermes run whose store answers each count from
@@ -29,7 +30,7 @@ func storeBox(t *testing.T, runner *executor.Runner, answers ...int) (*sandbox.F
 		}
 		n := answers[min(*asked, len(answers)-1)]
 		*asked++
-		return sandbox.ExecResult{Stdout: executor.LoginShellAnswer(fmt.Sprintf("crewlet-carry ok %d\n", n))}, nil
+		return sandbox.ExecResult{Stdout: shellword.LoginAnswer(fmt.Sprintf("crewlet-carry ok %d\n", n))}, nil
 	}
 	return b, asked
 }

@@ -181,7 +181,8 @@ var resources = []resource{
 	{Path: "/fleet/restart/{node}", Says: nodeOrderSays("then goes down and starts again.",
 		"It goes although another node is away, the fleet's broker needs this one or it wouldn't "+
 			"start again, which can leave the company unable to write until enough nodes are back, "+
-			"lose for good the messages that only this node's copy holds, or leave this node down.")},
+			"lose for good the messages that only this node's copy holds, or leave this node down."),
+		Note: "A node whose engine can't run is down already, and is started at once."},
 	{Path: "/fleet/drain/{node}", Says: nodeOrderSays("and takes no work until it is restarted.",
 		"It does so although another node is away, which leaves fewer to do the work.")},
 	{Path: "/llm/providers/{key}/check", Action: "test", Noun: "model", Done: "Tested %s"},

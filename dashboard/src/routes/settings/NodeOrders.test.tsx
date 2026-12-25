@@ -340,7 +340,8 @@ describe("a node that takes no work", () => {
     expect(can({ state: "gone" })).toEqual([]);
     expect(can({ state: "starting" })).toEqual([]);
     expect(can({ state: "gone", overdue: true })).toEqual(["restart", "drain"]);
-    expect(can({ state: "failed", failed: FAILED })).toEqual([]);
+    expect(can({ state: "failed", failed: FAILED })).toEqual(["restart"]);
+    expect(can({ state: "gone", failed: FAILED })).toEqual([]);
     expect(can({ reason: "drain", state: "draining" })).toEqual(["restart", "drain"]);
     expect(can({ reason: "drain", state: "drained" })).toEqual(["restart"]);
     expect(can({ reason: "stop", state: "draining" })).toEqual([]);
@@ -432,6 +433,47 @@ describe("a node that takes no work", () => {
     const next = await says({ state: "starting", failed: FAILED });
     expect(next).toContain("restarting");
     expect(next).not.toContain("no such directory");
+  });
+
+  // WHOEVER HAS PUT IT RIGHT NEEDN'T WAIT FOR THE NEXT TRY, up to five minutes away. Where what
+  // runs the node starts the next one, or nothing answers for it any longer, there is nobody
+  // to tell, and the engine would refuse it.
+  //
+  // Mutations: offer it of either of those, or not where one can; ask it as a restart of a node
+  // that works, which comes back as usual.
+  test("has an engine that can't run started now, where something answers for it", async () => {
+    const gone = (over: Partial<AwayNode>) => () =>
+      Promise.resolve(
+        fleet([node("core-2")], [away({ by: undefined, in_flight: 0, failed: FAILED, ...over })]),
+      );
+    const here = [<Fleet key="page" node="core-1" />, <NodePeek key="peek" id="core-1" />];
+    for (const ui of here) {
+      const sent = engine([202, away({ state: "gone", mode: "maintenance", in_flight: 0 })]);
+      mount(ui, gone({ state: "failed" }));
+      const dialog = await open("Start now");
+      expect(within(dialog).getByText("Start core-1 now?")).toBeDefined();
+      expect(
+        within(dialog).getByText(/^Its engine can’t run\. It has failed 3 times/),
+      ).toBeDefined();
+      expect(within(dialog).queryByText("Don’t wait for its turns")).toBeNull();
+      const mode = within(dialog).getByLabelText("Start it");
+      expect(mode.textContent).toBe("Same as the last try");
+      pick(mode, /^Maintenance/);
+      await give(dialog, "Start");
+      expect(sent).toEqual([
+        { to: "POST /fleet/restart/core-1", with: { confirm: "core-1", mode: "maintenance" } },
+      ]);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(toastText()).toContain("core-1 is restarting");
+      cleanup();
+      for (const nobody of [{ state: "gone" }, { state: "failed", overdue: true }]) {
+        mount(ui, gone(nobody));
+        expect((await screen.findAllByText(/core-1/)).length).toBeGreaterThan(0);
+        await afterMicrotasks();
+        expect(screen.queryByRole("button", { name: "Start now" })).toBeNull();
+        cleanup();
+      }
+    }
   });
 
   // A RESTART IS OVER IN SECONDS, and a drain that has ended stays as it is for days.
