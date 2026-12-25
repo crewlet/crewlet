@@ -439,6 +439,7 @@ func TestAnEngineSealsOnlyItsOwnKeptBoxes(t *testing.T) {
 		rig, logbook, provider, _, _, m, sealed := sealingNode(t, 32<<30)
 		root := t.TempDir()
 		m.kept = filesAt(t, root)
+		rig.coordinator.SetManager(m) // WHICH KEEPS A COPY
 		kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
 		theirs, err := NewKeptFiles(root, func() (uuid.UUID, error) { return uuid.UUID{15: 1}, nil })
 		if err != nil {
