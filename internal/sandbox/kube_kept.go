@@ -698,23 +698,49 @@ func (k *KubeBoxes) unclaim(ctx context.Context, home *kubeHome, claim *corev1.P
 	return true
 }
 
-// evictOldest deletes the fleet's waiting home kept longest ago, as read, and
-// reports whether it did: dated on the API server's clock, which every node
-// reads alike ([kubeClaims.Keep]). A home being taken, or one whose box runs,
-// is never evicted, nor is one tried as often as it is ([maxKeptCuts]): the new box asking for
-// the room may be the one made beside it, or beside another conversation's.
+// triedHomeRests is how long a home tried as often as a kept box is ([maxKeptCuts]) is safe
+// from a full claim quota after a launch last gave it back or went on beside it. AN HOUR:
+// that launch's new box asks for its home within the 15 minutes a turn waits for boxes
+// ([heldBound]), so past it none is being made beside this one. Kept for good, homes that a
+// fault common to all left behind would fill the quota, and every other conversation's work
+// would go with its pod.
+const triedHomeRests = time.Hour
+
+// evictedHome is the one of records, as read at now, that goes for a new home's room, nil
+// for none: the waiting home kept longest ago, and only where there is none, of those tried
+// as often as a kept box is, the one tried last the longest ago, once it has rested.
+func evictedHome(records []KeptBox, now time.Time) *KeptBox {
+	var oldest, tried *KeptBox
+	for i := range records {
+		switch r := &records[i]; {
+		case !r.waiting(): // BEING TAKEN, or its box runs
+		case r.Cut < maxKeptCuts:
+			if oldest == nil || r.KeptAt.Before(oldest.KeptAt) {
+				oldest = r
+			}
+		case now.Sub(r.TriedAt) > triedHomeRests && (tried == nil || r.TriedAt.Before(tried.TriedAt)):
+			tried = r
+		}
+	}
+	if oldest == nil {
+		return tried
+	}
+	return oldest
+}
+
+// evictOldest deletes the waiting home [evictedHome] names, as read, and reports whether it
+// did: judged on the API server's clock, which every node reads alike ([kubeClaims.Keep]).
 func (k *KubeBoxes) evictOldest(ctx context.Context) bool {
-	records, err := (&kubeClaims{boxes: k}).List(ctx)
+	var records []KeptBox
+	now, err := k.api.dated(ctx, func(ctx context.Context) (err error) {
+		records, err = (&kubeClaims{boxes: k}).List(ctx)
+		return err
+	})
 	if err != nil {
 		log.WarnContext(ctx, "kubernetes_home_eviction_unread", "error", err.Error())
 		return false
 	}
-	var oldest *KeptBox
-	for i, r := range records {
-		if r.waiting() && r.Cut < maxKeptCuts && (oldest == nil || r.KeptAt.Before(oldest.KeptAt)) {
-			oldest = &records[i]
-		}
-	}
+	oldest := evictedHome(records, now)
 	if oldest == nil {
 		return false
 	}
@@ -724,7 +750,7 @@ func (k *KubeBoxes) evictOldest(ctx context.Context) bool {
 		return false
 	}
 	log.InfoContext(ctx, "kubernetes_home_evicted", "claim", oldest.claim, "turn_id", oldest.Turn,
-		"kept_at", oldest.KeptAt, "detail", "the claim quota had no room for a new box's home")
+		"kept_at", oldest.KeptAt, "failed_launches", oldest.Cut, "detail", "the claim quota had no room for a new box's home")
 	return true
 }
 
@@ -1296,7 +1322,8 @@ func (s *kubeClaims) wentAs(ctx context.Context, turn string) (executorkeep.BoxL
 
 // Forget deletes box's claim where its record is still box's (its turn and
 // its taker), at the version read and judged again on each write between: a
-// claim a take wrote since stays, and so does one the pod of another launch of
+// claim a take wrote since stays, as does a waiting one a launch dated since
+// ([KeptBox.TriedAt]), and one the pod of another launch of
 // the same taker owns by now. Every node's watch forgets alike, so only
 // one delete of a record as read wins, and none of a record taken since.
 //
@@ -1322,13 +1349,17 @@ func (s *kubeClaims) Forget(ctx context.Context, box KeptBox) error {
 	err := s.boxes.deleteClaimIf(ctx, name, func(c *corev1.PersistentVolumeClaim) bool {
 		r, ok := claimRecord(c)
 		another := box.TakenBy != "" && len(c.OwnerReferences) > 0 && c.OwnerReferences[0].Name != box.runs()
-		switch held := ok && r.Turn == box.Turn && r.TakenBy == box.TakenBy && !another; {
+		dated := box.TakenBy == "" && !r.TriedAt.Equal(box.TriedAt)
+		switch held := ok && r.Turn == box.Turn && r.TakenBy == box.TakenBy && !another && !dated; {
 		case held && !noted:
 			s.noteLoss(ctx, box.Turn, cmp.Or(box.Gone, executorkeep.BoxUnkept), false)
 			noted = true
 			return true
 		case !held && noted && box.TakenBy == "":
 			s.noteLoss(ctx, box.Turn, executorkeep.BoxTaken, true)
+			if ok && r.waiting() { // DATED SINCE, OR TAKEN AND GIVEN BACK: gone by nobody's hand yet
+				s.noteBack(ctx, box.Turn)
+			}
 			return false
 		default:
 			return held

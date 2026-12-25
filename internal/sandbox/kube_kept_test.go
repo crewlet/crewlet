@@ -1316,37 +1316,49 @@ func TestAFullClaimQuotaEvictsTheHomeKeptLongestAgo(t *testing.T) {
 	}
 }
 
-// A FULL CLAIM QUOTA EVICTS NO HOME A NEW BOX MAY STAND BESIDE, this conversation's or
-// another's: one tried as often as it is is passed over for one kept later, and with none
-// other left the new box runs without a claim.
+// A FULL CLAIM QUOTA TAKES A HOME TRIED THREE TIMES LAST: any other waiting one goes first,
+// kept later or not; else the one tried last the longest ago, and none tried within the hour,
+// which a new box may be starting beside. With none to take, the new box has no claim.
 //
-// Mutation: evict by the keep's age alone.
-func TestAFullClaimQuotaPassesOverAHomeTriedThreeTimes(t *testing.T) {
+// Mutations: leave the hour out; turn either order around; never take one tried three times.
+func TestAFullClaimQuotaTakesAHomeTriedThreeTimesLast(t *testing.T) {
 	t.Parallel()
-	for name, others := range map[string]int{"a home kept later goes": 1, "no other home is left": 0} {
+	// Each home in the order it was kept, an hour apart, and how long ago it was tried last.
+	type home struct {
+		failed int
+		tried  time.Duration
+	}
+	for name, tc := range map[string]struct {
+		homes []home
+		goes  int // the index, -1 for none
+	}{
+		"another home, kept later": {homes: []home{{3, 5 * time.Hour}, {3, 2 * time.Hour}, {2, 0}}, goes: 2},
+		"one tried two hours ago":  {homes: []home{{3, 20 * time.Minute}, {3, 2 * time.Hour}}, goes: 1},
+		"two past the hour":        {homes: []home{{3, 2 * time.Hour}, {3, 5 * time.Hour}}, goes: 1},
+		"all within the hour":      {homes: []home{{3, 20 * time.Minute}, {3, 59 * time.Minute}}, goes: -1},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newKeptKube(t)
 			homes := f.homes(t, "f1eet/node-1")
 			f.cluster.Advance(0) // FROZEN, as above
-			var tried []string
-			for _, handle := range []string{"swe", "ops"} {
-				id, _ := keepOneOf(t, homes, sandbox.KeptBox{Handle: handle, Harness: "claude-code", Cut: 3,
-					BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
-				tried = append(tried, id)
+			end := f.cluster.Now().Add(time.Duration(len(tc.homes)) * time.Hour)
+			var want []string
+			for i, h := range tc.homes {
+				id, _ := keepOneOf(t, homes, sandbox.KeptBox{Handle: "swe", Harness: "claude-code", Cut: h.failed,
+					TriedAt: end.Add(-h.tried), BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+				if i != tc.goes {
+					want = append(want, id)
+				}
+				f.cluster.Advance(time.Hour)
 			}
-			f.cluster.Advance(time.Hour)
-			for range others {
-				keepOneOf(t, homes, sandbox.KeptBox{Handle: "qa", Harness: "claude-code",
-					BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
-			}
-			f.cluster.SetClaimQuota(kubetest.ClaimQuota{Name: "homes", Count: 2 + others})
+			f.cluster.SetClaimQuota(kubetest.ClaimQuota{Name: "homes", Count: len(tc.homes)})
 			box, _, err := homes.CreateProvisioned(t.Context(), conversing("t3"), nil)
 			if err != nil {
 				t.Fatalf("CreateProvisioned: %v", err)
 			}
-			if claimed := claimOfPod(t, f, box.ID()) != ""; claimed != (others == 1) {
-				t.Errorf("the new box has a claim: %v, want %v", claimed, others == 1)
+			if claimed := claimOfPod(t, f, box.ID()) != ""; claimed != (tc.goes >= 0) {
+				t.Errorf("the new box has a claim: %v, want %v", claimed, tc.goes >= 0)
 			}
 			records, _ := homes.KeptRecords().List(t.Context())
 			var left []string
@@ -1354,11 +1366,36 @@ func TestAFullClaimQuotaPassesOverAHomeTriedThreeTimes(t *testing.T) {
 				left = append(left, r.Box)
 			}
 			slices.Sort(left)
-			slices.Sort(tried)
-			if !slices.Equal(left, tried) {
-				t.Errorf("the homes %v wait, want %v, each tried as often as it is", left, tried)
+			slices.Sort(want)
+			if !slices.Equal(left, want) {
+				t.Errorf("the homes %v wait, want %v", left, want)
 			}
 		})
+	}
+}
+
+// A NEW BOX NEVER TAKES THE ROOM OF THE HOME IT STANDS BESIDE, however long ago that one was
+// tried: the launch dates it first.
+//
+// Mutation: go on beside a home without dating it.
+func TestANewBoxLeavesTheHomeItStandsBesideItsRoom(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	homes := f.homes(t, "f1eet/node-1")
+	f.cluster.Advance(0) // FROZEN, as above
+	tried, _ := keepOneOf(t, homes, sandbox.KeptBox{Handle: "swe", Harness: "claude-code", Cut: 3,
+		TriedAt: f.cluster.Now(), BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+	f.cluster.Advance(30 * time.Hour)
+	node := sandbox.NewKeptHomesNode(t, homes, f.cluster.Now())
+	if loss, _ := node.Take(t, "t1", "t2", conversing("t2")); loss != executorkeep.BoxUnstartable {
+		t.Fatalf("the take = %q, want unstartable", loss)
+	}
+	f.cluster.SetClaimQuota(kubetest.ClaimQuota{Name: "homes", Count: 1})
+	if _, _, err := homes.CreateProvisioned(t.Context(), conversing("t2"), nil); err != nil {
+		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	if left := leftHome(t, f, homes); left.Box != tried || left.Cut != 3 || !left.TriedAt.Equal(f.cluster.Now()) {
+		t.Errorf("the home left is %+v, want %s's, tried three times, dated %v", left, tried, f.cluster.Now())
 	}
 }
 

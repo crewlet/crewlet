@@ -65,13 +65,21 @@ func (s *kubeClaims) Return(ctx context.Context, read, back KeptBox) error {
 }
 
 // waitsAgain writes the record of the claim named name, which no pod owns, as back leaves
-// it, waiting. One back refuses, or a pod owns, is [errClaimMoved], left as it is.
+// it, waiting, dated on the API server's clock ([KeptBox.TriedAt]). One back refuses, or a
+// pod owns, is [errClaimMoved], left as it is.
 func (k *KubeBoxes) waitsAgain(ctx context.Context, name string, back func(*KeptBox) bool) error {
 	bounded, cancel := context.WithTimeout(ctx, kubeUndoWait)
 	defer cancel()
 	records, noted, landed := &kubeClaims{boxes: k}, false, false
 	err := kubeAgain(bounded, func() error {
-		_, err := k.rewriteClaim(bounded, name, func(c *corev1.PersistentVolumeClaim) error {
+		at, err := k.api.dated(bounded, func(ctx context.Context) error {
+			_, readErr := k.claims().Get(ctx, name, metav1.GetOptions{})
+			return readErr
+		})
+		if err != nil {
+			return err
+		}
+		_, err = k.rewriteClaim(bounded, name, func(c *corev1.PersistentVolumeClaim) error {
 			r, ok := claimRecord(c)
 			taken := r.TakenBy != ""
 			if !ok || claimOwner(c) != "" || !back(&r) {
@@ -85,6 +93,7 @@ func (k *KubeBoxes) waitsAgain(ctx context.Context, name string, back func(*Kept
 				records.noteBack(ctx, r.Turn)
 				noted = true
 			}
+			r.TriedAt = at
 			c.Labels[kubeLabelKeptBox] = r.Box
 			return setClaimRecord(c, r)
 		})

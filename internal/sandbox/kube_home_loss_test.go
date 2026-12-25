@@ -403,6 +403,41 @@ func TestAWatchThatJudgedAHomeBeforeItsTakeLeavesItTaken(t *testing.T) {
 	}
 }
 
+// A HOME A LAUNCH DATED AS IT WAS BEING EVICTED STAYS, and its record says nobody let it go:
+// that launch's new box may be starting beside it.
+//
+// Mutations: delete it by its turn and taker alone; leave the reason written for it.
+func TestAHomeDatedWhileItIsEvictedStays(t *testing.T) {
+	t.Parallel()
+	f := newKeptKube(t)
+	f.cluster.Advance(0) // FROZEN: the two dates below differ by the hours between them alone.
+	peer := f.homes(t, "f1eet/node-1")
+	box, read := keepOneOf(t, peer, sandbox.KeptBox{Handle: "swe", Harness: "claude-code", Cut: 3,
+		TriedAt: f.cluster.Now(), BoxSince: coord.StoredOn[coord.InRuns](f.cluster.Now())})
+	f.cluster.Advance(2 * time.Hour)
+	f.cluster.SetClaimQuota(kubetest.ClaimQuota{Name: "homes", Count: 1})
+	uses, raced := &lossUses{KubeUses: f.uses}, false
+	uses.beforeWrite = func() {
+		if raced {
+			return
+		}
+		raced = true
+		if err := peer.KeptRecords().Return(t.Context(), read, read); err != nil {
+			t.Errorf("Return: %v", err)
+		}
+	}
+	if _, _, err := f.homesOver(t, "f1eet/node-2", time.Time{}, uses).CreateProvisioned(t.Context(),
+		conversing("t9"), nil); err != nil {
+		t.Fatalf("CreateProvisioned: %v", err)
+	}
+	if left := leftHome(t, f, peer); !raced || left.Box != box {
+		t.Errorf("the home left (raced %v) is %+v, want %s's", raced, left, box)
+	}
+	if got := lossOf(t, f, "t1"); got != executorkeep.BoxGone {
+		t.Errorf("a waiting home's record says %q, want gone until a reason says otherwise", got)
+	}
+}
+
 // A KEEP THAT FAILED LEAVES NO RECORD, AND ONE THAT LANDED WRITES OVER NONE:
 // the record is created once the claim holds the keep, so a home never kept is
 // counted `not_kept`, never as deleted outside the engine, and a turn that took

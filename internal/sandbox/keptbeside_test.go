@@ -25,17 +25,20 @@ func stepFails(box *FakeSandbox, code int) {
 // besideRig is a node with a box kept for t2's conversation, whose setup step fails there,
 // and a launch of the turn after t2 with that step, which may still wait held.
 func besideRig(t *testing.T) (rig *coordRig, provider *keepingProvider, store *keptStore, kept KeptBox,
-	launch func(turn string, held *HeldWait) error) {
+	launch func(turn string, held *HeldWait, as ...func(*LaunchRequest)) error) {
 
 	t.Helper()
 	rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 	kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
 	stepFails(provider.Box(kept.Box), 1)
-	return rig, provider, store, kept, func(turn string, held *HeldWait) error {
+	return rig, provider, store, kept, func(turn string, held *HeldWait, as ...func(*LaunchRequest)) error {
 		req := nextTurn(t, rig, logbook, turn, base)
 		req.Held = held
 		req.Given = gives(Given{Secrets: []string{thisLaunchs},
 			Setup: []SetupStep{{Name: "tools", Commands: []string{"fetch-tools"}}}})
+		for _, change := range as {
+			change(&req)
+		}
 		_, err := rig.coordinator.Launch(t.Context(), m, req)
 		return err
 	}
@@ -159,7 +162,8 @@ func TestABoxLeftBesideANewOneIsTakenByNoTurn(t *testing.T) {
 			t.Fatalf("the kept box counts %d failed launches, want %d", r.Cut, maxKeptCuts)
 		}
 		provider.Made = nil
-		if err := launch("t6", nil); err != nil {
+		// ANOTHER CONVERSATION'S TURN that goes on from t2, the first's still at work.
+		if err := launch("t6", nil, func(req *LaunchRequest) { req.Turn.ConversationKey = "C2" }); err != nil {
 			t.Fatalf("the launch after: %v", err)
 		}
 		if got := rig.get("t6").SandboxID; got == kept.Box || got == rig.get("t5").SandboxID {

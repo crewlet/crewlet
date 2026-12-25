@@ -69,14 +69,14 @@ func TestAKeptBoxsRecordIsReadBackWhole(t *testing.T) {
 		first.TakenBy, first.Gone, first.MemoryLaunch = "turn-2", executorkeep.BoxUnkept, "sha256:launch-1"
 		first.Past, first.Handed, first.Version = []string{"turn-0"}, "sealed-1", keptRecordVersion
 		first.Cut, first.MemoryNext = 1, "sha256:next-1"
-		first.GoneAt = at.Add(time.Minute)
+		first.GoneAt, first.TriedAt = at.Add(time.Minute), at.Add(2*time.Minute)
 		again := KeptBox{Box: "box-1", Seat: "seat-2", Handle: "ops", Turn: "turn-2", Harness: "hermes-agent",
 			Placement: Kubernetes, ImageID: "sha256:img-2", SetupKey: "key-2", Bytes: 2 << 30,
 			KeptAt: at.Add(time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at.Add(-2 * time.Hour)),
 			Removed: []string{".config/other/token"}, RemovedMore: 5, TakenBy: "turn-3",
 			Gone: executorkeep.BoxTaken, MemoryLaunch: "sha256:launch-2", Past: []string{"turn-0", "turn-1"},
 			Handed: "sealed-2", Version: keptRecordVersion, Cut: 2, MemoryNext: "sha256:next-2",
-			GoneAt: at.Add(2 * time.Hour)}
+			GoneAt: at.Add(2 * time.Hour), TriedAt: at.Add(3 * time.Hour)}
 		if unset := keptFieldsUnset(first); len(unset) != 0 {
 			t.Fatalf("the first keep leaves %v unset, so its round trip proves nothing", unset)
 		}

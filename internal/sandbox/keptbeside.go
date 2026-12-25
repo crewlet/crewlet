@@ -79,7 +79,7 @@ func (c *Coordinator) dropBeside(ctx context.Context, m *Manager, r *KeptBox) {
 		return
 	}
 	now, found, err := recordOf(ctx, store, r.Turn)
-	if err != nil || !found || !now.waiting() || !now.asRead(*r) {
+	if err != nil || !found || !now.asRead(*r) {
 		log.WarnContext(ctx, "sandbox_kept_beside_left", "sandbox_id", r.Box, "kept_turn", r.Turn, "error", errText(err),
 			"detail", "a new box took its place, and the kept one is not as this launch read it, so it is left alone")
 		return

@@ -109,8 +109,14 @@ type KeptBox struct {
 	// each take's own write, since an engine that dies in the launch writes nothing after
 	// it, one less where the launch failed for no fault of the box
 	// ([Coordinator.returnTaken]), and none once a job starts. At
-	// [maxKeptCuts] the box is given up.
+	// [maxKeptCuts] a new box is made beside it ([Coordinator.besideKept]).
 	Cut int `json:",omitempty"`
+
+	// TriedAt is when a launch last gave a home on a claim back, or went on beside it, on
+	// the API server's clock ([kubeClaims.Return]): once it is tried as often as a box is,
+	// a full claim quota evicts by it ([evictedHome]). Zero in a host's own record.
+	//fleettime:local stamped and judged on the one clock every node reads alike.
+	TriedAt time.Time `json:",omitzero"`
 
 	// MemoryNext is the digest of the memory record a launch in the taken box is about to
 	// put in place of MemoryLaunch's, written here before the box's: a launch that failed
@@ -202,10 +208,10 @@ func (k KeptBox) WaitsFor(turn string) bool {
 	return k.waiting() || k.Gone == "" && k.TakenBy == turn
 }
 
-// asRead reports whether k is still the taken record read was ([KeptBoxes.Return]), and of
-// a build this one may write over.
+// asRead reports whether k is still the record read was, taken by the same launch or waiting
+// as it did ([KeptBoxes.Return]), and of a build this one may write over.
 func (k KeptBox) asRead(read KeptBox) bool {
-	return !k.newer() && k.Gone == "" && k.TakenBy != "" && k.Turn == read.Turn && k.TakenBy == read.TakenBy &&
+	return !k.newer() && k.Gone == "" && k.Turn == read.Turn && k.TakenBy == read.TakenBy &&
 		k.Handed == read.Handed && k.Cut == read.Cut
 }
 
@@ -264,9 +270,10 @@ type KeptBoxes interface {
 	// [errNotTaken]: ANOTHER LAUNCH OF THE SAME TURN, on a node its seat moved to, may have
 	// taken the box since, and what that one wrote stands.
 	Change(ctx context.Context, read KeptBox, change func(*KeptBox)) error
-	// Return writes back over the record read of a box its taker gives back, in one write,
-	// only where it is still as read: its turn, taker, set and count. Else [errNotTaken],
-	// a relaunch's take having won.
+	// Return writes back over the record read of a box its taker gives back, or of one that
+	// waits, in one write, only where it is still as read: its turn, taker, set and count.
+	// Else [errNotTaken], another take having won. A cell's own record is dated by it
+	// ([KeptBox.TriedAt]).
 	Return(ctx context.Context, read, back KeptBox) error
 	// List is every record.
 	List(ctx context.Context) ([]KeptBox, error)
@@ -1304,6 +1311,13 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		c.dropKept(ctx, m, r, executorkeep.BoxMismatch)
 		return keptTake{reason: executorkeep.BoxMismatch}
 	case r.Cut >= maxKeptCuts: // TRIED AS OFTEN AS IT IS: a new box says whose fault it is
+		if own != nil {
+			// DATED BEFORE THE NEW BOX ASKS FOR A HOME: tried last days ago, this one would
+			// go for that room ([KubeBoxes.evictOldest]).
+			if err := store.Return(asking, r, r); err != nil {
+				return c.boxUnread(ctx, req, r.Box, fmt.Errorf("dating it for the new box beside it: %w", err))
+			}
+		}
 		return keptTake{reason: executorkeep.BoxUnstartable, beside: &r}
 	}
 	// NOTHING ELSE OF THIS NODE STILL WRITES IN IT (boxhold.go), known before the
