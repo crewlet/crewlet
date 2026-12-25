@@ -15,10 +15,12 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'suite ./internal/statelog ./internal/worklet ./cmd/crewlet'
-          - 'suite ./internal/api -run Reanchor|Retention'
-          - 'suite ./internal/engine -run TestANodeThatLostItsDatabase|TestAPeerLostOnATrimmed'
-          - 'suite ./internal/engine -run Reanchor|Adopt|Evict|Abandoned|Peer|Restored|Rebuilt'
+          - 'suite ./internal/statelog'
+          - 'suite ./internal/engine -run TestANodeThatLostItsDatabase|TestAPeerLostOnATrimmed|TestANodeLeftBehindEvicts'
+          - 'mainpkg bddeab3c1d503203f0c00e921c264e9462f26cc3 internal/engine/evictpasttrim_internal_test.go ./internal/engine TestANodeLeftBehindEvicts'
+          - 'seeds 0-700'
+          - 'seeds 603000-603700'
+          - 'seeds 40000-40700'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 4d80459603509660448526ef6c36ddac798c74fe
+          ref: 04ceeb849c0f5708b51c7e6144b70a2ebf0d06ba
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

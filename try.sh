@@ -6,6 +6,11 @@ model() { go test -c -vet=off -o /tmp/ch.test ./internal/chatlet || exit 4; }
 run() { (cd internal/chatlet && /tmp/ch.test -test.count=1 -test.v -test.timeout "${2:-5m}" -test.run "$1") > /tmp/m.log 2>&1; }
 clean() { grep -vE '^20|^=== |^--- |^\s+--- |^(PASS|FAIL|ok)' /tmp/m.log | sed 's/^ *//; s/CREWLET_CHAT_LOG@\?//g; s/afterReanchor=false//' | cut -c1-420; }
 case $kind in
+mainpkg)
+	R=$PWD/../rig; git fetch -q --depth 1 origin "$1" && mkdir /tmp/main && git archive FETCH_HEAD | tar x -C /tmp/main || exit 4
+	cp "$2" "/tmp/main/$2" && cd /tmp/main || exit 4
+	echo "== MAIN $1"; go test -vet=off -count=1 -timeout 10m -run "$4" "$3" > /tmp/m.log 2>&1; rc=$?
+	grep -E '^(ok|FAIL|#)|^\s*--- FAIL|\.go:[0-9]+:' /tmp/m.log | cut -c1-1500 | head -20; exit $rc ;;
 onmain | onpr)
 	R=$PWD/../rig; git fetch -q --depth 1 origin "$1" && mkdir /tmp/main && git archive FETCH_HEAD | tar x -C /tmp/main && cd /tmp/main || exit 4
 	rm -f internal/chatlet/fleet*_test.go; cp "$R/${kind}_world_test.go.txt" internal/chatlet/fleetworld_test.go; cp "$R/onmain_zz_test.go.txt" internal/chatlet/zz_test.go
