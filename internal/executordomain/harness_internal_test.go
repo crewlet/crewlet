@@ -32,6 +32,9 @@ type estate struct {
 	db      store.ReplicatedHandle
 	applier *Applier
 	seq     uint64
+
+	// said is what the last record's apply said is malformed of it, as "op: why".
+	said []string
 }
 
 // newEstate opens a migrated estate, closed with the test.
@@ -106,12 +109,14 @@ func (e *estate) applyStamped(op OpKind, encoded []byte, at time.Time) (statelog
 	record := statelog.Record{Envelope: env, Position: position, Payload: encoded, StoredAt: at}
 	var written int
 	if err := e.db.Tx(e.t.Context(), func(tx *sql.Tx) error {
+		e.said = nil
 		if _, gated, err := e.applier.Gated(e.t.Context(), tx, record); err != nil || gated {
 			return err
 		}
 		var err error
 		written, err = e.applier.Apply(e.t.Context(), tx, record, statelog.ApplyOptions{
 			Now: monday, StoredAt: record.StoredAt, MaxVariables: 999,
+			Malformed: func(operation, why string) { e.said = append(e.said, operation+": "+why) },
 		})
 		return err
 	}); err != nil {

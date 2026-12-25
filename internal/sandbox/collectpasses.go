@@ -128,8 +128,10 @@ const PassesRoomWait = PassesMailWait
 
 // passesAt is what a relaunch's frame found of passes it collects with no
 // verdict on the row ([Coordinator.framePasses]): past their bound, and past
-// the time to end them and the host grace after it (giveUp).
-type passesAt struct{ pastBound, giveUp bool }
+// the time to end them and the host grace after it (giveUp), an outer bound that no
+// word of the host moves. frame says a frame asks, whose read no drain cuts
+// ([drainCuts]).
+type passesAt struct{ frame, pastBound, giveUp bool }
 
 // collectPasses is the collection at OVER of the passes of run's job: the box
 // read whole ([BoxReadPasses], which ends a job still running gracefully), the
@@ -204,7 +206,7 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, fence F
 	read, unread := p.Over != PassLost, fmt.Errorf("the job's passes were lost: %s", p.Why)
 	if read {
 		asked := c.now()
-		result, _, err = c.boxResult(ctx, run, BoxReadPasses)
+		result, _, err = c.boxResult(ctx, run, BoxReadPasses, drainCuts(!at.frame))
 		switch {
 		case errors.Is(err, ErrBoxGone):
 			read, unread = false, err
@@ -372,9 +374,10 @@ func (c *Coordinator) OnPassesOver(ctx context.Context, over types.ExecutorPasse
 // awaitPasses is a relaunch's wait, on its turn's frame, for the harness's
 // passes of the turn's previous job, which still run in the box the relaunch
 // would take ([ErrPassesRunning]). THE FRAME WAITS ON THE ROW: read on the
-// capture tick until the passes are collected, by this frame once they are over
-// or past their bound ([Coordinator.framePasses]), or by an ending decided
-// since, whose own step they are. It occupies the seat's control loop as a
+// capture tick, or on [silentHostTick] after a host that gave no account, until
+// the passes are collected, by this frame once they are over or past their bound
+// ([Coordinator.framePasses]), or by an ending decided since, whose own step they
+// are. It occupies the seat's control loop as a
 // resumed turn's run does; a read that fails is the next tick's to retry, and
 // only the turn's deadline fails the relaunch, with [ErrPassesRunning], as any
 // launch fails. MAIL SET ASIDE ON THE RUN IS HANDED BACK as the wait begins, as
@@ -383,6 +386,7 @@ func (c *Coordinator) OnPassesOver(ctx context.Context, over types.ExecutorPasse
 func (c *Coordinator) awaitPasses(ctx context.Context, m *Manager, turnID string) error {
 	defer c.passesAwaitEnds(turnID)
 	for {
+		again := c.captureTick
 		run, found, err := c.pending.Get(ctx, turnID)
 		switch {
 		case err != nil:
@@ -394,9 +398,11 @@ func (c *Coordinator) awaitPasses(ctx context.Context, m *Manager, turnID string
 				"not end by the turn's deadline: %w", turnID, ErrPassesRunning)
 		case run.Ending == nil:
 			c.passesAwaitBegins(ctx, run)
-			c.framePasses(ctx, m, run)
+			if c.framePasses(ctx, m, run) {
+				again = silentHostTick
+			}
 		}
-		tick := time.NewTimer(c.captureTick)
+		tick := time.NewTimer(again)
 		select {
 		case <-ctx.Done():
 			tick.Stop()
@@ -405,6 +411,11 @@ func (c *Coordinator) awaitPasses(ctx context.Context, m *Manager, turnID string
 		}
 	}
 }
+
+// silentHostTick is how long a frame waits before it asks a host that gave no account
+// again: as long as a check of a read in hand takes (internal/engine's
+// boxReadCheckEvery), since a host gone a moment ago is not back two seconds later.
+const silentHostTick = 15 * time.Second
 
 // passesAwaitBegins records that run's relaunch waits here on its job's passes,
 // and hands back what is set aside on the run, once per wait.
@@ -435,25 +446,27 @@ func (c *Coordinator) passesAwaitEnds(turnID string) {
 // the row holds their verdict or they are past their bound, whose box read ends
 // a job still running them, and recorded lost where the box stays out of reach
 // past that bound, [JobEndBudget] and the host grace. A collection that fails is
-// the next tick's to retry.
-func (c *Coordinator) framePasses(ctx context.Context, m *Manager, run PendingRun) {
+// the next tick's to retry; hostSilent says that the box's host gave no account.
+func (c *Coordinator) framePasses(ctx context.Context, m *Manager, run PendingRun) (hostSilent bool) {
 	p := run.JobPasses()
 	now, err := c.pending.RunsNow(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_passes_unread", "turn_id", run.TurnID, "error", err.Error())
-		return
+		return false
 	}
-	at := passesAt{pastBound: p.Until.StoodFor(now, 0), giveUp: p.Until.StoodFor(now, JobEndBudget+m.HostGrace())}
+	at := passesAt{frame: true, pastBound: p.Until.StoodFor(now, 0), giveUp: p.Until.StoodFor(now, JobEndBudget+m.HostGrace())}
 	if p.Over == "" && !at.pastBound {
-		return
+		return false
 	}
 	fence, held := c.leaseOf(run.AgentHandle)
 	if !held {
 		_ = notHeld(ctx, run.AgentHandle, run.TurnID, "collecting the run's passes")
-		return
+		return false
 	}
-	if _, err := c.collectPasses(ctx, run, fence, at); err != nil && !errors.Is(err, errPassesBusy) {
+	_, err = c.collectPasses(ctx, run, fence, at)
+	if err != nil && !errors.Is(err, errPassesBusy) {
 		log.WarnContext(ctx, "sandbox_passes_uncollected", "turn_id", run.TurnID,
 			"launch_id", run.LaunchID, "error", err.Error())
 	}
+	return errors.Is(err, ErrBoxHostSilent)
 }

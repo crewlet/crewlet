@@ -1866,6 +1866,7 @@ The shell is the one that matters: the seat's home and environment are isolated,
 
 | Profile | Leftovers |
 |---|---|
+| `claude-code` | `DeferredToolPlaceholder`: a reserved name with no tool behind it, which keeps deferred tools loading |
 | `codex` | `exec` and `wait`: a JavaScript program with no file, process, module or connection of its own, calling only the tools named here. `apply_patch`: writes nothing, and answers whether a file is there and holds the whole lines a patch names (never a part of a line, nor how much matched). `send_message_to_user_async`, `clock__curr_time`, and three readers of the `crewlet` server's resources |
 | `antigravity-cli` | `call_mcp_tool`, `list_resources`, `read_resource`: how it reaches the `crewlet` server. `manage_task`: lists and stops background tasks, which nothing here starts; the hook refuses it as well |
 | `grok` | `GetMcpTools`, `CallMcpTool`: how it reaches the `crewlet` server. `session_title`: the form its title request is answered in |
@@ -3461,7 +3462,7 @@ token usage   : reported by harness
 system prompt : seats: added to the harness's own (append_system_prompt)
               : side passes: replaces the harness's own (system_prompt)
 smoke test    : ok — called crewlet_smoke through the crewlet server; its calls are joined to its record by the id it sends in _meta claudecode/toolUseId; its model was offered WebFetch, WebSearch, mcp__crewlet__crewlet_smoke; 812 in / 34 out
-local tools   : denied by profile; probe: refused
+local tools   : denied by profile, which leaves DeferredToolPlaceholder (a reserved name with no tool behind it, which keeps deferred tools loading); probe: refused
 web           : allowed; ok: fetched https://www.cloudflare.com/cdn-cgi/trace
 problems      : none
 ```

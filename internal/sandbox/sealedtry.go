@@ -178,7 +178,7 @@ func (c *Coordinator) sealedHeld(ctx context.Context, row executorkeep.BoxArchiv
 // notTheBox reports whether err, of a launch with a sealed box, says nothing of that box.
 func notTheBox(ctx context.Context, err error) bool {
 	why, _ := WhyOf(err)
-	return unasked(ctx, err) || why == WhySetupUnavailable || errors.Is(err, ErrBoxArchiveUnanswered)
+	return unasked(ctx, err) || why == WhySetupUnavailable || notHanded(err) || errors.Is(err, ErrBoxArchiveUnanswered)
 }
 
 // sealedFailed gives row, taken for req's turn, back for the conversation's next launch,

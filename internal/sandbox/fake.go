@@ -434,6 +434,11 @@ func (s *FakeSandbox) ReplaceFileStaged(ctx context.Context, p string, content [
 	if taken {
 		return fmt.Errorf("sandbox: %s is taken, so a write of %s cannot stage there", stage, p)
 	}
+	if s.WriteErr != nil {
+		if err := s.WriteErr(p); err != nil {
+			return err
+		}
+	}
 	return s.writeStream(ctx, p, bytes.NewReader(content), false)
 }
 

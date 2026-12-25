@@ -199,7 +199,7 @@ func mcpFleet(t *testing.T) coord.Backend {
 	if !ok {
 		t.Fatal("the fixture has no backend-dev seat")
 	}
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{
 		MCP: []coord.MCPServerStatus{
 			{Server: "docs", Shared: true, Started: 1, Tools: 4,
@@ -344,7 +344,7 @@ func TestANodeThatDoesNotReportIsUnknownNotIdle(t *testing.T) {
 	}
 
 	// And a fleet where NOBODY reports says so, rather than "not started".
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-c", nil)
 	presentNode(t, backend, "node-d", nil)
 	for _, row := range askMCPStatus(t, mcpSources(t, backend)).Servers {
@@ -357,7 +357,7 @@ func TestANodeThatDoesNotReportIsUnknownNotIdle(t *testing.T) {
 	// says docs started, then its presence was given up and claimed again
 	// at a new epoch, and the live node has not written yet — it did not
 	// say, whatever the store still holds.
-	backend = coordmemory.New()
+	backend = queries.StillLeases()
 	presentNode(t, backend, "node-c", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{
 		{Server: "docs", Shared: true, Started: 1, Tools: 4}}})
 	reclaimPresence(t, backend, "node-c")
@@ -368,7 +368,7 @@ func TestANodeThatDoesNotReportIsUnknownNotIdle(t *testing.T) {
 	}
 
 	// THE CONTROL: a status naming no server is a node that started none.
-	backend = coordmemory.New()
+	backend = queries.StillLeases()
 	presentNode(t, backend, "node-c", &coord.NodeStatusRecord{})
 	for _, row := range askMCPStatus(t, mcpSources(t, backend)).Servers {
 		if row.State != queries.MCPNotStarted {
@@ -384,7 +384,7 @@ func TestANodeThatDoesNotReportIsUnknownNotIdle(t *testing.T) {
 // server nobody started is `not_started` rather than unknown.
 func TestAStatusWithNoServersStartedNone(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{})
 	got := askMCPStatus(t, mcpSources(t, backend))
 	if want := []queries.MCPStatusNode{{ID: "node-a", Reported: true}}; !slices.Equal(got.Nodes, want) {
@@ -401,7 +401,7 @@ func TestAStatusWithNoServersStartedNone(t *testing.T) {
 // seat's bad credentials on an otherwise working server.
 func TestAServerThatStartedNowhereIsFailing(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{
 		MCP: []coord.MCPServerStatus{{Server: "docs", Shared: true, Failed: 1, Error: "exec: docs-mcp: not found"}},
 	})
@@ -434,7 +434,7 @@ func TestAServerWaitingForAProvisionedCredentialIsNotFailing(t *testing.T) {
 	const wait = "not started: waiting for the gitlab integration to mint ${GITLAB_TOKEN_BACKEND_DEV}; " +
 		"it starts once the seal reaches this node"
 
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{
 		MCP: []coord.MCPServerStatus{{Server: "github", Waiting: 1, Wait: wait, WaitSeat: backendDev}},
 	})
@@ -455,7 +455,7 @@ func TestAServerWaitingForAProvisionedCredentialIsNotFailing(t *testing.T) {
 		{"one seat served, another waiting", coord.MCPServerStatus{Server: "github", Started: 1, Waiting: 1}, queries.MCPRunning},
 		{"one seat failed, another waiting", coord.MCPServerStatus{Server: "github", Failed: 1, Waiting: 1}, queries.MCPFailing},
 	} {
-		backend := coordmemory.New()
+		backend := queries.StillLeases()
 		presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{tc.status}})
 		if got := serverRow(t, askMCPStatus(t, mcpSources(t, backend)), "github").State; got != tc.want {
 			t.Errorf("%s: state = %s, want %s", tc.name, got, tc.want)
@@ -473,7 +473,7 @@ func TestAServerWaitingForAProvisionedCredentialIsNotFailing(t *testing.T) {
 // a server started nowhere names nothing, never every key.
 func TestAnAnnotationKeyIsUnlistedOnlyWhereNoStartedInstanceListsIt(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{
 		MCP: []coord.MCPServerStatus{
 			{Server: "github", Started: 2, Tools: 26, Unlisted: []string{"create_pull_reqest", "merge_pull_request"}},
@@ -518,7 +518,7 @@ func TestACutListOfUnlistedKeysIsCountedPastWhatItNames(t *testing.T) {
 	for i := range many {
 		many[i] = key(i)
 	}
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{
 		{Server: "github", Started: 1, Unlisted: many},
 		{Server: "docs", Shared: true, Started: 1, Unlisted: []string{"docs_search", "docs_typo"}},
@@ -545,7 +545,7 @@ func TestACutListOfUnlistedKeysIsCountedPastWhatItNames(t *testing.T) {
 // operator who just removed it is looking for.
 func TestAServerOnlyANodeReportsIsListedAsUnconfigured(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{
 		MCP: []coord.MCPServerStatus{{Server: "retired", Shared: true, Started: 1, Tools: 3}},
 	})
@@ -575,7 +575,7 @@ mcp_servers:
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{
 		MCP: []coord.MCPServerStatus{
 			{Server: "docs", Shared: true, Started: 1, Tools: 4},
@@ -600,7 +600,7 @@ mcp_servers:
 
 	// ON A FLEET THAT HAS NOT SAID, the configuration still has: a server
 	// turned off is disabled rather than unreported.
-	silent := askMCPStatus(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: coordmemory.New(), NodeStatuses: coordmemory.NewFleet(), Company: companySource(t, cfg)})
+	silent := askMCPStatus(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: queries.StillLeases(), NodeStatuses: coordmemory.NewFleet(), Company: companySource(t, cfg)})
 	if docs := serverRow(t, silent, "docs"); docs.State != queries.MCPDisabled {
 		t.Errorf("with no node reporting, docs = %s, want disabled", docs.State)
 	}
@@ -653,7 +653,7 @@ func TestTheServerStatusIsEverybodysAndNeverGuesses(t *testing.T) {
 	}
 
 	broken := queries.NewRegistry()
-	queries.Register(broken, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: unreadableLeases{coordmemory.New()},
+	queries.Register(broken, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: unreadableLeases{queries.StillLeases()},
 		NodeStatuses: coordmemory.NewFleet()})
 	if _, err := broken.Answer(everyGrant(t), "mcp_servers_status", nil); err == nil {
 		t.Error("an unreadable lease table was answered as a fleet")
@@ -661,7 +661,7 @@ func TestTheServerStatusIsEverybodysAndNeverGuesses(t *testing.T) {
 	// AND SO ARE UNREADABLE STATUS RECORDS: every live node read as not
 	// saying over a store blip is the wrong thing to show.
 	unread := queries.NewRegistry()
-	readable := coordmemory.New()
+	readable := queries.StillLeases()
 	presentNode(t, readable, "node-a", nil)
 	queries.Register(unread, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: readable, NodeStatuses: unreadableRecords{}})
 	if _, err := unread.Answer(everyGrant(t), "mcp_servers_status", nil); err == nil {
@@ -848,7 +848,7 @@ mcp_servers:
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", nil)
 	answer := askMCPStatus(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg)})
 	for _, want := range []queries.MCPServerRow{

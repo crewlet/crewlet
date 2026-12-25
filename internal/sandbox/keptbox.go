@@ -771,7 +771,7 @@ func (c *Coordinator) joinScrubbed(ctx context.Context, run PendingRun, values [
 	for _, v := range values {
 		more.record(v, time.Time{})
 	}
-	return c.pending.JoinHanded(ctx, run.TurnID, run.LaunchID, func(sealed string) (string, string) {
+	return c.pending.JoinHanded(ctx, run.TurnID, run.LaunchID, HandedFiles{}, func(sealed string) (string, string) {
 		next, why, cause := c.addHanded(run.TurnID, sealed, func(held *HandedSecrets) bool {
 			grown := held.union(more)
 			changed := len(grown.Values) > len(held.Values)
@@ -1512,7 +1512,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return giveBack(ctx, own, req.handed.read, found, box.ID(), err)
 	}
 	if err == nil {
-		err = setUpTaken(ctx, box, slices.Concat(steps, rest[prefix:]), req.Spec.Env)
+		err = setUpTakenAnew(ctx, box, req.Spec, steps, rest, prefix)
 	}
 	if own != nil && errors.Is(err, ErrBoxGone) && homeWaits(ctx, store, r) {
 		return homeOutlived(ctx, r, err)
@@ -1538,7 +1538,7 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		// THE BOX MAY BE WHAT FAILED IT, so counted; not where the recipe says that the far
 		// side is down, or what the box is handed could not be recorded.
 		why, _ := WhyOf(err)
-		counted := why != WhySetupUnavailable && !errors.Is(err, errUnrecorded)
+		counted := why != WhySetupUnavailable && !notHanded(err)
 		log.WarnContext(ctx, "sandbox_kept_take_failed", "turn_id", req.Turn.TurnID, "sandbox_id", r.runs(),
 			"error", err.Error(), "counted", counted, "detail", "the launch ends, and the kept box waits for a later one")
 		c.returnLater(ctx, m, req.handed.read, r.runs(), counted, req.holds.handOver(found.Box))
@@ -1661,6 +1661,22 @@ func revertTaken(ctx context.Context, m *Manager, harness string, box Sandbox, f
 		return nil, "", SetupReverted{}, err
 	}
 	return runner, from, reverted, nil
+}
+
+// setUpTakenAnew is [setUpTaken] of a taken box's credentials and the rest of its
+// steps past the first prefix, with what [Spec.Renewing] reads anew now that the
+// box runs.
+func setUpTakenAnew(ctx context.Context, box Sandbox, spec Spec, credentials, rest []SetupStep, prefix int) error {
+	env := spec.Env
+	if spec.Renewing != nil && len(credentials)+len(rest) > 0 {
+		setup, renewed, err := spec.Renewing(ctx)
+		if err != nil {
+			return err
+		}
+		env = renewed
+		credentials, rest = splitCredentials(setup)
+	}
+	return setUpTaken(ctx, box, slices.Concat(credentials, rest[prefix:]), env)
 }
 
 // takenStepRest is how long a failed setup step of a taken box rests before its second

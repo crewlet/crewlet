@@ -119,6 +119,7 @@ func TestEverySignInArmWaitsForTheVerifyCap(t *testing.T) {
 		"a person suspended":                signIn("sam.suspended", rightPassword),
 		"a person who holds no password":    signIn("no.password", rightPassword),
 		"a wrong password":                  signIn("dana.sre", "not-the-passphrase-at-all"),
+		"a password under a lost key":       signIn("lost.key", rightPassword),
 		"a step-up": postFrom(gone, mux, "/auth/step-up", from(),
 			map[string]string{"password": "not-the-passphrase-at-all"}, &iam.Principal{
 				ID: uuid.New(), Login: "dana.sre",

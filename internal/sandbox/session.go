@@ -3195,10 +3195,10 @@ func (c *Coordinator) overBudget(ctx context.Context, run PendingRun, size, budg
 // is not woken. Made by the ending's own retry ([Coordinator.finishEnding]).
 //
 // THE STORE'S SILENCE ([ErrStoreSilent]) keeps the ending, as a read here that
-// never started does ([errReadUnstarted]); only its silence to another node's
-// host, rowRead answered, is given up as a stop's is. Any other failure is
-// logged and answers nil, the memory of a box unread or gone named on the run
-// ([Coordinator.memoryUnread]).
+// never started does ([errReadUnstarted]), and a silent host's does until the
+// host grace is over ([Coordinator.hostGivenUp]), as is the store's to another
+// node's host alone, rowRead answered. Any other failure is logged and answers nil,
+// the memory of a box unread or gone named on the run ([Coordinator.memoryUnread]).
 func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRead bool) error {
 	if !c.capturesLoss(run) {
 		if c.memoryGone(run) {
@@ -3216,7 +3216,7 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 			return c.memoryUnread(ctx, run, errors.New("the box is on another node's host, which this node cannot ask"))
 		}
 		var result Result
-		result, _, err = c.boxes.ReadBox(ctx, run, BoxReadLoss)
+		result, _, err = c.askPeer(ctx, run, BoxReadLoss, false)
 		if kept := result.Kept; err == nil && kept != nil && kept.NotKept != "" {
 			sayNotKept(ctx, slog.LevelInfo, kept.Loss, run.TurnID, "point", string(BoxReadLoss),
 				"node", run.LaunchNode, "detail", kept.NotKept)
@@ -3227,11 +3227,16 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 		return nil
 	case errors.Is(err, errReadUnstarted):
 		return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
+	case errors.Is(err, ErrBoxHostSilent) && !c.hostGivenUp(run, c.hostSilence(run, asked, err)):
+		// NOT YET, as a stop's: the reclaim behind this read deletes the session.
+		return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
 	case !errors.Is(err, ErrStoreSilent):
-		sayNotKept(ctx, slog.LevelInfo, executorkeep.LossBoxLost, run.TurnID, "point", string(BoxReadLoss),
-			"node", run.LaunchNode, "error", err.Error(),
-			"detail", "the lost run's box is on another node's host, which did not read it before "+
-				"its ending reclaims it")
+		if !c.lossSettledSince(ctx, run, err) {
+			sayNotKept(ctx, slog.LevelInfo, executorkeep.LossBoxLost, run.TurnID, "point", string(BoxReadLoss),
+				"node", run.LaunchNode, "error", err.Error(),
+				"detail", "the lost run's box is on another node's host, which did not read it before "+
+					"its ending reclaims it")
+		}
 		return c.memoryUnread(ctx, run, fmt.Errorf("the box's host did not read it: %w", err))
 	case rowRead && !local && c.hostGivenUp(run, c.hostSilence(run, asked, err)):
 		log.WarnContext(ctx, "steer_receipt_unsettled", "turn_id", run.TurnID, "launch_id", run.LaunchID,
@@ -3247,10 +3252,26 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 	return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
 }
 
+// lossSettledSince reports whether err is the host refusing a lost run's read as one
+// before it, whose answer this node never heard, settled the session since run was
+// read: nothing was lost, so nothing says so.
+func (c *Coordinator) lossSettledSince(ctx context.Context, run PendingRun, err error) bool {
+	if !errors.Is(err, ErrBoxNotHosted) {
+		return false
+	}
+	now, found, readErr := c.pending.Get(ctx, run.TurnID)
+	return readErr == nil && found && now.LaunchID == run.LaunchID && !c.capturesLoss(now)
+}
+
 // readLostHere is keepLostSession's read of a box this node reaches itself
 // ([Coordinator.hosts]), holding one of the node's collections for the read
 // alone ([Coordinator.collectionSlot]), its session kept later.
 func (c *Coordinator) readLostHere(ctx context.Context, run PendingRun) error {
+	alone, err := c.readAlone(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer alone()
 	collecting, err := c.collectionSlot(ctx, run.TurnID)
 	if err != nil {
 		return err

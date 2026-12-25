@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -239,9 +240,9 @@ type Credential struct {
 	Method CredentialMethod `json:"method"`
 
 	// Verifier is what a presented secret is checked AGAINST, never the
-	// secret: an argon2id digest with its parameters, or a hash of a machine
-	// token or recovery code; for a second factor, the sealed seed
-	// ([MethodTOTP] says why that one is a secret).
+	// secret: a hash of a machine token or recovery code, a password's sealed
+	// digest ([MethodPassword]), or a second factor's sealed seed ([MethodTOTP]
+	// says why that one is a secret).
 	Verifier string `json:"verifier,omitempty"`
 
 	// ExpiresAt is when a reset link, a first password link or a machine
@@ -350,8 +351,8 @@ func stampIssued(before, after []Credential, counters Counters) []Credential {
 // fitHeld is set as a write lands it: unchanged within [MaxHeldCredentials],
 // otherwise without the credentials that LAPSED EARLIEST (revoked, expired on
 // fleet, or ended by a counter at counters, [Credential.EndedBy]) until it
-// fits. It refuses with cause only when the live credentials alone are past
-// the cap.
+// fits. It refuses with cause when the live credentials alone are past the cap,
+// and a password whose digest is not sealed, which no record may carry.
 //
 // A lapsed credential verifies nothing and is kept only for the listing until
 // the sweep collects it; counted as live, a person at the cap was refused a
@@ -362,6 +363,12 @@ func stampIssued(before, after []Credential, counters Counters) []Credential {
 func fitHeld(set []Credential, fleet fleettime.Clock, counters Counters,
 	cause error) ([]Credential, error) {
 
+	for _, c := range set {
+		if c.Method == MethodPassword && !secrets.IsEnvelope(c.Verifier) {
+			return nil, fmt.Errorf("%w: password %s isn't sealed, and neither a "+
+				"password nor its digest is published", cause, c.ID)
+		}
+	}
 	over := len(set) - MaxHeldCredentials
 	if over <= 0 {
 		return set, nil
@@ -426,8 +433,9 @@ func lapsedAt(c Credential, fleet fleettime.Clock, counters Counters) (time.Time
 type CredentialMethod string
 
 const (
-	// MethodPassword is a secret the person knows, held as an argon2id
-	// verifier.
+	// MethodPassword is a secret the person knows, held as an argon2id digest
+	// with its parameters, SEALED under the fleet keyring ([FieldPassword])
+	// before it reaches a payload, as an authenticator's seed is.
 	MethodPassword CredentialMethod = "password"
 
 	// MethodToken is a machine's bearer token, held as a hash.

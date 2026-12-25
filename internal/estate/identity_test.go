@@ -42,7 +42,7 @@ type directory struct {
 }
 
 // verifier is the secret-shaped value the row holds, which no answer may carry.
-const verifier = "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA"
+const verifier = "enc:v1:k1:c2VhbGVkLWRpZ2VzdA=="
 
 func (d directory) PersonByLoginVouched(_ context.Context, login string) (iamdomain.Sighting,
 	iamdomain.Vouch, error) {

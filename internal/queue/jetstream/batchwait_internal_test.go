@@ -2,14 +2,19 @@ package jetstream
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/events"
@@ -185,12 +190,377 @@ func TestAKeysWaitIsItsOwn(t *testing.T) {
 	waitsFailure(t, a, "another conversation's first failure", lastWait(t, otherMsg), 1)
 }
 
-// A BATCH WHOSE NODE DIES IN THE TURN IS ONE TURN AGAIN on the next: its messages
-// were kept in progress together, so their windows lapse together.
+// clockedBox is a mailbox whose broker hands each message out at an instant of its own,
+// for a case in a bubble.
+// Anything it does not script panics on the nil embedded interface.
+type clockedBox struct {
+	mailbox
+	t    *testing.T
+	name string
+	out  []dueAgain
+	// stall is when the process stops for [returnLate]: a read standing then ends as it
+	// goes on, with what it had.
+	stall time.Time
+}
+
+type dueAgain struct {
+	at  time.Time
+	msg mail
+}
+
+func (b *clockedBox) take(ctx context.Context, n int, wait time.Duration) (got []mail, answered bool, err error) {
+	if n < 1 {
+		b.t.Errorf("the %s was asked for %d messages", b.name, n)
+	}
+	for end := time.Now().Add(wait); ; {
+		b.out = slices.DeleteFunc(b.out, func(o dueAgain) bool {
+			due := len(got) < n && !o.at.After(time.Now()) //fixedwait:measure the broker played here hands out by the bubble's clock
+			if due {
+				got = append(got, o.msg)
+			}
+			return due
+		})
+		left := time.Until(end) //fixedwait:measure the broker played here hands out by the bubble's clock
+		if len(got) == n || left <= 0 {
+			return got, true, nil
+		}
+		for _, o := range b.out {
+			left = min(left, time.Until(o.at)) //fixedwait:measure the broker played here hands out by the bubble's clock
+		}
+		if stops := time.Until(b.stall); stops > 0 && stops <= left { //fixedwait:measure the broker played here hands out by the bubble's clock
+			return got, true, sleep(ctx, stops+returnLate)
+		}
+		if err := sleep(ctx, left); err != nil {
+			return got, false, err
+		}
+	}
+}
+
+func (b *clockedBox) consumer() string       { return b.name }
+func (*clockedBox) asked() uint64            { return 0 }
+func (*clockedBox) emptiedAfter(uint64) bool { return false }
+func (*clockedBox) emptySince() time.Time    { return time.Time{} }
+func (*clockedBox) accounted(uint64)         {}
+func (*clockedBox) neverArrived(context.Context, uint64) ([]returnedMail, error) {
+	return nil, nil
+}
+
+// failedTogether is a seat's attachment that handed three messages back on one wait, and
+// when that ends. The broker hands each out again at at past it, or never where at has
+// none, the person's from the lane, and a new one ahead of them. The process stalls at
+// stall past it, where that is not zero.
+func failedTogether(t *testing.T, at map[string]time.Duration, stall time.Duration) (*attachment, time.Time) {
+	t.Helper()
+	inbox, lane := &clockedBox{t: t, name: "inbox"}, &clockedBox{t: t, name: "lane"}
+	a := spacingAttachment(t, inbox)
+	a.lane = lane
+	given := func(label string, seq uint64, nth uint64) *answeredMsg {
+		msg := conversationMsg(t, label, "one", seq, int(seq), label == "person")
+		msg.md.NumDelivered, msg.md.Consumer = nth, "inbox"
+		if label == "person" {
+			msg.md.Consumer = "lane"
+		}
+		return msg
+	}
+	var items []delivery
+	labels := []string{"first", "second", "person"}
+	for i, label := range labels {
+		d, ok := a.toDelivery(given(label, uint64(i+1), 1))
+		if !ok {
+			t.Fatalf("%s did not decode", label)
+		}
+		items = append(items, d)
+	}
+	a.nakPartition(t.Context(), "one", items, false)
+	a.sendSpaced()
+	due := a.waits["one"].due
+	if stall > 0 {
+		inbox.stall, lane.stall = due.Add(stall), due.Add(stall)
+	}
+	if after, comes := at["new"]; comes {
+		inbox.out = append(inbox.out, dueAgain{due.Add(after), conversationMsg(t, "new", "one", 9, 9, false)})
+	}
+	for i, label := range labels {
+		after, comes := at[label]
+		if !comes {
+			continue
+		}
+		box := inbox
+		if label == "person" {
+			box = lane
+		}
+		box.out = append(box.out, dueAgain{due.Add(after), given(label, uint64(i+1), 2)})
+	}
+	return a, due
+}
+
+// A DRAIN WAITS FOR THE MESSAGES ITS NODE HANDED BACK TOGETHER, as long as one is still
+// out and no longer: not past the bound, which runs from the moment they were due, not for
+// what it has no room for or another wait holds, and not once it may start no turn. The
+// bound over, it takes what is there by then, however long the process stood still.
 //
-// Mutation: collect nothing more once a redelivery is in hand
-// ([gatherReturns]), and the first to lapse can be a turn of its own.
-func TestABatchWhoseNodeDiedComesBackAsOneTurn(t *testing.T) {
+// Mutations, each red: wait for none; look at the first message alone; read the inbox
+// alone; run the bound from the drain's start; pass the cap by; wait for every hand-back;
+// read on with the gate shut, or with the loop told to end; leave out the last look, or
+// look for as many as are missing.
+func TestADrainWaitsForWhatItsNodeHandedBackTogether(t *testing.T) {
+	t.Parallel()
+	const ms = time.Millisecond
+	at := func(first, second, person time.Duration) map[string]time.Duration {
+		return map[string]time.Duration{"first": first, "second": second, "person": person}
+	}
+	never := map[string]time.Duration{"first": 0, "second": 0}
+	for name, tc := range map[string]struct {
+		at        map[string]time.Duration
+		other     bool          // another key's message is out on a wait of its own
+		own       bool          // a message of theirs is out on a longer wait of its own
+		room      int           // the drain's cap, where not the default
+		begins    time.Duration // the drain, past the moment they were due
+		stall     time.Duration // the process stands still from here on, for the bound's length
+		meanwhile func(a *attachment, endLoop func())
+		want      int
+		took      time.Duration
+	}{
+		"all at once":                     {at: at(0, 0, 0), want: 3},
+		"one late on the inbox":           {at: at(0, 300*ms, 0), want: 3, took: 300 * ms},
+		"one late on the lane":            {at: at(0, 0, 300*ms), want: 3, took: 300 * ms},
+		"each later than the last":        {at: at(0, 120*ms, 700*ms), want: 3, took: 700 * ms},
+		"a new message came first":        {at: map[string]time.Duration{"new": 0, "first": 0, "second": 0, "person": 300 * ms}, want: 4, took: 300 * ms},
+		"one never comes":                 {at: never, want: 2, took: returnLate},
+		"a drain that began late":         {at: never, begins: 1500 * ms, want: 2, took: returnLate - 1500*ms},
+		"a drain that began past it":      {at: never, begins: returnLate, want: 2},
+		"past it with no room":            {at: never, begins: returnLate, room: 2, want: 2},
+		"one came in a stall":             {at: at(0, 1930*ms, 0), stall: 1910 * ms, want: 3, took: 1910*ms + returnLate},
+		"one came to the lane in a stall": {at: at(0, 0, 1930*ms), stall: 1910 * ms, want: 3, took: 1910*ms + returnLate},
+		"a new one came ahead in a stall": {at: map[string]time.Duration{"first": 0, "person": 0, "new": 1920 * ms, "second": 1930 * ms},
+			stall: 1910 * ms, want: 4, took: 1910*ms + returnLate},
+		"a hold lands in a stall": {at: at(0, 130*ms, 0), stall: 105 * ms, want: 2, took: 105*ms + returnLate,
+			meanwhile: func(a *attachment, _ func()) { a.paused.Store(true) }},
+		"the loop is told to end in one": {at: at(0, 130*ms, 0), stall: 105 * ms, want: 2, took: 105*ms + returnLate,
+			meanwhile: func(_ *attachment, endLoop func()) { endLoop() }},
+		"no room for the late one":        {at: at(0, 0, 300*ms), room: 2, want: 2},
+		"another key's is still out":      {at: at(0, 0, 0), other: true, want: 3},
+		"one on its own wait is out":      {at: at(0, 0, 0), own: true, want: 3},
+		"a hold lands":                    {at: never, meanwhile: func(a *attachment, _ func()) { a.paused.Store(true) }, want: 2, took: 150 * ms},
+		"the node stops reading the seat": {at: never, meanwhile: func(a *attachment, _ func()) { a.quiesced.Store(true) }, want: 2, took: 150 * ms},
+		"the seat is let go":              {at: never, meanwhile: func(a *attachment, _ func()) { a.detached.Store(true) }, want: 2, took: 150 * ms},
+		"the loop is told to end":         {at: never, meanwhile: func(_ *attachment, endLoop func()) { endLoop() }, want: 2, took: 150 * ms},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				a, due := failedTogether(t, tc.at, tc.stall)
+				onInbox := func(label, conv string, seq uint64) delivery {
+					msg := conversationMsg(t, label, conv, seq, int(seq), false)
+					msg.md.Consumer = "inbox"
+					d, _ := a.toDelivery(msg)
+					return d
+				}
+				if tc.other {
+					a.nakPartition(t.Context(), "two", []delivery{onInbox("other", "two", 7)}, false)
+				}
+				if tc.own {
+					d := onInbox("own", "one", 8)
+					a.returnMsg(t.Context(), d.msg, d.ev, time.Minute, queue.OutcomeNak, "", false)
+				}
+				a.sendSpaced()
+				ctx, endLoop := context.WithCancel(t.Context())
+				defer endLoop()
+				if tc.meanwhile != nil {
+					time.AfterFunc(time.Until(due.Add(110*ms)), func() { tc.meanwhile(a, endLoop) })
+				}
+				opts := queue.DefaultBatchOptions()
+				if tc.room > 0 {
+					opts = queue.NewBatchOptions(0, tc.room)
+				}
+				time.Sleep(time.Until(due.Add(tc.begins)))
+				began := time.Now()
+				held := a.drain(ctx, opts)
+				if len(held) != tc.want {
+					t.Errorf("the drain held %d messages, want %d", len(held), tc.want)
+				}
+				if took := time.Since(began); took != tc.took {
+					t.Errorf("the drain took %v, want %v", took, tc.took)
+				}
+			})
+		})
+	}
+}
+
+// ONE THAT CAN'T COME COSTS ITS BATCH THE BOUND ONCE: a message purged with the rest is
+// remembered as handed back for as long as an ack window, and no later drain waits for it.
+//
+// Mutation: run the bound from each drain's start.
+func TestAMessageThatNeverComesIsWaitedForOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const second = returnLate + 500*time.Millisecond
+		a, due := failedTogether(t, map[string]time.Duration{"first": 0, "second": second}, 0)
+		for i, ends := range []time.Duration{returnLate, second} {
+			held := a.drain(t.Context(), queue.DefaultBatchOptions())
+			for len(held) == 0 { // an idle poll
+				held = a.drain(t.Context(), queue.DefaultBatchOptions())
+			}
+			if after := time.Since(due); len(held) != 1 || after != ends {
+				t.Errorf("drain %d held %d messages %v past the moment they were due, want 1 after %v",
+					i+1, len(held), after, ends)
+			}
+		}
+	})
+}
+
+// A LAST LOOK THE BROKER DOES NOT ANSWER ENDS THE DRAIN AS ITS OTHER READS DO, since it
+// may have stood for a third of the ack window: what is held waits for the next, unspent.
+// One it refuses costs nothing, and the turn goes ahead with what there is.
+//
+// Mutations: go ahead after an unanswered one; end the drain on a refusal.
+func TestALastLookTheBrokerDoesNotAnswerKeepsTheMail(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err        error
+		held, kept int
+	}{
+		"not answered": {err: errUnanswered, kept: 2},
+		"refused":      {err: errors.New("refused"), held: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				a, _ := failedTogether(t, map[string]time.Duration{"first": 0, "second": 0}, 0)
+				a.q.cfg.readFault = func(read drainRead) error {
+					if read == readLate {
+						return tc.err
+					}
+					return nil
+				}
+				held := a.drain(t.Context(), queue.DefaultBatchOptions())
+				for len(held)+len(a.readmitted) == 0 { // an idle poll
+					held = a.drain(t.Context(), queue.DefaultBatchOptions())
+				}
+				if len(held) != tc.held || len(a.readmitted) != tc.kept {
+					t.Errorf("the drain held %d messages and kept %d for the next, want %d and %d",
+						len(held), len(a.readmitted), tc.held, tc.kept)
+				}
+			})
+		})
+	}
+}
+
+// THE LAST LOOK READS THE GATE BEFORE EACH BOX, as every read of a drain does: what lands
+// during the inbox's leaves the lane unread.
+//
+// Mutations: look at the lane with the gate shut, or with the loop told to end.
+func TestALastLookStopsAtAShutGate(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		during func(a *attachment, endLoop func())
+		looks  int
+	}{
+		"nothing lands":           {during: func(*attachment, func()) {}, looks: 2},
+		"a hold lands":            {during: func(a *attachment, _ func()) { a.paused.Store(true) }, looks: 1},
+		"the loop is told to end": {during: func(_ *attachment, endLoop func()) { endLoop() }, looks: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				a, due := failedTogether(t, map[string]time.Duration{"first": 0}, 0)
+				ctx, endLoop := context.WithCancel(t.Context())
+				defer endLoop()
+				looks := 0
+				a.q.cfg.readFault = func(read drainRead) error {
+					if read == readLate {
+						looks++
+						tc.during(a, endLoop)
+					}
+					return nil
+				}
+				time.Sleep(time.Until(due))
+				held := a.drain(ctx, queue.DefaultBatchOptions())
+				if len(held) != 1 || looks != tc.looks {
+					t.Errorf("the drain held %d messages after %d last looks, want 1 after %d", len(held), looks, tc.looks)
+				}
+			})
+		})
+	}
+}
+
+// A FAILED BATCH IS ONE TURN AGAIN HOWEVER LATE THE BROKER HANDS OUT ONE OF IT. The case
+// holds one up as a slow broker does: it sets the message's return off again for later,
+// before it is due.
+//
+// Mutation: give what was handed back together [gatherReturns] alone, and the late one is
+// a turn of its own.
+func TestAFailedBatchIsOneTurnThoughOneComesLate(t *testing.T) {
+	t.Parallel()
+	const spacing, late, held = 2 * time.Second, 200 * time.Millisecond, 2
+	q := newQueueWith(t, testTimings(Config{AckWait: time.Minute, NakDelay: spacing, NakCeiling: spacing}))
+	mail := seatMailOn(t, q)
+	for n := range 3 {
+		mail.publish(t, q, n+1)
+	}
+	awaitConsumer(t, q, mail.topic, mail.group, "the consumer to count all three",
+		func(info *jetstream.ConsumerInfo) bool { return info.NumPending == 3 })
+
+	set := make(chan error, 1)
+	var once sync.Once
+	if _, err := q.nc.Subscribe("$JS.ACK."+mail.stream+"."+mail.name+".>", func(msg *nats.Msg) {
+		at := strings.Split(msg.Subject, ".")
+		body, back := strings.CutPrefix(string(msg.Data), "-NAK ")
+		if !back || at[len(at)-4] != strconv.Itoa(held) {
+			return
+		}
+		once.Do(func() {
+			var asked struct {
+				Delay time.Duration `json:"delay"`
+			}
+			err := json.Unmarshal([]byte(body), &asked)
+			if err == nil {
+				err = q.nc.Publish(msg.Subject, fmt.Appendf(nil, `-NAK {"delay": %d}`, asked.Delay+late))
+			}
+			set <- err
+		})
+	}); err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+
+	turns := make(chan int, 8)
+	failed := false
+	if err := q.SubscribeBatch(t.Context(), mail.topic, mail.group, func(_ context.Context, evs []*events.Event) queue.Result {
+		turns <- len(evs)
+		if !failed {
+			failed = true
+			return queue.Nak(errors.New("the provider is down"))
+		}
+		return queue.Ack()
+	}, func(*events.Event) string { return "one" }, nil); err != nil {
+		t.Fatalf("SubscribeBatch: %v", err)
+	}
+	for _, turn := range []string{"first", "second"} {
+		select {
+		case n := <-turns:
+			if n != 3 {
+				t.Fatalf("the %s turn held %d of the batch's 3 messages", turn, n)
+			}
+		case <-time.After(time.Minute): //fixedwait:liveness
+			t.Fatalf("no %s turn", turn)
+		}
+	}
+	select {
+	case err := <-set:
+		if err != nil {
+			t.Fatalf("holding one up: %v", err)
+		}
+	default:
+		t.Fatal("none was held up, so the case shows nothing")
+	}
+}
+
+// WHAT A DEAD NODE HAD FETCHED AND NOT ANSWERED REACHES THE NEXT ONE, every message once.
+// In however many turns: they come back as far apart as the dead node was handed them
+// ([gatherReturns]).
+//
+// Mutation: answer a message as it is fetched, and the next node gets none.
+func TestADeadNodesMailReachesTheNextNode(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	srv := startTestServer(t, testTimings(Config{}))
@@ -221,18 +591,16 @@ func TestABatchWhoseNodeDiedComesBackAsOneTurn(t *testing.T) {
 	}
 
 	var mu sync.Mutex
-	var turns []int
+	came := map[int]int{}
 	done := make(chan struct{})
 	if err := next.SubscribeBatch(ctx, topic, group, func(_ context.Context, evs []*events.Event) queue.Result {
 		mu.Lock()
 		defer mu.Unlock()
-		turns = append(turns, len(evs))
-		total := 0
-		for _, n := range turns {
-			total += n
-		}
-		if total == 6 {
-			close(done)
+		for _, e := range evs {
+			came[e.Data.(*probe).N]++
+			if len(came) == 6 && came[e.Data.(*probe).N] == 1 {
+				close(done)
+			}
 		}
 		return queue.Ack()
 	}, func(*events.Event) string { return "one" }, queue.DefaultBatchOptions()); err != nil {
@@ -241,12 +609,19 @@ func TestABatchWhoseNodeDiedComesBackAsOneTurn(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(30 * time.Second): //fixedwait:liveness
-		t.Fatal("the dead node's mail never came back")
+		mu.Lock()
+		defer mu.Unlock()
+		t.Fatalf("of the dead node's six messages %v came back", came)
 	}
+	awaitConsumer(t, next, topic, group, "all six to be settled", func(info *jetstream.ConsumerInfo) bool {
+		return info.NumAckPending == 0
+	})
 	mu.Lock()
 	defer mu.Unlock()
-	if !slices.Equal(turns, []int{6}) {
-		t.Fatalf("the dead node's batch came back as turns of %v, want one of 6", turns)
+	for n, times := range came {
+		if times != 1 {
+			t.Errorf("message %d came %d times, want once", n, times)
+		}
 	}
 }
 

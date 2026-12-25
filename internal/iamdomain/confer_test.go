@@ -192,7 +192,7 @@ func TestARedemptionConfersWhatTheInvitationSaid(t *testing.T) {
 			_, err := nodeWriter(rig).Redeem(rig.t.Context(), iamdomain.Redemption{
 				PersonID: person, Stage: iam.StageActive,
 				Name: "A joiner", Email: address, Login: iam.LoginFromAddress(address),
-				Password: aPassword(), Grants: grants, Seat: seats[invitation],
+				Password: aPassword(person), Grants: grants, Seat: seats[invitation],
 				Invitation: invitation, InvitationSecret: secrets[invitation],
 				OpID: "op-redeem-" + person, Reason: "redeemed an invitation",
 			})
@@ -319,7 +319,7 @@ func TestTheFirstPersonIsInvitedUnderATierAToken(t *testing.T) {
 		_, err := nodeWriter(rig).Redeem(rig.t.Context(), iamdomain.Redemption{
 			PersonID: person, Stage: iam.StageActive,
 			Name: "The founder", Email: "founder@example.com",
-			Login: "the.founder", Password: aPassword(),
+			Login: "the.founder", Password: aPassword(person),
 			Grants: iam.AllGrants, Seat: founder,
 			Invitation: issued.ID, InvitationSecret: issued.Secret,
 			OpID: "op-redeem-" + person, Reason: "redeemed the first invitation",

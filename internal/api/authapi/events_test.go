@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -61,10 +62,16 @@ type estate struct {
 	mu     sync.Mutex
 	person iamdomain.Sighting
 
+	// passwordKeys are the keys other people's passwords are sealed under.
+	passwordKeys []string
+
 	// before runs against the credential set a SetCredentials decide
 	// reads, ahead of the surface's own Apply — the other writer that
 	// landed first in a race.
 	before func([]iamdomain.Credential) []iamdomain.Credential
+
+	// beforePassword is before for a SetPassword's Check.
+	beforePassword func([]iamdomain.Credential) []iamdomain.Credential
 
 	// counters are the revocation epoch and session generation a session
 	// is opened at, which the writer reads in its own snapshot.
@@ -228,6 +235,23 @@ func (e *estate) PersonByLogin(_ context.Context, login string) (iamdomain.Sight
 	return held, nil
 }
 
+// SignIn resolves a login alone, with the keys this estate's one person's
+// password is sealed under and any other's a case names.
+func (e *estate) SignIn(ctx context.Context, login, _ string) (iamdomain.SignIn, error) {
+	person, err := e.PersonByLogin(ctx, login)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	found := iamdomain.SignIn{Person: person, PasswordKeys: slices.Clone(e.passwordKeys)}
+	for _, c := range e.person.Credentials {
+		if key, sealed := secrets.EnvelopeKeyID(c.Verifier); sealed &&
+			c.Method == iamdomain.MethodPassword && c.RevokedAt.IsZero() &&
+			e.person.Stage == iam.StageActive {
+			found.PasswordKeys = append(found.PasswordKeys, key)
+		}
+	}
+	return found, err
+}
+
 func (e *estate) OpenSession(_ context.Context, in iamdomain.SessionStart) (iamdomain.SessionOpened, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -307,8 +331,12 @@ func (e *estate) SetPassword(_ context.Context, in iamdomain.PasswordSet) (
 		return result, nil
 	}
 	if in.Check != nil {
+		held := slices.Clone(e.person.Credentials)
+		if e.beforePassword != nil {
+			held = e.beforePassword(held)
+		}
 		if err := in.Check(iamdomain.Person{Kind: e.person.Kind,
-			Stage: e.person.Stage, Credentials: slices.Clone(e.person.Credentials)},
+			Stage: e.person.Stage, Credentials: held},
 			iamdomain.Counters{}); err != nil {
 			return statelog.Result{}, err
 		}
@@ -331,7 +359,7 @@ func (e *estate) SetPassword(_ context.Context, in iamdomain.PasswordSet) (
 		kept = append(kept, c)
 	}
 	e.person.Credentials = append(kept, iamdomain.Credential{
-		ID: "pw-new", Method: iamdomain.MethodPassword, Verifier: in.Verifier})
+		ID: in.CredentialID, Method: iamdomain.MethodPassword, Verifier: in.Verifier})
 	e.counters.Epoch++
 	if e.passwordOps == nil {
 		e.passwordOps = map[string]bool{}
@@ -381,7 +409,7 @@ func newSignInRig(t *testing.T) *signInRig {
 func newSignInRigWith(t *testing.T, replace func(*authapi.Options)) *signInRig {
 	t.Helper()
 	hasher := credential.NewHasher(cheap, 1)
-	verifier, err := hasher.Hash(t.Context(), password)
+	digest, err := hasher.Hash(t.Context(), password)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -396,7 +424,8 @@ func newSignInRigWith(t *testing.T, replace func(*authapi.Options)) *signInRig {
 		ID: person, Kind: iam.KindPerson,
 		Stage: iam.StageActive, Login: "jane.doe",
 		Credentials: []iamdomain.Credential{
-			{ID: "pw", Method: iamdomain.MethodPassword, Verifier: verifier},
+			{ID: "pw", Method: iamdomain.MethodPassword,
+				Verifier: sealedPassword(person, "pw", digest)},
 			// THE SEED SEALED, as enrolment stores it.
 			{ID: "app", Method: iamdomain.MethodTOTP,
 				Verifier: sealedSeed(t, person, "app", totpSeed),

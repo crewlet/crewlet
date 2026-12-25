@@ -561,12 +561,12 @@ type joinsRefused struct {
 	refuse atomic.Bool
 }
 
-func (s *joinsRefused) JoinHanded(ctx context.Context, turnID, job string,
+func (s *joinsRefused) JoinHanded(ctx context.Context, turnID, job string, files HandedFiles,
 	add func(sealed string) (next, incomplete string)) error {
 	if s.refuse.Load() {
 		return errRefusedCall
 	}
-	return s.PendingStore.JoinHanded(ctx, turnID, job, add)
+	return s.PendingStore.JoinHanded(ctx, turnID, job, files, add)
 }
 
 // ranIn is a node whose turn has run in its box, one it made or, where taken, one its
@@ -688,6 +688,14 @@ func TestALaunchInItsTurnsBoxRecordsWhatItHandsItFirst(t *testing.T) {
 							t.Errorf("recording the refreshed token: %v", err)
 						}
 						named(ctx, "the-refreshed-token")
+						// A TOKEN ON RECORD, in one file more.
+						if err := record(ctx, "the-refreshed-token", rig.now.Add(time.Hour), ".tool/token"); err != nil {
+							t.Errorf("recording the token's other file: %v", err)
+						}
+						if part, err := rig.pending.readHanded(ctx, at.turn); err != nil ||
+							!part.Files.names(".tool/token", "the-refreshed-token") {
+							t.Errorf("the turn's record names the files %v (%v), want the token's other one", part.Files.Digests, err)
+						}
 					}
 					if !fails {
 						writeFile(t, filepath.Join(at.home, loginRel), `{"token":"refreshed-in-the-box"}`)
@@ -806,7 +814,8 @@ func TestEveryFieldALaunchHandsItsBoxIsAccountedFor(t *testing.T) {
 	}{
 		{Opening{}, map[string]string{"Servers": inSet, "Token": inSet, "Steer": url, "Hold": url, "Memory": url,
 			"SkillLoads": url, "Browser": url, "Fresh": inSet}},
-		{Given{}, map[string]string{"Env": inSet, "Setup": inSet, "MCPServers": inSet, "Secrets": inSet, "SignInID": ids,
+		{Given{}, map[string]string{"Env": inSet, "Setup": inSet, "MCPServers": inSet, "Secrets": inSet, "Issued": inner, "Minted": inner,
+			"IssuedFiles": paths, "SignInID": ids,
 			"EntryVars": ids, "HomePaths": paths}},
 		{MCPServer{}, map[string]string{"Name": ids, "Transport": ids, "Command": ids, "Args": ids, "Env": inSet,
 			"URL": inSet, "Headers": inSet, "Secrets": inSet, "Description": prose, "Tools": ids}},
@@ -814,7 +823,7 @@ func TestEveryFieldALaunchHandsItsBoxIsAccountedFor(t *testing.T) {
 			"MemorySaves": url}},
 		{Spec{}, map[string]string{"Placement": ids, "Harness": ids, "TurnID": ids, "Seat": ids, "Conversation": ids,
 			"Check": ids, "Env": inSet, "CredentialFiles": inSet, "CredentialRules": paths, "LoginPaths": paths,
-			"Secrets": inSet, "Repos": ids}},
+			"Secrets": inSet, "Issued": ids, "Repos": ids}},
 		{LaunchRequest{}, map[string]string{"Turn": ids, "System": prose, "Brief": prose, "Handover": prose,
 			"Task": prose, "Label": prose, "Ask": prose, "Spec": inSet, "Skills": prose, "Model": ids, "Effort": ids,
 			"MemoryAuthors": ids, "GitHubMirrors": paths, "Browser": ids, "ProviderKey": ids, "Fleet": ids, "Entry": ids,
@@ -943,12 +952,12 @@ type joinsNth struct {
 	at    func(n int32) error
 }
 
-func (s *joinsNth) JoinHanded(ctx context.Context, turnID, job string,
+func (s *joinsNth) JoinHanded(ctx context.Context, turnID, job string, files HandedFiles,
 	add func(sealed string) (next, incomplete string)) error {
 	if err := s.at(s.calls.Add(1)); err != nil {
 		return err
 	}
-	return s.PendingStore.JoinHanded(ctx, turnID, job, add)
+	return s.PendingStore.JoinHanded(ctx, turnID, job, files, add)
 }
 
 // namedFor is every value whoever scrubs the box at ran in goes by: its run's set and, where

@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -89,7 +88,7 @@ func fourOwners() register {
 // said nothing yet; and node-d runs no schedule.
 func backingUp(t *testing.T) coord.Backend {
 	t.Helper()
-	leases := coordmemory.New()
+	leases := queries.StillLeases()
 	six := 6 * time.Hour
 	data := []string{"data", "seats"}
 	presentNodeAs(t, leases, "node-a", data, &coord.NodeStatusRecord{Backups: &coord.BackupSchedule{
@@ -496,7 +495,7 @@ func TestAnUnreadableFleetIsNotANeverBackedUpOne(t *testing.T) {
 	t.Parallel()
 	for name, spoil := range map[string]func(*queries.Sources){
 		"the register":       func(s *queries.Sources) { s.Backups = register{err: errors.New("broker down")} },
-		"who is live":        func(s *queries.Sources) { s.Coord = unreadableLeases{coordmemory.New()} },
+		"who is live":        func(s *queries.Sources) { s.Coord = unreadableLeases{queries.StillLeases()} },
 		"the status records": func(s *queries.Sources) { s.NodeStatuses = unreadableRecords{} },
 	} {
 		s := backupSources(t, fourOwners(), "")

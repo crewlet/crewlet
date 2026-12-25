@@ -110,13 +110,13 @@ func TestTheFirstAddressAnEngineBlindsMintsTheCompanysKey(t *testing.T) {
 		t.Error("this node blinds under a key other than the stored one, so " +
 			"no peer can match an address it wrote")
 	}
-	held, err := e.IAM().PersonByEmailBlind(t.Context(), blind)
+	found, err := e.IAM().SignIn(t.Context(), "", blind)
 	if err != nil {
 		t.Fatalf("resolve by address: %v", err)
 	}
-	if held.ID != id {
+	if found.Person.ID != id {
 		t.Errorf("a sign-in by address resolved %q, want the person enrolled (%s)",
-			held.ID, id)
+			found.Person.ID, id)
 	}
 }
 

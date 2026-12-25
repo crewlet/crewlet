@@ -75,7 +75,7 @@ func readArchive(ctx context.Context, tx *sql.Tx, handle, turn string) (executor
 // the rows no longer admit it (the package's rule 2).
 func applyBoxArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive) (int, error) {
 	if !present(p.Object) {
-		return 0, nil
+		return c.refused(p.Handle, p.Turn, "the box archive names no object")
 	}
 	switch p.Act {
 	case BoxArchiveName:
@@ -94,7 +94,7 @@ func applyBoxArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchi
 	}
 	// AN ACT THIS BUILD DOES NOT NAME on a record it reads: a writer's
 	// mistake, which writes nothing on every node alike.
-	return 0, nil
+	return c.refused(p.Handle, p.Turn, "the box archive's act is none this build knows")
 }
 
 // nameArchive writes a turn's archive while its row names a session of the
@@ -105,8 +105,12 @@ func nameArchive(ctx context.Context, tx *sql.Tx, c applyContext, p BoxArchive) 
 	switch {
 	case err != nil:
 		return 0, err
-	case !found || !session.hasObject || session.conversationKey != p.ConversationKey || !p.Base.Valid():
+	case !p.Base.Valid():
+		return c.refused(p.Handle, p.Turn, "the box archive's base is none a restore knows")
+	case !found || !session.hasObject:
 		return 0, nil
+	case session.conversationKey != p.ConversationKey:
+		return c.refused(p.Handle, p.Turn, otherThanItsRow)
 	}
 	leftOut, err := json.Marshal(slices.Clip(p.LeftOut[:min(len(p.LeftOut), executorkeep.BoxLeftOutMax)]))
 	if err != nil {

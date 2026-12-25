@@ -1704,18 +1704,19 @@ func TestNothingOfARunOutlivesIt(t *testing.T) {
 // may land mid-export, an interval after it last reaped its sleep, and its
 // trap kills the sleep it waits on; so it forgets a sleep's pid once reaped,
 // or the trap could signal a reused pid: in a `direct` box, any process of the
-// engine's user. Stand-ins record every kill and sleep, and the exporter is
-// stopped mid-export. A shell's tenth-of-a-second polls (end's, a bounded
-// call's) are left out: one in the exporter's shell is recorded under that
-// shell's pid, which the stop signals by design. A sleep in the script's own
-// shell is recorded under the script's pid, which no wait reaps, so a probe
-// of the script (a background loop's `kill -0 $$`) is no reaped pid's.
+// engine's user. Stand-ins record every kill and every sleep of the exporter's
+// (its z) that a wait reaped, and the exporter is stopped mid-export. A SLEEP
+// THAT HAS ENDED IS ITS SHELL'S UNTIL ITS WAIT RETURNS, and right to signal, and
+// a wait a signal cut short reaps nothing. IT IS RECORDED AT THE EXPORT'S FIRST
+// POLL: a stop between a wait's return and the next command meets a pid no shell
+// could have forgotten yet.
 //
 // Mutation: keep the sleep's pid after its wait, and the trap kills it.
 func TestTheLoginExporterSignalsNoPidItHasReaped(t *testing.T) {
 	t.Parallel()
 	const recorder = `kill() { echo "kill $*" >> "$FAKE_DIR/pids"; command kill "$@"; }
-sleep() { [ "$1" != 0.1 ] || { command sleep "$@"; return; }; __p=$(exec sh -c 'echo $PPID'); echo "start $__p" >> "$FAKE_DIR/pids"; command sleep "$@"; echo "end $__p" >> "$FAKE_DIR/pids"; }
+wait() { command wait "$@"; __s=$?; [ -z "${z-}" ] || [ "$1" != "$z" ] || command kill -0 "$z" 2> /dev/null || __z=$z; return $__s; }
+sleep() { [ "$1" != 0.1 ] || [ -z "${__z-}" ] || { echo "reaped $__z" >> "$FAKE_DIR/pids"; __z=; }; command sleep "$@"; }
 `
 	j := startScript(t, scriptOpts{
 		shell: boxShell{name: "sh-recording-pids", prelude: recorder},
@@ -1723,9 +1724,8 @@ sleep() { [ "$1" != 0.1 ] || { command sleep "$@"; return; }; __p=$(exec sh -c '
 		env:   []string{"FAKE_REFRESH=" + refreshedLogin, "FAKE_EXPORT_SLEEP=1", "FAKE_RUN_UNTIL=released"},
 		times: &executor.OpenCodeTimes{Sync: 10 * time.Millisecond},
 	})
-	j.await("the exporter part way through an export", func() bool {
-		_, err := os.Stat(filepath.Join(j.dir, "exporting"))
-		return err == nil
+	j.await("the exporter part way through an export, a sleep of its reaped", func() bool {
+		return strings.Contains(readIn(t, j.dir, "pids"), "reaped ")
 	})
 	if err := os.WriteFile(filepath.Join(j.dir, "released"), nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -1734,9 +1734,7 @@ sleep() { [ "$1" != 0.1 ] || { command sleep "$@"; return; }; __p=$(exec sh -c '
 	if run.code != 0 {
 		t.Fatalf("exit %d:\n%s", run.code, run.stderr)
 	}
-	script := strconv.Itoa(j.cmd.Process.Pid)
-	ended := map[string]bool{}
-	reaped := 0
+	reaped := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(readIn(t, run.dir, "pids")), "\n") {
 		// THE PID IS THE LAST WORD, after any signal: the sleep is ended by `kill -9`.
 		fields := strings.Fields(line)
@@ -1745,17 +1743,11 @@ sleep() { [ "$1" != 0.1 ] || { command sleep "$@"; return; }; __p=$(exec sh -c '
 		}
 		verb, operand := fields[0], fields[len(fields)-1]
 		switch {
-		case verb == "end":
-			ended[operand] = true
-			if operand != script {
-				reaped++
-			}
-		case verb == "kill" && operand != script && ended[operand]:
-			t.Errorf("the script killed %s after that sleep had ended and been reaped", operand)
+		case verb == "reaped":
+			reaped[operand] = true
+		case verb == "kill" && reaped[operand]:
+			t.Errorf("the script signalled %s once that sleep had been reaped", operand)
 		}
-	}
-	if reaped == 0 {
-		t.Fatal("the exporter reaped no sleep before it was stopped, so nothing was tested")
 	}
 }
 

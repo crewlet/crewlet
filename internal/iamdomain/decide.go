@@ -12,13 +12,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -400,9 +399,10 @@ type Redemption struct {
 	// Login is the one the invitee chose: dotted, a person's grammar.
 	Login string
 
-	// Password is the ONE credential a redemption carries: the chosen password
-	// as an argon2id verifier ([MethodPassword]). Nothing the invitee presented
-	// could vouch for any other. Empty for a redemption through the issuer.
+	// Password is the ONE credential a redemption carries: the chosen
+	// password's digest, sealed as this person's and this credential's
+	// ([MethodPassword]). Nothing the invitee presented could vouch for any
+	// other. Empty for a redemption through the issuer.
 	Password Credential
 
 	// Issuer is the issuer link a redemption through the issuer enrols the
@@ -456,10 +456,10 @@ func (in Redemption) validate() error {
 		return fmt.Errorf("%w: a redemption through the issuer carries no "+
 			"password", ErrInvalid)
 	case in.Issuer == "" && (in.Password.Method != MethodPassword ||
-		in.Password.ID == "" || in.Password.Verifier == ""):
+		in.Password.ID == "" || !secrets.IsEnvelope(in.Password.Verifier)):
 		return fmt.Errorf("%w: a redemption carries the password the invitee "+
-			"chose, as a %s credential with an id and a verifier, and nothing "+
-			"else", ErrInvalid, MethodPassword)
+			"chose, as a %s credential with an id and a sealed digest, and "+
+			"nothing else", ErrInvalid, MethodPassword)
 	}
 	return validateEnrolment(enrolment{
 		personID: in.PersonID, kind: iam.KindPerson, stage: in.Stage,
@@ -2546,8 +2546,7 @@ func (e *InvitationRedeemed) Error() string {
 //
 // No grant: neither caller holds one. [PasswordSet.Check] bounds it, run in the
 // record's snapshot, so a password changed since the proof, or a link spent by
-// another tab, is refused with nothing published. The new credential's id is
-// minted once, before the decide that may rerun.
+// another tab, is refused with nothing published.
 func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 	statelog.Result, error) {
 
@@ -2555,12 +2554,10 @@ func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 	case in.PersonID == "" || in.OpID == "":
 		return statelog.Result{}, errors.New("iamdomain: setting a password " +
 			"needs a person and an operation id")
-	case in.Verifier == "":
+	case in.CredentialID == "":
 		return statelog.Result{}, errors.New("iamdomain: setting a password " +
-			"needs the new password's verifier — the password itself is " +
-			"never published")
+			"needs the id of the credential its digest was sealed as")
 	}
-	id := uuid.NewString()
 	rec, err := w.record(PersonSubject(in.PersonID), OpPassword, in.PersonID,
 		PeopleScope(in.PersonID), nil, in.Reason)
 	if err != nil {
@@ -2598,7 +2595,7 @@ func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 			kept = append(kept, c)
 		}
 		kept = append(kept, Credential{
-			V: DocumentVersion, ID: id, Method: MethodPassword,
+			V: DocumentVersion, ID: in.CredentialID, Method: MethodPassword,
 			Verifier: in.Verifier,
 		})
 		if person.Credentials, err = fitHeld(kept, w.Fleet, counters, ErrInvalid); err != nil {
@@ -2633,8 +2630,11 @@ func RevokeResetLinks(held []Credential, now time.Time) []Credential {
 type PasswordSet struct {
 	PersonID string
 
-	// Verifier is the new password's argon2id verifier, never the password.
-	Verifier string
+	// CredentialID is the new password's credential, minted by the caller,
+	// whose seal binds the digest to it, and Verifier that sealed digest
+	// ([MethodPassword]), never the password.
+	CredentialID string
+	Verifier     string
 
 	// Check is the caller's proof, judged in the record's snapshot against the
 	// person and their [Counters], for [CredentialSet.Apply]'s reason. It may

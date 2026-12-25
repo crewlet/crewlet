@@ -6,13 +6,16 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -38,6 +41,15 @@ type Reader struct {
 	reachedOn func() (statelog.Position, time.Time)
 	lag       func() time.Duration
 	await     func(context.Context, statelog.Position) error
+
+	// passwordKeys is the last answer [usablePasswordsStatement] gave.
+	passwordKeys atomic.Pointer[passwordKeysAt]
+}
+
+// passwordKeysAt is which keys passwords are sealed under, at one checkpoint.
+type passwordKeysAt struct {
+	at   statelog.Position
+	keys []string
 }
 
 // ReaderOptions is what a reader is built from.
@@ -467,16 +479,79 @@ func (r *Reader) PersonByLogin(ctx context.Context, login string) (Sighting, err
 	return r.sighting(ctx, sightingByLogin, login)
 }
 
-// PersonByEmailBlind resolves a keyed address blind to its holder, on
-// [Reader.PersonByLogin]'s three answers and for its reason.
+// SignIn is what a password sign-in is decided on.
+type SignIn struct {
+	// Person is who the name typed belongs to, on [Reader.PersonByLogin]'s
+	// answers.
+	Person Sighting
+
+	// PasswordKeys are the keyring keys that the passwords of everybody who
+	// could sign in with one are sealed under, in order. About the COMPANY,
+	// never this person, so an answer that depends on it is every login's.
+	PasswordKeys []string
+}
+
+// SignIn resolves a login or, where that is empty, an address's blind to the
+// person who holds it, with the keys passwords are sealed under in the same
+// snapshot. The keys are answered whatever the name: nobody, two people, none
+// typed.
 //
 // THE BLIND, not the address: the read is unauthenticated and an address is
 // personal data. A surface computes it with iam.NormalizeEmail and this
 // domain's blind, which must agree with the party registry's fold or one
 // address would reach a seat and a different person.
-func (r *Reader) PersonByEmailBlind(ctx context.Context, blind string) (Sighting, error) {
-	return r.sighting(ctx, sightingByBlind, blind)
+func (r *Reader) SignIn(ctx context.Context, login, emailBlind string) (SignIn, error) {
+	var out SignIn
+	err := r.withTx(ctx, func(tx *sql.Tx) error {
+		out = SignIn{}
+		var err error
+		if out.PasswordKeys, err = r.passwordKeysIn(ctx, tx); err != nil {
+			return fmt.Errorf("iamdomain: read which keys passwords are sealed under: %w", err)
+		}
+		switch {
+		case login != "":
+			return sightingIn(ctx, tx, sightingByLogin, login, &out.Person)
+		case emailBlind != "":
+			return sightingIn(ctx, tx, sightingByBlind, emailBlind, &out.Person)
+		}
+		return nil
+	})
+	if err != nil {
+		out.Person = Sighting{}
+	}
+	return out, err
 }
+
+// passwordKeysIn is [SignIn.PasswordKeys] in tx's snapshot.
+//
+// READ ONCE PER CHECKPOINT: the statement reads a row per person, and a stranger's
+// tries, which write no record here, would each make this node's one identity
+// connection run it. Rows held back past the checkpoint land without moving it, so
+// a copy that retains a record is read every time.
+func (r *Reader) passwordKeysIn(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	prefix, err := statelog.PrefixIn(ctx, tx, Domain{})
+	if err != nil {
+		return nil, err
+	}
+	if kept := r.passwordKeys.Load(); kept != nil && !prefix.Retains && kept.at == prefix.Settled {
+		return slices.Clone(kept.keys), nil
+	}
+	counted := map[string]int{}
+	if err := secrets.CountKeys(ctx, tx, usablePasswordsStatement, counted,
+		string(iam.StageActive), string(MethodPassword)); err != nil {
+		return nil, err
+	}
+	keys := slices.Sorted(maps.Keys(counted))
+	r.passwordKeys.Store(&passwordKeysAt{at: prefix.Settled, keys: slices.Clone(keys)})
+	return keys, nil
+}
+
+// usablePasswordsStatement is every password somebody could sign in with: a live
+// one of an ACTIVE person's, so nobody suspended or removed is waited for.
+const usablePasswordsStatement = `
+	SELECT c.verifier FROM iam_people p
+	  JOIN iam_credentials c ON c.person_id = p.id
+	 WHERE p.stage = ? AND c.method = ? AND c.revoked_at = 0`
 
 // PersonByIssuer resolves an issuer link's blind ([Blinder.IssuerSubject]) to
 // the person who holds it, on [Reader.PersonByLogin]'s three answers: a
@@ -758,7 +833,8 @@ func (r *Reader) HoldsBlinds(ctx context.Context, end uint64) (bool, error) {
 // MARKED AS IDENTITY WORK ([store.Identity]), to spend the connection the store
 // holds back for it: from the ordinary pool, a socket storm would queue the
 // lookup that decides those very requests behind them. It belongs there as a
-// keyed lookup, never a scan, asked before a request decides anything.
+// keyed lookup, never a scan per request ([Reader.passwordKeysIn]), asked before a
+// request decides anything.
 func (r *Reader) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	// NO GUARD FOR A CLOSED ESTATE: Read answers [store.ErrNoEstate] while no
 	// file is open (an adoption between rename and reopen), the same answer.

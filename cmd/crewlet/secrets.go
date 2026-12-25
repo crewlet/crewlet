@@ -678,7 +678,7 @@ func listSecrets(ctx context.Context, sv *secretTarget, stdout io.Writer) error 
 	if held.Identity != nil {
 		if values := total(held.Identity.People); values > 0 {
 			fmt.Fprintf(stdout, "and %d personal values in the identity estate "+
-				"(names, addresses, second factors), sealed under the same "+
+				"(names, addresses, passwords, second factors), sealed under the same "+
 				"keyring, which a rekey re-seals\n", values)
 		}
 	}

@@ -57,6 +57,19 @@ func testALossIsRecordedOnlyOnTheJobItWasJudgedOn(t *testing.T, s sandbox.Pendin
 		got.Lost.Cause != sandbox.LossEngineRestarted {
 		t.Errorf("a second verdict moved the first to %+v", got.Lost)
 	}
+	// BUT FOR ITS NODE GONE FOR GOOD, which took the box the first one left: the cause is that from
+	// then on, whatever is judged later, and the instant the first one's still.
+	for _, later := range []sandbox.LossCause{sandbox.LossLaunchNodeGone, sandbox.LossEngineRestarted,
+		sandbox.LossNodeStopped, sandbox.LossBoxGone} {
+		loss := sandbox.JobLoss{Cause: later, Node: "node-a", At: at.Add(time.Hour)}
+		if marked, err := s.MarkLost(ctx, "t-lost", launch, loss); err != nil || !marked {
+			t.Errorf("%s after the first verdict: marked=%v err=%v; want a verdict on the row", later, marked, err)
+		}
+		if got := mustGet(t, s, "t-lost"); got.Lost == nil || !got.Lost.At.Equal(at) ||
+			got.Lost.Cause != sandbox.LossLaunchNodeGone {
+			t.Errorf("after %s the row records %+v, want its node gone, lost at %v", later, got.Lost, at)
+		}
+	}
 
 	// A RELAUNCH is a job nothing has judged.
 	next := run("t-lost")

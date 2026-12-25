@@ -458,54 +458,93 @@ func TestAnUnheardAnswerIsSentAgainUnlessItHandsBack(t *testing.T) {
 
 // A HAND-BACK THAT WAITS IS REPEATED WHILE IT WAITS, for what is left, so the message is
 // due when it always was: nobody can have it before then, whether or not the first was
-// taken. Not once the wait is about over, and not past the broker's word.
+// taken. Not once the wait is about over. The clock is the real one, since the repeat's
+// timer is what is judged: it may run 1.25 s late before the second is not sent at all.
 //
 // Mutations, each red: repeat it with the wait it began with; go on past the wait; wait
-// two seconds for the word on a wait of less; go on once confirmed.
+// two seconds for the word on a wait of less.
 func TestAHandBackThatWaitsIsRepeatedWhileItWaits(t *testing.T) {
 	t.Parallel()
-	for name, confirmed := range map[string]bool{"nobody confirms it": false, "the second is confirmed": true} {
+	q := answering(t)
+	type told struct {
+		at   time.Time
+		body []byte
+	}
+	came := make(chan told, 64)
+	if _, err := q.nc.Subscribe(nobodysDelivery, func(m *nats.Msg) { came <- told{time.Now(), m.Data} }); err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	const wait = 3 * time.Second // of which a quarter is less than any other answer's word is waited for
+	due := time.Now().Add(wait)
+	if err := q.answers.handBackAfter(nobody, time.Now().Add(time.Hour), nobodysDelivery, wait); err != nil {
+		t.Fatalf("handBackAfter: %v", err)
+	}
+	until(t, "it to be done with", func() bool { open, _, _ := q.answers.waiting(); return open == 0 })
+	if err := q.nc.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	n, left := len(came), wait+1
+	for range n {
+		got := <-came
+		var asked struct{ Delay time.Duration }
+		if err := json.Unmarshal(bytes.TrimPrefix(got.body, server.AckNak), &asked); err != nil {
+			t.Fatalf("told %q: %v", got.body, err)
+		}
+		early := due.Sub(got.at.Add(asked.Delay)) //fixedwait:measure the due moment it was told, against the first one's
+		if asked.Delay >= left || early > 0 {
+			t.Errorf("told to wait %s after a wait of %s, and due %s early", asked.Delay, left, early)
+		}
+		left = asked.Delay
+	}
+	if n < 2 || n > 4 {
+		t.Errorf("sent %d times, want the second at least, and none as the wait ends", n)
+	}
+}
+
+// A HAND-BACK IS NOT REPEATED ONCE THE BROKER'S WORD ON IT IS TAKEN IN, whichever sending
+// of it the word is on: one that comes after the next has gone out ends it all the same.
+// The case plays the end of each wait and the word itself, so no clock decides when.
+//
+// Mutations, each red: go on once confirmed; take a word on the newest sending alone.
+func TestAConfirmedHandBackIsNotRepeated(t *testing.T) {
+	t.Parallel()
+	for name, sent := range map[string]int{"the word comes at once": 2, "the next has gone out by then": 3} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			q := answering(t)
-			type told struct {
-				at   time.Time
-				body []byte
-			}
-			came := make(chan told, 64)
-			seen := 0
-			if _, err := q.nc.Subscribe(nobodysDelivery, func(m *nats.Msg) {
-				came <- told{time.Now(), m.Data}
-				if seen++; confirmed && seen == 2 {
-					_ = m.Respond([]byte("+OK"))
-				}
-			}); err != nil {
+			came := make(chan *nats.Msg, 64)
+			if _, err := q.nc.ChanSubscribe(nobodysDelivery, came); err != nil {
 				t.Fatalf("Subscribe: %v", err)
 			}
-			const wait = 3 * time.Second // of which a quarter is less than any other answer's word is waited for
-			due := time.Now().Add(wait)
-			if err := q.answers.handBackAfter(nobody, time.Now().Add(time.Hour), nobodysDelivery, wait); err != nil {
-				t.Fatalf("handBackAfter: %v", err)
+			const day = 24 * time.Hour // no wait ends but as the case says
+			ends := time.Now().Add(day)
+			if err := q.answers.send(&openAnswer{key: nobody, reply: nobodysDelivery, until: ends, due: ends,
+				word: day, bodies: [][]byte{nakAfter(day)}, back: true}); err != nil {
+				t.Fatalf("send: %v", err)
 			}
-			until(t, "it to be done with", func() bool { open, _, _ := q.answers.waiting(); return open == 0 })
-			if err := q.nc.Flush(); err != nil {
-				t.Fatalf("Flush: %v", err)
+			const id = 1 // the queue's first answer
+			for round := range sent - 1 {
+				q.answers.due(id, round)
 			}
-			n, left := len(came), wait+1
-			for range n {
-				got := <-came
-				var asked struct{ Delay time.Duration }
-				if err := json.Unmarshal(bytes.TrimPrefix(got.body, server.AckNak), &asked); err != nil {
-					t.Fatalf("told %q: %v", got.body, err)
+			told := func() int {
+				t.Helper()
+				if err := q.nc.Flush(); err != nil {
+					t.Fatalf("Flush: %v", err)
 				}
-				early := due.Sub(got.at.Add(asked.Delay)) //fixedwait:measure the due moment it was told, against the first one's
-				if asked.Delay >= left || early > 0 {
-					t.Errorf("told to wait %s after a wait of %s, and due %s early", asked.Delay, left, early)
-				}
-				left = asked.Delay
+				return len(came)
 			}
-			if n < 2 || (confirmed && n != 2) || n > 4 {
-				t.Errorf("sent %d times, want the second at least, none past its confirmation, and none as the wait ends", n)
+			if n := told(); n != sent {
+				t.Fatalf("sent %d times before any word on it, want %d", n, sent)
+			}
+			<-came
+			second := <-came
+			q.answers.heard(&nats.Msg{Subject: second.Reply, Data: []byte("+OK")})
+			q.answers.due(id, sent-1)
+			if n := told(); n != sent-2 {
+				t.Errorf("sent %d times more once the second was confirmed, want none", n-(sent-2))
+			}
+			if open, _, _ := q.answers.waiting(); open != 0 {
+				t.Error("still open once confirmed")
 			}
 		})
 	}

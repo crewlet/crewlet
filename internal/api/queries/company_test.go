@@ -312,7 +312,7 @@ func TestFleetReadsTheLeaseTable(t *testing.T) {
 	// /health answers about the node that served it, so behind a load
 	// balancer a refresh tells a different story each time. The lease
 	// table is the one place that knows which node holds what.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(resource, owner string, meta map[string]any) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), resource, coord.AcquireOptions{
@@ -429,7 +429,7 @@ func (clocklessCoord) Now(context.Context, coord.Class) (time.Time, error) {
 // as a member, and the Nodes screen marks it for that reason.
 func TestFleetSaysWhatEachNodesBrokerIs(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	for id, meta := range map[string]map[string]any{
 		"node-a":   {"roles": []any{"data", "seats"}, "broker": "member"},
 		"sat-1":    {"roles": []any{"seats"}, "broker": "leaf"},
@@ -470,7 +470,7 @@ func TestFleetNamesTheSeatsNoNodeCanRun(t *testing.T) {
 	// is unclaimable — and it stays that way until somebody changes the
 	// config or starts a node that matches. A list of leases cannot say
 	// that, because the seat has no lease to appear in.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"seats"}, "labels": map[string]any{"zone": "eu"},
@@ -508,7 +508,7 @@ func TestFleetNamesTheRolesNobodyIsRunning(t *testing.T) {
 	// still runs turns; what it stops doing is every scheduled and
 	// background duty, with no error anywhere. That silence is the whole
 	// reason this is a field.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"seats"},
@@ -544,7 +544,7 @@ func TestFleetNamesTheRolesNobodyIsRunning(t *testing.T) {
 // hosting no code is told git is missing.
 func TestFleetNamesGitletOnlyWhereCodeIsHosted(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"data", "ingress", "seats", "workers"},
@@ -590,7 +590,7 @@ func TestTheAdminWorkspacesAnswersAreAdmins(t *testing.T) {
 	cfg := company(t)
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil),
-		Coord:   coordmemory.New(),
+		Coord:   queries.StillLeases(),
 		NodeID:  "node-a",
 		Company: companySource(t, cfg),
 	})
@@ -635,7 +635,7 @@ func TestTheAdminWorkspacesAnswersAreAdmins(t *testing.T) {
 // ErrUnavailable.
 func TestAnUnreachableLeaseTableIsUnavailableRatherThanFailed(t *testing.T) {
 	t.Parallel()
-	faulty := coordtest.NewFaulty(coordmemory.New())
+	faulty := coordtest.NewFaulty(queries.StillLeases())
 	faulty.Break(nil)
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: faulty, NodeID: "node-a"})
@@ -655,7 +655,7 @@ func TestAnUnreachableLeaseTableIsUnavailableRatherThanFailed(t *testing.T) {
 // five seconds, and a Retry-After would send a screen round a loop.
 func TestACoordinationFailureThatIsNotAnOutageIsNotRetried(t *testing.T) {
 	t.Parallel()
-	faulty := coordtest.NewFaulty(coordmemory.New())
+	faulty := coordtest.NewFaulty(queries.StillLeases())
 	faulty.Break(errors.New("lease record: unexpected end of JSON input"))
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: faulty})
@@ -694,7 +694,7 @@ func TestFleetCarriesEachNodesConfigState(t *testing.T) {
 	// node that STOPPED reporting is exactly the one an operator is
 	// looking for — without the timestamp its stale row is
 	// indistinguishable from one written a second ago.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute}); err != nil {
 		t.Fatal(err)
@@ -740,7 +740,7 @@ func TestAnUnreadableControlPlaneDoesNotBlankTheFleet(t *testing.T) {
 	// "which node holds what", and refusing the whole view because one of
 	// its columns is unreadable would blank the screen an operator opens
 	// when nodes are dying.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute}); err != nil {
 		t.Fatal(err)
@@ -778,7 +778,7 @@ func TestAnUnreadableLeaseTableFailsTheFleetQuery(t *testing.T) {
 
 // brokenCoord is a lease table that cannot be read.
 func brokenCoord(err error) coord.Backend {
-	faulty := coordtest.NewFaulty(coordmemory.New())
+	faulty := coordtest.NewFaulty(queries.StillLeases())
 	faulty.Break(err)
 	return faulty
 }
@@ -789,7 +789,7 @@ func TestASeatOnAnIngressOnlyNodeIsStillUnplaceable(t *testing.T) {
 	// constraints. A company whose only label-matching node is
 	// ingress-only has a seat nothing will ever claim — and a check that
 	// looked at labels alone would report it as merely unclaimed.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("edge"),
 		coord.AcquireOptions{Owner: "edge:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"ingress"}, "labels": map[string]any{"zone": "eu"},
@@ -817,7 +817,7 @@ func TestASeatOnlyAWithdrawnNodeMatchesIsUnplaceable(t *testing.T) {
 	// its presence row; its lease stays live. Every seat host stops counting
 	// it as a home, and this view must reach the same verdict, or the seat
 	// the hosts report unserved reads here as a moment rather than a fault.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"seats"}, "labels": map[string]any{"zone": "eu"},
@@ -847,7 +847,7 @@ func TestASeatThatIsHeldIsNotReportedUnplaceable(t *testing.T) {
 	// took it under the old one. The seat is placed — it is running right
 	// now — and reporting it as unplaceable would send somebody looking
 	// for a fault that does not exist.
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute, Meta: map[string]any{
 			"roles": []any{"seats"}, "labels": map[string]any{"zone": "eu"},
@@ -879,7 +879,7 @@ func TestASeatThatIsHeldIsNotReportedUnplaceable(t *testing.T) {
 // than only from the one that served the request.
 func TestFleetCarriesEachNodesOwnLiveStatus(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(resource, owner string, meta map[string]any) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), resource, coord.AcquireOptions{
@@ -957,7 +957,7 @@ func claimNode(t *testing.T, backend coord.Backend, id, owner string) {
 // fail the answer with the records, and this is red.
 func TestFleetCarriesWhatEachNodesMachineIsDoing(t *testing.T) {
 	t.Parallel()
-	backend, records := coordmemory.New(), coordmemory.NewFleet()
+	backend, records := queries.StillLeases(), coordmemory.NewFleet()
 	for _, id := range []string{"node-a", "node-b", "node-c"} {
 		claimNode(t, backend, id, id+":1")
 	}
@@ -1011,7 +1011,7 @@ func TestFleetCarriesWhatEachNodesMachineIsDoing(t *testing.T) {
 // where there is none, and this is red.
 func TestFleetCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
 	t.Parallel()
-	backend, records := coordmemory.New(), coordmemory.NewFleet()
+	backend, records := queries.StillLeases(), coordmemory.NewFleet()
 	for _, id := range []string{"node-a", "node-b", "node-c"} {
 		claimNode(t, backend, id, id+":1")
 	}
@@ -1066,7 +1066,7 @@ func TestFleetCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
 // a figure nobody read, and this is red.
 func TestFleetCarriesWhatEachSeatsLastRunsUsed(t *testing.T) {
 	t.Parallel()
-	backend, records := coordmemory.New(), coordmemory.NewFleet()
+	backend, records := queries.StillLeases(), coordmemory.NewFleet()
 	busy, unread, quiet, fresh := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	for _, seat := range []uuid.UUID{busy, unread, quiet, fresh} {
 		if _, _, err := backend.TryAcquire(t.Context(), coord.SeatResource(seat),
@@ -2781,7 +2781,7 @@ func TestAnEnabledFalseRowIsAlwaysADeliberatePause(t *testing.T) {
 func TestTheFleetNamesTheRevisionAndNotJustTheEpoch(t *testing.T) {
 	t.Parallel()
 	pinned := time.Date(2026, 5, 4, 9, 30, 0, 0, time.UTC)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	for _, node := range []string{"node-a", "node-b"} {
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
 			coord.AcquireOptions{Owner: node + ":1", TTL: time.Minute}); err != nil {
@@ -2866,7 +2866,7 @@ func TestTheFleetNamesTheRevisionAndNotJustTheEpoch(t *testing.T) {
 func TestTheFleetViewSaysWhichRevisionEachNodeServes(t *testing.T) {
 	t.Parallel()
 	pinned := time.Date(2026, 5, 4, 9, 30, 0, 0, time.UTC)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	for _, node := range []string{"node-a", "node-b", "node-c"} {
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
 			coord.AcquireOptions{Owner: node + ":1", TTL: time.Minute}); err != nil {
@@ -2947,7 +2947,7 @@ func TestTheFleetViewSaysWhichRevisionEachNodeServes(t *testing.T) {
 // activated at the zero time, which is a worse answer than none.
 func TestAFleetWithNoActivationCarriesNoRecord(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource("node-a"),
 		coord.AcquireOptions{Owner: "node-a:1", TTL: time.Minute}); err != nil {
 		t.Fatal(err)
@@ -2975,7 +2975,7 @@ func TestAFleetWithNoActivationCarriesNoRecord(t *testing.T) {
 // process that is simply not saying.
 func TestTheFleetSaysHowFarANodesOwnCopyHasComeUp(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(node string, meta map[string]any) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
@@ -3023,7 +3023,7 @@ func TestTheFleetSaysHowFarANodesOwnCopyHasComeUp(t *testing.T) {
 // Mutation: publish the field under another key, or always, and this goes red.
 func TestTheFleetReportsEachNodesAdminPosture(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(node string, status coord.NodeStatus) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
@@ -3075,7 +3075,7 @@ func TestTheFleetReportsEachNodesAdminPosture(t *testing.T) {
 // this goes red.
 func TestTheFleetSaysWhatIsFiringOnEachNode(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	claim := func(node string, status coord.NodeStatus) {
 		t.Helper()
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node),
@@ -3134,7 +3134,7 @@ func TestTheFleetSaysWhatIsFiringOnEachNode(t *testing.T) {
 // Mutation: show alarms only for a node that holds data, and this goes red.
 func TestTheFleetViewShowsANodeWithoutDatasAlarms(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	since := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	status := coord.NodeStatus{AlarmsEvaluated: true, Alarms: []coord.AlarmMark{
 		{Kind: string(statelog.KindObjectiveBurn), Since: since}}}
@@ -3176,7 +3176,7 @@ func TestTheFleetSaysWhichNodesAreAway(t *testing.T) {
 	t.Parallel()
 	ask := func(away awayNodes) (any, error) {
 		r := queries.NewRegistry()
-		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: coordmemory.New(),
+		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: queries.StillLeases(),
 			NodeID: "node-a", Company: companySource(t, company(t)), FleetNodes: away})
 		return r.Answer(everyGrant(t), "fleet", nil)
 	}

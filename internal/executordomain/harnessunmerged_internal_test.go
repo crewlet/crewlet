@@ -1,16 +1,12 @@
 package executordomain
 
 import (
-	"bytes"
 	"database/sql"
 	"errors"
-	"log/slog"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
-	"github.com/crewlet/crewlet/internal/logging"
 )
 
 // A RECORD OF A TEXT NO READER COULD TRUST IS REFUSED, by the writer and by every
@@ -66,14 +62,12 @@ func TestAMalformedUnmergedTextIsRefused(t *testing.T) {
 
 // A TEXT IS THE TURN'S IT NAMES, which need not be the record's: that turn's
 // provenance stays for it once no entry names the turn, and a record whose text names
-// a turn the set does not know writes nothing, and is named in the log.
+// a turn the set does not know writes nothing, and is said.
 //
 // Mutations, each red: give every text the record's turn; forget a turn a text alone
 // names; apply a text of a turn nobody can read; skip that record without a word.
 func TestAnUnmergedTextIsTheTurnsItNames(t *testing.T) {
-	var logs bytes.Buffer
-	logging.Configure(slog.LevelInfo, logging.FormatText, &logs)
-	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatText, os.Stderr) })
+	t.Parallel()
 	e := newEstate(t)
 	apply := func(turn executorkeep.TurnProvenance, says string, texts ...HarnessUnmerged) int {
 		_, rows := e.apply(HarnessSubject("ana", "claude-code"), OpHarnessApply, harnessScope("ana"),
@@ -90,13 +84,13 @@ func TestAnUnmergedTextIsTheTurnsItNames(t *testing.T) {
 	first, second := executorkeep.TurnProvenance{Turn: "first", Outside: true}, executorkeep.TurnProvenance{Turn: "second"}
 	apply(first, "the first's")
 	apply(second, "the second's", text("first", "the first's"))
-	if said := logs.String(); strings.Contains(said, "executor_harness_record_skipped") {
-		t.Errorf("two records whose turns the set knows were logged as skipped: %q", said)
+	if len(e.said) != 0 {
+		t.Errorf("a record whose turns the set knows was said to be malformed: %q", e.said)
 	}
-	if rows, said := apply(second, "the third's", text("nobody", "of nobody")), logs.String(); rows != 0 ||
-		!strings.Contains(said, "executor_harness_record_skipped") || !strings.Contains(said, "turn=nobody") {
-		t.Errorf("a record whose text names a turn the set does not know wrote %d rows and logged %q; want none, "+
-			"and the turn named", rows, said)
+	if rows := apply(second, "the third's", text("nobody", "of nobody")); rows != 0 ||
+		len(e.said) != 1 || !strings.Contains(e.said[0], `turn "nobody"`) {
+		t.Errorf("a record whose text names a turn the set does not know wrote %d rows and said %q; want none, "+
+			"and the turn named", rows, e.said)
 	}
 	var kept []HarnessUnmerged
 	if err := e.db.Read(t.Context(), func(tx *sql.Tx) (err error) {

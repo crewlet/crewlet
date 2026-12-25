@@ -64,7 +64,7 @@ func TestEverySecretALaunchHandsItsBoxIsKeptForTheScrubAndNothingElse(t *testing
 		otelBoxEndpointVar: "http://host.docker.internal:8080" + otelTokenPath + "the-runs-export-token",
 		"GITHUB_TOKEN":     "resolved-env-token",
 	}
-	handed := handedSecrets(req, env)
+	handed := handedSecrets(req.given, req.Spec.CredentialFiles, env)
 	for class, want := range map[string]string{
 		"a value the engine resolved from a reference": "resolved-env-token",
 		"a variable named for a credential":            "credential-named-token",
@@ -175,7 +175,7 @@ func TestAServiceAccountKeysPublishedConstantsStayInItsSessions(t *testing.T) {
 	}
 	key := document(constants, account)
 	for how, values := range map[string][]string{
-		"handed by the launch":      handedSecrets(LaunchRequest{given: Given{Secrets: []string{key}}}, nil).Values,
+		"handed by the launch":      handedSecrets(Given{Secrets: []string{key}}, nil, nil).Values,
 		"seeded as the box's login": loginValues([]byte(key)),
 	} {
 		for member, value := range account {
@@ -197,7 +197,7 @@ func TestAServiceAccountKeysPublishedConstantsStayInItsSessions(t *testing.T) {
 		"universe_domain": "vendor.example.com",
 		"client_email":    "agent-swe@vendor.example.com",
 	}
-	values := handedSecrets(LaunchRequest{given: Given{Secrets: []string{document(other)}}}, nil).Values
+	values := handedSecrets(Given{Secrets: []string{document(other)}}, nil, nil).Values
 	for member, value := range other {
 		if !slices.Contains(values, value) {
 			t.Errorf("a document of another format keeps its %s (%q) in its sessions: %q", member, value, values)
@@ -277,7 +277,7 @@ func TestAnIssuedDocumentIsScrubbedByEveryStringItHolds(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		launched := awsSessionDocument("ASIALAUNCHEDKEY00001", "the-launched-secret-key",
 			"the-launched-session-token", "2026-08-23T12:15:00Z")
-		handed := handedSecrets(LaunchRequest{given: Given{Secrets: []string{launched}}}, nil)
+		handed := handedSecrets(Given{Secrets: []string{launched}}, nil, nil)
 		for _, want := range []string{launched, "ASIALAUNCHEDKEY00001", "the-launched-secret-key",
 			"the-launched-session-token", "2026-08-23T12:15:00Z"} {
 			if !slices.Contains(handed.Values, want) {
@@ -348,14 +348,14 @@ func TestALoginKeptAsALinkIsReadForTheScrub(t *testing.T) {
 // then and dropped just after.
 //
 // Mutation: a lapse of an hour, or anything under twice the skew, drops the
-// still-good token and the first check goes red; never dropping fails the
-// second.
+// still-good token and the first check goes red; never dropping it, or its file's
+// record, fails the second.
 func TestARenewedValueStaysUntilItsIssuerCountsItLapsed(t *testing.T) {
 	t.Parallel()
 	expires := time.Date(2026, 8, 23, 12, 0, 0, 0, time.UTC)
 	behind := 2 * objstore.AssumedClockSkew
 	set := HandedSecrets{}
-	set.record("a-token-an-issuer-behind-renewed", expires)
+	set.record("a-token-an-issuer-behind-renewed", expires, ".tool/token")
 	// The node reads expires+behind as the issuer reads expires: the token's
 	// last good instant.
 	set.drop(expires.Add(behind))
@@ -363,9 +363,14 @@ func TestARenewedValueStaysUntilItsIssuerCountsItLapsed(t *testing.T) {
 		t.Fatalf("at %v by the node's clock, the issuer %v behind it still honours the token, but the set "+
 			"dropped it", expires.Add(behind), behind)
 	}
+	set.Files.drop(expires.Add(behind))
+	if !set.Files.names(".tool/token", "a-token-an-issuer-behind-renewed") {
+		t.Error("the file of a token still good to its issuer was dropped")
+	}
 	set.drop(expires.Add(behind + time.Second))
-	if len(set.Values) != 0 {
-		t.Errorf("a second past the issuer's own expiry the set still holds %q", set.Values)
+	set.Files.drop(expires.Add(behind + time.Second))
+	if len(set.Values) != 0 || len(set.Files.Digests) != 0 {
+		t.Errorf("a second past the issuer's own expiry the set still holds %q, of the files %v", set.Values, set.Files)
 	}
 }
 
@@ -561,7 +566,7 @@ func TestAnOlderBuildsScrubTakesTheRenewedValues(t *testing.T) {
 // records the token in the set beside its row before the file is written, and a
 // later capture scrubs it whole and by every string.
 //
-// Mutation: hand the refresh a recorder that records nothing, bind it to
+// Mutation: hand the refresh a recorder that records nothing, or no file, bind it to
 // another job, or have the capture read a set the record did not grow, and a
 // check below goes red.
 func TestACaptureTakenAfterARenewalHoldsNoRenewedValue(t *testing.T) {
@@ -577,7 +582,7 @@ func TestACaptureTakenAfterARenewalHoldsNoRenewedValue(t *testing.T) {
 			Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers),
 			Now: func() time.Time { return rig.now },
 			Refresh: func(ctx context.Context, _ *Manager, _ PendingRun, box Sandbox, record RecordHanded) {
-				if err := record(ctx, renewed, rig.now.Add(15*time.Minute)); err != nil {
+				if err := record(ctx, renewed, rig.now.Add(15*time.Minute), file); err != nil {
 					t.Errorf("the poll's record of the renewal: %v", err)
 					return
 				}
@@ -595,6 +600,9 @@ func TestACaptureTakenAfterARenewalHoldsNoRenewedValue(t *testing.T) {
 		}
 		if held, _ := rig.provider.Box(run.SandboxID).ReadFile(t.Context(), file); string(held) != renewed {
 			t.Fatalf("the poll left %q in the token file, want the renewal", held)
+		}
+		if in := rig.handedPart(t, "t1").Files; !in.names(file, renewed) {
+			t.Errorf("the job's record names the files %v, want the one the poll wrote", in.Digests)
 		}
 		session := rig.runner.Session
 		rig.runner.Finish(Result{Success: true, SessionID: "s-1", Captured: &session.Archive})
@@ -800,20 +808,20 @@ func TestARenewalPastTheSetsBoundIsWrittenAndRefusesEveryLaterCapture(t *testing
 // what its refresh wrote and seals it, its lapse beside it, with the job's own
 // secrets and those carried from the job before it.
 //
-// Mutation: hand the launch's refresh a recorder that keeps nothing, or seal
-// the job without what it kept, and a check below goes red.
+// Mutation: hand the launch's refresh a recorder that keeps nothing, or no file, or
+// seal the job without what it kept, and a check below goes red.
 func TestATokenTheLaunchWritesInAKeptBoxIsSealedWithItsJob(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
-		const renewed = "the-token-renewed-at-the-launch"
+		const renewed, file = "the-token-renewed-at-the-launch", ".config/crewlet/github-token"
 		expires := time.Date(2026, 8, 23, 12, 15, 0, 0, time.UTC)
 		rig, _, keep := keepingRigWith(t, func(o *CoordinatorOptions) {
 			o.Refresh = func(ctx context.Context, _ *Manager, _ PendingRun, box Sandbox, record RecordHanded) {
-				if err := record(ctx, renewed, expires); err != nil {
+				if err := record(ctx, renewed, expires, file); err != nil {
 					t.Errorf("the launch's record of the renewal: %v", err)
 					return
 				}
-				if err := box.WriteFile(ctx, ".config/crewlet/github-token", []byte(renewed)); err != nil {
+				if err := box.WriteFile(ctx, file, []byte(renewed)); err != nil {
 					t.Errorf("writing the renewal: %v", err)
 				}
 			}
@@ -851,6 +859,9 @@ func TestATokenTheLaunchWritesInAKeptBoxIsSealedWithItsJob(t *testing.T) {
 		if _, lapses := set.Expires[expiryKey("the-relaunchs-own-token")]; lapses {
 			t.Error("a secret the launch handed was given a lapse")
 		}
+		if in := rig.handedPart(t, "t1").Files; !in.names(file, renewed) {
+			t.Errorf("the relaunch's record names the files %v, want the one its refresh wrote", in.Digests)
+		}
 	})
 }
 
@@ -869,7 +880,7 @@ func TestAServerNameALaunchDeclaresIsNeverTakenOutByValue(t *testing.T) {
 				Env: map[string]string{"CLOUD_PROFILE": "cloudhost", "CLOUD_KEY": "an-env-secret-value"}},
 		},
 	}}
-	handed := handedSecrets(req, nil)
+	handed := handedSecrets(req.given, req.Spec.CredentialFiles, nil)
 	if slices.Contains(handed.Values, "cloudhost") {
 		t.Errorf("the handed set %q holds the server's own name, which every tool name of it carries",
 			handed.Values)

@@ -203,7 +203,7 @@ and they are these:
 
 Each signs every request and every reply under the same keyring, in key
 domains of its own (`estate`, `fleet.broker`, `seat.steer`, `sandbox.box_read`,
-`mcpbridge.open`, `mcpbridge.frame`, `assistant.replay` and `assistant.stop`,
+`sandbox.box_read_held`, `mcpbridge.open`, `mcpbridge.frame`, `assistant.replay` and `assistant.stop`,
 each split into a `.request` and a `.reply`), so a frame lifted off one
 channel — or off a log — never verifies on another; each binds a request to an
 id and a deadline inside the signature and a reply to the request it answers,
