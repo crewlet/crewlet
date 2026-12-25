@@ -1220,7 +1220,9 @@ continues in the box its last turn
 left](../concepts/code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)).
 Beside `boxes/`, `<box root>/logins` holds the login of a box that ended before
 its refresh could be written back, for 7 days at most: keep the box root out of
-backups, as it holds sign-ins.
+backups, as it holds sign-ins. The engine clears only the box root its company
+names now. After you change `state_dir`, or remove `providers.sandbox.local`
+with one set, delete the old directory by hand once no box runs in it.
 
 Size the box root's volume for every box at once: one per
 seat whose executor is at work (one at a time per seat), one per

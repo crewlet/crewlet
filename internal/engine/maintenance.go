@@ -56,6 +56,11 @@ func (e *Engine) startMaintenance(ctx context.Context) {
 		return
 	}
 	e.maintenance.Store(w)
+	// NOW TOO, the first sweep being an interval away: the engine's own phases
+	// sign in by a login that waits. A stuck one costs a second.
+	if err := e.retryKeptLogins(ctx); err != nil {
+		log.WarnContext(ctx, "maintenance_kept_logins_untried", "error", err.Error())
+	}
 	// Detached like the node's other loops, so its lifetime matches theirs
 	// rather than ending at SIGTERM.
 	w.Start(context.WithoutCancel(ctx))
@@ -63,7 +68,11 @@ func (e *Engine) startMaintenance(ctx context.Context) {
 
 // maintenanceJobs is every job the sweep runs on this node, as it stands now.
 func (e *Engine) maintenanceJobs() []maintenance.Job {
-	var jobs []maintenance.Job
+	// THE LOGINS KEPT PAST THEIR BOX, on this node's own disk: the waiter tries
+	// them with each pass, but only where the company runs a cell on its nodes'
+	// hosts, and a sign-in may not outstay its week after it moved off them.
+	jobs := []maintenance.Job{{Name: "sandbox_kept_logins", Scope: maintenance.NodeLocal,
+		Run: func(ctx context.Context, _, _ time.Time) (int64, error) { return 0, e.retryKeptLogins(ctx) }}}
 	if db := e.backends.Store; db != nil {
 		jobs = append(jobs, maintenance.StoreJobs(db, e.FleetTime())...)
 		// THE CONTROL PLANE'S OWN TABLE, named apart from the store sweep
@@ -183,6 +192,18 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		jobs = append(jobs, e.mailboxes.Jobs()...)
 	}
 	return jobs
+}
+
+// retryKeptLogins tries the logins kept under the box root of the company this node runs, or
+// of none ([sandbox.RetryKeptLogins]).
+func (e *Engine) retryKeptLogins(ctx context.Context) error {
+	var stateDir string
+	if c := e.Company(); c != nil {
+		if s := c.Config.Providers.Sandbox; s != nil && s.Local != nil {
+			stateDir = s.Local.StateDir
+		}
+	}
+	return sandbox.RetryKeptLogins(ctx, stateDir)
 }
 
 // trackerDuty is what the tracker's duty runs on this node: its estate, n's
