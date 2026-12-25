@@ -18,7 +18,6 @@ import { locate } from "./model/draft.ts";
 import type { BuilderState } from "./model/reducer.ts";
 import { fixtureCompany } from "./model/testkit.ts";
 import { builderReducer, INITIAL_BUILDER } from "./model/reducer.ts";
-import { getPath } from "./model/json.ts";
 import { ACKNOWLEDGEMENT_TEXT } from "./dialogParts.tsx";
 import type { EditorSectionName } from "./BuilderContext.tsx";
 import { NodeEditor } from "./NodeEditor.tsx";
@@ -560,8 +559,8 @@ describe("the unsaved-changes prompt", () => {
     [
       "a choice",
       () => {
-        tab("Integrations");
-        choose("Access level", "Maintainer");
+        tab("Advanced");
+        choose("Starts another run", "When the agent decides to");
       },
     ],
     [
@@ -752,10 +751,8 @@ describe("seat fields", () => {
     ).toBeDefined();
   });
 
-  // A NEW SEAT'S HANDLE IS ITS OWN from the add, so its access level is
-  // offered at once, kept under that handle and moved with it when the handle
-  // is retyped before the save.
-  test("a new seat's handle is checked as it is typed, and its access level follows it", () => {
+  // A NEW SEAT'S HANDLE IS ITS OWN from the add, and may be retyped before the save.
+  test("a new seat's handle is checked as it is typed", () => {
     const added = builderReducer(keyedState(fixtureCompany()), {
       type: "record",
       intent: {
@@ -766,28 +763,14 @@ describe("seat fields", () => {
       },
     });
     const view = edit(added, "new:qa");
-    tab("Integrations");
-    expect((field("Access level") as HTMLSelectElement).disabled).toBe(false);
-    expect(screen.getByText("Follows the seat’s handle.")).toBeDefined();
-    tab("Profile");
     type("Handle", "dev");
     expect(shownReason("dev already names a seat or a unit.")).toBeDefined();
     expect(applyRefuses()).toBe(true);
     type("Handle", "Quality");
     expect(applyRefuses()).toBe(true);
     type("Handle", "quality");
-    tab("Integrations");
-    choose("Access level", "Maintainer");
     apply();
     expect(seatData(view.state(), "new:qa").handle).toBe("quality");
-    expect(
-      getPath(view.state().draft.company, [
-        "integrations",
-        "gitlab",
-        "provisioning",
-        "access_levels",
-      ]),
-    ).toEqual({ dev: "developer", sre: "maintainer", quality: "maintainer" });
   });
 
   // THE ORDER IS THE CHAIN, read first to last, so it is MOVED rather than
@@ -809,12 +792,11 @@ describe("seat fields", () => {
     expect(seatData(view.state(), "seat:dev").llm).toEqual(["fast", "smart"]);
   });
 
-  test("a GitLab block without provisioning has no access level to set, and says so", () => {
+  test("a GitLab block without provisioning says GitLab is not set up", () => {
     const doc = fixtureCompany();
     doc.integrations = { ...doc.integrations, gitlab: { enabled: true } };
     edit(keyedState(doc), "seat:dev");
     tab("Integrations");
-    expect(screen.queryByLabelText(labelled("Access level"))).toBeNull();
     expect(screen.getByText(/GitLab isn’t set up\./)).toBeDefined();
   });
 
@@ -1248,15 +1230,28 @@ describe("integrations", () => {
     // Confluence is missing.
     expect(screen.queryByText("Jira is not connected.", { exact: false })).toBeNull();
     expect(screen.queryByText("Confluence is not connected.", { exact: false })).toBeNull();
-    // GitLab provisioning is connected in the fixture.
-    expect(
-      within(screen.getByRole("region", { name: "GitLab" })).getByLabelText(
-        labelled("Access level"),
-      ),
-    ).toBeDefined();
     tab("Work");
     expect(field("Tracker project")).toBeDefined();
     expect(field("Knowledge space")).toBeDefined();
+  });
+
+  // SHOWN, NEVER EDITED: GitLab's Agents tab sets it, so a second control here
+  // would be a second place to grant it from.
+  test("an agent's GitLab access is its own, with the way to where it is set", () => {
+    const shown = (gitlab?: Record<string, unknown>) => {
+      const doc = fixtureCompany();
+      if (gitlab) doc.units![0]!.roles![1]!.integrations = { gitlab };
+      edit(keyedState(doc), "seat:dev");
+      tab("Integrations");
+      const card = screen.getByRole("region", { name: "GitLab" });
+      expect(within(card).queryByRole("combobox")).toBeNull();
+      expect(within(card).getByRole("link").getAttribute("href")).toBe("#/company/integrations");
+      const text = card.textContent;
+      cleanup();
+      return text;
+    };
+    expect(shown()).toContain("No access");
+    expect(shown({ enabled: true, access_level: 40 })).toContain("Maintainer");
   });
 
   // A PERSON OWNS NO PROJECT OR SPACE: the engine refuses a human seat either

@@ -717,7 +717,6 @@ describe("the review", () => {
       uncarriedCredentials: [],
       clearedReferences: [],
       datadogFallback: { before: "dev", after: "sre" },
-      gitlabAccessLevels: [{ handle: "dev", before: "developer", after: null }],
       massRemoval: null,
       acknowledgements: ["credential_servers"],
       summary: "",
@@ -732,7 +731,6 @@ describe("the review", () => {
       "Dev · Tool credentials · removed",
       "Platform · Lead · changed",
       "Company · Datadog fallback · changed",
-      "@dev · GitLab access level · removed",
     ]);
     expect(parts.follows).toEqual([]);
   });

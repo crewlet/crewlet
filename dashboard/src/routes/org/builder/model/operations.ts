@@ -36,9 +36,6 @@
  * choosing its handle or key moves every reference the draft holds to it. A
  * saved seat's handle never changes: giving the role another one is
  * [ReplaceSeat], a removal and an addition recorded as one step.
- * GitLab access levels are keyed by handle as well, and the entries an
- * operation clears or carries are resolved when it is recorded and carried,
- * with their values, as preconditions.
  *
  * The engine remains the validator of the result: every draft these functions
  * produce is checked by a dry run.
@@ -79,7 +76,7 @@ import {
   type Located,
   type Placement,
 } from "./draft.ts";
-import { COMPANY_FIELDS, DATADOG_ROUTE_TO, GITLAB_ACCESS_LEVELS } from "./document.ts";
+import { COMPANY_FIELDS, DATADOG_ROUTE_TO } from "./document.ts";
 import { handleProblem, unitKeyProblem } from "./identity.ts";
 
 // ---------------------------------------------------------------------------
@@ -96,9 +93,10 @@ import { handleProblem, unitKeyProblem } from "./identity.ts";
  * name alone and whose template carries no mission: a version 2 log could
  * hold a change to the company's principles, which this builder no longer
  * writes (Company › Principles does), and is discarded with the notice every
- * unreadable kept draft gets rather than replayed without it.
+ * unreadable kept draft gets rather than replayed without it. Version 4 is the
+ * one with no GitLab access level, a setting the engine refuses.
  */
-export const OPERATIONS_VERSION = 3;
+export const OPERATIONS_VERSION = 4;
 
 /** Who holds a seat. An absent or unrecognised `kind` is an agent seat, as the engine reads it. */
 export type SeatKind = "agent" | "human";
@@ -111,13 +109,6 @@ export interface FieldChange {
   readonly before?: unknown;
   /** The new value; omitted to remove the field. */
   readonly after?: unknown;
-}
-
-/** One entry of `integrations.gitlab.provisioning.access_levels`, by handle. */
-export interface AccessLevelChange {
-  readonly handle: string;
-  readonly before?: string;
-  readonly after?: string;
 }
 
 /** `integrations.datadog.route_to`: the handle an alert naming nobody wakes. */
@@ -170,8 +161,6 @@ export interface Remove {
   readonly placedSeats: "remove" | "keep";
   /** The root seats placed in the removed subtree by reference, as they stood. */
   readonly placed: readonly NodeSnapshot[];
-  /** The access level entries of every removed seat, cleared. */
-  readonly accessLevels: readonly AccessLevelChange[];
   /** A replacement Datadog fallback, when a removed seat was it. */
   readonly routeTo?: RouteToChange;
 }
@@ -185,10 +174,10 @@ export interface Remove {
  * old handle. What the person asked for is the same role under a new
  * identity, so the new seat takes the old one's place and fields, and every
  * reference to the old handle the draft holds when this applies (a unit's
- * lead, a `manages` entry, the Datadog fallback) moves to the new one, as does
- * its GitLab access level. One operation rather than a removal and an
- * addition, so one undo puts the old seat back and a removal never clears the
- * references the addition was meant to take over. Every field comes along but
+ * lead, a `manages` entry, the Datadog fallback) moves to the new one. One
+ * operation rather than a removal and an addition, so one undo puts the old
+ * seat back and a removal never clears the references the addition was meant
+ * to take over. Every field comes along but
  * a credential the configuration read masked, which cannot ([withoutMasked]).
  */
 export interface ReplaceSeat {
@@ -200,8 +189,6 @@ export interface ReplaceSeat {
   readonly key: NodeKey;
   /** The new seat's handle. */
   readonly handle: string;
-  /** The old handle's GitLab access level, cleared there and set on the new one. */
-  readonly accessLevels: readonly AccessLevelChange[];
 }
 
 /** A seat's display name changed. Its handle, and so everything naming it, stays. */
@@ -242,7 +229,6 @@ export interface UpdateSeat {
   readonly type: "updateSeat";
   readonly target: NodeKey;
   readonly changes: readonly FieldChange[];
-  readonly accessLevels: readonly AccessLevelChange[];
 }
 
 export interface UpdateUnit {
@@ -431,8 +417,6 @@ type SingleIntent =
       readonly type: "updateSeat";
       readonly target: NodeKey;
       readonly set: readonly FieldSet[];
-      /** The seat's GitLab access level: a level to set, `null` to clear, omitted to leave. */
-      readonly accessLevel?: string | null;
     }
   | { readonly type: "updateUnit"; readonly target: NodeKey; readonly set: readonly FieldSet[] }
   | { readonly type: "setLead"; readonly target: NodeKey; readonly lead?: string }
@@ -467,7 +451,6 @@ export type RecordRefusal =
   | "bad_identity"
   | "no_schedule"
   | "no_datadog"
-  | "no_gitlab"
   | "not_empty"
   | "not_editable"
   | "no_change";
@@ -516,7 +499,7 @@ export interface Conflict {
 
 /** A reference an operation cleared or followed, for the announcement and the review. */
 export interface ReferenceEffect {
-  readonly kind: "lead" | "manages" | "unit" | "gitlab_access_level";
+  readonly kind: "lead" | "manages" | "unit";
   /** The node holding the reference; [COMPANY_KEY] for an integration entry. */
   readonly holder: NodeKey;
   readonly from: string;
@@ -704,14 +687,6 @@ const refuse = (refusal: RecordRefusal, message: string): Recorded => ({
 });
 const recorded = (op: Operation): Recorded => ({ ok: true, op });
 
-/** The access level entry for a handle in the draft, when there is one. */
-function accessLevel(draft: Draft, handle: string): string | undefined {
-  const value = getPath(draft.company, [...GITLAB_ACCESS_LEVELS, handle]);
-  return typeof value === "string" ? value : undefined;
-}
-
-/** The GitLab provisioning block that holds the access levels. */
-const GITLAB_PROVISIONING = GITLAB_ACCESS_LEVELS.slice(0, -1);
 /** The Datadog block that holds the fallback seat. */
 const DATADOG_BLOCK = DATADOG_ROUTE_TO.slice(0, -1);
 
@@ -719,43 +694,23 @@ const hasBlock = (company: CompanyDocument, block: readonly string[]) =>
   isRecord(getPath(company, block));
 
 /**
- * The company document with one value inside an integration block set or
- * removed, never creating the block and never pruning it.
+ * The company document with its Datadog fallback set or removed, never creating
+ * the block and never pruning it.
  *
- * AN INTEGRATION BLOCK IS A CONNECTION, NOT A CONTAINER. `integrations.gitlab`
- * and `integrations.datadog` exist because an operator connected the tool
- * from Integrations, and a seat edit only reaches one value inside each. So a
- * value is written only into a block that is there (recording refuses one
- * that is not), and removing the last access level leaves the provisioning
- * block standing: [setPath] alone would prune the objects the removal
- * emptied, all the way up to the block itself.
+ * AN INTEGRATION BLOCK IS A CONNECTION, NOT A CONTAINER. `integrations.datadog`
+ * exists because an operator connected the tool from Integrations, and a seat
+ * edit only reaches one value inside it. So the value is written only into a
+ * block that is there (recording refuses one that is not), and removing it
+ * leaves the block standing, which [setPath] on the whole path would prune.
  */
-function withinBlock(
-  company: CompanyDocument,
-  path: readonly string[],
-  blockLength: number,
-  value: unknown,
-): CompanyDocument {
-  const block = path.slice(0, blockLength);
-  const current = getPath(company, block);
+function withRouteTo(company: CompanyDocument, handle: string | undefined): CompanyDocument {
+  const current = getPath(company, DATADOG_BLOCK);
   if (!isRecord(current)) return company;
   return setPath(
     company,
-    block,
-    setPath(current, path.slice(blockLength), value),
+    DATADOG_BLOCK,
+    setPath(current, DATADOG_ROUTE_TO.slice(DATADOG_BLOCK.length), handle),
   ) as CompanyDocument;
-}
-
-function withAccessLevel(
-  company: CompanyDocument,
-  handle: string,
-  level: string | undefined,
-): CompanyDocument {
-  return withinBlock(company, [...GITLAB_ACCESS_LEVELS, handle], GITLAB_PROVISIONING.length, level);
-}
-
-function withRouteTo(company: CompanyDocument, handle: string | undefined): CompanyDocument {
-  return withinBlock(company, DATADOG_ROUTE_TO, DATADOG_BLOCK.length, handle);
 }
 
 /** The document JSON of a located node. */
@@ -902,21 +857,6 @@ export function record(
       if (!found) return refuse("missing_target", "That node is no longer in the draft.");
       const placed = found.kind === "unit" ? placedByReference(draft, found.node) : [];
       const placedSeats = intent.placedSeats ?? "keep";
-      const removedSeats: DraftSeat[] =
-        found.kind === "seat"
-          ? [found.node]
-          : [
-              ...[...allSeats(draft)]
-                .filter(({ parent }) => isWithin(draft, parent, found.node.key))
-                .map(({ seat }) => seat),
-              ...(placedSeats === "remove" ? placed : []),
-            ];
-      const accessLevels: AccessLevelChange[] = [];
-      for (const seat of removedSeats) {
-        const handle = handleOf(seat);
-        const level = accessLevel(draft, handle);
-        if (level !== undefined) accessLevels.push({ handle, before: level });
-      }
       if (intent.routeTo !== undefined && !hasBlock(draft.company, DATADOG_BLOCK)) {
         return refuse(
           "no_datadog",
@@ -930,7 +870,6 @@ export function record(
         snapshot: { key: found.node.key, json: cloneJson(nodeJson(found)) },
         placedSeats,
         placed: placed.map((s) => ({ key: s.key, json: cloneJson(s.data) })),
-        accessLevels,
         ...(routeTo ? { routeTo } : {}),
       });
     }
@@ -952,26 +891,12 @@ export function record(
       if (intent.handle === old) return refuse("no_change", "The handle is unchanged.");
       const identity = identityProblem(draft, "seat", intent.handle);
       if (identity !== null) return refuse("bad_identity", identity);
-      const level = accessLevel(draft, old);
       return recorded({
         type: "replaceSeat",
         target: intent.target,
         snapshot: { key: found.node.key, json: cloneJson(found.node.data) },
         key: intent.key,
         handle: intent.handle,
-        accessLevels:
-          level === undefined
-            ? []
-            : [
-                { handle: old, before: level },
-                {
-                  handle: intent.handle,
-                  ...(accessLevel(draft, intent.handle) !== undefined
-                    ? { before: accessLevel(draft, intent.handle) }
-                    : {}),
-                  after: level,
-                },
-              ],
       });
     }
 
@@ -1053,9 +978,6 @@ export function record(
       const found = seatAt(intent.target);
       if (!found) return missing(intent.target);
       const changes: FieldChange[] = [];
-      const accessLevels: AccessLevelChange[] = [];
-      /** The level a handle change carries from the old handle to the new one. */
-      let carried: { readonly handle: string; readonly level: string } | undefined;
       for (const set of intent.set) {
         const head = set.path[0];
         if (!seatFieldWritable(set.path, isMintedKey(found.node.key))) {
@@ -1069,53 +991,16 @@ export function record(
         if (head === "handle") {
           // A NEW SEAT'S HANDLE IS CHOSEN, never cleared: the engine would
           // derive one from the name, which nothing in the draft could name
-          // until the next check. Choosing one takes the seat's access level
-          // off the handle it had and onto the one it chose: the operator
-          // changed what the seat is addressed as, not what it may do.
-          const old = handleOf(found.node);
-          const problem = identityProblem(draft, "seat", set.value, old);
+          // until the next check.
+          const problem = identityProblem(draft, "seat", set.value, handleOf(found.node));
           if (problem !== null) return refuse("bad_identity", problem);
-          const level = accessLevel(draft, old);
-          if (level !== undefined && old !== set.value) {
-            accessLevels.push({ handle: old, before: level });
-            carried = { handle: set.value as string, level };
-          }
         }
         const before = getPath(found.node.data, set.path);
         if (jsonEqual(before, set.value)) continue;
         changes.push(fieldChange(set.path, before, set.value));
       }
-      if (typeof intent.accessLevel === "string" && !hasBlock(draft.company, GITLAB_PROVISIONING)) {
-        return refuse(
-          "no_gitlab",
-          "GitLab provisioning is not connected. Connect it from Integrations before setting an access level.",
-        );
-      }
-      if (intent.accessLevel !== undefined) {
-        const renamed = intent.set.find((s) => jsonEqual(s.path, ["handle"]));
-        const handle = typeof renamed?.value === "string" ? renamed.value : handleOf(found.node);
-        const before = accessLevel(draft, handle);
-        const after = intent.accessLevel ?? undefined;
-        if (before !== after && !accessLevels.some((a) => a.handle === handle)) {
-          accessLevels.push({
-            handle,
-            ...(before !== undefined ? { before } : {}),
-            ...(after !== undefined ? { after } : {}),
-          });
-        }
-      } else if (carried !== undefined) {
-        const before = accessLevel(draft, carried.handle);
-        if (before !== carried.level) {
-          accessLevels.push({
-            handle: carried.handle,
-            ...(before !== undefined ? { before } : {}),
-            after: carried.level,
-          });
-        }
-      }
-      if (changes.length === 0 && accessLevels.length === 0)
-        return refuse("no_change", "Nothing changed.");
-      return recorded({ type: "updateSeat", target: intent.target, changes, accessLevels });
+      if (changes.length === 0) return refuse("no_change", "Nothing changed.");
+      return recorded({ type: "updateSeat", target: intent.target, changes });
     }
 
     case "updateUnit": {
@@ -1329,8 +1214,7 @@ export function intentOf(op: Operation): Intent {
       };
     case "reorder":
       return { type: "reorder", target: op.target, to: op.to };
-    case "updateSeat": {
-      const own = op.accessLevels.filter((a) => a.after !== undefined);
+    case "updateSeat":
       return {
         type: "updateSeat",
         target: op.target,
@@ -1338,13 +1222,7 @@ export function intentOf(op: Operation): Intent {
           path: c.path,
           ...(c.after !== undefined ? { value: c.after } : {}),
         })),
-        ...(own.length > 0
-          ? { accessLevel: own[0]!.after! }
-          : op.accessLevels.length > 0
-            ? { accessLevel: null }
-            : {}),
       };
-    }
     case "updateUnit":
       return {
         type: "updateUnit",
@@ -1415,19 +1293,6 @@ export function evaluate(draft: Draft, op: Operation): Outcome {
     }
   };
   let goneReason: string | undefined;
-  const expectAccessLevels = (changes: readonly AccessLevelChange[]) => {
-    for (const change of changes) {
-      if (change.after !== undefined && !hasBlock(draft.company, GITLAB_PROVISIONING)) {
-        goneReason = "GitLab provisioning is no longer connected.";
-      }
-      expect(
-        `GitLab access level for ${change.handle}`,
-        change.before,
-        accessLevel(draft, change.handle),
-        change.after,
-      );
-    }
-  };
   const expectRouteTo = (change: RouteToChange | undefined) => {
     if (!change) return;
     if (change.after !== undefined && !hasBlock(draft.company, DATADOG_BLOCK)) {
@@ -1498,7 +1363,6 @@ export function evaluate(draft: Draft, op: Operation): Outcome {
         }));
         expect("seats placed in it by reference", op.placed, placed, undefined, "placed");
       }
-      expectAccessLevels(op.accessLevels);
       expectRouteTo(op.routeTo);
       return finish();
     }
@@ -1508,7 +1372,6 @@ export function evaluate(draft: Draft, op: Operation): Outcome {
       if (found?.kind !== "seat") return gone("It is no longer in the organization.");
       if (locate(draft, op.key)) return gone("It has already been added.");
       expect("the whole seat", op.snapshot.json, found.node.data, undefined, "snapshot");
-      expectAccessLevels(op.accessLevels);
       return finish();
     }
 
@@ -1569,7 +1432,6 @@ export function evaluate(draft: Draft, op: Operation): Outcome {
           change.after,
         );
       }
-      if (op.type === "updateSeat") expectAccessLevels(op.accessLevels);
       return finish();
     }
 
@@ -1721,10 +1583,6 @@ export function apply(draft: Draft, op: Operation): { draft: Draft; report: Appl
       }
       const cleared: ReferenceEffect[] = [];
       next = clearReferences(next, removedHandles, removedUnits, cleared);
-      for (const change of op.accessLevels) {
-        next = { ...next, company: withAccessLevel(next.company, change.handle, undefined) };
-        cleared.push({ kind: "gitlab_access_level", holder: COMPANY_KEY, from: change.handle });
-      }
       if (op.routeTo) next = { ...next, company: withRouteTo(next.company, op.routeTo.after) };
       return { draft: next, report: { cleared, followed: [] } };
     }
@@ -1739,9 +1597,6 @@ export function apply(draft: Draft, op: Operation): { draft: Draft; report: Appl
       let next = attach(detach(draft, op.target)!.draft, placementOf(found), seat, "seat");
       const followed: ReferenceEffect[] = [];
       next = followHandle(next, from, op.handle, followed);
-      for (const change of op.accessLevels) {
-        next = { ...next, company: withAccessLevel(next.company, change.handle, change.after) };
-      }
       return { draft: next, report: { cleared: [], followed } };
     }
 
@@ -1785,9 +1640,6 @@ export function apply(draft: Draft, op: Operation): { draft: Draft; report: Appl
       let next = updateSeatData(draft, op.target, (data) =>
         op.changes.reduce((acc, c) => setPath(acc, c.path, cloneJson(c.after)) as ConfigRole, data),
       );
-      for (const change of op.accessLevels) {
-        next = { ...next, company: withAccessLevel(next.company, change.handle, change.after) };
-      }
       const followed: ReferenceEffect[] = [];
       const now = locate(next, op.target)!;
       if (was.kind === "seat" && now.kind === "seat") {
@@ -2078,8 +1930,6 @@ export function describeOperation(op: Operation, before: Draft): string {
     case "updateSeat":
     case "updateUnit": {
       const fields = op.changes.map((c) => fieldName(c.path));
-      if (op.type === "updateSeat" && op.accessLevels.length > 0)
-        fields.push("GitLab access level");
       return `Edited ${nameOf(op.target)}: ${fields.join(", ")}.`;
     }
     case "setLead":
@@ -2114,10 +1964,6 @@ function editPartPhrases(part: EditPart): string[] {
     case "renameUnit":
       return [`renamed to ${part.after}`];
     case "updateSeat":
-      return [
-        ...part.changes.map((c) => fieldName(c.path)),
-        ...(part.accessLevels.length > 0 ? ["GitLab access level"] : []),
-      ];
     case "updateUnit":
     case "updateCompany":
       return part.changes.map((c) => fieldName(c.path));
