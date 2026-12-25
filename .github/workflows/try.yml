@@ -15,8 +15,6 @@ jobs:
       matrix:
         what:
           - 'one TestZReach'
-          - 'brkset z-out-unsaid z-out-whole-log'
-          - 'seeds 6000000-6000350'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 9789e27d99c4bf85233686c82735584c6edaf6e2
+          ref: 6363545f212f4be6813b41ce85ab5f424a5acfdb
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
