@@ -376,14 +376,14 @@ func (e *Engine) fenced(ctx context.Context) error {
 	}
 	// WHAT THIS BUILD CANNOT SEE ([Engine.unseen]): the pass copies only what
 	// this build's declarations name, and the operator deletes the old store,
-	// so a newer build's objects would go with it.
+	// so another build's objects would go with it.
 	why, err := e.unseen(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: read what this node cannot see that may name an object: %w", err)
 	}
 	if why != "" {
 		return migrationRefused("the final pass would leave objects behind in the store it is "+
-			"leaving: %s. Run the migration from a build that knows every log the fleet runs", why)
+			"leaving: %s. Run it again once that is settled", why)
 	}
 	return nil
 }
