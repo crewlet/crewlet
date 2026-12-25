@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestGoingOnInAnEvictedOnesGenerationSaysWhatItsEvictionsVoid'
-          - 'hist 5000002 5000004'
+          - 'seeds 5000000-5000400'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: c40fdb87b860cb723315fd9fc25ba2a855d6a547
+          ref: d5658617b7a69c12ee812608a29d56b6d66b5c77
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
