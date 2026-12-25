@@ -165,15 +165,16 @@ func TestADrainRefusesEveryRequestThatWouldStartWork(t *testing.T) {
 }
 
 // A NODE TOLD TO DRAIN CAN BE TOLD TO COME BACK: it stays drained until somebody
-// restarts it, so the orders are served, and the sign-in and the recent proof one asks
-// for. The one such node of a company could only be brought back from its machine
-// otherwise.
+// restarts it, so the orders are served, another node's among them, and the sign-in and the
+// recent proof one asks for. The one such node of a company could only be brought back from
+// its machine otherwise.
 //
-// Mutation: drop either from the gate.
+// Mutation: drop any of them from the gate.
 func TestADrainedNodeTakesWhatBringsItBack(t *testing.T) {
 	t.Parallel()
 	a := drainingApp(t, true)
-	for _, path := range []string{"/fleet/restart/node-a?confirm=node-a", "/fleet/drain/node-a?confirm=node-a&now=true"} {
+	for _, path := range []string{"/fleet/restart/node-a?confirm=node-a", "/fleet/drain/node-a?confirm=node-a&now=true",
+		"/fleet/start/node-b?confirm=node-b"} {
 		if rec := send(t, a, http.MethodPost, path); rec.Code != http.StatusAccepted {
 			t.Errorf("POST %s answered %d %s on a drained node, want the order taken", path, rec.Code, rec.Body)
 		}

@@ -567,12 +567,10 @@ func testAVerdictReadsAHeldServeAtItsNotesPlace(t *testing.T, s sandbox.PendingS
 	}
 }
 
-// A RESTARTED TAKE IS READ MARKED SO. The job's session can show a hook took a
-// note only before the session's last restart: the harness took it, and a
-// resume rebuilds the conversation from the restart on, which is not known to
-// hold it. Such a note is read, at its place, marked restarted; but where the
-// session shows another serve of the note taken after the restart, it is read
-// off that serve, unmarked.
+// A RESTARTED TAKE IS READ MARKED SO. The job's session can show the model read
+// a note that a resume of it is not known to hold. Such a note is read, at its
+// place, marked restarted; but where the session holds another serve of the
+// note, it is read off that serve, unmarked.
 //
 // Mutation: read a restarted take unmarked, or mark a note one of whose serves
 // is held, and a check goes red.
@@ -588,7 +586,7 @@ func testARestartedTakeIsReadMarkedSo(t *testing.T, s sandbox.PendingStore) {
 	mustSettle(t, s, turn, sandbox.HookSettle{Launch: launch, Restarted: []string{"take-1"}, Held: []string{"take-2"}})
 	notes := notesByID(t, s, turn)
 	if read := notes["n-1"].Read; read == nil || !read.Restarted || read.Take != "take-1" || read.Order != 1 {
-		t.Errorf("a note shown taken only before the session's last restart is read %+v, want it read at place 1, "+
+		t.Errorf("a note shown read and not known held is read %+v, want it read at place 1, "+
 			"marked restarted", read)
 	}
 	if read := notes["n-2"].Read; read == nil || read.Restarted || read.Take != "take-2" {

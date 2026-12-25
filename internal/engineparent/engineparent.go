@@ -81,8 +81,8 @@
 // what it stands in for and, as it is let go, whether the engine is started now or the node is
 // stopped ([Told]): the lifeline closes for either.
 //
-// WHOEVER HAS PUT RIGHT WHAT WAS WRONG NEEDN'T WAIT FOR THE NEXT TRY: they have the node
-// restarted, which the caretaker is told, and it ends as an engine that is to come back does
+// WHOEVER HAS PUT RIGHT WHAT WAS WRONG NEEDN'T WAIT FOR THE NEXT TRY: they have the engine
+// started, which the caretaker is told, and it ends as one that is to come back does
 // ([Parent.Again]).
 //
 // # Before an engine goes

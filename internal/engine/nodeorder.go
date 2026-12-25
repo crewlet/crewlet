@@ -15,10 +15,10 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// WHAT A NODE IS TOLD TO DO WITH ITSELF: take no work, or go down and come back. It
-// judges the order and carries it out itself, whichever node took the request
-// (fleetnodes.go), so it does nothing for the fleet that its own process wouldn't do
-// for itself (ADR-3395).
+// WHAT A NODE IS TOLD TO DO WITH ITSELF: take no work, go down and come back, or, where its
+// engine can't run, start one now (failednode.go). It judges the order and carries it out
+// itself, whichever node took the request (fleetnodes.go), so it does nothing for the
+// fleet that its own process wouldn't do for itself (ADR-3395).
 //
 // A RESTART IS A DRAIN AND THEN THE ONE SHUTDOWN: the engine only says it was told
 // ([Engine.RestartAsked]), and `crewlet engine` comes down as it does for a signal, with
@@ -36,10 +36,13 @@ const (
 	// NodeDrain has it finish its work, take no more and go on serving, until it is
 	// restarted.
 	NodeDrain NodeOp = "drain"
+	// NodeStart has a node whose engine can't run start the next one now. IT DOES NOTHING TO
+	// ONE THAT RUNS: whoever gives it read that the node is down, and it may be back by now.
+	NodeStart NodeOp = "start"
 )
 
 // NodeOps is the closed set.
-var NodeOps = []NodeOp{NodeRestart, NodeDrain}
+var NodeOps = []NodeOp{NodeRestart, NodeDrain, NodeStart}
 
 // Valid reports whether o is one of [NodeOps].
 func (o NodeOp) Valid() bool { return slices.Contains(NodeOps, o) }
@@ -49,7 +52,7 @@ type NodeOrder struct {
 	Op NodeOp
 
 	// Mode is what the next start runs as, for that start alone, and empty for one
-	// that runs as its command line says. A restart's.
+	// that runs as its command line says. No drain's.
 	Mode statelog.MaintenanceMode
 
 	// Now is not to wait: a turn still running is ended where it is, for the next
@@ -70,8 +73,10 @@ func (o NodeOrder) check() error {
 	switch {
 	case !o.Op.Valid():
 		return fmt.Errorf("%w: %q is not one of %s", ErrInvalidNodeOrder, o.Op, words.Or(NodeOps))
-	case o.Mode != "" && o.Op != NodeRestart:
-		return fmt.Errorf("%w: a mode is what a node is restarted in, and this is a %s", ErrInvalidNodeOrder, o.Op)
+	case o.Mode != "" && o.Op == NodeDrain:
+		return fmt.Errorf("%w: a mode is what a node starts in, and this is a %s", ErrInvalidNodeOrder, o.Op)
+	case o.Op == NodeStart && (o.Now || o.Force):
+		return fmt.Errorf("%w: nothing holds a %s up, so none is hurried or forced", ErrInvalidNodeOrder, o.Op)
 	case o.Mode != "" && !o.Mode.Valid():
 		return fmt.Errorf("%w: %q is no mode a node runs in: %s", ErrInvalidNodeOrder, o.Mode,
 			words.Or(statelog.MaintenanceModes))
@@ -86,8 +91,15 @@ var (
 	// ErrNodeStarting is a node that hasn't started yet.
 	ErrNodeStarting = errors.New("engine: the node is still starting")
 
-	// ErrNodeRestarting is a drain ordered of a node that is restarting.
+	// ErrNodeRestarting is a drain or a start ordered of a node that is restarting.
 	ErrNodeRestarting = errors.New("engine: the node is restarting already")
+
+	// ErrNodeRunning is a start ordered of a node whose engine runs.
+	ErrNodeRunning = errors.New("engine: the node's engine runs already")
+
+	// ErrNodeDrained is a start ordered of a node whose engine runs and was told to drain:
+	// only a restart has it take work again.
+	ErrNodeDrained = errors.New("engine: the node's engine runs, and was told to drain")
 
 	// ErrNodeStopping is a node that is being stopped by what runs it.
 	ErrNodeStopping = errors.New("engine: the node is being stopped by what runs it")
@@ -217,12 +229,18 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	}
 	before, told := e.away.current()
 	switch {
-	case !o.started.is():
-		return coord.NodeAway{}, ErrNodeStarting
 	case o.stopped.is() || told && before.Reason == coord.AwayStop:
 		return coord.NodeAway{}, ErrNodeStopping
-	case told && before.Reason == coord.AwayRestart && order.Op == NodeDrain:
+	case told && before.State == coord.AwayStarting && order.Op == NodeStart && order.Mode == "":
+		return before, nil // It does so already.
+	case !o.started.is():
+		return coord.NodeAway{}, ErrNodeStarting
+	case told && before.Reason == coord.AwayRestart && order.Op != NodeRestart:
 		return coord.NodeAway{}, ErrNodeRestarting
+	case told && order.Op == NodeStart:
+		return coord.NodeAway{}, ErrNodeDrained
+	case order.Op == NodeStart:
+		return coord.NodeAway{}, ErrNodeRunning
 	}
 
 	entry := e.awayFor(order)

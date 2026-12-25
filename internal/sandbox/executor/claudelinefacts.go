@@ -25,6 +25,7 @@ type lineFacts struct {
 	uuid, version, origin, apiError, leafUUID, explicit, rewound json.RawMessage
 	isVirtual, interruptedByShutdown, isCompactSummary           json.RawMessage
 	timestamp, isMeta, sourceToolAssistantUUID                   json.RawMessage
+	answeredWithoutRequest, isUnmetered                          json.RawMessage
 	// taskDelivery is whether the record carries `taskDelivery`, whatever it
 	// holds.
 	taskDelivery bool
