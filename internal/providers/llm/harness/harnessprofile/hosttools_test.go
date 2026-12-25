@@ -209,9 +209,9 @@ func TestHostToolNamesFollowTheWebStance(t *testing.T) {
 		web  WebTools
 		want []string
 	}{
-		{"claude-code", WebToolsAllowed, []string{"WebFetch", "WebSearch"}},
-		{"claude-code", WebToolsDenied, nil},
-		{"claude-code", WebToolsSearch, []string{"WebSearch"}},
+		{"claude-code", WebToolsAllowed, []string{"WebFetch", "WebSearch", "DeferredToolPlaceholder"}},
+		{"claude-code", WebToolsDenied, []string{"DeferredToolPlaceholder"}},
+		{"claude-code", WebToolsSearch, []string{"WebSearch", "DeferredToolPlaceholder"}},
 		{"kimi-code", WebToolsAllowed, []string{"WebSearch", "select_tools"}},
 		{"kimi-code", WebToolsDenied, []string{"select_tools"}},
 		{"pi", WebToolsAllowed, nil},

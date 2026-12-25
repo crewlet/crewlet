@@ -1172,8 +1172,8 @@
 // WHAT NO FORM TELLS is a rule moved in OpenCode's own code: its point, its
 // estimator, what it anchors on. 2.6.7 keeps 2.3.2's (both read in their shipped
 // code, and measured at their boundaries). The daily check of the newest release
-// (internal/harnesscheck) holds that both are read and a session of a few lines
-// counts as whole, never the figures against OpenCode's.
+// (internal/harnesscheck) holds them to OpenCode's own: a session a token under
+// its box's point goes on whole, one at it is compacted.
 //
 // A SESSION ONE RELEASE WROTE IS JUDGED IN A NEWER ONE'S BOX by the box's point
 // ([OpenCode.releases]); its calls are read only where one release wrote and
