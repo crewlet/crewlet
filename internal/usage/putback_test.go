@@ -487,7 +487,7 @@ type stuckStore struct {
 	err error
 }
 
-func (s *stuckStore) SettleUsageOwed(context.Context, store.UsageOwed) error { return s.err }
+func (s *stuckStore) SettleUsageOwed(context.Context, []store.UsageOwed) error { return s.err }
 
 // A DAY WHOSE RECORD THE LOG AGED OUT IS PUBLISHED OVER NOTHING, once: its row's version
 // still names a record, and the log holds none of the subject any more.
@@ -566,5 +566,103 @@ func TestWhatCannotBePutBackHoldsNothingBack(t *testing.T) {
 		if onLog := onUsageLog(t, log, c.subject); onLog != c.want {
 			t.Errorf("%s is on the log: %v, want %v", c.what, onLog, c.want)
 		}
+	}
+}
+
+// keptBodies is what a node keeps for the log, in the order it is put back.
+func keptBodies(t *testing.T, db *store.DB) []string {
+	t.Helper()
+	kept, err := db.UsageOwed(t.Context(), store.UsageOwed{}, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]string, 0, len(kept))
+	for _, rec := range kept {
+		out = append(out, string(rec.Body))
+	}
+	return out
+}
+
+// A KEPT RECORD ONLY A NEWER BUILD READS STAYS BESIDE THE NEXT SAVE of its day, as after a
+// rollback: the save goes through, the readable one is put back, and the other waits.
+//
+// Mutations: refuse the save; write the readable record over the other; key what is left
+// for another build by its object alone, and the readable one waits with it.
+func TestAKeptRecordOfANewerBuildStaysBesideTheNextSave(t *testing.T) {
+	t.Parallel()
+	newer, err := encodeSuiteRecord(string(usage.KindSeat), "a-first", "usage-newer", []string{"a field of a newer build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, kept := range map[string]store.UsageOwed{
+		"kept readable by the newer build": {Body: newer},
+		"kept unread, as signed":           {Framed: true, Body: testSigner(t).Seal(newer)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q, log := openUsageLog(t)
+			db := restoredRows(t, log, 1000)
+			kept.Object = goneDay(0, 0).Subject.String()
+			if err := db.KeepUsageOwed(t.Context(), []store.UsageOwed{kept}, nil); err != nil {
+				t.Fatal(err)
+			}
+			n := joinFleetWith(t, q, "node-a", putBackNow, fleetSeams{db: db, generations: reanchored})
+			// IT IS LEFT FIRST, so the day saved next meets one of its object already left.
+			if err := n.publisher.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			for i, turns := range []int64{4, 9} {
+				from := openStore(t)
+				applyAt(t, from, goneDay(turns, 0), 1, 1000)
+				if err := (usage.Saver{Estate: from.Replicated().Reader(), Owed: db}).
+					Unheld(t.Context(), openStore(t).Replicated().Reader()); err != nil {
+					t.Fatalf("save %d over the newer build's record: %v", i+1, err)
+				}
+				// THE TWO SAVES THIS BUILD READS are one record.
+				if got := keptBodies(t, db); len(got) != 2 || !slices.Contains(got, string(kept.Body)) {
+					t.Fatalf("after save %d the node keeps %q, want the newer build's and one of its own", i+1, got)
+				}
+			}
+			if err := n.publisher.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			reachEnd(t, log, n)
+			if turns, _ := turnsOf(t, db, goneDay(0, 0).Subject); turns != 9 || !onUsageLog(t, log, goneDay(0, 0).Subject) {
+				t.Errorf("the day stands at %d turns, want the 9 saved, from the log", turns)
+			}
+			if got := keptBodies(t, db); !slices.Equal(got, []string{string(kept.Body)}) {
+				t.Errorf("the node still keeps %q, want the newer build's record alone", got)
+			}
+		})
+	}
+}
+
+// countedStore counts the writes that settle what a node kept.
+type countedStore struct {
+	*store.DB
+	settled []int
+}
+
+func (s *countedStore) SettleUsageOwed(ctx context.Context, records []store.UsageOwed) error {
+	s.settled = append(s.settled, len(records))
+	return s.DB.SettleUsageOwed(ctx, records)
+}
+
+// WHAT WAS PUT BACK LEAVES THE FILE IN ONE WRITE, not one a record: a whole history is some
+// 30,000 of them, and each write waits for the disk.
+//
+// Mutation: settle each record as it is sent.
+func TestWhatIsPutBackIsSettledTogether(t *testing.T) {
+	t.Parallel()
+	q, log := openUsageLog(t)
+	db := restoredRows(t, log, 1000, goneDay(9, 0), dayOn("node-other", 3, 0), dayOn("node-third", 2, 0))
+	counted := &countedStore{DB: db}
+	n := joinFleetWith(t, q, "node-a", putBackNow, fleetSeams{db: db, generations: reanchored,
+		store: func(*store.DB) usage.Store { return counted }})
+	if err := n.publisher.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(counted.settled, []int{3}) || len(owedOf(t, db)) != 0 {
+		t.Errorf("three records were settled in writes of %v, want one of 3", counted.settled)
 	}
 }

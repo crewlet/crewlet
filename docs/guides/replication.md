@@ -973,7 +973,8 @@ of every figure, and sent only where that says more, so three nodes that hold th
 history write it about once. The node logs `usage_days_saved` when it keeps some, and
 `usage_days_put_back` once they are on the log. Limits: a day past the 181 days goes
 unsent, except for its usage totals; a record from a newer build waits for a build that
-reads it; and what only one node held is lost with that node's disk until it is on the
+reads it; a day whose rows can't be read isn't kept and is named in `usage_day_not_saved`,
+while the others are; and what only one node held is lost with that node's disk until it is on the
 log again.
 
 History older than 181 days leaves in the same transaction that applies the day

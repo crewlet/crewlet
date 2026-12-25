@@ -7,11 +7,14 @@
 --
 -- object is the record's subject, and framed 1 for a record this build could not read,
 -- kept as the signed bytes the log held and beside a readable one of the same object.
+-- copy numbers the records of one object that could not be joined into one: a build that
+-- was rolled back can't read what the newer one kept.
 CREATE TABLE usage_owed (
     object TEXT    NOT NULL,
     framed INTEGER NOT NULL CHECK (framed IN (0, 1)),
+    copy   INTEGER NOT NULL,
     body   BLOB    NOT NULL,
-    PRIMARY KEY (object, framed)
+    PRIMARY KEY (object, framed, copy)
 );
 
 -- usage_saved: the generation of the usage log, and the copy of the replicated estate,

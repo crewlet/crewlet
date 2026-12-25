@@ -223,7 +223,7 @@ func (oneSeatDay) UsageOwed(context.Context, store.UsageOwed, int) ([]store.Usag
 	return nil, nil
 }
 
-func (oneSeatDay) SettleUsageOwed(context.Context, store.UsageOwed) error { return nil }
+func (oneSeatDay) SettleUsageOwed(context.Context, []store.UsageOwed) error { return nil }
 
 // UsageDayWindow, UsageDayContaining and PinUsageDay record no cut: every day
 // is the company clock's own, which never moves here.
