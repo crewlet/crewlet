@@ -14,15 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'one TestWhatAReplacedDatabaseHadRead|TestTheJudgeSees|TestACopyWithATrimmed|TestAnEmptyDatabaseAfterA|TestWhereANodeStood'
-          - 'seeds 9000000-9000300'
-          - 'seeds 9000300-9000600'
-          - 'suite ./internal/statelog/... ./internal/coord/... ./internal/api ./cmd/crewlet'
-          - 'seeds 7000000-7000300'
-          - 'seeds 2000000-2000300'
-          - 'suite ./internal/engine'
-          - 'brkset z-lacks-for-ever z-ends-at-the-nearest z-record-rows-never-end z-done-again-over-a-trim z-stood-is-unfinished z-unread-is-unfinished z-stood-is-unseen'
+          - 'hist 9000164 9000162 9000136'
+          - 'hist 9000284 9000198 9000082'
+          - 'hist 9000070 9000020 9000564'
+          - 'say ./internal/chatlet TestProbeLoneNode 1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 9aa9eb24b92a943b085b9851d8c7e896f758b7bd
+          ref: 998760106c038e0a4ef1c51459a5de0a1b6a8b1a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
