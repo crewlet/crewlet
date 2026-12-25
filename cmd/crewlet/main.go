@@ -2007,9 +2007,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// Read through the engine's epoch, not a captured company: an
 			// apply replaces it.
 			Company: func() (*config.Company, *org.Organization) { return companyConfig(e) },
-			// The web pages Ask Crewlet reads, through the address check
-			// every outbound call takes (ADR-0151).
-			Research: research.New(httpx.Guarded(research.Timeout), time.Now),
+			// The web pages Ask Crewlet reads, through the check of every
+			// address a model picks (ADR-0072, ADR-0151).
+			Research: research.New(httpx.GuardedOffHost(research.Timeout), time.Now),
 			Searcher: e,
 			// Which of the company's services this node serves only once
 			// restarted, so the org projection does not show a workspace whose

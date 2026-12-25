@@ -60,7 +60,7 @@
 // copy, and the two had already drifted apart, the second admitting
 // carrier-grade NAT and the documentation ranges. Which addresses are on the
 // public internet is one rule, reached through three doors. [Guarded]'s
-// dialer, which a proxy dials through by [DialPublic], takes a [Rule] from
+// dialer, which a proxy dials through by [DialOffHost], takes a [Rule] from
 // [NewRule] once a dial and asks it of each address at the socket made for it,
 // before the connect, so net.Dialer still resolves the name and races its
 // addresses. A dialer that hands an address to another program to connect to

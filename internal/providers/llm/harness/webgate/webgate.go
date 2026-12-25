@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/httpx"
@@ -29,8 +30,8 @@ import (
 
 // Refusal is what a refused request is answered, in the body and, for a tunnel,
 // whose client reads no body, in the status line.
-const Refusal = "Crewlet refused this address: it is not on the public internet, " +
-	"which is all this run may fetch from. Another try is refused too."
+const Refusal = "Crewlet refused this address: this run may fetch from the public internet alone, " +
+	"and from nothing on the engine's own machine or network. Another try is refused too."
 
 // user is the name half of the credential; the secret is minted per launch.
 const user = "crewlet"
@@ -58,7 +59,7 @@ type Header struct{ Name, Value string }
 // Config is what one run may reach beside the public internet.
 type Config struct {
 	// Addresses are the ones its entry names, each host:port, admitted wherever
-	// they are.
+	// they are but where a cloud answers for the machine ([httpx.Metadata]).
 	Addresses []string
 
 	// Hosts are service names admitted on port 443 wherever they resolve, a "*"
@@ -72,9 +73,10 @@ type Config struct {
 	// Env is the run's environment, whose proxy variables are the operator's.
 	Env map[string]string
 
-	// Refused is told of each address refused, once for each; nil for nobody. It
-	// is handed the host and port alone: a path or a query may hold a secret.
-	Refused func(address string)
+	// Refused is told of each address refused and Failed of each that could not be
+	// reached, once for each, with the reason; nil for nobody. They are handed the
+	// host and port alone: a path or a query may hold a secret.
+	Refused, Failed func(address string, why error)
 }
 
 // Gate is one run's proxy, open until [Gate.Close].
@@ -89,7 +91,9 @@ type Gate struct {
 	upstream  func(*url.URL) (*url.URL, error)
 	roots     *x509.CertPool
 	plain     *net.Dialer
-	// connect dials an address the entry names, public any other, judging it, and
+	entry     *net.Dialer
+	// entry dials an address the entry names. connect is its dial, public any
+	// other's, judging it, and
 	// metadataAt is where the metadata address is: fields for this package's tests,
 	// which ask no resolver and no machine's own.
 	connect, public func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -103,12 +107,18 @@ type Gate struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu      sync.Mutex
-	closed  bool
-	conns   map[net.Conn]struct{}
-	told    map[string]bool
-	refused func(string)
-	running sync.WaitGroup
+	mu              sync.Mutex
+	closed          bool
+	conns           map[net.Conn]struct{}
+	told            map[outcome]bool
+	refused, failed func(string, error)
+	running         sync.WaitGroup
+}
+
+// outcome is an address and whether it was refused, or else not reached.
+type outcome struct {
+	address string
+	refused bool
 }
 
 // Open starts a gate for one run.
@@ -120,9 +130,11 @@ func Open(ctx context.Context, cfg Config) (*Gate, error) {
 	g := &Gate{
 		secret: hex.EncodeToString(raw), metadata: slices.Clone(cfg.Metadata), upstream: upstreamOf(cfg.Env), roots: rootsOf(cfg.Env),
 		plain:  &net.Dialer{Timeout: dialTerm, KeepAlive: dialKeepAlive},
-		public: httpx.DialPublic, metadataAt: metadataAddress, conns: map[net.Conn]struct{}{}, told: map[string]bool{}, refused: cfg.Refused,
+		entry:  &net.Dialer{Timeout: dialTerm, KeepAlive: dialKeepAlive, Control: pastMetadata},
+		public: httpx.DialOffHost, metadataAt: metadataAddress, conns: map[net.Conn]struct{}{}, told: map[outcome]bool{},
+		refused: cfg.Refused, failed: cfg.Failed,
 	}
-	g.connect = g.plain.DialContext
+	g.connect = g.entry.DialContext
 	for _, address := range cfg.Addresses {
 		clean, err := cleanAddress(address)
 		if err != nil {
@@ -138,7 +150,7 @@ func Open(ctx context.Context, cfg Config) (*Gate, error) {
 	g.direct = &http.Transport{DialContext: g.kept(g.dial), TLSHandshakeTimeout: headerTerm}
 	g.via = &http.Transport{DialContext: g.kept(g.plain.DialContext), TLSHandshakeTimeout: headerTerm,
 		TLSClientConfig: &tls.Config{RootCAs: g.roots, MinVersion: tls.VersionTLS12},
-		Proxy:           func(r *http.Request) (*url.URL, error) { return g.upstream(r.URL) }}
+		Proxy:           func(r *http.Request) (*url.URL, error) { return g.proxyFor(r.URL) }}
 	g.asking = &http.Transport{DisableKeepAlives: true,
 		DialContext: g.kept(func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return g.plain.DialContext(ctx, network, g.metadataAt)
@@ -208,7 +220,7 @@ func (g *Gate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// where Rewrite drops what Go would not parse of one.
 		Rewrite:       func(p *httputil.ProxyRequest) { p.Out.URL.RawQuery = p.In.URL.RawQuery },
 		FlushInterval: -1,
-		ErrorHandler:  func(w http.ResponseWriter, r *http.Request, err error) { g.fail(w, AddressOf(r.URL), err) },
+		ErrorHandler:  func(w http.ResponseWriter, r *http.Request, err error) { g.fail(w, r, AddressOf(r.URL), err) },
 		ErrorLog:      log.New(io.Discard, "", 0),
 	}
 	proxy.ServeHTTP(w, r)
@@ -235,7 +247,7 @@ func (g *Gate) send(r *http.Request) (*http.Response, error) {
 	if g.asksMetadata(r, address) {
 		return g.asking.RoundTrip(r)
 	}
-	proxy, err := g.upstream(r.URL)
+	proxy, err := g.proxyFor(r.URL)
 	switch {
 	case err != nil:
 		return nil, err
@@ -246,6 +258,16 @@ func (g *Gate) send(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	return g.via.RoundTrip(r)
+}
+
+// proxyFor is the operator's proxy for u, nil for none, asked by u's address as
+// it is judged: another spelling of it would have another answer.
+func (g *Gate) proxyFor(u *url.URL) (*url.URL, error) {
+	address, err := cleanAddress(AddressOf(u))
+	if err != nil {
+		return nil, err
+	}
+	return g.upstream(&url.URL{Scheme: u.Scheme, Host: address})
 }
 
 // asksMetadata reports whether r is a cloud's own client asking the machine's
@@ -259,12 +281,12 @@ func (g *Gate) asksMetadata(r *http.Request, address string) bool {
 func (g *Gate) tunnel(w http.ResponseWriter, r *http.Request) {
 	address, err := cleanAddress(r.Host)
 	if err != nil {
-		g.fail(w, r.Host, err)
+		http.Error(w, "this is a proxy: ask it for a host and port", http.StatusBadRequest)
 		return
 	}
 	up, err := g.reach(r.Context(), address)
 	if err != nil {
-		g.fail(w, address, err)
+		g.fail(w, r, address, err)
 		return
 	}
 	if !g.hold(up) {
@@ -283,7 +305,7 @@ func (g *Gate) tunnel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer g.drop(down)
-	if _, err := io.WriteString(down, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
+	if _, err := io.WriteString(down, opened); err != nil {
 		return
 	}
 	sent := make(chan struct{})
@@ -295,6 +317,9 @@ func (g *Gate) tunnel(w http.ResponseWriter, r *http.Request) {
 	carry(down, up)
 	<-sent
 }
+
+// opened is the answer that opens a tunnel.
+const opened = "HTTP/1.1 200 Connection established\r\n\r\n"
 
 // carry copies src to dst and tells dst no more is coming, leaving the other way
 // open: one side of a connection may finish before the other.
@@ -310,7 +335,7 @@ func carry(dst net.Conn, src io.Reader) {
 // reach connects to address, through the operator's proxy where that is set for
 // it.
 func (g *Gate) reach(ctx context.Context, address string) (net.Conn, error) {
-	proxy, err := g.upstream(&url.URL{Scheme: "https", Host: address})
+	proxy, err := g.proxyFor(&url.URL{Scheme: "https", Host: address})
 	switch {
 	case err != nil:
 		return nil, err
@@ -362,23 +387,54 @@ func (g *Gate) named(address string) bool {
 }
 
 // judgeWritten refuses an address written out, not a name, that is not public,
-// before the operator's proxy hears of it.
+// before the operator's proxy hears of it, and the metadata address's name with
+// it: that proxy would ask its own machine's.
 func (g *Gate) judgeWritten(ctx context.Context, address string) error {
+	host, port, _ := net.SplitHostPort(address)
+	ip, err := netip.ParseAddr(host)
+	if slices.Contains(metadataHosts, address) || err == nil && httpx.Metadata(ip) {
+		return fmt.Errorf("%w: %s answers for a cloud's machine", httpx.ErrNotPublic, net.JoinHostPort(host, port))
+	}
 	if g.named(address) {
 		return nil
 	}
-	host, _, _ := net.SplitHostPort(address)
-	return httpx.NewRule(net.DefaultResolver).JudgeWritten(ctx, host)
+	return httpx.NewOffHostRule(net.DefaultResolver).JudgeWritten(ctx, host)
+}
+
+// pastMetadata is a dialer's Control that refuses the addresses a cloud answers
+// for the machine at, whatever name led there. NO ENTRY OPENS ONE by naming it: a
+// fetch would be handed the machine's credentials, and what may ask there shows
+// its cloud's header instead ([Gate.asksMetadata]).
+func pastMetadata(_, address string, _ syscall.RawConn) error {
+	at, err := netip.ParseAddrPort(address)
+	if err != nil || httpx.Metadata(at.Addr()) {
+		return fmt.Errorf("%w: %s answers for a cloud's machine", httpx.ErrNotPublic, address)
+	}
+	return nil
 }
 
 // fail answers a request that reached nothing: with [Refusal] for an address the
-// run may not reach, told to [Config.Refused], and with the failure otherwise.
-func (g *Gate) fail(w http.ResponseWriter, address string, err error) {
+// run may not reach, and with the failure otherwise, each told to the run's owner.
+//
+// A TUNNEL THAT CANNOT CONNECT IS OPENED AND CLOSED, which is what the harness
+// sees of a server that is down with no proxy between, so it tries again as it
+// would. Told of the failure it took the proxy for the cause: Qwen Code 0.31.1
+// gave up at once on a 502 or a 503, where alone it tried for over a minute, and
+// closed on unanswered it asked again without a pause (all measured).
+func (g *Gate) fail(w http.ResponseWriter, r *http.Request, address string, err error) {
 	if !errors.Is(err, httpx.ErrNotPublic) {
+		g.tell(outcome{address: address}, err)
+		if r.Method == http.MethodConnect {
+			if down, _, hijackErr := http.NewResponseController(w).Hijack(); hijackErr == nil {
+				_, _ = io.WriteString(down, opened)
+				_ = down.Close()
+				return
+			}
+		}
 		http.Error(w, "the address could not be reached", http.StatusBadGateway)
 		return
 	}
-	g.tell(address)
+	g.tell(outcome{address: address, refused: true}, err)
 	down, _, hijackErr := http.NewResponseController(w).Hijack()
 	if hijackErr != nil {
 		http.Error(w, Refusal, http.StatusForbidden)
@@ -389,15 +445,20 @@ func (g *Gate) fail(w http.ResponseWriter, address string, err error) {
 		"Connection: close\r\n\r\n%s", http.StatusForbidden, Refusal, len(Refusal), Refusal)
 }
 
-// tell reports a refused address the first time: a model or an exporter asks
-// again and again.
-func (g *Gate) tell(address string) {
+// tell reports what became of an address the first time: a model or an exporter
+// asks again and again. What the gate's own end cut short failed for no reason
+// of the address's.
+func (g *Gate) tell(what outcome, why error) {
 	g.mu.Lock()
-	first := !g.told[address]
-	g.told[address] = true
+	first := !g.told[what] && !g.closed
+	g.told[what] = true
 	g.mu.Unlock()
-	if first && g.refused != nil {
-		g.refused(address)
+	to := g.failed
+	if what.refused {
+		to = g.refused
+	}
+	if first && to != nil {
+		to(what.address, why)
 	}
 }
 
@@ -445,13 +506,14 @@ func AddressOf(u *url.URL) string {
 }
 
 // cleanAddress is a host:port in the one spelling two of them are compared in:
-// lower case, with no root dot, an address as netip writes it.
+// lower case, with no root dot, an address as netip writes it. A host of dots
+// alone is none.
 func cleanAddress(address string) (string, error) {
 	host, port, err := net.SplitHostPort(address)
+	host = strings.ToLower(strings.TrimRight(host, "."))
 	if err != nil || host == "" || port == "" {
 		return "", fmt.Errorf("webgate: %q is no host:port", address)
 	}
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
 	if ip, err := netip.ParseAddr(host); err == nil {
 		host = ip.Unmap().String()
 	}

@@ -7,7 +7,8 @@
 // a service on loopback, one on a private network, and the link-local address a
 // cloud hands out credentials on. No setting of these harnesses refuses one, and
 // a proxy is what all of them can be pointed at. It judges the address at its
-// own connect ([httpx.DialPublic]), so a name that resolves to a private address,
+// own connect ([httpx.DialOffHost]), so a name that resolves to a private address
+// or to one of this machine's own,
 // a resolver that answers twice and a redirect are each judged as what they
 // reach. A harness that dials past a proxy cannot be held by one, so which
 // harness runs behind it is its profile's to state
@@ -28,7 +29,8 @@
 // plain HTTP and with a header the cloud requires so that a fetch, which can set
 // none, gets nothing. The proxy asks for the same header ([Config.Metadata]) on
 // a GET, for an entry of that cloud alone. A tunnel hides a request's headers, so
-// none is opened there. AWS's client asks past any proxy and needs no rule.
+// none is opened there. AWS's client asks past any proxy and needs no rule. An
+// entry that names a metadata address opens nothing by it.
 //
 // ONE PER LAUNCH: its own port and a credential minted for it, both gone when
 // the run ends ([Gate.Close]), its open connections with them. So no other
@@ -42,4 +44,8 @@
 // is applied here instead. A name sent on to the operator's proxy is resolved by
 // it, so what that proxy may reach is its to decide, as it is for every guarded
 // client (package httpx); an address written out is still judged here.
+//
+// NEITHER A FAILURE NOR A REFUSAL IS SILENT. The harness sees a server that is
+// down as it would with no proxy between ([Gate.fail]), so the engine's log is
+// where an operator reads why an address was not reached ([Config.Failed]).
 package webgate

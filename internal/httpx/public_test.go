@@ -674,6 +674,21 @@ func TestAServerAddressIsNeverThisHostOrLinkLocal(t *testing.T) {
 	}
 }
 
+// WHERE A CLOUD ANSWERS FOR A MACHINE is link-local, and AWS's and Google's own
+// addresses in IPv6, in any form; loopback and a private network are not it.
+func TestAMetadataAddressIsLinkLocalOrACloudsOwn(t *testing.T) {
+	t.Parallel()
+	for addr, want := range map[string]bool{
+		"169.254.169.254": true, "169.254.170.23": true, "::ffff:169.254.169.254": true, "fe80::1%eth0": true,
+		"fd00:ec2::254": true, "fd20:ce::254": true, "fd20:ce::253": false, "fd00::1": false, "127.0.0.1": false,
+		"10.0.0.5": false, "8.8.8.8": false,
+	} {
+		if got := httpx.Metadata(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("%s: %v, want %v", addr, got, want)
+		}
+	}
+}
+
 // A LOOPBACK URL IS ONE NO OTHER MACHINE CAN DIAL: an absolute URL whose host
 // is localhost, a name under it or a loopback address in either family, and
 // nothing else, so a box off the engine host is never handed one.

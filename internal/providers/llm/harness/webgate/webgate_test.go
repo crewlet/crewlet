@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/httpx"
 )
 
 // served is a listener of the test's own, which says who asked it.
@@ -130,12 +133,12 @@ func resolving(g *Gate, names map[string]string) {
 		}
 		return address
 	}
-	plain, public := *g.plain, g.public
+	entry, public := *g.entry, g.public
 	g.public = func(ctx context.Context, network, address string) (net.Conn, error) {
 		return public(ctx, network, at(address))
 	}
 	g.connect = func(ctx context.Context, network, address string) (net.Conn, error) {
-		return plain.DialContext(ctx, network, at(address))
+		return entry.DialContext(ctx, network, at(address))
 	}
 }
 
@@ -149,7 +152,12 @@ func TestARunReachesNoAddressOfTheEnginesNetwork(t *testing.T) {
 	inside := serve(t, nil)
 	_, port, _ := net.SplitHostPort(inside.address())
 	var told []string
-	g := open(t, Config{Refused: func(address string) { told = append(told, address) }})
+	g := open(t, Config{Refused: func(address string, why error) {
+		told = append(told, address)
+		if !errors.Is(why, httpx.ErrNotPublic) {
+			t.Errorf("%s was refused for %v", address, why)
+		}
+	}, Failed: func(address string, why error) { t.Errorf("%s was told as failed: %v", address, why) }})
 	resolving(g, map[string]string{"public.example.com": "127.0.0.1"})
 	c := through(t, g)
 	hosts := []string{"127.0.0.1", "localhost", "[::1]", "[::ffff:127.0.0.1]", "10.1.2.3", "169.254.169.254",
@@ -441,7 +449,13 @@ func TestTheOperatorsProxyIsBehindTheGate(t *testing.T) {
 		}
 		before := len(operator.hits())
 		for _, inside := range []string{"10.1.2.3", "169.254.169.254", "127.0.0.1", "localhost", "127.1", "2130706433",
-			"0x7f000001"} {
+			"0x7f000001", "LocalHost.", "box.localhost", "metadata.google.internal"} {
+			if inside == "metadata.google.internal" {
+				if status, _ := get(t, through(t, g), http.MethodGet, "http://"+inside+"./", nil); status != http.StatusForbidden {
+					t.Errorf("%v: GET %s answered %d, want 403", env, inside, status)
+				}
+				continue // a tunnel to its port 443 finds no metadata
+			}
 			if res, _, _ := connect(t, g, inside+":443", g.credential()); res.StatusCode != http.StatusForbidden {
 				t.Errorf("%v: CONNECT %s answered %d, want 403", env, inside, res.StatusCode)
 			}
@@ -467,7 +481,8 @@ func TestTheOperatorsProxyIsBehindTheGate(t *testing.T) {
 // sends a gateway round it, and one asked over TLS is verified by the authorities
 // the entry hands its harness.
 //
-// Mutation: hand NO_PROXY on as it is written, or verify by the machine's alone.
+// Mutation: hand NO_PROXY on as it is written, read it for the address as the
+// request writes that, or verify by the machine's alone.
 func TestTheOperatorsProxyIsReadAsTheHarnessReadsIt(t *testing.T) {
 	t.Parallel()
 	gateway, operator := serve(t, nil), operatorsProxy(t)
@@ -477,9 +492,12 @@ func TestTheOperatorsProxyIsReadAsTheHarnessReadsIt(t *testing.T) {
 	g.connect = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		return g.plain.DialContext(ctx, network, gateway.address())
 	}
-	if status, _ := get(t, through(t, g), http.MethodGet, "http://gateway.example.com/", nil); status != http.StatusOK ||
-		len(gateway.hits()) != 1 || len(operator.hits()) != 0 {
-		t.Errorf("the gateway NO_PROXY names answered %d, asked %v past the proxy and %v through it", status, gateway.hits(), operator.hits())
+	for i, host := range []string{"gateway.example.com", "Gateway.example.com."} {
+		if status, _ := get(t, through(t, g), http.MethodGet, "http://"+host+"/", nil); status != http.StatusOK ||
+			len(gateway.hits()) != i+1 || len(operator.hits()) != 0 {
+			t.Errorf("the gateway NO_PROXY names, as %s, answered %d, asked %v past the proxy and %v through it", host, status,
+				gateway.hits(), operator.hits())
+		}
 	}
 
 	secured := httptest.NewTLSServer(operator.Config.Handler)
@@ -490,12 +508,13 @@ func TestTheOperatorsProxyIsReadAsTheHarnessReadsIt(t *testing.T) {
 	}
 	for _, name := range []string{"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", ""} {
 		g := open(t, Config{Env: map[string]string{"HTTPS_PROXY": secured.URL, "HTTP_PROXY": secured.URL, name: authority}})
-		want := http.StatusOK
+		want, tunnelled := http.StatusOK, "through the operator's proxy"
 		if name == "" {
-			want = http.StatusBadGateway
+			want, tunnelled = http.StatusBadGateway, ""
 		}
-		if res, _, _ := connect(t, g, "site.example.com:443", g.credential()); res.StatusCode != want {
-			t.Errorf("a tunnel through a proxy of the authority in %q answered %d, want %d", name, res.StatusCode, want)
+		_, _, br := connect(t, g, "site.example.com:443", g.credential())
+		if said, _ := io.ReadAll(br); string(said) != tunnelled {
+			t.Errorf("a tunnel through a proxy of the authority in %q answered %q, want %q", name, said, tunnelled)
 		}
 		if status, _ := get(t, through(t, g), http.MethodGet, "http://site.example.com/", nil); status != want {
 			t.Errorf("a request through a proxy of the authority in %q answered %d, want %d", name, status, want)
@@ -580,13 +599,71 @@ func TestTheOperatorsNoProxyOpensNothing(t *testing.T) {
 	}
 }
 
-// A HOST THAT DOES NOT ANSWER IS NO REFUSAL, so a model may try it again.
+// A HOST THAT DOES NOT ANSWER IS NO REFUSAL, so a model may try it again and a
+// harness its gateway: a tunnel there is opened and closed, as the host itself
+// would seem to, and a plain request is answered 502. The run's owner is told of
+// the address once, with the reason.
+//
+// Mutation: answer the tunnel 502, or close it unanswered; tell of each try.
 func TestAnUnreachableHostIsNotCalledRefused(t *testing.T) {
 	t.Parallel()
-	g := open(t, Config{})
+	var told []string
+	g := open(t, Config{Failed: func(address string, why error) { told = append(told, address+" "+why.Error()) },
+		Refused: func(address string, _ error) { t.Errorf("%s was told as refused", address) }})
 	g.public = func(context.Context, string, string) (net.Conn, error) { return nil, io.ErrUnexpectedEOF }
-	if status, body := get(t, through(t, g), http.MethodGet, "http://site.example.com/", nil); status != http.StatusBadGateway ||
-		strings.Contains(body, "refused") {
-		t.Errorf("answered %d %q, want 502 with no refusal", status, body)
+	for range 2 {
+		if status, body := get(t, through(t, g), http.MethodGet, "http://site.example.com/x?secret=y", nil); status != http.StatusBadGateway ||
+			strings.Contains(body, "refused") {
+			t.Errorf("answered %d %q, want 502 with no refusal", status, body)
+		}
+		res, _, br := connect(t, g, "gateway.example.com:443", g.credential())
+		if rest, err := io.ReadAll(br); res.StatusCode != http.StatusOK || len(rest) > 0 || err != nil {
+			t.Errorf("a tunnel answered %d, then %q and %v, want 200 and its end", res.StatusCode, rest, err)
+		}
+	}
+	want := []string{"site.example.com:80 unexpected EOF", "gateway.example.com:443 unexpected EOF"}
+	if !slices.Equal(told, want) {
+		t.Errorf("told %q, want %q", told, want)
+	}
+}
+
+// NO ENTRY OPENS A METADATA ADDRESS BY NAMING IT, written out or behind a name: a
+// fetch would be handed the machine's credentials.
+//
+// Mutation: dial what an entry names with a plain dialer.
+func TestAnEntryOpensNoMetadataAddress(t *testing.T) {
+	t.Parallel()
+	for _, env := range []map[string]string{nil, {"HTTP_PROXY": "http://" + operatorsProxy(t).address()}} {
+		g := open(t, Config{Env: env, Addresses: []string{"169.254.169.254:80", "169.254.170.23:80", "[fd00:ec2::254]:80",
+			"metadata.google.internal:80", "alias.example.com:80"}})
+		if env == nil {
+			resolving(g, map[string]string{"alias.example.com": "169.254.169.254", "metadata.google.internal": "169.254.169.254"})
+		}
+		for _, host := range []string{"169.254.169.254", "169.254.170.23", "[fd00:ec2::254]", "metadata.google.internal", "alias.example.com"} {
+			if host == "alias.example.com" && env != nil {
+				continue // the operator's proxy resolves it
+			}
+			if status, body := get(t, through(t, g), http.MethodGet, "http://"+host+"/", nil); status != http.StatusForbidden {
+				t.Errorf("%v: GET %s answered %d %q, want 403", env, host, status, body)
+			}
+		}
+	}
+}
+
+// A HOST OF DOTS IS NONE: the operator's proxy is never asked for an empty one.
+func TestAHostOfDotsIsNone(t *testing.T) {
+	t.Parallel()
+	operator := operatorsProxy(t)
+	g := open(t, Config{Env: map[string]string{"HTTP_PROXY": "http://" + operator.address()}})
+	for _, host := range []string{".:443", "..:443"} {
+		if res, _, _ := connect(t, g, host, g.credential()); res.StatusCode != http.StatusBadRequest {
+			t.Errorf("CONNECT %s answered %d, want 400", host, res.StatusCode)
+		}
+	}
+	if status, _ := get(t, through(t, g), http.MethodGet, "http://./", nil); status != http.StatusBadGateway {
+		t.Errorf("GET http://./ answered %d, want 502", status)
+	}
+	if hits := operator.hits(); len(hits) > 0 {
+		t.Errorf("the operator's proxy was asked %v", hits)
 	}
 }

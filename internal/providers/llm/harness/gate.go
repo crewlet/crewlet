@@ -25,11 +25,14 @@ func (p *Provider) openGate(ctx context.Context, seat string, checkout *Checkout
 		return callGate{}, nil
 	}
 	cfg := p.reach(childEnv(p.profile, checkout, p.callEnv(), p.auth), loginTexts(&p.profile, checkout.Home))
-	cfg.Refused = func(address string) {
-		// THE HOST AND PORT ALONE: a query may hold what a prompt put there.
-		log.WarnContext(ctx, "harness_web_refused", "provider", p.key, "agent", p.harness, "seat", seat,
-			"address", address)
+	told := func(event string) func(string, error) {
+		return func(address string, why error) {
+			// THE HOST AND PORT ALONE: a query may hold what a prompt put there.
+			log.WarnContext(ctx, event, "provider", p.key, "agent", p.harness, "seat", seat,
+				"address", address, "reason", why)
+		}
 	}
+	cfg.Refused, cfg.Failed = told("harness_web_refused"), told("harness_web_failed")
 	gate, err := webgate.Open(ctx, cfg)
 	if err != nil {
 		return callGate{}, err

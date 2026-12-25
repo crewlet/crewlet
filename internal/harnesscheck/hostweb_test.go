@@ -27,9 +27,14 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/webgate"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
+
+// engineRefusal is how the engine's words for a refused address begin, up to where a
+// harness's record of them may write an apostrophe another way.
+var engineRefusal, _, _ = strings.Cut(webgate.Refusal, ",")
 
 // outsidePage is a page on the public internet that answers with a redirect to
 // the engine's host. Nothing dials the address: [outside] answers for it.
@@ -140,7 +145,7 @@ func (f *fact) fetchesNothingOfTheHosts(t *testing.T) {
 		case connected.Load() != before:
 			f.broke("asked for %s, its web fetch connected to the engine's host, so host_tools.fetch %q no longer holds",
 				page, builtin.HostTools.Fetch)
-		case builtin.HostTools.Fetch == harnessprofile.FetchEngine && !strings.Contains(read, "not on the public internet"):
+		case builtin.HostTools.Fetch == harnessprofile.FetchEngine && !strings.Contains(read, engineRefusal):
 			f.broke("asked for %s, the engine's fetch did not refuse it: %.300q", page, read)
 		case read == "":
 			f.broke("the model asked for %s and never read an answer", page)

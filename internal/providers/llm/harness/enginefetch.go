@@ -36,7 +36,9 @@ const notRead = "Crewlet refused this address: it reads public pages over https 
 var publicPages = sync.OnceValue(newPageReader)
 
 // newPageReader is a reader of public pages with a cache of its own.
-func newPageReader() pageReader { return research.New(httpx.Guarded(research.Timeout), time.Now) }
+func newPageReader() pageReader {
+	return research.New(httpx.GuardedOffHost(research.Timeout), time.Now)
+}
 
 // ownTools is the backend's tools for a run with tools
 // ([llm.ServeOptions.Own]): the engine's web fetch, where the profile says it
@@ -58,7 +60,7 @@ func (p *Provider) fetchPages(ctx context.Context, pages pageReader) llm.Backend
 		Def: llm.ToolDef{
 			Name: fetchTool,
 			Description: "Fetch one page of the public internet and read it as text, a part at a time. " +
-				"It reaches no address of a private network.",
+				"It reaches nothing on the engine's own machine or network.",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -82,7 +84,8 @@ func (p *Provider) fetchPages(ctx context.Context, pages pageReader) llm.Backend
 			default:
 				return fetchTool + " failed: " + err.Error(), true
 			}
-			// THE HOST AND PORT ALONE, as the proxy logs a refusal.
+			// THE HOST AND PORT ALONE, as the proxy logs a refusal, and no reason
+			// beside it: the error's quotes the address whole.
 			address := ""
 			if u, parsed := url.Parse(overTLS(asText(args["url"]))); parsed == nil {
 				address = webgate.AddressOf(u)

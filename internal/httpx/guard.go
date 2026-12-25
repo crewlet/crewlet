@@ -53,6 +53,13 @@ func Guarded(timeout time.Duration) *http.Client {
 	return g.wrap(Customized(timeout, g.install))
 }
 
+// GuardedOffHost is [Guarded] for an address a MODEL picks, which reaches this
+// machine by none of its own addresses ([NewOffHostRule]).
+func GuardedOffHost(timeout time.Duration) *http.Client {
+	g := newGuard(&net.Dialer{Timeout: guardDialTimeout, KeepAlive: guardKeepAlive}, offHost)
+	return g.wrap(Customized(timeout, g.install))
+}
+
 // ErrUnguarded is a guarded client's answer to every request in a process
 // whose default transport the guard cannot be installed on.
 var ErrUnguarded = errors.New("httpx: the public-address guard could not be installed on this process's transport")
@@ -87,6 +94,9 @@ type judgement func(ctx context.Context, ip netip.Addr) (bool, error)
 // resolver the dial resolves its name with, so the network's own NAT64
 // prefixes are asked of the network that translates through them.
 func onNetwork(r Resolver) judgement { return NewRule(r).Public }
+
+// offHost is [onNetwork] for an address a model picks.
+func offHost(r Resolver) judgement { return NewOffHostRule(r).Public }
 
 // newGuard builds the dialer, d's settings shared by both of its halves.
 func newGuard(d *net.Dialer, ruleOn func(Resolver) judgement) *guard {
@@ -187,17 +197,18 @@ func (g *guard) judgeTarget(ctx context.Context, u *url.URL) error {
 	return judgeWritten(ctx, u.Hostname(), g.ruleOn(g.resolver()))
 }
 
-// DialPublic connects to addr (host:port) where an address of the host's is on
-// the public internet, judged at the socket as [Guarded]'s dials are, and
-// refuses it with [ErrNotPublic] otherwise. It is the door for a proxy, which
-// carries another program's bytes and so has no client of its own to guard.
-func DialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
-	return publicGuard().dial(ctx, network, addr)
+// DialOffHost connects to addr (host:port) where an address of the host's is on
+// the public internet and not this machine's ([NewOffHostRule]), judged at the
+// socket as [Guarded]'s dials are, and refuses it with [ErrNotPublic] otherwise.
+// It is the door for a proxy, which carries another program's bytes and so has no
+// client of its own to guard.
+func DialOffHost(ctx context.Context, network, addr string) (net.Conn, error) {
+	return offHostGuard().dial(ctx, network, addr)
 }
 
-// publicGuard is the guard [DialPublic] dials through.
-var publicGuard = sync.OnceValue(func() *guard {
-	return newGuard(&net.Dialer{Timeout: guardDialTimeout, KeepAlive: guardKeepAlive}, onNetwork)
+// offHostGuard is the guard [DialOffHost] dials through.
+var offHostGuard = sync.OnceValue(func() *guard {
+	return newGuard(&net.Dialer{Timeout: guardDialTimeout, KeepAlive: guardKeepAlive}, offHost)
 })
 
 // proxyAddr is the address the transport dials for the proxy u, spelled as it

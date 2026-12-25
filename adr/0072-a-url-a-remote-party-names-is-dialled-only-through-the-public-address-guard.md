@@ -7,6 +7,7 @@
   - `internal/httpx.TestTheGuardJudgesTheAddressItConnectsToNotTheName`
   - `internal/httpx.TestTheOperatorsProxyIsDialledAsItselfAndAnAddressItIsAskedForIsJudged`
   - `internal/httpx.TestAnAddressIsJudgedInEverySpelling`
+  - `internal/httpx.TestAnAddressAModelPicksIsNeverThisMachines`
   - `internal/httpx.TestAURLNamingTheProxysAddressDirectlyIsJudged`
   - `internal/httpx.TestAGuardedClientRefusesEverythingWhereTheGuardCannotBeInstalled`
   - `internal/httpx.TestOnlyAnAddressOnThePublicInternetIsPublic`
@@ -56,6 +57,16 @@ again. A caller with an address and no dial (a configured server's address, a
 webhook's deliverability) asks `httpx.Public`, the verdict on a network that
 names no prefix of its own. No other package calls the address predicates the
 rule is built from.
+
+**An address a model picks is held to one thing more: it is not this machine's
+own.** A connection to an address of this machine's interfaces never leaves it, so
+it goes round the firewall in front of the machine; an IPv6 neighbour in the same
+prefix is reached round the router's. The doors for such an address
+(`httpx.GuardedOffHost`, `httpx.DialOffHost`, `httpx.NewOffHostRule`) refuse both,
+and every other caller keeps the plain rule, since a check of the company's own
+site or whether GitHub can deliver here asks about this very address. A public
+address the machine cannot see on its interfaces, a container's host's among them,
+is not known to be its own.
 
 **An address the operator configured is not a remote party's.** An MCP
 server's url, a webhook sink, a self-hosted vendor and a proxy are dialled as
@@ -110,11 +121,12 @@ It does not make a forward proxy safe. A proxy the operator set is dialled as
 itself, for the request the transport sent through it and never by its
 address alone, so a URL naming the proxy on a host sent direct is judged like
 any other. An address written into the URL is judged, in every spelling, before
-the proxy hears of it, and a name is resolved by the proxy alone, so a rebinding answer can still
-reach whatever the proxy reaches. An operator whose proxy reaches internal
-addresses holds the proxy to the same rule.
+the proxy hears of it, and a host that is neither an address nor a name is refused,
+since a proxy may take one for its own machine. A name is resolved by the proxy
+alone, so a rebinding answer can still reach whatever the proxy reaches. An
+operator whose proxy reaches internal addresses holds the proxy to the same rule.
 
-It does not judge a host name a browser treats as this machine (`localhost`,
-`*.localhost`) except through what it resolves to: whether a configured
-address names this host is a question several packages ask for reasons of
-their own, and it is not this rule.
+It judges a host name a browser treats as this machine (`localhost`,
+`*.localhost`) by what it resolves to, and refuses it outright only where a proxy
+would be asked for it. Whether a configured address names this host is a question
+several packages ask for reasons of their own, and it is not this rule.

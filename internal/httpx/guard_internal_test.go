@@ -136,25 +136,89 @@ func TestTheOperatorsProxyIsDialledAsItselfAndAnAddressItIsAskedForIsJudged(t *t
 	}
 }
 
-// AN ADDRESS A PROXY IS ASKED FOR IS JUDGED IN EVERY SPELLING, and a name that
-// only begins with digits is a name.
+// AN ADDRESS A PROXY IS ASKED FOR IS JUDGED IN EVERY SPELLING, a name that only
+// begins with digits is a name, and what is neither is refused.
 //
-// Mutation: judge what netip reads alone, or read a host as it was written.
+// Mutation: judge what netip reads alone, read a host as it was written, or let
+// one that cannot be converted, or holds what no name does, pass for a name.
 func TestAnAddressIsJudgedInEverySpelling(t *testing.T) {
 	t.Parallel()
 	rule := NewRule(answering())
 	for _, host := range []string{"127.0.0.1", "127.1", "127.0.1", "2130706433", "017700000001", "0177.0.0.1", "0x7f000001",
 		"0X7F.0.0.1", "0x7f.1", "127.0.0.0x", "127.0.0.1.", "127.1.", "2130706433.", "::1", "::ffff:127.0.0.1",
-		"１２７.０.０.１", "127。0。0。1", "１２７.1"} {
+		"１２７.０.０.１", "127。0。0。1", "１２７.1", "localhost", "LocalHost.", "box.localhost", ".", "", "*", "a*b",
+		"127.0.0.1\u200d", "127.0.0\u20241", "127.0.0.1 ", "a b.example.com", "example.com/x", "xn--a.example.com\u200d"} {
 		if err := rule.JudgeWritten(t.Context(), host); !errors.Is(err, ErrNotPublic) {
 			t.Errorf("%s was judged %v, want ErrNotPublic", host, err)
 		}
 	}
 	for _, host := range []string{"1password.com", "3.example.com", "127.0.0.1.example.com", "0x7f.example.com", "example.com.",
-		"0xample", "1e100.net", "bücher.example", "a_b.example.com", "8.8.8.8", "8.8.8.8."} {
+		"0xample", "localhost.example.com", "1e100.net", "bücher.example", "a_b.example.com", "bücc_her.example", "BÜCHER.example", "8.8.8.8", "8.8.8.8."} {
 		if err := rule.JudgeWritten(t.Context(), host); err != nil {
 			t.Errorf("%s was refused: %v", host, err)
 		}
+	}
+}
+
+// AN ADDRESS A MODEL PICKS IS NEVER THIS MACHINE'S: one of its interfaces' own is
+// refused though it is public, and an IPv6 neighbour with it, while an IPv4
+// neighbour is a stranger. A caller that asks about the machine's own address
+// ([Rule], [Guarded]) is answered as before, and a machine whose addresses cannot
+// be listed is judged by none.
+//
+// NOT PARALLEL: it stands addresses in for this machine's, which has no public one.
+//
+// Mutation: build either door on [NewRule], or keep the prefix of an IPv4 address.
+func TestAnAddressAModelPicksIsNeverThisMachines(t *testing.T) { //nolint:paralleltest // it stands in for the machine's addresses
+	held := func(cidr string) net.Addr {
+		ip, on, err := net.ParseCIDR(cidr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &net.IPNet{IP: ip, Mask: on.Mask}
+	}
+	defer func(real func() ([]net.Addr, error)) { interfaceAddrs = real }(interfaceAddrs)
+	interfaceAddrs = func() ([]net.Addr, error) {
+		return []net.Addr{held("127.0.0.1/8"), held("8.8.8.8/20"), held("2606:4700:1:2::5/64"), &net.UnixAddr{Name: "x"}}, nil
+	}
+	for address, away := range map[string]bool{"8.8.8.8": false, "::ffff:8.8.8.8": false, "2606:4700:1:2::5": false,
+		"2606:4700:1:2::9": false, "8.8.8.9": true, "2606:4700:1:3::5": true} {
+		ip := netip.MustParseAddr(address)
+		ok, err := NewOffHostRule(answering()).Public(t.Context(), ip)
+		if ok != away || !away && !errors.Is(err, ErrNotPublic) || away && err != nil {
+			t.Errorf("%s may be picked: %t (%v), want %t", address, ok, err, away)
+		}
+		if ok, err := NewRule(answering()).Public(t.Context(), ip); !ok || err != nil {
+			t.Errorf("%s is public: %t (%v), want true", address, ok, err)
+		}
+	}
+	if err := NewOffHostRule(answering()).JudgeWritten(t.Context(), "8.8.8.8."); !errors.Is(err, ErrNotPublic) {
+		t.Errorf("a proxy would be asked for this machine: %v", err)
+	}
+	if _, err := DialOffHost(t.Context(), "tcp", "8.8.8.8:80"); !errors.Is(err, ErrNotPublic) {
+		t.Errorf("a dial of this machine's own address: %v, want it refused", err)
+	}
+	if res, err := GuardedOffHost(time.Second).Get("http://8.8.8.8/"); !errors.Is(err, ErrNotPublic) {
+		if err == nil {
+			_ = res.Body.Close()
+		}
+		t.Errorf("a request for this machine's own address: %v, want it refused", err)
+	}
+
+	unlisted := errors.New("no netlink")
+	interfaceAddrs = func() ([]net.Addr, error) { return nil, unlisted }
+	if ok, err := NewOffHostRule(answering()).Public(t.Context(), netip.MustParseAddr("8.8.8.9")); ok ||
+		!errors.Is(err, unlisted) || errors.Is(err, ErrNotPublic) {
+		t.Errorf("judged %t (%v) with this machine's addresses unlisted, want the failure", ok, err)
+	}
+}
+
+// THIS MACHINE'S ADDRESSES ARE ITS INTERFACES': loopback is among them on any.
+func TestAMachinesOwnBlocksAreItsInterfaces(t *testing.T) {
+	t.Parallel()
+	own, err := ownBlocks()
+	if err != nil || !inAny(own, netip.MustParseAddr("127.0.0.1")) {
+		t.Errorf("this machine holds %v (%v), want 127.0.0.1 among them", own, err)
 	}
 }
 
