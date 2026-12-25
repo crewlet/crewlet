@@ -788,20 +788,26 @@ func (e *Engine) providerRefusing(ctx context.Context, c *Company, handle string
 		limit, true
 }
 
-// collectedRefusal is what a launch's completion is refused for once its
-// job is collected, before its turn runs: a usage limit every model its review
-// could take already reported ([Engine.providerRefusing],
-// [sandbox.ResumeCompletion]), on which the seat is parked at once
-// ([Engine.parkOnLimit]). The coordinator holds the job until the refusal's
-// instant ([sandbox.Coordinator.OnCompleted]), then the park refuses it at the
-// turn gate. After the collection, never at the gate: the claim collects the
-// finished job first (charged, box paused, run recorded), else every seat on a
-// shared plan left later completions uncollected with boxes awake at every poll
-// and seats unparked, in no probe. A seat a person stopped is refused nothing
-// ([Engine.seatCannotRun]).
+// collectedRefusal is what a launch's completion is refused for once its job is
+// collected, before its turn runs: a pause for a failure that will repeat, written
+// since the gate let the completion in ([Engine.failurePauseRefusal]), or a usage
+// limit every model its review could take already reported
+// ([Engine.providerRefusing], [sandbox.ResumeCompletion]), on which the seat is
+// parked at once ([Engine.parkOnLimit]) and the coordinator holds the job until its
+// instant ([sandbox.Coordinator.OnCompleted]). A limit after the collection, never
+// at the gate: the claim collects the finished job first (charged, box paused, run
+// recorded), else every seat on a shared plan left later completions uncollected
+// with boxes awake at every poll and seats unparked, in no probe. A seat a person
+// stopped is refused nothing ([Engine.seatCannotRun]).
 func (e *Engine) collectedRefusal(ctx context.Context, c *Company, handle string) (sandbox.Refusal, bool) {
 	if e.seatStopping(handle) {
 		return sandbox.Refusal{}, false
+	}
+	// THE PAUSE AGAIN, now that the claim is won: the attempt that pauses the seat has
+	// it in this node's copy before it gives its claim back ([Engine.keepOwnPause]), so
+	// a copy of the completion that passed the gate before then reads it here.
+	if refusal, held := e.failurePauseRefusal(handle); held {
+		return refusal, true
 	}
 	refusal, limit, limited := e.providerRefusing(ctx, c, handle, sandbox.ResumeCompletion)
 	if !limited {
