@@ -444,12 +444,18 @@ func (a *attachment) fetch(n int, wait time.Duration, take func(mail)) (bool, er
 		a.spacedFrom, a.spacedMarked = a.cons.asked(), true
 	}
 	a.spacedMu.Unlock()
-	msgs, answered, err := a.cons.take(a.fetching, n, wait)
+	return a.readFrom(a.cons, n, wait, take)
+}
+
+// readFrom is one read of box, waiting up to wait, that hands each message to take and
+// then looks after what box should have handed out.
+func (a *attachment) readFrom(box mailbox, n int, wait time.Duration, take func(mail)) (bool, error) {
+	msgs, answered, err := box.take(a.fetching, n, wait)
 	for _, msg := range msgs {
 		take(msg)
 	}
-	a.repeatLost(a.cons)
-	a.awaitLost(a.cons)
+	a.repeatLost(box)
+	a.awaitLost(box)
 	return answered, err
 }
 
@@ -988,12 +994,7 @@ func (a *attachment) readNow(read drainRead, box mailbox, n int, take func(mail)
 			return err
 		}
 	}
-	msgs, _, err := box.take(a.fetching, n, 0)
-	for _, msg := range msgs {
-		take(msg)
-	}
-	a.repeatLost(box)
-	a.awaitLost(box)
+	_, err := a.readFrom(box, n, 0, take)
 	return err
 }
 
@@ -1370,7 +1371,7 @@ func (a *attachment) giveBack(ctx context.Context, msg mail, ev *events.Event,
 			a.log.Warn("nak_failed", "error", err.Error())
 		}
 		a.spacedMu.Lock()
-		a.awaitLocked(msg, 0)
+		a.awaitLocked(msg, 0, sharedWait{})
 		a.spacedMu.Unlock()
 		return false
 	}
@@ -1442,7 +1443,11 @@ func (a *attachment) sendSpacedLocked() {
 		if err := r.msg.NakWithDelay(delay); err != nil {
 			a.log.Warn("nak_failed", "error", err.Error())
 		}
-		a.awaitLocked(r.msg, delay)
+		var wait sharedWait
+		if r.key != "" {
+			wait = sharedWait{key: r.key, due: a.waits[r.key].due}
+		}
+		a.awaitLocked(r.msg, delay, wait)
 	}
 	a.spaced, a.spacedMarked = nil, false
 }
@@ -1619,7 +1624,7 @@ func (a *attachment) keepFailed(ctx context.Context, msg mail, md *jetstream.Msg
 	if nakErr := msg.NakWithDelay(delay); nakErr != nil {
 		a.log.Warn("nak_failed", "error", nakErr.Error())
 	}
-	a.awaitLocked(msg, delay)
+	a.awaitLocked(msg, delay, sharedWait{})
 }
 
 // letterOf is the identity a subscription's dead letter of the delivery md
