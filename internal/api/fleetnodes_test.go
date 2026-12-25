@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -84,6 +85,8 @@ func TestAnOrderReachesTheEngineAsItWasAsked(t *testing.T) {
 			engine.NodeOrder{Op: engine.NodeDrain, Force: true, By: by}},
 		"/fleet/start/node-b?confirm=node-b&mode=normal": {"node-b",
 			engine.NodeOrder{Op: engine.NodeStart, Mode: statelog.ModeNormal, By: by}},
+		"/fleet/stop/node-b?confirm=node-b&now=true&force=true": {"node-b",
+			engine.NodeOrder{Op: engine.NodeStop, Now: true, Force: true, By: by}},
 	} {
 		seam.orders = nil
 		status, body := removeBroker(t, a, path)
@@ -124,6 +127,11 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 			http.StatusConflict, "nodes_away", "node-c is restarting", types.AuditRefused, "nodes_away"},
 		{&engine.BrokerNeedsNode{Node: "node-b", Down: []string{"node-c"}},
 			http.StatusConflict, "node_needed", `"node-c" isn't running`, types.AuditRefused, "node_needed"},
+		{&engine.BrokerNeedsNode{Node: "node-b", FewCopies: 2}, http.StatusConflict, "node_needed",
+			"2 streams have too few copies to go on without node-b", types.AuditRefused, "node_needed"},
+		{&engine.RolesNeedNode{Node: "node-b", Roles: []placement.NodeRole{placement.RoleWorkers}},
+			http.StatusConflict, "node_needed", `o other node that takes work has the role "workers"`, types.AuditRefused,
+			"node_needed"},
 		{&engine.WouldNotStart{Node: "node-b", Reason: "no such key"}, http.StatusConflict, "node_would_not_start",
 			"node-b wouldn't start again: no such key", types.AuditRefused, "node_would_not_start"},
 		{wrapped(engine.ErrInvalidNodeOrder), http.StatusBadRequest, "node_order_invalid", "why",
@@ -136,6 +144,9 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 		{wrapped(engine.ErrNodeRunning), http.StatusConflict, "node_running", "why", types.AuditRefused, "node_running"},
 		{wrapped(engine.ErrNodeDrained), http.StatusConflict, "node_drained", "why", types.AuditRefused, "node_drained"},
 		{wrapped(engine.ErrNodeStopping), http.StatusConflict, "node_stopping", "why", types.AuditRefused, "node_stopping"},
+		{wrapped(engine.ErrNodeStopped), http.StatusConflict, "node_stopped", "why", types.AuditRefused, "node_stopped"},
+		{wrapped(engine.ErrNodeKeptRunning), http.StatusConflict, "node_kept_running", "why",
+			types.AuditRefused, "node_kept_running"},
 		{wrapped(engine.ErrNodeRestarted), http.StatusConflict, "node_restarted", "why",
 			types.AuditRefused, "node_restarted"},
 		{wrapped(engine.ErrNodeUndecided), http.StatusServiceUnavailable, "node_undecided", "why",
@@ -184,6 +195,31 @@ func TestEveryRefusalOfAnOrderIsAnsweredAndRecordedAsItIs(t *testing.T) {
 			Remote: "192.0.2.1", Outcome: tc.outcome, Refusal: tc.refusal})
 		if got, ok := audit.records[0].(*types.NodeOrdered); !ok || *got != want {
 			t.Errorf("%v is recorded as %+v, want %+v", tc.err, audit.records[0], want)
+		}
+	}
+}
+
+// A PERSON IS TOLD TO WAIT ONLY FOR WHAT PASSES: a member that catches up, a node that comes back.
+// Too few copies stay too few, and a role that nobody else has stays so, until somebody changes it.
+//
+// Mutation: answer every node that is needed alike.
+func TestAPersonIsToldToWaitOnlyForWhatPasses(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		err    error
+		passes bool
+	}{
+		{&engine.OthersAway{Nodes: []coord.NodeAway{{Node: "node-c", Reason: coord.AwayRestart}}}, true},
+		{&engine.BrokerNeedsNode{Node: "node-b", Behind: []string{"node-c"}, Streams: 1}, true},
+		{&engine.BrokerNeedsNode{Node: "node-b", FewMembers: true}, false},
+		{&engine.BrokerNeedsNode{Node: "node-b", Down: []string{"node-c"}, FewCopies: 1}, false},
+		{&engine.RolesNeedNode{Node: "node-b", Alone: true}, false},
+		{&engine.WouldNotStart{Node: "node-b", Reason: "no such key"}, false},
+	} {
+		refusal, known := api.RenderNodeRefusal(tc.err)
+		hint, _ := refusal.Fields["hint"].(string)
+		if !known || hint == "" || strings.Contains(hint, "wait for it") != tc.passes {
+			t.Errorf("%v: somebody is told %q, want told to wait for it: %t", tc.err, hint, tc.passes)
 		}
 	}
 }

@@ -40,6 +40,7 @@ import (
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
@@ -845,9 +846,11 @@ type Engine struct {
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
-	// hasParent is [Options.HasParent], and checkStart [Options.CheckStart].
+	// hasParent is [Options.HasParent], checkStart [Options.CheckStart], and goesDown
+	// [Options.GoesDown].
 	hasParent  bool
 	checkStart func(context.Context) error
+	goesDown   func(stays *engineparent.Stopped)
 
 	// stopEstate withdraws this data node as an estate server, nil where it
 	// serves none ([Engine.serveEstate]).
@@ -1432,6 +1435,12 @@ type Options struct {
 	// judged by it. Nil is a node nothing starts again, and holds no order up.
 	CheckStart func(context.Context) error
 
+	// GoesDown is told what is to become of the node each time it takes an order to go down:
+	// nil where it is to be started again, and who stopped it where it is to stay down until
+	// somebody has it started. AS THE ORDER IS TAKEN, before [Engine.DownAsked] is closed or
+	// though it was long ago: however this process ends from there, that is what somebody asked.
+	GoesDown func(stays *engineparent.Stopped)
+
 	// Recovered is called once from New between the two halves of a boot, on
 	// every boot that gets that far. Nil calls nothing.
 	//
@@ -2006,6 +2015,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryNudge: make(chan struct{}, 1),
 	}
 	e.nextStart, e.hasParent, e.checkStart = opts.NextStart, opts.HasParent, opts.CheckStart
+	e.goesDown = opts.GoesDown
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
 	e.ledger.OnRunning(e.statusRowsMoved)

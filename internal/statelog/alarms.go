@@ -2314,8 +2314,8 @@ var table = []rule{
 			"the object store holding the box (its endpoint, its credentials, the network between), the executor log or the coordination store, a registry a setup " +
 			"step downloads from, a node a rolling upgrade has yet to reach, or the node keeping the box. Where that " +
 			"node runs and doesn't answer, check the network between the two and restart it; where its engine doesn't " +
-			"start, its log says why. Stopped for good, or evicted (`crewlet retention evict`), it is waited for no " +
-			"longer and the turn starts in a new box. The node looks again every five " +
+			"start, its log says why. Stopped (`crewlet fleet stop`), or evicted (`crewlet retention evict`), it is " +
+			"waited for no longer and the turn starts in a new box. The node looks again every five " +
 			"minutes at most, spending no delivery, and the turn runs once all of it answers. The " +
 			"wait ends once the box is almost seven days old. See docs/concepts/code-sandbox.md, A restore that fails " +
 			"keeps the sealed box.",

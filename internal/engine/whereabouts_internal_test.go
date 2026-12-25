@@ -36,6 +36,13 @@ func isAway(node string, state coord.AwayState) coord.NodeAway {
 	return n
 }
 
+// isStopped is what stands in for node's engine says of it, which ada had stopped.
+func isStopped(node string) coord.NodeAway {
+	n := stoppedEntry(node, node+":stand-in", *whoStopped(ordered(node, "1", coord.AwayStop)))
+	n.Until = clockHere().DeadlineIn(time.Hour)
+	return n
+}
+
 // recordsAway is a fleet's store whose record of the nodes away holds entries.
 func recordsAway(ctx context.Context, t *testing.T, entries ...coord.NodeAway) *coordmem.Fleet {
 	t.Helper()
@@ -57,11 +64,13 @@ func writesAway(ctx context.Context, t *testing.T, record coord.NodesAwayRecords
 
 // WHAT RUNS A NODE'S ENGINE IS WHAT ITS LEASE NAMES, AND THE RECORD WHERE IT HOLDS NONE: a node
 // that drains or was drained takes no work and runs on, with the boxes it launched. One that is
-// down, starts or can't run its engine doesn't, and an entry nobody renews any more says nothing.
-// Nor does the lease of a process that was killed, once the record names the one after it.
+// down, was stopped, starts or can't run its engine doesn't, and an entry nobody renews any more
+// says nothing. Nor does the lease of a process that was killed, once the record names the one
+// after it.
 //
 // Mutation: go by the lease alone, by any entry on the record, or by the entry that the lease's own
-// process left there; take a state this build doesn't know for an engine that is down.
+// process left there; take a state this build doesn't know for an engine that is down, or what
+// stands in for one that was stopped for the engine.
 func TestWhatRunsANodeIsWhatItsLeaseOrTheRecordNames(t *testing.T) {
 	t.Parallel()
 	lapsed := isAway("node-a", coord.AwayDrained)
@@ -79,6 +88,8 @@ func TestWhatRunsANodeIsWhatItsLeaseOrTheRecordNames(t *testing.T) {
 		"it is down":                                  {away: []coord.NodeAway{isAway("node-a", coord.AwayGone)}},
 		"it starts":                                   {away: []coord.NodeAway{isAway("node-a", coord.AwayStarting)}},
 		"its engine can't run":                        {away: []coord.NodeAway{isAway("node-a", coord.AwayFailed)}},
+		"it was stopped":                              {away: []coord.NodeAway{isStopped("node-a")}},
+		"it was stopped and runs again":               {holds: "node-a:1", away: []coord.NodeAway{isStopped("node-a")}, runs: "node-a:1"},
 		"it does what a later build knows":            {away: []coord.NodeAway{isAway("node-a", "resting")}, runs: "node-a:1"},
 		"it stopped renewing its entry":               {away: []coord.NodeAway{lapsed}},
 		"another node drains":                         {away: []coord.NodeAway{isAway("node-c", coord.AwayDrained)}},
@@ -112,20 +123,26 @@ func TestWhatRunsANodeIsWhatItsLeaseOrTheRecordNames(t *testing.T) {
 
 // AN EVICTION IS JUDGED, AND THE RETENTION REPORT SAYS, WHERE A NODE IS BY BOTH RECORDS: one that is
 // only away is said to do what it does, and one at work is live where it has a copy of the logs. A
-// killed process's lease says nothing beside the entry of the one after it.
+// killed process's lease says nothing beside the entry of the one after it. ONE THAT WAS STOPPED IS
+// GONE to an eviction, and the report says why, for as long as the record does.
 //
 // Mutation: go by the lease alone, or let it have the last word; count the lease of a node without
-// data, or an entry that lapsed.
+// data, or an entry that lapsed; hold the eviction of a stopped node up, or have the report call
+// one that nothing answers for gone.
 func TestANodeIsSeenByItsLeaseOrTheRecord(t *testing.T) {
 	t.Parallel()
 	lapsed := isAway("node-a", coord.AwayDrained)
 	lapsed.Until = clockHere().DeadlineIn(-time.Hour)
 	drained := isAway("node-a", coord.AwayDrained)
 	drained.Reason = coord.AwayDrain
+	unanswered := isStopped("node-a")
+	unanswered.Until = lapsed.Until
 	for name, tc := range map[string]struct {
 		holds, roles string
 		away         []coord.NodeAway
 		seen         statelog.NodeSeen
+		// stopped is whether the report alone says of it that it is.
+		stopped bool
 	}{
 		"it takes work":                     {holds: "node-a:1", roles: "data", seen: statelog.NodeSeen{Live: true}},
 		"it takes work and holds no log":    {holds: "node-a:1", roles: "seats"},
@@ -137,6 +154,9 @@ func TestANodeIsSeenByItsLeaseOrTheRecord(t *testing.T) {
 		"it is back, its entry not off yet": {holds: "node-a:1", roles: "data", away: []coord.NodeAway{isAway("node-a", coord.AwayStarting)}, seen: statelog.NodeSeen{Live: true}},
 		"it stopped renewing its entry":     {away: []coord.NodeAway{lapsed}},
 		"another node drains":               {away: []coord.NodeAway{isAway("node-c", coord.AwayDrained)}},
+		"it was stopped":                    {away: []coord.NodeAway{isStopped("node-a")}, stopped: true},
+		"and nothing answers for it":        {away: []coord.NodeAway{unanswered}, stopped: true},
+		"it was stopped and runs again":     {holds: "node-a:1", roles: "data", away: []coord.NodeAway{unanswered}, seen: statelog.NodeSeen{Live: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -159,8 +179,12 @@ func TestANodeIsSeenByItsLeaseOrTheRecord(t *testing.T) {
 			if n, is := all.entries()["node-a"]; is {
 				said = statelog.NodeSeen{Away: awayAs(n)}
 			}
-			if said != tc.seen {
-				t.Errorf("the report says %+v, want %+v", said, tc.seen)
+			want := tc.seen
+			if tc.stopped {
+				want.Away = "is stopped"
+			}
+			if said != want {
+				t.Errorf("the report says %+v, want %+v", said, want)
 			}
 		})
 	}
@@ -180,7 +204,11 @@ func TestANodeThatMovesAsItIsLookedForIsFound(t *testing.T) {
 			away, err := f.record.NodesAway(t.Context())
 			away.Nodes = nil
 			for _, s := range state {
-				away.Nodes = append(away.Nodes, isAway("node-a", s))
+				entry := isAway("node-a", s)
+				if s == coord.AwayStopped {
+					entry = isStopped("node-a")
+				}
+				away.Nodes = append(away.Nodes, entry)
 			}
 			if _, landed, setErr := f.record.SetNodesAway(t.Context(), away); err != nil || setErr != nil || !landed {
 				t.Fatal(landed, err, setErr)
@@ -206,8 +234,12 @@ func TestANodeThatMovesAsItIsLookedForIsFound(t *testing.T) {
 	}{
 		"it goes": {before: []func(*testing.T, *lookedInto){takesUp("node-a:1")},
 			steps: []func(*testing.T, *lookedInto){says(coord.AwayDraining), givesUp}, runs: []string{"node-a:1"}},
-		"it was drained, and is stopped": {before: []func(*testing.T, *lookedInto){says(coord.AwayDrained)},
+		"it was drained, and is stopped by its machine": {before: []func(*testing.T, *lookedInto){says(coord.AwayDrained)},
 			steps: []func(*testing.T, *lookedInto){says()}, runs: []string{"node-a:1", ""}},
+		"somebody stops it": {before: []func(*testing.T, *lookedInto){takesUp("node-a:1")},
+			steps: []func(*testing.T, *lookedInto){says(coord.AwayDraining), givesUp, says(coord.AwayStopped)}, runs: []string{"node-a:1", ""}},
+		"it was stopped, and is started": {before: []func(*testing.T, *lookedInto){says(coord.AwayStopped)},
+			steps: []func(*testing.T, *lookedInto){says(coord.AwayStarting), takesUp("node-a:1"), says()}, runs: []string{"", "node-a:1"}},
 		"it comes back": {before: []func(*testing.T, *lookedInto){says(coord.AwayStarting)},
 			steps: []func(*testing.T, *lookedInto){takesUp("node-a:1"), says()}, runs: []string{"", "node-a:1"}},
 		"it comes back after it was killed": {before: []func(*testing.T, *lookedInto){takesUp("node-a:0"), says(coord.AwayStarting)},
@@ -220,7 +252,13 @@ func TestANodeThatMovesAsItIsLookedForIsFound(t *testing.T) {
 					"alone": func(e *Engine) (whereabouts, error) { return e.whereIs(t.Context(), "node-a") },
 					"with all the others": func(e *Engine) (whereabouts, error) {
 						all, err := e.whereAll(t.Context())
-						return all.nodes["node-a"], err
+						at, runs := all.nodes["node-a"]
+						_, stopped := all.stopped["node-a"]
+						if last, _ := all.away.Of("node-a"); at.held == nil && (runs || !stopped) && last.State == coord.AwayStopped {
+							t.Errorf("its steps after %v reads, the node is among those that run (%v) or not among the stopped "+
+								"ones, though the record read last says that it is stopped", after, runs)
+						}
+						return at, err
 					},
 				} {
 					f := &lookedInto{leases: coordmem.New(), record: coordmem.NewFleet()}

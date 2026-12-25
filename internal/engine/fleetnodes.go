@@ -118,9 +118,10 @@ type nodeReply struct {
 	Code   nodeOrderCode `json:"code,omitempty"`
 	Detail string        `json:"detail,omitempty"`
 
-	// Others, Needs and Fails are who and what a refusal names.
+	// Others, Needs, Roles and Fails are who and what a refusal names.
 	Others []coord.NodeAway `json:"others,omitempty"`
 	Needs  *BrokerNeedsNode `json:"needs,omitempty"`
+	Roles  *RolesNeedNode   `json:"roles,omitempty"`
 	Fails  *WouldNotStart   `json:"fails,omitempty"`
 }
 
@@ -137,6 +138,8 @@ const (
 	nodeCodeRunning       nodeOrderCode = "running"
 	nodeCodeDrained       nodeOrderCode = "drained"
 	nodeCodeStopping      nodeOrderCode = "stopping"
+	nodeCodeStopped       nodeOrderCode = "stopped"
+	nodeCodeKeptRunning   nodeOrderCode = "kept_running"
 	nodeCodeOthersAway    nodeOrderCode = "others_away"
 	nodeCodeNeeded        nodeOrderCode = "needed"
 	nodeCodeWouldNotStart nodeOrderCode = "would_not_start"
@@ -159,6 +162,8 @@ var nodeOrderRefusals = map[nodeOrderCode]error{
 	nodeCodeRunning:        ErrNodeRunning,
 	nodeCodeDrained:        ErrNodeDrained,
 	nodeCodeStopping:       ErrNodeStopping,
+	nodeCodeStopped:        ErrNodeStopped,
+	nodeCodeKeptRunning:    ErrNodeKeptRunning,
 	nodeCodeUndecided:      ErrNodeUndecided,
 	nodeCodeAnotherProcess: ErrNodeRestarted,
 	nodeCodeUntaken:        ErrNodeNotAsked,
@@ -181,26 +186,20 @@ var (
 	ErrNodeUnanswered = errors.New("engine: the node was told and gave no answer")
 )
 
-// nodeRestarts is an order for a node that is down for a restart, with what the record has of it.
-type nodeRestarts struct{ entry coord.NodeAway }
-
-func (n *nodeRestarts) Error() string {
-	return fmt.Sprintf("%v: %s restarts, and is down now", ErrNodeNotRunning, n.entry.Node)
-}
-
-func (n *nodeRestarts) Unwrap() error { return ErrNodeNotRunning }
-
 // nodeReplyFor is the reply that says err.
 func nodeReplyFor(err error) nodeReply {
 	reply := nodeReply{Code: nodeCodeFailed, Detail: err.Error()}
 	var away *OthersAway
 	var needs *BrokerNeedsNode
+	var roles *RolesNeedNode
 	var fails *WouldNotStart
 	switch {
 	case errors.As(err, &away):
 		reply.Code, reply.Others = nodeCodeOthersAway, away.Nodes
 	case errors.As(err, &needs):
 		reply.Code, reply.Needs = nodeCodeNeeded, needs
+	case errors.As(err, &roles):
+		reply.Code, reply.Roles = nodeCodeNeeded, roles
 	case errors.As(err, &fails):
 		reply.Code, reply.Fails = nodeCodeWouldNotStart, fails
 	default:
@@ -224,6 +223,8 @@ func (r nodeReply) result() (coord.NodeAway, error) {
 		return coord.NodeAway{}, &OthersAway{Nodes: r.Others}
 	case r.Code == nodeCodeNeeded && r.Needs != nil:
 		return coord.NodeAway{}, r.Needs
+	case r.Code == nodeCodeNeeded && r.Roles != nil:
+		return coord.NodeAway{}, r.Roles
 	case r.Code == nodeCodeWouldNotStart && r.Fails != nil:
 		return coord.NodeAway{}, r.Fails
 	case known && r.Detail == refusal.Error(): // Which is all that it says.
@@ -235,7 +236,7 @@ func (r nodeReply) result() (coord.NodeAway, error) {
 }
 
 // nodeOrderDesk takes the orders the fleet passes to one process of a node: the engine that
-// runs it, or what stands in for one that failed (downnode.go).
+// runs it, or what stands in for one that is down (downnode.go).
 type nodeOrderDesk struct {
 	node, process string
 	wire          *nodeOrderWire
@@ -367,7 +368,8 @@ type AwayNode struct {
 	// Failed is what keeps its engine from running, absent where nothing is known to.
 	Failed *AwayFailure `json:"failed,omitempty"`
 
-	// Overdue is a node that was to be back by now. It holds nobody up any longer.
+	// Overdue is a node that was to be back by now, which holds nobody up any longer, or a
+	// stopped one that nobody answers for: starting it is up to its machine.
 	Overdue bool `json:"overdue"`
 }
 
@@ -446,26 +448,46 @@ func (f *FleetNodes) order(ctx context.Context, node string, order NodeOrder) (c
 	}
 	ctx, cancel := context.WithTimeout(ctx, NodeOrderWait())
 	defer cancel()
-	process, err := f.answering(ctx, node)
-	if down, is := errors.AsType[*nodeRestarts](err); is && order.Op == NodeStart && order.Mode == "" {
-		return down.entry, nil // It does so already.
+	at, err := f.e.whereIs(ctx, node)
+	if err != nil {
+		return coord.NodeAway{}, fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
 	}
+	if says := at.doesAlready(order); says != nil {
+		return *says, nil
+	}
+	process, err := at.answering(node, f.e.FleetTime())
 	if err != nil {
 		return coord.NodeAway{}, err
 	}
 	return f.ask(ctx, node, process, order)
 }
 
-// answering is the process that answers for node now: the one its presence names, or for a
-// node that starts, drains or whose engine failed, the one on the record.
-func (f *FleetNodes) answering(ctx context.Context, node string) (string, error) {
-	at, err := f.e.whereIs(ctx, node)
-	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrNodeNotAsked, err)
+// doesAlready is what the node says of itself where it does what order says and has nobody left
+// to tell, and nil for any other.
+func (w whereabouts) doesAlready(order NodeOrder) *coord.NodeAway {
+	switch n := w.entry(); {
+	case order.Op == NodeStop:
+		return w.stopped
+	case order.Op == NodeStart && order.Mode == "" && n != nil && n.State == coord.AwayGone && n.Failed == nil:
+		return n
 	}
-	switch n := at.entry(); {
-	case n == nil && at.held != nil:
-		return at.held.Owner, nil
+	return nil
+}
+
+// answering is the process that answers for node now: the one its presence names, or for a
+// node that starts, drains, was stopped or whose engine failed, the one on the record.
+func (w whereabouts) answering(node string, now fleettime.Clock) (process string, err error) {
+	n := w.entry()
+	switch {
+	case w.stopped != nil && !w.stopped.Standing(now):
+		return "", fmt.Errorf("%w: %s is stopped, and nothing there answers any longer: start its service, "+
+			"or its machine", ErrNodeNotRunning, node)
+	case w.stopped != nil && w.stopped.Boot == "":
+		return "", fmt.Errorf("%w (%s: its engine has only just ended)", ErrNodeStopping, node)
+	case w.stopped != nil:
+		return w.stopped.Boot, nil
+	case n == nil && w.held != nil:
+		return w.held.Owner, nil
 	case n == nil:
 		return "", fmt.Errorf("%w: %s", ErrNodeNotRunning, node)
 	case n.State != coord.AwayGone:
@@ -473,9 +495,8 @@ func (f *FleetNodes) answering(ctx context.Context, node string) (string, error)
 	case n.Failed != nil:
 		return "", fmt.Errorf("%w: the engine of %s failed, and what runs that node starts it again",
 			ErrNodeNotRunning, node)
-	default:
-		return "", &nodeRestarts{entry: *n}
 	}
+	return "", fmt.Errorf("%w: %s restarts, and is down now", ErrNodeNotRunning, node)
 }
 
 // ask passes order to process, which answers for node, and reads its answer within ctx.

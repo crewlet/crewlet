@@ -26,51 +26,80 @@ type EngineFailed struct {
 	NextTry time.Time `json:"next_try"`
 }
 
-// DownNode is the node whose engine can't run, as its own address has it do what an
+// EngineStopped is a node's engine that somebody stopped, beside [StatusEngineStopped]: since
+// when. NEVER WHO, for the same reason.
+type EngineStopped struct {
+	Since time.Time `json:"since"`
+}
+
+// DownNode is the node whose engine is down, as its own address has it do what an
 // administrator orders: see [engine.DownNode].
 type DownNode interface {
 	Order(ctx context.Context, order engine.NodeOrder) (engine.AwayNode, error)
-	// StartAsked is closed once it was told to start its engine, whoever told it.
-	StartAsked() <-chan struct{}
+	// Asked is closed once it was told to start its engine, or to start none any more, whoever
+	// told it, and Stays is who has it start none.
+	Asked() <-chan struct{}
+	Stays() *engineparent.Stopped
 }
 
-// failedEngine is the engine a [Boot] stands in for.
-type failedEngine struct {
-	EngineFailed
-	// version is the release that failed, not this process's own, which may be the one
-	// before it.
-	version string
-	// why is its error, told to admins alone. They may have the next engine started as well,
-	// which node does.
-	why    string
+// standIn is what a [Boot] knows of the engine it stands in for.
+type standIn struct {
+	node DownNode
+	// failed is the last engine's failure, nil for one that was stopped.
+	failed *engineFailure
+	// admins may read why it is down, and have the next engine started, which node does.
 	admins auth.NodeAdmins
-	node   DownNode
 }
 
-// NewStandIn is the boot surface of node, whose engine can't run, until the next is started
-// (ADR-3451): failed is the last that did.
-func NewStandIn(bootstrap *config.Bootstrap, nodeID string, failed engineparent.Waiting, node DownNode) (*Boot, error) {
-	return newBoot(bootstrap, nodeID, &failedEngine{
-		EngineFailed: EngineFailed{Tries: failed.Tries, Since: failed.Since.UTC(), NextTry: failed.Next.UTC()},
-		version:      cmp.Or(failed.Version, version.String()),
-		why:          failed.Error,
-		admins:       auth.NodeAdminsOf(bootstrap),
-		node:         node,
-	})
+// NewStandIn is the boot surface of node, whose engine is down as told says, until the next is
+// started (ADR-3451, ADR-3625).
+func NewStandIn(bootstrap *config.Bootstrap, nodeID string, told engineparent.Waiting, node DownNode) (*Boot, error) {
+	in := &standIn{node: node, admins: auth.NodeAdminsOf(bootstrap)}
+	if told.Stopped == nil {
+		in.failed = &engineFailure{
+			EngineFailed: EngineFailed{Tries: told.Tries, Since: told.Since.UTC(), NextTry: told.Next.UTC()},
+			version:      cmp.Or(told.Version, version.String()),
+			why:          told.Error,
+		}
+	}
+	return newBoot(bootstrap, nodeID, in)
 }
 
-// failing is the engine this stands in for, nil on a node whose engine starts: what the last
-// one failed at may be over once somebody has the next started.
-func (b *Boot) failing() *failedEngine {
-	if b.failed == nil {
+// whyDown is why the node's engine is down, for each answer to say in its own way. admin is
+// whether it is said to an administrator of the node's own, who alone is told all of it.
+type whyDown interface {
+	// health has what /health answers say so, and code is what every other answer calls it.
+	health(body *BootHealth)
+	code() httpjson.Code
+	// refusal is what an answer to a route of node says of it.
+	refusal(node string, admin bool) httpjson.Detail
+	// retryAfter is how long a caller had better wait before it asks again, and pageAsks a page.
+	retryAfter() time.Duration
+	pageAsks() time.Duration
+	// page has the page a person opens say so.
+	page(view *bootView, admin bool)
+}
+
+// down is why the engine this stands in for is down, nil on a node whose engine starts: once
+// somebody has it started, what kept the last one from running may be over.
+func (b *Boot) down() whyDown {
+	if b.standIn == nil {
 		return nil
 	}
+	asked := false // READ FIRST: what it was told by then, Stays says as well.
 	select {
-	case <-b.failed.node.StartAsked():
-		return nil
+	case <-b.standIn.node.Asked():
+		asked = true
 	default:
-		return b.failed
 	}
+	by, failed := b.standIn.node.Stays(), b.standIn.failed
+	switch {
+	case by != nil:
+		return engineStop{by}
+	case asked || failed == nil:
+		return nil
+	}
+	return failed
 }
 
 // mountOrders has the node take the orders of [App.mountFleetNodes] for itself.
@@ -84,12 +113,11 @@ func (b *Boot) mountOrders(mux *http.ServeMux) {
 // serveNodeOrder answers an administrator who tells this node what to do. IT PASSES ON NO ORDER
 // TO ANOTHER, which takes an engine, and says no more to anybody else than every other route.
 func (b *Boot) serveNodeOrder(w http.ResponseWriter, r *http.Request, op engine.NodeOp) {
-	failed := b.failing()
-	if failed == nil || b.stopping.Load() || r.PathValue("node") != b.node {
+	if b.down() == nil || b.stopping.Load() || r.PathValue("node") != b.node {
 		b.refuse(w, r, true)
 		return
 	}
-	caller, admin := failed.admins.Caller(r)
+	caller, admin := b.standIn.admins.Caller(r)
 	if !admin {
 		b.refuse(w, r, true)
 		return
@@ -100,21 +128,32 @@ func (b *Boot) serveNodeOrder(w http.ResponseWriter, r *http.Request, op engine.
 	}
 	order.By = iam.ActorFor(caller)
 	// WithoutCancel, as [App.serveNodeOrder] has it.
-	says, err := failed.node.Order(context.WithoutCancel(r.Context()), order)
+	says, err := b.standIn.node.Order(context.WithoutCancel(r.Context()), order)
 	answerNodeOrder(w, r, node, order, says, err)
 }
 
-// retryAfter is what is left until the next engine starts.
-func (e *failedEngine) retryAfter() time.Duration { return max(time.Until(e.NextTry), time.Second) }
+// engineFailure is an engine that can't run.
+type engineFailure struct {
+	EngineFailed
+	// version is the release that failed, not this process's own, which may be the one
+	// before it, and why its error.
+	version, why string
+}
 
-// refusal is what an answer to r, made of node, says of it.
-func (e *failedEngine) refusal(node string, r *http.Request) httpjson.Detail {
+func (e *engineFailure) health(body *BootHealth) {
+	body.Status, body.Version, body.Failed = StatusEngineFailed, e.version, &e.EngineFailed
+}
+
+func (e *engineFailure) code() httpjson.Code { return httpjson.CodeEngineFailed }
+
+func (e *engineFailure) refusal(node string, admin bool) httpjson.Detail {
 	why := "why the engine failed is in this node's log, and in this answer to a token of the node's own " +
 		"(api.auth.tokens) that holds admin"
-	if _, admin := e.admins.Caller(r); admin {
+	if admin {
 		why = e.why
 	}
 	return httpjson.Detail{
+		"node":   node,
 		"detail": why,
 		"hint": fmt.Sprintf("the engine has failed %s since %s. It is started again at %s, or at once when an "+
 			"administrator has it started (`crewlet fleet start %s`)", words.Count(e.Tries, "time", "times"),
@@ -123,17 +162,68 @@ func (e *failedEngine) refusal(node string, r *http.Request) httpjson.Detail {
 	}
 }
 
-// says is what a person who opens the dashboard is told of it, whoever they are.
-func (e *failedEngine) says() string {
-	return "Its engine has failed " + words.Count(e.Tries, "time", "times") + ". The next try is in " +
-		spoken(time.Until(e.NextTry)) + ", and this page opens by itself once one works."
-}
+// retryAfter is what is left until the next engine starts.
+func (e *engineFailure) retryAfter() time.Duration { return max(time.Until(e.NextTry), time.Second) }
 
-// pageAsks is how long that page waits before it asks again: never into the moment the
-// next engine takes the listener over, since a browser that finds nobody there gives up.
-func (e *failedEngine) pageAsks() time.Duration {
+// pageAsks is that as well, but never into the moment the next engine takes the listener over,
+// since a browser that finds nobody there gives up.
+func (e *engineFailure) pageAsks() time.Duration {
 	if left := max(time.Until(e.NextTry), 0); left <= BootRetryAfter {
 		return left + BootRetryAfter
 	}
 	return BootRetryAfter
+}
+
+func (e *engineFailure) page(view *bootView, admin bool) {
+	view.Title = "Crewlet can't start on this server"
+	view.Says = []string{"Its engine has failed " + words.Count(e.Tries, "time", "times") + ". The next try is in " +
+		spoken(time.Until(e.NextTry)) + ", and this page opens by itself once one works."}
+	view.Offer, view.Gives = "Show why", "It shows you why the engine can't start, and lets you start it now."
+	if admin {
+		view.Why, view.Version = e.why, e.version
+	} else {
+		view.Says = append(view.Says, "The server's log says why.")
+	}
+}
+
+// StoppedRetryAfter is the Retry-After of a node that was stopped. WHEN SOMEBODY STARTS IT IS
+// ANYBODY'S GUESS: one that asks once a minute finds it back within one.
+const StoppedRetryAfter = time.Minute
+
+// engineStop is an engine that somebody stopped.
+type engineStop struct{ *engineparent.Stopped }
+
+func (e engineStop) health(body *BootHealth) {
+	body.Status, body.Stopped = StatusEngineStopped, &EngineStopped{Since: e.Since.UTC()}
+}
+
+func (e engineStop) code() httpjson.Code { return httpjson.CodeEngineStopped }
+
+func (e engineStop) refusal(node string, admin bool) httpjson.Detail {
+	who := "somebody"
+	if admin {
+		who = e.By
+	}
+	return httpjson.Detail{
+		"node": node,
+		"detail": fmt.Sprintf("%s stopped this node at %s, and nothing starts it by itself", who,
+			e.Since.UTC().Format(time.RFC3339)),
+		"hint": fmt.Sprintf("ask another node, or have an administrator start this one (`crewlet fleet start %s`)",
+			node),
+		"stopped": EngineStopped{Since: e.Since.UTC()},
+	}
+}
+
+func (e engineStop) retryAfter() time.Duration { return StoppedRetryAfter }
+
+func (e engineStop) pageAsks() time.Duration { return BootRetryAfter }
+
+func (e engineStop) page(view *bootView, admin bool) {
+	view.Title = "Crewlet is stopped on this server"
+	view.Says = []string{"It stays so until an administrator starts it. Open Crewlet on another server, or here " +
+		"once this one is started."}
+	view.Offer, view.Gives = "Continue", "It lets you start this server again."
+	if admin {
+		view.Says = []string{e.By + " stopped it " + ago(time.Since(e.Since)) + ". It stays so until somebody starts it."}
+	}
 }

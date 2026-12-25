@@ -115,7 +115,7 @@ func TestAnEngineThatFailedIsCountedOnce(t *testing.T) {
 			}
 		},
 		"by itself, with nothing beside it": func(_ *testing.T, flags *nodeFlags, node nodestart.Files) {
-			(&engineStart{parent: &hearsFailure{}, flags: flags, node: node, kept: true, process: failed}).over(
+			(&engineStart{parent: &hearsEngine{}, flags: flags, node: node, kept: true, process: failed}).over(
 				errors.New("no such key"), quiet)
 		},
 	} {
