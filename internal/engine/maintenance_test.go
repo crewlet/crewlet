@@ -166,6 +166,8 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// the life of the deployment (a deleted one keeps them, since a
 		// restore brings back the same id).
 		"repo_config_trusts",
+		// Deletes nothing: it says which boxes on this host nothing here removes.
+		"sandbox_boxes_left",
 		// No native backend sweeps rows: the knowledge base's prune rides
 		// each commit, a create is one transaction, and history is a
 		// Replicated table only an applier deletes.
@@ -173,8 +175,6 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// conversation, a bridged tool log) once the record is gone, in an
 		// ageless bucket.
 		"scheduled_runs",
-		// Deletes nothing: it says which boxes on this host nothing here removes.
-		"sandbox_boxes_left",
 		// The one job deleting broker state: a removed seat's mailbox,
 		// retired after its grace, or the stream keeps its mail for ever.
 		"seat_mailboxes",
