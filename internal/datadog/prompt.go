@@ -55,7 +55,7 @@ func (Prompt) Addressed(n notify.Inbound) bool {
 //
 // The title remains the fallback for a webhook definition lacking the id
 // (hand-made, or this engine's own after an edit, until the next pass rewrites
-// it). A retitled monitor then starts a new conversation, right for the one
+// it), of any length: [notify.Namespaced] bounds it. A retitled monitor then starts a new conversation, right for the one
 // case it costs anything: a rename usually redefines what it watches.
 func (Prompt) PartitionKey(metadata map[string]string, subject string) string {
 	if id := metadata[MonitorIDField]; id != "" {
