@@ -1229,7 +1229,8 @@ leaves the others'. A node knows its own by an engine id it draws at its first s
 and keeps in `<store.path>.engine-id`, so a new `node.id` costs no box. **Keep the
 store's directory and the box root on storage that lives equally long**, on a node
 without the `data` role too, whose store itself is emptied at each start: a node that
-finds no id draws another, and the boxes it left stay until you delete them
+finds no id draws another, as one with an in-memory store does at each start, and the
+boxes it left stay until you delete them
 ([`sandbox_boxes_of_another_engine`](../concepts/code-sandbox.md#when-a-run-does-not-start)).
 Move the file with the store. Delete it from a copy of a node's data directory before
 you run the copy beside the original, or each reclaims the other's boxes.
