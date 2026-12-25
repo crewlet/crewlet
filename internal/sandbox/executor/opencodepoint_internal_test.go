@@ -415,3 +415,42 @@ esac
 		t.Errorf("the read's server was not stopped: %v", err)
 	}
 }
+
+// THE LAST LOOK AT THE PLUGINS ENDS WITH THE WAIT FOR THEM, however long a call
+// may take otherwise: past it, the answers and the server's stop would run past
+// the read's own bound. On a clock that moves a second a reading.
+//
+// Mutation: give plugin.list a call's whole bound, and this goes red.
+func TestTheLastLookAtThePluginsEndsWithTheWait(t *testing.T) {
+	t.Parallel()
+	p := Paths{Home: t.TempDir()}
+	if err := os.MkdirAll(p.BinDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := programtest.WriteFile(p.BinDir()+"/opencode", []byte(`#!/bin/sh
+case "$1" in
+serve) echo 'server listening on http://127.0.0.1:4242'; echo 'server password pw' ;;
+esac
+exec sleep 1000
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ticks := p.Home + "/ticks"
+	times := openCodePointTimes()
+	times.listen, times.call = 6*time.Second, 40*time.Second
+	times.clock = "echo >> " + ticks + "; echo $((1000000 + $(wc -l < " + ticks + ")))"
+	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
+	cmd := exec.Command(sh, "-c", openCodePointScript(p, p.OpenCodePoint(), "", times))
+	cmd.Dir, cmd.Env = p.Home, []string{"HOME=" + p.Home, "PATH=/usr/bin:/bin"}
+	out, err := cmd.Output()
+	if err != nil || !strings.Contains(string(out), "status plugins 1\n") {
+		t.Fatalf("the read said %q (%v), want its plugins never started", out, err)
+	}
+	read, err := os.ReadFile(ticks)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(read), "\n"); n >= int(times.call/time.Second) {
+		t.Errorf("the wait of %s for the plugins ended after %d s of its clock", times.listen, n)
+	}
+}

@@ -21,17 +21,20 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// openCodePointWait bounds the read of a box's OpenCode point: a login imported,
-// a server started and settled, and two answers, 0.5 to 1.3 s each on two loaded
-// cores (measured), on [openCodeListenWait]'s ground, the room a contended box
-// needs. Past it the point is unread and the continuation told as a summary.
+// openCodePointWait bounds the read of a box's OpenCode point, in the box as well
+// ([sandbox.BoundedInBox]), so no server of it stands beside the run on the same
+// database: a login imported, a server started and settled, and two answers, 0.5
+// to 1.3 s each on two loaded cores (measured), on [openCodeListenWait]'s ground,
+// the room a contended box needs. Past it the point is unread and the
+// continuation told as a summary.
 const openCodePointWait = openCodeListenWait
 
 // openCodeSettleWait bounds the wait for the read's server to listen and to have
-// started its plugins. THIRTY SECONDS: with both answers at their bound
-// ([openCodeCallWait]) and the server's stop at its own
-// ([sandbox.JobStopGrace]) the script still ends inside [openCodePointWait],
-// and stops its server itself. Twenty left 4 of 8 reads of 2.3.2 unread beside
+// started its plugins, its last question held to what is left of it. THIRTY
+// SECONDS: with both answers at their bound ([openCodeCallWait]) and the server's
+// stop at its own ([sandbox.JobStopGrace]) that leaves five of
+// [openCodePointWait] for the login's import and the release, which past them
+// cost the read, never the run. Twenty left 4 of 8 reads of 2.3.2 unread beside
 // six busy loops on two cores (measured); an idle box's whole read is 5 to 9 s.
 const openCodeSettleWait = 30 * time.Second
 
@@ -62,6 +65,14 @@ const (
 func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 	ask sandbox.PointAsk) (sandbox.BoxPoint, error) {
 
+	return openCodePointWithin(ctx, box, ask, openCodePointWait)
+}
+
+// openCodePointWithin is [OpenCode.readBoxPoint], the read ending in the box at
+// wait.
+func openCodePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
+	wait time.Duration) (sandbox.BoxPoint, error) {
+
 	if provider, _ := sandbox.ModelProvider(ask.Model); provider == "" {
 		return pointMarked(sandbox.PointNoModel, fmt.Sprintf("the launch's model %q names no provider",
 			ask.Model)), nil
@@ -83,7 +94,8 @@ func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 			return sandbox.BoxPoint{}, err
 		}
 	}
-	res, err := box.Exec(ctx, shellword.Login(openCodePointScript(paths, dir, version, openCodePointTimes())),
+	script := openCodePointScript(paths, dir, version, openCodePointTimes())
+	res, err := box.Exec(ctx, sandbox.BoundedInBox(shellword.Login(script), wait),
 		sandbox.ExecOptions{Env: env, TimeoutSec: openCodePointWait.Seconds()})
 	defer clearPointAnswers(ctx, box, dir)
 	if err != nil {
@@ -148,8 +160,9 @@ func openCodePointScript(paths Paths, dir, version string, times openCodeTimes) 
 	line(`while kill -0 "$spid" 2> /dev/null; do`)
 	line(`  crewlet_since from; [ "$ce" -lt %d ] || break`, secs(times.listen))
 	line(`  if [ -n "$url" ]; then`)
-	line(`    bounded point %d - opencode api --server "$url" plugin.list > "$d/started" 2> /dev/null && `+
-		`case "$(tr -d '[:space:]' < "$d/started")" in *'"data":['[!]]*) settled=0; break;; esac`, secs(times.call))
+	line(`    cl=$((%d - ce)); [ "$cl" -le %d ] || cl=%[2]d`, secs(times.listen), secs(times.call))
+	line(`    bounded point "$cl" - opencode api --server "$url" plugin.list > "$d/started" 2> /dev/null && ` +
+		`case "$(tr -d '[:space:]' < "$d/started")" in *'"data":['[!]]*) settled=0; break;; esac`)
 	line(`  elif %s; then`, openCodeListens(srv))
 	line(`    %s; continue`, openCodeAddress(srv))
 	line(`  fi`)
