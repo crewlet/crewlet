@@ -24,6 +24,8 @@ func stepFails(box *FakeSandbox, code int) {
 
 // besideRig is a node with a box kept for t2's conversation, whose setup step fails there,
 // and a launch of the turn after t2 with that step, which may still wait held.
+//
+//fixedwait:bubble
 func besideRig(t *testing.T) (rig *coordRig, provider *keepingProvider, store *keptStore, kept KeptBox,
 	launch func(turn string, held *HeldWait, as ...func(*LaunchRequest)) error) {
 

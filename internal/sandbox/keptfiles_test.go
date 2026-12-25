@@ -543,8 +543,9 @@ func TestABoxWhoseHomeLeftTheDiskIsFoundGone(t *testing.T) {
 // in a new box, counted `failed`, the kept one left as it was for whoever can
 // read the record next.
 //
-// Mutation: wait for the lock without a bound, and the case never ends; write
-// past a lock not held, and the record names a taker.
+// Mutations: wait for the lock without a bound, and the case never ends; write
+// past a lock not held, and the record names a taker; end the launch as for a
+// record that could not be written, and no turn of the conversation runs.
 func TestALaunchNeverWaitsOnAStuckRecord(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {

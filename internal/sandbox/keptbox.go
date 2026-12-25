@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
+	"github.com/crewlet/crewlet/internal/flock"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
@@ -1374,7 +1375,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return giveBack(ctx, own, r, found, "", err) // ITS WRITE MAY HAVE LANDED
 	case own != nil && unasked(ctx, err): // ITS TURN'S STILL, for the turn's next launch or the sweep
 		return keptTake{err: fmt.Errorf("sandbox: taking the box the conversation's last turn left again: %w", err)}
-	case err != nil && own == nil: // NOTHING WAS TAKEN, and a new box would need the same disk
+	case err != nil && own == nil && (ctx.Err() != nil || !errors.Is(err, flock.ErrHeld)):
+		// NOTHING WAS TAKEN, and a new box would need the same disk. Not where the records'
+		// lock is stuck, which would end the conversation's launches for as long as it is.
 		return c.boxUnread(ctx, req, r.Box, fmt.Errorf("recording that this turn takes it: %w", err))
 	case err != nil:
 		log.WarnContext(ctx, "sandbox_kept_untaken", "turn_id", req.Turn.TurnID, "sandbox_id", r.Box,
