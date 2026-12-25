@@ -50,14 +50,14 @@ func TestARunWithRecallIsChargedItsUsageLineAndNoEarlierRunsInAKeptHome(t *testi
 		t.Fatal(err)
 	}
 	chat := qwenSecondRunChat
-	spent, requests, why := chargedTotal(&chat, 2, total)
+	spent, why := chargedTotal(&chat, 2, total)
 	if why != "" {
 		t.Fatalf("the run's usage line was refused: %s", why)
 	}
 	// Its own line's 3 requests and 30/15 tokens: the recall the chat file
 	// has no line for charged, the first run's 5 requests and 50/25 never.
-	if requests != 3 || spent.input != 30 || spent.output != 15 || spent.cacheRead != 0 {
-		t.Fatalf("charged %d requests, %+v; want 3 requests, 30 in, 15 out", requests, *spent)
+	if total.requests != 3 || spent.input != 30 || spent.output != 15 || spent.cacheRead != 0 {
+		t.Fatalf("charged %d requests, %+v; want 3 requests, 30 in, 15 out", total.requests, *spent)
 	}
 }
 
@@ -185,19 +185,19 @@ func TestAKilledRunIsChargedItsChatFileAndTheGapIsNamed(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat := qwenSecondRunChat
-	spent, requests, why := chargedTotal(&chat, 2, total)
+	spent, why := chargedTotal(&chat, 2, total)
 	// The gap says the harness wrote no line, which an operator reads as a
 	// run that did not exit cleanly, not as a file that does not read.
 	if !strings.Contains(why, "wrote no usage line") {
 		t.Fatalf("a run with no usage line was charged with gap %q; want it named as no line written", why)
 	}
-	if requests != 2 || *spent != qwenSecondRunChat {
-		t.Fatalf("charged %d requests, %+v; want the chat file's 2, %+v", requests, *spent, qwenSecondRunChat)
+	if *spent != qwenSecondRunChat {
+		t.Fatalf("charged %+v; want the chat file's %+v", *spent, qwenSecondRunChat)
 	}
 	// And the run's figure is a lower bound, marked as one, by the line that is
 	// missing: it says nothing of the memory's requests.
 	chat = qwenSecondRunChat
-	if _, _, gap, gapWhy := markTotal(&chat, 2, total, "", ""); gap != types.SpendCut ||
+	if _, gap, gapWhy := markTotal(&chat, 2, total, "", ""); gap != types.SpendCut ||
 		gapWhy != types.SpendWhyUsageLineMissing {
 		t.Fatalf("a run with no usage line was marked %q (%q); want cut, %q", gap, gapWhy,
 			types.SpendWhyUsageLineMissing)
@@ -249,7 +249,7 @@ func TestAnUnreadTotalMarksItsRunUnlessAnEarlierReadDid(t *testing.T) {
 		{"whole over the record's own mark", &runSpend{input: 20}, whole, types.SpendCut,
 			types.SpendWhyRecordLineUnread, types.SpendCut, types.SpendWhyRecordLineUnread},
 	} {
-		if _, _, gap, why := markTotal(c.spent, 2, c.total, c.gap, c.why); gap != c.wantGap || why != c.wantWhy {
+		if _, gap, why := markTotal(c.spent, 2, c.total, c.gap, c.why); gap != c.wantGap || why != c.wantWhy {
 			t.Errorf("%s: marked %q (%q), want %q (%q)", c.name, gap, why, c.wantGap, c.wantWhy)
 		}
 	}
@@ -263,7 +263,7 @@ func TestAUsageLineTheShellRewroteNeverChargesLessThanTheChatFile(t *testing.T) 
 		t.Fatal(err)
 	}
 	chat := qwenSecondRunChat
-	spent, _, why := chargedTotal(&chat, 2, total)
+	spent, why := chargedTotal(&chat, 2, total)
 	if why != "" || spent.input != 20 || spent.output != 10 {
 		t.Fatalf("charged %+v (%q); want the chat file's 20 in and 10 out at least", *spent, why)
 	}
@@ -292,9 +292,9 @@ func TestAUsageFileThatDoesNotReadWholeLeavesTheChatFilesChargeAndAGap(t *testin
 				t.Fatal(err)
 			}
 			chat := qwenSecondRunChat
-			spent, requests, why := chargedTotal(&chat, 2, total)
-			if why == "" || requests != 2 || *spent != qwenSecondRunChat {
-				t.Fatalf("charged %d requests, %+v, gap %q; want the chat file's charge and a gap", requests, *spent, why)
+			spent, why := chargedTotal(&chat, 2, total)
+			if why == "" || *spent != qwenSecondRunChat {
+				t.Fatalf("charged %+v, gap %q; want the chat file's charge and a gap", *spent, why)
 			}
 		})
 	}
