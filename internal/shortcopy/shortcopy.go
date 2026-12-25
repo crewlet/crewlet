@@ -64,7 +64,9 @@
 // (internal/stoppedwrites). Its copy stands still while the others add and drop, so it soon
 // holds more than they do and lacks what is new. IT IS COMPARED WITH NONE ([judge]): it gets no
 // lead, calls no other copy short or whole, and nothing is refilled from it. How full it is
-// is an answer of its own ([copyStopped]), beside whole, lacking and not known.
+// is an answer of its own ([copyStopped]), beside whole, lacking and not known. NOR DOES ITS
+// MEMBER CONFIRM A WRITE, since the server ends its part in the stream's group. Measured with one
+// of three like that and another one stopped: no write was confirmed until that one was back.
 //
 // Its server says so in its health check, which ends before the streams while the metadata
 // group has no leader ([writingUntold] has for how long). THEN A LOSS IS ACTED ON AND

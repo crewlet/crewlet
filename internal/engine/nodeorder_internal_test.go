@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -22,9 +23,11 @@ import (
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/stoppedwrites"
 	"github.com/crewlet/crewlet/internal/version"
 )
 
@@ -326,6 +329,64 @@ func TestARestartTheBrokerCannotSpareIsRefused(t *testing.T) {
 		mustTake(t, e, NodeOrder{Op: NodeRestart, Force: true, By: ada})
 		// And what forced it is what it goes by: it doesn't wait for the broker either.
 		e.AwaitSpared(t.Context())
+	})
+}
+
+// OF TWO NODES THAT EACH STOPPED WRITING A COPY, ONE GOES, told at the same moment: neither waits
+// for the other's copy, and the other waits for the first to be back. The one that goes names the
+// streams that take no writes until it is.
+//
+// Mutation: hold each for the other's copy, or say it of the stream that it no longer writes itself.
+func TestOfTwoNodesWithACopyThatStandsStillOneGoes(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		var streams []jsapi.Stream
+		still := map[string]string{"node-a": "A", "node-b": "B"}
+		for _, name := range []string{"A", "B"} {
+			s := jsapi.Stream{Name: name, Replicas: 3, Leader: "node-c"}
+			for _, node := range []string{"node-a", "node-b"} {
+				s.Peers = append(s.Peers, jsapi.StreamPeer{Node: node, ID: raftpeer.IDOf(node), Current: still[node] != name})
+			}
+			streams = append(streams, s)
+		}
+		answers := make(chan error, len(still))
+		for node, other := range map[string]string{"node-a": "node-b", "node-b": "node-a"} {
+			group := groupOf("node-a", "node-b", "node-c")
+			for i, p := range group.Peers {
+				group.Peers[i].Self = p.Name == node
+			}
+			e := f.started(t, node, &fakeMember{group: group})
+			e.backends.streams = &listedStreams{readings: [][]jsapi.Stream{streams}}
+			e.backends.Queue = &comparedQueue{EventQueue: e.backends.Queue, still: map[string][]string{still[other]: {other}},
+				stopped: []stoppedwrites.Stop{{Scope: stoppedwrites.Stream, Stream: still[node]}}}
+		}
+		for node, e := range f.engines {
+			go func() {
+				_, err := e.orderSelf(t.Context(), restart, node)
+				answers <- err
+			}()
+		}
+		var stays *OthersAway
+		for range still {
+			if err := <-answers; err != nil && (stays != nil || !errors.As(err, &stays)) {
+				t.Errorf("a node that is told to restart says %v, want one to go and the other to wait for it", err)
+			}
+		}
+		if stays == nil || len(stays.Nodes) != 1 {
+			t.Fatalf("the node that stays says %v, want the one that goes", stays)
+		}
+		goes := stays.Nodes[0].Node
+		other := map[string]string{"node-a": "node-b", "node-b": "node-a"}[goes]
+		var said []any
+		for _, line := range logs.records(t) {
+			if line["msg"] == "node_restart_leaves_one_copy" {
+				said = append(said, line["node"], line["streams"])
+			}
+		}
+		if want := []any{goes, []any{still[other]}}; !reflect.DeepEqual(said, want) {
+			t.Errorf("the log says %v, want %v", said, want)
+		}
 	})
 }
 

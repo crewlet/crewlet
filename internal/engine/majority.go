@@ -62,6 +62,10 @@ type BrokerNeedsNode struct {
 	ShortStreams int
 	// Unanswered is how many streams couldn't say how their copies stand.
 	Unanswered int
+
+	// lone are the streams that have no majority without this node for a copy that isn't
+	// written any more, which holds nobody here ([Engine.brokerSpares]).
+	lone []string
 }
 
 func (b *BrokerNeedsNode) Error() string {
@@ -156,7 +160,8 @@ func othersInGroup(group jetstream.MetaGroup) others {
 // earlier reading (level, by stream and member): on a stream that is written to all
 // the time a copy that keeps up is a few records behind at most readings, and one
 // that is catching up is behind at every one. stopped are the members that no longer
-// write theirs, by name or peer id, which the leader calls level all the same.
+// write theirs, by name or peer id: the leader calls those behind from the next write on, and
+// only their members' start ends that.
 func othersOfStream(self string, s jsapi.Stream, level map[[2]string]bool, stopped []string) (others, bool) {
 	if s.Unanswered {
 		return others{}, false
@@ -208,31 +213,29 @@ const (
 
 // brokerSpares is nil where the fleet's broker goes on without this node and loses nothing
 // by it, and a [*BrokerNeedsNode] where it wouldn't; any other error is a broker that
-// couldn't be asked.
-func (e *Engine) brokerSpares(ctx context.Context) error {
+// couldn't be asked. It goes on with one exception, lone: the streams that take no writes
+// until this node is back.
+//
+// ANOTHER NODE'S COPY THAT IS NO LONGER WRITTEN IS NONE OF A MAJORITY, as one that is down: its
+// member confirms no write (internal/shortcopy). So that node goes first. One that has such a
+// copy itself doesn't wait for it, or two of them would wait for each other for ever. That is
+// what leaves lone.
+func (e *Engine) brokerSpares(ctx context.Context) (lone []string, err error) {
 	idle := e.unwritten()
 	if e.backends.broker == nil || idle.all {
-		return nil
+		return nil, nil
 	}
 	// BEFORE THE MAJORITY IS READ, whose word on who is running is then the later one: a
 	// member that went down meanwhile is among those it finds down.
 	var copies shortcopy.Others
 	if b, ok := e.backends.Queue.(copyComparer); ok {
-		var err error
 		if copies, err = b.OthersLack(ctx); err != nil {
-			return fmt.Errorf("engine: compare the copies on the fleet's broker: %w", err)
+			return nil, fmt.Errorf("engine: compare the copies on the fleet's broker: %w", err)
 		}
-	}
-	// ANOTHER NODE'S COPY THAT IS NO LONGER WRITTEN IS NONE OF A MAJORITY, as one that is
-	// down: without this node a single copy may be all that takes what comes, so that node
-	// goes first. One that has such a copy itself doesn't wait for it, or two of them would
-	// wait for each other for ever.
-	if idle.any() {
-		copies.Stopped = nil
 	}
 	needs, running, err := e.majorityNeeds(ctx, idle, copies.Stopped)
 	if err != nil || needs == nil {
-		return err
+		return nil, err
 	}
 	short := map[string]bool{}
 	for stream, members := range copies.Lacking {
@@ -246,15 +249,15 @@ func (e *Engine) brokerSpares(ctx context.Context) error {
 	}
 	needs.Short = slices.Sorted(maps.Keys(short))
 	if !needs.nothing() {
-		return needs
+		return nil, needs
 	}
 	// What the copies of a member that is down hold is nobody's to read. One that runs and
 	// says nothing has said no yes.
 	silent := slices.DeleteFunc(copies.Silent, func(member string) bool { return !running[member] })
 	if len(silent) > 0 {
-		return fmt.Errorf("engine: %s didn't say what the copies there hold", words.AndMore(silent, namesSaid))
+		return nil, fmt.Errorf("engine: %s didn't say what the copies there hold", words.AndMore(silent, namesSaid))
 	}
-	return nil
+	return needs.lone, nil
 }
 
 // majorityNeeds is what the others lack to be a majority without this node, read again
@@ -322,6 +325,12 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 		o, said := othersOfStream(e.id, s, level, stopped[s.Name])
 		if !said {
 			needs.Unanswered++
+		}
+		if idle.any() && len(o.stopped) > 0 {
+			if !o.enough() {
+				needs.lone = append(needs.lone, s.Name)
+			}
+			o.up, o.stopped = o.up+len(o.stopped), nil
 		}
 		missing(o)
 		return nil

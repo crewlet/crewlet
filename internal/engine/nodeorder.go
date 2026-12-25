@@ -311,33 +311,41 @@ func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
 		}
 		starts <- err
 	}()
-	spared, err := e.spared(ctx, down, everybody), <-starts
+	lone, held := e.spared(ctx, down, everybody)
+	err := <-starts
 	// WHAT SOMEBODY HAS TO PUT RIGHT is said before what has only to be waited for, and
 	// either before what couldn't be told.
-	if _, fails := errors.AsType[*WouldNotStart](err); !fails && spared != nil {
-		err = spared
+	if _, fails := errors.AsType[*WouldNotStart](err); !fails && held != nil {
+		err = held
 	}
-	if err != nil {
-		return undecided(err)
+	if err == nil {
+		err = e.away.claim(ctx, entry)
 	}
-	return undecided(e.away.claim(ctx, entry))
+	if err == nil && len(lone) > 0 {
+		log.WarnContext(ctx, "node_restart_leaves_one_copy", "node", e.id, "streams", lone,
+			"detail", "another node no longer writes its copy of these streams, so they take no writes until "+
+				"this one is back; then restart that one")
+	}
+	return undecided(err)
 }
 
 // spared is nil where the rest of the fleet goes on without this node: no other node
-// that holds is away, and for one that goes down, the broker has what it needs.
-func (e *Engine) spared(ctx context.Context, down bool, holds func(coord.NodeAway) bool) error {
+// that holds is away, and for one that goes down, the broker has what it needs, lone aside
+// ([Engine.brokerSpares]).
+func (e *Engine) spared(ctx context.Context, down bool, holds func(coord.NodeAway) bool) (lone []string, err error) {
 	others, err := e.away.others(ctx)
 	if err != nil {
-		return undecided(err)
+		return nil, undecided(err)
 	}
 	others = slices.DeleteFunc(others, func(n coord.NodeAway) bool { return !holds(n) })
 	if len(others) > 0 {
-		return &OthersAway{Nodes: others}
+		return nil, &OthersAway{Nodes: others}
 	}
 	if !down {
-		return nil
+		return nil, nil
 	}
-	return undecided(e.brokerSpares(ctx))
+	lone, err = e.brokerSpares(ctx)
+	return lone, undecided(err)
 }
 
 // whyHeld is err, a refusal of [Engine.spared] or [Engine.startsAgain], in a sentence's
@@ -387,7 +395,7 @@ func (e *Engine) AwaitSpared(ctx context.Context) {
 	defer done()
 	goingToo := func(n coord.NodeAway) bool { return n.Reason != coord.AwayDrain }
 	for told := ""; !e.orders.forced.Load(); {
-		err := e.spared(ctx, true, goingToo)
+		_, err := e.spared(ctx, true, goingToo)
 		if err == nil {
 			err = e.startsAgain(ctx)
 		}
