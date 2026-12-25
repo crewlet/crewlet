@@ -12,13 +12,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
-
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -400,9 +399,10 @@ type Redemption struct {
 	// Login is the one the invitee chose: dotted, a person's grammar.
 	Login string
 
-	// Password is the ONE credential a redemption carries: the chosen password
-	// as an argon2id verifier ([MethodPassword]). Nothing the invitee presented
-	// could vouch for any other. Empty for a redemption through the issuer.
+	// Password is the ONE credential a redemption carries: the chosen
+	// password's digest, sealed as this person's and this credential's
+	// ([MethodPassword]). Nothing the invitee presented could vouch for any
+	// other. Empty for a redemption through the issuer.
 	Password Credential
 
 	// Issuer is the issuer link a redemption through the issuer enrols the
@@ -456,10 +456,10 @@ func (in Redemption) validate() error {
 		return fmt.Errorf("%w: a redemption through the issuer carries no "+
 			"password", ErrInvalid)
 	case in.Issuer == "" && (in.Password.Method != MethodPassword ||
-		in.Password.ID == "" || in.Password.Verifier == ""):
+		in.Password.ID == "" || !secrets.IsEnvelope(in.Password.Verifier)):
 		return fmt.Errorf("%w: a redemption carries the password the invitee "+
-			"chose, as a %s credential with an id and a verifier, and nothing "+
-			"else", ErrInvalid, MethodPassword)
+			"chose, as a %s credential with an id and a sealed digest, and "+
+			"nothing else", ErrInvalid, MethodPassword)
 	}
 	return validateEnrolment(enrolment{
 		personID: in.PersonID, kind: iam.KindPerson, stage: in.Stage,
@@ -1068,8 +1068,14 @@ type IdentityEdit struct {
 func (w *Writer) Revoke(ctx context.Context, personID, opID, reason string) (
 	statelog.Result, error) {
 
+	ended, err := w.revoke(ctx, personID, opID, reason)
+	return ended.Result, err
+}
+
+// revoke is [Writer.Revoke] with the epoch it moved the person to.
+func (w *Writer) revoke(ctx context.Context, personID, opID, reason string) (Ended, error) {
 	if personID == "" || opID == "" {
-		return statelog.Result{}, errors.New("iamdomain: a revocation needs " +
+		return Ended{}, errors.New("iamdomain: a revocation needs " +
 			"a person and an operation id")
 	}
 	// FORMED INSIDE THE DECIDE, which may rerun on a fresh snapshot, so the
@@ -1078,11 +1084,11 @@ func (w *Writer) Revoke(ctx context.Context, personID, opID, reason string) (
 	rec, err := w.record(PersonSubject(personID), OpRevoke, personID,
 		PeopleScope(personID), nil, reason)
 	if err != nil {
-		return statelog.Result{}, err
+		return Ended{}, err
 	}
+	var current uint64
 	decide := func(tx *sql.Tx) (err error) {
-		current, err := epochOf(ctx, tx, personID)
-		if err != nil {
+		if current, err = epochOf(ctx, tx, personID); err != nil {
 			return err
 		}
 		rec.Mutation, err = EncodeRevocation(Revocation{
@@ -1092,7 +1098,14 @@ func (w *Writer) Revoke(ctx context.Context, personID, opID, reason string) (
 	}
 	result, err := w.publish(ctx,
 		w.request(ctx, &rec, opID, statelog.PatternArbitrated, decide))
-	return result, err
+	ended := Ended{Result: result, Epoch: current + 1}
+	if result.Collapsed {
+		// AN EARLIER ASK'S RECORD LANDED, so this decision's epoch was never
+		// published. The one before it is stated: at most what that record
+		// moved the person to, so no later session is taken for an ended one.
+		ended.Epoch = current
+	}
+	return ended, err
 }
 
 // InvalidateAll ends every session in the company at once, and every machine
@@ -1443,6 +1456,14 @@ var ErrSessionEnded = errors.New("iamdomain: the session has already ended")
 func (w *Writer) CloseSession(ctx context.Context, lineage, person, reason,
 	opID string) (statelog.Result, error) {
 
+	return w.closeSession(ctx, lineage, person, reason, opID, nil)
+}
+
+// closeSession is [Writer.CloseSession]; absent is what a session with no row
+// here is refused with, nil to record its close all the same.
+func (w *Writer) closeSession(ctx context.Context, lineage, person, reason, opID string,
+	absent error) (statelog.Result, error) {
+
 	if lineage == "" || person == "" || opID == "" {
 		return statelog.Result{}, errors.New("iamdomain: closing a session " +
 			"needs a lineage, the person it belongs to and an operation id")
@@ -1464,7 +1485,7 @@ func (w *Writer) CloseSession(ctx context.Context, lineage, person, reason,
 			Scan(&owner, &endedAt)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			return nil
+			return absent
 		case err != nil:
 			return fmt.Errorf("iamdomain: read session %s's owner: %w",
 				lineage, err)
@@ -2525,8 +2546,7 @@ func (e *InvitationRedeemed) Error() string {
 //
 // No grant: neither caller holds one. [PasswordSet.Check] bounds it, run in the
 // record's snapshot, so a password changed since the proof, or a link spent by
-// another tab, is refused with nothing published. The new credential's id is
-// minted once, before the decide that may rerun.
+// another tab, is refused with nothing published.
 func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 	statelog.Result, error) {
 
@@ -2534,12 +2554,10 @@ func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 	case in.PersonID == "" || in.OpID == "":
 		return statelog.Result{}, errors.New("iamdomain: setting a password " +
 			"needs a person and an operation id")
-	case in.Verifier == "":
+	case in.CredentialID == "":
 		return statelog.Result{}, errors.New("iamdomain: setting a password " +
-			"needs the new password's verifier — the password itself is " +
-			"never published")
+			"needs the id of the credential its digest was sealed as")
 	}
-	id := uuid.NewString()
 	rec, err := w.record(PersonSubject(in.PersonID), OpPassword, in.PersonID,
 		PeopleScope(in.PersonID), nil, in.Reason)
 	if err != nil {
@@ -2577,7 +2595,7 @@ func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
 			kept = append(kept, c)
 		}
 		kept = append(kept, Credential{
-			V: DocumentVersion, ID: id, Method: MethodPassword,
+			V: DocumentVersion, ID: in.CredentialID, Method: MethodPassword,
 			Verifier: in.Verifier,
 		})
 		if person.Credentials, err = fitHeld(kept, w.Fleet, counters, ErrInvalid); err != nil {
@@ -2612,8 +2630,11 @@ func RevokeResetLinks(held []Credential, now time.Time) []Credential {
 type PasswordSet struct {
 	PersonID string
 
-	// Verifier is the new password's argon2id verifier, never the password.
-	Verifier string
+	// CredentialID is the new password's credential, minted by the caller,
+	// whose seal binds the digest to it, and Verifier that sealed digest
+	// ([MethodPassword]), never the password.
+	CredentialID string
+	Verifier     string
 
 	// Check is the caller's proof, judged in the record's snapshot against the
 	// person and their [Counters], for [CredentialSet.Apply]'s reason. It may

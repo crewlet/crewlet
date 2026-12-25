@@ -87,7 +87,7 @@ func TestAPeopleLimitHoldsInvitationsAndCreates(t *testing.T) {
 	if err := rig.draining(func() error {
 		_, err := w.Redeem(t.Context(), iamdomain.Redemption{
 			PersonID: person, Stage: iam.StageActive, Name: "Omar Haddad",
-			Email: "omar@example.com", Login: "omar.haddad", Password: aPassword(),
+			Email: "omar@example.com", Login: "omar.haddad", Password: aPassword(person),
 			Grants: []iam.Grant{iam.GrantWorklet}, Seat: invite.Seat,
 			Invitation: issued.ID, InvitationSecret: issued.Secret,
 			OpID: "op-redeem-" + person, Reason: "redeemed",

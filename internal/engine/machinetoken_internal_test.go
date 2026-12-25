@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
@@ -28,6 +29,27 @@ type tokenDirectory struct {
 	bound iamdomain.Sighting
 	vouch iamdomain.Vouch
 	err   error
+
+	// session answers one session's facts, and nil answers the zero facts.
+	session func(lineage, person string) session.Identity
+
+	// standing is what a named session's holder reads, and through where the
+	// rows are current to.
+	standing iamdomain.HeldSession
+	through  iamdomain.Through
+}
+
+func (d tokenDirectory) Through() iamdomain.Through { return d.through }
+
+func (d tokenDirectory) SessionStanding(context.Context, string, uint64) (iamdomain.HeldSession, error) {
+	return d.standing, d.err
+}
+
+func (d tokenDirectory) Resolve(_ context.Context, lineage, person string) (session.Identity, error) {
+	if d.err != nil || d.session == nil {
+		return session.Identity{}, d.err
+	}
+	return d.session(lineage, person), nil
 }
 
 func (d tokenDirectory) PersonByLoginVouched(_ context.Context, login string) (
@@ -65,10 +87,18 @@ func (d tokenDirectory) MachineToken(_ context.Context, id string) (credential.T
 }
 
 // directoryCopy is a data node's copy serving whichever identity directory a
-// case hands it — none at all for the zero copy.
+// case hands it — none at all for the zero copy — and ending sessions through
+// ends, where the case hands it that.
 type directoryCopy struct {
-	mu  sync.Mutex
-	dir estate.IdentityReader
+	mu   sync.Mutex
+	dir  estate.IdentityReader
+	ends estate.IdentityEnder
+}
+
+func (c *directoryCopy) endBy(ends estate.IdentityEnder) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ends = ends
 }
 
 func (c *directoryCopy) set(dir estate.IdentityReader) {
@@ -80,7 +110,7 @@ func (c *directoryCopy) set(dir estate.IdentityReader) {
 func (c *directoryCopy) For(context.Context, string) (estate.Backend, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return estate.Backend{Identity: c.dir}, true
+	return estate.Backend{Identity: c.dir, Ends: c.ends}, true
 }
 
 // statelessWithDirectory is a node holding no data whose router asks one data

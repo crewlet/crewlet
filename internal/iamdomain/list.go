@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -340,6 +341,10 @@ type CredentialRow struct {
 
 	// Spent is a reset link its person used — see [Credential.Spent].
 	Spent bool
+
+	// SealedUnder is the keyring key a password's digest or an authenticator's
+	// seed is sealed under, empty on every other method.
+	SealedUnder string
 }
 
 // Revoked reports a credential that has been withdrawn, has aged out on the
@@ -397,6 +402,7 @@ func (r *Reader) Credentials(ctx context.Context, personID string) (
 				row.Label = held.Label
 				row.Grants = held.Grants
 				row.Spent = held.Spent
+				row.SealedUnder, _ = secrets.EnvelopeKeyID(held.Verifier)
 				row.Superseded = held.EndedBy(Counters{Epoch: epoch,
 					Generation: generation})
 			}

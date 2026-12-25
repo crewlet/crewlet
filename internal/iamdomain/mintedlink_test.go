@@ -75,7 +75,7 @@ func TestAMintedLinkInvitesTheFirstPersonOnce(t *testing.T) {
 	if err := rig.draining(func() error {
 		_, err := node.Redeem(t.Context(), iamdomain.Redemption{
 			PersonID: person, Stage: iam.StageActive, Name: "The founder",
-			Email: "founder@example.com", Login: "the.founder", Password: aPassword(),
+			Email: "founder@example.com", Login: "the.founder", Password: aPassword(person),
 			Grants: []iam.Grant{iam.GrantAdmin}, Seat: founder,
 			Invitation: id, InvitationSecret: secret,
 			OpID: "op-redeem-" + person, Reason: "redeemed the seeded invitation",
@@ -165,7 +165,7 @@ func TestAFirstPersonInvitationIsSpentByAnybodyJoining(t *testing.T) {
 	err := rig.draining(func() error {
 		_, err := node.Redeem(t.Context(), iamdomain.Redemption{
 			PersonID: person, Stage: iam.StageActive, Name: "The founder",
-			Email: "founder@example.com", Login: "the.founder", Password: aPassword(),
+			Email: "founder@example.com", Login: "the.founder", Password: aPassword(person),
 			Grants: []iam.Grant{iam.GrantAdmin}, Seat: founder,
 			Invitation: id, InvitationSecret: secret,
 			OpID: "op-redeem-" + person, Reason: "redeemed late",

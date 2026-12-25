@@ -7542,6 +7542,12 @@ export interface ViewerDictation {
 export type SessionStatus = "signed_in" | "second_factor_enrolment_required";
 
 /**
+ * What became of the session a browser signed out of: over, still running, or
+ * nobody can say, since a node was asked to end it and its answer was lost.
+ */
+export type SessionEnd = "ended" | "not_ended" | "unknown";
+
+/**
  * What every completed sign-in answers — a password, a redemption, a token
  * exchange, a step-up, an enrolment's replacement session.
  *

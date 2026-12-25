@@ -604,6 +604,45 @@ func TestAMoveNamingNobodyClosesEverySocketAndReadsNothing(t *testing.T) {
 	}
 }
 
+// A RECHECK DECIDES EVERY SOCKET AGAIN AND CLOSES ONLY WHAT ITS DECISION ENDS:
+// one still served stays open, one signed out closes as signed out, and one the
+// guard cannot answer for closes undecided. It names nobody, so a socket whose
+// credential no list could name is reached too.
+//
+// Mutation: drop Recheck from CredentialsMoved, and nothing is decided again.
+func TestARecheckDecidesEverySocketAndClosesOnlyWhatItEnds(t *testing.T) {
+	t.Parallel()
+	svc := newDecidingService(t, authz.NoChart{})
+	as := func(how func(context.Context) context.Context) answer {
+		return func(r *http.Request) (*http.Request, *auth.Refusal) {
+			return r.WithContext(how(r.Context())), nil
+		}
+	}
+	unknown := func(ctx context.Context) context.Context { return iam.WithUnresolved(ctx, errors.New("no answer")) }
+	live, over, lost := person("ana"), person("ben"), person("ci")
+	overDecide := &switched{before: resolvedAs(over), after: as(iam.WithAnonymous)}
+	lostDecide := &switched{before: resolvedAs(lost), after: as(unknown)}
+	kept := serve(t, svc, socketCase{principal: live, opened: sessionOf(live), decide: resolvedAs(live)})
+	ended := serve(t, svc, socketCase{principal: over, opened: sessionOf(over), decide: overDecide.answer})
+	untold := serve(t, svc, socketCase{principal: lost,
+		opened: opened{person: "derived", login: "token:ci"}, decide: lostDecide.answer})
+	for _, s := range []*served{kept, ended, untold} {
+		s.settled(t, 1)
+	}
+	overDecide.flip()
+	lostDecide.flip()
+
+	svc.CredentialsMoved(Moved{Recheck: true})
+	if got := ended.closedWith(t); got != CloseUnauthenticated {
+		t.Errorf("the signed-out socket closed %d, want %d", got, CloseUnauthenticated)
+	}
+	if got := untold.closedWith(t); got != CloseUndecided {
+		t.Errorf("the socket nobody could answer for closed %d, want %d", got, CloseUndecided)
+	}
+	kept.settled(t, 2)
+	kept.open(t)
+}
+
 // A RECORD THAT LANDED BEFORE THE SOCKET WAS LISTENING IS NOT MISSED.
 //
 // The handshake is decided before the socket registers to hear moves, so a

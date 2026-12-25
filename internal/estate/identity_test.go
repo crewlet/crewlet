@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -32,12 +33,16 @@ type directory struct {
 	// token is the row held under [machineID], or nil for [liveToken]'s.
 	token *credential.TokenRow
 
+	// through is where the directory's rows are, and zero where a case asks
+	// nothing of it.
+	through iamdomain.Through
+
 	// tokenReads, where set, counts the machine-token rows read.
 	tokenReads *atomic.Int64
 }
 
 // verifier is the secret-shaped value the row holds, which no answer may carry.
-const verifier = "$argon2id$v=19$m=65536,t=3,p=1$c2FsdA$aGFzaA"
+const verifier = "enc:v1:k1:c2VhbGVkLWRpZ2VzdA=="
 
 func (d directory) PersonByLoginVouched(_ context.Context, login string) (iamdomain.Sighting,
 	iamdomain.Vouch, error) {
@@ -108,6 +113,203 @@ func (d directory) MachineToken(_ context.Context, id string) (credential.TokenR
 		return *d.token, nil
 	}
 	return liveToken(), nil
+}
+
+// Resolve is the facts of the one session the directory holds, [liveSession],
+// and a session and person nobody holds for any other, vouched for alike.
+func (d directory) Resolve(_ context.Context, lineage, person string) (session.Identity, error) {
+	if d.err != nil {
+		return session.Identity{}, d.err
+	}
+	out := session.Identity{Applied: tokenApplied, Generation: 1}
+	if lineage == sessionLineage && person == sessionPerson {
+		out = liveSession()
+	}
+	out.Lag, out.Deferred = d.vouch.Lag, d.vouch.Deferred
+	return out, nil
+}
+
+func (d directory) Through() iamdomain.Through { return d.through }
+
+// SessionStanding is who holds [sessionLineage], and nobody for any other.
+func (d directory) SessionStanding(_ context.Context, lineage string, _ uint64) (iamdomain.HeldSession, error) {
+	if d.err != nil || lineage != sessionLineage {
+		return iamdomain.HeldSession{}, d.err
+	}
+	return liveHeld(d.vouch), nil
+}
+
+// liveHeld is every fact of a session held by its name, each set.
+func liveHeld(vouch iamdomain.Vouch) iamdomain.HeldSession {
+	return iamdomain.HeldSession{Owner: sessionPerson, EndedAt: tokenNow, Superseded: true,
+		ExpiresAt: fleettime.StoredDeadline(tokenNow.Add(time.Hour)), Vouch: vouch}
+}
+
+// A SESSION HELD BY ITS NAME CROSSES WITH EVERYTHING THAT ENDS IT, and one
+// nobody holds is an answer. Mutation: leave Superseded off the answer and a
+// session the company's invalidation ended is opened by its view ticket.
+func TestANamedSessionsStandingCrossesWhole(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t, "data-a")
+	vouch := iamdomain.Vouch{Lag: 3 * time.Second, Deferred: true}
+	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
+	callers := f.client.Callers(iamdomain.Through{})
+	got, err := callers.SessionStanding(t.Context(), sessionLineage, tokenApplied)
+	if want := liveHeld(vouch); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("a held session = (%+v, %v), want %+v", got, err, want)
+	}
+	if got, err := callers.SessionStanding(t.Context(), "018f3a9c-0000-7000-8000-00000000dead",
+		tokenApplied); err != nil || got.Owner != "" {
+		t.Errorf("a session nobody holds = (%+v, %v), want nobody's", got, err)
+	}
+}
+
+// NO ANSWER ABOUT A CALLER COMES FROM ROWS OLDER THAN THE ASKER'S OWN: every
+// such question passes over a data node whose rows are not known to hold what
+// the asker's did, on another log included, and is answered by the next that
+// does. With none left it is unserved, never answered. Mutation: drop the check
+// from any one of the four operations and that one is answered by the old rows.
+func TestACallersFactsNeverComeFromRowsOlderThanTheAskers(t *testing.T) {
+	t.Parallel()
+	log := time.Unix(1000, 0).UTC()
+	at := func(keyedTo time.Time, seq uint64) iamdomain.Through {
+		return iamdomain.Through{KeyedTo: keyedTo,
+			At: statelog.Position{Stream: identityStream, Generation: 1, Seq: seq}}
+	}
+	f := newFleet(t, "data-a", "data-b")
+	old := directory{through: at(log, 39)}
+	asks := map[string]func(Callers) error{
+		"session": func(c Callers) error {
+			_, err := c.Session(t.Context(), sessionLineage, sessionPerson)
+			return err
+		},
+		"session standing": func(c Callers) error {
+			_, err := c.SessionStanding(t.Context(), sessionLineage, tokenApplied)
+			return err
+		},
+		"machine token": func(c Callers) error {
+			_, err := c.MachineToken(t.Context(), presentedToken())
+			return err
+		},
+		"binding": func(c Callers) error {
+			_, _, err := c.BindingByLogin(t.Context(), "jane.doe")
+			return err
+		},
+	}
+	for _, step := range []struct {
+		name   string
+		b      directory
+		served bool
+	}{
+		{"one node's rows cover the asker's", directory{through: at(log, 40)}, true},
+		{"both are older", old, false},
+		{"the other is on another log", directory{through: at(log.Add(time.Hour), 900)}, false},
+	} {
+		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = old })
+		f.nodes["data-b"].set(func(n *fakeNode) { n.directory = step.b })
+		for name, ask := range asks {
+			err := ask(f.client.Callers(at(log, 40)))
+			var unserved *ErrUnserved
+			if step.served && err != nil || !step.served && !errors.As(err, &unserved) {
+				t.Errorf("%s, %s: %v, want served = %v", step.name, name, err, step.served)
+			}
+			// A NODE HOLDING NO ROWS OF ITS OWN asks for no position.
+			if err := ask(f.client.Callers(iamdomain.Through{})); err != nil {
+				t.Errorf("%s, %s asked with no rows of its own: %v", step.name, name, err)
+			}
+		}
+	}
+}
+
+// A SILENT NODE COSTS A PERSON'S PAGE THREE SECONDS ONCE: the first request
+// waits its [CallerAttempt] there and the next node answers it, and those after
+// ask that node first. With every node silent a request has its answer, none,
+// after one attempt on each. Mutation: give these reads a whole read's attempt,
+// and the first page waits fifteen seconds.
+func TestASilentNodeCostsACallersCheckOneShortWait(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		r := f.router(t, "agent-2", nil)
+		hang := make(chan struct{})
+		t.Cleanup(func() { close(hang) })
+		_, first := f.first(t, r)
+		for _, n := range f.nodes {
+			n.set(func(n *fakeNode) { n.directory = directory{} })
+		}
+		took := func() (time.Duration, error) {
+			begun := time.Now()
+			_, err := r.Callers(iamdomain.Through{}).Session(t.Context(), sessionLineage, sessionPerson)
+			return time.Since(begun), err
+		}
+		first.set(func(n *fakeNode) { n.hang = hang })
+		if waited, err := took(); err != nil || waited != CallerAttempt {
+			t.Errorf("the request that met the silent node: %v after %v, want an answer after %v", err, waited, CallerAttempt)
+		}
+		if waited, err := took(); err != nil || waited != 0 {
+			t.Errorf("the next request: %v after %v, want an answer at once", err, waited)
+		}
+		f.other(first).set(func(n *fakeNode) { n.hang = hang })
+		var unserved *ErrUnserved
+		if waited, err := took(); !errors.As(err, &unserved) || waited != 2*CallerAttempt {
+			t.Errorf("with both silent: %v after %v, want no answer after %v", err, waited, 2*CallerAttempt)
+		}
+	})
+}
+
+// sessionLineage and sessionPerson name the one session the directory holds.
+const (
+	sessionLineage = "018f3a9c-0000-7000-8000-00000000b0b0"
+	sessionPerson  = "018f3a9c-0000-7000-8000-0000000000aa"
+)
+
+// liveSession is every fact a session bearer is checked against, each set, so a
+// field the wire drops shows.
+func liveSession() session.Identity {
+	return session.Identity{
+		Applied: tokenApplied, Lag: time.Second, Generation: 1,
+		Session: session.LineageRow{Found: true, Ended: true, Epoch: 3,
+			ProvedAt:      fleettime.New(func() time.Time { return tokenNow }, nil).Proved(),
+			EnrolmentOnly: true, IssuerSession: "blind"},
+		Person: session.PersonRow{Found: true, Epoch: 3, Stage: iam.StageActive,
+			Login: "sarah.chen", Grants: []iam.Grant{iam.GrantWorklet}, Seat: "platform-lead"},
+	}
+}
+
+// A SESSION'S FACTS CROSS WHOLE: every fact the session table reads, the vouch
+// of the node that answered among them, arrives as that node holds it, and a
+// session nobody holds is an answer with its position rather than an error. A
+// directory that cannot be read is UNKNOWN and keeps its error, since an empty
+// answer would sign its holder out. The bearer is the caller's and never sent.
+//
+// Mutation: answer the zero facts for a directory that cannot be read, and the
+// last case sees no error.
+func TestASessionsFactsCrossWhole(t *testing.T) {
+	t.Parallel()
+	f := newFleet(t, "data-a")
+	vouch := iamdomain.Vouch{Lag: 3 * time.Second, Deferred: true}
+	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
+	want := liveSession()
+	want.Lag, want.Deferred = vouch.Lag, vouch.Deferred
+	got, err := f.client.Callers(iamdomain.Through{}).Session(t.Context(), sessionLineage, sessionPerson)
+	if err != nil || !got.Session.ProvedAt.Shown().Equal(want.Session.ProvedAt.Shown()) {
+		t.Fatalf("a session's facts = (%+v, %v), want %+v", got, err, want)
+	}
+	got.Session.ProvedAt = want.Session.ProvedAt
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("a session's facts = %+v, want %+v", got, want)
+	}
+
+	nobody, err := f.client.Callers(iamdomain.Through{}).Session(t.Context(), "018f3a9c-0000-7000-8000-00000000dead", sessionPerson)
+	if err != nil || nobody.Session.Found || nobody.Applied != tokenApplied {
+		t.Fatalf("a session nobody holds = (%+v, %v), want it absent at position %d",
+			nobody, err, tokenApplied)
+	}
+
+	f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{err: store.ErrNoEstate} })
+	if got, err := f.client.Callers(iamdomain.Through{}).Session(t.Context(), sessionLineage, sessionPerson); !errors.Is(err, store.ErrNoEstate) {
+		t.Fatalf("an unreadable directory's session = (%+v, %v), want its error", got, err)
+	}
 }
 
 // machineID is the one machine token the directory holds, minted at

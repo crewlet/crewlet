@@ -184,9 +184,7 @@ func (c *Coordinator) settleLogin(ctx context.Context, req LaunchRequest, prior 
 //
 // A key the entry brings in the environment ([Given.EntryVars]) goes where the entry
 // says, in its env or its login's file, but a harness may read the file over its
-// environment, so another address of it there is commented out, through whatever
-// links the file is kept behind ([HomeFiles]). One that cannot be read or put right
-// ENDS THE LAUNCH. A file is looked at only where it may name an address of one.
+// environment, so another address of it there is commented out ([Coordinator.holdToAddresses]).
 func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, box Sandbox, stepped bool) (droppedLogin, error) {
 	var dropped droppedLogin
 	holder, holds := Inner(box).(loginHolder)
@@ -196,6 +194,21 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 			return dropped, err
 		}
 	}
+	return dropped, c.holdToAddresses(ctx, req, box)
+}
+
+// holdToAddresses comments every other address of a key the entry brings out of box's
+// login files as they are now, through whatever links each is kept behind ([HomeFiles]).
+// One that cannot be read or put right ENDS THE LAUNCH. A file is looked at only where
+// it may name an address of one.
+//
+// LOOKED AT TWICE A LAUNCH: once the setup steps ran, since a harness may be started
+// before the job, to say where it compacts a session ([Coordinator.sendsWhole]), and right
+// before the job, since the launch writes files anew once it read their credentials last
+// ([givenRenewal.forJob]). The poll's refresh writes none that says an address: its files
+// are one credential whole.
+func (c *Coordinator) holdToAddresses(ctx context.Context, req LaunchRequest, box Sandbox) error {
+	holder, holds := Inner(box).(loginHolder)
 	for _, rel := range slices.Sorted(maps.Keys(req.Spec.LoginPaths)) {
 		rule := req.Spec.LoginPaths[rel]
 		var brought, addresses []string
@@ -214,7 +227,7 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 		names, err := takeOutAddresses(ctx, box, rel, rule, brought, own)
 		if err != nil {
 			slices.Sort(addresses)
-			return dropped, fmt.Errorf("sandbox: %q in box %s may set an address for the sign-in the run's entry brings, "+
+			return fmt.Errorf("sandbox: %q in box %s may set an address for the sign-in the run's entry brings, "+
 				"and the engine could not read it or comment that out: something in the box, such as a setup step, made "+
 				"it, or a directory on its way, one the box's user cannot read and write. Have the setup steps leave it "+
 				"a file that user can read and write, or a link to one, or remove it; set %s at the entry "+
@@ -223,7 +236,7 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 		}
 		addressTakenOut(ctx, log, box.ID(), rel, names)
 	}
-	return dropped, nil
+	return nil
 }
 
 // takeOutAddresses comments out each address of a key of brought in box's file at

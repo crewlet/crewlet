@@ -30,10 +30,11 @@ var ErrConnectionLost = fmt.Errorf("jetstream: the broker connection is closed f
 // it is; [ErrClosed] when Stop raced the call; [ErrConnectionLost] when the
 // connection is closed for good; [queue.ErrUnavailable] while it is down, a
 // caller's deadline included, for silence on an up connection
-// ([jsprovision.Unanswered], [jetstream.ErrNoStreamResponse], [reconnecting])
-// and for a message its server could not read ([jsapi.ErrUnread]); anything else
-// (the broker's own refusal, this node's fault) unmarked. The state is read AFTER
-// the failure, so a connection back in between leaves a caller's deadline as it is.
+// ([jsprovision.Unanswered], [jetstream.ErrNoStreamResponse], [reconnecting]), for
+// an election the call did not outlast ([jsprovision.Leaderless]) and for a message
+// its server could not read ([jsapi.ErrUnread]); anything else (the broker's own
+// refusal, this node's fault) unmarked. The state is read AFTER the failure, so a
+// connection back in between leaves a caller's deadline as it is.
 func (q *Queue) brokerFailed(ctx context.Context, err error) error {
 	switch {
 	case err == nil, errors.Is(err, queue.ErrNotLive), errors.Is(err, queue.ErrUnavailable),
@@ -50,7 +51,7 @@ func (q *Queue) brokerFailed(ctx context.Context, err error) error {
 	case status != nats.CONNECTED:
 		return fmt.Errorf("%w: %w", connectionDown(status), err)
 	case jsprovision.Unanswered(ctx, err), errors.Is(err, jetstream.ErrNoStreamResponse),
-		reconnecting(err), errors.Is(err, jsapi.ErrUnread):
+		reconnecting(err), jsprovision.Leaderless(err), errors.Is(err, jsapi.ErrUnread):
 		return fmt.Errorf("%w: %w", queue.ErrUnavailable, err)
 	}
 	return err

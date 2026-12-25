@@ -30,9 +30,8 @@ type Relays struct {
 
 // StartRelays reserves an n-member mesh and starts every relay in it.
 //
-// It reserves all three port sets TOGETHER, for the reason [freePorts] gives:
-// taking them one at a time can hand out the same number twice, and the
-// collision does not surface until a member silently forms no route.
+// It reserves all three port sets TOGETHER, for the reason [startCluster] gives:
+// a collision surfaces only in a member that silently forms no route.
 // ctx BOUNDS THE MESH START, and a caller inside its own retry loop passes
 // that loop's attempt context: see [withFreshPorts] for why a nested budget
 // must share the outer one rather than stack beside it.
