@@ -283,6 +283,9 @@ func (i *Issuer) Token(
 	ask := i.held.Ask(key)
 	defer ask.End()
 	minted, err := TokenFor(ctx, opts, seat)
+	if err == nil && !minted.ExpiresAt.After(now) {
+		err = fmt.Errorf("github: the token endpoint returned a token with no expiry to come: %w", ErrUnread)
+	}
 	if err != nil {
 		if Withdrawn(err) {
 			i.held.Withdraw(key, err)
