@@ -18,8 +18,10 @@ import (
 type wayIn struct {
 	*coordmem.Fleet
 	mu sync.Mutex
-	// blocked and lost are what keeps the way from being made, and from being used.
+	// blocked and lost are what keeps the way from being made, and from being used, and hangs
+	// is how many reads of the record go unanswered.
 	blocked, lost error
+	hangs         int
 	// live is who holds a presence.
 	live         []string
 	made, closed int
@@ -34,9 +36,16 @@ func (w *wayIn) is(change func()) {
 
 func (w *wayIn) NodesAway(ctx context.Context) (coord.NodesAway, error) {
 	w.mu.Lock()
-	lost := w.lost
+	lost, hangs := w.lost, w.hangs > 0
+	if hangs {
+		w.hangs--
+	}
 	w.mu.Unlock()
-	if lost != nil {
+	switch {
+	case hangs:
+		<-ctx.Done()
+		return coord.NodesAway{}, ctx.Err()
+	case lost != nil:
 		return coord.NodesAway{}, lost
 	}
 	return w.Fleet.NodesAway(ctx)
@@ -186,6 +195,29 @@ func TestTheLastWordOfANodeWhoseEngineFailed(t *testing.T) {
 			})
 		})
 	}
+}
+
+// THE LAST WORD IS SAID WHEREVER THE FLEET CAN BE REACHED, though it comes while the one before it
+// is still being said: it goes over the same way.
+//
+// Mutation: let go of a way whose word was cut short by the node's own end.
+func TestTheLastWordFollowsOneThatWasCutShort(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := &wayIn{Fleet: coordmem.NewFleet()}
+		n := w.failing("stand-in")
+		n.Start(t.Context())
+		if _, away := standsAs(t, w, "node-a"); !away {
+			t.Fatal("the premise: the node isn't on the record")
+		}
+		w.is(func() { w.hangs = 1 })
+		time.Sleep(awayTTL / 3) // The next word begins, and nobody answers it.
+		synctest.Wait()
+		n.Leave(t.Context(), false)
+		if entry, away := standsAs(t, w, "node-a"); away || w.made != 1 {
+			t.Errorf("a node that was stopped is on the record: %+v (over %d ways)", entry, w.made)
+		}
+	})
 }
 
 // NOTHING IS SAID OF A NODE THAT ANOTHER PROCESS ANSWERS FOR, by its presence or by a word of its

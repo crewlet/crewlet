@@ -197,16 +197,17 @@ func (n *FailedNode) Start(ctx context.Context) {
 }
 
 // tell is say within wait, over a way to the fleet that is made anew where the last one failed.
+// ONE WHOSE WORD WAS CUT SHORT BY ctx HASN'T: the last word goes over it.
 func (n *FailedNode) tell(ctx context.Context, wait time.Duration,
 	word func(coord.NodeAway, fleettime.Clock) *coord.NodeAway) (err error) {
-	ctx, cancel := context.WithTimeout(ctx, wait)
+	within, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	if n.fleet == nil {
-		if n.fleet, err = n.reach(ctx); err != nil {
+		if n.fleet, err = n.reach(within); err != nil {
 			return err
 		}
 	}
-	if err = n.say(ctx, word); err != nil && !errors.Is(err, errAnswered) {
+	if err = n.say(within, word); err != nil && ctx.Err() == nil && !errors.Is(err, errAnswered) {
 		n.letGo()
 	}
 	return err
