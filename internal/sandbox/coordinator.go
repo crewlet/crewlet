@@ -4385,26 +4385,7 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 		// uncharged.
 		var held *HeldError
 		if errors.As(err, &held) && !resumedFromWait(run) {
-			// The claim's count moves with the hand-back once its release lands
-			// ([Coordinator.unclaimOwing]). seen is what was signalled before
-			// admission, not at return: a signal after the refusal found no hold to
-			// lift and would leave the job waiting for the hold's instant. See the
-			// package doc, "Holding a refused resume".
-			hold, unclaimErr := c.unclaimHeld(ctx, run, held.Refusal)
-			if unclaimErr != nil {
-				//nolint:nilerr // The run was ended in its place, as on
-				// the retry's path below: nothing is left to come back to.
-				return AnswerNotMine, nil
-			}
-			// THE COMPLETION IS SPENT: the hold is on the row and the poll announces
-			// again when it lifts; where no poll can (the clock on its box's host
-			// running) the caller hands the delivery back (renew.go). AND KEPT HERE,
-			// unheld, for a re-fire at the hold's instant and the lifting signal,
-			// since the poll reads through the host's store, whose silence is
-			// unbounded. The release numbered its hold next after the claimed row's
-			// ([CoordStore.ReleaseClaim]).
-			c.keepHeldOnRow(run, trigger, hold, run.Holds+1, seen, false)
-			return AnswerConsumed, nil
+			return c.holdResume(ctx, run, trigger, held.Refusal, failure{}, seen)
 		}
 		// Un-claim so a retry can win the flip again, else the redelivered
 		// completion is refused and the conversation lost in resumed. A resume
@@ -4441,6 +4422,11 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 				return AnswerConsumed, nil
 			}
 			failed.resumeFailed, failed.clock = now, c.incarnation
+		}
+		// AND EVERY FAILURE WAITS, whoever's it is, before the next attempt, on one
+		// schedule for every copy of the completion ([Coordinator.backOffResume]).
+		if !refused && c.backsOff(ctx, run) {
+			return c.backOffResume(ctx, run, trigger, err, failed, seen)
 		}
 		// AND THE WINDOW AN ANSWER'S RELAUNCH WAS REFUSED BELOW ITS FLOOR IN, onto
 		// the job's record ([Release.RelaunchRefusedIn]): the answer's wait is its
@@ -4755,14 +4741,16 @@ func (c *Coordinator) unclaim(ctx context.Context, run PendingRun, detail string
 	return c.unclaimAt(ctx, run, detail, failure{}, nil, BudgetWindow{})
 }
 
-// unclaimHeld hands back a claim whose resume the seat's conditions refused,
-// holding its resume until the refusal lifts ([Release.Hold]) and counting the
-// window its relaunch was refused in ([Release.RelaunchRefusedIn]). A refusal
+// unclaimHeld hands back a claim whose resume waits, the seat's conditions
+// having refused it or its last attempt failed, holding it until the refusal
+// lifts ([Release.Hold]) and counting failed and the window its relaunch was
+// refused in ([Release.RelaunchRefusedIn]). A refusal
 // only an event lifts is held until [answerWaitBackstop], or a turn's deadline if
 // no later ([PendingRun.Deadline]), since nothing reaches a held row to end it.
 // Returns the hold the completion is kept for ([Coordinator.keepHeldOnRow]). See
 // the package doc, "Holding a refused resume".
-func (c *Coordinator) unclaimHeld(ctx context.Context, run PendingRun, refusal Refusal) (Refusal, error) {
+func (c *Coordinator) unclaimHeld(ctx context.Context, run PendingRun, refusal Refusal, failed failure,
+) (Refusal, error) {
 	if refusal.Until.IsZero() {
 		refusal.Until = windowClock(c.fleet()).DeadlineIn(answerWaitBackstop)
 	}
@@ -4775,8 +4763,8 @@ func (c *Coordinator) unclaimHeld(ctx context.Context, run PendingRun, refusal R
 		"turn_id", run.TurnID, "agent", run.AgentHandle, "condition", string(refusal.Condition),
 		"reason", refusal.Reason, "until", refusal.Until.Shown().UTC().Format(time.RFC3339),
 		"detail", "the job stays collected in its paused box and its seat held behind it; "+
-			"its completion is announced again when the refusal lifts")
-	return refusal, c.unclaimAt(ctx, run, resumeUnrevertedDetail, failure{}, &refusal, refusal.Window)
+			"its completion is announced again when the hold lifts")
+	return refusal, c.unclaimAt(ctx, run, resumeUnrevertedDetail, failed, &refusal, refusal.Window)
 }
 
 // unclaimAt is [Coordinator.unclaim] for a claim whose collection or following

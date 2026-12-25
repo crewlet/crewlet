@@ -3394,7 +3394,9 @@ name as text.
 
 **The model alarms** (`llm_credential_expiring` at 30 days, `llm_credential_expires_soon` at 7,
 `llm_sign_in_refused`, `llm_limit`, and `llm_limit_waiting` once a seat has waited 15 minutes) are
-the node's own evaluation, shown at the top of the page, on `/health` and in the alarm reference.
+judged by every data node from what every live node says, and shown at the top of the page, on
+`/health` and in the alarm reference. A missing sign-in is judged on each node that runs the model:
+where one of its agents may run, and for the Advisor and Ask Crewlet where the API is served.
 Each offers the gesture that fixes it: a credential's opens its sign-in, a limit's is **Retry now**.
 A refused sign-in and a limit that keeps seats waiting also link
 [the Advisor's finding](../guides/advisor.md#what-it-lists) of each model, with its cause once found.

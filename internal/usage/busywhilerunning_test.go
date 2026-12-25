@@ -78,6 +78,7 @@ func newLiveNode(t *testing.T, node string, own, fleet *store.DB, seq uint64) *l
 		lines: &refusalLines{}, clock: &clock{}}
 	log := &loopback{t: t, into: fleet, node: node}
 	log.seq = seq
+	started(t, own, node, time.Time{})
 	p, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(n.clock.now, nil),
 		Store: own, Log: log, Estate: fleet.Replicated(), NodeID: node, Caught: caught,

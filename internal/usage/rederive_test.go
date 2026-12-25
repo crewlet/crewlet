@@ -94,6 +94,7 @@ func publisherWith(t *testing.T, own *store.DB, st usage.Store, c *clock, log *l
 		o.fleet = c
 	}
 	lines := &refusalLines{}
+	started(t, own, "node-a", c.now())
 	p, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(o.fleet.now, nil),
 		Store: st, Log: log, Estate: own.Replicated(), NodeID: "node-a", Caught: o.caught,
@@ -656,6 +657,43 @@ func TestARestartOverAFullLogDoesNotReopenItsSkips(t *testing.T) {
 	}
 }
 
+// A DAY ONLY A NEWER BUILD CAN READ is tried and said once by the build that can't, no
+// failure of the tick, and stays owed: the build that reads it publishes what this one did.
+//
+// Mutations: retry it like any failure; call it settled as a full log's skip is.
+func TestADayOnlyANewerBuildReadsStaysOwedAndIsTriedOnce(t *testing.T) {
+	t.Parallel()
+	own := openStore(t)
+	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
+	back, log, lines := newClockedPublisher(t, own, nil, &clock{t: noon})
+	if err := back.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tries := 0
+	log.refuse = func(bool) error {
+		tries++
+		return &statelog.Unavailable{Reason: statelog.ReasonDeferred}
+	}
+	keep(t.Context(), t, own, "batch-a", custodyPhase(t, "a", daysBack(noon, 3, 10), santiago, "seat-2", 300))
+	for i := range 3 {
+		if err := back.Flush(t.Context()); err != nil {
+			t.Errorf("tick %d failed over a day only a newer build reads: %v", i, err)
+		}
+	}
+	// TWO OBJECTS: the seat's day and the day's meters.
+	if said := lines.said("usage_publish_refused"); tries != 2 || said != 2 {
+		t.Errorf("three ticks tried it %d times and said it %d times, want its two objects once each", tries, said)
+	}
+	log.refuse = nil
+	upgraded, _ := publisherOn(t, own, nil, &clock{t: noon.Add(time.Minute)}, log)
+	if err := upgraded.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := spendOn(t, own, daysBack(noon, 3, 10)); got["seat-2"] != 300 {
+		t.Errorf("once the node ran a build that reads it, three days back holds %v, want seat-2's 300", got)
+	}
+}
+
 // countedDays counts the days older than yesterday a publisher derives.
 type countedDays struct {
 	*store.DB
@@ -834,6 +872,7 @@ func TestAnOrderlyStopPublishesTheDaysLastChange(t *testing.T) {
 	t.Parallel()
 	own := openStore(t)
 	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
+	started(t, own, "node-a", noon)
 	marks := &countedMarks{DB: own}
 	log := &loopback{t: t, into: own, node: "node-a"}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
@@ -886,6 +925,7 @@ func TestTheStopsFlushLeavesAnOlderDayOwed(t *testing.T) {
 	own := openStore(t)
 	noon := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
 	(&events{t: t, db: own}).phase(noon.Add(-time.Hour), "seat-1", "t-today", "execute", "", 5, 1)
+	started(t, own, "node-a", noon)
 	log := &loopback{t: t, into: own, node: "node-a"}
 	p, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(func() time.Time { return noon }, nil),
