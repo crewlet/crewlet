@@ -345,8 +345,7 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 //
 // THE RECORD ITSELF, by its position and the broker's instant, since a log restored from an
 // older copy gives the positions these rows consumed to others. NEVER BY WHICH INSTANT IS
-// LATER: the restored broker's clock can be behind. Only below the oldest record the rows
-// still name, which the trim is about to remove, is there nothing else to go by.
+// LATER: the restored broker's clock can be behind. The rows name every gate they read for good.
 func (s *Standings) settled(ctx context.Context, gate standingRecord) (bool, error) {
 	if !s.held {
 		return false, nil
@@ -360,17 +359,10 @@ func (s *Standings) settled(ctx context.Context, gate standingRecord) (bool, err
 	if s.reanchors.tookOver(gate.seq, gate.at) {
 		return true, nil
 	}
-	var read, named bool
-	var since uint64
+	var read bool
 	err := s.db.Read(ctx, func(tx *sql.Tx) (err error) {
-		if read, err = s.tables.consumedRecord(ctx, tx, s.cp.At.Generation, gate.seq, gate.at); err != nil || read {
-			return err
-		}
-		since, named, err = s.tables.consumedSince(ctx, tx)
+		read, err = s.tables.consumedRecord(ctx, tx, s.cp.At.Generation, gate.seq, gate.at)
 		return err
 	})
-	if err != nil || read || named && gate.seq >= since {
-		return read, err
-	}
-	return !s.cp.NewestAt.IsZero() && !gate.at.Truncate(identityResolution).After(s.cp.NewestAt), nil
+	return read, err
 }

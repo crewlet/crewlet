@@ -1831,6 +1831,54 @@ func TestARestoredBrokersClockBehindLosesNoGate(t *testing.T) {
 	}
 }
 
+// NOR WHERE THE ROWS NO LONGER NAME WHAT THEY READ THERE, since the trim passed it: on a log built
+// again, whose first sequences lie below every name left of the deleted one, and on a copy from
+// before the last trim.
+func TestAClockBehindLosesNoGateBelowWhatTheRowsStillName(t *testing.T) {
+	t.Parallel()
+	for name, builtAgain := range map[string]bool{
+		"a log built again, restored before its first trim": true,
+		"a copy from before the last trim":                  false,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t, "d")
+			d := w.nodes[3]
+			for z := range 6 {
+				b.opensRoom(z)
+			}
+			a.sync()
+			copied := len(w.log.recs)
+			for z := range 4 {
+				b.opensRoom(6 + z)
+			}
+			d.sync()
+			trimmed := uint64(copied) + 2
+			w.trimmedTo(trimmed + 1)
+			d.forgets(trimmed)
+			if builtAgain {
+				w.deleted()
+				d.goesOn(false)
+				for _, n := range []*fleetNode{a, b, c} {
+					n.adoptsFrom("d")
+				}
+				copied = len(w.log.recs)
+				for _, z := range []string{"y1", "y2", "y3"} {
+					d.takes(z, false)
+				}
+			}
+			w.log.skew, w.log.first = -3*time.Minute, 1
+			w.restored(copied)
+			a.takes("b", false)
+			d.goesOn(false)
+			d.reads("b")
+			a.adoptsFrom("d")
+			a.reads("b")
+			w.agrees()
+		})
+	}
+}
+
 // NOR DOES A NODE TAKE A PEER'S GENERATION RECORD FOR ONE IT READ, which such a broker put on the
 // very sequence its rows stand at: it learns that it was passed, and that the record evicts it.
 func TestAPeersRecordAtTheRowsOwnSequenceIsUnread(t *testing.T) {

@@ -28,6 +28,17 @@ type endsHere struct{}
 
 func (endsHere) Reanchored(statelog.Checkpoint) error { return nil }
 
+// addsAProject writes a new project on e.
+func addsAProject(t *testing.T, e *Engine, key string) {
+	t.Helper()
+	at := time.Now().UTC()
+	mustApply(t, e, "the project "+key, func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.WriteDocument(t.Context(), "op-project-"+key, worklet.ProjectSubject(key), "",
+			worklet.Project{V: worklet.DocumentVersion, Key: key, Name: "Project " + key, CreatedAt: at, UpdatedAt: at},
+			worklet.ChangeProjectCreated, nil)
+	})
+}
+
 // addsATask writes a new task on e.
 func addsATask(t *testing.T, e *Engine, id, project, title string) {
 	t.Helper()
@@ -98,12 +109,7 @@ func thirdNodesCopy(t *testing.T, d divergedBroker) (config.Bootstrap, string) {
 	SeedStore(t, &c)
 	e, back := bootNode(t, &c, d.cfg)
 	waitUntil(t, 20*time.Second, "C to admit seats", hydrated(t, e))
-	at := time.Now().UTC()
-	mustApply(t, e, "C's project", func() (worklet.WriteResult, error) {
-		return e.native.Load().writer.WriteDocument(t.Context(), "op-c-project", worklet.ProjectSubject("NEW"), "",
-			worklet.Project{V: worklet.DocumentVersion, Key: "NEW", Name: "New", CreatedAt: at, UpdatedAt: at},
-			worklet.ChangeProjectCreated, nil)
-	})
+	addsAProject(t, e, "NEW")
 	addsATask(t, e, "t-c", "NEW", "on C before the other reanchor")
 	stopNode(e, back)
 	copied := filepath.Join(brokertest.TempDir(t), "copy-of-new")

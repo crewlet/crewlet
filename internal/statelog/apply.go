@@ -2622,7 +2622,8 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 // applyRun commits as much of run as the budget allows, then does the four
 // things that must happen after the commit, in order.
 func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([]Record, error) {
-	var consumed, held []Record
+	var consumed []Record
+	var held []consumedName
 	var committedAt Position
 	var committedRecord, newest time.Time
 	var tally results
@@ -2763,7 +2764,7 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 
 			consumed = append(consumed, rec)
 			if r.holdsRecord(rec) {
-				held = append(held, rec)
+				held = append(held, r.nameOf(rec))
 			}
 			highWater = rec.Position
 			switch {

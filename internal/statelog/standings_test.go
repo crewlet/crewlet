@@ -2,7 +2,6 @@ package statelog_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,17 +70,15 @@ func gateLog(lines ...gateLine) *reanchorLog {
 }
 
 // rowsAt are rows whose checkpoint is generation 3 at seq, on the stream created at created,
-// having read records stored up to newest seconds after the live one's creation.
-func rowsAt(t *testing.T, seq uint64, created time.Time, newest int) store.ReplicatedHandle {
+// that name the first read records of the live one's log as read.
+func rowsAt(t *testing.T, seq uint64, created time.Time, read int) store.ReplicatedHandle {
 	t.Helper()
 	_, estate := reanchorStore(t)
 	seedCursor(t, estate, probeStream, statelog.Position{Stream: probeStream, Generation: 3, Seq: seq}, created)
-	if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE statelog_cursor SET newest_stored_at = ?`,
-			store.EncodeTime(reanchorCreated.Add(time.Duration(newest)*time.Second)))
-		return err
-	}); err != nil {
-		t.Fatalf("date the checkpoint: %v", err)
+	for i := 1; i <= read; i++ {
+		placeCursor(t, estate, `INSERT INTO statelog_consumed (stream, position, stored_at, gate) VALUES (?, ?, ?, 1)`,
+			probeStream, statelog.Position{Stream: probeStream, Generation: 3, Seq: uint64(i)}.Packed(),
+			store.EncodeTime(reanchorCreated.Add(time.Duration(i)*time.Second)))
 	}
 	return estate
 }

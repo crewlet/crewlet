@@ -650,6 +650,13 @@ func (n *fleetNode) gates(node string, readmit bool, op string) (statelog.Result
 	return res, err
 }
 
+// forgets is n's sweep of the names of what a trim up to seq removed.
+func (n *fleetNode) forgets(seq uint64) {
+	at := statelog.Position{Stream: chatlet.Domain{}.Stream().Name, Generation: n.stands().gen, Seq: seq}
+	_, err := n.runner.PurgeConsumed(n.w.t.Context(), at)
+	n.w.must(err)
+}
+
 // opensRoom is an ordinary write of n's, where it stands on the log: a record that evicts nobody.
 func (n *fleetNode) opensRoom(z int) {
 	w := n.w
