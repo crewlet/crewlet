@@ -33,7 +33,7 @@ func TestWhatIsSetAsideStaysAsItWas(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"2.blk": "two", "9.blk": "nine", "10.blk": "ten",
 		"index.db": "i", "x.blk": "no block"})
-	a, err := setAside(storeDir, Short{Stream: "S"}, "S-1", nil, noon)
+	a, err := setAside(storeDir, known{Stream: "S", Group: "S-1"}, noon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,18 +73,18 @@ func TestWhatIsSetAsideStaysAsItWas(t *testing.T) {
 func TestNothingIsLeftOfACopyThatCannotBeSetAside(t *testing.T) {
 	t.Parallel()
 	storeDir := t.TempDir()
-	if _, err := setAside(storeDir, Short{Stream: "S"}, "S-1", nil, noon); err == nil {
+	if _, err := setAside(storeDir, known{Stream: "S", Group: "S-1"}, noon); err == nil {
 		t.Error("a stream this member doesn't keep was set aside")
 	}
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one"})
 	if err := os.Mkdir(filepath.Join(msgs, "2.blk"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setAside(storeDir, Short{Stream: "S"}, "S-1", nil, noon); err == nil {
+	if _, err := setAside(storeDir, known{Stream: "S", Group: "S-1"}, noon); err == nil {
 		t.Error("a last block that can't be read was set aside")
 	}
 	storeDir, _ = blocksOf(t, "S", map[string]string{"1.blk": "one"})
-	if _, err := setAside(storeDir, Short{Stream: "S"}, "S-2", nil, noon); err == nil {
+	if _, err := setAside(storeDir, known{Stream: "S", Group: "S-2"}, noon); err == nil {
 		t.Error("a copy was set aside whose raft log isn't where it is looked for")
 	}
 	if left, _ := filepath.Glob(filepath.Join(storeDir, AsideDir, "S", "*")); len(left) > 0 {
@@ -100,7 +100,7 @@ func TestNothingIsLeftOfACopyThatCannotBeSetAside(t *testing.T) {
 func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 	t.Parallel()
 	storeDir, msgs := blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
-	a, err := setAside(storeDir, Short{Stream: "S"}, "S-1", nil, noon)
+	a, err := setAside(storeDir, known{Stream: "S", Group: "S-1"}, noon)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 		t.Errorf("with its copy still in use: %+v (%v), directory there %t, marks there %t and %t; want them gone", got, err, there(a.dir), there(mark), there(logMark))
 	}
 
-	if _, err = setAside(storeDir, Short{Stream: "S"}, "S-1", nil, noon); err != nil {
+	if _, err = setAside(storeDir, known{Stream: "S", Group: "S-1"}, noon); err != nil {
 		t.Fatal(err)
 	}
 	// The server replaced the copy: the blocks are the only ones left of it.
@@ -155,7 +155,7 @@ func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 		t.Errorf("with a new copy in its place: %+v (%v), want it kept, not in use", got, err)
 	}
 	// Another try sets the new copy aside too.
-	if _, err = setAside(storeDir, Short{Stream: "S"}, "S-1", nil, noon.Add(time.Hour)); err != nil {
+	if _, err = setAside(storeDir, known{Stream: "S", Group: "S-1"}, noon.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if got, err = setAsideIn(storeDir, never, noon.Add(time.Hour)); err != nil || len(got) != 2 || got[0].used || !got[1].used {
@@ -168,7 +168,7 @@ func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 func TestACopyWhoseMarkCannotBeReadIsNotGone(t *testing.T) {
 	t.Parallel()
 	storeDir, _ := blocksOf(t, "S", map[string]string{"1.blk": "one"})
-	a, err := setAside(storeDir, Short{Stream: "S"}, "S-1", nil, noon)
+	a, err := setAside(storeDir, known{Stream: "S", Group: "S-1"}, noon)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -41,13 +41,14 @@ func (e *Engine) shortCopiesReading(now time.Time, out *statelog.Reading) {
 // before any that takes writes the one that lacks the most of those that take none.
 func shortCopies(short []shortcopy.Short, now time.Time, out *statelog.Reading) {
 	out.ShortCopies = len(short)
-	for _, s := range short {
-		if out.ShortCopyHalted && !s.Halted || out.ShortCopyHalted == s.Halted && s.Missing <= out.ShortCopyMissing {
+	for i, s := range short {
+		halted, first := s.Halt != "", out.ShortCopyHalt != ""
+		// One that only the files tell of lacks 0 by its counts.
+		if i > 0 && (first && !halted || first == halted && s.Missing <= out.ShortCopyMissing) {
 			continue
 		}
 		out.ShortCopyStream, out.ShortCopyMember, out.ShortCopyMissing = s.Stream, s.Member, s.Missing
-		out.ShortCopyWhole, out.ShortCopyRefill = s.Whole, s.Refill
-		out.ShortCopyHalted, out.ShortCopyAway, out.ShortCopyOff = s.Halted, s.Away, s.Off
+		out.ShortCopyWhole, out.ShortCopyRefill, out.ShortCopyHalt = s.Whole, s.Refill, s.Halt
 		out.ShortCopyFor = max(now.Sub(s.Since), 0)
 	}
 }

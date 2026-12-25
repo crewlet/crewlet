@@ -12,7 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
-	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -349,7 +349,7 @@ type AwayFailure struct {
 }
 
 func awayNode(n coord.NodeAway, now fleettime.Clock) AwayNode {
-	out := AwayNode{Node: n.Node, Peer: jetstream.PeerIDOf(n.Node), Reason: n.Reason, State: n.State, Mode: n.Mode,
+	out := AwayNode{Node: n.Node, Peer: raftpeer.IDOf(n.Node), Reason: n.Reason, State: n.State, Mode: n.Mode,
 		By: n.By, ByKind: n.ByKind, OperatorID: n.OperatorID, Since: n.Since, InFlight: n.InFlight, Waits: n.Waits,
 		Overdue: !n.Standing(now)}
 	if f := n.Failed; f != nil {

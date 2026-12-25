@@ -34,8 +34,10 @@ func (now ownCopyNow) Jsz(opts *server.JSzOptions) (*server.JSInfo, error) {
 func answering(t *testing.T, mine func(after time.Duration) streamCopy, says func(after time.Duration) map[string]report) *Watch {
 	t.Helper()
 	w := justStarted(t, 0, mine, says)
-	for _, member := range []string{"b", "c"} {
-		w.record.said[member] = report{at: time.Now().Add(-time.Second)}
+	for _, member := range mine(0).members {
+		if member != w.record.self {
+			w.record.said[member] = report{at: time.Now().Add(-time.Second)}
+		}
 	}
 	return w
 }
@@ -64,13 +66,18 @@ func justStarted(t *testing.T, takes time.Duration, mine func(after time.Duratio
 				return
 			case <-time.After(takes):
 			}
+			var own map[string]streamCopy
+			if mine != nil {
+				own = copies(mine(time.Since(began)), false)
+			}
 			w.mu.Lock()
 			for member, said := range says(time.Since(began)) {
 				if said.off {
-					r.hearsOff(member, "", nil, time.Now())
+					r.hearsOff(idOf(member), "", nil, time.Now())
 					continue
 				}
-				r.hears(member, "", said.copies, time.Now())
+				r.hears(idOf(member), "", said.copies, time.Now())
+				r.look(own, said.copies, time.Now())
 			}
 			w.mu.Unlock()
 		}
@@ -82,10 +89,13 @@ func justStarted(t *testing.T, takes time.Duration, mine func(after time.Duratio
 // never the minute after which that member says it itself. Only what lasts counts: two
 // whole copies differ for a moment while a message is dropped. This member's own copy
 // proves nothing where it is the shorter one, or is behind and holds what the stream has
-// dropped since.
+// dropped since. One known by its peer id alone is called by that. Where no look can tell, a
+// copy seen lacking before still is, for as long as the alarm has this member left alone: until
+// it has made up for what it lacked, which an earlier look here tells.
 //
-// Mutation: count the first look; count a copy here that is behind; let an open count end
-// what was found; look the other way round; or begin a look past the three seconds.
+// Mutation: count the first look; count a copy here that is behind; forget what was seen
+// before, or never forget it; let an open count end what was found; look the other way round;
+// or begin a look past the three seconds.
 func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 	t.Parallel()
 	whole := func(member string) streamCopy { return held(member, 266, 1, 266) }
@@ -97,12 +107,23 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		return short("c")
 	}
 	said := func(c streamCopy) report { return report{copies: copies(c, false)} }
+	withStranger := func(c streamCopy) streamCopy {
+		c.members = ids("a", "b", "stranger")
+		return c
+	}
 	always := func(b, c report) func(time.Duration) map[string]report {
 		return func(time.Duration) map[string]report { return map[string]report{"b": b, "c": c} }
 	}
 	for name, tc := range map[string]struct {
-		mine   func(after time.Duration) streamCopy
-		says   func(after time.Duration) map[string]report
+		mine func(after time.Duration) streamCopy
+		says func(after time.Duration) map[string]report
+		// before is how c's copy compared at the last look that could tell, and short that
+		// this member's own was short then.
+		// It lacked as many, and asked is this member's copy as the others were asked.
+		before fullness
+		lacked lack
+		asked  streamCopy
+		short  bool
 		lacks  []string
 		silent []string
 		// within is how long it takes at most.
@@ -111,6 +132,13 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		"nobody": {says: always(said(whole("b")), said(whole("c")))},
 		"one that lost a block": {says: always(said(whole("b")), said(short("c"))),
 			lacks: []string{"c"}, within: lacksFor + lacksEvery + askSpacing},
+		"one nobody can name": {mine: func(time.Duration) streamCopy { return withStranger(whole("a")) },
+			says: func(time.Duration) map[string]report {
+				return map[string]report{"b": said(whole("b")), "stranger": said(short("stranger"))}
+			}, lacks: []string{string(idOf("stranger"))}, within: lacksFor + lacksEvery + askSpacing},
+		"one nobody can name that gives no answer": {mine: func(time.Duration) streamCopy { return withStranger(whole("a")) },
+			says:   func(time.Duration) map[string]report { return map[string]report{"b": said(whole("b"))} },
+			silent: []string{string(idOf("stranger"))}, within: hearWait + askSpacing},
 		"both": {says: always(said(short("b")), said(short("c"))),
 			lacks: []string{"b", "c"}, within: lacksFor + lacksEvery + askSpacing},
 		"this one lacks it": {mine: func(time.Duration) streamCopy { return short("a") },
@@ -124,6 +152,37 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 			},
 			says: always(said(short("b")), said(short("c"))), within: 250*time.Millisecond + lacksEvery + askSpacing},
 		"one still catching up": {says: always(said(whole("b")), said(held("c", 200, 1, 200)))},
+		"one that lacked some, and no look can tell now": {before: copyLacking,
+			says: always(said(whole("b")), said(held("c", 200, 1, 200))), lacks: []string{"c"}, within: 3 * time.Second},
+		"one that lacked some, and is seen whole at last": {before: copyLacking,
+			says: func(after time.Duration) map[string]report {
+				c := held("c", 200, 1, 200)
+				if after > lacksFor {
+					c = whole("c")
+				}
+				return map[string]report{"b": said(whole("b")), "c": said(c)}
+			}, within: lacksFor + 2*lacksEvery},
+		"one that lacked some, seen whole before no look can tell": {before: copyLacking,
+			says: func(after time.Duration) map[string]report {
+				b, c := held("b", 200, 1, 200), held("c", 200, 1, 200)
+				if after == 0 {
+					b, c = short("b"), whole("c")
+				}
+				return map[string]report{"b": said(b), "c": said(c)}
+			}, within: 3 * time.Second},
+		"one filled again, of a stream that is always written": {before: copyLacking, lacked: lack{69, 266, 266}, asked: whole("a"),
+			mine: func(time.Duration) streamCopy { return held("a", 290, 1, 290) },
+			says: always(said(held("b", 278, 1, 278)), said(held("c", 278, 1, 278)))},
+		// It took on the twelve since it was asked, and still lacks the five.
+		"one that lacks fewer than are written meanwhile": {before: copyLacking, lacked: lack{5, 266, 266}, asked: whole("a"),
+			mine: func(time.Duration) streamCopy { return held("a", 278, 1, 286) },
+			says: always(said(held("b", 278, 1, 278)), said(held("c", 273, 6, 278))), lacks: []string{"c"}, within: 3 * time.Second},
+		"one that was whole, and no look can tell now": {before: copyWhole,
+			says: always(said(whole("b")), said(held("c", 200, 1, 200)))},
+		"one that lacked what this one lacked too": {before: copyLacking, short: true,
+			says: always(said(whole("b")), said(held("c", 200, 1, 200)))},
+		"one that lacked some, its streams off now": {before: copyLacking,
+			says: always(said(whole("b")), report{off: true}), lacks: []string{"c"}, within: 3 * time.Second},
 		"this one still catching up": {mine: func(time.Duration) streamCopy { return held("a", 266, 1, 266) },
 			says: always(said(held("b", 100, 201, 300)), said(held("c", 100, 201, 300)))},
 		"written and dropped at once": {
@@ -160,6 +219,11 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 					tc.mine = func(time.Duration) streamCopy { return whole("a") }
 				}
 				w, began := answering(t, tc.mine, tc.says), time.Now()
+				w.record.weighed(pair{"S", idOf("c")}, tc.before, tc.lacked)
+				w.record.before = map[string]streamCopy{"S": tc.asked}
+				if tc.short {
+					w.record.differs[pair{"S", idOf("b")}] = difference{missing: 1}
+				}
 				lacking, silent, err := w.OthersLack(t.Context())
 				if err != nil {
 					t.Fatal(err)
@@ -205,7 +269,7 @@ func TestAMemberNeverHeardIsWaitedFor(t *testing.T) {
 					func(time.Duration) map[string]report {
 						answers := map[string]report{}
 						for _, c := range tc.others {
-							answers[c.member] = report{copies: copies(c, false)}
+							answers[nameOf(c.member)] = report{copies: copies(c, false)}
 						}
 						return answers
 					}), time.Now()
@@ -238,7 +302,7 @@ func TestWhoAnsweredBeforeIsWaitedForWithoutACopyHere(t *testing.T) {
 		w := justStarted(t, 10*time.Millisecond, nil, func(time.Duration) map[string]report { return answers })
 		w.ns = noCopies{}
 		for member := range answers {
-			w.record.said[member] = report{at: time.Now().Add(-time.Second)}
+			w.record.said[idOf(member)] = report{at: time.Now().Add(-time.Second)}
 		}
 		if got := w.others(t.Context(), "S"); len(got) != len(answers) {
 			t.Errorf("the others' copies are %v, want b's and c's", got)

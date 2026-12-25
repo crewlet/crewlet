@@ -312,6 +312,7 @@
 | `vendortext` | The one form of the words a person follows at a vendor: plain words, the vendor's own UI names and menu paths, and each page linked on the words that name it. |
 | `outside` | Each integration's vendor roots (a host and the company's values) a path extends, and shortcuts: what setup steps link and Ask Crewlet offers as a vendor page card. |
 | `jsprovision` | The one place that decides how long a replicated JetStream create gets, how a forming cluster is re-asked, and how metadata reads are hedged; shared by `queue/jetstream` and `coord/kv`. |
+| `raftpeer` | How nats-server's raft groups count a member: the peer id, derived from the server's name. |
 | `stoppedwrites` | Tells which streams the embedded broker no longer writes, after a disk error it doesn't recover from without a restart. |
 | `shortcopy` | Finds an embedded member's copy of a stream that holds fewer messages than another member's, takes every lead off it, and refills and reports it until whole. |
 | `jsinflight` | Waits out a conditional JetStream publish refused as in flight (10164), which decides nothing, so it is never read as a lost compare-and-set race (10071). |

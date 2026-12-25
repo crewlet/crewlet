@@ -10,23 +10,33 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
 // A GUEST is a server of this process that joins the fleet's cluster with this node's keys
-// and peers while the node's own member doesn't run: how a node whose engine can't start
-// reaches what the fleet shares ([OpenGuest]). It runs no JetStream and holds nothing, so it
-// can come and go without the others noticing.
+// and peers while the node's own member doesn't run: how a member that is about to start asks
+// what the others' copies hold ([JoinToAsk]), and how a node whose engine can't start reaches
+// what the fleet shares ([OpenGuest]). It runs no JetStream and holds nothing, so it can come
+// and go without the others noticing.
 
-// guestMark follows the node's own name in a guest's. No node id has it (config.ValidNodeID),
-// and none counts such a server as a peer ([embeddedServer.routePeers]).
+// guestMark follows the node's own name in a guest's, and what the guest is there for follows
+// the mark. No node id has it (config.ValidNodeID), and none counts such a server as a peer
+// ([embeddedServer.routePeers]).
 const guestMark = "~"
+
+const (
+	guestToAsk   = guestMark + "asks"
+	guestToReach = guestMark + "guest"
+)
 
 // guestName is what a guest of the node called name is called. NEVER AS THE NODE'S OWN SERVER,
 // which may run elsewhere, or start before the members have dropped its guest: a member refuses
-// a second route to a server of one name, and gives up a leaf's link for a newer one.
-func guestName(name string) string { return name + guestMark + "guest" }
+// a second route to a server of one name, and gives up a leaf's link for a newer one. Nor as the
+// node's other guest: the engine's next start asks while the one that told of its failure may
+// still be there.
+func guestName(name, purpose string) string { return name + purpose }
 
 // guestDomain is a guest's JetStream domain, though it runs none. A MEMBER COUNTS EVERY
 // SERVER OF ITS OWN DOMAIN OR OF NO DOMAIN (nats-server v2.15.4, events.go sameDomain), one
@@ -48,12 +58,12 @@ const nameWait = time.Second
 // so one that it has no route to yet may dial it once, in vain. It has no logger, since its
 // lines would read as those of the node's own server, which isn't running: what went wrong is
 // in the error.
-func joinAsGuest(ctx context.Context, cfg Config) (*embeddedServer, error) {
+func joinAsGuest(ctx context.Context, cfg Config, purpose string) (*embeddedServer, error) {
 	auth, err := newBrokerAuth(cfg)
 	if err != nil {
 		return nil, err
 	}
-	opts, scratch, err := guestOptions(cfg, auth)
+	opts, scratch, err := guestOptions(cfg, auth, purpose)
 	if err != nil {
 		return nil, err
 	}
@@ -86,12 +96,12 @@ func joinAsGuest(ctx context.Context, cfg Config) (*embeddedServer, error) {
 }
 
 // guestOptions is the member's own options, less all it holds and lets in.
-func guestOptions(cfg Config, auth *brokerAuth) (*server.Options, string, error) {
+func guestOptions(cfg Config, auth *brokerAuth, purpose string) (*server.Options, string, error) {
 	opts, scratch, err := embeddedOptions(cfg, auth)
 	if err != nil {
 		return nil, "", err
 	}
-	opts.ServerName = guestName(opts.ServerName)
+	opts.ServerName = guestName(opts.ServerName, purpose)
 	opts.JetStream, opts.JetStreamDomain, opts.StoreDir = false, guestDomain, ""
 	opts.Cluster.Host, opts.Cluster.Port, opts.Cluster.Advertise = "127.0.0.1", server.RANDOM_PORT, ""
 	opts.LeafNode = server.LeafNodeOpts{}
@@ -125,6 +135,25 @@ func byAddress(ctx context.Context, lookup func(context.Context, string) ([]stri
 	return out
 }
 
+// JoinToAsk joins the fleet's cluster as a guest of the member about to start, and connects to
+// its system account: the other members answer that account alone, and only over a route. What
+// it returns beside the connection leaves again.
+func JoinToAsk(ctx context.Context, cfg Config) (*nats.Conn, func(), error) {
+	guest, err := joinAsGuest(ctx, cfg, guestToAsk)
+	if err != nil {
+		return nil, nil, err
+	}
+	system, err := guest.auth.system.connect(guest.ns)
+	if err != nil {
+		guest.shutdown()
+		return nil, nil, err
+	}
+	return system, func() {
+		system.Close()
+		guest.shutdown()
+	}, nil
+}
+
 // ErrNoFleet is a node whose broker has no other member to join: it runs alone, or its
 // configuration names none.
 var ErrNoFleet = errors.New("jetstream: this node's broker knows of no other to join")
@@ -139,13 +168,13 @@ func OpenGuest(ctx context.Context, cfg Config) (*Coordination, error) {
 		return OpenCoordination(ctx, cfg)
 	}
 	if len(cfg.LeafURLs) > 0 {
-		cfg.ServerName = guestName(cfg.ServerName)
+		cfg.ServerName = guestName(cfg.ServerName, guestToReach)
 		return OpenCoordination(ctx, cfg)
 	}
 	if len(cfg.ClusterURLs) == 0 {
 		return nil, ErrNoFleet
 	}
-	guest, err := joinAsGuest(ctx, cfg)
+	guest, err := joinAsGuest(ctx, cfg, guestToReach)
 	if err != nil {
 		return nil, fmt.Errorf("join the fleet's broker: %w", err)
 	}

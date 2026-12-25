@@ -11,7 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -124,7 +124,7 @@ func TestAVoteTheBrokerStillCountsKeepsANodeGone(t *testing.T) {
 	if got, err := unread.GoneNodes(t.Context()); err == nil || !strings.Contains(err.Error(), "wedged") {
 		t.Errorf("with the group unread the node answers %+v (%v), want the group's own error", got, err)
 	}
-	if slices.ContainsFunc(want, func(n advisor.GoneNode) bool { return !view.Group.Counts(jetstream.PeerIDOf(n.Node)) }) {
+	if slices.ContainsFunc(want, func(n advisor.GoneNode) bool { return !view.Group.Counts(raftpeer.IDOf(n.Node)) }) {
 		t.Error("the premise: the group counts both nodes")
 	}
 }
