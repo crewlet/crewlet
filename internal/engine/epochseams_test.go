@@ -326,8 +326,10 @@ var classified = map[string]struct {
 
 	"iamdomain.ReaderOptions.DB":      {seamNone, "the replicated rows an identity read answers from"},
 	"iamdomain.ReaderOptions.Reached": {seamNone, "the applier's position"},
-	"iamdomain.ReaderOptions.Lag":     {seamNone, "the applier's distance from its log"},
-	"iamdomain.ReaderOptions.Await":   {seamNone, "the applier's wait for a position"},
+	"iamdomain.ReaderOptions.ReachedOn": {seamNone, "the applier's position and the creation " +
+		"instant of the log it is on"},
+	"iamdomain.ReaderOptions.Lag":   {seamNone, "the applier's distance from its log"},
+	"iamdomain.ReaderOptions.Await": {seamNone, "the applier's wait for a position"},
 
 	"artifactsdomain.ReaderOptions.DB":  {seamNone, "the replicated rows an artifact read answers from"},
 	"artifactsdomain.ReaderOptions.Log": {seamNone, "the artifacts log's read authority"},
