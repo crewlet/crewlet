@@ -15,13 +15,10 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'suite ./internal/statelog ./internal/statelog/statelogtest'
+          - 'suite ./internal/statelog ./internal/statelog/statelogtest ./internal/coord/... ./cmd/crewlet'
           - 'suite ./internal/engine'
-          - 'seeds 7000000-7000500'
-          - 'seeds 8000000-8000300'
-          - 'seeds 6000000-6000400'
-          - 'seeds 2000000-2000300 4000000-4000150'
-          - 'seeds 0-300 3000000-3000100 5000000-5000100'
+          - 'seeds 9000000-9000300'
+          - 'seeds 8000000-8000150'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: fdc2ea94975d42281a100c225fbe10e77681c1df
+          ref: f45262f13586c01ed0fc60d4e22fc067eceea0d5
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
