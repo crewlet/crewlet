@@ -343,14 +343,13 @@ func (OpenCode) Pack(paths Paths, session, staged, dest string, _ bool) string {
 // PackSave packs a save of rec's session beside its running server ([saver]),
 // by the pack on demand's own export ([openCodePackNow]), into staged and over
 // dest, waiting where its box lacks the room the export takes
-// ([openCodeSaveRoom]). A record naming a release outside [openCodeCountRead]
-// is refused before any script runs: a save beside a running server is made
-// only on a release a probe measured it on (the package doc's "An OpenCode
-// session saved beside its running server").
+// ([openCodeSaveRoom]). A record naming no release this build reads
+// ([openCodeReads]) is refused before any script runs (the package doc's "An
+// OpenCode session saved beside its running server").
 func (OpenCode) PackSave(paths Paths, rec sessionRecord, staged, dest string) (string, error) {
-	if release := releaseOf(rec.release); !openCodeCountRead(release) {
-		return "", fmt.Errorf("executor: OpenCode %q's save beside its running server was never measured, so "+
-			"its session is not saved as it works", release)
+	if release := releaseOf(rec.release); !openCodeReads(release) {
+		return "", fmt.Errorf("executor: OpenCode %q is no release this build reads, %s or newer, so its session "+
+			"is not saved as it works", release, openCodeRelease())
 	}
 	return openCodePackNow(paths, rec.id, staged, dest, true), nil
 }
@@ -483,7 +482,7 @@ func openCodeOlderCheck() string {
 		`[ "$2" -lt %[2]d ] && return 0; [ "$2" -gt %[2]d ] && return 1; `+
 		`[ "$3" -lt %[3]d ]; }; `+
 		`if [ -n "$r" ] && older "$r"; then echo "crewlet: this box runs OpenCode $r; the opencode runner `+
-		`supports OpenCode %[4]s, its newest — install it in the box image" >&2; exit 1; fi`,
+		`supports OpenCode %[4]s or newer — install one in the box image" >&2; exit 1; fi`,
 		maj, mnr, pat, openCodeRelease())
 }
 

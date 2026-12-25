@@ -661,13 +661,11 @@
 // room: refused, it would lose the job's newest state on an estimate that
 // counts every session in the box.
 //
-// SAVED ONLY ON A RELEASE MEASURED: saves make the pack on demand, once rare,
-// one every running job takes each interval, and releases differ in what a
-// standalone call writes (2.3.2 changes the database file) and in what an
-// export holds. So a record naming a release
-// outside [openCodeCountReleases] is refused before its pack
-// ([OpenCode.PackSave]), and a release added there is measured for its saves
-// too (below).
+// SAVED ON EVERY RELEASE THIS BUILD READS ([openCodeReads]): a record naming
+// one below the floor, or none, is refused before its pack
+// ([OpenCode.PackSave]). A standalone call that a later release has refuse, or
+// an export of another form, is a save that failed and says so, and the save
+// before it stands.
 //
 // # A kept session leaves its box scrubbed
 //
@@ -948,8 +946,8 @@
 // session is sent whole whatever its count.
 //
 // NO POINT, EACH A MARK ([sandbox.PointMark]), wherever the read cannot prove
-// what OpenCode will do: a box release outside the set or other than the
-// writer's ([openCodeCountRead]: no pair has been measured); a plugin other
+// what OpenCode will do: a box release below the floor ([openCodeReads]), or
+// one that does not continue the writer's session ([OpenCode.releases]); a plugin other
 // than the engine's own, by a document or a folder, or a configuration
 // directory the listing did not cover, since a plugin runs in the server and
 // can compact the session or add to it before the first request; a provider's
@@ -1113,9 +1111,8 @@
 // output and reasoning, as its provider reported them) and an estimate of
 // every message after it, the reply's own tool results among them, at a
 // rounded quarter of their text's UTF-16 length; and it restarts that count at
-// its newest completed compaction (read in the shipped code of every release
-// in [openCodeCountReleases], and measured to the token at each one's
-// boundaries). The engine bounds that count FROM ABOVE, at both places a
+// its newest completed compaction (read in the shipped code of 2.3.2 and
+// 2.6.7, and measured to the token at their boundaries). The engine bounds that count FROM ABOVE, at both places a
 // session's export is read whole: the take's meter, over the archive it keeps
 // ([newContextMeter]), and the collection's read of the export the job's
 // script left in its box ([OpenCode.readMainThread]).
@@ -1159,39 +1156,27 @@
 //
 // # The OpenCode releases the count reads
 //
-// The count, the point and what a box hands over first are read only for the
-// OpenCode releases in one set ([openCodeCountReleases], [openCodeCountRead]),
-// each read in its shipped code and measured at its boundaries. A SET, NEVER A
-// RANGE: a release beside these is none of them, since any release may move a
-// rule the count rests on, as earlier OpenCode 2 releases did.
+// The count, the point, the newest summary, the calls a session holds and its
+// saves are read of the floor's OpenCode and of EVERY LATER ONE
+// ([openCodeReads]), never of a list of releases: OpenCode releases many times a
+// month, and a list would leave each new one's sessions told as summaries and
+// lost with their box.
 //
-// TO ADD A RELEASE, re-probe it: read its bundle, as data, at the point
-// function, the count, the estimator, the compaction check (whether `auto`
-// skips the overflow route too), the catalog record's builder and a
-// document's overlay of it (what states a limit, what sets `time.released`),
-// the default model record, the anchor's qualification and its provider, the
-// compaction statuses and the native compaction's mark, the model-message
-// conversion of every message kind, the seven context sources and their
-// renders, the instruction discovery, the plugin locations, and the overflow
-// phrases; then continue, in a box of that release, exports placed one token
-// under and at the predicted point for a limit it defaults, a limit stated,
-// an integer buffer and a tool result after the reply, each of which must
-// split there; a first request refused in the overflow phrases; and read its
-// model.list and config.get answers as the launch reads them. For its saves:
-// beside a server importing message-sized sessions into a 200 MiB database,
-// standalone probes and exports that all complete, the server's log holding
-// no busy or locked line; a standalone call that opens no connection beside a
-// proxy that never answers; the export's peak on a session with a character
-// past Latin-1 in every string, at 16 and 64 MiB, within the need
-// ([openCodeSaveNeedFactor]); and an export holding a compaction, imported,
-// its newest compaction's identity (internal/sandbox's ResumedCount.Restart)
-// compared before and after, since a release that changes it raises no
-// continued save's point. Only then is it added to [openCodeCountReleases].
+// WHAT A RELEASE WRITES ANEW IS TOLD BY ITS FORM. An export holding a kind of
+// message, a compaction's status or a usage this build does not know is no count
+// ([sandbox.CountUnread], which the collection logs), and a kind or a name of a
+// step it does not know is no reading of the calls: both tell the continuation
+// more, never less. A newest summary of another form is unread and says so.
 //
-// THE WRITER AND THE BOX ARE ONE RELEASE: a session one release wrote is
-// judged in a box of another only once a probe has continued that pair's
-// sessions (a text step, a tool step and a completed compaction) at the box's
-// point, which none has yet.
+// WHAT NO FORM TELLS is a rule moved in OpenCode's own code: its point, its
+// estimator, what it anchors on. 2.6.7 keeps 2.3.2's (both read in their shipped
+// code, and measured at their boundaries), and the daily check of the newest
+// release (internal/harnesscheck) holds what this build reads of a run beside
+// what the harness sent, its count and its compaction point among them.
+//
+// A SESSION ONE RELEASE WROTE IS JUDGED IN A NEWER ONE'S BOX by the box's point
+// ([OpenCode.releases]); its calls are read only where one release wrote and
+// continues it ([OpenCode.checkHoldings]).
 //
 // # Copilot's internal client
 //

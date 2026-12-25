@@ -23,8 +23,7 @@ import (
 
 // openCodePointWait bounds the read of a box's OpenCode point: two standalone
 // servers started (model.list and config.get, each 0.5 to 1.3 s on two loaded
-// cores, measured on the four releases of [openCodeCountReleases]) and a login
-// imported first, on [openCodeListenWait]'s ground, the room a contended box
+// cores, measured) and a login imported first, on [openCodeListenWait]'s ground, the room a contended box
 // needs. Past it the point is unread and the continuation told as a summary.
 const openCodePointWait = openCodeListenWait
 
@@ -184,18 +183,16 @@ func pointMarked(mark sandbox.PointMark, why string) sandbox.BoxPoint {
 	return sandbox.BoxPoint{Mark: mark, Why: redact.Secrets(why)}
 }
 
-// releaseMarked is no point where release is outside the set this build read
-// or is not writer's, the release that wrote the session: a set, never a
-// range, and a pair only where it is one release ([openCodeCountRead]).
+// releaseMarked is no point where release is none this build reads, or one that
+// does not continue writer's session ([OpenCode.releases]).
 func releaseMarked(release, writer string) (sandbox.BoxPoint, bool) {
 	release, writer = strings.TrimSpace(release), strings.TrimSpace(writer)
-	switch {
-	case !openCodeCountRead(release):
-		return pointMarked(sandbox.PointRelease, fmt.Sprintf("the box runs OpenCode %q, outside the releases "+
-			"whose point this build reads", release)), true
-	case release != writer:
-		return pointMarked(sandbox.PointPair, fmt.Sprintf("the box runs OpenCode %s and the session was "+
-			"written by %q: no pair of differing releases has been measured", release, writer)), true
+	rule := OpenCode{}.releases()
+	if ok, why := rule.inPlace(release); !ok {
+		return pointMarked(sandbox.PointRelease, why), true
+	}
+	if ok, why := rule.continues(release, writer); !ok {
+		return pointMarked(sandbox.PointPair, why), true
 	}
 	return sandbox.BoxPoint{}, false
 }

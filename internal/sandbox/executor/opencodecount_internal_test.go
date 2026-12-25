@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -289,17 +288,16 @@ func TestAnOpenCodeCountNamesItsReplysProvider(t *testing.T) {
 	}
 }
 
-// A RELEASE OUTSIDE THE SET IS NO COUNT: a session a release outside the set
-// whose rules were read and measured wrote, 2.2.0 between two of its members
-// among them, or one whose release no box named, is marked `release`, its
-// identity not known, its provider and its estimate none; the floor's figure
-// is read all the same.
+// AN OPENCODE BELOW THE FLOOR IS NO COUNT: a session a release older than the
+// oldest whose sessions a box continues wrote, one no build published, or one
+// whose release no box named, is marked `release`, its identity not known, its
+// provider and its estimate none; the floor's figure is read all the same.
 //
-// Mutation: read the set as a range, and a case goes red.
-func TestAReleaseOutsideTheSetIsNoCount(t *testing.T) {
+// Mutation: read any release a box names, and a case goes red.
+func TestAnOpenCodeBelowTheFloorIsNoCount(t *testing.T) {
 	t.Parallel()
 	doc := ocFixture(t, "2.3.2", "text.json")
-	for _, release := range []string{"2.2.0", "2.3.0", "2.3.1", "2.3.3", "2.0.31", ""} {
+	for _, release := range []string{"2.2.0", "2.3.0", "2.3.1", "2.0.31", "2.4.0-beta.1", "later", ""} {
 		read := ocRead(t, doc, release)
 		wantMark(t, read.count, sandbox.CountRelease)
 		if read.provider != "" || read.next != (sandbox.NextRequest{}) || read.figure != 1201 {
@@ -309,47 +307,126 @@ func TestAReleaseOutsideTheSetIsNoCount(t *testing.T) {
 	}
 }
 
-// AN OPENCODE SAVE OF A RELEASE NO PROBE MEASURED WRITES NO SCRIPT: a record
-// naming a release outside the set a save beside a running server was measured
-// on (one between two of it, one past it, none read) is refused by the harness
-// before any script exists, naming the release; one in the set is packed. The
-// runner's restore floor refuses each of them first today
-// (TestAnOpenCodeSaveOfAReleaseNoBoxContinuesIsRefusedUnpacked), so this gate
-// holds only where the two sets part.
+// A LATER OPENCODE'S SESSION IS COUNTED BY ITS FORM: the exports 2.6.7 wrote (a
+// run that compacted twice, a session of its own continued, and one 2.3.2 began),
+// and an export of a known form under a release no build knows yet, are each a
+// bound, its restart the newest compaction.
 //
-// Mutation: drop the gate, or admit a range rather than the set, and a case
-// goes red.
-func TestAnOpenCodeSaveOfAReleaseNoProbeMeasuredWritesNoScript(t *testing.T) {
+// Mutation: read the releases measured alone, and every case goes red.
+func TestALaterOpenCodesSessionIsCountedByItsForm(t *testing.T) {
 	t.Parallel()
-	p := PathsFor(sandbox.NewFakeSandbox("box-1"))
-	for release, measured := range map[string]bool{"2.1.5": false, "2.4.0": false, "": false, "2.3.2": true} {
-		rec := sessionRecord{id: "ses_0123456789abcdef0123456789abcdef", release: release}
-		script, err := OpenCode{}.PackSave(p, rec, p.SessionSaveStaging("t", "1"), p.SessionSave("t", "1"))
-		switch {
-		case measured && (err != nil || script == ""):
-			t.Errorf("the save of OpenCode %q wrote no script: %v", release, err)
-		case !measured && (err == nil || script != "" || !strings.Contains(err.Error(), fmt.Sprintf("%q", release)) ||
-			!strings.Contains(err.Error(), "never measured")):
-			t.Errorf("the save of OpenCode %q = %q, %v; want it refused, naming the release", release, script, err)
+	reply := ocReply("msg_a", `"stub"`, `[]`, 1000, 0, 0, 30, 0)
+	for name, tc := range map[string]struct {
+		doc             []byte
+		release         string
+		bound, figure   int64
+		restart, anchor string
+	}{
+		"2.6.7, compacted twice": {doc: ocFixture(t, "2.6.7", "compacted.json"), release: "2.6.7",
+			bound: 1026 + ocCharge(ocLast(t, "compacted.json")), figure: 1008,
+			restart: "msg_2ae442cdc001BV3u8S6E6Wix4Q", anchor: "standin"},
+		"2.6.7, continued": {doc: ocFixture(t, "2.6.7", "continued.json"), release: "2.6.7",
+			bound: 1046 + ocCharge(ocLast(t, "continued.json")), figure: 1018, anchor: "standin"},
+		"2.6.7, begun by 2.3.2": {doc: ocFixture(t, "2.6.7", "continued-from-2.3.2.json"), release: "2.6.7",
+			bound: 1034 + ocCharge(ocLast(t, "continued-from-2.3.2.json")), figure: 1012, anchor: "standin"},
+		"a release no build knows": {doc: ocDoc(t, reply), release: "9.0.0", bound: 1030, figure: 1000,
+			anchor: "stub"},
+	} {
+		read := ocRead(t, tc.doc, tc.release)
+		if bound, ok := read.count.Bound(); !ok || bound != tc.bound || read.figure != tc.figure ||
+			read.provider != tc.anchor {
+			t.Errorf("%s: the reading is %+v of %q, figure %d; want a bound of %d of %q, figure %d", name,
+				read.count, read.provider, read.figure, tc.bound, tc.anchor, tc.figure)
+		}
+		if got, ok := read.count.Restarted(); !ok || got != tc.restart {
+			t.Errorf("%s: the count restarts at %q (known %v), want %q", name, got, ok, tc.restart)
 		}
 	}
 }
 
-// THE OPENCODE SET IS THE RELEASE PROBED: exactly 2.3.2, whose rules were read
-// in its shipped code and measured at their boundaries, read as the box names
-// it, blanks trimmed, and no release beside it.
-//
-// Mutation: add a second release, and this goes red.
-func TestTheOpenCodeSetIsTheReleasesProbed(t *testing.T) {
-	t.Parallel()
-	probed := []string{"2.3.2"}
-	if !slices.Equal(openCodeCountReleases, probed) {
-		t.Errorf("the set is %s, want the releases probed, %s", strings.Join(openCodeCountReleases, ", "),
-			strings.Join(probed, ", "))
+// ocLast is the last message of 2.6.7's export of name, as its file holds it.
+func ocLast(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "opencode", "2.6.7", name))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, release := range probed {
-		if !openCodeCountRead(release) || !openCodeCountRead(" "+release+"\n") {
-			t.Errorf("%s is not read", release)
+	var doc struct {
+		Messages []json.RawMessage `json:"messages"`
+	}
+	if err = json.Unmarshal(raw, &doc); err != nil || len(doc.Messages) == 0 {
+		t.Fatalf("the export of %s holds no message: %v", name, err)
+	}
+	return string(doc.Messages[len(doc.Messages)-1])
+}
+
+// A FORM THIS BUILD DOES NOT KNOW IS NO COUNT, whatever the release: a message of
+// a kind it does not know, which may be one the session restarts at, leaves the
+// whole session unread; a compaction of a status it does not know, and a reply
+// whose usage lacks a number, leave it unread until a later completed compaction
+// and reply, which count nothing before them.
+//
+// Mutation: pass over an unknown kind, take an unknown status for one that did
+// not complete, or read a missing number as zero, and a case goes red.
+func TestAFormThisBuildDoesNotKnowIsNoCount(t *testing.T) {
+	t.Parallel()
+	reply := ocReply("msg_a", `"stub"`, `[]`, 1000, 0, 0, 30, 0)
+	usage := func(tokens string) string {
+		return `{"id":"msg_n","type":"assistant","time":{"created":1,"completed":2},"model":{"id":"m",` +
+			`"providerID":"stub"},"content":[],"tokens":` + tokens + `}`
+	}
+	for name, tc := range map[string]struct {
+		form    string
+		forever bool
+	}{
+		"a kind of message":           {form: `{"id":"msg_n","type":"handoff","time":{"created":3}}`, forever: true},
+		"no kind at all":              {form: `{"id":"msg_n","time":{"created":3}}`, forever: true},
+		"a compaction's status":       {form: ocCompaction("msg_n", "partial")},
+		"a usage with no input":       {form: usage(`{"output":3,"reasoning":0,"cache":{"read":0,"write":0}}`)},
+		"a usage with no output":      {form: usage(`{"input":9,"reasoning":0,"cache":{"read":0,"write":0}}`)},
+		"a usage with no reasoning":   {form: usage(`{"input":9,"output":3,"cache":{"read":0,"write":0}}`)},
+		"a usage with no cache read":  {form: usage(`{"input":9,"output":3,"reasoning":0,"cache":{"write":0}}`)},
+		"a usage with no cache write": {form: usage(`{"input":9,"output":3,"reasoning":0,"cache":{"read":0}}`)},
+		"a usage with no cache":       {form: usage(`{"input":9,"output":3,"reasoning":0}`)},
+	} {
+		wantUnread := func(when string, msgs ...string) {
+			t.Helper()
+			if read := ocRead(t, ocDoc(t, msgs...), "2.6.7"); read.count.Mark != sandbox.CountUnread {
+				t.Errorf("%s %s: the count is %+v, want it unread", name, when, read.count)
+			}
+		}
+		wantUnread("after the reply", reply, tc.form)
+		later := []string{reply, tc.form, ocCompaction("msg_c", "completed"),
+			ocReply("msg_b", `"stub"`, `[]`, 2000, 0, 0, 40, 0)}
+		if tc.forever {
+			wantUnread("before a later compaction", later...)
+			continue
+		}
+		wantBound(t, ocRead(t, ocDoc(t, later...), "2.6.7").count, 2040)
+	}
+}
+
+// AN OPENCODE SAVE WRITES A SCRIPT FOR EACH RELEASE THIS BUILD READS: the floor
+// and every later one. A record naming one below it, or none, is refused by the
+// harness before any script exists, naming the release. The runner's restore
+// floor refuses each of them first
+// (TestAnOpenCodeSaveOfAReleaseNoBoxContinuesIsRefusedUnpacked).
+//
+// Mutation: drop the gate, or save the releases measured alone, and a case goes
+// red.
+func TestAnOpenCodeSaveWritesAScriptForEachReleaseThisBuildReads(t *testing.T) {
+	t.Parallel()
+	p := PathsFor(sandbox.NewFakeSandbox("box-1"))
+	for release, read := range map[string]bool{"2.1.5": false, "2.3.1": false, "": false, "2.3.2": true, "2.6.7": true,
+		"9.0.0": true} {
+		rec := sessionRecord{id: "ses_0123456789abcdef0123456789abcdef", release: release}
+		script, err := OpenCode{}.PackSave(p, rec, p.SessionSaveStaging("t", "1"), p.SessionSave("t", "1"))
+		switch {
+		case read && (err != nil || script == ""):
+			t.Errorf("the save of OpenCode %q wrote no script: %v", release, err)
+		case !read && (err == nil || script != "" || !strings.Contains(err.Error(), fmt.Sprintf("%q", release)) ||
+			!strings.Contains(err.Error(), openCodeRelease()+" or newer")):
+			t.Errorf("the save of OpenCode %q = %q, %v; want it refused, naming the release", release, script, err)
 		}
 	}
 }
@@ -393,11 +470,11 @@ func TestTheOpenCodeCountHoldsNoStringOfAnExport(t *testing.T) {
 
 // AN OPENCODE COPY IS READ OFF THE EXPORT ITS JOB LEFT: the collection's read of
 // an OpenCode job's box walks the export its script left as the job ended,
-// once, for the count, its provider and the estimate; a release outside the
-// set is marked with no read of the export at all; and a box whose script left
+// once, for the count, its provider and the estimate; a release below the
+// floor is marked with no read of the export at all; and a box whose script left
 // no export is unread.
 //
-// Mutation: read the box for a release outside the set, or leave the provider
+// Mutation: read the box for a release below the floor, or leave the provider
 // or the estimate out of the reading, and a case goes red.
 func TestAnOpenCodeCopyIsReadOffTheExportItsJobLeft(t *testing.T) {
 	t.Parallel()
@@ -416,11 +493,11 @@ func TestAnOpenCodeCopyIsReadOffTheExportItsJobLeft(t *testing.T) {
 	}
 	other := sandbox.NewFakeSandbox("box-opencode-other")
 	other.Put(PathsFor(other).SessionCapture(), string(doc))
-	outside := ask
-	outside.Release = "2.2.0"
-	wantMark(t, New(OpenCode{}).ReadMainThread(t.Context(), other, outside).Count, sandbox.CountRelease)
+	below := ask
+	below.Release = "2.2.0"
+	wantMark(t, New(OpenCode{}).ReadMainThread(t.Context(), other, below).Count, sandbox.CountRelease)
 	if delivered := other.Delivered(); delivered != 0 {
-		t.Errorf("the read of a release outside the set streamed %d bytes, want none", delivered)
+		t.Errorf("the read of a release below the floor streamed %d bytes, want none", delivered)
 	}
 	empty := sandbox.NewFakeSandbox("box-opencode-empty")
 	wantMark(t, New(OpenCode{}).ReadMainThread(t.Context(), empty, ask).Count, sandbox.CountUnread)

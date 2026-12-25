@@ -313,21 +313,23 @@ func TestAPluginOtherThanTheEnginesIsNoPoint(t *testing.T) {
 	}
 }
 
-// A BOX OF ANOTHER RELEASE THAN THE WRITER'S IS NO POINT. No pair of differing
-// releases has been measured, so a box of one release judges no session
-// another wrote, and a writer nobody recorded is no pair either; a box
-// release outside the set is no point whoever wrote the session.
+// A BOX'S POINT IS READ WHERE IT CONTINUES THE WRITER'S SESSION: its own, or one
+// an older release wrote, the floor's and later. A box older than the writer, and
+// a writer below the floor or not recorded, are no pair; a box below the floor is
+// no point whoever wrote the session.
 //
-// Mutation: drop the pair's check, and a case goes red.
-func TestABoxOfAnotherReleaseThanTheWritersIsNoPoint(t *testing.T) {
+// Mutation: read a pair of one release alone, or drop the pair's check, and a
+// case goes red.
+func TestABoxsPointIsReadWhereItContinuesTheWritersSession(t *testing.T) {
 	t.Parallel()
 	models := modelsAnswer(pointModel{provider: "stub", model: "m", context: 200000})
 	for _, tc := range []struct {
 		box, writer string
 		want        sandbox.PointMark
 	}{
-		{"2.3.2", "2.3.2", ""}, {"2.3.2", "2.4.0", sandbox.PointPair}, {"2.3.2", "", sandbox.PointPair},
-		{"2.4.0", "2.4.0", sandbox.PointRelease},
+		{"2.3.2", "2.3.2", ""}, {"2.6.7", "2.6.7", ""}, {"2.6.7", "2.3.2", ""}, {"9.0.0", "2.6.7", ""},
+		{"2.3.2", "2.6.7", sandbox.PointPair}, {"2.6.7", "2.3.1", sandbox.PointPair}, {"2.6.7", "", sandbox.PointPair},
+		{"2.3.1", "2.3.1", sandbox.PointRelease}, {"", "2.3.2", sandbox.PointRelease},
 	} {
 		ask := sandbox.PointAsk{Model: "stub/m", Release: tc.box, Writer: tc.writer}
 		got := openCodePointOf(ask, openCodeAnswers{release: tc.box, models: models,

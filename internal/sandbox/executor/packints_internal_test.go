@@ -64,7 +64,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	scripts["where Copilot compacts"] = point
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	// The release a saver that judges its record's saves on; the others read none.
-	savedRelease := map[string]string{OpenCodeName: openCodeCountReleases[0], AntigravityCLIName: agyFloor()}
+	savedRelease := map[string]string{OpenCodeName: openCodeRelease(), AntigravityCLIName: agyFloor()}
 	for _, h := range Registered() {
 		req := sandbox.RunRequest{Brief: "x", Model: "m", MCPServers: servers, Limits: sandbox.Limits{MaxTurns: 3}}
 		scripts[h.Name()+"'s fresh run"] = h.Script(req, h.Session(req), p, "")

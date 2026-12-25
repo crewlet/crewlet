@@ -167,31 +167,26 @@ func TestAMessageIsDecodedInPlaceWithItsKeyFacts(t *testing.T) {
 	}
 }
 
-// AN OPENCODE READING READS ONLY THE RELEASES IT WAS MEASURED ON, each written
-// whole: a resumer outside the set, an archive written by another release
-// than the resumer, a member padded with blanks, and a release the count
-// reads but the reading was not measured on are no reading, nothing opened.
-// A member is read.
+// AN OPENCODE READING READS ONE RELEASE'S OWN SESSION, the floor's or a later
+// one's: a resumer below the floor or none, and an archive another release than
+// the resumer wrote, are no reading, nothing opened.
 //
-// Not parallel: it swaps the count's set.
-//
-// Mutation: drop the set check, read openCodeCountRead's set, trim the
-// release, or leave Version unchecked, and a case opens its archive.
-func TestAnOpenCodeReadingReadsOnlyReleasesItWasMeasuredOn(t *testing.T) {
-	saved := openCodeCountReleases
-	t.Cleanup(func() { openCodeCountReleases = saved })
-	openCodeCountReleases = append(slices.Clone(saved), "2.4.0")
+// Mutation: drop the floor's check, read the releases measured alone, or leave
+// Version unchecked, and a case goes red.
+func TestAnOpenCodeReadingReadsOneReleasesOwnSession(t *testing.T) {
+	t.Parallel()
 	call := ohCall(1, "echo", `{"tag":"a"}`, "done")
 	archive := ohGzip(t, ohDoc(ohUser, ohStep(ohDone("echo", `{"tag":"a"}`, "done"))))
 	for name, tc := range map[string]struct {
 		version, resumer string
 		read             bool
 	}{
-		"a member":                        {"2.3.2", "2.3.2", true},
-		"a resumer outside the set":       {"2.3.1", "2.3.1", false},
-		"a writer other than the resumer": {"2.3.1", "2.3.2", false},
-		"a member padded with blanks":     {" 2.3.2", " 2.3.2", false},
-		"a release only the count reads":  {"2.4.0", "2.4.0", false},
+		"the floor":                       {"2.3.2", "2.3.2", true},
+		"a later release":                 {"2.6.7", "2.6.7", true},
+		"a release no build knows":        {"9.0.0", "9.0.0", true},
+		"a resumer below the floor":       {"2.3.1", "2.3.1", false},
+		"a writer other than the resumer": {"2.3.2", "2.6.7", false},
+		"a writer newer than the resumer": {"2.6.7", "2.3.2", false},
 		"a resumer nobody recorded":       {"", "", false},
 	} {
 		opened := false
@@ -206,11 +201,11 @@ func TestAnOpenCodeReadingReadsOnlyReleasesItWasMeasuredOn(t *testing.T) {
 		case !tc.read && (got.Read || err == nil || opened):
 			t.Errorf("%s: a reading = %+v, %v, opened %t; want none, nothing opened", name, got, err, opened)
 		}
-	}
-	// THE READER'S OWN CHECK, apart from the shared one every reading passes.
-	padded := sandbox.HoldingsAsk{Calls: []sandbox.LoggedCall{call}, Resumer: " 2.3.2"}
-	if err := (OpenCode{}).checkHoldings(ohArchive(" 2.3.2"), padded); err == nil {
-		t.Error("a member padded with blanks passes the reader's check; want it compared whole")
+		// THE READER'S OWN CHECK, apart from the shared one every reading passes.
+		ask := sandbox.HoldingsAsk{Calls: []sandbox.LoggedCall{call}, Resumer: tc.resumer}
+		if err := (OpenCode{}).checkHoldings(ohArchive(tc.version), ask); (err == nil) != tc.read {
+			t.Errorf("%s: the reader's check = %v; want it passed %t", name, err, tc.read)
+		}
 	}
 }
 
@@ -235,41 +230,14 @@ func ohGzip(t *testing.T, doc string) []byte {
 	return buf.Bytes()
 }
 
-// THE READING'S RELEASES ARE THE RELEASES MEASURED: 2.3.2, whose own exports
-// of the engine's bridged calls read as every case predicted; never empty, each one the count reads and of readable numbers.
+// THE READING'S FLOOR IS THE OLDEST RELEASE A BOX CONTINUES, so no session is
+// continued whose calls this build would not read.
 //
-// Mutation: empty the set, add a release, or add one the count does not
-// read, and this goes red.
-func TestTheReadingsReleasesAreTheReleasesMeasured(t *testing.T) {
+// Mutation: answer another release, and this goes red.
+func TestTheReadingsFloorIsTheOldestReleaseContinued(t *testing.T) {
 	t.Parallel()
-	if want := []string{"2.3.2"}; !slices.Equal(openCodeHoldingsReleases, want) {
-		t.Errorf("the reading's releases are %q; want those measured, %q", openCodeHoldingsReleases, want)
-	}
-	for _, release := range openCodeHoldingsReleases {
-		if _, ok := releaseNumbers(release); !ok || !openCodeCountRead(release) {
-			t.Errorf("%q is unreadable or no release the count reads", release)
-		}
-	}
-}
-
-// THE READING'S FLOOR IS ITS OLDEST RELEASE by its numbers, whatever the
-// set's order and however its numbers sort as text.
-//
-// Not parallel: it swaps the set.
-//
-// Mutation: answer a literal or the set's first member, or compare releases
-// as text, and this goes red.
-func TestTheReadingsFloorIsItsOldestRelease(t *testing.T) {
-	saved := openCodeHoldingsReleases
-	t.Cleanup(func() { openCodeHoldingsReleases = saved })
-	for want, set := range map[string][]string{
-		"2.3.2": {"2.4.0", "2.3.2", "2.3.10"},
-		"2.9.1": {"2.10.0", "2.9.1"},
-	} {
-		openCodeHoldingsReleases = set
-		if got := (OpenCode{}).holdingsFloor(); got != want {
-			t.Errorf("the floor of %q is %q; want %q", set, got, want)
-		}
+	if got := (OpenCode{}).holdingsFloor(); got != (OpenCode{}).releases().floor || !openCodeReads(got) {
+		t.Errorf("the reading's floor is %q; want %q, read", got, (OpenCode{}).releases().floor)
 	}
 }
 
@@ -622,6 +590,25 @@ func TestAStepsFirstTokenIsReadForNothing(t *testing.T) {
 	twice := strings.Replace(step, `"streamed":3`, `"firstToken":3,"firstToken":3,"streamed":3`, 1)
 	h, err := ohRead(t, ohDoc(ohUser, twice), ohBegan, c)
 	ohNoneNamed(t, "firstToken twice", h, err)
+}
+
+// A STEP THAT NAMES ITS LOGIN IS READ: 2.6.7 may stamp a step with
+// `credentialID`, the login it was answered under, and it holds its call as a
+// step without one does.
+//
+// Mutation: drop `credentialID` from a step's names, and this goes red.
+func TestAStepThatNamesItsLoginIsRead(t *testing.T) {
+	t.Parallel()
+	c := ohCall(1, "echo", `{"t":1}`, "done")
+	step := ohStep(ohDone("echo", `{"t":1}`, "done"))
+	named := strings.Replace(step, `"cost":0`, `"cost":0,"credentialID":"cred_1"`, 1)
+	if named == step {
+		t.Fatal("the variant did not apply")
+	}
+	h, err := ohRead(t, ohDoc(ohUser, named), ohBegan, c)
+	if got := ohHeld(t, h, err, c); !slices.Equal(got, []int{1}) {
+		t.Errorf("a step that names its login: held %v; want [1]", got)
+	}
 }
 
 // A KEY WRITTEN TWICE ENDS THE READING OR PASSES ITS PART: `messages` or
@@ -1194,8 +1181,12 @@ func ohFixtures(tb testing.TB, release string) map[string]ohFixture {
 	return out
 }
 
+// ohReleases are the releases whose own exports of the engine's bridged calls
+// this package keeps ([ohFixtures]).
+var ohReleases = []string{"2.3.2", "2.6.7"}
+
 // EACH RELEASE'S BRIDGED CALLS READ AS ITS OWN EXPORT HOLDS THEM: for each
-// release of the set, the captures its own runs kept of the engine's bridged
+// release recorded, the captures its own runs kept of the engine's bridged
 // calls (outcomes on both of OpenCode's routes, arguments, parallel and
 // identical calls, truncation, an end and a kill mid-call, Code Mode, a child
 // session, a compaction), each kept as the take keeps it, are read through
@@ -1206,10 +1197,7 @@ func ohFixtures(tb testing.TB, release string) map[string]ohFixture {
 // exports.
 func TestEachReleasesBridgedCallsReadAsItsOwnExportHoldsThem(t *testing.T) {
 	t.Parallel()
-	if len(openCodeHoldingsReleases) == 0 {
-		t.Fatal("the reading reads no release")
-	}
-	for _, release := range openCodeHoldingsReleases {
+	for _, release := range ohReleases {
 		for name, f := range ohFixtures(t, release) {
 			got, err := NewOpenCode().ReadHoldings(t.Context(), sandbox.SessionArchive{Harness: OpenCodeName,
 				SessionID: f.session, Format: openCodeArchiveFormat, Version: release,
