@@ -126,7 +126,7 @@ Every field of that body is a field of [the health envelope](#the-health-envelop
 
 A node told to stop before it serves (a signal during the boot) answers a drain's answers as far as it can: `/health` says `status: "shutting_down"` but keeps its phase's status code (`503` while it recovers, since a stop does not cut a recovery short and the startup probe still bounds it, `200` after), `/ready` answers `reason: "draining"` and `draining: true`, and every route it would have served answers `503 draining` with the drain's `Retry-After` of 30 seconds.
 
-**A browser gets a page** in place of that JSON (any `GET` whose `Accept` names `text/html`): whether the node is starting, stopping or [can't run its engine](#while-a-nodes-engine-cant-run). It asks again by itself, with no script, so it turns into the dashboard once the node serves one.
+**A browser gets a page** in place of that JSON (any `GET` whose `Accept` names `text/html`): whether the node is starting, stopping or [can't run its engine](#while-a-nodes-engine-cant-run). It asks again by itself, so it turns into the dashboard once the node serves one.
 
 ---
 
@@ -170,6 +170,8 @@ curl -H "Authorization: Bearer $CREWLET_API_TOKEN" http://localhost:8000/fleet
 ```
 
 To anybody else the `detail` says where to find it: in the node's log, or here with such a token. A person's session doesn't count, since only the engine can check one.
+
+**In a browser**, the page on `api.port` takes such a token, then says why and starts the next engine when you press **Start now**. The page keeps the token only while it is open.
 
 An order given here is on the node's log alone, as `api_node_ordered`: no engine runs to record it as [`node_ordered`](#the-runtime-audit-sourceoperator). Ordered [through another node](../guides/fleet.md#a-node-whose-engine-cant-run), it is recorded there.
 

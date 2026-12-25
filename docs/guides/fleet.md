@@ -754,9 +754,10 @@ The node is down already, so nothing holds the start up or is checked first: it 
 itself what is still wrong. A node that is back by then is left as it is. Without `-mode`
 the node comes back in the mode it was last asked for.
 
-With no other node to ask, send the order to [the node's own
-address](../reference/api-endpoints.md#while-a-nodes-engine-cant-run), with a token from
-its own file.
+**With no other node to ask, open the node's own address in a browser.** Give the page a
+token that holds `admin` from [the node's own file](../reference/api-endpoints.md#while-a-nodes-engine-cant-run):
+it then says why the engine can't run, and starts the next one when you press **Start
+now**. The command works at that address too.
 
 The node tells them itself, over the way to the fleet's broker that its own `stream`
 block gives. So they can't say it of a node whose machine is down, whose Tier A file

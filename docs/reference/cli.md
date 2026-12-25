@@ -404,9 +404,10 @@ failed and when it is tried again, and tell why to a token of the node's own tha
 holds `admin` ([While a node's engine can't
 run](api-endpoints.md#while-a-nodes-engine-cant-run)). [The other nodes of its fleet
 say it too](../guides/fleet.md#a-node-whose-engine-cant-run). [`crewlet fleet
-start`](#crewlet-fleet-start) starts the next one at once. `ps` shows what answers for the
-node as `crewlet caretaker`. The log has each engine's error, and `engine_retry_scheduled`
-with the time of the next try.
+start`](#crewlet-fleet-start) starts the next one at once, and so does **Start now** on
+the page a browser gets at the node's address. `ps` shows what answers for the node as
+`crewlet caretaker`. The log has each engine's error, and `engine_retry_scheduled` with
+the time of the next try.
 
 **The service counts as running meanwhile.** systemd and Docker see `crewlet run`,
 which does, so watch the node's [`/health`](api-endpoints.md#the-health-envelope)

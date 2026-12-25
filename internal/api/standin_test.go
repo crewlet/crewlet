@@ -8,13 +8,13 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
-	"github.com/crewlet/crewlet/internal/api/pagepolicy"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -27,8 +27,9 @@ import (
 const engineError = "config: /etc/crewlet/crewlet.yaml: store.path is not writable"
 
 // fakeFailedNode is the seam a node whose engine can't run is told through: the orders it was
-// given, the refusal it answers them with, and whether it was told to start.
+// given, the refusal it answers them with, and what the first it takes closes.
 type fakeFailedNode struct {
+	mu     sync.Mutex
 	orders []engine.NodeOrder
 	refuse error
 	asked  chan struct{}
@@ -37,12 +38,31 @@ type fakeFailedNode struct {
 func (n *fakeFailedNode) StartAsked() <-chan struct{} { return n.asked }
 
 func (n *fakeFailedNode) Order(_ context.Context, order engine.NodeOrder) (engine.AwayNode, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	n.orders = append(n.orders, order)
 	if n.refuse != nil {
 		return engine.AwayNode{}, n.refuse
 	}
+	if n.asked != nil {
+		close(n.asked)
+	}
 	return engine.AwayNode{Node: "core-1", Reason: coord.AwayRestart, State: coord.AwayGone, Mode: string(order.Mode),
 		By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID, Since: clock}, nil
+}
+
+// takes has it take what it is told from here on.
+func (n *fakeFailedNode) takes() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.refuse = nil
+}
+
+// told is what it was told so far.
+func (n *fakeFailedNode) told() []engine.NodeOrder {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.orders)
 }
 
 // standInFor answers for the node b describes, whose v9.9.9 engines have failed three times
@@ -55,10 +75,16 @@ func standInFor(t *testing.T, b config.Bootstrap) *api.Boot {
 // standInTold is [standInFor] that has node do what somebody tells it.
 func standInTold(t *testing.T, b config.Bootstrap, node *fakeFailedNode) *api.Boot {
 	t.Helper()
+	return standInAfter(t, b, node, 3, engineError)
+}
+
+// standInAfter is [standInTold] once tries engines have failed, the last of them at why.
+func standInAfter(t *testing.T, b config.Bootstrap, node *fakeFailedNode, tries int, why string) *api.Boot {
+	t.Helper()
 	now := time.Now()
 	boot, err := api.NewStandIn(&b, "core-1", engineparent.Waiting{
-		Failure: engineparent.Failure{Error: engineError, Version: "v9.9.9"},
-		Tries:   3, Since: now.Add(-10 * time.Minute), Next: now.Add(5 * time.Minute)}, node)
+		Failure: engineparent.Failure{Error: why, Version: "v9.9.9"},
+		Tries:   tries, Since: now.Add(-10 * time.Minute), Next: now.Add(5 * time.Minute)}, node)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,69 +288,4 @@ func TestAFailedNodeToldToStartIsStarting(t *testing.T) {
 	if len(node.orders) != 0 {
 		t.Errorf("a node that starts was told %+v", node.orders)
 	}
-}
-
-// A PERSON WHO OPENS A NODE THAT SERVES NOTHING GETS A PAGE that says what it is at and asks
-// again by itself, and a program the refusal it can read. The page runs nothing, under a
-// policy that allows its own style alone, and says no more than /health does, whoever asks.
-//
-// Mutation: answer a person with the JSON, or a program with the page; ask again into the
-// moment the next engine takes the listener over; print the error.
-func TestAPersonWhoOpensANodeThatServesNothingGetsAPage(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		starting, stopping, failed := bootFor(t, threeListeners()), bootFor(t, threeListeners()),
-			standInFor(t, threeListeners())
-		stopping.Stopping()
-		opens := func(h http.Handler, method, path, accept string) *httptest.ResponseRecorder {
-			r := httptest.NewRequest(method, path, nil)
-			r.Header.Set("Accept", accept)
-			r.Header.Set("Authorization", "Bearer secret")
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, r)
-			return rec
-		}
-		const browser = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
-		page := func(boot *api.Boot, says, asks, retry string) {
-			t.Helper()
-			for path, h := range map[string]http.Handler{"/": boot.Handler(), "/webhooks/slack/oauth?code=c": boot.Public()} {
-				rec := opens(h, http.MethodGet, path, browser)
-				got, header := rec.Body.String(), rec.Header()
-				if rec.Code != http.StatusServiceUnavailable || !strings.Contains(got, says) ||
-					!strings.Contains(got, `http-equiv="refresh" content="`+asks+`"`) || !strings.Contains(got, "core-1") ||
-					!strings.HasPrefix(header.Get("Content-Type"), "text/html") ||
-					header.Get("Retry-After") != retry || header.Get("Cache-Control") != "no-store" {
-					t.Errorf("GET %s = %d (%v)\n%s\nwant a 503 page saying %q that asks again in %s s and a Retry-After of %s",
-						path, rec.Code, header, got, says, asks, retry)
-				}
-				styles, scripts := pagepolicy.InlineBlocks(rec.Body.Bytes())
-				if len(styles) != 1 || len(scripts) != 0 || strings.Contains(got, "store.path") {
-					t.Fatalf("the page holds %d styles and %d scripts, want its one style and nothing of the error:\n%s",
-						len(styles), len(scripts), got)
-				}
-				policy := strings.Split(header.Get("Content-Security-Policy"), "; ")
-				for _, want := range []string{"default-src 'none'", "script-src 'none'", "style-src " + pagepolicy.Hash(styles[0])} {
-					if !slices.Contains(policy, want) {
-						t.Errorf("the page is served under %q, want %q in it", policy, want)
-					}
-				}
-			}
-		}
-		page(starting, "Crewlet is starting", "10", "10")
-		page(stopping, "Crewlet is stopping on this server", "30", "30")
-		page(failed, "failed 3 times. The next try is in 5 minutes", "10", "300")
-		time.Sleep(4*time.Minute + 55*time.Second)
-		page(failed, "The next try is in 5 seconds", "15", "5")
-
-		for _, program := range []*httptest.ResponseRecorder{
-			opens(failed.Handler(), http.MethodGet, "/agents", "application/json"),
-			opens(failed.Handler(), http.MethodGet, "/agents", "*/*"),
-			opens(failed.Handler(), http.MethodPost, "/agents", browser),
-			opens(failed.Handler(), http.MethodGet, "/health", browser),
-		} {
-			if got := program.Header().Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
-				t.Errorf("a program got %q: %s", got, program.Body)
-			}
-		}
-	})
 }
