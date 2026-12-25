@@ -23,6 +23,7 @@ func TestARunningPublisherPublishesWhatArrivesAfterItsFirstFlush(t *testing.T) {
 	t.Parallel()
 	own := openStore(t)
 	at := time.Date(2026, 9, 23, 12, 0, 0, 0, santiago)
+	started(t, own, "node-a", at)
 	marks := &countedMarks{DB: own}
 	log := &loopback{t: t, into: own, node: "node-a"}
 	p, err := usage.NewPublisher(usage.PublisherDeps{

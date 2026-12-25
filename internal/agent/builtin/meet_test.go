@@ -576,6 +576,50 @@ func TestAWaitSaysHowItEndedAndWhatToDoNext(t *testing.T) {
 	}
 }
 
+// A CLOSE THAT LEFT THE MEET OPEN SAYS SO, WITH WHAT WAS SAID: the message that had
+// not reached the closer, fenced as its writer's, or where it is read, and that the
+// meet is to be closed again. One that heard somebody else's close asks for none.
+//
+// Mutation: answer it as a closed meet, drop where a message not handed over is read,
+// or ask for another close of a meet that is over, and this goes red.
+func TestACloseThatLeftTheMeetOpenSaysWhatWasSaid(t *testing.T) {
+	t.Parallel()
+	const open = "THE MEET IS STILL OPEN"
+	for name, tc := range map[string]struct {
+		heard  builtin.MeetHeard
+		says   []string
+		closed bool
+	}{
+		"handed over": {heard: builtin.MeetHeard{Ended: builtin.MeetHeardMessages, Messages: []builtin.MeetMessage{
+			{Seq: 4, From: "agent-ceo", Text: "not on a Friday"}}}, says: []string{open, "It is in `messages`.",
+			"close the meet again"}},
+		"still to be handed over": {heard: builtin.MeetHeard{Ended: builtin.MeetHeardOtherMail}, says: []string{open,
+			"a note at your next step, or read it now with `" + builtin.ReadMeetTool + "` and `after` 3."}},
+		"closed meanwhile": {heard: builtin.MeetHeard{Ended: builtin.MeetHeardMessages, Messages: []builtin.MeetMessage{
+			{Seq: 5, Text: "agent-ceo closed this meet.", Closing: true}}}, says: []string{"The meet is closed: its " +
+			"last message says how"}, closed: true},
+	} {
+		turn, b := readerTurn(t)
+		turn.RunID = "0190f3a8-0000-7000-8000-0000000000a1"
+		ctx := tools.WithOffered(turnctx.WithJob(t.Context(), sweepJob), builtin.MeetToolNames())
+		desk := &meetDesk{closed: builtin.MeetAnswered{Unread: &builtin.MeetUnread{Heard: tc.heard, After: 3}}}
+		got, err := meetTool(t, desk, builtin.CloseMeetTool).CallForTurn(ctx, turn, map[string]any{
+			"meet_id": sweepMeet, "meet_outcome": "ship Friday"})
+		if err != nil || got.Failed || strings.Contains(got.Output, open) == tc.closed {
+			t.Errorf("%s: the close answered %q, %v; want it said open %v", name, got.Output, err, !tc.closed)
+		}
+		for _, want := range tc.says {
+			if !strings.Contains(got.Output, want) {
+				t.Errorf("%s: the close answered %q, want it to say %q", name, got.Output, want)
+			}
+		}
+		if fences := provenance.Fences(got.Output, b); len(fences) != len(tc.heard.Messages) {
+			t.Errorf("%s: the close answered %d fences for %d messages: %q", name, len(fences),
+				len(tc.heard.Messages), got.Output)
+		}
+	}
+}
+
 // EVERY MEET TOOL SAYS WHETHER IT READS AND WHETHER IT ACTS. The delivery
 // check counts a call as acting by its annotations (docs/concepts/
 // tool-capabilities.md): a wait and a read are reads, every other meet tool

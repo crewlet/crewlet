@@ -1,7 +1,6 @@
 package notice_test
 
 import (
-	"cmp"
 	"encoding/json"
 	"maps"
 	"reflect"
@@ -27,11 +26,29 @@ func marks(node string, kinds map[string]time.Time) notice.NodeAlarms {
 	return n
 }
 
+// on is what the nodes say of themselves, and nothing of a model or a tool server.
+func on(nodes ...notice.NodeAlarms) notice.Alarms { return notice.Alarms{Nodes: nodes} }
+
 func alarm(kind string, since time.Time, nodes ...string) notice.Notice {
 	title, person, _ := statelog.PersonWords(statelog.Kind(kind))
-	return notice.Notice{Class: string(advisor.ClassEngineAlarm),
+	return notice.Notice{Class: string(advisor.ClassEngineAlarm), Alarm: kind,
 		Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: kind},
 		Since:   since, Nodes: nodes, Title: title, Person: person}
+}
+
+// about is the notice of kind about one model or tool server.
+func about(kind statelog.Kind, of advisor.Subject, since time.Time) notice.Notice {
+	n := alarm(string(kind), since)
+	n.Subject, n.Title = of, n.Title+": "+of.Name
+	return n
+}
+
+func model(name string) advisor.Subject {
+	return advisor.Subject{Kind: advisor.SubjectModel, Name: name}
+}
+
+func toolServer(name string) advisor.Subject {
+	return advisor.Subject{Kind: advisor.SubjectToolServer, Name: name}
 }
 
 // AN ALARM'S NOTICE SAYS WHAT IS WRONG IN ITS KIND'S WORDS, and a kind this
@@ -40,19 +57,73 @@ func alarm(kind string, since time.Time, nodes ...string) notice.Notice {
 func TestAnAlarmsNoticeCarriesItsKindsWords(t *testing.T) {
 	t.Parallel()
 	backup := string(statelog.KindBackupAge)
-	got := notice.FromAlarms([]notice.NodeAlarms{marks("node-a",
-		map[string]time.Time{"apply_lag": t0, backup: t0, "a_newer_kind": t0})}, t0.Add(notice.AlarmAfter))
-	if len(got) != 3 {
-		t.Fatalf("three standing alarms give %d notices, want 3: %+v", len(got), got)
+	got := notice.FromAlarms(notice.Alarms{Nodes: []notice.NodeAlarms{marks("node-a",
+		map[string]time.Time{"apply_lag": t0, backup: t0, "a_newer_kind": t0})},
+		Company: []coord.AlarmRun{{Kind: "a_newer_kind_about_something", Entry: "x", Since: t0, Stands: true}}},
+		t0.Add(notice.AlarmAfter))
+	if len(got) != 4 {
+		t.Fatalf("four standing alarms give %d notices, want 4: %+v", len(got), got)
 	}
 	for _, n := range got {
-		kind := cmp.Or(n.Alarm, n.Subject.Name)
-		title, person, known := statelog.PersonWords(statelog.Kind(kind))
+		title, person, known := statelog.PersonWords(statelog.Kind(n.Alarm))
 		if n.Title != title || n.Person != person {
-			t.Errorf("%s's notice says %q, %q, want %q, %q", kind, n.Title, n.Person, title, person)
+			t.Errorf("%s's notice says %q, %q, want %q, %q", n.Alarm, n.Title, n.Person, title, person)
 		}
 		if known == (n.Title == "") {
-			t.Errorf("%s's notice says %q, and the kind is known to this build: %v", kind, n.Title, known)
+			t.Errorf("%s's notice says %q, and the kind is known to this build: %v", n.Alarm, n.Title, known)
+		}
+		if !known && n.Subject != (advisor.Subject{Kind: advisor.SubjectAlarm, Name: n.Alarm}) {
+			t.Errorf("%s's notice is about %+v, which this build cannot tell", n.Alarm, n.Subject)
+		}
+	}
+}
+
+// AN ALARM ABOUT A MODEL OR A TOOL SERVER IS THAT ONE'S NOTICE, NAMED: two servers down are
+// two notices, each dated from its own raise and past the threshold on its own, and a server
+// with two alarms has one of each. None names a node, and one that has only just cleared is
+// none.
+//
+// Mutations, each red: raise a cleared one; one notice for a kind, however many it is about;
+// one for a server, however many alarms it has; leave the name out of the words; name a tool
+// server as a model.
+func TestAnAlarmAboutAModelOrAToolServerIsThatOnesNotice(t *testing.T) {
+	t.Parallel()
+	const down, slow, refused = statelog.KindMCPServerFailing, statelog.KindMCPServerWaitingLong, statelog.KindLLMSignInRefused
+	run := func(kind statelog.Kind, name string, since time.Duration, stands bool) coord.AlarmRun {
+		return coord.AlarmRun{Kind: string(kind), Entry: name, Since: t0.Add(since), Stands: stands, Settled: true}
+	}
+	alarms := notice.Alarms{Company: []coord.AlarmRun{run(down, "linear", 0, true), run(down, "github", time.Minute, true),
+		run(slow, "linear", 0, true), run(refused, "claude", 0, true), run(down, "slack", 0, false)}}
+	at := func(after time.Duration) []notice.Notice {
+		return notice.FromAlarms(alarms, t0.Add(notice.AlarmAfter+after))
+	}
+	first := []notice.Notice{about(refused, model("claude"), t0), about(down, toolServer("linear"), t0),
+		about(slow, toolServer("linear"), t0)}
+	if got := at(0); !reflect.DeepEqual(got, first) {
+		t.Errorf("at the first's threshold the notices are\n%+v\nwant\n%+v", got, first)
+	}
+	if got, want := at(time.Minute), append(first, about(down, toolServer("github"), t0.Add(time.Minute))); !reflect.DeepEqual(got, want) {
+		t.Errorf("at the last's threshold the notices are\n%+v\nwant\n%+v", got, want)
+	}
+	if got, want := at(0)[1].Title, "A tool server is down: linear"; got != want {
+		t.Errorf("a tool server's notice says %q, want %q", got, want)
+	}
+}
+
+// EVERY KIND ABOUT ONE THING OF THE COMPANY'S HAS A SUBJECT TO NAME IT BY, so a new kind of
+// thing an alarm is about is not told as the alarm alone.
+//
+// Mutation: leave one of [statelog.About]'s out of the subjects.
+func TestEveryAlarmsSubjectIsWhatItIsAbout(t *testing.T) {
+	t.Parallel()
+	kinds := statelog.PerEntryKinds()
+	if len(kinds) == 0 {
+		t.Fatal("premise: the table has no alarm about one thing of the company's")
+	}
+	for _, kind := range kinds {
+		of := notice.SubjectOf(coord.AlarmRun{Kind: string(kind), Entry: "x"})
+		if of.Kind == advisor.SubjectAlarm || of.Name != "x" {
+			t.Errorf("%s about %q, a %s, is said to be about %+v", kind, "x", statelog.AboutOf(kind), of)
 		}
 	}
 }
@@ -63,10 +134,10 @@ func TestAnAlarmsNoticeCarriesItsKindsWords(t *testing.T) {
 func TestAnAlarmPastItsThresholdReachesTheAdministratorsOnce(t *testing.T) {
 	t.Parallel()
 	past := t0.Add(notice.AlarmAfter)
-	fleet := []notice.NodeAlarms{
+	fleet := on(
 		marks("node-b", map[string]time.Time{"apply_lag": t0.Add(time.Minute)}),
 		marks("node-a", map[string]time.Time{"apply_lag": t0, "volume_low": t0.Add(time.Minute), "wal_large": {}}),
-	}
+	)
 	want := []notice.Notice{alarm("apply_lag", t0, "node-a", "node-b")}
 	for range 100 {
 		if got := notice.FromAlarms(fleet, past); !reflect.DeepEqual(got, want) {
@@ -90,7 +161,7 @@ func TestAnAlarmPastItsThresholdReachesTheAdministratorsOnce(t *testing.T) {
 func TestAnAlarmThatHaltsWorkWaitsForNothing(t *testing.T) {
 	t.Parallel()
 	stopped, blocked := string(statelog.KindLogStopped), string(statelog.KindExecutorResumeBlocked)
-	fleet := []notice.NodeAlarms{marks("node-a", map[string]time.Time{stopped: t0, "apply_lag": t0, blocked: {}})}
+	fleet := on(marks("node-a", map[string]time.Time{stopped: t0, "apply_lag": t0, blocked: {}}))
 	want := []notice.Notice{alarm(stopped, t0, "node-a"), alarm(blocked, time.Time{}, "node-a")}
 	if got := notice.FromAlarms(fleet, t0); !reflect.DeepEqual(got, want) {
 		t.Errorf("as they are raised the notices are\n%+v\nwant\n%+v", got, want)
@@ -103,14 +174,14 @@ func TestAnAlarmThatHaltsWorkWaitsForNothing(t *testing.T) {
 func TestAPlatformNoticeClearsWithItsCondition(t *testing.T) {
 	t.Parallel()
 	now := t0.Add(notice.AlarmAfter)
-	if got := notice.FromAlarms([]notice.NodeAlarms{marks("node-a", map[string]time.Time{"apply_lag": t0})}, now); len(got) != 1 {
+	if got := notice.FromAlarms(on(marks("node-a", map[string]time.Time{"apply_lag": t0})), now); len(got) != 1 {
 		t.Fatalf("a standing alarm gives %d notices, want 1", len(got))
 	}
-	if got := notice.FromAlarms([]notice.NodeAlarms{{Node: "node-a"}}, now); len(got) != 0 {
+	if got := notice.FromAlarms(on(notice.NodeAlarms{Node: "node-a"}), now); len(got) != 0 {
 		t.Errorf("a cleared alarm gives %+v, want no notice", got)
 	}
 	raised := now.Add(time.Minute)
-	again := []notice.NodeAlarms{marks("node-a", map[string]time.Time{"apply_lag": raised})}
+	again := on(marks("node-a", map[string]time.Time{"apply_lag": raised}))
 	if got := notice.FromAlarms(again, raised.Add(time.Minute)); len(got) != 0 {
 		t.Errorf("a new raise below the threshold gives %+v, want none", got)
 	}
@@ -131,7 +202,7 @@ func TestTheBackupAlarmIsTheAdvisorsFinding(t *testing.T) {
 		t.Fatalf("a standing backup alarm raises %d findings, want 1", len(found))
 	}
 	backup := string(statelog.KindBackupAge)
-	got := notice.FromAlarms([]notice.NodeAlarms{marks("node-a", map[string]time.Time{backup: t0})}, t0.Add(notice.AlarmAfter))
+	got := notice.FromAlarms(on(marks("node-a", map[string]time.Time{backup: t0})), t0.Add(notice.AlarmAfter))
 	title, person, _ := statelog.PersonWords(statelog.KindBackupAge)
 	want := []notice.Notice{{Class: string(found[0].Class), Subject: found[0].Subject, Since: t0,
 		Nodes: []string{"node-a"}, Alarm: backup, Title: title, Person: person}}
@@ -180,7 +251,7 @@ func TestAPlatformNoticeOffersNoAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := slices.Sorted(maps.Keys(fields))
-	if want := []string{"class", "finding", "nodes", "person", "since", "subject", "title"}; !slices.Equal(got, want) {
+	if want := []string{"alarm", "class", "finding", "nodes", "person", "since", "subject", "title"}; !slices.Equal(got, want) {
 		t.Errorf("a notice carries %v, want only %v", got, want)
 	}
 }
@@ -260,7 +331,7 @@ func TestAFlappingVolumeAlarmStillReachesTheAdministrators(t *testing.T) {
 			t.Fatalf("at %v the alarm cleared on a reading short of its clear margin", at)
 		}
 		marks, _, _ := tracker.Marks()
-		got := notice.FromAlarms([]notice.NodeAlarms{{Node: "node-a", Marks: marks}}, clock)
+		got := notice.FromAlarms(on(notice.NodeAlarms{Node: "node-a", Marks: marks}), clock)
 		standing := len(marks) > 0
 		switch {
 		case at < notice.AlarmAfter && len(got) != 0:
@@ -307,29 +378,30 @@ func TestANoticeNamesTheFindingWhoseFixEndsIt(t *testing.T) {
 	}
 }
 
-// THE NOTICE OF TOOL SERVERS THAT ARE DOWN NAMES A FINDING ONLY WHERE THERE IS ONE: with two
-// down, either's would be read as the way to end both.
+// EACH TOOL SERVER'S NOTICE NAMES ITS OWN FINDING: with two down, another's fix would be read
+// as the way to mend this one, as another alarm's of the same server would.
 //
-// Mutations: name the first of several; name another alarm's of the same server.
-func TestANoticeOfSeveralToolServersNamesNoOnesFinding(t *testing.T) {
+// Mutations, each red: match a finding by its class and its alarm alone; by its class and its
+// subject alone.
+func TestEachToolServersNoticeNamesItsOwnFinding(t *testing.T) {
 	t.Parallel()
-	const down, slow = string(statelog.KindMCPServerFailing), string(statelog.KindMCPServerWaitingLong)
-	of := func(id, kind, server string) notice.Listed {
-		return notice.Listed{ID: id, Finding: advisor.Finding{Class: advisor.ClassEngineAlarm, Focus: kind,
-			Subject: advisor.Subject{Kind: advisor.SubjectToolServer, Name: server}}}
+	const down, slow = statelog.KindMCPServerFailing, statelog.KindMCPServerWaitingLong
+	of := func(id string, kind statelog.Kind, server string) notice.Listed {
+		return notice.Listed{ID: id, Finding: advisor.Finding{Class: advisor.ClassEngineAlarm, Focus: string(kind),
+			Subject: toolServer(server)}}
 	}
-	for name, tc := range map[string]struct {
-		listed []notice.Listed
-		want   string
-	}{
-		"one":               {[]notice.Listed{of("f-1", down, "linear"), of("f-2", slow, "linear")}, "f-1"},
-		"two":               {[]notice.Listed{of("f-1", down, "linear"), of("f-3", down, "github")}, ""},
-		"another alarm's":   {[]notice.Listed{of("f-2", slow, "linear")}, ""},
-		"none found as yet": {nil, ""},
-	} {
-		got := notice.WithFindings([]notice.Notice{alarm(down, t0, "node-a")}, tc.listed)[0].Finding
-		if (got == nil) != (tc.want == "") || got != nil && got.ID != tc.want {
-			t.Errorf("%s: the notice names %+v, want %q", name, got, tc.want)
+	notices := []notice.Notice{about(down, toolServer("linear"), t0), about(slow, toolServer("linear"), t0),
+		about(down, toolServer("github"), t0), about(down, toolServer("slack"), t0)}
+	var got []string
+	for _, n := range notice.WithFindings(notices, []notice.Listed{of("f-2", slow, "linear"), of("f-3", down, "github"),
+		of("f-1", down, "linear")}) {
+		if n.Finding == nil {
+			got = append(got, "")
+			continue
 		}
+		got = append(got, n.Finding.ID)
+	}
+	if want := []string{"f-1", "f-2", "f-3", ""}; !slices.Equal(got, want) {
+		t.Errorf("the four notices name the findings %q, want %q", got, want)
 	}
 }

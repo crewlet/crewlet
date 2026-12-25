@@ -184,6 +184,21 @@ type Spec struct {
 	// caller, and never written into a box.
 	Secrets []string
 
+	// Issued is the names of Env whose value holds a credential issued for a while
+	// ([Given.Issued]), which the box itself is made without ([Spec.boxEnv]). Env
+	// holds them all the same: what judges a kept or cached home reads it whole. Set
+	// by [Coordinator.Launch], never by a caller.
+	Issued []string
+
+	// Renewing answers the box's whole setup and the environment its commands run
+	// with, read anew once the box runs ([Given.Renew]); on an error none of the
+	// setup may run. Set by [Coordinator.Launch]; nil runs what the box was made with.
+	Renewing func(ctx context.Context) ([]SetupStep, map[string]string, error)
+
+	// Handed answers Secrets as they are now, what Renewing and Handing added among
+	// them. Set by [Coordinator.Launch]; nil is Secrets.
+	Handed func() []string
+
 	// Handing is told every value of a login about to be written into the box, off the
 	// very read it is written from, before the box or its records name it, and of one
 	// about to be taken out; unread is why one of those could not be read, which leaves

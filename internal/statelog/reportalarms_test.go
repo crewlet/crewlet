@@ -379,6 +379,13 @@ func TestEveryPerLogKindLeadsWithItsMostPressingLog(t *testing.T) {
 			weak.FloorUnknownFor = statelog.FloorCacheStale + time.Second
 			strong.FloorUnknownFor = statelog.FloorCacheStale + time.Hour
 		},
+		statelog.KindReadRefusals: func(weak, strong *statelog.DomainInputs) {
+			run := func(span time.Duration) statelog.RefusedRun {
+				return statelog.RefusedRun{Level: statelog.ReadLinearizable, Code: statelog.RefuseNoQuorum,
+					Count: 2, First: reportAt.Add(-span), Last: reportAt}
+			}
+			weak.Refused, strong.Refused = run(time.Minute), run(time.Hour)
+		},
 		statelog.KindFeedDeadLettered: func(weak, strong *statelog.DomainInputs) {
 			// THE ENTRY WITH THE LEAST TIME LEFT LEADS: its wake is the
 			// next the retention takes.

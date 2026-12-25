@@ -2,8 +2,6 @@ package engine
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -76,54 +75,6 @@ func editManifest(t *testing.T, dir string, edit func(m map[string]any)) {
 		t.Fatal(err)
 	}
 }
-
-// olderBackup makes the backup in dir one a build before this one took: its
-// replicated copy lacks a migration this build carries, and it places retired, a
-// log this build does not register.
-func olderBackup(t *testing.T, dir, retired string) {
-	t.Helper()
-	editManifest(t, dir, func(m map[string]any) {
-		m["domains"].(map[string]any)[retired] = map[string]any{"seq": 1}
-		stores := m["stores"].([]any)
-		at := slices.IndexFunc(stores, func(st any) bool {
-			return st.(map[string]any)["estate"] == string(store.EstateReplicated)
-		})
-		copied := stores[at].(map[string]any)
-		path := filepath.Join(dir, copied["file"].(string))
-		db, err := store.OpenEstate(t.Context(), store.EstateReplicated, path, store.Options{})
-		if err != nil {
-			t.Fatalf("open the backup's replicated copy: %v", err)
-		}
-		for _, statement := range []string{
-			`DROP INDEX tracker_tasks_parent_idx`,
-			`DELETE FROM schema_migrations WHERE version = '` + olderBackupLacks + `'`,
-		} {
-			if _, err := db.SQL().ExecContext(t.Context(), statement); err != nil {
-				t.Fatalf("take %s back: %v\n%s", olderBackupLacks, err, statement)
-			}
-		}
-		var busy, logged, folded int
-		if err := db.SQL().QueryRowContext(t.Context(), `PRAGMA wal_checkpoint(TRUNCATE)`).
-			Scan(&busy, &logged, &folded); err != nil || busy != 0 {
-			t.Fatalf("fold the copy's write-ahead log: busy %d, %v", busy, err)
-		}
-		if err := db.Close(); err != nil {
-			t.Fatal(err)
-		}
-		body, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sum := sha256.Sum256(body)
-		copied["bytes"], copied["sha256"] = len(body), hex.EncodeToString(sum[:])
-		copied["migrations"] = slices.DeleteFunc(copied["migrations"].([]any),
-			func(v any) bool { return v == olderBackupLacks })
-	})
-}
-
-// olderBackupLacks is the migration [olderBackup] takes back: one index, which
-// the next open creates again.
-const olderBackupLacks = "0058_a_tasks_subtasks_are_found_through_its_parent.sql"
 
 // flipByte damages one byte in the middle of path, keeping its size.
 func flipByte(t *testing.T, path string) {
@@ -202,10 +153,11 @@ func TestARestoreRefusesACorruptedBackupAndWritesNothing(t *testing.T) {
 	}
 }
 
-// A RESTORE REFUSES A BACKUP A NEWER BUILD TOOK, naming the build: a store copy
+// A RESTORE REFUSES A BACKUP HOLDING WHAT THIS BUILD DOES NOT KNOW: a store copy
 // at a schema version this binary does not carry, a position on a state log it
 // does not register, and a manifest field it does not know. Each would restore
-// something this build cannot read or would leave behind.
+// something this build cannot read or would leave behind. It sends the reader to
+// the build that took the backup and no newer one, which may know it no better.
 func TestARestoreRefusesAnIncompatibleBackup(t *testing.T) {
 	t.Parallel()
 	e := mixedNode(t)
@@ -235,100 +187,12 @@ func TestARestoreRefusesAnIncompatibleBackup(t *testing.T) {
 			})
 			target := restoreTarget(t, boot)
 			_, err := Restore(t.Context(), target, RestoreOptions{From: newer})
-			if !errors.Is(err, backup.ErrIncompatible) || !strings.Contains(err.Error(), "v9.9.9") {
-				t.Fatalf("restore of a backup with %s = %v, want ErrIncompatible naming v9.9.9", name, err)
+			const says = "by engine v9.9.9, so restore it with that build"
+			if !errors.Is(err, backup.ErrIncompatible) || !strings.HasSuffix(err.Error(), says) {
+				t.Fatalf("restore of a backup with %s = %v, want ErrIncompatible ending %q", name, err, says)
 			}
 			wroteNothing(t, target)
 		})
-	}
-}
-
-// A BACKUP FROM BEFORE A LOG WAS RETIRED RESTORES, AND THE NODE BOOTS ON IT: the
-// dry run and the restore pass, leave out that log's stream and no other, and the
-// engine brings the copy to its own schema.
-//
-// Mutation: refuse a log the register lacks, and no backup from before an
-// upgrade that retired one restores with the build it upgraded to.
-func TestABackupFromBeforeALogWasRetiredRestoresAndBoots(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	const retired = "CREWLET_RETIRED_LOG"
-	e := mixedNode(t)
-	js, err := natsjs.New(e.backends.Conn())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := js.CreateStream(ctx, natsjs.StreamConfig{Name: retired, Subjects: []string{"crewlet.retired.log.>"}}); err != nil {
-		t.Fatalf("create the retired log: %v", err)
-	}
-	if _, err := js.Publish(ctx, "crewlet.retired.log.a", []byte("a record")); err != nil {
-		t.Fatalf("write to the retired log: %v", err)
-	}
-	dir, manifest := backUp(t, e)
-	boot := *e.boot
-	e.Stop(context.Background())
-	if !putsBack(manifest.Streams, retired) {
-		t.Fatalf("the backup holds no snapshot of %s, so this case leaves nothing out", retired)
-	}
-	olderBackup(t, dir, retired)
-
-	target := restoreTarget(t, boot)
-	for _, dry := range []bool{true, false} {
-		report, err := Restore(ctx, target, RestoreOptions{From: dir, DryRun: dry})
-		if err != nil {
-			t.Fatalf("restore (dry run %v) of a backup from before %s was retired: %v", dry, retired, err)
-		}
-		if want := len(manifest.Streams) - 1; report.Streams != want {
-			t.Errorf("the restore (dry run %v) counts %d streams, want the backup's but one, %d", dry, report.Streams, want)
-		}
-		if dry {
-			wroteNothing(t, target)
-		}
-	}
-
-	broker, err := openRestoreBroker(ctx, target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range manifest.Streams {
-		_, err := broker.JetStream().Stream(ctx, s.Name)
-		if s.Name == retired && !errors.Is(err, natsjs.ErrStreamNotFound) {
-			t.Errorf("the restored broker holds %s (%v), a log nothing reads", s.Name, err)
-		}
-		if s.Name != retired && err != nil {
-			t.Errorf("the restored broker lacks %s: %v", s.Name, err)
-		}
-	}
-
-	// A NODE UPGRADED IN PLACE still holds that log's stream, which a forced
-	// restore deletes and does not put back: a leftover, never one it replaces.
-	if _, err := broker.JetStream().CreateStream(ctx, natsjs.StreamConfig{Name: retired}); err != nil {
-		t.Fatalf("create the stream an upgrade leaves: %v", err)
-	}
-	broker.Close()
-	report, err := Restore(ctx, target, RestoreOptions{From: dir, Force: true, DryRun: true})
-	if err != nil {
-		t.Fatalf("a forced dry run over the restored node: %v", err)
-	}
-	if want := []Leftover{{Name: retired, Replaced: true}}; !slices.Equal(report.Leftover, want) ||
-		slices.Contains(report.Held, "the stream "+retired) {
-		t.Errorf("the dry run lists %+v as not put back and %v as replaced, want %s among the first alone",
-			report.Leftover, report.Held, retired)
-	}
-
-	restored, err := New(ctx, Options{Bootstrap: target, Company: directoryConfig(t)})
-	if err != nil {
-		t.Fatalf("boot the restored node: %v", err)
-	}
-	defer restored.Stop(context.Background())
-	estate, err := restored.backends.Store.ReplicatedDB()
-	if err != nil {
-		t.Fatalf("reach the restored node's replicated estate: %v", err)
-	}
-	applied, err := estate.AppliedMigrations(ctx)
-	if err != nil || !slices.Contains(applied, olderBackupLacks) {
-		t.Errorf("the restored node's estate lacks %s (%v), which its backup did and this build carries",
-			olderBackupLacks, err)
 	}
 }
 
@@ -587,6 +451,13 @@ func TestARestoreOntoAnExternalBrokerTouchesOnlyTheBackupsStreams(t *testing.T) 
 	if _, err := Restore(ctx, target, RestoreOptions{From: dir}); err != nil {
 		t.Fatalf("restore onto the external broker: %v", err)
 	}
+	// THE BACKUP HOLDS WHAT ITS NODE SAID OF ITSELF as it was taken, that it was starting, which
+	// stands for less than a minute.
+	record, err := kv.FindNodesAway(ctx, js, coordinationStoresOf(target).fleet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offTheRecord(ctx, t, record, coverageNodeID)
 	if _, err := js.CreateStream(ctx, natsjs.StreamConfig{Name: "CREWLET_LATER", Subjects: []string{"crewlet.later.>"}}); err != nil {
 		t.Fatalf("create a later timeline's stream: %v", err)
 	}
@@ -596,13 +467,13 @@ func TestARestoreOntoAnExternalBrokerTouchesOnlyTheBackupsStreams(t *testing.T) 
 	}
 	want := []Leftover{{Name: "ACME_OTHER"}, {Name: "CREWLET_LATER", Replaced: true}}
 	if !slices.Equal(report.Leftover, want) {
-		t.Errorf("the dry run lists the streams the restore does not put back as %+v, want %+v",
+		t.Errorf("the dry run lists the streams the backup does not name as %+v, want %+v",
 			report.Leftover, want)
 	}
 	_, err = Restore(ctx, target, RestoreOptions{From: dir})
 	if !errors.Is(err, ErrNotEmpty) || !strings.Contains(err.Error(), "every node using them must be stopped") ||
 		!strings.Contains(err.Error(), `"ACME_OTHER", which is not this engine's and is left untouched`) ||
-		!strings.Contains(err.Error(), `"CREWLET_LATER", which the restore does not put back and -force deletes`) {
+		!strings.Contains(err.Error(), `"CREWLET_LATER", which the backup does not name and -force deletes`) {
 		t.Fatalf("a second restore = %v, want ErrNotEmpty listing the leftover streams and "+
 			"saying every node using them must stop", err)
 	}
@@ -619,6 +490,19 @@ func TestARestoreOntoAnExternalBrokerTouchesOnlyTheBackupsStreams(t *testing.T) 
 		if _, err := js.Stream(ctx, s.Name); err != nil {
 			t.Errorf("the backup's stream %s is not on the external broker: %v", s.Name, err)
 		}
+	}
+}
+
+// offTheRecord takes nodes off record, as the time each entry stands does of itself.
+func offTheRecord(ctx context.Context, t *testing.T, record coord.NodesAwayRecords, nodes ...string) {
+	t.Helper()
+	if err := writeAway(ctx, record, clockHere, func(away coord.NodesAway, now fleettime.Clock) (coord.NodesAway, error) {
+		for _, node := range nodes {
+			away = away.Without(node, now)
+		}
+		return away, nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -803,6 +687,7 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 	target := restoreTarget(t, boot)
 	target.Stream = boot.Stream
 	onBucket(target, bucketB.URL)
+	e.StopInstead() // By what runs it, so that nobody waits for it.
 	e.Stop(context.Background())
 
 	// WHILE A NODE HOLDS A PRESENCE LEASE ON THE BROKER it is using the
@@ -833,6 +718,23 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 		t.Fatalf("release the presence lease: %v", err)
 	}
 
+	// AND WHILE ONE IS ONLY AWAY: it runs without a lease, or comes back.
+	record, err := kv.FindNodesAway(ctx, js, coordinationStoresOf(target).fleet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drained, stopped, lapsed := isAway("other-node", coord.AwayDrained), isAway("third-node", coord.AwayGone),
+		isAway("old-node", coord.AwayDrained)
+	drained.Reason, lapsed.Until = coord.AwayDrain, clockHere().DeadlineIn(-time.Hour)
+	writesAway(ctx, t, record, drained, stopped, lapsed)
+	_, err = Restore(ctx, target, RestoreOptions{From: dir, DryRun: true})
+	if !errors.Is(err, ErrNodesRunning) || strings.Contains(err.Error(), "old-node") ||
+		!strings.Contains(err.Error(), "other-node is drained and third-node is restarting (it has stopped, and is "+
+			"waited for until "+stopped.Until.Shown().UTC().Format(time.RFC3339)+")") {
+		t.Fatalf("a restore while nodes are only away = %v, want ErrNodesRunning saying what each does", err)
+	}
+	offTheRecord(ctx, t, record, "other-node", "third-node")
+
 	// A CLUSTER WHOSE STREAMS WERE NOT RESTORED FIRST is refused, naming them.
 	empty := restoreTarget(t, boot)
 	empty.Stream = config.Stream{Type: config.StreamNATS, URL: externaltest.Start(t, queue.MaxPayloadBytes).URL(),
@@ -842,15 +744,6 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 		!strings.Contains(err.Error(), "CREWLET_IAM_LOG") || !strings.Contains(err.Error(), "nats account restore") {
 		t.Fatalf("a backup without streams onto a cluster without its logs = %v, want ErrRestoreTarget "+
 			"naming the logs", err)
-	}
-
-	// A LOG RETIRED SINCE THE BACKUP IS NOT ASKED OF THE CLUSTER, which holds
-	// every log this build runs: nothing would read it there.
-	older := copyBackup(t, dir)
-	olderBackup(t, older, "CREWLET_RETIRED_LOG")
-	if _, err := Restore(ctx, target, RestoreOptions{From: older, DryRun: true}); err != nil {
-		t.Fatalf("a backup without streams from before a log was retired = %v, want it to fit a "+
-			"cluster without that log", err)
 	}
 
 	report, err := Restore(ctx, target, RestoreOptions{From: dir})

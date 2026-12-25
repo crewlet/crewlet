@@ -165,10 +165,6 @@ type gateWrite func(ctx context.Context, by iam.Principal, opID, node string,
 // Later domains are appended in the order they joined, from entries declared
 // beside their wiring (the *register.go files; Gitlet's below), so no
 // existing position moves.
-//
-// A DOMAIN LEAVES IT WITH A REPLICATED MIGRATION that deletes its checkpoint.
-// A backup refuses a checkpoint of a log no longer here, and a restore knows a
-// log as retired by the migration the older backup lacks ([backup.Verify]).
 func register() []registration {
 	return slices.Concat([]registration{
 		{
@@ -389,14 +385,14 @@ func register() []registration {
 		},
 		{
 			// What each node's seats and schedules did each company day
-			// (ADR-0020): compacted, written by every node for its own days
+			// (ADR-0020): compacted, derived by every node for its own days
 			// and summed by every reader.
 			Domain: usage.Domain{},
 			NewApplier: func(*stateLog) (statelog.Applier, error) {
 				return usage.NewApplier(), nil
 			},
-			NewSeams: func(s *stateLog, spec statelog.StreamSpec, _ *jetstream.DomainLog,
-				_ *statelog.Runner) (writeSeams, error) {
+			NewSeams: func(s *stateLog, spec statelog.StreamSpec, appendTo *jetstream.DomainLog,
+				runner *statelog.Runner) (writeSeams, error) {
 
 				rows, err := usage.NewRows(s.estate().Reader(), spec)
 				if err != nil {
@@ -405,11 +401,13 @@ func register() []registration {
 				// No eviction reader: the log is compacted and keeps no
 				// tombstone table, and an evicted node's usage is still what
 				// its seats did: a fence would erase it from every peer.
-				return writeSeams{Rows: rows, Fence: usage.NewFence(),
-					Gates: usage.NewGates()}, nil
+				return writeSeams{Rows: rows, Fence: usage.Fence{
+					Ends:      s.logEndsOf(usage.Domain{}.Name(), appendTo, runner),
+					Committed: runner.Committed,
+				}, Gates: usage.NewGates()}, nil
 			},
-			// One writer per object and a reader that sums across nodes: a
-			// read claims no position for a barrier to prove.
+			// A reader sums across nodes: a read claims no position for a
+			// barrier to prove.
 			NoBarrier: true,
 			// The domain's encoder declares no record: every node re-anchors
 			// its own copy of a compacted log.
@@ -627,7 +625,7 @@ func checkLedgerEntry(entry registration) error {
 // on its own rows, or the trim never stops counting an evicted node and the
 // log silently grows to its ceiling; answers [statelog.EvictionProbe], since a
 // node a peer re-anchored past never applies that peer's eviction
-// ([statelog.EvictedOnLog], [stateLog.evictedOn]); has a gate writer
+// ([statelog.Standings], [stateLog.evictedOn]); has a gate writer
 // ([registration.NewGate]), or an eviction leaves the node counted here; and
 // keeps a generation record, the first-writer-wins between two operators
 // re-anchoring the log at once ([statelog.GenerationEncoder]). A domain

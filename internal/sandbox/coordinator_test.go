@@ -853,8 +853,8 @@ func TestConcurrentCompletionsResumeOnlyOnce(t *testing.T) {
 	}
 }
 
-// Without the revert the NAK'd completion redelivers, the claim refuses, and
-// the suspended conversation is permanently lost with the row stuck in resumed.
+// Without the revert the next announcement's claim is refused, and the suspended
+// conversation is permanently lost with the row stuck in resumed.
 func TestAFailedResumeUnclaimsSoTheRetryCanWin(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
@@ -864,9 +864,7 @@ func TestAFailedResumeUnclaimsSoTheRetryCanWin(t *testing.T) {
 	rig.resumer.err = errors.New("the node lost the seat mid-resume")
 
 	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("a failed resume was reported as success — the completion would be acked")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 	if got := rig.get("t1"); got.Status != StatusRunning {
 		t.Fatalf("status = %q, want it reverted to %q so the retry can re-claim", got.Status, StatusRunning)
 	}
@@ -879,6 +877,7 @@ func TestAFailedResumeUnclaimsSoTheRetryCanWin(t *testing.T) {
 	rig.resumer.mu.Lock()
 	rig.resumer.err = nil
 	rig.resumer.mu.Unlock()
+	rig.pastItsWait()
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the retry failed: %v", err)
 	}
@@ -1222,19 +1221,20 @@ func TestANodeThatCannotResumeSaysSoRatherThanSettling(t *testing.T) {
 	rig.launch("t1")
 	rig.runner.Finish(Result{Success: true, Text: "done"})
 	rig.resumer.err = fmt.Errorf("%w: seat %q is not held on this node",
-		ErrResumeUnavailable, "swe")
+		ErrResumeElsewhere, "swe")
 
 	payload, ev := rig.completion("t1")
 	err := rig.coordinator.OnCompleted(t.Context(), payload, ev)
-	if !errors.Is(err, ErrResumeUnavailable) {
-		t.Fatalf("OnCompleted = %v, want ErrResumeUnavailable", err)
+	if !errors.Is(err, ErrResumeElsewhere) {
+		t.Fatalf("OnCompleted = %v, want ErrResumeElsewhere", err)
 	}
 	if got := rig.get("t1"); got.Status != StatusRunning {
 		t.Fatalf("status = %q, want the claim reverted to %q: the NAK'd completion comes back "+
 			"to a claim that refuses it, and the suspended conversation is stranded", got.Status, StatusRunning)
 	}
-	// And the completion, redelivered to a node that DOES hold the seat, wins.
+	// And the completion, redelivered once this node DOES hold the seat, wins.
 	rig.resumer.err = nil
+	rig.pastItsWait()
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the redelivery failed: %v", err)
 	}
@@ -2588,18 +2588,19 @@ func (r relaunchThenBreak) Resume(ctx context.Context, req ResumeRequest) error 
 	return errors.New("the model provider did not answer")
 }
 
-// withResumer is the rig's coordinator over the same store and box, resuming
-// through r.
+// withResumer is the rig's coordinator over the same store, box and clock,
+// resuming through r.
 func (r *coordRig) withResumer(t *testing.T, resume Resumer) *Coordinator {
 	t.Helper()
 	coordinator, err := NewCoordinator(CoordinatorOptions{
-		Fleet:    fleetOf(nil),
+		Fleet:    fleetOf(func() time.Time { return r.now }),
+		Now:      func() time.Time { return r.now },
 		Pushes:   r.pushes,
 		Answers:  rigAnswers(),
 		Lease:    leased(rigLease),
 		Audience: &audienceSpy{},
 		Queue:    r.queue, Pending: r.pending, Manager: r.manager,
-		Resume: resume, Account: r.accountant,
+		Resume: resume, Account: r.accountant, After: r.retries.after,
 	})
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)
@@ -2628,9 +2629,7 @@ func TestAFailedResumeLeavesARelaunchItsOwnOutcome(t *testing.T) {
 	coordinator.countRun("swe", StatusRunning)
 
 	payload, ev := rig.completion("t1")
-	if err := coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("a failed resume was acked")
-	}
+	spentByAFailedResume(t, coordinator.OnCompleted(t.Context(), payload, ev))
 	// The relaunch ENDED the run when it could not start, and the hand-back
 	// of the PREVIOUS job's claim must not bring it back: a release names the
 	// launch it took, and that launch went with the record.
@@ -2669,9 +2668,7 @@ func TestAFailedRelaunchDoesNotChargeThePreviousJobAgain(t *testing.T) {
 	}})
 
 	payload, ev := rig.completion("t1")
-	if err := coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("a failed resume was acked")
-	}
+	spentByAFailedResume(t, coordinator.OnCompleted(t.Context(), payload, ev))
 	if fired := rig.tick(); fired != 0 {
 		t.Fatalf("the poll fired %d completions for the previous job", fired)
 	}
@@ -2702,9 +2699,7 @@ func TestAFailedResumeDoesNotReviveARunTheSeatsNextOwnerReaped(t *testing.T) {
 	}})
 
 	payload, ev := rig.completion("t1")
-	if err := coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("a failed resume was acked")
-	}
+	spentByAFailedResume(t, coordinator.OnCompleted(t.Context(), payload, ev))
 	// The reap ended the run, and the hand-back leaves it ended.
 	rig.finished("t1")
 	if err := successor.RecoverSeat(t.Context(), "swe", "node-c:1", 3, rigInbox, nil); err != nil {
@@ -2873,12 +2868,12 @@ func TestARetriedResumeChargesTheRunOnce(t *testing.T) {
 	rig.resumer.failWith(fmt.Errorf("%w: the seat moved", ErrResumeUnavailable))
 
 	payload, ev := rig.completion("t1")
-	for attempt := range 3 {
-		if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-			t.Fatalf("attempt %d: a failed resume was acked", attempt+1)
-		}
+	for range 3 {
+		rig.pastItsWait()
+		spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 	}
 	rig.resumer.failWith(nil)
+	rig.pastItsWait()
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the retry that resumes: %v", err)
 	}
@@ -2900,7 +2895,7 @@ func TestARetryOnAnotherNodeChargesTheRunOnce(t *testing.T) {
 	rig := newCoordRig(t)
 	rig.launch("t1")
 	rig.runner.Finish(Result{Success: true, Text: "done", InputTokens: 900, OutputTokens: 100})
-	rig.resumer.failWith(fmt.Errorf("%w: the seat moved", ErrResumeUnavailable))
+	rig.resumer.failWith(fmt.Errorf("%w: the seat moved", ErrResumeElsewhere))
 
 	payload, ev := rig.completion("t1")
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
@@ -2955,25 +2950,26 @@ func TestAChargeIsRecordedByTheWriteThatHandsTheClaimBack(t *testing.T) {
 	rig.runner.Finish(Result{Success: true, Text: "done", InputTokens: 900, OutputTokens: 100})
 	resumer := &resumeSpy{err: fmt.Errorf("%w: the seat moved", ErrResumeUnavailable)}
 	coordinator, err := NewCoordinator(CoordinatorOptions{
-		Fleet:    fleetOf(nil),
+		Fleet:    fleetOf(func() time.Time { return rig.now }),
+		Now:      func() time.Time { return rig.now },
 		Pushes:   &pushSpy{},
 		Answers:  rigAnswers(),
 		Lease:    leased(rigLease),
 		Audience: &audienceSpy{},
 		Queue:    rig.queue, Pending: onlyTheClaim{rig.pending}, Manager: rig.manager,
-		Resume: resumer, Account: rig.accountant,
+		Resume: resumer, Account: rig.accountant, After: rig.retries.after,
 	})
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)
 	}
 
 	payload, ev := rig.completion("t1")
-	for attempt := range 2 {
-		if err := coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-			t.Fatalf("attempt %d: a failed resume was acked", attempt+1)
-		}
+	for range 2 {
+		rig.pastItsWait()
+		spentByAFailedResume(t, coordinator.OnCompleted(t.Context(), payload, ev))
 	}
 	resumer.failWith(nil)
+	rig.pastItsWait()
 	if err := coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the retry that resumes: %v", err)
 	}
@@ -3022,10 +3018,9 @@ func TestASecondRunInOneTurnIsChargedToo(t *testing.T) {
 	rig.runner.Finish(Result{Success: true, Text: "first pass", InputTokens: 400, OutputTokens: 100})
 	rig.resumer.failWith(fmt.Errorf("%w: the seat moved", ErrResumeUnavailable))
 	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("a failed resume was acked")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 	rig.resumer.failWith(nil)
+	rig.pastItsWait()
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the first run's completion: %v", err)
 	}
@@ -3056,11 +3051,10 @@ func TestAnUnrecordedChargeIsOfferedAgainOnTheRetry(t *testing.T) {
 	rig.resumer.failWith(fmt.Errorf("%w: the seat moved", ErrResumeUnavailable))
 
 	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("a failed resume was acked")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 	rig.accountant.set(false, nil)
 	rig.resumer.failWith(nil)
+	rig.pastItsWait()
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the retry: %v", err)
 	}
@@ -3085,10 +3079,9 @@ func TestARunThatWentOverItsCapIsChargedOnceAcrossARetry(t *testing.T) {
 	rig.resumer.failWith(fmt.Errorf("%w: the seat moved", ErrResumeUnavailable))
 
 	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("a failed resume was acked")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 	rig.resumer.failWith(nil)
+	rig.pastItsWait()
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the retry: %v", err)
 	}
@@ -3115,15 +3108,14 @@ func TestAChargeThatReachedOnlyTheCompanyIsFinishedOnTheRetry(t *testing.T) {
 	rig.resumer.failWith(fmt.Errorf("%w: the seat moved", ErrResumeUnavailable))
 
 	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("a failed resume was acked")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 	run, found, err := rig.pending.Get(t.Context(), "t1")
 	if err != nil || !found || run.Charge.Seat != 0 || run.Charge.Company != 1000 {
 		t.Fatalf("the released row = (%+v, %v, %v), want the company's share recorded and "+
 			"the run not wholly charged", run, found, err)
 	}
 	rig.resumer.failWith(nil)
+	rig.pastItsWait()
 	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 		t.Fatalf("the retry that resumes: %v", err)
 	}
@@ -3151,9 +3143,7 @@ func TestANewLaunchClearsThePreviousJobsCompanyCharge(t *testing.T) {
 	rig.accountant.partial = true
 	rig.resumer.failWith(fmt.Errorf("%w: the seat moved", ErrResumeUnavailable))
 	payload, ev := rig.completion("t1")
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("a failed resume was acked")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 	if rig.get("t1").Charge.Company == 0 {
 		t.Fatal("setup: the partial charge was not recorded on the row")
 	}
@@ -4743,6 +4733,31 @@ func TestRetiringASeatKeepsARunWhoseBoxCouldNotBeReclaimed(t *testing.T) {
 	}
 }
 
+// A BOX NO RETRY REACHES HOLDS UP NO RETIREMENT: its container is in a runtime this
+// node does not run now, so the run ends and gives its room back, and the box stays to
+// be said.
+//
+// Mutations, each red: keep the run for the next tick, as for a kill that failed; keep
+// its room.
+func TestRetiringASeatEndsARunWhoseBoxIsInAnotherRuntime(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	run := rig.launch("t1")
+	rig.coordinator.leftUnfit(run.SandboxID)
+	rig.provider.KillErr = fmt.Errorf("%w: box %s", errRuntimeElsewhere, run.SandboxID)
+
+	if _, err := rig.coordinator.RetireSeat(t.Context(), sweSeat(), "swe", "retirement:1", 12); err != nil {
+		t.Fatalf("RetireSeat: %v", err)
+	}
+	rig.finished("t1")
+	if failed := rig.failures(); len(failed) != 1 || failed[0].Reason != types.ExecutorFailureSeatRemoved {
+		t.Errorf("failures = %+v, want the run announced once as %q", failed, types.ExecutorFailureSeatRemoved)
+	}
+	if rig.coordinator.unfitBox(run.SandboxID) {
+		t.Error("the coordinator still holds the box and its room")
+	}
+}
+
 // THE BOX GOES BEFORE THE RECORD. A record that outlives its box is reaped by
 // the seat's next recovery, and a kill of a box that is gone costs nothing; a
 // box that outlives its record is named by nothing and held until its host's
@@ -4884,9 +4899,7 @@ func TestAResumedTurnSaysOnItsRunWhatItDoesWithTheRound(t *testing.T) {
 				}
 				return
 			}
-			if err == nil {
-				t.Fatal("the turn that gave its claim back was acknowledged")
-			}
+			spentByAFailedResume(t, err)
 			if got := rig.get("t1"); got.Status == StatusResumed || got.Launch.ResumeCarry != "" {
 				t.Fatalf("the claim handed back left the run %s saying %q, want it released, saying nothing",
 					got.Status, got.Launch.ResumeCarry)

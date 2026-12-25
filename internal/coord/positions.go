@@ -122,6 +122,14 @@ type NodePositions struct {
 	// row with no earlier write timed, or one an older build wrote.
 	AckWithin time.Duration `json:"ack_within,omitempty"`
 
+	// KeptSince and KeptTo are the run of rows this one goes on with: the
+	// store's stamps of the first and of the last of them, copied off the row
+	// before this one as its node read it back ([NodePositions.Kept]). A
+	// register that takes no writes keeps every row as it was, so no node's
+	// silence shows in it but beside another's that went on. Zero begins a run.
+	KeptSince Stored[InPositions] `json:"kept_since,omitzero"`
+	KeptTo    Stored[InPositions] `json:"kept_to,omitzero"`
+
 	// Domains is this node's position on each log it runs, keyed by the
 	// log's domain name.
 	Domains map[string]DomainPosition `json:"domains"`
@@ -137,6 +145,17 @@ type NodePositions struct {
 	// this node not donate" after a failed join, which an absent snapshot
 	// position cannot give (a full disk, a lag, a loop not yet run).
 	SnapshotSkip string `json:"snapshot_skip,omitempty"`
+}
+
+// Kept is since when p's node has kept its row, as it was read back: since its run
+// of rows began, or since this one where the last before it is older than within,
+// or nobody said. Each stamp is the store's, so a node that was suspended, or that
+// restarted in between, is judged as any other.
+func (p NodePositions) Kept(within time.Duration) Stored[InPositions] {
+	if p.KeptTo.IsZero() || p.StoredAt.Since(p.KeptTo) > within {
+		return p.StoredAt
+	}
+	return p.KeptSince
 }
 
 // PositionRegister is the fleet's record of where every node stands.
@@ -157,10 +176,14 @@ type PositionRegister interface {
 	PutPositions(ctx context.Context, p NodePositions) error
 
 	// Positions reads every node's row, each with the instant the store took
-	// it ([NodePositions.StoredAt]). The whole register, because every caller
-	// wants it (the trim's minimum, the fleet view, a donor search); per-node
+	// it ([NodePositions.StoredAt]). The whole register, because most callers
+	// want it (the trim's minimum, the fleet view, a donor search); per-node
 	// reads would be N round trips for one answer.
 	Positions(ctx context.Context) ([]NodePositions, error)
+
+	// PositionsOf reads one node's row, false where the register has none: what a write
+	// that names one node asks, which may not wait on a listing.
+	PositionsOf(ctx context.Context, nodeID string) (NodePositions, bool, error)
 }
 
 // MaxEngineVersionBytes bounds the engine version a row names: a release's

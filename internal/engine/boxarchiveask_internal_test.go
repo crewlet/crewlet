@@ -3,12 +3,15 @@ package engine
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -129,6 +132,42 @@ func TestAnArchiveAskThisBuildCannotReadIsRefusedAtOnce(t *testing.T) {
 			t.Errorf("an ask carrying a member this build does not declare was checked %q", why)
 		}
 	})
+}
+
+// EVERY ENGINE ANSWERS THE ASK, WHATEVER IT RUNS: one with no company yet, and one whose
+// company has no sandbox, refuse it rather than leave it to nobody, which an asker takes for a
+// node that stopped or is cut off and waits on ([movedOf]).
+//
+// Mutation: serve the ask only where a sandbox runtime runs, and this goes red.
+func TestAnEngineWithoutASandboxStillAnswersTheArchiveAsk(t *testing.T) {
+	t.Parallel()
+	people, parseErr := config.ParseCompany([]byte("name: Acme\nroles:\n  - name: Dana Founder\n    handle: dana\n    kind: human\n"))
+	if parseErr != nil {
+		t.Fatal(parseErr)
+	}
+	for name, company := range map[string]*config.Company{"no company": nil, "a company with no sandbox": people} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b := testBootstrap(t)
+			b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
+			brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
+			SeedStore(t, &b)
+			e, err := New(t.Context(), Options{Bootstrap: &b, Company: company})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			t.Cleanup(func() { e.Stop(context.WithoutCancel(t.Context())) })
+			if e.sandboxCoordinator() != nil {
+				t.Fatal("the premise: this engine runs a sandbox runtime")
+			}
+			ask := askedFor
+			ask.keptOn = e.id
+			reply, answer := e.askKeeper(t.Context(), e.incarnation, ask, boxArchiveWait)
+			if answer != answerRefused || !strings.Contains(reply.Detail, "no sandbox runtime") {
+				t.Errorf("the ask was answered %s: %+v, want it refused by the engine asked", answer, reply)
+			}
+		})
+	}
 }
 
 // AN ARCHIVE ASK IS CARRIED OUT ONLY FOR THE SEAT'S HOLDER: its licence is a

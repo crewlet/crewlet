@@ -35,13 +35,14 @@
 // # Once each
 //
 // A transition carries its own id, derived by the tracker that made it from
-// the node, the alarm, the log or configured entry it stands on, the change and
-// the instant the instance was raised (statelog.TransitionID), and each wake's id, dated by the transition, is derived
-// from that id and the seat ([WakeID]). So a republish — the outbox retrying a
-// publish the broker took but whose answer was lost, or a delivery handed to
-// a second node — routes to the same ids, and the inbox's same-id dedupe and
-// the fleet completion ledger collapse it: each granted seat is woken once per
-// transition. A random id would make every copy a fresh wake.
+// the node, the alarm, the log, model, MCP server or other node it stands on, the
+// change and the instant the instance was raised (statelog.TransitionID), and each
+// wake's id, dated by the transition, is derived from that id and the seat
+// ([WakeID]). So a republish — the outbox retrying a publish the broker took but
+// whose answer was lost, or a delivery handed to a second node — routes to the
+// same ids, and the inbox's same-id dedupe and the fleet completion ledger
+// collapse it: each granted seat is woken once per transition. A random id would
+// make every copy a fresh wake.
 //
 // # What starts the turn
 //
@@ -52,10 +53,10 @@
 //
 // # A wake is a pointer
 //
-// The prompt carries the alarm, the node, the log, the measurement and the
-// table's own meaning and remedy (statelog.Describe). The delivery says what
-// changed and when; what is firing NOW is
-// `fleet_health`'s to say, from every node's own heartbeat. So the prompt sends
+// The prompt carries the alarm, the node, the log or the one thing of the
+// company's it is about, the measurement and the table's own meaning and remedy
+// (statelog.Describe). The delivery says what changed and when; what is firing NOW is
+// `fleet_health`'s to say, from what every node says of itself. So the prompt sends
 // its seat to look before it acts: a later transition may already have
 // cleared the alarm, and a clear lost with its node (the outbox is the node's
 // memory) is read there too. The read asks `fleet_health` for what is firing
@@ -102,8 +103,8 @@ const (
 	// DomainField is the log a per-log alarm stands on; absent for a
 	// node-wide one.
 	DomainField = "domain"
-	// EntryField is the configured entry a per-entry alarm stands on, a model
-	// entry or an MCP server; absent for every other kind.
+	// EntryField is what a per-entry alarm stands on, by its name: a model entry,
+	// an MCP server or another node; absent for every other kind.
 	EntryField = "entry"
 	// ChangeField is what the alarm did (statelog.TransitionChange).
 	ChangeField = "change"
@@ -295,9 +296,9 @@ func inbound(t statelog.AlarmTransition) notify.Inbound {
 		Metadata:  meta,
 		Happened: notify.Happening(did[t.Change],
 			types.NotificationFact{Label: "Alarm", Value: string(t.Kind)},
-			types.NotificationFact{Label: "Node", Value: t.Node},
+			types.NotificationFact{Label: "About", Value: t.Entry},
+			types.NotificationFact{Label: nodeLabel(t), Value: t.Node},
 			types.NotificationFact{Label: "Log", Value: t.Domain},
-			types.NotificationFact{Label: "Entry", Value: t.Entry},
 			types.NotificationFact{Label: "At", Value: meta[AtField]}),
 		// THE ENGINE WROTE IT, as no actor: a wake names it as the engine's.
 		Writer: notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil),
@@ -307,6 +308,15 @@ func inbound(t statelog.AlarmTransition) notify.Inbound {
 		// under one id.
 		Origin: types.TriggerOrigin{Kind: types.OriginAlarm, ID: InstanceID(t), Reason: string(t.Change)},
 	}
+}
+
+// nodeLabel is what the node of t is to it: where the alarm stands, or only which node
+// judged the model or the tool server it is about.
+func nodeLabel(t statelog.AlarmTransition) string {
+	if t.Entry != "" {
+		return "Judged on"
+	}
+	return "Node"
 }
 
 // InstanceID is the alarm instance t is a transition of, as a turn's origin and
@@ -330,15 +340,15 @@ func InstanceID(t statelog.AlarmTransition) string {
 	}
 }
 
-// subject is the one line an operator sees in the feed: the alarm, where it
-// stands and what it did.
+// subject is the one line an operator sees in the feed: the alarm, where it stands or what
+// it is about, and what it did.
 func subject(t statelog.AlarmTransition) string {
 	where := t.Node
 	if t.Domain != "" {
 		where = t.Node + ", " + t.Domain + " log"
 	}
 	if t.Entry != "" {
-		where = t.Node + ", " + t.Entry
+		where = t.Entry + ", judged on " + t.Node
 	}
 	switch t.Change {
 	case statelog.TransitionFired:

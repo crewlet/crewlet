@@ -29,7 +29,10 @@ executordomain.BoxArchive.setup
 executordomain.BoxArchive.turn
 executordomain.BoxArchiveAct name
 executordomain.BoxArchiveAct release
+executordomain.BoxArchiveAct return
 executordomain.BoxArchiveAct take
+executordomain.BoxHeld.by
+executordomain.BoxHeld.tries
 executordomain.Capture.absorbs
 executordomain.Capture.archive_format
 executordomain.Capture.capture_seq
@@ -71,6 +74,7 @@ executordomain.Eviction.evicted_at
 executordomain.Eviction.evicted_by
 executordomain.Eviction.node_id
 executordomain.Eviction.readmitted
+executordomain.Eviction.stands
 executordomain.FollowUpCancel.handle
 executordomain.FollowUpCancel.id
 executordomain.FollowUpFired.fire
@@ -171,10 +175,10 @@ executorkeep.BoxRelease corrupt
 executorkeep.BoxRelease mismatch
 executorkeep.BoxRelease missing
 executorkeep.BoxRelease over_budget
-executorkeep.BoxRelease restore_busy
 executorkeep.BoxRelease restored
 executorkeep.BoxRelease session
 executorkeep.BoxRelease setup_changed
+executorkeep.BoxRelease unstartable
 executorkeep.CapturePlace.capture_seq
 executorkeep.CapturePlace.launch_seq
 executorkeep.Ending.blocked_on
@@ -333,10 +337,25 @@ op eviction
 op generation
 op seat_delete
 op trimmed
+statelog.CarriedEviction.at
+statelog.CarriedEviction.by
+statelog.CarriedEviction.lost
+statelog.CarriedEviction.node
+statelog.CarriedEviction.older
+statelog.DecidedGates.back
+statelog.DecidedGates.evicted
+statelog.DecidedGates.since
+statelog.DecidedGates.through
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+statelog.PeerStands.generation
+statelog.PeerStands.opener_seq
+statelog.PeerStands.opener_stored_at
+statelog.PeerStands.seq
+statelog.PeerStands.stored_at
+statelog.PeerStands.stream_created_at
 types.WorkBackend github
 types.WorkBackend gitlab
 types.WorkBackend jira

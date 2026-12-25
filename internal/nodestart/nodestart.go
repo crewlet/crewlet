@@ -15,6 +15,11 @@
 // counts on, so it goes on trying where its engine can't start (internal/engineparent). One
 // that never has is being set up by somebody, who is to see the failure and not a wait.
 //
+// WHICH ENGINE IT IS among those that share a machine, an id drawn at the node's first
+// start ([Files.EngineID]). Its name isn't one: every node is node-0 until it is given another,
+// which has to cost nothing. And NOT IN THE STORE: a node that holds no data deletes that at
+// each start, and one brought back from another's backup would be the other.
+//
 // WHO KEEPS THE NODE: its engine or, while that can't start, its caretaker, one process at
 // a time. The store's own lock doesn't say so: a command that works offline takes that one
 // too, for the moment it needs it, and has to be able to beside a caretaker.
@@ -25,7 +30,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/flock"
 	"github.com/crewlet/crewlet/internal/hostbox"
@@ -36,6 +44,7 @@ import (
 const (
 	modeSuffix    = ".next-start-mode"
 	startedSuffix = ".started"
+	engineSuffix  = ".engine-id"
 	keeperSuffix  = ".keeper"
 )
 
@@ -110,6 +119,39 @@ func (f Files) HasRun() (bool, error) {
 		return false, fmt.Errorf("nodestart: read whether this node has started before: %w", err)
 	}
 	return true, nil
+}
+
+// EngineID is the id this node's engines go by on their machine, and whether this call
+// drew it: the first one does, and it is the same from then on. WRITTEN WHOLE AND SYNCED,
+// name and all, before it is answered, since what is made under an id that is lost is
+// nobody's. An error names the file and what to do. A file that names no id is one, never
+// a reason to draw another, which would make strangers of what the node left on the
+// machine. A store in memory gets another at each call, for its caller to keep.
+func (f Files) EngineID() (id uuid.UUID, drawn bool, err error) {
+	if f.nowhere() {
+		return uuid.New(), true, nil
+	}
+	path := f.store + engineSuffix
+	raw, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		id, drawn = uuid.New(), true
+		if err = hostbox.ReplaceFile(path, strings.NewReader(id.String()+"\n")); err != nil {
+			return uuid.Nil, false, fmt.Errorf("nodestart: keep this engine's id: %w: let the engine write %s", err, path)
+		}
+	case err != nil:
+		return uuid.Nil, false, fmt.Errorf("nodestart: read this engine's id: %w: let the engine read %s", err, path)
+	default:
+		if id, err = uuid.Parse(strings.TrimSpace(string(raw))); err != nil || id == uuid.Nil {
+			return uuid.Nil, false, fmt.Errorf("nodestart: %s names no engine id: put the one it held back, or delete "+
+				"the file for a new one, and then the boxes this node left are yours to delete", path)
+		}
+	}
+	// AT EVERY ASK: a start killed between the rename and this left the name unsynced.
+	if err := hostbox.SyncDir(filepath.Dir(path)); err != nil {
+		return uuid.Nil, drawn, fmt.Errorf("nodestart: keep %s: %w", path, err)
+	}
+	return id, drawn, nil
 }
 
 // ErrKept reports that another process keeps the node.

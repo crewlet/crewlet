@@ -64,7 +64,7 @@ func (h *launchHanded) login(ctx context.Context, values []string, unread error)
 // error nothing of more may be written into the box.
 func (h *launchHanded) add(ctx context.Context, more HandedSecrets) error {
 	grown := h.set.union(more)
-	if len(grown.Values) > len(h.set.Values) {
+	if len(grown.Values) > len(h.set.Values) || !grown.Files.equal(h.set.Files) {
 		if err := h.write(ctx, grown); err != nil {
 			return err
 		}
@@ -108,7 +108,7 @@ func (h *launchHanded) write(ctx context.Context, set HandedSecrets) error {
 	}
 	var why string
 	var cause error
-	err := h.c.pending.JoinHanded(ctx, h.by, h.job, func(sealed string) (string, string) {
+	err := h.c.pending.JoinHanded(ctx, h.by, h.job, set.Files, func(sealed string) (string, string) {
 		if h.unread != nil {
 			why, cause = handedUnread, h.unread
 			return "", why
@@ -116,6 +116,7 @@ func (h *launchHanded) write(ctx context.Context, set HandedSecrets) error {
 		var next string
 		next, why, cause = h.c.addHanded(h.by, sealed, func(held *HandedSecrets) bool {
 			grown := held.union(set)
+			grown.Files = held.Files // beside the set, as JoinHanded adds them
 			changed := !reflect.DeepEqual(grown, *held)
 			*held = grown
 			return changed

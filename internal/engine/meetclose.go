@@ -171,6 +171,13 @@ func (e *Engine) meetWorks(ctx context.Context, m meet.Meet) bool {
 // run whose row is gone ended, so it may not. A place naming no run, or a row
 // this node could not read, may: nothing is refused or closed on a silence.
 func (e *Engine) runSpeaks(ctx context.Context, p meet.Participant) bool {
+	return e.runOnSpeaks(ctx, p, uuid.Nil)
+}
+
+// runOnSpeaks is [Engine.runSpeaks] where a run parked in meet carried speaks
+// too: for a caller whose record says nothing keeps it waiting there, so what
+// carries it on is written on its row or on its way to it.
+func (e *Engine) runOnSpeaks(ctx context.Context, p meet.Participant, carried uuid.UUID) bool {
 	if p.TurnID == "" {
 		return true
 	}
@@ -180,9 +187,12 @@ func (e *Engine) runSpeaks(ctx context.Context, p meet.Participant) bool {
 		return true
 	case !found:
 		return p.How == meet.HowStarted
+	case run.Ending != nil:
+		return false
+	case run.MeetWait != nil:
+		return run.MeetWait.Meet == carried
 	}
-	return run.Ending == nil && slices.Contains(sandbox.Holding, run.Status) && run.WaitsFor == nil &&
-		run.MeetWait == nil
+	return slices.Contains(sandbox.Holding, run.Status) && run.WaitsFor == nil
 }
 
 // leaveRunMeets is a run's ending's step for the meets its row still names

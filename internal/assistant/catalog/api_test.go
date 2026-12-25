@@ -551,16 +551,23 @@ func TestAPostIsNamedForWhatItsRouteDeclares(t *testing.T) {
 // WHOEVER APPROVES A NODE'S RESTART READS WHAT IT DOES TO THE COMPANY, and reads that
 // it waits for nothing, or goes in spite of the fleet, where that is what they approve. A
 // drained node keeps serving, so forcing one never stops the company writing, nor loses it
-// a message. And a restart is also how a node whose engine can't run is started.
+// a message. A stopped one is down until somebody starts it, with what its agents left on its
+// machine. A restart also starts a node whose engine can't run, and a start does that alone:
+// nobody approves it for fear of what a restart does.
 //
-// Mutations: say one sentence whatever the query asks for; say a drain as a restart, or its
-// forcing as a restart's; say a restart's note of neither, or of both.
-func TestARestartsApprovalSaysWhatTheNodeDoes(t *testing.T) {
+// Mutations: say one sentence whatever the query asks for; say a drain or a stop as a restart, or
+// its forcing as a restart's; leave out what a stop waits for, or puts out of reach; say a
+// restart's note of none, or of all; say a start as a restart.
+func TestANodeOrdersApprovalSaysWhatTheNodeDoes(t *testing.T) {
 	t.Parallel()
 	table, err := catalog.NewRouteTable([]catalog.Route{
 		{Pattern: "POST /fleet/restart/{node}", Action: authz.ActionFleetOperate,
 			Effect: authz.EffectRewrites},
 		{Pattern: "POST /fleet/drain/{node}", Action: authz.ActionFleetOperate,
+			Effect: authz.EffectRewrites},
+		{Pattern: "POST /fleet/stop/{node}", Action: authz.ActionFleetOperate,
+			Effect: authz.EffectRewrites},
+		{Pattern: "POST /fleet/start/{node}", Action: authz.ActionFleetOperate,
 			Effect: authz.EffectRewrites},
 	})
 	if err != nil {
@@ -572,18 +579,30 @@ func TestARestartsApprovalSaysWhatTheNodeDoes(t *testing.T) {
 		query     map[string]any
 		says      []string
 		not       []string
+		notes     string
 	}{
 		{op: "restart", title: "Restart node node-b",
 			says: []string{"finishes the turns", "goes down and starts again"},
-			not:  []string{"run those turns again", "although"}},
+			not:  []string{"run those again", "although", "boxes"}, notes: "and is started at once"},
 		{op: "restart", title: "Restart node node-b", query: map[string]any{"now": "true"},
-			says: []string{"ends the turns", "run those turns again"}, not: []string{"although"}},
+			says: []string{"ends the turns", "run those again"}, not: []string{"although"}, notes: "and is started at once"},
 		{op: "restart", title: "Restart node node-b", query: map[string]any{"force": "true"},
-			says: []string{"although another node is away", "unable to write", "lose for good", "leave this node down"}},
+			says:  []string{"although another node is away", "unable to write", "lose for good", "leave this node down"},
+			notes: "and is started at once"},
 		{op: "drain", title: "Drain node node-b", query: map[string]any{"force": "true"},
 			says: []string{"finishes the turns", "takes no work until it is restarted",
 				"although another node is away"},
 			not: []string{"goes down", "unable to write", "lose for good", "this node down"}},
+		{op: "stop", title: "Stop node node-b",
+			says: []string{"finishes the turns", "what agents run in boxes there", "stays down until somebody starts it"},
+			not:  []string{"starts again", "although", "run those again"}, notes: "uncommitted changes"},
+		{op: "stop", title: "Stop node node-b", query: map[string]any{"now": "true", "force": "true"},
+			says: []string{"ends the turns", "in boxes there where they are", "run those again", "unable to write",
+				"no other node does what it does", "undone until it is started"},
+			not: []string{"wouldn't start again"}, notes: "uncommitted changes"},
+		{op: "start", title: "Start node node-b",
+			says: []string{"If somebody stopped it", "its engine can't run", "started now", "An engine that runs is left as it is"},
+			not:  []string{"goes down", "turns", "seats"}},
 	} {
 		query := map[string]any{"confirm": "node-b"}
 		maps.Copy(query, c.query)
@@ -594,9 +613,8 @@ func TestARestartsApprovalSaysWhatTheNodeDoes(t *testing.T) {
 			t.Errorf("%s with %v reads %q at risk %q (%v)", c.op, c.query, p.Title, p.Risk, err)
 			continue
 		}
-		if starts := strings.Contains(p.Note.Text(), "engine can't run"); starts != (c.op == "restart") {
-			t.Errorf("%s with %v notes %q, want what it does where the engine can't run only of a restart", c.op,
-				c.query, p.Note.Text())
+		if note := p.Note.Text(); !strings.Contains(note, c.notes) || c.notes == "" && note != "" {
+			t.Errorf("%s with %v notes %q, want %q in it, or nothing", c.op, c.query, note, c.notes)
 		}
 		for _, words := range c.says {
 			if !strings.Contains(p.Summary.Text(), words) {

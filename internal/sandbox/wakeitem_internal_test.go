@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/incarnation"
 )
@@ -150,7 +152,7 @@ func TestARelaunchKeepsTheWakesItsJobReadAndRemovesTheRest(t *testing.T) {
 		t.Errorf("the job's end reports %v, want the wakes it never read", got)
 	}
 	steer := RunSteer{Notes: notes, Reads: 1}
-	openNotes(&steer, PendingRun{}, "job-2", incarnation.Instant{At: at, Clock: rigClock})
+	openNotes(&steer, PendingRun{}, "job-2", 2, incarnation.Instant{At: at, Clock: rigClock})
 	if got := idsOf(steer.Notes); !slices.Equal(got, []string{"w-read"}) {
 		t.Errorf("the next job's record holds %v, want the read wake alone", got)
 	}
@@ -185,7 +187,7 @@ func TestTheOpeningReadsTheMeetsMessagesItsBriefTells(t *testing.T) {
 		t.Errorf("the opening reports %v taken off, want the wakes its brief tells not", got)
 	}
 	steer := RunSteer{Notes: notes, Reads: 3}
-	openNotes(&steer, opening, "job-2", incarnation.Instant{At: at.Add(time.Hour), Clock: rigClock})
+	openNotes(&steer, opening, "job-2", 2, incarnation.Instant{At: at.Add(time.Hour), Clock: rigClock})
 	if got := idsOf(steer.Notes); !slices.Equal(got, []string{"m-read", "m-served", "m-unread"}) || steer.Reads != 4 {
 		t.Fatalf("the record holds %v after %d reads", got, steer.Reads)
 	}
@@ -217,6 +219,12 @@ func TestARunKeepsAWakeUntilItHandsItBack(t *testing.T) {
 		if got := run.KeepsWake(id); got != want {
 			t.Errorf("KeepsWake(%s) = %v, want %v", id, got, want)
 		}
+	}
+	kept, back, meant := uuid.New(), uuid.New(), PendingRun{}
+	meant.Steer.Notes = []RunNote{{ID: "n-1"}, {ID: "wake:job-1:x", Wake: &WakeItem{Wakes: []SealedWake{
+		{ID: kept.String()}, {ID: back.String(), HandedBack: &WakeHandBack{At: at, Launch: "job-1"}}, {ID: "w-3"}}}}}
+	if got := meant.keptWakes(); !slices.Equal(got, []uuid.UUID{kept}) {
+		t.Errorf("the deliveries it keeps are %v, want %s alone", got, kept)
 	}
 	if !run.HoldsWake("w-2") {
 		t.Error("the record no longer says it held the wake the run handed back")

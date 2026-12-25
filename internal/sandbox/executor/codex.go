@@ -306,8 +306,8 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`[ -e %s ] || settled`, q(paths.Finishing()))
 	if limit := req.Limits.MaxTurns; limit > 0 {
 		// THE CAP ENDED THE RUN only where the helper marked it AND the turn
-		// was aborted by an interrupt: a turn whose Nth response was its final
-		// answer completed, marker or not, as Claude Code's --max-turns lets it.
+		// was aborted by an interrupt: a turn that completed before the
+		// interrupt reached it completed, marker or not.
 		line(`if [ -s %s ] && aborted; then printf '{"type":"%s","rounds":%d}\n'; code=1; fi`,
 			q(paths.CodexCapFired()), codexCappedEvent, limit)
 	}
@@ -360,8 +360,8 @@ func codexFreshRoutes(req sandbox.RunRequest, paths Paths) string {
 // codexCappedEvent is the line a run's script adds to its stream, exiting 1,
 // where the note helper marked the run's round cap ([Paths.CodexCapFired])
 // AND the rollout lines the run appended record its turn aborted as
-// interrupted (the script's `aborted`): the cap is the run's model responses,
-// and a turn whose last counted response was its final answer completed.
+// interrupted (the script's `aborted`): a turn may complete before the helper's
+// interrupt reaches it.
 // Read as [sandbox.Result.StoppedAtCap] only beside that turn_aborted line
 // too, so no other interrupt is taken for the cap.
 const codexCappedEvent = "crewlet.round_cap"
@@ -568,7 +568,7 @@ func codexFinish(paths Paths) string {
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	sessions := shellword.Quote(paths.CodexSessions())
-	lost := lostRequestRead(paths.CodexServerLog(), codexLostLine, codexRefusedLine) + "\n"
+	lost := codexLostRead(paths.CodexServerLog())
 	b.WriteString(unreadRecordShell + codexNamed)
 	line(`settled() {`)
 	b.WriteString(codexSettledLine(paths))
@@ -579,8 +579,9 @@ func codexFinish(paths Paths) string {
 	line(`found; rr=`)
 	b.WriteString(codexRequestsOpen())
 	line(`if [ -n "$sid" ] && crroot %[1]s; then cu=$(find -H %[1]s -name "rollout-*-$sid.jsonl" 2> /dev/null)
-if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep -E -e '%[2]s' -e '%[3]s' | %[4]s; fi; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`,
-		sessions, codexRolloutKinds, unreadRecordERE, wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
+if [ -n "$r" ]; then if crrecord "$r"; then rr=$r; crpast "$before" "$r" | grep -E -e '%[2]s' -e '^%[5]s' -e '%[3]s' | %[6]s | %[4]s; fi; elif [ -n "$cu" ]; then crunread; else crlisted %[1]s; fi; fi`,
+		sessions, codexRolloutKinds, unreadRecordERE, wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`),
+		codexCompactedOpens, codexCompactedNamed)
 	b.WriteString(codexSpawned(paths))
 	b.WriteString(codexRequestsRead(paths))
 	b.WriteString(codexShells(paths))
@@ -619,7 +620,7 @@ const codexFrameLog = "tungstenite=error"
 // It is JSON, so no vendor's words spell a field or a target. codexRecordOpens
 // opens a record; codexRetryRecord matches any above, which never leave the box;
 // codexLostLine one lost, the client's only where it had connected; and
-// codexRefusedLine the core's of one refused, which bills nothing. On 0.171.0.
+// codexRefusedLine the core's of one refused, which bills nothing ([codexCoreRetry]).
 const (
 	codexRetryLog = "codex_core::responses_retry=warn,codex_http_client::client[{is_connect}]=debug," +
 		"codex_core::post_sampling_token_estimate=trace," + codexRequestLog
@@ -628,11 +629,36 @@ const (
 	codexRetryRecord = `"target":"\(codex_core::responses_retry\|codex_http_client::client\|codex_otel\.trace_safe\)"\|` +
 		codexStepOpens
 	codexStepOpens = `"message":"post sampling token estimate"`
-	codexLostLine  = `"message":"\(stream disconnected - retrying sampling request\|remote compaction v2 stream failed; retrying\)` +
-		`.*"target":"codex_core::responses_retry"` +
+	codexLostLine  = `"message":"\(` + codexResentWords + `\).*` + codexCoreRetry +
 		`\|"message":"Request failed","method":"POST","url":"[^"]*/responses.*"is_connect":false.*"target":"codex_http_client::client"`
-	codexRefusedLine = `"\(sampling\|compact\)_error":"[^"]*status:* [0-9]`
+	codexRefusedLine = `"\(sampling\|compact\)_error":"\([^"]*status:* [0-9]\|We[^ ]*re currently experiencing high demand\)` +
+		`\|"http_status_code":[0-9]\|"error_kind":"internal_server_error"`
 )
+
+// codexCoreRetry is the target of the core's lines on a request it sends again,
+// codexResentWords how one opens, and codexWaitsWords the one said in their place
+// where no connection was made, so nothing was asked. 0.171.0 has a line for a
+// turn's request and one for a remote compaction's, each with its error's words;
+// 0.180.0 one for any, a local compaction's too, with the error's kind and, where
+// the provider answered one, its status. A 500 has words or a kind of its own in
+// either and no status, which nothing but a 500 is given (both sources).
+const (
+	codexCoreRetry   = `"target":"codex_core::responses_retry"`
+	codexResentWords = `stream disconnected - retrying sampling request\|remote compaction v2 stream failed; retrying\|retrying response stream`
+	codexWaitsWords  = `stream connection failed; waiting to retry`
+)
+
+// codexLostRead is the part of `finish` that reads the server's log for a request
+// lost ([lostRequestRead]). A LINE OF THE CORE'S RETRIES IN NO FORM KNOWN is said
+// ([lostUnwordedMark]) and never passed over: a release that words one anew leaves
+// the spend marked short, not whole.
+func codexLostRead(log string) string {
+	q := shellword.Quote
+	return lostRequestRead(log, codexLostLine, codexRefusedLine) + fmt.Sprintf(`
+! crplain %[1]s || [ -z "$(LC_ALL=C grep -a -e %[2]s %[1]s 2> /dev/null | LC_ALL=C grep -a -v -e %[3]s | tr -d '\000' | head -c 1)" ] || printf '\n%%s\n' %[4]s
+`, q(log), q(codexRecordOpens+`.*`+codexCoreRetry),
+		q(codexRecordOpens+`"message":"\(`+codexResentWords+`\|`+codexWaitsWords+`\)`), q(lostUnwordedMark))
+}
 
 // codexRolloutKinds matches a rollout line of a kind a run's result reads, as
 // Codex 0.171.0 opens one (its envelope's time, ordinal and type, and an
@@ -645,11 +671,26 @@ const (
 const codexRolloutKinds = `^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"(turn_context"|token_usage_record"|` +
 	`event_msg","payload":[{]"type":"(token_count"|turn_aborted"|task_complete".*,"error":[{]))`
 
+// codexCompactedOpens opens the rollout line a compaction ends with, naming the
+// response that made its summary (compaction_response_id, on 0.171.0 and
+// 0.180.0, inline and remote alike).
+const codexCompactedOpens = `[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"compacted"`
+
+// codexCompactedNamed is the sed that cuts a `compacted` line, which holds the
+// history it replaced, to the response it names, "" for one that names none.
+const codexCompactedNamed = `LC_ALL=C sed -e '/^` + codexCompactedOpens + `/{' ` +
+	`-e 's/^\(` + codexCompactedOpens + `\).*"compaction_response_id":"\([^"]*\)".*$/\1,"payload":{"compaction_response_id":"\2"}}/' -e t ` +
+	`-e 's/^\(` + codexCompactedOpens + `\).*$/\1,"payload":{}}/' -e '}'`
+
 // codexStep prints `step` and the turn for each line the core logs
 // ([codexRetryLog]) as a request of a turn is over and did not fail, its reply
 // dropped or not: the turn's id and a count, never a request's text. It has a
 // target of its own: at the one of the core's turns, a line is logged for every
-// piece of a reply. Its source, and measured on 0.171.0.
+// piece of a reply. Its source, and measured on 0.171.0 and 0.180.0.
+//
+// NO STEP IN A LOG THAT WAS READ (a line `log` opens one), beside a turn that ended
+// with a record of its own, is a release that writes none this build knows: a
+// dropped reply would go unsaid, so the log is said unworded ([lostUnwordedMark]).
 const codexStep = `s/` + codexRecordOpens + codexStepOpens + `,"turn_id":"\([^" ]*\)".*/step \1/p`
 
 // codexRequests reads the run's [codexStep] lines, then each of its rollouts after
@@ -663,27 +704,28 @@ const codexStep = `s/` + codexRecordOpens + codexStepOpens + `,"turn_id":"\([^" 
 // included. A DROPPED REPLY LEAVES NO RECORD, SO A TURN'S STEPS OUTNUMBER ITS
 // RECORDS, less each compaction's own, the one before its `compacted`, and one
 // whose calls had not ended, of a turn a rollout names alone: the memory's agent
-// keeps none. Counted, never by time. Measured on 0.171.0.
+// keeps none. Counted, never by time. Measured on 0.171.0 and 0.180.0.
 var codexRequests = `awk ` + shellword.Quote(`function over() { if (o) u = 1; if (n > 0 && l != "") r[l]--; n = o = 0; l = "" } `+
-	`$1 == "file" { over(); f = 1; next } !f { if ($1 == "step") s[$2]++; next } `+
+	`$1 == "file" { over(); f = 1; next } !f { if ($1 == "step") { s[$2]++; w = 1 } else if ($1 == "log") g = 1; next } `+
 	`/^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"/ { `+
 	`if (/^[^}]*"type":"response_item","payload":[{]"type":"(function|custom_tool)_call"/) n++; `+
 	`else if (/^[^}]*"type":"response_item","payload":[{]"type":"(function|custom_tool)_call_output"/) { if (n > 0) n--; o = !n } `+
 	`else if (/^[^}]*"type":"turn_context"/ || /^[^}]*"type":"event_msg","payload":[{]"type":"task_started"/) { n = 0; o = 1; own[key("turn_id")] = 1 } `+
 	`else if (/^[^}]*"type":"response_item","payload":[{]"type":"message"/ && /"role":"user"/ && !/<turn_aborted>/) o = !n; `+
 	`else if (/^[^}]*"type":"compacted"/) { if (l != "") r[l]--; l = "" } `+
-	`else if (/^[^}]*"type":"event_msg","payload":[{]"type":"task_complete"/) o = 0; `+
+	`else if (/^[^}]*"type":"event_msg","payload":[{]"type":"task_complete"/) { o = 0; if (l != "" && (l in own)) e = 1 } `+
 	`else if (/^[^}]*"type":"token_usage_record"/) { o = 0; l = ""; i = key("response_id"); if (!(i in seen)) { seen[i] = 1; l = key("turn_id"); r[l]++ } } } `+
 	`function key(k) { return match($0, "\"" k "\":\"[^\"]*\"") ? substr($0, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" } `+
 	`END { over(); for (t in s) if ((t in own) && s[t] > r[t] + 0) d = 1; `+
-	`if (u) print "\n" `+awkString(unansweredMark)+`; if (d) print "\n" `+awkString(droppedMark)+` }`)
+	`if (u) print "\n" `+awkString(unansweredMark)+`; if (d) print "\n" `+awkString(droppedMark)+`; `+
+	`if (e && g && !w) print "\n" `+awkString(lostUnwordedMark)+` }`)
 
 // codexRequestsRead is the part of `finish` that runs [codexRequests] over the
 // run's own rollout, past what it held before ($rr, "" where it could not be
 // read, said already), and its sub-agents'.
 func codexRequestsRead(paths Paths) string {
 	log := shellword.Quote(paths.CodexServerLog())
-	return fmt.Sprintf(`{ ! crplain %[1]s || sed -n %[2]s %[1]s 2> /dev/null; [ -z "$rr" ] || { printf '\nfile\n'; crpast "$before" "$rr" 2> /dev/null; }
+	return fmt.Sprintf(`{ ! crplain %[1]s || { echo log; sed -n %[2]s %[1]s 2> /dev/null; }; [ -z "$rr" ] || { printf '\nfile\n'; crpast "$before" "$rr" 2> /dev/null; }
 %[3]s | while IFS= read -r sf; do ! crplain "$sf" || { printf '\nfile\n'; cat "$sf" 2> /dev/null; }; done; } | %[4]s`+"\n",
 		log, shellword.Quote(codexStep), codexSpawnedRollouts(paths), codexRequests)
 }
@@ -699,11 +741,11 @@ func codexRequestsRead(paths Paths) string {
 // run's own turns ([codexRollout.Usage]); so is a rollout's last line left
 // torn without it, for the result to mark ([codexTornUsage]). A rollout that is
 // another session's is passed over ([codexNamed]); one that cannot be read, or
-// told, is said ([unreadRecordShell]), found by name whatever stands there.
+// told, is said ([unreadRecordShell]). Its compactions go too ([codexCompactedNamed]).
 func codexSpawned(paths Paths) string {
-	return fmt.Sprintf(`%[1]s | while IFS= read -r sf; do crrecord "$sf" || continue; codexnamed "$sf" "$sid"; case $? in 1) continue ;; 2) crunread; continue ;; esac; { cat "$sf" || crunread; } | grep -E -e '^%[2]s.*"session_id":"'"$sid"'"' -e '%[3]s'; [ -z "$(tail -c 1 "$sf" 2> /dev/null)" ] || tail -n 1 "$sf" 2> /dev/null | LC_ALL=C grep -v -F -e '"session_id":"'"$sid"'"'; done | %[4]s`+"\n",
+	return fmt.Sprintf(`%[1]s | while IFS= read -r sf; do crrecord "$sf" || continue; codexnamed "$sf" "$sid"; case $? in 1) continue ;; 2) crunread; continue ;; esac; { cat "$sf" || crunread; } | grep -E -e '^%[2]s.*"session_id":"'"$sid"'"' -e '^%[5]s' -e '%[3]s'; [ -z "$(tail -c 1 "$sf" 2> /dev/null)" ] || tail -n 1 "$sf" 2> /dev/null | LC_ALL=C grep -v -F -e '"session_id":"'"$sid"'"'; done | %[6]s | %[4]s`+"\n",
 		codexOtherRollouts(paths), codexSpawnedRecord, unreadRecordERE,
-		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`))
+		wrapRecordLines(`{"type":"`+codexRolloutEvent+`","line":`), codexCompactedOpens, codexCompactedNamed)
 }
 
 // codexOtherRollouts lists the rollout of every other thread written since the

@@ -17,6 +17,12 @@
 // advisor.ClassEngineAlarm's of that kind, and the backup alarm the
 // no-verified-backup finding, never a second notice beside it.
 //
+// An alarm about the nodes it stands on is one notice naming them all. One about
+// a model, a tool server or a node that isn't there ([statelog.About]) is that
+// one's: every data node judges it for the whole company, so the nodes that say
+// it are no part of what is wrong, and two servers down are two notices, each
+// with its own fix.
+//
 // # What the growth products meet
 //
 // Two notices are about the vendors the growth products call, each worded in
@@ -79,24 +85,24 @@ type Notice struct {
 	Subject advisor.Subject `json:"subject"`
 	// Since is when the condition began, zero where its producer cannot say.
 	Since time.Time `json:"since,omitzero"`
-	// Nodes are the nodes an alarm stands on, sorted; empty for a finding.
+	// Nodes are the nodes an alarm stands on, sorted; empty for one about a model
+	// or a tool server, and for a finding.
 	Nodes []string `json:"nodes,omitempty"`
 	// Cause is how a held conversation failed; empty for every other notice.
 	Cause string `json:"cause,omitempty"`
-	// Alarm is the alarm kind that raised a finding's notice, so a reader
-	// without the finding can still say what stands; empty otherwise.
+	// Alarm is the kind of the alarm that raised the notice, whatever class and
+	// subject it stands under; empty for one that no alarm raised.
 	Alarm string `json:"alarm,omitempty"`
 	// Title and Person are the notice in words for a company owner: the raising
-	// alarm's ([statelog.Alarm.Title]), or this package's for what a growth
-	// product met and a moved redirect. Empty on a finding's notice, which
-	// carries its own, a held conversation's, and an alarm of a kind this build
-	// does not raise.
+	// alarm's ([statelog.Alarm.Title]), naming the model or the tool server it is
+	// about, or this package's for what a growth product met and a moved redirect.
+	// Empty on a finding's notice, which carries its own, a held conversation's,
+	// and an alarm of a kind this build does not raise.
 	Title  string `json:"title,omitempty"`
 	Person string `json:"person,omitempty"`
 	// Finding is the Advisor's finding whose fix ends the notice, nil where
 	// none stands (a held conversation, an alarm whose own words say all there is
-	// to know of it) and for an alarm that stands on several models or tool
-	// servers, each of which has a finding of its own.
+	// to know of it).
 	Finding *FindingRef `json:"finding"`
 	// Redirect is an [ClassOAuthRedirectMoved] notice's new URI and stale
 	// clients; nil on every other notice.
@@ -118,7 +124,7 @@ type Listed struct {
 }
 
 // WithFindings is notices with each one's finding named: the first listed of its
-// class and subject, or the one finding of its alarm.
+// class, its subject and its alarm.
 func WithFindings(notices []Notice, listed []Listed) []Notice {
 	for i := range notices {
 		notices[i].Finding = findingOf(notices[i], listed)
@@ -126,39 +132,58 @@ func WithFindings(notices []Notice, listed []Listed) []Notice {
 	return notices
 }
 
-// findingOf is n's finding among listed, nil where it has none or several.
+// findingOf is n's finding among listed, nil where it has none. The alarm is told
+// apart where the finding is one's ([advisor.AlarmOf]): a tool server may have two.
 func findingOf(n Notice, listed []Listed) *FindingRef {
-	ref := func(l Listed) *FindingRef {
-		return &FindingRef{ID: l.ID, Title: l.Finding.Title, Fix: l.Finding.Fix.Sentence}
-	}
-	var each []Listed
 	for _, l := range listed {
-		switch f := l.Finding; {
-		case string(f.Class) != n.Class:
-		case f.Subject == n.Subject:
-			return ref(l)
-		case advisor.AlarmOf(f) != "" && advisor.AlarmOf(f) == n.Subject.Name:
-			each = append(each, l)
+		f := l.Finding
+		of := advisor.AlarmOf(f)
+		if string(f.Class) == n.Class && f.Subject == n.Subject && (of == "" || of == n.Alarm) {
+			return &FindingRef{ID: l.ID, Title: f.Title, Fix: f.Fix.Sentence}
 		}
 	}
-	if len(each) != 1 {
-		return nil
-	}
-	return ref(each[0])
+	return nil
 }
 
 // key is what makes two notices one.
 type key struct {
 	class   string
 	subject advisor.Subject
+	alarm   string
 }
 
-func (n Notice) key() key { return key{n.Class, n.Subject} }
+func (n Notice) key() key { return key{n.Class, n.Subject, n.Alarm} }
+
+// Alarms is every alarm that stands, as the answering node hears of it.
+type Alarms struct {
+	// Nodes is what each live node says of itself.
+	Nodes []NodeAlarms
+	// Company is each alarm about one thing of the company's ([coord.CompanyAlarmRuns]),
+	// one that has only just cleared included.
+	Company []coord.AlarmRun
+}
 
 // NodeAlarms is one live node's alarm marks, as its last heartbeat carried them.
 type NodeAlarms struct {
 	Node  string
 	Marks []coord.AlarmMark
+}
+
+// subjects is what an alarm about neither a node nor a log is about, as the advisor's
+// finding of it names it.
+var subjects = map[statelog.About]advisor.SubjectKind{
+	statelog.AboutModel:      advisor.SubjectModel,
+	statelog.AboutToolServer: advisor.SubjectToolServer,
+	statelog.AboutNode:       advisor.SubjectNode,
+}
+
+// SubjectOf is what r's alarm is about, and the alarm itself for a kind that only a newer
+// build raises, whose names this one cannot place.
+func SubjectOf(r coord.AlarmRun) advisor.Subject {
+	if kind, known := subjects[statelog.AboutOf(statelog.Kind(r.Kind))]; known {
+		return advisor.Subject{Kind: kind, Name: r.Entry}
+	}
+	return advisor.Subject{Kind: advisor.SubjectAlarm, Name: r.Kind}
 }
 
 // alarmFindings are the alarms the advisor finds under a class of their own; every
@@ -168,28 +193,38 @@ var alarmFindings = map[string]Notice{
 		Subject: advisor.Subject{Kind: advisor.SubjectCompany}},
 }
 
-// FromAlarms is one notice per alarm kind whose earliest raise on any node is
-// at least [AlarmAfter] before now, naming every node it stands on. A mark that
-// says no raise instant has no known age, so alone it is not past the threshold.
-// One that halts work ([statelog.Halts]) waits for nothing: no time ends it.
-func FromAlarms(nodes []NodeAlarms, now time.Time) []Notice {
+// FromAlarms is one notice per alarm raised at least [AlarmAfter] before now: of
+// one about the nodes that say it, its kind, since the earliest raise on any and
+// naming every one; of one about a thing of the company's, its kind and that one.
+// A mark that says no raise instant has no known age, so alone it is not past the
+// threshold. One that halts work ([statelog.Halts]) waits for nothing: no time
+// ends it.
+func FromAlarms(alarms Alarms, now time.Time) []Notice {
 	var raised []Notice
-	for _, n := range nodes {
+	raise := func(kind statelog.Kind, of advisor.Subject, since time.Time, nodes ...string) {
+		n, elsewhere := alarmFindings[string(kind)]
+		if !elsewhere {
+			n = Notice{Class: string(advisor.ClassEngineAlarm), Subject: of}
+		}
+		n.Alarm, n.Since, n.Nodes = string(kind), since, nodes
+		n.Title, n.Person, _ = statelog.PersonWords(kind)
+		if of.Kind != advisor.SubjectAlarm {
+			n.Title += ": " + of.Name
+		}
+		raised = append(raised, n)
+	}
+	for _, n := range alarms.Nodes {
 		for _, m := range n.Marks {
-			notice, ok := alarmFindings[m.Kind]
-			if ok {
-				notice.Alarm = m.Kind
-			} else {
-				notice = Notice{Class: string(advisor.ClassEngineAlarm),
-					Subject: advisor.Subject{Kind: advisor.SubjectAlarm, Name: m.Kind}}
-			}
-			notice.Since, notice.Nodes = m.Since, []string{n.Node}
-			notice.Title, notice.Person, _ = statelog.PersonWords(statelog.Kind(m.Kind))
-			raised = append(raised, notice)
+			raise(statelog.Kind(m.Kind), advisor.Subject{Kind: advisor.SubjectAlarm, Name: m.Kind}, m.Since, n.Node)
+		}
+	}
+	for _, r := range alarms.Company {
+		if r.Stands {
+			raise(statelog.Kind(r.Kind), SubjectOf(r), r.Since)
 		}
 	}
 	return slices.DeleteFunc(Merge(raised), func(n Notice) bool {
-		return !statelog.Halts(statelog.Kind(n.Subject.Name)) &&
+		return !statelog.Halts(statelog.Kind(n.Alarm)) &&
 			(n.Since.IsZero() || now.Sub(n.Since) < AlarmAfter)
 	})
 }
@@ -351,17 +386,17 @@ func abs(n int) int {
 	return n
 }
 
-// Read is every notice the advisor's findings, the fleet's alarms, the
+// Read is every notice the advisor's findings, the alarms that stand, the
 // engine's held conversations, what the growth products meet ([FromCatalogs],
 // [FromClockSkews]) and the OAuth clients a moved address left behind
 // ([FromRedirects]) raise at now.
-func Read(findings []advisor.Finding, fleet []NodeAlarms, held, vendors, redirects []Notice, now time.Time) []Notice {
-	return Merge(FromFindings(findings), FromAlarms(fleet, now), held, vendors, redirects)
+func Read(findings []advisor.Finding, alarms Alarms, held, vendors, redirects []Notice, now time.Time) []Notice {
+	return Merge(FromFindings(findings), FromAlarms(alarms, now), held, vendors, redirects)
 }
 
-// Merge is lists as one notice per class and subject: the earliest instant any
-// of them began, and every node any stands on. Ordered oldest first, then by
-// class and subject, so two reads of one fleet list them alike.
+// Merge is lists as one notice per class, subject and alarm: the earliest instant
+// any of them began, and every node any stands on. Ordered oldest first, then by
+// class, subject and alarm, so two reads of one fleet list them alike.
 func Merge(lists ...[]Notice) []Notice {
 	at := map[key]int{}
 	out := []Notice{}
@@ -389,7 +424,7 @@ func Merge(lists ...[]Notice) []Notice {
 		return cmp.Or(compareSince(a.Since, b.Since), cmp.Compare(a.Class, b.Class),
 			cmp.Compare(string(a.Subject.Kind), string(b.Subject.Kind)), cmp.Compare(a.Subject.Name, b.Subject.Name),
 			cmp.Compare(a.Subject.Seat, b.Subject.Seat), cmp.Compare(a.Subject.Unit, b.Subject.Unit),
-			cmp.Compare(a.Subject.Schedule, b.Subject.Schedule))
+			cmp.Compare(a.Subject.Schedule, b.Subject.Schedule), cmp.Compare(a.Alarm, b.Alarm))
 	})
 	return out
 }

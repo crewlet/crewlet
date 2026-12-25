@@ -131,8 +131,8 @@ func newWriteNode(t *testing.T, log *js.DomainLog, nodeID string) *writeNode {
 	}
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: d, Spec: spec, Log: log,
-		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
-		Rows:    rows, Fence: fence, Signer: signer,
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Rows: rows, Fence: fence, Signer: signer,
 		Gates: executordomain.NewGates(db.Reader()), Waiter: waiter, Voids: waiter,
 		Identity: waiter, NodeID: nodeID, Admission: reserve,
 		Generation: func() uint32 { return 0 }, ResolveBudget: 2 * time.Second,
@@ -306,9 +306,9 @@ func (w *nodeWaiter) Reached() statelog.Position {
 	return w.at
 }
 
-func (w *nodeWaiter) StreamIdentity() error                         { return nil }
-func (w *nodeWaiter) Truncated() error                              { return nil }
-func (w *nodeWaiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (w *nodeWaiter) StreamIdentity() error                               { return nil }
+func (w *nodeWaiter) Truncated() error                                    { return nil }
+func (w *nodeWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 func (w *nodeWaiter) WaitReached(ctx context.Context, p statelog.Position) error {
 	for {
@@ -1001,21 +1001,14 @@ func TestAnEndNamingALossThisBuildDoesNotNameIsApplied(t *testing.T) {
 // AN END SERVING OTHER CONVERSATIONS IS DECIDED ON ITS OWN AND SCOPED TO ITS
 // SEAT: its record is arbitrated on the turn's conversation, declares the whole
 // seat (its apply writes the served conversations' rows, so a node deferring it
-// defers theirs), and lands those rows; an end naming its own conversation as
-// served is refused before anything is published.
+// defers theirs), and lands those rows.
 //
-// Mutation: keep the end's scope to its subject, or drop the writer's check,
-// and a case goes red.
+// Mutation: keep the end's scope to its subject and this goes red.
 func TestAnEndServingOtherConversationsIsScopedToItsSeat(t *testing.T) {
 	t.Parallel()
 	log := openExecutorLog(t)
 	n := newWriteNode(t, log, "n1")
 	turn := newTurnID()
-	if _, err := n.writer.End(t.Context(), engineCall(), executordomain.NewEnd{Handle: "ana", Turn: turn,
-		ConversationKey: "chat:a", Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted},
-		Served: []string{"chat:a"}}); !errors.Is(err, executordomain.ErrInvalid) {
-		t.Errorf("an end naming its own conversation as served answered %v, want ErrInvalid", err)
-	}
 	if _, err := n.writer.End(t.Context(), engineCall(), executordomain.NewEnd{Handle: "ana", Turn: turn,
 		ConversationKey: "chat:a", Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted},
 		Served: []string{"ticket:42"}}); err != nil {
@@ -1046,5 +1039,47 @@ func TestAnEndServingOtherConversationsIsScopedToItsSeat(t *testing.T) {
 			WHERE agent_handle = 'ana' AND turn_id = ? AND conversation_key = 'ticket:42'`, turn).Scan(&served)
 	}); err != nil || served != 1 {
 		t.Errorf("the end landed %d served rows (%v), want the ticket's", served, err)
+	}
+}
+
+// THE WRITER NEVER REFUSES AN END FOR ITS DETAIL: every part no record holds is
+// left out, prose is cut with a credential across the cut redacted, the turn is
+// ended as it said, and its session is the conversation's next turn's to
+// continue. An end that names no turn, or another conversation than its turn's
+// row, is refused.
+//
+// Mutation: refuse an end for a part of it and the turn stays open.
+func TestAnEndIsNeverRefusedForItsDetail(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "n1")
+	turn := newTurnID()
+	n.recorded(newCaptureOf("ana", "chat:a", turn, 1, 1<<20, 64<<20))
+	long := strings.Repeat("x", 600)
+	failure := strings.Repeat("the box said no ", 63) + "ghp_" + strings.Repeat("c", 36) + " and then " +
+		strings.Repeat("more output ", 4<<10)
+	if _, err := n.writer.End(t.Context(), engineCall(), executordomain.NewEnd{Handle: "ana", Turn: turn,
+		ConversationKey: "chat:b", Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted},
+	}); !errors.Is(err, executordomain.ErrInvalid) {
+		t.Errorf("an end naming another conversation than its turn's answered %v, want ErrInvalid", err)
+	}
+	if _, err := n.writer.End(t.Context(), engineCall(), executordomain.NewEnd{Handle: "ana", Turn: turn,
+		ConversationKey: "chat:a", Ask: "fix \xff it", WorkItem: "jira:<1>",
+		WorkedFor: &executorkeep.WorkedFor{Name: "ana"}, Served: []string{long, "ticket:42"},
+		Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Decision: long, KeptOn: long,
+			CompletedWork: "shipped", Failure: failure}}); err != nil {
+		t.Fatalf("an end with parts no record holds was refused: %v", err)
+	}
+	row := n.session("ana", turn)
+	if e := row.Ending; e == nil || e.Outcome != executorkeep.OutcomeCompleted || e.CompletedWork != "shipped" ||
+		e.Failure != executorkeep.Excerpt(failure, executorkeep.FailureMaxBytes) ||
+		e.Decision != "" || e.KeptOn != "" || row.WorkItem != "" || row.WorkedFor != nil ||
+		row.AskExcerpt != "fix \uFFFD it" {
+		t.Errorf("the turn is kept as %+v ending %+v, want it whole but for what no record holds", row, row.Ending)
+	}
+	for _, conversation := range []string{"chat:a", "ticket:42"} {
+		head, err := n.reader().Head(t.Context(), "ana", conversation, statelog.Freshness{Level: statelog.ReadStale})
+		if err != nil || head.Session == nil || head.Session.Turn != turn {
+			t.Errorf("%s's next turn is told of %+v (%v), want the turn's session", conversation, head.Session, err)
+		}
 	}
 }

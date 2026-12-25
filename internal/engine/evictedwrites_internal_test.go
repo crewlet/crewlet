@@ -94,12 +94,22 @@ func TestAnEvictedNodesRealWritesAreDroppedByTheApplier(t *testing.T) {
 	// ITS OWN WRITES, THROUGH ITS REAL WRITERS: its fence reads its own
 	// applied rows, which lack the eviction, so every one lands. With the
 	// appliers halted none resolves, so a writer that reports an outcome
-	// answers pending, after [haltedWriteBudget].
+	// answers pending, after [haltedWriteBudget]. A NODE GATE IS ASKED OF
+	// THE LOG, which holds the eviction: it is told its record is dropped.
 	halted := statelog.WithResolveBudget(t.Context(), haltedWriteBudget)
 	landed := map[string]statelog.Position{}
 	for _, running := range logs {
 		name := running.domain.Name()
 		at, outcome, err := evictedWriters[name].write(halted, t, e, "evicted")
+		if evictedWriters[name].gate {
+			var refusal *statelog.Unavailable
+			if !errors.As(err, &refusal) || refusal.Reason != statelog.ReasonEvicted ||
+				!refusal.Dropped || refusal.CopyWriter != "" {
+				t.Fatalf("the evicted node's %s gate answered %q (err %v), want its own "+
+					"record refused as evicted, and landed", name, outcome, err)
+			}
+			at, outcome, err = refusal.Position, statelog.OutcomePending, nil
+		}
 		if err != nil || (outcome != "" && outcome != statelog.OutcomePending) {
 			t.Fatalf("the evicted node's %s write answered %q (err %v), want "+
 				"pending — it has to LAND for the gate to have anything to drop",
@@ -145,6 +155,9 @@ type evictedWriter struct {
 	// reported — empty for a writer that reports none.
 	write func(ctx context.Context, t *testing.T, e *Engine, tag string) (
 		statelog.Position, statelog.Outcome, error)
+
+	// gate is whether that write is a node gate: another node's eviction.
+	gate bool
 
 	// applied reports whether the write named tag is in the replicated
 	// estate.
@@ -270,6 +283,7 @@ var evictedWriters = map[string]evictedWriter{
 				statelog.NewOpID(time.Now(), "evict-"+tag), "node-other-"+tag)
 			return res.Position, res.Outcome, err
 		},
+		gate: true,
 		applied: func(t *testing.T, back *Backends, tag string) bool {
 			return rowExists(t, back, "code_evictions", "node_id", "node-other-"+tag)
 		},
@@ -292,6 +306,7 @@ var evictedWriters = map[string]evictedWriter{
 				"node-"+tag)
 			return res.Position, res.Outcome, err
 		},
+		gate: true,
 		applied: func(t *testing.T, back *Backends, tag string) bool {
 			return rowExists(t, back, "artifacts_evictions", "node_id", "node-"+tag)
 		},
@@ -315,6 +330,7 @@ var evictedWriters = map[string]evictedWriter{
 				"node-"+tag)
 			return res.Position, res.Outcome, err
 		},
+		gate: true,
 		applied: func(t *testing.T, back *Backends, tag string) bool {
 			return rowExists(t, back, "artifactdata_evictions", "node_id", "node-"+tag)
 		},

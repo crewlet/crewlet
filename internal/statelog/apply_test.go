@@ -40,6 +40,10 @@ type probeApplier struct {
 	failAt  uint64
 	rowsPer int
 
+	// malformed is what the applier says is wrong with the record at a
+	// sequence, each apply of it.
+	malformed map[uint64][]string
+
 	// failOnce is a sequence whose first apply alone fails. Zero fails nothing.
 	failOnce uint64
 
@@ -84,7 +88,11 @@ func (a *probeApplier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Recor
 	if a.failOnce != 0 && rec.Position.Seq == a.failOnce {
 		fail, a.failOnce = a.failOnce, 0
 	}
+	wrong := a.malformed[rec.Position.Seq]
 	a.mu.Unlock()
+	for _, why := range wrong {
+		opts.SayMalformed("probe_edit", why)
+	}
 	if fail != 0 && rec.Position.Seq == fail {
 		return 0, fmt.Errorf("the probe applier refuses sequence %d", fail)
 	}
@@ -2038,6 +2046,46 @@ func TestAReprocessedRecordAGateDropsIsCountedGated(t *testing.T) {
 	}
 }
 
+// A MALFORMED RECORD IS SAID ONCE, WHEN ITS TRANSACTION COMMITS, whether the
+// live loop applied it, in a transaction the store ran twice, or a later build's
+// reprocess did. The applier's rows are the domain's; the loop goes on.
+//
+// Mutation: say it where the applier found it, or leave the reprocess out, and a
+// count is wrong.
+func TestAMalformedRecordIsSaidOnceWhenItsTransactionCommits(t *testing.T) {
+	t.Parallel()
+	h := newApplyHarness(t, probeDomain{})
+	h.applier.malformed = map[uint64][]string{1: {"it names no seat"}}
+	// THE SAME TRANSACTION, which fails at the record after the malformed one.
+	h.applier.lockedAt = 2
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	h.fetch.offer(2, env(2, "edit", "b", "op-2", nil))
+	h.fetch.offer(3, env(3, "edit", "c", "op-3", needsLater))
+	if err := h.run(3); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	// THE CONTROL: the body did run twice.
+	if got := h.counter(metrics.StatelogApplyTxAborts); got != 1 {
+		t.Fatalf("the store re-ran the apply body %d time(s), want exactly 1", got)
+	}
+	if got := h.counter(metrics.StatelogRecordsMalformed); got != 1 {
+		t.Errorf("one malformed record was counted %d times over a transaction run twice, want 1", got)
+	}
+	if got := appliedAs(h, "applied"); got != 2 {
+		t.Errorf("%d record(s) applied, want both: a malformed one stops nothing", got)
+	}
+
+	// THE UPGRADE, whose recorder starts at nothing.
+	h.upgrade(upgradedDomain{reads: needsLater})
+	h.applier.malformed = map[uint64][]string{3: {"it names no turn"}}
+	if err := h.boot(0); err != nil {
+		t.Fatalf("the upgraded build's boot: %v", err)
+	}
+	if got := h.counter(metrics.StatelogRecordsMalformed); got != 1 {
+		t.Errorf("the reprocess counted %d malformed record(s), want the one it applied", got)
+	}
+}
+
 // probeRows is every position the probe applier has written a row at, in
 // order.
 func probeRows(t *testing.T, h *applyHarness) []int64 {
@@ -3044,6 +3092,45 @@ func TestALoopHoldingARecordAboveAHoleHasNotDrained(t *testing.T) {
 	waitForDrain(t, h, true, "the loop to drain once the hole closed")
 	if got := h.runner.Committed().Seq; got != 3 {
 		t.Fatalf("the loop said it drained at checkpoint %d, want 3", got)
+	}
+}
+
+// NOTHING IS APPLIED BEFORE [statelog.RunnerDeps.Before] ANSWERED, a failure retried as any
+// other of a start, and each run asks it again at the checkpoint it goes on from.
+//
+// Mutations: apply past its error; ask once for the life of the runner.
+func TestNoRowChangesBeforeTheStartsOwnReadOfThem(t *testing.T) {
+	t.Parallel()
+	var h *applyHarness
+	drained := make(chan bool, 16)
+	var asked []statelog.Position
+	h = newApplyHarnessWith(t, probeDomain{}, func(d *statelog.RunnerDeps) {
+		d.OnDrained = func() { drained <- h.runner.Drained() }
+		d.Before = func(_ context.Context, at statelog.Position) error {
+			asked = append(asked, at)
+			if h.runner.Committed().Seq != at.Seq {
+				t.Errorf("asked at %s with the checkpoint at %s", at, h.runner.Committed())
+			}
+			if len(asked) == 1 {
+				return errors.New("the node's own file is busy")
+			}
+			return nil
+		}
+	})
+	h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	for _, want := range []struct {
+		asks int
+		seq  uint64
+	}{{2, 0}, {3, 1}} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		errs := make(chan error, 1)
+		go func() { errs <- h.runner.Run(ctx) }()
+		awaitTold(t, drained, "the run to drain")
+		cancel()
+		<-errs
+		if len(asked) != want.asks || asked[len(asked)-1].Seq != want.seq {
+			t.Errorf("asked at %v, want %d asks, the last at sequence %d", asked, want.asks, want.seq)
+		}
 	}
 }
 

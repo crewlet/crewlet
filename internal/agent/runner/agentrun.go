@@ -137,6 +137,13 @@ type AgentRunRequest struct {
 	// among Notes.
 	Retold []string
 
+	// ToldAgain is every read the turn carries that no session is known to hold,
+	// its own having restarted past it (steer.Reading.Restarted), and that no
+	// launch has told again yet, a note's or a wake's item's, by id: every brief
+	// the launch may hand tells each, so its write notes this launch on the read
+	// (sandbox.NoteRead.ToldSince) and no later one tells it for that again.
+	ToldAgain []string
+
 	// Wakes is the record's item of every meet's message no step read, by id
 	// ([HeldWake.Item]): EVERY BRIEF THE LAUNCH MAY HAND ITS RUN TELLS EACH, so the
 	// launch records each read by the job it opens.
@@ -413,12 +420,11 @@ type SessionContinuation struct {
 	// it made again over its home; Restored for its home restored into a new
 	// box, "" where the log names no sealed box ([BaseBasis.Sealed]). A new
 	// box's, where another turn took it first, is Taken; its home gone, Gone;
-	// its seal unread, Unsealed; the restores busy past the wait, Unrestored;
-	// no longer fitting, Mismatch; its storage mounted by no node in time,
+	// its seal unread, Unsealed; no longer fitting, Mismatch; its storage mounted by no node in time,
 	// Unreachable; naming no setup record to bring its shared memory back to,
 	// SetupUnknown; given up after its launches failed, Unstartable; kept by
 	// another node, Elsewhere ([BaseBasis.KeptOn]).
-	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Unrestored, Mismatch,
+	Brief, Replaced, Taken, Elsewhere, Recreated, Restored, Gone, Unsealed, Mismatch,
 	Unreachable, SetupUnknown, Unstartable string
 
 	// Told is what Brief and Replaced told of the round the launch carries
@@ -1006,6 +1012,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 		RefusedFor: briefs.fresh.refusedUnder,
 		Notes:      fresh,
 		Retold:     r.retold(),
+		ToldAgain:  r.toldAgain(),
 		Wakes:      r.itemsTold(),
 		// A SEND-BACK'S READ, the collection's this segment made, whose round
 		// its opening carries the unread calls of into the new one; none on a
@@ -1155,7 +1162,8 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	// not known to have ended its own run, after every note the turn has
 	// read, which such a copy may lack ([Runner.inPlaceNotes]): a copy whose
 	// harness ended its own run holds every note it read, and its brief's,
-	// but a read its record marks unanswered or restarted.
+	// but a read its record marks unanswered, or restarted and told by no
+	// launch since.
 	fresh := r.steerBrief(ctx)
 	system, user := r.executorPrompt(ctx, "", history, built, fresh)
 	// ITS TOOL SKILLS HANDED AGAIN, as every launch hands them: the box's
@@ -1348,6 +1356,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 		RefusedFor: briefs.fresh.refusedUnder,
 		Notes:      fresh,
 		Retold:     r.retold(),
+		ToldAgain:  r.toldAgain(),
 		Wakes:      r.itemsTold(),
 		Continue: &Continuation{
 			SessionID: inPlaceSession, Brief: continued,

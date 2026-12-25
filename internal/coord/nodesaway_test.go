@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 )
 
 // awayAt is a fleet clock standing at t.
@@ -22,6 +24,13 @@ func awayAt(t time.Time) fleettime.Clock {
 func awayFor(node string, reason coord.AwayReason, until fleettime.Deadline) coord.NodeAway {
 	return coord.NodeAway{Node: node, Boot: node + ":first", Reason: reason, State: coord.AwayDraining,
 		Since: time.Date(2026, 12, 24, 14, 0, 0, 0, time.UTC), Until: until}
+}
+
+// stoppedNode is what node says of itself once Ada had it stopped, until then.
+func stoppedNode(node string, until fleettime.Deadline) coord.NodeAway {
+	n := awayFor(node, coord.AwayStop, until)
+	n.State, n.By, n.ByKind = coord.AwayStopped, "ada", iam.ActorHuman
+	return n
 }
 
 // nodesOf is who is on the record, in its order.
@@ -60,27 +69,75 @@ func TestOnlyANodeThatStandsAwayHoldsTheOthers(t *testing.T) {
 	}
 }
 
-// A node that lapsed leaves the record with the next write, but one that went for a
-// restart and never came back stays a day, so whoever looks for it finds what became
-// of it.
+// A STOPPED NODE KEEPS NOBODY FROM GOING, while whoever looks for it still finds it: it isn't on
+// its way down or back, and it may stay as it is for a month.
 //
-// Mutation: keep every lapsed entry, or none.
-func TestARestartThatNeverCameBackStaysOnTheRecordADay(t *testing.T) {
+// Mutation: hold the others up for it, or leave it out of what the record says.
+func TestAStoppedNodeHoldsNobodyUp(t *testing.T) {
+	clock := awayAt(time.Date(2026, 12, 24, 14, 0, 0, 0, time.UTC))
+	soon := clock.DeadlineIn(time.Minute)
+	stopping := stoppedNode("stopping", soon)
+	stopping.State = coord.AwayDraining
+	away := coord.NodesAway{Nodes: []coord.NodeAway{
+		stoppedNode("stopped", soon), stopping, awayFor("drained", coord.AwayDrain, soon),
+	}}
+	if got, want := nodesOf(away.Others("node-a", clock)), "[stopping drained]"; got != want {
+		t.Errorf("node-a is held up by %s, want %s", got, want)
+	}
+	if got, want := nodesOf(away.Others("stopping", clock)), "[drained]"; got != want {
+		t.Errorf("the one that stops is held up by %s, want %s", got, want)
+	}
+	if got, want := nodesOf(away.Now(clock)), "[stopped stopping drained]"; got != want {
+		t.Errorf("on the record are %s, want %s", got, want)
+	}
+}
+
+// WHAT FOLLOWS FROM AN ENGINE THAT IS DOWN can't be undone (its boxes are given up, its node is
+// evicted), so each state says whether it runs, and one that only a later build knows counts as
+// one in which it does.
+//
+// Mutation: call the engine of a stopped node one that runs, or that of a state nobody knows
+// one that doesn't.
+func TestEachStateSaysWhetherTheEngineRuns(t *testing.T) {
+	runs := map[coord.AwayState]bool{coord.AwayDraining: true, coord.AwayDrained: true, coord.AwayWaiting: true,
+		coord.AwayJoining: true, coord.AwayGone: false, coord.AwayStarting: false, coord.AwayFailed: false,
+		coord.AwayStopped: false}
+	for _, state := range coord.AwayStates {
+		want, said := runs[state]
+		if got := (coord.NodeAway{State: state}).Runs(); !said || got != want {
+			t.Errorf("the engine of a node that is %s runs: %v, want %v (known here: %v)", state, got, want, said)
+		}
+	}
+	if !(coord.NodeAway{State: "asleep"}).Runs() {
+		t.Error("the engine of a node in a state this build doesn't know is taken for one that is down")
+	}
+}
+
+// A node that lapsed leaves the record with the next write, but one that went for a restart
+// and never came back stays a day, so whoever looks for it finds what became of it, and one
+// that was stopped a month: nothing answers for it once its machine is off, and nobody misses it.
+//
+// Mutation: keep every lapsed entry, or none, or a stopped node's no longer than a restart's.
+func TestWhatBecameOfANodeStaysOnTheRecord(t *testing.T) {
 	told := time.Date(2026, 12, 24, 14, 0, 0, 0, time.UTC)
 	until := awayAt(told).DeadlineIn(time.Minute)
 	away := coord.NodesAway{Version: 7, Nodes: []coord.NodeAway{
 		awayFor("restarted", coord.AwayRestart, until),
 		awayFor("drained", coord.AwayDrain, until),
-		awayFor("stopped", coord.AwayStop, until),
+		awayFor("ended", coord.AwayStop, until),
+		awayFor("started", coord.AwayStart, until),
+		stoppedNode("stopped", until),
 	}}
 	fresh := awayFor("fresh", coord.AwayDrain, awayAt(told).DeadlineIn(48*time.Hour))
 	for _, tc := range []struct {
 		after time.Duration
 		want  string
 	}{
-		{0, "[restarted drained stopped fresh]"},
-		{time.Hour, "[restarted fresh]"},
-		{25 * time.Hour, "[fresh]"},
+		{0, "[restarted drained ended started stopped fresh]"},
+		{time.Hour, "[restarted stopped fresh]"},
+		{25 * time.Hour, "[stopped fresh]"},
+		{29 * 24 * time.Hour, "[stopped fresh]"},
+		{31 * 24 * time.Hour, "[fresh]"},
 	} {
 		got, err := away.With(fresh, awayAt(told.Add(tc.after)))
 		if err != nil || nodesOf(got.Nodes) != tc.want || got.Version != 7 {
@@ -88,50 +145,107 @@ func TestARestartThatNeverCameBackStaysOnTheRecordADay(t *testing.T) {
 				nodesOf(got.Nodes), got.Version, err, tc.want)
 		}
 	}
-	if nodesOf(away.Nodes) != "[restarted drained stopped]" {
+	if nodesOf(away.Nodes) != "[restarted drained ended started stopped]" {
 		t.Errorf("a record was changed in place: %s", nodesOf(away.Nodes))
 	}
 }
 
-// A node has one entry, written over where it stood, and a node past the record's
-// room is refused rather than dropped without a word: unless a restart that is overdue
-// can give its place up, which holds nobody up and so keeps nobody from going.
+// fullRecord is the record with both its rooms full, until then: node-0 and on are being restarted, and
+// stopped-0 and on were stopped.
+func fullRecord(t *testing.T, clock fleettime.Clock, until fleettime.Deadline) coord.NodesAway {
+	t.Helper()
+	var away coord.NodesAway
+	put := func(n coord.NodeAway) {
+		t.Helper()
+		with, err := away.With(n, clock)
+		if err != nil {
+			t.Fatalf("%s: %v", n.Node, err)
+		}
+		away = with
+	}
+	for i := range coord.MaxNodesAway {
+		put(awayFor(fmt.Sprintf("node-%d", i), coord.AwayRestart, until))
+	}
+	for i := range coord.MaxNodesStopped {
+		put(stoppedNode(fmt.Sprintf("stopped-%d", i), until))
+	}
+	if err := away.Validate(); err != nil || len(away.Nodes) != coord.MaxNodesAway+coord.MaxNodesStopped {
+		t.Fatalf("both rooms full hold %d nodes (%v)", len(away.Nodes), err)
+	}
+	return away
+}
+
+// A node has one entry, written over where it stood, however full the record is and even as one that
+// lapses at once, which is the last word of a stopped node whose machine is switched off.
 //
-// Mutation: append an entry its node already has, let the record outgrow its room, or
-// give up a place that stands.
-func TestANodeHasOneEntryAndTheRecordHasARoom(t *testing.T) {
+// Mutation: append an entry its node already has, or have it give its own place up.
+func TestANodeHasOneEntry(t *testing.T) {
 	clock := awayAt(time.Date(2026, 12, 24, 14, 0, 0, 0, time.UTC))
 	soon := clock.DeadlineIn(time.Minute)
-	var away coord.NodesAway
-	for i := range coord.MaxNodesAway {
-		var err error
-		away, err = away.With(awayFor(fmt.Sprintf("node-%d", i), coord.AwayDrain, soon), clock)
-		if err != nil {
-			t.Fatalf("node %d: %v", i, err)
+	away := fullRecord(t, clock, soon)
+	busy, off := awayFor("node-0", coord.AwayRestart, soon), stoppedNode("stopped-0", clock.DeadlineIn(-time.Second))
+	busy.InFlight = 5
+	for i, n := range map[int]coord.NodeAway{0: busy, coord.MaxNodesAway: off} {
+		again, err := away.With(n, clock)
+		if err != nil || len(again.Nodes) != len(away.Nodes) || !reflect.DeepEqual(again.Nodes[i], n) {
+			t.Errorf("writing %s again = %s (%v), want it in its place", n.Node, nodesOf(again.Nodes), err)
 		}
 	}
-	busy := awayFor("node-0", coord.AwayDrain, soon)
-	busy.InFlight = 5
-	again, err := away.With(busy, clock)
-	if err != nil || len(again.Nodes) != coord.MaxNodesAway || again.Nodes[0].InFlight != 5 {
-		t.Errorf("writing node-0 again = %s (%v), want it in its place", nodesOf(again.Nodes), err)
-	}
-	oneMore := awayFor("one-more", coord.AwayDrain, soon)
-	if _, err := away.With(oneMore, clock); !errors.Is(err, coord.ErrNodesAwayFull) {
-		t.Errorf("a node past the record's room = %v, want it refused", err)
-	}
-	away.Nodes[2].Reason, away.Nodes[2].Until = coord.AwayRestart, clock.DeadlineIn(-time.Hour)
-	if with, err := away.With(oneMore, clock); err != nil ||
-		len(with.Nodes) != coord.MaxNodesAway || with.Nodes[coord.MaxNodesAway-1].Node != "one-more" {
-		t.Errorf("beside a restart that is overdue the record holds %s (%v), want one-more in its place",
-			nodesOf(with.Nodes), err)
-	} else if _, there := with.Of("node-2"); there {
-		t.Error("the overdue restart kept its place")
-	}
-	if left := away.Without("node-0", clock); len(left.Nodes) != coord.MaxNodesAway-1 {
+	if left := away.Without("node-0", clock); len(left.Nodes) != len(away.Nodes)-1 {
 		t.Errorf("without node-0 the record holds %d", len(left.Nodes))
 	} else if _, there := left.Of("node-0"); there {
 		t.Error("node-0 is still on the record it was taken off")
+	}
+}
+
+// NODES THAT WERE STOPPED HAVE A ROOM OF THEIR OWN, so many of them never keep another from being
+// restarted. A node past its room is refused rather than dropped without a word, unless one in it
+// that has lapsed can give its place up: that one holds nobody up.
+//
+// Mutation: let either room be outgrown, count the two as one, or give up a place that stands, one
+// in the other room, or the one it is asked for.
+func TestTheRecordHasARoomForThoseThatGoAndOneForTheStopped(t *testing.T) {
+	clock := awayAt(time.Date(2026, 12, 24, 14, 0, 0, 0, time.UTC))
+	soon := clock.DeadlineIn(time.Minute)
+	for name, tc := range map[string]struct {
+		more coord.NodeAway
+		// gives is one in the room of more, and other one in the other.
+		gives, other string
+	}{
+		"one more that goes":        {awayFor("one-more", coord.AwayRestart, soon), "node-2", "stopped-3"},
+		"one more that was stopped": {stoppedNode("one-more", soon), "stopped-2", "node-3"},
+		"one that went to be":       {stoppedNode("node-1", soon), "stopped-2", "node-3"},
+	} {
+		away := fullRecord(t, clock, soon)
+		lapse := func(node string) {
+			i := slices.IndexFunc(away.Nodes, func(n coord.NodeAway) bool { return n.Node == node })
+			away.Nodes[i].Until = clock.DeadlineIn(-time.Hour)
+		}
+		lapse(tc.other)
+		if _, err := away.With(tc.more, clock); !errors.Is(err, coord.ErrNodesAwayFull) {
+			t.Errorf("%s = %v, want it refused", name, err)
+		}
+		late := tc.more // As one is whose node was held up on the way here.
+		late.Until = clock.DeadlineIn(-time.Second)
+		if _, err := away.With(late, clock); !errors.Is(err, coord.ErrNodesAwayFull) {
+			t.Errorf("%s, itself lapsed = %v, want it refused, not left out", name, err)
+		}
+		past := away.Without(tc.more.Node, clock)
+		past.Nodes = append(past.Nodes, tc.more)
+		if err := past.Validate(); !errors.Is(err, coord.ErrInvalidNodesAway) {
+			t.Errorf("a record with %s = %v, want it refused", name, err)
+		}
+		lapse(tc.gives)
+		with, err := away.With(tc.more, clock)
+		if err != nil || with.Validate() != nil {
+			t.Errorf("%s once %s has lapsed = %s (%v), want it in that one's place", name, tc.gives,
+				nodesOf(with.Nodes), err)
+		}
+		for node, want := range map[string]bool{tc.more.Node: true, tc.gives: false, tc.other: true} {
+			if _, there := with.Of(node); there != want {
+				t.Errorf("%s: %s is on the record: %v, want %v", name, node, there, want)
+			}
+		}
 	}
 }
 
@@ -151,9 +265,17 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 			spoil(n.Failed)
 		}
 	}
+	stopped := func(spoil func(*coord.NodeAway)) func(*coord.NodeAway) {
+		return func(n *coord.NodeAway) {
+			*n = stoppedNode(n.Node, n.Until)
+			spoil(n)
+		}
+	}
 	failed := whole
 	failing(func(*coord.NodeFailure) {})(&failed)
-	for _, good := range []coord.NodeAway{whole, failed} {
+	nobodyThere := stoppedNode("node-a", whole.Until) // Its engine ended, and nothing stands in for it yet.
+	nobodyThere.Boot = ""
+	for _, good := range []coord.NodeAway{whole, failed, stoppedNode("node-a", whole.Until), nobodyThere} {
 		if with, err := (coord.NodesAway{}).With(good, clock); err != nil || len(with.Nodes) != 1 {
 			t.Fatalf("a whole entry = %s (%v), want it on the record", nodesOf(with.Nodes), err)
 		}
@@ -167,6 +289,7 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 		"an unknown author":     func(n *coord.NodeAway) { n.ByKind = "ghost" },
 		"a long name":           func(n *coord.NodeAway) { n.By = strings.Repeat("n", coord.MaxActorBytes+1) },
 		"less than no work":     func(n *coord.NodeAway) { n.InFlight = -1 },
+		"less than no time":     func(n *coord.NodeAway) { n.Trying = -1 },
 		"a long wait":           func(n *coord.NodeAway) { n.Waits = strings.Repeat("w", coord.MaxAwayWaitsBytes+1) },
 		"nobody knows when":     func(n *coord.NodeAway) { n.Since = time.Time{} },
 		"nobody knows how long": func(n *coord.NodeAway) { n.Until = fleettime.Deadline{} },
@@ -175,16 +298,45 @@ func TestAnEntryIsJudgedAsItsNodePutsItOnTheRecord(t *testing.T) {
 		"a failure and a wait": func(n *coord.NodeAway) {
 			n.State, n.Waits, n.Failed = coord.AwayFailed, "for node-b", failure()
 		},
-		"a failure without words":  failing(func(f *coord.NodeFailure) { f.Error = "" }),
-		"a failure told at length": failing(func(f *coord.NodeFailure) { f.Error = strings.Repeat("e", coord.MaxAwayErrorBytes+1) }),
-		"a long version":           failing(func(f *coord.NodeFailure) { f.Version = strings.Repeat("v", 65) }),
-		"a failure of no try":      failing(func(f *coord.NodeFailure) { f.Tries = 0 }),
-		"a failure at no time":     failing(func(f *coord.NodeFailure) { f.Since = time.Time{} }),
+		"nobody who had it stopped": func(n *coord.NodeAway) { n.Reason, n.State = coord.AwayStop, coord.AwayStopped },
+		"a restart that is stopped": func(n *coord.NodeAway) { n.State, n.ByKind = coord.AwayStopped, iam.ActorHuman },
+		"a stop to start in a mode": stopped(func(n *coord.NodeAway) { n.Mode = "maintenance" }),
+		"a stop that has work left": stopped(func(n *coord.NodeAway) { n.InFlight = 1 }),
+		"a stop that still waits":   stopped(func(n *coord.NodeAway) { n.Waits = "for node-b" }),
+		"a stop that failed":        stopped(func(n *coord.NodeAway) { n.Failed = failure() }),
+		"a stop that starts":        stopped(func(n *coord.NodeAway) { n.Trying = time.Second }),
+		"a failure without words":   failing(func(f *coord.NodeFailure) { f.Error = "" }),
+		"a failure told at length":  failing(func(f *coord.NodeFailure) { f.Error = strings.Repeat("e", coord.MaxAwayErrorBytes+1) }),
+		"a long version":            failing(func(f *coord.NodeFailure) { f.Version = strings.Repeat("v", 65) }),
+		"a failure of no try":       failing(func(f *coord.NodeFailure) { f.Tries = 0 }),
+		"a failure at no time":      failing(func(f *coord.NodeFailure) { f.Since = time.Time{} }),
 	} {
 		bad := whole
 		spoil(&bad)
 		if with, err := (coord.NodesAway{}).With(bad, clock); !errors.Is(err, coord.ErrInvalidNodesAway) || len(with.Nodes) != 0 {
 			t.Errorf("an entry with %s = %s (%v), want it refused", why, nodesOf(with.Nodes), err)
+		}
+	}
+}
+
+// A FAILURE FOLLOWS THE LAST OF ITS ROW, whoever saw that one: it is one more, unless whoever saw this
+// one has seen more, and the row is as old as the first that either knows of.
+//
+// Mutation: count from what one of them has seen alone, or take the later instant.
+func TestAFailureFollowsTheLastOfItsRow(t *testing.T) {
+	first := time.Date(2026, 12, 25, 8, 0, 0, 0, time.UTC)
+	later := first.Add(time.Hour)
+	row := func(tries int, since time.Time) coord.NodeFailure {
+		return coord.NodeFailure{Error: "no such key", Version: "v2", Tries: tries, Since: since}
+	}
+	for name, tc := range map[string]struct{ before, sees, want coord.NodeFailure }{
+		"seen for the first time":        {row(5, first), row(1, later), row(6, first)},
+		"seen by one that saw them all":  {row(5, first), row(6, first), row(6, first)},
+		"seen by one that has seen more": {row(1, later), row(4, first), row(4, first)},
+	} {
+		tc.before.Error, tc.before.Version = "killed", "v1"
+		if got := tc.sees.Following(tc.before); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %+v follows %+v as %+v, want %+v", name, tc.sees, tc.before, got, tc.want)
 		}
 	}
 }

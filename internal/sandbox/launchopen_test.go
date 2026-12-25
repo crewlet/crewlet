@@ -259,6 +259,66 @@ func TestARelaunchReclaimsABoxWhoseSignInCannotBeSettled(t *testing.T) {
 	}
 }
 
+// A BOX NOBODY ANSWERED FOR IS LEFT TO THE NEXT LAUNCH, with the turn's work in it: a
+// cell that did not answer as the sign-in was settled, or a launch cancelled then, says
+// nothing of the box.
+//
+// Mutations, each red: reclaim it whatever the error; ask the error alone, and a launch
+// cancelled costs the box.
+func TestARelaunchNobodyAnsweredLeavesItsBoxToTheNext(t *testing.T) {
+	t.Parallel()
+	hermes, _ := harnessprofile.Builtin("hermes")
+	for name, tc := range map[string]struct{ read, cancelled bool }{
+		"the read":                 {read: true},
+		"the write":                {},
+		"a launch cancelled there": {read: true, cancelled: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			claim := claimedRun(t, rig, false)
+			box := rig.provider.Box(claim.SandboxID)
+			if err := box.WriteFile(t.Context(), envRel, []byte("OPENAI_BASE_URL=https://step.example.com/v1\n")); err != nil {
+				t.Fatal(err)
+			}
+			first, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			fault := func(p string) error {
+				switch {
+				case !strings.HasSuffix(p, envRel):
+					return nil
+				case tc.cancelled:
+					cancel()
+					return first.Err()
+				}
+				return Because(WhyProviderUnavailable, errors.New("the API server did not answer"))
+			}
+			if box.WriteErr = fault; tc.read {
+				box.WriteErr, box.ReadErr = nil, fault
+			}
+			req := relaunchReq()
+			req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: hermes.FileRule(".env")}
+			req.Given = gives(Given{EntryVars: []string{"OPENAI_API_KEY"}})
+			if _, err := rig.coordinator.Launch(first, rig.manager, req); err == nil || !unasked(first, err) ||
+				len(rig.runner.Started()) != 0 {
+				t.Fatalf("Launch = %v, and %d jobs started; want it ended unanswered", err, len(rig.runner.Started()))
+			}
+			box.WriteErr, box.ReadErr = nil, nil
+			if now := rig.get("t1"); now.SandboxID != claim.SandboxID || len(rig.provider.KilledIDs()) > 0 {
+				t.Errorf("the claim names %q and the boxes killed are %v, want %q left", now.SandboxID,
+					rig.provider.KilledIDs(), claim.SandboxID)
+			}
+			next, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+			if err != nil || !next.Reused || next.SandboxID != claim.SandboxID {
+				t.Errorf("the next launch = %+v, %v; want it in %q", next, err, claim.SandboxID)
+			}
+			if got, _ := box.ReadFile(t.Context(), envRel); !strings.HasPrefix(string(got), "# Commented out") {
+				t.Errorf("the next job starts with the address there: %q", got)
+			}
+		})
+	}
+}
+
 // A KEPT BOX A RELAUNCH TOOK AND GAVE BACK STANDS UNTIL THE NEXT TAKES IT: the
 // claim names no box, so neither the launch that stopped nor the watch deletes
 // the one its conversation's last turn left, with the work in it.

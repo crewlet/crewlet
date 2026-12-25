@@ -292,14 +292,14 @@ func (r BoxRead) recordsTheCap(run PendingRun) bool {
 // collection's does where run's turn has a wall-clock cap ([PendingRun.Deadline]),
 // since it ends a job still working once that cap has passed
 // ([Coordinator.readBox]), every such collection, as the host judges the cap on
-// its own clock; or where its record says the launching node is ending it
-// ([LaunchRecord.beingEnded]).
+// its own clock; or where its record says the launching node is ending it, or
+// lost it ([PendingRun.beingEnded]).
 func (r BoxRead) mayEnd(run PendingRun) bool {
 	switch r {
 	case BoxReadStop, BoxReadLoss, BoxReadPasses:
 		return true
 	case BoxReadCollect:
-		return !run.Deadline.IsZero() || run.Launch.beingEnded() || run.JobPasses() != nil
+		return !run.Deadline.IsZero() || run.beingEnded() || run.JobPasses() != nil
 	}
 	return false
 }
@@ -367,8 +367,7 @@ type BoxReadRequest struct {
 	// (internal/signedask). Zero is no wait, and refused.
 	BudgetMS int64 `json:"budget_ms,omitzero"`
 	// Node is the node asked — the one whose host the box is on
-	// ([PendingRun.LaunchNode]). Every node serves the subject and only
-	// that one answers.
+	// ([PendingRun.LaunchNode]), which alone serves the subject.
 	Node      string  `json:"node"`
 	TurnID    string  `json:"turn_id"`
 	LaunchID  string  `json:"launch_id"`
@@ -509,7 +508,8 @@ type BoxReadReply struct {
 	Withdrawn bool `json:"withdrawn,omitempty"`
 	// Busy is a host that made no read for this request: it was making as many
 	// reads of its boxes as it makes at once with as many waiting, or this
-	// request's share of its asker's wait ran out while it waited for one.
+	// request's share of its asker's wait ran out while it waited for one, or
+	// for another read of the same job ([Coordinator.readAlone]).
 	// Ask again; the host is there.
 	Busy bool `json:"busy,omitempty"`
 	// AtWork is a host that found the job at work and left it so
@@ -610,6 +610,9 @@ func AnswerBoxRead(ctx context.Context, host *Coordinator, req BoxReadRequest) B
 		// fails with the cancellation's own error, which storeSilent leaves
 		// as it is, or with whatever the step saw as it ended.
 		reply.Withdrawn, reply.Error = true, err.Error()
+	case errors.Is(err, errReadUnstarted):
+		// ANOTHER READ OF THE SAME JOB was under way for all of its time.
+		reply.Busy, reply.Error = true, ""
 	case errors.Is(err, ErrStoreSilent):
 		reply.Unsettled, reply.Error = true, err.Error()
 		if answered := (*boxAnsweredError)(nil); errors.As(err, &answered) {
@@ -635,10 +638,12 @@ func (c *Coordinator) hosts(run PendingRun) bool {
 // boxResult is the part of a read that touches the box, made where the box
 // is: by this node where it hosts the box, holding one of its collections for
 // the read alone ([Coordinator.collectionSlot]), and asked of the node that
-// does otherwise ([BoxReader]), whose own slots bound it. A collection's
+// does otherwise ([Coordinator.askPeer]), whose own slots bound it. A collection's
 // answer from another node's host keeps the clock on a host whose store alone
 // is silent ([hostUnsettled]).
-func (c *Coordinator) boxResult(ctx context.Context, run PendingRun, read BoxRead) (Result, bool, error) {
+func (c *Coordinator) boxResult(ctx context.Context, run PendingRun, read BoxRead, cut drainCuts) (
+	Result, bool, error) {
+
 	// THE BRIDGE'S CONNECTION SETTLED HERE, where the run's seat is held and its
 	// harness's list answered, before the box is read here or by its host.
 	run, settleErr := c.settledConnect(ctx, run, read)
@@ -646,6 +651,11 @@ func (c *Coordinator) boxResult(ctx context.Context, run PendingRun, read BoxRea
 		return Result{}, false, settleErr
 	}
 	if c.hosts(run) {
+		alone, err := c.readAlone(ctx, run)
+		if err != nil {
+			return Result{}, false, err
+		}
+		defer alone()
 		collecting, err := c.collectionSlot(ctx, run.TurnID)
 		if err != nil {
 			return Result{}, false, err
@@ -661,7 +671,7 @@ func (c *Coordinator) boxResult(ctx context.Context, run PendingRun, read BoxRea
 			"node was given no way to ask that node to read it", run.TurnID,
 			c.mgr().CellOf(run), run.LaunchNode)
 	}
-	result, ended, err := c.boxes.ReadBox(ctx, run, read)
+	result, ended, err := c.askPeer(ctx, run, read, cut)
 	if read.readsResult() {
 		c.noteHostStore(ctx, run, err)
 	}
@@ -803,6 +813,12 @@ func (c *Coordinator) ReadHostedBox(ctx context.Context, turnID, launchID, sandb
 	if !read.Valid() {
 		return Result{}, false, fmt.Errorf("%w: %q is no read this build makes", ErrBoxNotHosted, read)
 	}
+	// BEFORE THE ROW IS READ, which says what the read before this one left.
+	alone, err := c.readAlone(ctx, PendingRun{TurnID: turnID, LaunchID: launchID})
+	if err != nil {
+		return Result{}, false, err
+	}
+	defer alone()
 	run, found, err := c.pending.Get(ctx, turnID)
 	if err != nil {
 		// THE STORE'S SILENCE, NEVER THE BOX'S ([ErrStoreSilent]): the row is

@@ -120,6 +120,8 @@ func carryingSuiteField(field statelog.VersionedField) ([]byte, error) {
 			Input: 1_000, Output: 200}}
 	case "Record.LedgerElided":
 		rec.LedgerElided = 3
+	case "Record.FileEdition":
+		rec.FileEdition = 7
 	case "Record.LedgerUntallied":
 		rec.LedgerUntallied = 2
 	case "Record.Refusals":
@@ -217,6 +219,24 @@ func (oneSeatDay) UsageRepublished(context.Context) (store.UsageAnswered, bool, 
 }
 
 func (oneSeatDay) SetUsageRepublished(context.Context, store.UsageAnswered) error { return nil }
+
+// UsageOwed answers that the node keeps nothing for the log.
+func (oneSeatDay) UsageOwed(context.Context, store.UsageOwed, int) ([]store.UsageOwed, error) {
+	return nil, nil
+}
+
+func (oneSeatDay) SettleUsageOwed(context.Context, []store.UsageOwed) error { return nil }
+
+// UsageFile answers that the node's file is in its first life.
+func (oneSeatDay) UsageFile(context.Context) (store.UsageFile, error) {
+	return store.UsageFile{Lives: []store.UsageLife{{Key: statelogtest.SuiteWriter}}}, nil
+}
+
+func (oneSeatDay) DecideUsageStarts(context.Context, string) error { return nil }
+
+func (oneSeatDay) LowerUsageSince(context.Context, time.Time) error { return nil }
+
+func (oneSeatDay) RaiseUsageEdition(context.Context, time.Time) (int64, error) { return 1, nil }
 
 // UsageDayWindow, UsageDayContaining and PinUsageDay record no cut: every day
 // is the company clock's own, which never moves here.

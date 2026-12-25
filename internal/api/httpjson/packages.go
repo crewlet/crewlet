@@ -39,7 +39,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"externaltest": true, "fixedwait": true, "fleet": true, "fleetsecrets": true, "fleettime": true, "flock": true,
 		"foldername": true, "github": true, "gitlab": true, "gitproc": true, "gitref": true, "gittest": true, "admob": true, "adsense": true, "googleads": true, "googleanalytics": true, "googleplay": true, "googleauth": true, "googlecloud": true, "googlegrowth": true, "growth": true, "holderask": true, "home": true, "homecache": true, "host": true, "hostbox": true, "hostreach": true,
 		"heldtest": true, "helperbuild": true, "helpersource": true, "hostboxtest": true, "httpjson": true, "httprelay": true, "httpx": true, "httpxtest": true, "iam": true,
-		"iamapi": true, "iamdomain": true, "imagetest": true, "inbox": true, "incarnation": true, "insights": true, "integration": true, "notice": true, "issuereport": true, "jobsupervisor": true,
+		"iamapi": true, "iamdomain": true, "imagetest": true, "inbox": true, "incarnation": true, "insights": true, "integration": true, "notice": true, "issued": true, "issuereport": true, "jobsupervisor": true,
 		"integrationtest": true, "jetstream": true, "jetstreamtest": true,
 		"jira": true, "jsapi": true, "jsapitest": true, "jsinflight": true, "jsoncarry": true, "jsonform": true, "jsonscan": true, "jsonwhole": true,
 		"jsprovision": true, "jwks": true, "kept": true, "keyset": true,
@@ -74,7 +74,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"toolsession": true, "toolsessiontest": true,
 		"topics": true, "tracing": true, "turn": true, "turnctx": true, "types": true,
 		"ticket": true, "trashreap": true, "treegate": true,
-		"usage": true, "vendortext": true, "vaultkeyring": true, "vaultkeyringtest": true, "version": true, "watch": true, "webhooks": true, "webpush": true, "webpushtest": true, "whsec": true, "wiregate": true,
+		"usage": true, "vendortext": true, "vaultkeyring": true, "vaultkeyringtest": true, "version": true, "watch": true, "webgate": true, "webhooks": true, "webpush": true, "webpushtest": true, "whsec": true, "wiregate": true,
 		"words": true, "wordsgate": true, "workapi": true, "workkey": true, "worklet": true,
 	}
 })

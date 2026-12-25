@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE THREE RETENTION GESTURES THAT WRITE, over HTTP for one reason: each
@@ -49,7 +50,7 @@ type retentionWriter interface {
 // press.
 type NodeGate interface {
 	// Evict answers a [*statelog.EvictionRefusal], wrapped, for a node
-	// still holding a live presence lease — which this route reports as a
+	// that still runs or comes back — which this route reports as a
 	// refusal rather than a failure.
 	//
 	// THE REQUEST CARRIES WHO PRESSED, as the principal the guard
@@ -332,7 +333,7 @@ func (a *App) gate(evict bool) http.HandlerFunc {
 // or the config surface would eventually be given a reason to.
 type capacityRunner interface {
 	Reanchor(ctx context.Context, req engine.ReanchorRequest) (statelog.ReanchorPlan, error)
-	ReanchorStatus(ctx context.Context, stream string) (engine.ReanchorView, error)
+	ReanchorStatusWithin(ctx context.Context, stream string, within time.Duration) (engine.ReanchorView, error)
 	StreamGeneration(stream string) (uint32, error)
 	SetCapacity(ctx context.Context, req engine.CapacityRequest) (coord.MaintenanceOperation, error)
 	AbandonCapacity(ctx context.Context, stream, operationID string, by iam.Actor) (coord.MaintenanceOperation, error)
@@ -401,27 +402,43 @@ func (a *App) mountCapacity(mount func(string, authz.Effect, http.HandlerFunc)) 
 	mount("POST /worklet/retention/reanchor", authz.EffectDestroys, a.serveReanchor)
 }
 
+// reanchorCount is how long a reanchor's status counts what the reanchor would lose: half of the
+// ten seconds an ordinary call has, the rest being for the reads before it.
+const reanchorCount = 5 * time.Second
+
 // serveReanchorStatus answers GET /worklet/retention/reanchor: the stream's own
 // creation instant, which the confirmation has to echo, the case a reanchor would
-// answer now ([statelog.ReanchorCase]) and the
-// sequence the checkpoint would go to, or why there is nothing to re-anchor. One that
-// would apply records of the log on no node also answers `discards` (the
-// newest) and `discarding`, why a reanchor refuses them without `discard=true`;
-// `splitting` is why it refuses whatever is passed, a peer having re-anchored
-// another log.
+// answer now ([statelog.ReanchorCase]) and the sequence the checkpoint would go to, or why
+// there is nothing to re-anchor. The rest of the answer is [engine.ReanchorView]'s.
 //
 // A SEPARATE READ, so the confirmation says "I looked at the thing I am
 // re-anchoring", not one call confirming against its own output.
+//
+// COUNTED FOR [reanchorCount] AT MOST, and `uncounted` says so, unless `whole=true` asks for the
+// whole: the command does, and waits for it as it does for the transition.
 func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	stream := r.URL.Query().Get("stream")
 	if stream == "" {
 		httpjson.Fail(w, http.StatusBadRequest, httpjson.CodeStreamRequired)
 		return
 	}
-	view, err := a.capacity.ReanchorStatus(r.Context(), stream)
+	within := reanchorCount
+	if r.URL.Query().Get("whole") == "true" {
+		within = 0
+	}
+	view, err := a.capacity.ReanchorStatusWithin(r.Context(), stream, within)
 	switch {
 	case errors.Is(err, engine.ErrUnknownStream):
 		unknownStream(w, stream, err)
+		return
+	case errors.As(err, new(*statelog.UnopenedRecord)):
+		// ASKING AGAIN READS THE SAME RECORD, so it says which one and what to do about it.
+		log.WarnContext(r.Context(), "api_reanchor_status_unreadable", "stream", stream, "error", err)
+		detail := map[string]string{}
+		if said, told := statelog.Tell(err); told {
+			detail["detail"] = said
+		}
+		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeReanchorRefused, detail)
 		return
 	case err != nil:
 		// THE LOG EXISTS AND THE BROKER DID NOT ANSWER. The instant is read
@@ -457,6 +474,9 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if view.Gone != nil {
 		answer["gone"] = view.Gone
+	}
+	if view.Uncounted != "" {
+		answer["uncounted"] = view.Uncounted
 	}
 	if view.Splitting != "" {
 		answer["splitting"] = view.Splitting
@@ -513,21 +533,38 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	}
 	log.WarnContext(r.Context(), "reanchored", "by", by.Name, "operator", by.OperatorID,
 		"stream", stream, "generation", plan.Generation, "case", string(plan.Case),
-		"cursor", plan.Cursor, "discarded", plan.Discarded != nil, "gone", plan.Gone.String())
+		"cursor", plan.Cursor, "discarded", plan.Discarded != nil, "gone", plan.Gone.String(),
+		"given_up", words.And(givenUpNodes(plan.GivenUp)))
 	answer := map[string]any{
 		"stream": stream, "generation": plan.Generation, "case": plan.Case,
 		"cursor": plan.Cursor,
 	}
 	if plan.Discarded != nil {
 		// WHAT THE OPERATOR'S WORD DISCARDED, in the answer as well as the
-		// audit row: the newest record written after the restore that is
-		// now applied on no node.
+		// audit row: the newest record it left applied on no node.
 		answer["discarded"] = plan.Discarded
 	}
 	if plan.Gone != nil {
 		answer["gone"] = plan.Gone
 	}
+	if plan.VoidOfEvicted > 0 {
+		answer["void_of_evicted"] = plan.VoidOfEvicted
+	}
+	if len(plan.GivenUp) > 0 {
+		// WHOM IT WENT PAST, as it stood when the reanchor ran: one can have come after the
+		// refusal the operator read.
+		answer["given_up"] = plan.GivenUp
+	}
 	writeJSON(w, http.StatusOK, answer)
+}
+
+// givenUpNodes is whose rows a forced reanchor went past.
+func givenUpNodes(peers []statelog.GivenUp) []string {
+	out := make([]string, len(peers))
+	for i, peer := range peers {
+		out[i] = peer.Node
+	}
+	return out
 }
 
 // serveSetCapacity answers POST /worklet/retention/capacity.

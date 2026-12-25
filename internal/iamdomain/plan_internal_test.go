@@ -200,6 +200,7 @@ func directoryReads() map[string]directoryIndexed {
 		"a login's sighting":        seek(login, sightingByLogin.statement, "jane.doe"),
 		"an address's sighting":     seek(address, sightingByBlind.statement, "blind"),
 		"an issuer link's sighting": seek(issuer, sightingByIssuer.statement, "blind"),
+		"usable passwords' keys":    seek("iam_people_stage_idx", usablePasswordsStatement, "active", "password"),
 		"an issuer link taken":      seek(issuer, takenStatements[UniqueIssuer], "blind", "p1"),
 		"a login taken":             seek(login, takenStatements[UniqueLogin], "jane.doe", "p1"),
 		"an address taken":          seek(address, takenStatements[UniqueEmail], "blind", "p1"),

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -11,16 +12,19 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -46,42 +50,105 @@ func asks(t *testing.T, url, bearer string) (int, map[string]any) {
 	return res.StatusCode, body
 }
 
-// A NODE WHOSE ENGINE CAN'T START ANSWERS AT ITS OWN ADDRESS: that it is so to anybody, and
-// why to an admin and to whoever waits for the restart that led to it. A command that works
-// while the engine is down works beside it. Whoever has put right what it failed at has the node
-// restarted there, and waits for it as for any other.
-//
-// Mutation: let the node end with its engine, hold the store, start the caretaker under
-// another name, go on waiting for a node whose engine can't run, or take no order there.
-func TestANodeWhoseEngineFailsAnswers(t *testing.T) {
-	// Not parallel, as every case that boots a whole node here.
-	var out lockedBuffer
+// wholeNode is a node that a case runs as whoever has one does: `crewlet run`, in a process of its
+// own that ends with the case.
+type wholeNode struct {
+	t                 *testing.T
+	cfg, company, url string
+	// out is what it logs since it was run last, exited is closed once it has ended, and ended is how.
+	out     *lockedBuffer
+	process *os.Process
+	exited  chan struct{}
+	ended   error
+}
+
+// runsNode is a node whose engine runs, called cli-test. Its case is not parallel, as none that boots
+// a whole node here is.
+func runsNode(t *testing.T) *wholeNode {
+	t.Helper()
 	url := "http://" + lastingAddr(t)
 	cfg := bootstrapForURL(t, url)
-	company := companyFile(t, filepath.Dir(cfg), "company.yaml", nil)
-	node := runProgram(t, &out, "run", cfg, "-company", company, "-log-format", "json", "-roles", "data,ingress,workers")
-	if err := node.Start(); err != nil {
-		t.Fatal(err)
+	n := &wholeNode{t: t, cfg: cfg, url: url, company: companyFile(t, filepath.Dir(cfg), "company.yaml", nil)}
+	n.run()
+	return n
+}
+
+// run runs it, once or once more, until its engine does.
+func (n *wholeNode) run() {
+	n.t.Helper()
+	n.out, n.exited = &lockedBuffer{}, make(chan struct{})
+	cmd := runProgram(n.t, n.out, "run", n.cfg, "-company", n.company, "-log-format", "json", "-roles", "data,ingress,workers")
+	if err := cmd.Start(); err != nil {
+		n.t.Fatal(err)
 	}
-	exited := make(chan struct{})
-	var ended error
-	go func() { ended = node.Wait(); close(exited) }()
-	t.Cleanup(func() {
-		_ = node.Process.Kill()
+	n.process = cmd.Process
+	out, exited := n.out, n.exited
+	go func() { n.ended = cmd.Wait(); close(exited) }()
+	n.t.Cleanup(func() {
+		_ = cmd.Process.Kill()
 		<-exited
-		if t.Failed() {
-			t.Logf("the node said:\n%s", out.String())
+		if n.t.Failed() {
+			n.t.Logf("the node said:\n%s", out.String())
 		}
 	})
-	alive := func() bool {
-		select {
-		case <-exited:
-			return false
-		default:
-			return true
-		}
+	eventually(n.t, "the engine to start", n.alive, func() bool { return logOrder(out.String(), "engine_started")[0] >= 0 })
+}
+
+// alive reports whether it hasn't ended.
+func (n *wholeNode) alive() bool {
+	select {
+	case <-n.exited:
+		return false
+	default:
+		return true
 	}
-	eventually(t, "the engine to start", alive, func() bool { return logOrder(out.String(), "engine_started")[0] >= 0 })
+}
+
+// told is what `crewlet fleet OP` of this node says. AGAIN WHERE ITS ENGINE STARTS JUST THEN, which
+// takes no order yet.
+func (n *wholeNode) told(op string, flags ...string) (said string, err error) {
+	n.t.Helper()
+	eventually(n.t, "the node to take the order", n.alive, func() bool {
+		told := make(chan struct{})
+		go func() {
+			defer close(told)
+			said, _, err = cli(n.t, append([]string{"fleet", op, "cli-test", n.cfg}, flags...)...)
+		}()
+		select {
+		case <-told:
+		case <-n.exited:
+			n.t.Fatal("the node ended, and whoever waited for it would ask on for good")
+		}
+		refused, _ := errors.AsType[*nodeRefusal](err)
+		return !comesBack(err) && (refused == nil || refused.Code != string(httpjson.CodeNodeStarting))
+	})
+	return said, err
+}
+
+// ends has what runs it stop it, and fails the case where it ended otherwise than told to.
+func (n *wholeNode) ends(how string) {
+	n.t.Helper()
+	if err := n.process.Signal(syscall.SIGTERM); err != nil {
+		n.t.Fatal(err)
+	}
+	<-n.exited
+	if n.ended != nil {
+		n.t.Errorf("a node that %s ended with %v when it was told to stop", how, n.ended)
+	}
+}
+
+// A NODE WHOSE ENGINE CAN'T START ANSWERS AT ITS OWN ADDRESS: that it is so to anybody, and
+// why to an admin and to whoever waits for the restart that led to it. A command that works
+// while the engine is down works beside it. Whoever has put right what it failed at has it
+// started there, and waits for the node as after a restart. Told once more, the engine that runs
+// by then is left as it is.
+//
+// Mutation: let the node end with its engine, hold the store, start the caretaker under
+// another name, go on waiting for a node whose engine can't run, take no order there, or start
+// an engine that runs once more.
+func TestANodeWhoseEngineFailsAnswers(t *testing.T) {
+	node := runsNode(t)
+	cfg, url := node.cfg, node.url
 
 	// A FILE THAT IS RIGHT IN ITSELF, which only a start can find fault with: its broker is
 	// to keep its messages below something that is no folder.
@@ -90,7 +157,7 @@ func TestANodeWhoseEngineFailsAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	folder := filepath.Join(filepath.Dir(cfg), "stream")
-	inAFile := strings.Replace(string(written), folder, filepath.Join(company, "stream"), 1)
+	inAFile := strings.Replace(string(written), folder, filepath.Join(node.company, "stream"), 1)
 	if inAFile == string(written) {
 		t.Fatalf("the file names no %s:\n%s", folder, written)
 	}
@@ -98,26 +165,7 @@ func TestANodeWhoseEngineFailsAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	const why = "not a directory"
-	// AGAIN WHERE ITS ENGINE STARTS JUST THEN, which takes no order yet.
-	restart := func() (said string, err error) {
-		t.Helper()
-		eventually(t, "the node to take the order", alive, func() bool {
-			told := make(chan struct{})
-			go func() {
-				defer close(told)
-				said, _, err = cli(t, "fleet", "restart", "cli-test", cfg, "-wait")
-			}()
-			select {
-			case <-told:
-			case <-exited:
-				t.Fatal("the node ended, and whoever waited for it would ask on for good")
-			}
-			refused, _ := errors.AsType[*nodeRefusal](err)
-			return !comesBack(err) && (refused == nil || refused.Code != string(httpjson.CodeNodeStarting))
-		})
-		return said, err
-	}
-	_, refused := restart()
+	_, refused := node.told("restart", "-wait")
 	if refused == nil || !strings.Contains(refused.Error(), "engine can't run") || !strings.Contains(refused.Error(), why) {
 		t.Fatalf("whoever waited for the restart was told %v, want that the engine can't run and why", refused)
 	}
@@ -135,29 +183,80 @@ func TestANodeWhoseEngineFailsAnswers(t *testing.T) {
 				httpjson.CodeEngineFailed, told)
 		}
 	}
-	if said, stderr, err := configCmd(t, cfg, "import", company); err != nil || !strings.Contains(said, "nothing imported") {
+	if said, stderr, err := configCmd(t, cfg, "import", node.company); err != nil || !strings.Contains(said, "nothing imported") {
 		t.Errorf("a command beside a node whose engine can't run = %v, said %q\n%s", err, said, stderr)
 	}
 
 	if err := os.WriteFile(cfg, written, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if said, err := restart(); err != nil || !strings.Contains(said, "cli-test is back.") {
-		t.Errorf("a node that was put right, told to restart = %v, said %q", err, said)
+	const runs = "cli-test runs already.\n"
+	// Its own next try may be the one that brings it back.
+	if said, err := node.told("start", "-wait"); err != nil || said != runs && !strings.Contains(said, "cli-test is back.") {
+		t.Errorf("a node that was put right, told to start = %v, said %q", err, said)
 	}
-	if err := node.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
+	if said, err := node.told("start"); err != nil || said != runs {
+		t.Errorf("a node that runs, told to start = %v, said %q, want %q", err, said, runs)
 	}
-	<-exited
-	if ended != nil {
-		t.Errorf("a node that runs again ended with %v when it was told to stop", ended)
-	}
+	node.ends("runs again")
 }
 
-// fakeParent is a caretaker's parent process, and what that one was asked for.
+// A NODE THAT SOMEBODY STOPS GOES DOWN AND STAYS SO until somebody has it started: it says so at its
+// own address, by whom to an admin, and a command that works while the engine is down works beside it.
+// A company's only node takes that said twice. What runs a stopped node stops it as any other, and
+// starts its engine with it the next time.
+//
+// Mutation: start the next engine by itself, or end with this one; stop a company's only node for a slip;
+// name nobody; keep the stop past the parent process that kept it.
+func TestAStoppedNodeStaysDownUntilItIsStarted(t *testing.T) {
+	node := runsNode(t)
+	_, err := node.told("stop", "-wait")
+	if refused, _ := errors.AsType[*nodeRefusal](err); refused == nil || refused.Code != string(httpjson.CodeNodeNeeded) {
+		t.Fatalf("a company's only node told to stop = %v, want 409 %q", err, httpjson.CodeNodeNeeded)
+	}
+	stop := func() {
+		t.Helper()
+		if said, err := node.told("stop", "-force", "-wait"); err != nil || !strings.HasSuffix(said, "cli-test is stopped.\n") {
+			t.Fatalf("a node told to stop = %v, said %q, want it to end stopped", err, said)
+		}
+	}
+	stop()
+
+	if status, body := asks(t, node.url+"/health", ""); status != http.StatusServiceUnavailable ||
+		body["status"] != api.StatusEngineStopped || body["node"] != "cli-test" {
+		t.Errorf("/health = %d %v, want 503 %q of cli-test", status, body, api.StatusEngineStopped)
+	}
+	for bearer, told := range map[string]bool{"": false, cliFixtureToken: true} {
+		status, body := asks(t, node.url+"/agents", bearer)
+		detail, _ := body["detail"].(string)
+		if status != http.StatusServiceUnavailable || body["error"] != string(httpjson.CodeEngineStopped) ||
+			strings.Contains(detail, "token:ops stopped") != told {
+			t.Errorf("/agents = %d %v to bearer %q, want 503 %q, and who stopped it said: %t", status, body, bearer,
+				httpjson.CodeEngineStopped, told)
+		}
+	}
+	if said, stderr, err := configCmd(t, node.cfg, "import", node.company); err != nil || !strings.Contains(said, "nothing imported") {
+		t.Errorf("a command beside a stopped node = %v, said %q\n%s", err, said, stderr)
+	}
+	if said, err := node.told("stop"); err != nil || said != "cli-test is stopped.\n" {
+		t.Errorf("a stopped node told to stop = %v, said %q", err, said)
+	}
+
+	if said, err := node.told("start", "-wait"); err != nil || !strings.HasSuffix(said, "cli-test is back.\n") {
+		t.Fatalf("a stopped node told to start = %v, said %q", err, said)
+	}
+	stop()
+	node.ends("is stopped")
+	node.run()
+	node.ends("runs again with what runs it")
+}
+
+// fakeParent is a caretaker's parent process, and what that one was asked for: another start, each
+// with its arguments, and to leave the node down, each with who has it so.
 type fakeParent struct {
 	stopped chan struct{}
 	again   [][]string
+	stays   []engineparent.Stopped
 }
 
 func (p *fakeParent) Beside() bool             { return true }
@@ -167,25 +266,56 @@ func (p *fakeParent) Again(args ...string) error {
 	return nil
 }
 
-// A CARETAKER ENDS ONCE ITS NODE IS TOLD TO RESTART, and has its parent start the engine then:
-// here nothing else would. Let go by its parent, it asks that one for nothing.
+func (p *fakeParent) StayDown(by engineparent.Stopped, _ ...string) error {
+	p.stays = append(p.stays, by)
+	return nil
+}
+
+// A CARETAKER ENDS ONCE ITS NODE IS TOLD WHAT TO DO, and has its parent do that: start the engine,
+// or leave the node down for whoever said so. Here nothing else would. Let go by its parent, it asks
+// that one for nothing. A stopped node's makes way for another, which goes by the node's file as
+// it is by then, and the node is still down by whoever stopped it.
 //
-// Mutation: go on until it is let go, end without a word, or ask however it ends.
-func TestACaretakerHasTheEngineStartedOnceItsNodeIsToldToRestart(t *testing.T) {
+// Mutation: go on until it is let go, end without a word, or ask however it ends; have the engine
+// started of a node that is to stay down, or name nobody, or somebody else, as who stopped it.
+func TestACaretakerHasItsParentDoWhatItsNodeIsTold(t *testing.T) {
 	t.Parallel()
-	for name, ordered := range map[string]bool{"told to restart": true, "let go": false} {
+	ada := engineparent.Stopped{By: "ada@example.test", ByKind: iam.ActorHuman, OperatorID: "op-1",
+		Since: time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC)}
+	token := engineparent.Stopped{By: "token:ops", ByKind: iam.ActorOperator, OperatorID: "token:ops"}
+	failed := engineparent.Waiting{Failure: engineparent.Failure{Error: "no broker"}, Tries: 1}
+	stopped := engineparent.Waiting{Stopped: &ada}
+	for name, tc := range map[string]struct {
+		down engineparent.Waiting
+		// order is what the node is told, says what whoever told it reads, and file what is added to
+		// the node's file. With none of them its parent lets the caretaker go.
+		order, says, file string
+		again             [][]string
+		stays             []engineparent.Stopped
+	}{
+		"its engine failed, and it is told to start": {down: failed, order: "start",
+			says: "cli-test is restarting (down now).\n", again: [][]string{nil}},
+		"its engine failed, and it is told to stop": {down: failed, order: "stop",
+			says: "cli-test is stopped.\n", stays: []engineparent.Stopped{token}},
+		"its engine failed, and it is let go": {down: failed},
+		"it was stopped, and is told to start": {down: stopped, order: "start",
+			says: "cli-test is restarting (down now).\n", again: [][]string{nil}},
+		"it was stopped, and its file is changed": {down: stopped, file: "\n# As somebody left it.\n",
+			stays: []engineparent.Stopped{ada}},
+		"it was stopped, and it is let go": {down: stopped},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cfg, parent := bootstrapForURL(t, "http://"+lastingAddr(t)), &fakeParent{stopped: make(chan struct{})}
+			addr := lastingAddr(t)
+			cfg, parent := bootstrapForURL(t, "http://"+addr), &fakeParent{stopped: make(chan struct{})}
 			told, tell := io.Pipe()
 			over := make(chan struct{})
 			var ended error
 			go func() {
 				defer close(over)
-				ended = runCaretaker([]string{cfg}, told, t.Output(), bindTCP, parent)
+				ended = runCaretaker([]string{cfg}, told, t.Output(), bindTCP, parent, time.Millisecond)
 			}()
-			say := json.NewEncoder(tell)
-			if err := say.Encode(engineparent.Waiting{Failure: engineparent.Failure{Error: "no broker"}, Tries: 1}); err != nil {
+			if err := json.NewEncoder(tell).Encode(tc.down); err != nil {
 				t.Fatal(err)
 			}
 			stands := func() bool {
@@ -196,19 +326,24 @@ func TestACaretakerHasTheEngineStartedOnceItsNodeIsToldToRestart(t *testing.T) {
 					return true
 				}
 			}
-			var asked [][]string
-			if ordered {
-				asked = [][]string{nil}
+			switch {
+			case tc.order != "":
 				var said string
 				eventually(t, "the node to take the order", stands, func() (taken bool) {
 					var err error
-					said, _, err = cli(t, "fleet", "restart", "cli-test", cfg)
+					said, _, err = cli(t, "fleet", tc.order, "cli-test", cfg)
 					return err == nil
 				})
-				if want := "cli-test is restarting (down now).\n"; said != want {
-					t.Errorf("whoever ordered it reads %q, want %q", said, want)
+				if said != tc.says {
+					t.Errorf("whoever ordered it reads %q, want %q", said, tc.says)
 				}
-			} else {
+			case tc.file != "":
+				eventually(t, "it to answer for the node", stands, func() bool {
+					status, _ := asks(t, "http://"+addr+"/health", "")
+					return status != 0
+				})
+				addTo(t, cfg, tc.file)
+			default:
 				close(parent.stopped)
 				_ = tell.Close()
 			}
@@ -219,11 +354,84 @@ func TestACaretakerHasTheEngineStartedOnceItsNodeIsToldToRestart(t *testing.T) {
 			case <-within.Done():
 				t.Fatal("it goes on standing in for the engine")
 			}
-			if ended != nil || !reflect.DeepEqual(parent.again, asked) {
-				t.Errorf("it ended with %v, having asked its parent for %q, want %q", ended, parent.again, asked)
+			for i, by := range parent.stays {
+				if by.Since.IsZero() {
+					t.Errorf("the node is to stay down since no time: %+v", by)
+				}
+				if tc.order != "" {
+					parent.stays[i].Since = time.Time{} // When it was told to.
+				}
+			}
+			if ended != nil || !reflect.DeepEqual(parent.again, tc.again) || !reflect.DeepEqual(parent.stays, tc.stays) {
+				t.Errorf("it ended with %v, having asked its parent to start %q and to leave down %+v, want %q and %+v",
+					ended, parent.again, parent.stays, tc.again, tc.stays)
 			}
 		})
 	}
+}
+
+// addTo adds more to the file at path.
+func addTo(t *testing.T, path, more string) {
+	t.Helper()
+	written, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(written, more...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// WHAT STANDS IN FOR A STOPPED NODE GOES BY ITS FILE AS IT IS, which it may outlast by weeks: once
+// another is written it makes way for one that has read it. Never while the file is wrong, as one
+// that is being written is, or is gone: it would answer for the node no more, over a slip.
+//
+// Mutation: go by a file that can't be read, or that no node starts from; by one that was only written
+// again; or by nothing after the first that was wrong.
+func TestAStoppedNodesFileIsReadAgain(t *testing.T) {
+	t.Parallel()
+	path := bootstrapForURL(t, "http://127.0.0.1:1")
+	written, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		changed := fileChanged(ctx, path, written, time.Minute)
+		write := func(content []byte) {
+			t.Helper()
+			if err := os.WriteFile(path, content, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, step := range []struct {
+			name  string
+			does  func()
+			moves bool
+		}{
+			{"left as it was", func() {}, false},
+			{"written again", func() { write(written) }, false},
+			{"half written", func() { write(written[:len(written)/2]) }, false},
+			{"gone", func() { _ = os.Remove(path) }, false},
+			{"a setting nobody knows", func() { write(append(slices.Clone(written), "nonsense: {}\n"...)) }, false},
+			{"put right", func() { write(append(slices.Clone(written), "# As it is now.\n"...)) }, true},
+		} {
+			step.does()
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			select {
+			case <-changed:
+				if !step.moves {
+					t.Fatalf("a file %s has what stands in for the node make way", step.name)
+				}
+			default:
+				if step.moves {
+					t.Errorf("a file %s has what stands in for the node go on", step.name)
+				}
+			}
+		}
+	})
 }
 
 // WHAT STANDS IN FOR AN ENGINE ANSWERS WHEREVER IT CAN, and names each address it can't: one
@@ -371,12 +579,45 @@ func TestWhatStandsInForAnEngineOpensNothingItDoesNotServe(t *testing.T) {
 	}
 }
 
+// caretakerProbeEnds is what a caretaker in a process of its own ([caretakerProbeEnv]) says last: how
+// it ended, and how often it had its parent start the engine and leave the node down.
+const caretakerProbeEnds = "probe: the caretaker ended with %v, its parent asked to start the engine %d times and to leave it %d"
+
+// A CARETAKER THAT A SIGNAL ENDS ASKS ITS PARENT FOR NOTHING. Whoever stops the node signals every
+// process of it, and this one may have heard before its parent has: asked for an engine then, that one
+// would start it, for a node that is on its way down.
+//
+// Mutation: ask however it ends.
+func TestACaretakerThatASignalEndsAsksForNothing(t *testing.T) {
+	t.Parallel()
+	port, socket := reserveNodeSocket(t)
+	url := "http://127.0.0.1:" + strconv.Itoa(port)
+	told, err := json.Marshal(engineparent.Waiting{Failure: engineparent.Failure{Error: "no broker"}, Tries: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := startNodeChild(t, "TestACaretakerThatASignalEndsAsksForNothing", socket,
+		[]string{bootstrapForURL(t, url)}, caretakerProbeEnv+"="+string(told))
+	eventually(t, "it to answer for the node", node.alive, func() bool {
+		status, _ := asks(t, url+"/health", "")
+		return status == http.StatusServiceUnavailable
+	})
+	if err := node.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	<-node.exited
+	node.exitedWith(t, drainProbeExit)
+	if want := fmt.Sprintf(caretakerProbeEnds, error(nil), 0, 0); !strings.Contains(node.output.String(), want) {
+		t.Errorf("it said how it ended otherwise than %q", want)
+	}
+}
+
 // NOBODY RUNS A CARETAKER BY HAND: it would answer for a node nobody starts.
 //
 // Mutation: run without a parent.
 func TestNobodyRunsACaretakerByHand(t *testing.T) {
 	t.Parallel()
-	err := runCaretaker(nil, strings.NewReader(""), t.Output(), bindTCP, engineparent.Parent{})
+	err := runCaretaker(nil, strings.NewReader(""), t.Output(), bindTCP, engineparent.Parent{}, time.Hour)
 	if err == nil || !strings.Contains(err.Error(), "`crewlet run` starts this command by itself") {
 		t.Errorf("a caretaker with no parent = %v, want what starts it", err)
 	}

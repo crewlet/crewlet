@@ -105,6 +105,11 @@ type Participant struct {
 	Since int
 	Spoke int
 	Asked int
+	// Unread is the seq of the last message said to it, which only a joined one is,
+	// until its run is known to have been handed all that was: as it joins, and as it
+	// waits or closes having read it ([Meet.Wait], [Meet.HoldClose]). UNTIL THEN THE
+	// RUN MAY HAVE BEEN HANDED IT, which its row says and not the record.
+	Unread int
 	// Waiting is its run's wait on the meet.
 	Waiting *Waiting
 	// At is the instant of its latest change.

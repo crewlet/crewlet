@@ -129,7 +129,7 @@ func TestAGestureRefusalIsToldWithoutWhatItStandsOn(t *testing.T) {
 	})
 	t.Run("an eviction nobody could judge", func(t *testing.T) {
 		clean(t, &GateUnjudged{Node: "node-4", Err: errors.New("nats: timeout")},
-			"node-4 is still running")
+			"node-4 still runs or comes back")
 	})
 	t.Run("a readmission nobody could judge", func(t *testing.T) {
 		clean(t, &ReadmissionUnjudged{Node: "node-4", Log: "tracker",
@@ -145,6 +145,9 @@ func TestAGestureRefusalIsToldWithoutWhatItStandsOn(t *testing.T) {
 		clean(t, err, "re-anchored that log and this node hasn't applied it yet")
 		if remedy := err.Remedy(); !strings.Contains(remedy.Detail, "ask a node that has applied it") {
 			t.Errorf("the remedy %q doesn't send the operator to another node", remedy.Detail)
+		} else if !strings.Contains(remedy.Detail, "node-4 can't be that node") || !strings.Contains(remedy.Detail, "gives up") {
+			t.Errorf("the remedy %q doesn't say that the evicted node can't be asked, nor what re-anchoring here costs",
+				remedy.Detail)
 		}
 	})
 }

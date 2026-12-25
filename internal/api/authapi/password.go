@@ -110,6 +110,7 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	defer adm.ticket.Release()
 
 	held, err := s.directory.PersonByLogin(r.Context(), principal.Login)
+	adm.ticket.About(held.ID)
 	if err != nil {
 		log.WarnContext(r.Context(), "api_password_lookup_failed", "error", err)
 		auth.UnavailableIdentity(w, err)
@@ -139,9 +140,15 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	proved, _, err := s.hasher.Verify(r.Context(), current.Verifier, in.CurrentPassword)
+	stored, missing := s.ownPassword(r.Context(), held.ID, current)
+	proved, _, err := s.hasher.Verify(r.Context(), stored, in.CurrentPassword)
 	if err != nil {
 		abandoned(w, r, err)
+		return
+	}
+	if !proved && len(missing) > 0 {
+		s.refuseUnchecked(w, r, adm, attempt, "password change: key missing", missing,
+			ownUnchecked)
 		return
 	}
 	if !proved {
@@ -176,8 +183,12 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	adm.ticket.Succeed()
-	fresh, hashed := s.hash(w, r, in.NewPassword, "password")
+	digest, hashed := s.hash(w, r, in.NewPassword, "password")
 	if !hashed {
+		return
+	}
+	fresh, sealed := s.sealPassword(w, r, held.ID, digest, "password")
+	if !sealed {
 		return
 	}
 
@@ -186,11 +197,14 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// verified is gone if the first landed.
 	opID := statelog.NewOpID(s.now(), "password-change")
 	changed, err := s.behalf(principal).SetPassword(r.Context(), iamdomain.PasswordSet{
-		PersonID: held.ID, Verifier: fresh,
+		PersonID: held.ID, CredentialID: fresh.ID, Verifier: fresh.Verifier,
 		Check: func(p iamdomain.Person, _ iamdomain.Counters) error {
+			// BY ITS ID, never its bytes: every password set is a new
+			// credential, while a re-hash or a rekey rewrites how the same
+			// password is stored.
 			for _, c := range p.Credentials {
 				if c.ID == current.ID && c.Method == iamdomain.MethodPassword &&
-					c.Verifier == current.Verifier && c.RevokedAt.IsZero() {
+					c.RevokedAt.IsZero() {
 					return nil
 				}
 			}

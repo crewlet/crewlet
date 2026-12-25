@@ -249,46 +249,60 @@ func (e *EvictionRefusal) Tell() string {
 	return fmt.Sprintf("%s may not be evicted: %s", e.NodeID, e.Detail)
 }
 
+// NodeSeen is how the fleet still sees a node somebody would evict. Its zero
+// value is a node nothing says is there.
+type NodeSeen struct {
+	// Live is that it holds a presence lease, so it takes work.
+	Live bool
+
+	// Away is what it does where it takes none and still runs or comes back
+	// (the record of the nodes away), as a sentence says it of a node: "is
+	// drained".
+	Away string
+}
+
+// There reports whether the node still runs or comes back, as far as the fleet knows.
+func (s NodeSeen) There() bool { return s.Live || s.Away != "" }
+
 // PermitEviction decides whether a node may be evicted at all.
 //
-// A LIVE LEASE REFUSES unless forced: the node is reaching the fleet and almost
-// surely running, so it pins nothing its progress will not release, while an
-// eviction drops its writes on every applier and takes its copy of each log
-// out of service. The refusal stops a mistyped id taking a healthy machine
-// out; force is for what the lease cannot say (wedged but still renewing). The
-// fleet's data rests on neither: the eviction gate and the node's own fence,
-// read from its applied rows, hold anyway.
+// A NODE THAT IS STILL THERE REFUSES unless forced: it pins nothing its own
+// progress will not release, while an eviction drops its writes on every
+// applier and takes its copy of each log out of service. The refusal stops a
+// mistyped id taking a healthy machine out; force is for what the fleet cannot
+// see (wedged but still renewing). The fleet's data rests on neither: the
+// eviction gate and the node's own fence, read from its applied rows, hold.
 //
 // ASKED ONCE PER GESTURE, by the engine's node gate before any log is
 // written: judged per log, it could answer two ways about one node.
-func PermitEviction(nodeID string, live []Presence, force bool) error {
-	if nodeID == "" {
+func PermitEviction(nodeID string, seen NodeSeen, force bool) error {
+	switch {
+	case nodeID == "":
 		return &EvictionRefusal{Detail: "no node was named"}
+	case force || !seen.There():
+		return nil
 	}
-	held := slices.ContainsFunc(live, func(p Presence) bool { return p.NodeID == nodeID })
-	if held && !force {
-		return &EvictionRefusal{NodeID: nodeID, Detail: "it holds a live presence " +
-			"lease, so it's still reaching coordination and almost certainly " +
-			"running. An eviction drops every record it writes on every node and " +
-			"takes its copy of every log it is evicted from out of service, which " +
-			"is the gesture for a node that isn't coming back"}
+	why := "it holds a live presence lease, so it's still reaching coordination and almost certainly running"
+	if seen.Away != "" {
+		why = "it " + seen.Away + ", and a node that is only away still runs or comes back"
 	}
-	return nil
+	return &EvictionRefusal{NodeID: nodeID, Detail: why + ". An eviction drops every record it " +
+		"writes on every node and takes its copy of every log it is evicted from out of " +
+		"service, which is the gesture for a node that isn't coming back"}
 }
 
-// Remedy is what the operator does about an eviction refusal: wait for the
-// lease to lapse, or force the eviction past it. Worded in no surface's
-// vocabulary ([GateAction]): each surface renders [GateForce] its own way.
+// Remedy is what the operator does about an eviction refusal: wait until the
+// node is gone, or force the eviction. Worded in no surface's vocabulary
+// ([GateAction]): each surface renders [GateForce] its own way.
 func (e *EvictionRefusal) Remedy() GateRemedy {
 	if e.NodeID == "" {
 		return GateRemedy{Detail: "name the node to evict"}
 	}
 	return GateRemedy{
 		Actions: []GateAction{GateWait, GateForce},
-		Detail: fmt.Sprintf("stop %s and wait for its presence lease to lapse "+
-			"(the retention report stops showing it live), then run the eviction "+
-			"again; or, if it's wedged in a way that still renews its lease, "+
-			"force the eviction past the lease", e.NodeID),
+		Detail: fmt.Sprintf("stop %s if it still runs, and run the eviction again once the "+
+			"retention report shows it stopped, or neither live nor away; or, if it won't "+
+			"stop or isn't coming back, force the eviction", e.NodeID),
 	}
 }
 

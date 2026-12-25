@@ -128,6 +128,9 @@ type appServer struct {
 	// ([appServer.counted]).
 	tokens     int64
 	compacting bool
+	// called is whether the turn started a tool's item since its last response
+	// was counted: the reader's alone.
+	called bool
 
 	mu      sync.Mutex
 	pending map[int64]waiter
@@ -338,7 +341,7 @@ func (a *appServer) notice(method string, params json.RawMessage) {
 	case "turn/completed":
 		// A COMPACTION ENDS WITH ITS TURN, whether or not its item completed:
 		// one left open would keep every later response from the count.
-		a.compacting = false
+		a.compacting, a.called = false, false
 		a.stop(p.Turn.ID)
 	case "error":
 		a.failed(params)
@@ -346,10 +349,45 @@ func (a *appServer) notice(method string, params json.RawMessage) {
 		a.counted(params)
 	case "item/started":
 		a.compaction(params, true)
+		a.started(params)
 	case "item/completed":
 		a.compaction(params, false)
 		a.completed(params)
 	}
+}
+
+// codexCalls is the kinds of item a tool Codex runs for the model starts, its
+// result the turn's next request. A HOSTED tool's (webSearch) is none: its
+// response may go on to the answer. A tool that starts no item, or one of a kind
+// not here, shows by what the turn does next ([stepCap.item]).
+var codexCalls = map[string]bool{"commandExecution": true, "fileChange": true, "mcpToolCall": true,
+	"dynamicToolCall": true, "collabAgentToolCall": true}
+
+// started reports an item of the turn in flight, and holds whether it is a
+// tool's for the response that called it: Codex updates the token usage once a
+// response's tools are done, some 10 ms before its next request, and some 100
+// ms before an answer's turn completes (measured on 0.180.0).
+func (a *appServer) started(params json.RawMessage) {
+	var p struct {
+		TurnID string `json:"turnId"`
+		Item   struct {
+			Type string `json:"type"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(params, &p) != nil || !a.inFlight(p.TurnID) {
+		return
+	}
+	a.called = a.called || codexCalls[p.Item.Type]
+	if a.ev.item != nil {
+		a.ev.item(p.TurnID)
+	}
+}
+
+// inFlight reports whether turn is the turn in flight.
+func (a *appServer) inFlight(turn string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return turn != "" && turn == a.active
 }
 
 // compaction follows a context compaction's window: its contextCompaction
@@ -405,11 +443,10 @@ func (a *appServer) counted(params json.RawMessage) {
 	if a.compacting {
 		return
 	}
-	a.mu.Lock()
-	inFlight := p.TurnID != "" && p.TurnID == a.active
-	a.mu.Unlock()
-	if inFlight && a.ev.step != nil {
-		a.ev.step(p.TurnID)
+	called := a.called
+	a.called = false
+	if a.inFlight(p.TurnID) && a.ev.step != nil {
+		a.ev.step(p.TurnID, called)
 	}
 }
 

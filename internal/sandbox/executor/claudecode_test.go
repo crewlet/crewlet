@@ -448,20 +448,7 @@ func waitRun(t *testing.T, runner *executor.Runner, box sandbox.Sandbox, req san
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		state, err := runner.Poll(t.Context(), box, handle)
-		if err != nil {
-			t.Fatalf("Poll: %v", err)
-		}
-		if state.Over() {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the run never finished")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	awaitEnd(t, runner, box, handle)
 }
 
 // lines is a file's lines, as a stand-in recorded them one to a line.

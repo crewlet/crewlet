@@ -32,9 +32,8 @@ import (
 // want.Holding the newest record on each log a peer did pass, for the donors to answer for.
 // An unread log or estate is an error: unread is not "nothing is lost".
 //
-// The usage log keeps nothing waiting, for what it loses can be made again: a usage day is
-// published again after an adoption (internal/usage, republish.go) while its node is up and
-// its event log holds it.
+// The usage log keeps nothing waiting: the days only these rows hold are kept beside them
+// before the snapshot replaces them, and put back on the log (internal/usage, owed.go).
 //
 // From the stats just read, every log at once ([askEveryLog]). Kept is what those that
 // answered in time say, enough to keep the node out; unread names the others.
@@ -216,12 +215,12 @@ func (s *stateLog) asksFor(ctx context.Context, domain statelog.Domain, log *jet
 	if err != nil || out {
 		return nil, err
 	}
-	writers, err := statelog.DecidedBy(ctx, domain, spec, enc, standing, s.nodeID, cp, newest, fleet)
+	writers, err := statelog.DecidedBy(ctx, domain, spec, enc, standing, s.nodeID, cp, newest)
 	if err != nil {
 		return nil, err
 	}
 	// A record of a node since evicted decides nothing: its generation is abandoned.
-	evicted, err := s.evictedOn(ctx, domain, spec, standing, writers)
+	evicted, err := s.goneOn(ctx, domain, spec, standing, writers, false, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +249,11 @@ func (s *stateLog) evictedForGood(ctx context.Context, domain statelog.Domain, s
 	if err != nil || !evicted[s.nodeID] {
 		return false, err
 	}
-	at, err := statelog.EvictionInForce(ctx, domain, spec, standing, s.nodeID)
+	standings, err := statelog.NewStandings(ctx, domain, spec, standing, s.estate().Reader())
+	if err != nil {
+		return false, err
+	}
+	at, err := standings.EvictedAt(ctx, s.nodeID)
 	if err != nil || at.IsZero() {
 		// The rows alone know of it, and of no readmission.
 		return err == nil, err
@@ -293,7 +296,6 @@ func (s *stateLog) sayUndecided(ctx context.Context, need joinNeed, why string) 
 		"node", s.nodeID, "domains", slices.Concat(need.behind, need.passed), "kept", statelog.LostRowsSaid(need.kept),
 		"unread", need.unread,
 		"detail", "this node needs a peer's snapshot, which replaces its whole database, and its rows hold "+
-			"these records. "+why+statelog.UnreadSaid(need.unread)+". Decide whose rows go on. To keep the peer's, stop this node. Then evict "+
-			"it, start it, wait until it has taken the snapshot, and readmit it; or "+statelog.MoveAside+" and "+
-			"start it. To keep this node's, stop the peer, evict it, and re-anchor the logs here")
+			"these records. "+why+statelog.UnreadSaid(need.unread)+". Decide whose rows go on. To keep the peer's, stop this node. Then "+
+			statelog.EvictOrMoveAside+". To keep this node's, stop the peer, evict it, and re-anchor the logs here")
 }

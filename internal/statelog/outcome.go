@@ -119,6 +119,11 @@ type Result struct {
 	// Told only "unknown", a walk said "call again" for ever and a create said
 	// "not made" of a task it may have filed.
 	Unvouched bool
+
+	// AfterReanchor says a `pending` node gate is on a log built again under this node's
+	// rows ([Publisher.gateRebuilt]): it stands there already, and this node applies it once
+	// somebody re-anchors the log, never by catching up.
+	AfterReanchor bool
 }
 
 // Wrote reports whether this result speaks for a record a caller has to
@@ -280,6 +285,7 @@ const (
 	// by a node the move had overtaken before it learned of it, from the rows
 	// the reanchor did not keep — the copy's age. It produces rows nowhere the
 	// reanchor's checkpoint is followed from — see [ReanchorPlan.StaleAfter].
+	// Never a node gate, which is decided from no rows.
 	ReasonOvertaken Reason = "overtaken"
 
 	// ReasonLogFull — the log is at its byte ceiling and refuses

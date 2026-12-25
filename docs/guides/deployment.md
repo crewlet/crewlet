@@ -1218,6 +1218,23 @@ when its run ends ([Local sandboxes](../concepts/code-sandbox.md#local-sandboxes
 unless it is kept for its conversation's next turn ([A conversation's next turn
 continues in the box its last turn
 left](../concepts/code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)).
+Beside `boxes/`, `<box root>/logins` holds the login of a box that ended before
+its refresh could be written back, for 7 days at most: keep the box root out of
+backups, as it holds sign-ins. The engine clears only the box root its company
+names now, the default one where it names none, whichever cells it runs. After
+you change `state_dir`, or remove `providers.sandbox.local` with one set, delete
+the old directory by hand once no box runs in it.
+
+**Engines on one machine may share a box root.** Each reclaims the boxes it made and
+leaves the others'. A node knows its own by an engine id it draws at its first start
+and keeps in `<store.path>.engine-id`, so a new `node.id` costs no box. **Keep the
+store's directory and the box root on storage that lives equally long**, on a node
+without the `data` role too, whose store itself is emptied at each start: a node that
+finds no id draws another, as one with an in-memory store does at each start, and the
+boxes it left stay until you delete them
+([`sandbox_boxes_of_another_engine`](../concepts/code-sandbox.md#when-a-run-does-not-start)).
+Move the file with the store. Delete it from a copy of a node's data directory before
+you run the copy beside the original, or each reclaims the other's boxes.
 
 Size the box root's volume for every box at once: one per
 seat whose executor is at work (one at a time per seat), one per
@@ -1226,7 +1243,10 @@ pause TTL passes (`role.sandbox.pause_ttl_seconds`, else
 `providers.sandbox.default_pause_ttl_seconds`, 1800 seconds unless set), and
 the kept boxes' budget, `providers.sandbox.local.kept_boxes_max_bytes` (32 GiB unless
 set, 0 to keep none), which the parked runs' boxes share: a park evicts kept
-boxes to fit, never the parked one. The default assumes a box volume of at least 64 GiB: room for the kept
+boxes to fit, never the parked one. In an outage of the coordination
+store, the executor log or the object store, kept boxes may pass the default until
+5 GiB of the disk are left, and never a budget you set, which then costs the longest
+idle boxes ([A box sealed to move](../concepts/code-sandbox.md#a-box-sealed-to-move)). The default assumes a box volume of at least 64 GiB: room for the kept
 boxes beside a few working boxes of the largest measured size (a Go build's box
 held 4.08 GB at its turn's end). A container box's writable layer counts toward
 the budget but lives on the container runtime's own disk, so size that one too.
@@ -1513,7 +1533,7 @@ logged as `sandbox_reading_dropped` with what it held, and that run's
 collection reads its event stream
 from the first byte, as it would with no reading: slower, never wrong. A
 capped run's reading goes last, demoted to its turn cap's count, which is never
-let go: it is charged about 76 bytes a step or request it counted on a base of
+let go: it is charged about 76 bytes a step it counted on a base of
 about 68 KB, so below a cap of about 162 000 a count is charged less than a typical
 reading. Counts alone past the budget raise `reading_counts_over_budget`: give
 the node more memory, or lower the caps.
@@ -1617,7 +1637,9 @@ a caller on its own host), and every other path is the
 as `engine_failed`, and [starts the engine
 again](../reference/cli.md#when-the-engine-fails) by itself. What runs the node
 sees it running all the while, so alert on its `/health`. The other nodes of its
-fleet [say why](fleet.md#a-node-whose-engine-cant-run).
+fleet [say why](fleet.md#a-node-whose-engine-cant-run). One that somebody
+[stopped](fleet.md#stopping-a-node-and-starting-it-again) answers the same way, as
+`engine_stopped`, until it is started.
 
 On Kubernetes that is one probe block for every node, with `api.host: 0.0.0.0`
 so the kubelet can reach the pod's address, and `api.port: 8000` (the port the
@@ -2935,6 +2957,12 @@ itself, counted in `crewlet.broker.peer.refusals` and logged as
 so the broker's copy would be the same event at a rate a peer chooses. The
 dialling side keeps its level: a member failing to join a peer
 (`Route Error 'Authorization Violation'`) is this node's own problem.
+
+A server that can't be reached (`Error trying to connect to route`) is a warning, since one
+is away whenever it restarts or somebody stops it. The others dial it every second and each
+connection says so at its first try, then about once an hour. Whether a server that is away
+should be running is what the
+[`node_gone` alarm](fleet.md#a-node-that-should-run-and-doesnt) says.
 
 The broker's **own debug output is a separate switch**, `stream.debug`, off by
 default:

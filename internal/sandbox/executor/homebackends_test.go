@@ -109,27 +109,28 @@ rm)
 	done
 	rm -f -- "$` + standInRuntimeDir + `/$1" ;;
 exec)
-	in= cwd=` + sandbox.DefaultHome + ` envf=
+	in= cwd=` + sandbox.DefaultHome + `
 	while :; do
 		case $1 in
 		-i) in=1; shift ;;
 		-w) cwd=$2; shift 2 ;;
-		--env-file) envf=$2; shift 2 ;;
 		*) break ;;
 		esac
 	done
 	read -r HOME < "$` + standInRuntimeDir + `/$1" || exit 125
 	export HOME ` + standInContainer + `="$1"
-	shift 3
+	shift
 	move() { printf '%s\n' "$1" | sed 's|` + sandbox.DefaultHome + `|'"$HOME"'|g;s|` + hostSide + `|` + boxSide + `|g'; }
-	if [ -n "$envf" ]; then
-		while IFS= read -r kv; do export "${kv?}"; done < "$envf"
-	fi
-	cwd=$(move "$cwd") cmd=$(move "$1")
+	cwd=$(move "$cwd")
 	unset ` + standInRuntimeDir + `
 	mkdir -p -- "$cwd" && cd -- "$cwd" || exit 126
-	[ -n "$in" ] || exec /bin/sh -c "$cmd" < /dev/null
-	exec /bin/sh -c "$cmd" ;;
+	[ -n "$in" ] || exec < /dev/null
+	if [ $# -gt 3 ]; then
+		frame=$(printf '%s\n' "$3" | sed 's/eval "$crewlet_s"/eval "$(move "$crewlet_s")"/')
+		exec /bin/sh -c 'move() { printf "%s\n" "$1" | LC_ALL=C sed "s|` + sandbox.DefaultHome +
+	`|$HOME|g;s|` + hostSide + `|` + boxSide + `|g"; }; '"$frame" sh "$(move "$5")"
+	fi
+	exec /bin/sh -c "$(move "$3")" ;;
 esac
 `
 

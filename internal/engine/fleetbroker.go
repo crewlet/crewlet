@@ -203,7 +203,8 @@ type BrokerView struct {
 	Nodes []BrokerNode `json:"nodes"`
 
 	// Away is every node that takes no work now ([FleetNodes.Away]): it advertises
-	// nothing, and as a voter it is one that still runs or comes back.
+	// nothing, and as a voter it is one that still runs or comes back, unless it was
+	// stopped.
 	Away []AwayNode `json:"away"`
 
 	// Group is the metadata group as the member GroupFrom reports it, and
@@ -659,29 +660,6 @@ type presentNode struct {
 // askedMember is a member a gesture asks, as its presence names it running.
 type askedMember struct{ node, owner string }
 
-// livePresence is every live node, by id: listed from the store now, because
-// both gestures decide something from it: who to ask, as it runs now, and
-// whether the node an operator named is still running.
-func (f *FleetBroker) livePresence(ctx context.Context) (map[string]presentNode, error) {
-	out := map[string]presentNode{}
-	if f.e.backends == nil || f.e.backends.Coord == nil {
-		return out, nil
-	}
-	held, err := f.e.backends.Coord.ListLive(ctx, coord.ClassNode)
-	if err != nil {
-		return nil, fmt.Errorf("engine: list the live nodes: %w", err)
-	}
-	for _, lease := range held {
-		if profile, ok := placement.FromLease(lease); ok {
-			out[profile.ID] = presentNode{profile: profile, owner: lease.Owner}
-		}
-	}
-	// THIS NODE AS IT IS, whether or not its presence has landed and
-	// whatever an earlier incarnation's row says, as [placement.Compute].
-	out[f.e.id] = presentNode{profile: f.e.profile, owner: f.e.incarnation}
-	return out, nil
-}
-
 // askOrder is who a gesture asks, in order: this node first when it is a
 // member it can reach in process, then every other node advertising a member,
 // by id, each as its presence names it running, leaving out the node whose
@@ -876,33 +854,42 @@ func (f *FleetBroker) List(ctx context.Context) (BrokerView, error) {
 }
 
 // presentAndAway is every live node by id, the nodes away as last read, and each that
-// stands among them by its peer id. A voter in neither the first nor the last is a
-// member that is gone.
-//
-// THE RECORD IS READ ON BOTH SIDES OF THE PRESENCES: a node goes on it before it gives its
-// presence up, and comes off it once it holds one again, so one that went or came back
-// while they were read is on one side. An unread record is no empty one, or a node that
-// restarts would be named as one to remove.
+// stands among them, or is stopped, by its peer id. A voter in neither the first nor the
+// last is a member that is gone.
 func (f *FleetBroker) presentAndAway(ctx context.Context) (map[string]presentNode, coord.NodesAway,
 	map[string]coord.NodeAway, error) {
 
-	before, err := f.e.nodesAway(ctx)
+	all, err := f.e.whereAll(ctx)
 	if err != nil {
 		return nil, coord.NodesAway{}, nil, err
 	}
-	live, err := f.livePresence(ctx)
-	if err != nil {
-		return nil, coord.NodesAway{}, nil, err
+	peers := map[string]coord.NodeAway{}
+	for node, at := range all.nodes {
+		if at.away != nil {
+			peers[raftpeer.IDOf(node)] = *at.away
+		}
 	}
-	after, err := f.e.nodesAway(ctx)
-	if err != nil {
-		return nil, coord.NodesAway{}, nil, err
+	for node, n := range all.stopped {
+		peers[raftpeer.IDOf(node)] = n
 	}
-	now, peers := f.e.FleetTime(), map[string]coord.NodeAway{}
-	for _, n := range slices.Concat(before.Others("", now), after.Others("", now)) {
-		peers[raftpeer.IDOf(n.Node)] = n
+	return f.e.presentNodes(all), all.away, peers, nil
+}
+
+// presentNodes is every live node by id, and THIS ONE AS IT IS, whether or not its
+// presence has landed and whatever an earlier incarnation's row says, as
+// [placement.Compute].
+func (e *Engine) presentNodes(all fleetWhere) map[string]presentNode {
+	live := map[string]presentNode{}
+	for node, at := range all.nodes {
+		if at.held == nil {
+			continue
+		}
+		if profile, ok := placement.FromLease(*at.held); ok {
+			live[node] = presentNode{profile: profile, owner: at.held.Owner}
+		}
 	}
-	return live, after, peers, nil
+	live[e.id] = presentNode{profile: e.profile, owner: e.incarnation}
+	return live
 }
 
 // readGroup reads the metadata group from this member in process, or else
@@ -986,9 +973,15 @@ func brokerFindings(live map[string]presentNode, away map[string]coord.NodeAway,
 	if group != nil {
 		for _, peer := range group.Peers {
 			id, running := nodeOf[peer.Peer]
-			_, isAway := away[peer.Peer]
+			at, isAway := away[peer.Peer]
 			profile := live[id].profile
 			switch {
+			case !running && isAway && at.State == coord.AwayStopped:
+				out = append(out, BrokerFinding{Kind: BrokerDeadMember, Node: at.Node,
+					Peer: peer.Peer,
+					Detail: "the metadata group counts it as a voter and its node is stopped: " +
+						"every election and create goes on counting it until the node is " +
+						"started again or the member is removed"})
 			case !running && isAway:
 			case !running && peer.Name == "":
 				out = append(out, BrokerFinding{Kind: BrokerDeadMember, Peer: peer.Peer,
@@ -1032,8 +1025,8 @@ func brokerFindings(live map[string]presentNode, away map[string]coord.NodeAway,
 }
 
 // Remove removes a voter from the metadata group through a live member's
-// system account. Unless forced, it is REFUSED while the voter's node is away
-// ([coord.NodesAway]) or holds a live presence lease as a member or an unknown
+// system account. Unless forced, it is REFUSED while the voter's node is away and
+// not stopped ([coord.NodesAway]) or holds a live presence lease as a member or an unknown
 // kind: a running member removed rejoins as a voter at its next restart; one
 // alive as a LEAF or a CLIENT never rejoins. The voter never carries its own
 // removal ([jetstream.ErrRemovingSelf]): with no other member, it is refused.
@@ -1071,7 +1064,7 @@ func (f *FleetBroker) Remove(ctx context.Context, req BrokerRemoval) (BrokerRemo
 	}
 	if n, is := awayPeers[peer]; is {
 		node = n.Node
-		if _, running := live[node]; !running && !req.Force {
+		if _, running := live[node]; !running && !req.Force && n.State != coord.AwayStopped {
 			return BrokerRemoved{}, &BrokerMemberLive{Node: node, Away: &n}
 		}
 	}

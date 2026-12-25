@@ -273,10 +273,12 @@ func mibUp(n int64) int64 { return (n + 1<<20 - 1) >> 20 }
 // for room at now (`box_room_held`), nothing of which on a node that keeps no room,
 // where every launch starts at once; and, on any node, its agents waiting for room in
 // the quota of the boxes' namespace (`box_quota_held`), the counts of its capped runs
-// kept apart from their readings ([Engine.readingCounts]) and the held runs whose
-// reports are turned away (`run_hold_turned_away`).
+// kept apart from their readings ([Engine.readingCounts]), the held runs whose
+// reports are turned away (`run_hold_turned_away`) and the conversations waiting for
+// their box, with the boxes waiting to be sealed (`sealed_box_waits`).
 func (e *Engine) boxReading(now time.Time, out *statelog.Reading) {
 	e.readingCounts(out)
+	e.sealedBoxesHeld(now, out)
 	if w := e.sandboxWaiter.Load(); w != nil {
 		holdsTurnedAway(w.HoldsTurnedAway(), now, out)
 	}

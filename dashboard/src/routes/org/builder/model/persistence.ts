@@ -310,16 +310,6 @@ function isFieldChange(v: unknown): v is FieldChange {
   return isRecord(v) && exactKeys(v, ["path"], ["before", "after"]) && isPath(v.path);
 }
 
-function isAccessLevelChange(v: unknown): boolean {
-  return (
-    isRecord(v) &&
-    exactKeys(v, ["handle"], ["before", "after"]) &&
-    isNonEmptyString(v.handle) &&
-    isOptionalString(v.before) &&
-    isOptionalString(v.after)
-  );
-}
-
 function isRouteToChange(v: unknown): boolean {
   return (
     isRecord(v) &&
@@ -372,26 +362,20 @@ export function isOperation(v: unknown): v is Operation {
       );
     case "remove":
       return (
-        exactKeys(
-          v,
-          ["type", "target", "snapshot", "placedSeats", "placed", "accessLevels"],
-          ["routeTo"],
-        ) &&
+        exactKeys(v, ["type", "target", "snapshot", "placedSeats", "placed"], ["routeTo"]) &&
         isNodeKey(v.target) &&
         isSnapshot(v.snapshot) &&
         (v.placedSeats === "remove" || v.placedSeats === "keep") &&
         list(v.placed, isSnapshot) &&
-        list(v.accessLevels, isAccessLevelChange) &&
         (v.routeTo === undefined || isRouteToChange(v.routeTo))
       );
     case "replaceSeat":
       return (
-        exactKeys(v, ["type", "target", "snapshot", "key", "handle", "accessLevels"]) &&
+        exactKeys(v, ["type", "target", "snapshot", "key", "handle"]) &&
         isNodeKey(v.target) &&
         isSnapshot(v.snapshot) &&
         isMintedKey(v.key) &&
-        typeof v.handle === "string" &&
-        list(v.accessLevels, isAccessLevelChange)
+        typeof v.handle === "string"
       );
     case "renameSeat":
     case "renameUnit":
@@ -426,10 +410,9 @@ export function isOperation(v: unknown): v is Operation {
       );
     case "updateSeat":
       return (
-        exactKeys(v, ["type", "target", "changes", "accessLevels"]) &&
+        exactKeys(v, ["type", "target", "changes"]) &&
         isNodeKey(v.target) &&
-        list(v.changes, isFieldChange) &&
-        list(v.accessLevels, isAccessLevelChange)
+        list(v.changes, isFieldChange)
       );
     case "updateUnit":
       return (

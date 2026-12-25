@@ -2,7 +2,10 @@
 
 - **Status:** accepted
 - **Authority:** `internal/usage`
-- **Enforced-by:** `internal/usage.TestADepartedNodesSpendIsStillAnswered`
+- **Enforced-by:**
+  - `internal/usage.TestADepartedNodesSpendIsStillAnswered`, for the decision
+  - `internal/usage.TestTheOwnerAndAPutBackNeverReplaceEachOther` and `internal/usage.TestThreeNodesPutOneHistoryBackOnce`, for the amendment on a lost day
+  - `internal/usage.TestWhatANodeDoesCountsOnceWhateverBecameOfItsFile`, `internal/usage.TestANodeAndItsBackupCountTheRowsTheyShareOnce`, `internal/usage.TestNoTotalDependsOnTheClockAStartWasTakenBy` and `internal/store.TestACopyNeverPassesForTheFileThatRanLast`, for the amendment on a file's lives
 - **Measured:** the stream holds one message per (node, company day, seat, schedule or person) for 181 days, so its size is a census rather than a rate: a three-node fleet of forty seats and twenty schedules is about 32 600 messages, and at a busy seat-day's ≈ 9.5 KiB (6.5 KiB of spend, turns and reads, and about 150 bytes for each of twenty MCP tools it called) that is about 320 MB against the 1 GiB default ceiling. A person's day is a handful of spend cells (well under 1 KiB) and only for the people who asked a question that day, so it moves neither figure. A seat-day's page reads are capped at 256 (page, via) entries, under 200 KiB with a full-length search query in every entry and under 1 MiB however those queries are spelled, and its tool calls at 512 (server, tool) entries, under 150 KiB at the longest names; with both at their caps a seat-day is still under 1 MiB, so no record approaches the largest the log takes (`statelog.MaxTransportRecordBytes`, the transport's 8 MiB message ceiling less what an append adds to a record).
 - **Cost-when-tried:** spend, turn and read history was a query over `crewlet_events`, the NODE estate's own audit log, so every answer described the node that happened to serve it. A three-node fleet showed a third of its spend on whichever node the dashboard reached; a "90 days" chart was drawn over the thirty the audit log keeps, with the previous window silently empty at 30 and 90 days; and a node that left the fleet took its share of the company's history with it, so every window after its departure under-reported by exactly what it had spent.
 - **Tag-status:** unreleased
@@ -21,8 +24,9 @@ only derive what its own event log holds, so each node publishes its own days
 and nothing else: one record per (node, day, seat), per (node, day, schedule)
 and per (node, day, person) — a human seat an auxiliary call spent for, which
 has no agent id to be a seat's — re-derived from that node's records and
-republished WHOLE every time it moves. Every object therefore has exactly one writer, so nothing arbitrates
-and nothing merges at write time; the reader sums across nodes. An apply
+republished WHOLE every time it moves. Every object therefore has exactly one
+node that derives it, and the reader sums across nodes. (Another node may only
+repeat a day the log lost: the last amendment below.) An apply
 REPLACES the object's rows under a monotone position guard. Every node's
 applier writes every node's days into its replicated estate, so any node
 answers for the fleet — including for a node that has gone, and a node that
@@ -108,12 +112,63 @@ publishes its own days and applies every data node's, and a node without
 that keeps its events in custody — which is what **A node's day is the rows it
 keeps** above already decides, so the node a subject names is the node that
 kept the events, not necessarily the node whose seat spent them. Nothing else
-here moves: one writer per object, nothing arbitrated, and a reader summing
-across the nodes that have days.
+here moves: one node deriving each object, and a reader summing across the
+nodes that have days.
 
 ## Amendment: a node's day meters outlive the horizon
 
 ADR-0190 adds one record kind, `meters`, per (node, day), whose rows the
 horizon leaves in place: the usage totals are their sum. Every other row still
-goes at 181 days, and one writer per object and a reader summing across nodes
-hold for it as for every other kind.
+goes at 181 days, and one node deriving each object and a reader summing across
+nodes hold for it as for every other kind.
+
+## Amendment: a day the log lost is put back by any node that still holds it
+
+A log restored from an older copy, or rebuilt, lost days that are in the nodes'
+rows alone. The node a day belongs to may be gone, or its event log may no longer
+reach the day, and a node that adopts a peer's snapshot replaces its rows with
+that peer's. So a node keeps, in its own file, the records of ANY node's days that
+its rows hold and the log lost, before a record of the new generation or a
+snapshot can replace them, and publishes them again. It derives nothing: it repeats
+what was on the log.
+
+Two nodes can now write one object, so **every publish is arbitrated**: it is
+conditional on the object's last record on the log, and its content is the join
+with what that record holds, so neither writer takes the other's figures away
+whichever comes first. The condition is read off the log each time and never taken
+from a row's version, which is a position in a number space a restored log counts
+through again. The alternative, carrying the days into the adopted snapshot, leaves
+them on one node: two nodes would answer differently for one day, and that node's
+disk would be the only copy.
+
+## Amendment: the node in a subject is one life of its file
+
+A join takes the larger of every figure, which is right only while the node's event
+log holds every row the fleet's record counted. A file restored from a backup, or
+started empty, does not: its new rows, added to the days it published before, counted
+for nothing until they passed what it had lost. A file under another node id had the
+opposite fault: its old rows were published a second time under the new id.
+
+So the node a subject names is one **life** of the node's file: the node's id and a
+random part, which no node id can spell. A row counts in the life it was written in, for
+good, and the reader's sum over nodes is a sum over lives without knowing it. A life too
+many costs a second row for a day and moves no total, so every doubt begins one.
+
+A life goes on only where the file proves it is the one that ran last: a random number,
+new at each start and after each copy of the file, stands in it and beside it, where no
+backup takes it. Anything else, another node id included, begins a life at that very
+start. A whole volume put back brings both numbers, so the log is asked as well: a node
+whose newest record carries a higher **edition** than its file, which raises its own on
+disk before every publish, or whose newest record can no longer be read, begins one too.
+That answer comes after rows are written, so a row says which START wrote it. A copy
+settles the starts it holds, because the file and what the copy becomes cannot ask each
+other.
+
+Which rows a life has is asked of the rows, never of a clock: one start days off counted
+days twice, for good, since a join never lowers a figure.
+
+The alternatives each lose one end. Leaving a day whole to the old life hides what the
+node does in it since; cutting the days at an instant cannot place a charge, which counts
+by the day it names; giving every start a life of its own needs no proof and no check, but
+splits the day at each ordinary restart; and adding the new rows to the fleet's figures needs to know which
+of them the record already counted, which is what the lost rows would have said.

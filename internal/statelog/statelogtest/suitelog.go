@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -93,6 +94,24 @@ func (l *suiteLog) LastSeq(_ context.Context, subject string) (uint64, bool, err
 	defer l.mu.Unlock()
 	seq := l.lastOn(subject)
 	return seq, seq > 0, nil
+}
+
+// Next is the first surviving sequence at or after from on a subject filter matches.
+func (l *suiteLog) Next(_ context.Context, filter string, from uint64) (uint64, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for seq := max(l.first, from, 1); seq <= uint64(len(l.records)); seq++ {
+		if server.SubjectMatchesFilter(l.records[seq-1].subject, filter) {
+			return seq, true, nil
+		}
+	}
+	return 0, false, nil
+}
+
+// Span is the stream these cases key their rows to, and Bounds.
+func (l *suiteLog) Span(ctx context.Context) (time.Time, uint64, uint64, error) {
+	first, last, err := l.Bounds(ctx)
+	return l.storedAt(0), first, last, err
 }
 
 // At is the record at seq: a resolution reads it to learn who wrote a record

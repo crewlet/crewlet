@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -13,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/recordseal"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -27,7 +29,7 @@ func TestAnOrderReachesTheNodeItIsFor(t *testing.T) {
 		f := newToldFleet()
 		a, b := f.started(t, "node-a", nil), f.started(t, "node-b", nil)
 		for _, order := range []NodeOrder{drain,
-			{Op: NodeRestart, Mode: statelog.ModeMaintenance, By: ada},
+			{Op: NodeRestart, Mode: statelog.ModeMaintenance, By: ada}, stop,
 			{Op: NodeRestart, Mode: statelog.ModeSeal, Now: true, By: ada}} {
 			entry, err := b.FleetNodes().Order(t.Context(), "node-a", order)
 			if err != nil {
@@ -39,37 +41,116 @@ func TestAnOrderReachesTheNodeItIsFor(t *testing.T) {
 				entry.Reason != on.Reason || entry.Overdue {
 				t.Errorf("%+v was answered %+v, and the record says %+v", order, entry, on)
 			}
+			if stays, _ := f.goes("node-a"); (stays != nil) != (order.Op == NodeStop) {
+				t.Errorf("%+v is carried out as a stop by %+v", order, stays)
+			}
 		}
-		if !a.orders.restart.is() || !a.orders.hurry.is() || b.ShuttingDown() || b.orders.restart.is() {
+		if !a.orders.down.is() || !a.orders.hurry.is() || b.ShuttingDown() || b.orders.down.is() {
 			t.Errorf("node-a is to restart: %v, without waiting: %v; and node-b goes: %v",
-				a.orders.restart.is(), a.orders.hurry.is(), b.ShuttingDown() || b.orders.restart.is())
+				a.orders.down.is(), a.orders.hurry.is(), b.ShuttingDown() || b.orders.down.is())
 		}
 	})
 }
 
-// A NODE THAT NOTHING ANSWERS FOR IS SAID TO BE THAT, rather than asked and waited for: one nobody
-// has, one that is gone and hasn't come back, and one whose engine failed with nothing beside
-// it, of which that is said, since what runs it starts it again.
+// A NODE THAT CRASHED AND IS BACK AT ONCE IS THE PROCESS THAT IS BACK: that takes its orders, while
+// the lease of the one that was killed still stands, and is on the record until that has lapsed and
+// it holds the node's presence itself. Then another may go.
 //
-// Mutation: ask whatever process the record names, or say no more of the last than of the first.
-func TestANodeNothingRunsIsNotAsked(t *testing.T) {
+// Mutation: pass an order to whoever the lease names; take the node off the record as its start
+// ends, or a beat after it has its presence.
+func TestANodeThatCrashedIsTheProcessThatIsBack(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newToldFleet()
 		b := f.started(t, "node-b", nil)
+		dead, _, err := f.leases.TryAcquire(t.Context(), coord.NodeResource("node-a"),
+			coord.AcquireOptions{Owner: "node-a:1", TTL: awayTTL})
+		if err != nil || dead == nil {
+			t.Fatalf("the presence of the process that dies: %v (%v)", dead, err)
+		}
+		time.Sleep(time.Second)
+		a := f.node(t, "node-a", "2", nil)
+		a.takeOrders(t.Context())
+		waits := func() bool {
+			entry, away := f.says(t, "node-a")
+			return away && entry.State == coord.AwayJoining && entry.Boot == "node-a:2"
+		}
+		if !waits() || a.HoldsPresence() {
+			t.Fatalf("it holds its presence: %v, or isn't on the record as joining", a.HoldsPresence())
+		}
+		if _, err := b.FleetNodes().Order(t.Context(), "node-a", start); !errors.Is(err, ErrNodeRunning) {
+			t.Errorf("a start of it is answered %v, want the one that is back to say that it runs", err)
+		}
+		if _, err := b.orderSelf(t.Context(), restart, "node-b"); err == nil {
+			t.Error("another node goes while it waits for its presence")
+		}
+		for synctest.Wait(); !a.HoldsPresence(); synctest.Wait() {
+			if !waits() {
+				t.Fatal("it is off the record without its presence")
+			}
+			time.Sleep(time.Second)
+		}
+		if waits() {
+			t.Error("it holds its presence, and is on the record still")
+		}
+		mustTake(t, b, restart)
+	})
+}
+
+// A NODE THAT NOTHING ANSWERS FOR IS SAID TO BE THAT, rather than asked and waited for: one nobody
+// has, one that is down for a restart, and one whose engine failed with nothing beside it, of
+// which that is said, since what runs it starts it again. One that restarts starts already.
+//
+// SO IS ONE THAT WAS STOPPED, whose engine has only just ended, or that nothing answers for any
+// longer: that one is started at its machine. A stop of either is what it does.
+//
+// Mutation: ask whatever process the record names, or say no more of the others than of the first;
+// refuse a start of one that restarts, or take one in a mode it doesn't start in; have whoever stops
+// a stopped node wait for an answer.
+func TestANodeNothingRunsIsNotAsked(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
 		gone := ordered("node-a", "1", coord.AwayRestart)
 		gone.State, gone.Until = coord.AwayGone, clockHere().DeadlineIn(returnWithin)
 		failed := gone
 		failed.Node, failed.Boot = "node-c", "node-c:1"
 		failed.Failed = &coord.NodeFailure{Error: "no such key", Tries: 1, Since: failed.Since}
-		if _, landed, err := f.record.SetNodesAway(t.Context(), coord.NodesAway{Nodes: []coord.NodeAway{gone, failed}}); err != nil || !landed {
+		ended, unanswered := isDown(isStopped("node-d"), clockHere().DeadlineIn(awayTTL)), isStopped("node-e")
+		unanswered.Until = clockHere().DeadlineIn(-time.Hour)
+		if _, landed, err := f.record.SetNodesAway(t.Context(), coord.NodesAway{Nodes: []coord.NodeAway{gone, failed, ended, unanswered}}); err != nil || !landed {
 			t.Fatal(landed, err)
 		}
-		for _, node := range []string{"node-a", "node-c", "node-z"} {
-			_, err := b.FleetNodes().Order(t.Context(), node, restart)
-			if says := strings.Contains(fmt.Sprint(err), "the engine of node-c failed"); !errors.Is(err, ErrNodeNotRunning) ||
-				says != (node == "node-c") {
-				t.Errorf("%s: %v, want it said not to run, and why where that is known", node, err)
+		b := f.started(t, "node-b", nil)
+		inSeal := NodeOrder{Op: NodeStart, Mode: statelog.ModeSeal, By: ada}
+		for _, tc := range []struct {
+			node string
+			NodeOrder
+			says string
+		}{
+			{"node-a", restart, "node-a restarts, and is down now"}, {"node-a", inSeal, "node-a restarts, and is down now"},
+			{"node-c", restart, "the engine of node-c failed"}, {"node-c", start, "the engine of node-c failed"},
+			{"node-z", restart, "isn't running: node-z"}, {"node-z", start, "isn't running: node-z"},
+			{"node-z", stop, "isn't running: node-z"}, {"node-a", stop, "node-a restarts, and is down now"},
+			{"node-e", start, "node-e is stopped, and nothing there answers any longer: start its service, or its machine"},
+			{"node-e", drain, "node-e is stopped"},
+		} {
+			_, err := b.FleetNodes().Order(t.Context(), tc.node, tc.NodeOrder)
+			if !errors.Is(err, ErrNodeNotRunning) || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("a %s of %s: %v, want it said not to run, and %q", tc.Op, tc.node, err, tc.says)
+			}
+		}
+		if entry, err := b.FleetNodes().Order(t.Context(), "node-a", start); err != nil || entry.State != coord.AwayGone ||
+			entry.By != gone.By || entry.Overdue {
+			t.Errorf("a start of a node that restarts is answered %+v (%v), want the restart it is down for", entry, err)
+		}
+		if _, err := b.FleetNodes().Order(t.Context(), "node-d", start); !errors.Is(err, ErrNodeStopping) {
+			t.Errorf("a start of a node whose engine has only just ended is answered %v, want that it is stopping", err)
+		}
+		for _, node := range []coord.NodeAway{ended, unanswered} {
+			if entry, err := b.FleetNodes().Order(t.Context(), node.Node, stop); err != nil ||
+				entry != awayNode(node, clockHere()) {
+				t.Errorf("a stop of %s, which is stopped, is answered %+v (%v), want what it is", node.Node, entry, err)
 			}
 		}
 	})
@@ -78,7 +159,7 @@ func TestANodeNothingRunsIsNotAsked(t *testing.T) {
 // EVERY REFUSAL REACHES THE ONE WHO ASKED AS IT WAS MADE, whichever node made it: a
 // surface tells a node to wait for from one to force by what the error is.
 //
-// Mutation: drop a code from the table, or a refusal's facts from the reply.
+// Mutation: drop a code from the table, or a refusal's facts from the reply; say one twice.
 func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 	t.Parallel()
 	crossed := func(err error) error {
@@ -95,11 +176,15 @@ func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 		_, out := read.result()
 		return out
 	}
-	for _, refusal := range []error{ErrInvalidNodeOrder, ErrNodeStarting, ErrNodeRestarting, ErrNodeStopping,
-		ErrNodeUndecided, ErrNodeRestarted, ErrNodeNotAsked} {
+	for _, refusal := range []error{ErrInvalidNodeOrder, ErrNodeStarting, ErrNodeRestarting, ErrNodeRunning,
+		ErrNodeDrained, ErrNodeStopping, ErrNodeStopped, ErrNodeKeptRunning, ErrNodeUndecided, ErrNodeRestarted,
+		ErrNodeNotAsked} {
 		if got := crossed(fmt.Errorf("%w: and why", refusal)); !errors.Is(got, refusal) {
 			t.Errorf("%v crossed as %v", refusal, got)
 		}
+	}
+	if got, want := crossed(ErrNodeRunning).Error(), ErrNodeRunning.Error()+" (node-a)"; got != want {
+		t.Errorf("a refusal with nothing to add crossed as %q, want %q", got, want)
 	}
 	away := ordered("node-b", "1", coord.AwayRestart)
 	if got, is := errors.AsType[*OthersAway](crossed(&OthersAway{Nodes: []coord.NodeAway{away}})); !is ||
@@ -107,9 +192,13 @@ func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 		t.Errorf("the nodes away crossed as %v", got)
 	}
 	needs := &BrokerNeedsNode{Node: "node-a", Down: []string{"node-c"}, Behind: []string{"node-b"}, Streams: 2,
-		Moving: 3, Short: []string{"node-d"}, ShortStreams: 4, Unanswered: 1}
-	if got, is := errors.AsType[*BrokerNeedsNode](crossed(needs)); !is || got.Error() != needs.Error() {
-		t.Errorf("what the broker needs crossed as %v, want %v", got, needs)
+		Moving: 3, Short: []string{"node-d"}, ShortStreams: 4, Unanswered: 1, FewMembers: true, FewCopies: 5}
+	if got, is := errors.AsType[*BrokerNeedsNode](crossed(needs)); !is || !reflect.DeepEqual(got, needs) {
+		t.Errorf("what the broker needs crossed as %+v, want %+v", got, needs)
+	}
+	roles := &RolesNeedNode{Node: "node-a", Roles: []placement.NodeRole{placement.RoleData, placement.RoleSeats}}
+	if got, is := errors.AsType[*RolesNeedNode](crossed(roles)); !is || !reflect.DeepEqual(got, roles) {
+		t.Errorf("what the company needs crossed as %+v, want %+v", got, roles)
 	}
 	fails := &WouldNotStart{Node: "node-a", Reason: "no such key", Installed: "v9.9.9"}
 	if got, is := errors.AsType[*WouldNotStart](crossed(fails)); !is || *got != *fails {
@@ -142,8 +231,8 @@ func TestAnOrderReplayedAfterTheNodeRestartedDoesNothing(t *testing.T) {
 		again := f.node(t, "node-a", "2", nil)
 		again.takeOrders(t.Context())
 		reply := rawNodeReply(t, b.backends.Queue, "node-a", sent.payloads()[0])
-		if reply.Code != nodeCodeAnotherProcess || again.orders.restart.is() || again.ShuttingDown() {
-			t.Errorf("the replay was answered %+v and the node goes: %v", reply, again.orders.restart.is())
+		if reply.Code != nodeCodeAnotherProcess || again.orders.down.is() || again.ShuttingDown() {
+			t.Errorf("the replay was answered %+v and the node goes: %v", reply, again.orders.down.is())
 		}
 	})
 }
@@ -193,7 +282,7 @@ func TestAnOrderTheFleetDidNotSignDoesNothing(t *testing.T) {
 		if _, err := b.FleetNodes().Order(t.Context(), "node-a", restart); err == nil {
 			t.Error("an order under another key was taken")
 		}
-		if a.orders.restart.is() || a.ShuttingDown() {
+		if a.orders.down.is() || a.ShuttingDown() {
 			t.Error("the node goes")
 		}
 	})

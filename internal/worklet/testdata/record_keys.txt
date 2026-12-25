@@ -81,10 +81,25 @@ op tombstone
 op trimmed
 op turn
 op watch
+statelog.CarriedEviction.at
+statelog.CarriedEviction.by
+statelog.CarriedEviction.lost
+statelog.CarriedEviction.node
+statelog.CarriedEviction.older
+statelog.DecidedGates.back
+statelog.DecidedGates.evicted
+statelog.DecidedGates.since
+statelog.DecidedGates.through
 statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+statelog.PeerStands.generation
+statelog.PeerStands.opener_seq
+statelog.PeerStands.opener_stored_at
+statelog.PeerStands.seq
+statelog.PeerStands.stored_at
+statelog.PeerStands.stream_created_at
 struct.reason
 types.WorkingFor.apps
 types.WorkingFor.kind
@@ -191,6 +206,7 @@ worklet.Eviction.evicted_at
 worklet.Eviction.evicted_by
 worklet.Eviction.node_id
 worklet.Eviction.readmitted
+worklet.Eviction.stands
 worklet.Eviction.version
 worklet.Favorite.id
 worklet.Favorite.kind

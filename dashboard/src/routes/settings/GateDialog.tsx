@@ -558,12 +558,23 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
     // triangle for `warning`, and this outcome is not a fault — it is a
     // record already on the log that this node has not reached yet, so the
     // glyph that says "wait" is the honest one.
+    //
+    // A PENDING LOG WITH A HINT WAITS FOR WHAT THE HINT SAYS and never finishes by itself.
+    const waiting = pending.filter((d) => d.hint);
+    const applying = pending.filter((d) => !d.hint);
+    const named = (logs: typeof pending) => logs.map((d) => d.domain).join(" and ");
     summary = (
       <Callout variant="warning" role="status">
         <span className="col" style={{ gap: 6 }}>
           <span>
-            <strong>Recorded on every log, still applying here</strong> on{" "}
-            {pending.map((d) => d.domain).join(" and ")}.
+            <strong>
+              {waiting.length > 0
+                ? "Recorded on every log, waiting for you here"
+                : "Recorded on every log, still applying here"}
+            </strong>{" "}
+            on {named(waiting.length > 0 ? waiting : applying)}.
+            {waiting.length > 0 && " Each says below what it waits for."}
+            {waiting.length > 0 && applying.length > 0 && ` Still applying on ${named(applying)}.`}
           </span>
           <span className="t-caption">Don’t retry.</span>
         </span>
@@ -607,7 +618,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
               <InlineCode>{d.domain}</InlineCode>
               <DomainAnswer d={d} />
             </span>
-            {!holds(d) && d.hint && <span className="t-caption">{d.hint}</span>}
+            {d.hint && <span className="t-caption">{d.hint}</span>}
             {!holds(d) &&
               (d.actions ?? []).map((a) => (
                 <span key={a} className="t-caption">
@@ -710,7 +721,7 @@ function actionWords(
       // a lease nor a position says anything about.
       switch (code) {
         case "eviction_refused":
-          return "Wait until it stops showing live, then evict again.";
+          return "Wait until it shows as not live, then evict again.";
         case "readmission_refused":
           return "Wait for it to catch up, then readmit it.";
         case "not_publishing":

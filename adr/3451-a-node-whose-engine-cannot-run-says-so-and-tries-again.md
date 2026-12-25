@@ -13,6 +13,8 @@
   - `cmd/crewlet.TestANodeThatLosesItsBrokerForGoodSaysWhyAndComesBack`
   - `cmd/crewlet.TestWhatStandsInForAnEngineNeedsNoDisk`
   - `internal/engineparent.TestANodeToldToRestartWhileItWaitsDoesAtOnce`
+  - `internal/api.TestAFailedNodesPageIsForItsOwnAdmins`
+  - `internal/api.TestAPersonPutsAFailedNodeRightOnItsOwnPage`
 - **Measured:** a release build on linux/amd64. An engine that couldn't start was answered for 116 ms after its node was started. The caretaker of a node on its own holds 9.3 MiB of anonymous memory.
 - **Tag-status:** unreleased
 
@@ -22,7 +24,7 @@ An engine that ends with an error tells its parent
 ([ADR-3385](3385-a-nodes-engine-runs-below-a-small-parent-process.md)) why. On
 a node that has run before, the parent starts another after 10 seconds, then
 twice as long each time up to 5 minutes, for as long as it is left running. It
-starts one at once when somebody has the node restarted
+starts one at once when somebody says so
 ([ADR-3487](3487-a-node-whose-engine-cannot-run-tells-the-fleet-itself.md)).
 
 Until the next one, a caretaker answers at the node's addresses: a second small
@@ -32,6 +34,12 @@ failed and when it is tried again. Why it failed it tells only a token of the
 node's own that holds `admin`, since no engine runs to say who anybody else is.
 It tells the rest of the fleet as well, over the fleet's broker
 ([ADR-3487](3487-a-node-whose-engine-cannot-run-tells-the-fleet-itself.md)).
+
+A browser gets a page there, and the page takes such a token too: its holder reads
+why, and has the next engine started. So a node with no other beside it is put right
+without a shell. The page alone holds the token, for as long as it is open. A session
+would be a row of the estate, which nothing here can open, and another process answers
+after every try.
 
 A node that has never run ends at its first error, where somebody is watching.
 An engine that dies without a word ends its node, as ADR-3385 has it.
@@ -71,4 +79,4 @@ what it waited for is back.
 
 ## What this does not decide
 
-How a person stops such a node.
+How a person has such a node stay down ([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).

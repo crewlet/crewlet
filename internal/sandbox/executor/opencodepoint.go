@@ -21,12 +21,22 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// openCodePointWait bounds the read of a box's OpenCode point: two standalone
-// servers started (model.list and config.get, each 0.5 to 1.3 s on two loaded
-// cores, measured on the four releases of [openCodeCountReleases]) and a login
-// imported first, on [openCodeListenWait]'s ground, the room a contended box
-// needs. Past it the point is unread and the continuation told as a summary.
+// openCodePointWait bounds the read of a box's OpenCode point, in the box as well
+// ([sandbox.BoundedInBox]), so no server of it stands beside the run on the same
+// database: a login imported, a server started and settled, and two answers, 0.5
+// to 1.3 s each on two loaded cores (measured), on [openCodeListenWait]'s ground,
+// the room a contended box needs. Past it the point is unread and the
+// continuation told as a summary.
 const openCodePointWait = openCodeListenWait
+
+// openCodeSettleWait bounds the wait for the read's server to listen and to have
+// started its plugins, its last question held to what is left of it. THIRTY
+// SECONDS: with both answers at their bound ([openCodeCallWait]) and the server's
+// stop at its own ([sandbox.JobStopGrace]) that leaves five of
+// [openCodePointWait] for the login's import and the release, which past them
+// cost the read, never the run. Twenty left 4 of 8 reads of 2.3.2 unread beside
+// six busy loops on two cores (measured); an idle box's whole read is 5 to 9 s.
+const openCodeSettleWait = 30 * time.Second
 
 // pointAnswerBytes bounds each answer a read of a box's point keeps: OpenCode
 // lists the models of the providers whose credentials the box holds, 7 to 97 KiB
@@ -55,6 +65,14 @@ const (
 func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 	ask sandbox.PointAsk) (sandbox.BoxPoint, error) {
 
+	return openCodePointWithin(ctx, box, ask, openCodePointWait)
+}
+
+// openCodePointWithin is [OpenCode.readBoxPoint], the read ending in the box at
+// wait.
+func openCodePointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.PointAsk,
+	wait time.Duration) (sandbox.BoxPoint, error) {
+
 	if provider, _ := sandbox.ModelProvider(ask.Model); provider == "" {
 		return pointMarked(sandbox.PointNoModel, fmt.Sprintf("the launch's model %q names no provider",
 			ask.Model)), nil
@@ -76,7 +94,8 @@ func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 			return sandbox.BoxPoint{}, err
 		}
 	}
-	res, err := box.Exec(ctx, shellword.Login(openCodePointScript(paths, dir, version)),
+	script := openCodePointScript(paths, dir, version, openCodePointTimes())
+	res, err := box.Exec(ctx, sandbox.BoundedInBox(shellword.Login(script), wait),
 		sandbox.ExecOptions{Env: env, TimeoutSec: openCodePointWait.Seconds()})
 	defer clearPointAnswers(ctx, box, dir)
 	if err != nil {
@@ -110,25 +129,53 @@ func (OpenCode) readBoxPoint(ctx context.Context, box sandbox.Sandbox,
 // openCodePointScript is the one exec the read runs ([Runner.ReadBoxPoint]):
 // the login imported where the box holds one, the release read by version
 // ([releaseAsk]) where the launch has none, model.list and config.get each
-// answered into a file (the exec's stdout carries the read's own lines, and
-// each answer is read back apart, held to its bound), the plugin folders
-// listed. Every line it prints is the read's: `status`, `dir`, `plugin`, and `end`
-// last, after which a login profile may print as the shell ends.
-func openCodePointScript(paths Paths, dir, version string) string {
+// answered into a file, the plugin folders listed. Every line it prints is the
+// read's: `status`, `dir`, `plugin`, and `end` last, after which a login
+// profile may print as the shell ends.
+//
+// ONE SERVER, ASKED ONCE ITS PLUGINS HAVE STARTED: they list a provider's
+// models, and 2.6.7's model.list does not wait for them. plugin.list names none
+// until all have started, which OpenCode's own `models` command waits for too.
+// `--standalone` starts a server a call, so no wait there holds.
+func openCodePointScript(paths Paths, dir, version string, times openCodeTimes) string {
 	q := shellword.Quote
 	doc := q(paths.CredentialDocument())
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	line(`PATH=%s:"$PATH"; export PATH; unset OPENCODE_CONFIG_CONTENT`, q(paths.BinDir()))
+	line(`PATH=%s:"$PATH"; export PATH; unset OPENCODE_CONFIG_CONTENT OPENCODE_PASSWORD OPENCODE_SERVER_PASSWORD endasked`,
+		q(paths.BinDir()))
 	b.WriteString(openCodeOwnData(paths))
+	b.WriteString(endFunction(times.stop))
+	b.WriteString(openCodeBounded(paths, times))
 	line(`d=%s; ( %s ) && mkdir -p "$d" || exit 70`, q(dir), clearLaunchFiles(paths.WorkDir(), dir))
 	line(`if [ -s %s ]; then opencode auth import --standalone < %s > /dev/null 2>&1; echo "status import $?"; fi`,
 		doc, doc)
 	if version != "" {
 		line(`%s > "$d/version" 2> /dev/null; echo "status version $?"`, version)
 	}
-	line(`opencode api --standalone model.list < /dev/null > "$d/models" 2> /dev/null; echo "status models $?"`)
-	line(`opencode api --standalone config.get < /dev/null > "$d/config" 2> /dev/null; echo "status config $?"`)
+	const srv = `"$d/server"`
+	line(`url= settled=1; from=$(%s)`, times.clock)
+	line(`opencode serve --hostname 127.0.0.1 --port 0 < /dev/null > %s 2>&1 &`, srv)
+	line(`spid=$!; trap 'unbound; end "$spid"' EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP`)
+	line(`while kill -0 "$spid" 2> /dev/null; do`)
+	line(`  crewlet_since from; [ "$ce" -lt %d ] || break`, secs(times.listen))
+	line(`  if [ -n "$url" ]; then`)
+	line(`    cl=$((%d - ce)); [ "$cl" -le %d ] || cl=%[2]d`, secs(times.listen), secs(times.call))
+	line(`    bounded point "$cl" - opencode api --server "$url" plugin.list > "$d/started" 2> /dev/null && ` +
+		`case "$(tr -d '[:space:]' < "$d/started")" in *'"data":['[!]]*) settled=0; break;; esac`)
+	line(`  elif %s; then`, openCodeListens(srv))
+	line(`    %s; continue`, openCodeAddress(srv))
+	line(`  fi`)
+	line(`  sleep 0.1`)
+	line(`done`)
+	line(`echo "status plugins $settled"`)
+	line(`if [ "$settled" = 0 ]; then`)
+	for _, ask := range []struct{ operation, name string }{{"model.list", "models"}, {"config.get", "config"}} {
+		line(`  bounded point %d - opencode api --server "$url" %s > "$d/%s" 2> /dev/null; echo "status %s $?"`,
+			secs(times.call), ask.operation, ask.name, ask.name)
+	}
+	line(`fi`)
+	line(`end "$spid"; spid=`)
 	line(`c=${XDG_CONFIG_HOME:-$HOME/.config}/opencode`)
 	line(`for g in "$c" ${OPENCODE_CONFIG_DIR:+"$OPENCODE_CONFIG_DIR"}; do echo "dir $g"; ` +
 		`for p in "$g"/plugins/* "$g"/plugin/*; do [ -e "$p" ] && echo "plugin $p"; done; done`)
@@ -137,6 +184,13 @@ func openCodePointScript(paths Paths, dir, version string) string {
 		`[ "$w" = / ] && break; w=$(dirname "$w"); done`)
 	line(`echo end; exit 0`)
 	return b.String()
+}
+
+// openCodePointTimes is the waits the read's script runs at ([openCodeTimes]).
+func openCodePointTimes() openCodeTimes {
+	times := openCodeRunTimes()
+	times.listen = openCodeSettleWait
+	return times
 }
 
 // pointAnswer is the answer a read of a box's point left at file, held to
@@ -184,18 +238,16 @@ func pointMarked(mark sandbox.PointMark, why string) sandbox.BoxPoint {
 	return sandbox.BoxPoint{Mark: mark, Why: redact.Secrets(why)}
 }
 
-// releaseMarked is no point where release is outside the set this build read
-// or is not writer's, the release that wrote the session: a set, never a
-// range, and a pair only where it is one release ([openCodeCountRead]).
+// releaseMarked is no point where release is none this build reads, or one that
+// does not continue writer's session ([OpenCode.releases]).
 func releaseMarked(release, writer string) (sandbox.BoxPoint, bool) {
 	release, writer = strings.TrimSpace(release), strings.TrimSpace(writer)
-	switch {
-	case !openCodeCountRead(release):
-		return pointMarked(sandbox.PointRelease, fmt.Sprintf("the box runs OpenCode %q, outside the releases "+
-			"whose point this build reads", release)), true
-	case release != writer:
-		return pointMarked(sandbox.PointPair, fmt.Sprintf("the box runs OpenCode %s and the session was "+
-			"written by %q: no pair of differing releases has been measured", release, writer)), true
+	rule := OpenCode{}.releases()
+	if ok, why := rule.inPlace(release); !ok {
+		return pointMarked(sandbox.PointRelease, why), true
+	}
+	if ok, why := rule.continues(release, writer); !ok {
+		return pointMarked(sandbox.PointPair, why), true
 	}
 	return sandbox.BoxPoint{}, false
 }
@@ -374,9 +426,10 @@ func readPointListing(text string) (pointListing, error) {
 }
 
 // failed is why a step of the read failed, "" where none did: the login
-// refused, or the release, the catalog or the documents not answered.
+// refused, the release not answered, the plugins not started in time, or the
+// catalog or the documents not answered.
 func (l pointListing) failed() string {
-	for _, step := range []string{"import", "version", "models", "config"} {
+	for _, step := range []string{"import", "version", "plugins", "models", "config"} {
 		if code, ok := l.statuses[step]; ok && code != 0 {
 			return fmt.Sprintf("the box's OpenCode failed its %s with exit %d", step, code)
 		}

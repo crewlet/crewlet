@@ -132,6 +132,9 @@ const (
 	// quota of its boxes' namespace.
 	ruleRoom  routeRule = "room"
 	ruleQuota routeRule = "quota"
+	// The box its conversation left, sealed to move, could not be restored yet
+	// ([Engine.waitForSealed]).
+	ruleSealed routeRule = "sealed"
 )
 
 // routeRules is the closed set.
@@ -140,7 +143,7 @@ var routeRules = []routeRule{ruleConversation, ruleWorkItem, ruleRead, ruleWrote
 	ruleRun, rulePaused, ruleClosed, ruleSpent, ruleTooLarge,
 	ruleIntakeNow, ruleIntakeFinishFirst, ruleIntakeSaveUsage, ruleIntakeSameWork, ruleIntakeFailed, ruleIntakeDue,
 	ruleIntakeSpent,
-	ruleRoom, ruleQuota}
+	ruleRoom, ruleQuota, ruleSealed}
 
 // Valid reports whether r is one of [routeRules].
 func (r routeRule) Valid() bool { return slices.Contains(routeRules, r) }
@@ -278,14 +281,16 @@ type routed struct {
 // records its calls created or wrote ([wroteAbout]), the conversations it read a
 // message of ([runSteers.served]), which its turn works as its own, the commits an
 // event named that its box made ([Engine.findMaker]), the conversations its
-// seat gave it, and those it handed a message of back ([runSteers.given]), and the
-// events another run of the seat gave it as it ended ([Engine.addHandedOver]).
+// seat gave it, and those it handed a message of back ([runSteers.given]), the
+// events another run of the seat gave it as it ended, and returned, those a run of the
+// seat gave back at all ([Engine.addHandedOver]).
 type runWork struct {
 	wrote           []types.WrittenRecord
 	served          []string
 	made            []string
 	given, gaveBack []string
 	handed          []string
+	returned        []string
 }
 
 // routeOf is the runs of runs wake ev, from o, is for, in their order, or why
@@ -376,6 +381,8 @@ func happeningOf(ev *events.Event) *types.NotificationEvent {
 // IT IS COMES BEFORE WHICH RUN IS OLDER, or a reply written to one run would go to
 // another that once wrote there. For a comment about none, it is the one a lead's
 // message to the seat is for ([addressesSeat], [leadRun], lead asked of that run).
+// NEVER ONE A RUN GAVE BACK: that rule takes a run for the one its writer meant, and
+// the run they meant has had it. Matched again, it would join every later run in turn.
 func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, capped bool,
 	work map[string]runWork, lead func(sandbox.PendingRun) bool) []routed {
 
@@ -396,7 +403,7 @@ func aboutRuns(runs []sandbox.PendingRun, ev *events.Event, o wakeOrigin, capped
 	if len(out) > 0 || !comments(ev) || !addressesSeat(ev) {
 		return out
 	}
-	if run, ok := leadRun(runs, o); ok && lead(run) {
+	if run, ok := leadRun(runs, o); ok && !slices.Contains(work[run.TurnID].returned, ev.ID.String()) && lead(run) {
 		return []routed{{run, ruleLead}}
 	}
 	return nil
@@ -1105,7 +1112,7 @@ func (e *Engine) routeRuns(ctx context.Context, handle, subject, group string, m
 		return nil
 	}
 	if err := e.addHandedOver(ctx, handle, listed, mail, work); err != nil {
-		log.DebugContext(ctx, "seat_router_handed_over_unread", "seat", handle, "error", err.Error())
+		log.DebugContext(ctx, "seat_router_given_back_unread", "seat", handle, "error", err.Error())
 		return nil
 	}
 	memo.addGiven(work)

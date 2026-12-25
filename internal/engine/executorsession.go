@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -60,17 +61,23 @@ type executorLogWrites interface {
 // sandbox's words: the sandbox links no state log (its dependency gate), so the
 // author, the operation a record's place derives and the reading of the log's
 // three-valued answer are the engine's, here.
-type executorRecords struct{ log executorLogWrites }
+//
+// AN END THE LOG REFUSES OUTRIGHT IS COUNTED HERE (`records_malformed`), the one
+// place that reads the refusal as final: nothing asks for it again.
+type executorRecords struct {
+	log     executorLogWrites
+	metrics *metrics.Recorder
+}
 
 var _ sandbox.SessionWrites = executorRecords{}
 
 // executorRecordsOf is the sandbox's writes over the router's, or nil on an
 // engine built without them, whose runtime then records nothing.
-func executorRecordsOf(log executorLogWrites) sandbox.SessionWrites {
+func executorRecordsOf(log executorLogWrites, recorder *metrics.Recorder) sandbox.SessionWrites {
 	if log == nil {
 		return nil
 	}
-	return executorRecords{log: log}
+	return executorRecords{log: log, metrics: recorder}
 }
 
 // sandboxAuthor is who every executor record the sandbox runtime makes names:
@@ -191,6 +198,8 @@ func (r executorRecords) End(ctx context.Context, e sandbox.EndRecord) (sandbox.
 	case errors.Is(err, executordomain.ErrTurnEnded):
 		return sandbox.LogLanded, nil
 	case errors.Is(err, executordomain.ErrInvalid):
+		r.metrics.Add(metrics.StatelogRecordsMalformed, 1, metrics.Attrs{
+			"domain": executordomain.Domain{}.Name(), "operation": string(executordomain.OpEnd)})
 		return sandbox.LogRefused, err
 	}
 	return sandbox.LogUnsettled, unsettledRecord(res.Outcome, err)
@@ -423,7 +432,7 @@ func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, err
 		return read, "the position register could not be read", err
 	}
 	read.stamps, read.retired = nodes.CaptureStamps, nodes.Retirements
-	tombs, _ := logTombstones(room, e.backends.Store, executordomain.Domain{}, 0)
+	tombs, _ := logTombstones(room, e.backends.Store, executordomain.Domain{}, e.runningOf(executordomain.Domain{}), 0)
 	// THE LOG'S CLOCK AGES ITS TOMBSTONES (ADR-0210); unread, it uncounts
 	// nobody, the side that holds a writer back.
 	var clock coord.LogReading

@@ -162,6 +162,12 @@ type Config struct {
 	// is the node's own durable id, not something generated at boot.
 	ServerName string
 
+	// Process is the engine process this member runs in (internal/incarnation),
+	// which its server names in every answer to the other members
+	// ([Queue.OthersLack]): ServerName outlives it. Embedded only, and empty for
+	// one that runs in no node's engine.
+	Process string
+
 	// Replicas is the stream replica count. 1 for solo; 3 for a fleet,
 	// where it is what makes a publish quorum-durable before Publish
 	// returns.
@@ -403,6 +409,8 @@ type Queue struct {
 	// may not have been handed back yet ([Queue.endPull]).
 	ending queue.Inflight
 
+	// looking counts the mailboxes asking what never arrived ([mostLooks]).
+	looking atomic.Int64
 	// answers is what this client answered and the broker has not confirmed yet.
 	answers answers
 

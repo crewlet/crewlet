@@ -106,7 +106,7 @@ func (Codex) notesHeld(ctx context.Context, box sandbox.Sandbox, session Session
 // summary: on the release its summary was read on, where no count or next
 // request is asked, whose walk of the session's archive reads it instead.
 func (Codex) recordSummary(ask sandbox.MainThreadAsk) bool {
-	return summaryReleaseWhy(ask.Release, codexCarryRelease) == "" && !ask.Count && !ask.Next
+	return codexReads(ask.Release) && !ask.Count && !ask.Next
 }
 
 // codexRunFrom is how many lines of session's rollout came before the box's

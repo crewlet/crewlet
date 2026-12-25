@@ -99,8 +99,8 @@ func holdData(asked uint64) error {
 // all (executorkeep.StoreRebuildDataBytes) sets: limit itself, absolute, and
 // refused while the process already holds more than its base
 // (executorkeep.StoreRebuildBaseBytes). A race build holds the detector's
-// shadow as data, so it is held to what it holds and twice the rest
-// ([raceBuild]).
+// shadow as data, so it is held to what it holds, twice the rest
+// and one arena's shadow ([raceBuild]).
 func dataLimit(limit uint64) (uint64, error) {
 	held, err := heldData()
 	if err != nil {
@@ -116,7 +116,7 @@ func dataLimit(limit uint64) (uint64, error) {
 func dataLimitOf(limit, held uint64, race bool) (uint64, error) {
 	base := uint64(executorkeep.StoreRebuildBaseBytes)
 	if race {
-		return held + storeRebuildRaceFactor*(max(limit, base)-base), nil
+		return held + storeRebuildRaceFactor*(max(limit, base)-base) + storeRebuildRaceStepBytes, nil
 	}
 	if held > base {
 		return 0, fmt.Errorf("it holds %d bytes of data before its limit, past the %d a rebuild's base allows "+

@@ -293,7 +293,7 @@ func (c *Connection) federated(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if out.AccessToken == "" {
-		return "", errors.New("googleauth: STS answered the exchange with no token")
+		return "", fmt.Errorf("googleauth: STS answered the exchange with no token: %w", ErrUnread)
 	}
 	return out.AccessToken, nil
 }
@@ -314,7 +314,8 @@ func (c *Connection) impersonate(
 		return "", time.Time{}, err
 	}
 	if out.AccessToken == "" || out.ExpireTime.IsZero() {
-		return "", time.Time{}, errors.New("googleauth: generateAccessToken answered with no token or expiry")
+		return "", time.Time{}, fmt.Errorf("googleauth: generateAccessToken answered with no token or expiry: %w",
+			ErrUnread)
 	}
 	return out.AccessToken, out.ExpireTime.UTC(), nil
 }
@@ -483,7 +484,7 @@ func (c *Transport) once(ctx context.Context, call Call, out any) error {
 	}
 	payload, err := io.ReadAll(io.LimitReader(res.Body, maxResponse+1))
 	if err != nil {
-		return fmt.Errorf("googleauth: read %s %s: %w", method, PathOf(address), err)
+		return fmt.Errorf("googleauth: read %s %s: %w: %w", method, PathOf(address), ErrUnread, err)
 	}
 	if res.StatusCode >= http.StatusMultipleChoices {
 		api := refusalOf(method, PathOf(address), res, payload)
@@ -508,7 +509,7 @@ func (c *Transport) once(ctx context.Context, call Call, out any) error {
 	}
 	if out != nil && len(bytes.TrimSpace(payload)) > 0 {
 		if err := json.Unmarshal(payload, out); err != nil {
-			return fmt.Errorf("googleauth: decode %s %s: %w", method, PathOf(address), err)
+			return fmt.Errorf("googleauth: decode %s %s: %w: %w", method, PathOf(address), ErrUnread, err)
 		}
 	}
 	return nil

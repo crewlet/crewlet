@@ -9,30 +9,47 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/engineparent"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/version"
 )
 
-// hearsFailure is a parent process, which nobody is where beside is false.
-type hearsFailure struct {
+// hearsEngine is a parent process, which nobody is where beside is false, and all that its engine
+// told it, the last of it with next.
+type hearsEngine struct {
 	beside bool
 	failed []engineparent.Failure
+	again  int
+	stays  []engineparent.Stopped
 	next   []string
 }
 
-func (p *hearsFailure) Beside() bool { return p.beside }
+func (p *hearsEngine) Beside() bool { return p.beside }
 
-func (p *hearsFailure) Failed(f engineparent.Failure, next ...string) error {
+func (p *hearsEngine) Failed(f engineparent.Failure, next ...string) error {
 	p.failed, p.next = append(p.failed, f), next
 	return nil
 }
 
-// AN ENGINE THAT FAILS TELLS ITS PARENT WHY, whether its node ever ran, and what the next
-// one is started with: the import it was told to do included, until that has landed.
+func (p *hearsEngine) Again(next ...string) error {
+	p.again, p.next = p.again+1, next
+	return nil
+}
+
+func (p *hearsEngine) StayDown(by engineparent.Stopped, next ...string) error {
+	p.stays, p.next = append(p.stays, by), next
+	return nil
+}
+
+// AN ENGINE THAT FAILS TELLS ITS PARENT WHY, which one it was to the fleet, whether its node
+// ever ran, and what the next one is started with: the import it was told to do included,
+// until that has landed.
 //
-// Mutation: forget that the node ran before, or leave out an import that never landed.
+// Mutation: forget that the node ran before, or which engine it is; leave out an import that
+// never landed.
 func TestAnEngineThatFailsTellsItsParentWhy(t *testing.T) {
 	t.Parallel()
 	flags, err := parseNodeFlags("run", []string{"a.yaml", "-import-company", "b.yaml"}, t.Output())
@@ -46,28 +63,71 @@ func TestAnEngineThatFailsTellsItsParentWhy(t *testing.T) {
 	}
 	broke := errors.New("the broker didn't answer")
 	for name, tc := range map[string]struct {
-		start        engineStart
+		start        *engineStart
 		started, ran bool
 		next         []string
 	}{
-		"before it read its flags":    {start: engineStart{}},
-		"before it read its file":     {start: engineStart{flags: flags}, next: again},
-		"on a node that never ran":    {start: engineStart{flags: flags, node: nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db")), kept: true}, next: again},
-		"on one that did":             {start: engineStart{flags: flags, node: ranBefore, kept: true}, ran: true, next: again},
-		"once the company was landed": {start: engineStart{flags: flags, node: ranBefore, kept: true, imported: true}, ran: true, next: again[:1]},
-		"once it had started": {start: engineStart{flags: flags, node: ranBefore, kept: true, imported: true, started: true},
+		"before it read its flags":    {start: &engineStart{}},
+		"before it read its file":     {start: &engineStart{flags: flags}, next: again},
+		"on a node that never ran":    {start: &engineStart{flags: flags, node: nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db")), kept: true}, next: again},
+		"on one that did":             {start: &engineStart{flags: flags, node: ranBefore, kept: true, process: "node-a:1"}, ran: true, next: again},
+		"once the company was landed": {start: &engineStart{flags: flags, node: ranBefore, kept: true, imported: true}, ran: true, next: again[:1]},
+		"once it had started": {start: &engineStart{flags: flags, node: ranBefore, kept: true, imported: true, started: true},
 			started: true, ran: true, next: again[:1]},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			parent := &hearsFailure{beside: true}
+			parent := &hearsEngine{beside: true}
 			tc.start.parent = parent
 			tc.start.over(broke, slog.New(slog.DiscardHandler))
-			want := engineparent.Failure{Error: broke.Error(), Version: version.String(), Started: tc.started, Ran: tc.ran}
+			want := engineparent.Failure{Error: broke.Error(), Version: version.String(), Process: tc.start.process,
+				Started: tc.started, Ran: tc.ran}
 			if !slices.Equal(parent.failed, []engineparent.Failure{want}) || !slices.Equal(parent.next, tc.next) {
 				t.Errorf("it told its parent %+v and %q, want %+v and %q", parent.failed, parent.next, want, tc.next)
 			}
 		})
+	}
+}
+
+// AN ENGINE TOLD TO GO DOWN HAS ITS PARENT KNOW WHAT FOLLOWS: the next one at once, or none until
+// somebody has one started. That one is told to import nothing again, as this one landed what it was
+// given. One that is to stay down didn't fail, whatever it ends with, and one that is to come back
+// after all may.
+//
+// Mutation: have a stopped node's engine started again, or a restarted one's not; import the company
+// once more; call a stop a failure, or go on passing over one once a restart took the stop's place.
+func TestAnEngineToldToGoDownSaysWhatFollows(t *testing.T) {
+	t.Parallel()
+	flags, err := parseNodeFlags("run", []string{"a.yaml", "-import-company", "b.yaml"}, t.Output())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada := &engineparent.Stopped{By: "ada", ByKind: iam.ActorHuman, OperatorID: "op-1", Since: time.Unix(1, 0).UTC()}
+	for name, tc := range map[string]struct {
+		told   []*engineparent.Stopped // Each order's, nil for a restart's.
+		again  int
+		stays  []engineparent.Stopped
+		failed int
+	}{
+		"a restart":                 {told: []*engineparent.Stopped{nil}, again: 1, failed: 1},
+		"a stop":                    {told: []*engineparent.Stopped{ada}, stays: []engineparent.Stopped{*ada}},
+		"a restart, then a stop":    {told: []*engineparent.Stopped{nil, ada}, again: 1, stays: []engineparent.Stopped{*ada}},
+		"a stop, then a restart":    {told: []*engineparent.Stopped{ada, nil}, again: 1, stays: []engineparent.Stopped{*ada}, failed: 1},
+		"neither, before it failed": {failed: 1},
+	} {
+		parent := &hearsEngine{beside: true}
+		start := engineStart{parent: parent, flags: flags, kept: true, imported: true, started: true}
+		for _, stays := range tc.told {
+			start.goesDown(stays)
+		}
+		if want := []string{"-config=a.yaml"}; len(tc.told) > 0 && !slices.Equal(parent.next, want) {
+			t.Errorf("%s: the next one is started with %q, want %q", name, parent.next, want)
+		}
+		start.over(errors.New("the broker didn't close"), slog.New(slog.DiscardHandler))
+		if parent.again != tc.again || !slices.Equal(parent.stays, tc.stays) || len(parent.failed) != tc.failed {
+			t.Errorf("%s: its parent heard %+v, want %d to start it again, %+v to stay down and %d failures", name,
+				parent, tc.again, tc.stays, tc.failed)
+		}
 	}
 }
 
@@ -92,15 +152,15 @@ func TestAnEngineThatDidNotFailTellsItsParentNothing(t *testing.T) {
 	told.asked.Store(true)
 	broke := errors.New("address already in use")
 	for name, tc := range map[string]struct {
-		start engineStart
+		start *engineStart
 		err   error
 	}{
-		"it ended well":           {engineStart{node: node, kept: true, started: true}, nil},
-		"it was told to stop":     {engineStart{node: node, kept: true, signals: told}, broke},
-		"it was asked for a help": {engineStart{}, flag.ErrHelp},
-		"another process is it":   {engineStart{node: taken}, broke},
+		"it ended well":           {&engineStart{node: node, kept: true, started: true}, nil},
+		"it was told to stop":     {&engineStart{node: node, kept: true, signals: told}, broke},
+		"it was asked for a help": {&engineStart{}, flag.ErrHelp},
+		"another process is it":   {&engineStart{node: taken}, broke},
 	} {
-		parent := &hearsFailure{beside: true}
+		parent := &hearsEngine{beside: true}
 		tc.start.parent = parent
 		if tc.start.over(tc.err, slog.New(slog.DiscardHandler)); len(parent.failed) != 0 {
 			t.Errorf("%s: it told its parent %+v", name, parent.failed)
@@ -126,17 +186,17 @@ func TestAnEngineOnItsOwnTellsTheFleet(t *testing.T) {
 	told := &interrupts{}
 	told.asked.Store(true)
 	for name, tc := range map[string]struct {
-		start engineStart
+		start *engineStart
 		tells bool
 	}{
-		"its node ran before":     {engineStart{node: ran, kept: true}, true},
-		"it had started":          {engineStart{node: fresh, kept: true, started: true}, true},
-		"its node has never run":  {engineStart{node: fresh, kept: true}, false},
-		"it was told to stop":     {engineStart{node: ran, kept: true, signals: told}, false},
-		"it has a parent process": {engineStart{node: ran, kept: true, parent: &hearsFailure{beside: true}}, false},
+		"its node ran before":     {&engineStart{node: ran, kept: true}, true},
+		"it had started":          {&engineStart{node: fresh, kept: true, started: true}, true},
+		"its node has never run":  {&engineStart{node: fresh, kept: true}, false},
+		"it was told to stop":     {&engineStart{node: ran, kept: true, signals: told}, false},
+		"it has a parent process": {&engineStart{node: ran, kept: true, parent: &hearsEngine{beside: true}}, false},
 	} {
 		if tc.start.parent == nil {
-			tc.start.parent = &hearsFailure{}
+			tc.start.parent = &hearsEngine{}
 		}
 		tc.start.flags = flags
 		var log lockedBuffer
@@ -158,7 +218,7 @@ func TestANodeWhosePastCannotBeReadSaysSo(t *testing.T) {
 		t.Fatal(err)
 	}
 	var log lockedBuffer
-	parent := &hearsFailure{beside: true}
+	parent := &hearsEngine{beside: true}
 	start := engineStart{parent: parent, node: nodestart.Beside(filepath.Join(file, "crewlet.db")), kept: true}
 	start.over(errors.New("no store"), slog.New(slog.NewTextHandler(&log, nil)))
 	if len(parent.failed) != 1 || parent.failed[0].Ran || !strings.Contains(log.String(), "start_history_unread") {

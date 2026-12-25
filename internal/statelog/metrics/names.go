@@ -132,6 +132,7 @@ const (
 	StatelogReadServed               = "crewlet.statelog.read.served"
 	StatelogReadWait                 = "crewlet.statelog.read.wait"
 	StatelogRecordsGated             = "crewlet.statelog.records_gated"
+	StatelogRecordsMalformed         = "crewlet.statelog.records_malformed"
 	StatelogRecordsTampered          = "crewlet.statelog.records_tampered"
 	StatelogRecordsUnverifiable      = "crewlet.statelog.records_unverifiable"
 	StatelogTrimBlockedSeconds       = "crewlet.statelog.trim.blocked_seconds"

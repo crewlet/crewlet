@@ -184,8 +184,8 @@ func newRoundTripReserving(t *testing.T, log *js.DomainLog, db store.ReplicatedH
 	signer, verifier := testSigner(t, doclet.Domain{}), testVerifier(t, doclet.Domain{})
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: doclet.Domain{}, Spec: doclet.Domain{}.Stream(), Log: log,
-		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
-		Rows:    rows, Fence: fence, Signer: signer,
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Rows: rows, Fence: fence, Signer: signer,
 		Gates: doclet.NewGates(db.Reader()), Waiter: waiter, Voids: waiter, Identity: waiter,
 		NodeID:        nodeID,
 		Admission:     reserve,
@@ -371,7 +371,7 @@ func (r *roundTrip) get(ref string) doclet.Detail {
 
 // Voided voids nothing: this harness never re-anchors, so no generation is
 // ever abandoned.
-func (w *testWaiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (w *testWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 // testWaiter is this node's own applier as the publisher and the reader see
 // it.

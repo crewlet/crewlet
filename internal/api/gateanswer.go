@@ -39,7 +39,7 @@ type GateAnswer struct {
 //
 // Either an Outcome, or an Error with the Reason that names it — never both,
 // because a refusal is not one of the three outcomes — and Actions with Hint
-// on exactly the logs the gesture did not finish.
+// on the logs the gesture did not finish.
 type GateDomainAnswer struct {
 	Domain string `json:"domain"`
 	Stream string `json:"stream"`
@@ -72,8 +72,10 @@ type GateDomainAnswer struct {
 	// Actions is what the operator does about a log the gesture did not
 	// finish — [statelog.GateRetrySameOp] where the same request again
 	// with the gesture's op_id finishes it — and Hint the sentence saying
-	// why, in no surface's vocabulary. Both absent on a finished log; a
-	// Hint with no Actions is a condition no gesture clears.
+	// why, in no surface's vocabulary. Both absent on a finished log, but
+	// for the Hint of a `pending` one this node applies only once it is
+	// re-anchored; beside an Error, a Hint with no Actions is a condition
+	// no gesture clears.
 	Actions []statelog.GateAction `json:"actions,omitempty"`
 	Hint    string                `json:"hint,omitempty"`
 }
@@ -103,9 +105,9 @@ func RenderGate(evict bool, result engine.GateResult) GateAnswer {
 				entry.Position = &position
 			}
 		}
-		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH — the engine's
-		// one judgement, so this route and the command never advise two
-		// different things.
+		// WHAT TO DO ABOUT A LOG THE GESTURE DID NOT FINISH, or one whose
+		// record waits on a reanchor here — the engine's one judgement, so
+		// this route and the command never advise two different things.
 		if remedy := d.Remedy(); !remedy.IsZero() {
 			entry.Actions, entry.Hint = remedy.Actions, remedy.Detail
 		}
@@ -194,7 +196,7 @@ func RenderGateRefusal(node, opID string, err error) (GateRefusal, bool) {
 		// condition rather than the target's — so a 503 carrying the way
 		// past it, not a 500 an operator reads as an engine bug. The
 		// Retry-After is the UNDECIDED scale ([authz.RetryUndecidedSeconds]):
-		// what the caller waits for is one read of the presence leases
+		// what the caller waits for is one read of where the node is
 		// coming back, a store blip rather than an outage.
 		remedy := unjudged.Remedy()
 		return GateRefusal{Status: http.StatusServiceUnavailable,
@@ -239,8 +241,8 @@ func RenderGateRefusal(node, opID string, err error) (GateRefusal, bool) {
 				"floor_generation": readmission.Bound.Generation,
 			}}, true
 	case errors.As(err, &eviction):
-		// A NODE STILL RENEWING ITS PRESENCE LEASE is still reaching the
-		// fleet, and nothing was written anywhere.
+		// A NODE THAT STILL RUNS OR COMES BACK, and nothing was written
+		// anywhere.
 		remedy := eviction.Remedy()
 		return GateRefusal{Status: http.StatusConflict,
 			Code: httpjson.CodeEvictionRefused, Fields: httpjson.Detail{

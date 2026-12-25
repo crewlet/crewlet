@@ -222,12 +222,12 @@ func TestTheEvictionProbeReadsBothHalvesOfTheGate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("encode: %v", err)
 		}
-		evicts, err := probe.Evicts(payload)
+		gate, err := probe.Evicts(payload)
 		if err != nil {
 			t.Fatalf("the probe could not read a gate its own writer encodes: %v", err)
 		}
-		if evicts == readmit {
-			t.Errorf("a record with readmitted=%v reads as evicts=%v", readmit, evicts)
+		if gate.Evicts == readmit || gate.By != "op" {
+			t.Errorf("a record with readmitted=%v reads as evicts=%v by %q", readmit, gate.Evicts, gate.By)
 		}
 	}
 	// AND A RECORD THAT IS NOT A GATE IS REFUSED rather than read as

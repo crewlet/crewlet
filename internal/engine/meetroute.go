@@ -423,7 +423,7 @@ func (e *Engine) meetWordAside(ctx context.Context, handle string, run sandbox.P
 		room, known := queue.AsideRoom(ctx)
 		return known && room == 0
 	}
-	if full() && e.holdAside(ctx, handle, full) {
+	if full() && e.holdAside(ctx, handle, key, full) {
 		return queue.Defer(queue.DeferExecutorHolds, "the seat's inbox holds as many deliveries aside as it keeps")
 	}
 	return queue.Aside(key, "the run cannot take the meet's message before its next job")
@@ -886,7 +886,7 @@ func (e *Engine) deliverMeet(ctx context.Context, m meet.Meet, msg types.MeetMes
 		}
 		msg.For = key
 		ev := events.New(msg, tracing.TraceOf(ctx))
-		ev.ID = uuid.NewSHA1(meetWakeNamespace, []byte(m.ID.String()+"/"+strconv.Itoa(msg.Seq)+"/"+key))
+		ev.ID = meetDeliveryID(m, msg.Seq, key)
 		ev.Source = types.MeetSeatOf(msg.From)
 		ev.DelegationDepth, ev.DelegationChain, ev.ParentTurnID = by.Depth, slices.Clone(by.Chain), msg.FromTurn
 		if by.Seat != "" {
@@ -900,7 +900,13 @@ func (e *Engine) deliverMeet(ctx context.Context, m meet.Meet, msg types.MeetMes
 	return unheard, errors.Join(errs...)
 }
 
-// meetWakeNamespace derives a meet wake's id from its meet, seq and key.
+// meetDeliveryID is the id of the wake that hands message seq of m to the
+// participant key names, the same however often it is sent.
+func meetDeliveryID(m meet.Meet, seq int, key string) uuid.UUID {
+	return uuid.NewSHA1(meetWakeNamespace, []byte(m.ID.String()+"/"+strconv.Itoa(seq)+"/"+key))
+}
+
+// meetWakeNamespace is the namespace of [meetDeliveryID].
 var meetWakeNamespace = uuid.NewSHA1(uuid.NameSpaceOID, []byte("crewlet.meet.message"))
 
 // meetRunFull and meetRunUnreached say, of a participant in the meet, that it did not

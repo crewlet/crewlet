@@ -2490,7 +2490,8 @@ func (c *countingLister) ListLive(ctx context.Context, class coord.Class) ([]coo
 // THE REPORT LISTS THE PRESENCE LEASES ONCE, and takes its counted mark from
 // that listing: the live data nodes are both who is live and who every log's
 // counted set counts. A second listing costs every tick a certified round trip
-// and can disagree with the first about who is there.
+// and can disagree with the first about who is there. One that failed is said to
+// have: a report that names no node live would have every one of them gone.
 func TestTheReportListsPresenceOnce(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -2502,8 +2503,8 @@ func TestTheReportListsPresenceOnce(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a",
-		holders: presenceHolders{leases: lister}})
+	looks := &Engine{id: e.id, backends: &Backends{Coord: lister, Fleet: e.backends.Fleet}}
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a", where: looks.whereAll})
 	report := r.Report(t.Context())
 	if n := lister.calls.Load(); n != 1 {
 		t.Errorf("one report listed the presence leases %d times, want once", n)
@@ -2513,6 +2514,12 @@ func TestTheReportListsPresenceOnce(t *testing.T) {
 			t.Errorf("a live data node with no row is marked counted %v, live %v; want both",
 				node.Counted, node.Live)
 		}
+	}
+	lost := func(context.Context) (fleetWhere, error) { return fleetWhere{}, errStoreDown }
+	unread := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a", where: lost})
+	if !report.PresenceReadable || unread.Report(t.Context()).PresenceReadable {
+		t.Errorf("a report says %v that it could tell who is live, and want false only of the one that couldn't",
+			report.PresenceReadable)
 	}
 }
 

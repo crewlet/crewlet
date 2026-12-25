@@ -19,12 +19,12 @@ subcommand below is served by it.
 | `crewlet retention status [config]` | Every `retention` command that talks to a node takes `admin`, reads included. Shows what each domain's log holds, the trim's conclusion and which of the six terms stops it, every data node's position, and this node's replacement cost. **Exits non-zero when any alarm is active**, printing each one's measurement and remedy on stderr (a cron hook) |
 | `crewlet retention snapshots [config]` | Per-node snapshot inventory: what each machine holds per domain, how old and large, or why none. Use it when a join fails |
 | `crewlet retention ack -stream NAME -position N -taken-at TIME` | Publish an operator backup floor, for `backup_floor: operator`, with when the copy was taken (the engine cannot see a copy that left the host) |
-| `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (tracker, knowledge base, identity estate, artifacts log, artifact datastore, Ask Crewlet, chat, executor log, code log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node holds a live presence lease or its lease cannot be read (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
+| `crewlet retention evict <node> -confirm <node> [-op-id ID] [-force]` | Stop a node's records applying on every log the trim counts nodes on (tracker, knowledge base, identity estate, artifacts log, artifact datastore, Ask Crewlet, chat, executor log, code log), so the trim can pass a floor an absent machine pins. Refused, writing nothing, while the node is live or [away](../guides/fleet.md#restarting-or-draining-a-node), or nobody can tell (`-force` overrides both; use it on a node you know is gone, or on the node itself, to give up its rows). Prints per log its outcome and the watermark before and after; **exits non-zero when not every log holds the record**, printing under each unfinished log what finishes it (the command with `-op-id` where a rerun can, else what to do) |
 | `crewlet retention readmit <node> -confirm <node> [-op-id ID]` | The inverse, on the same logs. Refused, printing the numbers and writing nothing, while the node has not applied every record up to the one before the higher of the trim floor and any of those logs' first surviving sequence. A partial readmission is finished like an eviction |
 | `crewlet retention set-capacity <stream> <bytes> -confirm <bytes>` | Change a log's byte ceiling, up or down, in a fleet-wide maintenance window costing three restarts (a Tier A ceiling is only the value the stream is created with). A raise the broker has no room for is refused **before** the window opens; one refused at the apply is reported as a refusal, not an unknown outcome |
 | `crewlet retention maintenance status\|abandon\|exclude -stream NAME` | Where that window stands, who has not acknowledged, and the two gestures that act on it |
-| `crewlet retention maintenance retire -node ID -confirm ID` | Record that no process will run under a node id again, so no capacity window counts it, nor a session take keeping media apart, while it runs nothing and stores no row; refused while it runs (a live presence lease, or a broker the metadata group hears) |
-| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. A restored log with post-restore records this node's rows lack is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, unless `-force` goes on without them |
+| `crewlet retention maintenance retire -node ID -confirm ID` | Record that no process will run under a node id again, so no capacity window counts it, nor a session take keeping media apart, while it runs nothing and stores no row; refused while it runs or comes back (live, away, or with a broker the metadata group hears) |
+| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, unless `-force` goes on without them |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
 | `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
@@ -38,6 +38,8 @@ subcommand below is served by it.
 | `crewlet gitlet credential [-token-env NAME] get` | git's credential helper for Gitlet: answers with the API token in `$CREWLET_API_TOKEN` as password, over HTTPS (or plain http to this machine) only, storing nothing |
 | `crewlet fleet restart <node> [config] [-mode MODE] [-now] [-force] [-wait]` | Have a node finish its work, go down and be started again, through any running node. Refused while another node is away, the broker needs this one or it wouldn't start again, unless `-force`. Token takes `admin` |
 | `crewlet fleet drain <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, take no more and go on serving, until it is restarted. Token takes `admin` |
+| `crewlet fleet stop <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, go down and stay down until it is started. Refused while another node is away, or the company or the broker needs this one, unless `-force`. Token takes `admin` |
+| `crewlet fleet start <node> [config] [-mode MODE] [-wait]` | Start a node that was stopped, or that can't run its engine now, rather than at its next try, through any running node or at its own address. An engine that runs is left as it is. Token takes `admin` |
 | `crewlet fleet broker list [config] [-json]` | Each live node's broker kind (`member`, `leaf`, `client`, or `unknown` for a kind this build does not know) beside how the JetStream metadata group counts it (read through a member), and every disagreement in words: a member gone for good that the group still counts in every election, with the command that removes it. Token takes `admin` |
 | `crewlet fleet broker remove <node> -confirm <node> [-force]`, or `-peer <peer> -confirm <peer>` | Stop the metadata group counting a member gone for good, through a live member's system account, by node id or by the peer id `list` shows for a voter no member can name. Refused while the node holds a live presence lease as a member, or is away and expected back; `-force` is for a member wedged yet still renewing it. Token takes `admin` |
 | `crewlet fleet broker credential [config] -o FILE` | Write the operator key a clustered member's broker admits on its loopback client listener, derived from this host's `secrets.keys`, to a `0600` file (never the terminal), and print the `nats` invocation that reaches the broker with it, from this host only. Token takes `admin` |
@@ -87,7 +89,7 @@ subcommand below is served by it.
 | `crewlet gitlab provision <company.yaml>` | Reconcile GitLab's company-level half: group check, the provisioning token's expiry warning, the webhook with its signing secret. Each agent's account, role and token are per-agent access, applied by the engine. `-dry-run` reports without touching anything. |
 | `crewlet github provision <company.yaml>` | Report a [GitHub](../integrations/github.md) deployment against the config (which account each seat's credential authenticates as) and register the inbound webhooks with a minted secret: one on the organization where the credential may, else one per named repository. GitHub issues no credentials for a provisioner, so it reports more than it changes |
 | `crewlet mcp-relay <socket>` | Not for people: the MCP server a seat's harness starts, relaying the harness's stdio to the engine's tool socket and back; see [`crewlet mcp-relay`](#crewlet-mcp-relay) |
-| `crewlet caretaker` | Not for people: what `crewlet run` starts to answer for a node whose engine can't run; see [When the engine fails](#when-the-engine-fails) |
+| `crewlet caretaker` | Not for people: what `crewlet run` starts to answer for a node whose engine can't run or was stopped; see [When the engine fails](#when-the-engine-fails) |
 | `crewlet job-supervisor [--left FILE] <grace> <command...>` | Not for people: what a `direct` box's job runs under, ending with it every process it started; see [`crewlet job-supervisor`](#crewlet-job-supervisor) |
 | `crewlet speech prepare -dir <DIR> [-platform GOOS/GOARCH]` | Download the pinned [dictation](../guides/dictation.md) recognizer, a platform's library (this machine's by default) and the model, and verify every file against its SHA-256, into `DIR`: for `dictation.recognizer_dir` on a host with no route to the releases, or a container image |
 | `crewlet speech-worker` | Not for people: the dictation recognizer the engine starts from its own binary as a child process; see [Voice Dictation](../guides/dictation.md#how-it-works) |
@@ -402,10 +404,16 @@ Until the next try, its addresses say that the engine can't run, how often it
 failed and when it is tried again, and tell why to a token of the node's own that
 holds `admin` ([While a node's engine can't
 run](api-endpoints.md#while-a-nodes-engine-cant-run)). [The other nodes of its fleet
-say it too](../guides/fleet.md#a-node-whose-engine-cant-run), and `crewlet fleet restart
-<node>` starts the next one at once. `ps` shows what answers for the node as `crewlet
-caretaker`. The log has each engine's error, and `engine_retry_scheduled` with the time of
-the next try.
+say it too](../guides/fleet.md#a-node-whose-engine-cant-run). [`crewlet fleet
+start`](#crewlet-fleet-start) starts the next one at once, and so does **Start now** on
+the page a browser gets at the node's address. `ps` shows what answers for the node as
+`crewlet caretaker`. The log has each engine's error, and `engine_retry_scheduled` with
+the time of the next try.
+
+It answers for [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-it-again)
+too, for as long as `crewlet run` runs and nobody has the node started: the log says who
+stopped it (`node_stays_down`). It goes by the node's configuration file as it is by then,
+which it reads again every minute.
 
 **The service counts as running meanwhile.** systemd and Docker see `crewlet run`,
 which does, so watch the node's [`/health`](api-endpoints.md#the-health-envelope)
@@ -806,7 +814,7 @@ The company's [people, credentials and sessions](../concepts/identity-and-access
 | `unbind ID` | Take a **service account's** seat back. A person always holds a human seat, so the node refuses (`seat_required`) and the command names what frees it: `bind ID SEAT` moves them, `remove ID` frees it |
 | `grant ID` | Change permissions: `-grants`, the whole set: `admin` (which stores every app beside it), `worklet`, `doclet`, `artifacts`, `chatlet`, `gitlet`, `atlas`, or `none` |
 | `suspend ID` / `activate ID` | Stop somebody acting, or let them again. The row stays; a suspension also ends every session, token and password reset link they hold, which activating does not bring back |
-| `remove ID` | Tombstone them (freeing their seat) and erase every sealed value of theirs (name, address, second factor) from every data node's rows, the invitation and trail rows that outlive them included. The identity log keeps the records that wrote those values, sealed under the keyring, until the retention trim passes them, and a backup keeps what it held until deleted; their login is not sealed and outlives removal in the clear. See [Removing somebody erases what is theirs from every data node's rows](../concepts/identity-and-access.md#removing-somebody-erases-what-is-theirs-from-every-data-nodes-rows) |
+| `remove ID` | Tombstone them (freeing their seat) and erase every sealed value of theirs (name, address, password, second factor) from every data node's rows, the invitation and trail rows that outlive them included. The identity log keeps the records that wrote those values, sealed under the keyring, until the retention trim passes them, and a backup keeps what it held until deleted; their login is not sealed and outlives removal in the clear. See [Removing somebody erases what is theirs from every data node's rows](../concepts/identity-and-access.md#removing-somebody-erases-what-is-theirs-from-every-data-nodes-rows) |
 | `revoke ID` | End every session, token and password reset link they hold, by raising their sign-out count |
 | `sessions ID` | Their sessions, newest first, ended ones included, each with why and when it ended (a password change, a reset link, signing out everywhere, a suspension; a later gesture never rewrites it), or, for one ended with every session in the company, that |
 | `credentials` | List someone's credentials. `-person` names them; without it, yourself |
@@ -914,6 +922,7 @@ said first, because it qualifies everything below.
 |---|---|---|
 | `no_admin_holder` | No active **person** holding a credential they have **used** (password, second factor, token) holds `admin`, so nobody can invite, grant or revoke except through a Tier A token. An unspent first password link does not count, nor does a service account holding `admin` (no machine token writes an administrative record) | `grant ID -grants admin` for somebody, with a Tier A token |
 | `person_without_credential` | Somebody active with no live way in: a person whose first password link lapsed unspent or was revoked, or whose every credential has been; a service account with no live token. A live link counts, so somebody created a minute ago is not reported until theirs lapses; an invitation creates nobody until redeemed, so is never the cause | A person: `reset-password ID`. A service account: `token -person ID`. Or `remove` them |
+| `sign_in_key_missing` | Somebody active whose password or second factor is encrypted with a key this node's keyring lacks, so this node can't check it. While there is such a password, every wrong password on this node is answered [that it may not have been checked](../concepts/identity-and-access.md#what-is-in-the-clear-and-what-is-not) | Put the key back in `secrets.keys` and restart. If it is gone: `reset-mfa ID` where the second factor is lost, then `reset-password ID` where the password is, or `revoke-credential` for somebody who won't be back |
 | `binding_dangling` | Somebody bound to a seat the org chart no longer holds as a human seat (removed, or made an agent's) | A person: `bind` them to another human seat, or `remove` them. A service account: `unbind` it, or `bind` it elsewhere |
 | `admin_clamped_by_node` | Somebody's row holds `admin` and this node's `api.auth.admin` is `refuse`, so through this node they administer nothing (and keep every app) | Expected on a node published to the people who use the company; otherwise administer through a node that serves admin, or set `api.auth.admin: serve` here |
 
@@ -968,7 +977,7 @@ crewlet secrets list [-config PATH] [-api URL]
 
 Prints one row per stored secret: name, sealing `key_id`, last-updated timestamp, who wrote it (with the credential beside them where one made the write and names something they do not: `jane.doe (through pat:…)`), and source (`api`, `setup`, `provision`, `cli`, `llm-login`, `models` or `mcp`), marked `(write-only)` for a value no reveal answers, such as an MCP server's header stored from Settings › MCP & tools ([write-only values](../concepts/secret-store.md#write-only-values)). It names first the way it reached the store (the running node, or the broker reached with the engine stopped), so an operator never reads it as the fleet they meant when it was not. **Never** prints a value: the listing drops the envelope and the route has no value field. It never opens a value, so a row sealed under a key this keyring no longer holds (dropped before its rekey finished) still lists, and an operator locked out of that key can still take inventory.
 
-The engine's own keys (the identity directory's blind-index key and the one push notifications are signed under among them) share the store and are **counted, never named**, on a line after the table; so, through a running node (which holds the identity estate), are the identity estate's sealed personal values (names, addresses, second factors), which the same keyring seals and a rekey moves. No `crewlet secrets` command reads, writes or removes an engine key: `get`, `set` and `unset` refuse a name in the engine's namespaces (`iam/…`, `push/…`) before opening anything, and the store refuses it again, through a node as `403 reserved_name`. See [the secret store](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace).
+The engine's own keys (the identity directory's blind-index key and the one push notifications are signed under among them) share the store and are **counted, never named**, on a line after the table; so, through a running node (which holds the identity estate), are the identity estate's sealed personal values (names, addresses, passwords, second factors), which the same keyring seals and a rekey moves. No `crewlet secrets` command reads, writes or removes an engine key: `get`, `set` and `unset` refuse a name in the engine's namespaces (`iam/…`, `push/…`) before opening anything, and the store refuses it again, through a node as `403 reserved_name`. See [the secret store](../concepts/secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace).
 
 ### `crewlet secrets unset`
 
@@ -1347,20 +1356,21 @@ bucket](../guides/backup.md#restoring-from-a-bucket).
 manifest must be present; every store copy, stream snapshot and (on `s3`)
 object must match the size and SHA-256 the backup recorded, read inside the
 backup directory only; the backup must be one this build can restore (a schema
-version, state log or manifest field only a newer build has is refused, naming
-the engine version that took it, and a state log this build has retired is left
-out); the node's object store must be the backup's kind; its keyring must hold
-every key the backed-up node held, compared by id and a non-secret fingerprint;
-and its node id must be the backed-up node's, unless `-rename-node`. A refusal
-exits non-zero and says which file, field or setting.
+version, state log or manifest field it does not know is refused, naming the
+engine version that took it); the node's object store must be the backup's
+kind; its keyring must hold every key the backed-up node held, compared by id
+and a non-secret fingerprint; and its node id must be the backed-up node's,
+unless `-rename-node`. A refusal exits non-zero and says which file, field or
+setting.
 
 **A node that already holds a company is refused**, naming its store files,
 the streams a forced restore would replace and an unfinished restore's marker,
-and listing every stream it would not put back. `-force` replaces them: on
+and listing every stream the backup does not name. `-force` replaces them: on
 the node's own broker every stream, on an external one the backup's streams
 and those named as this engine names its own, never others. On an external
 broker every node using those streams must be stopped first, and the restore
-is refused while any holds a presence lease there. `-dry-run` verifies and
+is refused while any holds a presence lease there or is only
+[away](../guides/fleet.md#restarting-or-draining-a-node). `-dry-run` verifies and
 reports what would be replaced, writing nothing (but the copy it fetched, from an
 address), opening no object store and restoring no stream; it fails wherever the
 restore would.
@@ -1878,7 +1888,31 @@ crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 | `-force` | Go although another node is away, the broker needs this one, or it wouldn't start again |
 | `-wait` | Go on until the node is back (`restart`) or drained (`drain`), printing what it does whenever that changes |
 
-With `-wait` the command fails where the node's engine can't run, saying why, where the node isn't back ten minutes after it went down, where its own machine stopped it, and where nothing has answered for ten minutes. A shorter silence is said and waited out, since the node asked may be the one that restarts.
+With `-wait` the command fails where the node's engine can't run, saying why, where the node isn't back ten minutes after it went down, where its own machine stopped it, and where no word of the node has come for ten minutes because the node asked doesn't answer or can't reach the rest of the fleet. A shorter silence is said and waited out, since the node asked may be the one that restarts.
+
+## `crewlet fleet stop`
+
+```
+crewlet fleet stop <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
+```
+
+[Stop a node](../guides/fleet.md#stopping-a-node-and-starting-it-again): it goes down as one that restarts does, and stays down until somebody starts it. The flags are [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s, with this beside:
+
+| Flag | |
+|---|---|
+| `-now` | Ends what its agents run in boxes there as well, for the next holder of each seat to run again |
+| `-force` | Goes although no other node has its roles, or the broker keeps something in too few copies to do without it |
+| `-wait` | Goes on until the node is stopped |
+
+## `crewlet fleet start`
+
+```
+crewlet fleet start <node> [-mode MODE] [-wait] [<config.yaml>] [-api URL]
+```
+
+Start [a node that was stopped](../guides/fleet.md#stopping-a-node-and-starting-it-again), or [one that can't run its engine](../guides/fleet.md#a-node-whose-engine-cant-run) now and not at its next try. Any running node takes the order for any other, and so does the node itself at its own address. The token in `CREWLET_API_TOKEN` takes `admin`. `-mode` and `-wait` are [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s, and without `-mode` the node comes back in the mode it was last asked for, or after a stop as its command line says.
+
+**An engine that runs is left as it is.** The command says so and ends with status `0`: the node runs, as you asked. It fails where you named a `-mode`, or where the node was told to drain: only a restart has it run in that mode, or take work again.
 
 ## `crewlet fleet broker`
 
@@ -1897,16 +1931,16 @@ It answers **does the broker still count a member I have lost?** One row per liv
 
 Voters are counted by raft peer id, derived from the node id. A member hears another's name only from that server, so a voter whose survivors restarted since it died is listed as `(name unknown)` by peer id alone; a voter is matched to its node by peer id, never by a name the answering member heard.
 
-- **DEAD MEMBER**: a voter no live node is, or whose node came back as a leaf or a client. Every election and create goes on counting it; the line prints the `remove` command for once it is not coming back, by `-peer` for a voter nobody can name.
+- **DEAD MEMBER**: a voter no live node is, or whose node was [stopped](#crewlet-fleet-stop) or came back as a leaf or a client. Every election and create goes on counting it; the line prints the `remove` command for once it is not coming back, by `-peer` for a voter nobody can name.
 - **NOT COUNTED**: a live node advertising a member the group does not count: still joining, or removed while it ran.
 - **UNKNOWN**: a node whose presence does not say what its broker is, which a capacity seal counts as a member.
-- **AWAY**: a voter whose node [restarts or is drained](../guides/fleet.md#restarting-or-draining-a-node): no disagreement, and nothing to remove.
+- **AWAY**: a voter whose node is starting, or [restarts or is drained](../guides/fleet.md#restarting-or-draining-a-node): no disagreement, and nothing to remove.
 
 A group no member could report is said to be unread, never shown empty. On a fleet whose broker is an external cluster it says so and lists nothing: that membership is the cluster operator's. On a clustered member it also prints the answering node's **client listener**, on loopback, reachable from that host alone, where `credential`'s key reaches the broker. `-json` prints the node's answer as JSON: every field and number as sent, text as written, keys sorted.
 
 ### `crewlet fleet broker remove`
 
-Stops the metadata group counting a member once the group has committed the change, printing which member's system account carried it and the voters that remain. Name it by **node id** (reaches it by the peer id the id hashes to, whether or not any member remembers its name), or by **`-peer`** with the peer id `list` shows, for a voter nobody can name. **Refused while its node holds a live presence lease as a member** (or without saying what its broker is), or is away and expected back: a running member removed rejoins as a voter at its next restart, so stop it first. `-force` removes it anyway, for a member wedged in a way that still renews its lease. A node alive under the voter's name as a **leaf** or **client** is removed without `-force`: the member it was is gone for good. The member being removed never carries its own removal; if it is the only live member, the command says so.
+Stops the metadata group counting a member once the group has committed the change, printing which member's system account carried it and the voters that remain. Name it by **node id** (reaches it by the peer id the id hashes to, whether or not any member remembers its name), or by **`-peer`** with the peer id `list` shows, for a voter nobody can name. **Refused while its node holds a live presence lease as a member** (or without saying what its broker is), or is away and expected back: a running member removed rejoins as a voter at its next restart, so [stop it](#crewlet-fleet-stop) first. `-force` removes it anyway, for a member wedged in a way that still renews its lease. A node alive under the voter's name as a **leaf** or **client** is removed without `-force`: the member it was is gone for good. The member being removed never carries its own removal; if it is the only live member, the command says so.
 
 One wait bounds the removal: the carrying member's commit budget and a round trip. A carrying member that does not answer, an answer the node cannot believe, or a carrier that proposed the removal and then lost its own view of the group (its JetStream went off) ends it as an outcome nobody knows (it may have committed) rather than another member proposing again; `list` reads the group before asking again. Requests and answers are signed under the fleet keyring and bound to that one request, because the member carries a removal out through its system account and the broker's admission vouches for a connection, never a request. A member holding no key the request is signed under runs nothing and the next member is asked.
 
@@ -2222,7 +2256,9 @@ one row per node per domain, and this node's replica line. `TRIM FLOOR` is
 `unreadable` where the floor register could not be read; the watermark block
 says which instead of listing terms. Each node row carries its position's
 generation (`GEN`); a position from a generation the log has left prints
-`left gen N` (or `ahead gen N`) in place of a lag; a node that reported its log diverged at its
+`left gen N` (or `ahead gen N`) in place of a lag. On a log that was built again the stream decides, not the
+number: rows of the deleted one print `left`, and to a node with such rows every node on the new one prints
+`ahead`. While the log can't be read, a node on another stream than this one's prints `-`. A node that reported its log diverged at its
 checkpoint is marked `LOG DIVERGED`. Above the node rows, `LOGS THAT LOST RECORDS`
 lists every log this node finds has lost records some node's rows hold, as after a broker restored from
 an older copy, with how far each node's rows reach on it and which reach furthest; it is absent when
@@ -2252,7 +2288,8 @@ tracker, pages, iam, usage, …: no verified backup has been
 recorded, …`, once, since every log measured it in the same words), several as
 a line each with the term holding the log's trim (`  tracker (backup_floor): the
 trim has not advanced for 46h 33m, and the log is keeping up to 1840 record(s)
-older than its 24h replay window`).
+older than its 24h replay window`). One about models, MCP servers or nodes gives
+each of them a line too where there are several.
 
 `-domain <name>` narrows the log and watermark blocks to one domain.
 
@@ -2339,13 +2376,16 @@ The node you ran it on writes every log itself (every data node holds the
 whole estate).
 
 The gesture is **judged once, before any log is written**. A node that still
-holds a live presence lease is refused with `409 eviction_refused`: it is
-probably running, and eviction would
-drop everything it writes and take its log copies out of service. Stop it and wait
-for its `LIVE` column in `crewlet retention status` to read `no`, or pass
-`-force` for a node wedged in a way that still renews its lease; the refusal
+runs or comes back is refused with `409 eviction_refused`, since eviction would
+drop everything it writes and take its log copies out of service: one that holds
+a live presence lease, or is
+[away](../guides/fleet.md#restarting-or-draining-a-node) and wasn't stopped.
+[Stop it](#crewlet-fleet-stop) and wait for its `LIVE` column in `crewlet retention
+status` to read `stopped`, or `no` for one its machine stopped (it says what a
+node that is away does, and `?` where nobody could tell), or pass
+`-force` for one that won't stop or isn't coming back; the refusal
 prints both. A node
-that cannot read the presence leases answers `503 eviction_unjudged`;
+that can't read which nodes are live or away answers `503 eviction_unjudged`;
 `-force` takes it past that too, and the refusal says so. A run that already passed `-force`
 is never advised it again. A
 node id no node could run under is refused `400 invalid_gate` before anything
@@ -2441,7 +2481,8 @@ refused once more; run the command again.
 
 A readmission that cannot be **judged** is refused too, writing nothing:
 `503 readmission_unjudged`, when the positions register, a published
-floor or a log's first surviving sequence could not be read. The node
+floor or a log's first surviving sequence could not be read, or the fleet has
+re-anchored a log and this node hasn't applied that yet. The node
 is not told to catch up; ask
 again, on this node or through another (`-api <that node>`).
 Either gesture on a node in a
@@ -2576,8 +2617,9 @@ admission, which gets a window past a node that crashed and will never
 boot again (a node that boots again withdraws its last process's admission
 itself). Any node can be excluded, participant or not; `-node` names it. An
 excluded node is no longer one of the window's participants, and `status`
-prints it after them. A running node is refused (one holding a live presence
-lease, one whose broker the fleet's metadata group hears, or the node you ask),
+prints it after them. A node that runs or comes back is refused (one holding a
+live presence lease, one that is [away](../guides/fleet.md#restarting-or-draining-a-node)
+and wasn't stopped, one whose broker the fleet's metadata group hears, or the node you ask),
 as is a window's last participant once it has sent a request, which only that
 node's restart or retirement seals, an exclusion past the 16 a window keeps,
 and one the window moved under. A node only the fleet's broker hears is told to
@@ -2590,10 +2632,9 @@ reach it, so the window records it again and its seal waits for it.
 `retire` is your assertion, for the whole fleet and every window to come, that
 **no process will run under a node id again**: a fleet scaled down, a host
 rebuilt under a new id. No window counts the id from then on while it runs
-nothing (no presence, no broker the metadata group hears) and writes no
-position row; the node running again under its id
-takes part again. A running node (holding a live presence lease, or whose
-broker the metadata group hears) is refused, as is the node you ask. One
+nothing and writes no position row; the node running again under its id
+takes part again. A node that runs or comes back, as `exclude` judges it, is
+refused, as is the node you ask. One
 only the group hears is told to wait, as `exclude` says. It names no log, and is never written into a window: an open
 window judges it every time it is read, waiving a participant (printed
 `retired`) only while the retirement stands and waiting for it again the
@@ -2652,7 +2693,11 @@ The four cases are where the log is followed **from**:
   missing, but it continues in a generation only a peer the fleet has since
   **evicted** held; it is followed from this node's own checkpoint, in the
   generation after the evicted peer's, and every record of the generation it
-  skips is void;
+  skips is void. If this node or another that isn't evicted wrote any of them,
+  as before its database was replaced, the verb counts them, names the newest and
+  refuses unless you pass `-discard`. It does so in the *recreated* case too, and
+  counts once more after its own record is on the log. On a long log the count
+  can take a minute or more before the command answers;
 - **repeated**: it is the same stream, restored from a copy older than this
   node's own last reanchor of it, before its rows had read that one's record.
   It is followed from this node's own checkpoint again, as that reanchor had it.
@@ -2663,8 +2708,12 @@ The four cases are where the log is followed **from**:
 A same-stream log that reaches the checkpoint, holding there the record the
 checkpoint names and the record of this node's last reanchor, and continues in
 no abandoned generation, is none of these:
-the verb prints that there is nothing to re-anchor. The answer names the case and the sequence the checkpoint went to, and,
-with `-discard`, the newest record it discarded.
+the verb prints that there is nothing to re-anchor. It says why where these rows
+are [older than this node's own reanchor](../guides/retention.md#after-this-nodes-database-was-replaced).
+The answer names the case and the sequence the checkpoint went to, and,
+with `-discard`, the newest record it discarded, and with `-force`, every node
+whose rows it went past. It also counts what evicted nodes wrote in the
+generations it skips.
 
 `-discard` is separate from `-force`: `-force` says the
 fleet cannot be asked who is most caught up, which says nothing about what a
@@ -2688,14 +2737,16 @@ toward neither this rule nor the next. Otherwise only the most caught-up node
 on the stream its rows came from may run it, among the peers holding history
 the log does not (a peer whose checkpoint record the log holds is not weighed), and the refusal names the peer further along; `-force`
 overrides that rule, and
-an unreadable positions register, and never a re-anchored peer. It never
+an unreadable positions register. It overrides a re-anchored peer only on a log
+that was [built again and has lost its first records since](../guides/retention.md#evicting-a-peer-from-a-log-that-was-built-again),
+where the refusal says so. It never
 opens a generation another node already opened: if a peer got there first,
 the verb reads its record back, names it, and commits nothing.
 
 It also refuses while a peer has already re-anchored **another** of those logs,
 and says what to do instead: the other nodes adopt one node's database whole,
 so two nodes that each re-anchored a log could adopt from neither. `-force`
-does not override this, and an evicted peer does not count.
+overrides this in that one case too, and an evicted peer does not count.
 
 Without `-confirm` it also prints `LOGS THAT LOST RECORDS`: every log that some
 node's rows are past, or hold another history than, with how far each node's

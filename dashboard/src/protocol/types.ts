@@ -56,6 +56,7 @@ import type { BUDGET_WINDOWS } from "../contract/config.ts";
 import type { SettingRange } from "../contract/limits.ts";
 import type { GrowthChangesAnswer } from "../contract/growth.ts";
 import type {
+  AwayFailure,
   AwayNode,
   MACHINE_HOLDINGS,
   MACHINE_WINDOWS,
@@ -1878,7 +1879,7 @@ export interface ConfigProblem {
  */
 export interface ConfigWarning {
   kind: "dangling_reference" | "admission" | (string & {});
-  ref: "lead" | "unit" | "manages" | "gitlab_access_level" | "" | (string & {});
+  ref: "lead" | "unit" | "manages" | "" | (string & {});
   path: string;
   /** As on [ConfigProblem]: `null` when it names no place in the document. */
   segments: (string | number)[] | null;
@@ -2431,7 +2432,8 @@ export interface FleetNode {
    * The alarms firing on this node, as its own table found them at its last
    * beat — the longest-standing first. ABSENT RATHER THAN EMPTY on a node
    * that has evaluated no table (one running no state log, or mid-boot): an
-   * empty list is a node that looked and found nothing.
+   * empty list is a node that looked and found nothing. One about a model, a
+   * tool server or another node is none of its own: `FleetAnswer.alarms`.
    */
   alarms?: FleetNodeAlarm[];
   /**
@@ -2642,6 +2644,19 @@ export interface FleetNodeAlarm {
   since: string;
 }
 
+/** An alarm about one model, tool server or node, as the fleet answer lists it. */
+export interface FleetCompanyAlarm {
+  kind: string;
+  /** Which one: the model's key, the tool server's name, or the node's id. */
+  name: string;
+  /** When the first node to find it did. */
+  since: string;
+  /** What `name` names, and the kind's words for a company owner; absent for a kind this build does not raise. */
+  about?: "model" | "tool_server" | "node";
+  title?: string;
+  person?: string;
+}
+
 /**
  * The fleet answer's object-store block — `queries.FleetObjects`.
  *
@@ -2765,6 +2780,9 @@ export interface RetentionReport {
    * during.
    */
   register_readable: boolean;
+  /** False means that the node couldn't tell which nodes are live or away: a
+   *  row that says neither is no answer then. */
+  presence_readable: boolean;
   /**
    * The level the node SERVED this document at, which is what keeps a
    * replication answer inside the read-level contract rather than exempt from
@@ -2967,11 +2985,21 @@ export interface RetentionNode {
    *  live-and-not-counted is one inside its eviction fence window. */
   counted: boolean;
   live: boolean;
+  /** What it does where it takes no work and still runs or comes back, or that
+   *  somebody stopped it, ABSENT otherwise. It has the last word over `live`. */
+  away?: RetentionNodeAway;
   /** ABSENT for a node that is live and has never reported, which renders as
    *  "counted, no position yet" rather than as a node at position zero. */
   at?: string;
   domains?: Record<string, RetentionNodeDomain>;
   evicted?: RetentionEviction;
+}
+
+/** The part of its entry in `GET /fleet`'s `away` that says what the node does. */
+export interface RetentionNodeAway {
+  reason: AwayNode["reason"];
+  state: AwayNode["state"];
+  failed?: Pick<AwayFailure, "tries" | "since">;
 }
 
 export interface RetentionNodeDomain {
@@ -3044,6 +3072,11 @@ export interface RetentionAlarm {
    * node-wide condition.
    */
   domains?: RetentionAlarmDomain[];
+  /**
+   * Everything the alarm stands on where it is about one model, tool server or node: which
+   * one, what was measured of it, and since when. Absent for every other alarm.
+   */
+  entries?: { key: string; detail: string; since?: string }[];
 }
 
 /**
@@ -3231,6 +3264,14 @@ export interface FleetAnswer {
   objects?: FleetObjects;
   /** Absent where no node counts any, and where none could read them. */
   box_pods?: BoxPods;
+  /**
+   * The alarms about the company's models, tool servers and nodes, each once
+   * whichever nodes found it, the longest-standing first. ABSENT RATHER THAN EMPTY
+   * where no node has judged them: an empty list is one that found nothing.
+   */
+  alarms?: FleetCompanyAlarm[];
+  /** How many more there are than the nodes' records name; absent where they name them all. */
+  alarms_more?: number;
 }
 
 // ---------------------------------------------------------------------------

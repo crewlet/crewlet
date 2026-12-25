@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/objstore"
@@ -52,8 +54,8 @@ var ErrNodeRenamed = errors.New("engine: the backup was taken on another node")
 // backup's sealed values and signed records may be under.
 var ErrKeyMissing = errors.New("engine: the node's keyring lacks a key the backup needs")
 
-// ErrNodesRunning refuses a restore onto an external broker while a node using
-// it holds a live presence lease.
+// ErrNodesRunning refuses a restore onto an external broker while a node uses it:
+// it holds a live presence lease there, or is only away.
 var ErrNodesRunning = errors.New("engine: a node is still using the broker")
 
 // ErrPartlyRestored wraps every failure after a restore's first write: the
@@ -93,18 +95,15 @@ type RestoreReport struct {
 	// Manifest is the backup's.
 	Manifest backup.Manifest
 	// Held is what the node held before the restore: its store files, the
-	// streams its broker holds that the restore puts back, and an unfinished
+	// streams the backup names that its broker holds, and an unfinished
 	// restore's marker, each named. A forced restore replaced them.
 	Held []string
-	// Leftover is every stream the broker held that the restore does not put
-	// back, and whether a forced one deletes it.
+	// Leftover is every stream the broker held that the backup does not
+	// name, and whether a forced restore deletes it.
 	Leftover []Leftover
 	// Fetched is where a copy fetched from a bucket is, which a dry run and a failed
 	// restore leave there; empty where there is none.
 	Fetched string
-	// Streams is how many of the backup's stream snapshots the restore puts back:
-	// all but those of the state logs this build has retired.
-	Streams int
 	// Broker names where the streams went, empty when the backup has none.
 	Broker string
 	// Objects is what the restore wrote into an `s3` object store.
@@ -180,7 +179,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 			backup.ErrUnverified, backup.ManifestName)
 	}
 	m = v.Manifest()
-	report.Manifest, report.Streams = m, len(v.Streams())
+	report.Manifest = m
 	if err = fits(b, m); err != nil {
 		return report, err
 	}
@@ -201,27 +200,27 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 			return report, err
 		}
 		if broker.External() {
-			if err = noLiveNodes(ctx, broker, clusteredStream(b)); err != nil {
+			if err = noNodesUsing(ctx, broker, b); err != nil {
 				return report, err
 			}
 		}
 		if len(m.Streams) > 0 {
-			if replace, report.Leftover, err = streamsToReplace(ctx, broker, v.Streams()); err != nil {
+			if replace, report.Leftover, err = streamsToReplace(ctx, broker, m); err != nil {
 				return report, err
 			}
-			// THE STREAMS IT PUTS BACK here; one it deletes and does not put
-			// back is listed once, among the leftovers.
+			// THE BACKUP'S OWN STREAMS here; a replaced stream it does not
+			// name is listed once, among the leftovers.
 			for _, name := range replace {
-				if putsBack(v.Streams(), name) {
+				if backupNames(m, name) {
 					report.Held = append(report.Held, "the stream "+name)
 				}
 			}
-		} else if err = logsRestored(ctx, broker, v); err != nil {
+		} else if err = logsRestored(ctx, broker, m); err != nil {
 			return report, err
 		}
 	}
 	if (len(report.Held) > 0 || len(replace) > 0) && !opts.Force {
-		holds := "its broker holds streams the restore does not put back"
+		holds := "its broker holds streams the backup does not name"
 		if len(report.Held) > 0 {
 			holds = "it holds " + words.And(report.Held)
 		}
@@ -370,8 +369,7 @@ func syncDir(dir string) error {
 	return err
 }
 
-// leftoverNote names the streams the broker holds that the restore does not put
-// back.
+// leftoverNote names the streams the broker holds that the backup does not.
 func leftoverNote(leftover []Leftover) string {
 	if len(leftover) == 0 {
 		return ""
@@ -386,8 +384,8 @@ func leftoverNote(leftover []Leftover) string {
 	}
 	var out string
 	if len(replaced) > 0 {
-		out += ". The broker also holds " + words.And(replaced) + ", which the restore does not " +
-			"put back and -force deletes"
+		out += ". The broker also holds " + words.And(replaced) + ", which the backup does not " +
+			"name and -force deletes"
 	}
 	if len(kept) > 0 {
 		out += ". It holds " + words.And(kept) + ", which " + agree(len(kept), "is", "are") +
@@ -404,10 +402,9 @@ func agree(n int, one, many string) string {
 	return many
 }
 
-// putsBack reports whether streams, the ones a restore puts back
-// ([backup.Verified.Streams]), hold one of that name.
-func putsBack(streams []backup.StreamArtifact, name string) bool {
-	return slices.ContainsFunc(streams, func(s backup.StreamArtifact) bool { return s.Name == name })
+// backupNames reports whether the backup holds a snapshot of the stream name.
+func backupNames(m backup.Manifest, name string) bool {
+	return slices.ContainsFunc(m.Streams, func(s backup.StreamArtifact) bool { return s.Name == name })
 }
 
 // externalNote is what a refusal and the progress say on an external broker
@@ -606,8 +603,7 @@ func openRestoreBroker(ctx context.Context, b *config.Bootstrap) (*jetstream.Coo
 	return broker, nil
 }
 
-// Leftover is a stream the broker holds that the restore does not put back (the
-// backup does not name it, or it is a state log this build has retired), and
+// Leftover is a stream the broker holds that the backup does not name, and
 // whether a forced restore deletes it.
 type Leftover struct {
 	Name     string
@@ -628,24 +624,24 @@ func deleteStream(ctx context.Context, js natsjs.JetStream, timing jsprovision.T
 	}, nil)
 }
 
-// streamsToReplace is what a forced restore deletes before putting streams back,
-// and what the broker holds beside them. On the node's OWN broker every stream
-// is the replaced company's, so all go and nothing of its timeline survives. On
-// an EXTERNAL one only those streams and the ones named as this engine names its
-// own ([enginesStream]) go; any other is somebody else's. Listed by the metadata
-// leader, each page asked again while nobody answers it, as a backup lists them
-// ([jsapi.Meta.StreamNames]).
-func streamsToReplace(ctx context.Context, broker *jetstream.Coordination, streams []backup.StreamArtifact) (
+// streamsToReplace is what a forced restore deletes before restoring, and the
+// streams the backup does not name. On the node's OWN broker every stream is
+// the replaced company's, so all go and nothing of its timeline survives. On
+// an EXTERNAL one only the backup's streams and those named as this engine
+// names its own ([enginesStream]) go; any other is somebody else's. Listed by
+// the metadata leader, each page asked again while nobody answers it, as a
+// backup lists them ([jsapi.Meta.StreamNames]).
+func streamsToReplace(ctx context.Context, broker *jetstream.Coordination, m backup.Manifest) (
 	replace []string, leftover []Leftover, err error) {
 	meta, err := jsapi.NewMeta(broker.JetStream())
 	if err == nil {
 		err = meta.StreamNames(ctx, func(name string) error {
-			back := putsBack(streams, name)
-			goes := back || !broker.External() || enginesStream(name)
+			ours := backupNames(m, name)
+			goes := ours || !broker.External() || enginesStream(name)
 			if goes {
 				replace = append(replace, name)
 			}
-			if !back {
+			if !ours {
 				leftover = append(leftover, Leftover{Name: name, Replaced: goes})
 			}
 			return nil
@@ -672,15 +668,11 @@ func enginesStream(name string) bool {
 }
 
 // logsRestored refuses a backup without streams until the cluster holds every
-// state log the manifest places, but one this build has retired: restored there
-// first, as the guide says, or the record would be pointed on a cluster about to
-// be replaced.
-func logsRestored(ctx context.Context, broker *jetstream.Coordination, v backup.Verified) error {
+// state log the manifest places: restored there first, as the guide says, or
+// the record would be pointed on a cluster about to be replaced.
+func logsRestored(ctx context.Context, broker *jetstream.Coordination, m backup.Manifest) error {
 	var missing []string
-	for log := range v.Manifest().Domains {
-		if slices.Contains(v.Retired(), log) {
-			continue
-		}
+	for log := range m.Domains {
 		_, err := jsprovision.LookupStream(ctx, broker.JetStream(), log)
 		switch {
 		case errors.Is(err, natsjs.ErrStreamNotFound):
@@ -698,21 +690,76 @@ func logsRestored(ctx context.Context, broker *jetstream.Coordination, v backup.
 	return nil
 }
 
-// noLiveNodes refuses a restore onto an external broker while any node holds
-// a presence lease on it: that node is using the streams the restore replaces.
-// Read-only ([kv.LivePresences]), so a dry run changes nothing on the broker.
-func noLiveNodes(ctx context.Context, broker *jetstream.Coordination, clustered bool) error {
-	ids, err := kv.LivePresences(ctx, broker.JetStream(), "", clustered)
+// noNodesUsing refuses a restore onto an external broker while any node uses the streams it
+// replaces: one holds a presence lease there, or is only away, which runs without a lease or
+// comes back (away.go). Read-only ([kv.LivePresences], [kv.FindNodesAway]), so a dry run
+// changes nothing on the broker.
+func noNodesUsing(ctx context.Context, broker *jetstream.Coordination, b *config.Bootstrap) error {
+	fleet := coordinationStoresOf(b).fleet
+	// THE NODES AWAY ON BOTH SIDES OF THE LEASES, as [Engine.whereAll] reads them.
+	before, err := standingAway(ctx, broker, fleet)
+	if err != nil {
+		return err
+	}
+	live, err := kv.LivePresences(ctx, broker.JetStream(), fleet.BucketPrefix, fleet.Clustered)
 	if err != nil {
 		return fmt.Errorf("engine: read the presence leases on %s: %w", broker.Where(), err)
 	}
-	if len(ids) > 0 {
-		slices.Sort(ids)
-		return fmt.Errorf("%w: %s holds a live presence lease for %s. Stop every node using %s "+
-			"and restore once their leases have lapsed", ErrNodesRunning, broker.Where(),
-			words.And(ids), broker.Where())
+	after, err := standingAway(ctx, broker, fleet)
+	if err != nil {
+		return err
 	}
-	return nil
+	away := map[string]coord.NodeAway{}
+	for _, n := range slices.Concat(before, after) {
+		if !slices.Contains(live, n.Node) {
+			away[n.Node] = n
+		}
+	}
+	var using []string
+	if len(live) > 0 {
+		slices.Sort(live)
+		using = append(using, fmt.Sprintf("%s holds a live presence lease for %s", broker.Where(), words.And(live)))
+	}
+	until := "their leases have lapsed"
+	if len(away) > 0 {
+		said := make([]words.Said, 0, len(away))
+		for _, node := range slices.Sorted(maps.Keys(away)) {
+			n := away[node]
+			said = append(said, words.Said(node+" "+awayAs(n)))
+			if n.State == coord.AwayGone {
+				said[len(said)-1] += words.Said(" (it has stopped, and is waited for until " +
+					n.Until.Shown().UTC().Format(time.RFC3339) + ")")
+			}
+		}
+		using = append(using, words.And(said))
+		until = "none is left"
+	}
+	if len(using) == 0 {
+		return nil
+	}
+	return fmt.Errorf("%w: %s. Stop every node using %s and restore once %s", ErrNodesRunning,
+		strings.Join(using, "; "), broker.Where(), until)
+}
+
+// standingAway is every node that stands on broker's record of the nodes away, by the clock of
+// the store that keeps it. A broker that keeps none has had no node.
+func standingAway(ctx context.Context, broker *jetstream.Coordination, fleet kv.FleetConfig) ([]coord.NodeAway, error) {
+	records, err := kv.FindNodesAway(ctx, broker.JetStream(), fleet)
+	if errors.Is(err, natsjs.ErrBucketNotFound) {
+		return nil, nil
+	}
+	var away coord.NodesAway
+	if err == nil {
+		away, err = records.NodesAway(ctx)
+	}
+	var now fleettime.Clock
+	if err == nil {
+		now, err = storeTime(ctx, records)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("engine: read the nodes away on %s: %w", broker.Where(), err)
+	}
+	return away.Others("", now), nil
 }
 
 // pointObjectStore makes the restored record of which object store holds the

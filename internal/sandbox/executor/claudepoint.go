@@ -137,6 +137,11 @@ type claudeControlLine struct {
 // of [claudePointMoves] is set, or where either request went unanswered or its
 // answer lacks what is read of it; Never where compaction is off; else the
 // threshold. The settings can hold a credential, so nothing of them is quoted.
+//
+// A FLOOR ON TWO OLDER MODELS: where `autocompactSource` is `auto` (2.1.358:
+// Sonnet 4.5 and Haiku 4.5 alone) Claude Code goes by no count and compacts once
+// its provider refuses the prompt, which the box cannot say. A session past the
+// threshold is then told its task again though it goes on whole.
 func claudePointOf(out string) sandbox.BoxPoint {
 	moved := func(name, where string) sandbox.BoxPoint {
 		return pointMarked(sandbox.PointSettings, name+" is set in "+where+", which moves where Claude Code "+

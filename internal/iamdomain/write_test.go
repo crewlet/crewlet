@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -176,9 +177,9 @@ func newWriteRigWith(t *testing.T,
 		// THE SAME LOG READ BY POSITION through this node's verifier, as the
 		// engine hands it: a resolution asks a record it did not put there who
 		// wrote it.
-		Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
-		Gates:   iamdomain.NewGates(db.Reader()),
-		Waiter:  waiter, Voids: waiter, Identity: waiter, Admission: reserve,
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Gates:  iamdomain.NewGates(db.Reader()),
+		Waiter: waiter, Voids: waiter, Identity: waiter, Admission: reserve,
 		NodeID:     "node-a",
 		Generation: func() uint32 { return 0 },
 		// THE PRODUCTION BUDGET, not a shorter one: this rig's polling applier
@@ -558,13 +559,32 @@ func seatOf(address string) string {
 	return strings.ReplaceAll(local, ".", "-") + "-desk"
 }
 
-// aPassword is the one credential a redemption carries: a password, as the
-// verifier the sign-in surface derives — its bytes are opaque to this domain.
-func aPassword() iamdomain.Credential {
+// aPassword is the one credential a redemption carries: a password's digest,
+// opaque to this domain, sealed as person's as the sign-in surface seals it.
+func aPassword(person string) iamdomain.Credential {
+	id := uuid.Must(uuid.NewV7()).String()
 	return iamdomain.Credential{
-		V: iamdomain.DocumentVersion, ID: uuid.Must(uuid.NewV7()).String(),
-		Method: iamdomain.MethodPassword, Verifier: "argon",
+		V: iamdomain.DocumentVersion, ID: id,
+		Method: iamdomain.MethodPassword, Verifier: sealedDigest(person, id, "argon"),
 	}
+}
+
+// sealedDigest is a password's digest sealed under [testKeyring] as one
+// credential of person's.
+func sealedDigest(person, id, digest string) string {
+	cipher, err := secrets.NewCipher(testKeyring)
+	if err != nil {
+		panic(err)
+	}
+	sealer, err := iamdomain.NewSealer(cipher)
+	if err != nil {
+		panic(err)
+	}
+	sealed, err := sealer.SealCredential(person, id, iamdomain.FieldPassword, digest)
+	if err != nil {
+		panic(err)
+	}
+	return sealed
 }
 
 // bind binds one person to a seat through the whole path and applies the
@@ -691,7 +711,7 @@ func (w *rigWaiter) Truncated() error      { return nil }
 
 // Voided voids nothing: the rig applies by hand and never re-anchors, so no
 // generation is ever abandoned or overtaken under it.
-func (w *rigWaiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (w *rigWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 func (w *rigWaiter) WaitReached(ctx context.Context, p statelog.Position) error {
 	for {
@@ -1342,7 +1362,7 @@ func administrativeGestures(ctx context.Context,
 		"redeem": func(w *iamdomain.Writer) error {
 			_, err := w.Redeem(ctx, iamdomain.Redemption{
 				PersonID: uuid.Must(uuid.NewV7()).String(), Stage: iam.StageActive,
-				Email: "x@example.com", Login: "x.joiner", Password: aPassword(),
+				Email: "x@example.com", Login: "x.joiner", Password: aPassword(who),
 				Invitation: uuid.Must(uuid.NewV7()).String(), InvitationSecret: "s",
 				Seat: "nowhere", OpID: operationKey(), Reason: "redeemed",
 			})

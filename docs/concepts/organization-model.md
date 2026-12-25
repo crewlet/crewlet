@@ -589,8 +589,6 @@ Each line also carries `epoch`, `revision` and a `detail` sentence saying what t
 
 **What was written is reported, once.** A dangling lead is reported on the unit that declares it, not on child units that inherit it. A child that writes the same name itself is reported separately (a second place to correct). A `manages` entry keying a unit with no seats resolves to nobody but is not reported.
 
-**Remove a stale GitLab access level promptly.** An override names a seat by handle, so it dangles only when no seat holds the key, and then grants its level to whichever seat is next given that handle. It is reported whether or not GitLab is enabled, since re-enabling is when the stale grant takes effect.
-
 ---
 
 ## Hot Reload

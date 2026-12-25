@@ -2,11 +2,16 @@ package e2e
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/e2e/standintest"
 	"github.com/crewlet/crewlet/internal/procgroup"
@@ -86,62 +91,124 @@ func codingSandbox(boxes, shim string) string {
 		` "$HOME/.crewlet/bin/claude" && chmod +x "$HOME/.crewlet/bin/claude"`)
 }
 
-// endBoxes ends what the runs of a model's nodes left in its boxes, once those
-// nodes are stopped: a `direct` box's job outlives its engine by design
-// ([sandbox.Sandbox]'s StartBackground), so a case that ends mid-run would leave
-// it writing under the directory the case is about to remove.
+// endBoxes ends what the runs and checks of a model's nodes left in its boxes,
+// once those nodes are stopped: a `direct` box's job outlives its engine by
+// design ([sandbox.Sandbox]'s StartBackground), so a case that ends mid-run
+// would leave it writing under the directory the case is about to remove.
+//
+// AS EACH ENGINE THAT MADE ONE: a backend lists its own engine's boxes alone
+// ([sandbox.EngineID]), and one opened without an id finds no node's.
 func endBoxes(t *testing.T, boxes string) {
 	t.Helper()
-	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: boxes})
+	makers, err := boxMakers(boxes)
 	if err != nil {
-		t.Errorf("open the boxes under %s: %v", boxes, err)
-		return
+		t.Errorf("read what made the boxes under %s: %v", boxes, err)
 	}
 	ctx := context.WithoutCancel(t.Context())
-	left, err := local.RunBoxes(ctx)
-	if err != nil {
-		t.Errorf("list the boxes under %s: %v", boxes, err)
-	}
-	for _, box := range left {
-		// A container is its own case's to remove, through its runtime.
-		if box.Placement != sandbox.Direct {
+	for _, engine := range makers {
+		local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: boxes,
+			Engine: func() (uuid.UUID, error) { return engine, nil }})
+		if err != nil {
+			t.Errorf("open the boxes of engine %s under %s: %v", engine, boxes, err)
 			continue
 		}
-		if err := local.Kill(ctx, box.SandboxID); err != nil {
-			t.Errorf("end the box %s: %v", box.SandboxID, err)
+		runs, runsErr := local.RunBoxes(ctx)
+		checks, checksErr := local.CheckBoxes(ctx)
+		if err := errors.Join(runsErr, checksErr); err != nil {
+			t.Errorf("list the boxes of engine %s under %s: %v", engine, boxes, err)
+		}
+		// A container is its own case's to remove, through its runtime.
+		var left []string
+		for _, box := range runs {
+			if box.Placement == sandbox.Direct {
+				left = append(left, box.SandboxID)
+			}
+		}
+		for _, box := range checks {
+			if box.Placement == sandbox.Direct {
+				left = append(left, box.SandboxID)
+			}
+		}
+		for _, id := range left {
+			if err := local.Kill(ctx, id); err != nil {
+				t.Errorf("end the box %s: %v", id, err)
+			}
 		}
 	}
 }
 
+// boxMakers are the engines that made the boxes under a box root, by the record
+// each box holds of it before anything runs in it.
+func boxMakers(boxes string) ([]uuid.UUID, error) {
+	records, err := filepath.Glob(filepath.Join(boxes, "boxes", "*", "records", "maker.json"))
+	if err != nil {
+		return nil, err
+	}
+	var makers []uuid.UUID
+	var unread []error
+	for _, record := range records {
+		var made struct {
+			Engine uuid.UUID `json:"engine"`
+		}
+		raw, err := os.ReadFile(record)
+		if err == nil {
+			err = json.Unmarshal(raw, &made)
+		}
+		if err != nil {
+			unread = append(unread, fmt.Errorf("%s: %w", record, err))
+			continue
+		}
+		if !slices.Contains(makers, made.Engine) {
+			makers = append(makers, made.Engine)
+		}
+	}
+	return makers, errors.Join(unread...)
+}
+
 // A CASE THAT ENDS MID-RUN LEAVES NOTHING RUNNING IN ITS BOXES, so nothing
-// writes under its directory as it is removed.
+// writes under its directory as it is removed: neither a run's nor a check's,
+// whichever of its nodes made the box.
 //
-// Mutation: drop endBoxes from the model's cleanup, and the job is still there
-// once its case has ended.
+// Mutation: drop endBoxes from the model's cleanup, open its backend without the
+// maker's id, or list runs alone, and a job is still there once its case ended.
 func TestACaseThatEndsMidRunEndsItsBoxes(t *testing.T) {
 	t.Parallel()
-	var pid int
+	pids := map[string]int{}
 	t.Run("mid-run", func(t *testing.T) {
 		m := newScriptedModel(t)
-		local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct,
-			StateDir: filepath.Join(m.stateDir, "boxes")})
-		if err != nil {
-			t.Fatalf("NewLocal: %v", err)
-		}
-		box, err := local.Create(t.Context(), sandbox.Spec{TurnID: "a-turn-cut-short"})
-		if err != nil {
-			t.Fatalf("Create: %v", err)
-		}
-		handle, err := box.StartBackground(t.Context(), "exec sleep 600", sandbox.ExecOptions{})
-		if err != nil {
-			t.Fatalf("StartBackground: %v", err)
-		}
-		if pid, err = strconv.Atoi(handle); err != nil {
-			t.Fatalf("the job's handle is no pid: %v", err)
+		for name, spec := range map[string]sandbox.Spec{
+			"one node's run":     {TurnID: "a-turn-cut-short"},
+			"another node's run": {TurnID: "another-turn-cut-short"},
+			"a node's check":     {Check: "a-check-cut-short"},
+		} {
+			// As a node opens it: under an id of its own.
+			node := uuid.New()
+			local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct,
+				StateDir: filepath.Join(m.stateDir, "boxes"),
+				Engine:   func() (uuid.UUID, error) { return node, nil }})
+			if err != nil {
+				t.Fatalf("NewLocal: %v", err)
+			}
+			box, err := local.Create(t.Context(), spec)
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			handle, err := box.StartBackground(t.Context(), "exec sleep 600", sandbox.ExecOptions{})
+			if err != nil {
+				t.Fatalf("StartBackground: %v", err)
+			}
+			if pids[name], err = strconv.Atoi(handle); err != nil {
+				t.Fatalf("the job's handle is no pid: %v", err)
+			}
 		}
 	})
-	if job, found, err := procgroup.Inspect(pid); err != nil || (found && !job.Zombie) {
-		t.Errorf("the job a case left in its box still runs once the case ended: %+v, %v", job, err)
+	if len(pids) != 3 {
+		t.Fatalf("%d jobs were started, want 3", len(pids))
+	}
+	for name, pid := range pids {
+		if job, found, err := procgroup.Inspect(pid); err != nil || (found && !job.Zombie) {
+			t.Errorf("the job of %s still runs once the case ended: %+v, %v", name, job, err)
+		}
 	}
 }
 

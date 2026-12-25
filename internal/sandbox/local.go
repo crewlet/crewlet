@@ -331,7 +331,6 @@ const (
 	aliveRecord       = "alive"
 	credentialsRecord = "credentials.json"
 	runRecord         = "run.json"
-	envRecord         = "env" // with a name drawn per exec ([containerBox.envArgs])
 	witnessRecord     = "witness"
 	startRecord       = "job.start"
 	leftRecord        = "job.left"
@@ -441,6 +440,9 @@ func seedCredentials(
 	ctx context.Context, l boxLayout, files map[string]string, rules map[string]harnessprofile.FileRule,
 ) (map[string]seededCredential, error) {
 	seeded := map[string]seededCredential{}
+	if len(files) > 0 {
+		l.beforeLogin(ctx)
+	}
 	for _, login := range loginsOf(files) {
 		err := seedLogin(ctx, l, login, rules, seeded)
 		if errors.Is(err, errLoginUnrecorded) {
@@ -735,48 +737,64 @@ func digestOf(content []byte) string {
 // box's RECORD, out of its reach: the operator's profile says where it is written.
 //
 // A TEARDOWN, so it takes [context.WithoutCancel]; its one wait, another
-// writer's lock, is bounded. A login not written back is logged, and the box ends
-// without it.
-func collectCredentials(ctx context.Context, l boxLayout, seeded map[string]seededCredential) {
+// writer's lock, is bounded. Its error is why a login was not written back, and the
+// box's removal then keeps that login ([boxLayout.removeEnded]).
+func (l boxLayout) collectCredentials(ctx context.Context, seeded map[string]seededCredential) error {
 	held, err := l.copies(seeded, l.saysUnplaced)
 	if err != nil {
-		localLog.Warn("local_sandbox_credential_writeback_failed", "sandbox_id", l.id, "error", err.Error())
-		return
+		return err
 	}
-	_ = collectCopies(ctx, l, seeded, held) // logged, and the box ends either way
+	if err = l.waitsFor(refreshed(seeded, held)); err != nil {
+		return err
+	}
+	return errors.Join(collectCopies(ctx, l, seeded, held)...)
 }
 
-// collectCopies is collectCredentials of held, the box's copies of the files of seeded, and
+// writeBack is collectCredentials of a box that yields to no other's login.
+func (l boxLayout) writeBack(ctx context.Context, seeded map[string]seededCredential) error {
+	held, err := l.copies(seeded, func(string, *unplacedLoginError) {}) // said already
+	if err != nil {
+		return err
+	}
+	return errors.Join(collectCopies(ctx, l, seeded, held)...)
+}
+
+// collectCopies is writeBack of held, the box's copies of the files of seeded, and
 // answers why each login not written back was not: a box that lives on keeps its copy.
 func collectCopies(ctx context.Context, l boxLayout, seeded map[string]seededCredential, held map[string]boxCopy) []error {
 	ctx = context.WithoutCancel(ctx)
-	commit := func(dir string, names []string, next map[string][]byte) error {
-		return hostbox.WriteCredentials(dir, names, next, l.credentialSteps)
-	}
 	var failed []error
 	for _, login := range loginsOf(sourcesOf(seeded)) {
-		got, err := writeBackLogin(ctx, l, login, seeded, held, commit)
+		got, err := writeBackLogin(ctx, l, login, seeded, held, l.commit)
 		if err != nil {
-			localLog.Warn("local_sandbox_credential_writeback_failed",
-				"sandbox_id", l.id, "dir", login.dir, "error", err.Error())
 			failed = append(failed, fmt.Errorf("writing back the login of %s: %w", login.dir, err))
 			continue
 		}
-		for _, relative := range slices.Sorted(maps.Keys(got)) {
-			switch outcome := got[relative]; outcome {
-			case writeBackWritten:
-				localLog.Info("local_sandbox_credential_refreshed", "sandbox_id", l.id, "file", relative)
-			case writeBackChanged, writeBackRemoved, writeBackOtherAccount, writeBackNoAccount, writeBackUnreadable:
-				// WARN: the one trace that a refresh the run made went nowhere;
-				// two in a row on one login are worth a look. It names the file,
-				// never what either copy holds.
-				localLog.Warn("local_sandbox_credential_superseded",
-					"sandbox_id", l.id, "file", relative, "path", seeded[relative].Source,
-					"shared", string(outcome), "detail", supersededDetail[outcome])
-			}
-		}
+		l.saysWriteBack(seeded, got)
 	}
 	return failed
+}
+
+// commit is the [loginCommit] of every box.
+func (l boxLayout) commit(dir string, names []string, next map[string][]byte) error {
+	return hostbox.WriteCredentials(dir, names, next, l.credentialSteps)
+}
+
+// saysWriteBack logs what became of each file of seeded a write-back judged.
+func (l boxLayout) saysWriteBack(seeded map[string]seededCredential, got map[string]writeBack) {
+	for _, relative := range slices.Sorted(maps.Keys(got)) {
+		switch outcome := got[relative]; outcome {
+		case writeBackWritten:
+			localLog.Info("local_sandbox_credential_refreshed", "sandbox_id", l.id, "file", relative)
+		case writeBackChanged, writeBackRemoved, writeBackOtherAccount, writeBackNoAccount, writeBackUnreadable:
+			// WARN: the one trace that a refresh the run made went nowhere;
+			// two in a row on one login are worth a look. It names the file,
+			// never what either copy holds.
+			localLog.Warn("local_sandbox_credential_superseded",
+				"sandbox_id", l.id, "file", relative, "path", seeded[relative].Source,
+				"shared", string(outcome), "detail", supersededDetail[outcome])
+		}
+	}
 }
 
 // writeBack is what a teardown did with one login file.
@@ -1134,8 +1152,7 @@ func recordLeader(l boxLayout, leader procgroup.Leader) error {
 // writeRecord puts blob at the engine's record called name about a box,
 // through the box's records ([boxLayout.openRecords]): replaced whole, and
 // only over a regular file where it lies ([replaceIn]), so a reader — another
-// goroutine's poll, the next engine after a restart, the runtime's CLI reading
-// the env file — finds the record before the write or after it, never half of
+// goroutine's poll, the next engine after a restart — finds the record before the write or after it, never half of
 // one. The records directory must exist.
 func writeRecord(l boxLayout, name string, blob []byte) error {
 	records, err := l.openRecords()
@@ -1355,6 +1372,10 @@ type LocalOptions struct {
 
 	// StateDir is where boxes are created: [BoxRoot] of it.
 	StateDir string
+
+	// Engine is the one this backend makes its boxes for, recorded on each: the
+	// boxes of another engine under one root are never listed as this one's.
+	Engine EngineID
 
 	// Image is the container image. REQUIRED for Container, and it must have
 	// the harness installed: there is no sensible default, and a box
@@ -1578,6 +1599,11 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 				"already holds a box there", l.opts.Home)
 		}
 	}
+	// BEFORE ANYTHING IS MADE: a box that does not say whose it is stays for good.
+	maker, err := l.maker()
+	if err != nil {
+		return nil, localErrorf("could not make a local sandbox: %v", err)
+	}
 	id := uuid.NewString()
 	id = strings.ReplaceAll(id, "-", "")[:16]
 	layout, err := l.layout(id)
@@ -1611,6 +1637,11 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 			id, layout.records(), err)
 	}
 
+	if err = writeMaker(layout, maker); err != nil {
+		discardBox(layout)
+		return nil, localErrorf("could not record what made local sandbox %s: %v", id, err)
+	}
+
 	if opts.fill != nil {
 		stop := keepStamped(layout)
 		err = opts.fill(layout)
@@ -1629,7 +1660,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 	}
 	made := boxRun{TurnID: spec.TurnID, Check: spec.Check, Placement: l.opts.Placement, Seat: spec.Seat}
 	if opts.build {
-		made = boxRun{Build: l.cli.holder(), Placement: l.opts.Placement}
+		made = boxRun{Build: true, Placement: l.opts.Placement}
 	}
 	if err = recordRun(layout, made); err != nil {
 		// NO BOX WITHOUT IT: until its job starts nothing else says whose the
@@ -1646,7 +1677,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 
 	if l.opts.Placement == Direct {
 		localLog.Info("local_sandbox_created", "sandbox_id", id, "placement", string(Direct), "home", layout.home())
-		return &directBox{layout: layout, env: spec.Env, credentials: seeded}, nil
+		return &directBox{layout: layout, env: spec.boxEnv(), credentials: seeded}, nil
 	}
 
 	name := l.containerName(id)
@@ -1680,7 +1711,7 @@ func (l *Local) create(ctx context.Context, spec Spec, opts createOptions) (Sand
 	}
 	box := &containerBox{
 		layout: layout, cli: l.cli, container: name,
-		env: spec.Env, credentials: seeded, secrets: spec.Secrets,
+		env: spec.boxEnv(), credentials: seeded, secrets: spec.handedNow(),
 	}
 	// PROVEN BEFORE THE BOX IS HANDED OUT. Both properties this mode rests
 	// on fail silently and only much later — see verifyMount — so the box is
@@ -1750,7 +1781,7 @@ func (l *Local) runArgv(ctx context.Context, layout boxLayout, name, image strin
 // coordinator reattaches to must be runnable immediately. That is exactly why
 // the pause reaper must use Kill instead.
 func (l *Local) Connect(ctx context.Context, sandboxID string) (Sandbox, error) {
-	box, err := l.reattach(sandboxID)
+	box, err := l.reattach(ctx, sandboxID)
 	if err != nil {
 		return nil, err
 	}
@@ -1773,7 +1804,7 @@ func (l *Local) Connect(ctx context.Context, sandboxID string) (Sandbox, error) 
 // cannot say is not taken for a pause, since the files stay readable and the
 // probe's own error is the honest report.
 func (l *Local) Attach(ctx context.Context, sandboxID string) (Sandbox, error) {
-	box, err := l.reattach(sandboxID)
+	box, err := l.reattach(ctx, sandboxID)
 	if err != nil {
 		return nil, err
 	}
@@ -1786,7 +1817,7 @@ func (l *Local) Attach(ctx context.Context, sandboxID string) (Sandbox, error) {
 
 // reattach is a box by id, rebuilt from its own directory, with nothing about
 // its job changed.
-func (l *Local) reattach(sandboxID string) (Sandbox, error) {
+func (l *Local) reattach(ctx context.Context, sandboxID string) (Sandbox, error) {
 	layout, err := l.layout(sandboxID)
 	if err != nil {
 		return nil, err
@@ -1809,12 +1840,13 @@ func (l *Local) reattach(sandboxID string) (Sandbox, error) {
 	if l.opts.Placement == Direct {
 		return &directBox{layout: layout, credentials: credentials}, nil
 	}
-	box := &containerBox{
+	if err := l.reaches(layout, l.held(ctx)); err != nil {
+		return nil, err
+	}
+	return &containerBox{
 		layout: layout, cli: l.cli,
 		container: l.containerName(sandboxID), credentials: credentials,
-	}
-	box.sweepEnvFiles()
-	return box, nil
+	}, nil
 }
 
 // Kill terminates a box by id WITHOUT resuming it.
@@ -1834,6 +1866,13 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 		return nil
 	}
 	if l.opts.Placement == Container {
+		// ITS FILES GONE BY HAND, nothing says which runtime held it and nothing is
+		// left to lose: this one is asked all the same.
+		if _, err := os.Stat(layout.root); !absent(err) {
+			if err := l.reaches(layout, l.held(ctx)); err != nil {
+				return err
+			}
+		}
 		box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(sandboxID)}
 		if err := box.remove(ctx); err != nil {
 			return err
@@ -1860,12 +1899,13 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 	// `docker rm -f`, so a harness keeping its login in a database has it on disk
 	// only as far as its runner exported it, which is why such a runner exports
 	// while the run works (executor's OpenCode).
-	collectCredentials(ctx, layout, readCredentialMap(layout))
+	seeded := readCredentialMap(layout)
+	unwritten := layout.collectCredentials(ctx, seeded)
 	if l.opts.Placement == Direct {
 		sweepPlaced(layout)
 	}
 	localLog.Debug("local_sandbox_killed", "sandbox_id", sandboxID)
-	return removeBox(layout)
+	return layout.removeEnded(ctx, seeded, unwritten)
 }
 
 // awaitJobExit waits for a signalled job group to actually be gone.
@@ -1904,9 +1944,8 @@ const exitPollInterval = 20 * time.Millisecond
 type boxRun struct {
 	TurnID string `json:"turn_id,omitempty"`
 	Check  string `json:"check,omitempty"`
-	// Build names the runtime that holds a build box's container
-	// ([containerCLI.holder]): no other can remove it, or say that it is gone.
-	Build     string    `json:"build,omitempty"`
+	// Build is whether the box is a cached home's build's.
+	Build     bool      `json:"build,omitempty"`
 	Placement Placement `json:"placement"`
 
 	// Seat is the agent id of the run's seat ([Spec.Seat]), for what the box uses to
@@ -1936,8 +1975,8 @@ func recordRun(l boxLayout, run boxRun) error {
 // record [recordRun] writes.
 func (run boxRun) purposes() int {
 	n := 0
-	for _, purpose := range []string{run.TurnID, run.Check, run.Build} {
-		if purpose != "" {
+	for _, made := range []bool{run.TurnID != "", run.Check != "", run.Build} {
+		if made {
 			n++
 		}
 	}
@@ -1960,7 +1999,7 @@ func recordedRun(l boxLayout) (boxRun, bool, error) {
 		err = json.Unmarshal(blob, &run)
 	}
 	if err == nil && (run.purposes() != 1 || !run.Placement.Valid()) {
-		err = fmt.Errorf("the record names turn %q, check %q and build %q in cell %q", run.TurnID, run.Check,
+		err = fmt.Errorf("the record names turn %q, check %q and build %t in cell %q", run.TurnID, run.Check,
 			run.Build, run.Placement)
 	}
 	if err != nil {
@@ -1989,17 +2028,13 @@ type CheckBox struct {
 //
 // BOTH CELLS' BOXES, since both keep them under one root: each answers
 // for the cell its own record names, never for the backend that listed it.
+// THIS ENGINE'S ALONE ([EngineID]): another's run is in no row it can read.
 // A box with no record of its run — one a launch did not make, or one whose
 // record was lost — is not listed: nothing can say whose it is, and the
-// orphan reaper is what bounds it ([Local.reapOrphans]). A box whose record
-// cannot be read is said and not listed, for the same reason.
+// orphan reaper is what bounds it ([Local.reapOrphans]), as it does one whose
+// record cannot be read, which is said as well ([LeftBoxes]).
 func (l *Local) RunBoxes(context.Context) ([]HostBox, error) {
-	records, err := l.recordedBoxes(func(layout boxLayout, err error) {
-		localLog.Warn("local_sandbox_run_unreadable", "sandbox_id", layout.id,
-			"path", layout.runFile(), "error", err.Error(),
-			"detail", "the box's record of its run could not be used, so this host cannot "+
-				"tell whether a run still names it; the orphan reaper bounds it")
-	})
+	records, err := l.ownBoxes()
 	var out []HostBox
 	for _, r := range records {
 		if r.run.TurnID != "" {
@@ -2012,9 +2047,9 @@ func (l *Local) RunBoxes(context.Context) ([]HostBox, error) {
 // CheckBoxes lists the boxes under this backend's root that record the check
 // attempt they were made for ([boxRun]), each with the cell its record names,
 // as [Local.RunBoxes] lists a run's. A box whose record cannot be used is not
-// listed, and not said again: RunBoxes says it, and it is the orphan reaper's.
+// listed.
 func (l *Local) CheckBoxes(context.Context) ([]CheckBox, error) {
-	records, err := l.recordedBoxes(nil)
+	records, err := l.ownBoxes()
 	var out []CheckBox
 	for _, r := range records {
 		if r.run.Check != "" {
@@ -2032,30 +2067,16 @@ type recordedBox struct {
 }
 
 // recordedBoxes is every box under this backend's root with a record it can
-// use ([recordedRun]), handing each whose record it cannot use to unusable
-// where that is set; an error is a root that could not be listed.
-func (l *Local) recordedBoxes(unusable func(boxLayout, error)) ([]recordedBox, error) {
-	entries, err := os.ReadDir(filepath.Join(l.root, "boxes"))
-	switch {
-	case absent(err):
-		return nil, nil
-	case err != nil:
-		return nil, localErrorf("listing the boxes under %s: %v", l.root, err)
+// use ([recordedRun]); an error is a root that could not be listed.
+func (l *Local) recordedBoxes() ([]recordedBox, error) {
+	names, err := l.boxNames()
+	if err != nil {
+		return nil, err
 	}
 	var out []recordedBox
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		layout, err := l.layout(entry.Name())
-		if err != nil {
-			continue
-		}
-		run, recorded, err := recordedRun(layout)
-		if err != nil && unusable != nil {
-			unusable(layout, err)
-		}
-		if recorded {
+	for _, id := range names {
+		layout := l.layoutOf(id)
+		if run, recorded, _ := recordedRun(layout); recorded {
 			out = append(out, recordedBox{layout: layout, run: run})
 		}
 	}
@@ -2066,11 +2087,10 @@ func (l *Local) recordedBoxes(unusable func(boxLayout, error)) ([]recordedBox, e
 // orphan reaping
 // ---------------------------------------------------------------------
 
-// reapOrphans removes the boxes left behind that record neither a run nor a
-// check ([recordedRun]) and that nothing stamped ([lastSeen]) for a whole host
-// grace ([LocalOptions.HostGrace]). Those two are for [Waiter.sweep] and the
-// check runner ([CheckBox]), which ask a row: a PARKED run's box has an exited
-// job and an untouched stamp, and is kept to its pause TTL, past the grace.
+// reapOrphans removes the boxes left behind that record neither a run nor a check
+// ([recordedRun]), whose reclaimers ask a row, and that nothing stamped ([lastSeen])
+// for a whole host grace ([LocalOptions.HostGrace]). ONLY WHAT THIS CELL CAN TELL OF
+// ([Local.tells]); one whose record cannot be read, only if this engine made it.
 //
 // A BUILD BOX goes on its stamp alone, kept fresh to the build's end
 // ([keepStamped]): its container runs until removed, a crash or not. Any other
@@ -2083,6 +2103,8 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 	if err != nil {
 		return
 	}
+	engine, engineErr := l.opts.Engine.id()
+	held := l.held(ctx)
 	cutoff := time.Now().Add(-max(minReapAge, olderThan))
 	var builds, candidates []boxLayout
 	for _, entry := range entries {
@@ -2093,14 +2115,16 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 		if !lastSeen(layout).Before(cutoff) {
 			continue
 		}
-		switch run, recorded, _ := recordedRun(layout); {
+		switch run, recorded, runErr := recordedRun(layout); {
+		case !l.tells(layout, recorded, held):
+		case runErr != nil && (engineErr != nil || !madeByEngine(layout, engine)):
 		case !recorded:
 			candidates = append(candidates, layout)
-		case run.Build != "" && run.Build == l.cli.holder():
+		case run.Build:
 			builds = append(builds, layout)
 		}
 		// Any other is its host's sweep's or its check runner's, whatever its
-		// job and stamp say, or a build in a container this cell can't reach.
+		// job and stamp say.
 	}
 	for _, layout := range builds {
 		if ctx.Err() != nil {
@@ -2130,9 +2154,10 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 
 	var live map[string]bool
 	if l.opts.Placement == Container {
-		if live, err = l.liveContainers(ctx); err != nil {
+		if live, err = held(); err != nil {
 			// Cannot tell what is alive, so reap nothing: deleting a live
 			// box's checkout is unrecoverable, a lingering directory is not.
+			localLog.Warn("local_sandbox_reap_listing_failed", "error", err.Error())
 			return
 		}
 	}
@@ -2140,11 +2165,13 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 		if l.boxIsAlive(layout, live) {
 			continue
 		}
-		collectCredentials(ctx, layout, readCredentialMap(layout))
+		seeded := readCredentialMap(layout)
+		unwritten := layout.collectCredentials(ctx, seeded)
 		if l.opts.Placement == Direct {
 			sweepPlaced(layout)
 		}
-		if !discardBox(layout) {
+		if err := layout.removeEnded(ctx, seeded, unwritten); err != nil {
+			saysUnremoved(layout, err)
 			markSeen(layout) // A grace later again, not at every create from now on.
 			continue
 		}
@@ -2213,8 +2240,8 @@ func (l *Local) boxIsAlive(layout boxLayout, live map[string]bool) bool {
 
 // liveContainers names every crewlet container this runtime still has.
 //
-// One listing per reap, rather than an inspect per box: the reap runs on the
-// Create path, which an agent is waiting on.
+// One listing per pass over boxes ([Local.held]), rather than an inspect per box:
+// the reap runs on the Create path, which an agent is waiting on.
 func (l *Local) liveContainers(ctx context.Context) (map[string]bool, error) {
 	result, err := runHost(ctx, l.cli.command(0,
 		"ps", "-a", "--filter", "name="+ContainerPrefix, "--format", "{{.Names}}"))
@@ -2223,7 +2250,6 @@ func (l *Local) liveContainers(ctx context.Context) (map[string]bool, error) {
 		if err != nil {
 			detail = err.Error()
 		}
-		localLog.Warn("local_sandbox_reap_listing_failed", "error", detail)
 		// WRAPPED, with the detail: the runtime down, unreachable or refusing are
 		// three different operator actions.
 		if err != nil {

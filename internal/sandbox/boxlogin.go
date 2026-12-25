@@ -183,12 +183,7 @@ func (c *Coordinator) settleLogin(ctx context.Context, req LaunchRequest, prior 
 // WAS CONFIGURED WITH, in every cell. stepped is a box its setup steps ran in just now,
 // which may have written the harness's files, and whose login was seeded before them.
 //
-// A harness may read its login file and its settings ([Spec.AddressFiles]) over its
-// environment, so another address there for a key the launch brings is commented out,
-// through whatever links the file is kept behind ([HomeFiles]). One that cannot be read
-// or put right ENDS THE LAUNCH. So does one in SETTINGS LINKED IN FROM OUTSIDE THE HOME,
-// which are a person's and stay as they are ([WhySignInAddress]): a change would reach
-// every other program that reads the file.
+// Its harness's files are gone over as they are then ([Coordinator.holdToAddresses]).
 func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, box Sandbox, runner Runner, stepped bool) (droppedLogin, error) {
 	var dropped droppedLogin
 	holder, holds := Inner(box).(loginHolder)
@@ -198,27 +193,43 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 			return dropped, err
 		}
 	}
+	return dropped, c.holdToAddresses(ctx, req, box, runner, true)
+}
+
+// holdToAddresses comments each address for a key the launch brings, but the launch's own, out
+// of the files box's harness may read over its environment, its login's and its settings
+// ([Spec.AddressFiles]), through whatever links each is kept behind ([HomeFiles]). One that
+// cannot be read or put right ENDS THE LAUNCH. So does one in SETTINGS LINKED IN FROM OUTSIDE
+// THE HOME, which are a person's and stay as they are ([WhySignInAddress]): a change would
+// reach every other program that reads the file.
+//
+// LOOKED AT TWICE A LAUNCH, first the one time: once the setup steps ran, since a harness may
+// be started before the job, to say where it compacts a session ([Coordinator.sendsWhole]),
+// and right before the job, since the launch writes files anew once it read their credentials
+// last ([givenRenewal.forJob]). The poll's refresh writes none that says an address: its files
+// are one credential whole.
+func (c *Coordinator) holdToAddresses(ctx context.Context, req LaunchRequest, box Sandbox, runner Runner, first bool) error {
 	for passes := 0; passes <= settlePasses; passes++ {
 		if passes == settlePasses {
 			if err := takeOutAll(ctx, req, box); err != nil {
-				return dropped, err
+				return err
 			}
 		}
-		anew, err := c.settleFiles(ctx, req, box, runner, passes == 0)
+		anew, err := c.settleFiles(ctx, req, box, runner, first && passes == 0)
 		if err != nil {
-			return dropped, err
+			return err
 		}
 		if !anew {
-			return dropped, takeBackWritten(ctx, req, box, launchedBy(req, box))
+			return takeBackWritten(ctx, req, box, launchedBy(req, box))
 		}
 	}
-	return dropped, Because(WhySignInAddress, fmt.Errorf("sandbox: the settings and the login file of the harness in box %s still "+
+	return Because(WhySignInAddress, fmt.Errorf("sandbox: the settings and the login file of the harness in box %s still "+
 		"change what they say after %d passes, the last with every setting out of them that may name a key or an address, so "+
 		"the engine can't tell where the run would sign in: have nothing in the box write %s while a launch goes on",
 		box.ID(), settlePasses+1, settledPaths(req.Spec)))
 }
 
-// settlePasses is how many passes settleAddresses makes over a harness's files that each take
+// settlePasses is how many passes holdToAddresses makes over a harness's files that each take
 // out no more than has to go. ONE THAT GOES MAY BRING ANOTHER TO LIGHT, a step a pass, and a
 // box's files can be written to do that for as long as one likes: so past these every setting
 // goes that may name a key or an address ([takeOutAll]). A person's own that hang together
@@ -261,7 +272,7 @@ func takeOutAll(ctx context.Context, req LaunchRequest, box Sandbox) error {
 	return nil
 }
 
-// settledPaths names each file settleAddresses goes over.
+// settledPaths names each file holdToAddresses goes over.
 func settledPaths(spec Spec) string {
 	paths := slices.Collect(maps.Keys(spec.LoginPaths))
 	for _, rule := range spec.AddressFiles {
@@ -271,7 +282,7 @@ func settledPaths(spec Spec) string {
 	return strings.Join(slices.Compact(paths), ", ")
 }
 
-// settleFiles is one pass of settleAddresses over box's files.
+// settleFiles is one pass of holdToAddresses over box's files.
 // WHAT IT LEAVES IS JUDGED ONCE MORE, and anew says another pass is due: by that, more is to
 // change, or a line it commented out of a `.env` file has another read that was not
 // ([harnessprofile.ReadsAnew]), which the box is asked about first. The first pass alone sees
@@ -830,6 +841,9 @@ const (
 	loginRecordRemoved = "record removed"
 	loginRecorded      = "recorded"
 	loginSeeded        = "seeded"
+	loginKeptApart     = "kept apart"  // its box ended, and it waits ([boxLayout.keepApart])
+	loginMovedApart    = "moved apart" // its files are beside its record
+	loginLetGo         = "let go"      // it waits no more, and the rest is back in boxes/
 )
 
 func (l boxLayout) loginStepped(step string) {
@@ -884,7 +898,13 @@ func dropLogin(ctx context.Context, layout boxLayout, kept map[string]harnesspro
 	if err = layout.names(ctx, dropped.values, dropped.unread); err != nil {
 		return droppedLogin{}, err
 	}
-	if err = errors.Join(collectCopies(ctx, layout, seeded, held)...); err != nil {
+	theirs := refreshed(seeded, held)
+	if behind := layout.waitsFor(theirs); behind != nil {
+		err = layout.writeBackAmong(ctx, home, theirs, held, behind) // the newest first, this box's or another's
+	} else {
+		err = errors.Join(collectCopies(ctx, layout, seeded, held)...)
+	}
+	if err != nil {
 		return droppedLogin{}, fmt.Errorf("sandbox: box %s keeps its login: %w", layout.id, err)
 	}
 	layout.loginStepped(loginWrittenBack)
@@ -1061,6 +1081,9 @@ func holdLogin(ctx context.Context, layout boxLayout, files map[string]string,
 		if err = layout.unmarked(); err != nil {
 			return seeded, droppedLogin{}, err
 		}
+	}
+	if len(files) > 0 {
+		layout.beforeLogin(ctx) // what waits may be the login this launch is to sign in by
 	}
 	if !another && loginCurrent(ctx, layout, seeded, files) {
 		copies, stillErr := layout.stillAt(ctx, seeded, stepped)

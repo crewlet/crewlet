@@ -78,10 +78,10 @@ import (
 // fails the apply, because the alternative publishes a company whose seats
 // cannot run a single turn.
 //
-// fake is the engine's double ([fakeCell]); owner names this node's off-host
-// boxes ([fleetBoxOwner]); uses keeps what kubernetes boxes used.
+// fake is the engine's double ([fakeCell]); owner names this node's boxes
+// ([boxOwners]); uses keeps what kubernetes boxes used.
 func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelReceiver,
-	fake fakeCell, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses,
+	fake fakeCell, homes sandbox.HomeMeter, owner boxOwners, uses sandbox.KubeUses,
 	activated time.Time) (*sandbox.Manager, error) {
 	spec := c.Providers.Sandbox
 	if spec == nil || !spec.Enabled() {
@@ -105,26 +105,23 @@ func buildSandbox(c *config.Company, env *config.Resolver, otel *sandbox.OtelRec
 		runners = fakeRunners(fake.play)
 	}
 	// BESIDE THE BOXES, under the root this revision's local cells make them in.
-	var stateDir string
-	if spec.Local != nil {
-		stateDir = spec.Local.StateDir
-	}
-	kept, err := sandbox.NewKeptFiles(stateDir)
+	kept, err := sandbox.NewKeptFiles(boxStateDir(c), owner.host.id)
 	if err != nil {
 		return nil, err
 	}
 	return sandbox.NewManager(sandbox.ManagerOptions{
-		Providers:         providers,
-		DefaultPlacement:  sandbox.Placement(spec.RunIn()),
-		Runners:           runners,
-		HostGrace:         spec.HostGrace(),
-		DefaultPauseTTL:   secondsPtr(spec.PauseTTL()),
-		DefaultMaxTurns:   spec.MaxTurns(),
-		AttributeCommits:  spec.AttributesCommits(),
-		DefaultSetup:      setupSteps(spec.Setup),
-		Telemetry:         otel,
-		KeptBoxesMaxBytes: spec.Local.KeptBoxesBudget(),
-		KeptBoxes:         kept,
+		Providers:               providers,
+		DefaultPlacement:        sandbox.Placement(spec.RunIn()),
+		Runners:                 runners,
+		HostGrace:               spec.HostGrace(),
+		DefaultPauseTTL:         secondsPtr(spec.PauseTTL()),
+		DefaultMaxTurns:         spec.MaxTurns(),
+		AttributeCommits:        spec.AttributesCommits(),
+		DefaultSetup:            setupSteps(spec.Setup),
+		Telemetry:               otel,
+		KeptBoxesMaxBytes:       spec.Local.KeptBoxesBudget(),
+		KeptBoxesOutageMaxBytes: spec.Local.KeptBoxesOutageBudget(),
+		KeptBoxes:               kept,
 	})
 }
 
@@ -224,7 +221,7 @@ func demoRun(_ context.Context, _ sandbox.RunRequest) sandbox.Result {
 // have to be told which cell it serves on every call, a block-wide mode in
 // disguise.
 func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, reached map[config.Placement]string,
-	doubles map[config.Placement]*sandbox.FakeProvider, homes sandbox.HomeMeter, owner string,
+	doubles map[config.Placement]*sandbox.FakeProvider, homes sandbox.HomeMeter, owner boxOwners,
 	uses sandbox.KubeUses, activated time.Time) (map[sandbox.Placement]sandbox.Provider, error) {
 	built := make(map[sandbox.Placement]sandbox.Provider, len(reached))
 	// WALKED IN THE CLOSED SET'S ORDER, not the map's: a map iterates
@@ -246,7 +243,7 @@ func buildSandboxProviders(spec *config.SandboxProvider, env *config.Resolver, r
 // activated is the instant the revision was activated ([Company.ActivatedAt]),
 // which a kubernetes home's claim records beside its setup key.
 func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
-	double *sandbox.FakeProvider, homes sandbox.HomeMeter, owner string, uses sandbox.KubeUses,
+	double *sandbox.FakeProvider, homes sandbox.HomeMeter, owner boxOwners, uses sandbox.KubeUses,
 	activated time.Time) (sandbox.Provider, error) {
 	if spec.Fake {
 		// The in-process double, for a deployment demonstrating the flow
@@ -261,9 +258,9 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 	}
 	switch placement {
 	case config.PlacementDirect, config.PlacementContainer:
-		return sandbox.NewLocal(localOptions(spec, env, placement, homes))
+		return sandbox.NewLocal(localOptions(spec, env, placement, homes, owner.host.id))
 	case config.PlacementKubernetes:
-		if owner == "" {
+		if owner.fleet == "" {
 			return nil, errors.New("providers.sandbox.kubernetes: this node has no name unique to its fleet " +
 				"to make boxes under, since its keyring (secrets.keys) derives none: give the keyring an " +
 				"active key, as every node's must have")
@@ -272,7 +269,7 @@ func buildSandboxProvider(spec *config.SandboxProvider, env *config.Resolver, pl
 		if err != nil {
 			return nil, fmt.Errorf("providers.sandbox.kubernetes: %w", err)
 		}
-		opts := kubeOptions(spec.Kubernetes, owner, spec.HostGrace())
+		opts := kubeOptions(spec.Kubernetes, owner.fleet, spec.HostGrace())
 		opts.API, opts.Uses, opts.Activated = api, uses, activated
 		boxes, err := sandbox.NewKubeBoxes(opts)
 		switch {
@@ -328,11 +325,12 @@ func kubeOptions(k *config.KubernetesSandbox, owner string, grace time.Duration)
 // environment, and the sandbox package must not be able to read the secret
 // store to do better.
 func localOptions(spec *config.SandboxProvider, env *config.Resolver, placement config.Placement,
-	homes sandbox.HomeMeter) sandbox.LocalOptions {
+	homes sandbox.HomeMeter, engine sandbox.EngineID) sandbox.LocalOptions {
 	local := spec.Local
 	return sandbox.LocalOptions{
 		Placement:  sandbox.Placement(placement),
 		StateDir:   local.StateDir,
+		Engine:     engine,
 		Image:      local.Image,
 		Runtime:    string(local.Runtime),
 		Network:    local.Network,
@@ -585,6 +583,14 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 			if gap.hold(key, missing, l.optional, l.where, false) {
 				out.keys = append(out.keys, l.path)
 			}
+		}
+	}
+	// GIT'S COUNTED ENTRIES CLOSE UP over one left out: with a hole in them git
+	// refuses every command, and the run goes on without that entry alone.
+	moved := sandbox.CloseGitEntries(out.env, func(name string) bool { _, declared := merged[name]; return declared })
+	for i, key := range out.tools {
+		if to, ok := moved[key]; ok {
+			out.tools[i] = to
 		}
 	}
 
@@ -1745,7 +1751,7 @@ func (e *Engine) parkedTurnRunner(ctx context.Context, company *Company, in resu
 		// its job's record, so this segment's relaunch waits for its brief's
 		// room no longer than that window ([agentLauncher.continuedFloor]).
 		Launcher: e.agentRunFor(company, in.Turn.Handle(), turnIdentity.Context, nil, nil,
-			nil, false, notes, &refusedIn),
+			nil, launchMessages{}, notes, &refusedIn),
 		Budget: tel.budget.budget(),
 
 		// THE SAME FENCE THE DISPATCH PATH GETS, and a parked run needs it
@@ -2644,7 +2650,7 @@ func sandboxTurnRef(ctx context.Context, t *turnctx.Turn, role string) sandbox.T
 // RESOLVED HERE, for the scoped servers, with the seat's own inherited
 // credentials, by the rule every server start passes ([resolveServer]): the
 // harness cannot expand `${VAR}`. A SERVER WHOSE VALUE DOES NOT RESOLVE IS NOT
-// OFFERED (an empty token acts as nobody); [Engine.boxServers] says it.
+// OFFERED (an empty token acts as nobody); [Engine.sayServersWithheld] says it.
 func sandboxMCP(
 	ctx context.Context, env *config.Resolver, c *Company, seat *org.Role, settings *org.RoleSandbox,
 	mint *seatMint,
@@ -2780,22 +2786,27 @@ func boxHolds(server *config.MCPServer, seat *org.Role) *serverHeld {
 
 // boxServers is the scoped MCP surface one executor's box is given
 // ([sandboxMCP]), over the same values as the run's own environment
-// ([Engine.launchValues]). Every server withheld for its credentials is said,
-// at the level its story earns, as the seat's own child's is
-// ([Engine.withheldForCredentials]): waiting for provisioning is info, and the
-// rest a warning, since the run goes ahead without the server either way.
-//
-// NOTHING RESTARTS A BOX'S SERVERS, unlike a seat's own child, and the sentence
-// says so: a server withheld from this run is offered to the first launch after
-// what it waits for arrives ([credentialMissing.arrival]).
+// ([Engine.launchValues]), and every server withheld for its credentials, for the
+// launch to say ([Engine.sayServersWithheld]).
 func (e *Engine) boxServers(
 	ctx context.Context, c *Company, seat *org.Role, settings *org.RoleSandbox, values launchValues,
-) map[string]sandbox.MCPServer {
+) (map[string]sandbox.MCPServer, []*credentialMissing) {
 	servers, withheld := sandboxMCP(ctx, values.env, c, seat, settings, values.mint)
 	// A SERVER A TOOL OF WHICH CHANGED is not the box's either (ADR-0078):
 	// the run's facts at launch, not the configuration's, so outside
 	// sandboxMCP, which decides from the revision alone.
-	servers = e.withoutChangedServers(ctx, seat.Handle(), servers)
+	return e.withoutChangedServers(ctx, seat.Handle(), servers), withheld
+}
+
+// sayServersWithheld writes a line for each of withheld, the servers seat's box
+// goes without for their credentials, at the level its story earns, as the seat's own
+// child's is ([Engine.withheldForCredentials]): waiting for provisioning is info, and
+// the rest a warning, since the run goes ahead without the server either way.
+//
+// NOTHING RESTARTS A BOX'S SERVERS, unlike a seat's own child, and the sentence
+// says so: a server withheld from this run is offered to the first launch after
+// what it waits for arrives ([credentialMissing.arrival]).
+func (e *Engine) sayServersWithheld(ctx context.Context, seat *org.Role, withheld []*credentialMissing) {
 	states := e.mintingStates(ctx, withheld)
 	for _, missing := range withheld {
 		missing = missing.judged(states)
@@ -2814,7 +2825,6 @@ func (e *Engine) boxServers(
 		log.Log(ctx, level, "sandbox_mcp_server_withheld", append(attrs,
 			"detail", "the harness is not given this server: "+missing.reason())...)
 	}
-	return servers
 }
 
 // pauseTTL reads the seat's override, distinguishing "inherit" from "never".
@@ -3123,7 +3133,7 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// box is wherever its seat runs, a seats-only node included, which
 		// holds no log of its own — with the engine's policy, secrets,
 		// minting and sealed upload beside them. See executorsession.go.
-		Sessions: executorRecordsOf(e.executorLog),
+		Sessions: executorRecordsOf(e.executorLog, e.metrics),
 		Keep:     executorKeep{engine: e},
 		// AND EVERY TURN'S TAKE OF ITS SEAT'S HARNESS MEMORY, applied through the
 		// same router. See harnessmemory.go.
@@ -3288,7 +3298,7 @@ func (e *Engine) startSandboxWaiter(ctx context.Context) error {
 	if duty != nil {
 		opts.ClaimDuty = sandbox.DutyFunc(duty)
 		opts.DutyTTL = waiterDutyTTL(interval)
-		opts.Roster = nodeRoster{coord: e.backends.Coord}
+		opts.Roster, opts.SeatHolder = nodeRoster{e}, e.seatHolder
 	}
 	waiter, err := sandbox.NewWaiter(opts)
 	if err != nil {
@@ -3383,9 +3393,9 @@ func (e *Engine) startsBeside(handle string) bool {
 // holdAside is the dispatcher's [Dispatcher.HoldAside], through the
 // coordinator current when the delivery arrives; with none no run holds the
 // seat, and the deferral alone stands.
-func (e *Engine) holdAside(ctx context.Context, handle string, full func() bool) bool {
+func (e *Engine) holdAside(ctx context.Context, handle, key string, full func() bool) bool {
 	rt := e.sandbox.Load()
-	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, full)
+	return rt == nil || rt.coordinator.HoldForAside(ctx, handle, key, full)
 }
 
 // answerParkedRun offers a delivery to a parked executor, through the
@@ -3405,9 +3415,10 @@ func (e *Engine) answerParkedRun(ctx context.Context, handle string,
 // seat's runs holds the seat, or is owed the resume of a recorded answer — see
 // [sandbox.SeatHold] and [inbox.HoldSandbox].
 //
-// A HOLD, NOT A PARK: the mail waits on the broker with its order and its
-// delivery count intact, where a park republished it onto the inbox it had
-// just been fetched from, in a loop, for as long as the run held the seat.
+// A HOLD, NOT A PARK: the mail waits with its order and its delivery count
+// intact, on the broker or, in hand as the hold landed, on this node, where a
+// park republished it onto the inbox it had just been fetched from, in a loop,
+// for as long as the run held the seat.
 type seatHold struct{ engine *Engine }
 
 var _ sandbox.SeatHold = seatHold{}
@@ -3428,16 +3439,16 @@ func (h seatHold) Release(ctx context.Context, handle string, at queue.Attachmen
 	return h.engine.backends.Queue.ResumeTopic(ctx, subject, group, at, string(inbox.HoldSandbox))
 }
 
-// Readmit hands back the seat's mail set aside under key, freed by turn's run
+// Readmit hands back the seat's mail set aside under key, but except, freed by turn's run
 // leaving it ([queue.EventQueue.Readmit]): seat_wake_readmitted names both. With
 // no turn, whoever ended the wait says so ([Engine.handBackIntakes],
-// [Engine.handBackAsked]).
-func (h seatHold) Readmit(ctx context.Context, handle, key, turn string) (int, error) {
+// [Engine.readmitHandedBack], [Engine.handBackAsked]).
+func (h seatHold) Readmit(ctx context.Context, handle, key, turn string, except ...uuid.UUID) (int, error) {
 	subject, group, err := h.inboxOf(handle)
 	if err != nil {
 		return 0, err
 	}
-	n, err := h.engine.backends.Queue.Readmit(ctx, subject, group, key)
+	n, err := h.engine.backends.Queue.Readmit(ctx, subject, group, key, except...)
 	detail := "the run they waited on left the seat; they run at the head of its inbox"
 	if key == sandbox.AnyRunKey {
 		detail = "a run of the seat stopped working; what the seat put off is weighed again, ahead of its other mail"
@@ -3560,7 +3571,8 @@ func (e *Engine) turnGate() sandbox.TurnGate {
 // admitResume is the coordinator's [sandbox.TurnGate]: the node's own
 // admission ([node.Node.AdmitTurn]), with its refusal named as what an
 // answer's retry waits on, and then the seat's conditions the route's turn
-// would only fail on ([Engine.seatCannotRun]).
+// would only fail on ([Engine.seatCannotRun]), an answer's own among them
+// ([Engine.mayResumeAnswer]).
 //
 // The condition is what the control topic hands a refused completion back by
 // ([controlOutcome]). AN ENGINE WITH NO NODE ADMITS UNDER THE CALLER'S CONTEXT
@@ -3568,7 +3580,19 @@ func (e *Engine) turnGate() sandbox.TurnGate {
 // is built ([Engine.turnGate]): boot builds the coordinator before assigning
 // the node, so choosing then would leave every node ungated.
 func (e *Engine) admitResume(ctx context.Context, handle, conversation string, route sandbox.ResumeRoute) (context.Context, func(), error) {
-	return e.admitHolding(ctx, handle, conversation, route, nil)
+	admitted, release, err := e.admitHolding(ctx, handle, conversation, route, nil)
+	if err != nil || route != sandbox.ResumeAnswer || e.node == nil {
+		return admitted, release, err
+	}
+	// AN ANSWER'S CONDITIONS AGAIN, now that it has its turn: a retry asked them
+	// before it waited for one of the node's, which has no bound, and a pause that
+	// landed meanwhile holds back what has not started. A meet's start asks its own
+	// there ([Engine.runMeetStart]).
+	if refusal, refused := e.mayResumeAnswer(admitted, handle); refused {
+		release()
+		return nil, nil, &sandbox.TurnRefused{Refusal: refusal}
+	}
+	return admitted, release, nil
 }
 
 // admitHolding is [Engine.admitResume] for a turn that comes holding what letGo gives
@@ -3659,7 +3683,7 @@ func (e *Engine) seatCannotRun(ctx context.Context, handle string, route sandbox
 	c := e.Company()
 	// A COMPLETION ON A SEAT THE ENGINE PAUSED FOR A FAILURE THAT WILL
 	// REPEAT waits for the pause to lift: see [Engine.failurePauseRefusal].
-	// An answer's is refused on any pause already ([Engine.mayResumeAnswer]).
+	// An answer's gate refuses it on any pause ([Engine.admitResume]).
 	if route == sandbox.ResumeCompletion {
 		if refusal, held := e.failurePauseRefusal(handle); held {
 			return refusal, true

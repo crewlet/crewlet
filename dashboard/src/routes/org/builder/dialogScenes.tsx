@@ -88,7 +88,6 @@ export function reviewChanges(): ChangeSet {
     uncarriedCredentials: [],
     clearedReferences: [],
     datadogFallback: { before: "sre", after: "dev" },
-    gitlabAccessLevels: [{ handle: "sre", before: "maintainer", after: null }],
     massRemoval: null,
     acknowledgements: ["company_rename", "credential_servers"],
     summary: "Rename the company and move the SRE to Sales",

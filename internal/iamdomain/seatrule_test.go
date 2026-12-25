@@ -363,7 +363,8 @@ func TestACreatedPersonGetsAFirstPasswordLink(t *testing.T) {
 	// SPENT THROUGH THE ORDINARY RESET PATH.
 	if err := rig.draining(func() error {
 		_, err := nodeWriter(rig).SetPassword(t.Context(), iamdomain.PasswordSet{
-			PersonID: person, Verifier: "argon-first", Spends: link.Credential,
+			PersonID: person, CredentialID: "pw-first",
+			Verifier: sealedDigest(person, "pw-first", "argon-first"), Spends: link.Credential,
 			Check: func(p iamdomain.Person, c iamdomain.Counters) error {
 				if !iamdomain.ResetOf(p, link.Credential, c).Opens(link.Secret,
 					fleetAt(brokerAt)) {
@@ -764,7 +765,7 @@ func TestANodeRunningNoCompanyRefusesEveryBindingByName(t *testing.T) {
 		_, err = writer.Redeem(t.Context(), iamdomain.Redemption{
 			PersonID: uuid.Must(uuid.NewV7()).String(), Stage: iam.StageActive,
 			Email: "priya@example.com", Login: iam.LoginFromAddress("priya@example.com"),
-			Password: aPassword(),
+			Password: aPassword(who),
 			Grants:   []iam.Grant{iam.GrantWorklet}, Seat: "platform-lead",
 			Invitation: issued.ID, InvitationSecret: issued.Secret,
 			OpID: "invite:" + issued.ID, Reason: "redeemed an invitation",

@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -243,15 +244,16 @@ func TestAWakeFeedsLargestEntryIsKept(t *testing.T) {
 	// THE LONGEST IDENTITY a feed derives too, which the message carries at
 	// a fixed size whatever its length.
 	id := strings.Repeat("CREWLET_TRACKER_LOG", 32)
-	if _, err := q.KeepDeadLetter(t.Context(), subject, id, header, frame); err != nil {
+	ctx := brokertest.LargeWrite(t)
+	if _, err := q.KeepDeadLetter(ctx, subject, id, header, frame); err != nil {
 		t.Fatalf("an entry of a %d-byte frame and a %d-byte header was refused: %v",
 			len(frame), len(header), err)
 	}
-	kept, err := q.DeadLettersOn(t.Context(), subject)
+	kept, err := q.DeadLettersOn(ctx, subject)
 	if err != nil || len(kept) != 1 || !bytes.Equal(kept[0].Header, header) {
 		t.Fatalf("the largest entry lists as %d entries (%v), want it with its header", len(kept), err)
 	}
-	back, held, err := q.DeadLetterFrame(t.Context(), subject, kept[0].Seq)
+	back, held, err := q.DeadLetterFrame(ctx, subject, kept[0].Seq)
 	if err != nil || !held || !bytes.Equal(back, frame) {
 		t.Errorf("the largest entry's frame reads back as %d bytes, held %v (%v), want its %d",
 			len(back), held, err, len(frame))

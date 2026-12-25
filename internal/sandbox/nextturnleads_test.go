@@ -33,7 +33,6 @@ var leadWords = map[string]string{
 	"Taken":        "your last turn's box went on elsewhere, then the fresh brief",
 	"Gone":         "your last turn's box is gone, then the fresh brief",
 	"Unsealed":     "your last turn's sealed box could not be read back, then the fresh brief",
-	"Unrestored":   "your last turn's box waited past the node's restores, then the fresh brief",
 	"Elsewhere":    "your last turn's box is on another node, then the fresh brief",
 	"Mismatch":     "your last turn's box no longer fits, then the fresh brief",
 	"Unreachable":  "your last turn's box was on storage no node reached, then the fresh brief",

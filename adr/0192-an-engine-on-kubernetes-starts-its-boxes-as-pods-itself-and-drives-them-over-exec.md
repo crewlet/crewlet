@@ -35,7 +35,7 @@ Secrets and lists their metrics; it never patches or updates a pod.
 **A box pod runs the plain box image and the engine drives it over exec.**
 The pod's one container sleeps out the pod's deadline; nothing of Crewlet runs
 in it. Every command, read and write is one `pods/exec` of the same argv, a
-`/bin/sh` frame that reads its script from the first line of stdin, the rest
+`/bin/sh` frame that reads its script from the start of stdin, the rest
 of stdin a write's bytes, so no command, path or credential reaches the API
 server's URL or its audit log. Reads and writes use only `sh`, `cat`, `dd`,
 `wc`, `stat`, `mv`, `mkdir`, `rm` and `/proc`. A read names the file it opened
@@ -53,9 +53,10 @@ which pause, a keep and the job's kill tell its processes from the box's
 others (`internal/sandbox`'s `sweep.go`).
 
 **The run's secrets ride the box's Secret, never the pod's spec or an exec.**
-The run's environment is the per-box Secret, owned by the pod so it goes with
-it, mounted as a file each exec's script sources. A command's own environment
-rides its script on stdin.
+The run's environment, less any credential an integration issues for a while,
+is the per-box Secret, owned by the pod so it goes with it, mounted as a file
+each exec's script sources. A command's own environment, those credentials
+among it, rides its script on stdin.
 
 **A box ends at its hard limit, when its node ends it, or when its node has
 left the fleet.** The hard bounds are `activeDeadlineSeconds`, from the

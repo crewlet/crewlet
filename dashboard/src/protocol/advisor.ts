@@ -100,6 +100,7 @@ export interface AdvisorSubject {
     | "alarm"
     | "model"
     | "tool_server"
+    | "node"
     | "atlas"
     | (string & {});
   seat?: string;
@@ -146,17 +147,23 @@ export interface AdvisorFinding {
 export interface AdvisorNotice {
   /** The class of the finding whose fix ends it, or the engine's own for a condition no finding carries. */
   class: string;
-  /** The finding's subject; an alarm's is `{ kind: "alarm", name }`, naming its kind. */
+  /**
+   * The finding's subject. An alarm's is the model, the tool server or the node it is about,
+   * or `{ kind: "alarm", name }`, naming its kind, where it is about the nodes it stands on.
+   */
   subject: AdvisorSubject;
   /** When the condition began, where the engine can say. */
   since?: string;
-  /** The nodes an alarm stands on. */
+  /** The nodes an alarm stands on, absent for one about a model, a tool server or a node. */
   nodes?: string[];
   /** How a held conversation failed: `context_exhausted`, `out_of_memory` or `request_refused`. */
   cause?: string;
-  /** The alarm kind that raised a finding's notice, for a reader without the finding. */
+  /** The alarm's kind, on an alarm's notice and on that of a finding an alarm raised. */
   alarm?: string;
-  /** The engine's words for a company owner; absent on a finding's notice, which carries its own. */
+  /**
+   * The engine's words for a company owner, naming the model, the tool server or the node
+   * where the alarm is about one; absent on a finding's notice, which carries its own.
+   */
   title?: string;
   person?: string;
   /** An `oauth_redirect_moved` notice's new URI and the clients still registered without it. */

@@ -66,12 +66,12 @@
 //
 // [Publisher.resolve] answers what a durable record at a position produced, for every
 // acknowledged write, a successful wait included: an evicted node's applier drops its own record
-// under its own gate well inside the budget. It needs no coordination read or clock, the applier
-// being contiguous: passing p applies everything below it, any eviction or deletion marker that
-// could gate p included. A gate drops a record by its WRITER, so a record this call did not append
-// is read off the log (a VerifiedReader) and the gates asked about its writer
-// ([Unavailable.CopyWriter], [Reason.BlamesWriter]). A failed read answers what is known, never
-// "did not land".
+// under its own gate inside the budget. It needs no coordination read or clock: a contiguous
+// applier past p has applied everything below it, every gate on p included. A gate drops by
+// WRITER, so a record this call did not append is read off the log (a VerifiedReader) and the
+// gates asked about its writer ([Unavailable.CopyWriter], [Reason.BlamesWriter]). A failed read
+// answers what is known, never "did not land", and a domain without a ledger decides again under
+// another's record ([Domain.OpsTable]).
 //
 // # An operation id carries the instant it was minted
 //

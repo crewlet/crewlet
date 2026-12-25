@@ -17,10 +17,9 @@ import (
 
 // WHAT AN ALARM SAYS OF THE FAULTS BESIDE IT. While a state of the machine or of what the
 // fleet shares stands on a node, any error there is put down to it, and none elsewhere; an
-// alarm made of a line has that line put down to it wherever it is logged, and no other. A
-// model's or a tool server's alarm explains nothing: it is no finding, so an error put down
-// to it would be nobody's to find. Work stands still under three of them until a person
-// ends it.
+// alarm made of a line has that line put down to it wherever it is logged, and no other. One
+// about a model, a tool server or another node explains nothing: it says nothing of the node
+// it stands on. Work stands still under four of them until a person ends it.
 //
 // Mutations: drop or add a flag on any row; explain another node's lines by the
 // environment's, or only its own by a line's.
@@ -57,8 +56,8 @@ func TestWhatAnAlarmSaysOfTheFaultsBesideIt(t *testing.T) {
 	}
 	page := AlarmReference()
 	for _, r := range table {
-		if r.perEntry() && (r.environment || r.halts || len(r.explains) > 0) {
-			t.Errorf("%s is about one entry and speaks for the faults beside it, where no finding of it is raised", r.kind)
+		if r.each != nil && (r.environment || r.halts || len(r.explains) > 0) {
+			t.Errorf("%s is about one %s and speaks for the faults of the node it stands on", r.kind, r.each.about())
 		}
 		for _, line := range r.explains {
 			if !regexp.MustCompile("(?m)^- `" + string(r.kind) + "`: .*`" + line + "`").MatchString(page) {

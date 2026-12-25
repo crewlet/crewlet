@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -18,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/statelog"
-	"github.com/crewlet/crewlet/internal/store"
 )
 
 // registerOfThree is a build's register in which only the tracker's log has
@@ -167,10 +165,7 @@ func TestALogTheCopyHasAppliedNothingOnIsAsserted(t *testing.T) {
 		t.Fatalf("the manifest names the unapplied log as %+v, want its zero position", at)
 	}
 
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatal(err)
-	}
+	js := backup.SetupClient(t, nc)
 	stream, err := js.Stream(t.Context(), topics.PagesLogStream)
 	if err != nil {
 		t.Fatal(err)
@@ -186,90 +181,5 @@ func TestALogTheCopyHasAppliedNothingOnIsAsserted(t *testing.T) {
 	}
 	if _, serr := os.Stat(filepath.Join(dir, backup.ManifestName)); !errors.Is(serr, os.ErrNotExist) {
 		t.Fatalf("the refused backup wrote a manifest (%v)", serr)
-	}
-}
-
-// A BACKUP FROM BEFORE THIS BUILD RETIRED A LOG RESTORES, WITHOUT THAT LOG. Its
-// replicated copy lacks a migration this build carries, so the log is an older
-// build's: the restore names it and puts back every stream but its own. Level
-// with this build's schema, the same log is a newer build's and the backup is
-// refused, naming the build to restore it with; so is one behind on the node's
-// own file alone, since no log is retired there.
-//
-// Mutations: refuse every log the register lacks, and the older backup is
-// refused; let every one pass, or read either copy's schema, and a newer build's
-// restores; put back every stream the manifest names, and the log's is there.
-func TestABackupNamingALogRetiredSinceRestoresWithoutIt(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	const retired = "CREWLET_RETIRED_LOG"
-	src := broker(t, "source")
-	seedStream(t, src, "CREWLET_EVENTS", "crewlet.events.probe", 2)
-	seedStream(t, src, retired, "crewlet.retired.log.probe", 3)
-	taken := filepath.Join(t.TempDir(), "backup")
-	manifest, err := service(t, openStore(t), src).Take(ctx, taken)
-	if err != nil {
-		t.Fatalf("Take: %v", err)
-	}
-	if !slicesContain(names(manifest.Streams), retired) {
-		t.Fatalf("the backup holds the streams %v, want %s among them", names(manifest.Streams), retired)
-	}
-
-	// from is the backup as a build taking it at another schema left it: behind
-	// names the copies that lack this build's newest migration.
-	from := func(t *testing.T, behind ...store.Estate) string {
-		t.Helper()
-		dir := filepath.Join(t.TempDir(), "backup")
-		if err := os.CopyFS(dir, os.DirFS(taken)); err != nil {
-			t.Fatal(err)
-		}
-		rewrite(t, dir, func(m map[string]any) {
-			m["engine_version"] = "v9.9.9"
-			m["domains"].(map[string]any)[retired] = map[string]any{"seq": 3}
-			for _, entry := range m["stores"].([]any) {
-				st := entry.(map[string]any)
-				if carried := st["migrations"].([]any); slices.Contains(behind, store.Estate(st["estate"].(string))) {
-					st["migrations"] = carried[:len(carried)-1]
-				}
-			}
-		})
-		return dir
-	}
-
-	for name, dir := range map[string]string{
-		"at this build's schema":               from(t),
-		"behind on the node's own file, alone": from(t, store.EstateNode),
-	} {
-		if _, err := backup.Verify(ctx, dir, suiteLogs(), nil); !errors.Is(err, backup.ErrIncompatible) ||
-			!strings.Contains(err.Error(), retired) || !strings.Contains(err.Error(), "v9.9.9") {
-			t.Errorf("a backup %s naming a log this build does not register = %v, want "+
-				"ErrIncompatible naming the log and v9.9.9", name, err)
-		}
-	}
-
-	var said []string
-	v, err := backup.Verify(ctx, from(t, store.EstateReplicated), suiteLogs(),
-		func(line string) { said = append(said, line) })
-	if err != nil {
-		t.Fatalf("a backup from before the log was retired does not verify: %v", err)
-	}
-	if got := v.Retired(); !slices.Equal(got, []string{retired}) {
-		t.Errorf("the logs retired since are %v, want %s alone", got, retired)
-	}
-	if !slices.ContainsFunc(said, func(line string) bool { return strings.Contains(line, "leaving out "+retired) }) {
-		t.Errorf("the check never says it leaves %s out: %q", retired, said)
-	}
-	dst := broker(t, "restored")
-	if err := v.RestoreStreams(ctx, dst, jsapi.Embedded(), nil); err != nil {
-		t.Fatalf("restore the streams: %v", err)
-	}
-	for _, name := range names(manifest.Streams) {
-		_, err := client(t, dst).Stream(ctx, name)
-		if name == retired && !errors.Is(err, jetstream.ErrStreamNotFound) {
-			t.Errorf("the restored broker holds %s (%v), a log nothing reads", name, err)
-		}
-		if name != retired && err != nil {
-			t.Errorf("the restored broker lacks %s: %v", name, err)
-		}
 	}
 }

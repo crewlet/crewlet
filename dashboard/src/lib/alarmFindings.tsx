@@ -1,6 +1,6 @@
 /**
- * The way from an alarm of a tool server or a model, on that thing's own page, to what the
- * Advisor makes of it (`advisor_findings`): the finding its model looks into for the cause.
+ * The way from an alarm of one tool server, model or node, on that thing's own page, to what
+ * the Advisor makes of it (`advisor_findings`): the finding its model looks into for the cause.
  *
  * ASKED ONLY OF AN ADMINISTRATOR, whom the alarms are drawn for and the Advisor answers. An
  * alarm whose own words say all there is to know has no finding, and nor has one that was
@@ -14,7 +14,7 @@ import type { AdvisorKeptFinding } from "~/protocol/advisorFindings.ts";
 import { ADVISOR_FIGURE_POLL_MS } from "./advisorFigure.ts";
 import { useQuery } from "./useQuery.ts";
 
-/** The open finding of the alarm `kind` of the one tool server or model called `name`. */
+/** The open finding of the alarm `kind` of the one tool server, model or node called `name`. */
 export type AlarmFindingOf = (kind: string, name: string) => AdvisorKeptFinding | undefined;
 
 /** Every such finding there is now, asked where `enabled`: at most one an alarm of each thing. */

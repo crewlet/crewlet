@@ -125,6 +125,7 @@ func TestAKeptBoxIsTakenFromTheStateItIsIn(t *testing.T) {
 			}
 			local := &Local{opts: LocalOptions{Placement: Container, Image: "configured:latest"}, root: root,
 				cli: containerCLI{path: runtime.path}}
+			madeBy(t, local, layout)
 			if c.homeGone {
 				if err := os.RemoveAll(layout.home()); err != nil {
 					t.Fatal(err)
@@ -189,6 +190,7 @@ func TestAContainerTakenAgainIsScrubbedOfItsUnfinishedLaunch(t *testing.T) {
 	runtime := newStateRuntime(t, layout.home(), "exited")
 	local := &Local{opts: LocalOptions{Placement: Container, Image: "configured:latest"}, root: root,
 		cli: containerCLI{path: runtime.path}}
+	madeBy(t, local, layout)
 	removed, err := local.ScrubTaken(t.Context(), KeptBox{Box: "box1", ImageID: "sha256:kept"}, []string{deadLaunchs})
 	if err != nil || len(removed) != 1 || !strings.HasSuffix(removed[0], "conf/server.json") {
 		t.Fatalf("ScrubTaken = %q, %v; want the one path it removed", removed, err)
@@ -211,39 +213,6 @@ func TestAContainerTakenAgainIsScrubbedOfItsUnfinishedLaunch(t *testing.T) {
 	}
 	if after := runtime.calls(t); len(after) != len(calls) {
 		t.Errorf("a box whose home is gone asked the runtime %v", after[len(calls):])
-	}
-}
-
-// A KEPT BOX'S TAKE SWEEPS THE ENV FILES A KILLED EXEC LEFT: the engine that
-// kept the box may have died mid-exec, leaving one in its records holding the
-// run's secrets, which no exec of the taking engine holds.
-//
-// Mutation: take the box without its sweep, and the file is still there.
-func TestAKeptBoxsTakeSweepsTheEnvFilesAKilledExecLeft(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	probe := &Local{opts: LocalOptions{Placement: Container}, root: root}
-	layout, err := probe.layout("box1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, d := range []string{layout.home(), layout.records()} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	left := filepath.Join(layout.records(), envRecord+"-00000000000000ff")
-	if err := os.WriteFile(left, []byte("TOKEN=secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runtime := newStateRuntime(t, layout.home(), "running")
-	local := &Local{opts: LocalOptions{Placement: Container, Image: "configured:latest"}, root: root,
-		cli: containerCLI{path: runtime.path}}
-	if _, _, err := local.TakeBox(t.Context(), KeptBox{Box: "box1"}, Spec{Placement: Container, TurnID: "t2"}); err != nil {
-		t.Fatalf("TakeBox: %v", err)
-	}
-	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the take left the killed exec's env file (%v), want it swept", err)
 	}
 }
 

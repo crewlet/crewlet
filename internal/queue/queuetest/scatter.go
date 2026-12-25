@@ -316,6 +316,45 @@ func (s *suite) runScatter(t *testing.T) {
 		}
 	})
 
+	// A SERVER THAT REFUSES A REQUEST IS NOT NOBODY. Its asker waits its deadline out,
+	// since an ask that ends at once with no reply says that no process serves the
+	// subject, on which an asker gives up on a node. The ask must still be waiting when
+	// its server's refusal is known to have reached whoever it would.
+	//
+	// Mutation: end an ask once every server has answered or failed, and this goes red.
+	t.Run("an_ask_its_only_server_refuses_waits_its_deadline_out", func(t *testing.T) {
+		t.Parallel()
+		q := s.start(ctx, t)
+		subject := ns(t) + ".ask"
+		broken, failed := reported(func(context.Context, []byte) ([]byte, error) {
+			return nil, errors.New("this answerer refuses")
+		})
+		serve(ctx, t, q, subject, broken)
+		deadline, pass := passable(ctx)
+		defer pass()
+		var passedFirst atomic.Bool
+		watched := make(chan struct{})
+		go func() {
+			defer close(watched)
+			// MANY ROUND TRIPS, room for an ask that ends at the refusal to be seen to.
+			for range 20 {
+				delivered(deadline, q, subject, failed)
+			}
+			passedFirst.Store(true)
+			pass()
+		}()
+		replies, err := q.Ask(deadline, subject, []byte("q"), 1)
+		waited := passedFirst.Load()
+		pass()
+		<-watched
+		if err != nil || len(replies) != 0 {
+			t.Fatalf("an ask its only server refuses answered %q, %v, want nothing and no error", replies, err)
+		}
+		if !waited {
+			t.Fatal("an ask its only server refuses ended before its deadline, as one nobody serves does")
+		}
+	})
+
 	// AN ASK NOBODY SERVES RETURNS AT ONCE: an asker that would wait minutes
 	// for one process's answer (a next turn asking for its kept box) learns
 	// that no process serves the subject, an older build or a node gone, from

@@ -45,11 +45,11 @@ export const BROKER_FINDING_KINDS = ["dead_member", "not_in_group", "unknown_kin
 export const BROKER_REMOVE_TIMEOUT_MS = 185_000;
 
 /** What a node can be told, `engine.NodeOps`: each is its route's own word. */
-export const NODE_OPS = ["restart", "drain"] as const;
+export const NODE_OPS = ["restart", "drain", "stop", "start"] as const;
 
 /**
- * What a node can run as, `statelog.MaintenanceModes`: a restart may name the one its
- * next start runs as, for that start alone.
+ * What a node can run as, `statelog.MaintenanceModes`: a restart or a start may name the
+ * one that the next start runs as, for that start alone.
  */
 export const NODE_MODES = ["normal", "maintenance", "seal"] as const;
 
@@ -64,14 +64,17 @@ export const NODE_ORDER_TIMEOUT_MS = 32_000;
 /**
  * Why a node takes no work now, `coord.AwayReasons`: it goes down and is started
  * again, because it was told to or because its engine failed, it was told to take
- * none and go on serving, or it was stopped by what runs it and owes no return.
+ * none and go on serving, it was stopped, by somebody or by what runs it, or what
+ * runs it started it.
  */
-export const AWAY_REASONS = ["restart", "drain", "stop"] as const;
+export const AWAY_REASONS = ["restart", "drain", "stop", "start"] as const;
 
 /**
  * How far it has got, `coord.AwayStates`, in the order a restart passes them:
  * its work finishes, it runs nothing, it waits until the fleet can spare it, its
- * process has ended, and its next one is starting, or couldn't.
+ * process has ended, and its next one is starting, runs and takes no work yet, or
+ * couldn't start. A node that somebody stopped ends in the last, and stays there until
+ * somebody starts it.
  */
 export const AWAY_STATES = [
   "draining",
@@ -79,7 +82,9 @@ export const AWAY_STATES = [
   "waiting",
   "gone",
   "starting",
+  "joining",
   "failed",
+  "stopped",
 ] as const;
 
 /** What keeps a node's engine from running, `engine.AwayFailure`. */
@@ -118,7 +123,10 @@ export interface AwayNode {
   waits?: string;
   /** From the first start that failed until one that doesn't. */
   failed?: AwayFailure;
-  /** It was to be back by now, and holds nobody up any longer. */
+  /**
+   * It was to be back by now, and holds nobody up any longer; or it is stopped and
+   * nothing answers for it any more, so that only its machine can start it.
+   */
   overdue: boolean;
 }
 

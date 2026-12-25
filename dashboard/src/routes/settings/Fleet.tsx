@@ -87,7 +87,9 @@ import { MachineUseCard } from "./MachineUse.tsx";
 import { MachineHistoryCard } from "./MachineHistory.tsx";
 import { BoxPodsCard } from "./BoxPods.tsx";
 import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
-import { AwayNodes, AwayNote, AwayTag, NodeOrders, NodeStart } from "./NodeOrders.tsx";
+import { AwayTag } from "./AwayTag.tsx";
+import { NodeAlarms } from "./NodeAlarms.tsx";
+import { AwayNodes, AwayNote, DownNodeOrders, NodeOrders } from "./NodeOrders.tsx";
 import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
 
 /**
@@ -106,7 +108,8 @@ const UNDER_WAY_POLL_MS = 2_000;
 
 /**
  * The fleet as this screen reads it, and `told` for a node's own answer to an order: what
- * it says of itself stands on screen until the next reading, which is asked for at once.
+ * it says of itself, where it says anything, stands on screen until the next reading, which
+ * is asked for at once.
  */
 function useFleet(enabled = true) {
   const [moving, setMoving] = useState(false);
@@ -128,8 +131,8 @@ function useFleet(enabled = true) {
   );
   const some = data?.away.some(underWay) ?? false;
   useEffect(() => setMoving(some), [some]);
-  const told = (by: AwayNode) => {
-    if (read.data) setSaid({ over: read.data, by });
+  const told = (by?: AwayNode) => {
+    if (read.data && by) setSaid({ over: read.data, by });
     refetch();
   };
   return { ...read, data, told };
@@ -322,6 +325,7 @@ function FleetScreen() {
                 }
           }
         >
+          <NodeAlarms answer={data} />
           <AwayNodes away={data.away} now={now} />
 
           <Card padding="none">
@@ -859,6 +863,7 @@ export function NodeScreen({ id }: { id: string }) {
                 actions={<NodeOrders node={node} answer={data} onTold={told} />}
               />
               {away && <AwayNote away={away} now={now} />}
+              <NodeAlarms answer={data} node={id} />
               <NodePanels
                 node={node}
                 answer={data}
@@ -893,8 +898,9 @@ export function NodeScreen({ id }: { id: string }) {
             <GoneNode
               key={id}
               id={id}
+              answer={data}
               away={away}
-              actions={away && <NodeStart away={away} answer={data} onTold={told} />}
+              actions={away && <DownNodeOrders away={away} answer={data} onTold={told} />}
               now={now}
               none={<NoSuchNode id={id} />}
             />
@@ -944,6 +950,7 @@ export function NodePeek({ id }: { id: string }) {
               />
               <div className="col gap-3">
                 {away && <AwayNote away={away} now={now} />}
+                <NodeAlarms answer={data} node={id} />
                 <NodePanels node={node} answer={data} now={now} />
               </div>
             </>
@@ -955,12 +962,16 @@ export function NodePeek({ id }: { id: string }) {
                 icon="server"
                 title={id}
                 status={<AwayTag away={away} />}
-                actions={<NodeStart away={away} answer={data} onTold={told} />}
+                actions={<DownNodeOrders away={away} answer={data} onTold={told} />}
               />
               <AwayNote away={away} now={now} />
+              <NodeAlarms answer={data} node={id} />
             </>
           ) : (
-            <NoSuchNode id={id} inline />
+            <>
+              <NodeAlarms answer={data} node={id} />
+              <NoSuchNode id={id} inline />
+            </>
           ))}
       </QueryState>
     </>

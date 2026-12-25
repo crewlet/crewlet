@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -31,10 +32,9 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 	rows, _ := c.log.fleet.Positions(ctx)
 	unread := func(err error, other *runningLog) error {
 		return reanchorUnread(err, "whether a peer already re-anchored %s couldn't be read, "+
-			"and a second node re-anchoring %s would leave the two unable to adopt from each other. "+
-			"Check the broker and re-run", other.spec.Name, on.spec.Name)
+			"and a second node re-anchoring %s would leave the two unable to adopt from each other", other.spec.Name, on.spec.Name)
 	}
-	created := map[string]time.Time{}
+	created, offLog := map[string]time.Time{}, map[string]bool{}
 	for _, running := range c.log.running() {
 		if !running.domain.ClaimsIdentity() {
 			continue
@@ -44,13 +44,18 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 			return nil, unread(err, running)
 		}
 		created[running.domain.Name()] = stats.CreatedAt
+		offLog[running.domain.Name()] = leftBehindBy(stats, running.runner.Stance(), running.runner.Diverged())
 	}
 	var out []statelog.ReanchoredElsewhere
 	for _, other := range c.log.running() {
 		if other == on || !other.domain.ClaimsIdentity() {
 			continue
 		}
-		peers, err := c.log.reanchorersOf(ctx, other, rows, created[other.domain.Name()])
+		rebuilt, err := c.log.rebuiltOf(ctx, other)
+		if err != nil {
+			return nil, unread(err, other)
+		}
+		peers, err := c.log.reanchorersOf(ctx, other, rows, created[other.domain.Name()], rebuilt.Dropped)
 		if err != nil {
 			return nil, unread(err, other)
 		}
@@ -58,11 +63,11 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 			stands := peers[peer]
 			holds, err := peerHoldsPast(ctx, on, rows, peer)
 			if err != nil {
-				return nil, reanchorUnread(err, "whether %s holds records %s lost couldn't be read. "+
-					"Check the broker and re-run", peer, on.spec.Name)
+				return nil, reanchorUnread(err, "whether %s holds records %s lost couldn't be read", peer, on.spec.Name)
 			}
 			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
-				Behind: c.log.aheadOf(rows, peer, created), Level: stands.level, Deleted: stands.deleted})
+				Behind: c.log.aheadOf(rows, peer, created), Level: stands.level, Deleted: stands.deleted,
+				Trimmed: rebuilt.Trimmed, OffLog: offLog[other.domain.Name()]})
 		}
 	}
 	return out, nil
@@ -95,9 +100,10 @@ func (s *stateLog) aheadOf(rows []coord.NodePositions, peer string, created map[
 type reanchorer struct{ level, deleted bool }
 
 // reanchorersOf is every live peer that opened, or stands in, a generation of
-// running past this node's rows ([pastRows]), and how. created is its live stream's.
+// running past this node's rows ([pastRows]), and how. created is its live stream's, and
+// dropped the generations whose record there applies nowhere.
 func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows []coord.NodePositions,
-	created time.Time) (map[string]reanchorer, error) {
+	created time.Time, dropped []uint32) (map[string]reanchorer, error) {
 
 	domain := running.domain.Name()
 	own, found, err := statelog.CheckpointOf(ctx, s.estate().Reader(), running.spec.Name)
@@ -105,25 +111,22 @@ func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows 
 		return nil, err
 	}
 	past := pastOf(own.At.Generation, own.KeyedTo, created)
-	through := own.At.Generation
-	for _, row := range rows {
-		through = max(through, row.Domains[domain].Generation)
-	}
 	enc, err := generationEncoder(running.domain)
 	if err != nil {
 		return nil, err
 	}
 	openers, err := statelog.GenerationOpeners(ctx, running.domain, running.spec, enc, running.standing(),
-		past.after(), through)
+		past.after())
 	if err != nil {
 		return nil, err
 	}
+	maps.DeleteFunc(openers, func(gen uint32, _ string) bool { return slices.Contains(dropped, gen) })
 	reanchored, further := reanchoredPeers(rows, domain, past, openers, s.nodeID, nil)
 	candidates := slices.Clone(reanchored)
 	for _, peer := range further {
 		candidates = append(candidates, peer.Node)
 	}
-	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), candidates)
+	evicted, err := s.goneOn(ctx, running.domain, running.spec, running.standing(), candidates, true, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -171,4 +174,12 @@ func peerHoldsPast(ctx context.Context, on *runningLog, rows []coord.NodePositio
 	}
 	_, _, stored, held, err := on.log.At(ctx, at.Seq)
 	return held && !at.CheckpointStoredAt.IsZero() && !statelog.SameRecord(stored, at.CheckpointStoredAt), err
+}
+
+// leftBehindBy is whether a restore left the log behind the rows at stance
+// ([statelog.ReanchoredElsewhere.OffLog]): it is the one they came from, and ends before they do
+// or holds another record at their checkpoint, which is diverged.
+func leftBehindBy(log jetstream.LogStats, stance statelog.Stance, diverged bool) bool {
+	return sameStream(stance.KeyedTo, log.CreatedAt) &&
+		(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq || diverged)
 }

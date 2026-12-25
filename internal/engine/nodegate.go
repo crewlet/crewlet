@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -33,9 +32,10 @@ import (
 // deadline lets the slower starve the other.
 const (
 	// GateJudgeBudget bounds the JUDGEMENT, everything before the first
-	// record: the presence leases for an eviction; for a readmission the
-	// positions register, the published floors and each identity log's
-	// first surviving sequence on this node's copy ([stateLog.Readmissible]).
+	// record: where the node is, for an eviction ([Engine.whereIs]); for a
+	// readmission the positions register, the published floors and each
+	// identity log's first surviving sequence on this node's copy
+	// ([stateLog.Readmissible]).
 	//
 	// TWENTY SECONDS: one election of the coordination store's group, which
 	// may stall those reads once ([jsprovision.AskTerm], fifteen seconds),
@@ -103,9 +103,9 @@ type GateRequest struct {
 	// the record ([registration.NewGate]).
 	By iam.Principal
 
-	// Force evicts a node that still holds a live presence lease — see
-	// [statelog.PermitEviction] — and one whose lease could not be read at
-	// all. A readmission ignores it.
+	// Force evicts a node that still runs or comes back — see
+	// [statelog.PermitEviction] — and one of which that could not be read.
+	// A readmission ignores it.
 	Force bool
 }
 
@@ -158,11 +158,11 @@ func (r GateRequest) operator() (name, credential string) {
 	return a.Name, a.OperatorID
 }
 
-// GateUnjudged is an eviction nobody could judge: the presence leases it is
-// decided against could not be read, and the request did not force it.
+// GateUnjudged is an eviction nobody could judge: where the node is could not be
+// read ([Engine.whereIs]), and the request did not force it.
 //
 // ITS OWN TYPE, NOT AN [*statelog.EvictionRefusal], because the remedy is the
-// opposite one: a refusal names a node still reaching the fleet and says to
+// opposite one: a refusal names a node that is still there and says to
 // stop it, and this names a coordination read that failed on THIS node — the
 // target may well be gone, which is the case eviction exists for.
 type GateUnjudged struct {
@@ -171,8 +171,8 @@ type GateUnjudged struct {
 }
 
 func (e *GateUnjudged) Error() string {
-	return fmt.Sprintf("engine: the eviction of %s cannot be judged, since a lease "+
-		"listing nobody could read is not one that came back clear: %v", e.Node, e.Err)
+	return fmt.Sprintf("engine: the eviction of %s cannot be judged, since a node nobody "+
+		"could look for isn't one that is gone: %v", e.Node, e.Err)
 }
 
 func (e *GateUnjudged) Unwrap() error { return e.Err }
@@ -180,20 +180,20 @@ func (e *GateUnjudged) Unwrap() error { return e.Err }
 // Tell is the refusal as the operator who asked reads it ([statelog.Told]):
 // what couldn't be judged, without the read that failed, which the log keeps.
 func (e *GateUnjudged) Tell() string {
-	return fmt.Sprintf("couldn't tell whether %s is still running, because this "+
-		"node couldn't read the presence leases, so nothing was written", e.Node)
+	return fmt.Sprintf("couldn't tell whether %s still runs or comes back, because this "+
+		"node couldn't read which nodes are live or away, so nothing was written", e.Node)
 }
 
 // Remedy is what the operator does about it: ask again once coordination
-// answers, or force the eviction, which does not need the leases. Its detail
-// names no surface's controls ([statelog.GateAction]): a coordination fault is
-// when an absent node most needs evicting, so this often meets an operator in
-// a browser, which has no flags.
+// answers, or force the eviction, which asks nobody. Its detail names no
+// surface's controls ([statelog.GateAction]): a coordination fault is when an
+// absent node most needs evicting, so this often meets an operator in a
+// browser, which has no flags.
 func (e *GateUnjudged) Remedy() statelog.GateRemedy {
 	return statelog.GateRemedy{
 		Actions: []statelog.GateAction{statelog.GateRetrySameOp, statelog.GateForce},
 		Detail: fmt.Sprintf("ask again once coordination answers, or, if you know "+
-			"%s is gone, force the eviction, which doesn't need the leases", e.Node),
+			"%s is gone, force the eviction", e.Node),
 	}
 }
 
@@ -213,8 +213,8 @@ type ReadmissionUnjudged struct {
 	Log string
 
 	// Behind is a log the fleet has re-anchored and this node hasn't applied
-	// yet ([statelog.ReanchorNotApplied]): it read the bound, and the bound
-	// is in a generation this node doesn't hold.
+	// yet ([statelog.ReanchorNotApplied], [statelog.ErrFloorAhead]): it read
+	// the bound, and the bound is in a generation this node doesn't hold.
 	Behind bool
 
 	Err error
@@ -259,7 +259,10 @@ func (e *ReadmissionUnjudged) Remedy() statelog.GateRemedy {
 			Detail: fmt.Sprintf("this node hasn't applied the fleet's re-anchor of %s "+
 				"yet, so it can't judge the readmission of %s there and wrote "+
 				"nothing: ask a node that has applied it, or ask here again once "+
-				"this node has", e.Log, e.Node),
+				"this node has. %s can't be that node while it's evicted. Where no other "+
+				"is left, %s can't be counted again before you re-anchor the log here, "+
+				"and that gives up what was written since the re-anchor this node hasn't "+
+				"applied, %s's records too", e.Log, e.Node, e.Node, e.Node, e.Node),
 		}
 	}
 	return statelog.GateRemedy{
@@ -323,6 +326,10 @@ type DomainGate struct {
 	// gesture here answers the same way every time, which decides the remedy.
 	Unvouched bool
 
+	// AfterReanchor says a `pending` Outcome is on a log built again under this node's rows
+	// ([statelog.Result.AfterReanchor]), which this node applies once it is re-anchored.
+	AfterReanchor bool
+
 	// Err is why this log gave no outcome: a refusal naming its reason
 	// (a [*statelog.Unavailable]), or a failure before the write could
 	// answer. Whether a rerun can clear it is [DomainGate.Retry]'s.
@@ -344,11 +351,19 @@ func (d DomainGate) done() bool {
 func (d DomainGate) Retry() bool { return d.Remedy().Offers(statelog.GateRetrySameOp) }
 
 // Remedy is what the operator does about a log the gesture did not finish, or
-// the zero remedy for one it did. Surfaces switch on the actions, and the
-// detail names no surface's controls: the command line renders
-// [statelog.GateNewGesture] as "without -op-id", the dashboard as starting
-// afresh.
+// the zero remedy for one it did, but for a detail where its record waits on a
+// reanchor here. Surfaces switch on the actions, and the detail names no
+// surface's controls: the command line renders [statelog.GateNewGesture] as
+// "without -op-id", the dashboard as starting afresh.
 func (d DomainGate) Remedy() statelog.GateRemedy {
+	if d.done() && d.AfterReanchor {
+		// NO ACTION: there is nothing to run again here, and the reanchor is one gesture
+		// over whatever this node's rows still wait on, which its own refusals name.
+		return statelog.GateRemedy{Detail: fmt.Sprintf("%s was built again under this node's rows. "+
+			"The record is on it, and a re-anchor here goes by it: by an eviction as long as the evicted "+
+			"node stays as it was and writes nothing more there. This node applies the record once you "+
+			"re-anchor that log here", d.Stream)}
+	}
 	if d.done() {
 		return statelog.GateRemedy{}
 	}
@@ -388,6 +403,11 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 			// node's standing, and every case below is about this one's.
 			return retry(d.anotherNodesCopy(refusal))
 		}
+		if errors.Is(refusal, statelog.ErrStreamRecreated) {
+			// ON A LOG BUILT AGAIN UNDER THIS NODE'S ROWS, where a gate is refused only for
+			// this node's own standing: evicted there, or not known. A reanchor changes neither.
+			return only(statelog.GateOtherNode, refusal.Detail)
+		}
 		switch refusal.Reason {
 		case statelog.ReasonEvicted:
 			// THREE SHAPES, told apart by whose record the refusal names
@@ -404,13 +424,6 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 			return only(statelog.GateOtherNode, "this node is evicted itself and "+
 				"writes nothing to any log: run the gesture through a node the fleet "+
 				"still counts, under the same operation id")
-		case statelog.ReasonOvertaken:
-			// A RECORD A RESTORED REANCHOR OVERTOOK: written from rows the
-			// reanchor did not keep. Always one that landed, and this node
-			// refuses the log until it re-keys to the new generation.
-			return only(statelog.GateOtherNode, "a restored reanchor had overtaken "+
-				"this node's rows when it wrote, and "+d.landedNowhere(refusal.Position,
-				"a node on the log's current generation"))
 		case statelog.ReasonAbandoned:
 			return only(statelog.GateOtherNode, "this node wrote in a generation a "+
 				"reanchor abandoned, and "+d.landedNowhere(refusal.Position,
@@ -489,10 +502,10 @@ func (d DomainGate) Remedy() statelog.GateRemedy {
 // node wrote, which this node's append was collapsed onto
 // ([statelog.Unavailable.CopyWriter]) and a gate dropped: the id reached this
 // node inside the duplicate window from a node that had written under it and
-// was since evicted, or wrote in a generation a reanchor abandoned or
-// overtook. Those three are exactly the gates that blame a writer
-// ([statelog.Reason.BlamesWriter]); the fallback names a reason a later build
-// adds. The gate is about the copy's writer: this node passed its own fences,
+// was since evicted, or wrote in a generation a reanchor abandoned: the gates
+// that blame a writer ([statelog.Reason.BlamesWriter]) and drop a node gate,
+// which no restored reanchor overtakes. The fallback names a reason a later
+// build adds. The gate is about the copy's writer: this node passed its own fences,
 // so it is the node to finish the gesture here once the broker lets go of the
 // id, and cannot apply twice since the copy in the way applies nowhere.
 func (d DomainGate) anotherNodesCopy(refusal *statelog.Unavailable) string {
@@ -500,8 +513,6 @@ func (d DomainGate) anotherNodesCopy(refusal *statelog.Unavailable) string {
 	switch refusal.Reason {
 	case statelog.ReasonEvicted:
 		why = "that node is evicted"
-	case statelog.ReasonOvertaken:
-		why = "that node wrote it from rows a restored reanchor had overtaken"
 	case statelog.ReasonAbandoned:
 		why = "that node wrote it in a generation a reanchor abandoned"
 	}
@@ -567,10 +578,10 @@ type NodeGate struct {
 	// once ([newNodeGate]).
 	logs []gateLog
 
-	// live lists the nodes holding a presence lease, which an eviction is
-	// judged against, and readmissible is the state log's own judgement of
-	// a readmission.
-	live         func(ctx context.Context) ([]statelog.Presence, error)
+	// seen is how the fleet still sees a node, which an eviction of it is
+	// judged on ([Engine.nodeSeen]), and readmissible is the state log's own
+	// judgement of a readmission.
+	seen         func(ctx context.Context, nodeID string) (statelog.NodeSeen, error)
 	readmissible func(ctx context.Context, nodeID string) error
 
 	// publishing refuses a gesture on a node whose mode appends nothing
@@ -615,18 +626,15 @@ type gateLog struct {
 	write gateWrite
 }
 
-// liveLeases is the slice of the coordination backend the gate and the trim
-// both judge presence from.
+// liveLeases is the slice of the coordination backend the live nodes are listed from.
 type liveLeases interface {
 	ListLive(ctx context.Context, class coord.Class) ([]coord.Lease, error)
 }
 
-// livePresences is every DATA node holding a live presence lease: one reading
-// for the trim and the gate, which ask the same question. The trim counts such
-// a node at position zero until its row lands ([statelog.CountedSet]); the
-// gate refuses to evict one. A node without `data` publishes no position, so
-// the trim counting it at zero would never advance, and the gate has no copy
-// of it to fence.
+// livePresences is every DATA node holding a live presence lease, which the
+// trim counts at position zero until its row lands ([statelog.CountedSet]). A
+// node without `data` publishes no position, so the trim counting it at zero
+// would never advance.
 func livePresences(ctx context.Context, leases liveLeases) ([]statelog.Presence, error) {
 	ids, err := dataNodes(ctx, leases)
 	if err != nil {
@@ -674,11 +682,11 @@ func domainOpID(gesture string, readmit bool, domain, node string) string {
 // its [registration.NewGate]): an eviction would otherwise lift every pin but
 // that one. BUILT ONCE: a data node runs every log in the register from boot,
 // and none starts or stops while it runs.
-func newNodeGate(s *stateLog, leases liveLeases) (*NodeGate, error) {
+func newNodeGate(s *stateLog,
+	seen func(ctx context.Context, nodeID string) (statelog.NodeSeen, error)) (*NodeGate, error) {
+
 	g := &NodeGate{
-		live: func(ctx context.Context) ([]statelog.Presence, error) {
-			return livePresences(ctx, leases)
-		},
+		seen:         seen,
 		readmissible: s.Readmissible,
 		publishing:   s.appends,
 	}
@@ -722,14 +730,13 @@ func gateLogFor(s *stateLog, running *runningLog,
 
 // Evict removes a node from every identity-claiming log's counted set.
 //
-// JUDGED BEFORE ANYTHING IS WRITTEN: a node holding a live presence lease is
-// refused unless forced, and an unreadable lease listing refuses too
+// JUDGED BEFORE ANYTHING IS WRITTEN: a node that still runs or comes back is
+// refused unless forced, and so is one nobody could look for
 // ([*GateUnjudged]). Past the judgement the error is nil and every log's own
-// answer is in the result. Force decides the unreadable listing as well: the
-// listing is the judgement's only input, force says it does not decide this
-// node, and a coordination fault is when an absent node most needs evicting.
-// A forced eviction past an unreadable listing or a live lease is logged, as
-// the one gesture no evidence cleared.
+// answer is in the result. Force decides the unread one as well: that reading
+// is the judgement's only input, force says it does not decide this node, and a
+// coordination fault is when an absent node most needs evicting.
+// A forced eviction past either is logged, as the one gesture no evidence cleared.
 func (g *NodeGate) Evict(ctx context.Context, req GateRequest) (GateResult, error) {
 	if err := req.valid(); err != nil {
 		return GateResult{}, err
@@ -739,7 +746,7 @@ func (g *NodeGate) Evict(ctx context.Context, req GateRequest) (GateResult, erro
 	}
 	judge, cancel := context.WithTimeout(ctx, g.budgets.orDefault().judge)
 	defer cancel()
-	live, err := g.live(judge)
+	seen, err := g.seen(judge, req.Node)
 	switch {
 	case err != nil && !req.Force:
 		return GateResult{}, &GateUnjudged{Node: req.Node, Err: err}
@@ -748,20 +755,19 @@ func (g *NodeGate) Evict(ctx context.Context, req GateRequest) (GateResult, erro
 		log.WarnContext(ctx, "retention_eviction_forced_unjudged",
 			"node", req.Node, "by", by, "operator", credential, "op_id", req.OpID,
 			"error", err.Error(),
-			"detail", "the presence leases could not be read, so nothing "+
+			"detail", "which nodes are live or away could not be read, so nothing "+
 				"established that the node is gone; the operator forced it")
 	default:
-		if err := statelog.PermitEviction(req.Node, live, req.Force); err != nil {
+		if err := statelog.PermitEviction(req.Node, seen, req.Force); err != nil {
 			return GateResult{}, fmt.Errorf("engine: evict node %s: %w", req.Node, err)
 		}
-		if req.Force && slices.ContainsFunc(live, func(p statelog.Presence) bool {
-			return p.NodeID == req.Node
-		}) {
+		if seen.There() {
 			by, credential := req.operator()
-			log.WarnContext(ctx, "retention_eviction_forced_live",
+			log.WarnContext(ctx, "retention_eviction_forced",
 				"node", req.Node, "by", by, "operator", credential, "op_id", req.OpID,
-				"detail", "the node holds a live presence lease and the "+
-					"operator forced its eviction past it")
+				"live", seen.Live, "away", seen.Away,
+				"detail", "the node still runs or comes back, and the operator "+
+					"forced its eviction past that")
 		}
 	}
 	return g.write(judge, req, false), nil
@@ -815,6 +821,7 @@ func (g *NodeGate) write(judge context.Context, req GateRequest, readmit bool) G
 			}
 			d.Outcome, d.Position = res.Outcome, res.Position
 			d.Unvouched = res.Outcome == statelog.OutcomeUnknown && res.Unvouched
+			d.AfterReanchor = res.AfterReanchor
 		})
 	}
 	wg.Wait()

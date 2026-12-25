@@ -90,6 +90,9 @@ type fakeStateLog struct {
 	// view is the case the status reports, beside the generation above.
 	view engine.ReanchorView
 
+	// within is how long the last status was given to count.
+	within time.Duration
+
 	// reanchored is the last reanchor asked for, and plan what it answers.
 	reanchored engine.ReanchorRequest
 	plan       statelog.ReanchorPlan
@@ -99,11 +102,12 @@ type fakeStateLog struct {
 	gestureErr error
 }
 
-func (f *fakeStateLog) ReanchorStatus(_ context.Context, stream string) (
+func (f *fakeStateLog) ReanchorStatusWithin(_ context.Context, stream string, within time.Duration) (
 	engine.ReanchorView, error) {
 
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.within = within
 	generation, err := f.generationOf(stream)
 	if err != nil {
 		return engine.ReanchorView{}, err
@@ -1566,6 +1570,61 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 			method == http.MethodGet && body["discarding"] != node.view.Discarding {
 			t.Errorf("%s answered %d: %v, want the records that are gone", method, code, body)
 		}
+	}
+	if body["given_up"] != nil || body["void_of_evicted"] != nil {
+		t.Errorf("a reanchor past nobody names %v as gone past and %v records of evicted nodes",
+			body["given_up"], body["void_of_evicted"])
+	}
+
+	// WHOM THE FORCE FLAG WENT PAST is said too: it can be another than the refusal named.
+	// So is how much evicted nodes had written in the generations it skipped.
+	node.plan.GivenUp, node.plan.VoidOfEvicted = []statelog.GivenUp{{Node: "node-c", Generation: 3, Seq: 12}}, 7
+	_, body = call(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
+		"&confirm=2023-11-14T22:13:20Z&force=true")
+	past, _ := body["given_up"].([]any)
+	if len(past) != 1 || past[0].(map[string]any)["node"] != "node-c" {
+		t.Errorf("a forced reanchor answers %v, want node-c named as gone past", body)
+	}
+	if body["void_of_evicted"] != float64(7) {
+		t.Errorf("a reanchor that skipped 7 records of evicted nodes answers %v", body)
+	}
+}
+
+// A STATUS ANSWERS IN ITS TEN SECONDS and says when it didn't count to the end; only a caller
+// that asks for the whole waits for it. A record the node can't open is no blip: the answer
+// names it and what to do, and offers no retry.
+//
+// Mutations: count without a limit; drop `uncounted`; answer the record as an unreadable stream.
+func TestAReanchorStatusSaysWhatItCouldNotCount(t *testing.T) {
+	t.Parallel()
+	node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 1}}
+	node.view.Uncounted = "the time was up"
+	a := ackApp(t, &fakeBackupRegister{}, node)
+	get := func(query string) (int, http.Header, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+query, nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		rec := httptest.NewRecorder()
+		a.ServeHTTP(rec, req)
+		var body map[string]any
+		_ = json.NewDecoder(rec.Result().Body).Decode(&body)
+		return rec.Code, rec.Header(), body
+	}
+	if code, _, body := get(""); code != http.StatusOK || body["uncounted"] != "the time was up" ||
+		node.within <= 0 || node.within >= 10*time.Second {
+		t.Errorf("the status answers %d: %v after counting for %v at most, want it to say so within its ten seconds",
+			code, body, node.within)
+	}
+	node.view.Uncounted = ""
+	if code, _, body := get("&whole=true"); code != http.StatusOK || node.within != 0 || body["uncounted"] != nil {
+		t.Errorf("whole=true answers %d: %v after counting for %v at most, want no limit", code, body, node.within)
+	}
+	node.unreadable = &statelog.Telling{Say: "the record at 7 is signed under the key \"k2\"",
+		Err: &statelog.UnopenedRecord{Seq: 7, KeyID: "k2", Err: statelog.ErrRecordUnverified}}
+	code, header, body := get("")
+	if code != http.StatusConflict || body["error"] != "reanchor_refused" || header.Get("Retry-After") != "" ||
+		!strings.Contains(fmt.Sprint(body["detail"]), `record at 7 is signed under the key "k2"`) {
+		t.Errorf("over a record it can't open the status answers %d: %v, want the record, its key and no retry", code, body)
 	}
 }
 

@@ -1,7 +1,7 @@
 // Package engineparent keeps a node's engine in a process of its own, below a
 // small one that stays beside it (ADR-3385). `crewlet run` is the parent ([Run]), and
-// what it starts is `crewlet engine` ([Command]), or, while that can't start,
-// `crewlet caretaker` ([Caretaker]).
+// what it starts is `crewlet engine` ([Command]), or, while that can't start or is to stay
+// down, `crewlet caretaker` ([Caretaker]).
 //
 // # Why there is a parent
 //
@@ -31,9 +31,10 @@
 //     the engine runs for as long as the parent holds it, and drains once it closes
 //     ([Parent.Stopped]). A parent that dies closes it as well, so no engine is left
 //     running with nobody beside it.
-//   - THE REPORTS run back, one JSON object a line. An engine says one of two things as
-//     it ends, each with the command line of the next: start me again ([Parent.Again]),
-//     or, I failed, and this is why ([Parent.Failed]). What a parent doesn't know it
+//   - THE REPORTS run back, one JSON object a line. An engine says one of three things as
+//     it ends, each with the command line of the next: start me again ([Parent.Again]), I
+//     failed, and this is why ([Parent.Failed]), or, I was stopped, and this is who wants it
+//     so ([Parent.StayDown]). The last one it says holds. What a parent doesn't know it
 //     passes over, because the two can be of different releases: a restart runs the
 //     program installed by then.
 //
@@ -81,9 +82,22 @@
 // what it stands in for and, as it is let go, whether the engine is started now or the node is
 // stopped ([Told]): the lifeline closes for either.
 //
-// WHOEVER HAS PUT RIGHT WHAT WAS WRONG NEEDN'T WAIT FOR THE NEXT TRY: they have the node
-// restarted, which the caretaker is told, and it ends as an engine that is to come back does
+// WHOEVER HAS PUT RIGHT WHAT WAS WRONG NEEDN'T WAIT FOR THE NEXT TRY: they have the engine
+// started, which the caretaker is told, and it ends as one that is to come back does
 // ([Parent.Again]).
+//
+// # When the engine is stopped
+//
+// One that somebody told to stay down is followed by none until somebody has it started
+// (ADR-3625). The node is still there: a caretaker stands in for as long as that takes, and it
+// is who hears that the engine is started ([Parent.Again]). SO THERE IS ALWAYS ONE: a caretaker
+// that ends for any other reason is followed by another, or the node could be started on its
+// machine alone. One that asks to be followed is so at once, saying again what it was told
+// ([Parent.StayDown]): it does where its node's file reads differently than when it began.
+//
+// A STOP LASTS FOR AS LONG AS THE PARENT DOES. It is kept in no file, so whoever starts the
+// service, or the machine, has the engine started, as they mean to. And the node ends well then,
+// whatever its engine ended on: it was wanted down.
 //
 // # Before an engine goes
 //
@@ -102,13 +116,14 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/childpipe"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // Command is the engine's own command, which [Run] starts.
 const Command = "engine"
 
-// Caretaker is the command that stands in for an engine that failed.
+// Caretaker is the command that stands in for an engine that failed, or was stopped.
 const Caretaker = "caretaker"
 
 // CheckFlag has [Command] say whether it would start as the rest of its command line has
@@ -128,6 +143,8 @@ type report struct {
 	Again bool `json:"again,omitempty"`
 	// Failed is what is wrong with this one.
 	Failed *Failure `json:"failed,omitempty"`
+	// Stopped asks for no engine to be started until somebody has one started: who wants it so.
+	Stopped *Stopped `json:"stopped,omitempty"`
 	// Args are what the next engine is started with, and every one after it. None:
 	// what this one was.
 	Args []string `json:"args,omitempty"`
@@ -139,14 +156,30 @@ type Failure struct {
 	Error string `json:"error"`
 	// Version is its release, empty where the parent couldn't start a process at all.
 	Version string `json:"version,omitempty"`
+	// Process is that engine as the fleet knew it (internal/incarnation), empty where it
+	// failed before it had a name there.
+	Process string `json:"process,omitempty"`
 	// Started reports that this engine had started, and Ran that one of its node had, this
 	// one or another before it.
 	Started bool `json:"started,omitempty"`
 	Ran     bool `json:"ran,omitempty"`
 }
 
+// Stopped is who told a node to go down and stay down. A company with one node keeps it nowhere
+// else: the fleet's record of the nodes away takes a broker that others keep up.
+type Stopped struct {
+	// By, ByKind and OperatorID are who said so, as an [iam.Actor] has them, and Since when.
+	By         string        `json:"by"`
+	ByKind     iam.ActorKind `json:"by_kind"`
+	OperatorID string        `json:"operator_id,omitempty"`
+	Since      time.Time     `json:"since"`
+}
+
 // Waiting is what a caretaker is told of the engine it stands in for.
 type Waiting struct {
+	// Stopped is who had it stopped, and nil for one that failed, which the rest is about: a
+	// node that was stopped has no next engine until somebody has it started.
+	Stopped *Stopped `json:"stopped,omitempty"`
 	// Failure is the last engine's.
 	Failure
 	// Tries is how many engines have failed in a row, and Since when the first of them did.
@@ -238,6 +271,16 @@ func (p Parent) Failed(f Failure, args ...string) error {
 	f.Error = textcut.Within(f.Error, errorMost)
 	if err := p.say(report{Failed: &f, Args: args}); err != nil {
 		return fmt.Errorf("telling the parent process that the engine failed: %w", err)
+	}
+	return nil
+}
+
+// StayDown asks for no engine to be started once this process has ended, however it ends, until
+// somebody has one started, and then with args ([Parent.Again]). An engine on its own can't be
+// told to: what it runs under starts it again.
+func (p Parent) StayDown(by Stopped, args ...string) error {
+	if err := p.say(report{Stopped: &by, Args: args}); err != nil {
+		return fmt.Errorf("telling the parent process that the engine is to stay down: %w", err)
 	}
 	return nil
 }

@@ -485,14 +485,17 @@ is rows now, each a key of its own and each held to
 | what the node's machine is doing | `machine_status.<node>` | 15,698 bytes |
 | what the boxes on Kubernetes use, on the node that counts them | `box_pods_status.<node>` | 664 bytes |
 | what the node logged at error in the last hour, at most 16 names | `error_status.<node>` | 12,904 bytes |
+| the alarms about the company's models, tool servers and nodes, as the node judges them, at most 64 | `alarm_status.<node>` | 14,220 bytes |
 
 Growth is a row of its own: two lists of 32 signals take most of the bound
 alone (35 of each would not fit). So are the machine's, which moves with every
 reading, every 15 seconds, and the errors', which moves with every line logged
 at error: the node's own row hardly ever does. The boxes on Kubernetes are a row
-beside the machine's, which has no room for them. Each width is every text at
-exactly its bound as stored, which plain text past it reaches and escaped text
-never passes. Every text is held to its bound as stored, so a byte JSON writes
+beside the machine's, which has no room for them, and the alarms one of their
+own, which no other row has room for: written where none stands too, so a reader
+tells that from a node that has judged none. Each width is every text at exactly
+its bound as stored, which plain text past it reaches and escaped text never
+passes. Every text is held to its bound as stored, so a byte JSON writes
 as six cannot pass it sixfold, and the harness's words a row names (a route, a
 window, a kind, a state) are held to `coord.MaxModelWordBytes`. An MCP row's
 unlisted tool_annotations keys are kept whole, sorted, as many as the row holds
@@ -505,9 +508,10 @@ of its live presence, so a row an earlier incarnation left, or one whose own
 row is gone, is never read. A reader lists the own rows and the classes it
 needs, never the bucket: the retry, the credential page and the Models page the
 model rows; the MCP pages the MCP rows; the atlas both, and the alarm beat both
-where each is configured; the Advisor's notices the growth rows and its rules
-the error rows; the fleet's page and the health tool the machine rows; the
-runners page and the resume alarm the own rows alone. It reads them in ONE
+where each is configured; the Advisor's notices the growth rows, its rules the
+error rows, and both the alarm rows; the fleet's page and the health tool the
+machine, box and alarm rows; the runners page and the resume alarm the own rows
+alone. It reads them in ONE
 pass, one key index read and one consumer filtered to those classes, never a
 pass per class, and counts a node whole or not at all: one with a row at a
 later epoch than its own is not counted on that read. The writer writes each

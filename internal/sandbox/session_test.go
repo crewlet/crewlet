@@ -503,6 +503,16 @@ func (r *coordRig) handOver(t *testing.T, turnID string, handed HandedSecrets) {
 	}
 }
 
+// handedPart is the record beside turnID's run of what its box was handed, as stored.
+func (r *coordRig) handedPart(t *testing.T, turnID string) handedSet {
+	t.Helper()
+	set, err := r.pending.readHanded(t.Context(), turnID)
+	if err != nil {
+		t.Fatalf("reading what %s's box was handed: %v", turnID, err)
+	}
+	return set
+}
+
 // handedOf reads what turnID's job's box was handed, sealed, as a capture
 // reads it ([PendingStore.Handed]).
 func (r *coordRig) handedOf(t *testing.T, turnID string) string {
@@ -552,9 +562,7 @@ func collectLeaving(t *testing.T, rig *coordRig, turnID string) {
 	t.Helper()
 	rig.resumer.failWith(errors.New("held for the case to read the row"))
 	payload, ev := rig.completion(turnID)
-	if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err == nil {
-		t.Fatal("the refused resume was acknowledged")
-	}
+	spentByAFailedResume(t, rig.coordinator.OnCompleted(t.Context(), payload, ev))
 }
 
 // EVERY LAUNCH OF A TURN IS NUMBERED ONE PAST THE LAUNCH BEFORE IT, in the write
@@ -822,9 +830,7 @@ func TestACollectionsKeepStartsOnceItsTakeIsSpooled(t *testing.T) {
 			t.Errorf("the row keeps %+v while the box's pause blocks, want the capture stamped landed", kept)
 		}
 		close(release)
-		if err := <-collected; err == nil {
-			t.Error("the refused resume was acknowledged")
-		}
+		spentByAFailedResume(t, <-collected)
 		rig.awaitKeeps()
 		if !box.Paused() {
 			t.Error("the collection did not pause the box once its pause was let go")
@@ -1062,12 +1068,13 @@ func TestARefusedUploadIsRecordedAsRefusedAndRidesTheEnd(t *testing.T) {
 // THE SWITCH OFF KEEPS NOTHING, SEALS NOTHING, AND STILL ENDS THE TURN — through
 // the run's own ending, as every end is recorded. With
 // `turn_engine.conversation_session.enabled: false` a launch seals nothing for a
-// scrub, a stop's read takes no session and nothing is stamped, while the
+// scrub, naming by digest alone the file it wrote a credential in, a stop's read takes no session and nothing is stamped, while the
 // turn's end — the account, not the session — is owed on the row and recorded
 // by the stop's ending as it is with the switch on, the row deleted after it.
 //
 // Mutation: read the switch after the take, seal a launch's secrets with it
-// off, or let it gate the end anywhere on the ending's path — its owe, its
+// off, keep a value beside the files, or a digest of one
+// no integration issued, or let it gate the end anywhere on the ending's path — its owe, its
 // decision, its record — and a session is taken, a seal is written, or the
 // turn's end goes unrecorded.
 func TestTheSwitchOffKeepsNothingAndStillEndsTheTurn(t *testing.T) {
@@ -1076,12 +1083,37 @@ func TestTheSwitchOffKeepsNothingAndStillEndsTheTurn(t *testing.T) {
 		rig, writes, keep := keepingRig(t)
 		keep.policy.Keep = false
 		ctx := t.Context()
-		if _, err := rig.coordinator.Launch(ctx, rig.manager, launchReq("t1")); err != nil {
+		const file, token, renewed = ".tool/token", "the-launchs-token", "the-renewed-token"
+		const own, chosen = ".tool/password", "a-persons-password"
+		req := launchReq("t1")
+		req.Given = gives(Given{Secrets: []string{token, chosen}, Minted: []string{token}, IssuedFiles: map[string]bool{"~/" + file: true, "~/" + own: true},
+			Setup: []SetupStep{{Name: "login", Files: map[string]string{"~/" + file: token, "~/" + own: chosen}}}})
+		if _, err := rig.coordinator.Launch(ctx, rig.manager, req); err != nil {
 			t.Fatalf("Launch: %v", err)
 		}
 		rig.suspend("t1")
-		if handed := rig.handedOf(t, "t1"); handed != "" {
-			t.Fatalf("the launch sealed %q for a scrub with the switch off", handed)
+		if err := rig.coordinator.RecordHanded(ctx, rig.get("t1"), renewed, rig.now.Add(time.Hour), file); err != nil {
+			t.Fatalf("RecordHanded: %v", err)
+		}
+		if err := rig.coordinator.RecordHanded(ctx, rig.get("t1"), "a-lapsed-token", time.Unix(1, 0), file); err != nil {
+			t.Fatalf("RecordHanded: %v", err)
+		}
+		kept := rig.handedPart(t, "t1")
+		if kept.Sealed != "" || kept.Incomplete != "" {
+			t.Fatalf("the launch sealed %q (%q) for a scrub with the switch off", kept.Sealed, kept.Incomplete)
+		}
+		if !kept.Files.Whole || !kept.Files.names(file, token) || !kept.Files.names(file, renewed) {
+			t.Errorf("the record names the files %+v, want both tokens' file", kept.Files)
+		}
+		if kept.Files.names(file, "a-lapsed-token") {
+			t.Error("the record keeps a token long lapsed")
+		}
+		// A DIGEST OF WHAT A PERSON CHOSE CAN BE GUESSED: no integration issued it.
+		if _, on := kept.Files.Digests[own]; on || len(kept.Files.Digests) != 1 {
+			t.Errorf("the record names %v, want the issued token's file alone", kept.Files.Digests)
+		}
+		if raw, err := json.Marshal(kept); err != nil || bytes.Contains(raw, []byte(token)) || bytes.Contains(raw, []byte(renewed)) {
+			t.Errorf("the record holds a value (%v): %s", err, raw)
 		}
 		rig.runner.Finish(Result{Text: "halfway through"})
 		if err := rig.coordinator.StopSeat(ctx, "swe", RunStop{By: "founder"}); err != nil {

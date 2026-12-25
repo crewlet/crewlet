@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 )
 
@@ -33,7 +34,7 @@ func TestARunsStandingCrossesALeafsLinkWithoutItsRecords(t *testing.T) {
 	want := map[string]coord.RunStanding{}
 	for i, turn := range []string{"t1", "t2", "t3"} {
 		standing := coord.StandingOf(uuid.New(), "swe-"+turn, int64(i+1))
-		if created, err := member.CreateSandboxRun(t.Context(), turn, runAtTheBound(t), &standing); err != nil ||
+		if created, err := member.CreateSandboxRun(brokertest.LargeWrite(t), turn, runAtTheBound(t), &standing); err != nil ||
 			!created {
 			t.Fatalf("create a run's record at its bound = (%v, %v), want created", created, err)
 		}

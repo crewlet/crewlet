@@ -1365,10 +1365,11 @@ func TestAPassLeavesNoChildOfItsContextBehind(t *testing.T) {
 	waiter, err := NewWaiter(WaiterOptions{
 		Fleet: fleetOf(func() time.Time { return rig.now }),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers), Node: "node-a",
-		Now:       func() time.Time { return rig.now },
-		Roster:    &roster{},
-		ClaimDuty: func(context.Context) (bool, error) { return true, nil },
-		DutyTTL:   time.Minute,
+		Now:        func() time.Time { return rig.now },
+		Roster:     &roster{},
+		SeatHolder: seatsHeldBy("node-b:1"),
+		ClaimDuty:  func(context.Context) (bool, error) { return true, nil },
+		DutyTTL:    time.Minute,
 	})
 	if err != nil {
 		t.Fatalf("NewWaiter: %v", err)
@@ -1555,7 +1556,7 @@ func TestAWaiterThatRefreshesIsRefusedWithoutARecorderOrAHold(t *testing.T) {
 	if _, err := NewWaiter(opts); err == nil {
 		t.Error("a waiter that refreshes the boxes it polls was built with nothing to record each token in")
 	}
-	opts.Record = func(context.Context, PendingRun, string, time.Time) error { return nil }
+	opts.Record = func(context.Context, PendingRun, string, time.Time, ...string) error { return nil }
 	if _, err := NewWaiter(opts); err == nil {
 		t.Error("a waiter that refreshes the boxes it polls was built with nothing to hold each by meanwhile")
 	}

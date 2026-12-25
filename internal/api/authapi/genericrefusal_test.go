@@ -29,6 +29,10 @@ type armsDirectory struct {
 	stubDirectory
 	verifier string
 
+	// foreignKeys are keys somebody's password is sealed under that this
+	// node's keyring lacks.
+	foreignKeys []string
+
 	// factors are the second factors each person who holds any holds
 	// beside their password, by person id.
 	factors map[string][]iamdomain.Credential
@@ -40,14 +44,18 @@ const rightPassword = "the-one-right-passphrase"
 func (d armsDirectory) PersonByLogin(_ context.Context, login string) (
 	iamdomain.Sighting, error) {
 
-	password := []iamdomain.Credential{{V: iamdomain.DocumentVersion,
-		ID: "cred-" + login, Method: iamdomain.MethodPassword, Verifier: d.verifier}}
+	password := func(person string) []iamdomain.Credential {
+		id := "cred-" + login
+		return []iamdomain.Credential{{V: iamdomain.DocumentVersion, ID: id,
+			Method:   iamdomain.MethodPassword,
+			Verifier: sealedPassword(person, id, d.verifier)}}
+	}
 	switch login {
 	case "broken.store":
 		return iamdomain.Sighting{}, errors.New("the replicated estate is not open")
 	case "sam.suspended":
 		return iamdomain.Sighting{ID: "p-sam", Kind: iam.KindPerson,
-			Stage: iam.StageSuspended, Login: login, Credentials: password}, nil
+			Stage: iam.StageSuspended, Login: login, Credentials: password("p-sam")}, nil
 	case "no.password":
 		return iamdomain.Sighting{ID: "p-nopass", Kind: iam.KindPerson,
 			Stage: iam.StageActive, Login: login,
@@ -55,7 +63,14 @@ func (d armsDirectory) PersonByLogin(_ context.Context, login string) (
 				ID: "pat-1", Method: iamdomain.MethodToken}}}, nil
 	case "dana.sre":
 		return iamdomain.Sighting{ID: "p-dana", Kind: iam.KindPerson,
-			Stage: iam.StageActive, Login: login, Credentials: password}, nil
+			Stage: iam.StageActive, Login: login, Credentials: password("p-dana")}, nil
+	case "lost.key":
+		return iamdomain.Sighting{ID: "p-lost", Kind: iam.KindPerson,
+			Stage: iam.StageActive, Login: login,
+			Credentials: []iamdomain.Credential{{V: iamdomain.DocumentVersion,
+				ID: "cred-lost", Method: iamdomain.MethodPassword,
+				Verifier: sealedUnderLostKey("p-lost", "cred-lost",
+					iamdomain.FieldPassword, d.verifier)}}}, nil
 	case "tess.factor", "tris.factor":
 		id := factorPerson
 		if login == "tris.factor" {
@@ -63,7 +78,7 @@ func (d armsDirectory) PersonByLogin(_ context.Context, login string) (
 		}
 		return iamdomain.Sighting{ID: id, Kind: iam.KindPerson,
 			Stage: iam.StageActive, Login: login,
-			Credentials: append(password, d.factors[id]...)}, nil
+			Credentials: append(password(id), d.factors[id]...)}, nil
 	}
 	return iamdomain.Sighting{}, nil
 }
@@ -107,10 +122,17 @@ func wrongAppCodeAt(t *testing.T, at time.Time) string {
 	return ""
 }
 
-// PersonByEmailBlind finds nobody: the address arm is somebody who does not
-// exist, looked up the way an address is.
-func (armsDirectory) PersonByEmailBlind(context.Context, string) (iamdomain.Sighting, error) {
-	return iamdomain.Sighting{}, nil
+// SignIn finds nobody by an address: that arm is somebody who does not exist,
+// looked up the way an address is. The keys are the company's, whoever is asked
+// about.
+func (d armsDirectory) SignIn(ctx context.Context, login, _ string) (iamdomain.SignIn, error) {
+	found := iamdomain.SignIn{PasswordKeys: append([]string{"k1"}, d.foreignKeys...)}
+	if login == "" {
+		return found, nil
+	}
+	var err error
+	found.Person, err = d.PersonByLogin(ctx, login)
+	return found, err
 }
 
 // ONE GENERIC REFUSAL FOR EVERY LOGIN ARM.

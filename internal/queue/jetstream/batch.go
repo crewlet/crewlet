@@ -11,14 +11,18 @@ import (
 )
 
 // delivery pairs a decoded event with the message it must be acked through,
-// its stream sequence (zero where its metadata will not parse), and whether it
-// is held for the next drain ([attachment.keepForNextDrain]), so its return
-// spends nothing.
+// its stream sequence (zero where its metadata will not parse), the wait it came back
+// from where this node handed it back on one ([attachment.gather]), whether it is
+// held for the next drain ([attachment.keepForNextDrain]), so its return spends
+// nothing, and whether it was taken with the gate already shut, over a pull a
+// hold found open ([attachment.setBack]).
 type delivery struct {
 	msg        mail
 	ev         *events.Event
 	seq        uint64
+	wait       sharedWait
 	readmitted bool
+	gateShut   bool
 }
 
 func eventOf(d delivery) *events.Event { return d.ev }
@@ -61,8 +65,8 @@ func (q *Queue) SubscribeBatch(
 				continue
 			}
 			// A stop or a hold that landed DURING the linger window must
-			// not be flushed past: a paused inbox starts no turn. Hand the
-			// batch straight back. A cancelled context is teardown, so the
+			// not be flushed past: a paused inbox starts no turn. Set the
+			// batch straight back ([attachment.setBack]). A cancelled context is teardown, so the
 			// loop ends; a hold is released in place (ResumeTopic), so the
 			// loop must `continue` as at its top — ending it would leave
 			// the seat attached, owning its lease, and silently reading
@@ -153,6 +157,15 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 	// HOLDS NOW, ended by the broker's answer, fills the rest of the cap.
 	// With linger 0 (the default) that read is the whole tail, at no added
 	// latency: what piled up while the last handler ran comes back in it.
+	//
+	// A REDELIVERY FIRST IN HAND is given a moment ahead of it, for the messages
+	// that failed with it to come due too ([gatherReturns]), unless this node knows
+	// which those are, and waits for them below.
+	returned := !batch[0].readmitted && nthDelivery(batch[0].msg) > 1 && len(batch) < maxBatch
+	known := batch[0].wait != sharedWait{}
+	if returned && !known && linger < gatherReturns && sleep(ctx, gatherReturns) != nil {
+		return batch
+	}
 	clock := a.q.windowClock()
 	deadline := clock.Now().Add(linger)
 	defer a.lingering.Store(false)
@@ -181,6 +194,22 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 			a.lingering.Store(true)
 		}
 	}
+	if returned && len(batch) < maxBatch {
+		// AND THE LANE'S SHARE OF THEM, due with the topic's and handed out by a
+		// consumer of its own.
+		if err := a.fetchLane(readLane, maxBatch-len(batch), collect); err != nil {
+			a.logLaneFetchErr(ctx, err)
+			if errors.Is(err, errUnanswered) {
+				a.keepPastFailedRead(batch)
+				return nil
+			}
+		}
+	}
+	if err := a.gather(ctx, func() []delivery { return batch }, maxBatch, collect); err != nil {
+		a.logTailFetchErr(ctx, err)
+		a.keepPastFailedRead(batch)
+		return nil
+	}
 	a.sendSpaced()
 	return append(batch, a.behindUnlessHead(batch, maxBatch-len(batch))...)
 }
@@ -192,7 +221,7 @@ func (a *attachment) logTailFetchErr(ctx context.Context, err error) {
 		return
 	}
 	a.log.Warn("fetch_failed", "error", err.Error(),
-		"detail", "the broker did not answer the drain's read of the topic within a third "+
+		"detail", "the broker did not answer a drain's last read of its mail within a third "+
 			"of the ack window; the drain ends, and what it held waits, unspent, for the "+
 			"next, which reads the lane first")
 }
@@ -228,11 +257,11 @@ func (a *attachment) toDelivery(msg mail) (delivery, bool) {
 	if !ok {
 		return delivery{}, false
 	}
-	d := delivery{msg: msg, ev: ev}
+	d := delivery{msg: msg, ev: ev, gateShut: a.blocked()}
 	if md, err := msg.Metadata(); err == nil {
 		d.seq = md.Sequence.Stream
 	}
-	a.supersede(d)
+	d.wait = a.supersede(d)
 	return d, true
 }
 
@@ -253,13 +282,15 @@ func (d delivery) sameMessage(e delivery) bool { return d.seq != 0 && d.seq == e
 
 // dispatchBatch partitions a drain and runs one handler per partition, asking
 // the priority lane again before each one after the first, so lane mail that
-// landed while a partition ran is the next turn ([queue.JoinLane]).
+// landed while a partition ran is the next turn ([queue.Dispatch.Join]). Which
+// messages share a turn is the contract's to decide ([queue.Dispatch]).
 func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queue.BatchHandler,
 	key queue.BatchKeyFunc, opts *queue.BatchOptions) {
 
-	parts := queue.OrderForDispatch(queue.PartitionByKey(batch, key, eventOf), eventOf)
+	left := queue.NewDispatch(batch, key, eventOf, a.attemptOf, &a.tried)
+	defer a.waitInDrain(nil)
 
-	for first := true; len(parts) > 0; first = false {
+	for first := true; len(left.Rest()) > 0; first = false {
 		if !first && !a.blocked() {
 			var lane []delivery
 			if err := a.fetchLane(readLaneBetween, opts.EffectiveMaxBatch(), func(msg mail) {
@@ -269,40 +300,35 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 				}
 				// ONE STILL WAITING ITS TURN whose window a long handler
 				// outlasted is that partition's already.
-				for _, p := range parts {
-					if i := slices.IndexFunc(p.Items, d.sameMessage); i >= 0 {
-						p.Items[i] = d
-						return
-					}
+				if !left.Replace(d.sameMessage, d) {
+					lane = append(lane, d)
 				}
-				lane = append(lane, d)
 			}); err != nil {
 				a.logLaneFetchErr(ctx, err)
 				// NO PARTITION RUNS PAST A LANE READ THE BROKER DID NOT
 				// ANSWER: one may wait there (lane.go in internal/queue).
 				if errors.Is(err, errUnanswered) {
-					for _, p := range parts {
-						lane = append(lane, p.Items...)
-					}
-					a.keepPastFailedRead(lane)
+					a.keepPastFailedRead(append(lane, left.Rest()...))
 					return
 				}
 			}
-			parts = queue.JoinLane(parts, lane, key, eventOf)
+			left.Join(lane)
 		}
-		part := parts[0]
-		parts = parts[1:]
-		// A deferral, a detach or a pause taken mid-drain stops the rest:
-		// the remaining partitions go back unhandled, to the successor.
+		part, _ := left.Next()
+		// A deferral, a detach or a pause taken mid-drain stops the rest: the
+		// remaining partitions wait out a hold here ([attachment.setBack]), and
+		// otherwise go back unhandled, to the successor.
 		//
 		// UNHANDLED IS NOT UNCHARGED: a fetch already spent their
 		// delivery, so the hand-back only decides whether the last one
 		// dead-letters with a copy or is dropped by MaxDeliver in silence.
 		// That is the contract's rule ([queue.DeliveriesLeft]).
 		if a.blocked() {
-			a.setBack(ctx, part.Items, a.blockedBy())
-			continue
+			a.waitInDrain(nil)
+			a.setBack(ctx, slices.Concat(part.Items, left.Rest()), a.blockedBy())
+			return
 		}
+		a.waitInDrain(left.Rest())
 
 		evs := make([]*events.Event, len(part.Items))
 		for i, d := range part.Items {
@@ -319,9 +345,14 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 		a.beginDispatch()
 		res := runBatchHandler(a.withDelivery(ctx, part.Items...), a.log, evs, h)
 
-		a.applyPartition(ctx, part.Key, part.Items, evs, res)
+		queue.LogBatchResult(ctx, a.log, a.key.topic, a.key.group, part.Key, evs, res)
+		// WHAT THE OUTCOME SETTLES, not always what ran: a failure may leave
+		// messages to be tried alone, next, or settle ones it leaves untried.
+		settled := left.Ran(part, res.Outcome)
+		a.waitInDrain(left.Rest())
+		a.applyPartition(ctx, part.Key, settled, res)
 		if res.Outcome != queue.OutcomeDefer {
-			a.settleHeads(part.Items...)
+			a.settleHeads(settled...)
 		}
 		// IN FLIGHT UNTIL THE OUTCOME IS SETTLED, a dead letter's keep
 		// included ([attachment.dispatchOne]).
@@ -332,12 +363,10 @@ func (a *attachment) dispatchBatch(ctx context.Context, batch []delivery, h queu
 	}
 }
 
-// applyPartition applies one outcome to every message in a partition.
-//
-// The handler saw the partition as a unit and its verdict covers all of it;
+// applyPartition applies one outcome to every message it settles
+// ([queue.Dispatch.Ran]), alike: the handler saw a partition as a unit, and
 // acking some and NAKing others would hand the successor a partial one.
-func (a *attachment) applyPartition(ctx context.Context, batchKey string, items []delivery, evs []*events.Event, res queue.Result) {
-	queue.LogBatchResult(ctx, a.log, a.key.topic, a.key.group, batchKey, evs, res)
+func (a *attachment) applyPartition(ctx context.Context, batchKey string, items []delivery, res queue.Result) {
 	items = a.newest(items)
 
 	switch res.Outcome {
@@ -363,22 +392,17 @@ func (a *attachment) applyPartition(ctx context.Context, batchKey string, items 
 		}
 		a.deferAtHead(items, retired)
 	case queue.OutcomeNak:
-		for _, d := range items {
-			a.nakOrDeadLetter(ctx, d.msg, d.ev, res.FailsMessage())
-		}
+		a.nakPartition(ctx, batchKey, items, res.FailsMessage())
 	case queue.OutcomePass:
-		// Each message by its own delivery count, under the partition's
-		// reason, and the attachment goes on taking mail ([attachment.pass]).
-		for _, d := range items {
-			a.pass(ctx, d.msg, d.ev, res.Reason)
-		}
+		// The attachment goes on taking mail ([attachment.pass]).
+		a.passPartition(ctx, items, res.Reason)
 	case queue.OutcomeAside:
 		a.setAside(ctx, items, res.Key)
 	}
 }
 
-// nakAll hands a whole batch back — a deferral, a hold or a pause that landed
-// mid-drain, or teardown — for reason. Nothing is wrong with any of these
+// nakAll hands a whole batch back — a deferral or a pause that landed mid-drain,
+// or teardown — for reason. Nothing is wrong with any of these
 // messages.
 //
 // THROUGH THE BUDGET CHECK ([attachment.handBack]), because a Nak spends a
@@ -392,8 +416,8 @@ func (a *attachment) nakAll(ctx context.Context, items []delivery, reason string
 }
 
 // handBackUndispatched hands back what a drain fetched and this consumer will
-// not dispatch — a stop, a hold, a pause, a quiesce or a detach met before a
-// handler ran — for reason ([attachment.nakAll]).
+// not dispatch — a stop, a pause, a quiesce or a detach met before a handler
+// ran — for reason ([attachment.nakAll]).
 //
 // IN FLIGHT UNTIL IT IS SETTLED, though no handler runs
 // ([attachment.dispatchOne]): a hand-back may dead-letter, and that keep

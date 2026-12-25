@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/coordtest"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/errorcount"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -61,7 +60,7 @@ func TestTheEnginesErrorsAreEachLiveNodesOwnCount(t *testing.T) {
 		return coord.NodeError{Name: name, Component: component, Lines: lines, Since: began, Last: last,
 			Recurring: recurring, Said: said}
 	}
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	says := func(node string, errs ...coord.NodeError) {
 		t.Helper()
 		presentNodeAsWritten(t, backend, node, &coord.NodeStatusRecord{Errors: errs})
@@ -89,7 +88,7 @@ func TestTheEnginesErrorsAreEachLiveNodesOwnCount(t *testing.T) {
 		t.Errorf("the fleet's errors read\n%+v, want\n%+v", got, want)
 	}
 	quiet := queries.EngineErrorsAnswer{Errors: []queries.EngineErrorRow{}, Silent: []string{}}
-	if got := answer(t, errorSources(coordmemory.New()), "engine_errors", nil); !reflect.DeepEqual(got, quiet) {
+	if got := answer(t, errorSources(queries.StillLeases()), "engine_errors", nil); !reflect.DeepEqual(got, quiet) {
 		t.Errorf("a fleet that logged none reads %+v, want lists with nothing in them", got)
 	}
 }
@@ -137,7 +136,7 @@ func TestAnErrorIsPutDownToTheAlarmThatExplainsIt(t *testing.T) {
 		"the rest adding up to it":      {"backup_failed", []node{{stands(low), often, true}, {quiet, often - 2, false}, {quiet, 2, false}}, nil},
 		"a node's that has not run yet": {"backup_failed", []node{{coord.NodeStatus{Alarms: stands(low).Alarms}, often, true}}, nil},
 	} {
-		backend := coordmemory.New()
+		backend := queries.StillLeases()
 		for i, n := range tc.nodes {
 			var logged []coord.NodeError
 			if n.lines > 0 {
@@ -175,7 +174,7 @@ func TestAnAlarmExplainsAnErrorForLongerThanItCounts(t *testing.T) {
 // Mutation: leave a list of a quiet fleet's answer unset.
 func TestAFindingsPageReadsWhatTheErrorsAnswerSends(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	logOn(t, backend, "node-a", coord.NodeStatus{AlarmsEvaluated: true,
 		Alarms: []coord.AlarmMark{{Kind: string(statelog.KindVolumeLow)}}},
 		coord.NodeError{Name: "code_repos_not_applied", Component: "gitlet", Lines: 1})
@@ -186,7 +185,7 @@ func TestAFindingsPageReadsWhatTheErrorsAnswerSends(t *testing.T) {
 	holdShape(t, "EngineErrorNode", rowsOf(t, rows[0]["nodes"]), false)
 	holdShape(t, "EngineErrorAlarm", rowsOf(t, rows[0]["explained_by"]), false)
 
-	quiet := asMap(t, answer(t, errorSources(coordmemory.New()), "engine_errors", nil))
+	quiet := asMap(t, answer(t, errorSources(queries.StillLeases()), "engine_errors", nil))
 	members, err := clientsource.Interface(clientsource.Tree(t), "EngineErrorsAnswer")
 	if err != nil {
 		t.Fatal(err)
@@ -205,13 +204,13 @@ func TestAFindingsPageReadsWhatTheErrorsAnswerSends(t *testing.T) {
 func TestTheEnginesErrorsAreAnAdministratorsToRead(t *testing.T) {
 	t.Parallel()
 	r := queries.NewRegistry()
-	queries.Register(r, errorSources(coordmemory.New()))
+	queries.Register(r, errorSources(queries.StillLeases()))
 	requiresExactly(t, r, "engine_errors", iam.GrantAdmin)
 	for name, spoil := range map[string]func(*queries.Sources){
-		"who is live":        func(s *queries.Sources) { s.Coord = unreadableLeases{coordmemory.New()} },
+		"who is live":        func(s *queries.Sources) { s.Coord = unreadableLeases{queries.StillLeases()} },
 		"the status records": func(s *queries.Sources) { s.NodeStatuses = unreadableRecords{} },
 	} {
-		s := errorSources(coordmemory.New())
+		s := errorSources(queries.StillLeases())
 		spoil(&s)
 		r := queries.NewRegistry()
 		queries.Register(r, s)
@@ -220,7 +219,7 @@ func TestTheEnginesErrorsAreAnAdministratorsToRead(t *testing.T) {
 		}
 	}
 	bare := queries.NewRegistry()
-	queries.Register(bare, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: coordmemory.New()})
+	queries.Register(bare, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: queries.StillLeases()})
 	if slices.Contains(bare.Names(), "engine_errors") {
 		t.Error("a node with no status records answers for the fleet's errors")
 	}

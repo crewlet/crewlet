@@ -208,7 +208,7 @@ export const FAILURE: Record<McpFailureClass, FailureWords> = {
     title: "The server's sign-in points at an address the engine does not follow",
     short: "Address blocked",
     remedy:
-      "Its OAuth metadata sends the engine to a private, loopback or cloud metadata address. The engine follows only public addresses a remote server names; the vendor fixes its metadata.",
+      "Its OAuth metadata sends the engine to an address on a private network, this host or a cloud's inside. The engine follows a server only to its own address or a public one. For a server of your own, serve its sign-in at the server's own address, or give it a header to sign in with instead. Otherwise the vendor fixes its metadata.",
   },
   dns: {
     title: "Host not found",
@@ -456,6 +456,7 @@ export function writeRefusalWords(
     case "draining":
     case "starting":
     case "engine_failed":
+    case "engine_stopped":
       return notServingSentence(outcome);
     case "unavailable":
       return `Nothing was stored${outcome.detail ? `: ${outcome.detail}` : "."} Try again in a moment.`;

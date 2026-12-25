@@ -416,10 +416,21 @@ func (q *Queue) ShortCopies() []shortcopy.Short {
 // waits until the member is routed to enough others.
 func (s *Server) ShortCopies() []shortcopy.Short { return s.embedded.copies.Short() }
 
+// Process is the process this server says it is run by ([Config.Process]).
+//
+// Test-facing, for the case that an engine's own broker names that engine.
+func (s *Server) Process() (string, error) {
+	about, err := s.embedded.ns.Varz(&server.VarzOptions{})
+	if err != nil {
+		return "", fmt.Errorf("jetstream: read what the server says of itself: %w", err)
+	}
+	return shortcopy.RunnerOf(about.Metadata), nil
+}
+
 // OthersLack is the streams another member holds fewer messages of than this node's
-// embedded broker, now, each with the members that do, and the members that gave no
-// answer ([shortcopy.Watch.OthersLack]). None where [Queue.ShortCopies] has none.
-func (q *Queue) OthersLack(ctx context.Context) (lacking map[string][]string, silent []string, err error) {
+// embedded broker, now, each with the members that do, and the process that runs each
+// member that answered ([shortcopy.Watch.OthersLack]). None where [Queue.ShortCopies] has none.
+func (q *Queue) OthersLack(ctx context.Context) (lacking map[string][]string, heard map[string]string, err error) {
 	if q.embedded == nil {
 		return nil, nil, nil
 	}
@@ -650,6 +661,7 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 	}
 	opts := &server.Options{
 		ServerName: name,
+		Metadata:   shortcopy.RunBy(cfg.Process),
 		JetStream:  !leaf,
 		Port:       -1,
 		// No listener solo: a broker with no socket is reachable by nothing
@@ -711,6 +723,12 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 		// otherwise offers none (server/nkey.go nonceRequired, v2.15.1), so no
 		// presented nkey could be proved.
 		AlwaysEnableNonce: true,
+
+		// A PEER THAT WENT AWAY IS DIALLED ONCE A SECOND for each connection to it,
+		// however long it is away, and by default every try that fails is a line: four a
+		// second beside one node somebody stopped. As for a peer never met: the first
+		// try, then one an hour.
+		ReconnectErrorReports: server.DEFAULT_CONNECT_ERROR_REPORTS,
 	}
 	if opts.JetStream {
 		// The fleet's one domain, served by every member so a leaf's clients

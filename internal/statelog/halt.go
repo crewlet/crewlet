@@ -76,12 +76,21 @@ const (
 	// rows too, for [StopNoDonorRebuilt]'s reason: here this node can't choose its
 	// own rows.
 	StopUndecidedRebuilt StopCause = "undecided_rebuilt"
+
+	// StopNotOpen is a node whose replicated database a join closed and could not
+	// open again, so every log's copy is out of service ([Runner.EstateLost]).
+	StopNotOpen StopCause = "not_open"
+
+	// StopRetrying is no stop of the loop: it has failed for longer than
+	// [ApplyRetryBudget], when its copy leaves service ([Runner.Retrying]).
+	StopRetrying StopCause = "retrying"
 )
 
 // StopCauses is every cause, in the order declared.
 var StopCauses = []StopCause{StopNewerBuild, StopUnknownKey, StopForged, StopUnreadable,
 	StopHole, StopRecreated, StopDiverged, StopPassed, StopNoDonor, StopNoDonorRebuilt,
-	StopNotInstalled, StopNotAsked, StopNotOffered, StopUndecided, StopUndecidedRebuilt}
+	StopNotInstalled, StopNotAsked, StopNotOffered, StopUndecided, StopUndecidedRebuilt,
+	StopNotOpen, StopRetrying}
 
 // Valid reports whether this build defines the cause.
 func (c StopCause) Valid() bool { _, ok := stopWords[c]; return ok }
@@ -120,27 +129,24 @@ const reanchorOnOne = "Start every data node first, since what only a stopped on
 const reanchorOwn = "Each data node re-anchors its own copy of this log. Run here "
 
 // rebuiltRemedy is how this node's rows go on where a log was rebuilt under them AND
-// re-anchored by a peer. THE PEER'S EVICTION COMES FROM ELSEWHERE: rows keyed to a deleted
-// stream write none on the new one ([Publisher.checkIdentity]), and the reanchor waits for
-// it ([PermitReanchor]). The peer writes its own, or this node does over empty rows, whose
-// `-wal` goes before the old file comes back: that one may have none to replace it with.
-const rebuiltRemedy = "To go on with this node's rows instead, which gives up what only the peer's hold, evict " +
-	"every node that stands at the new generation, then re-anchor here every log this node refuses. This node " +
-	"can't evict one over these rows, which are keyed to a stream that was deleted. If a peer still runs, evict " +
-	"it there (`crewlet retention evict <peer> -confirm <peer> -force`) and stop it. If it's gone for good, " +
-	evictFromEmpty
-
-// evictFromEmpty is how a node whose rows are of a deleted stream evicts a peer that is gone.
-const evictFromEmpty = "stop this node, " + MoveAside + " and start it. Evict the peer from here and stop this " +
-	"node. Remove the new database and its `-wal`, put back what was moved aside, and start it"
+// re-anchored by a peer. The reanchor waits for the peer's eviction ([PermitReanchor]),
+// which this node writes itself ([Publisher.gateRebuilt]).
+const rebuiltRemedy = "To go on with this node's rows instead, which gives up what only the peer's hold, stop " +
+	"every node that stands at the new generation and evict it here (`crewlet retention evict <peer> -confirm " +
+	"<peer>`). Then re-anchor here every log this node refuses"
 
 // undecidedWhat and keepPeers open the two undecided stops: what happened, and how
 // to choose the peer's rows, which is the same over a rebuilt log.
 const undecidedWhat = "a peer re-anchored the log past this node's rows, and this node does not adopt that " +
 	"peer's snapshot by itself: it would replace the whole database, with the {kept}, which no other node is known to hold and nobody has given up{besides}"
 const keepPeers = "Decide whose rows go on. To keep the peer's, re-anchor there every other log this node " +
-	"names. Where the peer has nothing to re-anchor or has done it already, stop this node. Then evict it, start " +
-	"it, wait until it has taken the snapshot, and readmit it; or " + MoveAside + " and start it. "
+	"names. Where the peer has nothing to re-anchor or has done it already, stop this node. Then " +
+	EvictOrMoveAside + ". An eviction that only this node's rows hold has to be made again then. "
+
+// EvictOrMoveAside is how a stopped node comes to adopt over rows it keeps. ONLY AN
+// ADOPTION saves the usage days that no other node holds; a file moved aside takes them along.
+const EvictOrMoveAside = "evict it, start it, wait until it has taken the snapshot, and readmit it, which keeps " +
+	"the usage days that only its rows hold; or " + MoveAside + " and start it, which gives those days up"
 
 // MoveAside is how every message says to give a stopped node's rows up. THE `-wal` GOES
 // WITH THE FILE: one left beside the new database is another database's and corrupts it.
@@ -205,6 +211,12 @@ var stopWords = map[StopCause][2]string{
 		"(`crewlet retention evict <node> -confirm <node>`) and re-anchor here this log and every other one " +
 		"this node names: `crewlet retention reanchor -stream %s`"},
 	StopUndecidedRebuilt: {undecidedWhat + ". The log was also deleted and built again", keepPeers + rebuiltRemedy},
+	StopNotOpen: {"its replicated database is not open, so it answers nothing from any log's copy ({why})",
+		"This node tries to open the file again every few seconds, and the alarm ends once it does. Until " +
+			"then fix what the error names: the disk, the file's permissions, or a file the store refuses to open"},
+	StopRetrying: {"its applier keeps failing: {why}", "It goes on trying, and the alarm ends with the first " +
+		"try that succeeds. Until then look at what the error names: the message broker, or this node's disk " +
+		"and database"},
 }
 
 // overRebuilt is the cause a passed log's becomes where the log was rebuilt too.
@@ -238,8 +250,8 @@ func stopCauseOf(err error) StopCause {
 	return ""
 }
 
-// Halt is an applier at a stop that waits for somebody: why, and the position
-// its rows stay at until then.
+// Halt is an applier at a stop that waits for somebody, or at a failure nobody
+// may count on to pass: why, and the position its rows stay at until then.
 type Halt struct {
 	Cause StopCause
 	At    Position
@@ -247,6 +259,9 @@ type Halt struct {
 	// Kept is what [StopUndecided] and [StopUndecidedRebuilt] wait over, and Besides
 	// what is said of the logs that could not be asked ([UnreadSaid]).
 	Kept, Besides string
+
+	// Why is the error [StopNotOpen] and [StopRetrying] stand on.
+	Why string
 
 	// EachOwn is a log every data node keeps its own copy of, so each
 	// re-anchors it ([Domain.ClaimsIdentity] false).
@@ -265,7 +280,7 @@ func (h Halt) said() string {
 		remedy = strings.Replace(remedy, reanchorOnOne, reanchorOwn, 1)
 	}
 	return fmt.Sprintf("this node applies nothing past %s: %s. %s", h.At,
-		strings.NewReplacer("{kept}", h.Kept, "{besides}", h.Besides).Replace(words[0]),
+		strings.NewReplacer("{kept}", h.Kept, "{besides}", h.Besides, "{why}", h.Why).Replace(words[0]),
 		strings.ReplaceAll(remedy, "%s", h.At.Stream))
 }
 
@@ -276,8 +291,9 @@ func (h Halt) said() string {
 // recreation no live reading has confirmed may be this runner's own stale
 // instant ([Runner.RecreationStale]).
 //
-// The verdicts first, in the refusals' own order ([findingOf]), since each
-// refuses the rows before the loop meets it.
+// A database that is not open first, since there are no rows to judge. Then the
+// verdicts, in the refusals' own order ([findingOf]), since each refuses the rows
+// before the loop meets it.
 func (r *Runner) Halted(now time.Time) (Halt, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -285,6 +301,11 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 	at.Stream = r.spec.Name // a verdict can come before the checkpoint is read
 	halt := func(cause StopCause) Halt {
 		return Halt{Cause: cause, At: at, EachOwn: !r.domain.ClaimsIdentity()}
+	}
+	if r.lost != nil {
+		closed := halt(StopNotOpen)
+		closed.Why = r.lost.Error()
+		return closed, true
 	}
 	switch findingOf(r.foreign, r.passed, r.diverged) {
 	case foundRecreated:
@@ -309,6 +330,37 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 	return Halt{}, false
 }
 
+// Retrying is the failure this applier has been retrying past its budget, at now
+// ([Runner.Fault]), as `log_stopped` says it: its copy is out of service, and
+// `apply_lag` says nothing of it while the log owes this node no record. Only for
+// a log with no verdict of [Runner.Halted] or [Runner.Rewound] on its rows, of
+// which a failing loop may be the sign.
+func (r *Runner) Retrying(now time.Time) (Halt, bool) {
+	why, failing := r.Fault(now)
+	if !failing {
+		return Halt{}, false
+	}
+	at := r.Committed()
+	at.Stream = r.spec.Name
+	return Halt{Cause: StopRetrying, At: at, Why: why}, true
+}
+
+// EstateLost tells the runner that this node has no replicated database open,
+// with why, and nil once it is open again.
+func (r *Runner) EstateLost(why error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lost = why
+}
+
+// Lost is why this node has no replicated database open ([Runner.EstateLost]),
+// and nil while it has.
+func (r *Runner) Lost() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lost
+}
+
 // NamedBy is the alarm that judges what this log refuses a read with code over,
 // and false where none does; h is the health it was refused on. Asked as the read
 // is refused, since what it judges may have ended by the time anybody counts the
@@ -320,6 +372,9 @@ func (r *Runner) Halted(now time.Time) (Halt, bool) {
 // BY THE CODE EACH REFUSES WITH, never any refusal of a stopped log: another
 // code is another fault, a stopped loop's `wrong_stream` too.
 func (r *Runner) NamedBy(h Health, code ReadRefusal) (Kind, bool) {
+	if code == RefuseStoreUnreadable {
+		return KindLogStopped, r.Lost() != nil
+	}
 	if refuses, judged := r.Judged(); judged {
 		if code != refuses {
 			return "", false
@@ -327,10 +382,13 @@ func (r *Runner) NamedBy(h Health, code ReadRefusal) (Kind, bool) {
 		return KindLogStopped, true
 	}
 	// BY THE READ'S OWN HEALTH, never the runner's finding, which a heartbeat
-	// brings seconds after the first read is refused: one counted under no alarm
-	// raises `read_refusals` for a day.
+	// brings seconds after the first read is refused: those counted under no alarm
+	// would raise `read_refusals` over the same thing.
 	if code == RefuseWrongStream && h.AheadOfLog() {
 		return KindLogTruncated, true
+	}
+	if _, failing := r.Fault(r.now()); failing && code == RefuseStalled {
+		return KindLogStopped, true
 	}
 	return "", false
 }

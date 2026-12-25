@@ -1,6 +1,26 @@
 package backup
 
-import "github.com/crewlet/crewlet/internal/objstore"
+import (
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/objstore"
+)
+
+// SetupClient is conn's client for what a case makes and reads around the code it tests. A
+// request on a context with no deadline gets a minute, not the client's 5 s, which a loaded
+// machine passes: its limit is there to end a hang.
+func SetupClient(t testing.TB, conn *nats.Conn) jetstream.JetStream {
+	t.Helper()
+	js, err := jetstream.New(conn, jetstream.WithDefaultTimeout(time.Minute))
+	if err != nil {
+		t.Fatalf("jetstream: %v", err)
+	}
+	return js
+}
 
 // SetReferenceTables has s read its copies against tables rather than
 // references.All — for a case declaring a table no migration creates, which

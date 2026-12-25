@@ -602,6 +602,32 @@ func TestComputePreservesSeatOrder(t *testing.T) {
 	}
 }
 
+// ANOTHER NODE MAY RUN A SEAT, AND WOULD START IT NOW, ARE TWO ANSWERS: one that takes no seats, or
+// lately failed this one, may run it yet. The node that asks is no other, and any one that would
+// start it is enough.
+//
+// Mutation: count the node that asks; go by the first of the others, or the last; say of one that
+// takes no seats that it would start it, or that it may not run it.
+func TestAnotherNodeMayRunASeatItWouldNotStartNow(t *testing.T) {
+	t.Parallel()
+	seats := []Seat{
+		{ID: seatID("free"), Handle: "free", Placement: anywhere},
+		{ID: seatID("mine"), Handle: "mine", Placement: SeatPlacement{Node: "me"}},
+		{ID: seatID("shut"), Handle: "shut", Placement: SeatPlacement{Node: "a"}},
+		{ID: seatID("failed"), Handle: "failed", Placement: SeatPlacement{Node: "b"}},
+		{ID: seatID("nobody's"), Handle: "nobody's", Placement: SeatPlacement{Node: "gone"}},
+	}
+	me := NodeProfile{ID: "me"}
+	plan := Compute(seats, me, []NodeProfile{me, {ID: "a", Closed: true},
+		{ID: "b", Failed: map[uuid.UUID]int{seatID("failed"): 1}}, {ID: "c", Closed: true}})
+	for handle, want := range map[string][2]bool{"free": {true, true}, "mine": {}, "shut": {true, false},
+		"failed": {true, false}, "nobody's": {}, "unknown": {}} {
+		if may, starts := plan.Elsewhere(seatID(handle)); may != want[0] || starts != want[1] {
+			t.Errorf("%s: another node may run it: %v, and would start it now: %v, want %v", handle, may, starts, want)
+		}
+	}
+}
+
 // A presence row that names no node cannot be placed on, and one node's two rows
 // are one node.
 func TestComputeIgnoresAnonymousAndDuplicatePeers(t *testing.T) {

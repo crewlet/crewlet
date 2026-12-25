@@ -461,11 +461,12 @@ func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 	switch p.holder {
 	case passedByOwnAttempt:
 		return fmt.Errorf("%w: %s and the log carries this node's own record opening "+
-			"generation %d, appended by a reanchor of it that did not complete — the "+
+			"generation %d, appended by a reanchor of it that did not complete or before "+
+			"this node's database was replaced — the "+
 			"log continues in that generation while these rows' checkpoint is still in "+
 			"the one before, so neither a read nor a write can be answered from them "+
 			"until an operator re-runs the reanchor (`crewlet retention reanchor "+
-			"-stream %s`), which completes it from that record",
+			"-stream %s`), which completes it from that record or says what these rows lack",
 			ErrGenerationPassed, lead, p.fleet, stream)
 	case passedByEvicted:
 		return fmt.Errorf("%w: %s and the log continues in generation %d, which %s "+
@@ -484,8 +485,8 @@ func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 		ErrGenerationPassed, lead, who, p.fleet, p.fleet)
 	if rebuilt {
 		// BOTH ARE WRAPPED: this node's expectations are sequences on another
-		// stream, so the one write a passed generation excuses is still refused
-		// ([Publisher.checkIdentity]).
+		// stream, so the one write it still makes takes them off the live log
+		// ([Publisher.gateRebuilt]).
 		return fmt.Errorf("%w. %s (%w)", adopts, rebuiltRemedy, ErrStreamRecreated)
 	}
 	return fmt.Errorf("%w — and if no live node holds that generation because the peer "+

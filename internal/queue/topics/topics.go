@@ -154,10 +154,15 @@ const (
 	// passed — the run's row is the record, and the poll the guarantee; an
 	// archive ask's record is the sealed box's row on the executor log.
 	SandboxPrefix = "crewlet.sandbox."
-	// SandboxBoxRead is where a read of a run's box is asked of the node
-	// whose host the box is on. Every node serves it and only that node
-	// answers.
-	SandboxBoxRead = SandboxPrefix + "box_read"
+	// SandboxBoxReadPrefix prefixes one node's box-read subject, followed by
+	// the node's id escaped as a token: where a read of a run's box is asked
+	// of the node whose host the box is on. Only that node serves it, so a
+	// node that is gone has no responder.
+	SandboxBoxReadPrefix = SandboxPrefix + "box_read."
+	// SandboxBoxReadHeldPrefix prefixes the subject one node says on which
+	// box reads it has in hand, its id escaped the same way: what an asker
+	// checks while it waits.
+	SandboxBoxReadHeldPrefix = SandboxPrefix + "box_read_held."
 	// SandboxBoxArchivePrefix prefixes one node's archive-ask subject,
 	// followed by the node's id escaped as a token: where a conversation's
 	// next turn asks the node keeping its last turn's box to seal it, and

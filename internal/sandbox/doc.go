@@ -182,7 +182,7 @@
 //
 // [ErrResumeUnavailable] is a failure of routing, not of the run: settling it
 // would discard the turn. [ErrResumeElsewhere] counts nothing toward the resume
-// give-up while a live node may resume it ([CoordinatorOptions.ResumableElsewhere]).
+// give-up while another node may resume it ([CoordinatorOptions.ResumableElsewhere]).
 // [Resumer] hands back an opaque blob, so this package imports no agent code.
 //
 // # Seat counts
@@ -296,23 +296,23 @@
 //
 // # Lost jobs
 //
-// A job cut off by something outside it (its engine's restart, its box or node
-// gone) is no result to judge. The waiter records the verdict on the row
+// A job cut off from outside (its engine restarted, its box gone, its node gone
+// or stopped) is no result to judge. The verdict goes on the row
 // ([PendingRun.Lost]), where no forged completion can restart a round, and the
-// seat's holder carries the round on ([Coordinator.carryOnLost]), at most
+// holder carries the round on ([Coordinator.carryOnLost]), at most
 // [MaxRoundLosses] times.
 //
 // # Parking a question
 //
 // Freed and opened as one move: between two, the answer runs as another turn.
 //
-// # A box left on its host
+// # A left box's reclaimer
 //
-// Each box has one reclaimer, by its record, which a kill deletes only with the
-// box ([Provider.Kill]), so a failed kill is retried. One recording its run
-// is its host's sweep's ([Waiter.sweep]), off its row, so a parked box lives
-// to its pause TTL; a check's, its check runner's ([CheckBox]); any other,
-// the orphan reaper's ([Local.reapOrphans]) once it is idle.
+// Each has one, in its engine ([EngineID]), by its record, which a kill
+// deletes only with the box ([Provider.Kill]), to try a failed one again. A
+// run's is its host's sweep ([Waiter.sweep]), off its row, so a parked box lives
+// to its pause TTL; a check's, its check runner ([CheckBox]); any other's, the
+// orphan reaper ([Local.reapOrphans]). What none ends is said ([LeftBoxes]).
 //
 // # Releasing a claim
 //
@@ -354,8 +354,8 @@
 //
 // # Holding a refused resume
 //
-// A refusal of this node's models is held in memory (ADR-0064); a seat's budget
-// on the row, by a fleet-time deadline (ADR-0203).
+// Model limits are held in memory (ADR-0064); a seat's budget and a failed
+// resume's wait on the row, by a fleet-time deadline (ADR-0203).
 //
 // # Holding a run open
 //

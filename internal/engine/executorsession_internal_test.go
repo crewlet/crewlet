@@ -882,17 +882,16 @@ func TestAnEndingNamesEachOwedSurfaceOnce(t *testing.T) {
 
 // EVERY DECISION A TURN ENDS ON IS A WORD ITS ENDING TAKES: the end record's
 // bound counts an ending's decision at its bytes, a word JSON writes as itself
-// (executorkeep.Ending.Validate), so a decision it escapes would be refused,
-// and that turn's end lost, rather than fail here.
+// (executorkeep.Ending.Held), so a decision it escapes would be left out of
+// that turn's end rather than fail here.
 //
 // Mutation: add a decision holding `<` to phase.Decisions, and this goes red.
 func TestEveryDecisionATurnEndsOnIsAWordItsEndingTakes(t *testing.T) {
 	t.Parallel()
 	for _, decision := range phase.Decisions() {
 		ending := endingOf(turn.Result{Decision: decision}, turn.NoReply())
-		if err := ending.Validate(); err != nil || !ending.Within() || ending.Decision != string(decision) {
-			t.Errorf("a turn ending on %q: the ending's decision is %q, Validate = %v, Within = %v", decision,
-				ending.Decision, err, ending.Within())
+		if _, left := ending.Held(); len(left) != 0 || ending.Decision != string(decision) {
+			t.Errorf("a turn ending on %q: the ending's decision is %q, leaving out %v", decision, ending.Decision, left)
 		}
 	}
 }

@@ -150,6 +150,7 @@ func TestAPersonsDayIsPublishedWithItsDay(t *testing.T) {
 	ev.personAsked(at.Add(-time.Minute), "maya", "Founder", 400, 20)
 
 	log := &loopback{t: t, into: own, node: "node-a"}
+	started(t, own, "node-a", at)
 	p, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(func() time.Time { return at }, nil),
 		Store: own, Log: log, Estate: own.Replicated(), NodeID: "node-a", Caught: caught,

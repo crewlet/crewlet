@@ -15,7 +15,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -91,8 +90,8 @@ func StartCluster(t testing.TB, n int, base js.Config) *Cluster {
 // topology [js.Config.LeafURLs] is written for: a leaf names every member and
 // NATS picks one, so a fleet whose leaves all landed on one member would be
 // measuring that member rather than the fleet. The ports are reserved WITH the
-// route ports, for [freePorts]'s reason — reserved separately, the same number
-// can be handed out twice.
+// route ports: where the kernel picks them ([freePorts]), two calls can be given
+// the same number.
 func startCluster(t testing.TB, n int, base js.Config, leafListeners bool) *Cluster {
 	t.Helper()
 	if n < 2 {
@@ -364,7 +363,7 @@ func StartPartitionableCluster(t *testing.T, n int, base js.Config) *Cluster {
 func startPartitionable(ctx context.Context, t *testing.T, n int, base js.Config, name string,
 	leafListeners bool) (*Cluster, error) {
 	t.Helper()
-	// Three port sets, reserved together for the reason freePorts exists:
+	// Three port sets, reserved together for the reason [startCluster] gives:
 	// the members' real route ports, one relay port per ordered pair, and
 	// one dead port per member for the address it advertises; and a fourth
 	// for the leaf listeners, where there are any.
@@ -543,6 +542,7 @@ func memberConfig(base js.Config, cluster string, i, n, clusterPort int, routes 
 		cfg.FleetAuth = fleetAuth()
 	}
 	cfg.ServerName = fmt.Sprintf("crewlet-test-%d", i)
+	cfg.Process = cfg.ServerName + ":1"
 	cfg.ClusterName = cluster
 	cfg.ClusterPort = clusterPort
 	cfg.ClusterURLs = routes
@@ -655,29 +655,4 @@ func PortFree(ctx context.Context, host string, port int) (bool, error) {
 	// starts, and a harness asking the same question a different way is how
 	// one answer stops matching the other.
 	return js.PortAvailable(ctx, host, port)
-}
-
-// freePorts reserves n ports the OS is not using.
-// ctx bounds the reservation, so an attempt whose wall-clock ceiling has
-// expired does not start by asking the kernel for ports it will not use.
-func freePorts(ctx context.Context, t testing.TB, n int) []int {
-	t.Helper()
-	// Held open together, then all released: taking and releasing one at a
-	// time can hand out the same port twice.
-	listeners := make([]net.Listener, 0, n)
-	ports := make([]int, 0, n)
-	var lc net.ListenConfig
-	for range n {
-		l, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("reserve a port: %v", err)
-		}
-		listeners = append(listeners, l)
-		//nolint:errcheck // Listen on a TCP address always yields *TCPAddr.
-		ports = append(ports, l.Addr().(*net.TCPAddr).Port)
-	}
-	for _, l := range listeners {
-		_ = l.Close()
-	}
-	return ports
 }

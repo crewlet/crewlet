@@ -389,20 +389,10 @@ describe("what only the log says", () => {
     expect(plain.acknowledgements).toEqual([]);
   });
 
-  test("references a removal cleared, and the integration entries keyed by handle", () => {
+  test("a removal that hands the Datadog fallback on says both seats", () => {
     const s = scenario([{ type: "remove", target: "seat:sre", routeTo: "dev" }]);
     const changes = changesOf(s);
-    expect(changes.clearedReferences).toEqual([
-      {
-        kind: "gitlab_access_level",
-        holder: { key: "company", kind: "company", name: "Acme" },
-        from: "sre",
-      },
-    ]);
     expect(changes.datadogFallback).toEqual({ before: "sre", after: "dev" });
-    expect(changes.gitlabAccessLevels).toEqual([
-      { handle: "sre", before: "maintainer", after: null },
-    ]);
   });
 });
 

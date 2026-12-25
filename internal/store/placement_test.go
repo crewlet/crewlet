@@ -170,6 +170,29 @@ var nodeEstatePlacements = []placement{
 			"which reanchors it has answered is a fact about its own publisher.",
 	},
 	{
+		Table: "usage_owed",
+		Why: "The usage records this node's rows hold and the usage log lost, or " +
+			"a snapshot is about to replace, until this node has put them back on " +
+			"the log. What the fleet agrees on is the record it then publishes; " +
+			"which ones it still has to is its own.",
+	},
+	{
+		Table: "usage_saved",
+		Why: "Which rows this node last looked through for those records: a " +
+			"fact about its own file, as usage_republished is.",
+	},
+	{
+		Table: "usage_start",
+		Why: "Which start of this node writes its rows now, whether a check has said " +
+			"which life of the file it belongs to, and the edition its usage days last " +
+			"went out under: what this one file is, which a copy of it is not.",
+	},
+	{
+		Table: "usage_lives",
+		Why: "Which usage days each start's rows count in. Only this node derives " +
+			"them; what the fleet agrees on is the days it publishes.",
+	},
+	{
 		Table: "usage_watermark",
 		Why: "The oldest of this node's own days its usage publisher has not " +
 			"confirmed published whole, which its next start derives again — " +

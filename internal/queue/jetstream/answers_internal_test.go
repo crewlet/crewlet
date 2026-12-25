@@ -3,6 +3,7 @@ package jetstream
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -413,8 +414,9 @@ func TestAnAnswerNobodyWasThereForIsSentAgain(t *testing.T) {
 }
 
 // AN ANSWER THE BROKER DOES NOT CONFIRM IS SENT AGAIN IF IT SETTLES THE MESSAGE,
-// since a leader still catching up drops one without a word; A HAND-BACK IS NOT,
-// since the message may be somebody else's by now ([TestASecondHandBackTakesTheMessage]).
+// since a leader still catching up drops one without a word; A HAND-BACK MADE AT ONCE
+// IS NOT, since the message may be somebody else's by now
+// ([TestASecondHandBackTakesTheMessage]).
 //
 // Mutations: leave an unheard acknowledgement; send an unheard hand-back again.
 func TestAnUnheardAnswerIsSentAgainUnlessItHandsBack(t *testing.T) {
@@ -451,6 +453,264 @@ func TestAnUnheardAnswerIsSentAgainUnlessItHandsBack(t *testing.T) {
 	}
 	if n := strings.Count(logged(), "return_unconfirmed"); n != 1 {
 		t.Errorf("%d lines about the unconfirmed hand-back, want 1:\n%s", n, logged())
+	}
+}
+
+// A HAND-BACK THAT WAITS IS REPEATED WHILE IT WAITS, for what is left, so the message is
+// due when it always was: nobody can have it before then, whether or not the first was
+// taken. Not once the wait is about over. The clock is the real one, since the repeat's
+// timer is what is judged: it may run 1.25 s late before the second is not sent at all.
+//
+// Mutations, each red: repeat it with the wait it began with; go on past the wait; wait
+// two seconds for the word on a wait of less.
+func TestAHandBackThatWaitsIsRepeatedWhileItWaits(t *testing.T) {
+	t.Parallel()
+	q := answering(t)
+	type told struct {
+		at   time.Time
+		body []byte
+	}
+	came := make(chan told, 64)
+	if _, err := q.nc.Subscribe(nobodysDelivery, func(m *nats.Msg) { came <- told{time.Now(), m.Data} }); err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	const wait = 3 * time.Second // of which a quarter is less than any other answer's word is waited for
+	due := time.Now().Add(wait)
+	if err := q.answers.handBackAfter(nobody, time.Now().Add(time.Hour), nobodysDelivery, wait); err != nil {
+		t.Fatalf("handBackAfter: %v", err)
+	}
+	until(t, "it to be done with", func() bool { open, _, _ := q.answers.waiting(); return open == 0 })
+	if err := q.nc.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	n, left := len(came), wait+1
+	for range n {
+		got := <-came
+		var asked struct{ Delay time.Duration }
+		if err := json.Unmarshal(bytes.TrimPrefix(got.body, server.AckNak), &asked); err != nil {
+			t.Fatalf("told %q: %v", got.body, err)
+		}
+		early := due.Sub(got.at.Add(asked.Delay)) //fixedwait:measure the due moment it was told, against the first one's
+		if asked.Delay >= left || early > 0 {
+			t.Errorf("told to wait %s after a wait of %s, and due %s early", asked.Delay, left, early)
+		}
+		left = asked.Delay
+	}
+	if n < 2 || n > 4 {
+		t.Errorf("sent %d times, want the second at least, and none as the wait ends", n)
+	}
+}
+
+// A HAND-BACK IS NOT REPEATED ONCE THE BROKER'S WORD ON IT IS TAKEN IN, whichever sending
+// of it the word is on: one that comes after the next has gone out ends it all the same.
+// The case plays the end of each wait and the word itself, so no clock decides when.
+//
+// Mutations, each red: go on once confirmed; take a word on the newest sending alone.
+func TestAConfirmedHandBackIsNotRepeated(t *testing.T) {
+	t.Parallel()
+	for name, sent := range map[string]int{"the word comes at once": 2, "the next has gone out by then": 3} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := answering(t)
+			came := make(chan *nats.Msg, 64)
+			if _, err := q.nc.ChanSubscribe(nobodysDelivery, came); err != nil {
+				t.Fatalf("Subscribe: %v", err)
+			}
+			const day = 24 * time.Hour // no wait ends but as the case says
+			ends := time.Now().Add(day)
+			if err := q.answers.send(&openAnswer{key: nobody, reply: nobodysDelivery, until: ends, due: ends,
+				word: day, bodies: [][]byte{nakAfter(day)}, back: true}); err != nil {
+				t.Fatalf("send: %v", err)
+			}
+			const id = 1 // the queue's first answer
+			for round := range sent - 1 {
+				q.answers.due(id, round)
+			}
+			told := func() int {
+				t.Helper()
+				if err := q.nc.Flush(); err != nil {
+					t.Fatalf("Flush: %v", err)
+				}
+				return len(came)
+			}
+			if n := told(); n != sent {
+				t.Fatalf("sent %d times before any word on it, want %d", n, sent)
+			}
+			<-came
+			second := <-came
+			q.answers.heard(&nats.Msg{Subject: second.Reply, Data: []byte("+OK")})
+			q.answers.due(id, sent-1)
+			if n := told(); n != sent-2 {
+				t.Errorf("sent %d times more once the second was confirmed, want none", n-(sent-2))
+			}
+			if open, _, _ := q.answers.waiting(); open != 0 {
+				t.Error("still open once confirmed")
+			}
+		})
+	}
+}
+
+// NO REPEAT GOES OUT WITHIN A SECOND OF THE MESSAGE BEING DUE, so one that is held up on
+// its way does not take the message from the turn that has it by then. A first failure
+// waits about that long, and its hand-back is sent once, unheard or not.
+//
+// Mutation: leave a quarter of a second, and both cases are red.
+func TestNoHandBackIsRepeatedCloseToItsDue(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		wait time.Duration
+		once bool
+	}{
+		"a first failure's": {wait: time.Second, once: true},
+		"a longer one":      {wait: 1800 * time.Millisecond}, // half of it is less than the second
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := answering(t)
+			came := make(chan *nats.Msg, 64)
+			if _, err := q.nc.ChanSubscribe(nobodysDelivery, came); err != nil {
+				t.Fatalf("Subscribe: %v", err)
+			}
+			if err := q.answers.handBackAfter(nobody, time.Now().Add(time.Hour), nobodysDelivery, tc.wait); err != nil {
+				t.Fatalf("handBackAfter: %v", err)
+			}
+			until(t, "it to be done with", func() bool { open, _, _ := q.answers.waiting(); return open == 0 })
+			if err := q.nc.Flush(); err != nil {
+				t.Fatalf("Flush: %v", err)
+			}
+			n := len(came)
+			if n == 0 || tc.once && n != 1 {
+				t.Errorf("sent %d times, want once and no repeat of a first failure's", n)
+			}
+			for range n {
+				var asked struct{ Delay time.Duration }
+				if err := json.Unmarshal(bytes.TrimPrefix((<-came).Data, server.AckNak), &asked); err != nil {
+					t.Fatalf("what it was told: %v", err)
+				}
+				// Read again as it is sent, so a moment under what the rule saw.
+				if asked.Delay < 950*time.Millisecond {
+					t.Errorf("sent %s before the message was due, want a second at least", asked.Delay)
+				}
+			}
+		})
+	}
+}
+
+// A HAND-BACK OF A SHORT WAIT IS LEFT TIME TO BE CONFIRMED, as any other: the wait being
+// over is no reason to call it lost, and the next read waits for the broker's word.
+//
+// Mutation: give it up as its wait ends.
+func TestAShortHandBackIsGivenTimeToBeConfirmed(t *testing.T) {
+	t.Parallel()
+	for name, wait := range map[string]time.Duration{"next to none": time.Millisecond, "a first failure's": time.Second} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := answering(t)
+			logged := answersLog(q)
+			came := make(chan *nats.Msg, 16)
+			if _, err := q.nc.ChanSubscribe(nobodysDelivery, came); err != nil {
+				t.Fatalf("Subscribe: %v", err)
+			}
+			if err := q.answers.handBackAfter(nobody, time.Now().Add(time.Hour), nobodysDelivery, wait); err != nil {
+				t.Fatalf("handBackAfter: %v", err)
+			}
+			first := <-came
+			until(t, "its wait to be over", func() bool {
+				q.answers.mu.Lock()
+				defer q.answers.mu.Unlock()
+				for _, ans := range q.answers.open {
+					return !time.Now().Before(ans.due.Add(ans.word / 4)) //fixedwait:measure a setup the claim needs only outlasted
+				}
+				t.Fatal("the hand-back was given up before the broker's word had its time")
+				return false
+			})
+			_ = first.Respond([]byte("+OK"))
+			until(t, "it to be done with", func() bool { open, _, _ := q.answers.waiting(); return open == 0 })
+			if strings.Contains(logged(), "return_unconfirmed") {
+				t.Errorf("a confirmed hand-back was called unconfirmed:\n%s", logged())
+			}
+		})
+	}
+}
+
+// A HAND-BACK THAT MAY HAVE BEEN TAKEN IS NOT SENT PAST ITS WAIT, though nobody was there
+// for a later one: the message may be out by then. One nobody ever took still is.
+//
+// Mutation: go on for as long as nobody is there.
+func TestAHandBackMaybeTakenIsNotSentPastItsWait(t *testing.T) {
+	t.Parallel()
+	for name, heardFirst := range map[string]bool{"the first was never replied to": true, "nobody was ever there": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := answering(t)
+			came := make(chan *nats.Msg, 64)
+			if heardFirst {
+				sub, err := q.nc.ChanSubscribe(nobodysDelivery, came)
+				if err != nil {
+					t.Fatalf("Subscribe: %v", err)
+				}
+				if err := sub.AutoUnsubscribe(1); err != nil {
+					t.Fatalf("AutoUnsubscribe: %v", err)
+				}
+			}
+			const wait = 3 * time.Second // room for the second, which nobody is there for
+			if err := q.answers.handBackAfter(nobody, time.Now().Add(time.Hour), nobodysDelivery, wait); err != nil {
+				t.Fatalf("handBackAfter: %v", err)
+			}
+			over := func() (open, past bool) {
+				q.answers.mu.Lock()
+				defer q.answers.mu.Unlock()
+				for _, ans := range q.answers.open {
+					return true, ans.last.After(ans.due) //fixedwait:measure which of two recorded moments is the later
+				}
+				return false, false
+			}
+			until(t, "its wait to end one way or the other", func() bool { open, past := over(); return !open || past })
+			if _, past := over(); past == heardFirst {
+				t.Errorf("sent past its wait: %v", past)
+			}
+		})
+	}
+}
+
+// A HAND-BACK STILL ON ITS WAY ENDS WITH THE NEXT ONE of its delivery, and once the message
+// came again: sent after either, it would take the message from its turn.
+//
+// Mutations, each red: leave the older open beside the repeat; leave it open once the
+// message came again; end those of every delivery.
+func TestAHandBackStillOpenEndsWithTheNext(t *testing.T) {
+	t.Parallel()
+	q := answering(t) // Nobody is there, so every hand-back stays open.
+	msg := func(reply string) inboxMail {
+		return inboxMail{msg: &record{Msg: &nats.Msg{Reply: reply}, answered: deliveredFor(time.Hour)}, key: nobody, answers: &q.answers}
+	}
+	const other = "$JS.ACK.nobody.other.1.8.4.1798.0"
+	one, two := msg(nobodysDelivery), msg(other)
+	for _, m := range []inboxMail{one, two} {
+		if err := m.NakWithDelay(time.Second); err != nil {
+			t.Fatalf("NakWithDelay: %v", err)
+		}
+	}
+	open := func() (replies []string) {
+		q.answers.mu.Lock()
+		defer q.answers.mu.Unlock()
+		for _, ans := range q.answers.open {
+			replies = append(replies, ans.reply)
+		}
+		slices.Sort(replies)
+		return replies
+	}
+	both := []string{nobodysDelivery, other}
+	slices.Sort(both)
+	if err := one.NakAgain(); err != nil {
+		t.Fatalf("NakAgain: %v", err)
+	}
+	if got := open(); !slices.Equal(got, both) {
+		t.Errorf("open after a repeat: %q, want one for each delivery: %q", got, both)
+	}
+	one.CameAgain()
+	if got := open(); !slices.Equal(got, []string{other}) {
+		t.Errorf("open once the message came again: %q, want only %q", got, other)
 	}
 }
 
@@ -570,8 +830,8 @@ func TestNoProgressIsReportedPastAnAnswer(t *testing.T) {
 
 // A SECOND HAND-BACK TAKES THE MESSAGE FROM WHOEVER HAS IT on the pinned server,
 // which finds one by its message and not by its delivery. It is why an unheard
-// hand-back is never sent again ([answers]); a server that refuses the second lets
-// it be.
+// hand-back is sent again only while nobody can have the message ([answers]); a server
+// that refuses the second lets it be.
 func TestASecondHandBackTakesTheMessage(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

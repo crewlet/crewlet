@@ -61,7 +61,9 @@ const (
 // would take a second of [queue.MaxAside]'s places and reach a handler too, and
 // its return would reschedule the newer under its handler. LOCKED IN THIS ORDER,
 // aside, then what is owed, then a mailbox, wherever two are held.
-func (a *attachment) supersede(d delivery) {
+//
+// It answers the wait this attachment had handed the message back on, zero for none.
+func (a *attachment) supersede(d delivery) (wait sharedWait) {
 	a.asideMu.Lock()
 	defer a.asideMu.Unlock()
 	a.aside = slices.DeleteFunc(a.aside, func(held asideDelivery) bool { return d.sameMessage(held.delivery) })
@@ -70,6 +72,16 @@ func (a *attachment) supersede(d delivery) {
 	a.spacedMu.Lock()
 	defer a.spacedMu.Unlock()
 	a.spaced = slices.DeleteFunc(a.spaced, func(r spacedReturn) bool { return d.sameMessage(delivery{seq: r.seq}) })
+	a.returned = slices.DeleteFunc(a.returned, func(r returnedMail) bool {
+		again := d.sameMessage(delivery{seq: r.seq})
+		if again {
+			wait = r.wait
+			r.msg.CameAgain()
+			a.cameLate(r, d.msg)
+		}
+		return again
+	})
+	return wait
 }
 
 // setAside keeps items aside under key ([queue.OutcomeAside]). A Readmit of
@@ -87,13 +99,16 @@ func (a *attachment) setAside(ctx context.Context, items []delivery, key string)
 		a.nakAll(ctx, items, reason)
 		return
 	}
-	if _, again := a.readmits[key]; again {
-		a.readmitted = bySeq(a.readmitted, items)
-		a.asideMu.Unlock()
-		return
-	}
+	var back []delivery
 	for _, d := range items {
+		if a.readmits.Back(key, d.ev.ID) {
+			back = append(back, d)
+			continue
+		}
 		a.aside = append(a.aside, asideDelivery{delivery: d, key: key})
+	}
+	if len(back) > 0 {
+		a.readmitted = bySeq(a.readmitted, back)
 	}
 	a.asideMu.Unlock()
 }
@@ -110,19 +125,17 @@ func bySeq(held, more []delivery) []delivery {
 	return out
 }
 
-// readmit moves every delivery a holds aside under key to its readmitted list
-// and remembers key for the dispatch running, answering how many moved.
-func (a *attachment) readmit(key string) int {
+// readmit moves every delivery a holds aside under key, but except, to its
+// readmitted list and remembers both for the dispatch running, answering how many
+// moved.
+func (a *attachment) readmit(key string, except []uuid.UUID) int {
 	a.asideMu.Lock()
 	defer a.asideMu.Unlock()
-	if a.readmits == nil {
-		a.readmits = map[string]struct{}{}
-	}
-	a.readmits[key] = struct{}{}
+	a.readmits = a.readmits.With(key, except)
 	var back []delivery
 	kept := a.aside[:0]
 	for _, d := range a.aside {
-		if d.key == key {
+		if d.key == key && !slices.Contains(except, d.ev.ID) {
 			back = append(back, d.delivery)
 			continue
 		}
@@ -136,16 +149,16 @@ func (a *attachment) readmit(key string) int {
 }
 
 // Readmit hands back every delivery this client's attachments of the pair
-// hold aside under key, at the head of each one's next drain
+// hold aside under key, but except, at the head of each one's next drain
 // ([queue.EventQueue.Readmit]). The loop takes them at its next cycle, at most
 // one poll away ([Queue.fetchWait]), as the lane's mail is.
-func (q *Queue) Readmit(_ context.Context, topic, group, key string) (int, error) {
+func (q *Queue) Readmit(_ context.Context, topic, group, key string, except ...uuid.UUID) (int, error) {
 	if q.isClosed() {
 		return 0, ErrClosed
 	}
 	n := 0
 	for _, a := range q.lookup(topic, group) {
-		n += a.readmit(key)
+		n += a.readmit(key, except)
 	}
 	return n, nil
 }
@@ -171,14 +184,18 @@ func (a *attachment) readmittedOne(take func(mail)) {
 	}
 }
 
-// setBack returns what a cycle took and will not dispatch, met by a hold, a
-// pause or a quiesce: readmitted deliveries go back to the readmitted list,
-// spending nothing, and fetched ones are handed back for reason
-// ([attachment.handBackUndispatched]).
+// setBack is what a cycle took and will not dispatch, met by a hold, a pause or a
+// quiesce. WHAT WAS IN HAND AS A HOLD LANDED WAITS HERE for it to lift, unspent, as
+// readmitted deliveries always do: a hold is no failure of the message's to spend
+// a delivery on. What came in under the hold, over a pull left open, goes back as
+// the rest does, for reason ([attachment.handBackUndispatched]), since a hold gates
+// this client and no peer; but not on its last delivery, where that would
+// dead-letter it.
 func (a *attachment) setBack(ctx context.Context, items []delivery, reason string) {
 	var fetched, readmitted []delivery
 	for _, d := range items {
-		if d.readmitted {
+		at := a.attemptOf(d)
+		if d.readmitted || reason == blockedByHold && (!d.gateShut || at.Nth >= at.Budget) {
 			readmitted = append(readmitted, d)
 			continue
 		}

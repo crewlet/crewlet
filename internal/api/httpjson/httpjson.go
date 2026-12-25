@@ -220,6 +220,10 @@ const (
 	// stands in for it answers until another is started, which the Retry-After says.
 	CodeEngineFailed Code = "engine_failed"
 
+	// CodeEngineStopped is a request that reached a node that somebody stopped: what stands
+	// in for its engine answers until somebody has it started.
+	CodeEngineStopped Code = "engine_stopped"
+
 	// CodeNoRoute is a path nothing on this node serves: an unregistered route, a
 	// surface this build or configuration does not mount, an asset not in the
 	// build. Answered by [Mux] for the mux's own 404.
@@ -536,7 +540,9 @@ const (
 // and a way to test it. The specific ones below disclose nothing a stranger did
 // not know, or leave a person stuck without the detail.
 const (
-	// CodeSignInRefused is EVERY failed sign-in, whatever went wrong.
+	// CodeSignInRefused is EVERY failed sign-in, whatever went wrong, on a node
+	// that can check every password ([CodeIdentityUnavailable] is every one's on
+	// a node that can't).
 	//
 	// ONE CODE FOR ALL, paired with the cost defence in internal/iam/credential
 	// (every arm spends one argon2id derivation, a miss against a dummy
@@ -839,12 +845,12 @@ const (
 	// CodeInvalidGate is an eviction or readmission naming a node id no node could
 	// run under. 400, nothing judged or written.
 	CodeInvalidGate Code = "invalid_gate"
-	// CodeEvictionRefused is an eviction of a node still holding a live presence
-	// lease. 409, nothing written; `detail`, `hint` and `actions` say what to do.
+	// CodeEvictionRefused is an eviction of a node that still runs or comes back.
+	// 409, nothing written; `detail`, `hint` and `actions` say what to do.
 	CodeEvictionRefused Code = "eviction_refused"
-	// CodeEvictionUnjudged is an eviction this node could not judge because the
-	// presence leases could not be read. 503 (this node's condition) carrying
-	// `actions`, one of which forces it past the leases.
+	// CodeEvictionUnjudged is an eviction this node could not judge because it could
+	// not read which nodes are live or away. 503 (this node's condition) carrying
+	// `actions`, one of which forces it.
 	CodeEvictionUnjudged Code = "eviction_unjudged"
 	// CodeReadmissionUnjudged is a readmission this node could not judge because a
 	// read it is decided on failed. 503: this node's condition; the body names the
@@ -920,8 +926,9 @@ const (
 	// lost.
 	CodeBrokerRemoveFailed Code = "broker_remove_failed"
 
-	// A NODE TOLD TO RESTART OR TO DRAIN (/fleet/restart, /fleet/drain). Each refusal
-	// carries `detail` and `hint`; `crewlet fleet restart` and `drain` read them.
+	// A NODE TOLD TO RESTART, TO DRAIN, TO STOP OR TO START (/fleet/restart, /fleet/drain,
+	// /fleet/stop, /fleet/start). Each refusal carries `detail` and `hint`; the four
+	// `crewlet fleet` commands read them.
 
 	// CodeNodeOrderInvalid is an order naming no node id, or a mode no node runs in. 400.
 	CodeNodeOrderInvalid Code = "node_order_invalid"
@@ -929,10 +936,21 @@ const (
 	CodeNodeNotRunning Code = "node_not_running"
 	// CodeNodeStarting is an order for a node that hasn't started yet. 409.
 	CodeNodeStarting Code = "node_starting"
-	// CodeNodeRestarting is a drain of a node that is restarting. 409.
+	// CodeNodeRestarting is a drain or a start of a node that is restarting. 409.
 	CodeNodeRestarting Code = "node_restarting"
-	// CodeNodeStopping is an order for a node that is being stopped by what runs it. 409.
+	// CodeNodeRunning is a start of a node whose engine runs. 409: nothing was done.
+	CodeNodeRunning Code = "node_running"
+	// CodeNodeDrained is a start of a node that was told to drain. 409: its engine runs, and
+	// only a restart has it take work again.
+	CodeNodeDrained Code = "node_drained"
+	// CodeNodeStopping is an order for a node that is on its way down, by what runs it or
+	// since somebody stopped it. 409.
 	CodeNodeStopping Code = "node_stopping"
+	// CodeNodeStopped is a drain of a node that was stopped. 409: it takes no work as it is.
+	CodeNodeStopped Code = "node_stopped"
+	// CodeNodeKeptRunning is a stop of a node that what runs it would start again at once
+	// (`crewlet engine` under systemd or Kubernetes). 409: only that can leave it down.
+	CodeNodeKeptRunning Code = "node_kept_running"
 	// CodeNodeRestarted is an order for a node that restarted while it was asked, so
 	// that the process it was for is gone. 409: nothing was done, and asking again is
 	// the caller's to decide.
@@ -940,9 +958,10 @@ const (
 	// CodeNodesAway is an order refused because another node takes no work now, one
 	// going at a time. 409: wait for it, or force the order.
 	CodeNodesAway Code = "nodes_away"
-	// CodeNodeNeeded is a restart refused because the fleet's broker would lose its
-	// majority with the node, or messages that another copy lacks. 409: wait for the
-	// copies the detail names, or force it.
+	// CodeNodeNeeded is a restart or a stop refused because the fleet's broker would lose
+	// its majority with the node, or messages that another copy lacks, and a stop because
+	// no other node has a role the company needs. 409: put right what the detail names,
+	// or force it.
 	CodeNodeNeeded Code = "node_needed"
 	// CodeNodeWouldNotStart is a restart refused because the node wouldn't come back: the
 	// release its next start is from says what it would fail at. 409: put that right, or
@@ -1360,6 +1379,8 @@ var codes = map[Code]string{
 	CodeStarting: "This node is still starting and is not serving yet. " +
 		"Try again in a moment.",
 	CodeEngineFailed: "This node's engine can't run. It is started again by itself.",
+	CodeEngineStopped: "This node was stopped. Try another node, or this one once " +
+		"somebody has started it.",
 	CodeNoRoute: "Nothing here at that path. Check the address, or whether " +
 		"this node runs it.",
 	CodeMethodNotAllowed: "That path does not take this method. The Allow " +
@@ -1549,10 +1570,10 @@ var codes = map[Code]string{
 		"written: the detail says what is wrong with it and what to send instead.",
 	CodeInvalidGate: "That is not a node id any node can run under, so " +
 		"nothing was judged or written. The detail says what a node id may hold.",
-	CodeEvictionRefused: "That node is still reaching the fleet, so it was " +
+	CodeEvictionRefused: "That node still runs or comes back, so it was " +
 		"not evicted and nothing was written. The hint says what to do.",
-	CodeEvictionUnjudged: "This node could not tell whether that node is still " +
-		"running, so nothing was written. The hint says how to go on.",
+	CodeEvictionUnjudged: "This node could not tell whether that node still " +
+		"runs or comes back, so nothing was written. The hint says how to go on.",
 	CodeReadmissionUnjudged: "This node could not read what a readmission is " +
 		"decided on, so nothing was written. The hint says how to go on.",
 	CodeNotPublishing: "This node is in a capacity window and writes nothing " +
@@ -1605,17 +1626,22 @@ var codes = map[Code]string{
 		"to tell. Read who is live from the fleet view.",
 	CodeNodeStarting: "That node hasn't finished starting, so it takes no order " +
 		"yet. Ask again once it has.",
-	CodeNodeRestarting: "That node is already restarting, so it was not told to " +
-		"drain. Wait until it is back.",
-	CodeNodeStopping: "That node is being stopped by what runs it, so it takes no " +
-		"order.",
+	CodeNodeRestarting: "That node is already restarting, so it was told nothing " +
+		"else. Wait until it is back.",
+	CodeNodeRunning: "That node's engine runs already, so nothing was done.",
+	CodeNodeDrained: "That node was told to drain, so it takes no work until it is " +
+		"restarted. Its engine runs, so there was nothing to start.",
+	CodeNodeStopping: "That node is stopping, so it takes no order now.",
+	CodeNodeStopped: "That node is stopped, so there was nothing to drain. Start " +
+		"it to have it take work again.",
+	CodeNodeKeptRunning: "What runs that node starts it again whenever it ends, so it " +
+		"wasn't stopped. The hint says where to stop it.",
 	CodeNodeRestarted: "That node restarted while it was asked, so nothing was " +
 		"done. Read the fleet view, and ask again if you still want it.",
 	CodeNodesAway: "Another node takes no work now, and nodes go one at a time. " +
 		"The detail says which: wait for it, or force this.",
-	CodeNodeNeeded: "Without that node the fleet's broker would stop, or lose " +
-		"messages that another copy lacks, so it was not restarted. The detail says " +
-		"what to wait for.",
+	CodeNodeNeeded: "The rest of the fleet can't do without that node now, so nothing " +
+		"was done. The detail says what for.",
 	CodeNodeWouldNotStart: "That node wouldn't start again, so it was not restarted. " +
 		"The detail says what to put right.",
 	CodeNodeUndecided: "Couldn't read whether that node can go now, so nothing " +

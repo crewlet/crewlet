@@ -97,6 +97,16 @@ func mustEvict(t *testing.T, e *Engine, what, opID, node string) statelog.Result
 	})
 }
 
+// writesProject is an ORDINARY write on the tracker's log, decided from e's rows: the
+// project under key, named as opID. An eviction is none, being decided from no row.
+func writesProject(t *testing.T, e *Engine, opID, key string) (worklet.WriteResult, error) {
+	t.Helper()
+	at := time.Now().UTC()
+	return e.native.Load().writer.WriteDocument(t.Context(), opID, worklet.ProjectSubject(key), "",
+		worklet.Project{V: worklet.DocumentVersion, Key: key, Name: opID, CreatedAt: at, UpdatedAt: at},
+		worklet.ChangeProjectCreated, nil)
+}
+
 // requireGate is [requireApplied] for one log's answer to a gate's gesture on s.
 func requireGate(t *testing.T, s *stateLog, what string, d DomainGate) statelog.Result {
 	t.Helper()
@@ -212,8 +222,14 @@ func TestAStagingWriteThisNodeNeverAppliesIsAFailure(t *testing.T) {
 	s.haltApplier(name)
 	self := e.core.Load().nodeID
 	appendRecord(t, tracker, worklet.EvictionSubject(self).String(), trackerEviction(t, self))
-	res, err := e.native.Load().writer.EvictNode(
-		statelog.WithResolveBudget(t.Context(), haltedWriteBudget), "op-dropped", "node-x")
+	// NO NODE GATE, which asks the log and is refused at once.
+	writer := e.native.Load().writer
+	prior, err := writer.ViewPrior(t.Context(), "v-dropped")
+	if err != nil {
+		t.Fatalf("read what saving the view replaces: %v", err)
+	}
+	res, err := writer.WriteView(statelog.WithResolveBudget(t.Context(), haltedWriteBudget),
+		"op-dropped", evictedView("v-dropped"), prior)
 	if err != nil || res.Outcome != statelog.OutcomePending {
 		t.Fatalf("the evicted node's write answered %+v, %v, want pending, or nothing is staged", res, err)
 	}

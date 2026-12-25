@@ -135,7 +135,7 @@ func (g *GateWriter) gateNode(ctx context.Context, actor Actor, opID, nodeID str
 		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return decide(stamp, actor, subject, OpEviction, scope, opID, Eviction{
 				NodeID:    nodeID,
-				EvictedBy: actor.Name(), EvictedAt: at, Readmitted: readmit,
+				EvictedBy: actor.Name(), EvictedAt: at, Readmitted: readmit, Stands: stamp.Stands,
 			}, nil, at)
 		},
 	})

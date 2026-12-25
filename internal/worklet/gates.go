@@ -447,7 +447,7 @@ func (w *Writer) gateNode(ctx context.Context, opID, nodeID string, readmit bool
 		Decide: func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return w.decide(ctx, tx, stamp, subject, OpEviction, "", scope, opID, Eviction{
 				NodeID:    nodeID,
-				EvictedBy: w.Actor, EvictedAt: at, Readmitted: readmit,
+				EvictedBy: w.Actor, EvictedAt: at, Readmitted: readmit, Stands: stamp.Stands,
 			}, nil, at)
 		},
 	})

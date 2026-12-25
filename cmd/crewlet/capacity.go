@@ -462,14 +462,14 @@ func maintenanceStatus(environ config.Source, args []string, stdout, stderr io.W
 				"for a fleet in service.\n", len(answer.Admissions))
 			return nil
 		}
-		// A FLEET ON ITS WAY INTO A WINDOW SHOULD HOLD NONE: every boot into
-		// a maintenance mode withdraws the admission its node's last process
-		// left once that process isn't running. So each one here is a node
-		// still running in service, or one that stopped without giving it
-		// back and hasn't been restarted into maintenance mode since: the
-		// first keeps a window from opening at all, and the second keeps an
-		// open one from sending anything. Said before the window rather than
-		// after it.
+		// A FLEET ON ITS WAY INTO A WINDOW SHOULD HOLD NONE: a node restarted
+		// into a maintenance mode withdraws the admission its last process
+		// left once that process has ended for certain. So each one here is a
+		// node still running in service, one that stopped without giving it
+		// back and hasn't been restarted into maintenance mode since, or one
+		// that was only just: the first keeps a window from opening at all,
+		// and the second keeps an open one from sending anything. Said before
+		// the window rather than after it.
 		held := make([]string, 0, len(answer.Admissions))
 		for _, a := range answer.Admissions {
 			held = append(held, a.NodeID)
@@ -478,16 +478,19 @@ func maintenanceStatus(environ config.Source, args []string, stdout, stderr io.W
 			fmt.Fprintf(stdout, "%s holds an admission: it's still running in "+
 				"service, or it stopped without giving it back and hasn't been "+
 				"restarted with `-mode maintenance` since. Restart it that way "+
-				"before opening a window: while it runs, a window won't open, and "+
-				"if it never comes back, exclude it once one is open.\n",
+				"before opening a window: it gives the admission back within a "+
+				"minute of its start. While it runs in service a window won't "+
+				"open, and if it never comes back, exclude it once one is open.\n",
 				words.And(held))
 			return nil
 		}
 		fmt.Fprintf(stdout, "%s hold an admission: each is still running in "+
 			"service, or stopped without giving it back and hasn't been "+
 			"restarted with `-mode maintenance` since. Restart each that way "+
-			"before opening a window: while one runs, a window won't open, and "+
-			"one that never comes back is excluded once one is open.\n",
+			"before opening a window: it gives the admission back within a "+
+			"minute of its start. While one runs in service a window won't "+
+			"open, and one that never comes back is to be excluded once a "+
+			"window is open.\n",
 			words.And(held))
 		return nil
 	}
@@ -803,16 +806,19 @@ func retentionReanchor(environ config.Source, args []string, stdout, stderr io.W
 				"re-anchor although this node may not be the most caught-up "+
 					"on the stream its rows came from, the positions "+
 					"register cannot be read, or the usage log no longer "+
-					"holds records these rows lack. It never overrides a "+
-					"peer that has already re-anchored the stream, or another "+
-					"one: that peer's rows are the fleet's history in the new "+
-					"generation, and this node adopts its snapshot instead")
+					"holds records these rows lack. It overrides a peer that "+
+					"has already re-anchored the stream, or another one, only where the "+
+					"refusal says so (that log was built again and has lost its first "+
+					"records since). Otherwise that peer's rows are the fleet's history "+
+					"in the new generation, and this node adopts its snapshot instead")
 			discard = fs.Bool("discard", false,
-				"re-anchor a RESTORED log although it holds records this "+
-					"node's rows do not (written after the restore, by a node "+
-					"whose rows were the copy's age) or has lost some to the trim, "+
-					"accepting that they are applied on no node. Without it the verb "+
-					"refuses and names the newest of them, or which are gone")
+				"re-anchor although records are then applied on no node: "+
+					"those a RESTORED log holds that this node's rows do not (written "+
+					"after the restore, by a node whose rows were the copy's age), "+
+					"those the trim took from it, or those a node that isn't evicted, "+
+					"this one included, wrote in a generation the reanchor skips. "+
+					"Without it the verb refuses and names the newest of them, or "+
+					"which are gone")
 		})
 	if err != nil {
 		return err
@@ -852,8 +858,10 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Lacking    string                `json:"lacking"`
 		OwnCopy    bool                  `json:"own_copy"`
 	}
-	if err := client.get(ctx,
-		"/worklet/retention/reanchor?stream="+url.QueryEscape(ask.stream), &status); err != nil {
+	// WHOLE, AND AS PATIENTLY AS THE TRANSITION: it counts every record the reanchor would lose, and
+	// a peer that is gone can have left more of them than ten seconds read.
+	if err := client.patiently(reanchorRequestTimeout).get(ctx,
+		"/worklet/retention/reanchor?whole=true&stream="+url.QueryEscape(ask.stream), &status); err != nil {
 		return err
 	}
 	if strings.TrimSpace(ask.confirm) == "" {
@@ -914,6 +922,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Cursor     uint64                `json:"cursor"`
 		Discarded  *statelog.TailRecord  `json:"discarded"`
 		Gone       *statelog.GoneRecords `json:"gone"`
+		GivenUp    []statelog.GivenUp    `json:"given_up"`
+		Evicted    int                   `json:"void_of_evicted"`
 	}
 	if err := client.patiently(reanchorRequestTimeout).post(ctx,
 		path, &answer); err != nil {
@@ -940,17 +950,34 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		"%s. Every position below the generation is now comparable and safely "+
 		"stale, and its applier has resumed on this node; no other log moved.\n",
 		answer.Stream, answer.Generation, answer.Case, from)
-	if answer.Discarded != nil && answer.Case == statelog.ReanchorRepeated {
+	switch {
+	case answer.Discarded == nil:
+	case answer.Case == statelog.ReanchorRepeated:
 		fmt.Fprintf(stdout, "The records other nodes wrote in the generations it skips "+
 			"are applied on no node, as you accepted; the newest was %s.\n", *answer.Discarded)
-	} else if answer.Discarded != nil {
+	case answer.Case == statelog.ReanchorRecreated, answer.Case == statelog.ReanchorAbandoned:
+		fmt.Fprintf(stdout, "The records in the generations it skips are applied on no node, as you "+
+			"accepted; the newest was %s.\n", *answer.Discarded)
+	default:
 		fmt.Fprintf(stdout, "The records written to it after the restore that this "+
 			"node's rows did not hold are applied on no node, as you accepted; the "+
 			"newest was %s.\n", *answer.Discarded)
 	}
+	if answer.Evicted > 0 {
+		fmt.Fprintf(stdout, "It also skips %s by evicted nodes, which evicting them gave up.\n",
+			words.Count(answer.Evicted, "record", "records"))
+	}
 	if answer.Gone != nil {
 		fmt.Fprintf(stdout, "Its records from %d to %d were gone from it and never in this node's "+
 			"rows: it goes on without them, as you accepted.\n", answer.Gone.From, answer.Gone.To)
+	}
+	if len(answer.GivenUp) > 0 {
+		past := make([]words.Said, len(answer.GivenUp))
+		for i, peer := range answer.GivenUp {
+			past[i] = words.Said(fmt.Sprintf("%s at generation %d", peer.Node, peer.Generation))
+		}
+		fmt.Fprintf(stdout, "It went past %s, with the force flag: what only their rows hold is given up.\n",
+			words.And(past))
 	}
 	return nil
 }

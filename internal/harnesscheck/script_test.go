@@ -28,10 +28,13 @@ const (
 	goOnBrief    = "check-brief-two: go on"
 	freshBrief   = "check-brief-afresh: go on, told whole"
 	secondAnswer = "check-answer-two"
+	sizedBrief   = "check-brief-sized: work a little, then answer"
+	sizedAnswer  = "check-answer-sized"
 	noteBrief    = "check-brief-note: work until you are told the word, then say it"
 	noteAnswer   = "check-answer-note"
 	capBrief     = "check-brief-cap: go on until you are stopped"
 	limitBrief   = "check-brief-limit: answer at once"
+	lostBrief    = "check-brief-lost: answer at once, once you are heard out"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
 
@@ -49,6 +52,12 @@ const (
 	// it is told: a note is said read at a later step of its harness's.
 	heardWord    = "heard-42"
 	heardCommand = "echo heard-$((40+2))"
+
+	// sizedSteps is how many commands a session of a known length works before its
+	// answer ([check.edgeOf]), and sizedWord a word of its brief that counts for
+	// one token.
+	sizedSteps = 4
+	sizedWord  = " a"
 
 	// turnCap is the requests the capped run is held to, and capSlack those an
 	// engine-side stop lets by: the one in flight as it fires, and one its
@@ -72,6 +81,13 @@ type script struct {
 	mu    sync.Mutex
 	tried map[string]int
 	said  map[string]string
+	// size is what the provider says the last request of a session of a known
+	// length and its reply took, and brief whether its agent answers at once
+	// ([script.sizeNext]).
+	size  int64
+	brief bool
+	// broke says the reply to [lostBrief] was broken off once.
+	broke bool
 }
 
 // mostTries is how often the model asks again for a call whose result never
@@ -98,10 +114,21 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		if shell, ok := r.Shell(); ok {
 			return called(shell.Run("true"))
 		}
+	case r.Prompted(lostBrief):
+		reply := answered(firstAnswer)
+		reply.Broken, s.broke = !s.broke, true
+		return reply
 	case r.Prompted(hostBrief):
 		return answered(hostAnswer)
 	case r.Prompted(goOnBrief), r.Prompted(freshBrief):
 		return answered(secondAnswer)
+	case r.Prompted(sizedBrief):
+		if shell, ok := r.Shell(); ok && !s.brief && len(r.Results) < sizedSteps {
+			return called(shell.Run(fmt.Sprintf("echo sized-step-%d", len(r.Results))))
+		}
+		reply := answered(sizedAnswer)
+		reply.In = int(s.size) - reply.Out
+		return reply
 	case r.Prompted(noteBrief):
 		shell, ok := r.Shell()
 		switch told := r.Holds(noteWord) && r.Holds(spokeWord); {
@@ -127,6 +154,14 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		return answered(firstAnswer)
 	}
 	return answered("no brief of the check's")
+}
+
+// sizeNext has the next session of [sizedBrief] end at tokens by its provider's
+// account, its agent answering at once where atOnce.
+func (s *script) sizeNext(tokens int64, atOnce bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.size, s.brief = tokens, atOnce
 }
 
 // runServer is the seat's server as a runner names one apart: with its run's or

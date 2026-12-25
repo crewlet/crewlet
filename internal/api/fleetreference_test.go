@@ -102,7 +102,12 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 	queries.Register(registry, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Coord: backend, Plane: plane, NodeStatuses: plane, SeatUses: plane, Objects: agreedNATS{plane}, NodeID: "core-1",
 		FleetNodes: &fakeFleetNodes{away: []engine.AwayNode{wholeAwayNode(at)}},
-		Now:        func() time.Time { return at },
+		// AND ONE ALARM ABOUT A TOOL SERVER, which is no node's.
+		AlarmRuns: func() *coord.AlarmRuns {
+			return &coord.AlarmRuns{Runs: []coord.AlarmRun{{Kind: "mcp_server_failing", Entry: "linear",
+				Since: at.Add(-4 * time.Minute), Stands: true}}}
+		},
+		Now: func() time.Time { return at },
 	})
 	// ASKED AS A CREDENTIAL HOLDING ADMIN, which the fleet view takes: this
 	// case is about the answer's shape rather than about who may read it.
@@ -142,7 +147,7 @@ func TestTheFleetReferenceExampleCarriesEveryFieldTheAnswerDoes(t *testing.T) {
 	}
 
 	holdFields(t, "the answer", documented, rendered)
-	for _, list := range []string{"nodes", "seats", "duties"} {
+	for _, list := range []string{"nodes", "alarms", "seats", "duties"} {
 		holdFields(t, "a row of "+list, firstEntry(t, documented, list),
 			firstEntry(t, rendered, list))
 	}

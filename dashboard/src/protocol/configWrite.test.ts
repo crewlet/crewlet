@@ -347,6 +347,11 @@ describe("one reading of a /config refusal", () => {
       { error: "engine_failed", detail: "in the log" },
       { kind: "engine_failed", detail: "in the log" },
     ],
+    [
+      503,
+      { error: "engine_stopped", detail: "stopped at 12:00" },
+      { kind: "engine_stopped", detail: "stopped at 12:00" },
+    ],
     // NOT THE ENGINE'S ANSWER: no engine code, or nothing came back.
     [502, {}, { kind: "unsettled", answered: false, status: 502, detail: "" }],
     [
@@ -396,7 +401,7 @@ describe("one reading of a /config refusal", () => {
   test("only a node that serves nothing refuses with a 503 that stored nothing", () => {
     const kindOf = (error: string, fromEngine = true) =>
       classifyConfigRefusal({ status: 503, body: { error }, fromEngine }).kind;
-    for (const code of ["draining", "starting", "engine_failed"] as const) {
+    for (const code of ["draining", "starting", "engine_failed", "engine_stopped"] as const) {
       expect(kindOf(code)).toBe(code);
       expect(kindOf(code, false)).toBe("unsettled");
       expect(notServingSentence({ kind: code, detail: "" })).toMatch(/stored/);
@@ -404,8 +409,8 @@ describe("one reading of a /config refusal", () => {
     expect(kindOf("unavailable")).toBe("unsettled");
   });
 
-  // THE NODE'S OWN WORDS, but for an engine that can't run: its detail says how
-  // whoever built the request reads the reason, which no session can.
+  // THE NODE'S OWN WORDS, but for one whose engine is down: its detail says how whoever built
+  // the request reads the reason, or has the engine started, which no session can.
   test("a node that serves nothing says why, in a sentence", () => {
     expect(notServingSentence({ kind: "draining", detail: "shutting down" })).toBe(
       "This node is draining and stored nothing: shutting down",
@@ -415,6 +420,9 @@ describe("one reading of a /config refusal", () => {
     );
     expect(notServingSentence({ kind: "engine_failed", detail: "a token (api.auth.tokens)" })).toBe(
       "This node’s engine can’t run, so nothing was stored. It is started again by itself.",
+    );
+    expect(notServingSentence({ kind: "engine_stopped", detail: "crewlet fleet start" })).toBe(
+      "This node was stopped, so nothing was stored. It stays so until somebody starts it.",
     );
   });
 

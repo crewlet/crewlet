@@ -551,9 +551,9 @@ beside `ask_and_wait`, for a run to hand back a message it was given while it
 worked that asks for work beyond its task
 ([Code Sandbox](../concepts/code-sandbox.md#notes-to-a-running-run)). It takes
 `messages`, 1 to 32 ids, each as stated under the message's heading, and hands
-them back all or nothing: each runs as its writer's own turn, which may start only
-once the run leaves the seat, or is taken by another run of the seat whose work it
-is part of, and the run owes it no answer. A message filed for an earlier
+them back all or nothing: each runs as its writer's own turn as soon as
+the seat has room, unless it is about the work of one of the seat's runs, which it
+then waits for, and the run owes it no answer. A message filed for an earlier
 job of the run, one never served to it, one with no turn of its own left to
 run, a meet's message (answered in the meet, or left with `leave_meet`) and any
 once the run is ending are refused, each named; a note states no id.
@@ -839,9 +839,10 @@ relation to it, and writes the caller's own record alone.
 ### The deployment's health
 
 Two read-only tools, `fleet_health` and `code_status`, read the deployment as
-an administrator does: every live node with the alarms its own table has
-firing and [what its machine is doing](fleet.md#what-each-machine-is-doing), and
-the Gitlet nodes' caches and hottest repositories. One list on both
+an administrator does: every live node with the alarms firing on it and
+[what its machine is doing](fleet.md#what-each-machine-is-doing), the nodes that
+take no work and why, the models, tool servers and nodes an alarm is about, and the
+Gitlet nodes' caches and hottest repositories. One list on both
 surfaces: a person's assistant holds them on the `admin` permission, and an
 agent seat is offered them only where its role carries the grant
 (`health_tools: true`); every other seat's surfaces leave them out. Neither
@@ -850,8 +851,11 @@ sets a threshold; the alarm table says what is wrong.
 - `fleet_health` answers a page of nodes at a time by id (`limit` 1 to 100, 25
   by default; `next` back as `cursor`). `firing` narrows it to nodes with an
   alarm firing, counting the nodes that cannot say as `unevaluated`; `node`
-  reads one node, with every figure of its machine. What the boxes on Kubernetes
-  use together is on every page of a listing.
+  reads one node, with every figure of its machine. The alarms about one model, tool
+  server or node (`alarms`), the nodes that take no work (`away`) and what the boxes
+  on Kubernetes use together are on every page of a listing. What a node's engine
+  failed at is that server's own output, and reaches a model
+  [fenced as somebody else's words](../concepts/agent-runtime.md#text-somebody-else-wrote).
 - `code_status` pages its Gitlet nodes the same way, the hot list on the first
   page alone; `node` reads one Gitlet node. A page asks only the Gitlet nodes it
   lists, so cost and wait do not grow with the fleet; the fleet's first page
@@ -2220,7 +2224,7 @@ A failure the engine records about a server carries a **class** beside its sente
 
 | Class | What happened |
 |---|---|
-| `blocked_address` | An address a remote party named is one the engine does not dial: private, loopback or cloud metadata |
+| `blocked_address` | An address a remote party named is one the engine does not dial: on a private network, this host or a cloud's inside. A server of your own serves its sign-in at its own address, which the engine follows wherever it is, or is given a header to sign in with instead |
 | `dns` | The host did not resolve |
 | `unreachable` | Nothing answered: a refused or timed out connection, a gateway answering 5xx for a server behind it, or a handshake past `startup_timeout_seconds` |
 | `tls` | The server's certificate is expired, self-signed or names another host |
@@ -2262,7 +2266,7 @@ Each kind raises one [alarm](../reference/alarms.md) listing every server it sta
 
 The outage is measured from the instance that went down first, across its retries, so a server whose last serving instance goes down moves from `mcp_server_partial` to `mcp_server_failing` at once; the wait is measured likewise across the passes that hold the instance back.
 
-Each alarm reaches you as every alarm does: the `crewlet.alarm.active` gauge, an `alarm_raised` and an `alarm_cleared` log line per server (named as `entry`), and the health count. [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers) carries the standing ones in `alarms`, each server with the one gesture that fixes it: [another try](#restarting-a-server-now) of what is down (`retry`), the integration minting the agent's credential, the server's `tool_prefix`, the answer to the waiting calls (`approve`, each call in `approvals`), or the review of its changed tools (`review`, each change in `changes`). An administrator's Inbox lists each under **Needs you**, linked to the server's page.
+Each alarm reaches you as every alarm does: the `crewlet.alarm.active` gauge, an `alarm_raised` and an `alarm_cleared` log line per server (named as `entry`), the health count, and [`GET /fleet`](../reference/api-endpoints.md#get-fleet), which lists it once for the fleet, under the server's name. [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers) carries the standing ones in `alarms`, each server with the one gesture that fixes it: [another try](#restarting-a-server-now) of what is down (`retry`), the integration minting the agent's credential, the server's `tool_prefix`, the answer to the waiting calls (`approve`, each call in `approvals`), or the review of its changed tools (`review`, each change in `changes`). An administrator's Inbox lists each under **Needs you**, linked to the server's page.
 
 ### Testing a server
 

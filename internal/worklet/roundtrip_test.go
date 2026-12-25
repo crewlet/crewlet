@@ -186,8 +186,8 @@ func newRoundTripOn(t *testing.T, q *js.Queue, log *js.DomainLog, node *store.DB
 	r.verifier = testVerifier(t, worklet.Domain{})
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: worklet.Domain{}, Spec: worklet.Domain{}.Stream(), Log: log,
-		Records: statelog.VerifiedLog{Log: log, Verifier: r.verifier},
-		Signer:  testSigner(t, worklet.Domain{}), Rows: rows, Fence: fence,
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: r.verifier},
+		Signer: testSigner(t, worklet.Domain{}), Rows: rows, Fence: fence,
 		Gates: worklet.NewGates(db.Reader()), Waiter: waiter, Voids: waiter, Identity: waiter, NodeID: nodeID,
 		Metrics:       recorder,
 		Admission:     reserve,
@@ -475,7 +475,7 @@ func (r *roundTrip) ask(kv map[string]any) worklet.Answer {
 }
 
 // Voided voids nothing: this harness applies by hand and never re-anchors.
-func (w *testWaiter) Voided(uint32, uint64) (statelog.Reason, bool) { return "", false }
+func (w *testWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
 
 // testWaiter is this node's own applier as the publisher sees it.
 type testWaiter struct {

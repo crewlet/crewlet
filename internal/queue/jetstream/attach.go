@@ -225,11 +225,18 @@ type attachment struct {
 	// [attachment.keepHeld] renews them under.
 	spacedMu sync.Mutex
 	spaced   []spacedReturn
+	// waits is the wait each partition key's failed messages share, and tried
+	// the messages tried alone (batchwait.go, [queue.Dispatch]).
+	waits map[string]keyWait
+	tried queue.TriedAlone
 	// spacedFrom is how many pulls cons had sent before the first fetch
 	// since the newest of them was owed, marked by that fetch
 	// ([attachment.sendSpacedIfEmptied]).
 	spacedFrom   uint64
 	spacedMarked bool
+	// returned is what this attachment handed back and has not been given again,
+	// under spacedMu too (lostreturn.go).
+	returned []returnedMail
 
 	// aside is what this attachment holds aside ([queue.OutcomeAside]),
 	// readmitted what a Readmit handed back for the next drain, and readmits
@@ -237,12 +244,18 @@ type attachment struct {
 	asideMu    sync.Mutex
 	aside      []asideDelivery
 	readmitted []delivery
-	readmits   map[string]struct{}
+	readmits   queue.Readmits
 	// behind is what late answers left while a deferral was owed its place,
 	// and heads the stream sequences of the deferred messages it waits for
 	// (behind.go).
 	behind []delivery
 	heads  map[uint64]struct{}
+
+	// undispatched is what the running drain has not dispatched yet, guarded by
+	// undispatchedMu, which [attachment.keepHeld] renews it under: one that has
+	// left it is never renewed again, behind its return.
+	undispatchedMu sync.Mutex
+	undispatched   []delivery
 }
 
 // failureRecord is what one attachment knows of one message's failures
@@ -342,15 +355,20 @@ func (a *attachment) blockedBy() string {
 	switch {
 	case a.detached.Load():
 		return "detached"
-	case a.quiesced.Load():
-		return "quiesced"
 	case a.paused.Load():
 		return "paused"
 	case a.q.held(a.key):
-		return "held"
+		return blockedByHold
+	case a.quiesced.Load():
+		return "quiesced"
 	}
 	return "blocked"
 }
+
+// blockedByHold is [attachment.blockedBy] where a hold blocks the consumer, one
+// a deferral stopped too included, as a turn that parks its seat leaves it: the
+// one block what it had in hand waits out here ([attachment.setBack]).
+const blockedByHold = "held"
 
 // handBackStopping is the reason a delivery is handed back with when the
 // attachment stops with it in hand: teardown, its context ended.
@@ -426,10 +444,18 @@ func (a *attachment) fetch(n int, wait time.Duration, take func(mail)) (bool, er
 		a.spacedFrom, a.spacedMarked = a.cons.asked(), true
 	}
 	a.spacedMu.Unlock()
-	msgs, answered, err := a.cons.take(a.fetching, n, wait)
+	return a.readFrom(a.cons, n, wait, take)
+}
+
+// readFrom is one read of box, waiting up to wait, that hands each message to take and
+// then looks after what box should have handed out.
+func (a *attachment) readFrom(box mailbox, n int, wait time.Duration, take func(mail)) (bool, error) {
+	msgs, answered, err := box.take(a.fetching, n, wait)
 	for _, msg := range msgs {
 		take(msg)
 	}
+	a.repeatLost(box)
+	a.awaitLost(box)
 	return answered, err
 }
 
@@ -729,14 +755,16 @@ func (q *Queue) attach(ctx context.Context, topic, group string, loop func(conte
 	// read is inside by construction: EnsureSubscription has just created
 	// the consumer, so the member that made it can still be told it is not
 	// there. Silence and not-yet-visible need different remedies.
-	if err = q.findConsumer(ctx, stream, topic, group, consumerName(topic, group)); err != nil {
+	given, err := q.findConsumer(ctx, stream, topic, group, consumerName(topic, group))
+	if err != nil {
 		return err
 	}
+	var givenLane *jetstream.ConsumerInfo
 	if queue.HasLane(topic) {
 		// EnsureSubscription above made the lane with the topic's own
 		// consumer, so a laned attachment that cannot find it is refused
 		// the way one that cannot find the topic's is.
-		if err = q.findConsumer(ctx, stream, topic, group,
+		if givenLane, err = q.findConsumer(ctx, stream, topic, group,
 			consumerName(queue.LaneOf(topic), group)); err != nil {
 			return err
 		}
@@ -744,6 +772,10 @@ func (q *Queue) attach(ctx context.Context, topic, group string, loop func(conte
 	cons, lane, err := q.mailboxesFor(stream, topic, group)
 	if err != nil {
 		return fmt.Errorf("read %s/%s: %w", topic, group, err)
+	}
+	if lane != nil {
+		cons.countFrom(given)
+		lane.countFrom(givenLane)
 	}
 
 	key := attachKey{topic, group}
@@ -827,7 +859,7 @@ func (q *Queue) loopEnded(a *attachment) {
 // findConsumer finds one durable consumer an attachment reads from, by its
 // durable name: the topic's own, or its priority lane's. The topic and group
 // name it in an error.
-func (q *Queue) findConsumer(ctx context.Context, stream, topic, group, name string) error {
+func (q *Queue) findConsumer(ctx context.Context, stream, topic, group, name string) (*jetstream.ConsumerInfo, error) {
 	lookupCtx, cancelLookup := context.WithTimeout(ctx, q.provisioning().Lookup)
 	stopLookup := jsprovision.WhenSlow(lookupCtx, func(after time.Duration) {
 		q.log.WarnContext(ctx, "jetstream_consumer_attach_slow", "stream", stream,
@@ -839,19 +871,19 @@ func (q *Queue) findConsumer(ctx context.Context, stream, topic, group, name str
 		//metaterm:bound handed whole to jsprovision.ReadWith and SettleWith below
 		return q.js.Consumer(ctx, stream, name)
 	}
-	_, err := jsprovision.ReadWith(lookupCtx, q.provisioning(), consumer, nil)
+	cons, err := jsprovision.ReadWith(lookupCtx, q.provisioning(), consumer, nil)
 	stopLookup()
 	cancelLookup()
 	if jsprovision.NotYetVisible(err) {
 		// ON ctx, NOT lookupCtx, for the reason [jsprovision.SettleWith]
 		// gives: lookupCtx may be the deadline that just expired, and a
 		// read-back handed an expired context asks once and gives up.
-		_, err = jsprovision.SettleWith(ctx, q.provisioning(), consumer)
+		cons, err = jsprovision.SettleWith(ctx, q.provisioning(), consumer)
 	}
 	if err != nil {
-		return fmt.Errorf("open consumer %s/%s: %w", topic, group, q.brokerFailed(ctx, err))
+		return nil, fmt.Errorf("open consumer %s/%s: %w", topic, group, q.brokerFailed(ctx, err))
 	}
-	return nil
+	return cons.CachedInfo(), nil
 }
 
 // Subscribe attaches a competing-consumer handler.
@@ -951,6 +983,8 @@ const (
 	readLaneBetween drainRead = "lane between partitions"
 	// readTail is the topic's read that ends a drain's collection.
 	readTail drainRead = "tail"
+	// readLate is a drain's last look for one of a failed batch ([attachment.gather]).
+	readLate drainRead = "late"
 )
 
 // readNow takes what box holds now, up to n, and hands each to take: one read
@@ -962,10 +996,7 @@ func (a *attachment) readNow(read drainRead, box mailbox, n int, take func(mail)
 			return err
 		}
 	}
-	msgs, _, err := box.take(a.fetching, n, 0)
-	for _, msg := range msgs {
-		take(msg)
-	}
+	_, err := a.readFrom(box, n, 0, take)
 	return err
 }
 
@@ -1012,8 +1043,9 @@ func (a *attachment) dispatchOne(ctx context.Context, msg mail, readmitted bool,
 	// A hold taken while this message was in flight must still stop it.
 	// The engine pauses a seat's inbox precisely to keep a fresh turn from
 	// starting, and a message already fetched is exactly what would start
-	// one. Returning it costs a delivery, as every return does: this
-	// consumer picks it up again when the hold lifts, or a successor does.
+	// one ([attachment.setBack]). Returning it costs a delivery, as every
+	// return does: this consumer picks it up again when the hold lifts, or a
+	// successor does.
 	//
 	// IN FLIGHT UNTIL IT IS SETTLED, though no handler runs: the hand-back
 	// that spends the message's budget keeps its dead letter, a write that
@@ -1221,11 +1253,7 @@ func (a *attachment) pass(ctx context.Context, msg mail, ev *events.Event, reaso
 	// spacing, for [attachment.nakOrDeadLetter]'s reason: returnMsg reads
 	// the same metadata for the budget and treats an unreadable one as "not
 	// yet spent".
-	var delivered uint64 = 1
-	if md, err := msg.Metadata(); err == nil {
-		delivered = md.NumDelivered
-	}
-	a.returnMsg(ctx, msg, ev, a.q.nakBackoff(delivered), queue.OutcomePass, reason, false)
+	a.returnMsg(ctx, msg, ev, a.q.nakBackoff(nthDelivery(msg)), queue.OutcomePass, reason, false)
 }
 
 // nakOrDeadLetter redelivers a FAILED message until its budget is spent, then
@@ -1242,19 +1270,27 @@ func (a *attachment) pass(ctx context.Context, msg mail, ev *events.Event, reaso
 func (a *attachment) nakOrDeadLetter(ctx context.Context, msg mail, ev *events.Event,
 	itself bool) {
 
-	// A MESSAGE WHOSE METADATA WILL NOT PARSE STILL GOES BACK, at the
-	// shortest spacing: the alternative is dropping a delivery over a
-	// header, and returnMsg reads the same metadata for the budget and
-	// already treats an unreadable one as "not yet spent".
-	var failures uint64 = 1
-	if md, err := msg.Metadata(); err == nil {
-		var mark bool
-		failures, mark = a.failed(md.Sequence.Stream, itself)
-		if mark {
-			a.markFailed(ctx, md)
-		}
-	}
+	failures := a.countFailure(ctx, msg, itself)
 	a.returnMsg(ctx, msg, ev, a.q.nakBackoff(failures), queue.OutcomeNak, "", itself)
+}
+
+// countFailure records a failure of msg here, marked on the broker where it is
+// the message's own for the first time, and answers how many it has had.
+//
+// A MESSAGE WHOSE METADATA WILL NOT PARSE STILL GOES BACK, at the shortest
+// spacing: the alternative is dropping a delivery over a header, and returnMsg
+// reads the same metadata for the budget and already treats an unreadable one
+// as "not yet spent".
+func (a *attachment) countFailure(ctx context.Context, msg mail, itself bool) uint64 {
+	md, err := msg.Metadata()
+	if err != nil {
+		return 1
+	}
+	failures, mark := a.failed(md.Sequence.Stream, itself)
+	if mark {
+		a.markFailed(ctx, md)
+	}
+	return failures
 }
 
 // markFailed writes the failure mark of the message md describes, which failed
@@ -1319,15 +1355,26 @@ func (a *attachment) handBack(ctx context.Context, msg mail, ev *events.Event, r
 func (a *attachment) returnMsg(ctx context.Context, msg mail, ev *events.Event,
 	delay time.Duration, spent queue.Outcome, reason string, itself bool) (retired bool) {
 
+	return a.giveBack(ctx, msg, ev, spacedReturn{delay: delay}, spent, reason, itself)
+}
+
+// giveBack is [attachment.returnMsg] for a return whose wait may be its partition
+// key's (batchwait.go).
+func (a *attachment) giveBack(ctx context.Context, msg mail, ev *events.Event,
+	owed spacedReturn, spent queue.Outcome, reason string, itself bool) (retired bool) {
+
 	md, err := msg.Metadata()
 	if err == nil && md.NumDelivered >= uint64(budgetFor(a.q.cfg)) {
 		a.retire(ctx, msg, ev, md, spent, reason, itself)
 		return true
 	}
-	if delay <= 0 {
+	if owed.key == "" && owed.delay <= 0 {
 		if err := msg.Nak(); err != nil {
 			a.log.Warn("nak_failed", "error", err.Error())
 		}
+		a.spacedMu.Lock()
+		a.awaitLocked(msg, 0, sharedWait{})
+		a.spacedMu.Unlock()
 		return false
 	}
 	// IN PROGRESS WHILE OWED: its ack window restarts now, where the return
@@ -1340,7 +1387,7 @@ func (a *attachment) returnMsg(ctx context.Context, msg mail, ev *events.Event,
 			"detail", "the owed delivery's ack window restarts at the keeper's next renewal")
 	}
 	a.spacedMu.Lock()
-	owed := spacedReturn{msg: msg, delay: delay}
+	owed.msg = msg
 	if md != nil {
 		owed.seq = md.Sequence.Stream
 	}
@@ -1350,13 +1397,15 @@ func (a *attachment) returnMsg(ctx context.Context, msg mail, ev *events.Event,
 	return false
 }
 
-// spacedReturn is a failure's or a pass's return of msg at delay, which the
-// loop owes until [attachment.sendSpaced], and its stream sequence, as
-// [delivery] has it.
+// spacedReturn is a failure's or a pass's return of msg, which the loop owes
+// until [attachment.sendSpaced], and its stream sequence, as [delivery] has it.
+// It waits delay, or with key set what that partition key's failed messages wait
+// ([attachment.delayOf]).
 type spacedReturn struct {
 	msg   mail
 	seq   uint64
 	delay time.Duration
+	key   string
 }
 
 // sendSpaced sends the spaced returns the loop owes. The loop calls it once its
@@ -1392,18 +1441,24 @@ func (a *attachment) sendSpacedIfEmptied() {
 
 func (a *attachment) sendSpacedLocked() {
 	for _, r := range a.spaced {
-		if err := r.msg.NakWithDelay(r.delay); err != nil {
+		delay := a.delayOf(r, time.Now())
+		if err := r.msg.NakWithDelay(delay); err != nil {
 			a.log.Warn("nak_failed", "error", err.Error())
 		}
+		var wait sharedWait
+		if r.key != "" {
+			wait = sharedWait{key: r.key, due: a.waits[r.key].due}
+		}
+		a.awaitLocked(r.msg, delay, wait)
 	}
 	a.spaced, a.spacedMarked = nil, false
 }
 
 // keepHeld restarts, every third of the ack window, the window of every
-// delivery a holds with no handler running on it, as [attachment.withProgress]
-// keeps a handler's: the returns its loop owes ([attachment.renewSpaced]) and
-// what it holds aside or readmitted (aside.go). It runs beside the consume loop
-// until that loop has ended, having sent the one and handed back the other.
+// delivery a holds with no handler running on it: the returns its loop owes
+// ([attachment.renewSpaced]), what its drain has not dispatched yet
+// ([attachment.renewUndispatched]) and what it holds aside or readmitted
+// (aside.go). It runs beside the consume loop until that loop has ended.
 //
 // LAPSED, AN OWED DELIVERY IS DELIVERED AGAIN, and the broker matches the owed
 // return to a message by its stream sequence alone, not by delivery: sent once
@@ -1424,8 +1479,7 @@ func (a *attachment) keepHeld() {
 			a.log.Warn("owed_progress_failed", "deliveries", failed, "error", last.Error(),
 				"detail", "an owed delivery whose ack window lapses is redelivered, at one delivery")
 		}
-		failed := 0
-		var last error
+		failed, last := a.renewUndispatched()
 		for _, msg := range a.heldMsgs() {
 			if err := msg.InProgress(); err != nil {
 				failed, last = failed+1, err
@@ -1436,6 +1490,30 @@ func (a *attachment) keepHeld() {
 				"detail", "a held delivery whose ack window lapses is redelivered, at one delivery")
 		}
 	}
+}
+
+// waitInDrain records what the running drain has not dispatched yet, none as it
+// ends.
+func (a *attachment) waitInDrain(items []delivery) {
+	a.undispatchedMu.Lock()
+	defer a.undispatchedMu.Unlock()
+	a.undispatched = items
+}
+
+// renewUndispatched restarts the ack window of every delivery the running drain
+// has not dispatched yet, and reports how many failed and the last error: a trial
+// runs up to a drain's cap of turns one after the other ([queue.Dispatch]).
+func (a *attachment) renewUndispatched() (int, error) {
+	a.undispatchedMu.Lock()
+	defer a.undispatchedMu.Unlock()
+	failed := 0
+	var last error
+	for _, d := range a.undispatched {
+		if err := d.msg.InProgress(); err != nil {
+			failed, last = failed+1, err
+		}
+	}
+	return failed, last
 }
 
 // renewSpaced restarts the ack window of every return the loop owes, under the
@@ -1542,9 +1620,13 @@ func (a *attachment) keepFailed(ctx context.Context, msg mail, md *jetstream.Msg
 	a.log.WarnContext(ctx, "dead_letter_failed", "subject", subject,
 		"deliveries", md.NumDelivered, "error", err.Error(),
 		"detail", "nothing was kept: the message goes back, and its next delivery keeps the copy")
-	if nakErr := msg.NakWithDelay(a.q.nakBackoff(md.NumDelivered)); nakErr != nil {
+	a.spacedMu.Lock()
+	defer a.spacedMu.Unlock()
+	delay := a.q.nakBackoff(md.NumDelivered)
+	if nakErr := msg.NakWithDelay(delay); nakErr != nil {
 		a.log.Warn("nak_failed", "error", nakErr.Error())
 	}
+	a.awaitLocked(msg, delay, sharedWait{})
 }
 
 // letterOf is the identity a subscription's dead letter of the delivery md

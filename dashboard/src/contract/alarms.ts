@@ -9,3 +9,10 @@ export const NOTICE_AFTER_MINUTES = 30;
 
 /** How long an alarm stays clear before its finding closes: the engine's relapse window. */
 export const CLOSES_AFTER_MINUTES = 30;
+
+/**
+ * The kind of the alarm over a node that nothing comes from, which may never come back.
+ *
+ * HELD AGAINST `internal/statelog` by `TestTheDashboardKnowsTheAlarmOfANodeThatIsGone`.
+ */
+export const NODE_GONE_ALARM = "node_gone";

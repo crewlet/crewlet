@@ -44,6 +44,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/insights"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/issuereport"
@@ -211,7 +212,7 @@ func runIn(inv invocation, args []string, stdout, stderr io.Writer) (err error) 
 			return err
 		}
 		if cmd == engineparent.Caretaker {
-			return runCaretaker(rest, os.Stdin, stderr, bindTCP, parent)
+			return runCaretaker(rest, os.Stdin, stderr, bindTCP, parent, fileReadAgain)
 		}
 		return runEngine(rest, stderr, bindTCP, parent)
 	case "validate":
@@ -321,6 +322,10 @@ Usage:
                               to follow it); one goes at a time, unless -force
   crewlet fleet drain <node>  Have a node finish its work and take no more, still
                               serving, until it is restarted
+  crewlet fleet stop <node>   Have a node finish its work, go down and stay so until
+                              it is started (-now not to wait, -wait to follow it)
+  crewlet fleet start <node>  Start the engine of a node that was stopped, or of one
+                              that can't run it now, rather than at its next try
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good
@@ -1139,10 +1144,11 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	// it opens the store. It holds the store until the engine has opened it,
 	// so no offline command can replace what the engine is about to boot on;
 	// the claim goes back on every way out ([bootEngine]).
+	start.process = incarnation.New(nodeID)
 	e, plan, err := bootEngine(ctx, boot, seed, stored,
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.Mode, opts.NextStart = recorder, nodeMode, nextStart
-			opts.HasParent = parent.Beside()
+			opts.Process, opts.HasParent, opts.GoesDown = start.process, parent.Beside(), start.goesDown
 			// By the program that would make it, as whatever starts the node again would.
 			opts.CheckStart = func(ctx context.Context) error {
 				return engineparent.Check(ctx, installed, flags.startedAgain(true)...)
@@ -1163,7 +1169,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	}
 	// WHAT RUNS THE NODE HAS THE LAST WORD: a restart it was told to do through the API
 	// ends as a stop once a signal or the parent process says so, however far it has got.
-	defer context.AfterFunc(ctx, e.StopInstead)()
+	// NOT WHERE THE ENGINE STOPS ITSELF, which ends this context too: that one is to come back.
+	defer context.AfterFunc(ctx, signals.onlyIfTold(e.StopInstead))()
 
 	// The company's chat presence hub, on every node: a seat raises its
 	// working indicator on whichever node its turn runs, so the hub is the
@@ -1274,8 +1281,8 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		go keepSweepingGrants(ctx, e, configSurface, log)
 	}
 
-	// A node stops for a signal, because it was told to restart
-	// ([engine.Engine.RestartAsked]), or because the engine lost something it
+	// A node stops for a signal, because it was told to go down
+	// ([engine.Engine.DownAsked]), or because the engine lost something it
 	// cannot run without, a broker connection NATS closed for good
 	// ([engine.Engine.Fatal]). All take the one shutdown below, and a fatal
 	// RETURNS its cause so main exits non-zero and the supervisor restarts
@@ -1288,16 +1295,11 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		// The second interrupt the drain line promises works: a signal handed
 		// both back before it cancelled ([interrupts]), and where the parent
 		// process was told, its next one ends the engine.
-	case <-e.RestartAsked():
-		// ASKED NOW, not as this process ends: however it ends from here, the node is
-		// to be back. No signal arrived, so the operator's first interrupt is still
-		// theirs, to stop the node instead.
-		press = "an interrupt stops this node instead of restarting it, and a second one"
-		if err := parent.Again(flags.startedAgain(true)...); err != nil {
-			log.ErrorContext(ctx, "restart_not_asked", "error", err.Error(),
-				"detail", "the process that starts the engine again couldn't be told to, so this "+
-					"node stops and doesn't come back by itself")
-		}
+	case <-e.DownAsked():
+		// To come back, or to stay down until somebody has it started, which its parent
+		// process knows already ([engineStart.goesDown]). No signal arrived, so the operator's
+		// first interrupt is still theirs, to end the node and that process with it.
+		press = "an interrupt ends this node with nothing left to start it again, and a second one"
 	case <-e.Fatal():
 		fatal = e.FatalCause()
 		// No signal arrived, so the hold is still on its first tier: handed
@@ -2005,9 +2007,9 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// Read through the engine's epoch, not a captured company: an
 			// apply replaces it.
 			Company: func() (*config.Company, *org.Organization) { return companyConfig(e) },
-			// The web pages Ask Crewlet reads, through the address check
-			// every outbound call takes (ADR-0151).
-			Research: research.New(httpx.Guarded(research.Timeout), time.Now),
+			// The web pages Ask Crewlet reads, through the check of every
+			// address a model picks (ADR-0072, ADR-0151).
+			Research: research.New(httpx.GuardedOffHost(research.Timeout), time.Now),
 			Searcher: e,
 			// Which of the company's services this node serves only once
 			// restarted, so the org projection does not show a workspace whose

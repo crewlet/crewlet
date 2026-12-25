@@ -33,9 +33,9 @@ func (e *Ended) Error() string { return fmt.Sprintf("the engine ended with statu
 
 // Run starts the engine, stays beside it and answers how the node ended: nil as an
 // engine that ended well, or an [Ended]. It starts the engine again each time the
-// engine asked for that, and, once the node has run, after each that failed, until
-// somebody asks the node to stop. Where a signal ended the engine it doesn't return:
-// this process ends by the same one.
+// engine asked for that, once somebody has one started that was told to stay down, and,
+// once the node has run, after each that failed, until somebody asks the node to stop.
+// Where a signal ended the engine it doesn't return: this process ends by the same one.
 //
 // The first engine's command line is this process's own, with [Command] in the place
 // of `run`, and a later one's is what the engine before it asked for. A process that
@@ -44,8 +44,9 @@ func (e *Ended) Error() string { return fmt.Sprintf("the engine ended with statu
 func Run() error { return run(context.WithDeadline, caretakerGrace) }
 
 // firstWait and longestWait are how long a node waits to start an engine again after one
-// that failed: at first, and at most, doubled for each in a row. The kubelet's own, so a
-// node is tried again at one pace whatever starts it.
+// that failed, or what stands in for one that was stopped: at first, and at most, doubled
+// for each in a row. The kubelet's own, so a node is tried again at one pace whatever starts
+// it.
 const (
 	firstWait   = 10 * time.Second
 	longestWait = 5 * time.Minute
@@ -108,12 +109,23 @@ func (n *node) run() error {
 		case said.Again:
 			n.ran, waited = true, Waiting{}
 			continue
+		case said.Stopped != nil:
+			if n.ran, waited = true, (Waiting{}); n.rest(*said.Stopped) {
+				continue
+			}
+			return nil
 		case said.Failed != nil:
 			if n.ran = n.ran || said.Failed.Ran; !n.ran {
 				break
 			}
 			waited = waited.after(*said.Failed, time.Now())
-			if n.wait(waited); !n.stopping {
+			if stopped := n.wait(waited); stopped != nil {
+				if waited = (Waiting{}); n.rest(*stopped) {
+					continue
+				}
+				return nil
+			}
+			if !n.stopping {
 				continue
 			}
 		}
@@ -152,18 +164,57 @@ func (n *node) engine() (syscall.WaitStatus, report, error) {
 }
 
 // wait has a caretaker stand in for the engine until the next one is due, this process is
-// asked to stop, or somebody has the node restarted, which that one was told. One that can't
-// be started, or ends without a word, leaves the wait as long as it is.
-func (n *node) wait(w Waiting) {
+// asked to stop, or somebody has it started now or stopped, which that one was told: who
+// stopped it is what it answers. One that can't be started, or ends without a word, leaves the
+// wait as long as it is.
+func (n *node) wait(w Waiting) *Stopped {
 	due, letGo := n.until(context.Background(), w.Next)
 	defer letGo()
 	said, err := n.standIn(due, letGo, w)
 	if err != nil {
-		// The one line of this process's own: nobody else is left to say it.
+		// One of the two lines of this process's own: nobody else is left to say it.
 		fmt.Fprintf(os.Stderr, "crewlet: the engine failed (%s) and is started again at %s; starting what answers for it until then: %v\n",
 			w.Error, w.Next.Format(time.DateTime), err)
 	}
-	for !n.toStop() && !said.Again {
+	if !said.Again && said.Stopped == nil {
+		n.waitFor(due)
+	}
+	return said.Stopped
+}
+
+// rest has a caretaker stand in for an engine that by had stopped, until somebody has the next
+// one started, which that one is told: it reports whether one is, or this process was asked to
+// stop. One that ends before that is followed by another ("When the engine is stopped" in the
+// package doc), a while later each time it ends without a word.
+func (n *node) rest(by Stopped) (starts bool) {
+	for tries := 1; !n.toStop(); tries++ {
+		always, letGo := context.WithCancel(context.Background())
+		said, err := n.standIn(always, letGo, Waiting{Stopped: &by})
+		letGo()
+		switch {
+		case n.stopping:
+			return false
+		case said.Again:
+			return true
+		case said.Stopped != nil:
+			by, tries = *said.Stopped, 0
+			continue
+		}
+		next := time.Now().Add(backoff.Doubling(tries, firstWait, longestWait))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "crewlet: the engine was stopped, and what answers for it can't be started: %v; it is tried again at %s\n",
+				err, next.Format(time.DateTime))
+		}
+		due, over := n.until(context.Background(), next)
+		n.waitFor(due)
+		over()
+	}
+	return false
+}
+
+// waitFor waits for due, or for this process to be asked to stop.
+func (n *node) waitFor(due context.Context) {
+	for !n.toStop() {
 		select {
 		case <-due.Done():
 			return
@@ -297,7 +348,7 @@ func hear(reports io.Reader) (said report) {
 			return said
 		}
 		var r report
-		if !more && json.Unmarshal(line, &r) == nil && (r.Again || r.Failed != nil) {
+		if !more && json.Unmarshal(line, &r) == nil && (r.Again || r.Failed != nil || r.Stopped != nil) {
 			said = r
 		}
 		for more && err == nil {

@@ -155,10 +155,11 @@ export function isUnsealedRefusal(refusal: {
  *  - `draining`: it is going away. Another node takes the same write;
  *  - `starting`: it is about to serve. The same write sent again in a moment
  *    is right;
- *  - `engine_failed`: its engine can't run, and is started again by itself.
+ *  - `engine_failed`: its engine can't run, and is started again by itself;
+ *  - `engine_stopped`: somebody stopped it, and has to start it again.
  */
 export interface ConfigNotServing {
-  readonly kind: "draining" | "starting" | "engine_failed";
+  readonly kind: "draining" | "starting" | "engine_failed" | "engine_stopped";
   readonly detail: string;
 }
 
@@ -166,6 +167,7 @@ const NOT_SERVING: ReadonlySet<string> = new Set<ConfigNotServing["kind"]>([
   "draining",
   "starting",
   "engine_failed",
+  "engine_stopped",
 ]);
 
 const isNotServing = (code: string): code is ConfigNotServing["kind"] => NOT_SERVING.has(code);
@@ -241,8 +243,9 @@ export function unsettledSentence(refusal: ConfigUnsettled): string {
 
 /**
  * What a write a node refused while it serves none says: that nothing was
- * stored, and why. An engine's `detail` where it can't run is left out: it
- * tells whoever built the request how to read the reason, which no session can.
+ * stored, and why. The `detail` of one whose engine is down is left out: it tells
+ * whoever built the request how to read the reason, or to start it, which no
+ * session can.
  */
 export function notServingSentence(refusal: ConfigNotServing): string {
   const because = refusal.detail ? `: ${refusal.detail}` : ".";
@@ -253,6 +256,8 @@ export function notServingSentence(refusal: ConfigNotServing): string {
       return `This node is still starting and stored nothing${because}`;
     case "engine_failed":
       return "This node’s engine can’t run, so nothing was stored. It is started again by itself.";
+    case "engine_stopped":
+      return "This node was stopped, so nothing was stored. It stays so until somebody starts it.";
   }
 }
 

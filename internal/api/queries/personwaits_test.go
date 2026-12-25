@@ -163,6 +163,7 @@ func everyWait(t *testing.T) adasCompany {
 		Budget:    w.spent,
 		Advisor:   emptyAdvisor{},
 		Coord:     fleetWith(t, coord.NodeStatus{AlarmsEvaluated: true, Alarms: alarmed}),
+		AlarmRuns: func() *coord.AlarmRuns { return &coord.AlarmRuns{} },
 	}
 	w.Artifacts.Reads = w.page
 	// THE SECOND IS PUT TO BO, and Ada's to answer as its agent's lead: listed
@@ -193,7 +194,7 @@ var alarmed = []coord.AlarmMark{{Kind: string(statelog.KindBackupAge), Since: at
 // fleetWith is a fleet of one node for each status, each saying it.
 func fleetWith(t *testing.T, statuses ...coord.NodeStatus) coord.Backend {
 	t.Helper()
-	fleet := coordmemory.New()
+	fleet := queries.StillLeases()
 	for i, status := range statuses {
 		node := fmt.Sprintf("node-%d", i)
 		if _, _, err := fleet.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{

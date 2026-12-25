@@ -83,10 +83,25 @@ func TestAStopIsWrittenOnceSayingWhatResumesIt(t *testing.T) {
 	}
 }
 
-// gatedLine runs a REAL runner over the probe domain on the records offer puts
-// on its log — the first of which a gate drops — and returns the one
-// `statelog_record_gated` line it wrote for that drop.
+// gatedLine is [recordLine] of the one record a gate drops.
 func gatedLine(t *testing.T, offer func(h *applyHarness)) map[string]any {
+	t.Helper()
+	return recordLine(t, "statelog_record_gated", offer)
+}
+
+// malformedLine is [recordLine] of the one record its applier says is malformed,
+// for each of why.
+func malformedLine(t *testing.T, why ...string) map[string]any {
+	t.Helper()
+	return recordLine(t, "statelog_record_malformed", func(h *applyHarness) {
+		h.applier.malformed = map[uint64][]string{1: why}
+		h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	})
+}
+
+// recordLine runs a REAL runner over the probe domain on the records offer puts
+// on its log and returns the one line named msg it wrote about the first.
+func recordLine(t *testing.T, msg string, offer func(h *applyHarness)) map[string]any {
 	t.Helper()
 	domain := probeDomain{}
 	h := newApplyHarness(t, domain)
@@ -111,10 +126,9 @@ func gatedLine(t *testing.T, offer func(h *applyHarness)) map[string]any {
 	if err := h.run(1); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	lines := logRecords(t, logs.Bytes(), "statelog_record_gated")
+	lines := logRecords(t, logs.Bytes(), msg)
 	if len(lines) != 1 {
-		t.Fatalf("%d statelog_record_gated lines for one dropped record, want one",
-			len(lines))
+		t.Fatalf("%d %s lines for one record, want one", len(lines), msg)
 	}
 	return lines[0]
 }
@@ -250,5 +264,90 @@ func TestTheRecordsGatedRemedyNamesWhatItsLineCarries(t *testing.T) {
 		t.Errorf("the %s remedy %q does not name the `writer` — which node wrote "+
 			"the record is what an operator reads the line for",
 			statelog.KindRecordsGated, alarm.Remedy)
+	}
+}
+
+// THE MALFORMED LINE NAMES THE RECORD AND EVERY FAULT, and the guide's row every key
+// of it: nothing else tells an operator what a malformed record would have said.
+//
+// Mutation: drop a fault from the line's `why`, its `writer`, or a key from the row,
+// and it goes red.
+func TestTheReplicationGuideSaysWhatTheMalformedLineCarries(t *testing.T) {
+	t.Parallel()
+	line := malformedLine(t, "it names no seat", "it names no turn")
+	for key, want := range map[string]any{"level": "ERROR", "domain": probeDomain{}.Name(),
+		"operation": "probe_edit", "why": "it names no seat; it names no turn"} {
+		if line[key] != want {
+			t.Errorf("the line's %s is %v, want %v", key, line[key], want)
+		}
+	}
+	for _, key := range []string{"position", "subject", "writer"} {
+		if _, carried := line[key]; !carried {
+			t.Errorf("the line does not carry `%s`, which says which record it is about: %v", key, line)
+		}
+	}
+	row := guideRow(t, "statelog_record_malformed")
+	for key := range line {
+		switch key {
+		case slog.TimeKey, slog.LevelKey, slog.MessageKey:
+			continue
+		}
+		if !strings.Contains(row, "`"+key+"`") {
+			t.Errorf("the guide's row never names `%s`, a key the line carries: %s", key, row)
+		}
+	}
+	if !strings.Contains(row, "`"+metrics.StatelogRecordsMalformed+"`") {
+		t.Errorf("the guide's row never names `%s`, which counts the lines: %s",
+			metrics.StatelogRecordsMalformed, row)
+	}
+}
+
+// THE RECORDS-MALFORMED ALARM POINTS AT FIELDS ITS LOG LINE CARRIES, as
+// [TestTheRecordsGatedRemedyNamesWhatItsLineCarries] holds the gated one to, and at
+// the writer's own refusal beside it.
+//
+// Mutation: drop the `writer` from the line, or name another key in the remedy.
+func TestTheRecordsMalformedRemedyNamesWhatItsLineCarries(t *testing.T) {
+	t.Parallel()
+	line := malformedLine(t, "it names no seat", "it names no turn")
+	alarm, found := find(statelog.Evaluate(statelog.Reading{RecordsMalformed: 1}), statelog.KindRecordsMalformed)
+	if !found {
+		t.Fatalf("%s did not fire on one malformed record", statelog.KindRecordsMalformed)
+	}
+	parts, named := strings.Split(alarm.Remedy, "`"), map[string]bool{}
+	for i := 1; i < len(parts); i += 2 {
+		named[parts[i]] = true
+	}
+	for _, msg := range []string{"statelog_record_malformed", "executor_turn_end_refused"} {
+		if !named[msg] {
+			t.Errorf("the remedy names no %s line: %q", msg, alarm.Remedy)
+		}
+		delete(named, msg)
+	}
+	for _, key := range []string{"writer", "why"} {
+		if !named[key] {
+			t.Errorf("the remedy does not name the line's `%s`: %q", key, alarm.Remedy)
+		}
+	}
+	for key := range named {
+		if _, carried := line[key]; !carried {
+			t.Errorf("the remedy names `%s`, which the line does not carry: %v", key, line)
+		}
+	}
+}
+
+// WHAT IS WRONG WITH A RECORD IS SAID IN AT MOST TWO KIB, whatever the record holds:
+// an applier quotes a path or a key as it stands, and one too long is just what may
+// be wrong with it. What comes first, naming the object, is kept and the cut marked.
+//
+// Mutation: write the words as they are given, or cut each instead of them all.
+func TestAMalformedLineIsBoundedWhateverTheRecordHolds(t *testing.T) {
+	t.Parallel()
+	const bound = 2 << 10
+	long := strings.Repeat("p", bound-100)
+	why, _ := malformedLine(t, `seat "ana": it is at `+long, `seat "ana": it is at `+long)["why"].(string)
+	if len(why) > bound || !strings.HasPrefix(why, `seat "ana": it is at ppp`) || !strings.HasSuffix(why, "…") {
+		t.Errorf("the line says %d bytes, from %.30q to %q; want at most %d, the seat first and the cut marked",
+			len(why), why, why[max(0, len(why)-6):], bound)
 	}
 }

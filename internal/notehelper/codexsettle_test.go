@@ -63,8 +63,8 @@ func TestASubAgentsResultIsDeliveredOnceAResponseFollowsIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("readRollout: %v", err)
 	}
-	if read.responses != 2 {
-		t.Errorf("read %d responses past the earlier run's line, want 2", read.responses)
+	if read.steps != 2 {
+		t.Errorf("read %d steps past the earlier run's line, want 2", read.steps)
 	}
 	for child, want := range map[string][2]bool{"early": {false, true}, "taken": {true, true}, "late": {false, false},
 		"silent": {false, false}} {
@@ -294,8 +294,8 @@ func TestASubAgentsResponsesCountOnlyUnderTheRunsOwnTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, owed := s.responses(), len(s.undelivered()); got != 4 || owed != 1 {
-		t.Errorf("the continued run counts %d responses and %d undelivered; want its own 3 and its sub-agent's 1 "+
+	if got, owed := s.steps(), len(s.undelivered()); got != 4 || owed != 1 {
+		t.Errorf("the continued run counts %d steps and %d undelivered; want its own 3 and its sub-agent's 1 "+
 			"under its turn, and the re-tasked result undelivered", got, owed)
 	}
 }
@@ -364,6 +364,31 @@ func settleJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// A COMPACTION'S SUMMARY IS NO STEP OF THE RUN'S, its own or a sub-agent's, so a
+// run that compacted keeps the turn its steps leave it: each `compacted` line
+// takes back the response before it, once, whatever the history in it quotes.
+//
+// Mutation: count every response, take one back twice, or read the history a
+// compaction holds, and the count is not 3.
+func TestACompactionsSummaryIsNoStepOfTheRuns(t *testing.T) {
+	t.Parallel()
+	const tokens = `{"timestamp":"t","ordinal":5,"type":"event_msg","payload":{"type":"token_count","info":null}}`
+	const compacted = `{"timestamp":"t","ordinal":6,"type":"compacted","payload":{"message":"","replacement_history":[` +
+		`{"type":"function_call_output"},{"type":"token_usage_record"}],"compaction_response_id":"r"}}`
+	sub := strings.ReplaceAll(settleResponse(), `"turn_id":"t1","root`, `"turn_id":"c1","root`)
+	run, spawned := settleRollouts(t, []settleRollout{
+		{thread: "run", lines: []string{settleResponse(), settleResponse(), tokens, compacted, compacted, settleResponse()}},
+		{thread: "child", parent: "run", lines: []string{sub, sub, tokens, compacted}},
+	})
+	s, err := readSettled("run", run, 0, spawned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := s.steps(); got != 3 {
+		t.Errorf("a run of 5 responses, 2 of them a compaction's, took %d steps, want 3", got)
+	}
 }
 
 // A LONG RESULT IS MATCHED ON WHAT THE HEAD KEEPS OF IT: a result past a line's

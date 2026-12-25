@@ -93,6 +93,19 @@ test("a gesture pending on a log is not rendered as success and says not to retr
   expect(screen.getByText(/still applying here/)).toBeTruthy();
 });
 
+// A RECORD THAT WAITS ON A REANCHOR HERE is pending for as long as nobody runs one, so the
+// log says so and the headline never promises it finishes by itself. Mutations: show a
+// hint on an unfinished log alone; keep the headline of a log that is still applying.
+test("a log whose record waits on a reanchor says so", () => {
+  const result = answer("pending");
+  result.domains[1]!.hint = "This node applies it once you re-anchor that log here.";
+  render(<GateOutcome result={result} evict />);
+  expect(screen.getByText(result.domains[1]!.hint)).toBeTruthy();
+  expect(screen.getByText("Don’t retry.")).toBeTruthy();
+  expect(screen.getByText(/waiting for you here/)).toBeTruthy();
+  expect(screen.queryByText(/still applying here/)).toBeNull();
+});
+
 // AN UNKNOWN LOG HAS NO POSITION — never "sequence 0", which reads as a record
 // at the log's origin — and it is the one a finish under the same id is for.
 test("an unknown log shows no position and offers finishing under the gesture's id", () => {
@@ -300,6 +313,7 @@ test("a refused eviction offers force, and a forced gesture's finish carries it"
   // THE ENGINE'S SENTENCE, WHICH NAMES NO FLAG.
   expect(screen.getByText(String(refusal.body.hint))).toBeTruthy();
   expect(screen.queryByText(/-force/)).toBeNull();
+  expect(screen.getByText("Wait until it shows as not live, then evict again.")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("checkbox", { name: "Force the eviction" }));
   const force = screen.getByRole("button", { name: "Force eviction" });
@@ -391,7 +405,7 @@ test("a gesture refused in a capacity window says it waits on the window", async
     expect(
       screen.getByText(`Wait for normal mode, then ${evict ? "evict" : "readmit"} it again.`),
     ).toBeTruthy();
-    expect(screen.queryByText(/stops showing live/)).toBeNull();
+    expect(screen.queryByText(/shows as not live/)).toBeNull();
     expect(screen.queryByText(/Wait for it to catch up/)).toBeNull();
     cleanup();
   }

@@ -153,6 +153,7 @@ export const DIRECTORY_PAGE_MAX = 200;
 export const FINDING_KINDS = [
   "no_admin_holder",
   "person_without_credential",
+  "sign_in_key_missing",
   "binding_dangling",
   "admin_clamped_by_node",
 ] as const;

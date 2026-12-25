@@ -2667,6 +2667,57 @@ func TestAMarkedNoteIsToldAgainByTheNextLaunchThroughTheRealTurn(t *testing.T) {
 	}
 }
 
+// A RESTARTED READ IS MARKED TOLD AGAIN BY THE NEXT LAUNCH, THROUGH THE REAL
+// TURN, and stays the read it was: its job's session showed the hook's serve
+// taken before its last restart, the review sends the round back, and the
+// relaunch's write says which launch told the note again, which the turn carries
+// to its next segment. The ending reports it delivered at the hook's step, once,
+// and as no note told again.
+//
+// Mutation: drop the notes told again from the runner's request, the launcher's
+// hand-over or the launch's write, or the launch from readingOf, and this goes
+// red.
+func TestARestartedNoteIsMarkedToldAgainByTheNextLaunchThroughTheRealTurn(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	c := newSteerCaseOn(t, &reviewWatch{sendBack: 1}, nil)
+	// ROOM FOR THE ROUND THE REVIEW SENDS BACK.
+	c.e.Company().Config.TurnEngine.MaxIterations = 2
+	parkOnARun(t, c.e, c.rig, "run-1")
+	first := c.rig.row(t, "run-1")
+	c.file(t, "run-1", "n-1", "use the staging database")
+	pending := c.e.sandbox.Load().pending
+	servedByAHook(t, pending, first, "n-1")
+	if _, err := pending.SettleHook(ctx, "run-1", sandbox.HookSettle{Launch: first.LaunchID,
+		Restarted: []string{"take-1"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.rig.collect(t, "run-1"); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	row := c.rig.row(t, "run-1")
+	if row.LaunchID == first.LaunchID || row.Status != sandbox.StatusRunning {
+		t.Fatalf("the review's send-back did not park the turn on a run of its own: %s (first job %s)",
+			row.Status, first.LaunchID)
+	}
+	if read := readOn(ctx, pending, "run-1", "n-1"); read == nil || !read.Restarted ||
+		read.ToldSince != row.LaunchSeq || read.Launch != first.LaunchID || read.Retold != nil {
+		t.Fatalf("the note is read %+v, want job %s's restarted read, told again since launch %d", read,
+			first.LaunchID, row.LaunchSeq)
+	}
+	if carried := c.e.runSteers.carried(row); len(carried) != 1 || carried[0].ToldSince != row.LaunchSeq {
+		t.Errorf("the turn carries %+v, want the note told again since launch %d", carried, row.LaunchSeq)
+	}
+	if err := c.rig.collect(t, "run-1"); err != nil {
+		t.Fatalf("collect: %v", err)
+	}
+	got := c.awaitSteered(t, 1)
+	if len(got) != 1 || got[0].NoteID != "n-1" || got[0].Outcome != types.SteerDelivered || got[0].Retold ||
+		got[0].LaunchID != first.LaunchID || got[0].Boundary != types.SteerBoundaryToolBatch {
+		t.Fatalf("the turn recorded %+v, want the note delivered once, at job %s's hook", got, first.LaunchID)
+	}
+}
+
 // A NOTE LEFT WAITING WHEN A RUN ENDS IS RECORDED EXPIRED BY THE ENGINE'S OWN
 // COORDINATOR. The engine builds the coordinator that ends its runs
 // (sandboxRuntimeOn) and hands it the step that records the run's waiting

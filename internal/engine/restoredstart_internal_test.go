@@ -51,8 +51,9 @@ const (
 )
 
 // restoredDay is the day every record of these cases is of: each names a node of its own,
-// none of them in the fleet, whose days no node publishes again.
-const restoredDay = "2026-01-01"
+// none of them in the fleet, whose days no node derives again. Inside the usage history,
+// past which no node puts a lost day back either.
+var restoredDay = time.Now().UTC().AddDate(0, 0, -40).Format(time.DateOnly)
 
 // putDay publishes node's day at turns on e's usage log, and answers its sequence.
 func putDay(t *testing.T, e *Engine, node string, turns int) uint64 {

@@ -181,21 +181,21 @@ func (r *Runner) keptSession(basis SessionBasis, round roundCalls, current int,
 	// show ([Runner.toldNotes]). A cut-off session is told EVERY NOTE THE TURN
 	// HAS READ (it may not hold its job's brief, which told notes no record says
 	// it holds; internal/sandbox's notesHeld), as [Runner.inPlaceNotes] does. One
-	// whose notes stop before a read marked unanswered or restarted is told every
-	// note past that ([Runner.notesHeldBy]).
+	// whose notes stop before a read it is not known to hold is told every note
+	// past that ([Runner.notesHeldBy]).
 	// And the wakes it may not show past the same cursor ([Runner.toldWakes]).
 	var unheld []string
 	if holds.lacks() {
 		after = append(after, r.toldNotes(r.readsSince(0), true, fresh)...)
-		after = append(after, r.toldWakes(0, false)...)
+		after = append(after, r.toldWakes(0, basis.LaunchSeq, false)...)
 	} else {
-		held, unsure := r.notesHeldBy(basis.NoteCursor, false)
-		wakes := r.toldWakes(held, false)
+		held, unsure := r.notesHeldBy(basis, false)
+		wakes := r.toldWakes(held, basis.LaunchSeq, false)
 		// And where the cursor counts a read at a hook's step or a hook's telling
 		// is credited, the telling for a box whose release the resume was not
 		// read in, which holds no such read ([UnheldTelling]).
-		strict, strictUnsure := r.notesHeldBy(basis.NoteCursor, true)
-		if strictWakes := r.toldWakes(strict, true); strict < held || unheldCalls != calls ||
+		strict, strictUnsure := r.notesHeldBy(basis, true)
+		if strictWakes := r.toldWakes(strict, basis.LaunchSeq, true); strict < held || unheldCalls != calls ||
 			!slices.Equal(strictWakes, wakes) {
 			unheld = append(append(before, unheldCalls), r.toldNotes(r.readsSince(strict), strictUnsure, fresh)...)
 			unheld = append(unheld, strictWakes...)
@@ -343,23 +343,24 @@ func (r *Runner) inPlaceNotes(carry carried, fresh []steer.Note, holds sessionHo
 	case carry.session() == "" || !carry.boxKept() || !carry.keeps():
 		return renderedNotes(fresh)
 	case holds.lacks():
-		return append(r.toldNotes(r.readsSince(0), true, fresh), r.toldWakes(0, false)...)
+		return append(r.toldNotes(r.readsSince(0), true, fresh), r.toldWakes(0, newestLaunch, false)...)
 	}
 	// And the wakes the copy may not show: each served and never shown read,
 	// and each read past the first read no session of its job holds.
-	if first := r.firstUnheld(false); first > 0 {
-		return append(r.toldNotes(r.readsSince(first-1), true, fresh), r.toldWakes(first-1, false)...)
+	if first := r.firstUnheld(newestLaunch, false); first > 0 {
+		return append(r.toldNotes(r.readsSince(first-1), true, fresh), r.toldWakes(first-1, newestLaunch, false)...)
 	}
-	return append(r.toldNotes(nil, false, fresh), r.toldWakes(math.MaxInt, false)...)
+	return append(r.toldNotes(nil, false, fresh), r.toldWakes(math.MaxInt, newestLaunch, false)...)
 }
 
 // toldWakes is the section telling a continued session again the wakes it may
 // not show ([Resume.Wakes], [prompts.WakesReadAgain]): each served and never
 // shown read, each read past cursor or at no known place, and each read where
-// no session of its job is known to hold it, before its last restart or,
-// where hooks, at a hook's step. Then, plainly, each meet's message nothing handed
+// no session of its job is known to hold it ([HeldWake.Restarted]) or, where
+// hooks, at a hook's step, unless launch, the session's own, or one before it
+// told it again ([toldSince]). Then, plainly, each meet's message nothing handed
 // the job ([HeldWake.Unserved]). Nil where none is.
-func (r *Runner) toldWakes(cursor int, hooks bool) []string {
+func (r *Runner) toldWakes(cursor int, launch int64, hooks bool) []string {
 	if r.cfg.Resume == nil {
 		return nil
 	}
@@ -370,7 +371,8 @@ func (r *Runner) toldWakes(cursor int, hooks bool) []string {
 			first = append(first, prompts.WakeMessage(w.Wake, b, r.cfg.Turn.ConversationKey))
 			continue
 		}
-		if !w.Read || w.Place == 0 || w.Place > cursor || w.Restarted || (hooks && w.Hook) {
+		unheld := (w.Restarted || (hooks && w.Hook)) && !toldSince(w.ToldSince, launch)
+		if !w.Read || w.Place == 0 || w.Place > cursor || unheld {
 			told = append(told, prompts.WakeMessage(w.Wake, b, r.cfg.Turn.ConversationKey))
 		}
 	}
@@ -389,7 +391,7 @@ func (r *Runner) itemsTold() []string {
 	}
 	var out []string
 	for _, w := range r.cfg.Resume.Wakes {
-		if w.Item != "" && !slices.Contains(out, w.Item) {
+		if !w.Read && w.Item != "" && !slices.Contains(out, w.Item) {
 			out = append(out, w.Item)
 		}
 	}
@@ -680,8 +682,8 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 	if sealed := base.Sealed; sealed != nil {
 		// ITS HOME SEALED TO MOVE: the lead in a new box it is restored into,
 		// with the paths its scan removed as the box's own code named them;
-		// and the ones for a new box where another turn takes it first or its
-		// home cannot be read back.
+		// and the ones for a new box where another turn takes it first, its home
+		// cannot be read back or not in time, or the launches that tried it failed.
 		restored := next
 		restored.Box = prompts.NextBoxRestored
 		for _, path := range sealed.LeftOut {
@@ -689,12 +691,14 @@ func (r *Runner) baseSession(basis SessionBasis, fresh string, told sandbox.Brie
 		}
 		restored.RemovedMore = sealed.LeftOutMore
 		out.Restored = prompts.BuildNextTurn(restored) + "\n\n" + fresh
-		taken, unsealed, unrestored, setupUnknown := next, next, next, next
+		taken, unsealed, unstartable, setupUnknown, unreachable := next, next, next, next, next
+		unreachable.Box = prompts.NextBoxUnreachable
+		out.Unreachable = prompts.BuildNextTurn(unreachable) + "\n\n" + fresh
 		taken.Box, unsealed.Box = prompts.NextBoxTaken, prompts.NextBoxUnsealed
-		unrestored.Box, setupUnknown.Box = prompts.NextBoxUnrestored, prompts.NextBoxSetupUnknown
+		unstartable.Box, setupUnknown.Box = prompts.NextBoxUnstartable, prompts.NextBoxSetupUnknown
 		out.Taken = prompts.BuildNextTurn(taken) + "\n\n" + fresh
 		out.Unsealed = prompts.BuildNextTurn(unsealed) + "\n\n" + fresh
-		out.Unrestored = prompts.BuildNextTurn(unrestored) + "\n\n" + fresh
+		out.Unstartable = prompts.BuildNextTurn(unstartable) + "\n\n" + fresh
 		out.SetupUnknown = prompts.BuildNextTurn(setupUnknown) + "\n\n" + fresh
 	}
 	if base.KeptOn != "" {
@@ -714,14 +718,8 @@ func unmoved(loss executorkeep.BoxLoss) prompts.NextUnmoved {
 	switch loss {
 	case "":
 		return prompts.NextUnmovedNone
-	case executorkeep.BoxArchiveSlow:
-		return prompts.NextUnmovedSlow
-	case executorkeep.BoxKeeperBusy:
-		return prompts.NextUnmovedBusy
 	case executorkeep.BoxKeeperRefused:
 		return prompts.NextUnmovedRefused
-	case executorkeep.BoxKeeperWithdrawn:
-		return prompts.NextUnmovedStopping
 	case executorkeep.BoxKeeperGone:
 		return prompts.NextUnmovedGone
 	case executorkeep.BoxTooLarge:
@@ -1987,34 +1985,44 @@ func (r *Runner) inReadOrder(reads []steer.Read, fresh []steer.Note) ([]steer.Re
 	return merged, rest
 }
 
-// notesHeldBy is the last read a session saved holding the notes read through
-// cursor (sandbox.SessionCapture.NoteCursor) holds, as far as the carried reads
-// say, and whether it may hold a read after it: stopped before the first read
-// no session of its job holds ([Runner.firstUnheld]), every note past told as
-// one it may already show. Re-read although the capture's cursor already stops
-// there (internal/sandbox's notesHeld): a mark is made off the take's frame and
-// can land after the stamp. Only where the path holds its brief
-// ([sessionHolds.lacks]); one that lacks it is told every note.
-func (r *Runner) notesHeldBy(cursor int, hooks bool) (held int, unsure bool) {
-	first := r.firstUnheld(hooks)
-	if first == 0 || first > cursor+1 {
-		return cursor, false
+// newestLaunch stands for the launch of the copy in the box of the job a
+// relaunch follows: the turn's newest, whichever number it has.
+const newestLaunch = math.MaxInt64
+
+// toldSince reports whether a session of launch holds a note its job's session
+// is not known to, as launch since, that one or one before it, told it again
+// (steer.Reading.ToldSince).
+func toldSince(since, launch int64) bool { return since > 0 && launch >= since }
+
+// notesHeldBy is the last read basis's session, saved holding the notes read
+// through its NoteCursor, holds, as far as the carried reads say, and whether it
+// may hold a read after it: stopped before the first read it is not known to
+// hold ([Runner.firstUnheld]), every note past told as one it may already show.
+// Re-read although the capture's cursor already stops there (internal/sandbox's
+// notesHeld): a mark is made off the take's frame and can land after the stamp.
+// Only where the path holds its brief ([sessionHolds.lacks]); one that lacks it
+// is told every note.
+func (r *Runner) notesHeldBy(basis SessionBasis, hooks bool) (held int, unsure bool) {
+	first := r.firstUnheld(basis.LaunchSeq, hooks)
+	if first == 0 || first > basis.NoteCursor+1 {
+		return basis.NoteCursor, false
 	}
 	return first - 1, true
 }
 
-// firstUnheld is the place of the earliest read the turn carries that no
-// session of its job holds: marked unanswered (steer.Reading.Unanswered, its
-// take's answer lost) or taken before the session's last restart
-// (steer.Reading.Restarted); and, where hooks, any read at a hook's step, which
-// a box whose release the resume was not read in holds none of
-// ([UnheldTelling]). Zero for none.
-func (r *Runner) firstUnheld(hooks bool) int {
+// firstUnheld is the place of the earliest read the turn carries that a session
+// of launch is not known to hold: marked unanswered (steer.Reading.Unanswered,
+// its take's answer lost) or steer.Reading.Restarted; and, where hooks, any read
+// at a hook's step, which a box whose release the resume was not read in holds
+// none of ([UnheldTelling]). The last two are held once that launch or one before
+// it told the note again ([toldSince]). Zero for none.
+func (r *Runner) firstUnheld(launch int64, hooks bool) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	first := 0
 	for _, read := range r.steered {
-		unheld := read.Unanswered || read.Restarted || (hooks && hookStep(read.Boundary))
+		unheld := read.Unanswered ||
+			(read.Restarted || (hooks && hookStep(read.Boundary))) && !toldSince(read.ToldSince, launch)
 		if unheld && read.Order > 0 && (first == 0 || read.Order < first) {
 			first = read.Order
 		}
@@ -2127,6 +2135,8 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Recreated}
 			case d.InPlace:
 				handed = prompts.Prompt{Text: b.kept.Brief}
+			case d.Moved == executorkeep.BoxClaimUnreachable, d.Moved == executorkeep.BoxUnanswered:
+				handed = prompts.Prompt{Text: b.kept.Unreachable}
 			case d.Moved == executorkeep.BoxElsewhere,
 				d.Moved != "" && d.Moved == b.kept.Basis.Base.Unmoved:
 				handed = prompts.Prompt{Text: b.kept.Elsewhere}
@@ -2134,12 +2144,8 @@ func (r *Runner) sessionDecided(ctx context.Context, emit emitter, round int, sy
 				handed = prompts.Prompt{Text: b.kept.Taken}
 			case d.Moved == executorkeep.BoxGone:
 				handed = prompts.Prompt{Text: b.kept.Gone}
-			case d.Moved == executorkeep.BoxClaimUnreachable:
-				handed = prompts.Prompt{Text: b.kept.Unreachable}
 			case d.Moved == executorkeep.BoxArchiveMissing:
 				handed = prompts.Prompt{Text: b.kept.Unsealed}
-			case d.Moved == executorkeep.BoxRestoreBusy:
-				handed = prompts.Prompt{Text: b.kept.Unrestored}
 			case d.Moved == executorkeep.BoxMismatch:
 				handed = prompts.Prompt{Text: b.kept.Mismatch}
 			case d.Moved == executorkeep.BoxSetupUnknown:
