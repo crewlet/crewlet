@@ -189,5 +189,10 @@ B('r-status-names-no-record',EN,'			view.Discards = in.Skipped.Newest\n','','./i
 B('r-command-says-restored',"cmd/crewlet/capacity.go",'case answer.Case == statelog.ReanchorRecreated, answer.Case == statelog.ReanchorAbandoned:','case false:','./cmd/crewlet','TestAReanchorSaysWhatItSkipped'),
 B('r-command-leaves-the-evicted-out',"cmd/crewlet/capacity.go",'if answer.Evicted > 0 {','if false {','./cmd/crewlet','TestAReanchorSaysWhatItSkipped'),
 B('r-api-leaves-the-evicted-out',"internal/api/retention.go",'if plan.VoidOfEvicted > 0 {','if false {','./internal/api','TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord'),
+B('r-gate-asks-the-floor',ST+'fence.go','		if cursor.Generation != NoFloor {','		if true {',SP+' '+CH,UN+'|TestANodeGateAsksNoFloor|TestAnEvictionStandsWhereATrimTookTheGateBefore|TestTwoNodesLeftBehindDecideAboutAPeerInTurn'),
+B('r-gate-cleared-without-the-log',G,'		err = p.clearForZero(ctx, req, snap.Checkpoint)','		err = nil',CH,'TestAnEvictionStandsWhereATrimTookTheGateBefore'),
+B('r-gate-expects-nothing',G,'	return &expect, err\n}','	return nil, err\n}',CH,'TestTwoNodesLeftBehindDecideAboutAPeerInTurn'),
+B('r-engine-gate-asks-the-floor',ST+'fence.go','		if cursor.Generation != NoFloor {','		if true {','./internal/engine','TestANodeLeftBehindEvictsAPeerThatTrimmed'),
+B('r-blames-a-replaced-database',A,'if slices.Contains(lost.Writers, in.Node) {','if true {',SP,UN),
 B('r-record-leaves-the-reason-out',"internal/worklet/reanchor.go",'"records are void" + skippedReason(f)','"records are void"','./internal/worklet','Test.*Reanchor.*'),
 ]
