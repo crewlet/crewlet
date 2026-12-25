@@ -332,7 +332,7 @@ describe("an order to a node", () => {
 
 describe("a node that takes no work", () => {
   // Mutations: refuse a second restart, which is how one is told not to wait any longer, or a
-  // restart out of a drain; offer a drain to a node that goes down.
+  // restart out of a drain; offer a drain to a node that goes down, or nothing to one that is back.
   test("can be told only what it can still follow, and says why not the rest", async () => {
     const can = (over: Partial<AwayNode>) =>
       (["restart", "drain"] as WorkingNodeOp[]).filter((op) => notNow(op, away(over)) === "");
@@ -341,6 +341,7 @@ describe("a node that takes no work", () => {
     expect(can({ state: "waiting" })).toEqual(["restart"]);
     expect(can({ state: "gone" })).toEqual([]);
     expect(can({ state: "starting" })).toEqual([]);
+    expect(can({ state: "joining" })).toEqual(["restart", "drain"]);
     expect(can({ state: "gone", overdue: true })).toEqual(["restart", "drain"]);
     expect(can({ state: "failed", failed: FAILED })).toEqual(["restart"]);
     expect(can({ state: "gone", failed: FAILED })).toEqual([]);
@@ -388,7 +389,7 @@ describe("a node that takes no work", () => {
   });
 
   // Mutations: leave one of the engine's states or reasons without words; say an overdue one
-  // starts again.
+  // starts again, of one that starts that it goes down, or of one that runs that it starts.
   test("has words for every state the engine can say", () => {
     for (const reason of AWAY_REASONS) {
       for (const state of AWAY_STATES) {
@@ -403,6 +404,11 @@ describe("a node that takes no work", () => {
     expect(awaySentence(away({ state: "gone", overdue: true }))).toContain("should be back by now");
     expect(awaySentence(away({ state: "folding" }))).toBe("");
     expect(awayWord(away({ reason: "moving" }))).toBe("moving");
+    for (const reason of ["restart", "start"]) {
+      expect(awayWord(away({ reason, state: "starting" }))).toBe("starting");
+      expect(awayWord(away({ reason, state: "joining" }))).toBe("joining");
+    }
+    expect(awayWord(away({ reason: "start", state: "gone" }))).toBe("starting");
   });
 
   // ITS MACHINE IS UP AND ITS ENGINE ISN'T, so nothing else of it is on the screen: why, and
@@ -433,8 +439,8 @@ describe("a node that takes no work", () => {
       "It has failed once, and what runs the node starts it again.",
     );
     const next = await says({ state: "starting", failed: FAILED });
-    expect(next).toContain("restarting");
-    expect(next).not.toContain("no such directory");
+    expect(next).toContain("starting");
+    for (const words of ["restarting", "no such directory"]) expect(next).not.toContain(words);
   });
 
   // WHOEVER HAS PUT IT RIGHT NEEDN'T WAIT FOR THE NEXT TRY, up to five minutes away. Where what

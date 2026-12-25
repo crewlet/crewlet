@@ -139,13 +139,10 @@ func (b *containerBox) beyond() scripted {
 // (`exec -i`) and its output streamed, until it exits or ctx ends.
 func (b *containerBox) runScript(ctx context.Context, script string, stdin io.Reader, stdout,
 	stderr io.Writer) (int, error) {
-	args, done, err := b.execArgv(script, ExecOptions{Cwd: DefaultHome, Stdin: stdin})
+	run, err := b.exec(script, ExecOptions{Cwd: DefaultHome, Stdin: stdin}, 0)
 	if err != nil {
 		return 0, err
 	}
-	defer done()
-	run := b.cli.command(0, args...)
-	run.stdin = stdin
 	state, err := hostProc(ctx, run, stdout, stderr)
 	if state == nil {
 		return 0, err

@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -1041,7 +1042,19 @@ func (p *Provider) webStance() string {
 func (p *Provider) webProbe(ctx context.Context) (verdict, problem, kind string) {
 	none := p.profile.NoWebTools
 	denied := none || p.profile.EffectiveWebTools() == harnessprofile.WebToolsDenied
-	comp, err := p.Complete(ctx, probeRequest(webProbePrompt))
+	request, with := probeRequest(webProbePrompt), "its own web tool"
+	if p.profile.FetchesThroughEngine() {
+		sessions, err := toolsession.NewHost()
+		if err != nil {
+			return "probe failed: " + err.Error(), "this process cannot serve a tool session: " + err.Error(), CheckKindConfig
+		}
+		defer func() { _ = sessions.Close() }()
+		host := newSmokeHost(sessions)
+		// A READER OF ITS OWN: the process's would answer the clock from its cache.
+		host.only = []llm.BackendTool{p.fetchPages(ctx, cmp.Or(p.pages, newPageReader()))}
+		request.Tools, with = host, "the engine's "+fetchTool
+	}
+	comp, err := p.Complete(ctx, request)
 	if err != nil {
 		return "probe failed: " + err.Error(), "the web probe failed: " + err.Error(), llm.KindOf(err).String()
 	}
@@ -1080,11 +1093,11 @@ func (p *Provider) webProbe(ctx context.Context) (verdict, problem, kind string)
 	// and a refusal's reason — a sandbox flag, a proxy's answer — is rarely
 	// in its first hundred and twenty bytes, which is where this used to stop.
 	return "failed", fmt.Sprintf(
-		"the %q harness could not fetch %s with its own web tool (it said: %q). "+
+		"the %q harness could not fetch %s with %s (it said: %q). "+
 			"Web is meant to stay on for every subscription seat: check that no vendor "+
 			"sandbox flag cuts the network and that the egress proxy reaches the child "+
 			"environment (env / passthrough_env)",
-		p.harness, webProbeURL, strings.TrimSpace(comp.Content)), CheckKindConfig
+		p.harness, webProbeURL, with, strings.TrimSpace(comp.Content)), CheckKindConfig
 }
 
 // reportsCurrentClock reports whether text carries a Unix timestamp within

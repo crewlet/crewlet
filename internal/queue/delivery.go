@@ -62,8 +62,8 @@ func WithHeadroom(ctx context.Context, perMessage []Headroom) context.Context {
 // hand-back does), and whether the transport said. It is the SMALLEST count,
 // since a hand-back spends every message's delivery: it answers "will this
 // dead-letter something", never "can I retry THIS message"
-// ([DeliveriesLeftFor]). Every putting-back return spends one, including an
-// undispatched partition a blocked batch loop returns (certified by
+// ([DeliveriesLeftFor]). Every putting-back return spends one, an undispatched
+// partition's too, but not what waits out a hold (certified by
 // Batch/an_undispatched_partition_pays_for_its_hand_back). Use this count,
 // never a subtraction from a backend's budget, whose convention differs per
 // backend (see internal/sandbox.MaxAnswerAttempts). false means not stated

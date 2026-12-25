@@ -24,8 +24,10 @@
  * every key it does not model.
  *
  * A FIELD FOR A TOOL IS DRAWN ONLY WHERE THE TOOL IS. A seat's GitHub
- * repositories and GitLab access level mean something only when the company has connected that tool, so each says "<Tool> is not
- * connected" instead of offering a setting that does nothing. A seat's code
+ * repositories mean something only when the company has connected GitHub, so
+ * an unconnected tool is named as not in use instead of offering a setting
+ * that does nothing. A seat's GitLab access is shown and never edited: GitLab's
+ * Agents tab on the Integrations screen sets it. A seat's code
  * access is drawn only where Gitlet reads it (`code.backend: gitlet`): GitHub never
  * reads it, since a seat's app is registered with the seat's own
  * `integrations.github.permissions`, which GitHub's Agents tab on the
@@ -152,10 +154,9 @@ import {
   TOOL_NAMES,
   backendFor,
   currentCheck,
-  defaultGitLabAccessLevel,
   derivedSeatOf,
   derivedUnitOf,
-  gitLabAccessLevel,
+  gitLabAccess,
   hasGitLabProvisioning,
   identityProblemOf,
   isConnected,
@@ -386,7 +387,6 @@ function changedPaths(parts: readonly EditPartIntent[]): Segment[][] {
         break;
       default:
         if ("set" in part) for (const field of part.set) out.push([...field.path]);
-        if ("accessLevel" in part && part.accessLevel !== undefined) out.push(ACCESS_LEVEL);
     }
   }
   return out;
@@ -395,9 +395,6 @@ function changedPaths(parts: readonly EditPartIntent[]): Segment[][] {
 /** What an editor's panel focuses first: its first field, whatever kind of control it is. */
 const FIRST_FIELD =
   "input:not([type=hidden]), textarea, select, [role=combobox], [role=radio][aria-checked=true]";
-
-/** Where a seat's GitLab access level is said to live, for its tab's marker. */
-const ACCESS_LEVEL: Segment[] = ["integrations", "gitlab", "access_level"];
 
 function EditorShell({
   title,
@@ -1204,7 +1201,7 @@ function SeatEditor({
   const handle = handleOf(seat);
   const served = useServedLook();
   const { initial, form, set, dirty } = useForm<SeatForm>(
-    () => seatForm(data, gitLabAccessLevel(company, handle), served(handle)),
+    () => seatForm(data, served(handle)),
     presetProject(preset),
   );
   // AN AGENT NOTHING DRAWS YET (not saved, no look written) opens on the
@@ -1570,7 +1567,7 @@ function SeatEditor({
         {
           id: "integrations",
           label: "Integrations",
-          paths: [["integrations"], ACCESS_LEVEL, ["code"]],
+          paths: [["integrations"], ["code"]],
           content: (
             <>
               {/* GITLET'S, NOT A TOOL'S: Gitlet alone reads a seat's code
@@ -1596,7 +1593,6 @@ function SeatEditor({
               {accessLimit === null ? (
                 <IntegrationsSection
                   data={data}
-                  minted={minted}
                   form={form}
                   set={set}
                   errorFor={errorFor}
@@ -2173,14 +2169,12 @@ function HeldAccess({ data, reason }: { data: ConfigRole; reason: string }) {
 
 function IntegrationsSection({
   data,
-  minted,
   form,
   set,
   errorFor,
   disabled,
 }: {
   data: ConfigRole;
-  minted: boolean;
   form: SeatForm;
   set: (patch: Partial<SeatForm>) => void;
   errorFor: (path: readonly Segment[]) => string | undefined;
@@ -2196,7 +2190,6 @@ function IntegrationsSection({
   // what a raise past the app's registration waits for at GitHub.
   const enrolling = !isRecord(github) && form.githubRepos.length > 0;
   const slack = getPath(data, ["integrations", "slack"]);
-  const gitlabDefault = defaultGitLabAccessLevel(company);
 
   const integrations = useQuery("integrations", undefined, {});
   const tools = integrations.data?.tools;
@@ -2265,23 +2258,13 @@ function IntegrationsSection({
               GitLab isn’t set up. <ScreenLink to="integrations">Open Integrations</ScreenLink>
             </p>
           ) : (
-            <ConfigField
-              label="Access level"
-              kind="choice"
-              choices={[
-                { value: "", label: `Company default (${gitlabDefault})` },
-                { value: "developer", label: "Developer" },
-                { value: "maintainer", label: "Maintainer" },
-              ]}
-              value={form.accessLevel}
-              onChange={(accessLevel) => set({ accessLevel })}
-              disabled={disabled}
-              help={
-                minted
-                  ? "Follows the seat’s handle."
-                  : "The level this seat's GitLab account joins the group with."
-              }
-            />
+            <ReadOnlyFact
+              label="Access"
+              reason="GitLab's Agents tab in Integrations sets what each agent may do."
+              link={{ to: "integrations", label: "Open Integrations" }}
+            >
+              {gitLabAccess(data)}
+            </ReadOnlyFact>
           )}
         </ToolCard>
       )}

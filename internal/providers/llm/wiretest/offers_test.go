@@ -1,7 +1,9 @@
 package wiretest
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -45,5 +47,22 @@ func TestOffersNamesEveryToolARequestStates(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: offers %q, want %q", what, got, c.want)
 		}
+	}
+}
+
+// A PAGE IS FETCHED BY THE TOOL EACH HARNESS NAMES, under the argument that tool
+// takes the address in, and a request that offers none is told apart.
+func TestFetchCallsTheToolThatReadsAPage(t *testing.T) {
+	t.Parallel()
+	const page = "https://example.com/"
+	for name, argument := range map[string]string{"WebFetch": "url", "web_fetch": "url", "FetchURL": "url", "web_extract": "urls"} {
+		call, ok := Request{Tools: []Tool{{Name: "web_search"}, {Name: name,
+			Schema: Schema{Properties: map[string]Property{argument: {Type: "string"}}}}}}.Fetch(page)
+		if !ok || call.Tool.Name != name || !strings.Contains(fmt.Sprint(call.Args[argument]), page) {
+			t.Errorf("%s was called %t with %v", name, ok, call.Args)
+		}
+	}
+	if _, ok := (Request{Tools: []Tool{{Name: "web_search"}}}).Fetch(page); ok {
+		t.Error("a search was called for a fetch")
 	}
 }

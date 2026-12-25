@@ -21,7 +21,7 @@ import (
 // request as it is made (measured on each pinned release against a stand-in:
 // Codex's rollout, Copilot's events.jsonl and Muse Code's session.jsonl, each
 // within about a second of the request), and which its collection counts too,
-// by the same rule ([recordCounted], [recordsCounted]); Hermes's off its
+// by the same rule ([recordCounted], [agentsRecorded]); Hermes's off its
 // session store ([storeCounted]). Where the script finds the record as the run
 // goes, it names it in [Paths.CountRecord], a pointer the count holds to the
 // record's place before it reads a byte ([recordPlace]).
@@ -53,24 +53,27 @@ type threadsCounted interface {
 	threadsCount(root *recordCount) boxCount
 }
 
-// recordsCounted is a harness whose run's requests are counted off more than
-// one record of its own, each showing some of them and none all: its count is
-// their largest, live ([maxCount]) and at its collection alike, which never
-// counts more than the run made.
-type recordsCounted interface {
-	countedRecords() []recordCounted
+// agentsRecorded is a harness whose stream shows every step of its main agent
+// and not every one of its sub-agents', and which records every request of the
+// session in one file, its side calls among them. ITS STEPS are the stream's of
+// the main agent and the record's of the sub-agents, or the stream's whole
+// where that is larger, live ([agentsBeside]) and at its collection alike; ITS
+// SPEND is the record's of every request ([recordSpender]).
+type agentsRecorded interface {
+	// agentRecord is the record: its tally's requests are the sub-agents' steps.
+	agentRecord() recordCollected
 }
 
-// maxCount is one live count of a job off several records ([recordsCounted]),
+// maxCount is one live count of a job off several counters ([countersKept]),
 // its stream among them: the most requests any of them shows, and, where a
-// record holds lines it cannot read, as many undecided as take the reading
-// that may show the most to its most ([reachOf]). Each record's part never
+// counter holds what it cannot read, as many undecided as take the reading
+// that may show the most to its most ([reachOf]). Each counter's part never
 // goes down; the stream's is its reading's, which the watch holds from going
 // down (internal/sandbox's capWatch).
 type maxCount struct{ parts []boxCount }
 
 // Sources implements [sandbox.Counter]: the stream, off the run's reading,
-// and the records, off the box.
+// and the counters, off the box.
 func (*maxCount) Sources() (streamed, boxed bool) { return true, true }
 
 // Read implements [sandbox.Counter]: every part is read beside the stream's
@@ -131,14 +134,19 @@ type recordTally interface {
 }
 
 // recordSpender is a [recordTally] whose lines also state what each request
-// they count spent, so the run is charged off the record its cap is counted
-// off ([chargedSpend]).
+// spent, an agent's step or not, so the run is charged off the record
+// ([chargedSpend]).
 type recordSpender interface {
 	recordSpend() recordSpend
 }
 
-// recordSpend is what a run's record says it spent: spend over requests
-// counted, uncharged of them counted with tokens it could not read, and unread
+// unmarkedTally is a [recordTally] that tells how many requests nothing in its
+// record says are an agent's steps or are not: counted as none, since a run is
+// never ended or failed on what its record leaves open, and logged.
+type unmarkedTally interface{ unmarked() int }
+
+// recordSpend is what a run's record says it spent: spend over requests, every
+// one it holds, uncharged of them held with tokens it could not read, and unread
 // lines that may each be a request it could not count at all. Neither is ever
 // charged; together they are what the figure may leave out. failed is requests
 // the record says were refused or lost, which requests leaves out and the
@@ -414,9 +422,10 @@ type recordCollected interface {
 // collectedCount is what a harness counted off several records or counters
 // shows once its job is over ([Runner.collectedRecords]).
 type collectedCount struct {
-	// count is the largest of the stream's count, each record's and each
-	// counter's, as [maxCount] reads them live.
+	// count is the run's steps by the rule its live count reads them by.
 	count sandbox.RequestCount
+	// unmarked is the requests its record leaves open ([unmarkedTally]).
+	unmarked int
 	// unheld is why the run's cap was not held, "" where it was.
 	unheld string
 	// doubted is the most requests a counter knew of but could not count,
@@ -438,8 +447,7 @@ type collectedCount struct {
 
 // collectedRecords is the requests a harness counted off several records or
 // counters shows once its job is over ([countedBeside]): streamed, its
-// stream's count of the records whose lines its script appends there, each
-// record its collection reads itself ([recordCollected]) and each counter it
+// stream's count, its record read whole ([agentsRecorded]) and each counter it
 // keeps ([countersKept]).
 func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, streamed sandbox.RequestCount,
 	turnCap int) (collectedCount, error) {
@@ -459,49 +467,17 @@ func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, stre
 			}
 		}
 	}
-	if rs, ok := r.harness.(recordsCounted); ok {
-		for _, rc := range rs.countedRecords() {
-			collected, ok := rc.(recordCollected)
-			if !ok {
-				continue
+	if ar, ok := r.harness.(agentsRecorded); ok {
+		count, err := r.collectedAgents(ctx, box, ar.agentRecord(), &out)
+		if unread := uncollected(err); unread != "" {
+			out.unread = unread
+			if turnCap > 0 && out.unheld == "" {
+				out.unheld = uncountedCap(turnCap, unread)
 			}
-			c := &recordCount{harness: collected, bound: r.lineBound, readBytes: math.MaxInt64, earlier: true,
-				inFlight: r.harness.Events().InFlight()}
-			count, err := c.read(ctx, box, true)
-			tally := c.rec
-			if tally == nil {
-				// UNNAMED, the tally never started: whether it states spend is
-				// asked of a fresh one, so a record that would is a figure of none.
-				fresh, terr := collected.recordTally(ctx, box, PathsFor(box))
-				if terr != nil {
-					return collectedCount{}, terr
-				}
-				tally = fresh
-			}
-			spender, spends := tally.(recordSpender)
-			if spends {
-				out.spent = &recordSpend{}
-			}
-			if unread := uncollected(err); unread != "" {
-				out.unread = unread
-				if turnCap > 0 && out.unheld == "" {
-					out.unheld = uncountedCap(turnCap, unread)
-				}
-				continue
-			}
-			if err != nil {
-				return collectedCount{}, err
-			}
-			counts = append(counts, count)
-			if spends && c.path != "" {
-				spent := spender.recordSpend()
-				out.spent = &spent
-				if earlier, ok := c.before.(recordSpender); ok {
-					before := earlier.recordSpend()
-					out.before = &before
-				}
-			}
+		} else if err != nil {
+			return collectedCount{}, err
 		}
+		counts = append(counts, agentsCount(streamed, count))
 	}
 	// EVERY SUB-AGENT'S RECORD ([childrenBesideStream]): one that was not read
 	// whole leaves the others' count standing, a lower bound, and the cap unheld.
@@ -519,6 +495,49 @@ func (r *Runner) collectedRecords(ctx context.Context, box sandbox.Sandbox, stre
 	}
 	out.count = reachOf(counts...)
 	return out, nil
+}
+
+// collectedAgents reads record whole into out, its spend and what it leaves
+// open, and returns its count of the sub-agents' steps, none where the read
+// failed.
+func (r *Runner) collectedAgents(ctx context.Context, box sandbox.Sandbox, record recordCollected,
+	out *collectedCount) (sandbox.RequestCount, error) {
+
+	c := &recordCount{harness: record, bound: r.lineBound, readBytes: math.MaxInt64, earlier: true,
+		inFlight: r.harness.Events().InFlight()}
+	count, err := c.read(ctx, box, true)
+	tally := c.rec
+	if tally == nil {
+		// UNNAMED, the tally never started: whether it states spend is asked of a
+		// fresh one, so a record that would is a figure of none.
+		fresh, terr := record.recordTally(ctx, box, PathsFor(box))
+		if terr != nil {
+			return sandbox.RequestCount{}, terr
+		}
+		tally = fresh
+	}
+	spender, spends := tally.(recordSpender)
+	if spends {
+		out.spent = &recordSpend{}
+	}
+	if err != nil {
+		return sandbox.RequestCount{}, err
+	}
+	if c.path == "" {
+		return count, nil
+	}
+	if spends {
+		spent := spender.recordSpend()
+		out.spent = &spent
+		if earlier, ok := c.before.(recordSpender); ok {
+			before := earlier.recordSpend()
+			out.before = &before
+		}
+	}
+	if u, ok := tally.(unmarkedTally); ok {
+		out.unmarked = u.unmarked()
+	}
+	return count, nil
 }
 
 // uncollected is why a record its collection read is not counted off, "" where

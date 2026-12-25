@@ -53,13 +53,13 @@ type NodeAway struct {
 	Mode string `json:"mode,omitempty"`
 
 	// By, ByKind and OperatorID are who asked, as [SeatPause.By]'s are, and
-	// empty where nobody did: the node was stopped by what runs it, or its
-	// engine failed.
+	// empty where nobody did: the node was stopped or started by what runs it,
+	// or its engine failed.
 	By         string        `json:"by,omitempty"`
 	ByKind     iam.ActorKind `json:"by_kind,omitempty"`
 	OperatorID string        `json:"operator_id,omitempty"`
 
-	// Since is when the node was told, or its engine first failed.
+	// Since is when the node was told, its engine first failed, or what runs it started it.
 	//
 	//fleettime:local it says when to a person, and nothing is judged by it
 	Since time.Time `json:"since"`
@@ -180,10 +180,13 @@ const (
 	AwayDrain AwayReason = "drain"
 	// AwayStop is a node that was stopped by what runs it, and owes no return.
 	AwayStop AwayReason = "stop"
+	// AwayStart is a node that was started by what runs it, after a crash say, and hasn't
+	// started yet. Nobody was told that it would be, so it owes no return either.
+	AwayStart AwayReason = "start"
 )
 
 // AwayReasons is the closed set.
-var AwayReasons = []AwayReason{AwayRestart, AwayDrain, AwayStop}
+var AwayReasons = []AwayReason{AwayRestart, AwayDrain, AwayStop, AwayStart}
 
 // Valid reports whether r is one of [AwayReasons].
 func (r AwayReason) Valid() bool { return slices.Contains(AwayReasons, r) }
@@ -204,13 +207,16 @@ const (
 	AwayGone AwayState = "gone"
 	// AwayStarting is a node whose next process has begun and hasn't started.
 	AwayStarting AwayState = "starting"
+	// AwayJoining is a node whose engine has started and takes no work yet: its presence is
+	// still held for the process before it, which was killed, for what is left of its lease.
+	AwayJoining AwayState = "joining"
 	// AwayFailed is a node whose engine couldn't start, or go on, and is tried again
 	// ([NodeAway.Failed]): meanwhile a process that stands in for it answers for the node.
 	AwayFailed AwayState = "failed"
 )
 
 // AwayStates is the closed set.
-var AwayStates = []AwayState{AwayDraining, AwayDrained, AwayWaiting, AwayGone, AwayStarting, AwayFailed}
+var AwayStates = []AwayState{AwayDraining, AwayDrained, AwayWaiting, AwayGone, AwayStarting, AwayJoining, AwayFailed}
 
 // Valid reports whether s is one of [AwayStates].
 func (s AwayState) Valid() bool { return slices.Contains(AwayStates, s) }
@@ -324,6 +330,13 @@ func (a NodesAway) Validate() error {
 
 // Standing reports whether the entry holds the rest of the fleet: it hasn't lapsed.
 func (n NodeAway) Standing(now fleettime.Clock) bool { return !n.Until.Passed(now) }
+
+// Runs reports whether the node's engine runs while the entry stands: it takes no work, and
+// goes on serving and driving what it has. A state only a later build knows is taken for one
+// in which it does, since what follows from an engine that is down can't be undone.
+func (n NodeAway) Runs() bool {
+	return !slices.Contains([]AwayState{AwayGone, AwayStarting, AwayFailed}, n.State)
+}
 
 // kept reports whether the entry stays on the record: while it stands, and for
 // [OverdueKept] past that where it owed a return.

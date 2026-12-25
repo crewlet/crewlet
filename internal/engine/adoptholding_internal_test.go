@@ -26,8 +26,9 @@ import (
 // position doesn't show it: a peer that re-anchored is as far, or further, on another
 // history. Each stages one, keeps what B alone acknowledged, and says so on the log.
 
-// stopNode stops a node a case has done with.
+// stopNode stops a node a case has done with, as what runs one stops it: nobody waits for it.
 func stopNode(e *Engine, back *Backends) {
+	e.StopInstead()
 	e.Stop(context.Background())
 	back.Close(context.Background())
 }

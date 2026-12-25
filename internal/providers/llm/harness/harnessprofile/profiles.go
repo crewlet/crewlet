@@ -246,6 +246,7 @@ func (p Profile) Clone() Profile {
 		out.ImageInput = &image
 	}
 	out.HostTools = p.HostTools.clone()
+	out.HostSettings = p.HostSettings.clone()
 	if p.ToolsOff != nil {
 		args := make([][]string, len(p.ToolsOff.Args))
 		for i, run := range p.ToolsOff.Args {

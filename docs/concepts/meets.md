@@ -12,7 +12,7 @@ An agent's executor run calls a meet with `call_meet`: the colleagues (up to sev
 
 **The call answers for each colleague:**
 
-- a run of theirs is already on that work (its conversation, its work item, or a record it wrote): it joins in that run, and reads the message as a note at its next step;
+- a run of theirs is already on that work (its conversation, its work item, or a record it wrote): it joins in that run, whomever the run works for and with the run's own permissions, and reads the message as a note at its next step;
 - otherwise their seat has room for one more run: a run starts for the meet, continuing the session the seat has for that work, or a new one where the work is new to it;
 - otherwise they cannot join, and the answer says why: paused, the company on hold, out of budget, their models at a limit, every run on other work, no room for another run on their machine or in the company's Kubernetes quota, the chain of calls at its depth limit, a person holding the conversation its turn would continue, their own choice to finish what they are working on or to keep what is left of their usage for it, a seat the caller may not call, or that Crewlet could not tell whether it can join.
 

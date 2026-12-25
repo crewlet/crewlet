@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -305,7 +306,7 @@ func TestAFollowUpInAKeptBoxCarriesItsOwnLaunchsEnv(t *testing.T) {
 		t.Fatalf("the follow-up job saw %q, want only its own launch's credential (unset:sk-ant-api03-new)", got)
 	}
 
-	// THE CONTAINER CELL'S TOO: its env file is the follow-up job's alone.
+	// THE CONTAINER CELL'S TOO: its environment is the follow-up job's alone.
 	container := &Local{opts: LocalOptions{Placement: Container}, root: t.TempDir()}
 	layout, err := container.layout("box-1")
 	if err != nil {
@@ -316,15 +317,13 @@ func TestAFollowUpInAKeptBoxCarriesItsOwnLaunchsEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reattach: %v", err)
 	}
-	reattached := box.(*containerBox)
-	args, done, err := reattached.envArgs(map[string]string{"ANTHROPIC_API_KEY": "sk-ant-api03-new"})
+	run, err := box.(*containerBox).exec("true",
+		ExecOptions{Env: map[string]string{"ANTHROPIC_API_KEY": "sk-ant-api03-new"}}, 0)
 	if err != nil {
-		t.Fatalf("envArgs: %v", err)
+		t.Fatalf("exec: %v", err)
 	}
-	defer done()
-	blob, _ := os.ReadFile(envFileOf(t, args))
-	if strings.Contains(string(blob), "CLAUDE_CODE_OAUTH_TOKEN") || !strings.Contains(string(blob), "sk-ant-api03-new") {
-		t.Fatalf("the reattached container's env file = %q, want the follow-up job's credential alone", blob)
+	if said := stdinOf(t, run); strings.Contains(said, "CLAUDE_CODE_OAUTH_TOKEN") || !strings.Contains(said, "sk-ant-api03-new") {
+		t.Fatalf("the reattached container's exec is handed %q, want the follow-up job's credential alone", said)
 	}
 }
 
@@ -1742,205 +1741,68 @@ func TestCreateReapsOrphansLeftByAPreviousEngine(t *testing.T) {
 // container argv
 // ---------------------------------------------------------------------
 
-// The env carries the seat's LLM key, and argv is world-readable through
-// /proc/<pid>/cmdline and every ps on the host.
-func TestTheContainerEnvGoesInAFileNeverOnTheCommandLine(t *testing.T) {
+// THE ENVIRONMENT IS ON THE EXEC'S STDIN ALONE: it carries the seat's LLM key, argv
+// is world-readable through /proc/<pid>/cmdline and every ps on the host, and a
+// file would outlive an engine killed mid-exec.
+//
+// Mutation: put the script among the exec's arguments.
+func TestTheContainersEnvironmentIsOnItsExecsStdinAlone(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	box := &containerBox{
-		layout:    boxLayout{id: "box", root: root},
-		cli:       containerCLI{path: "/usr/bin/docker"},
-		container: "crewlet-sbx-box",
-		env:       map[string]string{"ANTHROPIC_API_KEY": "sk-ant-secret"},
-	}
-	argv, done, err := box.execArgv("true", ExecOptions{})
+	box := &containerBox{layout: boxLayout{id: "box", root: root}, cli: containerCLI{path: "/usr/bin/docker"},
+		container: "crewlet-sbx-box", env: map[string]string{"ANTHROPIC_API_KEY": "sk-ant-secret"}}
+	run, err := box.exec("true", ExecOptions{Env: map[string]string{"STEP_TOKEN": "step-secret"}}, 0)
 	if err != nil {
-		t.Fatalf("execArgv: %v", err)
+		t.Fatalf("exec: %v", err)
 	}
-	joined := strings.Join(argv, " ")
-	if strings.Contains(joined, "sk-ant-secret") {
-		t.Fatalf("a secret reached argv: %s", joined)
-	}
-	if !strings.Contains(joined, "--env-file") {
-		t.Fatalf("no --env-file in %s", joined)
-	}
-	file := envFileOf(t, argv)
-	blob, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatalf("env file: %v", err)
-	}
-	if !strings.Contains(string(blob), "ANTHROPIC_API_KEY=sk-ant-secret") {
-		t.Fatalf("env file = %q", blob)
-	}
-	info, err := os.Stat(file)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("env file mode = %v, %v; want 0600", info.Mode().Perm(), err)
-	}
-	// AND NOT IN THE MOUNT: the runtime's client reads it on the host, and
-	// the container's job could replace a file in its home between execs.
-	if within, err := filepath.Rel(box.layout.home(), file); err != nil ||
-		!strings.HasPrefix(within, "..") {
-		t.Fatalf("the env file %s is under the box's home %s", file, box.layout.home())
-	}
-	// AND GONE ONCE ITS EXEC HAS RETURNED: it holds the seat's key.
-	done()
-	if _, err := os.Lstat(file); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the env file %s outlived its exec: %v", file, err)
-	}
-}
-
-// envFileOf is the file a runtime argv names after --env-file.
-func envFileOf(t *testing.T, argv []string) string {
-	t.Helper()
-	for i, arg := range argv[:max(len(argv)-1, 0)] {
-		if arg == "--env-file" {
-			return argv[i+1]
+	said, outside := stdinOf(t, run), strings.Join(slices.Concat(run.argv, hostbox.Environ(run.env)), " ")
+	for _, secret := range []string{"sk-ant-secret", "step-secret"} {
+		if strings.Contains(outside, secret) {
+			t.Errorf("%s reached the runtime client's arguments or environment: %s", secret, outside)
+		}
+		if !strings.Contains(said, secret) {
+			t.Errorf("the exec's stdin lacks %s: %q", secret, said)
 		}
 	}
-	t.Fatalf("no --env-file in %q", argv)
-	return ""
-}
-
-// --env-file is line-oriented with no quoting, so a newline forges a variable.
-func TestAnUnrepresentableEnvValueIsDroppedRatherThanForgingAVariable(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	box := &containerBox{
-		layout: boxLayout{id: "box", root: root},
-		cli:    containerCLI{path: "/usr/bin/docker"}, container: "c",
-		env: map[string]string{
-			"SAFE":     "fine",
-			"INJECTED": "value\nADMIN_TOKEN=forged",
-		},
-	}
-	args, done, err := box.envArgs(nil)
-	if err != nil {
-		t.Fatalf("envArgs: %v", err)
-	}
-	defer done()
-	blob, err := os.ReadFile(envFileOf(t, args))
-	if err != nil {
-		t.Fatalf("env file: %v", err)
-	}
-	if strings.Contains(string(blob), "ADMIN_TOKEN") {
-		t.Fatalf("a newline forged a variable: %q", blob)
-	}
-	if !strings.Contains(string(blob), "SAFE=fine") {
-		t.Fatalf("the representable variables were lost too: %q", blob)
+	if left, err := os.ReadDir(root); err != nil || len(left) != 0 {
+		t.Errorf("the exec left %v in the box's directory (%v), want nothing", left, err)
 	}
 }
 
-// EACH EXEC HAS AN ENV FILE OF ITS OWN: execs run at once, and a shared one
-// would hand one phase, or a home file's resolution, another's environment.
+// A COMMAND WITH NO INPUT FINDS NONE, as one of a box with no environment does: a
+// harness that finds a pipe there takes it for input it was sent.
 //
-// Mutation: write one file for every exec, and the setup's is the launch's.
-func TestEachExecHasAnEnvFileOfItsOwn(t *testing.T) {
+// Mutation: leave the command the frame's stdin.
+func TestAContainersCommandWithNoInputFindsNoPipe(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	box := &containerBox{
-		layout: boxLayout{id: "box", root: root},
-		cli:    containerCLI{path: "/usr/bin/docker"}, container: "c",
-		env: map[string]string{"PHASE": "run"},
-	}
-	setup, doneSetup, err := box.envArgs(map[string]string{"SETUP_ONLY": "yes"})
-	if err != nil {
-		t.Fatalf("envArgs: %v", err)
-	}
-	defer doneSetup()
-	launch, doneLaunch, err := box.envArgs(nil)
-	if err != nil {
-		t.Fatalf("envArgs: %v", err)
-	}
-	defer doneLaunch()
-	if envFileOf(t, setup) == envFileOf(t, launch) {
-		t.Fatalf("two execs share the env file %s", envFileOf(t, setup))
-	}
-	blob, _ := os.ReadFile(envFileOf(t, launch))
-	if strings.Contains(string(blob), "SETUP_ONLY") {
-		t.Fatalf("the executor's launch inherited the setup phase's environment: %q", blob)
-	}
-	if blob, _ := os.ReadFile(envFileOf(t, setup)); !strings.Contains(string(blob), "SETUP_ONLY") {
-		t.Fatalf("the setup's env file lost its own environment: %q", blob)
+	box := &containerBox{layout: boxLayout{id: "box", root: t.TempDir()}, cli: containerCLI{path: "/usr/bin/docker"},
+		container: "crewlet-sbx-box", env: map[string]string{"MODE": "strict"}}
+	for want, input := range map[string]io.Reader{"none strict\n": nil, "a pipe strict\n": strings.NewReader("x")} {
+		run, err := box.exec(`[ -p /dev/stdin ] && printf 'a pipe ' || printf 'none '; echo "$MODE"`, ExecOptions{Stdin: input}, 0)
+		if err != nil {
+			t.Fatalf("exec: %v", err)
+		}
+		// What the runtime would run in the container, run here.
+		argv := run.argv[slices.Index(run.argv, "/bin/sh"):]
+		cmd := exec.CommandContext(t.Context(), argv[0], argv[1:]...)
+		cmd.Stdin = run.stdin
+		if out, err := cmd.Output(); err != nil || string(out) != want {
+			t.Errorf("the command found %q (%v), want %q", out, err, want)
+		}
 	}
 }
 
-// AN ENV FILE A KILLED EXEC LEFT IS SWEPT WHEN ITS BOX IS REATTACHED: it holds
-// the run's secrets, and the exec that would have removed it is gone with the
-// engine. An env file an exec of this process still holds stays, since a
-// reattach runs beside that box's execs.
-//
-// Mutation: sweep nothing, sweep every env file, or keep holding what was
-// swept, and a row goes red.
-func TestAnEnvFileAKilledExecLeftIsSweptOnReattach(t *testing.T) {
-	t.Parallel()
-	l := &Local{opts: LocalOptions{Placement: Container}, root: t.TempDir(), cli: containerCLI{path: "/usr/bin/docker"}}
-	layout, err := l.layout("box")
+// stdinOf is everything run's command is handed on its stdin.
+func stdinOf(t *testing.T, run hostCommand) string {
+	t.Helper()
+	if run.stdin == nil {
+		return ""
+	}
+	raw, err := io.ReadAll(run.stdin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	madeBy(t, l, layout)
-	left := filepath.Join(layout.records(), envRecord+"-00000000000000ff")
-	if err := os.WriteFile(left, []byte("TOKEN=secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	live := &containerBox{layout: layout, cli: l.cli, container: "c", env: map[string]string{"TOKEN": "s"}}
-	argv, done, err := live.envArgs(nil)
-	if err != nil {
-		t.Fatalf("envArgs: %v", err)
-	}
-	if _, err := l.reattach(t.Context(), "box"); err != nil {
-		t.Fatalf("reattach: %v", err)
-	}
-	if _, err := os.Stat(left); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the reattach left the killed exec's env file (%v), want it swept", err)
-	}
-	liveEnv.mu.Lock()
-	_, stale := liveEnv.held[left]
-	liveEnv.mu.Unlock()
-	if stale {
-		t.Errorf("the sweep still holds %s once it is gone, so no exec could ever take its name", left)
-	}
-	if _, err := os.Stat(envFileOf(t, argv)); err != nil {
-		t.Errorf("the reattach swept the env file a live exec holds: %v", err)
-	}
-	done()
-	if _, err := os.Stat(envFileOf(t, argv)); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the live exec's env file outlived its exec: %v", err)
-	}
-	liveEnv.mu.Lock()
-	_, held := liveEnv.held[envFileOf(t, argv)]
-	liveEnv.mu.Unlock()
-	if held {
-		t.Errorf("the live exec's env file is still held once its exec returned")
-	}
-}
-
-// AN ENV FILE A SWEEP IS REMOVING IS NO EXEC'S: the sweep holds each file it
-// takes before it lets go of the lock, removing it outside, so an exec that
-// starts meanwhile cannot hold that name, and one an exec holds is not taken.
-//
-// Mutation: take a file without holding it, and an exec holds what is being
-// removed.
-func TestAnEnvFileASweepIsRemovingIsNoExecs(t *testing.T) {
-	t.Parallel()
-	e := envFiles{held: map[string]struct{}{}}
-	dir := "/records"
-	live := filepath.Join(dir, envRecord+"-00000000000000aa")
-	if !e.hold(live) {
-		t.Fatal("a free name could not be held")
-	}
-	taken := e.sweepable(dir, []string{envRecord + "-00000000000000aa", envRecord + "-00000000000000bb", pidRecord})
-	left := filepath.Join(dir, envRecord+"-00000000000000bb")
-	if !slices.Equal(taken, []string{left}) {
-		t.Fatalf("the sweep took %q, want the one env file nothing held", taken)
-	}
-	if e.hold(left) {
-		t.Error("an exec held the name a sweep is removing")
-	}
-	e.release(left)
-	if !e.hold(left) {
-		t.Error("the name stayed held once the sweep let it go")
-	}
+	return string(raw)
 }
 
 func TestTheContainerMapsInBoxPathsOntoItsSideOfTheMount(t *testing.T) {

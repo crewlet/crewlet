@@ -591,10 +591,10 @@ func acksOf(op coord.MaintenanceOperation, acks []coord.MaintenanceAck) map[stri
 // reverse), so whichever lands second sees the first and either the node does
 // not publish or no request is sent. Checking for an absent publisher, or
 // reading admissions before writing the operation, is check-then-act. A window
-// can be open while an admission blocks it (its process shown not running by
-// presence; the coordinator closes a window opened over a running one); an
-// excluded node's stops counting: the exclusion, an operator's word that the
-// process is stopped, is recorded on the operation.
+// can be open while an admission blocks it (its process has ended; the
+// coordinator closes a window opened over one that runs, or whose node comes
+// back); an excluded node's stops counting: the exclusion, an operator's word
+// that the process is stopped, is recorded on the operation.
 func AdmissionBlocks(admissions []coord.Admission, excluded []string) []string {
 	var blocking []string
 	for _, a := range admissions {
