@@ -161,9 +161,9 @@ var alarmMeaning = map[Kind]string{
 		"answer inside the fleet read budget.",
 	KindRecordsGated: "An apply gate dropped a record. A gated record is " +
 		"recoverable by nothing.",
-	KindRecordsMalformed: "A log refused a record as malformed, so what it would " +
-		"have said is lost: how a turn ended. A malformed record is recoverable " +
-		"by nothing.",
+	KindRecordsMalformed: "A record breaks a rule of its own log, so its writer " +
+		"refused it or every node leaves out what it says: a session, a follow-up, " +
+		"a part of how a turn ended. A malformed record is recoverable by nothing.",
 	KindFeedUnreadable: "A change record no build on this node can read. It is " +
 		"handed back for a node that can, with a backoff, and dead-lettered once " +
 		"it is an hour old, so its wake waits until a build that reads it runs.",

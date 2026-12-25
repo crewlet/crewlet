@@ -260,13 +260,14 @@ func statelogInstruments() []Instrument {
 		{
 			Name: StatelogRecordsMalformed, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"domain", "operation"},
-			Shows: "Records their domain's log refused as malformed, where the " +
-				"writer has nothing left to ask again: a turn's `end` " +
-				"(`executor`) naming no turn, or another conversation or work " +
-				"than its turn's row. What the record would have said is lost, and " +
-				"`records_malformed` fires on it. A part of an end outside its " +
-				"bounds is left out instead and not counted; its " +
-				"`executor_turn_end_shortened` log line names it.",
+			Shows: "Records that break a rule of their own domain. Each node " +
+				"counts one once, where its applier leaves out what it says, when " +
+				"that transaction commits (`statelog_record_malformed`). A turn's " +
+				"`end` the executor log refused before it was written, which no " +
+				"retry changes, is counted by the node that asked " +
+				"(`executor_turn_end_refused`). `records_malformed` fires on " +
+				"either. A part the writer itself left out of an end is not " +
+				"counted; its `executor_turn_end_shortened` log line names it.",
 		},
 		{
 			Name: StatelogRecordsTampered, Kind: KindCounter, Unit: UnitCount,
