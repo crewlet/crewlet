@@ -2285,7 +2285,7 @@ var table = []rule{
 		kind:  KindReadingCountsOver,
 		local: true,
 		title: "Counting capped runs outgrows a server's memory",
-		person: "Counting steps or requests of agents with large turn caps holds more memory than this " +
+		person: "Counting the steps of agents with large turn caps holds more memory than this " +
 			"server set aside. Give it more, or lower the caps.",
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("the counts of %d capped run(s) hold %s, past the %s budget of this node's "+
@@ -2295,7 +2295,7 @@ var table = []rule{
 		},
 		remedy: "A capped run's count is never let go while it runs: past the budget, the node " +
 			"lets go of its runs' readings and keeps each capped run's count alone, which is charged about " +
-			"76 bytes a step or request it counted on a base of about 68 KB, bounded by the run's cap. Give the node " +
+			"76 bytes a step it counted on a base of about 68 KB, bounded by the run's cap. Give the node " +
 			"more memory (the readings' budget is sized with its memory lines) and restart it, or lower " +
 			"the turn caps of the seats it runs (role.sandbox.max_turns, " +
 			"providers.sandbox.default_max_turns). Each crossing is counted on " +
