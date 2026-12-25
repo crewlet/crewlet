@@ -36,8 +36,8 @@ const (
 	ownEndResolve = time.Second
 
 	// peerEndBudget bounds the ask of the other data nodes: two whole
-	// [estate.EndAttempt], one lost on a node gone silent.
-	peerEndBudget = 2 * estate.EndAttempt
+	// [estate.WayInAttempt], one lost on a node gone silent.
+	peerEndBudget = 2 * estate.WayInAttempt
 )
 
 // ownEnds is this node's own identity writer, as an end is made through it.

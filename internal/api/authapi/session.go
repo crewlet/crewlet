@@ -282,7 +282,7 @@ func (e SessionEnd) worse(other SessionEnd) SessionEnd {
 // signOutBudget bounds a sign-out, every read and write in it together.
 // FIFTEEN SECONDS: with no node answering, the check of whose session it is
 // takes up to eight (two silent nodes at estate.CallerAttempt, then this
-// node's rows), the ask of a node that may answer four (estate.EndAttempt) and
+// node's rows), the ask of a node that may answer four (estate.WayInAttempt) and
 // this node's own attempt the three it keeps (internal/engine's SessionEnds). The browser
 // drops its cookie on the answer, so a longer wait leaves a page signed in.
 const signOutBudget = 15 * time.Second

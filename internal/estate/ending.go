@@ -33,16 +33,16 @@ type IdentityEnder interface {
 var _ IdentityEnder = (*iamdomain.Writer)(nil)
 
 const (
-	// endResolve is how long the node that publishes an end waits for its own
-	// applier before it answers that the end is durable, which is all its asker
-	// needs. ONE SECOND: a node that serves applies in milliseconds.
-	endResolve = time.Second
+	// wayInResolve is how long the node that publishes a way-in write waits for
+	// its own applier before it answers that the write is durable, which is all
+	// its asker needs. ONE SECOND: a node that serves applies in milliseconds.
+	wayInResolve = time.Second
 
-	// EndAttempt bounds one end's wait on one node: the floor's
-	// [statelog.ReadBudget], [endResolve] and gitlet.ReplyMargin, each whole.
+	// WayInAttempt bounds one way-in write's wait on one node: the floor's
+	// [statelog.ReadBudget], [wayInResolve] and gitlet.ReplyMargin, each whole.
 	// FOUR SECONDS. A person waits for it with their hand on the browser, and
 	// the same operation id is safe to ask of the next node.
-	EndAttempt = statelog.ReadBudget + endResolve + gitlet.ReplyMargin
+	WayInAttempt = statelog.ReadBudget + wayInResolve + gitlet.ReplyMargin
 )
 
 type endSessionArgs struct {
@@ -58,10 +58,10 @@ var opIdentityEndSession = define("identity.end_session", opIdempotentWrite, ide
 		if b.Ends == nil {
 			return iamdomain.Ended{}, errNoHalf
 		}
-		return endedHere(b.Ends.EndSession(statelog.WithResolveBudget(ctx, endResolve), a.By,
+		return wayInHere(b.Ends.EndSession(statelog.WithResolveBudget(ctx, wayInResolve), a.By,
 			a.Lineage, a.Person, a.Reason, a.OpID))
 	}).refusedBeforeAsking(func(a endSessionArgs) error { return authored(a.By) }).
-	byTheWayIn().endsWhatACallerHolds()
+	byTheWayIn()
 
 type endSessionsArgs struct {
 	By     iamdomain.Author
@@ -75,10 +75,10 @@ var opIdentityEndSessions = define("identity.end_sessions", opIdempotentWrite, i
 		if b.Ends == nil {
 			return iamdomain.Ended{}, errNoHalf
 		}
-		return endedHere(b.Ends.EndSessions(statelog.WithResolveBudget(ctx, endResolve), a.By,
+		return wayInHere(b.Ends.EndSessions(statelog.WithResolveBudget(ctx, wayInResolve), a.By,
 			a.Person, a.Reason, a.OpID))
 	}).refusedBeforeAsking(func(a endSessionsArgs) error { return authored(a.By) }).
-	byTheWayIn().endsWhatACallerHolds()
+	byTheWayIn()
 
 // authored refuses an end that names nobody: a node of an older build reads an
 // author it was not sent as nobody at all.
@@ -89,19 +89,21 @@ func authored(by iamdomain.Author) error {
 	return nil
 }
 
-// endedHere is one node's answer to an end. A refusal made BEFORE ANY APPEND
-// for that node's own reason (its rows lack the session, it holds a record it
-// can't read, it is evicted) ran nothing, so the router asks the next node.
-// One about the write itself is every node's, one in doubt may have a record
-// behind it ([iamdomain.EndInDoubt]), and one whose record a gate dropped holds
-// the operation's id for the log's duplicate window: all three are the answer.
-func endedHere(ended iamdomain.Ended, err error) (iamdomain.Ended, error) {
+// wayInHere is one node's answer to a way-in write. A refusal made BEFORE ANY
+// APPEND for that node's own reason (its rows lack the session or the person, it
+// holds a record it can't read, it is evicted) ran nothing, so the router asks
+// the next node. One about the write itself is every node's, one in doubt may
+// have a record behind it ([iamdomain.EndInDoubt]), and one whose record a gate
+// dropped holds the operation's id for the log's duplicate window: all three are
+// the answer.
+func wayInHere[T any](answer T, err error) (T, error) {
 	var refused *statelog.Unavailable
 	if errors.As(err, &refused) && !iamdomain.EndRefused(err) &&
 		!iamdomain.EndInDoubt(err) && !refused.Landed() {
-		return iamdomain.Ended{}, declined{cause: err}
+		var none T
+		return none, declined{cause: err}
 	}
-	return ended, err
+	return answer, err
 }
 
 // Ends asks a data node to end a session, or everything a person holds. The
