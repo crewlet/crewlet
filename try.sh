@@ -57,7 +57,7 @@ brkpkg)
 	echo "BREAK $1"; go test -vet=off -count=1 -timeout 10m -run "$3" "$2" > /tmp/m.log 2>&1; grep -E "^\s*--- FAIL|^(ok|FAIL)|\.go:[0-9]+:" /tmp/m.log | cut -c1-300 | head -20 ;;
 say)
 	go test -vet=off -count="$3" -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; rc=$?
-	grep -E '^\s*--- |^\s+[a-z_]+\.go:[0-9]+:|^(ok|FAIL|#)' /tmp/m.log | cut -c1-2500 | head -40; exit $rc ;;
+	echo "pass $(grep -cE "^--- PASS" /tmp/m.log) fail $(grep -cE "^--- FAIL" /tmp/m.log)"; grep -E "^\s*--- FAIL|^\s+[a-z_]+\.go:[0-9]+:|^(ok|FAIL|#)" /tmp/m.log | grep -v "a forced reanchor while" | cut -c1-7000 | head -40; exit $rc ;;
 one)
 	model
 	for t in "$@"; do CREWLET_FLEET_SEEDS=0-1 run "^$t\$" 5m; echo "== ONE $t $(grep -c '^--- PASS' /tmp/m.log)"; clean | tail -n 60; done ;;

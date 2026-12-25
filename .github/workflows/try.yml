@@ -14,11 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/chatlet TestAnEvictionInASkipped|TestTwoNodesAtOnce|TestAForcedReanchorNames|TestATrimWhile 1'
-          - 'cases'
-          - 'suite ./internal/statelog ./internal/worklet ./cmd/crewlet ./internal/docsgate ./internal/commentgate ./internal/words'
-          - 'suite ./internal/engine'
-          - 'brkset o-over-unset o-later-counts f-trim-unasked f-asks-nothing'
+          - 'say ./internal/engine Reanchor|Rebuilt|Restored|Evict|PeerLost|Replaced 4'
+          - 'say ./internal/engine Reanchor|Rebuilt|Restored|Evict|PeerLost|Replaced 4'
+          - 'say ./internal/engine Reanchor|Rebuilt|Restored|Evict|PeerLost|Replaced 4'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f86ae20ffd614a7e9a1142c17a4b03c21f3376ce
+          ref: 300b167bca737fb16930c0cef9832c74daf21513
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
