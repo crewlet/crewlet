@@ -191,10 +191,10 @@
 // A parked run's reply kind comes off the row ([resumeReply]); an unknown one
 // is refused, never guessed, as a routing failure ([sandbox.ErrResumeElsewhere]),
 // and an absent one as [sandbox.ErrResumeUnavailable]. The give-up counts it
-// only once no other live node reads its state's version
+// only once no other node, live or away, reads its state's version
 // ([Engine.fleetReadsParkedState], execstate.VersionOf only), or, for a reply
-// kind (no part of the version), once every live node runs this build
-// ([Engine.anotherBuildLive]); judged by version, two rolled-back nodes would
+// kind (no part of the version), once every one runs this build
+// ([Engine.anotherBuild]); judged by version, two rolled-back nodes would
 // wait on each other for ever.
 //
 // # Every hold is taken for one attachment of the inbox

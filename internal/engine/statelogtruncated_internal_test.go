@@ -29,8 +29,7 @@ func publishLoaded(t *testing.T, d divergedBroker, want statelog.Position) {
 		return running.runner.Committed() == want
 	})
 	e.core.Load().log.publishPositions(t.Context())
-	e.Stop(context.Background())
-	back.Close(context.Background())
+	stopNode(e, back)
 }
 
 // requireTruncatedRefusal asserts a write refused `log_truncated` over the

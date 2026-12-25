@@ -182,7 +182,7 @@
 //
 // [ErrResumeUnavailable] is a failure of routing, not of the run: settling it
 // would discard the turn. [ErrResumeElsewhere] counts nothing toward the resume
-// give-up while a live node may resume it ([CoordinatorOptions.ResumableElsewhere]).
+// give-up while another node may resume it ([CoordinatorOptions.ResumableElsewhere]).
 // [Resumer] hands back an opaque blob, so this package imports no agent code.
 //
 // # Seat counts

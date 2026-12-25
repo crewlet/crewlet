@@ -378,8 +378,9 @@ does not name, saying which `-force` deletes and which it leaves untouched.
 
 **On an external broker** the streams are shared by every node that dials it:
 stop every one of them before restoring. The restore is refused while any node
-holds a presence lease there, naming it, and the refusal and the progress say
-so. A backup without streams (taken on such a broker) is refused until the
+holds a presence lease there or is only [away](fleet.md#restarting-or-draining-a-node)
+(drained, say, or stopped to restart, which it is waited for up to 10 minutes),
+naming it. A backup without streams (taken on such a broker) is refused until the
 cluster holds every state log the manifest places, restored there first.
 
 **`-dry-run`** verifies the whole backup (every byte is read and hashed) and

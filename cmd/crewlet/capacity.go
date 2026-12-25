@@ -462,14 +462,14 @@ func maintenanceStatus(environ config.Source, args []string, stdout, stderr io.W
 				"for a fleet in service.\n", len(answer.Admissions))
 			return nil
 		}
-		// A FLEET ON ITS WAY INTO A WINDOW SHOULD HOLD NONE: every boot into
-		// a maintenance mode withdraws the admission its node's last process
-		// left once that process isn't running. So each one here is a node
-		// still running in service, or one that stopped without giving it
-		// back and hasn't been restarted into maintenance mode since: the
-		// first keeps a window from opening at all, and the second keeps an
-		// open one from sending anything. Said before the window rather than
-		// after it.
+		// A FLEET ON ITS WAY INTO A WINDOW SHOULD HOLD NONE: a node restarted
+		// into a maintenance mode withdraws the admission its last process
+		// left once that process has ended for certain. So each one here is a
+		// node still running in service, one that stopped without giving it
+		// back and hasn't been restarted into maintenance mode since, or one
+		// that was only just: the first keeps a window from opening at all,
+		// and the second keeps an open one from sending anything. Said before
+		// the window rather than after it.
 		held := make([]string, 0, len(answer.Admissions))
 		for _, a := range answer.Admissions {
 			held = append(held, a.NodeID)
@@ -478,16 +478,19 @@ func maintenanceStatus(environ config.Source, args []string, stdout, stderr io.W
 			fmt.Fprintf(stdout, "%s holds an admission: it's still running in "+
 				"service, or it stopped without giving it back and hasn't been "+
 				"restarted with `-mode maintenance` since. Restart it that way "+
-				"before opening a window: while it runs, a window won't open, and "+
-				"if it never comes back, exclude it once one is open.\n",
+				"before opening a window: it gives the admission back within a "+
+				"minute of its start. While it runs in service a window won't "+
+				"open, and if it never comes back, exclude it once one is open.\n",
 				words.And(held))
 			return nil
 		}
 		fmt.Fprintf(stdout, "%s hold an admission: each is still running in "+
 			"service, or stopped without giving it back and hasn't been "+
 			"restarted with `-mode maintenance` since. Restart each that way "+
-			"before opening a window: while one runs, a window won't open, and "+
-			"one that never comes back is excluded once one is open.\n",
+			"before opening a window: it gives the admission back within a "+
+			"minute of its start. While one runs in service a window won't "+
+			"open, and one that never comes back is to be excluded once a "+
+			"window is open.\n",
 			words.And(held))
 		return nil
 	}

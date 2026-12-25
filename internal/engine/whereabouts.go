@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // WHERE A NODE IS TAKES TWO RECORDS TO SAY (ADR-3395). Its presence lease says that it takes
@@ -44,6 +46,29 @@ func (w whereabouts) engine() (process string, runs bool) {
 	return "", false
 }
 
+// lives reports whether process, one of the node's, hasn't ended as far as either says. What one of
+// them says of it stands, whatever the other says of another.
+func (w whereabouts) lives(process string) bool {
+	return w.held != nil && w.held.Owner == process ||
+		w.away != nil && w.away.Boot == process && w.away.State != coord.AwayGone
+}
+
+// comesBack reports whether the node is on its way back to work: restarting or starting, and
+// not failing at it.
+func (w whereabouts) comesBack() bool {
+	n := w.entry()
+	return n != nil && n.Failed == nil && (n.Reason == coord.AwayRestart || n.Reason == coord.AwayStart)
+}
+
+// liveData reports whether the node holds its presence as a data node.
+func (w whereabouts) liveData() bool {
+	if w.held == nil {
+		return false
+	}
+	profile, ok := placement.FromLease(*w.held)
+	return ok && profile.HoldsData()
+}
+
 // whereIs reads both for node. One that can't be read is an error, never a node that is gone.
 //
 // THE RECORD IS READ FIRST: a node comes off it once it holds its lease, so one that does both
@@ -63,9 +88,6 @@ func (e *Engine) whereIs(ctx context.Context, node string) (whereabouts, error) 
 
 // entryOf is node's entry among the nodes away, nil where none stands.
 func (e *Engine) entryOf(ctx context.Context, node string) (*coord.NodeAway, error) {
-	if e.backends.Fleet == nil {
-		return nil, nil
-	}
 	away, err := e.nodesAway(ctx)
 	if err != nil {
 		return nil, err
@@ -93,9 +115,9 @@ func (e *Engine) whereAll(ctx context.Context) (fleetWhere, error) {
 	if err != nil {
 		return fleetWhere{}, err
 	}
-	held, err := e.backends.Coord.ListLive(ctx, coord.ClassNode)
+	held, err := e.presences(ctx)
 	if err != nil {
-		return fleetWhere{}, fmt.Errorf("engine: list the live nodes: %w", err)
+		return fleetWhere{}, err
 	}
 	after, err := e.nodesAway(ctx)
 	if err != nil {
@@ -116,8 +138,88 @@ func (e *Engine) whereAll(ctx context.Context) (fleetWhere, error) {
 	return all, nil
 }
 
+// liveData is every data node that holds its presence, as a counted set takes them
+// ([statelog.CountedSet]).
+func (f fleetWhere) liveData() []statelog.Presence {
+	var ids []string
+	for node, at := range f.nodes {
+		if at.liveData() {
+			ids = append(ids, node)
+		}
+	}
+	slices.Sort(ids)
+	return presencesOf(ids)
+}
+
+// entries is each node's entry that has the last word on where it is, by the node's id.
+func (f fleetWhere) entries() map[string]coord.NodeAway {
+	out := map[string]coord.NodeAway{}
+	for node, at := range f.nodes {
+		if n := at.entry(); n != nil {
+			out[node] = *n
+		}
+	}
+	return out
+}
+
+// anotherNode reports whether is holds of a node other than this one, given what its heartbeat states
+// of it. ONE THAT IS ONLY AWAY STATES NOTHING: it has no lease to say it on, and it runs or comes
+// back as a build that nobody can tell. A fleet that can't be read is an error, never one with
+// no other node.
+func (e *Engine) anotherNode(ctx context.Context, is func(status coord.NodeStatus, said bool) bool) (bool, error) {
+	if e.backends == nil {
+		return false, nil
+	}
+	where, err := e.whereAll(ctx)
+	if err != nil {
+		return false, err
+	}
+	self := e.selfNode()
+	for node, at := range where.nodes {
+		var status coord.NodeStatus
+		var said bool
+		if at.entry() == nil {
+			status, said = coord.StatusFromMeta(at.held.Meta)
+		}
+		if (self == "" || node != self) && is(status, said) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// nodeSeen is how the fleet still sees node, which an eviction of it is judged on.
+//
+// A LEASE COUNTS ONLY FOR A DATA NODE, the one kind with a copy of a log to fence. An entry
+// doesn't say what roles its node has, so it counts whatever they are.
+func (e *Engine) nodeSeen(ctx context.Context, node string) (statelog.NodeSeen, error) {
+	at, err := e.whereIs(ctx, node)
+	if err != nil {
+		return statelog.NodeSeen{}, err
+	}
+	if n := at.entry(); n != nil {
+		return statelog.NodeSeen{Away: awayAs(*n)}, nil
+	}
+	return statelog.NodeSeen{Live: at.liveData()}, nil
+}
+
+// presences is every node's presence lease, none for an engine that has no lease store.
+func (e *Engine) presences(ctx context.Context) ([]coord.Lease, error) {
+	if e.backends.Coord == nil {
+		return nil, nil
+	}
+	held, err := e.backends.Coord.ListLive(ctx, coord.ClassNode)
+	if err != nil {
+		return nil, fmt.Errorf("engine: list the live nodes: %w", err)
+	}
+	return held, nil
+}
+
 // presenceOf is node's presence lease, nil where it holds none.
 func (e *Engine) presenceOf(ctx context.Context, node string) (*coord.Lease, error) {
+	if e.backends.Coord == nil {
+		return nil, nil
+	}
 	lease, err := e.backends.Coord.Get(ctx, coord.NodeResource(node))
 	if err != nil {
 		return nil, fmt.Errorf("engine: read node %s's presence: %w", node, err)

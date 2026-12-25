@@ -36,8 +36,11 @@ export function drainEnded(a: Pick<AwayNode, "reason" | "state">): boolean {
 /** Of the engine's states, the one in which the last failure says nothing of the start it is in. */
 const STARTING: (typeof AWAY_STATES)[number] = "starting";
 
+/** What a node is known to do, which a row of the retention report says of it too. */
+export type NodeDoing = Pick<AwayNode, "reason" | "state"> & { failed?: object };
+
 /** What keeps its engine from running, as far as anybody knows. */
-export function engineFailure(a: Pick<AwayNode, "state" | "failed">): AwayFailure | undefined {
+export function engineFailure<F extends object>(a: { state: string; failed?: F }): F | undefined {
   return a.state === STARTING ? undefined : a.failed;
 }
 
@@ -53,7 +56,7 @@ export function startsNow(a: Pick<AwayNode, "state" | "overdue">): boolean {
 }
 
 /** What a node that takes no work is doing, in a word: a newer node's reason as it came. */
-export function awayWord(a: Pick<AwayNode, "reason" | "state" | "failed">): string {
+export function awayWord(a: NodeDoing): string {
   if (a.state === STARTING) return DOING.start;
   if (a.state === JOINING) return JOINING;
   if (engineFailure(a)) return "engine failed";
