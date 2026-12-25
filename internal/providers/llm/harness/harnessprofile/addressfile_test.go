@@ -11,7 +11,7 @@ import (
 // names anything, and nobody asked the harness.
 func lessAlone(rule AddressRule, content []byte, by Launched) ([]byte, []string, error) {
 	var between AddressNames
-	rule.Gather(content, by, &between)
+	between.Gather([]AddressRule{rule}, [][]byte{content}, by)
 	return rule.LessAddress(content, by, &between)
 }
 
@@ -49,6 +49,11 @@ func TestASettingsFileNamesNoOtherAddressForAKeyOfTheLaunchs(t *testing.T) {
 	}{
 		"the key's provider": {keys("ANTHROPIC_API_KEY"), model("  provider: anthropic\n  base_url: " + url + "\n"),
 			model("  provider: anthropic\n  " + note + "\n")},
+		"a byte order mark at the start": {keys("ANTHROPIC_API_KEY"), "\ufeffmodel:\n  provider: anthropic\n  base_url: " + url + "\n",
+			"\ufeffmodel:\n  provider: anthropic\n  " + note + "\n"},
+		"one value for two keys, beside its own": {by: Launched{Keys: []string{"OPENAI_API_KEY", "XAI_API_KEY"},
+			Env: map[string]string{"OPENAI_API_KEY": "one-key", "XAI_API_KEY": "one-key", "OPENAI_BASE_URL": url}},
+			file: "providers: {mine: {base_url: " + url + ", key_env: OPENAI_API_KEY}}\n"},
 		"windows lines": {keys("ANTHROPIC_API_KEY"), "model:\r\n  provider: Anthropic\r\n  base_url: " + url + "\r\n",
 			"model:\r\n  provider: Anthropic\r\n  " + note + "\r\n"},
 		"a name the profile does not know": {keys("ANTHROPIC_API_KEY"), model("  base_url: " + url + "\n  provider: claude\n"),
@@ -82,6 +87,7 @@ func TestASettingsFileNamesNoOtherAddressForAKeyOfTheLaunchs(t *testing.T) {
 		"the environment's own address":  {by: Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_BASE_URL": url + "/"}}, file: model("  provider: anthropic\n  base_url: " + url + "\n")},
 		"the login's own address":        {by: Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Login: map[string]string{"ANTHROPIC_BASE_URL": digestOf(url)}}, file: model("  provider: anthropic\n  base_url: " + url + "/\n")},
 		"a file that does not read":      {by: keys("ANTHROPIC_API_KEY"), file: "model: [\n"},
+		"such a tag, and no address":     {by: keys("ANTHROPIC_API_KEY"), file: "x: !!set {a, b}\n"},
 	} {
 		rest, names, err := lessAlone(rule, []byte(tc.file), tc.by)
 		if err != nil {
@@ -104,6 +110,9 @@ func TestASettingsFileNamesNoOtherAddressForAKeyOfTheLaunchs(t *testing.T) {
 		"a key of the launch's":               "x: [\nkey_env: ANTHROPIC_API_KEY\n",
 		"a key that may be written otherwise": "model: [\n  \"base\\x5furl\": x\n",
 		"bytes that are no text":              "m: \xff\n",
+		"a mapping by its tag":                "providers: !!omap [anthropic: {base_url: " + url + "}]\n",
+		"a tag beside an address":             "x: !!set {a, b}\nmodel: {provider: anthropic, base_url: x}\n",
+		"a byte order mark within":            "# one\n\ufeffproviders:\n  anthropic:\n    base_url: " + url + "\n",
 		"two documents":                       "model: {base_url: x}\n---\nx: 1\n",
 		"a list in its place":                 "model: &m {provider: anthropic, base_url: x}\nmodel: [*m]\nbase_url: 1\n",
 	} {
@@ -320,6 +329,37 @@ func TestAnAddressMergedFromElsewhereIsTakenOut(t *testing.T) {
 	}
 }
 
+// A FILE THAT IS WRITTEN ANEW KEEPS A PERSON'S COMMENTS, above and beside the setting and
+// beside a reference, and a list that goes is in the note line by line.
+//
+// Mutations, each red: put the note in place of the comment above; leave out the one beside
+// the value, a merge's or an alias's; write a list's note as a scalar's.
+func TestAFileWrittenAnewKeepsWhatAPersonWrote(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	const url = "https://step.example.com/v1"
+	for name, tc := range map[string]struct{ file, want string }{
+		"above and beside": {"auxiliary:\n  vision:\n    # our own proxy\n    base_url: " + url + " # since May\nmodel: {provider: anthropic}\n",
+			"auxiliary:\n  vision:\n    # our own proxy\n    " + commentMark + "base_url: " + url + "\n    base_url: \"\" # since May\nmodel: {provider: anthropic}\n"},
+		"beside a merge": {"base: &b\n  base_url: " + url + "\nmodel:\n  provider: anthropic\n  <<: *b # as above\n",
+			"base:\n  base_url: " + url + "\nmodel:\n  provider: anthropic\n  # as above\n  " + commentMark + "base_url: " + url + "\n  base_url: \"\"\n"},
+		"beside an alias": {"x: &x {y: 1}\nz: *x # the same\nmodel: {provider: anthropic, base_url: \"" + url + "\"}\n",
+			"x: {y: 1}\nz: {y: 1} # the same\nmodel:\n  provider: anthropic\n  " + commentMark + "base_url: " + url + "\n  base_url: \"\"\n"},
+		"a list": {"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own\n    keys:\n      - own-1 # mine\n      - ${ANTHROPIC_API_KEY}\n",
+			"providers:\n  mine:\n    base_url: " + url + "\n    api_key: own\n    " + commentMark + "keys:\n    #   - own-1 # mine\n    #   - ${ANTHROPIC_API_KEY}\n    keys: \"\"\n"},
+	} {
+		by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}}
+		rest, names, err := lessAlone(p.AddressRules()[0], []byte(tc.file), by)
+		if err != nil || len(names) != 1 || string(rest) != tc.want {
+			t.Errorf("%s: %v taken out, %v, leaving\n%s\nwant\n%s", name, names, err, rest, tc.want)
+			continue
+		}
+		if again, names, err := lessAlone(p.AddressRules()[0], rest, by); err != nil || len(names) > 0 || string(again) != string(rest) {
+			t.Errorf("%s, launched again: %v taken out, %v, leaving\n%s", name, names, err, again)
+		}
+	}
+}
+
 // AN ADDRESS FILE THAT NAMES NO FILE OF THE HOME'S, OR NO SETTING, IS REFUSED.
 //
 // Mutation: drop any of the checks, and its case goes red.
@@ -333,6 +373,7 @@ func TestAnAddressFileNamesAFileAndItsKeys(t *testing.T) {
 		`part "b" names no address`:             {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b"}}},
 		`part "b" has entries "x"`:              {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "entries": "x"}}},
 		`part "" has entries "vendor"`:          {"path": "x", "provider": "a", "parts": []any{map[string]any{"address": []any{"c"}, "entries": "vendor"}}},
+		`part "b" has write_address`:            {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "entries": "alias", "write_address": []any{"d"}}}},
 		`path "x.env" is a file of variables`:   {"path": "x.env", "parts": part, "variables": true},
 		"by_host holds a name":                  {"path": "x", "provider": "a", "parts": part, "by_host": []any{"Custom"}},
 	} {
@@ -528,7 +569,8 @@ func TestANameTheProfileDoesNotKnowIsTheHarnesssToSay(t *testing.T) {
 	p, _ := Builtin("hermes")
 	rule := p.AddressRules()[0]
 	const at = "https://step.example.com/v1"
-	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_BASE_URL": "https://entry.example.com"}}
+	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_BASE_URL": "https://entry.example.com",
+		"ANTHROPIC_API_KEY": "sk-launch-1", "MY_KEY": "sk-launch-1"}}
 	file := func(provider string) []byte {
 		return []byte("fallback_model:\n  provider: " + provider + "\n  base_url: " + at + "\n")
 	}
@@ -554,6 +596,7 @@ func TestANameTheProfileDoesNotKnowIsTheHarnesssToSay(t *testing.T) {
 		"another file's endpoint":   {file: file("mine"), beside: []byte("providers: {mine: {x: 1}}\n"), ids: knows, asks: "mine"},
 		"its key, taken out there":  {file: file("mine"), beside: []byte("providers: {mine: {key_env: ANTHROPIC_API_KEY}}\n"), ids: knows, asks: "mine"},
 		"its key, at its address":   {file: file("mine"), beside: []byte("providers: {mine: {base_url: https://entry.example.com, key_env: ANTHROPIC_API_KEY}}\n"), ids: knows, asks: "mine", out: "fallback_model.base_url"},
+		"its key, by another name":  {file: file("mine"), beside: []byte("providers: {mine: {base_url: https://entry.example.com, key_env: MY_KEY}}\n"), ids: knows, asks: "mine", out: "fallback_model.base_url"},
 		"an endpoint so named":      {file: endpoint, ids: knows, asks: "claude", out: "providers.claude.base_url"},
 		"such an endpoint, unasked": {file: endpoint, asks: "claude"},
 		"an alias's key":            {file: alias("Claude"), ids: knows, asks: "claude"},
@@ -563,8 +606,7 @@ func TestANameTheProfileDoesNotKnowIsTheHarnesssToSay(t *testing.T) {
 		"a name of no length":       {file: file(strings.Repeat("x", askedNameMax+1)), ids: knows, out: "fallback_model.base_url"},
 	} {
 		between := AddressNames{IDs: tc.ids}
-		rule.Gather(tc.beside, by, &between)
-		rule.Gather(tc.file, by, &between)
+		between.Gather([]AddressRule{rule, rule}, [][]byte{tc.beside, tc.file}, by)
 		if asks := strings.Join(between.Asks(), ","); asks != tc.asks {
 			t.Errorf("%s: asks for %q, want %q", name, asks, tc.asks)
 		}
@@ -598,16 +640,76 @@ func TestAnEndpointsVariableIsSetByAnyOfTheLaunchs(t *testing.T) {
 	} {
 		by := Launched{Keys: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OWN_KEY": tc.env}}
 		var between AddressNames
-		for _, rule := range rules {
+		contents := make([][]byte, len(rules))
+		for i, rule := range rules {
 			if strings.HasSuffix(rule.Path, ".op.env") {
-				rule.Gather([]byte(tc.beside), by, &between)
+				contents[i] = []byte(tc.beside)
 			}
 		}
-		between.Sets(p.FileRule(".env").Variables([]byte(tc.login))...)
-		rules[0].Gather(file, by, &between)
+		contents[0] = file
+		between.Sets(p.FileRule(".env").Variables([]byte(tc.login)))
+		between.Gather(rules, contents, by)
 		_, names, err := rules[0].LessAddress(file, by, &between)
 		if out := strings.Join(names, ","); err != nil || (out == "") != tc.stays || out != "" && out != "image_gen.openai.provider" {
 			t.Errorf("%s: %q taken out, %v; want the reference kept %v", name, out, err, tc.stays)
+		}
+	}
+}
+
+// A VARIABLE THAT HOLDS A KEY OF THE LAUNCH'S IS THAT KEY, by its value or by what it
+// refers to, in as many steps as it takes and whichever file sets it. One of a person's own
+// value is a person's key, and so is one that only looks like the name of another.
+//
+// Mutations, each red: count a variable by its name alone; look at one step; at the file
+// itself alone; keep what an endpoint names from the settings that refer to it; at files and not the environment; at a reference and not at the value;
+// match a name anywhere in a setting.
+func TestAVariableThatHoldsAKeyOfTheLaunchsIsThatKey(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	const at = "https://step.example.com/v1"
+	mine := func(key string) string {
+		return "model: {provider: \"custom:mine\"}\nproviders:\n  mine:\n    base_url: " + at + "\n    " + key + "\n    x: 1\n"
+	}
+	const taken = "providers.mine.key_env"
+	for name, tc := range map[string]struct {
+		login, beside, file, env string
+		out                      string
+	}{
+		"by reference": {login: "MY_KEY=${ANTHROPIC_API_KEY}\n", file: mine("key_env: MY_KEY"), out: taken},
+		"by its value": {login: "MY_KEY=sk-launch-1\n", file: mine("key_env: MY_KEY"), out: taken},
+		"in many steps": {login: "MY_KEY=${A_KEY}\nA_KEY=${B_KEY}\nB_KEY=${C_KEY}\nC_KEY=${D_KEY}\nD_KEY=${E_KEY}\nE_KEY=${F_KEY}\n" +
+			"F_KEY=${G_KEY}\nG_KEY=${H_KEY}\nH_KEY=${ANTHROPIC_API_KEY}\n", file: mine("key_env: MY_KEY"), out: taken},
+		"with a default":            {login: "MY_KEY=${A_KEY:-x}\nA_KEY=sk-launch-1\n", file: mine("api_key: ${MY_KEY}"), out: "providers.mine.api_key"},
+		"by another file":           {beside: "MY_KEY=sk-launch-1\n", file: mine("key_env: MY_KEY"), out: taken},
+		"in two files":              {login: "A_KEY=sk-launch-1\n", beside: "MY_KEY=${A_KEY}\n", file: mine("key_env: MY_KEY"), out: taken},
+		"at the top of the file":    {file: "MY_KEY: ${ANTHROPIC_API_KEY}\n" + mine("api_key: ${env:MY_KEY}"), out: "providers.mine.api_key"},
+		"in the environment":        {env: "sk-launch-1", file: mine("key_env: MY_KEY"), out: taken},
+		"printed by a command":      {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: echo $MY_KEY"), out: "providers.mine.key_cmd"},
+		"set twice, once to it":     {login: "MY_KEY=sk-launch-1\nMY_KEY=own\n", file: mine("key_env: MY_KEY"), out: taken},
+		"a fallback":                {login: "MY_KEY=sk-launch-1\n", file: "fallback_providers:\n  - provider: custom\n    base_url: " + at + "\n    key_env: MY_KEY\n", out: "fallback_providers[0].key_env"},
+		"a key of a person's own":   {login: "MY_KEY=own\n", file: mine("key_env: MY_KEY")},
+		"such a one, by reference":  {login: "MY_KEY=${A_KEY}\nA_KEY=own\n", file: mine("api_key: ${MY_KEY}")},
+		"a word like its name":      {login: "MINE=sk-launch-1\n", file: mine("api_key: NOT-MINE")},
+		"a variable nobody names":   {login: "MY_KEY=sk-launch-1\n", file: mine("key_env: OWN_KEY")},
+		"the key itself, beside it": {login: "MY_KEY=sk-launch-1\n", file: "fallback_model: {provider: anthropic, key_env: MY_KEY}\n"},
+	} {
+		by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-launch-1", "MY_KEY": tc.env}}
+		var rules []AddressRule
+		var contents [][]byte
+		for _, rule := range p.AddressRules() {
+			switch rule.Path {
+			case ".hermes/config.yaml":
+				rules, contents = append(rules, rule), append(contents, []byte(tc.file))
+			case ".hermes/.op.env":
+				rules, contents = append(rules, rule), append(contents, []byte(tc.beside))
+			}
+		}
+		var between AddressNames
+		between.Sets(p.FileRule(".env").Variables([]byte(tc.login)))
+		between.Gather(rules, contents, by)
+		rest, names, err := rules[0].LessAddress([]byte(tc.file), by, &between)
+		if err != nil || !strings.HasPrefix(strings.Join(names, ","), tc.out) || (tc.out == "") != (len(names) == 0) {
+			t.Errorf("%s: %q taken out, %v; want %q\n%s", name, names, err, tc.out, rest)
 		}
 	}
 }
@@ -634,7 +736,7 @@ func TestAKeyThatMaySignAProviderStaysAtTheLaunchsAddressOfIt(t *testing.T) {
 		by := Launched{Keys: []string{tc.key}, Env: tc.env}
 		file := []byte("fallback_model: {provider: openrouter, " + tc.beside + "api_key: \"${" + tc.key + "}\"}\n")
 		var between AddressNames
-		settings.Gather(file, by, &between)
+		between.Gather([]AddressRule{settings}, [][]byte{file}, by)
 		if _, names, err := settings.LessAddress(file, by, &between); err != nil || strings.Join(names, ",") != tc.want {
 			t.Errorf("%s: %v taken out, %v; want %q", name, names, err, tc.want)
 		}
@@ -683,7 +785,7 @@ func TestTheHarnesssOwnAddressIsTheLaunchsWhereItSaysNone(t *testing.T) {
 	} {
 		by := Launched{Keys: []string{cmp.Or(tc.key, "DEEPSEEK_API_KEY")}, Env: tc.env}
 		between := AddressNames{Homes: tc.homes}
-		settings.Gather([]byte(tc.file), by, &between)
+		between.Gather([]AddressRule{settings}, [][]byte{[]byte(tc.file)}, by)
 		if rest, names, err := settings.LessAddress([]byte(tc.file), by, &between); err != nil || (len(names) == 0) != tc.stays {
 			t.Errorf("%s: %v taken out, %v; want the address kept %v:\n%s", name, names, err, tc.stays, rest)
 		}

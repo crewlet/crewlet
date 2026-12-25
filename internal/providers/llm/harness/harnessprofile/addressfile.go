@@ -24,8 +24,7 @@ type AddressFile struct {
 	Path string `yaml:"path"`
 
 	// Provider is the setting that names the provider a mapping's calls go to, and
-	// KeyCommand each whose command prints an endpoint's key. WHAT A SCRIPT PRINTS its
-	// command doesn't say: one that names no key of the launch's counts as a person's own.
+	// KeyCommand each whose command prints an endpoint's key, which counts as its own.
 	// KeyVariable is each setting of a [AddressPart]'s Key that holds a variable's name.
 	Provider    string   `yaml:"provider,omitempty"`
 	KeyCommand  []string `yaml:"key_command,omitempty"`
@@ -63,6 +62,11 @@ type AddressPart struct {
 	// the name of its variable: ONLY ONE EVERY RELEASE READS THERE. An alias's is none
 	// that keeps an address: where its variable is unset, the host's key goes.
 	Key []string `yaml:"key,omitempty"`
+
+	// WriteAddress is each provider, or each vendor for a part whose entries are, whose
+	// entries there get the launch's address written in where they have none
+	// ([AddressRule.Settle]). ONLY WHERE EVERY RELEASE IS KNOWN TO USE ONE WRITTEN THERE.
+	WriteAddress []string `yaml:"write_address,omitempty"`
 
 	// AsTop says that the harness reads the part's own settings and the top's as one.
 	AsTop bool `yaml:"as_top,omitempty"`
@@ -111,16 +115,52 @@ type Launched struct {
 	// Values is what a login's file sets a key to ([FileRule.KeyValues]). Env has those
 	// of the environment's.
 	Values map[string]string
+
+	// also is each other variable whose value is or names one of Keys, with which
+	// ([AddressRule.knowing]).
+	also map[string][]string
 }
 
 // keysIn is each key text names, BY ITS VARIABLE OR BY ITS VALUE: a setup step may have
-// written either.
+// written either. Another variable that holds one counts where text refers to it.
 func (l Launched) keysIn(text string) []string {
 	return slices.DeleteFunc(slices.Clone(l.Keys), func(key string) bool {
-		return !slices.ContainsFunc([]string{key, l.Env[key], l.Values[key]}, func(word string) bool {
+		if slices.ContainsFunc([]string{key, l.Env[key], l.Values[key]}, func(word string) bool {
 			return word != "" && containsWord(text, word)
+		}) {
+			return false
+		}
+		return !slices.ContainsFunc(referred().FindAllStringSubmatch(text, -1), func(ref []string) bool {
+			return slices.Contains(l.also[ref[1]+ref[2]], key)
 		})
 	})
+}
+
+// knowing is by, knowing each variable that holds a key of by's: one of the run's
+// environment, by its value, or of the launch's files, IN AS MANY STEPS AS IT TAKES. A key
+// a route is signed in by stands for itself alone, two of one value too.
+func (r AddressRule) knowing(by Launched, between *AddressNames) Launched {
+	by.also = map[string][]string{}
+	learn := func(name, value string) bool {
+		if slices.Contains(by.Keys, name) && len(r.routesOf(name)) > 0 {
+			return false
+		}
+		keys := slices.DeleteFunc(by.keysIn(value), func(key string) bool { return slices.Contains(by.also[name], key) })
+		by.also[name] = append(by.also[name], keys...)
+		return len(keys) > 0
+	}
+	for name, value := range by.Env {
+		learn(name, value)
+	}
+	for more := true; more; {
+		more = false
+		for name, values := range between.sets {
+			for _, value := range values {
+				more = learn(name, value) || more
+			}
+		}
+	}
+	return by
 }
 
 // AddressRules is the rule of each of the profile's AddressFiles, in their order.
@@ -155,7 +195,7 @@ func (r SignInRoute) takes(keys []string) bool {
 // LessAddress is content, a copy of the file, with each address commented out where a key
 // by brings may sign the calls to it and by does not name it for that key; names is theirs,
 // sorted, and content itself and none otherwise. between is what the launch's files name
-// between them ([AddressRule.Gather]).
+// between them ([AddressNames.Gather]).
 //
 // A KEY OF THE LAUNCH'S STAYS NAMED ONLY WHERE ITS CALLS ARE KNOWN TO GO TO THE LAUNCH'S
 // OWN ADDRESS ([AddressRule.goesHome]), in whichever mapping of the file it is. An address
@@ -165,6 +205,7 @@ func (r SignInRoute) takes(keys []string) bool {
 // (the only one, a flow mapping, an anchor's) the file is written anew, the setting empty
 // and what it was in a comment.
 func (r AddressRule) LessAddress(content []byte, by Launched, between *AddressNames) (rest []byte, names []string, err error) {
+	by = r.knowing(by, between)
 	if r.dotenv() {
 		return r.lessVariables(content, by, between)
 	}
@@ -324,7 +365,7 @@ func (r AddressRule) lendsKey(p *addressPlace, name string, by Launched, between
 	}
 	return slices.ContainsFunc(between.declared[endpointName(name)], func(at *addressPlace) bool {
 		return !slices.ContainsFunc(at.own, func(variable string) bool {
-			return variable == "" || by.Env[variable] != "" || between.sets[variable]
+			return variable == "" || by.Env[variable] != "" || len(between.sets[variable]) > 0
 		})
 	})
 }
@@ -350,6 +391,9 @@ func (r AddressRule) keeps(address string, p *addressPlace, signed []string, own
 		return every(providers, func(name string) bool {
 			return !r.goesByHost(name) && !r.isProvider(name, between) || r.keepsBeside(address, name, atHost, by, between)
 		})
+	}
+	if p.entries == EntriesVendor && len(p.signed) > 0 {
+		atHost = true // Its vendor's key signs its calls, whichever the host is named for.
 	}
 	if p.entries.byHost() {
 		providers = nil
@@ -506,6 +550,11 @@ func (l Launched) places(route SignInRoute) bool {
 // refs finds a text that is a reference to a variable, ${VAR} or ${env:VAR}, and no more.
 var refs = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\s*\$\{\s*(?:env:)?\s*(\w+)\s*\}\s*$`) })
 
+// referred finds each variable text refers to: ${NAME}, ${env:NAME}, ${NAME:-default}, $NAME.
+var referred = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`\$(?:\{\s*(?:env:)?\s*(\w+)\s*(?:\}|:-)|(\w+))`)
+})
+
 // plain finds the host of an address that is no more than scheme://host[:port]/path.
 var plain = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9+.-]*://)?([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]*)?(?:/[A-Za-z0-9._~/-]*)?$`)
@@ -566,6 +615,10 @@ func (p *Profile) addressFileFaults(add func(format string, args ...any)) {
 			if !part.Entries.Valid() || part.Entries != "" && (part.Part == "" || part.AsTop) {
 				add("address_files[%d] part %q has entries %q: set endpoint, vendor or alias, on a part of its own, or leave it out",
 					i, part.Part, part.Entries)
+			}
+			if len(part.WriteAddress) > 0 && (part.Part == "" || part.AsTop || part.Entries.byHost()) {
+				add("address_files[%d] part %q has write_address: set it on a part of its own whose entries name their "+
+					"provider or are a vendor's", i, part.Part)
 			}
 		}
 	}

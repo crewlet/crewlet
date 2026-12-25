@@ -1405,6 +1405,11 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// is the entry's sign-in's.
 		req.given.SignInID = NoSignIn
 	}
+	if err = nameProvider(ctx, req, box); err != nil {
+		opening.unfit = true
+		opening.fail(ctx, err)
+		return LaunchResult{}, err
+	}
 	var read *BoxFacts
 	if !reused && req.ReadBox {
 		read = readFresh(ctx, box)

@@ -82,32 +82,33 @@ type AddressNames struct {
 	declared map[string][]*addressPlace // by its name, each endpoint so named
 	naming   map[string][]*addressPlace // and each mapping that is it or names it
 	asks     map[string]bool
-	sets     map[string]bool // Each variable a file sets.
+	sets     map[string][]string // each variable a file sets, to what
 }
 
-// Sets has between know that the launch's files set the variables of doc.
-func (n *AddressNames) Sets(variables ...string) {
+// Sets has n know what a file of the launch's sets each of variables to.
+func (n *AddressNames) Sets(variables map[string][]string) {
 	if n.sets == nil {
-		n.sets = map[string]bool{}
+		n.sets = map[string][]string{}
 	}
-	for _, name := range variables {
-		n.sets[name] = true
+	for name, values := range variables {
+		n.sets[name] = append(n.sets[name], values...)
 	}
 }
 
-// variablesOf is the name of each variable content, a file of variables, sets to a value.
-func variablesOf(content []byte) []string {
+// variablesOf is each variable content, a file of variables, sets to a value, with each
+// value a line of it does.
+func variablesOf(content []byte) map[string][]string {
 	lines, err := linesOf(content)
 	if err != nil {
 		return nil
 	}
-	var names []string
+	variables := map[string][]string{}
 	for _, line := range lines {
-		if line.set && line.valueText() != "" {
-			names = append(names, line.name)
+		if value := line.valueText(); line.set && value != "" {
+			variables[line.name] = append(variables[line.name], value)
 		}
 	}
-	return names
+	return variables
 }
 
 // names reports whether address is where the launch's sign-in says route's calls go: one by
@@ -156,22 +157,35 @@ func originOf(address string) (string, bool) {
 	return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port), true
 }
 
-// Gather adds what content, a copy of the file, names to between. One that does not read
-// adds nothing: [AddressRule.LessAddress] answers for it.
-func (r AddressRule) Gather(content []byte, by Launched, between *AddressNames) {
-	if r.dotenv() {
-		between.Sets(variablesOf(content)...)
-		return
-	}
-	doc, err := decodeYAML(content)
-	if err != nil {
-		return
-	}
-	for name, value := range doc {
-		if r.Variables && textOf(value) != "" {
-			between.Sets(name)
+// Gather adds what contents name to n, each a copy of the file of the rule beside it in
+// rules. One that does not read adds nothing: [AddressRule.LessAddress] answers for it.
+// EVERY FILE'S VARIABLES FIRST, since one may hold a key that a mapping of another names.
+func (n *AddressNames) Gather(rules []AddressRule, contents [][]byte, by Launched) {
+	docs := make([]map[string]any, len(rules))
+	for i, r := range rules {
+		if r.dotenv() {
+			n.Sets(variablesOf(contents[i]))
+			continue
+		}
+		doc, err := decodeYAML(contents[i])
+		if err != nil {
+			continue
+		}
+		docs[i] = doc
+		for name, value := range doc {
+			if text := textOf(value); r.Variables && text != "" {
+				n.Sets(map[string][]string{name: {text}})
+			}
 		}
 	}
+	for i, r := range rules {
+		if docs[i] != nil {
+			r.gather(docs[i], r.knowing(by, n), n)
+		}
+	}
+}
+
+func (r AddressRule) gather(doc map[string]any, by Launched, between *AddressNames) {
 	if between.asks == nil {
 		between.declared, between.naming, between.asks = map[string][]*addressPlace{}, map[string][]*addressPlace{}, map[string]bool{}
 	}
@@ -415,7 +429,11 @@ func (w *addressWalk) read(p *addressPlace, path []any, text string, own bool) {
 	}
 	name := path[len(path)-1].(string)
 	isOwn := own && slices.Contains(w.part.Key, name) && p.entries != EntriesAlias
-	keys := slices.DeleteFunc(w.by.keysIn(text), func(key string) bool { return !w.routed(key) })
+	named := text
+	if slices.Contains(w.file.KeyVariable, name) {
+		named = "${" + strings.TrimSpace(text) + "} " + text
+	}
+	keys := slices.DeleteFunc(w.by.keysIn(named), func(key string) bool { return !w.routed(key) })
 	if (p.elsewhere || len(p.path) == 0) && !slices.Contains(w.file.keyNames(), name) {
 		keys = nil
 	}

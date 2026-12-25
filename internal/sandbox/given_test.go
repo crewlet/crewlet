@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
+
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 // givenOf is what a box is given with token in each credential position: its
@@ -243,5 +246,65 @@ func TestALaunchStoppedBeforeItsBoxMakesNone(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// THE RUN IS TOLD ITS PROVIDER where the launch brings its key and address and nobody names
+// one: by the job's environment, never the launch's settings.
+//
+// Mutations, each red: leave the step out; write into what the seat was given; look at no
+// file; name it over a provider or an address of a person's own; comment auto out beside one.
+func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	for name, tc := range map[string]struct{ named, file, env, want string }{
+		"by nobody":                 {want: "openrouter"},
+		"by a person":               {named: "xai", want: "xai"},
+		"by nobody, a model's name": {file: "model: {default: m}\n", want: "openrouter"},
+		"by nobody, auto":           {file: "model:\n  provider: auto\n  default: m\n", want: "openrouter"},
+		"by a person, in a file":    {file: "model:\n  provider: deepseek\n  default: m\n"},
+		"by a person, in .env":      {env: "HERMES_INFERENCE_PROVIDER=xai\n"},
+		"by nobody, auto in .env":   {env: "HERMES_INFERENCE_PROVIDER=auto\n", want: "openrouter"},
+		"their own address, auto":   {file: "model:\n  provider: auto\n  default: m\n  base_url: https://own.example.com\n  api_key: own\n"},
+		"an address of their own":   {file: "model: {default: m, base_url: 'https://own.example.com', api_key: own}\n"},
+	} {
+		rig := newCoordRig(t)
+		given := map[string]string{"OPENROUTER_API_KEY": "key-1", "OPENROUTER_BASE_URL": "https://entry.example.com/v1"}
+		if tc.named != "" {
+			given["HERMES_INFERENCE_PROVIDER"] = tc.named
+		}
+		had := maps.Clone(given)
+		req := launchReq("t1")
+		setup := Given{Env: given}
+		if tc.file != "" {
+			setup.Setup = []SetupStep{{Name: "settings", Files: map[string]string{".hermes/config.yaml": tc.file}}}
+		}
+		if tc.env != "" {
+			setup.Setup = append(setup.Setup, SetupStep{Name: "variables", Files: map[string]string{envRel: tc.env}})
+		}
+		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+		req.Spec.AddressFiles, req.Spec.Naming, req.Given = profile.AddressRules(), profile.Naming(), gives(setup)
+		if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); err != nil {
+			t.Fatalf("%s: Launch: %v", name, err)
+		}
+		started := rig.runner.Started()
+		if len(started) != 1 || started[0].Env["HERMES_INFERENCE_PROVIDER"] != tc.want {
+			t.Errorf("named %s: the job started as %+v, want its provider %q", name, started, tc.want)
+		}
+		if strings.Contains(tc.file, "provider: auto") {
+			got, err := rig.provider.Box("box-1").ReadFile(t.Context(), ".hermes/config.yaml")
+			if out := strings.Contains(string(got), "entry's address: provider: auto"); err != nil || out != (tc.want != "") || !out && string(got) != tc.file {
+				t.Errorf("named %s: the settings hold\n%s (%v)\nwant auto commented out only where the launch names one", name, got, err)
+			}
+		}
+		if tc.env != "" {
+			got, err := rig.provider.Box("box-1").ReadFile(t.Context(), envRel)
+			if out := strings.HasPrefix(string(got), "# Commented out by Crewlet"); err != nil || out != (tc.want != "") {
+				t.Errorf("named %s: the variables hold\n%s (%v)\nwant auto commented out only where the launch names one", name, got, err)
+			}
+		}
+		if !maps.Equal(given, had) {
+			t.Errorf("named %s: the seat's own settings hold %v", name, given)
+		}
 	}
 }

@@ -173,6 +173,10 @@ type Spec struct {
 	// name a sign-in's address ([Coordinator.settleAddresses]), looked at in order.
 	AddressFiles []harnessprofile.AddressRule
 
+	// Naming is how a launch names Harness's provider where nobody does
+	// ([nameProvider]).
+	Naming harnessprofile.ProviderNaming
+
 	// Secrets is every value the launch hands the box from a credential
 	// position ([HandedSecrets.Values]). A container box's home cache
 	// ([Local.CreateProvisioned]) caches no step that writes one into a file,

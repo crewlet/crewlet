@@ -30,11 +30,42 @@ func decodeYAML(content []byte) (map[string]any, error) {
 	if root == nil {
 		return map[string]any{}, nil
 	}
+	if err := readAlike(content); err != nil {
+		return nil, err
+	}
 	doc, ok := textKeyed(root).(map[string]any)
 	if !ok {
 		return nil, errors.New("it holds no mapping")
 	}
 	return doc, nil
+}
+
+// readAlike refuses what a harness's parser reads and this one reads as something else: a
+// byte order mark past the start, part of the name after it here and passed over there, and
+// a tag that makes a mapping there of what is a list here.
+func readAlike(content []byte) error {
+	mark := []byte("\ufeff")
+	if bytes.Contains(bytes.TrimPrefix(content, mark), mark) {
+		return errors.New("it holds a byte order mark past its start")
+	}
+	var root yaml.Node
+	if err := yaml.Unmarshal(content, &root); err != nil {
+		return err
+	}
+	return tagsAlike(&root)
+}
+
+func tagsAlike(node *yaml.Node) error {
+	switch tag := node.ShortTag(); tag {
+	case "!!omap", "!!pairs", "!!set":
+		return fmt.Errorf("line %d holds the tag %s, which YAML's readers take for different things", node.Line, tag)
+	}
+	for _, child := range node.Content {
+		if err := tagsAlike(child); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func textKeyed(value any) any {
@@ -166,9 +197,13 @@ func settingsEmptied(content []byte, paths [][]any) ([]byte, error) {
 			return nil, fmt.Errorf("%s is set in a way that cannot be put right", pathText(path))
 		}
 		in = bodyOf(in)
-		in.Style &^= yaml.FlowStyle // Which holds no comment.
-		in.Content[at].HeadComment = commentMark + name + ": " + strings.Join(strings.Fields(in.Content[at+1].Value), " ")
-		in.Content[at+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yaml.DoubleQuotedStyle}
+		unflowed(in)
+		note, noteErr := noteOf(name, in.Content[at+1])
+		if noteErr != nil {
+			return nil, noteErr
+		}
+		in.Content[at].HeadComment = commentsOf(in.Content[at].HeadComment, note) // A PERSON'S OWN WORDS STAY.
+		in.Content[at+1] = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Style: yaml.DoubleQuotedStyle, LineComment: in.Content[at+1].LineComment}
 		dropValue(doc, path)
 	}
 	var out bytes.Buffer
@@ -189,14 +224,44 @@ func settingsEmptied(content []byte, paths [][]any) ([]byte, error) {
 	return nil, errors.Join(errors.New("it could not be taken out of the file and all else left as it is"), err)
 }
 
+// noteOf is the comment that says what the setting name was, a list's or a mapping's text
+// line by line.
+func noteOf(name string, value *yaml.Node) (string, error) {
+	if value.Kind == yaml.ScalarNode {
+		return commentMark + name + ": " + strings.Join(strings.Fields(value.Value), " "), nil
+	}
+	var text bytes.Buffer
+	enc := yaml.NewEncoder(&text)
+	enc.SetIndent(2)
+	if err := enc.Encode(map[string]*yaml.Node{name: value}); err != nil {
+		return "", err
+	}
+	return commentMark + strings.ReplaceAll(strings.TrimSpace(text.String()), "\n", "\n# "), nil
+}
+
+// unflowed makes node, a mapping or a list in one line, one of lines, since such a line
+// holds no comment within it. The one beside it goes above what is now its first.
+func unflowed(node *yaml.Node) {
+	if node.Style&yaml.FlowStyle == 0 {
+		return
+	}
+	node.Style &^= yaml.FlowStyle
+	if len(node.Content) > 0 {
+		node.Content[0].HeadComment = commentsOf(node.LineComment, node.Content[0].HeadComment)
+		node.LineComment = ""
+	}
+}
+
 // writtenOut is a copy of node with no reference in it: each alias and each merge is what
-// it refers to.
+// it refers to, with the comments beside the reference.
 func writtenOut(node *yaml.Node) *yaml.Node {
+	ref := node
 	if node.Kind == yaml.AliasNode {
 		node = node.Alias
 	}
 	out := *node
 	out.Anchor, out.Content = "", nil
+	out.HeadComment, out.LineComment, out.FootComment = ref.HeadComment, ref.LineComment, ref.FootComment
 	if node.Kind != yaml.MappingNode {
 		for _, child := range node.Content {
 			out.Content = append(out.Content, writtenOut(child))
@@ -204,8 +269,12 @@ func writtenOut(node *yaml.Node) *yaml.Node {
 		return &out
 	}
 	var merged []*yaml.Node
+	var beside []string
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key, value := node.Content[i], writtenOut(node.Content[i+1])
+		if key.ShortTag() == "!!merge" {
+			beside = append(beside, key.HeadComment, key.LineComment, value.HeadComment, value.LineComment, key.FootComment)
+		}
 		switch {
 		case key.ShortTag() != "!!merge":
 			out.Content = append(out.Content, writtenOut(key), value)
@@ -218,11 +287,19 @@ func writtenOut(node *yaml.Node) *yaml.Node {
 	for _, from := range merged {
 		for i := 0; i+1 < len(from.Content); i += 2 {
 			if keyIndex(&out, keyName(from.Content[i])) < 0 {
-				out.Content = append(out.Content, from.Content[i], from.Content[i+1])
+				key := from.Content[i]
+				key.HeadComment = commentsOf(append(beside, key.HeadComment)...)
+				out.Content, beside = append(out.Content, key, from.Content[i+1]), nil
 			}
 		}
 	}
+	out.FootComment = commentsOf(append(beside, out.FootComment)...)
 	return &out
+}
+
+// commentsOf is comments as one, each on lines of its own.
+func commentsOf(comments ...string) string {
+	return strings.Join(slices.DeleteFunc(comments, func(comment string) bool { return comment == "" }), "\n")
 }
 
 // keyAt is the key node that sets path in root, nil where a reference is on the way or

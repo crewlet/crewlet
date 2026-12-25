@@ -840,9 +840,10 @@ roles:
 // A LAUNCH SAYS WHICH VARIABLES ITS ENTRY BRINGS, and hands the rule of every file
 // its harness keeps a login in: by the two the box holds the entry's key to the
 // address it is for. A variable the agent sets is the agent's, one the entry sets
-// too among it.
+// too among it. The harness's settings files go along, and how its provider is named.
 //
-// Mutations, each red: hand no names; hand the paths without their rules.
+// Mutations, each red: hand no names; hand the paths without their rules; leave the
+// settings files or the naming out.
 func TestALaunchSaysWhichVariablesItsEntryBrings(t *testing.T) {
 	t.Parallel()
 	c, seat := chainCompany(t, chainMember{key: "plan", agent: "hermes", model: "gpt-golden",
@@ -856,7 +857,11 @@ func TestALaunchSaysWhichVariablesItsEntryBrings(t *testing.T) {
 		slices.Contains(given.EntryVars, "AGENTS_OWN") {
 		t.Errorf("the entry is said to bring %v, want its key and nothing the agent sets", given.EntryVars)
 	}
-	rule, held := newExecutorRun(agent).loginPaths[".hermes/.env"]
+	run := newExecutorRun(agent)
+	if len(run.addressFiles) == 0 || run.addressFiles[0].Path != ".hermes/config.yaml" || run.naming.Variable != "HERMES_INFERENCE_PROVIDER" {
+		t.Errorf("the run goes with the settings files %+v and the naming %+v, want Hermes's", run.addressFiles, run.naming)
+	}
+	rule, held := run.loginPaths[".hermes/.env"]
 	if !held || !slices.Contains(rule.Addresses["OPENAI_API_KEY"], "OPENAI_BASE_URL") {
 		t.Errorf("the rule of the harness's .env is %+v (%v), want the address of the entry's key", rule, held)
 	}

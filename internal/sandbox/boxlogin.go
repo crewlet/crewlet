@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -221,14 +222,7 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 		}
 		addressTakenOut(ctx, log, box.ID(), rel, names)
 	}
-	by := harnessprofile.Launched{Keys: slices.Clone(req.given.EntryVars), Env: req.given.Env, Login: map[string]string{}}
-	if holds {
-		for rel := range req.Spec.LoginPaths {
-			brought := holder.LoginBrought(rel)
-			by.Keys = append(by.Keys, brought.Keys...)
-			maps.Copy(by.Login, brought.Addresses)
-		}
-	}
+	by := launchedBy(req, box)
 	rules := slices.DeleteFunc(slices.Clone(req.Spec.AddressFiles), func(rule harnessprofile.AddressRule) bool { return !rule.Concerns(by) })
 	if holds && len(rules) > 0 {
 		var err error
@@ -241,29 +235,136 @@ func (c *Coordinator) settleAddresses(ctx context.Context, req LaunchRequest, bo
 		return dropped, err
 	}
 	for _, rule := range rules {
-		names, err := rewriteIn(ctx, box, rule.Path, (*HomeFiles).WriteWithin, func(content []byte) ([]byte, []string, error) {
-			rest, out, lessErr := rule.LessAddress(content, by, between)
-			return rest, out, Because(WhySignInAddress, lessErr)
+		var settled harnessprofile.Settled
+		_, err := rewriteIn(ctx, box, rule.Path, (*HomeFiles).WriteWithin, func(content []byte) ([]byte, []string, error) {
+			var settleErr error
+			settled, settleErr = rule.Settle(content, by, between)
+			return settled.Content, nil, Because(WhySignInAddress, settleErr)
 		})
 		var outside *outsideHomeError
 		switch {
 		case errors.As(err, &outside):
 			return dropped, Because(WhySignInAddress, fmt.Errorf("sandbox: %q in box %s is a link to a file outside the "+
-				"box's home, which the engine leaves as it is, and its %s may name another address for the sign-in the "+
-				"run's launch brings than it was configured with: set that address at the entry (providers.llm: "+
-				"its env or its login's file), %s, or change the setup step so that it does not link the file: %w",
-				rule.Path, box.ID(), strings.Join(names, ", "), endpointsOwnKey, err))
+				"box's home, which the engine leaves as it is, and %s: %w", rule.Path, box.ID(), outsideNeeds(settled), err))
 		case err != nil:
 			return dropped, settingsStay(fmt.Errorf("sandbox: %q in box %s may name another address for the sign-in the run's "+
 				"launch brings, and it could not be read or put right; take %s out of it, and set the address at the "+
 				"entry (providers.llm: its env or its login's file): %w", rule.Path, box.ID(), rule.Named(), err))
 		}
-		takenOut(ctx, log, box.ID(), rule.Path, names, "settings of the harness's name another address for a "+
-			"sign-in the run's launch brings, or an endpoint whose own key the launch doesn't see, so those lines "+
-			"are commented out in the file; a run signs in only at the address that sign-in was configured with: "+
-			"set that address at the entry (providers.llm: its login's file or its env), or "+endpointsOwnKey)
+		takenOut(ctx, log, box.ID(), rule.Path, settled.TakenOut, "settings of the harness's name another address where a "+
+			"key the run's launch brings may sign the calls to it, or an endpoint whose own key the launch doesn't see, so "+
+			"those lines are commented out in the file: set that address at the entry (providers.llm: its login's file or "+
+			"its env), or "+endpointsOwnKey)
+		if len(settled.Written) > 0 {
+			log.InfoContext(ctx, "sandbox_sign_in_address_written", "sandbox_id", box.ID(), "file", rule.Path, "settings", settled.Written,
+				"detail", "settings of the harness's name a provider whose key and address the run's launch brings, and no "+
+					"address beside it, so the launch wrote its own there; one that brings none takes it back")
+		}
 	}
-	return dropped, nil
+	return dropped, takeBackWritten(ctx, req, box, by)
+}
+
+// outsideNeeds is what settled would change in a file the engine leaves as it is, and what
+// a person does there instead.
+func outsideNeeds(settled harnessprofile.Settled) string {
+	var needs []string
+	if len(settled.TakenOut) > 0 {
+		needs = append(needs, fmt.Sprintf("its %s may name another address for the sign-in the run's launch brings than it "+
+			"was configured with: set that address at the entry (providers.llm: its env or its login's file), %s, or "+
+			"change the setup step so that it does not link the file", strings.Join(settled.TakenOut, ", "), endpointsOwnKey))
+	}
+	if len(settled.Written) > 0 {
+		needs = append(needs, "it names a provider whose key and address the run's launch brings, and no address beside it: "+
+			"write "+strings.Join(settled.Written, ", ")+" in it")
+	}
+	if len(needs) == 0 {
+		return "it holds an address an earlier launch wrote, which this one doesn't bring: take it out"
+	}
+	return strings.Join(needs, ". And ")
+}
+
+// takeBackWritten takes each address an earlier launch wrote out of the settings this one
+// has no other business with, since the entry it stands in has no address once nothing
+// sets its variable. A file that cannot be read or changed is as its setup step left it.
+func takeBackWritten(ctx context.Context, req LaunchRequest, box Sandbox, by harnessprofile.Launched) error {
+	for _, rule := range req.Spec.AddressFiles {
+		if rule.Concerns(by) {
+			continue
+		}
+		if _, err := rewriteIn(ctx, box, rule.Path, (*HomeFiles).WriteWithin, func(content []byte) ([]byte, []string, error) {
+			rest, err := rule.LessWritten(content, by)
+			return rest, nil, err
+		}); err != nil {
+			log.WarnContext(ctx, "sandbox_sign_in_address_left", "sandbox_id", box.ID(), "file", rule.Path, "error", err.Error(),
+				"detail", "an address an earlier launch wrote into the harness's settings may still be there, and this "+
+					"launch does not bring it")
+		}
+	}
+	return ctx.Err()
+}
+
+// launchedBy is what req's launch signs its run in box with: its environment, and what the
+// login files it brought hold.
+func launchedBy(req LaunchRequest, box Sandbox) harnessprofile.Launched {
+	by := harnessprofile.Launched{Keys: slices.Clone(req.given.EntryVars), Env: req.given.Env, Login: map[string]string{}}
+	if holder, holds := Inner(box).(loginHolder); holds {
+		for rel := range req.Spec.LoginPaths {
+			brought := holder.LoginBrought(rel)
+			by.Keys = append(by.Keys, brought.Keys...)
+			maps.Copy(by.Login, brought.Addresses)
+		}
+	}
+	return by
+}
+
+// nameProvider names the run's provider in its environment where the launch brings its key
+// and its address and nobody names one ([Spec.Naming]). In the box, since a login's file may
+// bring both as well as the environment, and a person may say in it or in the harness's
+// settings where the model is called ([harnessprofile.ProviderNaming.SaidIn]).
+func nameProvider(ctx context.Context, req LaunchRequest, box Sandbox) error {
+	by := launchedBy(req, box)
+	variable, provider := req.Spec.Naming.Of(by)
+	if variable == "" {
+		return nil
+	}
+	files, err := NewHomeFiles(box, metaName)
+	if err != nil {
+		return err
+	}
+	rules := slices.Clone(req.Spec.AddressFiles)
+	for _, rel := range slices.Sorted(maps.Keys(req.Spec.LoginPaths)) {
+		if strings.HasSuffix(rel, ".env") {
+			rules = append(rules, harnessprofile.AddressRule{AddressFile: harnessprofile.AddressFile{Path: rel, Variables: true}})
+		}
+	}
+	for _, rule := range rules {
+		content, readErr := files.ReadFile(ctx, rule.Path)
+		if readErr != nil && !loops(readErr) {
+			return settingsStay(fmt.Errorf("sandbox: %q in box %s may say where the run's model is called, and it could "+
+				"not be read: %w", rule.Path, box.ID(), readErr))
+		}
+		if req.Spec.Naming.SaidIn(rule, content, by) {
+			return nil
+		}
+	}
+	for _, rule := range rules {
+		names, lessErr := rewriteIn(ctx, box, rule.Path, (*HomeFiles).WriteWithin, func(content []byte) ([]byte, []string, error) {
+			return req.Spec.Naming.LessAuto(rule, content)
+		})
+		if lessErr != nil {
+			return Because(WhySignInAddress, fmt.Errorf("sandbox: %q in box %s leaves the run's provider to the harness, where the "+
+				"launch names one, and the engine could not comment that out; take %s out of it, or name the provider "+
+				"there: %w", rule.Path, box.ID(), strings.Join(names, ", "), lessErr))
+		}
+		takenOut(ctx, log, box.ID(), rule.Path, names, "settings that leave the run's provider to the harness name "+
+			"none, and the launch names one, so those lines are commented out in the file: name a provider there to choose it "+
+			"yourself")
+	}
+	req.Spec.Env[variable] = provider
+	log.InfoContext(ctx, "sandbox_provider_named", "sandbox_id", box.ID(), "variable", variable, "provider", provider,
+		"detail", "the launch brings the key and the address of this provider, and nothing in the run's environment "+
+			"or the harness's settings names another, so the launch names it")
+	return nil
 }
 
 // settingsStay is err, of a file of the harness's settings, classed as a person's to clear
@@ -322,7 +423,7 @@ func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harne
 		if content, err = files.ReadFile(ctx, rel); err != nil {
 			return nil, fmt.Errorf("sandbox: the login file %q in box %s could not be read for what it sets: %w", rel, box.ID(), err)
 		}
-		between.Sets(logins[rel].Variables(content)...)
+		between.Sets(logins[rel].Variables(content))
 	}
 	contents := make([][]byte, len(rules))
 	for i, rule := range rules {
@@ -331,9 +432,9 @@ func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harne
 			return nil, settingsStay(fmt.Errorf("sandbox: %q in box %s may name another address for the sign-in the run's "+
 				"launch brings, and it could not be read: %w", rule.Path, box.ID(), err))
 		}
-		rule.Gather(content, by, between)
 		contents[i] = content
 	}
+	between.Gather(rules, contents, by)
 	namer, ok := runner.(ProviderNamer)
 	if !ok {
 		return between, nil
@@ -381,8 +482,8 @@ func takeOutAddresses(ctx context.Context, box Sandbox, rel string, rule harness
 }
 
 // rewriteIn writes by write what less makes of box's file at rel, read through whatever
-// links the file is kept behind ([HomeFiles]), where it names anything it took out,
-// which it answers where the write failed too.
+// links the file is kept behind ([HomeFiles]), where that differs, answering what less
+// names where the write failed too.
 func rewriteIn(ctx context.Context, box Sandbox, rel string, write func(*HomeFiles, context.Context, string, []byte) error,
 	less func([]byte) ([]byte, []string, error)) ([]string, error) {
 	files, err := NewHomeFiles(box, metaName)
@@ -397,7 +498,7 @@ func rewriteIn(ctx context.Context, box Sandbox, rel string, write func(*HomeFil
 		return nil, err
 	}
 	rest, names, err := less(content)
-	if err != nil || len(names) == 0 {
+	if err != nil || bytes.Equal(rest, content) {
 		return nil, err
 	}
 	return names, write(files, ctx, rel, rest)

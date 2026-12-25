@@ -4410,6 +4410,9 @@ type executorRun struct {
 
 	// addressFiles is the harness's own ([sandbox.Spec.AddressFiles]).
 	addressFiles []harnessprofile.AddressRule
+
+	// naming is the harness's own ([sandbox.Spec.Naming]).
+	naming harnessprofile.ProviderNaming
 }
 
 // newExecutorRun is the [executorRun] of a box run on agent, the executor-chain
@@ -4432,6 +4435,7 @@ func newExecutorRun(agent *harness.Provider) executorRun {
 		workflows: agent.Workflows(),
 	}
 	run.addressFiles = profile.AddressRules()
+	run.naming = profile.Naming()
 	run.loginPaths = map[string]harnessprofile.FileRule{}
 	for _, rel := range profile.CredentialPaths {
 		run.loginPaths[rel] = profile.FileRule(path.Base(rel))

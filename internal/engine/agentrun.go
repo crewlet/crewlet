@@ -376,6 +376,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		CredentialRules: run.fileRules(),
 		LoginPaths:      run.loginPaths,
 		AddressFiles:    run.addressFiles,
+		Naming:          run.naming,
 	})
 	// THE TURN'S NOTES, sealed for the record the launch opens: the seat a
 	// person's authority is decided on, and what the brief carries, read by

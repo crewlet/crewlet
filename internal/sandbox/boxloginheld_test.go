@@ -528,6 +528,78 @@ func TestTheHarnesssSettingsOutsideTheHomeAreLeftAsTheyAre(t *testing.T) {
 	}
 }
 
+// A FALLBACK WITH NO ADDRESS IS GIVEN THE LAUNCH'S FOR ITS KEY, in the
+// copy a run keeps of the settings too, and the log names the setting. The next launch in
+// the box takes it back where it brings none, whether it brings another key or no key at
+// all. Settings linked in from outside the home stay as they are, and the launch ends naming
+// the line to write.
+//
+// Not parallel: it captures the process-wide logger. Mutations, each red: write into the
+// first file alone; take back only for a launch with a key; or never; write through the link;
+// leave the line to write out of the error.
+func TestAFallbackIsGivenTheLaunchsAddress(t *testing.T) {
+	profile, _ := harnessprofile.Builtin("hermes")
+	const home, kept = ".hermes/config.yaml", ".crewlet/hermes-home/config.yaml"
+	const file = "fallback_model:\n  provider: openrouter\n  model: m2\n"
+	const line = `base_url: "${OPENROUTER_BASE_URL}"`
+	launch := func(env map[string]string, vars ...string) LaunchRequest {
+		req := launchReq("t1")
+		req.Spec.AddressFiles = profile.AddressRules()
+		req.given.EntryVars, req.given.Env = vars, env
+		return req
+	}
+	brings := launch(map[string]string{"OPENROUTER_API_KEY": "sk-value-1", "OPENROUTER_BASE_URL": "https://entry.example.com/v1"}, "OPENROUTER_API_KEY")
+	for name, next := range map[string]LaunchRequest{
+		"no key":      launch(nil),
+		"another key": launch(map[string]string{"XAI_API_KEY": "sk-value-2"}, "XAI_API_KEY"),
+	} {
+		logs := captureLogs(t)
+		local := newDirect(t)
+		box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+		for _, rel := range []string{home, kept} {
+			writeFile(t, filepath.Join(box.Home(), rel), file)
+		}
+		coordinator := newCoordRig(t).coordinator
+		if _, err := coordinator.settleAddresses(t.Context(), brings, box, nil, true); err != nil {
+			t.Fatalf("settleAddresses: %v", err)
+		}
+		for _, rel := range []string{home, kept} {
+			if got := readOr(t, filepath.Join(box.Home(), rel)); strings.Count(got, "\n  "+line) != 1 {
+				t.Errorf("%s holds\n%s\nwant %s in it", rel, got, line)
+			}
+		}
+		if said := logs.String(); !strings.Contains(said, "fallback_model.base_url") || strings.Contains(said, "entry.example.com") {
+			t.Errorf("the log says %s, want the setting and no address", said)
+		}
+		if _, err := coordinator.settleAddresses(t.Context(), next, box, nil, false); err != nil {
+			t.Fatalf("%s: settleAddresses: %v", name, err)
+		}
+		for _, rel := range []string{home, kept} {
+			if got := readOr(t, filepath.Join(box.Home(), rel)); got != file {
+				t.Errorf("%s after a launch that brings %s holds\n%s\nwant\n%s", rel, name, got, file)
+			}
+		}
+	}
+
+	local := newDirect(t)
+	box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+	target, link := filepath.Join(t.TempDir(), "config.yaml"), filepath.Join(box.Home(), home)
+	writeFile(t, target, file)
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), brings, box, nil, true)
+	if why, _ := WhyOf(err); why != WhySignInAddress || !strings.Contains(err.Error(), "fallback_model."+line) {
+		t.Errorf("the launch's end is classed %q: %v; want %q, naming the line to write", why, err, WhySignInAddress)
+	}
+	if got := readOr(t, target); got != file {
+		t.Errorf("the linked file holds\n%s\nwant it as it was", got)
+	}
+}
+
 // A LOGIN FILE KEPT AS A LINK HAS THE ADDRESS COMMENTED OUT WHERE THE LINK LEADS, out
 // of the home too, and stays a link: the file may be a person's own, so its line is
 // there to restore. One that cannot be put right ends the launch, naming the file, the

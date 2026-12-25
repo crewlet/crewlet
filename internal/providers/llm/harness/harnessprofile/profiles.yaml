@@ -4336,7 +4336,7 @@ hermes:
   sign_in_routes:
     - {id: openai-api, address: [OPENAI_BASE_URL], signs: [OPENAI_API_KEY]}
     - {id: openrouter, address: [OPENROUTER_BASE_URL], signs: [OPENROUTER_API_KEY], may_sign: [OPENAI_API_KEY],
-       by_host: true}
+       by_host: true, named_by_launch: true}
     - {id: custom, address: [CUSTOM_BASE_URL], may_sign: [OPENAI_API_KEY, OPENROUTER_API_KEY, OLLAMA_API_KEY],
        by_host: true}
     - {id: anthropic, address: [ANTHROPIC_BASE_URL],
@@ -4429,14 +4429,15 @@ hermes:
         - {address: [base_url, api_base]}
         - {part: model, address: [base_url, api_base], key: [api_key], as_top: true}
         - {part: model.aliases, address: [base_url], key: [api_key, key_env], entries: alias}
-        - {part: fallback_providers, address: [base_url], key: [api_key, key_env]}
-        - {part: fallback_model, address: [base_url], key: [api_key, key_env]}
-        - {part: auxiliary, address: [base_url], key: [api_key, key_env]}
+        - {part: fallback_providers, address: [base_url], key: [api_key, key_env], write_address: [openrouter]}
+        - {part: fallback_model, address: [base_url], key: [api_key, key_env], write_address: [openrouter]}
+        - {part: auxiliary, address: [base_url], key: [api_key, key_env], write_address: [openrouter]}
+        - {part: auxiliary.vision, address: [base_url], key: [api_key, key_env], write_address: [openrouter, zai]}
         - {part: delegation, address: [base_url], key: [api_key]}
         - {part: model_aliases, address: [base_url], key: [api_key, key_env], entries: alias}
         - {part: providers, address: [base_url, baseUrl, url, api], key: [api_key, apiKey, key_env], entries: endpoint}
         - {part: custom_providers, address: [base_url, baseUrl, url, api], key: [api_key, apiKey, key_env], entries: endpoint}
-        - {part: tts, address: [base_url], entries: vendor}
+        - {part: tts, address: [base_url], entries: vendor, write_address: [openai]}
         - {part: image_gen, address: [base_url], entries: vendor}
         - {part: stt, address: [base_url], entries: vendor}
       by_host: &hermes_by_host [auto, custom, "custom:", local, ollama, vllm, llamacpp, llama.cpp, llama-cpp]

@@ -222,9 +222,9 @@ func (r FileRule) KeyValues(content []byte, keys []string) (map[string]string, e
 	return values, nil
 }
 
-// Variables is the name of each variable content, a copy of a `.env` file, sets, none for
-// any other file.
-func (r FileRule) Variables(content []byte) []string {
+// Variables is each variable content, a copy of a `.env` file, sets, with what to, none
+// for any other file.
+func (r FileRule) Variables(content []byte) map[string][]string {
 	if !r.dotenv() {
 		return nil
 	}
