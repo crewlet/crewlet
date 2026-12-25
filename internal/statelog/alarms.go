@@ -2288,7 +2288,7 @@ var table = []rule{
 					spoken(r.SealedBoxFor), spoken(SealedBoxAlarm), r.SealedBoxWhy))
 			}
 			if r.SealsPutOff > 0 && r.SealsPutOffFor > SealedBoxAlarm {
-				said = append(said, fmt.Sprintf("%d box(es) past this node's kept-box budget wait to be sealed, the "+
+				said = append(said, fmt.Sprintf("%d box(es) of this node wait to be sealed to make room, the "+
 					"oldest %s's, for %s, past %s; what failed last: %s", r.SealsPutOff, r.SealsPutOffSeat,
 					spoken(r.SealsPutOffFor), spoken(SealedBoxAlarm), r.SealsPutOffWhy))
 			}

@@ -276,8 +276,8 @@ var alarmMeaning = map[Kind]string{
 		"taken, and clears when a report is taken and when the run ends, which it does after three intervals.",
 	KindSealedBoxWaits: "A conversation of an agent on this node has waited more than " + spoken(SealedBoxAlarm) +
 		" for the box its last turn left, sealed to move, because something its restore needs does not answer, the " +
-		"object store and the node that keeps the box among them. Its messages wait and the agent's other conversations go on. Or a box past the " +
-		"node's kept-box budget has waited that long to be sealed, for the same reason, and stays on the node's disk. " +
+		"object store and the node that keeps the box among them. Its messages wait and the agent's other conversations go on. Or a box that " +
+		"has to make room, past the node's kept-box budget or on a disk short of space, has waited that long to be sealed. " +
 		"It names how many of either wait, the seat of the first and what failed last, and clears when none has " +
 		"waited that long.",
 	KindSpendUnread: "A launch this node's event log keeps from the last " + spoken(SpendUnreadWindow) +

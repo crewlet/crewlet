@@ -222,7 +222,7 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.KindSealedBoxWaits,
 			statelog.Reading{SealsPutOff: 3, SealsPutOffSeat: "swe", SealsPutOffFor: 25 * time.Minute,
 				SealsPutOffWhy: "its home could not be stored"},
-			"3 box(es) past this node's kept-box budget wait to be sealed, the oldest swe's, for 25m, past 10m; " +
+			"3 box(es) of this node wait to be sealed to make room, the oldest swe's, for 25m, past 10m; " +
 				"what failed last: its home could not be stored",
 		},
 		"capped runs' counts past the readings' budget": {
