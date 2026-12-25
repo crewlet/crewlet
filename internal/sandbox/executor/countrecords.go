@@ -13,7 +13,7 @@ import (
 )
 
 // The runners counted live off their harness's own records ([recordCounted],
-// [recordsCounted]), each by the rule its collection counts the same record by:
+// [agentsRecorded]), each by the rule its collection counts the same record by:
 // read off the lines its script appends of it, or off the record itself
 // ([recordCollected]).
 
@@ -292,15 +292,14 @@ func (m *museTraceCount) Skipped(line LongLine) {
 func (m *museTraceCount) requests() int  { return m.n }
 func (m *museTraceCount) undecided() int { return m.unread }
 
-// countedRecords implements [recordsCounted]: the chat file beside the stream.
-// The stream shows the driver's usage of each request but none of a
-// compression's (measured on 0.28.4: 18 of 46 with a compression every three
-// requests); the session's records hold an api_response line for every answered
-// request, compressions included, as it is answered (measured: 31 for 31, 6
-// for 6 beside a 429 and a 500 its api_error lines record apart, 5 for 5 left
-// by a kill -9). So the count is their larger, live and at collection, and the
-// run's spend is the records' ([qwenChatCount.recordSpend]).
-func (QwenCode) countedRecords() []recordCounted { return []recordCounted{qwenChatRecord{}} }
+// agentRecord implements [agentsRecorded]: the chat file beside the stream. The
+// stream shows each step of the main agent and of a subagent it waits for, none
+// of one working in the background and none of a side call's (measured on 0.28.4
+// and 0.31.1); the session's records hold an api_response line for every
+// answered request, side calls included, as it is answered (measured on 0.28.4:
+// 31 for 31, 6 for 6 beside a 429 and a 500 its api_error lines record apart, 5
+// for 5 left by a kill -9).
+func (QwenCode) agentRecord() recordCollected { return qwenChatRecord{} }
 
 // qwenChatRecord is the file a Qwen Code run's requests are recorded in, its
 // session's chat file or the telemetry file beside it ([qwenTelemetryExt]), as a
@@ -336,12 +335,42 @@ const qwenResponseHead = `"subtype":"ui_telemetry","systemPayload":{"uiEvent":{"
 // does an answered one's.
 const qwenErrorHead = `"subtype":"ui_telemetry","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_error"`
 
-// qwenChatCount is that file's count of its answered requests and what they
-// spent: uncharged is the requests it counted whose tokens it could not read,
-// and failed its api_error lines, which n leaves out.
+// The marks a request's line carries where it is one, each written past its
+// reply's text: a subagent's of the model's own, by the task the model gave it;
+// and a compression's, whichever agent's (0.31.1; 0.28.4 marks none).
+const (
+	qwenTaskMark = `"subagent_task_name":"`
+	qwenSideMark = `"timing_excluded":true`
+)
+
+// qwenOwnAgents opens the name of each agent Qwen Code runs for itself, to
+// extract, sort and recall its memory or a skill (read, 0.31.1).
+const qwenOwnAgents = "managed-"
+
+// qwenChatCount is that file's count of its subagents' steps, and of its
+// answered requests, n, and what they spent: uncharged is the requests whose
+// tokens it could not read, and failed its api_error lines, which n leaves out.
+//
+// A STEP IS WHAT ITS LINE MARKS AS ONE: a subagent's with a task and no
+// compression's mark. So a side agent a later release adds is spend and no
+// step, and open counts those neither marked nor Qwen Code's own by name
+// ([unmarkedTally]). THE MAIN AGENT'S ARE THE STREAM'S, whose lines here look
+// like a compression's on a release that marks none.
 type qwenChatCount struct {
 	n, unread, uncharged, failed int
+	steps, open                  int
 	spend                        runSpend
+}
+
+// agent judges an answered request by what its line says of its agent.
+func (q *qwenChatCount) agent(name string, tasked, side bool) {
+	switch {
+	case name == "" && !tasked, side:
+	case tasked:
+		q.steps++
+	case !strings.HasPrefix(name, qwenOwnAgents):
+		q.open++
+	}
 }
 
 // Line counts an answered request's line and charges its tokens, which hold
@@ -361,6 +390,9 @@ func (q *qwenChatCount) Line(line []byte) {
 				Input  json.RawMessage `json:"input_token_count"`
 				Output json.RawMessage `json:"output_token_count"`
 				Cached json.RawMessage `json:"cached_content_token_count"`
+				Agent  json.RawMessage `json:"subagent_name"`
+				Task   json.RawMessage `json:"subagent_task_name"`
+				Side   json.RawMessage `json:"timing_excluded"`
 			} `json:"uiEvent"`
 		} `json:"systemPayload"`
 	}
@@ -381,21 +413,23 @@ func (q *qwenChatCount) Line(line []byte) {
 		return
 	}
 	q.n++
+	q.agent(looseString(ev.Agent), looseString(ev.Task) != "", looseTrue(ev.Side))
 	input, cached := int(looseInt(ev.Input)), int(looseInt(ev.Cached))
 	q.spend.input += max(0, input-cached)
 	q.spend.cacheRead += max(0, cached)
 	q.spend.output += max(0, int(looseInt(ev.Output)))
 }
 
-// Skipped reads a line too long to decode at its head: an answered request's
-// line names its event there, and is counted but not charged, its tokens
-// unread; any other line its type; a head naming neither may be one the count
-// cannot read.
+// Skipped reads a line too long to decode at its ends: an answered request's
+// line names its event at its head, and is counted but not charged, its tokens
+// unread, and a subagent's its marks at its tail; any other line its type; a
+// head naming neither may be one the count cannot read.
 func (q *qwenChatCount) Skipped(line LongLine) {
 	switch {
 	case bytes.Contains(line.Head, []byte(`"type":"system"`)) && bytes.Contains(line.Head, []byte(qwenResponseHead)):
 		q.n++
 		q.uncharged++
+		q.agent("", inEither(line, qwenTaskMark), inEither(line, qwenSideMark))
 	case bytes.Contains(line.Head, []byte(`"type":"system"`)) && bytes.Contains(line.Head, []byte(qwenErrorHead)):
 		q.failed++
 	case windowField(line.Head, "type", false) == "":
@@ -409,5 +443,8 @@ func (q *qwenChatCount) recordSpend() recordSpend {
 		failed: q.failed}
 }
 
-func (q *qwenChatCount) requests() int  { return q.n }
+func (q *qwenChatCount) requests() int  { return q.steps }
 func (q *qwenChatCount) undecided() int { return q.unread }
+
+// unmarked implements [unmarkedTally].
+func (q *qwenChatCount) unmarked() int { return q.open + q.unread }
