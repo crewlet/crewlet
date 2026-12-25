@@ -132,6 +132,44 @@ func TestALoginProfileThatEndsTheShellIsNamedAndCostsNoBox(t *testing.T) {
 	}
 }
 
+// A GUARD NAMES THE LOGIN PROFILE THAT ENDS THE SHELL, whatever it exits with: a shell that
+// ended before the guard's script began is no box without the harness, nor one whose
+// harness failed to answer.
+//
+// Mutation, red a guard each: go by the exit alone.
+func TestAGuardNamesTheLoginProfileThatEndsTheShell(t *testing.T) {
+	t.Parallel()
+	servers := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://127.0.0.1:1/mcp",
+		AlwaysLoaded: true}}
+	for name, ask := range map[string]func(ctx context.Context, box sandbox.Sandbox) error{
+		"Codex": func(ctx context.Context, box sandbox.Sandbox) error {
+			_, err := codexGuard(ctx, box, sandbox.RunRequest{MCPServers: servers}, PathsFor(box), "")
+			return err
+		},
+		"Copilot": func(ctx context.Context, box sandbox.Sandbox) error {
+			_, err := copilotGuard(ctx, box, sandbox.RunRequest{}, PathsFor(box), copilotPolicy{})
+			return err
+		},
+		"OpenCode's documents": func(ctx context.Context, box sandbox.Sandbox) error {
+			_, err := openCodeDocs(ctx, box, sandbox.RunRequest{}, PathsFor(box))
+			return err
+		},
+		"OpenCode's rules": func(ctx context.Context, box sandbox.Sandbox) error {
+			_, err := openCodeAgentRules(ctx, box, sandbox.RunRequest{}, PathsFor(box), nil)
+			return err
+		},
+	} {
+		for ends, profile := range map[string]string{"exits 0": "exit 0\n", "prints and exits 0": "echo hi\nexit 0\n",
+			"exits 3": "exit 3\n"} {
+			_, box, _ := memoryBox(t)
+			put(t, box.Home(), ".profile", profile)
+			if err := ask(t.Context(), box); err == nil || !strings.Contains(err.Error(), "ended in "+box.Home()+"/.profile ") {
+				t.Errorf("%s, a profile that %s: %v, want an error naming it", name, ends, err)
+			}
+		}
+	}
+}
+
 // answeringBox answers every command alike.
 type answeringBox struct {
 	*sandbox.FakeSandbox

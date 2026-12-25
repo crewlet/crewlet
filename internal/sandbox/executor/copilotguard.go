@@ -195,14 +195,18 @@ func copilotAskPrologue(ctx context.Context, req sandbox.RunRequest, paths Paths
 // trap leaves where it was killed is removed here.
 func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths, script,
 	what string) (map[string]string, error) {
-	res, err := box.Exec(ctx, shellword.Login(script),
-		sandbox.ExecOptions{Env: req.Env, TimeoutSec: copilotGuardWait.Seconds()})
-	if err != nil || res.ExitCode != 0 {
+	opts := sandbox.ExecOptions{Env: req.Env, TimeoutSec: copilotGuardWait.Seconds()}
+	res, err := box.Exec(ctx, shellword.Login(script), opts)
+	said, ready := shellword.LoginSaid(res.Stdout)
+	if err != nil || !ready || res.ExitCode != 0 {
 		_, _ = box.Exec(context.WithoutCancel(ctx), "rm -rf "+shellword.Quote(paths.CopilotGuardDir()),
 			sandbox.ExecOptions{})
 	}
 	if err != nil {
 		return nil, fmt.Errorf("executor: asking the box's Copilot %s: %w", what, err)
+	}
+	if !ready {
+		return nil, fmt.Errorf("executor: asking the box's Copilot %s: %s", what, loginShellEnded(ctx, box, paths, res, opts))
 	}
 	if res.ExitCode == copilotNoStart {
 		// ITS LAST WORD, the failure: a notice of a checkout may stand before it.
@@ -216,7 +220,6 @@ func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 		return nil, fmt.Errorf("executor: asking the box's Copilot %s: exit %d: %s (Copilot answers `config --list "+
 			"--json` from %s on)", what, res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit), copilotFloor())
 	}
-	said, _ := shellword.LoginSaid(res.Stdout)
 	return copilotGuardSections(said), nil
 }
 
