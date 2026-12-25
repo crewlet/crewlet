@@ -294,6 +294,77 @@ describe("what a lead's draft refuses", () => {
     }
   });
 
+  // TURNING AN INTEGRATION ON FOR AN AGENT IS AN ADMINISTRATOR'S, on a seat
+  // edited, added or replaced. A level is the engine's check to judge.
+  test("an integration turned on for an agent, and nothing that leaves it as it was", () => {
+    const ACCESS =
+      "Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab.";
+    const HANDLE =
+      "Under another handle this is a new agent, and giving a new agent access at an integration takes Admin access.";
+    const gitlab = { gitlab: { enabled: true, access_level: 20 } };
+    const withAccess = builderReducer(INITIAL_BUILDER, {
+      type: "load",
+      mode: "edit",
+      document: scopedDocument("Acme", {
+        ...ENGINEERING,
+        roles: [
+          ...ENGINEERING.roles!,
+          { name: "Ops", handle: "ops", integrations: gitlab },
+          { name: "Off", handle: "off", integrations: { gitlab: { enabled: false } } },
+          { name: "Kept", handle: "kept", integrations: { gitlab: { access_level: 20 } } },
+        ],
+      } as unknown as Record<string, unknown>),
+      revision: "r1",
+      scope: "eng",
+    });
+    const placement = { parent: top, after: null };
+    const said = (intent: Parameters<typeof recordIntent>[1]) => {
+      const answer = recordIntent(withAccess, intent);
+      return answer.ok ? null : [answer.refusal, answer.message];
+    };
+    const enabled = ["integrations", "gitlab", "enabled"];
+    for (const [intent, message] of [
+      [
+        { type: "updateSeat", target: seatKey("off"), set: [{ path: enabled, value: true }] },
+        ACCESS,
+      ],
+      [
+        {
+          type: "updateSeat",
+          target: seatKey("qa"),
+          set: [{ path: ["integrations"], value: gitlab }],
+        },
+        ACCESS,
+      ],
+      [
+        {
+          type: "addSeat",
+          key: "new:p",
+          placement,
+          data: { name: "Pat", handle: "pat", integrations: gitlab },
+        },
+        ACCESS,
+      ],
+      [{ type: "replaceSeat", target: seatKey("ops"), key: "new:o", handle: "operations" }, HANDLE],
+      [{ type: "replaceSeat", target: seatKey("kept"), key: "new:k", handle: "keeper" }, HANDLE],
+    ] as const) {
+      expect(said(intent), JSON.stringify(intent)).toEqual(["scope", message]);
+    }
+    for (const intent of [
+      { type: "updateSeat", target: seatKey("ops"), set: [{ path: ["goal"], value: "Run" }] },
+      { type: "updateSeat", target: seatKey("ops"), set: [{ path: enabled, value: false }] },
+      { type: "updateSeat", target: seatKey("ops"), set: [{ path: ["integrations"] }] },
+      {
+        type: "updateSeat",
+        target: seatKey("ops"),
+        set: [{ path: ["integrations", "gitlab", "access_level"], value: 10 }],
+      },
+      { type: "replaceSeat", target: seatKey("off"), key: "new:f", handle: "idle" },
+    ] as const) {
+      expect(said(intent), JSON.stringify(intent)).toBeNull();
+    }
+  });
+
   test("everything inside the unit is recorded as for the whole company", () => {
     for (const intent of [
       { type: "updateSeat", target: seatKey("qa"), set: [{ path: ["goal"], value: "Test" }] },

@@ -540,6 +540,10 @@ export function refusedSentence(entry: Record<string, unknown>): string {
     // units you lead") would be false of a seat in the lead's own team.
     case "widens":
       return `${subject}: ${value} would lift or loosen a limit on an MCP server, which a lead may only narrow, so changing it ${grant}.`;
+    // AN AGENT'S ACCESS RAISED AT AN INTEGRATION: the engine says what would be
+    // raised there in words (`detail`), since only it knows a vendor's levels.
+    case "raises":
+      return `${subject}: ${text(entry.detail) || `${value} would be raised`}. Turning an integration on for an agent, or raising what it may do there, ${grant}, on the integration's Agents tab.`;
     case "self":
       return `${subject}'s own lead and place decide who may change it, so changing them ${grant}.`;
     // A REFERENCE AT THE ROOT names a root seat or nothing at all: the engine
