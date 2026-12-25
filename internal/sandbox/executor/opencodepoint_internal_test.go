@@ -372,7 +372,9 @@ func TestTheReadKeepsNoValueItWasHanded(t *testing.T) {
 
 // PLUGINS THAT NEVER START ARE AN UNREAD POINT, never an absent model: the
 // read gives up inside its own wait, asks the catalog nothing, stops the server
-// it started, and says which step failed.
+// it started, and says which step failed. On a clock that stands until
+// plugin.list is asked a second time and is then past the wait, so a server slow
+// to start costs none of it, and the first answer is read whole.
 //
 // Mutation: ask model.list whatever plugin.list answered, or drop "plugins"
 // from the steps a read fails by, and this goes red.
@@ -394,7 +396,8 @@ esac
 		t.Fatal(err)
 	}
 	times := openCodePointTimes()
-	times.listen = time.Second
+	times.clock = `n=$(grep -c plugin.list "$HOME/calls" 2> /dev/null); ` +
+		`if [ "${n:-0}" -lt 2 ]; then echo 1000000; else echo 1003600; fi`
 	sh := prereqtest.OnPath(t, "sh", "the case runs the box's script", "install a POSIX shell")
 	cmd := exec.Command(sh, "-c", openCodePointScript(p, p.OpenCodePoint(), "", times))
 	cmd.Dir, cmd.Env = p.Home, []string{"HOME=" + p.Home, "PATH=/usr/bin:/bin"}
