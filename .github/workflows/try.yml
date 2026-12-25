@@ -14,9 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'seeds 7000000-7000200'
-          - 'seeds 8000000-8000200'
+          - 'hist 2000199'
+          - 'brkset z-own-generation-again'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 90118317b0674fd02fd86e9e3464c8059ed056c2
+          ref: 4e12b9b15d220fa14eb5f565dd4395449fb4b5e9
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
