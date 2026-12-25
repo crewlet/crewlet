@@ -80,10 +80,10 @@ type TrimFloor struct {
 
 	// Removed is how far the trim has removed records, exclusive, of the stream
 	// created at RemovedFrom, zero before it removes any; RemovedFrom is stated either
-	// way. APART FROM Floor,
-	// which also rises where the log keeps a newer record of the same subject in
-	// place of its first: a node back on a rebuilt log lacks what was removed, and
-	// nothing of what was replaced. Written before the purge, as Floor is.
+	// way. APART FROM Floor, which also rises where the log keeps a newer record of the
+	// same subject in place of its first: a node short of the log's start lacks what was
+	// removed, and nothing of what was replaced. Written before the purge, as Floor is,
+	// so no row means that nothing was removed.
 	Removed     uint64    `json:"removed,omitempty"`
 	RemovedFrom time.Time `json:"removed_from,omitzero"`
 
