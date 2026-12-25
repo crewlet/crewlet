@@ -284,6 +284,44 @@ func TestARefusalIsSentAsItIsWritten(t *testing.T) {
 	}
 }
 
+// A BROKEN REPLY BEGINS AND NEVER ENDS, over every API, streamed or not, and says no
+// count of tokens: the client reads an answer that was cut off, not a refusal, and
+// the request after it is answered.
+func TestABrokenReplyBeginsAndIsCutOff(t *testing.T) {
+	t.Parallel()
+	for api, s := range spokenAPIs {
+		t.Run(string(api), func(t *testing.T) {
+			t.Parallel()
+			n := 0
+			server := wiretest.Serve(t, "m", func(wiretest.Request) wiretest.Reply {
+				n++
+				return wiretest.Reply{Text: "whole", In: 4321, Out: 8765, Broken: n == 1}
+			})
+			ask := func() (string, error) {
+				res, err := httpxtest.Pool(t).Post(server.URL+s.stream, "application/json", strings.NewReader(s.ask("true")))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = res.Body.Close() }()
+				if res.StatusCode != http.StatusOK {
+					t.Errorf("answered %d, want a reply that begins", res.StatusCode)
+				}
+				body, err := io.ReadAll(res.Body)
+				return string(body), err
+			}
+			if body, err := ask(); err == nil || body == "" || strings.Contains(body, "8765") {
+				t.Errorf("the broken reply reads %q (%v), want a beginning, an error, and no count", body, err)
+			}
+			if body, err := ask(); err != nil || !strings.Contains(body, "whole") || !strings.Contains(body, "8765") {
+				t.Errorf("the reply after it reads %q (%v), want it whole", body, err)
+			}
+			if asked := server.Asked(); len(asked) != 2 || !asked[0].Reply.Broken || asked[1].Reply.Broken {
+				t.Errorf("kept %+v, want both requests, the first broken", asked)
+			}
+		})
+	}
+}
+
 // A REQUEST NO CASE EXPECTED IS REFUSED AND NAMED: answered as something else,
 // a release asking for something new would go unseen.
 func TestARequestItHasNoAnswerForIsNamed(t *testing.T) {
