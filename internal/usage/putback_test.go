@@ -199,6 +199,69 @@ func TestThreeNodesPutOneHistoryBackOnce(t *testing.T) {
 	}
 }
 
+// A DAY A PEER PUTS BACK BESIDE THIS NODE'S LOOK AT THE LOG is found, not sent again,
+// whether its record is applied here just before the look or just after.
+//
+// Mutations: read the log before the rows, and the one applied after is sent twice; take
+// the rows the join was made over as standing, and it is too.
+func TestADayAPeerPutsBackBesideTheLookIsNotSentAgain(t *testing.T) {
+	t.Parallel()
+	for name, late := range map[string]bool{"applied before the look": false, "applied after it": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q, log := openUsageLog(t)
+			join := func(id string, with fleetSeams) *fleetNode {
+				// Each its own generations, so the broker drops neither's as a repeat.
+				with.generations = func() (usage.Generations, bool) { return usage.Generations{id: 2}, true }
+				with.db = restoredRows(t, log, 1000, goneDay(9, 0))
+				return joinFleetWith(t, q, id, putBackNow, with)
+			}
+			peer := join("node-b", fleetSeams{})
+			var n *fleetNode
+			looked := false
+			n = join("node-a", fleetSeams{records: func(r logRecords) usage.Records {
+				return lookedAt{r, goneDay(0, 0).Subject, late, func() {
+					if looked {
+						return
+					}
+					looked = true
+					settlePutBack(t, peer)
+					reachEnd(t, log, n)
+				}}
+			}})
+			settlePutBack(t, n)
+			if !looked {
+				t.Fatal("the premise: the node never looked at the log's last record of the day")
+			}
+			if last := reachEnd(t, log, n, peer); last != 1 {
+				t.Errorf("two nodes sent %d records of one day", last)
+			}
+		})
+	}
+}
+
+// lookedAt runs beside each look at the log's last record of one object: before it, or late,
+// once it answered.
+type lookedAt struct {
+	usage.Records
+	about  usage.Subject
+	late   bool
+	beside func()
+}
+
+func (l lookedAt) LastSeq(ctx context.Context, subject string) (uint64, bool, error) {
+	if subject != topics.LogSubject(topics.UsageLogPrefix, string(l.about.Kind), l.about.ID()) {
+		return l.Records.LastSeq(ctx, subject)
+	}
+	if !l.late {
+		l.beside()
+		return l.Records.LastSeq(ctx, subject)
+	}
+	seq, found, err := l.Records.LastSeq(ctx, subject)
+	l.beside()
+	return seq, found, err
+}
+
 // A DAY ITS OWNER HAS PUBLISHED AGAIN is found, not sent: its record gives an instant more
 // finely than any row keeps it, so what a peer kept off its rows is a little older.
 //
