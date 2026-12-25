@@ -239,6 +239,7 @@ type blockedResume struct {
 	kind     string
 	since    time.Time
 	fence    Fence
+	launch   string // the job, whose own failures are the row
 	handBack *claimRelease
 	counted  bool
 }
@@ -327,19 +328,24 @@ func (c *Coordinator) blockedBy(run PendingRun, err error) string {
 	return ""
 }
 
-// unblock takes turnID's run out of [Coordinator.ResumesBlocked]: its latest
-// resume did not fail on a condition only an operator clears.
-func (c *Coordinator) unblock(turnID string) {
+// unblock takes run's job out of [Coordinator.ResumesBlocked]: its latest resume
+// did not fail on a condition only an operator clears. ONCE FOR AN ATTEMPT, BEFORE
+// IT HANDS THE CLAIM BACK: from there a later attempt may have counted the job
+// again. A turn's next job is counted as its own.
+func (c *Coordinator) unblock(run PendingRun) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	delete(c.blocked, turnID)
+	if c.blocked[run.TurnID].launch == run.LaunchID {
+		delete(c.blocked, run.TurnID)
+	}
 }
 
 // blockedHandBackLocked records cr, the hand-back of a claim whose resume
 // failed on kind, a condition only an operator clears, as the release whose
 // landing counts its run in [Coordinator.ResumesBlocked] ([blockedResume]). A
 // run an earlier attempt counted keeps the instant of its first such failure in
-// a row, and stays counted while cr is out; but not one an earlier holding of
+// a row, and stays counted while cr is out; but not the turn's job before this
+// one, which its turn got past, nor one an earlier holding of
 // the seat counted, under another lease, which a frame of that holding left
 // behind it: the seat's next holder, this node again included, says it from
 // its own attempts. Under mu.
@@ -347,8 +353,8 @@ func (c *Coordinator) blockedHandBackLocked(cr *claimRelease, kind string) {
 	run := cr.run
 	fence := fenceOf(run)
 	b, ok := c.blocked[run.TurnID]
-	if !ok || b.fence != fence {
-		b = blockedResume{agent: run.AgentHandle, fence: fence, since: c.now()}
+	if !ok || b.fence != fence || b.launch != run.LaunchID {
+		b = blockedResume{agent: run.AgentHandle, fence: fence, launch: run.LaunchID, since: c.now()}
 	}
 	b.kind, b.handBack = kind, cr
 	if c.blocked == nil {
