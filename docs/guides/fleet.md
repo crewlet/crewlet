@@ -920,19 +920,19 @@ lease lapses or is released. A rolling deploy converges that way.
   See [Delivery semantics](../concepts/event-system.md#delivery-semantics) and
   [Dead letters](../concepts/event-system.md#dead-letters).
 
-**Adding or retiring a state-log domain is a coordinated upgrade**, for the same
-reason as the seat-protocol rule: the fleet briefly runs two builds that
-disagree about what a node must hold.
+**Adding a state-log domain is a coordinated upgrade**, for the same reason as
+the seat-protocol rule: the fleet briefly runs two builds that disagree about
+what a node must hold.
 
 A snapshot artefact's manifest names a position per domain, and a joiner
-refuses one that names no position for a domain **it runs**, or one for a domain
-it does not. So on the day a domain is added or retired, every artefact already
-on disk is unadoptable by the new build. A node whose newest artefact names
-other domains than it runs takes a complete one immediately instead of waiting
-for the interval (`statelog_snapshot_recent_but_short`), and until it has one it
-reports itself as holding **no** snapshot at all (not even for the domains the
-old artefact covers), so the trim stops counting it as a donor and keeps the
-records a joiner would still need.
+refuses one that names no position for a domain **it runs**. So on the day a
+domain is added, every artefact already on disk is unadoptable by the new
+build. A node whose newest artefact is short of a domain it runs takes a
+complete one immediately instead of waiting for the interval
+(`statelog_snapshot_recent_but_short`), and until it has one it reports itself
+as holding **no** snapshot at all (not even for the domains the old artefact
+covers), so the trim stops counting it as a donor and keeps the records a
+joiner would still need.
 
 So **upgrade every node before letting any node fall below the trim floor**:
 the ordinary rolling deploy plus one check. Watch **Settings › Nodes** until
