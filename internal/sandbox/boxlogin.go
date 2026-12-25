@@ -321,13 +321,13 @@ func dropLogin(ctx context.Context, layout boxLayout, kept map[string]harnesspro
 	if err = layout.names(ctx, dropped.values, dropped.unread); err != nil {
 		return droppedLogin{}, err
 	}
-	if theirs := refreshed(seeded, held); layout.waitsFor(theirs) {
-		// AN EARLIER BOX'S REFRESH GOES FIRST, or this one would stand for a newer.
-		if retryLogins(ctx, layout); layout.waitsFor(theirs) {
-			return droppedLogin{}, fmt.Errorf("sandbox: box %s keeps its login: %w", layout.id, errEarlierRefresh)
-		}
+	theirs := refreshed(seeded, held)
+	if behind := layout.waitsFor(theirs); behind != nil {
+		err = layout.writeBackAmong(ctx, home, theirs, held, behind) // the newest first, this box's or another's
+	} else {
+		err = errors.Join(collectCopies(ctx, layout, seeded, held)...)
 	}
-	if err = errors.Join(collectCopies(ctx, layout, seeded, held)...); err != nil {
+	if err != nil {
 		return droppedLogin{}, fmt.Errorf("sandbox: box %s keeps its login: %w", layout.id, err)
 	}
 	layout.loginStepped(loginWrittenBack)

@@ -745,8 +745,8 @@ func (l boxLayout) collectCredentials(ctx context.Context, seeded map[string]see
 	if err != nil {
 		return err
 	}
-	if l.waitsFor(refreshed(seeded, held)) {
-		return errEarlierRefresh
+	if err = l.waitsFor(refreshed(seeded, held)); err != nil {
+		return err
 	}
 	return errors.Join(collectCopies(ctx, l, seeded, held)...)
 }

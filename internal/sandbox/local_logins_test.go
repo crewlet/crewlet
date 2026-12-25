@@ -76,6 +76,23 @@ func (s *spentLogin) refusing() (taking func()) {
 	}
 }
 
+// keeps keeps box, as the engine does at the end of a run whose conversation goes on.
+func (s *spentLogin) keeps(box Sandbox) {
+	s.t.Helper()
+	if err := s.keep(box); err != nil {
+		s.t.Errorf("KeepBox: %v", err)
+	}
+}
+
+func (s *spentLogin) keep(box Sandbox) error {
+	s.t.Helper()
+	if err := writeRecord(s.local.layoutOf(box.ID()), setupRecord, []byte("k")); err != nil {
+		s.t.Fatal(err)
+	}
+	_, err := s.local.KeepBox(s.t.Context(), box.ID(), nil)
+	return err
+}
+
 // waiting is each box whose login waits, by its id.
 func (s *spentLogin) waiting() []string { return apartIn(filepath.Join(s.local.root, loginsDir)) }
 
@@ -325,6 +342,55 @@ func TestACopyThatDoesNotReadHoldsUpNoOther(t *testing.T) {
 	s.holds("beside a copy that does not read,", signedIn("refreshed"))
 	if got := s.waiting(); len(got) != 1 || got[0] != unread.ID() {
 		t.Errorf("%v wait, want the unread copy's box %s alone", got, unread.ID())
+	}
+}
+
+// NOR DOES IT HOLD UP A KEEP, OR A NEXT JOB of another entry: either would cost the box, and
+// what its agent has not pushed, for as long as the unread copy waits.
+//
+// Mutation: count it as a refresh that goes first.
+func TestACopyThatDoesNotReadHoldsUpNoKeep(t *testing.T) {
+	t.Parallel()
+	for how, unreadable := range map[string]func(path string) error{
+		"a directory": func(path string) error { return errors.Join(os.Remove(path), os.Mkdir(path, 0o700)) },
+		"too large": func(path string) error {
+			return os.WriteFile(path, make([]byte, hostbox.MaxCredentialBytes+1), 0o600)
+		},
+	} {
+		s := newSpentLogin(t)
+		unread := s.ran(nil)
+		if err := unreadable(filepath.Join(s.home(unread), ".fake", "auth.json")); err != nil {
+			t.Fatal(err)
+		}
+		if err := unread.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.waiting(); len(got) != 1 {
+			t.Fatalf("%s: the premise: %v wait, want the unread copy", how, got)
+		}
+		// NOT EVEN WHILE ANOTHER PASS IS AT WHAT WAITS: a box behind nothing waits for no lock.
+		box := s.ran(signedIn("kept"))
+		pass, err := lockLogins(t.Context(), filepath.Dir(s.local.layoutOf(box.ID()).apart().root))
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.keeps(box)
+		pass()
+		s.holds(how+" waits, and a box was kept:", signedIn("kept"))
+		job := s.ran(signedIn("next job"))
+		other := t.TempDir()
+		putLogin(t, other, signedIn("another entry"))
+		files := map[string]string{}
+		for rel, source := range s.files {
+			files[rel] = filepath.Join(other, filepath.Base(source))
+		}
+		if _, err := job.(loginHolder).HoldLogin(t.Context(), files, testRules(files), s.rules(), false); err != nil {
+			t.Errorf("%s waits, and a next job of another entry was refused: %v", how, err)
+		}
+		s.holds(how+" waits, and a next job started:", signedIn("next job"))
+		if got := s.waiting(); len(got) != 1 || got[0] != unread.ID() {
+			t.Errorf("%s: %v wait, want the unread copy still", how, got)
+		}
 	}
 }
 
@@ -849,9 +915,6 @@ func TestAKeptBoxNeverPassesTheRefreshThatWaits(t *testing.T) {
 			older := s.ran(signedIn("older"))
 			s.files[".fake/extra.json"] = filepath.Join(s.dir, "extra.json")
 			newest := s.ran(signedIn("newest"))
-			if err := writeRecord(s.local.layoutOf(older.ID()), setupRecord, []byte("k")); err != nil {
-				t.Fatal(err)
-			}
 			hourAgo := time.Now().Add(-time.Hour)
 			for file := range signedIn("") {
 				if err := os.Chtimes(filepath.Join(s.home(older), ".fake", file), hourAgo, hourAgo); err != nil {
@@ -869,7 +932,7 @@ func TestAKeptBoxNeverPassesTheRefreshThatWaits(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, err := s.local.KeepBox(t.Context(), older.ID(), nil)
+			err := s.keep(older)
 			if !stuck {
 				if err != nil {
 					t.Errorf("KeepBox: %v", err)
@@ -877,8 +940,9 @@ func TestAKeptBoxNeverPassesTheRefreshThatWaits(t *testing.T) {
 				s.holds("once the older box was kept,", signedIn("newest"))
 				return
 			}
-			if !errors.Is(err, errEarlierRefresh) {
-				t.Errorf("KeepBox = %v, want it to yield", err)
+			if !errors.Is(err, errEarlierRefresh) || !strings.Contains(err.Error(), "box "+newest.ID()+"'s, for ") ||
+				!strings.Contains(err.Error(), "auth.json, config.toml, extra.json") {
+				t.Errorf("KeepBox = %v, want it to yield, naming box %s and the files of its login", err, newest.ID())
 			}
 			s.holds("while the newest is stuck,", signedIn("seed"))
 			if err := s.local.Kill(t.Context(), older.ID()); err != nil {
@@ -890,6 +954,68 @@ func TestAKeptBoxNeverPassesTheRefreshThatWaits(t *testing.T) {
 			s.local.RetryLogins(t.Context())
 			s.holds("once it is not,", signedIn("newest"))
 		})
+	}
+}
+
+// WHICHEVER OF THREE REFRESHES IS KEPT AND WHEN, THE NEWEST STANDS of those whose boxes had
+// ended or been kept by the first try the shared login took: every order of them, writes taken
+// again before each keep or after the last. A box refused its keep ends.
+//
+// Mutations: try what waits before the kept box's own; place it as the oldest.
+func TestTheNewestStandsWhicheverIsKept(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	for _, says := range []bool{true, false} {
+		for _, order := range [][]int{{1, 2, 3}, {1, 3, 2}, {2, 1, 3}, {2, 3, 1}, {3, 1, 2}, {3, 2, 1}} {
+			for take := range 4 {
+				t.Run(fmt.Sprintf("the files say %v, kept %v, taken before %d", says, order, take), func(t *testing.T) {
+					t.Parallel()
+					s := newSpentLogin(t)
+					boxes := map[int]Sandbox{}
+					for g := 1; g <= 3; g++ {
+						login := signedIn(fmt.Sprint("g", g))
+						if says {
+							login["auth.json"] = fmt.Sprintf(`{"token":"g%d","last_refresh":%q}`, g,
+								base.Add(time.Duration(g)*time.Hour).Format(time.RFC3339))
+						}
+						boxes[g] = s.ran(login)
+						when := base.Add(time.Duration(g) * time.Hour)
+						for file := range login {
+							if err := os.Chtimes(filepath.Join(s.home(boxes[g]), ".fake", file), when, when); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+					over, newest := s.refusing(), 0
+					for i, g := range order {
+						if i == take {
+							over()
+						}
+						if i <= take {
+							newest = max(newest, g)
+						}
+						if err := s.keep(boxes[g]); err == nil {
+							continue
+						} else if i >= take {
+							t.Errorf("g%d was refused its keep once writes were taken: %v", g, err)
+						}
+						if err := s.local.Kill(t.Context(), boxes[g].ID()); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if take == len(order) {
+						over()
+					}
+					s.local.RetryLogins(t.Context())
+					if got := sharedNow(t, s.dir)["auth.json"]; !strings.Contains(got, fmt.Sprintf(`"g%d"`, newest)) {
+						t.Errorf("the shared login is %s, want g%d's", got, newest)
+					}
+					if got := s.waiting(); len(got) != 0 {
+						t.Errorf("%v wait still, want all settled", got)
+					}
+				})
+			}
+		}
 	}
 }
 

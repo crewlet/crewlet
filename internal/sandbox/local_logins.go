@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/hostbox"
@@ -43,7 +44,13 @@ const (
 
 // errEarlierRefresh says that a box's login was not tried at once: an older box's refresh of
 // it waits still, and the newest of them goes first.
-var errEarlierRefresh = errors.New("an earlier box's refresh of this login could not be written back either")
+var errEarlierRefresh = errors.New("another box's refresh of this login could not be written back yet, and the newest goes first")
+
+// behind is [errEarlierRefresh] for a box whose login waits for the one box l holds.
+func (l boxLayout) behind(login boxLogin) error {
+	return fmt.Errorf("%w: box %s's, for %s, kept at %s", errEarlierRefresh, l.id,
+		filepath.Join(login.dir, strings.Join(login.names(), ", ")), l.root)
+}
 
 // apart is where the box's login waits once the box ended without writing it back. Its
 // home's links are read by the name the home had: one in it may name it whole.
@@ -344,20 +351,47 @@ type loginApart struct {
 // THE HOMES GO ONCE THE LOCK IS FREE: a large one takes longer to delete than a launch beside
 // this waits for it, which would then be given the login the refresh spent.
 func retryLogins(ctx context.Context, like boxLayout) {
-	for _, home := range retryLocked(ctx, like) {
+	homes, _ := retryLocked(ctx, like, nil) // another pass is at it, else
+	for _, home := range homes {
 		discardBox(home)
 	}
 }
 
-// retryLocked is retryLogins, answering the homes it put back in boxes/ to be removed.
-func retryLocked(ctx context.Context, like boxLayout) (homes []boxLayout) {
+// writeBackAmong writes back held, the refreshes of seeded's logins that the box at l, which
+// lives on, has in home, as one of those that wait: IT TAKES ITS PLACE AMONG THEM, or an older
+// one, tried before it, would be what the newest is then too late for. Nil says that each of its
+// own is settled, whatever waits still; [errEarlierRefresh], that one it may not pass is stuck,
+// or, as behind says it, that another pass is at them.
+func (l boxLayout) writeBackAmong(ctx context.Context, home *os.Root, seeded map[string]seededCredential,
+	held map[string]boxCopy, behind error) error {
+
+	own := &loginApart{boxLayout: l, seeded: seeded, held: held}
+	for _, c := range held {
+		if info, err := home.Lstat(c.at); c.at != "" && err == nil && info.ModTime().After(own.written) {
+			own.written = info.ModTime()
+		}
+	}
+	homes, err := retryLocked(context.WithoutCancel(ctx), l, own)
+	for _, home := range homes {
+		discardBox(home)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", behind, err)
+	}
+	return own.waits
+}
+
+// retryLocked is retryLogins, own being a box that is tried among those that wait, nil for
+// none, and is nobody's to discard. It answers the homes it put back in boxes/ to be removed,
+// and an error where another pass held the lock.
+func retryLocked(ctx context.Context, like boxLayout, own *loginApart) (homes []boxLayout, err error) {
 	dir := filepath.Dir(like.apart().root)
-	if len(apartIn(dir)) == 0 {
-		return nil
+	if own == nil && len(apartIn(dir)) == 0 {
+		return nil, nil
 	}
 	unlock, err := lockLogins(ctx, dir)
 	if err != nil {
-		return nil // another pass is at it
+		return nil, err
 	}
 	defer unlock()
 	var all []*loginApart
@@ -372,6 +406,12 @@ func retryLocked(ctx context.Context, like boxLayout) (homes []boxLayout) {
 			homes = append(homes, b.inBoxes())
 		}
 		all = append(all, b)
+	}
+	tried := all
+	if own != nil {
+		tried = append(slices.Clone(all), own)
+	}
+	for _, b := range tried {
 		for _, login := range loginsOf(sourcesOf(refreshed(b.seeded, b.held))) {
 			by[login.dir] = append(by[login.dir], b)
 		}
@@ -399,7 +439,7 @@ func retryLocked(ctx context.Context, like boxLayout) (homes []boxLayout) {
 			_ = os.Chtimes(b.root, now, now) // [leftAlone] from now
 		}
 	}
-	return homes
+	return homes, nil
 }
 
 // leftAlone reports whether l, under logins/, is what a discard could not delete, tried less
@@ -483,7 +523,7 @@ func retryLogin(ctx context.Context, dir string, boxes []*loginApart) {
 		err = fmt.Errorf("writing back the login of %s: %w", dir, err)
 		b.waits = errors.Join(b.waits, err)
 		if !unreadIn(login, b.held) {
-			stuck = err
+			stuck = fmt.Errorf("%w: %w", b.behind(login), err)
 		}
 	}
 }
@@ -531,12 +571,13 @@ func newestFirst(dir string, boxes []*loginApart) {
 	})
 }
 
-// waitsFor reports whether a refresh of one of seeded's logins, by a box before this one,
-// waits to be written back. It takes no lock: a file moved as it reads is found where it went,
-// the home being read before the records.
-func (l boxLayout) waitsFor(seeded map[string]seededCredential) bool {
+// waitsFor is [errEarlierRefresh] where a refresh of one of seeded's logins, by a box before
+// this one, waits to be written back, nil where none does. ONE THAT DOES NOT READ WAITS FOR
+// ITSELF ALONE, as in a pass ([retryLogin]). It takes no lock: a file moved as it reads is
+// found where it went, the home being read before the records.
+func (l boxLayout) waitsFor(seeded map[string]seededCredential) error {
 	if len(seeded) == 0 {
-		return false
+		return nil
 	}
 	for _, id := range apartIn(filepath.Dir(l.apart().root)) {
 		other, _ := apartLayout(l, id)
@@ -544,16 +585,17 @@ func (l boxLayout) waitsFor(seeded map[string]seededCredential) bool {
 		if err != nil {
 			continue
 		}
-		if held, _, err := other.apartCopies(theirs); err == nil {
+		held, _, err := other.apartCopies(theirs)
+		if err == nil {
 			theirs = refreshed(theirs, held)
 		}
 		for _, login := range loginsOf(sourcesOf(seeded)) {
-			if len(loginIn(theirs, login.dir).files) > 0 {
-				return true
+			if theirs := loginIn(theirs, login.dir); len(theirs.files) > 0 && !unreadIn(theirs, held) {
+				return other.behind(theirs)
 			}
 		}
 	}
-	return false
+	return nil
 }
 
 // discard deletes a login that waits no more. A HOME STILL BESIDE IT GOES BACK TO boxes/,
