@@ -14,8 +14,14 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestWhatLandedWhileANodeReanchorsIsKeptFromTheOtherNode TestARecordWrittenWhileANodeReanchorsIsAskedAbout'
-          - 'suite ./internal/statelog ./internal/engine -run Reanchor|Refus|Unjudged|Trim|Remedy|Gesture'
+          - 'cases'
+          - 'suite ./internal/statelog ./internal/statelog/statelogtest'
+          - 'say ./internal/engine TestANodeWhoseDatabaseWasReplacedGoesOn|TestALoneNodeWhose 4'
+          - 'seeds 0-200'
+          - 'seeds 2000000-2000300'
+          - 'seeds 3000000-3000300'
+          - 'seeds 4000000-4000300'
+          - 'hist 62 64'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: e6a4310bdb15459c3a997d54aa83396c88cf2243
+          ref: 73247480a4fcd583739cef2edf7a12307e893ac4
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
