@@ -241,6 +241,29 @@ func TestTheNewestSummaryIsTheMainThreadsLast(t *testing.T) {
 				})
 			},
 			want: func(*testing.T) string { return "NEWEST: the second compaction's summary" }},
+		{name: "opencode 2.6.7, two compactions",
+			box: func(t *testing.T) summaryBox {
+				return openCodeExportBox(ocFixture(t, "2.6.7", "compacted.json"), "2.6.7")
+			},
+			want: func(t *testing.T) string {
+				raw, err := os.ReadFile("testdata/opencode/2.6.7/compacted.json")
+				if err != nil {
+					t.Fatal(err)
+				}
+				doc := objectOf(t, raw)
+				var newest string
+				for _, m := range doc["messages"].([]any) {
+					if m := m.(map[string]any); m["type"] == "compaction" {
+						newest = m["summary"].(string)
+					}
+				}
+				return newest
+			}},
+		{name: "opencode, a release below the floor",
+			box: func(t *testing.T) summaryBox {
+				return openCodeExportBox(ocFixture(t, "2.6.7", "compacted.json"), "2.3.1")
+			},
+			unread: `this build reads the summary of release 2.3.2 or newer`},
 		{name: "grok build, two compactions (built from recorded lines)",
 			box: func(t *testing.T) summaryBox {
 				return grokSummaryBox(t, func(lines [][]byte) [][]byte {
@@ -425,9 +448,14 @@ func openCodeSummaryBox(t *testing.T, edit func(doc map[string]any)) summaryBox 
 	t.Helper()
 	doc := objectOf(t, []byte(gunzipped(t, "testdata/opencode/2.3.2/holdings/compaction.json.gz")))
 	edit(doc)
+	return openCodeExportBox(gzipOf(t, string(lineOf(t, doc))), openCodeRelease())
+}
+
+// openCodeExportBox is a box whose job, on release, left export.
+func openCodeExportBox(export []byte, release string) summaryBox {
 	box := sandbox.NewFakeSandbox("b")
-	box.Put(PathsFor(box).SessionCapture(), string(gzipOf(t, string(lineOf(t, doc)))))
-	return summaryBox{OpenCode{}, box, "ses_summary", openCodeRelease()}
+	box.Put(PathsFor(box).SessionCapture(), string(export))
+	return summaryBox{OpenCode{}, box, "ses_summary", release}
 }
 
 func grokSummaryBox(t *testing.T, edit func([][]byte) [][]byte) summaryBox {
