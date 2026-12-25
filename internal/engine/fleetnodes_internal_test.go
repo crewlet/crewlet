@@ -47,6 +47,51 @@ func TestAnOrderReachesTheNodeItIsFor(t *testing.T) {
 	})
 }
 
+// A NODE THAT CRASHED AND IS BACK AT ONCE IS THE PROCESS THAT IS BACK: that takes its orders, while
+// the lease of the one that was killed still stands, and is on the record until that has lapsed and
+// it holds the node's presence itself. Then another may go.
+//
+// Mutation: pass an order to whoever the lease names; take the node off the record as its start
+// ends, or a beat after it has its presence.
+func TestANodeThatCrashedIsTheProcessThatIsBack(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		b := f.started(t, "node-b", nil)
+		dead, _, err := f.leases.TryAcquire(t.Context(), coord.NodeResource("node-a"),
+			coord.AcquireOptions{Owner: "node-a:1", TTL: awayTTL})
+		if err != nil || dead == nil {
+			t.Fatalf("the presence of the process that dies: %v (%v)", dead, err)
+		}
+		time.Sleep(time.Second)
+		a := f.node(t, "node-a", "2", nil)
+		a.takeOrders(t.Context())
+		waits := func() bool {
+			entry, away := f.says(t, "node-a")
+			return away && entry.State == coord.AwayJoining && entry.Boot == "node-a:2"
+		}
+		if !waits() || a.HoldsPresence() {
+			t.Fatalf("it holds its presence: %v, or isn't on the record as joining", a.HoldsPresence())
+		}
+		if _, err := b.FleetNodes().Order(t.Context(), "node-a", start); !errors.Is(err, ErrNodeRunning) {
+			t.Errorf("a start of it is answered %v, want the one that is back to say that it runs", err)
+		}
+		if _, err := b.orderSelf(t.Context(), restart, "node-b"); err == nil {
+			t.Error("another node goes while it waits for its presence")
+		}
+		for synctest.Wait(); !a.HoldsPresence(); synctest.Wait() {
+			if !waits() {
+				t.Fatal("it is off the record without its presence")
+			}
+			time.Sleep(time.Second)
+		}
+		if waits() {
+			t.Error("it holds its presence, and is on the record still")
+		}
+		mustTake(t, b, restart)
+	})
+}
+
 // A NODE THAT NOTHING ANSWERS FOR IS SAID TO BE THAT, rather than asked and waited for: one nobody
 // has, one that is down for a restart, and one whose engine failed with nothing beside it, of
 // which that is said, since what runs it starts it again. One that restarts starts already.
@@ -57,15 +102,18 @@ func TestANodeNothingRunsIsNotAsked(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		f := newToldFleet()
-		b := f.started(t, "node-b", nil)
 		gone := ordered("node-a", "1", coord.AwayRestart)
 		gone.State, gone.Until = coord.AwayGone, clockHere().DeadlineIn(returnWithin)
 		failed := gone
 		failed.Node, failed.Boot = "node-c", "node-c:1"
 		failed.Failed = &coord.NodeFailure{Error: "no such key", Tries: 1, Since: failed.Since}
-		if _, landed, err := f.record.SetNodesAway(t.Context(), coord.NodesAway{Nodes: []coord.NodeAway{gone, failed}}); err != nil || !landed {
+		// And one whose failed start nobody ordered, before anything says what it failed at.
+		unsaid := gone
+		unsaid.Node, unsaid.Boot, unsaid.Reason = "node-d", "node-d:1", coord.AwayStart
+		if _, landed, err := f.record.SetNodesAway(t.Context(), coord.NodesAway{Nodes: []coord.NodeAway{gone, failed, unsaid}}); err != nil || !landed {
 			t.Fatal(landed, err)
 		}
+		b := f.started(t, "node-b", nil)
 		inSeal := NodeOrder{Op: NodeStart, Mode: statelog.ModeSeal, By: ada}
 		for _, tc := range []struct {
 			node string
@@ -74,6 +122,7 @@ func TestANodeNothingRunsIsNotAsked(t *testing.T) {
 		}{
 			{"node-a", restart, "node-a restarts, and is down now"}, {"node-a", inSeal, "node-a restarts, and is down now"},
 			{"node-c", restart, "the engine of node-c failed"}, {"node-c", start, "the engine of node-c failed"},
+			{"node-d", restart, "the engine of node-d failed"}, {"node-d", start, "the engine of node-d failed"},
 			{"node-z", restart, "isn't running: node-z"}, {"node-z", start, "isn't running: node-z"},
 		} {
 			_, err := b.FleetNodes().Order(t.Context(), tc.node, tc.NodeOrder)

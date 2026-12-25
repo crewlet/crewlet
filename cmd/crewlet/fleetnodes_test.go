@@ -229,6 +229,11 @@ func TestWaitingFollowsANodeUntilItIsDone(t *testing.T) {
 			is(restart, coord.AwayGone, func(a *engine.AwayNode) { a.Overdue = true })}, fails: "was to be back by now"},
 		"one that was stopped": {op: engine.NodeRestart, stands: []fleetStands{
 			is(coord.AwayStop, coord.AwayDraining), neither}, says: []string{"node-b is stopping."}, fails: "isn't running"},
+		"one that crashed on its way": {op: engine.NodeRestart, stands: []fleetStands{
+			is(coord.AwayStart, coord.AwayStarting), is(coord.AwayStart, coord.AwayGone), is(coord.AwayStart, coord.AwayStarting),
+			is(coord.AwayStart, coord.AwayJoining), back},
+			says: []string{"node-b is starting.", "node-b is starting (down now).", "node-b is starting.",
+				"node-b is about to take work again.", "node-b is back."}},
 		"a drained one that was restarted": {op: engine.NodeDrain, stands: []fleetStands{back}, fails: "takes work again"},
 		"one whose engine can't run": {op: engine.NodeRestart, stands: []fleetStands{
 			is(restart, coord.AwayGone), silent, silent, {failed: standIn.Handler()}},

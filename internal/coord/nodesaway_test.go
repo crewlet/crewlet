@@ -72,13 +72,14 @@ func TestARestartThatNeverCameBackStaysOnTheRecordADay(t *testing.T) {
 		awayFor("restarted", coord.AwayRestart, until),
 		awayFor("drained", coord.AwayDrain, until),
 		awayFor("stopped", coord.AwayStop, until),
+		awayFor("started", coord.AwayStart, until),
 	}}
 	fresh := awayFor("fresh", coord.AwayDrain, awayAt(told).DeadlineIn(48*time.Hour))
 	for _, tc := range []struct {
 		after time.Duration
 		want  string
 	}{
-		{0, "[restarted drained stopped fresh]"},
+		{0, "[restarted drained stopped started fresh]"},
 		{time.Hour, "[restarted fresh]"},
 		{25 * time.Hour, "[fresh]"},
 	} {
@@ -88,7 +89,7 @@ func TestARestartThatNeverCameBackStaysOnTheRecordADay(t *testing.T) {
 				nodesOf(got.Nodes), got.Version, err, tc.want)
 		}
 	}
-	if nodesOf(away.Nodes) != "[restarted drained stopped]" {
+	if nodesOf(away.Nodes) != "[restarted drained stopped started]" {
 		t.Errorf("a record was changed in place: %s", nodesOf(away.Nodes))
 	}
 }
