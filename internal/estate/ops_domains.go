@@ -448,6 +448,16 @@ var opUsageScheduleHistory = define("usage.schedule_history", opRead, usageDomai
 		return scheduleHistoryPage{Rows: rows, More: more}, err
 	}).rowsTo(statelog.AnswerBytes).floorless()
 
+// ONE ANSWER, NOT PAGED, for [opUsageServerToolCalls]' reason: a line for each
+// schedule and runner a company declares, whatever they skipped.
+var opUsageScheduleSkips = define("usage.schedule_skips", opRead, usageDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, q usage.ScheduleSkipsQuery) ([]usage.ScheduleSkips, error) {
+		if b.Usage == nil {
+			return nil, errNoHalf
+		}
+		return b.Usage.ScheduleSkips(ctx, q)
+	}).rowsTo(statelog.AnswerBytes).floorless()
+
 var opUsagePageReads = define("usage.page_reads", opRead, usageDomain, false,
 	func(ctx context.Context, b Backend, _ *Actor, a usagePageArgs[usage.PageReadsQuery]) (usage.Page[usage.PageRead], error) {
 		if b.Usage == nil {

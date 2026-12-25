@@ -258,6 +258,7 @@ type UsageReads interface {
 	SeatDays(ctx context.Context, q usage.SpendQuery) ([]usage.SeatDay, error)
 	ScheduleRuns(ctx context.Context, q usage.ScheduleRunsQuery) ([]usage.ScheduleRun, bool, error)
 	ScheduleHistory(ctx context.Context, q usage.ScheduleHistoryQuery) ([]usage.ScheduleHistoryRow, bool, error)
+	ScheduleSkips(ctx context.Context, q usage.ScheduleSkipsQuery) ([]usage.ScheduleSkips, error)
 	PageReads(ctx context.Context, q usage.PageReadsQuery) ([]usage.PageRead, error)
 	ReadsElided(ctx context.Context, from, to string) (int64, error)
 	ServerToolCalls(ctx context.Context, q usage.ServerToolCallsQuery) ([]usage.ServerToolCallsRow, error)

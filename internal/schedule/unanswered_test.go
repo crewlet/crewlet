@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -25,12 +26,16 @@ var errSilent = errors.New("the store did not answer")
 type silentFleet struct {
 	*memory.Fleet
 
+	// marks is the mark every node over this fleet reads and moves.
+	marks fakeMarks
+
 	// silent loses the answer of every claim, and lands says whether the
 	// write behind a lost one took place.
 	silent, lands bool
 
-	// unread loses the answer of every read of a minute.
-	unread bool
+	// unread loses the answer of every read of a minute, and unfinished every
+	// write that ends a claim.
+	unread, unfinished bool
 
 	// stall is the wait for an answer that never comes, where it takes any.
 	stall func(context.Context)
@@ -41,7 +46,7 @@ type silentFleet struct {
 	asked int
 }
 
-func (f *silentFleet) ClaimFire(ctx context.Context, minute, runner string, claim uuid.UUID, at time.Time) (bool, error) {
+func (f *silentFleet) ClaimFire(ctx context.Context, minute string, claim coord.FireClaim) (bool, error) {
 	f.asked++
 	if f.unreadable != "" && strings.Contains(minute, f.unreadable) {
 		if f.stall != nil {
@@ -50,10 +55,10 @@ func (f *silentFleet) ClaimFire(ctx context.Context, minute, runner string, clai
 		return false, errSilent
 	}
 	if !f.silent {
-		return f.Fleet.ClaimFire(ctx, minute, runner, claim, at)
+		return f.Fleet.ClaimFire(ctx, minute, claim)
 	}
 	if f.lands {
-		if _, err := f.Fleet.ClaimFire(ctx, minute, runner, claim, at); err != nil {
+		if _, err := f.Fleet.ClaimFire(ctx, minute, claim); err != nil {
 			return false, err
 		}
 	}
@@ -63,14 +68,21 @@ func (f *silentFleet) ClaimFire(ctx context.Context, minute, runner string, clai
 	return false, errSilent
 }
 
-func (f *silentFleet) FireMinuteClaimed(ctx context.Context, minute string) (bool, error) {
+func (f *silentFleet) FinishFire(ctx context.Context, minute, runner string, claim uuid.UUID) error {
+	if f.unfinished {
+		return errSilent
+	}
+	return f.Fleet.FinishFire(ctx, minute, runner, claim)
+}
+
+func (f *silentFleet) FireMinuteClaims(ctx context.Context, minute string) ([]coord.FireClaim, error) {
 	if f.unread {
 		if f.stall != nil {
 			f.stall(ctx)
 		}
-		return false, errSilent
+		return nil, errSilent
 	}
-	return f.Fleet.FireMinuteClaimed(ctx, minute)
+	return f.Fleet.FireMinuteClaims(ctx, minute)
 }
 
 // deaf is a store that answers nothing for as long as it is waited for.
@@ -85,12 +97,13 @@ func onFleet(t *testing.T, fleet *silentFleet, o *org.Organization, apply ...fun
 	if err != nil {
 		t.Fatalf("NewSharedClaimer: %v", err)
 	}
-	return build(t, o, append([]func(*Options){func(o *Options) { o.Ledger = claimer }}, apply...)...), history
+	return build(t, o, append([]func(*Options){func(o *Options) { o.Ledger, o.Marks = claimer, &fleet.marks }}, apply...)...), history
 }
 
 // A CLAIM NOBODY ANSWERED IS ASKED AGAIN, and the fire goes out exactly once
 // whether or not the first claim landed: its record names the claim, so this node
-// finds its own and nobody else's. Mutation: claim under a fresh id each time,
+// finds its own. A peer that judged the fire meanwhile has dealt with it, having
+// taken over the claim that landed. Mutation: claim under a fresh id each time,
 // and the landed one's fire is lost.
 func TestAClaimNobodyAnsweredSendsItsFireOnce(t *testing.T) {
 	t.Parallel()
@@ -99,10 +112,10 @@ func TestAClaimNobodyAnsweredSendsItsFireOnce(t *testing.T) {
 		peer  bool
 		want  int
 	}{
-		"it did not land":                      {want: 1},
-		"it landed":                            {lands: true, want: 1},
-		"a peer claimed the fire in between":   {peer: true, want: 0},
-		"it landed, and a peer was refused it": {lands: true, peer: true, want: 1},
+		"it did not land":                    {want: 1},
+		"it landed":                          {lands: true, want: 1},
+		"a peer claimed the fire in between": {peer: true, want: 0},
+		"it landed, and a peer took it over": {lands: true, peer: true, want: 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -158,7 +171,7 @@ func TestAnOutagePastTheCatchupCeilingAccountsForEveryFire(t *testing.T) {
 			sent := h.tick(tickAt(13, 50, 0)) + h.tick(tickAt(13, 50, 10))
 			got := map[string]Outcome{}
 			for _, row := range history.Rows() {
-				got[row.FireLabel[9:]] = row.Outcome
+				got[minuteOf(row)] = row.Outcome
 				if (row.TraceID != "") != (row.Outcome == OutcomeFired) {
 					t.Fatalf("%v names a trace, or lacks one, though only what was published has a turn", row)
 				}
@@ -182,6 +195,7 @@ func TestAFirstTicksFireSurvivesTheNextOne(t *testing.T) {
 	t.Parallel()
 	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true}
 	h, _ := onFleet(t, fleet, roleOrg(org.Schedule{Name: "hourly", Cron: "0 * * * *", Task: "x"}))
+	h.downSince(tickAt(8, 59, 30))
 	h.tick(tickAt(9, 0, 10))
 	h.tick(tickAt(10, 0, 10))
 	fleet.silent = false
@@ -217,6 +231,71 @@ func TestAnUnansweredSkipIsRecordedLater(t *testing.T) {
 	}
 }
 
+// A SKIP NOBODY ANSWERED OUTLIVES THE DUTY. The node it left drops it, and the next
+// holder records it once, whether its claim landed or not. Mutation: take only a
+// claimed send over, and a skip that landed is in no node's history.
+func TestAnUnansweredSkipOutlivesTheDuty(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		at    time.Time
+		apply func(*Options)
+		want  Outcome
+	}{
+		"a paused seat": {tickAt(9, 0, 10), func(o *Options) { o.Paused = func(uuid.UUID) (bool, error) { return true, nil } },
+			OutcomeSkippedPaused},
+		"a held company": {tickAt(9, 0, 10), func(o *Options) { o.Held = func() (bool, error) { return true, nil } },
+			OutcomeSkippedHeld},
+		"a missed fire": {tickAt(17, 0, 0), func(*Options) {}, OutcomeSkippedCatchup},
+	} {
+		for _, lands := range []bool{true, false} {
+			holds := true
+			fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true, lands: lands}
+			h, history := onFleet(t, fleet, roleOrg(), c.apply, func(o *Options) {
+				o.Duty = func(context.Context) (bool, error) { return holds, nil }
+			})
+			h.seed(tickAt(8, 59, 30))
+			h.tick(c.at)
+			fleet.silent, holds = false, false
+			h.tick(c.at.Add(10 * time.Second))
+			if rows := history.Rows(); len(rows) != 0 || h.waiting() != 0 {
+				t.Errorf("%s, its claim landed %v: the node without the duty holds %v with %d waiting, want none",
+					name, lands, rows, h.waiting())
+			}
+			next, recorded := onFleet(t, fleet, roleOrg(), c.apply)
+			next.tick(c.at.Add(20 * time.Second))
+			next.tick(c.at.Add(30 * time.Second))
+			if rows := recorded.Rows(); len(rows) != 1 || rows[0].Outcome != c.want || next.waiting() != 0 {
+				t.Errorf("%s, its claim landed %v: the next holder's history holds %v with %d waiting, want one %s",
+					name, lands, rows, next.waiting(), c.want)
+			}
+		}
+	}
+}
+
+// ONE FIRE IS NOT BOTH MISSED AND SENT: the node the duty left drops the fire it had
+// waiting, which the next holder records as missed under a claim this one's own would
+// not meet. Mutation: keep it, and the history says the fire was missed and ran.
+func TestAFireTheNextHolderRecordedAsMissedIsNotSent(t *testing.T) {
+	t.Parallel()
+	off := org.Schedule{Name: "smoke", Cron: "0 9 * * *", Task: "x", Catchup: org.Off()}
+	holds := true
+	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true}
+	h, history := onFleet(t, fleet, roleOrg(off), func(o *Options) {
+		o.Duty = func(context.Context) (bool, error) { return holds, nil }
+	})
+	h.seed(tickAt(8, 59, 30))
+	h.tick(tickAt(9, 0, 10))
+	fleet.silent, holds = false, false
+	next, missed := onFleet(t, fleet, roleOrg(off))
+	next.tick(tickAt(9, 5, 10))
+	if rows := missed.Rows(); len(rows) != 1 || rows[0].Outcome != OutcomeSkippedCatchup {
+		t.Fatalf("the next holder's history holds %v, want the fire as missed", rows)
+	}
+	if got := h.tick(tickAt(9, 5, 20)); got != 0 || len(history.Rows()) != 0 || h.waiting() != 0 {
+		t.Errorf("sent %d with %v in the history and %d waiting, want none", got, history.Rows(), h.waiting())
+	}
+}
+
 // A MISS IS RECORDED ONCE HOWEVER ITS ANSWERS ARE LOST. The first tick finds the
 // morning's fire too old to run; its minute cannot be read, then the skip lands
 // unanswered. Mutation: ask for the minute again after that, and the skip's own
@@ -225,6 +304,7 @@ func TestAMissWhoseSkipLandedUnansweredIsRecorded(t *testing.T) {
 	t.Parallel()
 	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true, lands: true, unread: true}
 	h, history := onFleet(t, fleet, roleOrg())
+	h.downSince(tickAt(8, 59, 30))
 	h.tick(tickAt(17, 0, 0))
 	if fleet.asked != 0 {
 		t.Fatalf("%d claims on a minute that could not be read, want none", fleet.asked)
@@ -240,48 +320,6 @@ func TestAMissWhoseSkipLandedUnansweredIsRecorded(t *testing.T) {
 	rows := history.Rows()
 	if len(rows) != 1 || rows[0].Outcome != OutcomeSkippedCatchup || rows[0].TargetHandle != "" {
 		t.Fatalf("the history holds %v, want one missed fire of no runner", rows)
-	}
-}
-
-// A NODE THAT LOST THE DUTY STILL SENDS WHAT IT CLAIMED, and nothing else. An
-// outage outlasts the duty's lease, so the next holder may be a peer, and the
-// peer is refused the claim that landed; the follow-ups are the peer's. Mutation:
-// settle on the duty alone, and nobody sends the fire; send the follow-ups too,
-// and each goes out on both nodes.
-func TestAClaimThatLandedIsSentAfterTheDutyMoved(t *testing.T) {
-	t.Parallel()
-	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true, lands: true}
-	holds := true
-	book := &followUpBook{}
-	h, _ := onFleet(t, fleet, roleOrg(), withBook(book), func(o *Options) {
-		o.Duty = func(context.Context) (bool, error) { return holds, nil }
-	})
-	h.seed(tickAt(8, 59, 30))
-	h.tick(tickAt(9, 0, 10))
-	fleet.silent, holds = false, false
-	book.put(followUpOf("qa", tickAt(9, 0, 30), ""))
-
-	peer, _ := onFleet(t, fleet, roleOrg())
-	if got := peer.tick(tickAt(9, 1, 0)); got != 0 {
-		t.Fatalf("the next holder sent %d fires another node had claimed", got)
-	}
-	if got := h.tick(tickAt(9, 1, 10)); got != 1 {
-		t.Fatalf("the node whose claim landed sent %d fires, want its own alone", got)
-	}
-}
-
-// A RESTART FORGETS THE CLAIM IT MADE, so a fire whose claim landed is not sent:
-// nothing says whether the process before it had sent it.
-func TestAClaimThatLandedBeforeARestartIsNotSent(t *testing.T) {
-	t.Parallel()
-	fleet := &silentFleet{Fleet: memory.NewFleet(), silent: true, lands: true}
-	h, _ := onFleet(t, fleet, roleOrg())
-	h.seed(tickAt(8, 59, 30))
-	h.tick(tickAt(9, 0, 10))
-	fleet.silent = false
-	h.restart()
-	if got := h.tick(tickAt(9, 0, 40)); got != 0 {
-		t.Fatalf("the restarted node sent %d fires on a claim it cannot know is its own", got)
 	}
 }
 
@@ -372,6 +410,7 @@ func TestAnUnansweredMinuteEndsTheTick(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h, _ := onFleet(t, &silentFleet{Fleet: memory.NewFleet(), unread: true, stall: deaf}, roleOrg())
+		h.downSince(tickAt(8, 59, 30))
 		start := time.Now()
 		h.tick(tickAt(17, 0, 0))
 		if took := time.Since(start); took != claimBudget || h.waiting() != 1 {

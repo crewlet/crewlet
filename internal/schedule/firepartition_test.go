@@ -102,6 +102,7 @@ func TestEachFireOfAScheduleIsOneConversationOfItsRunner(t *testing.T) {
 	edited := check
 	edited.Task, edited.Cron, edited.TimeoutSeconds = "check the services and the queues", "0 */2 * * *", 600
 	h.reload(roleOrg(edited))
+	h.seed(tickAt(9, 59, 55))
 	h.tick(tickAt(10, 0, 30))
 
 	want := notify.ScheduleConversation(types.ScheduleScopeRole, seatScopeID("qa"), "health check")
@@ -123,6 +124,7 @@ func TestEachFireOfAScheduleIsOneConversationOfItsRunner(t *testing.T) {
 	renamed := edited
 	renamed.Name = "service check"
 	h.reload(roleOrg(renamed))
+	h.seed(tickAt(11, 59, 55))
 	h.tick(tickAt(12, 0, 30))
 	fires = h.q.inboxTasks()
 	fresh := notify.ScheduleConversation(types.ScheduleScopeRole, seatScopeID("qa"), "service check")

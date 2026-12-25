@@ -19,15 +19,12 @@
 // # The three things that carry the correctness
 //
 //  1. AT-MOST-ONCE, and it lives in the ledger, not here. Every fire is
-//     claimed before it is published, on an identity whose fire label is the
-//     LOCAL wall-clock minute. See [Claimer] and [FireLabel].
+//     claimed before it is published, on an identity whose fire label is its
+//     minute in UTC, whatever clock it came due on. See [Claimer] and [FireLabel].
 //
-//  2. THE WINDOW IS NEVER ADVANCED BY A TICK THAT DID NOT EVALUATE IT. A node
-//     that is shedding, or cannot learn who holds the duty, leaves its window
-//     open and evaluates it once it can. One told that a peer holds the duty
-//     drops it: the peer judges from there, and judged again here, a schedule
-//     added or edited meanwhile is missed at minutes it never had. A fire a
-//     tick did find due waits by itself until it is settled ([dueFire]).
+//  2. NO FIRE GOES MISSING BETWEEN TWO HOLDERS. How far the schedules are
+//     settled is the fleet's ("The mark" below), and it never passes a fire
+//     that is not sent or recorded, so whoever ticks next finds it.
 //
 //  3. FAILURE IS PER-FIRE. One unparseable cron, one decommissioned runner,
 //     one broker refusal must not stop the other nineteen schedules. Every
@@ -42,26 +39,43 @@
 // inbox did not answer.
 //
 // THE FIRE WAITS, NOT THE WINDOW. A window held open claims every fire in it
-// again on each tick, for one that waits; on a first tick it holds only each
-// schedule's latest fire; and it has to close some time, over fires nobody
-// recorded, since recording one takes the store that does not answer.
+// again on each tick, for one that waits.
 //
 // A CLAIM NOBODY ANSWERED MAY HAVE LANDED, so a fire keeps one claim id for as
 // long as it waits ([Run.ClaimID]) and the claim that finds its own id sends the
-// fire. No other process has that id, so nobody else sends it. A restart forgets
-// it, and the fire is then not sent.
+// fire.
 //
 // A PUBLISH NOBODY ANSWERED MAY HAVE LANDED TOO, so every send of a fire carries
 // its claim's id as the event's, and the completion ledger runs one turn for all
 // of them. The history gets its row once the fire is settled ([Claimer.Record]).
 //
 // For at most the catchup ceiling, the bound on how late a fire may run: older,
-// it is recorded as missed, once the store can. A node that lost the duty still
-// settles what waits with it, since the next holder is refused those claims.
+// it is recorded as missed, once the store can. A node that lost the duty drops
+// what waits, which the next holder finds from the mark.
 //
 // ONE SEAT HOLDS UP NO OTHER. A tick has a bound on what it waits for in all
 // ([claimBudget]), asks each seat's mailbox once, and takes the seats whose fires
 // had to wait last, the one that waited longest ago first.
+//
+// # A claim is open until its fire is settled
+//
+// A claim says what it was made for ([Run.Open]) until its fire is sent, or
+// skipped, and in the history ([Scheduler.end]); a second write then ends it
+// ([Claimer.Finish]). The mark passes one only where an edit took its fire from the
+// schedules ("The mark" below), so whoever judges from the mark meets every other
+// fire a lost process had claimed and not finished, and TAKES IT OVER
+// ([dueFire.takeOver]): under the claim's own id and trace, whatever became of the
+// first send.
+//
+//   - TWO SENDS ARE ONE TURN only while the completion ledger remembers the first.
+//     A fire is sent no later than the catchup ceiling ([Scheduler.lateMax]), and
+//     never once its claim is forgotten (coord.FireRetention), which is no longer
+//     than a completion is remembered (coord.LedgerRetention). Older, it is recorded
+//     as missed, under the trace its turn has if it ran.
+//   - A skip is taken over as the skip its maker decided on, never sent.
+//   - Its maker may still be alive, and send it too: one id, so one turn.
+//   - A claim that says nothing is finished. So is one for something this build does
+//     not know, which only a newer one can finish.
 //
 // # Each schedule is a conversation of each seat that runs it
 //
@@ -75,20 +89,39 @@
 // in one inbox run once and in order. org.ScheduleNameMaxBytes holds every key
 // under the log's bound (TestTheLongestScheduleNameFitsTheLogsKey).
 //
-// # A restart records a missed fire only when nobody holds its minute
+// # The mark
 //
-// A restart records its most recent fire as missed only when no node holds
-// that minute ([Claimer.MinuteClaimed], answered by the fleet). Claiming the
-// runner-less skip cannot say so, since it collides with no runner's fire, and
-// the node's own ledger cannot, since a moved duty does not carry it. A fire
-// older than the claim retention is not judged at all.
+// The coordination store keeps the instant every fire due up to is settled by,
+// and which schedules it stands for ([coord.FireMark]). A node that ticked last
+// itself goes by its own memory; one that did not starts at the mark and judges
+// every fire since ([Scheduler.due]).
+//
+//   - It stands before the oldest fire that waits, whatever held that up.
+//   - A schedule it does not name was added or changed since ([scheduleID]), or
+//     still owes a fire from before it ([Scheduler.listed]), and is judged from its
+//     activation: it was never due before. A node that judged
+//     the old definition judges that one up to there ([Scheduler.open]); to any
+//     other its fires of just before the edit are in no history. The two may both
+//     find a minute they share, on another clock too: it has one name
+//     ([FireLabel]), so the second claim is refused.
+//   - No mark is no past but a handover's. A company that switches its schedules off drops it.
+//   - It is written in the holder's clock and never goes back. A holder behind it
+//     judges nothing, and the store holds one written ahead to its own time.
+//   - It is moved at the revision read, so of two nodes that both think they hold
+//     the duty one is refused and reads again. Presence plays no part.
+//
+// Moving it late costs a second look, never a second turn: the claims refuse
+// every fire that was settled. A MISS IS ASKED OF THE FLEET
+// ([Claimer.MinuteClaims]) before it is recorded, since the runner-less skip
+// collides with no runner's fire, and a node's own ledger lacks its
+// predecessor's.
 //
 // # A run a person asks for is not a tick
 //
 // A manual run evaluates no window and is not the duty's, so whichever node
 // the person reached claims it on the fleet under [ManualFireLabel], derived
 // from the request and never a minute: it neither takes nor is refused a
-// tick's claim and never answers MinuteClaimed. It goes through the tick's own
+// tick's claim and never answers MinuteClaims. It goes through the tick's own
 // dispatch (claim before publish, conversation, record) and is recorded
 // fired_manually. A schedule switched off is refused, not overruled.
 //
@@ -110,6 +143,7 @@
 package schedule
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -122,6 +156,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/cron"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -175,10 +210,11 @@ const (
 	// once and on every tick, and must not stand in front of every other.
 	claimBudget = DefaultTick
 
-	// recordBudget is how long a settled fire's history row is waited for. The
-	// write is to this node's own file and takes milliseconds, so three seconds
-	// rides out a slow disk; and as a tick's budget ends inside one such write
-	// at most, both budgets with one each stay within [dutyTTLFloor].
+	// recordBudget is how long a settled fire's history row and the end of its
+	// claim are waited for together. Each takes milliseconds, so three seconds
+	// rides out a slow disk, and a claim not ended is ended by a later tick; and
+	// as a tick's budget ends inside one such pair at most, both budgets with one
+	// each stay within [dutyTTLFloor].
 	recordBudget = 3 * time.Second
 
 	// DutyName is the singleton duty the fleet claims through
@@ -242,12 +278,26 @@ type Options struct {
 	// the fleet's fire retention (coord.FireRetention). Required, and
 	// refused when not positive.
 	//
-	// It bounds whether the first tick after a restart judges the most
-	// recent fire MISSED ([Claimer.MinuteClaimed]): a fire older than the
-	// ledger's memory reads unclaimed whether it ran or not, so past this
-	// horizon the tick records nothing. No default: a guessed retention
-	// longer than the real one writes those misses back.
+	// It bounds which fires a tick judges at all ([Claimer.MinuteClaims]): one
+	// older than the ledger's memory reads unclaimed whether it ran or not, so
+	// it is not recorded as missed. No default: a guessed retention longer than
+	// the real one writes those misses back.
 	ClaimRetention time.Duration
+
+	// Marks is where how far the fleet's schedules are settled is kept.
+	// Required: with none, a duty that moves loses what its last holder had not
+	// settled.
+	Marks Marks
+
+	// Activated is when the company [Options.Org] answers was activated, which a
+	// schedule this node did not know is judged from. Nil, or a zero instant, is
+	// a company nothing dates: a new schedule of it has no past.
+	Activated func() time.Time
+
+	// Armed is when the apply that armed this loop was activated: until then the
+	// company's schedules were off, so none is judged from before it, whatever a
+	// mark lists. Zero is a loop a starting node armed.
+	Armed time.Time
 
 	// Zone is the company's clock (ADR-0018), which a schedule that names
 	// no zone of its own is evaluated in. Nil is UTC.
@@ -356,9 +406,8 @@ type Scheduler struct {
 	catchupMin time.Duration
 	catchupMax time.Duration
 
-	// lateMax is how late a fire may be sent: catchupMax, and no less than the
-	// duty's lease, since a tick finds a fire up to an interval late and one
-	// that waited for a tick or two is not a missed one.
+	// lateMax is how late a fire may be sent: catchupMax, and no less than a
+	// handover, since a fire found that late is not a missed one.
 	lateMax time.Duration
 
 	admits func() bool
@@ -370,6 +419,14 @@ type Scheduler struct {
 	mailboxes Mailboxes
 	followUps FollowUps
 
+	marks     Marks
+	activated func() time.Time
+	armed     time.Time
+
+	// handover is how late a fire may be found and still be no missed one: what a
+	// duty takes to move, its lease and the tick that then wins it.
+	handover time.Duration
+
 	// mu serialises ticks and guards lastTick.
 	//
 	// Two overlapping ticks would evaluate one window twice; the ledger
@@ -379,14 +436,28 @@ type Scheduler struct {
 	// a test while Run is going.
 	mu sync.Mutex
 
-	// lastTick is the end of the window the previous evaluated tick closed.
-	// Zero means no tick has evaluated anything since this node last held the
-	// duty, which is what triggers the missed-tick catchup pass.
+	// lastTick is the last tick that judged, zero before the first and once a
+	// peer held the duty.
 	lastTick time.Time
+
+	// seen is the activation the last judged tick read.
+	seen time.Time
+
+	// standings is how far each schedule is judged, by its id, nil where this node
+	// has to read the mark first; mark is the mark as this node last read or wrote
+	// it, and unmarked whether it settled a fire since.
+	standings map[string]standing
+	// judged is the schedules the last judged tick read.
+	judged   []judged
+	mark     coord.FireMark
+	unmarked bool
 
 	// waiting is every fire a tick found due and could not settle, each
 	// runner's in the order they were found.
 	waiting []dueFire
+
+	// missed is every fire found too late to send and not recorded yet.
+	missed []missed
 
 	// behind is the runners whose last fire had to wait, by the tick it did,
 	// which each tick takes after the others ([Scheduler.note]).
@@ -394,6 +465,9 @@ type Scheduler struct {
 
 	// confirmed is each seat's mailbox as this tick was told of it.
 	confirmed map[uuid.UUID]error
+
+	// stuck is a settled fire this tick tried to end and could not ([Scheduler.end]).
+	stuck bool
 }
 
 // Errors from [New]. Each names a wiring mistake that would otherwise present
@@ -402,6 +476,7 @@ var (
 	ErrNoPublisher = errors.New("schedule: no publisher")
 	ErrNoOrg       = errors.New("schedule: no org provider")
 	ErrNoLedger    = errors.New("schedule: no dispatch ledger")
+	ErrNoMarks     = errors.New("schedule: no store for how far the schedules are settled")
 	ErrTickTooLong = errors.New("schedule: tick interval is a minute or more")
 
 	ErrNoClaimRetention = errors.New("schedule: no claim retention for the dispatch ledger")
@@ -422,6 +497,8 @@ func New(opts Options) (*Scheduler, error) {
 		// with a process-local claim looks identical to a correct one until
 		// there are two nodes, and then every company gets two standups.
 		return nil, ErrNoLedger
+	case opts.Marks == nil:
+		return nil, ErrNoMarks
 	case opts.ClaimRetention <= 0:
 		return nil, fmt.Errorf("%w: got %v; set Options.ClaimRetention to how long the ledger "+
 			"keeps a claim (the engine passes coord.FireRetention)", ErrNoClaimRetention, opts.ClaimRetention)
@@ -449,6 +526,9 @@ func New(opts Options) (*Scheduler, error) {
 		trace:      cmpOrFunc(opts.Trace, newTrace),
 		mailboxes:  opts.Mailboxes,
 		followUps:  opts.FollowUps,
+		marks:      opts.Marks,
+		activated:  opts.Activated,
+		armed:      opts.Armed,
 		behind:     map[string]time.Time{},
 		confirmed:  map[uuid.UUID]error{},
 
@@ -458,7 +538,8 @@ func New(opts Options) (*Scheduler, error) {
 	// min is the conservative reading, since it can only shorten the window
 	// in which a missed fire is replayed.
 	s.catchupMax = max(s.catchupMax, s.catchupMin)
-	s.lateMax = max(s.catchupMax, DutyTTL(s.tick))
+	s.handover = DutyTTL(s.tick) + s.tick
+	s.lateMax = max(s.catchupMax, s.handover)
 	return s, nil
 }
 
@@ -511,10 +592,9 @@ func (s *Scheduler) Tick(ctx context.Context, at time.Time) int {
 	defer s.mu.Unlock()
 
 	if s.admits != nil && !s.admits() {
-		// Deliberately WITHOUT advancing lastTick: the skipped window stays
-		// open, so once this node converges the catchup pass evaluates it.
-		// Anything a peer already fired is absorbed by the ledger claim, and
-		// anything nobody fired still runs.
+		// Deliberately WITHOUT advancing lastTick or the mark: the skipped
+		// window stays open, so once this node converges it judges it. Anything
+		// a peer already fired is absorbed by the ledger claim.
 		log.InfoContext(ctx, "scheduler_tick_shed")
 		return 0
 	}
@@ -525,15 +605,14 @@ func (s *Scheduler) Tick(ctx context.Context, at time.Time) int {
 		return 0
 	}
 	if !held {
-		// A PEER JUDGES FROM HERE (package doc, "THE WINDOW"), so a node that
-		// wins the duty, for the first time or again, starts on a FIRST tick:
-		// the catchup window, never one stretching back to when it last held it.
-		//
-		// The tick is a singleton because it is pure duplicated work, not
-		// because a peer's tick would be wrong: every node enumerates every
-		// schedule, and all but one lose the claim race on every due fire.
-		s.lastTick = time.Time{}
-		if len(s.waiting) == 0 {
+		// A PEER JUDGES FROM HERE, starting at the mark, which stands before
+		// every fire this node had not settled, and takes over what it claimed.
+		// So it keeps only a fire it has dealt with, whose claim is still to be
+		// ended: left open, the peer would deal with it again.
+		s.lastTick, s.standings = time.Time{}, nil
+		s.waiting = slices.DeleteFunc(s.waiting, dueFire.pending)
+		s.dropPendingMisses()
+		if len(s.waiting)+len(s.missed) == 0 {
 			log.DebugContext(ctx, "scheduler_tick_not_this_node")
 			return 0
 		}
@@ -546,24 +625,35 @@ func (s *Scheduler) Tick(ctx context.Context, at time.Time) int {
 	}
 
 	clear(s.confirmed)
+	s.stuck = false
 	maps.DeleteFunc(s.behind, func(_ string, since time.Time) bool { return at.Sub(since) > s.lateMax })
 
+	// THE COMPANY, THEN WHEN IT WAS ACTIVATED: an apply between the two dates it
+	// late, which records too little, never a miss a schedule did not have.
 	company := s.org()
+	activated := s.activation()
 	entries := Entries(company)
 	s.refreshWaiting(company, entries)
+	asking, cancel := context.WithTimeout(ctx, claimBudget)
+	defer cancel()
+	var schedules []judged
+	judging := false
 	if held {
 		// THE CLOCK IS READ ONCE PER TICK, beside the org: every schedule one
 		// tick evaluates is evaluated against the same company, so an apply
 		// landing mid-tick cannot put half of them on one clock and half on
 		// the next.
-		clock := s.companyZone()
-		for _, entry := range entries {
-			s.waiting = append(s.waiting, s.evaluate(ctx, company, clock, entry, at)...)
+		schedules = s.judge(ctx, company, s.companyZone(), entries)
+		if judging = s.open(asking, schedules, activated, at); judging {
+			s.evaluate(ctx, company, schedules, at)
+			s.lastTick, s.seen = at, activated
 		}
-		s.lastTick = at
 	}
 
-	fired := s.settleWaiting(ctx, company, at)
+	fired := s.settleWaiting(asking, company, at)
+	if judging {
+		s.moveMark(ctx, schedules, at)
+	}
 	if held {
 		// A FOLLOW-UP WAITS IN ITS OWN ROW, which stays due until its fire is
 		// recorded, so one this tick could not send is read again by the next.
@@ -576,23 +666,105 @@ func (s *Scheduler) Tick(ctx context.Context, at time.Time) int {
 // that cannot be settled yet waits").
 type dueFire struct {
 	entry Entry
-	// handle is the runner, empty for the most recent fire before this
-	// process started where it is too old to run ([Scheduler.recordMissed]).
+	// handle is the runner, empty for one to record as missed ([missed]).
 	handle string
 	at     time.Time
 	loc    *time.Location
 	// claim is the id every claim of this fire is made under ([Run.ClaimID])
 	// and every send of it carries ([dispatch.eventID]).
 	claim uuid.UUID
-	// claimed is a claim this node was granted, so only the publish is left.
+	// claimed is a claim this node was granted, or took over, so only the
+	// publish or the record is left.
 	claimed bool
+	// waited is a fire an earlier tick left, which a peer may have dealt with since.
+	waited bool
+	// tried is a publish made of it, here or by whoever this node took it over
+	// from, so the seat may have run it.
+	tried bool
+	// decided is the skip a claim taken over was made for.
+	decided Outcome
+	// done is what became of it where only its row or its claim's end is still to be
+	// written, and ending the tick that first tried again ([Scheduler.end]).
+	done   *Run
+	ending time.Time
 	// trace is what every send of it runs under, minted for the first: the one
 	// that landed is not known to be the last, and the history finds the turn
 	// by it.
 	trace events.TraceContext
-	// missed is a fire of no runner whose minute nobody held when it was
-	// asked. Kept, since the skip's own claim holds the minute once it lands.
-	missed bool
+	// unhandled is the skips a fire found too late is still to be recorded as, one
+	// for each runner it names or one of none for them all, nil until the minute
+	// is asked, and again once a claim of one is not known to have landed.
+	unhandled []dueFire
+}
+
+// takeOver makes f the fire an open claim was made for: its id, its trace and,
+// where its maker had decided on a skip, that skip.
+func (f *dueFire) takeOver(open Run) {
+	f.claim, f.claimed = open.ClaimID, true
+	f.trace, f.tried = events.TraceContext{TraceID: open.TraceID, SpanID: open.SpanID}, open.TraceID != ""
+	if open.Outcome != OutcomeFired {
+		f.decided = open.Outcome
+	}
+}
+
+// unfinished reports whether held is a claim to take over: open, and for
+// something this build does. One for anything else is said, since the mark goes
+// past it here.
+func unfinished(ctx context.Context, held Run) bool {
+	switch held.Outcome {
+	case OutcomeFired, OutcomeSkippedCatchup, OutcomeSkippedPaused, OutcomeSkippedHeld:
+		return held.Open
+	}
+	if held.Open {
+		log.WarnContext(ctx, "schedule_claim_not_known", "schedule", held.ScheduleName, "scope_id", held.ScopeID,
+			"handle", held.TargetHandle, "fire_label", held.FireLabel, "outcome", string(held.Outcome),
+			"detail", "a newer build claimed this fire for something this one does not do and did not finish it, "+
+				"so it is left as it is")
+	}
+	return false
+}
+
+// missed is a stretch of one schedule's fires found too late to send, each still
+// to be recorded.
+//
+// HELD AS A STRETCH, its oldest fire alone worked out: a week's outage of a few
+// hundred busy schedules is most of a million fires, and holding each took a tick
+// most of its budget before it settled one.
+type missed struct {
+	// head is the oldest, naming no runner.
+	head dueFire
+	// expr finds the ones after it, up to until.
+	expr  cron.Expr
+	until time.Time
+}
+
+// next moves the head to the first fire after at, reporting whether there is one.
+func (m *missed) next(at time.Time) bool {
+	first, ok := m.expr.First(at, m.until, m.head.loc)
+	m.head = dueFire{entry: m.head.entry, at: first, loc: m.head.loc, claim: uuid.New()}
+	return ok
+}
+
+// pending reports whether f is still to be dealt with, not only its claim to end.
+func (f dueFire) pending() bool { return f.done == nil }
+
+// rank puts what is still to be sent before what is only to be ended.
+func (f dueFire) rank() int {
+	if f.pending() {
+		return 0
+	}
+	return 1
+}
+
+// dropPendingMisses leaves of what was missed only the skips this node recorded and
+// whose claim is still to be ended. Every other lies past the mark, for whoever
+// judges from there.
+func (s *Scheduler) dropPendingMisses() {
+	for i := range s.missed {
+		m := &s.missed[i]
+		m.head.unhandled, m.until = slices.DeleteFunc(m.head.unhandled, dueFire.pending), m.head.at
+	}
+	s.missed = slices.DeleteFunc(s.missed, func(m missed) bool { return len(m.head.unhandled) == 0 })
 }
 
 // fireOutcome is what one runner's fire came to.
@@ -613,7 +785,7 @@ const (
 // as a tick reads every schedule: one that was removed or switched off, or that
 // the runner no longer runs, does not fire.
 func (s *Scheduler) refreshWaiting(company *org.Organization, entries []Entry) {
-	if len(s.waiting) == 0 {
+	if len(s.waiting)+len(s.missed) == 0 {
 		return
 	}
 	live := make(map[FireMinute]Entry, len(entries))
@@ -623,47 +795,107 @@ func (s *Scheduler) refreshWaiting(company *org.Organization, entries []Entry) {
 	kept := s.waiting[:0]
 	for _, f := range s.waiting {
 		e, declared := live[f.entry.fireKey("", "").FireMinute]
-		if !declared || !e.Schedule.IsEnabled() ||
-			f.handle != "" && !slices.Contains(e.Runners(company), f.handle) {
+		if !declared || !e.Schedule.IsEnabled() || !slices.Contains(e.Runners(company), f.handle) {
 			continue
 		}
 		f.entry = e
 		kept = append(kept, f)
 	}
 	s.waiting = kept
+	stretches := s.missed[:0]
+	for _, m := range s.missed {
+		if e, declared := live[m.head.entry.fireKey("", "").FireMinute]; declared && e.Schedule.IsEnabled() {
+			m.head.entry = e
+			stretches = append(stretches, m)
+		}
+	}
+	s.missed = stretches
 }
 
-// settleWaiting settles every waiting fire it can within [claimBudget], returning
+// settleWaiting settles every waiting fire it can within ctx, returning
 // how many it published; the rest wait for the next tick. Waiting fires of one
 // schedule reach the seat together and run once, the rest superseded
 // ([FirePartition]).
+//
+// WHAT IS SENT COMES FIRST: a week's gap of a schedule due every minute is ten
+// thousand rows to record, and no seat waits behind them ([Scheduler.settleMissed]),
+// nor behind a fire that is only to be ended.
 func (s *Scheduler) settleWaiting(ctx context.Context, company *org.Organization, at time.Time) int {
-	asking, cancel := context.WithTimeout(ctx, claimBudget)
-	defer cancel()
-	slices.SortStableFunc(s.waiting, func(a, b dueFire) int { return s.order(a.handle, b.handle) })
+	slices.SortStableFunc(s.waiting, func(a, b dueFire) int {
+		return cmp.Or(a.rank()-b.rank(), s.order(a.handle, b.handle))
+	})
 	fired := 0
 	var kept []dueFire
+	unsettled := map[FireMinute]bool{}
 	for i, f := range s.waiting {
-		if asking.Err() != nil {
+		if ctx.Err() != nil {
 			kept = append(kept, s.waiting[i:]...)
 			break
 		}
-		switch s.note(f.handle, at, s.settle(asking, company, &f, at)) {
-		case fireSent:
+		minute := f.entry.fireKey(FireLabel(f.at, f.loc), "").FireMinute
+		out := s.note(f.handle, at, s.settle(ctx, company, &f, at))
+		if out == fireSent {
 			fired++
-		case fireWaits:
-			kept = append(kept, f)
-		case fireNotSent:
 		}
+		if out == fireWaits || f.done != nil {
+			kept, unsettled[minute] = append(kept, f), true
+		}
+	}
+	for i := range kept {
+		kept[i].waited = true
 	}
 	s.waiting = kept
 	if len(kept) > 0 {
 		log.InfoContext(ctx, "schedule_fires_wait", "waiting", len(kept),
 			"detail", "a runner seat's mailbox could not be confirmed, or the coordination store or the "+
-				"seat's inbox did not answer, so these fires are in no history yet; the next tick tries "+
-				"them again")
+				"seat's inbox did not answer; the next tick tries these fires again")
 	}
+	s.settleMissed(ctx, company, at, unsettled)
 	return fired
+}
+
+// settleMissed records the fires that were missed, the oldest of every schedule's
+// first, so the mark moves with them, as many as ctx leaves time for and none once a
+// settled one could not be ended. unsettled is the minutes a runner's own fire still
+// waits on: who missed one of those is known once that fire is settled, so its
+// schedule waits too.
+func (s *Scheduler) settleMissed(ctx context.Context, company *org.Organization, at time.Time,
+	unsettled map[FireMinute]bool) {
+
+	var waits []missed
+	for len(s.missed) > 0 && ctx.Err() == nil && !s.stuck {
+		oldest := 0
+		for i := range s.missed {
+			if s.missed[i].head.at.Before(s.missed[oldest].head.at) {
+				oldest = i
+			}
+		}
+		m := &s.missed[oldest]
+		f := &m.head
+		// PAST WHAT THE LEDGER REMEMBERS a fire reads unclaimed whether it ran or
+		// not, so it is not judged.
+		forgotten := at.Add(-s.jitterFor(f.entry.ScopeID, f.entry.Schedule.Name) - s.claimRetention)
+		more := false
+		switch {
+		case !f.at.After(forgotten):
+			more = m.next(forgotten)
+		case unsettled[f.entry.fireKey(FireLabel(f.at, f.loc), "").FireMinute],
+			s.recordMissed(ctx, company, f, at) == fireWaits:
+			waits = append(waits, *m)
+		default:
+			more = m.next(f.at)
+		}
+		if !more {
+			s.missed = slices.Delete(s.missed, oldest, oldest+1)
+		}
+	}
+	s.missed = append(waits, s.missed...)
+	if len(s.missed) > 0 {
+		log.InfoContext(ctx, "schedule_misses_wait", "schedules", len(s.missed),
+			"oldest", slices.MinFunc(s.missed, func(a, b missed) int { return a.head.at.Compare(b.head.at) }).head.at,
+			"detail", "fires these schedules missed are not in the history yet: there were more than one tick "+
+				"records, or the coordination store or this node's history did not take one; the next tick goes on with the oldest")
+	}
 }
 
 // note marks a runner whose fire had to wait on the tick at at, which puts it
@@ -702,113 +934,151 @@ func (s *Scheduler) confirmMailbox(ctx context.Context, seat uuid.UUID, handle s
 	return answer
 }
 
-// settle sends one fire found due, or records it missed where it is older than a
+// settle sends one runner's fire, or records it missed where it is older than a
 // fire may run late: asked before its seat's mailbox, which recording needs none of.
 func (s *Scheduler) settle(ctx context.Context, company *org.Organization, f *dueFire, at time.Time) fireOutcome {
 	// ON THE EFFECTIVE INSTANT, as [Scheduler.due]: a jitter is not lateness.
 	switch late := at.Sub(f.at) - s.jitterFor(f.entry.ScopeID, f.entry.Schedule.Name); {
 	case late >= s.claimRetention:
 		// PAST WHAT THE LEDGER REMEMBERS it reads unclaimed whether it ran or
-		// not, so it is neither run nor judged, as in [Scheduler.due]: a node
-		// that evaluated nothing for that long has such a window.
+		// not, so it is neither run nor judged.
+		f.done = nil
 		return fireNotSent
-	case f.handle == "" && !f.missed:
-		return s.recordMissed(ctx, f)
-	case f.missed, late > s.lateMax:
-		return s.recordSkip(ctx, *f)
+	case f.done != nil:
+		s.end(ctx, f, at)
+		return fireNotSent
+	case late > s.lateMax:
+		return s.skip(ctx, f, OutcomeSkippedCatchup)
 	}
 	return s.fire(ctx, company, f)
 }
 
-// evaluate is the fires one schedule's window holds, one for each runner. Every
-// failure inside it is logged and swallowed: a tick evaluates every schedule,
-// and one that gave up on the first bad cron would let a typo stop a company's
-// whole ritual calendar.
-func (s *Scheduler) evaluate(ctx context.Context, company *org.Organization, clock *time.Location,
-	e Entry, at time.Time) []dueFire {
-	sch := e.Schedule
-	if !sch.IsEnabled() {
-		return nil
+// end writes what is left of a fire that is dealt with, its row and then its claim's
+// end, and clears f.done once nothing is.
+//
+// A ROW THE HISTORY DOES NOT TAKE IS WRITTEN AGAIN for as long as a fire may run
+// late, and the claim stays open and the mark before it meanwhile, so the duty's next
+// holder can write it: for a missed fire that row is all there is. After that the
+// claim is ended without it, or a node whose disk stays broken would hold every later
+// miss back. ONE A TICK, while it fails: a broken history fails for each.
+func (s *Scheduler) end(ctx context.Context, f *dueFire, at time.Time) {
+	if f.ending.IsZero() {
+		f.ending = at
 	}
-	loc, err := ZoneOf(sch, clock)
-	if err != nil {
-		log.ErrorContext(ctx, "schedule_parse_failed", "schedule", sch.Name, "scope_type", e.Scope,
-			"scope", e.ScopeName, "scope_id", e.ScopeID, "timezone", sch.Timezone, "error", err)
-		return nil
+	again := at.Sub(f.ending) < s.lateMax
+	switch {
+	case again && s.stuck:
+	case record(ctx, s.ledger, *f.done, again):
+		f.done = nil
+	default:
+		s.stuck = true
 	}
-	expr, err := cron.Parse(sch.Cron)
-	if err != nil {
-		log.ErrorContext(ctx, "schedule_parse_failed", "schedule", sch.Name, "scope_type", e.Scope,
-			"scope", e.ScopeName, "scope_id", e.ScopeID, "cron", sch.Cron, "error", err)
-		return nil
-	}
-
-	var found []dueFire
-	toFire, toSkip := s.due(expr, loc, e, at)
-	for _, ft := range toSkip {
-		found = append(found, dueFire{entry: e, at: ft, loc: loc, claim: uuid.New()})
-	}
-	if len(toFire) == 0 {
-		return found
-	}
-
-	runners := e.Runners(company)
-	if len(runners) == 0 {
-		log.WarnContext(ctx, "schedule_no_runners", "schedule", sch.Name, "scope_type", e.Scope,
-			"scope", e.ScopeName, "scope_id", e.ScopeID, "target", sch.Target)
-		return found
-	}
-	for _, ft := range toFire {
-		for _, handle := range runners {
-			// One member's failure never aborts the fan-out: each runner
-			// has its own identity in the ledger, so a slow or broken seat
-			// cannot suppress its colleagues' standups.
-			found = append(found, dueFire{entry: e, handle: handle, at: ft, loc: loc, claim: uuid.New()})
-		}
-	}
-	return found
 }
 
-// due returns the canonical UTC fire times this tick should dispatch, and the
-// ones that fell outside the catchup window, which the tick records as missed
-// unless somebody already holds their minute ([Scheduler.recordMissed]).
+// evaluate adds every fire that came due since each schedule was last judged to
+// what waits, but one that waits already: a window opened from the mark again
+// holds the fires this node had not settled.
+func (s *Scheduler) evaluate(ctx context.Context, company *org.Organization, schedules []judged, at time.Time) {
+	waits := make(map[FireKey]bool, len(s.waiting))
+	for _, f := range s.waiting {
+		waits[f.entry.fireKey(FireLabel(f.at, f.loc), f.handle)] = true
+	}
+	for _, j := range schedules {
+		sent, stretches := s.due(ctx, company, j, at)
+		s.missed = append(s.missed, stretches...)
+		for _, f := range sent {
+			if !waits[f.entry.fireKey(FireLabel(f.at, f.loc), f.handle)] {
+				s.waiting = append(s.waiting, f)
+			}
+		}
+	}
+	s.unmarked = s.unmarked || len(s.waiting)+len(s.missed) > 0
+}
+
+// due is the fires of one schedule that came due since it was last judged: one
+// for each runner of a fire to send, and the stretches of those missed.
+//
+// SENT is a fire no later than a handover takes, which nobody missed, and the
+// newest one within the catchup window where the schedule catches up: a company
+// that was down for a day does not want yesterday's standups. Every other is
+// recorded, or nobody could tell it from one that ran.
 //
 // The jitter shifts each schedule's EFFECTIVE firing instant by a
 // deterministic offset so a popular cron minute does not stampede. The
 // canonical, unshifted fire time is what forms the identity, so dedupe is
 // unaffected and two nodes with the same config compute the same offset.
-func (s *Scheduler) due(expr cron.Expr, loc *time.Location, e Entry, at time.Time) (toFire, toSkip []time.Time) {
-	// ON THE IDENTITY: the whole point of spreading fires deterministically
-	// is that one schedule lands at the same offset on every node and every
-	// tick.
-	jitter := s.jitterFor(e.ScopeID, e.Schedule.Name)
-	effNow := at.Add(-jitter)
+func (s *Scheduler) due(ctx context.Context, company *org.Organization, j judged, at time.Time) (
+	[]dueFire, []missed) {
 
-	if !s.lastTick.IsZero() {
-		return expr.FireTimes(s.lastTick.Add(-jitter), effNow, loc), nil
-	}
-
-	// First evaluated tick after (re)start: consider exactly ONE missed
-	// fire, the most recent. Older misses are never backfilled — a company
-	// that was down for a day does not want yesterday's standups.
-	prev, ok := expr.Prev(effNow, loc)
-	if !ok || !e.Schedule.CatchesUp() {
+	stands := s.standings[j.id]
+	until := at.Add(-j.jitter)
+	// PAST WHAT THE LEDGER REMEMBERS a fire is not judged: it reads unclaimed
+	// whether it ran or not, and recording it as missed wrote a skip beside a
+	// monthly report that went out a fortnight ago.
+	floor := until.Add(-s.claimRetention)
+	if !until.After(later(stands.through, floor)) {
 		return nil, nil
 	}
-	age := effNow.Sub(prev)
-	if age <= s.catchupWindow(expr, loc, effNow) {
-		return []time.Time{prev}, nil
+	type stretch struct {
+		former
+		until time.Time
 	}
-	// PAST WHAT THE LEDGER REMEMBERS, the fire is neither fired nor judged.
-	// Whether it was missed is read from the ledger, and a claim on it is
-	// written no earlier than the fire was due, so a fire younger than the
-	// retention has every claim it ever got still held. An older one reads
-	// unclaimed whether it ran or not, and recording it as missed wrote a
-	// skip beside a monthly report that went out a fortnight ago.
-	if age >= s.claimRetention {
+	judging := []stretch{{former{j.expr, j.loc, stands.through}, until}}
+	if stands.was != nil {
+		judging = []stretch{{*stands.was, stands.through}, judging[0]}
+	}
+	stands.through, stands.was = until, nil
+	s.standings[j.id] = stands
+
+	// THE NEWEST ARE SENT, so none that is older than any may be is worked out.
+	sch := j.entry.Schedule
+	var fires []missed
+	for _, w := range judging {
+		for _, ft := range w.expr.FireTimes(later(later(w.through, floor), until.Add(-s.lateMax-time.Second)), w.until, w.loc) {
+			fires = append(fires, missed{expr: w.expr, head: dueFire{entry: j.entry, at: ft, loc: w.loc}})
+		}
+	}
+	first := len(fires)
+	for first > 0 {
+		f := fires[first-1]
+		late := until.Sub(f.head.at)
+		if late > s.handover && (first < len(fires) || !sch.CatchesUp() ||
+			late > s.catchupWindow(f.expr, f.head.loc, until)) {
+			break
+		}
+		first--
+	}
+	missedTo := until
+	if first < len(fires) {
+		missedTo = fires[first].head.at.Add(-time.Second)
+	}
+	var stretches []missed
+	for _, w := range judging {
+		m := missed{expr: w.expr, until: earlier(w.until, missedTo), head: dueFire{entry: j.entry, loc: w.loc}}
+		if m.next(later(w.through, floor)) {
+			stretches = append(stretches, m)
+		}
+	}
+
+	runners := j.entry.Runners(company)
+	if len(runners) == 0 {
+		// NOBODY MISSES A FIRE THAT WOULD WAKE NOBODY, found in time or late.
+		if first < len(fires) || len(stretches) > 0 {
+			log.WarnContext(ctx, "schedule_no_runners", "schedule", sch.Name, "scope_type", j.entry.Scope,
+				"scope", j.entry.ScopeName, "scope_id", j.entry.ScopeID, "target", sch.Target)
+		}
 		return nil, nil
 	}
-	return nil, []time.Time{prev}
+	var found []dueFire
+	for _, f := range fires[first:] {
+		for _, handle := range runners {
+			// One member's failure never aborts the fan-out: each runner
+			// has its own identity in the ledger, so a slow or broken seat
+			// cannot suppress its colleagues' standups.
+			found = append(found, dueFire{entry: j.entry, handle: handle, at: f.head.at, loc: f.head.loc, claim: uuid.New()})
+		}
+	}
+	return found, stretches
 }
 
 // catchupWindow is half the schedule's own period, clamped.
@@ -875,39 +1145,102 @@ func (s *Scheduler) fire(ctx context.Context, company *org.Organization, f *dueF
 		return fireNotSent
 	}
 
-	label := FireLabel(f.at, f.loc)
 	if companyHeld(ctx, s.held, e.Schedule.Name, handle) {
-		return s.recordSkipped(ctx, *f, OutcomeSkippedHeld, "schedule_skipped_held",
-			"whatever runs this company holds it, so the fire was recorded and not sent")
+		return s.skip(ctx, f, OutcomeSkippedHeld)
 	}
 	if s.pausedSeat(ctx, agentID, handle, e.Schedule.Name) {
-		return s.recordSkipped(ctx, *f, OutcomeSkippedPaused, "schedule_skipped_paused",
-			"a person has this seat paused, so the fire was recorded and not sent")
+		return s.skip(ctx, f, OutcomeSkippedPaused)
 	}
 	// THE MAILBOX BEFORE THE CLAIM: see [Options.Mailboxes].
 	if s.confirmMailbox(ctx, agentID, handle) != nil {
 		return fireWaits
 	}
-	if f.trace == (events.TraceContext{}) {
+	if f.trace.TraceID == "" {
 		f.trace = s.trace(ctx)
 	}
-	d := e.dispatch(seat, agentID, e.fireKey(label, handle), f.at, OutcomeFired, "")
-	d.claim, d.trace = f.claim, f.trace
-	send := s.dispatcher().dispatch
+	if out, ours := s.claim(ctx, f, OutcomeFired); !ours {
+		return out
+	}
+	if f.decided != "" {
+		return s.skip(ctx, f, f.decided)
+	}
+	d := e.dispatch(seat, agentID, e.fireKey(FireLabel(f.at, f.loc), handle), f.at, OutcomeFired, "")
+	d.claim, d.trace, d.open = f.claim, f.trace, true
+	f.tried = true
+	sent := s.dispatcher().send(ctx, d)
+	if sent.status != dispatchSent {
+		return fireWaits
+	}
+	f.done = sent.unfinished
+	return fireSent
+}
+
+// claim makes f this node's to settle as outcome, and says what it came to where
+// it is not: claimed now or on an earlier tick, or taken over from a claim nobody
+// finished.
+//
+// A FIRE THAT WAITED MAY BE MISSED BY NOW: the duty can leave and come back between
+// two ticks, and the skip a peer claimed meanwhile names no runner, so it refuses
+// no runner's claim. The minute is asked first, and where the peer did not finish
+// that skip the fire is judged as missed, which does ([Scheduler.recordMissed]). A
+// node that stands still within one tick, between finding a fire and claiming it, is
+// not caught by this: its fire can be in the history both as missed and as sent.
+func (s *Scheduler) claim(ctx context.Context, f *dueFire, outcome Outcome) (fireOutcome, bool) {
 	if f.claimed {
-		send = s.dispatcher().send
+		return fireNotSent, true
 	}
-	switch send(ctx, d).status {
-	case dispatchSent:
-		return fireSent
-	case dispatchPublishFailed:
+	key := f.entry.fireKey(FireLabel(f.at, f.loc), f.handle)
+	unknown := func(err error) (fireOutcome, bool) {
+		log.ErrorContext(ctx, "schedule_claim_failed", "schedule", key.ScheduleName, "scope_type", key.Scope,
+			"handle", key.TargetHandle, "fire_label", key.FireLabel, "outcome", string(outcome), "error", err)
+		return fireWaits, false
+	}
+	if f.waited {
+		held, err := s.ledger.MinuteClaims(ctx, key.FireMinute)
+		if err != nil {
+			return unknown(err)
+		}
+		for _, h := range held {
+			if h.TargetHandle != "" {
+				continue
+			}
+			if unfinished(ctx, h) {
+				s.missed = append(s.missed, missed{until: f.at,
+					head: dueFire{entry: f.entry, at: f.at, loc: f.loc, claim: uuid.New()}})
+			}
+			return fireNotSent, false
+		}
+	}
+	won, err := s.ledger.Claim(ctx, s.run(f, outcome))
+	if err != nil {
+		return unknown(err)
+	}
+	if won {
 		f.claimed = true
-		return fireWaits
-	case dispatchClaimUnknown:
-		return fireWaits
-	case dispatchHeld:
+		return fireNotSent, true
 	}
-	return fireNotSent
+	held, err := s.ledger.MinuteClaims(ctx, key.FireMinute)
+	if err != nil {
+		return unknown(err)
+	}
+	for _, h := range held {
+		if h.TargetHandle == f.handle && unfinished(ctx, h) {
+			f.takeOver(h)
+			return fireNotSent, true
+		}
+	}
+	return fireNotSent, false
+}
+
+// run is f as the ledger keeps it under outcome, stamped now. A skip names a trace
+// only where the fire may have run, by which the history finds its turn.
+func (s *Scheduler) run(f *dueFire, outcome Outcome) Run {
+	run := Run{FireKey: f.entry.fireKey(FireLabel(f.at, f.loc), f.handle), ClaimID: f.claim, Open: true,
+		ScheduledAt: f.at, FiredAt: s.fleet.Started(), Outcome: outcome}
+	if outcome == OutcomeFired || f.tried {
+		run.TraceID, run.SpanID = f.trace.TraceID, f.trace.SpanID
+	}
+	return run
 }
 
 // dispatcher is the half of a fire the tick and a person's ask share: the
@@ -965,6 +1298,8 @@ type dispatch struct {
 	claim uuid.UUID
 	// trace is what the run is sent under; the zero one is minted here.
 	trace events.TraceContext
+	// open is a claim to end once the run is sent ([Run.Open]).
+	open bool
 }
 
 // fireKey is one fire of e under label, addressed to handle.
@@ -1012,6 +1347,8 @@ type dispatched struct {
 	status  dispatchStatus
 	traceID string
 	runID   string
+	// unfinished is a run sent whose row or claim's end is still to be written.
+	unfinished *Run
 }
 
 func (d dispatcher) dispatch(ctx context.Context, f dispatch) dispatched {
@@ -1041,22 +1378,46 @@ func (d dispatcher) dispatch(ctx context.Context, f dispatch) dispatched {
 
 // run is f as the ledger keeps it, stamped now.
 func (d dispatcher) run(f dispatch) Run {
-	return Run{FireKey: f.key, ClaimID: f.claim, ScheduledAt: f.at, FiredAt: d.fleet.Started(),
-		Outcome: f.outcome, TraceID: f.trace.TraceID}
+	return Run{FireKey: f.key, ClaimID: f.claim, Open: f.open, ScheduledAt: f.at, FiredAt: d.fleet.Started(),
+		Outcome: f.outcome, TraceID: f.trace.TraceID, SpanID: f.trace.SpanID}
 }
 
-// record writes what became of a claimed fire to this node's history: once it is
-// so, and whatever has ended the tick since, within [recordBudget]. A row that
-// cannot be written costs the history that row and the fire nothing.
-func record(ctx context.Context, ledger Claimer, run Run) {
+// record writes what became of a claimed fire to this node's history and ends its
+// claim, reporting whether that is done: once it is so, and whatever has ended the
+// tick since, within [recordBudget]. A row that cannot be written leaves an open claim
+// open where again says somebody comes back to it, and costs the fire nothing.
+func record(ctx context.Context, ledger Claimer, run Run, again bool) bool {
 	writing, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
 	defer cancel()
 	if err := ledger.Record(writing, run); err != nil {
+		again = again && run.Open
+		detail := "the fire is settled; only this node's history lacks its row"
+		if again {
+			detail = "the fire is settled; a later tick writes its row again"
+		}
 		log.WarnContext(ctx, "scheduled_run_not_recorded", "schedule", run.ScheduleName,
 			"scope_id", run.ScopeID, "handle", run.TargetHandle, "fire_label", run.FireLabel,
-			"outcome", string(run.Outcome), "error", err,
-			"detail", "the fire is settled; only this node's history lacks its row")
+			"outcome", string(run.Outcome), "error", err, "detail", detail)
+		if again {
+			return false
+		}
 	}
+	return finish(writing, ledger, run)
+}
+
+// finish ends the claim of a run that is dealt with, reporting whether nothing of
+// it is left to do.
+func finish(ctx context.Context, ledger Claimer, run Run) bool {
+	if !run.Open {
+		return true
+	}
+	err := ledger.Finish(ctx, run)
+	if err != nil {
+		log.WarnContext(ctx, "schedule_claim_left_open", "schedule", run.ScheduleName,
+			"scope_id", run.ScopeID, "handle", run.TargetHandle, "fire_label", run.FireLabel, "error", err,
+			"detail", "the fire is dealt with and recorded; the next tick ends its claim")
+	}
+	return err == nil
 }
 
 // send publishes f's wake, claimed already: by [dispatcher.dispatch] just now,
@@ -1098,7 +1459,9 @@ func (d dispatcher) send(ctx context.Context, f dispatch) dispatched {
 		out.status = dispatchPublishFailed
 		return out
 	}
-	record(ctx, d.ledger, run)
+	if !record(ctx, d.ledger, run, true) {
+		out.unfinished = &run
+	}
 
 	log.InfoContext(ctx, "schedule_fired", "schedule", k.ScheduleName, "scope_type", k.Scope,
 		"scope", f.scopeName, "scope_id", k.ScopeID, "handle", k.TargetHandle,
@@ -1138,50 +1501,76 @@ func FirePartition(e Entry) string {
 	return notify.ScheduleConversation(e.Scope, e.ScopeID, e.Schedule.Name)
 }
 
-// recordMissed records the first tick's most recent fire as missed, if it was.
+// recordMissed records a fire found too late to run as missed, for everybody it
+// was missed by.
 //
-// A FIRE IS MISSED ONLY WHEN NOBODY HOLDS ITS MINUTE. The most recent fire
-// before a restart is usually one the node already ran (claimed fired, or
-// skipped paused). Its skip names no runner, so claiming it collides with none
-// of theirs ([Scheduler.recordSkip]) and cannot say whether the minute ran;
-// recording it would show one tick twice, fired and skipped. So the ledger is
-// asked about the minute as a whole first, and a minute any runner, or an
-// earlier pass's skip, holds records nothing.
+// A FIRE IS MISSED ONLY BY A RUNNER WITH NO FINISHED CLAIM ON ITS MINUTE. The
+// fires after an old mark are usually ones its last mover already settled, and a
+// skip names no runner, so claiming it collides with none of theirs and cannot say
+// whether the minute ran. So the fleet is asked first ([missedBy]).
 //
-// AN UNREADABLE LEDGER RECORDS NOTHING, since a skip written on a guess is a miss
-// that may never have happened; the next tick asks again.
-func (s *Scheduler) recordMissed(ctx context.Context, f *dueFire) fireOutcome {
+// AN UNREADABLE STORE RECORDS NOTHING: a skip on a guess may never have happened.
+func (s *Scheduler) recordMissed(ctx context.Context, company *org.Organization, f *dueFire, at time.Time) fireOutcome {
 	e := f.entry
-	minute := e.fireKey(FireLabel(f.at, f.loc), "").FireMinute
-	held, err := s.ledger.MinuteClaimed(ctx, minute)
-	if err != nil {
-		log.ErrorContext(ctx, "schedule_skip_record_failed", "schedule", e.Schedule.Name,
-			"scope_type", e.Scope, "scope_id", e.ScopeID, "fire_label", minute.FireLabel, "error", err,
-			"detail", "whether the fire ran could not be read, so it is not recorded as missed; "+
-				"the next tick asks again")
-		return fireWaits
+	if f.unhandled == nil {
+		minute := e.fireKey(FireLabel(f.at, f.loc), "").FireMinute
+		held, err := s.ledger.MinuteClaims(ctx, minute)
+		if err != nil {
+			log.ErrorContext(ctx, "schedule_skip_record_failed", "schedule", e.Schedule.Name,
+				"scope_type", e.Scope, "scope_id", e.ScopeID, "fire_label", minute.FireLabel, "error", err,
+				"detail", "whether the fire ran could not be read, so it is not recorded as missed; "+
+					"the next tick asks again")
+			return fireWaits
+		}
+		f.unhandled = f.missedBy(ctx, e.Runners(company), held)
 	}
-	if held {
-		return fireNotSent
+	for len(f.unhandled) > 0 {
+		one := &f.unhandled[0]
+		if one.done != nil {
+			s.end(ctx, one, at)
+		} else if s.skip(ctx, one, OutcomeSkippedCatchup) == fireWaits {
+			f.unhandled = nil // a runner's own claim may take the minute until the next tick
+			return fireWaits
+		}
+		if one.done != nil { // its row, or its claim's end, is still to be written
+			s.stuck = true
+			return fireWaits
+		}
+		f.unhandled = f.unhandled[1:]
 	}
-	f.missed = true
-	return s.recordSkip(ctx, *f)
+	return fireNotSent
 }
 
-// recordSkip notes, once, that a missed fire was deliberately not backfilled.
+// missedBy is the skips f is still to be recorded as, where held is every claim on
+// its minute: one for every claim nobody finished, which [Scheduler.claim] takes
+// over; and where nobody holds the minute one of no runner, where only some of its
+// runners do one for each other. None more where an earlier skip of no runner holds
+// it, or where the schedule has nobody to wake.
 //
-// A catchup skip's row carries an EMPTY runner handle, which is what keeps it
-// from colliding with a fire row for the same minute — every real fire names a
-// runner. Without that, recording the skip would consume the claim a later
-// corrected tick needs. A fire that waited until it aged out
-// ([Scheduler.settle]) names its runner, because it is that runner's fire that
-// was missed and its colleagues' were sent.
-//
-// LOGGED ONLY WHEN THIS CALL RECORDED IT. A skip an earlier pass already
-// claimed is the same miss, and every restart used to announce it again.
-func (s *Scheduler) recordSkip(ctx context.Context, f dueFire) fireOutcome {
-	return s.recordSkipped(ctx, f, OutcomeSkippedCatchup, "schedule_catchup_skipped",
-		"the fire was missed by longer than one may run late, so it was recorded and not sent")
+// THE EMPTY RUNNER keeps that skip from colliding with a fire of the same minute,
+// each of which names its own: under one, it would spend the claim a later tick of
+// a corrected company needs.
+func (f *dueFire) missedBy(ctx context.Context, runners []string, held []Run) []dueFire {
+	skip := func(handle string) dueFire {
+		return dueFire{entry: f.entry, handle: handle, at: f.at, loc: f.loc,
+			claim: uuid.NewSHA1(f.claim, []byte(handle))}
+	}
+	if len(held) == 0 && len(runners) > 0 {
+		return []dueFire{skip("")}
+	}
+	out, holds := []dueFire{}, map[string]bool{}
+	for _, h := range held {
+		holds[h.TargetHandle] = true
+		if unfinished(ctx, h) {
+			out = append(out, skip(h.TargetHandle))
+		}
+	}
+	for _, r := range runners {
+		if !holds[r] && !holds[""] {
+			out = append(out, skip(r))
+		}
+	}
+	return out
 }
 
 // pausedSeat reports whether a person has the runner seat paused, asked by its
@@ -1219,39 +1608,41 @@ func companyHeld(ctx context.Context, held func() (bool, error), schedule, handl
 	return on
 }
 
-// recordSkipped claims a fire without dispatching it, under outcome: one too old
-// to run ([Scheduler.recordSkip]), or one that came due on a paused seat or a
-// held company, so the resume or the lift does not replay it.
+// skip settles a fire without sending it, as outcome: one too old to run, or one
+// that came due on a paused seat or a held company, so the resume or the lift does
+// not replay it. A claim taken over that its maker had made for a skip stays that
+// skip.
 //
 // UNDER THE FIRE'S OWN IDENTITY, runner handle included, which is what makes
 // it at-most-once on both sides: a peer's tick that reaches the same minute
 // finds the claim and does not fire it either, and the ledger answers "why did
 // this not run" for exactly that seat.
 //
-// A FIRE CLAIMED ALREADY MAY HAVE RUN: its publish got no answer, and the seat may
-// hold the wake. The row keeps the trace of it, by which the history finds the turn.
-func (s *Scheduler) recordSkipped(ctx context.Context, f dueFire, outcome Outcome,
-	event, detail string) fireOutcome {
-	key := f.entry.fireKey(FireLabel(f.at, f.loc), f.handle)
-	run := Run{FireKey: key, ClaimID: f.claim, ScheduledAt: f.at, FiredAt: s.fleet.Started(), Outcome: outcome}
-	claimed := f.claimed
-	if claimed {
-		run.TraceID = f.trace.TraceID
-	} else {
-		var err error
-		if claimed, err = s.ledger.Claim(ctx, run); err != nil {
-			log.ErrorContext(ctx, "schedule_skip_record_failed", "schedule", key.ScheduleName,
-				"handle", key.TargetHandle, "fire_label", key.FireLabel, "error", err)
-			return fireWaits
-		}
+// LOGGED ONLY WHERE THIS CALL RECORDED IT: one claimed and finished before is the
+// same skip, and every restart would announce it again.
+func (s *Scheduler) skip(ctx context.Context, f *dueFire, outcome Outcome) fireOutcome {
+	if out, ours := s.claim(ctx, f, outcome); !ours {
+		return out
 	}
-	if claimed {
-		record(ctx, s.ledger, run)
-		log.InfoContext(ctx, event, "schedule", key.ScheduleName, "scope_type", key.Scope,
-			"scope", f.entry.ScopeName, "scope_id", key.ScopeID, "handle", key.TargetHandle,
-			"scheduled_at", f.at.Format(time.RFC3339), "detail", detail)
+	run := s.run(f, cmp.Or(f.decided, outcome))
+	if !record(ctx, s.ledger, run, true) {
+		f.done = &run
 	}
+	said := skipLines[run.Outcome]
+	log.InfoContext(ctx, said.event, "schedule", run.ScheduleName, "scope_type", run.Scope,
+		"scope", f.entry.ScopeName, "scope_id", run.ScopeID, "handle", run.TargetHandle,
+		"scheduled_at", f.at.Format(time.RFC3339), "detail", said.detail)
 	return fireNotSent
+}
+
+// skipLines is each skip's log line.
+var skipLines = map[Outcome]struct{ event, detail string }{
+	OutcomeSkippedCatchup: {"schedule_catchup_skipped",
+		"the fire was missed by longer than one may run late, so it was recorded and not sent"},
+	OutcomeSkippedPaused: {"schedule_skipped_paused",
+		"a person has this seat paused, so the fire was recorded and not sent"},
+	OutcomeSkippedHeld: {"schedule_skipped_held",
+		"whatever runs this company holds it, so the fire was recorded and not sent"},
 }
 
 // holdsDuty asks whether this node runs the tick. An error is UNKNOWN, whatever
@@ -1289,6 +1680,14 @@ func newTrace(ctx context.Context) events.TraceContext {
 	spanCtx, span := tracing.Start(ctx, "schedule", "schedule.fire")
 	defer span.End()
 	return tracing.TraceOf(spanCtx)
+}
+
+// activation is when the live company was activated, zero where nothing says.
+func (s *Scheduler) activation() time.Time {
+	if s.activated == nil {
+		return time.Time{}
+	}
+	return s.activated()
 }
 
 // companyZone is the company's clock as this tick reads it, or UTC.

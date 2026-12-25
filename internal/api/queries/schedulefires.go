@@ -155,14 +155,8 @@ func (s Sources) moveReads() ([]movesOf, bool, error) {
 	return out, true, nil
 }
 
-// weekOfFires is every fire sent in the window before now, newest first, read
-// a page at a time back to the window's start; past the bound it is an error.
-func (s Sources) weekOfFires(ctx context.Context, now time.Time) ([]usage.ScheduleRun, error) {
-	return s.weekOfRuns(ctx, now, schedule.OutcomeFired)
-}
-
-// scheduleSkips is every scheduled run the dispatch ledger skipped in the
-// window before now, by its schedule: while its seat was paused, or missed
+// scheduleSkips is how many scheduled runs the dispatch ledger skipped in the
+// window before now, by schedule and runner: while its seat was paused, or missed
 // past the catch-up window. A fire skipped while the company was held
 // (`skipped_held`) is neither: no seat was paused and nobody in the company can
 // act on it, so the advisor never reads it.
@@ -173,12 +167,12 @@ func (s Sources) scheduleSkips(ctx context.Context, now time.Time) ([]advisor.Sc
 	chart := s.chartHandles()
 	var out []advisor.ScheduleSkip
 	for _, outcome := range []schedule.Outcome{schedule.OutcomeSkippedPaused, schedule.OutcomeSkippedCatchup} {
-		runs, err := s.weekOfRuns(ctx, now, outcome)
+		runs, err := s.Usage.ScheduleSkips(ctx, usage.ScheduleSkipsQuery{From: weekBefore(now), To: now, Outcome: string(outcome)})
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("queries: count the week's schedule runs %s: %w", outcome, err)
 		}
 		for _, r := range runs {
-			skip := advisor.ScheduleSkip{Name: r.Name, Paused: outcome == schedule.OutcomeSkippedPaused}
+			skip := advisor.ScheduleSkip{Name: r.Name, Paused: outcome == schedule.OutcomeSkippedPaused, Runs: r.Count}
 			if seat, ok := chart[r.Target]; ok {
 				skip.Target = seat.handle
 			}
@@ -203,18 +197,22 @@ func (s Sources) scheduleSkips(ctx context.Context, now time.Time) ([]advisor.Sc
 	return out, nil
 }
 
-// weekOfRuns is every run the dispatch ledger recorded with outcome in the
-// window before now, newest first, read a page at a time back to the window's
-// start; past the bound it is an error.
-func (s Sources) weekOfRuns(ctx context.Context, now time.Time, outcome schedule.Outcome) ([]usage.ScheduleRun, error) {
-	//fleettime:local a display window: which week of fires the advisor reads, never an age it judges
-	since := now.Add(-advisor.Window)
-	q := usage.ScheduleRunsQuery{Outcome: string(outcome), Limit: firesPage}
+// weekBefore is where the window that ends now starts.
+func weekBefore(now time.Time) time.Time {
+	//fleettime:local a display window: which week of runs the advisor reads, never an age it judges
+	return now.Add(-advisor.Window)
+}
+
+// weekOfFires is every fire sent in the window before now, newest first, read
+// a page at a time back to the window's start; past the bound it is an error.
+func (s Sources) weekOfFires(ctx context.Context, now time.Time) ([]usage.ScheduleRun, error) {
+	since := weekBefore(now)
+	q := usage.ScheduleRunsQuery{Outcome: string(schedule.OutcomeFired), Limit: firesPage}
 	var out []usage.ScheduleRun
 	for page := 0; page < maxFirePages; page++ {
 		runs, more, err := s.Usage.ScheduleRuns(ctx, q)
 		if err != nil {
-			return nil, fmt.Errorf("queries: read the week's schedule runs %s: %w", outcome, err)
+			return nil, fmt.Errorf("queries: read the week's fires: %w", err)
 		}
 		for _, r := range runs {
 			if r.FiredAt.Shown().Before(since) {
@@ -230,5 +228,5 @@ func (s Sources) weekOfRuns(ctx context.Context, now time.Time, outcome schedule
 		last := runs[len(runs)-1]
 		q.BeforeAt, q.BeforeKey = last.FiredAt.Shown(), last.Key()
 	}
-	return nil, fmt.Errorf("queries: the week holds more than %d schedule runs %s", firesPage*maxFirePages, outcome)
+	return nil, fmt.Errorf("queries: the week holds more than %d fires", firesPage*maxFirePages)
 }

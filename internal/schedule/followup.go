@@ -31,7 +31,7 @@ type FollowUps interface {
 	FollowUpFired(ctx context.Context, f executordomain.FollowUp, fire time.Time, label string) error
 }
 
-// FollowUpLabel is a follow-up's fire's label: the local minute of a
+// FollowUpLabel is a follow-up's fire's label: the minute of a
 // recurrence's tick ([FireLabel]), and [executordomain.FollowUpOnceLabel] for
 // a one-shot, which fires once whenever it fires.
 func FollowUpLabel(f executordomain.FollowUp, fire time.Time, loc *time.Location) string {
