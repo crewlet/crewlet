@@ -1581,6 +1581,13 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 			return LaunchResult{}, err
 		}
 	}
+	// THE SIGN-IN'S ADDRESSES ONCE MORE, by the files the job starts with: a step's may
+	// have been written anew just now.
+	if err = c.holdToAddresses(ctx, req, box); err != nil {
+		opening.unfit, opening.fault = opening.unfit || !unasked(ctx, err), true
+		opening.fail(ctx, err)
+		return LaunchResult{}, err
+	}
 	req.given.MCPServers = withServers(boxServers, servers)
 	if fresh != nil {
 		fresh.MCPServers = withServers(boxServers, freshServers)
