@@ -229,6 +229,20 @@ type setupListing struct {
 	Unfit executorkeep.LeftOuts `json:"unfit,omitzero"`
 }
 
+// named is l's Unfit as a take may name it: none of a record a run wrote with what no
+// launch writes, which would make the seat's whole apply invalid.
+func (l setupListing) named() executorkeep.LeftOuts {
+	for _, f := range l.Unfit.Files {
+		if !f.Why.Valid() || f.Path == "" {
+			return executorkeep.LeftOuts{}
+		}
+	}
+	if len(l.Unfit.Files) > setupUnfitMax || !l.Unfit.Within() {
+		return executorkeep.LeftOuts{}
+	}
+	return l.Unfit
+}
+
 // setupUnfitMax is how many paths a scope's unknown listing names: a take names them
 // among all it leaves out ([executorkeep.LeftOutNamedMax]), beside each scope itself,
 // and no harness shares more than two.
@@ -384,7 +398,7 @@ func (rec *memoryLaunch) setupState(row memoryStore) setupState {
 			// A SCOPE RECORDED WITHOUT ITS LISTING is unknown, never one the setup left empty.
 			listed := rec.Setup[at]
 			if maps.Copy(out.Files, listed.Files); listed.Files == nil {
-				out.Unknown[at] = listed.Unfit
+				out.Unknown[at] = listed.named()
 			}
 		}
 	}
@@ -1547,10 +1561,14 @@ func logLeft(ctx context.Context, box sandbox.Sandbox, harness string, scopes []
 // logUnknown logs scope, a shared one whose setup could not be listed, as left alone,
 // with each path that kept it from being had.
 func logUnknown(ctx context.Context, box sandbox.Sandbox, harness, scope string, unfit executorkeep.LeftOuts) {
+	ends := "A setup that leaves none of these paths there ends it"
+	if unfit.Empty() {
+		ends = "It holds more than a launch lists, or the box's record of it is gone: a new box lists it again"
+	}
 	log.WarnContext(ctx, "harness_memory_left_alone", "harness", harness, "scopes", []string{scope}, "sandbox_id", box.ID(),
 		"paths", unfitPaths(unfit), "more", unfit.More,
 		"detail", "what the box's setup left there could not be listed: the seat's files are neither put there nor taken "+
-			"from there, and no next turn takes the box. A setup that leaves none of these paths there ends it")
+			"from there, and no next turn takes the box. "+ends)
 }
 
 // unfitPaths is each path of unfit and what it is, in words.

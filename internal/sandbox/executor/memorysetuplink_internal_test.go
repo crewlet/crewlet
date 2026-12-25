@@ -792,3 +792,39 @@ func TestWhatKeepsASetupFromBeingListedIsNamed(t *testing.T) {
 		}
 	}
 }
+
+// A REASON NO LAUNCH WRITES COMES FROM A RUN that wrote the record over: a take names none
+// of it, since one such name makes an apply refuse all the take holds.
+//
+// Mutation, red: hand the record's names on as they read.
+func TestATakeNamesNoReasonARunMadeUp(t *testing.T) {
+	t.Parallel()
+	r, box, home := hermesMemoryBox(t)
+	link(t, t.TempDir(), filepath.Join(home, hermesSkillsDir, "b"))
+	launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+	many := make([]executorkeep.LeftOut, setupUnfitMax+1)
+	for i := range many {
+		many[i] = executorkeep.LeftOut{Path: hermesSkillsDir + "/b", Why: executorkeep.LeftSetupLink}
+	}
+	for name, unfit := range map[string]executorkeep.LeftOuts{
+		"a reason of its own": {Files: []executorkeep.LeftOut{{Path: "x", Why: "made_up"}}},
+		"no path":             {Files: []executorkeep.LeftOut{{Why: executorkeep.LeftSetupLink}}},
+		"too long a path": {Files: []executorkeep.LeftOut{{Path: strings.Repeat("x", executorkeep.HarnessPathMaxBytes+1),
+			Why: executorkeep.LeftSetupLink}}},
+		"more than a launch names": {Files: many},
+		"a count below none":       {More: -1},
+	} {
+		rec := readLaunchRecord(t, box)
+		listed := rec.Setup[hermesSkillsDir]
+		listed.Unfit = unfit
+		rec.Setup[hermesSkillsDir] = listed
+		if _, err := writeMemoryLaunch(t.Context(), box, PathsFor(box), rec); err != nil {
+			t.Fatal(err)
+		}
+		take, err := r.TakeMemory(t.Context(), box, nil, nil, true)
+		if err != nil || !slices.Equal(take.LeftOut.Files, []executorkeep.LeftOut{{Path: hermesSkillsDir,
+			Why: executorkeep.LeftSetupUnknown}}) || take.LeftOut.More != 0 {
+			t.Errorf("%s: the take leaves out %+v (%v), want the directory alone", name, take.LeftOut, err)
+		}
+	}
+}
