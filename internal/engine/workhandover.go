@@ -237,9 +237,10 @@ func (s *runSteers) fitsWake(run sandbox.PendingRun, w steer.Wake) (fits, cut bo
 // addHandedOver adds to work what each of runs, of handle's seat, was given of evs,
 // messages on its inbox ([runWork.handed]): the last run the ledger says gave one back
 // names that run, no turn has settled it since ([handedBackWorkedKey]), and the run
-// named did not hand it back itself. AN ERROR DECIDES NOTHING, for the messages to be
-// read again: taken for ones nobody gave away, each would start a turn of its own
-// beside the run it is for.
+// named did not hand it back itself. And which of evs a run gave back at all, handed
+// back or left unanswered as it ended ([runWork.returned]). AN ERROR DECIDES NOTHING,
+// for the messages to be read again: taken for ones nobody gave away, each would start
+// a turn of its own beside the run it is for, or join one it is not for.
 func (e *Engine) addHandedOver(ctx context.Context, handle string, runs []sandbox.PendingRun,
 	evs []*events.Event, work map[string]runWork) error {
 
@@ -247,24 +248,34 @@ func (e *Engine) addHandedOver(ctx context.Context, handle string, runs []sandbo
 		return nil
 	}
 	ledger := e.runSteers.completions
-	first := make([]string, 0, len(evs))
+	marks := make([]string, 0, 2*len(evs))
 	for _, ev := range evs {
 		if ev != nil && inbox.Ledgered(ev.Type) {
-			first = append(first, givenBackKey(ev.ID.String(), ""))
+			marks = append(marks, givenBackKey(ev.ID.String(), ""), handedBackKey(ev.ID.String()))
 		}
 	}
-	if len(first) == 0 {
+	if len(marks) == 0 {
 		return nil
 	}
-	by, err := ledger.WorkedBy(ctx, handle, first)
+	by, err := ledger.WorkedBy(ctx, handle, marks)
 	if err != nil {
-		return fmt.Errorf("engine: reading which messages of %s a run gave another: %w", handle, err)
+		return fmt.Errorf("engine: reading which messages of %s a run gave back: %w", handle, err)
 	}
 	for _, ev := range evs {
-		if ev == nil || by[givenBackKey(ev.ID.String(), "")] == "" {
+		if ev == nil {
 			continue
 		}
 		id := ev.ID.String()
+		if by[givenBackKey(id, "")] != "" || wasHandedBack(by, id) {
+			for _, run := range runs {
+				on := work[run.TurnID]
+				on.returned = append(on.returned, id)
+				work[run.TurnID] = on
+			}
+		}
+		if by[givenBackKey(id, "")] == "" {
+			continue
+		}
 		earlier, err := givenBackBy(ctx, ledger, handle, id, by[givenBackKey(id, "")])
 		if err != nil {
 			return err

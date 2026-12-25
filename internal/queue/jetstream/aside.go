@@ -87,13 +87,16 @@ func (a *attachment) setAside(ctx context.Context, items []delivery, key string)
 		a.nakAll(ctx, items, reason)
 		return
 	}
-	if _, again := a.readmits[key]; again {
-		a.readmitted = bySeq(a.readmitted, items)
-		a.asideMu.Unlock()
-		return
-	}
+	var back []delivery
 	for _, d := range items {
+		if a.readmits.Back(key, d.ev.ID) {
+			back = append(back, d)
+			continue
+		}
 		a.aside = append(a.aside, asideDelivery{delivery: d, key: key})
+	}
+	if len(back) > 0 {
+		a.readmitted = bySeq(a.readmitted, back)
 	}
 	a.asideMu.Unlock()
 }
@@ -110,19 +113,17 @@ func bySeq(held, more []delivery) []delivery {
 	return out
 }
 
-// readmit moves every delivery a holds aside under key to its readmitted list
-// and remembers key for the dispatch running, answering how many moved.
-func (a *attachment) readmit(key string) int {
+// readmit moves every delivery a holds aside under key, but except, to its
+// readmitted list and remembers both for the dispatch running, answering how many
+// moved.
+func (a *attachment) readmit(key string, except []uuid.UUID) int {
 	a.asideMu.Lock()
 	defer a.asideMu.Unlock()
-	if a.readmits == nil {
-		a.readmits = map[string]struct{}{}
-	}
-	a.readmits[key] = struct{}{}
+	a.readmits = a.readmits.With(key, except)
 	var back []delivery
 	kept := a.aside[:0]
 	for _, d := range a.aside {
-		if d.key == key {
+		if d.key == key && !slices.Contains(except, d.ev.ID) {
 			back = append(back, d.delivery)
 			continue
 		}
@@ -136,16 +137,16 @@ func (a *attachment) readmit(key string) int {
 }
 
 // Readmit hands back every delivery this client's attachments of the pair
-// hold aside under key, at the head of each one's next drain
+// hold aside under key, but except, at the head of each one's next drain
 // ([queue.EventQueue.Readmit]). The loop takes them at its next cycle, at most
 // one poll away ([Queue.fetchWait]), as the lane's mail is.
-func (q *Queue) Readmit(_ context.Context, topic, group, key string) (int, error) {
+func (q *Queue) Readmit(_ context.Context, topic, group, key string, except ...uuid.UUID) (int, error) {
 	if q.isClosed() {
 		return 0, ErrClosed
 	}
 	n := 0
 	for _, a := range q.lookup(topic, group) {
-		n += a.readmit(key)
+		n += a.readmit(key, except)
 	}
 	return n, nil
 }

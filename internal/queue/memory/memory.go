@@ -364,7 +364,7 @@ type consumer struct {
 	// aside is what this consumer holds aside ([queue.OutcomeAside]), and
 	// readmits the keys readmitted since its running handler began (aside.go).
 	aside    []asideEntry
-	readmits map[string]struct{}
+	readmits queue.Readmits
 }
 
 type streamSub struct {

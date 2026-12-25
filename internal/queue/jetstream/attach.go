@@ -237,7 +237,7 @@ type attachment struct {
 	asideMu    sync.Mutex
 	aside      []asideDelivery
 	readmitted []delivery
-	readmits   map[string]struct{}
+	readmits   queue.Readmits
 	// behind is what late answers left while a deferral was owed its place,
 	// and heads the stream sequences of the deferred messages it waits for
 	// (behind.go).

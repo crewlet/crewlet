@@ -142,8 +142,8 @@ func (h inboxHold) Release(ctx context.Context, handle string, at queue.Attachme
 		string(inbox.HoldSandbox))
 }
 
-func (h inboxHold) Readmit(ctx context.Context, handle, key, _ string) (int, error) {
-	return h.q.Readmit(ctx, fixtureInbox(handle), fixtureInboxGroup(handle), key)
+func (h inboxHold) Readmit(ctx context.Context, handle, key, _ string, except ...uuid.UUID) (int, error) {
+	return h.q.Readmit(ctx, fixtureInbox(handle), fixtureInboxGroup(handle), key, except...)
 }
 
 // fixtureAttachment is the attachment of handle's inbox on q that a seat taken
