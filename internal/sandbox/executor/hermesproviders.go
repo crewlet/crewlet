@@ -71,7 +71,7 @@ func askProviders(ctx context.Context, box sandbox.Sandbox, what string, names [
 	}
 	q := shellword.Quote
 	wait := Hermes{}.releaseWait()
-	res, err := box.Exec(ctx, sandbox.BoundedInBox("sh -lc "+q("PATH="+q(paths.BinDir())+`:"$PATH"; export PATH`+"\n"+
+	res, err := box.Exec(ctx, sandbox.BoundedInBox(shellword.Login("PATH="+q(paths.BinDir())+`:"$PATH"; export PATH`+"\n"+
 		hermesInRunHome(paths)+"hermes --run-module cProfile -o /dev/null "+q(paths.HermesProviders())+" "+q(string(asked))+what+
 		" < /dev/null"), wait), sandbox.ExecOptions{TimeoutSec: wait.Seconds()})
 	if err != nil {

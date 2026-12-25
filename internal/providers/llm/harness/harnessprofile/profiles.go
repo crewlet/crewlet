@@ -214,6 +214,7 @@ func (p Profile) Clone() Profile {
 			f.Parts[k].Address = slices.Clone(f.Parts[k].Address)
 			f.Parts[k].Key = slices.Clone(f.Parts[k].Key)
 			f.Parts[k].WriteAddress = slices.Clone(f.Parts[k].WriteAddress)
+			f.Parts[k].KeyNeedsAddress = slices.Clone(f.Parts[k].KeyNeedsAddress)
 		}
 	}
 	if p.IdentityKeys != nil {

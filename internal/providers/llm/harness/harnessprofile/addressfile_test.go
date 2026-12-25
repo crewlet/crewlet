@@ -2,6 +2,7 @@ package harnessprofile
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -374,6 +375,7 @@ func TestAnAddressFileNamesAFileAndItsKeys(t *testing.T) {
 		`part "b" has entries "x"`:              {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "entries": "x"}}},
 		`part "" has entries "vendor"`:          {"path": "x", "provider": "a", "parts": []any{map[string]any{"address": []any{"c"}, "entries": "vendor"}}},
 		`part "b" has write_address`:            {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "entries": "alias", "write_address": []any{"d"}}}},
+		`part "b" has key_needs_address`:        {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "key_needs_address": []any{"d"}}}},
 		`path "x.env" is a file of variables`:   {"path": "x.env", "parts": part, "variables": true},
 		"by_host holds a name":                  {"path": "x", "provider": "a", "parts": part, "by_host": []any{"Custom"}},
 	} {
@@ -680,10 +682,15 @@ func TestAVariableThatHoldsAKeyOfTheLaunchsIsThatKey(t *testing.T) {
 		"in many steps": {login: "MY_KEY=${A_KEY}\nA_KEY=${B_KEY}\nB_KEY=${C_KEY}\nC_KEY=${D_KEY}\nD_KEY=${E_KEY}\nE_KEY=${F_KEY}\n" +
 			"F_KEY=${G_KEY}\nG_KEY=${H_KEY}\nH_KEY=${ANTHROPIC_API_KEY}\n", file: mine("key_env: MY_KEY"), out: taken},
 		"with a default":            {login: "MY_KEY=${A_KEY:-x}\nA_KEY=sk-launch-1\n", file: mine("api_key: ${MY_KEY}"), out: "providers.mine.api_key"},
+		"by its bare name":          {login: "MY_KEY=$A_KEY\nA_KEY=sk-launch-1\n", file: mine("key_env: MY_KEY"), out: taken},
 		"by another file":           {beside: "MY_KEY=sk-launch-1\n", file: mine("key_env: MY_KEY"), out: taken},
 		"in two files":              {login: "A_KEY=sk-launch-1\n", beside: "MY_KEY=${A_KEY}\n", file: mine("key_env: MY_KEY"), out: taken},
 		"at the top of the file":    {file: "MY_KEY: ${ANTHROPIC_API_KEY}\n" + mine("api_key: ${env:MY_KEY}"), out: "providers.mine.api_key"},
 		"in the environment":        {env: "sk-launch-1", file: mine("key_env: MY_KEY"), out: taken},
+		"named to a command":        {login: "MY_KEY=${ANTHROPIC_API_KEY}\n", file: mine("key_cmd: printenv MY_KEY"), out: "providers.mine.key_cmd"},
+		"such a one, by its value":  {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: sh -c 'printenv \"MY_KEY\"'"), out: "providers.mine.key_cmd"},
+		"cut by a command":          {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: echo ${MY_KEY%x}"), out: "providers.mine.key_cmd"},
+		"a command's own variable":  {login: "MY_KEY=sk-launch-1\nA_KEY=own\n", file: mine("key_cmd: printenv A_KEY")},
 		"printed by a command":      {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: echo $MY_KEY"), out: "providers.mine.key_cmd"},
 		"set twice, once to it":     {login: "MY_KEY=sk-launch-1\nMY_KEY=own\n", file: mine("key_env: MY_KEY"), out: taken},
 		"a fallback":                {login: "MY_KEY=sk-launch-1\n", file: "fallback_providers:\n  - provider: custom\n    base_url: " + at + "\n    key_env: MY_KEY\n", out: "fallback_providers[0].key_env"},
@@ -710,6 +717,247 @@ func TestAVariableThatHoldsAKeyOfTheLaunchsIsThatKey(t *testing.T) {
 		rest, names, err := rules[0].LessAddress([]byte(tc.file), by, &between)
 		if err != nil || !strings.HasPrefix(strings.Join(names, ","), tc.out) || (tc.out == "") != (len(names) == 0) {
 			t.Errorf("%s: %q taken out, %v; want %q\n%s", name, names, err, tc.out, rest)
+		}
+	}
+}
+
+// WHATEVER THE SETTING IS CALLED, one that names a variable holding a key of the launch's
+// names that key, in each part a person may write an endpoint of their own; and one of the
+// names the harness reads that names their own variable keeps the address beside it.
+//
+// Mutations, each red: go by the settings the profile lists alone; list one name less; count
+// a setting nobody is known to read as a key of the entry's own.
+func TestAKeysVariableCountsUnderAnySetting(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	rule := p.AddressRules()[0]
+	const named = "https://llm.anthropic.example/v1"
+	by := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-launch-1", "HELD_KEY": "sk-launch-1", "OWN_KEY": "own"}}
+	fallback, endpoint := []string{"key_env", "api_key_env"}, []string{"key_env", "api_key_env", "keyEnv", "apiKeyEnv"}
+	for part, tc := range map[string]struct {
+		file, at string
+		reads    []string
+	}{
+		"an endpoint":         {"providers: {mine: {%s}}\n", "providers.mine", endpoint},
+		"an endpoint, listed": {"custom_providers: [{name: mine, %s}]\n", "custom_providers[0]", endpoint},
+		"a fallback":          {"fallback_providers: [{provider: custom, %s}]\n", "fallback_providers[0]", fallback},
+		"the one fallback":    {"fallback_model: {provider: custom, %s}\n", "fallback_model", fallback},
+		"a helper":            {"auxiliary: {vision: {provider: custom, %s}}\n", "auxiliary.vision", fallback},
+	} {
+		for _, setting := range []string{"key_env", "api_key_env", "keyEnv", "apiKeyEnv", "some_new_key_env"} {
+			taken := func(variable string) string {
+				t.Helper()
+				file := []byte("MY_KEY: ${ANTHROPIC_API_KEY}\n" + fmt.Sprintf(tc.file, "base_url: "+named+", "+setting+": "+variable))
+				var between AddressNames
+				between.Gather([]AddressRule{rule}, [][]byte{file}, by)
+				_, names, err := rule.LessAddress(file, by, &between)
+				if err != nil {
+					t.Errorf("%s, %s: %v", part, setting, err)
+				}
+				return strings.Join(names, ",")
+			}
+			for _, variable := range []string{"MY_KEY", "HELD_KEY"} { // By reference, and by its value.
+				if got := taken(variable); !strings.Contains(got, tc.at+"."+setting) {
+					t.Errorf("%s, %s naming %s: %q taken out, want the setting", part, setting, variable, got)
+				}
+			}
+			want := tc.at + ".base_url"
+			if slices.Contains(tc.reads, setting) {
+				want = ""
+			}
+			if got := taken("OWN_KEY"); got != want {
+				t.Errorf("%s, %s naming a key of a person's own: %q taken out, want %q", part, setting, got, want)
+			}
+		}
+	}
+}
+
+// A LINE THAT GIVES THE LAUNCH'S KEY TO ANOTHER PROVIDER GOES WHERE THAT ONE IS CALLED AT
+// ANY ADDRESS BUT THE KEY'S OWN, or named with none, and the address stays: without it the
+// provider is called at its own. It stays at the key's own, a last slash or /v1 aside, and
+// where nothing calls the provider. One the environment sets has no line, so there the
+// address goes.
+//
+// Mutations, each red: take the address; ask the settings alone, or the variables; hold it to
+// the other provider's address; let a slash or /v1 decide; take it where nothing is called.
+func TestALineThatLendsTheLaunchsKeyGoesWhereItIsCalledElsewhere(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	const usual, foreign, entry = "https://openrouter.ai/api/v1", "https://step.example.com/v1", "https://entry.example.com/api"
+	beside := func(address string) string {
+		return "model:\n  provider: openai-api\n  base_url: " + address + "\n  default: m\n"
+	}
+	speech := func(address string) string {
+		return "tts:\n  provider: openai\n  openai:\n    base_url: " + address + "\n    x: 1\n"
+	}
+	host := "providers:\n  mine:\n    base_url: https://llm.openai.example/v1\n    x: 1\n"
+	named := "fallback_model:\n  provider: openai-api\n  model: m\n"
+	variable := func(address string) string { return "OPENAI_BASE_URL=" + address + "\n" }
+	for name, tc := range map[string]struct {
+		login, op, file string // What each file says beside the variable that carries the key.
+		at              string // The entry's address, "" for none.
+		env             string // What the run's environment sets OPENAI_BASE_URL to.
+		goes            bool
+		address         string // What goes instead where the environment sets the variable.
+	}{
+		"a foreign address in the settings":     {file: beside(foreign), goes: true, address: "model.base_url"},
+		"a foreign one in the login's file":     {login: variable(foreign), goes: true, address: "OPENAI_BASE_URL"},
+		"such a one over the environment's":     {login: variable(foreign), env: entry, at: entry, goes: true, address: "OPENAI_BASE_URL"},
+		"a foreign one of the environment's":    {env: foreign, goes: true},
+		"the usual one over the environment's":  {login: variable(usual), env: foreign},
+		"a foreign one in the other variables":  {op: variable(foreign), goes: true, address: "OPENAI_BASE_URL"},
+		"a foreign one of an endpoint's host":   {file: host, goes: true, address: "providers.mine.base_url"},
+		"a foreign one of a vendor's":           {file: speech(foreign), goes: true, address: "tts.openai.base_url"},
+		"a foreign one, the entry having its":   {file: beside(foreign), at: entry, goes: true, address: "model.base_url"},
+		"the usual one, the entry having its":   {login: variable(usual), at: entry, goes: true, address: "OPENAI_BASE_URL"},
+		"no address in the settings":            {file: named, goes: true},
+		"no address of a vendor's":              {file: "tts:\n  provider: openai\n  x: 1\n", goes: true},
+		"no address of a vendor's entry":        {file: "tts:\n  openai:\n    x: 1\n", goes: true},
+		"a key of its own there, no address":    {file: named + "  api_key: own\n"},
+		"another provider alone":                {file: "model:\n  provider: xai\n"},
+		"nothing that calls it":                 {},
+		"the usual one in the settings":         {file: beside(usual)},
+		"the usual one in the login's file":     {login: variable(usual)},
+		"such a one, and named with none":       {login: variable(usual), file: named},
+		"the usual one, ending in a slash":      {login: variable(usual + "/")},
+		"the usual one without its version":     {login: variable("https://openrouter.ai/api")},
+		"the usual one in the other variables":  {op: variable(usual)},
+		"the usual one of a vendor's":           {file: speech(usual)},
+		"the usual one, which the entry says":   {login: variable(usual), at: usual},
+		"such a one, the entry's a slash more":  {login: variable(usual), at: usual + "/"},
+		"such a one, without its version there": {login: variable(usual), at: "https://openrouter.ai/api"},
+		"the entry's in the settings":           {file: beside(entry), at: entry},
+		"the entry's, its version added":        {file: beside(entry + "/v1/"), at: entry},
+		"the entry's by reference":              {login: variable("${OPENROUTER_BASE_URL}"), at: entry},
+	} {
+		for how, held := range map[string]string{"by reference": "${OPENROUTER_API_KEY}", "by its value": "sk-launch-1",
+			"by another": "${MY_KEY}", "a person's own": "own", "the environment's": ""} {
+			by := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{
+				"OPENROUTER_API_KEY": "sk-launch-1", "OPENROUTER_BASE_URL": tc.at, "OPENAI_BASE_URL": tc.env}}
+			login := "MY_KEY=${OPENROUTER_API_KEY}\nOPENAI_API_KEY=" + held + "\n" + tc.login
+			if held == "" {
+				by.Env["OPENAI_API_KEY"], login = "sk-launch-1", tc.login
+			}
+			var rules []AddressRule
+			var contents [][]byte
+			for _, rule := range p.AddressRules() {
+				switch rule.Path {
+				case ".hermes/config.yaml":
+					rules, contents = append(rules, rule), append(contents, []byte(tc.file))
+				case ".hermes/.op.env":
+					rules, contents = append(rules, rule), append(contents, []byte(tc.op))
+				}
+			}
+			rules, contents = append(rules, rules[0].OfLogin(".hermes/.env")), append(contents, []byte(login))
+			between := AddressNames{Homes: map[string]string{"openrouter": usual, "openai-api": "https://api.openai.com/v1"}}
+			between.Gather(rules, contents, by)
+			var out []string
+			for i, rule := range rules {
+				_, names, err := rule.LessAddress(contents[i], by, &between)
+				if err != nil {
+					t.Errorf("%s, %s: %v", name, how, err)
+				}
+				out = append(out, names...)
+			}
+			want := ""
+			switch {
+			case how == "the environment's":
+				want = tc.address
+			case tc.goes && how != "a person's own":
+				want = "OPENAI_API_KEY"
+			}
+			if got := strings.Join(out, ","); got != want {
+				t.Errorf("%s, %s: %q taken out, want %q", name, how, got, want)
+			}
+		}
+	}
+}
+
+// ONCE A LINE IS TO GO ALL IS READ WITHOUT IT, and what is beside it is judged as ever: a
+// person's own line of the variable stays, an entry that names it has no key of its own, and
+// one of the key's own provider's variables is no other provider's. An address is written
+// beside no key of a person's own that signs in before the launch's.
+//
+// Mutations, each red: take each line of the variable; count it as set; hold the key's own
+// provider to the rule; go by whether the launch's key may sign in alone.
+func TestWhatIsBesideALineThatGoesIsReadWithoutIt(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	const entry, own = "https://entry.example.com/v1", "OPENAI_API_KEY=own\n"
+	router := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{"OPENROUTER_API_KEY": "sk-launch-1", "OPENROUTER_BASE_URL": entry}}
+	openai := Launched{Keys: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OPENAI_API_KEY": "sk-launch-1", "OPENROUTER_BASE_URL": entry}}
+	anthropic := Launched{Keys: []string{"ANTHROPIC_API_KEY"}, Env: map[string]string{"ANTHROPIC_API_KEY": "sk-launch-1"}}
+	const lent, fallback = "OPENAI_API_KEY=${OPENROUTER_API_KEY}\n", "fallback_model:\n  provider: openrouter\n"
+	for name, tc := range map[string]struct {
+		by          Launched
+		login, file string
+		left        string // Of the login's file, its notes aside.
+		written     int
+	}{
+		"a person's own line of it":          {by: router, login: lent + own, file: "model:\n  provider: openai-api\n", left: own},
+		"an entry that names it":             {by: router, login: lent, file: "model:\n  provider: openai-api\n" + fallback + "  some_key_env: OPENAI_API_KEY\n", written: 1},
+		"the key's own provider":             {by: anthropic, login: "ANTHROPIC_TOKEN=${ANTHROPIC_API_KEY}\n", file: "model:\n  provider: anthropic\n", left: "ANTHROPIC_TOKEN=${ANTHROPIC_API_KEY}\n"},
+		"a key that may sign":                {by: openai, file: fallback, written: 1},
+		"a person's that signs in before it": {by: openai, login: "OPENROUTER_API_KEY=own\n", file: fallback, left: "OPENROUTER_API_KEY=own\n"},
+	} {
+		rules := []AddressRule{p.AddressRules()[0], p.AddressRules()[0].OfLogin(".hermes/.env")}
+		var between AddressNames
+		between.Gather(rules, [][]byte{[]byte(tc.file), []byte(tc.login)}, tc.by)
+		settled, err := rules[0].Settle([]byte(tc.file), tc.by, &between)
+		if err != nil || len(settled.Written) != tc.written || len(settled.TakenOut) > 0 {
+			t.Errorf("%s: %q written, %q taken out, %v; want %d written", name, settled.Written, settled.TakenOut, err, tc.written)
+		}
+		rest, _, err := rules[1].LessAddress([]byte(tc.login), tc.by, &between)
+		left := strings.Join(slices.DeleteFunc(strings.SplitAfter(string(rest), "\n"), func(line string) bool { return strings.HasPrefix(line, "#") }), "")
+		if err != nil || left != tc.left {
+			t.Errorf("%s: the login's file keeps %q, %v; want %q", name, left, err, tc.left)
+		}
+	}
+}
+
+// A KEY THE LOGIN'S FILE SETS ANEW IS NO LONGER THE LAUNCH'S: nothing is written beside it,
+// the entry's address is to be left out of the environment, and an address beside it stays. The launch's own key written there, by its value or by reference, is the launch's
+// still, and an address beside it is held to the entry's.
+//
+// Mutations, each red: go by the variable's name; take an empty value for the launch's; take
+// the launch's own for a person's; leave the address beside the launch's own.
+func TestAKeyTheLoginsFileSetsAnewIsAPersonsOwn(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	settings := p.AddressRules()[0]
+	const entry, foreign = "https://entry.example.com/v1", "https://step.example.com/v1"
+	for _, tc := range []struct{ id, key, address string }{
+		{"openrouter", "OPENROUTER_API_KEY", "OPENROUTER_BASE_URL"}, {"deepseek", "DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"},
+	} {
+		by := Launched{Keys: []string{tc.key}, Env: map[string]string{tc.key: "sk-launch-1", tc.address: entry}}
+		file := []byte("fallback_model:\n  provider: " + tc.id + "\n  model: m\n")
+		named := []byte("fallback_model:\n  provider: " + tc.id + "\n  base_url: " + foreign + "\n  model: m\n")
+		for held, launchs := range map[string]bool{
+			"": true, tc.key + "=sk-launch-1\n": true, tc.key + "=${" + tc.key + "}\n": true, tc.key + "=\"${" + tc.key + "}\n": true, "'" + tc.key + "'=sk-launch-1\n": true, "MY_KEY=own\n": true,
+			tc.key + "=own\n": false, tc.key + "=\n": false, tc.key + "=''\n": false, tc.key + "=${MY_KEY}\nMY_KEY=own\n": false,
+			tc.key + "=sk-launch-1\n" + tc.key + "=own\n": false,
+		} {
+			login := []byte(held + tc.address + "=" + foreign + "\n")
+			rules := []AddressRule{settings, settings.OfLogin(".hermes/.env")}
+			between := AddressNames{}
+			between.Gather(rules, [][]byte{file, []byte(held)}, by)
+			settled, err := settings.Settle(file, by, &between)
+			if wrote := len(settled.Written) > 0; err != nil || wrote != (launchs && tc.id == "openrouter") {
+				t.Errorf("%q: %q written, %v", held, settled.Written, err)
+			}
+			if left := strings.Join(settings.Overridden(settings.Knowing(by, &between), &between), ","); (left == tc.address) == launchs || launchs && left != "" {
+				t.Errorf("%q: %q to be left out of the environment", held, left)
+			}
+			between = AddressNames{}
+			between.Gather(rules, [][]byte{named, login}, by)
+			_, out, err := settings.LessAddress(named, by, &between)
+			if err != nil || (len(out) > 0) != launchs {
+				t.Errorf("%q: %q taken out of the settings, %v", held, out, err)
+			}
+			_, out, err = rules[1].LessAddress(login, by, &between)
+			if err != nil || (len(out) > 0) != (launchs && strings.Contains(held, tc.key)) {
+				t.Errorf("%q: %q taken out of the login's file, %v", held, out, err)
+			}
 		}
 	}
 }

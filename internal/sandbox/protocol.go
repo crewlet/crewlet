@@ -174,7 +174,7 @@ type Spec struct {
 	AddressFiles []harnessprofile.AddressRule
 
 	// Naming is how a launch names Harness's provider where nobody does
-	// ([nameProvider]).
+	// ([fitEnvironment]).
 	Naming harnessprofile.ProviderNaming
 
 	// Secrets is every value the launch hands the box from a credential

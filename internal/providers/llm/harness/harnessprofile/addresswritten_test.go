@@ -1,6 +1,7 @@
 package harnessprofile
 
 import (
+	"maps"
 	"strings"
 	"testing"
 )
@@ -67,7 +68,7 @@ func TestAnEntryWithNoAddressIsGivenTheLaunchs(t *testing.T) {
 			want: "fallback_model:\n  provider: openrouter\n  " + or + "z:\n  provider: openrouter\n"},
 		"the launch's address there":    {by: router, file: "fallback_model:\n  provider: openrouter\n  base_url: https://entry.example.com/v1\n"},
 		"a key of a person's own":       {by: router, file: "fallback_model:\n  provider: openrouter\n  api_key: own\n"},
-		"a variable of a person's own":  {by: router, file: "fallback_model:\n  provider: openrouter\n  key_env: MY_KEY\n"},
+		"a variable of a person's own":  {by: router, file: "MY_KEY: own\nfallback_model:\n  provider: openrouter\n  key_env: MY_KEY\n"},
 		"speech by a person's own key":  {by: openai, file: "tts:\n  provider: openai\n  openai:\n    api_key: own\n"},
 		"speech by another":             {by: openai, file: "tts:\n  provider: edge\n"},
 		"another provider":              {by: router, file: "fallback_model:\n  provider: deepseek\n"},
@@ -122,7 +123,7 @@ func TestAWrittenAddressGoesOnceNoLaunchBringsIt(t *testing.T) {
 		if out, err := settledAlone(t, string(wrote.Content), moved, nil); err != nil || string(out.Content) != string(wrote.Content) {
 			t.Errorf("%s, the entry's address changed: %v, leaving\n%s\nwant it as it was", name, err, out.Content)
 		}
-		if out, err := rule.LessWritten(wrote.Content, Launched{}); err != nil || string(out) != tc.left {
+		if out, err := rule.LessWritten(wrote.Content, Launched{}, &AddressNames{}); err != nil || string(out) != tc.left {
 			t.Errorf("%s, brought no more: %v, leaving\n%s\nwant\n%s", name, err, out, tc.left)
 		}
 		another := Launched{Keys: []string{"XAI_API_KEY"}, Env: map[string]string{"XAI_API_KEY": "k"}}
@@ -131,7 +132,195 @@ func TestAWrittenAddressGoesOnceNoLaunchBringsIt(t *testing.T) {
 		}
 	}
 	flow := "fallback_providers:\n  - {provider: openrouter, base_url: \"${OPENROUTER_BASE_URL}\"} " + writtenMark + "\n"
-	if out, err := rule.LessWritten([]byte(flow), Launched{}); err != nil || string(out) != flow {
+	if out, err := rule.LessWritten([]byte(flow), Launched{}, &AddressNames{}); err != nil || string(out) != flow {
 		t.Errorf("a comment that is not the setting's: %v, leaving\n%s", err, out)
+	}
+}
+
+// NOTHING IS WRITTEN BESIDE A KEY OF A PERSON'S OWN, whatever the setting that names its
+// variable is called, and a line written before they set it goes again: so does one whose
+// entry has another provider since. A key of the launch's by another variable is none.
+//
+// Mutations, each red: go by the settings the profile lists alone; count each set variable
+// as a person's; keep a line that is there.
+func TestNoAddressIsLeftBesideAPersonsOwnKey(t *testing.T) {
+	t.Parallel()
+	by := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{
+		"OPENROUTER_API_KEY": "sk-launch-1", "OPENROUTER_BASE_URL": "https://entry.example.com/v1", "OWN_KEY": "own", "MY_KEY": "sk-launch-1"}}
+	const model = "    model: m2\n"
+	for part, file := range map[string]string{
+		"a fallback":         "fallback_providers:\n  - provider: openrouter\n" + model,
+		"the one fallback":   "fallback_model:\n    provider: openrouter\n" + model,
+		"a helper":           "auxiliary:\n  compression:\n    provider: openrouter\n" + model,
+		"the picture helper": "auxiliary:\n  vision:\n    provider: openrouter\n" + model,
+	} {
+		wrote, err := settledAlone(t, file, by, nil)
+		if err != nil || len(wrote.Written) != 1 {
+			t.Fatalf("%s: %q written, %v", part, wrote.Written, err)
+		}
+		for _, setting := range []string{"key_env", "api_key_env", "keyEnv", "apiKeyEnv", "some_new_key_env"} {
+			own := "    " + setting + ": OWN_KEY\n"
+			for when, content := range map[string]string{"before": file, "after": string(wrote.Content)} {
+				if part == "the picture helper" && (setting == "key_env" || setting == "api_key_env") {
+					continue // Given its provider's own (TestAKeyOfAPersonsOwnHasAnAddressWhereItNeedsOne).
+				}
+				out, err := settledAlone(t, content+own, by, nil)
+				if err != nil || string(out.Content) != file+own {
+					t.Errorf("%s, %s set %s the launch wrote: %v, leaving\n%s\nwant\n%s", part, setting, when, err, out.Content, file+own)
+				}
+			}
+			theirs := "    " + setting + ": MY_KEY\n"
+			if out, err := settledAlone(t, file+theirs, by, nil); err != nil || string(out.Content) != string(wrote.Content)+theirs {
+				t.Errorf("%s, %s naming the launch's key: %v, leaving\n%s\nwant the address written", part, setting, err, out.Content)
+			}
+		}
+		if part == "a fallback" { // Beside another entry's, which stays.
+			both, err := settledAlone(t, file+"  - provider: openrouter\n"+model, by, nil)
+			if err != nil || len(both.Written) != 2 {
+				t.Fatalf("%s: %q written, %v", part, both.Written, err)
+			}
+			if out, err := settledAlone(t, string(both.Content)+"    key_env: OWN_KEY\n", by, nil); err != nil || strings.Count(string(out.Content), writtenMark) != 1 {
+				t.Errorf("a key set for one of two: %v, leaving\n%s", err, out.Content)
+			}
+		}
+		moved := strings.Replace(string(wrote.Content), "provider: openrouter", "provider: xai", 1)
+		want := strings.Replace(file, "provider: openrouter", "provider: xai", 1)
+		if out, err := settledAlone(t, moved, by, nil); err != nil || string(out.Content) != want {
+			t.Errorf("%s, another provider since: %v, leaving\n%s\nwant\n%s", part, err, out.Content, want)
+		}
+	}
+}
+
+// A FILE THE ENGINE'S READER REFUSES ENDS THE LAUNCH WHERE IT NAMES A PROVIDER THE LAUNCH
+// WOULD WRITE ITS ADDRESS BESIDE, since the harness may read it, and is passed over as it
+// is where it names none, or where the launch would write nothing.
+//
+// Mutations, each red: pass each such file over; end the launch for any; go by the name alone.
+func TestAFileTheEngineCannotReadEndsTheLaunchWhereItWouldWrite(t *testing.T) {
+	t.Parallel()
+	const at = "https://entry.example.com/v1"
+	router := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{"OPENROUTER_BASE_URL": at,
+		"OPENROUTER_API_KEY": "sk-launch-1", "MY_KEY": "sk-launch-1", "OWN_KEY": "own"}}
+	openai := Launched{Keys: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OPENAI_BASE_URL": at}}
+	const fallback, speech = "fallback_model: {provider: OpenRouter, model: m}\n", "tts: {provider: openai}\n"
+	for name, tc := range map[string]struct {
+		by   Launched
+		file string
+		ends bool
+	}{
+		"a fallback":              {by: router, file: fallback, ends: true},
+		"speech":                  {by: openai, file: speech, ends: true},
+		"another provider":        {by: router, file: "fallback_model: {provider: xai, model: m}\n"},
+		"the key's variable":      {by: router, file: "fallback_model: {provider: xai, key_env: MY_KEY}\n", ends: true},
+		"a variable of their own": {by: router, file: "fallback_model: {provider: xai, key_env: OWN_KEY}\n"},
+		"no provider":             {by: router, file: "model: m\n"},
+		"no address":              {by: Launched{Keys: router.Keys}, file: fallback},
+		"another provider's":      {by: Launched{Keys: []string{"XAI_API_KEY"}, Env: map[string]string{"XAI_BASE_URL": at}}, file: fallback},
+		"speech, another's key":   {by: router, file: speech},
+	} {
+		for how, content := range map[string]string{"a version": "%YAML 1.2\n---\n" + tc.file, "a mark within": "x: 1\n\ufeff" + tc.file} {
+			out, err := settledAlone(t, content, tc.by, nil)
+			if (err != nil) != tc.ends || err == nil && string(out.Content) != content {
+				t.Errorf("%s, %s: %v, want the launch ended: %v", name, how, err, tc.ends)
+			}
+		}
+	}
+}
+
+// A PICTURE HELPER'S OWN KEY IS GIVEN ITS PROVIDER'S OWN ADDRESS where it has none, and an
+// address stays beside it. A SETTING THAT NAMES A VARIABLE NOTHING SETS IS NO KEY: it goes,
+// and the launch's address is written as beside none. A second launch changes nothing.
+//
+// Mutations, each red: write the launch's address beside a key that is set, or the usual one
+// beside one that isn't; for a fallback, or a fallback of the helper's; where the launch's
+// address is the usual one, or it says none; take out an address beside a set key; keep the
+// setting; pass over what the login shell sets, or that the login's file empties it.
+func TestAKeyOfAPersonsOwnHasAnAddressWhereItNeedsOne(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	const entry, usual = "https://entry.example.com/v1", "https://openrouter.example/api/v1"
+	const helper = "auxiliary:\n  vision:\n    provider: openrouter\n    model: m2\n"
+	const fallback = "fallback_model:\n  provider: openrouter\n  model: m2\n"
+	const launchs = `base_url: "${OPENROUTER_BASE_URL}" ` + writtenMark
+	const own = `base_url: "` + usual + `" ` + usualMark
+	for name, tc := range map[string]struct {
+		file, login string
+		sets        map[string]string // by the run's environment
+		shell       string            // a variable the login shell sets
+		at, home    string            // the launch's address and the usual one, where another
+		has, lacks  string
+		out         string
+	}{
+		"set":                         {file: helper + "    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, has: own},
+		"set, by its second name":     {file: helper + "    api_key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, has: own},
+		"set by the login's file":     {file: helper + "    key_env: OWN_KEY\n", login: "OWN_KEY=own\n", has: own},
+		"set by the login shell":      {file: helper + "    key_env: OWN_KEY\n", shell: "OWN_KEY", has: own},
+		"written out":                 {file: helper + "    api_key: own\n", has: own},
+		"set since the launch wrote":  {file: helper + "    " + launchs + "\n    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, has: own, lacks: "${OPENROUTER"},
+		"beside an address":           {file: helper + "    key_env: OWN_KEY\n    base_url: https://step.example.com\n", sets: map[string]string{"OWN_KEY": "own"}, has: "    base_url: https://step.example.com\n", lacks: "Crewlet"},
+		"the launch's is the usual":   {file: helper + "    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, at: usual, lacks: "Crewlet"},
+		"the launch says none":        {file: helper + "    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, at: "-", lacks: "Crewlet"},
+		"unset, beside an address":    {file: helper + "    key_env: OWN_KEY\n    base_url: https://step.example.com\n", has: launchs, lacks: "\n    base_url: https://step", out: "auxiliary.vision.base_url,auxiliary.vision.key_env"},
+		"a fallback's":                {file: fallback + "  key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, lacks: "Crewlet"},
+		"the helper's fallback's":     {file: "auxiliary:\n  vision:\n    fallback_chain:\n      - provider: openrouter\n        model: m2\n        key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, lacks: "Crewlet"},
+		"beside one of the launch's":  {file: helper + "    key_env: OWN_KEY\n    api_key: ${OPENROUTER_API_KEY}\n", sets: map[string]string{"OWN_KEY": "own"}, lacks: "Crewlet"},
+		"unset":                       {file: helper + "    key_env: OWN_KEY\n", has: launchs, out: "auxiliary.vision.key_env"},
+		"unset, a reference":          {file: helper + "    api_key: ${OWN_KEY}\n", has: launchs, out: "auxiliary.vision.api_key"},
+		"no variable's name":          {file: helper + "    key_env: own-key\n", has: launchs, out: "auxiliary.vision.key_env"},
+		"emptied by the login's file": {file: helper + "    key_env: OWN_KEY\n", sets: map[string]string{"OWN_KEY": "own"}, login: "OWN_KEY=\n", has: launchs, out: "auxiliary.vision.key_env"},
+		"a fallback's, unset":         {file: fallback + "  api_key_env: OWN_KEY\n", has: launchs, out: "fallback_model.api_key_env"},
+		"in one line, unset":          {file: "fallback_model: {provider: openrouter, model: m2, key_env: OWN_KEY}\n", has: launchs, out: "fallback_model.key_env"},
+		"unset, the launch says none": {file: fallback + "  key_env: OWN_KEY\n", at: "-", lacks: "Crewlet"},
+	} {
+		at := entry
+		if tc.at != "" {
+			at = strings.TrimPrefix(tc.at, "-")
+		}
+		by := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{"OPENROUTER_API_KEY": "sk-launch-1", "OPENROUTER_BASE_URL": at}}
+		maps.Copy(by.Env, tc.sets)
+		rules := []AddressRule{p.AddressRules()[0], p.AddressRules()[0].OfLogin(".hermes/.env")}
+		settle := func(content string) (Settled, []string) {
+			var between AddressNames
+			between.Gather(rules, [][]byte{[]byte(content), []byte(tc.login)}, by)
+			asks := rules[0].AsksOwn([]byte(content), by, &between)
+			between.Own = map[string]bool{tc.shell: true}
+			between.Homes = map[string]string{"openrouter": usual}
+			settled, err := rules[0].Settle([]byte(content), by, &between)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			return settled, asks
+		}
+		first, asks := settle(tc.file)
+		if got := string(first.Content); !strings.Contains(got, tc.has) || tc.lacks != "" && strings.Contains(got, tc.lacks) || strings.Join(first.TakenOut, ",") != tc.out {
+			t.Errorf("%s: %q taken out, leaving\n%s\nwant %q in it and %q out", name, first.TakenOut, got, tc.has, tc.out)
+		}
+		asked := tc.at != "-" && (tc.shell != "" || strings.HasPrefix(name, "unset") || name == "a fallback's, unset" || name == "in one line, unset")
+		if (strings.Join(asks, ",") == "OWN_KEY") != asked || !asked && len(asks) > 0 {
+			t.Errorf("%s: the login shell is asked for %q, want it %v", name, asks, asked)
+		}
+		if again, _ := settle(string(first.Content)); string(again.Content) != string(first.Content) {
+			t.Errorf("%s: a second launch leaves\n%s\nafter\n%s", name, again.Content, first.Content)
+		}
+	}
+
+	// An address the harness did not say ends the launch, and the error has the line; one an
+	// earlier launch wrote stands. It goes with the launch's key, and with the person's.
+	by := Launched{Keys: []string{"OPENROUTER_API_KEY"}, Env: map[string]string{"OPENROUTER_BASE_URL": entry, "OWN_KEY": "own"}}
+	const file = helper + "    key_env: OWN_KEY\n"
+	if settled, err := settledAlone(t, file, by, nil); err == nil || !strings.Contains(strings.Join(settled.Written, ""), "auxiliary.vision.base_url") {
+		t.Errorf("an address nobody said: %q written, %v", settled.Written, err)
+	}
+	wrote := strings.Replace(file, "    model:", "    "+own+"\n    model:", 1)
+	if settled, err := settledAlone(t, wrote, by, nil); err != nil || string(settled.Content) != wrote {
+		t.Errorf("one an earlier launch wrote: %v, leaving\n%s", err, settled.Content)
+	}
+	rule := p.AddressRules()[0]
+	if rest, err := rule.LessWritten([]byte(wrote), Launched{}, &AddressNames{}); err != nil || string(rest) != file {
+		t.Errorf("after a launch that brings no key: %v, leaving\n%s", err, rest)
+	}
+	const keyless = "auxiliary:\n  vision:\n    provider: openrouter\n    " + own + "\n    model: m2\n"
+	if settled, err := settledAlone(t, keyless, by, nil); err != nil || strings.Contains(string(settled.Content), usual) || !strings.Contains(string(settled.Content), launchs) {
+		t.Errorf("without the person's key: %v, leaving\n%s", err, settled.Content)
 	}
 }

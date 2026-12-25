@@ -175,7 +175,8 @@ func (n ProviderNaming) LessAuto(rule AddressRule, content []byte) (rest []byte,
 	}
 	doc, err := decodeYAML(content)
 	if err != nil {
-		return content, nil, nil // [AddressRule.LessAddress] answers for it.
+		//nolint:nilerr // [AddressRule.LessAddress] answers for a file nobody can read.
+		return content, nil, nil
 	}
 	var out [][]any
 	if rule.Variables && picks(textOf(doc[n.Variable])) {

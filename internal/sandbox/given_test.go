@@ -257,7 +257,10 @@ func TestALaunchStoppedBeforeItsBoxMakesNone(t *testing.T) {
 func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 	t.Parallel()
 	profile, _ := harnessprofile.Builtin("hermes")
-	for name, tc := range map[string]struct{ named, file, env, want string }{
+	for name, tc := range map[string]struct {
+		named, file, env, want string
+		less                   bool // The entry's address is left out.
+	}{
 		"by nobody":                 {want: "openrouter"},
 		"by a person":               {named: "xai", want: "xai"},
 		"by nobody, a model's name": {file: "model: {default: m}\n", want: "openrouter"},
@@ -267,6 +270,11 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 		"by nobody, auto in .env":   {env: "HERMES_INFERENCE_PROVIDER=auto\n", want: "openrouter"},
 		"their own address, auto":   {file: "model:\n  provider: auto\n  default: m\n  base_url: https://own.example.com\n  api_key: own\n"},
 		"an address of their own":   {file: "model: {default: m, base_url: 'https://own.example.com', api_key: own}\n"},
+		"a key of their own":        {env: "OPENROUTER_API_KEY=own\n", less: true},
+		"no key":                    {env: "OPENROUTER_API_KEY=\n", less: true},
+		"the entry's key":           {env: "OPENROUTER_API_KEY=key-1\n", want: "openrouter"},
+		"a reference to it":         {env: "OPENROUTER_API_KEY=${OPENROUTER_API_KEY}\n", want: "openrouter"},
+		"their own, and named":      {env: "OPENROUTER_API_KEY=own\n", file: "model:\n  provider: openrouter\n  default: m\n", less: true},
 	} {
 		rig := newCoordRig(t)
 		given := map[string]string{"OPENROUTER_API_KEY": "key-1", "OPENROUTER_BASE_URL": "https://entry.example.com/v1"}
@@ -275,7 +283,7 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 		}
 		had := maps.Clone(given)
 		req := launchReq("t1")
-		setup := Given{Env: given}
+		setup := Given{Env: given, EntryVars: []string{"OPENROUTER_API_KEY", "OPENROUTER_BASE_URL"}}
 		if tc.file != "" {
 			setup.Setup = []SetupStep{{Name: "settings", Files: map[string]string{".hermes/config.yaml": tc.file}}}
 		}
@@ -291,13 +299,16 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 		if len(started) != 1 || started[0].Env["HERMES_INFERENCE_PROVIDER"] != tc.want {
 			t.Errorf("named %s: the job started as %+v, want its provider %q", name, started, tc.want)
 		}
+		if _, there := started[0].Env["OPENROUTER_BASE_URL"]; there == tc.less {
+			t.Errorf("%s: the job's environment has the entry's address: %v", name, there)
+		}
 		if strings.Contains(tc.file, "provider: auto") {
 			got, err := rig.provider.Box("box-1").ReadFile(t.Context(), ".hermes/config.yaml")
 			if out := strings.Contains(string(got), "entry's address: provider: auto"); err != nil || out != (tc.want != "") || !out && string(got) != tc.file {
 				t.Errorf("named %s: the settings hold\n%s (%v)\nwant auto commented out only where the launch names one", name, got, err)
 			}
 		}
-		if tc.env != "" {
+		if strings.Contains(tc.env, "auto") || tc.named == "" && strings.Contains(tc.env, "HERMES") {
 			got, err := rig.provider.Box("box-1").ReadFile(t.Context(), envRel)
 			if out := strings.HasPrefix(string(got), "# Commented out by Crewlet"); err != nil || out != (tc.want != "") {
 				t.Errorf("named %s: the variables hold\n%s (%v)\nwant auto commented out only where the launch names one", name, got, err)
@@ -305,6 +316,44 @@ func TestARunIsToldItsProviderWhereNobodyNamesIt(t *testing.T) {
 		}
 		if !maps.Equal(given, had) {
 			t.Errorf("named %s: the seat's own settings hold %v", name, given)
+		}
+	}
+}
+
+// THE ENTRY'S ADDRESS GOES WITH THE ENTRY'S KEY, whichever provider's: a run that a key of
+// the harness's own login file signs in to that provider has none of the entry's in its
+// environment. An address the seat's own environment sets stays, and so does every other
+// variable.
+//
+// Mutations, each red: leave the address there; go by one provider's name; leave the seat's
+// own out; look only where the launch names a provider.
+func TestTheEntrysAddressGoesWithTheEntrysKey(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	for name, tc := range map[string]struct {
+		env   string
+		entry []string
+		stays bool
+	}{
+		"a key of their own":     {env: "DEEPSEEK_API_KEY=own\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}},
+		"the seat's own address": {env: "DEEPSEEK_API_KEY=own\n", entry: []string{"DEEPSEEK_API_KEY"}, stays: true},
+		"another's key":          {env: "XAI_API_KEY=own\n", entry: []string{"DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL"}, stays: true},
+	} {
+		rig := newCoordRig(t)
+		req := launchReq("t1")
+		req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+		req.Spec.AddressFiles, req.Spec.Naming = profile.AddressRules(), profile.Naming()
+		req.Given = gives(Given{
+			Env:       map[string]string{"DEEPSEEK_API_KEY": "key-1", "DEEPSEEK_BASE_URL": "https://entry.example.com", "TOOL": "1"},
+			EntryVars: tc.entry,
+			Setup:     []SetupStep{{Name: "variables", Files: map[string]string{envRel: tc.env}}},
+		})
+		if _, err := rig.coordinator.Launch(t.Context(), rig.manager, req); err != nil {
+			t.Fatalf("%s: Launch: %v", name, err)
+		}
+		env := rig.runner.Started()[0].Env
+		if _, there := env["DEEPSEEK_BASE_URL"]; there != tc.stays || env["TOOL"] != "1" {
+			t.Errorf("%s: the job's environment is %v, want the address there: %v", name, env, tc.stays)
 		}
 	}
 }

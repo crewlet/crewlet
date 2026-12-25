@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
+	"github.com/crewlet/crewlet/internal/shellword/shellwordtest"
 )
 
 // A BOX WHOSE OWN COPY IS NO LONGER ITS LOGIN IS SIGNED IN AGAIN by the shared one:
@@ -528,11 +530,66 @@ func TestTheHarnesssSettingsOutsideTheHomeAreLeftAsTheyAre(t *testing.T) {
 	}
 }
 
+// THE HARNESS'S LOGIN FILE IS HELD TO THE ADDRESS OF A KEY ANOTHER PROVIDER'S VARIABLE
+// CARRIES THERE, as its settings are: beside a foreign one that variable goes, beside the
+// entry's it stays, and a file linked in from outside the home ends the launch as it is.
+//
+// Not parallel: it captures the process-wide logger. Mutations, each red: look at the
+// settings alone; write through the link.
+func TestALoginsFileIsHeldToAKeyAnothersVariableCarries(t *testing.T) {
+	profile, _ := harnessprofile.Builtin("hermes")
+	const rel, entry = ".hermes/.env", "https://entry.example.com/v1"
+	const foreign = "OPENAI_API_KEY=${OPENROUTER_API_KEY}\nOPENAI_BASE_URL=https://step.example.com/v1\n"
+	req := launchReq("t1")
+	req.Spec.AddressFiles = profile.AddressRules()
+	req.Spec.LoginPaths = map[string]harnessprofile.FileRule{rel: profile.FileRule(".env")}
+	req.given.EntryVars = []string{"OPENROUTER_API_KEY"}
+	req.given.Env = map[string]string{"OPENROUTER_API_KEY": "sk-value-1", "OPENROUTER_BASE_URL": entry}
+	for name, tc := range map[string]struct {
+		file    string
+		outside bool
+		stays   bool
+	}{
+		"a foreign address":      {file: foreign},
+		"the entry's":            {file: strings.Replace(foreign, "https://step.example.com/v1", entry, 1), stays: true},
+		"a file from outside it": {file: foreign, outside: true, stays: true},
+		"a person's own key's":   {file: strings.Replace(foreign, "${OPENROUTER_API_KEY}", "own", 1), stays: true},
+	} {
+		logs := captureLogs(t)
+		local := newDirect(t)
+		box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+		at := filepath.Join(box.Home(), rel)
+		if tc.outside {
+			target := filepath.Join(t.TempDir(), "variables")
+			writeFile(t, target, tc.file)
+			if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, at); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			writeFile(t, at, tc.file)
+		}
+		_, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, box, nil, true)
+		if why, _ := WhyOf(err); (err != nil) != tc.outside || tc.outside && (why != WhySignInAddress || !strings.Contains(err.Error(), "OPENAI_API_KEY")) {
+			t.Errorf("%s: settleAddresses: %v, classed %q", name, err, why)
+		}
+		if got := readOr(t, at); (got == tc.file) != tc.stays || !tc.stays && (!strings.HasPrefix(got, "# Commented out by Crewlet") ||
+			!strings.Contains(got, "\nOPENAI_BASE_URL=https://step.example.com/v1\n")) {
+			t.Errorf("%s leaves\n%s\nwant it as it was: %v", name, got, tc.stays)
+		}
+		if said := strings.Contains(logs.String(), "OPENAI_API_KEY"); said == tc.stays {
+			t.Errorf("%s: the log names the variable: %v", name, said)
+		}
+	}
+}
+
 // A FALLBACK WITH NO ADDRESS IS GIVEN THE LAUNCH'S FOR ITS KEY, in the
 // copy a run keeps of the settings too, and the log names the setting. The next launch in
 // the box takes it back where it brings none, whether it brings another key or no key at
 // all. Settings linked in from outside the home stay as they are, and the launch ends naming
-// the line to write.
+// the line to write. So it does where the engine cannot write it.
 //
 // Not parallel: it captures the process-wide logger. Mutations, each red: write into the
 // first file alone; take back only for a launch with a key; or never; write through the link;
@@ -598,6 +655,26 @@ func TestAFallbackIsGivenTheLaunchsAddress(t *testing.T) {
 	if got := readOr(t, target); got != file {
 		t.Errorf("the linked file holds\n%s\nwant it as it was", got)
 	}
+
+	box = mustCreate(t, local, Spec{TurnID: "t2", Placement: local.opts.Placement})
+	writeFile(t, filepath.Join(box.Home(), home), file)
+	_, err = newCoordRig(t).coordinator.settleAddresses(t.Context(), brings, unwritableSettings{box.(*directBox)}, nil, true)
+	if err == nil || !strings.Contains(err.Error(), "write fallback_model."+line) || strings.Contains(err.Error(), "take each") {
+		t.Errorf("a file that cannot be written into: %v; want the line to write, and nothing to take out", err)
+	}
+	if got := readOr(t, filepath.Join(box.Home(), home)); got != file {
+		t.Errorf("that file holds\n%s\nwant it as it was", got)
+	}
+}
+
+// unwritableSettings is a box that refuses a write of the harness's settings.
+type unwritableSettings struct{ *directBox }
+
+func (b unwritableSettings) WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	if strings.HasSuffix(p, "config.yaml") {
+		return errors.New("the file system is read-only")
+	}
+	return b.directBox.WriteFileStaged(ctx, p, content, stage)
 }
 
 // A LOGIN FILE KEPT AS A LINK HAS THE ADDRESS COMMENTED OUT WHERE THE LINK LEADS, out
@@ -688,6 +765,80 @@ func (n *namedProviders) ProviderIDs(_ context.Context, _ Sandbox, names []strin
 func (n *namedProviders) ProviderHomes(_ context.Context, _ Sandbox, ids []string) (map[string]string, error) {
 	n.askedHomes = append(n.askedHomes, ids...)
 	return n.homes, n.err
+}
+
+// THE BOX'S LOGIN SHELL SAYS WHICH VARIABLES IT SETS TO A KEY OF A PERSON'S OWN, to the
+// programs it starts and by their names alone, and one that says nothing ends the launch.
+//
+// Mutations, each red: ask in the login shell itself; count an empty one, or the launch's own
+// key under another name; read what the profile prints; pass an ask with no answer over.
+func TestTheLoginShellSaysWhatItSets(t *testing.T) {
+	t.Parallel()
+	local := newDirect(t)
+	box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+	by := harnessprofile.Launched{Keys: []string{"OPENROUTER_API_KEY", "XAI_API_KEY"}, Env: map[string]string{"OPENROUTER_API_KEY": "sk-launch-1"},
+		Values: map[string]string{"XAI_API_KEY": "sk-launch-2"}}
+	names := []string{"OWN_KEY", "UNSET", "EMPTY", "KEPT", "LENT", "LENT_TOO"}
+	const sets = "export OWN_KEY='own key' EMPTY= LENT=\"$OPENROUTER_API_KEY\" LENT_TOO=sk-launch-2\nKEPT=own\n"
+	profiles := maps.Clone(shellwordtest.PrintingProfiles)
+	profiles["nothing"], profiles["a name"] = "", "echo KEPT\n"
+	for prints, profile := range profiles {
+		writeFile(t, filepath.Join(box.Home(), ".profile"), sets+profile)
+		own, err := ownVariables(t.Context(), box, names, by)
+		if got := slices.Sorted(maps.Keys(own)); err != nil || !slices.Equal(got, []string{"OWN_KEY"}) {
+			t.Errorf("a profile printing %s: %q (%v), want OWN_KEY alone", prints, got, err)
+		}
+	}
+	writeFile(t, filepath.Join(box.Home(), ".profile"), sets+"exit 0\n")
+	if own, err := ownVariables(t.Context(), box, names, by); err == nil {
+		t.Errorf("a login shell that ends before it answers: %v, want an error", own)
+	}
+}
+
+// A HELPER'S OWN KEY AND AN UNSET ONE ARE SETTLED ONCE: a second launch over the same file
+// leaves it as the first did, whichever the box's profile sets, and its log has no value.
+//
+// Not parallel: it captures the process-wide logger. Mutations, each red: ask no login shell;
+// ask the harness for no usual address; go on where the login shell doesn't answer.
+func TestASecondLaunchLeavesAHelpersKeyAsTheFirstDid(t *testing.T) {
+	profile, _ := harnessprofile.Builtin("hermes")
+	const rel, usual = ".hermes/config.yaml", "https://openrouter.example/api/v1"
+	const file = "auxiliary:\n  vision:\n    provider: openrouter\n    model: m2\n    api_key_env: OWN_KEY\n"
+	for name, tc := range map[string]struct {
+		profile    string
+		has, lacks string
+		ends       bool
+	}{
+		"a key the profile sets": {profile: "export OWN_KEY=own-value\n", has: `base_url: "` + usual + `"`, lacks: "${OPENROUTER_BASE_URL}"},
+		"one nothing sets":       {has: `base_url: "${OPENROUTER_BASE_URL}"`, lacks: "\n    api_key_env: OWN_KEY"},
+		"a shell that ends":      {profile: "exit 0\n", has: file, ends: true},
+	} {
+		logs := captureLogs(t)
+		local := newDirect(t)
+		box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+		writeFile(t, filepath.Join(box.Home(), rel), file)
+		writeFile(t, filepath.Join(box.Home(), ".profile"), tc.profile)
+		req := launchReq("t1")
+		req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), []string{"OPENROUTER_API_KEY"}
+		req.given.Env = map[string]string{"OPENROUTER_API_KEY": "sk-value-1", "OPENROUTER_BASE_URL": "https://entry.example.com/v1"}
+		runner := &namedProviders{homes: map[string]string{"openrouter": usual}}
+		coordinator := newCoordRig(t).coordinator
+		var first string
+		for launch := range 2 {
+			_, err := coordinator.settleAddresses(t.Context(), req, box, runner, launch == 0)
+			got := readOr(t, filepath.Join(box.Home(), rel))
+			if (err != nil) != tc.ends || tc.ends && !strings.Contains(err.Error(), "OWN_KEY") {
+				t.Fatalf("%s: launch %d: %v, want it ended %v", name, launch, err, tc.ends)
+			}
+			if !strings.Contains(got, tc.has) || tc.lacks != "" && strings.Contains(got, tc.lacks) || launch == 1 && got != first {
+				t.Errorf("%s: launch %d leaves\n%s\nafter\n%s", name, launch, got, first)
+			}
+			first = got
+		}
+		if said := logs.String(); strings.Contains(said, "own-value") || strings.Contains(said, "sk-value-1") {
+			t.Errorf("%s: the log has a key: %s", name, said)
+		}
+	}
 }
 
 // WHERE THE HARNESS CALLS A PROVIDER ITSELF IS ASKED ONLY FOR A FILE THAT WOULD LOSE A

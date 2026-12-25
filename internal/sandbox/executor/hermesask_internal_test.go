@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
+	"github.com/crewlet/crewlet/internal/shellword/shellwordtest"
 )
 
 // THE HERMES THE ENGINE ASKS OF A RUN'S SESSION IS THE ONE THE RUN WAS LAUNCHED
@@ -95,6 +97,44 @@ func TestTheHermesAskedOfASessionIsTheOneItsRunWasLaunchedWith(t *testing.T) {
 				t.Errorf("the record is %q (%v), want the %s Hermes's", got, err, c.want)
 			}
 		})
+	}
+}
+
+// NOTHING A LOGIN PROFILE PRINTS PASSES FOR A PROVIDER OR ITS ADDRESS, one that prints an
+// answer's own words neither.
+//
+// Mutations, each red: start the login shell without its mark; take the first line that
+// reads as an answer.
+func TestAProvidersAddressIsHermessAnswerWhateverAProfilePrints(t *testing.T) {
+	t.Parallel()
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	real, err := local.Create(t.Context(), sandbox.Spec{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = real.Close(t.Context()) })
+	box := homeFiles(real)
+	paths := PathsFor(box)
+	if err := os.MkdirAll(paths.BinDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeHostProgram(t, filepath.Join(paths.BinDir(), "hermes"), []byte("#!/bin/sh\necho 'crewlet-providers {\"home\": \"hermes\"}'\n"), 0o700)
+	profiles := maps.Clone(shellwordtest.PrintingProfiles)
+	const other = `echo 'crewlet-providers {"home": "profile"}'`
+	profiles["an answer"], profiles["an answer as it ends"] = other+"\n", `trap "`+strings.ReplaceAll(other, `"`, `\"`)+`" EXIT`+"\n"
+	for prints, profile := range profiles {
+		if err := box.WriteFile(t.Context(), paths.Home+"/.profile", []byte(profile)); err != nil {
+			t.Fatal(err)
+		}
+		ids, idsErr := (Hermes{}).providerIDs(t.Context(), box, []string{"home"})
+		homes, homesErr := (Hermes{}).providerHomes(t.Context(), box, []string{"home"})
+		if idsErr != nil || homesErr != nil || ids["home"] != "hermes" || homes["home"] != "hermes" {
+			t.Errorf("a profile printing %s: the provider is %v (%v) and its address %v (%v), want Hermes's answers",
+				prints, ids, idsErr, homes, homesErr)
+		}
 	}
 }
 
