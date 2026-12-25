@@ -39,8 +39,9 @@ const (
 	frameAll = `IFS= read -r crewlet_n || ` + frameRefuse + `; crewlet_s=$(cat); ` +
 		`case $crewlet_s in *"` + frameEnd + `") ;; *) ` + frameRefuse + ` ;; esac; eval "$crewlet_s"`
 
-	// frameLines reads the script's lines and leaves what follows on stdin.
-	frameLines = `IFS= read -r crewlet_n || ` + frameRefuse + `; crewlet_s=; ` +
+	// frameLines reads the script's lines and leaves what follows on stdin. Their
+	// count is under ten digits: past 2³¹ a shell of 32-bit integers counts wrong.
+	frameLines = `IFS= read -r crewlet_n && [ "${#crewlet_n}" -lt 10 ] || ` + frameRefuse + `; crewlet_s=; ` +
 		`while [ "$crewlet_n" -gt 0 ]; do IFS= read -r crewlet_l || ` + frameRefuse + `; ` +
 		"crewlet_s=\"$crewlet_s$crewlet_l\n\"; crewlet_n=$((crewlet_n - 1)); done; " + `eval "$crewlet_s"`
 )

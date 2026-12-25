@@ -915,9 +915,9 @@ func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []s
 	}
 	var script string
 	for range count {
-		line, err := in.ReadString('\n')
-		if err != nil {
-			return 0, fmt.Errorf("kubetest: an exec whose script is cut off: %w", err)
+		line, cut := in.ReadString('\n')
+		if cut != nil {
+			return 0, fmt.Errorf("kubetest: an exec whose script is cut off: %w", cut)
 		}
 		script += line
 	}

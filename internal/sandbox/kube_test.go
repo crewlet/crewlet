@@ -164,8 +164,8 @@ func TestAHomeRelativePathIsTheHomesInAKubernetesBox(t *testing.T) {
 }
 
 // A KUBERNETES BOX IS A POD THE ENGINE STARTS AND DRIVES OVER EXEC: it runs
-// commands and holds files at the box's home, every exec's argv is the one
-// constant frame (the command and the run's words ride stdin), its pod is
+// commands and holds files at the box's home, every exec's argv is one of
+// two constant frames (the command and the run's words ride stdin), its pod is
 // written as the contract says (no credential in its spec, the run's
 // environment in its Secret), its node lists it, and Close deletes both.
 //
@@ -193,12 +193,10 @@ func TestAKubernetesBoxIsAPodTheEngineDrivesOverExec(t *testing.T) {
 	if got, err := box.ReadFile(ctx, sandbox.DefaultHome+"/note"); err != nil || string(got) != "hello" {
 		t.Fatalf("ReadFile = %q, %v", got, err)
 	}
-	execs := f.cluster.Execs()
-	for _, argv := range execs {
-		if words := strings.Join(argv, " "); !slices.Equal(argv, execs[0]) ||
-			strings.Contains(words, "API_KEY") || strings.Contains(words, "note") {
-			t.Fatalf("an exec's argv is %q, want the frame %q every time, naming no command or path", argv,
-				execs[0])
+	for _, argv := range f.cluster.Execs() {
+		if len(argv) != 3 || !slices.Equal(argv[:2], []string{"/bin/sh", "-c"}) || !slices.Contains(sandbox.Frames, argv[2]) {
+			t.Fatalf("an exec's argv is %q, want a shell running one of the frames %q, naming no command or path",
+				argv, sandbox.Frames)
 		}
 	}
 

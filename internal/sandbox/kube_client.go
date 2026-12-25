@@ -162,8 +162,8 @@ func (a *KubeAPI) dated(ctx context.Context, read func(ctx context.Context) erro
 
 // kubeStreamExec execs over the API server's pods/exec: WebSocket first, and
 // SPDY where the API server cannot upgrade to it (one before 1.29), as kubectl
-// does. The command and its words never ride the URL past argv, which is the
-// cell's one constant frame ([framed]).
+// does. The command and its words never ride the URL past argv, which is
+// one of the cell's two constant frames ([framed]).
 func kubeStreamExec(cfg *rest.Config, core kubernetes.Interface) KubeExec {
 	return func(ctx context.Context, namespace, pod string, argv []string, stdin io.Reader,
 		stdout, stderr io.Writer) (int, error) {

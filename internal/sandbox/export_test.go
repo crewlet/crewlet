@@ -46,6 +46,9 @@ func NewContainerBoxOnHost(t *testing.T, root string) (Sandbox, string) {
 	return box, home
 }
 
+// Frames is what a command's exec in a container or a pod runs, one of the two.
+var Frames = []string{frameAll, frameLines}
+
 // containerOnHost is a stand-in runtime whose `exec` runs its command in this
 // host's /bin/sh, with the box's home spelled as home, the mount's host side,
 // in the command, its directory and the script its frame reads ([framed]),
