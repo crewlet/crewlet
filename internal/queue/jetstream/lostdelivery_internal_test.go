@@ -27,7 +27,8 @@ import (
 //
 // Mutations, each red: begin behind the arrival that shows a gap; begin again at a later
 // sign; keep no note of what came since; count from nothing at the start; let the start
-// undo an arrival.
+// undo an arrival; count a listed one that was only late as listed on; count one that was
+// handed back as only late; count below none.
 func TestWhatNeverArrivedLiesBehindWhatCameBeforeTheSign(t *testing.T) {
 	t.Parallel()
 	given := func(count, seq uint64) *jetstream.ConsumerInfo {
@@ -41,22 +42,34 @@ func TestWhatNeverArrivedLiesBehindWhatCameBeforeTheSign(t *testing.T) {
 		came  []uint64
 		calm  bool // no sign stands
 	}{
-		"everything came": {does: func(s *tally) { s.arrived(5, 21); s.arrived(6, 22) }, given: 6, calm: true},
-		"the next one shows it": {does: func(s *tally) { s.arrived(5, 21); s.arrived(7, 25) },
+		"everything came": {does: func(s *tally) { s.arrived(5, 21, 1); s.arrived(6, 22, 1) }, given: 6, calm: true},
+		"the next one shows it": {does: func(s *tally) { s.arrived(5, 21, 1); s.arrived(7, 25, 1) },
 			given: 7, lost: 1, from: 21, came: []uint64{25}},
 		"the next one shows it before the read that lost it ends": {
-			does:  func(s *tally) { s.arrived(5, 21); s.arrived(7, 25); s.doubted(); s.arrived(8, 26) },
+			does:  func(s *tally) { s.arrived(5, 21, 1); s.arrived(7, 25, 1); s.doubted(); s.arrived(8, 26, 1) },
 			given: 8, lost: 1, from: 21, came: []uint64{25, 26}},
-		"two reads lost theirs": {does: func(s *tally) { s.arrived(6, 23); s.arrived(8, 27); s.doubted() },
+		"two reads lost theirs": {does: func(s *tally) { s.arrived(6, 23, 1); s.arrived(8, 27, 1); s.doubted() },
 			given: 9, lost: 3, from: 20, came: []uint64{23, 27}},
-		"a read without an answer": {does: func(s *tally) { s.arrived(5, 21); s.doubted() }, given: 6, lost: 1, from: 21},
-		"an answer lost alone":     {does: func(s *tally) { s.arrived(5, 21); s.doubted() }, given: 5, from: 21},
-		"it was only late": {does: func(s *tally) { s.arrived(6, 23); s.arrived(5, 21) },
+		"a read without an answer": {does: func(s *tally) { s.arrived(5, 21, 1); s.doubted() }, given: 6, lost: 1, from: 21},
+		"an answer lost alone":     {does: func(s *tally) { s.arrived(5, 21, 1); s.doubted() }, given: 5, from: 21},
+		"it was only late": {does: func(s *tally) { s.arrived(6, 23, 1); s.arrived(5, 21, 1) },
 			given: 6, from: 20, came: []uint64{21, 23}},
-		"it came again since": {does: func(s *tally) { s.arrived(6, 21); s.accounted(1) },
+		"it came again since": {does: func(s *tally) { s.arrived(6, 21, 3); s.accounted(1) },
 			given: 6, from: 20, came: []uint64{21}},
+		"one that was listed was only late": {
+			does:  func(s *tally) { s.arrived(5, 21, 1); s.doubted(); s.list(22); s.arrived(6, 22, 1) },
+			given: 7, lost: 1, from: 21, came: []uint64{22}},
+		"one that was listed was only late, behind a newer one": {
+			does:  func(s *tally) { s.arrived(5, 21, 1); s.arrived(8, 25, 1); s.list(22); s.arrived(6, 22, 1) },
+			given: 8, lost: 1, from: 21, came: []uint64{22, 25}},
+		"one that was listed came as it was handed back": {
+			does:  func(s *tally) { s.arrived(5, 21, 1); s.doubted(); s.list(22); s.arrived(8, 22, 2) },
+			given: 8, lost: 1, from: 21, came: []uint64{22}},
+		"a consumer made again gives one out as its first": {
+			does:  func(s *tally) { s.arrived(5, 21, 1); s.arrived(7, 25, 1); s.arrived(1, 25, 1); s.doubted() },
+			given: 8, lost: 1, from: 21, came: []uint64{25}},
 		"a seat just taken": {does: func(s *tally) { s.doubted() }, given: 5, lost: 1, from: 20},
-		"an arrival before the start": {does: func(s *tally) { s.arrived(5, 21); s.start(given(4, 20)); s.arrived(6, 22) },
+		"an arrival before the start": {does: func(s *tally) { s.arrived(5, 21, 1); s.start(given(4, 20)); s.arrived(6, 22, 1) },
 			given: 6, calm: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -394,7 +407,7 @@ func TestALookGoesOnWhereTheLastOneEnded(t *testing.T) {
 	p.mu.Lock()
 	p.log = slog.New(slog.NewTextHandler(&logged, nil))
 	p.tally.settle(&jetstream.ConsumerInfo{Delivered: jetstream.SequenceInfo{Consumer: lost, Stream: p.tally.from + lost}})
-	p.tally.arrived(lost+3, 1)
+	p.tally.arrived(lost+3, 1, 4)
 	p.mu.Unlock()
 	if _, err := q.nc.ChanSubscribe("$JS.API.CONSUMER.INFO."+mail.stream+"."+mail.name, asked); err != nil {
 		t.Fatalf("Subscribe: %v", err)

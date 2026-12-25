@@ -397,7 +397,7 @@ func (p *puller) deliver(delivered *nats.Msg) {
 				}
 				p.begun, p.arrived = true, meta.Sequence.Consumer
 			}
-			p.tally.arrived(meta.Sequence.Consumer, meta.Sequence.Stream)
+			p.tally.arrived(meta.Sequence.Consumer, meta.Sequence.Stream, meta.NumDelivered)
 		}
 		if len(p.requests) > 0 {
 			// A record names no request, and the server fills the

@@ -40,7 +40,8 @@ const (
 )
 
 // tally is what a seat's pull knows of the broker's count of its consumer. Under the
-// puller's mu.
+// puller's mu. A consumer deleted and made again under it counts from one, so no loss
+// shows until that count has passed the old one.
 type tally struct {
 	kept bool
 	// count is the newest delivery, by the consumer's own count, and top the furthest
@@ -64,8 +65,8 @@ func (t *tally) start(info *jetstream.ConsumerInfo) {
 	*t = tally{kept: true, count: max(t.count, info.Delivered.Consumer), top: max(t.top, info.Delivered.Stream)}
 }
 
-// arrived takes one delivery: the count-th, of the message at seq.
-func (t *tally) arrived(count, seq uint64) {
+// arrived takes one delivery: the count-th, the nth of the message at seq.
+func (t *tally) arrived(count, seq, nth uint64) {
 	switch {
 	case !t.kept:
 		return
@@ -77,9 +78,20 @@ func (t *tally) arrived(count, seq uint64) {
 		t.missing-- // late, not lost
 	}
 	if !t.doubt.IsZero() && seq > t.from {
+		if _, listed := t.known[seq]; listed && nth == 1 {
+			// Only late: counted as listed on, it would hide another that is lost. One
+			// that was handed back leaves its first delivery missing.
+			t.listed -= min(t.listed, 1)
+		}
 		t.known[seq] = struct{}{}
 	}
 	t.count, t.top = max(t.count, count), max(t.top, seq)
+}
+
+// list notes that a look found the message at seq.
+func (t *tally) list(seq uint64) {
+	t.known[seq] = struct{}{}
+	t.listed++
 }
 
 // doubted notes a sign that a delivery was lost: a gap in the consumer's count, or a read
@@ -183,7 +195,7 @@ func (b standingMailbox) look(ctx context.Context, owed uint64) ([]returnedMail,
 		if _, known := p.tally.known[seq]; known || seq > info.Delivered.Stream {
 			continue
 		}
-		p.tally.known[seq] = struct{}{}
+		p.tally.list(seq)
 		// NAMED BY ITS PLACE, which is what the broker finds a hand-back by; the count
 		// only has to be one it has reached.
 		reply := fmt.Sprintf("$JS.ACK.%s.%s.1.%d.%d.%d.0", p.key.stream, p.key.consumer, seq,
@@ -192,7 +204,6 @@ func (b standingMailbox) look(ctx context.Context, owed uint64) ([]returnedMail,
 			patience: returnLate, never: true,
 			msg: b.mail(&record{Msg: &nats.Msg{Reply: reply}, answered: deliveredFor(p.window)})})
 	}
-	p.tally.listed += uint64(len(found))
 	left := lost - min(lost, uint64(len(found)))
 	switch {
 	case left > 0 && len(found) > 0:

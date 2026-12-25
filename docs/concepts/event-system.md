@@ -153,11 +153,12 @@ A link that carries the write alone at the floor or faster never fails it, the c
 
 **Mail lost on its way to a seat's node is found too.** The broker counts a message as given out before it writes it to the link, so when a link breaks at that moment, the message would wait out the ack window at a node that never saw it. The node notices by a gap in the broker's count of deliveries, or by a read that ended without the broker's answer. After the next read that is answered, it asks the mailbox's leader once how much was given out. Eight mailboxes ask at a time, and any other asks after its next read. A seat that lost nothing asks nothing.
 
-New mail is given out in the order of the stream, so what was lost lies behind the newest message that came before the sign. The node hands it back once a read more than two seconds later still finds no mail (`delivery_lost` in the log), which costs the message one delivery. Three losses wait out the ack window:
+New mail is given out in the order of the stream, so what was lost lies behind the newest message that came before the sign. The node hands it back once a read more than two seconds later still finds no mail (`delivery_lost` in the log), which costs the message one delivery. Four losses wait out the ack window:
 
 - **A message already given out when the seat moved.** It may be at the seat's former node, so the next one leaves it alone.
 - **A message given out again and lost then,** unless this node had handed it back. Once three looks found none of them, the log says how many messages of which mailbox are missing (`delivery_not_found`).
 - **A loss that leaves no sign:** the message is lost and the answer that ended its read arrives. The next message shows it.
+- **A loss after the mailbox's consumer was deleted and made again** while the seat's node was reading it. The broker's count starts over, so no loss shows until it has passed the old one.
 
 A topic with several readers has none of this, since the message may be at another of them.
 
