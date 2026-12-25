@@ -14,8 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one (TestAReanchorMeanwhileStopsOneUnderTheForceFlag|TestWhatAReplacedDatabaseHadReadIsAskedAbout|TestWhatLandsAfterASecondRestoreIsApplied|TestACopyWithATrimmedBeginningOpensItsOwnGeneration|TestAReanchorIsntDoneAgainOverATrim|TestTheJudgeSeesTheSameRowsLostAgain|TestAnEmptyDatabaseAfterATrimmedBeginningOpensItsOwnGeneration)'
-          - 'suite ./internal/statelog/... ./internal/coord/... ./internal/api ./cmd/crewlet'
+          - 'cases'
+          - 'seeds 9000000-9000300'
+          - 'seeds 7000000-7000200'
+          - 'brk z-own-generation-again'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 5095dcdd814244db2e081545797618e05b405142
+          ref: 9f454c9a0cfdc8519db93477a7ce2fddc9cc35b5
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

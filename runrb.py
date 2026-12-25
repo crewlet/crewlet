@@ -326,5 +326,6 @@ B('z-own-loss-earlier-only','internal/statelog/stoodin.go','err != nil || onLog 
 B('z-own-loss-though-held','internal/statelog/stoodin.go','err != nil || onLog {','err != nil || onLog && false {','./internal/chatlet ./internal/statelog','.'),
 B('z-earlier-place-dropped','internal/statelog/stoodin.go','case now.Generation > 0 && (SameRecord','case SameRecord(now.StreamCreatedAt, live) || now.Generation > 0 && (SameRecord','./internal/chatlet ./internal/statelog','.'),
 B('z-own-loss-engine','internal/engine/reanchor.go','running.log, in, stood)','running.log, in, coord.StoodIn{})','./internal/engine','TestANodesRowSays'),
+B('z-own-generation-again','internal/statelog/replaced.go','out || r.gen <= max(at, newest.rec.gen) {','out || r.gen < at || r.gen <= newest.rec.gen {','./internal/chatlet ./internal/statelog','.'),
 B('z-given-for-good','internal/chatlet/fleetcopies_test.go','delete(p.given, name) // back','_ = name // back','./internal/chatlet','TestTheJudge'),
 ]
