@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"time"
 
@@ -143,6 +144,16 @@ const (
 	sealTriedEvery = 5 * time.Second
 )
 
+// sealTryMost is how long one try's upload may run while the node waits for the bytes of a
+// box it evicted ([Coordinator.bytesDue]): a store that takes a box a little at a time neither
+// fails the try nor ends it. SIX MINUTES: the largest box took 270 s on a store taking 6 MB/s,
+// a quarter of the pace the docs assume. With no bytes due a slower one goes on to its end,
+// since it still saves the work.
+const sealTryMost = 6 * time.Minute
+
+// errSealOverran is why such a try is ended.
+var errSealOverran = fmt.Errorf("the upload was still running after %s, and the node needs the space", sealTryMost)
+
 // sealRestsFor is how long after a seal that met such an outage no box is evicted for the
 // budget alone: the launches and keeps in between would each try the store again. UNDER
 // [KeptWatchEvery], so the watch's next pass tries.
@@ -156,10 +167,12 @@ func (c *Coordinator) sealRests() bool {
 	return !c.kept.sealFailed.IsZero() && time.Since(c.kept.sealFailed) < sealRestsFor
 }
 
-// sealMet records how a try at a seal ended: failed for an outage, or not, which ends the one
-// before. It returns how long the node's seals have failed so, tries further apart than
-// [sealTriedFor] counted anew: the boxes of one short disk share that time.
-func (c *Coordinator) sealMet(outage bool) time.Duration {
+// sealMet records how a try at a seal, begun at tried, ended: failed for an outage, or not,
+// which ends the one before. It returns how long the node's seals have failed so, one begun more
+// than [sealTriedFor] after the last failure counted anew: the boxes of one short disk share
+// that time. FROM ITS BEGINNING: judged by its end, tries that each take longer than that to
+// fail would never add up, and a box that has to go would stay as long as the outage.
+func (c *Coordinator) sealMet(tried time.Time, outage bool) time.Duration {
 	c.kept.mu.Lock()
 	defer c.kept.mu.Unlock()
 	now := time.Now()
@@ -167,7 +180,7 @@ func (c *Coordinator) sealMet(outage bool) time.Duration {
 	case !outage:
 		c.kept.sealFailing, c.kept.sealFailed, c.kept.putOff = time.Time{}, time.Time{}, SealsPutOff{}
 		return 0
-	case c.kept.sealFailed.IsZero() || now.Sub(c.kept.sealFailed) > sealTriedFor:
+	case c.kept.sealFailed.IsZero() || tried.Sub(c.kept.sealFailed) > sealTriedFor:
 		c.kept.sealFailing = now
 	}
 	c.kept.sealFailed = now
@@ -264,6 +277,39 @@ func (c *Coordinator) mustGo(job *sealJob) bool {
 	evicted, pressed := job.evicted, job.pressed
 	c.kept.mu.Unlock()
 	return evicted && (pressed || c.diskShort())
+}
+
+// bytesDue reports whether the node waits for the bytes of a box it evicted, job's or, nil, any
+// one's: past a budget somebody set, or with its box disk short.
+func (c *Coordinator) bytesDue(job *sealJob) bool {
+	short := c.diskShort()
+	c.kept.mu.Lock()
+	defer c.kept.mu.Unlock()
+	for _, j := range c.kept.sealing {
+		if (job == nil || j == job) && j.evicted &&
+			(short || j.pressed || j.manager.KeptBoxesOutageMaxBytes() < math.MaxInt64) {
+			return true
+		}
+	}
+	return false
+}
+
+// endOverlong ends the upload running under ctx once it has run for [sealTryMost] and bytes are
+// due, those of a box waiting behind it among them, until ctx ends.
+func (c *Coordinator) endOverlong(ctx context.Context, end context.CancelCauseFunc) {
+	for wait := sealTryMost; ; wait = sealTriedEvery {
+		look := time.NewTimer(wait)
+		select {
+		case <-look.C:
+		case <-ctx.Done():
+			look.Stop()
+			return
+		}
+		if c.bytesDue(nil) {
+			end(errSealOverran)
+			return
+		}
+	}
 }
 
 // diskShort reports whether a box disk of the node's has less than
@@ -402,16 +448,20 @@ func (c *Coordinator) putOffSeals(ctx context.Context, job *sealJob, out sealOut
 
 // sealBox is [Coordinator.sealKept]'s seal. ONE THAT MEETS AN OUTAGE DELETES NO WORK: the box
 // is left kept, its error said, and so past a budget nobody set. Only one that has to go
-// ([Coordinator.mustGo]) is tried again for [sealTriedFor] and then evicted.
+// ([Coordinator.mustGo]) is tried again for [sealTriedFor] and then evicted, at once where its
+// upload overran ([sealTryMost]): another would too.
 func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) sealOutcome {
 	for {
+		tried := time.Now()
 		out := c.trySeal(ctx, job)
 		outage := out.left && out.err != nil
 		if ctx.Err() != nil {
 			return out // CUT, which says nothing of what it asked
 		}
-		failing := c.sealMet(outage)
+		failing := c.sealMet(tried, outage)
 		switch {
+		case errors.Is(out.err, errSealOverran) && c.bytesDue(job):
+			return sealOutcome{loss: executorkeep.BoxEvicted, err: out.err}
 		case !outage, !c.mustGo(job):
 			return out
 		case failing >= sealTriedFor:
@@ -466,18 +516,27 @@ func (c *Coordinator) trySeal(ctx context.Context, job *sealJob) sealOutcome {
 	if err != nil {
 		return evicted(err)
 	}
+	upload, end := context.WithCancelCause(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		c.endOverlong(upload, end)
+	}()
 	pr, pw := io.Pipe()
 	var home SealedHome
 	var sealErr error
 	made := make(chan struct{})
 	go func() {
 		defer close(made)
-		home, sealErr = sealer.SealBox(ctx, r.Box, pw)
+		home, sealErr = sealer.SealBox(upload, r.Box, pw)
 		_ = pw.CloseWithError(sealErr)
 	}()
-	obj, err := c.kept.archives.Put(ctx, r.Handle, r.Turn, pr)
+	obj, err := c.kept.archives.Put(upload, r.Handle, r.Turn, pr)
 	_ = pr.CloseWithError(errUploadEnded)
 	<-made
+	overran := errors.Is(context.Cause(upload), errSealOverran)
+	end(nil)
+	<-watched
 	release()
 	wanted, unread := true, error(nil)
 	if err == nil {
@@ -486,6 +545,8 @@ func (c *Coordinator) trySeal(ctx context.Context, job *sealJob) sealOutcome {
 	switch {
 	case errors.Is(err, ErrBoxArchiveTooLarge):
 		return sealOutcome{loss: executorkeep.BoxTooLarge, err: err}
+	case err != nil && overran:
+		return unanswered("its home could not be stored", errSealOverran)
 	case err != nil && sealErr != nil && !errors.Is(sealErr, errUploadEnded) && !errors.Is(sealErr, io.ErrClosedPipe):
 		return evicted(fmt.Errorf("its home could not be read: %w", sealErr)) // ITS OWN FAULT, met by every try
 	case err != nil:

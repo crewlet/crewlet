@@ -28,9 +28,11 @@ type sealedLog struct {
 	tooLarge bool
 	// unread fails [sealedLog.Sealing], and putErr each object's upload.
 	unread, putErr error
-	objects        map[string][]byte
-	rows           map[string]executorkeep.BoxArchiveRow
-	released       []string
+	// uploads, where set, is how long each object's upload runs before it ends.
+	uploads  time.Duration
+	objects  map[string][]byte
+	rows     map[string]executorkeep.BoxArchiveRow
+	released []string
 	// unbegun is the turns the log does not hold yet, which take no box.
 	unbegun map[string]bool
 	// readErr, takeErr, returnErr, releaseErr and openErr fail that call, and breaksOff each
@@ -55,11 +57,23 @@ func (l *sealedLog) Sealing(context.Context) (int64, string, error) {
 	return 12 << 30, l.off, nil
 }
 
-func (l *sealedLog) Put(_ context.Context, _, _ string, archive io.ReadCloser) (objstore.Object, error) {
+func (l *sealedLog) Put(ctx context.Context, _, _ string, archive io.ReadCloser) (objstore.Object, error) {
 	defer func() { _ = archive.Close() }()
 	body, err := io.ReadAll(archive)
 	if err != nil {
 		return objstore.Object{}, err
+	}
+	l.mu.Lock()
+	uploads := l.uploads
+	l.mu.Unlock()
+	if uploads > 0 {
+		ran := time.NewTimer(uploads)
+		defer ran.Stop()
+		select {
+		case <-ran.C:
+		case <-ctx.Done():
+			return objstore.Object{}, ctx.Err()
+		}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -924,6 +938,131 @@ func TestAShortDiskDoesNotWaitAnOutageOut(t *testing.T) {
 			})
 		})
 	}
+}
+
+// AN UPLOAD'S OWN LENGTH KEEPS NO BOX PAST A LIMIT, a budget somebody set or the disk's: one
+// that takes minutes to fail has its box tried again and then deleted, as one that fails at
+// once, and one that neither fails nor ends in six minutes is ended there, its box deleted.
+//
+// Mutations, each red: count the tries from the end of each; delete a box at its first slow
+// failure; let an upload run as long as it likes.
+func TestAnUploadsOwnLengthKeepsNoBoxPastALimit(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		uploads time.Duration
+		fails   error
+		// first and last are when the first box went, and the second.
+		first, last time.Duration
+	}{
+		"each fails after three minutes": {uploads: 3 * time.Minute, fails: errors.New("no answer"),
+			first: 6 * time.Minute, last: 9 * time.Minute},
+		"each only crawls": {uploads: 10 * time.Hour, first: sealTryMost, last: 2 * sealTryMost},
+	} {
+		for limit, short := range map[string]bool{"a budget somebody set": false, "a short disk": true} {
+			t.Run(name+", "+limit, func(t *testing.T) {
+				t.Parallel()
+				inBubble(t, func(t *testing.T) {
+					rig, logbook, provider, _, _, m, sealed := sealingNode(t, 32<<30)
+					c := rig.coordinator
+					first := askedBox(t, rig, m, logbook, "t2", "b1")
+					rig.now = rig.now.Add(time.Minute)
+					second := askedBox(t, rig, m, logbook, "u2", "c1")
+					sealed.set(func(l *sealedLog) { l.uploads, l.putErr = tc.uploads, tc.fails })
+					if short {
+						provider.free = keptFreeFloor - 1
+					} else {
+						c.mgr().keptOutageBytes = new(c.keptBudget())
+					}
+					// THE NODE'S SEALER AND WATCH, a pass at each kick, for an hour at most.
+					ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+					defer cancel()
+					went := map[string]time.Duration{}
+					began := time.Now()
+					for len(went) < 2 && ctx.Err() == nil {
+						c.roomFor(ctx, c.mgr(), c.diskKeeperOf(Direct), c.keptBudget())
+						for job, sealCtx := c.nextSeal(ctx); job != nil; job, sealCtx = c.nextSeal(ctx) {
+							c.sealKept(ctx, sealCtx, job)
+							for _, box := range []KeptBox{first, second} {
+								if _, gone := went[box.Turn]; !gone && slices.Contains(provider.KilledIDs(), box.Box) {
+									went[box.Turn] = time.Since(began)
+								}
+							}
+						}
+						select {
+						case <-c.kept.kick:
+						case <-time.After(KeptWatchEvery):
+						}
+					}
+					for turn, want := range map[string]time.Duration{"t2": tc.first, "u2": tc.last} {
+						if at, gone := went[turn]; !gone || at < want || at > want+3*sealTriedEvery {
+							t.Errorf("%s's box went after %v (%v), want about %v", turn, at, gone, want)
+						}
+					}
+				})
+			})
+		}
+	}
+}
+
+// A SLOW UPLOAD IS ENDED ONLY FOR BYTES THE NODE WAITS FOR: with none due it runs to its end,
+// however long, since it still saves the work, and is ended once the disk runs short. A box
+// only asked for is ended for one waiting behind it, and stays kept, its asker told later.
+//
+// Mutations, each red: end every upload at six minutes; look once only; leave the asked one
+// running; delete it.
+func TestASlowUploadIsEndedOnlyForBytesTheNodeWaitsFor(t *testing.T) {
+	t.Parallel()
+	for name, shortAfter := range map[string]time.Duration{"room throughout": 0, "the disk runs short": 20 * time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, provider, _, _, m, sealed := sealingNode(t, 32<<30)
+				c := rig.coordinator
+				kept := askedBox(t, rig, m, logbook, "t2", "b1")
+				const uploads = time.Hour
+				sealed.set(func(l *sealedLog) { l.uploads = uploads })
+				if shortAfter > 0 {
+					defer time.AfterFunc(shortAfter, func() {
+						provider.keepingProvider.mu.Lock()
+						defer provider.keepingProvider.mu.Unlock()
+						provider.free = keptFreeFloor - 1
+					}).Stop()
+				}
+				began := time.Now()
+				c.evictKept(t.Context(), c.mgr(), c.keeperOf(Direct), kept, false)
+				sealNext(t, c, kept.Box)
+				_, named := sealed.row("t2")
+				if ran, want := time.Since(began), cmp.Or(shortAfter, uploads); ran < want || ran > want+sealTriedEvery {
+					t.Errorf("the upload ran %v, want %v", ran, want)
+				}
+				if named != (shortAfter == 0) || !slices.Contains(provider.KilledIDs(), kept.Box) {
+					t.Errorf("the box was sealed: %v, want %v, and its space free", named, shortAfter == 0)
+				}
+			})
+		})
+	}
+	t.Run("a box asked for, one waiting behind it", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			rig, logbook, provider, _, _, m, sealed := sealingNode(t, 32<<30)
+			c := rig.coordinator
+			c.mgr().keptOutageBytes = new(c.keptBudget())
+			asked := askedBox(t, rig, m, logbook, "t2", "b1")
+			behind := askedBox(t, rig, m, logbook, "u2", "c1")
+			sealed.set(func(l *sealedLog) { l.uploads = 10 * time.Hour })
+			began := time.Now()
+			reply := asking(t.Context(), t, c, askOf(asked, nil))
+			c.evictKept(t.Context(), c.mgr(), c.keeperOf(Direct), behind, false)
+			sealNext(t, c, asked.Box)
+			if ran := time.Since(began); ran != sealTryMost {
+				t.Errorf("the asked box's upload ran %v before one that has to go, want %v", ran, sealTryMost)
+			}
+			if got := <-reply; got.Code != BoxArchiveLater || slices.Contains(provider.KilledIDs(), asked.Box) {
+				t.Errorf("answered %+v, the box deleted: %v; want %s, the box kept", got,
+					slices.Contains(provider.KilledIDs(), asked.Box), BoxArchiveLater)
+			}
+		})
+	})
 }
 
 // A SEALED BOX THAT CANNOT BE RESTORED IS RELEASED, its next turn in a new box

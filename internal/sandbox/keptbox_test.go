@@ -308,7 +308,11 @@ func (p *keepingProvider) HoldsBox(id string) bool {
 	return p.Box(id) != nil && !gone
 }
 
-func (p *keepingProvider) FreeBytes() (int64, error) { return p.free, nil }
+func (p *keepingProvider) FreeBytes() (int64, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.free, nil
+}
 
 func (p *keepingProvider) BoxBytes(_ context.Context, id string) (int64, error) {
 	if p.Box(id) == nil {
