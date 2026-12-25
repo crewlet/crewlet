@@ -128,8 +128,9 @@ const PassesRoomWait = PassesMailWait
 
 // passesAt is what a relaunch's frame found of passes it collects with no
 // verdict on the row ([Coordinator.framePasses]): past their bound, and past
-// the time to end them and the host grace after it (giveUp). frame says a frame
-// asks, whose read no drain cuts ([drainCuts]).
+// the time to end them and the host grace after it (giveUp), an outer bound that no
+// word of the host moves. frame says a frame asks, whose read no drain cuts
+// ([drainCuts]).
 type passesAt struct{ frame, pastBound, giveUp bool }
 
 // collectPasses is the collection at OVER of the passes of run's job: the box
