@@ -3018,7 +3018,7 @@ includes the credentials refusal that precedes a
 #### A broker that declares itself dead
 
 nats-server has a **fatal** severity for failures it cannot go on from:
-JetStream refusing its store directory, a listener that cannot bind, an
+JetStream refusing a directory of its store, a listener that cannot bind, an
 advertise address it cannot read. A standalone server exits the process; the
 embedded one does not (the engine owns the process), so the engine does the
 same thing:
@@ -3028,7 +3028,7 @@ same thing:
 
   ```
   engine: stream: start embedded nats: embedded nats server could not start:
-  nats-server: Can't start JetStream: storage directory is not a directory
+  nats-server: Can't start JetStream: could not create storage streams directory - …
   ```
 
   A clustered member is told its route port was taken only when a bind failed on
