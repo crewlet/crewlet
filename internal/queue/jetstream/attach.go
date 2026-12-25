@@ -983,6 +983,8 @@ const (
 	readLaneBetween drainRead = "lane between partitions"
 	// readTail is the topic's read that ends a drain's collection.
 	readTail drainRead = "tail"
+	// readLate is a drain's last look for one of a failed batch ([attachment.gather]).
+	readLate drainRead = "late"
 )
 
 // readNow takes what box holds now, up to n, and hands each to take: one read

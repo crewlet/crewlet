@@ -195,8 +195,12 @@ func TestAKeysWaitIsItsOwn(t *testing.T) {
 // Anything it does not script panics on the nil embedded interface.
 type clockedBox struct {
 	mailbox
+	t    *testing.T
 	name string
 	out  []dueAgain
+	// stall is when the process stops for [returnLate]: a read standing then ends as it
+	// goes on, with what it had.
+	stall time.Time
 }
 
 type dueAgain struct {
@@ -205,6 +209,9 @@ type dueAgain struct {
 }
 
 func (b *clockedBox) take(ctx context.Context, n int, wait time.Duration) (got []mail, answered bool, err error) {
+	if n < 1 {
+		b.t.Errorf("the %s was asked for %d messages", b.name, n)
+	}
 	for end := time.Now().Add(wait); ; {
 		b.out = slices.DeleteFunc(b.out, func(o dueAgain) bool {
 			due := len(got) < n && !o.at.After(time.Now()) //fixedwait:measure the broker played here hands out by the bubble's clock
@@ -219,6 +226,9 @@ func (b *clockedBox) take(ctx context.Context, n int, wait time.Duration) (got [
 		}
 		for _, o := range b.out {
 			left = min(left, time.Until(o.at)) //fixedwait:measure the broker played here hands out by the bubble's clock
+		}
+		if stops := time.Until(b.stall); stops > 0 && stops <= left { //fixedwait:measure the broker played here hands out by the bubble's clock
+			return got, true, sleep(ctx, stops+returnLate)
 		}
 		if err := sleep(ctx, left); err != nil {
 			return got, false, err
@@ -237,10 +247,11 @@ func (*clockedBox) neverArrived(context.Context, uint64) ([]returnedMail, error)
 
 // failedTogether is a seat's attachment that handed three messages back on one wait, and
 // when that ends. The broker hands each out again at at past it, or never where at has
-// none, the person's from the lane, and extra ahead of them.
-func failedTogether(t *testing.T, at map[string]time.Duration, extra ...mail) (*attachment, time.Time) {
+// none, the person's from the lane, and a new one ahead of them. The process stalls at
+// stall past it, where that is not zero.
+func failedTogether(t *testing.T, at map[string]time.Duration, stall time.Duration) (*attachment, time.Time) {
 	t.Helper()
-	inbox, lane := &clockedBox{name: "inbox"}, &clockedBox{name: "lane"}
+	inbox, lane := &clockedBox{t: t, name: "inbox"}, &clockedBox{t: t, name: "lane"}
 	a := spacingAttachment(t, inbox)
 	a.lane = lane
 	given := func(label string, seq uint64, nth uint64) *answeredMsg {
@@ -263,8 +274,11 @@ func failedTogether(t *testing.T, at map[string]time.Duration, extra ...mail) (*
 	a.nakPartition(t.Context(), "one", items, false)
 	a.sendSpaced()
 	due := a.waits["one"].due
-	for _, msg := range extra {
-		inbox.out = append(inbox.out, dueAgain{due, msg})
+	if stall > 0 {
+		inbox.stall, lane.stall = due.Add(stall), due.Add(stall)
+	}
+	if after, comes := at["new"]; comes {
+		inbox.out = append(inbox.out, dueAgain{due.Add(after), conversationMsg(t, "new", "one", 9, 9, false)})
 	}
 	for i, label := range labels {
 		after, comes := at[label]
@@ -282,11 +296,13 @@ func failedTogether(t *testing.T, at map[string]time.Duration, extra ...mail) (*
 
 // A DRAIN WAITS FOR THE MESSAGES ITS NODE HANDED BACK TOGETHER, as long as one is still
 // out and no longer: not past the bound, which runs from the moment they were due, not for
-// what it has no room for or another wait holds, and not once it may start no turn.
+// what it has no room for or another wait holds, and not once it may start no turn. The
+// bound over, it takes what is there by then, however long the process stood still.
 //
 // Mutations, each red: wait for none; look at the first message alone; read the inbox
 // alone; run the bound from the drain's start; pass the cap by; wait for every hand-back;
-// read on with the gate shut, or with the loop told to end.
+// read on with the gate shut, or with the loop told to end; leave out the last look, or
+// look for as many as are missing.
 func TestADrainWaitsForWhatItsNodeHandedBackTogether(t *testing.T) {
 	t.Parallel()
 	const ms = time.Millisecond
@@ -296,11 +312,11 @@ func TestADrainWaitsForWhatItsNodeHandedBackTogether(t *testing.T) {
 	never := map[string]time.Duration{"first": 0, "second": 0}
 	for name, tc := range map[string]struct {
 		at        map[string]time.Duration
-		newcomer  bool          // a new message is handed out ahead of them
 		other     bool          // another key's message is out on a wait of its own
 		own       bool          // a message of theirs is out on a longer wait of its own
 		room      int           // the drain's cap, where not the default
 		begins    time.Duration // the drain, past the moment they were due
+		stall     time.Duration // the process stands still from here on, for the bound's length
 		meanwhile func(a *attachment, endLoop func())
 		want      int
 		took      time.Duration
@@ -309,14 +325,23 @@ func TestADrainWaitsForWhatItsNodeHandedBackTogether(t *testing.T) {
 		"one late on the inbox":           {at: at(0, 300*ms, 0), want: 3, took: 300 * ms},
 		"one late on the lane":            {at: at(0, 0, 300*ms), want: 3, took: 300 * ms},
 		"each later than the last":        {at: at(0, 120*ms, 700*ms), want: 3, took: 700 * ms},
-		"a new message came first":        {at: at(0, 0, 300*ms), newcomer: true, want: 4, took: 300 * ms},
+		"a new message came first":        {at: map[string]time.Duration{"new": 0, "first": 0, "second": 0, "person": 300 * ms}, want: 4, took: 300 * ms},
 		"one never comes":                 {at: never, want: 2, took: returnLate},
 		"a drain that began late":         {at: never, begins: 1500 * ms, want: 2, took: returnLate - 1500*ms},
 		"a drain that began past it":      {at: never, begins: returnLate, want: 2},
+		"past it with no room":            {at: never, begins: returnLate, room: 2, want: 2},
+		"one came in a stall":             {at: at(0, 1930*ms, 0), stall: 1910 * ms, want: 3, took: 1910*ms + returnLate},
+		"one came to the lane in a stall": {at: at(0, 0, 1930*ms), stall: 1910 * ms, want: 3, took: 1910*ms + returnLate},
+		"a new one came ahead in a stall": {at: map[string]time.Duration{"first": 0, "person": 0, "new": 1920 * ms, "second": 1930 * ms},
+			stall: 1910 * ms, want: 4, took: 1910*ms + returnLate},
+		"a hold lands in a stall": {at: at(0, 130*ms, 0), stall: 105 * ms, want: 2, took: 105*ms + returnLate,
+			meanwhile: func(a *attachment, _ func()) { a.paused.Store(true) }},
+		"the loop is told to end in one": {at: at(0, 130*ms, 0), stall: 105 * ms, want: 2, took: 105*ms + returnLate,
+			meanwhile: func(_ *attachment, endLoop func()) { endLoop() }},
 		"no room for the late one":        {at: at(0, 0, 300*ms), room: 2, want: 2},
 		"another key's is still out":      {at: at(0, 0, 0), other: true, want: 3},
 		"one on its own wait is out":      {at: at(0, 0, 0), own: true, want: 3},
-		"a hold lands":                    {at: never, meanwhile: func(a *attachment, _ func()) { a.setPaused(true) }, want: 2, took: 150 * ms},
+		"a hold lands":                    {at: never, meanwhile: func(a *attachment, _ func()) { a.paused.Store(true) }, want: 2, took: 150 * ms},
 		"the node stops reading the seat": {at: never, meanwhile: func(a *attachment, _ func()) { a.quiesced.Store(true) }, want: 2, took: 150 * ms},
 		"the seat is let go":              {at: never, meanwhile: func(a *attachment, _ func()) { a.detached.Store(true) }, want: 2, took: 150 * ms},
 		"the loop is told to end":         {at: never, meanwhile: func(_ *attachment, endLoop func()) { endLoop() }, want: 2, took: 150 * ms},
@@ -324,11 +349,7 @@ func TestADrainWaitsForWhatItsNodeHandedBackTogether(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				var extra []mail
-				if tc.newcomer {
-					extra = append(extra, conversationMsg(t, "new", "one", 9, 9, false))
-				}
-				a, due := failedTogether(t, tc.at, extra...)
+				a, due := failedTogether(t, tc.at, tc.stall)
 				onInbox := func(label, conv string, seq uint64) delivery {
 					msg := conversationMsg(t, label, conv, seq, int(seq), false)
 					msg.md.Consumer = "inbox"
@@ -374,7 +395,7 @@ func TestAMessageThatNeverComesIsWaitedForOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const second = returnLate + 500*time.Millisecond
-		a, due := failedTogether(t, map[string]time.Duration{"first": 0, "second": second})
+		a, due := failedTogether(t, map[string]time.Duration{"first": 0, "second": second}, 0)
 		for i, ends := range []time.Duration{returnLate, second} {
 			held := a.drain(t.Context(), queue.DefaultBatchOptions())
 			for len(held) == 0 { // an idle poll
@@ -388,6 +409,81 @@ func TestAMessageThatNeverComesIsWaitedForOnce(t *testing.T) {
 	})
 }
 
+// A LAST LOOK THE BROKER DOES NOT ANSWER ENDS THE DRAIN AS ITS OTHER READS DO, since it
+// may have stood for a third of the ack window: what is held waits for the next, unspent.
+// One it refuses costs nothing, and the turn goes ahead with what there is.
+//
+// Mutations: go ahead after an unanswered one; end the drain on a refusal.
+func TestALastLookTheBrokerDoesNotAnswerKeepsTheMail(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		err        error
+		held, kept int
+	}{
+		"not answered": {err: errUnanswered, kept: 2},
+		"refused":      {err: errors.New("refused"), held: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				a, _ := failedTogether(t, map[string]time.Duration{"first": 0, "second": 0}, 0)
+				a.q.cfg.readFault = func(read drainRead) error {
+					if read == readLate {
+						return tc.err
+					}
+					return nil
+				}
+				held := a.drain(t.Context(), queue.DefaultBatchOptions())
+				for len(held)+len(a.readmitted) == 0 { // an idle poll
+					held = a.drain(t.Context(), queue.DefaultBatchOptions())
+				}
+				if len(held) != tc.held || len(a.readmitted) != tc.kept {
+					t.Errorf("the drain held %d messages and kept %d for the next, want %d and %d",
+						len(held), len(a.readmitted), tc.held, tc.kept)
+				}
+			})
+		})
+	}
+}
+
+// THE LAST LOOK READS THE GATE BEFORE EACH BOX, as every read of a drain does: what lands
+// during the inbox's leaves the lane unread.
+//
+// Mutations: look at the lane with the gate shut, or with the loop told to end.
+func TestALastLookStopsAtAShutGate(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		during func(a *attachment, endLoop func())
+		looks  int
+	}{
+		"nothing lands":           {during: func(*attachment, func()) {}, looks: 2},
+		"a hold lands":            {during: func(a *attachment, _ func()) { a.paused.Store(true) }, looks: 1},
+		"the loop is told to end": {during: func(_ *attachment, endLoop func()) { endLoop() }, looks: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				a, due := failedTogether(t, map[string]time.Duration{"first": 0}, 0)
+				ctx, endLoop := context.WithCancel(t.Context())
+				defer endLoop()
+				looks := 0
+				a.q.cfg.readFault = func(read drainRead) error {
+					if read == readLate {
+						looks++
+						tc.during(a, endLoop)
+					}
+					return nil
+				}
+				time.Sleep(time.Until(due))
+				held := a.drain(ctx, queue.DefaultBatchOptions())
+				if len(held) != 1 || looks != tc.looks {
+					t.Errorf("the drain held %d messages after %d last looks, want 1 after %d", len(held), looks, tc.looks)
+				}
+			})
+		})
+	}
+}
+
 // A FAILED BATCH IS ONE TURN AGAIN HOWEVER LATE THE BROKER HANDS OUT ONE OF IT. The case
 // holds one up as a slow broker does: it sets the message's return off again for later,
 // before it is due.
@@ -396,7 +492,7 @@ func TestAMessageThatNeverComesIsWaitedForOnce(t *testing.T) {
 // a turn of its own.
 func TestAFailedBatchIsOneTurnThoughOneComesLate(t *testing.T) {
 	t.Parallel()
-	const spacing, late, held = 2 * time.Second, 500 * time.Millisecond, 2
+	const spacing, late, held = 2 * time.Second, 200 * time.Millisecond, 2
 	q := newQueueWith(t, testTimings(Config{AckWait: time.Minute, NakDelay: spacing, NakCeiling: spacing}))
 	mail := seatMailOn(t, q)
 	for n := range 3 {

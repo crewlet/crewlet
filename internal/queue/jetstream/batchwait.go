@@ -2,6 +2,7 @@ package jetstream
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -122,34 +123,52 @@ func (a *attachment) waitOf(key string, n uint64, draw func(uint64) time.Duratio
 //
 // EACH READ STANDS FOR gatherReturns AT MOST, then the gate is read again: ended early it
 // would stay at the broker and take mail for nobody.
-func (a *attachment) gather(ctx context.Context, held func() []delivery, maxBatch int, collect func(mail)) {
+func (a *attachment) gather(ctx context.Context, held func() []delivery, maxBatch int, collect func(mail)) error {
 	if a.lane == nil {
-		return
+		return nil
 	}
+	boxes := []mailbox{a.cons, a.lane}
+	shut := func() bool { return ctx.Err() != nil || a.blocked() }
 	for reading := true; reading; {
 		reading = false
-		for _, box := range []mailbox{a.cons, a.lane} {
-			if ctx.Err() != nil || a.blocked() {
-				return
+		for _, box := range boxes {
+			if shut() {
+				return nil
 			}
 			batch := held()
-			n, left := a.missing(batch, box.consumer(), time.Now())
+			n, _, left := a.missing(batch, box.consumer(), time.Now())
 			if n = min(n, maxBatch-len(batch)); n <= 0 {
 				continue
 			}
 			reading = true
 			wait := min(left, gatherReturns)
 			//nolint:contextcheck // a fetch runs on the attachment's fetch scope, never the loop's: see [attachment.fetching]
-			if _, err := a.readFrom(box, n, wait, collect); err != nil && sleep(ctx, wait) != nil {
-				return
+			if _, err := a.readFrom(box, n, wait, collect); err != nil {
+				_ = sleep(ctx, wait) // ended early or not, the gate is read next
 			}
 		}
 	}
+	// AND WHAT IS THERE BY NOW, where one is still missing: a process that stalled in a
+	// read wakes past the bound with the message long out. The room there is, not the
+	// number missing, which newer mail ahead of it would use up.
+	for _, box := range boxes {
+		if shut() {
+			return nil
+		}
+		batch := held()
+		_, late, _ := a.missing(batch, box.consumer(), time.Now())
+		if room := maxBatch - len(batch); late > 0 && room > 0 {
+			if err := a.readNow(readLate, box, room, collect); errors.Is(err, errUnanswered) {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // missing is how many messages handed back on a wait one of batch was on have not come
-// from consumer again, and how long from now the longest of them is waited for.
-func (a *attachment) missing(batch []delivery, consumer string, now time.Time) (n int, left time.Duration) {
+// from consumer again: n that are still waited for, left at the longest, and late past it.
+func (a *attachment) missing(batch []delivery, consumer string, now time.Time) (n, late int, left time.Duration) {
 	a.spacedMu.Lock()
 	defer a.spacedMu.Unlock()
 	for _, r := range a.returned {
@@ -159,9 +178,11 @@ func (a *attachment) missing(batch []delivery, consumer string, now time.Time) (
 		}
 		if until := r.wait.due.Add(returnLate).Sub(now); until > 0 {
 			n, left = n+1, max(left, until)
+		} else {
+			late++
 		}
 	}
-	return n, left
+	return n, late, left
 }
 
 // delayOf is how long r waits from now, as it is sent; under spacedMu. A wait

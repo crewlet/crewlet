@@ -205,7 +205,11 @@ func (a *attachment) drain(ctx context.Context, opts *queue.BatchOptions) []deli
 			}
 		}
 	}
-	a.gather(ctx, func() []delivery { return batch }, maxBatch, collect)
+	if err := a.gather(ctx, func() []delivery { return batch }, maxBatch, collect); err != nil {
+		a.logTailFetchErr(ctx, err)
+		a.keepPastFailedRead(batch)
+		return nil
+	}
 	a.sendSpaced()
 	return append(batch, a.behindUnlessHead(batch, maxBatch-len(batch))...)
 }
@@ -217,7 +221,7 @@ func (a *attachment) logTailFetchErr(ctx context.Context, err error) {
 		return
 	}
 	a.log.Warn("fetch_failed", "error", err.Error(),
-		"detail", "the broker did not answer the drain's read of the topic within a third "+
+		"detail", "the broker did not answer a drain's last read of its mail within a third "+
 			"of the ack window; the drain ends, and what it held waits, unspent, for the "+
 			"next, which reads the lane first")
 }
