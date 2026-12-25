@@ -1277,7 +1277,10 @@ In both, the way that loses nothing comes first: if you still have the database 
 
 What an **evicted** node wrote in a skipped generation is void without a question, since the eviction gave it up. The answer says how many such records there were.
 
-A record can also land while the verb runs, from a node that hadn't read of the reanchor yet. The verb counts again once its own record is on the log. If it finds one, it stops there, with nothing else committed, and names it.
+A record can also land while the verb runs, from a node that hadn't read of the reanchor yet. The verb counts again once its own record is on the log. If it finds one, it commits nothing else and names it. **From then on no node serves that log**: the others stop at the verb's record too, the one that wrote the late record among them. So decide at once:
+
+- To give the late records up, re-run with `-discard`.
+- To keep them, evict this node on a node that holds them, and re-anchor the log there. Then stop this node, move its replicated database and the `-wal` beside it aside, start it so that it adopts from that one, and readmit it.
 
 If one of those records can't be read, the verb refuses with `-discard` as well: it doesn't give up what it can't name. For a record signed under a key this node doesn't hold, it names the record and the key: add that key to the node's `secrets.keys`, restart it and re-run.
 

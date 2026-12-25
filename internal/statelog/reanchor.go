@@ -1447,14 +1447,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 					"committed. %s", d.Domain.Name(), gen, opened, WalkRemedy(walkErr, true))
 			}
 			if unheld != nil && !guard.Discard {
-				return ReanchorPlan{}, refuseReanchor("%s's generation %d is open at "+
-					"sequence %d, and records this node's rows don't hold landed "+
-					"below it after the log was read. The newest is %s. Nothing "+
-					"else is committed. Re-run with the discard flag to finish "+
-					"re-anchoring and apply them on no node; or keep them by "+
-					"replacing this node's rows with a peer's, and evict this node "+
-					"(crewlet retention evict), which abandons the generation it "+
-					"opened", d.Domain.Name(), gen, opened, *unheld)
+				return ReanchorPlan{}, landedMeanwhile(d, gen, opened, "this node's rows don't hold", *unheld)
 			}
 			plan.Discarded = unheld
 		}
@@ -1489,7 +1482,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 				"else is committed. %s", d.Domain.Name(), gen, opened, WalkRemedy(walkErr, true))
 		}
 		if voided != nil && !guard.Discard {
-			return ReanchorPlan{}, voidedMeanwhile(d.Domain, gen, opened, *voided)
+			return ReanchorPlan{}, landedMeanwhile(d, gen, opened, "it makes void", *voided)
 		}
 		if voided != nil {
 			plan.Discarded = voided
@@ -1504,7 +1497,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 				"else is committed. %s", d.Domain.Name(), gen, opened, WalkRemedy(walkErr, true))
 		}
 		if skipped.Newest != nil && !guard.Discard {
-			return ReanchorPlan{}, voidedMeanwhile(d.Domain, gen, opened, *skipped.Newest)
+			return ReanchorPlan{}, landedMeanwhile(d, gen, opened, "it makes void", *skipped.Newest)
 		}
 		if skipped.Newest != nil {
 			plan.Discarded = skipped.Newest
@@ -1638,14 +1631,19 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	return plan, nil
 }
 
-// voidedMeanwhile refuses a reanchor whose generation gen is open at opened, over newest, the
-// newest of the records that landed below that one since the log was read and that it makes void.
-func voidedMeanwhile(d Domain, gen uint32, opened uint64, newest TailRecord) error {
-	return refuseReanchor("%s's generation %d is open at sequence %d, and records it makes void landed below it "+
-		"after the log was read. The newest is %s. Nothing else is committed. Keep them by replacing this node's "+
-		"rows with those of a node in that record's generation, and evict this node (crewlet retention evict), "+
-		"which abandons the generation it opened. Or re-run with the discard flag to finish re-anchoring and "+
-		"apply them on no node", d.Name(), gen, opened, newest)
+// landedMeanwhile refuses a reanchor whose generation gen is open at opened, over newest, the
+// newest of the records that landed below that one since the log was read, which are as which says.
+//
+// THE OPEN RECORD STOPS THE OTHERS, whatever this node commits: whoever wrote those records stops
+// at it too, so a log that was served until then is served by nobody.
+func landedMeanwhile(d ReanchorDeps, gen uint32, opened uint64, which string, newest TailRecord) error {
+	return refuseReanchor("%s's generation %d is open at sequence %d, and records %s landed below it after the "+
+		"log was read. The newest is %s. This node committed nothing else, but every other node stops at that "+
+		"generation's record, so NO NODE SERVES THIS LOG until you do one of two things. To keep those records, go to a "+
+		"node that holds them: evict this one there (crewlet retention evict %s -confirm %s), which abandons the "+
+		"generation it opened, and re-anchor the log there. Then replace this node's rows with that node's and "+
+		"readmit it. Or re-run here with the discard flag, which finishes re-anchoring and applies them on no node",
+		d.Domain.Name(), gen, opened, which, newest, d.NodeID, d.NodeID)
 }
 
 // discardedSeq is the sequence of the newest record a plan discards, and 0 when

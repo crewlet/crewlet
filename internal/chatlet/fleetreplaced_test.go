@@ -211,6 +211,51 @@ func TestARecordWrittenWhileANodeReanchorsIsAskedAbout(t *testing.T) {
 	a.runs()
 }
 
+// THE RECORD THAT ASKS HAS STOPPED WHOEVER WROTE THOSE RECORDS, so nobody serves the log until
+// an operator decides, and the way to keep them ends with both nodes up and every room on both.
+//
+// Mutation: leave out the other node's reanchor.
+func TestWhatLandedWhileANodeReanchorsIsKeptFromTheOtherNode(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	b.lostTo(2)
+	b.opensRoom(3)
+	b.sync()
+	stale := w.register["c"]
+	c.adopts(b)
+	c.sync()
+	w.say("  b IS GONE FOR GOOD, and c's row is from before it took b's")
+	w.nodes = []*fleetNode{a, c}
+	a.takes("b", false)
+	w.register["c"] = stale
+	var late string
+	w.log.before = func() {
+		late = c.opensRoom(9)
+		c.sync()
+	}
+	a.staysOutUnasked("NO NODE SERVES THIS LOG", "evict a -confirm a", "re-anchor the log there", "readmit it")
+	c.sync()
+	if a.up() || c.up() {
+		w.fails("a serves %v and c serves %v, want neither", a.up(), c.up())
+	}
+	c.takes("a", false)
+	c.sync()
+	if c.up() {
+		w.fails("c serves again before its reanchor, which the refusal asks for")
+	}
+	c.goesOnUnasked()
+	a.adoptsFrom("c")
+	c.takes("a", true)
+	for _, n := range []*fleetNode{a, c} {
+		n.sync()
+		n.runs()
+		if !n.holdsOp(late) {
+			w.fails("%s doesn't hold the room written meanwhile", n.id)
+		}
+	}
+	w.agrees()
+}
+
 // A NODE THAT HAS TO PASS ITS OWN REANCHOR IS ASKED ABOUT WHAT THAT ONE HOLDS: it was evicted
 // since, on a log a trim shortened, so the record it left stands and opens nothing. The force
 // flag goes past the peers and not past those records.
