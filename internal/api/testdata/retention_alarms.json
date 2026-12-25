@@ -226,7 +226,7 @@
         "title": "Log cleanup is stuck",
         "person": "A data log's cleanup has stalled, so the log keeps growing toward its size limit. Fix what is holding it.",
         "detail": "the trim has not advanced for 46h, and the log is keeping up to 1650 record(s) older than its 24h replay window",
-        "remedy": "The term holding each log names what to fix, and `crewlet retention status` prints it with what it has and what it wants. Until it is fixed the log grows toward its ceiling by a day of records every day.",
+        "remedy": "Where a line says that the trim has not run, or removed nothing, do what its reason asks for: bring the copy it names back into service, or look at the node it names. One data node whose copies all serve is enough to run the trim for every log. Otherwise the term holding each log names what to fix, and `crewlet retention status` prints it with what it has and what it wants. Until it is fixed the log grows toward its ceiling by a day of records every day.",
         "domains": [
           {
             "domains": [
