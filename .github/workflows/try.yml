@@ -16,8 +16,11 @@ jobs:
         what:
           - 'seeds 0-400'
           - 'seeds 400-800'
+          - 'seeds 700000-700400'
+          - 'seeds 1000000-1000400'
           - 'brk back-by-what-the-rows-hold 0-400'
           - 'brk back-by-what-the-rows-hold 400-800'
+          - 'cases'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 144f39d2cc84b30c7157566ae86e479b016bee15
+          ref: ea8e6d6525dc879af93ba036b580ee897f153351
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
