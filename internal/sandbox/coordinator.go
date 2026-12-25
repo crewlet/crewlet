@@ -980,9 +980,10 @@ type Coordinator struct {
 	collectionsWaiting atomic.Int32
 	// jobReads holds each job's box to one read at a time ([Coordinator.readAlone]).
 	jobReads jobReads
-	// leaving ends once this node waits for no peer's read ([Coordinator.LeavePeerReads]).
-	leaving    context.Context
-	leaveReads context.CancelFunc
+	// leaving is closed, by leaveReads, once this node waits for no peer's read
+	// ([Coordinator.LeavePeerReads]).
+	leaving    chan struct{}
+	leaveReads func()
 
 	// saves is this node's part in saving its runs' sessions as they work
 	// (save.go).
@@ -1416,7 +1417,8 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	c.lastCalls, c.endLastCalls = context.WithCancelCause(context.Background())
 	c.life, c.end = context.WithCancel(context.WithValue(context.Background(), stopBoundKey{}, c.lastCalls))
 	c.keepLife, c.endKeeps = context.WithCancel(context.Background())
-	c.leaving, c.leaveReads = context.WithCancel(context.Background())
+	c.leaving = make(chan struct{})
+	c.leaveReads = sync.OnceFunc(func() { close(c.leaving) })
 	// THE TAKER LEASE LAST, once nothing can refuse the coordinator; held until
 	// [Coordinator.Stop] has seen the last keep end.
 	if opts.Takers != nil {

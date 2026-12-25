@@ -94,7 +94,13 @@ func (c *Coordinator) askPeer(ctx context.Context, run PendingRun, read BoxRead)
 	}
 	asking, end := context.WithCancelCause(ctx)
 	defer end(nil)
-	defer context.AfterFunc(c.leaving, func() { end(errLeavingReads) })()
+	go func() {
+		select {
+		case <-c.leaving:
+			end(errLeavingReads)
+		case <-asking.Done():
+		}
+	}()
 	result, ended, err := c.boxes.ReadBox(asking, run, read)
 	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(asking), errLeavingReads) {
 		// NO WORD OF THE HOST, whatever the cut ask made of it.
