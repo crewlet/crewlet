@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -372,22 +373,65 @@ func TestAFileThatCannotBeEmptiedStartsNoJob(t *testing.T) {
 	}
 }
 
+// A RENEWED FILE WHOSE WRITE NO EXEC WAS OPENED FOR ENDS THE LAUNCH THERE, the job's start
+// having nobody to answer it either; one the box refuses is the poll's to write later.
+//
+// Mutations, each red: go on past the one; end the launch over the other.
+func TestALaunchEndsAtARenewedFileNobodyOpenedAnExecFor(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		fault error
+		jobs  int
+	}{
+		"nobody opened it": {Because(WhyProviderUnavailable, errKubeUnopened), 0},
+		"the box refused":  {errors.New("the disk is read-only"), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			req := launchReq("t1")
+			req.Given = func(context.Context) (Given, error) {
+				given, reads := issuedAs("first-token"), 0
+				given.Renew = func(context.Context) Given {
+					if reads++; reads == 1 {
+						return issuedAs("second-token")
+					}
+					rig.provider.Box("box-1").WriteErr = func(p string) error {
+						if strings.HasSuffix(p, ".tool/token") {
+							return tc.fault
+						}
+						return nil
+					}
+					return issuedAs("third-token")
+				}
+				return given, nil
+			}
+			_, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+			if started := len(rig.runner.Started()); started != tc.jobs || (err == nil) != (tc.jobs == 1) ||
+				err != nil && !strings.Contains(err.Error(), "writing .tool/token") {
+				t.Errorf("Launch = %v with %d jobs started, want %d", err, started, tc.jobs)
+			}
+		})
+	}
+}
+
 // IN THE TURN'S OWN BOX, WHICH RUNS NO SETUP, a file an earlier job was handed a
 // credential in is emptied once a launch has none for it: refused, by the launch's
 // first read or its last, or with nothing left that keeps the file. One nobody answered
 // for stays, as does what somebody else wrote there, unless no record tells.
 //
-// Mutations, each red: empty none; only where the launch renews something; go by the
-// first read; by a clear no alone; leave the files out of the first launch's record, of
-// the poll's, or of what the next one carries; empty one nobody answered for; empty
-// whatever is there, or whatever the box was handed anywhere; keep a file nothing is
-// known of; keep no files where the company keeps no session, or the set overflows; have
-// a job after a lost record call its own the whole; go on past one that cannot be
-// emptied, or have the next launch take its box; give it up where nobody answered.
+// Mutations, each red: empty none; only where the launch renews something; go by the first
+// read; by a clear no alone; leave the files out of the first launch's record, of the poll's,
+// or of what the next one carries; empty one nobody answered for, whatever is there, or
+// whatever the box was handed anywhere; keep a file nothing is known of; keep no files where
+// the company keeps no session, or the set overflows; have a job after a lost record call its
+// own the whole; go on past one that cannot be emptied, or have the next launch take its box;
+// give it up where nobody answered; write one whose read was never opened.
 func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 	t.Parallel()
 	const file, earlier, other = ".tool/token", "the-first-jobs-token", "a-key-of-another-kind"
 	const refuses, unwritten, unread, cancelled = "refuses", "unwritten", "unread", "cancelled"
+	const unopened = "unopened"
 	files := func(keeps bool) map[string]bool { return map[string]bool{"~/" + file: keeps} }
 	gone := Given{IssuedFiles: files(false)}
 	had := Given{IssuedFiles: files(true), Minted: []string{earlier},
@@ -422,6 +466,7 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 		"the box refuses":                          {first: had, given: gone, holds: earlier, fault: refuses},
 		"nobody answers the write":                 {first: had, given: gone, holds: earlier, fault: unwritten},
 		"nobody answers the read or the write":     {first: had, given: gone, holds: earlier, fault: unread},
+		"nobody opens the read":                    {first: had, given: gone, holds: earlier, fault: unopened},
 		"the launch is cancelled":                  {first: had, given: gone, holds: earlier, fault: cancelled},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -457,7 +502,16 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 					t.Fatal(err)
 				}
 				var relaunch, next LaunchResult
+				writes, asks, silent := 0, 0, false // silent: no exec in the box opens from here on
 				var nextErr error
+				unasked := func() error {
+					if !silent {
+						return nil
+					}
+					asks++
+					return Because(WhyProviderUnavailable, errKubeUnopened)
+				}
+				starts := "no job started"
 				rig.resumer.during = func(ctx context.Context, r PendingRun) {
 					req := launchReq(r.TurnID)
 					req.Given = gives(tc.given)
@@ -466,22 +520,37 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 					fault := func(p string) error {
 						switch {
 						case tc.fault == "" || !strings.HasSuffix(p, file):
-							return nil
+							return unasked()
 						case tc.fault == refuses:
 							return errors.New("is a directory")
 						case tc.fault == cancelled:
 							cancel()
 							return first.Err()
+						case tc.fault == unopened:
+							silent = true
+							return unasked()
 						}
 						return Because(WhyProviderUnavailable, errors.New("the API server did not answer"))
 					}
-					box.WriteErr = fault
-					if tc.fault == unread {
+					box.WriteErr = func(p string) error {
+						if strings.HasSuffix(p, file) {
+							writes++
+						}
+						return fault(p)
+					}
+					if tc.fault == unread || tc.fault == unopened {
 						box.ReadErr = fault
 					}
+					box.ExecFunc = func(context.Context, string, ExecOptions) (ExecResult, error) { return ExecResult{}, unasked() }
+					box.PauseFunc = func(context.Context) error { return unasked() }
 					relaunch, err = rig.coordinator.Launch(first, rig.manager, req)
-					box.WriteErr, box.ReadErr = nil, nil
+					box.WriteErr, box.ReadErr, box.ExecFunc, box.PauseFunc = nil, nil, nil, nil
 					if tc.fault != "" {
+						rig.runner.Prepare = func(ctx context.Context) error {
+							held, readErr := box.ReadFile(ctx, file)
+							starts = fmt.Sprintf("%q %v", held, readErr)
+							return nil
+						}
 						next, nextErr = rig.coordinator.Launch(ctx, rig.manager, req)
 					}
 				}
@@ -495,12 +564,19 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 					if err == nil || !strings.Contains(err.Error(), "emptying "+file) || relaunch.LaunchID != "" {
 						t.Errorf("the relaunch = %+v (%v), want it ended naming the file, and no job", relaunch, err)
 					}
+					if asked := writes > 0; asked == (tc.fault == unopened) {
+						t.Errorf("the file was written %d times, want none once its read was not opened", writes)
+					}
+					// THE READ AND THE BOX'S PAUSE: each ask of an API that opens nothing waits its whole time.
+					if tc.fault == unopened && asks != 2 {
+						t.Errorf("the launch asked the box %d times once no exec opened, want its read and its pause", asks)
+					}
 					keeps := tc.fault != refuses
 					if nextErr != nil || next.Reused != keeps || (next.SandboxID == run.SandboxID) != keeps {
 						t.Errorf("the next launch = %+v (%v), want it in the turn's box: %v", next, nextErr, keeps)
 					}
-					if got, readErr := box.ReadFile(t.Context(), file); keeps && (readErr != nil || len(got) > 0) {
-						t.Errorf("the next job starts with the file %q (%v), want it emptied", got, readErr)
+					if keeps && starts != `"" <nil>` {
+						t.Errorf("the next job starts with the file %s, want it emptied", starts)
 					}
 					return
 				}
