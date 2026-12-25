@@ -1605,9 +1605,13 @@ func (a *attachment) keepFailed(ctx context.Context, msg mail, md *jetstream.Msg
 	a.log.WarnContext(ctx, "dead_letter_failed", "subject", subject,
 		"deliveries", md.NumDelivered, "error", err.Error(),
 		"detail", "nothing was kept: the message goes back, and its next delivery keeps the copy")
-	if nakErr := msg.NakWithDelay(a.q.nakBackoff(md.NumDelivered)); nakErr != nil {
+	a.spacedMu.Lock()
+	defer a.spacedMu.Unlock()
+	delay := a.q.nakBackoff(md.NumDelivered)
+	if nakErr := msg.NakWithDelay(delay); nakErr != nil {
 		a.log.Warn("nak_failed", "error", nakErr.Error())
 	}
+	a.awaitLocked(msg, delay)
 }
 
 // letterOf is the identity a subscription's dead letter of the delivery md

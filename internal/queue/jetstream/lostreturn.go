@@ -13,8 +13,9 @@ import (
 //
 // ONLY WHERE THIS ATTACHMENT IS THE MAILBOX'S ONE READER, a seat's inbox and its lane
 // under the seat's lease: with another, an empty read may be the message running there.
-// Between a lease's end and its old holder's notice there are two, and a repeat may then
-// cost the message a delivery, as the overlap itself does.
+// Between a lease's end and its old holder's notice there are two: one that slept through
+// the end may take the message back from its successor and be handed it itself, which
+// costs it two deliveries.
 
 // returnedMail is one message a handed back and has not been given again.
 type returnedMail struct {
@@ -46,7 +47,9 @@ func (a *attachment) awaitLocked(msg mail, delay time.Duration) {
 		due: now.Add(delay), until: now.Add(a.q.ackWait()), patience: returnLate})
 }
 
-// repeatLost hands back again what box should have handed out by its last empty read.
+// repeatLost hands back again what box should have handed out by its last empty read. NOT
+// ONCE THE NODE LET GO OF THE SEAT, or was told to stop reading: the read may have ended
+// with the seat's next node running the message.
 //
 // CONFIRMED BEFORE THE NEXT READ ([Queue.awaitReturned]), or a first hand-back that was
 // only late could fall due in between: the leader takes answers and pulls from two
@@ -56,7 +59,7 @@ func (a *attachment) awaitLocked(msg mail, delay time.Duration) {
 func (a *attachment) repeatLost(box mailbox) {
 	a.spacedMu.Lock()
 	defer a.spacedMu.Unlock()
-	if len(a.returned) == 0 {
+	if len(a.returned) == 0 || a.detached.Load() || a.quiesced.Load() {
 		return
 	}
 	now, empty := time.Now(), box.emptySince()
@@ -68,8 +71,8 @@ func (a *attachment) repeatLost(box mailbox) {
 		}
 		if !r.repeated {
 			a.log.Info("return_sent_again", "consumer", r.consumer, "seq", r.seq, "missing", now.Sub(r.due).String(),
-				"detail", "mail this node handed back was due and the broker held none: it never took the "+
-					"hand-back, which is sent again")
+				"detail", "a read found no mail though a message this node handed back was due, "+
+					"so it is handed back again")
 		}
 		if err := r.msg.NakAgain(); err != nil {
 			a.log.Warn("nak_failed", "error", err.Error())

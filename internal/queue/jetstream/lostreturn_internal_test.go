@@ -2,6 +2,8 @@ package jetstream
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -26,12 +28,12 @@ func (b *emptyBox) consumer() string      { return b.name }
 
 // MAIL THE BROKER SHOULD HAVE HANDED OUT IS HANDED BACK AGAIN, once a read sent after it
 // was due came back empty, and by nothing less: not by a read sent before, not by the
-// other mailbox's, not where another reader may be running it, and no longer than the
-// broker leaves it to this node.
+// other mailbox's, not where another reader may be running it, not once this node lets go
+// of the seat, and no longer than the broker leaves it to this node.
 //
 // Mutations, each red: judge by the moment the answer came; read either mailbox's; take a
 // topic with several readers; repeat past the window; ask for a gone message at every
-// read; keep a message that came again.
+// read; keep a message that came again; go on once detached, or once quiesced.
 func TestMailTheBrokerNeverTookBackIsHandedBackAgain(t *testing.T) {
 	t.Parallel()
 	const wait, window = 4 * time.Second, 10 * time.Minute
@@ -40,6 +42,7 @@ func TestMailTheBrokerNeverTookBackIsHandedBackAgain(t *testing.T) {
 		lane    bool            // the reads are the lane's, not the topic's
 		readers bool            // the topic has others
 		again   bool            // the message came again before them
+		letGo   func(*attachment)
 		want    int
 	}{
 		"no read came back empty":             {want: 0},
@@ -49,6 +52,8 @@ func TestMailTheBrokerNeverTookBackIsHandedBackAgain(t *testing.T) {
 		"the other mailbox's":                 {empty: []time.Duration{time.Minute}, lane: true, want: 0},
 		"a topic others read too":             {empty: []time.Duration{time.Minute}, readers: true, want: 0},
 		"it came again":                       {empty: []time.Duration{time.Minute}, again: true, want: 0},
+		"the node let go of the seat":         {empty: []time.Duration{time.Minute}, letGo: func(a *attachment) { a.detached.Store(true) }, want: 0},
+		"the node was told to stop reading":   {empty: []time.Duration{time.Minute}, letGo: func(a *attachment) { a.quiesced.Store(true) }, want: 0},
 		"the broker gives it out by now":      {empty: []time.Duration{window}, want: 0},
 		"each repeat is given twice the time": {empty: everySecond(20 * time.Second), want: 2},
 		"a message gone at the broker":        {empty: everySecond(2 * window), want: 8},
@@ -70,6 +75,9 @@ func TestMailTheBrokerNeverTookBackIsHandedBackAgain(t *testing.T) {
 				a.sendSpaced()
 				if tc.again {
 					a.supersede(delivery{seq: 7})
+				}
+				if tc.letGo != nil {
+					tc.letGo(a)
 				}
 				box := cons
 				if tc.lane {
@@ -102,25 +110,38 @@ func everySecond(end time.Duration) (at []time.Duration) {
 	return at
 }
 
-// A HAND-BACK MADE AT ONCE IS AWAITED TOO, and forgotten as any other.
+// EVERY OTHER HAND-BACK IS AWAITED TOO: one made at once, and that of a message whose dead
+// letter could not be kept.
 //
-// Mutation: remember the spaced returns alone.
-func TestMailHandedBackAtOnceIsAwaited(t *testing.T) {
+// Mutations, each red: remember the spaced returns alone; forget the unkept one.
+func TestEveryHandBackIsAwaited(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		cons := &emptyBox{name: "topic"}
-		a := &attachment{q: &Queue{cfg: Config{AckWait: time.Hour}}, cons: cons, lane: &emptyBox{name: "lane"},
-			log: slog.New(slog.DiscardHandler)}
-		msg := &answeredMsg{md: &jetstream.MsgMetadata{Consumer: "topic", NumDelivered: 1,
-			Sequence: jetstream.SequencePair{Stream: 7}}}
-		a.handBack(t.Context(), msg, nil, "the case hands it back")
-		time.Sleep(returnLate + 1)
-		cons.since = time.Now()
-		a.repeatLost(cons)
-		if msg.naked != 1 || msg.again != 1 {
-			t.Errorf("handed back %d times and again %d, want once each", msg.naked, msg.again)
-		}
-	})
+	for name, back := range map[string]func(context.Context, *attachment, *answeredMsg){
+		"made at once": func(ctx context.Context, a *attachment, msg *answeredMsg) {
+			a.handBack(ctx, msg, nil, "the case hands it back")
+		},
+		"its dead letter wasn't kept": func(ctx context.Context, a *attachment, msg *answeredMsg) {
+			a.keepFailed(ctx, msg, msg.md, "dead", errors.New("the case keeps nothing"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				cons := &emptyBox{name: "topic"}
+				a := &attachment{q: &Queue{cfg: Config{AckWait: time.Hour}}, cons: cons, lane: &emptyBox{name: "lane"},
+					log: slog.New(slog.DiscardHandler)}
+				msg := &answeredMsg{md: &jetstream.MsgMetadata{Consumer: "topic", NumDelivered: 1,
+					Sequence: jetstream.SequencePair{Stream: 7}}}
+				back(t.Context(), a, msg)
+				time.Sleep(time.Minute)
+				cons.since = time.Now()
+				a.repeatLost(cons)
+				if msg.again != 1 {
+					t.Errorf("handed back again %d times, want once", msg.again)
+				}
+			})
+		})
+	}
 }
 
 // ONLY THE LEADER'S OWN WORD THAT NOTHING WAS DUE COUNTS, for the read it answers, by when

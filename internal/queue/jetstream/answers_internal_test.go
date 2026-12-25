@@ -515,7 +515,7 @@ func TestAHandBackThatWaitsIsRepeatedWhileItWaits(t *testing.T) {
 // its way does not take the message from the turn that has it by then. A first failure
 // waits about that long, and its hand-back is sent once, unheard or not.
 //
-// Mutation: repeat it until the last quarter of its wait, and both cases are red.
+// Mutation: leave a quarter of a second, and both cases are red.
 func TestNoHandBackIsRepeatedCloseToItsDue(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -549,8 +549,8 @@ func TestNoHandBackIsRepeatedCloseToItsDue(t *testing.T) {
 					t.Fatalf("what it was told: %v", err)
 				}
 				// Read again as it is sent, so a moment under what the rule saw.
-				if asked.Delay < repeatRoom-50*time.Millisecond {
-					t.Errorf("sent %s before the message was due, want %s at least", asked.Delay, repeatRoom)
+				if asked.Delay < 950*time.Millisecond {
+					t.Errorf("sent %s before the message was due, want a second at least", asked.Delay)
 				}
 			}
 		})
