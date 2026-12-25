@@ -760,11 +760,20 @@ func (f dueFire) rank() int {
 // whose claim is still to be ended. Every other lies past the mark, for whoever
 // judges from there.
 func (s *Scheduler) dropPendingMisses() {
-	for i := range s.missed {
-		m := &s.missed[i]
-		m.head.unhandled, m.until = slices.DeleteFunc(m.head.unhandled, dueFire.pending), m.head.at
+	kept := s.missed[:0]
+	for _, m := range s.missed {
+		if m.dropPending() {
+			kept = append(kept, m)
+		}
 	}
-	s.missed = slices.DeleteFunc(s.missed, func(m missed) bool { return len(m.head.unhandled) == 0 })
+	s.missed = kept
+}
+
+// dropPending is [Scheduler.dropPendingMisses] of one stretch, reporting whether
+// anything of it is left.
+func (m *missed) dropPending() bool {
+	m.head.unhandled, m.until = slices.DeleteFunc(m.head.unhandled, dueFire.pending), m.head.at
+	return len(m.head.unhandled) > 0
 }
 
 // fireOutcome is what one runner's fire came to.
@@ -783,7 +792,8 @@ const (
 
 // refreshWaiting reads each waiting fire's schedule again from the live company,
 // as a tick reads every schedule: one that was removed or switched off, or that
-// the runner no longer runs, does not fire.
+// the runner no longer runs, does not fire. What is dealt with stays until its row
+// is written and its claim ended: no edit undoes a fire that was sent.
 func (s *Scheduler) refreshWaiting(company *org.Organization, entries []Entry) {
 	if len(s.waiting)+len(s.missed) == 0 {
 		return
@@ -794,11 +804,13 @@ func (s *Scheduler) refreshWaiting(company *org.Organization, entries []Entry) {
 	}
 	kept := s.waiting[:0]
 	for _, f := range s.waiting {
-		e, declared := live[f.entry.fireKey("", "").FireMinute]
-		if !declared || !e.Schedule.IsEnabled() || !slices.Contains(e.Runners(company), f.handle) {
-			continue
+		if f.pending() {
+			e, declared := live[f.entry.fireKey("", "").FireMinute]
+			if !declared || !e.Schedule.IsEnabled() || !slices.Contains(e.Runners(company), f.handle) {
+				continue
+			}
+			f.entry = e
 		}
-		f.entry = e
 		kept = append(kept, f)
 	}
 	s.waiting = kept
@@ -806,8 +818,10 @@ func (s *Scheduler) refreshWaiting(company *org.Organization, entries []Entry) {
 	for _, m := range s.missed {
 		if e, declared := live[m.head.entry.fireKey("", "").FireMinute]; declared && e.Schedule.IsEnabled() {
 			m.head.entry = e
-			stretches = append(stretches, m)
+		} else if !m.dropPending() {
+			continue
 		}
+		stretches = append(stretches, m)
 	}
 	s.missed = stretches
 }

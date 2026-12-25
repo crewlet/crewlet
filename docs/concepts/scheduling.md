@@ -322,7 +322,9 @@ Several edits between two ticks count as one, made when the last was: a time onl
 schedule in between had is neither sent nor missed. This takes a node that judged the
 old definition. If the node restarts, judges nothing for longer than a handover or
 hands the duty over before the edit is judged, or while a fire of the old definition
-still waits, that fire is not in the history.
+still waits, that fire is not in the history. Nor is one that came due between two edits
+moments apart, where a fire from before the first still waited and the coordination
+store's answer to a move of the mark was lost.
 
 **With no mark there is no past** but the handover's 40 s: a new company's schedules
 start now, and so do those of a fleet that was down for longer than the `fires` slot
@@ -509,8 +511,9 @@ between:
   the history finds the turn if there was one.
 - **A skip** is recorded as the skip it was, and never sent.
 
-Nobody comes back to the claim of a fire that an
-[edit](#missed-tick-catchup) took from its schedule.
+Where an [edit](#missed-tick-catchup) removed the schedule or switched it off, only the
+node that made the claim comes back to it, and only to write the row of a fire it has
+already sent or recorded as skipped.
 
 **A row the node's history does not take** (`scheduled_run_not_recorded`) is written
 again on later ticks, for up to `catchup_max_seconds`. The claim stays unfinished

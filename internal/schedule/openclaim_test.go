@@ -386,6 +386,42 @@ func TestARowTheHistoryDidNotTakeIsWrittenLater(t *testing.T) {
 	}
 }
 
+// AN EDIT TAKES NO ROW FROM A FIRE THAT IS DEALT WITH: its schedule removed or switched
+// off, or its runner's no more, before the history takes the row, it is written all the
+// same and the claim ended. Mutation: drop it with its schedule, among what waits or
+// what was missed, and the fire is in no history, its claim open for good.
+func TestAnEditTakesNoRowFromAFireDealtWith(t *testing.T) {
+	t.Parallel()
+	daily := org.Schedule{Name: "daily", Cron: "0 9 * * *", Task: "x"}
+	off := daily
+	off.Enabled = org.Off()
+	was, moved := unitOrg(org.TargetLead), unitOrg(org.TargetLead)
+	moved.Units[0].Lead = "qa-dev"
+	for name, edit := range map[string]struct{ was, now *org.Organization }{
+		"removed":       {roleOrg(daily), roleOrg(org.Schedule{Name: "other", Cron: "0 1 * * *", Task: "x"})},
+		"switched off":  {roleOrg(daily), roleOrg(off)},
+		"another's now": {was, moved},
+	} {
+		for want, at := range map[string]time.Time{"0900 fired": tickAt(9, 0, 10), "0900 missed": tickAt(17, 0, 0)} {
+			fleet := &silentFleet{Fleet: memory.NewFleet()}
+			h, history := onBrokenHistory(t, fleet, edit.was)
+			h.downSince(tickAt(8, 59, 30))
+			sent := h.tick(at)
+			if open := openOn(t, fleet, at0900(edit.was)); open == "" || len(history.Rows()) != 0 {
+				t.Fatalf("%s, %s: %q is open and %v in the history, want a claim and no row", name, want, open, history.Rows())
+			}
+			h.reload(edit.now)
+			history.broken = false
+			h.tick(at.Add(10 * time.Second))
+			h.ledger.inner = history.MemoryLedger
+			if got, open := h.history(), openOn(t, fleet, at0900(edit.was)); got != want || open != "" || len(h.q.inboxTasks()) != sent {
+				t.Errorf("%s: the history holds %q with %q open after %d fires were sent and %d in all, want %q, none and no more",
+					name, got, open, sent, len(h.q.inboxTasks()), want)
+			}
+		}
+	}
+}
+
 // A HISTORY THAT STAYS BROKEN HOLDS NO FIRE BACK, AND THE MARK FOR A WHILE ONLY: what
 // comes due is sent on time, one row a tick is tried again, and past the bound on a
 // late fire a claim is ended without its row. Mutation: try every row on each tick,
