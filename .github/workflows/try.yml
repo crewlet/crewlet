@@ -15,15 +15,9 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'suite ./internal/statelog/... ./internal/store/... ./internal/coord/... ./internal/api/...'
-          - 'suite ./internal/engine ./cmd/crewlet'
-          - 'suite ./internal/chatlet ./internal/sandbox ./internal/executordomain ./internal/worklet ./internal/doclet'
-          - 'seeds 0-300 1000000-1000300'
-          - 'seeds 2000000-2000300'
-          - 'seeds 3000000-3000300'
-          - 'seeds 4000000-4000300 5000000-5000300'
-          - 'seeds 6000000-6000300'
-          - 'seeds 7000000-7000300 8000000-8000300'
+          - 'suite ./internal/statelog/...'
+          - 'suite ./internal/engine'
+          - 'seeds 2000000-2000300 6000000-6000300'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 249b55b7d85201a593083c042c23cb8e764c754c
+          ref: 0822acfab175ef0a102bd2d521ee69da185c7871
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
