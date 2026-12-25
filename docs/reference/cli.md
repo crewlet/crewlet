@@ -2676,13 +2676,18 @@ The five cases are where the log is followed **from**:
   counts once more after its own record is on the log. On a long log the count
   can take a minute or more before the command answers;
 - **replaced**: it is the same stream, in a generation that is open already and
-  that no other node left holds, and this node's rows are from before it: its
-  [database was replaced](../guides/retention.md#after-this-nodes-database-was-replaced)
-  by an older copy or an empty one. The verb opens no new generation: it follows
+  that no other node left holds, and this node's rows are from before it. Either
+  its [database was replaced](../guides/retention.md#after-this-nodes-database-was-replaced)
+  by an older copy or an empty one, or its rows had read
+  [just what an evicted peer's had](../guides/retention.md#going-on-in-an-evicted-peers-generation)
+  when that one opened it. The verb opens no new generation: it follows
   the log in the open one, from where the log and the rows still agree. Where the
   replaced database held records that the log and these rows both lack, it names
   them and every other log that asks the same, and refuses unless you pass
-  `-force`, which opens the next generation;
+  `-force`, which opens the next generation. In an evicted peer's generation, it
+  names each node that the peer's evictions keep out. Where records landed there
+  that no node of it applies, it counts them, names the newest and refuses unless
+  you pass `-discard`;
 - **repeated**: it is the same stream, restored from a copy older than this
   node's own last reanchor of it, before its rows had read that one's record.
   It is followed from this node's own checkpoint again, as that reanchor had it.

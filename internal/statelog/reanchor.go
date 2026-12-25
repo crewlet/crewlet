@@ -420,7 +420,14 @@ func (in ReanchorInputs) Splitting() error {
 // splittingPassed is [ReanchorInputs.Splitting] where a peer already re-anchored this log.
 func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 	have, snapshot, evict := reanchoredPast(in.ReanchoredPeers)
-	if which == ReanchorReplaced {
+	if which == ReanchorReplaced && in.Followed.Another {
+		// THIS NODE'S DATABASE IS THE ONE IT HAD: it is only left behind, as it is without that generation.
+		in.Followed = nil
+		if left, _, err := in.Case(); err == nil {
+			which = left
+		}
+	}
+	if which == ReanchorReplaced && in.Followed != nil {
 		alone := ""
 		switch {
 		case in.goesOn() && in.Followed.Differs():
@@ -673,9 +680,9 @@ const (
 	// included: only another node's opener of it can be on the log.
 	ReanchorRepeated ReanchorCase = "repeated"
 
-	// ReanchorReplaced is a generation that stands open and that these rows are from before: this
+	// ReanchorReplaced is a generation that stands open and that these rows are from before. This
 	// node opened it or wrote in it, and its database was replaced since, by an older copy or an
-	// empty one. They go on into THAT
+	// empty one; or an evicted node opened it over the very rows these are. They go on into THAT
 	// generation ([Followed]), so nothing is appended. Where they end up other than the rows
 	// there, the next is opened over it ([ReanchorPlan.Opens]).
 	ReanchorReplaced ReanchorCase = "replaced"
@@ -763,6 +770,10 @@ type ReanchorPlan struct {
 	// HoldsMore is then that nothing is lost, and Holders is [Followed.Holders].
 	Opens, HoldsMore bool
 	Holders          []string
+
+	// Evicted is, for the REPLACED case, who an eviction of the generation it goes on in keeps
+	// out ([Followed.Evicted]). The operator hears it here, not from the alarm of that node.
+	Evicted []EvictedThere
 
 	// GivenUp is the peers further on whose rows the operator accepted losing over
 	// [ReanchorGuard.Force]. Each adopts though nobody else holds what it does
@@ -928,7 +939,11 @@ func (in ReanchorInputs) Gone() *GoneRecords {
 // ([ReanchorInputs.Unheld]). A method of the facts, like
 // [ReanchorInputs.Case], so the status and the transition agree.
 func (in ReanchorInputs) Discarding() error {
-	if in.Skipped.Newest != nil {
+	switch {
+	case in.Skipped.Newest == nil:
+	case in.Followed != nil && in.Followed.Another:
+		return in.Followed.dropping(in.Stream, in.Skipped)
+	default:
 		return in.skipping()
 	}
 	// ONLY THESE TWO DISCARD; Case reports its own refusal.
@@ -1136,6 +1151,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 		plan.VoidOfEvicted = in.Skipped.Evicted
 	}
 	if !in.Followed.Differs() {
+		plan.Evicted = in.Followed.Evicted
 		if in.Abandoned > plan.Generation {
 			plan.Then = in.Abandoned
 		}

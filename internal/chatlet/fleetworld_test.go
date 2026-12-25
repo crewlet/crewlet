@@ -289,6 +289,17 @@ type fleetNode struct {
 	// a generation that stood open since ([fleetWorld.asBefore]); neither once it took a peer's.
 	was     *fleetNode
 	follows bool
+	// unsaid is what n's operator was told as it went on in a generation another node opened, until
+	// its rows have read that ([fleetNode.dropsUnsaid]).
+	unsaid *fleetUnsaid
+}
+
+// fleetUnsaid is the records of the log created then after one and up to another, of which nobody
+// was told that any is dropped but for given of nodes evicted before.
+type fleetUnsaid struct {
+	created     time.Time
+	after, last int
+	given       int
 }
 
 type fleetWorld struct {
@@ -523,7 +534,33 @@ func (n *fleetNode) sync() {
 			break
 		}
 	}
+	n.dropsUnsaid(created)
 	n.publish()
+}
+
+// dropsUnsaid finds the rooms that n's rows went past without, where its operator went on in another
+// node's generation and was told of no such thing. BY WHAT THE ROWS HOLD, never by who was evicted.
+func (n *fleetNode) dropsUnsaid(created time.Time) {
+	u, w := n.unsaid, n.w
+	if u == nil || n.runner.Stopped() != nil {
+		return
+	}
+	if n.unsaid = nil; !u.created.Equal(created) || len(w.log.recs) < u.last {
+		return
+	}
+	var gone []string
+	for i := u.after; i < u.last; i++ {
+		body, err := statelog.OpenRecord(w.verifier, w.log.recs[i].frame)
+		w.must(err)
+		env, err := chatlet.Domain{}.Envelope(body)
+		w.must(err)
+		if !(chatlet.Domain{}).NodeGate(env) && !strings.HasPrefix(w.log.recs[i].subject, openerSubject) && !n.holdsOp(env.OpID) {
+			gone = append(gone, fmt.Sprintf("%s's at %d", env.Writer, i+1))
+		}
+	}
+	if len(gone) > u.given {
+		w.unasked = append(w.unasked, fmt.Sprintf("UNSAID: %s went on without %v, and was told of %d", n.id, gone, u.given))
+	}
 }
 
 // pastEnd is whether the log ends below what the rows were read from, their own generation record
@@ -915,6 +952,9 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			}
 			return seen
 		},
+		Evictions: func(ctx context.Context) ([]statelog.EvictionRow, error) {
+			return chatlet.Domain{}.Evictions(ctx, n.estate.Reader())
+		},
 		Gone: func(ctx context.Context, node string) (bool, error) {
 			out, err := n.goneOn(ctx, false, node)
 			return out[node], err
@@ -1134,6 +1174,9 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 		return plan, err
 	}
 	w.say("  %s re-anchors (%s) into %d from %d at %d", n.id, plan.Case, plan.Generation, plan.From, plan.Cursor)
+	if n.unsaid = nil; in.Followed != nil && in.Followed.Another && plan.Discarded == nil {
+		n.unsaid = &fleetUnsaid{in.StreamCreatedAt, int(in.Followed.Seq), landed, plan.VoidOfEvicted}
+	}
 	n.astray, n.wentOn = false, w.openedAt(plan.Generation)
 	n.follows = plan.Case == statelog.ReanchorReplaced
 	n.build()

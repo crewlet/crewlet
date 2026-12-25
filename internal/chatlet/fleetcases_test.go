@@ -822,7 +822,7 @@ func TestAGateItsRowsReadEndsWithItsGeneration(t *testing.T) {
 }
 
 // THE RECORD OF A RESTORED LOG LEAVES OUT THE GATES OF A GENERATION IT PASSES, those written on that
-// log included: the node one of them evicted counts for whoever goes on.
+// log included: the node one of them evicted counts for whoever goes on. C lacks what only b had read.
 func TestAReanchorOfARestoredLogSaysNothingOfAPassedGeneration(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t, "d")
@@ -831,7 +831,7 @@ func TestAReanchorOfARestoredLogSaysNothingOfAPassedGeneration(t *testing.T) {
 	for _, z := range []string{"z1", "z2", "z3", "z4", "z5"} {
 		c.takes(z, false)
 	}
-	b.sync()
+	b.takes("z6", false)
 	w.restored(saved)
 	b.goesOn(false)
 	b.takes("d", false)
@@ -1117,11 +1117,13 @@ func TestAnEvictionNobodyCanPlaceReleasesNobody(t *testing.T) {
 }
 
 // A GATE WRITTEN IN A GENERATION SOMEBODY RE-ANCHORED PAST applies to nobody, and a node left
-// behind reads that off the record that opened the next: it says which its rows went through.
+// behind reads that off the record that opened the next: it says which its rows went through. C goes
+// past that one because it lacks what a's rows held: with the same rows it would go on in it.
 func TestAGateOfAnAbandonedGenerationCountsForNobody(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t, "d")
 	d := w.nodes[3]
+	a.takes("z4", false)
 	w.deleted()
 	a.goesOn(false)
 	a.takes("b", false)
@@ -1402,7 +1404,8 @@ func TestAReanchorMeanwhileStopsOneUnderTheForceFlag(t *testing.T) {
 
 // A GENERATION OPENED BY A NODE THAT NEVER STOOD IN IT KEEPS NOBODY OUT, on a log built again
 // once more under rows of a later generation than its first: the refusal names that node and
-// its eviction, not a snapshot nobody has, and the others go on past it, one after the other.
+// its eviction, not a snapshot nobody has. The others hold what it did, so they go on in the one
+// it opened, one after the other.
 //
 // Mutations: look for openers by number, up to the first one missing; look above this node's
 // own number.
@@ -1428,11 +1431,11 @@ func TestAGenerationNobodyStandsInKeepsNobodyOut(t *testing.T) {
 				a.takes("b", false)
 			}
 			a.goesOn(false)
-			if at := a.stands(); at.gen != 3 {
-				w.fails("a stands at %d, want 3: 2 is b's", at.gen)
+			if at := a.stands(); at.gen != 2 {
+				w.fails("a stands at %d, want 2, which b opened over the same rows", at.gen)
 			}
 			a.takes("z1", false)
-			// A IS GONE TOO, and c, which stood where b did, goes on past both.
+			// A IS GONE TOO, and c, which stood where b did, goes on after both.
 			c.staysOut(false, "\"a\" has already re-anchored")
 			c.takes("a", false)
 			c.goesOn(false)

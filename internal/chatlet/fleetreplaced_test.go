@@ -532,6 +532,30 @@ func TestAnEvictionInASkippedGenerationLetsAReplacedNodePastNobody(t *testing.T)
 	a.runs()
 }
 
+// A RECORD OF A WRITER EVICTED IN THE GENERATION IT GOES ON IN IS ASKED ABOUT: no node there applies
+// it, and c was evicted before it read of that. Said before anything is given up, with whose it is.
+//
+// Mutation: count by the generation's number alone.
+func TestARecordOfAWriterEvictedInAPeersGenerationIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	w.deleted()
+	b.goesOn(false)
+	b.takes("c", false)
+	c.writesUnread(9)
+	w.say("  b AND c ARE GONE FOR GOOD")
+	w.nodes = []*fleetNode{a}
+	a.takes("b", false)
+	a.staysOutUnasked(`by "c"`, "their writers were evicted in it", "discard flag")
+	plan, err := a.reanchorsAs(false, false, true)
+	if err != nil || plan.Generation != 1 || plan.Opens || plan.Discarded == nil || plan.Discarded.Writer != "c" ||
+		len(plan.Evicted) != 1 || plan.Evicted[0].Node != "c" || plan.Evicted[0].By != "b" {
+		w.fails("a's reanchor is %+v (%v), want it to go on in generation 1 without c's record and to name c as evicted by b", plan, err)
+	}
+	a.sync()
+	a.runs()
+}
+
 // AN OLDER COPY READS A LOG BUILT AGAIN BY WHO WAS EVICTED THERE, not by its own rows: what c wrote on
 // the new log before the reanchor that keeps it out counts on every node.
 //
@@ -822,6 +846,77 @@ func TestAReplacedDatabaseTakesNothingAReanchorGaveUp(t *testing.T) {
 				w.fails("a holds %q, want the room b opened since and not the one a gave up", a.rooms())
 			}
 			a.runs()
+		})
+	}
+}
+
+// AN EVICTED NODE'S OWN EVICTIONS STAND in the generation it opened, and so does what they void. What
+// landed there since and no node of it applies is named before this node goes on in it, whoever wrote
+// it and why ever it is dropped. Where nothing did, the answer names who stays out.
+//
+// Mutations: count this node's own rows alone; take only the evicted ones' records; say nothing of
+// who is kept out; name those this node had evicted itself.
+func TestGoingOnInAnEvictedOnesGenerationSaysWhatItsEvictionsVoid(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		evicts, writes, byItself bool
+	}{
+		"it evicted b, which wrote on":         {evicts: true, writes: true},
+		"it evicted b, which wrote nothing":    {evicts: true},
+		"b wrote on before it read of that":    {writes: true},
+		"this node had evicted b, which wrote": {writes: true, byItself: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b", "c")
+			a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+			a.opensRoom(1)
+			for _, m := range w.nodes {
+				m.sync()
+			}
+			a.opensRoom(2)
+			a.sync()
+			c.sync() // so that nothing a's reanchor was opened over is lost to c
+			w.restored(1)
+			for _, m := range w.nodes {
+				m.build()
+				m.sync()
+			}
+			a.goesOn(false)
+			c.sync() // rows past the log's end evict nobody until they know that a went past them
+			if tc.evicts {
+				a.takes("b", false)
+			}
+			if tc.byItself {
+				c.takes("b", false)
+			}
+			var lost string
+			if tc.writes {
+				lost = b.writesUnread(4)
+			}
+			c.takes("a", false)
+			w.say("  a AND b ARE GONE FOR GOOD")
+			w.nodes = []*fleetNode{c}
+			if tc.writes && !tc.byItself {
+				c.staysOutUnasked("1 record by \"b\" that landed after a opened generation 1", "discard flag")
+			}
+			plan, err := c.reanchorsAs(false, false, true)
+			w.must(err)
+			c.sync()
+			c.runs()
+			if (plan.Discarded != nil) != (tc.writes && !tc.byItself) || tc.byItself != (plan.VoidOfEvicted == 1) {
+				w.fails("c answers %+v", plan)
+			}
+			out := []statelog.EvictedThere(nil)
+			if tc.evicts {
+				out = []statelog.EvictedThere{{Node: "b", By: "a", Seq: 3}}
+			}
+			if !slices.Equal(plan.Evicted, out) {
+				w.fails("c says that %+v stay out, want %+v", plan.Evicted, out)
+			}
+			if tc.writes && c.holdsOp(lost) {
+				w.fails("c holds what it said was lost")
+			}
 		})
 	}
 }
@@ -1184,4 +1279,167 @@ func TestAPeerThatComesBackAfterALossTakesTheRowsThatWentOn(t *testing.T) {
 	if !slices.Equal(a.rooms(), b.rooms()) {
 		w.fails("a holds %q and b holds %q", a.rooms(), b.rooms())
 	}
+}
+
+// leftAlone is a peer that re-anchored a log it lost a room from, wrote on, and is gone for good:
+// by evicts it, n where nobody else does, and goes too. A node whose rows end past the log can
+// evict nobody.
+func (n *fleetNode) leftAlone(peer string, by *fleetNode) {
+	w := n.w
+	w.say("  %s IS GONE FOR GOOD", peer)
+	w.nodes = slices.DeleteFunc(w.nodes, func(m *fleetNode) bool { return m.id == peer })
+	by.takes(peer, false)
+	if by != n {
+		w.nodes = slices.DeleteFunc(w.nodes, func(m *fleetNode) bool { return m == by })
+		delete(w.register, by.id)
+	}
+}
+
+// WHERE NOTHING IS LOST ANY NODE GOES ON in the generation an evicted one opened, with all that was
+// written there: its rows had read exactly what that one was opened over. No operator is asked.
+//
+// Mutation: go on only where the node had a part in it.
+func TestANodeGoesOnInAnEvictedOnesGenerationWhereNothingIsLost(t *testing.T) {
+	t.Parallel()
+	for name, rebuilt := range map[string]bool{"a log built again": true, "a restored one": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b", "c")
+			a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+			a.opensRoom(1)
+			c.sync()
+			a.opensRoom(2)
+			a.sync()
+			b.sync()
+			if rebuilt {
+				w.deleted()
+			} else {
+				w.restored(1)
+				for _, m := range w.nodes {
+					m.build()
+					m.sync()
+				}
+			}
+			a.goesOn(false)
+			op := a.opensRoom(3)
+			a.sync()
+			b.leftAlone("a", c)
+			plan := b.goesOnUnasked()
+			if plan.Generation != 1 || plan.Opens || len(w.opened) != 1 || !b.holdsOp(op) {
+				w.fails("b goes on in generation %d of %d and holds a's room: %v, want the one that a opened and the room",
+					plan.Generation, len(w.opened), b.holdsOp(op))
+			}
+			b.runs()
+			if !slices.Equal(b.rooms(), []string{"room-1", "room-2", "room-3"}) {
+				w.fails("b holds %q", b.rooms())
+			}
+			w.agrees()
+		})
+	}
+}
+
+// ROWS OF ANOTHER HISTORY DON'T PASS FOR THE SAME because they reach just as far: what they had
+// read is another record of the same number. They open a generation of their own.
+//
+// Mutation: compare how far both had read by number.
+func TestRowsOfAnotherHistoryGoOnInNoGenerationOfAnEvictedNode(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b", "c")
+	a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+	a.opensRoom(1)
+	for _, m := range w.nodes {
+		m.sync()
+	}
+	a.opensRoom(2)
+	a.sync()
+	w.restored(1)
+	b.opensRoom(3)
+	b.sync()
+	if at, its := a.stands(), b.stands(); at.seq != its.seq || at.gen != its.gen {
+		w.fails("a stands at %d and b at %d, want the same number for this case to say anything", at.seq, its.seq)
+	}
+	w.restored(1)
+	for _, m := range w.nodes {
+		m.build()
+		m.sync()
+	}
+	a.goesOn(false)
+	b.leftAlone("a", c)
+	b.goesOn(false)
+	if at := b.stands(); at.gen != 2 || !slices.Equal(b.rooms(), []string{"room-1", "room-3"}) {
+		w.fails("b stands in generation %d with %q, want one of its own over its own rooms", at.gen, b.rooms())
+	}
+}
+
+// ROWS OF A GENERATION THAT THE OPEN ONE MADE VOID never go on in the open one: every node there
+// dropped what they applied.
+//
+// Mutation: don't ask which reanchors the rows stand after.
+func TestRowsOfAVoidGenerationGoOnInNoneOfAnEvictedNode(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b", "c")
+	a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+	a.opensRoom(1)
+	for _, m := range w.nodes {
+		m.sync()
+	}
+	w.deleted()
+	c.goesOn(false)
+	b.adoptsFrom("c")
+	c.opensRoom(2)
+	c.sync()
+	b.sync()
+	w.say("  b IS AWAY, and its row with it")
+	w.nodes = []*fleetNode{a, c}
+	delete(w.register, "b")
+	a.leftAlone("c", a)
+	w.recordsSayNoRows()
+	a.goesOn(false)
+	if at := a.stands(); at.gen != 2 {
+		w.fails("a stands in generation %d, want its own past c's", at.gen)
+	}
+	w.nodes = []*fleetNode{a, b}
+	b.sync()
+	b.leftAlone("a", b)
+	b.goesOn(false)
+	if at := b.stands(); at.gen != 3 {
+		w.fails("b stands in generation %d, want one of its own: a's made void what its rows hold", at.gen)
+	}
+	b.runs()
+}
+
+// A READ THAT FAILS IS NOT "NOTHING LOST": the reanchor stops and opens nothing, whichever read
+// it is, and once all of them answer the node goes on in the generation that is open.
+//
+// Mutation: take what couldn't be read for a generation the node goes past.
+func TestWhatCouldntBeReadOpensNoGeneration(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	a.opensRoom(1)
+	a.sync()
+	b.sync()
+	w.deleted()
+	a.goesOn(false)
+	a.opensRoom(2)
+	a.sync()
+	b.leftAlone("a", b)
+	failed := 0
+	for answers := 1; ; answers++ {
+		w.log.answers = answers
+		_, err := b.reanchorsAs(false, false, false)
+		if len(w.opened) != 1 {
+			w.fails("b opened a generation after %d answers", answers)
+		}
+		if err == nil {
+			break
+		}
+		if failed++; failed > 200 {
+			w.fails("b never goes on: %v", err)
+		}
+	}
+	if b.sync(); failed == 0 || b.stands().gen != 1 {
+		w.fails("%d reads failed and b stands in generation %d, want some and 1", failed, b.stands().gen)
+	}
+	b.runs()
 }

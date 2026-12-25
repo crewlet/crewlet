@@ -1593,8 +1593,8 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 // A REANCHOR THAT OPENS THE NEXT GENERATION OVER THE OPEN ONE NAMES BOTH, and whose rows may
 // still hold what is lost by it. One that goes on in the open generation says neither.
 //
-// Mutations: leave out the holders, or what was lost; name the generation its rows came from in both; leave out
-// why it opened another where nothing was lost.
+// Mutations: leave out the holders, or what was lost; name the generation its rows came from in both; leave out who
+// is evicted there, or why it opened another where nothing was lost.
 func TestAReanchorOverAnOpenGenerationNamesItAndItsHolders(t *testing.T) {
 	t.Parallel()
 	node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 1}}
@@ -1627,15 +1627,20 @@ func TestAReanchorOverAnOpenGenerationNamesItAndItsHolders(t *testing.T) {
 	if body["over"] != float64(2) || !slices.Equal(holders, []any{"node-b", "node-c"}) {
 		t.Errorf("it answers %v, want generation 2 and both its nodes named", body)
 	}
-	if body["holds_more"] != nil {
-		t.Errorf("it answers %v, where something was lost", body)
+	if body["holds_more"] != nil || body["evicted"] != nil {
+		t.Errorf("it answers %v, where something was lost and nobody is kept out", body)
 	}
 	if plan.HoldsMore = true; reanchor(plan)["holds_more"] != true {
 		t.Errorf("one that opened it because these rows hold more doesn't say so")
 	}
-	plan = statelog.ReanchorPlan{Generation: 2, Case: statelog.ReanchorReplaced}
-	if body = reanchor(plan); body["over"] != nil || body["holders"] != nil || body["holds_more"] != nil {
-		t.Errorf("one that opens nothing answers %v", body)
+	// WHO IS KEPT OUT of the one it goes on in is said there, never found out from an alarm.
+	plan = statelog.ReanchorPlan{Generation: 2, Case: statelog.ReanchorReplaced,
+		Evicted: []statelog.EvictedThere{{Node: "node-b", By: "node-a", Seq: 7}}}
+	body = reanchor(plan)
+	out, _ := body["evicted"].([]any)
+	if body["over"] != nil || body["holders"] != nil || len(out) != 1 ||
+		!maps.Equal(out[0].(map[string]any), map[string]any{"node": "node-b", "by": "node-a", "seq": float64(7)}) {
+		t.Errorf("one that opens nothing answers %v, want node-b named as kept out by node-a", body)
 	}
 }
 

@@ -479,8 +479,8 @@ func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 			"opened and only nodes the fleet has evicted hold — there is no snapshot "+
 			"at that generation to adopt, so neither a read nor a write can be answered "+
 			"from these rows until an operator re-anchors this stream (`crewlet "+
-			"retention reanchor -stream %s`), which follows it from this node's own "+
-			"checkpoint with that generation void",
+			"retention reanchor -stream %s`), which goes on in that generation where these "+
+			"rows hold all it was opened over, and past it from their own checkpoint otherwise",
 			ErrGenerationPassed, lead, p.fleet, who, stream)
 	}
 	adopts := fmt.Errorf("%w: %s and %s has re-anchored it to generation %d, so the "+

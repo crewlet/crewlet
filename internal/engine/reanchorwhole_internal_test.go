@@ -242,10 +242,10 @@ func TestANodeEvictsThePeerThatReanchoredARebuiltLogAndGoesOn(t *testing.T) {
 		}
 	}
 
-	// AND B GOES ON, on both logs, past the generation A opened.
-	for name, want := range map[string]uint32{pages: 1, tracker: 2} {
-		if plan, err := reanchor(e, name); err != nil || plan.Generation != want {
-			t.Errorf("B's reanchor of %s once A is evicted = %+v, %v, want generation %d", name, plan, err, want)
+	// AND B GOES ON, on both logs: on the tracker in the generation that A opened over the same rows.
+	for name, want := range map[string]statelog.ReanchorCase{pages: statelog.ReanchorRecreated, tracker: statelog.ReanchorReplaced} {
+		if plan, err := reanchor(e, name); err != nil || plan.Generation != 1 || plan.Case != want {
+			t.Errorf("B's reanchor of %s once A is evicted = %+v, %v, want generation 1 by the %s case", name, plan, err, want)
 		}
 	}
 }

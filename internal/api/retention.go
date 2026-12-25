@@ -554,6 +554,10 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	if plan.VoidOfEvicted > 0 {
 		answer["void_of_evicted"] = plan.VoidOfEvicted
 	}
+	if len(plan.Evicted) > 0 {
+		// WHO STAYS OUT of the generation it goes on in, which its own rows didn't say.
+		answer["evicted"] = plan.Evicted
+	}
 	if plan.HoldsMore {
 		answer["holds_more"] = true
 	}

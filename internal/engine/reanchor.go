@@ -457,6 +457,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 				}
 				return seen
 			},
+			Evictions: running.evictionsOf(c.log),
 			Gone: func(ctx context.Context, node string) (bool, error) {
 				out, goneErr := gone(ctx, node)
 				return out[node], goneErr

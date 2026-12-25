@@ -351,6 +351,9 @@ const skippedCounted = 2000
 func SkippedBy(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
 	in ReanchorInputs, gone PeerGone) (SkippedRecords, error) {
 
+	if in.Followed != nil && in.Followed.Another {
+		return in.Followed.dropsLate(ctx, d, spec, enc, log, in)
+	}
 	v, skips := in.skips(in.Next())
 	if !skips {
 		return SkippedRecords{}, nil

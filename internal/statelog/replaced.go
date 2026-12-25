@@ -1,6 +1,7 @@
 package statelog
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/words"
@@ -173,8 +175,8 @@ func (t tables) hasConsumed(ctx context.Context, db ReadEstate, gen uint32, seq 
 }
 
 // Followed is a generation that stands open on the log and that rows older than it go on into. This
-// node opened it, wrote in it or was readmitted in it, and its database was replaced since. NO RECORD AND
-// NO NUMBER IS ADDED. The record says every reanchor its rows stood after, so these read the log
+// node opened it, wrote in it or was readmitted in it, and its database was replaced since; or an
+// evicted node opened it, and nothing is lost by going on there (Another). NO RECORD AND NO NUMBER IS ADDED. The record says every reanchor its rows stood after, so these read the log
 // again from where they and it agree, and drop exactly what every other node dropped.
 type Followed struct {
 	Opener
@@ -206,6 +208,28 @@ type Followed struct {
 
 	// Also is the other logs that ask the same: one database held them all.
 	Also []string
+
+	// Another is that another node opened it, by itself since evicted, and this one had no part in
+	// it. What that one wrote there stands then, so Evicted is each node that an eviction of its keeps
+	// out, and [SkippedBy] counts what landed since that no node there applies.
+	Another bool
+	Evicted []EvictedThere
+	stood   standsThere
+}
+
+// EvictedThere is one node an eviction keeps out of the generation this one goes on in, which its
+// own rows didn't know of.
+type EvictedThere struct {
+	Node string `json:"node"`
+	By   string `json:"by"`
+	Seq  uint64 `json:"seq"`
+}
+
+// standsThere is who counts to the nodes of a generation another node opened, and left who does by
+// the gates of this node's own.
+type standsThere struct {
+	gates foldedGates
+	left  gateView
 }
 
 // Asks is whether something is lost for good, so that following it takes the operator's word.
@@ -234,6 +258,9 @@ type FollowFacts struct {
 	// opened it is done.
 	In func(gen uint32) []string
 
+	// Evictions is who stands evicted by this node's rows.
+	Evictions func(ctx context.Context) ([]EvictionRow, error)
+
 	// Gone is whether this node's eviction of a writer lets it go past that one, BY THE LOG AS IT
 	// STANDS ([Register.Passing] unset): going on in a generation makes nothing in it void.
 	Gone func(ctx context.Context, node string) (bool, error)
@@ -248,7 +275,8 @@ func (f FollowFacts) belongs(gates foldedGates, subject string, gen uint32) bool
 }
 
 // FollowOf is the generation of the log these rows go on into without opening another, nil where
-// there is none: none is past them that this node had a part in, its record says nothing of its
+// there is none: none is past them that this node had a part in, or that an evicted node opened over
+// rows which these end up as, its record says nothing of its
 // rows, the reanchor that opened it stopped before it committed and is done again, or these rows
 // went another way than the ones it was opened over.
 func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog, db ReadEstate,
@@ -276,15 +304,13 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		subject = g.subject(in.Node)
 	}
 	mine := heldBy(cp, in.StreamCreatedAt)
-	var part followable // the newest one this node had a part in
+	// The newest one this node had a part in, and the newest any evicted node opened past it.
+	var part, newest followable
 	for _, r := range records {
-		if _, out := gates.dropped[r.gen]; out || r.gen <= max(at, cp.At.Generation, part.rec.gen) {
+		if _, out := gates.dropped[r.gen]; out || r.gen <= max(at, cp.At.Generation, newest.rec.gen) {
 			continue // a dropped one applies nowhere
 		}
 		if r.writer != in.Node {
-			if !facts.belongs(gates, subject, r.gen) {
-				continue
-			}
 			gone, err := facts.Gone(ctx, r.writer)
 			if err != nil {
 				return nil, err
@@ -300,12 +326,28 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		if r.writer == in.Node && len(says.Rows) > 0 && says.Rows[0].Held.is(mine) && len(facts.In(r.gen)) == 0 {
 			continue // that reanchor died before it committed, and is done again
 		}
-		part = followable{r, says}
+		newest = followable{r, says}
+		if r.writer == in.Node || facts.belongs(gates, subject, r.gen) {
+			part = newest
+		}
 	}
-	if len(part.says.Rows) == 0 {
-		return nil, nil
+	follow := func(c followable) (*Followed, error) {
+		if len(c.says.Rows) == 0 {
+			return nil, nil
+		}
+		return followInto(ctx, log, cp, own, in, facts, c, anew, at, mine)
 	}
-	return followInto(ctx, log, cp, own, in, facts, part, anew, at, mine)
+	if newest.rec.gen > part.rec.gen {
+		// ONE THIS NODE HAD NO PART IN only where its rows end up as every node's there, by the
+		// records themselves. Otherwise a reanchor of its own goes past it.
+		if f, err := follow(newest); err != nil || f != nil && !f.Differs() {
+			if f != nil && err == nil {
+				err = f.another(ctx, gates, at, facts)
+			}
+			return f, err
+		}
+	}
+	return follow(part)
 }
 
 // followable is a generation record that rows may go on over, and what it says.
@@ -334,6 +376,75 @@ func followInto(ctx context.Context, log StandingLog, cp Checkpoint, own reancho
 		return node == in.Node || node == "" // a record can name no writer
 	})
 	return f, f.loses(ctx, log, mine, in, at)
+}
+
+// another fills in what a generation that another node opened says of who is evicted, to rows that
+// stand at generation at. A node evicted there itself goes nowhere ([ReanchorDeps.followedRows]).
+func (f *Followed) another(ctx context.Context, gates foldedGates, at uint32, facts FollowFacts) error {
+	f.Another = true
+	if gates.reader.probe == nil {
+		return nil // a log that says of nobody whether they're evicted
+	}
+	f.stood = standsThere{gates: gates, left: gates.left(at, math.MaxUint64)}
+	held, err := facts.Evictions(ctx)
+	if err != nil {
+		return err
+	}
+	for subject, word := range gates.standing {
+		known := slices.ContainsFunc(held, func(row EvictionRow) bool { return row.NodeID == word.node && !row.Back })
+		if word.evicts && !known && !f.stood.left.standing[subject].evicts {
+			f.Evicted = append(f.Evicted, EvictedThere{Node: word.node, By: word.writer, Seq: word.seq})
+		}
+	}
+	slices.SortFunc(f.Evicted, func(a, b EvictedThere) int { return strings.Compare(a.Node, b.Node) })
+	return nil
+}
+
+// dropsLate counts what landed after f's record and no node in f applies, for one that another node
+// opened: nobody decided about those yet. JUDGED AS THE APPLIER DOES, by f's reanchors and by who
+// stood evicted at each record. One of a node that this one's own generation evicted is given up.
+func (f *Followed) dropsLate(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader,
+	in ReanchorInputs) (SkippedRecords, error) {
+
+	rows, gates := f.stands(), f.stood.gates
+	stood := map[int]gateView{} // by how many gate records came before
+	return countSkipped(ctx, log, in.LastSeq, max(f.Seq, max(in.FirstSeq, 1)-1),
+		func(_ context.Context, seq uint64, read loggedRecord) (*TailRecord, bool, error) {
+			env, err := read.envelope(d, spec, seq, "whether a node of that generation applies it")
+			if err != nil || frameworkRecord(env.Subject.Kind) {
+				return nil, false, err
+			}
+			if opener, keeps := enc.GenerationSubject(env.Gen); keeps && read.subject == wireSubject(spec.SubjectPrefix, opener) {
+				return nil, false, nil
+			}
+			_, void := rows.voids(env.Gen, seq, d.NodeGate(env))
+			gaveUp := false
+			if gates.reader.probe != nil {
+				before, _ := slices.BinarySearchFunc(gates.events, seq, func(e gateEvent, seq uint64) int { return cmp.Compare(e.seq, seq) })
+				view, known := stood[before]
+				if !known {
+					view = gates.replay(gates.events[:before], gates.seeded)
+					stood[before] = view
+				}
+				subject := gates.reader.subject(env.Writer)
+				_, unplaced := view.unplaced[env.Writer]
+				void = void || view.standing[subject].evicts || unplaced
+				gaveUp = f.stood.left.standing[subject].evicts
+			}
+			if !void && env.Gen <= f.Generation {
+				return nil, false, nil
+			}
+			return tailRecordOf(env, seq, read), gaveUp, nil
+		})
+}
+
+// dropping refuses to go on in f over lost, which landed there and no node of it applies.
+func (f *Followed) dropping(stream string, lost SkippedRecords) error {
+	return refuseReanchor("%s holds %s by %s that landed after %s opened generation %d, and no node applies them there: "+
+		"their writers were evicted in it, or hadn't read of it yet. Going on in it loses what they wrote. The newest is "+
+		"%s, stored at %s. Re-run with the discard flag, which gives them up for good, and have what they wrote done "+
+		"again afterwards", stream, lost.count(), words.And(lost.Writers), f.Writer, f.Generation, *lost.Newest,
+		lost.Newest.StoredAt.UTC().Format(time.RFC3339Nano))
 }
 
 // knows is whether rows at generation at, which stand after own, are an older part of the

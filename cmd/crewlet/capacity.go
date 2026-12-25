@@ -929,6 +929,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Holders    []string              `json:"holders"`
 		HoldsMore  bool                  `json:"holds_more"`
 		Lost       statelog.HeldRecords  `json:"lost"`
+
+		KeptOut []statelog.EvictedThere `json:"evicted"`
 	}
 	if err := client.patiently(reanchorRequestTimeout).post(ctx,
 		path, &answer); err != nil {
@@ -966,6 +968,9 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 	case answer.Case == statelog.ReanchorRepeated:
 		fmt.Fprintf(stdout, "The records other nodes wrote in the generations it skips "+
 			"are applied on no node, as you accepted; the newest was %s.\n", *answer.Discarded)
+	case answer.Case == statelog.ReanchorReplaced && answer.Over == 0:
+		fmt.Fprintf(stdout, "The records that landed there and that no node of that generation applies are given up, "+
+			"as you accepted; the newest was %s.\n", *answer.Discarded)
 	case answer.Case == statelog.ReanchorRecreated, answer.Case == statelog.ReanchorAbandoned,
 		answer.Case == statelog.ReanchorReplaced:
 		fmt.Fprintf(stdout, "The records in the generations it skips are applied on no node, as you "+
@@ -978,6 +983,10 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 	if answer.Evicted > 0 {
 		fmt.Fprintf(stdout, "It also skips %s by evicted nodes, which evicting them gave up.\n",
 			words.Count(answer.Evicted, "record", "records"))
+	}
+	for _, out := range answer.KeptOut {
+		fmt.Fprintf(stdout, "%s evicted %s in that generation, at sequence %d, and that stands now. To take it back, "+
+			"readmit it: `crewlet retention readmit %s -confirm %s`.\n", out.By, out.Node, out.Seq, out.Node, out.Node)
 	}
 	if answer.HoldsMore {
 		fmt.Fprintf(stdout, "It opened the next generation because this node's rows hold records that the ones of "+
@@ -1070,8 +1079,9 @@ func reanchorCaseText(c statelog.ReanchorCase, cursor uint64, ownCopy bool) stri
 			"this one.", cursor, common)
 	}
 	if c == statelog.ReanchorReplaced {
-		return fmt.Sprintf("THIS NODE'S DATABASE WAS REPLACED since a generation of this log was opened over "+
-			"its rows, by an older copy or an empty one. The record that opened it says which rows those were, so "+
+		return fmt.Sprintf("A GENERATION OF THIS LOG IS OPEN THAT THESE ROWS CAN GO ON IN. Either this node's "+
+			"database was replaced since, by an older copy or an empty one, or an evicted node opened it over the same "+
+			"rows as these. The record that opened it says which rows those were, so "+
 			"the log is read AGAIN from where it and the rows this node has now agree, after sequence %d, and "+
 			"what every other node dropped is dropped here too. It opens no new generation and appends nothing, "+
 			"unless these rows end up other than the ones that generation was opened over: then it opens the next one, "+
