@@ -1219,6 +1219,16 @@ unless it is kept for its conversation's next turn ([A conversation's next turn
 continues in the box its last turn
 left](../concepts/code-sandbox.md#a-conversations-next-turn-continues-in-the-box-its-last-turn-left)).
 
+**Engines on one machine may share a box root.** Each reclaims the boxes it made and
+leaves the others'. A node knows its own by an engine id it draws at its first start
+and keeps in `<store.path>.engine-id`, so a new `node.id` costs no box. **Keep the
+store's directory and the box root on storage that lives equally long**, on a node
+without the `data` role too, whose store itself is emptied at each start: a node that
+finds no id draws another, and the boxes it left stay until you delete them
+([`sandbox_boxes_of_another_engine`](../concepts/code-sandbox.md#when-a-run-does-not-start)).
+Move the file with the store. Delete it from a copy of a node's data directory before
+you run the copy beside the original, or each reclaims the other's boxes.
+
 Size the box root's volume for every box at once: one per
 seat whose executor is at work (one at a time per seat), one per
 run parked on a person's question, which keeps its box until it resumes or its

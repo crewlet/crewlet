@@ -102,6 +102,7 @@ func keptBox(t *testing.T, runtime keepingRuntime) (*Local, boxLayout) {
 			t.Fatal(err)
 		}
 	}
+	madeBy(t, local, layout)
 	if err := recordRun(layout, boxRun{TurnID: "t-gone", Placement: Container}); err != nil {
 		t.Fatalf("recordRun: %v", err)
 	}

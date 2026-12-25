@@ -357,7 +357,8 @@ type checkBoxLister interface {
 
 // HostBoxes is every box this node made that records its run, through every
 // backend this manager reaches (retired cells included, since their boxes are
-// still there), each once however many backends share a root.
+// still there), each once however many backends share a root, those no backend
+// here can end left out ([Manager.reachesBox]).
 //
 // A BACKEND THAT CANNOT LIST holds back only its own boxes: the error names it,
 // and the boxes every other backend listed are still answered, so a Kubernetes
@@ -379,7 +380,7 @@ func (m *Manager) HostBoxes(ctx context.Context) ([]HostBox, error) {
 				continue
 			}
 			for _, box := range boxes {
-				if !seen[box.SandboxID] {
+				if !seen[box.SandboxID] && m.reachesBox(box.Placement, box.SandboxID) {
 					seen[box.SandboxID] = true
 					out = append(out, box)
 				}
@@ -410,7 +411,7 @@ func (m *Manager) CheckBoxes(ctx context.Context) ([]CheckBox, error) {
 				continue
 			}
 			for _, box := range boxes {
-				if !seen[box.SandboxID] {
+				if !seen[box.SandboxID] && m.reachesBox(box.Placement, box.SandboxID) {
 					seen[box.SandboxID] = true
 					out = append(out, box)
 				}

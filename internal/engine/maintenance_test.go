@@ -173,6 +173,8 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// conversation, a bridged tool log) once the record is gone, in an
 		// ageless bucket.
 		"scheduled_runs",
+		// Deletes nothing: it says which boxes on this host nothing here removes.
+		"sandbox_boxes_left",
 		// The one job deleting broker state: a removed seat's mailbox,
 		// retired after its grace, or the stream keeps its mail for ever.
 		"seat_mailboxes",

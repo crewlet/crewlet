@@ -280,6 +280,9 @@ func (l *Local) TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, 
 	if !l.HoldsBox(kept.Box) {
 		return nil, "", boxGone{localErrorf("kept box %q's home is gone from this host", kept.Box)}
 	}
+	if err = l.reaches(layout); err != nil {
+		return nil, "", err
+	}
 	if err = recordRun(layout, boxRun{TurnID: spec.TurnID, Placement: l.opts.Placement, Seat: spec.Seat}); err != nil {
 		return nil, "", fmt.Errorf("sandbox: recording kept box %s's run: %w", kept.Box, err)
 	}
@@ -326,6 +329,9 @@ func (l *Local) ScrubTaken(ctx context.Context, kept KeptBox, secrets []string) 
 		return nil, boxGone{localErrorf("kept box %q's home is gone from this host", kept.Box)}
 	}
 	if l.opts.Placement == Container {
+		if err = l.reaches(layout); err != nil {
+			return nil, err
+		}
 		box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(kept.Box)}
 		if _, err = l.restart(ctx, box, cmp.Or(kept.ImageID, l.opts.Image)); err != nil {
 			return nil, err

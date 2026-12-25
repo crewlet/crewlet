@@ -252,9 +252,13 @@ type Engine struct {
 	// placement, not a process: what registers under it survives a restart.
 	id string
 
-	// boxOwner is the name this node makes kubernetes boxes under
+	// boxesLeft says the boxes on this host that nothing removes (leftboxes.go).
+	boxesLeft sandbox.LeftBoxes
+
+	// boxOwner.fleet is the name this node makes kubernetes boxes under
 	// ([fleetBoxOwner]): its id, prefixed by the fleet's own.
-	boxOwner string
+	// boxOwner.host is this engine on its host ([boxOwners]).
+	boxOwner boxOwners
 
 	// duties names every fleet duty this engine claims, so a graceful stop
 	// can give each back. See [Engine.releaseDuties].
@@ -1972,8 +1976,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		orders:              newNodeOrders(),
 		nodeWire:            nodeWire,
 		starts:              nodestart.Beside(opts.Bootstrap.Store.Path),
-		boxOwner:            fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
-		startedAt:           time.Now().UTC(),
+		boxOwner: boxOwners{fleet: fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
+			host: &hostEngine{node: nodestart.Beside(opts.Bootstrap.Store.Path)}},
+		startedAt: time.Now().UTC(),
 		// Before equip, which writes the company's numbers into it, and before
 		// node.New, which hands the same value to every seat attachment.
 		batch: queue.DefaultBatchOptions(),

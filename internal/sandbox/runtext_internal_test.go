@@ -184,14 +184,12 @@ func TestEveryBoxReadsWholeUpToMaxFileBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reattach: %v", err)
 	}
-	container := &Local{opts: LocalOptions{Placement: Container, StateDir: t.TempDir()}}
+	container := &Local{opts: LocalOptions{Placement: Container}, root: t.TempDir()}
 	layout, err := container.layout("contract")
 	if err != nil {
 		t.Fatalf("layout: %v", err)
 	}
-	if err := os.MkdirAll(layout.root, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	madeBy(t, container, layout)
 	reattachedContainer, err := container.reattach("contract")
 	if err != nil {
 		t.Fatalf("reattach a container box: %v", err)

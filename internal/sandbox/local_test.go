@@ -311,9 +311,7 @@ func TestAFollowUpInAKeptBoxCarriesItsOwnLaunchsEnv(t *testing.T) {
 	if err != nil {
 		t.Fatalf("layout: %v", err)
 	}
-	if err := os.MkdirAll(layout.root, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	madeBy(t, container, layout)
 	box, err := container.reattach("box-1")
 	if err != nil {
 		t.Fatalf("reattach: %v", err)
@@ -849,6 +847,7 @@ func TestAttachingToAPausedContainerRefusesItAndLeavesItPaused(t *testing.T) {
 	if err := os.MkdirAll(layout.meta(), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	madeBy(t, local, layout)
 	logged := func() string {
 		raw, _ := os.ReadFile(calls)
 		return string(raw)
@@ -1879,9 +1878,7 @@ func TestAnEnvFileAKilledExecLeftIsSweptOnReattach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(layout.records(), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	madeBy(t, l, layout)
 	left := filepath.Join(layout.records(), envRecord+"-00000000000000ff")
 	if err := os.WriteFile(left, []byte("TOKEN=secret\n"), 0o600); err != nil {
 		t.Fatal(err)

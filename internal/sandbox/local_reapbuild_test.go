@@ -324,7 +324,7 @@ func TestWhatStaysOfALeftBuildIsTriedOnceAGrace(t *testing.T) {
 						"want %d and 0", grace, tried, reaped, grace)
 				}
 				run, _, _ := recordedRun(left)
-				if gone(left) || runtime.holds(left) != tc.recorded || (run.Build != "") != tc.recorded {
+				if gone(left) || runtime.holds(left) != tc.recorded || run.Build != tc.recorded {
 					t.Fatalf("after %d graces the box is gone: %v, its container kept: %v, its record %+v", grace,
 						gone(left), runtime.holds(left), run)
 				}
@@ -501,7 +501,7 @@ func TestABuildWhoseContainerStaysKeepsItsBox(t *testing.T) {
 			boxes := boxesUnder(t, local)
 			at := slices.IndexFunc(boxes, func(l boxLayout) bool {
 				run, _, _ := recordedRun(l)
-				return run.Build != ""
+				return run.Build
 			})
 			if at < 0 || !runtime.holds(boxes[at]) {
 				t.Fatalf("of %d boxes none is the build's beside its container", len(boxes))

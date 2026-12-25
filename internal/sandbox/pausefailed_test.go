@@ -40,6 +40,7 @@ func TestAContainerBoxWhosePauseFailedIsNotRecordedPaused(t *testing.T) {
 	if err := os.MkdirAll(layout.meta(), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	madeBy(t, local, layout)
 	says := func(paused string) {
 		t.Helper()
 		if err := os.WriteFile(state, []byte(paused+"\n"), 0o600); err != nil {

@@ -342,7 +342,7 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 // workspace registry): a later revision driving another harness from the same
 // directory is refused until a restart.
 func buildRevision(cfg *config.Company, env *config.Resolver, plans *harness.Plans, ledger *fleet.Ledger,
-	otel *sandbox.OtelReceiver, fake fakeCell, homes sandbox.HomeMeter, owner string,
+	otel *sandbox.OtelReceiver, fake fakeCell, homes sandbox.HomeMeter, owner boxOwners,
 	uses sandbox.KubeUses, activatedAt time.Time) (*Company, *sandbox.Manager, []string, error) {
 
 	next, err := newCompany(cfg, env, plans, ledger)
