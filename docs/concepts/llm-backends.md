@@ -1923,7 +1923,9 @@ The switch is `OPENCODE_CONFIG_PROJECT_DISABLE` because OpenCode 2 reads `OPENCO
 A phase's web fetch runs on the engine host, at an address its model chose, so it
 is held to the public internet: loopback, a private network and a cloud's
 metadata address are refused, whether the address is written out, behind a name
-or what a page redirects to. The profile's `host_tools.fetch` says what holds it:
+or what a page redirects to. The engine's proxy and its own fetch also refuse the
+[engine machine's own public address](#the-engines-own-public-address). The
+profile's `host_tools.fetch` says what holds it:
 
 | `fetch` | What holds it | Profiles |
 |---|---|---|
@@ -1934,13 +1936,14 @@ or what a page redirects to. The profile's `host_tools.fetch` says what holds it
 [The daily check](#harness-flags-drift--and-thats-a-config-edit-not-a-release)
 asks each of them for a page on loopback, and one whose fetch is its own for a
 public page that redirects there (not Hermes Agent, which fetches parts of itself
-on its first run). An executor's box is on its own network and has [its own
-rules](code-sandbox.md).
+on its first run). An executor's run is held by its box instead, and a `direct`
+one by nothing: it shares the engine's network ([its rules](code-sandbox.md)).
 
 **The engine's fetch** reads one public page as text, 12 KiB at a time: `https` on
 port 443 (an `http` address is asked over TLS), at most 2 MiB in 15 seconds and
 five redirects, with no credential. Its answer reaches the model marked as words
-from outside, and the call is a round's like any of the seat's tools.
+from outside, and the call is a round's like any of the seat's tools. A phase that
+already offers a tool of that name keeps its own, and the engine's is left out.
 It takes the proxy of the engine's environment, not one the entry names.
 OpenCode's and Kimi Code's own fetch goes past a proxy for loopback, so no proxy
 could hold it.
@@ -1949,22 +1952,32 @@ could hold it.
 only the credential minted for that call, and ends with it, every connection
 through it included. It judges each address as it connects, and sets no idle
 limit, so a long answer is never cut. It logs `harness_web_refused` once for each
-address a call was refused, by its host and port.
+address a call was refused and `harness_web_failed` once for each it could not
+reach, by its host and port, with the reason. The harness sees an address that
+cannot be reached as it would with no proxy, so it retries a gateway that restarts.
 
 **What the entry names stays in reach**, by its exact host and port, wherever it
-is. An address is let through by any of three places:
+is. An address is let through by any of four places:
 
 - the entry's `env` (a model gateway's, a telemetry collector's);
 - the entry's `overrides`;
 - the login file its harness keeps in the entry's login home, which may hold a
-  gateway's address that no configuration shows.
+  gateway's address that no configuration shows;
+- the settings file the machine's administrator gives the harness: the `env` of
+  Claude Code's managed settings (`/etc/claude-code/managed-settings.json` and the
+  files in `managed-settings.d` beside it), and Qwen Code's system settings
+  (`/etc/qwen-code/settings.json`, `system-defaults.json`). On macOS both are under
+  `/Library/Application Support`. **Settings the harness fetches from a server, or
+  a device profile holds, are not read**: a gateway they name must stand in the
+  entry's `env` too.
 
 It is read with its scheme (`http://localhost:4318`, not `localhost:4318`), and
-never out of a file `env` only points at. The proxy cannot tell the harness's own
+never out of a file `env` only points at. An address a cloud answers for its
+machine at (`169.254.0.0/16`) is never opened by naming it. The proxy cannot tell the harness's own
 request from its model's fetch, so a fetch reaches those addresses too. The
-services an entry's cloud signs in and answers at
-(`bedrock-runtime.<region>.amazonaws.com`) stay in reach by their own names, for a
-network that answers for them privately. No setting adds another private address: a
+services an entry signs in and answers at (`platform.claude.com`,
+`bedrock-runtime.<region>.amazonaws.com`) stay in reach by their own names on port
+443, for a network that answers for them privately. No setting adds another private address: a
 seat that needs an internal page uses a [tool server](../guides/tools-and-mcp.md).
 
 **A cloud's machine identity still signs in.** Vertex AI, Claude on Google Cloud
@@ -1978,12 +1991,31 @@ from the engine's environment or the entry's `env`, carry what the engine's prox
 admits, and `NO_PROXY` says what goes round yours, never round the engine's: one
 naming `localhost` opens nothing. A proxy reached over TLS is verified by the
 machine's authorities and those in the entry's `NODE_EXTRA_CA_CERTS` and
-`SSL_CERT_FILE`. An address is judged in every spelling before your proxy hears of
-it. A name is resolved by your proxy, which decides what it may reach, as for every
-address a remote party names
+`SSL_CERT_FILE`.
+
+**Your own proxy must itself refuse private addresses.** An address written out is
+judged here, in every spelling, before your proxy hears of it, and what is neither
+an address nor a name is refused, as is a name whose last part is a number
+(`my-svc.123`), which the URL standard reads as an address. A name is not judged: your
+proxy resolves it, and a name that leads to loopback or a private network reaches
+whatever your proxy lets it, as for every address a remote party names
 ([ADR-0072](https://github.com/crewlet/crewlet/blob/main/adr/0072-a-url-a-remote-party-names-is-dialled-only-through-the-public-address-guard.md)).
 A Claude Code managed settings file that sets a proxy of its
 own wins over the engine's, as its operator's policy.
+
+#### The engine's own public address
+
+A connection to the engine machine's own public address never leaves the machine,
+so it would go round your provider's firewall and find whatever listens on every
+interface. The engine's proxy and its own fetch refuse each address the machine's
+interfaces hold, and an IPv6 neighbour in their prefix. What they can't see still
+passes, so hold it with the machine's own firewall, or bind it to a private
+address:
+
+- an engine in a container sees the container's address, not its host's;
+- a public address your provider translates to a private one is not on the
+  machine, though a connection there passes your provider's firewall;
+- Copilot and Hermes Agent judge an address by their own rule.
 
 #### Turning the web off
 
@@ -3195,6 +3227,7 @@ removes a field.
 | `local_tools` | The profile's stance on the harness's own tools: `denied` or `vendor-default`. |
 | `local_tools_note` | Why a `vendor-default` stance is one. |
 | `host_tools` | `{web, fetch, leftovers: [{names, why}]}`: every tool of the harness's own a call on the engine host may be offered, its web tools and what no switch removes, each with why it may stay ([the rule](#the-harnesss-own-tools-denied)). `fetch` is what keeps its web fetch to the public internet, `proxied`, `refused` or `engine` ([what each means](#a-phases-web-reaches-the-public-internet)); say `proxied` only of a harness that sends a loopback address through its proxy too. The doctor prints the leftovers. It states and switches nothing: an override that changes what a call is offered states that here too. |
+| `host_settings` | `{files, whole}`: the settings files of the machine's administrator, which the harness reads over its entry's `env`: absolute paths or patterns, lowest first (`claude-code`'s managed settings, `qwen-code`'s system settings). The engine's proxy lets a call reach [the addresses they name](#a-phases-web-reaches-the-public-internet): those in each file's `env`, and with `whole` those anywhere in it. |
 | `web_tools` | The entry's stance on the harness's own web tools: `allowed` (the default, and every seat's), `denied` or `search`. `denied` runs the harness through `web_denial`, and is refused on a profile that has none unless it sets `no_web_tools`; `search` is Ask Crewlet's search run through `web_search`, set by the engine and never by an entry. |
 | `web_tools_note` | How the profile's web denial was measured, or why it has none. |
 | `tools_off` | `{args, refuses, note}`: how the harness's run is left with no tool of its own, by construction. `args` are argument runs (`[["--tools", ""], ["--strict-mcp-config"]]`), each of which must appear adjacent and once in the argv; `refuses` are flags that bring a tool back in the call's own arguments; the `mcp` block's arguments are judged apart, and its `allow_args` may name only the engine's tools. Requires `local_tools: denied` and a `note` saying how it was measured. A helper runs only on an entry whose argv passes it. |

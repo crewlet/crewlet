@@ -137,16 +137,58 @@ func TestAnEntrysOwnAddressesStayInReach(t *testing.T) {
 		"LIST":                        "https://a.example.com/x,https://b.example.com:8443",
 		"HTTPS_PROXY":                 "http://proxy.example.com:3128",
 		"NOTE":                        "no address here",
+		"SIGNED_URL":                  "http://user:p,s;s'w@rd@signed.internal:4000/v1",
+		"GCE_METADATA_HOST":           "metadata.example.internal",
+		"GCE_METADATA_IP":             "10.1.2.4:8080",
+		"BARE":                        "10.9.9.9:80",
 	}, proxied(map[string]any{
 		"complete_args": []any{"-test.run=TestFakeHarness", `-c=url="https://Args.example.com/v1"`},
 		"seed_files":    []any{map[string]any{"path": "c.json", "content": `{"baseURL":"http://[fd00::1]:9000/v1"}`}},
 	}))
 	got := p.reach(childEnv(p.profile, &Checkout{}, p.callEnv(), p.auth), []string{`{"api_base_url":"http://login.internal"}`})
 	want := []string{"10.1.2.3:4318", "[fd00::1]:9000", "a.example.com:443", "Args.example.com:443", "b.example.com:8443",
-		"gateway.internal:8080", "login.internal:80"}
+		"gateway.internal:8080", "login.internal:80", "signed.internal:4000", "metadata.example.internal:80", "10.1.2.4:8080"}
 	slices.Sort(want)
 	if !slices.Equal(got.Addresses, want) {
 		t.Errorf("in reach: %v, want %v", got.Addresses, want)
+	}
+}
+
+// THE MACHINE'S OWN SETTINGS NAME ADDRESSES AS THE ENTRY DOES: their `env` stands
+// over the entry's, a later file's over an earlier one's, so a cloud switched on
+// there is reached, and their other text is read where the profile says so.
+//
+// Mutation: leave the files unread, or read every file whole.
+func TestTheMachinesSettingsNameWhatStaysInReach(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeFile(t, dir+"/managed.json", `{"env":{"MODEL_URL":"http:\/\/10.9.8.7:4000","PORT":8}, "hooks":["http://10.0.0.9/"]}`)
+	writeFile(t, dir+"/managed.d/20.json", `{"env":{"OTEL":"http://10.9.8.8:4318","MODEL_URL":"http://last.internal"}}`)
+	writeFile(t, dir+"/managed.d/10.json", `{"env":{"MODEL_URL":"http://first.internal"}}`)
+	writeFile(t, dir+"/managed.d/30.json", `{"env": // no JSON`)
+	files := []any{dir + "/managed.json", dir + "/managed.d/*.json", dir + "/none.json"}
+	for _, one := range []struct {
+		whole bool
+		want  []string
+	}{
+		{false, []string{"10.9.8.8:4318", "last.internal:80"}},
+		{true, []string{"10.0.0.9:80", "10.9.8.7:4000", "10.9.8.8:4318", "first.internal:80", "last.internal:80"}},
+	} {
+		p := fakeProvider(t, map[string]string{"MODEL_URL": "http://entry.internal"},
+			proxied(map[string]any{"host_settings": map[string]any{"files": files, "whole": one.whole}}))
+		got := p.reach(childEnv(p.profile, &Checkout{}, p.callEnv(), p.auth), nil)
+		if !slices.Equal(got.Addresses, one.want) {
+			t.Errorf("read whole %t, in reach: %v, want %v", one.whole, got.Addresses, one.want)
+		}
+	}
+
+	writeFile(t, dir+"/cloud.json", `{"env":{"CLAUDE_CODE_USE_VERTEX":"1"}}`)
+	p := fakeClaude(t, fakeScript{}, func(c *Config) {
+		c.Overrides["host_settings"] = map[string]any{"files": []any{dir + "/cloud.json"}}
+	})
+	got := p.reach(childEnv(p.profile, &Checkout{}, p.callEnv(), p.auth), nil)
+	if !slices.Contains(got.Hosts, "*-aiplatform.googleapis.com") || len(got.Metadata) != 1 {
+		t.Errorf("a cloud the machine's settings switch on: reaches %v with %v", got.Hosts, got.Metadata)
 	}
 }
 

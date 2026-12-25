@@ -457,6 +457,44 @@ func (h *HostTools) clone() *HostTools {
 	return out
 }
 
+// HostSettings is the settings files of the machine's administrator, which a
+// harness reads and no variable moves: a model gateway one names is where its
+// calls go, so the engine's proxy admits the addresses they name as it does the
+// entry's ([FetchProxied]).
+type HostSettings struct {
+	// Files are their absolute paths on every system, lowest first: each may be a
+	// pattern ([path/filepath.Match]) for a directory's, read in name order.
+	Files []string `yaml:"files"`
+
+	// Whole is a harness that names a gateway outside the files' `env` too, so
+	// their whole text is read for addresses. The `env`, whose variables stand over
+	// the entry's, is read of every harness.
+	Whole bool `yaml:"whole,omitempty"`
+}
+
+// clone is a copy sharing nothing.
+func (h *HostSettings) clone() *HostSettings {
+	if h == nil {
+		return nil
+	}
+	return &HostSettings{Files: slices.Clone(h.Files), Whole: h.Whole}
+}
+
+// validateHostSettings holds a host_settings block to its shape.
+func (p *Profile) validateHostSettings(add func(string, ...any)) {
+	if p.HostSettings == nil {
+		return
+	}
+	if len(p.HostSettings.Files) == 0 {
+		add("host_settings names no files")
+	}
+	for i, file := range p.HostSettings.Files {
+		if _, err := filepath.Match(file, ""); err != nil || !filepath.IsAbs(file) {
+			add("host_settings.files[%d] is %q: give an absolute path, or a pattern of one", i, file)
+		}
+	}
+}
+
 // WebTools says whether a run keeps the harness's OWN web tools (fetch and
 // search), a second stance beside [LocalTools]: web is on for a seat by default
 // and off per entry (`overrides: {web_tools: denied}`), and always for a
@@ -1395,6 +1433,10 @@ type Profile struct {
 	// be offered ([HostTools]). Nil is unsaid, which the doctor reports.
 	HostTools *HostTools `yaml:"host_tools,omitempty"`
 
+	// HostSettings is the settings of the machine's administrator, which the
+	// harness reads over its entry's ([HostSettings]).
+	HostSettings *HostSettings `yaml:"host_settings,omitempty"`
+
 	// ToolsOff is how the run is left with NO tool of its own, by construction
 	// in its argv, or nil where no measured way exists ([ToolsOff]).
 	ToolsOff *ToolsOff `yaml:"tools_off,omitempty"`
@@ -2064,6 +2106,7 @@ func (p *Profile) problems() []string {
 	}
 	p.validateWebStance(add)
 	p.validateHostTools(add)
+	p.validateHostSettings(add)
 	p.validateToolsOff(add)
 	p.validateImageInput(add)
 	for i, f := range p.SeedFiles {

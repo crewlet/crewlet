@@ -115,6 +115,14 @@ claude-code:
     # too, unless NO_PROXY excepts one (measured on 2.1.358). Alone it fetches a
     # loopback, private or link-local address; only a host with no dot is refused.
     fetch: proxied
+  # Its managed settings, whose `env` stands over the call's own (measured on
+  # 2.1.358): the paths are the ones its program names.
+  host_settings:
+    files:
+      - "/etc/claude-code/managed-settings.json"
+      - "/etc/claude-code/managed-settings.d/*.json"
+      - "/Library/Application Support/ClaudeCode/managed-settings.json"
+      - "/Library/Application Support/ClaudeCode/managed-settings.d/*.json"
   # WEB OFF, for an entry that sets `overrides: {web_tools: denied}` and for
   # every helper's run of an entry. The seats' --tools allow list names
   # the two web tools and nothing else, so the denial empties it
@@ -520,7 +528,7 @@ claude-code:
        signs: [ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN],
        may_sign: [ANTHROPIC_CUSTOM_HEADERS, ANTHROPIC_PROFILE, ANTHROPIC_FEDERATION_RULE_ID,
          ANTHROPIC_IDENTITY_TOKEN, ANTHROPIC_IDENTITY_TOKEN_FILE],
-       hosts: [api.anthropic.com]}
+       hosts: [api.anthropic.com, platform.claude.com]} # the second refreshes the sign-in (refresh.measured.txt)
     - {id: gateway, switch: CLAUDE_CODE_USE_GATEWAY, address: [ANTHROPIC_BASE_URL],
        may_sign: [ANTHROPIC_CUSTOM_HEADERS]}
     - {id: bedrock, switch: CLAUDE_CODE_USE_BEDROCK,
@@ -1395,6 +1403,15 @@ qwen-code:
     # too (measured on 0.31.1). Alone it fetches a loopback, private or
     # link-local address.
     fetch: proxied
+  # Its system settings, at the paths 0.31.1 names. A gateway stands in them
+  # outside `env` too (modelProviders, security.auth).
+  host_settings:
+    files:
+      - "/etc/qwen-code/system-defaults.json"
+      - "/etc/qwen-code/settings.json"
+      - "/Library/Application Support/QwenCode/system-defaults.json"
+      - "/Library/Application Support/QwenCode/settings.json"
+    whole: true
   # The settings in the seat's home, each a switch 0.28.4 reads:
   #
   #   tools.core, permissions  the web tools and nothing else. tools.core is
@@ -1660,7 +1677,10 @@ qwen-code:
   # Where that key is sent, as the runner fills it from the entry's env.
   identity_env: ["OPENAI_BASE_URL"]
   sign_in_routes:
-    - {id: openai, address: [OPENAI_BASE_URL], signs: [OPENAI_API_KEY]}
+    # The hosts are the subscription's, constants of its program: its sign-in is
+    # refreshed at the first (refresh.measured.txt) and its model answers at the
+    # second.
+    - {id: openai, address: [OPENAI_BASE_URL], signs: [OPENAI_API_KEY], hosts: [auth.qwen.ai, api.qwen.ai]}
   # A name other vendors' keys go in too, sent to whatever OPENAI_BASE_URL
   # names: an entry names its key, and nothing falls back to this variable.
   api_key_env_shared: true
@@ -3291,8 +3311,9 @@ muse-code:
   # subscription seat authenticates from that file.
   api_key_env: "META_API_KEY"
   # No variable moves its calls (measured on 1.4.25, muse.go).
+  # The hosts are constants of its program (1.5.5).
   sign_in_routes:
-    - {id: meta, signs: [META_API_KEY]}
+    - {id: meta, signs: [META_API_KEY], hosts: [api.meta.ai, auth.meta.com]}
   # `muse login` brokers the browser sign-in; `muse logout` removes the stored
   # credential and leaves an exported META_API_KEY alone. Both are real
   # subcommands, which matters because `muse` takes a bare argument as a
