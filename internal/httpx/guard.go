@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -203,6 +204,19 @@ func (g *guard) judgeAddr(ctx context.Context, ip netip.Addr) error {
 	}
 	return nil
 }
+
+// DialPublic connects to addr (host:port) where an address of the host's is on
+// the public internet, judged at the socket as [Guarded]'s dials are, and
+// refuses it with [ErrNotPublic] otherwise. It is the door for a proxy, which
+// carries another program's bytes and so has no client of its own to guard.
+func DialPublic(ctx context.Context, network, addr string) (net.Conn, error) {
+	return publicGuard().dial(ctx, network, addr)
+}
+
+// publicGuard is the guard [DialPublic] dials through.
+var publicGuard = sync.OnceValue(func() *guard {
+	return newGuard(&net.Dialer{Timeout: guardDialTimeout, KeepAlive: guardKeepAlive}, onNetwork)
+})
 
 // proxyAddr is the address the transport dials for the proxy u, spelled as it
 // spells it: the host and the scheme's port when u names none. A spelling that

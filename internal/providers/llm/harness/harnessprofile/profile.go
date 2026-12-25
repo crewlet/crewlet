@@ -380,8 +380,31 @@ func (t LocalTools) Valid() bool {
 type HostTools struct {
 	// Web is the harness's web tools, by the names its model is offered them.
 	Web []string `yaml:"web,omitempty"`
+	// Fetch is what keeps the harness's web fetch to the public internet.
+	Fetch HostFetch `yaml:"fetch,omitempty"`
 	// Leftovers is every other tool that may be on offer.
 	Leftovers []Leftover `yaml:"leftovers,omitempty"`
+}
+
+// HostFetch is what keeps a harness's own web fetch, whose address its model
+// chooses, off the engine's network.
+type HostFetch string
+
+const (
+	// FetchProxied is a harness that sends every request through the proxy it is
+	// told of, loopback included, so the engine's holds it (package webgate).
+	FetchProxied HostFetch = "proxied"
+	// FetchRefused is a harness that refuses such an address itself.
+	FetchRefused HostFetch = "refused"
+)
+
+// Valid reports whether f is a value this package knows.
+func (f HostFetch) Valid() bool { return f == FetchProxied || f == FetchRefused }
+
+// FetchesThroughProxy reports whether a call of this profile runs behind the
+// engine's proxy: its web is on, and a proxy is what holds its fetch.
+func (p *Profile) FetchesThroughProxy() bool {
+	return p.HostTools != nil && p.HostTools.Fetch == FetchProxied && p.EffectiveWebTools() == WebToolsAllowed
 }
 
 // Leftover is tools no switch removes, and why they may stay: what they reach.
@@ -418,7 +441,7 @@ func (h *HostTools) clone() *HostTools {
 	if h == nil {
 		return nil
 	}
-	out := &HostTools{Web: slices.Clone(h.Web), Leftovers: slices.Clone(h.Leftovers)}
+	out := &HostTools{Web: slices.Clone(h.Web), Fetch: h.Fetch, Leftovers: slices.Clone(h.Leftovers)}
 	for i := range out.Leftovers {
 		out.Leftovers[i].Names = slices.Clone(out.Leftovers[i].Names)
 	}
@@ -2242,6 +2265,13 @@ func (p *Profile) validateHostTools(add func(string, ...any)) {
 	}
 	for _, name := range h.Web {
 		named("host_tools.web", name)
+	}
+	switch {
+	case h.Fetch == "":
+	case !h.Fetch.Valid():
+		add("host_tools.fetch is %q: use %q or %q", h.Fetch, FetchProxied, FetchRefused)
+	case len(h.Web) == 0:
+		add("host_tools.fetch is set, but host_tools.web names no web tool")
 	}
 	for i, left := range h.Leftovers {
 		where := fmt.Sprintf("host_tools.leftovers[%d]", i)

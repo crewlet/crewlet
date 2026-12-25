@@ -134,6 +134,7 @@
 | `providers/llm/wiretest` | TEST-ONLY: a stand-in model provider over HTTP, answering each API a harness asks a model in from one script, so a real harness runs with no vendor and no key. |
 | `providers/llm/harness` | The only model backend: drives a vendor's own harness as a process, with a seat home per call, the seat's tools served as one MCP server, and a spent sign-in benched on this node. |
 | `providers/llm/harness/harnessprofile` | The harness profile table (`profiles.yaml`): what each harness accepts, the merge of an entry's `overrides` and the rules a merged profile is held to; a leaf so `config` can judge entries against it. |
+| `providers/llm/harness/webgate` | The proxy a harness call's web fetch goes through, one per call: public addresses, and what the entry names. |
 | `speech` | Dictation's speech-to-text: a local streaming recognizer (sherpa-onnx, embedded per platform, in a re-executed worker process) behind the `Streamer` interface, its pinned model table and the `Fake`. |
 | `sandbox` | The executor runtime: every agent seat's executor is its harness's own run in a box, launched detached, collected and resumed by the engine, its session kept between boxes; the in-box runners are `sandbox/executor`'s. |
 | `sandbox/homecache` | A node's cache of provisioned container box homes: a seat's setup run once per key, a new box's home copied from it, no credential ever kept. |

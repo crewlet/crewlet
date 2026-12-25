@@ -60,13 +60,14 @@
 // copy, and the two had already drifted apart, the second admitting
 // carrier-grade NAT and the documentation ranges. Which addresses are on the
 // public internet is one rule, reached through three doors. [Guarded]'s
-// dialer takes a [Rule] from [NewRule] once a dial and asks it of each address
-// at the socket made for it, before the connect, so net.Dialer still resolves
-// the name and races its addresses. A dialer that hands an address to another
-// program to connect to (git, for an import or a mirror) takes it from
-// [ResolvePublic], which returns a host's addresses only when every one is
-// public. And a caller with an address and no dial asks [Public], the verdict
-// on a network that names no NAT64 prefix of its own.
+// dialer, which a proxy dials through by [DialPublic], takes a [Rule] from
+// [NewRule] once a dial and asks it of each address at the socket made for it,
+// before the connect, so net.Dialer still resolves the name and races its
+// addresses. A dialer that hands an address to another program to connect to
+// (git, for an import or a mirror) takes it from [ResolvePublic], which returns
+// a host's addresses only when every one is public. And a caller with an
+// address and no dial asks [Public], the verdict on a network that names no
+// NAT64 prefix of its own.
 //
 // The rule holds IPv4 to the blocks IANA's special-purpose registry reserves,
 // and IPv6 to an ALLOWLIST: global unicast (2000::/3), less the blocks in it

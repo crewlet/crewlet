@@ -60,6 +60,9 @@ type rig struct {
 	// handsUnseen is a harness whose stream shows nothing of what it is handed at
 	// work, so a run's transcript has none of a message a colleague sent it there.
 	handsUnseen bool
+	// installsItself is a harness that fetches parts of itself as it first runs
+	// in a home, so it is never given a stand-in for the internet.
+	installsItself bool
 }
 
 // spentAccounts is how the vendor of each API refuses a request of an account
@@ -172,8 +175,9 @@ var rigs = map[string]rig{
 		// its tool search is on, which it is otherwise only past so many tools.
 		home: map[string]string{".hermes/config.yaml": hermesProvider + "tools:\n  tool_search:\n    enabled: \"on\"\n" +
 			"skills:\n  trusted_project_dirs: [\"{HOME}/" + sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
-		hostSeeds:   map[string]string{".hermes/config.yaml": hermesProvider},
-		handsUnseen: true,
+		hostSeeds:      map[string]string{".hermes/config.yaml": hermesProvider},
+		handsUnseen:    true,
+		installsItself: true,
 	},
 	executor.PiName: {
 		model: "standin/stand-in",

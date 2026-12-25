@@ -111,6 +111,10 @@ claude-code:
   local_tools: denied
   host_tools:
     web: [WebFetch, WebSearch]
+    # Every request goes through the proxy it is told of, a loopback address's
+    # too, unless NO_PROXY excepts one (measured on 2.1.358). Alone it fetches a
+    # loopback, private or link-local address; only a host with no dot is refused.
+    fetch: proxied
   # WEB OFF, for an entry that sets `overrides: {web_tools: denied}` and for
   # every helper's run of an entry. The seats' --tools allow list names
   # the two web tools and nothing else, so the denial empties it
@@ -508,12 +512,15 @@ claude-code:
     - "VERTEX_REGION_CLAUDE_*"
   # Which of those are of one route, with what signs its calls in: the headers
   # every request carries, a cloud's keys, a workload's identity, and the switches
-  # that skip a cloud's signing.
+  # that skip a cloud's signing. On Google's and Azure's clouds it asks the
+  # machine's metadata address for a token through its proxy, with the cloud's
+  # header; on Bedrock it asks past the proxy (measured on 2.1.358).
   sign_in_routes:
     - {id: anthropic, address: [ANTHROPIC_BASE_URL],
        signs: [ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN],
        may_sign: [ANTHROPIC_CUSTOM_HEADERS, ANTHROPIC_PROFILE, ANTHROPIC_FEDERATION_RULE_ID,
-         ANTHROPIC_IDENTITY_TOKEN, ANTHROPIC_IDENTITY_TOKEN_FILE]}
+         ANTHROPIC_IDENTITY_TOKEN, ANTHROPIC_IDENTITY_TOKEN_FILE],
+       hosts: [api.anthropic.com]}
     - {id: gateway, switch: CLAUDE_CODE_USE_GATEWAY, address: [ANTHROPIC_BASE_URL],
        may_sign: [ANTHROPIC_CUSTOM_HEADERS]}
     - {id: bedrock, switch: CLAUDE_CODE_USE_BEDROCK,
@@ -525,32 +532,41 @@ claude-code:
          ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION, AWS_ENDPOINT_URL_BEDROCK_RUNTIME],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, CLAUDE_CODE_SKIP_BEDROCK_AUTH,
-         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_BEDROCK_AUTH}
+         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_BEDROCK_AUTH,
+       hosts: ["bedrock-runtime.*.amazonaws.com", "bedrock.*.amazonaws.com", sts.amazonaws.com, "sts.*.amazonaws.com"]}
     - {id: mantle, switch: CLAUDE_CODE_USE_MANTLE, address: [ANTHROPIC_BEDROCK_MANTLE_BASE_URL],
        place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, ANTHROPIC_BEDROCK_REGION,
          ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION],
        signs: [AWS_BEARER_TOKEN_BEDROCK],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN, CLAUDE_CODE_SKIP_MANTLE_AUTH,
-         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_MANTLE_AUTH}
+         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_MANTLE_AUTH,
+       hosts: ["bedrock-mantle.*.api.aws", sts.amazonaws.com, "sts.*.amazonaws.com"]}
     - {id: aws, switch: CLAUDE_CODE_USE_ANTHROPIC_AWS, address: [ANTHROPIC_AWS_BASE_URL],
        place: [AWS_REGION, AWS_DEFAULT_REGION, AWS_PROFILE, ANTHROPIC_AWS_WORKSPACE_ID],
        signs: [ANTHROPIC_AWS_API_KEY],
        may_sign: [AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_SESSION_TOKEN,
          CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH, ANTHROPIC_CUSTOM_HEADERS],
-       skip: CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH}
+       skip: CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH,
+       hosts: ["aws-external-anthropic.*.api.aws", sts.amazonaws.com, "sts.*.amazonaws.com"]}
     - {id: vertex, switch: CLAUDE_CODE_USE_VERTEX, address: [ANTHROPIC_VERTEX_BASE_URL],
        place: [ANTHROPIC_VERTEX_PROJECT_ID, CLOUD_ML_REGION, "VERTEX_REGION_CLAUDE_*"],
        may_sign: [GOOGLE_APPLICATION_CREDENTIALS, CLAUDE_CODE_SKIP_VERTEX_AUTH, ANTHROPIC_CUSTOM_HEADERS],
-       skip: CLAUDE_CODE_SKIP_VERTEX_AUTH}
+       skip: CLAUDE_CODE_SKIP_VERTEX_AUTH,
+       hosts: ["*-aiplatform.googleapis.com", aiplatform.googleapis.com, oauth2.googleapis.com,
+         sts.googleapis.com, iamcredentials.googleapis.com],
+       metadata_header: "Metadata-Flavor: Google"}
     - {id: google-cloud, switch: CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD,
        address: [ANTHROPIC_GOOGLE_CLOUD_BASE_URL],
        place: [ANTHROPIC_GOOGLE_CLOUD_PROJECT, ANTHROPIC_GOOGLE_CLOUD_LOCATION, ANTHROPIC_GOOGLE_CLOUD_WORKSPACE_ID],
        may_sign: [GOOGLE_APPLICATION_CREDENTIALS, CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH,
-         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH}
+         ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_ANTHROPIC_GOOGLE_CLOUD_AUTH,
+       hosts: [claude.googleapis.com, oauth2.googleapis.com, sts.googleapis.com, iamcredentials.googleapis.com],
+       metadata_header: "Metadata-Flavor: Google"}
     - {id: foundry, switch: CLAUDE_CODE_USE_FOUNDRY,
        address: [ANTHROPIC_FOUNDRY_BASE_URL, ANTHROPIC_FOUNDRY_RESOURCE],
        signs: [ANTHROPIC_FOUNDRY_API_KEY, ANTHROPIC_FOUNDRY_AUTH_TOKEN],
-       may_sign: [CLAUDE_CODE_SKIP_FOUNDRY_AUTH, ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_FOUNDRY_AUTH}
+       may_sign: [CLAUDE_CODE_SKIP_FOUNDRY_AUTH, ANTHROPIC_CUSTOM_HEADERS], skip: CLAUDE_CODE_SKIP_FOUNDRY_AUTH,
+       hosts: ["{ANTHROPIC_FOUNDRY_RESOURCE}.services.ai.azure.com"], metadata_header: "Metadata: true"}
   # `auth login`, NOT `/login`. `claude` takes a bare argument as the PROMPT
   # ("Usage: claude [options] [command] [prompt]"), so `claude /login` never ran
   # a login command at all: it opened an INTERACTIVE SESSION carrying `/login`
@@ -1375,6 +1391,10 @@ qwen-code:
   local_tools: denied
   host_tools:
     web: [web_fetch, web_search]
+    # Every request goes through the proxy it is told of, a loopback address's
+    # too (measured on 0.31.1). Alone it fetches a loopback, private or
+    # link-local address.
+    fetch: proxied
   # The settings in the seat's home, each a switch 0.28.4 reads:
   #
   #   tools.core, permissions  the web tools and nothing else. tools.core is
@@ -2284,6 +2304,9 @@ copilot:
   local_tools: denied
   host_tools:
     web: [web_fetch, web_search]
+    # It resolves the host and refuses a loopback, private or link-local
+    # address, a redirect's too (measured on 1.0.129).
+    fetch: refused
   # WEB OFF: the web tools out of --available-tools and no URL allowed, nothing
   # left to --deny-tool. Measured on 1.0.129: with --allow-all-urls,
   # --allow-url, COPILOT_ALLOW_ALL=true and a home allowedUrls all set, a
@@ -3041,6 +3064,9 @@ muse-code:
   local_tools: denied
   host_tools:
     web: [web_fetch, web_search]
+    # Every request goes through the proxy it is told of, a loopback address's
+    # too (measured on 1.5.5). Alone it fetches a loopback or private address.
+    fetch: proxied
   web_tools_note: "no web denial: an empty run.toolset would be one, but it has not been measured against a muse-code harness, so this profile cannot serve the assistant"
   seed_files:
     - path: .config/muse/settings.json
@@ -3999,6 +4025,9 @@ hermes:
   local_tools: denied
   host_tools:
     web: [web_extract, web_search]
+    # It refuses a host that is, or resolves to, a private or internal address
+    # (measured on 1.1.1), and a vendor's service makes the fetch.
+    fetch: refused
   web_tools_note: "no web denial: an empty --toolsets would be one, but it has not been measured against a hermes harness, so this profile cannot serve the assistant"
   model_args: ["--model", "{model}"]
   # `--reasoning`, read on 0.23.3 (hermes_constants.py VALID_REASONING_EFFORTS,
