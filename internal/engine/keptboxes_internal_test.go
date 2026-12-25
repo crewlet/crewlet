@@ -249,6 +249,7 @@ func TestALaunchOverAsItAsksForItsBoxMakesNoOther(t *testing.T) {
 // nowhere.
 type movingNothing struct{}
 
+func (movingNothing) boxPastAge(time.Time) bool                  { return false }
 func (movingNothing) moveKept(context.Context, keptAsk) movedBox { return movedBox{} }
 
 // movingTo is a keeper's answer to the ask, with the row the log names once it
@@ -259,6 +260,8 @@ type movingTo struct {
 	left  *boxesLeftOf
 	asked []keptAsk
 }
+
+func (*movingTo) boxPastAge(time.Time) bool { return false }
 
 func (m *movingTo) moveKept(_ context.Context, ask keptAsk) movedBox {
 	m.asked = append(m.asked, ask)

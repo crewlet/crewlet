@@ -1164,8 +1164,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	// A RELAUNCH'S ROW STAYS THE CLAIM IT IS until its job starts: what the
 	// claim holds is given back where it gets none ([launchOpening]).
 	opening := &launchOpening{c: c, m: m, req: req, row: row, from: from, fence: fence}
-	defer func() { err = opening.waits.said(err) }()
-	opened, err := opening.begin(ctx)
+	var opened PendingRun
+	defer func() { err = waitingFor(opening.waits.said(err), opened) }()
+	opened, err = opening.begin(ctx)
 	if errors.Is(err, ErrPassesRunning) {
 		// THE TURN'S PREVIOUS JOB STILL RUNS ITS HARNESS'S PASSES in the box
 		// this job would take: its reservation settled, the frame waits for

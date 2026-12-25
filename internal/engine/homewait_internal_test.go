@@ -391,7 +391,8 @@ func TestTheCellALaunchTakesIsAskedForItsHomeFirst(t *testing.T) {
 // in that box.
 //
 // Mutations, each red: start in a new box where the keeper withdraws, or where nobody serves
-// the ask; drop the unread keeper on its way to the launch; fail the delivery.
+// the ask; drop the unread keeper on its way to the launch; fail the delivery; leave off what
+// the wait says of the box, for the look to ask by.
 func TestAMessageWaitsWhereItsBoxsKeeperStopsOrCrashes(t *testing.T) {
 	t.Parallel()
 	for name, serves := range map[string]bool{"it stops as it is asked": true, "it crashed, its lease standing": false} {
@@ -423,6 +424,11 @@ func TestAMessageWaitsWhereItsBoxsKeeperStopsOrCrashes(t *testing.T) {
 			_, err := k.launch(t, l, l.ProbeSession(k.ctx), "")
 			if !errors.Is(err, sandbox.ErrSealedWaits) {
 				t.Fatalf("the launch = %v, want it to end for its message to wait", err)
+			}
+			box, _ := errors.AsType[*sandbox.SealedWaitError](err)
+			if ended := k.log.rows["t1"].EndedAt; box == nil || box.Turn != "t1" || box.KeptOn != "node-a" ||
+				box.By != "t2" || ended.IsZero() || !box.Ended.Equal(ended) {
+				t.Errorf("the wait is for %+v, want t1's box on node-a, t1 ended at %v, for t2", box, ended)
 			}
 			if asked := len(keeper.handed) > 0; asked != serves {
 				t.Errorf("the keeper was asked: %v, want %v", asked, serves)

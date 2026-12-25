@@ -15,7 +15,7 @@ import (
 // A MESSAGE WAITS FOR ITS CONVERSATION'S SEALED BOX ([sandbox.ErrSealedWaits]): where a
 // turn could not restore the box for nothing the box is at fault for, its message waits
 // aside on the seat's inbox, spending no delivery, and is handed back for another try once
-// the box can be reached again ([sandbox.Coordinator.SealedAway]), asked after a wait that
+// the box can be reached again ([Engine.sealedAway]), asked after a wait that
 // doubles. A failure's own backoff would spend its 25 deliveries within some ten
 // minutes of an outage and retire it to a dead letter nobody replays. NOT A PARK, which holds
 // the seat's whole inbox: its other conversations need nothing of this box. The sealed box's
@@ -52,11 +52,13 @@ type sealedWaits struct {
 
 type sealedWaitKey struct{ handle, conversation string }
 
-// sealedWait is one conversation's: whose sealed box its messages wait for, since when, and
-// what the last try or look failed for; how long they wait now, what ends that, whether it
-// has, and which messages were told that they wait.
+// sealedWait is one conversation's: the box its messages wait for, as the launch that could
+// not have it would ask for it, and when the turn that left it ended; since when they wait,
+// and what the last try or look failed for; how long they wait now, what ends that, whether
+// it has, and which messages were told that they wait.
 type sealedWait struct {
-	turn  string
+	box   keptAsk
+	ended time.Time
 	since time.Time
 	why   string
 	wait  time.Duration
@@ -76,10 +78,12 @@ func (e *Engine) waitForSealed(handle, conversation string, evs []*events.Event,
 		return besideAnswer{}
 	}
 	key := sealedWaitKey{handle, conversation}
-	next := &sealedWait{since: time.Now(), why: textcut.Within(why.Error(), sealedWhyMost),
+	next := &sealedWait{box: keptAsk{asker: boxAsker{handle: handle, conversation: conversation}},
+		since: time.Now(), why: textcut.Within(why.Error(), sealedWhyMost),
 		wait: sealedWaitFirst, wakes: map[string]bool{}}
 	if box, ok := errors.AsType[*sandbox.SealedWaitError](why); ok {
-		next.turn = box.Turn
+		next.box.keptOn, next.box.baseTurn, next.box.asker.turn = box.KeptOn, box.Turn, box.By
+		next.ended = box.Ended
 	}
 	if held := w.waits[key]; held != nil {
 		held.alarm.Stop()
@@ -137,7 +141,7 @@ func (e *Engine) sealedAgain(key sealedWaitKey, held *sealedWait) {
 		return
 	}
 	rt.coordinator.Detach(func(ctx context.Context) {
-		away := rt.coordinator.SealedAway(ctx, key.handle, held.turn)
+		away := e.sealedAway(ctx, rt.coordinator, held)
 		w := &e.sealedWaits
 		w.mu.Lock()
 		switch {
@@ -156,6 +160,22 @@ func (e *Engine) sealedAgain(key sealedWaitKey, held *sealedWait) {
 	})
 }
 
+// sealedAway is why the box held waits for cannot be had yet, nil once a turn is worth a try
+// ([sandbox.Coordinator.SealedAway]). ONE THE LOG NAMES NOWHERE is asked for as a launch
+// would ([Engine.moveKept]), since a turn that found the node keeping it still down, or
+// unable to seal it, would have run for nothing: sealed for the look, it is the turn's to
+// restore, and what its keeper says is wrong with it the turn hears again.
+func (e *Engine) sealedAway(ctx context.Context, coordinator *sandbox.Coordinator, held *sealedWait) error {
+	if e.boxPastAge(held.ended) {
+		return nil
+	}
+	away := coordinator.SealedAway(ctx, held.box.asker.handle, held.box.baseTurn)
+	if errors.Is(away, sandbox.ErrNoBoxArchive) {
+		return e.moveKept(ctx, held.box).unread
+	}
+	return away
+}
+
 // sealedOver is [Dispatcher.SealedOver]: a turn of handle's conversation came to an end that
 // was no wait for its box, so what still waits for it runs now, and a later wait begins anew.
 func (e *Engine) sealedOver(handle, conversation string) {
@@ -170,7 +190,8 @@ func (e *Engine) sealedOver(handle, conversation string) {
 	w.mu.Unlock()
 	if rt := e.sandbox.Load(); held != nil && rt != nil {
 		rt.coordinator.Detach(func(ctx context.Context) {
-			e.handBackSealed(ctx, rt, key, &sealedWait{turn: held.turn, wait: sealedWaitFirst, wakes: map[string]bool{}})
+			e.handBackSealed(ctx, rt, key, &sealedWait{box: held.box, ended: held.ended,
+				wait: sealedWaitFirst, wakes: map[string]bool{}})
 		})
 	}
 }

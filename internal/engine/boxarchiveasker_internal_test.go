@@ -81,25 +81,54 @@ func TestAKeeperNobodyAnswersForIsWaitedFor(t *testing.T) {
 	})
 }
 
-// NO KEEPER'S SILENCE HOLDS A MESSAGE FOR GOOD: once its conversation's last turn ended as
-// long ago as a box is continued in, its next launch asks nobody and starts in a new box,
-// told that the box is too old. Until then it waits.
+// NO SILENCE HOLDS A MESSAGE FOR GOOD: once its conversation's last turn ended as long ago as
+// a box is continued in, its next launch reads and asks nobody and starts in a new box, told
+// that the box is too old. Until then it waits, whatever is silent: the log, the box's
+// keeper, or one whose start hangs or is killed again and again, its entry standing each time.
 //
-// Mutations, each red: ask whatever the box's age; give the box up before it.
+// Mutations, each red: read the log, or ask the keeper, whatever the box's age; give the box
+// up before it.
 func TestASilentKeeperIsWaitedForNoLongerThanItsBoxLasts(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		e := archiveAsker(t, startedQueue(t, memory.NewBroker()), "node-a:1")
-		ask := askedFor
-		ask.ended = time.Now().Add(-sandbox.KeptBoxMaxAge + time.Hour)
-		if moved := e.moveKept(t.Context(), ask); moved.unread == nil {
-			t.Errorf("an hour before the box's age the ask ended %+v, want its message to wait", moved)
-		}
-		ask.ended = time.Now().Add(-sandbox.KeptBoxMaxAge - time.Hour)
-		if moved := e.moveKept(t.Context(), ask); moved != (movedBox{loss: executorkeep.BoxAged}) {
-			t.Errorf("an hour past the box's age the ask ended %+v, want a new box", moved)
-		}
-	})
+	for name, tc := range map[string]struct {
+		left boxesLeftOf
+		// away is what the record of the nodes away says of the keeper, "" for nothing.
+		away coord.AwayState
+	}{
+		"the log":                               {left: boxesLeftOf{sealedErr: errSilent}},
+		"its keeper":                            {},
+		"its keeper, whose start hangs":         {away: coord.AwayStarting},
+		"its keeper, killed again in its start": {away: coord.AwayGone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				keeper := "node-a:1"
+				if tc.away != "" {
+					keeper = ""
+				}
+				e := archiveAsker(t, startedQueue(t, memory.NewBroker()), keeper)
+				if tc.away != "" {
+					e.backends.Fleet = recordsAway(t.Context(), t, isAway("node-a", tc.away))
+				}
+				lead := func(age time.Duration) (*runner.BaseBasis, int) {
+					left := tc.left
+					base := &runner.BaseBasis{Turn: "t2", KeptOn: "node-a", EndedAt: time.Now().Add(-age)}
+					return keptBoxBasis(t.Context(), &left, e, askedFor.asker, runner.SessionBasis{Base: base}).Base,
+						left.sealedRead
+				}
+				if got, _ := lead(sandbox.KeptBoxMaxAge - time.Hour); got.HomeUnread == nil || !got.HomeUnread.Sealed ||
+					got.Unmoved != "" {
+					t.Errorf("an hour before the box's age the lead is %+v, want its message to wait", got)
+				}
+				if got, read := lead(sandbox.KeptBoxMaxAge + time.Hour); got.HomeUnread != nil ||
+					got.Unmoved != executorkeep.BoxAged || read != 0 {
+					t.Errorf("an hour past the box's age the lead is %+v after %d reads of the log, want a new box "+
+						"and none", got, read)
+				}
+			})
+		})
+	}
 }
 
 // cannedKeeper is node-a's coordinator answering every ask with reply,
@@ -205,10 +234,11 @@ func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 // A NODE THAT DRAINS IS ASKED FOR THE BOXES IT KEEPS: its seats move because it does, their next
 // turns want those boxes, and it serves them until it goes. One that is down and started again
 // isn't asked and isn't taken for gone: the launch ends, for its message to wait, until the
-// node is back or its entry has lapsed. One whose engine can't run is gone.
+// node is back or its entry has lapsed; nor is one that stopped serving the ask on its way
+// down. One whose engine can't run is gone.
 //
 // Mutation: ask a node only while it holds its presence, or whatever process the record names;
-// start a new box while the node starts, or wait for one that is overdue or failed.
+// start a new box while the node starts or stops, or wait for one that is overdue or failed.
 func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 	t.Parallel()
 	gone := movedBox{loss: executorkeep.BoxKeeperGone}
@@ -216,11 +246,12 @@ func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 		state   coord.AwayState
 		overdue bool
 		want    movedBox
-		// waits says the launch ends, its message to wait.
-		waits bool
+		// waits says the launch ends, its message to wait; deaf that nobody serves the ask.
+		waits, deaf bool
 	}{
 		"draining": {state: coord.AwayDraining, want: movedBox{object: "obj-1"}},
 		"drained":  {state: coord.AwayDrained, want: movedBox{object: "obj-1"}},
+		"stopping": {state: coord.AwayDrained, deaf: true, waits: true},
 		"joining":  {state: coord.AwayJoining, want: movedBox{object: "obj-1"}},
 		"down":     {state: coord.AwayGone, waits: true},
 		"starting": {state: coord.AwayStarting, waits: true},
@@ -231,9 +262,11 @@ func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				q := startedQueue(t, memory.NewBroker())
-				keeps(t, q, "node-a:1", cannedKeeper{
-					reply:  sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveSealed, Object: "obj-1"},
-					handed: make(chan sandbox.ArchiveAsk, 1)})
+				if !tc.deaf {
+					keeps(t, q, "node-a:1", cannedKeeper{
+						reply:  sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveSealed, Object: "obj-1"},
+						handed: make(chan sandbox.ArchiveAsk, 1)})
+				}
 				e := archiveAsker(t, q, "")
 				away := isAway("node-a", tc.state)
 				if tc.overdue {

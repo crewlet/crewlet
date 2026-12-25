@@ -489,10 +489,11 @@ func serviceInstruments() []Instrument {
 		{
 			Name: ExecutorBoxArchiveWait, Kind: KindHistogram, Unit: UnitMilliseconds,
 			Attributes: []string{"answer"},
-			Shows: "How long a conversation's next turn launched on this node " +
-				"waited for the node keeping its last turn's box to seal it to " +
-				"move here, by `answer`: `sealed` (restored next), `unsealed` (no " +
-				"box to move, its reason counted on `crewlet.executor.next_turn.box`), " +
+			Shows: "How long a conversation's next turn launched on this node, " +
+				"or the check before one while its message waits, waited for the " +
+				"node keeping its last turn's box to seal it to move here, by " +
+				"`answer`: `sealed` (restored next), `unsealed` (no box to move, " +
+				"its reason counted on `crewlet.executor.next_turn.box`), " +
 				"`busy`, `returning` (a failed launch was still giving the box back as " +
 				"the turn's wait ran out), `later` (the coordination store, the log or " +
 				"the object store did not answer the keeper, so the message waits), `refused`, `withdrawn` (the keeper draining or restarting), " +

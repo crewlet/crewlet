@@ -593,12 +593,13 @@ func TestALeadWhoseReadOfTheLogFailedEndsItsLaunch(t *testing.T) {
 }
 
 // A SEALED BOX IS AWAY ONLY WHILE SOMETHING EVERY RESTORE NEEDS DOES NOT ANSWER. One that
-// answers is worth a launch, whatever it says: gone, past its age, not its row's, or an
-// object that breaks off part-way, which counts against the box. A seat another node holds
+// answers is worth a launch, whatever it says: past its age, not its row's, or an
+// object that breaks off part-way, which counts against the box. One the log names nowhere
+// is said so, for the node that may still keep it to be asked, unless none is restored. A seat another node holds
 // is asked about by nobody here.
 //
 // Mutations, each red: take any failed read for an outage; open no object; ask before the
-// age; ask for a seat of another node's.
+// age; ask for a seat of another node's; call a box the log names nowhere back.
 func TestASealedBoxIsAwayOnlyWhileItsRestoreIsUnanswered(t *testing.T) {
 	t.Parallel()
 	silent := errors.New("no answer")
@@ -606,12 +607,18 @@ func TestASealedBoxIsAwayOnlyWhileItsRestoreIsUnanswered(t *testing.T) {
 		set   func(rig *coordRig, l *sealedLog)
 		away  bool
 		opens int
+		// unnamed says the answer is that the log names none.
+		unnamed bool
 	}{
 		"all is well":                     {set: func(*coordRig, *sealedLog) {}, opens: 1},
 		"whether boxes are sealed unread": {set: func(_ *coordRig, l *sealedLog) { l.unread = silent }, away: true},
 		"boxes are sealed no more":        {set: func(_ *coordRig, l *sealedLog) { l.off = "off" }, opens: 1},
 		"the log is silent":               {set: func(_ *coordRig, l *sealedLog) { l.readErr = silent }, away: true},
-		"its row is gone":                 {set: func(_ *coordRig, l *sealedLog) { delete(l.rows, "t1") }},
+		"its row is gone":                 {set: func(_ *coordRig, l *sealedLog) { delete(l.rows, "t1") }, away: true, unnamed: true},
+		"its row is gone, boxes sealed no more": {set: func(_ *coordRig, l *sealedLog) {
+			l.off = "off"
+			delete(l.rows, "t1")
+		}},
 		"the store is silent": {set: func(_ *coordRig, l *sealedLog) {
 			l.openErr = fmt.Errorf("%w: %w", ErrBoxArchiveUnanswered, silent)
 		}, away: true, opens: 1},
@@ -640,8 +647,9 @@ func TestASealedBoxIsAwayOnlyWhileItsRestoreIsUnanswered(t *testing.T) {
 			rig.coordinator.kept.archives = l
 			tc.set(rig, l)
 			err := rig.coordinator.SealedAway(t.Context(), "swe", "t1")
-			if (err != nil) != tc.away || l.opens() != tc.opens {
-				t.Errorf("the box is away for %v after %d opens; want away %v, %d opens", err, l.opens(), tc.away, tc.opens)
+			if (err != nil) != tc.away || errors.Is(err, ErrNoBoxArchive) != tc.unnamed || l.opens() != tc.opens {
+				t.Errorf("the box is away for %v after %d opens; want away %v, named nowhere %v, %d opens", err,
+					l.opens(), tc.away, tc.unnamed, tc.opens)
 			}
 		})
 	}

@@ -22,15 +22,27 @@ import (
 // stayed busy. The turn's message waits rather than spend its deliveries on it.
 var ErrSealedWaits = errors.New("sandbox: the conversation's box could not be restored yet")
 
-// SealedWaitError is [ErrSealedWaits] of one box: Turn left it, which
-// [Coordinator.SealedAway] asks after.
+// SealedWaitError is [ErrSealedWaits] of one box, with what is looked at until a launch is
+// worth another try: Turn left the box ([Coordinator.SealedAway]), ended at Ended and named
+// KeptOn as the node keeping it, "" for none; By is the turn whose launch ended.
 type SealedWaitError struct {
-	Turn string
-	Err  error
+	Turn, KeptOn, By string
+	Ended            time.Time
+	Err              error
 }
 
 func (e *SealedWaitError) Error() string { return e.Err.Error() }
 func (e *SealedWaitError) Unwrap() error { return e.Err }
+
+// waitingFor is err, of run's launch, where it says that its message waits for the box
+// run's base left, with what that turn's end says of the box.
+func waitingFor(err error, run PendingRun) error {
+	box, waits := errors.AsType[*SealedWaitError](err)
+	if waits && run.Base != nil && run.Base.Session != nil && run.Base.Session.Turn == box.Turn {
+		box.By, box.KeptOn, box.Ended = run.TurnID, run.Base.Session.KeptOn, run.Base.Session.EndedAt
+	}
+	return err
+}
 
 // sealedAwayAsk bounds [Coordinator.SealedAway]: a store that breaks a read off takes most
 // of a minute to say so.
@@ -42,19 +54,21 @@ const sealedAwayAsk = time.Minute
 // says. A TRY IS A WHOLE TURN, so an outage of any of them costs its conversation one, not
 // one at each wait. Nor is one while another turn restores the box. What only a launch meets
 // (a download its setup makes, the node's restores all busy) is left to it, and so is a seat
-// of another node's.
+// of another node's. [ErrNoBoxArchive] is a log that names none: whether one can be is the
+// node's to say that keeps the box.
 func (c *Coordinator) SealedAway(ctx context.Context, handle, turn string) error {
 	if _, held := c.leaseOf(handle); !held || c.kept.archives == nil {
 		return nil
 	}
 	ctx, done := context.WithTimeout(ctx, sealedAwayAsk)
 	defer done()
-	if _, _, err := c.kept.archives.Sealing(ctx); err != nil {
+	_, off, err := c.kept.archives.Sealing(ctx)
+	if err != nil {
 		return fmt.Errorf("reading whether the company restores sealed boxes: %w", err)
 	}
 	row, err := c.kept.archives.Read(ctx, handle, turn)
 	switch {
-	case errors.Is(err, ErrNoBoxArchive):
+	case errors.Is(err, ErrNoBoxArchive) && off != "":
 		return nil
 	case err != nil:
 		return fmt.Errorf("reading what the log names of it: %w", err)

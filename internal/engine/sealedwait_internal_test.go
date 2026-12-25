@@ -17,6 +17,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -248,6 +249,137 @@ func TestAnOutageCostsAWaitingConversationOneTurn(t *testing.T) {
 				ran := tries.all()
 				if both := []string{older.ID.String(), newer.ID.String()}; len(ran) != 2 || !slices.Equal(ran[1].wakes, both) {
 					t.Errorf("turns ran on %v once the outage was over, want one more, on %v", ran, both)
+				}
+			})
+		})
+	}
+}
+
+// slowKeeper is node-a's coordinator, which can seal the box it is asked for once ready.
+type slowKeeper struct {
+	ready func() bool
+	asked *atomic.Pointer[sandbox.BoxArchiveRequest]
+}
+
+func (k slowKeeper) SealAsked(_ context.Context, ask sandbox.ArchiveAsk) sandbox.BoxArchiveReply {
+	k.asked.Store(&ask.Request)
+	if !k.ready() {
+		return sandbox.BoxArchiveReply{Request: ask.Request.ID, Code: sandbox.BoxArchiveLater, Detail: "the log is silent"}
+	}
+	return sandbox.BoxArchiveReply{Request: ask.Request.ID, Code: sandbox.BoxArchiveSealed, Object: "obj-1"}
+}
+
+// asNodeB has r's engine ask as node-b, beside node-a's presence, which keeper serves the
+// archive's asks of, and, where starting is set, node-a's entry as one that starts for so long.
+func asNodeB(t *testing.T, r *routerRig, keeper askedSealer, starting time.Duration) {
+	t.Helper()
+	asker := archiveAsker(t, r.q, "")
+	lease, _, err := asker.backends.Coord.TryAcquire(t.Context(), coord.NodeResource("node-a"),
+		coord.AcquireOptions{Owner: "node-a:2", TTL: 24 * time.Hour})
+	if err != nil || lease == nil {
+		t.Fatalf("claim node-a's presence: %v, %v", lease, err)
+	}
+	r.e.id, r.e.incarnation, r.e.archiveAsks = asker.id, asker.incarnation, asker.archiveAsks
+	r.e.backends.Coord = asker.backends.Coord
+	if keeper != nil {
+		keeps(t, r.q, "node-a:2", keeper)
+	}
+	if starting > 0 {
+		away := isAway("node-a", coord.AwayStarting)
+		away.Until = clockHere().DeadlineIn(starting)
+		writesAway(t.Context(), t, r.e.backends.Fleet, away)
+	}
+}
+
+// A BOX KEPT ON ANOTHER NODE COSTS ITS CONVERSATION ONE TURN AS WELL, however long that node
+// starts, or cannot seal: each look asks for the box as a launch would, in the name of the
+// turn that ended, and only once it is sealed does a turn try it. The alarm names the node.
+//
+// Mutations, each red: hand the messages back where the log names no box; ask only where the
+// node is; ask for the box in nobody's name.
+func TestABoxOnAnotherNodeCostsAWaitingConversationOneTurn(t *testing.T) {
+	t.Parallel()
+	const outage = 3 * time.Hour
+	for name, starting := range map[string]time.Duration{"it starts": outage, "it cannot seal": 0} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var silent atomic.Value
+				silent.Store("")
+				var asked atomic.Pointer[sandbox.BoxArchiveRequest]
+				began := time.Now()
+				over := func() bool { return time.Since(began) >= outage }
+				r, tries := newSealedWaitRigOn(t, func(r *routerRig, opts *sandbox.CoordinatorOptions) {
+					opts.BoxArchives = unsealedYet{silentArchives{silent: &silent}}
+					asNodeB(t, r, slowKeeper{ready: over, asked: &asked}, starting)
+				}, func(Request, int) error {
+					if over() {
+						return nil
+					}
+					return &sandbox.SealedWaitError{Turn: "t1", KeptOn: "node-a", By: "t2", Ended: time.Now(), Err: errSealedAway}
+				})
+				r.post(t, "lead", "chat:C2", "carry on with the build", 8)
+				time.Sleep(outage - time.Second)
+				synctest.Wait()
+				if ran := tries.all(); len(ran) != 1 {
+					t.Fatalf("%d turns ran in an outage of %v, want one", len(ran), outage)
+				}
+				var got statelog.Reading
+				r.e.sealedBoxesHeld(time.Now(), &got)
+				if !strings.Contains(got.SealedBoxWhy, "node-a") {
+					t.Errorf("the alarm says %q, want the node that keeps the box named", got.SealedBoxWhy)
+				}
+				time.Sleep(time.Second + sealedWaitMost)
+				synctest.Wait()
+				if ran := tries.all(); len(ran) != 2 {
+					t.Errorf("%d turns ran once the box could be sealed, want one more", len(ran)-1)
+				}
+				if req := asked.Load(); req == nil || req.Handle != "swe" || req.BaseTurn != "t1" || req.Turn != "t2" ||
+					req.ConversationKey != "chat:C2" {
+					t.Errorf("the keeper was asked %+v, want t1's box, for t2 of the waiting conversation", req)
+				}
+			})
+		})
+	}
+}
+
+// NO SILENCE HOLDS A MESSAGE FOR GOOD: once the turn that left its box ended as long ago as a
+// box is continued in, the message runs, whatever still does not answer for the box: whether
+// boxes are sealed, the log, or the node keeping it.
+//
+// Mutation: ask any of them before the box's age, and the message waits on.
+func TestAWaitEndsAtTheAgeOfItsBoxWhateverIsSilent(t *testing.T) {
+	t.Parallel()
+	for _, what := range []string{"sealing", "log", "keeper"} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var silent atomic.Value
+				silent.Store(what)
+				const left = 2 * time.Hour
+				ended := time.Now().Add(left - sandbox.KeptBoxMaxAge)
+				r, tries := newSealedWaitRigOn(t, func(r *routerRig, opts *sandbox.CoordinatorOptions) {
+					opts.BoxArchives = silentArchives{silent: &silent}
+					if what == "keeper" {
+						opts.BoxArchives = unsealedYet{silentArchives{silent: &silent}}
+						asNodeB(t, r, nil, 0)
+					}
+				}, func(_ Request, before int) error {
+					if before > 0 {
+						return nil
+					}
+					return &sandbox.SealedWaitError{Turn: "t1", KeptOn: "node-a", By: "t2", Ended: ended, Err: errSealedAway}
+				})
+				r.post(t, "lead", "chat:C2", "carry on with the build", 8)
+				time.Sleep(left - time.Second)
+				synctest.Wait()
+				if ran := tries.all(); len(ran) != 1 {
+					t.Fatalf("%d turns ran before the box's age, want one", len(ran))
+				}
+				time.Sleep(time.Second + sealedWaitMost)
+				synctest.Wait()
+				if ran := tries.all(); len(ran) != 2 {
+					t.Errorf("%d turns ran past the box's age, want one more", len(ran)-1)
 				}
 			})
 		})

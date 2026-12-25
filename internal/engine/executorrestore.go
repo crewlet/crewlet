@@ -594,7 +594,8 @@ func (l *agentLauncher) boxesLeft(coordinator *sandbox.Coordinator, manager *san
 // this node keeps it for the launch to take ([sandbox.Coordinator.KeptBoxOf]),
 // else where the executor log names it sealed to move
 // ([sandbox.Coordinator.SealedBoxOf]), else where its keeper, asked, seals it
-// to move here ([boxMover]): the lead for that box is written only then. One
+// to move here ([boxMover]): the lead for that box is written only then, and
+// one kept elsewhere is looked for only within its age. One
 // this turn's own earlier launch took is its to take back. A box another turn
 // took, or one gone, is said lost, for the leads the launch picks by why, and
 // so is one whose record cannot be read where no sealed box stands in for it:
@@ -619,6 +620,10 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, as
 		base.Box = &runner.KeptBoxBasis{Removed: kept.Removed, RemovedMore: kept.RemovedMore}
 	case found:
 		base.BoxLost = true
+	case mover.boxPastAge(base.EndedAt):
+		log.InfoContext(ctx, "executor_box_past_age", "turn_id", asker.turn, "base_turn", base.Turn, "node",
+			base.KeptOn, "detail", "the box is past the age one is continued in, so the turn starts in a new box")
+		base.Unmoved = executorkeep.BoxAged
 	default:
 		sealed, named, err := coordinator.SealedBoxOf(ctx, asker.handle, base.Turn)
 		if err != nil {
@@ -631,7 +636,7 @@ func keptBoxBasis(ctx context.Context, coordinator boxesLeft, mover boxMover, as
 			var moved movedBox
 			over := coordinator.WhileAsking(ctx, func(ctx context.Context, held *sandbox.HeldWait) {
 				moved = mover.moveKept(ctx, keptAsk{keptOn: base.KeptOn, baseTurn: base.Turn,
-					ended: base.EndedAt, asker: asker, held: held})
+					asker: asker, held: held})
 			})
 			if over != nil && moved.object == "" {
 				base.BoxLost = true
