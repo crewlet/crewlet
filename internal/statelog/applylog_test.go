@@ -83,10 +83,25 @@ func TestAStopIsWrittenOnceSayingWhatResumesIt(t *testing.T) {
 	}
 }
 
-// gatedLine runs a REAL runner over the probe domain on the records offer puts
-// on its log — the first of which a gate drops — and returns the one
-// `statelog_record_gated` line it wrote for that drop.
+// gatedLine is [recordLine] of the one record a gate drops.
 func gatedLine(t *testing.T, offer func(h *applyHarness)) map[string]any {
+	t.Helper()
+	return recordLine(t, "statelog_record_gated", offer)
+}
+
+// malformedLine is [recordLine] of the one record its applier says is malformed,
+// in two parts.
+func malformedLine(t *testing.T) map[string]any {
+	t.Helper()
+	return recordLine(t, "statelog_record_malformed", func(h *applyHarness) {
+		h.applier.malformed = map[uint64][]string{1: {"it names no seat", "it names no turn"}}
+		h.fetch.offer(1, env(1, "edit", "a", "op-1", nil))
+	})
+}
+
+// recordLine runs a REAL runner over the probe domain on the records offer puts
+// on its log and returns the one line named msg it wrote about the first.
+func recordLine(t *testing.T, msg string, offer func(h *applyHarness)) map[string]any {
 	t.Helper()
 	domain := probeDomain{}
 	h := newApplyHarness(t, domain)
@@ -111,10 +126,9 @@ func gatedLine(t *testing.T, offer func(h *applyHarness)) map[string]any {
 	if err := h.run(1); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	lines := logRecords(t, logs.Bytes(), "statelog_record_gated")
+	lines := logRecords(t, logs.Bytes(), msg)
 	if len(lines) != 1 {
-		t.Fatalf("%d statelog_record_gated lines for one dropped record, want one",
-			len(lines))
+		t.Fatalf("%d %s lines for one record, want one", len(lines), msg)
 	}
 	return lines[0]
 }
@@ -250,5 +264,40 @@ func TestTheRecordsGatedRemedyNamesWhatItsLineCarries(t *testing.T) {
 		t.Errorf("the %s remedy %q does not name the `writer` — which node wrote "+
 			"the record is what an operator reads the line for",
 			statelog.KindRecordsGated, alarm.Remedy)
+	}
+}
+
+// THE MALFORMED LINE NAMES THE RECORD AND EVERY FAULT, and the guide's row every key
+// of it: nothing else tells an operator what a malformed record would have said.
+//
+// Mutation: drop a fault from the line's `why`, its `writer`, or a key from the row,
+// and it goes red.
+func TestTheReplicationGuideSaysWhatTheMalformedLineCarries(t *testing.T) {
+	t.Parallel()
+	line := malformedLine(t)
+	for key, want := range map[string]any{"level": "ERROR", "domain": probeDomain{}.Name(),
+		"operation": "probe_edit", "why": "it names no seat; it names no turn"} {
+		if line[key] != want {
+			t.Errorf("the line's %s is %v, want %v", key, line[key], want)
+		}
+	}
+	for _, key := range []string{"position", "subject", "writer"} {
+		if _, carried := line[key]; !carried {
+			t.Errorf("the line does not carry `%s`, which says which record it is about: %v", key, line)
+		}
+	}
+	row := guideRow(t, "statelog_record_malformed")
+	for key := range line {
+		switch key {
+		case slog.TimeKey, slog.LevelKey, slog.MessageKey:
+			continue
+		}
+		if !strings.Contains(row, "`"+key+"`") {
+			t.Errorf("the guide's row never names `%s`, a key the line carries: %s", key, row)
+		}
+	}
+	if !strings.Contains(row, "`"+metrics.StatelogRecordsMalformed+"`") {
+		t.Errorf("the guide's row never names `%s`, which counts the lines: %s",
+			metrics.StatelogRecordsMalformed, row)
 	}
 }
