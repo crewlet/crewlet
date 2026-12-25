@@ -389,7 +389,11 @@ func (k *Ticket) Fail() (reachedCeiling bool) {
 	p.prune(now.Add(-Window))
 	before := len(p.fails)
 	p.fail(at)
-	p.about = k.about
+	if k.about != "" || before == 0 {
+		// A try whose lookup found nobody, or could not be made, leaves the
+		// failures beside it whose they were.
+		p.about = k.about
+	}
 	return before < CurveSteps && len(p.fails) >= CurveSteps
 }
 

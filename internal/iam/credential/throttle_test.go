@@ -244,29 +244,31 @@ func TestASuccessClearsOnlyItsOwnPair(t *testing.T) {
 // AND NOTHING ELSE: the same person from another source, another person from this
 // one, and a name nobody holds owe what they owed. Mutations: leave the source out
 // of what is remembered and the other source owes nothing; remember nobody as
-// somebody and the unknown name does.
+// somebody and the unknown name does; let a try that found nobody, as one whose
+// lookup failed does, take over whose the pair's failures are, and Sam still waits.
 func TestForgettingAPersonsTriesForgetsNobodyElses(t *testing.T) {
 	t.Parallel()
 	th, _, sleeps := newThrottle(t)
 	const here, elsewhere = "198.51.100.9", "203.0.113.9"
 	tries := []struct {
 		at     credential.Attempt
-		person string
+		person []string // whom each try turned out to be about
 		stays  bool
 	}{
-		{credential.Attempt{Source: here, Subject: "sam.lee"}, "sam", false},
-		{credential.Attempt{Source: here, Subject: "sam@example.com"}, "sam", false},
-		{credential.Attempt{Source: elsewhere, Subject: "sam.lee"}, "sam", true},
-		{credential.Attempt{Source: here, Subject: "the.cfo"}, "cfo", true},
-		{credential.Attempt{Source: here, Subject: "nobody.here"}, "", true},
+		{credential.Attempt{Source: here, Subject: "sam.lee"}, []string{"sam", "sam", "sam"}, false},
+		{credential.Attempt{Source: here, Subject: "sam@example.com"}, []string{"sam", "sam", "sam"}, false},
+		{credential.Attempt{Source: here, Subject: "s.lee"}, []string{"sam", "sam", ""}, false},
+		{credential.Attempt{Source: elsewhere, Subject: "sam.lee"}, []string{"sam", "sam", "sam"}, true},
+		{credential.Attempt{Source: here, Subject: "the.cfo"}, []string{"cfo", "cfo", "cfo"}, true},
+		{credential.Attempt{Source: here, Subject: "nobody.here"}, []string{"", "", ""}, true},
 	}
 	for _, try := range tries {
-		for range 3 {
+		for _, person := range try.person {
 			ticket, err := th.Admit(t.Context(), try.at)
 			if err != nil {
 				t.Fatal(err)
 			}
-			ticket.About(try.person)
+			ticket.About(person)
 			ticket.Fail()
 		}
 	}
