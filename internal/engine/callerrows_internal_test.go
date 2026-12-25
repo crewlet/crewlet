@@ -251,17 +251,19 @@ func TestACopyOutOfServiceChecksTokensThroughAPeer(t *testing.T) {
 
 // A SESSION HELD BY ITS NAME ALONE is asked for the same way, so a view ticket
 // and an assistant grant are not refused beside a page that is served: a peer's
-// answer stands only where that node vouches for it, since a session exchanged
-// from a Tier A token is resolved on it alone; with none, this node's own rows
-// answer, and a session they do not hold is unknown, never over. Mutation: drop
-// the vouch in callerRows.standing and the lagging peer's word opens a view.
+// answer stands only where that node vouches for it; with none, this node's own
+// rows answer however old, since a named sign-out ends a session on them too,
+// and a session they do not hold is unknown, never over. Mutations: drop the
+// vouch in callerRows.standing and the lagging peer's word is used; refuse old
+// rows here and a named sign-out is refused with them.
 func TestACopyOutOfServiceAsksAPeerWhoseANamedSessionIs(t *testing.T) {
 	t.Parallel()
 	held := iamdomain.HeldSession{Owner: callerPerson,
 		ExpiresAt: fleettime.StoredDeadline(routedNow.Add(time.Hour))}
-	over, lagging, deferred := held, held, held
+	over, lagging, older, deferred := held, held, held, held
 	over.EndedAt = routedNow
 	lagging.Vouch.Lag = statelog.StallGrace + time.Second
+	older.Vouch.Lag = lagging.Vouch.Lag + time.Second
 	deferred.Vouch.Deferred = true
 	clock := fleettime.New(func() time.Time { return routedNow }, nil)
 	standing := func(h iamdomain.HeldSession) tokenDirectory {
@@ -274,14 +276,15 @@ func TestACopyOutOfServiceAsksAPeerWhoseANamedSessionIs(t *testing.T) {
 		live      bool
 		fails     bool
 	}{
-		"held by a peer":                        {own: broken, peer: standing(held), live: true},
-		"ended, a peer says":                    {own: standing(held), peer: standing(over)},
-		"nobody's, a peer says":                 {own: broken, peer: standing(iamdomain.HeldSession{})},
-		"a lagging peer, and no rows here":      {own: broken, peer: standing(lagging), fails: true},
-		"a peer with an unread record, no rows": {own: broken, peer: standing(deferred), fails: true},
-		"no peer, held here":                    {own: standing(held), noPeer: true, live: true},
-		"no peer, ended here":                   {own: standing(over), noPeer: true},
-		"no peer, not held here":                {own: standing(iamdomain.HeldSession{}), noPeer: true, fails: true},
+		"held by a peer":                           {own: broken, peer: standing(held), live: true},
+		"ended, a peer says":                       {own: standing(held), peer: standing(over)},
+		"nobody's, a peer says":                    {own: broken, peer: standing(iamdomain.HeldSession{})},
+		"a lagging peer, and no rows here":         {own: broken, peer: standing(lagging), fails: true},
+		"a peer with an unread record, no rows":    {own: broken, peer: standing(deferred), fails: true},
+		"no peer, held here":                       {own: standing(held), noPeer: true, live: true},
+		"a lagging peer, held here, as far behind": {own: standing(older), peer: standing(lagging), live: true},
+		"no peer, ended here":                      {own: standing(over), noPeer: true},
+		"no peer, not held here":                   {own: standing(iamdomain.HeldSession{}), noPeer: true, fails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -295,6 +298,9 @@ func TestACopyOutOfServiceAsksAPeerWhoseANamedSessionIs(t *testing.T) {
 			if (err != nil) != tc.fails || got.Live(clock) != tc.live {
 				t.Errorf("the session is live = %v (%v), want %v, failing = %v", got.Live(clock), err,
 					tc.live, tc.fails)
+			}
+			if own := tc.own.standing.Vouch; tc.live && !tc.fails && got.Owner == tc.own.standing.Owner && got.Vouch != own {
+				t.Errorf("this node's own rows are answered with %+v, want their own vouch %+v", got.Vouch, own)
 			}
 		})
 	}

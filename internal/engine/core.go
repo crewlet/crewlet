@@ -504,8 +504,8 @@ func (e *Engine) AnyPerson(ctx context.Context) (bool, error) {
 	return c.iamReader.AnyPerson(ctx, end)
 }
 
-// SessionStanding is who holds one named session and whether this node's rows
-// hold it live (a named sign-out's question), with "nobody holds it" PROVED
+// SessionStanding is who holds one named session, what ends it and how far the
+// rows that say so are vouched for, with "nobody holds it" PROVED
 // against the identity log's end, read first ([iamdomain.Reader.SessionStanding]),
 // from this node's rows or a data node's ([callerRows]).
 //
@@ -513,19 +513,21 @@ func (e *Engine) AnyPerson(ctx context.Context) (bool, error) {
 // absent here until the applier catches up, and read bare it would tell an
 // administrator a stolen laptop's session had ended. An unreadable log end is
 // unknown too.
-func (e *Engine) SessionStanding(ctx context.Context, lineage string,
-	fleet fleettime.Clock) (string, bool, error) {
+//
+// THE VOUCH IS THE CALLER'S TO WEIGH: a named sign-out ends a session on old
+// rows too, and whoever acts AS the session does not (auth's Lineages).
+func (e *Engine) SessionStanding(ctx context.Context, lineage string) (
+	iamdomain.HeldSession, error) {
 
 	rows, ok := e.callerRows(ctx)
 	if !ok || rows.own == nil {
-		return "", false, errNoCoreRuntime
+		return iamdomain.HeldSession{}, errNoCoreRuntime
 	}
 	end, err := e.IdentityLogEnd(ctx)
 	if err != nil {
-		return "", false, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
+		return iamdomain.HeldSession{}, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
 	}
-	held, err := rows.standing(ctx, lineage, end)
-	return held.Owner, held.Live(fleet), err
+	return rows.standing(ctx, lineage, end)
 }
 
 // SessionsToSignOut is the sessions a back-channel logout ends, proved at the

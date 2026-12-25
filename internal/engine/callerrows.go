@@ -199,8 +199,9 @@ func (r callerRows) session(ctx context.Context, lineage, person string) (sessio
 // standing is who holds the session named lineage and what ends it, proved at
 // end where nobody does ([Engine.SessionStanding]).
 //
-// A PEER'S ANSWER IS HELD TO ITS VOUCH HERE, by the session table's two facts:
-// a session exchanged from a Tier A token is resolved on this answer alone.
+// A PEER'S ANSWER IS HELD TO ITS VOUCH HERE, by the session table's two facts,
+// so one it cannot vouch for leaves the question to the rows here. Those are
+// answered with theirs, for the caller to weigh ([Engine.SessionStanding]).
 func (r callerRows) standing(ctx context.Context, lineage string, end uint64) (
 	iamdomain.HeldSession, error) {
 

@@ -331,10 +331,13 @@ type signInDirectory struct {
 	engine *engine.Engine
 }
 
+// SessionStanding is a named sign-out's question, so how old the rows are is
+// left out: ending a session on old rows harms nobody.
 func (d signInDirectory) SessionStanding(ctx context.Context, lineage string,
 	fleet fleettime.Clock) (string, bool, error) {
 
-	return d.engine.SessionStanding(ctx, lineage, fleet)
+	held, err := d.engine.SessionStanding(ctx, lineage)
+	return held.Owner, held.Live(fleet), err
 }
 
 func (d signInDirectory) SessionsToSignOut(ctx context.Context, person, under string,
