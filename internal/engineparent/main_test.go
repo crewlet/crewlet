@@ -308,8 +308,9 @@ func (e *engine) failed(why engineparent.Failure, next ...string) int {
 	return failing
 }
 
-// playCaretaker says what it was told and stands in until it is let go, and for what, unless
-// the engine it stands in for was told that it stays. It never returns.
+// playCaretaker says what it was told and stands in until it is let go, and for what. Its
+// engine's arguments name what else it does: stay for good, or have the engine started, as one
+// does that its node was told to restart, at once or once the node is stopped. It never returns.
 func playCaretaker(args []string) {
 	parent, err := engineparent.Of()
 	if err != nil {
@@ -325,6 +326,16 @@ func playCaretaker(args []string) {
 	say("caretaker %d below %d", os.Getpid(), os.Getppid())
 	say("%s: %s [%s], tried %d.", strings.Join(args, ","), w.Error, w.Version, w.Tries)
 	say("since %d next %d", w.Since.UnixNano(), w.Next.UnixNano())
+	restarts := slices.Contains(args, "restarts")
+	if restarts || slices.Contains(args, "restarts-late") {
+		if err := parent.Again(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(noPart)
+		}
+	}
+	if restarts {
+		os.Exit(0)
+	}
 	<-parent.Stopped()
 	if slices.Contains(args, "stays") {
 		select {}

@@ -1,6 +1,8 @@
 package api_test
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -14,21 +16,49 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // engineError is what the engine of a [standInFor] failed at.
 const engineError = "config: /etc/crewlet/crewlet.yaml: store.path is not writable"
 
+// fakeFailedNode is the seam a node whose engine can't run is told through: the orders it was
+// given, the refusal it answers them with, and whether it was told to restart.
+type fakeFailedNode struct {
+	orders []engine.NodeOrder
+	refuse error
+	asked  chan struct{}
+}
+
+func (n *fakeFailedNode) RestartAsked() <-chan struct{} { return n.asked }
+
+func (n *fakeFailedNode) Order(_ context.Context, order engine.NodeOrder) (engine.AwayNode, error) {
+	n.orders = append(n.orders, order)
+	if n.refuse != nil {
+		return engine.AwayNode{}, n.refuse
+	}
+	return engine.AwayNode{Node: "core-1", Reason: coord.AwayRestart, State: coord.AwayGone, Mode: string(order.Mode),
+		By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID, Since: clock}, nil
+}
+
 // standInFor answers for the node b describes, whose v9.9.9 engines have failed three times
 // in ten minutes and which starts the next in five.
 func standInFor(t *testing.T, b config.Bootstrap) *api.Boot {
 	t.Helper()
+	return standInTold(t, b, &fakeFailedNode{})
+}
+
+// standInTold is [standInFor] that has node do what somebody tells it.
+func standInTold(t *testing.T, b config.Bootstrap, node *fakeFailedNode) *api.Boot {
+	t.Helper()
 	now := time.Now()
 	boot, err := api.NewStandIn(&b, "core-1", engineparent.Waiting{
 		Failure: engineparent.Failure{Error: engineError, Version: "v9.9.9"},
-		Tries:   3, Since: now.Add(-10 * time.Minute), Next: now.Add(5 * time.Minute)})
+		Tries:   3, Since: now.Add(-10 * time.Minute), Next: now.Add(5 * time.Minute)}, node)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +147,120 @@ func TestWhyAnEngineFailedIsToldToTheNodesOwnAdminsAlone(t *testing.T) {
 				t.Errorf("%s doesn't tell bearer %q where to find out why: %s", listener, bearer, rec.Body)
 			}
 		}
+	}
+}
+
+// AN ADMIN OF THE NODE'S OWN HAS ITS ENGINE STARTED AT ONCE, at the address and by the request
+// that restart a node that runs, and is answered the same way: with what the node says of itself,
+// or why it doesn't do it. Every other refusal here says how.
+//
+// Mutation: drop the mode, take an order that names the node once, or answer a refusal as taken.
+func TestAnAdminHasAFailedNodeStartedAtItsOwnAddress(t *testing.T) {
+	t.Parallel()
+	node := &fakeFailedNode{}
+	boot := standInTold(t, threeListeners(), node)
+	if _, body := askBoot(t, boot.Handler(), http.MethodGet, "/agents"); !strings.Contains(fmt.Sprint(body["hint"]),
+		"`crewlet fleet restart core-1`") {
+		t.Errorf("a refusal doesn't say how to have the engine started: %v", body)
+	}
+	rec, body := askBoot(t, boot.Handler(), http.MethodPost, "/fleet/restart/core-1")
+	if rec.Code != http.StatusBadRequest || body["error"] != string(httpjson.CodeConfirmRequired) || len(node.orders) != 0 {
+		t.Errorf("a restart that names the node once = %d %v, and it was told %+v", rec.Code, body, node.orders)
+	}
+
+	by := iam.Actor{Name: "token:founder", Kind: iam.ActorOperator, OperatorID: "token:founder"}
+	rec, body = askBoot(t, boot.Handler(), http.MethodPost, "/fleet/restart/core-1?confirm=core-1&mode=seal")
+	if want := []engine.NodeOrder{{Op: engine.NodeRestart, Mode: statelog.ModeSeal, By: by}}; !slices.Equal(node.orders, want) {
+		t.Errorf("the node was told %+v, want %+v", node.orders, want)
+	}
+	if rec.Code != http.StatusAccepted || body["node"] != "core-1" || body["reason"] != "restart" ||
+		body["state"] != "gone" || body["mode"] != "seal" {
+		t.Errorf("the restart is answered %d %v, want 202 and what the node says of itself", rec.Code, body)
+	}
+
+	node.refuse = engine.ErrNodeRestarting
+	rec, body = askBoot(t, boot.Handler(), http.MethodPost, "/fleet/drain/core-1?confirm=core-1")
+	if rec.Code != http.StatusConflict || body["error"] != string(httpjson.CodeNodeRestarting) || body["hint"] == "" {
+		t.Errorf("a drain it refuses is answered %d %v, want the 409 of a node that restarts", rec.Code, body)
+	}
+}
+
+// NOBODY ELSE TELLS IT ANYTHING, and reads no more there than on any other route; and it passes
+// on no order to another node, which takes an engine. It serves nobody's order where it serves
+// no traffic, nor once it is told to stop.
+//
+// Mutation: take any token the node knows, judge the order before who gives it, or take one for
+// another node as its own.
+func TestNobodyElseHasAFailedNodeStarted(t *testing.T) {
+	t.Parallel()
+	b := threeListeners()
+	b.API.Auth.Tokens = append(b.API.Auth.Tokens,
+		config.APIToken{ID: "reader", Token: "reads-alone", Grants: []iam.Grant{iam.GrantWorklet}})
+	seats := threeListeners()
+	seats.Node.Roles = []string{"seats"}
+	node := &fakeFailedNode{}
+	stopping := standInTold(t, b, node)
+	stopping.Stopping()
+	for name, tc := range map[string]struct {
+		http.Handler
+		bearer, path string
+		status       int
+		code         httpjson.Code
+	}{
+		"a token without admin": {standInTold(t, b, node).Handler(), "reads-alone", "/fleet/restart/core-1?confirm=core-1",
+			http.StatusServiceUnavailable, httpjson.CodeEngineFailed},
+		"nobody's, unconfirmed": {standInTold(t, b, node).Handler(), "", "/fleet/restart/core-1",
+			http.StatusServiceUnavailable, httpjson.CodeEngineFailed},
+		"an admin, for another node": {standInTold(t, b, node).Handler(), "secret", "/fleet/restart/core-2?confirm=core-2",
+			http.StatusServiceUnavailable, httpjson.CodeEngineFailed},
+		"an admin, on api.public": {standInTold(t, b, node).Public(), "secret", "/fleet/restart/core-1?confirm=core-1",
+			http.StatusNotFound, httpjson.CodeNoRoute},
+		"an admin, of a node that serves no traffic": {standInTold(t, seats, node).Handler(), "secret",
+			"/fleet/restart/core-1?confirm=core-1", http.StatusNotFound, httpjson.CodeNoRoute},
+		"an admin, of a node that stops": {stopping.Handler(), "secret", "/fleet/restart/core-1?confirm=core-1",
+			http.StatusServiceUnavailable, httpjson.CodeDraining},
+	} {
+		r := httptest.NewRequest(http.MethodPost, tc.path, nil)
+		if tc.bearer != "" {
+			r.Header.Set("Authorization", "Bearer "+tc.bearer)
+		}
+		rec := httptest.NewRecorder()
+		tc.ServeHTTP(rec, r)
+		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), `"error":"`+string(tc.code)+`"`) {
+			t.Errorf("%s: answered %d %s, want %d %s", name, rec.Code, rec.Body, tc.status, tc.code)
+		}
+		if len(node.orders) != 0 {
+			t.Fatalf("%s: the node was told %+v", name, node.orders)
+		}
+	}
+}
+
+// ONCE IT WAS TOLD TO RESTART A NODE IS STARTING, whichever way it was told, and what its last
+// engine failed at is no longer said: whoever follows the restart here would end at it.
+//
+// Mutation: go on saying that the engine failed until the listeners close.
+func TestAFailedNodeToldToRestartIsStarting(t *testing.T) {
+	t.Parallel()
+	node := &fakeFailedNode{asked: make(chan struct{})}
+	boot := standInTold(t, threeListeners(), node)
+	close(node.asked)
+	rec, body := askBoot(t, boot.Handler(), http.MethodGet, "/health")
+	if rec.Code != http.StatusServiceUnavailable || body["status"] != api.StatusStarting || body["failed"] != nil {
+		t.Errorf("/health = %d %v, want a node that is starting", rec.Code, body)
+	}
+	if rec, body = askBoot(t, boot.Handler(), http.MethodGet, "/ready"); body["reason"] != api.ReasonStarting {
+		t.Errorf("/ready = %d %v, want %q", rec.Code, body, api.ReasonStarting)
+	}
+	for method, path := range map[string]string{http.MethodGet: "/fleet",
+		http.MethodPost: "/fleet/restart/core-1?confirm=core-1"} {
+		if rec, body = askBoot(t, boot.Handler(), method, path); rec.Code != http.StatusServiceUnavailable ||
+			body["error"] != string(httpjson.CodeStarting) || rec.Header().Get("Retry-After") != "10" {
+			t.Errorf("%s %s = %d %v (Retry-After %q), want a starting node's", method, path, rec.Code, body,
+				rec.Header().Get("Retry-After"))
+		}
+	}
+	if len(node.orders) != 0 {
+		t.Errorf("a node that starts was told %+v", node.orders)
 	}
 }
 

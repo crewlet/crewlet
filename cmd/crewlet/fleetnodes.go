@@ -61,7 +61,8 @@ func (a awayNodeView) why() string {
 	case a.Overdue:
 		next = "Nothing answers for the node any longer: look at its machine."
 	case !a.Failed.NextTry.IsZero():
-		next = "It is started again by itself, at " + a.Failed.NextTry.Local().Format(time.TimeOnly) + "."
+		next = fmt.Sprintf("It is started again at %s, or at once by `crewlet fleet restart %s`.",
+			a.Failed.NextTry.Local().Format(time.TimeOnly), a.Node)
 	}
 	return fmt.Sprintf("%s\n\nIt has failed %s. %s", a.Failed.Error, words.Count(a.Failed.Tries, "time", "times"), next)
 }

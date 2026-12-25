@@ -551,10 +551,10 @@ func TestAPostIsNamedForWhatItsRouteDeclares(t *testing.T) {
 // WHOEVER APPROVES A NODE'S RESTART READS WHAT IT DOES TO THE COMPANY, and reads that
 // it waits for nothing, or goes in spite of the fleet, where that is what they approve. A
 // drained node keeps serving, so forcing one never stops the company writing, nor loses it
-// a message.
+// a message. And a restart is also how a node whose engine can't run is started.
 //
 // Mutations: say one sentence whatever the query asks for; say a drain as a restart, or its
-// forcing as a restart's.
+// forcing as a restart's; say a restart's note of neither, or of both.
 func TestARestartsApprovalSaysWhatTheNodeDoes(t *testing.T) {
 	t.Parallel()
 	table, err := catalog.NewRouteTable([]catalog.Route{
@@ -593,6 +593,10 @@ func TestARestartsApprovalSaysWhatTheNodeDoes(t *testing.T) {
 		if err != nil || p.Title != c.title || p.Risk != "" {
 			t.Errorf("%s with %v reads %q at risk %q (%v)", c.op, c.query, p.Title, p.Risk, err)
 			continue
+		}
+		if starts := strings.Contains(p.Note.Text(), "engine can't run"); starts != (c.op == "restart") {
+			t.Errorf("%s with %v notes %q, want what it does where the engine can't run only of a restart", c.op,
+				c.query, p.Note.Text())
 		}
 		for _, words := range c.says {
 			if !strings.Contains(p.Summary.Text(), words) {
