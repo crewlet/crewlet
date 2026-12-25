@@ -864,9 +864,12 @@ A node without `data` keeps no event log of its own: what its seats did is
 handed to the data node that keeps its events, and counted in that node's day.
 Every data node applies every data node's days, so any data node answers for the
 fleet, a node that leaves takes nothing with it (its days stay in every peer's
-rows) and a node that joins later replays them from the stream. Because the node
-is part of the subject, no two nodes ever write one object and nothing is
-arbitrated; an apply replaces the object's rows.
+rows) and a node that joins later replays them from the stream. The node is part
+of the subject, so one node alone derives an object; another writes it only to
+put back what the log lost (below). An apply replaces the object's rows, so every
+write is refused where the log holds a record of the object its writer has not
+read. This log keeps no operation ledger: a write whose acknowledgement was lost,
+and which finds another write's record newest, is decided again on the rows.
 
 A day is cut on the company's clock (`timezone`). A node re-derives today and
 yesterday every tick, so the turn that ended a second before midnight reaches

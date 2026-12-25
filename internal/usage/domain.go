@@ -151,7 +151,10 @@ func (Domain) Stream() statelog.StreamSpec {
 		Replay:     statelog.ReplayCompacted,
 		// NO ARBITRATED KIND, so the applier keeps no anchor of a subject: a write
 		// here is conditional, and reads what it expects off the log itself
-		// ([Publisher.append]).
+		// ([Publisher.append]). Declared, a kind also promises its caller the
+		// position a write took, which only an operation ledger can answer for
+		// (statelogtest refuses it without one). This writer reports none, and
+		// decides a write whose answer was lost again on the rows.
 		ArbitratedKinds: nil,
 	}
 }

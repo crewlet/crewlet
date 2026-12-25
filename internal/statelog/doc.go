@@ -73,6 +73,10 @@
 // ([Unavailable.CopyWriter], [Reason.BlamesWriter]). A failed read answers what is known, never
 // "did not land".
 //
+// A lost answer finds the subject's newest record, which may be another operation's. The ledger
+// says whether this one applied below it; a domain without one decides again ([Domain.OpsTable]),
+// never "applied" from a record that is not its own.
+//
 // # An operation id carries the instant it was minted
 //
 // Layer 1 can LOSE ROWS ([OpsRetention]), and a retry then decides again on rows holding the first

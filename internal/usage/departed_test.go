@@ -38,6 +38,8 @@ type fleetSeams struct {
 	records func(logRecords) usage.Records
 	log     func(usage.Log) usage.Log
 	store   func(*store.DB) usage.Store
+	// appender stands between the write authority and the broker.
+	appender func(statelog.Appender) statelog.Appender
 }
 
 // logRecords is the log read by position, as the engine hands it to a publisher.
@@ -127,9 +129,13 @@ func joinFleetWith(t *testing.T, q *js.Queue, id string, now time.Time, with fle
 	if err != nil {
 		t.Fatalf("%s: build the read seam: %v", id, err)
 	}
+	var appendTo statelog.Appender = log
+	if with.appender != nil {
+		appendTo = with.appender(log)
+	}
 	// ON THE SAME LOG, which the publisher writes and the runner applies.
 	authority, err := statelog.NewPublisher(statelog.Deps{
-		Domain: usage.Domain{}, Spec: spec, Log: log,
+		Domain: usage.Domain{}, Spec: spec, Log: appendTo,
 		Records: statelog.VerifiedLog{Log: log, Verifier: testVerifier(t)},
 		Signer:  testSigner(t), Rows: rows, Fence: usage.Fence{
 			Ends: func(ctx context.Context) (statelog.LogEnds, error) {
