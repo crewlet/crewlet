@@ -587,6 +587,14 @@ func (e *Engine) runEnvironment(ctx context.Context, c *Company, seat *org.Role,
 			}
 		}
 	}
+	// GIT'S COUNTED ENTRIES CLOSE UP over one left out: with a hole in them git
+	// refuses every command, and the run goes on without that entry alone.
+	moved := sandbox.CloseGitEntries(out.env, func(name string) bool { _, declared := merged[name]; return declared })
+	for i, key := range out.tools {
+		if to, ok := moved[key]; ok {
+			out.tools[i] = to
+		}
+	}
 
 	out.setup = make([]sandbox.SetupStep, len(setup))
 	for i, step := range setup {

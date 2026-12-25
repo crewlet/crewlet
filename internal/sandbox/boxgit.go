@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 )
@@ -233,6 +234,56 @@ func GitEntriesCut(env map[string]string, kept func(name string) bool) bool {
 		}
 	}
 	return false
+}
+
+// CloseGitEntries takes out of env each counted entry of git's configuration whose
+// key or value was left out of it, as left tells, and numbers the rest anew, so git
+// has no hole to refuse. It answers each name it moved, to its new one. AN ENTRY
+// NOBODY LEFT OUT THAT IS MISSING ALL THE SAME is the operator's to fix: env stays as
+// it is, for [operatorGitConfig] to name it.
+func CloseGitEntries(env map[string]string, left func(name string) bool) map[string]string {
+	n, err := strconv.Atoi(strings.TrimSpace(env[GitConfigCountVar]))
+	if err != nil || n < 1 {
+		return nil
+	}
+	entry := func(i int) [2]string {
+		return [2]string{gitConfigKey + strconv.Itoa(i), gitConfigValue + strconv.Itoa(i)}
+	}
+	var kept [][2]string
+	for i := range n {
+		names, gone := entry(i), false
+		for _, name := range names {
+			if _, ok := env[name]; !ok {
+				if !left(name) {
+					return nil
+				}
+				gone = true
+			}
+		}
+		if !gone {
+			kept = append(kept, names)
+		}
+	}
+	if len(kept) == n {
+		return nil
+	}
+	moved, at := map[string]string{}, map[string]string{}
+	for i, names := range kept {
+		for part, name := range entry(i) {
+			at[name] = env[names[part]]
+			if name != names[part] {
+				moved[names[part]] = name
+			}
+		}
+	}
+	for i := range n {
+		for _, name := range entry(i) {
+			delete(env, name)
+		}
+	}
+	maps.Copy(env, at)
+	env[GitConfigCountVar] = strconv.Itoa(len(kept))
+	return moved
 }
 
 // plainWord reports s is lowercase letters alone: a word a shell reads as
