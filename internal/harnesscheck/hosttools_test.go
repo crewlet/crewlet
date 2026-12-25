@@ -195,8 +195,8 @@ func (h *phaseHost) Offered() []toolsession.Tool {
 func (h *phaseHost) Call(call toolsession.Call) toolsession.Result {
 	for _, own := range h.own {
 		if own.Def.Name == call.Name {
-			out, failed := own.Run(context.Background(), provenance.NewBoundary(), call.Arguments)
-			return toolsession.Result{Output: out, Failed: failed}
+			out, cause := own.Run(context.Background(), provenance.NewBoundary(), call.Arguments)
+			return toolsession.Result{Output: out, Failed: cause != nil}
 		}
 	}
 	return toolsession.Result{Output: "ok"}

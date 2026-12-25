@@ -116,8 +116,10 @@ type ServeOptions struct {
 type BackendTool struct {
 	Def ToolDef
 	// Run answers one call: what the model reads, somebody else's words in it
-	// fenced under b, and whether it failed.
-	Run func(ctx context.Context, b provenance.Boundary, args map[string]any) (output string, failed bool)
+	// fenced under b, and why it failed, nil for a call that did what it was
+	// asked. The cause carries its class (an mcp.Refusal), which the host records
+	// for a reader that is not the model.
+	Run func(ctx context.Context, b provenance.Boundary, args map[string]any) (output string, cause error)
 }
 
 // CallConcurrency is which of one model response's calls a harness makes without

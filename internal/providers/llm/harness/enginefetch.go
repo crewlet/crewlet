@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/httpx"
+	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/webgate"
@@ -70,19 +71,19 @@ func (p *Provider) fetchPages(ctx context.Context, pages pageReader) llm.Backend
 				"required": []any{"url"}, "additionalProperties": false,
 			},
 		},
-		Run: func(call context.Context, b provenance.Boundary, args map[string]any) (string, bool) {
-			out, err := readPage(call, pages, b, args)
-			if err == nil {
-				return out, false
+		Run: func(call context.Context, b provenance.Boundary, args map[string]any) (string, error) {
+			out, cause := readPage(call, pages, b, args)
+			if cause == nil {
+				return out, nil
 			}
 			var refusal string
 			switch {
-			case errors.Is(err, httpx.ErrNotPublic):
+			case errors.Is(cause, httpx.ErrNotPublic):
 				refusal = webgate.Refusal
-			case errors.Is(err, research.ErrNotPublic):
+			case errors.Is(cause, research.ErrNotPublic):
 				refusal = notRead
 			default:
-				return fetchTool + " failed: " + err.Error(), true
+				return fetchTool + " failed: " + cause.Error(), cause
 			}
 			// THE HOST AND PORT ALONE, as the proxy logs a refusal, and no reason
 			// beside it: the error's quotes the address whole.
@@ -92,28 +93,33 @@ func (p *Provider) fetchPages(ctx context.Context, pages pageReader) llm.Backend
 			}
 			log.WarnContext(ctx, "harness_web_refused", "provider", p.key, "agent", p.harness,
 				"seat", llm.SeatOf(ctx), "address", address)
-			return refusal, true
+			return refusal, cause
 		},
 	}
 }
 
 // readPage answers one call: the part of the page asked for, fenced as words
-// from outside, and where the next begins.
+// from outside, and where the next begins. Its error carries the call's class.
 func readPage(ctx context.Context, pages pageReader, b provenance.Boundary, args map[string]any) (string, error) {
 	address := overTLS(asText(args["url"]))
 	if address == "" {
-		return "", errors.New("url is empty: give the page's whole address")
+		return "", mcp.Classify(mcp.RefusalInvalid, errors.New("url is empty: give the page's whole address"))
 	}
 	from := 0
 	if given := args["from"]; given != nil {
 		var whole bool
 		if from, whole = argval.Whole(given); !whole || from < 0 {
-			return "", errors.New("from is not a whole number from 0: give the one the part before ended with")
+			return "", mcp.Classify(mcp.RefusalInvalid,
+				errors.New("from is not a whole number from 0: give the one the part before ended with"))
 		}
 	}
 	page, err := pages.Read(ctx, address, from)
-	if err != nil {
-		return "", err
+	switch {
+	case errors.Is(err, httpx.ErrNotPublic), errors.Is(err, research.ErrNotPublic), errors.Is(err, research.ErrNotPage):
+		// The address is wrong, as Ask Crewlet's page read says of the same.
+		return "", mcp.Classify(mcp.RefusalInvalid, err)
+	case err != nil:
+		return "", mcp.Classify(mcp.RefusalUnavailable, err)
 	}
 	text := page.Text
 	if page.Title != "" && page.From == 0 {

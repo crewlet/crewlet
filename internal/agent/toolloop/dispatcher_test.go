@@ -887,9 +887,9 @@ func TestABackendsOwnToolIsHeldToThePhasesGates(t *testing.T) {
 	var under provenance.Boundary
 	own := llm.BackendTool{Def: llm.ToolDef{Name: "look", Description: "look",
 		Parameters: map[string]any{"type": "object"}},
-		Run: func(_ context.Context, b provenance.Boundary, _ map[string]any) (string, bool) {
+		Run: func(_ context.Context, b provenance.Boundary, _ map[string]any) (string, error) {
 			under = b
-			return "seen", false
+			return "seen", nil
 		}}
 	surf := newSurface("post")
 	prov := script(runOf(calling("", "look"), calling("", "look"), calling("", "look")))
@@ -941,9 +941,9 @@ func TestABackendsOwnToolIsWaitedForOnItsRunAlone(t *testing.T) {
 	t.Parallel()
 	var looked atomic.Int32
 	own := []llm.BackendTool{{Def: llm.ToolDef{Name: "look", Description: "look", Parameters: map[string]any{"type": "object"}},
-		Run: func(context.Context, provenance.Boundary, map[string]any) (string, bool) {
+		Run: func(context.Context, provenance.Boundary, map[string]any) (string, error) {
 			looked.Add(1)
-			return "seen", false
+			return "seen", nil
 		}}}
 	both := llmtest.Response{Calls: []llmtest.Call{{ID: "p", Name: "post"}, {ID: "l", Name: "look"}}}
 	last := script(runOf(both, calling("", "post")))

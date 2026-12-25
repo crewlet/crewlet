@@ -817,8 +817,8 @@ func (d *dispatcher) admit(r *run, in toolsession.Call) (*callRec, string) {
 		// fresh operation rather than a write collapsed onto another.
 		if own, ok := r.own(c.name); ok {
 			c.exec = func(ctx context.Context, call llm.ToolCall) (ToolResult, error) {
-				out, failed := own.Run(ctx, d.cfg.Boundary, call.Arguments)
-				return ToolResult{Output: out, Failed: failed}, nil
+				out, cause := own.Run(ctx, d.cfg.Boundary, call.Arguments)
+				return ToolResult{Output: out, Failed: cause != nil, Cause: cause}, nil
 			}
 		} else {
 			c.exec = d.cfg.Surface.Admit(c.name, c.args)
