@@ -14,6 +14,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/objstore"
 )
@@ -409,6 +411,40 @@ func TestAnEvictedKeptBoxIsSealedAndRestoredForItsNextTurn(t *testing.T) {
 		}
 		if got := meter.said(); !slices.Equal(got, []string{"fresh/not_kept", "restored/"}) {
 			t.Errorf("the next turns' boxes were counted %v", got)
+		}
+	})
+}
+
+// AN ENGINE SEALS NO BOX OF ANOTHER'S ON THE SAME ROOT, whatever its budget: sealed, its work
+// would be named on this engine's log, and its box deleted beneath the engine that keeps it.
+//
+// Mutation: list every engine's records, and this goes red.
+func TestAnEngineSealsOnlyItsOwnKeptBoxes(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, _, _, m, sealed := sealingNode(t, 32<<30)
+		root := t.TempDir()
+		m.kept = filesAt(t, root)
+		kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
+		theirs, err := NewKeptFiles(root, func() (uuid.UUID, error) { return uuid.UUID{15: 1}, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		other := kept
+		other.Box, other.Turn = "box-theirs", "t9"
+		if err := theirs.Keep(t.Context(), other); err != nil {
+			t.Fatal(err)
+		}
+		evict(t, rig)
+
+		if _, named := sealed.row("t2"); !named {
+			t.Fatal("the premise: this engine's own box was not sealed")
+		}
+		if _, named := sealed.row("t9"); named || slices.Contains(provider.KilledIDs(), other.Box) {
+			t.Errorf("another engine's box was sealed (%v) or deleted: %v", named, provider.KilledIDs())
+		}
+		if left, err := theirs.List(t.Context()); err != nil || len(left) != 1 || left[0].Gone != "" {
+			t.Errorf("the other engine keeps %+v, %v; want its box as it was", left, err)
 		}
 	})
 }
