@@ -267,4 +267,7 @@ B('v-says-replaced','internal/statelog/reanchor.go','if which == ReanchorReplace
 B('v-more-unsaid','internal/statelog/reanchor.go','plan.HoldsMore, plan.GivenUp = !in.Followed.Asks(),','plan.HoldsMore, plan.GivenUp = false,','./internal/chatlet ./internal/statelog','.'),
 B('o-over-unset','internal/statelog/gone.go','max(own, reg.Over)','own','./internal/chatlet ./internal/statelog','.'),
 B('o-later-counts','internal/chatlet/fleetworld_test.go','Passing: in.Followed.Differs(), Over','Passing: false, Over','./internal/chatlet','.'),
+B('n-lost-unsaid','internal/statelog/reanchor.go','\tplan.Gone, plan.Lost = in.Followed.Gone, in.Followed.lost()\n','','./internal/chatlet ./internal/statelog','.'),
+B('n-trim-meanwhile','internal/statelog/replaced.go','spanErr != nil || !Replayable(plan.Cursor, first) {','spanErr != nil {','./internal/chatlet ./internal/statelog','.'),
+B('n-two-open-one','internal/statelog/reanchor.go','d.Stream.Append(ctx, subject, record.OpID, &zero, record.Payload)','d.Stream.Append(ctx, subject, record.OpID, func() *uint64 { _ = zero; return nil }(), record.Payload)','./internal/chatlet ./internal/statelog','.'),
 ]
