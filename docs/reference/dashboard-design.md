@@ -4501,15 +4501,19 @@ said when it is not managed.
 The directory's own report (`/iam/check`), the **Needs attention** card (*All
 good.* when empty), is drawn on the page of the principal each finding is about.
 It names a company no active person can administer (`no_admin_holder`), somebody
-active with no way in, a binding whose seat is gone and a row holding admin that
-this node refuses (`admin_clamped_by_node`, on a node whose `api.auth.admin` is
-`refuse`), in the engine's order, each kind in words keyed on the engine's list
+active with no way in, a password or second factor this node can't check
+(`sign_in_key_missing`),
+a binding whose seat is gone and a row holding admin that this node refuses
+(`admin_clamped_by_node`, on a node whose `api.auth.admin` is `refuse`), in the
+engine's order, each kind in words keyed on the engine's list
 (`FINDING_KINDS` in `contract/identity.ts`, held against `iamapi.FindingKinds`),
 so a kind the engine grows is a compile error, not a raw code on screen. Each
 finding is a sentence about the person it names ("Deploy pipeline has no token,
 so it can’t sign in.") rather than the engine's detail, which names an API path;
 a principal with no way in gets its fix beside it, **Create token** for a service
-account and **Get reset link** for a person.
+account and **Get reset link** for a person. So does a password this node can't
+check, and a second factor it can't gets **Reset two-step verification**, the
+first step where both are lost.
 
 **Invitations**, on People, is every unredeemed, still-good invitation
 (`/iam/invitations`): address, seat, access, who sent it, when it expires; **Show

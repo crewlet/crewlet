@@ -964,8 +964,8 @@ func (s *Service) refuseUnchecked(w http.ResponseWriter, r *http.Request,
 		"reason", why, "method", string(attempt.Method), "route", r.URL.Path,
 		"keys", keys, logging.Remote(auth.ClientOf(r)),
 		"hint", "Passwords are sealed under a key this node's keyring doesn't "+
-			"hold. Add the key back to secrets.keys. If it's gone, send "+
-			"whoever's password it is a reset link.")
+			"hold. Add the key back to secrets.keys. If it's gone, run "+
+			"crewlet iam check to see who it keeps out and what to do for each.")
 	httpjson.UnavailableWith(w, httpjson.CodeIdentityUnavailable, 0,
 		httpjson.Detail{"detail": detail})
 }

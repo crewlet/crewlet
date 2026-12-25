@@ -1392,12 +1392,13 @@ Every human seat of the company this node runs, in the company's declared order,
 }
 ```
 
-`kind` is one of four, and the report is **sorted in this order**, stably (within a kind the directory's order holds, so two nodes over the same rows print the same report):
+`kind` is one of five, and the report is **sorted in this order**, stably (within a kind the directory's order holds, so two nodes over the same rows print the same report):
 
 1. `no_admin_holder`: nobody left who can administer the company except through a Tier A token, i.e. no active **person** holding an **enrolled** credential (a password, second factor or token: a way in they have used) holds `admin`. An unspent first password link does not count, since a company whose only administrator has not chosen a password cannot be administered yet. Neither does a service account holding `admin`: a machine token never writes an administrative identity record, so it can invite, grant and revoke nobody. `people_with_admin` is that count.
 2. `person_without_credential`: somebody active with no live way in at all: a person whose first password link lapsed unspent or was revoked, or whose every credential has been; a service account holding no live token. A live link is a way in, so a person created a minute ago is not reported until theirs lapses. An invitation creates nobody until redeemed, so it is never the cause.
-3. `binding_dangling`: somebody bound to a seat the company no longer holds as a human seat.
-4. `admin_clamped_by_node`: a row holding `admin` on a node whose `api.auth.admin` is `refuse`, which clamps it away here: that person keeps every app on this node and administers nothing through it.
+3. `sign_in_key_missing`: somebody active whose password or second factor is sealed under a key this node's keyring lacks. `methods` says which (`password`, `totp`), and the `detail` names the key and what ends it, in order: the second factor's reset, the reset link, or the password's revocation.
+4. `binding_dangling`: somebody bound to a seat the company no longer holds as a human seat.
+5. `admin_clamped_by_node`: a row holding `admin` on a node whose `api.auth.admin` is `refuse`, which clamps it away here: that person keeps every app on this node and administers nothing through it.
 
 Each finding's `detail` says what to do, and the table in [`crewlet iam check`](cli.md#crewlet-iam-check) says the same per kind.
 
