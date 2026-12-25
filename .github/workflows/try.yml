@@ -14,9 +14,13 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'suite ./internal/estate'
-          - 'brkset r-floor-ahead-does-not-cross r-unopened-does-not-cross'
-          - 'suite ./internal/provenance ./internal/wiregate ./internal/loggate ./internal/caveat ./internal/publishgate ./internal/storegate ./internal/commentgate ./internal/docsgate ./internal/decisioncites ./internal/wordsgate ./internal/fixedwait ./internal/errorcount'
+          - 'cases'
+          - 'suite ./internal/statelog ./internal/statelog/statelogtest'
+          - 'suite ./internal/engine -run Reanchor|Replaced|LostItsDatabase|LeftBehind|RecordsMayName|Evict|DaysANodeKept|Usage'
+          - 'suite ./internal/api -run Reanchor'
+          - 'seeds 0-200'
+          - 'seeds 2000000-2000300'
+          - 'seeds 3000000-3000300'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 201d4d5bfd90b290b0a09cd5a6c419844a00e77c
+          ref: 03d0ff65ab6ff99792feedba79d15e45d5c639c1
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
