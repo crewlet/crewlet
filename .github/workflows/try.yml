@@ -14,8 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestAPeerLostAfterEvictingTheNodeItLeftIsEvictedFromANodeStartedEmpty 60'
-          - 'say ./internal/engine TestAPeerLost|TestAReanchorWaits|TestTheReportJudges|TestANodeEvicts 15'
+          - 'say ./internal/chatlet TestAnEvictionInASkipped|TestTwoNodesAtOnce|TestAForcedReanchorNames|TestATrimWhile 1'
+          - 'cases'
+          - 'suite ./internal/statelog ./internal/worklet ./cmd/crewlet ./internal/docsgate ./internal/commentgate ./internal/words'
+          - 'suite ./internal/engine'
+          - 'brkset o-over-unset o-later-counts f-trim-unasked f-asks-nothing'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 6b14f001e80e12cb1f71ce21d4ae24ed42d39367
+          ref: f86ae20ffd614a7e9a1142c17a4b03c21f3376ce
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

@@ -227,8 +227,8 @@ CF='Replaced|Readmi|LostTail|ThatDied|RowsPastTheLogsEnd|ComesBackAfterALoss|Str
 BREAKS+=[
 B('f-same-number','internal/statelog/reanchor.go','\tif !in.Followed.Differs() {\n\t\tif in.Abandoned','\tif true {\n\t\tif in.Abandoned','./internal/chatlet ./internal/statelog','.'),
 B('f-next-always','internal/statelog/reanchor.go','\tif !in.Followed.Differs() {\n\t\tif in.Abandoned','\tif false {\n\t\tif in.Abandoned','./internal/chatlet ./internal/statelog','.'),
-B('f-asks-nothing','internal/statelog/replaced.go','func (f *Followed) Asks() bool { return f != nil && (len(f.Lost) > 0 || f.Trimmed) }','func (f *Followed) Asks() bool { return false }','./internal/chatlet ./internal/statelog','.'),
-B('f-trim-unasked','internal/statelog/replaced.go','func (f *Followed) Asks() bool { return f != nil && (len(f.Lost) > 0 || f.Trimmed) }','func (f *Followed) Asks() bool { return f != nil && len(f.Lost) > 0 }','./internal/chatlet ./internal/statelog','.'),
+B('f-asks-nothing','internal/statelog/replaced.go','func (f *Followed) Asks() bool { return f != nil && (len(f.Lost) > 0 || f.Gone != nil) }','func (f *Followed) Asks() bool { return false }','./internal/chatlet ./internal/statelog','.'),
+B('f-trim-unasked','internal/statelog/replaced.go','func (f *Followed) Asks() bool { return f != nil && (len(f.Lost) > 0 || f.Gone != nil) }','func (f *Followed) Asks() bool { return f != nil && len(f.Lost) > 0 }','./internal/chatlet ./internal/statelog','.'),
 B('f-asks-always','internal/statelog/replaced.go','\t\t\tif onIt || in.FirstSeq > r.Held.Seq {','\t\t\tif _ = onIt; false {','./internal/chatlet ./internal/statelog','.'),
 B('f-wrote-only','internal/statelog/replaced.go','\treturn f.Wrote(gen) || found && !word.evicts && word.gen == gen','\t_, _ = word, found\n\treturn f.Wrote(gen)','./internal/chatlet ./internal/statelog','.'),
 B('f-died-is-replaced','internal/statelog/replaced.go','len(facts.In(r.gen)) == 0 {','false {','./internal/chatlet ./internal/statelog','.'),
