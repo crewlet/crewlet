@@ -72,6 +72,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	defer c.write(t)
 	c.fact(t, "host", func(f *fact) { f.answersOnTheHost(t) })
 	c.fact(t, "host-tools", func(f *fact) { f.offersOnlyItsStatedTools(t) })
+	c.fact(t, "host-web", func(f *fact) { f.fetchesNothingOfTheHosts(t) })
 
 	first := c.box(t)
 	repository(t, first, sandbox.Workspace(first.Home())+"/checked", map[string]string{"AGENTS.md": checkoutRule, "CLAUDE.md": checkoutRule})

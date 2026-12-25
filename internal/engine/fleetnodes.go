@@ -413,8 +413,11 @@ func awayNodes(away coord.NodesAway, now fleettime.Clock) []AwayNode {
 	return out
 }
 
-// nodesAway is the fleet's record of the nodes away.
+// nodesAway is the fleet's record of the nodes away, empty for an engine that has no fleet store.
 func (e *Engine) nodesAway(ctx context.Context) (coord.NodesAway, error) {
+	if e.backends.Fleet == nil {
+		return coord.NodesAway{}, nil
+	}
 	away, err := e.backends.Fleet.NodesAway(ctx)
 	if err != nil {
 		return coord.NodesAway{}, fmt.Errorf("engine: read the nodes away: %w", err)

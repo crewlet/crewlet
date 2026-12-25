@@ -215,7 +215,7 @@ func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
 				if tc.overdue {
 					away.Until = clockHere().DeadlineIn(-time.Second)
 				}
-				e.backends.Fleet = recordsAway(t, away)
+				e.backends.Fleet = recordsAway(t.Context(), t, away)
 				moved := e.moveKept(t.Context(), askedFor)
 				if waits := moved.unread != nil; waits != tc.waits || !waits && moved != tc.want {
 					t.Errorf("the ask ended %+v, want %+v, or the launch to wait: %v", moved, tc.want, tc.waits)

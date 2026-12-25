@@ -839,12 +839,12 @@ const (
 	// CodeInvalidGate is an eviction or readmission naming a node id no node could
 	// run under. 400, nothing judged or written.
 	CodeInvalidGate Code = "invalid_gate"
-	// CodeEvictionRefused is an eviction of a node still holding a live presence
-	// lease. 409, nothing written; `detail`, `hint` and `actions` say what to do.
+	// CodeEvictionRefused is an eviction of a node that still runs or comes back.
+	// 409, nothing written; `detail`, `hint` and `actions` say what to do.
 	CodeEvictionRefused Code = "eviction_refused"
-	// CodeEvictionUnjudged is an eviction this node could not judge because the
-	// presence leases could not be read. 503 (this node's condition) carrying
-	// `actions`, one of which forces it past the leases.
+	// CodeEvictionUnjudged is an eviction this node could not judge because it could
+	// not read which nodes are live or away. 503 (this node's condition) carrying
+	// `actions`, one of which forces it.
 	CodeEvictionUnjudged Code = "eviction_unjudged"
 	// CodeReadmissionUnjudged is a readmission this node could not judge because a
 	// read it is decided on failed. 503: this node's condition; the body names the
@@ -1555,10 +1555,10 @@ var codes = map[Code]string{
 		"written: the detail says what is wrong with it and what to send instead.",
 	CodeInvalidGate: "That is not a node id any node can run under, so " +
 		"nothing was judged or written. The detail says what a node id may hold.",
-	CodeEvictionRefused: "That node is still reaching the fleet, so it was " +
+	CodeEvictionRefused: "That node still runs or comes back, so it was " +
 		"not evicted and nothing was written. The hint says what to do.",
-	CodeEvictionUnjudged: "This node could not tell whether that node is still " +
-		"running, so nothing was written. The hint says how to go on.",
+	CodeEvictionUnjudged: "This node could not tell whether that node still " +
+		"runs or comes back, so nothing was written. The hint says how to go on.",
 	CodeReadmissionUnjudged: "This node could not read what a readmission is " +
 		"decided on, so nothing was written. The hint says how to go on.",
 	CodeNotPublishing: "This node is in a capacity window and writes nothing " +

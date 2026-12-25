@@ -85,7 +85,7 @@ func (a awayNodeView) doing() string {
 		return fmt.Sprintf("%s (%d still running)", reason, a.InFlight)
 	case a.State == coord.AwayDrained && a.Reason == coord.AwayDrain:
 		return "is drained"
-	case a.State == coord.AwayWaiting:
+	case a.State == coord.AwayWaiting && a.Waits != "":
 		return reason + " (waiting: " + a.Waits + ")"
 	case a.State == coord.AwayGone:
 		return reason + " (down now)"

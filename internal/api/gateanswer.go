@@ -196,7 +196,7 @@ func RenderGateRefusal(node, opID string, err error) (GateRefusal, bool) {
 		// condition rather than the target's — so a 503 carrying the way
 		// past it, not a 500 an operator reads as an engine bug. The
 		// Retry-After is the UNDECIDED scale ([authz.RetryUndecidedSeconds]):
-		// what the caller waits for is one read of the presence leases
+		// what the caller waits for is one read of where the node is
 		// coming back, a store blip rather than an outage.
 		remedy := unjudged.Remedy()
 		return GateRefusal{Status: http.StatusServiceUnavailable,
@@ -241,8 +241,8 @@ func RenderGateRefusal(node, opID string, err error) (GateRefusal, bool) {
 				"floor_generation": readmission.Bound.Generation,
 			}}, true
 	case errors.As(err, &eviction):
-		// A NODE STILL RENEWING ITS PRESENCE LEASE is still reaching the
-		// fleet, and nothing was written anywhere.
+		// A NODE THAT STILL RUNS OR COMES BACK, and nothing was written
+		// anywhere.
 		remedy := eviction.Remedy()
 		return GateRefusal{Status: http.StatusConflict,
 			Code: httpjson.CodeEvictionRefused, Fields: httpjson.Detail{

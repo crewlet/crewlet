@@ -350,6 +350,26 @@ func TestAHandedKeysArmourStaysForTheShapePass(t *testing.T) {
 	}
 }
 
+// A HANDED VALUE OF SEVERAL LINES IS TAKEN OUT OF A LINE THAT HOLDS ONE OF THEM: a
+// file printed a line a record, numbered or quoted, holds no shape of a key.
+//
+// Mutation: look for a value whole alone.
+func TestAHandedValuesLinesAreEachTakenOutAlone(t *testing.T) {
+	t.Parallel()
+	lines := []string{"MIIEpAIBAAKCAQEAwMadeUpFirstBodyLineOfAKey0123456789abcdefghijkl",
+		"QmadeUpSecondBodyLineOfAKeyThatNoShapeWouldTell0123456789abcdefg", "madeUpLast+/=="}
+	key := "-----BEGIN RSA PRIVATE KEY-----\n" + strings.Join(lines, "\n") + "\n-----END RSA PRIVATE KEY-----\n"
+	s := newScrubber([]string{key, "first made-up line\nsecond made-up line"})
+	for _, line := range append(lines, "first made-up line", "second made-up line") {
+		for _, printed := range []string{line, "    12\t" + line, "> " + line + "\r"} {
+			got := rewriteLine(t, `{"type":"tool_result","content":`+jsonString(t, printed)+`}`, s)
+			if strings.Contains(got, line) || !strings.Contains(got, scrubMarker) {
+				t.Errorf("printed as %q, the value's line survived: %q", printed, got)
+			}
+		}
+	}
+}
+
 // jsonString is s as a JSON string.
 func jsonString(t *testing.T, s string) string {
 	t.Helper()

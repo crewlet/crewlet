@@ -862,21 +862,30 @@ func (f *FleetBroker) presentAndAway(ctx context.Context) (map[string]presentNod
 	if err != nil {
 		return nil, coord.NodesAway{}, nil, err
 	}
-	live, peers := map[string]presentNode{}, map[string]coord.NodeAway{}
+	peers := map[string]coord.NodeAway{}
 	for node, at := range all.nodes {
-		if at.held != nil {
-			if profile, ok := placement.FromLease(*at.held); ok {
-				live[profile.ID] = presentNode{profile: profile, owner: at.held.Owner}
-			}
-		}
 		if at.away != nil {
 			peers[raftpeer.IDOf(node)] = *at.away
 		}
 	}
-	// THIS NODE AS IT IS, whether or not its presence has landed and
-	// whatever an earlier incarnation's row says, as [placement.Compute].
-	live[f.e.id] = presentNode{profile: f.e.profile, owner: f.e.incarnation}
-	return live, all.away, peers, nil
+	return f.e.presentNodes(all), all.away, peers, nil
+}
+
+// presentNodes is every live node by id, and THIS ONE AS IT IS, whether or not its
+// presence has landed and whatever an earlier incarnation's row says, as
+// [placement.Compute].
+func (e *Engine) presentNodes(all fleetWhere) map[string]presentNode {
+	live := map[string]presentNode{}
+	for node, at := range all.nodes {
+		if at.held == nil {
+			continue
+		}
+		if profile, ok := placement.FromLease(*at.held); ok {
+			live[node] = presentNode{profile: profile, owner: at.held.Owner}
+		}
+	}
+	live[e.id] = presentNode{profile: e.profile, owner: e.incarnation}
+	return live
 }
 
 // readGroup reads the metadata group from this member in process, or else

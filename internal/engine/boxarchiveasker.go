@@ -112,7 +112,7 @@ func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 			"node", ask.keptOn, "error", err.Error(), "detail", "the launch ends, and a later one asks")
 		return movedBox{unread: fmt.Errorf("whether an engine runs on node %s, which keeps the box, could not be read: %w",
 			ask.keptOn, err)}
-	case !runs && at.returns():
+	case !runs && at.comesBack():
 		log.InfoContext(ctx, "executor_box_archive_unasked", "turn_id", ask.asker.turn, "base_turn",
 			ask.baseTurn, "node", ask.keptOn, "detail", "the node keeping the box is starting again, so the "+
 				"launch ends, and a later one asks")

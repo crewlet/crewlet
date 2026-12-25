@@ -204,7 +204,7 @@ func (c *Coordinator) resumeGiveUpDue(run PendingRun, now time.Time) bool {
 // runsOwnFailure reports whether err, the failure of run's resume, is the
 // run's own, which the give-up counts ([Coordinator.resumeGivenUp]), rather
 // than the node's or its infrastructure's ([CoordinatorOptions.NodesFailure]),
-// or one another node or build can get past while a live node may
+// or one another node or build can get past while one may
 // ([ErrResumeElsewhere], [CoordinatorOptions.ResumableElsewhere]). A fleet
 // that cannot be read counts nothing: the store that did not answer is the
 // node's, and the next failure asks again.
@@ -219,7 +219,7 @@ func (c *Coordinator) runsOwnFailure(ctx context.Context, run PendingRun, err er
 	if readErr != nil {
 		log.WarnContext(ctx, "sandbox_resume_elsewhere_unread",
 			"turn_id", run.TurnID, "agent", run.AgentHandle, "error", readErr.Error(),
-			"detail", "whether a live node can resume the run could not be read, so this "+
+			"detail", "whether another node can resume the run could not be read, so this "+
 				"failure is not counted toward the resume give-up; the next one asks again")
 		return false
 	}

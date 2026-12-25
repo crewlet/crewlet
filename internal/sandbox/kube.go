@@ -272,6 +272,10 @@ func (k *KubeBoxes) startHome(ctx context.Context, spec Spec, seat uuid.UUID, si
 // makes each call again while the API server is away ([kubeHome.ask]).
 func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size KubeSize,
 	home *kubeHome) (_ Sandbox, err error) {
+	env, err := exports(spec.Env)
+	if err != nil {
+		return nil, err
+	}
 	name, err := kubeBoxName()
 	if err != nil {
 		return nil, err
@@ -325,7 +329,7 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: name, UID: made.UID}},
 		},
 		Type: corev1.SecretTypeOpaque, Immutable: &immutable,
-		Data: map[string][]byte{kubeEnvKey: []byte(kubeExports(name, spec.Env))},
+		Data: map[string][]byte{kubeEnvKey: []byte(env)},
 	})
 	if err != nil {
 		return nil, kubeRefusal(ctx, "store the box's Secret", err)

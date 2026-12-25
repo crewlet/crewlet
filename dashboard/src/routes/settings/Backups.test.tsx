@@ -926,6 +926,7 @@ const report = {
   domains: [],
   nodes: [],
   register_readable: true,
+  presence_readable: true,
   snapshots: [],
   replica: { store_bytes: 0, projected_join_seconds: 0, rejoin_window_seconds: 0 },
   alarms: engineAlarms("never_backed_up"),

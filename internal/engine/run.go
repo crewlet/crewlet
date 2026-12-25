@@ -248,6 +248,11 @@ type Engine struct {
 	mode        statelog.MaintenanceMode
 	incarnation string
 
+	// leftAdmission is whether this node's boot may have left the admission of a
+	// process before it, and superseding what looks for one again ([Engine.supersede]).
+	leftAdmission bool
+	superseding   *loop
+
 	// id is this node's stable identity, resolved once at construction. A
 	// placement, not a process: what registers under it survives a restart.
 	id string
@@ -2262,6 +2267,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// The lease TTL in force, before anything claims a lease on the seat
 	// heartbeat (presence, seats, the mailbox retirement).
 	e.leaseTTL = effectiveLeaseTTL(opts.Bootstrap, backends.Coord)
+	// Which is as long as the handshake's look for an earlier process's admission can
+	// have found that one still present.
+	e.goOnSuperseding(ctx)
 	// And this node's entry among the nodes away, before anything of the boot that
 	// takes long: from here this process answers for the return the one before it owed,
 	// and takes orders of its own, in every mode.
@@ -3510,6 +3518,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// the committer, routed writes) stops before it is withdrawn;
 	// withdrawing while a seat finished a turn or a duty published would tell a
 	// coordinator the opposite of the truth.
+	e.stopSuperseding()
 	if err := e.withdraw(ctx); err != nil {
 		log.WarnContext(ctx, "admission_not_withdrawn", "err", err,
 			"detail", "a capacity operation will see this node as a possible "+

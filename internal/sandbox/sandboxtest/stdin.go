@@ -17,11 +17,12 @@ import (
 // The commands the exec rows run: [StdinSum] says what its input was as
 // POSIX cksum does, a CRC and a length, so a box's output stays a line however
 // much it reads; [StdinUnread] reads none of it; [EnvSaid] says its
-// $CREWLET_ROW.
+// $CREWLET_ROW, and [EnvSum] what cksum says of that and then of its input.
 const (
 	StdinSum    = "cksum"
 	StdinUnread = "true"
 	EnvSaid     = `printf '%s' "$CREWLET_ROW"`
+	EnvSum      = `printf '%s' "$CREWLET_ROW" | cksum; cksum`
 )
 
 // stdinBytes is more than any pipe holds (a Linux pipe's buffer grows to 1
@@ -31,13 +32,13 @@ const stdinBytes = 3 << 20
 
 // AnswerExec answers the exec rows' commands for the twin, whose Exec runs
 // none ([sandbox.FakeSandbox.ExecFunc]): [StdinSum] reads what it is handed
-// to its end, as cksum does, [StdinUnread] reads none of it, and [EnvSaid]
-// says its environment's row.
+// to its end, as cksum does, [StdinUnread] reads none of it, and [EnvSaid] and
+// [EnvSum] say their environment's row.
 func AnswerExec(_ context.Context, cmd string, opts sandbox.ExecOptions) (sandbox.ExecResult, error) {
 	switch cmd {
 	case EnvSaid:
 		return sandbox.ExecResult{Stdout: opts.Env["CREWLET_ROW"]}, nil
-	case StdinSum:
+	case StdinSum, EnvSum:
 		in := opts.Stdin
 		if in == nil {
 			in = bytes.NewReader(nil)
@@ -47,7 +48,11 @@ func AnswerExec(_ context.Context, cmd string, opts sandbox.ExecOptions) (sandbo
 			// As cksum's: a read that fails is the command's exit, not the exec's.
 			return sandbox.ExecResult{ExitCode: 1, Stderr: err.Error()}, nil //nolint:nilerr // the command's failure
 		}
-		return sandbox.ExecResult{Stdout: Cksum(got)}, nil
+		said := Cksum(got)
+		if cmd == EnvSum {
+			said = Cksum([]byte(opts.Env["CREWLET_ROW"])) + said
+		}
+		return sandbox.ExecResult{Stdout: said}, nil
 	case StdinUnread:
 		return sandbox.ExecResult{}, nil
 	}
@@ -218,4 +223,29 @@ func testExecsAtOnceEachRunInTheirOwnEnvironment(t *testing.T, box sandbox.Sandb
 		})
 	}
 	wg.Wait()
+}
+
+// A COMMAND IS HANDED A VALUE BYTE FOR BYTE, and its own input beside it: a key of
+// several lines, what a value ends in, bytes that are no text.
+//
+// Mutation: drop a value that holds a line break, or cut what it ends in.
+func testACommandIsHandedAValueByteForByte(t *testing.T, box sandbox.Sandbox, _ InPlace) {
+	for name, value := range map[string]string{
+		"a key":           "-----BEGIN KEY-----\nMIIE\nqwer==\n-----END KEY-----\n",
+		"line breaks":     "\n\r\n x \n\n",
+		"a shell's words": "it's \"$HOME\" `id` $(id) \\n \\",
+		"no text":         "\x01\x81\x88\xfe\xff",
+	} {
+		for form, in := range map[string][]byte{"with no input": nil, "beside an input": []byte("\x00own\ninput")} {
+			opts := sandbox.ExecOptions{Env: map[string]string{"CREWLET_ROW": value}}
+			if in != nil {
+				opts.Stdin = bytes.NewReader(in)
+			}
+			res, err := box.Exec(t.Context(), EnvSum, opts)
+			if want := Cksum([]byte(value)) + Cksum(in); err != nil || res.ExitCode != 0 || res.Stdout != want {
+				t.Errorf("%s %s: the command's sums are %q (exit %d, %v: %s), want %q", name, form, res.Stdout,
+					res.ExitCode, err, res.Stderr, want)
+			}
+		}
+	}
 }
