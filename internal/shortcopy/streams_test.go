@@ -19,7 +19,8 @@ import (
 // on its way is said, and the stream is to be kept in as many as it goes back to.
 //
 // Mutation: go by another's word, or by an earlier one; leave out a stream that nobody leads, or one
-// that isn't open here; or give a lowered stream the count it has meanwhile.
+// that isn't open here; give a lowered stream the count it has
+// meanwhile; or take one that hasn't joined for one that has.
 func TestHowTheCopiesOfAStreamStand(t *testing.T) {
 	t.Parallel()
 	asked := noon.Add(time.Second)
@@ -56,6 +57,9 @@ func TestHowTheCopiesOfAStreamStand(t *testing.T) {
 			want: []Stream{{Name: "S", Replicas: 3, Leader: "b", Peers: stand}}},
 		"by this member, which leads": {mine: detail("a", func(s *server.StreamDetail) { s.Cluster.Replicas = peers[:1] }), theirs: detail("a", nil), said: asked,
 			want: []Stream{{Name: "S", Replicas: 3, Leader: "a", Peers: stand[:1]}}},
+		"with one that is still to join": {mine: follows, theirs: detail("b", func(s *server.StreamDetail) {
+			s.Cluster.Replicas = []*server.PeerInfo{{Name: "c", Peer: string(idOf("c")), Pending: true}}
+		}), said: asked, want: []Stream{{Name: "S", Replicas: 3, Leader: "b", Peers: []StreamPeer{{Node: "c", ID: string(idOf("c")), Pending: true}}}}},
 		"by an earlier word":                   {mine: follows, theirs: detail("b", nil), said: noon, want: []Stream{{Name: "S", Replicas: 3}}},
 		"by one that calls another the leader": {mine: follows, theirs: detail("c", nil), said: asked, want: []Stream{{Name: "S", Replicas: 3}}},
 		"by a leader that no longer writes it": {mine: follows, theirs: detail("b", nil), writes2: writingStopped, said: asked, want: []Stream{{Name: "S", Replicas: 3}}},

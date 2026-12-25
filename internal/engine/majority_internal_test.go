@@ -274,7 +274,8 @@ var (
 // Mutation: count such a copy, or hold a node that has one itself for another's; take a silent
 // member for whole, or wait for one that is down; ask an answer of every voter, or of none; go
 // past a copy whose node doesn't run; count a stream this node no longer writes, or a majority it
-// is no part of; or let what stopped with a consumer excuse its stream.
+// is no part of; or let what stopped with a consumer excuse its stream. With the list stopped here,
+// go past a copy that catches up, or wait for one that no leader can take in.
 func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 	t.Parallel()
 	unread := errors.New("no answer")
@@ -309,6 +310,17 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 	moving := level("M", "node-b")
 	moving.Replicas, moving.Moving = 3, true
 	three := []string{"node-a", "node-b", "node-c"}
+	// catchesUp has node-c's copy lack some of what leader's holds, and pending whether it is still to join.
+	catchesUp := func(leader string, pending bool) shortcopy.Stream {
+		s := shortcopy.Stream{Name: "P", Replicas: 3, Leader: leader}
+		for _, node := range three {
+			if node != leader {
+				late := node == "node-c"
+				s.Peers = append(s.Peers, shortcopy.StreamPeer{Node: node, ID: raftpeer.IDOf(node), Current: !late, Pending: late && pending})
+			}
+		}
+		return s
+	}
 	ledByThird := shortcopy.Stream{Name: "U", Replicas: 3, Leader: "node-c", Peers: []shortcopy.StreamPeer{
 		{Node: "node-a", ID: raftpeer.IDOf("node-a"), Current: true}, {Node: "node-b", ID: raftpeer.IDOf("node-b")}}}
 	ledThere := level("U", "node-b")
@@ -452,6 +464,20 @@ func TestANodeStaysWhileAnothersCopyLacksMessages(t *testing.T) {
 			streams: []shortcopy.Stream{moving}},
 		"the list here, and a majority short of a copy that takes writes": {queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")},
 			streams: []shortcopy.Stream{atRisk}, down: []string{"node-e"}, lone: []string{"C"}},
+		// IT WAITS FOR WHAT ENDS WITHOUT ITS RESTART: a copy that catches up from its leader needs nobody's
+		// list, and one that is to be made only its leader's.
+		"the list here, and a copy that catches up": {members: three, queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")},
+			streams: []shortcopy.Stream{catchesUp("node-b", false)}, waits: `"node-c" is still catching up on 1 stream`},
+		"the list here, and a copy that catches up from this node": {members: three, queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")},
+			streams: []shortcopy.Stream{catchesUp("node-a", false)}, waits: `"node-c" is still catching up on 1 stream`},
+		"the list here, and a copy that another is to take in": {members: three, queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")},
+			streams: []shortcopy.Stream{catchesUp("node-b", true)}, waits: `"node-c" is still catching up on 1 stream`},
+		"the list here, and a copy that this node is to take in": {members: three, queue: comparedQueue{stopped: stop(stoppedwrites.Metadata, "")},
+			streams: []shortcopy.Stream{catchesUp("node-a", true)}, lone: []string{"P"}},
+		"a list there, and the one here, and a copy that the other is to take in": {members: three, queue: comparedQueue{unlisted: []string{"node-b"},
+			stopped: stop(stoppedwrites.Metadata, "")}, streams: []shortcopy.Stream{catchesUp("node-b", true)}, lone: []string{"P"}},
+		"a copy that its leader is to take in": {members: three, streams: []shortcopy.Stream{catchesUp("node-a", true)},
+			waits: `"node-c" is still catching up on 1 stream`},
 		"one no longer written, of five": {queue: comparedQueue{still: map[string][]string{"F": {"node-b"}}}, streams: []shortcopy.Stream{ofFive}},
 		"one no longer written beside one that is down": {queue: comparedQueue{still: map[string][]string{"F": {"node-b"}}}, streams: []shortcopy.Stream{fifthDown},
 			down: []string{"node-e"}, waits: `"node-e" isn't running and "node-b" no longer writes its copy of 1 stream and has to be restarted first`},

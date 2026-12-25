@@ -719,8 +719,10 @@ A copy that the node's broker [no longer writes](deployment.md#a-stream-that-is-
 counts for neither, since only a restart mends that. Nor does such a node wait for
 another one's, or for another node that was told to restart and only waits: two of
 them would wait for each other. And one that no longer writes the broker's list of
-streams doesn't wait for a node that is down or isn't up yet, since none gets up
-before it has restarted.
+streams waits only for what can finish without its restart. No node gets up before
+that, so it goes past one that is down or isn't up yet. A node that went to be
+started again holds it until that node's broker answers again, ten minutes at most,
+so that the two are never down at once.
 
 The broker's list of streams counts as a stream does, with a copy on every member.
 With three members the others wait for one that

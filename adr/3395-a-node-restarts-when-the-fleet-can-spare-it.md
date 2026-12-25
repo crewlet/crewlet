@@ -78,10 +78,15 @@ own node's start. So a node whose copy lacks messages waits for none that holds 
 whatever that one no longer writes, since that one waits for it.
 
 Until that broker restarts, no node that starts gets up, since it is refused what a
-start asks for. So the node with the stopped list waits for none that is down or
-isn't up yet: it would wait for ever. Nor do the leases say who runs meanwhile. A claim
-can't be read back, so nodes that run lose their presence. Each member's own broker
-then says which process runs it, for the majority and for whoever passes an order on.
+start asks for. So the node with the stopped list waits only for what can finish
+without its restart: not for one that is down or isn't up yet, nor for a copy that only
+a leader whose own list stopped can take in, but for a copy that catches up. Of a node
+that went to be started again it waits for the broker, ten minutes at most, or both
+would be down at once.
+
+Nor do the leases say who runs meanwhile. A claim can't be read back, so nodes that run
+lose their presence. Each member's own broker then says which process runs it, for the
+majority and for whoever passes an order on.
 
 How the copies stand is read from the brokers' own counts, asked of each member. The
 listing comes from the one that leads the list: there may be none, and a member that

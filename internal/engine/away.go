@@ -226,24 +226,28 @@ func (a *awayKept) wake() {
 	}
 }
 
-// others is every other node that is away.
-func (a *awayKept) others(ctx context.Context) ([]coord.NodeAway, error) {
+// others is every other node on the record that holds this one.
+func (a *awayKept) others(ctx context.Context, holds awayHolds) ([]coord.NodeAway, error) {
 	away, err := a.records.NodesAway(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the nodes away: %w", err)
 	}
-	return away.Others(a.node, a.clock()), nil
+	return a.holding(away, a.clock(), holds), nil
+}
+
+// holding is who of away's other nodes holds this one at now.
+func (a *awayKept) holding(away coord.NodesAway, now fleettime.Clock, holds awayHolds) []coord.NodeAway {
+	return slices.DeleteFunc(slices.Clone(away.Nodes), func(n coord.NodeAway) bool { return n.Node == a.node || !holds(n, now) })
 }
 
 // claim puts entry on the record as one step with finding nobody else away who holds this
 // node, and is refused with an [*OthersAway] where somebody is. Nothing is claimed where the
 // record can't be read or written.
-func (a *awayKept) claim(ctx context.Context, entry coord.NodeAway, holds func(coord.NodeAway) bool) error {
+func (a *awayKept) claim(ctx context.Context, entry coord.NodeAway, holds awayHolds) error {
 	a.writing.Lock()
 	defer a.writing.Unlock()
 	err := a.write(ctx, func(away coord.NodesAway, now fleettime.Clock) (coord.NodesAway, error) {
-		others := slices.DeleteFunc(away.Others(a.node, now), func(n coord.NodeAway) bool { return !holds(n) })
-		if len(others) > 0 {
+		if others := a.holding(away, now, holds); len(others) > 0 {
 			return away, &OthersAway{Nodes: others}
 		}
 		return away.With(a.renewed(entry, now), now)

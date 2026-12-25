@@ -430,9 +430,6 @@ func TestAFirstStartOwesNoReturn(t *testing.T) {
 	}
 }
 
-// everybody is a claim that any other node holds.
-func everybody(coord.NodeAway) bool { return true }
-
 // EACH START COUNTS THE ONE BEFORE IT THAT WAS KILLED, which could say nothing of that itself: how
 // many in a row, since when, and for how long the node has been starting in all. However long
 // it takes to be started again, and whatever another node writes meanwhile, it goes on, and a
@@ -542,7 +539,7 @@ func TestOfNodesToldAtOnceOneGoes(t *testing.T) {
 		answers := make(chan error, len(nodes))
 		for _, node := range nodes {
 			a := awayOn(t, fleet, node, "1")
-			go func() { answers <- a.claim(t.Context(), ordered(node, "1", coord.AwayRestart), everybody) }()
+			go func() { answers <- a.claim(t.Context(), ordered(node, "1", coord.AwayRestart), standsAway) }()
 		}
 		went := 0
 		for range nodes {
@@ -587,11 +584,11 @@ func TestAnOldReadingLetsNobodyGo(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := awayOn(t, fleet, "node-a", "1").claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), everybody); err != nil {
+		if err := awayOn(t, fleet, "node-a", "1").claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), standsAway); err != nil {
 			t.Fatal(err)
 		}
 		late := &readBefore{NodesAwayRecords: fleet, old: old}
-		err = awayOn(t, late, "node-b", "1").claim(t.Context(), ordered("node-b", "1", coord.AwayRestart), everybody)
+		err = awayOn(t, late, "node-b", "1").claim(t.Context(), ordered("node-b", "1", coord.AwayRestart), standsAway)
 		if away, refused := errors.AsType[*OthersAway](err); !refused || len(away.Nodes) != 1 || away.Nodes[0].Node != "node-a" {
 			t.Errorf("a claim judged by an old reading = %v, want it refused for node-a", err)
 		}
@@ -631,7 +628,7 @@ func TestAClaimWhoseAnswerIsLostIsReadBack(t *testing.T) {
 				fleet := &writeUnheard{NodesAwayRecords: coordmem.NewFleet()}
 				a := awayOn(t, fleet, "node-a", "1")
 				fleet.lost.Store(c.lost)
-				err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), everybody)
+				err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), standsAway)
 				if (err == nil) != c.goes || err != nil && !errors.Is(err, coord.ErrUnavailable) {
 					t.Fatalf("the claim = %v, want it to stand: %t", err, c.goes)
 				}
@@ -666,7 +663,7 @@ func TestAStoreThatCannotBeReadHoldsAClaimAndNotADrain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fleet, back := coordmem.NewFleet(), time.Now().Add(3*awayTTL)
 		a := awayOn(t, unreachableFor{fleet, func() bool { return time.Now().Before(back) }}, "node-a", "1")
-		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), everybody); !errors.Is(err, errStoreDown) {
+		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart), standsAway); !errors.Is(err, errStoreDown) {
 			t.Fatalf("a claim nobody could judge = %v, want the store's failure", err)
 		}
 		if entry, says := a.current(); says {

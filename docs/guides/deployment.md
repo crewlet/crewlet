@@ -849,8 +849,8 @@ What to do: look at the volume under `stream.store_dir`, and once it is well, re
 
 - **Another node raises `stream_copy_short`**: don't wait for that alarm on a node that you haven't restarted, because its refill can be waiting for this restart, even one that is under way. If that alarm says to restart the node that raises it, do that first: this node may hold the only whole copy.
 - **That alarm says to copy this node's `store_dir` first**: copy it while the node is stopped. Have its machine stop it then, since `crewlet fleet restart` starts it again at once.
-- **Two nodes no longer write something**: neither waits for the other. The first one to restart logs `node_restart_leaves_one_copy` with the streams that the other no longer writes, the list among them: they take no writes until the first is back.
-- **Another node is down or can't get up while a list is stopped**: restart the node with the stopped list all the same. It doesn't wait for the other one, which gets up only after it, and logs `node_restart_leaves_one_copy` with the streams that take no writes meanwhile.
+- **Two nodes no longer write something**: neither waits for the other to be well again, and they go one after the other. The first one to restart logs `node_restart_leaves_one_copy` with the streams that the other no longer writes, the list among them: they take no writes until the first is back.
+- **Another node is down or can't get up while a list is stopped**: restart the node with the stopped list all the same. It waits only for what can finish without its restart, so not for the other one, which gets up only after it. Where that one was restarted just now, the order is refused until its broker answers again, for ten minutes at most: repeat it. The node that goes logs `node_restart_leaves_one_copy` with the streams that take no writes meanwhile.
 
 What this doesn't cover:
 

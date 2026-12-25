@@ -34,9 +34,10 @@ type StreamPeer struct {
 	// not heard from since it started. ID is its raft peer id, which tells the two
 	// apart: a member's is the hash of its name.
 	Node, ID string
-	// Current is a copy that holds everything the stream has committed, and Offline
-	// one whose member is not running.
-	Current, Offline bool
+	// Current is a copy that holds everything the stream has committed, Offline one whose
+	// member is not running, and Pending one that is to be made and hasn't joined the stream's
+	// raft group: only the leader takes it in, where one that has joined catches up by itself.
+	Current, Offline, Pending bool
 }
 
 // streamOf is a stream as the server that made this report of it counts its copies.
@@ -52,7 +53,7 @@ func streamOf(s server.StreamDetail) Stream {
 	out.Leader, out.Moving = s.Cluster.Leader, out.Moving || s.Cluster.Desired != nil
 	for _, p := range s.Cluster.Replicas {
 		if p != nil {
-			out.Peers = append(out.Peers, StreamPeer{Node: p.Name, ID: p.Peer, Current: p.Current, Offline: p.Offline})
+			out.Peers = append(out.Peers, StreamPeer{Node: p.Name, ID: p.Peer, Current: p.Current, Offline: p.Offline, Pending: p.Pending})
 		}
 	}
 	return out

@@ -155,8 +155,9 @@ type others struct {
 	up                    int
 	down, behind, stopped []string
 	moving                bool
-	// silent are those among up and behind that gave no answer, or not the whole of it.
-	silent []string
+	// silent are those among up and behind that gave no answer, or not the whole of it, and
+	// pending those among behind that the stream's leader is still to take in.
+	silent, pending []string
 }
 
 // sure is [others.enough] whatever runs those that gave no answer.
@@ -180,8 +181,9 @@ type told struct {
 type copyOf struct {
 	// member is what it is called, and peer its peer id.
 	member, peer string
-	// offline is whether the broker has lost the member, level whether the copy is.
-	offline, level bool
+	// offline is whether the broker has lost the member, level whether the copy is, and pending
+	// whether the stream's leader is still to take it in.
+	offline, level, pending bool
 }
 
 // count takes in c. stopped are the members that no longer write theirs, and untold those that
@@ -203,6 +205,9 @@ func (o *others) count(c copyOf, by told, stopped, untold []string) {
 		o.up++
 	default:
 		o.behind = append(o.behind, c.member)
+		if c.pending {
+			o.pending = append(o.pending, c.member)
+		}
 	}
 	if !answered || among(untold) {
 		o.silent = append(o.silent, c.member)
@@ -260,7 +265,7 @@ func othersOfStream(self string, s shortcopy.Stream, by told, level map[[2]strin
 			held = true
 			continue
 		}
-		o.count(copyOf{member: member, peer: p.ID, offline: p.Offline, level: level[[2]string{s.Name, member}]}, by, stopped, by.Untold)
+		o.count(copyOf{member: member, peer: p.ID, offline: p.Offline, level: level[[2]string{s.Name, member}], pending: p.Pending}, by, stopped, by.Untold)
 	}
 	if !held {
 		return others{}, true
@@ -409,7 +414,7 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 	passes := func(kept string, o *others) {
 		alone, waits := !o.enough(), []string(nil)
 		if idle.metadata {
-			o.up, o.down = o.up+len(o.down), nil // None of them starts before this node has ([Engine.passes]).
+			o.up, o.down = o.up+len(o.down), nil // None of them starts before this node has ([Engine.holdsRestart]).
 		}
 		for _, member := range o.stopped {
 			if idle.any() || slices.ContainsFunc(copies.Fuller, func(fuller string) bool { return sameMember(fuller, member) }) {
@@ -448,7 +453,14 @@ func (e *Engine) brokerNeeds(ctx context.Context, level map[[2]string]bool, idle
 			if !said || s.Leader == "" {
 				continue // It takes no writes with this node either.
 			}
-			o.moving = false // The move may be waiting for this node, which can't take it.
+			// NOT WAITED FOR IS WHAT MAY NEED THIS NODE'S RESTART: a move, and a copy that a leader whose own
+			// list stopped is still to take in. One that has joined catches up from the leader without
+			// anybody's list, so that wait ends.
+			o.moving = false
+			if s.Leader == e.id || slices.ContainsFunc(copies.Unlisted, func(member string) bool { return sameMember(member, s.Leader) }) {
+				o.down = append(o.down, o.pending...)
+				o.behind = slices.DeleteFunc(o.behind, func(member string) bool { return slices.Contains(o.pending, member) })
+			}
 		}
 		if !said {
 			needs.Unanswered++

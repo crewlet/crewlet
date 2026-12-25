@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -684,16 +685,6 @@ func TestANodeWhoseListStoppedGoesAndComesBackAlone(t *testing.T) {
 			t.Fatalf("beside a node that starts, one that no longer writes a stream says %v, want it held", err)
 		}
 		stop(stoppedwrites.Metadata)
-		for _, state := range []coord.AwayState{coord.AwayStarting, coord.AwayJoining, coord.AwayGone} {
-			if !broken.passes(coord.NodeAway{Node: "node-c", Reason: coord.AwayStart, State: state}) {
-				t.Errorf("the one with a stopped list waits for a node that is %s, which can't get up before", state)
-			}
-		}
-		for _, state := range []coord.AwayState{coord.AwayDraining, coord.AwayDrained} {
-			if broken.passes(coord.NodeAway{Node: "node-c", Reason: coord.AwayRestart, State: state}) {
-				t.Errorf("the one with a stopped list goes past a node that is %s and still runs", state)
-			}
-		}
 		starting.takeOrders(t.Context())
 		only(coord.AwayJoining, "node-c", coord.AwayStart)
 		time.Sleep(3 * awayTTL)
@@ -719,6 +710,79 @@ func TestANodeWhoseListStoppedGoesAndComesBackAlone(t *testing.T) {
 		}
 		mustTake(t, well, restart)
 	})
+}
+
+// A NODE WHOSE LIST OF STREAMS STOPPED WAITS FOR A NODE THAT COMES BACK UNTIL ITS BROKER IS HEARD, so that
+// never both are down, and no longer: that node can't get up before. It waits ten minutes at most,
+// also where the record has only what that node said before it went. For one that went for good, or
+// is only being added, it doesn't wait, and for one that goes on running it does. Whose list
+// goes on waits for whoever stands on the record.
+//
+// Mutation: go once the entry says it is gone, or has lapsed; take the process that goes for the next
+// one, or who couldn't be asked for heard; wait on once its broker is back, or its time is over; go by
+// the brokers with a list that goes on.
+func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
+	t.Parallel()
+	const lapsed, over = -time.Second, -returnWithin - time.Second
+	for name, tc := range map[string]struct {
+		reason coord.AwayReason // [coord.AwayRestart] where empty
+		state  coord.AwayState
+		left   time.Duration // until the entry lapses, a minute where zero
+		trying time.Duration
+		hears  string // the process its broker names
+		unread bool   // nobody could be asked
+		listed bool   // this node's own list goes on
+		holds  bool
+	}{
+		"it drains":                                                  {state: coord.AwayDraining, hears: "node-b:1", holds: true},
+		"it is drained":                                              {state: coord.AwayDrained, hears: "node-b:1", holds: true},
+		"it is drained and isn't heard":                              {state: coord.AwayDrained, holds: true},
+		"it only waits":                                              {state: coord.AwayWaiting, hears: "node-b:1"},
+		"it went":                                                    {state: coord.AwayGone, holds: true},
+		"it goes down still":                                         {state: coord.AwayGone, hears: "node-b:1", holds: true},
+		"it went, and its next process is there":                     {state: coord.AwayGone, hears: "node-b:2"},
+		"it went, and nobody could be asked":                         {state: coord.AwayGone, hears: "node-b:2", unread: true, holds: true},
+		"it went and didn't come back":                               {state: coord.AwayGone, left: lapsed},
+		"it went, its last word refused":                             {state: coord.AwayDrained, left: lapsed, holds: true},
+		"it is back, its last word refused":                          {state: coord.AwayDrained, hears: "node-b:2"},
+		"it went long ago, its last word refused":                    {state: coord.AwayDrained, left: over},
+		"it waited and crashed":                                      {state: coord.AwayWaiting, left: lapsed, holds: true},
+		"it starts":                                                  {state: coord.AwayStarting, hears: "node-b:1"},
+		"it starts and isn't heard":                                  {state: coord.AwayStarting, holds: true},
+		"it has been starting for long, unheard":                     {state: coord.AwayStarting, trying: returnWithin},
+		"it crashed as it started":                                   {state: coord.AwayStarting, left: lapsed, holds: true},
+		"it is about to take work":                                   {state: coord.AwayJoining, hears: "node-b:1"},
+		"it can't run its engine":                                    {state: coord.AwayFailed},
+		"it is being added":                                          {reason: coord.AwayStart, state: coord.AwayStarting},
+		"it was added and is about to take work":                     {reason: coord.AwayStart, state: coord.AwayJoining},
+		"it is drained for somebody":                                 {reason: coord.AwayDrain, state: coord.AwayDrained, hears: "node-b:1", holds: true},
+		"it is being stopped":                                        {reason: coord.AwayStop, state: coord.AwayDraining, holds: true},
+		"it was stopped, its last word refused":                      {reason: coord.AwayStop, state: coord.AwayDraining, left: lapsed},
+		"beside a list that goes on, it is back":                     {state: coord.AwayGone, hears: "node-b:2", listed: true, holds: true},
+		"beside a list that goes on, it only waits":                  {state: coord.AwayWaiting, hears: "node-b:1", listed: true, holds: true},
+		"beside a list that goes on, it went, its last word refused": {state: coord.AwayDrained, left: lapsed, listed: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			q := &comparedQueue{heard: map[string]string{raftpeer.IDOf("node-b"): tc.hears}}
+			if tc.hears == "" {
+				q.heard = nil
+			}
+			if tc.unread {
+				q.fail = errStoreDown
+			}
+			if !tc.listed {
+				q.stopped = []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}
+			}
+			e := &Engine{id: "node-a", backends: &Backends{Queue: q}}
+			now := clockHere()
+			entry := coord.NodeAway{Node: "node-b", Boot: "node-b:1", Reason: cmp.Or(tc.reason, coord.AwayRestart), State: tc.state,
+				Trying: tc.trying, Until: now.DeadlineIn(cmp.Or(tc.left, time.Minute))}
+			if holds := e.holdsRestart(t.Context())(entry, now); holds != tc.holds {
+				t.Errorf("it holds the node: %t, want %t", holds, tc.holds)
+			}
+		})
+	}
 }
 
 // orderOf is what e answers one who tells it to restart.

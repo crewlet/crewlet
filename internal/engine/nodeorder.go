@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -325,7 +327,10 @@ func (e *Engine) DrainAtOnce(ctx context.Context, by iam.Actor) {
 // goes down, where it would come back.
 func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
 	down, starts := entry.Reason == coord.AwayRestart, make(chan error, 1)
-	holds := func(n coord.NodeAway) bool { return !down || !e.passes(n) }
+	holds := awayHolds(standsAway)
+	if down {
+		holds = e.holdsRestart(ctx)
+	}
 	// AT THE SAME TIME, so that whoever asked waits for the slower alone.
 	go func() {
 		var err error
@@ -352,29 +357,65 @@ func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
 	return undecided(err)
 }
 
-// passes is whether this node may go down past n, another one that is away. ONE THAT IS TOLD TO
-// RESTART AND ONLY WAITS RUNS STILL, and may be waiting for just this node: where this one no
-// longer writes a copy, only its restart ends that, and each would wait for the other for ever.
-// Not the other way round, which would leave a stream one written copy. That one goes on waiting
-// while this node is away ([Engine.AwaitSpared]), so still one goes at a time.
+// awayHolds is whether n, as the record has it at now, keeps a node from what it is told to do.
+type awayHolds func(n coord.NodeAway, now fleettime.Clock) bool
+
+// standsAway holds a node for as long as the entry stands.
+func standsAway(n coord.NodeAway, now fleettime.Clock) bool { return n.Standing(now) }
+
+// holdsRestart is who keeps this node from going down. ONE THAT IS TOLD TO RESTART AND ONLY WAITS
+// RUNS STILL, and may be waiting for just this node: where this one no longer writes a copy, only
+// its restart ends that, and each would wait for the other for ever. Not the other way round,
+// which would leave a stream one written copy. That one goes on waiting while this node is away
+// ([Engine.AwaitSpared]), so still one goes at a time.
 //
-// NOR DOES A NODE WHOSE LIST OF STREAMS STOPPED WAIT FOR ONE THAT ISN'T UP YET: its broker refuses
-// what a start asks for and what a presence is claimed by, whoever asks, so none gets up before
-// this one has started again.
-func (e *Engine) passes(n coord.NodeAway) bool {
+// A NODE WHOSE LIST OF STREAMS STOPPED WAITS ONLY FOR WHAT CAN FINISH WITHOUT ITS RESTART: its broker
+// refuses what a start asks for and what a presence is claimed by, whoever asks, so no other node
+// gets up before it has restarted. It waits for one that goes on running, and for the broker of
+// one that went and comes back ([brokerBack]), so that never both are down.
+func (e *Engine) holdsRestart(ctx context.Context) awayHolds {
 	own := e.unwritten()
-	return own.any() && n.Reason == coord.AwayRestart && n.State == coord.AwayWaiting || own.metadata && (!n.Runs() || n.State == coord.AwayJoining)
+	var heard map[string]string
+	if b, ok := e.backends.Queue.(copyComparer); ok && own.metadata {
+		// WHO COULDN'T BE ASKED ISN'T HEARD, and holds. Why it couldn't is said where the copies are compared.
+		if others, err := b.OthersLack(ctx); err == nil {
+			heard = others.Heard
+		}
+	}
+	return func(n coord.NodeAway, now fleettime.Clock) bool {
+		stands, waits := n.Standing(now), n.Reason == coord.AwayRestart && n.State == coord.AwayWaiting
+		switch {
+		case !own.metadata:
+			return stands && !(waits && own.any())
+		case n.Reason == coord.AwayRestart && n.State != coord.AwayFailed:
+			return !(stands && waits) && !brokerBack(n, heard[raftpeer.IDOf(n.Node)], now)
+		}
+		return stands && n.Runs() && n.State != coord.AwayJoining
+	}
+}
+
+// brokerBack is whether a node with a stopped list waits no longer for n, which goes and comes back:
+// process, the one that n's broker names, is there again, or n's time for that is over. That is
+// the ten minutes its last word gives it, or as long from when its entry lapsed: what writes that
+// word may be refused, and a process that crashed wrote none.
+func brokerBack(n coord.NodeAway, process string, now fleettime.Clock) bool {
+	until := n.Until
+	if n.State != coord.AwayGone {
+		until = until.Plus(returnWithin)
+	}
+	// One that is up, or only waits, is to be heard itself. Of one that goes, only the next is.
+	itself := slices.Contains([]coord.AwayState{coord.AwayStarting, coord.AwayJoining, coord.AwayWaiting}, n.State)
+	return process != "" && (itself || process != n.Boot) || until.Passed(now) || n.Trying >= returnWithin
 }
 
 // spared is nil where the rest of the fleet goes on without this node: no other node
 // that holds is away, and for one that goes down, the broker has what it needs, lone aside
 // ([Engine.brokerSpares]).
-func (e *Engine) spared(ctx context.Context, down bool, holds func(coord.NodeAway) bool) (lone []string, err error) {
-	others, err := e.away.others(ctx)
+func (e *Engine) spared(ctx context.Context, down bool, holds awayHolds) (lone []string, err error) {
+	others, err := e.away.others(ctx, holds)
 	if err != nil {
 		return nil, undecided(err)
 	}
-	others = slices.DeleteFunc(others, func(n coord.NodeAway) bool { return !holds(n) })
 	if len(others) > 0 {
 		return nil, &OthersAway{Nodes: others}
 	}
@@ -424,15 +465,16 @@ const spareAgain = 5 * time.Second
 //
 // A DRAINED NODE DOESN'T HOLD IT: it stays drained until somebody restarts it, and what
 // it takes from the broker is nothing. ONE THAT HAS WAITED CLAIMS ITS TURN, in one step with
-// finding nobody else going: another may have gone past it meanwhile ([Engine.passes]).
+// finding nobody else going: another may have gone past it meanwhile ([Engine.holdsRestart]).
 func (e *Engine) AwaitSpared(ctx context.Context) {
 	if !e.orders.restart.is() {
 		return
 	}
 	ctx, done := until(ctx, errNotToWait, e.orders.hurry.done, e.orders.stopped.done, e.Fatal())
 	defer done()
-	goingToo := func(n coord.NodeAway) bool { return n.Reason != coord.AwayDrain && !e.passes(n) }
 	for told := ""; !e.orders.forced.Load(); {
+		holds := e.holdsRestart(ctx)
+		goingToo := func(n coord.NodeAway, now fleettime.Clock) bool { return n.Reason != coord.AwayDrain && holds(n, now) }
 		_, err := e.spared(ctx, true, goingToo)
 		if err == nil {
 			err = e.startsAgain(ctx)
