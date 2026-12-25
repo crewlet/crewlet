@@ -352,9 +352,9 @@ type resolveBudgetKey struct{}
 // Its production callers need their record durable rather than applied here: a
 // seat's executor removal (the engine's mailbox retirement), which waits out of
 // a lease's budget, and a sign-out on a node whose copy may never apply it.
-// Otherwise tests, for a write that cannot resolve on a halted applier. PER CALL rather than a shorter publisher
-// budget, which would turn the same case's other writes into `pending` on a
-// loaded runner.
+// Otherwise tests, for a write that cannot resolve on a halted applier. PER
+// CALL rather than a shorter publisher budget, which would turn the same case's
+// other writes into `pending` on a loaded runner.
 func WithResolveBudget(ctx context.Context, d time.Duration) context.Context {
 	if d <= 0 {
 		return ctx
