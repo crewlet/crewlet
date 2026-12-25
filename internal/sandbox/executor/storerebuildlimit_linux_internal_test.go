@@ -141,8 +141,8 @@ func TestARebuildUnheldByItsDataLimitRebuildsNothing(t *testing.T) {
 // A REBUILD IS HELD TO ITS DATA, ABSOLUTE: a release build sets the limit it
 // was asked, and holding more than its base before it sets it rebuilds
 // nothing, naming both and the constant the base is, as a bug to report; a
-// race build, whose detector's shadow is data, is held to what it holds and
-// twice the rest.
+// race build, whose detector's shadow is data, is held to what it holds, twice
+// the rest and one heap arena's shadow.
 //
 // Mutations, each red: drop the base's check; take the race build's form
 // for a release's.
@@ -159,8 +159,44 @@ func TestARebuildIsHeldToItsDataFromItsBase(t *testing.T) {
 		"at, a bug to report", base+1, base); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("a release build past its base came to %v, want refused saying %q", err, want)
 	}
-	if got, err := dataLimitOf(limit, 3*base, true); err != nil || got != 3*base+2*(limit-base) {
-		t.Errorf("a race build holding %d is held to %d (%v), want %d", 3*base, got, err, 3*base+2*(limit-base))
+	want := 3*base + 2*(limit-base) + 128<<20
+	if got, err := dataLimitOf(limit, 3*base, true); err != nil || got != want {
+		t.Errorf("a race build holding %d is held to %d (%v), want %d", 3*base, got, err, want)
+	}
+}
+
+// THE SMALLEST STORE'S REBUILD MAY GROW ITS HEAP BY ONE ARENA, the 64 MiB its
+// data is counted with, in a race build too, where the detector maps that arena's
+// shadow beside it: a rebuild that did ended without an answer (#3311).
+//
+// Mutation: give a race build the factor alone, and the detector ends this child.
+func TestTheSmallestRebuildMayGrowItsHeapByAnArena(t *testing.T) {
+	const arena = 64 << 20
+	if mode := os.Getenv(limitedRebuildEnv); mode != "" {
+		if mode != "arena" {
+			return
+		}
+		before, err := heldData()
+		if err == nil {
+			err = holdData(uint64(executorkeep.StoreRebuildDataBytes(1)))
+		}
+		if err != nil {
+			fmt.Println("LIMITS", err)
+			return
+		}
+		grown := make([]byte, arena)
+		after, err := heldData()
+		fmt.Printf("GREW %d %v %v\n", len(grown), after >= before+arena, err)
+		return
+	}
+	t.Parallel()
+	cmd := exec.CommandContext(t.Context(), sandbox.SelfExe(),
+		"-test.run=^TestTheSmallestRebuildMayGrowItsHeapByAnArena$", "-test.timeout=2m")
+	cmd.Env = append(os.Environ(), limitedRebuildEnv+"=arena", "GOMAXPROCS="+strconv.Itoa(storeRebuildProcs))
+	out, err := cmd.CombinedOutput()
+	if want := fmt.Sprintf("GREW %d true <nil>", arena); err != nil || !strings.Contains(string(out), want) {
+		t.Errorf("a child held to the smallest store's data grew its heap by an arena and said %q (%v), want %q",
+			out, err, want)
 	}
 }
 
