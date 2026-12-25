@@ -4,12 +4,11 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // FindingKind is one thing the directory report can say.
@@ -261,8 +260,8 @@ func keyMissing(row iamdomain.PersonRow, held []iamdomain.CredentialRow) Finding
 		if !slices.Contains(out.Methods, c.Method) {
 			out.Methods = append(out.Methods, c.Method)
 		}
-		if key := strconv.Quote(c.SealedUnder); !slices.Contains(keys, key) {
-			keys = append(keys, key)
+		if !slices.Contains(keys, c.SealedUnder) {
+			keys = append(keys, c.SealedUnder)
 		}
 		if c.Method == iamdomain.MethodPassword {
 			password = c.ID
@@ -285,7 +284,7 @@ func keyMissing(row iamdomain.PersonRow, held []iamdomain.CredentialRow) Finding
 		way = link
 	}
 	out.Detail = "This node can't check their " + what + ": this node's keyring doesn't " +
-		"have key " + strings.Join(keys, " and ") + ". Add the key back, or " + way + "."
+		"have key " + words.And(keys) + ". Add the key back, or " + way + "."
 	if password != "" {
 		out.Detail += " If they won't be back, revoke the password (DELETE " +
 			"/iam/credentials/" + password + "?person=" + row.ID + ")."
