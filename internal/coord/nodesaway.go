@@ -75,6 +75,10 @@ type NodeAway struct {
 	// until one that didn't.
 	Failed *NodeFailure `json:"failed,omitempty"`
 
+	// Trying is how long its engine has been starting: each start since it last ran, for
+	// as long as that one said so, added up by the clocks of the processes themselves.
+	Trying time.Duration `json:"trying,omitempty"`
+
 	// Until is when the entry lapses unless its node writes it again.
 	Until fleettime.Deadline `json:"until"`
 
@@ -89,10 +93,12 @@ type NodeFailure struct {
 	// the whole of it is in the node's log.
 	Error string `json:"error" untrusted:"fence"`
 
-	// Version is the release that was started, empty where no process of one could be.
+	// Version is the release that was started, empty where no process of one could be, or
+	// where one was killed before it could say.
 	Version string `json:"version,omitempty"`
 
-	// Tries is how many have failed in a row, and Since when the first of them did.
+	// Tries is how many have failed in a row, and Since when the first of them did
+	// ([NodeFailure.Following]).
 	Tries int `json:"tries"`
 	//fleettime:local both say when to a person, and nothing is judged by them
 	Since time.Time `json:"since"`
@@ -103,6 +109,16 @@ type NodeFailure struct {
 
 	// Extra is what a later build says of it that this one can't read.
 	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// Following is f as the next failure of a row whose last one was before. THE RECORD COUNTS THE
+// ROW: whoever sees a start fail knows of it alone, or of those since it began to look itself.
+func (f NodeFailure) Following(before NodeFailure) NodeFailure {
+	f.Tries = max(f.Tries, before.Tries+1)
+	if before.Since.Before(f.Since) {
+		f.Since = before.Since
+	}
+	return f
 }
 
 var (
@@ -173,15 +189,15 @@ type AwayReason string
 
 // The reasons.
 const (
-	// AwayRestart is a node that goes down and is started again: it was told to, or its
-	// engine failed.
+	// AwayRestart is a node that goes down and is started again: it was told to, its engine
+	// failed, or it crashed.
 	AwayRestart AwayReason = "restart"
 	// AwayDrain is a node that was told to take no work and go on serving.
 	AwayDrain AwayReason = "drain"
 	// AwayStop is a node that was stopped by what runs it, and owes no return.
 	AwayStop AwayReason = "stop"
-	// AwayStart is a node that was started by what runs it, after a crash say, and hasn't
-	// started yet. Nobody was told that it would be, so it owes no return either.
+	// AwayStart is a node that starts and never ran before. Somebody is adding it and sees
+	// whether it does, so it owes no return either.
 	AwayStart AwayReason = "start"
 )
 
@@ -275,6 +291,8 @@ func (n NodeAway) Validate() error {
 		return fmt.Errorf("%w: %q is no kind of author", ErrInvalidNodesAway, n.ByKind)
 	case n.InFlight < 0:
 		return fmt.Errorf("%w: it waits for %d pieces of work", ErrInvalidNodesAway, n.InFlight)
+	case n.Trying < 0:
+		return fmt.Errorf("%w: it says that %s has been starting for %v", ErrInvalidNodesAway, n.Node, n.Trying)
 	case TextBytes(n.Waits) > MaxAwayWaitsBytes:
 		return fmt.Errorf("%w: what it waits for takes %d bytes stored, and at most %d",
 			ErrInvalidNodesAway, TextBytes(n.Waits), MaxAwayWaitsBytes)

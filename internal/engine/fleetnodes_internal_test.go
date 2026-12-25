@@ -108,10 +108,7 @@ func TestANodeNothingRunsIsNotAsked(t *testing.T) {
 		failed := gone
 		failed.Node, failed.Boot = "node-c", "node-c:1"
 		failed.Failed = &coord.NodeFailure{Error: "no such key", Tries: 1, Since: failed.Since}
-		// And one whose failed start nobody ordered, before anything says what it failed at.
-		unsaid := gone
-		unsaid.Node, unsaid.Boot, unsaid.Reason = "node-d", "node-d:1", coord.AwayStart
-		if _, landed, err := f.record.SetNodesAway(t.Context(), coord.NodesAway{Nodes: []coord.NodeAway{gone, failed, unsaid}}); err != nil || !landed {
+		if _, landed, err := f.record.SetNodesAway(t.Context(), coord.NodesAway{Nodes: []coord.NodeAway{gone, failed}}); err != nil || !landed {
 			t.Fatal(landed, err)
 		}
 		b := f.started(t, "node-b", nil)
@@ -123,7 +120,6 @@ func TestANodeNothingRunsIsNotAsked(t *testing.T) {
 		}{
 			{"node-a", restart, "node-a restarts, and is down now"}, {"node-a", inSeal, "node-a restarts, and is down now"},
 			{"node-c", restart, "the engine of node-c failed"}, {"node-c", start, "the engine of node-c failed"},
-			{"node-d", restart, "the engine of node-d failed"}, {"node-d", start, "the engine of node-d failed"},
 			{"node-z", restart, "isn't running: node-z"}, {"node-z", start, "isn't running: node-z"},
 		} {
 			_, err := b.FleetNodes().Order(t.Context(), tc.node, tc.NodeOrder)

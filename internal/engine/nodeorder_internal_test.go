@@ -58,8 +58,9 @@ func (f *toldFleet) unreadWhile(down func() bool) { f.unread.Store(&down) }
 // orderRing is the keyring every node of an order case's fleet holds.
 var orderRing = recordseal.OneKey("k1", "the node order cases' fleet key material")
 
-// node is one node as its process called boot runs it, started and with its presence
-// up, whose embedded broker says member (nil for a node that runs none).
+// node is one node as its process called boot runs it, with its presence claimed, whose
+// embedded broker says member (nil for a node that runs none). A later process of a node finds
+// what the one before it left beside its store.
 func (f *toldFleet) node(t *testing.T, id, boot string, member brokerMembership) *Engine {
 	t.Helper()
 	ctx := t.Context()
@@ -74,8 +75,12 @@ func (f *toldFleet) node(t *testing.T, id, boot string, member brokerMembership)
 	}
 	profile := placement.NodeProfile{ID: id, Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerMember}
 	record := unreachableFor{f.record, func() bool { down := f.unread.Load(); return down != nil && (*down)() }}
+	starts := nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db"))
+	if before := f.engines[id]; before != nil {
+		starts = before.starts
+	}
 	e := &Engine{id: id, incarnation: id + ":" + boot, profile: profile, nodeWire: wire, orders: newNodeOrders(),
-		leaseTTL: awayTTL, starts: nodestart.Beside(filepath.Join(t.TempDir(), "crewlet.db")),
+		leaseTTL: awayTTL, starts: starts,
 		backends: &Backends{Queue: hearsAll{q}, Coord: f.leases, Fleet: record, broker: member}}
 	n, err := node.New(node.Config{Queue: q, Coord: f.leases, NodeID: id, Owner: e.incarnation, Profile: profile,
 		Seats:           func() []placement.Seat { return f.seats },
@@ -198,7 +203,7 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 	broken := func(_ *testing.T, _ *toldFleet, e *Engine) { e.checkStart = wouldFail("no such key") }
 	joins := func(t *testing.T, _ *toldFleet, e *Engine) {
 		e.away.present = func() bool { return false }
-		if err := e.away.takeOver(t.Context(), time.Now().UTC()); err != nil {
+		if err := e.away.takeOver(t.Context(), time.Now().UTC(), true); err != nil {
 			t.Fatal(err)
 		}
 		e.away.started()
@@ -252,7 +257,7 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 		// Which stays on the record until it holds its presence, and runs.
 		"a restart of one that joins": {joins, restart, nil, coord.AwayRestart},
 		"a drain of one that joins":   {joins, drain, nil, coord.AwayDrain},
-		"a start of one that joins":   {joins, start, ErrNodeRunning, coord.AwayStart},
+		"a start of one that joins":   {joins, start, ErrNodeRunning, coord.AwayRestart},
 		"a hurried start":             {nil, with(start, func(o *NodeOrder) { o.Now = true }), ErrInvalidNodeOrder, ""},
 		"a forced start":              {nil, forced(start), ErrInvalidNodeOrder, ""},
 		"a mode nobody knows":         {nil, with(restart, func(o *NodeOrder) { o.Mode = "asleep" }), ErrInvalidNodeOrder, ""},
@@ -284,7 +289,9 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 				if on != (tc.doing != "") || entry.Reason != tc.doing {
 					t.Errorf("the node says %+v (standing: %v), want it to %q", entry, on, tc.doing)
 				}
-				if told := e.orders.restart.is(); told != (tc.doing == coord.AwayRestart) {
+				// One that joins pays the return it owes, and was told nothing.
+				goes := tc.doing == coord.AwayRestart && entry.State != coord.AwayJoining
+				if told := e.orders.restart.is(); told != goes {
 					t.Errorf("the node is to restart: %v", told)
 				}
 			})
@@ -397,19 +404,32 @@ func TestADrainByWhatRunsTheNodeIsWhatTheRecordSays(t *testing.T) {
 }
 
 // A NODE HAS RUN ONCE AN ENGINE OF IT HAS STARTED, and not as that one begins: a node that
-// has run goes on trying where its engine can't start, and a new one ends.
+// has run goes on trying where its engine can't start, and a new one ends. And from then on
+// each start of it owes the node's return, whoever began it.
 //
-// Mutation: don't record it, or record it as the engine is built.
+// Mutation: don't record it, or record it as the engine is built; or have a start say of every
+// node that it never ran, or of none.
 func TestANodeThatStartedIsOneThatHasRun(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		e := newToldFleet().node(t, "node-a", "1", nil)
+		f := newToldFleet()
+		e := f.node(t, "node-a", "1", nil)
 		if ran, err := e.starts.HasRun(); err != nil || ran {
 			t.Errorf("before it has started, it says that it has run: %t (%v)", ran, err)
+		}
+		if first, away := f.says(t, "node-a"); !away || first.Reason != coord.AwayStart {
+			t.Errorf("its first start is on the record as %+v (standing: %v)", first, away)
 		}
 		e.takeOrders(t.Context())
 		if ran, err := e.starts.HasRun(); err != nil || !ran {
 			t.Errorf("once it has started, it says that it has run: %t (%v)", ran, err)
+		}
+		synctest.Wait()
+		e.away.halt() // its process is killed at its work
+		e.stopServingNodeOrders(t.Context())
+		f.node(t, "node-a", "2", nil)
+		if next, away := f.says(t, "node-a"); !away || next.Boot != "node-a:2" || next.Reason != coord.AwayRestart {
+			t.Errorf("its next start is on the record as %+v (standing: %v)", next, away)
 		}
 	})
 }

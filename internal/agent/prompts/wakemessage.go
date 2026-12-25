@@ -238,8 +238,8 @@ func wakeStanding(w steer.Wake, b provenance.Boundary, writer string) []string {
 	}
 	switch wrote := writesFor(w.WritesFor, b); {
 	case w.OtherPin:
-		said = append(said, writer+" wrote it for whom this turn works for, under permissions this run "+
-			"does not hold.")
+		said = append(said, writer+" wrote it for whom this turn works for, under other permissions than "+
+			"this run's.")
 	case w.Relation == steer.RelationRequester && carried:
 	case wrote != "":
 		said = append(said, writer+" wrote it "+wrote+".")

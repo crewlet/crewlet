@@ -2,7 +2,9 @@ package executordomain
 
 import (
 	"database/sql"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -273,11 +275,11 @@ func TestARetirementDropsTheServedRowAlone(t *testing.T) {
 
 // AN END'S SERVED CONVERSATIONS ARE NEEDED AND HELD TO THEIR RULE: an end naming
 // them needs that field, so a build that does not read it retains the end, and
-// one naming none needs nothing; and one naming its own conversation writes
-// nothing at all.
+// one naming none needs nothing; and each key that cannot be one it served is
+// left out, never the end nor the keys beside it.
 //
-// Mutation: drop the versioned field's row, or apply a served list the writer
-// refuses, and a case goes red.
+// Mutation: drop the versioned field's row, or a case of heldServed, and a case
+// goes red.
 func TestAnEndsServedConversationsAreNeededAndHeldToTheirRule(t *testing.T) {
 	t.Parallel()
 	e := newEstate(t)
@@ -294,17 +296,30 @@ func TestAnEndsServedConversationsAreNeededAndHeldToTheirRule(t *testing.T) {
 		t.Errorf("an end naming none needs %q, want nothing", got)
 	}
 
-	// ITS OWN CONVERSATION AMONG THE OTHERS: the writer refuses it, and the
-	// apply writes nothing.
-	own := newTurn()
-	bad := ending(servedSeat, servedChat, own, "", completedEnding)
-	bad.Served = []string{servedChat}
-	if _, n := e.end(bad); n != 0 {
-		t.Errorf("an end naming its own conversation as served wrote %d rows", n)
+	many := make([]string, MaxServed+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("ticket:%d", i)
 	}
-	if checkServed([]string{servedTicket, servedTicket}, servedChat) == nil ||
-		checkServed([]string{""}, servedChat) == nil ||
-		checkServed(make([]string, MaxServed+1), servedChat) == nil {
-		t.Error("a served list naming one twice, an empty key, or past MaxServed passes")
+	for name, c := range map[string]struct {
+		served []string
+		rows   int
+	}{
+		"its own conversation": {[]string{servedChat, servedTicket}, 1},
+		"one twice":            {[]string{servedTicket, servedTicket}, 1},
+		"no key":               {[]string{"", servedTicket}, 1},
+		"a key past its bound": {[]string{strings.Repeat("k", ConversationKeyMaxBytes+1), servedTicket}, 1},
+		"one too many":         {many, MaxServed},
+	} {
+		run := newTurn()
+		bad := ending(servedSeat, servedChat, run, "", completedEnding)
+		bad.Served = c.served
+		e.end(bad)
+		if row, _ := e.session(servedSeat, run); !row.Ended() || e.servedRows(run) != c.rows {
+			t.Errorf("%s: ended %v with %d conversations served, want it ended with %d", name, row.Ended(),
+				e.servedRows(run), c.rows)
+		}
+		if _, left := heldServed(c.served, servedChat); len(left) != 1 || left[0].Part != "served" {
+			t.Errorf("%s: left out %v, want the one key", name, left)
+		}
 	}
 }

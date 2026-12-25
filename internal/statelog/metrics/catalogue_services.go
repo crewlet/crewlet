@@ -239,7 +239,9 @@ func serviceInstruments() []Instrument {
 				"a speak's wait counts as a wait): `started`, or `not_started` " +
 				"when a needed colleague could not join; `sent`; a wait's end: " +
 				"`heard`, `other_mail`, `no_message_yet` or `parked`; `left`, " +
-				"`closed`, `answered`, `read`; `failed` when a store or the " +
+				"`closed`, `unread` for a close that left the meet open because " +
+				"something said to its closer had not reached it, `answered`, " +
+				"`read`; `failed` when a store or the " +
 				"publish failed; or `refused_` and the reason (`unknown_meet`, " +
 				"`not_in_meet`, `left`, `closed`, `not_closed`, `answered`, " +
 				"`budget`, `everyone_waits`, `meets_full`, `caller_done`, " +

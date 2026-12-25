@@ -24,6 +24,7 @@ func episode(node, kind string, raised time.Time, stood time.Duration) advisor.A
 func TestTheAlarmClassesReadTheTablesKinds(t *testing.T) {
 	t.Parallel()
 	if advisor.AlarmBackupAge != string(statelog.KindBackupAge) ||
+		advisor.AlarmNodeGone != string(statelog.KindNodeGone) ||
 		advisor.AlarmPoolStarved != string(statelog.KindPoolStarved) ||
 		advisor.AlarmBoxRoomHeld != string(statelog.KindBoxRoomHeld) ||
 		advisor.AlarmBoxQuotaHeld != string(statelog.KindBoxQuotaHeld) ||

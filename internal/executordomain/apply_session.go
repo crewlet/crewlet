@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -558,36 +559,64 @@ func absorbsOf(turns []string, own string, readThrough int64) ([]string, bool) {
 	return turns, true
 }
 
-// checkServed refuses an end's other conversations where they could not be
-// ones it served ([End.Served]): past [MaxServed], a key no row could hold, one
-// twice, or the turn's own. The writer refuses by it and the apply repeats it.
-func checkServed(served []string, own string) error {
-	if len(served) > MaxServed {
-		return invalid("the end names %d other conversations served and the maximum is %d",
-			len(served), MaxServed)
-	}
-	seen := make(map[string]bool, len(served))
+// heldServed is the other conversations an end served that a row can name, in
+// order, and what was left out of served: a key past its bound or none at all,
+// one named twice, the turn's own, and each past [MaxServed]. One bad key never
+// costs the others theirs.
+func heldServed(served []string, own string) ([]string, []executorkeep.Left) {
+	var (
+		held []string
+		left []executorkeep.Left
+	)
 	for _, key := range served {
-		switch {
+		why := ""
+		switch err := checkText("the key", key, ConversationKeyMaxBytes); {
 		case key == "":
-			return invalid("the end names a conversation served with no key")
+			why = "a conversation with no key"
 		case key == own:
-			return invalid("the end names its own conversation among the others it served")
-		case seen[key]:
-			return invalid("the end names conversation %q as served twice", key)
+			why = "the turn's own conversation"
+		case slices.Contains(held, key):
+			why = "a conversation named twice"
+		case err != nil:
+			why = err.Error()
+		case len(held) == MaxServed:
+			why = fmt.Sprintf("a conversation past the %d an end names", MaxServed)
 		}
-		if err := checkText("a conversation served", key, ConversationKeyMaxBytes); err != nil {
-			return err
+		if why != "" {
+			left = append(left, executorkeep.Left{Part: "served", Why: why})
+			continue
 		}
-		seen[key] = true
+		held = append(held, key)
 	}
-	return nil
+	return held, left
 }
 
-// servedValid reports whether served passes [checkServed]: a record the writer
-// would have refused applies as nothing, never as an error, which would stop
-// the applier on a record every node reads alike.
-func servedValid(served []string, own string) bool { return checkServed(served, own) == nil }
+// held is the end as its row can hold it, and each part that had to be left out
+// ([executorkeep.Ending.Held], and the same for what stands beside the ending).
+// READS NOTHING BUT THE RECORD, so every node leaves out the same.
+func (p End) held() (End, []executorkeep.Left) {
+	ending, left := p.Ending.Held()
+	p.Ending = ending
+	if len(p.AskExcerpt) > AskExcerptMaxBytes {
+		left = append(left, executorkeep.Left{Part: "ask_excerpt",
+			Why: fmt.Sprintf("it is %d bytes and the maximum is %d", len(p.AskExcerpt), AskExcerptMaxBytes)})
+		p.AskExcerpt = ""
+	}
+	if !executorkeep.WorkItemWithin(p.WorkItem) {
+		left = append(left, executorkeep.Left{Part: "work_item",
+			Why: fmt.Sprintf("it is no reference of at most %d bytes that JSON writes as themselves",
+				executorkeep.WorkItemMaxBytes)})
+		p.WorkItem = ""
+	}
+	if !p.WorkedFor.Within() {
+		left = append(left, executorkeep.Left{Part: "worked_for",
+			Why: fmt.Sprintf("its kind is no word, or its name is past %d bytes", executorkeep.ActorMaxBytes)})
+		p.WorkedFor = nil
+	}
+	served, more := heldServed(p.Served, p.ConversationKey)
+	p.Served = served
+	return p, append(left, more...)
+}
 
 // splitAbsorbs reads a row's absorbs column back: turn ids a comma apart,
 // which a canonical turn id never holds.
@@ -1226,6 +1255,30 @@ type endBody struct {
 	Ending json.RawMessage `json:"ending"`
 }
 
+// endingBytes is the ending a record carries as its row keeps it: the record's
+// own bytes, or, where a part of it was left out ([executorkeep.Ending.Held]),
+// the record's own members but those, never the struct encoded again, which
+// would drop what a newer build wrote beside them.
+func endingBytes(mutation json.RawMessage, left []executorkeep.Left) (string, error) {
+	var body endBody
+	if err := json.Unmarshal(mutation, &body); err != nil {
+		return "", err
+	}
+	if len(left) == 0 {
+		return string(body.Ending), nil
+	}
+	members := map[string]json.RawMessage{}
+	if err := json.Unmarshal(body.Ending, &members); err != nil {
+		return "", err
+	}
+	// FOLDED, as the decoder matched the member to the field it was judged as.
+	maps.DeleteFunc(members, func(key string, _ json.RawMessage) bool {
+		return slices.ContainsFunc(left, func(l executorkeep.Left) bool { return strings.EqualFold(l.Part, key) })
+	})
+	kept, err := json.Marshal(members)
+	return string(kept), err
+}
+
 // applyEnd stamps how a turn ended and tombstones it; with a row it absorbs
 // what the turn's first launch was handed and dedupes on the work key.
 //
@@ -1235,13 +1288,12 @@ type endBody struct {
 //
 // THE ROW KEEPS THE SESSION IT NAMES, whatever unkept attempt the end names: it
 // holds the turn up to it, and reads as one the turn went on past
-// ([Session.WentOn]).
+// ([Session.WentOn]). A PART OUTSIDE ITS BOUNDS IS LEFT OUT ALONE ([End.held]).
 func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, error) {
-	if !present(p.Handle) || !present(p.Turn) || !p.Ending.Within() ||
-		len(p.AskExcerpt) > AskExcerptMaxBytes || !executorkeep.WorkItemWithin(p.WorkItem) ||
-		!p.WorkedFor.Within() || !servedValid(p.Served, p.ConversationKey) {
+	if !present(p.Handle) || !present(p.Turn) {
 		return 0, nil
 	}
+	p, left := p.held()
 	if _, tombed, tombErr := readTomb(ctx, tx, p.Handle, p.Turn); tombErr != nil || tombed {
 		return 0, tombErr
 	}
@@ -1266,8 +1318,8 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 			return 0, nil
 		}
 	}
-	var body endBody
-	if err = json.Unmarshal(c.record.Mutation, &body); err != nil {
+	ending, err := endingBytes(c.record.Mutation, left)
+	if err != nil {
 		return 0, fmt.Errorf("executordomain: the end at %s: %w", c.position, err)
 	}
 	work := p.WorkKey
@@ -1298,7 +1350,7 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 	if found {
 		res, err = tx.ExecContext(ctx, endRowStatement,
 			work, c.at(), c.packed, string(p.Ending.Outcome), flag(delivered),
-			string(body.Ending), p.AskExcerpt, p.WorkItem, string(worked.Kind), worked.Name,
+			ending, p.AskExcerpt, p.WorkItem, string(worked.Kind), worked.Name,
 			c.at(), c.packed, p.Handle, p.Turn)
 	} else {
 		// NOTHING WAS CAPTURED OR BEGUN: an ended row naming no object keeps
@@ -1306,7 +1358,7 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 		// nothing, having read nothing to stand in for.
 		res, err = tx.ExecContext(ctx, insertEndingStatement,
 			p.Handle, p.Turn, p.ConversationKey, work, c.at(), c.packed,
-			string(p.Ending.Outcome), flag(delivered), string(body.Ending), p.AskExcerpt,
+			string(p.Ending.Outcome), flag(delivered), ending, p.AskExcerpt,
 			p.WorkItem, string(worked.Kind), worked.Name, c.at(), c.packed, c.packed)
 	}
 	if err != nil {
@@ -1337,13 +1389,13 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 }
 
 // nameSummary names on the ending turn's row the newest summary its end names
-// ([executorkeep.Ending.Summary]), where it names one every reader can parse.
+// ([executorkeep.Ending.Summary]), one every reader can parse ([End.held]).
 // A SPENT OR BUDGET-RELEASED SESSION KEEPS IT: a summary is what a run
 // that cannot continue the session starts from, and the seat's budget counts
 // none, so only what deletes the row releases it ([releaseSummary]).
 func nameSummary(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, error) {
 	summary := p.Ending.Summary
-	if summary == nil || !summary.Within() {
+	if summary == nil {
 		return 0, nil
 	}
 	res, err := tx.ExecContext(ctx, insertSummaryStatement, p.Handle, p.Turn, summary.Object.Key.String(),

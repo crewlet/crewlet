@@ -2471,7 +2471,7 @@ func (d *openCodeEvents) Ended() bool { return d.ended }
 // session's and which `opencode run` does not print (measured: 4 of a run's
 // 7 requests, a subagent's 3 among them), nor a compaction's summary
 // requests: THE TURN CAP'S COUNT is the larger of it and the count plugin's
-// record, which shows both ([OpenCode.countedRecords]).
+// record, which shows both ([OpenCode.keptCounters]).
 func (d *openCodeEvents) Requests() int { return d.steps.len() }
 
 // spendGap is how the run's spend falls short of what it spent

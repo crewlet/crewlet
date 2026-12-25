@@ -511,12 +511,8 @@ func CountingBy(r *Runner, readBytes int64) *Watched {
 		case *codexThreadsCount:
 			part.root.readBytes = readBytes
 		}
-	case *maxCount:
-		for _, part := range c.parts {
-			if rc, ok := part.(*recordCount); ok {
-				rc.readBytes = readBytes
-			}
-		}
+	case agentsBeside:
+		c.record.readBytes = readBytes
 	}
 	return Watch(r, c)
 }
@@ -525,8 +521,8 @@ func CountingBy(r *Runner, readBytes int64) *Watched {
 // record of the session rather than its stream.
 func RecordCounted(h Harness) bool {
 	_, one := h.(recordCounted)
-	_, several := h.(recordsCounted)
-	return one || several
+	_, agents := h.(agentsRecorded)
+	return one || agents
 }
 
 // CounterKept reports whether h is counted live off a counter its run keeps
@@ -549,7 +545,7 @@ func CodexSubagentsFollowUp(threads ...string) string {
 const MuseTraceNeedle = museTraceNeedle
 
 // CollectedRecordCount is what r's collection counts off its harness's records
-// in box beside a stream that counts none of them ([recordsCounted]), and
+// in box beside a stream that counts none of them ([agentsRecorded]), and
 // whether one changed while it was read; none for a harness counted off its
 // stream.
 func CollectedRecordCount(ctx context.Context, r *Runner, box sandbox.Sandbox) (sandbox.RequestCount, bool, error) {

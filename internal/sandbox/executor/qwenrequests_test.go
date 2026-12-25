@@ -86,7 +86,7 @@ func TestTheFileAQwenRunsRequestsAreRecordedInIsNamed(t *testing.T) {
 // records no request: one real run (its home's path and its session's id
 // rewritten, the stream's listing of commands left out) whose second request's
 // connection dropped. That request is marked lost once and none unanswered, the
-// four answered are counted live and held to the cap, and the run is charged its
+// three steps are counted live and held to the cap, and the run is charged its
 // usage line, which says it is the run's alone.
 //
 // Mutation: read either the lost request or the count off the chat file alone, or
@@ -102,7 +102,7 @@ func TestAQwenRunIsReadOffTheFileBesideItsChat(t *testing.T) {
 		return string(raw)
 	}
 	chat, beside := fixture("chat.jsonl"), fixture("telemetry.json")
-	const answered, in, out = 4, 28000, 280
+	const answered, steps, in, out = 4, 3, 28000, 280
 	if strings.Contains(chat, `"subtype":"ui_telemetry"`) || strings.Count(beside, `"event.name":"qwen-code.api_response"`) != answered {
 		t.Fatal("the fixture's chat file records a request, or the file beside it not four answered")
 	}
@@ -127,21 +127,21 @@ func TestAQwenRunIsReadOffTheFileBesideItsChat(t *testing.T) {
 	b.Put(p.QwenRunStart(), fixtureSession+" 0\n")
 	b.Put(p.QwenUsageBefore(), "0\n")
 	b.Put(p.QwenUsageRecord(), fixture("usage.jsonl"))
-	if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b); err != nil || got.Requests != answered {
-		t.Errorf("the run counts %+v live (%v), want %d requests", got, err, answered)
+	if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b); err != nil || got.Requests != steps {
+		t.Errorf("the run counts %+v live (%v), want %d steps", got, err, steps)
 	}
 	res := qwenCharged(t, runner, b)
 	if res.InputTokens != in || res.OutputTokens != out || res.SpendGapWhy != types.SpendWhyRequestLost {
 		t.Errorf("charged %d in, %d out, marked %q (%q); want %d, %d and the request lost", res.InputTokens, res.OutputTokens,
 			res.SpendGap, res.SpendGapWhy, in, out)
 	}
-	for turnCap, over := range map[int]bool{answered: false, answered - 1: true} {
+	for turnCap, over := range map[int]bool{steps: false, steps - 1: true} {
 		got, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: turnCap}, queue.NewAnswerBudget(nil))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(got.Error, "was exceeded") != over {
-			t.Errorf("a run of %d requests under a cap of %d says %q; want it over its cap = %v", answered, turnCap, got.Error, over)
+			t.Errorf("a run of %d steps under a cap of %d says %q; want it over its cap = %v", steps, turnCap, got.Error, over)
 		}
 	}
 }

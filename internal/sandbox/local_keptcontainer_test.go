@@ -102,6 +102,7 @@ func keptBox(t *testing.T, runtime keepingRuntime) (*Local, boxLayout) {
 			t.Fatal(err)
 		}
 	}
+	madeBy(t, local, layout)
 	if err := recordRun(layout, boxRun{TurnID: "t-gone", Placement: Container}); err != nil {
 		t.Fatalf("recordRun: %v", err)
 	}
@@ -136,7 +137,7 @@ func TestAContainerBoxIsDeletedOnlyWithItsContainer(t *testing.T) {
 	ends := map[string]func(ctx context.Context, local *Local) error{
 		"kill": func(ctx context.Context, local *Local) error { return local.Kill(ctx, "box1") },
 		"close": func(ctx context.Context, local *Local) error {
-			box, err := local.reattach("box1")
+			box, err := local.reattach(ctx, "box1")
 			if err != nil {
 				return err
 			}

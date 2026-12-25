@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/configplane"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -50,6 +52,10 @@ type KeptBox struct {
 	// Box is the box's id; Seat its seat's id, Handle the seat's handle; Turn the
 	// turn whose box it is: the one a next turn continuing that turn's session
 	// takes it for.
+	//
+	// Engine is the one that keeps it on its host ([EngineID]), zero in a cell's
+	// own records, which every node of the company reads.
+	Engine uuid.UUID `json:",omitzero"`
 	Box    string
 	Seat   string
 	Handle string

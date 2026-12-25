@@ -365,12 +365,13 @@ func TestAnIdlePoolRecordsNothingRatherThanAZeroWait(t *testing.T) {
 	}
 }
 
-// THE FOUR WINDOWED COUNTERS FOUR MORE ALARMS READ REACH THE READING.
+// THE FIVE WINDOWED COUNTERS FIVE MORE ALARMS READ REACH THE READING.
 //
-// `pool_starved`, `records_gated` and `feed_unreadable` each take a field of
-// [statelog.Reading] off this process's recorder, and `census_drift` each log's
-// ([retention.census]). Three are their subject's only report: a gated record,
-// an untranslatable change record, a company outgrowing its log's sizing.
+// `pool_starved`, `records_gated`, `records_malformed` and `feed_unreadable` each
+// take a field of [statelog.Reading] off this process's recorder, and
+// `census_drift` each log's ([retention.census]). Four are their subject's only
+// report: a gated record, a malformed one, an untranslatable change record, a
+// company outgrowing its log's sizing.
 func TestTheWindowedCountersReachTheAlarmsThatFireOnThem(t *testing.T) {
 	t.Parallel()
 	recorder, err := metrics.New()
@@ -381,6 +382,7 @@ func TestTheWindowedCountersReachTheAlarmsThatFireOnThem(t *testing.T) {
 		metrics.Attrs{"file": "index.db"})
 	recorder.Add(metrics.StatelogRecordsGated, 2,
 		metrics.Attrs{"gate": "deleted", "subject_kind": "task"})
+	recorder.Add(metrics.StatelogRecordsMalformed, 1, metrics.Attrs{"domain": "executor", "operation": "end"})
 	recorder.Add(metrics.TrackerFeedUnreadable, 3, metrics.Attrs{"source": "tracker"})
 	trackerLog := statelog.Domain(worklet.Domain{})
 	trackerCensus := statelog.Census{
@@ -403,6 +405,9 @@ func TestTheWindowedCountersReachTheAlarmsThatFireOnThem(t *testing.T) {
 	}
 	if reading.RecordsGated != 2 {
 		t.Errorf("two gated records reached the reading as %d", reading.RecordsGated)
+	}
+	if reading.RecordsMalformed != 1 {
+		t.Errorf("one malformed record reached the reading as %d", reading.RecordsMalformed)
 	}
 	if reading.FeedUnreadable != 3 {
 		t.Errorf("three untranslatable records reached the reading as %d",
@@ -430,7 +435,7 @@ func TestTheWindowedCountersReachTheAlarmsThatFireOnThem(t *testing.T) {
 		fired[alarm.Kind] = true
 	}
 	for _, kind := range []statelog.Kind{
-		statelog.KindPoolStarved, statelog.KindRecordsGated,
+		statelog.KindPoolStarved, statelog.KindRecordsGated, statelog.KindRecordsMalformed,
 		statelog.KindFeedUnreadable, statelog.KindCensusDrift,
 	} {
 		if !fired[kind] {
@@ -457,7 +462,7 @@ func TestTheWindowedCountersReachTheAlarmsThatFireOnThem(t *testing.T) {
 	}
 	for _, alarm := range alarms {
 		switch alarm.Kind {
-		case statelog.KindPoolStarved, statelog.KindRecordsGated,
+		case statelog.KindPoolStarved, statelog.KindRecordsGated, statelog.KindRecordsMalformed,
 			statelog.KindFeedUnreadable, statelog.KindCensusDrift:
 			t.Errorf("%s fired on a node that has recorded nothing", alarm.Kind)
 		}

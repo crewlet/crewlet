@@ -177,7 +177,7 @@ func takenTurn(ctx context.Context, tx *sql.Tx, handle, turn string) (*Session, 
 	if err = json.Unmarshal([]byte(ending), s.Ending); err != nil {
 		return nil, fmt.Errorf("executordomain: %s's turn %s's ending: %w", handle, turn, err)
 	}
-	s.Ending.Outcome, s.Ending.Delivered = executorkeep.Outcome(outcome), delivered == 1
+	s.Ending.Outcome, s.Ending.Delivered = executorkeep.ReadOutcome(outcome), delivered == 1
 	s.EndedAt, s.EndedAtPosition = store.DecodeTime(endedAt), statelog.Unpack(Domain{}.Stream().Name, endSeq)
 	if forKind != "" {
 		s.WorkedFor = &executorkeep.WorkedFor{Kind: executorkeep.WorkedForKind(forKind), Name: forName}

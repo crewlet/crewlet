@@ -485,7 +485,7 @@ is rows now, each a key of its own and each held to
 | what the node's machine is doing | `machine_status.<node>` | 15,698 bytes |
 | what the boxes on Kubernetes use, on the node that counts them | `box_pods_status.<node>` | 664 bytes |
 | what the node logged at error in the last hour, at most 16 names | `error_status.<node>` | 12,904 bytes |
-| the alarms about the company's models and tool servers, as the node judges them, at most 64 | `alarm_status.<node>` | 14,220 bytes |
+| the alarms about the company's models, tool servers and nodes, as the node judges them, at most 64 | `alarm_status.<node>` | 14,220 bytes |
 
 Growth is a row of its own: two lists of 32 signals take most of the bound
 alone (35 of each would not fit). So are the machine's, which moves with every
@@ -532,7 +532,7 @@ refused naming its field, a report's lists and errors cut to fit.
 
 | Bucket | Its records at their widest |
 |---|---|
-| leases, duties | a lease: resource, owner and preferred node each `coord.MaxLeaseNameBytes` (256 bytes) beside its 9 KiB Meta, 10,218 bytes; the widest a writer names is a person's control of a browser, 118 bytes, and a growth act's lease is its account's SHA-256, whatever the account |
+| leases, duties | a lease: resource, owner and preferred node each `coord.MaxLeaseNameBytes` (256 bytes) beside its 10 KiB Meta, 11,242 bytes; the widest a writer names is a person's control of a browser, 118 bytes, and a growth act's lease is its account's SHA-256, whatever the account |
 | epochs | a resource's epoch and preferred node, 571 bytes |
 | sandbox runs | a run's record and each of its three parts, each a class of its own at a run's value; a session's claim, each part `coord.MaxSessionClaimPartBytes` (128 bytes, a box's session id's own bound), 420 bytes |
 | config-apply status | three revisions and a status of `coord.MaxApplyNameBytes` (64 bytes) and an error cut to 2,000, 12,460 bytes |

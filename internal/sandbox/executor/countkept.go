@@ -18,8 +18,8 @@ import (
 // never from an offset: a rewrite can leave it the size it was.
 
 // countersKept is a harness whose requests are counted off counters its run's
-// own code keeps in the box ([keptCounter]), beside its stream and any records
-// ([recordsCounted]): live and at its collection, by the largest of them.
+// own code keeps in the box ([keptCounter]), beside its stream: live and at its
+// collection, by the largest of them.
 type countersKept interface {
 	keptCounters() []keptCounter
 }
@@ -109,11 +109,11 @@ type armedCounter interface {
 	armed() bool
 }
 
-// countedBeside reports whether h's count at its collection is the largest of
-// its stream and its records or counters ([recordsCounted], [countersKept],
+// countedBeside reports whether h's count at its collection takes more than its
+// stream: a record or counters beside it ([agentsRecorded], [countersKept],
 // [childrenBesideStream]).
 func countedBeside(h Harness) bool {
-	_, records := h.(recordsCounted)
+	_, records := h.(agentsRecorded)
 	_, counters := h.(countersKept)
 	_, children := h.(childrenBesideStream)
 	return records || counters || children

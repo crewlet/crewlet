@@ -1709,9 +1709,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// they began ([sandbox.RunHandle.InPasses]): what is read past here counts
 	// the passes' requests too, and may be written as it is read.
 	turn, turnUnheld := sandbox.RequestCount{Requests: requests, InFlight: inFlight, Undecided: undecided}, unheld
-	// A HARNESS COUNTED OFF SEVERAL RECORDS OR COUNTERS ([countedBeside]) is held
-	// to its cap by the largest, its stream's count of the records it carries
-	// among them; a record that changed while it was read, or that the box
+	// A HARNESS COUNTED OFF MORE THAN ITS STREAM ([countedBeside]) is held to its
+	// cap by them all; a record that changed while it was read, or that the box
 	// refused, counts nothing and is withheld.
 	// ITS SPEND IS THE RECORD'S where the record states one ([chargedSpend]).
 	doubted := 0
@@ -1724,6 +1723,15 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		if got.unread != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: got.unread})
+		}
+		if got.unmarked > 0 {
+			log.InfoContext(ctx, "harness_requests_unmarked", "harness", r.harness.Name(), "requests", got.unmarked,
+				"detail", "the run's record does not say whether these requests were agents' steps, so they were "+
+					"charged and not counted as steps")
+		}
+		answered := requests
+		if got.spent != nil {
+			answered = max(answered, got.spent.requests)
 		}
 		var charge spendGap
 		spent, charge = chargedSpend(spent, requests, got.spent)
@@ -1739,7 +1747,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			if err != nil {
 				return sandbox.Result{}, err
 			}
-			spent, requests, gap, gapWhy = markTotal(spent, requests, total.answered(got.spent), gap, gapWhy)
+			spent, gap, gapWhy = markTotal(spent, answered, total.answered(got.spent), gap, gapWhy)
 		}
 	}
 	// AND ONE WHOSE SESSION STORE DOES ([storeCounted]), asked as its live count

@@ -59,6 +59,9 @@ func (e *Engine) startMaintenance(ctx context.Context) {
 	// Detached like the node's other loops, so its lifetime matches theirs
 	// rather than ending at SIGTERM.
 	w.Start(context.WithoutCancel(ctx))
+	// AND THE BOXES NOTHING HERE REMOVES, for whoever reads the log of a start: the
+	// first sweep is an interval away.
+	e.sayLeftBoxes(ctx, time.Now())
 }
 
 // maintenanceJobs is every job the sweep runs on this node, as it stands now.
@@ -186,6 +189,9 @@ func (e *Engine) maintenanceJobs() []maintenance.Job {
 		// mailbox is a decision against the active revision.
 		jobs = append(jobs, e.mailboxes.Jobs()...)
 	}
+	// THE BOXES ON THIS NODE'S OWN DISK, whichever cells its company runs now.
+	jobs = append(jobs, maintenance.Job{Name: "sandbox_host_boxes", Scope: maintenance.NodeLocal,
+		Run: func(ctx context.Context, now, _ time.Time) (int64, error) { return 0, e.tendHostBoxes(ctx, now) }})
 	return jobs
 }
 

@@ -184,9 +184,11 @@ func TestAPullAStopEndedHandsBackWhatWasOnItsWay(t *testing.T) {
 	link, own := linktest.Lagging(t, srv.HostPort()), linktest.Client("crewlet")
 	q := newQueueWith(t, Config{URL: "nats://" + link.Addr(), Token: externaltest.Token})
 	next := newQueueWith(t, Config{URL: srv.URL(), Token: externaltest.Token})
-	topic, group := "ended.pull", "grp"
-	if _, err := next.EnsureSubscription(ctx, topic, group); err != nil {
-		t.Fatalf("EnsureSubscription: %v", err)
+	topic, group, behind := "ended.pull", "grp", "behind"
+	for _, g := range []string{group, behind} {
+		if _, err := next.EnsureSubscription(ctx, topic, g); err != nil {
+			t.Fatalf("EnsureSubscription: %v", err)
+		}
 	}
 	box, err := q.mailboxFor(q.mustStream(t, topic), consumerName(topic, group))
 	if err != nil {
@@ -212,16 +214,33 @@ func TestAPullAStopEndedHandsBackWhatWasOnItsWay(t *testing.T) {
 	awaitConsumer(t, next, topic, group, "the second message to be handed out", func(info *jetstream.ConsumerInfo) bool {
 		return info.NumAckPending == 2
 	})
+	// HANDED OUT IS NOT WRITTEN YET: the broker counts a delivery first, and one it comes
+	// to write once nobody reads there goes to the next reader instead. It writes a
+	// stream's deliveries in order, so what another group is given now came behind it.
+	came := make(chan struct{}, 2)
+	if err := next.Subscribe(ctx, topic, behind, func(context.Context, *events.Event) queue.Result {
+		came <- struct{}{}
+		return queue.Ack()
+	}); err != nil {
+		t.Fatalf("Subscribe: %v", err)
+	}
+	waitUntil(t, "the second message to be written to the link", func() bool { return len(came) == 2 })
 
-	handedBack := make(chan uint64, 2)
+	handedBack := make(chan uint64, 8)
+	taken := func() (seqs []uint64) {
+		for len(handedBack) > 0 {
+			seqs = append(seqs, <-handedBack)
+		}
+		return seqs
+	}
 	box.end(func(m mail) {
 		if !p.sub.IsDraining() {
 			t.Error("a message was handed back before the broker was told that nobody reads the pull")
 		}
 		handedBack <- streamSeqOf(t, m)
 	})
-	if len(handedBack) != 1 || <-handedBack != 1 {
-		t.Error("ending the pull did not hand back the message it held")
+	if got := taken(); !slices.Equal(got, []uint64{1}) {
+		t.Errorf("ending the pull handed back %v, want the message it held, 1", got)
 	}
 	q.stopWaits = func(what stopWait) {
 		if what == waitForPulls {
@@ -229,8 +248,8 @@ func TestAPullAStopEndedHandsBackWhatWasOnItsWay(t *testing.T) {
 		}
 	}
 	q.endPulls(ctx)
-	if len(handedBack) != 1 || <-handedBack != 2 {
-		t.Error("the stop went on with the message on its way to the pull it ended lost")
+	if got := taken(); !slices.Equal(got, []uint64{2}) {
+		t.Errorf("the stop went on with %v handed back, want the message on its way to the pull it ended, 2", got)
 	}
 }
 

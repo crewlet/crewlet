@@ -60,21 +60,22 @@ var errNotKeptRecord = errors.New("not a kept box's record")
 // Every write is whole, synced and under one lock, so a take stays one
 // compare-and-swap across engine processes; a read takes no lock.
 type KeptFiles struct {
-	dir string
+	dir    string
+	engine EngineID
 	// sync makes the names in a directory durable: [hostbox.SyncRoot].
 	sync func(*os.Root) error
 }
 
 var _ NodeKeptBoxes = (*KeptFiles)(nil)
 
-// NewKeptFiles is the record of the boxes kept under [BoxRoot] of stateDir.
+// NewKeptFiles is the record of the boxes engine keeps under [BoxRoot] of stateDir.
 // Nothing is made on disk before the first keep.
-func NewKeptFiles(stateDir string) (*KeptFiles, error) {
+func NewKeptFiles(stateDir string, engine EngineID) (*KeptFiles, error) {
 	root, err := absBoxRoot(stateDir)
 	if err != nil {
 		return nil, err
 	}
-	return &KeptFiles{dir: filepath.Join(root, keptDir), sync: hostbox.SyncRoot}, nil
+	return &KeptFiles{dir: filepath.Join(root, keptDir), engine: engine, sync: hostbox.SyncRoot}, nil
 }
 
 // Began implements [NodeKeptBoxes]: the instant written beside the records as
@@ -120,6 +121,11 @@ func (k *KeptFiles) Keep(ctx context.Context, box KeptBox) error {
 	if err := checkBoxID(box.Box); err != nil {
 		return err
 	}
+	engine, err := k.engine.id()
+	if err != nil {
+		return fmt.Errorf("sandbox: recording kept box %s: %w", box.Box, err)
+	}
+	box.Engine = engine
 	made, err := k.make(ctx)
 	if err != nil {
 		return fmt.Errorf("sandbox: making the kept boxes' records %s: %w", k.dir, err)
@@ -230,20 +236,27 @@ func unreadOf(err error, box string) error {
 // holds no record names no kept box, and is left out for [KeptFiles.Tidy]:
 // failing on it would stop every eviction of this host for as long as it lay
 // there.
+//
+// ANOTHER ENGINE'S ARE LEFT OUT ([EngineID]): whether its conversation goes on is
+// in records this one cannot read, and a box nothing here names is deleted.
 func (k *KeptFiles) List(context.Context) ([]KeptBox, error) {
+	engine, err := k.engine.id()
+	if err != nil {
+		return nil, fmt.Errorf("sandbox: reading this host's kept boxes: %w", err)
+	}
 	var out []KeptBox
 	var short unreadRecords
-	err := k.each(func(dir *os.Root, name string) error {
+	err = k.each(func(dir *os.Root, name string) error {
 		id, ok := strings.CutSuffix(name, keptExt)
 		if !ok {
 			return nil
 		}
-		r, err := readKept(dir, id)
+		r, readErr := readKept(dir, id)
 		switch {
-		case absent(err), errors.Is(err, errNotKeptRecord): // forgotten since the listing, or none
-		case err != nil:
-			short.boxes, short.err = append(short.boxes, id), errors.Join(short.err, err)
-		default:
+		case absent(readErr), errors.Is(readErr, errNotKeptRecord): // forgotten since the listing, or none
+		case readErr != nil:
+			short.boxes, short.err = append(short.boxes, id), errors.Join(short.err, readErr)
+		case r.Engine == engine:
 			out = append(out, r)
 		}
 		return nil

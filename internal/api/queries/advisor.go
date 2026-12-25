@@ -410,7 +410,7 @@ func (s Sources) ownBackups(ctx context.Context) (advisor.OwnBackups, error) {
 	return out, nil
 }
 
-// goneNodes is whom the fleet still counts that is not there, as the engine reads it.
+// goneNodes is the data nodes that are not there, as the engine reads them.
 func (s Sources) goneNodes(ctx context.Context) ([]advisor.GoneNode, error) {
 	if s.GoneNodes == nil {
 		return nil, errors.New("queries: this node can't tell which nodes the fleet still counts are gone")

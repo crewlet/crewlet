@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -205,4 +207,68 @@ func beside(t *testing.T, dir string) (names []string) {
 		names = append(names, e.Name())
 	}
 	return names
+}
+
+// A NODE KEEPS THE ENGINE ID IT DREW, across starts and whatever becomes of its store's own
+// file, and says which start drew it; no two nodes have one.
+//
+// Mutations, each red: draw one at each call; keep it in the store's file; say of each
+// start that it drew it.
+func TestANodeKeepsTheEngineIDItDrew(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "crewlet.db")
+	idOf := func(store string, wantDrawn bool) uuid.UUID {
+		t.Helper()
+		id, drawn, err := nodestart.Beside(store).EngineID()
+		if err != nil || id == uuid.Nil || drawn != wantDrawn {
+			t.Fatalf("EngineID = %v, %v, %v; want one, drawn: %v", id, drawn, err, wantDrawn)
+		}
+		return id
+	}
+	if err := os.WriteFile(path, []byte("the store"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first := idOf(path, true)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if again := idOf(path, false); again != first {
+		t.Errorf("the next start goes by %v, want %v", again, first)
+	}
+	if other := idOf(filepath.Join(dir, "other.db"), true); other == first {
+		t.Errorf("two nodes go by %v", other)
+	}
+	if left := beside(t, dir); len(left) != 2 {
+		t.Errorf("beside the stores: %v, want the two ids", left)
+	}
+}
+
+// A FILE THAT NAMES NO ID IS SAID AND LEFT AS IT IS, cut short, empty or anything else: a
+// new id over it would make strangers of the boxes the node left on the machine.
+//
+// Mutations, each red: draw a new one over such a file; read the id of all zeros, which
+// is no engine's, as one.
+func TestAFileThatNamesNoEngineIDIsNeverDrawnOver(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "crewlet.db")
+	node := nodestart.Beside(path)
+	for _, held := range []string{"", "\n", uuid.NewString()[:20], uuid.Nil.String()} {
+		if err := os.WriteFile(path+".engine-id", []byte(held), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if id, _, err := node.EngineID(); err == nil || !strings.Contains(err.Error(), path+".engine-id") {
+			t.Errorf("%q reads as %v, %v; want an error that names the file", held, id, err)
+		}
+		if raw, err := os.ReadFile(path + ".engine-id"); err != nil || string(raw) != held {
+			t.Errorf("%q now holds %q, %v", held, raw, err)
+		}
+	}
+	id := uuid.New()
+	if err := os.WriteFile(path+".engine-id", []byte(id.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, drawn, err := node.EngineID(); err != nil || drawn || got != id {
+		t.Errorf("put back it reads as %v, %v, %v; want %v", got, drawn, err, id)
+	}
 }

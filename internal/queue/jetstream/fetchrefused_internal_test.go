@@ -84,6 +84,8 @@ func (c *scriptedConsumer) take(context.Context, int, time.Duration) ([]mail, bo
 
 func (c *scriptedConsumer) asked() uint64                  { return uint64(len(c.fetches)) }
 func (c *scriptedConsumer) emptiedAfter(asked uint64) bool { return c.emptied > asked }
+func (*scriptedConsumer) emptySince() time.Time            { return time.Time{} }
+func (*scriptedConsumer) consumer() string                 { return "" }
 func (*scriptedConsumer) lend(func(mail))                  {}
 func (*scriptedConsumer) release(func(mail))               {}
 func (*scriptedConsumer) end(func(mail))                   {}

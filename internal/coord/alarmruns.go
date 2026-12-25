@@ -6,10 +6,10 @@ import (
 	"time"
 )
 
-// AlarmRuns is the alarms about the company's models and tool servers, as one node's
-// alarm table judges them. Every data node judges each of them alike, so a node says here
-// what it finds of the company, by the name of what is wrong, and on its presence what
-// stands on the node itself ([NodeStatus.Alarms]).
+// AlarmRuns is the alarms about one thing of the company's (a model, a tool server, another
+// node), as one node's alarm table judges them. Every data node judges each of them alike, so
+// a node says here what it finds of the company, by the name of what is wrong, and on its
+// presence what stands on the node itself ([NodeStatus.Alarms]).
 type AlarmRuns struct {
 	// Runs is each of them, in [CompareAlarmRuns]' order; a record holds the first
 	// [MaxAlarmRuns].
@@ -18,13 +18,12 @@ type AlarmRuns struct {
 	More int `json:"more,omitempty"`
 }
 
-// AlarmRun is one alarm about one model or tool server: one that stands, or one that had
-// settled and cleared less than statelog.RelapseWindow ago, so that a raise would be the
-// same run.
+// AlarmRun is one alarm about one of them: one that stands, or one that had settled and
+// cleared less than statelog.RelapseWindow ago, so that a raise would be the same run.
 type AlarmRun struct {
 	// Kind is the alarm's name as the published table spells it ([AlarmMark.Kind]).
 	Kind string `json:"kind"`
-	// Entry is what it is about: the model entry's key, or the MCP server's name.
+	// Entry is what it is about: a model entry's key, an MCP server's name, a node's id.
 	Entry string `json:"entry"`
 	// Since is its run's first raise, on the clock of the node that says so, to the
 	// second.
@@ -47,9 +46,9 @@ func CompareAlarmRuns(a, b AlarmRun) int {
 	return cmp.Or(a.Since.Compare(b.Since), cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Entry, b.Entry))
 }
 
-// CompanyAlarmRuns is the alarms about the company's models and tool servers as the fleet
-// has them: what this node's own table says of them, own, and every other live node's
-// record. Nil where nobody has judged them, which is never none.
+// CompanyAlarmRuns is those alarms as the fleet has them: what this node's own table says
+// of them, own, and every other live node's record. Nil where nobody has judged them, which
+// is never none.
 //
 // ONE THAT SEVERAL NODES SAY IS ONE RUN, up and settled where any of them says so, and
 // since the earliest of them: each data node raises it on its own, a moment apart, and
@@ -106,9 +105,9 @@ func standing(runs []AlarmRun) int {
 }
 
 // Bounds on a node's alarm row. MaxAlarmRuns at once is one cause that every server and
-// model met, and the first of them say so as well as all. MaxAlarmNameBytes is past every
-// name a build writes: a model entry's key is at most 63 characters, an MCP server's name
-// 32, and an alarm's 28. At their widest they store 14,220 bytes.
+// model met, and the first of them say so as well as all. MaxAlarmNameBytes holds every
+// name a build writes: a node's id is at most 64 characters, a model entry's key 63, an MCP
+// server's name 32, and an alarm's 28. At their widest they store 14,220 bytes.
 const (
 	MaxAlarmRuns      = 64
 	MaxAlarmNameBytes = 64

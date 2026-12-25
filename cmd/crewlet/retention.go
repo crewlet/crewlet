@@ -316,6 +316,14 @@ type retentionAlarm struct {
 	Detail  string                 `json:"detail"`
 	Remedy  string                 `json:"remedy"`
 	Domains []retentionAlarmDomain `json:"domains"`
+	Entries []retentionAlarmEntry  `json:"entries"`
+}
+
+// retentionAlarmEntry is one model, MCP server or node an alarm stands on
+// ([statelog.AlarmEntry]).
+type retentionAlarmEntry struct {
+	Key    string `json:"key"`
+	Detail string `json:"detail"`
 }
 
 // retentionAlarmDomain is one measurement an alarm stands on and the logs it
@@ -702,8 +710,8 @@ func retentionAlarms(stderr io.Writer, report retentionReport) error {
 		len(report.Alarms), report.NodeID)
 }
 
-// printRetentionAlarm prints one alarm: its kind and measurement, the logs it
-// stands on, and its remedy.
+// printRetentionAlarm prints one alarm: its kind and measurement, the logs, models,
+// MCP servers or nodes it stands on, and its remedy.
 //
 // ONE MEASUREMENT IS FOLDED INTO THE HEADLINE. An alarm whose only entry's
 // measurement is the headline's printed that sentence twice, once as the
@@ -721,6 +729,11 @@ func printRetentionAlarm(w io.Writer, alarm retentionAlarm) {
 	fmt.Fprintf(w, "%s: %s\n", alarm.Kind, alarm.Detail)
 	for _, d := range alarm.Domains {
 		fmt.Fprintf(w, "  %s: %s\n", alarmLog(d), d.Detail)
+	}
+	if len(alarm.Entries) > 1 { // One alone is the headline, which names it.
+		for _, e := range alarm.Entries {
+			fmt.Fprintf(w, "  %s: %s\n", e.Key, e.Detail)
+		}
 	}
 	fmt.Fprintf(w, "  %s\n", alarm.Remedy)
 }

@@ -3,13 +3,55 @@ package notify_test
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue"
 )
+
+// A KEY PAST THE BOUND KEEPS ITS START AND IS TOLD APART BY THE WHOLE: it fits
+// what the executor log keeps a session under, names its source as any key does,
+// is the same for the same words, and differs where only the end of them does. A
+// short key written to look like a cut one is not that one's conversation.
+//
+// Mutation: cut without the digest, digest the part kept, cut inside a rune, or
+// drop cutShaped, and a check goes red.
+func TestALongKeyFitsTheExecutorLog(t *testing.T) {
+	t.Parallel()
+	if notify.KeyMaxBytes != executordomain.ConversationKeyMaxBytes {
+		t.Errorf("a source's key has %d bytes and the executor log keeps %d", notify.KeyMaxBytes,
+			executordomain.ConversationKeyMaxBytes)
+	}
+	long := strings.Repeat("é", 400)
+	one, other := notify.Namespaced("datadog", long+"a"), notify.Namespaced("datadog", long+"b")
+	if one == other || one != notify.Namespaced("datadog", long+"a") {
+		t.Errorf("two long keys are %q and %q, want each its own", one, other)
+	}
+	if len(one) > notify.KeyMaxBytes || len(one) < notify.KeyMaxBytes-1 || !utf8.ValidString(one) ||
+		!strings.HasPrefix(one, "datadog:é") || !notify.Derived(one) {
+		t.Errorf("a long key is %d bytes: %q", len(one), one)
+	}
+	at := strings.Repeat("k", notify.KeyMaxBytes-len("jira:"))
+	if got := notify.Namespaced("jira", at); got != "jira:"+at {
+		t.Errorf("a key at the bound was cut to %q", got)
+	}
+	// THE CUT KEY ITSELF AS SOMEBODY'S TITLE, whole or with its digest alone.
+	digest := one[strings.LastIndex(one, "~"):]
+	if len(digest) != 1+2*16 {
+		t.Errorf("the digest is %q, want 128 bits of it", digest)
+	}
+	forged := notify.Namespaced("datadog", strings.TrimPrefix(one, "datadog:"))
+	if short := notify.Namespaced("datadog", "x"+digest); forged == one || short == "datadog:x"+digest {
+		t.Errorf("a title written as a cut key stands as %q and %q", forged, short)
+	}
+	if got := notify.Namespaced("jira", "home~2"); got != "jira:home~2" {
+		t.Errorf("an ordinary key holding the mark became %q", got)
+	}
+}
 
 func evOf(t *testing.T, payload map[string]any) *events.Event {
 	t.Helper()

@@ -2267,7 +2267,8 @@ tracker, pages, iam, usage, …: no verified backup has been
 recorded, …`, once, since every log measured it in the same words), several as
 a line each with the term holding the log's trim (`  tracker (backup_floor): the
 trim has not advanced for 46h 33m, and the log is keeping up to 1840 record(s)
-older than its 24h replay window`).
+older than its 24h replay window`). One about models, MCP servers or nodes gives
+each of them a line too where there are several.
 
 `-domain <name>` narrows the log and watermark blocks to one domain.
 

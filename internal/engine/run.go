@@ -257,9 +257,13 @@ type Engine struct {
 	// placement, not a process: what registers under it survives a restart.
 	id string
 
-	// boxOwner is the name this node makes kubernetes boxes under
+	// boxesLeft says the boxes on this host that nothing removes (leftboxes.go).
+	boxesLeft sandbox.LeftBoxes
+
+	// boxOwner.fleet is the name this node makes kubernetes boxes under
 	// ([fleetBoxOwner]): its id, prefixed by the fleet's own.
-	boxOwner string
+	// boxOwner.host is this engine on its host ([boxOwners]).
+	boxOwner boxOwners
 
 	// duties names every fleet duty this engine claims, so a graceful stop
 	// can give each back. See [Engine.releaseDuties].
@@ -1414,6 +1418,10 @@ type Options struct {
 	// too.
 	HasParent bool
 
+	// Process is this process as the fleet knows it ([incarnation.New]), given by a caller
+	// that says of an engine that couldn't start which one it was. Empty mints it.
+	Process string
+
 	// CheckStart says whether the node would start again, as the program its next start is
 	// from finds without starting it: nil where it would, an [*engineparent.WouldFail]
 	// where it wouldn't, and any other error where that couldn't be asked. A restart is
@@ -1822,7 +1830,13 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err != nil {
 		return nil, err
 	}
-	process := incarnation.New(nodeID)
+	process := opts.Process
+	if process == "" {
+		process = incarnation.New(nodeID)
+	}
+	if node, _, ok := incarnation.Split(process); !ok || node != nodeID {
+		return nil, fmt.Errorf("engine: %q is no process of node %q, whose leases it would hold", process, nodeID)
+	}
 	steers, err := newSteerDesk(nodeID, records, idsHeld(opts.Metrics))
 	if err != nil {
 		return nil, err
@@ -1977,8 +1991,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		orders:              newNodeOrders(),
 		nodeWire:            nodeWire,
 		starts:              nodestart.Beside(opts.Bootstrap.Store.Path),
-		boxOwner:            fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
-		startedAt:           time.Now().UTC(),
+		boxOwner: boxOwners{fleet: fleetBoxOwner(ring.Derive(fleetBoxOwnerInfo), nodeID),
+			host: &hostEngine{node: nodestart.Beside(opts.Bootstrap.Store.Path)}},
+		startedAt: time.Now().UTC(),
 		// Before equip, which writes the company's numbers into it, and before
 		// node.New, which hands the same value to every seat attachment.
 		batch: queue.DefaultBatchOptions(),
@@ -2362,6 +2377,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		if err := e.startSandboxFor(ctx, company); err != nil {
 			return nil, fmt.Errorf("engine: sandbox: %w", err)
 		}
+		// And the boxes a cell this company no longer runs left here before the
+		// restart, before the poll, which would settle a job still running in one.
+		e.takeUpLeftBoxes(ctx, company.Config)
 		// Before equip too, likewise: the Worklet, Doclet and Chatlet tools are
 		// registered only where their halves exist.
 		//nolint:govet // shadow: scoped to this block; see .golangci.yml

@@ -178,10 +178,11 @@ const (
 	// text is.
 	SourceCheckLog Source = "check_log"
 
-	// SourceServerOutput is what a command printed on one of the company's
-	// servers (ssh_read, ssh_operate): logs and status a service or a person
-	// anywhere may have put words into, so it is read at [TrustExternal]
-	// naming no writer, as a check's log is.
+	// SourceServerOutput is what was printed on one of the company's servers:
+	// by a command (ssh_read, ssh_operate), logs and status a service or a
+	// person anywhere may have put words into, or by an engine that couldn't
+	// start (fleet_health), quoting whatever it couldn't use. So it is read at
+	// [TrustExternal] naming no writer, as a check's log is.
 	SourceServerOutput Source = "server_output"
 
 	// SourceDelegatedRequest is a request a delegate decides (ADR-0125): an
@@ -1014,7 +1015,7 @@ func VendorAnswer() Label {
 	return Label{Source: SourceAPIAnswer, Trust: TrustExternal}
 }
 
-// ServerOutput is the label of what a command printed on one of the company's
+// ServerOutput is the label of what was printed on one of the company's
 // servers: EXTERNAL, naming nobody, for the reason a check's log is.
 func ServerOutput() Label {
 	return Label{Source: SourceServerOutput, Trust: TrustExternal}
