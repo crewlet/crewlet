@@ -361,7 +361,7 @@ func (e *Engine) AlarmsEvaluated() bool {
 	return evaluated
 }
 
-// AlarmMarks is this node's alarms as its presence heartbeat gives them
+// AlarmMarks is the alarms that stand on this node, as its presence heartbeat gives them
 // ([statelog.Tracker.Marks]), false before an evaluation has run.
 func (e *Engine) AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool) {
 	tracker := e.alarms.Load()
@@ -371,12 +371,13 @@ func (e *Engine) AlarmMarks() ([]coord.AlarmMark, []coord.AlarmLapse, bool) {
 	return tracker.Marks()
 }
 
-// AlarmEntries is that evaluation by model entry and MCP server
-// ([statelog.Tracker.EntryRuns]), false before one has run.
-func (e *Engine) AlarmEntries() ([]statelog.EntryRun, bool) {
+// AlarmRuns is the alarms about the company's models and tool servers as this node's
+// table judges them ([statelog.Tracker.Runs]), nil before an evaluation has run, and on a
+// node without `data`, whose table judges none ([statelog.LocalKinds]).
+func (e *Engine) AlarmRuns() *coord.AlarmRuns {
 	tracker := e.alarms.Load()
-	if tracker == nil {
-		return nil, false
+	if tracker == nil || !HoldsEstate(e.boot) {
+		return nil
 	}
-	return tracker.EntryRuns()
+	return tracker.Runs()
 }

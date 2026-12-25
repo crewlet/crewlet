@@ -68,10 +68,10 @@ func AlarmOf(f Finding) string {
 	return cmp.Or(f.Focus, f.Subject.Name)
 }
 
-// FleetAlarms is what stands on the live nodes: each alarm about the servers it stands on by
-// what they say of themselves, and each about a model or a tool server by the reading node's
-// own table, which judges every one of them. An alarm whose own words say all there is to
-// know of it (statelog.Known) is a notice alone, and not among them.
+// FleetAlarms is what stands in the fleet: each alarm about the servers it stands on by what
+// they say of themselves, and each about a model or a tool server by its name, whichever
+// servers say so. An alarm whose own words say all there is to know of it (statelog.Known)
+// is a notice alone, and not among them.
 type FleetAlarms struct {
 	// Settled is each alarm that stays ([coord.AlarmMark.Settled]), sorted.
 	Settled []FleetAlarm

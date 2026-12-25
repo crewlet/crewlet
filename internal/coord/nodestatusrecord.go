@@ -36,8 +36,8 @@ import (
 // [AssembleNodeStatusRecords], written by hand over the row encoders, so a key
 // this build does not know is ignored rather than refused, for the reason
 // [StatusFromMeta] gives. A listing fills only the parts its reader asked for
-// ([NodeStatusRead]): MCP, Models, Growth, Machine, BoxPods and Errors are nil where
-// not read.
+// ([NodeStatusRead]): MCP, Models, Growth, Machine, BoxPods, Errors and Alarms are nil
+// where not read.
 type NodeStatusRecord struct {
 	// Node is the node the record describes. A store files every row under
 	// it and stamps it from the key, so a node can describe only itself.
@@ -120,6 +120,12 @@ type NodeStatusRecord struct {
 	// none. ON THE RECORD because a node's log is its own, and what keeps going wrong is
 	// judged over the fleet's (internal/advisor).
 	Errors []NodeError
+
+	// Alarms is the alarms about the company's models and tool servers as this node's
+	// table judges them, at most [MaxAlarmRuns] of them. Nil is a node that has judged
+	// none: one without `data`, or one whose table has not run yet. ON THE RECORD, each by
+	// name, since the list grows with the configuration.
+	Alarms *AlarmRuns
 }
 
 // NodeError is one name a node logged at error within the last hour, and how often.

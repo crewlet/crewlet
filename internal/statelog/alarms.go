@@ -1222,9 +1222,21 @@ type rule struct {
 	local bool
 }
 
+// about is what the rule is judged once for each of, "" for one about the node
+// or its logs.
+func (rule rule) about() About {
+	switch {
+	case rule.model != nil:
+		return AboutModel
+	case rule.server != nil:
+		return AboutToolServer
+	}
+	return ""
+}
+
 // perEntry reports whether the rule is about one configured entry
 // ([PerEntryKinds]).
-func (rule rule) perEntry() bool { return rule.model != nil || rule.server != nil }
+func (rule rule) perEntry() bool { return rule.about() != "" }
 
 // table is every alarm this engine can raise, in the order they are reported.
 var table = []rule{
@@ -3392,6 +3404,30 @@ func LocalKinds() []Kind {
 	return kindsWhere(func(r rule) bool { return r.local })
 }
 
+// About is what an alarm is about where that is neither the node it stands on
+// nor one of its logs. Every data node judges each of them for the whole
+// company, so such an alarm stands on all of them and says nothing of any.
+type About string
+
+// What a per-entry kind is about.
+const (
+	// AboutModel is a model entry, by its key in `providers.llm`.
+	AboutModel About = "model"
+	// AboutToolServer is an MCP server, by its name in `mcp_servers`.
+	AboutToolServer About = "tool_server"
+)
+
+// AboutOf is what each entry of kind is, "" for a kind about the node it stands
+// on or its logs, and for one this build does not raise.
+func AboutOf(kind Kind) About {
+	for _, rule := range table {
+		if rule.kind == kind {
+			return rule.about()
+		}
+	}
+	return ""
+}
+
 // PerEntryKinds is the kinds evaluated once per configured entry, a model
 // entry or an MCP server, in table order.
 func PerEntryKinds() []Kind {
@@ -3402,13 +3438,13 @@ func PerEntryKinds() []Kind {
 // PerServerKinds the ones about one MCP server, each in table order: the two
 // halves of [PerEntryKinds], for the surface that reads one of them.
 func PerModelKinds() []Kind {
-	return kindsWhere(func(r rule) bool { return r.model != nil })
+	return kindsWhere(func(r rule) bool { return r.about() == AboutModel })
 }
 
 // PerServerKinds is the per-entry kinds about one MCP server; see
 // [PerModelKinds].
 func PerServerKinds() []Kind {
-	return kindsWhere(func(r rule) bool { return r.server != nil })
+	return kindsWhere(func(r rule) bool { return r.about() == AboutToolServer })
 }
 
 // EnvironmentKinds is every alarm about a state of the machine or of the fleet's

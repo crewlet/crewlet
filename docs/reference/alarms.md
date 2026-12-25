@@ -11,10 +11,11 @@ line when it starts and another when it clears, carrying how long it was up,
 a count on the node's health envelope (`GET /health` and the
 dashboard's health push carry `alarms: {count, worst, worst_title}`, where
 `worst` is the alarm that has been firing longest and `worst_title` its
-title), and the node's row on the fleet view: each node's presence heartbeat
-carries every alarm firing on it with when it was raised, and `GET /fleet`
-lists them per node (`alarms`, each with its `title` and `person`), so
-one read covers every node. And it wakes the agents that may read the
+title), and the fleet view: each node says which alarms fire on it and when
+each was raised, and `GET /fleet` lists them on the node's row, and an alarm
+about a model or a tool server once for the fleet, under its name (`alarms`,
+each with its `title` and `person`), so one read covers every node. And it wakes
+the agents that may read the
 deployment's health: each time an alarm fires or clears on a node (a restart
 is neither: a node keeps the alarms it had up and says only what changed while
 it was down, and a model or MCP server alarm whose source a stopping or booting
