@@ -81,15 +81,26 @@ func (c *Coordinator) readAlone(ctx context.Context, run PendingRun) (func(), er
 var errLeavingReads = errors.New("this node is draining")
 
 // LeavePeerReads has this node wait for no other node's read of a box from now
-// on: said as its drain begins, which waits for every turn and would wait for
-// that answer too. The claim goes back uncounted before the seat does, and the
-// seat's next holder asks again. Its reads of its own boxes go on.
+// on that somebody asks for again ([askedAgain]): said as its drain begins, which
+// waits for every turn and would wait for that answer too. The claim goes back
+// uncounted before the seat does, and the seat's next holder asks again. Its reads
+// of its own boxes go on.
 func (c *Coordinator) LeavePeerReads() { c.leaveReads() }
 
-// askPeer asks run's box read of the node whose host it is on. A stop's and a
-// loss's are no turn's, so no drain waits for them and none cuts them.
-func (c *Coordinator) askPeer(ctx context.Context, run PendingRun, read BoxRead) (Result, bool, error) {
-	if !read.readsResult() {
+// askedAgain is who a peer's read is for, as far as a drain asks: whether somebody
+// asks for it again once this node is gone. TRUE for a claim handed back and a decided
+// ending, the seat's next holder's to go on with. FALSE for a read nothing hands on: a
+// relaunch's frame waits on through a drain for its last job's passes, so a cut one
+// would hold the drain until the passes are given up; a stop's and a loss's are no
+// turn's, so no drain waits for them.
+type askedAgain bool
+
+// askPeer asks run's box read of the node whose host it is on, cut by this node's
+// drain where again says somebody asks for it again.
+func (c *Coordinator) askPeer(ctx context.Context, run PendingRun, read BoxRead, again askedAgain) (
+	Result, bool, error) {
+
+	if !again {
 		return c.boxes.ReadBox(ctx, run, read)
 	}
 	asking, end := context.WithCancelCause(ctx)

@@ -2446,7 +2446,7 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	}
 	result, ended, err := Result{}, false, ErrBoxGone
 	if run.HasBox() {
-		result, ended, err = c.boxResult(ctx, run, read)
+		result, ended, err = c.boxResult(ctx, run, read, true)
 	}
 	if errors.Is(err, ErrBoxGone) {
 		// READ BEFORE, and reclaimed for a relaunch that got no box

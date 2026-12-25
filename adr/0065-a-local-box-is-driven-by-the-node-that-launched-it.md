@@ -372,8 +372,10 @@ own drain.
   (`Coordinator.readAlone`), whoever asks, since an asker may now ask again while
   its first read still works. The second waits, then reads the box itself; a
   newer one takes its place in the wait.
-- A DRAINING NODE WAITS FOR NO PEER'S READ (`Coordinator.LeavePeerReads`): the
-  claim goes back uncounted before the seat does.
+- A DRAINING NODE WAITS FOR NO PEER'S READ THAT SOMEBODY ASKS FOR AGAIN
+  (`Coordinator.LeavePeerReads`): the claim goes back uncounted before the seat
+  does. A relaunch's read of its last job's passes is asked by nobody again and
+  the drain waits for its turn, so it isn't cut.
 - A LOST RUN'S LAST READ KEEPS A SILENT HOST AS A STOP'S DOES, until either bound
   of the amendment above: the reclaim behind it deletes the session, and a silent
   host is now heard of within a minute.

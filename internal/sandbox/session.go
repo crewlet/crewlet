@@ -3216,7 +3216,7 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 			return c.memoryUnread(ctx, run, errors.New("the box is on another node's host, which this node cannot ask"))
 		}
 		var result Result
-		result, _, err = c.askPeer(ctx, run, BoxReadLoss)
+		result, _, err = c.askPeer(ctx, run, BoxReadLoss, false)
 		if kept := result.Kept; err == nil && kept != nil && kept.NotKept != "" {
 			sayNotKept(ctx, slog.LevelInfo, kept.Loss, run.TurnID, "point", string(BoxReadLoss),
 				"node", run.LaunchNode, "detail", kept.NotKept)

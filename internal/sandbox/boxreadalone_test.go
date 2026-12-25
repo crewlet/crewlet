@@ -106,7 +106,7 @@ func TestAJobsBoxIsReadByOneReadAtATime(t *testing.T) {
 							}
 							return Result{Text: "the account"}, err
 						}
-						got, _, err := rig.coordinator.boxResult(ctx, run, BoxReadCollect)
+						got, _, err := rig.coordinator.boxResult(ctx, run, BoxReadCollect, true)
 						return got, err
 					}}
 					go func() {
@@ -202,7 +202,7 @@ func (h waitsForHost) ReadBox(ctx context.Context, _ PendingRun, read BoxRead) (
 	return Result{}, false, fmt.Errorf("%w: node-a: %w", ErrBoxHostSilent, ctx.Err())
 }
 
-// A DRAINING NODE WAITS FOR NO PEER'S READ: a collection waiting on another
+// A DRAINING NODE WAITS FOR NO PEER'S READ SOMEBODY ASKS FOR AGAIN: a collection waiting on another
 // node's host hands its claim back at once, uncounted and no word of that host,
 // whether the drain began before it or during it. A lost run's read, which no
 // drain waits for, goes on.
@@ -225,7 +225,7 @@ func TestADrainingNodeWaitsForNoPeersRead(t *testing.T) {
 		lossCtx, endLoss := context.WithCancel(t.Context())
 		lost := make(chan error, 1)
 		go func() {
-			_, _, err := rig.coordinator.askPeer(lossCtx, run, BoxReadLoss)
+			_, _, err := rig.coordinator.askPeer(lossCtx, run, BoxReadLoss, false)
 			lost <- err
 		}()
 		<-host.asked
@@ -238,7 +238,7 @@ func TestADrainingNodeWaitsForNoPeersRead(t *testing.T) {
 		if got := rig.get("t1"); got.Status != StatusRunning || got.Launch.CollectFailures != 0 {
 			t.Errorf("the run is %s with %d failed collections, want it back as it was", got.Status, got.Launch.CollectFailures)
 		}
-		if _, _, err := rig.coordinator.askPeer(t.Context(), rig.get("t1"), BoxReadCollect); !errors.Is(err, ErrBoxNotAsked) ||
+		if _, _, err := rig.coordinator.askPeer(t.Context(), rig.get("t1"), BoxReadCollect, true); !errors.Is(err, ErrBoxNotAsked) ||
 			!errors.Is(err, errLeavingReads) {
 			t.Errorf("a read asked of a peer while draining = %v, want one this node did not ask", err)
 		}
@@ -254,6 +254,84 @@ func TestADrainingNodeWaitsForNoPeersRead(t *testing.T) {
 		endLoss()
 		<-lost
 	})
+}
+
+// slowHost is a host that reads for three seconds, then answers with result.
+type slowHost struct {
+	result Result
+	asked  chan BoxRead
+}
+
+func (h slowHost) ReadBox(ctx context.Context, _ PendingRun, read BoxRead) (Result, bool, error) {
+	h.asked <- read
+	select {
+	case <-time.After(3 * time.Second):
+		return h.result, false, nil
+	case <-ctx.Done():
+		return Result{}, false, fmt.Errorf("%w: node-a: %w", ErrBoxHostSilent, ctx.Err())
+	}
+}
+
+// A RELAUNCH'S FRAME READS ITS LAST JOB'S PASSES THROUGH A DRAIN: nobody asks for them
+// again, and the drain waits for the frame, so a read cut would hold both until the
+// passes were given up, their spend uncharged. Another node's host is asked once,
+// whenever the drain begins, and the turn goes on in a new job.
+//
+// Mutation: cut the frame's read as a claim's is, and both draining cases go red.
+func TestADrainingNodesRelaunchReadsAPeersPassesOnce(t *testing.T) {
+	t.Parallel()
+	for name, drainAt := range map[string]time.Duration{
+		"not draining": 0, "draining already": -1, "draining while it is asked": time.Second,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				// THE BUBBLE'S TIME: a frame that never gets its answer ends here.
+				ctx, end := context.WithTimeout(t.Context(), 10*time.Minute)
+				defer end()
+				rig := newCoordRig(t)
+				host := slowHost{asked: make(chan BoxRead, 1000),
+					result: Result{Success: true, Text: "fixed it", InputTokens: 40, OutputTokens: 2}}
+				rig.onNode(t, "node-b", host, nil)
+				run := rig.launchedBy("t1", "node-a")
+				if _, won, err := rig.pending.MarkFinishing(ctx, "t1", run.LaunchID, []HarnessPass{PassMemory},
+					5*time.Minute); err != nil || !won {
+					t.Fatalf("MarkFinishing = %v, %v", won, err)
+				}
+				if _, won, err := rig.pending.ClaimForResume(ctx, "t1", CompletionTail(run.LaunchID), rigLease); err != nil ||
+					!won {
+					t.Fatalf("ClaimForResume = %v, %v", won, err)
+				}
+				if won, err := rig.pending.EndPasses(ctx, "t1", run.LaunchID, PassDone, "ended"); err != nil || !won {
+					t.Fatalf("EndPasses = %v, %v", won, err)
+				}
+				rig.coordinator.syncSeat(ctx, "swe")
+
+				began := time.Now()
+				switch {
+				case drainAt < 0:
+					rig.coordinator.LeavePeerReads()
+				case drainAt > 0: // the host is still reading by then
+					defer time.AfterFunc(drainAt, rig.coordinator.LeavePeerReads).Stop()
+				}
+				rig.coordinator.frameBegins("t1")
+				again, err := rig.coordinator.Launch(ctx, rig.manager, launchReq("t1"))
+				rig.coordinator.frameEnds("t1")
+				if err != nil || again.LaunchID == run.LaunchID {
+					t.Fatalf("the relaunch = %+v, %v after %d asks; want a new job", again, err, len(host.asked))
+				}
+				if waited := time.Since(began); len(host.asked) != 1 || waited > time.Minute {
+					t.Errorf("the host was asked %d times in %v, want its passes read once", len(host.asked), waited)
+				}
+				if read := <-host.asked; read != BoxReadPasses {
+					t.Errorf("the host was asked for %q, want the passes", read)
+				}
+				if got := rig.accountant.total(); got != 42 {
+					t.Errorf("the passes' job was charged %d, want its 42 tokens", got)
+				}
+			})
+		})
+	}
 }
 
 // A LOST RUN'S SILENT HOST IS ASKED AGAIN UNTIL THE HOST GRACE IS OVER, as a

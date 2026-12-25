@@ -128,8 +128,9 @@ const PassesRoomWait = PassesMailWait
 
 // passesAt is what a relaunch's frame found of passes it collects with no
 // verdict on the row ([Coordinator.framePasses]): past their bound, and past
-// the time to end them and the host grace after it (giveUp).
-type passesAt struct{ pastBound, giveUp bool }
+// the time to end them and the host grace after it (giveUp). frame says a frame
+// asks, whose read no drain cuts ([askedAgain]).
+type passesAt struct{ frame, pastBound, giveUp bool }
 
 // collectPasses is the collection at OVER of the passes of run's job: the box
 // read whole ([BoxReadPasses], which ends a job still running gracefully), the
@@ -204,7 +205,7 @@ func (c *Coordinator) collectPasses(ctx context.Context, run PendingRun, fence F
 	read, unread := p.Over != PassLost, fmt.Errorf("the job's passes were lost: %s", p.Why)
 	if read {
 		asked := c.now()
-		result, _, err = c.boxResult(ctx, run, BoxReadPasses)
+		result, _, err = c.boxResult(ctx, run, BoxReadPasses, askedAgain(!at.frame))
 		switch {
 		case errors.Is(err, ErrBoxGone):
 			read, unread = false, err
@@ -443,7 +444,7 @@ func (c *Coordinator) framePasses(ctx context.Context, m *Manager, run PendingRu
 		log.WarnContext(ctx, "sandbox_passes_unread", "turn_id", run.TurnID, "error", err.Error())
 		return
 	}
-	at := passesAt{pastBound: p.Until.StoodFor(now, 0), giveUp: p.Until.StoodFor(now, JobEndBudget+m.HostGrace())}
+	at := passesAt{frame: true, pastBound: p.Until.StoodFor(now, 0), giveUp: p.Until.StoodFor(now, JobEndBudget+m.HostGrace())}
 	if p.Over == "" && !at.pastBound {
 		return
 	}

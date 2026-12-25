@@ -641,7 +641,9 @@ func (c *Coordinator) hosts(run PendingRun) bool {
 // does otherwise ([Coordinator.askPeer]), whose own slots bound it. A collection's
 // answer from another node's host keeps the clock on a host whose store alone
 // is silent ([hostUnsettled]).
-func (c *Coordinator) boxResult(ctx context.Context, run PendingRun, read BoxRead) (Result, bool, error) {
+func (c *Coordinator) boxResult(ctx context.Context, run PendingRun, read BoxRead, again askedAgain) (
+	Result, bool, error) {
+
 	// THE BRIDGE'S CONNECTION SETTLED HERE, where the run's seat is held and its
 	// harness's list answered, before the box is read here or by its host.
 	run, settleErr := c.settledConnect(ctx, run, read)
@@ -669,7 +671,7 @@ func (c *Coordinator) boxResult(ctx context.Context, run PendingRun, read BoxRea
 			"node was given no way to ask that node to read it", run.TurnID,
 			c.mgr().CellOf(run), run.LaunchNode)
 	}
-	result, ended, err := c.askPeer(ctx, run, read)
+	result, ended, err := c.askPeer(ctx, run, read, again)
 	if read.readsResult() {
 		c.noteHostStore(ctx, run, err)
 	}

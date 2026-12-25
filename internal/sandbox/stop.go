@@ -366,7 +366,7 @@ func (c *Coordinator) readStopped(ctx context.Context, run PendingRun, rowRead b
 	// Its start is what a silence it finds is counted from: the whole ask
 	// went unanswered, and a stop's ask can outlast the host grace alone.
 	asked := c.now()
-	result, _, err := c.boxResult(ctx, run, BoxReadStop)
+	result, _, err := c.boxResult(ctx, run, BoxReadStop, false)
 	silent := errors.Is(err, ErrBoxHostSilent)
 	unsettled := errors.Is(err, ErrStoreSilent)
 	switch {

@@ -153,7 +153,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		unread = errors.New(loss.Cause.Why())
 	)
 	if loss.Cause.LeavesBox() {
-		boxed, _, err := c.boxResult(ctx, run, BoxReadCollect)
+		boxed, _, err := c.boxResult(ctx, run, BoxReadCollect, true)
 		// ONE VERDICT ON A READ THAT FAILED, at one reading of the clock, and
 		// the hand-back below acts on that verdict rather than judging the
 		// failure again ([collectVerdict]).
