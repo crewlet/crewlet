@@ -1437,8 +1437,9 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	settled, err := c.settleAddresses(ctx, req, box, !reused)
 	if err != nil {
 		// NO JOB CONTINUES IN THIS BOX, a kept one too: left for the next launch,
-		// it would fail that one the same way.
-		opening.unfit, opening.fault = true, true
+		// it would fail that one the same way. NOT WHERE NOBODY ANSWERED, which says
+		// nothing of the box: it holds the turn's work, and the next launch looks again.
+		opening.unfit, opening.fault = dropped.changed() || !unasked(ctx, err), true
 		opening.fail(ctx, err)
 		return LaunchResult{}, err
 	}
