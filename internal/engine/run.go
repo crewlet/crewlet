@@ -2171,7 +2171,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		if booted {
 			return
 		}
-		err = lostDuring(backends.Queue, err)
+		err = refusedDuring(ctx, backends.Queue, lostDuring(backends.Queue, err))
 		// A boot that is cancelled was stopped by what runs the node, so nobody is to wait
 		// for it. Said here: the caller has no engine yet to say it to.
 		if ctx.Err() != nil && e.away != nil {

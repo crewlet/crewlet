@@ -12,6 +12,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 )
@@ -79,5 +80,30 @@ func TestABootThatLosesItsBrokerConnectionSaysWhy(t *testing.T) {
 	if !errors.Is(err, nats.ErrConnectionClosed) {
 		t.Errorf("the boot error %q no longer carries the failing step's own "+
 			"error (nats: connection closed)", err)
+	}
+}
+
+// A START THAT ANOTHER MEMBER'S BROKER KEEPS FROM ENDING NAMES THAT MEMBER: the step it stopped at
+// only knows of a stream without a leader. One that failed for anything else, or beside members that
+// all write their lists, says what it said.
+//
+// Mutation: name nobody, or name one for whatever a start failed at.
+func TestAStartNamesTheMemberThatRefusesIt(t *testing.T) {
+	t.Parallel()
+	lapsed := &jsprovision.NoLeader{Group: "runs", Err: context.DeadlineExceeded}
+	for name, tc := range map[string]struct {
+		unlisted []string
+		err      error
+		says     string
+	}{
+		"one refuses":                       {[]string{"node-b"}, lapsed, "while \"node-b\" no longer writes its list of streams"},
+		"two do":                            {[]string{"node-b", "node-c"}, lapsed, "while \"node-b\" and \"node-c\" no longer write their lists of streams"},
+		"nobody does":                       {nil, lapsed, ""},
+		"one does, and it isn't what fails": {[]string{"node-b"}, errStoreDown, ""},
+	} {
+		got := refusedDuring(t.Context(), &comparedQueue{unlisted: tc.unlisted}, tc.err)
+		if !errors.Is(got, tc.err) || (tc.says == "") != (got == tc.err) || !strings.Contains(got.Error(), tc.says) { //nolint:errorlint // Whether it is the same one.
+			t.Errorf("%s: %v, want %v and %q", name, got, tc.err, tc.says)
+		}
 	}
 }

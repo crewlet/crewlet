@@ -254,7 +254,7 @@ func (b *Backends) Close(ctx context.Context) {
 // connection reads as closed, its owner's close included, with no handler
 // coming ([jetstream.Queue.LostDuring]).
 func (b *Backends) abandon(ctx context.Context, err error) error {
-	err = lostDuring(b.Queue, err)
+	err = refusedDuring(ctx, b.Queue, lostDuring(b.Queue, err))
 	b.Close(ctx)
 	return err
 }
