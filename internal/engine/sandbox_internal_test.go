@@ -747,6 +747,7 @@ type chargeRig struct {
 	fleet       *memory.Fleet
 	coordinator *sandbox.Coordinator
 	completion  types.ExecutorFinished
+	now         time.Time
 }
 
 // chargeAgent is the seat the rig's run belongs to, and the id its counter is
@@ -771,7 +772,7 @@ func (m *movedSeat) Resume(context.Context, sandbox.ResumeRequest) error {
 	if m.fails > 0 {
 		m.fails--
 		return fmt.Errorf("%w: the seat moved between the publish and the receive",
-			sandbox.ErrResumeUnavailable)
+			sandbox.ErrResumeElsewhere)
 	}
 	return nil
 }
@@ -791,13 +792,18 @@ func newChargeRig(t *testing.T, tokens, orgCap, seatCap int, resume sandbox.Resu
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
+	rig := &chargeRig{fleet: fleet, now: time.Now().UTC()}
+	clock := func() time.Time { return rig.now }
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
-		Fleet:    sandboxtest.Fleet(nil),
+		Fleet:    sandboxtest.Fleet(clock),
+		Now:      clock,
 		Pushes:   noPushes{},
 		Answers:  testAnswers(),
 		Audience: noAudience{},
 		Queue:    discardQueue{}, Pending: store, Manager: manager, Resume: resume,
 		Account: accountant(fleet, dayCap(orgCap), dayCap(seatCap)),
+		// Never fires: each case delivers its own retries.
+		After: func(time.Duration, func()) func() bool { return func() bool { return true } },
 	})
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)
@@ -828,17 +834,19 @@ func newChargeRig(t *testing.T, tokens, orgCap, seatCap int, resume sandbox.Resu
 		t.Fatalf("Get = %v, %v", found, err)
 	}
 
-	return &chargeRig{
-		fleet: fleet, coordinator: coordinator,
-		completion: types.ExecutorFinished{
-			TurnID: "t1", LaunchID: run.LaunchID, AgentHandle: "swe", Agent: chargeAgent,
-			RoleName: "SWE", SandboxID: box.ID(), Harness: "claude-code",
-		},
+	rig.coordinator = coordinator
+	rig.completion = types.ExecutorFinished{
+		TurnID: "t1", LaunchID: run.LaunchID, AgentHandle: "swe", Agent: chargeAgent,
+		RoleName: "SWE", SandboxID: box.ID(), Harness: "claude-code",
 	}
+	return rig
 }
 
+// deliver hands the coordinator the run's completion once more, past whatever
+// wait its last failed resume left.
 func (r *chargeRig) deliver(t *testing.T) error {
 	t.Helper()
+	r.now = r.now.Add(time.Hour)
 	return r.coordinator.OnCompleted(t.Context(), r.completion, events.New(r.completion, events.TraceContext{}))
 }
 

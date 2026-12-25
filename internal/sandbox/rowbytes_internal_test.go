@@ -1059,7 +1059,8 @@ func worstRow(t *testing.T) PendingRun {
 		// Seen over beside the failures, one of which marks it ([Release.SeenOver]).
 		CollectFailingSince: worstAt, CollectFailingOn: worstWindow(), SeenOver: true,
 		ResumeFailures: math.MaxInt, ResumeFailingSince: worstAt, ResumeFailingOn: worstWindow(),
-		Collected: true, CollectedAt: worstAt, TookAnswer: true,
+		ResumeBackoffs: math.MaxInt,
+		Collected:      true, CollectedAt: worstAt, TookAnswer: true,
 		// THE WIDEST WINDOW A RELEASE COUNTS ONTO THE RECORD, a day's: a
 		// release writes none that is no window (BudgetWindow.Valid), and of
 		// the three periods a day spells the widest pair, written as itself.

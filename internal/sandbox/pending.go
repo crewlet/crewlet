@@ -188,6 +188,11 @@ type Release struct {
 	// a resume held on a condition included, which is a wait.
 	ResumeFailedAt time.Time
 
+	// ResumeBackedOff is whether the job's resume failed and its next attempt
+	// waits ([Coordinator.backOffResume]): counted onto
+	// [LaunchRecord.ResumeBackoffs], a failure ResumeFailedAt leaves out included.
+	ResumeBackedOff bool
+
 	// Clock is the incarnation of the process whose clock read CollectFailedAt
 	// and ResumeFailedAt, which the record names beside the run of failures it
 	// times ([LaunchRecord.CollectFailingOn], [RowWindow]).
@@ -1909,9 +1914,9 @@ type PendingRun struct {
 	// [PendingRun.JobPasses], which answers none.
 	Passes *RunPasses `json:"passes,omitempty"`
 
-	// HeldFor and HeldUntil hold back the resume of a job whose seat's conditions refused
-	// it (today the token budget). The resume waits until HeldUntil (the refusal lifting
-	// on the clock) or until the condition HeldFor names is signalled
+	// HeldFor and HeldUntil hold back the resume of a job whose seat's token budget
+	// refused it, or whose last attempt failed ([ResumeFailing]). The resume waits until
+	// HeldUntil or until the condition HeldFor names is signalled
 	// ([Coordinator.Readmit]). Written by the release handing the claim back
 	// ([Release.Hold]); cleared by the next release, a relaunch or a lifted hold. THE ROW
 	// STAYS RUNNING, so its seat stays held; the poll announces no completion while held
@@ -4433,6 +4438,13 @@ type LaunchRecord struct {
 	ResumeFailures     int        `json:"resume_failures,omitempty"`
 	ResumeFailingSince time.Time  `json:"resume_failing_since,omitzero"`
 	ResumeFailingOn    *RowWindow `json:"resume_failing_on,omitempty"`
+
+	// ResumeBackoffs is how many failed resumes of this job's turn its next attempt has
+	// waited after, which the next wait doubles by ([Coordinator.backOffResume]). NOT
+	// ResumeFailures, which leaves out a failure of the node's: an outage is waited out
+	// too, though it never ends the run. ON THE JOB'S RECORD, WRITTEN BY THE RELEASE
+	// ([Release.ResumeBackedOff]), so a restart or a seat move goes on with the schedule.
+	ResumeBackoffs int `json:"resume_backoffs,omitempty"`
 
 	// RelaunchRefusedIn is the budget window the last relaunch a resume of this job's turn
 	// tried was refused below its floor in ([Refusal.Window]). The next relaunch reads it to

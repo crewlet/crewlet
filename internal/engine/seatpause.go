@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // A PERSON'S PAUSE, CARRIED OUT BY WHICHEVER NODE HOLDS THE SEAT.
@@ -415,6 +416,7 @@ func (e *Engine) adoptSeatPauses(ctx context.Context, next map[uuid.UUID]coord.S
 	// lifted while it was not listening. A seat still paused is re-checked
 	// and waits again.
 	e.readmitResumes(waitPause)
+	e.readmitResumes(sandbox.ResumeFailing)
 	e.nudgeRouters()
 	log.InfoContext(ctx, "seat_pauses_read", "paused", len(next))
 }
@@ -491,8 +493,12 @@ func (e *Engine) applySeatPause(ctx context.Context, u coord.SeatPauseUpdate) {
 		// which costs one look each, since a seat still paused waits again.
 		if handle, ok := e.seatHandle(u.Seat.String()); ok {
 			e.readmitResumes(waitPause, handle)
+			// SO DOES A RESUME WAITING OUT ITS LAST FAILURE, whose cause the
+			// person may have cleared.
+			e.readmitResumes(sandbox.ResumeFailing, handle)
 		} else {
 			e.readmitResumes(waitPause)
+			e.readmitResumes(sandbox.ResumeFailing)
 		}
 		// AND THE MAIL ABOUT THE WORK A RUN IS ON reaches it now, in order
 		// ([Engine.mailHeld]).
