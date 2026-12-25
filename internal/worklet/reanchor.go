@@ -26,8 +26,17 @@ type GenerationRecord struct{}
 // CASE: `tracker_log_generations.reason` is the one place a later reader learns
 // what happened to the log, and the cases have different consequences. A
 // restored log also names what the operator accepted discarding, so the row
-// says it was decided rather than lost.
+// says it was decided rather than lost, and so is what lands before the record does.
 func generationReason(f statelog.GenerationFacts) string {
+	reason := reasonOf(f)
+	if f.Discards {
+		reason += "; the operator gave up as well whatever else had landed below this record that it makes void"
+	}
+	return reason
+}
+
+// reasonOf is [generationReason] as far as the log had been read.
+func reasonOf(f statelog.GenerationFacts) string {
 	switch f.Case {
 	case statelog.ReanchorRestored:
 		reason := "the broker was restored from an older copy — the log ended " +
@@ -38,11 +47,7 @@ func generationReason(f statelog.GenerationFacts) string {
 				"that these rows did not hold were discarded on the operator's "+
 				"word, the newest being %s", *f.Discarded)
 		}
-		if f.Gone != nil {
-			reason += fmt.Sprintf("; its records from %d to %d were gone from it and in none of "+
-				"these rows, which the operator accepted", f.Gone.From, f.Gone.To)
-		}
-		return reason
+		return reason + goneReason(f)
 	case statelog.ReanchorAbandoned:
 		held := "a generation only an evicted node held"
 		if f.Discarded != nil {
@@ -59,8 +64,30 @@ func generationReason(f statelog.GenerationFacts) string {
 				"is void on the operator's word, the newest being %s", *f.Discarded)
 		}
 		return reason
+	case statelog.ReanchorReplaced:
+		return "the database of the node that re-anchored it had been replaced; its rows went on from where " +
+			"they and the log agree, through the generation that was open, whose rows were others" +
+			lostReason(f) + goneReason(f) + skippedReason(f)
 	}
 	return "the stream was recreated and its sequences restarted" + skippedReason(f)
+}
+
+// goneReason is what a trim took that the rows never read.
+func goneReason(f statelog.GenerationFacts) string {
+	if f.Gone == nil {
+		return ""
+	}
+	return fmt.Sprintf("; its records from %d to %d were gone from it and in none of these rows, which the "+
+		"operator accepted", f.Gone.From, f.Gone.To)
+}
+
+// lostReason is what the rows it was opened over had read, and neither the log nor these hold.
+func lostReason(f statelog.GenerationFacts) string {
+	if len(f.Lost) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; those had read up to %s, which neither the log nor these rows hold, and the operator "+
+		"gave that up", f.Lost)
 }
 
 // skippedReason says whose records it made void in the generations it skipped, where the
@@ -101,7 +128,7 @@ func (GenerationRecord) GenerationDecided(payload []byte) (statelog.Decided, err
 	}
 	var body Generation
 	err = decodePayload(rec.Mutation, &body)
-	return statelog.Decided{From: body.From, GivenUp: body.GivenUp, Gates: body.Gates}, err
+	return statelog.Decided{From: body.From, GivenUp: body.GivenUp, Gates: body.Gates, Rows: body.Rows}, err
 }
 
 // GenerationRecord encodes the reanchor's record for the NEW generation.
@@ -131,6 +158,7 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 		From:                f.Inputs.Through,
 		GivenUp:             f.GivenUp,
 		Gates:               f.Gates,
+		Rows:                f.Rows,
 		ReanchoredBy:        author,
 		Reason:              generationReason(f),
 	})

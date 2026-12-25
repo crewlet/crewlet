@@ -28,6 +28,26 @@ type reanchorRow struct {
 	// takenOver names the gate and generation records at or below the checkpoint it placed
 	// that the rows never consumed, and know what became of by it ([Standings.settled]).
 	takenOver []takenGate
+
+	// held and lacked are [ReanchoredRows.Held] and [ReanchoredRows.Lacked].
+	held   HeldRecord
+	lacked uint64
+
+	// evicted is who stood evicted at its generation record, which rows that read the log again
+	// take as they consume that record ([Followed]); nil where these stood there themselves.
+	evicted []EvictionRow
+
+	// until is the sequence from which it judges nothing any more: the record of the first
+	// restored reanchor after it, which put the checkpoint past all it had to. 0 for none.
+	until uint64
+}
+
+// ends is whether r says nothing of the record at seq any more.
+func (r reanchorRow) ends(seq uint64) bool { return r.until > 0 && seq >= r.until }
+
+// lacks is whether the rows r re-anchored went on without the record at seq for good.
+func (r reanchorRow) lacks(seq uint64) bool {
+	return r.lacked > 0 && seq >= r.lacked && seq < r.openerSeq
 }
 
 // takenGate names one record a reanchor took unread, StoredAt as [encodeInstant] has it.
@@ -43,13 +63,16 @@ type reanchorRows []reanchorRow
 // did. EVERY ROW IS ASKED: a reanchor that left the checkpoint where it was has the same
 // records still to come as the one before it.
 //
+// A RECORD ITS ROWS NEVER TOOK is overtaken too: every node took those rows, so one that reads
+// the log again from below them ([Followed]) drops it as they did.
+//
 // A NODE GATE ([Domain.NodeGate]) IS NEVER OVERTAKEN: that rule is for what was decided from
 // rows the restored log lost, and a gate is decided from none. The node a peer re-anchored
 // past evicts that peer in its own, lower generation, and [Standings] counts it. An
 // abandoned generation still takes its gates along: the operator gave that history up.
 func (rows reanchorRows) voids(gen uint32, seq uint64, nodeGate bool) (Reason, bool) {
 	for _, r := range rows {
-		if gen > r.from && gen < r.opened {
+		if gen > r.from && gen < r.opened && !r.ends(seq) {
 			return ReasonAbandoned, true
 		}
 	}
@@ -57,11 +80,22 @@ func (rows reanchorRows) voids(gen uint32, seq uint64, nodeGate bool) (Reason, b
 		return "", false
 	}
 	for _, r := range rows {
-		if r.staleAfter > 0 && seq > r.staleAfter && gen < r.opened {
+		if r.staleAfter > 0 && seq > r.staleAfter && gen < r.opened && !r.ends(seq) || r.lacks(seq) {
 			return ReasonOvertaken, true
 		}
 	}
 	return "", false
+}
+
+// evictedAt is who stood evicted at the record at seq, stored at the instant, where rows that read
+// the log again take that from the reanchor it is of ([Followed]), and false for any other record.
+func (rows reanchorRows) evictedAt(seq uint64, at time.Time) (evicted []EvictionRow, again bool) {
+	for _, r := range rows {
+		if r.openerSeq == seq && r.evicted != nil && SameRecord(r.openerAt, at) {
+			return r.evicted, true
+		}
+	}
+	return nil, false
 }
 
 // tookOver is whether a reanchor took the record at seq, stored at the instant, unread.
@@ -102,7 +136,7 @@ func EarlierOpeners(ctx context.Context, db ReadEstate, cp Checkpoint) ([]Opener
 	}
 	var out []Opener
 	for _, r := range rows {
-		if r.opened < cp.Opener.Generation && r.openerSeq > cp.At.Seq {
+		if r.opened < cp.Opener.Generation && r.openerSeq > cp.At.Seq && r.until == 0 {
 			out = append(out, r.openerOf())
 		}
 	}
@@ -129,24 +163,35 @@ func LostWith(ctx context.Context, log CheckpointLog, cp Checkpoint, earlier []O
 // readReanchors reads the reanchors the rows on stream stand after.
 func readReanchors(ctx context.Context, tx *sql.Tx, stream string) (reanchorRows, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT generation, from_generation, stale_after, opener_seq, opener_stored_at, taken_over
+		SELECT generation, from_generation, stale_after, opener_seq, opener_stored_at, taken_over,
+		       held, lacked_from, evicted
 		FROM statelog_reanchored WHERE stream = ? ORDER BY generation DESC`, stream)
 	if err != nil {
 		return nil, fmt.Errorf("statelog: read %s's reanchors: %w", stream, err)
 	}
 	defer func() { _ = rows.Close() }()
 	var out reanchorRows
+	var until uint64
 	for rows.Next() {
-		var opened, from, staleAfter, openerSeq, openerAt int64
-		var takenOver string
-		if err := rows.Scan(&opened, &from, &staleAfter, &openerSeq, &openerAt, &takenOver); err != nil {
+		var opened, from, staleAfter, openerSeq, openerAt, lacked int64
+		var takenOver, held, evicted string
+		if err := rows.Scan(&opened, &from, &staleAfter, &openerSeq, &openerAt, &takenOver, &held, &lacked,
+			&evicted); err != nil {
 			return nil, fmt.Errorf("statelog: read %s's reanchors: %w", stream, err)
 		}
 		row := reanchorRow{opened: uint32(opened), from: uint32(from), staleAfter: uint64(staleAfter),
-			openerSeq: uint64(openerSeq), openerAt: decodeInstant(openerAt)}
-		if err := json.Unmarshal([]byte(takenOver), &row.takenOver); err != nil {
-			return nil, fmt.Errorf("statelog: decode the gates %s's reanchor into generation %d took over: %w",
-				stream, opened, err)
+			openerSeq: uint64(openerSeq), openerAt: decodeInstant(openerAt), lacked: uint64(lacked), until: until}
+		for _, column := range []struct {
+			text string
+			into any
+		}{{takenOver, &row.takenOver}, {held, &row.held}, {evicted, &row.evicted}} {
+			if err := json.Unmarshal([]byte(column.text), column.into); err != nil {
+				return nil, fmt.Errorf("statelog: decode what %s's reanchor into generation %d says of its rows: %w",
+					stream, opened, err)
+			}
+		}
+		if row.staleAfter > 0 {
+			until = row.openerSeq
 		}
 		out = append(out, row)
 	}
@@ -158,6 +203,10 @@ func readReanchors(ctx context.Context, tx *sql.Tx, stream string) (reanchorRows
 
 // writeReanchor adds r to the reanchors into a generation up to keeps, in the transaction
 // that places its checkpoint, and removes the ones after ([ReanchorPlan.keeps]).
+//
+// THEY STAY for as long as the rows hold that history, though a restored one puts the
+// checkpoint past all they judged ([reanchorRow.until]): its record says each of them
+// ([ReanchoredRows]), for a node that has to read the log again.
 func (t tables) writeReanchor(ctx context.Context, tx *sql.Tx, r reanchorRow, keeps uint32) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM statelog_reanchored WHERE stream = ? AND generation > ?`,
 		t.stream, int64(keeps)); err != nil {
@@ -173,16 +222,22 @@ func (t tables) writeReanchor(ctx context.Context, tx *sql.Tx, r reanchorRow, ke
 			unread = append(unread, gate)
 		}
 	}
-	takenOver, err := json.Marshal(unread)
-	if err != nil {
-		return fmt.Errorf("statelog: encode the gates %s's reanchor into generation %d takes over: %w", t.stream,
-			r.opened, err)
+	columns := make([]string, 0, 3)
+	for _, value := range []any{unread, r.held, r.evicted} {
+		text, err := json.Marshal(value)
+		if err != nil {
+			return fmt.Errorf("statelog: encode what %s's reanchor into generation %d says of its rows: %w", t.stream,
+				r.opened, err)
+		}
+		columns = append(columns, string(text))
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO statelog_reanchored
-			(stream, generation, from_generation, stale_after, opener_seq, opener_stored_at, taken_over)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`, t.stream, int64(r.opened), int64(r.from), int64(r.staleAfter),
-		int64(r.openerSeq), encodeInstant(r.openerAt), string(takenOver)); err != nil {
+			(stream, generation, from_generation, stale_after, opener_seq, opener_stored_at, taken_over,
+			 held, lacked_from, evicted)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.stream, int64(r.opened), int64(r.from), int64(r.staleAfter),
+		int64(r.openerSeq), encodeInstant(r.openerAt), columns[0], columns[1], int64(r.lacked),
+		columns[2]); err != nil {
 		return fmt.Errorf("statelog: write the reanchor of %s into generation %d: %w", t.stream, r.opened, err)
 	}
 	return nil

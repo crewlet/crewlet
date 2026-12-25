@@ -20,6 +20,7 @@ import (
 // carries and a row here, and a build without the row retains the record.
 var versionedFields = statelog.RecordFields{
 	statelog.GatesField(string(OpGeneration)),
+	statelog.RowsField(string(OpGeneration)),
 }
 
 // OpKind is what a record does.

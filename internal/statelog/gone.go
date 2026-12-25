@@ -48,8 +48,17 @@ type Register struct {
 	// Passing is whether a reanchor of these rows asks. It makes the generations past them
 	// void, so an eviction written in one of those lets it past nobody: the peer would count
 	// again beside this node.
+	//
+	// Over is the open one it goes on over ([Followed]), 0 where that is these rows' own. What
+	// was said up to there stays in force, a readmission of this node too: with it left out, the
+	// evictions this node made since would count for nothing.
 	Passing bool
+	Over    uint32
 }
+
+// PeerGone is [Standings.Gone] of one node, as a reanchor over an open generation asks it
+// ([Register.Over]); nil for a domain with no eviction gate.
+type PeerGone func(ctx context.Context, node string, over uint32, below uint64) (bool, error)
 
 // NodeGate is an eviction or a readmission as [EvictionProbe.Evicts] reads it.
 type NodeGate struct {
@@ -124,7 +133,7 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 		if s.rebuilt {
 			own = 0
 		}
-		if !gates.left(own, math.MaxUint64).standing[s.gates.subject(node)].evicts {
+		if !gates.left(max(own, reg.Over), math.MaxUint64).standing[s.gates.subject(node)].evicts {
 			return false, nil
 		}
 	}

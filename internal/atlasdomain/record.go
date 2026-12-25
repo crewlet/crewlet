@@ -29,6 +29,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Claim.Source.Tool", Path: []string{"mutation", "source", "tool"}},
 	{Name: "Read.Claims.Source.Tool", Path: []string{"mutation", "claims", "source", "tool"}},
 	statelog.GatesField(string(OpGeneration)),
+	statelog.RowsField(string(OpGeneration)),
 }
 
 // OpKind is what a record does.

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A restored reanchor follows the log from its END ([ReanchorRestored]),
@@ -110,43 +112,15 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 		return nil, err
 	}
 	for seq := last; seq >= max(first, 1); seq-- {
-		_, payload, storedAt, ok, readErr := log.At(ctx, seq)
-		if readErr != nil {
-			return nil, fmt.Errorf("statelog: read %s's record at %d: %w", t.stream, seq, readErr)
-		}
-		if !ok {
-			return nil, fmt.Errorf("statelog: whether a record there writes rows cannot be told: %w",
-				&MissingRecord{Stream: t.stream, Seq: seq})
-		}
-		env, decodeErr := d.Envelope(payload)
-		if decodeErr != nil {
-			return nil, fmt.Errorf("statelog: %s's record at %d does not decode, so "+
-				"whether it writes rows cannot be told: %w", t.stream, seq, decodeErr)
+		env, storedAt, err := walked(ctx, d, spec, log, seq, "whether it writes rows")
+		if err != nil {
+			return nil, err
 		}
 		if frameworkRecord(env.Subject.Kind) || d.NodeGate(env) {
 			continue
 		}
-		record := logRecord{opID: env.OpID, seq: seq, storedAt: storedAt}
-		held := false
-		var lostBefore time.Time
-		if err := db.Read(ctx, func(tx *sql.Tx) error {
-			var readErr error
-			if held, readErr = t.appliedRecord(ctx, tx, record, gen); readErr != nil || held {
-				return readErr
-			}
-			if held, readErr = t.retainedRecord(ctx, tx, record, gen); readErr != nil || held {
-				return readErr
-			}
-			// NOT HELD; the watermark, read in the ledger's transaction so
-			// no sweep lands between, says whether that is conclusive. An
-			// id with no instant reads as minted at zero, before every
-			// loss, as the publisher reads it.
-			bound, lost, readErr := t.lostBefore(ctx, tx, env.Subject.Kind)
-			if readErr == nil && lost && mintedAt(env.OpID).Before(bound) {
-				lostBefore = bound.UTC()
-			}
-			return readErr
-		}); err != nil {
+		held, lostBefore, err := t.holdsLogged(ctx, db, env, logRecord{opID: env.OpID, seq: seq, storedAt: storedAt}, gen)
+		if err != nil {
 			return nil, err
 		}
 		if held {
@@ -160,16 +134,72 @@ func UnheldTail(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, l
 	return nil, nil
 }
 
+// walked is the envelope of the record at seq, which a walk that asks what of it reads. One that
+// is gone or doesn't decode is an error, since that can't be told then.
+func walked(ctx context.Context, d Domain, spec StreamSpec, log VerifiedReader, seq uint64, what string) (Envelope,
+	time.Time, error) {
+
+	var read loggedRecord
+	read.subject, read.payload, read.storedAt, read.held, read.err = log.At(ctx, seq)
+	env, err := read.envelope(d, spec, seq, what)
+	return env, read.storedAt, err
+}
+
+// envelope is [walked] for one read already.
+func (r loggedRecord) envelope(d Domain, spec StreamSpec, seq uint64, what string) (Envelope, error) {
+	if r.err != nil {
+		return Envelope{}, fmt.Errorf("statelog: read %s's record at %d: %w", spec.Name, seq, r.err)
+	}
+	if !r.held {
+		return Envelope{}, fmt.Errorf("statelog: %s cannot be told of a record there: %w", what,
+			&MissingRecord{Stream: spec.Name, Seq: seq})
+	}
+	env, err := d.Envelope(r.payload)
+	if err != nil {
+		return Envelope{}, fmt.Errorf("statelog: %s's record at %d does not decode, so %s cannot be told: %w",
+			spec.Name, seq, what, err)
+	}
+	return env, nil
+}
+
+// holdsLogged is whether rows at generation gen applied or retained that very record, by the
+// ledger, and where they didn't, before when the ledger may have lost it.
+func (t tables) holdsLogged(ctx context.Context, db ReadEstate, env Envelope, record logRecord, gen uint32) (held bool,
+	lostBefore time.Time, err error) {
+
+	err = db.Read(ctx, func(tx *sql.Tx) error {
+		lostBefore = time.Time{}
+		var readErr error
+		if held, readErr = t.appliedRecord(ctx, tx, record, gen); readErr != nil || held {
+			return readErr
+		}
+		if held, readErr = t.retainedRecord(ctx, tx, record, gen); readErr != nil || held {
+			return readErr
+		}
+		// NOT HELD; the watermark, read in the ledger's transaction so
+		// no sweep lands between, says whether that is conclusive. An
+		// id with no instant reads as minted at zero, before every
+		// loss, as the publisher reads it.
+		bound, lost, readErr := t.lostBefore(ctx, tx, env.Subject.Kind)
+		if readErr == nil && lost && mintedAt(env.OpID).Before(bound) {
+			lostBefore = bound.UTC()
+		}
+		return readErr
+	})
+	return held, lostBefore, err
+}
+
 // RepeatVoids is which records of a log a reanchor done again makes void: those of a generation
 // strictly between From and Opens ([reanchorRow]) standing past After, up to Last.
 type RepeatVoids struct {
 	From, Opens uint32
 	After, Last uint64
 
-	// Node is the node re-anchoring, Gone whether it goes on without a peer
-	// ([Standings.Gone]), nil where the domain evicts nobody, and Below what that is asked by.
+	// Node is the node re-anchoring, Gone whether it goes on without a peer, and Over and Below
+	// what that is asked by.
 	Node  string
-	Gone  func(ctx context.Context, node string, below uint64) (bool, error)
+	Gone  PeerGone
+	Over  uint32
 	Below uint64
 }
 
@@ -251,17 +281,9 @@ type voidWalk struct {
 // at is the record read at seq where the reanchor makes it void, nil where it doesn't, and
 // whether an evicted node wrote it.
 func (w voidWalk) at(ctx context.Context, seq uint64, read loggedRecord) (rec *TailRecord, gone bool, err error) {
-	if read.err != nil {
-		return nil, false, fmt.Errorf("statelog: read %s's record at %d: %w", w.spec.Name, seq, read.err)
-	}
-	if !read.held {
-		return nil, false, fmt.Errorf("statelog: which generation a record there was written in cannot be told: %w",
-			&MissingRecord{Stream: w.spec.Name, Seq: seq})
-	}
-	env, err := w.d.Envelope(read.payload)
+	env, err := read.envelope(w.d, w.spec, seq, "which generation it was written in")
 	if err != nil {
-		return nil, false, fmt.Errorf("statelog: %s's record at %d does not decode, so which "+
-			"generation it was written in cannot be told: %w", w.spec.Name, seq, err)
+		return nil, false, err
 	}
 	if frameworkRecord(env.Subject.Kind) || env.Gen <= w.v.From || env.Gen >= w.v.Opens {
 		return nil, false, nil
@@ -272,14 +294,18 @@ func (w voidWalk) at(ctx context.Context, seq uint64, read loggedRecord) (rec *T
 	}
 	gone, asked := w.evicted[env.Writer]
 	if !asked && env.Writer != "" && w.v.Gone != nil {
-		if gone, err = w.v.Gone(ctx, env.Writer, w.v.Below); err != nil {
+		if gone, err = w.v.Gone(ctx, env.Writer, w.v.Over, w.v.Below); err != nil {
 			return nil, false, fmt.Errorf("statelog: read whether %s, which wrote %s's record at %d, is evicted: %w",
 				env.Writer, w.spec.Name, seq, err)
 		}
 		w.evicted[env.Writer] = gone
 	}
+	return tailRecordOf(env, seq, read), gone, nil
+}
+
+func tailRecordOf(env Envelope, seq uint64, read loggedRecord) *TailRecord {
 	return &TailRecord{Seq: seq, Kind: env.Kind, Subject: env.Subject.String(), Writer: env.Writer,
-		OpID: env.OpID, StoredAt: read.storedAt.UTC()}, gone, nil
+		OpID: env.OpID, StoredAt: read.storedAt.UTC()}
 }
 
 // SkippedRecords is what a reanchor of a log built again or continued by an evicted node makes void
@@ -302,6 +328,15 @@ type SkippedRecords struct {
 	Through uint64
 }
 
+// count is how many records Records says, as a sentence does.
+func (s SkippedRecords) count() string {
+	least := ""
+	if s.AtLeast {
+		least = "at least "
+	}
+	return least + words.Count(s.Records, "record", "records")
+}
+
 // skippedCounted is how many records past the newest one lost a refusal counts: that something is
 // lost is known by then, and the number says no more than "a lot".
 const skippedCounted = 2000
@@ -314,7 +349,7 @@ const skippedCounted = 2000
 // not the ones it wrote from, so its database was replaced since, and following the log from
 // them loses what every node was told is applied.
 func SkippedBy(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
-	in ReanchorInputs, gone func(ctx context.Context, node string, below uint64) (bool, error)) (SkippedRecords, error) {
+	in ReanchorInputs, gone PeerGone) (SkippedRecords, error) {
 
 	v, skips := in.skips(in.Next())
 	if !skips {
@@ -328,14 +363,13 @@ func SkippedBy(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnc
 		v.Last, v.Below = opened-1, opened
 	}
 	v.Gone = gone
-	return countSkipped(ctx, voidWalk{d: d, spec: spec, enc: enc, v: v, evicted: map[string]bool{}}, log)
+	return countSkipped(ctx, log, v.Last, v.After, voidWalk{d: d, spec: spec, enc: enc, v: v, evicted: map[string]bool{}}.at)
 }
 
 // SkippedMeanwhile is [SkippedBy] for what landed after that count and below this node's record at
 // opened, which opened gen: a node that counts writes on in its generation until it reads that one.
 func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log VerifiedReader,
-	in ReanchorInputs, gen uint32, opened uint64,
-	gone func(ctx context.Context, node string, below uint64) (bool, error)) (SkippedRecords, error) {
+	in ReanchorInputs, gen uint32, opened uint64, gone PeerGone) (SkippedRecords, error) {
 
 	v, skips := in.skips(gen)
 	if !skips {
@@ -346,19 +380,23 @@ func SkippedMeanwhile(ctx context.Context, d Domain, spec StreamSpec, enc Genera
 	if in.Skipped.Through <= v.Last {
 		v.After = max(v.After, in.Skipped.Through)
 	}
-	return countSkipped(ctx, voidWalk{d: d, spec: spec, enc: enc, v: v, evicted: map[string]bool{}}, log)
+	return countSkipped(ctx, log, v.Last, v.After, voidWalk{d: d, spec: spec, enc: enc, v: v, evicted: map[string]bool{}}.at)
 }
 
 // skips is which records a reanchor from these facts into opens makes void with nobody asked, up
 // to the log's end, false for a case that asks for itself or one that skips no generation.
 func (in ReanchorInputs) skips(opens uint32) (RepeatVoids, bool) {
 	which, after, err := in.Case()
-	if err != nil || !in.ClaimsIdentity || which != ReanchorRecreated && which != ReanchorAbandoned {
+	over := which == ReanchorReplaced && in.Followed.Differs()
+	if err != nil || !in.ClaimsIdentity || which != ReanchorRecreated && which != ReanchorAbandoned && !over {
 		return RepeatVoids{}, false // [PermitReanchor] reports Case's refusal
 	}
 	v := RepeatVoids{From: in.Generation, Opens: opens, After: after, Last: in.LastSeq, Node: in.Node}
-	if which == ReanchorRecreated {
+	switch {
+	case which == ReanchorRecreated:
 		v.From = 0 // the rows' own number is of the deleted log
+	case over:
+		v.From, v.Over = in.Followed.Generation, in.over()
 	}
 	if in.FirstSeq > 0 {
 		v.After = max(v.After, in.FirstSeq-1) // what a trim took, a snapshot holds
@@ -366,15 +404,18 @@ func (in ReanchorInputs) skips(opens uint32) (RepeatVoids, bool) {
 	return v, v.Opens > v.From+1
 }
 
-// countSkipped is walk's count over log.
-func countSkipped(ctx context.Context, walk voidWalk, log VerifiedReader) (SkippedRecords, error) {
-	out := SkippedRecords{Through: walk.v.Last}
-	err := walkBack(ctx, log, walk.v.Last, walk.v.After, func(seq uint64, read loggedRecord) (bool, error) {
+// countSkipped counts the records of log from last down to the one past after that lost answers, and
+// apart from them those it says an evicted node wrote.
+func countSkipped(ctx context.Context, log VerifiedReader, last, after uint64,
+	lost func(ctx context.Context, seq uint64, read loggedRecord) (rec *TailRecord, evicted bool, err error)) (SkippedRecords, error) {
+
+	out := SkippedRecords{Through: last}
+	err := walkBack(ctx, log, last, after, func(seq uint64, read loggedRecord) (bool, error) {
 		if out.Newest != nil && out.Newest.Seq-seq > skippedCounted {
 			out.AtLeast = true
 			return true, nil
 		}
-		rec, evicted, err := walk.at(ctx, seq, read)
+		rec, evicted, err := lost(ctx, seq, read)
 		if err != nil {
 			return true, err
 		}

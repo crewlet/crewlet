@@ -73,6 +73,31 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 	return out, nil
 }
 
+// replacedElsewhere names in in.Followed every other log that asks what this one does: a node's
+// database holds all its logs, so an operator decides about them together, before the first is
+// re-anchored without what the replaced one held. Read only where this log asks, until by
+// ([walkUntil]).
+func (e *Engine) replacedElsewhere(ctx context.Context, on *runningLog, in *statelog.ReanchorInputs,
+	by time.Time) error {
+
+	if !in.Followed.Asks() {
+		return nil
+	}
+	for _, other := range e.core.Load().log.running() {
+		if other == on || !other.domain.ClaimsIdentity() {
+			continue
+		}
+		theirs, err := e.reanchorFacts(ctx, other, by)
+		if err != nil {
+			return err
+		}
+		if theirs.Followed.Asks() {
+			in.Followed.Also = append(in.Followed.Also, other.spec.Name)
+		}
+	}
+	return nil
+}
+
 // aheadOf is whether this node stands past peer's rows of a log that claims identity, by
 // peer's row and each log's live stream, created then: peer can then adopt from nobody who
 // isn't. False for a peer with no row. AS PEER WOULD JUDGE THIS NODE ([pastRows.overtakenBy]),
@@ -126,7 +151,7 @@ func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows 
 	for _, peer := range further {
 		candidates = append(candidates, peer.Node)
 	}
-	evicted, err := s.goneOn(ctx, running.domain, running.spec, running.standing(), candidates, true, 0)
+	evicted, err := s.goneOn(ctx, running.domain, running.spec, running.standing(), candidates, true)
 	if err != nil {
 		return nil, err
 	}

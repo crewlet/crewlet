@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"sync"
 	"time"
 
@@ -1336,9 +1337,9 @@ func (r *Runner) passedLocked(p passedGeneration) bool {
 		switch {
 		case p.fleet > r.passed.fleet:
 		case p.fleet == r.passed.fleet && r.passed.writer == "" && p.writer != "":
-			writer := p.writer
+			shown := p
 			p = *r.passed
-			p.writer = writer
+			p.writer, p.seq, p.stored = shown.writer, shown.seq, shown.stored
 		default:
 			return false
 		}
@@ -1385,6 +1386,9 @@ type GenerationHolders struct {
 	// generations past above ([GenerationOpeners]).
 	Runs    func(ctx context.Context, node string) (bool, error)
 	Openers func(ctx context.Context, above uint32) (map[uint32]string, error)
+
+	// Log reads the record a verdict was read off again.
+	Log LogReader
 }
 
 // RecheckPassed re-derives who holds the generation a passed verdict names, given who
@@ -1394,7 +1398,9 @@ type GenerationHolders struct {
 // eviction, which leaves nothing to adopt, then by whether it runs (one that does not
 // left no row to ask by). ONE THAT NO ROW AND NO RECORD STATES ANY MORE falls to the
 // newest generation one does, and goes where none is past the rows: called evicted, it
-// would ask for a reanchor that finds nothing to do. This node's own attempt stays its
+// would ask for a reanchor that finds nothing to do. THE RECORD THE APPLIER STOPPED AT states
+// it as well as the one that opened it, which a restore can have taken alone: lifted, the
+// applier would stop at the same record again. This node's own attempt stays its
 // own while the log holds its record. A lifted verdict leaves the stop it caused
 // ([Runner.StopLifted]).
 func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (changed, lifted bool, err error) {
@@ -1412,6 +1418,20 @@ func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (chan
 		if err != nil {
 			return false, false, fmt.Errorf("statelog: read who opened the generations of %s past %d: %w",
 				r.spec.Name, own, err)
+		}
+		if _, opened := openers[held.fleet]; !opened && held.seq > 0 {
+			shows, err := HoldsRecord(ctx, now.Log, held.seq, held.stored)
+			if err != nil {
+				return false, false, fmt.Errorf("statelog: read again whether %s went on in generation %d: %w",
+					r.spec.Name, held.fleet, err)
+			}
+			if shows {
+				openers = maps.Clone(openers)
+				if openers == nil {
+					openers = map[uint32]string{}
+				}
+				openers[held.fleet] = held.writer
+			}
 		}
 		if writer, opened := openers[held.fleet]; attempt && opened && writer == r.nodeID {
 			return false, false, nil
@@ -2635,7 +2655,7 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 		if passed || (env.Gen > gen && r.domain.ClaimsIdentity()) {
 			// Who holds it decides the remedy the stop names, so ask before
 			// writing the line an operator is sure to read.
-			observed := passedGeneration{fleet: env.Gen, writer: env.Writer}
+			observed := passedGeneration{fleet: env.Gen, writer: env.Writer, seq: m.Seq, stored: m.StoredAt}
 			if env.Gen > gen && r.domain.ClaimsIdentity() {
 				observed.holder = r.holderOf(ctx, env.Writer)
 			}
@@ -2807,6 +2827,16 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 				}
 			}
 
+			if evicted, again := r.reanchors.evictedAt(rec.Position.Seq, rec.StoredAt); again {
+				// ROWS THAT READ THE LOG AGAIN take from its record who stood evicted there: a
+				// restored log lost the gates that say so.
+				if probe, gated := r.domain.(EvictionProbe); gated {
+					if err := probe.SetEvictions(ctx, tx, r.spec.Name, evicted); err != nil {
+						return err
+					}
+					rows += len(evicted)
+				}
+			}
 			consumed = append(consumed, rec)
 			if r.holdsRecord(rec) {
 				held = append(held, r.nameOf(rec))

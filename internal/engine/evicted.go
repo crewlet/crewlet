@@ -26,9 +26,17 @@ import (
 
 // goneOn reports which of nodes this node goes on without on one domain's log
 // ([statelog.Standings.Gone]): what every question about passing a peer, or about the
-// generation or the rows it holds, asks. passing and below are as it takes them.
+// generation or the rows it holds, asks. passing is as it takes it.
 func (s *stateLog) goneOn(ctx context.Context, domain statelog.Domain, spec statelog.StreamSpec,
-	log statelog.StandingLog, nodes []string, passing bool, below uint64) (map[string]bool, error) {
+	log statelog.StandingLog, nodes []string, passing bool) (map[string]bool, error) {
+
+	return s.goneOver(ctx, domain, spec, log, nodes, statelog.Register{Passing: passing}, 0)
+}
+
+// goneOver is [stateLog.goneOn] with what else by says of who asks, and with below as
+// [statelog.Standings.Gone] takes it.
+func (s *stateLog) goneOver(ctx context.Context, domain statelog.Domain, spec statelog.StreamSpec,
+	log statelog.StandingLog, nodes []string, by statelog.Register, below uint64) (map[string]bool, error) {
 
 	out := make(map[string]bool, len(nodes))
 	if len(nodes) == 0 || !domain.ClaimsIdentity() {
@@ -38,9 +46,9 @@ func (s *stateLog) goneOn(ctx context.Context, domain statelog.Domain, spec stat
 	if err != nil {
 		return nil, err
 	}
-	register := statelog.Register{Stands: s.standsOn(domain), Walks: &s.goneWalks, Passing: passing}
+	by.Stands, by.Walks = s.standsOn(domain), &s.goneWalks
 	for _, node := range nodes {
-		if out[node], err = standings.Gone(ctx, node, register, below); err != nil {
+		if out[node], err = standings.Gone(ctx, node, by, below); err != nil {
 			return nil, err
 		}
 	}
@@ -130,9 +138,10 @@ func (s *stateLog) rebuiltOf(ctx context.Context, running *runningLog) (statelog
 }
 
 // gonePeer is [stateLog.goneOn] of one node, as a reanchor asks it ([statelog.ReanchorDeps.PeerGone]).
-func (d *runningLog) gonePeer(s *stateLog) func(context.Context, string, uint64) (bool, error) {
-	return func(ctx context.Context, node string, below uint64) (bool, error) {
-		out, err := s.goneOn(ctx, d.domain, d.spec, d.standing(), []string{node}, true, below)
+func (d *runningLog) gonePeer(s *stateLog) statelog.PeerGone {
+	return func(ctx context.Context, node string, over uint32, below uint64) (bool, error) {
+		out, err := s.goneOver(ctx, d.domain, d.spec, d.standing(), []string{node},
+			statelog.Register{Passing: true, Over: over}, below)
 		return out[node], err
 	}
 }
@@ -173,7 +182,7 @@ func (e *Engine) readersOf(ctx context.Context, running *runningLog) (statelog.L
 		ids[id] = true
 	}
 	delete(ids, c.nodeID)
-	out, err := c.log.goneOn(ctx, running.domain, running.spec, running.standing(), slices.Sorted(maps.Keys(ids)), true, 0)
+	out, err := c.log.goneOn(ctx, running.domain, running.spec, running.standing(), slices.Sorted(maps.Keys(ids)), true)
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +271,7 @@ func (s *stateLog) fleetGenerations(ctx context.Context, rows []coord.NodePositi
 			unread[name] = err
 			continue
 		}
-		evicted, err := s.goneOn(ctx, domain, domain.Stream(), statelog.StandingOf(log, verifier), others, false, 0)
+		evicted, err := s.goneOn(ctx, domain, domain.Stream(), statelog.StandingOf(log, verifier), others, false)
 		if err != nil {
 			unread[name] = err
 			continue
@@ -293,7 +302,7 @@ func floorStands(floor coord.TrimFloor) coord.DomainPosition {
 // passedHolders is what holds the generation a passed verdict on running names, as one
 // beat read the register ([stateLog.fleetGenerations]).
 func (s *stateLog) passedHolders(running *runningLog, newest, given uint32) statelog.GenerationHolders {
-	return statelog.GenerationHolders{Fleet: newest, Evicted: given, Runs: s.runs,
+	return statelog.GenerationHolders{Fleet: newest, Evicted: given, Runs: s.runs, Log: running.log,
 		Openers: func(ctx context.Context, above uint32) (map[uint32]string, error) {
 			enc, err := generationEncoder(running.domain)
 			if err != nil {

@@ -1590,11 +1590,61 @@ func TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord(t *test
 	}
 }
 
+// A REANCHOR THAT OPENS THE NEXT GENERATION OVER THE OPEN ONE NAMES BOTH, and whose rows may
+// still hold what is lost by it. One that goes on in the open generation says neither.
+//
+// Mutations: leave out the holders, or what was lost; name the generation its rows came from in both; leave out
+// why it opened another where nothing was lost.
+func TestAReanchorOverAnOpenGenerationNamesItAndItsHolders(t *testing.T) {
+	t.Parallel()
+	node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 1}}
+	a := ackApp(t, &fakeBackupRegister{}, node)
+	reanchor := func(plan statelog.ReanchorPlan) map[string]any {
+		t.Helper()
+		node.plan = plan
+		req := httptest.NewRequest(http.MethodPost, "/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG"+
+			"&confirm=2023-11-14T22:13:20Z&force=true", nil)
+		req.Header.Set("Authorization", "Bearer secret")
+		rec := httptest.NewRecorder()
+		a.ServeHTTP(rec, req)
+		var body map[string]any
+		if err := json.NewDecoder(rec.Result().Body).Decode(&body); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("the reanchor answered %d (%v)", rec.Code, err)
+		}
+		return body
+	}
+	plan := statelog.ReanchorPlan{Generation: 3, From: 2, Case: statelog.ReanchorReplaced, Opens: true,
+		Holders: []string{"node-b", "node-c"},
+		Lost:    statelog.HeldRecords{{StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Generation: 1, Seq: 40}},
+		Gone:    &statelog.GoneRecords{From: 3, To: 9}}
+	body := reanchor(plan)
+	lost, _ := body["lost"].([]any)
+	if gone, _ := body["gone"].(map[string]any); len(lost) != 1 ||
+		lost[0].(map[string]any)["seq"] != float64(40) || gone["to"] != float64(9) {
+		t.Errorf("it answers %v, want record 40 as lost and 3 to 9 as gone", body)
+	}
+	holders, _ := body["holders"].([]any)
+	if body["over"] != float64(2) || !slices.Equal(holders, []any{"node-b", "node-c"}) {
+		t.Errorf("it answers %v, want generation 2 and both its nodes named", body)
+	}
+	if body["holds_more"] != nil {
+		t.Errorf("it answers %v, where something was lost", body)
+	}
+	if plan.HoldsMore = true; reanchor(plan)["holds_more"] != true {
+		t.Errorf("one that opened it because these rows hold more doesn't say so")
+	}
+	plan = statelog.ReanchorPlan{Generation: 2, Case: statelog.ReanchorReplaced}
+	if body = reanchor(plan); body["over"] != nil || body["holders"] != nil || body["holds_more"] != nil {
+		t.Errorf("one that opens nothing answers %v", body)
+	}
+}
+
 // A STATUS ANSWERS IN ITS TEN SECONDS and says when it didn't count to the end; only a caller
 // that asks for the whole waits for it. A record the node can't open is no blip: the answer
 // names it and what to do, and offers no retry.
 //
-// Mutations: count without a limit; drop `uncounted`; answer the record as an unreadable stream.
+// Mutations: count without a limit; drop `uncounted`; answer the record as an unreadable stream;
+// say that nothing is to be re-anchored where not even the case is known.
 func TestAReanchorStatusSaysWhatItCouldNotCount(t *testing.T) {
 	t.Parallel()
 	node := &fakeStateLog{generations: map[string]uint32{"CREWLET_TRACKER_LOG": 1}}
@@ -1614,6 +1664,9 @@ func TestAReanchorStatusSaysWhatItCouldNotCount(t *testing.T) {
 		node.within <= 0 || node.within >= 10*time.Second {
 		t.Errorf("the status answers %d: %v after counting for %v at most, want it to say so within its ten seconds",
 			code, body, node.within)
+	} else if _, nothing := body["nothing_to_reanchor"]; nothing || body["case"] != nil {
+		t.Errorf("a status that ran out of time before it knew the case answers %v, want neither a case nor that "+
+			"nothing is to be done", body)
 	}
 	node.view.Uncounted = ""
 	if code, _, body := get("&whole=true"); code != http.StatusOK || node.within != 0 || body["uncounted"] != nil {

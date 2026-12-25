@@ -1101,7 +1101,7 @@ func (s *stateLog) start(ctx, provisionCtx context.Context, host domainHost, dom
 		NodeID: s.nodeID,
 		Evicted: func(ctx context.Context, node string) (bool, error) {
 			gone, readErr := s.goneOn(ctx, domain, spec,
-				statelog.StandingOf(appendTo, verifier), []string{node}, false, 0)
+				statelog.StandingOf(appendTo, verifier), []string{node}, false)
 			return gone[node], readErr
 		},
 		// The usage rows the log lost, kept before the first record can replace them.

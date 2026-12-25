@@ -2145,7 +2145,7 @@ func TestAPassedGenerationNamesTheRemedyThatExists(t *testing.T) {
 		}
 		says(t, h.runner.StreamIdentity(), own, []string{"adopts a snapshot"})
 		// A RESTORE THAT TOOK THE RECORD takes the attempt with it. Mutation: keep it.
-		openers, now.Fleet, now.Evicted = nil, 1, 0
+		openers, now.Fleet, now.Evicted, now.Log = nil, 1, 0, newReanchorLog(new([]string))
 		if _, lifted, err := h.runner.RecheckPassed(t.Context(), now); err != nil || !lifted || !h.runner.StopLifted() {
 			t.Fatalf("RecheckPassed once the log lost that record = lifted %v (%v), want it gone", lifted, err)
 		}
@@ -2264,7 +2264,8 @@ func TestARegisterVerdictNothingStatesAnyMoreGoes(t *testing.T) {
 // A STOP OVER A RECORD IS LIFTED WITH ITS VERDICT, where a restore took the record and no
 // row says it: started again, the loop applies what the log holds instead.
 //
-// Mutations: keep a verdict that names a writer; call the stop lifted while one stands.
+// Mutations: keep a verdict that names a writer; call the stop lifted while one stands; lift it
+// while the log holds the record.
 func TestAStopOverAGenerationTheLogNoLongerHoldsIsLifted(t *testing.T) {
 	t.Parallel()
 	h := newApplyHarness(t, probeDomain{})
@@ -2278,8 +2279,14 @@ func TestAStopOverAGenerationTheLogNoLongerHoldsIsLifted(t *testing.T) {
 	if h.runner.StopLifted() {
 		t.Fatal("a stop its verdict still stands over reads as lifted")
 	}
-	_, lifted, err := h.runner.RecheckPassed(t.Context(), statelog.GenerationHolders{Runs: everyNodeRuns,
-		Openers: func(context.Context, uint32) (map[uint32]string, error) { return nil, nil }})
+	holders := statelog.GenerationHolders{Runs: everyNodeRuns, Log: h.fetch,
+		Openers: func(context.Context, uint32) (map[uint32]string, error) { return nil, nil }}
+	// A RESTORE CAN HAVE TAKEN THE ONE THAT OPENED IT ALONE, and the loop would stop there again.
+	if _, lifted, err := h.runner.RecheckPassed(t.Context(), holders); err != nil || lifted {
+		t.Fatalf("RecheckPassed = lifted %v (%v) with the record still on the log, want the verdict kept", lifted, err)
+	}
+	h.fetch.forget(2)
+	_, lifted, err := h.runner.RecheckPassed(t.Context(), holders)
 	if err != nil || !lifted || !h.runner.StopLifted() || h.runner.StreamIdentity() != nil {
 		t.Fatalf("RecheckPassed = lifted %v (%v), stop lifted %v, verdict %v: want both gone", lifted, err,
 			h.runner.StopLifted(), h.runner.StreamIdentity())
@@ -2315,7 +2322,7 @@ func TestAReanchorOfARebuiltLogLooksAgainOnceItsRecordStands(t *testing.T) {
 				openedBy(t, f, 1, tc.before)
 			}
 			deps := f.deps(probeDomain{})
-			deps.PeerGone = func(_ context.Context, node string, _ uint64) (bool, error) { return node == "node-x", nil }
+			deps.PeerGone = func(_ context.Context, node string, _ uint32, _ uint64) (bool, error) { return node == "node-x", nil }
 			if tc.after != "" {
 				deps.Stream = landsAfter{f.log, func() { openedBy(t, f, 1, tc.after) }}
 			}
@@ -2387,10 +2394,10 @@ func TestAReanchorGoesPastAPeerOnlyByAnEvictionThatOutlastsIt(t *testing.T) {
 			in.Position, in.Highest, in.Through = 4, 4, []uint32{0}
 			deps := f.deps(evictingProbe{})
 			deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
-			deps.PeerGone = func(ctx context.Context, node string, below uint64) (bool, error) {
+			deps.PeerGone = func(ctx context.Context, node string, over uint32, below uint64) (bool, error) {
 				//nolint:contextcheck // The rows' read is the fixture's, under the test's context.
 				return standingsOn(t, evictingProbe{}, f.log, f.estate.Reader()).Gone(ctx, node,
-					statelog.Register{Stands: noPeers, Passing: true}, below)
+					statelog.Register{Stands: noPeers, Passing: true, Over: over}, below)
 			}
 			plan, err := statelog.Reanchor(t.Context(), deps, in, confirmed())
 			if c.past {
@@ -2424,10 +2431,10 @@ func TestAReanchorGoesPastAGenerationThatOpenedNothing(t *testing.T) {
 	in.LastSeq, in.Skipped.Through = 4, 4 // counted, and the operator was asked about node-c's
 	deps := f.deps(evictingProbe{})
 	deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
-	deps.PeerGone = func(ctx context.Context, node string, below uint64) (bool, error) {
+	deps.PeerGone = func(ctx context.Context, node string, over uint32, below uint64) (bool, error) {
 		//nolint:contextcheck // The rows' read is the fixture's, under the test's context.
 		return standingsOn(t, evictingProbe{}, f.log, f.estate.Reader()).Gone(ctx, node,
-			statelog.Register{Stands: noPeers, Passing: true}, below)
+			statelog.Register{Stands: noPeers, Passing: true, Over: over}, below)
 	}
 	plan, err := statelog.Reanchor(t.Context(), deps, in, confirmed())
 	if err != nil || plan.Generation != 3 {
@@ -2544,6 +2551,11 @@ func TestAReanchorAsksWhoReadsItsRecord(t *testing.T) {
 			in.Position, in.Highest = 4, 4
 			if tc.on != nil {
 				tc.on(&in)
+			}
+			for seq := uint64(1); in.LastSeq == in.Position-1 && seq <= in.LastSeq; seq++ {
+				op := fmt.Sprintf("op-%d", seq) // a restored log's, which these rows applied
+				f.log.put("probe.object."+op, op, probeBody(t, seq, op))
+				holdRecord(t, f.estate, seq, op)
 			}
 			_, _, before, err := f.log.Span(t.Context())
 			if err != nil {

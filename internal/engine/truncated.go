@@ -117,7 +117,7 @@ func (s *stateLog) truncation(ctx context.Context, running *runningLog,
 	// beats while several hold more.
 	peers := slices.Sorted(maps.Keys(found))
 	// A PEER THE FLEET EVICTED holds rows no disk will read again.
-	evicted, err := s.goneOn(ctx, running.domain, running.spec, running.standing(), peers, false, 0)
+	evicted, err := s.goneOn(ctx, running.domain, running.spec, running.standing(), peers, false)
 	if err != nil {
 		return nil, err
 	}

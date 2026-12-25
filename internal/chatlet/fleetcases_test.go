@@ -378,8 +378,11 @@ func TestAnOpenerThatMissedAReadmissionStopsTheNodeItReadmits(t *testing.T) {
 	w.agrees()
 }
 
-// A NODE'S OWN RECORD CAN MAKE ITS READMISSION VOID, with the generation it was written in,
-// and then it would stand evicted by the gate before that. It's told so before it opens one.
+// A NODE'S OWN RECORD COULD MAKE ITS READMISSION VOID, with the generation it was written in,
+// and then it would stand evicted by the gate before that. It had a part in that generation, so
+// it goes on there and opens none. Over records that don't say their rows, it's told so before.
+//
+// Mutation: go on only where the node wrote.
 func TestAReadmissionItsOwnReanchorMakesVoidKeepsANodeOut(t *testing.T) {
 	t.Parallel()
 	w, a, b, c := fleetOf(t)
@@ -389,6 +392,25 @@ func TestAReadmissionItsOwnReanchorMakesVoidKeepsANodeOut(t *testing.T) {
 	a.takes("b", true)
 	w.say("  a is gone for good")
 	c.takes("a", false)
+	b.sync()
+	b.goesOn(false)
+	if at := b.stands(); at.gen != 1 {
+		w.fails("b stands in generation %d, want the one it was readmitted in", at.gen)
+	}
+	b.runs()
+	w.agrees()
+}
+
+func TestAReadmissionAnOlderRecordsReanchorMakesVoidKeepsANodeOut(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	w.deleted()
+	c.takes("b", false)
+	a.goesOn(false)
+	a.takes("b", true)
+	w.say("  a is gone for good")
+	c.takes("a", false)
+	w.recordsSayNoRows()
 	b.sync()
 	b.staysOut(false, "c evicted this node", "crewlet retention readmit b")
 	c.goesOn(false)
@@ -1640,7 +1662,7 @@ func TestAnEvictionIsOfThePeerAsTheRegisterHadIt(t *testing.T) {
 	ctx, named := t.Context(), w.register["b"]
 	gone := func(want bool, what string) {
 		t.Helper()
-		out, err := a.goneOn(ctx, true, 0, "b")
+		out, err := a.goneOn(ctx, true, "b")
 		if err != nil || out["b"] != want {
 			w.fails("a goes past b %v (%v) where %s, want %v", out["b"], err, what, want)
 		}
@@ -1707,7 +1729,7 @@ func TestACarriedEvictionLetsNobodyPastAPeerThatWentOn(t *testing.T) {
 	created, _ := w.log.CreatedAt(t.Context())
 	w.register["b"] = fleetStands{created: created, gen: 2, seq: 1, stored: created}
 	for _, want := range []bool{false, true} {
-		if out, err := d.goneOn(t.Context(), true, 0, "b"); err != nil || out["b"] != want {
+		if out, err := d.goneOn(t.Context(), true, "b"); err != nil || out["b"] != want {
 			w.fails("d goes past b %v (%v), want %v", out["b"], err, want)
 		}
 		d.takes("b", false)

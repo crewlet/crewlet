@@ -319,7 +319,7 @@ func openedMeanwhile(ctx context.Context, d ReanchorDeps, spec StreamSpec, in Re
 			continue
 		}
 		if d.PeerGone != nil {
-			out, err := d.PeerGone(ctx, rec.writer, below)
+			out, err := d.PeerGone(ctx, rec.writer, in.over(), below)
 			if err != nil {
 				return nil, fmt.Errorf("statelog: read whether %s, which opened generation %d of %s, is "+
 					"gone: %w", rec.writer, rec.gen, spec.Name, err)
@@ -396,6 +396,9 @@ type Decided struct {
 
 	// Gates is what it says of the node gates on the log.
 	Gates DecidedGates
+
+	// Rows is every reanchor those rows stand after, its own first; nil where it doesn't say.
+	Rows []ReanchoredRows
 }
 
 // DecidedGates is what a reanchor decided about who is evicted: one field of each domain's
@@ -519,6 +522,10 @@ func WentThrough(ctx context.Context, db ReadEstate, d Domain, spec StreamSpec, 
 		return nil, err
 	}
 	through := []uint32{0}
+	readAgain, err := t.readAgain(ctx, db, upTo)
+	if err != nil {
+		return nil, err
+	}
 	for gen := upTo; gen > 0; {
 		rec, err := generationAt(ctx, d, spec, enc, log, gen)
 		if err != nil {
@@ -546,8 +553,46 @@ func WentThrough(ctx context.Context, db ReadEstate, d Domain, spec StreamSpec, 
 		}
 		gen = below
 	}
+	for _, opener := range readAgain {
+		held, err := HoldsRecord(ctx, log, opener.Seq, opener.StoredAt)
+		if err != nil {
+			return nil, err
+		}
+		if held && !slices.Contains(through, opener.Generation) {
+			through = append(through, opener.Generation)
+		}
+	}
 	slices.Sort(through)
 	return through, nil
+}
+
+// readAgain is the generations below upTo that the rows stand after a reanchor into and whose
+// record they consumed at a later one: a node whose database was replaced reads the whole history
+// in the generation it goes on into ([Followed]), and went through each of its reanchors all the
+// same.
+func (t tables) readAgain(ctx context.Context, db ReadEstate, upTo uint32) ([]Opener, error) {
+	var out []Opener
+	err := db.Read(ctx, func(tx *sql.Tx) error {
+		out = nil
+		rows, err := readReanchors(ctx, tx, t.stream)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if r.opened >= upTo || r.openerSeq == 0 {
+				continue
+			}
+			read, err := t.consumedRecord(ctx, tx, upTo, r.openerSeq, r.openerAt)
+			if err != nil {
+				return err
+			}
+			if read {
+				out = append(out, r.openerOf())
+			}
+		}
+		return nil
+	})
+	return out, err
 }
 
 // SaidThrough is gen where the record that opened it says its rows went through generation

@@ -32,7 +32,7 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 	if err != nil {
 		return says, false, unreadStanding(err, d, spec.Name)
 	}
-	if plan.Case == ReanchorRecreated {
+	if plan.Case == ReanchorRecreated || plan.Opens {
 		// FORCED OVER A LOG NOBODY CAN PUT IN ORDER, only what its record leaves counts: no
 		// node at the new generation is left to readmit this one.
 		self := gates.standing[g.subject(d.NodeID)]
@@ -43,8 +43,12 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 			_, evicts := gates.unplaced[d.NodeID]
 			return says, false, in.lostBeginning(d.NodeID, evicts)
 		}
+		if plan.Opens {
+			says = in.Followed.gatesOf(gates)
+		} else {
+			says.Evicted, err = d.carries(ctx, gates)
+		}
 		says.Back = !gates.whole
-		says.Evicted, err = d.carries(ctx, gates)
 	} else {
 		says, err = d.stood(ctx, gates, in, plan)
 		// ALONE PAST A LOG NOBODY CAN PUT IN ORDER, as on one built again: a restore can take
@@ -227,25 +231,38 @@ func stillStands(ctx context.Context, d ReanchorDeps, spec StreamSpec, plan Rean
 			"%d, so every node drops that record, and readmitted since. Nothing else is committed; re-run the "+
 			"reanchor, which opens the next one", spec.Name, plan.Generation, opened)
 	}
-	upTo := slices.IndexFunc(gates.events, func(e gateEvent) bool { return e.seq > opened })
-	if upTo < 0 {
-		upTo = len(gates.events)
-	}
+	return gates.evictedAt(opened), gates.takenBelow(plan.Cursor), nil
+}
+
+// evictedAt is who stands evicted once the record at seq is read, as rows hold them.
+func (f foldedGates) evictedAt(seq uint64) []EvictionRow {
 	var evicted []EvictionRow
-	for _, word := range gates.replay(gates.events[:upTo], false).standing {
+	for _, word := range f.replay(f.through(seq), false).standing {
 		if word.evicts {
 			evicted = append(evicted, EvictionRow{NodeID: word.node, At: word.at, By: word.by,
-				From: uint64(Position{Stream: g.stream, Generation: word.gen, Seq: word.seq}.Packed())})
-		}
-	}
-	var takenOver []takenGate
-	for _, e := range gates.events[:upTo] {
-		if e.seq <= plan.Cursor {
-			takenOver = append(takenOver, takenGate{Seq: e.seq, StoredAt: encodeInstant(e.at)})
+				From: uint64(Position{Stream: f.reader.stream, Generation: word.gen, Seq: word.seq}.Packed())})
 		}
 	}
 	slices.SortFunc(evicted, func(a, b EvictionRow) int { return strings.Compare(a.NodeID, b.NodeID) })
-	return evicted, takenOver, nil
+	return evicted
+}
+
+// takenBelow names every gate and generation record up to seq.
+func (f foldedGates) takenBelow(seq uint64) []takenGate {
+	var taken []takenGate
+	for _, e := range f.through(seq) {
+		taken = append(taken, takenGate{Seq: e.seq, StoredAt: encodeInstant(e.at)})
+	}
+	return taken
+}
+
+// through is the events up to seq.
+func (f foldedGates) through(seq uint64) []gateEvent {
+	upTo := slices.IndexFunc(f.events, func(e gateEvent) bool { return e.seq > seq })
+	if upTo < 0 {
+		upTo = len(f.events)
+	}
+	return f.events[:upTo]
 }
 
 // opens is node's record opening gen among events, false where there is none.

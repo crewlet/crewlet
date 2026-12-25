@@ -529,7 +529,7 @@ func voidedLog(t *testing.T, f *reanchorFixture, after ...uint32) {
 // this node's opener; take this node's own ordinary record for one.
 func TestARepeatedReanchorNamesTheNewestRecordItsRowMakesVoid(t *testing.T) {
 	t.Parallel()
-	evicted := func(_ context.Context, node string, _ uint64) (bool, error) { return node == "node-x", nil }
+	evicted := func(_ context.Context, node string, _ uint32, _ uint64) (bool, error) { return node == "node-x", nil }
 	for name, tc := range map[string]struct {
 		write func(*testing.T, *reanchorFixture)
 		opens uint32
@@ -577,7 +577,7 @@ func TestARepeatedReanchorNamesTheNewestRecordItsRowMakesVoid(t *testing.T) {
 	unread := errors.New("no answer")
 	if _, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true}, f.log,
 		statelog.RepeatVoids{From: 1, Opens: 3, Last: 1, Node: "node-a",
-			Gone: func(context.Context, string, uint64) (bool, error) { return false, unread }}); !errors.Is(err, unread) {
+			Gone: func(context.Context, string, uint32, uint64) (bool, error) { return false, unread }}); !errors.Is(err, unread) {
 		t.Errorf("with the evictions unread = %v, want that said", err)
 	}
 }

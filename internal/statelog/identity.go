@@ -357,6 +357,12 @@ type passedGeneration struct {
 	writer string
 	holder passedHolder
 
+	// seq and stored name the record that showed it, zero where none did. While the log holds
+	// that one it says who wrote in the generation, whether or not a restore took the record
+	// that opened it ([Runner.RecheckPassed]).
+	seq    uint64
+	stored time.Time
+
 	// waits is why this node's last ask for a snapshot brings none until somebody
 	// acts, and empty while one can still come ([Runner.SnapshotAsked]).
 	waits StopCause

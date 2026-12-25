@@ -126,6 +126,52 @@ func TestTheDaysOneNodeStillHeldOutliveItsAdoption(t *testing.T) {
 	}
 }
 
+// AND THEY OUTLIVE THE DATABASE THEY WERE KEPT FROM: node A re-anchored and kept the six days,
+// and before one of them was back on the log its replicated database was replaced by a copy from
+// before that, which stands on the lost tail again. It re-anchors once more, from the same
+// number, and the days still reach the log.
+//
+// Mutation: forget what is kept for the log where the rows' generation went back.
+func TestTheDaysANodeKeptOutliveItsReplacedDatabase(t *testing.T) {
+	t.Parallel()
+	const lost = 6
+	d := stageRestoredUsage(t, true, false, false)
+	older := keepsRows(t, &d.a)
+	var a *Engine
+	for i, stands := range []string{"node A's own rows", "the older copy"} {
+		if i > 0 {
+			getsRows(t, &d.a, older)
+		}
+		var back *Backends
+		a, back = bootNode(t, &d.a, d.cfg)
+		running := a.core.Load().log.Domain(usageName)
+		waitUntil(t, 20*time.Second, stands+" to stand on another history", func() bool {
+			a.core.Load().log.publishPositions(t.Context())
+			return running.runner.StreamIdentity() != nil
+		})
+		// NOTHING IS PUT BACK YET.
+		a.stopUsage()
+		reanchorWhatItIsAheadOn(t, a)
+		d.holdsSince(t, a)
+		if kept := len(owedDays(t, a.backends.Store)); kept < lost {
+			t.Fatalf("after the re-anchor of %s node A keeps %d days, want the %d of the tail among them", stands, kept, lost)
+		}
+		a.Stop(context.Background())
+		back.Close(context.Background())
+	}
+	a, _ = bootNode(t, &d.a, d.cfg)
+	waitUntil(t, 60*time.Second, "node A to put the days back", func() bool {
+		if p := a.core.Load().log.usagePublisher.Load(); p != nil {
+			p.Nudge()
+		}
+		return len(owedDays(t, a.backends.Store)) == 0
+	})
+	waitApplied(t, a.core.Load().log.Domain(usageName))
+	if held := tailDays(t, a); held != lost {
+		t.Errorf("node A holds %d of the %d days", held, lost)
+	}
+}
+
 // A PEER THAT HELD MORE USAGE DAYS LOSES NONE where a whole broker came back from an older
 // copy: node A re-anchors every log it is ahead on, and node B, whose usage rows go further,
 // adopts A's snapshot for the sake of the others.

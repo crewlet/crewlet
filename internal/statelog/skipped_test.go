@@ -19,7 +19,7 @@ func skippingInputs(f *reanchorFixture) statelog.ReanchorInputs {
 		FirstSeq: 1, LastSeq: f.log.seq, Generation: 1, Abandoned: 2, ClaimsIdentity: true, RegisterReadable: true}
 }
 
-func nodeXIsGone(_ context.Context, node string, _ uint64) (bool, error) {
+func nodeXIsGone(_ context.Context, node string, _ uint32, _ uint64) (bool, error) {
 	return node == "node-x", nil
 }
 

@@ -2,14 +2,18 @@ package engine
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/advisordomain"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -25,40 +29,93 @@ func losesItsRows(t *testing.T, node *config.Bootstrap) {
 	}
 }
 
-// A NODE THAT LOST ITS DATABASE GIVES UP NO RECORD UNASKED once the only other one is gone for
-// good and evicted, though that one stood in the newest generation: this node opened it and
-// goes on in it, or it wrote there and is told what the reanchor would lose.
+// keepsRows is a copy of node's replicated database as it stands, for [getsRows].
+func keepsRows(t *testing.T, node *config.Bootstrap) map[string][]byte {
+	t.Helper()
+	kept := map[string][]byte{}
+	for _, file := range []string{"", "-wal"} {
+		body, err := os.ReadFile(store.ReplicatedPath(node.Store.Path, "") + file)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("copy %s's rows: %v", node.Node.ID, err)
+		}
+		kept[file] = body
+	}
+	return kept
+}
+
+// getsRows replaces node's replicated database with a copy of [keepsRows], or an empty one.
+func getsRows(t *testing.T, node *config.Bootstrap, kept map[string][]byte) {
+	t.Helper()
+	losesItsRows(t, node)
+	for file, body := range kept {
+		if err := os.WriteFile(store.ReplicatedPath(node.Store.Path, "")+file, body, 0o600); err != nil {
+			t.Fatalf("give %s its older rows: %v", node.Node.ID, err)
+		}
+	}
+}
+
+// A NODE WHOSE DATABASE WAS REPLACED GOES ON in the generation that stands open, once the only
+// other node is gone for good and evicted: whichever of them opened it, it has every record the
+// log holds, and it is asked first about those that only the replaced database had.
 //
-// Mutations: abandon the generation an evicted node's row, or its trim floor, stands at,
-// whoever opened it; ask about no record of the generations a reanchor skips.
-func TestANodeThatLostItsDatabaseGivesUpNothingUnasked(t *testing.T) {
+// Mutations: abandon the generation an evicted node's row, or its trim floor, stands at, whoever
+// opened it; open another generation where nothing is lost, or none where something is; ask nothing; ask over rows that lost nothing; name no
+// other log that asks.
+func TestANodeWhoseDatabaseWasReplacedGoesOn(t *testing.T) {
 	t.Parallel()
-	for name, opened := range map[string]bool{"it opened the generation": true, "it only wrote there": false} {
+	const empty, older, before = "an empty database", "a copy from before the lost records", "a copy from before the reanchor"
+	for name, tc := range map[string]struct {
+		opened bool
+		rows   string
+	}{
+		"it opened the generation, " + empty:  {true, empty},
+		"it opened the generation, " + older:  {true, older},
+		"it opened the generation, " + before: {true, before},
+		"it only wrote there, " + empty:       {false, empty},
+		"it only wrote there, " + older:       {false, older},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			d := stageRestoredBroker(t)
+			rows := map[string]map[string][]byte{empty: nil, older: keepsRows(t, &d.b)}
 			loseAlarmsOfA(t, d)
+			rows[before] = keepsRows(t, &d.a)
 			// A OPENS THE GENERATION, AND B TAKES ITS ROWS by the engine's own transfer.
-			_, offered := reanchorsAndOffers(t, &d.a, d.cfg)
+			was, offered := reanchorsAndOffers(t, &d.a, d.cfg)
 			eb := adoptsTheOffer(t, &d.b, d.cfg, offered, 1)
 			waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
+			// A LOG B WROTE NOTHING TO says nowhere that it had a part in the generation there, and rows
+			// past a log's end evict nobody: so B writes on past what A's older rows had read, on both the
+			// logs that lost something. On the advisor's that is the eight alarms and one or two of A's own.
+			raiseAlarmsOn(t, eb, d.b.Node.ID, 16)
+			for i, last := 0, uint64(0); last <= was.Seq; i++ {
+				retitle(t, eb, fmt.Sprintf("op-b-%d", i), "t-1", fmt.Sprintf("edit %d on B", i))
+				var err error
+				if _, last, err = eb.core.Load().log.Domain(worklet.Domain{}.Name()).log.Bounds(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
 			retitle(t, eb, "op-b", "t-1", "on B at generation 1")
 			eb.core.Load().log.publishPositions(t.Context())
 			stopNode(eb, eb.backends)
 
 			left, gone := &d.a, d.b.Node.ID
-			if !opened {
+			if !tc.opened {
 				left, gone = &d.b, d.a.Node.ID
 			}
-			losesItsRows(t, left)
+			getsRows(t, left, rows[tc.rows])
 			e, _ := bootNode(t, left, d.cfg)
 			running := e.core.Load().log.Domain(worklet.Domain{}.Name())
-			waitUntil(t, 20*time.Second, "the empty node to stop at the reanchor", func() bool {
-				return running.runner.StreamIdentity() != nil || running.runner.Stopped() != nil
+			waitUntil(t, 20*time.Second, "the replaced rows to stop at the reanchor", func() bool {
+				return tc.rows != before && running.runner.Stopped() != nil || tc.rows == before && knowsItWasPassed(t, e, gone)
 			})
-			if res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: gone,
-				OpID: statelog.NewOpID(time.Now(), "lost-for-good"), By: gateOperator, Force: true}); err != nil || !res.Complete() {
-				t.Fatalf("evict %s: %v (%+v)", gone, err, res)
+			res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: gone,
+				OpID: statelog.NewOpID(time.Now(), "lost-for-good"), By: gateOperator, Force: true})
+			if err != nil || !res.Complete() {
+				t.Fatalf("evict %s: %v; not on every log: %s", gone, err, refusedOn(t, e, res))
 			}
 			// THE GONE ONE LEFT ITS ROW AND A TRIM FLOOR, both at the generation it stood in.
 			quietRetention(t, e)
@@ -70,34 +127,136 @@ func TestANodeThatLostItsDatabaseGivesUpNothingUnasked(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !opened {
-				// A STATUS THAT HAS NO TIME TO COUNT SAYS SO, never that nothing is lost.
-				short, err := e.ReanchorStatusWithin(t.Context(), running.spec.Name, time.Nanosecond)
-				if err != nil || short.Uncounted == "" || short.Discards != nil || view.Uncounted != "" {
-					t.Fatalf("in no time the status answers %+v (%v), want it to say that it didn't count", short, err)
-				}
+			// A STATUS THAT HAS NO TIME TO READ THE LOG SAYS SO, never that nothing is to be done.
+			short, err := e.ReanchorStatusWithin(t.Context(), running.spec.Name, time.Nanosecond)
+			if err != nil || short.Uncounted == "" || short.Case != "" || short.Refusal != "" || short.CreatedAt != view.CreatedAt ||
+				view.Uncounted != "" {
+				t.Fatalf("in no time the status answers %+v (%v), want it to say that it read nothing", short, err)
 			}
 			ask := ReanchorRequest{Stream: running.spec.Name, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator}
-			plan, err := e.Reanchor(t.Context(), ask)
-			if !opened {
-				if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), `by "`+left.Node.ID+`"`) ||
-					view.Discards == nil || view.Discards.Writer != left.Node.ID || !strings.Contains(view.Discarding, "discard flag") {
-					t.Fatalf("the reanchor answers %+v, %v and the status %+v, want both to ask about %s's own records",
-						plan, err, view, left.Node.ID)
+			if tc.rows != before {
+				_, err := e.Reanchor(t.Context(), ask)
+				if !errors.Is(err, statelog.ErrReanchorRefused) || toldOrError(err) != view.Lacking {
+					t.Fatalf("the reanchor answers %v and the status asks %q, want both to ask the same", err, view.Lacking)
 				}
-				ask.Discard = true
-				if plan, err = e.Reanchor(t.Context(), ask); err != nil || plan.Generation != 2 || plan.Discarded == nil {
-					t.Fatalf("on the word it answers %+v, %v, want generation 2 and what it gave up", plan, err)
+				for _, want := range []string{"of generation 0", "force flag", gone, "FINAL", advisordomain.Domain{}.Stream().Name} {
+					if !strings.Contains(view.Lacking, want) {
+						t.Errorf("no %q in what it asks: %q", want, view.Lacking)
+					}
 				}
-				mustEvict(t, e, "a write after the reanchor", "op-after", "node-after")
-				return
+				ask.Force = true
+			} else if view.Lacking != "" || view.Splitting != "" {
+				t.Fatalf("it asks %q and refuses with %q over rows that hold all the replaced ones did, after the eviction %+v",
+					view.Lacking, view.Splitting, res.Domains)
 			}
-			if err != nil || plan.Generation != 1 || view.Discards != nil {
-				t.Fatalf("the reanchor answers %+v, %v and the status %+v, want generation 1 with nothing given up", plan, err, view)
+			// WITH SOMETHING LOST, THE NEXT GENERATION, over the one that stands open.
+			goesOnIn := uint32(1)
+			if tc.rows != before {
+				goesOnIn = 2
+			}
+			plan, err := e.Reanchor(t.Context(), ask)
+			if err != nil || plan.Generation != goesOnIn || plan.Opens != (goesOnIn == 2) || plan.Case != statelog.ReanchorReplaced || view.Case != plan.Case ||
+				view.Discards != nil || plan.Then != 0 {
+				t.Fatalf("the reanchor answers %+v, %v and the status %+v, want generation %d with nothing discarded", plan, err, view, goesOnIn)
 			}
 			waitUntil(t, 20*time.Second, "the edit on B to be back", func() bool {
 				return countRows(t, e, `SELECT COUNT(*) FROM tracker_tasks WHERE id = 't-1' AND title = 'on B at generation 1'`) == 1
 			})
+			mustEvict(t, e, "a write after the reanchor", "op-after", "node-after")
+		})
+	}
+}
+
+// refusedOn is each log that res isn't settled on, why, and how far e's rows and that log reach.
+func refusedOn(t *testing.T, e *Engine, res GateResult) string {
+	t.Helper()
+	var out []string
+	for _, on := range res.Domains {
+		if on.done() {
+			continue
+		}
+		running := e.core.Load().log.Domain(on.Domain)
+		first, last, err := running.log.Bounds(t.Context())
+		out = append(out, fmt.Sprintf("%s (%s; its rows at %v, the log from %d to %d, %v): %v", on.Domain, on.Outcome,
+			running.runner.Committed(), first, last, err, on.Err))
+	}
+	return strings.Join(out, "; ")
+}
+
+// knowsItWasPassed is whether e has found that peer's row stands past its own on every log where it
+// does. Each finds it on its own, and until then says only that the log holds other records, on
+// which it can evict nobody.
+func knowsItWasPassed(t *testing.T, e *Engine, peer string) bool {
+	t.Helper()
+	s := e.core.Load().log
+	s.publishPositions(t.Context())
+	row, found, err := e.backends.Fleet.PositionsOf(t.Context(), peer)
+	if err != nil || !found {
+		t.Fatalf("%s has no row (%v)", peer, err)
+	}
+	for _, running := range s.running() {
+		if row.Domains[running.domain.Name()].Generation > running.runner.Committed().Generation &&
+			!errors.Is(running.runner.StreamIdentity(), statelog.ErrGenerationPassed) {
+			return false
+		}
+	}
+	return true
+}
+
+// ONE DATA NODE, NOBODY TO TAKE ROWS FROM, whose broker was restored twice and whose database is
+// then replaced by one from before both: the newest record says both reanchors, so what it wrote
+// between them is back with what it wrote after, evictions too. What a restore took and nothing
+// holds is named, for each of the two, before the force flag goes on without it.
+//
+// Mutations: say the newest reanchor alone; ask about its rows alone; leave out the evictions.
+func TestALoneNodeWhoseDatabaseWasReplacedGoesThroughBothReanchors(t *testing.T) {
+	t.Parallel()
+	for name, empty := range map[string]bool{"an empty database": true, "a copy from before both": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := stageRestoredBroker(t)
+			var kept map[string][]byte
+			if !empty {
+				kept = keepsRows(t, &d.b)
+			}
+			goesOn := func(id, evicts string) string {
+				e, back := bootNode(t, &d.a, d.cfg)
+				findsItsTrackerElsewhere(t, e)
+				reanchorWhatItIsAheadOn(t, e)
+				addsATask(t, e, id, "ENG", "written after a reanchor")
+				mustEvict(t, e, "an eviction after a reanchor", "op-"+evicts, evicts)
+				stopNode(e, back)
+				copied := filepath.Join(brokertest.TempDir(t), "copy")
+				copyStoppedBroker(t, copied, d.a.Stream.StoreDir)
+				return copied
+			}
+			copied := goesOn("t-a", "node-x")
+			keepsATaskAlone(t, &d.a, d.cfg, 1)
+			restoreBroker(t, copied, &d.a)
+			goesOn("t-a-later", "node-y")
+
+			getsRows(t, &d.a, kept)
+			e, _ := bootNode(t, &d.a, d.cfg)
+			stream := findsItsTrackerElsewhere(t, e).spec.Name
+			view, err := e.ReanchorStatus(t.Context(), stream)
+			if err != nil || view.Case != statelog.ReanchorReplaced {
+				t.Fatalf("ReanchorStatus = %+v (%v), want the replaced case", view, err)
+			}
+			ask := ReanchorRequest{Stream: stream, Confirm: statelog.ConfirmationOf(view.CreatedAt), By: reanchorOperator}
+			_, err = e.Reanchor(t.Context(), ask)
+			for _, want := range []string{"of generation 0", "of generation 1", "force flag"} {
+				if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), want) {
+					t.Fatalf("unasked, the reanchor = %v, want it to refuse and say %q", err, want)
+				}
+			}
+			ask.Force = true
+			if plan, err := e.Reanchor(t.Context(), ask); err != nil || plan.Generation != 3 || !plan.Opens {
+				t.Fatalf("the reanchor = %+v (%v), want it to open generation 3 over the second", plan, err)
+			}
+			waitUntil(t, 20*time.Second, "both evictions to be back", func() bool {
+				return countRows(t, e, `SELECT COUNT(DISTINCT node_id) FROM tracker_evictions WHERE node_id IN ('node-x', 'node-y')`) == 2
+			})
+			holdsExactly(t, e, "t-a", "t-a-later")
 			mustEvict(t, e, "a write after the reanchor", "op-after", "node-after")
 		})
 	}

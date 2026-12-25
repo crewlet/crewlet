@@ -112,6 +112,9 @@ func (e *Engine) Reanchor(ctx context.Context, req ReanchorRequest) (statelog.Re
 		if in.Elsewhere, err = e.reanchoredElsewhere(ctx, running); err != nil {
 			return statelog.ReanchorPlan{}, err
 		}
+		if err = e.replacedElsewhere(ctx, running, &in, time.Time{}); err != nil {
+			return statelog.ReanchorPlan{}, err
+		}
 	}
 	plan, err := statelog.Reanchor(ctx, statelog.ReanchorDeps{
 		Domain:   running.domain,
@@ -237,16 +240,36 @@ func (r reanchorStream) CreatedAt(ctx context.Context) (time.Time, error) {
 // read off the log too, since a node that died before its position row opened
 // a generation no row names.
 func (e *Engine) reanchorInputs(ctx context.Context, running *runningLog) (statelog.ReanchorInputs, error) {
-	in, err := e.reanchorFacts(ctx, running)
+	in, err := e.reanchorFacts(ctx, running, time.Time{})
 	if err == nil {
 		err = e.restoredTail(ctx, running, &in)
 	}
 	return in, err
 }
 
-// reanchorFacts is [Engine.reanchorInputs] without what the reanchor would lose, the one part
-// whose time goes with the log's length ([Engine.restoredTail]).
-func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog) (statelog.ReanchorInputs, error) {
+// errTimeUp ends a status whose caller won't wait for a whole walk over the log
+// ([Engine.ReanchorStatusWithin]).
+var errTimeUp = errors.New("engine: the time was up before the log was read")
+
+// walkUntil runs walk, whose time goes with a log's length, until by, zero for as long as it
+// takes: [errTimeUp] where that was too short.
+func walkUntil(ctx context.Context, by time.Time, walk func(context.Context) error) error {
+	if by.IsZero() {
+		return walk(ctx)
+	}
+	reading, cancel := context.WithDeadline(ctx, by)
+	defer cancel()
+	err := walk(reading)
+	if err != nil && reading.Err() != nil && ctx.Err() == nil {
+		return errTimeUp
+	}
+	return err
+}
+
+// reanchorFacts is [Engine.reanchorInputs] without what the reanchor would lose
+// ([Engine.restoredTail]). It walks the log where that may have gone on without these rows, until
+// by ([walkUntil]): on [errTimeUp] the answer holds the log and the rows, and no case is known.
+func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time.Time) (statelog.ReanchorInputs, error) {
 	stream := running.spec.Name
 	stats, err := running.log.Stats(ctx)
 	if err != nil {
@@ -279,6 +302,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog) (statel
 	// after a restart): the one statement surviving the log losing the
 	// checkpoint's record, without which a node every read and write refuses
 	// would have nothing to re-anchor.
+	onLog := !in.Diverged
 	in.Diverged = in.Diverged || running.runner.Diverged()
 	if in.Opener = checkpoint.Opener.Seq; in.Opener > 0 {
 		// THE RECORD THE ROWS STAND ON, by itself, now that the log is judged by the one
@@ -291,6 +315,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog) (statel
 				"this node's rows stand on couldn't be read, and it decides whether they can go on from "+
 				"there", stream)
 		}
+		onLog = !another
 		var with []statelog.Opener
 		earlier, lostErr := statelog.EarlierOpeners(ctx, s.estate().Reader(), checkpoint)
 		if lostErr == nil {
@@ -384,11 +409,74 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog) (statel
 			candidates = append(candidates, writer)
 		}
 	}
-	evicted, err := c.log.goneOn(ctx, running.domain, running.spec, running.standing(), candidates, true, 0)
+	var stamps statelog.Stamps
+	err = walkUntil(ctx, by, func(ctx context.Context) (walkErr error) {
+		stamps, walkErr = c.log.stampsPast(ctx, running, enc, in, past, len(openers) > 0)
+		return walkErr
+	})
+	if errors.Is(err, errTimeUp) {
+		return in, err
+	}
+	if err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "in which generations of %s its records were written "+
+			"couldn't be read, and each such number is used. %s", stream, statelog.WalkRemedy(err, false))
+	}
+	unopened := stamps.Unopened(openers)
+	for _, gen := range unopened {
+		candidates = append(candidates, stamps[gen]...)
+	}
+	evicted, err := c.log.goneOn(ctx, running.domain, running.spec, running.standing(), candidates, true)
 	if err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether the peers ahead "+
 			"of this node on %s are evicted couldn't be read, and an evicted "+
 			"peer's generation is abandoned where a live one's is the fleet's", stream)
+	}
+	for _, gen := range unopened {
+		// ONE THAT A RECORD'S STAMP ALONE SHOWS, a restore having taken the one that opened it,
+		// counts as if who wrote in it had: a node that isn't evicted holds its history.
+		live := slices.IndexFunc(stamps[gen], func(node string) bool { return node != self && !evicted[node] })
+		if live < 0 {
+			in.Abandon(gen)
+			continue
+		}
+		openers[gen] = stamps[gen][live]
+	}
+	gone := func(ctx context.Context, nodes ...string) (map[string]bool, error) {
+		return c.log.goneOn(ctx, running.domain, running.spec, running.standing(), nodes, false)
+	}
+	in.Followed, err = statelog.FollowOf(ctx, running.domain, running.spec, enc, running.standing(),
+		c.log.estate().Reader(), in, statelog.FollowFacts{OnLog: onLog,
+			Wrote: func(gen uint32) bool { return stamps.Of(gen, self) },
+			In: func(gen uint32) []string {
+				seen := slices.Clone(stamps[gen])
+				for _, row := range rows {
+					if at, runs := row.Domains[domain]; runs && at.Generation == gen &&
+						sameStream(at.StreamCreatedAt, in.StreamCreatedAt) {
+						seen = append(seen, row.NodeID)
+					}
+				}
+				return seen
+			},
+			Gone: func(ctx context.Context, node string) (bool, error) {
+				out, goneErr := gone(ctx, node)
+				return out[node], goneErr
+			}})
+	if err == nil && in.Followed != nil {
+		// NOTHING UP TO THERE BECOMES VOID, so an eviction this node wrote once that generation
+		// had readmitted it counts as it does for everybody. What is past it does where these
+		// rows open the next one.
+		evicted, err = c.log.goneOver(ctx, running.domain, running.spec, running.standing(), candidates,
+			in.Followed.Register(), 0)
+	}
+	if err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether this node's rows go on into a generation of "+
+			"%s that stands open already couldn't be read", stream)
+	}
+	if in.Followed != nil {
+		// ONLY WHO STANDS AS FAR AS THAT GENERATION is past these rows: it makes void what a
+		// node left below it holds.
+		past = pastRows{own: in.Followed.Generation - 1, keyed: in.StreamCreatedAt, created: in.StreamCreatedAt}
+		maps.DeleteFunc(openers, func(gen uint32, _ string) bool { return gen < in.Followed.Generation })
 	}
 
 	if readErr == nil {
@@ -493,6 +581,29 @@ func (s *stateLog) weighEvictions(ctx context.Context, running *runningLog, in *
 	return err
 }
 
+// stampsPast is who wrote in the generations of running's log past these rows
+// ([statelog.StampsPast]). READ ONLY WHERE THE LOG MAY HAVE GONE ON WITHOUT THEM, since each record
+// is a read of the broker: another log than the rows', one that lacks what they had read, one that
+// holds a later generation's record, or one the applier stopped at.
+func (s *stateLog) stampsPast(ctx context.Context, running *runningLog, enc statelog.GenerationEncoder,
+	in statelog.ReanchorInputs, past pastRows, opened bool) (statelog.Stamps, error) {
+
+	short := in.Diverged || max(in.Position, in.Opener) > in.LastSeq
+	stopped := errors.Is(running.runner.StreamIdentity(), statelog.ErrGenerationPassed)
+	if !past.rebuilt && !short && !opened && !stopped {
+		return nil, nil
+	}
+	var after uint64
+	if in.FirstSeq > 0 {
+		after = in.FirstSeq - 1
+	}
+	if !past.rebuilt && !short {
+		after = max(after, in.Position)
+	}
+	return statelog.StampsPast(ctx, running.domain, running.spec, enc, s.estate().Reader(), running.standing(),
+		in.Generation, past.after(), after, in.LastSeq)
+}
+
 // passedAt fills in how far the peers that re-anchored the log stand, and with which rows
 // ([statelog.ReanchorInputs.PassedAt]).
 //
@@ -532,26 +643,39 @@ func passedAt(ctx context.Context, in *statelog.ReanchorInputs, rows []coord.Nod
 	return nil
 }
 
-// reanchorInputsWithin is [Engine.reanchorInputs] reading what the reanchor would lose for no
-// longer than within, 0 for as long as it takes, and whether that was too short: in then says
-// what was found by that time, and nothing may be re-anchored on it.
-func (e *Engine) reanchorInputsWithin(ctx context.Context, running *runningLog,
-	within time.Duration) (in statelog.ReanchorInputs, uncounted bool, err error) {
+// uncounted is how much of what a reanchor would do a status knows once its time was up.
+type uncounted int
 
-	if within <= 0 {
-		in, err = e.reanchorInputs(ctx, running)
-		return in, false, err
+const (
+	countedAll  uncounted = iota
+	countedPart           // the case, not all the reanchor would lose
+	countedNone           // not even the case
+)
+
+// reanchorInputsWithin is [Engine.reanchorInputs], with every other log that asks the same,
+// walking the log for no longer than within, 0 for as long as it takes. Where that was too short,
+// in says what was found by that time, and nothing may be re-anchored on it.
+func (e *Engine) reanchorInputsWithin(ctx context.Context, running *runningLog,
+	within time.Duration) (in statelog.ReanchorInputs, left uncounted, err error) {
+
+	var by time.Time
+	if within > 0 {
+		by = time.Now().Add(within)
 	}
-	if in, err = e.reanchorFacts(ctx, running); err != nil {
-		return in, false, err
+	if in, err = e.reanchorFacts(ctx, running, by); errors.Is(err, errTimeUp) {
+		return in, countedNone, nil
 	}
-	reading, cancel := context.WithTimeout(ctx, within)
-	defer cancel()
-	err = e.restoredTail(reading, running, &in)
-	if err != nil && reading.Err() != nil && ctx.Err() == nil {
-		return in, true, nil
+	if err != nil {
+		return in, countedAll, err
 	}
-	return in, false, err
+	err = walkUntil(ctx, by, func(ctx context.Context) error { return e.restoredTail(ctx, running, &in) })
+	if err == nil {
+		err = e.replacedElsewhere(ctx, running, &in, by)
+	}
+	if errors.Is(err, errTimeUp) {
+		return in, countedPart, nil
+	}
+	return in, countedAll, err
 }
 
 // restoredTail fills in what a RESTORED or a REPEATED reanchor of an identity-claiming
@@ -717,7 +841,7 @@ type ReanchorView struct {
 
 	// Uncounted says that the time was up before every record a reanchor could lose was
 	// looked at ([Engine.ReanchorStatusWithin]): without Discarding, whether it loses any is then
-	// unknown. Empty once the count is whole.
+	// unknown, and without a Case and a Refusal nothing is. Empty once the count is whole.
 	Uncounted string
 
 	// Splitting says why a reanchor here would split the fleet, in the
@@ -727,8 +851,8 @@ type ReanchorView struct {
 	Splitting string
 
 	// Lacking says that records of the log are gone which this node's rows never
-	// held, so that a peer's snapshot is what repairs it, in the transition's own
-	// words ([statelog.ReanchorInputs.Lacking]). Empty when none are.
+	// held, so that a peer's snapshot is what repairs it, or the database this node
+	// had before, in the transition's own words ([statelog.ReanchorInputs.Lacking]). Empty when none are.
 	// [ReanchorRequest.Force] goes on without them.
 	Lacking string
 
@@ -753,20 +877,24 @@ func (e *Engine) ReanchorStatus(ctx context.Context, stream string) (ReanchorVie
 	return e.ReanchorStatusWithin(ctx, stream, 0)
 }
 
-// ReanchorStatusWithin is [Engine.ReanchorStatus] for a caller that won't wait for minutes: what a
-// reanchor would lose is counted for no longer than within ([ReanchorView.Uncounted]), 0 for as
-// long as it takes.
+// ReanchorStatusWithin is [Engine.ReanchorStatus] for a caller that won't wait for minutes: the
+// log is walked for no longer than within ([ReanchorView.Uncounted]), 0 for as long as it takes.
 func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within time.Duration) (ReanchorView, error) {
 	running, err := e.runningStream(stream)
 	if err != nil {
 		return ReanchorView{}, err
 	}
-	in, uncounted, err := e.reanchorInputsWithin(ctx, running, within)
+	in, left, err := e.reanchorInputsWithin(ctx, running, within)
 	if err != nil {
 		return ReanchorView{}, fmt.Errorf("engine: read what a reanchor of %s would "+
 			"be decided from: %w", stream, err)
 	}
 	view := ReanchorView{CreatedAt: in.StreamCreatedAt, Generation: in.Generation, OwnCopy: !in.ClaimsIdentity}
+	if left == countedNone {
+		view.Uncounted = fmt.Sprintf("the time was up before %s was read, so what a reanchor would do isn't known. "+
+			"`crewlet retention reanchor -stream %s` reads all of it before it asks for a confirmation", stream, stream)
+		return view, nil
+	}
 	if view.Case, view.Cursor, err = in.Case(); err != nil {
 		view.Refusal = toldOrError(err)
 	}
@@ -776,7 +904,7 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 			view.Discards = in.Skipped.Newest
 		}
 	}
-	if uncounted {
+	if left == countedPart {
 		view.Uncounted = fmt.Sprintf("the time was up before every record of %s was looked at, so what a reanchor "+
 			"would lose isn't known in full. `crewlet retention reanchor -stream %s` counts to the end before it "+
 			"asks for a confirmation", stream, stream)

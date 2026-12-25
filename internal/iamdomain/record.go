@@ -34,6 +34,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Credential.RevokedAt under person",
 		Path: []string{"mutation", "person", "credentials", "revoked_at"}},
 	statelog.GatesField(string(OpGeneration)),
+	statelog.RowsField(string(OpGeneration)),
 }
 
 // OpKind is what a record does.

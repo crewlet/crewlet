@@ -17,7 +17,9 @@ import (
 // beside it, and some that are here for what they reach.
 //
 // MORE BY THE VARIABLE, CREWLET_FLEET_SEEDS=0-500, for a change to these rules. From 1000000 up,
-// a node with an empty database joins.
+// a node with an empty database joins, from 2000000 up a node's database is replaced, and from
+// 3000000 up, where it is too, the broker stops answering while a node re-anchors, a heartbeat
+// stays away and a trim publishes its floor.
 func fleetSeeds(t *testing.T) (seeds []int) {
 	more := os.Getenv("CREWLET_FLEET_SEEDS")
 	if more == "" {
@@ -72,6 +74,30 @@ func TestAFleetAgreesWhoIsEvicted(t *testing.T) {
 	}
 }
 
+// THE HISTORIES THAT ONCE ENDED WITH A NODE NOTHING BROUGHT ON, each by what it held: every run
+// lives them again. The cases beside them build the same by hand.
+func TestAFleetLivesWhatOnceStrandedANode(t *testing.T) {
+	t.Parallel()
+	for name, seed := range map[string]int64{
+		"a restore took the record that opened a generation":                   603466,
+		"two restores took it, and a node stopped at a record of it":           910080,
+		"a node readmitted where it wrote nothing, then its database replaced": 2000073,
+		"a trimmed log, on which replaced rows can evict nobody":               2000249,
+		"the same after a second reanchor":                                     3000117,
+		"the same where the reanchor was forced":                               3000065,
+		"an older copy that holds more than the open generation":               4000239,
+		"a node evicted again by going past the peer that readmitted it":       4000016,
+		"a gate of a node evicted later, read again in the next generation":    3000015,
+		"a room of a node evicted later, read again in the next generation":    3000246,
+		"a node goes past the peer that had evicted it and readmitted it":      3000315,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleetLives(t, seed)
+		})
+	}
+}
+
 // beat is what an up node does by itself: it follows the log and, where it can't, takes the rows of
 // a peer it counts that is up and stands at a later generation, or, below the trim, further on.
 func (n *fleetNode) beat(adopt bool, up map[string]bool) {
@@ -89,7 +115,7 @@ func (n *fleetNode) beat(adopt bool, up map[string]bool) {
 		if !m.up() || theirs.gen <= at.gen && (!trimmed || theirs.gen < at.gen || theirs.seq <= at.seq) {
 			continue
 		}
-		out, err := n.goneOn(n.w.t.Context(), false, 0, m.id)
+		out, err := n.goneOn(n.w.t.Context(), false, m.id)
 		n.w.must(err)
 		if out[m.id] {
 			continue
@@ -115,11 +141,18 @@ func fleetLives(t *testing.T, seed int64) {
 	dies := seed%7 == 1 || seed%7 == 6
 	// ONE IN SIX IS A LOG THAT IS RESTORED, over and over, and never built again: what an
 	// operator meets most.
-	restored := seed%6 == 0
+	// FROM FOUR MILLION UP ONE NODE IS LEFT ALONE FROM THE START but for a visit now and then, and
+	// its log and its database are both replaced, again and again.
+	lone := seed >= 4_000_000
+	restored := seed%6 == 0 || lone && seed%2 == 0
 	restores, trims := restored || seed%4 == 2, seed%4 == 1 && !skews || seed%12 == 6
 	// FROM A MILLION UP A NODE WITH AN EMPTY DATABASE JOINS a log built again: it writes there at
 	// generation 0, before anybody re-anchored it.
-	joins := seed >= 1_000_000
+	joins := seed >= 1_000_000 && seed < 2_000_000
+	// FROM TWO MILLION UP A NODE'S DATABASE IS REPLACED, by a copy of its rows from earlier or an
+	// empty one, now and then: mostly while it is the only one there.
+	replaces, kept := seed >= 2_000_000, map[string]*fleetNode{}
+	faults := seed >= 3_000_000
 	// ONE IN ELEVEN IS RESTORED SOON AFTER IT WAS BUILT AGAIN, by a broker whose clock is behind:
 	// what is written then lies below every name the rows still have of the deleted log.
 	early := seed%11 == 5 && !restored
@@ -131,7 +164,7 @@ func fleetLives(t *testing.T, seed int64) {
 	// One in eleven goes on from there with a node left alone, evicted on the log by a peer that is
 	// gone and yet to read that.
 	lonely := seed%11 == 6
-	bare := seed/7%3 == 1 || lonely
+	bare := seed/7%3 == 1 || lonely || replaces && seed%2 == 0 // [fleetWorld.asBefore] reads rooms
 	writes := func(n *fleetNode, z int) {
 		if bare {
 			n.opensRoom(z)
@@ -159,7 +192,17 @@ func fleetLives(t *testing.T, seed int64) {
 		w.log.first = 6
 		w.say("  the trim removes up to 5")
 	}
-	if lonely {
+	if lone {
+		for _, m := range w.nodes[1:] {
+			if seed%4 < 2 {
+				_, _ = w.nodes[0].gates(m.id, false, w.op())
+			}
+			up[m.id] = false
+			w.say("  %s goes down", m.id)
+		}
+		w.nodes[0].sync()
+	}
+	if lonely && !lone {
 		order := r.Perm(3)
 		left, gone, last := w.nodes[order[0]], w.nodes[order[1]], w.nodes[order[2]]
 		at := len(w.log.recs)
@@ -193,6 +236,7 @@ func fleetLives(t *testing.T, seed int64) {
 				m = by
 			}
 			w.log.before = func() {
+				w.log.answers = 0 // the broker is back for whoever comes between
 				w.say("  meanwhile")
 				_, _ = m.gates(n.id, false, w.op())
 				m.sync()
@@ -218,9 +262,25 @@ func fleetLives(t *testing.T, seed int64) {
 		w.say("%d", i)
 		some := ups()
 		n := some[r.Intn(len(some))]
+		if replaces && r.Intn(4) == 0 {
+			if old, held := kept[n.id]; !held || r.Intn(3) == 0 {
+				kept[n.id] = n.copied()
+				w.say("  a copy of %s's database", n.id)
+			} else if len(some) == 1 || r.Intn(3) == 0 {
+				if r.Intn(3) == 0 {
+					old = nil
+				}
+				n.replaced(old)
+			}
+		}
 		switch k := r.Intn(100); {
 		case k < 22:
 			x := w.nodes[r.Intn(len(w.nodes))]
+			if lone && !up[x.id] && r.Intn(5) > 0 {
+				writes(n, z+1)
+				z++
+				break
+			}
 			if up[x.id] && len(some) > 1 {
 				up[x.id] = false
 				w.say("  %s goes down", x.id)
@@ -259,9 +319,12 @@ func fleetLives(t *testing.T, seed int64) {
 				n.sync()
 			}
 			if n.stands().stopped || restored && n.stuck() {
-				force := r.Intn(4) == 0
+				force := r.Intn(4) == 0 || lone && r.Intn(3) > 0
 				var stays error
 				stops := dies && r.Intn(3) == 0
+				if faults && r.Intn(3) == 0 {
+					w.log.answers = 2 + r.Intn(60)
+				}
 				overtaken(n, nil, func() { stays = n.reanchorsUntil(force, stops) })
 				if errors.Is(stays, errDied) && len(some) > 1 {
 					up[n.id] = false
@@ -338,11 +401,18 @@ func fleetLives(t *testing.T, seed int64) {
 			if low > first {
 				w.log.first = first + 1 + uint64(r.Int63n(int64(low-first)))
 				w.say("  the trim removes up to %d", w.log.first-1)
+				if faults {
+					w.floor = n.stands().floor(created, w.log.first-1)
+				}
 				for _, m := range ups() {
 					if m.keyed(created) && m.stands().gen == n.stands().gen {
 						m.forgets(w.log.first - 1)
 					}
 				}
+			}
+		case faults && k < 96:
+			if w.quiet[n.id] = !w.quiet[n.id]; w.quiet[n.id] {
+				w.say("  %s's heartbeat stays away", n.id)
 			}
 		case skews && k < 98:
 			w.log.skew = time.Duration(r.Intn(7)-3) * time.Minute
@@ -366,6 +436,7 @@ func fleetLives(t *testing.T, seed int64) {
 		}
 	}
 	// EVERYBODY COMES BACK and does what a node does by itself.
+	clear(w.quiet)
 	for _, m := range w.nodes {
 		if !up[m.id] {
 			up[m.id] = true
@@ -387,6 +458,9 @@ func fleetLives(t *testing.T, seed int64) {
 	// left has a way on, and the others take its rows if they do come back.
 	left := w.nodes[seed%int64(len(w.nodes))]
 	w.say("ONLY %s IS LEFT", left.id)
+	if replaces {
+		left.replaced(kept[left.id])
+	}
 	if seed%2 == 0 {
 		for _, m := range w.nodes {
 			if m != left {

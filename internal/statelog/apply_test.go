@@ -262,6 +262,13 @@ func (f *probeFetch) offerStored(seq uint64, storedAt time.Time, env statelog.En
 	f.log[seq] = m
 }
 
+// forget is the log without the record at seq, as a restore from before it leaves it.
+func (f *probeFetch) forget(seq uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.log, seq)
+}
+
 // offerTogether queues a record at each sequence from first on as ONE arrival:
 // a fetch hands over all of them or none, so they share a batch.
 func (f *probeFetch) offerTogether(first uint64, envs ...statelog.Envelope) {

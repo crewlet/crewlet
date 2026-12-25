@@ -24,7 +24,7 @@ subcommand below is served by it.
 | `crewlet retention set-capacity <stream> <bytes> -confirm <bytes>` | Change a log's byte ceiling, up or down, in a fleet-wide maintenance window costing three restarts (a Tier A ceiling is only the value the stream is created with). A raise the broker has no room for is refused **before** the window opens; one refused at the apply is reported as a refusal, not an unknown outcome |
 | `crewlet retention maintenance status\|abandon\|exclude -stream NAME` | Where that window stands, who has not acknowledged, and the two gestures that act on it |
 | `crewlet retention maintenance retire -node ID -confirm ID` | Record that no process will run under a node id again, so no capacity window counts it, nor a session take keeping media apart, while it runs nothing and stores no row; refused while it runs or comes back (live, away, or with a broker the metadata group hears) |
-| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, unless `-force` goes on without them |
+| `crewlet retention reanchor -stream NAME -confirm <created_at> [-force] [-discard]` | Adopt a recreated stream or a broker restored from an older copy: move that log to its next generation (every position below it comparable and safely stale), resuming its applier with no restart. A recreated log is followed from its first surviving record, a restored one from its end; one continuing in a generation only an evicted peer held, from this node's own checkpoint, that generation's records void. Where this node's database was replaced since a generation nobody left holds, it opens none and goes on in that one. A restored log with post-restore records this node's rows lack, or one whose skipped generations hold records of a node that isn't evicted, is refused unless `-discard` accepts they are applied on no node. The usage log is refused where it no longer holds records this node's rows lack, and a log under a replaced database where records are lost for good, unless `-force` goes on without them |
 | `crewlet retention verify --restore -dir DIR` | Restore the newest artefact and open the copy. **Exits non-zero past its cadence** (a cron hook for a lapsed restore test). Talks to no node |
 | `crewlet worklet purge <item> -reason TEXT -confirm <item-key> [-op-id ID]` | Destroy a task and every row it produced, on every data node. No inverse; `admin` credential only, never a seat. Its children move onto its own parent |
 | `crewlet objects migrate -to s3 -target <path> [-final]` | Move the company's files from the fleet's NATS bucket to an S3-compatible bucket through a running data node: a copy pass on a live fleet, then `-final` with every node in maintenance mode, sealing the NATS bucket and moving the fleet's record. See [Moving the files to a bucket](../concepts/object-store.md#moving-the-files-to-a-bucket). Token takes `admin` |
@@ -2647,7 +2647,7 @@ confirmation means *I looked at the thing I am re-anchoring*, which a verb feedi
 stamped into its configuration (`crewlet.created_at`), which a snapshot
 restore keeps.
 
-The four cases are where the log is followed **from**:
+The five cases are where the log is followed **from**:
 
 - **recreated**: the stream is not the one this node's rows are keyed to, so it
   is followed from its first surviving record;
@@ -2675,6 +2675,14 @@ The four cases are where the log is followed **from**:
   refuses unless you pass `-discard`. It does so in the *recreated* case too, and
   counts once more after its own record is on the log. On a long log the count
   can take a minute or more before the command answers;
+- **replaced**: it is the same stream, in a generation that is open already and
+  that no other node left holds, and this node's rows are from before it: its
+  [database was replaced](../guides/retention.md#after-this-nodes-database-was-replaced)
+  by an older copy or an empty one. The verb opens no new generation: it follows
+  the log in the open one, from where the log and the rows still agree. Where the
+  replaced database held records that the log and these rows both lack, it names
+  them and every other log that asks the same, and refuses unless you pass
+  `-force`, which opens the next generation;
 - **repeated**: it is the same stream, restored from a copy older than this
   node's own last reanchor of it, before its rows had read that one's record.
   It is followed from this node's own checkpoint again, as that reanchor had it.
@@ -2685,11 +2693,10 @@ The four cases are where the log is followed **from**:
 A same-stream log that reaches the checkpoint, holding there the record the
 checkpoint names and the record of this node's last reanchor, and continues in
 no abandoned generation, is none of these:
-the verb prints that there is nothing to re-anchor. It says why where these rows
-are [older than this node's own reanchor](../guides/retention.md#after-this-nodes-database-was-replaced).
+the verb prints that there is nothing to re-anchor.
 The answer names the case and the sequence the checkpoint went to, and,
 with `-discard`, the newest record it discarded, and with `-force`, every node
-whose rows it went past. It also counts what evicted nodes wrote in the
+whose rows it went past and every record it went on without. It also counts what evicted nodes wrote in the
 generations it skips.
 
 `-discard` is separate from `-force`: `-force` says the
@@ -2699,7 +2706,8 @@ the same keystroke.
 
 It moves **only the log you name**: that domain's checkpoint goes to the next
 generation on the live stream (after every generation the domain has
-used, an evicted peer's included), every other domain's stays, and
+used, an evicted peer's included; in the *replaced* case to the one that is
+open, unless something is lost), every other domain's stays, and
 the domain's applier resumes with no restart.
 
 For every log that keeps a generation record (tracker, knowledge

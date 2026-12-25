@@ -73,9 +73,10 @@ func TestARestoredReanchorOverRecordsWrittenAfterTheRestoreAsksTheOperator(t *te
 		t.Fatalf("the task is %+v after the reanchor, want A's own %+v — B's edits "+
 			"were the ones discarded", got, d.before)
 	}
+	// WHAT LANDED BEFORE THE RECORD DID is on no such row by name, so it says that this went too.
 	waitUntil(t, 10*time.Second, "the generation record to say what it discarded", func() bool {
 		return countRows(t, e, "SELECT COUNT(*) FROM tracker_log_generations "+
-			"WHERE generation = ? AND reason LIKE ?", plan.Generation, "%discarded%") == 1
+			"WHERE generation = ? AND reason LIKE ?", plan.Generation, "%discarded%whatever else had landed below this record%") == 1
 	})
 	res := mustApply(t, e, "an edit after the reanchor", func() (worklet.WriteResult, error) {
 		title := "after the reanchor"
