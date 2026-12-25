@@ -101,7 +101,7 @@ func (c *Coordinator) SealedAway(ctx context.Context, handle, turn string) error
 // new box would end the turn past the work in the sealed one.
 func (c *Coordinator) sealedUnread(ctx context.Context, req LaunchRequest, base string, err error) keptTake {
 	log.WarnContext(ctx, "sandbox_sealed_unread", "turn_id", req.Turn.TurnID, "sealed_turn", base,
-		"error", err.Error(), "detail", "the launch ends, and a later one tries the sealed box again")
+		"error", err.Error(), "detail", "the turn waits, and the sealed box is tried again later")
 	return keptTake{err: fmt.Errorf("sandbox: restoring the box the conversation's last turn left: %w", err),
 		waits: &keptWait{asks: c.stillAsked(ctx, req), turn: base}}
 }

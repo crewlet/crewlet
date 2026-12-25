@@ -669,7 +669,7 @@ func askedElsewhere(ctx context.Context, coordinator boxesLeft, mover boxMover, 
 	sealed, named, err := coordinator.SealedBoxOf(ctx, asker.handle, base.Turn)
 	if err != nil {
 		log.WarnContext(ctx, "executor_sealed_box_unread", "turn", base.Turn, "error", err.Error(),
-			"detail", "the launch ends, and a later one looks for the box again")
+			"detail", "the turn waits, and the box is asked for later")
 		base.BoxLost, base.HomeUnread = true, &sandbox.HomeUnread{Sealed: true, Err: err}
 		return base
 	}
@@ -718,7 +718,7 @@ func movedRow(ctx context.Context, coordinator boxesLeft, handle, turn string,
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "executor_sealed_box_unread", "turn", turn, "error", err.Error(),
-			"detail", "its keeper sealed it; the launch ends, and a later one looks for it again")
+			"detail", "its keeper sealed it; the turn waits, and the box is asked for later")
 		return executorkeep.BoxArchiveRow{}, "", err
 	case !named || row.Object.Key.String() != moved.object:
 		log.WarnContext(ctx, "executor_sealed_box_unnamed", "turn", turn, "object", moved.object,
