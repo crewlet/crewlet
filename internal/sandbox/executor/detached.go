@@ -1045,6 +1045,7 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 			return sandbox.RunHandle{}, err
 		}
 	}
+	// NOT [shellword.Login]: the job's output is the run's own stream, read whole.
 	pid, err := box.StartBackground(ctx, "sh -lc "+shellword.Quote(". "+shellword.Quote(paths.Launch())),
 		sandbox.ExecOptions{Env: req.Env})
 	if err != nil {

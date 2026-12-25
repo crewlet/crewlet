@@ -1,6 +1,7 @@
 /**
  * Telling a node to restart or to drain (`POST /fleet/restart/{node}`, `POST
- * /fleet/drain/{node}`), and how far each node that takes no work has got.
+ * /fleet/drain/{node}`), or to start an engine that can't run at once, which is a restart
+ * too, and how far each node that takes no work has got.
  *
  * THE ENGINE JUDGES AN ORDER, never this screen: whether another node is away, or the
  * broker needs this one, is asked as the order is given. Where forcing gets past what it
@@ -39,6 +40,7 @@ import {
   drainEnded,
   engineFailure,
   notNow,
+  startsNow,
   type NodeOp,
 } from "~/lib/nodeAway.ts";
 import { engineWords, refusalText } from "~/lib/refusal.ts";
@@ -61,12 +63,18 @@ const MODE_WORDS: Record<(typeof NODE_MODES)[number], { label: string; descripti
 };
 
 /** The mode of a restart that names none. */
-const AS_USUAL = "";
+const UNNAMED = "";
 
-const MODES = [
-  { value: AS_USUAL, label: "As usual" },
+/** What there is to choose from, by what a restart that names none comes back in. */
+const modes = (unnamed: string) => [
+  { value: UNNAMED, label: unnamed },
   ...NODE_MODES.map((mode) => ({ value: mode, ...MODE_WORDS[mode] })),
 ];
+
+const MODES = modes("As usual");
+
+/** Until an engine runs, each start is asked for the mode that the one before it was. */
+const MODES_AGAIN = modes("Same as the last try");
 
 /** What a restart can cost where the fleet can't spare the node (`engine.BrokerNeedsNode`). */
 const UNSPARED =
@@ -140,8 +148,11 @@ async function tell(op: NodeOp, node: string, how: How): Promise<AwayNode> {
   return answer.body as AwayNode;
 }
 
+/** What an order's dialog reads of the node it is given to. */
+type Told = Pick<FleetNode, "id" | "roles" | "in_flight">;
+
 /** What following the order means for the company, for the node it is given to. */
-export function orderWords(op: NodeOp, node: FleetNode, answer: FleetAnswer): string {
+export function orderWords(op: NodeOp, node: Told, answer: FleetAnswer): string {
   const own = answer.away.find((a) => a.node === node.id);
   // IT HAS NO SEAT TO HAND OVER: it runs none, or a drain took them already.
   if (!node.roles.includes("seats") || (own && drainEnded(own))) {
@@ -205,24 +216,64 @@ export function NodeOrders({
 }
 
 /**
+ * Start now, for a node whose engine can't run: whoever has put right what it failed at
+ * needn't wait for the next try. NOTHING WHERE WHAT RUNS THE NODE starts the next one, or
+ * where nothing answers for the node any longer: there is nobody to tell.
+ */
+export function NodeStart({
+  away,
+  answer,
+  onTold,
+}: {
+  away: AwayNode;
+  answer: FleetAnswer;
+  onTold: (says: AwayNode) => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  if (!asking && !startsNow(away)) return null;
+  return (
+    <>
+      <Button variant="secondary" size="small" onClick={() => setAsking(true)}>
+        Start now
+      </Button>
+      {asking && (
+        <NodeOrderDialog
+          op="restart"
+          starts
+          // IT IS DOWN: it runs nothing, and holds nothing to hand over.
+          node={{ id: away.node, roles: [], in_flight: 0 }}
+          answer={answer}
+          onTold={onTold}
+          onClose={() => setAsking(false)}
+        />
+      )}
+    </>
+  );
+}
+
+/**
  * One order, asked before it is given. A node that follows it already is asked again by
  * the same dialog, which is how it is told not to wait any longer.
  */
 export function NodeOrderDialog({
   op,
+  starts = false,
   node,
   answer,
   onTold,
   onClose,
 }: {
   op: NodeOp;
-  node: FleetNode;
+  /** A restart that starts an engine which can't run, where the others end one that does. */
+  starts?: boolean;
+  node: Told;
   answer: FleetAnswer;
   onTold: (says: AwayNode) => void;
   onClose: () => void;
 }) {
+  const verb = starts ? "Start" : VERB[op];
   const toast = useToast();
-  const [how, setHow] = useState<How>({ mode: AS_USUAL, now: false, force: false });
+  const [how, setHow] = useState<How>({ mode: UNNAMED, now: false, force: false });
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<Refused | null>(null);
   const following = answer.away.find((a) => a.node === node.id && a.reason === op);
@@ -285,7 +336,7 @@ export function NodeOrderDialog({
     items.push({
       kind: "choice",
       key: "force",
-      label: `${VERB[op]} it all the same`,
+      label: `${verb} it all the same`,
       description: costOf(op, refused),
       tone: "danger",
       checked: how.force,
@@ -297,7 +348,7 @@ export function NodeOrderDialog({
   return (
     <ConfirmModal
       open
-      title={`${VERB[op]} ${node.id}?`}
+      title={starts ? `Start ${node.id} now?` : `${verb} ${node.id}?`}
       message={following ? awaySentence(following) : orderWords(op, node, answer)}
       moveTo={
         op === "restart" ? (
@@ -306,7 +357,7 @@ export function NodeOrderDialog({
               <Select
                 id={field.id}
                 value={how.mode}
-                options={MODES}
+                options={starts ? MODES_AGAIN : MODES}
                 onChange={(mode) => setHow({ ...how, mode: String(mode) })}
                 disabled={busy}
               />
@@ -315,7 +366,7 @@ export function NodeOrderDialog({
         ) : undefined
       }
       consequences={items}
-      confirmLabel={VERB[op]}
+      confirmLabel={verb}
       confirmVariant={how.force ? "danger" : "primary"}
       submitting={busy}
       busyReason="Waiting for the node to answer."

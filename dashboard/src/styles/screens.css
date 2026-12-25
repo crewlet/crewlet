@@ -2351,6 +2351,22 @@ a.prof-row:hover {
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
 }
+/* The integrations an agent is on at, as a unit's lead reads them: each its
+   mark and its name, wrapping where the editor is narrow. */
+.node-editor-held {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2) var(--spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-sm);
+}
+.node-editor-held > li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-2);
+}
 /* Every tool the company does not use, as one dashed line rather than a box
    each: muted marks, their names and the way to connect them. */
 .node-editor-unused {

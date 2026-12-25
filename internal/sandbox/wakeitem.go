@@ -363,6 +363,23 @@ func (r PendingRun) KeepsWake(id string) bool {
 	})
 }
 
+// keptWakes is the deliveries of the wakes r's record holds and r did not hand back
+// ([PendingRun.KeepsWake]): a wake is named by its delivery's event.
+func (r PendingRun) keptWakes() []uuid.UUID {
+	var out []uuid.UUID
+	for _, n := range r.Steer.Notes {
+		if !n.IsWake() {
+			continue
+		}
+		for _, w := range n.Wake.Wakes {
+			if id, err := uuid.Parse(w.ID); err == nil && w.HandedBack == nil {
+				out = append(out, id)
+			}
+		}
+	}
+	return out
+}
+
 // ReadWake reports whether a step of r, in whichever of its jobs, read the wake named
 // id and r did not hand it back: r answers it, or its ending gives it back.
 func (r PendingRun) ReadWake(id string) bool {

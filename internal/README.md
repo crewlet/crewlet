@@ -146,6 +146,7 @@
 | `hostbox` | The primitives for running somebody else's process on the engine host: one environment allowlist, safe file placement, and journaled shared-login writes, shared by the harness backend, local sandbox and MCP stdio children. |
 | `hostbox/hostboxtest` | The kill matrix every writer of a shared login passes: it SIGKILLs the re-executed writer at each named step of its journaled writes and judges what the kill left. |
 | `shellword` | The one quoting of a value as a word of a POSIX shell, for every command the engine writes for a shell to read. |
+| `shellword/shellwordtest` | TEST-ONLY: the login profiles that print, under which every read of a box's login shell is tested. |
 | `skillname` | The one rewrite of a skill's name as a harness lists it (Grok Build's), for the engine and the note helper alike. |
 | `boxhome` | Whose a record in a harness's directory out of the box's home is, by the directory it names, for the engine and the note helper alike. |
 | `copilottrust` | The folders Copilot's `config.json` trusts at a start, for the engine and the note helper alike. |

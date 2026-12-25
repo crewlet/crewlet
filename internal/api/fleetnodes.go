@@ -61,34 +61,52 @@ func ordersANode(path string) bool {
 
 // serveNodeOrder answers both routes.
 func (a *App) serveNodeOrder(w http.ResponseWriter, r *http.Request, op engine.NodeOp) {
-	node, asked := r.PathValue("node"), r.URL.Query()
-	if !config.ValidNodeID(node) {
-		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeNodeOrderInvalid, httpjson.Detail{
-			"detail": node + " is not a node id",
-			"hint":   "name the node by the id GET /fleet lists it under"})
-		return
-	}
-	if asked.Get("confirm") != node {
-		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeConfirmRequired, httpjson.Detail{
-			"detail": "the node id was not repeated: the node hands back every seat it holds",
-			"hint":   "repeat the node id in ?confirm="})
+	node, order, ok := nodeOrdered(w, r, op)
+	if !ok {
 		return
 	}
 	caller, ok := auth.Caller(w, r)
 	if !ok {
 		return
 	}
-	order := engine.NodeOrder{Op: op, Mode: statelog.MaintenanceMode(asked.Get("mode")),
-		Now: asked.Get("now") == "true", Force: asked.Get("force") == "true", By: iam.ActorFor(caller)}
+	order.By = iam.ActorFor(caller)
 	// WithoutCancel: an order half given is one nobody was told of, and it is bounded
 	// ([engine.NodeOrderWait]).
 	says, err := a.fleetNodes.Order(context.WithoutCancel(r.Context()), node, order)
-	refusal, known := RenderNodeRefusal(err)
+	refusal, _ := RenderNodeRefusal(err)
 	a.auditNodeOrder(r, node, order, err, refusal)
+	answerNodeOrder(w, r, node, order, says, err)
+}
+
+// nodeOrdered is what r orders of which node, less who asks. False is a request that orders
+// nothing, and is answered.
+func nodeOrdered(w http.ResponseWriter, r *http.Request, op engine.NodeOp) (string, engine.NodeOrder, bool) {
+	node, asked := r.PathValue("node"), r.URL.Query()
+	if !config.ValidNodeID(node) {
+		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeNodeOrderInvalid, httpjson.Detail{
+			"detail": node + " is not a node id",
+			"hint":   "name the node by the id GET /fleet lists it under"})
+		return "", engine.NodeOrder{}, false
+	}
+	if asked.Get("confirm") != node {
+		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeConfirmRequired, httpjson.Detail{
+			"detail": "the node id was not repeated: the node hands back every seat it holds",
+			"hint":   "repeat the node id in ?confirm="})
+		return "", engine.NodeOrder{}, false
+	}
+	return node, engine.NodeOrder{Op: op, Mode: statelog.MaintenanceMode(asked.Get("mode")),
+		Now: asked.Get("now") == "true", Force: asked.Get("force") == "true"}, true
+}
+
+// answerNodeOrder answers r with what came of order: what node says of itself, or err.
+func answerNodeOrder(w http.ResponseWriter, r *http.Request, node string, order engine.NodeOrder,
+	says engine.AwayNode, err error) {
+
+	refusal, known := RenderNodeRefusal(err)
 	switch {
 	case err == nil:
 		log.WarnContext(r.Context(), "api_node_ordered", "by", order.By.Name, "operator", order.By.OperatorID,
-			"node", node, "op", op, "mode", order.Mode, "now", order.Now, "force", order.Force)
+			"node", node, "op", order.Op, "mode", order.Mode, "now", order.Now, "force", order.Force)
 		writeJSON(w, http.StatusAccepted, says)
 		return
 	case !known:
@@ -96,7 +114,7 @@ func (a *App) serveNodeOrder(w http.ResponseWriter, r *http.Request, op engine.N
 			Fields: httpjson.Detail{"detail": err.Error(), "hint": "look at how the node is before asking again"}}
 	}
 	log.WarnContext(r.Context(), "api_node_order_refused", "by", order.By.Name, "operator", order.By.OperatorID,
-		"node", node, "op", op, "mode", order.Mode, "now", order.Now, "force", order.Force,
+		"node", node, "op", order.Op, "mode", order.Mode, "now", order.Now, "force", order.Force,
 		"code", refusal.Code, "error", err)
 	refusal.Write(w)
 }
@@ -161,7 +179,7 @@ func RenderNodeRefusal(err error) (FleetRefusal, bool) {
 			"a restart takes a mode the node runs in, and a drain takes none")
 	case errors.Is(err, engine.ErrNodeNotRunning):
 		return refuse(http.StatusNotFound, httpjson.CodeNodeNotRunning, err.Error(),
-			"name a node that runs")
+			"name a node that runs, or ask again once this one is back")
 	case errors.Is(err, engine.ErrNodeStarting):
 		return refuse(http.StatusConflict, httpjson.CodeNodeStarting, err.Error(), "ask again once it has started")
 	case errors.Is(err, engine.ErrNodeRestarting):

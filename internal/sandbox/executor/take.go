@@ -1003,7 +1003,7 @@ func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound, at str
 		return sessionRecord{}, false, fmt.Errorf("executor: writing the script that packs %s's session %s: %w",
 			r.harness.Name(), rec.id, err)
 	}
-	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(". "+shellword.Quote(at)),
+	res, err := box.Exec(ctx, shellword.Login(". "+shellword.Quote(at)),
 		sandbox.ExecOptions{TimeoutSec: sandbox.SessionPackWait.Seconds()})
 	if err != nil {
 		r.dropPack(ctx, box, at)
@@ -1012,7 +1012,8 @@ func (r *Runner) packNow(ctx context.Context, box sandbox.Sandbox, bound, at str
 	}
 	switch res.ExitCode {
 	case 0:
-		rec.unchecked = packUnchecked(res.Stdout)
+		said, _ := shellword.LoginSaid(res.Stdout)
+		rec.unchecked = packUnchecked(said)
 		return rec, true, nil
 	case packNothing:
 		return sessionRecord{}, false, nil
@@ -1079,8 +1080,7 @@ const (
 // could not check of the session, and why: a session it packed all the same.
 const packUncheckedMark = "crewlet-unchecked "
 
-// packUnchecked is that line's words in a pack's stdout, which a login shell's own
-// words may stand before, "" where it checked all it does.
+// packUnchecked is that line's words in what a pack said, "" where it checked all it does.
 func packUnchecked(stdout string) string {
 	for line := range strings.Lines(stdout) {
 		if why, ok := strings.CutPrefix(line, packUncheckedMark); ok {

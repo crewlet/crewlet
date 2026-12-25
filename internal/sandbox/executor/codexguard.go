@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -78,9 +79,14 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 	}
 	// A LOGIN SHELL WITH THE BOX'S BIN DIRECTORY FIRST AND THE RUN'S
 	// ENVIRONMENT, as the run's wrapper starts its codex ([Runner.boxRelease]).
-	res, err := box.Exec(ctx, inLoginShell(codexGuardCommand(req, paths)),
-		sandbox.ExecOptions{Env: req.Env, TimeoutSec: codexGuardLimit.Seconds()})
-	if err == nil && res.ExitCode != 0 {
+	opts := sandbox.ExecOptions{Env: req.Env, TimeoutSec: codexGuardLimit.Seconds()}
+	res, err := box.Exec(ctx, shellword.Login(codexGuardCommand(req, paths)), opts)
+	said, ready := shellword.LoginSaid(res.Stdout)
+	switch {
+	case err != nil:
+	case !ready:
+		err = errors.New(loginShellEnded(ctx, box, paths, res, opts))
+	case res.ExitCode != 0:
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
@@ -91,7 +97,6 @@ func codexGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 		}
 		return codexGuarded{}, fmt.Errorf("executor: asking the box's Codex which configuration it loads for the start directory: %w", err)
 	}
-	said, _ := loginShellSaid(res.Stdout)
 	if strings.TrimSpace(said) == codexGuardNoCodex {
 		return codexGuarded{docLimit: codexProjectDocMaxBytes}, nil
 	}

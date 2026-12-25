@@ -41,6 +41,7 @@ import (
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seataccess"
+	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/toolname/toolnametest"
@@ -260,7 +261,7 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 	provider.(*sandbox.FakeProvider).Made = func(made *sandbox.FakeSandbox) {
 		made.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			if cmd == boxhelper.EnsureCommand(made.Home()) {
-				return sandbox.ExecResult{Stdout: ensureReady(browser.ExpectedChromiumVersion, "expected")}, nil
+				return sandbox.ExecResult{Stdout: shellword.LoginAnswer(ensureReady(browser.ExpectedChromiumVersion, "expected"))}, nil
 			}
 			return sandbox.ExecResult{}, nil
 		}

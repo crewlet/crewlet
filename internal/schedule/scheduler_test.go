@@ -632,7 +632,7 @@ func TestAHandleNamingNoSeatDoesNotBurnTheClaim(t *testing.T) {
 	// still be able to fire, so nothing may be claimed.
 	h := build(t, roleOrg())
 	entry := Entries(h.currentOrg())[0]
-	ghost := dueFire{entry: entry, handle: "ghost", at: tickAt(9, 0, 0), loc: time.UTC, claim: uuid.New()}
+	ghost := dueFire{entry: entry, handle: "ghost", at: tickAt(9, 0, 0), claim: uuid.New()}
 	if h.s.fire(t.Context(), h.currentOrg(), &ghost) != fireNotSent {
 		t.Fatal("fire to an unknown handle reported success")
 	}
@@ -717,44 +717,6 @@ func TestAnUnparseableScheduleDoesNotStopTheOthers(t *testing.T) {
 
 // --- timezone -------------------------------------------------------------
 
-// A FIRE IS NAMED BY ITS MINUTE, whatever clock it came due on, and two minutes one
-// clock reads alike by the first of them: at either end of daylight saving, where it
-// moves by half an hour, and where a zone moved its offset for good. Mutation: name
-// it as the clock reads, or by its own minute alone.
-func TestAFireIsNamedByTheFirstMinuteItsClockReadsAlike(t *testing.T) {
-	t.Parallel()
-	for zone, c := range map[string]struct {
-		day   time.Time
-		twice int // how many minutes of the two days the clock reads for the second time
-	}{
-		"Europe/Berlin":       {time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC), 60},
-		"America/New_York":    {time.Date(2026, time.March, 7, 12, 0, 0, 0, time.UTC), 0},
-		"Australia/Lord_Howe": {time.Date(2026, time.April, 4, 0, 0, 0, 0, time.UTC), 30},
-		"America/Caracas":     {time.Date(2007, time.December, 8, 12, 0, 0, 0, time.UTC), 30},
-		"Europe/Moscow":       {time.Date(2014, time.October, 25, 12, 0, 0, 0, time.UTC), 60},
-		"Pacific/Apia":        {time.Date(2011, time.December, 29, 12, 0, 0, 0, time.UTC), 0},
-		"Asia/Kolkata":        {time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC), 0},
-		"UTC":                 {time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC), 0},
-	} {
-		loc, first, twice := mustZone(t, zone), map[string]string{}, 0
-		for m := range 2 * 24 * 60 {
-			at := c.day.Add(time.Duration(m) * time.Minute)
-			reads := at.In(loc).Format(time.DateTime)
-			if _, before := first[reads]; before {
-				twice++
-			} else {
-				first[reads] = at.Format("20060102T1504Z")
-			}
-			if got := FireLabel(at, loc); got != first[reads] {
-				t.Fatalf("%s: the fire of %v, which reads %s, is named %s, want %s", zone, at, reads, got, first[reads])
-			}
-		}
-		if twice != c.twice {
-			t.Errorf("%s read %d minutes twice, want %d: the case is about them", zone, twice, c.twice)
-		}
-	}
-}
-
 // A CLOCK MOVED WEST GOES ON FIRING: it comes back to hours the old one has read, and
 // none of them is a minute already fired. Mutation: name a fire as its clock reads,
 // and the schedule is silent, without a row, for the hours the clock went back.
@@ -785,7 +747,7 @@ func TestADSTFallbackFiresOnce(t *testing.T) {
 	t.Parallel()
 	// Europe/Amsterdam falls back 2026-10-25 03:00 -> 02:00, so local 02:30
 	// happens at both 00:30 and 01:30 UTC. A `30 2 * * *` schedule fires
-	// ONCE, deduped on the fire label the two share.
+	// ONCE, at the first (internal/cron's package doc).
 	h := build(t, roleOrg(org.Schedule{
 		Name: "nightly", Cron: "30 2 * * *", Task: "x", Timezone: "Europe/Amsterdam",
 	}))
@@ -799,6 +761,110 @@ func TestADSTFallbackFiresOnce(t *testing.T) {
 	}
 	if got := len(h.q.inboxTasks()); got != 1 {
 		t.Fatalf("inbox tasks = %d, want 1", got)
+	}
+}
+
+// AN INTERVAL GOES ON WHILE ITS CLOCK REPEATS AN HOUR, each fire under a name of its
+// own; a time on the clock comes once. Mutation: let every expression fire at the first
+// of two minutes that read alike, and `*/5` stops for as long as the clock went back;
+// name a fire by the first of them, and the second is refused.
+func TestAnIntervalGoesOnWhileItsClockRepeatsAnHour(t *testing.T) {
+	t.Parallel()
+	berlin, howe := time.Date(2026, time.October, 25, 0, 0, 0, 0, time.UTC), time.Date(2026, time.April, 4, 14, 30, 0, 0, time.UTC)
+	for _, c := range []struct {
+		zone, cron string
+		from       time.Time // the first of the minutes the clock reads twice
+		minutes    int       // until it has read them all twice
+		want       int
+	}{
+		{"Europe/Berlin", "*/5 * * * *", berlin, 120, 24},
+		{"Europe/Berlin", "30 * * * *", berlin, 120, 2},
+		{"Europe/Berlin", "30 2 * * *", berlin, 120, 1},
+		{"Europe/Berlin", "30 */2 * * *", berlin, 120, 1},
+		{"Australia/Lord_Howe", "*/5 * * * *", howe, 60, 12},
+		{"Australia/Lord_Howe", "45 * * * *", howe, 60, 2},
+		{"Australia/Lord_Howe", "45 1 * * *", howe, 60, 1},
+	} {
+		sch := hourlyFrom("s", c.cron)
+		sch.Timezone = c.zone
+		h := build(t, roleOrg(sch))
+		h.seed(c.from.Add(-30 * time.Second))
+		for m := range c.minutes {
+			h.tick(c.from.Add(time.Duration(m)*time.Minute + 5*time.Second))
+		}
+		labels := map[string]bool{}
+		for _, row := range h.ledger.rows(t) {
+			labels[row.FireLabel] = true
+		}
+		if got := len(h.q.inboxTasks()); got != c.want || len(labels) != c.want {
+			t.Errorf("%q in %s: sent %d fires under %d labels while the clock repeats, want %d", c.cron, c.zone, got, len(labels), c.want)
+		}
+	}
+}
+
+// A CLOCK CHANGED WHILE THE OLD ONE READS ITS MINUTES AGAIN SENDS NO FIRE TWICE: a time
+// on the clock was not due there again, so only the new clock fires; an interval was,
+// and the new clock's fire of that instant has the same name. The schedule began after
+// the first of the two minutes, which nobody claimed. Mutation: name the second by the
+// first, and the fire goes out on each clock.
+func TestAClockChangedInItsRepeatedHourSendsNoFireTwice(t *testing.T) {
+	t.Parallel()
+	berlin, howe := time.Date(2026, time.October, 25, 1, 0, 0, 0, time.UTC), time.Date(2026, time.April, 4, 15, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		zone, cron string
+		turned     time.Time
+		old        int // how many the old clock sends
+	}{
+		{"Europe/Berlin", "10,40 2,6 * * *", berlin, 0},
+		{"Europe/Berlin", "*/10 * * * *", berlin, 1},
+		{"Australia/Lord_Howe", "40 1,20 * * *", howe, 0},
+		{"Australia/Lord_Howe", "*/10 * * * *", howe, 1},
+	} {
+		in := func(m, s int) time.Time {
+			return c.turned.Add(time.Duration(m)*time.Minute + time.Duration(s)*time.Second)
+		}
+		often := hourlyFrom("s", c.cron)
+		often.Timezone = c.zone
+		moved := often
+		moved.Timezone = "Asia/Kolkata"
+		activated := in(5, 0)
+		h := build(t, roleOrg(often), func(o *Options) { o.Activated = func() time.Time { return activated } })
+		h.seed(in(9, 25))
+		h.tick(in(9, 35))
+		if got := h.tick(in(10, 5)); got != c.old {
+			t.Errorf("%q in %s: sent %d fires at a minute its clock read before, want %d", c.cron, c.zone, got, c.old)
+		}
+		activated = in(9, 42)
+		h.reload(roleOrg(moved))
+		h.tick(in(10, 40))
+		h.tick(in(11, 10))
+		if got, want := h.history(), in(10, 0).Format("1504")+" fired"; got != want || len(h.q.inboxTasks()) != 1 {
+			t.Errorf("%q in %s: sent %d fires and the history holds %q, want %q alone", c.cron, c.zone, len(h.q.inboxTasks()), got, want)
+		}
+	}
+}
+
+// A SCHEDULE MADE BETWEEN TWO MINUTES THAT READ ALIKE STARTS THE DAY AFTER: its one
+// fire of that night was the first. Mutation: let the evaluator report both minutes,
+// and it runs that night.
+func TestAScheduleMadeBetweenTwoMinutesThatReadAlikeStartsTheDayAfter(t *testing.T) {
+	t.Parallel()
+	night := time.Date(2026, time.October, 25, 0, 30, 0, 0, time.UTC) // 02:30, and again an hour later
+	nightly := hourlyFrom("s", "30 2 * * *")
+	nightly.Timezone = "Europe/Berlin"
+	h := build(t, roleOrg(nightly), func(o *Options) {
+		o.Activated = func() time.Time { return night.Add(20 * time.Minute) }
+	})
+	h.seed(night.Add(59*time.Minute + 30*time.Second))
+	h.tick(night.Add(time.Hour + 5*time.Second))
+	if got := h.history(); got != "" {
+		t.Errorf("the history holds %q for the night the schedule was made in, want nothing", got)
+	}
+	next := night.Add(25 * time.Hour)
+	h.seed(next.Add(-30 * time.Second))
+	h.tick(next.Add(5 * time.Second))
+	if got := h.history(); got != "0130 fired" {
+		t.Errorf("the history holds %q, want the night after's fire", got)
 	}
 }
 

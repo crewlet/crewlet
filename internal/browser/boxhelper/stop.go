@@ -26,5 +26,5 @@ func StopScript(home string) string {
 // in the box whose home is home: [StopScript] in a login shell, as ensure
 // runs, so it finds the node that started the supervisor.
 func StopCommand(home string) string {
-	return "sh -lc " + shellword.Quote(StopScript(home))
+	return shellword.Login(StopScript(home))
 }

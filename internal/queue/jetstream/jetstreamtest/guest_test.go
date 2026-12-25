@@ -1,17 +1,20 @@
 package jetstreamtest
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/queue"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 )
 
@@ -116,10 +119,7 @@ func TestANodeWhoseEngineIsDownReachesTheFleetAsAGuest(t *testing.T) {
 	names := []string{c.Configs[0].ServerName, c.Configs[1].ServerName}
 
 	var guests []*js.Coordination
-	for way, cfg := range map[string]js.Config{
-		"a member's": c.Configs[down],
-		"a leaf's":   {ServerName: "leaf", LeafURLs: c.LeafURLs()[:down], Replicas: 3, FleetAuth: fleetAuth()},
-	} {
+	for way, cfg := range waysIn(c, down) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 		guest, err := js.OpenGuest(ctx, cfg)
@@ -160,6 +160,79 @@ func TestANodeWhoseEngineIsDownReachesTheFleetAsAGuest(t *testing.T) {
 	}
 	if _, err = back.PutString(t.Context(), "who", "all three"); err != nil {
 		t.Errorf("the member that is back writes no record: %v", err)
+	}
+}
+
+// waysIn is how the guest of a member that is down reaches the others, and a leaf's.
+func waysIn(c *Cluster, down int) map[string]js.Config {
+	return map[string]js.Config{
+		"a member's": c.Configs[down],
+		"a leaf's": {ServerName: "leaf", LeafURLs: slices.Delete(c.LeafURLs(), down, down+1), Replicas: 3,
+			FleetAuth: fleetAuth()},
+	}
+}
+
+// WHAT A GUEST ANSWERS AS IT GOES ARRIVES. Told to have its node's engine started, what stands in
+// for that one says that it does, and ends with the server its answer goes through.
+//
+// Mutation: withdraw once that server has what was answered.
+func TestWhatAGuestAnswersAsItGoesArrives(t *testing.T) {
+	c := startCluster(t, 3, js.Config{SyncAlways: true}, true)
+	asker := c.Client(t, 0) // Which makes the fleet's streams, and that takes all three.
+	const down = 2
+	c.StopMember(down)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	for way, cfg := range waysIn(c, down) {
+		guest, err := js.OpenGuest(ctx, cfg)
+		if err != nil {
+			t.Fatalf("%s guest: %v", way, err)
+		}
+		defer guest.Close()
+		const subject, there, last = "crewlet.test.asked", "there?", "last"
+		asked, goes := make(chan struct{}), make(chan struct{})
+		withdraw, err := guest.Serve(ctx, subject, queue.ConcurrentAnswers, func(_ context.Context, raw []byte) ([]byte, error) {
+			if string(raw) == last {
+				asked <- struct{}{}
+				<-goes
+			}
+			return bytes.Repeat(raw, 16<<10), nil // Which takes the way to the fleet a moment to carry.
+		})
+		if err != nil {
+			t.Fatalf("%s guest serves nothing: %v", way, err)
+		}
+		// THE OTHERS HEAR OF IT a moment after it serves (Queue.Serve).
+		eventually(t, time.Minute, way+" guest to be heard of", func() bool {
+			replies, err := asker.Ask(ctx, subject, []byte(there), 1)
+			return err == nil && len(replies) == 1
+		})
+		var asking sync.WaitGroup
+		var lost atomic.Int64
+		for range queue.ConcurrentAnswers {
+			asking.Go(func() {
+				within, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				if replies, err := asker.Ask(within, subject, []byte(last), 1); err != nil || len(replies) != 1 {
+					lost.Add(1)
+				}
+			})
+		}
+		for range queue.ConcurrentAnswers {
+			select {
+			case <-asked:
+			case <-ctx.Done():
+				t.Fatalf("%s guest was never asked by them all", way)
+			}
+		}
+		close(goes)
+		if err := withdraw(ctx); err != nil {
+			t.Errorf("%s guest withdraws: %v", way, err)
+		}
+		guest.Close()
+		if asking.Wait(); lost.Load() > 0 {
+			t.Errorf("%d of the %d answers %s guest gave as it went never arrived", lost.Load(),
+				queue.ConcurrentAnswers, way)
+		}
 	}
 }
 

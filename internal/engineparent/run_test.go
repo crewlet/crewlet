@@ -33,6 +33,8 @@ type parent struct {
 	// stderr is a file, not a buffer: Wait would wait for every process that
 	// holds a buffer's pipe, those that outlive the parent included.
 	stderr string
+	// started is the file its engines count themselves in ([startedVar]).
+	started string
 }
 
 // said is what the parent and its engine have written to stderr.
@@ -49,9 +51,10 @@ func started(t *testing.T, argv ...string) *parent {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), within)
 	dir := t.TempDir()
-	p := &parent{t: t, cmd: exec.CommandContext(ctx, argv[0], argv[1:]...), stderr: filepath.Join(dir, "stderr")}
+	p := &parent{t: t, cmd: exec.CommandContext(ctx, argv[0], argv[1:]...), stderr: filepath.Join(dir, "stderr"),
+		started: filepath.Join(dir, "started")}
 	p.cmd.Env = append(os.Environ(), procgrouptest.GORACE+"="+procgrouptest.StandInRaceOptions(),
-		startedVar+"="+filepath.Join(dir, "started"))
+		startedVar+"="+p.started)
 	stderr, err := os.Create(p.stderr)
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +149,15 @@ func (p *parent) endedBy(s syscall.Signal) {
 	p.t.Helper()
 	if end := p.ended(); !end.Signaled() || end.Signal() != s {
 		p.t.Errorf("the parent process ended by %v, want %v; stderr:\n%s", describe(end), s, p.said())
+	}
+}
+
+// startedOnce fails the case if the parent has started another engine than its first. Its own
+// end wouldn't show one: an engine that fails ends as the one before it did.
+func (p *parent) startedOnce() {
+	p.t.Helper()
+	if engines, err := os.ReadFile(p.started); err != nil || len(engines) != 1 {
+		p.t.Errorf("%d engines were started (%v), want one", len(engines), err)
 	}
 }
 
@@ -384,8 +396,8 @@ func TestANodeThatRanIsStartedAgain(t *testing.T) {
 // would have to wait for, and whatever stops the node reads that it had failed. Its caretaker
 // is told that no engine starts now, and takes the same from a parent that dies.
 //
-// Mutation: wait for the next engine first, answer that all is well, or say of every end that
-// the engine starts.
+// Mutation: wait for the next engine first, start it, answer that all is well, or say of every
+// end that the engine starts.
 func TestAStopEndsANodeThatWaits(t *testing.T) {
 	t.Parallel()
 	p := run(t, "fails", "old", "once")
@@ -393,12 +405,38 @@ func TestAStopEndsANodeThatWaits(t *testing.T) {
 	p.signal(syscall.SIGTERM)
 	p.line("let go, and the engine starts: false")
 	p.endedWith(failing)
+	p.startedOnce()
 
 	p = run(t, "fails", "old", "once")
 	p.caretaker("fails,old", "broker 1 is away [v1]", 1)
 	p.signal(syscall.SIGKILL)
 	p.line("let go, and the engine starts: false")
 	p.endedBy(syscall.SIGKILL)
+}
+
+// A NODE THAT IS TOLD TO RESTART WHILE IT WAITS DOESN'T WAIT ANY LONGER: its caretaker says so
+// as it ends, the way an engine does that is to come back. The failures go on being counted,
+// since no engine has run. Told to stop as well, the node stops.
+//
+// Mutation: wait until the next one is due, start a new row, or start one on a node that was
+// told to stop.
+func TestANodeToldToRestartWhileItWaitsDoesAtOnce(t *testing.T) {
+	t.Parallel()
+	var up, below int
+	p := run(t, "fails", "old", "restarts", "once")
+	_, since, _ := p.caretaker("fails,old,restarts", "broker 1 is away [v1]", 1)
+	// Nothing here says that the next is due ([parent.due]).
+	if _, still, _ := p.caretaker("fails,old,restarts", "broker 2 is away [v2]", 2); !still.Equal(since) {
+		t.Errorf("no engine has run since %v, want since the first failure, %v", still, since)
+	}
+	p.line("up %d below %d", &up, &below)
+
+	p = run(t, "fails", "old", "restarts-late", "once")
+	p.caretaker("fails,old,restarts-late", "broker 1 is away [v1]", 1)
+	p.signal(syscall.SIGTERM)
+	p.line("let go, and the engine starts: false")
+	p.endedWith(failing)
+	p.startedOnce()
 }
 
 // A CARETAKER THAT DOESN'T LET GO IS ENDED, and the next engine starts only then: it would

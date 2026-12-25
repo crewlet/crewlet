@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword/shellwordtest"
 )
 
 // A RUN THAT MAKES ITS BOX'S LOGIN PROFILE PRINT COSTS THE CONVERSATION NOTHING, under
@@ -42,7 +43,7 @@ func TestARunThatMakesTheLoginProfilePrintIsContinuedInItsBox(t *testing.T) {
 }
 
 // NO READ OF A BOX TAKES WHAT ITS LOGIN PROFILE PRINTS FOR THE ANSWER: each answers with a
-// profile that prints ([executor.PrintingProfiles]) what it answers with a silent one, and
+// profile that prints ([shellwordtest.PrintingProfiles]) what it answers with a silent one, and
 // the silent one's is a whole answer. The other reads are the internal table's.
 //
 // Mutation, red a row each: read an answer from the output's start.
@@ -98,7 +99,7 @@ func TestNoReadTakesWhatTheLoginProfilePrintsForItsAnswer(t *testing.T) {
 				t.Fatalf("the premise: under a silent profile the answer is %+v", silent)
 			}
 			own := boxFile(t, asked.box, asked.box.Home()+"/.profile")
-			for prints, profile := range executor.PrintingProfiles {
+			for prints, profile := range shellwordtest.PrintingProfiles {
 				plant(t, asked.box, map[string]string{".profile": own + profile})
 				if got := answer(); !reflect.DeepEqual(got, silent) {
 					t.Errorf("a profile printing %s: the answer is %+v, want %+v", prints, got, silent)

@@ -129,8 +129,8 @@ func TestWhatASeatGaveARunOutlivesARestart(t *testing.T) {
 // A MESSAGE ITS RUN HANDS BACK IS PUT TO THE SEAT AGAIN AT ONCE, though the run works
 // on: only the seat's word had made it the run's. The run is not offered it again, and
 // the seat is told it gave the conversation back; the other run may be given it, and
-// what follows then goes there. A message a run came by itself, handed back, waits for
-// that run to leave, as ever.
+// what follows then goes there. A message of the run's own conversation, handed back,
+// waits for that run to leave.
 //
 // Mutation: leave a handed-back gift waiting on its run, offer it to that run again, or
 // route what follows to the run that gave it back, and this goes red.

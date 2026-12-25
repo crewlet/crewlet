@@ -66,7 +66,7 @@ func qwenPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Point
 	if err != nil {
 		return sandbox.BoxPoint{}, err
 	}
-	res, err := box.Exec(ctx, sandbox.BoundedInBox(inLoginShell(script), wait),
+	res, err := box.Exec(ctx, sandbox.BoundedInBox(shellword.Login(script), wait),
 		sandbox.ExecOptions{Env: ask.Env, TimeoutSec: qwenPointWait.Seconds()})
 	if err != nil {
 		return sandbox.BoxPoint{}, fmt.Errorf("executor: asking the box's Qwen Code where it compacts: %w", err)
@@ -75,7 +75,7 @@ func qwenPointWithin(ctx context.Context, box sandbox.Sandbox, ask sandbox.Point
 		return pointMarked(sandbox.PointUnread, fmt.Sprintf("the box's Qwen Code did not say where it compacts: "+
 			"the question exited %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))), nil
 	}
-	said, _ := loginShellSaid(res.Stdout)
+	said, _ := shellword.LoginSaid(res.Stdout)
 	return qwenPointOf(said, ask.Writer), nil
 }
 

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/events/types"
 )
 
@@ -595,9 +597,10 @@ func TestARunsNextJobHandsBackWhatWaitedOnTheLast(t *testing.T) {
 // WHAT WAITS ON A RUN IS HANDED BACK THOUGH THE RUN WORKS ON, ON THE SEAT'S HOLDER
 // ALONE ([Coordinator.HandBackFrom]): what waits under the run's own key, and under a
 // conversation its record says it serves no longer, once a recount has read so. What
-// waits on the seat's other runs, or on a conversation the run still works, stays.
+// waits on the seat's other runs, or on a conversation the run still works, stays, and so
+// does a message the run's record still holds.
 //
-// Mutation: hand back only the run's own key, and a second message of a conversation the
+// Mutation: hand back what the record holds too; hand back only the run's own key, and a second message of a conversation the
 // run gave back waits until it leaves; hand every key back, and "c" and t2's move too;
 // or do it where the seat's inbox is another node's.
 func TestWhatWaitsOnARunIsHandedBackThoughItWorksOn(t *testing.T) {
@@ -614,7 +617,12 @@ func TestWhatWaitsOnARunIsHandedBackThoughItWorksOn(t *testing.T) {
 		}
 		return nil
 	}
-	rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "c" })
+	kept := uuid.New()
+	run := rig.launchWith("t1", func(run *PendingRun) { run.ConversationKey = "c" })
+	if _, err := rig.pending.FileWake(ctx, "t1", WakeFiling{Launch: run.LaunchID,
+		Wake: SealedWake{ID: kept.String(), Sealed: []byte("words"), Units: 64}}); err != nil {
+		t.Fatalf("FileWake: %v", err)
+	}
 	rig.launchWith("t2", func(run *PendingRun) { run.ConversationKey = "d" })
 	for _, turn := range []string{"t1", "t2"} {
 		if err := c.OnStarted(ctx, types.ExecutorLaunched{AgentHandle: "swe", TurnID: turn}); err != nil {
@@ -631,6 +639,9 @@ func TestWhatWaitsOnARunIsHandedBackThoughItWorksOn(t *testing.T) {
 	}
 	if got, want := holds.readmitted(), []string{"swe/gift", "swe/" + RunKey("t1")}; !slices.Equal(got, want) {
 		t.Fatalf("handing back from t1 readmitted %v, want %v: the run still works c, and t2 its own", got, want)
+	}
+	if !slices.Equal(holds.except, []uuid.UUID{kept}) {
+		t.Errorf("it left %v waiting on t1, want %s, which t1's record holds", holds.except, kept)
 	}
 
 	c.lease = func(handle string) (Fence, bool) { return Fence{}, handle == "swe" }

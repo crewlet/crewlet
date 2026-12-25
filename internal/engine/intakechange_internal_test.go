@@ -200,8 +200,7 @@ func TestAMessageARunHandsBackWaitsNoLongerThanTheRunsItCameTo(t *testing.T) {
 }
 
 // A MESSAGE A RUN HANDED BACK KEEPS ITS PLACE AHEAD OF ITS WRITER'S NEXT ONE, from
-// the hand-back on: its inbox gives it out only once that run has left, and until
-// then the next one waits with it. They are weighed, and run, as one delivery.
+// the hand-back on: until its inbox gives it out again the next one waits with it. They are weighed, and run, as one delivery.
 //
 // Mutation: have it wait only from when it is weighed again, and the next one is
 // weighed alone and may run ahead of it.

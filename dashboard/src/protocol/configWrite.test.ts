@@ -743,6 +743,13 @@ describe("one reading of a /config refusal", () => {
           { kind: "unit", id: "tooling", why: "key", value: "project" },
           { kind: "seat", id: "sre", why: "grant", value: "health_tools" },
           { kind: "seat", id: "sre", why: "widens", value: "mcp_limits.linear.tools.delete_issue" },
+          {
+            kind: "seat",
+            id: "sre",
+            why: "raises",
+            value: "integrations.gitlab.access_level",
+            detail: "its GitLab level would be Developer, was Reporter",
+          },
           { kind: "setting", id: "mission" },
           {
             kind: "seat",
@@ -792,6 +799,12 @@ describe("one reading of a /config refusal", () => {
         "sre",
         undefined,
         "@sre: mcp_limits.linear.tools.delete_issue would lift or loosen a limit on an MCP server, which a lead may only narrow, so changing it takes Admin access.",
+      ],
+      [
+        "refused",
+        "sre",
+        undefined,
+        "@sre: its GitLab level would be Developer, was Reporter. Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab.",
       ],
       ["refused", undefined, undefined, "The company's mission setting takes Admin access."],
       [

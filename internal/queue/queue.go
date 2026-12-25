@@ -1276,10 +1276,11 @@ type EventQueue interface {
 	// drain, in the order the subscription holds them, and answers how many.
 	// None aside is no error: a caller readmits whatever its transition freed.
 	// A Readmit landing while a handler runs readmits the delivery that handler
-	// then sets aside under key. It touches no broker, so it never answers
+	// then sets aside under key. EXCEPT the events it names, which wait on under
+	// key, whichever of the two they are. It touches no broker, so it never answers
 	// ErrUnavailable; the delivery is still unacknowledged and its count
 	// unspent, so what it hands back is the delivery the backend made.
-	Readmit(ctx context.Context, topic, group, key string) (int, error)
+	Readmit(ctx context.Context, topic, group, key string, except ...uuid.UUID) (int, error)
 
 	// WaitForHandlers waits for in-flight handlers, returning how many
 	// were still running when the wait ended. Zero means a clean drain;

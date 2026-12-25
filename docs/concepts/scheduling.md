@@ -234,9 +234,7 @@ drain, rolling upgrade): a peer reading its own database would find an empty
 ledger and re-fire what the previous holder claimed.
 
 `fire_label` is the fire's minute **in UTC** (`YYYYmmddTHHMMZ`), so a schedule moved
-to another clock keeps one name for each minute. In an hour the clock repeats it is
-the first of the two minutes, so a run fires once (see
-[DST & cron edge cases](#dst--cron-edge-cases)). The key escapes each of the five
+to another clock keeps one name for each minute. The key escapes each of the five
 components, so a delimiter inside a unit or schedule name cannot make two fires
 claim one key. The first four name the **minute** and lead the key, runner last,
 so every claim on one minute sits under one prefix: that is how catchup asks
@@ -324,7 +322,9 @@ Several edits between two ticks count as one, made when the last was: a time onl
 schedule in between had is neither sent nor missed. This takes a node that judged the
 old definition. If the node restarts, judges nothing for longer than a handover or
 hands the duty over before the edit is judged, or while a fire of the old definition
-still waits, that fire is not in the history.
+still waits, that fire is not in the history. Nor is one that came due between two edits
+moments apart, where a fire from before the first still waited and the coordination
+store's answer to a move of the mark was lost.
 
 **With no mark there is no past** but the handover's 40 s: a new company's schedules
 start now, and so do those of a fleet that was down for longer than the `fires` slot
@@ -511,8 +511,9 @@ between:
   the history finds the turn if there was one.
 - **A skip** is recorded as the skip it was, and never sent.
 
-Nobody comes back to the claim of a fire that an
-[edit](#missed-tick-catchup) took from its schedule.
+Where an [edit](#missed-tick-catchup) removed the schedule or switched it off, only the
+node that made the claim comes back to it, and only to write the row of a fire it has
+already sent or recorded as skipped.
 
 **A row the node's history does not take** (`scheduled_run_not_recorded`) is written
 again on later ticks, for up to `catchup_max_seconds`. The claim stays unfinished
@@ -843,7 +844,7 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 
 ## DST & cron edge cases
 
-- **Fall-back (clocks repeat an hour):** a cron time in the repeated hour maps to two UTC instants. Both have the first one's `fire_label`, so the run **fires once**.
+- **Fall-back (clocks repeat an hour):** a cron that names hours is a time on the clock, which comes twice in the repeated hour: the run **fires at the first** only (`30 2 * * *`, and `0 */2 * * *` too). One made, or moved to that clock, between the two does not run that night. A cron for every hour is an interval and **goes on through both**: `*/5 * * * *` fires every five minutes, `30 * * * *` twice.
 - **Spring-forward (clocks skip an hour):** a cron time in the skipped hour has no instant that day, so it **does not run** and, nothing being "missed", leaves no `skipped_catchup` row. For a critical daily run use `timezone: UTC` or avoid the skipped hour, which **differs by zone**: 01:00–02:00 in `Europe/London`, 02:00–03:00 across most of the EU and the US, and other hours or dates in zones that shift differently. Check your zone; a `30 1 * * *` schedule on `Europe/London` is in the gap and silently skips one day a year.
 - **Day-of-week ranges don't wrap:** `sat-sun` is rejected as a descending range (Sunday is `0`). Write `6-7`, `sat,sun`, or `0,6` for weekends.
 - **Catchup window** is a bounded heuristic (half the period, clamped to `[catchup_min, catchup_max]`); for irregular cadences (e.g. `0 9 * * 1,5`) it approximates the inter-fire interval.

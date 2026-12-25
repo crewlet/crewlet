@@ -402,9 +402,10 @@ Until the next try, its addresses say that the engine can't run, how often it
 failed and when it is tried again, and tell why to a token of the node's own that
 holds `admin` ([While a node's engine can't
 run](api-endpoints.md#while-a-nodes-engine-cant-run)). [The other nodes of its fleet
-say it too](../guides/fleet.md#a-node-whose-engine-cant-run). `ps` shows what answers
-for the node as `crewlet caretaker`. The log has each engine's error, and
-`engine_retry_scheduled` with the time of the next try.
+say it too](../guides/fleet.md#a-node-whose-engine-cant-run), and `crewlet fleet restart
+<node>` starts the next one at once. `ps` shows what answers for the node as `crewlet
+caretaker`. The log has each engine's error, and `engine_retry_scheduled` with the time of
+the next try.
 
 **The service counts as running meanwhile.** systemd and Docker see `crewlet run`,
 which does, so watch the node's [`/health`](api-endpoints.md#the-health-envelope)
@@ -1872,7 +1873,7 @@ crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 
 | Flag | |
 |---|---|
-| `-mode MODE` | What the node's next start runs as, for that start alone: `normal`, `maintenance` or `seal` ([the three modes](../guides/retention.md#the-three-modes)). Without it, what its command line says |
+| `-mode MODE` | What the node's next start runs as, for that start alone: `normal`, `maintenance` or `seal` ([the three modes](../guides/retention.md#the-three-modes)). Without it, what its command line says, or what it was last asked for where [its engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run) |
 | `-now` | Don't wait for the work it runs: each turn is ended, and run again by the next holder of its seat |
 | `-force` | Go although another node is away, the broker needs this one, or it wouldn't start again |
 | `-wait` | Go on until the node is back (`restart`) or drained (`drain`), printing what it does whenever that changes |

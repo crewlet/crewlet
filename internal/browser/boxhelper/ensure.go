@@ -75,9 +75,9 @@ func EnsureScript(home string) string {
 
 // EnsureCommand is the command the engine runs ensure with in the box whose
 // home is home: [EnsureScript] in a login shell, as a job runs, so ensure
-// finds the node a job would.
+// finds the node a job would. [ParseEnsure] reads what it said ([shellword.LoginSaid]).
 func EnsureCommand(home string) string {
-	return "sh -lc " + shellword.Quote(EnsureScript(home))
+	return shellword.Login(EnsureScript(home))
 }
 
 // Ensure is ensure's answer, read: ready with what runs, or withheld with
@@ -111,15 +111,10 @@ func (e *UnreadableError) Error() string {
 	return fmt.Sprintf("boxhelper: ensure's answer is unreadable (%s): %s", e.Cause, e.Detail)
 }
 
-// The line's bounds: what of ensure's output the engine reads, and how long
-// its one line may run. The longest line the grammar admits, every value at
-// its bound, is under 380 bytes, so lineBound leaves a later build's keys
-// room, and readBound holds the line after whatever a login shell prints
-// before it.
-const (
-	readBound = 4 << 10
-	lineBound = 512
-)
+// lineBound is how long ensure's one line may run. The longest line the grammar
+// admits, every value at its bound, is under 380 bytes, so it leaves a later
+// build's keys room.
+const lineBound = 512
 
 // versionMax bounds a node or pin a line carries, its prerelease's tag
 // included: a tree's directory name carries the pin, and a version of more
@@ -159,21 +154,13 @@ var (
 	valueGrammar = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[\x21-\x7e]{1,128}$`) })
 )
 
-// ParseEnsure reads ensure's answer from its stdout: the last non-empty line
-// of the first 4 KiB, which must be ensure's grammar whole, every closed value
+// ParseEnsure reads ensure's answer from what it said: its first line, before
+// what a login profile prints as the shell ends, which must be ensure's grammar whole, every closed value
 // one of the box's. An unknown key is ignored. A known key off its grammar
 // or given twice, one an answer requires missing, a reason the box never
 // prints, or a cause not its reason's, is an *UnreadableError, as is no line.
-func ParseEnsure(stdout string) (Ensure, error) {
-	if len(stdout) > readBound {
-		stdout = stdout[:readBound]
-	}
-	var line string
-	for _, l := range strings.Split(stdout, "\n") {
-		if l != "" {
-			line = l
-		}
-	}
+func ParseEnsure(said string) (Ensure, error) {
+	line, _, _ := strings.Cut(said, "\n")
 	if line == "" {
 		return Ensure{}, &UnreadableError{Cause: browser.CauseNoLine, Detail: "ensure printed no line"}
 	}
