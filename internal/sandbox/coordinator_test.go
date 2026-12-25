@@ -2202,8 +2202,9 @@ func TestASettleLeavesTheNextJobItsOwnTail(t *testing.T) {
 		if _, err := rig.launchVia(ctx, rig.manager, req); err != nil {
 			t.Errorf("relaunch: %v", err)
 		}
-		if suspended, err := rig.pending.MarkSuspended(ctx, r.TurnID, Suspension{State: json.RawMessage(
-			`{"version":4,"iteration":1}`)}); err != nil || !suspended {
+		if suspended, err := rig.pending.MarkSuspended(ctx, r.TurnID, Suspension{Launch: heldJob(ctx, t, rig.pending, r.TurnID),
+			State: json.RawMessage(
+				`{"version":4,"iteration":1}`)}); err != nil || !suspended {
 			t.Errorf("the relaunch's suspension: suspended=%v err=%v", suspended, err)
 		}
 		// ASKED UNDER THE RESUME'S OWN CONTEXT, as the relaunched job's

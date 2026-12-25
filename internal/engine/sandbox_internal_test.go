@@ -824,8 +824,9 @@ func newChargeRig(t *testing.T, tokens, orgCap, seatCap int, resume sandbox.Resu
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	if suspended, err := store.MarkSuspended(ctx, "t1", sandbox.Suspension{State: json.RawMessage(
-		`{"version":4,"iteration":1}`)}); err != nil || !suspended {
+	if suspended, err := store.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, "t1"),
+		State: json.RawMessage(
+			`{"version":4,"iteration":1}`)}); err != nil || !suspended {
 		t.Fatalf("MarkSuspended = %v, %v", suspended, err)
 	}
 	runner.Finish(sandbox.Result{Success: true, Text: "done", InputTokens: tokens})
@@ -1106,10 +1107,17 @@ func TestAParkPastItsShareOfTheRowIsRefusedByName(t *testing.T) {
 	t.Parallel()
 	e, _ := starting(t, refusingModels(t))
 	rigRuns(t, e, nil)
+	// THE ROW THE LAUNCH WOULD HAVE OPENED, which the stub opens none of.
+	opened, err := e.sandbox.Load().pending.BeginLaunch(t.Context(), sandbox.PendingRun{
+		TurnID: "run-code", AgentHandle: "swe", Role: "SWE",
+	}, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
 	company := e.Company()
 	seat := company.Org.AgentSeatByHandle("swe")
 	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{Fleet: fleettime.New(nil, nil),
-		Reply: turn.NoReply(), Launcher: launcherStub{}, Sessions: e.sessions,
+		Reply: turn.NoReply(), Launcher: launcherStub{job: opened.LaunchID}, Sessions: e.sessions,
 		Turn: runner.Turn{RunID: "run-code", Context: &turnctx.Turn{RunID: "run-code", Seat: seat,
 			Org: company.Org}},
 	})
@@ -1122,12 +1130,6 @@ func TestAParkPastItsShareOfTheRowIsRefusedByName(t *testing.T) {
 		t.Fatalf("turn.Run = %+v, %v; the turn did not park", res, err)
 	}
 	pending := e.sandbox.Load().pending
-	// THE ROW THE LAUNCH WOULD HAVE OPENED, which the stub opened none of.
-	if _, err := pending.BeginLaunch(t.Context(), sandbox.PendingRun{
-		TurnID: "run-code", AgentHandle: "swe", Role: "SWE",
-	}, sandbox.Fence{}); err != nil {
-		t.Fatalf("BeginLaunch: %v", err)
-	}
 	resumable, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
 		written: &turnctx.Written{}, ask: strings.Repeat("a", 3<<20),
 	}, segmentCharge{})
@@ -1562,7 +1564,7 @@ func TestADeliveryAsTheSeatsControlTopicIsAttachedWaitsForItsRecovery(t *testing
 		t.Fatalf("BeginLaunch: %v", openErr)
 	}
 	if suspended, err := rt.pending.MarkSuspended(live, "t1", sandbox.Suspension{
-		State: json.RawMessage(`{"version":4,"iteration":1}`), Iteration: 1}); err != nil || !suspended {
+		Launch: sandboxtest.JobOf(t, rt.pending, "t1"), State: json.RawMessage(`{"version":4,"iteration":1}`), Iteration: 1}); err != nil || !suspended {
 		t.Fatalf("MarkSuspended = %v, %v", suspended, err)
 	}
 	finished := types.ExecutorFinished{Agent: agent.String(), AgentHandle: seat.Handle(), RoleName: seat.Name,

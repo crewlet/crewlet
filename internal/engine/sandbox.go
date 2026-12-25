@@ -2396,8 +2396,16 @@ func (e *Engine) persistSuspension(ctx context.Context, r *runner.Runner, turnID
 	// The iteration rides BESIDE the blob: the coordinator files each
 	// launch's own record under it and never decodes the state.
 	suspended, err := rt.pending.MarkSuspended(ctx, turnID, sandbox.Suspension{
+		Launch: suspension.LaunchID, Fence: suspension.Fence,
 		State: blob, Iteration: suspension.State.Round, At: charge.ended,
 	})
+	if errors.Is(err, sandbox.ErrSeatNotHeld) {
+		// THE SEAT MOVED UNDER THE SEGMENT: its holder found the run launching
+		// and ends it, or has, so nothing is settled here.
+		log.InfoContext(ctx, "sandbox_park_left_to_holder", "turn_id", turnID, "seat", tel.handle,
+			"detail", "this node no longer holds the seat, so the parked turn's run is its next holder's to end")
+		return false, nil
+	}
 	if errors.Is(err, sandbox.ErrRunEnding) || (err == nil && !suspended) {
 		// THE RUN WAS ENDED UNDER ITS LAUNCH. Where a person's stop ended
 		// it, the turn is stopped, not a suspension that failed: the stop

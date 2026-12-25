@@ -434,11 +434,11 @@ func testANewRoundFoldsTheDroppedCallsIntoTheTurnsEarlierCalls(t *testing.T, s s
 // past its budget.
 func testAParkedStatePastItsShareIsRefused(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
-	state := func(n int) sandbox.Suspension {
-		return sandbox.Suspension{State: json.RawMessage(`"` + strings.Repeat("a", n-2) + `"`), Iteration: 1}
-	}
 	r := run("t-bytes-state")
-	mustBeginLaunch(t, s, r)
+	job := mustBeginLaunch(t, s, r)
+	state := func(n int) sandbox.Suspension {
+		return sandbox.Suspension{Launch: job, State: json.RawMessage(`"` + strings.Repeat("a", n-2) + `"`), Iteration: 1}
+	}
 	ok, err := s.MarkSuspended(ctx, r.TurnID, state(sandbox.ExecuteStateBytes+1))
 	if !errors.Is(err, sandbox.ErrStateTooLarge) || ok {
 		t.Fatalf("a state past its share = %v, %v; want ErrStateTooLarge", ok, err)

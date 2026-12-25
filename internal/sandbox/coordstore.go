@@ -3476,15 +3476,19 @@ func appendBounded(calls []BridgeCall, elided int, next BridgeCall) ([]BridgeCal
 // MarkSuspended writes the parked turn's state and opens the run to the
 // completion poll. See the contract on [PendingStore].
 //
-// THROUGH THE LIVE WRITE, so a run ended under its launch is told [ErrRunEnding]
-// rather than a plain false (see the contract).
+// THROUGH THE FENCED WRITE, so a run ended under its launch is told [ErrRunEnding]
+// and one a newer lease owns [ErrSeatNotHeld], rather than a plain false (see the
+// contract).
 func (s *CoordStore) MarkSuspended(ctx context.Context, turnID string, suspension Suspension) (bool, error) {
 	if n := len(suspension.State); n > ExecuteStateBytes {
 		return false, fmt.Errorf("sandbox: the parked state of run %s is %d bytes, and its share of "+
 			"the row is %d: %w", turnID, n, ExecuteStateBytes, ErrStateTooLarge)
 	}
-	_, won, err := s.mutateLive(ctx, turnID, func(run *PendingRun) bool {
-		if run.Status != StatusLaunching {
+	if suspension.Launch == "" {
+		return false, fmt.Errorf("sandbox: the parked state of run %s names no job", turnID)
+	}
+	_, won, err := s.mutateFenced(ctx, turnID, suspension.Fence, func(run *PendingRun) bool {
+		if run.Status != StatusLaunching || run.LaunchID != suspension.Launch {
 			return false
 		}
 		run.ExecuteState = bytes.Clone(suspension.State)

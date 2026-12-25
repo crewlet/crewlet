@@ -726,7 +726,7 @@ func testALaunchFilesTheBoxsNotesWaitingAfterItsBrief(t *testing.T, s sandbox.Pe
 
 	// A RESET, which a first segment's launch can meet: a note the record
 	// holds is left as it is, and a new one is filed waiting after the rest.
-	if ok, err := s.MarkSuspended(ctx, "t-handed", suspension()); err != nil || !ok {
+	if ok, err := s.MarkSuspended(ctx, "t-handed", suspension(t, s, "t-handed")); err != nil || !ok {
 		t.Fatalf("MarkSuspended = %v, %v", ok, err)
 	}
 	mustClaim(t, s, "t-handed")
@@ -844,7 +844,7 @@ func testAStartedJobsBriefStaysReadThroughEveryWriteThatForgetsItsBox(t *testing
 			Harness: "claude-code", PauseTTLSec: 1800}, sandbox.Fence{}); err != nil {
 			t.Fatalf("AttachSandbox: %v", err)
 		}
-		if ok, err := s.MarkSuspended(ctx, turnID, suspension()); err != nil || !ok {
+		if ok, err := s.MarkSuspended(ctx, turnID, suspension(t, s, turnID)); err != nil || !ok {
 			t.Fatalf("MarkSuspended = %v, %v", ok, err)
 		}
 		if err := s.MarkAwaiting(ctx, turnID, sandbox.Clarification{AskedAt: base}); err != nil {

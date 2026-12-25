@@ -433,8 +433,9 @@ func collectFinished(t *testing.T, host pushReader, run sandbox.PendingRun) []st
 		Harness: "claude-code"}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	if suspended, err := store.MarkSuspended(ctx, run.TurnID, sandbox.Suspension{State: json.RawMessage(
-		`{"version":4,"iteration":1}`)}); err != nil || !suspended {
+	if suspended, err := store.MarkSuspended(ctx, run.TurnID, sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, run.TurnID),
+		State: json.RawMessage(
+			`{"version":4,"iteration":1}`)}); err != nil || !suspended {
 		t.Fatalf("MarkSuspended = %v, %v", suspended, err)
 	}
 	runner.Finish(sandbox.Result{Success: true, Text: "fixed the flake"})
