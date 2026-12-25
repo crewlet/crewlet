@@ -162,3 +162,32 @@ B('left-behind-by-another-log','internal/engine/reanchorwhole.go','	return sameS
 B('left-behind-without-the-opener','internal/engine/reanchorwhole.go','(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq || diverged)','(stance.At.Seq > log.LastSeq || diverged)','./internal/engine/','TestALogARestoreLeftBehindTheseRowsIsTold'),
 B('left-behind-though-it-diverged','internal/engine/reanchorwhole.go','(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq || diverged)','(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq)','./internal/engine/','TestALogARestoreLeftBehindTheseRowsIsTold'),
 ]
+# REPLACED-DATABASE: what a reanchor skips
+TL=ST+'tail.go'; EN='internal/engine/reanchor.go'; CR='TestAReplacedDatabaseLosesNothingUnsaid|TestAnEmptyDatabaseAfterTwoReanchorsIsAskedAbout|TestANodeLeftBehindIsAskedNothingAboutTheEvicted'
+UN='TestAReanchorCountsWhatItSkips|TestAReanchorDoesNotGuessWhatItSkips|TestAReanchorThatSkipsRecordsAsksForTheWord|TestRowsOlderThanTheNodesOwnReanchorAreToldSo|TestAGenerationSomebodyElseOpenedIsNotAbandoned|TestARepeatedReanchorStopsAtARecordTheBrokerLost'
+ENG='TestANodeThatLostItsDatabaseGivesUpNothingUnasked'
+BREAKS+=[
+B('r-abandon-whoever-opened',A,'opener == "" || evicted[opener] {','true || opener == "" {',SP+' '+CH,UN+'|'+CR),
+B('r-engine-row-whoever-opened',EN,'in.AbandonStood(at.Generation, openers, evicted)','in.Abandon(at.Generation)','./internal/engine',ENG),
+B('r-engine-floor-whoever-opened',EN,'in.AbandonStood(floor.Generation, openers, evicted)','in.Abandon(floor.Generation)','./internal/engine',ENG),
+B('r-engine-asks-nothing',EN,'		var err error\n		if in.Skipped, err =','		var err error\n		if true {\n			return nil\n		}\n		if in.Skipped, err =','./internal/engine',ENG),
+B('r-own-left-out',TL,'		case rec == nil:\n','		case rec == nil || rec.Writer == in.Node:\n',SP+' '+CH,UN+'|'+CR),
+B('r-evicted-counted-with-the-others',TL,'		case evicted:\n','		case evicted && false:\n',SP+' '+CH,UN+'|'+CR),
+B('r-past-its-own-opener',TL,'v.Last, v.Below = opened-1, opened','v.Below = opened',SP,UN),
+B('r-asks-in-the-restored-case-too',TL,'!in.ClaimsIdentity || which != ReanchorRecreated && which != ReanchorAbandoned {','!in.ClaimsIdentity {',SP,UN),
+B('r-from-the-deleted-logs-number',TL,'		v.From = 0 // the rows','		v.From += 0 // the rows',SP,UN),
+B('r-a-stopped-count-is-whole',TL,'out.AtLeast = true','out.AtLeast = false',SP,UN),
+B('r-steps-over-a-lost-record',TL,'		case err != nil:\n			return SkippedRecords{}, err\n','		case err != nil:\n			continue\n',SP,UN),
+B('r-force-goes-past-it',A,'asks := discards != nil && !guard.Discard','asks := discards != nil && !guard.Discard && !guard.Force',SP,UN),
+B('r-asks-before-the-peers',A,'if asks && in.Skipped.Newest == nil {','if asks {',SP,UN),
+B('r-old-rows-are-told-nothing-to-do',A,'if in.OwnOpened > in.Generation && len(in.ReanchoredPeers) == 0 {','if false {',SP+' '+CH,UN+'|'+CR),
+B('r-old-rows-told-beside-a-peer',A,'if in.OwnOpened > in.Generation && len(in.ReanchoredPeers) == 0 {','if in.OwnOpened > in.Generation {',SP,UN),
+B('r-plan-names-nothing-given-up',A,'		plan.Discarded = in.Skipped.Newest\n','',SP,UN),
+B('r-counted-short-is-given-out',A,'	if !in.Skipped.AtLeast {\n','	if true {\n',SP,UN),
+B('r-plan-counts-no-evicted',A,'	if !in.Skipped.AtLeast {\n','	if false {\n',SP+' '+CH,UN+'|'+CR),
+B('r-status-names-no-record',EN,'			view.Discards = in.Skipped.Newest\n','','./internal/engine',ENG),
+B('r-command-says-restored',"cmd/crewlet/capacity.go",'case answer.Case == statelog.ReanchorRecreated, answer.Case == statelog.ReanchorAbandoned:','case false:','./cmd/crewlet','TestAReanchorSaysWhatItSkipped'),
+B('r-command-leaves-the-evicted-out',"cmd/crewlet/capacity.go",'if answer.Evicted > 0 {','if false {','./cmd/crewlet','TestAReanchorSaysWhatItSkipped'),
+B('r-api-leaves-the-evicted-out',"internal/api/retention.go",'if plan.VoidOfEvicted > 0 {','if false {','./internal/api','TestARestoredReanchorThatWouldDiscardSaysSoAndDiscardsOnlyOnTheWord'),
+B('r-record-leaves-the-reason-out',"internal/worklet/reanchor.go",'"records are void" + skippedReason(f)','"records are void"','./internal/worklet','Test.*Reanchor.*'),
+]
