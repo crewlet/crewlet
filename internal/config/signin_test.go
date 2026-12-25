@@ -28,7 +28,7 @@ func TestTheSignInPolicyIsTheCompanysAndHeldToTheEnginesRange(t *testing.T) {
 	want := config.SignInPolicy{
 		SecondFactor: iam.SecondFactorRequired, MinPasswordLength: iam.MinPasswordChars,
 		SessionLifetime: 7 * 24 * time.Hour, IdleTimeout: 12 * time.Hour, StepUp: time.Hour,
-		IssuerSecondFactor: config.IssuerFactorNone,
+		IssuerSecondFactor: config.IssuerFactorNone, PasswordSignIn: config.PasswordAdmins,
 	}
 	if got := unset.SignIn.Policy(); got != want {
 		t.Errorf("a company saying nothing signs people in under %+v, want %+v", got, want)
@@ -79,17 +79,21 @@ func TestANodeHoldsTheCompanysSignInPolicyWithinItsLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	unlimited := config.APIAuth{Limits: config.SignInLimits{SecondFactor: iam.SecondFactorOptional}}
-	if got, want := unlimited.SignInPolicy(loose), loose.SignIn.Policy(); got != want {
+	// A NODE WITH NO ISSUER lets every password in, whatever the company says.
+	want := loose.SignIn.Policy()
+	want.PasswordSignIn = config.PasswordEveryone
+	if got := unlimited.SignInPolicy(loose); got != want {
 		t.Errorf("a node limiting nothing enforces %+v, want the company's %+v", got, want)
 	}
 	strict := config.APIAuth{Limits: config.SignInLimits{
 		MinPasswordLength: 20, MaxSessionLifetimeRaw: "24h", MaxIdleTimeoutRaw: "1h",
 		MaxStepUpRaw: "10m",
 	}}
-	want := config.SignInPolicy{
+	want = config.SignInPolicy{
 		SecondFactor: iam.SecondFactorRequired, MinPasswordLength: 20,
 		SessionLifetime: 24 * time.Hour, IdleTimeout: time.Hour, StepUp: 10 * time.Minute,
 		IssuerSecondFactor: loose.SignIn.Policy().IssuerSecondFactor,
+		PasswordSignIn:     config.PasswordEveryone,
 	}
 	if got := strict.SignInPolicy(loose); got != want {
 		t.Errorf("a strict node enforces %+v, want %+v", got, want)

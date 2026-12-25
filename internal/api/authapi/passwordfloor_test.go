@@ -141,8 +141,8 @@ func reportedFloor(t *testing.T, mux *http.ServeMux, path string) int {
 // form reads `/auth/config` before anybody signs in, and a posture read that
 // said nothing for the unset value — as it did while a deployment could switch
 // password sign-in off — would draw a form that never mentions the factor the
-// sign-in is about to ask for. And the posture read names no "backend": password
-// sign-in is always served.
+// sign-in is about to ask for. And the posture read names no "backend": a node
+// with no issuer always serves password sign-in.
 //
 // Mutation: report the second factor as written rather than with its default and
 // the unset case reads "".

@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -53,6 +54,11 @@ type configResponse struct {
 	// IssuerSignIn is whether this node signs people in through an issuer
 	// (ADR-0185), so a sign-in page offers it. Never which issuer.
 	IssuerSignIn bool `json:"issuer_sign_in"`
+
+	// PasswordSignIn is who may sign in with a password here: `everyone`,
+	// `admins` or `off` (the company's `sign_in.password_sign_in`), always
+	// `everyone` on a node with no issuer. Says nothing of any person.
+	PasswordSignIn config.PasswordSignIn `json:"password_sign_in"`
 }
 
 // Config answers what a client needs before anybody has signed in.
@@ -65,6 +71,7 @@ func (s *Service) Config(w http.ResponseWriter, r *http.Request) {
 		MinPasswordLength: s.passwordFloor(),
 		SecondFactor:      s.policy().SecondFactor,
 		IssuerSignIn:      s.issuer != nil,
+		PasswordSignIn:    s.policy().PasswordSignIn,
 	})
 }
 

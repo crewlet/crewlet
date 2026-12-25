@@ -43,6 +43,14 @@
   - `internal/api/authapi.TestAnIssuersSignInAsksTheEnginesOwnFactorWhereTheCompanySays`
   - `internal/api/authapi.TestAnIssuersSignInWithNoFactorToAskIsRefusedAndSaysWhy`
   - `internal/api/authapi.TestAnIssuersFactorOpensNothingWithoutTheRightCodeAndItsFlight`
+  - `internal/config.TestThePasswordSignInLetsInWhomItsValueNames`
+  - `internal/config.TestThePasswordSignInIsHeldToTheNodesLimit`
+  - `internal/config.TestANodeWithNoIssuerLetsEveryPasswordIn`
+  - `internal/api/authapi.TestAPasswordSignInIsHeldToTheCompanysPasswordSignIn`
+  - `internal/api/authapi.TestAPasswordTheCompanyRefusesOnlySetsUpTheSecondFactor`
+  - `internal/api/authapi.TestAPasswordStepUpIsHeldToTheCompanysPasswordSignIn`
+  - `internal/api/authapi.TestAnInvitationTheCompanyJoinsThroughItsIssuerAsksNoPassword`
+  - `internal/api/authapi.TestTheFirstRecoveryCodesRideTheEnrolment`
 - **Cost-when-tried:** the provider sign-in this engine carried until September 2026 trusted the provider for more than identity (a group claim mapped to grants, the provider's `acr` and `auth_time` taken as a step-up, a deactivation probe and refresh-token custody per person), and its removal deleted about 14,700 lines across `internal/oidc`, `internal/api/authapi`, `internal/iamdomain` and `internal/config`
 - **Tag-status:** unreleased
 
@@ -168,19 +176,26 @@ or a spend, public or admin act, ADR-0171) asks `step_up` too.
 **Password sign-in stays.** A node with no `api.auth.oidc` behaves exactly as
 it does today. A company on an issuer chooses who may still sign in with a
 password, `sign_in.password_sign_in`: `admins` (the default, the outage path
-for administrators who set one), `everyone`, or `off`. While it is `admins`,
-every password sign-in notifies every administrator. There is no password reset
-by mail on either path; the administrator's one-time link stays the way back.
+for administrators who set one), `everyone`, or `off`, within the node's
+`api.auth.limits.password_sign_in` as every sign-in value is. A password it
+refuses is told so only once it has proved itself, and is good for one thing:
+a person holding no factor yet enrols one in the restricted session, which the
+enrolment ends. While it is `admins`, every password sign-in notifies every
+administrator; that notice arrives with the disable's. There is no password
+reset by mail on either path; the administrator's one-time link stays the way
+back, and the first recovery codes come with the enrolment itself, since a
+session an issuer proved may never ask for them.
 
 ### Migration
 
 - **A company that keeps passwords** changes nothing: the block is
   absent and every surface reads as it does now.
-- **A company that adopts an issuer** sets `api.auth.oidc` on every node once
-  every node runs a build that serves it, registers the redirect URI, and each
-  person links their account from the Account page at their next visit. Until
-  they do they sign in as before, so nobody is locked out by the switch.
-  `password_sign_in` then moves to `admins` or `off` as the company decides.
+- **A company that adopts an issuer** sets `sign_in.password_sign_in:
+  everyone` first, then `api.auth.oidc` on every node once every node runs a
+  build that serves it, registers the redirect URI, and each person links their
+  account from the Account page at their next visit. Until they do they sign in
+  as before, so nobody is locked out by the switch. `password_sign_in` then
+  moves to `admins` or `off` as the company decides.
 - **A company that starts on an issuer** never has a password: its founder
   claims the first seat through the founder's invitation, and everyone after
   joins through theirs.
