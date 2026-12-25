@@ -8,7 +8,7 @@ import (
 )
 
 // MaxLeaseMetaBytes is the largest Meta a lease carries, as the store encodes
-// it ([LeaseMetaBytes]): 9 KiB, refused before anything is sent ([HoldLeaseMeta]).
+// it ([LeaseMetaBytes]): 10 KiB, refused before anything is sent ([HoldLeaseMeta]).
 //
 // A Meta is re-sent on EVERY renewal, so an unbounded one is an unbounded
 // renewal. Two classes carry one: a node's presence, whose worst case (the label
@@ -19,7 +19,7 @@ import (
 // internal/objstore's MiBPace. A NODE OVER IT LOSES ITS STATUS, NEVER ITS
 // PRESENCE: the seat host publishes the placement half alone (internal/seat,
 // presenceMeta), and this refusal is the backstop for every other caller.
-const MaxLeaseMetaBytes = 9 << 10
+const MaxLeaseMetaBytes = 10 << 10
 
 // MaxBuildBytes is the most of a node's build name its status carries
 // ([NodeStatus.Build]): 64 bytes, above every form internal/version writes
