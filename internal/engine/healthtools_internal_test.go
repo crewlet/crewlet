@@ -521,6 +521,11 @@ func TestTheHealthToolsAreOfferedWhereTheirReadsAre(t *testing.T) {
 			if deps.Leases == nil || deps.Self != e.id {
 				t.Fatalf("a running node's health deps read no presence leases: %+v", deps)
 			}
+			// AND WHAT THE NODES SAY OF THEMSELVES beside their leases, which an
+			// alarm about one of them sends a seat to read.
+			if deps.Records == nil || deps.Away == nil {
+				t.Errorf("fleet_health's deps read no status records or no record of the nodes away: %+v", deps)
+			}
 			// fleet_health READS FOR WHOEVER WOKE A TURN only where they may
 			// act in the company: the requester ceiling's halves ride beside
 			// the leases wherever it is offered.
