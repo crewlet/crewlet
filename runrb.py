@@ -238,7 +238,7 @@ B('f-says-this-one-alone','internal/statelog/replaced.go','\t\tif r.opened <= pl
 B('f-evictions-as-the-copy','internal/statelog/replaced.go','gated && (f.Off || f.Anew || back) {','gated && back {','./internal/chatlet ./internal/statelog','.'),
 B('f-old-gates-unread','internal/statelog/replaced.go','\t\trows[i].evicted = at\n','\t\t_ = at\n','./internal/chatlet ./internal/statelog','.'),
 B('f-lacked-unsaid','internal/statelog/reanchor.go','\t\t\tplan.Cursor); err != nil {\n\t\t\treturn ReanchorPlan{}, stoppedReanchor(err, "which records','\t\t\tplan.Cursor); err != nil || true {\n\t\t\tlacked = 0\n\t\t}\n\t\tif err != nil {\n\t\t\treturn ReanchorPlan{}, stoppedReanchor(err, "which records','./internal/chatlet ./internal/statelog','.'),
-B('f-off-stays-at-its-checkpoint','internal/statelog/replaced.go','\t\t\t\tf.Cursor = r.Seq - 1\n','\t\t\t\tf.Cursor = min(cp.At.Seq, r.Seq-1)\n','./internal/chatlet ./internal/statelog','.'),
+B('f-off-stays-at-its-checkpoint','internal/statelog/replaced.go','\t\t\t\tf.Cursor = r.Seq - 1\n','\t\t\t\tf.Cursor = cp.At.Seq\n','./internal/chatlet ./internal/statelog','.'),
 B('f-peers-cant-be-passed','internal/statelog/reanchor.go','func (in ReanchorInputs) goesOn() bool {\n','func (in ReanchorInputs) goesOn() bool {\n\tif in.Followed != nil && len(in.ReanchoredPeers) > 0 {\n\t\treturn false\n\t}\n','./internal/chatlet ./internal/statelog','.'),
 B('f-through-unsaid','internal/statelog/reanchor.go','\t\tin.Through = in.Followed.through()\n','\t\tin.Through = nil\n','./internal/chatlet ./internal/statelog','.'),
 B('f-holders-unnamed','internal/statelog/replaced.go','\treturn f, f.loses(','\tf.Holders = nil\n\treturn f, f.loses(','./internal/chatlet ./internal/statelog','.'),

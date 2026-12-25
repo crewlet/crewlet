@@ -14,12 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkset f-lacked-unsaid f-off-stays-at-its-checkpoint'
-          - 'brkset f-more-off-unsaid f-knows-not-asked'
-          - 'brkset f-trim-unasked f-through-unsaid'
-          - 'brkset f-asks-again-what-was-given-up f-asks-always'
-          - 'brkset f-evictions-as-the-copy f-wrote-only'
-          - 'brkset f-old-gates-unread f-unnamed-holder'
+          - 'say ./internal/engine TestANodeWhoseDatabaseWasReplacedGoesOn 8'
+          - 'hist 4000133'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 158d67fdd95d26fbd6592cb735b0cf0de5290499
+          ref: 609e68b1c99f8d94f06f111168a17131ad18e5b3
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
