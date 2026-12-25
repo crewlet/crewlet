@@ -1,11 +1,13 @@
 package sandbox
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
+	"sync"
 
 	"github.com/google/uuid"
 )
@@ -93,24 +95,57 @@ func recordedMaker(l boxLayout) (boxMaker, error) {
 	return made, nil
 }
 
+// heldContainers are the containers a backend's runtime lists, by name.
+type heldContainers func() (map[string]bool, error)
+
+// held asks this backend's runtime once, at the first ask, for a pass over boxes.
+func (l *Local) held(ctx context.Context) heldContainers {
+	return sync.OnceValues(func() (map[string]bool, error) { return l.liveContainers(ctx) })
+}
+
 // reaches reports whether this backend can end a box: nil for every box in the
 // direct cell, whose processes any engine on the host finds, and for a container
-// box only where this backend's runtime is the one that holds its container.
+// box only where this backend's runtime holds its container ([Local.holds]).
 // A box that does not say is [errRuntimeElsewhere] too: left, never guessed at.
-func (l *Local) reaches(layout boxLayout) error {
+func (l *Local) reaches(layout boxLayout, held heldContainers) error {
 	if l.opts.Placement != Container {
 		return nil
 	}
 	made, err := recordedMaker(layout)
-	switch {
-	case err != nil:
+	if err != nil {
 		// ITS WORDS ALONE: wrapped, a missing record would read as a missing box.
-		return fmt.Errorf("%w: box %s does not say which one: %s", errRuntimeElsewhere, layout.id, err.Error())
-	case made.Runtime != l.cli.holder():
-		return fmt.Errorf("%w: box %s was made through %s, set up as this node does not run it now",
-			errRuntimeElsewhere, layout.id, made.CLI)
+		return fmt.Errorf("%w: box %s, whose files stay in %s, does not say which one: %s",
+			errRuntimeElsewhere, layout.id, layout.root, err.Error())
 	}
-	return nil
+	return l.holds(layout, made, held)
+}
+
+// holds reports whether this backend's runtime is the one a box was made through:
+// nil where it is, [errRuntimeElsewhere] where nothing says so, and any other error
+// where the runtime did not answer, which says neither.
+//
+// SET UP OTHERWISE MAY BE THE SAME ONE, its default address written out: it is asked,
+// and one that lists a container under the box's own name holds it. One that lists
+// none proves nothing, and its container may be at work in the other.
+func (l *Local) holds(layout boxLayout, made boxMaker, held heldContainers) error {
+	if made.Runtime == l.cli.holder() {
+		return nil
+	}
+	container := l.containerName(layout.id)
+	if made.Runtime != "" && l.cli.path != "" {
+		names, err := held()
+		if err != nil {
+			// ITS WORDS ALONE, as above: a runtime's command that is missing is no
+			// missing box.
+			return fmt.Errorf("sandbox: whether this node's container runtime holds box %s could not be told: %s",
+				layout.id, err.Error())
+		}
+		if names[container] {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: box %s was made through %s, set up as this node does not run it now; its files stay in %s "+
+		"and its container is %s", errRuntimeElsewhere, layout.id, made.CLI, layout.root, container)
 }
 
 // ownBoxes are the boxes of [Local.recordedBoxes] this backend's engine made. One
@@ -132,21 +167,32 @@ func madeByEngine(layout boxLayout, engine uuid.UUID) bool {
 	return err == nil && made.Engine == engine
 }
 
-// tells reports whether this cell can tell what became of a box: the one its
-// container's runtime is this cell's, or that has none and this is the direct
-// cell. A box that records nothing at all is one a crash cut off before anything
-// ran in it, which either cell sees idle.
-func (l *Local) tells(layout boxLayout, recorded bool) bool {
+// tells reports whether this cell can tell what became of a box: the one whose
+// runtime holds its container ([Local.holds]), or that has none and this is the
+// direct cell. A box that records nothing at all is one a crash cut off before
+// anything ran in it, which either cell sees idle.
+func (l *Local) tells(layout boxLayout, recorded bool, held heldContainers) bool {
 	made, err := recordedMaker(layout)
 	if absent(err) {
 		return !recorded
 	}
-	return err == nil && made.Runtime == l.cli.holder()
+	return err == nil && l.holds(layout, made, held) == nil
 }
 
-// Reaches reports whether this backend can end box id where it says it is one of
-// its cell's ([Local.reaches]).
-func (l *Local) Reaches(id string) bool {
-	layout, err := l.layout(id)
-	return err == nil && l.reaches(layout) == nil
+// Reaching answers, for a pass over boxes, whether this backend can end the box of
+// an id where it says it is one of its cell's ([Local.reaches]); an error is a
+// runtime that did not answer. The runtime is asked once however many there are.
+func (l *Local) Reaching(ctx context.Context) func(id string) (bool, error) {
+	held := l.held(ctx)
+	return func(id string) (bool, error) {
+		layout, err := l.layout(id)
+		if err != nil {
+			return false, nil //nolint:nilerr // No box of this backend has such an id.
+		}
+		err = l.reaches(layout, held)
+		if errors.Is(err, errRuntimeElsewhere) {
+			return false, nil
+		}
+		return err == nil, err
+	}
 }

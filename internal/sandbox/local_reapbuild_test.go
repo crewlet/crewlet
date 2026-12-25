@@ -19,13 +19,17 @@ import (
 
 // buildRuntime is a stand-in container runtime over the boxes of one root, whose
 // containers are the files of its containers directory. Every box's mount is
-// shared, `rm` is refused while its refuse file is there, and the setup step
+// shared, `rm` is refused while its refuse file is there, a listing fails while its
+// silent file is and is counted in its listings file, and the setup step
 // buildStep fails while its fails file is. While held ([buildRuntime.hold]) a
 // `run`, that step and an `rm` each wait to be let on.
 type buildRuntime struct{ dir, path string }
 
 // buildStep is the setup of the cases' cached home.
 var buildStep = []SetupStep{{Name: "tools", Commands: []string{"build-the-tools"}}}
+
+// respelt is that runtime's settings with its own default address written out.
+var respelt = map[string]string{"DOCKER_HOST": "unix:///var/run/docker.sock"}
 
 func newBuildRuntime(t *testing.T, name, root string) buildRuntime {
 	t.Helper()
@@ -49,6 +53,8 @@ rm)
 	[ -e "$d/refuse" ] && { echo "Error response from daemon: device or resource busy" >&2; exit 1; }
 	rm -f "$d/containers/$3" ;;
 ps)
+	echo ps >> "$d/listings"
+	[ -e "$d/silent" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }
 	for c in "$d"/containers/*; do
 		[ -e "$c" ] || continue
 		case "$*" in *State*) printf '%s\trunning\n' "${c##*/}" ;; *) echo "${c##*/}" ;; esac
@@ -93,6 +99,16 @@ func (r buildRuntime) lacking(t *testing.T, name string) {
 func (r buildRuntime) holds(layout boxLayout) bool {
 	_, err := os.Stat(filepath.Join(r.dir, "containers", ContainerPrefix+layout.id))
 	return err == nil
+}
+
+// listings is how often r was asked for its containers.
+func (r buildRuntime) listings(t *testing.T) int {
+	t.Helper()
+	asked, err := os.ReadFile(filepath.Join(r.dir, "listings"))
+	if err != nil && !absent(err) {
+		t.Fatal(err)
+	}
+	return strings.Count(string(asked), "\n")
 }
 
 // hold makes r wait at each step of a build: at tells the step it waits at, and
@@ -256,13 +272,21 @@ func TestABuildAtWorkIsStampedToItsEnd(t *testing.T) {
 
 // A BUILD ITS NODE DIED IN GOES WHOLE, CONTAINER FIRST, as the next engine on the
 // machine makes a box: the container runs on whatever became of the build, so its
-// existence keeps nothing. One whose container went already goes too.
+// existence keeps nothing. One whose container went already goes too, and one whose
+// runtime is set up otherwise since and still lists it.
 //
 // Mutations, each red: record nothing on a build box; take its container for a
-// sign of life; delete its directory alone.
+// sign of life; delete its directory alone; ask no runtime set up otherwise.
 func TestABuildItsNodeDiedInGoesWithItsContainer(t *testing.T) {
 	t.Parallel()
-	for name, containerGone := range map[string]bool{"its container running": false, "its container gone": true} {
+	for name, tc := range map[string]struct {
+		containerGone bool
+		declared      map[string]string
+	}{
+		"its container running":       {},
+		"its container gone":          {containerGone: true},
+		"its runtime's address given": {declared: respelt},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -271,11 +295,11 @@ func TestABuildItsNodeDiedInGoesWithItsContainer(t *testing.T) {
 			if !runtime.holds(left) {
 				t.Fatal("the premise: the build has a container")
 			}
-			if containerGone {
+			if tc.containerGone {
 				runtime.lacking(t, filepath.Join("containers", ContainerPrefix+left.id))
 			}
 
-			box := mustCreate(t, runtime.cell(root, nil), Spec{TurnID: "t1", Placement: Container})
+			box := mustCreate(t, runtime.cell(root, tc.declared), Spec{TurnID: "t1", Placement: Container})
 
 			if !gone(left) || runtime.holds(left) {
 				t.Errorf("the build's box gone: %v, its container kept: %v; want neither there", gone(left),
@@ -427,7 +451,8 @@ func TestADeletedBoxIsNotMadeAgainByItsKeepalive(t *testing.T) {
 // container still says that it is in use.
 //
 // Mutations, each red: judge a build of any cell; tell runtimes apart by nothing,
-// or by their name alone; judge it by no stamp.
+// or by their name alone; take one that does not answer for its own; judge it by no
+// stamp.
 func TestABuildIsLeftToTheCellThatHoldsItsContainer(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -445,6 +470,10 @@ func TestABuildIsLeftToTheCellThatHoldsItsContainer(t *testing.T) {
 		"another daemon": {sweeper: func(t *testing.T, _ buildRuntime, root string) *Local {
 			return newBuildRuntime(t, "docker", root).cell(root,
 				map[string]string{"DOCKER_HOST": "unix:///run/user/1000/docker.sock"})
+		}},
+		"its own by another name, silent": {sweeper: func(t *testing.T, r buildRuntime, root string) *Local {
+			r.having(t, "silent")
+			return r.cell(root, respelt)
 		}},
 		"its own, inside the grace": {grace: 3 * time.Hour},
 		"its own, no record on it": {stays: true, spoil: func(t *testing.T, left boxLayout) {

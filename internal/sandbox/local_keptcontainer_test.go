@@ -137,7 +137,7 @@ func TestAContainerBoxIsDeletedOnlyWithItsContainer(t *testing.T) {
 	ends := map[string]func(ctx context.Context, local *Local) error{
 		"kill": func(ctx context.Context, local *Local) error { return local.Kill(ctx, "box1") },
 		"close": func(ctx context.Context, local *Local) error {
-			box, err := local.reattach("box1")
+			box, err := local.reattach(ctx, "box1")
 			if err != nil {
 				return err
 			}

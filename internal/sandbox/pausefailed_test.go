@@ -61,7 +61,7 @@ func TestAContainerBoxWhosePauseFailedIsNotRecordedPaused(t *testing.T) {
 	}
 
 	says("true")
-	box, err := local.reattach("box1")
+	box, err := local.reattach(t.Context(), "box1")
 	if err != nil {
 		t.Fatal(err)
 	}

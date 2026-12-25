@@ -312,7 +312,7 @@ func TestAFollowUpInAKeptBoxCarriesItsOwnLaunchsEnv(t *testing.T) {
 		t.Fatalf("layout: %v", err)
 	}
 	madeBy(t, container, layout)
-	box, err := container.reattach("box-1")
+	box, err := container.reattach(t.Context(), "box-1")
 	if err != nil {
 		t.Fatalf("reattach: %v", err)
 	}
@@ -1888,7 +1888,7 @@ func TestAnEnvFileAKilledExecLeftIsSweptOnReattach(t *testing.T) {
 	if err != nil {
 		t.Fatalf("envArgs: %v", err)
 	}
-	if _, err := l.reattach("box"); err != nil {
+	if _, err := l.reattach(t.Context(), "box"); err != nil {
 		t.Fatalf("reattach: %v", err)
 	}
 	if _, err := os.Stat(left); !errors.Is(err, fs.ErrNotExist) {

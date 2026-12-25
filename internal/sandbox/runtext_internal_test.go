@@ -180,7 +180,7 @@ func TestEveryBoxReadsWholeUpToMaxFileBytes(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	t.Cleanup(func() { _ = created.Close(context.WithoutCancel(t.Context())) })
-	reattached, err := direct.reattach(created.ID())
+	reattached, err := direct.reattach(t.Context(), created.ID())
 	if err != nil {
 		t.Fatalf("reattach: %v", err)
 	}
@@ -190,7 +190,7 @@ func TestEveryBoxReadsWholeUpToMaxFileBytes(t *testing.T) {
 		t.Fatalf("layout: %v", err)
 	}
 	madeBy(t, container, layout)
-	reattachedContainer, err := container.reattach("contract")
+	reattachedContainer, err := container.reattach(t.Context(), "contract")
 	if err != nil {
 		t.Fatalf("reattach a container box: %v", err)
 	}

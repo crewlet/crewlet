@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
 // engineOf is an engine's id on its host, the same at every ask.
@@ -141,7 +143,7 @@ func TestAnEngineThatCannotTellWhichItIsTouchesNoBox(t *testing.T) {
 	if checks, err := manager.CheckBoxes(t.Context()); len(checks) != 0 || err == nil {
 		t.Errorf("CheckBoxes = %+v, %v; want none, and why", checks, err)
 	}
-	if lefts, err := manager.Left(); len(lefts) != 0 || err == nil {
+	if lefts, err := manager.Left(t.Context()); len(lefts) != 0 || err == nil {
 		t.Errorf("Left = %+v, %v; want none, and why", lefts, err)
 	}
 	rig.manager = manager
@@ -184,8 +186,11 @@ func TestAnEngineThatCannotTellWhichItIsTouchesNoBox(t *testing.T) {
 // same with other settings, never had it and says it is gone, and its files would
 // go under a job still running. One that does not say which is left as well.
 //
+// THE SAME ONE WITH ITS ADDRESS WRITTEN OUT holds it, and lists it.
+//
 // Mutations, each red: ask whichever runtime this node has, in a kill, a connect,
-// a take, a scrub or the listing; take a box without the record for this runtime's.
+// a take, a scrub or the listing; take a box without the record for this runtime's;
+// go by the settings alone.
 func TestABoxIsEndedOnlyThroughTheRuntimeThatHoldsIt(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -195,6 +200,7 @@ func TestABoxIsEndedOnlyThroughTheRuntimeThatHoldsIt(t *testing.T) {
 		reached  bool
 	}{
 		"the same runtime":            {runtime: "docker", reached: true},
+		"the same, its address given": {runtime: "docker", declared: respelt, reached: true},
 		"another runtime":             {runtime: "podman"},
 		"the same, on another daemon": {runtime: "docker", declared: map[string]string{"DOCKER_HOST": "tcp://build.example.com:2376"}},
 		"a box that does not say":     {runtime: "docker", unsaid: true},
@@ -223,8 +229,13 @@ func TestABoxIsEndedOnlyThroughTheRuntimeThatHoldsIt(t *testing.T) {
 			if _, err := local.Connect(t.Context(), box.ID()); errors.Is(err, errRuntimeElsewhere) == tc.reached {
 				t.Errorf("Connect = %v; want it reached: %v", err, tc.reached)
 			}
-			if !tc.reached {
-				kept := KeptBox{Box: box.ID(), Turn: "t-1", Placement: Container}
+			kept := KeptBox{Box: box.ID(), Turn: "t-1", Placement: Container}
+			if tc.reached {
+				if _, outcome, err := local.TakeBox(t.Context(), kept, Spec{TurnID: "t-2"}); err != nil ||
+					outcome != executorkeep.BoxInPlace {
+					t.Errorf("TakeBox = %q, %v; want it in place", outcome, err)
+				}
+			} else {
 				if _, _, err := local.TakeBox(t.Context(), kept, Spec{TurnID: "t-2"}); !errors.Is(err, errRuntimeElsewhere) {
 					t.Errorf("TakeBox = %v; want it refused", err)
 				}
@@ -244,6 +255,85 @@ func TestABoxIsEndedOnlyThroughTheRuntimeThatHoldsIt(t *testing.T) {
 					held.holds(layout), tc.reached)
 			}
 		})
+	}
+}
+
+// A RUNTIME THAT DOES NOT ANSWER SAYS NOTHING OF A BOX made through one set up
+// otherwise: neither that it is gone nor that it is another's. The box stays, unlisted
+// and unsaid, until the runtime answers, once for all of them.
+//
+// Mutations, each red: take no answer for the box's runtime, or for another; wrap a
+// missing command's error; ask it box by box; say nothing of it.
+func TestARuntimeThatDoesNotAnswerLosesNoBox(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		quiet, back func(t *testing.T, r buildRuntime)
+	}{
+		"its daemon silent": {
+			quiet: func(t *testing.T, r buildRuntime) { r.having(t, "silent") },
+			back:  func(t *testing.T, r buildRuntime) { r.lacking(t, "silent") },
+		},
+		"its command missing": {
+			quiet: func(t *testing.T, r buildRuntime) { mustRename(t, r.path, r.path+".aside") },
+			back:  func(t *testing.T, r buildRuntime) { mustRename(t, r.path+".aside", r.path) },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			held := newBuildRuntime(t, "docker", root)
+			var boxes []Sandbox
+			for _, turn := range []string{"t-1", "t-2", "t-3"} {
+				boxes = append(boxes, mustCreate(t, held.cell(root, nil), Spec{TurnID: turn, Placement: Container}))
+			}
+			local := held.cell(root, respelt)
+			manager := managerOver(t, local)
+			id := boxes[0].ID()
+			kept := KeptBox{Box: id, Turn: "t-1", Placement: Container}
+
+			tc.quiet(t, held)
+			if listed, err := manager.HostBoxes(t.Context()); len(listed) != 0 || err == nil {
+				t.Errorf("HostBoxes = %+v, %v; want none, and why", listed, err)
+			}
+			if left, err := manager.Left(t.Context()); len(left) != 0 || err == nil {
+				t.Errorf("Left = %+v, %v; want none, and why", left, err)
+			}
+			for step, err := range map[string]error{
+				"Connect":    second(local.Connect(t.Context(), id)),
+				"TakeBox":    third(local.TakeBox(t.Context(), kept, Spec{TurnID: "t-4"})),
+				"ScrubTaken": second(local.ScrubTaken(t.Context(), kept, nil)),
+				"Kill":       local.Kill(t.Context(), id),
+			} {
+				if err == nil || errors.Is(err, errRuntimeElsewhere) || errors.Is(err, ErrBoxGone) || absent(err) {
+					t.Errorf("%s = %v; want it not told, neither gone nor another runtime's", step, err)
+				}
+			}
+			for _, box := range boxes {
+				if layout := layoutOf(t, box); gone(layout) || !held.holds(layout) {
+					t.Errorf("box %s is gone: %v, its container kept: %v", box.ID(), gone(layout), held.holds(layout))
+				}
+			}
+
+			tc.back(t, held)
+			before := held.listings(t)
+			if listed, err := manager.HostBoxes(t.Context()); len(listed) != len(boxes) || err != nil {
+				t.Errorf("once it answers, HostBoxes = %+v, %v; want all %d", listed, err, len(boxes))
+			}
+			if asked := held.listings(t) - before; asked != 1 {
+				t.Errorf("the runtime was asked %d times for one pass, want once", asked)
+			}
+		})
+	}
+}
+
+func second[T any](_ T, err error) error { return err }
+
+func third[T, U any](_ T, _ U, err error) error { return err }
+
+func mustRename(t *testing.T, from, to string) {
+	t.Helper()
+	if err := os.Rename(from, to); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -296,6 +386,12 @@ func TestABoxNothingRemovesIsSaidWithItsReason(t *testing.T) {
 	left := func(box Sandbox, why string, others bool) {
 		want[box.ID()] = LeftBox{SandboxID: box.ID(), Path: layoutOf(t, box).root, Why: why, Others: others}
 	}
+	contained := func(box Sandbox, why, cli string) {
+		left(box, why, false)
+		w := want[box.ID()]
+		w.Container, w.CLI = ContainerPrefix+box.ID(), cli
+		want[box.ID()] = w
+	}
 
 	mustCreate(t, here, Spec{TurnID: "t-1"})
 	mustCreate(t, here, Spec{Check: "attempt-1"})
@@ -315,15 +411,21 @@ func TestABoxNothingRemovesIsSaidWithItsReason(t *testing.T) {
 	left(garbled, "what made it cannot be read", false)
 	cell := runtime.cell(root, nil)
 	cell.opts.Engine = mine
-	left(mustCreate(t, cell, Spec{TurnID: "t-contained", Placement: Container}), "podman", false)
+	contained(mustCreate(t, cell, Spec{TurnID: "t-contained", Placement: Container}), "podman", "podman")
+	unsaid = mustCreate(t, cell, Spec{TurnID: "t-contained-unsaid", Placement: Container})
+	if err := os.Remove(layoutOf(t, unsaid).makerFile()); err != nil {
+		t.Fatal(err)
+	}
+	contained(unsaid, "does not say which engine", "")
 
-	got, err := managerOver(t, here).Left()
+	got, err := managerOver(t, here).Left(t.Context())
 	if err != nil {
 		t.Fatalf("Left: %v", err)
 	}
 	for _, box := range got {
 		w, ok := want[box.SandboxID]
-		if !ok || box.Path != w.Path || box.Others != w.Others || !strings.Contains(box.Why, w.Why) {
+		if !ok || box.Path != w.Path || box.Others != w.Others || !strings.Contains(box.Why, w.Why) ||
+			box.Container != w.Container || box.CLI != w.CLI {
 			t.Errorf("says %+v, want %+v", box, w)
 		}
 		delete(want, box.SandboxID)
@@ -341,9 +443,81 @@ func TestABoxNothingRemovesIsSaidWithItsReason(t *testing.T) {
 	if boxes, err := m.HostBoxes(t.Context()); err != nil || len(boxes) != 0 {
 		t.Errorf("HostBoxes = %+v, %v; want none this node could end", boxes, err)
 	}
-	if got, err := m.Left(); err != nil || len(got) != 1 || got[0].SandboxID != run.ID() || got[0].Others ||
+	if got, err := m.Left(t.Context()); err != nil || len(got) != 1 || got[0].SandboxID != run.ID() || got[0].Others ||
 		!strings.Contains(got[0].Why, "direct cell") {
 		t.Errorf("Left = %+v, %v; want the direct box, and why", got, err)
+	}
+}
+
+// A BOX REMOVED WHILE IT IS READ IS NOBODY'S TO SEE TO, and is not said.
+//
+// Mutation: say what the first reads found.
+func TestABoxRemovedWhileItIsReadIsNotSaid(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	mine := engineOf()
+	layout := layoutOf(t, mustCreate(t, directOf(t, root, mine), Spec{TurnID: "t-1"}))
+	engine, err := mine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stands := true
+	reached := func(Placement, string) (bool, error) {
+		if !stands {
+			if err := removeBox(layout); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return false, nil
+	}
+	if box, err := leftBox(layout, engine, reached); err != nil || box.Why == "" {
+		t.Fatalf("the premise: leftBox = %+v, %v; want the standing box said", box, err)
+	}
+	stands = false
+	if box, err := leftBox(layout, engine, reached); err != nil || box.Why != "" {
+		t.Errorf("leftBox = %+v, %v; want nothing of a box that went", box, err)
+	}
+}
+
+// A LEFT BOX IS SAID WITH HOW TO REMOVE IT, its container by name: with its directory
+// alone gone, nothing finds the container again.
+//
+// Mutations, each red: name no container; give its command for a direct box.
+func TestALeftBoxIsSaidWithItsContainer(t *testing.T) {
+	root := t.TempDir()
+	mine := engineOf()
+	here := directOf(t, root, mine)
+	cell := newBuildRuntime(t, "podman", root).cell(root, nil)
+	cell.opts.Engine = mine
+	contained := mustCreate(t, cell, Spec{TurnID: "t-contained", Placement: Container})
+	var unsaid []Sandbox
+	for _, box := range []Sandbox{
+		mustCreate(t, cell, Spec{TurnID: "t-unsaid", Placement: Container}),
+		mustCreate(t, here, Spec{TurnID: "t-direct"}),
+	} {
+		if err := os.Remove(layoutOf(t, box).makerFile()); err != nil {
+			t.Fatal(err)
+		}
+		unsaid = append(unsaid, box)
+	}
+
+	logs := captureLogs(t)
+	var left LeftBoxes
+	left.Say(t.Context(), managerOver(t, here), time.Now(), false)
+	for box, want := range map[Sandbox]string{
+		contained: "remove its container with `podman rm -f " + ContainerPrefix + contained.ID() + "` and delete its directory",
+		unsaid[0]: "remove its container with the `rm -f` of the runtime it is in and delete its directory",
+		unsaid[1]: "once nothing runs in it, delete its directory",
+	} {
+		var line string
+		for l := range strings.Lines(logs.String()) {
+			if strings.Contains(l, "msg=sandbox_box_left") && strings.Contains(l, "sandbox_id="+box.ID()) {
+				line = l
+			}
+		}
+		if !strings.Contains(line, want) || strings.Contains(line, "container="+ContainerPrefix+box.ID()) == (box == unsaid[1]) {
+			t.Errorf("box %s is said as %q, want %q", box.ID(), line, want)
+		}
 	}
 }
 
@@ -408,10 +582,11 @@ func TestALeftBoxIsSaidOnceADay(t *testing.T) {
 }
 
 // ANOTHER ENGINE'S BOXES BESIDE AN ID DRAWN AT THIS START may be the node's own from
-// before, and are said as a warning that names that cause; otherwise the engine that
-// made them sees to them.
+// before, and are said as a warning that names that cause. At any later start they may
+// be so still, and are not said to be another's to remove for certain.
 //
-// Mutation: say them alike whether the id is new or not.
+// Mutations, each red: say them alike whether the id is new or not; say flatly that
+// their engine removes them.
 func TestBoxesBesideANewEngineIDAreSaidWithTheirCause(t *testing.T) {
 	root := t.TempDir()
 	mustCreate(t, directOf(t, root, engineOf()), Spec{TurnID: "t-before"})
@@ -422,7 +597,8 @@ func TestBoxesBesideANewEngineIDAreSaidWithTheirCause(t *testing.T) {
 		left.Say(t.Context(), manager, time.Now(), drawn)
 		said := logs.String()
 		if !strings.Contains(said, "msg=sandbox_boxes_of_another_engine") ||
-			strings.Contains(said, "level=WARN") != drawn || strings.Contains(said, "drew its engine id at this start") != drawn {
+			strings.Contains(said, "level=WARN") != drawn || strings.Contains(said, "drew its engine id at this start") != drawn ||
+			strings.Contains(said, "if that engine still runs, it removes them") == drawn {
 			t.Errorf("with a new id: %v, it says:\n%s", drawn, said)
 		}
 	}

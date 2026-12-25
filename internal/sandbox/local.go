@@ -1783,7 +1783,7 @@ func (l *Local) runArgv(ctx context.Context, layout boxLayout, name, image strin
 // coordinator reattaches to must be runnable immediately. That is exactly why
 // the pause reaper must use Kill instead.
 func (l *Local) Connect(ctx context.Context, sandboxID string) (Sandbox, error) {
-	box, err := l.reattach(sandboxID)
+	box, err := l.reattach(ctx, sandboxID)
 	if err != nil {
 		return nil, err
 	}
@@ -1806,7 +1806,7 @@ func (l *Local) Connect(ctx context.Context, sandboxID string) (Sandbox, error) 
 // cannot say is not taken for a pause, since the files stay readable and the
 // probe's own error is the honest report.
 func (l *Local) Attach(ctx context.Context, sandboxID string) (Sandbox, error) {
-	box, err := l.reattach(sandboxID)
+	box, err := l.reattach(ctx, sandboxID)
 	if err != nil {
 		return nil, err
 	}
@@ -1819,7 +1819,7 @@ func (l *Local) Attach(ctx context.Context, sandboxID string) (Sandbox, error) {
 
 // reattach is a box by id, rebuilt from its own directory, with nothing about
 // its job changed.
-func (l *Local) reattach(sandboxID string) (Sandbox, error) {
+func (l *Local) reattach(ctx context.Context, sandboxID string) (Sandbox, error) {
 	layout, err := l.layout(sandboxID)
 	if err != nil {
 		return nil, err
@@ -1842,7 +1842,7 @@ func (l *Local) reattach(sandboxID string) (Sandbox, error) {
 	if l.opts.Placement == Direct {
 		return &directBox{layout: layout, credentials: credentials}, nil
 	}
-	if err := l.reaches(layout); err != nil {
+	if err := l.reaches(layout, l.held(ctx)); err != nil {
 		return nil, err
 	}
 	box := &containerBox{
@@ -1873,7 +1873,7 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 		// ITS FILES GONE BY HAND, nothing says which runtime held it and nothing is
 		// left to lose: this one is asked all the same.
 		if _, err := os.Stat(layout.root); !absent(err) {
-			if err := l.reaches(layout); err != nil {
+			if err := l.reaches(layout, l.held(ctx)); err != nil {
 				return err
 			}
 		}
@@ -2108,6 +2108,7 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 		return
 	}
 	engine, engineErr := l.opts.Engine.id()
+	held := l.held(ctx)
 	cutoff := time.Now().Add(-max(minReapAge, olderThan))
 	var builds, candidates []boxLayout
 	for _, entry := range entries {
@@ -2119,7 +2120,7 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 			continue
 		}
 		switch run, recorded, runErr := recordedRun(layout); {
-		case !l.tells(layout, recorded):
+		case !l.tells(layout, recorded, held):
 		case runErr != nil && (engineErr != nil || !madeByEngine(layout, engine)):
 		case !recorded:
 			candidates = append(candidates, layout)
@@ -2157,9 +2158,10 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 
 	var live map[string]bool
 	if l.opts.Placement == Container {
-		if live, err = l.liveContainers(ctx); err != nil {
+		if live, err = held(); err != nil {
 			// Cannot tell what is alive, so reap nothing: deleting a live
 			// box's checkout is unrecoverable, a lingering directory is not.
+			localLog.Warn("local_sandbox_reap_listing_failed", "error", err.Error())
 			return
 		}
 	}
@@ -2242,8 +2244,8 @@ func (l *Local) boxIsAlive(layout boxLayout, live map[string]bool) bool {
 
 // liveContainers names every crewlet container this runtime still has.
 //
-// One listing per reap, rather than an inspect per box: the reap runs on the
-// Create path, which an agent is waiting on.
+// One listing per pass over boxes ([Local.held]), rather than an inspect per box:
+// the reap runs on the Create path, which an agent is waiting on.
 func (l *Local) liveContainers(ctx context.Context) (map[string]bool, error) {
 	result, err := runHost(ctx, l.cli.command(0,
 		"ps", "-a", "--filter", "name="+ContainerPrefix, "--format", "{{.Names}}"))
@@ -2252,7 +2254,6 @@ func (l *Local) liveContainers(ctx context.Context) (map[string]bool, error) {
 		if err != nil {
 			detail = err.Error()
 		}
-		localLog.Warn("local_sandbox_reap_listing_failed", "error", detail)
 		// WRAPPED, with the detail: the runtime down, unreachable or refusing are
 		// three different operator actions.
 		if err != nil {

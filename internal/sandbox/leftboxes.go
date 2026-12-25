@@ -34,23 +34,34 @@ func (l *Local) boxNames() ([]string, error) {
 }
 
 // boxReacher is a backend that may hold a box's files and not reach what runs in
-// it ([Local.Reaches]).
+// it ([Local.Reaching]).
 type boxReacher interface {
-	Reaches(id string) bool
+	Reaching(ctx context.Context) func(id string) (bool, error)
 }
 
 var _ boxReacher = (*Local)(nil)
 
-// reachesBox reports whether box id of placement can be ended from here. ONE THAT
+// boxReach is whether a box of a cell can be ended from here, an error where that
+// could not be told.
+type boxReach func(placement Placement, id string) (bool, error)
+
+// reaching answers, for one pass over boxes, which can be ended from here. ONE THAT
 // CANNOT IS NOT LISTED TO ITS RECLAIMER, which would try it and fail on every
-// pass: it is said instead ([LeftBoxes]).
-func (m *Manager) reachesBox(placement Placement, id string) bool {
-	provider, err := m.Provider(placement)
-	if err != nil {
-		return false
+// pass: it is said instead ([LeftBoxes]). One that could not be told is neither.
+func (m *Manager) reaching(ctx context.Context) boxReach {
+	cells := map[Placement]func(id string) (bool, error){}
+	return func(placement Placement, id string) (bool, error) {
+		reached, asked := cells[placement]
+		if !asked {
+			provider, err := m.Provider(placement)
+			reached = func(string) (bool, error) { return err == nil, nil }
+			if reacher, ok := provider.(boxReacher); ok && err == nil {
+				reached = reacher.Reaching(ctx)
+			}
+			cells[placement] = reached
+		}
+		return reached(id)
 	}
-	reacher, ok := provider.(boxReacher)
-	return !ok || reacher.Reaches(id)
 }
 
 // LeftBox is a box on this host that no run and no check here will end, and why.
@@ -60,14 +71,18 @@ type LeftBox struct {
 	Why       string
 	// Others is whether it is another engine's ([EngineID]), which may be using it.
 	Others bool
+	// Container is its container's name, "" for a direct box's or one that does not
+	// say, and CLI the command it was made through, "" where that is not known.
+	Container, CLI string
 }
 
 // Left are the boxes under the roots of this manager's local cells that no run and
 // no check here ends: another engine's, one whose records cannot be read, one that says
 // not who made it, and one made in a cell or a runtime this node does not have.
-func (m *Manager) Left() ([]LeftBox, error) {
-	seen := map[string]bool{}
+func (m *Manager) Left(ctx context.Context) ([]LeftBox, error) {
+	seen, reached := map[string]bool{}, m.reaching(ctx)
 	var out []LeftBox
+	var untold error
 	var failed []error
 	for _, l := range m.here() {
 		if seen[l.root] {
@@ -82,47 +97,88 @@ func (m *Manager) Left() ([]LeftBox, error) {
 		names, err := l.boxNames()
 		failed = append(failed, err)
 		for _, id := range names {
-			layout := l.layoutOf(id)
-			if why, others := m.leftWhy(layout, engine); why != "" {
-				out = append(out, LeftBox{SandboxID: id, Path: layout.root, Why: why, Others: others})
+			box, err := leftBox(l.layoutOf(id), engine, reached)
+			if err != nil {
+				untold = err
+			}
+			if box.Why != "" {
+				out = append(out, box)
 			}
 		}
 	}
-	return out, errors.Join(failed...)
+	return out, errors.Join(append(failed, untold)...)
 }
 
-// leftWhy is why neither a run nor a check here ends the box at layout, "" for one
-// they end, and for the orphan reaper's unless it was made for something unknown.
-func (m *Manager) leftWhy(layout boxLayout, engine uuid.UUID) (why string, others bool) {
+// leftBox is the box at layout with why neither a run nor a check here ends it, no
+// Why for one they end, and for the orphan reaper's unless it was made for
+// something unknown. An error is a box of which that could not be told.
+func leftBox(layout boxLayout, engine uuid.UUID, reached boxReach) (LeftBox, error) {
 	run, recorded, runErr := recordedRun(layout)
 	made, madeErr := recordedMaker(layout)
+	box := LeftBox{SandboxID: layout.id, Path: layout.root, CLI: made.CLI}
 	cell := Direct
 	if made.Runtime != "" {
 		cell = Container
 	}
-	elsewhere := !m.reachesBox(cell, layout.id)
+	if cell == Container || run.Placement == Container {
+		box.Container = ContainerPrefix + layout.id
+	}
 	// WHAT NEITHER A RUN NOR A CHECK NAMES IS NO ENGINE'S: the orphan reaper of
 	// whichever reaches it takes it.
 	named := (recorded || runErr != nil) && !run.Build
 	switch {
 	case absent(madeErr) && !recorded && runErr == nil:
-		return "", false
 	case absent(madeErr):
-		return "it does not say which engine made it", false
+		box.Why = "it does not say which engine made it"
 	case madeErr != nil:
-		return "its record of what made it cannot be read", false
-	case made.Engine != engine && (named || elsewhere):
-		return fmt.Sprintf("it was made by another engine, %s", made.Engine), true
-	case elsewhere && cell == Direct:
-		return "it was made in the direct cell, which this node does not run now", false
-	case elsewhere:
-		return fmt.Sprintf("its container is in %s, which this node does not find, or runs with other settings",
-			cmp.Or(made.CLI, "a container runtime")), false
-	case runErr != nil:
-		return "its record of what it was made for cannot be read, so it goes only once nothing has used it " +
-			"for providers.sandbox.host_grace_seconds", false
+		box.Why = "its record of what made it cannot be read"
+	case made.Engine != engine && named:
+		box.Others = true
+	default:
+		here, err := reached(cell, layout.id)
+		switch {
+		case err != nil:
+			return LeftBox{}, err
+		case !here && made.Engine != engine:
+			box.Others = true
+		case !here && cell == Direct:
+			box.Why = "it was made in the direct cell, which this node does not run now"
+		case !here:
+			box.Why = fmt.Sprintf("its container is in %s, which this node does not find, or runs with other settings",
+				cmp.Or(made.CLI, "a container runtime"))
+		case runErr != nil:
+			box.Why = "its record of what it was made for cannot be read, so it goes only once nothing has used it " +
+				"for providers.sandbox.host_grace_seconds"
+		}
 	}
-	return "", false
+	if box.Others {
+		box.Why = fmt.Sprintf("it was made by another engine, %s", made.Engine)
+	}
+	if box.Why != "" && !saysAnything(layout) {
+		// REMOVED WHILE IT WAS READ, and nobody's to see to.
+		return LeftBox{}, nil
+	}
+	return box, nil
+}
+
+// saysAnything reports whether a box still has a record of what it was made for or
+// of what made it, readable or not: one being removed soon has neither.
+func saysAnything(layout boxLayout) bool {
+	_, recorded, runErr := recordedRun(layout)
+	_, madeErr := recordedMaker(layout)
+	return recorded || runErr != nil || !absent(madeErr)
+}
+
+// byHand is how a person removes a box that is left. ITS CONTAINER TOO, which
+// nothing finds again once the directory that names it is gone.
+func (b LeftBox) byHand() string {
+	switch {
+	case b.Container == "":
+		return "delete its directory"
+	case b.CLI == "":
+		return "remove its container with the `rm -f` of the runtime it is in and delete its directory"
+	}
+	return fmt.Sprintf("remove its container with `%s rm -f %s` and delete its directory", b.CLI, b.Container)
 }
 
 // leftSaidEvery is how often a box that is left is said again: it stays until a
@@ -142,7 +198,7 @@ type LeftBoxes struct {
 // store directory that did not last ([EngineID]), and nobody's now. A WARNING THEN,
 // since only a person can tell.
 func (b *LeftBoxes) Say(ctx context.Context, m *Manager, now time.Time, drawn bool) {
-	left, err := m.Left()
+	left, err := m.Left(ctx)
 	if err != nil {
 		log.WarnContext(ctx, "sandbox_boxes_left_unlisted", "error", err.Error(), "detail", "the next pass tries again")
 	}
@@ -170,11 +226,13 @@ func (b *LeftBoxes) Say(ctx context.Context, m *Manager, now time.Time, drawn bo
 					"them, and keep that directory on storage that lives as long as the box root's")
 		case box.Others && due(box.Why):
 			log.InfoContext(ctx, "sandbox_boxes_of_another_engine", "path", filepath.Dir(box.Path), "why", box.Why,
-				"detail", "that engine removes them; delete them yourself only if it is gone for good")
+				"detail", "if that engine still runs, it removes them. If it is gone for good, or was this node's own before "+
+					"its store's directory was lost, nothing does: delete them once nothing runs in them")
 		case !box.Others && due(box.Path):
-			log.WarnContext(ctx, "sandbox_box_left", "sandbox_id", box.SandboxID, "path", box.Path, "why", box.Why,
+			log.WarnContext(ctx, "sandbox_box_left", "sandbox_id", box.SandboxID, "path", box.Path,
+				"container", box.Container, "why", box.Why,
 				"detail", "no run or check here ends the box: bring back the cell or the runtime it was made in and restart "+
-					"the engine, or delete its directory once nothing runs in it")
+					"the engine, or, once nothing runs in it, "+box.byHand())
 		}
 	}
 	if err == nil {
