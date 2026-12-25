@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,13 +19,43 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-// silentAPI is an API server that says nothing to an exec: before its upgrade, or once it
-// has upgraded it. asked is closed as the exec reaches it.
-func silentAPI(t *testing.T, upgrades bool) (cfg *rest.Config, asked chan struct{}) {
+// silentFrom is how far an API server goes with an exec before it says nothing more.
+type silentFrom string
+
+const (
+	silentOnceReached  silentFrom = "it takes the connection alone" // no TLS handshake
+	silentOnceAsked    silentFrom = "it is asked for the upgrade"
+	silentOnceUpgraded silentFrom = "it has upgraded it"
+)
+
+// silentAPI is an API server that says nothing to an exec from at on, over TLS as a
+// cluster's is. asked is closed as the exec gets there, left as it lets its connection go.
+func silentAPI(t *testing.T, at silentFrom) (cfg *rest.Config, asked, left chan struct{}) {
 	t.Helper()
-	asked, over := make(chan struct{}), make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if upgrades {
+	asked, left = make(chan struct{}), make(chan struct{})
+	insecure := rest.TLSClientConfig{Insecure: true}
+	if at == silentOnceReached {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			defer close(left)
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			_, _ = conn.Read(make([]byte, 1)) // its handshake began
+			close(asked)
+			_, _ = io.Copy(io.Discard, conn)
+		}()
+		t.Cleanup(func() { _ = l.Close() })
+		return &rest.Config{Host: "https://" + l.Addr().String(), TLSClientConfig: insecure}, asked, left
+	}
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(left)
+		if at == silentOnceUpgraded {
 			conn, _, err := http.NewResponseController(w).Hijack()
 			if err != nil {
 				t.Errorf("the exec's connection was not taken: %v", err)
@@ -35,12 +66,15 @@ func silentAPI(t *testing.T, upgrades bool) (cfg *rest.Config, asked chan struct
 			protocol, _, _ := strings.Cut(r.Header.Get("Sec-Websocket-Protocol"), ",")
 			_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
 				"Sec-WebSocket-Accept: "+base64.StdEncoding.EncodeToString(sum[:])+"\r\nSec-WebSocket-Protocol: "+protocol+"\r\n\r\n")
+			close(asked)
+			_, _ = io.Copy(io.Discard, conn)
+			return
 		}
 		close(asked)
-		<-over
+		<-r.Context().Done()
 	}))
-	t.Cleanup(func() { close(over); srv.CloseClientConnections(); srv.Close() })
-	return &rest.Config{Host: srv.URL}, asked
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	return &rest.Config{Host: srv.URL, TLSClientConfig: insecure}, asked, left
 }
 
 // execOn runs a command through the exec of cfg's API server, answering what was read of its stdin.
@@ -56,15 +90,22 @@ func execOn(ctx context.Context, t *testing.T, cfg *rest.Config, opening time.Du
 }
 
 // AN API SERVER THAT ACCEPTS AN EXEC AND NEVER ANSWERS HOLDS NOBODY past the opening's
-// bound, though its caller names no deadline: the exec is no answer, and its command was
-// handed to nobody.
+// bound, though its caller names no deadline, wherever in the opening it goes silent: the
+// exec is no answer, its command was handed to nobody, and its connection is let go.
 //
-// Mutation, red by never ending: give the exec its caller's context.
+// Mutations, each red by never ending: leave the bound to the connection's deadline alone,
+// which client-go sets once the handshake is over; or give the connection none.
 func TestAnExecTheAPIServerNeverOpensEnds(t *testing.T) {
 	t.Parallel()
-	cfg, _ := silentAPI(t, false)
-	if handed, err := execOn(t.Context(), t, cfg, 100*time.Millisecond); !errors.Is(err, errKubeUnopened) || handed != 0 {
-		t.Errorf("the exec = %v with %d bytes of its command read, want %v and none", err, handed, errKubeUnopened)
+	for _, at := range []silentFrom{silentOnceReached, silentOnceAsked} {
+		t.Run(string(at), func(t *testing.T) {
+			t.Parallel()
+			cfg, _, left := silentAPI(t, at)
+			if handed, err := execOn(t.Context(), t, cfg, 100*time.Millisecond); !errors.Is(err, errKubeUnopened) || handed != 0 {
+				t.Errorf("the exec = %v with %d bytes of its command read, want %v and none", err, handed, errKubeUnopened)
+			}
+			<-left
+		})
 	}
 }
 
@@ -73,11 +114,16 @@ func TestAnExecTheAPIServerNeverOpensEnds(t *testing.T) {
 // Mutation, red by never ending: wait for the opening whatever ends the caller's context.
 func TestAStopFreesAnExecStillOpening(t *testing.T) {
 	t.Parallel()
-	cfg, asked := silentAPI(t, false)
-	ctx, stop := context.WithCancel(t.Context())
-	go func() { <-asked; stop() }()
-	if handed, err := execOn(ctx, t, cfg, 24*time.Hour); !errors.Is(err, context.Canceled) || handed != 0 {
-		t.Errorf("the exec = %v with %d bytes of its command read, want it stopped and none", err, handed)
+	for _, at := range []silentFrom{silentOnceReached, silentOnceAsked} {
+		t.Run(string(at), func(t *testing.T) {
+			t.Parallel()
+			cfg, asked, _ := silentAPI(t, at)
+			ctx, stop := context.WithCancel(t.Context())
+			go func() { <-asked; stop() }()
+			if handed, err := execOn(ctx, t, cfg, 24*time.Hour); !errors.Is(err, context.Canceled) || handed != 0 {
+				t.Errorf("the exec = %v with %d bytes of its command read, want it stopped and none", err, handed)
+			}
+		})
 	}
 }
 
@@ -126,7 +172,7 @@ func TestAnExecRefusedItsWebSocketSaysWhatToLookAt(t *testing.T) {
 // client-go that pings no more turns this red, by never ending.
 func TestAnExecWhoseAPIServerGoesSilentEnds(t *testing.T) {
 	t.Parallel()
-	cfg, _ := silentAPI(t, true)
+	cfg, _, _ := silentAPI(t, silentOnceUpgraded)
 	if handed, err := execOn(t.Context(), t, cfg, 10*time.Second); err == nil || errors.Is(err, errKubeUnopened) || handed == 0 {
 		t.Errorf("the exec = %v with %d bytes of its command read, want it ended as one that opened", err, handed)
 	}
