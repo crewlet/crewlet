@@ -111,10 +111,9 @@ func (e *Engine) startStatusRecords(ctx context.Context) {
 	}()
 }
 
-// statusRecordClaimed is the seat host's word that this node's presence was
-// claimed at a new epoch ([seat.Config].PresenceClaimed): the writer's next
-// pass is now. Called on the beat, so it never blocks; a node whose writer
-// has not started, or has stopped, has nothing to wake.
+// statusRecordClaimed is this node's presence having been claimed at a new epoch
+// ([Engine.presenceClaimed]): the writer's next pass is now. It never blocks; a
+// node whose writer has not started, or has stopped, has nothing to wake.
 func (e *Engine) statusRecordClaimed(int64) {
 	e.statusRecords.mu.Lock()
 	w, running := e.statusRecords.writer, e.statusRecords.cancel != nil

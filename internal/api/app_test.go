@@ -44,6 +44,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
@@ -92,7 +93,7 @@ func runSuite(m *testing.M) int {
 	}
 	defer dashboard.Stop(context.Background())
 	embeddedDashboard = embedded{app: dashboard, crawl: crawl(dashboard)}
-	return m.Run()
+	return sandboxtest.WithBoxRoot(m.Run)
 }
 
 // fakeRuntime is the engine's answers, fixed.

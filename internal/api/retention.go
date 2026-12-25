@@ -50,7 +50,7 @@ type retentionWriter interface {
 // press.
 type NodeGate interface {
 	// Evict answers a [*statelog.EvictionRefusal], wrapped, for a node
-	// still holding a live presence lease — which this route reports as a
+	// that still runs or comes back — which this route reports as a
 	// refusal rather than a failure.
 	//
 	// THE REQUEST CARRIES WHO PRESSED, as the principal the guard

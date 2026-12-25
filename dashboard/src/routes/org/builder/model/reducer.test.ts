@@ -177,8 +177,8 @@ describe("loading the base", () => {
     });
     expect(removed.refusal).toBeNull();
     expect(removed.log.ops[0]).toMatchObject({
+      type: "remove",
       target: "seat:sre",
-      accessLevels: [{ handle: "sre", before: "maintainer" }],
     });
   });
 

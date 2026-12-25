@@ -212,7 +212,7 @@ func TestHostToolNamesFollowTheWebStance(t *testing.T) {
 		{"claude-code", WebToolsAllowed, []string{"WebFetch", "WebSearch"}},
 		{"claude-code", WebToolsDenied, nil},
 		{"claude-code", WebToolsSearch, []string{"WebSearch"}},
-		{"kimi-code", WebToolsAllowed, []string{"FetchURL", "WebSearch", "select_tools"}},
+		{"kimi-code", WebToolsAllowed, []string{"WebSearch", "select_tools"}},
 		{"kimi-code", WebToolsDenied, []string{"select_tools"}},
 		{"pi", WebToolsAllowed, nil},
 	} {
@@ -248,6 +248,37 @@ func TestABrokenHostToolsStatementIsRefused(t *testing.T) {
 	} {
 		if _, err := Load(c.harness, map[string]any{"host_tools": c.stated}); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want it to say %q", c.harness, err, want)
+		}
+	}
+}
+
+// A HARNESS'S OWN FETCH SAYS WHAT HOLDS IT: its address is its model's choice and
+// its reach the engine host's, so a profile that offers one states what keeps it
+// to the public internet, and one whose fetch the engine's stands in for offers
+// none of its own.
+//
+// Mutation: drop fetch from a profile, or put a fetch back beside the engine's.
+func TestEveryWebFetchSaysWhatHoldsIt(t *testing.T) {
+	t.Parallel()
+	fetches := map[string]bool{"WebFetch": true, "web_fetch": true, "webfetch": true, "FetchURL": true, "web_extract": true}
+	for _, name := range BuiltinNames() {
+		p, _ := Builtin(name)
+		if name == "custom" {
+			continue // the operator's own to state
+		}
+		if p.HostTools == nil {
+			t.Errorf("%s states nothing of the tools a call has", name)
+			continue
+		}
+		offers := slices.ContainsFunc(p.HostTools.Web, func(tool string) bool { return fetches[tool] })
+		if held := p.HostTools.Fetch == FetchProxied || p.HostTools.Fetch == FetchRefused; held != offers {
+			t.Errorf("%s offers a fetch of its own: %t, and says %q of it", name, offers, p.HostTools.Fetch)
+		}
+	}
+	for value, want := range map[string]string{"open": "host_tools.fetch is", "proxied": "names no web tool"} {
+		_, err := Load("pi", map[string]any{"host_tools": map[string]any{"fetch": value}})
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("fetch %q of a harness with no web tool loaded: %v", value, err)
 		}
 	}
 }

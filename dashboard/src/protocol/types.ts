@@ -56,6 +56,7 @@ import type { BUDGET_WINDOWS } from "../contract/config.ts";
 import type { SettingRange } from "../contract/limits.ts";
 import type { GrowthChangesAnswer } from "../contract/growth.ts";
 import type {
+  AwayFailure,
   AwayNode,
   MACHINE_HOLDINGS,
   MACHINE_WINDOWS,
@@ -1878,7 +1879,7 @@ export interface ConfigProblem {
  */
 export interface ConfigWarning {
   kind: "dangling_reference" | "admission" | (string & {});
-  ref: "lead" | "unit" | "manages" | "gitlab_access_level" | "" | (string & {});
+  ref: "lead" | "unit" | "manages" | "" | (string & {});
   path: string;
   /** As on [ConfigProblem]: `null` when it names no place in the document. */
   segments: (string | number)[] | null;
@@ -2779,6 +2780,9 @@ export interface RetentionReport {
    * during.
    */
   register_readable: boolean;
+  /** False means that the node couldn't tell which nodes are live or away: a
+   *  row that says neither is no answer then. */
+  presence_readable: boolean;
   /**
    * The level the node SERVED this document at, which is what keeps a
    * replication answer inside the read-level contract rather than exempt from
@@ -2981,11 +2985,21 @@ export interface RetentionNode {
    *  live-and-not-counted is one inside its eviction fence window. */
   counted: boolean;
   live: boolean;
+  /** What it does where it takes no work and still runs or comes back, ABSENT
+   *  otherwise. It has the last word over `live`. */
+  away?: RetentionNodeAway;
   /** ABSENT for a node that is live and has never reported, which renders as
    *  "counted, no position yet" rather than as a node at position zero. */
   at?: string;
   domains?: Record<string, RetentionNodeDomain>;
   evicted?: RetentionEviction;
+}
+
+/** The part of its entry in `GET /fleet`'s `away` that says what the node does. */
+export interface RetentionNodeAway {
+  reason: AwayNode["reason"];
+  state: AwayNode["state"];
+  failed?: Pick<AwayFailure, "tries" | "since">;
 }
 
 export interface RetentionNodeDomain {

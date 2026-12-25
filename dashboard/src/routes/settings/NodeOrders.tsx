@@ -22,7 +22,6 @@ import {
   Select,
   TableDateCell,
   TableKeyCell,
-  Tag,
   useToast,
   type ConsequenceItem,
 } from "@crewlethq/ui";
@@ -47,6 +46,7 @@ import {
 import { engineWords, refusalText } from "~/lib/refusal.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { FleetAnswer, FleetNode } from "~/protocol/index.ts";
+import { AwayTag } from "./AwayTag.tsx";
 
 const VERB: Record<NodeOp, string> = { restart: "Restart", drain: "Drain", start: "Start" };
 
@@ -400,22 +400,13 @@ export function NodeOrderDialog({
   );
 }
 
-/** Who sent a node away and when, or that its engine failed, or what runs it stopped it. */
+/** Who sent a node away and when, or that its engine failed, or what runs it stopped or started it. */
 function askedBy(a: AwayNode, now: number): string {
   const when = relTime(a.since, now);
   if (a.by) return `Asked by ${authorLabel(a.by, a.operator_id, calledAuthor(a.by))}, ${when}.`;
   return a.failed
     ? `Its engine first failed ${ago(a.failed.since, now)}.`
     : `By what runs it, ${when}.`;
-}
-
-/** The tag a node that takes no work wears, on every surface that names it. */
-export function AwayTag({ away }: { away: AwayNode }) {
-  return away.overdue ? (
-    <Tag variant="danger">not back</Tag>
-  ) : (
-    <Tag variant={engineFailure(away) ? "danger" : "warning"}>{awayWord(away)}</Tag>
-  );
 }
 
 /** How far a node has got, and what its engine ended on where that is why it isn't back. */

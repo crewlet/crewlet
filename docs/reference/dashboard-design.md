@@ -5110,6 +5110,9 @@ dashboard has no gesture for keeps the engine's sentence. A check is named in
 words alone, never with the engine's term (`min_hold`) under it, and a log's own
 page calls itself a log. **Evict is held with its reason** on the fleet's only
 node and on the node answering the reader: eviction is for a node that has gone.
+A node's row says **live**, or what one that is only away does ("drained",
+"restarting", in the words of Settings › Nodes); where nobody could tell, the
+page says so once above the rows.
 
 With nothing backed up and every node's history read, the figure says "none yet"
 and the two lists are not drawn. Otherwise:

@@ -229,6 +229,14 @@ type Provider struct {
 	// The suite's alone.
 	hooks *captureHooks
 
+	// pages reads the engine's web fetch's pages; nil is the process's reader
+	// ([publicPages]). The suite's alone.
+	pages pageReader
+
+	// toldUnread is where an address that names no host stands, once logged
+	// ([Provider.openGate]).
+	toldUnread sync.Map
+
 	// now is the clock the bench is read against — time.Now, and a fixed
 	// clock in the suite, which has to watch a window end without waiting
 	// a minute for it — and the one a run's record reader dates each
@@ -457,6 +465,9 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 	if route.KeepsDefault {
 		req = withHarnessNote(req, p.toolsLine())
 	}
+	if p.profile.FetchesThroughProxy() {
+		req = withWebNote(req)
+	}
 	var system string
 	if route.Channel.Declared() {
 		system, req = SplitSystem(req)
@@ -521,11 +532,17 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		}
 	}()
 
+	gate, err := p.openGate(ctx, seat, checkout)
+	if err != nil {
+		return nil, p.fail(llm.KindFatal, err)
+	}
+	defer gate.close()
+
 	in := invocation{
 		binary:  p.profile.Binary,
 		args:    p.argv(req.Tools != nil),
 		dir:     checkout.Work,
-		env:     buildEnv(p.profile, checkout, p.callEnv(), p.auth),
+		env:     gate.environ(childEnv(p.profile, checkout, p.callEnv(), p.auth)),
 		timeout: p.timeout,
 		grace:   p.termGrace,
 		failOn:  p.profile.FailureMarkers,
@@ -776,7 +793,7 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		for _, arg := range p.profile.UsageArgs {
 			args = append(args, strings.ReplaceAll(arg, "{session}", session))
 		}
-		env := buildEnv(p.profile, checkout, p.env, p.auth)
+		env := gate.environ(childEnv(p.profile, checkout, p.env, p.auth))
 		ask := true
 		reportCtx := ctx
 		if tools != nil {

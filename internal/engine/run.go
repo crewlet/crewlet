@@ -248,6 +248,11 @@ type Engine struct {
 	mode        statelog.MaintenanceMode
 	incarnation string
 
+	// leftAdmission is whether this node's boot may have left the admission of a
+	// process before it, and superseding what looks for one again ([Engine.supersede]).
+	leftAdmission bool
+	superseding   *loop
+
 	// id is this node's stable identity, resolved once at construction. A
 	// placement, not a process: what registers under it survives a restart.
 	id string
@@ -1857,7 +1862,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	} else {
 		// Assigned, not `opened, err :=`, which would shadow the err above, the
 		// one shape govet cannot tell from the bug its check is on for.
-		backends, err = OpenBackends(ctx, opts.Bootstrap, opts.Metrics, queue.WithMint(mint))
+		backends, err = OpenBackends(ctx, opts.Bootstrap, opts.Metrics, queue.WithMint(mint), queue.WithProcess(process))
 		if err != nil {
 			return nil, err
 		}
@@ -2170,6 +2175,11 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 			return
 		}
 		err = lostDuring(backends.Queue, err)
+		// A boot that is cancelled was stopped by what runs the node, so nobody is to wait
+		// for it. Said here: the caller has no engine yet to say it to.
+		if ctx.Err() != nil && e.away != nil {
+			e.StopInstead()
+		}
 		e.teardown(context.WithoutCancel(ctx))
 		log.InfoContext(ctx, "engine_boot_abandoned", "node", nodeID,
 			"detail", "this boot left nothing running: the state log, the "+
@@ -2256,6 +2266,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// The lease TTL in force, before anything claims a lease on the seat
 	// heartbeat (presence, seats, the mailbox retirement).
 	e.leaseTTL = effectiveLeaseTTL(opts.Bootstrap, backends.Coord)
+	// Which is as long as the handshake's look for an earlier process's admission can
+	// have found that one still present.
+	e.goOnSuperseding(ctx)
 	// And this node's entry among the nodes away, before anything of the boot that
 	// takes long: from here this process answers for the return the one before it owed,
 	// and takes orders of its own, in every mode.
@@ -2446,8 +2459,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// Each new epoch its presence is claimed at, on which this node's status
 		// record is written at once rather than on the writer's next tick: until
 		// then every reader counts nothing of this node's
-		// ([Engine.statusRecordClaimed]).
-		PresenceClaimed: e.statusRecordClaimed,
+		// ([Engine.statusRecordClaimed]). And one that has started takes work from
+		// here on, so it is no node away any more ([awayKept.joined]).
+		PresenceClaimed: e.presenceClaimed,
 		Turn:            e.mailboxTurn,
 		// Before the mailbox opens and after it closes (node.Config). A seat
 		// mid-detached-run has its runs recovered and mail parked before anything
@@ -2621,6 +2635,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// Where this node can start a box, probed now and kept: what its status
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)
+	e.tryKeptLogins(ctx)
 	e.startHostLogins(ctx)
 	// Every sign-in's plan, read with no model call, so no call is a probe.
 	e.startPlanReads(ctx)
@@ -3052,8 +3067,14 @@ func (e *Engine) Drain(ctx context.Context) {
 		// the moment the drain was decided, not whenever the seat host reaches it
 		// (the announcement below is a broker round trip).
 		e.shuttingDown.Store(true)
-		// On the fleet's record for as long as it takes no work, beside the drain.
-		e.away.drains(e.now().UTC())
+		// On the fleet's record for as long as it takes no work, beside the drain. A node
+		// that stops because it can't go on is to be started again, and what runs it stops
+		// one that isn't.
+		reason := coord.AwayStop
+		if e.FatalCause() != nil {
+			reason = coord.AwayRestart
+		}
+		e.away.drains(reason, e.now().UTC())
 		// First of what does block. The drain and teardown reap MCP trees, join
 		// goroutines and wait on turns indefinitely, which an armed watchdog
 		// would take for the wedge it exists to end; exiting mid-drain abandons
@@ -3496,6 +3517,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	// the committer, routed writes) stops before it is withdrawn;
 	// withdrawing while a seat finished a turn or a duty published would tell a
 	// coordinator the opposite of the truth.
+	e.stopSuperseding()
 	if err := e.withdraw(ctx); err != nil {
 		log.WarnContext(ctx, "admission_not_withdrawn", "err", err,
 			"detail", "a capacity operation will see this node as a possible "+

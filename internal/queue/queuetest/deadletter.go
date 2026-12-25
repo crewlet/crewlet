@@ -381,15 +381,13 @@ func (s *suite) runDeadLetters(t *testing.T) {
 		// byte past it refused — on every backend at the same byte, so a
 		// twin never keeps what the broker refuses.
 		//
-		// THE KEEP AT THE CEILING WAITS FOR ITS ACKNOWLEDGEMENT for as long
-		// as an entry that size takes to reach the broker — across a leaf's
-		// link, its eight mebibytes at the slowest pace the engine allows a
-		// link (internal/jsapi's WriteBound) — since its context carries no
-		// deadline: so a slow link, or a loaded runner slowing the one a
-		// leaf's suite crosses, reads as slow and never as an outage, which
-		// is what the keep at five seconds read as (crewlet/crewlet#1005).
+		// THE KEEP AT THE CEILING SETS ITS OWN DEADLINE: one that sets none is
+		// held to five seconds where no link is crossed, and a loaded runner
+		// that outlasts them reads as an outage. keepFor only ends a hang.
 		room := queue.MaxPayloadBytes - queue.LetterFraming - len(header)
-		keep(ctx, t, q, subject, letterOf(header, make([]byte, room)))
+		keeping, endKeeping := context.WithTimeout(ctx, keepFor)
+		defer endKeeping()
+		keep(keeping, t, q, subject, letterOf(header, make([]byte, room)))
 		_, err := q.KeepDeadLetter(ctx, subject, "a byte past", header, make([]byte, room+1))
 		if !errors.Is(err, queue.ErrTooLarge) {
 			t.Errorf("an entry a byte past the ceiling answered %v, want queue.ErrTooLarge: "+
@@ -653,12 +651,12 @@ func RunCeilingCopy(t *testing.T, newQueue func(t *testing.T, attempts int) queu
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
-	// THE READS SET THEIR OWN DEADLINE, as a production caller may: a read of
-	// a frame of megabytes that sets none is held to its read term, which a
-	// loaded runner under the race detector outlasted on a member's own
-	// connection. keepFor only ends a hang.
-	reads, endReads := context.WithTimeout(ctx, keepFor)
-	defer endReads()
+	// THE LARGE COPY'S PUBLISH AND THE READS SET THEIR OWN DEADLINE, as a
+	// production caller may: a call that moves megabytes and sets none is held
+	// to a term sized for a few bytes, which a loaded runner under the race
+	// detector outlasted on a member's own connection. keepFor only ends a hang.
+	bounded, endBounded := context.WithTimeout(ctx, keepFor)
+	defer endBounded()
 	const topic, group = "passed.large", "grp"
 	handed, handedOnce := make(chan struct{}), sync.Once{}
 	subscribe(ctx, t, q, topic, group, func(_ context.Context, ev *events.Event) queue.Result {
@@ -683,11 +681,11 @@ func RunCeilingCopy(t *testing.T, newQueue func(t *testing.T, attempts int) queu
 		probe = listedAsMarked(ctx, t, q, under, unhandled)
 		return len(probe) == 1
 	})
-	carried := len(frameOf(reads, t, q, unhandled, probe[0].Seq))
+	carried := len(frameOf(bounded, t, q, unhandled, probe[0].Seq))
 	// HALF THE FRAMING SHORT OF THE CEILING: a header and the framing
 	// need more room than that, and the transport carries it.
 	pad := queue.MaxPayloadBytes - queue.LetterFraming/2 - carried
-	publish(ctx, t, q, topic, padded("large", pad))
+	publish(bounded, t, q, topic, padded("large", pad))
 
 	select {
 	case <-handed:
@@ -710,7 +708,7 @@ func RunCeilingCopy(t *testing.T, newQueue func(t *testing.T, attempts int) queu
 			"and the transport has no room beside it", got[1].Header)
 	}
 	var large events.Event
-	if err := json.Unmarshal(frameOf(reads, t, q, unhandled, got[1].Seq), &large); err != nil ||
+	if err := json.Unmarshal(frameOf(bounded, t, q, unhandled, got[1].Seq), &large); err != nil ||
 		labelOf(&large) != "large" {
 		t.Fatalf("the large copy reads back as no event labelled large (%v)", err)
 	}
@@ -723,7 +721,7 @@ func RunCeilingCopy(t *testing.T, newQueue func(t *testing.T, attempts int) queu
 			"kept there is read as a failure's", len(held))
 	}
 
-	if err := q.DropDeadLetter(reads, unhandled, got[1].Seq); err != nil {
+	if err := q.DropDeadLetter(bounded, unhandled, got[1].Seq); err != nil {
 		t.Fatalf("DropDeadLetter: %v", err)
 	}
 	if left := listedAsMarked(ctx, t, q, under, unhandled); len(left) != 1 || left[0].Seq != probe[0].Seq {

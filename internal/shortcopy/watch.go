@@ -344,6 +344,17 @@ func (w *Watch) announced(m *nats.Msg) {
 	}
 }
 
+// processKey is where a member's server names the process it runs in.
+const processKey = "process"
+
+// RunBy is the metadata of a member's server that process runs, which nats-server sends
+// with each of its answers: what a member says is its process's word, and one that was
+// killed can be followed by another before anybody else notices.
+func RunBy(process string) map[string]string { return map[string]string{processKey: process} }
+
+// RunnerOf is the process that metadata names ([RunBy]), empty where it names none.
+func RunnerOf(metadata map[string]string) string { return metadata[processKey] }
+
 // fromAnother is whether resp is another server's answer.
 func fromAnother(resp server.ServerAPIJszResponse, self string) bool {
 	return resp.Server != nil && resp.Data != nil && resp.Server.Name != self
@@ -361,6 +372,7 @@ func (w *Watch) answered(m *nats.Msg) {
 	theirs, told := copiesIn(resp.Data, resp.Server.Name)
 	w.mu.Lock()
 	maps.Copy(w.record.names, told)
+	w.record.processes[member] = RunnerOf(resp.Server.Metadata)
 	if resp.Data.Disabled {
 		w.record.hearsOff(member, resp.Server.ID, own, now)
 		w.mu.Unlock()

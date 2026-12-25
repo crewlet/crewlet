@@ -3,7 +3,6 @@ package sandbox
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -105,8 +104,8 @@ type containerCLI struct {
 // (docker-credential-ecr-login wants its cloud's role or key file). Declared
 // wins: an operator's value is a decision, the host's a default.
 //
-// The run environment a box gets is NOT here but in an --env-file
-// ([containerBox.envArgs]), so a bare `-e NAME` in `local.run_args` copies only
+// The run environment a box gets is NOT here but on an exec's stdin
+// ([framed]), so a bare `-e NAME` in `local.run_args` copies only
 // a name this environment carries, as the configuration's advisory says.
 func (c containerCLI) command(timeout time.Duration, args ...string) hostCommand {
 	env := hostbox.ContainerRuntime()
@@ -721,14 +720,14 @@ func (b *directBox) resume() {
 
 // Close kills the job ([killJobGroup], which continues a stopped tree first so
 // it can handle SIGTERM) and whatever else was started in the box and is still
-// running ([endMarked]), syncs credentials and removes the box ([removeBox]).
+// running ([endMarked]), syncs credentials and removes the box ([boxLayout.removeEnded]).
 func (b *directBox) Close(ctx context.Context) error {
 	killJobGroup(ctx, b.layout)
 	endMarked(ctx, b.layout, JobStopGrace)
-	collectCredentials(ctx, b.layout, b.credentials)
+	unwritten := b.layout.collectCredentials(ctx, b.credentials)
 	sweepPlaced(b.layout)
 	localLog.Debug("local_sandbox_closed", "sandbox_id", b.layout.id)
-	return removeBox(b.layout)
+	return b.layout.removeEnded(ctx, b.credentials, unwritten)
 }
 
 // ---------------------------------------------------------------------
@@ -810,181 +809,57 @@ func (b *containerBox) explain(path, rel string, err error) error {
 	return refusedPath(path, err, err)
 }
 
-// envArgs renders the run env as --env-file arguments, and how to remove the
-// file once the exec they start has returned.
-//
-// NOT "-e KEY=value": argv is world-readable (/proc/<pid>/cmdline, ps), and
-// this env carries the seat's LLM key and role.sandbox.env's tokens. The file
-// is one of the box's RECORDS (0700 directory, 0600 file), beside its home and
-// never in it: inside the mount the job could swap it between execs for a link
-// the rewrite would follow onto a host file, or a pipe whose open never returns.
-// ONE PER EXEC, under a name drawn for it: extra differs between execs (the
-// setup steps, the launched job, a home file's resolution), and execs run at
-// once, so a shared file would hand one another's environment.
-func (b *containerBox) envArgs(extra map[string]string) ([]string, func(), error) {
-	merged := make(map[string]string, len(b.env)+len(extra))
-	for key, value := range b.env {
-		merged[key] = value
-	}
-	for key, value := range extra {
-		merged[key] = value
-	}
-	if len(merged) == 0 {
-		return nil, func() {}, nil
-	}
-	// --env-file is line-oriented KEY=value with no quoting, so a newline in a
-	// value would forge a variable: such a value is dropped LOUDLY, never
-	// truncated.
-	var lines []string
-	for _, assignment := range hostbox.Environ(merged) {
-		key, value, _ := strings.Cut(assignment, "=")
-		if strings.ContainsAny(value, "\n\r") {
-			localLog.Warn("local_sandbox_env_var_unrepresentable", "sandbox_id", b.layout.id, "var", key)
-			continue
-		}
-		lines = append(lines, assignment)
-	}
-	var name, at string
-	for {
-		var id [8]byte
-		if _, err := rand.Read(id[:]); err != nil {
-			return nil, nil, localErrorf("container sandbox %s could not name its env file: %v", b.layout.id, err)
-		}
-		name = envRecord + "-" + hex.EncodeToString(id[:])
-		at = filepath.Join(b.layout.records(), name)
-		if liveEnv.hold(at) {
-			break // a name a sweep or another exec holds is drawn again
-		}
-	}
-	remove := func() {
-		defer liveEnv.release(at)
-		if err := removeRecord(b.layout, name); err != nil {
-			localLog.Warn("local_sandbox_env_file_unremoved", "sandbox_id", b.layout.id, "error", err.Error())
-		}
-	}
-	if err := os.MkdirAll(b.layout.records(), hostbox.DirMode); err != nil {
-		remove()
-		return nil, nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
-	}
-	blob := strings.Join(lines, "\n") + "\n"
-	if err := writeRecord(b.layout, name, []byte(blob)); err != nil {
-		remove()
-		return nil, nil, localErrorf("container sandbox %s could not write its env file: %v", b.layout.id, err)
-	}
-	return []string{"--env-file", at}, remove, nil
-}
-
-// liveEnv is every env file an exec of this process wrote and has not yet
-// removed ([containerBox.envArgs]): what a sweep of a box's records must keep.
-var liveEnv = envFiles{held: map[string]struct{}{}}
-
-// envFiles is a set of env files' paths, each held by the exec that wrote it
-// or by the sweep removing it.
-type envFiles struct {
-	mu   sync.Mutex
-	held map[string]struct{}
-}
-
-// hold holds at, and is whether it was free: one held already is not.
-func (e *envFiles) hold(at string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if _, held := e.held[at]; held {
-		return false
-	}
-	e.held[at] = struct{}{}
-	return true
-}
-
-// sweepable holds for a sweep every env file of names in dir that nothing
-// holds, and is their paths: removed outside the lock, so a slow filesystem
-// stalls no exec, and no exec takes a name while it is going.
-func (e *envFiles) sweepable(dir string, names []string) []string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	var taken []string
-	for _, name := range names {
-		at := filepath.Join(dir, name)
-		if _, held := e.held[at]; held || !strings.HasPrefix(name, envRecord+"-") {
-			continue
-		}
-		e.held[at] = struct{}{}
-		taken = append(taken, at)
-	}
-	return taken
-}
-
-func (e *envFiles) release(at string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	delete(e.held, at)
-}
-
-// sweepEnvFiles removes every env file in the box's records that no exec of
-// this process holds: one an engine killed mid-exec left, holding the run's
-// secrets, which no exec's own removal will now reach. An exec's file is held
-// before it is written, and each file swept is held until it is gone.
-// Only this process reaches these records: a box is attached by its launch
-// node alone, and a node is one process (the store's flock), so a file not
-// held here is a dead engine's, whose exec read it at its start or never ran.
-func (b *containerBox) sweepEnvFiles() {
-	records, err := b.layout.openRecords()
-	if absent(err) {
-		return // no records yet: nothing was left
-	}
-	if err != nil {
-		localLog.Warn("local_sandbox_env_files_unswept", "sandbox_id", b.layout.id, "error", err.Error())
-		return
-	}
-	defer func() { _ = records.Close() }()
-	dir, err := records.Open(".")
-	if err != nil {
-		localLog.Warn("local_sandbox_env_files_unswept", "sandbox_id", b.layout.id, "error", err.Error())
-		return
-	}
-	names, err := dir.Readdirnames(-1)
-	_ = dir.Close()
-	if err != nil {
-		localLog.Warn("local_sandbox_env_files_unswept", "sandbox_id", b.layout.id, "error", err.Error())
-		return
-	}
-	for _, at := range liveEnv.sweepable(b.layout.records(), names) {
-		if err := records.Remove(filepath.Base(at)); err != nil && !absent(err) {
-			localLog.Warn("local_sandbox_env_file_unremoved", "sandbox_id", b.layout.id, "error", err.Error())
-		}
-		liveEnv.release(at)
-	}
-}
-
-// execArgv is the runtime's argv for an exec of cmd, and how to remove what
-// it names once the exec has returned ([containerBox.envArgs]).
-func (b *containerBox) execArgv(cmd string, opts ExecOptions) ([]string, func(), error) {
+// exec is the runtime's command for cmd in the container, bounded by timeout
+// (none where zero), stdin following the environment on its input. The box's
+// environment and opts.Env over it are the script of [framed]; cmd carries no
+// secret, and stays an argument.
+func (b *containerBox) exec(cmd string, opts ExecOptions, timeout time.Duration) (hostCommand, error) {
 	cwd := opts.Cwd
 	if cwd == "" {
 		cwd = b.workdir()
 	}
+	env := maps.Clone(b.env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	maps.Copy(env, opts.Env)
+	script, err := exports(env)
+	if err != nil {
+		return hostCommand{}, err
+	}
+	stdin, shell := opts.Stdin, []string{"/bin/sh", "-c", cmd}
+	if len(env) > 0 {
+		run := `exec /bin/sh -c "$1"`
+		if opts.Stdin == nil {
+			run += " </dev/null" // never the frame's stdin
+		}
+		var frame string
+		if frame, stdin, err = framed(script+run, opts.Stdin); err != nil {
+			return hostCommand{}, err
+		}
+		shell = []string{"/bin/sh", "-c", frame, "sh", cmd}
+	}
 	args := []string{"exec", "-w", cwd}
-	if opts.Stdin != nil {
+	if stdin != nil {
 		// Without -i the runtime hands the command no input at all.
 		args = append(args, "-i")
 	}
-	envArgs, done, err := b.envArgs(opts.Env)
-	if err != nil {
-		return nil, nil, err
-	}
-	args = append(args, envArgs...)
-	return append(args, b.container, "/bin/sh", "-c", cmd), done, nil
+	run := b.cli.command(timeout, slices.Concat(args, []string{b.container}, shell)...)
+	run.stdin = stdin
+	return run, nil
 }
 
 func (b *containerBox) Exec(ctx context.Context, cmd string, opts ExecOptions) (ExecResult, error) {
-	args, done, err := b.execArgv(cmd, opts)
+	run, err := b.exec(cmd, opts, time.Duration(opts.TimeoutSec*float64(time.Second)))
 	if err != nil {
 		return ExecResult{}, err
 	}
-	defer done()
-	run := b.cli.command(time.Duration(opts.TimeoutSec*float64(time.Second)), args...)
-	run.stdin = opts.Stdin
-	return runHost(ctx, run)
+	res, err := runHost(ctx, run)
+	if err == nil && frameLeftUnread(res.ExitCode, res.Stderr) {
+		return ExecResult{}, Because(WhyProviderUnavailable, localErrorf("container sandbox %s did not read its "+
+			"command: its exec's stdin ended before the command did", b.layout.id))
+	}
+	return res, err
 }
 
 // StartBackground backgrounds the job inside the container and echoes its pid,
@@ -1003,12 +878,11 @@ func (b *containerBox) StartBackground(ctx context.Context, cmd string, opts Exe
 	if err := removeRecord(b.layout, startRecord); err != nil {
 		localLog.Warn("local_sandbox_job_start_unremoved", "sandbox_id", b.layout.id, "error", err.Error())
 	}
-	args, done, err := b.execArgv(startJob(cmd), opts)
+	run, err := b.exec(startJob(cmd), opts, 0)
 	if err != nil {
 		return "", err
 	}
-	result, err := runHost(ctx, b.cli.command(0, args...))
-	done()
+	result, err := runHost(ctx, run)
 	if err != nil {
 		return "", err
 	}
@@ -1528,15 +1402,15 @@ func (b *containerBox) paused(ctx context.Context) bool {
 }
 
 // Close removes the container, then writes back a login the run refreshed and
-// removes the box ([removeBox]); a container its runtime keeps is an error, and
+// removes the box ([boxLayout.removeEnded]); a container its runtime keeps is an error, and
 // the box is left whole ([containerBox.remove]).
 func (b *containerBox) Close(ctx context.Context) error {
 	if err := b.remove(ctx); err != nil {
 		return err
 	}
-	collectCredentials(ctx, b.layout, b.credentials)
+	unwritten := b.layout.collectCredentials(ctx, b.credentials)
 	localLog.Debug("local_sandbox_closed", "sandbox_id", b.layout.id)
-	return removeBox(b.layout)
+	return b.layout.removeEnded(ctx, b.credentials, unwritten)
 }
 
 // remove removes the box's container: nil once its runtime lists it no more,

@@ -41,6 +41,21 @@ func archiveAsker(t *testing.T, q *memory.Queue, keeper string) *Engine {
 		archiveAsks: asks}
 }
 
+// keeps has node-a, as process runs it on q, answer every ask as keeper does.
+func keeps(t *testing.T, q *memory.Queue, process string, keeper askedSealer) {
+	t.Helper()
+	asks, err := newArchiveAsks(archiveRing, "node-a", process, func() askedSealer { return keeper },
+		func(context.Context, string) (string, error) { return "node-b:1", nil }, signedasktest.Uncounted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &Engine{id: "node-a", backends: &Backends{Queue: q}, archiveAsks: asks}
+	if err := a.armArchiveAsks(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.stopArchiveAsks(context.WithoutCancel(t.Context())) })
+}
+
 // A KEEPER WHOSE BUILD SERVES NO ARCHIVE ASK COSTS THE LAUNCH NO WAIT: node-a
 // holds its presence and runs a build that does not answer
 // `sandbox.box_archive`, so the ask is answered by nobody at once, and the
@@ -132,18 +147,7 @@ func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 				}
 				keeper := tc.keeper
 				keeper.handed = make(chan sandbox.ArchiveAsk, 2)
-				asks, err := newArchiveAsks(archiveRing, "node-a", serving,
-					func() askedSealer { return keeper },
-					func(context.Context, string) (string, error) { return "node-b:1", nil },
-					signedasktest.Uncounted)
-				if err != nil {
-					t.Fatal(err)
-				}
-				a := &Engine{id: "node-a", backends: &Backends{Queue: q}, archiveAsks: asks}
-				if err := a.armArchiveAsks(ctx); err != nil {
-					t.Fatal(err)
-				}
-				defer a.stopArchiveAsks(ctx)
+				keeps(t, q, serving, keeper)
 
 				launch, end := context.WithCancel(ctx)
 				defer end()
@@ -165,6 +169,34 @@ func TestANextTurnStartsFromItsKeepersAnswer(t *testing.T) {
 				if req.Node != serving || req.From != "node-b:1" || req.Handle != "swe" || req.BaseTurn != "t2" ||
 					req.Turn != "t3" || req.ConversationKey != "chat:D1" {
 					t.Errorf("the keeper carried out %+v, want t3's ask of %s from node-b:1", req, serving)
+				}
+			})
+		})
+	}
+}
+
+// A NODE THAT DRAINS IS ASKED FOR THE BOXES IT KEEPS: its seats move because it does, their next
+// turns want those boxes, and it serves them until it goes. One that is down isn't asked.
+//
+// Mutation: ask a node only while it holds its presence, or whatever process the record names.
+func TestANodeThatDrainsIsAskedForItsBoxes(t *testing.T) {
+	t.Parallel()
+	for state, want := range map[coord.AwayState]movedBox{
+		coord.AwayDraining: {object: "obj-1"},
+		coord.AwayDrained:  {object: "obj-1"},
+		coord.AwayGone:     {loss: executorkeep.BoxKeeperGone},
+	} {
+		t.Run(string(state), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				q := startedQueue(t, memory.NewBroker())
+				keeps(t, q, "node-a:1", cannedKeeper{
+					reply:  sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveSealed, Object: "obj-1"},
+					handed: make(chan sandbox.ArchiveAsk, 1)})
+				e := archiveAsker(t, q, "")
+				e.backends.Fleet = recordsAway(t.Context(), t, isAway("node-a", state))
+				if moved := e.moveKept(t.Context(), askedFor); moved != want {
+					t.Errorf("the ask ended %+v, want %+v", moved, want)
 				}
 			})
 		})
@@ -216,17 +248,7 @@ func TestABoxStillGivenBackIsAskedForAgain(t *testing.T) {
 					time.Sleep(time.Until(back))
 					return false
 				}}
-				asks, err := newArchiveAsks(archiveRing, "node-a", "node-a:1",
-					func() askedSealer { return keeper },
-					func(context.Context, string) (string, error) { return "node-b:1", nil }, signedasktest.Uncounted)
-				if err != nil {
-					t.Fatal(err)
-				}
-				a := &Engine{id: "node-a", backends: &Backends{Queue: q}, archiveAsks: asks}
-				if err := a.armArchiveAsks(t.Context()); err != nil {
-					t.Fatal(err)
-				}
-				defer a.stopArchiveAsks(t.Context())
+				keeps(t, q, "node-a:1", keeper)
 				ask := askedFor
 				ask.held = &sandbox.HeldWait{}
 				ask.held.Waited(time.Now().Add(-tc.before))

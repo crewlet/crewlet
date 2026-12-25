@@ -2222,7 +2222,7 @@ A failure the engine records about a server carries a **class** beside its sente
 
 | Class | What happened |
 |---|---|
-| `blocked_address` | An address a remote party named is one the engine does not dial: private, loopback or cloud metadata |
+| `blocked_address` | An address a remote party named is one the engine does not dial: on a private network, this host or a cloud's inside. A server of your own serves its sign-in at its own address, which the engine follows wherever it is, or is given a header to sign in with instead |
 | `dns` | The host did not resolve |
 | `unreachable` | Nothing answered: a refused or timed out connection, a gateway answering 5xx for a server behind it, or a handshake past `startup_timeout_seconds` |
 | `tls` | The server's certificate is expired, self-signed or names another host |

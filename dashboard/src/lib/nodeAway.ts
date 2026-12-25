@@ -22,6 +22,7 @@ const DOING: Record<(typeof AWAY_REASONS)[number], string> = {
   restart: "restarting",
   drain: "draining",
   stop: "stopping",
+  start: "starting",
 };
 
 /** Of the engine's states, the one a drain ends in. */
@@ -35,10 +36,16 @@ export function drainEnded(a: Pick<AwayNode, "reason" | "state">): boolean {
 /** Of the engine's states, the one in which the last failure says nothing of the start it is in. */
 const STARTING: (typeof AWAY_STATES)[number] = "starting";
 
+/** What a node is known to do, which a row of the retention report says of it too. */
+export type NodeDoing = Pick<AwayNode, "reason" | "state"> & { failed?: object };
+
 /** What keeps its engine from running, as far as anybody knows. */
-export function engineFailure(a: Pick<AwayNode, "state" | "failed">): AwayFailure | undefined {
+export function engineFailure<F extends object>(a: { state: string; failed?: F }): F | undefined {
   return a.state === STARTING ? undefined : a.failed;
 }
+
+/** The one in which its engine runs again, and does what it is told as one at work would. */
+const JOINING: (typeof AWAY_STATES)[number] = "joining";
 
 /** And the one in which something answers for the node until its next engine is started. */
 const FAILED: (typeof AWAY_STATES)[number] = "failed";
@@ -49,7 +56,9 @@ export function startsNow(a: Pick<AwayNode, "state" | "overdue">): boolean {
 }
 
 /** What a node that takes no work is doing, in a word: a newer node's reason as it came. */
-export function awayWord(a: Pick<AwayNode, "reason" | "state" | "failed">): string {
+export function awayWord(a: NodeDoing): string {
+  if (a.state === STARTING) return DOING.start;
+  if (a.state === JOINING) return JOINING;
   if (engineFailure(a)) return "engine failed";
   if (drainEnded(a)) return "drained";
   return (DOING as Record<string, string>)[a.reason] ?? a.reason;
@@ -89,6 +98,8 @@ export function awaySentence(a: AwayNode): string {
       return a.reason === "restart" ? "It’s down, and starts again." : "It’s down.";
     case "starting":
       return "It’s starting.";
+    case "joining":
+      return "It’s back, and takes work again shortly.";
     case "failed":
       return "Its engine can’t run.";
   }
@@ -97,7 +108,7 @@ export function awaySentence(a: AwayNode): string {
 
 /** Why a node can't be told `op` now, or "" where it can: what the engine would refuse. */
 export function notNow(op: WorkingNodeOp, a: AwayNode | undefined): string {
-  if (!a || a.overdue) return "";
+  if (!a || a.overdue || a.state === JOINING) return "";
   if (a.reason === "stop") return "What runs it is stopping it.";
   if (op === "restart" && startsNow(a)) return "";
   if (["gone", "starting", "failed"].includes(a.state)) return awaySentence(a);

@@ -3288,7 +3288,7 @@ func (e *Engine) startSandboxWaiter(ctx context.Context) error {
 	if duty != nil {
 		opts.ClaimDuty = sandbox.DutyFunc(duty)
 		opts.DutyTTL = waiterDutyTTL(interval)
-		opts.Roster = nodeRoster{coord: e.backends.Coord}
+		opts.Roster = nodeRoster{e}
 	}
 	waiter, err := sandbox.NewWaiter(opts)
 	if err != nil {
@@ -3405,9 +3405,10 @@ func (e *Engine) answerParkedRun(ctx context.Context, handle string,
 // seat's runs holds the seat, or is owed the resume of a recorded answer — see
 // [sandbox.SeatHold] and [inbox.HoldSandbox].
 //
-// A HOLD, NOT A PARK: the mail waits on the broker with its order and its
-// delivery count intact, where a park republished it onto the inbox it had
-// just been fetched from, in a loop, for as long as the run held the seat.
+// A HOLD, NOT A PARK: the mail waits with its order and its delivery count
+// intact, on the broker or, in hand as the hold landed, on this node, where a
+// park republished it onto the inbox it had just been fetched from, in a loop,
+// for as long as the run held the seat.
 type seatHold struct{ engine *Engine }
 
 var _ sandbox.SeatHold = seatHold{}

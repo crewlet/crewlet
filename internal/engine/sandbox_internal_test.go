@@ -1352,15 +1352,16 @@ func TestTheEnginesCoordinatorCountsAResumeAnotherBuildCanMakeOnlyOnceNoneIsLive
 }
 
 // THE ENGINE'S COORDINATOR BOUNDS A RESUME A REPLY KIND KEEPS FROM THIS BUILD
-// BY THE LIVE NODES' BUILDS, never by the parked state's version: resumable
-// elsewhere while a live node runs another build (or does not say which, its
-// heartbeat naming no build or carrying no status), not once every live node
-// runs this build. A fleet that cannot be read is an error (the package doc's
-// "A resume another node or build can make").
+// BY THE OTHER NODES' BUILDS, never by the parked state's version: resumable
+// elsewhere while a node runs another build (or does not say which, its
+// heartbeat naming no build or carrying no status, or being only away), not
+// once every one runs this build. A fleet that cannot be read is an error (the
+// package doc's "A resume another node or build can make").
 //
 // Mutation: bound the reply's failure by the parked state's version again, or
 // read a node that does not say its build, or says nothing at all, as this
-// build's, or answer an unread fleet as nobody, and a row goes red.
+// build's, or count this node itself, or answer an unread fleet as nobody, and
+// a row goes red.
 func TestTheEnginesCoordinatorCountsAReplyNoBuildLiveReads(t *testing.T) {
 	t.Parallel()
 	live := t.Context()
@@ -1370,17 +1371,22 @@ func TestTheEnginesCoordinatorCountsAReplyNoBuildLiveReads(t *testing.T) {
 		t.Fatalf("the premise: reply %q is one another build may read, got %v", unread.Reply, err)
 	}
 	for name, tc := range map[string]struct {
-		builds    []string
-		silent    bool
-		down      bool
-		elsewhere bool
+		builds []string
+		silent bool
+		// away is a node on the record of the nodes away, drained.
+		away             string
+		down, unrecorded bool
+		elsewhere        bool
 	}{
 		"two builds live":                         {builds: []string{version.String(), "v9.9.9"}, elsewhere: true},
 		"a node that does not say its build":      {builds: []string{version.String(), ""}, elsewhere: true},
 		"a node that says nothing at all":         {builds: []string{version.String()}, silent: true, elsewhere: true},
 		"one build fleet-wide":                    {builds: []string{version.String(), version.String()}},
 		"no other node live":                      {},
+		"a node that is only away":                {builds: []string{version.String()}, away: "node-away", elsewhere: true},
+		"this node, as it drains":                 {builds: []string{version.String()}, away: "node-self"},
 		"a fleet that cannot be read, two builds": {builds: []string{"v9.9.9"}, down: true},
+		"nodes away that cannot be read":          {builds: []string{"v9.9.9"}, unrecorded: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1397,10 +1403,16 @@ func TestTheEnginesCoordinatorCountsAReplyNoBuildLiveReads(t *testing.T) {
 			if tc.down {
 				backend.Break(nil)
 			}
-			e := &Engine{backends: &Backends{Queue: queuememory.New(), Coord: backend},
-				answers: testAnswers(), testNode: "node-self"}
+			backends := &Backends{Queue: queuememory.New(), Coord: backend}
+			switch {
+			case tc.unrecorded:
+				backends.Fleet = noRecord{recordsAway(live, t)}
+			case tc.away != "":
+				backends.Fleet = recordsAway(live, t, isAway(tc.away, coord.AwayDrained))
+			}
+			e := &Engine{backends: backends, answers: testAnswers(), testNode: "node-self"}
 			got, err := e.coordinatorOptions(nil, nil).ResumableElsewhere(live, unread)
-			if tc.down {
+			if tc.down || tc.unrecorded {
 				if err == nil {
 					t.Fatalf("an unread fleet answered %v with no error; want the read's failure, "+
 						"which counts nothing", got)

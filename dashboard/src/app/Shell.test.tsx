@@ -328,7 +328,14 @@ const EMPTY: Record<string, unknown> = {
   work_projects: { projects: [] },
   work_my_work: emptyDay("ada"),
   fleet: { nodes: [], seats: [], duties: [], away: [], target_epoch: 0 },
-  retention: { domains: [], nodes: [], snapshots: [], alarms: [], register_readable: true },
+  retention: {
+    domains: [],
+    nodes: [],
+    snapshots: [],
+    alarms: [],
+    register_readable: true,
+    presence_readable: true,
+  },
   integrations: { integrations: [], tools: [], traffic_known: true, traffic_since: null },
 };
 
