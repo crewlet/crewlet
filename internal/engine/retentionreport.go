@@ -723,6 +723,8 @@ func (r *retention) observed(out *statelog.Reading, window []metrics.Snapshot) {
 			out.SearchP95 = max(out.SearchP95, p95Duration(snapshot))
 		case metrics.StatelogRecordsGated:
 			out.RecordsGated += int(snapshot.Total)
+		case metrics.StatelogRecordsMalformed:
+			out.RecordsMalformed += int(snapshot.Total)
 		case metrics.TrackerFeedUnreadable:
 			out.FeedUnreadable += int(snapshot.Total)
 		case metrics.StatelogReadRefusals:

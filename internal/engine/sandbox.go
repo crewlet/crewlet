@@ -3120,7 +3120,7 @@ func (e *Engine) coordinatorOptions(pending sandbox.PendingStore, manager *sandb
 		// box is wherever its seat runs, a seats-only node included, which
 		// holds no log of its own — with the engine's policy, secrets,
 		// minting and sealed upload beside them. See executorsession.go.
-		Sessions: executorRecordsOf(e.executorLog),
+		Sessions: executorRecordsOf(e.executorLog, e.metrics),
 		Keep:     executorKeep{engine: e},
 		// AND EVERY TURN'S TAKE OF ITS SEAT'S HARNESS MEMORY, applied through the
 		// same router. See harnessmemory.go.

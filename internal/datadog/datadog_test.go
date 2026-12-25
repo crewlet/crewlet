@@ -549,3 +549,24 @@ func TestTheFallbackSeatOpensOnNobody(t *testing.T) {
 		t.Fatal("no route_to requirement")
 	}
 }
+
+// AN ALERT WITH NO MONITOR ID IS KEYED BY ITS TITLE, OF ANY LENGTH: two alerts of
+// one title are one conversation, and its key fits what the executor log keeps a
+// session under, or no turn it wakes keeps one.
+//
+// Mutation: return the namespaced title whole and this goes red.
+func TestAnAlertKeyedByALongTitleFits(t *testing.T) {
+	t.Parallel()
+	key := func(title string) string {
+		one := parse(t, NewParser(ParserOptions{Fallback: "sre-lead"}), alert(map[string]any{
+			"title": title, "tags": "crewlet:ceo"}))[0]
+		if one.Metadata[MonitorIDField] != "" {
+			t.Fatalf("the premise: the alert names monitor %q", one.Metadata[MonitorIDField])
+		}
+		return notify.Namespaced(one.Source, Prompt{}.ConversationIdentity(one.Metadata, one.Subject))
+	}
+	title := "[Triggered] " + strings.Repeat("m", 700)
+	if got := key(title); len(got) > notify.KeyMaxBytes || got != key(title) || got == key(title+" again") {
+		t.Errorf("an alert's title of %d bytes keys its conversation %q", len(title), got)
+	}
+}

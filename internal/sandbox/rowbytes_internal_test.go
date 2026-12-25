@@ -1134,7 +1134,7 @@ func worstRow(t *testing.T) PendingRun {
 	// THE OWED END AS ITS WRITER PUTS IT ON THE ROW ([owedEnd]): every prose
 	// field past its bound in markup, fitted to the executor log's, and every
 	// other at the log's own bound.
-	end, err := owedEnd(plain(64), executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
+	end, err := owedEnd(t.Context(), plain(64), executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted,
 		Decision: plain(executorkeep.WordMaxBytes), HandedTo: plain(executorkeep.TurnIDMaxBytes), Delivered: true,
 		DeliveredTo:     plain(executorkeep.WordMaxBytes),
 		DeliveredAlso:   slices.Repeat([]string{plain(executorkeep.WordMaxBytes)}, executorkeep.DeliveredMaxSurfaces-1),

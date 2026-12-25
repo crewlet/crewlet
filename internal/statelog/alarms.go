@@ -319,6 +319,7 @@ const (
 	KindSearchScoped        Kind = "search_scoped"
 	KindHistoryPartial      Kind = "history_partial"
 	KindRecordsGated        Kind = "records_gated"
+	KindRecordsMalformed    Kind = "records_malformed"
 	KindFeedUnreadable      Kind = "feed_unreadable"
 	KindFeedDeadLettered    Kind = "feed_dead_lettered"
 	KindInboundDeadLettered Kind = "inbound_dead_lettered"
@@ -504,11 +505,11 @@ type Reading struct {
 	HistoryPartialFraction float64
 	HistoryReadBudget      time.Duration
 
-	// RecordsGated and FeedUnreadable are counts over the last day. Any
-	// value above zero is an alarm: a gated record is recoverable by
-	// nothing, and a change record no build could translate is a wake
-	// nobody gets until a build that reads it runs.
-	RecordsGated, FeedUnreadable int
+	// RecordsGated, RecordsMalformed and FeedUnreadable are counts over the
+	// last day. Any value above zero is an alarm: a gated or a malformed
+	// record is recoverable by nothing, and a change record no build could
+	// translate is a wake nobody gets until a build that reads it runs.
+	RecordsGated, RecordsMalformed, FeedUnreadable int
 
 	// FeedDeadLetters is every record one log's wake feed has dead-lettered, as
 	// this node last read the dead-letter stream: how long ago each was kept
@@ -1618,6 +1619,24 @@ var table = []rule{
 			"`statelog_record_gated` log line names the `gate` that dropped it, " +
 			"the record's `position` and `kind`, and the `writer` (the node " +
 			"that wrote it); this is worth reading today.",
+	},
+	{
+		// Its own kind, not a gated record's: a gate drops a good record because of
+		// what happened around it, and this one was never good, so what to do about
+		// it is a defect of this build to report rather than an order of events.
+		kind:  KindRecordsMalformed,
+		title: "Some records could not be kept",
+		person: "Some agents' turns could not be recorded as they ended, and will show as lost. " +
+			"Please report this fault with today's server logs.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("%d record(s) were refused as malformed in the last day",
+				r.RecordsMalformed), r.RecordsMalformed > 0
+		},
+		remedy: "A malformed record is recoverable by nothing, and no retry changes " +
+			"it: each `executor_turn_end_refused` log line names the `agent`, the " +
+			"`turn_id` and, under `error`, what is wrong with the end. A turn the log " +
+			"holds a row of is ended as `lost` a day after its last record. It is a " +
+			"defect of this build: report it with those lines.",
 	},
 	{
 		// A record this build's translator fails on, counted on the node that met
