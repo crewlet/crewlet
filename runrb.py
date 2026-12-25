@@ -270,6 +270,7 @@ B('n-lost-unsaid','internal/statelog/reanchor.go','\tplan.Gone, plan.Lost = in.F
 B('n-trim-meanwhile','internal/statelog/replaced.go','spanErr != nil || !Replayable(plan.Cursor, first) {','spanErr != nil {','./internal/chatlet ./internal/statelog','.'),
 B('n-two-open-one','internal/statelog/reanchor.go','d.Stream.Append(ctx, subject, record.OpID, &zero, record.Payload)','d.Stream.Append(ctx, subject, record.OpID, func() *uint64 { _ = zero; return nil }(), record.Payload)','./internal/chatlet ./internal/statelog','.'),
 B('n-zero-unsaid','internal/statelog/reanchor.go','in.Through = append([]uint32{0}, in.Followed.through()...)','in.Through = in.Followed.through()','./internal/chatlet ./internal/statelog','.'),
+B('w-own-of-other-rows-again','internal/statelog/reanchorstanding.go','\t\tif len(over) == 0 || !over[0].Held.is(','\t\tif false && !over[0].Held.is(','./internal/chatlet ./internal/statelog','.'),
 B('w-peers-unfinished-is-done','internal/statelog/replaced.go','\tf.Unseen = len(seen) == 0\n','\tf.Unseen = len(seen) == 0 && rec.writer == in.Node\n','./internal/chatlet ./internal/statelog','.'),
 B('w-own-unfinished-is-done','internal/statelog/replaced.go','\tf.Unseen = len(seen) == 0\n','\tf.Unseen = false\n','./internal/chatlet ./internal/statelog','.'),
 B('w-counts-past-the-record','internal/statelog/replaced.go','\t\tif after = f.Cursor; f.Rows[0].Lacked > 0 {','\t\tif false {','./internal/chatlet ./internal/statelog','.'),

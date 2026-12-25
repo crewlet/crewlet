@@ -19,9 +19,10 @@ jobs:
           - 'suite ./internal/engine'
           - 'seeds 6000000-6000200'
           - 'seeds 6000200-6000400'
+          - 'seeds 6000400-6000700'
           - 'seeds 2000000-2000300 4000000-4000150'
           - 'seeds 0-300 5000000-5000100'
-          - 'hist 6000004 6000140 6000144 6000154 6000172 6000133 2000095 2000290 4000146'
+          - 'hist 6000144 6000280 6000308 6000312'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 9a0ca8e0d9161722b11083b71dbc35063115c180
+          ref: aa9990ccc26d5a72d032749b35421ad4785fe218
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
