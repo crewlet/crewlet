@@ -14,15 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'step 19034f9ddc3b1f27b85106d538b013acc8b22ed7'
           - 'cases'
-          - 'brkset r-engine-row-whoever-opened r-engine-floor-whoever-opened r-engine-asks-nothing r-status-names-no-record r-gate-past-any-floor r-engine-gate-asks-the-floor'
-          - 'brkset r-abandon-whoever-opened r-own-left-out r-evicted-counted-with-the-others r-past-its-own-opener r-asks-in-the-restored-case-too r-from-the-deleted-logs-number r-a-stopped-count-is-whole r-steps-over-a-lost-record r-force-goes-past-it r-asks-before-the-peers r-old-rows-are-told-nothing-to-do r-old-rows-told-beside-a-peer r-plan-names-nothing-given-up'
-          - 'brkset r-counted-short-is-given-out r-plan-counts-no-evicted r-command-says-restored r-command-leaves-the-evicted-out r-api-leaves-the-evicted-out r-gate-asks-the-floor r-every-write-goes-past-it r-floor-ahead-names-no-way r-floor-ahead-before-the-log r-gate-cleared-without-the-log r-gate-expects-nothing r-blames-a-replaced-database r-record-leaves-the-reason-out'
-          - 'suite ./internal/statelog ./internal/worklet ./cmd/crewlet'
-          - 'suite ./internal/api -run Reanchor|Retention'
-          - 'suite ./internal/engine -run Reanchor|Adopt|Evict|Abandoned|Peer|Restored|Rebuilt|Floor|Trim|Gate|Database'
-          - 'hist 603466'
+          - 'suite ./internal/statelog ./internal/usage'
+          - 'suite ./internal/engine -run Reanchor|Adopt|Evict|Abandoned|Peer|Restored|Rebuilt|Floor|Trim|Gate|Database|Usage'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 04b1702bc27b5fcc44da951cdda55a1e0ea42aee
+          ref: f8cb7d3ead760bee5ab638269b860aa228b307cc
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
