@@ -518,6 +518,8 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		// AND THE NOTES ITS BRIEF TELLS AGAIN, whose reads the record marked
 		// unanswered: recorded read by the job, at their takes' own places.
 		RetoldNotes: readAtBrief(req.Round, req.Retold),
+		// AND THE ONES WHOSE SESSION RESTARTED PAST THEM, held from this launch on.
+		ToldAgain: req.ToldAgain,
 		// AND THE MEETS' MESSAGES NO STEP READ, which it tells: recorded read
 		// by the job, where every other wake unread is removed.
 		BriefWakes:  readAtBrief(req.Round, req.Wakes),

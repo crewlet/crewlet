@@ -4328,14 +4328,17 @@ pin of what a resume loads](#a-claude-code-runs-session) in an `env` block. The 
   - A serve is **read** where a reply of the model hangs under its records: that
     reply's request carried the note, whatever the session held before, on every
     release. Not where a restart lies between them or, for a batch's note, where
-    the reply says the server cleared tool results; and a reply Claude Code wrote
-    itself, marks an API's error or withdrew proves nothing.
+    the reply says the server cleared tool results; and a reply Claude Code or one
+    of its plugins wrote, with no answer of the model in it, one marked an API's
+    error or one withdrawn proves nothing.
   - One read but not known to be held is recorded read **restarted**: the note is
-    delivered and starts no turn of its own, and a launch that continues the
-    session tells it again. So is one whose records a resume hands over with a
+    delivered and starts no turn of its own, and the next launch tells it again,
+    once: the sessions of that launch and of every later one hold it, unless one
+    restarts in its turn. So is one whose records a resume hands over with a
     restart, or for a batch's note a clearing of tool results, after them. A note
-    before a compaction's last boundary that no reply followed there reached the
-    model only in the summary, and decides nothing.
+    before a compaction's last boundary that no reply followed there decides
+    nothing: the compaction often keeps it whole, and it is told again all the
+    same.
   - One the thread proves never taken is lost, which needs a harness that ended
     its own run, a thread read whole and never restarted, and another note of the
     same hook event held in it.

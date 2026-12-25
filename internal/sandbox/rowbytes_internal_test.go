@@ -761,7 +761,7 @@ func worstRow(t *testing.T) PendingRun {
 	read := func() *NoteRead {
 		return &NoteRead{At: worstAt, Order: math.MaxInt, Phase: "execute", Iteration: math.MaxInt, Round: 99,
 			Boundary: "tool_batch", Launch: uuid.NewString(), Take: uuid.NewString(), Unanswered: true,
-			Restarted: true, Seen: worstAt, SeenClock: plain(maxIncarnationBytes)}
+			Restarted: true, ToldSince: math.MaxInt64, Seen: worstAt, SeenClock: plain(maxIncarnationBytes)}
 	}
 	serves := func() []HookServed {
 		out := make([]HookServed, MaxNoteServes)

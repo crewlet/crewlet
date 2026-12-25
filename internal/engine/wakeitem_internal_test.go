@@ -153,6 +153,42 @@ func TestAWakeItemIsHandedToItsJobAsAWakeAndNeverAsANote(t *testing.T) {
 	}
 }
 
+// A RESTARTED WAKE NAMES ITS ITEM UNTIL A LAUNCH HAS TOLD IT AGAIN, and from
+// then on the launch that did, which is what the runner tells it by; a wake read
+// and held names neither.
+//
+// Mutation: name the item of every read wake, or carry no launch, and a case
+// goes red.
+func TestARestartedWakeNamesItsItemUntilALaunchHasToldIt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
+	runs, _ := steersOver(t, steerRing, store)
+	launch := workingRun(t, store, runs, "run-1")
+	if err := runs.fileWake(ctx, "run-1", launch, wakeAbout("w-1", "the deploy target is staging")); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		restarted, names bool
+		since            int64
+	}{
+		"held":                  {},
+		"restarted, not told":   {restarted: true, names: true},
+		"restarted, told again": {restarted: true, since: 2},
+	} {
+		row := mustRow(t, store, "run-1")
+		item := &row.Steer.Notes[0]
+		item.Read = &sandbox.NoteRead{Order: 1, Launch: launch, Boundary: string(types.SteerBoundaryToolBatch),
+			Restarted: tc.restarted, ToldSince: tc.since}
+		held := runs.carriedWakes(row)
+		if len(held) != 1 || !held[0].Read || held[0].Restarted != tc.restarted || held[0].ToldSince != tc.since ||
+			(held[0].Item == item.ID) != tc.names || (held[0].Item != "") != tc.names {
+			t.Errorf("%s: the turn carries %+v, want its item named: %v, told since launch %d", name, held, tc.names,
+				tc.since)
+		}
+	}
+}
+
 // A WAKE ITEM IS SERVED TO ITS JOB'S HOOKS ONCE. A serve its harness gave up
 // leaves the wake unread, and an unread wake runs as a turn of its own once the
 // run is over, so the next step's hook is not served it again, while a

@@ -1738,7 +1738,8 @@ func openPlaces(calls BridgeLog, last int) []int {
 // notesHeld is the last note read ([RunSteer.Reads]) run's record says a
 // session packed from its job holds ([SessionCapture.NoteCursor]): every read
 // where its harness ended its own run, up to the first read marked unanswered
-// ([NoteRead.Unanswered]) or restarted ([NoteRead.Restarted]), or the place of
+// ([NoteRead.Unanswered]) or restarted ([NoteRead.Restarted]) and told again by
+// no launch up to the job's ([NoteRead.heldSince]), or the place of
 // a note or wake item a hook was served and nothing read ([RunNote.Place]);
 // none where it was cut off. A continuation tells every note and wake past it
 // as ones the session may already show (internal/agent/runner's keptSession).
@@ -1756,7 +1757,7 @@ func notesHeld(run PendingRun, cutOff bool) int {
 		case n.For != "" && !n.IsWake():
 		case n.Read == nil:
 			stop = n.Place
-		case n.Read.Unanswered || n.Read.Restarted:
+		case n.Read.Unanswered || (n.Read.Restarted && !n.Read.heldSince(run.LaunchSeq)):
 			stop = n.Read.Order
 		}
 		if stop > 0 && stop <= held {

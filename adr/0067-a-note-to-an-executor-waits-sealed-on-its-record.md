@@ -630,7 +630,10 @@ after a note filed later was handed over says it was sent before
 
 **A continuation is told what its session may lack.** A capture's cursor stops
 before a read marked restarted and before the place of a note a hook served
-that no step read; a brief's read before a restart in its own job is the same
+that no step read. The first launch whose brief tells a restarted read again is
+named on it (`sandbox.NoteRead.ToldSince`), and the sessions of that launch and
+of every later one hold it, so it is told once more and not at every launch; the
+read stays the hook's, delivered and seen there. A brief's read before a restart in its own job is the same
 fact, decided by the one predicate of whether a path holds its brief
 (internal/agent/runner's `sessionHolds`), never by a second cursor. A relaunch
 into a box whose Claude Code release this build has not read, the job's own box
@@ -673,9 +676,9 @@ for the host grace is given up with that host, and its note is reported
 `unconfirmed`.
 
 **Mid-upgrade.** Additive throughout: a note's serves and place, a read's
-`restarted` and a box read's `answered` are wire-additive (`omitempty`), and an
-older build keeps a note's and a serve's unknown keys in their `Extra` through
-every write it makes. An older build's hook take records a read as before, which
+`restarted` and `told_since` and a box read's `answered` are wire-additive
+(`omitempty`), and an older build keeps a note's, a read's and a serve's unknown
+keys in their `Extra` through every write it makes. An older build's hook take records a read as before, which
 this build reads as a read; an older asker ignores `answered`, and leaves its run
 of failed collections open as before. No state-log record and no
 `coord.ProtocolVersion` change.

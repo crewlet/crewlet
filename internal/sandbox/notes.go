@@ -714,6 +714,16 @@ type NoteRead struct {
 	// tells it again.
 	Restarted bool `json:"restarted,omitempty"`
 
+	// ToldSince is the first launch ([PendingRun.LaunchSeq]) whose brief told a
+	// restarted read again ([PendingRun.ToldAgain]), zero for none. EVERY SESSION
+	// OF THAT LAUNCH OR A LATER ONE HOLDS THE NOTE ([NoteRead.heldSince]): that
+	// brief told it, or it continues one that did, and a continuation of an
+	// earlier launch's is told it again. The read stays the hook's: the note was
+	// delivered there, once, and seen then. A launch whose own session restarted
+	// past its brief is told every note, as any is (internal/agent/runner's
+	// sessionHolds).
+	ToldSince int64 `json:"told_since,omitempty"`
+
 	// Extra is every key of the read this build does not know — see
 	// [RunSteer.Extra].
 	Extra map[string]json.RawMessage `json:"-"`
@@ -1663,6 +1673,11 @@ func settledServes(n RunNote, settle HookSettle, next int) (RunNote, bool, bool)
 	return n, changed, false
 }
 
+// heldSince reports whether a session of the turn's launch'th launch holds r's
+// note though r is restarted: that launch or one before it told it again
+// ([NoteRead.ToldSince]).
+func (r NoteRead) heldSince(launch int64) bool { return r.ToldSince > 0 && launch >= r.ToldSince }
+
 // SeenAt is when r's note was seen ([NoteRead.Seen]), and on whose clock.
 func (r NoteRead) SeenAt() incarnation.Instant {
 	return incarnation.Instant{At: r.Seen, Clock: r.SeenClock}
@@ -1759,10 +1774,12 @@ func (s *CoordStore) WatchNotes(ctx context.Context, turnID string) (<-chan Note
 // tells ([RunNote.Wake]), or one of a meet's messages the brief tells
 // ([PendingRun.BriefWakes]); the brief's notes ([PendingRun.BriefNotes]) and those
 // items recorded read by the job; the notes it tells again ([PendingRun.RetoldNotes])
-// recorded read, told again; then the notes the first segment's box held
-// ([PendingRun.HandedNotes]) filed waiting, whatever the turn's bounds say,
-// since the box accepted each under them. See the package doc, "A turn's notes".
-func openNotes(steer *RunSteer, run PendingRun, launch string, seen incarnation.Instant) {
+// recorded read, told again, and the restarted reads it tells again
+// ([PendingRun.ToldAgain]) marked told since launch seq; then the notes the
+// first segment's box held ([PendingRun.HandedNotes]) filed waiting, whatever
+// the turn's bounds say, since the box accepted each under them. See the package
+// doc, "A turn's notes".
+func openNotes(steer *RunSteer, run PendingRun, launch string, seq int64, seen incarnation.Instant) {
 	at := seen.At
 	steer.Notes = slices.DeleteFunc(steer.Notes, func(held RunNote) bool {
 		return held.For != "" && (!held.IsWake() || (held.Read == nil && !run.briefTells(held)))
@@ -1853,6 +1870,15 @@ func openNotes(steer *RunSteer, run PendingRun, launch string, seen incarnation.
 		told.At, told.Launch, told.Order = at, launch, marked.Order
 		told = told.seenAt(seen)
 		told.Take, told.Unanswered, told.Retold = "", false, &marked
+		steer.Notes[i].Read = &told
+	}
+	for i, held := range steer.Notes {
+		if held.Read == nil || !held.Read.Restarted || held.Read.ToldSince > 0 ||
+			!slices.Contains(run.ToldAgain, held.ID) {
+			continue
+		}
+		told := *held.Read
+		told.ToldSince = seq
 		steer.Notes[i].Read = &told
 	}
 	for _, note := range run.HandedNotes {

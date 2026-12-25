@@ -634,6 +634,10 @@ func (s *runSteers) carriedWakes(run sandbox.PendingRun) []runner.HeldWake {
 		}
 		if n.Read != nil {
 			held.Place, held.Read, held.Restarted = n.Read.Order, true, n.Read.Restarted
+			held.ToldSince = n.Read.ToldSince
+			if held.Restarted && held.ToldSince == 0 {
+				held.Item = n.ID
+			}
 			held.Hook = n.Read.Boundary == string(types.SteerBoundaryToolBatch) ||
 				n.Read.Boundary == string(types.SteerBoundaryFinish)
 		}

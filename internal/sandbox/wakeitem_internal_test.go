@@ -150,7 +150,7 @@ func TestARelaunchKeepsTheWakesItsJobReadAndRemovesTheRest(t *testing.T) {
 		t.Errorf("the job's end reports %v, want the wakes it never read", got)
 	}
 	steer := RunSteer{Notes: notes, Reads: 1}
-	openNotes(&steer, PendingRun{}, "job-2", incarnation.Instant{At: at, Clock: rigClock})
+	openNotes(&steer, PendingRun{}, "job-2", 2, incarnation.Instant{At: at, Clock: rigClock})
 	if got := idsOf(steer.Notes); !slices.Equal(got, []string{"w-read"}) {
 		t.Errorf("the next job's record holds %v, want the read wake alone", got)
 	}
@@ -185,7 +185,7 @@ func TestTheOpeningReadsTheMeetsMessagesItsBriefTells(t *testing.T) {
 		t.Errorf("the opening reports %v taken off, want the wakes its brief tells not", got)
 	}
 	steer := RunSteer{Notes: notes, Reads: 3}
-	openNotes(&steer, opening, "job-2", incarnation.Instant{At: at.Add(time.Hour), Clock: rigClock})
+	openNotes(&steer, opening, "job-2", 2, incarnation.Instant{At: at.Add(time.Hour), Clock: rigClock})
 	if got := idsOf(steer.Notes); !slices.Equal(got, []string{"m-read", "m-served", "m-unread"}) || steer.Reads != 4 {
 		t.Fatalf("the record holds %v after %d reads", got, steer.Reads)
 	}

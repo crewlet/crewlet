@@ -106,7 +106,7 @@ func TestANoteABriefTellsIsSeenAtItsLaunch(t *testing.T) {
 	steer := RunSteer{}
 	at := time.Date(2026, 12, 22, 9, 30, 0, 0, time.UTC)
 	seen := incarnation.Instant{At: at, Clock: rigClock}
-	openNotes(&steer, run, "job-2", seen)
+	openNotes(&steer, run, "job-2", 2, seen)
 	if len(steer.Notes) != 1 || steer.Notes[0].Read == nil || steer.Notes[0].Read.SeenAt() != seen {
 		t.Errorf("the brief's notes are %+v, want its one seen at the launch", steer.Notes)
 	}
