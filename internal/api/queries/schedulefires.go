@@ -75,7 +75,7 @@ func (s Sources) scheduleFires(ctx context.Context, now time.Time) ([]advisor.Sc
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, firesFor,
-		fmt.Errorf("the week's fires were not counted within %d seconds", int(firesFor/time.Second)))
+		errors.New("the week's fires were not counted within "+statelog.Spoken(firesFor)))
 	defer cancel()
 	fleet, chart := advisor.FleetReading(s.FleetTime), s.chartHandles()
 	type schedule struct{ seat, unit, name string }

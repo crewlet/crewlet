@@ -229,7 +229,7 @@ func TestAWeekTooLongToCountCostsOnlyItself(t *testing.T) {
 		got, err := s.scheduleFires(reading, began)
 		if err == nil || got != nil {
 			t.Errorf("fires = %+v, %v, want none and the reason", got, err)
-		} else if !strings.Contains(err.Error(), "within 90 seconds") {
+		} else if !strings.Contains(err.Error(), "within 1m 30s (") {
 			t.Errorf("the reason is %q, want the time it had", err)
 		}
 		if took := time.Since(began); took != firesFor || reading.Err() != nil {
