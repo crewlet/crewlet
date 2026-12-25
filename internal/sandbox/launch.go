@@ -402,7 +402,8 @@ type LaunchRequest struct {
 	// sealed, are the notes its brief carries, read by it ([PendingRun.BriefNotes]);
 	// BriefWakes the unread meets' messages it tells, by ID, read by it too
 	// ([PendingRun.BriefWakes]); RetoldNotes the notes whose read the record marked
-	// unanswered, by ID, told again ([PendingRun.RetoldNotes]); HandedNotes, sealed,
+	// unanswered, by ID, told again ([PendingRun.RetoldNotes]); ToldAgain the
+	// restarted reads told again, by ID ([PendingRun.ToldAgain]); HandedNotes, sealed,
 	// those the first segment's box still held unread, filed WAITING after them
 	// ([PendingRun.HandedNotes]). All written onto the record the launch opens,
 	// never anywhere else. Empty writes no anchor and files nothing.
@@ -410,6 +411,7 @@ type LaunchRequest struct {
 	BriefNotes  []RunNote
 	BriefWakes  []RunNote
 	RetoldNotes []RunNote
+	ToldAgain   []string
 	HandedNotes []RunNote
 
 	// Recorded is told the job's name the moment the store has written the
@@ -1145,6 +1147,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		BriefNotes:  req.BriefNotes,
 		BriefWakes:  req.BriefWakes,
 		RetoldNotes: req.RetoldNotes,
+		ToldAgain:   req.ToldAgain,
 		HandedNotes: req.HandedNotes,
 		// WHAT THE TURN HOLDS FROM GITLET'S EXPIRY, on the row before
 		// any box exists: once the turn parks, the row is the only place

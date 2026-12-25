@@ -45,6 +45,9 @@ type CopyHold struct {
 	// sleeps on it rather than polling.
 	held    int
 	changed chan struct{}
+
+	// during runs at each copy's VACUUM INTO, nil for nothing.
+	during func()
 }
 
 // copyGate is one arming's release: closed by [CopyHold.Release], with the
@@ -56,6 +59,15 @@ type copyGate struct {
 
 // NewCopyHold is a hold, disarmed.
 func NewCopyHold() *CopyHold { return &CopyHold{changed: make(chan struct{})} }
+
+// DuringCopies is a hold that keeps no copy back: every copy runs during, on its own
+// goroutine, where it has its view and has copied nothing, so what during commits is in the
+// file and not in the copy.
+func DuringCopies(during func()) *CopyHold {
+	h := NewCopyHold()
+	h.during = during
+	return h
+}
 
 // Wrap is the store.Options.WrapDriver function for this hold.
 //
@@ -150,6 +162,9 @@ func HoldCopy(tb testing.TB, db *store.DB, hold *CopyHold, during func()) {
 // hold is what a copy's VACUUM INTO does first: wait on the gate while the
 // hold is armed, or on ctx, which a case's own context ends with the case.
 func (h *CopyHold) hold(ctx context.Context) error {
+	if h.during != nil {
+		h.during()
+	}
 	h.mu.Lock()
 	gate := h.gate
 	if gate == nil {

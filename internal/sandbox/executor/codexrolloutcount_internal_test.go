@@ -280,12 +280,18 @@ func TestACodexCountIsMarkedWhereTheRolloutCannotStateIt(t *testing.T) {
 	}{
 		{"compacted after the figure", upToCompacted, "0.171.0", sandbox.CountCompacted},
 		{"no figure", strings.Join(lines[:8], ""), "0.171.0", sandbox.CountUnanchored},
-		{"another release", string(codexRolloutFixture(t)), "0.172.0", sandbox.CountRelease},
+		{"a release below the floor", string(codexRolloutFixture(t)), "0.170.0", sandbox.CountRelease},
+		{"a newer one's, with no figure", strings.Join(lines[:8], ""), "0.999.0", sandbox.CountUnanchored},
 	} {
 		read := codexMetered(t, []byte(c.rollout), c.release)
 		if read.count == nil || read.count.Mark != c.mark || read.next.Tokens != 0 {
 			t.Errorf("%s: the count reads %+v, next %d; want marked %s", c.name, read.count, read.next.Tokens, c.mark)
 		}
+	}
+	// Said of the release alone: there is no box to read here.
+	unread := Codex{}.readMainThread(t.Context(), nil, Paths{}, sandbox.MainThreadAsk{Release: "0.170.0", Count: true})
+	if unread.Count == nil || unread.Count.Mark != sandbox.CountRelease {
+		t.Errorf("the main thread of a release below the floor counts %+v, want marked %s", unread.Count, sandbox.CountRelease)
 	}
 	read, err := codexMeter(context.Background(), strings.NewReader("not gzip"), "0.171.0", nil)
 	if err == nil || read.count == nil || read.count.Mark != sandbox.CountUnread || read.count.Restart != nil {

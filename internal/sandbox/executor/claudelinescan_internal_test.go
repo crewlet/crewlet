@@ -69,6 +69,7 @@ func scanAnswer(line threadLine, err error) string {
 		{"leafUuid", f.leafUUID}, {"explicit", f.explicit}, {"rewound", f.rewound}, {"isVirtual", f.isVirtual},
 		{"interruptedByShutdown", f.interruptedByShutdown}, {"isCompactSummary", f.isCompactSummary},
 		{"timestamp", f.timestamp}, {"isMeta", f.isMeta}, {"sourceToolAssistantUUID", f.sourceToolAssistantUUID},
+		{"answeredWithoutRequest", f.answeredWithoutRequest}, {"isUnmetered", f.isUnmetered},
 	} {
 		fmt.Fprintf(&b, "%s: %q\n", kept.name, ctRaw(kept.raw))
 	}
@@ -490,7 +491,8 @@ func scanCorpus(t *testing.T) [][]byte {
 // the small values kept as written, taskDelivery, and the frames.
 var scanReadKeys = []string{"type", "subtype", "agentId", "parentUuid", "isSidechain", "replacesSpan", "uuid",
 	"version", "origin", "isApiErrorMessage", "leafUuid", "explicit", "rewound", "isVirtual", "interruptedByShutdown",
-	"isCompactSummary", "timestamp", "isMeta", "sourceToolAssistantUUID", "taskDelivery", "message", "toolUseResult",
+	"isCompactSummary", "timestamp", "isMeta", "sourceToolAssistantUUID",
+	"answeredWithoutRequest", "isUnmetered", "taskDelivery", "message", "toolUseResult",
 	"attachment", "compactMetadata", "retractedMessageUuids", "replacements", "batchToolUses", "rendered"}
 
 // scanKinds is a value of every kind JSON has, and an empty object and an

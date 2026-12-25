@@ -1608,6 +1608,9 @@ func (e *floorAheadError) Error() string {
 		"against the floor", e.domain, e.floor, e.node)
 }
 
+// Unwrap says which fault it is to the write fence ([statelog.ZeroFence]).
+func (e *floorAheadError) Unwrap() error { return statelog.ErrFloorAhead }
+
 // logEndsOf is a domain log's two ends as the write fences read them beside
 // [stateLog.trimFloor]. The first end may only raise the floor (a stale answer
 // is lower than the truth, [statelog.Health.FirstSeq]); it tells a node below
@@ -1662,6 +1665,9 @@ func (s *stateLog) Readmissible(ctx context.Context, nodeID string) error {
 			continue
 		}
 		bound, err := s.readmissionBound(ctx, running, floors)
+		if errors.Is(err, statelog.ErrFloorAhead) {
+			return &ReadmissionUnjudged{Node: nodeID, Log: running.domain.Name(), Behind: true, Err: err}
+		}
 		if err != nil {
 			return unjudged(running.domain.Name(), fmt.Errorf("read its readmission bound: %w", err))
 		}
@@ -3904,18 +3910,24 @@ func stampSnapshot(row *coord.NodePositions, held *snapshotHeld) {
 	if !held.Have {
 		return
 	}
-	// An artefact naming other domains than this node runs stamps nothing:
-	// [statelog.Offer.Usable] refuses it wholesale, one short or one over (a
-	// log retired since, or a newer build's), so stamping the rest would let
-	// the trim count a donor that can never hand over and trim past what no
-	// joiner could replay.
-	if !maps.EqualFunc(row.Domains, held.Manifest.Domains,
-		func(coord.DomainPosition, statelog.DomainPosition) bool { return true }) {
-		return
+	// A short artefact stamps nothing: [statelog.Offer.Usable] refuses
+	// wholesale one that lacks a domain the recipient registers, so stamping
+	// the domains it covers would let the trim count a donor that can never
+	// hand over and trim past what no joiner could replay.
+	for name := range row.Domains {
+		if _, covered := held.Manifest.Domains[name]; !covered {
+			return
+		}
 	}
 	row.SnapshotBytes = held.Manifest.Bytes
 	for name, at := range held.Manifest.Domains {
-		pos := row.Domains[name]
+		// Only a domain this node runs: an artefact from another build can
+		// name one this build does not register, which the trim would read
+		// as a node holding that log back at zero.
+		pos, runs := row.Domains[name]
+		if !runs {
+			continue
+		}
 		pos.SnapshotSeq = at.Seq
 		pos.SnapshotGeneration = at.Generation
 		pos.SnapshotAt = held.Manifest.TakenAt.UTC()

@@ -22,7 +22,7 @@ import (
 // naming no file is unread; a release below [claudeCountFloor], or none, is
 // [sandbox.CountRelease]; a saved compaction found by its size
 // ([claudePrecompact]) is [sandbox.CountPrecompact], each marking the count
-// alone; the walk runs for the count, or takes it can decide ([unreadTakes]).
+// alone; the walk runs for the count, or takes it can name ([unreadTakes]).
 
 // threadReading is one reader's account of a Claude Code thread, composed into
 // the one walk ([walkThread]) and never reading the thread itself, so a thread

@@ -545,6 +545,8 @@ var recordRaws = [...]struct {
 	{"timestamp", func(f *lineFacts) *json.RawMessage { return &f.timestamp }},
 	{"isMeta", func(f *lineFacts) *json.RawMessage { return &f.isMeta }},
 	{"sourceToolAssistantUUID", func(f *lineFacts) *json.RawMessage { return &f.sourceToolAssistantUUID }},
+	{"answeredWithoutRequest", func(f *lineFacts) *json.RawMessage { return &f.answeredWithoutRequest }},
+	{"isUnmetered", func(f *lineFacts) *json.RawMessage { return &f.isUnmetered }},
 }
 
 // lineMeter is what one line's facts may still take of [threadLineMax], a

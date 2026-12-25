@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,7 +78,13 @@ type spentWorld struct {
 	board   *answerBoard
 	manager *sandbox.Manager
 	runner  *sandbox.FakeRunner
+	// ahead is how far past the wall clock the world's clock reads, which a case
+	// moves past a wait.
+	ahead *atomic.Int64
 }
+
+// now is the world's clock, its store's and every holder's.
+func (w *spentWorld) now() time.Time { return time.Now().Add(time.Duration(w.ahead.Load())) }
 
 func newSpentWorld(t *testing.T) *spentWorld {
 	t.Helper()
@@ -89,10 +96,12 @@ func newSpentWorld(t *testing.T) *spentWorld {
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
-	return &spentWorld{
-		store: sandbox.NewCoordStore(coordmemory.NewFleet(), unmeasuredFleet), ledger: ledgerstore.NewMemoryCompletions(),
-		board: &answerBoard{}, manager: manager, runner: runner,
+	w := &spentWorld{
+		ledger: ledgerstore.NewMemoryCompletions(), board: &answerBoard{}, manager: manager, runner: runner,
+		ahead: &atomic.Int64{},
 	}
+	w.store = sandbox.NewCoordStore(coordmemory.NewFleet(), sandboxtest.Fleet(w.now))
+	return w
 }
 
 // spentHolder is a node holding the seat: its coordinator, and the dispatcher
@@ -128,7 +137,8 @@ func (w *spentWorld) leasedBy(t *testing.T, lease func(string) (sandbox.Fence, b
 		},
 	}
 	coordinator, err := sandbox.NewCoordinator(sandbox.CoordinatorOptions{
-		Fleet:    sandboxtest.Fleet(nil),
+		Fleet:    sandboxtest.Fleet(w.now),
+		Now:      w.now,
 		Answers:  fleetAnswers(),
 		Pushes:   noPushes{},
 		Audience: noAudience{}, Queue: w.board, Pending: w.store, Manager: w.manager,

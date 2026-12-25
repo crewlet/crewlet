@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // TestMain silences the suite and, more to the point, OWNS THE PROCESS SINK.
@@ -78,7 +79,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	os.Exit(m.Run())
+	os.Exit(sandboxtest.WithBoxRoot(m.Run))
 }
 
 // silenceProcessLog points the process sink at nothing, which is where this

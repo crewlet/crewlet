@@ -1872,6 +1872,16 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		}
 		return nil, err
 	}
+	// Which start writes this node's rows, before the first of them: custody, below,
+	// writes before the core starts.
+	if HoldsEstate(opts.Bootstrap) {
+		if err = backends.Store.TakeUsageStart(ctx, nodeID, time.Now()); err != nil { //fleettime:local a row carries its node's clock
+			if ownsBackends {
+				backends.Close(ctx)
+			}
+			return nil, err
+		}
+	}
 	// What this node's watched browser screens broadcast, on its own queue.
 	screenPublisher, err := screen.NewPublisher(screen.PublisherOptions{Broker: backends.Queue, Wires: screenWires})
 	if err != nil {
@@ -2608,6 +2618,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// Where this node can start a box, probed now and kept: what its status
 	// record tells the Models page.
 	e.startRunnerProbe(ctx)
+	e.tryKeptLogins(ctx)
 	e.startHostLogins(ctx)
 	// Every sign-in's plan, read with no model call, so no call is a probe.
 	e.startPlanReads(ctx)

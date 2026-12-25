@@ -182,6 +182,17 @@ var nodeEstatePlacements = []placement{
 			"fact about its own file, as usage_republished is.",
 	},
 	{
+		Table: "usage_start",
+		Why: "Which start of this node writes its rows now, whether a check has said " +
+			"which life of the file it belongs to, and the edition its usage days last " +
+			"went out under: what this one file is, which a copy of it is not.",
+	},
+	{
+		Table: "usage_lives",
+		Why: "Which usage days each start's rows count in. Only this node derives " +
+			"them; what the fleet agrees on is the days it publishes.",
+	},
+	{
 		Table: "usage_watermark",
 		Why: "The oldest of this node's own days its usage publisher has not " +
 			"confirmed published whole, which its next start derives again — " +

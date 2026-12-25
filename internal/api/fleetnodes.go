@@ -19,12 +19,12 @@ import (
 )
 
 // A NODE TOLD WHAT TO DO WITH ITSELF, through whichever node takes the request
-// ([engine.FleetNodes]); `crewlet fleet restart` and `drain` are clients.
+// ([engine.FleetNodes]); `crewlet fleet restart`, `drain` and `start` are clients. After
+// POST /fleet/{op}/{node}?confirm={node} the node
 //
-//   - POST /fleet/restart/{node}?confirm={node} has the node finish its work, go down
-//     and be started again, in `mode=` for that start alone.
-//   - POST /fleet/drain/{node}?confirm={node} has it finish its work, take no more and
-//     go on serving, until it is restarted.
+//   - restart: finishes its work, goes down and is started again, in `mode=` that once;
+//   - drain: finishes its work, takes no more and goes on serving, until it is restarted;
+//   - start: starts its next engine now, in `mode=` as well, and none beside one that runs.
 //
 // `now=true` has it not wait for its work, and `force=true` has it go although another
 // node is away, the fleet's broker needs it or it wouldn't start again. Each answers 202
@@ -38,9 +38,9 @@ type FleetNodeControl interface {
 	Away(ctx context.Context) ([]engine.AwayNode, error)
 }
 
-// mountFleetNodes registers the two orders, through the mount [App.mountDeployment]
-// hands it, which decides the grant. ONE POST A VERB: a drain is taken back by a restart,
-// and a restart by the start that follows it.
+// mountFleetNodes registers the orders, through the mount [App.mountDeployment] hands it,
+// which decides the grant. ONE POST A VERB: a drain is taken back by a restart, and a
+// restart by the start that follows it.
 func (a *App) mountFleetNodes(mount func(string, authz.Effect, http.HandlerFunc)) {
 	for _, op := range engine.NodeOps {
 		mount("POST "+fleetNodePath(op)+"{node}", authz.EffectRewrites,
@@ -51,15 +51,14 @@ func (a *App) mountFleetNodes(mount func(string, authz.Effect, http.HandlerFunc)
 // fleetNodePath is what precedes the node id in the route of op.
 func fleetNodePath(op engine.NodeOp) string { return "/fleet/" + string(op) + "/" }
 
-// ordersANode reports whether path is one of the two orders', which the drain gate
-// serves.
+// ordersANode reports whether path is one of the orders', which the drain gate serves.
 func ordersANode(path string) bool {
 	return slices.ContainsFunc(engine.NodeOps, func(op engine.NodeOp) bool {
 		return strings.HasPrefix(path, fleetNodePath(op))
 	})
 }
 
-// serveNodeOrder answers both routes.
+// serveNodeOrder answers each of their routes.
 func (a *App) serveNodeOrder(w http.ResponseWriter, r *http.Request, op engine.NodeOp) {
 	node, order, ok := nodeOrdered(w, r, op)
 	if !ok {
@@ -90,7 +89,7 @@ func nodeOrdered(w http.ResponseWriter, r *http.Request, op engine.NodeOp) (stri
 	}
 	if asked.Get("confirm") != node {
 		httpjson.FailWithFields(w, http.StatusBadRequest, httpjson.CodeConfirmRequired, httpjson.Detail{
-			"detail": "the node id was not repeated: the node hands back every seat it holds",
+			"detail": "the node id was not repeated, so nothing says that this is the node you mean",
 			"hint":   "repeat the node id in ?confirm="})
 		return "", engine.NodeOrder{}, false
 	}
@@ -176,7 +175,8 @@ func RenderNodeRefusal(err error) (FleetRefusal, bool) {
 			"put that right and ask again, or force the order to go all the same")
 	case errors.Is(err, engine.ErrInvalidNodeOrder):
 		return refuse(http.StatusBadRequest, httpjson.CodeNodeOrderInvalid, err.Error(),
-			"a restart takes a mode the node runs in, and a drain takes none")
+			"a restart and a start take a mode the node runs in, a drain takes none, and a start is "+
+				"neither hurried nor forced")
 	case errors.Is(err, engine.ErrNodeNotRunning):
 		return refuse(http.StatusNotFound, httpjson.CodeNodeNotRunning, err.Error(),
 			"name a node that runs, or ask again once this one is back")
@@ -184,6 +184,12 @@ func RenderNodeRefusal(err error) (FleetRefusal, bool) {
 		return refuse(http.StatusConflict, httpjson.CodeNodeStarting, err.Error(), "ask again once it has started")
 	case errors.Is(err, engine.ErrNodeRestarting):
 		return refuse(http.StatusConflict, httpjson.CodeNodeRestarting, err.Error(), "ask again once it is back")
+	case errors.Is(err, engine.ErrNodeRunning):
+		return refuse(http.StatusConflict, httpjson.CodeNodeRunning, err.Error(),
+			"restart the node if its engine is to start again all the same")
+	case errors.Is(err, engine.ErrNodeDrained):
+		return refuse(http.StatusConflict, httpjson.CodeNodeDrained, err.Error(),
+			"restart the node to have it take work again")
 	case errors.Is(err, engine.ErrNodeStopping):
 		return refuse(http.StatusConflict, httpjson.CodeNodeStopping, err.Error(),
 			"what runs the node is stopping it, and starts it again")

@@ -180,8 +180,9 @@ func fieldsSet(v reflect.Value, name string, set map[string]bool) {
 		}
 		for i := range v.NumField() {
 			f := v.Type().Field(i)
-			// The envelope is the writer's, and Extra a newer build's.
-			if !f.IsExported() || f.Type == reflect.TypeFor[usage.RecordEnvelope]() || f.Name == "Extra" {
+			// The envelope and the edition are the writer's, and Extra a newer build's.
+			if !f.IsExported() || f.Type == reflect.TypeFor[usage.RecordEnvelope]() || f.Name == "FileEdition" ||
+				f.Name == "Extra" {
 				continue
 			}
 			at := f.Name

@@ -19,16 +19,18 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// `crewlet fleet restart` and `crewlet fleet drain`: one node told to finish its work
-// and come back, or to finish it and take no more. Any node takes the order for any
-// other, so -api names whichever this machine reaches (internal/engine/fleetnodes.go).
+// `crewlet fleet restart`, `drain` and `start`: one node told to finish its work and come
+// back, to finish it and take no more, or to start its engine, which can't run, now. Any
+// node takes the order for any other, so -api names whichever this machine reaches
+// (internal/engine/fleetnodes.go).
 //
 // THE NODE ID IS TYPED ONCE and sent as its own confirmation: what `?confirm=` guards
 // against is a slip on a list of nodes, and there is none here.
 
-// fleetNodesUsage is the two commands' usage.
+// fleetNodesUsage is the three commands' usage.
 const fleetNodesUsage = "usage: crewlet fleet restart <node-id> [<config.yaml>] [-mode MODE] [-now] [-force] [-wait] [-api URL]\n" +
-	"       crewlet fleet drain <node-id> [<config.yaml>] [-now] [-force] [-wait] [-api URL]"
+	"       crewlet fleet drain <node-id> [<config.yaml>] [-now] [-force] [-wait] [-api URL]\n" +
+	"       crewlet fleet start <node-id> [<config.yaml>] [-mode MODE] [-wait] [-api URL]"
 
 // awayNodeView is a node that takes no work, as `GET /fleet`, `GET /fleet/broker` and an
 // order answer it: a shape of this command's own, for [brokerView]'s reason.
@@ -61,7 +63,7 @@ func (a awayNodeView) why() string {
 	case a.Overdue:
 		next = "Nothing answers for the node any longer: look at its machine."
 	case !a.Failed.NextTry.IsZero():
-		next = fmt.Sprintf("It is started again at %s, or at once by `crewlet fleet restart %s`.",
+		next = fmt.Sprintf("It is started again at %s, or at once by `crewlet fleet start %s`.",
 			a.Failed.NextTry.Local().Format(time.TimeOnly), a.Node)
 	}
 	return fmt.Sprintf("%s\n\nIt has failed %s. %s", a.Failed.Error, words.Count(a.Failed.Tries, "time", "times"), next)
@@ -93,23 +95,29 @@ func (a awayNodeView) doing() string {
 	return reason
 }
 
-// fleetOrder is `crewlet fleet restart` and `crewlet fleet drain`.
+// fleetOrder is `crewlet fleet` and op.
 func fleetOrder(environ config.Source, op engine.NodeOp, args []string, stdout, stderr io.Writer) error {
 	node, rest := splitSubject(args)
-	mode := ""
-	var now, force, wait *bool
+	var mode string
+	var now, force, wait bool
 	client, err := nodeClientFor(environ, rest, "fleet "+string(op), stderr, func(fs *flag.FlagSet) {
 		until := "wait until it is drained"
-		if op == engine.NodeRestart {
+		if op != engine.NodeDrain {
 			until = "wait until it is back"
+			unnamed := "what its own command line says"
+			if op == engine.NodeStart {
+				unnamed = "what it was last asked for"
+			}
 			fs.StringVar(&mode, "mode", "", "what the node's next start runs as, for that start "+
-				"alone: "+words.Or(statelog.MaintenanceModes)+" (default: what its own command line says)")
+				"alone: "+words.Or(statelog.MaintenanceModes)+" (default: "+unnamed+")")
 		}
-		now = fs.Bool("now", false, "don't wait for the work it runs: each turn is ended where it is "+
-			"and run again by the seat's next holder")
-		force = fs.Bool("force", false, "go although another node is away, the fleet's broker needs this "+
-			"one, or it wouldn't start again")
-		wait = fs.Bool("wait", false, until)
+		if op != engine.NodeStart { // Which nothing holds up.
+			fs.BoolVar(&now, "now", false, "don't wait for the work it runs: each turn is ended where it is "+
+				"and run again by the seat's next holder")
+			fs.BoolVar(&force, "force", false, "go although another node is away, the fleet's broker needs "+
+				"this one, or it wouldn't start again")
+		}
+		fs.BoolVar(&wait, "wait", false, until)
 	})
 	if err != nil {
 		return err
@@ -122,7 +130,7 @@ func fleetOrder(environ config.Source, op engine.NodeOp, args []string, stdout, 
 	if mode != "" {
 		query.Set("mode", mode)
 	}
-	for name, set := range map[string]bool{"now": *now, "force": *force} {
+	for name, set := range map[string]bool{"now": now, "force": force} {
 		if set {
 			query.Set(name, "true")
 		}
@@ -131,6 +139,11 @@ func fleetOrder(environ config.Source, op engine.NodeOp, args []string, stdout, 
 	err = client.patiently(engine.NodeOrderWait()+nodeRequestTimeout).post(context.Background(),
 		"/fleet/"+string(op)+"/"+url.PathEscape(node)+"?"+query.Encode(), &says)
 	if err != nil {
+		if refused, _ := errors.AsType[*nodeRefusal](err); refused != nil && mode == "" &&
+			refused.Code == string(httpjson.CodeNodeRunning) {
+			fmt.Fprintf(stdout, "%s runs already.\n", node) // Which is all that was asked for.
+			return nil
+		}
 		var lost noAnswer
 		if errors.As(err, &lost) {
 			fmt.Fprintf(stderr, "No answer came, so whether %s does it is unknown. Asking again is safe: "+
@@ -139,7 +152,7 @@ func fleetOrder(environ config.Source, op engine.NodeOp, args []string, stdout, 
 		return err
 	}
 	fmt.Fprintf(stdout, "%s %s.\n", node, says.doing())
-	if !*wait {
+	if !wait {
 		return nil
 	}
 	return followOrder(context.Background(), client, op, says, followEvery, stdout)

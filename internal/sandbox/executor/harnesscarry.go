@@ -115,6 +115,11 @@ type memoryLaunch struct {
 	// its directory.
 	Installed map[string]string `json:"installed,omitempty"`
 
+	// Fetched is each skill the harness said, as the launch restored the seat's,
+	// that it had fetched itself, by a digest of what it keeps of it: one a take
+	// finds changed or new is the run's doing, over the seat's own maybe.
+	Fetched map[string]string `json:"fetched,omitempty"`
+
 	// Places is each placed scope's directory in the box, by its Dir, as the
 	// launch placed it ([memoryScope.place]), and Left why it placed each other
 	// placed scope nowhere: a placed scope Places does not name was neither
@@ -1376,6 +1381,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	var prior priorMemory
 	var facts memoryFacts
 	var links, linked map[string]bool // the setup's links that stand, and the scopes at them
+	seat := map[string]bool{}         // what this launch restores, and what the last one did
 	if on {
 		var err error
 		if sides, err = homeSides(ctx, box, paths.Home, row.scopeParents(paths, nil)); err != nil {
@@ -1385,6 +1391,7 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 		if err != nil {
 			return memoryCleared{}, err
 		}
+		seat = r.restored(rec)
 		if prior, err = r.priorPlaces(ctx, box, paths, row); err != nil {
 			return memoryCleared{}, err
 		}
@@ -1520,9 +1527,25 @@ func (r *Runner) clearMemory(ctx context.Context, box sandbox.Sandbox, paths Pat
 	for s := range setup.Unknown {
 		alone[s] = true
 	}
-	lost, _, err := r.clearShared(ctx, box, paths, row, setup.Files, alone)
+	for _, f := range req.Memory.Files {
+		seat[f.Path] = true
+	}
+	lost, _, err := r.clearShared(ctx, box, paths, row, setup.Files, seat, alone)
 	maps.Copy(setup.Lost, lost)
 	return setup, err
+}
+
+// restored is each file rec, the record of a box's last launch, says it
+// restored: the seat's, so a clear leaves none of it, though the seat has
+// since deleted one its harness would call its own.
+func (r *Runner) restored(rec memoryLaunch) map[string]bool {
+	out := map[string]bool{}
+	if rec.Harness == r.harness.Name() {
+		for p := range rec.Base {
+			out[p] = true
+		}
+	}
+	return out
 }
 
 // logLeftAlone logs the scopes a launch neither emptied nor restores, left, by
@@ -1833,7 +1856,7 @@ func (r *Runner) RevertSetup(ctx context.Context, box sandbox.Sandbox, from stri
 	// WHAT THE REVERT PASSES OVER IS UNSEEN FROM HERE ON: the steps may bring it
 	// back into the home with the seat's restored files in it.
 	maps.Copy(outside, setup.Unseen)
-	lost, hidden, err := r.clearShared(ctx, box, paths, row, setup.Files, bothOf(outside, linked))
+	lost, hidden, err := r.clearShared(ctx, box, paths, row, setup.Files, r.restored(rec), bothOf(outside, linked))
 	unseen := sharedOf(paths, row, outside)
 	for _, s := range hidden {
 		unseen[s] = true
@@ -1874,15 +1897,16 @@ func (r *Runner) letGoOfDeadSkills(ctx context.Context, box sandbox.Sandbox, pat
 // clearShared empties row's shared scopes in box of everything no owner is
 // shown to own, ON A FIRST LAUNCH TOO: what another seat or an older build
 // left there would otherwise load into this seat's run, and be taken for its
-// own. Kept are the harness's own files ([memoryStore.Others]) and its state
-// ([memoryStore.Never]), every skill another box's run holds, whose own it puts
-// back ([memoryRead.held]), and the box's setup (setup, [memorySetup]) as
-// [judgeSetup] finds it. A directory emptied is removed; a scope in a checkout is the
-// repository's, and one of alone not the box's ([memoryStore.scopesOutside]) or of
-// a setup no listing saw ([setupState.Unseen]): none is touched. It answers the
-// scopes whose setup was lost, and those hidden from above.
+// own. Kept are the harness's own files ([memoryStore.Others]), never one of
+// seat nor what stands in its way, and its state ([memoryStore.Never]), every
+// skill another box's run holds, whose own it puts back ([memoryRead.held]), and
+// the box's setup (setup, [memorySetup]) as [judgeSetup] finds it. A directory
+// emptied is removed; a scope in a checkout is the repository's, and one of alone
+// not the box's ([memoryStore.scopesOutside]) or of a setup no listing saw
+// ([setupState.Unseen]): none is touched. It answers the scopes whose setup was
+// lost, and those hidden from above.
 func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Paths, row memoryStore,
-	setup map[string]setupFile, alone map[string]bool) (lost map[string]bool, hidden []string, err error) {
+	setup map[string]setupFile, seat, alone map[string]bool) (lost map[string]bool, hidden []string, err error) {
 	setup = maps.Clone(setup)
 	maps.DeleteFunc(setup, func(f string, _ setupFile) bool {
 		s, in := row.scopeOfHome(paths, f)
@@ -1906,11 +1930,30 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 	if err != nil {
 		return nil, nil, err
 	}
-	var seeded map[string]bool
+	var own harnessOwn
 	if row.Others != nil {
-		if seeded, _, err = row.Others(ctx, box, paths, read); err != nil {
+		if own, err = row.Others(ctx, box, paths, read, memorySeat{files: seat, launching: true}); err != nil {
 			return nil, nil, err
 		}
+	}
+	// WHAT STANDS WHERE A FILE OF THE SEAT'S GOES is no harness's: a link or a
+	// file at one of its directories, or a directory at the file.
+	seatDirs := map[string]bool{}
+	for f := range seat {
+		for dir := path.Dir(f); dir != "." && !seatDirs[dir]; dir = path.Dir(dir) {
+			seatDirs[dir] = true
+		}
+	}
+	inSeatsWay := func(p string) bool {
+		if seatDirs[p] {
+			return true
+		}
+		for dir := path.Dir(p); dir != "."; dir = path.Dir(dir) {
+			if seat[dir] {
+				return true
+			}
+		}
+		return false
 	}
 	root := row.Root(paths)
 	listed := read.listed()
@@ -1925,7 +1968,7 @@ func (r *Runner) clearShared(ctx context.Context, box sandbox.Sandbox, paths Pat
 	kept := map[string]bool{}
 	for p := range listed {
 		at := row.homeRel(paths, p)
-		kept[p] = keepSetup[at] || inHeld(read.held, p) || (!setupDirs[at] && seeded[p])
+		kept[p] = keepSetup[at] || inHeld(read.held, p) || (!setupDirs[at] && !inSeatsWay(p) && own.files[p])
 	}
 	// A SKILL NO OWNER NAMES GOES WHOLE, its never-listed state (.git, its
 	// dependencies) with it, unless something kept lies under it.
@@ -2284,6 +2327,11 @@ func (r *Runner) restoreRow(ctx context.Context, box sandbox.Sandbox, paths Path
 			runnable = append(runnable, "chmod 700 -- "+shellword.Quote(boxPaths[i]))
 		}
 		rec.Base[f.Path] = base
+	}
+	if row.Fetched != nil && len(rec.Base) > 0 {
+		if rec.Fetched, err = row.Fetched(ctx, box, paths); err != nil {
+			return "", err
+		}
 	}
 	// A BOX'S WRITE GIVES EVERY FILE 0600, so an executable one is made so after.
 	if err = execEach(ctx, box, runnable, "making the seat's memory scripts executable"); err != nil {
@@ -2884,13 +2932,13 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	if take.Web, err = streamShows(ctx, box, paths.Stream(), row.WebMarks); err != nil {
 		return sandbox.MemoryTake{}, err
 	}
-	var seeded map[string]bool
+	var own harnessOwn
 	// theirs reports whether the launch, its script or the box's setup left p,
 	// and whether the run changed it: one with no digest then, as past what a
 	// listing reads, is told changed only where its content is read now. A
-	// file the launch restored is the seat's, but where it lies in what is the
-	// harness's own (seeded) no take carries it, so it is judged here too: read
-	// as the run's, it would hold the seat's removals at every take.
+	// file the launch restored is the seat's, but where the run had the harness
+	// fetch a skill over it (own) no take carries it, so it is judged here too:
+	// read as the run's, it would hold the seat's removals untouched.
 	theirs := func(p string) (left, changed bool) {
 		content, whole := read.files[p]
 		not := func(was string) bool {
@@ -2910,7 +2958,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			return true, not(was.Digest)
 		}
 		base, ok := rec.Base[p]
-		ok = ok && seeded[p]
+		ok = ok && own.files[p]
 		return ok, ok && not(base.Digest)
 	}
 	// leave names p, a file of the seat's the take cannot keep, for why; a
@@ -2920,11 +2968,10 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			row.together(""))
 	}
 	if row.Others != nil {
-		var edited memoryEdited
-		if seeded, edited, err = row.Others(ctx, box, paths, read); err != nil {
+		if own, err = row.Others(ctx, box, paths, read, memorySeat{files: r.restored(rec), fetched: rec.Fetched}); err != nil {
 			return sandbox.MemoryTake{}, err
 		}
-		changed, editedErr := edited(ctx, theirs)
+		changed, editedErr := own.edited(ctx, theirs)
 		if editedErr != nil {
 			return sandbox.MemoryTake{}, editedErr
 		}
@@ -2948,6 +2995,14 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		launched = map[string]string{}
 	}
 	maps.Copy(launched, rec.Installed)
+	// ONE OF THE HARNESS'S OWN SHADOWS NO FILE OF THE SEAT'S: a new box has it
+	// only once its harness starts, and takes the seat's edit all the same.
+	if own.named != nil {
+		maps.DeleteFunc(launched, func(p, _ string) bool {
+			_, installed := rec.Installed[p]
+			return !installed && (own.files[p] || !listed[p] && own.named(path.Dir(p)))
+		})
+	}
 	shadowing := row.shadowing(paths, read, launched)
 	formats := executorkeep.BuiltinFormats()
 	scrubber := newScrubber(scrub)
@@ -2959,7 +3014,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			}
 			continue
 		}
-		if seeded[p] || held.holds(p) {
+		if own.files[p] || held.holds(p) {
 			continue
 		}
 		if shadowing[p] {
@@ -3026,7 +3081,7 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 		if changed {
 			take.LeftOut.Add(p, executorkeep.LeftDelivered)
 		}
-		return left || seeded[p] || held.holds(p)
+		return left || own.files[p] || held.holds(p)
 	}
 	for _, p := range slices.Sorted(maps.Keys(rec.NotRestored)) {
 		take.LeftOut.AddStore(p, executorkeep.LeftNotRestored, rec.NotRestored[p])
@@ -3070,11 +3125,11 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 			leave(p, executorkeep.LeftBadPath)
 		}
 	}
-	own := func(p string) bool {
+	seats := func(p string) bool {
 		_, delivered := rec.Delivered[p]
-		return !delivered && !installedIn(rec.Installed, p) && !seeded[p] && !shadowing[p]
+		return !delivered && !installedIn(rec.Installed, p) && !own.files[p] && !shadowing[p]
 	}
-	never := row.neverInEntries(paths, read, own)
+	never := row.neverInEntries(paths, read, seats)
 	for i, p := range never {
 		if i == memoryNeverNamedMax {
 			take.LeftOut.Count(len(never) - i)
@@ -3084,6 +3139,10 @@ func (r *Runner) takeRow(ctx context.Context, box sandbox.Sandbox, scrub []strin
 	}
 	for _, p := range slices.Sorted(maps.Keys(rec.Base)) {
 		if !gone(p) {
+			continue
+		}
+		if inHeld(own.fetched, p) { // what the harness fetched there has none: the run deleted nothing
+			take.LeftOut.Add(p, executorkeep.LeftDelivered)
 			continue
 		}
 		scope, _ := row.scopeOf(paths, p)

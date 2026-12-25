@@ -62,6 +62,14 @@ func codexRetry(err string) string {
 		"turn_id", "t_1", "retries", 1, "max_retries", 5, "sampling_error", err)
 }
 
+// codexResent is that record as 0.180.0 writes it, of any request, a compaction's
+// of its own making too: the kind of its failure and, where the provider answered
+// one, its status.
+func codexResent(request, kind string, more ...any) string {
+	return codexRecord("codex_core::responses_retry", "retrying response stream", append([]any{"turn_id", "t_1", "request", request,
+		"retries", 1, "max_retries", 5, "delay", "186ms", "error_kind", kind}, more...)...)
+}
+
 func codexRequest(message string, more ...any) string {
 	return codexRecord("codex_http_client::client", message,
 		append([]any{"method", "POST", "url", "http://127.0.0.1:1/v1/responses"}, more...)...)
@@ -106,7 +114,16 @@ var lostRows = map[string]lostRow{
 			"turn_id", "t_1", "retries", 1, "max_retries", 5, "compact_error", "stream disconnected before completion: idle timeout waiting for SSE"),
 		codexRequest("Request failed", "is_timeout", false, "is_connect", false),
 		codexRequest("Request failed", "is_timeout", true, "is_connect", false),
+		codexResent("Sampling", "stream"),
+		codexResent("LocalCompaction(PreTurn)", "stream"),
+		codexResent("RemoteCompactionV2(PreTurn)", "a_kind_of_next_year"),
+		codexResent("Sampling", "server_overloaded"), // a 503's, or a reply's own that had begun
 	}, refused: []string{
+		codexResent("Sampling", "unexpected_status", "http_status_code", 502),
+		codexResent("LocalCompaction(PreTurn)", "internal_server_error"),
+		codexRecord("codex_core::responses_retry", "stream connection failed; waiting to retry",
+			"error", "Connection failed: error sending request", "retry_delay", "5s"),
+		codexRetry("We’re currently experiencing high demand, which may cause temporary errors."), // a 500
 		codexRetry("unexpected status 500 Internal Server Error: a person's words"),
 		codexRecord("codex_core::responses_retry", "remote compaction v2 stream failed; retrying request after delay",
 			"turn_id", "t_1", "retries", 1, "max_retries", 5, "compact_error", "unexpected status 500 Internal Server Error: a person's words"),
@@ -243,6 +260,59 @@ func TestARequestAHarnessLostMarksItsRun(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// A RETRY CODEX WORDS IN A WAY THIS BUILD HAS NOT MET LEAVES THE SPEND MARKED SHORT,
+// as words not read, never whole: its log is read by its form on any release, so a
+// form of none known is said. One known beside it says what it says too, and another
+// part's record that quotes one says nothing.
+//
+// Mutation: pass over a retry in no form known, or take any record for one, and a row
+// goes red.
+func TestACodexRetryInNoFormKnownIsSaid(t *testing.T) {
+	t.Parallel()
+	prereqtest.OnPath(t, "ps", "a stand-in reads how it was launched", "install procps")
+	anew := codexRecord("codex_core::responses_retry", "asking the model once more", "turn_id", "t_1", "cause", "a person's words")
+	name := executor.CodexName
+	for label, c := range map[string]struct {
+		lines []string
+		want  types.SpendGapWhy
+	}{
+		"worded anew":          {[]string{anew}, types.SpendWhyLostUnread},
+		"beside one known":     {[]string{anew, codexResent("Sampling", "stream")}, types.SpendWhyRequestLost},
+		"beside a refused one": {[]string{codexResent("Sampling", "internal_server_error"), anew}, types.SpendWhyLostUnread},
+		"never connected": {[]string{codexRecord("codex_core::responses_retry", "stream connection failed; waiting to retry",
+			"error", "Connection failed: a person's words", "retry_delay", "5s")}, ""},
+		"quoted by another part":  {[]string{codexRecord("codex_core::server", anew)}, ""},
+		"a known one, in a quote": {[]string{codexRecord("codex_core::responses_retry", "asking again", "after", codexResent("Sampling", "stream"))}, types.SpendWhyLostUnread},
+	} {
+		t.Run(label, func(t *testing.T) {
+			t.Parallel()
+			runner, b, _ := shellRows[name].box(t)
+			p := executor.PathsFor(b)
+			scenario := "{ " + lostRows[name].into(p) + "; } <<'LINE'\n" + strings.Join(c.lines, "\n") + "\nLINE\n"
+			if err := b.WriteFile(t.Context(), b.Home()+"/scenario.sh", []byte(scenario)); err != nil {
+				t.Fatal(err)
+			}
+			seat := seatEnv()
+			seat[shellRows[name].signIn] = "sign-in-placeholder"
+			handle, err := runner.Start(t.Context(), b, sandbox.RunRequest{Brief: "begin", Env: launchEnv(t, name, runner, b, seat)})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			awaitOver(t, runner, b, handle, time.Minute, "a stand-in writing a few lines takes seconds")
+			res, err := runner.Collect(t.Context(), b, handle, queue.NewAnswerBudget(nil))
+			if err != nil {
+				t.Fatalf("Collect: %v", err)
+			}
+			if res.SpendGapWhy != c.want {
+				t.Errorf("the run is marked %q (%q), want %q", res.SpendGap, res.SpendGapWhy, c.want)
+			}
+			if stream := boxFile(t, b, p.Result()); strings.Contains(stream, "words") {
+				t.Errorf("the stream holds the record's own words:\n%s", stream)
+			}
+		})
 	}
 }
 
@@ -644,7 +714,7 @@ func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 	// written there says nothing of it.
 	elsewhere := map[string][2]types.SpendGapWhy{
 		executor.AntigravityCLIName: {unread, unread}, executor.ClaudeCodeName: {"", ""},
-		executor.CodexName: {unread, unread}, executor.CopilotName: {"", lost},
+		executor.CodexName: {"", lost}, executor.CopilotName: {"", lost},
 		executor.HermesName: {unread, lost}, executor.MuseName: {"", lost}, executor.PiName: {unread, lost},
 	}
 	chargeNone := []string{executor.HermesName, executor.MuseName, executor.PiName}

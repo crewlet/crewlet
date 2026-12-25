@@ -440,6 +440,9 @@ func seedCredentials(
 	ctx context.Context, l boxLayout, files map[string]string, rules map[string]harnessprofile.FileRule,
 ) (map[string]seededCredential, error) {
 	seeded := map[string]seededCredential{}
+	if len(files) > 0 {
+		l.beforeLogin(ctx)
+	}
 	for _, login := range loginsOf(files) {
 		err := seedLogin(ctx, l, login, rules, seeded)
 		if errors.Is(err, errLoginUnrecorded) {
@@ -734,48 +737,64 @@ func digestOf(content []byte) string {
 // box's RECORD, out of its reach: the operator's profile says where it is written.
 //
 // A TEARDOWN, so it takes [context.WithoutCancel]; its one wait, another
-// writer's lock, is bounded. A login not written back is logged, and the box ends
-// without it.
-func collectCredentials(ctx context.Context, l boxLayout, seeded map[string]seededCredential) {
+// writer's lock, is bounded. Its error is why a login was not written back, and the
+// box's removal then keeps that login ([boxLayout.removeEnded]).
+func (l boxLayout) collectCredentials(ctx context.Context, seeded map[string]seededCredential) error {
 	held, err := l.copies(seeded, l.saysUnplaced)
 	if err != nil {
-		localLog.Warn("local_sandbox_credential_writeback_failed", "sandbox_id", l.id, "error", err.Error())
-		return
+		return err
 	}
-	_ = collectCopies(ctx, l, seeded, held) // logged, and the box ends either way
+	if err = l.waitsFor(refreshed(seeded, held)); err != nil {
+		return err
+	}
+	return errors.Join(collectCopies(ctx, l, seeded, held)...)
 }
 
-// collectCopies is collectCredentials of held, the box's copies of the files of seeded, and
+// writeBack is collectCredentials of a box that yields to no other's login.
+func (l boxLayout) writeBack(ctx context.Context, seeded map[string]seededCredential) error {
+	held, err := l.copies(seeded, func(string, *unplacedLoginError) {}) // said already
+	if err != nil {
+		return err
+	}
+	return errors.Join(collectCopies(ctx, l, seeded, held)...)
+}
+
+// collectCopies is writeBack of held, the box's copies of the files of seeded, and
 // answers why each login not written back was not: a box that lives on keeps its copy.
 func collectCopies(ctx context.Context, l boxLayout, seeded map[string]seededCredential, held map[string]boxCopy) []error {
 	ctx = context.WithoutCancel(ctx)
-	commit := func(dir string, names []string, next map[string][]byte) error {
-		return hostbox.WriteCredentials(dir, names, next, l.credentialSteps)
-	}
 	var failed []error
 	for _, login := range loginsOf(sourcesOf(seeded)) {
-		got, err := writeBackLogin(ctx, l, login, seeded, held, commit)
+		got, err := writeBackLogin(ctx, l, login, seeded, held, l.commit)
 		if err != nil {
-			localLog.Warn("local_sandbox_credential_writeback_failed",
-				"sandbox_id", l.id, "dir", login.dir, "error", err.Error())
 			failed = append(failed, fmt.Errorf("writing back the login of %s: %w", login.dir, err))
 			continue
 		}
-		for _, relative := range slices.Sorted(maps.Keys(got)) {
-			switch outcome := got[relative]; outcome {
-			case writeBackWritten:
-				localLog.Info("local_sandbox_credential_refreshed", "sandbox_id", l.id, "file", relative)
-			case writeBackChanged, writeBackRemoved, writeBackOtherAccount, writeBackNoAccount, writeBackUnreadable:
-				// WARN: the one trace that a refresh the run made went nowhere;
-				// two in a row on one login are worth a look. It names the file,
-				// never what either copy holds.
-				localLog.Warn("local_sandbox_credential_superseded",
-					"sandbox_id", l.id, "file", relative, "path", seeded[relative].Source,
-					"shared", string(outcome), "detail", supersededDetail[outcome])
-			}
-		}
+		l.saysWriteBack(seeded, got)
 	}
 	return failed
+}
+
+// commit is the [loginCommit] of every box.
+func (l boxLayout) commit(dir string, names []string, next map[string][]byte) error {
+	return hostbox.WriteCredentials(dir, names, next, l.credentialSteps)
+}
+
+// saysWriteBack logs what became of each file of seeded a write-back judged.
+func (l boxLayout) saysWriteBack(seeded map[string]seededCredential, got map[string]writeBack) {
+	for _, relative := range slices.Sorted(maps.Keys(got)) {
+		switch outcome := got[relative]; outcome {
+		case writeBackWritten:
+			localLog.Info("local_sandbox_credential_refreshed", "sandbox_id", l.id, "file", relative)
+		case writeBackChanged, writeBackRemoved, writeBackOtherAccount, writeBackNoAccount, writeBackUnreadable:
+			// WARN: the one trace that a refresh the run made went nowhere;
+			// two in a row on one login are worth a look. It names the file,
+			// never what either copy holds.
+			localLog.Warn("local_sandbox_credential_superseded",
+				"sandbox_id", l.id, "file", relative, "path", seeded[relative].Source,
+				"shared", string(outcome), "detail", supersededDetail[outcome])
+		}
+	}
 }
 
 // writeBack is what a teardown did with one login file.
@@ -1856,12 +1875,13 @@ func (l *Local) Kill(ctx context.Context, sandboxID string) error {
 	// `docker rm -f`, so a harness keeping its login in a database has it on disk
 	// only as far as its runner exported it, which is why such a runner exports
 	// while the run works (executor's OpenCode).
-	collectCredentials(ctx, layout, readCredentialMap(layout))
+	seeded := readCredentialMap(layout)
+	unwritten := layout.collectCredentials(ctx, seeded)
 	if l.opts.Placement == Direct {
 		sweepPlaced(layout)
 	}
 	localLog.Debug("local_sandbox_killed", "sandbox_id", sandboxID)
-	return removeBox(layout)
+	return layout.removeEnded(ctx, seeded, unwritten)
 }
 
 // awaitJobExit waits for a signalled job group to actually be gone.
@@ -2136,11 +2156,13 @@ func (l *Local) reapOrphans(ctx context.Context, olderThan time.Duration) {
 		if l.boxIsAlive(layout, live) {
 			continue
 		}
-		collectCredentials(ctx, layout, readCredentialMap(layout))
+		seeded := readCredentialMap(layout)
+		unwritten := layout.collectCredentials(ctx, seeded)
 		if l.opts.Placement == Direct {
 			sweepPlaced(layout)
 		}
-		if !discardBox(layout) {
+		if err := layout.removeEnded(ctx, seeded, unwritten); err != nil {
+			saysUnremoved(layout, err)
 			markSeen(layout) // A grace later again, not at every create from now on.
 			continue
 		}
