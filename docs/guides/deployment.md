@@ -2953,6 +2953,12 @@ so the broker's copy would be the same event at a rate a peer chooses. The
 dialling side keeps its level: a member failing to join a peer
 (`Route Error 'Authorization Violation'`) is this node's own problem.
 
+A server that can't be reached (`Error trying to connect to route`) is a warning, since one
+is away whenever it restarts or somebody stops it. The others dial it every second and each
+connection says so at its first try, then about once an hour. Whether a server that is away
+should be running is what the
+[`node_gone` alarm](fleet.md#a-node-that-should-run-and-doesnt) says.
+
 The broker's **own debug output is a separate switch**, `stream.debug`, off by
 default:
 

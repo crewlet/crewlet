@@ -19,8 +19,8 @@ import (
 // `opts.NoLog` reads false.
 //
 // Noticef is boot narration the engine already announces, so DEBUG; whatever
-// reports something wrong keeps its severity, but one refused-authentication
-// line ([natsLogger.Errorf]). Whether nats-server calls Debugf at all is
+// reports something wrong keeps its severity, but for what is another's doing
+// ([natsLogger.Errorf]). Whether nats-server calls Debugf at all is
 // [Config.Debug] (`stream.debug`), a knob apart from the engine's level: its
 // lines run two per KV key listing, a steady stream on an idle node. Fatalf
 // does not exit ([natsLogger.Fatalf]).
@@ -60,17 +60,23 @@ func (l natsLogger) Warnf(format string, v ...any)   { l.emit(slog.LevelWarn, fo
 func (l natsLogger) Debugf(format string, v ...any)  { l.emit(slog.LevelDebug, format, v...) }
 func (l natsLogger) Tracef(format string, v ...any)  { l.emit(slog.LevelDebug, format, v...) }
 
-// Errorf is an Error line, but for nats-server's own report of a connection its
-// authenticator refused (server/client.go authViolation), which is DEBUG: it
-// repeats per attempt, at a rate and with a username the peer chooses, and
-// the authenticator already counts every refusal and logs it as
+// Errorf is an Error line, but for two of nats-server's own reports.
+//
+// A connection its authenticator refused (server/client.go authViolation) is
+// DEBUG: it repeats per attempt, at a rate and with a username the peer chooses,
+// and the authenticator already counts every refusal and logs it as
 // broker_peer_refused once a minute a class. The dialer's side ("Route Error
 // 'Authorization Violation'") keeps its level: that is this node failing to
 // join, bounded by the route's back-off.
+//
+// A peer that can't be reached is WARN ([unreachablePeer]).
 func (l natsLogger) Errorf(format string, v ...any) {
 	level := slog.LevelError
-	if refusedAuthentication(format, v) {
+	switch {
+	case refusedAuthentication(format, v):
 		level = slog.LevelDebug
+	case unreachablePeer(format):
+		level = slog.LevelWarn
 	}
 	l.emit(level, format, v...)
 }
@@ -86,6 +92,19 @@ func refusedAuthentication(format string, v []any) bool {
 		}
 	}
 	return strings.HasSuffix(format, server.ErrAuthentication.Error())
+}
+
+// unreachablePeer reports whether a line is nats-server's report of a member it
+// dialled and didn't reach (server/route.go connectToRoute, server/leafnode.go
+// connectToRemoteLeafNode, v2.15.4).
+//
+// NO FAILURE OF THIS NODE'S: a member goes at every restart, and stays away for as
+// long as somebody stopped it. Whether one that is away should run is judged from
+// what the company's stores say of it (`node_gone`), and an Error line here would
+// have the Advisor find a fault in every node beside it (internal/errorcount).
+func unreachablePeer(format string) bool {
+	return strings.HasPrefix(format, "Error trying to connect to route ") ||
+		strings.HasPrefix(format, "Error trying to connect as leafnode ")
 }
 
 // Fatalf is an Error line and a declaration of the broker's death ([Death]),
