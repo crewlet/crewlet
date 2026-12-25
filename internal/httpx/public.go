@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 
@@ -17,14 +18,15 @@ import (
 // They are IANA's IPv4 Special-Purpose Address Registry, held whole
 // (TestEveryReservedRangeIsNotPublic copies it row by row), plus 192.88.99.0/24
 // (retired 6to4 relay anycast, which delivers to the IPv4 address a 6to4
-// packet carries) and multicast, which IANA keeps elsewhere.
+// packet carries), multicast, which IANA keeps elsewhere, and [cloudInside],
+// which IANA knows as ordinary public addresses.
 //
 // 192.0.0.0/24 is refused whole though 192.0.0.9 and .10 are globally
 // reachable: anycast services (PCP, TURN), never a host a dial means to reach.
 //
 // IPv4 is a list of what is reserved, IPv6 a list of what is allocated
 // ([global6]), because IPv4 has no unallocated remainder.
-var notGlobal4 = []netip.Prefix{
+var notGlobal4 = slices.Concat(cloudInside, []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),       // "this network" (RFC 791); 0.0.0.0 is in it
 	netip.MustParsePrefix("10.0.0.0/8"),      // private use (RFC 1918)
 	netip.MustParsePrefix("100.64.0.0/10"),   // shared address space, carrier-grade NAT (RFC 6598)
@@ -40,6 +42,23 @@ var notGlobal4 = []netip.Prefix{
 	netip.MustParsePrefix("203.0.113.0/24"),  // documentation (RFC 5737)
 	netip.MustParsePrefix("224.0.0.0/4"),     // multicast (RFC 5771)
 	netip.MustParsePrefix("240.0.0.0/4"),     // reserved (RFC 1112); 255.255.255.255 is in it
+})
+
+// cloudInside are blocks a cloud numbered its inside from though a registry
+// lists them as public: what answers there answers the cloud's own machines
+// alone. Each row names the vendor's own page.
+//
+// Google's 199.36.153.4/30 and .8/30, which only its own network routes, are no
+// row: a network may point the ordinary names of Google's public APIs at them,
+// and nothing else answers there.
+var cloudInside = []netip.Prefix{
+	// Azure's platform, under every machine of it:
+	// learn.microsoft.com/azure/virtual-network/what-is-ip-address-168-63-129-16
+	netip.MustParsePrefix("168.63.129.16/32"),
+	// IBM Cloud's service network and service endpoints, on its private network:
+	// cloud.ibm.com/docs/vpc?topic=vpc-service-endpoints-for-vpc
+	netip.MustParsePrefix("161.26.0.0/16"),
+	netip.MustParsePrefix("166.8.0.0/14"),
 }
 
 // global6 is global unicast, the one block IANA allocates IPv6 unicast

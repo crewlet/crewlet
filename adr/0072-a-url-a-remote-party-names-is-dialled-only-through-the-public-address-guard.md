@@ -34,9 +34,10 @@ and once internal has no second answer to slip through.
 
 **Which addresses are public is one rule in one place, `internal/httpx`**:
 not loopback, private, link-local, multicast, unspecified, carrier-grade NAT,
-documentation, or any block the IANA special-purpose registries mark as not
-globally reachable. IPv4 is held to that registry whole, which is the complete
-answer for a space with no unallocated remainder; IPv6 to an allowlist, the
+documentation, any block the IANA special-purpose registries mark as not
+globally reachable, or one a cloud answers only to its own machines, whatever a
+registry says of it. IPv4 is held to that registry whole, which is the complete
+answer for a space with no unallocated remainder, and to those clouds' blocks; IPv6 to an allowlist, the
 global unicast block less the blocks in it that are not on the internet. An
 IPv4 address in IPv6 form is judged as itself, and an address under a NAT64
 prefix by the IPv4 address it carries, which is where a translator delivers
