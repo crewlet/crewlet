@@ -302,6 +302,40 @@ func TestTheReplicationGuideSaysWhatTheMalformedLineCarries(t *testing.T) {
 	}
 }
 
+// THE RECORDS-MALFORMED ALARM POINTS AT FIELDS ITS LOG LINE CARRIES, as
+// [TestTheRecordsGatedRemedyNamesWhatItsLineCarries] holds the gated one to, and at
+// the writer's own refusal beside it.
+//
+// Mutation: drop the `writer` from the line, or name another key in the remedy.
+func TestTheRecordsMalformedRemedyNamesWhatItsLineCarries(t *testing.T) {
+	t.Parallel()
+	line := malformedLine(t, "it names no seat", "it names no turn")
+	alarm, found := find(statelog.Evaluate(statelog.Reading{RecordsMalformed: 1}), statelog.KindRecordsMalformed)
+	if !found {
+		t.Fatalf("%s did not fire on one malformed record", statelog.KindRecordsMalformed)
+	}
+	parts, named := strings.Split(alarm.Remedy, "`"), map[string]bool{}
+	for i := 1; i < len(parts); i += 2 {
+		named[parts[i]] = true
+	}
+	for _, msg := range []string{"statelog_record_malformed", "executor_turn_end_refused"} {
+		if !named[msg] {
+			t.Errorf("the remedy names no %s line: %q", msg, alarm.Remedy)
+		}
+		delete(named, msg)
+	}
+	for _, key := range []string{"writer", "why"} {
+		if !named[key] {
+			t.Errorf("the remedy does not name the line's `%s`: %q", key, alarm.Remedy)
+		}
+	}
+	for key := range named {
+		if _, carried := line[key]; !carried {
+			t.Errorf("the remedy names `%s`, which the line does not carry: %v", key, line)
+		}
+	}
+}
+
 // WHAT IS WRONG WITH A RECORD IS SAID IN AT MOST TWO KIB, whatever the record holds:
 // an applier quotes a path or a key as it stands, and one too long is just what may
 // be wrong with it. What comes first, naming the object, is kept and the cut marked.

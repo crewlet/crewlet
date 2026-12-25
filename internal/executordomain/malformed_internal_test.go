@@ -80,6 +80,12 @@ func TestAMalformedRecordOfEveryOperationIsSaid(t *testing.T) {
 		"a delete of a turn on a seat": {seat, OpDelete, Delete{Handle: "ana", Turn: turn}, "names a turn"},
 		"a seat's delete of another":   {seat, OpSeatDelete, SeatDelete{Handle: "ben"}, "another subject"},
 		"a seat's delete of none":      {seat, OpSeatDelete, SeatDelete{}, "no seat"},
+		"a box archive of no object": {on, OpBoxArchive,
+			BoxArchive{Handle: "ana", Turn: turn, ConversationKey: "chat:a", Act: BoxArchiveTake}, "no object"},
+		"a box archive of no act": {on, OpBoxArchive,
+			BoxArchive{Handle: "ana", Turn: turn, ConversationKey: "chat:a", Act: "bury", Object: "o"}, "act"},
+		"a box archive of no base": {on, OpBoxArchive,
+			BoxArchive{Handle: "ana", Turn: turn, ConversationKey: "chat:a", Act: BoxArchiveName, Object: "o"}, "base"},
 		"a plans reset of no seat": {ConversationSubject("", "chat:a", turn), OpPlansReset,
 			PlansReset{ConversationKey: "chat:a", Turn: turn}, "no seat"},
 		"a follow-up of no turn": {seat, OpFollowUpSet,
@@ -107,7 +113,7 @@ func TestAMalformedRecordOfEveryOperationIsSaid(t *testing.T) {
 			}
 		})
 	}
-	for _, op := range []OpKind{OpBegin, OpCapture, OpEnd, OpDelete, OpSeatDelete, OpPlansReset,
+	for _, op := range []OpKind{OpBegin, OpCapture, OpEnd, OpDelete, OpSeatDelete, OpBoxArchive, OpPlansReset,
 		OpFollowUpSet, OpFollowUpCancel, OpFollowUpFired, OpHarnessApply} {
 		if !covered[op] {
 			t.Errorf("no case spoils a %s", op)
@@ -161,6 +167,9 @@ func TestARecordTheRowsNoLongerAdmitIsNotMalformed(t *testing.T) {
 	loud("a begin of another conversation", rows)
 	_, rows = e.end(ending("ana", "chat:b", turn, "jira:A-1", completed))
 	loud("an end of another conversation", rows)
+	box := BoxArchive{Handle: "ana", Turn: turn, ConversationKey: "chat:b", Act: BoxArchiveName,
+		Object: keyAt(monday).String(), Base: executorkeep.BoxBaseWhole, Budget: budget}
+	loud("a box archive of another conversation", e.box(box))
 
 	_, rows = e.apply(ConversationSubject("ana", "chat:a", turn), OpDelete, seatScope("ana"),
 		Delete{Handle: "ana", Turn: turn, ConversationKey: "chat:a", Cutoff: monday.Add(-time.Hour)})
