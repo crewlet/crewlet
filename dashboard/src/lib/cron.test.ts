@@ -228,15 +228,28 @@ group("the instants, in the schedule's own zone", () => {
     ]);
   });
 
-  // AND A REPEATED ONE YIELDS TWO, for the same reason and with the same
-  // authority: `Expr.Next` says every UTC instant has exactly one local
-  // reading, so the hour Berlin lives through twice on 25 October 2026 is two
-  // instants that both match.
-  it("fires twice in the hour the autumn change repeats", () => {
-    expect(fires("0 2 * * *", "2026-10-24T12:00:00Z", 3, "Europe/Berlin")).toEqual([
+  // OF TWO MINUTES THAT READ ALIKE THE FIRST IS THE FIRE, as in the engine
+  // (`internal/cron`'s package doc), wherever the walk begins: Berlin lives through
+  // 02:00 to 03:00 twice on 25 October 2026, and Lord Howe through 01:30 to 02:00 on
+  // 5 April. Mutation: match the reading alone, and the list promises a fire that
+  // never comes.
+  it("fires at the first of two minutes the autumn change reads alike", () => {
+    expect(fires("0 2 * * *", "2026-10-24T12:00:00Z", 2, "Europe/Berlin")).toEqual([
       "2026-10-25T00:00:00.000Z",
-      "2026-10-25T01:00:00.000Z",
       "2026-10-26T01:00:00.000Z",
+    ]);
+    expect(fires("30 2 * * *", "2026-10-25T01:10:00Z", 1, "Europe/Berlin")).toEqual([
+      "2026-10-26T01:30:00.000Z",
+    ]);
+    expect(fires("*/30 * * * *", "2026-10-25T00:00:00Z", 3, "Europe/Berlin")).toEqual([
+      "2026-10-25T00:30:00.000Z",
+      "2026-10-25T02:00:00.000Z",
+      "2026-10-25T02:30:00.000Z",
+    ]);
+    expect(fires("*/15 * * * *", "2026-04-04T14:30:00Z", 3, "Australia/Lord_Howe")).toEqual([
+      "2026-04-04T14:45:00.000Z",
+      "2026-04-04T15:30:00.000Z",
+      "2026-04-04T15:45:00.000Z",
     ]);
   });
 

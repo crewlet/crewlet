@@ -669,7 +669,6 @@ type dueFire struct {
 	// handle is the runner, empty for one to record as missed ([missed]).
 	handle string
 	at     time.Time
-	loc    *time.Location
 	// claim is the id every claim of this fire is made under ([Run.ClaimID])
 	// and every send of it carries ([dispatch.eventID]).
 	claim uuid.UUID
@@ -733,15 +732,16 @@ func unfinished(ctx context.Context, held Run) bool {
 type missed struct {
 	// head is the oldest, naming no runner.
 	head dueFire
-	// expr finds the ones after it, up to until.
+	// expr on loc's clock finds the ones after it, up to until.
 	expr  cron.Expr
+	loc   *time.Location
 	until time.Time
 }
 
 // next moves the head to the first fire after at, reporting whether there is one.
 func (m *missed) next(at time.Time) bool {
-	first, ok := m.expr.First(at, m.until, m.head.loc)
-	m.head = dueFire{entry: m.head.entry, at: first, loc: m.head.loc, claim: uuid.New()}
+	first, ok := m.expr.First(at, m.until, m.loc)
+	m.head = dueFire{entry: m.head.entry, at: first, claim: uuid.New()}
 	return ok
 }
 
@@ -832,7 +832,7 @@ func (s *Scheduler) settleWaiting(ctx context.Context, company *org.Organization
 			kept = append(kept, s.waiting[i:]...)
 			break
 		}
-		minute := f.entry.fireKey(FireLabel(f.at, f.loc), "").FireMinute
+		minute := f.entry.fireKey(FireLabel(f.at), "").FireMinute
 		out := s.note(f.handle, at, s.settle(ctx, company, &f, at))
 		if out == fireSent {
 			fired++
@@ -879,7 +879,7 @@ func (s *Scheduler) settleMissed(ctx context.Context, company *org.Organization,
 		switch {
 		case !f.at.After(forgotten):
 			more = m.next(forgotten)
-		case unsettled[f.entry.fireKey(FireLabel(f.at, f.loc), "").FireMinute],
+		case unsettled[f.entry.fireKey(FireLabel(f.at), "").FireMinute],
 			s.recordMissed(ctx, company, f, at) == fireWaits:
 			waits = append(waits, *m)
 		default:
@@ -981,13 +981,13 @@ func (s *Scheduler) end(ctx context.Context, f *dueFire, at time.Time) {
 func (s *Scheduler) evaluate(ctx context.Context, company *org.Organization, schedules []judged, at time.Time) {
 	waits := make(map[FireKey]bool, len(s.waiting))
 	for _, f := range s.waiting {
-		waits[f.entry.fireKey(FireLabel(f.at, f.loc), f.handle)] = true
+		waits[f.entry.fireKey(FireLabel(f.at), f.handle)] = true
 	}
 	for _, j := range schedules {
 		sent, stretches := s.due(ctx, company, j, at)
 		s.missed = append(s.missed, stretches...)
 		for _, f := range sent {
-			if !waits[f.entry.fireKey(FireLabel(f.at, f.loc), f.handle)] {
+			if !waits[f.entry.fireKey(FireLabel(f.at), f.handle)] {
 				s.waiting = append(s.waiting, f)
 			}
 		}
@@ -1035,7 +1035,7 @@ func (s *Scheduler) due(ctx context.Context, company *org.Organization, j judged
 	var fires []missed
 	for _, w := range judging {
 		for _, ft := range w.expr.FireTimes(later(later(w.through, floor), until.Add(-s.lateMax-time.Second)), w.until, w.loc) {
-			fires = append(fires, missed{expr: w.expr, head: dueFire{entry: j.entry, at: ft, loc: w.loc}})
+			fires = append(fires, missed{expr: w.expr, loc: w.loc, head: dueFire{entry: j.entry, at: ft}})
 		}
 	}
 	first := len(fires)
@@ -1043,7 +1043,7 @@ func (s *Scheduler) due(ctx context.Context, company *org.Organization, j judged
 		f := fires[first-1]
 		late := until.Sub(f.head.at)
 		if late > s.handover && (first < len(fires) || !sch.CatchesUp() ||
-			late > s.catchupWindow(f.expr, f.head.loc, until)) {
+			late > s.catchupWindow(f.expr, f.loc, until)) {
 			break
 		}
 		first--
@@ -1054,7 +1054,7 @@ func (s *Scheduler) due(ctx context.Context, company *org.Organization, j judged
 	}
 	var stretches []missed
 	for _, w := range judging {
-		m := missed{expr: w.expr, until: earlier(w.until, missedTo), head: dueFire{entry: j.entry, loc: w.loc}}
+		m := missed{expr: w.expr, loc: w.loc, until: earlier(w.until, missedTo), head: dueFire{entry: j.entry}}
 		if m.next(later(w.through, floor)) {
 			stretches = append(stretches, m)
 		}
@@ -1075,7 +1075,7 @@ func (s *Scheduler) due(ctx context.Context, company *org.Organization, j judged
 			// One member's failure never aborts the fan-out: each runner
 			// has its own identity in the ledger, so a slow or broken seat
 			// cannot suppress its colleagues' standups.
-			found = append(found, dueFire{entry: j.entry, handle: handle, at: f.head.at, loc: f.head.loc, claim: uuid.New()})
+			found = append(found, dueFire{entry: j.entry, handle: handle, at: f.head.at, claim: uuid.New()})
 		}
 	}
 	return found, stretches
@@ -1164,7 +1164,7 @@ func (s *Scheduler) fire(ctx context.Context, company *org.Organization, f *dueF
 	if f.decided != "" {
 		return s.skip(ctx, f, f.decided)
 	}
-	d := e.dispatch(seat, agentID, e.fireKey(FireLabel(f.at, f.loc), handle), f.at, OutcomeFired, "")
+	d := e.dispatch(seat, agentID, e.fireKey(FireLabel(f.at), handle), f.at, OutcomeFired, "")
 	d.claim, d.trace, d.open = f.claim, f.trace, true
 	f.tried = true
 	sent := s.dispatcher().send(ctx, d)
@@ -1189,7 +1189,7 @@ func (s *Scheduler) claim(ctx context.Context, f *dueFire, outcome Outcome) (fir
 	if f.claimed {
 		return fireNotSent, true
 	}
-	key := f.entry.fireKey(FireLabel(f.at, f.loc), f.handle)
+	key := f.entry.fireKey(FireLabel(f.at), f.handle)
 	unknown := func(err error) (fireOutcome, bool) {
 		log.ErrorContext(ctx, "schedule_claim_failed", "schedule", key.ScheduleName, "scope_type", key.Scope,
 			"handle", key.TargetHandle, "fire_label", key.FireLabel, "outcome", string(outcome), "error", err)
@@ -1206,7 +1206,7 @@ func (s *Scheduler) claim(ctx context.Context, f *dueFire, outcome Outcome) (fir
 			}
 			if unfinished(ctx, h) {
 				s.missed = append(s.missed, missed{until: f.at,
-					head: dueFire{entry: f.entry, at: f.at, loc: f.loc, claim: uuid.New()}})
+					head: dueFire{entry: f.entry, at: f.at, claim: uuid.New()}})
 			}
 			return fireNotSent, false
 		}
@@ -1235,7 +1235,7 @@ func (s *Scheduler) claim(ctx context.Context, f *dueFire, outcome Outcome) (fir
 // run is f as the ledger keeps it under outcome, stamped now. A skip names a trace
 // only where the fire may have run, by which the history finds its turn.
 func (s *Scheduler) run(f *dueFire, outcome Outcome) Run {
-	run := Run{FireKey: f.entry.fireKey(FireLabel(f.at, f.loc), f.handle), ClaimID: f.claim, Open: true,
+	run := Run{FireKey: f.entry.fireKey(FireLabel(f.at), f.handle), ClaimID: f.claim, Open: true,
 		ScheduledAt: f.at, FiredAt: s.fleet.Started(), Outcome: outcome}
 	if outcome == OutcomeFired || f.tried {
 		run.TraceID, run.SpanID = f.trace.TraceID, f.trace.SpanID
@@ -1513,7 +1513,7 @@ func FirePartition(e Entry) string {
 func (s *Scheduler) recordMissed(ctx context.Context, company *org.Organization, f *dueFire, at time.Time) fireOutcome {
 	e := f.entry
 	if f.unhandled == nil {
-		minute := e.fireKey(FireLabel(f.at, f.loc), "").FireMinute
+		minute := e.fireKey(FireLabel(f.at), "").FireMinute
 		held, err := s.ledger.MinuteClaims(ctx, minute)
 		if err != nil {
 			log.ErrorContext(ctx, "schedule_skip_record_failed", "schedule", e.Schedule.Name,
@@ -1552,8 +1552,7 @@ func (s *Scheduler) recordMissed(ctx context.Context, company *org.Organization,
 // a corrected company needs.
 func (f *dueFire) missedBy(ctx context.Context, runners []string, held []Run) []dueFire {
 	skip := func(handle string) dueFire {
-		return dueFire{entry: f.entry, handle: handle, at: f.at, loc: f.loc,
-			claim: uuid.NewSHA1(f.claim, []byte(handle))}
+		return dueFire{entry: f.entry, handle: handle, at: f.at, claim: uuid.NewSHA1(f.claim, []byte(handle))}
 	}
 	if len(held) == 0 && len(runners) > 0 {
 		return []dueFire{skip("")}

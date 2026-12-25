@@ -16,6 +16,19 @@
 // (neither is a bare `*`), a day matches if EITHER field matches. When only
 // one is restricted, that field alone decides.
 //
+// # An hour the clock skips or repeats
+//
+// Every search walks UTC minutes and matches each one's LOCAL reading. Constructing
+// local times to skip days must invent an answer where the clock moved (time.Date
+// does not promise one in a gap), and skipping whole hours fails on offsets like
+// Asia/Kathmandu +05:45. So the scan is linear and bounded, and an hour the clock
+// skips holds no fire.
+//
+// OF TWO MINUTES A CLOCK READS ALIKE ONLY THE FIRST IS A FIRE TIME: `30 2 * * *` is
+// one run a day. It is decided here, not by whoever claims a fire: under one name for
+// both, the second would go out wherever the first had not, and again under its own
+// name once its schedule moved to another clock.
+//
 // # A package of its own, because the grammar has two readers
 //
 // The scheduler EVALUATES an expression on every tick, and the org model
@@ -256,7 +269,8 @@ func parseValue(expr, name, token string, lo, hi int, aliases map[string]int) (i
 
 // Matches reports whether local — an instant already projected into the
 // schedule's own timezone — is a fire time. Matching is minute-granular;
-// seconds and below are ignored.
+// seconds and below are ignored. It judges the reading alone, so it says yes to
+// both of two minutes that read alike.
 func (e Expr) Matches(local time.Time) bool {
 	// Cheapest gate first: the minute rejects 59 candidates out of 60 for a
 	// typical expression, and each of these accessors decomposes the
@@ -287,8 +301,26 @@ func (e Expr) Matches(local time.Time) bool {
 	}
 }
 
-// FireTimes returns the UTC fire times in (after, until] whose projection
-// into loc matches.
+// due reports whether the UTC minute m is a fire time on loc's clock: its reading
+// matches, and no minute before it read the same.
+func (e Expr) due(m time.Time, loc *time.Location) bool {
+	local := m.In(loc)
+	return e.Matches(local) && !readBefore(local)
+}
+
+// readBefore reports whether local's clock had read local's minute once already when
+// it was turned back.
+func readBefore(local time.Time) bool {
+	turned, _ := local.ZoneBounds()
+	if turned.IsZero() {
+		return false
+	}
+	_, before := turned.Add(-time.Second).In(local.Location()).Zone()
+	_, since := local.Zone()
+	return local.Sub(turned) < time.Duration(before-since)*time.Second
+}
+
+// FireTimes returns the UTC fire times in (after, until] on loc's clock.
 //
 // The lower bound is EXCLUSIVE and the upper bound inclusive, which is what
 // makes consecutive tick windows partition time: a fire landing exactly on a
@@ -307,7 +339,7 @@ func (e Expr) FireTimes(after, until time.Time, loc *time.Location) []time.Time 
 // window one fire at a time, reporting false where the window holds none.
 func (e Expr) First(after, until time.Time, loc *time.Location) (time.Time, bool) {
 	for m := firstMinuteAfter(after); !m.After(until); m = m.Add(time.Minute) {
-		if e.Matches(m.In(loc)) {
+		if e.due(m, loc) {
 			return m, true
 		}
 	}
@@ -319,13 +351,6 @@ func (e Expr) First(after, until time.Time, loc *time.Location) (time.Time, bool
 //
 // False is not an error: `0 0 30 2 *` parses and never happens; catchup takes
 // its minimum clamp.
-//
-// The walk iterates UTC instants and matches their LOCAL projection, the whole
-// DST design: each UTC instant has one local time, so a repeated local hour
-// yields two fires and a vanished one none. Constructing local times to skip
-// days must invent an answer in both cases (time.Date does not promise one in
-// a gap), and skipping whole hours fails on offsets like Asia/Kathmandu
-// +05:45. So the scan is linear and bounded.
 func (e Expr) Next(after time.Time, loc *time.Location) (time.Time, bool) {
 	return e.First(after, firstMinuteAfter(after).Add(Horizon), loc)
 }
@@ -341,7 +366,7 @@ func (e Expr) Prev(at time.Time, loc *time.Location) (time.Time, bool) {
 	m := floorMinute(at)
 	limit := m.Add(-Horizon)
 	for ; !m.Before(limit); m = m.Add(-time.Minute) {
-		if e.Matches(m.In(loc)) {
+		if e.due(m, loc) {
 			return m, true
 		}
 	}

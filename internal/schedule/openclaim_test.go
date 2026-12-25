@@ -18,7 +18,7 @@ import (
 
 // at0900 is the minute of o's first schedule at 09:00.
 func at0900(o *org.Organization) string {
-	return FireMinuteKey(Entries(o)[0].fireKey(FireLabel(tickAt(9, 0, 0), time.UTC), "").FireMinute)
+	return FireMinuteKey(Entries(o)[0].fireKey(FireLabel(tickAt(9, 0, 0)), "").FireMinute)
 }
 
 // openOn is who holds a claim on the minute that nobody has finished, sorted.

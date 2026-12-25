@@ -401,29 +401,48 @@ func TestTheHorizonReachesTheRarestLegalFire(t *testing.T) {
 // --- DST, both directions -------------------------------------------------
 //
 // The evaluator iterates UTC and matches the LOCAL projection, which is what
-// makes DST unambiguous: every UTC instant has exactly one local time. The
-// two consequences are opposite, and the evaluator owns only one half of each
-// — the ledger's fire label owns the other.
+// makes DST unambiguous: every UTC instant has exactly one local time. A local
+// minute that never comes has no instant, and one that comes twice is a fire
+// time at the first.
 
-func TestARepeatedLocalHourYieldsTwoInstants(t *testing.T) {
+// OF TWO MINUTES A CLOCK READS ALIKE THE FIRST IS THE FIRE TIME, whichever way it is
+// searched for and wherever the search begins: at either end of daylight saving, where
+// it moves by half an hour, and where a zone moved its offset for good. Mutation: match
+// the reading alone, forwards or backwards, or take every clock to be turned by an hour.
+func TestOfTwoMinutesAClockReadsAlikeOnlyTheFirstFires(t *testing.T) {
 	t.Parallel()
-	// Fall-back: the local minute happens twice, so the evaluator reports
-	// both UTC instants.
-	//
-	// Collapsing them is the LEDGER's job, not the evaluator's — the fire
-	// label names both by the first, so they share one identity and
-	// the schedule fires once. That split is deliberate, and this pins the
-	// evaluator's half of it: a change here that silently dropped one
-	// instant would move DST correctness into a place no test covers.
-	loc := mustLoad(t, "Europe/London") // 2026-10-25: 02:00 BST -> 01:00 GMT
-	e := mustParse(t, "30 1 * * *")
-	got := e.FireTimes(at(2026, time.October, 25, 0, 0), at(2026, time.October, 25, 12, 0), loc)
-	requireTimes(t, got, at(2026, time.October, 25, 0, 30), at(2026, time.October, 25, 1, 30))
-	for _, ft := range got {
-		if local := ft.In(loc).Format("1504"); local != "0130" {
-			t.Fatalf("%v is %s local, want both instants to be 01:30 — one wall-clock "+
-				"minute, two instants", ft, local)
+	every, minutes := mustParse(t, "* * * * *"), 2*24*60
+	for zone, c := range map[string]struct {
+		day   time.Time
+		twice int // how many minutes of the two days the clock reads for the second time
+	}{
+		"Europe/Berlin":       {time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC), 60},
+		"America/New_York":    {time.Date(2026, time.March, 7, 12, 0, 0, 0, time.UTC), 0},
+		"Australia/Lord_Howe": {time.Date(2026, time.April, 4, 0, 0, 0, 0, time.UTC), 30},
+		"America/Caracas":     {time.Date(2007, time.December, 8, 12, 0, 0, 0, time.UTC), 30},
+		"Europe/Moscow":       {time.Date(2014, time.October, 25, 12, 0, 0, 0, time.UTC), 60},
+		"Pacific/Apia":        {time.Date(2011, time.December, 29, 12, 0, 0, 0, time.UTC), 0},
+		"Asia/Kolkata":        {time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC), 0},
+		"UTC":                 {time.Date(2026, time.October, 24, 12, 0, 0, 0, time.UTC), 0},
+	} {
+		loc, read := mustLoad(t, zone), map[string]bool{}
+		var first []time.Time
+		for m := range minutes {
+			at := c.day.Add(time.Duration(m) * time.Minute)
+			if reads := at.In(loc).Format(time.DateTime); !read[reads] {
+				read[reads], first = true, append(first, at)
+			}
+			if got, ok := every.Prev(at, loc); !ok || !got.Equal(first[len(first)-1]) {
+				t.Fatalf("%s: the last fire by %v is %v, want %v", zone, at, got, first[len(first)-1])
+			}
+			if got, ok := every.First(at.Add(-time.Minute), at, loc); ok != first[len(first)-1].Equal(at) {
+				t.Fatalf("%s: asked for %v alone, First = %v, %v", zone, at, got, ok)
+			}
 		}
+		if twice := minutes - len(first); twice != c.twice {
+			t.Errorf("%s read %d minutes twice, want %d: the case is about them", zone, twice, c.twice)
+		}
+		requireTimes(t, every.FireTimes(c.day.Add(-time.Minute), c.day.Add(time.Duration(minutes-1)*time.Minute), loc), first...)
 	}
 }
 

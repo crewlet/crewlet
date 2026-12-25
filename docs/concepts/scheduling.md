@@ -234,9 +234,7 @@ drain, rolling upgrade): a peer reading its own database would find an empty
 ledger and re-fire what the previous holder claimed.
 
 `fire_label` is the fire's minute **in UTC** (`YYYYmmddTHHMMZ`), so a schedule moved
-to another clock keeps one name for each minute. In an hour the clock repeats it is
-the first of the two minutes, so a run fires once (see
-[DST & cron edge cases](#dst--cron-edge-cases)). The key escapes each of the five
+to another clock keeps one name for each minute. The key escapes each of the five
 components, so a delimiter inside a unit or schedule name cannot make two fires
 claim one key. The first four name the **minute** and lead the key, runner last,
 so every claim on one minute sits under one prefix: that is how catchup asks
@@ -843,7 +841,7 @@ Whether this node has the loop armed shows as `Engine.SchedulerRunning`, and the
 
 ## DST & cron edge cases
 
-- **Fall-back (clocks repeat an hour):** a cron time in the repeated hour maps to two UTC instants. Both have the first one's `fire_label`, so the run **fires once**.
+- **Fall-back (clocks repeat an hour):** a cron time in the repeated hour comes twice, and the run **fires at the first** only. So a schedule that runs every few minutes is silent while the clock repeats, and one made, or moved to that clock, between the two does not run that night. Use `timezone: UTC` for one that must not pause.
 - **Spring-forward (clocks skip an hour):** a cron time in the skipped hour has no instant that day, so it **does not run** and, nothing being "missed", leaves no `skipped_catchup` row. For a critical daily run use `timezone: UTC` or avoid the skipped hour, which **differs by zone**: 01:00–02:00 in `Europe/London`, 02:00–03:00 across most of the EU and the US, and other hours or dates in zones that shift differently. Check your zone; a `30 1 * * *` schedule on `Europe/London` is in the gap and silently skips one day a year.
 - **Day-of-week ranges don't wrap:** `sat-sun` is rejected as a descending range (Sunday is `0`). Write `6-7`, `sat,sun`, or `0,6` for weekends.
 - **Catchup window** is a bounded heuristic (half the period, clamped to `[catchup_min, catchup_max]`); for irregular cadences (e.g. `0 9 * * 1,5`) it approximates the inter-fire interval.
