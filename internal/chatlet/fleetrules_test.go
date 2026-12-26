@@ -313,6 +313,58 @@ func (n *fleetNode) goesOnAsTold() {
 	n.sync()
 }
 
+// opensAgain is whether n, which stands in its generation, opens another when its operator runs the same
+// command once more, with every flag.
+func (n *fleetNode) opensAgain() bool {
+	n.w.t.Helper()
+	at, landed := n.stands(), len(n.w.log.recs)
+	_, err := n.reanchorsAs(true, false, true)
+	return err == nil || len(n.w.log.recs) != landed || n.stands() != at
+}
+
+// A COMMAND REPEATED OPENS NOTHING, also over a trimmed log, where what opened the generation b stands in
+// could be of another database: these rows stand in it, so it is their own.
+//
+// Mutation: weigh the generation these rows stand in like one they have yet to go past.
+func TestARepeatedReanchorOverATrimmedLogOpensNothing(t *testing.T) {
+	t.Parallel()
+	for name, goes := range map[string]func(b *fleetNode, w *fleetWorld){
+		"a log built again": func(b *fleetNode, w *fleetWorld) { b.goesOnAsTold() },
+		"over an open generation": func(b *fleetNode, w *fleetWorld) {
+			b.goesOnAsTold()
+			b.replaced(nil)
+			b.goesOnAsTold()
+		},
+		"trimmed again since": func(b *fleetNode, w *fleetWorld) {
+			b.goesOnAsTold()
+			b.opensRoom(4)
+			b.sync()
+			w.trimmedTo(b.stands().seq)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "b")
+			b := w.nodes[0]
+			for z := range 3 {
+				b.opensRoom(z + 1)
+			}
+			b.sync()
+			w.trimmedTo(3)
+			b.replaced(nil)
+			goes(b, w)
+			for range 2 {
+				if b.opensAgain() {
+					w.fails("b stands at %+v after the same command again, want nothing opened", b.stands())
+				}
+			}
+			if b.sync(); !b.up() {
+				w.fails("b is off the log after it")
+			}
+		})
+	}
+}
+
 // WHAT LANDS AFTER A SECOND RESTORE IS NEW: b went on after a restored log without a's rooms on it, and then
 // that log was restored again from further down. The numbers of a's rooms are given out again, to b's own.
 //

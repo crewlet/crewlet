@@ -197,6 +197,9 @@ func (p *fleetCopies) judges(n *fleetNode, asked bool, named map[string]bool) {
 	if !n.up() {
 		return
 	}
+	for name := range p.holds(n) {
+		delete(p.given, name) // back in these rows: losing it again is a loss of its own
+	}
 	missing := p.missing(n)
 	for name, why := range missing {
 		p.given[name] = true
@@ -277,6 +280,7 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 	}
 	if _, err := p.verb(n, false, false); err == nil {
 		p.judges(n, false, nil)
+		p.repeats(n)
 		return
 	}
 	if p.r.Intn(2) == 0 {
@@ -286,8 +290,16 @@ func (p *fleetCopies) goesOn(n *fleetNode) {
 		if plan, err := p.verb(n, flags[0], flags[1]); err == nil {
 			p.judges(n, true, map[string]bool{onTheLog: plan.Discarded != nil || plan.VoidOfEvicted > 0,
 				trimmedOff: plan.Gone != nil || len(plan.Lost) > 0})
+			p.repeats(n)
 			return
 		}
+	}
+}
+
+// repeats is the same command once more, over the generation that n just went on in: nothing is opened.
+func (p *fleetCopies) repeats(n *fleetNode) {
+	if n.up() && n.opensAgain() {
+		p.finds("OPENED AGAIN: %s stands in generation %d and the same command opens another", n.id, n.stands().gen)
 	}
 }
 
@@ -481,5 +493,34 @@ func TestCopiesPutBackKeepTheRules(t *testing.T) {
 			t.Parallel()
 			fleetLives(t, seed)
 		})
+	}
+}
+
+// THE JUDGE COUNTS A LOSS ONCE AND THE NEXT ONE AGAIN: b's operator gave a room up, a copy of the database
+// brought it back, and then it went a second time, about which nobody was asked.
+//
+// Mutation: take what was once given up for given up for good.
+func TestTheJudgeSeesTheSameRowsLostAgain(t *testing.T) {
+	t.Parallel()
+	p := newFleetCopies(t, 1, "b")
+	w, b := p.w, p.w.nodes[0]
+	p.writes(b)
+	p.writes(b)
+	kept := b.copied()
+	w.trimmedTo(2)
+	b.replaced(nil)
+	b.goesOnAsTold()
+	p.judges(b, true, map[string]bool{trimmedOff: true})
+	p.judges(b, false, nil)
+	b.replaced(kept)
+	b.goesOnAsTold()
+	p.judges(b, false, nil)
+	if len(p.found) > 0 {
+		w.fails("the judge finds %q, want a loss that was accepted counted once", p.found)
+	}
+	b.replaced(nil)
+	b.goesOnAsTold()
+	if p.judges(b, false, nil); len(p.found) != 1 {
+		w.fails("the judge finds %q, want the one room lost again", p.found)
 	}
 }
