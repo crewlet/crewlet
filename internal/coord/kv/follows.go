@@ -175,3 +175,34 @@ func (f *FleetStore) Following(ctx context.Context, backend, handle, channel, th
 	}
 	return rec.Reason, true, nil
 }
+
+// Followers is every seat that follows a thread, by its reason.
+//
+// ONE FILTERED PASS, the seat's segment left open, so the broker reads the
+// thread's follows and not the backend's. A record that does not decode is
+// skipped and logged, as every listing skips one: one damaged follow must not
+// keep the thread from everybody else in it.
+func (f *FleetStore) Followers(ctx context.Context, backend, channel, thread string) (map[string]string, error) {
+	if backend == "" || channel == "" || thread == "" {
+		return nil, nil
+	}
+	followers := map[string]string{}
+	err := f.eachUnder(ctx, f.follows,
+		coord.DocumentMatch(followsClass, backend, coord.AnySegment, channel, thread),
+		fmt.Sprintf("the followers of %s thread %s", backend, thread),
+		func(entry jetstream.KeyValueEntry) error {
+			segments, ok := coord.DocumentSegments(entry.Key())
+			var rec followRecord
+			if err := json.Unmarshal(entry.Value(), &rec); err != nil || !ok || len(segments) != 5 {
+				log.WarnContext(ctx, "coord_kv_undecodable_record", "bucket", f.follows.Bucket(),
+					"key", entry.Key(), "error", err)
+				return nil
+			}
+			followers[segments[2]] = rec.Reason
+			return nil
+		})
+	if err != nil {
+		return nil, err
+	}
+	return followers, nil
+}

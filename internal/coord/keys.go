@@ -49,6 +49,25 @@ func DocumentFilter(segments ...string) string {
 	return DocumentKey(segments...) + KeySeparator + ">"
 }
 
+// AnySegment stands for one segment of any value in [DocumentMatch]. No key
+// holds it: a segment that spells it is escaped.
+const AnySegment = "*"
+
+// DocumentMatch builds the filter matching every key of exactly these
+// segments, where [AnySegment] matches whatever stands in its place. Unlike
+// [DocumentFilter]'s, its values may come from elsewhere, so its caller
+// refuses an empty one.
+func DocumentMatch(segments ...string) string {
+	parts := make([]string, len(segments))
+	for i, seg := range segments {
+		parts[i] = AnySegment
+		if seg != AnySegment {
+			parts[i] = escapeSegment(seg)
+		}
+	}
+	return strings.Join(parts, KeySeparator)
+}
+
 // DocumentSegments recovers the segments of a key, reporting false for one
 // this grammar did not write.
 //

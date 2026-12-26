@@ -1879,4 +1879,9 @@ type Follows interface {
 	// reply is quiet and self-healing where a spurious wake is a burst of
 	// turns that cannot be taken back.
 	Following(ctx context.Context, backend, seat, channel, thread string) (string, bool, error)
+
+	// Followers is every seat that follows a thread, and why: what a module's
+	// event asks, which reaches the company once and not each seat. No
+	// channel or no thread is nobody. An error is UNKNOWN, as Following's is.
+	Followers(ctx context.Context, backend, channel, thread string) (map[string]string, error)
 }
