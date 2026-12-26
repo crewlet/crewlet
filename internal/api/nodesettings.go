@@ -100,7 +100,9 @@ func renderSettingsRefusal(why *engine.SettingsRefusal) (code httpjson.Code, fie
 		code, hint = httpjson.CodeNodeSettingsByHand, theirs
 	case engine.SettingsChanging:
 		code, byHand = httpjson.CodeNodeSettingsChanging, false
-		hint = "wait until the node is at work, or has gone back to the settings before"
+		if hint = "wait until the node is at work, or has gone back to the settings before"; why.AtWork {
+			hint = "have the node keep that first, or restart it to have it go back"
+		}
 	case engine.SettingsEdited:
 		code, byHand = httpjson.CodeNodeSettingsEdited, false
 		hint = "restart the node, which then runs with what the file says"

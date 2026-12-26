@@ -23,9 +23,9 @@ type NodeOrdered struct {
 	// Ordered is the node that was told, and the envelope's `node` the one that took
 	// the request.
 	Ordered string `json:"ordered_node"`
-	// Action is what it was told: `restart`, `drain`, `stop`, `start` or `change`.
+	// Action is what it was told: `restart`, `drain`, `stop`, `start`, `change`, or to `keep` the change that it tries.
 	Action string `json:"action"`
-	// Settings is the path of each setting that a `change` names, and never a value.
+	// Settings is the path of each setting that a `change` names, or that one which is kept moved, and never a value.
 	Settings []string `json:"settings,omitempty"`
 	// Mode is what the next start was to run as, empty where the order named none.
 	Mode string `json:"mode,omitempty"`

@@ -37,21 +37,27 @@ func itsFile(t *testing.T, path string) (file *settingsfile.File, node string) {
 }
 
 // changesFile changes the settings file at path as its node's own process does before that goes down for it, with the one
-// from that it holds become to, and is what it held.
-func changesFile(t *testing.T, path, from, to string) (was string) {
+// from that it holds become to, and is what it held. more says what else is known of the change.
+func changesFile(t *testing.T, path, from, to string, more ...func(*settingsfile.Asked)) (was string) {
 	t.Helper()
 	file, node := itsFile(t, path)
 	was = string(file.Text())
 	if strings.Count(was, from) != 1 {
 		t.Fatalf("the file doesn't hold %q once:\n%s", from, was)
 	}
-	if err := file.Make(node, file.Text(), []byte(strings.Replace(was, from, to, 1)), settingsfile.Asked{
-		By: "ada@example.test", ByKind: iam.ActorHuman, OperatorID: "op-1", At: time.Now().UTC(),
-		Settings: []string{"node.labels"}}); err != nil {
+	asked := settingsfile.Asked{By: "ada@example.test", ByKind: iam.ActorHuman, OperatorID: "op-1", At: time.Now().UTC(),
+		Settings: []string{"node.labels"}}
+	for _, says := range more {
+		says(&asked)
+	}
+	if err := file.Make(node, file.Text(), []byte(strings.Replace(was, from, to, 1)), asked); err != nil {
 		t.Fatal(err)
 	}
 	return was
 }
+
+// toBeKept is a change that takes somebody to keep it.
+func toBeKept(asked *settingsfile.Asked) { asked.NeedsKeeping = true }
 
 // theChange is what became of the last change of the file at path, and what that holds.
 func theChange(t *testing.T, path string) (*settingsfile.Change, string) {
@@ -64,11 +70,14 @@ func theChange(t *testing.T, path string) (*settingsfile.Change, string) {
 	return change, string(file.Text())
 }
 
-// onTrial is an engine that starts with a file changed for its node, beside a parent process, and what that file held.
-func onTrial(t *testing.T, log *slog.Logger) (start *engineStart, parent *hearsEngine, path, was string) {
+// onTrial is an engine that starts with a file changed for its node, beside a parent process, and what that file held. more
+// says what else is known of the change.
+func onTrial(t *testing.T, log *slog.Logger, more ...func(*settingsfile.Asked)) (start *engineStart, parent *hearsEngine,
+	path, was string,
+) {
 	t.Helper()
 	path = bootstrapForURL(t, "http://127.0.0.1:1")
-	was = changesFile(t, path, "node:\n", "node:\n  labels:\n    disk: fast\n")
+	was = changesFile(t, path, "node:\n", "node:\n  labels:\n    disk: fast\n", more...)
 	flags, err := parseNodeFlags("run", []string{path, "-import-company", "b.yaml"}, t.Output())
 	if err != nil {
 		t.Fatal(err)
@@ -117,14 +126,14 @@ func TestChangedSettingsStayOnceTheNodeIsAtWork(t *testing.T) {
 			}
 			over, cancel := context.WithCancel(t.Context())
 			cancel()
-			start.follow(over, nil, quiet) // The run ends before the node is at work.
+			start.follow(over, nil, nil, quiet) // The run ends before the node is at work.
 			if is, _ := theChange(t, path); parent.unsaid != 0 || is.State != settingsfile.ChangeTrying {
 				t.Fatalf("before the node is at work the change is %+v and its parent process heard %+v", is, parent)
 			}
 			if tc.since != nil {
 				tc.since(start)
 			}
-			start.follow(t.Context(), atWork(), quiet)
+			start.follow(t.Context(), atWork(), nil, quiet)
 			is, holds := theChange(t, path)
 			if is.State != settingsfile.ChangeKept || holds == was || start.file.tries() {
 				t.Errorf("once the node is at work the change is %+v, and the file holds\n%s", is, holds)
@@ -284,7 +293,7 @@ func TestANodeThatIsNotAtWorkInTimeGoesBack(t *testing.T) {
 					t.Fatalf("with a second left the run was ended %d times: %v", ended.Load(), err)
 				}
 				if tc.works {
-					start.follow(t.Context(), atWork(), quiet)
+					start.follow(t.Context(), atWork(), nil, quiet)
 				}
 				time.Sleep(time.Second)
 				synctest.Wait()
@@ -315,6 +324,150 @@ func TestANodeThatIsNotAtWorkInTimeGoesBack(t *testing.T) {
 					t.Errorf("the next one finds the change as %+v, want %q, and the file holds\n%s", is, tc.why, holds)
 				}
 			})
+		})
+	}
+}
+
+// A CHANGE THAT MAY SHUT EVERYBODY OUT STAYS ONCE SOMEBODY HAS IT KEPT, and not as the node is at work with it: until when
+// they can is said, and counts from there. Where nobody has by then, the node is to go back, and it is still not too late
+// until it does. However the engine ends before that, the next one goes by the old settings, and says why.
+//
+// Mutations: keep it as the node is at work, or never; count the time from the start; end the run as the time for getting to
+// work is over; go back once it was kept, before the time is over, or more than once; refuse it once that is over; tell the
+// parent process of a failure that the next one doesn't share.
+func TestAChangeThatMayShutEverybodyOutWaitsForSomebody(t *testing.T) {
+	t.Parallel()
+	const starts, never = 3 * time.Minute, -time.Second
+	lost := errors.New("the broker is lost")
+	for name, tc := range map[string]struct {
+		// keeps is how long the node is at work before somebody has it keep the change, and ends how long it runs.
+		keeps, ends time.Duration
+		// down is that it is told to go down then, and err what it fails with otherwise.
+		down bool
+		err  error
+		why  string
+	}{
+		"nobody does":                       {keeps: never, ends: 2 * engine.NodeReturnWait(), down: true, why: errUnkept.Error()},
+		"somebody does at once":             {ends: 2 * engine.NodeReturnWait(), err: lost},
+		"somebody does in time":             {keeps: engine.NodeReturnWait() - time.Second, ends: 2 * engine.NodeReturnWait(), err: lost},
+		"somebody does as it is to go back": {keeps: engine.NodeReturnWait() + time.Second, ends: 2 * engine.NodeReturnWait(), err: lost},
+		"it is told to go down before": {keeps: never, ends: time.Minute, down: true,
+			why: "the node was told to go down before anybody had it keep that"},
+		"it fails before":              {keeps: never, ends: time.Minute, err: lost, why: lost.Error()},
+		"it fails as it is to go back": {keeps: never, ends: 2 * engine.NodeReturnWait(), err: lost, why: lost.Error()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				quiet := slog.New(slog.DiscardHandler)
+				start, parent, path, was := onTrial(t, quiet, toBeKept)
+				var back atomic.Int32
+				start.file.endBy(func() {
+					t.Error("the time for getting to work ends the run of a node that is at work")
+					go start.file.end() // Or what ends such a run by force ends this process.
+				})
+				time.Sleep(starts)
+				run, over := context.WithCancel(t.Context())
+				defer over()
+				go start.follow(run, atWork(), func(context.Context) { back.Add(1) }, quiet)
+				synctest.Wait()
+				began := time.Now()
+				is, err := start.file.at.Change(start.file.node)
+				if err != nil || is.State != settingsfile.ChangeTrying || !is.KeepBy.Equal(began.Add(engine.NodeReturnWait())) ||
+					parent.unsaid != 0 {
+					t.Fatalf("at work with it, the change is %+v (%v), and its parent process heard %+v", is, err, parent)
+				}
+				// goes is that the node is told to go back, once the time is over and never before.
+				goes := func(at time.Duration, kept bool) {
+					t.Helper()
+					time.Sleep(time.Until(began.Add(at)))
+					synctest.Wait()
+					want := int32(0)
+					if at >= engine.NodeReturnWait() && !kept {
+						want = 1
+					}
+					if back.Load() != want {
+						t.Errorf("after %v at work the node was told %d times to go back, want %d", at, back.Load(), want)
+					}
+				}
+				late := tc.keeps > engine.NodeReturnWait()
+				if tc.keeps != never {
+					goes(tc.keeps, false)
+					for range 2 {
+						if err := start.keep(); err != nil || start.file.tries() || parent.unsaid != 1 {
+							t.Fatalf("somebody has it kept: %v, and its parent process heard %+v", err, parent)
+						}
+					}
+					goes(tc.ends, !late)
+				} else {
+					goes(min(tc.ends, engine.NodeReturnWait()-time.Second), false)
+					goes(tc.ends, false)
+				}
+				over()
+				if tc.down {
+					start.goesDown(nil)
+				}
+				start.over(tc.err, quiet)
+				start.file.end()
+				if failed := len(parent.failed); (failed > 0) != (tc.keeps != never) {
+					t.Errorf("its parent process heard of %d failures", failed)
+				}
+				next := engineFile(t.Context(), start.flags.cfg, quiet)
+				defer next.end()
+				state, holds := settingsfile.ChangePutBack, was
+				if tc.keeps != never {
+					state, holds = settingsfile.ChangeKept, strings.Replace(was, "node:\n", "node:\n  labels:\n    disk: fast\n", 1)
+				}
+				if is, now := theChange(t, path); is.State != state || is.Why != tc.why || now != holds {
+					t.Errorf("the next one finds the change as %+v, want %s for %q, and the file holds\n%s", is, state, tc.why, now)
+				}
+			})
+		})
+	}
+}
+
+// WHAT LIES BESIDE THE FILE SAYS WHETHER A CHANGE STAYS. One that can't be settled isn't kept, whoever says so, and can be
+// once that is put right; one that is settled is, though not all of that could be written down.
+//
+// Mutations: take either for the other; forget the one that couldn't be settled.
+func TestOnlyAChangeThatIsSettledIsKept(t *testing.T) {
+	t.Parallel()
+	quiet := slog.New(slog.DiscardHandler)
+	beside := func(path, suffix string) string {
+		return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+"@cli-test"+suffix)
+	}
+	for name, tc := range map[string]struct {
+		asked func(*settingsfile.Asked)
+		// works has the node be at work with the change.
+		works func(*engineStart)
+	}{
+		"somebody says so": {toBeKept, func(s *engineStart) { s.file.isAtWork() }},
+		"it is at work":    {func(*settingsfile.Asked) {}, func(s *engineStart) { s.follow(t.Context(), atWork(), nil, quiet) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			start, parent, path, _ := onTrial(t, quiet, tc.asked)
+			record := beside(path, ".change")
+			known, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Dir(record), filepath.Base(record), "{")
+			tc.works(start)
+			if err := start.keep(); err == nil || !start.file.tries() || parent.unsaid != 0 {
+				t.Errorf("where what is known of the change can't be read, it is kept (%v), and its parent process heard %+v", err, parent)
+			}
+			writeFile(t, filepath.Dir(record), filepath.Base(record), string(known))
+			// Nothing can be written in the place of a folder that holds something.
+			if err := os.MkdirAll(filepath.Join(beside(path, ".change-next"), "held"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := start.keep(); err != nil || start.file.tries() || parent.unsaid != 1 {
+				t.Errorf("once that is put right, it isn't kept: %v, and its parent process heard %+v", err, parent)
+			}
+			if is, _ := theChange(t, path); is.State != settingsfile.ChangeKept {
+				t.Errorf("the change is %+v", is)
+			}
 		})
 	}
 }
