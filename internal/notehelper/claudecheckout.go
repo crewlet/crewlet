@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,19 +11,51 @@ import (
 )
 
 // runClaudeNested is one firing of a Claude Code run's PostToolUse hook
-// (internal/sandbox/executor's claudeCheckoutsPlugin): it claims each checkout
-// cloned since the last firing, once ([handNested]), and hands what it copied
-// and left out ([claudeNestedContext]) as the hook's additional context.
-// Claude Code 2.1.310 loads a checkout's CLAUDE.md files and rules itself on
-// the first read under it, but lists no skill copied during a session, nor a
-// checkout's own where a read marked their directory before they existed
-// (measured), so only skills are handed, its config naming no instruction
-// file to read (launchConfig.NestedSkillsOnly). A subagent's firing (its input
-// names an agent_id), or one whose input does not read within [maxHookInput],
-// claims nothing. Exit 0 whatever happened, its trouble on stderr.
+// (internal/sandbox/executor's claudeCheckoutsPlugin): it claims each checkout cloned
+// since the last firing, once ([handNested]), and hands what it copied and left out
+// ([claudeNestedContext]). SKILLS ALONE (launchConfig.NestedSkillsOnly): started above a
+// checkout, Claude Code 2.1.310 loads its CLAUDE.md files and rules on the first read
+// under it, but lists no skill that comes during a session (measured). A subagent's
+// firing, or one whose input does not read, claims nothing. Exit 0 whatever happened.
+//
+// A RUN THAT STARTED IN A CHECKOUT is also handed, every agent of it, what its reads in
+// the others bring ([handRead]), and its main agent that its own changed and was not
+// taken up ([takeChange]).
 func runClaudeNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
 	_ func(string) string) int {
-	return runHookNested(ctx, f, stdin, stdout, stderr, "PostToolUse", claudeNestedContext)
+	raw, err := io.ReadAll(io.LimitReader(stdin, maxHookInput))
+	_, _ = io.Copy(io.Discard, stdin)
+	if err != nil {
+		fmt.Fprintf(stderr, "notehelper: the hook's input: %v\n", err)
+		return exitDone
+	}
+	path := hookRead(raw)
+	return runHookNested(ctx, f, bytes.NewReader(raw), stdout, stderr, "PostToolUse", hookRender{
+		handed: claudeNestedContext,
+		beside: func(c nestedConfig, agent string, said *skips) []string {
+			if c.Reads == nil {
+				return nil
+			}
+			var blocks []string
+			if agent == "" {
+				blocks = appendNonEmpty(blocks, takeChange(c.State))
+			}
+			if path == "" {
+				return blocks
+			}
+			read, err := handRead(c, agent, path, newListingBudget(), said)
+			if err != nil {
+				said.say("the instructions around %s could not be handed: %v", path, err)
+			}
+			return appendNonEmpty(blocks, read)
+		}})
+}
+
+// hookRender is how one harness's firing answers: the checkouts handed and what was left
+// out, and what it says beside them to any agent, nil for nothing.
+type hookRender struct {
+	handed func([]handedCheckout, []string) string
+	beside func(c nestedConfig, agent string, said *skips) []string
 }
 
 // runHookNested is one firing of a command hook that hands the checkouts
@@ -31,13 +64,13 @@ func runClaudeNested(ctx context.Context, f flags, stdin io.Reader, stdout, stde
 // (measured). A subagent's firing, or one whose input does
 // not read within [maxHookInput], claims nothing ([hookAgent]).
 func runHookNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer, event string,
-	render func([]handedCheckout, []string) string) int {
+	render hookRender) int {
 	agent, err := hookAgent(stdin)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: the hook's input: %v\n", err)
 		return exitDone
 	}
-	if agent != "" {
+	if agent != "" && render.beside == nil {
 		return exitDone
 	}
 	c, err := readNested(f.config)
@@ -45,11 +78,18 @@ func runHookNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr
 		fmt.Fprintf(stderr, "notehelper: the nested config: %v\n", err)
 		return exitDone
 	}
-	handed, skipped, err := handNested(ctx, c, stderr)
-	if err != nil {
-		fmt.Fprintf(stderr, "notehelper: handing a checkout: %v\n", err)
+	var blocks []string
+	if agent == "" {
+		handed, skipped, err := handNested(ctx, c, stderr)
+		if err != nil {
+			fmt.Fprintf(stderr, "notehelper: handing a checkout: %v\n", err)
+		}
+		blocks = appendNonEmpty(blocks, render.handed(handed, skipped))
 	}
-	answer := render(handed, skipped)
+	if render.beside != nil {
+		blocks = append(blocks, render.beside(c, agent, &skips{stderr: stderr})...)
+	}
+	answer := strings.Join(blocks, "\n\n")
 	if answer == "" {
 		return exitDone
 	}

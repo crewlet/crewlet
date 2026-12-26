@@ -47,14 +47,15 @@ type Meet struct {
 	Budget int
 	Used   int
 
-	// ClosedBy is the key of the participant that closed it, empty for the
-	// engine.
+	// ClosedBy is the key of the participant that closed it without the rest
+	// ([Meet.CloseNow]), empty for the engine.
 	ClosedBy    string
 	CloseReason CloseReason
+	// Outcome is the outcome standing in it, nil while nobody has put one.
+	Outcome *Outcome
 	// OutcomePosted is where the outcome was posted, nil while no post the
 	// engine carried cites the meet ([Meet.PostOutcome]).
 	OutcomePosted *Ref
-	Confirmations []Confirmation
 	// Unsent is every word of the engine's still owed to somebody, oldest first.
 	Unsent []Word
 
@@ -101,14 +102,18 @@ type Participant struct {
 	ClaimedBy *Claim
 	// Since is the seq at its latest join, which its start tells it
 	// ([types.MeetMessage.Since]); Spoke the seq of its last message, and Asked
-	// of the last message that asked it.
+	// of the last message that asked it: whether it is done, for the outcome's,
+	// and whether the outcome stands, for anything said to the outcome's writer.
 	Since int
 	Spoke int
 	Asked int
+	// Done is the seq the meet had reached as it last said it was done, 0 once it
+	// says what is missing ([Meet.IsDone]).
+	Done int
 	// Unread is the seq of the last message said to it, which only a joined one is,
 	// until its run is known to have been handed all that was: as it joins, and as it
-	// waits or closes having read it ([Meet.Wait], [Meet.HoldClose]). UNTIL THEN THE
-	// RUN MAY HAVE BEEN HANDED IT, which its row says and not the record.
+	// waits or ends the meet having read it ([Meet.Wait], [Meet.HoldUnread]). UNTIL
+	// THEN THE RUN MAY HAVE BEEN HANDED IT, which its row says and not the record.
 	Unread int
 	// Waiting is its run's wait on the meet.
 	Waiting *Waiting
@@ -127,14 +132,6 @@ type Claim struct {
 type Waiting struct {
 	Job   string
 	Until time.Time
-}
-
-// Confirmation is one participant's word on a closed meet's outcome. Its
-// reason is words, so it is on the `meet_confirmed` row alone.
-type Confirmation struct {
-	Seat    string
-	Verdict Verdict
-	At      time.Time
 }
 
 // Call is what a call asks for: who calls, the title, what the meet is about,
@@ -320,7 +317,8 @@ type CloseReason string
 
 // The ways a meet closes.
 const (
-	// CloseOutcome: a participant closed it, to post the outcome.
+	// CloseOutcome: everyone still in it was done with its outcome, or one of
+	// them closed it on that without the rest ([Meet.ClosedBy]).
 	CloseOutcome CloseReason = "outcome"
 	// CloseBudget: its messages reached the budget.
 	CloseBudget CloseReason = "budget"
@@ -337,21 +335,6 @@ var CloseReasons = []CloseReason{CloseOutcome, CloseBudget, CloseIdle, CloseEver
 // Valid reports a close reason this build knows.
 func (c CloseReason) Valid() bool { return slices.Contains(CloseReasons, c) }
 
-// Verdict is a participant's word on a closed meet's outcome.
-type Verdict string
-
-// A participant confirms the outcome, or objects to it.
-const (
-	VerdictConfirm Verdict = "confirm"
-	VerdictObject  Verdict = "object"
-)
-
-// Verdicts is every verdict this build knows (`TestTheDashboardKnowsEveryMeetCode`).
-var Verdicts = []Verdict{VerdictConfirm, VerdictObject}
-
-// Valid reports a verdict this build knows.
-func (v Verdict) Valid() bool { return slices.Contains(Verdicts, v) }
-
 // The refusals, each [errors.Is]-comparable; a tool words them for its agent.
 var (
 	// ErrNoMeet: no meet has the id, or it was deleted after its retention.
@@ -364,18 +347,15 @@ var (
 	// named takes part.
 	ErrNotParticipant = errors.New("meet: the seat is not in this meet; only a seat the call named takes part")
 	// ErrBudgetSpent: the participants have sent every message the meet
-	// allows. Close it and post the outcome where the work lives.
-	ErrBudgetSpent = errors.New("meet: the meet's messages are spent; close it and post the outcome where " +
-		"the work lives")
-	// ErrAlreadyConfirmed: the seat has already given its word on the outcome.
-	ErrAlreadyConfirmed = errors.New("meet: the seat has already answered the outcome")
-	// ErrNotClosed: the meet is still open, so it has no outcome to answer
-	// yet. Close it first.
-	ErrNotClosed = errors.New("meet: the meet is still open; its outcome is answered once it is closed")
-	// ErrRunAnswers: a run participant gave a word on the outcome, which is
-	// its seat's, given once by the seat's own participant.
-	ErrRunAnswers = errors.New("meet: the outcome is the seat's to answer, through the seat's own place " +
-		"in the meet, not a run's")
+	// allows. Post the outcome where the work lives.
+	ErrBudgetSpent = errors.New("meet: the meet's messages are spent; post the outcome where the work lives")
+	// ErrNoOutcome: nobody has put an outcome to the meet, so there is none to be
+	// done with, to close it on or to post. Put one first.
+	ErrNoOutcome = errors.New("meet: no outcome stands in the meet; put one first")
+	// ErrOutcomeStands: another participant's outcome stands, and only its writer
+	// puts another while it is in the meet. Say what is missing in it.
+	ErrOutcomeStands = errors.New("meet: another participant's outcome stands in the meet; say whether you are " +
+		"done with it, or what is missing")
 	// ErrNoChange: the transition would change nothing (a seat leaving a meet
 	// it already left). Nothing is written and nothing is published.
 	ErrNoChange = errors.New("meet: nothing to change")

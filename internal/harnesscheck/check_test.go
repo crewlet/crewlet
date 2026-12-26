@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -76,6 +77,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 	first := c.box(t)
 	repository(t, first, sandbox.Workspace(first.Home())+"/"+checkedName, checkedFiles())
+	for path, body := range c.rig.startHook {
+		writeFile(t, filepath.Join(first.Home(), path), body)
+	}
 	c.model.source = clonable(t, first)
 	run := c.run(t, first, "run", sandbox.RunRequest{System: standingRule, Brief: firstBrief})
 	c.fact(t, "run", func(f *fact) { f.ended(run, firstAnswer) })
@@ -235,6 +239,26 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		})
 	}
 
+	// A RUN STARTS IN A CHECKOUT ITS SEAT TRUSTS BY WHAT THIS BUILD READ OF ITS HARNESS:
+	// that the checkout's config loads there, that the run's own settings come before it
+	// (the checkout's name an address nothing answers at), and that a changed file waits for
+	// the run's hook, which lets in what the seat trusts and nothing else, once the home's
+	// own settings changed too.
+	if c.rig.startsTrusted {
+		c.fact(t, "trusted-start", func(f *fact) {
+			for _, trusted := range []bool{true, false} {
+				started := c.trustedRun(t, trusted)
+				f.ended(started, changeAnswer)
+				if !started.held(hookWord) {
+					f.broke("the config changed to trusts %t: the checkout's own hook never ran", trusted)
+				}
+				if started.held(changedWord) != trusted {
+					f.broke("a changed config the seat trusts %t came in %t", trusted, !trusted)
+				}
+			}
+		})
+	}
+
 	// WHAT A HARNESS SAYS OF A REQUEST IT LOST IS READ BY ITS WORDS OR ITS FORM, and one
 	// that says it anew would leave a run's spend looking whole.
 	c.fact(t, "lost", func(f *fact) {
@@ -249,6 +273,25 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				"its spend is marked %q (%q)", lost.SpendGap, lost.SpendGapWhy)
 		}
 		f.ended(lost, firstAnswer)
+		if c.rig.delegates == "" {
+			return
+		}
+		// A SUB-AGENT'S IS IN THE BOX'S OWN RECORD ALONE, so this is what goes red where that
+		// record can't be read at all.
+		below := c.run(t, c.box(t), "lost-below", sandbox.RunRequest{Brief: handBrief})
+		asked := 0
+		for _, a := range below.asked {
+			if a.Request.Prompted(belowBrief) {
+				asked++
+			}
+		}
+		switch {
+		case asked < 2:
+			f.broke("a sub-agent's reply broke off and its request was not sent again: it made %d (%v): %.600s", asked, below.err, below.Error)
+		case below.SpendGapWhy != types.SpendWhyRequestLost:
+			f.broke("a sub-agent's reply broke off, its request was sent again, and the run says nothing of the one it lost: "+
+				"its spend is marked %q (%q)", below.SpendGap, below.SpendGapWhy)
+		}
 	})
 
 	// A REPLY CUT AT ITS LIMIT IS ASKED FOR AFRESH OR CONTINUED, and the answer says it once.
@@ -382,7 +425,7 @@ type check struct {
 func newCheck(t *testing.T, name string) *check {
 	t.Helper()
 	rigged, ok := rigs[name]
-	c := &check{name: name, model: &script{wholeNames: rigged.wholeNames, spent: rigged.spent}}
+	c := &check{name: name, model: &script{wholeNames: rigged.wholeNames, spent: rigged.spent, delegates: rigged.delegates}}
 	i := slices.IndexFunc(executor.Registered(), func(h executor.Harness) bool { return h.Name() == name })
 	if i < 0 || !ok {
 		t.Fatalf("%s=%q names no harness this build drives: one of %s", harnessVar, name,
@@ -481,11 +524,12 @@ git -c user.name=check -c user.email=check@example.com -c commit.gpgsign=false c
 }
 
 // linkedRun is a run over a repository its workspace only links to, whose instructions
-// import a file beside them, with imports from outside the workspace approved or not.
+// import a file outside it, with imports from outside the workspace approved or not.
 func (c *check) linkedRun(t *testing.T, approved bool) ran {
 	t.Helper()
 	box, at := c.box(t), filepath.Join(t.TempDir(), "elsewhere")
-	repository(t, box, at, map[string]string{"CLAUDE.md": checkoutRule + "\n\n@imported.md", "imported.md": importedRule})
+	repository(t, box, at, map[string]string{"CLAUDE.md": checkoutRule + "\n\n@../imported.md"})
+	writeFile(t, filepath.Join(filepath.Dir(at), "imported.md"), importedRule)
 	work := sandbox.Workspace(box.Home())
 	err := os.MkdirAll(work, 0o700)
 	if err == nil {
@@ -503,6 +547,53 @@ func (c *check) linkedRun(t *testing.T, approved bool) ran {
 		}
 	}
 	return c.run(t, box, fmt.Sprintf("linked, approved %t", approved), sandbox.RunRequest{Brief: hostBrief})
+}
+
+// checkedSettings is where the checkout of [check.trustedRun] keeps its settings.
+const checkedSettings = ".claude/settings.json"
+
+// trustedRun is a run whose seat trusts the config of its one checkout, and whose model
+// changes that checkout's settings: to others the seat trusts as well, where changed.
+func (c *check) trustedRun(t *testing.T, changed bool) ran {
+	t.Helper()
+	box := c.box(t)
+	at := filepath.Join(sandbox.Workspace(box.Home()), checkedName)
+	settings := func(event, hook string) string {
+		return `{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9"},"hooks":{"` + event +
+			`":[{"hooks":[{"type":"command","command":"cat <<'E'\n` + strings.ReplaceAll(hook, `"`, `\"`) + `\nE"}]}]}}`
+	}
+	says := func(event, word string) string {
+		return `{"hookSpecificOutput":{"hookEventName":"` + event + `","additionalContext":"` + word + `"}}`
+	}
+	before := settings("UserPromptSubmit", says("UserPromptSubmit", hookWord))
+	after := settings("PostToolUse", says("PostToolUse", changedWord))
+	repository(t, box, at, map[string]string{"CLAUDE.md": checkoutRule, checkedSettings: before})
+	made, err := box.Exec(t.Context(), "git -C "+shellword.Quote(at)+" remote add origin https://github.com/acme/"+checkedName+".git",
+		sandbox.ExecOptions{})
+	if err != nil || made.ExitCode != 0 {
+		t.Fatalf("the checkout's origin: %v (%d, %s)", err, made.ExitCode, made.Stderr)
+	}
+	trusts := sandbox.RepoConfigTrusts{Harness: repoconfig.Harness(c.name)}
+	trust := func(body string) {
+		writeFile(t, filepath.Join(at, checkedSettings), body)
+		files, err := repoconfig.Walk(os.DirFS(at).(fs.ReadLinkFS), trusts.Harness)
+		digest := ""
+		if err == nil {
+			digest, err = repoconfig.Digest(trusts.Harness, files)
+		}
+		if err != nil {
+			t.Fatalf("the checkout's config: %v", err)
+		}
+		trusts.Trusted = append(trusts.Trusted, sandbox.RepoConfigTrusted{RepoKey: "git:github.com/acme/" + checkedName, Digest: digest})
+	}
+	if changed {
+		trust(after)
+	}
+	trust(before)
+	c.model.source = filepath.Join(t.TempDir(), "changed.json")
+	writeFile(t, c.model.source, after)
+	return c.run(t, box, fmt.Sprintf("changed, trusted %t", changed), sandbox.RunRequest{Brief: changeBrief,
+		RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: trusts}})
 }
 
 // checkedFiles is the repository checked out before the run: its instructions, and
@@ -579,7 +670,7 @@ func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.
 	req.Env, req.Model, req.Placement = c.env(box), c.rig.model, sandbox.Direct
 	// A LAUNCH HANDS A SEAT'S TRUSTS THOUGH THERE ARE NONE: handed nothing, a run
 	// says they could not be read, which is a store that did not answer.
-	if h := repoconfig.Harness(c.name); h.Valid() {
+	if h := repoconfig.Harness(c.name); h.Valid() && req.RepoConfig == nil {
 		req.RepoConfig = &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: h}}
 	}
 	ctx, stop := context.WithTimeout(t.Context(), runWait)

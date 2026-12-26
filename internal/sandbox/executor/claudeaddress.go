@@ -122,7 +122,7 @@ var claudeRoutes = sync.OnceValue(func() string {
 // else us-east-1, Claude Code's default. NEVER NONE, nor a host made of a name not known. By
 // another region's address the run would call a model its own region does not have.
 func claudeAWSFiles(configDir string) string {
-	own := shellword.Quote(configDir+"/settings.json") + ` "$PWD/.claude/settings.json" "$PWD/.claude/settings.local.json"`
+	own := shellword.Quote(configDir+"/settings.json") + " " + claudeStartSettingsFiles
 	managed := strings.Join(claudeManagedSettings, " ")
 	var b strings.Builder
 	fmt.Fprintf(&b, `cafiles() { cn=$1; cy=1; shift; for cf; do [ -f "$cf" ] || continue
