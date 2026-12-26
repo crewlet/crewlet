@@ -192,7 +192,7 @@ func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 		got.Nodes[0].Node != "node-b" || got.Why() != "node-b is restarting" {
 		t.Errorf("the nodes away crossed as %v", got)
 	}
-	needs := &BrokerNeedsNode{Node: "node-a", Down: []string{"node-c"}, Behind: []string{"node-b"}, Streams: 2,
+	needs := &BrokerNeedsNode{Node: "node-a", Down: []string{"node-c"}, Aside: []string{"node-e"}, Behind: []string{"node-b"}, Streams: 2,
 		Moving: 3, Short: []string{"node-d"}, ShortStreams: 4, Unanswered: 1, FewMembers: true, FewCopies: 5}
 	if got, is := errors.AsType[*BrokerNeedsNode](crossed(needs)); !is || !reflect.DeepEqual(got, needs) {
 		t.Errorf("what the broker needs crossed as %+v, want %+v", got, needs)

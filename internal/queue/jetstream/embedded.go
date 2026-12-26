@@ -172,6 +172,9 @@ type embeddedServer struct {
 	// stopped is which streams this member no longer writes; nil on a leaf, which
 	// holds none.
 	stopped *stoppedwrites.Watch
+	// steps answers the members that want to leave, and has this one step aside where its
+	// list of streams stopped (stepaside.go). Nil where copies is.
+	steps *stepper
 	// said is what a start says of its store directory once that can't be written.
 	said storeSaid
 }
@@ -429,12 +432,11 @@ func (s *Server) Process() (string, error) {
 	return shortcopy.RunnerOf(about.Metadata), nil
 }
 
-// OthersLack is the streams another member holds fewer messages of than this node's
-// embedded broker, now, each with the members that do, and the process that runs each
-// member that answered ([shortcopy.Watch.OthersLack]). None where [Queue.ShortCopies] has none.
-func (q *Queue) OthersLack(ctx context.Context) (lacking map[string][]string, heard map[string]string, err error) {
+// OthersLack is what the other members' copies lack of this node's embedded broker's, now
+// ([shortcopy.Watch.OthersLack]). Nothing where [Queue.ShortCopies] has none.
+func (q *Queue) OthersLack(ctx context.Context) (shortcopy.Others, error) {
 	if q.embedded == nil {
-		return nil, nil, nil
+		return shortcopy.Others{}, nil
 	}
 	return q.embedded.copies.OthersLack(ctx)
 }
@@ -716,6 +718,12 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 		// space plus what it occupies); [embeddedServer.budget] reports
 		// either as [BudgetServerStore] for [Queue.StreamBudget].
 		JetStreamMaxStore: cfg.StoreMaxBytes,
+
+		// AS MANY CONSUMERS ON A STREAM AS THE COMPANY NEEDS: one stream holds two
+		// for every agent, and two more while it works. Unset, nats-server stops at
+		// 1,000 (v2.15.0 on), a company of 500 agents, and no stream or account can
+		// lift that (server/consumer.go). The agents are the operator's to count.
+		JetStreamLimits: server.JSLimitOpts{DefaultMaxConsumers: -1},
 
 		// Every connection presents a key (package doc, "Every connection
 		// presents a key"); this authenticator decides clients and leaf
@@ -1022,7 +1030,11 @@ func startEmbedded(ctx context.Context, cfg Config) (*embeddedServer, error) {
 	if !leaf {
 		e.stopped = stoppedwrites.For(ns)
 	}
-	if err := e.watchCopies(ctx); err != nil {
+	err = e.watchCopies(ctx)
+	if err == nil {
+		err = e.watchList(ctx)
+	}
+	if err != nil {
 		e.shutdown()
 		return nil, err
 	}
@@ -1600,7 +1612,11 @@ func (e *embeddedServer) shutdown() {
 // other broker writes there meanwhile. A nil sync, or no configured store
 // directory, syncs nothing.
 func (e *embeddedServer) shutdownSynced(sync func(dir string) error) error {
-	stopped := e.copies.LeaveList()
+	off := e.steps.close()
+	stopped := func() error { return nil }
+	if !off { // Else it was written as the member stepped aside, and there is nothing to read now.
+		stopped = e.copies.LeaveList()
+	}
 	e.copies.Close()
 	shutdownAndClean(e.ns, e.started, e.scratch)
 	if err := stopped(); err != nil {
@@ -1911,9 +1927,11 @@ func dialLeaseOptions(cfg Config) ([]nats.Option, *infoDialer, error) {
 // ([Queue.SubscribeStream]) and a domain log's watch ([DomainLog.Watch]).
 //
 // A minute for both: long enough that a client whose connection blipped (it
-// redials every second, [dialOptions]) finds its consumer, short enough that
-// one whose client is gone stops costing the member memory and matching, with
-// nothing having to delete it.
+// redials every second, [dialOptions]) finds its consumer. THE BACKSTOP, not
+// what removes one: its client gives it up ([Queue.discard]), and what a killed
+// process left goes with its node's next start ([jsapi.ClearLeft]). The broker
+// counts the minute anew each time the member holding the consumer starts, so
+// one that never stays up for it reaps nothing.
 const ephemeralInactive = time.Minute
 
 // SubscribeStream creates an ephemeral per-caller broadcast subscription.
@@ -1947,9 +1965,16 @@ func (q *Queue) SubscribeStream(ctx context.Context, pattern string, h queue.Str
 		return nil, err
 	}
 	q.mu.Lock()
-	q.feeds = append(consumingFeeds(q.feeds), f.ended)
+	q.feeds = append(consumingFeeds(q.feeds), f)
+	stopping := q.closed
 	q.mu.Unlock()
 	go f.supervise() //nolint:contextcheck // the feed's own scope, detached so it outlives the call (above)
+	if stopping {
+		// BEGUN AS THE QUEUE STOPPED, which may have ended the feeds already
+		// ([Queue.endFeeds]).
+		_ = f.unsubscribe(ctx)
+		return nil, ErrClosed
+	}
 	return f.unsubscribe, nil
 }
 

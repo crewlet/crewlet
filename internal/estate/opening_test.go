@@ -45,7 +45,7 @@ func (o *opener) OpenSessionBy(_ context.Context, by iamdomain.Author, in iamdom
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.opened = append(o.opened, openSessionArgs{By: by, Start: in})
-	return iamdomain.SessionOpened{Result: o.answer, Epoch: 4, Generation: 2}, o.err
+	return iamdomain.SessionOpened{Result: o.answer, Epoch: 4, Generation: 2, IssuerLink: "issuer:jane"}, o.err
 }
 
 func (o *opener) SpendSecondFactorBy(_ context.Context, by iamdomain.Author, in iamdomain.FactorSpend) (
@@ -79,10 +79,11 @@ var (
 
 // A SIGN-IN'S ROWS CROSS AS THEY ARE STORED AND NARROWED to what it is decided
 // on: a sealed password and seed, the recovery codes' hashes, the keys the
-// company's passwords are under, and where the rows stand. No grant, no machine
+// company's passwords are under, the issuer's account linked, for its notices, and
+// where the rows stand. No grant, no machine
 // token's or link's hash, and nothing revoked.
 //
-// Mutation: answer the directory's row whole.
+// Mutations: answer the directory's row whole; leave the linked account out.
 func TestASignInsRowsCrossNarrowed(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t, "data-a")
@@ -96,7 +97,7 @@ func TestASignInsRowsCrossNarrowed(t *testing.T) {
 	}
 	want := iamdomain.SignIn{PasswordKeys: []string{"k1", "k2"}, At: at, Lag: 3 * time.Second,
 		Person: iamdomain.Sighting{ID: "p-1", Kind: iam.KindPerson, Stage: iam.StageActive,
-			Login: "jane.doe", Seat: "jane", Credentials: []iamdomain.Credential{
+			Login: "jane.doe", Seat: "jane", IssuerLink: "blind-of-the-issuers-account", Credentials: []iamdomain.Credential{
 				{ID: "c-1", Method: iamdomain.MethodPassword, Verifier: verifier},
 				signInCredentials[0], signInCredentials[1]}}}
 	if !reflect.DeepEqual(got, want) {
@@ -184,7 +185,7 @@ func TestASignInsWritesCrossWhole(t *testing.T) {
 	}
 	run.answer.Position.Seq++
 	opened, err := f.client.Opens().Session(t.Context(), janeHerself, aSignIn)
-	if err != nil || opened != (iamdomain.SessionOpened{Result: run.answer, Epoch: 4, Generation: 2}) {
+	if err != nil || opened != (iamdomain.SessionOpened{Result: run.answer, Epoch: 4, Generation: 2, IssuerLink: "issuer:jane"}) {
 		t.Fatalf("the session = %+v, %v", opened, err)
 	}
 	if floors := f.client.floorsFor(opIdentitySession.spec); len(floors) != 1 || floors[0] != run.answer.Position {
@@ -201,9 +202,10 @@ func TestASignInsWritesCrossWhole(t *testing.T) {
 
 // A SESSION OPENS FOR ANOTHER NODE ON A PASSWORD, with the second factor proved
 // beside it or none, and on nothing else: no node that answers makes one, the
-// next is not asked, and the refusal is the one for a proof stated wrong.
+// next is not asked, and the refusal is the one for a proof stated wrong. The issuer's
+// session it stands under is no proof, and refuses nothing.
 //
-// Mutation: drop onAPassword, or any arm of it.
+// Mutation: drop OnAPassword, or any arm of it; refuse one under an issuer's session.
 func TestASessionOpensForAnotherNodeOnAPasswordAlone(t *testing.T) {
 	t.Parallel()
 	at := &iamdomain.Counters{Epoch: 3, Generation: 2}
@@ -220,7 +222,7 @@ func TestASessionOpensForAnotherNodeOnAPasswordAlone(t *testing.T) {
 		"an issuer's word":              {proof: iamdomain.SessionProof{Issuer: "blind", VouchedAt: at}},
 		"a continued sign-in":           {proof: iamdomain.SessionProof{Continues: at, Factor: "c-app"}},
 		"a password and a token":        {proof: iamdomain.SessionProof{Password: "c-1", Token: true}},
-		"a password, an issuer's under": {proof: iamdomain.SessionProof{Password: "c-1"}, under: "blind"},
+		"a password, an issuer's under": {proof: iamdomain.SessionProof{Password: "c-1"}, under: "blind", opens: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

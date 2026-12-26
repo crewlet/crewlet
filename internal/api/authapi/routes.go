@@ -385,11 +385,8 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 		adm: adm, method: types.SignInPassword, factor: factor.factor,
 		proof:     iamdomain.SessionProof{Password: verifier.ID, Factor: factor.credential},
 		elsewhere: found.Elsewhere, after: provedOn(found),
-		stepUp:   true,
-		replaces: replaced.Bearer.Lineage.String(),
-		signedIn: replaced.Bearer.SignedInAt,
-		absolute: replaced.Bearer.AbsoluteExpiresAt,
-	})
+		stepUp: true,
+	}.replacing(replaced))
 }
 
 // stepUpWithFactor confirms a session an issuer's sign-in proved with the
@@ -424,13 +421,8 @@ func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
 	}
 	s.completeSignIn(w, r, held, signIn{
 		adm: adm, method: types.SignInIssuer, factor: factor.factor, issuer: true,
-		proof:         continues(replaced, factor.credential),
-		issuerSession: replaced.Session.IssuerSession,
-		stepUp:        true,
-		replaces:      replaced.Bearer.Lineage.String(),
-		signedIn:      replaced.Bearer.SignedInAt,
-		absolute:      replaced.Bearer.AbsoluteExpiresAt,
-	})
+		proof: continues(replaced, factor.credential), stepUp: true,
+	}.replacing(replaced))
 }
 
 // continues is the proof of a session that keeps replaced's sign-in and adds the

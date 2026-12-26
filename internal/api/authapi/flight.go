@@ -71,6 +71,9 @@ type flight struct {
 	// Began is when the flight began, on the fleet's time: the node the
 	// issuer returns the browser to ages it, never early.
 	Began fleettime.Started `json:"began"`
+	// Stamped is the same beginning for the issuer's notices to be ordered
+	// against ([Service.begins]), and the SIGN-IN'S: a factor flight keeps it.
+	Stamped fleettime.Happened `json:"stamped,omitzero"`
 
 	// Invitation, Secret, Login and Name are a redemption's: the link and
 	// what its form chose, held for the return.
@@ -107,7 +110,8 @@ func (f flight) provesFactor() bool {
 func (f flight) protocol() oidc.Flight {
 	// Shown: oidc holds the issuer's `iat` to it, and the issuer's clock is
 	// not the fleet's, so only oidc.Skew stands between them.
-	return oidc.Flight{State: f.State, Nonce: f.Nonce, Verifier: f.Verifier, Began: f.Began.Shown()}
+	return oidc.Flight{State: f.State, Nonce: f.Nonce, Verifier: f.Verifier, Began: f.Began.Shown(),
+		Undated: f.Stamped.IsZero()}
 }
 
 // flights seals and opens flight cookies under the fleet keyring.

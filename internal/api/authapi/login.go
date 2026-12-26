@@ -119,7 +119,7 @@ const (
 // both halves are needed. Where a password can't be checked here, every one short
 // of a right password is [Service.refuseUnchecked]'s 503 instead.
 func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
-	source := s.sourceOf(r)
+	source, began := s.sourceOf(r), s.begins(r.Context())
 
 	body, err := httpjson.ReadBody(w, r, MaxLoginBodyBytes)
 	if err != nil {
@@ -250,7 +250,7 @@ func (s *Service) Login(w http.ResponseWriter, r *http.Request) {
 	s.completeSignIn(w, r, held, signIn{
 		adm: adm, method: types.SignInPassword, factor: factor.factor,
 		proof:     iamdomain.SessionProof{Password: password.ID, Factor: factor.credential},
-		elsewhere: found.Elsewhere, after: provedOn(found),
+		elsewhere: found.Elsewhere, after: provedOn(found), began: began,
 	})
 }
 
@@ -788,11 +788,13 @@ type signIn struct {
 	// stepUp marks a signed-in person confirming who they are again, which
 	// announces itself as a step-up rather than as a fresh sign-in; replaces
 	// is the session the confirmation was made from, which is ENDED before
-	// its replacement opens, and signedIn and absolute are that session's
-	// sign-in and deadline, which the replacement keeps — see [Service.StepUp].
+	// its replacement opens, and signedIn, undated and absolute are that session's
+	// sign-in, whether no measure dated it, and its deadline, which the replacement
+	// keeps ([signIn.replacing]) — see [Service.StepUp].
 	stepUp   bool
 	replaces string
 	signedIn fleettime.Started
+	undated  bool
 	absolute fleettime.Deadline
 
 	// provedAt is when this sign-in's person proved who they are where that
@@ -820,10 +822,27 @@ type signIn struct {
 	// back-channel logout ends it by ([iamdomain.Session.IssuerSession]).
 	issuerSession string
 
+	// began is when the sign-in began, for the issuer's notices to be ordered
+	// against ([signIn.nameable]): at the issuer for one through it, and as the
+	// request came for a password's. Zero can't be told from one before a notice
+	// ([errUndated]). A replacement states none, being as old as the session it
+	// replaces.
+	began fleettime.Happened
+
 	// enrol opens a session that may only enrol a second factor whatever the
 	// policy: an invitation redeemed through the issuer, whose person enrols
 	// the engine's own factor before anything else (ADR-0185).
 	enrol bool
+}
+
+// replacing is how, opening its session in the place of replaced: under the issuer's
+// session that one was opened under, which still ends it, and as old as it is.
+func (how signIn) replacing(replaced session.Validation) signIn {
+	how.replaces = replaced.Bearer.Lineage.String()
+	how.signedIn, how.undated = replaced.Bearer.SignedInAt, replaced.Bearer.Undated
+	how.absolute = replaced.Bearer.AbsoluteExpiresAt
+	how.issuerSession = replaced.Session.IssuerSession
+	return how
 }
 
 // enrolmentOnly reports whether a sign-in opens a session that may do nothing
@@ -935,10 +954,13 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 	}
 	// A REPLACEMENT CONTINUES ITS SESSION'S SIGN-IN AND DEADLINE, so a step-up
 	// never stretches a session past the lifetime it signed in under.
-	signedIn := s.signer.Clock().Started()
+	signedIn, undated := s.startsNow(r.Context())
 	expires := signedIn.Deadline(s.policy().SessionLifetime)
 	if !how.absolute.IsZero() {
-		signedIn, expires = how.signedIn, how.absolute
+		signedIn, undated, expires = how.signedIn, how.undated, how.absolute
+	}
+	if !s.sparedByNotices(w, r, held, how) {
+		return loginResponse{}, false
 	}
 	if how.replaces != "" {
 		// THE SESSION BEING REPLACED ENDS FIRST, and a failure to end it
@@ -1057,6 +1079,12 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		unresolved(w, r, "api_sign_in_session_unresolved", opened.Result)
 		return loginResponse{}, false
 	}
+	// THE ACCOUNT LINKED WHEN THE SESSION WAS RECORDED, not when its person was
+	// looked up: a link and its notice may both have landed in between.
+	held.IssuerLink = opened.IssuerLink
+	if !s.recordedBeforeNotices(w, r, held, how, lineage) {
+		return loginResponse{}, false
+	}
 	at := opened.Result.Position
 
 	// THE EPOCH AND THE GENERATION THE SESSION WAS OPENED AT, as the
@@ -1074,6 +1102,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// included — and a node serves reads on the bearer alone until it
 		// does. See [session.Bearer.EnrolmentOnly].
 		EnrolmentOnly: restricted,
+		Undated:       undated,
 		Issuer:        how.issuer,
 	})
 	if err != nil {

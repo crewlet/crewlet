@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nuid"
 )
 
 // ReadWith asks one metadata READ (a stream's, consumer's or bucket's info, a
@@ -91,50 +92,56 @@ func ReadBounded[T any](ctx context.Context, bound time.Duration, one func(conte
 	return ReadBoundedWith(ctx, Clustered(false).Timing(), bound, one, again)
 }
 
-// MakeOwn makes a consumer ITS MAKER ALONE READS — a listing's, a watch's, one read's of a log
-// or an object — asked for as a read is ([ReadBoundedWith]), never as a create is ([Timing.Ask]):
-// one unanswered for t.OwnTerm went with a member that left, so another is asked for beside it,
-// the first answered is the caller's, and every other one made goes to drop. A caller with no
-// deadline waits t.AskTerm.
+// MakeOwn makes a consumer ITS MAKER ALONE READS (a listing's, a watch's, one read's of a log or an
+// object), asked for as a read is ([ReadBoundedWith]), never as a create is ([Timing.Ask]): one
+// unanswered for t.OwnTerm went with a member that left, so another is asked for beside it, and the
+// first answered is the caller's. A caller with no deadline waits t.AskTerm.
 //
-// EACH ASK NAMES ITS CONSUMER ANEW, which one sees to: asked for again under one name, it stays
-// with the member it was placed on, unanswered or refused while that one is away (server/
-// jetstream_cluster.go, jsClusteredConsumerRequest). Nobody else knows any of them, so a repeat is
-// no second fact, and an election makes no more of them: a member that does not lead drops the
-// request. one's context ends with the asking, which what it made outlives.
-func MakeOwn[T any](ctx context.Context, t Timing, one func(context.Context) (T, error),
-	drop func(T)) (T, error) {
+// EACH ASK HAS AN ID OF ITS OWN, which one names its consumer by: under one name for all it would
+// stay with the member it was placed on, away or not (server/jetstream_cluster.go,
+// jsClusteredConsumerRequest). one's context ends with the asking, which what it made outlives.
+// EVERY ASK BUT THE CALLER'S GOES TO drop, with nothing made where nobody answered, since its member
+// makes that consumer once it is back, and where the answer was [Leaderless]: a member that can't
+// write its list of streams says so while the leader makes it. Any other refusal made none.
+func MakeOwn[T any](ctx context.Context, t Timing, one func(ctx context.Context, id string) (T, error),
+	drop func(id string, made T)) (T, error) {
 
+	var none T
 	if err := t.Unset(); err != nil {
-		var none T
 		return none, err
 	}
-	// made is one consumer made, counted from 1: none is n zero.
-	type made struct {
-		v T
-		n int
+	// asked is one consumer the broker was asked for and may hold.
+	type asked struct {
+		id   string
+		made T
 	}
 	var mu sync.Mutex
-	var all []made
+	var all []asked
 	t.ReadTerm = t.OwnTerm
-	first, err := ReadBoundedWith(ctx, t, t.AskTerm, func(ctx context.Context) (made, error) {
-		v, err := one(ctx)
-		if err != nil {
-			return made{}, err
+	first, err := ReadBoundedWith(ctx, t, t.AskTerm, func(ctx context.Context) (asked, error) {
+		a := asked{id: nuid.Next()}
+		var err error
+		if a.made, err = one(ctx, a.id); err != nil {
+			a.made = none
+			if answered(err) && !Leaderless(err) {
+				return asked{}, err
+			}
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		m := made{v: v, n: len(all) + 1}
-		all = append(all, m)
-		return m, nil
+		all = append(all, a)
+		return a, err
 	}, nil)
-	// EVERY ASK HAS ENDED ([hedge] hears each out), so all holds every one made.
-	for _, m := range all {
-		if m.n != first.n {
-			drop(m.v)
+	// EVERY ASK HAS ENDED ([hedge] hears each out), so all holds every one there was.
+	for _, a := range all {
+		if err != nil || a.id != first.id {
+			drop(a.id, a.made)
 		}
 	}
-	return first.v, err
+	if err != nil {
+		return none, err
+	}
+	return first.made, nil
 }
 
 // hedge asks one metadata read ([ReadWith]) until something answers it,

@@ -142,6 +142,9 @@ func TestALinkIsADirectoryValueWithOneHolder(t *testing.T) {
 		if err != nil || held.ID != want {
 			t.Errorf("the subject resolves to %q (%v), want %q", held.ID, err, want)
 		}
+		if want != "" && held.IssuerLink != blind {
+			t.Errorf("%s is read as linked to %q, want %q", want, held.IssuerLink, blind)
+		}
 	}
 
 	if _, err := set(rig.sarah, blind, "op-link-sarah"); err != nil {
@@ -319,6 +322,36 @@ func TestAnIssuersWordIsReadWithThePersonsCounters(t *testing.T) {
 		_, err := rig.writer.Revoke(t.Context(), in.PersonID, operationKey(), "signed out everywhere")
 		return err
 	})
+	// THE SESSION'S RECORD SAYS WHOSE ACCOUNT IT IS, from the snapshot it is judged in.
+	var opened iamdomain.SessionOpened
+	lineage := uuid.Must(uuid.NewV7()).String()
+	rig.does(func() (err error) {
+		opened, err = rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{Lineage: lineage,
+			Person: in.PersonID, OpID: statelog.StepOpID(lineage, "session"), AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(time.Hour)),
+			Proof: iamdomain.SessionProof{Issuer: blind, VouchedAt: &iamdomain.Counters{Epoch: 1, Generation: 1}}})
+		return err
+	})
+	if opened.IssuerLink != blind {
+		t.Errorf("the session was recorded of the account %q, want %q", opened.IssuerLink, blind)
+	}
+	// AND WHO HOLDS IT IS VOUCHED FOR AT THE LOG'S END, nobody as somebody.
+	end, err := rig.end(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		blind, want string
+		end         uint64
+	}{
+		{blind, in.PersonID, end}, {blind, in.PersonID, end + 1},
+		{issuerBlind(t, "subject-nobody"), "", end}, {issuerBlind(t, "subject-nobody"), "", end + 1},
+	} {
+		holder, vouched, err := rig.reader(t).IssuerHolder(t.Context(), c.blind, c.end)
+		if err != nil || holder != c.want || vouched != (c.end == end) {
+			t.Errorf("at %d of a log that ends at %d %q holds it, vouched %v (%v); want %q", c.end, end,
+				holder, vouched, err, c.want)
+		}
+	}
 	held, at, err := rig.reader(t).PersonByIssuer(t.Context(), blind)
 	if err != nil || held.ID != in.PersonID {
 		t.Fatalf("the subject resolves to %+v (%v), want the redeemer", held, err)
@@ -328,5 +361,15 @@ func TestAnIssuersWordIsReadWithThePersonsCounters(t *testing.T) {
 	}
 	if err := rig.opens(in.PersonID, iamdomain.SessionProof{Issuer: blind, VouchedAt: &at}); err != nil {
 		t.Errorf("a sign-in vouched for since was refused: %v", err)
+	}
+	// THE LINK IS READ BY LOGIN AND BESIDE A SESSION TOO: an issuer's notice names
+	// whoever signs in with a password, or carries a session on, by it alone.
+	byLogin, err := rig.reader(t).PersonByLogin(t.Context(), held.Login)
+	if err != nil || byLogin.IssuerLink != blind {
+		t.Errorf("read by login as linked to %q (%v), want %q", byLogin.IssuerLink, err, blind)
+	}
+	seen, err := rig.reader(t).Resolve(t.Context(), "", in.PersonID)
+	if err != nil || seen.Person.IssuerLink != blind {
+		t.Errorf("read beside a session as linked to %q (%v), want %q", seen.Person.IssuerLink, err, blind)
 	}
 }

@@ -165,8 +165,10 @@ func (g MetaGroup) Counts(peer string) bool {
 // IN PROCESS, from the server's own monitoring, not over a request: it is the
 // view a removal through this member acts on, and a group without a leader
 // still reports its voters, which is when an operator needs them.
-func (s *Server) MetaGroup() (MetaGroup, error) {
-	e := s.embedded
+func (s *Server) MetaGroup() (MetaGroup, error) { return s.embedded.group() }
+
+// group is [Server.MetaGroup] of a server that this process may not run.
+func (e *embeddedServer) group() (MetaGroup, error) {
 	if e == nil || e.leaf || !e.metaGroup {
 		return MetaGroup{}, ErrNoMetaGroup
 	}
@@ -178,6 +180,19 @@ func (s *Server) MetaGroup() (MetaGroup, error) {
 		return MetaGroup{}, ErrMetaGroupDown
 	}
 	return metaGroupOf(jsz.Meta, e.ns.Name(), e.ns.Node()), nil
+}
+
+// voters is how many members this node's server counts, itself among them: one where it is alone, and
+// zero where it is no member, or can't tell now.
+func (e *embeddedServer) voters() int {
+	if e.holdsStreams() && !e.metaGroup {
+		return 1
+	}
+	group, err := e.group()
+	if err != nil || !group.Counts(e.ns.Node()) {
+		return 0
+	}
+	return len(group.Peers)
 }
 
 // metaGroupOf reads nats-server's monitoring report of the metadata group into

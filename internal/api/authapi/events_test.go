@@ -81,6 +81,10 @@ type estate struct {
 	// it is judged: what somebody else's write did since the proof was read.
 	sinceProved func()
 
+	// recording, where a case sets it, runs as a session is about to be
+	// recorded, free to call the surface again.
+	recording func()
+
 	// starts are the sessions this estate was asked to open, in order.
 	starts []iamdomain.SessionStart
 
@@ -159,7 +163,11 @@ type estate struct {
 	// links are the issuer links this estate holds, by blind, to a person
 	// id; linkEdits every link change asked of it, and redemptions every
 	// redemption.
-	links       map[string]string
+	links map[string]string
+	// linksUnseen is a node behind from before anybody was linked.
+	linksUnseen bool
+	// holderEnds is the log's end each question of who holds a link was asked at.
+	holderEnds  []uint64
 	linkEdits   []iamdomain.IssuerLinkEdit
 	redemptions []iamdomain.Redemption
 }
@@ -260,6 +268,9 @@ func (e *estate) SignIn(ctx context.Context, login, _ string) (iamdomain.SignIn,
 }
 
 func (e *estate) OpenSession(_ context.Context, in iamdomain.SessionStart) (iamdomain.SessionOpened, error) {
+	if e.recording != nil {
+		e.recording()
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.sinceProved != nil {
@@ -277,6 +288,7 @@ func (e *estate) OpenSession(_ context.Context, in iamdomain.SessionStart) (iamd
 		return iamdomain.SessionOpened{}, err
 	}
 	opened := e.counters
+	opened.IssuerLink = e.person.IssuerLink
 	opened.Result = e.outcome("OpenSession", in.OpID, 9)
 	if opened.Result.Collapsed {
 		// THE DOMAIN'S OWN ANSWER to a collapsed start: the counters are

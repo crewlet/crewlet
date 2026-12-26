@@ -31,16 +31,16 @@ import (
 
 // checkoutSpec is what a harness reads from a checkout's root and where a run
 // puts its copies: Instructions, the slots ([instructionSlot]), every slot's
-// text in order, within Limit, the harness's own bound on them in bytes (nil
-// where it has none); SkillDirs, the skill directories ([skillDirSlot]), an
-// earlier one's skill winning a name; Skills, the run's skills directory (""
-// copies none), and Copied, the file listing each skill copied there;
-// Reserved, the tags no repository takes; ImportInstructions, each instruction
-// file named as an import in place of its text ([rootImports]), Limit not
-// applying; SkillSep, what joins a copy's tag and skill ([skillName]);
-// FiringLimit, a nested firing's bound in bytes on all its checkouts'
-// instructions, frames counted, nil for none ([fitFiring]); Gated, the
-// harness's own code answering for each checkout ([checkoutGate]) on stdin.
+// text in order, within Limit, the harness's own bound in bytes (nil for none);
+// SkillDirs, the skill directories ([skillDirSlot]), an earlier one's skill
+// winning a name; Skills, the run's skills directory ("" copies none), and
+// Copied, the file listing each skill copied there; Reserved, the tags no
+// repository takes; ImportInstructions, each file named as an import in place of
+// its text ([importedInstructions]), Limit not applying, outside whether one from
+// outside the workspace loads there ([outsideImports], never on the wire);
+// SkillSep, what joins a copy's tag and skill ([skillName]); FiringLimit, a nested
+// firing's bound in bytes on all its checkouts' instructions, nil for none
+// ([fitFiring]); Gated, the harness's own answer for each checkout ([checkoutGate]).
 type checkoutSpec struct {
 	Instructions       []instructionSlot `json:"instructions"`
 	Limit              *int              `json:"limit,omitempty"`
@@ -50,8 +50,9 @@ type checkoutSpec struct {
 	Copied             string            `json:"copied,omitempty"`
 	Reserved           []string          `json:"reserved,omitempty"`
 	ImportInstructions bool              `json:"importInstructions,omitempty"`
-	SkillSep           skillSep          `json:"skillSep,omitempty"`
-	Gated              bool              `json:"gated,omitempty"`
+	outside            bool
+	SkillSep           skillSep `json:"skillSep,omitempty"`
+	Gated              bool     `json:"gated,omitempty"`
 	// Staging is the name of the directory beside Skills its copies are built
 	// in where no rename leads there from the state ([copyStaging]), "" for none.
 	Staging string `json:"staging,omitempty"`
@@ -105,7 +106,9 @@ func (s skillSep) String() string {
 // nested adapter that hands skills alone (its spec then names no instruction
 // file); Budget, the bound the sections share with what loads beside them (nil
 // for none); Skipped, lines for the run's skip log ([skippedLog]); RepoConfig,
-// for a harness that loads a checkout's own config only as a root it adds.
+// for a harness that loads a checkout's own config only as a root it adds;
+// Linked, for an importing spec, the directory where each linked checkout's
+// text stands in one of its own ([handDirectories]).
 // Workdir is the box's workspace, which every clone goes into: named, since a
 // harness may start elsewhere and its script with it ([workdir]).
 type launchConfig struct {
@@ -117,6 +120,7 @@ type launchConfig struct {
 	Budget           *launchBudget     `json:"budget,omitempty"`
 	Skipped          []string          `json:"skipped,omitempty"`
 	RepoConfig       *launchRepoConfig `json:"repoConfig,omitempty"`
+	Linked           string            `json:"linked,omitempty"`
 	checkoutSpec
 }
 
@@ -137,10 +141,12 @@ const maxSkillDescription = 1024
 
 // handedCheckout is a checkout claimed: its name in the workspace,
 // its root, its instructions ("" for none), the files they were read from
-// (parts, as the core read them; files, as a gate names them), and the skills
-// copied for it.
+// (parts, as the core read them; files, as a gate names them), whether they
+// stand apart from the other checkouts' ([importedInstructions]), and the
+// skills copied for it.
 type handedCheckout struct {
 	name, root, text string
+	apart            bool
 	parts            []instructionPart
 	files            []string
 	skills           []handedSkill
@@ -207,6 +213,9 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 		(c.FiringLimit != nil && *c.FiringLimit < 0) {
 		return errors.New("the launch config names no state, no instruction file, or a negative limit or firingLimit")
 	}
+	if c.ImportInstructions && c.Linked == "" {
+		return errors.New("the launch config imports the instructions and names no directory for a linked checkout's")
+	}
 	if !c.SkillSep.Valid() {
 		return fmt.Errorf("the launch config's skillSep %q is neither %q nor %q", c.SkillSep, ":", "-")
 	}
@@ -255,6 +264,7 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 		return err
 	}
 	keepSkipped(c.State, c.Skipped, stderr)
+	c.outside = c.ImportInstructions && outsideImports(work, getenv)
 	launchSpec, roots := c.checkoutSpec, []string(nil)
 	var start *checkoutStart
 	starts := c.RepoConfig != nil && handedForms[c.RepoConfig.Harness].starts
@@ -283,6 +293,7 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 		}
 	}
 	var sections []string
+	var apart []handedCheckout
 	switch {
 	case room != nil:
 		if answer := hermesAnswer(handed, nil, room); answer != "" {
@@ -298,7 +309,11 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 			l.Start, l.Trusted = true, start.trusted
 		}
 		kept = append(kept, l)
-		if c.Budget == nil && c.RepoConfig == nil && h.text != "" {
+		switch {
+		case c.Budget != nil || c.RepoConfig != nil || h.text == "":
+		case h.apart:
+			apart = append(apart, h)
+		default:
 			sections = append(sections, checkoutSection(h))
 		}
 	}
@@ -313,6 +328,11 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 			return err
 		}
 	}
+	if c.ImportInstructions {
+		if err = c.handDirectories(len(sections) > 0, apart); err != nil {
+			return err
+		}
+	}
 	spec := c.checkoutSpec
 	if c.NestedSkillsOnly {
 		spec.Instructions, spec.Limit = nil, nil
@@ -322,6 +342,33 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 		return err
 	}
 	return os.WriteFile(filepath.Join(c.State, "nested.json"), append(nested, '\n'), 0o600)
+}
+
+// addDirsFile is the file under a run's checkout state where checkout-launch lists, a path
+// a line, the directories the harness is handed for their instruction file ([handDirectories]).
+const addDirsFile = "add-dirs"
+
+// handDirectories writes each of apart's text into a directory of its own under c.Linked,
+// named after the checkout, and lists what the harness is handed: the sections' directory
+// where there are any, then those. APART, because Claude Code reads a file as one markdown
+// document: a fence or a comment one text leaves open would take the import lines behind it
+// (measured on 2.1.310 and 2.1.358).
+func (c launchConfig) handDirectories(sections bool, apart []handedCheckout) error {
+	var dirs []string
+	if sections {
+		dirs = append(dirs, filepath.Dir(c.Agents))
+	}
+	for _, h := range apart {
+		dir := filepath.Join(c.Linked, h.name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(dir, filepath.Base(c.Agents)), []byte(checkoutSection(h)), 0o600); err != nil {
+			return err
+		}
+		dirs = append(dirs, dir)
+	}
+	return writeNames(filepath.Join(c.State, addDirsFile), dirs)
 }
 
 // checkoutHeader is the line a checkout's section opens with, naming it.
@@ -1013,7 +1060,7 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 			h.text, h.files = g.Text, g.Files
 			said.sayAll(g.Said)
 		case spec.ImportInstructions:
-			h.text = rootImports(root, spec.Instructions, said)
+			h.text, h.apart = importedInstructions(work, root, spec.Instructions, spec.outside, said)
 		default:
 			h.text, h.parts = joinParts(parts[name]), parts[name]
 		}

@@ -51,7 +51,9 @@ neither stream nor coordination bucket, and nothing says so. Either:
   `stream.cluster.peers`; or
 - point all at an external cluster with `stream.type: nats` and `stream.url`.
   Its servers must all set `max_payload: 8MB` (events and node answers may be
-  that large; company files cross in 128 KiB messages). Refused at connect, by name: a server at nats-server's 1 MiB
+  that large; company files cross in 128 KiB messages) and lift
+  [the consumer limit](deployment.md#the-consumer-limit-every-server-must-lift).
+  Refused at connect, by name: a server at nats-server's 1 MiB
   default, one whose `jetstream { limits { duplicate_window } }` is below the
   events' and dead letters' 15 minutes, and one that authenticates nobody (every node must
   present a credential it checks;
@@ -714,7 +716,11 @@ members a restart is refused:
 - **while another member's copy of a stream lacks messages** that the node's own
   copy holds, since [a restart now could lose them](deployment.md#a-member-whose-copy-is-short).
   The member with that copy fills it by itself, and its `stream_copy_short` alarm
-  says how far that is.
+  says how far that is;
+- **while another member is about to go as well, or has [stepped
+  aside](deployment.md#when-it-is-the-list-of-streams)**, and too few would be left. The
+  members ask each other last of all, so of two nodes told at the same moment only as
+  many go as the others can spare. A node that waits says for whom.
 
 A copy that the node's broker [no longer writes](deployment.md#a-stream-that-is-no-longer-written)
 counts for neither, since only a restart mends that.

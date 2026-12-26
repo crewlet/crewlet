@@ -138,20 +138,23 @@ func TestAStopFreesAnExecStillOpening(t *testing.T) {
 
 // AN EXEC REFUSED ITS WEBSOCKET DID NOT RUN ITS COMMAND, and is tried no other way. Its
 // error names the version and the proxy to look at, but for one the API server answers in
-// its own words, which are the ones to read.
+// its own words, which are the ones to read: one for a right the engine lacks names a single
+// verb, so the error names both an exec needs.
 //
-// Mutations, each red: answer the refusal as an exit; name the version for every refusal.
+// Mutations, each red: answer the refusal as an exit; name the version for every refusal, or
+// the rights for every one in the API server's words, or for none.
 func TestAnExecRefusedItsWebSocketSaysWhatToLookAt(t *testing.T) {
 	t.Parallel()
-	const look = "Kubernetes 1.30 or later"
+	const look, rights = "Kubernetes 1.30 or later", "needs both get and create on pods/exec"
 	for name, c := range map[string]struct {
-		code       int
-		body, says string
-		looks      bool
+		code         int
+		body, says   string
+		looks, lacks bool
 	}{
-		"a gateway's 400":              {http.StatusBadRequest, "no upgrade here", "400 Bad Request", true},
-		"an older API server's 403":    {http.StatusForbidden, "", "403 Forbidden", true},
-		"the API server's own refusal": {http.StatusForbidden, `{"kind":"Status","apiVersion":"v1","status":"Failure","message":"no right to exec","reason":"Forbidden","code":403}`, "no right to exec", false},
+		"a gateway's 400":           {http.StatusBadRequest, "no upgrade here", "400 Bad Request", true, false},
+		"an older API server's 403": {http.StatusForbidden, "", "403 Forbidden", true, false},
+		"a right the engine lacks":  {http.StatusForbidden, `{"kind":"Status","apiVersion":"v1","status":"Failure","message":"no right to exec","reason":"Forbidden","code":403}`, "no right to exec", false, true},
+		"a pod that is gone":        {http.StatusNotFound, `{"kind":"Status","apiVersion":"v1","status":"Failure","message":"no such pod","reason":"NotFound","code":404}`, "no such pod", false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -166,8 +169,8 @@ func TestAnExecRefusedItsWebSocketSaysWhatToLookAt(t *testing.T) {
 			if err == nil || handed != 0 || errors.Is(err, errKubeUnopened) {
 				t.Fatalf("the exec = %v with %d bytes of its command read, want it refused and none", err, handed)
 			}
-			if said := err.Error(); !strings.Contains(said, c.says) || strings.Contains(said, look) != c.looks {
-				t.Errorf("the exec said %q, want %q in it, and %q: %v", said, c.says, look, c.looks)
+			if said := err.Error(); !strings.Contains(said, c.says) || strings.Contains(said, look) != c.looks || strings.Contains(said, rights) != c.lacks {
+				t.Errorf("the exec said %q, want %q in it, %q: %v, and %q: %v", said, c.says, look, c.looks, rights, c.lacks)
 			}
 			if got := asked.Load(); got != 1 {
 				t.Errorf("the API server was asked %d times, want once", got)

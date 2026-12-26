@@ -89,7 +89,7 @@ func (s *spentLogin) keep(box Sandbox) error {
 	if err := writeRecord(s.local.layoutOf(box.ID()), setupRecord, []byte("k")); err != nil {
 		s.t.Fatal(err)
 	}
-	_, err := s.local.KeepBox(s.t.Context(), box.ID(), nil)
+	_, err := s.local.KeepBox(s.t.Context(), box.ID(), nil, nil)
 	return err
 }
 
@@ -118,7 +118,7 @@ func TestALoginThatCouldNotBeWrittenBackOutlivesItsBox(t *testing.T) {
 	ends := map[string]func(t *testing.T, s *spentLogin, box Sandbox) error{
 		"closed": closed, "killed": killed, "closed" + container: closed, "killed" + container: killed,
 		"refused its keep, and killed": func(t *testing.T, s *spentLogin, box Sandbox) error {
-			if _, err := s.local.KeepBox(t.Context(), box.ID(), nil); err == nil {
+			if _, err := s.local.KeepBox(t.Context(), box.ID(), nil, nil); err == nil {
 				t.Error("a box whose login could not be written back was kept")
 			}
 			return s.local.Kill(t.Context(), box.ID())

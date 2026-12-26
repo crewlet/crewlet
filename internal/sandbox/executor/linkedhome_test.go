@@ -134,8 +134,8 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"done","s
 `}),
 		record: "claude/2.1.322/holdings/s1/projects/crewlet/5e55100a-0000-4000-8000-000000000113.jsonl", summary: "PROBE SU",
 		entries: []linkedEntry{
-			{entry: ".claude", file: "CLAUDE.md", own: "Mine.\n", lands: "acme/CLAUDE.md", in: "container"},
-			{entry: ".claude/CLAUDE.md", own: "Mine.\n", lands: "acme/CLAUDE.md", in: "container"},
+			{entry: ".claude", file: "CLAUDE.md", own: "Mine.\n", in: "container"},
+			{entry: ".claude/CLAUDE.md", own: "Mine.\n", in: "container"},
 			{entry: ".claude/skills", file: "mine/SKILL.md", own: "Mine.\n", lands: linkedRepoSkill, in: "kubernetes"},
 			{entry: ".claude/projects", file: "mine.txt", own: "Mine.\n", in: "container"},
 			{entry: ".claude/settings.json", own: `{"theme":"dark"}`, in: "kubernetes"},

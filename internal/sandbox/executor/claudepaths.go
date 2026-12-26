@@ -105,16 +105,12 @@ func (p Paths) ClaudeRepo() string { return p.WorkDir() + "/claude-repo" }
 // was killed first.
 func (p Paths) ClaudeRepoSkills() string { return p.WorkDir() + "/claude-repo-skills" }
 
-// ClaudeHomeInstructions is the home's own `.claude/CLAUDE.md`, held in the
-// work directory while the run's, the home's with its checkouts' after it,
-// stands in its place ([ClaudeCode.checkoutHome], [ClaudeCode.homeRestore],
-// [putBackHome]).
-func (p Paths) ClaudeHomeInstructions() string { return p.WorkDir() + "/claude-home-CLAUDE.md" }
-
-// ClaudeRepoInstructions is where checkout-launch writes the instructions of
-// a run's checkouts ([ClaudeCode.checkoutHome]), which the gate then writes after
-// the home's own into `.claude/CLAUDE.md` through a link as the home keeps it.
-func (p Paths) ClaudeRepoInstructions() string { return p.WorkDir() + "/claude-repo-CLAUDE.md" }
+// ClaudeInstructions is the directory below which checkout-launch writes a run's
+// checkouts' instructions ([ClaudeCode.checkoutHome]): a CLAUDE.md in each directory
+// handed with `--add-dir`. THE RUN'S OWN, THOSE HOLDING THAT ONE FILE: Claude Code takes
+// rules, skills, agents and commands from such a directory too (measured), so it is
+// removed whole before every run.
+func (p Paths) ClaudeInstructions() string { return p.WorkDir() + "/claude-instructions" }
 
 // ClaudeNoteHelper is where a Claude Code run's launch writes the note helper
 // its checkout gate and checkouts' hook run ([ClaudeCode.checkoutHome]).

@@ -115,6 +115,12 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 		s.offerTOTPSeed(w, r, principal.Login)
 		return
 	}
+	if restricted {
+		// BEFORE THE FACTOR IS STORED, for a password change's reason.
+		if who, how := enrolled(principal, replaced); !s.sparedByNotices(w, r, who, how) {
+			return
+		}
+	}
 
 	step, valid := credential.VerifyTOTP(in.Secret, in.Code, s.now(), 0)
 	if !valid {
@@ -315,28 +321,31 @@ func (s *Service) enrolmentSession(w http.ResponseWriter, r *http.Request,
 func (s *Service) completeEnrolment(w http.ResponseWriter, r *http.Request,
 	principal iam.Principal, replaced session.Validation, factor string) {
 
+	who, how := enrolled(principal, replaced)
+	how.proof = continues(replaced, factor)
+	answer, ok := s.openSignIn(w, r, who, how)
+	if !ok {
+		return
+	}
+	httpjson.Write(w, http.StatusOK, totpEnrolled{Status: "enrolled", Session: &answer})
+}
+
+// enrolled is who an enrolment made through the enrolment-only session replaced
+// signs in, and how, but for the factor it is proved by.
+func enrolled(principal iam.Principal, replaced session.Validation) (iamdomain.Sighting, signIn) {
 	proved := replaced.Session.ProvedAt
 	method := types.SignInPassword
 	if replaced.Bearer.Issuer {
 		method = types.SignInIssuer
 	}
-	answer, ok := s.openSignIn(w, r, iamdomain.Sighting{
+	return iamdomain.Sighting{
 		ID: principal.ID.String(), Kind: principal.Kind, Stage: principal.Stage,
-		Login: principal.Login, Seat: principal.Seat,
+		Login: principal.Login, Seat: principal.Seat, IssuerLink: replaced.Person.IssuerLink,
 	}, signIn{
 		method: method, factor: types.FactorTOTP, issuer: replaced.Bearer.Issuer,
-		proof:         continues(replaced, factor),
-		issuerSession: replaced.Session.IssuerSession,
-		stepUp:        true, replaces: replaced.Bearer.Lineage.String(),
-		signedIn: replaced.Bearer.SignedInAt,
-		absolute: replaced.Bearer.AbsoluteExpiresAt,
-		provedAt: &proved,
-		because:  "replaced after setting up two-step verification",
-	})
-	if !ok {
-		return
-	}
-	httpjson.Write(w, http.StatusOK, totpEnrolled{Status: "enrolled", Session: &answer})
+		stepUp: true, provedAt: &proved,
+		because: "replaced after setting up two-step verification",
+	}.replacing(replaced)
 }
 
 // RegenerateRecovery issues a fresh set of single-use codes, retiring the old.

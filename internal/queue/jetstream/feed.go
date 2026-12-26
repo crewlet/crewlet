@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/events"
@@ -115,9 +114,9 @@ type feed struct {
 	// wake tells the supervisor a loss was reported. Capacity one, so a
 	// report is never lost and its sender never blocks.
 	wake chan struct{}
-	// ended is closed once the supervisor has returned and the last
-	// consumption it started has delivered for the last time
-	// ([Queue.StreamSubscriptions]).
+	// ended is closed once the supervisor has returned, the last consumption
+	// it started has delivered for the last time and its consumer is given up
+	// ([Queue.StreamSubscriptions], [Queue.endFeeds]).
 	ended   chan struct{}
 	stopped atomic.Bool
 	stop    sync.Once
@@ -166,11 +165,11 @@ func (q *Queue) newFeed(stream, pattern string, h queue.StreamHandler, opts queu
 // (DeliverNew), since replaying history on every refresh would be unusable and
 // the durable half is a query; a later one from start, the sequence after the
 // last delivered, so a lost consumer loses nothing the stream holds.
-// Acknowledging nothing, so a dashboard never holds a message; reaped by the
-// broker once nothing pulls ([ephemeralInactive]).
+// Acknowledging nothing, so a dashboard never holds a message.
 func (f *feed) config(name string, start uint64) jetstream.ConsumerConfig {
 	cfg := jetstream.ConsumerConfig{
 		Name:              name,
+		Description:       f.q.whose("live feed of " + f.pattern),
 		FilterSubject:     f.pattern,
 		DeliverPolicy:     jetstream.DeliverNewPolicy,
 		AckPolicy:         jetstream.AckNonePolicy,
@@ -184,7 +183,8 @@ func (f *feed) config(name string, start uint64) jetstream.ConsumerConfig {
 
 // begin creates generation gen's consumer under ctx and starts its pull. A
 // failed begin changes no feed state, so the next begins where it would have,
-// and leaves what it made for the broker to reap ([ephemeralInactive]).
+// and gives up what it made. One that serves gives up its predecessor's
+// consumer: a create the broker answered says a leader is there to hear it.
 //
 // THE GAP IS DECIDED BY THE CREATE ITSELF. Asked to start at a sequence the
 // stream no longer holds, the broker starts the consumer at the stream's first
@@ -210,6 +210,10 @@ func (f *feed) begin(ctx context.Context, gen uint64) error {
 	if err != nil {
 		return err
 	}
+	// spent is the consumer that serves nobody once this returns, given up
+	// after mu, below, is let go.
+	spent := cons.CachedInfo().Name
+	defer func() { f.q.discard(f.stream, spent) }()
 	now, err := f.streamBorn(ctx)
 	if err != nil {
 		return err
@@ -229,8 +233,8 @@ func (f *feed) begin(ctx context.Context, gen uint64) error {
 		if atEnd, err = f.create(ctx, 0); err != nil {
 			return err
 		}
-		f.q.discarding(f.stream)(cons)
-		cons, born = atEnd, now
+		f.q.discard(f.stream, spent)
+		cons, born, spent = atEnd, now, atEnd.CachedInfo().Name
 		if now, err = f.streamBorn(ctx); err != nil {
 			return err
 		}
@@ -270,6 +274,7 @@ func (f *feed) begin(ctx context.Context, gen uint64) error {
 	if owed != "" {
 		f.gapPending = owed
 	}
+	spent = f.name
 	f.gen, f.live, f.name, f.delivered, f.resume, f.born = gen, true, name, 0, from, born
 	f.consume, f.consumed = cc, cc.Closed()
 	return nil
@@ -278,12 +283,13 @@ func (f *feed) begin(ctx context.Context, gen uint64) error {
 // create makes a consumer for the feed ([jsprovision.MakeOwn]), beginning at
 // stream sequence start (zero: the stream's end).
 func (f *feed) create(ctx context.Context, start uint64) (jetstream.Consumer, error) {
-	cons, err := jsprovision.MakeOwn(ctx, f.q.provisioning(), func(ctx context.Context) (jetstream.Consumer, error) {
+	cons, err := jsprovision.MakeOwn(ctx, f.q.provisioning(), func(ctx context.Context, id string) (jetstream.Consumer, error) {
 		f.q.noteConsumerProposal()
-		return f.q.js.CreateConsumer(ctx, f.stream, f.config("feed_"+nuid.Next(), start))
-	}, f.q.discarding(f.stream))
+		return f.q.js.CreateConsumer(ctx, f.stream, f.config(f.q.ownConsumer("feed", id), start))
+	}, func(id string, _ jetstream.Consumer) { f.q.discard(f.stream, f.q.ownConsumer("feed", id)) })
 	if err != nil {
-		return nil, fmt.Errorf("create a stream consumer on %s: %w", f.pattern, f.q.brokerFailed(ctx, err))
+		return nil, fmt.Errorf("create a stream consumer on %s: %w%s", f.pattern, f.q.brokerFailed(ctx, err),
+			jsprovision.ConsumerLimitCause(f.stream, err))
 	}
 	return cons, nil
 }
@@ -397,12 +403,12 @@ func (f *feed) loseLocked(gen uint64, err error, closed bool, why FeedRestart) {
 }
 
 // supervise replaces a lost consumer until the feed is unsubscribed or its
-// connection closes for good, then ends the last pull. A pull that ends with
+// connection closes for good, then ends the last one. A pull that ends with
 // nobody having stopped it is a loss too: the client stops pulling on a
 // consumer the broker deleted.
 func (f *feed) supervise() {
 	defer close(f.ended)
-	defer f.endPull()
+	defer f.end()
 	for {
 		f.mu.Lock()
 		gen, consumed := f.gen, f.consumed
@@ -423,16 +429,19 @@ func (f *feed) supervise() {
 	}
 }
 
-// endPull stops the current pull and waits for its last delivery.
-func (f *feed) endPull() {
+// end stops the current pull, waits for its last delivery and only then gives
+// up its consumer, which a pull still standing would report as lost; or a lost
+// one that nothing replaced.
+func (f *feed) end() {
 	f.mu.Lock()
-	cc := f.consume
+	cc, name := f.consume, f.name
 	f.consume, f.consumed = nil, nil
 	f.mu.Unlock()
 	if cc != nil {
 		cc.Stop()
 		<-cc.Closed()
 	}
+	f.q.discard(f.stream, name)
 }
 
 // replace begins a generation in place of one that stopped serving, asking at
@@ -501,7 +510,7 @@ func (f *feed) replace() bool {
 
 // unsubscribe ends the feed: no delivery or Gap is handed over after it, but
 // one already being handed over finishes. Takes no lock, so a handler may call
-// it; the supervisor stops the pull.
+// it; the supervisor stops the pull and gives up its consumer.
 func (f *feed) unsubscribe(context.Context) error {
 	f.stop.Do(func() {
 		f.stopped.Store(true)

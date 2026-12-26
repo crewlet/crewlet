@@ -368,7 +368,7 @@ func keptFor(t *testing.T, rig *coordRig, m *Manager, logbook *conversationLog, 
 	t.Helper()
 	launchBase(t, rig, m, logbook, turnID, base, nil)
 	run := settled(rig, turnID)
-	if !rig.coordinator.keepBox(t.Context(), run) {
+	if !keeps(t, rig.coordinator, run) {
 		t.Fatalf("%s's box was not kept", turnID)
 	}
 	finish(t, rig, turnID)
@@ -837,7 +837,7 @@ func TestAnOutageDeletesNoKeptBox(t *testing.T) {
 				rig.now = rig.now.Add(time.Minute)
 				second := askedBox(t, rig, m, logbook, "u2", "c1")
 				c.mgr().keptBytes = 1 // both boxes are past it
-				full := func() bool { return c.roomFor(t.Context(), c.mgr(), c.diskKeeperOf(Direct), 1) }
+				full := func() bool { return fits(t, c, c.mgr(), c.diskKeeperOf(Direct), 1) }
 				kept := func(when string) {
 					t.Helper()
 					for _, box := range []KeptBox{first, second} {
@@ -871,7 +871,7 @@ func TestAnOutageDeletesNoKeptBox(t *testing.T) {
 					t.Errorf("the seals waiting are %+v, want both boxes, of swe's, since %s", got, began)
 				}
 				c.mgr().keptBytes = 32 << 30
-				if c.roomFor(t.Context(), c.mgr(), c.diskKeeperOf(Direct), 0); c.SealsPutOff() != (SealsPutOff{}) {
+				if fits(t, c, c.mgr(), c.diskKeeperOf(Direct), 0); c.SealsPutOff() != (SealsPutOff{}) {
 					t.Errorf("within the budget again, the seals waiting are %+v, want none", c.SealsPutOff())
 				}
 				c.mgr().keptBytes = 1
@@ -1041,7 +1041,7 @@ func TestAKeptBudgetIsHeldByTheLastCountOfTheParkedBoxes(t *testing.T) {
 		c.pending = &refusingStore{inner: rig.pending, refuse: []string{"ListActive"}}
 		budget := first.Bytes + second.Bytes
 		c.mgr().keptBytes = 100 * budget
-		if c.roomFor(t.Context(), c.mgr(), c.diskKeeperOf(Direct), 1) {
+		if fits(t, c, c.mgr(), c.diskKeeperOf(Direct), 1) {
 			t.Error("one more box was kept, the parked ones not counted")
 		}
 		c.mgr().keptBytes = budget
