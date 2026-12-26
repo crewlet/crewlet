@@ -1308,7 +1308,6 @@ func (s *CoordStore) ReleaseClaim(ctx context.Context, turnID string, release Re
 		if release.Published {
 			run.Launch.Published = true
 		}
-		run.Launch.Spent = cmp.Or(release.Spent, run.Launch.Spent)
 		// EACH RUN OF FAILURES TIMED ON THE NODE RECORDING IT, restarted where
 		// another node timed it (rowclock.go).
 		if at := release.CollectFailedAt; !at.IsZero() {
@@ -2141,7 +2140,6 @@ func (s *CoordStore) CollectPasses(ctx context.Context, turnID string, c PassCol
 		}
 		run.Charge = run.Charge.raised(c.Charge)
 		run.Launch.Published = run.Launch.Published || c.Published
-		run.Launch.Spent = cmp.Or(c.Spent, run.Launch.Spent)
 		next := *p
 		next.Collector = nil
 		if ending == c.Ending && !p.Collected {
@@ -2301,18 +2299,30 @@ func (s *CoordStore) ExpirePause(ctx context.Context, turnID string) (bool, erro
 // a job and its host, not an ownership decision; what it licenses is the seat
 // holder's carrying on, under that holder's lease. The job, status and judged
 // node guard it.
+//
+// WHETHER ITS RESULT IS KEPT IS READ IN THE DECISION: a claim that keeps one changes
+// the row too, so a decision it came behind is made again, and the box's own host
+// ([Coordinator.KeepUnclaimed]) is who finds its jobs lost, or is gone. Not of a job
+// lost already: what was kept then is of the lost job.
 func (s *CoordStore) MarkLost(ctx context.Context, turnID, launch string, loss JobLoss) (bool, error) {
 	if launch == "" {
 		return false, nil
 	}
-	stands := false
+	var stands, kept bool
+	var unread error
 	_, won, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		stands, kept, unread = false, false, nil
 		if run.LaunchID != launch || run.Status != StatusRunning || run.LaunchNode != loss.Node {
 			return false
 		}
 		if run.Lost != nil && !run.Lost.boxWentSince(loss.Cause) {
 			stands = true
 			return false
+		}
+		if run.Lost == nil {
+			if _, kept, unread = s.Outcome(ctx, *run); kept || unread != nil {
+				return false
+			}
 		}
 		at := loss.At
 		if run.Lost != nil {
@@ -2326,8 +2336,14 @@ func (s *CoordStore) MarkLost(ctx context.Context, turnID, launch string, loss J
 		run.Lost = &recorded
 		return true
 	})
-	if err != nil {
+	if err == nil {
+		err = unread
+	}
+	switch {
+	case err != nil:
 		return false, fmt.Errorf("sandbox: record run %s's job as lost: %w", turnID, err)
+	case kept:
+		return false, fmt.Errorf("sandbox: run %s: %w", turnID, ErrOutcomeKept)
 	}
 	return won || stands, nil
 }
@@ -2914,10 +2930,13 @@ func (s *CoordStore) MarkRoomWait(ctx context.Context, turnID string, at time.Ti
 	return err
 }
 
-// MarkBoxPaused stamps the box as paused, with the instant the pause TTL runs
-// from.
-func (s *CoordStore) MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error {
+// MarkBoxPaused stamps the box as paused by the read of its job, with the instant
+// the pause TTL runs from. See the contract on [PendingStore].
+func (s *CoordStore) MarkBoxPaused(ctx context.Context, turnID, launch string, at time.Time) error {
 	_, _, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		if run.LaunchID != launch {
+			return false
+		}
 		if at.IsZero() {
 			at = s.clock()
 		}
@@ -3859,14 +3878,15 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 		count, anchor, release := run.Launch.counted(read.Count, read.CountAnchor, read.CountRelease)
 		estimate := run.Launch.nextRequested(read.Next)
 		refused := cmp.Or(run.Launch.FellBackRefusal, read.FellBackRefusal)
+		short := cmp.Or(run.Launch.ShortResume, read.ShortResume)
 		if next == run.Launch.HarnessEnd && measure.same(run.Launch.Context) &&
 			count.same(run.Launch.ResumedCount) && anchor == run.Launch.CountAnchor &&
 			release == run.Launch.CountRelease && estimate == run.Launch.NextRequest() &&
-			refused == run.Launch.FellBackRefusal {
+			refused == run.Launch.FellBackRefusal && short == run.Launch.ShortResume {
 			return false
 		}
 		run.Launch.HarnessEnd, run.Launch.Context, run.Launch.ResumedCount = next, measure, count
-		run.Launch.FellBackRefusal = refused
+		run.Launch.FellBackRefusal, run.Launch.ShortResume = refused, short
 		run.Launch.CountAnchor, run.Launch.CountRelease = anchor, release
 		run.Launch.setNextRequest(estimate)
 		return true
@@ -3894,7 +3914,6 @@ func (s *CoordStore) MarkResumeBegun(ctx context.Context, turnID, launch string,
 		run.RoundSteps = cmp.Or(begun.Steps, run.RoundSteps)
 		run.Charge = run.Charge.raised(begun.Charge)
 		run.Launch.Published = run.Launch.Published || begun.Published
-		run.Launch.Spent = cmp.Or(begun.Spent, run.Launch.Spent)
 		return true
 	})
 	return marked, err

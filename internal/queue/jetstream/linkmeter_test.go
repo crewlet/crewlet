@@ -16,6 +16,8 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
@@ -121,13 +123,6 @@ func (m *LinkMeter) written() uint64 {
 		n += c.written.Load()
 	}
 	return n
-}
-
-// openedSockets is how many sockets the link has opened.
-func (m *LinkMeter) openedSockets() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.opened
 }
 
 // heldSockets is how many sockets the meter holds open.
@@ -424,14 +419,14 @@ func TestALeafsDataLinkCrossesItsTunnel(t *testing.T) {
 	}
 	until(t, "the leaf's link to a member", func() bool { return on() >= 0 })
 	first := on()
-	opened := meter.openedSockets()
+	opened := meter.Opened()
 	if opened == 0 {
 		t.Fatalf("the leaf linked to member %d and its tunnel opened no socket to it", first)
 	}
 	members[first].stop()
 	other := 1 - first
 	until(t, "the leaf's link to the other member, through its tunnel", func() bool {
-		return holdsData(members[other]) && meter.openedSockets() > opened
+		return holdsData(members[other]) && meter.Opened() > opened
 	})
 }
 
@@ -454,7 +449,7 @@ const relinkLag = 700 * time.Millisecond
 func TestALeafLinksAgainAcrossALinkWhoseQueueIsDeep(t *testing.T) {
 	t.Parallel()
 	f := newMeterFleet(t, linktest.Lagging)
-	opened := f.meter.openedSockets()
+	opened := f.meter.Opened()
 	f.link.Lag(relinkLag)
 	f.link.Drop(server.DEFAULT_GLOBAL_ACCOUNT)
 
@@ -464,16 +459,81 @@ func TestALeafLinksAgainAcrossALinkWhoseQueueIsDeep(t *testing.T) {
 		// A REQUEST'S WAIT HOLDS ITS ROUND TRIP AND ONE MORE, so an answer
 		// that crosses is never lost to it.
 		_, err := f.up.Request("meter.member.echo", []byte("again"), 4*relinkLag)
-		if err == nil && f.meter.openedSockets() > opened {
+		if err == nil && f.meter.Opened() > opened {
 			return
 		}
 		select {
 		case <-bound.C:
 			t.Fatalf("the leaf never linked again across a link lagging %v each way: the last "+
 				"request said %v, and the tunnel opened %d sockets to the members (%d before the drop)",
-				relinkLag, err, f.meter.openedSockets(), opened)
+				relinkLag, err, f.meter.Opened(), opened)
 		default:
 		}
+	}
+}
+
+// A READ LOST WITH A LEAF'S LINK IS ASKED AGAIN ON THE LINK MADE ANEW.
+//
+// The leaf's own connection is to the server in its process and stays up as the
+// link drops, so the client's reconnects never count it. The member keeps the
+// first request and answers the next, the read's term is longer than the case, and
+// a link that stands counts no drop, or every large read would be asked twice.
+//
+// Mutation: count the client's reconnects alone, and the read waits its term out.
+func TestAReadLostWithALeafsLinkIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	f := newMeterFleet(t, func(t testing.TB, target string) *linktest.Link {
+		return linktest.Slow(t, target, 1<<30)
+	})
+	const subject = "meter.member.kept"
+	asked := make(chan *nats.Msg, 16)
+	if _, err := f.down.ChanSubscribe(subject, asked); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.down.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	conn := jsapi.Renewing(f.up)
+	stood := conn.Renewals()
+	until(t, "a request on it to reach the member", func() bool {
+		if _, err := f.up.Request(subject, nil, time.Second); errors.Is(err, nats.ErrNoResponders) {
+			return false
+		}
+		return len(asked) > 0
+	})
+	for len(asked) > 0 {
+		<-asked
+	}
+	if n := conn.Renewals(); n != stood {
+		t.Fatalf("a link that stands counts %d drops, want none", n-stood)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	read := make(chan error, 1)
+	go func() {
+		timing := jsprovision.Clustered(true).Timing().Arriving(10 * time.Minute).On(conn)
+		_, err := jsprovision.ReadWith(ctx, timing, func(ctx context.Context) (*nats.Msg, error) {
+			return f.up.RequestWithContext(ctx, subject, []byte("read"))
+		}, nil)
+		read <- err
+	}()
+	select {
+	case <-asked: // kept: its answer goes with the link
+	case <-ctx.Done():
+		t.Fatal("the read's first request never reached the member")
+	}
+	f.link.Drop(server.DEFAULT_GLOBAL_ACCOUNT)
+	select {
+	case again := <-asked:
+		if err := again.Respond([]byte("answered")); err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the link was made anew and the read never asked on it")
+	}
+	if err := <-read; err != nil {
+		t.Errorf("the read answered %v, want the member's answer on the link made anew", err)
 	}
 }
 

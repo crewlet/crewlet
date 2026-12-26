@@ -17,14 +17,14 @@ import (
 // event stream takes none, and then has nothing to lose by being cut.
 const stopSteps = 135 * time.Second
 
-// stopLimit is how long a stop may take from there where seats are leased for ttl: 150 s at the
+// StopLimit is how long a stop may take from there where seats are leased for ttl: 150 s at the
 // shipped TTL, WHICH IS WHAT A HOST IS TOLD TO ALLOW, so that the engine ends no stop that its
 // host would have let go on.
-func stopLimit(ttl time.Duration) time.Duration { return seat.StopAllowance(ttl) + stopSteps }
+func StopLimit(ttl time.Duration) time.Duration { return seat.StopAllowance(ttl) + stopSteps }
 
 // Closing says that the node has waited for all it waits for as it goes, and now closes what it
 // serves on and stops ([Engine.Stop], which says it where nothing else has). Until that is over
-// the process ends itself once it takes longer than [stopLimit]: a step that hangs would leave
+// the process ends itself once it takes longer than [StopLimit]: a step that hangs would leave
 // the node neither up nor down until somebody killed it.
 func (e *Engine) Closing(ctx context.Context) {
 	// The store as it is now: the teardown lets go of it as it closes it.
@@ -32,8 +32,11 @@ func (e *Engine) Closing(ctx context.Context) {
 	if e.backends != nil {
 		db = e.backends.Store
 	}
-	e.stopGuard.begin(ctx, stopLimit(e.LeaseTTL()), func() bool { return e.awaitsCopy.Load() || db.Copying() },
+	e.stopGuard.begin(ctx, StopLimit(e.LeaseTTL()), func() bool { return e.awaitsCopy.Load() || db.Copying() },
 		e.leaveWedged(issuereport.WedgedStop))
+	if e.closes != nil {
+		e.closes(e.stopGuard.watches)
+	}
 }
 
 // stopGuard watches one stop, from [Engine.Closing] until it is over.
@@ -56,6 +59,13 @@ func (g *stopGuard) begin(ctx context.Context, limit time.Duration, held func() 
 	g.watchdog.Watch("the node's stop", &stopPulse{held: held, last: time.Now()})
 	g.watchdog.OnWedge(wedged)
 	g.watchdog.Start(context.WithoutCancel(ctx))
+}
+
+// watches reports whether a stop is being watched.
+func (g *stopGuard) watches() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.watchdog != nil && !g.over
 }
 
 // end is the stop being over, and none is watched after it.

@@ -1359,6 +1359,10 @@ type Profile struct {
 	// declares to sign a run in is in it or in the lists above.
 	SignInRoutes []SignInRoute `yaml:"sign_in_routes,omitempty"`
 
+	// AddressFiles are the files of the harness's own settings that may name a
+	// provider's address ([AddressFile]).
+	AddressFiles []AddressFile `yaml:"address_files,omitempty"`
+
 	// ProviderNamedBy is what names the route a run's model is on, for a harness
 	// of many providers: [ProviderNamedByModel], or a variable. Empty where
 	// neither does.
@@ -2625,6 +2629,7 @@ func (p *Profile) validateHomePaths(add func(string, ...any)) {
 			}
 		}
 	}
+	p.addressFileFaults(add)
 	for _, name := range slices.Sorted(maps.Keys(p.IdentityKeys)) {
 		if byName[name] == "" {
 			add("identity_keys names %q, which is the file name of no credential_paths entry — "+

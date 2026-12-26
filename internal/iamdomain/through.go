@@ -50,6 +50,16 @@ func (t Through) Behind(later Through) bool {
 			statelog.IdentityOf(t.KeyedTo, later.KeyedTo, true) == statelog.StreamSame)
 }
 
+// Supersedes reports whether an answer from rows current through t may stand after
+// one from rows current through earlier: they hold everything those did, or are
+// another log's, made later in the same generation. Of two logs the later made is
+// the one the company writes; what the earlier one held went with it.
+func (t Through) Supersedes(earlier Through) bool {
+	return t.Covers(earlier) || t.Known() && earlier.Known() &&
+		t.At.Generation == earlier.At.Generation && t.KeyedTo.After(earlier.KeyedTo) &&
+		statelog.IdentityOf(earlier.KeyedTo, t.KeyedTo, true) != statelog.StreamSame
+}
+
 // ThroughOf is the rows a principal was composed from, as a position here.
 func ThroughOf(at iam.RowsAt) Through {
 	return Through{At: statelog.Unpack(Domain{}.Stream().Name, int64(at.Position)), KeyedTo: at.Log}

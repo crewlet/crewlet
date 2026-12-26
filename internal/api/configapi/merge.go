@@ -5,51 +5,21 @@ import (
 	"fmt"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/crewlet/crewlet/internal/mergepatch"
 )
 
-// JSON Merge Patch (RFC 7396) over the company document: 7396, not the 7386 it
-// obsoletes, whose mangled pseudo-code reads as an algorithm that stops after
-// the first member.
+// A JSON merge patch ([mergepatch]) over the company document.
 //
-// WHY A MERGE PATCH RATHER THAN A SMALLER PUT: `PUT /config` makes every edit
-// company-wide, and the per-entity routes narrow that only for the four
-// collections with identities. The turn engine, budgets, notification knobs,
-// integration blocks and the rest had no narrower form. One patch route covers
-// every section, because the shape sent IS the shape of the document, so
-// nothing is added here when a section is.
+// RATHER THAN A SMALLER PUT: the per-entity routes narrow `PUT /config`, which makes
+// every edit company-wide, only for the four addressable collections, and everything
+// else (`governance`, `providers`, a new section) had no write between "one entity" and
+// "everything". A merge patch reaches every section, its shape being the document's.
 //
-// `null` deletes (also RFC 7396): without it no section can be REMOVED.
-
-// mergePatch applies a patch to a target, both already decoded from JSON.
-//
-// A patch that is not an object REPLACES the target outright, which is what
-// makes the recursion terminate and what makes `"mission": "new"` work.
-//
-// ARRAYS REPLACE WHOLE, by the RFC, which cannot address a list element. That
-// is the edit the per-entity routes exist for, and a list syntax here would
-// give two answers to one question. Neither RFC 6902 nor a merge key replaces
-// them: a patch addresses by STRUCTURE, an entity by IDENTITY, which keeps
-// reaching a server after one above it is removed.
-func mergePatch(target, patch any) any {
-	object, ok := patch.(map[string]any)
-	if !ok {
-		return patch
-	}
-	into, ok := target.(map[string]any)
-	if !ok {
-		// The target is a scalar, a list, or absent. RFC 7396 says to
-		// treat it as an empty object and let the patch build one.
-		into = map[string]any{}
-	}
-	for key, value := range object {
-		if value == nil {
-			delete(into, key)
-			continue
-		}
-		into[key] = mergePatch(into[key], value)
-	}
-	return into
-}
+// A LIST IS REPLACED WHOLE: an edit of one entry is what the per-entity routes exist
+// for, and a list syntax here would give two answers to one question. A patch
+// addresses by STRUCTURE, an entity by IDENTITY, which keeps reaching a server after
+// one above it is removed.
 
 // applyMergePatch merges a patch document onto a stored config document.
 //
@@ -67,7 +37,7 @@ func applyMergePatch(document, patch []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	merged, err := json.Marshal(mergePatch(target, overlay))
+	merged, err := json.Marshal(mergepatch.Apply(target, overlay))
 	if err != nil {
 		return nil, fmt.Errorf("configapi: encode the patched document: %w", err)
 	}

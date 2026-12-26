@@ -182,6 +182,8 @@ type captureHooks struct {
 	promptCut func(at time.Time)
 	// limited is told each child's arguments and how long it is given.
 	limited func(args []string, limit time.Duration)
+	// starting is handed each child as it is about to start.
+	starting func(cmd *exec.Cmd)
 }
 
 // platformHooks is every seam answered by the platform.
@@ -221,6 +223,12 @@ func (h *captureHooks) after(at time.Time) <-chan time.Time {
 		return h.deadline(at)
 	}
 	return time.After(time.Until(at))
+}
+
+func (h *captureHooks) aboutToStart(cmd *exec.Cmd) {
+	if h != nil && h.starting != nil {
+		h.starting(cmd)
+	}
 }
 
 // capture is one stream of one child: the engine's read-write description of
@@ -648,6 +656,7 @@ func startChild(ctx context.Context, spec childSpec) (*childRun, error) {
 	// with the prompt unread, whose cut the end counts its grace from
 	// ([childRun.letGoBy]). It bounds no output: there is no copier for it.
 	cmd.WaitDelay = spec.grace
+	hooks.aboutToStart(cmd)
 	startErr := cmd.Start()
 	// THE ENGINE'S COPIES GO NOW: the child has its own, and the pin counts
 	// the description's holders, of which these are no longer any.

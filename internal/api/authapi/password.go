@@ -55,12 +55,6 @@ type passwordChanged struct {
 // session.
 const ownPasswordChanged = "changed their own password"
 
-// errPasswordMoved refuses a change whose person's password is no longer the
-// one this request verified, in the record's own snapshot: somebody changed or
-// reset it in between, which ended this session too.
-var errPasswordMoved = errors.New("authapi: the password this request " +
-	"verified is no longer the one held")
-
 // ChangePassword is `POST /auth/password`.
 func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	source := s.sourceOf(r)
@@ -204,24 +198,13 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// whose own snapshot reads what the first left — the verifier it
 	// verified is gone if the first landed.
 	opID := statelog.NewOpID(s.now(), "password-change")
-	changed, err := s.behalf(principal).SetPassword(r.Context(), iamdomain.PasswordSet{
-		PersonID: held.ID, CredentialID: fresh.ID, Verifier: fresh.Verifier,
-		Check: func(p iamdomain.Person, _ iamdomain.Counters) error {
-			// BY ITS ID, never its bytes: every password set is a new
-			// credential, while a re-hash or a rekey rewrites how the same
-			// password is stored.
-			for _, c := range p.Credentials {
-				if c.ID == current.ID && c.Method == iamdomain.MethodPassword &&
-					c.RevokedAt.IsZero() {
-					return nil
-				}
-			}
-			return errPasswordMoved
-		},
+	changed, err := s.behalf(principal).ChangeOwnPassword(r.Context(), iamdomain.OwnPassword{
+		PersonID: held.ID, Proved: current.ID,
+		CredentialID: fresh.ID, Verifier: fresh.Verifier,
 		OpID: opID, Reason: ownPasswordChanged,
 	})
 	switch {
-	case errors.Is(err, errPasswordMoved):
+	case errors.Is(err, iamdomain.ErrPasswordMoved):
 		s.clearSession(w)
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeStale,
 			map[string]string{"detail": "Your password was changed somewhere " +

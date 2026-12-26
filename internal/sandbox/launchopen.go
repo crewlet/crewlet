@@ -210,14 +210,11 @@ func (o *launchOpening) whilePreparing(ctx context.Context) (context.Context, fu
 
 // preparing says the runner is about to prepare the box: from here on no other job
 // continues in it ([launchOpening.unfit]). The box the claim's last job ran in is
-// recorded so FIRST ([RunRelaunch.Box]), after what that job's collection read is
-// kept beside the row, since the preparation clears it and this node may stop
-// meanwhile. Refused, nothing in the box was touched.
+// recorded so FIRST ([RunRelaunch.Box]), since the preparation clears it and this
+// node may stop meanwhile: what that job came to is kept beside the row
+// ([Coordinator.jobResult]). Refused, nothing in the box was touched.
 func (o *launchOpening) preparing(ctx context.Context) error {
 	if o.reserved && o.reused {
-		if err := o.c.keepOutcome(ctx, o.req.Turn.TurnID); err != nil {
-			return err
-		}
 		writeCtx, done := o.c.rowContext(ctx, openAskBudget)
 		defer done()
 		if err := o.c.pending.MarkRelaunchBox(writeCtx, o.req.Turn.TurnID, o.row.Reserved, o.box.ID(),
@@ -365,13 +362,6 @@ func (o *launchOpening) fail(ctx context.Context, cause error) {
 	}
 	writeCtx, done := detachedEnding(ctx)
 	defer done()
-	if o.priorGone {
-		if err := c.keepOutcome(writeCtx, req.Turn.TurnID); err != nil {
-			log.WarnContext(ctx, "sandbox_outcome_not_kept", "turn_id", req.Turn.TurnID, "error", err.Error(),
-				"detail", "the job's box was reclaimed and its result could not be kept; the round is carried on as "+
-					"one whose box was lost")
-		}
-	}
 	callCtx, callDone := c.endingCall(writeCtx)
 	defer callDone()
 	withdrew, err := c.pending.WithdrawLaunch(callCtx, req.Turn.TurnID, Withdrawal{Launch: o.row.Reserved,
@@ -510,37 +500,6 @@ func (c *Coordinator) killLaunched(ctx context.Context, m *Manager, req LaunchRe
 	}
 	c.boxGone(sandboxID)
 	return true
-}
-
-// noteOutcome keeps in this node's memory what the box of a claimed job was
-// read to hold, for as long as the turn it resumes may relaunch.
-func (c *Coordinator) noteOutcome(run PendingRun, result Result, ended bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.outcomes[run.TurnID] = outcomeOf(run.LaunchID, result, ended)
-}
-
-// forgetOutcome drops what [Coordinator.noteOutcome] kept for the turn.
-func (c *Coordinator) forgetOutcome(turnID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.outcomes, turnID)
-}
-
-// keepOutcome writes the collected job's result beside its row, its box gone
-// or about to be prepared for another job:
-// the retry reads it in the box's place ([Coordinator.collect]). A retry that
-// finds neither carries the round on as one whose box was lost.
-func (c *Coordinator) keepOutcome(ctx context.Context, turnID string) error {
-	c.mu.Lock()
-	kept, ok := c.outcomes[turnID]
-	c.mu.Unlock()
-	if !ok {
-		return nil
-	}
-	callCtx, done := c.endingCall(ctx)
-	defer done()
-	return c.pending.KeepOutcome(callCtx, PendingRun{TurnID: turnID, LaunchID: kept.Launch}, kept)
 }
 
 // keepOnlyStopOf drops the stop kept of the turn's last launch, which is not

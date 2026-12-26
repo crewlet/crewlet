@@ -1489,7 +1489,11 @@ An administrator removes a link with `DELETE /iam/people/{id}/issuer-link`, whic
 
 **An issuer's notice ends a sign-in still under way, too**, on whichever node it is: one at the issuer, one waiting for its code, an invitation being redeemed, and a step-up, password change or enrolment that would put a new session in the place of one the notice ends. A logout naming a `sid` ends what is under way under that session of the issuer's alone. One naming only the subject, and a disable, end what the person began before it; what they begin since goes through, though a sign-in begun right after the notice may be refused at first. A disable delivered again hours later doesn't end what the person began since. The person sees an ordinary refusal and signs in again. A server that can't learn whether a notice came opens nothing: the sign-in lands on `issuer_unavailable`, a password sign-in or a step-up of somebody linked to an issuer's account answers `503`, and the session they hold stays as it is. Only when that happens after the new session was already recorded is a step-up's old session closed as well, and the person signs in again. A session opened on a server that had no measure of the fleet's time says so (`undated`, [below](#the-session-cookie)): where a notice of the person's account is held, a step-up, password change or enrolment on it answers `403` telling them to sign in again, which works. Nobody without a link to an issuer's account is asked about.
 
-**Not served yet** (each follows in its own change, [tracked here](https://github.com/crewlet/crewlet/issues/2287)): the dashboard's screens for it (signing in through the issuer, joining an invitation through it, linking from the Account page, and the screens a return lands on), so these routes are reached directly for now; and password sign-in stays open to everybody who holds a password, so an issuer is an added way in, not yet the only one.
+**On the dashboard**, a company with an issuer has **Continue with single sign-on** under the sign-in's password form, and **Join with single sign-on** under an invitation's, which takes the login and name typed above it and no password. Nothing goes to the issuer without a press, so signing out stays signed out. Once signed in, the person is on the page they had opened. A return that didn't finish says why, in the dashboard's own words, and what to do next: on the sign-in, where a password still works, or on the invitation, which asks for the link to be opened again, since the way back carries the link's id and never its secret. A login or a seat somebody else took meanwhile is said by name, and where the engine can't say whether the person joined, the page claims neither: the link does. Where the company asks for the second factor after the issuer, the sign-in asks for the code alone. Confirming who you are on a session an issuer opened asks for a code and never a password (`GET /auth/session` says so in `opened_by_issuer`); somebody with no second factor is told there is nothing to confirm with, and to ask for a sign-in link. A company with no issuer sees none of this.
+
+**Linking and removing a link on the dashboard.** In a company with an issuer, **Account › Security** says whether single sign-on is linked and links it: the person confirms who they are, signs in at the issuer, and comes back to the page, which says whether it is linked or why not. On a session an issuer opened it offers neither a link nor a change to two-step verification, and says why. Nobody removes their own link there: an administrator removes one under **Settings › People** (**More › Remove single sign-on link**), told first that the person's sessions and tokens end and whether they hold a password to sign in with. That works, and is offered for everybody who holds a link, on a node with no issuer, too: a link stays until somebody removes it.
+
+**Not served yet** ([tracked here](https://github.com/crewlet/crewlet/issues/2287)): password sign-in stays open to everybody who holds a password, so an issuer is an added way in, not yet the only one.
 
 ### An invitation is handed to the issuer signed
 
@@ -1765,10 +1769,19 @@ to. The first verdict that finds the copy sound again ends it.
 - **An answer older than this node's own rows is not used**, nor one from
   another history of the identity log, so a revocation this node has honoured
   once holds whichever node answers.
-- **Where no other node answers, this node's own rows are read** and the tables
-  refuse what they cannot vouch for, so one record a node cannot read does not
-  sign everybody out of a company with one data node. A row missing from that
-  copy is `503`, never "not signed in".
+- **Where no other node answers, this node's own rows are read**, which may be
+  older than the last answer another node gave, and the tables refuse what they
+  cannot vouch for, so one record a node cannot read does not sign everybody out
+  of a company with one data node. A row missing from that copy is `503`, never
+  "not signed in".
+- **A turn is held to the apps of whoever it is worked for the same way**, a
+  person, a token or a service account. Where neither another node nor this copy
+  can answer for them, the agent is told to try again: they are never read as
+  using no app.
+  A seat nobody holds is no exception: while the only data node holds a change to
+  somebody it can't read, that change may be the one that gives the seat its
+  holder, so a turn worked for such a seat is told to try again too, until the
+  node can read it.
 - **It costs one round trip to that node on each request**, and nothing while
   the copy is in service. A node that has gone silent costs the request three
   seconds and is asked last for the next thirty; after six with no answer from
@@ -1809,6 +1822,16 @@ to. The first verdict that finds the copy sound again ends it.
   sign-in is `503`, "This server can't sign
   anyone in right now", the same for every login and counted as no failed
   attempt.
+- **Signing in with single sign-on goes the same way.** The issuer returns the
+  browser to this node, which reads and verifies the ID token itself, then asks
+  another node whose account it is, by the blind the link is stored under. The
+  company's second factor is asked for as anywhere else, and the code is looked up
+  on rows no older than the ones the sign-in began on, whichever node it reaches.
+  The answer says whether the person holds `admin`, which that policy may ask, and
+  carries no other permission and no password. A node that can't prove an account is
+  nobody's doesn't say so: with no node that can answer, the sign-in page says single
+  sign-on isn't available right now, never that you are no member. This node's own
+  settings decide whether there is an issuer at all.
 - **A sign-in through another node takes 15 seconds at most.** This node looks up
   sixteen at a time and answers the rest that same `503`, so tries at the
   sign-in page leave room for the checks of everybody signed in. Confirming who
@@ -1835,8 +1858,43 @@ to. The first verdict that finds the copy sound again ends it.
   without `data` holds no copy and reads them from a data node, also from one
   whose rows are older when no other answers.
 
-Single sign-on, confirming who you are after it included, invitations, password
-links and changing people still need this node's own copy.
+- **Taking somebody's access away is written by another data node too**: signing
+  out one person or everybody, suspending or removing a person, revoking a
+  machine token or a password, removing a single sign-on link, withdrawing an
+  invitation. That node decides on its own rows whether you may, in the
+  transaction it writes the record from, by the permission and the recent
+  confirmation the change always needs. What it ended closes on this node at once
+  and stays ended here.
+- **A refusal is that node's, with its reason**, once no other node makes the
+  change. Where its rows are newer than those you were let in on, the answer is
+  `503` with the operation's id, and the same request sent again is decided on
+  rows as new.
+- **Giving somebody access goes the same way**: inviting, adding a person,
+  reactivating somebody, changing what they may do, and resetting their two-step
+  verification. This node seals a name and an email address and derives the link
+  itself, so neither they nor what opens the link reach the other node. That node
+  decides whether you may give it, and whether the address, the login or the seat
+  is free.
+- **Asked again after a lost answer**, an invitation or a new person comes back
+  with the same link, as long as it still opens. Beside an answer nobody can
+  confirm there is no link.
+- **Somebody reactivated is served here again** from that change on. What they were
+  signed in with before stays ended.
+- **A permission taken away through another node holds on this server's own rows
+  too**, for sessions, tokens and what agents do for that person.
+- **This node never makes such a change on its own copy.** With no other node to
+  make it, it is `503` and nothing is changed; one whose answer was lost is
+  `503` with `outcome: unknown`, and is sent again under its operation's id.
+- **What still needs this node's own copy** is a person's name, login and seat, a
+  stage other than suspended and active, a password link for somebody, a service
+  account and its tokens, revoking an authenticator app or recovery codes, and any
+  change the Dashboard Assistant makes to people. An edit with one of them in it is
+  refused whole, before its first record. The answer says to sign in to another
+  server or to try again later.
+
+Confirming who you are after single sign-on, linking your account to it, redeeming
+invitations and password links, and changing how you sign in yourself still need
+this node's own copy.
 
 ### The three credential shapes meet at one frame
 
@@ -2595,14 +2653,20 @@ node out at once.
 
 **Every data node runs this domain, whatever its other roles; a node without
 `data` runs none.** A data node applies every state log, the identity directory
-included, from boot, company or none, so it answers sign-ins, sessions and tokens
-from its own rows while they are in service, which is why the `ingress` role requires `data`. A seats node
-without data holds no copy and runs no applier, but still routes inbound
-deliveries by who holds each human seat. So it asks a data node, through the
-[estate router](scaling.md#how-a-request-reaches-the-estate), for a login's
-binding row and for who holds each seat, floored on the identity log so an answer
-is never older than a reading it already had. The request and reply are signed
-under the fleet keyring in a key domain of their own
+included, from boot, company or none, so it answers sign-ins, sessions and
+tokens from its own rows while they are in service, which is why the `ingress`
+role requires `data`. A seats node without data holds no copy and runs no
+applier, but still routes inbound deliveries by who holds each human seat. So it
+asks a data node, through the [estate
+router](scaling.md#how-a-request-reaches-the-estate), for a login's binding row,
+for the apps a service account uses and for who holds each seat, floored on the
+identity log so an answer is never from before a change it made itself, nor
+older than one it already had, whichever node gives it: what one answer said was
+suspended or revoked stays so. A broker restored from an older copy can lose the
+end of the log, and no node reaches what was answered from it. The node asked
+then says where the log ends, and answers go on from there
+(`estate_seen_past_log_end`). The request and reply are signed under the fleet
+keyring in a key domain of their own
 ([ADR-0031](../../adr/0031-every-state-log-record-is-signed.md)); the chart and
 that node's own Tier A tokens are applied on the asking side. Its party registry
 rereads the directory every thirty seconds, and until its first read it
@@ -2625,8 +2689,9 @@ sign-in frequency, not your volume.
 
 Sessions size it. People, credentials and invitations are hundreds of records a
 year; a session writes one record when it opens and one when it closes. Read
-barriers add nothing: no read of the identity estate is `linearizable`, so none
-appends one, and the log's census is zero (see [Retention § The storage
+barriers add next to nothing: no read of the identity estate is `linearizable`,
+so none appends one. A data node that lags the log checks where it ends, once a
+minute at most, some 400 KiB a day (see [Retention § The storage
 forecast](../guides/retention.md#the-storage-forecast)). Unset, it is a flat
 **512 MiB**: about eighteen months of a *completely blocked* trim at a
 pessimistic rate for a few hundred people, and about five years at a realistic

@@ -822,7 +822,8 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 		}
 		// WHAT THE EXTENSION IMPORTS, for every run: an import that names no
 		// file has Copilot load no extension at all.
-		for name, source := range map[string][]byte{"copilot_hold.mjs": copilotHoldScript, holdClientFile: holdClient} {
+		for name, source := range map[string][]byte{"copilot_hold.mjs": copilotHoldScript, holdClientFile: holdClient,
+			copilotServersFile: copilotServersScript} {
 			if err := box.WriteFile(ctx, paths.CopilotExtension()+"/"+name, source); err != nil {
 				return "", fmt.Errorf("executor: writing what the Copilot run's extension imports: %w", err)
 			}
@@ -839,6 +840,10 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 			settings.Kept = paths.CopilotRepo() + "/kept"
 			settings.Sessions = paths.CopilotHome() + "/" + copilotSessionState
 			settings.Armed = paths.CopilotArmed()
+			if req.RepoConfig != nil {
+				settings.Servers = &copilotServersHeld{File: paths.CopilotConfig(), Mark: paths.CopilotRepo() + "/trusted",
+					Launch: paths.CopilotCheckoutLaunch()}
+			}
 			if len(req.GitHubMirrors) > 0 {
 				settings.Mapping = copilotMapWatchOf(paths)
 			}

@@ -100,6 +100,22 @@ func (r *writeRig) stopped(prepare func(*sql.Tx) error) *stoppedNode {
 	return node
 }
 
+// retainUnread files a record about person that this node could not decode.
+func retainUnread(ctx context.Context, tx *sql.Tx, person string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_log_deferred
+		(position, subject, subject_kind, subject_id, payload, stored_at)
+		VALUES (1, 'crewlet.iam.person.x', 'person', ?, x'00', 0)`, person); err != nil {
+		return err
+	}
+	for _, path := range iamdomain.PeopleScope(person).Resolve(iamdomain.PersonSubject(person)).Paths {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO iam_log_deferred_scope
+			(position, path) VALUES (1, ?)`, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // A SESSION A NODE'S OWN COPY CAN'T END IS ENDED BY A DATA NODE'S, in each of
 // the four states such a copy is in: the session was opened after it stopped,
 // it holds a record it can't read about the person, the node was evicted, or
@@ -121,20 +137,7 @@ func TestASessionAStoppedCopyCannotEndIsEndedByADataNode(t *testing.T) {
 	}{
 		"opened after it stopped": {opened: true, want: statelog.ReasonBehind},
 		"a record it can't read": {want: statelog.ReasonDeferred,
-			prepare: func(ctx context.Context, tx *sql.Tx, person string) error {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO iam_log_deferred
-					(position, subject, subject_kind, subject_id, payload, stored_at)
-					VALUES (1, 'crewlet.iam.person.x', 'person', ?, x'00', 0)`, person); err != nil {
-					return err
-				}
-				for _, path := range iamdomain.PeopleScope(person).Resolve(iamdomain.PersonSubject(person)).Paths {
-					if _, err := tx.ExecContext(ctx, `INSERT INTO iam_log_deferred_scope
-						(position, path) VALUES (1, ?)`, path); err != nil {
-						return err
-					}
-				}
-				return nil
-			}},
+			prepare: retainUnread},
 		"evicted":             {evicted: true, want: statelog.ReasonEvicted},
 		"the log built again": {rebuilt: true, want: statelog.ReasonWrongStream},
 	} {

@@ -15,11 +15,12 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// WHICH IDENTITY ROWS A REQUEST'S CALLER IS CHECKED AGAINST: this node's own,
-// or a data node's through the estate's router where this node holds none, or
-// where its own copy is OUT OF SERVICE (ADR-0079). Without the second case a
-// node whose identity copy is out refused every signed-in request while its
-// peers held sound rows. FACTS cross and the verdict is formed here, by the
+// WHICH IDENTITY ROWS A REQUEST'S CALLER IS CHECKED AGAINST, and the credential
+// a turn is worked for ([turnRequesters.Credential]): this node's own, or a data
+// node's through the estate's router where this node holds none, or where its
+// own copy is OUT OF SERVICE (ADR-0079). Without the second case a node whose
+// identity copy is out refused every signed-in request while its peers held
+// sound rows. FACTS cross and the verdict is formed here, by the
 // tables a node's own rows are read through.
 
 // ownCallerRows is this node's own identity reader as [callerRows] reads it.
@@ -29,6 +30,8 @@ type ownCallerRows interface {
 	MachineToken(ctx context.Context, id string) (credential.TokenRow, error)
 	SessionStanding(ctx context.Context, lineage string, end uint64) (iamdomain.HeldSession, error)
 	SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error)
+	SignInByIssuer(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error)
+	Requester(ctx context.Context, seat string) (iamdomain.Requester, bool, error)
 	AwaitApplied(ctx context.Context, position uint64) error
 	Through() iamdomain.Through
 }
@@ -96,7 +99,32 @@ func (e *Engine) identityOut(ctx context.Context) bool {
 var errPositionUnknown = errors.New("this node can't tell which position of the " +
 	"identity log its own copy reached, so no other node's rows are known to be as new")
 
-// throughPeer asks a data node for one caller's facts.
+// errOtherHistory is a floor that rows here and the rows it was read on don't share:
+// two histories of the identity log, which nothing orders.
+var errOtherHistory = errors.New("this node's rows and the ones this sign-in began on " +
+	"are from two histories of the identity log")
+
+// notBefore is what a data node's rows must hold to answer in place of these: what
+// this node's copy reached, and from, what the asker was answered on before, zero
+// for nothing.
+func (r callerRows) notBefore(from iamdomain.Through) (iamdomain.Through, error) {
+	if r.own == nil {
+		return from, nil
+	}
+	reached := r.own.Through()
+	switch {
+	case !reached.Known():
+		return iamdomain.Through{}, errPositionUnknown
+	case !from.Known() || reached.Covers(from):
+		return reached, nil
+	case from.Covers(reached):
+		return from, nil
+	}
+	return iamdomain.Through{}, errOtherHistory
+}
+
+// throughPeer asks a data node for one caller's facts, on rows that hold from too
+// ([callerRows.notBefore]).
 //
 // NEVER OLDER THAN THE ROWS HERE: the position this node's copy reached goes
 // with the question, and a node whose rows are not known to cover it, on
@@ -107,15 +135,13 @@ var errPositionUnknown = errors.New("this node can't tell which position of the 
 //
 // BOUNDED BY [peerCheckBudget], never by [requestReadBudget], which would end a
 // failover at the first silent node.
-func throughPeer[T any](ctx context.Context, rows callerRows,
+func throughPeer[T any](ctx context.Context, rows callerRows, from iamdomain.Through,
 	ask func(context.Context, estate.Callers) (T, error)) (T, error) {
 
-	var notBefore iamdomain.Through
-	if rows.own != nil {
-		if notBefore = rows.own.Through(); !notBefore.Known() {
-			var none T
-			return none, errPositionUnknown
-		}
+	notBefore, err := rows.notBefore(from)
+	if err != nil {
+		var none T
+		return none, err
 	}
 	bounded, cancel := context.WithTimeout(ctx, peerCheckBudget)
 	defer cancel()
@@ -162,7 +188,7 @@ func orOwn[T any](ctx context.Context, rows callerRows, key any, what string,
 		})
 	}
 	var none T
-	answer, err := throughPeer(ctx, rows, ask)
+	answer, err := throughPeer(ctx, rows, iamdomain.Through{}, ask)
 	if err == nil {
 		return answer, nil
 	}
@@ -184,7 +210,9 @@ type (
 		lineage string
 		end     uint64
 	}
-	loginKey string
+	loginKey   string
+	accountKey string
+	seatKey    string
 )
 
 // errAbsentWhileOut is a row a copy out of service does not hold, which says
@@ -269,7 +297,7 @@ func (r callerRows) machineToken(ctx context.Context, presented credential.Token
 				return credential.TokenRow{}, errAbsentWhileOut
 			}
 			if err == nil {
-				over.token(&row)
+				over.token(presented.ID, &row)
 			}
 			return row, err
 		})
@@ -282,8 +310,15 @@ type vouchedBinding struct {
 	vouch iamdomain.Vouch
 }
 
+// sightingOf is a binding as the directory's own row states it, with the
+// credentials and grants a binding does not carry left empty.
+func sightingOf(bound estate.Binding) iamdomain.Sighting {
+	return iamdomain.Sighting{ID: bound.ID, Kind: bound.Kind, Stage: bound.Stage,
+		Login: bound.Login, Seat: bound.Seat}
+}
+
 // PersonByLoginVouched is the row a login binds, narrowed to the binding where a
-// data node answered ([routedIdentity]). A login no row binds is served from a
+// data node answered ([estate.Binding]). A login no row binds is served from a
 // copy out of service too: unbound is the narrower answer, and the one a
 // break-glass token needs on the node it came to fix ([boundRowOf]).
 func (r callerRows) PersonByLoginVouched(ctx context.Context, login string) (
@@ -302,16 +337,101 @@ func (r callerRows) PersonByLoginVouched(ctx context.Context, login string) (
 			row := sightingOf(binding)
 			return vouchedBinding{row: row, vouch: vouch}, err
 		},
-		func(ctx context.Context, _ bool) (vouchedBinding, error) {
+		func(ctx context.Context, out bool) (vouchedBinding, error) {
 			bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
 			defer cancel()
+			over := r.over.before(r.own, out)
 			row, vouch, err := r.own.PersonByLoginVouched(bounded, login)
-			return vouchedBinding{row: row, vouch: vouch}, err
+			return vouchedBinding{row: over.binding(row), vouch: vouch}, err
 		})
 	return bound.row, bound.vouch, err
 }
 
-var _ bindingDirectory = callerRows{}
+var _ credentialDirectory = callerRows{}
+
+// vouchedAccount is the service account a login names, and how far whoever
+// answered can vouch for it.
+type vouchedAccount struct {
+	account iamdomain.ServiceAccount
+	vouch   iamdomain.Vouch
+}
+
+// serviceAccount is the service account a login names, with the apps it uses.
+// Apart from the binding above, whose answer from a data node carries none
+// ([estate.Binding]): read off that, every account would use no app.
+func (r callerRows) serviceAccount(ctx context.Context, login string) (
+	iamdomain.ServiceAccount, iamdomain.Vouch, error) {
+
+	held, err := orOwn(ctx, r, accountKey(login), "the service account "+login,
+		func(a vouchedAccount) time.Duration { return a.vouch.Lag },
+		func(ctx context.Context, peer estate.Callers) (vouchedAccount, error) {
+			account, vouch, err := peer.ServiceAccount(ctx, login)
+			return vouchedAccount{account: account, vouch: vouch}, err
+		},
+		func(ctx context.Context, out bool) (vouchedAccount, error) {
+			bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
+			defer cancel()
+			over := r.over.before(r.own, out)
+			row, vouch, err := r.own.PersonByLoginVouched(bounded, login)
+			switch {
+			case err != nil:
+				return vouchedAccount{}, err
+			case out && row.ID == "":
+				return vouchedAccount{}, errAbsentWhileOut
+			}
+			return vouchedAccount{account: iamdomain.ServiceAccountOf(over.binding(row)), vouch: vouch}, nil
+		})
+	return held.account, held.vouch, err
+}
+
+// heldSeat is who holds one seat, with their grants, and whether anybody does.
+type heldSeat struct {
+	requester iamdomain.Requester
+	held      bool
+}
+
+// requester is who holds seat, with the grants a turn worked for them is held to.
+//
+// THROUGH THE ROUTER WHILE THIS NODE'S COPY IS IN SERVICE TOO, unlike the rest
+// here: it reads that copy first, once it holds what this node wrote through
+// another, and asks the next node where it can't vouch. So no answer of the
+// router's is from before an end this node made elsewhere, and only the rows
+// read here with no node answering are corrected by what was ended.
+func (r callerRows) requester(ctx context.Context, router *estate.Router, seat string) (
+	iamdomain.Requester, bool, error) {
+
+	if r.peers == nil {
+		reached := r.own.Through()
+		if !reached.Known() {
+			reached = iamdomain.Through{}
+		}
+		return router.Callers(reached).Requester(ctx, seat)
+	}
+	found, err := orOwn(ctx, r, seatKey(seat), "who holds seat "+seat,
+		func(h heldSeat) time.Duration { return h.requester.Vouch.Lag },
+		func(ctx context.Context, peer estate.Callers) (heldSeat, error) {
+			requester, held, err := peer.Requester(ctx, seat)
+			return heldSeat{requester: requester, held: held}, err
+		},
+		func(ctx context.Context, _ bool) (heldSeat, error) {
+			bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
+			defer cancel()
+			over := r.over.before(r.own, true)
+			requester, held, err := r.own.Requester(bounded, seat)
+			switch {
+			case err != nil:
+				return heldSeat{}, err
+			case !held:
+				return heldSeat{}, errAbsentWhileOut
+			}
+			if err = vouchedFor(requester.Vouch, "seat "+seat); err != nil {
+				return heldSeat{}, err
+			}
+			over.requester(&requester)
+			return heldSeat{requester: requester, held: true}, nil
+		})
+	return found.requester, found.held, err
+}
 
 // awaitApplied waits until the rows a session is checked against hold the
 // position its bearer states. Where a data node answers for this one it raises

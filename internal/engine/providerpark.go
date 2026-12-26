@@ -67,8 +67,8 @@ import (
 // collection, not at the turn gate before its claim.
 
 // A parked seat starts no turn by any road: the turn gate refuses every resume
-// on it until release ([Engine.providerParkRefusal]); a completion refused
-// before its claim is one already collected ([Engine.seatCannotRun]).
+// on it until release ([Engine.providerParkRefusal]), a completion's before its
+// claim ([Engine.seatCannotRun]).
 // Released by a new set of models: an apply installing another registry
 // releases the parks ([Engine.reconcileProviderParks]); the redelivery asks the
 // new entries and re-parks at the cost of one delivery and no process, since

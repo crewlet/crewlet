@@ -23,6 +23,35 @@ type jobRead struct {
 	waiter chan struct{}
 }
 
+// beginLocked begins a read of launch's box and returns what ends it, or the read of it that is under
+// way. Under mu.
+func (r *jobReads) beginLocked(launch string) (end func(), before *jobRead) {
+	if before = r.reading[launch]; before != nil {
+		return nil, before
+	}
+	if r.reading == nil {
+		r.reading = map[string]*jobRead{}
+	}
+	mine := &jobRead{over: make(chan struct{})}
+	r.reading[launch] = mine
+	return sync.OnceFunc(func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		delete(r.reading, launch)
+		close(mine.over)
+	}), nil
+}
+
+// readUnlessRead is [Coordinator.readAlone] for a read nobody waits for: false, with nothing begun,
+// where another read of the job's box is under way on this node.
+func (c *Coordinator) readUnlessRead(run PendingRun) (end func(), begun bool) {
+	r := &c.jobReads
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	end, before := r.beginLocked(run.LaunchID)
+	return end, before == nil
+}
+
 // errReadReplaced is a read that waited for the one before it until a newer read
 // of the same job came: its asker asks again, or has gone.
 var errReadReplaced = fmt.Errorf("%w: a newer read of the same job took its place", errReadUnstarted)
@@ -40,20 +69,10 @@ func (c *Coordinator) readAlone(ctx context.Context, run PendingRun) (func(), er
 	r := &c.jobReads
 	for waited := false; ; waited = true {
 		r.mu.Lock()
-		before := r.reading[run.LaunchID]
+		end, before := r.beginLocked(run.LaunchID)
 		if before == nil {
-			if r.reading == nil {
-				r.reading = map[string]*jobRead{}
-			}
-			mine := &jobRead{over: make(chan struct{})}
-			r.reading[run.LaunchID] = mine
 			r.mu.Unlock()
-			return sync.OnceFunc(func() {
-				r.mu.Lock()
-				defer r.mu.Unlock()
-				delete(r.reading, run.LaunchID)
-				close(mine.over)
-			}), nil
+			return end, nil
 		}
 		if before.waiter != nil {
 			close(before.waiter)

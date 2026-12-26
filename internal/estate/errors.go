@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts/mediatype"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
@@ -198,16 +199,18 @@ var sentinels = []sentinel{
 	{"statelog.ErrWrongStream", statelog.ErrWrongStream},
 
 	// The identity directory's, read through a data node ([opIdentityBinding],
-	// [opSeatHolders], [opRequester]), and the identity vocabulary's and the
-	// session's, in which a person verb's questions are answered
-	// ([iam.Holders], [session.ResolveSeat]).
+	// [opSeatHolders], [opRequester], [opServiceAccount]), and the identity
+	// vocabulary's and the session's, in which a person verb's questions are
+	// answered ([iam.Holders], [session.ResolveSeat]).
 	{"iamdomain.ErrAssistRefused", iamdomain.ErrAssistRefused},
 	{"iamdomain.ErrClaimed", iamdomain.ErrClaimed},
 	{"iamdomain.ErrCollapsed", iamdomain.ErrCollapsed},
+	{"iamdomain.ErrFactorHeld", iamdomain.ErrFactorHeld},
 	{"iamdomain.ErrFactorSpent", iamdomain.ErrFactorSpent},
 	{"iamdomain.ErrInvalid", iamdomain.ErrInvalid},
 	{"iamdomain.ErrInvalidLogin", iamdomain.ErrInvalidLogin},
 	{"iamdomain.ErrInvalidToken", iamdomain.ErrInvalidToken},
+	{"iamdomain.ErrNoAuthenticator", iamdomain.ErrNoAuthenticator},
 	{"iamdomain.ErrNoBlindKey", iamdomain.ErrNoBlindKey},
 	{"iamdomain.ErrNoCompany", iamdomain.ErrNoCompany},
 	{"iamdomain.ErrNoInvitation", iamdomain.ErrNoInvitation},
@@ -218,6 +221,8 @@ var sentinels = []sentinel{
 	{"iamdomain.ErrNotFound", iamdomain.ErrNotFound},
 	{"iamdomain.ErrNotLinked", iamdomain.ErrNotLinked},
 	{"iamdomain.ErrOperationReused", iamdomain.ErrOperationReused},
+	{"iamdomain.ErrOwnCopyNeeded", iamdomain.ErrOwnCopyNeeded},
+	{"iamdomain.ErrPasswordMoved", iamdomain.ErrPasswordMoved},
 	{"iamdomain.ErrPeopleLimit", iamdomain.ErrPeopleLimit},
 	{"iamdomain.ErrProofNeeded", iamdomain.ErrProofNeeded},
 	{"iamdomain.ErrProofOver", iamdomain.ErrProofOver},
@@ -415,6 +420,8 @@ var typedKinds = []typedKind{
 	{"iamdomain.InvitationRedeemed", reflect.TypeFor[*iamdomain.InvitationRedeemed]()},
 	{"iamdomain.NotReadBack", reflect.TypeFor[*iamdomain.NotReadBack]()},
 	{"iamdomain.Refusal", reflect.TypeFor[*iamdomain.Refusal]()},
+
+	{"authz.Refused", reflect.TypeFor[*authz.Refused]()},
 
 	{"iam.LookRefused", reflect.TypeFor[*iam.LookRefused]()},
 

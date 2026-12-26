@@ -348,6 +348,7 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   "routes/signin/Invite.tsx": "signed out: accepting an invitation",
   "routes/signin/NewPassword.tsx": "signed out: a password reset",
   "routes/signin/SecondFactor.tsx": "signed out: a sign-in's second factor",
+  "routes/signin/SingleSignOn.tsx": "signed out: the code asked for after the issuer",
 };
 
 /** What one module's tree says: whether it edits, and whether it declares a draft. */

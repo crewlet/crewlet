@@ -196,6 +196,7 @@
 | `engineparent` | `crewlet run`: the small process that starts the node's engine, stays beside it, starts it again when it asked for that or failed, with a caretaker standing in while it is down, and ends as it ended; and the engine's side of their two pipes |
 | `childpipe` | Hands a child process ends of pipes at descriptors past its standard three, named by what they are, and has the child find them and keep them from what it starts |
 | `nodestart` | What one start of a node leaves for the next, in files beside its store (the mode asked for, its engine id, that it has ever started), and the lock of the one process that keeps the node |
+| `settingsfile` | A node's settings file on its machine: its text as the process read it, whether another file can take its place, and which other nodes go by it |
 | `mcpreview` | Decides from the fleet's MCP listings and the accepted tool definitions which tools a server changed since their levels were decided and which ask a person first (ADR-0078); one pure reading shared by every caller |
 | `toolsession` | One phase's tools served to one harness run over MCP, on a unix socket per run: the engine's end of `crewlet mcp-relay`. Transport only; the tool loop decides every call. |
 | `toolsession/toolsessiontest` | The one contract suite every `toolsession.Dispatcher` (the tool loop's, the bridge's) runs, through a real MCP session, so the gates both hold are written once |
@@ -278,6 +279,8 @@
 | `jsonwhole` | The one rule a message that makes its reader act is read by: whole, or refused naming the first member its build does not declare, by its JSON pointer. A leaf over the standard library. |
 | `httprelay` | Carries one HTTP exchange from the node that received it to the process holding what answers it, over the broker's ephemeral request and reply, as signed, acknowledged frames. |
 | `plainjson` | JSON written for a reader who reads it as text: `Marshal` leaves `<`, `>` and `&` unescaped and ends where its value does, and `Unreadable` says a caller's undecodable JSON in field terms. A leaf over the standard library. |
+| `mergepatch` | Applies a JSON merge patch (RFC 7396) to a decoded document, and the one form in which two equal decoded values are equal in Go. A leaf over the standard library. |
+| `yamledit` | Changes a YAML document in its own text by a JSON merge patch, every other byte left as it was written, or says why a person has to. |
 | `jsonscan` | Reads one JSON text a token at a time from an `io.Reader`, never holding a string, name or number whole, so session readers handle lines of any size. |
 | `kept` | What a record keeps of a payload too large to keep whole: `Len` weighs a value as the encoder escapes it, and `Record.Text` and `Record.Args` leave out the rest so that it reads as left out. |
 | `toolname` | Declares once the engine's own tool names that a package must spell but cannot import from the tool's owner; a leaf, with a suite walking the module's string literals for copies. |

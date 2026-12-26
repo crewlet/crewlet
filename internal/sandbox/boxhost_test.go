@@ -145,7 +145,7 @@ func (r *coordRig) hostOn(t *testing.T, node string, store PendingStore) *Coordi
 	host, err := NewCoordinator(CoordinatorOptions{
 		Fleet:   fleetOf(nil),
 		Answers: rigAnswers(), Queue: r.queue, Pending: store, Manager: r.manager, Pushes: r.pushes,
-		Resume: &resumeSpy{}, Audience: &audienceSpy{}, Node: node,
+		Resume: &resumeSpy{}, Account: r.accountant, Audience: &audienceSpy{}, Node: node,
 	})
 	if err != nil {
 		t.Fatalf("NewCoordinator: %v", err)

@@ -1195,13 +1195,13 @@ type SandboxRuns interface {
 	// decide is handed the record and answers the change ([SandboxRunChange],
 	// zero value none). A write another writer beat is decided again on the
 	// record as it now stands, within the attempts every fleet race gets
-	// (internal/coord/kv casline.go), so decide may run more than once, must
-	// decide from that record alone and holds nothing of the store's. No
-	// record: decide is not called, the answer (Record{}, false, nil). decide's
-	// error returns as it is; a last attempt lost is [ErrUnavailable]. A Put
-	// answers the record as written, a Delete the one removed. A Delete removes
-	// the record first, then its parts, never a part of a relaunched turn's new
-	// record; a part left behind is the sweep's.
+	// (internal/coord/kv casline.go), so decide may run more than once, holds
+	// nothing of the store's, and decides from that record alone, or from a part
+	// written only between two changes of it. No record: decide is not called, the
+	// answer (Record{}, false, nil). decide's error returns as it is; a last attempt
+	// lost is [ErrUnavailable]. A Put answers the record as written, a Delete the one
+	// removed: first the record, then its parts, never a part of a relaunched turn's
+	// new record; a part left behind is the sweep's.
 	MutateSandboxRun(ctx context.Context, turnID string,
 		decide func(current Record) (SandboxRunChange, error)) (Record, bool, error)
 
@@ -1309,9 +1309,9 @@ const (
 	// run's ending publishes where the run ends without answering it, or gives its
 	// work to another run. Whole events, which the record has no room for.
 	RunDropped RunPart = "drops"
-	// RunResult is what the box of the run's collected job was read to hold,
-	// kept where that box was reclaimed for a relaunch that got none, so the
-	// retry reads it here.
+	// RunResult is what the box of the run's job was read to hold, kept as it is
+	// read and before anything is made of it: what came of the job outlives its
+	// box, and the node the box is on.
 	RunResult RunPart = "result"
 )
 

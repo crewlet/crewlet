@@ -200,6 +200,9 @@ func (f *fact) confirmed(box sandbox.Sandbox, r ran, take sandbox.AskedTake, res
 		Release: r.HarnessVersion, Takes: []sandbox.AskedTake{take}, Ended: true, Clock: checkClock}).Receipts
 	switch why := cmp.Or(shown.Why, "it reads as never handed over"); {
 	case slices.Contains(shown.Held, take.Take):
+	case !resumeRead && slices.Contains(shown.Restarted, take.Take):
+		f.declined("the session shows its model read the note, and this build has not read how the release resumes one, " +
+			"so a session continued is not known to hold it")
 	case f.check.rig.receiptsByResume && !resumeRead:
 		f.declined("a note the harness never said it read is told again: %s", why)
 	default:

@@ -7649,14 +7649,9 @@ export interface SessionAnswer {
    *  sessions names it by — absent exactly where `expires_at` is. */
   lineage?: string;
   status: SessionStatus;
-}
-
-/** What a client reads before anybody signs in (`GET /auth/config`). */
-export interface AuthConfig {
-  /** The floor every password is held to, in characters. */
-  min_password_length: number;
-  /** Whether a person signing in with a password must hold a second factor. */
-  second_factor: "required" | "optional";
+  /** Whether single sign-on opened the session, which is confirmed with a
+   *  second factor alone, never a password. */
+  opened_by_issuer: boolean;
 }
 
 /**

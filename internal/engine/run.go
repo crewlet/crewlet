@@ -867,11 +867,14 @@ type Engine struct {
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
-	// hasParent is [Options.HasParent], checkStart [Options.CheckStart], and goesDown
-	// [Options.GoesDown].
+	// hasParent is [Options.HasParent], checkStart [Options.CheckStart], goesDown
+	// [Options.GoesDown], and closes [Options.Closes].
 	hasParent  bool
 	checkStart func(context.Context) error
 	goesDown   func(stays *engineparent.Stopped)
+	closes     func(watched func() bool)
+	// settingsFile is [Options.SettingsFile].
+	settingsFile *SettingsFile
 
 	// stopEstate withdraws this data node as an estate server, nil where it
 	// serves none ([Engine.serveEstate]).
@@ -1465,6 +1468,15 @@ type Options struct {
 	// though it was long ago: however this process ends from there, that is what somebody asked.
 	GoesDown func(stays *engineparent.Stopped)
 
+	// Closes is told as the engine begins to hold its stop to a limit ([Engine.Closing]), that of
+	// a boot that failed included, and is given what says whether it still does: whoever holds
+	// this process to a limit too leaves the stop to the engine for as long. Nil is told nothing.
+	Closes func(watched func() bool)
+
+	// SettingsFile is the file the node was started with, which whoever runs the node is told of. Nil for an
+	// engine that was started with none, as a test's is.
+	SettingsFile *SettingsFile
+
 	// Recovered is called once from New between the two halves of a boot, on
 	// every boot that gets that far. Nil calls nothing.
 	//
@@ -2039,7 +2051,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryNudge: make(chan struct{}, 1),
 	}
 	e.nextStart, e.hasParent, e.checkStart = opts.NextStart, opts.HasParent, opts.CheckStart
-	e.goesDown = opts.GoesDown
+	e.goesDown, e.closes, e.settingsFile = opts.GoesDown, opts.Closes, opts.SettingsFile
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
 	e.ledger.OnRunning(e.statusRowsMoved)

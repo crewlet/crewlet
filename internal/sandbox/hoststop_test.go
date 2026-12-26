@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
@@ -36,13 +37,14 @@ func hosted(t *testing.T, w *Waiter) []string {
 	return said
 }
 
-// A NODE HOLDS WHAT ONLY ITS BOXES HOLD: a job at work, what its harness does after its turn, and a
-// job that is over until somebody has read it. Nothing else of a run needs the node: another node's
-// job, one only being launched, a run parked on a person, or one read back already, whose resume may
-// wait for hours.
+// A NODE HOLDS WHAT ONLY ITS BOXES HOLD: a job at work, what its harness does after its turn, and
+// what a job that is over came to. Nothing else of a run needs the node: another node's job, one only
+// being launched, a run parked on a person, or one whose result is kept, whose resume may wait for
+// hours.
 //
-// Mutations: list the runs of every node; take any run with a box for one that needs it; drop any of
-// the three marks of a job that was read; take an announced job, or a claimed one, as at work unasked.
+// Mutations: list the runs of every node; take any run with a box for one that needs it; let a kept
+// answer stand for what the harness does after its turn, or hold the node for what was read with its
+// job; take an announced job, or a claimed one, as at work unasked.
 func TestWhatANodesBoxesHoldBeforeItMayGo(t *testing.T) {
 	t.Parallel()
 	claimed := func(t *testing.T, rig *hostRig, run PendingRun) {
@@ -58,6 +60,21 @@ func TestWhatANodesBoxesHoldBeforeItMayGo(t *testing.T) {
 			[]HarnessPass{PassMemory}, time.Hour); err != nil || !won {
 			t.Fatalf("MarkFinishing = %v, %v", won, err)
 		}
+	}
+	kept := func(t *testing.T, rig *hostRig, run PendingRun, answer bool) {
+		t.Helper()
+		if ok, err := rig.pending.KeepOutcome(t.Context(), run, KeptOutcome{Launch: run.LaunchID,
+			Answer: answer}); err != nil || !ok {
+			t.Fatalf("KeepOutcome = %v, %v", ok, err)
+		}
+	}
+	passed := func(t *testing.T, rig *hostRig, run PendingRun) {
+		t.Helper()
+		finishing(t, rig, run)
+		if ok, err := rig.pending.EndPasses(t.Context(), run.TurnID, run.LaunchID, PassDone, ""); err != nil || !ok {
+			t.Fatalf("EndPasses = %v, %v", ok, err)
+		}
+		rig.runner.Finish(Result{Success: true})
 	}
 	for _, tc := range []struct {
 		name string
@@ -80,28 +97,11 @@ func TestWhatANodesBoxesHoldBeforeItMayGo(t *testing.T) {
 		{name: "a job claimed while it works, its box out of reach of whoever claimed it",
 			then: func(t *testing.T, rig *hostRig, _ *Waiter, run PendingRun) { claimed(t, rig, run) },
 			want: []string{"t1 works"}},
-		{name: "a job that was read back, its turn's resume owed yet",
-			then: func(t *testing.T, rig *hostRig, _ *Waiter, run PendingRun) {
-				claimed(t, rig, run)
-				if ok, err := rig.pending.MarkHarnessEnd(t.Context(), run.TurnID, run.LaunchID,
-					EndRead{End: HarnessEndOwnRun}); err != nil || !ok {
-					t.Fatalf("MarkHarnessEnd = %v, %v", ok, err)
-				}
-			}},
-		{name: "a job that was read back, and its box put to sleep",
-			then: func(t *testing.T, rig *hostRig, _ *Waiter, run PendingRun) {
-				claimed(t, rig, run)
-				if err := rig.pending.MarkBoxPaused(t.Context(), run.TurnID, rig.now); err != nil {
-					t.Fatalf("MarkBoxPaused: %v", err)
-				}
-			}},
-		{name: "a job whose collection is given back, its resume owed yet",
-			then: func(t *testing.T, rig *hostRig, _ *Waiter, run PendingRun) {
-				claimed(t, rig, run)
-				if ok, err := rig.pending.ReleaseClaim(t.Context(), run.TurnID, Release{Launch: run.LaunchID,
-					To: StatusRunning, Collected: true, Fence: rigLease}); err != nil || !ok {
-					t.Fatalf("ReleaseClaim = %v, %v", ok, err)
-				}
+		{name: "a job whose result is kept, its turn's resume owed yet",
+			then: func(t *testing.T, rig *hostRig, w *Waiter, run PendingRun) {
+				rig.runner.Finish(Result{Success: true})
+				tickOnce(t, w)
+				kept(t, rig, run, false)
 			}},
 		{name: "a job on its way into the box of the one before it, which its turn waits for",
 			then: func(t *testing.T, rig *hostRig, _ *Waiter, run PendingRun) {
@@ -117,14 +117,21 @@ func TestWhatANodesBoxesHoldBeforeItMayGo(t *testing.T) {
 		{name: "what a harness does after its turn",
 			then: func(t *testing.T, rig *hostRig, _ *Waiter, run PendingRun) { finishing(t, rig, run) },
 			want: []string{"t1 works"}},
-		{name: "what a harness did after its turn, not read yet",
+		{name: "what a harness does after its turn, whose answer is kept",
 			then: func(t *testing.T, rig *hostRig, _ *Waiter, run PendingRun) {
 				finishing(t, rig, run)
-				if ok, err := rig.pending.EndPasses(t.Context(), run.TurnID, run.LaunchID, PassDone, ""); err != nil || !ok {
-					t.Fatalf("EndPasses = %v, %v", ok, err)
-				}
-				rig.runner.Finish(Result{Success: true})
+				kept(t, rig, run, true)
+			}, want: []string{"t1 works"}},
+		{name: "what a harness did after its turn, the turn's answer alone read",
+			then: func(t *testing.T, rig *hostRig, _ *Waiter, run PendingRun) {
+				passed(t, rig, run)
+				kept(t, rig, run, true)
 			}, want: []string{"t1 is over, its end decided"}},
+		{name: "what a harness did after its turn, read with its job",
+			then: func(t *testing.T, rig *hostRig, _ *Waiter, run PendingRun) {
+				passed(t, rig, run)
+				kept(t, rig, run, false)
+			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -142,6 +149,77 @@ func TestWhatANodesBoxesHoldBeforeItMayGo(t *testing.T) {
 				t.Fatalf("the node's boxes hold %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// WHAT A JOB CAME TO NEEDS ITS BOX UNTIL IT IS KEPT, whatever its run's row says of a read: the host of
+// the box writes each mark as it reads, before the node that asked has the answer. A job that was read
+// is over, and its box, asleep perhaps, isn't asked again. And an earlier job's result is not this one's.
+//
+// Mutations: take any of the three marks for the arrival of what was read; ask the box all the same;
+// or go by any result kept beside the row.
+func TestWhatAJobCameToHoldsItsNodeUntilItIsKept(t *testing.T) {
+	t.Parallel()
+	for name, read := range map[string]func(t *testing.T, rig *hostRig, run PendingRun) (bool, error){
+		"how its harness ended is on the row": func(t *testing.T, rig *hostRig, run PendingRun) (bool, error) {
+			t.Helper()
+			return rig.pending.MarkHarnessEnd(t.Context(), run.TurnID, run.LaunchID, EndRead{End: HarnessEndOwnRun})
+		},
+		"its box was put to sleep": func(t *testing.T, rig *hostRig, run PendingRun) (bool, error) {
+			t.Helper()
+			return true, rig.pending.MarkBoxPaused(t.Context(), run.TurnID, run.LaunchID, rig.now)
+		},
+		"its collection was given back": func(t *testing.T, rig *hostRig, run PendingRun) (bool, error) {
+			t.Helper()
+			return rig.pending.ReleaseClaim(t.Context(), run.TurnID, Release{Launch: run.LaunchID,
+				To: StatusRunning, Collected: true, Fence: rigLease})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newHostRig(t)
+			w := rig.waiter("node-a", nil)
+			keep := func(run PendingRun) {
+				t.Helper()
+				if ok, err := rig.pending.KeepOutcome(t.Context(), run, KeptOutcome{Launch: run.LaunchID}); err != nil || !ok {
+					t.Fatalf("KeepOutcome = %v, %v", ok, err)
+				}
+			}
+			keep(rig.launchIn("t1", Direct, "node-a"))
+			run := rig.launchIn("t1", Direct, "node-a")
+			if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(run.LaunchID),
+				rigLease); err != nil || !won {
+				t.Fatalf("ClaimForResume = %v, %v", won, err)
+			}
+			if ok, err := read(t, rig, run); err != nil || !ok {
+				t.Fatalf("the premise: the read recorded = %v, %v", ok, err)
+			}
+			if got := hosted(t, w); !slices.Equal(got, []string{"t1 is over"}) {
+				t.Fatalf("read, its result with nobody yet and an earlier job's kept, the node's boxes hold %q; "+
+					"want the job that is over", got)
+			}
+			keep(run)
+			if got := hosted(t, w); len(got) != 0 {
+				t.Fatalf("its result kept, the node's boxes hold %q; want nothing", got)
+			}
+		})
+	}
+}
+
+// A NODE THAT CAN'T LEARN WHETHER A RESULT IS KEPT CAN'T SAY WHAT ITS BOXES HOLD, and is asked again.
+//
+// Mutations: take the store's silence for a result that is kept, and the node goes with it; or for
+// none, and a job somebody has read holds the node, or is cut.
+func TestANodeThatCannotLearnWhatIsKeptCannotSayWhatItsBoxesHold(t *testing.T) {
+	t.Parallel()
+	rig := newHostRig(t)
+	w := rig.waiter("node-a", nil)
+	rig.launchIn("t1", Direct, "node-a")
+	rig.runner.Finish(Result{Success: true})
+	tickOnce(t, w)
+	rig.pending.runs = &silentPart{fleetRuns: rig.pending.runs, part: coord.RunResult}
+	if jobs, err := w.Hosted(t.Context()); err == nil {
+		t.Fatalf("Hosted = %+v, want the store's silence", jobs)
 	}
 }
 
@@ -424,6 +502,32 @@ func TestAJobWhoseCutIsNotRecordedWorksOn(t *testing.T) {
 				t.Fatalf("the row records %+v", *lost)
 			}
 		})
+	}
+}
+
+// A JOB READ AS ITS NODE MADE READY TO GO IS LEFT ALONE: its result is kept, so nothing is cut, and
+// nothing is said of it.
+//
+// Mutations: record the cut whatever is kept; end the job all the same; or warn of it as of a store
+// that didn't answer.
+func TestAJobReadAsItsNodeMadeReadyToGoIsNotCut(t *testing.T) {
+	logs := captureLogs(t)
+	rig := newCoordRig(t)
+	run := rig.launch("t1")
+	rig.runner.Finish(Result{Success: true, Text: "fixed the flake"})
+	until := heldBack(t, rig)
+	seen := rig.watchEnd(rig.provider.Box(run.SandboxID))
+	if unended := rig.coordinator.EndHosted(t.Context(), []HostedJob{{Run: run, AtWork: true}}); len(unended) != 0 {
+		t.Fatalf("EndHosted names %q as at work still", unended)
+	}
+	if ends, lost := seen.all(), rig.get("t1").Lost; len(ends) != 0 || lost != nil {
+		t.Fatalf("the job was ended (%q) and lost as %+v; want it left alone", ends, lost)
+	}
+	if said := logs.String(); strings.Contains(said, "sandbox_hosted_job_uncut") {
+		t.Errorf("the log warns of the job:\n%s", said)
+	}
+	if got := resumedAfter(t, rig, until); got.Lost != nil || got.Ended.Text != "fixed the flake" {
+		t.Errorf("resumed with %+v, its job lost as %+v; want what the job came to", got.Ended, got.Lost)
 	}
 }
 

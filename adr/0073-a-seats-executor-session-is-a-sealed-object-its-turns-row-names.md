@@ -214,6 +214,7 @@
   - `internal/sandbox.TestARelaunchIsToldOfABaseItRanOutInWhileItsRowHoldsIt`
   - `internal/sandbox.TestACaptureWhoseTakersLeaseLapsedIsSettledFromTheTurnsRow`
   - `internal/sandbox.TestAnEndDoesNotWaitOutACaptureWhoseTakersLeaseLapsed`
+  - `internal/sandbox.TestASessionItsTakersStopRefusedIsTakenAgain`
   - `internal/sandbox.TestADrainingTakersCaptureIsNotSettledUnderIt`
   - `internal/sandbox.TestATakerLeaseHeldAtAnotherEpochIsGone`
   - `internal/sandbox.TestAStoreThatCannotAnswerNeverReadsATakerAsGone`
@@ -2090,6 +2091,14 @@ record the log had taken as one never answered, and starting a session of its
 own beside it. The `launch_node_gone` verdict comes fifteen minutes or more
 after a loss, long after a lapse, and is no second definition.
 
+**A refusal for its taker's stop is not the session's.** It says that a process
+stopped, whether a settle stamps it or the stopping taker itself on a keep it
+cut, and the job's box holds the session as it did. So the stamp names that
+reason in a field (`SessionCapture.TakerStopped`), and the next read of the ended
+job takes the session again, at the next place, where any other final capture that
+has settled is passed over (`keptWhole`). A build that doesn't know the field
+passes over it as over the others.
+
 **The fence is mandatory.** A keep checks its own lease before its upload and
 again before every attempt at its record, from its own renewals rather than a
 store read: held at the token its stamp names, and inside the exclusive window
@@ -2855,7 +2864,7 @@ path shared with packs a later read takes for the script's. So was refusing a
 take whose two passes read different archives, which is what happened, and
 lost the session; and so was moving a read's archive over the capture once
 the read was done, which no later read needs: a job taken once it had ended
-is not taken again once that take has settled.
+is not taken again once that take has settled, unless its taker's stop refused it.
 
 **And every save is its own archive.** The amendment that made a save its
 taker's own moved every save of one taker over that taker's one path, and a
@@ -2910,8 +2919,9 @@ gone. The read holding the place stamps its outcome from what it holds, which
 never knew of the standby, so the row's rule carries the standby across every
 later stamp of the same take (`stampOnto`). One standby per place: a third read
 of the same job at once stands down, as every read once did. A read of a job
-whose final capture has settled still takes nothing (internal/sandbox's
-`takeCapture`, held by `TestAJobTakenOnceItHadEndedIsNotTakenAgain`).
+whose final capture has settled still takes nothing, unless its taker's stop
+refused it (internal/sandbox's `takeCapture`, held by
+`TestAJobTakenOnceItHadEndedIsNotTakenAgain`).
 
 **Every read that finds its place taken stands by.** A loss's read passed the
 box over wherever the job's final capture was on the row, one still being

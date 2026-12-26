@@ -17,12 +17,12 @@ import (
 // admission. A resume STARTS A TURN but is no mailbox delivery (a completion arrives on
 // the control topic, an answer's retry on a timer), so it must pass admission
 // or a draining node starts turns past its cap. Asked BEFORE THE CLAIM: a
-// refused completion stays unclaimed for the next holder, where refusing after
-// would collect its box on every redelivery. HELD until the resume settles.
-// A refusal is a [*TurnRefused] when it names what would lift it
-// ([Coordinator.waitOwed]), so callers key on the condition. It is told the
-// [ResumeRoute] because the first model call is on a different chain on each
-// (reviewer's, relaunch's), and the conversation the turn works in, "" for a
+// refused completion stays unclaimed for the next holder, its result saved meanwhile
+// ([Coordinator.KeepUnclaimed]), where refusing after would collect its box on every
+// redelivery. HELD until the resume settles. A refusal is a [*TurnRefused] when it
+// names what would lift it ([Coordinator.waitOwed]), so callers key on the condition.
+// It is told the [ResumeRoute] because the first model call is on a different chain on
+// each (reviewer's, relaunch's), and the conversation the turn works in, "" for a
 // completion, whose run already holds the conversation's one turn (ADR-0169).
 // Admitted, it returns the turn's context (a drain may end it) and the release.
 type TurnGate func(ctx context.Context, handle, conversation string, route ResumeRoute) (context.Context, func(), error)

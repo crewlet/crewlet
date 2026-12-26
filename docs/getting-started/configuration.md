@@ -63,7 +63,8 @@ notification_coalesce_max_batch: 20     # optional — events collected into one
                                         #   partitioned by conversation, 1..100 (default 20). It
                                         #   bounds a digest as a consequence — a digest cannot exceed
                                         #   a drain — and it bounds the drain, which has to fit the
-                                        #   ack budget alongside a whole turn. A drain spanning
+                                        #   ack budget alongside a whole turn. A drain also ends
+                                        #   at 8 MiB, whatever this is set to. A drain spanning
                                         #   several conversations shares the cap between them, so
                                         #   raise it for seats that routinely serve several busy
                                         #   threads at once.

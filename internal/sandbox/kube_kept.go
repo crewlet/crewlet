@@ -970,7 +970,8 @@ func (h *KubeHomes) Activated() time.Time { return h.opts.Activated }
 // every file of its home holding one of secrets removed by the scan
 // ([kubeKeepScan]), its claim given back to no owner, then its pod deleted,
 // counted to its end as any box's. An error keeps nothing the caller may rely
-// on: it reclaims the box, and the claim goes with its pod.
+// on: it reclaims the box, and the claim goes with its pod. No [Handing]: the box was given
+// no login file ([refuseHostLogin]), so none is taken out.
 func (h *KubeHomes) KeepBox(ctx context.Context, id string, secrets []string, _ Handing) (KeptFacts, error) {
 	pod, err := h.reach(ctx, id)
 	if err != nil {

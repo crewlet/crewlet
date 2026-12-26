@@ -61,7 +61,7 @@ func TestAHungHeartbeatIsLeftForTheNextStart(t *testing.T) {
 // copyOver is what a child says on stderr as its copy ends.
 const copyOver = "the copy is over"
 
-// A STOP THAT HANGS ENDS THE PROCESS, [stopLimit] after it had nothing left to wait for, and
+// A STOP THAT HANGS ENDS THE PROCESS, [StopLimit] after it had nothing left to wait for, and
 // says on stderr where it hangs. Ordered from another node, a stop has nobody beside it to kill
 // it, and the node would be neither up nor down. A copy of a database is not such a hang: nothing
 // can cut one, so the limit runs from its end, whichever step waits for it. And a stop that is
@@ -131,6 +131,8 @@ func runStopChild(t *testing.T, hangs string) {
 			t.Fatal(err)
 		}
 		e := &Engine{ownsBackends: true, backends: &Backends{}, nextStart: next}
+		var watched func() bool
+		e.closes = func(is func() bool) { watched = is }
 		over := func() { fmt.Fprintln(os.Stderr, copyOver) }
 		switch hangs {
 		case seatsHang:
@@ -139,6 +141,9 @@ func runStopChild(t *testing.T, hangs string) {
 			stepThatHangs()
 		case stopEnds:
 			e.Closing(ctx) // as the binary's own stop does, before the teardown says it too
+			if watched == nil || !watched() {
+				t.Error("whoever holds the process to a limit too isn't told that the engine watches its stop")
+			}
 		case stopHangs:
 			e.stopAuthTrail = stepThatHangs
 		case stopHangsBefore:
@@ -169,6 +174,9 @@ func runStopChild(t *testing.T, hangs string) {
 		}
 		e.teardown(ctx)
 		e.Closing(ctx) // one that comes late, which nothing follows
+		if watched == nil || watched() {
+			t.Error("a stop that is over is still said to be watched")
+		}
 		time.Sleep(copying)
 	})
 }

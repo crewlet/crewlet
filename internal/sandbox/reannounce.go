@@ -36,8 +36,10 @@ type announced struct {
 	// unreached is whether the job was given up with its box out of reach
 	// ([types.ExecutorFinished.Unreached]) rather than seen over.
 	unreached bool
-	// holder is the lease the run was held under when it was announced.
+	// holder is the lease the run was held under when it was announced, and told
+	// when that holder first heard of it.
 	holder Fence
+	told   time.Time
 	at     time.Time
 	// times is how often it went out, 0 where the first did not.
 	times int
@@ -62,7 +64,7 @@ func (w *Waiter) announcing(run PendingRun, unreached bool) (asGivenUp, first, d
 	over, holder := run.announcesOver(), Fence{Owner: run.Owner, Epoch: run.OwnerEpoch}
 	if !seen || last.times == 0 || last.over != over || (last.unreached && !unreached) {
 		w.announced[run.TurnID] = announced{launch: run.LaunchID, over: over, unreached: unreached,
-			holder: holder, at: now, times: 1}
+			holder: holder, told: now, at: now, times: 1}
 		return unreached, true, true
 	}
 	ceiling := w.interval * reannounceCeilingPolls
@@ -73,10 +75,24 @@ func (w *Waiter) announcing(run PendingRun, unreached bool) (asGivenUp, first, d
 	if last.holder == holder && now.Sub(last.at) < wait {
 		return unreached, false, false
 	}
-	last.holder = holder
+	if last.holder != holder {
+		last.holder, last.told = holder, now
+	}
 	last.at, last.times = now, last.times+1
 	w.announced[run.TurnID] = last
 	return unreached, false, true
+}
+
+// keeps reports whether run's finished job is this node's to keep
+// ([WaiterOptions.Keep]): its holder heard of it an interval ago or more, time in
+// which a claim that nothing holds up is made.
+func (w *Waiter) keeps(run PendingRun) bool {
+	now := w.now()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	last, seen := w.announced[run.TurnID]
+	return w.keep != nil && seen && last.launch == run.LaunchID && !last.unreached &&
+		now.Sub(last.told) >= w.interval
 }
 
 // unannounce takes back an announcement that did not go out, so the next poll

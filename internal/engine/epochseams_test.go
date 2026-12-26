@@ -148,6 +148,8 @@ var classified = map[string]struct {
 		"give access: judged on the copy's rows in the record's own snapshot, the counters a " +
 		"session opens at read there; whether the password and the code are right is the ASKING " +
 		"node's"},
+	"estate.Backend.Changes": {seamNone, "the people pages' changes, decided on the copy's rows " +
+		"by the asking node's settings, and by no chart: a seat is taken as the rows bind it"},
 	"estate.Backend.Artifacts": {seamNone, "the artifacts reader and writer, built over " +
 		"artifactsdomain.ReaderOptions and artifactsdomain.WriterDeps; a caller's role on an " +
 		"artifact is decided and stamped on the asking side"},
@@ -165,6 +167,7 @@ var classified = map[string]struct {
 	"estate.Backend.Advisor": {seamNone, "the advisor log's reader and writer, over the copy's rows " +
 		"and its log, which read no revision"},
 	"estate.Backend.Reached": {seamNone, "the applier's position"},
+	"estate.Backend.Beyond":  {seamNone, "the end of the log the applier follows"},
 	"estate.Backend.Answers": {seamNone, "the copy's distance from its log"},
 	"estate.Backend.Admits":  {seamNone, "the copy's establishment, for a seat's admission"},
 	"estate.Backend.Current": {seamGate, "whether this node serves the company's configuration"},

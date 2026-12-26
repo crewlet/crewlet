@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -188,49 +189,51 @@ func TestAnEndMadeThroughADataNodeHoldsHereAtOnce(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			rig := newOpenRig(t)
-			live := answering(liveCaller(40))
-			live.standing = iamdomain.HeldSession{Owner: callerPerson}
-			rig.own = live
-			rig.served.set(answering(liveCaller(50)))
-			if rig.decide(t.Context()); rig.closed != "" {
-				t.Fatalf("the connection is let go (%s) before anything ended it", rig.closed)
-			}
-			peer := &endingWriter{answer: endOutcome(statelog.OutcomeApplied)}
-			rig.served.endBy(peer)
-			own := &endingWriter{author: who, err: unavailableFor(statelog.ReasonBehind)}
-			ends := SessionEnds{engine: rig.engine, own: own, out: func(context.Context) bool { return rig.out }}
-
-			// THE PEER'S READS ARE GONE from here: the end alone says it.
-			rig.served.set(nil)
-			rig.engine.openRounds.next()
-			if result, err := end(t.Context(), ends); err != nil || result.Outcome != statelog.OutcomeApplied {
-				t.Fatalf("the end = %+v, %v, want it applied", result, err)
-			}
-			if len(peer.ran) != 1 || peer.ran[0] != who || len(own.ran) != 0 {
-				t.Errorf("the data node ran %+v and this one %+v, want one by %+v there", peer.ran, own.ran, who)
-			}
-			if rig.closed == "" {
-				t.Error("the connection outlived the sign-out that ended its session")
-			}
-			rows := rig.rows()
-			rows.round = nil
-			if got := rowOfBearer(t, rows); got == session.RowValid {
-				t.Error("this node's own rows serve the session again once no other node answers")
-			}
-			if held, err := rows.standing(t.Context(), callerLineage, 0); err != nil || !held.Superseded {
-				t.Errorf("the session reads %+v, %v by its name, want it over", held, err)
-			}
-			for _, back := range []struct {
-				through uint64
-				served  bool
-			}{{endAt.Seq - 1, false}, {endAt.Seq, true}} {
-				rig.out, rig.own = false, answering(liveCaller(back.through))
-				if got := rowOfBearer(t, rig.rows()); (got == session.RowValid) != back.served {
-					t.Errorf("a copy back in service with its rows through %d, the end at %d, puts the session on row %v; want them alone to answer = %v",
-						back.through, endAt.Seq, got, back.served)
+			synctest.Test(t, func(t *testing.T) {
+				rig := newOpenRig(t)
+				live := answering(liveCaller(40))
+				live.standing = iamdomain.HeldSession{Owner: callerPerson}
+				rig.own = live
+				rig.served.set(answering(liveCaller(50)))
+				if rig.decide(t.Context()); rig.closed != "" {
+					t.Fatalf("the connection is let go (%s) before anything ended it", rig.closed)
 				}
-			}
+				peer := &endingWriter{answer: endOutcome(statelog.OutcomeApplied)}
+				rig.served.endBy(peer)
+				own := &endingWriter{author: who, err: unavailableFor(statelog.ReasonBehind)}
+				ends := SessionEnds{engine: rig.engine, own: own, out: func(context.Context) bool { return rig.out }}
+
+				// THE PEER'S READS ARE GONE from here: the end alone says it.
+				rig.served.set(nil)
+				rig.engine.openRounds.next()
+				if result, err := end(t.Context(), ends); err != nil || result.Outcome != statelog.OutcomeApplied {
+					t.Fatalf("the end = %+v, %v, want it applied", result, err)
+				}
+				if len(peer.ran) != 1 || peer.ran[0] != who || len(own.ran) != 0 {
+					t.Errorf("the data node ran %+v and this one %+v, want one by %+v there", peer.ran, own.ran, who)
+				}
+				if rig.closed == "" {
+					t.Error("the connection outlived the sign-out that ended its session")
+				}
+				rows := rig.rows()
+				rows.round = nil
+				if got := rowOfBearer(t, rows); got == session.RowValid {
+					t.Error("this node's own rows serve the session again once no other node answers")
+				}
+				if held, err := rows.standing(t.Context(), callerLineage, 0); err != nil || !held.Superseded {
+					t.Errorf("the session reads %+v, %v by its name, want it over", held, err)
+				}
+				for _, back := range []struct {
+					through uint64
+					served  bool
+				}{{endAt.Seq - 1, false}, {endAt.Seq, true}} {
+					rig.out, rig.own = false, answering(liveCaller(back.through))
+					if got := rowOfBearer(t, rig.rows()); (got == session.RowValid) != back.served {
+						t.Errorf("a copy back in service with its rows through %d, the end at %d, puts the session on row %v; want them alone to answer = %v",
+							back.through, endAt.Seq, got, back.served)
+					}
+				}
+			})
 		})
 	}
 }
@@ -247,24 +250,26 @@ func rowOfBearer(t *testing.T, rows callerRows) session.Row {
 // first asks the data node.
 func TestASoundCopyMakesItsOwnEnds(t *testing.T) {
 	t.Parallel()
-	for _, out := range []bool{false, true} {
-		rig := newOpenRig(t)
-		peer := &endingWriter{err: unavailableFor(statelog.ReasonBehind)}
-		rig.served.endBy(peer)
-		own := &endingWriter{author: iamdomain.Author{Name: "sarah-chen", Kind: iam.KindPerson},
-			answer: endOutcome(statelog.OutcomeApplied)}
-		if out {
-			own.answer, own.err = iamdomain.Ended{}, unavailableFor(statelog.ReasonBehind)
+	synctest.Test(t, func(t *testing.T) {
+		for _, out := range []bool{false, true} {
+			rig := newOpenRig(t)
+			peer := &endingWriter{err: unavailableFor(statelog.ReasonBehind)}
+			rig.served.endBy(peer)
+			own := &endingWriter{author: iamdomain.Author{Name: "sarah-chen", Kind: iam.KindPerson},
+				answer: endOutcome(statelog.OutcomeApplied)}
+			if out {
+				own.answer, own.err = iamdomain.Ended{}, unavailableFor(statelog.ReasonBehind)
+			}
+			ends := SessionEnds{engine: rig.engine, own: own, out: func(context.Context) bool { return out }}
+			_, err := ends.CloseSession(t.Context(), callerLineage, callerPerson, "signed out", "op-1")
+			if (err != nil) != out || len(own.ran) != 1 || (len(peer.ran) > 0) != out {
+				t.Errorf("out %v: the end = %v, run %d times here and %d there", out, err, len(own.ran), len(peer.ran))
+			}
+			if closed, _ := rig.engine.endedThrough.held.of(callerLineage, callerPerson); closed {
+				t.Errorf("out %v: the node remembers a session it did not end through another as ended", out)
+			}
 		}
-		ends := SessionEnds{engine: rig.engine, own: own, out: func(context.Context) bool { return out }}
-		_, err := ends.CloseSession(t.Context(), callerLineage, callerPerson, "signed out", "op-1")
-		if (err != nil) != out || len(own.ran) != 1 || (len(peer.ran) > 0) != out {
-			t.Errorf("out %v: the end = %v, run %d times here and %d there", out, err, len(own.ran), len(peer.ran))
-		}
-		if closed, _ := rig.engine.endedThrough.held.of(callerLineage, callerPerson); closed {
-			t.Errorf("out %v: the node remembers a session it did not end through another as ended", out)
-		}
-	}
+	})
 }
 
 // A MACHINE TOKEN AND A SESSION OPENED LATER ARE HELD TO THE EPOCH everything
@@ -287,8 +292,162 @@ func TestWhatWasEndedEverywhereIsHeldToItsEpoch(t *testing.T) {
 	}
 	row := routedToken()
 	ended.revoke(row.Owner.ID, 3, endAt)
-	ended.held.token(&row)
+	ended.held.token(routedTokenID, &row)
 	if row.Owner.Epoch != 3 || row.Epoch != 2 {
 		t.Errorf("the token's owner is at epoch %d and it at %d, want 3 and 2", row.Owner.Epoch, row.Epoch)
+	}
+}
+
+// EVERYBODY'S END IS HELD UNTIL THE ROWS HAVE THE FURTHEST RECORD OF IT: the first
+// ask made again states the later generation at its own, earlier position. Mutation:
+// keep the last one told, and rows between the two let everybody back in.
+func TestEverybodysEndIsHeldToTheFurthestRecord(t *testing.T) {
+	t.Parallel()
+	later := endAt
+	later.Seq++
+	var ended endedThrough
+	ended.everybody(2, later)
+	ended.everybody(2, endAt)
+	if got := ended.held.everybody; got.epoch != 2 || got.at != later {
+		t.Errorf("held to generation %d until %v, want 2 until %v", got.epoch, got.at, later)
+	}
+}
+
+// WHOEVER IS LET BACK IN IS SERVED HERE, from their reactivation's record on: made
+// through this server, whichever answer came first, or on any other, once the rows
+// of a copy that is out and goes on applying hold it on the same log. A later
+// suspension puts them out again, and what they held before it stays ended.
+//
+// Mutations: keep gone once it was set; let the answer told last stand; read a
+// position without its log; forget the end once those rows hold it; ask those rows
+// for a later sign-out's position too.
+func TestWhoIsLetBackInIsServedHere(t *testing.T) {
+	t.Parallel()
+	on := func(seq uint64) iamdomain.Through { return rowsAt(seq, tokenDirectory{}).through }
+	another := on(61)
+	another.KeyedTo = another.KeyedTo.Add(time.Hour)
+	gone := func(seq uint64) func(*endedThrough) {
+		return func(e *endedThrough) { e.gone(callerPerson, 3, on(seq)) }
+	}
+	back := func(seq uint64) func(*endedThrough) { return func(e *endedThrough) { e.back(callerPerson, on(seq)) } }
+	for name, tc := range map[string]struct {
+		told []func(*endedThrough)
+		// own is each reading of this node's own rows in turn, and served whether
+		// they bind the person on it.
+		own    []iamdomain.Through
+		served []bool
+		// epoch is the revocation epoch still held against what they had.
+		epoch uint64
+	}{
+		"suspended": {told: []func(*endedThrough){gone(60)}, own: []iamdomain.Through{on(40)}, served: []bool{false}, epoch: 3},
+		"let back in": {told: []func(*endedThrough){gone(60), back(61)}, own: []iamdomain.Through{on(40)},
+			served: []bool{true}, epoch: 3},
+		"let back in, told first": {told: []func(*endedThrough){back(61), gone(60)}, own: []iamdomain.Through{on(40)},
+			served: []bool{true}, epoch: 3},
+		"suspended again": {told: []func(*endedThrough){gone(60), back(61), gone(62)}, own: []iamdomain.Through{on(40)},
+			served: []bool{false}, epoch: 3},
+		"an older return told again": {told: []func(*endedThrough){gone(60), back(59)}, own: []iamdomain.Through{on(40)},
+			served: []bool{false}, epoch: 3},
+		"rows that go on applying": {told: []func(*endedThrough){gone(60)},
+			own: []iamdomain.Through{on(59), on(60), on(59)}, served: []bool{false, true, false}, epoch: 3},
+		"rows that go on applying, signed out since": {
+			told: []func(*endedThrough){gone(60), func(e *endedThrough) { e.revoke(callerPerson, 4, on(62).At) }},
+			own:  []iamdomain.Through{on(59), on(61), on(64)}, served: []bool{false, true, true}, epoch: 4},
+		"rows of another log": {told: []func(*endedThrough){gone(60)}, own: []iamdomain.Through{another},
+			served: []bool{false}, epoch: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var ended endedThrough
+			for _, tell := range tc.told {
+				tell(&ended)
+			}
+			for i, at := range tc.own {
+				over := ended.before(&ownRows{tokenDirectory: tokenDirectory{through: at}}, true)
+				if served := over.binding(iamdomain.Sighting{ID: callerPerson}).ID != ""; served != tc.served[i] {
+					t.Errorf("on own rows through %v they are served = %v, want %v", at, served, tc.served[i])
+				}
+			}
+			if _, epoch := ended.held.of("", callerPerson); epoch != tc.epoch {
+				t.Errorf("what they held is over up to epoch %d, want %d", epoch, tc.epoch)
+			}
+		})
+	}
+}
+
+// A PERMISSION TAKEN AWAY THROUGH ANOTHER NODE HOLDS ON THIS SERVER'S OWN ROWS TOO,
+// for a session, a token, a login's row and a turn worked for whoever holds a seat,
+// until rows on the same log hold the change. What the rows hold is corrected by
+// each change in the order of their records, and never to more than they hold.
+//
+// Mutations: apply the changes in the order they were told; answer what they leave
+// uncut; read a position without its log; leave out any one of the four.
+func TestAPermissionTakenAwayElsewhereIsNotUsedHere(t *testing.T) {
+	t.Parallel()
+	const worklet, doclet, admin = iam.GrantWorklet, iam.GrantDoclet, iam.GrantAdmin
+	on := func(seq uint64) iamdomain.Through { return rowsAt(seq, tokenDirectory{}).through }
+	another := on(61)
+	another.KeyedTo = another.KeyedTo.Add(time.Hour)
+	takes := func(g ...iam.Grant) iamdomain.GrantsEdit { return iamdomain.GrantsEdit{Remove: g} }
+	gives := func(g ...iam.Grant) iamdomain.GrantsEdit { return iamdomain.GrantsEdit{Add: g} }
+	whole := func(g ...iam.Grant) iamdomain.GrantsEdit { return iamdomain.GrantsEdit{Set: &g} }
+	type told struct {
+		at   uint64
+		edit iamdomain.GrantsEdit
+	}
+	for name, tc := range map[string]struct {
+		held []iam.Grant
+		told []told
+		own  iamdomain.Through
+		in   bool
+		want []iam.Grant
+	}{
+		"nothing changed": {held: []iam.Grant{worklet}, own: on(40), want: []iam.Grant{worklet}},
+		"taken away": {held: []iam.Grant{worklet, doclet}, told: []told{{60, takes(doclet)}}, own: on(40),
+			want: []iam.Grant{worklet}},
+		"taken and given back": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}, {61, gives(doclet)}},
+			own: on(40), want: []iam.Grant{doclet}},
+		"given back, told first": {held: []iam.Grant{doclet}, told: []told{{61, gives(doclet)}, {60, takes(doclet)}},
+			own: on(40), want: []iam.Grant{doclet}},
+		"told twice": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}, {61, gives(doclet)}, {60, takes(doclet)}},
+			own: on(40), want: []iam.Grant{doclet}},
+		"a whole list": {held: []iam.Grant{worklet}, told: []told{{60, whole(doclet)}}, own: on(40)},
+		"given, never more than the rows hold": {held: []iam.Grant{worklet}, told: []told{{60, gives(admin)}}, own: on(40),
+			want: []iam.Grant{worklet}},
+		"an admin left with one app": {held: []iam.Grant{admin}, told: []told{{60, whole(worklet)}}, own: on(40),
+			want: []iam.Grant{worklet}},
+		"rows that hold it": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}}, own: on(60),
+			want: []iam.Grant{doclet}},
+		"rows that hold the first of two": {held: []iam.Grant{worklet, doclet},
+			told: []told{{60, takes(doclet)}, {62, takes(worklet)}}, own: on(61), want: []iam.Grant{doclet}},
+		"rows of another log":        {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}}, own: another},
+		"back in service, behind it": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}}, own: on(59), in: true},
+		"back in service, past it": {held: []iam.Grant{doclet}, told: []told{{60, takes(doclet)}}, own: on(60), in: true,
+			want: []iam.Grant{doclet}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var ended endedThrough
+			for _, made := range tc.told {
+				ended.granted(callerPerson, made.edit, on(made.at))
+			}
+			over := ended.before(&ownRows{tokenDirectory: tokenDirectory{through: tc.own}}, !tc.in)
+			facts := liveCaller(40)
+			facts.Person.Grants = tc.held
+			over.session(callerLineage, callerPerson, &facts)
+			row := routedToken()
+			row.Owner.ID, row.Owner.Grants = callerPerson, tc.held
+			over.token(routedTokenID, &row)
+			holder := iamdomain.Requester{SeatHolder: iamdomain.SeatHolder{Person: callerPerson}, Grants: tc.held}
+			over.requester(&holder)
+			for where, got := range map[string][]iam.Grant{
+				"a session": facts.Person.Grants, "a token's owner": row.Owner.Grants, "a seat's holder": holder.Grants,
+				"a login's row": over.binding(iamdomain.Sighting{ID: callerPerson, Grants: tc.held}).Grants,
+			} {
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("%s may do %v, want %v", where, got, tc.want)
+				}
+			}
+		})
 	}
 }

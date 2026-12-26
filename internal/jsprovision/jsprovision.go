@@ -333,6 +333,22 @@ type Timing struct {
 	// Beyond is the most a moving link holds a ceiling past its span — see
 	// [Timing.Following]. Required with Progress, and read with nothing else.
 	Beyond time.Duration
+
+	// Behind, when set, asks the leader a small question on the connection a
+	// read's requests go out on, Handled after each: its answer, and nothing
+	// heard of the request, tells that no reply is on its way. See
+	// [Timing.Crossing]. Nil for a read whose term is short enough to wait out.
+	Behind  Question
+	Handled time.Duration
+
+	// Heavy is what the third request and each later one is given beyond the
+	// read term before it is presumed lost — see [Timing.Easing]. Zero for a
+	// read whose every request is given the same.
+	Heavy time.Duration
+	// Renewals, when set, is the connection a read's requests go out on, which
+	// tells a request lost with a dropped one — see [Timing.On]. Nil for a read
+	// that hears of no drop, and waits its term out.
+	Renewals Renewals
 }
 
 // Timing is every provisioning duration for a broker of this topology.
@@ -385,6 +401,60 @@ func (t Timing) Unset() error {
 func (t Timing) Arriving(arrival time.Duration) Timing {
 	t.ReadTerm += arrival
 	t.Lookup += arrival
+	return t
+}
+
+// Question is something small to ask the leader behind a read ([Timing.Crossing]). An
+// interface rather than a func, so that a [Timing] can still be compared.
+type Question interface {
+	// Ask answers nil once the LEADER answered, waiting an election out as any
+	// small read does: another member's refusal says nothing of what the leader sent.
+	Ask(ctx context.Context) error
+}
+
+// Crossing is [Timing.Arriving] for a reply that handling builds and decodes and a
+// link then carries for crossing, a term of minutes at the slowest: a request
+// dropped across an election would be waited for that long, past most callers' ends.
+// So behind asks the leader something small on the same connection once the reply
+// could have been built. A server sends its answers in the order they are ready, so
+// one still crossing is heard first; behind's answer alone presumes the request lost.
+//
+// NOT JUDGED BY WHAT CROSSES THE LINK: other traffic is no sign of this reply. While
+// behind has no answer, nothing is presumed.
+func (t Timing) Crossing(handling, crossing time.Duration, behind Question) Timing {
+	built := t.ReadTerm + handling
+	t = t.Arriving(handling + crossing)
+	if crossing > 0 {
+		t.Behind, t.Handled = behind, built
+	}
+	return t
+}
+
+// Trailing is t for a SMALL question whose answer waits on the connection behind up
+// to arrival of other replies. It may take that long, so the ceiling grows by it; the
+// question is still asked again in seconds, since one dropped across an election looks
+// the same. Eased by four seconds ([Timing.Easing]) it goes every six, as often as a
+// group takes to elect (four to nine, nats-server's raft): some fifty-five times over
+// the longest arrival, five and a half minutes, a few kibibytes each.
+func (t Timing) Trailing(arrival time.Duration) Timing {
+	t.Lookup += arrival
+	return t.Easing(4 * time.Second)
+}
+
+// Easing is t for a read that must be asked again in seconds, since a writer
+// waits on it, though its reply may be megabytes. It asks at 0, 2 and 4 s, as every
+// read does: the leader an election makes answers from 2.0 to 2.2 s, so the second
+// request may be lost to it too. Each request from the third is given handling
+// beside the read term, the time such a reply takes to be built and decoded
+// (internal/jsapi's Handling).
+//
+// Asked at the read term throughout, a broker slower than that builds a whole
+// reply every two seconds for one reader, until they are more than a server lets
+// wait for a client and it closes the connection under them all. NOT THE REPLY'S
+// ARRIVAL: across a link that is minutes, and an election past the third request
+// would never be asked on.
+func (t Timing) Easing(handling time.Duration) Timing {
+	t.Heavy = handling
 	return t
 }
 

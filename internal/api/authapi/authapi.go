@@ -361,10 +361,10 @@ type Directory interface {
 	// are sealed under whoever it names ([iamdomain.Reader.SignIn]).
 	SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error)
 
-	// PersonByIssuer resolves an issuer link's blind, on the same three
-	// answers, with where the person's counters stood
-	// ([iamdomain.Reader.PersonByIssuer]).
-	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, iamdomain.Counters, error)
+	// SignInByIssuer resolves an issuer link's blind, on the same three answers,
+	// with where the person's counters stood ([iamdomain.Reader.SignInByIssuer]),
+	// on rows that hold everything from does, zero for whatever they hold.
+	SignInByIssuer(ctx context.Context, blind string, from iamdomain.Through) (iamdomain.IssuerSignIn, error)
 
 	// IssuerHolder is who holds an issuer link's blind for a notice about it,
 	// empty for nobody, and whether this node vouches for that at end, the
@@ -467,14 +467,24 @@ type Writer interface {
 	// expectation.
 	SetCredentials(ctx context.Context, in iamdomain.CredentialSet) (statelog.Result, error)
 
+	// EnrolAuthenticator gives a person an authenticator app, and
+	// ReplaceRecoveryCodes a new set of recovery codes, each in place of what
+	// they held and refused by its own rule over it in the snapshot.
+	EnrolAuthenticator(ctx context.Context, in iamdomain.AuthenticatorEnrolment) (statelog.Result, error)
+	ReplaceRecoveryCodes(ctx context.Context, in iamdomain.RecoveryCodes) (statelog.Result, error)
+
 	// SpendSecondFactor records a second factor as used, judged in the
 	// record's own snapshot.
 	SpendSecondFactor(ctx context.Context, in iamdomain.FactorSpend) (iamdomain.FactorSpent, error)
 
 	// SetPassword replaces a person's password and moves their revocation
 	// epoch in ONE record, judged by the caller's own proof in its snapshot
-	// — a person's change, or a reset link's spend.
+	// — a reset link's spend.
 	SetPassword(ctx context.Context, in iamdomain.PasswordSet) (statelog.Result, error)
+
+	// ChangeOwnPassword is SetPassword for somebody who proved the password
+	// they hold, refused where that is no longer the one held.
+	ChangeOwnPassword(ctx context.Context, in iamdomain.OwnPassword) (statelog.Result, error)
 
 	// SetIssuerLink links a person's own account at the issuer, the one
 	// link this surface makes: for the person who asked, through the
@@ -482,8 +492,8 @@ type Writer interface {
 	SetIssuerLink(ctx context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error)
 }
 
-// Opener is what a password sign-in writes through where its rows came from
-// another node ([iamdomain.SignIn.Elsewhere], internal/engine's SignInElsewhere):
+// Opener is what a sign-in writes through where its rows came from another node
+// ([iamdomain.SignIn.Elsewhere], internal/engine's SignInElsewhere):
 // the same writes [Writer] makes here, judged on that node's rows. CloseSession is
 // the end of the session a step-up replaces, and leaves the time to open the new.
 type Opener interface {

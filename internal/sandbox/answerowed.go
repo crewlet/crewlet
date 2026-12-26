@@ -586,7 +586,7 @@ type answerRetry struct {
 	silent silence
 
 	// unlooked is when a keep of the box this series ends its run with first got no answer
-	// of the box's cell, by this node's clock; zero until then ([Coordinator.notKept]).
+	// of the box's cell or its records, by this node's clock; zero until then ([Coordinator.notKept]).
 	unlooked time.Time
 
 	// stop cancels the pending attempt, reporting whether it had not yet
@@ -1627,6 +1627,20 @@ func (c *Coordinator) finishKeeping(run PendingRun, e ending, delay time.Duratio
 	c.scheduleOwedLocked(run.TurnID, delay)
 }
 
+// keepBegins lifts what run's seat owed for its ending: owed for a step before the keep (its
+// decision or its row unanswered), the ending would hold the whole seat for the keep's minutes,
+// where the replies it owed the seat are handed back by now and only the run's slot and
+// conversation wait. A later step that fails owes it again ([Coordinator.keepEnding]).
+func (c *Coordinator) keepBegins(ctx context.Context, run PendingRun) {
+	c.mu.Lock()
+	_, owed := c.owed[run.AgentHandle][run.TurnID]
+	c.unoweLocked(run.AgentHandle, run.TurnID)
+	c.mu.Unlock()
+	if owed {
+		c.reconcileHold(ctx, run.AgentHandle)
+	}
+}
+
 // unlookedSince is when run's box first got no answer of its cell here, zero where it has
 // not yet. FROM THIS PROCESS'S OWN LOOK, never from the decision: a node that was off, or up
 // before its container runtime, would have spent the time it asks in before it asked once.
@@ -2235,6 +2249,15 @@ func (c *Coordinator) oweLocked(handle, turnID string) {
 	owed[turnID] = struct{}{}
 }
 
+// unoweLocked undoes [Coordinator.oweLocked], on the same terms.
+func (c *Coordinator) unoweLocked(handle, turnID string) {
+	owed := c.owed[handle]
+	delete(owed, turnID)
+	if len(owed) == 0 {
+		delete(c.owed, handle)
+	}
+}
+
 // settleOwed forgets an owed answer — resumed, declined or moved on — and
 // lifts the seat's inbox hold if nothing else needs it.
 //
@@ -2264,12 +2287,7 @@ func (c *Coordinator) settleOwed(ctx context.Context, handle, turnID string) {
 		}
 		delete(c.retries, turnID)
 	}
-	if owed := c.owed[handle]; owed != nil {
-		delete(owed, turnID)
-		if len(owed) == 0 {
-			delete(c.owed, handle)
-		}
-	}
+	c.unoweLocked(handle, turnID)
 	c.mu.Unlock()
 	c.reconcileHold(ctx, handle)
 }
@@ -2300,6 +2318,7 @@ func (c *Coordinator) releaseOwed(handle string) {
 		}
 	}
 	delete(c.owed, handle)
+	maps.DeleteFunc(c.scanned, func(_ string, s keptScan) bool { return s.handle == handle })
 }
 
 // dropOwed forgets one owed answer's series on a seat this node does not hold,
@@ -2317,6 +2336,7 @@ func (c *Coordinator) dropOwed(ctx context.Context, handle, turnID string) {
 		}
 		delete(c.retries, turnID)
 	}
+	delete(c.scanned, turnID)
 	if cr := c.releases[turnID]; cr != nil {
 		// ITS WRITE IN THE RUN'S ENTRY GOES WITH IT, answered as one that did
 		// not land: no answer of it is taken here again (countwrite.go). The
@@ -2324,12 +2344,7 @@ func (c *Coordinator) dropOwed(ctx context.Context, handle, turnID string) {
 		delete(c.releases, turnID)
 		_ = c.wroteCountLocked(cr.write, false)
 	}
-	if owed := c.owed[handle]; owed != nil {
-		delete(owed, turnID)
-		if len(owed) == 0 {
-			delete(c.owed, handle)
-		}
-	}
+	c.unoweLocked(handle, turnID)
 	c.mu.Unlock()
 	c.reconcileHold(ctx, handle)
 }

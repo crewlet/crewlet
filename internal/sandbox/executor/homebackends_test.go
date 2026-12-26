@@ -142,7 +142,14 @@ esac
 // caller from running in parallel at all.
 func containerBackend(t *testing.T) func(t *testing.T) sandbox.Sandbox {
 	t.Helper()
-	bin, homes, path := t.TempDir(), t.TempDir(), os.Getenv("PATH")
+	return containerBackendIn(t, t.TempDir())
+}
+
+// containerBackendIn is [containerBackend] whose stand-in keeps each container's home in
+// homes, by the container's name: with that file gone, it runs no exec in the container.
+func containerBackendIn(t *testing.T, homes string) func(t *testing.T) sandbox.Sandbox {
+	t.Helper()
+	bin, path := t.TempDir(), os.Getenv("PATH")
 	writeStandIn(t, filepath.Join(bin, "docker"), standInRuntime)
 	if err := os.Setenv("PATH", bin+string(os.PathListSeparator)+path); err != nil { //nolint:usetesting // see above
 		t.Fatal(err)

@@ -102,7 +102,6 @@ func (c *Coordinator) completeAtDeadline(ctx context.Context, ev types.ExecutorF
 		// ([Coordinator.loseWithHost]) is ended here as a job the row held
 		// lost is: unread, at its deadline.
 		var collected bool
-		defer c.forgetOutcome(run.TurnID)
 		if run, result, collected, err = c.collectClaimed(ctx, run); !collected && run.Lost == nil {
 			return err
 		}

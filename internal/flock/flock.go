@@ -7,9 +7,12 @@
 // shared login ([github.com/crewlet/crewlet/internal/hostbox]), the records of
 // the boxes a host keeps ([github.com/crewlet/crewlet/internal/sandbox]), a
 // native library being prepared
-// ([github.com/crewlet/crewlet/internal/nativelib]) and a Gitlet node's cache
+// ([github.com/crewlet/crewlet/internal/nativelib]), a Gitlet node's cache
 // directory ([github.com/crewlet/crewlet/internal/gitlet/cache]), whose boot
-// empties directories only the process that filled them may be using.
+// empties directories only the process that filled them may be using, and a
+// node's going by a settings file
+// ([github.com/crewlet/crewlet/internal/settingsfile]), which others look for
+// ([Held]).
 //
 // The second is a PIN ([Pin], [Pinned]): a lock on an open file description
 // the engine hands to a child, so that the kernel counts the description's
@@ -186,6 +189,23 @@ func (l *Lock) Release() {
 	}
 	_ = unlock(file)
 	_ = file.Close()
+}
+
+// Held reports whether somebody holds the lock at path ([Try]), and false where there is
+// no such file.
+//
+// IT LOOKS BY TAKING A SHARED LOCK, for as long as that takes, so a [Try] at that very
+// moment may be refused: a taker nobody may turn away waits a moment and tries again.
+func Held(path string) (bool, error) {
+	probe, err := os.Open(path) //nolint:gosec // a lock file the caller names, beside its own state
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("flock: opening %s: %w", path, err)
+	}
+	defer func() { _ = probe.Close() }()
+	return Pinned(probe)
 }
 
 // Pin takes an exclusive lock on f's open file description, for a child to

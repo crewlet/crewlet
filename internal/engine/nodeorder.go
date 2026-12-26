@@ -194,6 +194,9 @@ type nodeOrders struct {
 	// stopped its being stopped by what runs it, which owes no return whatever it was told.
 	started, down, hurry, stopped said
 
+	// atWork is its being at work ([Engine.AtWork]).
+	atWork said
+
 	// goes is what it does now, by the last order it took, nil before the first.
 	goes atomic.Pointer[goesFor]
 
@@ -221,7 +224,7 @@ type goesFor struct {
 
 func newNodeOrders() *nodeOrders {
 	return &nodeOrders{taking: make(chan struct{}, 1),
-		started: newSaid(), down: newSaid(), hurry: newSaid(), stopped: newSaid(),
+		started: newSaid(), down: newSaid(), hurry: newSaid(), stopped: newSaid(), atWork: newSaid(),
 		pause: func() time.Duration { return brokerleave.Pause(rand.N[time.Duration]) }}
 }
 

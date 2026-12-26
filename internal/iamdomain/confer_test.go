@@ -154,6 +154,43 @@ func TestAnInvitationConfersOnlyWhatItsIssuerHolds(t *testing.T) {
 	}
 }
 
+// WHAT ANOTHER NODE SEALED IS JUDGED WHERE IT IS DECIDED: an administrator there may
+// have sealed it, and the party it is decided for here must be one too, holding
+// what it gives. Mutation: leave the asking to whoever seals.
+func TestWhatIsSealedIsJudgedAgainWhereItIsDecided(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	invitation, _, err := rig.writer.SealInvitation(t.Context(), iamdomain.InviteMint{Email: "sarah@example.com",
+		Grants: []iam.Grant{iam.GrantWorklet}, ExpiresAt: firstLinkDeadline, Seat: rig.vacantSeat("sarah-desk"),
+		OpID: operationKey(), Reason: "onboarding"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	person, _, err := rig.writer.SealCreation(t.Context(), iamdomain.Creation{PersonID: uuid.Must(uuid.NewV7()).String(),
+		Kind: iam.KindPerson, Stage: iam.StageActive, Name: "Kim", Email: "kim@example.com", Login: "kim.lee",
+		Seat: rig.vacantSeat("kim-desk"), Grants: []iam.Grant{iam.GrantWorklet}, LinkExpiresAt: firstLinkDeadline,
+		OpID: operationKey(), Reason: "onboarding"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decided := func(w *iamdomain.Writer) (invited, created error) {
+		return rig.draining(func() error { _, err := w.InviteSealed(t.Context(), invitation); return err }),
+			rig.draining(func() error { _, err := w.CreateSealed(t.Context(), person); return err })
+	}
+	invited, created := decided(rig.writer.As(principalNamed("ana.user", iam.KindPerson, iam.Apps)))
+	if !errors.Is(invited, iamdomain.ErrRefused) || !errors.Is(created, iamdomain.ErrRefused) {
+		t.Errorf("decided for a party who is no administrator: %v and %v, want both refused", invited, created)
+	}
+	if invited, created = decided(anAdmin(rig)); invited != nil || created != nil {
+		t.Errorf("decided for an administrator: %v and %v, want both to land", invited, created)
+	}
+	invitation.Grants, person.Grants = []iam.Grant{"swarm"}, []iam.Grant{"swarm"}
+	if invited, created = decided(anAdmin(rig)); !errors.Is(invited, iamdomain.ErrRefused) ||
+		!errors.Is(created, iamdomain.ErrRefused) {
+		t.Errorf("giving what nobody holds: %v and %v, want both refused", invited, created)
+	}
+}
+
 // A REDEMPTION CONFERS WHAT THE INVITATION SAID, and the node's own writer —
 // which is what processes every redemption — may not stand in for it.
 func TestARedemptionConfersWhatTheInvitationSaid(t *testing.T) {

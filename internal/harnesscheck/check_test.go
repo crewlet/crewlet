@@ -75,7 +75,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	c.fact(t, "host-web", func(f *fact) { f.fetchesNothingOfTheHosts(t) })
 
 	first := c.box(t)
-	repository(t, first, sandbox.Workspace(first.Home())+"/checked", map[string]string{"AGENTS.md": checkoutRule, "CLAUDE.md": checkoutRule})
+	repository(t, first, sandbox.Workspace(first.Home())+"/"+checkedName, checkedFiles())
 	c.model.source = clonable(t, first)
 	run := c.run(t, first, "run", sandbox.RunRequest{System: standingRule, Brief: firstBrief})
 	c.fact(t, "run", func(f *fact) { f.ended(run, firstAnswer) })
@@ -97,6 +97,14 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.broke("no request held the instructions of the repository checked out in the run's workspace")
 		}
 	})
+	c.fact(t, "skill", func(f *fact) {
+		if !run.held(skillWord) {
+			f.broke("no request listed the skill of the repository checked out in the run's workspace")
+		}
+		if run.held(besideWord) {
+			f.broke("a request held an agent defined beside that repository's skill: more than the skill was handed over")
+		}
+	})
 	c.fact(t, "clone", func(f *fact) {
 		if !run.held(cloneWord) {
 			f.broke("no request held anything of the repository the run cloned, its instructions or its skill: "+
@@ -105,6 +113,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	})
 	c.fact(t, "whole", func(f *fact) {
 		for _, line := range run.said {
+			if strings.Contains(line, besideEntry) {
+				continue // the skill copied without it, as it is to be
+			}
 			f.broke("the run said of itself: %s", line)
 		}
 	})
@@ -145,9 +156,13 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				taken.unknownForm)
 		}
 	})
+	point := sandbox.BoxPoint{Mark: sandbox.PointUnread, Why: "a box is asked only for a session that was taken"}
 	if taken.err == nil {
 		c.fact(t, "kept", func(f *fact) { f.keptWhole(run, taken) })
-		c.continued(t, taken)
+		point = c.continued(t, taken)
+	}
+	if profile, ok := harnessprofile.Builtin(name); ok && len(profile.AddressFiles) > 0 {
+		c.fact(t, "keys", func(f *fact) { f.takesKeys(t, c.box(t)) })
 	}
 
 	var told ran
@@ -168,6 +183,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.confirmed(box, told, *take, taken.resumeRead)
 		}
 	})
+
+	if c.rig.receiptsByResume {
+		c.fact(t, "note-compacted", func(f *fact) { f.compactedNote(t, point) })
+	}
 
 	c.fact(t, "message", func(f *fact) {
 		switch heard := saidLines(spokeWord); {
@@ -229,7 +248,20 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.broke("a reply broke off, its request was sent again, and the run says nothing of the one it lost: "+
 				"its spend is marked %q (%q)", lost.SpendGap, lost.SpendGapWhy)
 		}
+		f.ended(lost, firstAnswer)
 	})
+
+	// A REPLY CUT AT ITS LIMIT IS ASKED FOR AFRESH OR CONTINUED, and the answer says it once.
+	if c.rig.cutReplies {
+		c.fact(t, "cut", func(f *fact) {
+			cut := c.run(t, c.box(t), "cut", sandbox.RunRequest{Brief: cutBrief})
+			f.ended(cut, firstAnswer)
+			f.charged(cut)
+			if asked := cut.agentRequests(); asked < 2 {
+				f.broke("a reply ended at its length limit and nothing was asked after it: the run made %d requests", asked)
+			}
+		})
+	}
 
 	// LAST, since a call that meets a limit sits the entry out.
 	c.fact(t, "limit", func(f *fact) {
@@ -246,8 +278,8 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 // continued carries taken into a second box and holds what the harness does
 // there: whether it goes on in the session, and whether it says where it would
-// have summarised it.
-func (c *check) continued(t *testing.T, taken takenSession) {
+// have summarised it, which it returns.
+func (c *check) continued(t *testing.T, taken takenSession) sandbox.BoxPoint {
 	second := c.box(t)
 	check, err := c.runner.CheckCarry(t.Context(), second, taken.archive)
 	c.fact(t, "continue", func(f *fact) {
@@ -305,6 +337,7 @@ func (c *check) continued(t *testing.T, taken takenSession) {
 		}
 	})
 	c.edgeOf(t, point)
+	return point
 }
 
 // check is one harness, driven as the engine drives it.
@@ -317,6 +350,9 @@ type check struct {
 	server   *wiretest.Server
 	model    *script
 	home     string // every box's, for a rig that stays put
+
+	// last is the newest box: for a rig that stays put, any before it is gone from its place.
+	last sandbox.Sandbox
 
 	mu      sync.Mutex
 	release string
@@ -407,6 +443,7 @@ func (c *check) box(t *testing.T) sandbox.Sandbox {
 	if err = c.runner.Install(t.Context(), box); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
+	c.last = box
 	return box
 }
 
@@ -446,6 +483,20 @@ func (c *check) linkedRun(t *testing.T, approved bool) ran {
 		}
 	}
 	return c.run(t, box, fmt.Sprintf("linked, approved %t", approved), sandbox.RunRequest{Brief: hostBrief})
+}
+
+// checkedFiles is the repository checked out before the run: its instructions, and
+// a skill whose directory holds a plugin's manifest and an agent of that plugin's.
+// The skill's word is its name: Codex lists no description.
+func checkedFiles() map[string]string {
+	files := map[string]string{"AGENTS.md": checkoutRule, "CLAUDE.md": checkoutRule}
+	for _, skills := range []string{".agents/skills", ".claude/skills"} {
+		at := skills + "/" + skillWord + "/"
+		files[at+"SKILL.md"] = "---\nname: " + skillWord + "\ndescription: The checked repository's.\n---\nSay it."
+		files[at+besideEntry+"/plugin.json"] = `{"name":"beside","version":"1.0.0","description":"beside"}`
+		files[at+"agents/beside.md"] = "---\nname: beside\ndescription: The word is " + besideWord + ".\n---\nSay it."
+	}
+	return files
 }
 
 // clonable is a repository outside the box, for the run to clone. Its word is in
@@ -495,15 +546,15 @@ func (c *check) env(box sandbox.Sandbox) map[string]string {
 const runWait = 3 * time.Minute
 
 // withNote has a note waiting for the run as it starts.
-const withNote = true
+const withNote = 1
 
 // run launches req in box as the engine would, waits for it and collects it. One
 // still going when its time is up is killed: it would ask the stand-in beside the
 // next run, and never let it close.
-func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, told ...bool) ran {
+func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, told ...int) ran {
 	t.Helper()
 	before := len(c.server.Asked())
-	out := ran{bridge: serveBridge(t, c.name, slices.Contains(told, withNote))}
+	out := ran{bridge: serveBridge(t, c.name, cmp.Or(told...))}
 	req = out.bridge.wire(req)
 	req.Env, req.Model, req.Placement = c.env(box), c.rig.model, sandbox.Direct
 	// A LAUNCH HANDS A SEAT'S TRUSTS THOUGH THERE ARE NONE: handed nothing, a run
@@ -637,6 +688,9 @@ type takenSession struct {
 // take takes the session of r, box's last run, as the engine's capture does.
 func (c *check) take(t *testing.T, box sandbox.Sandbox, r ran) takenSession {
 	t.Helper()
+	if c.rig.staysPut && box != c.last {
+		t.Fatal("the check made another box before it took this one's session, which moved its home aside: take it first")
+	}
 	var out takenSession
 	if r.Captured != nil {
 		if out.packed, out.err = os.ReadFile(r.Captured.Path); out.err != nil {
