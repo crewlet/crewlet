@@ -14,21 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'seeds 0-500'
-          - 'seeds 1000000-1000500'
-          - 'seeds 2000000-2000500'
-          - 'seeds 3000000-3000500'
-          - 'seeds 4000000-4000500'
-          - 'seeds 5000000-5000500'
-          - 'seeds 6000000-6000500'
           - 'seeds 7000000-7000500'
-          - 'seeds 8000000-8000500'
-          - 'seeds 9000000-9000500'
           - 'seeds 10000000-10000500'
-          - 'suite ./internal/statelog/... ./internal/queue/jetstream ./internal/worklet ./cmd/crewlet'
-          - 'suite ./internal/engine'
-          - 'step 3d49755759dff6c4a2ed11aaabea0856dfdcdba0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 50e1522ac2fb5bca9063bc27923129536b85e18c
+          ref: 5a0e1328f2ddc2155f5ef0500cbd2bdcdf2ba735
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
