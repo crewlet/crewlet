@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -257,14 +258,15 @@ func TestASignInLookedUpElsewhereIsWrittenThere(t *testing.T) {
 	}
 }
 
-// A STEP-UP NO OTHER NODE CAN FINISH IS THIS SERVER'S TROUBLE: a 503, no cookie,
+// A STEP-UP NO OTHER NODE CAN FINISH IS THIS SERVER'S TROUBLE: a 503, no new cookie,
 // nothing written here and no try counted. Refused at the end of the session it
 // replaces, or that end being one nobody can confirm, it opens none; refused at the
-// open, or by nobody who can confirm it, that session is over, and the person is told
-// to sign in again, never to try again.
+// open, or by nobody who can confirm it, that session is over: its cookie is
+// taken back, and the person is told to sign in again, never to try again.
 //
 // Mutations: end the replaced session through what may end it on this node; open
-// beside an end nobody can confirm; answer the open as any other write.
+// beside an end nobody can confirm; answer the open as any other write; leave the
+// browser the cookie of a session that is over.
 func TestAStepUpNoOtherNodeFinishesOpensNothing(t *testing.T) {
 	t.Parallel()
 	none := errors.New("no data node took it")
@@ -283,10 +285,12 @@ func TestAStepUpNoOtherNodeFinishesOpensNothing(t *testing.T) {
 				o.Ends, o.EndsFor = ends, ends.asPerson
 			}, false)
 			rec := r.stepUp(t)
-			if rec.Code != http.StatusServiceUnavailable || len(rec.Result().Cookies()) != 0 {
-				t.Errorf("answered %d %s with cookies %v, want 503 and none", rec.Code, rec.Body, rec.Result().Cookies())
-			}
 			over := there.openErr != nil || there.openUnsure
+			left := rec.Result().Cookies()
+			taken := len(left) != 0 && !slices.ContainsFunc(left, func(c *http.Cookie) bool { return c.MaxAge >= 0 })
+			if rec.Code != http.StatusServiceUnavailable || taken != over || !over && len(left) != 0 {
+				t.Errorf("answered %d %s with cookies %v, the old session over: %t", rec.Code, rec.Body, left, over)
+			}
 			if len(there.starts) != 0 || len(there.closes) != 0 != over {
 				t.Errorf("elsewhere it opened %v and closed %v", there.starts, there.closes)
 			}

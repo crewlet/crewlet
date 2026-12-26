@@ -1124,6 +1124,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 			opID := sessionOpID(lineage)
 			log.WarnContext(r.Context(), "api_step_up_open_failed",
 				"replaces", how.replaces, "op_id", opID, "error", err)
+			s.clearSession(w)
 			httpjson.UnavailableWith(w, httpjson.CodeUnavailable, 0,
 				httpjson.Detail{"detail": replacedAndOver, "op_id": opID})
 			return loginResponse{}, false
@@ -1141,6 +1142,7 @@ func (s *Service) openSignIn(w http.ResponseWriter, r *http.Request,
 		// session that ended — a cookie that signs its holder out on
 		// their first request, beside an event saying they signed in.
 		if how.replaces != "" {
+			s.clearSession(w)
 			unresolvedSaying(w, r, "api_step_up_session_unresolved", opened.Result, replacedAndOver)
 			return loginResponse{}, false
 		}
