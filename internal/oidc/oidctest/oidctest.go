@@ -16,7 +16,9 @@
 // Subjects are PAIRWISE by default, as ADR-0185 expects of an issuer: one person
 // is a different subject to each client ([Issuer.Subject]). A test reshapes the
 // next tokens ([Issuer.Reshape]), the discovery document ([Issuer.Document]) and
-// the token endpoint's answer ([Issuer.RefuseTokens]) to prove each refusal.
+// the token endpoint's answer ([Issuer.RefuseTokens]) to prove each refusal, and
+// says how it hands out refresh tokens ([Issuer.Refresh]) and what ends them
+// ([Issuer.SignOut], [Issuer.Close]).
 package oidctest
 
 import (
@@ -163,7 +165,25 @@ type Callback struct {
 type grant struct {
 	clientID, redirect, challenge, method, nonce, sid string
 	person                                            Person
-	used                                              bool
+	used, offline                                     bool
+}
+
+// Refreshing is how an issuer hands out refresh tokens and answers them.
+type Refreshing struct {
+	// OnlyOffline gives one to a client that asked for `offline_access` alone.
+	OnlyOffline bool
+	// Same answers a renewal with no new token, so the first stays good; else each
+	// is spent by its use, and presented again ends its session's tokens (RFC 9700
+	// section 4.14.2).
+	Same bool
+	// NoIDToken leaves the ID token out of a renewal's answer.
+	NoIDToken bool
+}
+
+// refresh is one refresh token, and the grant it renews.
+type refresh struct {
+	grant *grant
+	spent bool
 }
 
 // Issuer is the issuer a test serves.
@@ -181,6 +201,9 @@ type Issuer struct {
 	mu            sync.Mutex
 	public        bool
 	codes         map[string]*grant
+	refreshing    Refreshing
+	refreshes     map[string]*refresh
+	ended         map[string]bool
 	shape         func(*Token)
 	document      func(map[string]any)
 	published     map[Key]bool
@@ -215,6 +238,7 @@ func New(tb testing.TB, opts ...Option) *Issuer {
 	tb.Helper()
 	i := &Issuer{
 		now: time.Now, codes: map[string]*grant{}, served: map[string]int{},
+		refreshes: map[string]*refresh{}, ended: map[string]bool{},
 		published: map[Key]bool{KeyRSA: true, KeyEC: true, KeyEd25519: true, KeyWeakRSA: true},
 	}
 	for _, opt := range opts {
@@ -313,6 +337,31 @@ func (i *Issuer) RefuseTokens(status int, code string) {
 	i.refuseStatus, i.refuseCode = status, code
 }
 
+// Refresh sets how the issuer hands out refresh tokens from now on.
+func (i *Issuer) Refresh(how Refreshing) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.refreshing = how
+}
+
+// SignOut ends the issuer's session sid, and with it the refresh tokens given under
+// it without `offline_access` (Back-Channel Logout 1.0 section 2.7). It sends no
+// notice.
+func (i *Issuer) SignOut(sid string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.ended[sid] = true
+}
+
+// Close closes person's account: none of their refresh tokens is good any more.
+func (i *Issuer) Close(person string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for _, held := range i.refreshes {
+		held.spent = held.spent || held.grant.person.Key == person
+	}
+}
+
 // Served is how many requests path has answered.
 func (i *Issuer) Served(path string) int {
 	i.mu.Lock()
@@ -367,11 +416,11 @@ func (i *Issuer) Authorize(authorizationURL string, p Person) (Callback, error) 
 		return Callback{}, errors.New("oidctest: no code_challenge")
 	}
 	return i.grantCode(q.Get("client_id"), q.Get("redirect_uri"), q.Get("code_challenge"),
-		q.Get("code_challenge_method"), q.Get("nonce"), q.Get("state"), p), nil
+		q.Get("code_challenge_method"), q.Get("nonce"), q.Get("state"), q.Get("scope"), p), nil
 }
 
 // grantCode mints the code an authorization request answers p with.
-func (i *Issuer) grantCode(clientID, redirect, challenge, method, nonce, state string,
+func (i *Issuer) grantCode(clientID, redirect, challenge, method, nonce, state, scope string,
 	p Person) Callback {
 
 	code := random()
@@ -380,7 +429,8 @@ func (i *Issuer) grantCode(clientID, redirect, challenge, method, nonce, state s
 	i.sessions++
 	i.lastSID = fmt.Sprintf("sid-%d", i.sessions)
 	i.codes[code] = &grant{clientID: clientID, redirect: redirect, challenge: challenge,
-		method: method, nonce: nonce, sid: i.lastSID, person: p}
+		method: method, nonce: nonce, sid: i.lastSID, person: p,
+		offline: strings.Contains(" "+scope+" ", " offline_access ")}
 	return Callback{Code: code, State: state, RedirectURI: redirect}
 }
 
@@ -395,7 +445,7 @@ func (i *Issuer) serveDocument(w http.ResponseWriter, r *http.Request) {
 		"subject_types_supported":               []string{"pairwise"},
 		"id_token_signing_alg_values_supported": []string{"RS256", "PS256", "ES256", "EdDSA"},
 		"code_challenge_methods_supported":      []string{"S256"},
-		"scopes_supported":                      []string{"openid", "email"},
+		"scopes_supported":                      []string{"openid", "email", "offline_access"},
 	}
 	i.mu.Lock()
 	edit, reads := i.document, len(i.clientKeys) > 0
@@ -464,6 +514,10 @@ func (i *Issuer) serveToken(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, i.refuseStatus, i.refuseCode)
 		return
 	}
+	if r.PostForm.Get("grant_type") == "refresh_token" {
+		i.renew(w, r.PostForm)
+		return
+	}
 	if r.PostForm.Get("grant_type") != "authorization_code" {
 		oauthError(w, http.StatusBadRequest, "unsupported_grant_type")
 		return
@@ -491,10 +545,54 @@ func (i *Issuer) serveToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	i.lastIDToken = token
-	writeJSON(w, http.StatusOK, map[string]any{
-		"access_token": "at-" + random(), "refresh_token": "rt-" + random(), "token_type": "Bearer",
-		"expires_in": 3600, "id_token": token,
-	})
+	answer := map[string]any{"access_token": "at-" + random(), "token_type": "Bearer",
+		"expires_in": 3600, "id_token": token}
+	if g.offline || !i.refreshing.OnlyOffline {
+		answer["refresh_token"] = i.mintRefresh(g)
+	}
+	writeJSON(w, http.StatusOK, answer)
+}
+
+// mintRefresh is a new refresh token for g. Called with i.mu held.
+func (i *Issuer) mintRefresh(g *grant) string {
+	token := "rt-" + random()
+	i.refreshes[token] = &refresh{grant: g}
+	return token
+}
+
+// renew answers a refresh token's request. Called with i.mu held.
+func (i *Issuer) renew(w http.ResponseWriter, form url.Values) {
+	held := i.refreshes[form.Get("refresh_token")]
+	switch {
+	case held == nil || form.Get("client_id") != held.grant.clientID,
+		i.ended[held.grant.sid] && !held.grant.offline:
+		oauthError(w, http.StatusBadRequest, "invalid_grant")
+		return
+	case held.spent:
+		// PRESENTED AGAIN: every token of the grant is taken back.
+		for _, other := range i.refreshes {
+			other.spent = other.spent || other.grant == held.grant
+		}
+		oauthError(w, http.StatusBadRequest, "invalid_grant")
+		return
+	}
+	answer := map[string]any{"access_token": "at-" + random(), "token_type": "Bearer", "expires_in": 3600}
+	if !i.refreshing.Same {
+		held.spent = true
+		answer["refresh_token"] = i.mintRefresh(held.grant)
+	}
+	if !i.refreshing.NoIDToken {
+		// NO NONCE, as Core 1.0 section 12.2 has a renewal's.
+		renewed := *held.grant
+		renewed.nonce = ""
+		token, err := i.mint(&renewed)
+		if err != nil {
+			oauthError(w, http.StatusInternalServerError, "server_error")
+			return
+		}
+		i.lastIDToken, answer["id_token"] = token, token
+	}
+	writeJSON(w, http.StatusOK, answer)
 }
 
 // mint is the ID token a grant is answered with, reshaped as the test asked.
@@ -509,6 +607,9 @@ func (i *Issuer) mint(g *grant) (string, error) {
 		// What an engine must never read: a proof of age, a method and a level.
 		"auth_time": now.Unix(), "amr": []string{"pwd", "mfa"}, "acr": "urn:example:loa:high",
 	}}
+	if g.nonce == "" {
+		delete(t.Claims, "nonce")
+	}
 	t.Use(KeyRSA)
 	if i.shape != nil {
 		i.shape(t)

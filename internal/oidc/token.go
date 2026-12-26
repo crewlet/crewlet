@@ -25,54 +25,67 @@ const (
 	maxEmail = 320
 )
 
-// exchange redeems code at the token endpoint and answers the raw ID token. A
-// public client: the verifier is the proof, and no secret or Authorization
-// header is sent.
-func (rp *RelyingParty) exchange(ctx context.Context, doc *document, f Flight, code string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, requestBudget)
-	defer cancel()
-	form := url.Values{
+// tokens is what this engine reads of the token endpoint's answer.
+type tokens struct {
+	Access  string       `json:"access_token"`
+	IDToken string       `json:"id_token"`
+	Refresh RefreshToken `json:"refresh_token"`
+}
+
+// exchange redeems code at the token endpoint and answers the raw ID token, and
+// the refresh token beside it where there is one.
+func (rp *RelyingParty) exchange(ctx context.Context, doc *document, f Flight, code string) (tokens, error) {
+	answer, err := rp.askTokens(ctx, doc, url.Values{
 		"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {rp.redirect},
 		"client_id": {rp.clientID}, "code_verifier": {f.Verifier},
+	})
+	if err != nil {
+		return tokens{}, err
 	}
+	if answer.IDToken == "" {
+		return tokens{}, &Refusal{Reason: ReasonNoIDToken}
+	}
+	return answer, nil
+}
+
+// askTokens sends form to the token endpoint. A public client: the verifier or the
+// refresh token is the proof, and no secret or Authorization header is sent.
+func (rp *RelyingParty) askTokens(ctx context.Context, doc *document, form url.Values) (tokens, error) {
+	ctx, cancel := context.WithTimeout(ctx, requestBudget)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, doc.token, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", fmt.Errorf("%w: %w", ErrUnreachable, err)
+		return tokens{}, fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	resp, err := rp.client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("%w: the token endpoint: %w", ErrUnreachable, err)
+		return tokens{}, fmt.Errorf("%w: the token endpoint: %w", ErrUnreachable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := readBounded(resp.Body, maxAnswer)
 	if err != nil {
-		return "", fmt.Errorf("the token endpoint: %w", err)
+		return tokens{}, fmt.Errorf("the token endpoint: %w", err)
 	}
 	switch status := resp.StatusCode; {
 	case status == http.StatusOK:
 	case status == http.StatusTooManyRequests || status >= 500 || status < 400:
 		// A 3xx lands here too: an issuer's endpoints are exact, and one that
 		// moves is not the person's to fix.
-		return "", fmt.Errorf("%w: the token endpoint answered %d", ErrUnreachable, status)
+		return tokens{}, fmt.Errorf("%w: the token endpoint answered %d", ErrUnreachable, status)
 	default:
 		var refused struct {
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(body, &refused)
-		return "", &Refusal{Reason: ReasonIssuerRefused, IssuerError: issuerError(refused.Error)}
+		return tokens{}, &Refusal{Reason: ReasonIssuerRefused, IssuerError: issuerError(refused.Error)}
 	}
-	var answer struct {
-		IDToken string `json:"id_token"`
-	}
+	var answer tokens
 	if err := json.Unmarshal(body, &answer); err != nil {
-		return "", fmt.Errorf("%w: the token endpoint's answer is not a JSON object: %w", ErrUnreachable, err)
+		return tokens{}, fmt.Errorf("%w: the token endpoint's answer is not a JSON object: %w", ErrUnreachable, err)
 	}
-	if answer.IDToken == "" {
-		return "", &Refusal{Reason: ReasonNoIDToken}
-	}
-	return answer.IDToken, nil
+	return answer, nil
 }
 
 // jws is a compact JWS split and decoded, its header read for what this
@@ -204,21 +217,11 @@ func (rp *RelyingParty) checkSignature(ctx context.Context, doc *document, t jws
 // the first reason it is refused, or none; its instants are [RelyingParty.dated]'s,
 // asked after.
 func (rp *RelyingParty) judge(c claims, f Flight) Reason {
-	switch {
-	case c.Issuer != rp.issuer:
-		return ReasonIssuer
-	case !slices.Contains(c.Audience, rp.clientID):
-		return ReasonAudience
-	case (len(c.Audience) > 1 || c.AuthorizedParty != "") && c.AuthorizedParty != rp.clientID:
-		return ReasonAuthorizedParty
+	switch reason := rp.addressed(c); {
+	case reason != "":
+		return reason
 	case c.Nonce == "" || subtle.ConstantTimeCompare([]byte(c.Nonce), []byte(f.Nonce)) != 1:
 		return ReasonNonce
-	case c.Expires == nil:
-		return ReasonExpired
-	case c.IssuedAt == nil:
-		return ReasonIssuedAt
-	case !printable(c.Subject):
-		return ReasonSubject
 	case !bytes.Equal(c.EmailVerified, []byte("true")):
 		return ReasonEmailUnverified
 	case !addressText(c.Email):
@@ -229,20 +232,50 @@ func (rp *RelyingParty) judge(c claims, f Flight) Reason {
 	return ""
 }
 
+// addressed holds a token to what every ID token must be: this issuer's, for this
+// client, about a subject, and dated.
+func (rp *RelyingParty) addressed(c claims) Reason {
+	switch {
+	case c.Issuer != rp.issuer:
+		return ReasonIssuer
+	case !slices.Contains(c.Audience, rp.clientID):
+		return ReasonAudience
+	case (len(c.Audience) > 1 || c.AuthorizedParty != "") && c.AuthorizedParty != rp.clientID:
+		return ReasonAuthorizedParty
+	case c.Expires == nil:
+		return ReasonExpired
+	case c.IssuedAt == nil:
+		return ReasonIssuedAt
+	case !printable(c.Subject):
+		return ReasonSubject
+	}
+	return ""
+}
+
 // dated holds an ID token's instants to the fleet's time and to the flight's start.
 // The issuer's `iat` is on its clock, not the fleet's: [Skew] is all that holds it to
 // the start.
 func (rp *RelyingParty) dated(c claims, f Flight) error {
-	at, issued := rp.fleet.Outside(), c.IssuedAt.time()
+	if err := rp.lives(c); err != nil {
+		return err
+	}
+	if !c.IssuedAt.time().Before(f.Began.Add(-Skew)) {
+		return nil
+	}
+	if f.Undated {
+		return ErrUndated
+	}
+	return &Refusal{Reason: ReasonIssuedAt}
+}
+
+// lives holds an ID token's instants to the fleet's time.
+func (rp *RelyingParty) lives(c claims) error {
+	at := rp.fleet.Outside()
 	switch {
 	case at.Past(c.Expires.time().Add(Skew)):
 		return late(at, ReasonExpired)
-	case at.ToCome(issued.Add(-Skew)):
+	case at.ToCome(c.IssuedAt.time().Add(-Skew)):
 		return late(at, ReasonIssuedAt)
-	case issued.Before(f.Began.Add(-Skew)) && f.Undated:
-		return ErrUndated
-	case issued.Before(f.Began.Add(-Skew)):
-		return &Refusal{Reason: ReasonIssuedAt}
 	case c.NotBefore != nil && at.ToCome(c.NotBefore.time().Add(-Skew)):
 		return late(at, ReasonNotYetValid)
 	}
