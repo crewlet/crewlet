@@ -14,7 +14,11 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 10150304'
+          - 'say ./internal/engine ^(TestANodeWhoseDatabaseWasReplacedGoesOn|TestALoneNodeWhoseDatabaseWasReplacedGoesThroughBothReanchors|TestANodeThatWroteOnAnEmptyBrokerKeepsItsRows|TestADatabaseMovedAsideOwesEveryUsageDay)$ 1'
+          - 'say ./internal/engine ^(TestANodeWhoseDatabaseWasReplacedGoesOn|TestALoneNodeWhoseDatabaseWasReplacedGoesThroughBothReanchors|TestANodeThatWroteOnAnEmptyBrokerKeepsItsRows|TestADatabaseMovedAsideOwesEveryUsageDay)$ 1'
+          - 'say ./internal/engine ^(TestANodeWhoseDatabaseWasReplacedGoesOn|TestALoneNodeWhoseDatabaseWasReplacedGoesThroughBothReanchors|TestANodeThatWroteOnAnEmptyBrokerKeepsItsRows|TestADatabaseMovedAsideOwesEveryUsageDay)$ 1'
+          - 'say ./internal/engine ^(TestANodeWhoseDatabaseWasReplacedGoesOn|TestALoneNodeWhoseDatabaseWasReplacedGoesThroughBothReanchors|TestANodeThatWroteOnAnEmptyBrokerKeepsItsRows|TestADatabaseMovedAsideOwesEveryUsageDay)$ 1'
+          - 'say ./internal/engine ^(TestANodeWhoseDatabaseWasReplacedGoesOn|TestALoneNodeWhoseDatabaseWasReplacedGoesThroughBothReanchors|TestANodeThatWroteOnAnEmptyBrokerKeepsItsRows|TestADatabaseMovedAsideOwesEveryUsageDay)$ 1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 0a6cc90934b1f8d65785a70a7ad9015c4f9daae6
+          ref: d61585b4b3730e11aedf4ebdc82efc99aaa90922
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
