@@ -380,7 +380,7 @@ test("an ending that did not last says whose it was", async () => {
   mount(
     detail({
       // UNDER AN HOUR: a longer one reads "yesterday" to whoever runs this after midnight.
-      ineffective: { fix_digest: "x", applied_at: ago(31), alone: true },
+      ineffective: { fix_digest: "x", applied_at: ago(31.5), alone: true },
       history: [
         line("applied", 50, { by: person }),
         line("ineffective", 40),
