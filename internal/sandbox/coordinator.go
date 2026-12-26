@@ -5326,7 +5326,7 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 		// failure.
 		c.oweEndingAfter(ctx, decided, e, 0)
 		return &ending, nil
-	case errors.Is(err, errKeepUnlooked), errors.Is(err, errKeepUndecided):
+	case errors.Is(err, errKeepUnlooked), errors.Is(err, errKeepUndecided), errors.Is(err, errKeepWaits):
 		// ITS BOX IS STILL TO KEEP: tried again as a recovered one is, holding the run's
 		// slot and conversation alone.
 		c.finishKeeping(decided, e, answerRetryCeiling, errors.Is(err, errKeepUnlooked))

@@ -203,6 +203,10 @@ var errKeepUnlooked = errors.New("sandbox: the box could not be looked at, so it
 // meanwhile would buy nobody anything. One past its age goes ([Coordinator.keepable]).
 var errKeepUndecided = errors.New("sandbox: what decides whether the box is kept could not be read")
 
+// errKeepWaits is a keep that found a read of the job at work in the box: it has not begun, and is
+// made once that has ended.
+var errKeepWaits = errors.New("sandbox: a read of the run's job is still at work in its box, which is kept after it")
+
 // refusedOwedFor is how long a box whose kill was refused counts as leaving the disk
 // ([owedBytes]). TEN MINUTES: the host's sweep tries the kill again every
 // [DefaultPollInterval], some forty times by then, so one that still stands may never go,
@@ -671,7 +675,20 @@ func (c *Coordinator) keepAhead(run PendingRun) bool {
 // teardown's each, all within the stop's one grace, on a turn's own frame too. The error is
 // a box left as it is: the stop cut its keep, or its cell, its records or a store did not
 // answer. A box scanned by then is not scanned again ([keptScan]).
+//
+// NEVER BESIDE A READ OF ITS JOB, which may work on after its asker's link was cut: the keep, which
+// stops the box, is made after it, and a read that comes meanwhile waits ([Coordinator.readAlone]).
 func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) (bool, error) {
+	if c.mayHaveKept(run) {
+		end, begun := c.readUnlessRead(run)
+		if !begun {
+			log.InfoContext(ctx, "sandbox_box_keep_waits", "turn_id", run.TurnID, "launch_id", run.LaunchID,
+				"sandbox_id", run.SandboxID, "detail", "a read of the run's job is still at work in its box; "+
+					"the box is kept once that has ended")
+			return false, errKeepWaits
+		}
+		defer end()
+	}
 	kept, err := c.decideBox(ctx, run)
 	if err == nil {
 		c.mu.Lock()

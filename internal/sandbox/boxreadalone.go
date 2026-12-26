@@ -8,7 +8,7 @@ import (
 )
 
 // Two rules of a box read that is asked again (boxhost.go): the box is read by
-// one read at a time, and a node that drains waits for no other node's answer.
+// one read at a time, its keep ([Coordinator.keepBox]) counted as one, and a node that drains waits for no other node's answer.
 
 // jobReads is the reads of its jobs' boxes a node is making, by launch.
 type jobReads struct {
@@ -82,7 +82,7 @@ func (c *Coordinator) readAlone(ctx context.Context, run PendingRun) (func(), er
 		r.mu.Unlock()
 		if !waited {
 			log.InfoContext(ctx, "sandbox_box_read_waits", "turn_id", run.TurnID, "launch_id", run.LaunchID,
-				"detail", "another read of the job's box is still under way on this node; this one "+
+				"detail", "another read of the job's box, or its keep, is still under way on this node; this one "+
 					"starts once it has ended")
 		}
 		select {

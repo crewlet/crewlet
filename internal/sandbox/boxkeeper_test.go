@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -29,10 +30,20 @@ const hostBoot = "node-a:1"
 //fixedwait:bubble
 func newMovedSeat(t *testing.T) *movedSeat {
 	t.Helper()
+	return movedSeatAfter(t, func(*coordRig) {})
+}
+
+// movedSeatAfter is [newMovedSeat] with meanwhile done once the run suspended, before it settles.
+//
+//fixedwait:bubble
+func movedSeatAfter(t *testing.T, meanwhile func(*coordRig)) *movedSeat {
+	t.Helper()
 	rig, logbook, provider, records, _, m := keepingNode(t, 32<<30)
 	launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+	rig.suspend("t2")
+	meanwhile(rig)
 	s := &movedSeat{coordRig: rig, host: rig.coordinator, logbook: logbook, provider: provider, records: records,
-		run: decideSettled(t, rig, "t2", CaptureLanded), at: BoxHost{Boot: hostBoot}}
+		run: settle(t, rig, "t2", CaptureLanded), at: BoxHost{Boot: hostBoot}}
 	owesEnd(t, rig, "t2")
 	s.host.incarnation, s.host.lease = hostBoot, notLeased
 
@@ -46,7 +57,9 @@ func newMovedSeat(t *testing.T) *movedSeat {
 	t.Cleanup(holder.Stop)
 	holder.SetManager(m)
 	holder.node, holder.keep, holder.sessions, holder.restore = "node-b", s.host.keep, s.host.sessions, s.host.restore
-	holder.seatCap = func(string) int { return 2 }
+	// A SLOT TO SPARE, so that a held seat is one that owes something.
+	s.host.seatCap = func(string) int { return 2 }
+	holder.seatCap = s.host.seatCap
 	holder.kept.heads, holder.kept.meter = s.host.kept.heads, s.host.kept.meter
 	s.holder = holder
 	if err := holder.RecoverSeat(t.Context(), "swe", lease.Owner, lease.Epoch, rigInbox, nil); err != nil {
@@ -436,4 +449,126 @@ func TestAHostsWaiterStartsTheKeepsItOwes(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A BOX IS KEPT BESIDE NO READ OF ITS JOB. One asked for over a link that was cut works on at the
+// host while its claim settles the run by the result kept before: the keep starts nothing beside it
+// and is made after it, whoever holds the seat by then.
+//
+// Mutations: keep without asking, and the box stops and its home is scanned under the read; take the
+// read for a box that can't be kept, and the turn's work goes; owe the ending as one that failed, and
+// the whole seat waits.
+func TestABoxIsKeptOnceTheReadOfItsJobHasEnded(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		moved bool
+		keep  func(*testing.T, *movedSeat)
+	}{
+		"its seat moved": {moved: true, keep: func(t *testing.T, s *movedSeat) { s.pass(t) }},
+		"its seat is here": {keep: func(_ *testing.T, s *movedSeat) {
+			s.look(answerRetryCeiling)
+			synctest.Wait()
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				var reads *slowReads
+				readOver, keeps := false, 0
+				s := movedSeatAfter(t, func(rig *coordRig) {
+					reads = readSlowly(rig)
+					run := rig.get("t2")
+					if _, won, err := rig.pending.ClaimForResume(t.Context(), "t2", CompletionTail(run.LaunchID),
+						rigLease); err != nil || !won {
+						t.Fatalf("ClaimForResume = %v, %v", won, err)
+					}
+					host := rig.coordinator
+					go func() {
+						// WHAT IT ANSWERS NOBODY HEARS: its asker's link is cut.
+						_, _, _ = host.ReadHostedBox(t.Context(), "t2", run.LaunchID, run.SandboxID, BoxReadCollect, false)
+						readOver = true
+					}()
+					synctest.Wait()
+					if made, _ := reads.counts(); made != 1 {
+						t.Fatalf("the premise: %d reads of the box under way, want one", made)
+					}
+				})
+				s.provider.onKeep = func(context.Context) error {
+					if keeps++; !readOver {
+						t.Error("the box was kept beside the read of its job")
+					}
+					return nil
+				}
+				if !tc.moved {
+					lease := Fence{Owner: hostBoot, Epoch: rigLease.Epoch + 2}
+					s.host.lease = leased(lease)
+					if err := s.host.RecoverSeat(t.Context(), "swe", lease.Owner, lease.Epoch, rigInbox, nil); err != nil {
+						t.Fatalf("RecoverSeat: %v", err)
+					}
+				}
+				tc.keep(t, s)
+				if keeps != 0 || !s.waits() || s.killed() {
+					t.Fatalf("beside the read the box was kept %d times, waits %v, was deleted %v; want it left alone",
+						keeps, s.waits(), s.killed())
+				}
+				s.host.mu.Lock()
+				held := s.host.wantsHoldLocked("swe")
+				s.host.mu.Unlock()
+				if held {
+					t.Error("the whole seat waits for the read, want its conversation alone")
+				}
+				close(reads.next)
+				synctest.Wait()
+				if !readOver {
+					t.Fatal("the read of the job didn't end")
+				}
+				tc.keep(t, s)
+				if keeps != 1 || !s.recorded() || s.killed() {
+					t.Errorf("after the read the box was kept %d times, is recorded %v and deleted %v; want it kept once",
+						keeps, s.recorded(), s.killed())
+				}
+			})
+		})
+	}
+}
+
+// A READ THAT COMES WHILE THE BOX IS KEPT WAITS, and never counts as one that failed: out of its
+// asker's time it is said to have found the host busy, and once the keep has ended the row, which
+// has the run's ending, licenses no read. So no read ever touches a box that was kept.
+//
+// Mutations: let the read begin beside the keep, or have it fail.
+func TestAReadWaitsForTheKeepOfItsBox(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		s := newMovedSeat(t)
+		let, collected := make(chan struct{}), 0
+		ends := sync.OnceFunc(func() { close(let) })
+		defer ends()
+		s.provider.onKeep = func(context.Context) error { <-let; return nil }
+		s.runner.CollectFunc = func(context.Context) error { collected++; return nil }
+		s.pass(t)
+		ask := func(ctx context.Context) BoxReadReply {
+			return AnswerBoxRead(ctx, s.host, BoxReadRequest{ID: "r1", TurnID: "t2", LaunchID: s.run.LaunchID,
+				SandboxID: s.run.SandboxID, Read: BoxReadCollect})
+		}
+		short, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		if reply := ask(short); !reply.Busy {
+			t.Errorf("out of time behind the keep the host answered %+v, want it busy", reply)
+		}
+		var late *BoxReadReply
+		go func() { r := ask(t.Context()); late = &r }()
+		synctest.Wait()
+		if late != nil {
+			t.Fatalf("beside the keep the host answered %+v, want the read to wait", *late)
+		}
+		ends()
+		synctest.Wait()
+		if late == nil || late.Refused == "" {
+			t.Errorf("after the keep the host answered %+v, want the read refused by the row", late)
+		}
+		if collected != 0 || !s.recorded() {
+			t.Errorf("the box was read %d times and is recorded %v; want it kept, and not read", collected, s.recorded())
+		}
+	})
 }
