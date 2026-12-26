@@ -17,12 +17,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'split-redeemed-name-unsealed'
+          - 'b-react-unjudged b-grants-unjudged b-reset-unjudged b-invite-unjudged b-create-unjudged b-another-method'
+          - 'b-unread-unobserved b-invite-unconferred b-create-unconferred b-own-writer-invite b-own-writer-create b-name-sent'
+          - 'b-machine-sent b-minted-link-sent b-retired-sent b-page-may-go-back b-secret-beside-unknown b-link-beside-unknown'
+          - 'b-address-in-clear b-secret-crosses b-not-taken-back b-gone-for-good b-last-told-stands b-no-log-read'
+          - 'b-out-never-dropped b-out-forgotten b-login-named-not-moved b-seat-let-through b-name-let-through b-any-stage'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: rig, persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: tree, ref: 72e65e5778920cd9c9e88635053ede35568bac70, persist-credentials: false}
+        with: {path: tree, ref: 9798b4dc2dcb8ecd64bc396103333467f845e1c0, persist-credentials: false}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: tree/go.mod, cache: false}
       - name: break it
@@ -36,6 +40,6 @@ jobs:
           git apply ../rig/files/change.patch
           export CREWLET_GO=$(command -v go)
           # shellcheck disable=SC2086 # WHAT is a list
-          python3 ../rig/breaks/switch.py ../rig/breaks/runown.py $WHAT 2>&1 | grep -v downloading | tee ../out.txt
+          python3 ../rig/breaks/switch.py ../rig/breaks/runb.py $WHAT 2>&1 | grep -v downloading | tee ../out.txt
           if grep -E 'GREEN|NOT CLEAN|NOT BUILT|NO TESTS|: BUILD|NOT RUN|NOT APPLIED' ../out.txt; then exit 1; fi
           grep -q 'MUTANTS done, 0 not red' ../out.txt
