@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iam/credential"
@@ -127,11 +128,6 @@ func (s *Service) signOutForIssuer(w http.ResponseWriter, r *http.Request, logou
 
 	p := &pendingLogout{key: key, subject: logout.Subject, sid: logout.SessionID,
 		closed: map[string]bool{}}
-	// THE END AT RECEIPT bounds whose sessions it ends: read again later, a
-	// person's sign-in since would be ended too.
-	if end, err := s.directory.IdentityLogEnd(r.Context()); err == nil {
-		p.end, p.atEnd = end, true
-	}
 	err := s.advanceLogout(r.Context(), p)
 	if err == nil {
 		return true
@@ -155,6 +151,11 @@ type pendingLogout struct {
 	resolved      bool
 	person, under string
 
+	// marked is whether the sign-ins still under way have their mark, which
+	// stands for longer than a follow-up runs ([coord.NoticeMarkRetention]), so
+	// one write covers every retry.
+	marked bool
+
 	// end is the identity log's end when the logout arrived, or the first
 	// read after it where that one failed.
 	atEnd bool
@@ -172,6 +173,23 @@ var errBehind = errors.New("authapi: this node has not applied every sign-in the
 // advanceLogout takes a logout as far as it can and reports nil once every
 // session it names is closed. Safe to call again where it failed.
 func (s *Service) advanceLogout(ctx context.Context, p *pendingLogout) error {
+	// THE MARK BEFORE THE END: a session recorded past the end this reads was
+	// recorded after the mark, and reads it ([Service.recordedBeforeNotices]).
+	if !p.marked {
+		if err := s.markLogout(ctx, p); err != nil {
+			return err
+		}
+		p.marked = true
+	}
+	// THE END AT RECEIPT bounds whose sessions it ends: read again later, a
+	// person's sign-in since would be ended too.
+	if !p.atEnd {
+		end, err := s.directory.IdentityLogEnd(ctx)
+		if err != nil {
+			return err
+		}
+		p.end, p.atEnd = end, true
+	}
 	if !p.resolved {
 		if err := s.resolveLogout(ctx, p); err != nil {
 			return err
@@ -180,13 +198,6 @@ func (s *Service) advanceLogout(ctx context.Context, p *pendingLogout) error {
 	if p.person == "" && p.under == "" {
 		log.InfoContext(ctx, "api_issuer_logout_nobody")
 		return nil
-	}
-	if !p.atEnd {
-		end, err := s.directory.IdentityLogEnd(ctx)
-		if err != nil {
-			return err
-		}
-		p.end, p.atEnd = end, true
 	}
 	ending, vouched, err := s.directory.SessionsToSignOut(ctx, p.person, p.under, s.signer.Clock(), p.end)
 	switch {
@@ -225,6 +236,23 @@ func (s *Service) advanceLogout(ctx context.Context, p *pendingLogout) error {
 	return nil
 }
 
+// markLogout leaves a logout's mark: of its session alone where it names one, or a
+// `sid` that names one browser would end what the person began in another.
+func (s *Service) markLogout(ctx context.Context, p *pendingLogout) error {
+	if p.sid != "" {
+		under, err := s.issuerSessionBlind(ctx, p.sid)
+		if err != nil {
+			return err
+		}
+		return s.markNotice(ctx, issuerSessionMark(under), time.Time{})
+	}
+	blind, err := s.issuerBlind(ctx, oidc.Identity{Issuer: s.issuer.Issuer(), Subject: p.subject})
+	if err != nil {
+		return err
+	}
+	return s.markNotice(ctx, issuerSubjectMark(blind), time.Time{})
+}
+
 // resolveLogout finds the person and the issuer session a logout names.
 func (s *Service) resolveLogout(ctx context.Context, p *pendingLogout) error {
 	var person string
@@ -233,15 +261,19 @@ func (s *Service) resolveLogout(ctx context.Context, p *pendingLogout) error {
 		if err != nil {
 			return err
 		}
-		held, _, err := s.directory.PersonByIssuer(ctx, blind)
-		if err != nil {
+		holder, vouched, err := s.directory.IssuerHolder(ctx, blind, p.end)
+		switch {
+		case err != nil:
 			return err
-		}
-		if held.ID == "" {
+		case !vouched:
+			// WHOEVER THEY NAME: the link may have moved in what this node has
+			// not applied.
+			return errBehind
+		case holder == "":
 			p.resolved = true
 			return nil
 		}
-		person = held.ID
+		person = holder
 	}
 	under, err := s.issuerSessionBlind(ctx, p.sid)
 	if err != nil {
@@ -266,12 +298,13 @@ func (s *Service) closeForIssuer(ctx context.Context, ended iamdomain.SessionRec
 	return opID, result, err
 }
 
-// Bounds on finishing a logout after its 200. The hour is the issuer
-// re-check's period (ADR-0185), the net under a dropped logout; retries start
-// fast, since a node is usually behind by a moment; and a burst past the cap
-// is answered 503, each follow-up being a goroutine held for up to the hour.
+// Bounds on finishing a logout after its 200. The hour ([coord.NoticeFollowUp])
+// is the issuer re-check's period (ADR-0185), the net under a dropped logout;
+// retries start fast, since a node is usually behind by a moment; and a burst
+// past the cap is answered 503, each follow-up being a goroutine held for up to
+// the hour.
 const (
-	logoutFollowUp     = time.Hour
+	logoutFollowUp     = coord.NoticeFollowUp
 	logoutRetryFloor   = 250 * time.Millisecond
 	logoutRetryCeiling = 5 * time.Second
 	maxLogoutFollowUps = 256
@@ -380,8 +413,7 @@ func (s *Service) claimNotice(w http.ResponseWriter, r *http.Request, ticket *cr
 	switch {
 	case err != nil:
 		log.WarnContext(r.Context(), "api_issuer_notice_unclaimed", "error", err)
-		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),
-			httpjson.Detail{"detail": "This node can't record the notice now. Send it again."})
+		noticeAgain(w)
 		return "", false
 	case !won:
 		ticket.Fail()
@@ -413,21 +445,42 @@ func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, disabl
 		abandoned(w, r, err)
 		return false
 	}
-	held, _, err := s.directory.PersonByIssuer(r.Context(), blind)
+	// THE MARK BEFORE THE EPOCH, and whether or not anybody holds the subject yet:
+	// a sign-in still under way reads it.
+	if err = s.markNotice(r.Context(), issuerSubjectMark(blind), disabledBy(disable)); err != nil {
+		log.WarnContext(r.Context(), "api_issuer_notice_unmarked", "error", err)
+		s.releaseNotice(r.Context(), key)
+		noticeAgain(w)
+		return false
+	}
+	// THE LOG'S END AFTER THE MARK: a person linked past it signs in through the
+	// link after the mark, and reads it.
+	end, err := s.directory.IdentityLogEnd(r.Context())
+	if err != nil {
+		s.releaseNotice(r.Context(), key)
+		abandoned(w, r, err)
+		return false
+	}
+	person, vouched, err := s.directory.IssuerHolder(r.Context(), blind, end)
 	switch {
 	case err != nil:
 		s.releaseNotice(r.Context(), key)
 		abandoned(w, r, err)
 		return false
-	case held.ID == "":
+	case person == "" && !vouched:
+		log.InfoContext(r.Context(), "api_issuer_disable_behind")
+		s.releaseNotice(r.Context(), key)
+		noticeAgain(w)
+		return false
+	case person == "":
 		log.InfoContext(r.Context(), "api_issuer_disable_nobody")
 		return true
 	}
 	opID := s.noticeOp(disable.IssuedAt, "issuer-disable", disable.ID)
-	result, err := s.writer.Revoke(r.Context(), held.ID, opID, "the issuer disabled their account")
+	result, err := s.writer.Revoke(r.Context(), person, opID, "the issuer disabled their account")
 	switch {
 	case removed(err):
-		log.InfoContext(r.Context(), "api_issuer_disable_person_removed", "person", held.ID)
+		log.InfoContext(r.Context(), "api_issuer_disable_person_removed", "person", person)
 		return true
 	case err != nil:
 		s.releaseNotice(r.Context(), key)
@@ -440,12 +493,19 @@ func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, disabl
 	}
 	if !built(result) {
 		// A LATE DELIVERY, collapsed onto the first's record: announced once.
-		log.InfoContext(r.Context(), "api_issuer_disable_taken_before", "person", held.ID)
+		log.InfoContext(r.Context(), "api_issuer_disable_taken_before", "person", person)
 		return true
 	}
-	s.audit.Emit(r.Context(), types.IAMSessionEnded{Person: held.ID, Reason: types.EndIssuerDisabled})
-	log.InfoContext(r.Context(), "api_issuer_disabled", "person", held.ID)
+	s.audit.Emit(r.Context(), types.IAMSessionEnded{Person: person, Reason: types.EndIssuerDisabled})
+	log.InfoContext(r.Context(), "api_issuer_disabled", "person", person)
 	return true
+}
+
+// noticeAgain answers a notice this node can't take now, so the issuer sends it
+// again.
+func noticeAgain(w http.ResponseWriter) {
+	httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),
+		httpjson.Detail{"detail": "This node can't record the notice now. Send it again."})
 }
 
 // noticeOp is the operation a notice's effect is written under, the same on

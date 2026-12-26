@@ -10,12 +10,14 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/api/authapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
+	estatenode "github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
@@ -49,7 +51,28 @@ func (d answeredElsewhere) SignIn(ctx context.Context, login, blind string) (iam
 	return found, err
 }
 
-// writtenElsewhere is another node's writer as a sign-in's writes reach it.
+// goesOut is this node's directory, in service until out is set.
+type goesOut struct {
+	answeredElsewhere
+	out *atomic.Bool
+}
+
+func (d goesOut) PersonByLogin(ctx context.Context, login string) (iamdomain.Sighting, error) {
+	if d.out.Load() {
+		return d.answeredElsewhere.PersonByLogin(ctx, login)
+	}
+	return d.estate.PersonByLogin(ctx, login)
+}
+
+func (d goesOut) SignIn(ctx context.Context, login, blind string) (iamdomain.SignIn, error) {
+	if d.out.Load() {
+		return d.answeredElsewhere.SignIn(ctx, login, blind)
+	}
+	return d.estate.SignIn(ctx, login, blind)
+}
+
+// writtenElsewhere is another node's writer as a sign-in's writes reach it, refusing a
+// session a real one would not open for another node ([estatenode.OnAPassword]).
 type writtenElsewhere struct {
 	mu     sync.Mutex
 	as     []string
@@ -57,6 +80,13 @@ type writtenElsewhere struct {
 	starts []iamdomain.SessionStart
 	closes []string
 	due    []time.Time
+
+	// link is the issuer's account a session's person is linked to there.
+	link string
+
+	// log, where set, is the company's one identity log: what is opened and closed
+	// there is on this node's rows too.
+	log *estate
 
 	// closeErr and openErr are what a close and an open are refused with.
 	closeErr, openErr error
@@ -82,8 +112,14 @@ func (w *writtenElsewhere) OpenSession(ctx context.Context, in iamdomain.Session
 	if w.openErr != nil {
 		return iamdomain.SessionOpened{}, w.openErr
 	}
+	if err := estatenode.OnAPassword(in); err != nil {
+		return iamdomain.SessionOpened{}, err
+	}
 	w.starts = append(w.starts, in)
-	return iamdomain.SessionOpened{Epoch: 5, Generation: 1,
+	if w.log != nil {
+		return w.log.OpenSession(ctx, in)
+	}
+	return iamdomain.SessionOpened{Epoch: 5, Generation: 1, IssuerLink: w.link,
 		Result: applied(statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: 71})}, nil
 }
 
@@ -95,7 +131,7 @@ func (w *writtenElsewhere) SpendSecondFactor(ctx context.Context, in iamdomain.F
 	return iamdomain.FactorSpent{Result: applied(statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: 70})}, nil
 }
 
-func (w *writtenElsewhere) CloseSession(ctx context.Context, lineage, _, _, _ string) (statelog.Result, error) {
+func (w *writtenElsewhere) CloseSession(ctx context.Context, lineage, person, reason, opID string) (statelog.Result, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.note(ctx)
@@ -103,6 +139,9 @@ func (w *writtenElsewhere) CloseSession(ctx context.Context, lineage, _, _, _ st
 		return statelog.Result{}, w.closeErr
 	}
 	w.closes = append(w.closes, lineage)
+	if w.log != nil {
+		return w.log.CloseSession(ctx, lineage, person, reason, opID)
+	}
 	return applied(statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: 69}), nil
 }
 

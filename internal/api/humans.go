@@ -273,6 +273,8 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		Issuer: issuer,
 		// THE FLEET'S CLAIMS, where a notice from the issuer is taken once.
 		Claims: e.Backends().Fleet,
+		// AND ITS MARKS, which a sign-in still under way is judged by.
+		Marks: e.Backends().Fleet,
 		// THE BROWSERS PEOPLE ARE TOLD ON, the ones the sweep judges and
 		// messages go to.
 		Devices: devices,

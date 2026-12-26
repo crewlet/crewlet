@@ -70,7 +70,7 @@ var opIdentityOpenSession = define("identity.open_session", opIdempotentWrite, i
 		if b.Opens == nil {
 			return iamdomain.SessionOpened{}, errNoHalf
 		}
-		if err := onAPassword(a.Start); err != nil {
+		if err := OnAPassword(a.Start); err != nil {
 			return iamdomain.SessionOpened{}, err
 		}
 		opened, err := wayInHere(b.Opens.OpenSessionBy(
@@ -86,11 +86,16 @@ var opIdentityOpenSession = define("identity.open_session", opIdempotentWrite, i
 	}).refusedBeforeAsking(func(a openSessionArgs) error { return authored(a.By) }).
 	byTheWayIn()
 
-// onAPassword refuses a session opened for another node on anything but a password,
+// OnAPassword refuses a session opened for another node on anything but a password,
 // with the second factor proved beside it or none. A token's, an issuer's and a
 // continued sign-in are each made on the asking node's own rows or not at all.
-func onAPassword(in iamdomain.SessionStart) error {
-	if in.Proof.Password == "" || in.IssuerSession != "" ||
+//
+// THE ISSUER'S SESSION IT STANDS UNDER IS NO PROOF ([iamdomain.SessionStart.IssuerSession]):
+// it names one more logout that ends the session, and a step-up by password keeps it.
+//
+// Exported for a fake of the asked node, which refuses what a real one does.
+func OnAPassword(in iamdomain.SessionStart) error {
+	if in.Proof.Password == "" ||
 		in.Proof != (iamdomain.SessionProof{Password: in.Proof.Password, Factor: in.Proof.Factor}) {
 		return fmt.Errorf("%w: another node's sign-in opens a session on a password",
 			iamdomain.ErrProofUnstated)
