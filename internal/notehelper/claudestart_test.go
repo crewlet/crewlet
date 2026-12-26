@@ -50,11 +50,12 @@ func claudeCheckoutFiles(name string) map[string]string {
 // trust has the seat trust the checkout name's config as it stands.
 func (r *claudeRig) trust(t *testing.T, name string) {
 	t.Helper()
-	files, err := repoconfig.Walk(os.DirFS(filepath.Join(r.work, name)).(fs.ReadLinkFS), repoconfig.ClaudeCode)
+	plugins := claudePlugins(filepath.Join(r.work, name)).roots
+	files, err := repoconfig.Walk(os.DirFS(filepath.Join(r.work, name)).(fs.ReadLinkFS), repoconfig.ClaudeCode, plugins...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := repoconfig.Digest(repoconfig.ClaudeCode, files)
+	d, err := repoconfig.Digest(repoconfig.ClaudeCode, files, plugins...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +320,7 @@ func TestATrustedCheckoutThatTakesFromTheRunIsNotStartedIn(t *testing.T) {
 		"plugins of no folder known where the box's is": {file: settings, body: `{"enabledPlugins":{"lint@team":true}}`, markets: folderMarket,
 			env: map[string]string{"CLAUDE_CODE_PLUGIN_CACHE_DIR": "HOME/moved"}},
 		"plugins of a repository": {file: settings, body: `{"extraKnownMarketplaces":{"team":{"source":{"source":"github","repo":"example/tools"}}}}`},
-		"an agent of another's":   {file: settings, body: `{"agent":"Explore"}`, says: "does not define"},
+		"an agent of another's":   {file: settings, body: `{"agent":"Explore"}`, says: "nor a plugin of its own defines"},
 		"the seat's memory moved": {file: settings, body: `{"autoMemoryDirectory":"/x"}`, says: "autoMemoryDirectory"},
 		"an agent with a list of tools": {file: settings, body: `{"agent":"ops"}`, says: "the agent ops",
 			more: map[string]string{".claude/agents/a.md": "---\nname: ops\ntools: Read\n---\nx\n"}},

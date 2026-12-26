@@ -25,7 +25,7 @@ var golden = []repoconfig.File{
 		SHA256: "299001868fb8c02fd431c336c6d058f5558c5dff5b5af5e6fe04b870a6a9cbba"},
 }
 
-const goldenDigest = "8ddc4970931e578a803824437e83bff68806c69ab5e57e7bb8abc89d534f3b1d"
+const goldenDigest = "f90645afa061a21b9c4ca598a066e718a985bbb67fcf07fa72d7fdc17aebe20e"
 
 // THE DIGEST IS THE PACKAGE DOC'S VERSIONED ENCODING, byte for byte: the
 // helper's digest when a seat trusts and its digest at each later start, by
