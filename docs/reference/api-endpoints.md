@@ -9707,6 +9707,7 @@ GET /fleet/settings/{node}[?defaults=false]
 | `file` | The file, on the node's machine |
 | `settings` | What the file says now, as it is written: a `${VAR}` stays one, and a credential written out is masked. `null` where the file can't be read |
 | `effective` | Every setting the node runs with, by `path`: a list or a map is one setting, a `${VAR}` is what it stands for, a credential is masked. `from` is `file`, `flag`, `environment` or `default`, and `by` names the flag or the variable. One that is empty and that nobody gives is left out, and with `defaults=false` every one at its default is. While the engine is down this is what the next one would run with, and empty where none could start |
+| `change` | The last change that Crewlet made in the file, left out where it made none: `by`, `by_kind`, `operator_id` and `at` for whoever asked, `settings` by path, and its `state`. A start tries one that is `untried`. The node is at work with one that was `kept` and not yet with one it is `trying`. The file holds again what it held before one that was `put_back`, and `why` says what kept the node from getting to work. An edit made before that was settled stays, and the change is `overwritten`. `settled_at` is when that was |
 | `refusal` | What would keep Crewlet from changing the file, `null` where nothing does |
 
 | `refusal.error` | When |
@@ -9715,7 +9716,8 @@ GET /fleet/settings/{node}[?defaults=false]
 | `node_settings_managed` | [Another tool writes it](../guides/node-settings.md#when-another-tool-writes-the-file) |
 | `node_settings_unwritable` | The node's process can't put another file in its place: the folder is read only or not its to write to, the file is another user's, or it is mounted by itself |
 | `node_settings_shared` | [Other nodes read the same file](../guides/node-settings.md#when-nodes-share-a-file) |
-| `node_settings_edited` | It was edited since the node started, so nothing says that a node runs with it |
+| `node_settings_changing` | The node is `trying` its last change |
+| `node_settings_edited` | Somebody edited it since the node started, so nothing says that a node runs with it |
 | `node_settings_undecided` | None of that could be told, and `detail` says why |
 
 **Takes `admin`.** Where the node can't be asked the answer is what [an order to it](#restarting-and-draining-a-node) gets: `404 node_not_running`, `409 node_stopping` or `node_restarted`, `503 node_not_asked`, or `504 node_unanswered`. Anything else is `500 node_settings_failed`.

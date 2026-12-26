@@ -1,6 +1,6 @@
 // Package settingsfile is a node's own settings file where it lies: the text its process was
-// started with, the one that stands there now, and whether that process could put another in its
-// place.
+// started with, the one that stands there now, whether that process could put another in its
+// place, and what becomes of one that it did.
 //
 // # Who else goes by it
 //
@@ -14,6 +14,28 @@
 // Beside the file, because that folder is what they have in common: each may have a store and a
 // machine's temporary files of its own. Where a process can't write there it holds nothing, and
 // couldn't replace the file either.
+//
+// # A change is tried
+//
+// A change that passes every rule can still keep the node from coming up: a port that is taken, a
+// folder it can't write to, a broker that isn't there. So what the file held before lies beside it
+// until an engine of the node has got to work with the change, and is put back where none does
+// (ADR-3714; [File.Make], [File.Begin], [File.Kept]).
+//
+// THE NAME OF THE OLD TEXT SAYS HOW FAR THE CHANGE IS, as a boot loader counts its tries in the
+// name of an entry: `.before` until an engine is started with the change, `.before-tried` from
+// then on, and nothing once the change is settled. Each step is one rename or removal, done whole
+// or not at all, on a full disk too. What was changed, by whom and what came of it is in
+// `.change`, until the next one, and nothing hangs on that being written in time.
+//
+// UNTIL AN ENGINE IS STARTED WITH IT a change can be changed again, and stays one: what is put back
+// is what the node got to work with last.
+//
+// NOTHING IS PUT BACK OVER AN EDIT: the record has the digests of the text before the change and
+// after it, and where the file holds neither, somebody else wrote it.
+//
+// A COPY of the old text, not a second name for the old file. Not every file system has those, and
+// an editor that still had the old file open would write into what is to be put back.
 //
 // # What it doesn't see
 //
@@ -32,6 +54,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -45,6 +68,10 @@ type File struct {
 	path, target string
 	text         []byte
 	release      func()
+	// unheld is why this process didn't get its lock, nil where it did or never asked for it.
+	unheld error
+	// mu is held over what lies beside the file of a change of it (change.go).
+	mu sync.Mutex
 }
 
 // Read reads the file at path.
@@ -90,6 +117,8 @@ func lockPrefix(name string) string { return "." + name + separator }
 
 // Hold has the others that go by the file see that node does, until [File.Release]. In a folder this
 // process may not write to it holds nothing, and that is no failure: nobody changes the file there.
+// ANYWHERE ELSE a process without its lock can't tell who else goes by the file, since each of two that
+// look at the same moment counts on the other's, and changes nothing in it.
 func (f *File) Hold(ctx context.Context, node string) error {
 	if f.target == "" {
 		return nil
@@ -100,9 +129,10 @@ func (f *File) Hold(ctx context.Context, node string) error {
 	case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EROFS):
 		return nil
 	case err != nil:
-		return fmt.Errorf("settingsfile: say that %s goes by %s: %w", node, f.path, err)
+		f.unheld = fmt.Errorf("settingsfile: say that %s goes by %s: %w", node, f.path, err)
+		return f.unheld
 	}
-	f.release = release
+	f.release, f.unheld = release, nil
 	return nil
 }
 
@@ -117,8 +147,8 @@ func (f *File) Release() {
 
 // Others is the nodes besides node whose processes go by the file now.
 func (f *File) Others(node string) ([]string, error) {
-	if f.target == "" {
-		return nil, nil
+	if f.target == "" || f.unheld != nil {
+		return nil, f.unheld
 	}
 	dir, name := filepath.Split(f.target)
 	entries, err := os.ReadDir(dir)

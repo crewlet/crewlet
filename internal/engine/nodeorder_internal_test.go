@@ -530,6 +530,50 @@ func TestANodeThatStartedIsOneThatHasRun(t *testing.T) {
 	})
 }
 
+// A NODE IS AT WORK ONCE ITS START IS OVER AND THE OTHERS COUNT ON IT, whichever of the two comes last. One that
+// never gets its presence isn't, though the record of the nodes away lets go of it in the end.
+//
+// Mutations: say it once the start is over; once it holds its presence; as it comes off the record; or ask at one
+// of the two alone.
+func TestANodeIsAtWorkOnceTheOthersCountOnIt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		is := func(when string, e *Engine, want bool) {
+			t.Helper()
+			synctest.Wait()
+			atWork := false
+			select {
+			case <-e.AtWork():
+				atWork = true
+			default:
+			}
+			if atWork != want {
+				t.Errorf("%s, a node that holds its presence (%t) is at work: %t, want %t", when, e.HoldsPresence(), atWork, want)
+			}
+		}
+		first := f.node(t, "node-a", "1", nil)
+		synctest.Wait()
+		if !first.HoldsPresence() {
+			t.Fatal("a node doesn't hold its presence as it starts")
+		}
+		is("before its start is over", first, false)
+		first.takeOrders(t.Context())
+		is("once its start is over", first, true)
+
+		next := f.node(t, "node-a", "2", nil)
+		next.takeOrders(t.Context())
+		time.Sleep(3 * awayTTL)
+		is("while another process has its presence", next, false)
+		if entry, away := f.says(t, "node-a"); away {
+			t.Errorf("the record still has it as %+v", entry)
+		}
+		first.node.Stop(t.Context())
+		time.Sleep(awayTTL)
+		is("once it has its presence", next, true)
+	})
+}
+
 // A RESTART THE BROKER CAN'T SPARE THE NODE FOR IS REFUSED, NOTHING DONE, and forced it
 // goes. A drain takes nothing from the broker, so it is never judged by it.
 //

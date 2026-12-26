@@ -9,9 +9,12 @@ import (
 	"io"
 	"net/url"
 	"text/tabwriter"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/settingsfile"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // `crewlet fleet settings`: what one node runs with, and what gives each value, as the node itself says it. Any
@@ -29,11 +32,21 @@ type nodeSettingsView struct {
 		From  string          `json:"from"`
 		By    string          `json:"by"`
 	} `json:"effective"`
+	// Change is the last one that Crewlet made in the file, nil for none.
+	Change *nodeSettingsChange `json:"change"`
 	// Refusal is nil where nothing keeps Crewlet from changing the file.
 	Refusal *struct {
 		Detail string `json:"detail"`
 		Hint   string `json:"hint"`
 	} `json:"refusal"`
+}
+
+type nodeSettingsChange struct {
+	By       string                   `json:"by"`
+	At       time.Time                `json:"at"`
+	Settings []string                 `json:"settings"`
+	State    settingsfile.ChangeState `json:"state"`
+	Why      string                   `json:"why"`
 }
 
 func fleetSettings(environ config.Source, args []string, stdout, stderr io.Writer) error {
@@ -92,10 +105,41 @@ func renderNodeSettings(w io.Writer, v nodeSettingsView, all bool) error {
 			fmt.Fprintln(w, "\nEvery other setting is at its default, which -all lists.")
 		}
 	}
+	if c := v.Change; c != nil {
+		fmt.Fprintf(w, "\n%s changed %s there through Crewlet at %s. %s\n", c.By, words.And(settingPaths(c.Settings)),
+			c.At.Local().Format(time.DateTime), c.became())
+	}
 	if v.Refusal != nil {
 		fmt.Fprintf(w, "\nCrewlet can't change that file for you. %s %s\n", v.Refusal.Detail, v.Refusal.Hint)
 	}
 	return nil
+}
+
+// became is what became of the change, or is to.
+func (c *nodeSettingsChange) became() string {
+	switch c.State {
+	case settingsfile.ChangeUntried:
+		return "The node's next start tries that."
+	case settingsfile.ChangeTrying:
+		return fmt.Sprintf("The node is starting with that, and goes back to what it had where it isn't at work "+
+			"within %.0f minutes.", engine.NodeReturnWait().Minutes())
+	case settingsfile.ChangeKept:
+		return "The node got to work with that."
+	case settingsfile.ChangePutBack:
+		return "The node didn't get to work with that, so the file is as it was before. It says why: " + c.Why
+	case settingsfile.ChangeOverwritten:
+		return "Somebody edited the file before that was tried out, so it is as they left it."
+	}
+	return "This build doesn't know what became of that: " + string(c.State)
+}
+
+// settingPaths is settings as a sentence names them, each as the file spells it.
+func settingPaths(settings []string) []words.Said {
+	out := make([]words.Said, len(settings))
+	for i, path := range settings {
+		out[i] = words.Said(path)
+	}
+	return out
 }
 
 // settingText is a setting's value on a line: words as they are, and anything else as JSON.

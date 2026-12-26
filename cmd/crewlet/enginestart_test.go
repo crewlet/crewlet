@@ -24,6 +24,7 @@ type hearsEngine struct {
 	failed []engineparent.Failure
 	again  int
 	stays  []engineparent.Stopped
+	unsaid int
 	next   []string
 }
 
@@ -41,6 +42,11 @@ func (p *hearsEngine) Again(next ...string) error {
 
 func (p *hearsEngine) StayDown(by engineparent.Stopped, next ...string) error {
 	p.stays, p.next = append(p.stays, by), next
+	return nil
+}
+
+func (p *hearsEngine) Unsay() error {
+	p.unsaid++
 	return nil
 }
 
@@ -198,7 +204,7 @@ func TestAnEngineOnItsOwnTellsTheFleet(t *testing.T) {
 		if tc.start.parent == nil {
 			tc.start.parent = &hearsEngine{}
 		}
-		tc.start.flags = flags
+		tc.start.flags, tc.start.file = flags, engineFile(t.Context(), flags.cfg, slog.New(slog.DiscardHandler))
 		var log lockedBuffer
 		tc.start.over(errors.New("address already in use"), slog.New(slog.NewTextHandler(&log, nil)))
 		if tried := strings.Contains(log.String(), "node_failure_not_told"); tried != tc.tells {

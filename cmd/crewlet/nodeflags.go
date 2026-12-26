@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -222,16 +221,6 @@ func (f *nodeFlags) settingsFile(file *settingsfile.File) *engine.SettingsFile {
 		}
 		return f.fold(boot)
 	}}
-}
-
-// goBy has the other nodes of this machine see that node goes by file, until what it returns is called. THAT
-// THEY CAN'T is no reason not to start: whoever changes the file for one of them isn't told of this one then.
-func goBy(ctx context.Context, file *settingsfile.File, node string, log *slog.Logger) (release func()) {
-	if err := file.Hold(ctx, node); err != nil {
-		log.WarnContext(ctx, "settings_file_not_held", "error", err.Error(),
-			"detail", "another node of this machine that reads the same file isn't told that this one does")
-	}
-	return file.Release
 }
 
 // importCompanyFlag names the flag that makes a file the company, once.

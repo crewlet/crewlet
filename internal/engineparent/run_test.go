@@ -297,6 +297,18 @@ func TestAnEngineThatAskedIsStartedAgain(t *testing.T) {
 	}
 }
 
+// AN ENGINE MAY TAKE BACK THAT IT IS TO BE STARTED AGAIN: until then another follows it even where it is killed, and
+// from then on its end is the node's, as it is for an engine that never said so.
+//
+// Mutations: pass over what takes it back; count what was said once for every engine after it.
+func TestAnEngineTakesBackThatItIsStartedAgain(t *testing.T) {
+	t.Parallel()
+	p := run(t, "proves", strconv.Itoa(int(syscall.SIGKILL)))
+	p.line("engine 1")
+	p.line("engine 2")
+	p.endedBy(syscall.SIGKILL)
+}
+
 // AN ENGINE SAYS WHAT THE NEXT IS STARTED WITH, and every one after it: a flag meant for
 // one start isn't said again by a restart, nor by the one after that.
 //

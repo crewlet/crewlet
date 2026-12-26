@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/settingsfile"
@@ -98,10 +99,11 @@ func TestANodeSaysWhatItRunsWith(t *testing.T) {
 	node.ends("was asked what it runs with")
 }
 
-// WHAT THE NODE ANSWERS IS PRINTED FOR A PERSON: what keeps the file from being changed in the node's own words, and
-// one that nothing could start with as that. A command that names no node reaches none.
+// WHAT THE NODE ANSWERS IS PRINTED FOR A PERSON: what keeps the file from being changed in the node's own words, one
+// that nothing could start with as that, and what became of its last change. A command that names no node reaches none.
 //
-// Mutations: leave the refusal out; print an empty table; ask for the defaults only somebody else wants.
+// Mutations: leave the refusal out; print an empty table; ask for the defaults only somebody else wants; say of one
+// change what is so of another, or leave out why one was put back.
 func TestANodesSettingsArePrinted(t *testing.T) {
 	t.Parallel()
 	const roles = `{"path": "node.roles", "value": ["data"], "from": "flag", "by": "-roles"}`
@@ -142,6 +144,25 @@ func TestANodesSettingsArePrinted(t *testing.T) {
 		}
 		if got := asked[len(asked)-1]; got != "GET /fleet/settings/node-b"+tc.asks {
 			t.Errorf("it asked %s, want ?%s", got, tc.asks)
+		}
+	}
+	at := time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct{ change, became string }{
+		{`"untried"`, "The node's next start tries that."},
+		{`"trying"`, "The node is starting with that, and goes back to what it had where it isn't at work within 10 minutes."},
+		{`"kept"`, "The node got to work with that."},
+		{`"put_back", "why": "no such folder"`,
+			"The node didn't get to work with that, so the file is as it was before. It says why: no such folder"},
+		{`"overwritten"`, "Somebody edited the file before that was tried out, so it is as they left it."},
+		{`"halved"`, "This build doesn't know what became of that: halved"},
+	} {
+		answer = `{"node": "node-b", "file": "/srv/b.yaml", "effective": [` + roles + `], "change": {"by": "ada",
+			"at": "2026-04-01T09:00:00Z", "settings": ["api.port", "node.labels"], "state": ` + tc.change + `}, "refusal": null}`
+		out, stderr, err := cli(t, "fleet", "settings", "node-b", conf)
+		want := "\n\nada changed api.port and node.labels there through Crewlet at " + at.Local().Format(time.DateTime) + ". " +
+			tc.became + "\n"
+		if err != nil || !strings.HasSuffix(out, want) {
+			t.Errorf("a change that is %s is printed as (%v):\n%s\nwant at its end:%s\n%s", tc.change, err, out, want, stderr)
 		}
 	}
 	before := len(asked)

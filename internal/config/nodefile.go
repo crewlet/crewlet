@@ -47,6 +47,14 @@ func ParseNodeFile(text []byte) (*NodeFile, error) {
 // Shown is what the file gives as a person may read it: a credential masked, a ${VAR} by its name.
 func (f *NodeFile) Shown() map[string]any { return wholeFile().shown(f.given).(map[string]any) }
 
+// NodeID is the id of the node that goes by the file, as [ResolveNodeID] has it: of a file that nothing can start with
+// too, as long as it can be read.
+func (f *NodeFile) NodeID(r *Resolver) (string, error) {
+	node, _ := f.given["node"].(map[string]any)
+	id, _ := node["id"].(string)
+	return ResolveNodeID(&Bootstrap{Node: Node{ID: id}}, r)
+}
+
 // ManagedBy is the tool that writes the file, as it says ([Node.ManagedBy]), "" for none. r answers for the
 // node's environment, nil for this process's.
 func (f *NodeFile) ManagedBy(r *Resolver) string {

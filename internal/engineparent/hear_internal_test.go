@@ -42,6 +42,8 @@ func TestAParentPassesOverWhatItDoesNotKnow(t *testing.T) {
 		"a restart started otherwise": {`{"again":true,"args":["-a","b"]}` + "\n", report{Again: true, Args: []string{"-a", "b"}}},
 		"a start that failed":         {`{"failed":{"error":"e","ran":true,"later":1},"args":["-a"]}` + "\n", failed},
 		"a stop, and then a restart":  {`{"stopped":{"by":"ada"}}` + "\n" + `{"again":true}` + "\n", again},
+		"a restart, taken back":       {`{"again":true,"args":["-a"]}` + "\n" + `{"unsaid":true}` + "\n", report{}},
+		"a restart after that":        {`{"stopped":{"by":"ada"}}` + "\n" + `{"unsaid":true}` + "\n" + `{"again":true}` + "\n", again},
 		"a restart, and then a stop": {`{"again":true}` + "\n" + `{"stopped":{"by":"ada","by_kind":"human","later":1}}` + "\n",
 			report{Stopped: &Stopped{By: "ada", ByKind: iam.ActorHuman}}},
 	} {

@@ -80,3 +80,5 @@ what it waited for is back.
 ## What this does not decide
 
 How a person has such a node stay down ([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
+What follows an engine that fails, or dies, with settings that were just changed
+([ADR-3714](3714-a-node-keeps-changed-settings-only-once-it-is-at-work-with-them.md)).

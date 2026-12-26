@@ -993,6 +993,8 @@ const (
 	CodeNodeSettingsUnwritable Code = "node_settings_unwritable"
 	// CodeNodeSettingsShared is a file that other nodes of the machine read too.
 	CodeNodeSettingsShared Code = "node_settings_shared"
+	// CodeNodeSettingsChanging is a file whose last change the node is trying.
+	CodeNodeSettingsChanging Code = "node_settings_changing"
 	// CodeNodeSettingsEdited is a file that was edited since the node started, and so was never tried.
 	CodeNodeSettingsEdited Code = "node_settings_edited"
 	// CodeNodeSettingsUndecided is a file of which it couldn't be told whether it can be changed.
@@ -1679,6 +1681,8 @@ var codes = map[Code]string{
 		"it is changed from here. The detail says why.",
 	CodeNodeSettingsShared: "Another node reads that node's settings file too, so nothing " +
 		"in it is changed for one of them.",
+	CodeNodeSettingsChanging: "That node's settings were changed just now, and it isn't at " +
+		"work with them yet, so nothing more in them is changed until it is.",
 	CodeNodeSettingsEdited: "Somebody edited that node's settings file since the node " +
 		"started, so nothing in it is changed until the node has started with it.",
 	CodeNodeSettingsUndecided: "Couldn't tell whether that node's settings file can be " +

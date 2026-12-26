@@ -19,23 +19,33 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 )
 
 // A NODE'S SETTINGS ARE ANSWERED AS THE NODE SAYS THEM, whichever node is meant, with what nobody gave left out
-// for whoever asks for that. A node with nothing against a change says so, rather than leaving it out.
+// for whoever asks for that. A node with nothing against a change says so, rather than leaving it out. What became of
+// the last one is said where there was one.
 //
 // Mutations: answer for the node that was asked; leave the refusal out where there is none; leave out what a flag
-// gave, or nothing.
+// gave, or nothing; leave out the change.
 func TestANodesSettingsAreAnsweredAsItSaysThem(t *testing.T) {
 	t.Parallel()
 	roles := config.SettingInForce{Path: "node.roles", Value: []any{"data"}, From: config.FromFlag, By: "-roles"}
 	port := config.SettingInForce{Path: "api.port", Value: 8080, From: config.FromDefault}
+	at := time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC)
+	changed := &settingsfile.Change{Asked: settingsfile.Asked{By: "ada", ByKind: iam.ActorHuman, OperatorID: "op-1",
+		At: at, Settings: []string{"api.port"}}, State: settingsfile.ChangePutBack, Why: "address already in use",
+		SettledAt: at.Add(time.Minute)}
 	b := closedPosture()
 	a := newApp(t, api.Options{Bootstrap: &b, FleetNodes: &fakeFleetNodes{
 		settings: func(node string) (engine.NodeSettings, error) {
-			return engine.NodeSettings{Node: node, File: "/srv/" + node + ".yaml",
+			says := engine.NodeSettings{Node: node, File: "/srv/" + node + ".yaml",
 				Settings:  map[string]any{"node": map[string]any{"id": node}},
-				Effective: []config.SettingInForce{port, roles}}, nil
+				Effective: []config.SettingInForce{port, roles}}
+			if node == "node-c" {
+				says.Change = changed
+			}
+			return says, nil
 		}}})
 	saidRoles := map[string]any{"path": "node.roles", "value": []any{"data"}, "from": "flag", "by": "-roles"}
 	saidPort := map[string]any{"path": "api.port", "value": 8080.0, "from": "default"}
@@ -50,6 +60,12 @@ func TestANodesSettingsAreAnsweredAsItSaysThem(t *testing.T) {
 			"effective": effective}; status != http.StatusOK || !reflect.DeepEqual(body, want) {
 			t.Errorf("GET %s answered %d %v, want 200 %v", path, status, body, want)
 		}
+	}
+	_, body := getAs(t, a, "/fleet/settings/node-c")
+	if want := map[string]any{"by": "ada", "by_kind": "human", "operator_id": "op-1", "at": "2026-04-01T09:00:00Z",
+		"settings": []any{"api.port"}, "state": "put_back", "why": "address already in use",
+		"settled_at": "2026-04-01T09:01:00Z"}; !reflect.DeepEqual(body["change"], want) {
+		t.Errorf("a node whose file was changed answers %v of that, want %v", body["change"], want)
 	}
 }
 
@@ -79,6 +95,8 @@ func TestWhyNothingInANodesFileIsChangedIsARefusalOfItsOwn(t *testing.T) {
 			"node_settings_unwritable", "Its folder, /etc/crewlet, is mounted to be read only.", "Make the change in the file yourself"},
 		{engine.SettingsRefusal{Code: engine.SettingsShared, Nodes: []string{"node-c"}}, "node_settings_shared",
 			`"node-c" reads the same file, and would go by what is changed here as well.`, "Give each node a file of its own"},
+		{engine.SettingsRefusal{Code: engine.SettingsChanging}, "node_settings_changing",
+			"The file was changed, and the node hasn't got to work with that yet.", "Wait until the node is at work"},
 		{engine.SettingsRefusal{Code: engine.SettingsEdited}, "node_settings_edited",
 			"The file was edited since the node started, so what it says now was never tried.", "Restart the node"},
 		{engine.SettingsRefusal{Code: engine.SettingsUndecided, Detail: "no such device"}, "node_settings_undecided",

@@ -79,6 +79,9 @@ func unchangedFor(why *engine.SettingsRefusal) map[string]any {
 	case engine.SettingsShared:
 		code, hint = httpjson.CodeNodeSettingsShared, "give each node a file of its own, or make the change in the "+
 			"file yourself, and restart them one after another"
+	case engine.SettingsChanging:
+		code, hint = httpjson.CodeNodeSettingsChanging, "wait until the node is at work, or has gone back to the "+
+			"settings before"
 	case engine.SettingsEdited:
 		code, hint = httpjson.CodeNodeSettingsEdited, "restart the node, which then runs with what the file says"
 	}

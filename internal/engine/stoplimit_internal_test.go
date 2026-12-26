@@ -33,7 +33,7 @@ const (
 // copyOver is what a child says on stderr as its copy ends.
 const copyOver = "the copy is over"
 
-// A STOP THAT HANGS ENDS THE PROCESS, [stopLimit] after it had nothing left to wait for, and
+// A STOP THAT HANGS ENDS THE PROCESS, [StopLimit] after it had nothing left to wait for, and
 // says on stderr where it hangs. Ordered from another node, a stop has nobody beside it to kill
 // it, and the node would be neither up nor down. A copy of a database is not such a hang: nothing
 // can cut one, so the limit runs from its end, whichever step waits for it. And a stop that is
