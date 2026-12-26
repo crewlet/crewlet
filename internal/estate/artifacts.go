@@ -58,6 +58,10 @@ type ArtifactsReader interface {
 	Brand(ctx context.Context, fresh statelog.Freshness) (artifactsdomain.Adoption, bool, error)
 	BrandFile(ctx context.Context, hash objstore.Hash) (artifactsdomain.BrandFile, error)
 
+	// The packages of the company's modules.
+	Module(ctx context.Context, hash objstore.Hash, fresh statelog.Freshness) (artifactsdomain.ModulePackage, error)
+	Modules(ctx context.Context, after objstore.Hash, fresh statelog.Freshness) ([]artifactsdomain.ModulePackage, error)
+
 	// Comment threads, and the work items whose assignees a comment wakes.
 	Threads(ctx context.Context, id artifacts.ID) ([]artifactsdomain.CommentThread, error)
 	ThreadsPage(ctx context.Context, id artifacts.ID, cursor string) ([]artifactsdomain.CommentThread, string, error)
@@ -113,6 +117,16 @@ type ArtifactsWriter interface {
 	AdoptBrand(ctx context.Context, c artifactsdomain.Call, in artifactsdomain.BrandAdoptInput) (
 		artifactsdomain.Written, error)
 	ClearBrand(ctx context.Context, c artifactsdomain.Call) (artifactsdomain.Written, error)
+
+	// The packages of the company's modules.
+	KeepModule(ctx context.Context, c artifactsdomain.Call, uploaded objstore.Object) (
+		artifactsdomain.Written, error)
+	HoldModule(ctx context.Context, c artifactsdomain.Call, hash objstore.Hash) (
+		artifactsdomain.Written, error)
+	ReleaseModule(ctx context.Context, c artifactsdomain.Call, hash objstore.Hash) (
+		artifactsdomain.Written, error)
+	RemoveModule(ctx context.Context, c artifactsdomain.Call, hash objstore.Hash, releasedBy time.Time) (
+		artifactsdomain.Written, error)
 
 	// Comment threads.
 	OpenThread(ctx context.Context, c artifactsdomain.Call, in artifactsdomain.ThreadInput) (
@@ -717,6 +731,92 @@ var opArtifactClearBrand = define("artifacts.clear_brand", opOnceWrite, artifact
 		return w.ClearBrand(ctx, a.Call)
 	}).repeatableWhen(func(a brandClearArgs) bool { return keyedCall(a.Call) })
 
+// ---- the packages of the company's modules ------------------------------- //
+
+type moduleArgs struct {
+	Hash  objstore.Hash
+	Fresh statelog.Freshness
+}
+
+var opArtifactModule = define("artifacts.module", opRead, artifactsDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a moduleArgs) (artifactsdomain.ModulePackage, error) {
+		r, err := b.artifactsReader()
+		if err != nil {
+			return artifactsdomain.ModulePackage{}, err
+		}
+		return r.Module(ctx, a.Hash, a.Fresh)
+	}).oneAnswer()
+
+type modulesArgs struct {
+	After objstore.Hash
+	Fresh statelog.Freshness
+}
+
+// modulePackageBytes is a kept package's row on the wire at its widest: a hash,
+// an object's key, two instants and a size.
+const modulePackageBytes = 512
+
+var opArtifactModules = define("artifacts.modules", opRead, artifactsDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a modulesArgs) ([]artifactsdomain.ModulePackage, error) {
+		r, err := b.artifactsReader()
+		if err != nil {
+			return nil, err
+		}
+		return r.Modules(ctx, a.After, a.Fresh)
+	}).cappedAt(artifactsdomain.ModulesPage, modulePackageBytes)
+
+type moduleKeepArgs struct {
+	Call     artifactsdomain.Call
+	Uploaded objstore.Object
+}
+
+var opArtifactKeepModule = define("artifacts.keep_module", opOnceWrite, artifactsDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a moduleKeepArgs) (artifactsdomain.Written, error) {
+		w, err := b.artifactsWriter()
+		if err != nil {
+			return artifactsdomain.Written{}, err
+		}
+		return w.KeepModule(ctx, a.Call, a.Uploaded)
+	}).repeatableWhen(func(a moduleKeepArgs) bool { return keyedCall(a.Call) })
+
+type moduleCallArgs struct {
+	Call artifactsdomain.Call
+	Hash objstore.Hash
+}
+
+var opArtifactHoldModule = define("artifacts.hold_module", opOnceWrite, artifactsDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a moduleCallArgs) (artifactsdomain.Written, error) {
+		w, err := b.artifactsWriter()
+		if err != nil {
+			return artifactsdomain.Written{}, err
+		}
+		return w.HoldModule(ctx, a.Call, a.Hash)
+	}).repeatableWhen(func(a moduleCallArgs) bool { return keyedCall(a.Call) })
+
+var opArtifactReleaseModule = define("artifacts.release_module", opOnceWrite, artifactsDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a moduleCallArgs) (artifactsdomain.Written, error) {
+		w, err := b.artifactsWriter()
+		if err != nil {
+			return artifactsdomain.Written{}, err
+		}
+		return w.ReleaseModule(ctx, a.Call, a.Hash)
+	}).repeatableWhen(func(a moduleCallArgs) bool { return keyedCall(a.Call) })
+
+type moduleRemoveArgs struct {
+	Call       artifactsdomain.Call
+	Hash       objstore.Hash
+	ReleasedBy time.Time
+}
+
+var opArtifactRemoveModule = define("artifacts.remove_module", opOnceWrite, artifactsDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a moduleRemoveArgs) (artifactsdomain.Written, error) {
+		w, err := b.artifactsWriter()
+		if err != nil {
+			return artifactsdomain.Written{}, err
+		}
+		return w.RemoveModule(ctx, a.Call, a.Hash, a.ReleasedBy)
+	}).repeatableWhen(func(a moduleRemoveArgs) bool { return keyedCall(a.Call) })
+
 // ---- the writes ----------------------------------------------------------- //
 
 type artifactCreateArgs struct {
@@ -1218,6 +1318,43 @@ func (a Artifacts) AdoptBrand(ctx context.Context, c artifactsdomain.Call,
 // ClearBrand withdraws the company's adopted brand.
 func (a Artifacts) ClearBrand(ctx context.Context, c artifactsdomain.Call) (artifactsdomain.Written, error) {
 	return a.written(call(ctx, a.r, opArtifactClearBrand, nil, brandClearArgs{Call: c}))
+}
+
+// Module answers one kept module package by its hash.
+func (a Artifacts) Module(ctx context.Context, hash objstore.Hash, fresh statelog.Freshness) (
+	artifactsdomain.ModulePackage, error) {
+	return call(ctx, a.r, opArtifactModule, nil, moduleArgs{Hash: hash, Fresh: fresh})
+}
+
+// Modules answers one page of the kept module packages, those after one hash.
+func (a Artifacts) Modules(ctx context.Context, after objstore.Hash, fresh statelog.Freshness) (
+	[]artifactsdomain.ModulePackage, error) {
+	return call(ctx, a.r, opArtifactModules, nil, modulesArgs{After: after, Fresh: fresh})
+}
+
+// KeepModule keeps an uploaded module package.
+func (a Artifacts) KeepModule(ctx context.Context, c artifactsdomain.Call, uploaded objstore.Object) (
+	artifactsdomain.Written, error) {
+	return a.written(call(ctx, a.r, opArtifactKeepModule, nil, moduleKeepArgs{Call: c, Uploaded: uploaded}))
+}
+
+// HoldModule holds a module package the company keeps already.
+func (a Artifacts) HoldModule(ctx context.Context, c artifactsdomain.Call, hash objstore.Hash) (
+	artifactsdomain.Written, error) {
+	return a.written(call(ctx, a.r, opArtifactHoldModule, nil, moduleCallArgs{Call: c, Hash: hash}))
+}
+
+// ReleaseModule marks a module package the current settings no longer name.
+func (a Artifacts) ReleaseModule(ctx context.Context, c artifactsdomain.Call, hash objstore.Hash) (
+	artifactsdomain.Written, error) {
+	return a.written(call(ctx, a.r, opArtifactReleaseModule, nil, moduleCallArgs{Call: c, Hash: hash}))
+}
+
+// RemoveModule removes a module package released at or before releasedBy.
+func (a Artifacts) RemoveModule(ctx context.Context, c artifactsdomain.Call, hash objstore.Hash,
+	releasedBy time.Time) (artifactsdomain.Written, error) {
+	return a.written(call(ctx, a.r, opArtifactRemoveModule, nil,
+		moduleRemoveArgs{Call: c, Hash: hash, ReleasedBy: releasedBy}))
 }
 
 // Threads answers every comment thread of an artifact, with its remarks.

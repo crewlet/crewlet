@@ -206,6 +206,10 @@ func suitePayload(kind artifactsdomain.ObjectKind, artifact, id string) (
 		thread := uuid.NewSHA1(suiteNamespace, []byte("thread-"+id))
 		return artifactsdomain.Subject{Kind: kind, ID: artifact + "." + thread.String()},
 			artifactsdomain.OpCommentOpen, commentOpenPayload(id)
+	case artifactsdomain.KindModule:
+		o := suiteObject("module-"+id, "the package of "+id)
+		return artifactsdomain.ModuleSubject(o.Hash), artifactsdomain.OpKeep,
+			artifactsdomain.ModuleKeepPayload{Object: o}
 	}
 	return artifactsdomain.Subject{Kind: kind, ID: id}, artifactsdomain.OpPatch, nil
 }
@@ -288,6 +292,10 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		subject = artifactsdomain.CommentSubject(mustID(artifact),
 			uuid.NewSHA1(suiteNamespace, []byte("thread-carrying")))
 		op, payload = artifactsdomain.OpCommentOpen, commentOpenPayload("carrying")
+	case "Subject.Kind module":
+		o := suiteObject("module-carrying", "the package of carrying")
+		subject, op = artifactsdomain.ModuleSubject(o.Hash), artifactsdomain.OpKeep
+		payload = artifactsdomain.ModuleKeepPayload{Object: o}
 	case "CommentNotify.WorkingFor.Grants":
 		// AN AGENT'S COMMENT MADE IN A TURN A PERSON WOKE, whom it was
 		// written for pinned to the grants that turn held for them.

@@ -263,6 +263,7 @@ var sentinels = []sentinel{
 	{"artifactsdomain.ErrFolderNotFound", artifactsdomain.ErrFolderNotFound},
 	{"artifactsdomain.ErrLabelTaken", artifactsdomain.ErrLabelTaken},
 	{"artifactsdomain.ErrLabelsFull", artifactsdomain.ErrLabelsFull},
+	{"artifactsdomain.ErrModuleNotKept", artifactsdomain.ErrModuleNotKept},
 	{"artifactsdomain.ErrNotFound", artifactsdomain.ErrNotFound},
 	{"artifactsdomain.ErrNotInTrash", artifactsdomain.ErrNotInTrash},
 	{"artifactsdomain.ErrNotTheAuthor", artifactsdomain.ErrNotTheAuthor},

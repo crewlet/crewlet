@@ -34,6 +34,7 @@ import (
 //	a/f                       the folder tree: every folder, its shares and history
 //	a/f/<folder>              one folder, as a placement reads it
 //	a/b                       the company's adopted brand and the files it serves
+//	a/m/<hash>                one kept module package, which no other object's record names
 const (
 	pathDomain   = "a"
 	pathArtifact = "x"
@@ -43,6 +44,7 @@ const (
 	pathReader   = "r"
 	pathFolder   = "f"
 	pathBrand    = "b"
+	pathModule   = "m"
 )
 
 // TermKind is what a scope term names.
@@ -300,6 +302,8 @@ func subjectPath(s Subject) string {
 		return ScopeTerm{Kind: TermTree}.Path()
 	case KindBrand:
 		return ScopeTerm{Kind: TermBrand}.Path()
+	case KindModule:
+		return join(pathDomain, pathModule, s.ID)
 	}
 	// A GATE IS ABOUT THE WHOLE DOMAIN, and so is a kind this build does
 	// not know: anything narrower would be a claim the record never made.
