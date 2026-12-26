@@ -309,6 +309,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -977,8 +978,8 @@ func (r leaderReads) Next(ctx context.Context, subject string, from uint64) (jsa
 	})
 }
 
-// Subjects lists filter's subjects a page at a time, asked again whole after a
-// leaderless answer: visit must take a page it was handed before.
+// Subjects lists filter's subjects a page at a time, asked again whole after an
+// election that outlasts one page's bound: visit must take a page it was handed before.
 func (r leaderReads) Subjects(ctx context.Context, filter string, visit func(map[string]uint64) error) error {
 	_, err := jsprovision.ThroughElection(ctx, Stream, func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, jsapi.ClientError(r.l.Subjects(ctx, filter, visit))
@@ -1367,11 +1368,17 @@ func (r *reading) create(ctx context.Context) (jetstream.Consumer, error) {
 // it, and would read it over for each one asked for beside it.
 func (r *reading) createOnce(ctx context.Context) (jetstream.Consumer, error) {
 	if r.begin <= 0 {
-		return jsprovision.MakeOwn(ctx, r.b.timing, r.made, r.b.drop)
+		return jsprovision.MakeOwn(ctx, r.b.timing, r.made,
+			func(id string, _ jetstream.Consumer) { r.b.giveUp(id) })
 	}
 	begin, cancel := context.WithTimeout(ctx, r.begin)
 	defer cancel()
-	cons, err := r.made(begin)
+	id := nuid.Next()
+	cons, err := r.made(begin, id)
+	if err != nil && begin.Err() != nil {
+		// NOBODY ANSWERED: the broker may be at it still, for no reader.
+		r.b.giveUp(id)
+	}
 	if err != nil && ctx.Err() == nil && begin.Err() != nil {
 		return nil, fmt.Errorf("the broker made no consumer for it in the %v it was given: %w",
 			r.begin, err)
@@ -1379,19 +1386,22 @@ func (r *reading) createOnce(ctx context.Context) (jetstream.Consumer, error) {
 	return cons, err
 }
 
-// made makes a consumer for r, under a name the client makes up: on a member's
-// own client the ordered consumer the client reads with its own pulls; across a
-// link a plain one made alike — no acknowledgements, in memory, one replica,
-// reaped after five idle minutes as the client's ordered consumer is — whose
-// pulls the reader asks itself, each taken from the link's window
+// made makes a consumer for r, named for the ask called id ([Backend.giveUp]): on
+// a member's own client the ordered consumer the client reads with its own pulls;
+// across a link a plain one made alike — no acknowledgements, in memory, one
+// replica, reaped after five idle minutes as the client's ordered consumer is —
+// whose pulls the reader asks itself, each taken from the link's window
 // ([reading.fill]), since the client's iterator pulls on a threshold of its own
 // that no window can admit, and its fetch makes the consumer again at every pull.
-func (r *reading) made(ctx context.Context) (jetstream.Consumer, error) {
+func (r *reading) made(ctx context.Context, id string) (jetstream.Consumer, error) {
+	name := r.b.api.OwnConsumer(ownKind, id)
 	if !r.b.across {
+		cfg := r.cfg
+		cfg.NamePrefix = name
 		//metaterm:bound asked by createOnce, through jsprovision.MakeOwn or once in a listing's begin
-		return r.b.stream.OrderedConsumer(ctx, r.cfg)
+		return r.b.stream.OrderedConsumer(ctx, cfg)
 	}
-	cfg := jetstream.ConsumerConfig{DeliverPolicy: r.cfg.DeliverPolicy, OptStartSeq: r.cfg.OptStartSeq,
+	cfg := jetstream.ConsumerConfig{Name: name, DeliverPolicy: r.cfg.DeliverPolicy, OptStartSeq: r.cfg.OptStartSeq,
 		FilterSubjects: r.cfg.FilterSubjects, HeadersOnly: r.cfg.HeadersOnly,
 		AckPolicy: jetstream.AckNonePolicy, InactiveThreshold: consumerReap, Replicas: 1, MemoryStorage: true}
 	//metaterm:bound asked by createOnce, through jsprovision.MakeOwn or once in a listing's begin
@@ -2429,3 +2439,16 @@ func (b *Backend) Clock(ctx context.Context) (time.Time, error) {
 // leaving it for the broker to reap minutes later ([consumerReap]), and waits
 // for no answer ([jsapi.API.Discard]).
 func (b *Backend) drop(cons jetstream.Consumer) { b.api.Discard(b.js.Conn(), Stream, cons) }
+
+// ownKind is what a read's consumer is for, as its name says it ([jsapi.API.OwnConsumer]).
+const ownKind = "object"
+
+// giveUp is [Backend.drop] of the consumer asked for as id, which its reader may
+// never have heard of ([reading.made]).
+func (b *Backend) giveUp(id string) {
+	name := b.api.OwnConsumer(ownKind, id)
+	if !b.across {
+		name = jsapi.OrderedConsumer(name)
+	}
+	b.api.DiscardNamed(b.js.Conn(), Stream, name)
+}

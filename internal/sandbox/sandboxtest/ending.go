@@ -73,14 +73,15 @@ func testAFinishedRunIsNotRecreatedByALateWrite(t *testing.T, s sandbox.PendingS
 		"AttachSandbox": func() error {
 			return s.AttachSandbox(ctx, "t1", sandbox.BoxRef{SandboxID: "box-1"}, sandbox.Fence{})
 		},
-		"MarkBoxPaused": func() error { return s.MarkBoxPaused(ctx, "t1", base) },
+		"MarkBoxPaused": func() error { return s.MarkBoxPaused(ctx, "t1", launch, base) },
 		"ReleaseBox":    func() error { return s.ReleaseBox(ctx, "t1") },
 		"MarkRoomWait":  func() error { return s.MarkRoomWait(ctx, "t1", base) },
 		"MarkAwaiting": func() error {
 			return s.MarkAwaiting(ctx, "t1", sandbox.Clarification{AskedAt: time.Now().UTC()})
 		},
 		"MarkSuspended": func() error {
-			_, err := s.MarkSuspended(ctx, "t1", suspension())
+			_, err := s.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: launch,
+				State: json.RawMessage(suspendedState)})
 			return err
 		},
 		"ClaimOwnership": func() error {
@@ -296,7 +297,8 @@ func testADecidedRunTakesNoOtherWrite(t *testing.T, s sandbox.PendingStore) {
 		// two — and its turn reports itself stopped rather than as a
 		// suspension that failed.
 		"MarkSuspended": func() error {
-			_, err := s.MarkSuspended(ctx, "t1", suspension())
+			_, err := s.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: launch,
+				State: json.RawMessage(suspendedState), Iteration: parkedIteration})
 			return err
 		},
 	}

@@ -125,9 +125,10 @@ func BuildContinuedRound(m ContinuedRound) Prompt {
 }
 
 // unansweredCall is what a run is told of a session that may end in the middle
-// of a call.
-const unansweredCall = "A tool call above with no result may or may not have run: check its effect before making" +
-	" it again."
+// of a call. "May not show": a harness may leave out a call it holds no result
+// of, as Claude Code does some ([CutOffIn]).
+const unansweredCall = "A tool call with no result may or may not have run, and may not show above: check its" +
+	" effect before making it again."
 
 // InterruptedSession tells a run that continues a session its harness was cut
 // off in that the session above may end in the middle of a call.
@@ -166,6 +167,19 @@ func SavedSession(at time.Time) string {
 // tools', which never reach the seat's.
 const InterruptedCopy = "## The session above was cut off" +
 	"\nIts run ended before it finished, so it may not show the last of what that run did. " + unansweredCall
+
+// CutOffIn tells a run that continues a session cut off which of its harness's
+// own tools it was calling (tools, each as the brief may show it), "" for none.
+// The harness may leave out a call it holds no result of, and no list below names
+// one of its own tools': only the seat's are logged.
+// Never what a call was given: its harness wrote that for itself. Told after the
+// words of a session cut off, which say what to do about it ([unansweredCall]).
+func CutOffIn(tools []words.Said) string {
+	if len(tools) == 0 {
+		return ""
+	}
+	return "The session above ends in a call of " + words.And(tools) + ", which it may not show: how that ended isn't known."
+}
 
 // MayBeInterruptedCopy is [InterruptedCopy] for a copy whose job's record says
 // nothing of how its harness ended, or says it in a word this build does not

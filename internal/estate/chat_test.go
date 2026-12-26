@@ -558,37 +558,39 @@ func TestAKeyedChatWriteNobodyAnsweredIsAskedAgainUnderItsKey(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			// A FLEET PER HALF: the holder that answered last is asked
-			// first, so a shared fleet would never meet the silent holder.
-			silentFirst := func(t *testing.T) (*fleet, *chatDesk) {
-				f := newFleet(t, "data-a", "data-b")
-				desks := withRooms(f)
-				_, first := f.first(t, f.client)
-				first.set(func(n *fakeNode) { n.silent = true })
-				return f, desks[f.other(first).name]
-			}
-			want := tc.asked + " " + jane.Handle
+			inBubble(t, func(t *testing.T) {
+				// A FLEET PER HALF: the holder that answered last is asked
+				// first, so a shared fleet would never meet the silent holder.
+				silentFirst := func(t *testing.T) (*fleet, *chatDesk) {
+					f := newFleet(t, "data-a", "data-b")
+					desks := withRooms(f)
+					_, first := f.first(t, f.client)
+					first.set(func(n *fakeNode) { n.silent = true })
+					return f, desks[f.other(first).name]
+				}
+				want := tc.asked + " " + jane.Handle
 
-			f, second := silentFirst(t)
-			if err := tc.write(t.Context(), f.client.Chat(), keyedAs(jane, chatKey)); err != nil {
-				t.Fatalf("a keyed %s with its first holder silent = %v, want it written "+
-					"by the next", tc.name, err)
-			}
-			if !slices.Contains(second.asked(), want) || !slices.Equal(second.keys(), []string{chatKey}) {
-				t.Fatalf("the next holder ran %v under keys %v, want %q under %s",
-					second.asked(), second.keys(), want, chatKey)
-			}
+				f, second := silentFirst(t)
+				if err := tc.write(t.Context(), f.client.Chat(), keyedAs(jane, chatKey)); err != nil {
+					t.Fatalf("a keyed %s with its first holder silent = %v, want it written "+
+						"by the next", tc.name, err)
+				}
+				if !slices.Contains(second.asked(), want) || !slices.Equal(second.keys(), []string{chatKey}) {
+					t.Fatalf("the next holder ran %v under keys %v, want %q under %s",
+						second.asked(), second.keys(), want, chatKey)
+				}
 
-			f, second = silentFirst(t)
-			err := tc.write(t.Context(), f.client.Chat(), jane)
-			if !errors.Is(err, ErrOutcomeUnknown) {
-				t.Fatalf("an unkeyed %s with its first holder silent = %v, want ErrOutcomeUnknown",
-					tc.name, err)
-			}
-			if got := second.asked(); len(got) != 0 {
-				t.Errorf("an unkeyed %s was asked of a second holder (%v): a repeat with no "+
-					"key is a second write", tc.name, got)
-			}
+				f, second = silentFirst(t)
+				err := tc.write(t.Context(), f.client.Chat(), jane)
+				if !errors.Is(err, ErrOutcomeUnknown) {
+					t.Fatalf("an unkeyed %s with its first holder silent = %v, want ErrOutcomeUnknown",
+						tc.name, err)
+				}
+				if got := second.asked(); len(got) != 0 {
+					t.Errorf("an unkeyed %s was asked of a second holder (%v): a repeat with no "+
+						"key is a second write", tc.name, got)
+				}
+			})
 		})
 	}
 }
@@ -601,35 +603,37 @@ func TestAKeyedChatWriteNobodyAnsweredIsAskedAgainUnderItsKey(t *testing.T) {
 // gesture through the same router would never reach it.
 func TestAnUnansweredEraseOrPruneRepeatsUnderTheSameOperation(t *testing.T) {
 	t.Parallel()
-	for name, gesture := range map[string]func(c Chat) error{
-		"erase": func(c Chat) error {
-			_, err := c.Erase(t.Context(), maya, "op-erase", "room-1",
-				[]string{"m-1"}, "a leaked key")
-			return err
-		},
-		"prune": func(c Chat) error {
-			_, err := c.Prune(t.Context(), maya, "op-prune", "room-1",
-				time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
-			return err
-		},
-	} {
-		f := newFleet(t, "data-a", "data-b")
-		desks := withRooms(f)
-		_, first := f.first(t, f.client)
-		first.set(func(n *fakeNode) { n.silent = true })
-		second := desks[f.other(first).name]
-		if err := gesture(f.client.Chat()); err != nil {
-			t.Errorf("%s whose first node never answered = %v, want it asked of the next", name, err)
-			continue
+	inBubble(t, func(t *testing.T) {
+		for name, gesture := range map[string]func(c Chat) error{
+			"erase": func(c Chat) error {
+				_, err := c.Erase(t.Context(), maya, "op-erase", "room-1",
+					[]string{"m-1"}, "a leaked key")
+				return err
+			},
+			"prune": func(c Chat) error {
+				_, err := c.Prune(t.Context(), maya, "op-prune", "room-1",
+					time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
+				return err
+			},
+		} {
+			f := newFleet(t, "data-a", "data-b")
+			desks := withRooms(f)
+			_, first := f.first(t, f.client)
+			first.set(func(n *fakeNode) { n.silent = true })
+			second := desks[f.other(first).name]
+			if err := gesture(f.client.Chat()); err != nil {
+				t.Errorf("%s whose first node never answered = %v, want it asked of the next", name, err)
+				continue
+			}
+			second.mu.Lock()
+			got := slices.Clone(second.opIDs)
+			second.mu.Unlock()
+			if !slices.Equal(got, []string{"op-" + name}) {
+				t.Errorf("%s: the next node ran operations %v, want the caller's [op-%s]",
+					name, got, name)
+			}
 		}
-		second.mu.Lock()
-		got := slices.Clone(second.opIDs)
-		second.mu.Unlock()
-		if !slices.Equal(got, []string{"op-" + name}) {
-			t.Errorf("%s: the next node ran operations %v, want the caller's [op-%s]",
-				name, got, name)
-		}
-	}
+	})
 }
 
 // A REPEATABLE CHAT WRITE NO NODE ANSWERED IS UNKNOWN, NAMING THEM — never
@@ -637,39 +641,41 @@ func TestAnUnansweredEraseOrPruneRepeatsUnderTheSameOperation(t *testing.T) {
 // writes again. A read no node answered is still unserved.
 func TestAChatWriteNoNodeAnsweredIsUnknownNamingThem(t *testing.T) {
 	t.Parallel()
-	for name, write := range map[string]func(c Chat) error{
-		"a keyed post": func(c Chat) error {
-			_, err := c.Post(t.Context(), keyedAs(jane, chatKey), "room-1", chatlet.NewMessage{Body: "hi"})
-			return err
-		},
-		"an erase": func(c Chat) error {
-			_, err := c.Erase(t.Context(), maya, "op-erase", "room-1", []string{"m-1"}, "a leak")
-			return err
-		},
-	} {
-		f := newFleet(t, "data-a", "data-b")
-		withRooms(f)
-		for _, node := range f.nodes {
-			node.set(func(n *fakeNode) { n.silent = true })
-		}
-		err := write(f.client.Chat())
-		var unserved *ErrUnserved
-		if !errors.Is(err, ErrOutcomeUnknown) || errors.As(err, &unserved) {
-			t.Errorf("%s no node answered = %v, want ErrOutcomeUnknown and not ErrUnserved",
-				name, err)
-			continue
-		}
-		for _, node := range []string{"data-a", "data-b"} {
-			if !strings.Contains(err.Error(), node) {
-				t.Errorf("%s: the unknown write %q does not name %s, which it was sent to",
-					name, err, node)
+	inBubble(t, func(t *testing.T) {
+		for name, write := range map[string]func(c Chat) error{
+			"a keyed post": func(c Chat) error {
+				_, err := c.Post(t.Context(), keyedAs(jane, chatKey), "room-1", chatlet.NewMessage{Body: "hi"})
+				return err
+			},
+			"an erase": func(c Chat) error {
+				_, err := c.Erase(t.Context(), maya, "op-erase", "room-1", []string{"m-1"}, "a leak")
+				return err
+			},
+		} {
+			f := newFleet(t, "data-a", "data-b")
+			withRooms(f)
+			for _, node := range f.nodes {
+				node.set(func(n *fakeNode) { n.silent = true })
+			}
+			err := write(f.client.Chat())
+			var unserved *ErrUnserved
+			if !errors.Is(err, ErrOutcomeUnknown) || errors.As(err, &unserved) {
+				t.Errorf("%s no node answered = %v, want ErrOutcomeUnknown and not ErrUnserved",
+					name, err)
+				continue
+			}
+			for _, node := range []string{"data-a", "data-b"} {
+				if !strings.Contains(err.Error(), node) {
+					t.Errorf("%s: the unknown write %q does not name %s, which it was sent to",
+						name, err, node)
+				}
+			}
+			if _, err := f.client.Chat().Messages(t.Context(), "jane",
+				chatlet.TranscriptQuery{ChannelID: "room-1"}, linear); !errors.As(err, &unserved) {
+				t.Errorf("%s: a read no node answered = %v, want ErrUnserved", name, err)
 			}
 		}
-		if _, err := f.client.Chat().Messages(t.Context(), "jane",
-			chatlet.TranscriptQuery{ChannelID: "room-1"}, linear); !errors.As(err, &unserved) {
-			t.Errorf("%s: a read no node answered = %v, want ErrUnserved", name, err)
-		}
-	}
+	})
 }
 
 // A WRITE ONE NODE'S LEDGER CANNOT VOUCH FOR IS ASKED OF THE NEXT, under the

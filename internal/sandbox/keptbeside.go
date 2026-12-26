@@ -25,7 +25,7 @@ func (c *Coordinator) besideKept(ctx context.Context, req LaunchRequest, store K
 	}
 	r, found, readErr := recordOf(waiting, store, turn)
 	switch {
-	case readErr != nil || !found:
+	case readErr != nil || !found || r.naming():
 		return ends
 	case r.Gone != "": // NOT TO BE CLEARED, so it is lost whatever a new box does
 		return keptTake{reason: r.Gone}

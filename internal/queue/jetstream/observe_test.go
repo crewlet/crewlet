@@ -1,8 +1,11 @@
 package jetstream
 
 import (
+	"context"
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +14,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/sourcetree"
 )
 
 // domainQueue opens an embedded broker and returns it with a domain stream
@@ -405,5 +410,66 @@ func TestALostCreationRaceNeverRewritesTheStream(t *testing.T) {
 		t.Errorf("max_bytes = %d after a lost creation race that wanted %d, "+
 			"want the running stream's %d — the node that lost the race "+
 			"rewrote the stream it lost to", got, lost.MaxBytes, want)
+	}
+}
+
+// HOW LONG EVENTS ARE KEPT IS CHANGED ON THE STREAMS FIRST, then in each node's file, as the guide says: a node
+// whose file asks for another age than they have doesn't start, and one whose file follows them does. The guide names
+// every stream that takes its age from the setting, or a node that follows it would still refuse to start.
+func TestTheEventsAgeIsChangedOnTheStreamsFirst(t *testing.T) {
+	t.Parallel()
+	const was, is = 30 * 24 * time.Hour, 14 * 24 * time.Hour
+	dir := brokertest.TempDir(t)
+	open := func(age time.Duration) (*Queue, error) {
+		return Open(t.Context(), Config{StoreDir: dir, StoreMaxBytes: brokertest.StoreMaxBytes, EventRetention: age})
+	}
+	q, err := open(was)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := sourcetree.ModuleRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	guide, err := os.ReadFile(filepath.Join(root, "docs", "guides", "node-settings.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	aged := 0
+	for _, spec := range engineStreams(was) {
+		if spec.maxAge != was {
+			continue
+		}
+		aged++
+		if !strings.Contains(string(guide), spec.name) {
+			t.Errorf("%s takes its age from the setting, and docs/guides/node-settings.md doesn't name it", spec.name)
+		}
+		live, err := q.js.Stream(t.Context(), spec.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := live.CachedInfo().Config
+		config.MaxAge = is
+		if _, err := q.js.UpdateStream(t.Context(), config); err != nil {
+			t.Fatalf("change the age of %s: %v", spec.name, err)
+		}
+	}
+	if aged == 0 {
+		t.Fatal("control: no stream takes its age from the setting")
+	}
+	if err := q.Stop(context.WithoutCancel(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if q, err := open(was); err == nil {
+		_ = q.Stop(context.WithoutCancel(t.Context()))
+		t.Error("a node whose file still gives the old age started")
+	} else if !strings.Contains(err.Error(), "max_age") {
+		t.Errorf("a node whose file still gives the old age is refused with %v, want it to name max_age", err)
+	}
+	if q, err = open(is); err != nil {
+		t.Fatalf("a node whose file follows the streams doesn't start: %v", err)
+	}
+	if err := q.Stop(context.WithoutCancel(t.Context())); err != nil {
+		t.Error(err)
 	}
 }

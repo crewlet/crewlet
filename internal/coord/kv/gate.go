@@ -393,21 +393,18 @@ func (v *gateView) halt() {
 
 // streamPoint reads a lease bucket's last sequence and clock from its stream
 // LEADER, in one request: the barrier's target, and the store's own clock
-// every deadline is judged against ([Store.storeNow]). A stream info a member
-// answers with NO leader is its own copy, refused as [keysUnder] refuses it:
-// a barrier short of the quorum's last write would let a gate pass a record
-// the quorum holds. An empty bucket has nothing to wait for.
+// every deadline is judged against ([Store.storeNow]). Never a member's own copy,
+// which [leaderInfo] asks past: a barrier short of the quorum's last write would
+// let a gate pass a record the quorum holds. An empty bucket has nothing to wait
+// for.
 func (s *Store) streamPoint(ctx context.Context, l *lane) (uint64, time.Time, error) {
 	info, err := leaderInfo(ctx, s.view, l.stream)
 	if err != nil {
 		return 0, time.Time{}, unavailable("read "+l.kv.Bucket()+"'s last write", err)
 	}
-	switch {
-	case info == nil || info.TimeStamp.IsZero():
+	if info.TimeStamp.IsZero() {
 		return 0, time.Time{}, fmt.Errorf("%w: the broker did not report %s's stream state",
 			coord.ErrUnavailable, l.kv.Bucket())
-	case info.Cluster != nil && info.Cluster.Leader == "":
-		return 0, time.Time{}, unavailable("read "+l.kv.Bucket()+"'s last write", errIndexLeaderless)
 	}
 	last := info.State.LastSeq
 	if info.State.Msgs == 0 {

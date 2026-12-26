@@ -138,7 +138,7 @@ func TestAKeptContainerHoldsNoCredentialBeyondItsHome(t *testing.T) {
 	if err := errors.Join(os.Chmod(closed, 0o400), os.Chmod(sealed, 0)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := local.KeepBox(t.Context(), "box1", []string{landedToken}); err != nil {
+	if _, err := local.KeepBox(t.Context(), "box1", []string{landedToken}, nil); err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
 	for target, want := range map[string]struct {
@@ -171,7 +171,7 @@ func TestAKeptContainerHoldsNoCredentialBeyondItsHome(t *testing.T) {
 		if err := os.WriteFile(box.layout.home(), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := local.KeepBox(t.Context(), "box1", []string{landedToken}); err == nil ||
+		if _, err := local.KeepBox(t.Context(), "box1", []string{landedToken}, nil); err == nil ||
 			!strings.Contains(err.Error(), "beyond its home") {
 			t.Errorf("KeepBox of a box whose credential stays = %v; want it refused, saying so", err)
 		}
@@ -207,7 +207,7 @@ func TestABoxsEndEmptiesItsCredentialsInAMountedVolume(t *testing.T) {
 	if err := locals[0].Kill(t.Context(), "box1"); err != nil {
 		t.Fatalf("Kill: %v", err)
 	}
-	if _, err := locals[1].KeepBox(t.Context(), "box2", nil); err != nil {
+	if _, err := locals[1].KeepBox(t.Context(), "box2", nil, nil); err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
 	if got := holds(t, mounted); got != landedToken {
@@ -292,7 +292,7 @@ func TestAWriteCutShortLeavesNoStageBeyondTheHome(t *testing.T) {
 				t.Fatalf("the killed write left the stages %v, so this case shows nothing", got)
 			}
 			if c.kept {
-				if _, err := local.KeepBox(t.Context(), "box1", []string{landedToken}); err != nil {
+				if _, err := local.KeepBox(t.Context(), "box1", []string{landedToken}, nil); err != nil {
 					t.Fatalf("KeepBox: %v", err)
 				}
 			} else if err := local.Kill(t.Context(), "box1"); err != nil {
@@ -325,7 +325,7 @@ func stagesIn(t *testing.T, dir string) []string {
 func TestAFileThatCannotBeEmptiedStopsNoOther(t *testing.T) {
 	root := os.Geteuid() == 0
 	for end, ends := range map[string]func(*Local) error{
-		"keep": func(l *Local) error { _, err := l.KeepBox(t.Context(), "box1", []string{landedToken}); return err },
+		"keep": func(l *Local) error { _, err := l.KeepBox(t.Context(), "box1", []string{landedToken}, nil); return err },
 		"end":  func(l *Local) error { return l.Kill(t.Context(), "box1") },
 	} {
 		logs := captureLogs(t)
@@ -441,7 +441,7 @@ func TestOnlyWhatTheEngineWroteIsEmptied(t *testing.T) {
 			}
 			var err error
 			if kept {
-				_, err = local.KeepBox(t.Context(), "box1", []string{landedToken})
+				_, err = local.KeepBox(t.Context(), "box1", []string{landedToken}, nil)
 			} else {
 				err = local.Kill(t.Context(), "box1")
 			}
@@ -481,7 +481,7 @@ func TestTheLastBoxOverASharedFileEmptiesWhatAnotherWrote(t *testing.T) {
 		}
 		var err error
 		if kept {
-			_, err = first.KeepBox(t.Context(), "box1", nil)
+			_, err = first.KeepBox(t.Context(), "box1", nil, nil)
 		} else {
 			err = first.Kill(t.Context(), "box1")
 		}
@@ -530,7 +530,7 @@ func TestAFileAnotherBoxWroteIsSaidByTheLast(t *testing.T) {
 	if strings.Contains(logs.String(), "local_sandbox_landing_left") {
 		t.Errorf("the first box logged a file the last one still reads: %q", logs.String())
 	}
-	if _, err := last.KeepBox(t.Context(), "box2", nil); err != nil {
+	if _, err := last.KeepBox(t.Context(), "box2", nil, nil); err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
 	if got := []string{holds(t, mounted), holds(t, own)}; !slices.Equal(got, []string{"the person's", "the person's"}) {
@@ -584,7 +584,7 @@ func TestAFileThatCannotBeToldIsSaid(t *testing.T) {
 			}
 		}
 		said := target + ": " + why
-		if _, err := local.KeepBox(t.Context(), "box1", nil); err == nil || !strings.Contains(err.Error(), said) {
+		if _, err := local.KeepBox(t.Context(), "box1", nil, nil); err == nil || !strings.Contains(err.Error(), said) {
 			t.Errorf("%s: KeepBox = %v; want it refused with %q", name, err, said)
 		}
 		if err := local.Kill(t.Context(), "box1"); err != nil {

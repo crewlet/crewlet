@@ -51,13 +51,14 @@ func (s *cancelledAtTheDrain) answering() {
 // AFTER ITS READ: the bound is on consecutive failures of the box, and a later
 // step that failed uncounted (the store's silence at the drain's watch or the
 // session retirements, the push read, a drain this node cut short) leaves a box
-// that answered. Left open, the first blip after gives the box up as lost, or
-// carries a lost job's round on uncharged.
+// that answered. The first blip after it then costs the turn nothing, which
+// goes on with what is kept of the read, a lost job's round charged; and where
+// the store took nothing of the read, that blip is a run of its own.
 //
-// Mutation: drop the release's end of the run (the store's clear, or the field
-// from the release), or the mark the read sets on a collection or on a lost
-// job's carry, or set the collection's mark only once its push read is done:
-// each turns a case red.
+// Mutation: drop the release's end of the run (the store's clear, or the field from
+// the release), or the mark the read sets on a collection or on a lost job's carry,
+// or set the collection's mark only once its push read is done, or hand back a read
+// the store did not take as one its box failed.
 func TestABoxThatAnsweredEndsTheRunOfFailuresWhateverFailsAfterItsRead(t *testing.T) {
 	t.Parallel()
 	partial := Result{Text: "half way through", InputTokens: 900, OutputTokens: 100}
@@ -70,6 +71,8 @@ func TestABoxThatAnsweredEndsTheRunOfFailuresWhateverFailsAfterItsRead(t *testin
 		// repos launches t1 with repositories on Gitlet, so its collection
 		// reads what it pushed once its box has answered.
 		repos bool
+		// unkept says the store takes nothing of what those collections read.
+		unkept bool
 		// arrange makes every collection after the first blip read the box
 		// and then fail at a later step, uncounted, and returns the context
 		// one such collection runs under and what has every step answer again.
@@ -85,6 +88,8 @@ func TestABoxThatAnsweredEndsTheRunOfFailuresWhateverFailsAfterItsRead(t *testin
 			arrange: stoppedAtThePushRead},
 		{name: "a lost job's drain the store did not answer", box: partial, lost: true,
 			arrange: silentAfterTheRead("WatchLog")},
+		{name: "what was read, which the store did not take", box: wholeAccount(), unkept: true,
+			arrange: silentAfterTheRead("KeepOutcome")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -132,26 +137,34 @@ func TestABoxThatAnsweredEndsTheRunOfFailuresWhateverFailsAfterItsRead(t *testin
 					"ended by the first read that answered", reads, got.CollectFailures, got.CollectFailingSince)
 			}
 
-			// ONE BLIP ONCE EVERY STEP ANSWERS AGAIN: a run of its own.
+			// ONE BLIP ONCE EVERY STEP ANSWERS AGAIN: a run of its own where
+			// nothing is kept of the reads.
 			heal()
 			rig.runner.CollectErr = errBoxBlip
-			blipErr := collectAgain(t, rig)
-			if failed, resumed := rig.failures(), rig.resumer.calls(); len(failed) != 0 || len(resumed) != 0 {
-				t.Fatalf("ONE blip after the box answered %d reads gave the run up (%v): announced %+v, "+
-					"resumed %d times", reads, blipErr, failed, len(resumed))
+			err := collectAgain(t, rig)
+			if tc.unkept {
+				if failed, resumed := rig.failures(), rig.resumer.calls(); len(failed) != 0 || len(resumed) != 0 {
+					t.Fatalf("ONE blip after the box answered %d reads gave the run up (%v): announced %+v, "+
+						"resumed %d times", reads, err, failed, len(resumed))
+				}
+				if got := rig.get("t1").Launch; got.CollectFailures != 1 ||
+					!got.CollectFailingSince.Equal(rig.now.UTC()) {
+					t.Fatalf("the blip after the box answered left %d failures since %v; want one since %v",
+						got.CollectFailures, got.CollectFailingSince, rig.now.UTC())
+				}
+				rig.runner.CollectErr = nil
+				err = collectAgain(t, rig)
 			}
-			if got := rig.get("t1").Launch; got.CollectFailures != 1 || !got.CollectFailingSince.Equal(rig.now.UTC()) {
-				t.Fatalf("the blip after the box answered left %d failures since %v; want one since %v",
-					got.CollectFailures, got.CollectFailingSince, rig.now.UTC())
-			}
-
-			rig.runner.CollectErr = nil
-			if err := collectAgain(t, rig); err != nil {
-				t.Fatalf("the collection once the box answered again: %v", err)
+			if failed := rig.failures(); err != nil || len(failed) != 0 {
+				t.Fatalf("the collection after the box answered %d reads = %v, announced %+v; want the turn to go on",
+					reads, err, failed)
 			}
 			resumed := rig.resumer.calls()
 			if len(resumed) != 1 {
 				t.Fatalf("resumed %d times; want once", len(resumed))
+			}
+			if !tc.lost && resumed[0].Ended.Text != tc.box.Text {
+				t.Fatalf("resumed with %+v; want what the box said", resumed[0].Ended)
 			}
 			if tc.lost {
 				if resumed[0].Lost == nil || !strings.Contains(resumed[0].Answer, partial.Text) {

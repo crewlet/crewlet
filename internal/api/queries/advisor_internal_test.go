@@ -151,7 +151,7 @@ func TestTheAdvisorNamesASourceItCouldNotRead(t *testing.T) {
 // Mutation: take models and tool servers nobody has judged for ones nothing is wrong with.
 func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := StillLeases()
 	since := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	for node, status := range map[string]coord.NodeStatus{
 		"node-a": {AlarmsEvaluated: true, Alarms: []coord.AlarmMark{{Kind: "apply_lag", Since: since}}},
@@ -193,7 +193,7 @@ func TestTheAdvisorNoticesTheFleetsAlarms(t *testing.T) {
 		t.Errorf("the notices answer %v", keys)
 	}
 	// ONCE EVERY LIVE NODE HAS EVALUATED, the fleet's alarms are known.
-	settled := coordmemory.New()
+	settled := StillLeases()
 	if _, _, err := settled.TryAcquire(t.Context(), coord.NodeResource("node-a"), coord.AcquireOptions{
 		Owner: "node-a:1", TTL: time.Minute,
 		Meta: map[string]any{coord.StatusKey: coord.NodeStatus{AlarmsEvaluated: true}.Meta()},
@@ -283,7 +283,7 @@ func (noticeLog) Report(context.Context, string, statelog.Freshness) (advisordom
 // Mutation: read alarms that nobody has judged as none.
 func TestTheAdvisorNamesItsAlarmsUnreadOnce(t *testing.T) {
 	t.Parallel()
-	settled := coordmemory.New()
+	settled := StillLeases()
 	if _, _, err := settled.TryAcquire(t.Context(), coord.NodeResource("node-a"), coord.AcquireOptions{
 		Owner: "node-a:1", TTL: time.Minute,
 		Meta: map[string]any{coord.StatusKey: coord.NodeStatus{AlarmsEvaluated: true}.Meta()},
@@ -505,7 +505,7 @@ func TestTheFindingCountsAreWhatWaitsOnAPerson(t *testing.T) {
 // notice is raised.
 func TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow(t *testing.T) {
 	t.Parallel()
-	leases, fleet := coordmemory.New(), coordmemory.NewFleet()
+	leases, fleet := StillLeases(), coordmemory.NewFleet()
 	presence, _, err := leases.TryAcquire(t.Context(), coord.NodeResource("node-a"), coord.AcquireOptions{
 		Owner: "node-a:1", TTL: time.Minute,
 	})
@@ -552,7 +552,7 @@ func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
 		t.Fatalf("the Google Ads catalog gives no retirement date (%v), which this case reads", ads.Retires)
 	}
 	now := ads.Retires.Add(-24 * time.Hour)
-	leases, fleet := coordmemory.New(), coordmemory.NewFleet()
+	leases, fleet := StillLeases(), coordmemory.NewFleet()
 	presence, _, err := leases.TryAcquire(t.Context(), coord.NodeResource("node-a"), coord.AcquireOptions{
 		Owner: "node-a:1", TTL: time.Minute,
 	})
@@ -602,7 +602,7 @@ func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
 // over the silent node, and its finding closes at its every restart.
 func TestTheAdvisorGoesByEachNodesWordOfItsBackups(t *testing.T) {
 	t.Parallel()
-	fleet, records := coordmemory.New(), coordmemory.NewFleet()
+	fleet, records := StillLeases(), coordmemory.NewFleet()
 	due := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	live := func(node string, role placement.NodeRole, backups *coord.BackupSchedule) {
 		t.Helper()
@@ -699,7 +699,7 @@ func (r untoldDefects) Untold(context.Context) ([]issuereport.Defect, error) { r
 // Mutations: hand over every error; pass over the silent node.
 func TestTheAdvisorIsHandedTheErrorsThatKeepComingBack(t *testing.T) {
 	t.Parallel()
-	fleet, records := coordmemory.New(), coordmemory.NewFleet()
+	fleet, records := StillLeases(), coordmemory.NewFleet()
 	live := func(node string, record *coord.NodeStatusRecord) {
 		t.Helper()
 		lease, _, err := fleet.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{
@@ -745,7 +745,7 @@ func TestTheAdvisorIsHandedTheErrorsThatKeepComingBack(t *testing.T) {
 // server; take a silent node for a quiet one, or the failed read for a fleet with no alarm.
 func TestTheAdvisorIsHandedWhichAlarmsStay(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := StillLeases()
 	since := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	stays := func(kind string) coord.AlarmMark { return coord.AlarmMark{Kind: kind, Since: since, Settled: true} }
 	for node, status := range map[string]*coord.NodeStatus{
@@ -879,7 +879,7 @@ func TestBackupsAreBesideTheirDataWhereNoNodeCopiesAny(t *testing.T) {
 		"one of two has not said":    {[]*coord.BackupSchedule{held, silent}, "", 0},
 		"an operator takes them off": {[]*coord.BackupSchedule{held}, config.BackupFloorOperator, 0},
 	} {
-		fleet, records := coordmemory.New(), coordmemory.NewFleet()
+		fleet, records := StillLeases(), coordmemory.NewFleet()
 		for i, backups := range tc.nodes {
 			node := fmt.Sprintf("data-%d", i)
 			lease, _, err := fleet.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{

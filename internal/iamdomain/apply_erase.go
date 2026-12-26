@@ -16,7 +16,7 @@ import (
 // purpose and hold their sealed values: an INVITATION addressed to them (until
 // the sweep, so who invited whom stays visible) holds their address; the
 // AUTHENTICATION TRAIL's rows carry the records that changed them, holding
-// their name, address and seeds. The apply clears every sealed value there and
+// their name, address, password and seeds. The apply clears every sealed value there and
 // keeps every other column: ids, blinds, logins, actors, ops and instants are
 // what the trail is for, and none opens to anything personal.
 //

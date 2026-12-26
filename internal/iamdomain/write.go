@@ -96,6 +96,10 @@ type Writer struct {
 
 	// events announces what a landed record decided ([Events]).
 	events Events
+
+	// judge is asked of every record first ([Writer.Judged]), nil for a writer
+	// whose caller was admitted on this node.
+	judge func(context.Context, *sql.Tx) error
 }
 
 // Events is where this writer announces what a landed record DECIDED: the
@@ -252,11 +256,7 @@ func (w *Writer) For(p iam.Principal) *Writer {
 		return nil
 	}
 	actor := iam.ActorFor(p)
-	next := *w
-	next.Actor = actor.Name
-	next.ActorKind = p.Kind
-	next.OperatorID = actor.OperatorID
-	return &next
+	return w.by(Author{Name: actor.Name, Kind: p.Kind, OperatorID: actor.OperatorID})
 }
 
 // announce publishes one decided fact once its record is known to have landed.
@@ -596,6 +596,12 @@ func (w *Writer) request(ctx context.Context, rec *MutationRecord, opID string,
 		OpID:    opID,
 		Pattern: pattern,
 		Decide: func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
+			// BEFORE ANYTHING ELSE IS SAID OF THESE ROWS.
+			if w.judge != nil {
+				if err := w.judge(ctx, tx); err != nil {
+					return statelog.Decision{}, err
+				}
+			}
 			if err := removedPersonIn(ctx, tx, *rec); err != nil {
 				return statelog.Decision{}, err
 			}

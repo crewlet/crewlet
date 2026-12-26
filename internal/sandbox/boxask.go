@@ -284,6 +284,18 @@ func (c *Coordinator) SealAsked(ctx context.Context, ask ArchiveAsk) BoxArchiveR
 		}
 		r, found, err = recordOf(ctx, store, req.BaseTurn)
 	}
+	if err == nil && found && r.Handle == req.Handle && r.naming() {
+		// SEALED ALREADY, its name not answered: what the log says of it now is the answer.
+		within, stop := context.WithDeadline(ctx, ask.AnswerBy)
+		err = c.settleName(within, m, r)
+		stop()
+		if err != nil {
+			return later(fmt.Errorf("the box is sealed, and the log has not said that it names it: %w", err))
+		}
+		if r, found, err = recordOf(ctx, store, req.BaseTurn); err == nil && found && r.naming() {
+			return later(errNameOpen)
+		}
+	}
 	switch {
 	case err != nil:
 		return unsealed(executorkeep.BoxFailed, "the node's kept boxes could not be read: "+err.Error())
@@ -436,10 +448,7 @@ func (c *Coordinator) askSeal(ctx context.Context, m *Manager, r KeptBox, ask Ar
 		job.askers = map[*sealAsker]struct{}{}
 	}
 	job.askers[asker] = struct{}{}
-	select {
-	case c.kept.sealWake <- struct{}{}:
-	default:
-	}
+	c.wakeSealer()
 	log.InfoContext(ctx, "sandbox_kept_seal_asked", "sandbox_id", r.Box, "turn_id", r.Turn,
 		"asking_turn", ask.Request.Turn, "asker", ask.Request.From, "bytes", r.Bytes,
 		"detail", "the box is sealed ahead of the node's evictions for its conversation's next turn")

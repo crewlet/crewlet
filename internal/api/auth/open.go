@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -41,6 +42,10 @@ func (g *Guard) ResolveOpen(r *http.Request) (*http.Request, *Refusal) {
 	// there is no cookie to set, and REST traffic carries the re-issues. A
 	// refusal is not COUNTED (audit.go): a re-decision is the connection's,
 	// not a presented credential.
+	//
+	// MARKED AS AN OPEN CONNECTION'S for whatever reads the rows
+	// ([iam.WithOpenConnection]).
+	r = r.WithContext(iam.WithOpenConnection(r.Context(), time.Now()))
 	return g.resolve(discardWriter{header: http.Header{}}, r, true)
 }
 

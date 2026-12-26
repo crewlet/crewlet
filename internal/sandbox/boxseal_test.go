@@ -45,11 +45,20 @@ type sealedLog struct {
 	opened                                                                int
 	// naming, where set, is called as a box is named, before it is.
 	naming func()
+	// ledger is each object a name landed for. nameErr fails a name, which lands all the
+	// same where nameLands; namingErr fails the read of what came of one, and lost is a
+	// ledger that no longer reaches back to it. names counts the names asked for.
+	ledger             map[string]bool
+	nameErr, namingErr error
+	nameLands, lost    bool
+	names              int
+	// minted dates an object's key, where a case needs it on the rig's clock.
+	minted time.Time
 }
 
 func newSealedLog() *sealedLog {
 	return &sealedLog{objects: map[string][]byte{}, rows: map[string]executorkeep.BoxArchiveRow{},
-		unbegun: map[string]bool{}}
+		unbegun: map[string]bool{}, ledger: map[string]bool{}}
 }
 
 func (l *sealedLog) Sealing(context.Context) (int64, string, error) {
@@ -89,7 +98,11 @@ func (l *sealedLog) Put(ctx context.Context, _, turn string, archive io.ReadClos
 	case l.tooLarge:
 		return objstore.Object{}, ErrBoxArchiveTooLarge
 	}
-	key := objstore.KeyAt(time.Now())
+	at := l.minted
+	if at.IsZero() {
+		at = time.Now()
+	}
+	key := objstore.KeyAt(at)
 	l.objects[key.String()] = body
 	return objstore.Object{Key: key, Size: int64(len(body))}, nil
 }
@@ -100,11 +113,40 @@ func (l *sealedLog) Name(_ context.Context, row executorkeep.BoxArchiveRow, _ in
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, named := l.rows[row.Turn]; named {
-		return ErrNoBoxArchive
+	l.names++
+	object := row.Object.Key.String()
+	held, named := l.rows[row.Turn]
+	switch {
+	case l.nameErr != nil && !l.nameLands:
+		return l.nameErr
+	case l.ledger[object] && held.Object.Key != row.Object.Key:
+		return errors.New("the name landed, and its row is gone")
+	case named && held.Object.Key != row.Object.Key:
+		return errors.New("the turn names another box")
+	case !l.ledger[object]:
+		l.rows[row.Turn], l.ledger[object] = row, true
 	}
-	l.rows[row.Turn] = row
-	return nil
+	return l.nameErr
+}
+
+// Naming is what the log says of row's name, as the domain's reader answers it.
+func (l *sealedLog) Naming(_ context.Context, row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	held, named := l.rows[row.Turn]
+	switch {
+	case l.namingErr != nil:
+		return "", l.namingErr
+	case named && held.Object.Key == row.Object.Key:
+		return executorkeep.BoxNamingNamed, nil
+	case l.ledger[row.Object.Key.String()]:
+		return executorkeep.BoxNamingPassed, nil
+	case named:
+		return executorkeep.BoxNamingMoot, nil
+	case l.lost:
+		return executorkeep.BoxNamingUnknown, nil
+	}
+	return executorkeep.BoxNamingOpen, nil
 }
 
 func (l *sealedLog) Read(_ context.Context, _, turn string) (executorkeep.BoxArchiveRow, error) {
@@ -326,7 +368,7 @@ func keptFor(t *testing.T, rig *coordRig, m *Manager, logbook *conversationLog, 
 	t.Helper()
 	launchBase(t, rig, m, logbook, turnID, base, nil)
 	run := settled(rig, turnID)
-	if !rig.coordinator.keepBox(t.Context(), run) {
+	if !keeps(t, rig.coordinator, run) {
 		t.Fatalf("%s's box was not kept", turnID)
 	}
 	finish(t, rig, turnID)
@@ -795,7 +837,7 @@ func TestAnOutageDeletesNoKeptBox(t *testing.T) {
 				rig.now = rig.now.Add(time.Minute)
 				second := askedBox(t, rig, m, logbook, "u2", "c1")
 				c.mgr().keptBytes = 1 // both boxes are past it
-				full := func() bool { return c.roomFor(t.Context(), c.mgr(), c.diskKeeperOf(Direct), 1) }
+				full := func() bool { return fits(t, c, c.mgr(), c.diskKeeperOf(Direct), 1) }
 				kept := func(when string) {
 					t.Helper()
 					for _, box := range []KeptBox{first, second} {
@@ -829,7 +871,7 @@ func TestAnOutageDeletesNoKeptBox(t *testing.T) {
 					t.Errorf("the seals waiting are %+v, want both boxes, of swe's, since %s", got, began)
 				}
 				c.mgr().keptBytes = 32 << 30
-				if c.roomFor(t.Context(), c.mgr(), c.diskKeeperOf(Direct), 0); c.SealsPutOff() != (SealsPutOff{}) {
+				if fits(t, c, c.mgr(), c.diskKeeperOf(Direct), 0); c.SealsPutOff() != (SealsPutOff{}) {
 					t.Errorf("within the budget again, the seals waiting are %+v, want none", c.SealsPutOff())
 				}
 				c.mgr().keptBytes = 1
@@ -999,7 +1041,7 @@ func TestAKeptBudgetIsHeldByTheLastCountOfTheParkedBoxes(t *testing.T) {
 		c.pending = &refusingStore{inner: rig.pending, refuse: []string{"ListActive"}}
 		budget := first.Bytes + second.Bytes
 		c.mgr().keptBytes = 100 * budget
-		if c.roomFor(t.Context(), c.mgr(), c.diskKeeperOf(Direct), 1) {
+		if fits(t, c, c.mgr(), c.diskKeeperOf(Direct), 1) {
 			t.Error("one more box was kept, the parked ones not counted")
 		}
 		c.mgr().keptBytes = budget

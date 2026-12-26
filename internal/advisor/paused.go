@@ -11,6 +11,7 @@ import (
 // (ADR-0117): one per failure in the engine's table, each the owner's to fix.
 const (
 	ClassSandboxUnstartable Class = "sandbox.image_unstartable"
+	ClassSignInAddress      Class = "sandbox.sign_in_address"
 	ClassModelsCredential   Class = "models.credential_refused"
 )
 
@@ -37,6 +38,15 @@ var pausedFailures = map[string]pausedFailure{
 			Sentence: "Correct the sandbox settings, such as its image. Saving the change resumes " +
 				"the paused agents; if the fix was made on the host or in the image's registry " +
 				"instead, resume each paused agent from its page."},
+	},
+	"sign_in_address": {
+		class: ClassSignInAddress, because: "a sandbox file may name another address for a sign-in",
+		fix: Fix{Kind: FixOpenSetting, Setting: "providers.llm",
+			Sentence: "The failed turn's error names the file and says what is wrong with it. Where a " +
+				"setting names another address, set that address at the model's entry, give an endpoint of " +
+				"your own a key of its own, or change the setup step that links or writes the file. Where the file could not be read or written, " +
+				"correct the file. Saving a change to the models or the sandbox settings resumes the " +
+				"paused agents; if you corrected the file itself, resume each paused agent from its page."},
 	},
 	"models_refused": {
 		class: ClassModelsCredential, because: "no model accepted the credential",

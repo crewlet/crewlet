@@ -199,7 +199,7 @@ func RevealAnswerBytes(name string) int {
 }
 
 // Identity is the identity estate's half of a keyring rotation: the personal
-// values — names, addresses, second factors — the same keyring seals in rows
+// values — names, addresses, passwords, second factors — the same keyring seals in rows
 // no store write can reach. The engine's `IdentityKeyring` is what a running
 // node hands in.
 type Identity interface {

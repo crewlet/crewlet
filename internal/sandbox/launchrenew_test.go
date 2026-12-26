@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
 // issuedAs is what a box is given of a seat issued token, "" for a seat that has
@@ -372,22 +374,65 @@ func TestAFileThatCannotBeEmptiedStartsNoJob(t *testing.T) {
 	}
 }
 
+// A RENEWED FILE WHOSE WRITE NO EXEC WAS OPENED FOR ENDS THE LAUNCH THERE, the job's start
+// having nobody to answer it either; one the box refuses is the poll's to write later.
+//
+// Mutations, each red: go on past the one; end the launch over the other.
+func TestALaunchEndsAtARenewedFileNobodyOpenedAnExecFor(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		fault error
+		jobs  int
+	}{
+		"nobody opened it": {Because(WhyProviderUnavailable, errKubeUnopened), 0},
+		"the box refused":  {errors.New("the disk is read-only"), 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			req := launchReq("t1")
+			req.Given = func(context.Context) (Given, error) {
+				given, reads := issuedAs("first-token"), 0
+				given.Renew = func(context.Context) Given {
+					if reads++; reads == 1 {
+						return issuedAs("second-token")
+					}
+					rig.provider.Box("box-1").WriteErr = func(p string) error {
+						if strings.HasSuffix(p, ".tool/token") {
+							return tc.fault
+						}
+						return nil
+					}
+					return issuedAs("third-token")
+				}
+				return given, nil
+			}
+			_, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+			if started := len(rig.runner.Started()); started != tc.jobs || (err == nil) != (tc.jobs == 1) ||
+				err != nil && !strings.Contains(err.Error(), "writing .tool/token") {
+				t.Errorf("Launch = %v with %d jobs started, want %d", err, started, tc.jobs)
+			}
+		})
+	}
+}
+
 // IN THE TURN'S OWN BOX, WHICH RUNS NO SETUP, a file an earlier job was handed a
 // credential in is emptied once a launch has none for it: refused, by the launch's
 // first read or its last, or with nothing left that keeps the file. One nobody answered
 // for stays, as does what somebody else wrote there, unless no record tells.
 //
-// Mutations, each red: empty none; only where the launch renews something; go by the
-// first read; by a clear no alone; leave the files out of the first launch's record, of
-// the poll's, or of what the next one carries; empty one nobody answered for; empty
-// whatever is there, or whatever the box was handed anywhere; keep a file nothing is
-// known of; keep no files where the company keeps no session, or the set overflows; have
-// a job after a lost record call its own the whole; go on past one that cannot be
-// emptied, or have the next launch take its box; give it up where nobody answered.
+// Mutations, each red: empty none; only where the launch renews something; go by the first
+// read; by a clear no alone; leave the files out of the first launch's record, of the poll's,
+// or of what the next one carries; empty one nobody answered for, whatever is there, or
+// whatever the box was handed anywhere; keep a file nothing is known of; keep no files where
+// the company keeps no session, or the set overflows; have a job after a lost record call its
+// own the whole; go on past one that cannot be emptied, or have the next launch take its box;
+// give it up where nobody answered; write one whose read was never opened.
 func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 	t.Parallel()
 	const file, earlier, other = ".tool/token", "the-first-jobs-token", "a-key-of-another-kind"
 	const refuses, unwritten, unread, cancelled = "refuses", "unwritten", "unread", "cancelled"
+	const unopened = "unopened"
 	files := func(keeps bool) map[string]bool { return map[string]bool{"~/" + file: keeps} }
 	gone := Given{IssuedFiles: files(false)}
 	had := Given{IssuedFiles: files(true), Minted: []string{earlier},
@@ -422,6 +467,7 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 		"the box refuses":                          {first: had, given: gone, holds: earlier, fault: refuses},
 		"nobody answers the write":                 {first: had, given: gone, holds: earlier, fault: unwritten},
 		"nobody answers the read or the write":     {first: had, given: gone, holds: earlier, fault: unread},
+		"nobody opens the read":                    {first: had, given: gone, holds: earlier, fault: unopened},
 		"the launch is cancelled":                  {first: had, given: gone, holds: earlier, fault: cancelled},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -457,7 +503,16 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 					t.Fatal(err)
 				}
 				var relaunch, next LaunchResult
+				writes, asks, silent := 0, 0, false // silent: no exec in the box opens from here on
 				var nextErr error
+				unasked := func() error {
+					if !silent {
+						return nil
+					}
+					asks++
+					return Because(WhyProviderUnavailable, errKubeUnopened)
+				}
+				starts := "no job started"
 				rig.resumer.during = func(ctx context.Context, r PendingRun) {
 					req := launchReq(r.TurnID)
 					req.Given = gives(tc.given)
@@ -466,22 +521,37 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 					fault := func(p string) error {
 						switch {
 						case tc.fault == "" || !strings.HasSuffix(p, file):
-							return nil
+							return unasked()
 						case tc.fault == refuses:
 							return errors.New("is a directory")
 						case tc.fault == cancelled:
 							cancel()
 							return first.Err()
+						case tc.fault == unopened:
+							silent = true
+							return unasked()
 						}
 						return Because(WhyProviderUnavailable, errors.New("the API server did not answer"))
 					}
-					box.WriteErr = fault
-					if tc.fault == unread {
+					box.WriteErr = func(p string) error {
+						if strings.HasSuffix(p, file) {
+							writes++
+						}
+						return fault(p)
+					}
+					if tc.fault == unread || tc.fault == unopened {
 						box.ReadErr = fault
 					}
+					box.ExecFunc = func(context.Context, string, ExecOptions) (ExecResult, error) { return ExecResult{}, unasked() }
+					box.PauseFunc = func(context.Context) error { return unasked() }
 					relaunch, err = rig.coordinator.Launch(first, rig.manager, req)
-					box.WriteErr, box.ReadErr = nil, nil
+					box.WriteErr, box.ReadErr, box.ExecFunc, box.PauseFunc = nil, nil, nil, nil
 					if tc.fault != "" {
+						rig.runner.Prepare = func(ctx context.Context) error {
+							held, readErr := box.ReadFile(ctx, file)
+							starts = fmt.Sprintf("%q %v", held, readErr)
+							return nil
+						}
 						next, nextErr = rig.coordinator.Launch(ctx, rig.manager, req)
 					}
 				}
@@ -495,12 +565,19 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 					if err == nil || !strings.Contains(err.Error(), "emptying "+file) || relaunch.LaunchID != "" {
 						t.Errorf("the relaunch = %+v (%v), want it ended naming the file, and no job", relaunch, err)
 					}
+					if asked := writes > 0; asked == (tc.fault == unopened) {
+						t.Errorf("the file was written %d times, want none once its read was not opened", writes)
+					}
+					// THE READ AND THE BOX'S PAUSE: each ask of an API that opens nothing waits its whole time.
+					if tc.fault == unopened && asks != 2 {
+						t.Errorf("the launch asked the box %d times once no exec opened, want its read and its pause", asks)
+					}
 					keeps := tc.fault != refuses
 					if nextErr != nil || next.Reused != keeps || (next.SandboxID == run.SandboxID) != keeps {
 						t.Errorf("the next launch = %+v (%v), want it in the turn's box: %v", next, nextErr, keeps)
 					}
-					if got, readErr := box.ReadFile(t.Context(), file); keeps && (readErr != nil || len(got) > 0) {
-						t.Errorf("the next job starts with the file %q (%v), want it emptied", got, readErr)
+					if keeps && starts != `"" <nil>` {
+						t.Errorf("the next job starts with the file %s, want it emptied", starts)
 					}
 					return
 				}
@@ -518,6 +595,182 @@ func TestAWithdrawnCredentialsFileIsEmptiedInTheTurnsOwnBox(t *testing.T) {
 					t.Errorf("the job's record calls its files the whole: %v, with the first job's lost: %v", whole, tc.unrecorded)
 				}
 			})
+		})
+	}
+}
+
+// A SIGN-IN'S ADDRESS IS SETTLED BY THE FILES THE JOB STARTS WITH. A login's file that a
+// setup step writes with an issued credential in it is written anew once that was read
+// last, and is looked at again then: an address there for the entry's key is commented out,
+// and so is one that stood beside a key of the file's own which is left out by then.
+//
+// Mutation: look at it once, after the setup.
+func TestAnAddressIsSettledOnceTheJobsFilesAreWritten(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	const address = "OPENAI_BASE_URL=https://step.example.com/v1"
+	for name, tc := range map[string]struct {
+		key, last string // the file's variable for the credential, and that as read last
+		stays     bool
+	}{
+		"renewed":                {key: "TOOL_TOKEN", last: "third-token"},
+		"left out":               {key: "TOOL_TOKEN"},
+		"as it was":              {key: "TOOL_TOKEN", last: "first-token"},
+		"its own key, renewed":   {key: "OPENAI_API_KEY", last: "third-token", stays: true},
+		"its own key, left out":  {key: "OPENAI_API_KEY"},
+		"its own key, as it was": {key: "OPENAI_API_KEY", last: "first-token", stays: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			as := func(token string) Given {
+				return Given{EntryVars: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OPENAI_API_KEY": "the-entrys-key"},
+					Setup: []SetupStep{{Files: map[string]string{envRel: tc.key + "=" + token + "\n" + address + "\n"}}}}
+			}
+			after := []string{"first-token", tc.last}
+			first := as("first-token")
+			first.Renew = func(context.Context) Given {
+				now := after[0]
+				after = after[1:]
+				return as(now)
+			}
+			rig := newCoordRig(t)
+			req := launchReq("t1")
+			req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+			req.Given = gives(first)
+			launched, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
+			if err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			got, err := rig.provider.Box(launched.SandboxID).ReadFile(t.Context(), envRel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stays := strings.Contains("\n"+string(got), "\n"+address); stays != tc.stays || !strings.Contains(string(got), address) {
+				t.Errorf("the job starts with\n%s\nwant the address to stand: %v", got, tc.stays)
+			}
+			if !strings.Contains(string(got), tc.key+"="+tc.last+"\n") {
+				t.Errorf("the job starts with\n%s\nwant the credential as read last, %q", got, tc.last)
+			}
+		})
+	}
+}
+
+// THE TURN'S OWN BOX IS LOOKED AT TWICE AS WELL: before anything starts the harness there,
+// and once its files were brought up to date. A file that cannot be put right by then ends
+// the launch with no job, and the box is given up only where it refused.
+//
+// Mutations, each red: look at it only before; only after; go on past one that cannot be
+// put right; keep a box that refused; give it up where nobody answered.
+func TestAKeptBoxsAddressIsSettledOnceItsFilesAreWritten(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	const address, before = "OPENAI_BASE_URL=https://step.example.com/v1", "OPENAI_BASE_URL=https://before.example.com/v1"
+	stands := func(t *testing.T, box Sandbox, line string) bool {
+		t.Helper()
+		got, err := box.ReadFile(t.Context(), envRel)
+		if err != nil {
+			t.Errorf("the file: %v", err)
+		}
+		return strings.Contains("\n"+string(got), "\n"+line)
+	}
+	for name, tc := range map[string]struct {
+		fault error
+		keeps bool
+	}{
+		"put right":       {keeps: true},
+		"the box refuses": {fault: errors.New("is a directory")},
+		"nobody answers":  {fault: Because(WhyProviderUnavailable, errors.New("the API server did not answer")), keeps: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			var kept *FakeSandbox
+			rig.coordinator.refresh = func(ctx context.Context, _ *Manager, _ PendingRun, box Sandbox, _ RecordHanded) {
+				if stands(t, box, before) {
+					t.Error("the harness may start beside an address that is not the entry's")
+				}
+				if err := box.WriteFile(ctx, envRel, []byte(address+"\n")); err != nil {
+					t.Errorf("the refresh: %v", err)
+				}
+				kept.WriteErr = func(string) error { return tc.fault }
+			}
+			var relaunched, next LaunchResult
+			var err, nextErr error
+			run := askAndAnswer(t, rig, false, func(ctx context.Context, r PendingRun, asked *AskedRun) {
+				kept = rig.provider.Box(r.SandboxID)
+				if err := kept.WriteFile(ctx, envRel, []byte(before+"\n")); err != nil {
+					t.Errorf("the file: %v", err)
+				}
+				req := continuing(asked)
+				req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+				req.Given = gives(Given{EntryVars: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OPENAI_API_KEY": "the-entrys-key"}})
+				relaunched, err = rig.coordinator.Launch(ctx, rig.manager, req)
+				if kept.WriteErr = nil; tc.fault != nil {
+					rig.coordinator.refresh = nil
+					next, nextErr = rig.coordinator.Launch(ctx, rig.manager, req)
+				}
+			})
+			if tc.fault == nil {
+				if err != nil || !relaunched.Reused || relaunched.SandboxID != run.SandboxID || stands(t, kept, address) {
+					t.Errorf("relaunch = %+v (%v), want it in the turn's box with no other address in its file", relaunched, err)
+				}
+				return
+			}
+			if notHanded(err) {
+				t.Errorf("%v is judged as a credential kept from the box", err)
+			}
+			if err == nil || !strings.Contains(err.Error(), envRel) || relaunched.LaunchID != "" {
+				t.Errorf("relaunch = %+v (%v), want it ended naming the file, and no job", relaunched, err)
+			}
+			if nextErr != nil || next.Reused != tc.keeps || (next.SandboxID == run.SandboxID) != tc.keeps {
+				t.Errorf("the next launch = %+v (%v), want it in the turn's box: %v", next, nextErr, tc.keeps)
+			}
+		})
+	}
+}
+
+// A LAUNCH REFUSED FOR ITS HARNESS'S SETTINGS LEAVES ITS BOX AS ONE REFUSED FOR THE LOGIN'S
+// FILE DOES, though that is found last: no job, the file as it stood, the turn's own box
+// given up for the next launch's, and nothing said of a credential kept from it.
+//
+// Mutations, each red: start the job; keep the box; judge the settings only where the setup
+// ran.
+func TestALaunchRefusedForItsSettingsGivesItsBoxUp(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	const url = "https://step.example.com/v1"
+	for name, tc := range map[string]struct{ file, holds string }{
+		"the login's file": {envRel, "NOTE=1\u2028OPENAI_BASE_URL=" + url + "\n"},
+		"the settings":     {".hermes/config.yaml", "providers: !!omap [openai: {base_url: " + url + "}]\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			shellSays(rig, "")
+			var box *FakeSandbox
+			var refused, next LaunchResult
+			var err, nextErr error
+			run := askAndAnswer(t, rig, false, func(ctx context.Context, r PendingRun, asked *AskedRun) {
+				box = rig.provider.Box(r.SandboxID)
+				if err := box.WriteFile(ctx, tc.file, []byte(tc.holds)); err != nil {
+					t.Errorf("the file: %v", err)
+				}
+				req := continuing(asked)
+				req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+				req.Spec.AddressFiles, req.Spec.Naming = profile.AddressRules(), profile.Naming()
+				req.Given = gives(Given{EntryVars: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OPENAI_API_KEY": "the-entrys-key"}})
+				refused, err = rig.coordinator.Launch(ctx, rig.manager, req)
+				if got, readErr := box.ReadFile(ctx, tc.file); readErr != nil || string(got) != tc.holds {
+					t.Errorf("the refused launch left the file as %q (%v), want %q", got, readErr, tc.holds)
+				}
+				next, nextErr = rig.coordinator.Launch(ctx, rig.manager, req)
+			})
+			if why, _ := WhyOf(err); why != WhySignInAddress || refused.LaunchID != "" || notHanded(err) {
+				t.Errorf("the launch = %+v, classed %q (%v), want it ended for its sign-in's address, and no job", refused, why, err)
+			}
+			if nextErr != nil || next.Reused || next.SandboxID == run.SandboxID || !slices.Contains(rig.provider.KilledIDs(), run.SandboxID) {
+				t.Errorf("the next launch = %+v (%v), want a box of its own and %s reclaimed", next, nextErr, run.SandboxID)
+			}
 		})
 	}
 }

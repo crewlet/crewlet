@@ -207,10 +207,11 @@ func assertRehashed(t *testing.T, e *estate, current credential.Params,
 			rehashes++
 		}
 	}
+	digest := openedPassword(t, e.person.ID, pw)
 	switch {
-	case rewritten && !strings.Contains(pw.Verifier, params(current)):
-		t.Errorf("after the sign-in the verifier is %q, want it "+
-			"at the current cost %s", pw.Verifier, params(current))
+	case rewritten && !strings.Contains(digest, params(current)):
+		t.Errorf("after the sign-in the digest is %q, want it "+
+			"at the current cost %s", digest, params(current))
 	case rewritten && rehashes != 1:
 		t.Errorf("asked for %d re-hash writes, want 1", rehashes)
 	case !rewritten && rehashes != 0:
@@ -221,26 +222,27 @@ func assertRehashed(t *testing.T, e *estate, current credential.Params,
 			"asked for", before, pw.Verifier)
 	}
 	if ok, _, _ := credential.NewHasher(current, 1).Verify(t.Context(),
-		pw.Verifier, password); !ok {
+		digest, password); !ok {
 		t.Error("the stored verifier no longer verifies the password")
 	}
 }
 
 // storeVerifierAt replaces the person's password verifier with one written
-// under cost — an older cost a deployment has since raised, the current one,
+// under cost, sealed — an older cost a deployment has since raised, the current one,
 // or a newer build's — and answers the verifier it stored.
 func storeVerifierAt(t *testing.T, e *estate, cost credential.Params) string {
 	t.Helper()
-	verifier, err := credential.NewHasher(cost, 1).Hash(t.Context(), password)
+	digest, err := credential.NewHasher(cost, 1).Hash(t.Context(), password)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(verifier, params(cost)) {
-		t.Fatalf("the stored verifier %q is not at %s; this case tests nothing",
-			verifier, params(cost))
+	if !strings.Contains(digest, params(cost)) {
+		t.Fatalf("the stored digest %q is not at %s; this case tests nothing",
+			digest, params(cost))
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	verifier := sealedPassword(e.person.ID, e.person.Credentials[0].ID, digest)
 	e.person.Credentials[0].Verifier = verifier
 	return verifier
 }

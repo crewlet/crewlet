@@ -104,7 +104,8 @@ func TestOneRestartHealsTwoShortCopies(t *testing.T) {
 	}
 	othersLack := func(when string, member int, want map[string][]string) {
 		t.Helper()
-		lacking, heard, err := queues[member].OthersLack(t.Context())
+		others, err := queues[member].OthersLack(t.Context())
+		lacking, heard := others.Lacking, others.Heard
 		if err != nil || !maps.Equal(heard, c.runsOthers(member)) || !maps.EqualFunc(lacking, want, slices.Equal) {
 			t.Errorf("%s, member %d finds that the others lack %v (%v), having heard %v; want %v from %v",
 				when, member, lacking, err, heard, want, c.runsOthers(member))

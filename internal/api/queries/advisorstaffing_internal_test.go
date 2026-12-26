@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -142,7 +141,7 @@ func TestASeatsStopsAndPlacementAreReadFromOneFloor(t *testing.T) {
 		return store.EventRecord{ID: uuid.NewString(), AgentID: seat.String(), Time: when}
 	}
 	var asked []time.Time
-	s := Sources{FleetTime: moving, Coord: coordmemory.New(), Events: floorsAsked{asked: &asked,
+	s := Sources{FleetTime: moving, Coord: StillLeases(), Events: floorsAsked{asked: &asked,
 		pagedLog: newPagedLog(map[string][]store.EventRecord{
 			types.SeatReleased{}.EventType(): {event(floorAt.Add(-store.EventHistory)), event(from.Add(48 * time.Hour))},
 			types.SeatPlaced{}.EventType():   {event(from.Add(24 * time.Hour))},

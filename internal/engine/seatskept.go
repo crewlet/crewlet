@@ -46,7 +46,7 @@ func (e *Engine) keepSeats(ctx context.Context, jobs hostedJobs) iter.Seq[map[st
 			select {
 			case <-keeping.Done():
 			case <-goes.replaced:
-			case <-time.After(spareAgain):
+			case <-time.After(e.orders.pause()):
 			}
 		}
 	}

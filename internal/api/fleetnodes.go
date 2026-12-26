@@ -32,17 +32,20 @@ import (
 // the fleet needs it or it wouldn't start again. Each answers 202 with what the node says of itself
 // as soon as it has judged the order; GET /fleet's `away` says how far it is.
 
-// FleetNodeControl tells the fleet's nodes what to do and says which take no work — see
-// [engine.FleetNodes]. Every engine has one, so it is required like the broker's seam.
+// FleetNodeControl tells the fleet's nodes what to do, and says which take no work and what each one's
+// settings file holds — see [engine.FleetNodes]. Every engine has one, so it is required like the broker's seam.
 type FleetNodeControl interface {
 	Order(ctx context.Context, node string, order engine.NodeOrder) (engine.AwayNode, error)
 	Away(ctx context.Context) ([]engine.AwayNode, error)
+	// Settings is what node says of its own settings file.
+	Settings(ctx context.Context, node string) (engine.NodeSettings, error)
 }
 
-// mountFleetNodes registers the orders, through the mount [App.mountDeployment] hands it,
-// which decides the grant. ONE POST A VERB: a drain is taken back by a restart, a stop by a
-// start, and a restart by the start that follows it.
+// mountFleetNodes registers the orders, and the read of a node's settings, through the mount
+// [App.mountDeployment] hands it, which decides the grant. ONE POST A VERB: a drain is taken back by
+// a restart, a stop by a start, and a restart by the start that follows it.
 func (a *App) mountFleetNodes(mount func(string, authz.Effect, http.HandlerFunc)) {
+	mount("GET "+nodeSettingsPath, "", a.serveNodeSettings)
 	for _, op := range engine.NodeOps {
 		mount("POST "+fleetNodePath(op)+"{node}", authz.EffectRewrites,
 			func(w http.ResponseWriter, r *http.Request) { a.serveNodeOrder(w, r, op) })

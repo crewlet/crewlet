@@ -76,7 +76,8 @@ func (r *givenRenewal) forSetup(ctx context.Context) ([]SetupStep, map[string]st
 // files this launch's setup wrote in box up to it: a file whose credential was
 // renewed holds the new one, and one whose credential the seat no longer has is
 // EMPTIED, which reads as none. That last failing ends the launch; a renewed
-// one not written is the poll's to write ([CoordinatorOptions.Refresh]).
+// one not written is the poll's to write ([CoordinatorOptions.Refresh]), but
+// where its exec was never opened: the job's start would only ask in vain again.
 func (r *givenRenewal) forJob(ctx context.Context, box Sandbox) error {
 	if err := r.again(ctx); err != nil {
 		return err
@@ -98,7 +99,9 @@ func (r *givenRenewal) forJob(ctx context.Context, box Sandbox) error {
 			}
 			continue
 		}
-		if err := ReplaceCredentialFile(ctx, box, p, []byte(is[p])); err != nil {
+		if err := ReplaceCredentialFile(ctx, box, p, []byte(is[p])); errors.Is(err, errKubeUnopened) {
+			return fmt.Errorf("%w: writing %s: %w", errNotRenewed, p, err)
+		} else if err != nil {
 			log.WarnContext(ctx, "sandbox_launch_file_not_renewed", "sandbox_id", box.ID(), "file", p,
 				"error", err.Error(), "detail", "the job starts with the file as its setup wrote it")
 		}
@@ -113,7 +116,8 @@ func (r *givenRenewal) forJob(ctx context.Context, box Sandbox) error {
 // WAS HANDED THERE: anything else is somebody's own, a person's home linked into the box
 // among them. A RECORD THAT WAS LOST ([HandedFiles.Whole]) may not tell: a file of a
 // clear no is emptied all the same, and one of what is gone since stays. One that cannot
-// be emptied is [errNotEmptied], and the job must not start.
+// be emptied is [errNotEmptied], and the job must not start. One whose read was never
+// opened is not written either: that exec would wait as long in vain.
 func (c *Coordinator) emptyWithdrawn(ctx context.Context, box Sandbox, req LaunchRequest, prior PriorBox) error {
 	files := req.handed.set.Files.with(prior.HandedFiles)
 	kept, refused, paths := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -129,6 +133,9 @@ func (c *Coordinator) emptyWithdrawn(ctx context.Context, box Sandbox, req Launc
 			continue
 		}
 		held, err := ReadHomeFile(ctx, box, p)
+		if errors.Is(err, errKubeUnopened) {
+			return fmt.Errorf("%w: emptying %s: %w", errNotEmptied, p, err)
+		}
 		content := strings.TrimSpace(string(held))
 		ours := err != nil || files.names(p, content) || refused[p] && !prior.HandedFiles.Whole
 		if errors.Is(err, fs.ErrNotExist) || err == nil && content == "" || !ours {

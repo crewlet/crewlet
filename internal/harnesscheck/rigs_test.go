@@ -51,18 +51,32 @@ type rig struct {
 	// spent is what its provider refuses a spent account with, where that is not
 	// what most serving its API say ([spentAccounts]).
 	spent wiretest.Refusal
+	// cutReplies is a harness that asks again for a reply cut at its length limit in a
+	// stream that joins the two, so its answer is held to say it once.
+	cutReplies bool
 	// staysPut is a harness that continues a session only at the path it began
 	// at: its boxes all have one path, as a container's and a pod's do.
 	staysPut bool
 	// receiptsByResume is a harness whose session shows a note only as this
 	// build knows its release to rebuild one ([takenSession.resumeRead]).
 	receiptsByResume bool
+	// resumesRecorded is a harness whose resume this build models, held to the
+	// recorded sessions (internal/harnesscheck/resumes).
+	resumesRecorded bool
 	// handsUnseen is a harness whose stream shows nothing of what it is handed at
 	// work, so a run's transcript has none of a message a colleague sent it there.
 	handsUnseen bool
+	// outsideImports is the state, by path below the home, in which a harness keeps that a
+	// person approved imports from outside {WORK}, the run's directory: what a run reads to
+	// know whether one loads. None for a harness whose run reads no such thing.
+	outsideImports map[string]string
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
+	// edge is how the point its box states is held to what it does, nil for a
+	// harness whose box states none this build reads of its newest release. One
+	// that has it declines neither its count nor its point: gone, each is broken.
+	edge *edge
 }
 
 // spentAccounts is how the vendor of each API refuses a request of an account
@@ -100,11 +114,19 @@ const key = "stand-in-not-a-key"
 // rigs are every harness this build drives, by its providers.llm name.
 var rigs = map[string]rig{
 	executor.ClaudeCodeName: {
-		model: "claude-sonnet-4-5",
+		// Its own word for its newest model of the kind, so no release is named.
+		model: "sonnet",
 		auth:  harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		// Its tool search on, as Anthropic's own host has it and another's does not.
 		env:              map[string]string{"ANTHROPIC_BASE_URL": "{URL}", "ENABLE_TOOL_SEARCH": "true"},
 		receiptsByResume: true,
+		resumesRecorded:  true,
+		// It counted the brief and what it adds at 87 to 109 tokens, a few more or
+		// fewer from run to run (2.1.358), so a point read some 110 off goes red and
+		// one read nearer does not. The engine leaves 20,000 tokens for it
+		// (claudeBoxBytes) before it takes a session for whole.
+		edge:           &edge{slack: 200, counts: claudeCounts},
+		outsideImports: map[string]string{".claude.json": `{"projects":{"{WORK}":{"hasClaudeMdExternalIncludesApproved":true}}}`},
 	},
 	executor.CodexName: {
 		model:  "stand-in",
@@ -117,22 +139,30 @@ var rigs = map[string]rig{
 		hostArgs:     []string{"-c", `openai_base_url="{URL}/v1"`},
 		toolSwitches: "`codex features list`, and the `agents` and `tools` tables of its configuration",
 		handsUnseen:  true,
+		edge:         &edge{},
 	},
 	executor.QwenCodeName: {
 		model: "stand-in",
 		auth:  harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		env:   map[string]string{"OPENAI_BASE_URL": "{URL}/v1"},
+
+		cutReplies: true,
 	},
 	executor.OpenCodeName: {
 		model:       "standin/stand-in",
 		home:        map[string]string{".config/opencode/opencode.json": openCodeProvider},
 		hostSeeds:   map[string]string{".crewlet-config/opencode.json": openCodeProvider},
 		handsUnseen: true,
+		edge:        &edge{},
 	},
 	executor.CopilotName: {
 		model: "gpt-4.1",
 		env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "{URL}/v1", "COPILOT_PROVIDER_TYPE": "openai",
 			"COPILOT_PROVIDER_API_KEY": key, "COPILOT_PROVIDER_MAX_PROMPT_TOKENS": "100000"},
+		// 1.0.129 counted the brief and what it adds at 31 to 43 tokens, and two
+		// sessions alike up to 23 apart: a point read some 170 high goes red, or 100
+		// low. The engine leaves 1,024 (copilotBoxBytes).
+		edge: &edge{slack: 200, words: true, spread: 50},
 	},
 	executor.GrokName: {
 		model: "stand-in",
@@ -171,10 +201,11 @@ var rigs = map[string]rig{
 		model:    "openrouter/stand-in",
 		env:      map[string]string{"OPENROUTER_API_KEY": key},
 		staysPut: true,
-		// It loads the skills of a repository its person trusts, by its path; and
+		// It loads the skills of the repositories its person trusts, by their paths; and
 		// its tool search is on, which it is otherwise only past so many tools.
 		home: map[string]string{".hermes/config.yaml": hermesProvider + "tools:\n  tool_search:\n    enabled: \"on\"\n" +
-			"skills:\n  trusted_project_dirs: [\"{HOME}/" + sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
+			"skills:\n  trusted_project_dirs: [\"{HOME}/" + sandbox.WorkspaceSubdir + "/" + checkedName + "\", \"{HOME}/" +
+			sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
 		hostSeeds:      map[string]string{".hermes/config.yaml": hermesProvider},
 		handsUnseen:    true,
 		installsItself: true,

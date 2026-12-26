@@ -15,7 +15,7 @@ import (
 // in this process. It is the handling internal/jsapi's HandlingPace gives a
 // read beyond the read term, without which the read is re-asked while its
 // first reply is still being built. A link's crossing at the object store's
-// floor ([Queue.recordArrival]) it does not measure.
+// floor (internal/jsapi's Arrival) it does not measure.
 func BenchmarkADomainLogReadOfItsLargestRecord(b *testing.B) {
 	q, err := Open(b.Context(), Config{})
 	if err != nil {

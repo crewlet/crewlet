@@ -33,13 +33,15 @@ updates.
   under it**; see the rotation runbook in `docs/concepts/secret-store.md`.
 - **A sign-in endpoint discloses nothing about who exists.** Every refusal is
   one generic error (no such login, wrong password, wrong second-factor code,
-  code already spent). Timing is kept equal two ways: the throttle is keyed on
-  the subject as TYPED, from the request's source, and decides before any
-  lookup (a throttle keyed on the resolved person is one only real people can
-  trigger, so its delay becomes the oracle); and a nonexistent subject is
-  verified against one dummy verifier at this build's cost, the same argon2id
-  derivation under the same verify cap as a hit. What still separates the
-  arms: the directory read before the derivation, and a verifier stored at
+  code already spent). A node whose keyring lacks a key somebody's password is
+  sealed under refuses every login's password with one `503` instead, so it
+  never says whose it can't check. Timing is kept equal two ways: the throttle
+  is keyed on the subject as TYPED, from the request's source, and decides
+  before any lookup (a throttle keyed on the resolved person is one only real
+  people can trigger, so its delay becomes the oracle); and a nonexistent
+  subject is verified against one dummy verifier at this build's cost, the same
+  argon2id derivation under the same verify cap as a hit. What still separates
+  the arms: the directory read before the derivation, and a verifier stored at
   another cost than this build's, until the next sign-in rewrites it.
 - **A failed sign-in costs a wait, never a lockout.** Each failure doubles the
   wait before the next attempt on its key, one second to thirty; a correct
@@ -68,29 +70,21 @@ updates.
     nodes behind a load balancer, up to N times as many attempts are admitted,
     still bounded by the twelve-character floor, the blocklist, the argon2id
     cost and, for a person who holds one, a second factor.
-- **Passwords are argon2id at 64 MiB, t=3, p=1, with a twelve-character
-  minimum and no composition rules.** The parameters are in the stored
-  verifier, so raising the cost re-hashes each person's on their next
-  successful sign-in (the only moment the plaintext is available). A re-hash
-  only raises a cost: a node on an older build in a rolling upgrade leaves a
-  newer verifier as is. Machine tokens and recovery codes are SHA-256,
-  deliberately: both are minted from `crypto/rand`, so there is no dictionary
-  to grind, and argon2id would add a hundred milliseconds to every CI request
-  for nothing.
+- **Passwords are argon2id at 64 MiB, t=3, p=1, with a twelve-character minimum
+  and no composition rules.** The digest is sealed under the fleet keyring as a
+  second factor's seed is (below). The parameters are in it, so raising the cost
+  re-hashes each person's on their next successful sign-in (the only moment the
+  plaintext is available). A re-hash only raises a cost: a node on an older
+  build in a rolling upgrade leaves a newer verifier as is. Machine tokens and
+  recovery codes are SHA-256, deliberately: both are minted from `crypto/rand`,
+  so there is no dictionary to grind, and argon2id would add a hundred
+  milliseconds to every CI request for nothing.
 - **A second factor's seed is sealed, under the fleet keyring.** TOTP is
   symmetric, so the seed must be kept as a secret, not a verifier, in an
   estate replicated to every node, snapshotted, backed up and donated to
   joining peers. It is sealed at enrolment, bound to the person *and* the
   credential, and opened only to check a code; removing the person erases it
-  from every node's rows, as it does their name and address. **Builds before
-  this change stored it in the clear**, so such a deployment holds every
-  enrolled seed in its identity log, snapshots and backups. Treat those seeds
-  as disclosed: a clear seed no longer verifies (the node logs
-  `api_totp_seed_unopenable` naming the person and credential), so have each
-  such person sign in with a recovery code and enrol their app again, or reset
-  their second factor (`crewlet iam reset-mfa`, `POST
-  /iam/people/{id}/mfa/reset`) so they re-enrol at their next sign-in.
-  Re-sealing the old value would leave the copies already written readable.
+  from every node's rows, as it does their name and address.
 - **An invitation link carries a secret, and the estate keeps only its hash.**
   The invitation's id is the row's key (in every snapshot, backup and access
   log it passed), so it opens nothing alone. The link is
@@ -124,7 +118,7 @@ updates.
   the SHA-256 of the secret. Whoever holds that key can compute every open
   link's secret, which adds no exposure beyond the keyring: the key is sealed
   under the fleet keyring, whose holder can already sign any state-log record,
-  open every sealed name, address and seed, and sign session cookies. Protect
+  open every sealed name, address, password digest and seed, and sign session cookies. Protect
   the keyring as the root of trust; a stolen identity log, snapshot or backup
   without it computes no link.
 - **Every API route requires a credential, reads included.**
@@ -389,42 +383,44 @@ updates.
   [ADR-0067](adr/0067-a-note-to-an-executor-waits-sealed-on-its-record.md).
 - **Removing a person erases their values from every data node's rows — and not
   from the identity log or a backup until those let go of them.** A person's
-  name, address and second-factor seed are sealed under the fleet keyring,
-  bound to them, before any record carrying them is published. Removing them
-  deletes their rows and clears every sealed value of theirs from the rows that
-  outlive them — an invitation addressed to them, the audit trail's rows —
-  on every node, in the transaction that removes them. What it cannot rewrite:
-  **the identity log** keeps the records that wrote those values, sealed, until
-  the retention trim passes them (never before `min_age`, a week by default,
-  and later while a trim term holds the log); **every backup** holds what it
-  held when it was taken — the rows before the removal, the log's records
-  after it — until it is deleted or ages out (about three days on
-  [each data node's own schedule](docs/guides/backup.md#every-data-node-backs-itself-up)
-  as it comes, a fortnight on the
-  [tiered one](docs/guides/backup.md#where-to-put-it-and-how-often) the
-  backup guide suggests), and restoring one taken before the removal brings
-  the person back whole; a **raw copy of `stream.store_dir`** — the cold
-  runbook's copy, a filesystem snapshot — can carry trimmed records until the
-  broker rewrites the file holding them; and on a node that dials an external
-  NATS cluster, **that cluster's own backups** hold the log on that cluster's
-  retention. Every one of those copies is sealed under the keyring, so it is
-  readable by whoever holds the copy *and* the keyring — which the operator
-  does by design. When an erasure has to be complete, remove the person, let
-  the identity log's trim pass the removal, and delete or expire every backup
-  and raw copy taken before that. What outlives the removal on purpose: their
-  id, the tombstone (who removed them, when, and which claims they held — an
-  address as its blind, never its value), and the audit trail's rows naming
-  them, because a history whose authors evaporate is not an audit trail.
-  **Their login outlives it too, in the clear**: it is on the removal record in
-  the identity log (so in every backup and donated snapshot), in the
-  tombstone's `iam_removed.claims_json`, and in the trail's reasons
-  (`suspended by jane.doe`). A login is deliberately not sealed — it is
-  printed beside everything its holder does — and the one an invitation's form
-  or an administrator's create proposes is derived from the address (`jane.doe@example.com` proposes
-  `jane.doe`), so after a removal the address's local part is usually still
-  readable. If a person's login has to be erasable, do not derive it from a
-  personal address: give them one that names nothing about them. See
-  [Removing somebody erases what is theirs from every data node's rows](docs/concepts/identity-and-access.md#removing-somebody-erases-what-is-theirs-from-every-data-nodes-rows).
+  name, address, password digest and second-factor seed are sealed under the
+  fleet keyring, bound to them, before any record carrying them is published.
+  Removing them deletes their rows and clears every sealed value of theirs from
+  the rows that outlive them — an invitation addressed to them, the audit
+  trail's rows — on every node, in the transaction that removes them. What it
+  cannot rewrite: **the identity log** keeps the records that wrote those
+  values, sealed, until the retention trim passes them (never before `min_age`,
+  a week by default, and later while a trim term holds the log); **every
+  backup** holds what it held when it was taken — the rows before the removal,
+  the log's records after it — until it is deleted or ages out (about three days
+  on [each data node's own
+  schedule](docs/guides/backup.md#every-data-node-backs-itself-up) as it comes,
+  a fortnight on the [tiered
+  one](docs/guides/backup.md#where-to-put-it-and-how-often) the backup guide
+  suggests), and restoring one taken before the removal brings the person back
+  whole; a **raw copy of `stream.store_dir`** — the cold runbook's copy, a
+  filesystem snapshot — can carry trimmed records until the broker rewrites the
+  file holding them; and on a node that dials an external NATS cluster, **that
+  cluster's own backups** hold the log on that cluster's retention. Every one of
+  those copies is sealed under the keyring, so it is readable by whoever holds
+  the copy *and* the keyring — which the operator does by design. When an
+  erasure has to be complete, remove the person, let the identity log's trim
+  pass the removal, and delete or expire every backup and raw copy taken before
+  that. What outlives the removal on purpose: their id, the tombstone (who
+  removed them, when, and which claims they held — an address as its blind,
+  never its value), and the audit trail's rows naming them, because a history
+  whose authors evaporate is not an audit trail. **Their login outlives it too,
+  in the clear**: it is on the removal record in the identity log (so in every
+  backup and donated snapshot), in the tombstone's `iam_removed.claims_json`,
+  and in the trail's reasons (`suspended by jane.doe`). A login is deliberately
+  not sealed — it is printed beside everything its holder does — and the one an
+  invitation's form or an administrator's create proposes is derived from the
+  address (`jane.doe@example.com` proposes `jane.doe`), so after a removal the
+  address's local part is usually still readable. If a person's login has to be
+  erasable, do not derive it from a personal address: give them one that names
+  nothing about them. See [Removing somebody erases what is theirs from every
+  data node's
+  rows](docs/concepts/identity-and-access.md#removing-somebody-erases-what-is-theirs-from-every-data-nodes-rows).
 - **Personal data in configuration revisions.** Every node keeps its own copy
   of every company-config revision it has ever met, in an append-only table
   that is in every backup of that node. A human seat's `email` and `contact`

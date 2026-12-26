@@ -614,7 +614,7 @@ const plainKeptOpenCode = "## Your previous segment was cut off\n" +
 	"your tools did happen: check before doing any of it again. Then finish the task.\n" +
 	"\n" +
 	"## The session above was cut off\n" +
-	"A tool call above with no result may or may not have run: check its effect before making it again.\n" +
+	"A tool call with no result may or may not have run, and may not show above: check its effect before making it again.\n" +
 	"\n" +
 	"## Calls this run made that the session above may not show\n" +
 	"Made through your tools since the last point the session is known to have reached. One shown both above " +

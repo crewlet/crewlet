@@ -153,20 +153,25 @@ func playEngine(args []string) {
 		"status": (*engine).status, "die": (*engine).die, "drain": (*engine).drain,
 		"stuck": (*engine).stuck, "again": (*engine).again, "asks": (*engine).asks,
 		"leave": (*engine).leave, "look": (*engine).look, "fails": (*engine).fails,
-		"ran": (*engine).ran, "stopped": (*engine).stopped,
+		"ran": (*engine).ran, "stopped": (*engine).stopped, "proves": (*engine).proves,
 	}
 	play, ok := parts[args[0]]
 	if !ok {
 		fmt.Fprintf(os.Stderr, "no part is called %q\n", args[0])
 		os.Exit(noPart)
 	}
-	if e.nth > 1 && !slices.Contains([]string{"again", "asks", "fails", "ran", "stopped"}, args[0]) {
-		fmt.Fprintln(os.Stderr, "an engine that hadn't asked for it was started again")
-		// Or a parent that starts every engine again would go on until the case's end.
-		_ = syscall.Kill(os.Getppid(), syscall.SIGTERM)
-		os.Exit(second)
+	if e.nth > 1 && !slices.Contains([]string{"again", "asks", "fails", "ran", "stopped", "proves"}, args[0]) {
+		os.Exit(unasked())
 	}
 	os.Exit(play(e))
+}
+
+// unasked is an engine that the one before it hadn't asked for. IT ENDS THE NODE, or a parent that starts every engine
+// again would go on until the case is over and killed, as an engine may be that the case waits for.
+func unasked() int {
+	fmt.Fprintln(os.Stderr, "an engine that hadn't asked for it was started again")
+	_ = syscall.Kill(os.Getppid(), syscall.SIGTERM)
+	return second
 }
 
 // nth is which engine of its node this process is, from 1.
@@ -248,10 +253,30 @@ func (e *engine) again() int {
 	return e.status()
 }
 
+// proves asks to be started again and is killed, as one may be by what it tries. The one after it asks as well,
+// and takes that back once it knows that it runs, before it ends as badly.
+func (e *engine) proves() int {
+	if e.nth > 2 {
+		return unasked()
+	}
+	if err := e.parent.Again(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return noPart
+	}
+	if e.nth > 1 {
+		if err := e.parent.Unsay(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return noPart
+		}
+	}
+	say("engine %d", e.nth)
+	return e.die()
+}
+
 // stoppedBy is somebody who had the node stopped.
 func stoppedBy(who string) engineparent.Stopped {
 	return engineparent.Stopped{By: who, ByKind: iam.ActorHuman, OperatorID: "session:1",
-		Since: time.Date(2026, 12, 25, 16, 0, 0, 0, time.UTC)}
+		Since: time.Date(2026, 12, 25, 16, 0, 0, 0, time.UTC), Process: "node-a:" + who}
 }
 
 // stopped was told to stay down, and ends with the status it is given once the case lets it,
@@ -358,8 +383,8 @@ func playCaretaker(args []string) {
 	}
 	say("caretaker %d below %d", os.Getpid(), os.Getppid())
 	if by := w.Stopped; by != nil {
-		say("%s: stopped by %s, a %s with %s, at %s.", strings.Join(args, ","), by.By, by.ByKind, by.OperatorID,
-			by.Since.Format(time.RFC3339))
+		say("%s: stopped by %s, a %s with %s, at %s, after %s.", strings.Join(args, ","), by.By, by.ByKind, by.OperatorID,
+			by.Since.Format(time.RFC3339), by.Process)
 	} else {
 		say("%s: %s [%s], tried %d.", strings.Join(args, ","), w.Error, w.Version, w.Tries)
 		say("since %d next %d", w.Since.UnixNano(), w.Next.UnixNano())

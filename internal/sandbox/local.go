@@ -204,7 +204,7 @@ type boxLayout struct {
 	// nil in production, a test's writer growing the file there.
 	statTaken func(f *os.File)
 	// handing is the launch's [Spec.Handing], nil where none makes or takes the box.
-	handing func(ctx context.Context, values []string, unread error) error
+	handing Handing
 }
 
 // home is the box's own side: its HOME, and its mount in container mode.

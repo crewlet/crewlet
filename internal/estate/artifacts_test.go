@@ -447,7 +447,7 @@ func TestAKeyedWriteNoDataNodeOfItsBuildServesRunsNowhere(t *testing.T) {
 	f := newFleet(t)
 	v := &vault{}
 	older := &fakeNode{name: "data-d", units: chartOf("data-d"), undeclared: []string{"args.Input.Asked"}}
-	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: older}, ServerOptions{
+	stop, err := Serve(t.Context(), silencer{t: t, q: f.start(t), node: older}, ServerOptions{
 		Held:        signedasktest.Uncounted,
 		Incarnation: bootOf("data-d"), Local: v, Envelopes: fleetEnvelopes,
 	})
@@ -500,7 +500,7 @@ func TestALandedReadNoDataNodeServesIsUnserved(t *testing.T) {
 		}
 		return r
 	}}
-	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: older}, ServerOptions{
+	stop, err := Serve(t.Context(), silencer{t: t, q: f.start(t), node: older}, ServerOptions{
 		Held:        signedasktest.Uncounted,
 		Incarnation: bootOf("data-d"), Local: &vault{}, Envelopes: fleetEnvelopes,
 	})

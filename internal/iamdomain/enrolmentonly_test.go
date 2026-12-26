@@ -31,7 +31,7 @@ func TestASessionThatMayOnlyEnrolIsReadBackAsOne(t *testing.T) {
 			lineage := uuid.Must(uuid.NewV7()).String()
 			if err := rig.draining(func() error {
 				_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
-					Lineage: lineage, Person: person,
+					Lineage: lineage, Person: person, Proof: rig.proved(person),
 					AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
 					ProvedAt:          fleettime.New(nil, nil).Proved(),
 					EnrolmentOnly:     tc.restricted, OpID: "session:" + lineage,

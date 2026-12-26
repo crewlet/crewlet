@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
@@ -319,7 +320,8 @@ func TestAMessageAboutTwoRunsWorkJoinsOneOfThem(t *testing.T) {
 				t.Fatal(err)
 			}
 			if ok, err := r.store.MarkSuspended(ctx, "run-2",
-				sandbox.Suspension{State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
+				sandbox.Suspension{Launch: sandboxtest.JobOf(t, r.store, "run-2"),
+					State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
 				t.Fatalf("MarkSuspended = %v, %v", ok, err)
 			}
 			listed, err := r.store.ListActiveForSeat(ctx, "swe")

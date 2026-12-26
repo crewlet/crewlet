@@ -137,14 +137,15 @@
 //     link inside followed, none scoped. `agy` (1.5.30): as `grok`, s
 //     case-exact, no link, a file only if always_on (agyrule.go).
 //     A tree past 8 directories deep, 1,024 entries or 32 MiB is left out
-//     whole, said: Copilot walks 9 levels and Claude Code 10 at least
-//     (measured), so a deeper tree is the gap. Names as {"names": [...],
-//     "inside": true} follow a link only inside the checkout, and "once" on
+//     whole, said, though Copilot walks 9 levels and Claude Code 10 at least
+//     (measured). Names as {"names": [...],
+//     "inside": true} follow a link only inside the checkout, "once" on
 //     either kind hands no file an earlier slot did, by real path (Grok's),
 //     and names' "skipBlank" skips a blank file (Kimi's);
-//     `importInstructions` for a harness that reads them itself (Claude Code),
-//     each file then named as one `@<absolute path>` import in place of its
-//     text, no limit applying (checkoutimport.go);
+//     `importInstructions` for a harness that reads them itself (Claude Code):
+//     each file one `@<path>` import, or its text below `linked` for a
+//     checkout linked from elsewhere, listed in state/add-dirs
+//     (checkoutimport.go);
 //   - `skillDirs`: the checkout's skill directories, an earlier one winning a
 //     name (Codex: [".codex/skills",".agents/skills"]), each skill a
 //     directory directly in one. {"dir": <d>, "recursive": true} walks d as
@@ -193,11 +194,11 @@
 // Muse's, checkoutmuse.go) bounds the sections with what loads beside them;
 // `skipped` lines go to the skip log; `repoConfig` gates roots
 // (checkoutrepoconfig.go), or sets the folders a harness that starts in a
-// checkout trusts (copilotstart.go; checkout-start prints it where its config
-// loads, and copilot-untrust, at the run's end, takes out the folder its start
-// added to a file that is not the box's own). It
-// keeps what it handed in state/launched.json, for copilot-launch
-// (copilotrepo.go). It writes state/nested.json, the -config of
+// checkout trusts (copilotstart.go; checkout-start prints it if its config
+// loads, copilot-held judges it mid-run, copilot-untrust takes out at the end
+// the folder a start added to a file not the box's). It keeps what it handed
+// in state/launched.json, for copilot-launch (copilotrepo.go). It writes
+// state/nested.json, the -config of
 // the harness's nested adapter, which the run's post-tool hook runs after each
 // of the main loop's tool calls: it claims each checkout that appeared since,
 // once, under state's lock, copies its skills, and writes in its harness's

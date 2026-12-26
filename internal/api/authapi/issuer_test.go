@@ -47,14 +47,29 @@ const flightCookie = "__Host-crewlet_oidc_flight"
 // dana is somebody who signs in at the issuer.
 var dana = oidctest.Person{Key: "dana", Email: "dana@example.com"}
 
-// PersonByIssuer answers the estate's person where a link names them.
-func (e *estate) PersonByIssuer(_ context.Context, blind string) (iamdomain.Sighting, error) {
+// SignInByIssuer answers the estate's person where a link names them, and where
+// their counters stand, noting which rows it was asked to be no older than.
+func (e *estate) SignInByIssuer(_ context.Context, blind string, from iamdomain.Through) (iamdomain.IssuerSignIn, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.issuerFrom = append(e.issuerFrom, from)
 	if id := e.links[blind]; id != "" && id == e.person.ID {
-		return e.person, nil
+		return iamdomain.IssuerSignIn{Person: e.person, Admin: slices.Contains(e.person.Grants, iam.GrantAdmin),
+			Counters: iamdomain.Counters{Epoch: e.counters.Epoch, Generation: e.counters.Generation}}, nil
 	}
-	return iamdomain.Sighting{}, nil
+	return iamdomain.IssuerSignIn{}, nil
+}
+
+// IssuerHolder answers who a link names, vouched unless the case says this node is
+// behind.
+func (e *estate) IssuerHolder(_ context.Context, blind string, end uint64) (string, bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.holderEnds = append(e.holderEnds, end)
+	if e.linksUnseen {
+		return "", !e.behind, nil
+	}
+	return e.links[blind], !e.behind, nil
 }
 
 // SetIssuerLink records a link, refusing a subject somebody else holds as the
@@ -76,15 +91,22 @@ func (e *estate) SetIssuerLink(_ context.Context, in iamdomain.IssuerLinkEdit) (
 	return e.outcome("SetIssuerLink", in.OpID, 13), nil
 }
 
-// Redeem records a redemption.
-func (e *estate) Redeem(_ context.Context, in iamdomain.Redemption) (statelog.Result, error) {
+// Redeem records a redemption, refusing a second under one operation as the
+// domain refuses one the ledger answers with another attempt's person.
+func (e *estate) Redeem(_ context.Context, in iamdomain.Redemption) (iamdomain.Redeemed, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	used := slices.ContainsFunc(e.redemptions,
+		func(earlier iamdomain.Redemption) bool { return earlier.OpID == in.OpID })
 	e.redemptions = append(e.redemptions, in)
 	if err := e.refuse["Redeem"]; err != nil {
-		return statelog.Result{}, err
+		return iamdomain.Redeemed{}, err
 	}
-	return e.outcome("Redeem", in.OpID, 12), nil
+	if used {
+		return iamdomain.Redeemed{}, fmt.Errorf("invitation %s: %w", in.Invitation, iamdomain.ErrRefused)
+	}
+	return iamdomain.Redeemed{Result: e.outcome("Redeem", in.OpID, 12),
+		At: iamdomain.Counters{Epoch: e.counters.Epoch, Generation: e.counters.Generation}}, nil
 }
 
 // invitedEstate is the estate holding one live invitation for dana's address.
@@ -129,6 +151,8 @@ func newIssuerRigFor(t *testing.T, issuer *oidctest.Issuer, client string,
 		Issuer: issuer.URL, ClientID: client,
 		RedirectURL: "https://crewlet.example.com" + config.OIDCCallbackPath,
 		Client:      issuer.Client(), Now: r.clock,
+		// MEASURED, so a token out of its time is refused and not asked for again.
+		Fleet: fleettime.New(r.clock, func() (time.Duration, time.Duration, bool) { return 0, 0, true }),
 	})
 	if err != nil {
 		t.Fatalf("oidc.New: %v", err)
@@ -140,7 +164,7 @@ func newIssuerRigFor(t *testing.T, issuer *oidctest.Issuer, client string,
 		// THE CLAIMS' STORE ON THE RIG'S CLOCK, which a notice's claim lapses on.
 		claims := memory.NewFleet()
 		claims.Clock = r.clock
-		o.Issuer, o.Now, o.Claims = rp, r.clock, claims
+		o.Issuer, o.Now, o.Claims, o.Marks = rp, r.clock, claims, claims
 		// THE FLEET'S TIME ON THE RIG'S CLOCK too, which a flight is aged on.
 		o.Signer = signerOn(t, r.clock)
 		o.Sessions = o.Directory.(*estate)
@@ -179,7 +203,8 @@ func (r *issuerRig) link(t *testing.T, p oidctest.Person) {
 	t.Helper()
 	r.estate.mu.Lock()
 	defer r.estate.mu.Unlock()
-	r.estate.links = map[string]string{r.blindOf(t, issuerClient, p): r.estate.person.ID}
+	r.estate.person.IssuerLink = r.blindOf(t, issuerClient, p)
+	r.estate.links = map[string]string{r.estate.person.IssuerLink: r.estate.person.ID}
 }
 
 // cookieOf is the value of the cookie named name a response set, or empty.
@@ -684,6 +709,13 @@ func TestTwoCompaniesUnderOneIssuerNeverResolveEachOthersSubject(t *testing.T) {
 // issuer would have, restricted where asked, and answers its cookie.
 func (r *issuerRig) issuerSession(t *testing.T, issuer, restricted bool, proved time.Time) string {
 	t.Helper()
+	return r.sessionDated(t, issuer, restricted, false, proved)
+}
+
+// sessionDated is [issuerRig.issuerSession], its sign-in one no measure dated where
+// undated.
+func (r *issuerRig) sessionDated(t *testing.T, issuer, restricted, undated bool, proved time.Time) string {
+	t.Helper()
 	lineage := uuid.Must(uuid.NewV7())
 	var under string
 	if issuer {
@@ -697,7 +729,7 @@ func (r *issuerRig) issuerSession(t *testing.T, issuer, restricted bool, proved 
 	cookie, err := fixtureSigner(t).Mint(session.Mint{
 		Lineage: lineage, Person: r.estate.person.ID, StartPosition: 1,
 		SignedInAt: fleettime.StoredStarted(clock), AbsoluteExpiresAt: fleettime.StoredDeadline(clock.Add(72 * time.Hour)),
-		EnrolmentOnly: restricted, Issuer: issuer,
+		EnrolmentOnly: restricted, Undated: undated, Issuer: issuer,
 	})
 	if err != nil {
 		t.Fatalf("mint: %v", err)
@@ -886,6 +918,36 @@ func TestANodeWithNoIssuerOffersNone(t *testing.T) {
 	}
 	if !posture(t, newIssuerRig(t, nil).handler) {
 		t.Error("a node with an issuer does not say so")
+	}
+}
+
+// A SESSION SAYS WHAT OPENED IT, so whoever confirms it's them is asked for what
+// the step-up takes: a code from an issuer's session, whole or one that may only
+// enrol, and that no issuer opened any other. SAID EITHER WAY, never left out.
+//
+// Mutations: say it of every session; read it off the request's whole issuer
+// session alone; omit it where false.
+func TestASessionSaysWhetherAnIssuerOpenedIt(t *testing.T) {
+	t.Parallel()
+	r := newIssuerRig(t, nil)
+	for _, tc := range []struct {
+		name               string
+		issuer, restricted bool
+	}{
+		{"an issuer's", true, false},
+		{"an issuer's that may only enrol", true, true},
+		{"a password's", false, false},
+		{"a password's that may only enrol", false, true},
+	} {
+		rec, _ := send(t, r.handler, http.MethodGet, "/auth/session", "",
+			r.issuerSession(t, tc.issuer, tc.restricted, clock))
+		var answer map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s session answered %d (%s): %v", tc.name, rec.Code, rec.Body, err)
+		}
+		if said := answer["opened_by_issuer"]; said != tc.issuer {
+			t.Errorf("%s session said opened_by_issuer %v, want %v", tc.name, said, tc.issuer)
+		}
 	}
 }
 

@@ -332,7 +332,7 @@ var coordinatorEntries = map[string][]entryDrive{
 	"FailRun": {{
 		name: "a suspension that never reached the row",
 		call: func(t *testing.T, rig *coordRig) {
-			if err := rig.coordinator.FailRun(t.Context(), "t1",
+			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
 				types.ExecutorFailureSuspensionUnrecorded,
 				"the suspended conversation could not be written"); err != nil {
 				t.Logf("FailRun: %v", err)
@@ -411,6 +411,22 @@ var coordinatorEntries = map[string][]entryDrive{
 			}
 		},
 	}},
+	"KeepUnclaimed": {{
+		// IT ENDS NOTHING: it keeps what the job came to beside the run's row and puts its box
+		// to sleep, and leaves the run as running and unclaimed as it was, its completion's to claim.
+		name: "a finished job nobody comes for, kept by the node its box is on",
+		arrange: func(t *testing.T, rig *coordRig) {
+			jobFinished(t, rig)
+			// THE NODE THAT HOLDS THE SEAT, which alone may read a job whose record doesn't
+			// say that its harness connected its bridge ([Coordinator.unclaimed]).
+			rig.coordinator.node = nodeOf(rigLease.Owner)
+		},
+		call: func(t *testing.T, rig *coordRig) {
+			run, _, _ := rig.pending.Get(t.Context(), "t1")
+			rig.coordinator.KeepUnclaimed(run)
+			rig.coordinator.inflight.Wait()
+		},
+	}},
 	"RecordHanded": {{
 		// IT ENDS NOTHING: it records a token the poll's refresh is about to
 		// write into the run's box in the sealed set beside the job's row,
@@ -449,6 +465,25 @@ var coordinatorEntries = map[string][]entryDrive{
 				Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}}); err != nil {
 				t.Logf("EndTurn: %v", err)
 			}
+		},
+	}},
+	"Park": {{
+		name: "a launched turn parking on its job",
+		call: func(t *testing.T, rig *coordRig) {
+			end, cause := rig.coordinator.Park(t.Context(), parkOf(t, rig, &[]parkedLate{}))
+			t.Logf("Park: %s, %v", end, cause)
+			rig.fireRetries()
+		},
+	}},
+	"LastParks": {{
+		name: "a seat let go with a park its store refused",
+		call: func(t *testing.T, rig *coordRig) {
+			park := parkOf(t, rig, &[]parkedLate{})
+			store := rig.coordinator.pending
+			rig.coordinator.pending = &parkAnswers{PendingStore: store, silent: true}
+			rig.coordinator.Park(t.Context(), park)
+			rig.coordinator.pending = store
+			rig.coordinator.LastParks(t.Context(), "swe")
 		},
 	}},
 	"ReleaseSeat": {{
@@ -608,6 +643,11 @@ var coordinatorEntries = map[string][]entryDrive{
 				t.Logf("SaveMemory: %v", err)
 			}
 		},
+	}},
+	"LeavePeerReads": {{
+		// IT ENDS NOTHING: a read it cuts is one this node could not ask.
+		name: "a draining node waiting for no peer's read",
+		call: func(_ *testing.T, rig *coordRig) { rig.coordinator.LeavePeerReads() },
 	}},
 	"SaveHosted": {{
 		// IT ENDS NOTHING: a drain's save is a save as an offered one is, of a
@@ -1380,9 +1420,9 @@ func (s *refusingStore) WithdrawLaunch(ctx context.Context, turnID string, w Wit
 	return s.inner.WithdrawLaunch(ctx, turnID, w)
 }
 
-func (s *refusingStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error {
+func (s *refusingStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) (bool, error) {
 	if s.called("KeepOutcome") {
-		return errRefusedCall
+		return false, errRefusedCall
 	}
 	return s.inner.KeepOutcome(ctx, run, kept)
 }
@@ -1511,11 +1551,11 @@ func (s *refusingStore) AttachSandbox(ctx context.Context, turnID string, box Bo
 	return s.inner.AttachSandbox(ctx, turnID, box, fence)
 }
 
-func (s *refusingStore) MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error {
+func (s *refusingStore) MarkBoxPaused(ctx context.Context, turnID, launch string, at time.Time) error {
 	if s.called("MarkBoxPaused") {
 		return errRefusedCall
 	}
-	return s.inner.MarkBoxPaused(ctx, turnID, at)
+	return s.inner.MarkBoxPaused(ctx, turnID, launch, at)
 }
 
 func (s *refusingStore) MarkRoomWait(ctx context.Context, turnID string, at time.Time) error {

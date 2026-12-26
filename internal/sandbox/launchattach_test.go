@@ -43,7 +43,7 @@ func TestTheRowNamesTheBoxRightBeforeItsJobStarts(t *testing.T) {
 			"none, then its box", before, first.SandboxID)
 	}
 	rig.suspend("t1")
-	if err := rig.pending.MarkBoxPaused(t.Context(), "t1", time.Now()); err != nil {
+	if err := rig.pending.MarkBoxPaused(t.Context(), "t1", first.LaunchID, time.Now()); err != nil {
 		t.Fatalf("MarkBoxPaused: %v", err)
 	}
 	before, second := launch()

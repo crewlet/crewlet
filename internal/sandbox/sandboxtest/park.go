@@ -141,12 +141,11 @@ func testAnAnsweredRunCannotBeExpiredUnderTheResume(t *testing.T, s sandbox.Pend
 // reconnect to.
 func testAnAnswerWaitingOnItsResumeStillExpiresTheBox(t *testing.T, s sandbox.PendingStore) {
 	ctx := t.Context()
-	mustLaunched(t, s, run("t1"))
+	launch := mustLaunched(t, s, run("t1"))
 	park(t, s, "t1")
-	if err := s.MarkBoxPaused(ctx, "t1", base); err != nil {
+	if err := s.MarkBoxPaused(ctx, "t1", launch, base); err != nil {
 		t.Fatalf("MarkBoxPaused: %v", err)
 	}
-	launch := mustGet(t, s, "t1").LaunchID
 	if _, ok, err := s.RecordAnswer(ctx, "t1", launch, answerOf("r1", "use main"), sandbox.Fence{}); err != nil || !ok {
 		t.Fatalf("RecordAnswer = %v, %v", ok, err)
 	}
@@ -221,9 +220,9 @@ func park(t *testing.T, s sandbox.PendingStore, turnID string) {
 // checkout is live, moments before the reaper destroys it. One statement, no
 // window.
 func testExpiringAPauseClearsTheBoxInTheSameWrite(t *testing.T, s sandbox.PendingStore) {
-	mustLaunched(t, s, run("t1"))
+	launch := mustLaunched(t, s, run("t1"))
 	park(t, s, "t1")
-	if err := s.MarkBoxPaused(t.Context(), "t1", base); err != nil {
+	if err := s.MarkBoxPaused(t.Context(), "t1", launch, base); err != nil {
 		t.Fatalf("MarkBoxPaused: %v", err)
 	}
 

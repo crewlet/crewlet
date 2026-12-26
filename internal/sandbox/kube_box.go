@@ -21,8 +21,11 @@ import (
 // (kube_exec.go). nodeNetwork is its pod's hostNetwork as the API server held
 // it when the box was reached; readCap is as [directBox]'s.
 type kubeBox struct {
-	id          string
-	boxes       *KubeBoxes
+	id    string
+	boxes *KubeBoxes
+	// env is what the box was made with, which each command is handed under its
+	// own: none for a box reached again, as every cell's.
+	env         map[string]string
 	nodeNetwork bool
 	readCap     int
 }

@@ -27,13 +27,9 @@ func newRoute(raw, name string) (*route, error) {
 		return nil, errors.New(name + " is not an http or https address")
 	}
 	return &route{
-		url:  strings.TrimSuffix(raw, "/"),
-		name: name,
-		client: &http.Client{
-			// A ROUTE NEVER REDIRECTS, and one followed would carry the
-			// token's path to wherever it pointed: a 3xx is a failure.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		url:    strings.TrimSuffix(raw, "/"),
+		name:   name,
+		client: noRedirects,
 	}, nil
 }
 

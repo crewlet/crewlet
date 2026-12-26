@@ -1012,6 +1012,7 @@ func (d *lineDecoder) member(scan *jsonscan.Scanner, k jsonscan.Kind, name []byt
 		d.missed &^= g.frame
 		return g.read(d, scan, k, f)
 	}
+	d.unknownName(&f.unknown, formKeys, "a record's key", name)
 	return scan.Skip()
 }
 
@@ -1058,6 +1059,7 @@ func (d *lineDecoder) message(scan *jsonscan.Scanner, k jsonscan.Kind, m *messag
 		case "context_management":
 			m.contextManagement, err = d.keep(scan, k, "message.context_management")
 		default:
+			d.unknownName(&m.unknown, formMessageKeys, "a message's key", name)
 			err = scan.Skip()
 		}
 		return err
@@ -1204,6 +1206,7 @@ func (d *lineDecoder) blocks(scan *jsonscan.Scanner, m *messageFacts) error {
 			continue
 		}
 		c.blocks.add(call.Kind)
+		d.unknownName(&m.unknown, formBlocks, "a content block of type", []byte(call.Kind))
 		if call.Kind == blockToolUse || call.Kind == blockToolResult {
 			d.keepCall(c, call)
 		}

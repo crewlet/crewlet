@@ -145,14 +145,15 @@ func asStopped(n *coord.NodeAway) *coord.NodeAway {
 }
 
 // stoppedEntry is what node says of itself while process stands in for its engine, which by had
-// stopped, and whoStopped that by again.
+// stopped, and whoStopped that by again, with the process that says so.
 func stoppedEntry(node, process string, by engineparent.Stopped) coord.NodeAway {
 	return coord.NodeAway{Node: node, Boot: process, Reason: coord.AwayStop, State: coord.AwayStopped,
 		By: by.By, ByKind: by.ByKind, OperatorID: by.OperatorID, Since: by.Since.UTC()}
 }
 
 func whoStopped(entry coord.NodeAway) *engineparent.Stopped {
-	return &engineparent.Stopped{By: entry.By, ByKind: entry.ByKind, OperatorID: entry.OperatorID, Since: entry.Since}
+	return &engineparent.Stopped{By: entry.By, ByKind: entry.ByKind, OperatorID: entry.OperatorID, Since: entry.Since,
+		Process: entry.Boot}
 }
 
 // isDown is entry, a node's that somebody stopped, once its engine has ended: nobody answers for
@@ -468,6 +469,19 @@ func (e *Engine) answerForNode(ctx context.Context) error {
 func (e *Engine) presenceClaimed(epoch int64) {
 	e.statusRecordClaimed(epoch)
 	e.away.joined()
+	e.isAtWork()
+}
+
+// AtWork is closed once this node is at work: its start is over, and it holds its presence, by which the
+// others count on it. NOT AS IT COMES OFF THE RECORD of the nodes away, which in the end one does as well
+// that never got its presence ([awayKept.joined]).
+func (e *Engine) AtWork() <-chan struct{} { return e.orders.atWork.done }
+
+// isAtWork says so once it is. Asked where either of the two comes to hold, so whichever is the later.
+func (e *Engine) isAtWork() {
+	if e.orders.started.is() && e.HoldsPresence() {
+		e.orders.atWork.say()
+	}
 }
 
 // takeOrders has a node that has started take orders of its own. In this order, or an
@@ -484,6 +498,7 @@ func (e *Engine) takeOrders(ctx context.Context) {
 	}
 	e.away.started()
 	e.orders.started.say()
+	e.isAtWork()
 }
 
 // leaveAway is this node's last word on the fleet's record of the nodes away, a step of

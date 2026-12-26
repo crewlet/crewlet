@@ -688,6 +688,29 @@ func TestTheOnlyLiveMemberIsNeverAskedToRemoveItself(t *testing.T) {
 	}
 }
 
+// A CARRIER NOBODY SERVES WAS TOLD NOTHING, so it proposed nothing: a member that died a moment ago
+// still has its presence. The next one carries the removal, and where there is none it wasn't made.
+//
+// Mutation: read an ask handed to nobody as a carrier that went silent.
+func TestACarrierNobodyServesIsPassedOver(t *testing.T) {
+	t.Parallel()
+	fleet := newBrokerFleet(t)
+	fleet.present(t, member("node-a", placement.RoleData))
+	leaf := fleet.node(t, placement.NodeProfile{ID: "leaf-1",
+		Roles: placement.Roles(placement.RoleSeats), Broker: placement.BrokerLeaf}, nil)
+	if _, err := leaf.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "node-c"}); !errors.Is(err, ErrNoBrokerMember) {
+		t.Errorf("a removal nobody was handed answered %v, want %v", err, ErrNoBrokerMember)
+	}
+	b := &fakeMember{group: groupOf("node-a", "node-b", "node-c")}
+	fleet.node(t, member("node-b", placement.RoleData), b)
+	if done, err := leaf.FleetBroker().Remove(t.Context(), BrokerRemoval{Node: "node-c"}); err != nil || done.By != "node-b" {
+		t.Errorf("the removal was carried by %q (%v), want node-b", done.By, err)
+	}
+	if len(b.removed) != 1 {
+		t.Errorf("node-b carried %v, want the one removal", b.removed)
+	}
+}
+
 // A CARRIER THAT DOES NOT ANSWER ENDS THE REMOVAL, reported as an outcome
 // nobody knows: it may have proposed the change before it went silent, and the
 // group commits a proposal whoever is listening. The next member is not asked,
@@ -757,7 +780,7 @@ func TestAnUnreadGroupSaysWhyWithinOneWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	if view.Group != nil || !strings.Contains(view.GroupError, "node-a did not answer") ||
-		!strings.Contains(view.GroupError, "node-b did not answer") {
+		!strings.Contains(view.GroupError, "ask node-b: nobody there takes requests now") {
 		t.Fatalf("an unread group was answered as %+v (%q)", view.Group, view.GroupError)
 	}
 }

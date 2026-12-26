@@ -135,7 +135,7 @@ func TestEveryRecordRefusalSaysWhetherAPermissionLiftsIt(t *testing.T) {
 		{"an invitation for a seat the chart no longer offers", func() error {
 			_, err := nodeWriter(rig).Redeem(ctx, iamdomain.Redemption{
 				PersonID: uuid.Must(uuid.NewV7()).String(), Stage: iam.StageActive,
-				Email: "x@example.com", Login: "x.joiner", Password: aPassword(),
+				Email: "x@example.com", Login: "x.joiner", Password: aPassword(who),
 				Invitation: uuid.Must(uuid.NewV7()).String(), InvitationSecret: "s",
 				Seat: "nowhere", OpID: operationKey(), Reason: "redeemed",
 			})

@@ -236,7 +236,7 @@ func (f *electing) SandboxRunStandings(ctx context.Context) ([]coord.StoodRun, e
 
 // A START THAT MEETS AN ELECTION WAITS IT OUT: a node on no member, which holds none of
 // the streams its member waits for, may come up as the fleet elects the runs' leader, and
-// the listing its seats' floors are read from is refused meanwhile.
+// the listing its seats' floors are read from is refused where that outlasts its bound.
 //
 // Mutation: read the floors once, and the start ends on the first refusal.
 func TestASeatsFloorIsReadOnceItsRunsHaveALeader(t *testing.T) {

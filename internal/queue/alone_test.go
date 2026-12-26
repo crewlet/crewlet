@@ -46,7 +46,10 @@ const (
 type letter struct {
 	n, nth int
 	ev     *events.Event
+	bytes  int
 }
+
+func (l *letter) size() int { return l.bytes }
 
 var epoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 
@@ -74,7 +77,8 @@ func numbers(ls []*letter) []int {
 func (m *mailbox) drain() {
 	left := queue.NewDispatch(m.mail, func(*events.Event) string { return "one" },
 		func(l *letter) *events.Event { return l.ev },
-		func(l *letter) queue.Attempt { return queue.Attempt{Nth: l.nth, Budget: m.budget} }, &m.tried)
+		func(l *letter) queue.Attempt { return queue.Attempt{Nth: l.nth, Budget: m.budget} },
+		(*letter).size, &m.tried)
 	m.nth = 0
 	for _, l := range m.mail {
 		m.nth = max(m.nth, l.nth)
@@ -485,7 +489,7 @@ func TestLaneMailRunsBetweenTheTurnsOfATrial(t *testing.T) {
 	left := queue.NewDispatch(letters(4), func(*events.Event) string { return "one" },
 		func(l *letter) *events.Event { return l.ev },
 		func(l *letter) queue.Attempt { return queue.Attempt{Nth: max(attempt[l.n], 1), Budget: 25} },
-		&queue.TriedAlone{})
+		(*letter).size, &queue.TriedAlone{})
 	for n := range 4 {
 		attempt[n] = 3
 	}
@@ -526,7 +530,8 @@ func TestATurnSetAsideCountsAsNoFailure(t *testing.T) {
 	drain := func(ls []*letter) *queue.Dispatch[*letter] {
 		return queue.NewDispatch(ls, func(*events.Event) string { return "one" },
 			func(l *letter) *events.Event { return l.ev },
-			func(l *letter) queue.Attempt { return queue.Attempt{Nth: l.nth, Budget: 25} }, &tried)
+			func(l *letter) queue.Attempt { return queue.Attempt{Nth: l.nth, Budget: 25} },
+			(*letter).size, &tried)
 	}
 	next := func(d *queue.Dispatch[*letter], want ...int) queue.Partition[*letter] {
 		t.Helper()

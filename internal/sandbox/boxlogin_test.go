@@ -309,7 +309,7 @@ func TestAHomeWhoseLoginWentUnreadIsNotKept(t *testing.T) {
 				t.Fatalf("the premise: HoldSeeded: %+v, %v", held, err)
 			}
 			writeHome(t, b, loginRel, tc.content)
-			if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); (err == nil) != tc.kept {
+			if _, err := b.local.KeepBox(t.Context(), b.ID(), nil, nil); (err == nil) != tc.kept {
 				t.Errorf("KeepBox: %v, want it kept: %v", err, tc.kept)
 			}
 		})
@@ -748,7 +748,7 @@ func TestAWrappedBoxAnswersForItsLogin(t *testing.T) {
 	if !launchSeeded(req, wrapped) {
 		t.Error("the run is not told that its entry's login is in its box")
 	}
-	if _, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, wrapped, true); err != nil {
+	if err := settleAll(t, newCoordRig(t).coordinator, req, wrapped, nil, true); err != nil {
 		t.Fatal(err)
 	}
 	if got := box.Login().Stepped; got != 1 {
@@ -863,4 +863,14 @@ func TestALoginTakenOutOfABoxStaysInItsJobsScrub(t *testing.T) {
 			t.Error("a set short of what the login held is kept for the job's captures")
 		}
 	})
+}
+
+// settleAll is what a launch does to box of where its run signs in, but for the run's
+// environment: the login settled once the setup steps ran, and every file right before the job.
+func settleAll(t *testing.T, c *Coordinator, req LaunchRequest, box Sandbox, runner Runner, stepped bool) error {
+	t.Helper()
+	if _, err := c.settleAddresses(t.Context(), req, box, stepped); err != nil {
+		return err
+	}
+	return c.holdToAddresses(t.Context(), req, box, runner)
 }

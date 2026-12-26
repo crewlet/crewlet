@@ -102,16 +102,28 @@ func (a boxArchives) Put(ctx context.Context, handle, turn string, archive io.Re
 	return obj, err
 }
 
-// Name names row's sealed box on the log ([executordomain.Writer.NameBoxArchive]):
-// a turn whose row keeps no session of its conversation, or already names a box,
-// is [sandbox.ErrNoBoxArchive].
+// Name names row's sealed box on the log ([executordomain.Writer.NameBoxArchive]). An
+// outcome this node has not seen applied is an error, as a take's is. ONLY A NAME THE
+// DOMAIN HOLDS INVALID IS REFUSED FOR GOOD, not one it finds named already, which it says
+// beside it: every other refusal may be a node's that is behind.
 func (a boxArchives) Name(ctx context.Context, row executorkeep.BoxArchiveRow, budget int64) error {
-	_, err := a.acts().NameBoxArchive(ctx, boxCall(row, executordomain.BoxArchiveName, ""),
+	res, err := a.acts().NameBoxArchive(ctx, boxCall(row, executordomain.BoxArchiveName, ""),
 		executordomain.NewBoxArchiveOf(row, budget))
-	if errors.Is(err, executordomain.ErrBoxArchiveNamed) {
-		return fmt.Errorf("%w: %w", sandbox.ErrNoBoxArchive, err)
+	switch {
+	case err == nil && res.Outcome != statelog.OutcomeApplied:
+		return fmt.Errorf("the executor log answered the name %q, so whether it landed is not known", res.Outcome)
+	case errors.Is(err, executordomain.ErrInvalid) && !errors.Is(err, executordomain.ErrBoxArchiveNamed):
+		return fmt.Errorf("%w: %w", sandbox.ErrBoxNameRefused, err)
 	}
-	return boxErr(err)
+	return err
+}
+
+// Naming is what came of naming row's box ([executordomain.Reader.BoxNaming]).
+func (a boxArchives) Naming(ctx context.Context, row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error) {
+	if a.engine.router == nil {
+		return "", errors.New("this node has no estate router to read a sealed box's name through")
+	}
+	return a.engine.router.ExecutorReads().BoxNaming(ctx, row)
 }
 
 // Read is the sealed box turn left, `linearizable`, as a launch reads its

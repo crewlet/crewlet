@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
@@ -204,7 +205,8 @@ func TestAFireIsNeverTakenAsTheAnswerToTheLastFire(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	if _, err := s.store.MarkSuspended(ctx, "f1", sandbox.Suspension{State: []byte(`{"messages":[]}`)}); err != nil {
+	if _, err := s.store.MarkSuspended(ctx, "f1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, s.store, "f1"),
+		State: []byte(`{"messages":[]}`)}); err != nil {
 		t.Fatalf("MarkSuspended: %v", err)
 	}
 	parked := s.parks(t, "f1", "which dashboard is the real one?")

@@ -34,7 +34,7 @@ func TestACellKeepingItsOwnBoxesIsHeldToNoNodeBudget(t *testing.T) {
 		})
 		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 		run := settled(rig, "t2")
-		if !rig.coordinator.keepBox(t.Context(), run) {
+		if !keeps(t, rig.coordinator, run) {
 			t.Fatal("the box was not kept on a node whose budget is 0, though its cell keeps it off the node")
 		}
 		if r, ok := own.record(run.SandboxID); !ok || !r.waiting() {
@@ -63,7 +63,7 @@ func TestAKeptHomeNoNodeReachesIsToldItsStorageWasUnreachable(t *testing.T) {
 		})
 		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 		run := settled(rig, "t2")
-		if !rig.coordinator.keepBox(t.Context(), run) {
+		if !keeps(t, rig.coordinator, run) {
 			t.Fatal("the box was not kept")
 		}
 		finish(t, rig, "t2")
@@ -105,7 +105,7 @@ func TestAKeptHomeWhoseSetupChangedIsToldSoAtItsTake(t *testing.T) {
 		})
 		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 		run := settled(rig, "t2")
-		if !rig.coordinator.keepBox(t.Context(), run) {
+		if !keeps(t, rig.coordinator, run) {
 			t.Fatal("the box was not kept")
 		}
 		finish(t, rig, "t2")
@@ -196,7 +196,7 @@ func TestAHomeItsLeadCouldNotReadWaitsWhereTheTakeFindsIt(t *testing.T) {
 					return &selfRecordingProvider{keepingProvider: p, own: own}
 				})
 				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
-				if !rig.coordinator.keepBox(t.Context(), settled(rig, "t2")) {
+				if !keeps(t, rig.coordinator, settled(rig, "t2")) {
 					t.Fatal("the box was not kept")
 				}
 				finish(t, rig, "t2")
@@ -258,7 +258,7 @@ func TestAKeptHomeTakenIntoANewBoxIsToldWhatWentWithTheOldOne(t *testing.T) {
 		})
 		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 		run := settled(rig, "t2")
-		if !rig.coordinator.keepBox(t.Context(), run) {
+		if !keeps(t, rig.coordinator, run) {
 			t.Fatal("the box was not kept")
 		}
 		finish(t, rig, "t2")

@@ -21,17 +21,7 @@ type scriptHolder struct {
 	second bool
 }
 
-// claudeAt is a box whose Claude Code prints release and finishes at once.
-func claudeAt(release string) func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
-	return func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
-		t.Helper()
-		return standInBox(t, executor.NewClaudeCode(), map[string]string{
-			"claude": "#!/bin/sh\ncase \"$1\" in --version) echo '" + release + " (Claude Code)';; esac\nexit 0\n"})
-	}
-}
-
 var scriptHolders = []scriptHolder{
-	{"claude-code", ".claude/CLAUDE.md", claudeAt("2.1.310"), false},
 	{"kimi", ".kimi-code/AGENTS.md", func(t *testing.T) (*executor.Runner, sandbox.Sandbox) {
 		t.Helper()
 		return standInBox(t, executor.NewKimi(), kimiStandIns)
@@ -122,22 +112,5 @@ func TestAHomeInstructionFileNoRunCanHoldFailsItsLaunchAlone(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-// A CLAUDE CODE TOO OLD TO BE HANDED ITS CHECKOUTS HOLDS NO HOME FILE, so a
-// CLAUDE.md none could hold is no reason to refuse its run.
-//
-// Mutation: refuse whatever the box's release, and this goes red.
-func TestARunWhoseReleaseHoldsNoHomeFileIsNotRefusedForOne(t *testing.T) {
-	t.Parallel()
-	runner, box := claudeAt("2.1.309")(t)
-	live := filepath.Join(box.Home(), ".claude/CLAUDE.md")
-	unholdable["a directory"].stand(t, live, "")
-	if err := launched(t, runner, box); err != nil {
-		t.Fatalf("the launch: %v", err)
-	}
-	if _, err := os.Stat(live + "/kept"); err != nil {
-		t.Errorf("after the run what stood at the home's CLAUDE.md is gone (%v)", err)
 	}
 }

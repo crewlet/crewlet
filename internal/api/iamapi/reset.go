@@ -2,9 +2,7 @@ package iamapi
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -12,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -20,20 +17,6 @@ import (
 
 // resetRoute is the dashboard's reset screen, as a fragment route of its shell.
 const resetRoute = "#/reset/"
-
-// errNoPassword refuses a reset link for a machine, which signs in with no
-// password at all.
-var errNoPassword = errors.New("service accounts don't have passwords. " +
-	"Create a new access token instead")
-
-// errNotResettable refuses a reset link for somebody whose stage a reset does
-// not reach ([iamdomain.ResetStages]).
-type errNotResettable struct{ stage iam.Stage }
-
-func (e errNotResettable) Error() string {
-	return fmt.Sprintf("this person is %s. Reactivate them before sending a "+
-		"reset link", e.stage)
-}
 
 // PostPasswordReset is `POST /iam/people/{id}/password-reset`: a ONE-TIME LINK,
 // a `reset` credential ([credential.ResetVerifier], [credential.ResetLinkLifetime]).
@@ -44,7 +27,7 @@ func (e errNotResettable) Error() string {
 // [iamdomain.Writer.MayConfer] as if their grants were conferred from nothing
 // (`403 unauthorized`; today only an unknown name on the row reaches it, `403
 // forbidden`; ADR-0033). A grant the person GAINS meanwhile revokes it
-// ([iamdomain.Writer.UpdatePerson]); a demoted ISSUER's link still opens until
+// ([iamdomain.Writer.EditPerson]); a demoted ISSUER's link still opens until
 // revoked. Spending it ends every session and signs nobody in.
 func (s *Service) PostPasswordReset(w http.ResponseWriter, r *http.Request) {
 	if !s.linksPoint(w, "a reset") {
@@ -73,7 +56,6 @@ func (s *Service) PostPasswordReset(w http.ResponseWriter, r *http.Request) {
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
-	now := s.now()
 	// ON THE FLEET'S TIME, stamped at its latest: whichever node the link
 	// is opened on judges it at its earliest, so none ends it early.
 	expires := s.fleet.DeadlineIn(credential.ResetLinkLifetime)
@@ -81,47 +63,21 @@ func (s *Service) PostPasswordReset(w http.ResponseWriter, r *http.Request) {
 	// time, carrying the instant the credential's uuid7 was minted at.
 	opID := statelog.StepOpID(id, "password-reset")
 	const reason = "a password reset link was issued"
-	issued, err := writer.UpdatePerson(r.Context(), iamdomain.PersonUpdate{
-		PersonID: person,
-		// IN THE SNAPSHOT THE LINK LANDS ON: a machine has no password, a
-		// stage a reset does not reach is refused naming it, somebody
-		// holding a grant the issuer does not is refused, and every
-		// outstanding link the person holds is revoked by this record.
-		Apply: func(p iamdomain.Person) (iamdomain.Person, error) {
-			switch {
-			case p.Kind != iam.KindPerson:
-				return p, errNoPassword
-			case !slices.Contains(iamdomain.ResetStages, p.Stage):
-				return p, errNotResettable{stage: p.Stage}
-			}
-			// THE ISSUER SEES THE LINK, so issuing it is handing them
-			// the person's grants: the link is the conferral rule's
-			// to judge, as if every grant the person holds were being
-			// given to them from nothing.
-			if refused := writer.MayConfer(nil, p.Grants); refused != nil {
-				return p, refused
-			}
-			p.Credentials = append(iamdomain.RevokeResetLinks(p.Credentials, now),
-				iamdomain.Credential{
-					V: iamdomain.DocumentVersion, ID: id,
-					Method:    iamdomain.MethodReset,
-					Verifier:  credential.ResetVerifier(id, secret),
-					ExpiresAt: expires,
-				})
-			return p, nil
-		},
+	issued, err := writer.IssuePasswordLink(r.Context(), iamdomain.PasswordLinkIssue{
+		PersonID: person, CredentialID: id,
+		Verifier: credential.ResetVerifier(id, secret), ExpiresAt: expires,
 		OpID: opID, Reason: reason,
 	})
-	var notResettable errNotResettable
+	var notResettable *iamdomain.ErrNotResettable
 	switch {
-	case errors.Is(err, errNoPassword):
+	case errors.Is(err, iamdomain.ErrNoPassword):
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeBadParams,
-			map[string]string{"detail": errNoPassword.Error()})
+			map[string]string{"detail": iamdomain.ErrNoPassword.Error()})
 		return
 	case errors.As(err, &notResettable):
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeBadParams,
 			map[string]string{"detail": notResettable.Error(),
-				"stage": string(notResettable.stage)})
+				"stage": string(notResettable.Stage)})
 		return
 	case err == nil && issued.Outcome == statelog.OutcomeUnknown:
 		// NO LINK FOR AN ISSUE NOBODY CAN CONFIRM, and its retry is a new

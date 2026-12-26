@@ -503,9 +503,9 @@ func testCollectPublishesThePhase(t *testing.T, b timed) {
 	if !facts.StartedAt.Equal(launched) {
 		t.Errorf("the job is dated %s, not the instant it launched, %s", facts.StartedAt, launched)
 	}
-	if facts.Model != "claude-sonnet-5" || facts.Iteration != suspension().Iteration || facts.Published {
+	if facts.Model != "claude-sonnet-5" || facts.Iteration != parkedIteration || facts.Published {
 		t.Errorf("the launch record = %+v, want the model, iteration %d and nothing published",
-			facts, suspension().Iteration)
+			facts, parkedIteration)
 	}
 
 	claimed := mustClaim(t, s, "t1")

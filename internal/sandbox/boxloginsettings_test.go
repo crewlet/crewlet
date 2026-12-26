@@ -165,7 +165,7 @@ func TestAKeptBoxsNextTurnSignsInWhereItsEntrySays(t *testing.T) {
 	if err = writeRecord(layout, setupRecord, []byte("setup")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = local.KeepBox(t.Context(), b.ID(), nil); err != nil {
+	if _, err = local.KeepBox(t.Context(), b.ID(), nil, nil); err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
 	if got := b.holds(t); !maps.Equal(got, map[string]string{"TOOL_LIMIT": "7"}) {
@@ -192,7 +192,7 @@ func TestAStepRunAgainInAKeptBoxDoesNotMoveItsLogin(t *testing.T) {
 	t.Parallel()
 	const (
 		steps = "OPENAI_BASE_URL=https://step.example.com\nGEMINI_API_KEY=own\nGEMINI_BASE_URL=https://own.example.com\n"
-		note  = "# Commented out by Crewlet, as a run signs in at its entry's address: OPENAI_BASE_URL=https://step.example.com"
+		note  = "# Commented out by Crewlet (the address of this sign-in is set in its entry, not here: set it there and take this mark away): OPENAI_BASE_URL=https://step.example.com"
 	)
 	local := newDirect(t)
 	b := newEnvBox(t, local, "OPENAI_API_KEY=key-a\nOPENAI_BASE_URL=https://a.example.com\n")
@@ -221,7 +221,7 @@ func TestAStepRunAgainInAKeptBoxDoesNotMoveItsLogin(t *testing.T) {
 	if err = writeRecord(layout, setupRecord, []byte("setup")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = local.KeepBox(t.Context(), b.ID(), nil); err != nil {
+	if _, err = local.KeepBox(t.Context(), b.ID(), nil, nil); err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
 	if got := b.holds(t); !maps.Equal(got, map[string]string{"GEMINI_API_KEY": "own", "GEMINI_BASE_URL": "https://own.example.com"}) {
@@ -440,7 +440,7 @@ func TestTheEntrysOwnAddressStaysWithoutItsKey(t *testing.T) {
 			req := launchReq("t1")
 			req.Spec.CredentialFiles, req.Spec.CredentialRules, req.Spec.LoginPaths = b.files, b.rules, b.rules
 			req.given.EntryVars = []string{"OPENAI_API_KEY"}
-			if _, err := newCoordRig(t).coordinator.settleAddresses(t.Context(), req, b.Sandbox, true); err != nil {
+			if err := settleAll(t, newCoordRig(t).coordinator, req, b.Sandbox, nil, true); err != nil {
 				t.Fatalf("settleAddresses: %v", err)
 			}
 			if got := b.holds(t)["OPENAI_BASE_URL"]; got != tc.want {

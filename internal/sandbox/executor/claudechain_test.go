@@ -1416,7 +1416,7 @@ func rcHungChain(records int) []string {
 			rcUUID(3) + `","timestamp":"` + rcAt(1100) + `"}`}
 	parent := 3
 	for n := 4; n < 4+records; n++ {
-		lines = append(lines, `{"parentUuid":"`+rcUUID(parent)+`","type":"attachment","attachment":{"type":"x"},`+
+		lines = append(lines, `{"parentUuid":"`+rcUUID(parent)+`","type":"attachment","attachment":{"type":"date"},`+
 			`"uuid":"`+rcUUID(n)+`"}`)
 		parent = n
 	}
@@ -1430,7 +1430,7 @@ func rcHungChain(records int) []string {
 func rcTailed(records int) []string {
 	lines := []string{rcPrompt(0, 1, 0), rcReply(1, 2, "msg_a", 1000, rcSaid("a"))}
 	for n := 3; n < 3+records; n++ {
-		lines = append(lines, `{"parentUuid":"`+rcUUID(2)+`","type":"attachment","attachment":{"type":"x"},"uuid":"`+
+		lines = append(lines, `{"parentUuid":"`+rcUUID(2)+`","type":"attachment","attachment":{"type":"date"},"uuid":"`+
 			rcUUID(n)+`"}`)
 	}
 	return lines
@@ -1569,9 +1569,9 @@ func TestAThreadPastFiveMebibytesIsReadAsBothItsLargeFileReadersReadIt(t *testin
 		"a refused line of no kind the load reads": shaped(append(slices.Clone(t4),
 			`{"type":"queue-operation","agentId":5}`)),
 		"a line whose name a decode reads as parentUuid, written with an escape": shaped(append(slices.Clone(t4),
-			`{"parent\u0055uid":null}`)),
+			`{"parent\u0055uid":null,"type":"mode"}`)),
 		"a line whose name a decode reads as parentUuid, a space before its colon": shaped(append(slices.Clone(t4),
-			`{"parentUuid" :null}`)),
+			`{"parentUuid" :null,"type":"mode"}`)),
 	} {
 		for _, size := range []int{0, past} {
 			lines := tc.lines
@@ -2921,15 +2921,16 @@ func TestAnEndItsCallerAbandonedLeavesNoModel(t *testing.T) {
 	}
 }
 
-// THE CHAIN MODELS THE RESUME OF THE RELEASES IT WAS READ FROM, AND NO OTHER:
-// 2.1.310 and 2.1.322, a set and never a range, so a release between them,
-// before them or after them is none, and so is a release written otherwise.
+// THE CHAIN ANSWERS FOR THE RESUME OF EVERY RELEASE FROM THE OLDEST IT WAS READ
+// FROM, the newest among them, whose name no list holds: an older one is none,
+// and so is a release no number is read of.
 //
-// Mutation: read the two as the ends of a range, and 2.1.311 is modelled.
-func TestTheChainModelsTheResumeOfTheReleasesItWasReadFromAlone(t *testing.T) {
+// Mutation: name the releases it was read from, and 2.1.358 is none; take a
+// release no number is read of for a current one, and "" is one.
+func TestTheChainAnswersForEveryReleaseFromTheOldestItWasReadFrom(t *testing.T) {
 	t.Parallel()
-	for release, want := range map[string]bool{"2.1.310": true, "2.1.322": true, "2.1.311": false,
-		"2.1.321": false, "2.1.309": false, "2.1.323": false, "2.1.3100": false, "2.1.31": false, "": false,
+	for release, want := range map[string]bool{"2.1.310": true, "2.1.322": true, "2.1.311": true,
+		"2.1.358": true, "2.2.0": true, "3.0.0": true, "2.1.309": false, "2.1.31": false, "2.0.400": false, "": false,
 		"2.1.322 (Claude Code)": false} {
 		if got := claudeResumeRead(release); got != want {
 			t.Errorf("%q is modelled %t; want %t", release, got, want)

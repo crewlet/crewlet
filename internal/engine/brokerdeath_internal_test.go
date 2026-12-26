@@ -111,18 +111,24 @@ func TestABrokerThatDeclaresItselfDeadEndsTheNode(t *testing.T) {
 // its exit status and its stderr.
 func runBrokerDeathParent(t *testing.T, mode string) (int, string) {
 	t.Helper()
+	return rerun(t, "TestABrokerThatDeclaresItselfDeadEndsTheNode",
+		brokerDeathChildEnv+"="+mode, brokerDeathDirEnv+"="+brokertest.TempDir(t))
+}
+
+// rerun runs this test binary again as the child of one of its tests, told by env which case
+// to be, and answers its exit status and its stderr.
+func rerun(t *testing.T, test string, env ...string) (int, string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0],
-		"-test.run=^TestABrokerThatDeclaresItselfDeadEndsTheNode$", "-test.count=1")
-	cmd.Env = append(os.Environ(),
-		brokerDeathChildEnv+"="+mode, brokerDeathDirEnv+"="+brokertest.TempDir(t))
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+test+"$", "-test.count=1")
+	cmd.Env = append(os.Environ(), env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	if ctx.Err() != nil {
 		t.Fatalf("the child for %q did not end; stdout:\n%s\nstderr:\n%s",
-			mode, stdout.String(), stderr.String())
+			env, stdout.String(), stderr.String())
 	}
 	var exit *exec.ExitError
 	switch {
@@ -131,7 +137,7 @@ func runBrokerDeathParent(t *testing.T, mode string) (int, string) {
 	case errors.As(err, &exit):
 		return exit.ExitCode(), stderr.String() + "\n--- stdout ---\n" + stdout.String()
 	default:
-		t.Fatalf("run the child for %q: %v", mode, err)
+		t.Fatalf("run the child for %q: %v", env, err)
 		return 0, ""
 	}
 }

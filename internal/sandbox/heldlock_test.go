@@ -43,7 +43,7 @@ func TestAHeldLockMarksNoBox(t *testing.T) {
 				if record, err := seededLogins(b.layout); err != nil || record[loginRel].At != "dot.json" {
 					t.Errorf("the box's record is %+v (%v), want the old place on it", record, err)
 				}
-				if _, err = b.local.KeepBox(t.Context(), b.ID(), nil); err != nil {
+				if _, err = b.local.KeepBox(t.Context(), b.ID(), nil, nil); err != nil {
 					t.Fatalf("KeepBox: %v", err)
 				}
 				if inHome(b, "dot.json") || inHome(b, loginRel) {

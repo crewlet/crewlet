@@ -446,6 +446,27 @@ describe("redeeming it", () => {
     ).toBeDefined();
   });
 
+  // SAVED, AND THE NODE HAS NOT APPLIED IT: the link is spent, so the form is
+  // gone and signing in is the one way on.
+  test("a redemption saved with no session says to sign in", async () => {
+    engine({
+      [`GET ${PATH}`]: VIEW,
+      [`POST ${PATH}`]: {
+        status: 202,
+        body: { status: "joined", detail: "Sign in with the password you chose." },
+      },
+    });
+    await mount();
+    await screen.findByLabelText("Login");
+    type("Password", "correct horse battery staple");
+    type("Confirm password", "correct horse battery staple");
+    fireEvent.click(screen.getByRole("button", { name: "Join" }));
+    expect(await screen.findByText("Sign in with the password you chose.")).toBeDefined();
+    expect(screen.queryByLabelText("Password")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(location.hash).toMatch(/^#\/login/));
+  });
+
   test("a deployment that requires a second factor goes on to enrol it", async () => {
     engine({
       [`GET ${PATH}`]: VIEW,

@@ -153,7 +153,7 @@ func (c *Coordinator) clearTaken(ctx context.Context, m *Manager, keeper boxKeep
 			return KeptFacts{}, "", fmt.Errorf("the box's session records could not be removed: %w", err)
 		}
 	}
-	facts, err = keeper.KeepBox(ctx, r.runs(), set.Values)
+	facts, err = keeper.KeepBox(ctx, r.runs(), set.Values, nil)
 	return facts, from, err
 }
 

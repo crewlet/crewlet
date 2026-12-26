@@ -153,10 +153,12 @@ func (r *relaunches) Resume(ctx context.Context, req ResumeRequest) error {
 	if r.times == 1 {
 		rig.runner.Prepare, launch.Draining = (*r.runs).opens, r.draining
 	}
-	if _, err := rig.coordinator.Launch(ctx, rig.manager, launch); err != nil {
+	launched, err := rig.coordinator.Launch(ctx, rig.manager, launch)
+	if err != nil {
 		return err
 	}
-	_, err := rig.pending.MarkSuspended(ctx, req.Run.TurnID, Suspension{State: []byte(`{"messages":[]}`)})
+	_, err = rig.pending.MarkSuspended(ctx, req.Run.TurnID, Suspension{Launch: launched.LaunchID,
+		State: []byte(`{"messages":[]}`)})
 	return err
 }
 

@@ -160,10 +160,18 @@ export const page = {
  * answered — or refused before it ran, as a cross-site post — cleared
  * nothing, and reloading would put the person straight back where they were
  * while telling them they had left. That throws, for the caller to say so.
+ *
+ * A SESSION THE ENGINE COULD NOT SAY IS OVER outlives this browser's cookie, so
+ * the sign-in says it ([STILL_OPEN]): the reload leaves nowhere else to.
  */
 export async function signOut(socket: Dialler): Promise<void> {
-  await leaving(socket, () => auth.logout());
+  await leaving(socket, async () =>
+    (await auth.logout()) === "ended" ? "#/login" : buildHash(["login"], { after: STILL_OPEN }),
+  );
 }
+
+/** The sign-in's `after` for a sign-out that left the session running, or may have. */
+export const STILL_OPEN = "still-open";
 
 /** What a sign-out needs of the live socket — see `LiveSocket.hold`. */
 export interface Dialler {
@@ -174,18 +182,20 @@ export interface Dialler {
 /**
  * Sign out by `gesture`, with the socket held so the close the engine sends
  * this session's socket dials nothing on the way out; a sign-out nothing
- * answered stays, and the socket is released.
+ * answered stays, and the socket is released. The gesture answers the sign-in
+ * address the tab starts again at.
  */
-async function leaving(socket: Dialler, gesture: () => Promise<void>): Promise<void> {
+async function leaving(socket: Dialler, gesture: () => Promise<string>): Promise<void> {
   socket.hold();
+  let into: string;
   try {
-    await gesture();
+    into = await gesture();
   } catch (err) {
     socket.release();
     throw err;
   }
   await forgetPush();
-  leave();
+  leave(into);
 }
 
 /**
@@ -198,10 +208,10 @@ async function leaving(socket: Dialler, gesture: () => Promise<void>): Promise<v
  * here next would otherwise be offered as their own. A change of stored token
  * used to forget that draft; a sign-out is the same hand-over.
  */
-function leave(): void {
+function leave(into: string): void {
   forgetTab();
   forgetLists(null);
-  page.reloadInto("#/login");
+  page.reloadInto(into);
 }
 
 /**
@@ -260,8 +270,11 @@ function handOver(person: string, hash: string): void {
  * A session taken is also one this browser's notifications are stated under
  * (`lib/push.ts`): every way a tab comes by a new one passes here.
  */
-export function takeSession(session: Pick<SessionAnswer, "person" | "lineage">): boolean {
+export function takeSession(
+  session: Pick<SessionAnswer, "person" | "lineage" | "opened_by_issuer">,
+): boolean {
   const { person } = session;
+  byIssuer = session.opened_by_issuer;
   const reader = currentReader();
   if (person === "" || reader === null || reader === person) {
     adoptReader(person);
@@ -270,6 +283,17 @@ export function takeSession(session: Pick<SessionAnswer, "person" | "lineage">):
   }
   handOver(person, safeNext(location.hash));
   return false;
+}
+
+let byIssuer = false;
+
+/**
+ * Whether single sign-on opened the session this tab last took, which is
+ * confirmed with a code and never a password: what the step-up draws until its
+ * own read of the session answers, so its fields don't change under somebody.
+ */
+export function openedByIssuer(): boolean {
+  return byIssuer;
 }
 
 /** The read [sessionMoved] is waiting on, joined by every refusal that lands meanwhile. */
@@ -312,7 +336,10 @@ export function sessionMoved(): Promise<void> {
  * this gesture exists to make true.
  */
 export async function signOutEverywhere(socket: Dialler): Promise<void> {
-  await leaving(socket, () => auth.logoutEverywhere());
+  await leaving(socket, async () => {
+    await auth.logoutEverywhere();
+    return "#/login";
+  });
 }
 
 /**

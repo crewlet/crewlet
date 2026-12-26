@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +35,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
 	"github.com/crewlet/crewlet/internal/search"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -281,7 +283,12 @@ type teardown struct {
 // Within a member each phase runs in REVERSE of build order: the projector
 // reads the queue the engine owns, and the server serves the app.
 func stopAll(members []teardown) {
-	phase := func(of func(teardown) []func()) {
+	phase := func(name string, of func(teardown) []func()) {
+		hung := time.AfterFunc(fleetStopBudget, func() { //fixedwait:liveness ends a hung stop, decides no case
+			_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
+			panic(fmt.Sprintf("the fleet's %s did not stop within %s", name, fleetStopBudget))
+		})
+		defer hung.Stop()
 		var wg sync.WaitGroup
 		for _, m := range members {
 			wg.Add(1)
@@ -292,10 +299,16 @@ func stopAll(members []teardown) {
 		}
 		wg.Wait()
 	}
-	phase(func(m teardown) []func() { return m.api })
-	phase(func(m teardown) []func() { return m.engine })
-	phase(func(m teardown) []func() { return m.backends })
+	phase("APIs", func(m teardown) []func() { return m.api })
+	phase("engines", func(m teardown) []func() { return m.engine })
+	phase("brokers and stores", func(m teardown) []func() { return m.backends })
 }
+
+// fleetStopBudget is the most one phase of a fleet's stop may take: several times
+// the 25 seconds the slowest was seen to, on steps that could not succeed. A PHASE THAT
+// HANGS ENDS THE RUN and names itself, with every goroutine's stack: it would otherwise
+// say nothing until the package's own timeout, three quarters of an hour on.
+const fleetStopBudget = 2 * time.Minute
 
 // clusterStartAttempts is how many times a fleet is stood up before the case
 // gives up.
@@ -1651,18 +1664,28 @@ func TestAPartitionedMemberIsSilentRatherThanSlow(t *testing.T) {
 // THE FLEET SAYS WHY A NODE'S ENGINE CAN'T RUN, on each of the others, and either has it started
 // at once: that node holds no lease and no presence, so what stands in for its engine is all that
 // says it is still there. It reaches the record they keep, and hears them, as a guest of their
-// broker, by what the node's own file says.
+// broker, by what the node's own file says, and answers there for that file too, which is where
+// whoever puts it right looks.
 //
 // Mutation: open the guest without its account's JetStream, take no order there, or leave the last
-// word unsaid.
+// word unsaid; answer for another node's file.
 func claimTheFleetSaysWhyANodesEngineCannotRun(t *testing.T, c *cluster) {
 	const down = 2
 	stopAll(c.stops[down : down+1])
 	c.stops[down] = teardown{}
 
+	ofIt := filepath.Join(t.TempDir(), "crewlet.yaml")
+	if err := os.WriteFile(ofIt, []byte("node: {managed_by: ansible}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := settingsfile.Read(ofIt)
+	if err != nil {
+		t.Fatal(err)
+	}
 	at := time.Now().UTC()
 	failed := engine.NewFailedNode(&c.boots[down], c.nodes[down].id, "", coord.NodeFailure{
-		Error: "stream.store_dir: no such directory", Tries: 2, Since: at, NextTry: at.Add(5 * time.Minute)})
+		Error: "stream.store_dir: no such directory", Tries: 2, Since: at, NextTry: at.Add(5 * time.Minute)},
+		&engine.SettingsFile{File: file, Over: func(*config.Bootstrap) error { return nil }})
 	failed.Start(t.Context())
 	defer failed.Leave(t.Context(), false)
 	said := func(state coord.AwayState, right func(engine.AwayNode) bool) {
@@ -1682,6 +1705,12 @@ func claimTheFleetSaysWhyANodesEngineCannotRun(t *testing.T, c *cluster) {
 	said(coord.AwayFailed, func(n engine.AwayNode) bool {
 		return n.Failed != nil && n.Failed.Tries == 2 && strings.Contains(n.Failed.Error, "store_dir")
 	})
+	for i, n := range c.nodes[:down] {
+		says, err := n.engine.FleetNodes().Settings(t.Context(), c.nodes[down].id)
+		if err != nil || says.File != ofIt || says.Refusal == nil || says.Refusal.Tool != "ansible" {
+			t.Errorf("asked through member %d, member %d says %+v of its settings (%v)", i, down, says, err)
+		}
+	}
 	// AS A PERSON DOES WHO HAS PUT IT RIGHT, at the member that isn't the first.
 	by := iam.Actor{Name: "somebody", Kind: iam.ActorHuman, OperatorID: "somebody"}
 	answered := make(chan error, 1)

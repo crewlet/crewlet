@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/raftpeer"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
 
@@ -99,9 +100,10 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 		reads int
 		// idle are the nodes that hold no presence, each as away has it, quiet the ones
 		// whose broker gives no answer, and restarted the ones where another process runs
-		// it than the one that holds the presence.
-		idle, quiet, restarted []string
-		away                   []coord.NodeAway
+		// it than the one that holds the presence, and aside the ones whose broker answers with its
+		// streams switched off.
+		idle, quiet, restarted, aside []string
+		away                          []coord.NodeAway
 	}{
 		"everything level": {group: three, reads: 1,
 			readings: [][]jsapi.Stream{{kept("A", "node-a", up("node-b"), up("node-c")),
@@ -169,6 +171,16 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 			readings: [][]jsapi.Stream{{kept("A", "node-a", up("node-b"), up("node-c"))}}, waits: `"node-c" isn't running`},
 		"a stream led by one that was": {group: five, restarted: []string{"node-c"}, reads: 1,
 			readings: [][]jsapi.Stream{{kept("A", "node-c", up("node-a"), up("node-b"))}}, waits: `"node-c" isn't running`},
+		"a voter that has stepped aside": {group: three, aside: []string{"node-c"}, reads: 1,
+			readings: [][]jsapi.Stream{{kept("A", "node-a", up("node-b"), behind("node-c"))}},
+			waits:    `the broker of "node-c" has its streams switched off until it restarts`},
+		"a voter that has, lost to the others": {group: voters("node-c", "node-a", "node-b", "node-c"), aside: []string{"node-c"}, reads: 1,
+			readings: [][]jsapi.Stream{{kept("A", "node-a", up("node-b"), down("node-c"))}},
+			waits:    `the broker of "node-c" has its streams switched off until it restarts`},
+		"a voter that had, and was started again by now": {group: three, aside: []string{"node-c"}, restarted: []string{"node-c"},
+			waits: `"node-c" isn't running`, reads: 1},
+		"one of five that has": {group: five, aside: []string{"node-e"}, reads: 1,
+			readings: [][]jsapi.Stream{{kept("A", "node-a", up("node-b"), up("node-c"), up("node-d"), behind("node-e"))}}},
 		"one that joins": {group: three, idle: []string{"node-c"}, reads: 1, away: []coord.NodeAway{isAway("node-c", coord.AwayJoining)}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -177,6 +189,9 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 				streams, others := &listedStreams{readings: tc.readings}, &comparedQueue{heard: heardFrom(tc.group, tc.quiet...)}
 				for _, node := range tc.restarted {
 					others.heard[raftpeer.IDOf(node)] = node + ":2"
+				}
+				for _, node := range tc.aside {
+					others.aside = append(others.aside, raftpeer.IDOf(node))
 				}
 				e := &Engine{id: "node-a", backends: &Backends{Queue: others,
 					broker: &fakeMember{group: tc.group, groupOK: tc.groupErr}, streams: streams,
@@ -301,6 +316,7 @@ type comparedQueue struct {
 	queue.EventQueue
 	lacking map[string][]string
 	heard   map[string]string
+	aside   []string
 	fail    error
 	stopped []stoppedwrites.Stop
 	// during runs while the copies are compared.
@@ -308,12 +324,12 @@ type comparedQueue struct {
 	asked  int
 }
 
-func (q *comparedQueue) OthersLack(context.Context) (map[string][]string, map[string]string, error) {
+func (q *comparedQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 	q.asked++
 	if q.during != nil {
 		q.during()
 	}
-	return q.lacking, q.heard, q.fail
+	return shortcopy.Others{Lacking: q.lacking, Heard: q.heard, Aside: q.aside}, q.fail
 }
 
 func (q *comparedQueue) StoppedWrites() []stoppedwrites.Stop { return q.stopped }

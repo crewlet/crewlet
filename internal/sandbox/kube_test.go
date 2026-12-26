@@ -30,9 +30,9 @@ type kubeFixture struct {
 	boxes   *sandbox.KubeBoxes
 
 	mu sync.Mutex
-	// start decides what a pod does once its Secret exists; nil marks it
+	// start decides what a pod its kubelet starts does; nil marks it
 	// ready, as its kubelet does.
-	start func(pod corev1.Pod, secret corev1.Secret)
+	start func(pod corev1.Pod)
 	// uses is the fleet's store every engine of the fixture keeps its boxes'
 	// uses and counts in.
 	uses *memory.Fleet
@@ -41,12 +41,12 @@ type kubeFixture struct {
 func newKube(t *testing.T) *kubeFixture {
 	t.Helper()
 	f := &kubeFixture{cluster: kubetest.New(t), uses: memory.NewFleet()}
-	f.cluster.OnSecret = func(pod corev1.Pod, secret corev1.Secret) {
+	f.cluster.OnPod = func(pod corev1.Pod) {
 		f.mu.Lock()
 		start := f.start
 		f.mu.Unlock()
 		if start != nil {
-			start(pod, secret)
+			start(pod)
 			return
 		}
 		f.cluster.Ready(pod.Name)
@@ -166,8 +166,8 @@ func TestAHomeRelativePathIsTheHomesInAKubernetesBox(t *testing.T) {
 // A KUBERNETES BOX IS A POD THE ENGINE STARTS AND DRIVES OVER EXEC: it runs
 // commands and holds files at the box's home, every exec's argv is one of
 // two constant frames (the command and the run's words ride stdin), its pod is
-// written as the contract says (no credential in its spec, the run's
-// environment in its Secret), its node lists it, and Close deletes both.
+// written as the contract says (no credential in its spec, and no Secret), its
+// node lists it, and Close deletes it.
 //
 // Mutation: put the command in argv, the environment in the pod's spec, drop
 // the deadline or the runtime class, or let Close leave the pod: each fails.
@@ -228,10 +228,8 @@ func TestAKubernetesBoxIsAPodTheEngineDrivesOverExec(t *testing.T) {
 	case pod.Annotations["crewlet.ai/box-turn"] != "turn-1":
 		t.Errorf("annotations = %v, want the turn named", pod.Annotations)
 	}
-	secret, ok := f.cluster.Secret(box.ID())
-	if !ok || len(secret.OwnerReferences) != 1 || secret.OwnerReferences[0].UID != pod.UID ||
-		kubetest.Env(t, secret)["API_KEY"] != "s3cret-value" {
-		t.Errorf("the box's Secret = %+v, want the run's environment, owned by its pod", secret.ObjectMeta)
+	if slices.ContainsFunc(spec.Volumes, func(v corev1.Volume) bool { return v.Secret != nil }) {
+		t.Errorf("the pod's volumes = %+v, want none a Secret", spec.Volumes)
 	}
 
 	listed, err := f.boxes.RunBoxes(ctx)
@@ -249,16 +247,30 @@ func TestAKubernetesBoxIsAPodTheEngineDrivesOverExec(t *testing.T) {
 	if _, ok := f.cluster.Pod(box.ID()); ok {
 		t.Error("Close left the box's pod")
 	}
-	if _, ok := f.cluster.Secret(box.ID()); ok {
-		t.Error("Close left the box's Secret")
-	}
 	if _, err := f.boxes.Connect(ctx, box.ID()); !errors.Is(err, sandbox.ErrBoxGone) {
 		t.Errorf("Connect after Close = %v, want the box gone", err)
 	}
 }
 
+// A VARIABLE NO SHELL HANDS ON IS REFUSED BEFORE THE POD IS MADE, never found out by
+// the box's first command.
+//
+// Mutation: make the pod without asking.
+func TestAPodIsNotMadeForAVariableNoShellHandsOn(t *testing.T) {
+	t.Parallel()
+	f := newKube(t)
+	_, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-v",
+		Env: map[string]string{"A-B": "x"}})
+	if why, _ := sandbox.WhyOf(err); why != sandbox.WhyConfiguration {
+		t.Errorf("Create = %v (%s), want a configuration refusal", err, why)
+	}
+	if pods := f.cluster.Pods(); len(pods) != 0 {
+		t.Errorf("pods %v were made", pods)
+	}
+}
+
 // A BOX POD CARRIES NO FINALIZER: nothing has to read a box before it goes, so
-// a closed box's pod and its Secret go at once.
+// a closed box's pod goes at once.
 //
 // Mutation: set any finalizer on the pod, and this fails.
 func TestABoxPodCarriesNoFinalizerAndGoesAtOnce(t *testing.T) {
@@ -277,9 +289,6 @@ func TestABoxPodCarriesNoFinalizerAndGoesAtOnce(t *testing.T) {
 	}
 	if _, held := f.cluster.Pod(box.ID()); held {
 		t.Error("the closed box's pod is still held")
-	}
-	if _, held := f.cluster.Secret(box.ID()); held {
-		t.Error("the closed box's Secret is still held")
 	}
 }
 
@@ -315,9 +324,6 @@ func TestANewEngineFindsItsBoxesAgainAndAnEndedPodIsGone(t *testing.T) {
 	}
 	if _, held := f.cluster.Pod(box.ID()); held {
 		t.Error("the ended pod is still held, want it deleted when the engine saw it ended")
-	}
-	if _, held := f.cluster.Secret(box.ID()); held {
-		t.Error("the ended pod's Secret is still held, want it gone with its pod")
 	}
 	if err := again.Kill(ctx, box.ID()); err != nil {
 		t.Fatalf("Kill: %v", err)
@@ -407,7 +413,7 @@ func TestAPodThatCannotStartIsRefusedAndRemoved(t *testing.T) {
 		t.Run(reason, func(t *testing.T) {
 			t.Parallel()
 			f := newKube(t)
-			f.start = func(pod corev1.Pod, _ corev1.Secret) { f.cluster.SetPod(pod.Name, state) }
+			f.start = func(pod corev1.Pod) { f.cluster.SetPod(pod.Name, state) }
 			_, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, Check: "check-1"})
 			if why, _ := sandbox.WhyOf(err); why != sandbox.WhyConfiguration || !strings.Contains(err.Error(), reason) {
 				t.Fatalf("Create = %v (%s), want a configuration refusal naming %s", err, why, reason)
@@ -428,7 +434,7 @@ func TestAPodThatCannotStartIsRefusedAndRemoved(t *testing.T) {
 // A START THAT GOES WRONG HOLDS THE RUN OR REFUSES IT, AND LEAVES NO POD: a pod
 // not ready within the start budget or deleted while it starts (seen on the
 // watch, or on the read after a watch expired) is a provider that did not
-// answer, a Secret the API refuses is configuration, and a watch that expired
+// answer, and a watch that expired
 // reads the pod again and goes on from what it says.
 //
 // Mutation: class a pod deleted behind an expired watch as configuration,
@@ -442,19 +448,17 @@ func TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod(t *testing.T) {
 		said string
 	}{
 		"not ready within the budget": {func(f *kubeFixture) {
-			f.start = func(corev1.Pod, corev1.Secret) {}
+			f.start = func(corev1.Pod) {}
 		}, sandbox.WhyProviderUnavailable, "not ready within"},
 		"deleted while it starts": {func(f *kubeFixture) {
-			f.start = func(pod corev1.Pod, _ corev1.Secret) { f.cluster.Delete(pod.Name) }
+			f.start = func(pod corev1.Pod) { f.cluster.Delete(pod.Name) }
 		}, sandbox.WhyProviderUnavailable, "deleted before it was ready"},
 		"deleted behind an expired watch": {func(f *kubeFixture) {
-			f.start = func(pod corev1.Pod, _ corev1.Secret) {
+			f.start = func(pod corev1.Pod) {
 				f.cluster.ExpireWatches(1)
 				f.cluster.Delete(pod.Name)
 			}
 		}, sandbox.WhyProviderUnavailable, "deleted before it was ready"},
-		"its Secret refused": {func(f *kubeFixture) { f.cluster.RefuseSecrets() },
-			sandbox.WhyConfiguration, "refused to"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -474,7 +478,7 @@ func TestAStartThatGoesWrongIsHeldOrRefusedAndLeavesNoPod(t *testing.T) {
 	t.Run("ready behind an expired watch", func(t *testing.T) {
 		t.Parallel()
 		f := newKube(t)
-		f.start = func(pod corev1.Pod, _ corev1.Secret) {
+		f.start = func(pod corev1.Pod) {
 			f.cluster.Ready(pod.Name)
 			f.cluster.ExpireWatches(1)
 		}
@@ -625,7 +629,7 @@ func TestAKubernetesBoxsBrowserGoesThroughEnsureOverExec(t *testing.T) {
 	t.Run("on its node's network", func(t *testing.T) {
 		t.Parallel()
 		f := newKube(t)
-		f.start = func(pod corev1.Pod, _ corev1.Secret) {
+		f.start = func(pod corev1.Pod) {
 			f.cluster.SetPod(pod.Name, func(p *corev1.Pod) { p.Spec.HostNetwork = true })
 			f.cluster.Ready(pod.Name)
 		}

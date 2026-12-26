@@ -273,6 +273,21 @@ func TestASignedInPersonIsResolvedFromTheirCookie(t *testing.T) {
 	}
 }
 
+// A SESSION'S PRINCIPAL SAYS WHICH ROWS ADMITTED IT: their position and the log
+// it is on, since a position alone names no log. What it reads next through
+// another node is held to them. Mutation: drop AsOf from Sessions.principal, or
+// from the validation it is filled from.
+func TestASessionsPrincipalSaysWhichRowsAdmittedIt(t *testing.T) {
+	t.Parallel()
+	rig := newSignedIn(t)
+	rig.dir.identity.AppliedOn = time.Unix(1000, 0).UTC()
+	want := iam.RowsAt{Position: rig.dir.identity.Applied, Log: rig.dir.identity.AppliedOn}
+	got := rig.call(rig.guard(), http.MethodGet, "/agents", rig.withCookie)
+	if got.principal.AsOf != want || want.Position == 0 {
+		t.Errorf("the principal was admitted on %+v, want %+v", got.principal.AsOf, want)
+	}
+}
+
 // A SIGNED-IN PERSON'S WRITES NAME THE SESSION THEY CAME THROUGH.
 //
 // The design's actor table: a person at a browser is the AUTHOR of what they

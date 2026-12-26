@@ -59,6 +59,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/secrets"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/speech"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -326,6 +327,8 @@ Usage:
                               it is started (-now not to wait, -wait to follow it)
   crewlet fleet start <node>  Start the engine of a node that was stopped, or of one
                               that can't run it now, rather than at its next try
+  crewlet fleet settings <node>  What a node runs with, what gives each value, and
+                              whether something keeps its file from being changed
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good
@@ -445,20 +448,54 @@ type tierBSeed struct {
 	Managed bool
 }
 
-// loadForRun reads Tier A, and Tier B as the seed `run` will reconcile,
+// tierA is this node's own file, read once: what it is started with is what it is judged by, and
+// what the file is compared with later on.
+type tierA struct {
+	// file is nil where it can't be read, and boot where nothing can start with it.
+	file *settingsfile.File
+	boot *config.Bootstrap
+}
+
+// readTierA reads the node's own file as it is now.
+func (c configFlags) readTierA() (*settingsfile.File, error) {
+	file, err := settingsfile.Read(*c.bootstrap)
+	if err != nil {
+		return nil, nameTheNeighbour(*c.bootstrap, fmt.Errorf("bootstrap config %s: %w", *c.bootstrap, err))
+	}
+	return file, nil
+}
+
+// loadTierA is what that says.
+func (c configFlags) loadTierA() (tierA, error) {
+	file, err := c.readTierA()
+	if err != nil {
+		return tierA{}, err
+	}
+	return c.parseTierA(file)
+}
+
+// parseTierA is what file says. See [configFlags.load] for why it resolves environment-only.
+func (c configFlags) parseTierA(file *settingsfile.File) (tierA, error) {
+	boot, err := config.ParseBootstrap(file.Text(), config.EnvOnly())
+	if err != nil {
+		return tierA{file: file}, fmt.Errorf("bootstrap config %s: %w", *c.bootstrap, err)
+	}
+	return tierA{file: file, boot: boot}, nil
+}
+
+// loadForRun reads Tier A by readA, and Tier B as the seed `run` will reconcile,
 // reporting every problem it can rather than the first, as [configFlags.load]
 // does. stored is what this node's store holds of its company.
-func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPath string,
+func (c configFlags) loadForRun(ctx context.Context, readA func() (tierA, error), set *flag.FlagSet, importPath string,
 	stored storedReader,
-) (*config.Bootstrap, tierBSeed, error) {
-	// See [configFlags.load] for why Tier A resolves environment-only.
-	boot, bootErr := config.LoadBootstrap(*c.bootstrap, config.EnvOnly())
-	bootErr = nameTheNeighbour(*c.bootstrap, bootErr)
+) (tierA, tierBSeed, error) {
+	read, bootErr := readA()
+	boot := read.boot
 	// A keyring kept in Vault opens before anything reads the store with it.
 	// Tier A comes back beside the failure, so it reaches the log file.
 	if bootErr == nil {
 		if err := boot.Secrets.OpenFromVault(ctx); err != nil {
-			return boot, tierBSeed{}, err
+			return read, tierBSeed{}, err
 		}
 	}
 
@@ -501,9 +538,9 @@ func (c configFlags) loadForRun(ctx context.Context, set *flag.FlagSet, importPa
 	// file Tier A names, so a malformed company.yaml is recorded there. A nil
 	// Bootstrap beside an error means Tier A itself failed.
 	if bootErr != nil {
-		return nil, tierBSeed{}, errors.Join(bootErr, seedErr)
+		return read, tierBSeed{}, errors.Join(bootErr, seedErr)
 	}
-	return boot, seed, seedErr
+	return read, seed, seedErr
 }
 
 // resolveSeed decides which Tier B file this invocation carries and why,
@@ -990,7 +1027,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	detachLogFile := func() {}
 	defer func() { detachLogFile() }()
 	start := &engineStart{parent: parent}
-	defer func() { start.over(err, log) }()
+	defer func() { start.over(err, log); start.file.end() }()
 
 	// Named as it was typed, for what this prints of its flags.
 	command := engineparent.Command
@@ -1010,15 +1047,20 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		defer start.signals.end()
 		return checkStart(ctx, flags, log)
 	}
+	start.file = engineFile(context.Background(), flags.cfg, log)
+	start.comesBack(log)
 	stored := storeAt(*flags.cfg.bootstrap)
 
 	// A background context: the run's own, cancelled by a signal, is made
 	// below once the log file this load names is open. The load reads only
 	// this node's files, bounded by the store's busy timeout, and a keyring
 	// kept in Vault, each call bounded by its own timeout.
-	boot, seed, loadErr := flags.cfg.loadForRun(context.Background(), flags.set, *flags.importCompany, stored)
+	read, seed, loadErr := flags.cfg.loadForRun(context.Background(), start.file.tierA, flags.set,
+		*flags.importCompany, stored)
+	boot := read.boot
 	if boot == nil {
 		// Tier A itself failed: no document names a log file; stderr is the record.
+		start.file.say()
 		return loadErr
 	}
 	start.node = nodestart.Beside(boot.Store.Path)
@@ -1028,6 +1070,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	if detachLogFile, err = flags.logAsConfigured(boot); err != nil {
 		return err
 	}
+	start.file.say()
 	// The failure ending this function is recorded before the file closes:
 	// main prints the error after return, when the file is shut, so a boot
 	// failure nobody watched would never reach the durable record.
@@ -1092,6 +1135,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	ctx, signals := interruptContext(parent.Stopped())
 	defer signals.end()
 	start.signals = signals
+	start.file.endBy(signals.stopItself)
 
 	// Listeners bind before the first boot step that can take time (from
 	// [decideSeed] on), so a taken port fails at once, not after a long
@@ -1149,6 +1193,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		func(ctx context.Context, opts engine.Options) (*engine.Engine, error) {
 			opts.Metrics, opts.Mode, opts.NextStart = recorder, nodeMode, nextStart
 			opts.Process, opts.HasParent, opts.GoesDown = start.process, parent.Beside(), start.goesDown
+			opts.SettingsFile = flags.settingsFile(read.file)
 			// By the program that would make it, as whatever starts the node again would.
 			opts.CheckStart = func(ctx context.Context) error {
 				return engineparent.Check(ctx, installed, flags.startedAgain(true)...)
@@ -1200,6 +1245,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		return err
 	}
 	start.imported = true
+	start.comesBack(log)
 
 	// The posture reaches peers from here (the reconciler owns it and exists
 	// only after the engine); set before Start so the first heartbeat carries it.
@@ -1266,6 +1312,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		return err
 	}
 	start.started = true
+	go start.follow(ctx, e.AtWork(), log)
 
 	// Started only once serving: a mid-boot reconcile would apply an epoch to
 	// a node that has claimed nothing.
@@ -1294,7 +1341,9 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 	case <-ctx.Done():
 		// The second interrupt the drain line promises works: a signal handed
 		// both back before it cancelled ([interrupts]), and where the parent
-		// process was told, its next one ends the engine.
+		// process was told, its next one ends the engine. Or nobody asked, and
+		// the time was over that the node had to get to work.
+		fatal = start.file.lateness()
 	case <-e.DownAsked():
 		// To come back, or to stay down until somebody has it started, which its parent
 		// process knows already ([engineStart.goesDown]). No signal arrived, so the operator's
@@ -1407,8 +1456,8 @@ func drainLine(inFlight int, c drainCase, finish, probes, press string) []any {
 //     finish, and the drain gate refuses routes that would start new work.
 //  2. FINISH THE GIT REQUESTS ([api.App.DrainGit]), unless it is told not to wait:
 //     one a close cut starts over on a peer. Peers' upload RPCs are still served.
-//  3. WAIT FOR THE FLEET TO SPARE IT ([engine.Engine.AwaitSpared]), last of what is
-//     waited for: what was judged still holds as it goes.
+//  3. WAIT FOR THE FLEET TO SPARE IT ([engine.Engine.AwaitSpared]), the last wait, so that
+//     what was judged still holds. What follows has a limit ([engine.Engine.Closing]).
 //  4. CLOSE THE LISTENER, not before: that fails liveness during a healthy drain.
 //  5. STOP THE CHAT HUB before the engine, whose appliers would announce into it.
 //  6. TEAR THE ENGINE DOWN: probes and git requests read the stores it closes.
@@ -1422,6 +1471,7 @@ func shutdown(ctx context.Context, e drainingEngine, surface listeners,
 	surface.finishGit(wait)
 	waited()
 	e.AwaitSpared(ctx)
+	e.Closing(ctx)
 	surface.stop(ctx, log)
 	chatLive.Stop(ctx)
 	e.Stop(ctx)
@@ -1432,6 +1482,7 @@ type drainingEngine interface {
 	Drain(ctx context.Context)
 	UntilHurried(ctx context.Context) (context.Context, context.CancelFunc)
 	AwaitSpared(ctx context.Context)
+	Closing(ctx context.Context)
 	Stop(ctx context.Context)
 }
 

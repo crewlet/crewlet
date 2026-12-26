@@ -71,6 +71,10 @@ type Launched struct {
 	// nothing, whose notes are the turn's still.
 	LaunchID string
 
+	// Fence is the seat's lease the job was launched under
+	// ([sandbox.LaunchResult.Fence]).
+	Fence sandbox.Fence
+
 	// BridgeFrom is the last call the run's record held when the job's
 	// session over the bridge opened — the round's calls before it, which
 	// the job numbers its own after — recorded on the parked state
@@ -606,6 +610,11 @@ type SessionBasis struct {
 	WentOn     bool
 	CapturedAt time.Time
 
+	// OwnCalls is the tools of the harness's own whose calls were under way as
+	// the capture ends (sandbox.SessionCapture.OwnCalls), told where it was cut
+	// off ([prompts.CutOffIn]).
+	OwnCalls []string
+
 	// Home is where the session was last worked: absolute paths in its
 	// transcript are under it.
 	Home string
@@ -1049,7 +1058,7 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	}
 	r.steerBriefed(ctx, round, launched.LaunchID, fresh)
 
-	r.recordAgentSuspension(round, surface, history, began, time.Since(began), handed, launched.BridgeFrom,
+	r.recordAgentSuspension(round, surface, history, began, time.Since(began), handed, launched,
 		decided.skills(), beside.through)
 	return turn.Work{Calls: calls(surface), Suspended: true}, describe(surface), nil
 }
@@ -1430,7 +1439,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 		launchedAt = began
 	}
 	r.recordAgentSuspension(state.Round, surface, history, launchedAt,
-		time.Duration(state.LaunchMS)*time.Millisecond+time.Since(began), handed, launched.BridgeFrom,
+		time.Duration(state.LaunchMS)*time.Millisecond+time.Since(began), handed, launched,
 		decided.skills(), beside.through)
 	// THE ROUND'S CALLS SO FAR, the run's before it asked or was cut off:
 	// they happened and stay on the round's record, as an EARLIER ATTEMPT's
@@ -1445,7 +1454,7 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 // skills the launch armed the run's guard with as it decided
 // ([launchDecided.skills]).
 func (r *Runner) recordAgentSuspension(round int, surface *tools.Surface, history []ledger.Iteration,
-	began time.Time, launched time.Duration, handed HandedSkills, bridgeFrom int, armed []string,
+	began time.Time, took time.Duration, handed HandedSkills, job Launched, armed []string,
 	endedThrough int64,
 ) {
 	state := execstate.State{
@@ -1462,7 +1471,7 @@ func (r *Runner) recordAgentSuspension(round int, surface *tools.Surface, histor
 		// job's copy in its box continued after its harness was cut off, or
 		// a capture of it saved before the load.
 		LoadedSkills: armed,
-		BridgeFrom:   bridgeFrom,
+		BridgeFrom:   job.BridgeFrom,
 		// THE NAMES ITS HARNESS WAS HANDED ITS SKILLS UNDER, which every
 		// later opening of its bridge reads a reported load by, and every
 		// rebuild of its guard names a refusal by (handedskills.go).
@@ -1471,7 +1480,7 @@ func (r *Runner) recordAgentSuspension(round int, surface *tools.Surface, histor
 		// THE LAUNCH'S HALF OF THE PHASE, and where it began, for the
 		// record the collection publishes. See [execstate.State.LaunchMS]
 		// and [execstate.State.LaunchedAt].
-		LaunchMS:   int(launched / time.Millisecond),
+		LaunchMS:   int(took / time.Millisecond),
 		LaunchedAt: began.UTC(),
 		// AND THE SEAT'S ENDED TURNS ITS BRIEF TOLD, for the next brief to
 		// begin after. See [execstate.State.EndedThrough].
@@ -1491,7 +1500,7 @@ func (r *Runner) recordAgentSuspension(round int, surface *tools.Surface, histor
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.suspension = &Suspension{State: state}
+	r.suspension = &Suspension{State: state, LaunchID: job.LaunchID, Fence: job.Fence}
 }
 
 // ReopenAgentRun rebuilds the tool surface an executor run's box is still

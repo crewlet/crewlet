@@ -1109,6 +1109,8 @@ func (b *askedBox) ID() string { return "asked" }
 
 func (b *askedBox) Home() string { return b.home }
 
+func (b *askedBox) WriteFile(context.Context, string, []byte) error { return nil }
+
 func (b *askedBox) ReadFile(context.Context, string) ([]byte, error) {
 	return []byte("a-session 0\n"), nil
 }
@@ -1152,9 +1154,11 @@ func TestNoHermesCommandRunsInTheHomeALinkLeadsTo(t *testing.T) {
 			t.Fatal(err)
 		}
 		release := asked(func() error { _, _, err := releaseIn(t.Context(), box, Hermes{}, Hermes{}); return err })
+		names := asked(func() error { _, err := (Hermes{}).providerIDs(t.Context(), box, []string{"x"}); return err })
 		writeHostProgram(t, bin+"/hermes", []byte("#!/bin/sh\nprintf '%s\\n' \"$HERMES_HOME\" >> "+shellword.Quote(log)+"\nexit 1\n"), 0o700)
 		for _, command := range []struct{ name, script string }{
 			{"the release, before any run", release},
+			{"whose a name is, before any run", names},
 			{"a run", hermesScript(sandbox.RunRequest{}, Session{ID: "a-session"}, paths, hermesRunTimes())},
 			{"a save", hermesOnDemand(paths, "a-session", paths.SessionStaging(), paths.SessionCapture())},
 			{"the record", asked(func() error { _, err := hermesRecordDump(t.Context(), box, "a-session"); return err })},

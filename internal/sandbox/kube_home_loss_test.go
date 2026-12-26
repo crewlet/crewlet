@@ -466,7 +466,7 @@ func TestAKeepRecordsItsHomeOnceItLandedAndOverNoTake(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CreateProvisioned: %v", err)
 		}
-		if _, err := homes.KeepBox(t.Context(), box.ID(), nil); err != nil {
+		if _, err := homes.KeepBox(t.Context(), box.ID(), nil, nil); err != nil {
 			t.Fatalf("KeepBox: %v", err)
 		}
 		onClaims(f, "update", func(k8stesting.Action) (bool, error) { return true, errors.New("etcd is full") })
@@ -578,7 +578,7 @@ func TestATakenHomeIsRecordedTakenHoweverItsTakeEnds(t *testing.T) {
 				t.Fatalf("TakeBox: %v", err)
 			}
 			r.uses.down.Store(false)
-			facts, err := r.homes.KeepBox(t.Context(), box.ID(), nil)
+			facts, err := r.homes.KeepBox(t.Context(), box.ID(), nil, nil)
 			if err != nil {
 				t.Fatalf("KeepBox: %v", err)
 			}

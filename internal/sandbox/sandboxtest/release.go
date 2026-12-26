@@ -71,7 +71,7 @@ func testAReleaseOfAnotherLaunchIsRefused(t *testing.T, s sandbox.PendingStore) 
 	}
 	// Nor once the new job is claimed in its turn: the status is the same,
 	// and only the launch tells the two claims apart.
-	if suspended, err := s.MarkSuspended(t.Context(), "t1", suspension()); err != nil || !suspended {
+	if suspended, err := s.MarkSuspended(t.Context(), "t1", suspension(t, s, "t1")); err != nil || !suspended {
 		t.Fatalf("mark suspended: suspended=%v err=%v", suspended, err)
 	}
 	next := mustClaim(t, s, "t1")
@@ -627,7 +627,7 @@ func testOnlyALaunchClearsAChargeRecord(t *testing.T, s sandbox.PendingStore) {
 		name  string
 		write func() error
 	}{
-		{"pause the box", func() error { return s.MarkBoxPaused(ctx, "t1", base) }},
+		{"pause the box", func() error { return s.MarkBoxPaused(ctx, "t1", launch, base) }},
 		{"take ownership", func() error {
 			_, err := s.ClaimOwnership(ctx, "t1", "node-b:2", 3)
 			return err
@@ -681,12 +681,12 @@ func testOnlyALaunchClearsAChargeRecord(t *testing.T, s sandbox.PendingStore) {
 func testReleasingABoxClearsBothHalves(t *testing.T, s sandbox.PendingStore) {
 	// A paused_at pointing at no box is a paused box the reaper looks for
 	// every tick and never finds — a warning per tick, for ever.
-	mustLaunched(t, s, run("t1"))
+	launch := mustLaunched(t, s, run("t1"))
 	if err := s.AttachSandbox(t.Context(), "t1",
 		sandbox.BoxRef{SandboxID: "box-1", CommandID: "c-1"}, sandbox.Fence{}); err != nil {
 		t.Fatalf("attach: %v", err)
 	}
-	if err := s.MarkBoxPaused(t.Context(), "t1", base); err != nil {
+	if err := s.MarkBoxPaused(t.Context(), "t1", launch, base); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
 	if got := mustGet(t, s, "t1"); !got.Paused() || !got.HasBox() {

@@ -1747,7 +1747,7 @@ func TestEveryWayARunStopsReportsIt(t *testing.T) {
 		}, []string{"swe/t1"}},
 		{"a suspension the engine could not record", func(t *testing.T, rig *coordRig) {
 			rig.launching("t1")
-			if err := rig.coordinator.FailRun(t.Context(), "t1",
+			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
 				types.ExecutorFailureSuspensionUnrecorded,
 				"the suspended conversation could not be written"); err != nil {
 				t.Fatalf("FailRun: %v", err)
@@ -2202,8 +2202,9 @@ func TestASettleLeavesTheNextJobItsOwnTail(t *testing.T) {
 		if _, err := rig.launchVia(ctx, rig.manager, req); err != nil {
 			t.Errorf("relaunch: %v", err)
 		}
-		if suspended, err := rig.pending.MarkSuspended(ctx, r.TurnID, Suspension{State: json.RawMessage(
-			`{"version":4,"iteration":1}`)}); err != nil || !suspended {
+		if suspended, err := rig.pending.MarkSuspended(ctx, r.TurnID, Suspension{Launch: heldJob(ctx, t, rig.pending, r.TurnID),
+			State: json.RawMessage(
+				`{"version":4,"iteration":1}`)}); err != nil || !suspended {
 			t.Errorf("the relaunch's suspension: suspended=%v err=%v", suspended, err)
 		}
 		// ASKED UNDER THE RESUME'S OWN CONTEXT, as the relaunched job's
@@ -2932,7 +2933,9 @@ type onlyTheClaim struct{ PendingStore }
 
 var errUnanswered = errors.New("the coordination store did not answer")
 
-func (onlyTheClaim) MarkBoxPaused(context.Context, string, time.Time) error { return errUnanswered }
+func (onlyTheClaim) MarkBoxPaused(context.Context, string, string, time.Time) error {
+	return errUnanswered
+}
 func (onlyTheClaim) MarkAwaiting(context.Context, string, Clarification) error {
 	return errUnanswered
 }
@@ -4462,7 +4465,7 @@ func TestFailingARunThatCouldNotSuspendReclaimsItsBox(t *testing.T) {
 	run := rig.launching("t1")
 	rig.coordinator.countRun("swe", StatusRunning)
 
-	if err := rig.coordinator.FailRun(t.Context(), "t1",
+	if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
 		types.ExecutorFailureSuspensionUnrecorded, "the conversation could not be written"); err != nil {
 		t.Fatalf("FailRun: %v", err)
 	}
@@ -4489,7 +4492,7 @@ func TestFailingARunWhoseSuspensionLandedLeavesItAlone(t *testing.T) {
 	rig := newCoordRig(t)
 	run := rig.launch("t1")
 
-	if err := rig.coordinator.FailRun(t.Context(), "t1",
+	if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
 		types.ExecutorFailureSuspensionUnrecorded, "the write timed out"); err != nil {
 		t.Fatalf("FailRun: %v", err)
 	}
@@ -4509,7 +4512,7 @@ func TestFailingARunWhoseSuspensionLandedLeavesItAlone(t *testing.T) {
 func TestFailingARunThatIsAlreadyGoneDoesNothing(t *testing.T) {
 	t.Parallel()
 	rig := newCoordRig(t)
-	if err := rig.coordinator.FailRun(t.Context(), "never-launched",
+	if err := rig.coordinator.FailRun(t.Context(), "swe", "never-launched", "the job before",
 		types.ExecutorFailureSuspensionUnrecorded, "gone"); err != nil {
 		t.Fatalf("FailRun of a missing run: %v", err)
 	}
@@ -4536,7 +4539,7 @@ func TestRetiringASeatEndsEveryRunItHeld(t *testing.T) {
 	if err := rig.pending.MarkAwaiting(t.Context(), "parked", Clarification{AskedAt: rig.now}); err != nil {
 		t.Fatalf("MarkAwaiting: %v", err)
 	}
-	if err := rig.pending.MarkBoxPaused(t.Context(), "parked", rig.now); err != nil {
+	if err := rig.pending.MarkBoxPaused(t.Context(), "parked", parked.LaunchID, rig.now); err != nil {
 		t.Fatalf("MarkBoxPaused: %v", err)
 	}
 	claimed := rig.launch("claimed")

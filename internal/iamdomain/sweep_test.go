@@ -468,7 +468,7 @@ func TestASweepCollectsWhatWasSpent(t *testing.T) {
 			Method: iamdomain.MethodToken, Verifier: "h4",
 			ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(30 * 24 * time.Hour))},
 		{V: iamdomain.DocumentVersion, ID: "password",
-			Method: iamdomain.MethodPassword, Verifier: "argon"},
+			Method: iamdomain.MethodPassword, Verifier: sealedDigest(who, "password", "argon")},
 		// A RESET LINK IS COLLECTED LIKE ANY OTHER CREDENTIAL: one past its
 		// day goes, one still good stays.
 		{V: iamdomain.DocumentVersion, ID: "reset-expired-long-ago",

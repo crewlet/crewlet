@@ -55,6 +55,15 @@ func TestASessionHeldByNameLandsOnTheRowACookieWould(t *testing.T) {
 		{"the session row is gone", func(i *session.Identity, _ *error) {
 			i.Session = session.LineageRow{}
 		}, session.RowGone},
+		{"a copy out of service lacks the person", func(i *session.Identity, _ *error) {
+			i.Person, i.Unproven = session.PersonRow{}, true
+		}, session.RowStalled},
+		{"a copy out of service lacks the session", func(i *session.Identity, _ *error) {
+			i.Session, i.Unproven = session.LineageRow{}, true
+		}, session.RowStalled},
+		{"a copy out of service holds both", func(i *session.Identity, _ *error) {
+			i.Unproven = true
+		}, session.RowValid},
 		{"the copy is past the stall grace", func(i *session.Identity, _ *error) {
 			i.Lag = 2 * statelog.StallGrace
 		}, session.RowStalled},

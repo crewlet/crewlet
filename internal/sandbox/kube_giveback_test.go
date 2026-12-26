@@ -37,16 +37,24 @@ func whileBroken(f *kubeFixture, verb, resource string, answer error) (repair fu
 	return func() { repaired.Store(true) }
 }
 
-// whileStarting runs do as each pod starts, until the function it returns is
-// called.
+// whileStarting leaves each pod not ready and runs do once its start waits for it, its
+// claim its own by then, until the function it returns is called.
 func whileStarting(f *kubeFixture, do func()) (repair func()) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.start = func(corev1.Pod, corev1.Secret) { do() }
-	return func() {
+	starts := func(start func(corev1.Pod)) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		f.start = nil
+		f.start = start
+	}
+	starts(func(corev1.Pod) {})
+	var repaired atomic.Bool
+	onceWatchedAgain(f, func(string) {
+		if !repaired.Load() {
+			do()
+		}
+	})
+	return func() {
+		repaired.Store(true)
+		starts(nil)
 	}
 }
 
@@ -129,9 +137,9 @@ func TestALaunchThatEndsInItsTakeGivesTheHomeBack(t *testing.T) {
 			_ *sandbox.KubeHomes, _ sandbox.KeptBox, _ func()) func() {
 			return whileBroken(f, "create", "pods", busy)
 		}},
-		"no Secret made, the claim its pod's": {why: sandbox.WhyConfiguration, ends: func(_ *testing.T, f *kubeFixture,
+		"no right to list pods, the claim its pod's": {why: sandbox.WhyConfiguration, ends: func(_ *testing.T, f *kubeFixture,
 			_ *sandbox.KubeHomes, _ sandbox.KeptBox, _ func()) func() {
-			return whileBroken(f, "create", "secrets", forbidden)
+			return whileBroken(f, "list", "pods", forbidden)
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -436,13 +444,13 @@ func TestAHomeThatCannotBeGivenBackIsNotDeleted(t *testing.T) {
 	keepOneFor(t, f, homes, "swe")
 	refused := apierrors.NewForbidden(corev1.Resource("persistentvolumeclaims"), "", errors.New("refused"))
 	var once sync.Once
-	var broken atomic.Bool // FROM THE SECRET ON, the claim its pod's by then
+	var broken atomic.Bool // FROM THE LISTING ON, the claim its pod's by then
 	core := f.cluster.API().Core.(*fake.Clientset)
 	core.PrependReactor("update", "persistentvolumeclaims", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return broken.Load(), nil, refused
 	})
-	repair := whileBroken(f, "create", "secrets", refused)
-	core.PrependReactor("create", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+	repair := whileBroken(f, "list", "pods", refused)
+	core.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
 		once.Do(func() { broken.Store(true) })
 		return false, nil, nil
 	})

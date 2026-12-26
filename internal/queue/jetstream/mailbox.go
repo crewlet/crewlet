@@ -40,10 +40,10 @@ type mail interface {
 // mailbox is one consumer an attachment reads: a standing pull its queue lends
 // it ([standingMailbox]), or a script in this package's tests.
 type mailbox interface {
-	// take is one fetch of up to n deliveries, waiting up to wait; a wait of
-	// zero reads what the consumer holds now, ended by the broker's answer
-	// ([puller.ask]).
-	take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error)
+	// take is one fetch of up to n deliveries and maxBytes of them, zero for no
+	// byte bound, waiting up to wait; a wait of zero reads what the consumer holds
+	// now, ended by the broker's answer ([puller.ask]).
+	take(ctx context.Context, n, maxBytes int, wait time.Duration) ([]mail, pullEnd, error)
 	// asked is how many requests the reader has sent; emptiedAfter reports
 	// whether the broker answered one sent after the asked-th with nothing
 	// left to deliver, on time or late ([puller.emptiedAfter]).
@@ -170,10 +170,10 @@ func (b standingMailbox) mails(msgs []*record) []mail {
 	return out
 }
 
-func (b standingMailbox) take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error) {
+func (b standingMailbox) take(ctx context.Context, n, maxBytes int, wait time.Duration) ([]mail, pullEnd, error) {
 	b.q.awaitReturned(ctx, b.p.key)
-	msgs, answered, err := b.p.ask(ctx, n, wait, b.q.unansweredRead())
-	return b.mails(msgs), answered, err
+	msgs, end, err := b.p.ask(ctx, n, maxBytes, wait, b.q.unansweredRead())
+	return b.mails(msgs), end, err
 }
 
 func (b standingMailbox) asked() uint64                  { return b.p.asked() }

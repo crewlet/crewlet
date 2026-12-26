@@ -721,6 +721,10 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	// says so as a condition a node past the re-anchor clears, never a
 	// fault, writing nothing. Mutation: drop the mapping in Readmissible and
 	// this fails.
+	//
+	// NO HEARTBEAT OF THIS NODE'S JUDGES THAT ROW: it counts an evicted node whose
+	// row has moved on since, and would stop applying the log until it rejoined.
+	holdHeartbeat(t, s)
 	reportIn(at.Generation+1, 1)
 	before := end()
 	_, behindErr := gate.Readmit(t.Context(), readmit)

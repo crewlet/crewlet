@@ -164,7 +164,7 @@ func copilotAskEnv(ctx context.Context, req sandbox.RunRequest, paths Paths) (st
 		return "", err
 	}
 	return fmt.Sprintf("PATH=%s:\"$PATH\"; export PATH\n%s\n", shellword.Quote(paths.BinDir()),
-		switches+boxExports(req.Env)) + copilotRunEnv(req), nil
+		switches+boxExports(req.Env, req.Held)) + copilotRunEnv(req), nil
 }
 
 // copilotAskPrologue is the shell every ask of the guard's starts with, in the

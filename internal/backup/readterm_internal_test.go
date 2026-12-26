@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -68,30 +69,33 @@ func TestAReadPastTheCopyIsGivenAWritesTermToBegin(t *testing.T) {
 }
 
 // A READ PAST THE COPY WHOSE CONSUMER WAS LOST WITH A MEMBER ASKS FOR ANOTHER, by
-// another name, inside a write's term, and has the one it read through removed.
-// The broker here has no peers and is asked as one with peers is.
+// another name, inside a write's term, each saying whose it is, and gives both up:
+// the lost one its member makes once it is back, for nobody. The broker here has no
+// peers and is asked as one with peers is.
 //
 // Mutation: ask as a metadata write is asked, and the read fails at its deadline;
-// name the consumer once, and the second ask is for the first over; drop nothing,
-// and the consumer is still the stream's.
+// name the consumer once, and the second ask is for the first over; give up only the
+// one it read through, or the lost one by the name asked for alone, and the lost one
+// is not.
 func TestAReadPastTheCopyWhoseConsumerWasLostAsksForAnother(t *testing.T) {
 	t.Parallel()
 	srv, nc := domainlessBroker(t)
 	js := SetupClient(t, nc)
 	const name = "CREWLET_READLOST"
-	stream, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{"readlost.>"}})
-	if err != nil {
+	if _, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{"readlost.>"}}); err != nil {
 		t.Fatalf("create stream: %v", err)
 	}
 	if _, err := js.Publish(t.Context(), "readlost.record", []byte("r")); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	creates := jsapitest.Hold(t, srv, jsapitest.ConsumerCreate(name))
+	removals := jsapitest.Hold(t, srv, jsapitest.ConsumerDelete(name))
+	api := jsapi.Account().For("backup.node", "backup-process")
 	ctx, cancel := context.WithTimeout(t.Context(), jsprovision.AskTerm(true)-jsprovision.ReadTerm)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		read, err := readRange(ctx, js, jsapi.Account(), jsprovision.Clustered(true).Timing(), name, 0, 1,
+		read, err := readRange(ctx, js, api, jsprovision.Clustered(true).Timing(), name, 0, 1,
 			func(uint64, []byte) error { return nil })
 		if err == nil && read != 1 {
 			err = fmt.Errorf("read %d records of 1", read)
@@ -109,27 +113,17 @@ func TestAReadPastTheCopyWhoseConsumerWasLostAsksForAnother(t *testing.T) {
 	if lost.Subject() == again.Subject() {
 		t.Errorf("the second create asks for the first one's consumer over, on %s", again.Subject())
 	}
+	if whose := api.OwnConsumer("backup", ""); !strings.HasPrefix(lost.Consumer(), whose) {
+		t.Errorf("the read asked for the consumer %q, want one of its own under %q", lost.Consumer(), whose)
+	}
 	if err := again.Pass(); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("the read given its second consumer: %v", err)
 	}
-	// ASKED UNTIL IT IS GONE, since the read waited for no answer; one never
-	// removed stays for minutes.
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		info, err := stream.Info(t.Context())
-		if err != nil {
-			t.Fatalf("read the stream: %v", err)
-		}
-		if info.State.Consumers == 0 {
-			return
-		}
-		if time.Until(deadline) <= 0 { //fixedwait:measure a poll's own deadline
-			t.Fatal("the read left its consumer on the stream")
-		}
-		time.Sleep(5 * time.Millisecond) //fixedwait:liveness
+	if err := removals.GivenUp(ctx, lost, again); err != nil {
+		t.Errorf("the read is over: %v", err)
 	}
 }
 

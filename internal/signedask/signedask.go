@@ -42,7 +42,8 @@
 //     (internal/sandbox, `sandbox.box_read`): the host reads a box no other
 //     node can reach and pauses it, as the collection it is part of does —
 //     so unsigned, anybody on the broker could have a run's box read back
-//     and paused;
+//     and paused; and the check that the host still has it in hand
+//     (`sandbox.box_read_held`), whose forged no would have an asker give up;
 //   - an ASK TO SEAL A KEPT BOX asked of the node keeping it (internal/sandbox,
 //     `sandbox.box_archive`): the keeper seals the box to the object store and
 //     deletes it from its disk, so unsigned, anybody on the broker could have

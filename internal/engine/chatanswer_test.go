@@ -264,7 +264,8 @@ func (rig *chatAnswerRig) park(t *testing.T, wake *events.Event) {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
 	if _, err := rig.store.MarkSuspended(ctx, "t1",
-		sandbox.Suspension{State: json.RawMessage(`{"messages":[]}`)}); err != nil {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, rig.store, "t1"),
+			State: json.RawMessage(`{"messages":[]}`)}); err != nil {
 		t.Fatalf("MarkSuspended: %v", err)
 	}
 	sandboxtest.Ask(t, rig.store, "t1",

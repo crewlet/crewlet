@@ -2,6 +2,7 @@ package jetstream
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -18,12 +19,21 @@ import (
 // schedule of its own. A PERSON'S MESSAGE KEEPS ITS OWN, somebody is waiting on
 // it, until that has grown to the partition's.
 
-// gatherReturns is how long a drain whose first message is a redelivery goes on
-// collecting: returned for one instant, messages still reach the broker, and its
-// timer hands them out, some milliseconds apart, and one taken alone would fail
-// as a turn of its own. Far above that spread, far below the second any failure
-// has waited.
+// gatherReturns is how long a drain whose first message is a redelivery this node knows
+// nothing of goes on collecting, on a seat's next holder or after a node died: messages
+// returned for one instant are handed out some milliseconds apart, and a dead node's as
+// far apart as it was handed them. ONLY AS FAR AS THEY COME WITHIN IT are they one turn:
+// a broker slower than that makes two of them, one turn more and nothing lost. A longer
+// wait would be every such redelivery's. What this node handed back itself it waits for
+// by name instead ([attachment.gather]).
 const gatherReturns = 50 * time.Millisecond
+
+// sharedWait names one wait a partition key's failed messages were sent back on, by the
+// instant it ends too: a key's next wait is another. Zero is none.
+type sharedWait struct {
+	key string
+	due time.Time
+}
 
 // keyWait is the wait a partition key's failed messages share.
 type keyWait struct {
@@ -100,6 +110,112 @@ func (a *attachment) waitOf(key string, n uint64, draw func(uint64) time.Duratio
 	w := keyWait{failures: n, delay: draw(n)}
 	a.waits[key] = w
 	return w
+}
+
+// gather reads on while g, what a drain has in hand, holds a message of a failed
+// batch this node handed back and another of the same wait has not come yet: the broker
+// may hand them out further apart than any fixed wait, 64 ms past due on two busy cores
+// (#3577). UNTIL [returnLate] PAST THE WAIT'S END, whenever the drain began and whatever
+// comes meanwhile, so one that can't come, purged or its hand-back lost
+// ([attachment.repeatLost]), costs its batch that once. One retired is never waited for:
+// only what goes back to the broker is remembered, and only on a seat's inbox and lane,
+// whose one reader this is ([attachment.awaitLocked]).
+//
+// EACH READ STANDS FOR gatherReturns AT MOST, then the gate is read again: ended early it
+// would stay at the broker and take mail for nobody.
+func (a *attachment) gather(ctx context.Context, g *drained) error {
+	if a.lane == nil {
+		return nil
+	}
+	boxes := []mailbox{a.cons, a.lane}
+	shut := func() bool { return ctx.Err() != nil || a.blocked() }
+	// ONE MESSAGE A READ, though the drain is full by its bytes: a batch's room is kept
+	// ([queue.Filling.Returns]), and what else comes is put off, until that is a drain's
+	// worth too ([drained.overrun]).
+	missing := func(box mailbox) (n, late int, left time.Duration) {
+		if len(g.batch) >= g.maxBatch || g.overrun() {
+			return 0, 0, 0
+		}
+		return a.missing(g.batch, box.consumer(), time.Now())
+	}
+	for reading := true; reading; {
+		reading = false
+		for _, box := range boxes {
+			if shut() {
+				return nil
+			}
+			n, _, left := missing(box)
+			if n <= 0 {
+				continue
+			}
+			reading = true
+			wait := min(left, gatherReturns)
+			//nolint:contextcheck // a fetch runs on the attachment's fetch scope, never the loop's: see [attachment.fetching]
+			if _, err := a.readFrom(box, 1, 0, wait, g.collect); err != nil {
+				_ = sleep(ctx, wait) // ended early or not, the gate is read next
+			}
+		}
+	}
+	// AND WHAT IS THERE BY NOW, where one is still missing: a process that stalled in a
+	// read wakes past the bound with the message long out. Until the broker has no more,
+	// not for the number missing, which newer mail ahead of it would use up.
+	for _, box := range boxes {
+		for came := true; came; {
+			if shut() {
+				return nil
+			}
+			if _, late, _ := missing(box); late == 0 {
+				break
+			}
+			came = false
+			if _, err := a.readNow(readLate, box, 1, 0, func(msg mail) {
+				came = true
+				g.collect(msg)
+			}); errors.Is(err, errUnanswered) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// owed is what the messages handed back with one of batch, or with d, and not come yet
+// encode to: the room a drain keeps for them ([queue.Filling.Takes]). NOT D'S OWN where d
+// was put off already: a batch too large for what a drain's first mail leaves would be
+// put off for ever.
+func (a *attachment) owed(batch []delivery, d delivery) int {
+	a.spacedMu.Lock()
+	defer a.spacedMu.Unlock()
+	total := 0
+	for _, r := range a.returned {
+		if r.wait == (sharedWait{}) {
+			continue
+		}
+		if !d.readmitted && r.wait == d.wait ||
+			slices.ContainsFunc(batch, func(held delivery) bool { return held.wait == r.wait }) {
+			total += len(r.msg.Data())
+		}
+	}
+	return total
+}
+
+// missing is how many messages handed back on a wait one of batch was on have not come
+// from consumer again: n that are still waited for, left at the longest, and late past it.
+func (a *attachment) missing(batch []delivery, consumer string, now time.Time) (n, late int, left time.Duration) {
+	a.spacedMu.Lock()
+	defer a.spacedMu.Unlock()
+	for _, r := range a.returned {
+		if r.wait == (sharedWait{}) || r.consumer != consumer ||
+			!slices.ContainsFunc(batch, func(d delivery) bool { return d.wait == r.wait }) {
+			continue
+		}
+		if until := r.wait.due.Add(returnLate).Sub(now); until > 0 {
+			n, left = n+1, max(left, until)
+		} else {
+			late++
+		}
+	}
+	return n, late, left
 }
 
 // delayOf is how long r waits from now, as it is sent; under spacedMu. A wait

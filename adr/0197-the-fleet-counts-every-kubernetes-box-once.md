@@ -102,8 +102,8 @@ only while counts failed is not counted. A pod removed by another party
 between two passes loses at most the time since the last pass. Only the node
 that made a box pod deletes it once it ends, so **the meter deletes an ended
 pod no node removed**: ten minutes after it ended, by its UID, once its
-figures are filed, with its Secret. A node that left, or one whose name
-changed, then holds none of the meter's room.
+figures are filed. A node that left, or one whose name changed, then holds none
+of the meter's room.
 **The meter also ends a running box whose node left the fleet.** Each pass
 asks the fleet's roster about every node of its own fleet that owns a box pod
 not yet ended (the pod's `crewlet.ai/box-owner` annotation, `<fleet>/<node>`),

@@ -233,7 +233,7 @@
 // by its launch or the seat's next holder ([Coordinator.reviveRound]). One whose job
 // was opened may have run: the run ends, saying what was lost ([launchOpening.lost]).
 // AN OLDER PEER gives a reserved claim back too, or ends it as a tail; it keeps
-// [LaunchRecord.TookAnswer] unread, and a prepared box it leaves named may read lost.
+// [LaunchRecord.TookAnswer] unread.
 //
 // # The seat is held from the row, not from the announcement
 //
@@ -253,7 +253,8 @@
 // # Collecting a box
 //
 // A collection PAUSES the box, for a relaunch, a park or a retry to reuse. A job
-// its turn's cap ended is ended first, its bridge session closed before.
+// its turn's cap ended is ended first, its bridge session closed before. What is
+// read is kept ([Coordinator.jobResult]), never lost.
 //
 // # A node's collections
 //

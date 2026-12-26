@@ -751,6 +751,7 @@ func TestABackChannelLogoutOfASubjectSparesASignInSince(t *testing.T) {
 	if rec := r.push(t, issuerSource, auth.PathAuthOIDCLogout, r.logoutFor(t, dana, "", nil)); rec.Code != http.StatusOK {
 		t.Fatalf("answered %d (%s), want 200", rec.Code, rec.Body)
 	}
+	r.advance(sinceNotice)
 	if screen, _ := landedOn(t, r.signIn(t, dana)); screen != "/dashboard#/" {
 		t.Fatalf("the sign-in since landed on %q", screen)
 	}

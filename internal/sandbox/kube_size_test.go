@@ -226,7 +226,7 @@ func TestALearnedSizeTheClusterDoesNotGrantIsAskedForAtTheDefault(t *testing.T) 
 	for name, arm := range map[string]func(t *testing.T, f *kubeFixture){
 		"a quota with no room for it": func(_ *testing.T, f *kubeFixture) { f.cluster.SetRequestsMemoryMiB(2048) },
 		"no node that takes it": func(_ *testing.T, f *kubeFixture) {
-			f.start = func(pod corev1.Pod, _ corev1.Secret) {
+			f.start = func(pod corev1.Pod) {
 				if mebis(*pod.Spec.Containers[0].Resources.Requests.Memory()) == "1024Mi" {
 					f.cluster.Ready(pod.Name)
 					return

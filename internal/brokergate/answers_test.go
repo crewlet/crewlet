@@ -32,7 +32,9 @@ type answerDecl struct {
 // never acquires its kind. A NEW REGISTRATION IS DECLARED HERE, payload or
 // small; there is no list of registrations the sweep passes over.
 var answerDecls = map[string]answerDecl{
-	"internal/engine|topics.SandboxBoxRead":            {kind: "AnswerBoxRead", in: "internal/sandbox/executor"},
+	"internal/engine|boxReadSubject(e.id)": {kind: "AnswerBoxRead", in: "internal/sandbox/executor"},
+	"internal/engine|boxReadHeldSubject(e.id)": {small: "whether a box read is in hand (boxReadHeldReply): two " +
+		"ids and a yes or a no, under 1 KiB"},
 	"internal/eventfan|Subject":                        {kind: "AnswerHistory", in: "internal/eventfan"},
 	"internal/assistant/live|s.subject":                {kind: "AnswerReplay", in: "internal/assistant/live"},
 	"internal/engine|liveRelaySubject(r.self)":         {kind: "AnswerLiveRelay", in: "internal/engine"},

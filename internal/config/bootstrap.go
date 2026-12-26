@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -784,15 +786,23 @@ func carriesCredential(raw string) bool {
 // A SCHEME IS ONLY WHAT RFC 3986 CALLS ONE, not whatever precedes the first `://`:
 // keeping that prefix of `ops:pa://ss@node-b:6222` would quote `ops:pa`.
 func withoutUserinfo(raw string) string {
+	scheme, _, rest := cutUserinfo(raw)
+	return scheme + rest
+}
+
+// cutUserinfo is a fleet URL in its three parts: the scheme with its `://`, what it signs in with, and the
+// rest, the `@` between those two gone.
+func cutUserinfo(raw string) (scheme, userinfo, rest string) {
 	entry := strings.TrimSpace(raw)
 	at := strings.LastIndex(entry, "@")
 	if at < 0 {
-		return entry
+		return "", "", entry
 	}
-	if scheme := strings.Index(entry, "://"); scheme > 0 && scheme < at && isURLScheme(entry[:scheme]) {
-		return entry[:scheme+len("://")] + entry[at+1:]
+	if end := strings.Index(entry, "://"); end > 0 && end < at && isURLScheme(entry[:end]) {
+		end += len("://")
+		return entry[:end], entry[end:at], entry[at+1:]
 	}
-	return entry[at+1:]
+	return "", entry[:at], entry[at+1:]
 }
 
 // isURLScheme reports whether s is a URL scheme as RFC 3986 §3.1 spells one:
@@ -971,6 +981,11 @@ type Node struct {
 
 	// Boxes is the most of this node's machine its agents' runs are given at once.
 	Boxes NodeBoxes `yaml:"boxes,omitempty" json:"boxes,omitzero" desc:"The most cores and memory the agents' runs in this node's direct and container boxes are given at once, for a machine that runs something else too. Omit it to give them what the engine leaves."`
+
+	// ManagedBy names the tool that writes this file, for the engine to leave the file to it: a change made here
+	// would be written over, and whoever asks for one is told to make it there. IT KEEPS NOBODY OUT, being
+	// what whoever may edit the file says of it.
+	ManagedBy string `yaml:"managed_by,omitempty" json:"managed_by,omitempty" js:"maxlen=64" desc:"The tool that writes this file, such as ansible, where one does. The engine then changes nothing in the file, since the tool would write over it, and says to make the change there. At most 64 characters, all of them printable."`
 }
 
 // nodeRoleNames is the vocabulary for the error message and the schema,
@@ -982,6 +997,11 @@ var nodeRoleNames = []string{
 	string(placement.RoleSeats),
 	string(placement.RoleWorkers),
 }
+
+// maxManagedBy bounds [Node.ManagedBy], a name in a sentence, in characters. Its js tag says the number again.
+const maxManagedBy = 64
+
+func unprintable(r rune) bool { return !unicode.IsPrint(r) }
 
 func (n *Node) validate(path Path) error {
 	var p problems
@@ -1019,6 +1039,11 @@ func (n *Node) validate(path Path) error {
 	if _, err := placement.ParseRoles(n.Roles); err != nil {
 		p.add(at(path, "roles"), ErrUnknownValue, "%s (want %s)",
 			err, words.Or(nodeRoleNames))
+	}
+
+	if utf8.RuneCountInString(n.ManagedBy) > maxManagedBy || strings.ContainsFunc(n.ManagedBy, unprintable) {
+		p.add(at(path, "managed_by"), ErrUnknownValue, "%q is a tool's name: at most %d characters, all of them "+
+			"printable, as it is said to whoever asks for a change of this file", n.ManagedBy, maxManagedBy)
 	}
 
 	// THE KEY GRAMMAR IS THE PLACEMENT VOCABULARY'S: a key accepted here and

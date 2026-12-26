@@ -142,7 +142,14 @@ esac
 // caller from running in parallel at all.
 func containerBackend(t *testing.T) func(t *testing.T) sandbox.Sandbox {
 	t.Helper()
-	bin, homes, path := t.TempDir(), t.TempDir(), os.Getenv("PATH")
+	return containerBackendIn(t, t.TempDir())
+}
+
+// containerBackendIn is [containerBackend] whose stand-in keeps each container's home in
+// homes, by the container's name: with that file gone, it runs no exec in the container.
+func containerBackendIn(t *testing.T, homes string) func(t *testing.T) sandbox.Sandbox {
+	t.Helper()
+	bin, path := t.TempDir(), os.Getenv("PATH")
 	writeStandIn(t, filepath.Join(bin, "docker"), standInRuntime)
 	if err := os.Setenv("PATH", bin+string(os.PathListSeparator)+path); err != nil { //nolint:usetesting // see above
 		t.Fatal(err)
@@ -181,7 +188,7 @@ func kubeHomeBox(t *testing.T) sandbox.Sandbox {
 	t.Helper()
 	cluster := kubetest.New(shortTemp{t})
 	cluster.Moves = []string{hostSide, boxSide}
-	cluster.OnSecret = func(pod corev1.Pod, _ corev1.Secret) { cluster.Ready(pod.Name) }
+	cluster.OnPod = func(pod corev1.Pod) { cluster.Ready(pod.Name) }
 	boxes, err := sandbox.NewKubeBoxes(sandbox.KubeBoxesOptions{
 		Namespace: "acme-box", Image: "registry.example/box@sha256:" + strings.Repeat("a", 64),
 		DefaultSize: sandbox.KubeSize{CPUMillicores: 500, MemoryMiB: 1024},

@@ -26,9 +26,9 @@ type renderCase struct {
 // testdata/doctor-render came from the field-based report, with this run's
 // directories and written_for as placeholders.
 //
-// ONE CHANGE, ON PURPOSE: problems are listed in the order of the checks that
-// raise them, so "no sign-in" is not read after the smoke failure it causes;
-// the six goldens that moved differ by that order alone.
+// ONE CHANGE, ON PURPOSE: problems are listed in their checks' order, so "no
+// sign-in" is not read after the smoke failure it causes. And a claude-code
+// entry's goldens move with the leftovers its profile names.
 // Mutation: print the web line before the local tools line, list a check's
 // problems out of check order, or drop one from Problems, and a case goes red.
 func TestTheStructuredChecksRenderTheReportOperatorsAlreadyRead(t *testing.T) {

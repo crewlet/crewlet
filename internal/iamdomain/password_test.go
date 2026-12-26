@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/secrets"
 )
 
 // issueReset puts one reset link on a person, as `/iam`'s issue does, and
@@ -54,14 +55,16 @@ func issueResetUntil(t *testing.T, rig *writeRig, person string,
 }
 
 // setPassword sets a person's password through the node's own writer — the
-// party both callers act through — judged by check.
-func setPassword(t *testing.T, rig *writeRig, person, verifier string,
+// party both callers act through — to digest, sealed, judged by check.
+func setPassword(t *testing.T, rig *writeRig, person, digest string,
 	check func(iamdomain.Person, iamdomain.Counters) error) error {
 
 	t.Helper()
+	id := uuid.Must(uuid.NewV7()).String()
 	return rig.draining(func() error {
 		_, err := nodeWriter(rig).SetPassword(t.Context(), iamdomain.PasswordSet{
-			PersonID: person, Verifier: verifier, Check: check,
+			PersonID: person, CredentialID: id,
+			Verifier: sealedDigest(person, id, digest), Check: check,
 			OpID: operationKey(), Reason: "set a new password from a reset link",
 		})
 		return err
@@ -115,8 +118,8 @@ func TestAPasswordSetIsOneRecordThatEndsEveryTokenAndLink(t *testing.T) {
 	}
 	passwords := rig.column(`SELECT CAST(verifier AS TEXT) FROM iam_credentials
 		WHERE person_id = ? AND method = 'password'`, owner)
-	if len(passwords) != 1 || passwords[0] != "argon-new" {
-		t.Errorf("the person's passwords are %v, want the new one alone", passwords)
+	if len(passwords) != 1 || !secrets.IsEnvelope(passwords[0]) {
+		t.Errorf("the person's passwords are %v, want the new one alone, sealed", passwords)
 	}
 	row, err := rig.resetRow(t, link)
 	if err != nil {
@@ -383,7 +386,8 @@ func TestAResetLinkItsPersonUsedIsListedAsUsed(t *testing.T) {
 	other, _ := issueReset(t, rig, owner)
 	if err := rig.draining(func() error {
 		_, err := nodeWriter(rig).SetPassword(t.Context(), iamdomain.PasswordSet{
-			PersonID: owner, Verifier: "argon-new", Spends: spent,
+			PersonID: owner, CredentialID: "pw-new",
+			Verifier: sealedDigest(owner, "pw-new", "argon-new"), Spends: spent,
 			OpID: operationKey(), Reason: "set a new password from a reset link",
 		})
 		return err

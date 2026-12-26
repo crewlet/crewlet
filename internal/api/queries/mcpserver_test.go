@@ -330,7 +330,7 @@ mcp_servers:
 		t.Fatal(err)
 	}
 	surface, _ := configSurface(t, doc)
-	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: coordmemory.New(), NodeStatuses: coordmemory.NewFleet(), Company: companySource(t, cfg),
+	s, _ := withHistory(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: queries.StillLeases(), NodeStatuses: coordmemory.NewFleet(), Company: companySource(t, cfg),
 		Config: surface, MCPListings: fakeListings{}})
 	got, err := s.MCPServer(t.Context(), "tracker")
 	if err != nil {

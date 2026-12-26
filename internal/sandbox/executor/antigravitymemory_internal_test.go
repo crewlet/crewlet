@@ -337,7 +337,7 @@ func TestAnAgySkillUnderALaunchedSkillsNameIsNotTheSeats(t *testing.T) {
 func kubeMemoryBox(t *testing.T) (sandbox.Sandbox, string) {
 	t.Helper()
 	cluster := kubetest.New(t)
-	cluster.OnSecret = func(pod corev1.Pod, _ corev1.Secret) { cluster.Ready(pod.Name) }
+	cluster.OnPod = func(pod corev1.Pod) { cluster.Ready(pod.Name) }
 	boxes, err := sandbox.NewKubeBoxes(sandbox.KubeBoxesOptions{
 		Namespace: "acme-box", Image: "registry.example/box@sha256:" + strings.Repeat("a", 64),
 		DefaultSize: sandbox.KubeSize{CPUMillicores: 500, MemoryMiB: 1024},

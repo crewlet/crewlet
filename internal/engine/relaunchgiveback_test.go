@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // A RELAUNCH THAT CANNOT MAKE ITS BOX KEEPS THE PERSON'S ANSWER on its run, and
@@ -67,7 +68,7 @@ func TestARelaunchWithNoBoxKeepsTheRoundSentBack(t *testing.T) {
 		t.Fatalf("Launch: %v", err)
 	}
 	if _, err := w.store.MarkSuspended(t.Context(), "t1",
-		sandbox.Suspension{State: []byte(`{"messages":[]}`)}); err != nil {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, w.store, "t1"), State: []byte(`{"messages":[]}`)}); err != nil {
 		t.Fatalf("MarkSuspended: %v", err)
 	}
 	provider := fakeBoxes(t, w.manager)

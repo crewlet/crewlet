@@ -349,12 +349,12 @@ type resolveBudgetKey struct{}
 // a position it finds itself behind) in place of the publisher's
 // [Deps.ResolveBudget]. A non-positive d changes nothing.
 //
-// One production caller: a seat's executor removal (the engine's mailbox
-// retirement), which needs its record durable rather than applied here and
-// waits out of a lease's budget. Otherwise tests, for a write that cannot
-// resolve on a halted applier. PER CALL rather than a shorter publisher
-// budget, which would turn the same case's other writes into `pending` on a
-// loaded runner.
+// Its production callers need their record durable rather than applied here: a
+// seat's executor removal (the engine's mailbox retirement), which waits out of
+// a lease's budget, and a sign-out on a node whose copy may never apply it.
+// Otherwise tests, for a write that cannot resolve on a halted applier. PER
+// CALL rather than a shorter publisher budget, which would turn the same case's
+// other writes into `pending` on a loaded runner.
 func WithResolveBudget(ctx context.Context, d time.Duration) context.Context {
 	if d <= 0 {
 		return ctx

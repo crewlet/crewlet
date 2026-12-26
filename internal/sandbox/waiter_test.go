@@ -302,8 +302,8 @@ func (r *waiterRig) suspend(turnID string) {
 // turn's own work — under that call's context.
 func (r *waiterRig) suspendIn(ctx context.Context, turnID string) {
 	r.t.Helper()
-	suspended, err := r.pending.MarkSuspended(ctx, turnID, Suspension{State: json.RawMessage(
-		`{"version":4,"iteration":1}`),
+	suspended, err := r.pending.MarkSuspended(ctx, turnID, Suspension{Launch: heldJob(ctx, r.t, r.pending, turnID),
+		State:     json.RawMessage(`{"version":4,"iteration":1}`),
 		Iteration: rigIteration})
 	if err != nil {
 		r.t.Fatalf("MarkSuspended: %v", err)
@@ -1061,7 +1061,7 @@ func (r *waiterRig) park(turnID string) {
 	if err := r.pending.MarkAwaiting(ctx, turnID, questionAt(r.now)); err != nil {
 		r.t.Fatalf("MarkAwaiting: %v", err)
 	}
-	if err := r.pending.MarkBoxPaused(ctx, turnID, r.now); err != nil {
+	if err := r.pending.MarkBoxPaused(ctx, turnID, r.get(turnID).LaunchID, r.now); err != nil {
 		r.t.Fatalf("MarkBoxPaused: %v", err)
 	}
 }
@@ -1193,8 +1193,8 @@ func TestAZeroPauseTtlIsNotADeadlineForTheReaper(t *testing.T) {
 func TestTheReaperTouchesOnlyRunsParkedOnAQuestion(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
-	rig.launch("t1")
-	if err := rig.pending.MarkBoxPaused(t.Context(), "t1", rig.now); err != nil {
+	run := rig.launch("t1")
+	if err := rig.pending.MarkBoxPaused(t.Context(), "t1", run.LaunchID, rig.now); err != nil {
 		t.Fatalf("MarkBoxPaused: %v", err)
 	}
 	if err := rig.pending.SetStatus(t.Context(), "t1", StatusResumed, Fence{}); err != nil {
@@ -1641,4 +1641,16 @@ func TestEveryPollHandsTheRunningBoxToTheRefresh(t *testing.T) {
 	if calls != 0 {
 		t.Error("a box its run has moved on from was handed to the refresh")
 	}
+}
+
+// heldJob is the job turnID's run holds, which a park names ([Suspension.Launch]).
+func heldJob(ctx context.Context, t *testing.T, s interface {
+	Get(ctx context.Context, turnID string) (PendingRun, bool, error)
+}, turnID string) string {
+	t.Helper()
+	run, found, err := s.Get(ctx, turnID)
+	if err != nil || !found {
+		t.Fatalf("reading the job of run %s: found=%v err=%v", turnID, found, err)
+	}
+	return run.LaunchID
 }

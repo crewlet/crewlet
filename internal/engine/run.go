@@ -755,6 +755,11 @@ type Engine struct {
 	// the core, so a boot that failed before publishing its core joins them too.
 	storeCopies sync.WaitGroup
 
+	// awaitsCopy is whether the teardown is in that join, and stopGuard ends the process
+	// where the rest of the stop hangs ([Engine.Closing]).
+	awaitsCopy atomic.Bool
+	stopGuard  stopGuard
+
 	// backups is this node's backup service, ownBackups the schedule it backs
 	// itself up on and backupLoop that schedule's, both nil on a node that runs
 	// none ([Engine.Backups]).
@@ -788,6 +793,22 @@ type Engine struct {
 	// node's own copy, nil without data.
 	router *estate.Router
 	local  *localEstate
+
+	// openRounds is what connections held open are decided on while this
+	// node's identity copy is out of service (openchecks.go).
+	openRounds openRounds
+
+	// endedThrough is what was ended here while this node's identity copy was
+	// out of service (callerends.go).
+	endedThrough endedThrough
+
+	// peopleShown is what the last people page read through another node held
+	// ([PeopleRows]).
+	peopleShown peopleShown
+
+	// signInLookups is how many sign-ins are being looked up on another node
+	// now, held to [maxSignInLookups].
+	signInLookups atomic.Int64
 
 	// executorLog is the executor log's writes the sandbox runtime records
 	// every capture of a launch's session and every turn's end through: the
@@ -851,6 +872,8 @@ type Engine struct {
 	hasParent  bool
 	checkStart func(context.Context) error
 	goesDown   func(stays *engineparent.Stopped)
+	// settingsFile is [Options.SettingsFile].
+	settingsFile *SettingsFile
 
 	// stopEstate withdraws this data node as an estate server, nil where it
 	// serves none ([Engine.serveEstate]).
@@ -1346,7 +1369,10 @@ type Engine struct {
 	// Nil without a broker (sandboxhost.go).
 	boxReads         *boxReads
 	stopBoxReadServe queue.Unsubscribe
-	stopNudgeListen  queue.Unsubscribe
+	// stopBoxReadChecks withdraws it as the answerer of whether it still has a
+	// box read in hand.
+	stopBoxReadChecks queue.Unsubscribe
+	stopNudgeListen   queue.Unsubscribe
 
 	// archiveAsks answers the asks to seal the boxes this node keeps, and
 	// stopArchiveAskServe withdraws this process as their answerer. Nil
@@ -1440,6 +1466,10 @@ type Options struct {
 	// somebody has it started. AS THE ORDER IS TAKEN, before [Engine.DownAsked] is closed or
 	// though it was long ago: however this process ends from there, that is what somebody asked.
 	GoesDown func(stays *engineparent.Stopped)
+
+	// SettingsFile is the file the node was started with, which whoever runs the node is told of. Nil for an
+	// engine that was started with none, as a test's is.
+	SettingsFile *SettingsFile
 
 	// Recovered is called once from New between the two halves of a boot, on
 	// every boot that gets that far. Nil calls nothing.
@@ -2015,7 +2045,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		directoryNudge: make(chan struct{}, 1),
 	}
 	e.nextStart, e.hasParent, e.checkStart = opts.NextStart, opts.HasParent, opts.CheckStart
-	e.goesDown = opts.GoesDown
+	e.goesDown, e.settingsFile = opts.GoesDown, opts.SettingsFile
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
 	e.ledger.OnRunning(e.statusRowsMoved)
@@ -3146,6 +3176,11 @@ func (e *Engine) Drain(ctx context.Context) {
 				tracing.TraceOf(ctx))
 			announced.Go(func() { e.publishLifecycle(ctx, ev) })
 		}
+		if rt := e.sandbox.Load(); rt != nil {
+			// A collection waiting on another node's host is one of the turns the
+			// drain waits for.
+			rt.coordinator.LeavePeerReads()
+		}
 		// The sessions of the direct jobs this node launched are saved beside the
 		// wait for turns, not after: the stop usually takes such a job with its
 		// container, unit or host, its relaunch continues its newest save, and the
@@ -3199,7 +3234,8 @@ func (e *Engine) ShuttingDown() bool { return e.shuttingDown.Load() }
 // redelivers half-finished turns: it stops claiming, hands back every seat and
 // waits for in-flight handlers before anything closes. Once, like the drain: a
 // second call (a failed start's cleanup after the ordinary one) waits for the
-// first and does nothing more ([Engine.stopOnce]).
+// first and does nothing more ([Engine.stopOnce]). One that hangs once the drain
+// is over ends the process ([Engine.Closing]).
 func (e *Engine) Stop(ctx context.Context) {
 	e.Drain(ctx)
 	e.stopOnce.Do(func() {
@@ -3399,6 +3435,10 @@ func (e *Engine) LeaseTTL() time.Duration {
 // and never-started-safe: the boot path reaches it with any suffix of this
 // list undone, and with no node where the failure preceded [node.New].
 func (e *Engine) teardown(ctx context.Context) {
+	// Held to its limit from here where nothing before it was ([Engine.Closing]),
+	// a boot's that failed included.
+	e.Closing(ctx)
+	defer e.stopGuard.end()
 	// The stop's one allowance, the drain's if there was one
 	// ([Engine.stopping]), and from here the one a hold given back by a loop
 	// stopped below is charged to ([Engine.tearingDown]).

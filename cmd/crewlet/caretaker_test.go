@@ -274,10 +274,12 @@ func (p *fakeParent) StayDown(by engineparent.Stopped, _ ...string) error {
 // A CARETAKER ENDS ONCE ITS NODE IS TOLD WHAT TO DO, and has its parent do that: start the engine,
 // or leave the node down for whoever said so. Here nothing else would. Let go by its parent, it asks
 // that one for nothing. A stopped node's makes way for another, which goes by the node's file as
-// it is by then, and the node is still down by whoever stopped it.
+// it is by then, and the node is still down by whoever stopped it. The next one is told that it
+// follows this one, which leaves it nothing to wait for.
 //
 // Mutation: go on until it is let go, end without a word, or ask however it ends; have the engine
-// started of a node that is to stay down, or name nobody, or somebody else, as who stopped it.
+// started of a node that is to stay down, or name nobody, or somebody else, as who stopped it; or
+// don't say whom the next one follows.
 func TestACaretakerHasItsParentDoWhatItsNodeIsTold(t *testing.T) {
 	t.Parallel()
 	ada := engineparent.Stopped{By: "ada@example.test", ByKind: iam.ActorHuman, OperatorID: "op-1",
@@ -358,6 +360,10 @@ func TestACaretakerHasItsParentDoWhatItsNodeIsTold(t *testing.T) {
 				if by.Since.IsZero() {
 					t.Errorf("the node is to stay down since no time: %+v", by)
 				}
+				if this, named := strings.CutPrefix(by.Process, "cli-test:"); !named || this == "" {
+					t.Errorf("the next one isn't told that it follows this process: %+v", by)
+				}
+				parent.stays[i].Process = "" // Another each time.
 				if tc.order != "" {
 					parent.stays[i].Since = time.Time{} // When it was told to.
 				}
@@ -387,7 +393,7 @@ func addTo(t *testing.T, path, more string) {
 // that is being written is, or is gone: it would answer for the node no more, over a slip.
 //
 // Mutation: go by a file that can't be read, or that no node starts from; by one that was only written
-// again; or by nothing after the first that was wrong.
+// again, or changed for the node and not tried; or by nothing after the first that was wrong.
 func TestAStoppedNodesFileIsReadAgain(t *testing.T) {
 	t.Parallel()
 	path := bootstrapForURL(t, "http://127.0.0.1:1")
@@ -398,7 +404,9 @@ func TestAStoppedNodesFileIsReadAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		changed := fileChanged(ctx, path, written, time.Minute)
+		file := standInFile(t.Context(), configFlags{bootstrap: &path}, slog.New(slog.DiscardHandler))
+		defer file.end()
+		changed := fileChanged(ctx, file, time.Minute)
 		write := func(content []byte) {
 			t.Helper()
 			if err := os.WriteFile(path, content, 0o600); err != nil {
@@ -412,6 +420,7 @@ func TestAStoppedNodesFileIsReadAgain(t *testing.T) {
 		}{
 			{"left as it was", func() {}, false},
 			{"written again", func() { write(written) }, false},
+			{"changed, for its next engine to try", func() { changesFile(t, path, "node:\n", "node:\n  owner: ada\n") }, false},
 			{"half written", func() { write(written[:len(written)/2]) }, false},
 			{"gone", func() { _ = os.Remove(path) }, false},
 			{"a setting nobody knows", func() { write(append(slices.Clone(written), "nonsense: {}\n"...)) }, false},

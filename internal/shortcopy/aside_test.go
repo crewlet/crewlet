@@ -14,7 +14,7 @@ func blocksOf(t *testing.T, stream string, files map[string]string) (storeDir, m
 	t.Helper()
 	storeDir = t.TempDir()
 	msgs = filepath.Join(streamDir(storeDir, stream), blocksDir)
-	if err := errOf(os.MkdirAll(msgs, 0o700), os.MkdirAll(groupDir(storeDir, "S-1"), 0o700)); err != nil {
+	if err := errOf(os.MkdirAll(msgs, 0o700), os.MkdirAll(GroupDir(storeDir, "S-1"), 0o700)); err != nil {
 		t.Fatal(err)
 	}
 	for name, content := range files {
@@ -117,7 +117,7 @@ func TestAStartSortsOutWhatAStopLeft(t *testing.T) {
 	}
 	there := func(dir string) bool { _, err := os.Stat(dir); return err == nil }
 
-	mark, logMark := filepath.Join(streamDir(storeDir, "S"), markFile), filepath.Join(groupDir(storeDir, "S-1"), markFile)
+	mark, logMark := filepath.Join(streamDir(storeDir, "S"), markFile), filepath.Join(GroupDir(storeDir, "S-1"), markFile)
 	lowered := func(stream string) bool { return stream == "S" }
 	got, err := setAsideIn(storeDir, lowered, noon.Add(24*time.Hour))
 	if err != nil || len(got) != 1 || got[0].dir != a.dir || !got[0].used || !got[0].Whole.Equal(a.Whole) || !got[0].Seen.Equal(a.Seen) || got[0].Bytes != 6 {

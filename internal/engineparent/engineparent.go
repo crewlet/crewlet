@@ -31,12 +31,12 @@
 //     the engine runs for as long as the parent holds it, and drains once it closes
 //     ([Parent.Stopped]). A parent that dies closes it as well, so no engine is left
 //     running with nobody beside it.
-//   - THE REPORTS run back, one JSON object a line. An engine says one of three things as
-//     it ends, each with the command line of the next: start me again ([Parent.Again]), I
+//   - THE REPORTS run back, one JSON object a line. An engine says one of three things of its
+//     end, each with the command line of the next: start me again ([Parent.Again]), I
 //     failed, and this is why ([Parent.Failed]), or, I was stopped, and this is who wants it
-//     so ([Parent.StayDown]). The last one it says holds. What a parent doesn't know it
-//     passes over, because the two can be of different releases: a restart runs the
-//     program installed by then.
+//     so ([Parent.StayDown]). The last one it says holds, until it takes that back
+//     ([Parent.Unsay]). What a parent doesn't know it passes over, because the two can be of
+//     different releases: a restart runs the program installed by then.
 //
 // A STOP IS THE PIPE'S STATE, NOT A MESSAGE, because the engine often hears of one
 // twice. systemd signals every process of a unit, and a terminal every process in
@@ -145,6 +145,8 @@ type report struct {
 	Failed *Failure `json:"failed,omitempty"`
 	// Stopped asks for no engine to be started until somebody has one started: who wants it so.
 	Stopped *Stopped `json:"stopped,omitempty"`
+	// Unsaid takes back whatever this process said before.
+	Unsaid bool `json:"unsaid,omitempty"`
 	// Args are what the next engine is started with, and every one after it. None:
 	// what this one was.
 	Args []string `json:"args,omitempty"`
@@ -173,6 +175,8 @@ type Stopped struct {
 	ByKind     iam.ActorKind `json:"by_kind"`
 	OperatorID string        `json:"operator_id,omitempty"`
 	Since      time.Time     `json:"since"`
+	// Process is what answered for the node until then, as [Failure.Process] is.
+	Process string `json:"process,omitempty"`
 }
 
 // Waiting is what a caretaker is told of the engine it stands in for.
@@ -281,6 +285,16 @@ func (p Parent) Failed(f Failure, args ...string) error {
 func (p Parent) StayDown(by Stopped, args ...string) error {
 	if err := p.say(report{Stopped: &by, Args: args}); err != nil {
 		return fmt.Errorf("telling the parent process that the engine is to stay down: %w", err)
+	}
+	return nil
+}
+
+// Unsay takes back what this process said it needs, so that its node ends with it again as any does whose
+// engine says nothing: what it said was for as long as it may fail at what it was started for. A parent of
+// an older release passes over this, and starts one engine more should this one die.
+func (p Parent) Unsay() error {
+	if err := p.say(report{Unsaid: true}); err != nil {
+		return fmt.Errorf("telling the parent process that the engine needs no other after it: %w", err)
 	}
 	return nil
 }

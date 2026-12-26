@@ -50,7 +50,8 @@ func (e *estate) Resolve(_ context.Context, lineage, person string) (
 	}
 	if person == e.person.ID {
 		identity.Person = session.PersonRow{Found: true, Epoch: e.counters.Epoch,
-			Stage: e.person.Stage, Login: e.person.Login, Grants: e.person.Grants}
+			Stage: e.person.Stage, Login: e.person.Login, Grants: e.person.Grants,
+			IssuerLink: e.person.IssuerLink}
 	}
 	if e.unapplied {
 		// BELOW EVERY START this estate handed out, and holding none of

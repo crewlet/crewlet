@@ -377,6 +377,8 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		CredentialFiles: run.files(),
 		CredentialRules: run.fileRules(),
 		LoginPaths:      run.loginPaths,
+		AddressFiles:    run.addressFiles,
+		Naming:          run.naming,
 	})
 	// THE TURN'S NOTES, sealed for the record the launch opens: the seat a
 	// person's authority is decided on, and what the brief carries, read by
@@ -620,7 +622,7 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	if l.notes != nil {
 		e.runSteers.briefedWakes(ctx, l.notes.run, result.LaunchID, req.Round, req.Wakes)
 	}
-	return runner.Launched{LaunchID: result.LaunchID, BridgeFrom: bridgeFrom}, nil
+	return runner.Launched{LaunchID: result.LaunchID, Fence: result.Fence, BridgeFrom: bridgeFrom}, nil
 }
 
 // floorUnusedOutcome is what a launch whose floor drops the briefs told by a

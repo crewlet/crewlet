@@ -27,7 +27,8 @@
 //
 // A subject MAPPING in the account: every request on one leader read's API
 // subject — [MsgGet], [StreamInfo] or [ConsumerInfo] of a stream, or one of
-// the metadata leader's: [StreamNames], [ConsumerList], [AccountInfo] — is
+// the metadata leader's: [StreamNames], [ConsumerList], [ConsumerNames],
+// [AccountInfo] — is
 // mapped to a subject only this package listens on, so it reaches the case
 // rather than JetStream: held, or never answered at all. Releasing removes the mapping, and every later
 // read reaches the stream's leader again; a held read is then sent on to the
@@ -39,7 +40,8 @@
 // listing of every subject's newest message means reading the stream's blocks.
 // And so are a consumer's REMOVAL ([ConsumerDelete]) and its PULLS
 // ([ConsumerNext]), which a cluster drops for a consumer just made as it drops
-// a leader read.
+// a leader read, and ends unserved where the message loads slower than the pull
+// stands ([SlowLoads]).
 //
 // It intercepts the ACCOUNT's own API (`$JS.API.>`) of a server with no
 // JetStream domain. A domain's API reaches JetStream through mappings of its
@@ -51,10 +53,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
@@ -81,6 +86,10 @@ func StreamNames() string { return server.JSApiStreams }
 // ConsumerList is the account API subject stream's consumers are listed on —
 // which only the metadata leader answers ([jsapi.Meta]).
 func ConsumerList(stream string) string { return fmt.Sprintf(server.JSApiConsumerListT, stream) }
+
+// ConsumerNames is the account API subject the names of stream's consumers are
+// listed on — which only the metadata leader answers ([jsapi.Meta]).
+func ConsumerNames(stream string) string { return fmt.Sprintf(server.JSApiConsumersT, stream) }
 
 // AccountInfo is the account API subject the account's JetStream limits are
 // read on — which only the metadata leader answers.
@@ -153,6 +162,29 @@ func (r *Read) Answer() error {
 // removal names the consumer.
 func (r *Read) Subject() string { return r.asked }
 
+// Consumer is the name of the consumer a create or a removal asks for
+// ([ConsumerCreate], [ConsumerDelete]).
+func (r *Read) Consumer() string { return strings.Split(r.asked, ".")[5] }
+
+// GivenUp waits until the removal of every consumer asks asked for has been asked
+// for on h, which holds their stream's ([ConsumerDelete]), and answers those that
+// were not before ctx ended.
+func (h *Held) GivenUp(ctx context.Context, asks ...*Read) error {
+	kept := map[string]struct{}{}
+	for _, ask := range asks {
+		kept[ask.Consumer()] = struct{}{}
+	}
+	for len(kept) > 0 {
+		removal, err := h.Next(ctx)
+		if err != nil {
+			return fmt.Errorf("jsapitest: %d of %d consumers asked for were never given up, %q: %w",
+				len(kept), len(asks), slices.Sorted(maps.Keys(kept)), err)
+		}
+		delete(kept, removal.Consumer())
+	}
+	return nil
+}
+
 // Request is what the read asked for, as the reader encoded it.
 func (r *Read) Request() []byte { return r.msg.Data }
 
@@ -164,14 +196,17 @@ func (r *Read) Pass() error {
 		Header: r.msg.Header, Data: r.msg.Data})
 }
 
+// OwnClock is the time by [Read.OwnCopy]'s member, which no leader's clock says.
+var OwnClock = time.Unix(0, 0).UTC()
+
 // OwnCopy answers a [StreamInfo] read as a member does from its own copy while
-// its stream's group has no leader: an info that names none, of a copy that
-// holds nothing yet.
+// its stream's group has no leader: an info that names none, by that member's
+// clock ([OwnClock]), of a copy that holds nothing yet.
 func (r *Read) OwnCopy() error {
 	body, err := json.Marshal(server.JSApiStreamInfoResponse{
 		ApiResponse: server.ApiResponse{Type: server.JSApiStreamInfoResponseType},
 		StreamInfo: &server.StreamInfo{Config: server.StreamConfig{Storage: server.FileStorage},
-			Cluster: &server.ClusterInfo{Name: "jsapitest"}},
+			Cluster: &server.ClusterInfo{Name: "jsapitest"}, TimeStamp: OwnClock},
 	})
 	if err != nil {
 		return fmt.Errorf("jsapitest: encode a member's own copy: %w", err)
@@ -363,5 +398,70 @@ func DropFirst(t testing.TB, srv *server.Server, subject string, n int, signIn .
 		}
 		h.Release()
 	}()
+	return h
+}
+
+// SlowLoads has the broker load the message of every pull asked on subject, a
+// [ConsumerNext], for longer than the pull stands: it looks at a wait only once the
+// message is loaded, so each is passed on standing for a nanosecond. One that states no
+// wait has none to outlast, and passes as it was asked. signIn is [Hold]'s.
+func SlowLoads(t testing.TB, srv *server.Server, subject string, signIn ...nats.Option) *Held {
+	t.Helper()
+	var passing sync.WaitGroup
+	t.Cleanup(passing.Wait) // waited for once the interception has ended, as in OwnCopyFirst
+	h := Hold(t, srv, subject, signIn...)
+	passing.Go(func() {
+		for {
+			r, err := h.Next(h.done)
+			if err != nil {
+				return
+			}
+			// ONE HELD AS THE CASE ENDS goes nowhere: the connection may be closed.
+			if err := r.hurry(); err != nil && h.done.Err() == nil {
+				t.Errorf("jsapitest: pass a pull on %s on: %v", subject, err)
+			}
+		}
+	})
+	return h
+}
+
+// hurry is [Read.Pass] for a pull, whose wait is a nanosecond where it states one.
+func (r *Read) hurry() error {
+	var pull server.JSApiConsumerGetNextRequest
+	if err := json.Unmarshal(r.msg.Data, &pull); err != nil {
+		return fmt.Errorf("decode %q: %w", r.msg.Data, err)
+	}
+	if pull.Expires <= 0 {
+		return r.Pass()
+	}
+	pull.Expires = time.Nanosecond
+	body, err := json.Marshal(pull)
+	if err != nil {
+		return err
+	}
+	return r.h.nc.PublishMsg(&nats.Msg{Subject: r.past, Reply: r.msg.Reply, Header: r.msg.Header, Data: body})
+}
+
+// OwnCopyFirst has a member answer the next read asked on subject, a
+// [StreamInfo], from its own copy ([Read.OwnCopy]), and lets every read after it
+// through to the stream's leader, as an election that is over by then does.
+// signIn is [Hold]'s.
+func OwnCopyFirst(t testing.TB, srv *server.Server, subject string, signIn ...nats.Option) *Held {
+	t.Helper()
+	// WAITED FOR ONCE THE INTERCEPTION HAS ENDED, whose own cleanup, set after this
+	// one, runs before it.
+	var answering sync.WaitGroup
+	t.Cleanup(answering.Wait)
+	h := Hold(t, srv, subject, signIn...)
+	answering.Go(func() {
+		r, err := h.Next(h.done)
+		if err != nil {
+			return
+		}
+		h.Release()
+		if err := r.OwnCopy(); err != nil {
+			t.Errorf("jsapitest: answer a read on %s from a member's own copy: %v", subject, err)
+		}
+	})
 	return h
 }

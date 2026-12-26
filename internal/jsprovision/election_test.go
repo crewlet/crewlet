@@ -33,9 +33,9 @@ var loops = map[string]func(ctx context.Context, one func(context.Context) error
 	"a consumer its maker alone reads": func(ctx context.Context, one func(context.Context) error) error {
 		tm := fast
 		tm.AskTerm = time.Second // all the time it is given, not one ask's
-		_, err := MakeOwn(ctx, tm, func(ctx context.Context) (struct{}, error) {
+		_, err := MakeOwn(ctx, tm, func(ctx context.Context, _ string) (struct{}, error) {
 			return struct{}{}, one(ctx)
-		}, func(struct{}) {})
+		}, func(string, struct{}) {})
 		return err
 	},
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -432,25 +433,31 @@ func (a *attachment) stop() {
 	}
 }
 
-// fetch asks the broker for up to n messages, waiting at most wait, hands each
-// to take and reports whether the broker answered (sent, and not refused); the
-// one way every loop fetches, so a stop reaches it ([attachment.fetching]).
+// fetch asks the broker for up to n messages and maxBytes of them (zero: no byte
+// bound), waiting at most wait, hands each to take and reports how the read ended;
+// the one way every loop fetches, so a stop reaches it ([attachment.fetching]).
 //
 // One request stands for exactly wait ([puller.ask]); an answer that comes later
 // reaches a later fetch, and a refusal (jsapi.PullStatus) fails this one.
-func (a *attachment) fetch(n int, wait time.Duration, take func(mail)) (bool, error) {
+func (a *attachment) fetch(n, maxBytes int, wait time.Duration, take func(mail)) (pullEnd, error) {
 	a.spacedMu.Lock()
 	if len(a.spaced) > 0 && !a.spacedMarked {
 		a.spacedFrom, a.spacedMarked = a.cons.asked(), true
 	}
 	a.spacedMu.Unlock()
-	msgs, answered, err := a.cons.take(a.fetching, n, wait)
+	return a.readFrom(a.cons, n, maxBytes, wait, take)
+}
+
+// readFrom is one read of box, waiting up to wait, that hands each message to take and
+// then looks after what box should have handed out.
+func (a *attachment) readFrom(box mailbox, n, maxBytes int, wait time.Duration, take func(mail)) (pullEnd, error) {
+	msgs, end, err := box.take(a.fetching, n, maxBytes, wait)
 	for _, msg := range msgs {
 		take(msg)
 	}
-	a.repeatLost(a.cons)
-	a.awaitLost(a.cons)
-	return answered, err
+	a.repeatLost(box)
+	a.awaitLost(box)
+	return end, err
 }
 
 // endLoops ends loops at q's stop, each handing back what it holds as it returns.
@@ -703,7 +710,7 @@ func (q *Queue) Loops() []Loop {
 // than its unsubscribe returning: the client ends the consumption on its own
 // goroutine, and a message already in the callback's path can still be handed
 // over. Read off the consumption's Closed signal, which the client closes once
-// its callback has returned for the last time.
+// its callback has returned for the last time ([feed.end]).
 func (q *Queue) StreamSubscriptions() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -712,15 +719,46 @@ func (q *Queue) StreamSubscriptions() int {
 }
 
 // consumingFeeds drops the feeds whose consumption has ended.
-func consumingFeeds(feeds []<-chan struct{}) []<-chan struct{} {
-	return slices.DeleteFunc(feeds, func(ended <-chan struct{}) bool {
+func consumingFeeds(feeds []*feed) []*feed {
+	return slices.DeleteFunc(feeds, func(f *feed) bool {
 		select {
-		case <-ended:
+		case <-f.ended:
 			return true
 		default:
 			return false
 		}
 	})
+}
+
+// endFeeds ends every live feed still open at q's stop, and waits until each has
+// given up its consumer and the broker has taken that: for a request's term at
+// most, which a subscriber still at work on an event may outlast, and not at all
+// with the connection down, which carries nothing.
+func (q *Queue) endFeeds(ctx context.Context) {
+	q.mu.Lock()
+	q.feeds = consumingFeeds(q.feeds)
+	feeds := slices.Clone(q.feeds)
+	q.mu.Unlock()
+	for _, f := range feeds {
+		_ = f.unsubscribe(ctx)
+	}
+	if !q.nc.IsConnected() {
+		return
+	}
+	q.waitsFor(waitForFeeds)
+	ctx, cancel := context.WithTimeout(ctx, jsapi.RequestTerm)
+	defer cancel()
+	for _, f := range feeds {
+		select {
+		case <-f.ended:
+		case <-ctx.Done():
+			return
+		}
+	}
+	// One unsubscribed just before gave its consumer up by itself, and one of
+	// these a moment ago: neither waits for an answer, and an embedded broker
+	// ends right after this connection.
+	_ = q.nc.FlushWithContext(ctx)
 }
 
 // --- attaching ------------------------------------------------------------
@@ -925,7 +963,7 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 	}); took {
 		return
 	}
-	if err := a.fetchLane(readLane, 1, func(msg mail) {
+	if err := a.fetchLane(func(msg mail) {
 		took = true
 		a.dispatchOne(ctx, msg, false, h)
 	}); err != nil {
@@ -938,12 +976,12 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 		return
 	}
 	//nolint:contextcheck // a fetch runs on the attachment's fetch scope, never the loop's: see [attachment.fetching]
-	answered, err := a.fetch(1, a.q.fetchWait(), func(msg mail) {
+	end, err := a.fetch(1, 0, a.q.fetchWait(), func(msg mail) {
 		took = true
 		a.dispatchOne(ctx, msg, false, h)
 	})
 	switch {
-	case answered && !took:
+	case end.answered() && !took:
 		a.sendSpaced()
 		a.readmitBehind()
 	case !took:
@@ -954,17 +992,19 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 	}
 }
 
-// fetchLane takes what the priority lane holds now, up to n, and hands each to
-// take ([attachment.readNow]); on a topic with no lane it does nothing.
+// fetchLane takes the next message the priority lane holds now, for a cycle of one
+// ([attachment.readNow]); on a topic with no lane it does nothing. A drain's lane
+// read is [drained.readLane].
 //
 // Without waiting for arrivals: the lane is asked first on every cycle and is
 // almost always empty, so a wait would be added to every delivery the topic
 // makes. One landing after the broker answered is taken by the next read.
-func (a *attachment) fetchLane(read drainRead, n int, take func(mail)) error {
-	if a.lane == nil || n < 1 {
+func (a *attachment) fetchLane(take func(mail)) error {
+	if a.lane == nil {
 		return nil
 	}
-	return a.readNow(read, a.lane, n, take)
+	_, err := a.readNow(readLane, a.lane, 1, 0, take)
+	return err
 }
 
 // drainRead names a read of what a mailbox holds now, for [Config.readFault].
@@ -977,24 +1017,20 @@ const (
 	readLaneBetween drainRead = "lane between partitions"
 	// readTail is the topic's read that ends a drain's collection.
 	readTail drainRead = "tail"
+	// readLate is a drain's last look for one of a failed batch ([attachment.gather]).
+	readLate drainRead = "late"
 )
 
-// readNow takes what box holds now, up to n, and hands each to take: one read
-// ended by the broker's answer, or failing with [errUnanswered] once its bound
-// passes without one ([Queue.unansweredRead]).
-func (a *attachment) readNow(read drainRead, box mailbox, n int, take func(mail)) error {
+// readNow takes what box holds now, up to n and maxBytes of them, and hands each to
+// take: one read ended by the broker's answer, or failing with [errUnanswered] once
+// its bound passes without one ([Queue.unansweredRead]).
+func (a *attachment) readNow(read drainRead, box mailbox, n, maxBytes int, take func(mail)) (pullEnd, error) {
 	if fault := a.q.cfg.readFault; fault != nil {
 		if err := fault(read); err != nil {
-			return err
+			return pullUnanswered, err
 		}
 	}
-	msgs, _, err := box.take(a.fetching, n, 0)
-	for _, msg := range msgs {
-		take(msg)
-	}
-	a.repeatLost(box)
-	a.awaitLost(box)
-	return err
+	return a.readFrom(box, n, maxBytes, 0, take)
 }
 
 // logLaneFetchErr reports a priority lane that could not be read, and does
@@ -1370,7 +1406,7 @@ func (a *attachment) giveBack(ctx context.Context, msg mail, ev *events.Event,
 			a.log.Warn("nak_failed", "error", err.Error())
 		}
 		a.spacedMu.Lock()
-		a.awaitLocked(msg, 0)
+		a.awaitLocked(msg, 0, sharedWait{})
 		a.spacedMu.Unlock()
 		return false
 	}
@@ -1442,7 +1478,11 @@ func (a *attachment) sendSpacedLocked() {
 		if err := r.msg.NakWithDelay(delay); err != nil {
 			a.log.Warn("nak_failed", "error", err.Error())
 		}
-		a.awaitLocked(r.msg, delay)
+		var wait sharedWait
+		if r.key != "" {
+			wait = sharedWait{key: r.key, due: a.waits[r.key].due}
+		}
+		a.awaitLocked(r.msg, delay, wait)
 	}
 	a.spaced, a.spacedMarked = nil, false
 }
@@ -1619,7 +1659,7 @@ func (a *attachment) keepFailed(ctx context.Context, msg mail, md *jetstream.Msg
 	if nakErr := msg.NakWithDelay(delay); nakErr != nil {
 		a.log.Warn("nak_failed", "error", nakErr.Error())
 	}
-	a.awaitLocked(msg, delay)
+	a.awaitLocked(msg, delay, sharedWait{})
 }
 
 // letterOf is the identity a subscription's dead letter of the delivery md

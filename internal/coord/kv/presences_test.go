@@ -2,7 +2,6 @@ package kv
 
 import (
 	"maps"
-	"slices"
 	"testing"
 	"time"
 
@@ -27,8 +26,8 @@ func TestLivePresencesListsOnlyLiveNodeLeasesAndWritesNothing(t *testing.T) {
 		return out
 	}
 
-	if ids, err := LivePresences(ctx, js, "absent", false); err != nil || len(ids) != 0 {
-		t.Fatalf("LivePresences with no lease bucket = %v, %v; want none", ids, err)
+	if holders, err := LivePresences(ctx, js, "absent", false); err != nil || len(holders) != 0 {
+		t.Fatalf("LivePresences with no lease bucket = %v, %v; want none", holders, err)
 	}
 	if got := streams(); len(got) != 0 {
 		t.Fatalf("LivePresences with no lease bucket created %v", got)
@@ -44,18 +43,17 @@ func TestLivePresencesListsOnlyLiveNodeLeasesAndWritesNothing(t *testing.T) {
 		}
 		return lease
 	}
-	nodeA := acquire(coord.NodeResource("node-a"), "node-a")
-	acquire(coord.NodeResource("node-b"), "node-b")
-	acquire(coord.ClassSeat.Resource("ceo"), "node-a")
+	nodeA := acquire(coord.NodeResource("node-a"), "node-a:1")
+	acquire(coord.NodeResource("node-b"), "node-b:1")
+	acquire(coord.ClassSeat.Resource("ceo"), "node-a:1")
 
 	before := streams()
-	ids, err := LivePresences(ctx, js, prefix, false)
+	holders, err := LivePresences(ctx, js, prefix, false)
 	if err != nil {
 		t.Fatalf("LivePresences: %v", err)
 	}
-	slices.Sort(ids)
-	if !slices.Equal(ids, []string{"node-a", "node-b"}) {
-		t.Fatalf("LivePresences = %v, want the two nodes and not the seat", ids)
+	if want := map[string]string{"node-a": "node-a:1", "node-b": "node-b:1"}; !maps.Equal(holders, want) {
+		t.Fatalf("LivePresences = %v, want the two nodes, each by its process, and not the seat", holders)
 	}
 	if after := streams(); !maps.Equal(before, after) {
 		t.Fatalf("LivePresences changed the broker's streams from %v to %v", before, after)
@@ -64,7 +62,7 @@ func TestLivePresencesListsOnlyLiveNodeLeasesAndWritesNothing(t *testing.T) {
 	if _, err := s.Release(ctx, nodeA.Resource, nodeA.Owner, nodeA.Epoch); err != nil {
 		t.Fatalf("release node-a's presence: %v", err)
 	}
-	if ids, err = LivePresences(ctx, js, prefix, false); err != nil || !slices.Equal(ids, []string{"node-b"}) {
-		t.Fatalf("LivePresences after node-a let go = %v, %v; want node-b alone", ids, err)
+	if holders, err = LivePresences(ctx, js, prefix, false); err != nil || !maps.Equal(holders, map[string]string{"node-b": "node-b:1"}) {
+		t.Fatalf("LivePresences after node-a let go = %v, %v; want node-b alone", holders, err)
 	}
 }

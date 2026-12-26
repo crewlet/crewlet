@@ -253,6 +253,68 @@ describe("a gesture that needs a fresher proof", () => {
     },
   );
 
+  /** A session single sign-on opened, whose person holds `credentials`. */
+  const byIssuer = (credentials: unknown[]): Record<string, Answer[]> => ({
+    "/auth/session": [
+      {
+        status: 200,
+        body: { person: "p-1", login: "jane.doe", kind: "person", opened_by_issuer: true },
+      },
+    ],
+    "/iam/credentials": [{ status: 200, body: { credentials } }],
+  });
+
+  // THE ENGINE TAKES A CODE AND NO PASSWORD from a session single sign-on
+  // opened, whether its person holds a password or not. Mutations: ask for the
+  // password; send one; call a wrong code a wrong password.
+  test.each([["totp"], ["recovery"]])(
+    "a session single sign-on opened is confirmed with a %s code alone",
+    async (method) => {
+      const sent = engine({
+        "/secrets/GITHUB_TOKEN": [refusedFor("step_up"), { status: 200, body: { stored: true } }],
+        "/auth/step-up": [
+          { status: 401, body: { error: "sign_in_refused", message: "Not accepted." } },
+          STEPPED_UP,
+        ],
+        ...byIssuer([
+          { method: "password", revoked: false },
+          { method, revoked: false },
+        ]),
+      });
+      mount();
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await screen.findByRole("dialog", { name: "Confirm it’s you" });
+      const field = await waitFor(() => {
+        expect(screen.queryByLabelText("Password")).toBeNull();
+        return screen.getByLabelText(/^Code/);
+      });
+      fireEvent.change(field, { target: { value: "111111" } });
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+      await waitFor(() => expect(alerts()).toEqual(["Wrong code. Try again."]));
+      fireEvent.change(field, { target: { value: "222222" } });
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+      await waitFor(() => expect(outcome).toEqual({ stored: true }));
+      expect(sent.filter((s) => s.path === "/auth/step-up").map((s) => s.body)).toEqual([
+        { code: "111111" },
+        { code: "222222" },
+      ]);
+    },
+  );
+
+  // NOTHING TO CONFIRM WITH IS SAID BEFORE ANYBODY TYPES. Mutation: draw the
+  // field for somebody who can never fill it.
+  test("one whose person holds no second factor is told so, with no field", async () => {
+    engine({ "/secrets/GITHUB_TOKEN": [refusedFor("step_up")], ...byIssuer([]) });
+    mount();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Confirm it’s you" });
+    await within(dialog).findByText(/Ask an admin for a sign-in link/);
+    expect(dialog.querySelector("input")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Confirm" })).toBeNull();
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+    await waitFor(() => expect(outcome).toBeInstanceOf(RestError));
+  });
+
   // ONE WINDOW, so the dialog names none: every sensitive gesture is held to
   // the same `step_up`, and a second sentence for a second window would be a
   // claim about a window the engine no longer has.

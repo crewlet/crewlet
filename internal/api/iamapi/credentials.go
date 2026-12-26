@@ -3,7 +3,6 @@ package iamapi
 import (
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -301,7 +300,7 @@ const mintUnknown = "Couldn't confirm the token was created. Create another " +
 // token cannot strip a second factor. That verb is decided ONCE, at the
 // request's instant, and both reads key on it: the credential lookup (refusing
 // BEFORE anything is written) and the revoking snapshot, which refuses a
-// non-token to a request the verb did not admit ([errProofRefused]).
+// non-token to a request the verb did not admit ([iamdomain.ErrProofNeeded]).
 func (s *Service) DeleteCredential(w http.ResponseWriter, r *http.Request) {
 	person := s.subjectOf(r)
 	if person == "" {
@@ -315,7 +314,6 @@ func (s *Service) DeleteCredential(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	now := s.now()
 	held, err := s.directory.Credentials(r.Context(), person)
 	if err != nil {
 		s.unavailable(w, r, "read a person's credentials", err)
@@ -334,60 +332,18 @@ func (s *Service) DeleteCredential(w http.ResponseWriter, r *http.Request) {
 		authz.EnvelopeRefusal(w, r, proof, proved)
 		return
 	}
-	// ended is every credential the revocation withdrew: the one named, and
-	// the recovery codes when it was the last authenticator they stand in
-	// for.
-	var ended []iamdomain.Credential
 	const reason = "a credential was revoked"
 	op, ok := s.opIDFor(w, r, "credentials-revoke", nil)
 	if !ok {
 		return
 	}
 	opID := op.key
-	revoked, err := writer.SetCredentials(r.Context(), iamdomain.CredentialSet{
-		PersonID: person,
-		Apply: func(held []iamdomain.Credential) ([]iamdomain.Credential, error) {
-			// RESET PER RUN: the decide may run again against a fresh
-			// snapshot, and the verdict is the last run's.
-			ended = nil
-			out := make([]iamdomain.Credential, 0, len(held))
-			for _, c := range held {
-				if c.ID != id || !c.RevokedAt.IsZero() {
-					out = append(out, c)
-					continue
-				}
-				// ONLY WHAT WAS ADMITTED: anything but a token is
-				// revoked only by a request the proof verb admitted,
-				// and REFUSED here rather than stepped over, so a
-				// credential this node could not name before the
-				// decide is answered exactly as the refusal above.
-				if c.Method != iamdomain.MethodToken && !mayProve {
-					return nil, errProofRefused
-				}
-				c.RevokedAt = now
-				ended = append(ended, c)
-				out = append(out, c)
-			}
-			// THE LAST AUTHENTICATOR TAKES ITS RECOVERY CODES WITH IT, as
-			// the second-factor reset takes both: codes stand in for an
-			// authenticator, and held alone they are a second factor every
-			// sign-in asks for with ten single-use answers and no way to
-			// make more — the state the recovery route refuses to create.
-			if len(ended) == 1 && ended[0].Method == iamdomain.MethodTOTP &&
-				!slices.ContainsFunc(out, liveOf(iamdomain.MethodTOTP)) {
-				for i := range out {
-					if liveOf(iamdomain.MethodRecovery)(out[i]) {
-						out[i].RevokedAt = now
-						ended = append(ended, out[i])
-					}
-				}
-			}
-			return out, nil
-		},
-		OpID:   op.id,
-		Reason: reason,
+	done, err := writer.RevokeCredential(r.Context(), iamdomain.CredentialRevocation{
+		PersonID: person, CredentialID: id, MayProve: mayProve,
+		OpID: op.id, Reason: reason,
 	})
-	if errors.Is(err, errProofRefused) {
+	revoked := done.Result
+	if errors.Is(err, iamdomain.ErrProofNeeded) {
 		authz.EnvelopeRefusal(w, r, proof, proved)
 		return
 	}
@@ -400,10 +356,10 @@ func (s *Service) DeleteCredential(w http.ResponseWriter, r *http.Request) {
 	}
 	if revoked.Collapsed {
 		// A RETRY OF A REVOCATION THAT HAD ALREADY LANDED, answered from
-		// the ledger before this call's decide ran — so `found` above is
-		// nobody's verdict, and "nothing changed" would report a
-		// revocation that landed as one that did not. The call that made
-		// it is the one that announced it, where it saw its own outcome.
+		// the ledger — so what this call ended is nobody's verdict, and
+		// "nothing changed" would report a revocation that landed as one
+		// that did not. The call that made it is the one that announced
+		// it, where it saw its own outcome.
 		s.answerWrite(w, r, opID, revoked, nil, map[string]any{
 			"id": id,
 			"detail": "This was already revoked. Check the person's " +
@@ -411,7 +367,7 @@ func (s *Service) DeleteCredential(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if len(ended) == 0 {
+	if len(done.Ended) == 0 {
 		// THE WRITE STILL LANDED, carrying the set unchanged, and the
 		// answer says so rather than reporting a 404: the revocation
 		// was idempotent and a caller retrying after a timeout must not
@@ -423,7 +379,7 @@ func (s *Service) DeleteCredential(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	for _, c := range ended {
+	for _, c := range done.Ended {
 		log.InfoContext(r.Context(), "iam_credential_revoked",
 			"person", person, "credential", c.ID)
 		s.audit.Emit(r.Context(), types.IAMCredentialRevoked{
@@ -434,28 +390,6 @@ func (s *Service) DeleteCredential(w http.ResponseWriter, r *http.Request) {
 	}
 	s.answerWrite(w, r, opID, revoked, nil, map[string]any{"id": id})
 }
-
-// liveOf matches a credential of one method that nothing has revoked.
-func liveOf(method iamdomain.CredentialMethod) func(iamdomain.Credential) bool {
-	return func(c iamdomain.Credential) bool {
-		return c.Method == method && c.RevokedAt.IsZero()
-	}
-}
-
-// errProofRefused is a revocation's snapshot finding the credential it names is
-// one only the proof verb may revoke, for a request that verb did not admit.
-//
-// A REFUSAL AND NOT A SKIP, which is what it was: the snapshot stepped over the
-// credential and published the set unchanged, so a token naming its owner's
-// password before this node had listed it landed a record on the person —
-// a version and an `iam_history` row saying a credential was revoked, written
-// as the token — and answered 200 "no live credential with that id … nothing
-// changed" about a credential that exists and is live, where the node that had
-// listed it answered 403. [iamdomain.CredentialSet.Apply] may refuse with
-// nothing published, and the handler answers the proof verb's own refusal, so
-// both node states give one answer.
-var errProofRefused = errors.New("iamapi: revoking this credential changes " +
-	"how its owner proves who they are, which this request may not do")
 
 // credentialByID is the row one id names among a person's credentials, live or
 // not.

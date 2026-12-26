@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // failingRuns is a run store that can't be read, as a node's coordination
@@ -43,7 +44,7 @@ func TestAPeersTailClassesItsOwnBlipAsAWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	if ok, err := runs.MarkSuspended(ctx, "t1",
-		sandbox.Suspension{State: json.RawMessage(`{"x":1}`)}); err != nil || !ok {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, runs, "t1"), State: json.RawMessage(`{"x":1}`)}); err != nil || !ok {
 		t.Fatalf("mark suspended: %v %v", ok, err)
 	}
 	run, _, err := runs.Get(ctx, "t1")

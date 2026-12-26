@@ -66,6 +66,11 @@ func (c *Coordinator) SealedAway(ctx context.Context, handle, turn string) error
 	if err != nil {
 		return fmt.Errorf("reading whether the company restores sealed boxes: %w", err)
 	}
+	if kept, found, unread := c.keptOf(ctx, turn); off == "" && unread == nil && found && kept.naming() {
+		if _, here, open := c.nameSettled(ctx, kept); open != nil || here {
+			return open
+		}
+	}
 	row, err := c.kept.archives.Read(ctx, handle, turn)
 	switch {
 	case errors.Is(err, ErrNoBoxArchive) && off != "":

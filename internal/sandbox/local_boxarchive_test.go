@@ -31,7 +31,7 @@ func TestAKeptBoxsHomeIsSealedAndRestoredIntoANewBox(t *testing.T) {
 	if err := os.Symlink("repo/main.go", filepath.Join(box.Home(), "main")); err != nil {
 		t.Fatalf("symlink: %v", err)
 	}
-	if _, err := local.KeepBox(t.Context(), box.ID(), nil); err != nil {
+	if _, err := local.KeepBox(t.Context(), box.ID(), nil, nil); err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
 	var sealed bytes.Buffer
