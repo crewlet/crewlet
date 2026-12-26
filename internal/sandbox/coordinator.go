@@ -1092,6 +1092,8 @@ type Coordinator struct {
 	// and holdBusy, holdDirty and holdGen the serialisation
 	// [Coordinator.reconcileHold] runs under. All under mu.
 	retries map[string]*answerRetry
+	// scanned are the boxes kept but for their record, by turn id ([keptScan]). Under mu.
+	scanned map[string]keptScan
 	// releases are the claim hand-backs this node is making or owes, by turn id,
 	// recorded before each is sent, each with its write in its run's entry
 	// ([Coordinator.writing]); claiming counts the claims of a job's completion
@@ -1372,6 +1374,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		moves:        map[string]uint64{},
 		attempts:     map[answerKey]map[string]answerBudget{},
 		retries:      map[string]*answerRetry{},
+		scanned:      map[string]keptScan{},
 		releases:     map[string]*claimRelease{},
 		claiming:     map[string]int{},
 		writing:      map[string]*runWrites{},
@@ -5293,10 +5296,10 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 		// failure.
 		c.oweEndingAfter(ctx, decided, e, 0)
 		return &ending, nil
-	case errors.Is(err, errKeepUnlooked):
+	case errors.Is(err, errKeepUnlooked), errors.Is(err, errKeepUndecided):
 		// ITS BOX IS STILL TO KEEP: tried again as a recovered one is, holding the run's
 		// slot and conversation alone.
-		c.finishKeeping(decided, e, answerRetryCeiling, true)
+		c.finishKeeping(decided, e, answerRetryCeiling, errors.Is(err, errKeepUnlooked))
 		return &ending, nil
 	case errors.Is(err, errPassesRunning):
 		// THE ENDING WAITS IN FINISHING for its job's passes, holding no slot

@@ -586,7 +586,7 @@ type answerRetry struct {
 	silent silence
 
 	// unlooked is when a keep of the box this series ends its run with first got no answer
-	// of the box's cell, by this node's clock; zero until then ([Coordinator.notKept]).
+	// of the box's cell or its records, by this node's clock; zero until then ([Coordinator.notKept]).
 	unlooked time.Time
 
 	// stop cancels the pending attempt, reporting whether it had not yet
@@ -2300,6 +2300,7 @@ func (c *Coordinator) releaseOwed(handle string) {
 		}
 	}
 	delete(c.owed, handle)
+	maps.DeleteFunc(c.scanned, func(_ string, s keptScan) bool { return s.handle == handle })
 }
 
 // dropOwed forgets one owed answer's series on a seat this node does not hold,
@@ -2317,6 +2318,7 @@ func (c *Coordinator) dropOwed(ctx context.Context, handle, turnID string) {
 		}
 		delete(c.retries, turnID)
 	}
+	delete(c.scanned, turnID)
 	if cr := c.releases[turnID]; cr != nil {
 		// ITS WRITE IN THE RUN'S ENTRY GOES WITH IT, answered as one that did
 		// not land: no answer of it is taken here again (countwrite.go). The

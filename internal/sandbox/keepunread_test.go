@@ -1,0 +1,241 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync/atomic"
+	"testing"
+)
+
+// endUnanswered ends run as its settle does, which a box still to keep never fails.
+func endUnanswered(t *testing.T, rig *coordRig, run PendingRun) {
+	t.Helper()
+	again := ending{fence: rigLease, whileIn: Active, launch: EveryLaunch}
+	if _, err := rig.coordinator.endRecord(t.Context(), run, again); err != nil {
+		t.Fatalf("the ending of a box still to keep = %v, want it tried again", err)
+	}
+}
+
+// keepHolds is the slots run holds, whether its conversation waits, and whether its whole seat does.
+func keepHolds(rig *coordRig, run PendingRun) (slots int, conversation, seat bool) {
+	c := rig.coordinator
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.runs["swe"].holding, c.busyLocked("swe", run.ConversationKey), c.wantsHoldLocked("swe")
+}
+
+// AN ANSWER THAT DID NOT COME DECIDES NOTHING ABOUT A BOX: whichever read or write of its keep
+// gets none, the box stays, only its conversation waiting, and it is kept once one comes, its
+// home read once. The stores the ending cannot finish without are asked for as long as they are
+// silent; the node's own records, as long as a cell that is away.
+//
+// Mutations: let the box go on any one of them, and its work is deleted; count a store's silence
+// as a cell's, and a longer one deletes it; scan again for a record or a count that failed, and
+// the next turn is not told what the scan removed; hold the seat for it, and its mail waits.
+func TestAnUnansweredKeepLeavesItsBox(t *testing.T) {
+	t.Parallel()
+	store := func(call string) func(*coordRig, *keptStore, bool) {
+		return func(rig *coordRig, _ *keptStore, silent bool) {
+			rig.coordinator.pending = rig.pending
+			if silent {
+				rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{call}}
+			}
+		}
+	}
+	silence := errors.New("no answer")
+	for name, tc := range map[string]struct {
+		ask     func(rig *coordRig, records *keptStore, silent bool)
+		bounded bool
+	}{
+		"the runs bucket's clock":            {ask: store("RunsNow")},
+		"what the box was handed":            {ask: store("Handed")},
+		"the record of what it holds now":    {ask: store("JoinHanded")},
+		"the count of the boxes held beside": {ask: store("ListActive")},
+		"the conversation's head": {ask: func(rig *coordRig, _ *keptStore, silent bool) {
+			rig.coordinator.kept.heads = headsSpy{}
+			if silent {
+				rig.coordinator.kept.heads = headsSpy{err: silence}
+			}
+		}},
+		"the kept boxes' records": {bounded: true, ask: func(_ *coordRig, records *keptStore, silent bool) {
+			records.listErr = nil
+			if silent {
+				records.listErr = silence
+			}
+		}},
+		"the write of its record": {bounded: true, ask: func(_ *coordRig, records *keptStore, silent bool) {
+			records.failKeep = nil
+			if silent {
+				records.failKeep = func() (bool, error) { return false, silence }
+			}
+		}},
+	} {
+		for _, long := range []bool{false, true} {
+			t.Run(name+map[bool]string{true: ", for long"}[long], func(t *testing.T) {
+				t.Parallel()
+				inBubble(t, func(t *testing.T) {
+					rig, logbook, provider, records, _, m := keepingNode(t, 32<<30)
+					launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+					run := decideSettled(t, rig, "t2", CaptureLanded)
+					rig.coordinator.seatCap = func(string) int { return 2 }
+					var scans atomic.Int32
+					provider.onKeep = func(context.Context) error { scans.Add(1); return nil }
+					killed := func() bool { return slices.Contains(provider.KilledIDs(), run.SandboxID) }
+
+					tc.ask(rig, records, true)
+					endUnanswered(t, rig, run)
+					slots, conversation, seat := keepHolds(rig, run)
+					if row := rig.get("t2"); !row.KeepingBox() || killed() || slots != 1 || !conversation || seat {
+						t.Fatalf("with no answer the box is still to keep %v, killed %v, the run holding %d slots, its "+
+							"conversation %v and the whole seat %v; want it there and its conversation alone waiting",
+							row.KeepingBox(), killed(), slots, conversation, seat)
+					}
+					if long {
+						rig.now = rig.now.Add(2 * keepUnlookedFor)
+						rig.fireRetries()
+						if killed() != tc.bounded || rig.gone("t2") != tc.bounded {
+							t.Fatalf("with no answer for long the box is killed %v and its ending finished %v, want %v",
+								killed(), rig.gone("t2"), tc.bounded)
+						}
+						if tc.bounded {
+							return
+						}
+					}
+					tc.ask(rig, records, false)
+					if rig.fireRetries() == 0 {
+						t.Fatal("nothing tries the keep again")
+					}
+					r, recorded := records.record(run.SandboxID)
+					if !recorded || killed() || !rig.gone("t2") {
+						t.Errorf("once answered the box is recorded %v, killed %v, its ending finished %v; want it kept",
+							recorded, killed(), rig.gone("t2"))
+					}
+					if scans.Load() != 1 || !slices.Equal(r.Removed, provider.removed) {
+						t.Errorf("its home was scanned %d times and its record tells %v removed, want once and %v",
+							scans.Load(), r.Removed, provider.removed)
+					}
+					rig.coordinator.mu.Lock()
+					defer rig.coordinator.mu.Unlock()
+					if len(rig.coordinator.scanned) != 0 {
+						t.Errorf("a box recorded kept is still held as scanned: %v", rig.coordinator.scanned)
+					}
+				})
+			})
+		}
+	}
+}
+
+// A STORE'S SILENCE HOLDS A BOX NO LONGER THAN ITS AGE, nor one nothing would keep. Mutation: ask
+// for the head, or the clock, before the box's own refusals, and it waits for no use.
+func TestABoxNobodyWouldKeepWaitsForNoStore(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		change func(*PendingRun)
+		refuse []string
+		heads  headsSpy
+	}{
+		"past its age, the head unread": {heads: headsSpy{err: errRefusedCall},
+			change: func(run *PendingRun) { run.BoxSince = olderBy(run.BoxSince, KeptBoxMaxAge) }},
+		"its capture refused, the clock unread": {refuse: []string{"RunsNow"},
+			change: func(run *PendingRun) { run.Capture.State = CaptureRefused }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, _, _, _, m := keepingNode(t, 32<<30)
+				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+				run := decideSettled(t, rig, "t2", CaptureLanded)
+				tc.change(&run)
+				rig.coordinator.kept.heads = tc.heads
+				rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: tc.refuse}
+				if keeps(t, rig.coordinator, run) {
+					t.Error("the box was kept, want it let go")
+				}
+			})
+		})
+	}
+}
+
+// ONE BOX'S UNREADABLE RECORD COSTS NO OTHER BOX: a file that stays bad on the node's disk would
+// else delete the work of every turn that ends there. Its own box waits for it.
+//
+// Mutations: take the short list for none, in the keep or in its count of the room, and the box
+// waits and goes; take its own missing record for none, and it is kept over it.
+func TestAnotherBoxsUnreadableRecordCostsNoBox(t *testing.T) {
+	t.Parallel()
+	for name, own := range map[string]bool{"another box's": false, "its own": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, logbook, _, records, _, m := keepingNode(t, 32<<30)
+				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+				run := decideSettled(t, rig, "t2", CaptureLanded)
+				if records.unread = "box-of-another"; own {
+					records.unread = run.SandboxID
+				}
+				kept, err := rig.coordinator.keepBox(t.Context(), run)
+				if kept == own || errors.Is(err, errKeepUnlooked) != own {
+					t.Errorf("the box is kept %v, %v; want it to wait for its record: %v", kept, err, own)
+				}
+			})
+		})
+	}
+}
+
+// A BOX WHOSE RECORD DOES NOT READ IS STILL ON THE DISK: it counts in the node's budget, measured
+// once, and is never evicted for another, which is not kept past the budget.
+//
+// Mutations: count it nothing, and a keep that does not fit is made; measure it at each count,
+// and every keep walks its home.
+func TestABoxWithAnUnreadableRecordCountsInTheRoom(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, _, provider, records, _, m := keepingNode(t, 4*boxUnit)
+		provider.live = 3 * boxUnit
+		box, err := rig.provider.Create(t.Context(), Spec{Placement: Direct})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		records.unread = box.ID()
+		c := rig.coordinator
+		for need, want := range map[int64]bool{boxUnit: true, 2 * boxUnit: false} {
+			if got := fits(t, c, m, c.diskKeeperOf(Direct), need); got != want {
+				t.Errorf("beside a box of 3 units whose record does not read, one of %d units fits 4: %v, want %v",
+					need/boxUnit, got, want)
+			}
+		}
+		if got := provider.measures(); !slices.Equal(got, []string{box.ID()}) {
+			t.Errorf("the box was measured %v, want once", got)
+		}
+		if slices.Contains(provider.KilledIDs(), box.ID()) {
+			t.Error("the box was evicted on a record nobody could read")
+		}
+	})
+}
+
+// ONE UNREADABLE RECORD STOPS NO WATCH: the node's other kept boxes still go at their age, or a
+// file that stays bad would keep every one of them on the disk. Mutation: end the pass on the
+// short list, and the aged box stays.
+func TestAnUnreadableRecordStopsNoWatchOfTheOthers(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, records, _, m := keepingNode(t, 32<<30)
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := settled(rig, "t2")
+		if !keeps(t, rig.coordinator, run) {
+			t.Fatal("the premise: the box was not kept")
+		}
+		finish(t, rig, "t2")
+		r, _ := records.record(run.SandboxID)
+		r.BoxSince = olderBy(r.BoxSince, KeptBoxMaxAge)
+		if err := records.Keep(t.Context(), r); err != nil {
+			t.Fatalf("Keep: %v", err)
+		}
+		records.unread = "box-of-another"
+		rig.coordinator.WatchKept(t.Context())
+		if !slices.Contains(provider.KilledIDs(), run.SandboxID) {
+			t.Error("a box past its age stays while another box's record does not read")
+		}
+	})
+}
