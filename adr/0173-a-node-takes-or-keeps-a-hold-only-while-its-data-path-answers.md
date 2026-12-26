@@ -13,6 +13,8 @@
   - `internal/coord/kv.TestACarrierRefusesAHoldBeforeAnythingIsSent`
   - `internal/engine.TestAHoldIsRefusedWhileTheDataPathIsDead`
   - `internal/engine.TestALeafsHoldIsRefusedOnceItsDataLinkFallsSilent`
+  - `internal/queue/jetstream.TestAnAcknowledgedWriteProvesTheLinkItCrossed`
+  - `internal/queue/jetstream.TestAWriteProvesOnlyTheLinkItBeganOn`
 - **Measured:** a probe every 5 s of about 120 bytes, answered in about 700 (164 B/s, 0.5% of the floor); refused 5.03 s after a probe unanswered while the data link carried nothing, 30 s after a success where the fleet answers "not available", and at 246 s on the shipped pings (two minutes, two out) where the link moves and nothing answers; so a data flow that dies silently stops renewals within about ten seconds and frees the node's seats within about 55 s at the shipped 45 s lease, and a member cut off from its peers within 30 s and a probe period, 80 s with the lease. A lease link on a member that answers nothing is moved 5.03 s after its first unanswered probe, 5 to 10 s into the silence, or at the first "not available" 30 s past its last success; at the 15 s floor lease, renewed every 4 s, a lease outlives its last renewal by 11 to 15 s, so a move and the leaf's one-second redial mostly leave a renewal room to land on the new link.
 - **Cost-when-tried:** not tried in the tree. A gate on the first hop alone keeps a cut-off member's leaves holding seats for the whole partition, and a silently dead flow's until the leaf's pings close it, up to six minutes; co-locating the two links needs connection steering the broker does not offer.
 - **Tag-status:** unreleased
@@ -38,6 +40,15 @@ claim or a renewal, refusing as unknown before anything is sent; a release and
 every read are never refused, since giving a hold up is always right. The
 engine (`internal/engine`) wires it into the KV store alone: in-process leases
 have no link to fail apart on.
+
+**A write the fleet acknowledges proves the link it crossed, as an answered probe
+does.** The "not available" budget is for a member cut off from its peers. A
+member that no longer writes its list of streams gives everybody's probe the same
+answer while every stream goes on, and healthy nodes would give up their seats for
+it. Only a write tells the two apart: most copies of its stream have it, so no
+member that is cut off acknowledges one. It proves that link alone, since a leaf's
+two links land on members of their own; on a member both connections end in its own
+server, so a lease written there proves the data path too.
 
 **The lease link is probed and moved the same way.** A member cut off from
 its peers keeps answering a leaf's pings, and a leaf remote has no ping of its
