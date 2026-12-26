@@ -13,6 +13,7 @@
   - `internal/engine.TestANodeStaysWhileAnothersCopyLacksMessages`
   - `internal/engine.TestANodeWhoseCopyStoppedGoesPastOneThatWaitsForIt`
   - `internal/engine.TestNoTwoNodesWaitForEachOtherForGood`
+  - `internal/engine.TestNoWalkTakesTheLastOfAnything`
   - `internal/engine.TestANodeAsksByWhatItGoesFor`
   - `internal/engine.TestANodeIsRestartedBeforeItIsStoppedWhereItsListStopped`
   - `internal/shortcopy.TestWhatTheOthersLackIsFoundAtOnce`
