@@ -70,8 +70,9 @@ type File struct {
 	release      func()
 	// unheld is why this process didn't get its lock, nil where it did or never asked for it.
 	unheld error
-	// mu is held over what lies beside the file of a change of it (change.go).
-	mu sync.Mutex
+	// mu is held over what lies beside the file of a change of it (change.go), and looking over a look at one that isn't
+	// made ([File.Staged]), which can take seconds.
+	mu, looking sync.Mutex
 }
 
 // Read reads the file at path.

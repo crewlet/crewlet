@@ -143,6 +143,36 @@ func NewHandChange(patch map[string]any) (*HandChange, error) {
 	return out, nil
 }
 
+// SettingsBetween is the path of each setting that was and is, two texts of a node's file, don't give alike.
+func SettingsBetween(was, is []byte) ([]string, error) {
+	before, err := ParseNodeFile(was)
+	if err != nil {
+		return nil, err
+	}
+	after, err := ParseNodeFile(is)
+	if err != nil {
+		return nil, err
+	}
+	paths := []string{}
+	for _, move := range movesBetween(before.given, after.given) {
+		paths = append(paths, move.Path)
+	}
+	return paths, nil
+}
+
+// SettingsNamed is the path of each setting that patch, a change of a node's file, names. WHAT NOTHING IS CALLED IS LEFT
+// OUT, so that a record of what somebody asked for holds none of their own words, a credential in the wrong place for one.
+func SettingsNamed(patch map[string]any) []string {
+	named := []string{}
+	wholeFile().eachSetting(patch, func(p place, _ any) {
+		if p.is != nil {
+			named = append(named, p.setting)
+		}
+	})
+	slices.Sort(named)
+	return named
+}
+
 // movesBetween is each setting that isn't the same in was and is, by path, its rule still to be found.
 func movesBetween(was, is map[string]any) []SettingMove {
 	before, after, places := map[string]any{}, map[string]any{}, map[string]place{}
