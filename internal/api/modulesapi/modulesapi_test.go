@@ -139,7 +139,7 @@ func TestAnOfferSaysWhatIsNew(t *testing.T) {
 func TestAnOfferSaysWhichAnswersItDropsAndNeeds(t *testing.T) {
 	t.Parallel()
 	company, err := config.ParseCompanyDocument([]byte("name: Acme\nmodules:\n  second: {version: 1.4.0, digest: \"" + digest + "\"}\n" +
-		"integrations: {second: {settings: {workspace: acme}}}\n" +
+		"integrations: {second: {settings: {workspace: acme}}, other: {module: second}}\n" +
 		"roles: [{name: Ana, handle: ana, integrations: {second: {settings: {nickname: A}}}}]\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -151,6 +151,8 @@ func TestAnOfferSaysWhichAnswersItDropsAndNeeds(t *testing.T) {
 		"api_key: {kind: secret, label: API key}", "api_key: {kind: secret, label: API key}\n    team_id: {kind: text, label: Team ID}")}
 	stale := modulesapi.Answer{Connection: "second", Agent: "ana", Setting: "nickname", Label: "Name in the tracker"}
 	needed := modulesapi.Answer{Connection: "second", Setting: "team_id", Label: "Team ID"}
+	others := needed
+	others.Connection = "other"
 	for route, body := range map[string]string{
 		"POST /modules/look":      `{"address":"ghcr.io/acme/tracker","as":"second"}`,
 		"POST /modules?as=second": "the archive",
@@ -158,9 +160,14 @@ func TestAnOfferSaysWhichAnswersItDropsAndNeeds(t *testing.T) {
 		var offer modulesapi.Offer
 		w := ask(t, next, company, iam.AllGrants, route, body, &offer)
 		if w.Code != http.StatusOK || offer.Module.Name != "second" || offer.Installed == nil ||
-			!slices.Equal(offer.Stale, []modulesapi.Answer{stale}) || !slices.Equal(offer.Needed, []modulesapi.Answer{needed}) {
+			!slices.Equal(offer.Stale, []modulesapi.Answer{stale}) || !slices.Equal(offer.Needed, []modulesapi.Answer{others, needed}) {
 			t.Errorf("%s answers %d %s", route, w.Code, w.Body)
 		}
+	}
+	var installed modulesapi.Installed
+	if w := ask(t, next, company, iam.AllGrants, "GET /modules", "", &installed); len(installed.Modules) != 1 ||
+		!slices.Equal(installed.Modules[0].Connections, []string{"other", "second"}) {
+		t.Errorf("the list answers %d %s", w.Code, w.Body)
 	}
 	if w := ask(t, next, company, iam.AllGrants, "POST /modules", "the archive", nil); !strings.Contains(w.Body.String(), `"stale":[],"needed":[]`) {
 		t.Errorf("under its own name it answers %s", w.Body)

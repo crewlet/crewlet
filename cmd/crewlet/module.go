@@ -177,7 +177,7 @@ func offered(ctx context.Context, client *nodeClient, from, as string) (modulesa
 		if err != nil {
 			return offer, err
 		}
-		if _, _, err := readPackage(archive); err != nil {
+		if _, err := readPackage(archive); err != nil {
 			return offer, fmt.Errorf("%s: %w", from, err)
 		}
 		return offer, client.send(ctx, http.MethodPost, "/modules?"+url.Values{"as": {as}}.Encode(), nil, archive, &offer)
@@ -372,6 +372,9 @@ func moduleRemove(environ config.Source, args []string, stdin io.Reader, stdout,
 		return err
 	case m == nil:
 		return fmt.Errorf("this company installed no module named %s", name)
+	case len(m.Connections) > 0:
+		return fmt.Errorf("%s is connected as %s; disconnect it first, on the dashboard's Integrations page",
+			m.Title, strings.Join(m.Connections, " and "))
 	}
 	if err := agree(stdin, stdout, fmt.Sprintf("Remove %s %s (%s)?", m.Title, m.Version, name), yes); err != nil {
 		return err
@@ -386,16 +389,16 @@ func moduleRemove(environ config.Source, args []string, stdin io.Reader, stdout,
 // ---- the author's half ---------------------------------------------------- //
 
 // readPackage reads a package as the engine will: its files, then its definition.
-func readPackage(archive []byte) (*module.Definition, pack.Files, error) {
+func readPackage(archive []byte) (*module.Definition, error) {
 	files, err := pack.Read(archive)
 	if err != nil {
-		return nil, files, err
+		return nil, err
 	}
 	d, err := module.Parse(files.Definition)
 	if err != nil {
-		return nil, files, fmt.Errorf("%s:\n%w", pack.Definition, err)
+		return nil, fmt.Errorf("%s:\n%w", pack.Definition, err)
 	}
-	return d, files, nil
+	return d, nil
 }
 
 // packed is a module's package, from its folder or a file packed before.
@@ -416,7 +419,7 @@ func packed(from string) ([]byte, *module.Definition, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", from, err)
 	}
-	d, _, err := readPackage(archive)
+	d, err := readPackage(archive)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", from, err)
 	}
