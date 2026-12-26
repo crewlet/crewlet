@@ -92,7 +92,8 @@ func (r *runsRig) begin(t *testing.T, run sandbox.PendingRun) string {
 		t.Fatalf("BeginLaunch %s: %v", turn, err)
 	}
 	if suspended, err := r.store.MarkSuspended(t.Context(), turn,
-		sandbox.Suspension{State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !suspended {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, r.store, turn),
+			State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !suspended {
 		t.Fatalf("MarkSuspended %s = %v, %v", turn, suspended, err)
 	}
 	return opened.LaunchID
@@ -518,7 +519,8 @@ func (r *runsRig) launchOn(t *testing.T, turn, seat, requester, item, conversati
 		t.Fatalf("BeginLaunch %s: %v", turn, err)
 	}
 	if suspended, err := r.store.MarkSuspended(t.Context(), turn,
-		sandbox.Suspension{State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !suspended {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, r.store, turn),
+			State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !suspended {
 		t.Fatalf("MarkSuspended %s = %v, %v", turn, suspended, err)
 	}
 	return opened.LaunchID

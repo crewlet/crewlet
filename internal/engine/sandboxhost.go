@@ -155,10 +155,12 @@ func (b *boxReads) askHost(ctx context.Context, run sandbox.PendingRun,
 	var watching sync.WaitGroup
 	watching.Go(func() { heard = b.watchRead(askCtx, run.LaunchNode, req.ID, end) })
 	replies, err := b.queue.Ask(askCtx, boxReadSubject(run.LaunchNode), sealed, 1)
-	gone, unserved := errors.Is(context.Cause(askCtx), errBoxReadGone), askCtx.Err() == nil
+	gone, unserved := errors.Is(context.Cause(askCtx), errBoxReadGone), errors.Is(err, queue.ErrNobodyServes)
 	end(nil)
 	watching.Wait()
-	if err != nil {
+	// A HOST THAT SERVES NO READS IS SILENT, which counts towards giving it up ([sandbox.ErrBoxHostSilent]),
+	// though it was handed nothing: this node could ask, and nobody was there.
+	if err != nil && !unserved {
 		// THIS NODE COULD NOT ASK: no evidence about the box, and none about
 		// its host, handled as a host that did not answer.
 		return sandbox.Result{}, false, heard, fmt.Errorf("%w: asking %s: %w",
@@ -187,7 +189,7 @@ func (b *boxReads) askHost(ctx context.Context, run sandbox.PendingRun,
 	case gone:
 		return sandbox.Result{}, false, heard, fmt.Errorf("%w: %s no longer has the read in hand: it stopped or "+
 			"restarted, or its broker lost it", sandbox.ErrBoxHostSilent, run.LaunchNode)
-	case unserved && len(replies) == 0:
+	case unserved:
 		return sandbox.Result{}, false, heard, fmt.Errorf("%w: no process of %s serves the reads of its boxes",
 			sandbox.ErrBoxHostSilent, run.LaunchNode)
 	}

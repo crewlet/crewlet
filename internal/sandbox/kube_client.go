@@ -86,7 +86,7 @@ func newKubeAPI(in *rest.Config) (*KubeAPI, error) {
 // kubeConfig is in with the engine's settings: no proxy, whatever the
 // environment says, as the engine dials its own cluster; no client-side rate
 // limit (QPS -1); each answer's Date recorded for a timed read ([kubeDating]);
-// the API server's warnings and client-go's own log in the engine's log.
+// the API server's warnings in the engine's log.
 //
 // NO CLIENT-SIDE LIMIT because client-go's default of 5 a second, bursting to
 // 10, throttles a node at about 70 running boxes (two reads and three execs
@@ -99,12 +99,13 @@ func kubeConfig(in *rest.Config) *rest.Config {
 	cfg.UserAgent = "crewlet"
 	cfg.WarningHandlerWithContext = kubeWarnings{}
 	cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper { return kubeDating{next: rt} })
-	kubeLogOnce()
 	return cfg
 }
 
-// kubeLogOnce sends client-go's own log (klog, process-wide) to the engine's.
-var kubeLogOnce = sync.OnceFunc(func() { klog.SetSlogLogger(log) })
+// CLIENT-GO'S OWN LOG GOES TO THE ENGINE'S as the package loads, never as a
+// client is made: klog keeps one logger for the process and sets it with no lock,
+// so none may be set once a goroutine of client-go's could read it.
+func init() { klog.SetSlogLogger(log) }
 
 // kubeWarnings logs the API server's warnings, a deprecation among them.
 type kubeWarnings struct{}
@@ -195,12 +196,20 @@ func kubeStreamExec(cfg *rest.Config, core kubernetes.Interface, opening time.Du
 }
 
 // notUpgraded is err, an exec's, naming what to look at where the exec was refused its
-// WebSocket. One answered with a Kubernetes status says itself what is wrong (a right the
-// engine lacks, a pod that is gone); an API server older than 1.30 answers a bare 403.
+// WebSocket. One answered with a Kubernetes status says itself what is wrong (a pod that is
+// gone), but for a right the engine lacks: it names the one verb it asked for first, where a
+// WebSocket exec is a GET, authorised as `get` on every version and as `create` too from
+// 1.35. An API server older than 1.30 answers a bare 403.
 func notUpgraded(err error) error {
 	var refused *httpstream.UpgradeFailureError
 	var status apierrors.APIStatus
-	if !errors.As(err, &refused) || errors.As(refused.Cause, &status) {
+	switch {
+	case !errors.As(err, &refused):
+		return err
+	case apierrors.IsForbidden(refused.Cause):
+		return fmt.Errorf("the exec was refused, so its command did not run: the engine's account needs both get and "+
+			"create on pods/exec in the boxes' namespace: %w", err)
+	case errors.As(refused.Cause, &status):
 		return err
 	}
 	return fmt.Errorf("the exec was refused its WebSocket, so its command did not run: look at the API server's "+

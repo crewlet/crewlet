@@ -328,7 +328,7 @@ func testSuspendingOpensTheRunToTheTail(t *testing.T, s sandbox.PendingStore) {
 	// pollable at the same instant. Two writes would leave a running row
 	// with nothing to resume into, which is the state the poll fires on.
 	mustBeginLaunch(t, s, run("t1"))
-	suspended, err := s.MarkSuspended(t.Context(), "t1", suspension())
+	suspended, err := s.MarkSuspended(t.Context(), "t1", suspension(t, s, "t1"))
 	if err != nil || !suspended {
 		t.Fatalf("mark suspended: suspended=%v err=%v", suspended, err)
 	}
@@ -353,7 +353,7 @@ func testOnlyALaunchingRunCanSuspend(t *testing.T, s sandbox.PendingStore) {
 	mustLaunched(t, s, run("t1"))
 	mustClaim(t, s, "t1")
 
-	suspended, err := s.MarkSuspended(t.Context(), "t1", suspension())
+	suspended, err := s.MarkSuspended(t.Context(), "t1", suspension(t, s, "t1"))
 	if err != nil {
 		t.Fatalf("mark suspended: %v", err)
 	}
@@ -362,6 +362,60 @@ func testOnlyALaunchingRunCanSuspend(t *testing.T, s sandbox.PendingStore) {
 	}
 	if got := mustGet(t, s, "t1"); got.Status != sandbox.StatusResumed {
 		t.Errorf("status = %q, want the claim to stand", got.Status)
+	}
+}
+
+// A PARK LANDS ON THE JOB IT NAMES AND NO OTHER: the turn launched again, and a
+// park made for the launch before is written late. Taken, the new job would be
+// resumed with the state of the old one, at a round it never ran.
+//
+// Mutation: park whatever job the row holds, and the late park opens the new one.
+func testALateParkNeverLandsOnAnotherLaunch(t *testing.T, s sandbox.PendingStore) {
+	mustBeginLaunch(t, s, run("t1"))
+	late := suspension(t, s, "t1")
+	if _, ended, err := end(t.Context(), s, "t1", everyJob(sandbox.Fence{}, sandbox.Active)); err != nil || !ended {
+		t.Fatalf("end the first launch's run: %v, %v", ended, err)
+	}
+	job := mustBeginLaunch(t, s, run("t1"))
+	if job == late.Launch {
+		t.Fatalf("both launches of the turn are job %s", job)
+	}
+
+	suspended, err := s.MarkSuspended(t.Context(), "t1", late)
+	if err != nil || suspended {
+		t.Errorf("a park made for the job before = %v, %v; want it declined", suspended, err)
+	}
+	if got := mustGet(t, s, "t1"); got.Status != sandbox.StatusLaunching || len(got.ExecuteState) != 0 {
+		t.Errorf("the new launch reads %s with %d bytes of state, want it launching with none",
+			got.Status, len(got.ExecuteState))
+	}
+
+	late.Launch = ""
+	if suspended, err := s.MarkSuspended(t.Context(), "t1", late); err == nil || suspended {
+		t.Errorf("a park naming no job = %v, %v; want it refused", suspended, err)
+	}
+}
+
+// A PARK UNDER A LEASE THE SEAT HAS LEFT IS REFUSED BY NAME: the next holder
+// owns the run, and what this node parked is no longer its to say.
+//
+// Mutation: write the park unfenced, and the older lease's lands.
+func testALateParkIsRefusedUnderANewerLease(t *testing.T, s sandbox.PendingStore) {
+	ctx := t.Context()
+	old := sandbox.Fence{Owner: "node-a:1", Epoch: 3}
+	if _, err := s.BeginLaunch(ctx, run("t1"), old); err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	late := suspension(t, s, "t1")
+	late.Fence = old
+	if ok, err := s.ClaimOwnership(ctx, "t1", "node-b:1", 4); err != nil || !ok {
+		t.Fatalf("ClaimOwnership = %v, %v", ok, err)
+	}
+	if ok, err := s.MarkSuspended(ctx, "t1", late); ok || !errors.Is(err, sandbox.ErrSeatNotHeld) {
+		t.Errorf("a park under the lease before = %v, %v; want ErrSeatNotHeld", ok, err)
+	}
+	if got := mustGet(t, s, "t1"); got.Status != sandbox.StatusLaunching {
+		t.Errorf("status = %q, want the run left launching for its holder", got.Status)
 	}
 }
 

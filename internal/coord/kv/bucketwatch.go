@@ -138,7 +138,9 @@ const (
 // ctx IS THE WATCH'S LIFE: the client unsubscribes once it ends (nats.go js.go
 // subscribe). Its consumer is asked for by [jsprovision.MakeOwn], so one lost
 // with a member that left costs a read's term, and one a loaded member is still
-// making has a metadata write's.
+// making has a metadata write's. It says whose it is ([jsapi.API.OwnConsumer]);
+// one the client makes in place of a lost one does not, and goes as the client
+// removes it or the broker reaps it.
 func (b settledBucket) watch(ctx context.Context, keys []string, from watchFrom,
 	beat time.Duration) (jetstream.KeyWatcher, error) {
 
@@ -150,27 +152,33 @@ func (b settledBucket) watch(ctx context.Context, keys []string, from watchFrom,
 	if err != nil {
 		return nil, err
 	}
-	w, err := jsprovision.MakeOwn(ctx, b.timing, func(ask context.Context) (*bucketWatcher, error) {
-		return b.subscribe(ctx, ask, push, keys, from, beat)
-	}, func(w *bucketWatcher) { _ = w.Stop() })
+	w, err := jsprovision.MakeOwn(ctx, b.timing, func(ask context.Context, id string) (*bucketWatcher, error) {
+		return b.subscribe(ctx, ask, push, api.OwnConsumer("bucket", id), keys, from, beat)
+	}, func(id string, w *bucketWatcher) {
+		if w != nil {
+			_ = w.Stop()
+			return
+		}
+		api.DiscardNamed(b.js.Conn(), bucketStream(b), api.OwnConsumer("bucket", id))
+	})
 	if err != nil {
 		return nil, err
 	}
 	return w, nil
 }
 
-// subscribe is one ask of [settledBucket.watch]: a watcher of a consumer the
-// client names anew, living as long as ctx, and given up with ask where nobody
-// had answered for its consumer by then. The watcher's LIFE is a context of its
+// subscribe is one ask of [settledBucket.watch]: a watcher of the consumer it
+// makes as name, living as long as ctx, and given up with ask where nobody had
+// answered for its consumer by then. The watcher's LIFE is a context of its
 // own, the one way it ends: the client removes the consumer once it is over,
 // and a subscription the client closed ends it.
-func (b settledBucket) subscribe(ctx, ask context.Context, push nats.JetStreamContext, keys []string,
-	from watchFrom, beat time.Duration) (*bucketWatcher, error) {
+func (b settledBucket) subscribe(ctx, ask context.Context, push nats.JetStreamContext, name string,
+	keys []string, from watchFrom, beat time.Duration) (*bucketWatcher, error) {
 
 	life, end := context.WithCancel(ctx)
 	answered := context.AfterFunc(ask, end)
 	opts := []nats.SubOpt{nats.BindStream(bucketStream(b)), nats.OrderedConsumer(),
-		nats.Context(life), nats.IdleHeartbeat(beat)}
+		nats.ConsumerName(name), nats.Context(life), nats.IdleHeartbeat(beat)}
 	switch from {
 	case fromNow:
 		opts = append(opts, nats.DeliverNew())

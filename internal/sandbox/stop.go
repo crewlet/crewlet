@@ -544,6 +544,8 @@ func (c *Coordinator) noteLaunchStop(decided PendingRun) {
 	}
 	c.keepLaunchStop(decided.TurnID, launchStop{handle: decided.AgentHandle, launch: decided.LaunchID,
 		stop: *decided.Stop})
+	// THE FRAME MAY HAVE ENDED, its park owed: the park's next try then asks.
+	c.parkNow(decided.TurnID)
 }
 
 // LaunchStopped TAKES the stop a person's pause decided on the turn's run while

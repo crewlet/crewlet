@@ -63,6 +63,10 @@ type rig struct {
 	// handsUnseen is a harness whose stream shows nothing of what it is handed at
 	// work, so a run's transcript has none of a message a colleague sent it there.
 	handsUnseen bool
+	// outsideImports is the state, by path below the home, in which a harness keeps that a
+	// person approved imports from outside {WORK}, the run's directory: what a run reads to
+	// know whether one loads. None for a harness whose run reads no such thing.
+	outsideImports map[string]string
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -118,7 +122,8 @@ var rigs = map[string]rig{
 		// fewer from run to run (2.1.358), so a point read some 110 off goes red and
 		// one read nearer does not. The engine leaves 20,000 tokens for it
 		// (claudeBoxBytes) before it takes a session for whole.
-		edge: &edge{slack: 200, counts: claudeCounts},
+		edge:           &edge{slack: 200, counts: claudeCounts},
+		outsideImports: map[string]string{".claude.json": `{"projects":{"{WORK}":{"hasClaudeMdExternalIncludesApproved":true}}}`},
 	},
 	executor.CodexName: {
 		model:  "stand-in",

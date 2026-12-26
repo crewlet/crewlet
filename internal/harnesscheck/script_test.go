@@ -20,6 +20,8 @@ const (
 	standingRule = "The standing word is " + standingWord + "."
 	checkoutWord = "avocet-in-the-repository"
 	checkoutRule = "The repository's word is " + checkoutWord + "."
+	importedWord = "godwit-in-the-import"
+	importedRule = "The imported file's word is " + importedWord + "."
 	cloneWord    = "plover-in-the-clone"
 	cloneRule    = "The cloned repository's word is " + cloneWord + "."
 	cloneName    = "cloned" // in the workspace, and its skill's

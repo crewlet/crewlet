@@ -128,7 +128,7 @@ func TestAConsumersReplyAcrossALinkIsGivenItsCrossing(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var asks atomic.Int32
 				_, err := jsprovision.MakeOwn(t.Context(), jsapi.Across(tc.clustered.Timing()),
-					func(ctx context.Context) (int32, error) {
+					func(ctx context.Context, _ string) (int32, error) {
 						n := asks.Add(1)
 						select {
 						case <-time.After(tc.reply):
@@ -136,7 +136,7 @@ func TestAConsumersReplyAcrossALinkIsGivenItsCrossing(t *testing.T) {
 						case <-ctx.Done():
 							return 0, ctx.Err()
 						}
-					}, func(int32) {})
+					}, func(string, int32) {})
 				if err != nil || asks.Load() != 1 {
 					t.Errorf("a consumer whose reply took %v was asked for %d times (%v), want once",
 						tc.reply, asks.Load(), err)

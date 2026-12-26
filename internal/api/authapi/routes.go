@@ -1,6 +1,7 @@
 package authapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -188,7 +189,7 @@ func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
-	s.endEveryHeld(r, s.replacing)
+	s.endEveryHeld(r)
 	session.Issue(w, s.boot.API.ExternalBase(), bearer, expires)
 	log.InfoContext(r.Context(), "api_token_exchanged",
 		"token", entry.ID, "seat", principal.Seat, "expires_at", expires.Shown())
@@ -297,12 +298,24 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	}
 	defer adm.ticket.Release()
 
-	held, err := s.directory.PersonByLogin(r.Context(), principal.Login)
+	bounded, cancel := context.WithTimeout(r.Context(), signInBudget)
+	defer cancel()
+	found, err := s.directory.SignIn(r.Context(), principal.Login, "")
+	held := found.Person
 	adm.ticket.About(held.ID)
 	if err != nil {
 		log.WarnContext(r.Context(), "api_step_up_lookup_failed", "error", err)
 		auth.UnavailableIdentity(w, err)
 		return
+	}
+	if found.Elsewhere {
+		if auth.IssuerProved(r.Context()) {
+			// NO PASSWORD IS CHECKED HERE: single sign-on, its confirming
+			// included, is made on this node's own copy or not at all.
+			auth.UnavailableIdentity(w, nil)
+			return
+		}
+		r = r.WithContext(bounded)
 	}
 	attempt := authevents.Failure{Source: source, Method: types.FailPassword}
 	if held.ID == "" || !stageAdmits(held.Stage) {
@@ -310,11 +323,11 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if auth.IssuerProved(r.Context()) {
-		s.stepUpWithFactor(w, r, adm, held, in.Code)
+		s.stepUpWithFactor(w, r, adm, found, in.Code)
 		return
 	}
-	verifier, found := firstCredential(held.Credentials, iamdomain.MethodPassword)
-	if !found {
+	verifier, holds := firstCredential(held.Credentials, iamdomain.MethodPassword)
+	if !holds {
 		if s.decoy(w, r, in.Password) {
 			s.refuseSignIn(w, r, adm, attempt, "step-up: no password credential")
 		}
@@ -348,7 +361,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 		}
 		attempt.Method = types.FailSecondFactor
 		var factored bool
-		if factor, factored = s.proveSecondFactor(w, r, adm, attempt, held,
+		if factor, factored = s.proveSecondFactor(w, r, adm, attempt, found,
 			in.Code); !factored {
 			return
 		}
@@ -356,7 +369,7 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	// A STEP-UP PRESENTS THE PASSWORD TOO, and a person who only ever
 	// confirms on a long-lived session would otherwise keep the old cost
 	// for as long as that session lasts. Deferred, like the sign-in's.
-	if stale {
+	if stale && !found.Elsewhere {
 		defer s.rehashPassword(r, held.ID, verifier, in.Password)
 	}
 
@@ -370,7 +383,8 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	// is reached through whichever node a request lands on.
 	s.completeSignIn(w, r, held, signIn{
 		adm: adm, method: types.SignInPassword, factor: factor.factor,
-		proof:    iamdomain.SessionProof{Password: verifier.ID, Factor: factor.credential},
+		proof:     iamdomain.SessionProof{Password: verifier.ID, Factor: factor.credential},
+		elsewhere: found.Elsewhere, after: provedOn(found),
 		stepUp:   true,
 		replaces: replaced.Bearer.Lineage.String(),
 		signedIn: replaced.Bearer.SignedInAt,
@@ -385,8 +399,9 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 // has nothing to confirm with here, and an administrator's sign-in link is
 // the way to one.
 func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
-	adm admission, held iamdomain.Sighting, code string) {
+	adm admission, found iamdomain.SignIn, code string) {
 
+	held := found.Person
 	if !holdsSecondFactor(held) {
 		httpjson.FailWith(w, http.StatusForbidden, httpjson.CodeForbidden,
 			map[string]string{"detail": "Confirming it's you after single sign-on " +
@@ -399,7 +414,7 @@ func (s *Service) stepUpWithFactor(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	attempt := authevents.Failure{Source: adm.source, Method: types.FailSecondFactor}
-	factor, factored := s.proveSecondFactor(w, r, adm, attempt, held, code)
+	factor, factored := s.proveSecondFactor(w, r, adm, attempt, found, code)
 	if !factored {
 		return
 	}

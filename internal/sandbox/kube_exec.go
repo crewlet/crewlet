@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"strings"
 	"time"
 
@@ -14,25 +15,13 @@ import (
 // exec of a frame ([framed]) in the box's container, through the API server's
 // pods/exec. The frame is the only command text the exec's URL, and so the
 // API server's audit log, ever carries: the script it runs comes on its stdin,
-// before what a write puts in the box. A script never names a secret of the
-// box's own environment either: that is the box's Secret, mounted as a file
-// the script sources.
+// before what a write puts in the box, and with it the command's environment.
 
 // kubeContainer is a box pod's one container.
 const kubeContainer = "box"
 
-// kubeEnvScript is where a box's environment, its Secret's env key, is
-// mounted: a shell fragment each exec sources, never a dotenv file, so it is
-// written in the shell's quoting (envfile's grammar refuses the quotes and
-// newlines a value here may carry, for readers this file never has).
-const kubeEnvScript = KubeBoxDir + "/" + kubeEnvKey
-
-// kubeEnvKey is the box Secret's key holding the run's environment, as the
-// lines [exports] writes.
-const kubeEnvKey = "env"
-
 // script is body as one exec runs it in the box: the box's environment
-// sourced, opts.Env exported over it, in opts.Cwd (the workspace where it
+// exported, opts.Env over it, in opts.Cwd (the workspace where it
 // names none), made where it is missing. A working directory that cannot be
 // made or entered exits 126, as a command that cannot run does.
 func (b *kubeBox) script(body string, opts ExecOptions) (string, error) {
@@ -40,13 +29,17 @@ func (b *kubeBox) script(body string, opts ExecOptions) (string, error) {
 	if cwd == "" {
 		cwd = DefaultHome + "/" + WorkspaceSubdir
 	}
-	env, err := exports(opts.Env)
+	all := maps.Clone(b.env)
+	if all == nil {
+		all = map[string]string{}
+	}
+	maps.Copy(all, opts.Env)
+	env, err := exports(all)
 	if err != nil {
 		return "", err
 	}
 	q := shellword.Quote
-	return ". " + q(kubeEnvScript) + "\n" + env +
-		"mkdir -p -- " + q(cwd) + " && cd -- " + q(cwd) + " || exit 126\n" + body, nil
+	return env + "mkdir -p -- " + q(cwd) + " && cd -- " + q(cwd) + " || exit 126\n" + body, nil
 }
 
 // run execs script in the box, payload after it on stdin (none where nil), its

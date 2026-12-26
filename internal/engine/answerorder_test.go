@@ -109,11 +109,12 @@ func (r *answerResumer) Resume(ctx context.Context, req sandbox.ResumeRequest) e
 		return fmt.Errorf("%w: the runner is still being built on this node", sandbox.ErrResumeUnavailable)
 	}
 	// The resumed executor launches the next job, and it asks again.
-	if _, err := r.store.BeginLaunch(ctx, req.Run, sandbox.Fence{}); err != nil {
+	opened, err := r.store.BeginLaunch(ctx, req.Run, sandbox.Fence{})
+	if err != nil {
 		return err
 	}
 	if _, err := r.store.MarkSuspended(ctx, req.Run.TurnID,
-		sandbox.Suspension{State: json.RawMessage(`{"messages":[]}`)}); err != nil {
+		sandbox.Suspension{Launch: opened.LaunchID, State: json.RawMessage(`{"messages":[]}`)}); err != nil {
 		return err
 	}
 	if err := sandboxtest.RecordAsk(ctx, r.store, req.Run.TurnID,
@@ -453,7 +454,8 @@ func runAnswerOrder(t *testing.T, q queue.EventQueue) {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
 	if _, err := store.MarkSuspended(ctx, "t1",
-		sandbox.Suspension{State: json.RawMessage(`{"messages":[]}`)}); err != nil {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, "t1"),
+			State: json.RawMessage(`{"messages":[]}`)}); err != nil {
 		t.Fatalf("MarkSuspended: %v", err)
 	}
 	sandboxtest.Ask(t, store, "t1", sandboxtest.Question("which branch?", sandbox.AskToRequester))

@@ -630,7 +630,10 @@ stream:
                                     #   set no `jetstream { limits {
                                     #   duplicate_window } }` below 15 minutes,
                                     #   the dead letters' window, which fails
-                                    #   the boot naming it too — see
+                                    #   the boot naming it too — and set
+                                    #   `default_max_consumers: -1` there, or a
+                                    #   stream holds 1,000 consumers, too few
+                                    #   past some 250 agents at work — see
                                     #   Deployment. A file's bytes cross in
                                     #   messages of 128 KiB, which a server's
                                     #   default already carries

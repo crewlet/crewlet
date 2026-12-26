@@ -236,16 +236,15 @@ func TestASignOutOutlivesItsWindowAndNotItsBound(t *testing.T) {
 	})
 }
 
-// EVERY SIGN-OUT ENDS SESSIONS WHERE THEY CAN BE ENDED, AND A STEP-UP OR A
-// SIGN-IN ONLY HERE: a named session and everything one person holds go through
-// [authapi.Ender] as that person, and the session a step-up or a sign-in
-// replaces is closed through this node's own writer, since the one opened in
-// its place can only be opened here: an end that landed elsewhere would leave
-// its person with neither.
+// EVERY SIGN-OUT ENDS SESSIONS WHERE THEY CAN BE ENDED, and so does a sign-in the
+// one its browser held, once its own is open: each goes through [authapi.Ender] as
+// that person. A STEP-UP ENDS THE ONE IT REPLACES WHERE ITS OWN WILL OPEN, here
+// for one looked up here: an end that landed elsewhere, with the open refused here,
+// would leave its person with neither.
 //
-// Mutations: end a named session, or everything, through Behalf; close a
-// step-up's or a sign-in's through EndsFor.
-func TestOnlyASignOutEndsASessionThroughAnotherNode(t *testing.T) {
+// Mutations: end a named session, or everything, through Behalf; close a step-up's
+// through EndsFor whichever node answered it.
+func TestASessionIsEndedWhereItCanBeUnlessAnotherOpensInItsPlace(t *testing.T) {
 	t.Parallel()
 	const named = "0192f00d-0000-7000-8000-0000000000bb"
 	posted := func(path string) func(*testing.T, *stepUpRig) *httptest.ResponseRecorder {
@@ -262,7 +261,7 @@ func TestOnlyASignOutEndsASessionThroughAnotherNode(t *testing.T) {
 		"a step-up": {own: 1, post: func(t *testing.T, r *stepUpRig) *httptest.ResponseRecorder {
 			return r.stepUp(t)
 		}},
-		"a sign-in over it": {own: 1, post: func(t *testing.T, r *stepUpRig) *httptest.ResponseRecorder {
+		"a sign-in over it": {closed: 1, post: func(t *testing.T, r *stepUpRig) *httptest.ResponseRecorder {
 			req := httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader(
 				`{"login":"jane.doe","password":"`+password+`","code":"`+appCode(t, clock)+`"}`))
 			req.RemoteAddr = "203.0.113.9:4711"
