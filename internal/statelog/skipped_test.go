@@ -28,7 +28,8 @@ func nodeXIsGone(_ context.Context, node string, _ uint32, _ uint64) (bool, erro
 // case that skips nothing, or asks by itself, reads none.
 //
 // Mutations: leave this node's own out; count an evicted node's with the others; count past
-// this node's own opener; ask in the restored case as well.
+// this node's own opener; ask in the restored case as well; count one past a stopped reanchor
+// among what that drops too.
 func TestAReanchorCountsWhatItSkips(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -63,6 +64,14 @@ func TestAReanchorCountsWhatItSkips(t *testing.T) {
 			newest: 1, records: 1, writers: []string{"node-a"}},
 		"none between": {write: func(t *testing.T, f *reanchorFixture) { writtenIn(t, f, 2, "node-a") },
 			in: func(in *statelog.ReanchorInputs) { in.KeyedTo, in.Abandoned = time.Time{}, 0; in.Generation = 0 }},
+		"past one of its own that was stopped, each once": {write: func(t *testing.T, f *reanchorFixture) {
+			openedBy(t, f, 2, "node-a")
+			writtenIn(t, f, 3, "node-c")
+		}, in: func(in *statelog.ReanchorInputs) {
+			in.Abandoned, in.Followed = 3, &statelog.Followed{Opener: statelog.Opener{Generation: 2, Seq: 1, From: 1},
+				Writer: "node-a", Rows: []statelog.ReanchoredRows{{Opened: 2, From: 1, Seq: 1}}, More: true, Unseen: true}
+		},
+			newest: 2, records: 1, writers: []string{"node-c"}},
 		"a restored log asks by itself": {write: func(t *testing.T, f *reanchorFixture) { writtenIn(t, f, 2, "node-a") },
 			in: func(in *statelog.ReanchorInputs) { in.Position = 9 }},
 		"and so does one it re-anchors again": {write: func(t *testing.T, f *reanchorFixture) { writtenIn(t, f, 2, "node-a") },
@@ -255,9 +264,44 @@ func TestRowsOlderThanTheNodesOwnReanchorAreToldSo(t *testing.T) {
 		t.Errorf("on a trimmed log Case = %v, want an empty database named as the way on, and what it costs", err)
 	}
 	in.ReanchoredPeers = []string{"node-c"}
-	if _, _, err = in.Case(); err == nil || !strings.Contains(err.Error(), "Adopt its snapshot") ||
-		!strings.Contains(err.Error(), "this node opened generation 2 itself") {
-		t.Errorf("beside a peer that re-anchored it Case = %v, want its snapshot named and whose generation it is", err)
+	for first, evicts := range map[uint64]bool{2: false, 1: true} {
+		in.FirstSeq = first
+		if _, _, err = in.Case(); err == nil || !strings.Contains(err.Error(), "Adopt its snapshot") ||
+			!strings.Contains(err.Error(), "this node opened generation 2 itself") ||
+			strings.Contains(err.Error(), "or evict a peer") != evicts {
+			t.Errorf("beside a peer that re-anchored it, on a log from %d, Case = %v, want its snapshot named, whose "+
+				"generation it is, and an eviction where the log takes one: %t", first, err, evicts)
+		}
+	}
+}
+
+// ROWS THAT GO ON IN AN OPEN GENERATION MEET MORE PEERS than those at their own: one left between the
+// two holds more than they do. Who stands in the open one, or above it, is past them, and one below it
+// is not, unless nobody was ever seen in it: then it made nothing void.
+//
+// Mutations: weigh the peers at the rows' own generation alone; call a generation nobody was seen in
+// the one that others are past them from.
+func TestRowsThatGoOnInAnOpenGenerationMeetThePeersBelowIt(t *testing.T) {
+	t.Parallel()
+	in := statelog.ReanchorInputs{Generation: 1}
+	beside := func() (at []uint32) {
+		for gen := range uint32(6) {
+			if in.Beside(gen) {
+				at = append(at, gen)
+			}
+		}
+		return at
+	}
+	if got := beside(); !slices.Equal(got, []uint32{1}) || in.Followed.PassesFrom() != 0 {
+		t.Errorf("rows that follow nothing are weighed beside generations %v, passed from %d, want 1 and 0", got, in.Followed.PassesFrom())
+	}
+	in.Followed = &statelog.Followed{Opener: statelog.Opener{Generation: 4}}
+	if got := beside(); !slices.Equal(got, []uint32{1, 2, 3}) || in.Followed.PassesFrom() != 4 {
+		t.Errorf("rows that go on in 4 are weighed beside generations %v, passed from %d, want 1 to 3 and 4", got, in.Followed.PassesFrom())
+	}
+	in.Followed.Unseen = true
+	if got := in.Followed.PassesFrom(); got != 0 {
+		t.Errorf("a generation nobody was seen in passes these rows from %d, want 0", got)
 	}
 }
 

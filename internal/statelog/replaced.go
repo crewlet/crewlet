@@ -324,17 +324,17 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		}
 		unseen := len(facts.In(r.gen)) == 0
 		if r.writer != in.Node {
-			gone, err := facts.Gone(ctx, r.writer)
-			if err != nil {
-				return nil, err
+			gone, goneErr := facts.Gone(ctx, r.writer)
+			if goneErr != nil {
+				return nil, goneErr
 			}
 			if !gone {
 				continue
 			}
 		}
-		says, err := enc.GenerationDecided(r.payload)
-		if err != nil {
-			return nil, fmt.Errorf("statelog: decode over which rows %s's generation %d was opened: %w", spec.Name, r.gen, err)
+		says, saysErr := enc.GenerationDecided(r.payload)
+		if saysErr != nil {
+			return nil, fmt.Errorf("statelog: decode over which rows %s's generation %d was opened: %w", spec.Name, r.gen, saysErr)
 		}
 		if r.writer == in.Node && len(says.Rows) > 0 && says.Rows[0].Held.is(mine) && unseen &&
 			Replayable(place, in.FirstSeq) {
@@ -355,26 +355,26 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		if len(c.says.Rows) == 0 {
 			return nil, nil
 		}
-		f, err := followInto(ctx, log, cp, own, in, facts, c, anew, at, mine, func(h HeldRecord) (bool, error) {
+		f, goErr := followInto(ctx, log, cp, own, in, facts, c, anew, at, mine, func(h HeldRecord) (bool, error) {
 			if h.Seq == 0 || h.StoredAt.IsZero() {
 				return false, nil
 			}
 			return t.hasConsumed(ctx, db, h.Generation, h.Seq, h.StoredAt)
 		})
-		if err == nil && f != nil && f.Off {
-			f.Lacks, err = lackedFrom(ctx, d, spec, db, log, at, in.FirstSeq, f.Cursor)
+		if goErr == nil && f != nil && f.Off {
+			f.Lacks, goErr = lackedFrom(ctx, d, spec, db, log, at, in.FirstSeq, f.Cursor)
 		}
-		return f, err
+		return f, goErr
 	}
 	if newest.rec.gen > part.rec.gen {
 		// ONE THIS NODE HAD NO PART IN, by the records themselves: gone on in only where its rows end up as
 		// every node's there. Otherwise it is an evicted peer's, whose eviction gave it up.
-		if f, err := follow(newest); err != nil || f != nil && !f.Differs() {
-			if f != nil && err == nil {
+		if f, goErr := follow(newest); goErr != nil || f != nil && !f.Differs() {
+			if f != nil && goErr == nil {
 				f.weigh(gates, at)
-				err = f.another(ctx, gates, facts)
+				goErr = f.another(ctx, gates, facts)
 			}
-			return f, err
+			return f, goErr
 		}
 	}
 	f, err := follow(part)
@@ -406,7 +406,7 @@ func followInto(ctx context.Context, log StandingLog, cp Checkpoint, own reancho
 	if ok, err := f.place(ctx, log, cp, in, at, facts.OnLog); err != nil || !ok {
 		return nil, err
 	}
-	f.Holders = append(seen, rec.writer)
+	f.Holders = append(slices.Clone(seen), rec.writer)
 	slices.Sort(f.Holders)
 	f.Holders = slices.DeleteFunc(slices.Compact(f.Holders), func(node string) bool {
 		return node == in.Node || node == "" // a record can name no writer
@@ -442,19 +442,32 @@ func (f *Followed) another(ctx context.Context, gates foldedGates, facts FollowF
 	return nil
 }
 
+// Beside is whether a peer's rows at generation gen may be further along the history of these: at the
+// same one, or, where these go on in an open generation, at one between, which holds more.
+func (in ReanchorInputs) Beside(gen uint32) bool {
+	return gen == in.Generation || in.Followed != nil && gen > in.Generation && gen < in.Followed.Generation
+}
+
+// PassesFrom is the generation from which on others are past rows that go on in f. IT MAKES VOID what a
+// node left below it holds, but only once somebody stood in it, so 0 for one nobody was seen in.
+func (f *Followed) PassesFrom() uint32 {
+	if f == nil || f.Unseen {
+		return 0
+	}
+	return f.Generation
+}
+
 // undecided is whether something f drops was never decided about: what landed after the record of
 // one that another node opened, and all that one nobody was seen in drops.
 func (f *Followed) undecided() bool { return f != nil && (f.Another || f.Unseen) }
 
 // dropsFrom is the record after which [Followed.drops] counts: f's own, or for one nobody was seen in
-// the one these rows go on at, and below that what the rows it was opened over lacked. In either what
-// these lack below where they go on.
+// the one these rows go on at. In either what these lack below where they go on. WHAT THEY HOLD THERE and
+// f lacks isn't lost: they open the next generation with it.
 func (f *Followed) dropsFrom(in ReanchorInputs) uint64 {
 	after := f.Seq
 	if f.Unseen {
-		if after = f.Cursor; f.Rows[0].Lacked > 0 {
-			after = min(after, f.Rows[0].Lacked-1)
-		}
+		after = f.Cursor
 	}
 	if f.Off {
 		after = min(after, f.Lacks-1)
@@ -870,7 +883,7 @@ func (d ReanchorDeps) followedRows(ctx context.Context, spec StreamSpec, f *Foll
 		return nil, nil, unreadStanding(err, d, spec.Name)
 	}
 	if self := gates.standing[g.subject(d.NodeID)]; self.evicts {
-		return nil, nil, evictedOnLog(d.NodeID, spec.Name, self, "")
+		return nil, nil, evictedOnLog(d.NodeID, spec.Name, self, "", "")
 	}
 	for i, r := range rows {
 		if r.openerSeq <= f.Cursor {

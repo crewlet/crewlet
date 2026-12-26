@@ -397,6 +397,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			"couldn't be read off it", stream)
 	}
 	in.Trimmed, in.Unplaced, in.Lasting = rebuilt.Trimmed, rebuilt.Unplaced, rebuilt.Lasting
+	in.Out = rebuilt.Out
 	for _, gen := range rebuilt.Dropped {
 		// OPENED BY NOBODY: no node applies the record, yet the number is taken.
 		delete(openers, gen)
@@ -480,11 +481,9 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether this node's rows go on into a generation of "+
 			"%s that stands open already couldn't be read", stream)
 	}
-	if in.Followed != nil && !in.Followed.Unseen {
-		// ONLY WHO STANDS AS FAR AS THAT GENERATION is past these rows: it makes void what a
-		// node left below it holds, once somebody stood in it.
-		past = pastRows{own: in.Followed.Generation - 1, keyed: in.StreamCreatedAt, created: in.StreamCreatedAt}
-		maps.DeleteFunc(openers, func(gen uint32, _ string) bool { return gen < in.Followed.Generation })
+	if from := in.Followed.PassesFrom(); from > 0 {
+		past = pastRows{own: from - 1, keyed: in.StreamCreatedAt, created: in.StreamCreatedAt}
+		maps.DeleteFunc(openers, func(gen uint32, _ string) bool { return gen < from })
 	}
 
 	if readErr == nil {
@@ -498,12 +497,11 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			// another generation, or on another stream at this one (a node
 			// up with no rows after the rebuild counts the new stream from
 			// 1), is in another number space and says nothing about who went
-			// further along the stream this node's rows came from. Rows that go on
-			// in an open generation also meet peers between the two, who hold more.
+			// further along the stream this node's rows came from
+			// ([statelog.ReanchorInputs.Beside]).
 			at, runs := row.Domains[domain]
 			at = at.Judged()
-			between := in.Followed != nil && at.Generation > in.Generation && at.Generation < in.Followed.Generation
-			if !runs || at.Generation != in.Generation && !between || !sameStream(at.StreamCreatedAt, in.KeyedTo) {
+			if !runs || !in.Beside(at.Generation) || !sameStream(at.StreamCreatedAt, in.KeyedTo) {
 				continue
 			}
 			// AND ONLY A PEER HOLDING HISTORY THE LOG DOES NOT: one whose

@@ -306,7 +306,10 @@ type fleetWent struct {
 	forced  bool
 }
 
-type fleetShown struct{ id, by string }
+type fleetShown struct {
+	id, by string
+	at     time.Time // a restore gives a generation's number, and its record's id, out again
+}
 
 // fleetRoom is a room as it was opened, applied once its writer's own rows held it, and given once
 // somebody was told that it's gone.
@@ -338,6 +341,7 @@ type fleetWorld struct {
 	said     []string
 	accepted []fleetAccepted
 	rooms    []*fleetRoom
+	outs     int // how many nodes were left alone, evicted by one evicted itself
 	// evicts is every eviction that landed, taken or not, and opened how many had as each
 	// generation's record did.
 	evicts []fleetEviction
@@ -594,15 +598,18 @@ func (n *fleetNode) wentWithout(created time.Time) {
 		if !room.applied || room.given || n.holdsOp(room.op) || slices.Contains(rooms, room.name) {
 			continue
 		}
-		on := func(id string) bool {
-			at := slices.IndexFunc(w.log.recs, func(rec fleetRecord) bool { return rec.id == id })
+		on := func(is func(fleetRecord) bool) bool {
+			at := slices.IndexFunc(w.log.recs, is)
 			return at >= 0 && uint64(at)+1 >= w.log.first
 		}
-		held := sameLog(room.created, created) && on(room.op)
+		held := sameLog(room.created, created) && on(func(rec fleetRecord) bool { return rec.id == room.op })
 		// AN EVICTED NODE'S RECORD shows nothing that its eviction didn't give up.
-		shows := func(by fleetShown) bool { return on(by.id) && (by.by == n.id || !evicted[by.by]) }
+		shows := func(by fleetShown) bool {
+			return on(func(rec fleetRecord) bool { return rec.id == by.id && rec.at.Equal(by.at) }) &&
+				(by.by == n.id || !evicted[by.by])
+		}
 		switch {
-		case !held && !(n.had[room.op] && slices.ContainsFunc(room.shown, shows)):
+		case !held && (!n.had[room.op] || !slices.ContainsFunc(room.shown, shows)):
 			continue
 		case evicted[room.by] || rows[room.by] || held && room.seq <= went.upTo || !held && went.forced:
 		default:
@@ -973,11 +980,12 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 	if err != nil {
 		return in, err
 	}
-	rebuilt, err := standings.Rebuilt(ctx)
+	rebuilt, err := standings.Rebuilt(ctx, n.id)
 	if err != nil {
 		return in, err
 	}
 	in.Trimmed, in.Unplaced, in.Lasting = rebuilt.Trimmed, rebuilt.Unplaced, rebuilt.Lasting
+	in.Out = rebuilt.Out
 	for _, gen := range rebuilt.Dropped {
 		delete(openers, gen)
 		in.Abandon(gen)
@@ -1050,15 +1058,14 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			return in, err
 		}
 	}
-	if in.Followed != nil && !in.Followed.Unseen {
-		past = fleetPast{in.Followed.Generation - 1, created, created, false}
-		maps.DeleteFunc(openers, func(gen uint32, _ string) bool { return gen < in.Followed.Generation })
+	if from := in.Followed.PassesFrom(); from > 0 {
+		past = fleetPast{from - 1, created, created, false}
+		maps.DeleteFunc(openers, func(gen uint32, _ string) bool { return gen < from })
 	}
 	highest := in.Generation
 	for _, id := range slices.Sorted(maps.Keys(w.register)) {
 		at := w.register[id]
-		between := in.Followed != nil && at.gen > in.Generation && at.gen < in.Followed.Generation
-		if id == n.id || evicted[id] || at.gen != in.Generation && !between ||
+		if id == n.id || evicted[id] || !in.Beside(at.gen) ||
 			(!in.KeyedTo.IsZero() && !sameLog(at.created, in.KeyedTo)) {
 			continue
 		}
@@ -1244,7 +1251,7 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 			w.passed[uint32(number)] = fleetPassed{in.StreamCreatedAt, len(w.accepted), force}
 			for _, room := range w.rooms {
 				if n.holdsOp(room.op) || slices.Contains(n.rooms(), room.name) {
-					room.shown = append(room.shown, fleetShown{rec.id, n.id})
+					room.shown = append(room.shown, fleetShown{rec.id, n.id, rec.at})
 				}
 			}
 		}
@@ -1378,7 +1385,11 @@ func (n *fleetNode) alone() (found []string) {
 	w.must(err)
 	if !out[n.id] && !n.rows()[n.id] {
 		var no *statelog.Unavailable
-		if found, last := n.goesOnAlone(); !errors.As(last, &no) || no.Reason != statelog.ReasonEvicted {
+		found, last := n.goesOnAlone()
+		if last != nil && strings.Contains(last.Error(), "readmit this node on it") {
+			return n.isReadmitted()
+		}
+		if !errors.As(last, &no) || no.Reason != statelog.ReasonEvicted {
 			return found
 		}
 		// GOING PAST THE PEER makes void what counted it again, so it's told of the same way out.
@@ -1399,6 +1410,25 @@ func (n *fleetNode) alone() (found []string) {
 		n.beat(true, map[string]bool{e.id: true})
 	}
 	found, _ = n.goesOnAlone(e.id)
+	return found
+}
+
+// isReadmitted is what the operator of n does, left alone and evicted by one evicted itself, who is told
+// to start a node empty and readmit n on it.
+func (n *fleetNode) isReadmitted() []string {
+	w, e := n.w, n.w.join("e")
+	w.outs++
+	w.say("  %s COUNTS ONLY FURTHER ON: e starts with an empty database", n.id)
+	if w.log.first > 1 {
+		e.adopts(n)
+	}
+	if e.sync(); e.up() && e.stands().gen > n.stands().gen {
+		n.adopts(e)
+		n.sync()
+	} else if _, err := e.gates(n.id, true, w.op()); err != nil {
+		return []string{fmt.Sprintf("DEAD END: %s is told to start e, which can't readmit it: %v", n.id, err)}
+	}
+	found, _ := n.goesOnAlone(e.id)
 	return found
 }
 

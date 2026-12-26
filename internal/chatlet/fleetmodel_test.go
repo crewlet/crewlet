@@ -21,7 +21,8 @@ import (
 // 3000000 up, where it is too, the broker stops answering while a node re-anchors, a heartbeat
 // stays away and a trim publishes its floor. From 5000000 up a node writes on that the one which
 // re-anchored has evicted, and the third goes on. From 6000000 up a re-anchor is stopped after its
-// record, over a room that landed below it, or a node is given a copy of a deleted log's rows. From
+// record, over a room that landed below it, or a node is given a copy of a deleted log's rows,
+// or one is left alone that an evicted peer evicted. From
 // 7000000 up one node's copies are put back at will, and from 8000000 up two nodes' ([fleetCopies]).
 func fleetSeeds(t *testing.T) (seeds []int) {
 	more := os.Getenv("CREWLET_FLEET_SEEDS")
@@ -135,10 +136,10 @@ func (n *fleetNode) beat(adopt bool, up map[string]bool) {
 func (n *fleetNode) stuck() bool { return n.stands().stopped || n.pastEnd() }
 
 // fleetLives is one history.
-func fleetLives(t *testing.T, seed int64) {
+func fleetLives(t *testing.T, seed int64) *fleetWorld {
 	if seed >= 7_000_000 {
 		fleetCopiesLive(t, seed, seed >= 8_000_000)
-		return
+		return nil
 	}
 	r := rand.New(rand.NewSource(seed))
 	w := newFleetWorld(t, "a", "b", "c")
@@ -277,7 +278,13 @@ func fleetLives(t *testing.T, seed int64) {
 		_ = last.reanchors(false)
 		last.sync()
 	}
+	steps := 26
 	switch {
+	case late && seed%8 == 7:
+		w.evictedByOneEvicted(r, w.nodes[seed%int64(len(w.nodes))], up)
+		if r.Intn(2) == 0 {
+			steps = 0 // or a node that comes back lets left adopt before it is alone
+		}
 	case late && seed%2 == 0:
 		w.stopped(r, seed%4 == 0, up, kept)
 	case late:
@@ -323,7 +330,7 @@ func fleetLives(t *testing.T, seed int64) {
 		copied()
 	}
 	rebuilds, z := 0, 2
-	for i := 0; i < 26; i++ {
+	for i := range steps {
 		w.say("%d", i)
 		some := ups()
 		n := some[r.Intn(len(some))]
@@ -500,22 +507,26 @@ func fleetLives(t *testing.T, seed int64) {
 			w.say("    ?? %s", f.says)
 		}
 	}
-	// EVERYBODY COMES BACK and does what a node does by itself.
+	// EVERYBODY COMES BACK and does what a node does by itself, but where the history was built to
+	// where they are gone already.
 	clear(w.quiet)
-	for _, m := range w.nodes {
-		if !up[m.id] {
-			up[m.id] = true
-			m.build()
-		}
-	}
-	for range 3 {
+	var final []string
+	if steps > 0 {
 		for _, m := range w.nodes {
-			m.beat(true, up)
+			if !up[m.id] {
+				up[m.id] = true
+				m.build()
+			}
 		}
+		for range 3 {
+			for _, m := range w.nodes {
+				m.beat(true, up)
+			}
+		}
+		w.say("end")
+		w.say("    %s", w.line())
+		final = append(w.settles(up), w.judge()...)
 	}
-	w.say("end")
-	w.say("    %s", w.line())
-	final := append(w.settles(up), w.judge()...)
 	for _, f := range final {
 		w.say("    ## %s", f)
 	}
@@ -547,6 +558,10 @@ func fleetLives(t *testing.T, seed int64) {
 	if len(seen) > 0 || len(final) > 0 || len(ends) > 0 {
 		t.Errorf("seed %d: the nodes disagree\n%s", seed, strings.Join(w.said, "\n"))
 	}
+	if w.outs > 0 {
+		t.Logf("REACHED a node left alone that an evicted peer evicted: seed %d", seed)
+	}
+	return w
 }
 
 // stopped is a history up to where one node's re-anchor is refused after its record, or nobody hears
@@ -600,6 +615,54 @@ func (w *fleetWorld) stopped(r *rand.Rand, restores bool, up map[string]bool, ke
 	next.sync()
 	_ = next.reanchors(r.Intn(3) == 0)
 	next.sync()
+}
+
+// evictedByOneEvicted is a history up to where left is alone, evicted by a node that the one which
+// re-anchored had evicted before that, and which hadn't read so.
+func (w *fleetWorld) evictedByOneEvicted(r *rand.Rand, left *fleetNode, up map[string]bool) {
+	others := slices.DeleteFunc(slices.Clone(w.nodes), func(m *fleetNode) bool { return m == left })
+	opens, out := others[0], others[1]
+	if r.Intn(2) == 0 {
+		opens, out = out, opens
+	}
+	at, deletes := len(w.log.recs), r.Intn(3) == 0
+	opens.opensRoom(200)
+	opens.sync()
+	if r.Intn(3) == 0 {
+		left.sync()
+	}
+	if deletes {
+		w.deleted()
+	} else {
+		w.restored(at)
+	}
+	for _, m := range w.nodes {
+		m.sync()
+	}
+	_ = opens.reanchors(false)
+	opens.sync()
+	evicts := func() { _, _ = opens.gates(out.id, false, w.op()) }
+	if deletes {
+		w.log.before = evicts // it would read that first
+	} else {
+		evicts()
+	}
+	_, _ = out.gates(left.id, false, w.op())
+	w.log.before = nil
+	if r.Intn(2) == 0 {
+		opens.opensRoom(201)
+		opens.sync()
+		out.adopts(opens)
+		out.sync()
+	}
+	for _, m := range others {
+		up[m.id] = false
+		w.say("  %s goes down", m.id)
+	}
+	if r.Intn(2) == 0 {
+		left.replaced(nil) // rows of a deleted log evict there, whoever evicted them
+	}
+	left.sync()
 }
 
 // ofADeletedLog is a history up to where one node, the others evicted and down, goes on with a copy of

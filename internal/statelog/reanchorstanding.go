@@ -37,7 +37,7 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 		// node at the new generation is left to readmit this one.
 		self := gates.standing[g.subject(d.NodeID)]
 		if self.evicts && (!guard.Force || !in.goesOn() || !in.Trimmed) {
-			return says, false, evictedOnLog(d.NodeID, spec.Name, self, "")
+			return says, false, evictedOnLog(d.NodeID, spec.Name, self, "", "")
 		}
 		if !gates.whole && !guard.Force {
 			_, evicts := gates.unplaced[d.NodeID]
@@ -85,11 +85,11 @@ func reanchorStanding(ctx context.Context, d ReanchorDeps, spec StreamSpec, in R
 			return says, false, err
 		}
 	}
-	err = evictedOnLog(d.NodeID, spec.Name, self, "")
+	alone := ""
 	if in.offLog() && !gates.whole {
-		err = fmt.Errorf("%w. If no node that counts is left to do that, re-run with the force flag", err)
+		alone = "If no node that counts is left to do that, re-run with the force flag"
 	}
-	return says, false, err
+	return says, false, evictedOnLog(d.NodeID, spec.Name, self, "", alone)
 }
 
 // gates reads the node gates off d's log, and is false for a domain that keeps none, or no
@@ -224,7 +224,7 @@ func stillStands(ctx context.Context, d ReanchorDeps, spec StreamSpec, plan Rean
 	open := fmt.Sprintf(" This node's generation %d is open at sequence %d, and nothing else is committed.",
 		plan.Generation, opened)
 	if self := gates.standing[g.subject(d.NodeID)]; self.evicts {
-		return nil, nil, evictedOnLog(d.NodeID, spec.Name, self, open)
+		return nil, nil, evictedOnLog(d.NodeID, spec.Name, self, open, "")
 	}
 	if _, out := gates.dropped[plan.Generation]; out {
 		return nil, nil, refuseReanchor("this node was evicted from %s when its record opened generation %d at sequence "+
@@ -371,10 +371,15 @@ func unreadStanding(err error, d ReanchorDeps, stream string) error {
 }
 
 // evictedOnLog is the refusal of a reanchor by node, which self evicts on stream. open is
-// what it says besides once the record is on the log.
-func evictedOnLog(node, stream string, self standingRecord, open string) error {
+// what it says besides once the record is on the log, and alone what is left to do where no node
+// that counts is, "" for a new one.
+func evictedOnLog(node, stream string, self standingRecord, open, alone string) error {
+	if alone == "" {
+		alone = "If there's none, start a data node under another id with an empty database and do it there. What " +
+			"only this node's rows hold is lost if that one has to re-anchor the log first"
+	}
 	said := self.saidOf(stream)
 	return &Telling{Say: fmt.Sprintf("%s, so every node would drop what this one writes there.%s Readmit it first, "+
-		"on a node that isn't evicted there (`crewlet retention readmit %s -confirm %s`), and re-run", said, open,
-		node, node), Err: fmt.Errorf("%w: %w", ErrReanchorRefused, &Unavailable{Reason: ReasonEvicted, Detail: said})}
+		"on a node that isn't evicted there (`crewlet retention readmit %s -confirm %s`), and re-run. %s", said, open,
+		node, node, alone), Err: fmt.Errorf("%w: %w", ErrReanchorRefused, &Unavailable{Reason: ReasonEvicted, Detail: said})}
 }

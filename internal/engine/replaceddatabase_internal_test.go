@@ -208,7 +208,8 @@ func knowsItWasPassed(t *testing.T, e *Engine, peer string) bool {
 // between them is back with what it wrote after, evictions too. What a restore took and nothing
 // holds is named, for each of the two, before the force flag goes on without it.
 //
-// Mutations: say the newest reanchor alone; ask about its rows alone; leave out the evictions.
+// Mutations: say the newest reanchor alone; ask about its rows alone; leave out the evictions; don't
+// ask over which rows this node's own generation was opened.
 func TestALoneNodeWhoseDatabaseWasReplacedGoesThroughBothReanchors(t *testing.T) {
 	t.Parallel()
 	for name, empty := range map[string]bool{"an empty database": true, "a copy from before both": false} {
@@ -237,7 +238,11 @@ func TestALoneNodeWhoseDatabaseWasReplacedGoesThroughBothReanchors(t *testing.T)
 
 			getsRows(t, &d.a, kept)
 			e, _ := bootNode(t, &d.a, d.cfg)
-			stream := findsItsTrackerElsewhere(t, e).spec.Name
+			running := findsItsTrackerElsewhere(t, e)
+			if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.OwnOpened != 2 || !in.OwnElsewhere {
+				t.Fatalf("its own generation is %d, over other rows: %v (%v), want 2 and true", in.OwnOpened, in.OwnElsewhere, err)
+			}
+			stream := running.spec.Name
 			view, err := e.ReanchorStatus(t.Context(), stream)
 			if err != nil || view.Case != statelog.ReanchorReplaced {
 				t.Fatalf("ReanchorStatus = %+v (%v), want the replaced case", view, err)

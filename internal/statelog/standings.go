@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"time"
 
@@ -148,14 +149,21 @@ type Rebuilt struct {
 	// stamped generation 0, which no reanchor makes void: one made here applies it.
 	Trimmed           bool
 	Unplaced, Lasting []string
+
+	// Out is who evicted the node asked about, and where, in words, "" where it counts: left behind these
+	// rows it can then evict nobody ([Publisher.gateStands], [Publisher.standsOnRebuilt]).
+	Out string
 }
 
-// Rebuilt says of a log that was not built again under these rows only what is Dropped.
-func (s *Standings) Rebuilt(ctx context.Context) (Rebuilt, error) {
-	if !s.gated || !s.held {
+// Rebuilt says of a log that was not built again under these rows only what is Dropped, and whether node is
+// Out by the gates that going on past every later generation can't make void: on one that was, by all that count
+// there, since these rows' evictions are judged with those ([Publisher.standsOnRebuilt]). ROWS WITHOUT A CHECKPOINT are
+// at generation 0: an empty database stops before it has one where the log begins with a generation record.
+func (s *Standings) Rebuilt(ctx context.Context, node string) (Rebuilt, error) {
+	if !s.gated {
 		return Rebuilt{}, nil
 	}
-	if !s.rebuilt {
+	if s.held && !s.rebuilt {
 		if unread, err := s.unreadOpener(ctx); err != nil || !unread {
 			return Rebuilt{}, err
 		}
@@ -165,16 +173,26 @@ func (s *Standings) Rebuilt(ctx context.Context) (Rebuilt, error) {
 		return Rebuilt{}, err
 	}
 	if !s.rebuilt {
-		return Rebuilt{Dropped: slices.Sorted(maps.Keys(gates.dropped))}, nil
+		return Rebuilt{Dropped: slices.Sorted(maps.Keys(gates.dropped)),
+			Out: s.out(gates.left(s.cp.At.Generation, math.MaxUint64), node)}, nil // 0 without a checkpoint
 	}
 	out := Rebuilt{Dropped: slices.Sorted(maps.Keys(gates.dropped)), Trimmed: !gates.whole,
-		Unplaced: slices.Sorted(maps.Keys(gates.unplaced))}
+		Unplaced: slices.Sorted(maps.Keys(gates.unplaced)), Out: s.out(gates.gateView, node)}
 	for _, node := range out.Unplaced {
 		if gates.unplaced[node] == 0 {
 			out.Lasting = append(out.Lasting, node)
 		}
 	}
 	return out, nil
+}
+
+// out is what view says of node's eviction, "" where it has none in force.
+func (s *Standings) out(view gateView, node string) string {
+	self := view.standing[s.gates.subject(node)]
+	if !self.evicts {
+		return ""
+	}
+	return self.saidOf(s.gates.stream)
 }
 
 // folded is the gates of a log built again, or of one that holds a generation record these

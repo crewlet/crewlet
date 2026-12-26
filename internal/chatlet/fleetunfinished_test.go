@@ -1,6 +1,7 @@
 package chatlet_test
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -111,6 +112,85 @@ func TestAReplacedNodeIsAskedWhatItsStoppedReanchorDrops(t *testing.T) {
 			w.agrees()
 		})
 	}
+}
+
+// AND ABOUT A ROOM THAT LANDS WHILE IT GOES PAST THAT ONE: c counts, and writes on until it reads a record
+// that opened a generation. The count before said nothing of it.
+//
+// Mutation: count nothing that landed since, where nobody was seen in the generation it goes past.
+func TestARoomThatLandsWhileANodeGoesPastItsStoppedReanchorIsAskedAbout(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "c")
+	a, c := w.nodes[0], w.nodes[1]
+	a.opensRoom(1)
+	a.sync()
+	c.sync()
+	kept := a.copied()
+	a.opensRoom(2)
+	a.sync()
+	w.restored(1)
+	a.sync()
+	c.sync()
+	if err := a.reanchorsUntil(false, true); err == nil {
+		w.fails("a's reanchor went on, want it stopped after its record")
+	}
+	a.replaced(kept)
+	var late string
+	w.log.before = func() { late = c.opensRoom(10) }
+	_, err := a.reanchorsAs(true, false, false)
+	if w.log.before = nil; !errors.Is(err, statelog.ErrReanchorRefused) {
+		w.fails("a goes on (%v), and c's room %s is dropped with nobody asked", err, late)
+	}
+	a.says(err.Error(), "landed below it after the log was read", "written by c", "discard flag")
+	if plan, err := a.reanchorsAs(true, false, true); err != nil || plan.Discarded == nil || plan.Discarded.OpID != late {
+		w.fails("on the word a gives up %v (%v), want c's room", plan.Discarded, err)
+	}
+	a.sync()
+	a.runs()
+}
+
+// WHAT A REANCHOR BEFORE THE STOPPED ONE GAVE UP IS NOT ASKED ABOUT AGAIN: its operator accepted that when it
+// was done, and the stopped one only lacks it too.
+//
+// Mutation: count all that the stopped one lacks.
+func TestWhatWasGivenUpBeforeAStoppedReanchorIsNotAskedAboutAgain(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "c")
+	a, c := w.nodes[0], w.nodes[1]
+	a.opensRoom(1)
+	a.sync()
+	c.sync()
+	kept := a.copied()
+	a.opensRoom(2)
+	a.sync()
+	w.restored(1)
+	c.build()
+	c.sync()
+	c.opensRoom(3)
+	c.sync()
+	w.say("  c IS GONE FOR GOOD")
+	w.nodes = []*fleetNode{a}
+	a.build()
+	a.sync()
+	if plan, err := a.reanchorsAs(true, false, true); err != nil || plan.Discarded == nil {
+		w.fails("a gives up %v (%v), want c's room", plan.Discarded, err)
+	}
+	a.sync()
+	read := len(w.log.recs)
+	a.opensRoom(4)
+	a.sync()
+	w.restored(read)
+	a.build()
+	a.sync()
+	if err := a.reanchorsUntil(false, true); err == nil {
+		w.fails("a's second reanchor went on, want it stopped after its record")
+	}
+	a.replaced(kept)
+	if plan, err := a.reanchorsAs(true, false, false); err != nil {
+		w.fails("a goes on into %d: %v, want it asked for its lost rows alone", plan.Generation, err)
+	}
+	a.sync()
+	a.runs()
 }
 
 // A FORCED REANCHOR THAT WAS STOPPED GAVE NOTHING UP EITHER: the rows the first generation was opened

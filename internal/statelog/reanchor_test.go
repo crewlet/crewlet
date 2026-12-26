@@ -252,6 +252,20 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 		}
 	}
 	in.Trimmed = false
+	// EVICTED ITSELF THERE it can evict nobody, so it isn't told to: another node readmits it first.
+	in.Out = "node-9 evicted this node from the log at sequence 3"
+	_, err = statelog.PermitReanchor(in, confirmed())
+	said, _ = statelog.Tell(err)
+	for _, want := range []string{in.Out, "under another id with an empty database", "readmit this node on it",
+		"gives up what only this node's rows hold", "gives up what only its rows hold"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("of a node evicted itself the refusal says %q, want %q", said, want)
+		}
+	}
+	if strings.Contains(said, "`crewlet retention evict") {
+		t.Errorf("of a node evicted itself the refusal says %q, want no eviction it can't make named", said)
+	}
+	in.Out = ""
 	in.KeyedTo = time.Time{}
 	_, err = statelog.PermitReanchor(in, confirmed())
 	said, _ = statelog.Tell(err)

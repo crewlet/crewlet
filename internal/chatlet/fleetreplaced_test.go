@@ -473,35 +473,43 @@ func TestAReplacedNodeGoesPastThePeerThatReadmittedIt(t *testing.T) {
 // THE SAME WHERE THE PEER OPENED THE GENERATION, so that being readmitted there is all that says
 // this node was in it: it wrote nothing there, and its rows lack what the peer's held. Passed over,
 // that generation would be void, and b's room with it.
+//
+// Mutation: go by what this node wrote there alone.
 func TestAReplacedNodeGoesOnOverTheGenerationItWasReadmittedIn(t *testing.T) {
 	t.Parallel()
-	w := newFleetWorld(t, "a", "b")
-	a, b := w.nodes[0], w.nodes[1]
-	a.opensRoom(1)
-	a.sync()
-	kept := a.copied()
-	a.opensRoom(2)
-	a.sync()
-	b.sync()
-	w.deleted()
-	b.takes("a", false)
-	b.goesOn(false)
-	b.takes("a", true)
-	a.adopts(b)
-	op := b.opensRoom(3)
-	a.sync()
-	a.runs()
-	stood := a.stands().gen
-	w.say("  b IS GONE FOR GOOD")
-	w.nodes = []*fleetNode{a}
-	a.replaced(kept)
-	a.takes("b", false)
-	a.staysOutUnasked("FINAL", "database was replaced since generation 1")
-	a.goesOn(true)
-	if at := a.stands(); at.gen != stood+1 || !a.holdsOp(op) || !a.rows()["b"] {
-		w.fails("a stands at %d, holds b's room %v and b evicted %v, want %d and both", at.gen, a.holdsOp(op), a.rows()["b"], stood+1)
+	for name, quiet := range map[string]bool{"its row says so too": false, "its heartbeats stayed away": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			a, b := w.nodes[0], w.nodes[1]
+			a.opensRoom(1)
+			a.sync()
+			kept := a.copied()
+			a.opensRoom(2)
+			a.sync()
+			b.sync()
+			w.deleted()
+			b.takes("a", false)
+			b.goesOn(false)
+			b.takes("a", true)
+			w.quiet["a"] = quiet
+			a.adopts(b)
+			op := b.opensRoom(3)
+			a.sync()
+			a.runs()
+			stood := a.stands().gen
+			w.say("  b IS GONE FOR GOOD")
+			w.nodes = []*fleetNode{a}
+			a.replaced(kept)
+			a.takes("b", false)
+			a.staysOutUnasked("FINAL", "database was replaced since generation 1")
+			a.goesOn(true)
+			if at := a.stands(); at.gen != stood+1 || !a.holdsOp(op) || !a.rows()["b"] {
+				w.fails("a stands at %d, holds b's room %v and b evicted %v, want %d and both", at.gen, a.holdsOp(op), a.rows()["b"], stood+1)
+			}
+			a.runs()
+		})
 	}
-	a.runs()
 }
 
 // AN EVICTION IN A GENERATION IT SKIPS LETS IT PAST NOBODY: with that void the peer counts again, and
@@ -1233,32 +1241,44 @@ func TestRowsPastTheLogsEndGoOnOnlyWhole(t *testing.T) {
 // Mutation: keep the count made before the reanchor knew that it opens one more.
 func TestANodePastItsOwnReanchorIsAskedWhatThatHolds(t *testing.T) {
 	t.Parallel()
-	w, a, b, c := fleetOf(t)
-	w.deleted()
-	c.takes("z1", false)
-	c.takes("z2", false)
-	a.goesOn(false)
-	w.recordsSayNoRows()
-	ops := []string{a.opensRoom(3), a.opensRoom(4)}
-	b.adoptsFrom("a")
-	ops = append(ops, b.opensRoom(5))
-	a.sync()
-	c.takes("a", false)
-	w.trimmedTo(2)
-	w.say("  b AND c ARE GONE FOR GOOD, b's row too")
-	w.nodes = []*fleetNode{a}
-	delete(w.register, "b")
-	a.replaced(nil)
-	_, err := a.reanchorsAs(true, false, false)
-	if !errors.Is(err, statelog.ErrReanchorRefused) {
-		w.fails("under the force flag alone a re-anchors (%v), and drops %d rooms unsaid", err, len(ops))
+	for name, before := range map[string]bool{"trimmed since": false, "trimmed before it, so no floor names it": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, _ := fleetOf(t)
+			w.deleted()
+			e := w.join("e")
+			e.sync()
+			e.takes("z1", false)
+			e.takes("z2", false)
+			if before {
+				w.trimmedTo(2)
+			}
+			a.goesOn(before)
+			w.recordsSayNoRows()
+			ops := []string{a.opensRoom(3), a.opensRoom(4)}
+			b.adoptsFrom("a")
+			ops = append(ops, b.opensRoom(5))
+			a.sync()
+			e.takes("a", false)
+			if !before {
+				w.trimmedTo(2)
+			}
+			w.say("  b, c AND e ARE GONE FOR GOOD, b's row too")
+			w.nodes = []*fleetNode{a}
+			delete(w.register, "b")
+			a.replaced(nil)
+			_, err := a.reanchorsAs(true, false, false)
+			if !errors.Is(err, statelog.ErrReanchorRefused) {
+				w.fails("under the force flag alone a re-anchors (%v), and drops %d rooms unsaid", err, len(ops))
+			}
+			a.says(err.Error(), `records by "a"`, "discard flag")
+			if plan, err := a.reanchorsAs(true, false, true); err != nil || plan.Discarded == nil || plan.Generation != 2 {
+				w.fails("on the word a's reanchor into %d gives up %v (%v), want the newest of them", plan.Generation, plan.Discarded, err)
+			}
+			a.sync()
+			a.runs()
+		})
 	}
-	a.says(err.Error(), `records by "a"`, "discard flag")
-	if plan, err := a.reanchorsAs(true, false, true); err != nil || plan.Discarded == nil {
-		w.fails("on the word a's reanchor gives up %v (%v), want the newest of them", plan.Discarded, err)
-	}
-	a.sync()
-	a.runs()
 }
 
 // A PEER WITH FULLER ROWS THAT COMES BACK AFTER THE LOSS WAS ACCEPTED takes the rows that went on

@@ -215,8 +215,11 @@ type ReanchorInputs struct {
 	// forced reanchor opens past, and gives up.
 	Trimmed           bool
 	Unplaced, Lasting []string
-	PassedAt          uint32
-	Passed            []GivenUp
+
+	// Out is who evicted this node, so that from these rows it can evict nobody ([Rebuilt.Out]).
+	Out      string
+	PassedAt uint32
+	Passed   []GivenUp
 
 	// Ahead is every peer Highest was chosen from, whose rows a forced reanchor gives
 	// up ([ReanchorPlan.GivenUp]).
@@ -441,6 +444,10 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 			which = left
 		}
 	}
+	if in.Out != "" && !in.goesOn() {
+		return refuseReanchor("%s already re-anchored %s past this node's rows. Adopt %s instead. %s", have, in.Stream,
+			snapshot, in.outRemedy())
+	}
 	if which == ReanchorReplaced && in.Followed != nil {
 		alone := ""
 		switch {
@@ -499,7 +506,7 @@ func evictAgain(peer string) string {
 // withCameBack is refusal, saying of each peer that was evicted that this doesn't count.
 func (in ReanchorInputs) withCameBack(refusal error) error {
 	var told *Telling
-	if len(in.CameBack) == 0 || !errors.As(refusal, &told) {
+	if len(in.CameBack) == 0 || in.Out != "" && !in.goesOn() || !errors.As(refusal, &told) {
 		return refusal
 	}
 	it, went := "it", "it went"
@@ -553,6 +560,22 @@ func (in ReanchorInputs) pastRemedy() string {
 		"takes this node's snapshot. It gives up something here too: this node counts again, whoever evicted it, and "+
 		"where a generation record is left on the log, that says who else is evicted, not this node's rows. So look "+
 		"at `crewlet retention status` afterwards%s", unplaced, peers, back)
+}
+
+// outRemedy is what to do about peers past a node that is evicted itself, from whose rows no eviction
+// counts: another node readmits it. ONE STARTED EMPTY can, wherever it comes to stand.
+func (in ReanchorInputs) outRemedy() string {
+	peers, their := words.And(in.ReanchoredPeers), "its"
+	if len(in.ReanchoredPeers) > 1 {
+		their = "their"
+	}
+	return fmt.Sprintf("If none of those nodes is left, this one can't evict them yet: %s, and going past them makes "+
+		"void what counts it again. A node left behind as this one is, and not evicted there, can readmit it (`crewlet "+
+		"retention readmit %s -confirm %s`). If there's none, start a data node under another id with an empty "+
+		"database. It gets its state from the log, or this node's snapshot where the log lost its beginning. If it comes "+
+		"to stand where %s did, this node takes its snapshot, which gives up what only this node's rows hold. If it "+
+		"stops where this one did, readmit this node on it. Then evict %s here and re-run, which gives up what only "+
+		"%s rows hold", in.Out, in.Node, in.Node, peers, peers, their)
 }
 
 // aloneRemedy is what to do about peers that re-anchored a log on which this node can evict nobody,

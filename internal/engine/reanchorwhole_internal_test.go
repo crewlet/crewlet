@@ -22,6 +22,8 @@ import (
 // refusal says what to do by where that peer's rows stand on this log. The peer
 // is found by its row, or by the record it left on the log before it went down;
 // an evicted one counts for nothing.
+//
+// Mutation: say that the other log is trimmed only where it was built again.
 func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -124,6 +126,22 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 	}
 	if says := splitting("", 0, nil); !strings.Contains(says, "node-c already re-anchored "+tracker.spec.Name) {
 		t.Errorf("over a record no row names the status says %q, want node-c", says)
+	}
+
+	// THAT LOG TRIMMED PAST WHERE THIS NODE'S ROWS STOPPED takes no eviction from it, which is told along.
+	waitUntil(t, 20*time.Second, "the tracker's rows to stop at node-c's record", func() bool { return tracker.runner.Stopped() != nil })
+	if says := splitting("node-c", next, nil); !strings.Contains(says, "node-c") {
+		t.Fatalf("over node-c's row the status says %q, want node-c", says)
+	}
+	quietRetention(t, e)
+	for trimmed := range 2 {
+		others, err := e.reanchoredElsewhere(t.Context(), pages)
+		if err != nil || len(others) != 1 || others[0].Trimmed != (trimmed == 1) {
+			t.Fatalf("reanchoredElsewhere = %+v, %v, want node-c's tracker, its log trimmed past this node's rows: %t", others, err, trimmed == 1)
+		}
+		if trimmed == 0 {
+			trimBelow(t, e.backends, tracker, appendEvictionOf(t, s, tracker, "op-evict-d", "node-d"))
+		}
 	}
 }
 

@@ -40,7 +40,7 @@ func (n *fleetNode) goesByWord(spared ...string) (told []string, last error) {
 		for _, named := range evictNamed.FindAllStringSubmatch(text, -1) {
 			for _, id := range w.known() {
 				if id != n.id && did[id] < 2 && !slices.Contains(spared, id) &&
-					(named[1] == id || named[1] == "<node>" && strings.Contains(text, strconv.Quote(id))) {
+					(named[1] == id || slices.Contains([]string{"<node>", "<peer>"}, named[1]) && strings.Contains(text, strconv.Quote(id))) {
 					evicts = id
 				}
 			}

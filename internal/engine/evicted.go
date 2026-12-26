@@ -134,7 +134,7 @@ func (s *stateLog) rebuiltOf(ctx context.Context, running *runningLog) (statelog
 	if err != nil {
 		return statelog.Rebuilt{}, err
 	}
-	return standings.Rebuilt(ctx)
+	return standings.Rebuilt(ctx, s.nodeID)
 }
 
 // gonePeer is [stateLog.goneOn] of one node, as a reanchor asks it ([statelog.ReanchorDeps.PeerGone]).

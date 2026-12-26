@@ -5,6 +5,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/chatlet"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // again is the log brought back from its copy at seq under every node, which reads on.
@@ -222,6 +225,33 @@ func TestACopyThatATrimLeftBesideTheLogIsOffIt(t *testing.T) {
 			a.goesOnByWord("room-21")
 		})
 	}
+}
+
+// NOR ARE THE VERY ROWS THE GENERATION WAS OPENED OVER ON IT, where the log begins right after them by
+// number: they lack all that was written there since the restore, and nothing would say so.
+//
+// Mutation: as above.
+func TestTheRowsAGenerationWasOpenedOverAreOffALogTrimmedPastItsRecord(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	for z := range 6 {
+		a.opensRoom(z)
+	}
+	a.sync()
+	kept := a.copied()
+	w.again(1)
+	a.goesOn(false)
+	for z := range 6 {
+		a.opensRoom(10 + z)
+	}
+	a.sync()
+	w.trimmedTo(7)
+	a.replaced(kept)
+	if plan, err := a.reanchorsAs(false, false, false); err == nil {
+		w.fails("a goes on in generation %d without the rooms the trim took, and nobody was asked", plan.Generation)
+	}
+	a.goesOnByWord("room-15")
 }
 
 // A BETTER COPY THAT IS FOUND AGAIN GOES ON UNASKED, and nobody is told to put the worse one back. The
@@ -495,5 +525,125 @@ func TestAnEmptyDatabaseAfterATrimmedBeginningOpensItsOwnGeneration(t *testing.T
 	b.goesOnAsTold()
 	if now := b.stands(); now.gen <= at.gen || slices.Contains(b.rooms(), "room-1") {
 		w.fails("b goes on in generation %d with %v, want one past %d, in which it had %v", now.gen, b.rooms(), at.gen, with)
+	}
+}
+
+// A NODE LEFT ALONE THAT A PEER EVICTED WHILE EVICTED ITSELF can evict nobody: going past the nodes
+// further on makes void what evicted that peer. ITS REANCHOR SAYS SO AT ONCE, with who evicted it, the
+// way on over a node started empty and what that gives up; an eviction it makes all the same sends it there.
+func TestANodeLeftAloneThatAnEvictedPeerEvictedIsToldAWayOn(t *testing.T) {
+	t.Parallel()
+	for name, holds := range map[string]bool{"an empty database": false, "its own rows": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t)
+			saved := len(w.log.recs)
+			b.opensRoom(1)
+			b.sync()
+			if holds {
+				a.sync()
+			}
+			w.restored(saved)
+			b.goesOn(false)
+			b.takes("c", false)
+			at := len(w.log.recs) + 1
+			_, _ = c.gates("a", false, w.op())
+			c.adopts(b)
+			c.sync()
+			w.say("  b and c are gone for good")
+			if !holds {
+				a.replaced(nil)
+			}
+			a.sync()
+			evicted := fmt.Sprintf("c evicted this node from %s at sequence %d", chatlet.Domain{}.Stream().Name, at)
+			if !holds {
+				err := a.reanchors(false)
+				if err == nil {
+					w.fails("a goes past b and c, want it refused")
+				}
+				a.says(err.Error(), evicted, "`crewlet retention readmit a -confirm a`", "gives up what only this node's rows hold")
+				if strings.Contains(err.Error(), "doesn't let this node past") || strings.Contains(err.Error(), "retention evict") {
+					w.fails("a is told %q, want no word of an eviction it can't make", err)
+				}
+				a.refusedGate("c", statelog.ReasonEvicted, evicted, "counts only among the nodes further on", "Re-run the reanchor here")
+			}
+			if found := a.alone(); len(found) > 0 || !a.up() {
+				w.fails("a, left alone, finds %v and stands at %+v, want a way on", found, a.stands())
+			}
+			if (w.outs > 0) == holds {
+				w.fails("a started another node %d times, want that only where no flag stands in for it", w.outs)
+			}
+		})
+	}
+}
+
+// A NODE LEFT BEHIND BY A LOG BUILT AGAIN IS TOLD AT ONCE that it can evict nobody there, and what lets it go
+// on. With an empty database it reads no generation record, so the eviction by a peer that was evicted itself
+// counts. Rows of the deleted log are judged by all that counts on this one.
+//
+// Mutation: say it of rows that hold a checkpoint alone.
+func TestANodeLeftOnADeletedLogThatAnEvictedPeerEvictedIsToldAWayOn(t *testing.T) {
+	t.Parallel()
+	for name, by := range map[string]string{"an empty database, by an evicted peer": "c", "its rows of the deleted one": "b"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, a, b, c := fleetOf(t)
+			w.deleted()
+			b.goesOn(false)
+			var at int
+			if by == "b" {
+				b.takes("a", false)
+				at = len(w.log.recs)
+			} else {
+				w.log.before = func() { b.takes("c", false) }
+				at = len(w.log.recs) + 2
+				_, _ = c.gates("a", false, w.op())
+				a.replaced(nil)
+			}
+			c.adopts(b)
+			c.sync()
+			w.say("  b and c are gone for good")
+			a.sync()
+			err := a.reanchors(false)
+			if err == nil {
+				w.fails("a goes past b and c, want it refused")
+			}
+			a.says(err.Error(), fmt.Sprintf("%s evicted this node from %s at sequence %d", by, chatlet.Domain{}.Stream().Name, at),
+				"under another id with an empty database", "gives up what only their rows hold")
+			if found := a.alone(); len(found) > 0 || !a.up() || (w.outs == 1) != (by == "c") {
+				w.fails("a, left alone, finds %v and stands at %+v, told %d times to be readmitted from behind, want a way on",
+					found, a.stands(), w.outs)
+			}
+		})
+	}
+}
+
+// AN EVICTED PEER'S EVICTION KEEPS NO ROWS OF THE DELETED LOG OUT of the one built since: it applies nowhere
+// there, so this node evicts whoever is gone and goes on, and no other node is needed.
+//
+// Mutation: judge it by what counts among the nodes left behind.
+func TestAnEvictedPeersEvictionKeepsNobodyOutOfALogBuiltAgain(t *testing.T) {
+	t.Parallel()
+	w, a, b, c := fleetOf(t)
+	w.deleted()
+	b.goesOn(false)
+	w.log.before = func() { b.takes("c", false) }
+	_, _ = c.gates("a", false, w.op())
+	c.adopts(b)
+	c.sync()
+	w.say("  b and c are gone for good")
+	a.sync()
+	if found := a.alone(); len(found) > 0 || !a.up() || w.outs != 0 {
+		w.fails("a, left alone, finds %v and stands at %+v after %d nodes started, want it to go on itself", found, a.stands(), w.outs)
+	}
+}
+
+// THE GENERATED HISTORIES REACH SUCH A NODE, on a log built again and on a restored one.
+func TestTheHistoriesReachANodeEvictedByAnEvictedPeer(t *testing.T) {
+	t.Parallel()
+	for _, seed := range []int64{6000007, 6000303} {
+		if w := fleetLives(t, seed); w.outs == 0 {
+			t.Errorf("seed %d reaches no node left alone that an evicted peer evicted: name another that does", seed)
+		}
 	}
 }
