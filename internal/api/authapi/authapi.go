@@ -56,7 +56,8 @@
 //	logout with a `sid`       that issuer session     everything under it
 //	logout of a `sub` alone   the subject's blind     what did not surely begin since
 //	account disabled          the subject's blind,    what did not surely begin since
-//	                          at the event's `iat`
+//	                          at the latest its `iat`
+//	                          may mean, or now
 //
 // THE MARK COMES FIRST, before the log's end is read and before the epoch moves, and
 // a sign-in reads it last, once its session is recorded ([Service.openSignIn]): one

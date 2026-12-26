@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/oidc/oidctest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -653,6 +654,64 @@ func TestALateDisableSparesASignInBegunSince(t *testing.T) {
 	}
 }
 
+// A DISABLE COUNTS FROM THE LATEST ITS `iat` MAY MEAN HERE: a sign-in begun within the
+// issuer's clock error and the fleet's own of it is not surely since. Mutations: leave
+// out either.
+func TestADisableCountsFromTheLatestItsIssuerMayMean(t *testing.T) {
+	t.Parallel()
+	r, _ := marked(t, nil)
+	r.link(t, dana)
+	disabled := r.disableFor(t, dana, nil)
+	r.advance(objstore.AssumedClockSkew + oidc.Skew)
+	a := r.goAway(t, dana)
+	r.advance(5 * time.Minute)
+	r.deliver(t, auth.PathAuthOIDCEvents, disabled, http.StatusAccepted)
+	if rec := r.comeBack(t, a); held(rec) {
+		t.Error("a sign-in begun within both clocks' error of the disable opened a session")
+	}
+}
+
+// A DISABLE ENDS WHAT IS UNDER WAY ON A FLEET WHOSE OWN TIME IS AHEAD OF THE ISSUER'S,
+// as a company of one data node has it: its `iat` is minutes before a sign-in that began
+// first. Mutation: allow for the issuer's clock alone.
+func TestADisableEndsASignInOnAFleetAheadOfTheIssuer(t *testing.T) {
+	t.Parallel()
+	ahead := func(t *testing.T) *issuerRig {
+		t.Helper()
+		var r *issuerRig
+		issuer := oidctest.New(t, oidctest.WithClock(func() time.Time { return r.clock().Add(-5 * time.Minute) }))
+		r = newIssuerRigFor(t, issuer, issuerClient, nil)
+		r.link(t, dana)
+		return r
+	}
+	t.Run("at the issuer", func(t *testing.T) {
+		t.Parallel()
+		r := ahead(t)
+		a := r.goAway(t, dana)
+		r.advance(30 * time.Second)
+		r.deliver(t, auth.PathAuthOIDCEvents, r.disableFor(t, dana, nil), http.StatusAccepted)
+		r.advance(5 * time.Minute)
+		if rec := r.comeBack(t, a); held(rec) || r.startCount() != 0 {
+			t.Errorf("a sign-in begun before the disable recorded %d sessions", r.startCount())
+		}
+	})
+	t.Run("by password and second factor", func(t *testing.T) {
+		t.Parallel()
+		r := ahead(t)
+		r.estate.recording = sync.OnceFunc(func() {
+			r.deliver(t, auth.PathAuthOIDCEvents, r.disableFor(t, dana, nil), http.StatusAccepted)
+		})
+		rec := r.post(t, "/auth/login", `{"login":"jane.doe","password":"`+password+`","code":"`+appCode(t, clock)+`"}`, "")
+		if rec.Code != http.StatusUnauthorized || held(rec) || len(r.revoked()) != 1 {
+			t.Errorf("answered %d %s, a session held: %v, revoked %v; want 401, none and one", rec.Code, rec.Body,
+				held(rec), r.revoked())
+		}
+		if open := r.stillOpen(); r.startCount() != 1 || len(open) != 0 {
+			t.Errorf("recorded %d sessions and left %v open, want one, closed", r.startCount(), open)
+		}
+	})
+}
+
 // NOBODY HOLDS THE ACCOUNT ONLY WHERE THE ROWS SAY SO AT THE LOG'S END: a node from
 // before the person was linked finishes the logout once it has caught up, and gives a
 // disable back to be sent again. Mutation: take either for nobody's on rows behind.
@@ -782,8 +841,9 @@ func (r *issuerRig) beside(t *testing.T, fleet *memory.Fleet, ahead time.Duratio
 }
 
 // A DISABLE IS MARKED ON THE FLEET'S TIME, WHATEVER THE CLOCK OF THE NODE IT COMES TO.
-// It ends a sign-in begun on another node before it, five minutes or a moment, and one
-// delivered again hours later spares what the person began since. A node with no measure
+// Delivered three quarters of an hour after its `iat`, which our clocks may stand apart,
+// it ends a sign-in begun on another node five minutes or a moment before; delivered
+// again hours later it spares what the person began since. A node with no measure
 // of the fleet's time takes no disable, so the issuer sends it again.
 //
 // Mutation: work the disable's age out on the node's own clock.
@@ -807,11 +867,11 @@ func TestADisableIsMarkedOnTheFleetsTime(t *testing.T) {
 			two := one.beside(t, fleet, node.ahead, node.measured)
 			pass := func(d time.Duration) { one.advance(d); two.advance(d) }
 
+			disabled := one.disableFor(t, dana, nil)
+			pass(45 * time.Minute)
 			long := one.goAway(t, dana)
 			pass(5 * time.Minute)
 			just := one.goAway(t, dana)
-			pass(time.Second)
-			disabled := one.disableFor(t, dana, nil)
 			pass(time.Second)
 			if !node.measured {
 				two.deliver(t, auth.PathAuthOIDCEvents, disabled, http.StatusServiceUnavailable)
@@ -823,7 +883,7 @@ func TestADisableIsMarkedOnTheFleetsTime(t *testing.T) {
 			two.deliver(t, auth.PathAuthOIDCEvents, disabled, http.StatusAccepted)
 			for begun, a := range map[string]away{"five minutes": long, "a moment": just} {
 				if rec := one.comeBack(t, a); held(rec) {
-					t.Errorf("a sign-in begun %s before the disable opened a session", begun)
+					t.Errorf("a sign-in begun %s before the disable came opened a session", begun)
 				}
 			}
 			pass(20 * time.Hour)

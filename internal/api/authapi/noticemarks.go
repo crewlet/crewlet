@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -61,11 +62,16 @@ func (s *Service) markNotice(ctx context.Context, key string, by time.Time) erro
 	return s.marks.MarkNotice(ctx, key, at)
 }
 
-// disabledBy is what a disable is marked by: ITS OWN `iat`, at the latest the
-// issuer's clock may mean ([oidc.Skew]), since one delivered again is taken for
-// [oidc.EventLifetime], and a mark at the delivery would end what the person began
-// after the account was enabled again.
-func disabledBy(disable oidc.Disable) time.Time { return disable.IssuedAt.Add(oidc.Skew) }
+// disabledBy is what a disable is marked by: ITS OWN `iat`, at the latest it may mean
+// here, since one delivered again is taken for [oidc.EventLifetime], and a mark at the
+// delivery would end what the person began after the account was enabled again. The
+// latest takes BOTH CLOCKS' error: the issuer's ([oidc.Skew]) and the fleet's own
+// ([objstore.AssumedClockSkew]), which one data node's machine decides alone. So a
+// disable delivered within the hour is marked as it comes, as a logout is, and ends
+// what is under way then too: that person signs in again.
+func disabledBy(disable oidc.Disable) time.Time {
+	return disable.IssuedAt.Add(oidc.Skew + objstore.AssumedClockSkew)
+}
 
 // begins is now as the beginning of a sign-in a notice is ordered against. ZERO
 // WHERE THIS NODE HAS NO MEASURE of the fleet's time, which waits for none: such a
@@ -158,8 +164,10 @@ func (s *Service) sparedByNotices(w http.ResponseWriter, r *http.Request, held i
 
 // recordedBeforeNotices is [Service.sparedByNotices] once the session is recorded,
 // BEFORE ITS BEARER EXISTS: a notice marks before it reads which sessions to end, so
-// one that missed this session in its list has left a mark this read sees. A session
-// refused here is closed, and nobody ever held it.
+// one that missed this session in its list has left a mark this read sees. THE EPOCH
+// ALONE WON'T DO for a password: the session is recorded at the one the rows hold by
+// then, a disable's own included. A session refused here is closed, and nobody ever
+// held it.
 func (s *Service) recordedBeforeNotices(w http.ResponseWriter, r *http.Request,
 	held iamdomain.Sighting, how signIn, lineage uuid.UUID) bool {
 
