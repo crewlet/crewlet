@@ -146,7 +146,13 @@ func releaseSetFloor(set []string) string {
 type holdingsError struct {
 	why   string
 	cause error
+	// outcome is what the refusal is counted as, "" for one that read nothing
+	// for a reason of its own ([sandbox.HoldingsUnread]).
+	outcome sandbox.HoldingsOutcome
 }
+
+// HoldingsOutcome is what the refusal is counted as ([sandbox.HoldingsRefusal]).
+func (e *holdingsError) HoldingsOutcome() sandbox.HoldingsOutcome { return e.outcome }
 
 // Error is the reading's words, and its cause's first line, redacted and cut.
 func (e *holdingsError) Error() string {

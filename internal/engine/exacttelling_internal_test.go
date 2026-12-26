@@ -2,8 +2,10 @@ package engine
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"reflect"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // heldByReading is what a reading counts of a call whose one live result in the
@@ -303,6 +306,49 @@ func TestTheReadLineSaysWhetherTheSessionCompacted(t *testing.T) {
 		if got, _ := read[0]["compacted"].(bool); got != compacted {
 			t.Errorf("the line says compacted=%v, want %t", read[0]["compacted"], compacted)
 		}
+	}
+}
+
+// refusedHoldings is a reading's refusal counted as outcome.
+type refusedHoldings struct{ outcome sandbox.HoldingsOutcome }
+
+func (refusedHoldings) Error() string { return "the session could not be read" }
+
+func (r refusedHoldings) HoldingsOutcome() sandbox.HoldingsOutcome { return r.outcome }
+
+// EACH READING IS COUNTED ONCE, BY WHY ITS CALLS ARE TOLD AGAIN: a session of a
+// form this build does not know apart from one its resume's model cannot place,
+// and any other refusal, or an outcome no count holds, as unread.
+//
+// Mutation: count no refusal, or every one as unread, and a case goes red.
+func TestEachReadingIsCountedByItsOutcome(t *testing.T) {
+	t.Parallel()
+	k := newKeptLaunch(t, 40000, 0, 0)
+	rec, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.l.engine.metrics = rec
+	for _, refusal := range []error{refusedHoldings{sandbox.HoldingsUnknownForm},
+		refusedHoldings{sandbox.HoldingsCannotTell}, refusedHoldings{"of no kind"}, errors.New("no archive")} {
+		k.jobs.Holdings = func(sandbox.SessionArchive, sandbox.HoldingsAsk) (sandbox.SessionHoldings, error) {
+			return sandbox.SessionHoldings{}, refusal
+		}
+		k.l.SessionHoldings(k.ctx, k.l.ProbeSession(k.ctx), readingAsk(sandbox.LoggedCall{ID: "1", Asked: true}))
+	}
+	k.jobs.Holdings = func(sandbox.SessionArchive, sandbox.HoldingsAsk) (sandbox.SessionHoldings, error) {
+		return sandbox.SessionHoldings{Read: true, Kind: sandbox.HoldingsByContent}, nil
+	}
+	k.l.SessionHoldings(k.ctx, k.l.ProbeSession(k.ctx), readingAsk(sandbox.LoggedCall{ID: "1", Asked: true}))
+	counted := map[string]uint64{}
+	for _, s := range rec.Read() {
+		if s.Name == metrics.ExecutorSessionHoldings {
+			counted[s.Attrs["outcome"]] += s.Total
+		}
+	}
+	want := map[string]uint64{"unknown_form": 1, "cannot_tell": 1, "unread": 2, "part": 1}
+	if !maps.Equal(counted, want) {
+		t.Errorf("the readings are counted %v, want %v", counted, want)
 	}
 }
 

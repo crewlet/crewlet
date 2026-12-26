@@ -142,12 +142,13 @@
 // What Claude Code's resume hands its model of such a thread, which of its
 // records and in what order, is modelled once, by [threadChain]
 // (claudechain.go), for every reader that judges a resumed session by it:
-// from the shipped code of the releases it was read from, a set and never a
-// range ([claudeResumeRead]), per variant of the release and the flags a
-// reading cannot see, with three answers, handed, not handed and cannot tell,
-// and the reason for each. Its type doc is the model, each rule beside the
-// offsets of the code it restates, and a thread holding a shape no model holds
-// is cannot tell whole.
+// from the shipped code of the releases it was read from, for a session of the
+// form it knows on every release from the oldest ([claudeResumeRead]), per
+// variant of the release and the flags a reading cannot see, with three
+// answers, handed, not handed and cannot tell, and the reason for each; and
+// which of those its first request sends (claudesent.go). Its type doc is the
+// model, each rule beside the offsets of the code it restates, and a thread
+// holding a shape no model holds is cannot tell whole.
 //
 // The reading that tells a relaunch which of its round's calls a kept session
 // holds (claudeholdings.go) reads a kept archive's main thread, and each
@@ -424,7 +425,7 @@
 // unreadably ([threadLine.ToolResultsCleared]): a batch's note rides its last
 // tool result and is cleared with it, where a Stop's is a turn of its own.
 //
-// HELD where the pair's two records are handed ([threadChain.Handed]) and read
+// HELD where the pair's two records are sent ([threadChain.Sent]) and read
 // alike by every size path of the resume ([threadChain.Alike]: the archive's may
 // take another path than the box's copy), the release is one whose resume was
 // read ([claudeResumeRead]), and no restart or clearing follows. RESTARTED where

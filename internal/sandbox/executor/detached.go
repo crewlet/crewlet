@@ -408,8 +408,10 @@ type windowReporter interface {
 // collection says at warning) rather than a run that left nothing to read.
 type contextRead struct {
 	measure sandbox.RequestMeasure
-	why     string
-	failed  bool
+	// first is the run's first request's figure ([sandbox.Result.FirstRequest]).
+	first  int64
+	why    string
+	failed bool
 }
 
 // runSpend is what one run spent, as its harness stated it: the prompt not served
@@ -1887,7 +1889,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// result is final: set above, it would be dropped wherever the result file
 	// replaces the stream's result, as Claude Code's does.
 	if out.Events {
-		result.LastRequest = r.lastRequest(ctx, request)
+		result.LastRequest, result.FirstRequest = r.lastRequest(ctx, request), request.first
 		// And the window the run reported, here for the same reason: the
 		// collected record states it, and nothing decides by it.
 		result.ReportedWindow = window

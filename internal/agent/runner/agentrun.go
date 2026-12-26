@@ -606,6 +606,11 @@ type SessionBasis struct {
 	WentOn     bool
 	CapturedAt time.Time
 
+	// OwnCalls is the tools of the harness's own whose calls were under way as
+	// the capture ends (sandbox.SessionCapture.OwnCalls), told where it was cut
+	// off ([prompts.CutOffIn]).
+	OwnCalls []string
+
 	// Home is where the session was last worked: absolute paths in its
 	// transcript are under it.
 	Home string

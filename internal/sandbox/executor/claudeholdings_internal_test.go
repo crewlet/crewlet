@@ -283,7 +283,7 @@ func TestAMainThreadLineThatIsNoRecordLeavesTheSessionUnread(t *testing.T) {
 			`[{"type":"text","text":"done."}]`), `"type":"assistant",`, `"type":"assistant","batchToolUses":[7],`),
 			false},
 		"a message no reader reads, on an attachment": {`{"parentUuid":"` + ctUUID(3) + `","isSidechain":false,` +
-			`"type":"attachment","message":42,"uuid":"` + ctUUID(9) + `","version":"2.1.310"}`, true},
+			`"type":"attachment","attachment":{"type":"date"},"message":42,"uuid":"` + ctUUID(9) + `","version":"2.1.310"}`, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

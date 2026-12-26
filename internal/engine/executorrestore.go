@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // A turn's next launch continues a session (internal/sandbox's restore.go has
@@ -232,6 +233,8 @@ func (l *agentLauncher) probeSession(ctx context.Context) (runner.SessionBasis, 
 		// the run continuing it is told the session ends where it was saved,
 		// not where its job stopped.
 		WentOn: !captured.Final, CapturedAt: captured.At,
+		// AND THE CALLS OF ITS OWN TOOLS IT WAS CUT OFF IN, which no log names.
+		OwnCalls: slices.Clone(captured.OwnCalls),
 		// WHAT THE CAPTURE ITSELF CARRIED AND ITS HARNESS PUT ITS NEXT REQUEST
 		// AT, the kept path's floor, and the same of the job's copy in its
 		// box, the in-place path's.
@@ -281,6 +284,7 @@ func (l *agentLauncher) SessionHoldings(ctx context.Context, basis runner.Sessio
 
 	holdings, err := l.sessionHoldings(ctx, basis, ask)
 	if err != nil {
+		l.holdingsRead(basis.Harness, sandbox.HoldingsUnreadOf(err))
 		log.InfoContext(ctx, "executor_session_holdings_unread", "seat", l.seat.Handle(),
 			"turn_id", l.turn.RunID, "detail", err.Error(),
 			"outcome", "the relaunch is told every call after its save point")
@@ -301,6 +305,11 @@ func (l *agentLauncher) SessionHoldings(ctx context.Context, basis runner.Sessio
 			unreported = append(unreported, under)
 		}
 	}
+	outcome := sandbox.HoldingsPart
+	if held == asked {
+		outcome = sandbox.HoldingsHeld
+	}
+	l.holdingsRead(basis.Harness, outcome)
 	log.InfoContext(ctx, "executor_session_holdings_read", "seat", l.seat.Handle(), "turn_id", l.turn.RunID,
 		"asked", asked, "held", held, "told", asked-held, "unreported", len(unreported), "writer", ask.Resumer,
 		"compacted", holdings.Compacted, "outcome", readOutcome(held, len(unreported)))
@@ -311,6 +320,13 @@ func (l *agentLauncher) SessionHoldings(ctx context.Context, basis runner.Sessio
 			"turn_id", l.turn.RunID, "agent", agent, "detail", holdings.Subagents[agent].Why)
 	}
 	return holdings
+}
+
+// holdingsRead counts one reading of a session harness wrote, by what it
+// answered of the calls it was asked about.
+func (l *agentLauncher) holdingsRead(harness string, outcome sandbox.HoldingsOutcome) {
+	l.engine.metrics.Add(metrics.ExecutorSessionHoldings, 1,
+		metrics.Attrs{"harness": harness, "outcome": string(outcome)})
 }
 
 // readOutcome is what follows a reading that held held of the asked calls and
