@@ -16,6 +16,12 @@ jobs:
         what:
           - 'cases'
           - 'suite ./internal/statelog/ ./cmd/crewlet/ ./internal/queue/jetstream/ ./internal/worklet/'
+          - 'suite ./internal/engine/'
+          - 'seeds 10000000-10000250'
+          - 'seeds 10000250-10000500'
+          - 'seeds 8000000-8000500'
+          - 'seeds 7000000-7000500'
+          - 'seeds 0-500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: adf2bcefba50e509941f9024d5dce8fd1716021c
+          ref: b903c719837c0fc2f6c69b8d1ec1d51a5c7f5df8
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
