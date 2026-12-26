@@ -843,7 +843,8 @@ func TestANodeWhoseListStoppedGoesAndComesBackAlone(t *testing.T) {
 // one, or who couldn't be asked for heard; wait on once its broker is back, or its time is over; go by
 // the brokers with a list that goes on; take one that is stopped for one that comes back, or for one that
 // runs; let one that is to stay down past whom a restart goes past; or hold one whose copy only its own
-// start fills for one that can't get up, or let it past before that one's broker is there.
+// start fills for one that can't get up, or let it past before that one's broker is there; or have two that
+// somebody drained hold each other.
 func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 	t.Parallel()
 	const lapsed, over = -time.Second, -returnWithin - time.Second
@@ -852,11 +853,12 @@ func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 		state  coord.AwayState
 		left   time.Duration // until the entry lapses, a minute where zero
 		trying time.Duration
-		hears  string // the process its broker names
-		unread bool   // nobody could be asked
-		listed bool   // this node's own list goes on
-		stays  bool   // this node is told to stop, and not to restart
-		short  bool   // only this node's own start fills its copy, and its own list goes on
+		hears  string           // the process its broker names
+		unread bool             // nobody could be asked
+		listed bool             // this node's own list goes on
+		stays  bool             // this node is told to stop, and not to restart
+		told   coord.AwayReason // what this node was told before, empty for nothing
+		short  bool             // only this node's own start fills its copy, and its own list goes on
 		holds  bool
 	}{
 		"it drains":                                                  {state: coord.AwayDraining, hears: "node-b:1", holds: true},
@@ -881,7 +883,13 @@ func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 		"it can't run its engine":                                    {state: coord.AwayFailed},
 		"it is being added":                                          {reason: coord.AwayStart, state: coord.AwayStarting},
 		"it was added and is about to take work":                     {reason: coord.AwayStart, state: coord.AwayJoining},
-		"it is drained for somebody":                                 {reason: coord.AwayDrain, state: coord.AwayDrained, hears: "node-b:1", holds: true},
+		"it is drained for somebody":                                 {reason: coord.AwayDrain, state: coord.AwayDrained, hears: "node-b:1"},
+		"it is drained for somebody, and isn't heard":                {reason: coord.AwayDrain, state: coord.AwayDrained},
+		"it still drains for somebody":                               {reason: coord.AwayDrain, state: coord.AwayDraining, hears: "node-b:1", holds: true},
+		"beside a list that goes on, it is drained for somebody":     {reason: coord.AwayDrain, state: coord.AwayDrained, hears: "node-b:1", listed: true, holds: true},
+		"it is drained for somebody, as this one is":                 {reason: coord.AwayDrain, state: coord.AwayDrained, hears: "node-b:1", listed: true, told: coord.AwayDrain},
+		"it is drained for somebody, as this one goes on waiting":    {reason: coord.AwayDrain, state: coord.AwayDrained, hears: "node-b:1", listed: true, told: coord.AwayRestart, holds: true},
+		"it only waits, for one that is drained":                     {state: coord.AwayWaiting, hears: "node-b:1", listed: true, told: coord.AwayDrain, holds: true},
 		"it is being stopped":                                        {reason: coord.AwayStop, state: coord.AwayDraining, holds: true},
 		"it was stopped, its last word refused":                      {reason: coord.AwayStop, state: coord.AwayDraining, left: lapsed},
 		"it is to stay down and hasn't gone yet":                     {reason: coord.AwayStop, state: coord.AwayDrained, hears: "node-b:1", holds: true},
@@ -910,6 +918,8 @@ func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 		"beside a short copy, it is back":                     {state: coord.AwayGone, hears: "node-b:2", short: true},
 		"beside a short copy, it goes down still":             {state: coord.AwayDrained, hears: "node-b:1", short: true, holds: true},
 		"beside a short copy, it only waits":                  {state: coord.AwayWaiting, hears: "node-b:1", short: true},
+		"beside a short copy, it is drained for somebody":     {reason: coord.AwayDrain, state: coord.AwayDrained, hears: "node-b:1", short: true},
+		"beside a short copy, it still drains for somebody":   {reason: coord.AwayDrain, state: coord.AwayDraining, hears: "node-b:1", short: true, holds: true},
 		"beside a short copy, for one that is to stay down":   {state: coord.AwayStarting, hears: "node-b:1", short: true, stays: true, holds: true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -927,7 +937,13 @@ func TestANodeWithAStoppedListWaitsForABrokerToComeBack(t *testing.T) {
 			if !tc.listed && !tc.short {
 				q.stopped = []stoppedwrites.Stop{{Scope: stoppedwrites.Metadata}}
 			}
-			e := &Engine{id: "node-a", backends: &Backends{Queue: q}}
+			e := &Engine{id: "node-a", backends: &Backends{Queue: q},
+				away: newAwayKept("node-a", "node-a:1", nil, clockHere, awayTTL, nil, nil)}
+			if tc.told != "" {
+				says := ordered("node-a", "1", tc.told)
+				says.State = coord.AwayDrained
+				e.away.put(says)
+			}
 			now := clockHere()
 			entry := coord.NodeAway{Node: "node-b", Boot: "node-b:1", Reason: cmp.Or(tc.reason, coord.AwayRestart), State: tc.state,
 				Trying: tc.trying, Until: now.DeadlineIn(cmp.Or(tc.left, time.Minute))}

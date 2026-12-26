@@ -71,7 +71,8 @@ A copy that another node's broker no longer writes is none of the majority, thou
 the stream's leader calls it level: that node goes first. A node that has such a
 copy itself doesn't wait for another's, nor for a node that was told to restart and
 only waits, or the two would wait for each other. The one that waits still runs, so
-one goes at a time all the same.
+one goes at a time all the same. So does one that somebody drained, whose own restart
+may be waiting for this one's.
 
 The cluster's list of streams counts as a stream does. A node whose broker no longer
 writes it still writes its streams' copies, and may hold the only whole one of some.

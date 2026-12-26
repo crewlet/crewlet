@@ -701,7 +701,8 @@ crewlet fleet drain node-b
 draining, drained or stopping, whoever sent it away, while one is starting, after a
 crash say, and while one [can't run its engine](#a-node-whose-engine-cant-run). A node
 that crashed and is started again at once takes work again after up to a minute, since
-the others count its last process until that one's lease has lapsed.
+the others count its last process until that one's lease has lapsed. Two nodes that were
+both drained, the second one with `-force`, don't hold each other's restart.
 
 **A node the broker needs doesn't go down.** On an embedded broker of several
 members a restart is refused:
@@ -721,7 +722,8 @@ members a restart is refused:
 A copy that the node's broker [no longer writes](deployment.md#a-stream-that-is-no-longer-written)
 counts for neither, since only a restart mends that. Nor does such a node wait for
 another one's, or for another node that was told to restart and only waits: two of
-them would wait for each other. And one that no longer writes the broker's list of
+them would wait for each other. A node that somebody drained doesn't hold it either,
+since that one stays up until it is restarted itself. And one that no longer writes the broker's list of
 streams waits only for what can finish without its restart. No node gets up before
 that, so it goes past one that is down or isn't up yet. A node that went to be
 started again holds it until that node's broker answers again, ten minutes at most,

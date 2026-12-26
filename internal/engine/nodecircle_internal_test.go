@@ -383,6 +383,9 @@ func trioStates() []trioState {
 		{name: "waits", order: &restart},
 		{name: "waits and isn't heard", order: &restart, becomes: unheard},
 		{name: "waits, and is short", order: &restart, becomes: func(f *trio, n *trioNode) { f.is(func() { n.short = true }) }},
+		{name: "is drained", order: &drain},
+		{name: "is drained and isn't heard", order: &drain, becomes: unheard},
+		{name: "is drained, and short", order: &drain, becomes: func(f *trio, n *trioNode) { f.is(func() { n.short = true }) }},
 		{name: "went to restart, and nothing starts it", becomes: goneBy},
 		{name: "starts", becomes: func(f *trio, n *trioNode) { goneBy(f, n); f.runs(n.id) }},
 		{name: "starts and isn't heard", becomes: func(f *trio, n *trioNode) { goneBy(f, n); f.runs(n.id); unheard(f, n) }},
@@ -405,14 +408,15 @@ func trioStates() []trioState {
 
 // asks is what a person asks of n who goes by its alarms and by the list of nodes, false for nothing.
 func (f *trio) asks(n *trioNode) (NodeOrder, bool) {
-	says, _ := f.says(f.t, n.id)
+	says, on := f.says(f.t, n.id)
+	drained := on && says.Reason == coord.AwayDrain
 	switch {
 	case n.stands != nil && says.State == coord.AwayFailed:
 		return start, true
 	case n.engine == nil || !n.begun || n.goes != nil:
 		return NodeOrder{}, false
 	}
-	return restart, n.list || n.copy || n.short && f.listStopped()
+	return restart, n.list || n.copy || drained || n.short && f.listStopped()
 }
 
 // told asks it, through another node where n has no engine to ask, and says whether it is taken.
@@ -477,7 +481,8 @@ func (f *trio) over() bool {
 // Two that both wait and are told so before are one state less: the second is refused while the first is
 // away. How two of them can still hold each other is TestTwoThatWaitUnheardAreEndedByOneThatDoesNot.
 //
-// Mutation: hold a node whose own start alone fills its copy for one that can't get up.
+// Mutation: hold a node whose own start alone fills its copy for one that can't get up; hold one that
+// no longer writes for one that somebody drained; or say of a stopped node only that it doesn't run.
 func TestNoTwoNodesWaitForEachOtherForGood(t *testing.T) {
 	t.Parallel()
 	for _, stopped := range []string{"list", "copy"} {
@@ -507,10 +512,15 @@ func TestNoTwoNodesWaitForEachOtherForGood(t *testing.T) {
 func endsWithoutForce(t *testing.T, stopped string, b, c trioState, asked []string) {
 	f := newTrio(t)
 	states := map[string]trioState{"node-b": b, "node-c": c}
-	for id, s := range states {
-		if s.order != nil { // With nobody away.
-			if err := f.told(f.nodes[id], *s.order); err != nil {
-				t.Fatal(err)
+	// WHO WAITS WAS TOLD FIRST, with nobody away.
+	for _, op := range []*NodeOrder{&restart, &drain} {
+		for id, s := range states {
+			if s.order == op {
+				order := *op
+				order.Force = op == &drain // Beside another that is away already.
+				if err := f.told(f.nodes[id], order); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 	}

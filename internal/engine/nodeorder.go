@@ -437,20 +437,22 @@ func standsAway(n coord.NodeAway, now fleettime.Clock) bool { return n.Underway(
 // holdsGoing is who keeps this node from what it is told to do, for reason. ONE THAT ONLY WAITS RUNS
 // STILL, and may be waiting for just this node: where this one no longer writes a copy, or another's
 // stopped list leaves a short one to its own start alone ([shortcopy.Others.Fuller]), only its
-// restart ends that, and each would wait for the other for ever. Not the other way round, which
-// would leave a stream one written copy. That one goes on waiting while this node is away
-// ([Engine.AwaitSpared]), so still one goes at a time. A stop ends nothing, and goes past nobody.
+// restart ends that. Not the other way round, which would leave a stream one written copy. So it is
+// with one that somebody drained, whose restart may be refused for this one; and of two that were
+// drained neither holds the other. Still one goes at a time ([Engine.AwaitSpared]). A stop ends
+// nothing, and goes past nobody.
 //
-// WHAT IS HELD UP BY THIS NODE DOESN'T HOLD IT. No engine starts while a list of streams is stopped:
-// that broker refuses what a start asks for and what a presence is claimed by, whoever asks. So a node
-// with a stopped list waits for one that goes on running, and for the broker of one that went and comes
-// back ([brokerBack]), so that never both are down. One whose short copy waits for its own start goes
-// past one that doesn't get up, once that one's broker does ([brokerUp]).
+// WHAT IS HELD UP BY THIS NODE DOESN'T HOLD IT. No engine starts while a list of streams is stopped,
+// whoever asks that broker. So a node with a stopped list waits for one that goes on running, and for
+// the broker of one that went and comes back ([brokerBack]), so that never both are down. One whose
+// short copy waits for its own start goes past one that doesn't get up, once its broker does ([brokerUp]).
 func (e *Engine) holdsGoing(ctx context.Context, reason coord.AwayReason) awayHolds {
 	if reason != coord.AwayRestart {
 		return standsAway
 	}
 	own := e.unwritten()
+	says, told := e.away.current()
+	drains := told && says.Reason == coord.AwayDrain
 	// ASKED ONLY WHERE SOMEBODY IS AWAY. Who couldn't be asked isn't heard, and holds. Why it couldn't is
 	// said where the copies are compared.
 	copies := sync.OnceValue(func() shortcopy.Others {
@@ -464,7 +466,7 @@ func (e *Engine) holdsGoing(ctx context.Context, reason coord.AwayReason) awayHo
 	broker := func(n coord.NodeAway) string { return copies().Heard[raftpeer.IDOf(n.Node)] }
 	short := func() bool { return len(copies().Fuller) > 0 }
 	return func(n coord.NodeAway, now fleettime.Clock) bool {
-		waits := n.State == coord.AwayWaiting
+		waits, drained := n.State == coord.AwayWaiting, n.Reason == coord.AwayDrain && n.State == coord.AwayDrained
 		switch {
 		case own.metadata && n.Reason == coord.AwayRestart && n.State != coord.AwayFailed:
 			return !brokerBack(n, broker(n), now)
@@ -472,10 +474,10 @@ func (e *Engine) holdsGoing(ctx context.Context, reason coord.AwayReason) awayHo
 			return false
 		case own.metadata && waits:
 			return broker(n) == ""
+		case waits || drained:
+			return (!drained || !drains) && !own.any() && !short()
 		case own.metadata:
 			return n.Runs() && n.State != coord.AwayJoining
-		case waits:
-			return !own.any() && !short()
 		}
 		return !short() || !brokerUp(n, broker(n))
 	}
