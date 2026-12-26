@@ -28,7 +28,7 @@ const MaxBytes = 64 << 20
 
 // digestVersion opens every digest, so a change to the encoding is a new
 // version rather than a silent collision with the old one.
-const digestVersion = "crewlet.repo-config.v1"
+const digestVersion = "crewlet.repo-config.v2"
 
 // Kind is how a manifest entry is digested.
 type Kind string
@@ -69,11 +69,12 @@ var (
 
 // Digest is h's digest of files (package doc), which may come in any order.
 // It refuses an unknown harness, a malformed entry, a path outside h's
-// [Roots] or listed twice, and a manifest past the bounds.
-func Digest(h Harness, files []File) (string, error) {
-	roots := Roots(h)
-	if roots == nil {
-		return "", fmt.Errorf("%w: %q", ErrUnknownHarness, h)
+// [Roots] and the folders of plugins its config names ([AllRoots]) or listed
+// twice, and a manifest past the bounds.
+func Digest(h Harness, files []File, plugins ...string) (string, error) {
+	roots, err := AllRoots(h, plugins...)
+	if err != nil {
+		return "", err
 	}
 	if len(files) > MaxFiles {
 		return "", fmt.Errorf("%w: it holds %d files and may hold %d", ErrTooLarge, len(files), MaxFiles)
@@ -119,13 +120,23 @@ func (f File) check(roots []string) error {
 // checkPath refuses p unless it is a clean, relative, UTF-8 path with forward
 // slashes under one of roots.
 func checkPath(roots []string, p string) error {
+	if err := cleanPath(p); err != nil {
+		return err
+	}
+	if !UnderRoots(roots, p) {
+		return fmt.Errorf("%w: %q lies outside the harness's config directories", ErrManifest, p)
+	}
+	return nil
+}
+
+// cleanPath refuses p unless it is a clean, UTF-8 path with forward slashes below the
+// checkout.
+func cleanPath(p string) error {
 	switch {
 	case !utf8.ValidString(p) || strings.ContainsRune(p, 0):
 		return fmt.Errorf("%w: a path is not UTF-8 text", ErrManifest)
 	case path.IsAbs(p) || path.Clean(p) != p || p == "." || p == ".." || strings.HasPrefix(p, "../"):
 		return fmt.Errorf("%w: %q is not a clean path relative to the checkout", ErrManifest, p)
-	case !underRoots(roots, p):
-		return fmt.Errorf("%w: %q lies outside the harness's config directories", ErrManifest, p)
 	}
 	return nil
 }

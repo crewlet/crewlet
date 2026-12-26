@@ -1545,6 +1545,15 @@ type ShellLimiter interface{ ShellLimit() string }
 // early. EXPORTED so a runner asserts it implements it.
 type CallCeilinged interface{ MCPCallCeiling() time.Duration }
 
+// ToolNamer is the optional word of a runner whose harness shows its model an MCP
+// server's tool under a name of its own making: NamesTool reports whether name is the
+// one it shows tool under, as server lists it, which the bridge reads a tool the run
+// names in a call by ([OpenedJob.NamesTool]). A runner without it has only the names
+// the bridge lists read. EXPORTED so a runner asserts it implements it.
+type ToolNamer interface {
+	NamesTool(name, server, tool string) bool
+}
+
 // MemorySetup says where a job's listing of what its box's setup left in the
 // harness's shared memory, and its note of the links the setup left at a memory
 // directory of any kind, come from. Taken in the box after its last setup

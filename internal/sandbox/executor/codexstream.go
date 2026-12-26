@@ -355,7 +355,7 @@ func codexToolName(item *codexItem) string {
 	case "file_change":
 		return "apply_patch"
 	case "mcp_tool_call":
-		return "mcp__" + item.Server + "__" + item.Tool
+		return mcpToolName(item.Server, item.Tool)
 	}
 	return item.Type
 }

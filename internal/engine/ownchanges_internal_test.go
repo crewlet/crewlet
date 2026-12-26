@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -70,6 +71,34 @@ func (d *directoryOfTwo) passwordOf(person, proved string) iamdomain.OwnPassword
 	d.must("seal a password", err)
 	return iamdomain.OwnPassword{PersonID: person, Proved: proved, CredentialID: id, Verifier: sealed,
 		OpID: caseOp(), Reason: "a case"}
+}
+
+// A TOKEN WHOSE ANSWER WAS LOST AFTER IT LANDED IS SHOWN TO THE SAME ASK, with what the
+// record holds, and once it was revoked the ask is told that it has ended. Mutation: lose
+// which of the two another node answered.
+func TestATokenWhoseAnswerWasLostIsShownToTheSameAsk(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	ctx, w, in := t.Context(), d.pages(false, nil), d.tokenOf(d.admin)
+	first, err := d.changes().MintToken(ctx, d.asker(), in)
+	d.must("mint the token", err)
+	ask := func() (minted iamdomain.TokenMinted, err error) {
+		_, err = untilAnswered(func() (statelog.Result, error) {
+			minted, err = w.MintToken(ctx, in)
+			return minted.Result, err
+		})
+		return minted, err
+	}
+	if again, err := ask(); err != nil || !again.Result.Collapsed || !slices.Equal(again.Grants, first.Grants) ||
+		!sameStored(again.ExpiresAt, first.ExpiresAt) || again.Epoch != first.Epoch {
+		t.Errorf("asked for again = %+v, %v, want %+v", again, err, first)
+	}
+	_, err = d.node.IAMWriter().RevokeCredential(ctx, iamdomain.CredentialRevocation{PersonID: d.admin, CredentialID: in.ID,
+		OpID: caseOp(), Reason: "a case"})
+	d.must("revoke it", err)
+	if again, err := ask(); !errors.Is(err, iamdomain.ErrEndedSince) || len(again.Grants) != 0 {
+		t.Errorf("asked for again once revoked = %+v, %v, want %v", again, err, iamdomain.ErrEndedSince)
+	}
 }
 
 // SOMEBODY CHANGES THEIR OWN ACCOUNT AND NOBODY ELSE'S, AS THE ROWS IT IS MADE ON

@@ -23,7 +23,7 @@ import (
 // that keeps the work, asks nothing and is refused.
 //
 // Mutations: take a hand-over unasked, ask by the name as it was spelled, hold a
-// pickup's to a typed answer, or drop either of decodeWork's two refusals, and a case
+// pickup's to a typed answer, or drop either of readWork's two refusals, and a case
 // goes red.
 func TestAHandOverIsHeldToARunThatCanTakeTheWork(t *testing.T) {
 	t.Parallel()
@@ -63,7 +63,9 @@ func TestAHandOverIsHeldToARunThatCanTakeTheWork(t *testing.T) {
 			opts := buildOpts{reply: tc.reply, handOver: func(_ context.Context, to string) error {
 				asked = append(asked, to)
 				return tc.says
-			}, answer: func(context.Context) (types.PickupAnswer, error) { return types.PickupUnanswered, nil }}
+			}, answer: func(context.Context, turn.Reply) (types.PickupAnswer, error) {
+				return types.PickupUnanswered, nil
+			}}
 			if tc.none {
 				opts.handOver = nil
 			}

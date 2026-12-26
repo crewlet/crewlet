@@ -214,6 +214,12 @@ func (OpenCode) Name() string { return OpenCodeName }
 // whole (measured on 2.3.2).
 func (OpenCode) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `<server>_<tool>`, each cleaned by [openCodeToolPrefix] (measured on
+// 2.3.2).
+func (OpenCode) NamesTool(name, server, tool string) bool {
+	return name == openCodeToolPrefix(server)+"_"+openCodeToolPrefix(tool)
+}
+
 // ResidentPeak is measured on 2.3.2 (residentpeak.go), its run's own server
 // and client together, the session padded in its database: MiB at one turn,
 // then resuming 16, 64, 128 and 256 MiB of session.

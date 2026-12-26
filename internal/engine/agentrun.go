@@ -1040,9 +1040,8 @@ func (e *Engine) parkOnCall(turnID, job string,
 // given for it: its server entry, where its harness asks for its turn's notes and
 // where its browser's relay posts ([sandbox.LaunchRequest.Opened]), for the launch and
 // for a run taken over while it works ([Engine.reopenAgentRun]), whose box already
-// holds the endpoint. The session takes what the job states of its calls, set here: numbered
-// after the log's, ids read under its key, parked before its ceiling, its parks counted after
-// the row's ([sandbox.OpenedJob]). THE INBOX IS BOUND, AND THE JOB'S SCREEN SET, BEFORE THE
+// holds the endpoint. The session takes what the job states of its calls, set here
+// ([sandbox.OpenedJob]). THE INBOX IS BOUND, AND THE JOB'S SCREEN SET, BEFORE THE
 // BRIDGE FILES THE OPENING, which a recovery's box reaches at once: bound after Open, it was
 // served unbound until then. The caller closes the inbox of a session that does not open;
 // this, its screen. The package doc's "An OpenCode confirmation is recorded once, and
@@ -1063,7 +1062,7 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	// AND WHO FINDS A MEET'S OUTCOME in what its calls post.
 	ledger.posted = e.outcomePosted
 	s.Launch, s.LastSeq, s.CallIDMeta, s.CallCeiling = job.LaunchID, job.LastSeq, job.CallIDMeta, job.CallCeiling
-	s.ParkedCalls = job.ParkedCalls
+	s.ParkedCalls, s.NamesTool = job.ParkedCalls, job.NamesTool
 	s.Park = e.parkOnCall(s.RunID, job.LaunchID)
 	s.Hold = nil
 	if job.AsksHold {
