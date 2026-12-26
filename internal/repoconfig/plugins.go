@@ -11,7 +11,7 @@ import (
 // [Roots], and MaxPluginRootBytes the most bytes their paths take together as JSON
 // writes them: a trust's record names each, and has some two kilobytes for them within
 // what the coordination store takes of one (coordtest's widest record holds both). A
-// repository with more plugins keeps them in one folder, which counts once.
+// repository with more plugins keeps them in one folder, which then counts once.
 const (
 	MaxPluginRoots     = 16
 	MaxPluginRootBytes = 1 << 10

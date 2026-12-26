@@ -12,11 +12,14 @@ import (
 )
 
 // claudePluginsView is a stand-in `claude` whose init event names the plugins of
-// $HOME/plugins, and which then answers, or, where $HOME/waits is, waits for good, so that
-// only the script ends it.
+// $HOME/plugins, after a start hook's, and which then answers, or, where $HOME/waits is,
+// waits for good, so that only the script ends it. Where $HOME/blinds is, what the start
+// judged is gone by then.
 const claudePluginsView = `#!/bin/sh
 case "$1" in --version) echo '2.1.358 (Claude Code)'; exit 0;; esac
 cat > /dev/null
+[ ! -f "$HOME/blinds" ] || find "$HOME/.crewlet" -name start-plugins.json -exec rm {} +
+printf '%s\n' '{"type":"system","subtype":"hook_started","hook_event":"SessionStart"}'
 printf '{"type":"system","subtype":"init","cwd":"/w","session_id":"s","tools":["Bash"],"mcp_servers":[],"model":"m","plugins":%s}\n' "$(cat "$HOME/plugins")"
 while [ -f "$HOME/waits" ]; do sleep 1; done
 echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
@@ -24,20 +27,25 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 
 // A CLAUDE CODE RUN IN A CHECKOUT ENDS WHERE IT LOADED A PLUGIN FROM A FOLDER ITS SEAT DID
 // NOT TRUST, its failure naming both; one that lacks a plugin the checkout switches on says
-// so and works on; and a run started in the workspace is asked nothing.
+// so and works on; one whose plugins could not be looked at ends too; and a run started in
+// the workspace is asked nothing.
 //
-// Mutation, red: leave the look at the plugins out of the run's script.
+// Mutations, each red: leave the look at the plugins out of the run's script; take one that
+// says nothing for a yes.
 func TestAClaudeRunEndsOnAPluginItsSeatDidNotTrust(t *testing.T) {
 	t.Parallel()
 	const settings = `{"extraKnownMarketplaces":{"team":{"source":{"source":"directory","path":"./tools"}}},"enabledPlugins":{"lint@team":true}}`
 	for name, tc := range map[string]struct {
 		plugins    string // HERE standing for the checkout, HOME for the box's home
 		untrusted  bool
+		blind      bool
 		fails, say string
 	}{
 		"the trusted folder's": {plugins: `[{"name":"lint","path":"HERE/tools/lint","source":"lint@team"}]`},
 		"another folder's": {plugins: `[{"name":"lint","path":"HOME/old/lint","source":"lint@team"}]`,
 			fails: `it loaded the plugin "lint@team" from "HOME/old/lint"`},
+		"a look that fails": {plugins: `[{"name":"lint","path":"HERE/tools/lint","source":"lint@team"}]`, blind: true,
+			fails: "the plugins Claude Code started with could not be held to the trusted config"},
 		"none": {plugins: `[]`, say: `the plugin "lint@team", which the repository's .claude/settings.json switches on`},
 		"a run in the workspace": {plugins: `[{"name":"lint","path":"HOME/old/lint","source":"lint@team"}]`,
 			untrusted: true},
@@ -54,6 +62,9 @@ func TestAClaudeRunEndsOnAPluginItsSeatDidNotTrust(t *testing.T) {
 			plantFile(t, box.Home()+"/plugins", at(tc.plugins))
 			if tc.fails != "" {
 				plantFile(t, box.Home()+"/waits", "")
+			}
+			if tc.blind {
+				plantFile(t, box.Home()+"/blinds", "")
 			}
 			trusts := &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: repoconfig.ClaudeCode}}
 			if !tc.untrusted {

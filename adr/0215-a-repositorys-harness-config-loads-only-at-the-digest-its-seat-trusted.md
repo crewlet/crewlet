@@ -112,7 +112,7 @@ not started in. A folder of the checkout's own that its settings add as a
 marketplace of plugins is one of its roots, so the digest covers its plugins; one
 whose plugins no root can cover keeps the run out. Claude Code's list of
 marketplaces is the home's, not the checkout's, so a start puts the checkout's folder into
-it, and a run whose init event names a plugin from a folder the digest does not
+it for the run alone, and a run whose init event names a plugin from a folder the digest does not
 cover is ended there. A remote marketplace's plugins do load as it has them: the
 digest covers the settings that name it.
 

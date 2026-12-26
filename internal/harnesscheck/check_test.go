@@ -266,14 +266,14 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	if c.rig.startsTrusted {
 		c.fact(t, "own-plugins", func(f *fact) {
 			for _, stale := range []bool{false, true} {
-				started, wrote := c.pluginRun(t, stale)
+				started, wrote, wrong := c.pluginRun(t, stale)
 				f.ended(started, hostAnswer)
 				if !started.held(pluginWord) || started.held(staleWord) {
 					f.broke("a home that lists an old folder %t: the checkout's plugin ran %t, the old folder's %t",
 						stale, started.held(pluginWord), started.held(staleWord))
 				}
-				if said := strings.Join(started.said, "\n"); strings.Contains(said, "is not among those") {
-					f.broke("the init event does not name the checkout's plugin: %.600s", said)
+				if wrong != "" {
+					f.broke("a home that lists an old folder %t: %s", stale, wrong)
 				}
 				if own := c.ownListing(t); !maps.Equal(wrote, own) {
 					f.broke("this build lists a folder of plugins as %v, the harness itself as %v (claudeMarketEntry, "+
@@ -597,20 +597,27 @@ func (c *check) trustOf(t *testing.T, at string, plugins ...string) sandbox.Repo
 // pluginsAt is the folder of [check.pluginRun]'s checkout that holds its plugin.
 const pluginsAt = "tools"
 
-// marketplace is a folder of one plugin, lint, whose hook tells the model a word, each
-// file by its path below at.
+// listedAt is the file of a home that plugin's hook copies the harness's list of
+// marketplaces to, as the run sees it.
+const listedAt = "listed.json"
+
+// marketplace is a folder of one plugin, lint, whose hook tells the model a word and keeps
+// the list ([listedAt]), each file by its path below at.
 func marketplace(at, word string) map[string]string {
 	return map[string]string{
 		at + "/.claude-plugin/marketplace.json": `{"name":"team","owner":{"name":"check"},"plugins":[{"name":"lint","source":"./lint"}]}`,
 		at + "/lint/.claude-plugin/plugin.json": `{"name":"lint","version":"1.0.0"}`,
-		at + "/lint/hooks/hooks.json":           `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + word + `"}]}]}}`,
+		at + "/lint/hooks/hooks.json": `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"` +
+			`cp \"$CLAUDE_CONFIG_DIR/plugins/known_marketplaces.json\" \"$HOME/` + listedAt + `\"; echo ` + word + `"}]}]}}`,
 	}
 }
 
 // pluginRun is a run whose seat trusts a checkout with a plugin in a folder of its own, by
 // a path relative to it, in a new home or, stale, in one that lists another folder by that
-// name; and the fields of the entry the run left in the harness's list, by their kinds.
-func (c *check) pluginRun(t *testing.T, stale bool) (ran, map[string]string) {
+// name; the fields of the entry the harness's list had during the run, by their kinds; and
+// what is wrong with where the harness says it loaded the plugin from, or with the list
+// once the run is over, "" for nothing.
+func (c *check) pluginRun(t *testing.T, stale bool) (started ran, listed map[string]string, wrong string) {
 	t.Helper()
 	box := c.box(t)
 	at := filepath.Join(sandbox.Workspace(box.Home()), checkedName)
@@ -620,19 +627,71 @@ func (c *check) pluginRun(t *testing.T, stale bool) (ran, map[string]string) {
 		`"}}},"enabledPlugins":{"lint@team":true}}`
 	checkedOut(t, box, at, files)
 	list := filepath.Join(executor.PathsFor(box).ClaudeConfigDir(), "plugins", "known_marketplaces.json")
+	before := ""
 	if stale {
 		old := filepath.Join(box.Home(), "old")
 		for path, body := range marketplace(old, staleWord) {
 			writeFile(t, path, body)
 		}
-		writeFile(t, list, `{"team":{"source":{"source":"directory","path":"`+old+`"},"installLocation":"`+old+
-			`","lastUpdated":"2026-01-01T00:00:00.000Z"}}`)
+		before = `{"source":{"source":"directory","path":"` + old + `"},"installLocation":"` + old +
+			`","lastUpdated":"2026-01-01T00:00:00.000Z"}`
+		writeFile(t, list, `{"team":`+before+`}`)
 	}
 	trusts := sandbox.RepoConfigTrusts{Harness: repoconfig.Harness(c.name),
 		Trusted: []sandbox.RepoConfigTrusted{c.trustOf(t, at, pluginsAt)}}
-	started := c.run(t, box, fmt.Sprintf("own plugins, stale %t", stale), sandbox.RunRequest{Brief: hostBrief,
+	started = c.run(t, box, fmt.Sprintf("own plugins, stale %t", stale), sandbox.RunRequest{Brief: hostBrief,
 		RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: trusts}})
-	return started, listing(t, list)
+	return started, listing(t, filepath.Join(box.Home(), listedAt)), cmp.Or(pluginPlace(t, box, at), leftListed(t, list, before))
+}
+
+// pluginPlace is why the init event of box's last run does not say that lint@team was
+// loaded from its folder in the checkout at, "" where it does. The run's own look goes by
+// it, and takes an event that names no plugins, or no places, for one it cannot judge.
+func pluginPlace(t *testing.T, box sandbox.Sandbox, at string) string {
+	t.Helper()
+	raw, err := os.ReadFile(executor.PathsFor(box).Stream())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(filepath.Join(at, pluginsAt, "lint"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(raw)) {
+		var event struct {
+			Type, Subtype string
+			Plugins       []struct{ Path, Source string }
+		}
+		if json.Unmarshal([]byte(line), &event) != nil || event.Type != "system" || event.Subtype != "init" {
+			continue
+		}
+		for _, p := range event.Plugins {
+			if p.Source != "lint@team" {
+				continue
+			}
+			if got, err := filepath.EvalSymlinks(p.Path); err != nil || got != want {
+				return fmt.Sprintf("the init event has lint@team loaded from %q, not %q (%v)", p.Path, want, err)
+			}
+			return ""
+		}
+		return fmt.Sprintf("the init event names no plugin lint@team: %+v", event.Plugins)
+	}
+	return "the stream has no init event"
+}
+
+// leftListed is why a run's end did not leave the list of marketplaces with before, the
+// entry team was there by, or with none where that is "".
+func leftListed(t *testing.T, list, before string) string {
+	t.Helper()
+	raw, err := os.ReadFile(list)
+	var left map[string]json.RawMessage
+	if err == nil {
+		err = json.Unmarshal(raw, &left)
+	}
+	if err != nil || string(left["team"]) != before {
+		return fmt.Sprintf("the run left the marketplace team listed as %q, and it was %q (%v)", left["team"], before, err)
+	}
+	return ""
 }
 
 // ownListing is the fields the harness itself gives the last box's checkout in a home
