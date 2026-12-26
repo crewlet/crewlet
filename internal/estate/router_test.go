@@ -128,6 +128,9 @@ type fakeNode struct {
 	// runtime is not up.
 	directory IdentityReader
 
+	// people is the same directory as the people pages read it.
+	people PeopleReader
+
 	// ends is the node's identity writer, nil for a node that publishes
 	// nothing.
 	ends IdentityEnder
@@ -510,6 +513,7 @@ func (f *fakeNode) halves() Backend {
 	return Backend{
 		Tracker: f, PageWriter: f, Knowledge: f, Backlinks: f, Usage: fakeUsage{f}, Code: half,
 		Identity: f.directory, Ends: f.ends, Opens: f.opens,
+		People: PeopleHalf{Reader: f.people},
 		Writer: func(a Actor) TrackerWriter {
 			f.mu.Lock()
 			f.actors = append(f.actors, a)

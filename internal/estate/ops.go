@@ -404,6 +404,10 @@ type Backend struct {
 	// not run.
 	Identity IdentityReader
 
+	// People is the directory as the people pages read it ([PeopleHalf]), its
+	// reader nil where Identity is.
+	People PeopleHalf
+
 	// Ends is the identity log's two ending writes ([IdentityEnder]), nil until
 	// the core runtime is up and where the node publishes nothing.
 	Ends IdentityEnder
