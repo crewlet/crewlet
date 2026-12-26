@@ -37,8 +37,7 @@ type reanchorRow struct {
 	// take as they consume that record ([Followed]); nil where these stood there themselves.
 	evicted []EvictionRow
 
-	// until is the sequence from which it judges nothing any more: the record of the first
-	// restored reanchor after it, which put the checkpoint past all it had to. 0 for none.
+	// until is the sequence from which it judges nothing any more ([reanchorRows.bounded]), 0 for none.
 	until uint64
 }
 
@@ -47,7 +46,7 @@ func (r reanchorRow) ends(seq uint64) bool { return r.until > 0 && seq >= r.unti
 
 // lacks is whether the rows r re-anchored went on without the record at seq for good.
 func (r reanchorRow) lacks(seq uint64) bool {
-	return r.lacked > 0 && seq >= r.lacked && seq < r.openerSeq
+	return r.lacked > 0 && seq >= r.lacked && seq < r.openerSeq && !r.ends(seq)
 }
 
 // takenGate names one record a reanchor took unread, StoredAt as [encodeInstant] has it.
@@ -58,6 +57,20 @@ type takenGate struct {
 
 // reanchorRows are one log's, the newest first.
 type reanchorRows []reanchorRow
+
+// bounded is rows with where each stops judging ([reanchorRow.until]): the LOWEST record of a restored
+// reanchor after it, never only the next one's. Each put the checkpoint past all it had to judge, and what
+// follows on a log that was cut again further down is newer than every record it judged.
+func (rows reanchorRows) bounded() reanchorRows {
+	until := uint64(0)
+	for i, r := range rows {
+		rows[i].until = until
+		if r.staleAfter > 0 && (until == 0 || r.openerSeq < until) {
+			until = r.openerSeq
+		}
+	}
+	return rows
+}
 
 // voids is whether a reanchor made a record of generation gen at seq void, and which rule
 // did. EVERY ROW IS ASKED: a reanchor that left the checkpoint where it was has the same
@@ -171,7 +184,6 @@ func readReanchors(ctx context.Context, tx *sql.Tx, stream string) (reanchorRows
 	}
 	defer func() { _ = rows.Close() }()
 	var out reanchorRows
-	var until uint64
 	for rows.Next() {
 		var opened, from, staleAfter, openerSeq, openerAt, lacked int64
 		var takenOver, held, evicted string
@@ -180,7 +192,7 @@ func readReanchors(ctx context.Context, tx *sql.Tx, stream string) (reanchorRows
 			return nil, fmt.Errorf("statelog: read %s's reanchors: %w", stream, err)
 		}
 		row := reanchorRow{opened: uint32(opened), from: uint32(from), staleAfter: uint64(staleAfter),
-			openerSeq: uint64(openerSeq), openerAt: decodeInstant(openerAt), lacked: uint64(lacked), until: until}
+			openerSeq: uint64(openerSeq), openerAt: decodeInstant(openerAt), lacked: uint64(lacked)}
 		for _, column := range []struct {
 			text string
 			into any
@@ -190,15 +202,12 @@ func readReanchors(ctx context.Context, tx *sql.Tx, stream string) (reanchorRows
 					stream, opened, err)
 			}
 		}
-		if row.staleAfter > 0 {
-			until = row.openerSeq
-		}
 		out = append(out, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("statelog: read %s's reanchors: %w", stream, err)
 	}
-	return out, nil
+	return out.bounded(), nil
 }
 
 // writeReanchor adds r to the reanchors into a generation up to keeps, in the transaction

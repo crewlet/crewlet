@@ -576,8 +576,8 @@ func (f *Followed) place(ctx context.Context, log StandingLog, cp Checkpoint, in
 		f.Cursor = 0
 	case onLog && !pastEnd(cp.At.Seq, in.LastSeq) && !f.trimmedOff(cp.At.Seq, at, in):
 		f.Cursor = cp.At.Seq
-		for _, r := range f.unknown(at) {
-			if r.row().lacks(cp.At.Seq) {
+		for _, r := range f.stands() {
+			if r.opened > at && r.lacks(cp.At.Seq) {
 				return false, nil // they took what everybody else went on without
 			}
 		}
@@ -731,7 +731,7 @@ func (f *Followed) stands() reanchorRows {
 	for i, r := range f.Rows {
 		rows[i] = r.row()
 	}
-	return rows
+	return rows.bounded()
 }
 
 // gatesOf is what a record that opens a generation over f says of who is evicted: what f's own

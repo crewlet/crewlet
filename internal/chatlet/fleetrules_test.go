@@ -303,3 +303,53 @@ func TestTheLastNodeBesideAPeerFurtherOnADeletedLogIsToldAWayOn(t *testing.T) {
 		}
 	}
 }
+
+// goesOnAsTold is n's operator doing what the refusals name, until n goes on.
+func (n *fleetNode) goesOnAsTold() {
+	n.w.t.Helper()
+	if _, err := n.goesByWord(); err != nil || !n.up() {
+		n.w.fails("%s is told no way on: %v", n.id, err)
+	}
+	n.sync()
+}
+
+// WHAT LANDS AFTER A SECOND RESTORE IS NEW: b went on after a restored log without a's rooms on it, and then
+// that log was restored again from further down. The numbers of a's rooms are given out again, to b's own.
+//
+// Mutations: let what a reanchor went on without outlast the next restore; end it at the nearest restore
+// after it, where a later one cut the log further down.
+func TestWhatLandsAfterASecondRestoreIsApplied(t *testing.T) {
+	t.Parallel()
+	for name, cuts := range map[string][]int{"once": {1}, "twice, the second further down": {4, 1}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			a, b := w.nodes[0], w.nodes[1]
+			a.opensRoom(1)
+			b.sync()
+			a.opensRoom(9)
+			a.sync()
+			w.again(1)
+			a.goesOn(false)
+			a.opensRoom(2)
+			a.opensRoom(3)
+			w.nodes = []*fleetNode{b}
+			b.takes("a", false)
+			b.goesOnAsTold()
+			b.opensRoom(4)
+			b.sync()
+			for _, cut := range append([]int{4}, cuts...) {
+				w.restored(cut)
+				b.build()
+				b.goesOnAsTold()
+			}
+			for z := 5; z < 8; z++ {
+				b.opensRoom(z)
+			}
+			b.sync()
+			if got := b.rooms(); !slices.Equal(got, []string{"room-1", "room-4", "room-5", "room-6", "room-7"}) {
+				w.fails("b holds %v, want its own rooms 4 to 7 beside room-1", got)
+			}
+		})
+	}
+}
