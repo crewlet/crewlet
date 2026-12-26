@@ -1007,12 +1007,14 @@ func TestAStopBoundsTheDrainItFindsRunning(t *testing.T) {
 }
 
 // leavingQueue is an embedded broker whose other members spare this one from the asking after keeps
-// of them on, and what it was asked: "asks", or "goes" where nobody else was; and "back".
+// of them on, and what it was asked: "asks", or "goes" where nobody else was; and "back". asked is
+// when it asked.
 type leavingQueue struct {
 	hearsAll
 	keeps  int
 	spared func()
 	said   []string
+	asked  []time.Time
 }
 
 func (*leavingQueue) SteppedAside() jetstream.StepAside { return jetstream.StepAside{} }
@@ -1023,7 +1025,7 @@ func (q *leavingQueue) LeaveCluster(_ context.Context, forced bool) (func(), err
 		q.said = append(q.said, "goes")
 		return back, nil
 	}
-	q.said = append(q.said, "asks")
+	q.said, q.asked = append(q.said, "asks"), append(q.asked, time.Now())
 	if q.keeps--; q.keeps >= 0 {
 		return nil, &brokerleave.NotSpared{Voters: 3, Staying: 1, Leaving: []string{"node-c"}}
 	}
@@ -1031,6 +1033,43 @@ func (q *leavingQueue) LeaveCluster(_ context.Context, forced bool) (func(), err
 		q.spared()
 	}
 	return back, nil
+}
+
+// A NODE THAT IS KEPT ASKS AGAIN AFTER A PAUSE THAT IS DRAWN EACH TIME: another that is told to go, or
+// whose broker member steps aside, asks beside it, and two that pause equally long can meet every time.
+//
+// Mutations: five seconds each time; one draw for good.
+func TestAKeptNodePausesAsItIsDrawn(t *testing.T) {
+	t.Parallel()
+	draws := map[time.Duration]bool{}
+	for range 100 {
+		pause := newNodeOrders().pause()
+		if draws[pause] = true; pause < 3*time.Second || pause >= 7*time.Second {
+			t.Fatalf("a pause of %v, want one between three seconds and seven", pause)
+		}
+	}
+	if len(draws) < 50 {
+		t.Errorf("%d different pauses of 100, want each drawn", len(draws))
+	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		e := f.started(t, "node-a", nil)
+		f.started(t, "node-b", nil)
+		q := &leavingQueue{hearsAll: e.backends.Queue.(hearsAll), keeps: 3}
+		e.backends.Queue = q
+		drawn, given := []time.Duration{6 * time.Second, 4 * time.Second, 3 * time.Second}, 0
+		e.orders.pause = func() time.Duration { given++; return drawn[given-1] }
+		mustTake(t, e, restart)
+		e.Drain(t.Context())
+		e.AwaitSpared(t.Context())
+		var paused []time.Duration
+		for i := 1; i < len(q.asked); i++ {
+			paused = append(paused, q.asked[i].Sub(q.asked[i-1]))
+		}
+		if !slices.Equal(paused, drawn) {
+			t.Errorf("it paused for %v between its askings, want %v", paused, drawn)
+		}
+	})
 }
 
 // A NODE ASKS ITS BROKER'S OTHER MEMBERS LAST OF ALL, waits for as long as they keep it, saying for

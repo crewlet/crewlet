@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"sync"
 	"time"
@@ -26,10 +27,9 @@ import (
 // that came out short, and neither is done by switching the streams on again. And a volume that
 // works for a minute would have the member come and go.
 
-// stepEvery is the time between two looks at the list, and between two askings: more than the five
-// seconds that [stoppedwrites.Watch] keeps a reading, so that two looks are two readings. With the
-// four that the others have to answer a member is aside within about 20 s, and its agents keep
-// their seats for 45.
+// stepEvery is the time between two looks at the list: more than the five seconds that
+// [stoppedwrites.Watch] keeps a reading, so that two looks are two readings. With the four that the
+// others have to answer a member is aside within about 20 s, and its agents keep their seats for 45.
 const stepEvery = 6 * time.Second
 
 // StepAside is how a member that no longer writes its list of streams stands.
@@ -46,7 +46,6 @@ type stepper struct {
 	e      *embeddedServer
 	system *nats.Conn
 	member *brokerleave.Member
-	every  time.Duration
 	stop   context.CancelFunc
 	done   chan struct{}
 
@@ -65,7 +64,7 @@ func (e *embeddedServer) watchList(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("jetstream: connect to tell the other members where this one stands: %w", err)
 	}
-	a := &stepper{e: e, system: system, every: stepEvery, done: make(chan struct{})}
+	a := &stepper{e: e, system: system, done: make(chan struct{})}
 	if a.member, err = brokerleave.Join(system, e.ns.Name(), e.ns.Node(), a.own); err != nil {
 		system.Close()
 		return fmt.Errorf("jetstream: %w", err)
@@ -73,7 +72,10 @@ func (e *embeddedServer) watchList(ctx context.Context) error {
 	running, stop := context.WithCancel(context.WithoutCancel(ctx))
 	a.stop = stop
 	e.steps = a
-	go a.run(running)
+	go func() {
+		defer close(a.done)
+		stepsAside(running, func() time.Duration { return brokerleave.Pause(rand.N[time.Duration]) }, a.stopped, a.goes)
+	}()
 	return nil
 }
 
@@ -159,28 +161,36 @@ func (a *stepper) need(ctx context.Context, broken bool) (brokerleave.Need, erro
 	return need, err
 }
 
-// run steps aside once two looks in a row find the list stopped and the others go on without it.
-func (a *stepper) run(ctx context.Context) {
-	defer close(a.done)
-	tick := time.NewTicker(a.every)
-	defer tick.Stop()
+// stopped is whether this member's list stopped. Of one that is written there is nothing to say.
+func (a *stepper) stopped() bool {
+	list, _ := a.stops()
+	if !list {
+		a.says(StepAside{}, "")
+	}
+	return list
+}
+
+// stepsAside has a member go once two looks in a row found its list stopped and the others go on
+// without it. pause is the time until it asks them again.
+func stepsAside(ctx context.Context, pause func() time.Duration, stopped func() bool, goes func(context.Context) bool) {
+	next := time.NewTimer(stepEvery)
+	defer next.Stop()
 	for stood := 0; ; {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-next.C:
 		}
-		if list, _ := a.stops(); !list {
+		wait := stepEvery
+		if !stopped() {
 			stood = 0
-			a.says(StepAside{}, "")
-			continue
+		} else if stood++; stood >= 2 {
+			if goes(ctx) {
+				return
+			}
+			wait = pause()
 		}
-		if stood++; stood < 2 {
-			continue
-		}
-		if a.goes(ctx) {
-			return
-		}
+		next.Reset(wait)
 	}
 }
 

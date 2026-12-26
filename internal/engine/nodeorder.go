@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -199,6 +200,12 @@ type nodeOrders struct {
 	// going is its having waited for everything, from where no order turns it. Under
 	// taking.
 	going bool
+
+	// pause is the time until a drained node asks again whether it can go: what it waits for is
+	// another node's start, a copy being filled, an agent's work or somebody's edit, which all
+	// take many seconds. One asking costs the broker one listing and each member one question,
+	// and once the fleet can spare the node, one that restarts a process that reads its files.
+	pause func() time.Duration
 }
 
 // goesFor is an order as its node carries it out. IT NEVER CHANGES: an order that adds to it
@@ -214,7 +221,8 @@ type goesFor struct {
 
 func newNodeOrders() *nodeOrders {
 	return &nodeOrders{taking: make(chan struct{}, 1),
-		started: newSaid(), down: newSaid(), hurry: newSaid(), stopped: newSaid()}
+		started: newSaid(), down: newSaid(), hurry: newSaid(), stopped: newSaid(),
+		pause: func() time.Duration { return brokerleave.Pause(rand.N[time.Duration]) }}
 }
 
 // carriesOut has the node do what order says from here on, for reason: beside what it was told
@@ -479,12 +487,6 @@ func undecided(err error) error {
 	return fmt.Errorf("%w: %w", ErrNodeUndecided, err)
 }
 
-// spareAgain is how often a drained node asks whether it can go: what it waits for is
-// another node's start, a copy being filled, an agent's work or somebody's edit, which all
-// take many seconds, and one asking costs the broker one listing and each member one question,
-// and once the fleet can spare the node, one that restarts a process that reads its files.
-const spareAgain = 5 * time.Second
-
 // AwaitSpared waits, drained, until a node that was told to go down may: a restart or a stop
 // that isn't forced until the fleet can spare it, a restart until it would start again, and a
 // stop, even a forced one, until nothing is left at work in its boxes. It ends at once for any
@@ -525,7 +527,7 @@ func (e *Engine) AwaitSpared(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 		case <-goes.replaced:
-		case <-time.After(spareAgain):
+		case <-time.After(o.pause()):
 		}
 	}
 }

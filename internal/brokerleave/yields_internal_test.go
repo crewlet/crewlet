@@ -3,6 +3,7 @@ package brokerleave
 import (
 	"errors"
 	"maps"
+	"math/rand/v2"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,6 +65,11 @@ type fleet struct {
 // newFleet is one of the voters, each a letter: silent gives no answer, broken writes no list, and
 // each other one takes slow over its answer.
 func newFleet(voters, silent, broken string, slow time.Duration) fleet {
+	return fleetOf(voters, silent, broken, func(string) time.Duration { return slow })
+}
+
+// fleetOf is newFleet with a time of its own for each member's answer.
+func fleetOf(voters, silent, broken string, slow func(name string) time.Duration) fleet {
 	f, w := fleet{map[string]*Member{}, map[string]string{}}, &memory{addresses: map[string]func([]byte){}}
 	for _, name := range strings.Split(voters, "") {
 		f.voters[name] = name
@@ -71,7 +77,7 @@ func newFleet(voters, silent, broken string, slow time.Duration) fleet {
 			continue
 		}
 		m := newMember(name, name, func() Own {
-			time.Sleep(slow) //fixedwait:simulated a member that is loaded
+			time.Sleep(slow(name)) //fixedwait:simulated a member that is loaded
 			if name == broken {
 				return Own{Voters: len(voters), List: ListStopped}
 			}
@@ -173,4 +179,60 @@ func TestTheLaterOneGoesThoughTheFirstIsKept(t *testing.T) {
 			t.Errorf("after %d askings the later one is still kept: %v", tries, err)
 		}
 	})
+}
+
+// NOBODY MEETS THOSE THAT COME BEFORE IT AT EVERY ASKING: two of four are kept for good by a stream of
+// their own here, their answers take a second, and the third could go whenever neither asks. With equal
+// pauses the three fall into step and it never does.
+//
+// Mutation: a pause of five seconds each time.
+func TestPausesDontFallIntoStep(t *testing.T) {
+	for seed := range uint64(20) {
+		synctest.Test(t, func(t *testing.T) {
+			f := fleetOf("abcd", "", "", func(name string) time.Duration {
+				if name < "c" {
+					return time.Second
+				}
+				return 70 * time.Millisecond
+			})
+			var mu sync.Mutex
+			draws := rand.New(rand.NewPCG(seed, 0))
+			pause := func() {
+				mu.Lock()
+				wait := Pause(func(below time.Duration) time.Duration { return time.Duration(draws.Int64N(int64(below))) })
+				mu.Unlock()
+				time.Sleep(wait)
+			}
+			gone, began := make(chan struct{}), time.Now()
+			var kept sync.WaitGroup
+			for _, name := range []string{"a", "b"} {
+				kept.Go(func() {
+					for {
+						if err := f.asks(t, name, false, Stream{Name: "S", Copies: 3}); err == nil {
+							t.Errorf("%s went, and left its stream no whole copy", name)
+							return
+						}
+						select {
+						case <-gone:
+							return
+						default:
+							pause()
+						}
+					}
+				})
+			}
+			time.Sleep(200 * time.Millisecond) // The third is told a moment later.
+			err := f.asks(t, "c", false)
+			for err != nil && time.Since(began) < time.Minute {
+				pause()
+				err = f.asks(t, "c", false)
+			}
+			close(gone)
+			kept.Wait()
+			time.Sleep(AnswerWithin) // The answers still under way.
+			if err != nil {
+				t.Errorf("draw %d: after a minute the third is still kept: %v", seed, err)
+			}
+		})
+	}
 }

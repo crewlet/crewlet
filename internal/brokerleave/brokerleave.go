@@ -44,8 +44,9 @@
 // The first in the order, if the rest can spare it. One that comes later and isn't spared at its
 // first look ([askAgain]) ends its asking, whoever is still silent, and the first finds it staying
 // within the same asking. Where the first is kept for a reason of its own, it stops asking for a
-// while too, and the later one goes then. This rests on time, unlike the rule: on answers that come
-// while the asking lasts. Without that somebody asks once more.
+// while too, and the later one goes then: each pauses for a time that is drawn anew ([Pause]), or two
+// that pause equally long could meet at every asking. This rests on time, unlike the rule: on
+// answers that come while the asking lasts. Without that somebody asks once more.
 //
 // # Who can ask and answer
 //
@@ -88,6 +89,21 @@ const (
 	// milliseconds, so by then the others' are here.
 	askAgain = 50 * time.Millisecond
 )
+
+// The shortest and the longest pause between two askings of one member. The draw is as wide as the
+// longest asking ([AnswerWithin]), so that two that met needn't again, and what is waited for takes
+// many seconds.
+const (
+	pauseMin = 3 * time.Second
+	pauseMax = 7 * time.Second
+)
+
+// Pause is how long a member that wasn't spared waits before it asks again. EACH TIME ANOTHER, as draw
+// gives one below its argument, so that nobody meets an earlier one's asking every time (package doc,
+// "Who goes in the end").
+func Pause(draw func(below time.Duration) time.Duration) time.Duration {
+	return pauseMin + draw(pauseMax-pauseMin)
+}
 
 // State is where a member stands.
 type State string
