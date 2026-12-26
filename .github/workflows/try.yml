@@ -15,6 +15,9 @@ jobs:
       matrix:
         what:
           - 'say ./internal/chatlet ^TestZZWay$ 1'
+          - 'cases'
+          - 'suite ./internal/statelog'
+          - 'seeds 10090000-10090500 10040000-10040500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: a94f28093e2c77dbc24b57acd9cae815ea2444a8
+          ref: 4b88e08d77e28f62aafc1996e5856516423d225a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
