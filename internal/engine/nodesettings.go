@@ -35,6 +35,8 @@ type NodeSettings struct {
 	// Effective is every setting the node runs with, by path, and what gives it. For a node whose engine is
 	// down it is what the next one would run with, and empty where that couldn't start.
 	Effective []config.SettingInForce `json:"effective"`
+	// Change is the last one that was made in the file through the engine, and what became of it, nil for none.
+	Change *settingsfile.Change `json:"change,omitempty"`
 	// Refusal is why the engine changes nothing in the file, nil where it does.
 	Refusal *SettingsRefusal `json:"refusal,omitempty"`
 }
@@ -51,6 +53,9 @@ const (
 	SettingsUnwritable SettingsRefusalCode = "unwritable"
 	// SettingsShared is a file that other nodes of the machine go by too.
 	SettingsShared SettingsRefusalCode = "shared"
+	// SettingsChanging is a file whose last change an engine of the node is trying: it hasn't got to work with it
+	// yet, and hasn't failed to.
+	SettingsChanging SettingsRefusalCode = "changing"
 	// SettingsEdited is a file that was edited since the node started: nothing says that the node runs with
 	// what it holds, which is what a change is taken back to.
 	SettingsEdited SettingsRefusalCode = "edited"
@@ -84,6 +89,8 @@ func (r *SettingsRefusal) Why() string {
 	case SettingsShared:
 		return words.AndMore(r.Nodes, namesSaid) + oneOr(r.Nodes, " reads", " read") +
 			" the same file, and would go by what is changed here as well"
+	case SettingsChanging:
+		return "the file was changed, and the node hasn't got to work with that yet"
 	case SettingsEdited:
 		return "the file was edited since the node started, so what it says now was never tried"
 	case SettingsUndecided:
@@ -121,16 +128,37 @@ func (s *SettingsFile) says(node string, runs bool) (NodeSettings, error) {
 		}
 		out.Effective = append(out.Effective, held...)
 	}
-	out.Refusal = s.refuses(node, now, runs && !file.Same(s.File), unread)
+	change, unknown := s.File.Change(node)
+	out.Change = change
+	if out.Refusal = s.refuses(node, now, unread); out.Refusal == nil {
+		out.Refusal = passes(change, unknown, runs && !file.Same(s.File))
+	}
 	return out, nil
 }
 
-// refuses is why the engine changes nothing in the file, which reads as now, or not at all for unread. WHAT ONLY
-// SOMEBODY ON THE MACHINE CAN PUT RIGHT COMES FIRST, and what a restart does comes last.
-func (s *SettingsFile) refuses(node string, now *config.NodeFile, edited bool, unread error) *SettingsRefusal {
-	untold := func(err error) *SettingsRefusal {
-		return &SettingsRefusal{Code: SettingsUndecided, Detail: textcut.Within(err.Error(), nodeDetailMax)}
+// passes is what keeps the file from being changed until the node is at work, or has started with it: its last change,
+// which is being tried or can't be told, and that it is another than the node's engine was started with. That may be
+// THAT CHANGE'S OWN DOING, while no engine was started with it: then it can be changed again.
+func passes(last *settingsfile.Change, unknown error, another bool) *SettingsRefusal {
+	switch {
+	case unknown != nil:
+		return untold(unknown)
+	case last != nil && last.State == settingsfile.ChangeTrying:
+		return &SettingsRefusal{Code: SettingsChanging}
+	case another && (last == nil || last.State != settingsfile.ChangeUntried):
+		return &SettingsRefusal{Code: SettingsEdited}
 	}
+	return nil
+}
+
+// untold is a file of which err keeps from telling whether it can be changed.
+func untold(err error) *SettingsRefusal {
+	return &SettingsRefusal{Code: SettingsUndecided, Detail: textcut.Within(err.Error(), nodeDetailMax)}
+}
+
+// refuses is what only somebody on the machine can put right of what keeps the file from being changed, which reads as
+// now, or not at all for unread. IT COMES BEFORE what a restart does, or the node by itself.
+func (s *SettingsFile) refuses(node string, now *config.NodeFile, unread error) *SettingsRefusal {
 	if unread != nil {
 		return &SettingsRefusal{Code: SettingsUnreadable, Detail: textcut.Within(unread.Error(), nodeDetailMax)}
 	}
@@ -150,8 +178,6 @@ func (s *SettingsFile) refuses(node string, now *config.NodeFile, edited bool, u
 		return untold(err)
 	case len(others) > 0:
 		return &SettingsRefusal{Code: SettingsShared, Nodes: others}
-	case edited:
-		return &SettingsRefusal{Code: SettingsEdited}
 	}
 	return nil
 }

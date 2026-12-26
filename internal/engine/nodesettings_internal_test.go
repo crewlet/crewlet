@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -113,10 +114,32 @@ func TestANodeSaysWhatItsFileGivesAndWhatItRunsWith(t *testing.T) {
 	}
 }
 
+// changesIt changes the file for node as the process of that node does before it goes down for it.
+func changesIt(t *testing.T, s *SettingsFile, node, more string) {
+	t.Helper()
+	if err := s.File.Make(node, s.File.Text(), append(slices.Clone(s.File.Text()), more...), settingsfile.Asked{
+		By: ada.Name, ByKind: ada.Kind, OperatorID: ada.OperatorID, At: time.Now().UTC(),
+		Settings: []string{"node.max_concurrent"}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// triesIt has an engine of node start with the file as it is.
+func triesIt(t *testing.T, s *SettingsFile, node string) *settingsfile.File {
+	t.Helper()
+	file, _, err := s.File.Begin(node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
 // WHY A FILE ISN'T CHANGED IS THE FIRST THING THAT SOMEBODY HAS TO PUT RIGHT, in words they can act on: that a
-// tool writes it, before that the node couldn't.
+// tool writes it, before that the node couldn't; and what the node puts right by itself, before what only a
+// restart does.
 //
-// Mutations: drop a case; say one after another that comes later; take what couldn't be told for a yes.
+// Mutations: drop a case; say one after another that comes later; take what couldn't be told for a yes; change a
+// file whose last change is being tried; take one that no engine was started with yet for an edit.
 func TestWhatKeepsASettingsFileAsItIs(t *testing.T) {
 	t.Parallel()
 	shares := func(t *testing.T, s *SettingsFile, node string) {
@@ -156,7 +179,25 @@ func TestWhatKeepsASettingsFileAsItIs(t *testing.T) {
 			SettingsShared, `"node-b" reads the same file, and would go by what is changed here as well`},
 		"shared by two": {"", func(t *testing.T, s *SettingsFile) { shares(t, s, "node-c"); shares(t, s, "node-b") },
 			SettingsShared, `"node-b" and "node-c" read the same file, and would go by what is changed here as well`},
-		"edited": {"", edit, SettingsEdited, "the file was edited since the node started, so what it says now was never tried"},
+		"edited":  {"", edit, SettingsEdited, "the file was edited since the node started, so what it says now was never tried"},
+		"changed": {"", func(t *testing.T, s *SettingsFile) { changesIt(t, s, "node-a", "# Changed.\n") }, "", ""},
+		"changed, and tried": {"", func(t *testing.T, s *SettingsFile) {
+			changesIt(t, s, "node-a", "# Changed.\n")
+			triesIt(t, s, "node-a")
+		}, SettingsChanging, "the file was changed, and the node hasn't got to work with that yet"},
+		"changed, tried, and shared": {"", func(t *testing.T, s *SettingsFile) {
+			changesIt(t, s, "node-a", "# Changed.\n")
+			triesIt(t, s, "node-a")
+			shares(t, s, "node-b")
+		}, SettingsShared, `"node-b" reads the same file`},
+		"changed, and edited since": {"", func(t *testing.T, s *SettingsFile) {
+			changesIt(t, s, "node-a", "# Changed.\n")
+			edit(t, s)
+		}, SettingsEdited, "the file was edited since the node started"},
+		"changed for who knows whom": {"", func(t *testing.T, s *SettingsFile) {
+			writeSettings(t, filepath.Join(filepath.Dir(s.File.Path()), ".crewlet.yaml@node-a.change"), "{")
+			edit(t, s)
+		}, SettingsUndecided, "whether the file can be changed couldn't be told: settingsfile: read what was changed in "},
 		"shared by who can't be told": {"", func(t *testing.T, s *SettingsFile) {
 			lock := filepath.Join(filepath.Dir(s.File.Path()), ".crewlet.yaml@node-b.lock")
 			if err := os.Symlink(filepath.Base(lock), lock); err != nil {
@@ -215,6 +256,42 @@ func asJSON(t *testing.T, v any) (out any) {
 	return out
 }
 
+// A NODE SAYS WHAT BECAME OF THE LAST CHANGE OF ITS FILE, whether its engine runs or what stands in for it, and of a
+// change that is settled no less: that is where somebody finds why it was taken back.
+//
+// Mutations: say it only while it keeps the file from being changed; say one that another node of the machine had made.
+func TestANodeSaysWhatBecameOfItsLastChange(t *testing.T) {
+	t.Parallel()
+	s := ownFile(t, t.TempDir(), "")
+	says := func(runs bool) *settingsfile.Change {
+		t.Helper()
+		says, err := s.says("node-a", runs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return says.Change
+	}
+	if is := says(true); is != nil {
+		t.Errorf("of a file that it never changed it says %+v", is)
+	}
+	changesIt(t, s, "node-b", "")
+	if is := says(true); is != nil {
+		t.Errorf("of a change for another node it says %+v", is)
+	}
+	changesIt(t, s, "node-a", "# Changed.\n")
+	engine := triesIt(t, s, "node-a")
+	if err := engine.Failed("node-a", "port 8000 is taken"); err != nil {
+		t.Fatal(err)
+	}
+	s.File = triesIt(t, s, "node-a")
+	for _, runs := range []bool{true, false} {
+		if is := says(runs); is == nil || is.State != settingsfile.ChangePutBack || is.Why != "port 8000 is taken" ||
+			is.By != ada.Name {
+			t.Errorf("running (%t), it says of a change that was taken back %+v", runs, is)
+		}
+	}
+}
+
 // WHOEVER IS ASKED ANSWERS WITH WHAT THE NODE ITSELF SAYS, its engine or, where that is down, what stands in for
 // it; and nothing is done by asking.
 //
@@ -226,6 +303,7 @@ func TestANodesSettingsAreReadFromAnyOther(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s := ownFile(t, t.TempDir(), "node: {managed_by: ansible, labels: {zone: eu}, max_concurrent: 2}\n")
+			changesIt(t, s, "node-a", "# Changed.\n")
 			synctest.Test(t, func(t *testing.T) {
 				f := newToldFleet()
 				b := f.started(t, "node-b", nil)
@@ -251,7 +329,7 @@ func TestANodesSettingsAreReadFromAnyOther(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got.Node != "node-a" || got.File != s.File.Path() || got.Refusal == nil ||
+				if got.Node != "node-a" || got.File != s.File.Path() || got.Refusal == nil || got.Change == nil ||
 					len(got.Effective) == 0 || !reflect.DeepEqual(asJSON(t, got), asJSON(t, want)) {
 					t.Errorf("node-b is told %+v, and node-a says %+v", got, want)
 				}

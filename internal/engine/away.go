@@ -469,6 +469,19 @@ func (e *Engine) answerForNode(ctx context.Context) error {
 func (e *Engine) presenceClaimed(epoch int64) {
 	e.statusRecordClaimed(epoch)
 	e.away.joined()
+	e.isAtWork()
+}
+
+// AtWork is closed once this node is at work: its start is over, and it holds its presence, by which the
+// others count on it. NOT AS IT COMES OFF THE RECORD of the nodes away, which in the end one does as well
+// that never got its presence ([awayKept.joined]).
+func (e *Engine) AtWork() <-chan struct{} { return e.orders.atWork.done }
+
+// isAtWork says so once it is. Asked where either of the two comes to hold, so whichever is the later.
+func (e *Engine) isAtWork() {
+	if e.orders.started.is() && e.HoldsPresence() {
+		e.orders.atWork.say()
+	}
 }
 
 // takeOrders has a node that has started take orders of its own. In this order, or an
@@ -485,6 +498,7 @@ func (e *Engine) takeOrders(ctx context.Context) {
 	}
 	e.away.started()
 	e.orders.started.say()
+	e.isAtWork()
 }
 
 // leaveAway is this node's last word on the fleet's record of the nodes away, a step of
