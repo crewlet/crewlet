@@ -421,7 +421,7 @@ func TestAModulesReferencesAreFound(t *testing.T) {
 // they fill in a form that no save would take.
 func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 	t.Parallel()
-	c := connected(t, "  linear: {source: ghcr.io/acme/crewlet-linear, version: 1.0.0, digest: "+stripeDigest+"}\n"+
+	c := connected(t, "  linear: {source: ghcr.io/acme/crewlet-linear, version: 2.1.0, digest: "+stripeDigest+"}\n"+
 		"integrations: {stripe_eu: {module: stripe}}\n", true)
 	for _, tc := range []struct{ name, installed, at, says string }{
 		{"stripe_us", "stripe", "", ""},
