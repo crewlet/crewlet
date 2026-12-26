@@ -36,13 +36,15 @@ import (
 // AND BUT FOR MAIL THE CONSUMER KEEPS, taken in hand and not run: readmitted, held, or in
 // a drain a read cut off. NOTHING OVERTAKES IT WITHIN ITS CONVERSATION: before every
 // partition, what is kept of the conversations the drain holds goes in with them
-// ([Dispatch.Gather]), so a person waits for their own older mail and nobody else's. What
-// has no room is kept behind it, for as many turns as that takes. Background mail that is
-// kept waits for a gap in the lane, as it would at the broker.
+// ([Dispatch.Gather]), and what has no room is kept behind it, for as many turns as that
+// takes. So a person waits for their own older mail, and one who wrote later than it for
+// the turns of it that a person waits on ([Partition.Hurried]). Background mail that is
+// kept and nobody waits on waits for a gap in the lane, as it would at the broker.
 
 // THE CONSUMER KEEPS NO MORE OF THE LANE THAN TWO DRAINS TAKE: past a drain's worth the
 // lane is not read until some of it has run, and a person of another conversation whose
-// message is behind that in the lane waits so long.
+// message is behind that in the lane waits so long. What a Readmit hands back comes on
+// top, up to [MaxAside].
 
 // MAIL AT THE BROKER HAS NO SUCH PLACE, handed back there or never read. A read the broker
 // REFUSES ends the collecting and not the drain, for a refusal may last and would hold the

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -160,29 +161,41 @@ func (s *suite) runAside(t *testing.T) {
 	})
 
 	// A PERSON'S MESSAGE FOLLOWS ITS OWN CONVERSATION'S KEPT MAIL, however many drains
-	// that takes, and goes ahead of every other's. Neither spends a delivery on it.
+	// that takes, and goes ahead of every other's, but where another person who wrote
+	// earlier or has older mail waits on that. Neither spends a delivery on it. OLDER
+	// IS BY THE EVENTS' INSTANTS, never the mailbox's places: one put back and published
+	// again, last in the lane, goes ahead of the newer mail kept.
 	//
 	// Mutations: gather nothing of what is kept, and it overtakes b; run it with what had
 	// room, and it overtakes d; have it wait for everything kept, and the other
-	// conversation's runs last.
+	// conversation's runs last; gather in the order the mail reached the mailbox, and the
+	// one published again runs behind a and b.
 	for name, tc := range map[string]struct {
 		kept   []string
 		people []string // the conversation of each message in the lane, p1, p2 …
+		again  bool     // those are older than what is kept, published again since
 		want   []string
 	}{
-		"its_own_waits_its_turn":     {[]string{"a", "b"}, []string{"c"}, []string{"a", "b", "p1"}},
-		"its_own_waits_past_a_drain": {[]string{"a", "b", "d"}, []string{"c"}, []string{"a", "b", "d", "p1"}},
-		"anothers_goes_ahead":        {[]string{"a", "b"}, []string{"other"}, []string{"p1", "a", "b"}},
-		"anothers_goes_ahead_of_all_of_it": {[]string{"a", "b", "d"}, []string{"c", "other"},
-			[]string{"p2", "a", "b", "d", "p1"}},
+		"its_own_waits_its_turn":     {[]string{"a", "b"}, []string{"c"}, false, []string{"a", "b", "p1"}},
+		"its_own_waits_past_a_drain": {[]string{"a", "b", "d"}, []string{"c"}, false, []string{"a", "b", "d", "p1"}},
+		"its_own_published_again":    {[]string{"a", "b", "d"}, []string{"c"}, true, []string{"p1", "a", "b", "d"}},
+		"anothers_goes_ahead":        {[]string{"a", "b"}, []string{"other"}, false, []string{"p1", "a", "b"}},
+		"anothers_is_later_than_all_of_it": {[]string{"a", "b", "d"}, []string{"c", "other"}, false,
+			[]string{"a", "b", "d", "p1", "p2"}},
 	} {
 		t.Run("a_persons_message_beside_a_readmit/"+name, func(t *testing.T) {
 			t.Parallel()
-			var waiting []*events.Event
+			var people, waiting []*events.Event
+			if tc.again {
+				people = peoplesMail(tc.people...)
+			}
 			for _, label := range tc.kept {
 				waiting = append(waiting, newConvEvent(label, "c"))
 			}
-			j, resume := s.keptBesidePeople(ctx, t, waiting, tc.people, nil)
+			if !tc.again {
+				people = peoplesMail(tc.people...)
+			}
+			j, resume := s.keptBesidePeople(ctx, t, waiting, people, nil)
 			resume()
 			j.await(t, "all of it to run", func(all [][]string) bool {
 				return len(slices.Concat(all...)) >= len(tc.kept)+len(tc.want)
@@ -198,6 +211,34 @@ func (s *suite) runAside(t *testing.T) {
 			}
 		})
 	}
+
+	// NOBODY WAITS FOR AS LONG AS OTHERS WRITE: a person with more than a turn of older
+	// mail has it, and their own message, run before what others wrote since, though one
+	// writes at every turn.
+	//
+	// Mutation: put a turn a person waits on behind every one that holds a person's
+	// message, and the others' run first.
+	t.Run("a_persons_older_mail_while_others_write", func(t *testing.T) {
+		t.Parallel()
+		const others = 12
+		var wrote atomic.Int32
+		j, resume := s.keptBesidePeople(ctx, t, []*events.Event{newConvEvent("a", "c"), newConvEvent("b", "c"),
+			newConvEvent("d", "c"), newConvEvent("e", "c"), newConvEvent("f", "c")}, peoplesMail("c"),
+			func(hctx context.Context, q queue.EventQueue, topic, _ string) {
+				if n := wrote.Add(1); n <= others {
+					other := newConvEvent("other", "other"+strconv.Itoa(int(n)))
+					queue.Prioritize(other)
+					if err := q.Publish(hctx, topic, other); err != nil {
+						t.Errorf("publish another person's message: %v", err)
+					}
+				}
+			})
+		resume()
+		j.await(t, "all of it to run", func(all [][]string) bool { return len(slices.Concat(all...)) >= 5+6+others })
+		if got, want := slices.Concat(j.all()...)[5:11], []string{"a", "b", "d", "e", "f", "p1"}; !slices.Equal(got, want) {
+			t.Errorf("the turns after the readmit began with %v, want %v", got, want)
+		}
+	})
 
 	// MAIL HANDED BACK WHILE A DRAIN IS UNDER WAY GOES WITH ITS CONVERSATION, though the
 	// drain already holds what came after it: b's turn hands a1 back, and a2 waits for it.
@@ -243,7 +284,7 @@ func (s *suite) runAside(t *testing.T) {
 			}
 		}
 		j, resume := s.keptBesidePeople(ctx, t, []*events.Event{newConvEvent("x", "x"), newConvEvent("y", "y"),
-			newConvEvent("a", "c"), newConvEvent("b", "c")}, []string{"x", "y", "c"}, stop)
+			newConvEvent("a", "c"), newConvEvent("b", "c")}, peoplesMail("x", "y", "c"), stop)
 		resume()
 		for n, label := range []string{"x", "y"} {
 			j.await(t, label+" to run and stop the topic", func(all [][]string) bool {
@@ -538,11 +579,20 @@ func (s *suite) runAside(t *testing.T) {
 	})
 }
 
+// peoplesMail is a person's message in each of convs, p1, p2 …, one made after the other.
+func peoplesMail(convs ...string) []*events.Event {
+	out := make([]*events.Event, len(convs))
+	for n, conv := range convs {
+		out[n] = newConvEvent("p"+strconv.Itoa(n+1), conv)
+		queue.Prioritize(out[n])
+	}
+	return out
+}
+
 // keptBesidePeople has a consumer, two messages a drain, that set waiting aside and,
-// held, had it readmitted with a person's message of each of people's conversations in
-// the lane. It answers the journal and what lifts the hold, or a quiesce. ran is told of each of
-// waiting as it runs again.
-func (s *suite) keptBesidePeople(ctx context.Context, t *testing.T, waiting []*events.Event, people []string,
+// held, had it readmitted with people's mail in the lane. It answers the journal and what
+// lifts the hold, or a quiesce. ran is told of each of waiting as it runs again.
+func (s *suite) keptBesidePeople(ctx context.Context, t *testing.T, waiting, people []*events.Event,
 	ran func(ctx context.Context, q queue.EventQueue, topic, label string)) (*asideJournal, func()) {
 
 	t.Helper()
@@ -564,9 +614,7 @@ func (s *suite) keptBesidePeople(ctx context.Context, t *testing.T, waiting []*e
 		return len(slices.Concat(all...)) == len(waiting)
 	})
 	s.holdTakenIn(ctx, t, q, topic, "g", holdReason)
-	for n, conv := range people {
-		person := newConvEvent("p"+strconv.Itoa(n+1), conv)
-		queue.Prioritize(person)
+	for _, person := range people {
 		publish(ctx, t, q, topic, person)
 	}
 	s.awaitLane(ctx, t, q, topic, len(people))

@@ -194,8 +194,9 @@ type Dispatch[T any] struct {
 	// waiting is lane mail that did not fit what the drain still holds, in order
 	// ([Dispatch.Join]).
 	waiting []T
-	// hurried is the keys a person's message had no room to join ([Dispatch.Gather]):
-	// their turns come right after those that hold one, for a person waits on them.
+	// hurried is the keys a person's message had no room to join ([Dispatch.Gather]).
+	// AGED AMONG THE PEOPLE'S TURNS, never after them, or a person with a turn of older
+	// mail would wait for as long as others write.
 	hurried map[string]bool
 }
 
@@ -460,19 +461,12 @@ func (d *Dispatch[T]) endTrial(key string) []T {
 func (d *Dispatch[T]) plan(items []T) {
 	var parts []Partition[T]
 	for _, p := range PartitionByKey(items, d.key, d.eventOf) {
-		parts = append(parts, d.divide(p)...)
+		for _, part := range d.divide(p) {
+			part.Hurried = d.hurried[p.Key]
+			parts = append(parts, part)
+		}
 	}
 	d.parts = OrderForDispatch(parts, d.eventOf)
-	place := func(p Partition[T]) int {
-		switch {
-		case slices.ContainsFunc(p.Items, func(item T) bool { return Prioritized(d.eventOf(item)) }):
-			return 0
-		case d.hurried[p.Key]:
-			return 1
-		}
-		return 2
-	}
-	slices.SortStableFunc(d.parts, func(a, b Partition[T]) int { return cmp.Compare(place(a), place(b)) })
 	d.longestUntriedFirst()
 }
 
