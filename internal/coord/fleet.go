@@ -1846,6 +1846,19 @@ type TrashReaps interface {
 	TrashReap(ctx context.Context) ([]byte, bool, error)
 }
 
+// FollowClass is the key class of a follow, `follow.<backend>.<seat>.<channel>.<thread>`.
+const FollowClass = "follow"
+
+// FollowersFilter matches every seat's follow of one thread.
+//
+// THE OPEN SEGMENT IS A PLACE AND NEVER A VALUE: a thread's id arrives from
+// elsewhere, and one that spelled a marker for "any" would match threads it
+// doesn't name. Its caller refuses an empty one, which no key holds.
+func FollowersFilter(backend, channel, thread string) string {
+	return strings.Join([]string{DocumentKey(FollowClass, backend), "*", escapeSegment(channel), escapeSegment(thread)},
+		KeySeparator)
+}
+
 // Follows is which chat threads each seat is following.
 //
 // Company-wide: no chat backend exposes per-bot thread state, and one node

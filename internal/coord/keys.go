@@ -49,16 +49,6 @@ func DocumentFilter(segments ...string) string {
 	return DocumentKey(segments...) + KeySeparator + ">"
 }
 
-// DocumentMatch builds the filter matching every key that has one segment of
-// any value between before and after.
-//
-// THE OPEN SEGMENT IS A PLACE AND NEVER A VALUE. Its values, unlike
-// [DocumentFilter]'s, arrive from elsewhere, and one that spelled a marker for
-// "any" would match what it doesn't name. Its caller refuses an empty one.
-func DocumentMatch(before, after []string) string {
-	return DocumentKey(before...) + KeySeparator + "*" + KeySeparator + DocumentKey(after...)
-}
-
 // DocumentSegments recovers the segments of a key, reporting false for one
 // this grammar did not write.
 //

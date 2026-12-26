@@ -25,10 +25,6 @@ import (
 // expires what has gone quiet; nothing else removes a follow, so the bucket
 // never holds a removal marker.
 
-// followsClass is the key class, so a follow cannot collide with anything else
-// that might one day share this bucket.
-const followsClass = "follow"
-
 // followRecord is one follow on the wire.
 //
 // At is diagnostic: every assert rewrites the record, so it is the follow's
@@ -41,7 +37,7 @@ type followRecord struct {
 
 // followKey composes one follow's key.
 func followKey(backend, handle, channel, thread string) string {
-	return coord.DocumentKey(followsClass, backend, handle, channel, thread)
+	return coord.DocumentKey(coord.FollowClass, backend, handle, channel, thread)
 }
 
 // Follow records that a seat follows a thread, or refreshes the follow it has,
@@ -188,7 +184,7 @@ func (f *FleetStore) Followers(ctx context.Context, backend, channel, thread str
 	}
 	followers := map[string]string{}
 	err := f.eachUnder(ctx, f.follows,
-		coord.DocumentMatch([]string{followsClass, backend}, []string{channel, thread}),
+		coord.FollowersFilter(backend, channel, thread),
 		fmt.Sprintf("the followers of %s thread %s", backend, thread),
 		func(entry jetstream.KeyValueEntry) error {
 			segments, ok := coord.DocumentSegments(entry.Key())
