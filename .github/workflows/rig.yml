@@ -1,0 +1,77 @@
+name: rig
+# TEMPORARY, this branch only: checks of a change in progress, one runner each.
+on:
+  push:
+    branches: [tmp/node-settings-rig6]
+permissions:
+  contents: read
+concurrency:
+  group: rig-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rig:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: op-render, tree: 7de84ee73c8587b82d5e04c84a5af4ddeb99b09a, race: false, lint: '', node: false, os: ubuntu-24.04}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.tree }}
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: rig
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ matrix.node }}
+        with:
+          node-version: latest
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: |
+          echo "CREWLET_GO=$(command -v go)" >> "$GITHUB_ENV"
+          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
+          echo "GOLANGCI_LINT_CACHE=$HOME/.cache/golangci-lint" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !matrix.node }}
+        with:
+          path: ${{ env.GOMODCACHE }}
+          key: gomod-${{ runner.os }}-${{ hashFiles('go.sum') }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !matrix.node }}
+        with:
+          path: ${{ env.GOCACHE }}
+          key: gobuild-${{ runner.os }}-lint-0-none
+          restore-keys: gobuild-${{ runner.os }}-lint-0-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ matrix.race && !matrix.node }}
+        with:
+          path: ${{ env.GOCACHE }}
+          key: gobuild-${{ runner.os }}-suitebuild-0-none
+          restore-keys: gobuild-${{ runner.os }}-suitebuild-0-
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ matrix.lint != '' }}
+        with:
+          path: ${{ env.GOLANGCI_LINT_CACHE }}
+          key: golangci-lint-${{ runner.os }}-none
+          restore-keys: golangci-lint-${{ runner.os }}-
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        if: ${{ matrix.lint != '' }}
+        with:
+          version: latest
+          skip-cache: true
+          args: ${{ matrix.lint }}
+      - name: run
+        if: ${{ matrix.lint == '' }}
+        env:
+          NAME: ${{ matrix.name }}
+        run: bash "rig/jobs/$NAME.sh"
