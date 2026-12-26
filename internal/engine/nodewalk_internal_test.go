@@ -13,9 +13,13 @@ import (
 )
 
 // walks is how many a run takes, each its own by its number alone. Where nobody asks whether another's
-// copy lacks what this one's holds, 13 of them go wrong, and 70 of the first 400, which take a minute.
-// THEY DON'T GUARD HOW A TURN IS CLAIMED: none goes wrong without it, so that has tests of its own, as
-// TestAClaimedTurnIsNotOneThatWaits.
+// copy lacks what this one's holds, 15 of them go wrong, and 79 of the first 400. AS THE CODE STANDS, 3 OF
+// THOSE 400 WAIT FOR GOOD (307, 335 and 371), each for a node whose list stopped and whose copies nobody
+// can compare ([trioNode], untold).
+//
+// TWO THINGS THEY DON'T GUARD, since none goes wrong without them, and each has tests of its own: how a turn
+// is claimed (TestAClaimedTurnIsNotOneThatWaits), and that of two that only wait neither holds the other
+// (TestTwoThatWaitedForWhatIsOverGoOneAfterTheOther).
 const walks = 60
 
 // NO ORDER THAT NOBODY FORCES TAKES THE LAST OF ANYTHING, whatever befalls three nodes and whatever they are

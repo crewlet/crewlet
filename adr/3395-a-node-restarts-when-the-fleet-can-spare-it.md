@@ -84,9 +84,17 @@ may be waiting for this one's.
 Of two that have drained and only wait, neither holds the other, to restart or to stay
 down. What each waited for may be over by then, and they would wait for each other alone.
 Each claims its turn in the one write that finds nobody else going. A stop may go before
-a restart that way, which then waits for the stopped node's start. One pair still holds
-each other: two that no longer write the list and don't hear each other's broker, since
-neither can tell whether the other runs on. A person ends it.
+a restart that way, which then waits for the stopped node's start.
+
+Two kinds of pair still hold each other, for what one of them can't tell. Two that no
+longer write the list and don't hear each other's broker can't tell whether the other runs
+on, and a person ends that. And one whose copy lacks messages, beside one that no longer
+writes the list, waits until it has found that the other's copy holds more. Measured on
+three members, that took 13 seconds at most with up to 3,737 messages written a second.
+With 9 messages lost and some 10,000 written a second without a pause, it wasn't found in
+60 seconds: that lasts until the writing pauses or a person forces the node. In the tests'
+model a copy can also be one that nobody can ever compare, and such a pair waits for good.
+No broker was seen in that state, and whether one can be is not known.
 
 The cluster's list of streams counts as a stream does. A node whose broker no longer
 writes it still writes its streams' copies, and may hold the only whole one of some.

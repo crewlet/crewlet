@@ -64,7 +64,10 @@ type trioNode struct {
 	// messages.
 	list, aside   bool
 	copies, short map[string]bool
-	// untold is that nobody can tell that its copies are whole, though it is heard.
+	// untold is that nobody can tell that its copies are whole, though it is heard. THE MODEL IS KINDER
+	// THAN THE CODE HERE: it counts such a copy as whole where it asks whether a third holds what two
+	// lack, and the code only one that was compared. And no pair has it on the node whose list stops, where
+	// some wait for good. So what these tests show holds only where copies can be compared.
 	untold bool
 	// works is how long what the node has under way takes once it is told to go down, and goes is closed once
 	// it may.
@@ -745,10 +748,10 @@ func (f *trio) apart() bool {
 	return f.listStopped() && left == 2 && hold == 2
 }
 
-// NO TWO NODES WAIT FOR EACH OTHER FOR GOOD, whatever the other two do as one's broker no longer writes:
-// some order that nobody forces is taken and brings the end nearer, or what refuses one names the node
-// whose machine or network a person has to see to, or which somebody stopped. On the way there never are
-// two down at once by an order, nor is the only whole copy, nor a majority that a restart doesn't mend.
+// NO TWO NODES WAIT FOR EACH OTHER FOR GOOD where their copies can be compared ([trioNode], untold), whatever
+// the other two do as one's broker writes no more: an order that nobody forces is taken and brings the end
+// nearer, or a refusal names the node that a person has to see to or that somebody stopped. On the way there
+// never are two down at once by an order, nor is the only whole copy, nor a majority a restart doesn't mend.
 //
 // Two that both wait and are told so before are one state less: the second is refused while the first is
 // away. How two of them can still hold each other is TestTwoThatWaitUnheardAreEndedByOneThatDoesNot.
