@@ -379,7 +379,8 @@ func TestANodeTakesAnOrderByWhatItIsDoing(t *testing.T) {
 				stays, told := f.goes("node-a")
 				var want *engineparent.Stopped
 				if goes && entry.Reason == coord.AwayStop {
-					want = &engineparent.Stopped{By: ada.Name, ByKind: ada.Kind, OperatorID: ada.OperatorID, Since: entry.Since}
+					want = &engineparent.Stopped{By: ada.Name, ByKind: ada.Kind, OperatorID: ada.OperatorID, Since: entry.Since,
+						Process: e.incarnation}
 				}
 				if told != goes || !reflect.DeepEqual(stays, want) {
 					t.Errorf("whoever runs its engine was told (%v) that it stays down for %+v, want %v for %+v", told, stays,

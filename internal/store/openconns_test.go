@@ -132,6 +132,10 @@ func TestAnAdoptionWaitsOutTheCopyOnItsFile(t *testing.T) {
 			t.Fatalf("the adoption ended (%v) with a copy still on the file", err)
 		default:
 		}
+		// The estate is not the node's any more, and the copy is still what holds it up.
+		if !node.Copying() {
+			t.Error("a node whose estate's close waits for a copy says that none is taken")
+		}
 		hold.Release(nil)
 		if err = <-adopted; err != nil {
 			t.Fatalf("the adoption, once the copy ended: %v", err)

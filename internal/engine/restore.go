@@ -711,14 +711,14 @@ func noNodesUsing(ctx context.Context, broker *jetstream.Coordination, b *config
 	}
 	away := map[string]coord.NodeAway{}
 	for _, n := range slices.Concat(before, after) {
-		if !slices.Contains(live, n.Node) {
+		if _, holds := live[n.Node]; !holds {
 			away[n.Node] = n
 		}
 	}
 	var using []string
 	if len(live) > 0 {
-		slices.Sort(live)
-		using = append(using, fmt.Sprintf("%s holds a live presence lease for %s", broker.Where(), words.And(live)))
+		using = append(using, fmt.Sprintf("%s holds a live presence lease for %s", broker.Where(),
+			words.And(slices.Sorted(maps.Keys(live)))))
 	}
 	until := "their leases have lapsed"
 	if len(away) > 0 {

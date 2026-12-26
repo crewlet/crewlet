@@ -33,8 +33,8 @@ type wayIn struct {
 	// is how many reads of the record go unanswered.
 	blocked, lost error
 	hangs         int
-	// live is who holds a presence.
-	live         []string
+	// live is who holds a presence, by the node's id.
+	live         map[string]string
 	made, closed int
 	// writes sees each write of the record before it is made.
 	writes func(coord.NodesAway)
@@ -91,7 +91,7 @@ func (w *wayIn) reach(ctx context.Context) (*fleetReached, error) {
 	}
 	w.made++
 	return &fleetReached{records: w, orders: q, wire: wire,
-		live: func(context.Context) ([]string, error) {
+		live: func(context.Context) (map[string]string, error) {
 			w.mu.Lock()
 			defer w.mu.Unlock()
 			return w.live, nil
@@ -405,7 +405,7 @@ func TestWhatStandsInCountsOnFromTheRecord(t *testing.T) {
 					}
 				}
 				n.Start(t.Context())
-				if tc.starting {
+				if tc.starting && tc.follows != before.Boot {
 					time.Sleep(2 * awayTTL) // Another process's word is let lapse.
 				}
 				for range 3 {
@@ -450,7 +450,9 @@ func TestTheLastWordFollowsOneThatWasCutShort(t *testing.T) {
 func TestANodeThatRunsElsewhereIsNotSaidToHaveFailed(t *testing.T) {
 	t.Parallel()
 	for name, holds := range map[string]func(*testing.T, *wayIn){
-		"by its presence": func(_ *testing.T, w *wayIn) { w.live = []string{"node-b", "node-a"} },
+		"by its presence": func(_ *testing.T, w *wayIn) {
+			w.live = map[string]string{"node-b": "node-b:1", "node-a": "node-a:elsewhere"}
+		},
 		"by its word": func(t *testing.T, w *wayIn) {
 			said := ordered("node-a", "elsewhere", coord.AwayRestart)
 			said.State, said.Until = coord.AwayStarting, clockHere().DeadlineIn(3*awayTTL)
@@ -477,13 +479,52 @@ func TestANodeThatRunsElsewhereIsNotSaidToHaveFailed(t *testing.T) {
 				t.Cleanup(func() { n.Leave(context.WithoutCancel(t.Context()), false) })
 				synctest.Wait()
 				// The one's presence goes, and the other's word lapses.
-				w.is(func() { w.live = []string{"node-b"} })
+				w.is(func() { w.live = map[string]string{"node-b": "node-b:1"} })
 				time.Sleep(3 * awayTTL)
 				if entry, away := standsAs(t, w, "node-a"); !away || entry.State != coord.AwayFailed {
 					t.Errorf("the record says %+v (standing: %v) once nothing else answers, want that its engine failed", entry, away)
 				}
 			})
 		})
+	}
+}
+
+// WHAT THE PROCESS BEFORE IT LEFT IS NOBODY'S, since its parent saw that one end. Where it was killed
+// or ended itself, its presence and its entry stand for a while yet. The record says at once what
+// became of the node all the same, and the node takes a start.
+//
+// Mutation: wait for either to lapse, or forget whom it follows where the node was stopped.
+func TestWhatTheProcessBeforeItLeftIsNobodys(t *testing.T) {
+	t.Parallel()
+	for state, standsIn := range map[coord.AwayState]func(*wayIn, *testing.T, string) *DownNode{
+		coord.AwayStopped: (*wayIn).stopped, coord.AwayFailed: (*wayIn).failing,
+	} {
+		for left, leave := range map[string]func(*testing.T, *wayIn){
+			"presence": func(_ *testing.T, w *wayIn) { w.live = map[string]string{"node-a": "node-a:1"} },
+			"entry": func(t *testing.T, w *wayIn) {
+				said := ordered("node-a", "1", coord.AwayStop)
+				said.State, said.Until = coord.AwayDrained, clockHere().DeadlineIn(awayTTL)
+				w.leaves(t, said)
+			},
+		} {
+			t.Run(string(state)+", past its "+left, func(t *testing.T) {
+				t.Parallel()
+				synctest.Test(t, func(t *testing.T) {
+					f := newToldFleet()
+					w, b := into(f), f.started(t, "node-b", nil)
+					leave(t, w)
+					n := standsIn(w, t, "stand-in")
+					n.Start(t.Context())
+					if entry, stands := standsAs(t, w, "node-a"); !stands || entry.State != state || entry.Boot != n.process {
+						t.Fatalf("as its engine has ended the record says %+v (standing: %v), want it %s", entry, stands, state)
+					}
+					startsWhenAsked(t, n)
+					if says, err := b.FleetNodes().Order(t.Context(), "node-a", start); err != nil || says.State != coord.AwayGone {
+						t.Errorf("a start through another node is answered %+v (%v), want one under way", says, err)
+					}
+				})
+			})
+		}
 	}
 }
 
@@ -781,7 +822,7 @@ func TestAFailedNodeTakesOrdersForAsLongAsItAnswersForItself(t *testing.T) {
 			return len(answers)
 		}
 		w := into(f)
-		w.live = []string{"node-a"}
+		w.live = map[string]string{"node-a": "node-a:elsewhere"}
 		var writes int
 		w.writes = func(coord.NodesAway) {
 			if writes++; taken() != 1 {
@@ -800,7 +841,7 @@ func TestAFailedNodeTakesOrdersForAsLongAsItAnswersForItself(t *testing.T) {
 		if writes == 0 || taken() != 1 {
 			t.Fatalf("nothing else answers for the node, and it wrote the record %d times and takes %d orders", writes, taken())
 		}
-		w.is(func() { w.live = []string{"node-a"} })
+		w.is(func() { w.live = map[string]string{"node-a": "node-a:elsewhere"} })
 		time.Sleep(awayTTL)
 		synctest.Wait()
 		if taken() != 0 {

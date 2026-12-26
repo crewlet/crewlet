@@ -6,6 +6,7 @@
   - `internal/engine.TestANodeWhoseEngineCannotRunIsAway`
   - `internal/engine.TestTheLastWordOfANodeWhoseEngineFailed`
   - `internal/engine.TestANodeThatRunsElsewhereIsNotSaidToHaveFailed`
+  - `internal/engine.TestWhatTheProcessBeforeItLeftIsNobodys`
   - `internal/engine.TestAFailedNodeGoesByTheFleetsClock`
   - `internal/queue/jetstream.TestAGuestIsNoPeer`
   - `internal/queue/jetstream/jetstreamtest.TestGuestsLowerNoQuorum`
@@ -51,7 +52,8 @@ a minority would take itself for a majority. No node counts it as a peer, and it
 takes nothing that the engine's next start needs, the node's name included.
 
 It says nothing of a node that another process answers for, by a presence or by an
-entry of its own that stands: a node moved to another machine runs there.
+entry of its own that stands: a node moved to another machine runs there. What the
+process it follows left is nobody's, since the parent of both saw that one end.
 
 It goes by the clock of the record's own store. The node's own may be what the engine
 fails at, and the data nodes' median

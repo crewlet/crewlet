@@ -148,3 +148,28 @@ func fileBytes(t *testing.T, path string) int64 {
 	}
 	return info.Size()
 }
+
+// A NODE SAYS THAT IT IS COPYING while a copy of either of its files is taken, which is how a
+// stop tells the copy its close waits for from a step that hangs. An estate answers for its own
+// file alone.
+func TestANodeIsCopyingWhileEitherOfItsFilesIs(t *testing.T) {
+	t.Parallel()
+	hold := storetest.NewCopyHold()
+	node, replicated := openReplicated(t, filepath.Join(t.TempDir(), "node.db"),
+		store.Options{WrapDriver: hold.Wrap}, 1)
+	t.Cleanup(func() { _ = node.Close() })
+	says := func(when string, wantNode, wantEstate bool) {
+		t.Helper()
+		if got := node.Copying(); got != wantNode {
+			t.Errorf("%s, the node says it is copying: %v, want %v", when, got, wantNode)
+		}
+		if got := replicated.Copying(); got != wantEstate {
+			t.Errorf("%s, the replicated estate says it is copied: %v, want %v", when, got, wantEstate)
+		}
+	}
+	says("before any copy", false, false)
+	storetest.HoldCopy(t, replicated, hold, func() { says("as the replicated estate is copied", true, true) })
+	says("after that copy", false, false)
+	storetest.HoldCopy(t, node, hold, func() { says("as the node's own file is copied", true, false) })
+	says("after both", false, false)
+}
