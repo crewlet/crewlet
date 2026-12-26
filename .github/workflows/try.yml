@@ -14,12 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'seeds 9000000-9000500'
-          - 'seeds 9000500-9001000'
-          - 'seeds 9001000-9001500'
-          - 'seeds 9001500-9002000'
-          - 'seeds 9002000-9002500'
-          - 'seeds 9002500-9003000'
+          - 'histp 7000280'
+          - 'histp 9001006'
+          - 'histp 9001499'
+          - 'histp 9002601'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 7da6db52e8063fb379ce62e1afa9e0f8b398de51
+          ref: cc74c85c007a28f7b7b85e0cb5a9ff792683f3f4
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
