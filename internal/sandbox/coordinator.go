@@ -5284,6 +5284,11 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 		// failure.
 		c.oweEndingAfter(ctx, decided, e, 0)
 		return &ending, nil
+	case errors.Is(err, errKeepUnlooked):
+		// ITS BOX IS STILL TO KEEP: tried again as a recovered one is, holding the run's
+		// slot and conversation alone.
+		c.finishKeeping(decided, e, answerRetryCeiling)
+		return &ending, nil
 	case errors.Is(err, errPassesRunning):
 		// THE ENDING WAITS IN FINISHING for its job's passes, holding no slot
 		// and no inbox: their end's announcement finishes it
@@ -5505,17 +5510,26 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 			// paths), KEPT WHERE IT RAN where its conversation's next turn may
 			// continue in it (keptbox.go). One whose kill failed keeps its own
 			// record, and its host's sweep tries again once the row is gone.
-			killCtx, cancel := detached(ctx)
-			c.recordStarted(killCtx, run)
-			kept := c.keepBox(killCtx, run)
-			if !kept && !c.returnsUnstarted(killCtx, run) {
-				_ = c.reclaimBox(ctx, killCtx, run)
+			startCtx, started := detached(ctx)
+			c.recordStarted(startCtx, run)
+			started()
+			kept, err := c.keepBox(ctx, run)
+			if err != nil {
+				return fmt.Errorf("sandbox: ending run %s: %w", run.TurnID, err)
 			}
-			cancel()
+			if !kept {
+				killCtx, cancel := detached(ctx) // AFRESH: a keep that failed may have used minutes
+				if !c.returnsUnstarted(killCtx, run) {
+					_ = c.reclaimBox(ctx, killCtx, run)
+				}
+				cancel()
+			}
 			reclaimed = true
-			if kept || c.mayHaveKept(run) {
+			if kept || !run.BoxDone && c.mayBeKept(run) {
 				// BEFORE THE TURN'S END IS RECORDED, which lets a next turn take the
 				// box, or says nobody keeps it: kept after that, it waits for nobody.
+				// ON A NODE THAT KEEPS NONE TOO: until then a board says it is being kept
+				// ([PendingRun.KeepingBox]).
 				markCtx, markDone := c.endingCall(ctx)
 				_, markErr := c.pending.MarkBoxDone(markCtx, run.TurnID, run.Ending.ID)
 				markDone()
@@ -6095,20 +6109,21 @@ func (c *Coordinator) RecoverSeat(ctx context.Context, handle, owner string, epo
 	log.InfoContext(ctx, "sandbox_seat_recovered",
 		"seat", handle, "epoch", epoch, "running", tally.running,
 		"parked", tally.parked, "abandoned", tally.abandoned, "finished", tally.finished,
-		"finishing", tally.finishing, "revived", tally.revived, "owed", len(tally.owed), "held", len(tally.held), "active", len(active))
+		"finishing", tally.finishing, "keeping", tally.keeping, "revived", tally.revived, "owed", len(tally.owed), "held", len(tally.held), "active", len(active))
 	return nil
 }
 
 // recovery counts what a seat's recovery pass found, for its one log line:
 // finished is the endings the last holder decided and this one finished,
-// finishing the endings waiting on their job's passes ([StatusFinishing]), revived
+// finishing the endings waiting on their job's passes ([StatusFinishing]), keeping those
+// whose box is still to be kept, revived
 // the dead claims whose answer went back to its run, owed the running jobs whose
 // record owes a refused completion its re-fire ([LaunchRecord.RefusalOwed]), and
 // held the running jobs whose resume their row holds ([PendingRun.HeldFor]); the
 // pass re-arms and keeps those once done.
 type recovery struct {
-	running, parked, abandoned, finished, revived, finishing int
-	owed, held                                               []PendingRun
+	running, parked, abandoned, finished, revived, finishing, keeping int
+	owed, held                                                        []PendingRun
 }
 
 // rearmOwed owes again here the completion of each of runs' jobs whose record
@@ -6227,9 +6242,16 @@ func (c *Coordinator) recoverRun(ctx context.Context, run PendingRun, owner stri
 		// AN ENDING THE LAST HOLDER DECIDED AND DID NOT FINISH is this holder's to
 		// finish on the recorded terms (reply, box, one announcement under its own
 		// identity), never a second ending of its own.
-		if decided, err := c.endRecord(ctx, run, ending{
-			fence: Fence{Owner: owner, Epoch: epoch}, whileIn: Active, launch: EveryLaunch,
-		}); err != nil {
+		kept := ending{fence: Fence{Owner: owner, Epoch: epoch}, whileIn: Active, launch: EveryLaunch}
+		if c.mayHaveKept(run) {
+			// ITS BOX IS STILL TO KEEP, minutes of reading a seat's recovery does not
+			// wait for: this node's retry makes it, the run holding its slot and its
+			// conversation until then as it did before the engine stopped.
+			c.finishKeeping(run, kept, 0)
+			tally.keeping++
+			return run.Status
+		}
+		if decided, err := c.endRecord(ctx, run, kept); err != nil {
 			log.WarnContext(ctx, "sandbox_ending_kept", "turn_id", run.TurnID, "error", err.Error(),
 				"detail", "the ending the seat's last holder decided could not be finished yet; "+
 					"this node finishes it, and the seat's mail waits behind it")

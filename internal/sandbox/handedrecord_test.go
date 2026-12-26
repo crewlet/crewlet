@@ -396,7 +396,7 @@ func TestATurnsKeepScrubsWhatItsBoxsRecordHolds(t *testing.T) {
 				if err := store.Change(t.Context(), recordedNow(t, store, kept.Box), handing(boxSealed(t, rig, of, deadLaunchs))); err != nil {
 					t.Fatal(err)
 				}
-				if got := rig.coordinator.keepBox(t.Context(), settled(rig, "t3")); got != opens {
+				if got := keeps(t, rig.coordinator, settled(rig, "t3")); got != opens {
 					t.Fatalf("the box was kept: %v, want %v", got, opens)
 				}
 				if !opens {
@@ -770,7 +770,7 @@ func TestABoxHandedMoreThanASetHoldsIsNotKept(t *testing.T) {
 						t.Errorf("the box's record opens (%v), want it refused for its bound", err)
 					}
 				}
-				if at.rig.coordinator.keepBox(t.Context(), settled(at.rig, at.turn)) {
+				if keeps(t, at.rig.coordinator, settled(at.rig, at.turn)) {
 					t.Error("the box was kept")
 				}
 				if !slices.ContainsFunc(strings.Split(logs.String(), "\n"), func(line string) bool {
@@ -1064,7 +1064,7 @@ func TestALoginIsNamedBeforeItIsTakenOut(t *testing.T) {
 					t.Errorf("the next launch runs in %s, naming %q; want the turn's box %s and the login taken out", got,
 						at.namedFor(t.Context(), t), at.box)
 				}
-				if !rig.coordinator.keepBox(t.Context(), settled(rig, at.turn)) {
+				if !keeps(t, rig.coordinator, settled(rig, at.turn)) {
 					t.Fatal("the box was not kept")
 				}
 				if _, err := os.Lstat(copied); !errors.Is(err, fs.ErrNotExist) {
@@ -1187,7 +1187,7 @@ func TestALaterBuildsRecordIsLeftAsItIs(t *testing.T) {
 					if _, err := at.rig.coordinator.Launch(t.Context(), at.m, req); err != nil {
 						t.Fatalf("Launch: %v", err)
 					}
-				} else if at.rig.coordinator.keepBox(t.Context(), settled(at.rig, at.turn)) {
+				} else if keeps(t, at.rig.coordinator, settled(at.rig, at.turn)) {
 					t.Error("the box was kept")
 				}
 				if r, _ := at.store.record(at.box); !reflect.DeepEqual(r, before) {
@@ -1251,7 +1251,7 @@ func TestATurnsNewBoxIsKeptBesideOneItCouldNotTake(t *testing.T) {
 		if got := rig.get("t3").SandboxID; got == kept.Box {
 			t.Fatalf("the premise: the turn runs in %s, whose record does not open", got)
 		}
-		if !rig.coordinator.keepBox(t.Context(), settled(rig, "t3")) {
+		if !keeps(t, rig.coordinator, settled(rig, "t3")) {
 			t.Error("the turn's new box was not kept")
 		}
 	})
@@ -1426,7 +1426,7 @@ func TestASetShortOfAnUnreadLoginIsMarked(t *testing.T) {
 		if r, _ := at.store.record(at.box); r.Handed != unheld {
 			t.Errorf("the box's record holds %q, want it marked", r.Handed)
 		}
-		if at.rig.coordinator.keepBox(t.Context(), settled(at.rig, at.turn)) {
+		if keeps(t, at.rig.coordinator, settled(at.rig, at.turn)) {
 			t.Error("the box was kept")
 		}
 	})
@@ -1448,7 +1448,7 @@ func TestAKeepRecordsWhatItReadBeforeItTakesTheLoginOut(t *testing.T) {
 			return nil
 		}}
 		run := settled(at.rig, at.turn)
-		if !at.rig.coordinator.keepBox(t.Context(), run) {
+		if !keeps(t, at.rig.coordinator, run) {
 			t.Fatal("the box was not kept")
 		}
 		sealed, err := at.rig.pending.Handed(t.Context(), run)

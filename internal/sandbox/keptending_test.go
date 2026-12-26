@@ -141,7 +141,7 @@ func TestABoxIsReclaimedOnlyWithNoRecordNamingItKept(t *testing.T) {
 					}
 					return tc.landed, errors.New("no answer")
 				}
-				if kept := rig.coordinator.keepBox(t.Context(), run); kept != tc.kept {
+				if kept := keeps(t, rig.coordinator, run); kept != tc.kept {
 					t.Errorf("the ending kept the box: %v, want %v", kept, tc.kept)
 				}
 				if r, held := store.record(run.SandboxID); held != tc.kept {
@@ -166,7 +166,7 @@ func TestATurnWhoseBoxALaterOneKeptIsToldItWasTaken(t *testing.T) {
 		rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
 		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 		first := settled(rig, "t2")
-		if !rig.coordinator.keepBox(t.Context(), first) {
+		if !keeps(t, rig.coordinator, first) {
 			t.Fatal("t2's box was not kept")
 		}
 		finish(t, rig, "t2")
@@ -177,7 +177,7 @@ func TestATurnWhoseBoxALaterOneKeptIsToldItWasTaken(t *testing.T) {
 			t.Fatalf("t3's keep recorded %+v, want t2's box, left before by t2", kept)
 		}
 
-		if !rig.coordinator.keepBox(t.Context(), first) {
+		if !keeps(t, rig.coordinator, first) {
 			t.Error("t2's ending, finished again, would reclaim the box t3 keeps")
 		}
 		if r, _ := store.record(kept.Box); r.Turn != "t3" || !r.waiting() {

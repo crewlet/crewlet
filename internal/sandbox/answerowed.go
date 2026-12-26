@@ -1603,6 +1603,22 @@ func (c *Coordinator) oweEndingAfter(ctx context.Context, run PendingRun, e endi
 	c.reconcileHold(ctx, run.AgentHandle)
 }
 
+// finishKeeping has this node's retry finish the ending e of run, whose box is still to be
+// kept, after delay. NOT OWED BY THE SEAT, as [Coordinator.oweEndingAfter] has it: the keep takes
+// minutes, and holds up only what waits for this run (its slot, its conversation), counted by
+// the caller. One that fails is kept, and owed, as any ending ([Coordinator.keepEnding]).
+func (c *Coordinator) finishKeeping(run PendingRun, e ending, delay time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r := c.retries[run.TurnID]
+	if r == nil {
+		r = &answerRetry{handle: run.AgentHandle, launch: run.LaunchID, first: c.now(), window: answerWindow(run)}
+		c.retries[run.TurnID] = r
+	}
+	r.ending = &e
+	c.scheduleOwedLocked(run.TurnID, delay)
+}
+
 // oweRevival keeps a dead claim's revival that did not land
 // ([Coordinator.reapTail]) for this node's retry, under the lease the seat was
 // recovered under. The seat's inbox is held behind it, as it is behind any

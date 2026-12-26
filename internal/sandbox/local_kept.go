@@ -107,31 +107,33 @@ func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptF
 	}
 	var image string
 	var layer int64
+	ending, ended := context.WithTimeout(ctx, discardGrace)
+	defer ended()
 	if l.opts.Placement == Container {
 		box := &containerBox{layout: layout, cli: l.cli, container: l.containerName(id)}
 		// UNPAUSED FIRST: a collected box is paused, and a runtime may refuse to
 		// stop a paused container.
-		box.unpause(ctx)
+		box.unpause(ending)
 		// WHILE IT RUNS, which alone sees where they landed.
-		if err = box.emptyLanded(ctx); err != nil {
+		if err = box.emptyLanded(ending); err != nil {
 			return KeptFacts{}, err
 		}
 		var res ExecResult
-		res, err = runHost(ctx, l.cli.command(0, "stop", "-t", strconv.Itoa(keptStopGrace), box.container))
+		res, err = runHost(ending, l.cli.command(0, "stop", "-t", strconv.Itoa(keptStopGrace), box.container))
 		if err == nil && res.ExitCode != 0 {
 			err = fmt.Errorf("exit %d: %s", res.ExitCode, strings.TrimSpace(res.Stderr))
 		}
 		if err != nil {
 			return KeptFacts{}, fmt.Errorf("sandbox: stopping container %s to keep it: %w", box.container, err)
 		}
-		if image, layer, err = l.keptLayer(ctx, box.container); err != nil {
+		if image, layer, err = l.keptLayer(ending, box.container); err != nil {
 			return KeptFacts{}, err
 		}
 	} else {
-		killJobGroup(ctx, layout)
-		endMarked(ctx, layout, JobStopGrace)
+		killJobGroup(ending, layout)
+		endMarked(ending, layout, JobStopGrace)
 	}
-	dropped, err := dropLogin(ctx, layout, nil, false)
+	dropped, err := dropLogin(ending, layout, nil, false)
 	if err != nil {
 		return KeptFacts{}, err
 	}
@@ -142,12 +144,31 @@ func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptF
 	// secrets HOLD WHAT THE LOGINS DID as they were read before the keep; what one held
 	// as it went is newer.
 	secrets = slices.Concat(secrets, dropped.values)
-	removed, bytes, err := homecache.Scrub(layout.home(), secrets)
+	scan, scanned := context.WithTimeoutCause(ctx, keepScanTimeout, errKeepScan)
+	removed, bytes, err := homecache.Scrub(scan, layout.home(), secrets)
+	scanned()
 	if err != nil {
 		return KeptFacts{}, errors.New(withoutValues(err.Error(), secrets))
 	}
 	markKept(layout)
 	return KeptFacts{SetupKey: string(key), ImageID: image, Bytes: bytes + layer, Removed: removed}, nil
+}
+
+// errKeepScan is a scan of a home that [keepScanTimeout] ended.
+var errKeepScan = fmt.Errorf("reading the home for what its launches were handed outlasted %s", keepScanTimeout)
+
+// ReopenBox implements [boxReopener]: a container its keep stopped is started again, and one
+// in any other state left as it is.
+func (l *Local) ReopenBox(ctx context.Context, id string) error {
+	if l.opts.Placement != Container {
+		return nil
+	}
+	box := &containerBox{cli: l.cli, container: l.containerName(id)}
+	state, err := box.state(ctx)
+	if err != nil || state != "exited" {
+		return err
+	}
+	return runtimeCall(ctx, l.cli, "start", box.container)
 }
 
 // markKept records on a box that its run is over, until its next turn's launch
