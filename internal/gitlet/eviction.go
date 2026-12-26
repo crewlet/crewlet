@@ -66,7 +66,7 @@ func (s *Store) gateNode(ctx context.Context, actor Actor, opID, nodeID string,
 		Decide: func(_ *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			return recordFor(stamp, subject, OpEviction, scope, opID, actor, Eviction{
 				NodeID: nodeID, EvictedBy: actor.ID,
-				EvictedAt: at, Readmitted: readmit,
+				EvictedAt: at, Readmitted: readmit, Stands: stamp.Stands,
 			}, at)
 		},
 	})

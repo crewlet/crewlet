@@ -24,10 +24,10 @@ func (fencedProbe) EvictionSubject(node string) statelog.Subject {
 	return statelog.Subject{Kind: "eviction", ID: node}
 }
 
-func (fencedProbe) Evicts(payload []byte) (string, bool, error) {
+func (fencedProbe) Evicts(payload []byte) (statelog.NodeGate, error) {
 	var record struct{ Body string }
 	err := json.Unmarshal(payload, &record)
-	return "ops", record.Body == "evict", err
+	return statelog.NodeGate{By: "ops", Evicts: record.Body == "evict"}, err
 }
 
 // newOp is an operation id minted ago before now.
@@ -201,8 +201,9 @@ func TestOfTwoNodesEvictingEachOtherTheFirstOnTheLogStands(t *testing.T) {
 	res, err := first.evicts("node-b", op)
 	stands(t, "the first eviction", res, err, 1)
 	first.theirs(newOp(0, "evict-a"), gateLine{writer: "node-b", node: "node-a", evicts: true})
-	res, err = first.evicts("node-b", op)
-	stands(t, "the first one, asked again", res, err, 1)
+	_, err = first.evicts("node-b", op)
+	first.refused("the first one, asked again once node-b wrote", err, statelog.ReasonSuperseded, 2,
+		"node-b has gone on since", "Stop it, then evict it again")
 	res, err = first.evicts("node-c", newOp(0, "evict-c"))
 	stands(t, "and its next", res, err, 3)
 

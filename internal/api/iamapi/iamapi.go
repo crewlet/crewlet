@@ -158,10 +158,13 @@ type Writer interface {
 	// derived under the company's key, which this surface does not hold, so
 	// the domain is the only party that can hand it back.
 	Create(ctx context.Context, in iamdomain.Creation) (iamdomain.Created, error)
-	UpdatePerson(ctx context.Context, in iamdomain.PersonUpdate) (statelog.Result, error)
+	EditPerson(ctx context.Context, in iamdomain.PersonEdit) (statelog.Result, error)
 	SetStage(ctx context.Context, personID string, stage iam.Stage,
 		opID, reason string) (statelog.Result, error)
-	SetCredentials(ctx context.Context, in iamdomain.CredentialSet) (statelog.Result, error)
+	RevokeCredential(ctx context.Context, in iamdomain.CredentialRevocation) (
+		iamdomain.CredentialRevoked, error)
+	ResetSecondFactor(ctx context.Context, in iamdomain.SecondFactorReset) (statelog.Result, error)
+	IssuePasswordLink(ctx context.Context, in iamdomain.PasswordLinkIssue) (statelog.Result, error)
 	MintToken(ctx context.Context, in iamdomain.TokenMint) (iamdomain.TokenMinted, error)
 
 	// SetIdentity changes a person's login, their seat binding, or both,
@@ -215,6 +218,10 @@ type Opener interface {
 	// as the INVITATION's own because there is no person yet
 	// ([iamdomain.Sealer.SealInvitation]).
 	OpenInvitation(invitationID, sealed string) (string, error)
+
+	// Holds reports whether this node's keyring has the key a sealed value
+	// names ([iamdomain.Sealer.Holds]).
+	Holds(keyID string) bool
 }
 
 // Audit is where this surface's identity facts go: a credential minted or

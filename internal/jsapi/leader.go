@@ -340,7 +340,7 @@ func (l *Leader) Last(ctx context.Context, subject string) (Message, error) {
 }
 
 // EverySubject is ">" as the two filters that make it up. ASKED FOR ">" ITSELF, a
-// server answers what the stream's last sequence holds (nats-server v2.15.3,
+// server answers what the stream's last sequence holds (nats-server v2.15.4,
 // LoadLastMsg, FilteredState), and that sequence outlives its message: with it
 // removed the answer is "none", whatever the stream holds before it.
 var EverySubject = [...]string{"*", "*.>"}
@@ -484,7 +484,7 @@ func (l *Leader) confirmed(ctx context.Context, q server.JSApiMsgGetRequest,
 // and a caller's through the client or a consumer.
 //
 // THE SERVER ANSWERS "NO MESSAGE" FOR EVERY ERROR OF ITS STORE (nats-server
-// v2.15.3, jsMsgGetRequest), a file it can't open among them. Believed, that
+// v2.15.4, jsMsgGetRequest), a file it can't open among them. Believed, that
 // answer ends whatever the message stood for: the box of a run at work was killed
 // on it. Where held says there is one, read is ASKED ONCE MORE: the message may
 // have been written, or its file have opened, since. Still nothing where one is
@@ -511,7 +511,7 @@ func (l *Leader) Confirm(read, held func() (bool, error)) (bool, error) {
 // NO INDEX NAMES A SEQUENCE, so where the read finds nothing the leader is asked
 // what follows from seq on filter ([Leader.Next]): a later message, or none, says
 // that seq holds none, since a server looking BY SEQUENCE for the next one stops at a
-// file it cannot open or read (nats-server v2.15.3, LoadNextMsg). It does step over one
+// file it cannot open or read (nats-server v2.15.4, LoadNextMsg). It does step over one
 // damaged record in a file that reads, and over a file it lost: those read as none.
 func (l *Leader) At(ctx context.Context, filter string, seq uint64) (Message, error) {
 	ctx, cancel := l.within(ctx)
@@ -542,25 +542,18 @@ func (l *Leader) AtWhere(ctx context.Context, seq uint64, held func(context.Cont
 // from a consumer, placed on a random replica, and learns here which server
 // holds the leader's copy.
 //
-// AN ANSWER THAT NAMES NO LEADER IS REFUSED ([ErrLeaderless]): while a group
+// AN ANSWER THAT NAMES NO LEADER IS NEVER TAKEN ([ErrLeaderless]): while a group
 // has none every member answers info from its own copy (nats-server v2.15.2,
 // jsStreamInfoRequest). An unclustered server names itself.
 func (l *Leader) Leading(ctx context.Context) (name string, replicas int, err error) {
-	var resp server.JSApiStreamInfoResponse
-	if _, _, err = page(ctx, l.conn, l.info, server.JSApiStreamInfoRequest{}, jsprovision.ReadTerm,
-		l.timeout, &resp); err != nil {
+	info, _, _, err := l.answerTo(ctx, server.JSApiStreamInfoRequest{}, jsprovision.ReadTerm)
+	if err == nil && info.Cluster == nil {
+		err = LeaderlessInfo()
+	}
+	if err != nil {
 		return "", 0, fmt.Errorf("jsapi: read who leads %s: %w", l.stream, err)
 	}
-	switch {
-	case resp.Error != nil:
-		return "", 0, fmt.Errorf("jsapi: read who leads %s: %w", l.stream, resp.Error)
-	case resp.StreamInfo == nil:
-		return "", 0, fmt.Errorf("jsapi: the leader of %s answered a read of who leads it with "+
-			"neither a stream nor an error", l.stream)
-	case resp.Cluster == nil || resp.Cluster.Leader == "":
-		return "", 0, fmt.Errorf("jsapi: read who leads %s: %w", l.stream, LeaderlessInfo())
-	}
-	return resp.Cluster.Leader, max(resp.Config.Replicas, 1), nil
+	return info.Cluster.Leader, max(info.Config.Replicas, 1), nil
 }
 
 // get asks the leader for one message — asked again while nobody answers, see

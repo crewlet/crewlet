@@ -3,6 +3,7 @@ package sqlledger_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -100,10 +101,31 @@ func TestALedgerWithNoDatabaseSaysSo(t *testing.T) {
 			if _, err := tc.l.Purge(ctx, time.Now()); !errors.Is(err, sqlledger.ErrNoDB) {
 				t.Errorf("Purge = %v, want ErrNoDB", err)
 			}
-			if _, err := tc.l.MinuteClaimed(ctx, schedule.FireMinute{}); !errors.Is(err, sqlledger.ErrNoDB) {
-				t.Errorf("MinuteClaimed = %v, want ErrNoDB", err)
+			if _, err := tc.l.MinuteClaims(ctx, schedule.FireMinute{}); !errors.Is(err, sqlledger.ErrNoDB) {
+				t.Errorf("MinuteClaims = %v, want ErrNoDB", err)
 			}
 		})
+	}
+}
+
+// A CLAIM NAMES THE START THAT MADE IT, whose usage days the fire counts in.
+func TestAClaimNamesItsStart(t *testing.T) {
+	t.Parallel()
+	db := open(t)
+	for start := range 2 {
+		if err := db.TakeUsageStart(t.Context(), "node-a", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		minute := schedule.FireMinute{ScopeID: "qa", ScheduleName: "smoke", FireLabel: fmt.Sprint(start)}
+		if ok, err := sqlledger.New(db.SQL()).Claim(t.Context(), schedule.Run{
+			FireKey: schedule.FireKey{FireMinute: minute}, FiredAt: fleettime.New(nil, nil).Started()}); !ok || err != nil {
+			t.Fatalf("the claim answered %v, %v", ok, err)
+		}
+		var by int
+		if err := db.SQL().QueryRowContext(t.Context(), `SELECT usage_id FROM scheduled_runs WHERE fire_label = ?`,
+			minute.FireLabel).Scan(&by); err != nil || by != start+1 {
+			t.Errorf("the fire of start %d names start %d (%v)", start+1, by, err)
+		}
 	}
 }
 
@@ -129,7 +151,7 @@ func TestAClaimAgainstNoTableIsUnknownNotARefusal(t *testing.T) {
 		t.Fatalf("drop scheduled_runs: %v", err)
 	}
 
-	minute := schedule.FireMinute{ScopeID: "qa", ScheduleName: "smoke", FireLabel: "20260608T0900"}
+	minute := schedule.FireMinute{ScopeID: "qa", ScheduleName: "smoke", FireLabel: "20260608T0900Z"}
 	ledger := sqlledger.New(db.SQL())
 	ok, err := ledger.Claim(t.Context(), schedule.Run{FireKey: schedule.FireKey{FireMinute: minute},
 		FiredAt: fleettime.New(nil, nil).Started()})
@@ -141,12 +163,12 @@ func TestAClaimAgainstNoTableIsUnknownNotARefusal(t *testing.T) {
 	}
 	// The read's own wrong answer is the other false: "nobody holds this
 	// minute" has the catchup pass record a skip it cannot know is due.
-	held, err := ledger.MinuteClaimed(t.Context(), minute)
+	held, err := ledger.MinuteClaims(t.Context(), minute)
 	if err == nil {
-		t.Fatal("MinuteClaimed against a schemaless database succeeded, want an error")
+		t.Fatal("MinuteClaims against a schemaless database succeeded, want an error")
 	}
-	if held {
-		t.Fatal("MinuteClaimed reported a minute held that it could not have read")
+	if len(held) > 0 {
+		t.Fatal("MinuteClaims reported a minute held that it could not have read")
 	}
 }
 
@@ -175,7 +197,7 @@ func TestTheStatementsNameTheirColumns(t *testing.T) {
 
 	want := []string{
 		"fire_label", "fired_at", "outcome", "schedule_name", "scheduled_at",
-		"scope_id", "scope_type", "target_handle", "trace_id",
+		"scope_id", "scope_type", "target_handle", "trace_id", "usage_id",
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("scheduled_runs columns = %v, want %v — the ledger's statements name the "+

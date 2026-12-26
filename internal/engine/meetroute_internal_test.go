@@ -2,7 +2,7 @@ package engine
 
 import (
 	"cmp"
-	"context"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/meet"
-	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
@@ -179,23 +178,32 @@ func TestAMeetMessageFollowsTheDeliveryOrder(t *testing.T) {
 }
 
 // A MESSAGE IS ADDRESSED TO THE JOINED, AND SAYS WHO IT MISSED: an empty To is
-// everyone in the meet but its writer, the caller included; a seat out of it
-// is not sent to, and is named with why.
+// everyone in the meet but its writer, the caller included. A seat out of it is not
+// sent to, and is named with why; nor is one still to join, which is named apart,
+// since it is told as it joins, whether the message names it or everyone.
 //
-// Mutation: send to every participant whatever its state, and this goes red.
+// Mutations, each red: send to every participant whatever its state; or name a called
+// seat with those out of the meet.
 func TestAMeetMessageGoesToTheJoinedAndNamesWhoItMissed(t *testing.T) {
 	t.Parallel()
 	m := meet.Meet{Participants: []meet.Participant{{Seat: "lead", State: meet.StateJoined},
-		{Seat: "swe", State: meet.StateJoined}, {Seat: "qa", State: meet.StateLeft, Reason: meet.ReasonPaused}}}
-	to, absent := meetAddressees(m, "swe", nil)
-	if len(to) != 1 || to[0] != "lead" {
-		t.Errorf("swe's word to everyone went to %v, want the caller alone", to)
-	}
-	if len(absent) != 1 || absent[0] != (meetAbsent{Key: "qa", Reason: meet.ReasonPaused}) {
-		t.Errorf("it missed %+v, want qa, paused", absent)
-	}
-	if to, _ := meetAddressees(m, "", nil); len(to) != 2 {
-		t.Errorf("the engine's word went to %v, want both seats in it", to)
+		{Seat: "swe", State: meet.StateJoined}, {Seat: "ops", State: meet.StateCalled},
+		{Seat: "qa", State: meet.StateLeft, Reason: meet.ReasonPaused}}}
+	paused := []meetAbsent{{Key: "qa", Reason: meet.ReasonPaused}}
+	for _, tc := range []struct {
+		name, from string
+		to         []string
+		want       meetAddressed
+	}{
+		{"swe's word to everyone", "swe", nil,
+			meetAddressed{To: []string{"lead"}, Called: []string{"ops"}, Absent: paused}},
+		{"the engine's word", "", nil,
+			meetAddressed{To: []string{"lead", "swe"}, Called: []string{"ops"}, Absent: paused}},
+		{"swe's word to the seat still to join", "swe", []string{"ops"}, meetAddressed{Called: []string{"ops"}}},
+	} {
+		if got := meetAddressees(m, tc.from, tc.to); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s addressed %+v, want %+v", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -271,35 +279,6 @@ func TestRunInMeetMatchesEachParticipantToItsOwnRun(t *testing.T) {
 	} {
 		if got := runInMeet(tc.run, m, tc.key); got != tc.want {
 			t.Errorf("run %s is %s's in the meet: %v, want %v", tc.run.TurnID, tc.key, got, tc.want)
-		}
-	}
-}
-
-// A MEET'S DEFERRAL IS TOLD TO THE SEAT HOST: it quiesces the seat's consumer,
-// which only the next lease renew resumes, and only for a deferral it was told
-// of; one it settles stops nothing.
-//
-// Mutation: return the meet's deferral without telling the host, and this
-// goes red.
-func TestAMeetsDeferralIsToldToTheSeatHost(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		result queue.Result
-		told   int
-	}{{queue.Defer(queue.DeferExecutorHolds, "this node may not decide the seat's mail"), 1}, {queue.Ack(), 0}} {
-		var told []string
-		d := &Dispatcher{
-			NoteDeferred: func(handle string) { told = append(told, handle) },
-			Meet: func(context.Context, string, []*events.Event, inbox.Conditions, inbox.Screening) (
-				*sandbox.RoomClaim, queue.Result, bool) {
-				return nil, tc.result, true
-			},
-		}
-		got := d.Dispatch(t.Context(), "swe", []*events.Event{
-			events.New(types.MeetMessage{Seq: 1, From: "lead", Text: "x"}, events.TraceContext{})})
-		if got.Outcome != tc.result.Outcome || len(told) != tc.told {
-			t.Errorf("a meet's %v came back %v and told the host %d times, want %d", tc.result.Outcome,
-				got.Outcome, len(told), tc.told)
 		}
 	}
 }

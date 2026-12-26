@@ -83,7 +83,7 @@ func TestAnInvalidSubmissionGoesBackToTheModel(t *testing.T) {
 	if !res.Failed {
 		t.Fatal("an invalid outcome was accepted")
 	}
-	if !strings.Contains(res.Output, "delivered, no_action or blocked") {
+	if !strings.Contains(res.Output, "delivered, no_action, blocked or handed_over") {
 		t.Errorf("the failure does not say what is allowed: %s", res.Output)
 	}
 	if _, called := tool.Value(); called {
@@ -234,7 +234,7 @@ func TestNothingDeliveredYetSaysSoRatherThanListingNothing(t *testing.T) {
 	if !strings.Contains(err.Error(), "nothing has been delivered yet") {
 		t.Errorf("err = %v", err)
 	}
-	if !strings.Contains(err.Error(), "Call the tool that delivers") {
+	if !strings.Contains(err.Error(), "Reply with the tool for where the request came from") {
 		t.Errorf("the refusal does not say how to deliver: %v", err)
 	}
 }

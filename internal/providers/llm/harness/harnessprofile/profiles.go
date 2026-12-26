@@ -172,6 +172,9 @@ func (p Profile) Clone() Profile {
 		}
 	}
 	out.LimitMarkers = append([]LimitMarker(nil), p.LimitMarkers...)
+	if p.LimitLog != nil {
+		out.LimitLog = &LimitLog{Args: slices.Clone(p.LimitLog.Args), Refusal: p.LimitLog.Refusal}
+	}
 	out.AuthMarkers = append([]AuthMarker(nil), p.AuthMarkers...)
 	out.MarkerEvents = append([]string(nil), p.MarkerEvents...)
 	out.MarkerPath = append(Path(nil), p.MarkerPath...)
@@ -242,6 +245,8 @@ func (p Profile) Clone() Profile {
 		image.Args = slices.Clone(image.Args)
 		out.ImageInput = &image
 	}
+	out.HostTools = p.HostTools.clone()
+	out.HostSettings = p.HostSettings.clone()
 	if p.ToolsOff != nil {
 		args := make([][]string, len(p.ToolsOff.Args))
 		for i, run := range p.ToolsOff.Args {

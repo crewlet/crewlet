@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/schedule"
 	"github.com/crewlet/crewlet/internal/tracing"
 )
@@ -69,9 +70,9 @@ func TestFiresOfOneScheduleThatWaitedTogetherRunOnce(t *testing.T) {
 	var seen []*events.Event
 	d.Observe = func(_ context.Context, e *events.Event) { seen = append(seen, e) }
 
-	fourth := scheduledFire("health-check", "20261030T1300", clock)
-	fifth := scheduledFire("health-check", "20261030T1800", clock.Add(5*time.Hour))
-	sixth := scheduledFire("health-check", "20261031T0800", clock.Add(19*time.Hour))
+	fourth := scheduledFire("health-check", "20261030T1300Z", clock)
+	fifth := scheduledFire("health-check", "20261030T1800Z", clock.Add(5*time.Hour))
+	sixth := scheduledFire("health-check", "20261031T0800Z", clock.Add(19*time.Hour))
 
 	// Oldest first, as a held inbox hands them back.
 	if got := d.Dispatch(context.Background(), "sre",
@@ -161,8 +162,8 @@ func TestFiresOfTwoSchedulesAreNeverMerged(t *testing.T) {
 	t.Parallel()
 	r := &recorder{result: turn.Result{Decision: phase.Done}}
 	d := dispatcher(t, r)
-	check := scheduledFire("health-check", "20261030T1300", clock)
-	standup := scheduledFire("standup", "20261030T1300", clock.Add(time.Minute))
+	check := scheduledFire("health-check", "20261030T1300Z", clock)
+	standup := scheduledFire("standup", "20261030T1300Z", clock.Add(time.Minute))
 	if got := d.Dispatch(context.Background(), "sre",
 		[]*events.Event{check, standup}); got.Outcome != queue.OutcomeAck {
 		t.Fatalf("outcome = %v (%s)", got.Outcome, got.Reason)
@@ -194,7 +195,7 @@ func TestAFireIsNeverTakenAsTheAnswerToTheLastFire(t *testing.T) {
 	s := newBusySeat(t, func(*busySeat) sandbox.Resumer { return &orderedResumer{order: order} })
 	ctx := t.Context()
 	agent := fixtureSeat("swe").String()
-	last := fireOf(agent, "swe", "health-check", "20261030T1300", time.Now().UTC().Add(-time.Hour))
+	last := fireOf(agent, "swe", "health-check", "20261030T1300Z", time.Now().UTC().Add(-time.Hour))
 	key := notify.ConversationIdentityOfAll([]*events.Event{last})
 	if _, err := s.coordinator.Launch(ctx, s.manager, sandbox.LaunchRequest{
 		Turn: sandbox.TurnRef{TurnID: "f1", AgentID: agent, AgentHandle: "swe", Role: "SWE",
@@ -204,7 +205,8 @@ func TestAFireIsNeverTakenAsTheAnswerToTheLastFire(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	if _, err := s.store.MarkSuspended(ctx, "f1", sandbox.Suspension{State: []byte(`{"messages":[]}`)}); err != nil {
+	if _, err := s.store.MarkSuspended(ctx, "f1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, s.store, "f1"),
+		State: []byte(`{"messages":[]}`)}); err != nil {
 		t.Fatalf("MarkSuspended: %v", err)
 	}
 	parked := s.parks(t, "f1", "which dashboard is the real one?")
@@ -213,7 +215,7 @@ func TestAFireIsNeverTakenAsTheAnswerToTheLastFire(t *testing.T) {
 			"schedule's %q", parked.ConversationKey, awaits, key)
 	}
 
-	next := fireOf(agent, "swe", "health-check", "20261030T1800", time.Now().UTC())
+	next := fireOf(agent, "swe", "health-check", "20261030T1800Z", time.Now().UTC())
 	if err := s.q.Publish(ctx, fixtureInbox("swe"), next); err != nil {
 		t.Fatalf("Publish: %v", err)
 	}

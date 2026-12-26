@@ -1003,7 +1003,7 @@ func TestNoSharedMemoryScopeIsKeyed(t *testing.T) {
 // A SHARED SCOPE WHOSE SETUP CANNOT BE LISTED IS NEITHER EMPTIED, RESTORED NOR
 // TAKEN, AND IS NAMED: what of it is the setup's is not known, so a clear
 // would delete the setup's skills and a take would carry them as the seat's.
-// The launch's record says so (Setup nil), and a take on any node reads that
+// The launch's record holds no listing of it, and a take on any node reads that
 // record; the unshared memories carry as ever.
 //
 // Mutation: read an unknown listing as an empty one, and a case goes red.
@@ -1018,10 +1018,11 @@ func TestASharedScopeWhoseSetupIsUnknownIsLeftAlone(t *testing.T) {
 		{Path: "skills/stored/SKILL.md", Content: hermesSkill("stored")},
 	}}
 	req := sandbox.RunRequest{Memory: mem}
-	if _, err := r.clearMemory(ctx, box, paths, req, ""); err != nil {
+	cleared, err := r.clearMemory(ctx, box, paths, req, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.restoreMemory(ctx, box, paths, req, memoryCleared{}); err != nil {
+	if _, err := r.restoreMemory(ctx, box, paths, req, cleared); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(home, "skills/placed/SKILL.md")); err != nil {
@@ -1114,7 +1115,8 @@ func TestASetupListingTheBoxRewroteIsRefused(t *testing.T) {
 			take.Launch, err, launch)
 	}
 	next := sandbox.RunRequest{Memory: &sandbox.HarnessMemory{}, MemorySetup: sandbox.MemorySetup{From: launch}}
-	if setup, err = r.clearMemory(ctx, box, paths, next, ""); err != nil || setup.Files != nil {
+	setup, err = r.clearMemory(ctx, box, paths, next, "")
+	if _, unknown := setup.Unknown[hermesSkillsDir]; err != nil || !unknown || len(setup.Files) != 0 {
 		t.Errorf("a job continuing in the box carries %v (%v) from a record not the engine's: want unknown", setup, err)
 	}
 }

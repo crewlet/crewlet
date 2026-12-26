@@ -37,7 +37,8 @@ type Meet struct {
 	// Depth is the call's delegation depth, charged once at the call.
 	Depth int
 	// Participants is every seat in the meet, the caller first, then each
-	// called seat and each called run of the caller's seat.
+	// called seat and each called run of the caller's seat. NO TRANSITION MOVES
+	// ONE: the stored record names a participant by its place ([coord.MeetWord]).
 	Participants []Participant
 
 	// Seq numbers every message, the engine's included, so one order holds for
@@ -54,6 +55,8 @@ type Meet struct {
 	// engine carried cites the meet ([Meet.PostOutcome]).
 	OutcomePosted *Ref
 	Confirmations []Confirmation
+	// Unsent is every word of the engine's still owed to somebody, oldest first.
+	Unsent []Word
 
 	OpenedAt time.Time
 	// LastAt is the instant of its latest message, what the idle close reads.
@@ -96,11 +99,17 @@ type Participant struct {
 	TurnID   string
 	// ClaimedBy is the holder that claimed a called seat's slot.
 	ClaimedBy *Claim
-	// Since is the seq at its latest join; Spoke the seq of its last message,
-	// and Asked of the last message that asked it.
+	// Since is the seq at its latest join, which its start tells it
+	// ([types.MeetMessage.Since]); Spoke the seq of its last message, and Asked
+	// of the last message that asked it.
 	Since int
 	Spoke int
 	Asked int
+	// Unread is the seq of the last message said to it, which only a joined one is,
+	// until its run is known to have been handed all that was: as it joins, and as it
+	// waits or closes having read it ([Meet.Wait], [Meet.HoldClose]). UNTIL THEN THE
+	// RUN MAY HAVE BEEN HANDED IT, which its row says and not the record.
+	Unread int
 	// Waiting is its run's wait on the meet.
 	Waiting *Waiting
 	// At is the instant of its latest change.

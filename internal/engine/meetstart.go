@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -26,8 +25,12 @@ import (
 // runs, and the seat recorded joined, all before the delivery is acked. The
 // turn then runs under the coordinator's lifetime, never on the control
 // consumer, since its admission can wait for a node slot and its launch for a
-// box. The record tells a copy of the start apart: a seat no longer called
-// starts nothing.
+// box. The record tells a copy of the start apart: a seat no longer called starts
+// nothing, and one in the meet through its run is handed the first message again,
+// the same wake, so a start is given back until that message is on its way.
+//
+// WHAT WAS SAID WHILE IT WAS ON ITS WAY was sent to the joined alone, so the first
+// message says how far the meet had got as the seat joined ([types.MeetMessage.Since]).
 
 // takeMeetStart is the control topic's answer to start, a meet's start of
 // handle's seat.
@@ -48,8 +51,12 @@ func (e *Engine) takeMeetStart(ctx context.Context, rt *sandboxRuntime, handle s
 	case err != nil:
 		return nakFailure(ctx, err)
 	}
-	if p, ok := m.Participant(handle); !ok || !m.Open() || p.State != meet.StateCalled {
+	p, ok := m.Participant(handle)
+	if !ok || !m.Open() || p.State != meet.StateCalled {
 		rt.coordinator.ReleaseMeetClaim(start.ClaimID)
+		if ok && m.Open() && p.State == meet.StateJoined && p.How == meet.HowRun {
+			return e.startInRun(ctx, m, p, ev, start)
+		}
 		return queue.Ack()
 	}
 	runID := newRunID()
@@ -62,16 +69,17 @@ func (e *Engine) takeMeetStart(ctx context.Context, rt *sandboxRuntime, handle s
 		return queue.Ack()
 	case bound.run != nil:
 		var joined bool
-		if joined, err = e.joinMeetSeat(ctx, m.ID, handle, meet.HowRun, bound.run.LaunchID, bound.run.TurnID); err != nil {
+		p, joined, err = e.joinMeetSeat(ctx, m.ID, handle, meet.HowRun, bound.run.LaunchID, bound.run.TurnID)
+		if err != nil {
 			return nakFailure(ctx, err)
 		}
 		if joined {
-			e.startInRun(ctx, m, handle, ev, start, bound.run.TurnID)
+			return e.startInRun(ctx, m, p, ev, start)
 		}
 		return queue.Ack()
 	}
 	release := bound.release
-	joined, err := e.joinMeetSeat(ctx, m.ID, handle, meet.HowStarted, "", runID)
+	p, joined, err := e.joinMeetSeat(ctx, m.ID, handle, meet.HowStarted, "", runID)
 	switch {
 	case err != nil:
 		release()
@@ -80,7 +88,11 @@ func (e *Engine) takeMeetStart(ctx context.Context, rt *sandboxRuntime, handle s
 		release()
 		return queue.Ack()
 	}
-	evs := []*events.Event{ev}
+	// A COPY, since the delivery is the broker's, to hand over again as it came.
+	start.Message.Since = p.Since
+	told := *ev
+	told.Data = &start
+	evs := []*events.Event{&told}
 	if !rt.coordinator.Detach(func(life context.Context) {
 		defer release()
 		e.runMeetStart(life, handle, m, runID, evs)
@@ -91,18 +103,23 @@ func (e *Engine) takeMeetStart(ctx context.Context, rt *sandboxRuntime, handle s
 	return queue.Ack()
 }
 
-// startInRun hands the meet's first message to handle's run turnID, which the
-// start joined in place of a turn of its own: the run's row names the meet,
-// and the message reaches it as any later one does, one hop past the caller,
-// as the start was. A run in as many meets as it may be leaves it busy.
-func (e *Engine) startInRun(ctx context.Context, m meet.Meet, handle string, ev *events.Event,
-	start types.MeetStart, turnID string) {
+// startInRun hands the meet's first message to the run of p, the seat's place,
+// which the start joined in place of a turn of its own: the run's row names the
+// meet, and the message reaches it as any later one does, one hop past the caller,
+// as the start was. A run in as many meets as it may be leaves it busy. A message
+// the broker did not take GIVES THE START BACK, since the start holds its words and
+// no call of its writer's is open to be told. At the start's last delivery the
+// writer is told in the meet instead ([Engine.tellNotDelivered]).
+func (e *Engine) startInRun(ctx context.Context, m meet.Meet, p meet.Participant, ev *events.Event,
+	start types.MeetStart) queue.Result {
 
+	handle, turnID := p.Seat, p.TurnID
+	start.Message.Since = p.Since
 	_, err := e.runSteers.store.JoinMeet(ctx, turnID, m.ID)
 	switch {
 	case errors.Is(err, sandbox.ErrRunMeetsFull):
 		e.leaveMeet(ctx, m.ID, handle, meet.ReasonBusyOnWork)
-		return
+		return queue.Ack()
 	case err != nil:
 		log.WarnContext(ctx, "meet_run_unjoined", "meet", m.ID.String(), "seat", handle, "turn_id", turnID,
 			"error", err.Error())
@@ -111,10 +128,20 @@ func (e *Engine) startInRun(ctx context.Context, m meet.Meet, handle string, ev 
 	if n := len(ev.DelegationChain); n > 0 {
 		caller.Chain = slices.Clone(ev.DelegationChain[:n-1])
 	}
-	if err := e.deliverMeet(ctx, m, start.Message, caller, []string{handle}); err != nil {
-		log.WarnContext(ctx, "meet_first_message_undelivered", "meet", m.ID.String(), "seat", handle,
-			"error", err.Error())
+	_, err = e.deliverMeet(ctx, m, start.Message, caller, []string{handle})
+	if err == nil {
+		return queue.Ack()
 	}
+	err = fmt.Errorf("engine: hand meet %s's first message to %s's run %s: %w", m.ID, handle, turnID, err)
+	if left, stated := queue.DeliveriesLeftFor(ctx, ev.ID); !stated || left > 0 {
+		return nakFailure(ctx, err)
+	}
+	if untold := e.tellNotDelivered(ctx, &start.Message, handle, meetRunUnreached); untold != nil {
+		return nakFailure(ctx, errors.Join(err, untold))
+	}
+	log.WarnContext(ctx, "meet_first_message_undelivered", "meet", m.ID.String(), "seat", handle,
+		"error", err.Error(), "detail", "its start was at its last delivery, so its writer is told in the meet")
+	return queue.Ack()
 }
 
 // meetBound is what a start's claim came to: bound to its turn (release, which
@@ -155,48 +182,38 @@ func (e *Engine) bindMeetClaim(ctx context.Context, rt *sandboxRuntime, m meet.M
 	}
 }
 
-// joinMeetSeat records handle joined in meet id, how, by its launch and turn:
-// a turn its start runs, or its run on the work. False where the seat is no
-// longer called (a copy of the start, or a decline that won).
+// joinMeetSeat records handle joined in meet id, how, by its launch and turn (a
+// turn its start runs, or its run on the work), and answers its place there. False
+// where the seat is no longer called (a copy of the start, or a decline that won).
 func (e *Engine) joinMeetSeat(ctx context.Context, id uuid.UUID, handle string, how meet.How,
-	launchID, turnID string) (bool, error) {
+	launchID, turnID string) (meet.Participant, bool, error) {
 	var row types.MeetJoined
-	_, err := e.meets.Update(ctx, id, func(m meet.Meet) (meet.Meet, error) {
+	at := e.runSteers.now().UTC()
+	m, err := e.changeMeet(ctx, id, func(m meet.Meet) (meet.Meet, error) {
 		p, ok := m.Participant(handle)
 		if !ok || !m.Open() || p.State != meet.StateCalled {
 			return m, meet.ErrNoChange
 		}
 		var err error
-		m, row, err = m.Join(handle, how, launchID, turnID, time.Now().UTC())
+		m, row, err = m.Join(handle, how, launchID, turnID, at)
 		return m, err
-	})
+	}, changedAt(handle, meet.StateJoined, at))
+	p, _ := m.Participant(handle)
 	switch {
 	case errors.Is(err, meet.ErrNoChange):
-		return false, nil
+		return p, false, nil
 	case err != nil:
-		return false, fmt.Errorf("engine: %s could not be recorded joined in meet %s: %w", handle, id, err)
+		return p, false, fmt.Errorf("engine: %s could not be recorded joined in meet %s: %w", handle, id, err)
 	}
 	e.publishMeetRow(ctx, meetWriter{Seat: handle}, &row)
-	return true, nil
+	return p, true, nil
 }
 
 // leaveMeetSeat records handle gone from meet id for why: a started seat whose
 // turn could not be admitted. A record that cannot be written is said here.
 func (e *Engine) leaveMeetSeat(ctx context.Context, id uuid.UUID, handle string, why meet.Reason) {
-	var row types.MeetLeft
-	m, err := e.meets.Update(ctx, id, func(m meet.Meet) (meet.Meet, error) {
-		var err error
-		m, row, err = m.Leave(handle, why, time.Now().UTC())
-		return m, err
-	})
-	switch {
-	case errors.Is(err, meet.ErrNoChange):
-	case err != nil:
-		log.WarnContext(ctx, "meet_leave_unrecorded", "meet", id.String(), "seat", handle,
-			"reason", string(why), "error", err.Error())
-	default:
-		e.publishMeetRow(ctx, meetWriter{Seat: handle}, &row)
-		e.tellMeet(ctx, m, meetLeftWord(handle, why))
+	if !e.leaveMeet(ctx, id, handle, why) {
+		log.WarnContext(ctx, "meet_leave_unrecorded", "meet", id.String(), "seat", handle, "reason", string(why))
 	}
 }
 

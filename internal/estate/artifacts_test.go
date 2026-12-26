@@ -447,7 +447,7 @@ func TestAKeyedWriteNoDataNodeOfItsBuildServesRunsNowhere(t *testing.T) {
 	f := newFleet(t)
 	v := &vault{}
 	older := &fakeNode{name: "data-d", units: chartOf("data-d"), undeclared: []string{"args.Input.Asked"}}
-	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: older}, ServerOptions{
+	stop, err := Serve(t.Context(), silencer{t: t, q: f.start(t), node: older}, ServerOptions{
 		Held:        signedasktest.Uncounted,
 		Incarnation: bootOf("data-d"), Local: v, Envelopes: fleetEnvelopes,
 	})
@@ -500,7 +500,7 @@ func TestALandedReadNoDataNodeServesIsUnserved(t *testing.T) {
 		}
 		return r
 	}}
-	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: older}, ServerOptions{
+	stop, err := Serve(t.Context(), silencer{t: t, q: f.start(t), node: older}, ServerOptions{
 		Held:        signedasktest.Uncounted,
 		Incarnation: bootOf("data-d"), Local: &vault{}, Envelopes: fleetEnvelopes,
 	})
@@ -809,10 +809,10 @@ func TestEveryArtifactsOperationCrossesWhole(t *testing.T) {
 func TestAnArtifactsWriteIsRepeatableExactlyWhenKeyed(t *testing.T) {
 	t.Parallel()
 	keyed := artifactsdomain.Call{OpKey: statelog.NewOpID(time.Now(), "")}
-	if !opArtifactPublish.repeatable(artifactPublishArgs{Call: keyed}) {
+	if !opArtifactPublish.spec.repeatable(artifactPublishArgs{Call: keyed}) {
 		t.Error("a keyed publish is not repeatable")
 	}
-	if opArtifactPublish.repeatable(artifactPublishArgs{}) {
+	if opArtifactPublish.spec.repeatable(artifactPublishArgs{}) {
 		t.Error("an unkeyed publish is repeatable, so an unanswered one would publish twice")
 	}
 	if opArtifactReadElevated.spec.class != opIdempotentWrite {

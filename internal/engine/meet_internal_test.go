@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/config"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -246,7 +247,7 @@ func TestLeavingSaysTheReasonAsTheSeatsOwnMessage(t *testing.T) {
 	r := newMeetRig(t)
 	m := r.meetWithSwe(t)
 	lead, job := r.deskTurn(t, "lead-turn")
-	if err := newMeetDesk(r.e).Leave(t.Context(), lead, job, m.ID, "the release moved"); err != nil {
+	if _, err := newMeetDesk(r.e).Leave(t.Context(), lead, job, m.ID, "the release moved"); err != nil {
 		t.Fatalf("Leave: %v", err)
 	}
 	got := r.meetOf(t, m.ID)
@@ -410,7 +411,8 @@ func TestASeatsCloseIsToldToEveryoneElseAsTheClosersRow(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(ctx)) })
-	e := &Engine{id: "n1", backends: &Backends{Queue: q}}
+	meets := meet.NewStore(coordmem.NewFleet())
+	e := &Engine{id: "n1", backends: &Backends{Queue: q}, meets: meets, runSteers: &runSteers{now: time.Now}}
 	e.epoch.current.Store(&Company{Org: audienceChart(t)})
 	now := time.Now().UTC()
 	m, _, err := meet.Open(uuid.New(), meet.Call{Caller: meet.Caller{Seat: "cto", TurnID: "cto-turn"},
@@ -424,12 +426,15 @@ func TestASeatsCloseIsToldToEveryoneElseAsTheClosersRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the meet: %v", err)
 	}
-	final, closed, err := closeWithWord(m, "swe", meet.CloseOutcome, now)
-	if err != nil {
-		t.Fatalf("closeWithWord: %v", err)
+	final, err := m.CloseSaid("swe", meet.CloseOutcome, now)
+	if err == nil {
+		err = meets.Create(ctx, final)
 	}
-	if err := e.sayClosed(ctx, meetWriter{Seat: "swe", TurnID: "swe-turn"}, final, closed); err != nil {
-		t.Fatalf("sayClosed: %v", err)
+	if err != nil {
+		t.Fatalf("the close: %v", err)
+	}
+	if err := e.sendOwed(ctx, final, wordSaid{at: now, by: meetWriter{Seat: "swe", TurnID: "swe-turn"}}); err != nil {
+		t.Fatalf("sendOwed: %v", err)
 	}
 	wake := func(seat string) uuid.UUID {
 		return uuid.NewSHA1(meetWakeNamespace, []byte(m.ID.String()+"/"+strconv.Itoa(final.Seq)+"/"+seat))

@@ -37,8 +37,9 @@
 // A consumer's CREATION is held the same way ([ConsumerCreate]): the broker
 // answers it only once it has found where the consumer begins, which for a
 // listing of every subject's newest message means reading the stream's blocks.
-// And so are a consumer's PULLS ([ConsumerNext]), which a cluster drops for a
-// consumer just made as it drops a leader read.
+// And so are a consumer's REMOVAL ([ConsumerDelete]) and its PULLS
+// ([ConsumerNext]), which a cluster drops for a consumer just made as it drops
+// a leader read.
 //
 // It intercepts the ACCOUNT's own API (`$JS.API.>`) of a server with no
 // JetStream domain. A domain's API reaches JetStream through mappings of its
@@ -54,6 +55,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
@@ -92,6 +94,13 @@ func ConsumerCreate(stream string) string {
 	return fmt.Sprintf(server.JSApiConsumerCreateT, stream) + "." + fullWildcard
 }
 
+// ConsumerDelete is the account API subjects a consumer of stream is removed
+// on, whatever its name: a proposal only the metadata leader takes, which one
+// that is leaving drops.
+func ConsumerDelete(stream string) string {
+	return fmt.Sprintf(server.JSApiConsumerDeleteT, stream, fullWildcard)
+}
+
 // ConsumerNext is the account API subjects every consumer of stream is pulled
 // on, whatever its name: the request for its next messages, answered by the
 // consumer's own server with deliveries to the request's reply subject.
@@ -100,7 +109,7 @@ func ConsumerNext(stream string) string {
 }
 
 // fullWildcard is the last token of a subject that stands for every subject
-// with the tokens before it ([ConsumerCreate], [ConsumerNext]).
+// with the tokens before it ([ConsumerCreate], [ConsumerDelete], [ConsumerNext]).
 const fullWildcard = ">"
 
 // heldSeq makes every interception's subject its own, so two in one process
@@ -141,6 +150,10 @@ func (r *Read) Answer() error {
 		Header: r.msg.Header, Data: r.msg.Data})
 }
 
+// Subject is what the read was asked on, which for a consumer's create or
+// removal names the consumer.
+func (r *Read) Subject() string { return r.asked }
+
 // Request is what the read asked for, as the reader encoded it.
 func (r *Read) Request() []byte { return r.msg.Data }
 
@@ -152,14 +165,17 @@ func (r *Read) Pass() error {
 		Header: r.msg.Header, Data: r.msg.Data})
 }
 
+// OwnClock is the time by [Read.OwnCopy]'s member, which no leader's clock says.
+var OwnClock = time.Unix(0, 0).UTC()
+
 // OwnCopy answers a [StreamInfo] read as a member does from its own copy while
-// its stream's group has no leader: an info that names none, of a copy that
-// holds nothing yet.
+// its stream's group has no leader: an info that names none, by that member's
+// clock ([OwnClock]), of a copy that holds nothing yet.
 func (r *Read) OwnCopy() error {
 	body, err := json.Marshal(server.JSApiStreamInfoResponse{
 		ApiResponse: server.ApiResponse{Type: server.JSApiStreamInfoResponseType},
 		StreamInfo: &server.StreamInfo{Config: server.StreamConfig{Storage: server.FileStorage},
-			Cluster: &server.ClusterInfo{Name: "jsapitest"}},
+			Cluster: &server.ClusterInfo{Name: "jsapitest"}, TimeStamp: OwnClock},
 	})
 	if err != nil {
 		return fmt.Errorf("jsapitest: encode a member's own copy: %w", err)
@@ -351,5 +367,29 @@ func DropFirst(t testing.TB, srv *server.Server, subject string, n int, signIn .
 		}
 		h.Release()
 	}()
+	return h
+}
+
+// OwnCopyFirst has a member answer the next read asked on subject, a
+// [StreamInfo], from its own copy ([Read.OwnCopy]), and lets every read after it
+// through to the stream's leader, as an election that is over by then does.
+// signIn is [Hold]'s.
+func OwnCopyFirst(t testing.TB, srv *server.Server, subject string, signIn ...nats.Option) *Held {
+	t.Helper()
+	// WAITED FOR ONCE THE INTERCEPTION HAS ENDED, whose own cleanup, set after this
+	// one, runs before it.
+	var answering sync.WaitGroup
+	t.Cleanup(answering.Wait)
+	h := Hold(t, srv, subject, signIn...)
+	answering.Go(func() {
+		r, err := h.Next(h.done)
+		if err != nil {
+			return
+		}
+		h.Release()
+		if err := r.OwnCopy(); err != nil {
+			t.Errorf("jsapitest: answer a read on %s from a member's own copy: %v", subject, err)
+		}
+	})
 	return h
 }

@@ -168,8 +168,8 @@ func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.Store
 	}
 	if !final {
 		report.Next = "Every referenced object the store can give back is in the bucket. " +
-			"To move the fleet, restart every node with `crewlet run -mode maintenance` " +
-			"and run this again with -final."
+			"To move the fleet, restart every node with `crewlet fleet restart <node> " +
+			"-mode maintenance` and run this again with -final."
 		log.InfoContext(ctx, "objects_migration_copied", "to", report.To,
 			"copied", report.Pass.Copied, "present", report.Pass.Present,
 			"unreadable", report.Pass.Unreadable, "derived_copied", report.Pass.Derived.Copied,
@@ -189,7 +189,7 @@ func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.Store
 	}
 	report.Moved = true
 	report.Next = "The fleet's files are in " + report.To + ". Give every node the target " +
-		"file's store.objects block and restart it with `crewlet run` (no -mode); a node still " +
+		"file's store.objects block and restart it with no -mode; a node still " +
 		"naming the old store refuses to start. The old store is left whole for you to delete " +
 		"once the fleet runs on the bucket."
 	log.InfoContext(ctx, "objects_migrated", "from", report.From, "to", report.To,
@@ -363,8 +363,8 @@ func (e *Engine) migrationReferences() (collect.References, error) {
 func (e *Engine) fenced(ctx context.Context) error {
 	if mode := e.Mode(); mode != statelog.ModeMaintenance {
 		return migrationRefused("the final pass runs only where nothing publishes, and this node runs "+
-			"in %s mode: restart every node with `crewlet run -mode maintenance` first "+
-			"(seal mode cannot seal the bucket, which is a stream configuration change)", mode)
+			"in %s mode: restart every node with `crewlet fleet restart <node> -mode "+
+			"maintenance` first (seal mode cannot seal the bucket, which is a stream configuration change)", mode)
 	}
 	if err := e.stillStoring(ctx); err != nil {
 		return err
@@ -376,14 +376,14 @@ func (e *Engine) fenced(ctx context.Context) error {
 	}
 	// WHAT THIS BUILD CANNOT SEE ([Engine.unseen]): the pass copies only what
 	// this build's declarations name, and the operator deletes the old store,
-	// so a newer build's objects would go with it.
+	// so another build's objects would go with it.
 	why, err := e.unseen(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: read what this node cannot see that may name an object: %w", err)
 	}
 	if why != "" {
 		return migrationRefused("the final pass would leave objects behind in the store it is "+
-			"leaving: %s. Run the migration from a build that knows every log the fleet runs", why)
+			"leaving: %s. Run it again once that is settled", why)
 	}
 	return nil
 }

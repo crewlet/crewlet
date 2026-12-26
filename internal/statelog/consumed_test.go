@@ -92,6 +92,35 @@ func TestASnapshotIsAdoptedOnlyWhereItHoldsThisNodesNewestRecord(t *testing.T) {
 	}
 }
 
+// NOR ONE THAT STOPS BEFORE A RECORD THE LOG LOST SINCE THESE ROWS APPLIED IT: they may be
+// its last copy. The join says which log, and which donor's artefact stopped short, whose
+// next may not.
+//
+// Mutations: refuse nothing for it; or refuse it as below a floor.
+func TestAJoinerTakesNoCopyThatStopsBeforeARecordTheLogLost(t *testing.T) {
+	t.Parallel()
+	h := newJoinHarness(t)
+	h.lost = map[string]uint64{"probe": 1 << 40}
+	_, err := h.adopter(t).Join(t.Context())
+	var none *statelog.NoOffer
+	if !errors.As(err, &none) {
+		t.Fatalf("Join = %v, want no offer", err)
+	}
+	if !slices.Equal(none.NotHeld, []string{"probe"}) || !slices.Equal(none.Short, []string{"donor"}) ||
+		len(none.Unready) != 0 || none.Unfit {
+		t.Errorf("no offer: %+v, want the probe's record not held and the donor short", none)
+	}
+	if h.holdAsks.Load() != 0 || h.closes.Load() != 0 {
+		t.Error("a transfer began for a snapshot that would lose a record")
+	}
+
+	covered := newJoinHarness(t)
+	covered.lost = map[string]uint64{"probe": 4_000}
+	if _, err := covered.adopter(t).Join(t.Context()); err != nil {
+		t.Errorf("Join = %v, want a copy past the lost record adopted", err)
+	}
+}
+
 // EVERY RECORD CONSUMED IS NAMED, WHATEVER IT DID, in the transaction that consumed it:
 // one a gate dropped or this build can't read is still one a peer may lack. A read barrier
 // writes nothing and is none, or a quiet log's tail would keep a node waiting for good.
@@ -141,8 +170,10 @@ func TestAReanchorGivesUpTheRowsItsOperatorAccepted(t *testing.T) {
 	}
 	in := reanchorInputs()
 	in.KeyedTo, in.FirstSeq, in.LastSeq, in.Position = in.StreamCreatedAt, 1, 90, 100
-	in.Highest, in.HighestPeer = 130, "node-c"
-	in.Ahead = []statelog.GivenUp{peer("node-b", 110), peer("node-c", 130), peer("node-d", 95)}
+	in.Highest = 130
+	in.Ahead = []statelog.AheadPeer{{GivenUp: peer("node-b", 110)}, {GivenUp: peer("node-c", 130)},
+		{GivenUp: peer("node-d", 95), Held: statelog.HeldThere}}
+	wants := []statelog.GivenUp{peer("node-b", 110), peer("node-c", 130)}
 
 	_, err := statelog.PermitReanchor(in, confirmed())
 	if want := "node-b reached 110 and node-c reached 130"; err == nil || !strings.Contains(err.Error(), want) {
@@ -155,8 +186,8 @@ func TestAReanchorGivesUpTheRowsItsOperatorAccepted(t *testing.T) {
 		guard    statelog.ReanchorGuard
 		wants    []statelog.GivenUp
 	}{
-		"forced":               {guard: forced, wants: in.Ahead[:2]},
-		"forced and discarded": {discards: true, guard: forced, wants: in.Ahead[:2]},
+		"forced":               {guard: forced, wants: wants},
+		"forced and discarded": {discards: true, guard: forced, wants: wants},
 	} {
 		facts, guard := in, tc.guard
 		if tc.discards {
@@ -167,7 +198,7 @@ func TestAReanchorGivesUpTheRowsItsOperatorAccepted(t *testing.T) {
 			t.Errorf("%s: gives up %+v (%v), want %+v", name, plan.GivenUp, err, tc.wants)
 		}
 	}
-	in.Ahead, in.Highest, in.HighestPeer = nil, 0, ""
+	in.Ahead, in.Highest = nil, 0
 	if plan, err := statelog.PermitReanchor(in, confirmed()); err != nil || len(plan.GivenUp) != 0 {
 		t.Errorf("a reanchor nobody had to accept anything for gives up %+v (%v)", plan.GivenUp, err)
 	}

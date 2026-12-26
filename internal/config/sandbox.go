@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/api/validate/content"
 
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/envref"
@@ -119,14 +119,15 @@ type SandboxProvider struct {
 
 	// HostGraceSeconds is how long the node that launched a run's box may be
 	// absent from the fleet, or its store silent, before the run is recorded
-	// lost or its parked box released; and the stamp cutoff of the orphan
-	// reaper on a node's box root. NOT a run limit: an executor is never
-	// stopped on a timer. The manager's, whichever cell a box is in.
+	// lost or its parked box released, once another node holds its agent's
+	// seat; and the stamp cutoff of the orphan reaper on a node's box root.
+	// NOT a run limit: an executor is never stopped on a timer. The
+	// manager's, whichever cell a box is in.
 	//
 	// 900s by default: a restart or rolling deploy of a node comes back well
 	// inside it and keeps its runs, and it is the longest a seat's round waits
 	// on a node that left for good.
-	HostGraceSeconds float64 `yaml:"host_grace_seconds,omitempty" json:"host_grace_seconds,omitempty" js:"min=0" desc:"How long a node that launched boxes may be absent or silent before its runs are recorded lost or released; also the orphan reaper's cutoff on its box root. Not a run cap. Unset = 900s."`
+	HostGraceSeconds float64 `yaml:"host_grace_seconds,omitempty" json:"host_grace_seconds,omitempty" js:"min=0" desc:"How long a node that launched boxes may be absent or silent before its runs, once another node holds their agents, are recorded lost or released; also the orphan reaper's cutoff on its box root. Not a run cap. Unset = 900s."`
 
 	// DefaultPauseTTLSeconds is how long a sandbox blocked on a human's answer
 	// stays paused before it is reaped and the work re-seeds from the pushed
@@ -585,20 +586,20 @@ type KubernetesToleration struct {
 
 func (k *KubernetesSandbox) validate(path Path) error {
 	var p problems
-	if err := kubeName("a namespace (a DNS label)", validation.IsDNS1123Label, k.Namespace); err != nil {
+	if err := kubeName("a namespace (a DNS label)", content.IsDNS1123Label, k.Namespace); err != nil {
 		p.add(at(path, "namespace"), ErrShape, "%v", err)
 	}
 	if err := imageByDigest(k.Image); err != nil {
 		p.add(at(path, "image"), ErrShape, "%v", err)
 	}
-	if err := kubeName("a RuntimeClass", validation.IsDNS1123Subdomain, k.RuntimeClass); err != nil {
+	if err := kubeName("a RuntimeClass", content.IsDNS1123Subdomain, k.RuntimeClass); err != nil {
 		p.add(at(path, "runtime_class"), ErrShape,
 			"%v. Every box runs code the company's people and agents supply, so it names a sandboxed runtime", err)
 	}
 	for _, key := range slices.Sorted(maps.Keys(k.NodeSelector)) {
-		if err := kubeName("a label key", validation.IsQualifiedName, key); err != nil {
+		if err := kubeName("a label key", content.IsLabelKey, key); err != nil {
 			p.add(entry(at(path, "node_selector"), key), ErrShape, "%v", err)
-		} else if err := kubeName("a label value", validation.IsValidLabelValue, k.NodeSelector[key]); err != nil {
+		} else if err := kubeName("a label value", content.IsLabelValue, k.NodeSelector[key]); err != nil {
 			p.add(entry(at(path, "node_selector"), key), ErrShape, "%v", err)
 		}
 	}
@@ -617,7 +618,7 @@ func (k *KubernetesSandbox) validate(path Path) error {
 				"within minutes)", k.MaxRunSeconds, MinBoxRunSeconds)
 	}
 	if k.StorageClass != "" {
-		if err := kubeName("a StorageClass", validation.IsDNS1123Subdomain, k.StorageClass); err != nil {
+		if err := kubeName("a StorageClass", content.IsDNS1123Subdomain, k.StorageClass); err != nil {
 			p.add(at(path, "storage_class"), ErrShape, "%v", err)
 		}
 	}
@@ -660,11 +661,11 @@ func (t KubernetesToleration) validate(path Path) error {
 		p.add(at(path, "operator"), ErrUnknownValue, "%q (want Equal or Exists)", t.Operator)
 	}
 	if t.Key != "" {
-		if err := kubeName("a label key", validation.IsQualifiedName, t.Key); err != nil {
+		if err := kubeName("a label key", content.IsLabelKey, t.Key); err != nil {
 			p.add(at(path, "key"), ErrShape, "%v", err)
 		}
 	}
-	if err := kubeName("a label value", validation.IsValidLabelValue, t.Value); err != nil {
+	if err := kubeName("a label value", content.IsLabelValue, t.Value); err != nil {
 		p.add(at(path, "value"), ErrShape, "%v", err)
 	}
 	switch t.Effect {
@@ -760,7 +761,7 @@ type LocalSandbox struct {
 	// [LocalSandbox.KeptBoxesBudget]: unset is [DefaultKeptBoxesMaxBytes], 0 a
 	// budget no box fits, so the node keeps none. The node evicts the longest
 	// idle kept box past it, never a parked one.
-	KeptBoxesMaxBytes *int64 `yaml:"kept_boxes_max_bytes,omitempty" json:"kept_boxes_max_bytes,omitempty" js:"min=0;max=17592186044416" desc:"Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold on state_dir's disk together with the boxes of its runs parked on a question. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle kept box past it, or while the disk has under 5 GiB free; a parked box is never evicted."`
+	KeptBoxesMaxBytes *int64 `yaml:"kept_boxes_max_bytes,omitempty" json:"kept_boxes_max_bytes,omitempty" js:"min=0;max=17592186044416" desc:"Most bytes the boxes each node keeps after their turn, for their conversation's next turn, may hold on state_dir's disk together with the boxes of its runs parked on a question. Unset = 32 GiB, about eight boxes of a cold Go build (4.08 GB) or 38 of a checkout and Claude Code (0.83 GB); 0 keeps no box; otherwise 5 GiB (one Go box) to 16 TiB. The node evicts the longest idle kept box past it, or while the disk has under 5 GiB free; a parked box is never evicted. Where sealing an evicted box meets an outage (the coordination store, the executor log or the object store does not answer), a value set here is still never passed: the longest idle box is tried again for two minutes after its seal first fails, or for one upload of six minutes, then deleted with its uncommitted work. Unset, boxes are kept past 32 GiB instead, until the disk has under 5 GiB free; so writing the default down is not the same as leaving it unset."`
 }
 
 // DefaultKeptBoxesMaxBytes is a node's kept-box budget where
@@ -786,6 +787,17 @@ func (l *LocalSandbox) KeptBoxesBudget() int64 {
 		return DefaultKeptBoxesMaxBytes
 	}
 	return *l.KeptBoxesMaxBytes
+}
+
+// KeptBoxesOutageBudget is what the kept boxes may hold while their seals meet an outage:
+// the budget somebody set, a promise an outage does not break, since what set it (another
+// tenant of the disk, a volume's own size limit) is nothing the engine sees; nil where none
+// is set, for no bound but the disk's.
+func (l *LocalSandbox) KeptBoxesOutageBudget() *int64 {
+	if l == nil {
+		return nil
+	}
+	return l.KeptBoxesMaxBytes
 }
 
 // containerOnly are the fields no direct box reads, named as an operator
@@ -1075,20 +1087,52 @@ func (c *Company) validateReservedSandboxEnv() error {
 			}
 		}
 	}
+	c.eachBoxEnv(check)
+	check(field("code.checks.env"), c.Code.Checks.Env)
+	return p.err()
+}
+
+// eachBoxEnv visits every env an operator writes for a seat's box alone.
+func (c *Company) eachBoxEnv(visit func(path Path, env map[string]string)) {
 	steps := func(path Path, list []SandboxSetupStep) {
 		for i := range list {
-			check(at(idx(path, i), "env"), list[i].Env)
+			visit(at(idx(path, i), "env"), list[i].Env)
 		}
 	}
 	if c.Providers.Sandbox != nil {
 		steps(field("providers.sandbox.setup"), c.Providers.Sandbox.Setup)
 	}
-	check(field("code.checks.env"), c.Code.Checks.Env)
 	for role, path := range c.EachRole() {
 		if gate := role.Sandbox; gate != nil {
-			check(at(path, "sandbox.env"), gate.Env)
+			visit(at(path, "sandbox.env"), gate.Env)
 			steps(at(path, "sandbox.setup"), gate.Setup)
 		}
+	}
+}
+
+// validateBoxEnvNames refuses a name that not every box's shell hands on
+// ([envref.Exported]) in every env a box's is assembled from, an entry's own
+// (`providers.llm.<key>.env`) among them.
+//
+// AN ADMISSION RULE: a stored company that carries one is applied and warned
+// about, and only a run that would be handed it is refused, at its launch.
+func (c *Company) validateBoxEnvNames() error {
+	var p problems
+	check := func(path Path, env map[string]string) {
+		for _, name := range slices.Sorted(maps.Keys(env)) {
+			if why := envref.Exported(name); why != "" {
+				p.add(entry(path, name), ErrShape, "%q %s. Rename it, or write what reads it a file "+
+					"with a setup step's `files` (npm's settings go in an .npmrc)", name, why)
+			}
+		}
+	}
+	c.eachBoxEnv(check)
+	// ONE MISTAKE, ONE LINE: a name of no shape at all is [CodeChecks.validate]'s.
+	checks := maps.Clone(c.Code.Checks.Env)
+	maps.DeleteFunc(checks, func(name, _ string) bool { return !ValidCodeCheckEnvName(name) })
+	check(field("code.checks.env"), checks)
+	for _, key := range sortedKeys(c.Providers.LLM) {
+		check(at(entryPath(key), "env"), c.Providers.LLM[key].Env)
 	}
 	return p.err()
 }

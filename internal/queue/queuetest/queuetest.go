@@ -59,8 +59,8 @@
 //     redelivery backoff while the newer event is dispatched without it. Two
 //     cases met the requirement only because the JetStream harness cut that
 //     backoff to half their window, and a loaded runner lost the race. They
-//     hand back by deferral now, which no backend spaces — see
-//     handBackLinger.
+//     hand back by deferral now, which no backend spaces and every backend
+//     returns ahead of what waited.
 //   - It required a stopped queue to restart. The contract does not say, and two
 //     backends answered differently. Now Restartable.
 //   - It required a publish to `crewlet.events` — a subject the grammar cannot
@@ -340,10 +340,10 @@ type Capabilities struct {
 	LingerClock func(t *testing.T, clock *Clock) queue.EventQueue
 
 	// Parked returns once q's consumer of (topic, group) has taken in the
-	// verbs sent to q before the call: its gate is shut and it holds nothing
-	// it took before, so it hands a handler nothing until a verb opens the
-	// gate. It fails, naming what it still waited for, when ctx ends first,
-	// and at once on a pair nothing of q's is attached to.
+	// verbs sent to q before the call: its gate is shut and it runs nothing,
+	// so it hands a handler nothing until a verb opens the gate. It fails,
+	// naming what it still waited for, when ctx ends first, and at once on a
+	// pair nothing of q's is attached to.
 	//
 	// A case ends a window or publishes under a hold behind it
 	// ([Capabilities.LingerClock], [suite.holdTakenIn]), else a fetch open
@@ -517,6 +517,7 @@ func RunWith(t *testing.T, newQueue Factory, caps Capabilities) {
 	// again. See runWithdrawal.
 	group("Withdrawal", s.runWithdrawal)
 	group("Batch", s.runBatch)
+	group("FailedBatch", s.runFailedBatches)
 	group("Lane", s.runLane)
 	// A delivery kept unacknowledged under a key until a Readmit. See
 	// runAside.
@@ -601,6 +602,9 @@ func (s *suite) start(ctx context.Context, t *testing.T, opts ...queue.Option) q
 // the queues the case t started, which staysAt settles before it reads.
 func (s *suite) startQueue(ctx context.Context, t *testing.T, q queue.EventQueue) queue.EventQueue {
 	t.Helper()
+	// BEFORE ANYTHING THE BACKEND STARTS, so a wait that fails can say where
+	// this case's goroutines stand ([standing]).
+	labelCase(ctx, t)
 	if err := q.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -817,27 +821,14 @@ const (
 	// waiting for it, short enough that waiting out several stays quick.
 	//
 	// NO CASE PUBLISHES INTO A LIVE WINDOW. Arrival-joining cases end it on a
-	// clock they move (clockedWindow); the seven on this one hold their mail
-	// before the drain starts (queueBacklog, or holdForOneBatch), so it bounds
-	// only how long a drain collects what the broker already holds. The value
+	// clock they move (clockedWindow); the cases on this one hold their mail
+	// before the drain starts (queueBacklog, holdForOneBatch, or a deferral), so
+	// it bounds only how long a drain collects what the broker holds. The value
 	// rests on a narrow base (ten clean JetStream repeats of the Batch group;
 	// the twin informs least): a case needing more publishes per window should
 	// say so. The suite never asks above queue.MaxLingerSeconds, which backends
 	// size their dispatch budget to and rightly refuse rather than clamp.
 	lingerFor = 50 * time.Millisecond
-
-	// handBackLinger is the window a case opens when the drain it waits for
-	// has to carry a HANDED-BACK message beside fresh ones
-	// (a_redelivered_event_rejoins_its_conversation_in_timestamp_order and
-	// a_partition_at_mixed_counts_tells_each_message_its_own_headroom).
-	//
-	// IT BOUNDS A BROKER TAKING A RETURN IT HAS ALREADY BEEN SENT. Both cases
-	// hand back by DEFERRAL and fetch again once it is applied. On JetStream a
-	// broker goroutine apart from the fetch server takes it, so the return must
-	// land inside the window: one internal hop, cheaper than a publish round
-	// trip (200-330ms worst under -race), so this sits above that. A FAILURE
-	// hand-back would race the backend's backoff (queue.OrderForDispatch).
-	handBackLinger = 400 * time.Millisecond
 
 	// clockedWindow is the linger a case gets whose window ends on a clock
 	// it moves ([Capabilities.LingerClock]): the contract's ceiling,
@@ -1231,26 +1222,40 @@ const answerNote = "stallFor is a constant this suite advertises, not a promise 
 // has called diverged, which no later delivery could mend, clears the bound.
 func timedOut(t *testing.T, what string, ended waitEnd, v deliveryVerdict, observed any) {
 	t.Helper()
+	t.Fatal(timeoutReport(t, what, ended, v, observed))
+}
+
+// timeoutReport is what [timedOut] fails with: what the evidence supports, and,
+// unless what was delivered was wrong, where the case's goroutines stand.
+func timeoutReport(t *testing.T, what string, ended waitEnd, v deliveryVerdict, observed any) string {
+	t.Helper()
+	if v == verdictDiverged {
+		return fmt.Sprintf("waiting for %s: %s; handlers saw %v, which CONTRADICTS what was "+
+			"expected rather than lagging it\n"+
+			"\tDelivery happened and was wrong, so no bound is the suspect.",
+			what, ended.how(false), observed)
+	}
+	return timeoutEvidence(what, ended, v, observed) +
+		"\n\tWhere this case's goroutines stand:\n\t" + standing(t)
+}
+
+// timeoutEvidence is [timeoutReport]'s account of the wait itself.
+func timeoutEvidence(what string, ended waitEnd, v deliveryVerdict, observed any) string {
 	how := ended.how(v == verdictUnmet)
 	switch v {
 	case verdictPartial:
-		t.Fatalf("timed out waiting for %s: %s; delivery is INCOMPLETE, not wrong: "+
+		return fmt.Sprintf("timed out waiting for %s: %s; delivery is INCOMPLETE, not wrong: "+
 			"handlers saw %v, which is still on its way to what was expected\n"+
 			"\tThat is what a backend slower than this bound produces as much as a wrong "+
 			"one, so timing and behaviour are both live. This helper cannot tell them apart "+
 			"and does not guess. %s", what, how, observed, pauseNote)
-	case verdictDiverged:
-		t.Fatalf("waiting for %s: %s; handlers saw %v, which CONTRADICTS what was "+
-			"expected rather than lagging it\n"+
-			"\tDelivery happened and was wrong, so no bound is the suspect.",
-			what, how, observed)
 	case verdictUnknown:
-		t.Fatalf("timed out waiting for %s: %s; handlers saw %v under a condition this "+
+		return fmt.Sprintf("timed out waiting for %s: %s; handlers saw %v under a condition this "+
 			"helper cannot decompose\n"+
 			"\tWhether more was still in flight is unknown, so treat timing and behaviour "+
 			"as both live. %s", what, how, observed, pauseNote)
 	case verdictUnmet:
-		t.Fatalf("timed out waiting for %s: %s\n"+
+		return fmt.Sprintf("timed out waiting for %s: %s\n"+
 			"\tThis wait records no deliveries, so it has none to report and cannot tell "+
 			"a backend slower than this bound from a wrong one: treat timing and "+
 			"behaviour as both live. %s", what, how, answerNote)
@@ -1262,7 +1267,7 @@ func timedOut(t *testing.T, what string, ended waitEnd, v deliveryVerdict, obser
 			evidence = "This backend has delivered NOTHING anywhere in this run, so suspect " +
 				"its setup or this bound before this case."
 		}
-		t.Fatalf("timed out waiting for %s: %s, from the wait's start\n\t%s %s",
+		return fmt.Sprintf("timed out waiting for %s: %s, from the wait's start\n\t%s %s",
 			what, how, evidence, pauseNote)
 	}
 }

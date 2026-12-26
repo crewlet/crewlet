@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -371,7 +372,8 @@ func TestARepeatedReanchorGoesOnFromTheRowsOwnCheckpoint(t *testing.T) {
 	// A PEER BETWEEN THE CHECKPOINT AND THE LOST RECORD holds nothing past what these rows
 	// were to read.
 	in = repeatedInputs()
-	in.Highest, in.HighestPeer, in.Ahead = 35, "node-c", []statelog.GivenUp{{Node: "node-c", Seq: 35}}
+	in.Highest, in.Ahead = 35, []statelog.AheadPeer{{Held: statelog.HeldThere,
+		GivenUp: statelog.GivenUp{Node: "node-c", Generation: in.Generation, Seq: 35}}}
 	if _, err := statelog.PermitReanchor(in, confirmed()); err != nil {
 		t.Errorf("a peer at 35, below the lost record: %v", err)
 	}
@@ -529,7 +531,7 @@ func voidedLog(t *testing.T, f *reanchorFixture, after ...uint32) {
 // this node's opener; take this node's own ordinary record for one.
 func TestARepeatedReanchorNamesTheNewestRecordItsRowMakesVoid(t *testing.T) {
 	t.Parallel()
-	evicted := func(_ context.Context, node string) (bool, error) { return node == "node-x", nil }
+	evicted := func(_ context.Context, node string, _ uint32, _ uint64) (bool, error) { return node == "node-x", nil }
 	for name, tc := range map[string]struct {
 		write func(*testing.T, *reanchorFixture)
 		opens uint32
@@ -564,7 +566,7 @@ func TestARepeatedReanchorNamesTheNewestRecordItsRowMakesVoid(t *testing.T) {
 			f := newReanchorFixture(t)
 			tc.write(t, f)
 			got, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true}, f.log,
-				statelog.RepeatVoids{From: 1, Opens: tc.opens, After: tc.after, Last: f.log.seq, Node: "node-a", Evicted: evicted})
+				statelog.RepeatVoids{From: 1, Opens: tc.opens, After: tc.after, Last: f.log.seq, Node: "node-a", Gone: evicted})
 			if err != nil || (got == nil) != (tc.want == 0) || got != nil && got.Seq != tc.want {
 				t.Fatalf("VoidedTail = %+v (%v), want the record at %d (none for 0)", got, err, tc.want)
 			}
@@ -577,7 +579,7 @@ func TestARepeatedReanchorNamesTheNewestRecordItsRowMakesVoid(t *testing.T) {
 	unread := errors.New("no answer")
 	if _, err := statelog.VoidedTail(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true}, f.log,
 		statelog.RepeatVoids{From: 1, Opens: 3, Last: 1, Node: "node-a",
-			Evicted: func(context.Context, string) (bool, error) { return false, unread }}); !errors.Is(err, unread) {
+			Gone: func(context.Context, string, uint32, uint64) (bool, error) { return false, unread }}); !errors.Is(err, unread) {
 		t.Errorf("with the evictions unread = %v, want that said", err)
 	}
 }
@@ -620,8 +622,7 @@ func TestARepeatedReanchorStopsAtARecordTheBrokerLost(t *testing.T) {
 // the append is asked about too.
 //
 // Mutations: put the checkpoint below its own record; void lower generations past it, as a
-// restored one does; skip the second walk; finish without the word; walk on from where a
-// log since cut short no longer reaches; forget what the first walk named.
+// restored one does; take what landed since for named; forget what the first walk named.
 func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 	t.Parallel()
 	stage := func(t *testing.T) (*reanchorFixture, statelog.ReanchorInputs) {
@@ -646,8 +647,7 @@ func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 		}
 	})
 
-	// THE BROKER LOST IT since: the generation is open, and only leaving it gives the
-	// rows up.
+	// THE BROKER LOST IT since, so nobody can name it.
 	t.Run("over a record lost since", func(t *testing.T) {
 		t.Parallel()
 		f, in := stage(t)
@@ -655,7 +655,7 @@ func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 		guard := confirmed()
 		guard.Discard = true
 		_, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard)
-		if said, _ := statelog.Tell(err); !strings.Contains(said, "holds no record at 3") || !strings.Contains(said, "retention evict") {
+		if said, _ := statelog.Tell(err); !strings.Contains(said, "holds no record at 3") || !strings.Contains(said, "Nothing was committed") {
 			t.Fatalf("over a record lost since the reading = %v, want what works for it said", err)
 		}
 	})
@@ -667,9 +667,9 @@ func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 		f, in := stage(t)
 		in.LastSeq = 9
 		in.Opener = 12
-		if _, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); !errors.Is(err, statelog.ErrReanchorRefused) ||
-			!strings.Contains(err.Error(), "at sequence 3") {
-			t.Fatalf("over a log cut short since the reading = %v, want the record at 3 named", err)
+		if _, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); err == nil ||
+			!strings.Contains(err.Error(), "ends at 4 now, and ended at 9") || f.log.seq != 4 {
+			t.Fatalf("over a log cut short since the reading = %v with the log at %d, want that said and nothing landed", err, f.log.seq)
 		}
 	})
 
@@ -692,6 +692,8 @@ func TestARepeatedReanchorsTransitionKeepsTheCheckpoint(t *testing.T) {
 	t.Run("on the operator's word", func(t *testing.T) {
 		t.Parallel()
 		f, in := stage(t)
+		in.LastSeq = 4
+		in.Unheld = &statelog.TailRecord{Seq: 3, Kind: "edit", Subject: "object.c", Writer: "node-c", OpID: "op-lost"}
 		guard := confirmed()
 		guard.Discard = true
 		plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, guard)
@@ -728,6 +730,7 @@ func TestAReanchorKeepsWhatTheOnesBeforeItMadeVoid(t *testing.T) {
 		in := reanchorInputs()
 		in.KeyedTo, in.Generation, in.Abandoned = reanchorCreated, gen, evicted
 		in.Position, in.Highest, in.FirstSeq, in.LastSeq = 10, 10, 1, last
+		in.Skipped.Through = last // counted, and none of it anybody's
 		f.log.seq = last
 		if plan, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); err != nil ||
 			plan.Case != statelog.ReanchorAbandoned || plan.Generation != evicted+1 || plan.Cursor != 10 {
@@ -900,6 +903,7 @@ func TestAVoidRecordThisBuildCannotReadIsNotKept(t *testing.T) {
 			in := reanchorInputs()
 			in.KeyedTo, in.Generation, in.Abandoned = reanchorCreated, 1, 2
 			in.Position, in.Highest, in.FirstSeq, in.LastSeq = 10, 10, 1, 12
+			in.Skipped.Through = 12
 			f.log.seq = 12
 			if _, err := statelog.Reanchor(t.Context(), f.deps(probeDomain{}), in, confirmed()); err != nil {
 				t.Fatal(err)
@@ -947,6 +951,38 @@ func TestARecordKeptUnreadOutlivesARestoredReanchor(t *testing.T) {
 	upgradedReads(t, h)
 	if !appliedAt(h, 11) {
 		t.Error("the upgraded build dropped a record these rows had consumed before the reanchor")
+	}
+}
+
+// A MALFORMED RECORD IS SAID ONCE, whatever reanchor stands between its commit and the next
+// start: one applied before is behind the checkpoint the rows go on from, and one kept
+// unread leaves its table in the transaction that applies it.
+//
+// Mutation: leave a kept record where it is once it is applied, and the second start says it
+// again.
+func TestAMalformedRecordIsSaidOnceAcrossAReanchor(t *testing.T) {
+	t.Parallel()
+	h, f := newApplyHarness(t, probeDomain{}), newReanchorFixture(t)
+	seedCursor(t, h.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 10}, reanchorCreated)
+	h.rebuild(probeDomain{}, reanchorCreated)
+	wrong := map[uint64][]string{11: {"it names no turn"}, 12: {"it names no seat"}}
+	h.applier.malformed = wrong
+	offerUnread(t, h, f, 11, 1)
+	offerWritten(t, h, f, 12, 1)
+	if err := h.run(12); err != nil {
+		t.Fatal(err)
+	}
+	if said := h.counter(metrics.StatelogRecordsMalformed); said != 1 {
+		t.Fatalf("%d malformed records were counted, want the one applied: the other is kept unread", said)
+	}
+	restoredFrom(t, h, 1, 12, 5)
+	for i, want := range []uint64{1, 0} {
+		h.rebuild(upgradedDomain{reads: needsLater}, reanchorCreated)
+		h.applier.malformed = wrong
+		readsNext(t, h)
+		if said := h.counter(metrics.StatelogRecordsMalformed); said != want {
+			t.Errorf("start %d after the reanchor counted %d malformed records, want %d", i+1, said, want)
+		}
 	}
 }
 
@@ -998,6 +1034,12 @@ func restoredFrom(t *testing.T, h *applyHarness, gen uint32, seq, last uint64) {
 func upgradedReads(t *testing.T, h *applyHarness) {
 	t.Helper()
 	h.rebuild(upgradedDomain{reads: needsLater}, reanchorCreated)
+	readsNext(t, h)
+}
+
+// readsNext runs h over one more record of its rows' generation.
+func readsNext(t *testing.T, h *applyHarness) {
+	t.Helper()
 	at, _ := cursorOf(t, h.estate, probeStream)
 	e := env(at.Seq+1, "edit", "z", "op-z", nil)
 	e.Gen = at.Generation

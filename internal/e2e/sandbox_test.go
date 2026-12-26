@@ -1218,7 +1218,7 @@ func TestAKeptContainerOutlivesItsEngine(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewLocal: %v", err)
 		}
-		files, err := sandbox.NewKeptFiles(root)
+		files, err := sandbox.NewKeptFiles(root, nil)
 		if err != nil {
 			t.Fatalf("NewKeptFiles: %v", err)
 		}
@@ -1249,7 +1249,7 @@ func TestAKeptContainerOutlivesItsEngine(t *testing.T) {
 	if err != nil || len(records) != 1 || records[0].Box != box.ID() {
 		t.Fatalf("the next engine reads %+v, %v; want the kept box's record", records, err)
 	}
-	if lost, err := files.Take(t.Context(), box.ID(), "turn-1", "turn-2"); err != nil || lost != "" {
+	if lost, err := files.Take(t.Context(), sandbox.KeptBox{Box: box.ID(), Turn: "turn-1"}, "turn-2", ""); err != nil || lost != "" {
 		t.Fatalf("Take = %q, %v", lost, err)
 	}
 	taken, outcome, err := local.TakeBox(t.Context(), records[0], sandbox.Spec{TurnID: "turn-2"})

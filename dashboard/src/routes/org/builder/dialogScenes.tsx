@@ -16,7 +16,7 @@ import type { ChangeSet, EntityRef } from "./model/changes.ts";
 import type { BuilderState } from "./model/reducer.ts";
 import { draftWarnings } from "./model/warnings.ts";
 import { fixtureCompany } from "./model/testkit.ts";
-import { keyedState } from "./testState.ts";
+import { keyedState, scopedState } from "./testState.ts";
 
 export const LONG_SEAT =
   "Senior Site Reliability Engineer, Payments Platform and Regional Failover";
@@ -48,6 +48,23 @@ export function longCompany(): CompanyDocument {
 const ref = (key: string, kind: EntityRef["kind"], name: string): EntityRef =>
   ({ key, kind, name }) as EntityRef;
 
+/** The long company's unit as its lead drafts it, its first agent on at many integrations. */
+function ledState(): BuilderState {
+  const doc = longCompany();
+  const on = { enabled: true };
+  doc.units![0]!.roles![1]!.integrations = {
+    github: on,
+    slack: on,
+    gitlab: on,
+    jira: on,
+    cloudflare: on,
+    google_cloud: on,
+    app_store_connect: on,
+    search_console: on,
+  };
+  return scopedState(doc, "engineering");
+}
+
 /** A save that renames the company, moves and removes seats and changes what they derive. */
 export function reviewChanges(): ChangeSet {
   const sre = ref("seat:sre", "seat", LONG_SEAT);
@@ -71,7 +88,6 @@ export function reviewChanges(): ChangeSet {
     uncarriedCredentials: [],
     clearedReferences: [],
     datadogFallback: { before: "sre", after: "dev" },
-    gitlabAccessLevels: [{ handle: "sre", before: "maintainer", after: null }],
     massRemoval: null,
     acknowledgements: ["company_rename", "credential_servers"],
     summary: "Rename the company and move the SRE to Sales",
@@ -122,6 +138,12 @@ export function scenes(): Scene[] {
         fireEvent.change(screen.getByLabelText(/^Company name/), {
           target: { value: "Acme Labs" },
         }),
+    },
+    {
+      name: "a lead's agent",
+      state: ledState(),
+      ui: <NodeEditor nodeKey="seat:dev" onClose={noop} />,
+      prepare: () => fireEvent.click(screen.getByRole("tab", { name: /^Integrations/ })),
     },
     {
       name: "review",

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/mcprelay"
@@ -23,8 +24,10 @@ import (
 	"github.com/crewlet/crewlet/internal/notehelper/helpersource"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -68,6 +71,8 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	c := newCheck(t, name)
 	defer c.write(t)
 	c.fact(t, "host", func(f *fact) { f.answersOnTheHost(t) })
+	c.fact(t, "host-tools", func(f *fact) { f.offersOnlyItsStatedTools(t) })
+	c.fact(t, "host-web", func(f *fact) { f.fetchesNothingOfTheHosts(t) })
 
 	first := c.box(t)
 	repository(t, first, sandbox.Workspace(first.Home())+"/checked", map[string]string{"AGENTS.md": checkoutRule, "CLAUDE.md": checkoutRule})
@@ -187,6 +192,21 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		}
 	})
 
+	// WHAT A HARNESS SAYS OF A REQUEST IT LOST IS READ BY ITS WORDS OR ITS FORM, and one
+	// that says it anew would leave a run's spend looking whole.
+	c.fact(t, "lost", func(f *fact) {
+		lost := c.run(t, c.box(t), "lost", sandbox.RunRequest{Brief: lostBrief})
+		switch asked := lost.agentRequests(); {
+		case lost.SpendGapWhy == types.SpendWhyLostUnread:
+			f.declined("%s", lost.SpendGapWhy)
+		case asked < 2:
+			f.broke("a reply broke off and its request was not sent again: the run made %d (%v): %.600s", asked, lost.err, lost.Error)
+		case lost.SpendGapWhy != types.SpendWhyRequestLost:
+			f.broke("a reply broke off, its request was sent again, and the run says nothing of the one it lost: "+
+				"its spend is marked %q (%q)", lost.SpendGap, lost.SpendGapWhy)
+		}
+	})
+
 	// LAST, since a call that meets a limit sits the entry out.
 	c.fact(t, "limit", func(f *fact) {
 		f.limited(c.run(t, c.box(t), "limit", sandbox.RunRequest{Brief: limitBrief}))
@@ -230,26 +250,29 @@ func (c *check) continued(t *testing.T, taken takenSession) {
 	c.fact(t, "count", func(f *fact) {
 		switch count := taken.count; {
 		case count == nil:
-			f.declined("its runner counts no session")
+			f.without("its runner counts no session")
 		case count.Mark == sandbox.CountRelease:
-			f.declined("this build has not read how this release counts a session")
+			f.without("this build has not read how this release counts a session")
 		case count.Mark != "":
 			f.broke("the session could not be counted: %s", count.Mark)
 		}
 	})
+	point := sandbox.BoxPoint{Mark: sandbox.PointUnread, Why: "a box is asked only for a session that was counted"}
 	c.fact(t, "point", func(f *fact) {
 		if taken.count == nil {
-			f.declined("a box is asked only for a session that was counted")
+			f.without("a box is asked only for a session that was counted")
 			return
 		}
 		third := c.box(t)
-		point, err := c.runner.ReadBoxPoint(t.Context(), third, sandbox.PointAsk{Writer: taken.archive.Version,
+		var err error
+		point, err = c.runner.ReadBoxPoint(t.Context(), third, sandbox.PointAsk{Writer: taken.archive.Version,
 			Release: check.Version, Model: c.rig.model, Anchor: taken.anchor, Env: c.env(third)})
 		switch {
 		case err != nil:
 			f.broke("the box could not be asked where its harness summarises a session: %v", err)
+			point.Mark = sandbox.PointUnread
 		case point.Mark == sandbox.PointRelease || point.Mark == sandbox.PointPair:
-			f.declined("%s", point.Why)
+			f.without("%s", point.Why)
 		case point.Mark != "":
 			f.broke("the box says no point at which its harness summarises a session (%s): %s", point.Mark, point.Why)
 		case taken.count.Mark == "" && !point.SendsWhole(taken.count, taken.anchor, goOnBrief):
@@ -257,6 +280,7 @@ func (c *check) continued(t *testing.T, taken takenSession) {
 				"under %q, against a point of %d under %q", taken.count.Tokens, taken.anchor, point.Tokens, point.Anchor)
 		}
 	})
+	c.edgeOf(t, point)
 }
 
 // check is one harness, driven as the engine drives it.
@@ -302,8 +326,8 @@ func newCheck(t *testing.T, name string) *check {
 	state := t.TempDir()
 	var err error
 	c.provider, err = harness.New(harness.Config{Key: "check", Harness: name, Model: c.rig.model, Env: c.rig.env,
-		Auth: c.rig.auth, StateDir: state, Overrides: c.rig.overrides(t, name, state), Timeout: 2 * time.Minute,
-		MaxConcurrent: 1})
+		Auth: c.rig.auth, StateDir: state, Overrides: c.rig.overrides(t, name, state, harnessprofile.WebToolsAllowed),
+		Timeout: 2 * time.Minute, MaxConcurrent: 1})
 	if err != nil {
 		t.Fatalf("harness.New: %v", err)
 	}
@@ -433,6 +457,11 @@ func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.
 	out := ran{bridge: serveBridge(t, c.name, slices.Contains(told, withNote))}
 	req = out.bridge.wire(req)
 	req.Env, req.Model, req.Placement = c.env(box), c.rig.model, sandbox.Direct
+	// A LAUNCH HANDS A SEAT'S TRUSTS THOUGH THERE ARE NONE: handed nothing, a run
+	// says they could not be read, which is a store that did not answer.
+	if h := repoconfig.Harness(c.name); h.Valid() {
+		req.RepoConfig = &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: h}}
+	}
 	ctx, stop := context.WithTimeout(t.Context(), runWait)
 	defer stop()
 	handle, err := c.runner.Start(ctx, box, req)

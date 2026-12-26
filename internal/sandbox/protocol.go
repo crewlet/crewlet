@@ -176,6 +176,28 @@ type Spec struct {
 	// caller, and never written into a box.
 	Secrets []string
 
+	// Issued is the names of Env whose value holds a credential issued for a while
+	// ([Given.Issued]), which the box itself is made without ([Spec.boxEnv]). Env
+	// holds them all the same: what judges a kept or cached home reads it whole. Set
+	// by [Coordinator.Launch], never by a caller.
+	Issued []string
+
+	// Renewing answers the box's whole setup and the environment its commands run
+	// with, read anew once the box runs ([Given.Renew]); on an error none of the
+	// setup may run. Set by [Coordinator.Launch]; nil runs what the box was made with.
+	Renewing func(ctx context.Context) ([]SetupStep, map[string]string, error)
+
+	// Handed answers Secrets as they are now, what Renewing and Handing added among
+	// them. Set by [Coordinator.Launch]; nil is Secrets.
+	Handed func() []string
+
+	// Handing is told every value of a login about to be written into the box, off the
+	// very read it is written from, before the box or its records name it, and of one
+	// about to be taken out; unread is why one of those could not be read, which leaves
+	// what the box was handed unknown. On an error the box is left as it is. Set by [Coordinator.Launch] ([launchHanded]); nil for a box no
+	// launch makes.
+	Handing func(ctx context.Context, values []string, unread error) error
+
 	// Repos are the repositories on Gitlet this run is
 	// given, each resolved at launch ([RunRepo]), at most [MaxRunRepos]. Empty
 	// for a run that clones nothing from Gitlet — a repository on
@@ -410,8 +432,8 @@ type RunHandle struct {
 	FreshSessionID string
 
 	// MemoryLaunch is the digest of the box's record of what the job's launch
-	// restored of its harness's memory, or of its setup listing alone where
-	// the seat's memory could not be read ([LaunchRecord.MemoryLaunch]); empty
+	// restored of its harness's memory, or of what its box's setup left there alone
+	// where the seat's memory could not be read ([LaunchRecord.MemoryLaunch]); empty
 	// where it recorded neither.
 	MemoryLaunch string
 
@@ -1144,7 +1166,8 @@ type Sandbox interface {
 	Pause(ctx context.Context) error
 
 	// Close ends the box for good, a login its run refreshed written back. An
-	// error is a box still there, left whole for its reclaimer to try again.
+	// error is a box still there, left whole for its reclaimer to try again, or
+	// one that ended with files left ([ErrBoxFilesLeft]).
 	Close(ctx context.Context) error
 }
 
@@ -1366,7 +1389,9 @@ type Provider interface {
 	// processes run, and write, before the teardown reached them. A box
 	// already gone is not an error; one the backend could not reclaim (a
 	// container its runtime kept) is, left whole, so the caller's next
-	// reclaim finds it and tries again.
+	// reclaim finds it and tries again. So is one that ended with files left
+	// ([ErrBoxFilesLeft]), which a caller that settles a record of the box
+	// tells apart by killing it through [EndBox].
 	Kill(ctx context.Context, sandboxID string) error
 }
 
@@ -1460,6 +1485,12 @@ type HoldAsker interface {
 	HoldTries(ctx context.Context, box Sandbox, run RunHandle) (HoldTries, error)
 }
 
+// ShellLimiter is the optional word of a runner whose harness ends a background
+// shell on a bound of its own, whoever waits for it: what the run's agent is told
+// of it, where it chooses what becomes of its work ([workLeftRunning]) and where
+// it is asked about a shell; empty for one that ends none.
+type ShellLimiter interface{ ShellLimit() string }
+
 // CallCeilinged is a [Runner] that states how long its harness waits for one
 // call over the bridge whatever its box's settings say: MCPCallCeiling is that
 // wait, which the bridge answers a call still running before
@@ -1470,7 +1501,8 @@ type HoldAsker interface {
 type CallCeilinged interface{ MCPCallCeiling() time.Duration }
 
 // MemorySetup says where a job's listing of what its box's setup left in the
-// harness's shared memory comes from. Taken in the box after its last setup
+// harness's shared memory, and its note of the links the setup left at a memory
+// directory of any kind, come from. Taken in the box after its last setup
 // step and before anything of the seat's runs, it is never taken over a home
 // a job wrote in: a kept or sealed box is brought back to its last setup
 // first ([SetupReverter]), and a box the turn continues in carries the
@@ -1666,6 +1698,20 @@ type RunRequest struct {
 	// run with no tool bridge has. NEVER PERSISTED: it names the job's own
 	// endpoint, and a resumed turn's next launch is handed its own.
 	Steer SteerWiring
+
+	// Begin opens the job on its run's row, and refuses it where it cannot. A
+	// runner calls it ONCE, with everything the job needs in the box, RIGHT BEFORE
+	// it starts the job's process, and starts none where it fails: until it is
+	// called the run is still what it was, and from then on the job may have run.
+	// The launch refuses a job whose runner started it without ([Coordinator.Launch]).
+	// Nil for a run no row records.
+	Begin func(ctx context.Context) error
+
+	// MemoryNext is told the digest of the record of the launch's memory restore
+	// ([RunHandle.MemoryLaunch]) BEFORE that record replaces the last launch's in the box,
+	// and refuses the write where it cannot keep it: a box whose launch then fails is
+	// brought back by whichever of the two it holds. Nil keeps none.
+	MemoryNext func(ctx context.Context, digest string) error
 
 	// Hold is where the run's box asks what to do once its main agent rests
 	// with work of its own still running ([HoldAsker]): the URL of the job's

@@ -16,6 +16,7 @@ import type {
   RetentionReport,
 } from "~/protocol/index.ts";
 import { Router } from "~/app/router.tsx";
+import { DomainScreen } from "./Domain.tsx";
 import { heldGestures, RetentionPanels } from "./Retention.tsx";
 import { useRetentionReport } from "./retentionReport.ts";
 
@@ -131,6 +132,7 @@ function report(nodes: RetentionNode[], domains: RetentionDomain[] = everyLog())
     domains,
     nodes,
     register_readable: true,
+    presence_readable: true,
     snapshots: [],
     replica: { store_bytes: 0, projected_join_seconds: 0, rejoin_window_seconds: 0 },
     alarms: [],
@@ -353,6 +355,91 @@ test("a log whose evictions could not be read says so above the node block", () 
     "Couldn’t read pages’s evictions, so evicted nodes may not show.",
   );
   expect(screen.getAllByText(/evicted nodes may not show/).length).toBe(1);
+});
+
+/** What the row naming one node says. */
+const rowText = (nodeId: string): string =>
+  screen.getByText(nodeId).closest('[role="row"]')?.textContent ?? "";
+
+// ONLY A NODE THAT IS GONE IS DRAWN AS GONE. One that is away says what it does instead, whatever
+// the lease its killed process left says, and that its eviction is refused unless forced: read as
+// gone, somebody would evict a node that is restarting. One that somebody stopped is evicted as it is.
+test("a node that is only away says what it does where one that is gone reads not live", () => {
+  query.data = report(
+    [
+      servingNode(pastEvery),
+      node(),
+      node({ node_id: "node-5", away: { reason: "drain", state: "drained" } }),
+      node({ node_id: "node-6", live: true, away: { reason: "start", state: "starting" } }),
+      node({ node_id: "node-7", away: { reason: "stop", state: "stopped" } }),
+    ],
+    everyLog(),
+  );
+  render(
+    <Router>
+      <Panels />
+    </Router>,
+  );
+  expect(rowText("node-4")).toContain("counted · not live");
+  expect(rowText("node-7")).toContain("stopped");
+  expect(rowText("node-7")).not.toContain("live");
+  expect(screen.getByText("stopped").closest("[title]")).toBeNull();
+  for (const [id, does] of [
+    ["node-5", "drained"],
+    ["node-6", "starting"],
+  ] as const) {
+    expect(rowText(id)).toContain(does);
+    expect(rowText(id)).not.toContain("live");
+    expect(screen.getByText(does).closest("[title]")?.getAttribute("title")).toBe(
+      "It still runs, or comes back. Eviction needs force.",
+    );
+  }
+  expect(screen.queryByText(/Couldn’t tell which nodes still run/)).toBeNull();
+});
+
+// AND NONE IS DRAWN AS GONE WHERE NOBODY COULD LOOK, which every row reads like then.
+test("where the node asked couldn't tell which nodes still run, none reads not live", () => {
+  query.data = {
+    ...report([node({ node_id: "node-1" }), node()], everyLog()),
+    presence_readable: false,
+  };
+  render(
+    <Router>
+      <Panels />
+    </Router>,
+  );
+  expect(screen.getByText(/Couldn’t tell which nodes still run/)).toBeTruthy();
+  expect(rowText("node-4")).not.toContain("live");
+});
+
+// A LOG'S OWN PAGE NAMES THE SAME NODES, and says the same of one that is away, whether or not
+// it ever published a position there.
+test("a log's page says what a node that is only away does", () => {
+  query.data = report(
+    [
+      servingNode(pastEvery),
+      node({ node_id: "node-5", live: true, away: { reason: "drain", state: "drained" } }),
+      {
+        ...servingNode(pastEvery),
+        node_id: "node-6",
+        away: { reason: "restart", state: "waiting" },
+      },
+    ],
+    everyLog(),
+  );
+  render(
+    <Router>
+      <DomainScreen name={gateLogs[0]!.domain} />
+    </Router>,
+  );
+  expect(rowText("node-1")).toContain("live");
+  for (const [id, does] of [
+    ["node-5", "drained"],
+    ["node-6", "restarting"],
+  ] as const) {
+    expect(rowText(id)).toContain(does);
+    expect(rowText(id)).not.toContain("live");
+  }
 });
 
 test("the row offers a new eviction once a readmission elsewhere overtook this one", async () => {

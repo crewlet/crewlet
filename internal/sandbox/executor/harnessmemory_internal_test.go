@@ -760,13 +760,12 @@ func TestAChainsElsewhereNoteNamesEachVendorHarnessOnceInOrder(t *testing.T) {
 // one inside a github.com checkout "repository" too (measured, measured.txt),
 // and the prompt is written before the box exists, so the note says both and
 // where each is kept, that a preference is the sign-in's account, which other
-// seats share, who recalls, deletes and administers it, and that others wrote
-// its recall too, each said of what Copilot saves for a run of any member.
+// seats share, who recalls and reads it, and that others wrote its recall too,
+// each said of what Copilot saves for a run of any member.
 //
 // Mutation, each red: drop what Copilot saves, either scope or where
-// "repository" is offered, the shared account, an audience, the deleter, the
-// recall's writers or the choice; say "repository" is never offered, or "this
-// run"; make the row on.
+// "repository" is offered, the shared account, an audience or the recall's
+// writers; say "repository" is never offered, or "this run"; make the row on.
 func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T) {
 	t.Parallel()
 	row := harnessMemory[CopilotName]
@@ -777,17 +776,15 @@ func TestCopilotsMemoryIsGitHubsAndItsNoteLetsTheSeatJudgeExposure(t *testing.T)
 	for _, c := range []struct{ want, why string }{
 		{"What GitHub Copilot CLI saves to its memory", "that it says what becomes of what Copilot saves"},
 		{"outside the company", "that the memory leaves the company"},
-		{`as a "user" preference`, "the one scope a run is offered, by its name in the tool"},
-		{`"repository", offered only to a run started inside a checkout of a github.com repository or one mirrored there`, "where the other scope is offered"},
+		{`A "user" preference`, "the one scope a run is offered, by its name in the tool"},
+		{`A "repository" one, offered only to a run started inside a checkout of a github.com repository or one mirrored there`, "where the other scope is offered"},
 		{"kept for everyone who can read that GitHub repository", "who a repository fact reaches"},
 		{"GitHub account a Copilot run signs in as", "whose a preference is"},
 		{"shared with other seats", "that seats signed in as one account share it"},
 		{"every seat and person on that account recalls it", "who recalls a preference"},
-		{"github.com/settings/copilot/memory", "where a preference is deleted"},
-		{"organization's or enterprise's admins can see, export and delete it", "who else reads a preference"},
+		{"its organization's admins can read it", "who else reads a preference"},
 		{"<memories>", "what the recall is called in the prompt"},
 		{"not only this seat", "that others wrote what it recalls"},
-		{"Choose what to save with that in mind", "that the seat decides with this in mind"},
 	} {
 		if !strings.Contains(row.Told, c.want) {
 			t.Errorf("Copilot's memory note lacks %q (%s): %q", c.want, c.why, row.Told)

@@ -8,14 +8,15 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // CopilotSteerInstruction is the standing instruction about notes a Copilot run
 // is given; where a note lands is copilot_steer.js's, measured on 1.0.129.
 const CopilotSteerInstruction = steerInstructionHead +
-	"Copilot adds it to the conversation as a message from the user: after the " +
-	"result of the tool that was running when it came, or, when it came as you " +
-	"finished, as a new message you answer before the run ends. " + steerInstructionTail
+	"Copilot adds each as a message from the user, after a tool's result or once you finish. " +
+	steerInstructionTail
 
 // copilotNotesExtension is the extension that hands a Copilot run its notes,
 // holds it to its turn cap and guards the bridge's names (copilot_steer.js). Embedded, so it matches this
@@ -23,6 +24,46 @@ const CopilotSteerInstruction = steerInstructionHead +
 //
 //go:embed copilot_steer.js
 var copilotNotesExtension string
+
+// copilotHoldScript is what the extension imports from beside itself to hold a run
+// open while the engine is asked how it ends (copilot_hold.mjs).
+//
+//go:embed copilot_hold.mjs
+var copilotHoldScript []byte
+
+// copilotShellsEvent is the type of the line a held run's script adds to its
+// stream for the shells that ended with it ([Paths.CopilotStopped]).
+const copilotShellsEvent = "crewlet.copilot_shells"
+
+// copilotHold is a run's [holdSettings] with what holding a Copilot run needs
+// besides: the file naming the process that holds it ([Paths.CopilotAsking]), and
+// that of the shells that ended with it, with its line's type.
+type copilotHold struct {
+	holdSettings
+	Asking      string `json:"asking"`
+	Stopped     string `json:"stopped"`
+	StoppedType string `json:"stoppedType"`
+}
+
+// copilotHoldOf is route's [copilotHold], nil for no route.
+func copilotHoldOf(route string, paths Paths) *copilotHold {
+	settings := holdSettingsOf(route, paths.CopilotNoteHelper(), paths)
+	if settings == nil {
+		return nil
+	}
+	return &copilotHold{holdSettings: *settings, Asking: paths.CopilotAsking(), Stopped: paths.CopilotStopped(),
+		StoppedType: copilotShellsEvent}
+}
+
+// asksHold implements [holdAsker]: the extension asks, where the run has a hold
+// route (copilot_hold.mjs, through hold_client.mjs).
+func (Copilot) asksHold() {}
+
+// copilotWiredToHold is whether the run asks the engine how it ends, under either
+// of its job's bridge tokens ([sandbox.RunRequest.FreshWiring]).
+func copilotWiredToHold(req sandbox.RunRequest) bool {
+	return req.Hold != "" || req.FreshWiring != nil && req.FreshWiring.Hold != ""
+}
 
 // copilotExtensionConfig is the placeholder copilot_steer.js holds once, which
 // [copilotExtension] replaces with the run's own settings. A JavaScript comment
@@ -33,6 +74,10 @@ const copilotExtensionConfig = "/*crewlet:config*/ null"
 // (copilot_steer.js's turnPrefix), so the confirm reader takes no other
 // message for a note ([copilotNotesHeld]).
 const copilotTurnPrefix = "crewlet-note:"
+
+// copilotHoldPrefix opens that of the engine's own notes to a held run
+// (copilot_hold.mjs's notePrefix).
+const copilotHoldPrefix = "crewlet-hold:"
 
 // copilotCapMessage opens the line copilot_steer.js logs as the turn cap stops
 // its run (its capMessage), which labels a run's abort as the cap's
@@ -76,6 +121,24 @@ func copilotCapLine(turns int) string {
 // model ([copilotNotesHeld]).
 func CopilotClientTurnID(inbox string) string { return copilotTurnPrefix + inbox }
 
+// copilotExtensionName is what every box's extension is named by, its box's tag after
+// it ([Paths.CopilotExtension]); and copilotExtensionVar the variable a run's script
+// exports that name in, which Copilot hands every extension it starts, as it does on a
+// reload (measured on 1.0.129): one not named there is another box's, or loaded by a
+// person's own session, and does nothing (copilot_steer.js).
+const (
+	copilotExtensionName = "crewlet-notes"
+	copilotExtensionVar  = "CREWLET_COPILOT_EXTENSION"
+)
+
+// copilotLeasedExtension is the run's extension among the home's, which a dead run's
+// box may leave there and a later launch of any box removes. The clear removes its own
+// by its name ([Copilot.artifactDirs]).
+func copilotLeasedExtension(p Paths) leased {
+	return leased{record: p.CopilotExtensionLeased(), dir: p.CopilotExtensions(),
+		names: copilotExtensionName + "-" + strings.Repeat("[0-9a-f]", 12)}
+}
+
 // copilotExtensionSettings is what the extension is written with: the run's
 // notes route, "" for a run wired to none, and its turn cap, 0 for none; the
 // file it keeps its count, cursor and sent notes in across a restart
@@ -113,6 +176,12 @@ type copilotExtensionSettings struct {
 	// Copilot holds nothing of it ([Paths.CopilotUnheld]).
 	Record string `json:"record,omitempty"`
 	Unheld string `json:"unheld,omitempty"`
+	// Hold is how the run asks the engine what becomes of the work its agent
+	// leaves running, nil for one that does not.
+	Hold *copilotHold `json:"hold,omitempty"`
+	// Name is the extension's own, which it does its work under alone
+	// ([copilotExtensionVar]).
+	Name string `json:"name,omitempty"`
 }
 
 // copilotMapWatch is how the extension tells that a release leaked the

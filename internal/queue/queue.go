@@ -45,6 +45,9 @@
 //     MESSAGE's (DeliveriesLeftFor) answers "how much is left of this one".
 //     A caller that reads the first where it means the second is bounded by
 //     the worst message it happens to be batched with.
+//   - A FAILED PARTITION COMES BACK AS ONE TURN, and no message is retired for
+//     another's failure or for a hold: which messages share a turn is decided in
+//     one place, Dispatch (alone.go), that every backend takes its partitions from.
 //   - Attachment has four verbs with different destructiveness: Quiesce,
 //     Unquiesce, Detach, DeleteSubscription.
 //   - The durable subscriptions a broker holds can be LISTED
@@ -107,13 +110,14 @@
 //     publishes one row. queuetest holds both backends to it:
 //     publish_mints_a_zero_timestamp_from_the_contracts_mint and
 //     a_set_timestamp_is_kept.
-//   - A failed verb is MARKED with one of four sentinels when the failure is
+//   - A failed verb is MARKED with one of five sentinels when the failure is
 //     one a caller acts on, and nothing else about it may be branched on:
 //     ErrTooLarge (the event can never fit — permanent), ErrNotLive (this
 //     queue consumes and answers nothing until it is started again),
 //     ErrUnavailable (the broker did not answer — a CONDITION, which the
-//     same call made again in a moment may clear) and ErrAttachmentGone (a
-//     hold named an attachment that has ended). An unmarked failure is
+//     same call made again in a moment may clear), ErrNobodyServes (an ask
+//     that was handed to nobody) and ErrAttachmentGone (a hold named an
+//     attachment that has ended). An unmarked failure is
 //     none of those: the caller's own mistake, or a broker answer that
 //     waiting does not change.
 //
@@ -293,9 +297,9 @@ var log = logging.Get("queue.contract")
 
 // ErrTooLarge reports that an event does not fit on the wire.
 //
-// ONE OF THE FOUR SENTINELS THE LAYERS ABOVE MAY BRANCH ON (ErrNotLive,
-// ErrUnavailable and ErrAttachmentGone are the others): each backend
-// translates its own refusal into this.
+// ONE OF THE FIVE SENTINELS THE LAYERS ABOVE MAY BRANCH ON (ErrNotLive,
+// ErrUnavailable, ErrNobodyServes and ErrAttachmentGone are the others): each
+// backend translates its own refusal into this.
 //
 // "Too large" is the one PERMANENT publish failure; a producer unable to tell
 // it from ErrUnavailable must retry everything forever. Sizing input against
@@ -323,7 +327,8 @@ const MaxPayloadBytes = 8 << 20
 // ([EventQueue.Serve] says how far it is buffered). THE COUNT BOUNDS SMALL
 // ANSWERS, of a few KiB. A PAYLOAD answer is bounded by bytes where it reads,
 // and holds its weight of the node's [AnswerBudget] until its reply is written:
-// the count times those bounds fits no node (package doc; answersweep_test.go).
+// the count times those bounds fits no node (package doc), and
+// internal/brokergate holds every registration to one of the two.
 // A REGISTRATION WHOSE ANSWERS WAIT (a push proposal behind its repository's
 // earlier pushes) passes its own queue's bound and is a registration of its
 // own: a slot held through the wait blocks every other request there.
@@ -542,7 +547,7 @@ type BatchHandler func(ctx context.Context, evs []*events.Event) Result
 
 // ErrNotLive reports that a verb reached a queue that is not live: never
 // started, stopped, or holding a connection its client closed for good (which
-// stops the node). ONE OF THE FOUR SENTINELS THE LAYERS MAY BRANCH ON (see
+// stops the node). ONE OF THE FIVE SENTINELS THE LAYERS MAY BRANCH ON (see
 // ErrTooLarge): each backend wraps its own error (jetstream.ErrClosed,
 // memory.ErrNotStarted) in this.
 //
@@ -567,11 +572,19 @@ var ErrNotLive = errors.New("queue: not live")
 // disconnected is marked.
 var ErrUnavailable = errors.New("queue: broker unavailable")
 
+// ErrNobodyServes reports an ask whose request WAS HANDED TO NOBODY: the broker this client is on
+// knew of no process serving the subject. So nothing was done about it, and asking again repeats
+// nothing. It proves no process gone: another member hears of a [EventQueue.Serve] a moment after it
+// returns, and a leaf whose link is down of none. Silence is the other thing, an empty answer and no
+// error: whoever was handed the request may have acted. AN OPERATOR'S OWN BROKER ERRS TOWARDS SILENCE:
+// a request passed to a gateway counts as handed over, and a server too old to say so says nothing.
+var ErrNobodyServes = errors.New("queue: nobody serves the subject, so the request was handed to nobody")
+
 // ErrAttachmentGone reports a PauseTopic for an attachment that is not the
 // pair's current one: a Detach has ended it, or it is the zero Attachment,
 // which names none. Nothing was held.
 //
-// ONE OF THE FOUR SENTINELS THE LAYERS ABOVE MAY BRANCH ON, and what it tells
+// ONE OF THE FIVE SENTINELS THE LAYERS ABOVE MAY BRANCH ON, and what it tells
 // a caller is that the seat it decided to hold is no longer attached under
 // the attachment it decided for: the release that ended it dropped every hold
 // it carried, and the holder that attaches next takes its own. So it is an
@@ -971,7 +984,7 @@ type EventQueue interface {
 	// preserving arrival order, dispatch one call per partition oldest first,
 	// ack per partition. A failing partition never blocks or replays another.
 	// On a laned topic a drain takes the lane's mail first and again before each
-	// partition ([JoinLane]), and a partition holding a priority event goes
+	// partition ([Dispatch.Join]), and a partition holding a priority event goes
 	// first ([OrderForDispatch]). Each read ends on the broker's answer, so an
 	// event [Waiting] counts on the lane while a partition runs is the next
 	// partition; an event deeper than the drain's cap is delivered in its own
@@ -1088,14 +1101,14 @@ type EventQueue interface {
 	AddPublishListener(l PublishListener)
 
 	// Ask scatters one request to every process serving subject and collects
-	// replies until want arrive or ctx is done; want of 0 waits out the deadline
-	// UNLESS NOBODY SERVES subject: then it returns at once, no reply, no error.
+	// replies until want arrive or ctx is done; want of 0 waits out the deadline.
+	// WHERE NOBODY SERVES subject it says so at once ([ErrNobodyServes]).
 	// EPHEMERAL, hence a verb of its own: nothing is retained, redelivered or
 	// recorded (durable verbs would make the audit log a function of typing).
 	// FEWER REPLIES THAN want IS NOT AN ERROR: a slow or absent peer is
 	// ordinary. EVERY REPLY HERE WHEN ctx ENDS IS COLLECTED, however late its
-	// asker looks. An error means the ask could not be made, never "nobody
-	// received it". A BROKER THIS NODE CANNOT REACH IS REFUSED BEFORE ANYTHING
+	// asker looks. An error means nobody was handed the request, never "nobody
+	// answered it". A BROKER THIS NODE CANNOT REACH IS REFUSED BEFORE ANYTHING
 	// IS SENT (ErrUnavailable), never buffered to go out after its asker was
 	// told it failed. REPLIES ARE UNORDERED and carry no sender: only the
 	// payload can say who did not answer.
@@ -1103,8 +1116,8 @@ type EventQueue interface {
 
 	// AskEach is [EventQueue.Ask] with each reply handed to each AS IT
 	// ARRIVES rather than collected for the end, until ctx is done or each
-	// answers false. Everything Ask promises holds: an ask nobody serves
-	// returns at once, nothing is retained, fewer replies than hoped for is not
+	// answers false. Everything Ask promises holds: an ask nobody serves is
+	// refused at once as one, nothing is retained, fewer replies than hoped for is not
 	// an error, a broker this node cannot reach is refused before anything is
 	// sent, and the replies are unordered and carry no sender.
 	//
@@ -1253,14 +1266,14 @@ type EventQueue interface {
 	// PauseTopic pauses ONE subscription's delivery under a named reason, for
 	// the attachment at names, and refuses with ErrAttachmentGone, holding
 	// nothing, when at is not the pair's current attachment (the package doc
-	// says why). Holds are reason-scoped and keyed by the (topic, group) PAIR,
-	// so a second subsystem gating the same inbox cannot release the first one's
-	// hold by lifting its own, and a hold on one group does not gate every other
-	// group on a shared subject. The engine holds a seat's inbox under four,
-	// each lifted only by the subsystem that took it: a company with no turn
-	// engine, a person's pause, a spent budget window, and a detached executor
-	// holding the seat (or an answer's resume it owes) — see
-	// internal/agent/inbox's Hold and the engine's budget park.
+	// says why). Holds are scoped by reason and keyed by the (topic, group) PAIR,
+	// so lifting one subsystem's releases no other's and gates no other group. IT
+	// SPENDS NOTHING of what a drain had in hand, which waits with the consumer
+	// for its next drain, the turn that took the hold deferring or not; mail that
+	// comes in after it may go back for a peer, never to a dead letter. The engine
+	// holds a seat's inbox under four, each lifted only by the subsystem that took
+	// it: a company with no turn engine, a person's pause, a spent budget window,
+	// and a detached executor holding the seat (or an answer's resume it owes).
 	PauseTopic(ctx context.Context, topic, group string, at Attachment, reason string) error
 
 	// ResumeTopic releases one reason's hold on the attachment at names,
@@ -1275,10 +1288,11 @@ type EventQueue interface {
 	// drain, in the order the subscription holds them, and answers how many.
 	// None aside is no error: a caller readmits whatever its transition freed.
 	// A Readmit landing while a handler runs readmits the delivery that handler
-	// then sets aside under key. It touches no broker, so it never answers
+	// then sets aside under key. EXCEPT the events it names, which wait on under
+	// key, whichever of the two they are. It touches no broker, so it never answers
 	// ErrUnavailable; the delivery is still unacknowledged and its count
 	// unspent, so what it hands back is the delivery the backend made.
-	Readmit(ctx context.Context, topic, group, key string) (int, error)
+	Readmit(ctx context.Context, topic, group, key string, except ...uuid.UUID) (int, error)
 
 	// WaitForHandlers waits for in-flight handlers, returning how many
 	// were still running when the wait ended. Zero means a clean drain;
@@ -1431,20 +1445,6 @@ func eventType(ev *events.Event) string {
 	return ev.Type
 }
 
-// JoinLane is what a drain has left to dispatch once lane mail that landed
-// mid-drain joins it: partitioned and ordered again, so the lane's partitions
-// run next and an event the drain held under the same key joins their turn.
-func JoinLane[T any](rest []Partition[T], lane []T, key BatchKeyFunc, eventOf func(T) *events.Event) []Partition[T] {
-	if len(lane) == 0 {
-		return rest
-	}
-	var items []T
-	for _, p := range rest {
-		items = append(items, p.Items...)
-	}
-	return OrderForDispatch(PartitionByKey(append(items, lane...), key, eventOf), eventOf)
-}
-
 // OrderForDispatch is the one place BOTH levels of a drained batch's ordering
 // are decided. Between partitions: one holding a priority event ([Prioritized])
 // first, so a person waiting is answered before background work, then oldest
@@ -1458,10 +1458,15 @@ func JoinLane[T any](rest []Partition[T], lane []T, key BatchKeyFunc, eventOf fu
 // nothing holds back (a stall, poison charged to healthy mail). Stable sorts
 // that fall back to arrival order: ordering must never block delivery.
 func OrderForDispatch[T any](parts []Partition[T], eventOf func(T) *events.Event) []Partition[T] {
-	out := slices.Clone(parts)
-	oldest := make(map[string]time.Time, len(out))
-	urgent := make(map[string]bool, len(out))
-	for i, p := range out {
+	// AGED BY PARTITION, never by key: one key's mail may take several turns
+	// ([Dispatch]).
+	type aged struct {
+		part   Partition[T]
+		oldest time.Time
+		urgent bool
+	}
+	order := make([]aged, len(parts))
+	for i, p := range parts {
 		items := slices.Clone(p.Items)
 		slices.SortStableFunc(items, func(a, b T) int {
 			ea, eb := eventOf(a), eventOf(b)
@@ -1470,31 +1475,29 @@ func OrderForDispatch[T any](parts []Partition[T], eventOf func(T) *events.Event
 			}
 			return ea.Timestamp.Compare(eb.Timestamp)
 		})
-		out[i].Items = items
-
-		var min time.Time
+		a := aged{part: Partition[T]{Key: p.Key, Items: items}}
 		for _, item := range items {
 			ev := eventOf(item)
 			if ev == nil {
 				continue
 			}
 			if Prioritized(ev) {
-				urgent[p.Key] = true
+				a.urgent = true
 			}
-			if min.IsZero() || ev.Timestamp.Before(min) {
-				min = ev.Timestamp
+			if a.oldest.IsZero() || ev.Timestamp.Before(a.oldest) {
+				a.oldest = ev.Timestamp
 			}
 		}
-		oldest[p.Key] = min
+		order[i] = a
 	}
-	slices.SortStableFunc(out, func(a, b Partition[T]) int {
-		if ua, ub := urgent[a.Key], urgent[b.Key]; ua != ub {
-			if ua {
+	slices.SortStableFunc(order, func(a, b aged) int {
+		if a.urgent != b.urgent {
+			if a.urgent {
 				return -1
 			}
 			return 1
 		}
-		ta, tb := oldest[a.Key], oldest[b.Key]
+		ta, tb := a.oldest, b.oldest
 		switch {
 		// A partition with no comparable timestamp sorts LAST, and
 		// stably among its own kind — so it keeps arrival order relative
@@ -1522,6 +1525,10 @@ func OrderForDispatch[T any](parts []Partition[T], eventOf func(T) *events.Event
 			return 0
 		}
 	})
+	out := make([]Partition[T], len(order))
+	for i, a := range order {
+		out[i] = a.part
+	}
 	return out
 }
 

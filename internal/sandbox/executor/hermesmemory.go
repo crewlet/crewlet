@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,7 +18,8 @@ import (
 // HERMES'S SKILLS DIRECTORY HAS THREE OWNERS BESIDE THE SEAT: the skills
 // Hermes seeds from its own release (named in skills/.bundled_manifest, synced
 // at its start: measured on 0.23.3), the ones `hermes skills install` fetched
-// (skills/.hub/lock.json), and the ones the launch delivered. A skill is a
+// (skills/.hub/lock.json), and the ones the launch delivered. NONE OF THEM OWNS
+// WHAT THE SEAT'S STORED SET HOLDS, but a skill the run fetched over it. A skill is a
 // directory holding a SKILL.md, named as Hermes names it ([executorkeep.HermesSkillName]);
 // Hermes's own test of a skill its agent wrote is the same, neither bundled
 // nor hub-installed (tools/skill_usage.py:260-271 at v0.23.3, read).
@@ -54,13 +57,13 @@ func hermesCuratorCarried() []string {
 // The curator's files are the seat's, an archived built-in too
 // ([hermesCuratorFiles]). What lies beside a skill a run holds is not
 // Hermes's, though that skill's own file is in no listing ([memoryRead.held]).
-func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead) (map[string]bool,
-	memoryEdited, error) {
+func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read memoryRead, seat memorySeat) (
+	harnessOwn, error) {
 	theirs := map[string]hermesWrote{} // by name
 	root := paths.HermesHome()
 	manifest, err := readIfAny(ctx, box, paths, path.Join(root, hermesSkillsDir, ".bundled_manifest"))
 	if err != nil {
-		return nil, nil, fmt.Errorf("executor: reading Hermes's manifest of its bundled skills: %w", err)
+		return harnessOwn{}, fmt.Errorf("executor: reading Hermes's manifest of its bundled skills: %w", err)
 	}
 	for _, line := range strings.Split(strings.TrimPrefix(string(manifest), "\uFEFF"), "\n") {
 		name, hash, _ := strings.Cut(executorkeep.HermesStrip(line), ":")
@@ -77,26 +80,36 @@ func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read me
 			names[dir] = executorkeep.HermesSkillName(contents[p], path.Base(dir))
 		}
 	}
-	lock, err := readIfAny(ctx, box, paths, path.Join(root, hermesSkillsDir, ".hub", "lock.json"))
-	if err != nil {
-		return nil, nil, fmt.Errorf("executor: reading Hermes's record of its hub-installed skills: %w", err)
-	}
-	var hub struct {
-		Installed map[string]struct {
-			InstallPath string `json:"install_path"`
-			ContentHash string `json:"content_hash"`
-		} `json:"installed"`
-	}
-	if json.Unmarshal(lock, &hub) == nil {
-		for name, e := range hub.Installed {
-			under := []string{name}
-			if dir := path.Join(hermesSkillsDir, e.InstallPath); e.InstallPath != "" && names[dir] != "" {
-				under = append(under, names[dir])
-			}
-			for _, n := range under {
-				theirs[n] = hermesWrote{bundled: theirs[n].bundled, hub: e.ContentHash}
-			}
+	for p := range seat.files { // a skill of the seat's whose SKILL.md is gone is the seat's still
+		if dir := path.Dir(p); executorkeep.IsSkillFile(p) && names[dir] == "" && strings.HasPrefix(p, hermesSkillsDir+"/") {
+			names[dir] = path.Base(dir)
 		}
+	}
+	hub, err := hermesHub(ctx, box, paths)
+	if err != nil {
+		return harnessOwn{}, err
+	}
+	fetched := map[string]bool{} // the directories the run had Hermes fetch a skill to
+	for name, e := range hub {
+		under := []string{name}
+		if e.dir != "" && names[e.dir] != "" {
+			under = append(under, names[e.dir])
+		}
+		for _, n := range under {
+			theirs[n] = hermesWrote{bundled: theirs[n].bundled, hub: e.hash}
+		}
+		if e.dir != "" && !e.found && !seat.launching && seat.fetched[name] != e.kept {
+			fetched[e.dir] = true
+		}
+	}
+	// seats reports whether p, in the skill at dir where in is set, is the seat's:
+	// a file of its set, or any beside a SKILL.md of it, whatever its name, which
+	// Hermes may ship later and leaves alone then (tools/skills_sync.py at v1.1.0,
+	// read). NOT WHERE THE RUN HAD HERMES FETCH A SKILL THERE, whose entry in the
+	// lock file, stamped with its time, is not the launch's. A run may write that
+	// file as it may the skill: it decides over its own text alone.
+	seats := func(p, dir string, in bool) bool {
+		return !inHeld(fetched, p) && (seat.files[p] || in && seat.files[dir+"/"+executorkeep.SkillFile])
 	}
 	seeded := map[string]bool{}
 	for p := range listed {
@@ -105,15 +118,76 @@ func hermesOthers(ctx context.Context, box sandbox.Sandbox, paths Paths, read me
 			continue
 		}
 		dir, ok := hermesSkillOf(p, names)
+		if seats(p, dir, ok) {
+			continue
+		}
 		_, its := theirs[names[dir]]
 		_, itsLink := theirs[path.Base(p)]
 		if its || !ok && (itsLink || !slices.Contains(read.links, p)) {
 			seeded[p] = true
 		}
 	}
-	return seeded, func(ctx context.Context, launched func(string) (bool, bool)) ([]string, error) {
-		return hermesEdited(ctx, box, path.Join(root, hermesSkillsDir), seeded, names, theirs, launched)
-	}, nil
+	return harnessOwn{files: seeded, fetched: fetched,
+		named: func(dir string) bool {
+			_, its := theirs[cmp.Or(names[dir], path.Base(dir))]
+			return its
+		},
+		edited: func(ctx context.Context, launched func(string) (bool, bool)) ([]string, error) {
+			return hermesEdited(ctx, box, path.Join(root, hermesSkillsDir), seeded, names, theirs, launched)
+		}}, nil
+}
+
+// hermesFetch is Hermes's record of a skill `hermes skills install` fetched:
+// the directory it wrote it to, under its home, the hash it keeps of the skill
+// and a digest of the whole entry, its time of install among it. found is one
+// it fetched nothing for: its start records as its own a skill it finds byte for
+// byte one of its optional ones, the seat's maybe (tools/skills_sync_optional.py
+// at v1.1.0, read).
+type hermesFetch struct {
+	dir, hash, kept string
+	found           bool
+}
+
+// hermesHub is Hermes's record of the skills it fetched, by name; none where
+// its lock file does not read.
+func hermesHub(ctx context.Context, box sandbox.Sandbox, paths Paths) (map[string]hermesFetch, error) {
+	lock, err := readIfAny(ctx, box, paths, path.Join(paths.HermesHome(), hermesSkillsDir, ".hub", "lock.json"))
+	if err != nil {
+		return nil, fmt.Errorf("executor: reading Hermes's record of its hub-installed skills: %w", err)
+	}
+	var hub struct {
+		Installed map[string]json.RawMessage `json:"installed"`
+	}
+	_ = json.Unmarshal(lock, &hub)
+	out := make(map[string]hermesFetch, len(hub.Installed))
+	for name, raw := range hub.Installed {
+		var e struct {
+			InstallPath string `json:"install_path"`
+			ContentHash string `json:"content_hash"`
+			Verdict     string `json:"scan_verdict"`
+		}
+		var spaced bytes.Buffer
+		if json.Unmarshal(raw, &e) != nil || json.Compact(&spaced, raw) != nil {
+			continue
+		}
+		f := hermesFetch{hash: e.ContentHash, kept: executorkeep.FileDigest(spaced.String()),
+			found: e.Verdict == "backfilled"}
+		if e.InstallPath != "" {
+			f.dir = path.Join(hermesSkillsDir, e.InstallPath)
+		}
+		out[name] = f
+	}
+	return out, nil
+}
+
+// hermesFetched implements [memoryStore.Fetched].
+func hermesFetched(ctx context.Context, box sandbox.Sandbox, paths Paths) (map[string]string, error) {
+	hub, err := hermesHub(ctx, box, paths)
+	out := make(map[string]string, len(hub))
+	for name, e := range hub {
+		out[name] = e.kept
+	}
+	return out, err
 }
 
 // hermesWrote is the hash Hermes keeps of a skill as it wrote it, bundled in

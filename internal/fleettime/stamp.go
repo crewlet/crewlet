@@ -61,6 +61,17 @@ func (d Deadline) Until(c Clock) time.Duration {
 	return max(d.deadline.Sub(c.earliest()), 0)
 }
 
+// Past is the least time since d passed on c, read at the earliest the fleet's
+// time can be, the edge [Deadline.Passed] judges at, never negative: zero
+// before. A DOOR (package doc): a duration leaves here for an alarm over what
+// was due by d. Zero for the zero Deadline, which was never due.
+func (d Deadline) Past(c Clock) time.Duration {
+	if d.deadline.IsZero() {
+		return 0
+	}
+	return max(c.earliest().Sub(d.deadline), 0)
+}
+
 // IsZero reports the zero Deadline, as its time's IsZero does.
 func (d Deadline) IsZero() bool { return d.deadline.IsZero() }
 

@@ -67,6 +67,17 @@
 // where this build originates a loss is it held to [Losses], by
 // internal/sandbox's gate that every loss it says is a constant named here.
 //
+// # An end is never lost for its detail
+//
+// A turn's end is what frees its conversation for the next turn, so one part of
+// it a record cannot hold costs that part alone ([Ending.Held]), said on a log
+// line, never the end. The run's row, the log's writer ([Ending.Fitted]) and its
+// applier hold it to one table. A bound the applier reads IS PART OF THE RECORD:
+// two nodes that hold different ones write different rows from one record, so
+// moving one, or what a word's form is, takes a record version of its own, as a
+// new field does. An outcome of a newer build is therefore kept as written and
+// read as lost ([ReadOutcome]).
+//
 // # A session no run starts in
 //
 // A harness's refusal in words nobody knows is counted per session, on the turn's
@@ -271,8 +282,8 @@
 // later driver's or runtime's allocations. A child past its limit ends on its
 // own allocation's failure (the driver's, the C allocator's or Go's) and its
 // store is refused. A race build holds the detector's shadow as data too
-// (437 MiB at its limit), so it is held to what it holds then and twice the
-// rest; a release is never race-built. A row is never larger than its store.
+// (437 MiB at its limit), so it is held to what it holds then, twice the
+// rest and one heap arena's shadow; a release is never race-built. A row is never larger than its store.
 // The node's rebuilds share one store at the bound's, its data and its main
 // stack ([StoreRoomMemoryBytes], 3,048 MiB), the line internal/nodebudget
 // keeps.

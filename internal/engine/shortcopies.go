@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/shortcopy"
@@ -11,6 +12,17 @@ import (
 // and satisfied by the JetStream queue ([jetstream.Queue.ShortCopies]).
 type brokerCopies interface {
 	ShortCopies() []shortcopy.Short
+	RefillShortCopies(ctx context.Context)
+}
+
+// startCopyRefills lets this node's embedded broker take a short copy anew. Past the
+// publish gate alone: a refill writes a stream's configuration, as a capacity
+// operation does, and a node that publishes runs only while none is open
+// ([Engine.admit]).
+func (e *Engine) startCopyRefills(ctx context.Context) {
+	if b, ok := e.backends.Queue.(brokerCopies); ok {
+		b.RefillShortCopies(ctx)
+	}
 }
 
 // shortCopiesReading fills the alarm reading with the streams this node's
@@ -25,14 +37,18 @@ func (e *Engine) shortCopiesReading(now time.Time, out *statelog.Reading) {
 	}
 }
 
-// shortCopies fills out with short at now, naming the stream that lacks the most.
+// shortCopies fills out with short at now, naming the stream that lacks the most, or
+// before any that takes writes the one that lacks the most of those that take none.
 func shortCopies(short []shortcopy.Short, now time.Time, out *statelog.Reading) {
 	out.ShortCopies = len(short)
-	for _, s := range short {
-		if s.Missing <= out.ShortCopyMissing {
+	for i, s := range short {
+		halted, first := s.Halt != "", out.ShortCopyHalt != ""
+		// One that only the files tell of lacks 0 by its counts.
+		if i > 0 && (first && !halted || first == halted && s.Missing <= out.ShortCopyMissing) {
 			continue
 		}
 		out.ShortCopyStream, out.ShortCopyMember, out.ShortCopyMissing = s.Stream, s.Member, s.Missing
+		out.ShortCopyWhole, out.ShortCopyRefill, out.ShortCopyHalt = s.Whole, s.Refill, s.Halt
 		out.ShortCopyFor = max(now.Sub(s.Since), 0)
 	}
 }

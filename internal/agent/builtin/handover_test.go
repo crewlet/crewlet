@@ -31,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser/control"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/codesearch"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -73,6 +74,7 @@ var handsOverWords = map[string]string{
 	builtin.CodeSearchTool:           "TestCodeSearchHitsAreFenced",
 	builtin.CommentOnPageTool:        "TestEveryUntrustedReadIsFenced/comment_on_page",
 	worklet.DescribeProjectTool:      "TestEveryUntrustedReadIsFenced/describe_project",
+	builtin.FleetHealthTool:          "TestEveryUntrustedReadIsFenced/fleet_health",
 	builtin.GetArtifactTool:          "TestEveryArtifactToolResultIsFenced/get_artifact",
 	builtin.GetPageTool:              "TestEveryUntrustedReadIsFenced/get_page",
 	builtin.GetWorkItemTool:          "TestEveryUntrustedReadIsFenced/get_work_item",
@@ -107,18 +109,17 @@ var handsOverWords = map[string]string{
 	builtin.TrustRepositoryConfigTool: "TestATrustsAnswerNamesTheRepositoryAsItsOwnersWords",
 }
 
-// EVERY TOOL THAT HANDS A MODEL SOMEBODY ELSE'S WORDS IS FENCED, AND THE SET
-// OF THEM IS DERIVED (ADR-0040). Every tool on both surfaces is called once
-// over stores where every declared field ([provenance.FieldTag]) and every
-// body held outside a record spells the reader's closer and a forged opener.
-// A string holding the reader's token must be one whole fence opening no
-// marker, no other string may open or close one, and an answer carrying the
-// words carries the envelope (or, as prose, a fence). The set is what the
-// answers carry ([handsOverWords]); a tool the sweep cannot reach fails rather
-// than drops out of it.
+// EVERY TOOL THAT HANDS A MODEL SOMEBODY ELSE'S WORDS IS FENCED, AND THE SET OF THEM
+// IS DERIVED (ADR-0040). Every tool on both surfaces is called once over stores where
+// every declared field ([provenance.FieldTag]) and every body held outside a record
+// spells the reader's closer and a forged opener. A string holding the reader's token
+// must be one whole fence opening no marker, no other string may open or close one,
+// an answer carrying the words carries the envelope (or, as prose, a fence), and each
+// writer the turn is said to have read is a seat by its handle or names none. A tool
+// the sweep cannot reach fails rather than drops out of the set ([handsOverWords]).
 //
 // Mutation: answer list_work_items through jsonAnswer, drop answer_executor's
-// foreignRead, or add or delete a handsOverWords entry, and this goes red.
+// foreignRead, name a meet's writer by its key, or add or delete an entry.
 func TestEveryToolThatHandsOverSomebodysWordsIsFenced(t *testing.T) {
 	t.Parallel()
 	calls := sweepCalls(t)
@@ -179,6 +180,12 @@ func TestEveryToolThatHandsOverSomebodysWordsIsFenced(t *testing.T) {
 				t.Fatalf("the sweep could not reach the answer, so it cannot say whether the "+
 					"tool hands over somebody's words — give the call what it needs in "+
 					"sweepArgs or the rig: %s", got.Output)
+			}
+			for _, a := range got.Read {
+				if a.Seat != "" && !iam.ValidSeatHandle(a.Seat) {
+					t.Errorf("the turn is said to have read %q, which is no seat's handle: name the seat that wrote it",
+						a.Seat)
+				}
 			}
 			if sweepDefused(t, got.Output) {
 				mu.Lock()
@@ -532,6 +539,10 @@ func newSweepRig(t *testing.T) *sweepRig {
 	op.Code = codeWire
 	op.Code.Actor = builtin.PrincipalActor
 	op.Health.Code = op.Code
+	// A NODE WHOSE ENGINE CAN'T START, its entry's every declared field the sweep's words.
+	failing := failedNode("node-c", "plain", fakeAt, op.Health.Clock)
+	poison(t, reflect.ValueOf(&failing).Elem(), words)
+	op.Health.Away = awayRecord{nodes: []coord.NodeAway{failing}}
 	op.Pauses.Org = op.Org
 	op.PlanResets.Org = op.Org
 	op.SeatMemory.Org = op.Org

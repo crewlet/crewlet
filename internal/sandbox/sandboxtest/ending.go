@@ -80,7 +80,8 @@ func testAFinishedRunIsNotRecreatedByALateWrite(t *testing.T, s sandbox.PendingS
 			return s.MarkAwaiting(ctx, "t1", sandbox.Clarification{AskedAt: time.Now().UTC()})
 		},
 		"MarkSuspended": func() error {
-			_, err := s.MarkSuspended(ctx, "t1", suspension())
+			_, err := s.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: launch,
+				State: json.RawMessage(suspendedState)})
 			return err
 		},
 		"ClaimOwnership": func() error {
@@ -296,7 +297,8 @@ func testADecidedRunTakesNoOtherWrite(t *testing.T, s sandbox.PendingStore) {
 		// two — and its turn reports itself stopped rather than as a
 		// suspension that failed.
 		"MarkSuspended": func() error {
-			_, err := s.MarkSuspended(ctx, "t1", suspension())
+			_, err := s.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: launch,
+				State: json.RawMessage(suspendedState), Iteration: parkedIteration})
 			return err
 		},
 	}
@@ -525,7 +527,7 @@ func testAReleaseCountsAFailedResumeOntoTheJob(t *testing.T, s sandbox.PendingSt
 	mustLaunched(t, s, run("t1"))
 	for i, at := range []time.Time{base, base.Add(20 * time.Minute)} {
 		release := releaseOf(mustClaim(t, s, "t1"))
-		release.Collected, release.ResumeFailedAt = true, at
+		release.Collected, release.ResumeFailedAt, release.ResumeBackedOff = true, at, true
 		if released, err := s.ReleaseClaim(ctx, "t1", release); err != nil || !released {
 			t.Fatalf("release t1 failed resume %d = %v, %v", i+1, released, err)
 		}
@@ -535,16 +537,27 @@ func testAReleaseCountsAFailedResumeOntoTheJob(t *testing.T, s sandbox.PendingSt
 		t.Fatalf("the job counts %d failed resumes since %v, want 2 since %v",
 			got.Launch.ResumeFailures, got.Launch.ResumeFailingSince, base)
 	}
+	// A FAILURE OF THE NODE'S waits before the next attempt and is not dated.
+	uncounted := releaseOf(mustClaim(t, s, "t1"))
+	uncounted.Collected, uncounted.ResumeBackedOff = true, true
+	if released, err := s.ReleaseClaim(ctx, "t1", uncounted); err != nil || !released {
+		t.Fatalf("release t1 backed off = %v, %v", released, err)
+	}
+	if got := mustGet(t, s, "t1"); got.Launch.ResumeBackoffs != 3 || got.Launch.ResumeFailures != 2 {
+		t.Fatalf("the job counts %d waits and %d failures, want 3 and 2", got.Launch.ResumeBackoffs,
+			got.Launch.ResumeFailures)
+	}
 	held := releaseOf(mustClaim(t, s, "t1"))
 	held.Collected, held.Hold = true, &sandbox.Refusal{Condition: "provider", Until: fleetAt(base).DeadlineIn(time.Hour)}
 	if released, err := s.ReleaseClaim(ctx, "t1", held); err != nil || !released {
 		t.Fatalf("release t1 held = %v, %v", released, err)
 	}
-	if got := mustGet(t, s, "t1"); got.Launch.ResumeFailures != 2 {
-		t.Fatalf("a held resume moved the failed count to %d, want 2", got.Launch.ResumeFailures)
+	if got := mustGet(t, s, "t1"); got.Launch.ResumeFailures != 2 || got.Launch.ResumeBackoffs != 3 {
+		t.Fatalf("a held resume moved the counts to %d failures and %d waits, want 2 and 3",
+			got.Launch.ResumeFailures, got.Launch.ResumeBackoffs)
 	}
 	mustLaunched(t, s, run("t1"))
-	if got := mustGet(t, s, "t1"); got.Launch.ResumeFailures != 0 ||
+	if got := mustGet(t, s, "t1"); got.Launch.ResumeFailures != 0 || got.Launch.ResumeBackoffs != 0 ||
 		!got.Launch.ResumeFailingSince.IsZero() {
 		t.Fatal("a relaunch's job inherited the failed resumes of the job before it")
 	}

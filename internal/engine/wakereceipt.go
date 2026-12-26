@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/steer"
@@ -70,9 +69,7 @@ func (e *Engine) tookOver(ctx context.Context, handle string, took tookWakes) {
 	case len(triggers) == 0, took.as == chatlet.TakenStopped:
 	case took.as == chatlet.TakenHandedBack:
 		e.intakes.handBack(handle, triggers)
-		if slices.ContainsFunc(took.wakes, func(w steer.Wake) bool { return w.Given }) {
-			e.weighGivenBack(ctx, handle, took.turn)
-		}
+		e.readmitHandedBack(ctx, handle, took.turn)
 	default:
 		e.settleWaiting(ctx, handle, triggers)
 		// KEPT, NOT FORGOTTEN: the run may hand it back, and weighed as new beside
@@ -101,22 +98,22 @@ func (e *Engine) tookOver(ctx context.Context, handle string, took tookWakes) {
 	}()
 }
 
-// weighGivenBack has handle's inbox hand back what waits on turn's run, which handed
-// back a message its seat had given it: WEIGHED AGAIN NOW, not once the run has left,
-// since the seat's judgement was all that made it wait for that run.
-func (e *Engine) weighGivenBack(ctx context.Context, handle, turn string) {
+// readmitHandedBack has handle's inbox hand back what waits on turn's run, which handed
+// a message back: DECIDED AGAIN NOW, not once the run has left, since the seat may have
+// room for its turn. What the run still holds, or is about its work, waits on.
+func (e *Engine) readmitHandedBack(ctx context.Context, handle, turn string) {
 	rt := e.sandbox.Load()
 	if rt == nil {
 		return
 	}
 	n, err := rt.coordinator.HandBackFrom(ctx, handle, turn)
 	if err != nil {
-		log.WarnContext(ctx, "seat_intake_hand_back_failed", "seat", handle, "turn_id", turn,
+		log.WarnContext(ctx, "seat_wake_hand_back_failed", "seat", handle, "turn_id", turn,
 			"error", err.Error(), "detail", "it goes on waiting until that run stops working")
 		return
 	}
-	log.DebugContext(ctx, "seat_intake_handed_back", "seat", handle, "turn_id", turn, "deliveries", n,
-		"detail", "the run handed back a message its seat had given it, so the seat weighs it again")
+	log.DebugContext(ctx, "seat_wake_handed_back", "seat", handle, "turn_id", turn, "deliveries", n,
+		"detail", "the run handed a message back, so where it runs is decided again, at the head of the inbox")
 }
 
 // markTaken records on handle's receipt for w's message that turnID's running

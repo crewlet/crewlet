@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -239,9 +240,9 @@ type Credential struct {
 	Method CredentialMethod `json:"method"`
 
 	// Verifier is what a presented secret is checked AGAINST, never the
-	// secret: an argon2id digest with its parameters, or a hash of a machine
-	// token or recovery code; for a second factor, the sealed seed
-	// ([MethodTOTP] says why that one is a secret).
+	// secret: a hash of a machine token or recovery code, a password's sealed
+	// digest ([MethodPassword]), or a second factor's sealed seed ([MethodTOTP]
+	// says why that one is a secret).
 	Verifier string `json:"verifier,omitempty"`
 
 	// ExpiresAt is when a reset link, a first password link or a machine
@@ -316,6 +317,12 @@ const (
 // moves one of them and writes no `revoked_at`.
 type Counters struct{ Epoch, Generation uint64 }
 
+// MovedPast reports whether either counter has moved on since stated, which ends
+// what was stated at it. Counters only move forward.
+func (c Counters) MovedPast(stated Counters) bool {
+	return c.Epoch > stated.Epoch || c.Generation > stated.Generation
+}
+
 // EndedBy reports a credential a COUNTER ended: a machine token minted, or a
 // reset link issued, at an epoch or generation since moved on (the comparison
 // [credential.CheckToken] refuses a token on). Counters only move forward, so
@@ -324,7 +331,7 @@ type Counters struct{ Epoch, Generation uint64 }
 // the password after reactivation.
 func (c Credential) EndedBy(now Counters) bool {
 	return (c.Method == MethodToken || c.Method == MethodReset) &&
-		(now.Epoch > c.Epoch || now.Generation > c.Generation)
+		now.MovedPast(Counters{Epoch: c.Epoch, Generation: c.Generation})
 }
 
 // stampIssued is after with every reset link not in before stamped with the
@@ -350,8 +357,8 @@ func stampIssued(before, after []Credential, counters Counters) []Credential {
 // fitHeld is set as a write lands it: unchanged within [MaxHeldCredentials],
 // otherwise without the credentials that LAPSED EARLIEST (revoked, expired on
 // fleet, or ended by a counter at counters, [Credential.EndedBy]) until it
-// fits. It refuses with cause only when the live credentials alone are past
-// the cap.
+// fits. It refuses with cause when the live credentials alone are past the cap,
+// and a password whose digest is not sealed, which no record may carry.
 //
 // A lapsed credential verifies nothing and is kept only for the listing until
 // the sweep collects it; counted as live, a person at the cap was refused a
@@ -362,6 +369,12 @@ func stampIssued(before, after []Credential, counters Counters) []Credential {
 func fitHeld(set []Credential, fleet fleettime.Clock, counters Counters,
 	cause error) ([]Credential, error) {
 
+	for _, c := range set {
+		if c.Method == MethodPassword && !secrets.IsEnvelope(c.Verifier) {
+			return nil, fmt.Errorf("%w: password %s isn't sealed, and neither a "+
+				"password nor its digest is published", cause, c.ID)
+		}
+	}
 	over := len(set) - MaxHeldCredentials
 	if over <= 0 {
 		return set, nil
@@ -426,8 +439,9 @@ func lapsedAt(c Credential, fleet fleettime.Clock, counters Counters) (time.Time
 type CredentialMethod string
 
 const (
-	// MethodPassword is a secret the person knows, held as an argon2id
-	// verifier.
+	// MethodPassword is a secret the person knows, held as an argon2id digest
+	// with its parameters, SEALED under the fleet keyring ([FieldPassword])
+	// before it reaches a payload, as an authenticator's seed is.
 	MethodPassword CredentialMethod = "password"
 
 	// MethodToken is a machine's bearer token, held as a hash.
@@ -656,6 +670,10 @@ type Eviction struct {
 	// eviction needs.
 	By string `json:"by,omitempty"`
 
+	// Stands is where the evicted node stood as this was written ([statelog.Standings.Gone]).
+	// An older build applies the record without it.
+	Stands *statelog.PeerStands `json:"stands,omitempty"`
+
 	Extra map[string]json.RawMessage `json:"-"`
 }
 
@@ -677,6 +695,9 @@ type Generation struct {
 
 	// Gates is what it says of the node gates on its log ([statelog.Decided]).
 	Gates statelog.DecidedGates `json:"gates,omitzero"`
+
+	// Rows is every reanchor those rows stand after, this one first ([statelog.Decided]).
+	Rows []statelog.ReanchoredRows `json:"rows,omitempty"`
 }
 
 // The encode/decode pairs follow [jsoncarry]'s rule: a decode keeps what it

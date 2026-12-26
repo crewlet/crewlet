@@ -160,7 +160,6 @@ func movedInAnOutage(t *testing.T, lands bool, lasts, offset time.Duration) {
 	synctest.Test(t, func(t *testing.T) {
 		var rig *coordRig
 		var runs *outageRuns
-		var gone atomic.Bool
 		holder := func() *Coordinator { return rig.coordinator }
 		rig = newCoordRigWith(t, func(o *CoordinatorOptions) {
 			o.Resume = resumes(func(ctx context.Context, req ResumeRequest) error {
@@ -169,18 +168,21 @@ func movedInAnOutage(t *testing.T, lands bool, lasts, offset time.Duration) {
 				}
 				launch, on := relaunchReq(), holder()
 				if on == rig.coordinator {
-					launch.Decided = func(LaunchDecision) { runs.arm(); gone.Store(true) }
+					// THE SEAT GOES as the write that opens the job goes out.
+					rig.runner.Prepare = runs.opens
 					launch.Fence = func() error {
-						if gone.Load() {
+						if runs.begun() {
 							return errors.New("the seat moved")
 						}
 						return nil
 					}
 				}
-				if _, err := on.Launch(ctx, rig.manager, launch); err != nil {
+				launched, err := on.Launch(ctx, rig.manager, launch)
+				if err != nil {
 					return err
 				}
-				_, err := rig.pending.MarkSuspended(ctx, req.Run.TurnID, Suspension{State: []byte(`{"messages":[]}`)})
+				_, err = rig.pending.MarkSuspended(ctx, req.Run.TurnID, Suspension{Launch: launched.LaunchID,
+					State: []byte(`{"messages":[]}`)})
 				return err
 			})
 		})
@@ -194,7 +196,7 @@ func movedInAnOutage(t *testing.T, lands bool, lasts, offset time.Duration) {
 			rig.coordinator.resumeOwed(t.Context(), before)
 		}()
 		synctest.Wait()
-		if !gone.Load() {
+		if !runs.begun() {
 			t.Fatal("the premise: a relaunch whose job is being opened")
 		}
 		time.Sleep(lasts + offset)
@@ -267,10 +269,12 @@ func (s *lostAnswer) SandboxRunPart(ctx context.Context, turnID string, part coo
 // nothing while the job is opened, back within the budget, and its job runs; back
 // once the launch gave up, and the run ends, its answer handed back to the seat.
 //
-// Mutation: give up at the first call the broker leaves unanswered, and the first
-// case's run is ended or left launching.
+// Mutations: give up at the first call the broker leaves unanswered, and the first
+// case's run is ended or left launching; let a silent ask have its row's whole
+// crossing while the node drains, and the second case's link is back by then.
 func TestARelaunchOpensAcrossALinkThatWentSilent(t *testing.T) {
 	t.Parallel()
+	drains := errors.New("the node drains")
 	for name, inTime := range map[string]bool{"back in time": true, "back too late": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -298,7 +302,17 @@ func TestARelaunchOpensAcrossALinkThatWentSilent(t *testing.T) {
 				go func() { <-runs.again; mend() }()
 			}
 			req := relaunchReq()
-			req.Decided = func(LaunchDecision) { runs.armed.Store(true) }
+			rig.runner.Prepare = func(context.Context) error { runs.armed.Store(true); return nil }
+			if !inTime {
+				req.Draining = func() error {
+					select {
+					case <-runs.again: // The silent ask is under way.
+						return drains
+					default:
+						return nil
+					}
+				}
+			}
 			result, err := rig.coordinator.Launch(t.Context(), rig.manager, req)
 			run, found, getErr := NewCoordStore(across.Member, fleetOf(nil)).Get(t.Context(), "t1")
 			if getErr != nil {
@@ -309,7 +323,7 @@ func TestARelaunchOpensAcrossALinkThatWentSilent(t *testing.T) {
 			case inTime && (err != nil || !found || run.LaunchID != result.LaunchID || run.SandboxID != result.SandboxID):
 				t.Errorf("Launch = %+v, %v, its row there %v of %q in %q; want the job opened once", result, err, found,
 					run.LaunchID, run.SandboxID)
-			case !inTime && (!errors.Is(err, coord.ErrUnavailable) || found && run.Ending == nil || len(told) != 1 ||
+			case !inTime && (!errors.Is(err, drains) || found && run.Ending == nil || len(told) != 1 ||
 				told[0].Reason != types.ExecutorFailureRelaunchFailed || len(back) != 1):
 				t.Errorf("Launch = %v, the row there %v ending %+v, announced %+v, handed back %v; want the run ended, "+
 					"told once and the answer back", err, found, run.Ending, told, back)

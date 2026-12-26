@@ -99,9 +99,8 @@ func listUnder(ctx context.Context, js jetstream.JetStream, read *leaderReader, 
 		return err
 	}
 	latest, err := p.walk(ctx, what)
-	// STOPPED THE MOMENT THE PASS ENDS, before certifying: later writes go into
-	// the client's blocking 256-entry handoff, which nothing reads, and would
-	// park a goroutine and a server-side consumer on it for ever.
+	// STOPPED THE MOMENT THE PASS ENDS, before certifying: nothing reads what
+	// its consumer delivers from here on.
 	p.stop()
 	if err != nil {
 		return err
@@ -334,10 +333,11 @@ func keysUnderAny(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyV
 // still believing in a lost leader drops the request without a word, so a page
 // rather than the whole index is what is retried.
 //
-// An answer naming NO LEADER is refused with [errIndexLeaderless]: it is one
+// An answer naming NO LEADER is asked again too, and never taken: it is one
 // member's own copy while its group elects, and can name less than the quorum
-// committed. A solo broker and an R1 stream name the server that answered, so
-// only a replicated group between leaders is refused.
+// committed. An election past the page's bound fails the listing
+// ([jsapi.ErrLeaderless]). A solo broker and an R1 stream name the server that
+// answered, so only a replicated group between leaders is waited for.
 func keysUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue, keys string) ([]string, error) {
 	leader, err := jsapi.NewLeader(js, bucketStream(kv))
 	if err != nil {
@@ -358,9 +358,6 @@ func keysUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 		}
 		return nil
 	})
-	if errors.Is(err, jsapi.ErrLeaderless) {
-		return nil, errIndexLeaderless
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -375,9 +372,10 @@ func keysUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 // the request, and one request would wait out its caller's deadline or the
 // client's five-second default where a retry reaches the new leader; a late
 // request stays listened for while the next is out. A caller with no deadline
-// is held to those five seconds. A HANDLE OF EACH REQUEST'S OWN, because they
-// can be out together and the client caches each reply on its handle with no
-// lock (lane.stream's reason).
+// is held to those five seconds. AND WHILE THE GROUP HAS NO LEADER, when each
+// member answers its own copy: its sequence and clock are not the leader's. A
+// HANDLE OF EACH REQUEST'S OWN, because they can be out together and the client
+// caches each reply on its handle with no lock (lane.stream's reason).
 func leaderInfo(ctx context.Context, js jetstream.JetStream, stream string) (*jetstream.StreamInfo, error) {
 	return jsprovision.ReadBounded(ctx, js.Options().DefaultTimeout, func(ctx context.Context) (*jetstream.StreamInfo, error) {
 		// js.Stream is itself the info request: the handle carries what it
@@ -386,7 +384,14 @@ func leaderInfo(ctx context.Context, js jetstream.JetStream, stream string) (*je
 		if err != nil {
 			return nil, err
 		}
-		return s.CachedInfo(), nil
+		info := s.CachedInfo()
+		switch {
+		case info == nil:
+			return nil, fmt.Errorf("the answer to a read of %s's info carried none", stream)
+		case info.Cluster != nil && info.Cluster.Leader == "":
+			return nil, jsapi.LeaderlessInfo()
+		}
+		return info, nil
 	}, nil)
 }
 
@@ -400,12 +405,6 @@ func leaderInfo(ctx context.Context, js jetstream.JetStream, stream string) (*je
 // record is a definite answer about one batch ([coord.ErrCustodyUndecidable]):
 // read as an outage it would stop every batch the keeper settles after it.
 var errUndecodableHeaders = errors.New("the leader holds a message whose headers do not decode")
-
-// errIndexLeaderless is a key index a member answered from its own copy while
-// its group had no leader.
-var errIndexLeaderless = errors.New("the key index was answered while the " +
-	"stream had no leader, from one member's own copy, which can name less " +
-	"than the quorum committed")
 
 // certify reads, one at a time, every key the index named that the pass did
 // not deliver LIVE — never delivered, or delivered as a delete or purge marker,

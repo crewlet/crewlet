@@ -27,6 +27,9 @@ import (
 // joinHarness is a donor holding a real replicated estate and a joiner about
 // to replace its own with it.
 type joinHarness struct {
+	// keep is [statelog.AdoptDeps.Keep].
+	keep func(context.Context, statelog.ReadEstate) error
+
 	t       *testing.T
 	nc      *nats.Conn
 	donorDB *store.DB
@@ -99,6 +102,10 @@ type joinHarness struct {
 	// answer, both nil by default.
 	holding map[string]statelog.AskedRecord
 	holds   func(context.Context, map[string]statelog.AskedRecord) (map[string]bool, error)
+
+	// lost is the last record of each log that the joiner's rows applied and the log lost
+	// since, nil by default.
+	lost map[string]uint64
 
 	// broker is the one the donor serves on, for a case that stands up
 	// another.
@@ -241,9 +248,10 @@ func (h *joinHarness) adopter(t *testing.T) *statelog.Adopter {
 		},
 		Need: func(context.Context) (statelog.OfferRequest, error) {
 			return statelog.OfferRequest{
-				Need:        map[string]uint64{"probe": 4_000},
+				Need:        map[string]uint64{"probe": max(4_000, h.lost["probe"])},
 				Generations: map[string]uint32{"probe": 1},
 				Holding:     h.holding,
+				Lost:        h.lost,
 			}, nil
 		},
 		Hold: func(_ context.Context, at map[string]statelog.DomainPosition) (func(), error) {
@@ -265,6 +273,7 @@ func (h *joinHarness) adopter(t *testing.T) *statelog.Adopter {
 			}
 			return h.closeErr
 		},
+		Keep: h.keep,
 		Reopen: func(ctx context.Context) error {
 			h.reopens.Add(1)
 			h.reopenCtxErr = ctx.Err()
@@ -1431,5 +1440,41 @@ func (h *joinHarness) refuseFetch(t *testing.T, status int) {
 			t.Fatalf("subscribe to %s: %v", subject, err)
 		}
 		t.Cleanup(func() { _ = sub.Unsubscribe() })
+	}
+}
+
+// WHAT ONLY THE LIVE ROWS HOLD IS KEPT BEFORE THE COPY REPLACES THEM, off the verified
+// copy and with the live database still open, and a failure to keep it installs nothing.
+//
+// Mutations: keep after the install, or go on past the error, and rows nobody kept are gone.
+func TestNothingIsInstalledBeforeWhatTheCopyLacksIsKept(t *testing.T) {
+	t.Parallel()
+	full := errors.New("no room to keep them")
+	for name, fails := range map[string]error{"kept": nil, "not kept": full} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newJoinHarness(t)
+			asked := 0
+			h.keep = func(ctx context.Context, copied statelog.ReadEstate) error {
+				asked++
+				if h.closes.Load() != 0 {
+					t.Error("the live database was closed before anything was kept from it")
+				}
+				if _, found, err := statelog.CheckpointOf(ctx, copied, specOf(probeDomain{}).Name); err != nil || !found {
+					t.Errorf("the copy answers no checkpoint: %v, %v", found, err)
+				}
+				return fails
+			}
+			_, err := h.adopter(t).Join(t.Context())
+			if !errors.Is(err, fails) {
+				t.Fatalf("the join ended with %v, want %v", err, fails)
+			}
+			if asked != 1 {
+				t.Errorf("asked %d times to keep what the copy lacks, want once", asked)
+			}
+			if installed := h.closes.Load() != 0; installed != (fails == nil) {
+				t.Errorf("installed: %v, with keeping them answering %v", installed, fails)
+			}
+		})
 	}
 }

@@ -21,6 +21,7 @@ import (
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/statelogtest"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
@@ -283,7 +284,7 @@ func (d *DataNode) start(t testing.TB, q *js.Queue) *dataIncarnation {
 		fence.Committed = p.runner.Committed
 		pub, perr := statelog.NewPublisher(statelog.Deps{
 			Domain: gitlet.Domain{}, Spec: spec, Log: p.log, Signer: signer,
-			Standings: p.log, Records: p.records, Rows: rows, Fence: fence,
+			Standings: p.log, Peers: statelogtest.NoPeers, Records: p.records, Rows: rows, Fence: fence,
 			Gates: gitlet.NewGates(p.estate.Reader()), Waiter: p.runner, Voids: p.runner, Identity: p.runner,
 			Admission: reserve, NodeID: writer, Generation: gen,
 		})

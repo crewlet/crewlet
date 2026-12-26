@@ -5,7 +5,6 @@ import (
 	"errors"
 	"reflect"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -269,60 +268,82 @@ func testARunningJobItsNodeEndedIsRecordedOnceForItsOwnJob(t *testing.T, s sandb
 // may end the job for it ([sandbox.HeldAsked]) once its box tried to report at
 // rest after that: never for a job that asked nothing, a try from before the
 // question or a box told to end already, whose own end decides; once; and only
-// through this write, which judges the order.
+// through this write, which judges the order. The question's date is the runs
+// bucket's and the wait since the read this node's own, neither a clock a case
+// moves, so the question is staged as one recorded a minute ago ([heldAgo]).
 //
 // Mutation: date no question, end the job whenever the box rested, or beside the
 // box's own end, and a check goes red.
 func testARunThatAskedAPersonIsEndedOnlyOnceItRestedSince(t *testing.T, s sandbox.PendingStore) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		launch := mustLaunched(t, s, run("t-asked"))
-		end := func(rested time.Duration) bool {
-			t.Helper()
-			ok, err := s.MarkEndedAsked(ctx, "t-asked", launch, rested, time.Now())
-			if err != nil {
-				t.Fatalf("MarkEndedAsked: %v", err)
-			}
-			return ok
+	ctx := t.Context()
+	launch := mustLaunched(t, s, run("t-asked"))
+	end := func(rested time.Duration) bool {
+		t.Helper()
+		ok, err := s.MarkEndedAsked(ctx, "t-asked", launch, rested, time.Now())
+		if err != nil {
+			t.Fatalf("MarkEndedAsked: %v", err)
 		}
-		if end(0) {
-			t.Fatal("a job that asked nothing was ended for its question")
+		return ok
+	}
+	if end(0) {
+		t.Fatal("a job that asked nothing was ended for its question")
+	}
+	if got, err := s.RecordAsk(ctx, "t-asked", launch, branchAsk()); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk = %q, %v", got, err)
+	}
+	heldAgo(t, s, "t-asked", launch, time.Minute)
+	if end(2 * time.Minute) {
+		t.Error("a job was ended for a rest before its question")
+	}
+	if !end(time.Second) {
+		t.Fatal("a job that rested after its question was not ended for it")
+	}
+	if end(0) {
+		t.Error("a second end was written")
+	}
+	if got := mustGet(t, s, "t-asked").Launch.EndedHeld; got != sandbox.HeldAsked {
+		t.Errorf("the job's record says it ended for %q, want %q", got, sandbox.HeldAsked)
+	}
+	if _, err := s.MarkEndedHeld(ctx, "t-asked", launch, sandbox.HeldAsked, 0); err == nil {
+		t.Error("an end for a question was written without its order judged")
+	}
+	told := mustLaunched(t, s, run("t-told"))
+	if got, err := s.RecordAsk(ctx, "t-told", told, branchAsk()); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk = %q, %v", got, err)
+	}
+	if _, ok, err := s.StepHold(ctx, "t-told", told,
+		func(h sandbox.RunHold, _ coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+			h.Ended = sandbox.WhyAsked
+			return h
+		}); err != nil || !ok {
+		t.Fatalf("StepHold = %v, %v", ok, err)
+	}
+	heldAgo(t, s, "t-told", told, time.Minute)
+	if ok, err := s.MarkEndedAsked(ctx, "t-told", told, time.Second, time.Now()); err != nil || ok {
+		t.Errorf("a box told to end for its question was ended for it again = %v, %v", ok, err)
+	}
+}
+
+// heldAgo stages d having passed since a held job's question was recorded, and
+// since an engine claimed its put where one did: both dates, the runs bucket's,
+// moved back by d. The question must have one.
+func heldAgo(t *testing.T, s sandbox.PendingStore, turnID, launch string, d time.Duration) {
+	t.Helper()
+	ago := func(at coord.Stored[coord.InRuns]) coord.Stored[coord.InRuns] {
+		if at.IsZero() {
+			return at
 		}
-		if got, err := s.RecordAsk(ctx, "t-asked", launch, branchAsk()); err != nil || got != sandbox.AskRecorded {
-			t.Fatalf("RecordAsk = %q, %v", got, err)
-		}
-		time.Sleep(time.Minute)
-		if end(2 * time.Minute) {
-			t.Error("a job was ended for a rest before its question")
-		}
-		if !end(time.Second) {
-			t.Fatal("a job that rested after its question was not ended for it")
-		}
-		if end(0) {
-			t.Error("a second end was written")
-		}
-		if got := mustGet(t, s, "t-asked").Launch.EndedHeld; got != sandbox.HeldAsked {
-			t.Errorf("the job's record says it ended for %q, want %q", got, sandbox.HeldAsked)
-		}
-		if _, err := s.MarkEndedHeld(ctx, "t-asked", launch, sandbox.HeldAsked, 0); err == nil {
-			t.Error("an end for a question was written without its order judged")
-		}
-		told := mustLaunched(t, s, run("t-told"))
-		if got, err := s.RecordAsk(ctx, "t-told", told, branchAsk()); err != nil || got != sandbox.AskRecorded {
-			t.Fatalf("RecordAsk = %q, %v", got, err)
-		}
-		if _, ok, err := s.StepHold(ctx, "t-told", told,
-			func(h sandbox.RunHold, _ coord.StoreNow[coord.InRuns]) sandbox.RunHold {
-				h.Ended = sandbox.WhyAsked
-				return h
-			}); err != nil || !ok {
-			t.Fatalf("StepHold = %v, %v", ok, err)
-		}
-		time.Sleep(time.Minute)
-		if ok, err := s.MarkEndedAsked(ctx, "t-told", told, time.Second, time.Now()); err != nil || ok {
-			t.Errorf("a box told to end for its question was ended for it again = %v, %v", ok, err)
-		}
-	})
+		return coord.StoredOn[coord.InRuns](at.Shown().Add(-d))
+	}
+	dated := false
+	if _, ok, err := s.StepHold(t.Context(), turnID, launch,
+		func(h sandbox.RunHold, _ coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+			dated = !h.AskedAt.IsZero()
+			h.AskedAt, h.PutAt = ago(h.AskedAt), ago(h.PutAt)
+			return h
+		}); err != nil || !ok || !dated {
+		t.Fatalf("date run %s's question back: %v, %v, dated %v", turnID, ok, err, dated)
+	}
 }
 
 // HOW A JOB'S HARNESS ENDED IS RECORDED FOR ITS OWN JOB, AND CUT OFF STANDS. The
@@ -459,7 +480,7 @@ func testAReleaseRecordsTheHarnessEndByTheRecordsRule(t *testing.T, s sandbox.Pe
 	}
 }
 
-func testCollectPublishesThePhase(t *testing.T, s sandbox.PendingStore) {
+func testCollectPublishesThePhase(t *testing.T, b timed) {
 	// THE DURABLE HALF OF PUBLISHING A COLLECTED RUN'S PHASE ONCE, and of
 	// what that record states. The launch dates the job on the store's own
 	// clock and names its model; the suspension files it under the
@@ -468,50 +489,47 @@ func testCollectPublishesThePhase(t *testing.T, s sandbox.PendingStore) {
 	// nothing never takes that back. A second launch is a second job with a
 	// record of its own.
 	//
-	// IN A BUBBLE, so the store's clock moves only by the case's own wait: each
-	// job is dated exactly the instant it launched, the second a second after
-	// the first, where the machine's clock held a date only to an order a
-	// coarse clock stamps equal and a stepped one reverses.
-	synctest.Test(t, func(t *testing.T) {
-		launched := time.Now().UTC()
-		r := run("t1")
-		r.Launch = sandbox.LaunchRecord{Model: "claude-sonnet-5",
-			// Not the caller's to choose: the store dates the job.
-			StartedAt: base, Published: true, Iteration: 9}
-		mustLaunched(t, s, r)
-		got := mustGet(t, s, "t1")
-		facts := got.Launch
-		if !facts.StartedAt.Equal(launched) {
-			t.Errorf("the job is dated %s, not the instant it launched, %s", facts.StartedAt, launched)
-		}
-		if facts.Model != "claude-sonnet-5" || facts.Iteration != suspension().Iteration || facts.Published {
-			t.Errorf("the launch record = %+v, want the model, iteration %d and nothing published",
-				facts, suspension().Iteration)
-		}
+	// Each job is dated exactly the instant it launched, the second a second
+	// after the first ([timed]).
+	s, clock := b.store, b.clock
+	launched := clock.Now()
+	r := run("t1")
+	r.Launch = sandbox.LaunchRecord{Model: "claude-sonnet-5",
+		// Not the caller's to choose: the store dates the job.
+		StartedAt: base, Published: true, Iteration: 9}
+	mustLaunched(t, s, r)
+	got := mustGet(t, s, "t1")
+	facts := got.Launch
+	if !facts.StartedAt.Equal(launched) {
+		t.Errorf("the job is dated %s, not the instant it launched, %s", facts.StartedAt, launched)
+	}
+	if facts.Model != "claude-sonnet-5" || facts.Iteration != parkedIteration || facts.Published {
+		t.Errorf("the launch record = %+v, want the model, iteration %d and nothing published",
+			facts, parkedIteration)
+	}
 
-		claimed := mustClaim(t, s, "t1")
-		release := releaseOf(claimed)
-		release.Published = true
-		if released, err := s.ReleaseClaim(t.Context(), "t1", release); err != nil || !released {
-			t.Fatalf("release: released=%v err=%v", released, err)
-		}
-		retry := mustClaim(t, s, "t1")
-		if !retry.Launch.Published {
-			t.Fatal("the retry's claim came back without the publish the first attempt made")
-		}
-		mustRelease(t, s, retry)
-		if !mustGet(t, s, "t1").Launch.Published {
-			t.Error("a release that carried no publish erased the record of one")
-		}
+	claimed := mustClaim(t, s, "t1")
+	release := releaseOf(claimed)
+	release.Published = true
+	if released, err := s.ReleaseClaim(t.Context(), "t1", release); err != nil || !released {
+		t.Fatalf("release: released=%v err=%v", released, err)
+	}
+	retry := mustClaim(t, s, "t1")
+	if !retry.Launch.Published {
+		t.Fatal("the retry's claim came back without the publish the first attempt made")
+	}
+	mustRelease(t, s, retry)
+	if !mustGet(t, s, "t1").Launch.Published {
+		t.Error("a release that carried no publish erased the record of one")
+	}
 
-		// THE SECOND JOB A SECOND LATER, on the bubble's clock.
-		time.Sleep(time.Second)
-		relaunched := launched.Add(time.Second)
-		mustBeginLaunch(t, s, run("t1"))
-		next := mustGet(t, s, "t1")
-		if f := next.Launch; f.Published || f.Iteration != 0 || !f.StartedAt.Equal(relaunched) {
-			t.Errorf("the second job, launched %s, carries %+v: want a record of its own, dated then",
-				relaunched, f)
-		}
-	})
+	// THE SECOND JOB A SECOND LATER, on the store's clock.
+	clock.Advance(time.Second)
+	relaunched := launched.Add(time.Second)
+	mustBeginLaunch(t, s, run("t1"))
+	next := mustGet(t, s, "t1")
+	if f := next.Launch; f.Published || f.Iteration != 0 || !f.StartedAt.Equal(relaunched) {
+		t.Errorf("the second job, launched %s, carries %+v: want a record of its own, dated then",
+			relaunched, f)
+	}
 }

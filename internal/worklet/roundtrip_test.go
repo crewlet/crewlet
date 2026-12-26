@@ -186,7 +186,7 @@ func newRoundTripOn(t *testing.T, q *js.Queue, log *js.DomainLog, node *store.DB
 	r.verifier = testVerifier(t, worklet.Domain{})
 	publisher, err := statelog.NewPublisher(statelog.Deps{
 		Domain: worklet.Domain{}, Spec: worklet.Domain{}.Stream(), Log: log,
-		Standings: log, Records: statelog.VerifiedLog{Log: log, Verifier: r.verifier},
+		Standings: log, Peers: statelogtest.NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: r.verifier},
 		Signer: testSigner(t, worklet.Domain{}), Rows: rows, Fence: fence,
 		Gates: worklet.NewGates(db.Reader()), Waiter: waiter, Voids: waiter, Identity: waiter, NodeID: nodeID,
 		Metrics:       recorder,

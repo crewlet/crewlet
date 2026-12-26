@@ -56,6 +56,11 @@ func TestMain(m *testing.M) {
 			// before whichever role answers — see capture_unix_test.go.
 			fakeReportStdio(dir)
 		}
+		if lines := os.Getenv("FAKE_LOG"); lines != "" {
+			// A harness that says why it is still at work in its log alone, for a
+			// call with tools and without: see spentlog_internal_test.go.
+			fakeLogAndHold(lines)
+		}
 		if os.Getenv(fakeMCPEnv) != "" {
 			runFakeMCPHarness()
 		}

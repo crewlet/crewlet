@@ -49,6 +49,7 @@ import {
 import {
   introducedWarnings,
   managedSentence,
+  notServingSentence,
   unsettledSentence,
   type ConfigRefusal,
 } from "~/protocol/configAnswer.ts";
@@ -145,9 +146,10 @@ function refusalWords(refusal: ConfigRefusal, stage: "check" | "save"): string {
         ? "No company is configured any more, so there is nothing to add a model to."
         : "The configuration changed since this was checked, so nothing was stored. Check the change again.";
     case "draining":
-      return `This node is draining and stored nothing${refusal.detail ? `: ${refusal.detail}` : "."}`;
     case "starting":
-      return `This node is still starting and stored nothing${refusal.detail ? `: ${refusal.detail}` : "."}`;
+    case "engine_failed":
+    case "engine_stopped":
+      return notServingSentence(refusal);
     case "unavailable":
       // CERTAIN, like a drain's: the engine refused before writing, and a wait clears it.
       return `Nothing was stored${refusal.detail ? `: ${refusal.detail}` : "."} Try again in a moment.`;

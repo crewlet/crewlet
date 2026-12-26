@@ -217,7 +217,7 @@ func strandedByAVanishedPeer(t *testing.T, published bool, stranded string) {
 	}
 	waitUntil(t, 10*time.Second, "the reanchor's own record to apply", func() bool {
 		return countRows(t, e, `SELECT COUNT(*) FROM tracker_log_generations
-			WHERE generation = ?`, plan.Generation) == 1
+			WHERE generation = ? AND reason NOT LIKE '%gave up%'`, plan.Generation) == 1
 	})
 	for _, c := range []struct {
 		node string

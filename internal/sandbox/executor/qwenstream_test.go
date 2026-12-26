@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -326,22 +327,24 @@ echo '{"type":"crewlet_qwen_end","stop_reason":"end_turn"}'
 // subagent under the call that started it, the chat file records every one, and
 // the run is charged what the stand-in model was asked, while the subagent's
 // words stay out of the run's answer. A run killed with a subagent working in
-// the background streams none of the subagent's: its chat file's count is the
-// run's, marked for the usage line its kill left unwritten.
+// the background streams none of the subagent's: its chat file holds those steps,
+// and the run is marked for the usage line its kill left unwritten.
 //
-// Mutation: pass a subagent's update over before its usage is counted, take its
+// Mutation: count a memory pass's request as a step, or not a background
+// subagent's; pass a subagent's update over before its usage is counted, take its
 // words for the answer, or charge the stream alone, and a case goes red.
 func TestAQwenSubagentsRequestIsTheRuns(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		name                        string
 		streamed, requests, in, out int
+		steps                       int
 		text, exit                  string
 		gap                         types.SpendGap
 		why                         types.SpendGapWhy
 	}{
-		{name: "inline", streamed: 7, requests: 8, in: 404036, out: 428, text: "MAIN-DONE", exit: "0"},
-		{name: "killed", streamed: 2, requests: 4, in: 202010, out: 214, gap: types.SpendCut,
+		{name: "inline", streamed: 7, requests: 8, steps: 7, in: 404036, out: 428, text: "MAIN-DONE", exit: "0"},
+		{name: "killed", streamed: 2, requests: 4, steps: 4, in: 202010, out: 214, gap: types.SpendCut,
 			why: types.SpendWhyUsageLineMissing},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -370,6 +373,13 @@ func TestAQwenSubagentsRequestIsTheRuns(t *testing.T) {
 			if res.InputTokens != c.in || res.OutputTokens != c.out || res.SpendGap != c.gap || res.SpendGapWhy != c.why {
 				t.Errorf("the run is charged %d in, %d out, marked %q (%q); want %d, %d, %q (%q)", res.InputTokens,
 					res.OutputTokens, res.SpendGap, res.SpendGapWhy, c.in, c.out, c.gap, c.why)
+			}
+			for turnCap, past := range map[int]bool{c.steps: false, c.steps - 1: true} {
+				got, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: turnCap}, queue.NewAnswerBudget(nil))
+				if err != nil || got.TurnCapExceeded != past {
+					t.Errorf("a run of %d steps under a cap of %d reads as past it %v (%v), want %v", c.steps, turnCap,
+						got.TurnCapExceeded, err, past)
+				}
 			}
 		})
 	}

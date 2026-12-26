@@ -12,13 +12,13 @@ import (
 )
 
 // A run whose job was lost with the host it ran on, and the round carried on. A
-// job cut off by its engine's restart, its box root, a departed node
-// ([Waiter.goneAfter]), or a host cut off from the store for the host grace
-// ([Coordinator.loseWithHost]) neither finished nor failed. Its round
-// is carried on ([ResumeRequest.Lost]), in the same box where it is left, its
-// spend read and charged once; at most [MaxRoundLosses] times, since a round
-// whose jobs keep being lost takes its host down. See the package doc, "Lost
-// jobs".
+// job cut off by its engine's restart, its node's stop ([Coordinator.EndHosted]),
+// its box root, a departed node ([Waiter.goneAfter]), or a host cut off from the
+// store for the host grace ([Coordinator.loseWithHost]) neither finished nor
+// failed. Its round is carried on ([ResumeRequest.Lost]), in the same box where
+// it is left, its spend read and charged once; at most [MaxRoundLosses] times,
+// since a round whose jobs keep being lost takes its host down. See the package
+// doc, "Lost jobs".
 
 // MaxRoundLosses is how many of one round's jobs may be lost with their hosts
 // and the round still carried on: the next loss ends the turn.
@@ -50,7 +50,8 @@ const (
 	// systemd restart, or a host reboot. Its box is still there.
 	LossEngineRestarted LossCause = "engine_restarted"
 	// LossBoxGone is a running job whose box is gone from where it ran: a
-	// box root that did not outlive its node, or a container removed under it.
+	// box root that did not outlive its node, a container removed under it, or
+	// one in a container runtime its node does not run now.
 	LossBoxGone LossCause = "box_gone"
 	// LossLaunchNodeGone is a running job whose box was on the host of a node
 	// that left the fleet and did not come back within the host grace
@@ -72,11 +73,16 @@ const (
 	// kubernetes box at its ceiling. A build that does not know it reads it in
 	// general terms.
 	LossBoxOutOfMemory LossCause = "box_out_of_memory"
+	// LossNodeStopped is a job cut short because its node was stopped without
+	// waiting for it ([Coordinator.EndHosted]). Its box is still there. THE ONE
+	// CAUSE RECORDED WHILE THE JOB WORKS, before it is asked to end: whoever
+	// reaches the box next ends one its node went without ending.
+	LossNodeStopped LossCause = "node_stopped"
 )
 
-// LossCauses are the five.
+// LossCauses are the six.
 var LossCauses = []LossCause{LossEngineRestarted, LossBoxGone, LossLaunchNodeGone, LossLaunchNodeStoreSilent,
-	LossBoxOutOfMemory}
+	LossBoxOutOfMemory, LossNodeStopped}
 
 // Valid reports whether this build knows c.
 func (c LossCause) Valid() bool { return slices.Contains(LossCauses, c) }
@@ -97,6 +103,8 @@ func (c LossCause) Why() string {
 			"which left its box unreadable"
 	case LossBoxOutOfMemory:
 		return "its box reached its memory ceiling (providers.sandbox.kubernetes.ceiling), and the kernel ended it"
+	case LossNodeStopped:
+		return "the node it ran on was stopped, which ended it"
 	}
 	return "it was lost with the host it ran on"
 }
@@ -105,7 +113,14 @@ func (c LossCause) Why() string {
 // it did up to then can still be read off it. A box only a node cut off from
 // the coordination store can read ([LossLaunchNodeStoreSilent]) is still where
 // it was, but nothing reads it.
-func (c LossCause) LeavesBox() bool { return c == LossEngineRestarted }
+func (c LossCause) LeavesBox() bool { return c == LossEngineRestarted || c == LossNodeStopped }
+
+// boxWentSince reports whether a loss to cause takes the box that this one left: its node came to
+// be gone for good before anybody read it. Read as still there, a box that nothing can answer for
+// is asked after for as long as the turn has.
+func (l JobLoss) boxWentSince(cause LossCause) bool {
+	return cause == LossLaunchNodeGone && l.Cause.LeavesBox()
+}
 
 // JobLoss is the verdict that a running job was lost with its host — see
 // [PendingRun.Lost].
@@ -153,7 +168,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		unread = errors.New(loss.Cause.Why())
 	)
 	if loss.Cause.LeavesBox() {
-		boxed, _, err := c.boxResult(ctx, run, BoxReadCollect)
+		boxed, _, err := c.boxResult(ctx, run, BoxReadCollect, true)
 		// ONE VERDICT ON A READ THAT FAILED, at one reading of the clock, and
 		// the hand-back below acts on that verdict rather than judging the
 		// failure again ([collectVerdict]).
@@ -209,7 +224,6 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		return nil, c.collectFailed(ctx, run, err)
 	}
 	result = fitText(result)
-	var outcome runOutcome
 	if read {
 		// THE BOX ANSWERED, which ends any run of failed reads behind this
 		// one, and the record rides the claim from here as a collected
@@ -224,26 +238,25 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 			// finished asking is, and the answer carries it on.
 			return nil, c.park(ctx, run, result)
 		}
-		outcome = runOutcome{
-			DeliveredRefs: result.DeliveredRefs, DeliveredRefsElided: result.DeliveredRefsElided,
-			InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
-			CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
-			SpendGap: result.SpendGap,
-		}
 	} else {
-		// UNREAD, SO ITS SPEND IS UNKNOWN rather than nothing: the launch's
-		// record says so, which the cap's alarm and every rollup read
+		// UNREAD, SO ITS SPEND IS UNKNOWN rather than nothing, but for what an
+		// earlier read of the job found ([spentBefore]): the launch's record says
+		// so, which the cap's alarm and every rollup read
 		// ([Coordinator.publishUnread]).
-		result = unreadSpend(result, types.SpendWhyBoxLost)
+		result = spentBefore(run, unreadSpend(result, types.SpendWhyBoxLost))
 		run.Launch = c.publishUnread(ctx, run, result)
-		outcome.SpendGap = result.SpendGap
 	}
-	outcome.Pushed, outcome.PushedElided, outcome.PushedUnread = result.Pushed, result.PushedElided,
-		result.PushedUnread
-	outcome.Lost = &LostRun{
-		Cause: loss.Cause, Why: loss.Cause.Why(),
-		BoxKept: loss.Cause.LeavesBox() && run.SandboxID != "",
-		Losses:  run.RoundLosses + 1, Limit: MaxRoundLosses,
+	outcome := runOutcome{
+		DeliveredRefs: result.DeliveredRefs, DeliveredRefsElided: result.DeliveredRefsElided,
+		Pushed: result.Pushed, PushedElided: result.PushedElided, PushedUnread: result.PushedUnread,
+		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens,
+		CacheReadTokens: result.CacheReadTokens, CacheWriteTokens: result.CacheWriteTokens,
+		SpendGap: result.SpendGap,
+		Lost: &LostRun{
+			Cause: loss.Cause, Why: loss.Cause.Why(),
+			BoxKept: loss.Cause.LeavesBox() && run.SandboxID != "",
+			Losses:  run.RoundLosses + 1, Limit: MaxRoundLosses,
+		},
 	}
 	line := []any{"turn_id", run.TurnID,
 		"agent", run.AgentHandle, "launch_id", run.LaunchID, "cause", string(loss.Cause),
@@ -257,6 +270,31 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 	// files this as the run's account of itself ([ResumeRequest.Lost]) —
 	// cut off, as the result above was, whether or not its box was read.
 	return &lostCarry{run: run, report: runReport(run, withoutShells(result)), outcome: outcome}, nil
+}
+
+// spentBefore is result, of run's job whose box this loss could not read
+// ([unreadSpend]), with what an earlier read found the job had spent: a collection
+// of the whole job, whose round was given back before it went on
+// ([LaunchRecord.Spent]), or its answer's alone, a lower bound
+// ([RunPasses.Answer]). result as it is where nothing read the job.
+func spentBefore(run PendingRun, result Result) Result {
+	var spent ReadSpend
+	switch p := run.JobPasses(); {
+	case run.Launch.Spent != nil:
+		spent = *run.Launch.Spent
+	case p != nil && p.Answer != nil:
+		spent = *p.Answer
+		spent.Gap = types.SpendCut
+	default:
+		return result
+	}
+	result.InputTokens, result.OutputTokens = spent.InputTokens, spent.OutputTokens
+	result.CacheReadTokens, result.CacheWriteTokens = spent.CacheReadTokens, spent.CacheWriteTokens
+	result.Turns, result.SpendGap = spent.Turns, spent.Gap
+	if !spent.Gap.Gapped() {
+		result.SpendGapWhy = ""
+	}
+	return result
 }
 
 // lossSpans is what the line that carries a lost job's round on says of the

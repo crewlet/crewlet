@@ -94,14 +94,16 @@ type agentLauncher struct {
 	// [agentLauncher.refusedIn].
 	delivery []uuid.UUID
 
-	// handsBack is whether the turn's messages can go back to its seat's inbox
-	// ([handsBack]), so that a drain may end what its launch waits for
-	// ([agentLauncher.draining]). False on a resumed segment, which has none left.
-	handsBack bool
+	// messages is what becomes of the turn's messages where its launch ends.
+	messages launchMessages
 
 	// fence is the turn's, built with the launcher as the turn's own is: what
 	// the probe, which is handed none, asks while it waits for a cluster.
 	fence func() error
+
+	// held is how long the turn has waited for boxes something else holds, its opening and
+	// its launch together ([sandbox.HeldWait]).
+	held *sandbox.HeldWait
 
 	// run is the launch past the turn's fence, nil for [agentLauncher.launch]:
 	// a case's stand-in for the sandbox.
@@ -513,7 +515,12 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		BriefNotes: brief,
 		// AND THE NOTES ITS BRIEF TELLS AGAIN, whose reads the record marked
 		// unanswered: recorded read by the job, at their takes' own places.
-		RetoldNotes: retoldNotes(req.Round, req.Retold),
+		RetoldNotes: readAtBrief(req.Round, req.Retold),
+		// AND THE ONES WHOSE SESSION RESTARTED PAST THEM, held from this launch on.
+		ToldAgain: req.ToldAgain,
+		// AND THE MEETS' MESSAGES NO STEP READ, which it tells: recorded read
+		// by the job, where every other wake unread is removed.
+		BriefWakes:  readAtBrief(req.Round, req.Wakes),
 		HandedNotes: handed,
 		CodeHolds:   holds.ids,
 		CodeFloor:   grants.CodeFloor,
@@ -551,6 +558,9 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 		// launch is being built either finds the row or is refused here.
 		Fence:    req.Fence,
 		Draining: l.draining(),
+		// WHAT CANNOT WAIT FOR ITS BOX STARTS, in a new one where it must.
+		MustStart: !l.messages.wait,
+		Held:      l.held,
 	}))
 	holds.settle(err)
 	if err != nil {
@@ -607,7 +617,10 @@ func (l *agentLauncher) launch(ctx context.Context, req runner.AgentRunRequest) 
 	if result.Read != nil {
 		e.keepBoxReading(ctx, company, handle, cell, *result.Read)
 	}
-	return runner.Launched{LaunchID: result.LaunchID, BridgeFrom: bridgeFrom}, nil
+	if l.notes != nil {
+		e.runSteers.briefedWakes(ctx, l.notes.run, result.LaunchID, req.Round, req.Wakes)
+	}
+	return runner.Launched{LaunchID: result.LaunchID, Fence: result.Fence, BridgeFrom: bridgeFrom}, nil
 }
 
 // floorUnusedOutcome is what a launch whose floor drops the briefs told by a
@@ -852,10 +865,10 @@ func (l *agentLauncher) resumed() bool { return l.relaunchRefusedIn != nil }
 // draining is what a launch of l's waits by once its node drains
 // ([sandbox.LaunchRequest.Draining]): [node.ErrDraining], which hands the turn's
 // messages to the seat's next node. NIL WHERE THEY CANNOT GO BACK
-// ([agentLauncher.handsBack]): ending it would lose the turn, a resumed one with what
+// ([launchMessages.goBack]): ending it would lose the turn, a resumed one with what
 // its runs did, where a launch that waits on may still start.
 func (l *agentLauncher) draining() func() error {
-	if !l.handsBack {
+	if !l.messages.goBack {
 		return nil
 	}
 	return func() error {
@@ -1052,7 +1065,7 @@ func (e *Engine) openBridge(ctx context.Context, s *mcpbridge.Session, ledger *b
 	s.Park = e.parkOnCall(s.RunID, job.LaunchID)
 	s.Hold = nil
 	if job.AsksHold {
-		s.Hold = e.runHold(s.RunID, job.LaunchID, s.Handle, sessionFence(s.Surface))
+		s.Hold = e.runHold(s.RunID, job.LaunchID, s.Handle, job.ShellLimit, sessionFence(s.Surface))
 	}
 	s.Memory = nil
 	if job.SavedMemoryDir != "" {
@@ -1133,7 +1146,7 @@ func (e *Engine) callRunner() string {
 // where its browser's relay posts where it has a screen — under THE SAME
 // NAMES THE BRIDGE SERVES, so the box and the bridge cannot disagree.
 func bridgeOpening(endpoint string, s *mcpbridge.Session, steered bool, wait time.Duration) sandbox.Opening {
-	opening := sandbox.Opening{Servers: bridgeServers(endpoint, s, wait)}
+	opening := sandbox.Opening{Servers: bridgeServers(endpoint, s, wait), Token: mcpbridge.TokenOf(endpoint)}
 	if steered {
 		opening.Steer = sandbox.SteerWiring{Server: config.ToolServerName,
 			Tool: mcpbridge.SteerTool, URL: mcpbridge.SteerURL(endpoint)}
@@ -1482,12 +1495,12 @@ func bridgeServers(endpoint string, s *mcpbridge.Session, wait time.Duration) ma
 //
 // conversation and delivery are set for a dispatched segment (its first launch
 // continues and freezes the conversation), notes and relaunchRefusedIn for a
-// resumed one; nil otherwise. handsBack is [handsBack] of a dispatched segment's
-// request, false for a resumed one. See [agentLauncher.delivery],
+// resumed one; nil otherwise. messages is [launchMessagesOf] a dispatched segment's
+// request, zero for a resumed one. See [agentLauncher.delivery],
 // [agentLauncher.notes] and [agentLauncher.relaunchRefusedIn].
 func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
 	conversation *conversationRead, told *toldTurn, delivery []uuid.UUID,
-	handsBack bool, notes *rowSource, relaunchRefusedIn *sandbox.BudgetWindow,
+	messages launchMessages, notes *rowSource, relaunchRefusedIn *sandbox.BudgetWindow,
 ) runner.AgentLauncher {
 	if t == nil || company == nil || company.Models == nil {
 		return nil
@@ -1497,8 +1510,8 @@ func (e *Engine) agentRunFor(company *Company, handle string, t *turnctx.Turn,
 		return nil
 	}
 	return &agentLauncher{engine: e, turn: t, seat: seat, company: company,
-		conversation: conversation, told: told, delivery: delivery, handsBack: handsBack, notes: notes,
-		relaunchRefusedIn: relaunchRefusedIn, fence: e.seatFence(handle)}
+		conversation: conversation, told: told, delivery: delivery, messages: messages, notes: notes,
+		relaunchRefusedIn: relaunchRefusedIn, fence: e.seatFence(handle), held: &sandbox.HeldWait{}}
 }
 
 // agentPlacement is the cell an executor entry runs in: its own `run_in`, then

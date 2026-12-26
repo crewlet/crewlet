@@ -113,9 +113,11 @@ func TestAScopeWhoseParentLiesOutsideTheHomeIsNotTheBoxs(t *testing.T) {
 					if outside && !maps.Equal(treeOf(t, target), before) {
 						t.Fatalf("launch %d changed the person's directory:\n%v\nwant\n%v", i, treeOf(t, target), before)
 					}
-					for f := range readLaunchRecord(t, box).Setup {
-						if outside && within(path.Join(PathsFor(box).Home, f), at) {
-							t.Errorf("launch %d records the person's %s as the setup's", i, f)
+					for _, listed := range readLaunchRecord(t, box).Setup {
+						for f := range listed.Files {
+							if outside && within(path.Join(PathsFor(box).Home, f), at) {
+								t.Errorf("launch %d records the person's %s as the setup's", i, f)
+							}
 						}
 					}
 					kept, want := at, executorkeep.LeftOutReason("")
@@ -364,6 +366,58 @@ func TestAMovedMemoryIsTheLaunchsOwnChoiceAlone(t *testing.T) {
 	}
 }
 
+// A LAUNCH THAT LEAVES CLAUDE CODE'S NOTES ALONE OUTSIDE THE BOX SAYS WHAT PUT THEM
+// THERE: once, by the setting's name, whether it names the place or a link leads on from
+// there; a link alone is said without one, and notes in the home are not named. Not
+// parallel: it reads the log.
+//
+// Mutations, each red: say none a setting names outside the home; leave the setting out.
+func TestALaunchNamesTheSettingThatKeepsNotesOutsideTheBox(t *testing.T) {
+	var logs bytes.Buffer
+	logging.Configure(slog.LevelInfo, logging.FormatJSON, &logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	theirs := t.TempDir()
+	notes, agents := `"`+claudeAutoMemoryStored+`"`, `"`+claudeUserAgentStored+`"`
+	for name, tc := range map[string]struct{ settings, scopes, by string }{
+		"none":                     {settings: `{}`},
+		"a setting, in the home":   {settings: `{"autoMemoryDirectory":"~/notes"}`},
+		"a setting, by name":       {settings: `{"autoMemoryDirectory":"` + theirs + `/n"}`, scopes: notes, by: `"autoMemoryDirectory"`},
+		"a setting, behind a link": {settings: `{"autoMemoryDirectory":"~/linked/n"}`, scopes: notes, by: `"autoMemoryDirectory"`},
+		"a settings file's variable": {settings: `{"env":{"` + claudeMemoryOverride + `":"` + theirs + `/n"}}`, scopes: notes,
+			by: `"` + claudeMemoryOverride + `"`},
+		"the remote directory": {settings: `{"env":{"` + claudeRemoteMemory + `":"` + theirs + `/r"}}`,
+			by: `"` + claudeRemoteMemory + `"`},
+		"a link alone": {scopes: agents},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, box, _ := memoryBox(t)
+			home := PathsFor(box).Home
+			link(t, theirs, filepath.Join(home, "linked"))
+			if tc.settings != "" {
+				put(t, home, ".claude/settings.json", tc.settings)
+			} else {
+				if err := os.RemoveAll(PathsFor(box).ClaudeConfigDir()); err != nil {
+					t.Fatal(err)
+				}
+				link(t, theirs, PathsFor(box).ClaudeConfigDir())
+			}
+			logs.Reset()
+			launchClaudeMemory(t, r, box, memoryOfFiles(sandbox.HarnessMemoryFile{Path: cm + "a.md", Content: "a\n"}))
+			said, want := logs.String(), 1
+			if tc.scopes == "" && tc.by == "" {
+				want = 0
+			}
+			if strings.Count(said, "harness_memory_left_alone") != want ||
+				tc.scopes != "" && !strings.Contains(said, `"scopes":[`+tc.scopes+`]`) {
+				t.Errorf("the launch logged %s, want %d line of %s left alone", said, want, tc.scopes)
+			}
+			if named := strings.Contains(said, `"settings":[`+tc.by+`]`); named != (tc.by != "") || !named && strings.Contains(said, `"settings"`) {
+				t.Errorf("the launch logged %s, want the setting named %q", said, tc.by)
+			}
+		})
+	}
+}
+
 // A SHARED SCOPE WHOSE SETUP NO LAUNCH SAW IS LEFT ALONE FOR AS LONG AS ITS BOX
 // IS KEPT: what stands there once it lies in the home may be the setup's or the
 // person's, so no launch, take or revert after it removes a file there, restores
@@ -583,7 +637,7 @@ func TestAStoreIsRestoredBehindAnAbsoluteLinkInTheHome(t *testing.T) {
 // NOT PARALLEL: it reads the process's log, which parallel cases write to.
 //
 // Mutations, each red: log nothing; name every scope as outside the home; log no
-// link a launch found at a shared scope.
+// link a launch found at a shared scope, or say the setup's of none.
 func TestALaunchLogsWhyItLeftAScopeAlone(t *testing.T) {
 	var logs bytes.Buffer
 	logging.Configure(slog.LevelInfo, logging.FormatJSON, &logs)
@@ -610,15 +664,45 @@ func TestALaunchLogsWhyItLeftAScopeAlone(t *testing.T) {
 		}
 		t.Run("a link at "+name, func(t *testing.T) {
 			box := storesBox(t)
-			link(t, leadTarget(t, box, leadsHome), path.Join(s.row.Root(PathsFor(box)), s.scope.Dir))
+			first := launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+			at := path.Join(s.row.Root(PathsFor(box)), s.scope.Dir)
+			if err := os.RemoveAll(at); err != nil {
+				t.Fatal(err)
+			}
+			link(t, leadTarget(t, box, leadsHome), at)
 			logs.Reset()
-			launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{Made: true})
+			launchMemory(t, s.runner, box, s.memory(), sandbox.MemorySetup{From: first})
 			if scopes, said := leftAlone(t); len(said) != 1 || !strings.Contains(said[0], "a link stands") ||
 				!slices.Equal(scopes, []string{s.scope.stored()}) {
-				t.Errorf("the launch says %q of %v, want the link once", said, scopes)
+				t.Errorf("the launch says %q of %v, want the run's link once", said, scopes)
 			}
 		})
 	}
+	t.Run("a link the setup left", func(t *testing.T) {
+		r, box, home := hermesMemoryBox(t)
+		for _, dir := range []string{"memories", hermesSkillsDir} {
+			if err := os.RemoveAll(filepath.Join(home, dir)); err != nil {
+				t.Fatal(err)
+			}
+			link(t, t.TempDir(), filepath.Join(home, dir))
+		}
+		logs.Reset()
+		launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+		if scopes, said := leftAlone(t); len(said) != 1 || !strings.Contains(said[0], "setup made the directory a link") ||
+			!slices.Equal(slices.Sorted(slices.Values(scopes)), []string{"memories", hermesSkillsDir}) {
+			t.Errorf("the launch says %q of %v, want the setup's two links once", said, scopes)
+		}
+	})
+	t.Run("a shared directory whose setup holds a link", func(t *testing.T) {
+		r, box, home := hermesMemoryBox(t)
+		link(t, t.TempDir(), filepath.Join(home, hermesSkillsDir, "theirs"))
+		logs.Reset()
+		launchMemory(t, r, box, &sandbox.HarnessMemory{}, sandbox.MemorySetup{Made: true})
+		if scopes, said := leftAlone(t); len(said) != 1 || !strings.Contains(said[0], "could not be listed") ||
+			!slices.Equal(scopes, []string{hermesSkillsDir}) || !strings.Contains(logs.String(), `skills/theirs\", a link`) {
+			t.Errorf("the launch says %q of %v, want the skills once, naming the link:\n%s", said, scopes, logs.String())
+		}
+	})
 	const memories = "memories"
 	for name, tc := range map[string]struct {
 		at     func(t *testing.T, home string)

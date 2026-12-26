@@ -30,10 +30,10 @@ import (
 	"github.com/crewlet/crewlet/internal/tools/argval"
 )
 
-// The health tools: fleet_health, each live node as its heartbeat states it,
-// its alarms firing and what its machine is doing, and code_status, the Gitlet
-// nodes' caches and hottest repositories or one repository on each: ONE list
-// ([HealthTools]) a seat's registry and the operator catalogue both take.
+// The health tools: fleet_health, each live node as its heartbeat states it and
+// the nodes that take no work, and code_status, the Gitlet nodes' caches and
+// hottest repositories or one repository on each: ONE list ([HealthTools]) a
+// seat's registry and the operator catalogue both take.
 //
 // An administrator reads them, and a seat only with its role's health grant
 // (`role.health_tools`, authz.SeatGrantHealth); [Withheld] hides them
@@ -64,6 +64,12 @@ type LeaseLister interface {
 // NodeStatusRecords), which fleet_health reads each node's machine from.
 type StatusRecords interface {
 	NodeStatusRecords(ctx context.Context, read coord.NodeStatusRead) ([]coord.NodeStatusRecord, error)
+}
+
+// AwayRecord is the fleet's record of the nodes away (internal/coord's
+// NodesAwayRecords), which fleet_health reads who takes no work from.
+type AwayRecord interface {
+	NodesAway(ctx context.Context) (coord.NodesAway, error)
 }
 
 // StatusAsker is the fleet's Gitlet nodes and what Gitlet on each says of
@@ -114,6 +120,9 @@ type HealthDeps struct {
 	// is doing out of fleet_health.
 	Records StatusRecords
 
+	// Away is the record of the nodes away. Nil leaves them out of fleet_health.
+	Away AwayRecord
+
 	// Requesters composes who a seat's turn acts for, and Chart is the chart
 	// the authority table decides them by ([fleetHealth.forRequester]).
 	// REQUIRED beside Leases (nil omits fleet_health), so a surface that left
@@ -123,8 +132,9 @@ type HealthDeps struct {
 	Chart      authz.Chart
 
 	// Clock is the fleet's time a requester's step-up proof is judged on
-	// (ADR-0203). REQUIRED beside Chart: the engine's FleetTime(); a zero one
-	// panics on the first decision, naming fleettime.New.
+	// (ADR-0203), and what a node away said of itself. REQUIRED beside Chart: the
+	// engine's FleetTime(); a zero one panics on the first decision, naming
+	// fleettime.New.
 	Clock fleettime.Clock
 
 	// Self is this node's id, which fleet_health's answer marks.
@@ -220,21 +230,10 @@ var _ tools.SeatCallable = (*fleetHealth)(nil)
 func (t *fleetHealth) Name() string { return FleetHealthTool }
 
 func (t *fleetHealth) Description() string {
-	return "The fleet as each live node's own heartbeat states it: its roles, how its broker takes " +
-		"part, the turns it is running, whether it is draining, what it concluded about its config, " +
-		"the seats it holds — and every alarm its own table has firing, with when it was raised. " +
-		"What is wrong is the alarms' to say: this reports them as the nodes did and judges nothing " +
-		"else. A node with `alarms_evaluated: false` has no table it has evaluated (a node holding " +
-		"no data, or one still booting), which is not the same as nothing firing. `machine` is what " +
-		"the node runs on, as it measured itself in the last minute: the processors, memory and disk " +
-		"it has, and how much of each is in use. `box_pods`, beside the nodes, is the boxes of runs on " +
-		"Kubernetes, which are on no node's machine: how many are open, what the cluster measures of " +
-		"them together, and how much of the quota on them is taken; a run that finds no room there " +
-		"waits. Nodes by id, a page at a time: pass `next` back as " +
-		"`cursor` until no `next` comes back. `firing` lists only the nodes with an alarm firing — " +
-		"what an alarm's wake asks — and `node` reads one node, with everything it measured of its " +
-		"machine: what its disks and network move a second, how much of the time work waited, and " +
-		"its system. A figure left out there is one that machine does not give, never zero."
+	return "Each live node as it states itself: its work, seats, config, firing alarms and machine. " +
+		"`alarms_evaluated: false` means it has judged none, not that none fires. On no node: `alarms`, each " +
+		"about the model, tool server or node it names; `away`, the nodes that take no work, and why; `box_pods`, " +
+		"the boxes of runs on Kubernetes. `node` reads one node whole. What is left out is unknown, never zero."
 }
 
 func (t *fleetHealth) Parameters() map[string]any {
@@ -243,23 +242,14 @@ func (t *fleetHealth) Parameters() map[string]any {
 		"properties": map[string]any{
 			"firing": map[string]any{
 				"type": "boolean",
-				"description": "Only the nodes whose own table has an alarm firing. A node with no table " +
-					"it evaluated cannot say, so it is counted (`unevaluated`) rather than listed.",
+				"description": "Of the nodes, only those with an alarm firing. One that has judged none is counted in " +
+					"`unevaluated`.",
 			},
-			"node": map[string]any{
-				"type":        "string",
-				"description": "One node's id, to read that node alone.",
-			},
-			"cursor": map[string]any{
-				"type": "string",
-				"description": "The `next` of the previous page, handed back unchanged; leave it out " +
-					"for the first page.",
-			},
+			"node":   map[string]any{"type": "string", "description": "One node's id."},
+			"cursor": codeCursorArg(),
 			"limit": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("How many nodes a page lists, 1 to %d; %d by default. A page "+
-					"that would outgrow one answer holds fewer, and says where the next begins.",
-					maxFleetHealthPage, defaultFleetHealthPage),
+				"type":        "integer",
+				"description": fmt.Sprintf("1 to %d, %d by default.", maxFleetHealthPage, defaultFleetHealthPage),
 			},
 		},
 	}
@@ -273,6 +263,15 @@ type fleetHealthAnswer struct {
 	// BoxPods is what the boxes on Kubernetes use together, on every page of a listing.
 	// Absent where no node counts any, or none could read them.
 	BoxPods *coord.BoxPods `json:"box_pods,omitempty"`
+	// Alarms is the alarms firing about the company's models, tool servers and nodes, each
+	// once whichever nodes found it ([coord.CompanyAlarmRuns]), on every page of a listing.
+	// Absent where no node has judged them, and where none could be read.
+	Alarms *[]entryAlarm `json:"alarms,omitempty"`
+	// AlarmsMore is how many more fire than the nodes' records name.
+	AlarmsMore int `json:"alarms_more,omitempty"`
+	// Away is the nodes that take no work, on every page of a listing, and for the one node a
+	// call names its own entry alone. Absent where the record can't be read.
+	Away *[]awayNode `json:"away,omitempty"`
 	// Next is the id the next page begins after, handed back as `cursor`;
 	// absent on the last page.
 	Next string `json:"next,omitempty"`
@@ -380,6 +379,73 @@ type alarmMark struct {
 	Since time.Time `json:"since,omitzero"`
 }
 
+// awayNode is one node that takes no work, as it last said of itself ([coord.NodeAway]).
+type awayNode struct {
+	ID     string           `json:"id"`
+	Reason coord.AwayReason `json:"reason"`
+	State  coord.AwayState  `json:"state"`
+	// Mode is what a restart's next start runs as, where that isn't as its command line says.
+	Mode string `json:"mode,omitempty"`
+	// By is who told it, absent where nobody did.
+	By    string    `json:"by,omitempty"`
+	Since time.Time `json:"since"`
+	// InFlight is the work a draining node waits for, and Waits what a drained one does.
+	InFlight int    `json:"in_flight"`
+	Waits    string `json:"waits,omitempty"`
+	// Failed is what keeps its engine from running, absent where nothing is known to.
+	Failed *awayFailure `json:"failed,omitempty"`
+	// Overdue is a node that was to be back by now, which one that somebody stopped never is.
+	Overdue bool `json:"overdue"`
+}
+
+// awayFailure is what the last start of an engine that can't run came to ([coord.NodeFailure]).
+type awayFailure struct {
+	Error   string    `json:"error" untrusted:"fence"`
+	Version string    `json:"version,omitempty"`
+	Tries   int       `json:"tries"`
+	Since   time.Time `json:"since"`
+	NextTry time.Time `json:"next_try,omitzero"`
+}
+
+// awayNodes is the nodes away now, in the order they were told.
+func awayNodes(away coord.NodesAway, now fleettime.Clock) []awayNode {
+	out := []awayNode{}
+	for _, n := range away.Now(now) {
+		row := awayNode{ID: n.Node, Reason: n.Reason, State: n.State, Mode: n.Mode, By: n.By, Since: n.Since.UTC(),
+			InFlight: n.InFlight, Waits: n.Waits, Overdue: n.State != coord.AwayStopped && !n.Standing(now)}
+		if f := n.Failed; f != nil {
+			row.Failed = &awayFailure{Error: f.Error, Version: f.Version, Tries: f.Tries, Since: f.Since.UTC(),
+				NextTry: f.NextTry.UTC()}
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+// entryAlarm is one alarm firing about the model, the tool server or the node it names, and
+// when the first node to find it did.
+type entryAlarm struct {
+	Kind  string    `json:"kind"`
+	Name  string    `json:"name"`
+	Since time.Time `json:"since,omitzero"`
+}
+
+// entryAlarms is the alarms firing about models, tool servers and nodes as the live nodes'
+// records have them, and how many more there are: nil where none of them says.
+func entryAlarms(statuses map[string]coord.NodeStatusRecord) (*[]entryAlarm, int) {
+	runs := coord.CompanyAlarmRuns("", nil, statuses)
+	if runs == nil {
+		return nil, 0
+	}
+	out := []entryAlarm{}
+	for _, r := range runs.Runs {
+		if r.Stands {
+			out = append(out, entryAlarm{Kind: r.Kind, Name: r.Entry, Since: r.Since.UTC()})
+		}
+	}
+	return &out, runs.More
+}
+
 // evaluated reports whether the node's heartbeat says it evaluated an alarm
 // table: false for a heartbeat that carried no status, as for one that said
 // it had none.
@@ -432,18 +498,15 @@ func (t *fleetHealth) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	slices.SortFunc(nodes, func(a, b nodeHealth) int { return cmp.Compare(a.ID, b.ID) })
 	answer := fleetHealthAnswer{ThisNode: t.deps.Self}
-	read := newForeignRead(turn, "")
+	var unread error
+	answer.Away, unread = t.away(ctx)
 	if q.node != "" {
-		i := slices.IndexFunc(nodes, func(n nodeHealth) bool { return n.ID == q.node })
-		if i < 0 {
-			return refused(tools.RefusalNotFound, fmt.Sprintf("%s: no live node is named %q — a node "+
-				"that has stopped renewing its presence is not live. Leave `node` out to list the live "+
-				"nodes.", t.Name(), clip(q.node))), nil
-		}
-		answer.Nodes = nodes[i : i+1]
-		return read.page(ctx, t.Name(), answer, "That node's own row is past one answer.")
+		return t.oneNode(ctx, turn, q.node, nodes, answer, unread)
 	}
+	read := newForeignRead(turn, "")
+	fenceFailures(read, answer.Away)
 	answer.BoxPods = coord.LatestBoxPods(statuses)
+	answer.Alarms, answer.AlarmsMore = entryAlarms(statuses)
 	if q.firing {
 		unevaluated := 0
 		nodes = slices.DeleteFunc(nodes, func(n nodeHealth) bool {
@@ -475,19 +538,72 @@ func (t *fleetHealth) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			"no page holds it whole. Pass %q as `cursor` to read the nodes after it.", t.Name(),
 			clip(rest[0].ID), rest[0].ID)), nil
 	}
-	return compactAnswer(rendered, "Ask for fewer with `limit`, for only the nodes with an alarm "+
+	return read.sent(rendered, "Ask for fewer with `limit`, for only the nodes with an alarm "+
 		"firing with `firing`, or for one node with `node`.")
 }
 
-// statuses is what each live node's status record says of its machine, and of the
-// boxes on Kubernetes where it counts them, by node id, counted against leases
-// ([coord.LiveNodeStatuses]). DEGRADES as the countdown does: records that cannot be
-// read cost the rows their machines, never the rows.
+// oneNode answers for the one node a call names: its row in nodes where it is live, and its
+// entry among answer's nodes away, whose record unread kept from being read. A node whose
+// engine can't start has no row, and what it is asked about is why.
+func (t *fleetHealth) oneNode(ctx context.Context, turn *turnctx.Turn, node string, nodes []nodeHealth,
+	answer fleetHealthAnswer, unread error) (tools.Result, error) {
+
+	answer.Nodes = slices.DeleteFunc(nodes, func(n nodeHealth) bool { return n.ID != node })
+	if answer.Away != nil {
+		*answer.Away = slices.DeleteFunc(*answer.Away, func(n awayNode) bool { return n.ID != node })
+	}
+	if len(answer.Nodes) == 0 && (answer.Away == nil || len(*answer.Away) == 0) {
+		if unread != nil {
+			return refusedBy(tools.RefusalUnavailable, unread, fmt.Sprintf("%s: no live node is named %q, and "+
+				"whether it is one of the nodes away could not be read just now. Try again shortly.", t.Name(),
+				clip(node))), nil
+		}
+		return refused(tools.RefusalNotFound, fmt.Sprintf("%s: no live node is named %q, and none that is away — a "+
+			"node that has stopped renewing its presence is not live. Leave `node` out to list both.", t.Name(),
+			clip(node))), nil
+	}
+	read := newForeignRead(turn, "")
+	fenceFailures(read, answer.Away)
+	return read.page(ctx, t.Name(), answer, "What that node says of itself is past one answer.")
+}
+
+// away is the nodes that take no work, nil where no record of them is read here. DEGRADES as
+// the countdown does: a record that can't be read costs the answer what it says, never the rows.
+func (t *fleetHealth) away(ctx context.Context) (*[]awayNode, error) {
+	if t.deps.Away == nil {
+		return nil, nil
+	}
+	record, err := t.deps.Away.NodesAway(ctx)
+	if err != nil {
+		log.WarnContext(ctx, "fleet_health_nodes_away_unavailable", "error", err)
+		return nil, err
+	}
+	away := awayNodes(record, t.deps.Clock)
+	return &away, nil
+}
+
+// fenceFailures fences what the engine of each node of away ended on.
+func fenceFailures(read *foreignRead, away *[]awayNode) {
+	if away == nil {
+		return
+	}
+	for i, n := range *away {
+		if n.Failed != nil {
+			read.fenceServer(fieldPath{}.key("away").index(i).key("failed").key("error"), n.Failed.Error)
+		}
+	}
+}
+
+// statuses is what each live node's status record says of its machine, of the models, tool
+// servers and nodes it judged, and of the boxes on Kubernetes where it counts them, by node id,
+// counted against leases ([coord.LiveNodeStatuses]). DEGRADES as the countdown does: records
+// that cannot be read cost the answer what they say, never the rows.
 func (t *fleetHealth) statuses(ctx context.Context, leases []coord.Lease) map[string]coord.NodeStatusRecord {
 	if t.deps.Records == nil {
 		return nil
 	}
-	records, err := t.deps.Records.NodeStatusRecords(ctx, coord.NodeStatusRead{Machine: true, BoxPods: true})
+	records, err := t.deps.Records.NodeStatusRecords(ctx,
+		coord.NodeStatusRead{Machine: true, BoxPods: true, Alarms: true})
 	if err != nil {
 		log.WarnContext(ctx, "fleet_health_node_statuses_unavailable", "error", err)
 		return nil
@@ -688,17 +804,10 @@ func (t *codeStatus) Description() string { return t.DescriptionAmong(nil) }
 // the listing a `repo` is named as, named where the reader holds it, as its
 // schema cannot (ADR-0214).
 func (t *codeStatus) DescriptionAmong(offered []string) string {
-	return fmt.Sprintf("The company's Gitlet nodes as each states itself: its cache's bytes against "+
-		"its budget, how many repositories it holds a copy of, the copies it evicted and repaired "+
-		"over the last hour and day, and the fleet's hottest repositories — each node's own count "+
-		"of the fetches, clones, pushes and bytes it served of one, and its copy there, the %d "+
-		"hottest of the hour and of the day. With `repo`%s, that one repository on every Gitlet node "+
-		"instead. Gitlet nodes by id, a page at a time: pass `next` back as `cursor` until no `next` "+
-		"comes back; the hot list rides the first page. `node` reads one Gitlet node, with its own hot "+
-		"list. A page asks only its own Gitlet nodes. It reports what the nodes counted and judges "+
-		"nothing; `coverage` names a node of the page that did not answer, and its `complete` says "+
-		"whether every node the page lists answered — on the fleet's first page, whose hot list is "+
-		"every Gitlet node's, whether every Gitlet node did.", cache.HotRepos,
+	return fmt.Sprintf("Each Gitlet node as it states itself: how full its cache is and the repository copies it "+
+		"holds, evicted and repaired, with the fleet's %d hottest repositories of the hour and of the day, by each "+
+		"node's own count of what it served. With `repo`%s, that one repository instead. `coverage` names a node "+
+		"that did not answer, and its `complete` says whether all did.", cache.HotRepos,
 		ifOffered(offered, CodeListReposTool, ", named as "+CodeListReposTool+" lists it"))
 }
 
@@ -706,25 +815,12 @@ func (t *codeStatus) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"repo": map[string]any{
-				"type": "string",
-				"description": "One repository's name, as the repositories are listed, " +
-					"to read on every Gitlet node; the fleet's hottest when left out.",
-			},
-			"node": map[string]any{
-				"type":        "string",
-				"description": "One Gitlet node's id, to read that node alone.",
-			},
-			"cursor": map[string]any{
-				"type": "string",
-				"description": "The `next` of the previous page, handed back unchanged; leave it out " +
-					"for the first page.",
-			},
+			"repo":   map[string]any{"type": "string", "description": "One repository, by name, on every Gitlet node."},
+			"node":   map[string]any{"type": "string", "description": "One Gitlet node's id."},
+			"cursor": codeCursorArg(),
 			"limit": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("How many Gitlet nodes a page lists, 1 to %d; %d by default. A "+
-					"page that would outgrow one answer holds fewer, and says where the next begins.",
-					maxCodeStatusPage, defaultCodeStatusPage),
+				"type":        "integer",
+				"description": fmt.Sprintf("1 to %d, %d by default.", maxCodeStatusPage, defaultCodeStatusPage),
 			},
 		},
 	}

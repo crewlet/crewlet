@@ -4,7 +4,6 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -23,66 +22,66 @@ import (
 // mark unclaimed or twice; park the row on its put; end the job for a put
 // question; claim another job's question.
 func testAHeldQuestionIsPutOnceByWhicheverEngineHearsItsBox(t *testing.T, s sandbox.PendingStore) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx := t.Context()
-		launch := mustLaunched(t, s, run("t1"))
-		claim := func(job string) sandbox.HeldPut {
-			t.Helper()
-			got, err := s.ClaimPut(ctx, "t1", job)
-			if err != nil {
-				t.Fatalf("ClaimPut: %v", err)
-			}
-			return got
+	ctx := t.Context()
+	launch := mustLaunched(t, s, run("t1"))
+	claim := func(job string) sandbox.HeldPut {
+		t.Helper()
+		got, err := s.ClaimPut(ctx, "t1", job)
+		if err != nil {
+			t.Fatalf("ClaimPut: %v", err)
 		}
-		if got := claim(launch); got != sandbox.HeldPutNone {
-			t.Fatalf("a job that asked nothing had %q to put", got)
-		}
-		if got, err := s.RecordAsk(ctx, "t1", launch, branchAsk()); err != nil || got != sandbox.AskRecorded {
-			t.Fatalf("RecordAsk = %q, %v", got, err)
-		}
-		asked := time.Now().UTC()
-		answerers := sandbox.Audience{Handles: []string{"cto"}, Fallback: true}
-		if ok, err := s.MarkPut(ctx, "t1", launch, answerers, asked); err != nil || ok {
-			t.Fatalf("a question nobody claimed was marked put = %v, %v", ok, err)
-		}
-		if got := claim("job-other"); got != sandbox.HeldPutNone {
-			t.Errorf("another job's question was claimed: %q", got)
-		}
-		var wg sync.WaitGroup
-		found := make([]sandbox.HeldPut, 2)
-		for i := range found {
-			wg.Go(func() { found[i] = claim(launch) })
-		}
-		wg.Wait()
-		first := mustGet(t, s, "t1").JobHold().PutAt
-		if found[0] != sandbox.HeldPutClaimed || found[1] != sandbox.HeldPutClaimed || first.IsZero() {
-			t.Fatalf("two engines claiming found %v, the claim stamped at %v; want both the put theirs", found, first)
-		}
-		time.Sleep(time.Minute)
-		if got := claim(launch); got != sandbox.HeldPutClaimed || mustGet(t, s, "t1").JobHold().PutAt != first {
-			t.Errorf("a claim after one never put found %q, stamped %v; want it the claimer's, stamped %v",
-				got, mustGet(t, s, "t1").JobHold().PutAt, first)
-		}
-		if ok, err := s.MarkPut(ctx, "t1", launch, answerers, asked); err != nil || !ok {
-			t.Fatalf("MarkPut = %v, %v", ok, err)
-		}
-		row := mustGet(t, s, "t1")
-		if !row.JobHold().Put || !row.AskedAt.Equal(asked) || !slices.Equal(row.AudienceHandles, answerers.Handles) ||
-			!row.AudienceFallback || row.Status == sandbox.StatusAwaiting || !row.AwaitsHeldAnswer(launch) {
-			t.Fatalf("the put left the row %q, put %v, asked at %v, to %v (fallback %v); want it running with "+
-				"its question put to its audience", row.Status, row.JobHold().Put, row.AskedAt, row.AudienceHandles,
-				row.AudienceFallback)
-		}
-		if ok, err := s.MarkPut(ctx, "t1", launch, answerers, asked); err != nil || ok {
-			t.Errorf("a question put was marked again = %v, %v", ok, err)
-		}
-		if got := claim(launch); got != sandbox.HeldPutDone {
-			t.Errorf("a claim after the put found %q, want it put", got)
-		}
-		if ok, err := s.MarkEndedAsked(ctx, "t1", launch, time.Second, time.Now()); err != nil || ok {
-			t.Errorf("a job whose question was put was ended for it = %v, %v", ok, err)
-		}
-	})
+		return got
+	}
+	if got := claim(launch); got != sandbox.HeldPutNone {
+		t.Fatalf("a job that asked nothing had %q to put", got)
+	}
+	if got, err := s.RecordAsk(ctx, "t1", launch, branchAsk()); err != nil || got != sandbox.AskRecorded {
+		t.Fatalf("RecordAsk = %q, %v", got, err)
+	}
+	asked := time.Now().UTC()
+	answerers := sandbox.Audience{Handles: []string{"cto"}, Fallback: true}
+	if ok, err := s.MarkPut(ctx, "t1", launch, answerers, asked); err != nil || ok {
+		t.Fatalf("a question nobody claimed was marked put = %v, %v", ok, err)
+	}
+	if got := claim("job-other"); got != sandbox.HeldPutNone {
+		t.Errorf("another job's question was claimed: %q", got)
+	}
+	var wg sync.WaitGroup
+	found := make([]sandbox.HeldPut, 2)
+	for i := range found {
+		wg.Go(func() { found[i] = claim(launch) })
+	}
+	wg.Wait()
+	first := mustGet(t, s, "t1").JobHold().PutAt
+	if found[0] != sandbox.HeldPutClaimed || found[1] != sandbox.HeldPutClaimed || first.IsZero() {
+		t.Fatalf("two engines claiming found %v, the claim stamped at %v; want both the put theirs", found, first)
+	}
+	// A MINUTE ON, a claim that stamped it again is told apart from the first.
+	heldAgo(t, s, "t1", launch, time.Minute)
+	first = mustGet(t, s, "t1").JobHold().PutAt
+	if got := claim(launch); got != sandbox.HeldPutClaimed || mustGet(t, s, "t1").JobHold().PutAt != first {
+		t.Errorf("a claim after one never put found %q, stamped %v; want it the claimer's, stamped %v",
+			got, mustGet(t, s, "t1").JobHold().PutAt, first)
+	}
+	if ok, err := s.MarkPut(ctx, "t1", launch, answerers, asked); err != nil || !ok {
+		t.Fatalf("MarkPut = %v, %v", ok, err)
+	}
+	row := mustGet(t, s, "t1")
+	if !row.JobHold().Put || !row.AskedAt.Equal(asked) || !slices.Equal(row.AudienceHandles, answerers.Handles) ||
+		!row.AudienceFallback || row.Status == sandbox.StatusAwaiting || !row.AwaitsHeldAnswer(launch) {
+		t.Fatalf("the put left the row %q, put %v, asked at %v, to %v (fallback %v); want it running with "+
+			"its question put to its audience", row.Status, row.JobHold().Put, row.AskedAt, row.AudienceHandles,
+			row.AudienceFallback)
+	}
+	if ok, err := s.MarkPut(ctx, "t1", launch, answerers, asked); err != nil || ok {
+		t.Errorf("a question put was marked again = %v, %v", ok, err)
+	}
+	if got := claim(launch); got != sandbox.HeldPutDone {
+		t.Errorf("a claim after the put found %q, want it put", got)
+	}
+	if ok, err := s.MarkEndedAsked(ctx, "t1", launch, time.Second, time.Now()); err != nil || ok {
+		t.Errorf("a job whose question was put was ended for it = %v, %v", ok, err)
+	}
 }
 
 // AN ANSWER TO A HELD JOB'S PUT QUESTION IS THE JOB'S, AND THE RUN GOES ON: the

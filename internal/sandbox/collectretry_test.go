@@ -140,13 +140,11 @@ func TestACollectionThatReadTheBoxEndsTheRunOfFailures(t *testing.T) {
 		t.Fatalf("the first collection = %v; want it handed back", err)
 	}
 	// Fifteen seconds on the box answers, and the RESUME fails retryably:
-	// the claim goes back with the job collected.
+	// the claim goes back with the job collected, held for its next attempt.
 	rig.now = start.Add(15 * time.Second)
 	rig.runner.CollectErr = nil
 	rig.resumer.err = errors.New("the node lost the seat mid-resume")
-	if err := collect(); err == nil {
-		t.Fatal("a failed resume was not handed back for a retry")
-	}
+	spentByAFailedResume(t, collect())
 	if got := rig.get("t1").Launch; got.CollectFailures != 0 || !got.CollectFailingSince.IsZero() {
 		t.Fatalf("record %+v after a collection that read the box; want the run of failures ended", got)
 	}

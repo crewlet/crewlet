@@ -1,20 +1,18 @@
 // Package kubetest is TEST-ONLY: a stand-in cluster for the kubernetes cell's
 // suites, behind client-go's own fake clientsets, so the cell drives it as it
-// drives a real one. It holds pods and their Secrets in memory with a pod
-// and memory quota, finalizers that hold a deleted pod until [Cluster.Release],
-// owner-reference collection of a removed pod's Secrets, a delete's UID
+// drives a real one. It holds pods in memory with a pod and memory quota,
+// finalizers that hold a deleted pod until [Cluster.Release], a delete's UID
 // precondition, dry runs that store nothing, watches that answer each change,
 // the namespace's quotas and what is taken of them, the resource metrics API's
-// pod metrics, and the API server's clock. Its
-// kubelet marks a pod ready once its Secret exists ([Cluster.OnSecret]) and,
-// for a pod mounting a claim, the scheduler has placed it. Claims, nodes and
-// storage classes are claims.go's: binding at a claim's first pod, the
+// pod metrics, and the API server's clock. Its kubelet marks a pod ready as it is
+// made ([Cluster.OnPod]), one mounting a claim once the scheduler has placed it.
+// Every verb on a Secret is refused: the engine has no use for one here. Claims,
+// nodes and storage classes are claims.go's: binding at a claim's first pod, the
 // scheduler's refusals, a claim quota, pvc-protection and owner collection.
 //
 // An exec runs the real command in /bin/sh on this machine, under the pod's
 // own reaper (reaper.go), with the box's paths ([sandbox.DefaultHome],
-// [sandbox.KubeBoxDir], [sandbox.KubeBoxStateDir]) moved under a directory of
-// the pod's own, the box's environment file written there from its Secret.
+// [sandbox.KubeBoxStateDir]) moved under a directory of the pod's own.
 // Every exec's argv is recorded, and a pod that ended takes none.
 package kubetest
 
@@ -68,12 +66,11 @@ type Cluster struct {
 	// judges it: a runtime class's overhead and a priority class are set so. It runs
 	// under the cluster's lock, and is set before the cluster is used.
 	Admit func(pod *corev1.Pod)
-	// OnSecret, where set, is told each Secret once it is created and the pod
-	// it belongs to, in place of the kubelet's [Cluster.Ready]. It runs on its
-	// own goroutine, as a kubelet starts a pod apart from the create: the fake
-	// clientset holds one lock over every reaction, so a hook that waits
-	// inside one would stop every other call.
-	OnSecret func(pod corev1.Pod, secret corev1.Secret)
+	// OnPod, where set, is told each pod its kubelet is to start, in place of
+	// the kubelet's [Cluster.Ready]. It runs on its own goroutine, as a kubelet
+	// starts a pod apart from the create: the fake clientset holds one lock over
+	// every reaction, so a hook that waits inside one would stop every other call.
+	OnPod func(pod corev1.Pod)
 	// Bin, where set, is a directory put first on every exec's PATH: a
 	// suite's stand-ins for the programs a box's image holds.
 	Bin string
@@ -94,12 +91,10 @@ type Cluster struct {
 	noQuotas   int
 	expire     int
 	watches    int
-	noSecrets  bool
 	refused    int
 	dryRefused int
 	rv         int
 	pods       map[string]*corev1.Pod
-	secrets    map[string]*corev1.Secret
 	deletedBy  map[string]string
 	changed    chan struct{}
 	argvs      [][]string
@@ -123,13 +118,16 @@ func New(t testing.TB) *Cluster {
 	t.Helper()
 	c := &Cluster{
 		Quota: -1, t: t, root: t.TempDir(), metrics: map[string]metricsv1beta1.PodMetrics{},
-		pods: map[string]*corev1.Pod{}, secrets: map[string]*corev1.Secret{}, deletedBy: map[string]string{},
+		pods: map[string]*corev1.Pod{}, deletedBy: map[string]string{},
 		changed: make(chan struct{}), reapers: map[string]*reaperConn{}, done: make(chan struct{}),
 		claims: newClaimState(),
 	}
 	core := fake.NewClientset()
 	core.PrependReactor("*", "pods", c.failingFirst(c.podReaction))
-	core.PrependReactor("*", "secrets", c.failingFirst(c.secretReaction))
+	core.PrependReactor("*", "secrets", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(corev1.Resource("secrets"), "",
+			fmt.Errorf("the engine has no right to %s one", action.GetVerb()))
+	})
 	core.PrependReactor("*", "persistentvolumeclaims", c.failingFirst(c.claimReaction))
 	core.PrependReactor("*", "storageclasses", c.classReaction)
 	core.PrependReactor("list", "resourcequotas", c.quotaReaction)
@@ -171,17 +169,6 @@ func (c *Cluster) Pod(name string) (corev1.Pod, bool) {
 	return *p.DeepCopy(), true
 }
 
-// Secret is the Secret named name, false where there is none.
-func (c *Cluster) Secret(name string) (corev1.Secret, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	s, ok := c.secrets[name]
-	if !ok {
-		return corev1.Secret{}, false
-	}
-	return *s.DeepCopy(), true
-}
-
 // Pods are the names of the pods held, sorted.
 func (c *Cluster) Pods() []string {
 	c.mu.Lock()
@@ -210,7 +197,7 @@ func (c *Cluster) SetPod(name string, change func(*corev1.Pod)) {
 }
 
 // Ready marks the pod named name running and ready, started now where it had
-// not started, as its kubelet does once its Secret is mounted.
+// not started, as its kubelet does.
 func (c *Cluster) Ready(name string) {
 	c.SetPod(name, func(p *corev1.Pod) {
 		now := metav1.NewTime(c.clockLocked())
@@ -370,13 +357,6 @@ func (c *Cluster) DryRunsRefused() int {
 	return c.dryRefused
 }
 
-// RefuseSecrets refuses every Secret create, as RBAC refuses one.
-func (c *Cluster) RefuseSecrets() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.noSecrets = true
-}
-
 // DeletedBy is the UID precondition of the last delete of the pod named name,
 // "" where it named none, and false where the pod was never deleted.
 func (c *Cluster) DeletedBy(name string) (string, bool) {
@@ -421,8 +401,8 @@ func (c *Cluster) Home(name string) string {
 // moves are the box's paths and where each is moved to in pod's directory.
 func (c *Cluster) moves(pod string) []string {
 	dir := filepath.Join(c.root, pod)
-	return append([]string{sandbox.KubeBoxStateDir, filepath.Join(dir, "state"), sandbox.KubeBoxDir,
-		filepath.Join(dir, "run"), sandbox.DefaultHome, c.Home(pod)}, c.Moves...)
+	return append([]string{sandbox.KubeBoxStateDir, filepath.Join(dir, "state"), sandbox.DefaultHome,
+		c.Home(pod)}, c.Moves...)
 }
 
 func (c *Cluster) bumpLocked(m *metav1.ObjectMeta) {
@@ -454,12 +434,16 @@ func (c *Cluster) podReaction(action k8stesting.Action) (bool, runtime.Object, e
 		}
 		return true, nil, err
 	}
+	if action.GetVerb() == "create" {
+		c.mu.Lock()
+		obj, started, err := c.createLocked(action.(k8stesting.CreateAction))
+		c.mu.Unlock()
+		c.kubelet(started)
+		return true, obj, err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch action.GetVerb() {
-	case "create":
-		obj, err := c.createLocked(action.(k8stesting.CreateAction))
-		return true, obj, err
 	case "get":
 		name := action.(k8stesting.GetAction).GetName()
 		p, ok := c.pods[name]
@@ -483,17 +467,18 @@ type creating interface {
 	GetCreateOptions() metav1.CreateOptions
 }
 
-func (c *Cluster) createLocked(a k8stesting.CreateAction) (runtime.Object, error) {
+// createLocked answers a pod's create, with the pod where its kubelet starts it now.
+func (c *Cluster) createLocked(a k8stesting.CreateAction) (runtime.Object, []corev1.Pod, error) {
 	p, ok := a.GetObject().(*corev1.Pod)
 	if !ok {
-		return nil, apierrors.NewBadRequest("not a pod")
+		return nil, nil, apierrors.NewBadRequest("not a pod")
 	}
 	var dry bool
 	if o, ok := a.(creating); ok {
 		dry = slices.Contains(o.GetCreateOptions().DryRun, metav1.DryRunAll)
 	}
 	if _, held := c.pods[p.Name]; held {
-		return nil, apierrors.NewAlreadyExists(corev1.Resource("pods"), p.Name)
+		return nil, nil, apierrors.NewAlreadyExists(corev1.Resource("pods"), p.Name)
 	}
 	if c.Admit != nil {
 		p = p.DeepCopy()
@@ -509,22 +494,26 @@ func (c *Cluster) createLocked(a k8stesting.CreateAction) (runtime.Object, error
 		return apierrors.NewForbidden(corev1.Resource("pods"), p.Name, errors.New(msg))
 	}
 	if c.Quota >= 0 && running >= c.Quota {
-		return nil, refuse(fmt.Sprintf("exceeded quota: crewlet-company, requested: pods=1, used: pods=%d, "+
+		return nil, nil, refuse(fmt.Sprintf("exceeded quota: crewlet-company, requested: pods=1, used: pods=%d, "+
 			"limited: pods=%d", running, c.Quota))
 	}
 	if asks := requestedMiB(p); c.RequestsMemoryMiB > 0 && requested+asks > c.RequestsMemoryMiB {
-		return nil, refuse(fmt.Sprintf("exceeded quota: crewlet-company, requested: requests.memory=%dMi, used: "+
+		return nil, nil, refuse(fmt.Sprintf("exceeded quota: crewlet-company, requested: requests.memory=%dMi, used: "+
 			"requests.memory=%dMi, limited: requests.memory=%dMi", asks, requested, c.RequestsMemoryMiB))
 	}
 	if dry {
-		return p.DeepCopy(), nil
+		return p.DeepCopy(), nil, nil
 	}
 	stored := p.DeepCopy()
 	stored.Status = corev1.PodStatus{}
 	c.stampLocked(stored)
 	c.pods[stored.Name] = stored
 	c.scheduleLocked(stored)
-	return stored.DeepCopy(), nil
+	var started []corev1.Pod
+	if placedLocked(stored) {
+		started = append(started, *stored.DeepCopy())
+	}
+	return stored.DeepCopy(), started, nil
 }
 
 // takenLocked is what the pods that have not ended take of the quota: how many
@@ -586,71 +575,12 @@ func (c *Cluster) deleteLocked(p *corev1.Pod) {
 	}
 }
 
-// removeLocked removes p and, as the garbage collector does, every Secret it
-// owns.
+// removeLocked removes p and, as the garbage collector does, every claim it owns.
 func (c *Cluster) removeLocked(p *corev1.Pod) {
 	delete(c.pods, p.Name)
-	for key, s := range c.secrets {
-		for _, ref := range s.OwnerReferences {
-			if ref.UID == p.UID {
-				delete(c.secrets, key)
-			}
-		}
-	}
 	c.bumpLocked(&p.ObjectMeta)
 	c.collectLocked()
 	c.protectLocked()
-}
-
-func (c *Cluster) secretReaction(action k8stesting.Action) (bool, runtime.Object, error) {
-	switch action.GetVerb() {
-	case "create":
-		s, ok := action.(k8stesting.CreateAction).GetObject().(*corev1.Secret)
-		if !ok {
-			return true, nil, apierrors.NewBadRequest("not a secret")
-		}
-		c.mu.Lock()
-		if c.noSecrets {
-			c.mu.Unlock()
-			return true, nil, apierrors.NewForbidden(corev1.Resource("secrets"), s.Name,
-				errors.New("cannot create secrets"))
-		}
-		if _, held := c.secrets[s.Name]; held {
-			c.mu.Unlock()
-			return true, nil, apierrors.NewAlreadyExists(corev1.Resource("secrets"), s.Name)
-		}
-		stored := s.DeepCopy()
-		c.bumpLocked(&stored.ObjectMeta)
-		c.secrets[stored.Name] = stored
-		var owner *corev1.Pod
-		for _, ref := range stored.OwnerReferences {
-			if p, held := c.pods[ref.Name]; held && ref.Kind == "Pod" && p.UID == ref.UID {
-				owner = p.DeepCopy()
-			}
-		}
-		on := c.OnSecret
-		c.mu.Unlock()
-		switch {
-		case owner != nil && !placedLocked(owner):
-			// UNPLACED, its kubelet is none yet: it starts once placed.
-		case owner != nil && on != nil:
-			pod, secret := *owner, *stored.DeepCopy()
-			c.hooks.Go(func() { on(pod, secret) })
-		case owner != nil:
-			c.Ready(owner.Name)
-		}
-		return true, stored.DeepCopy(), nil
-	case "get":
-		name := action.(k8stesting.GetAction).GetName()
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		s, ok := c.secrets[name]
-		if !ok {
-			return true, nil, apierrors.NewNotFound(corev1.Resource("secrets"), name)
-		}
-		return true, s.DeepCopy(), nil
-	}
-	return true, nil, apierrors.NewMethodNotSupported(corev1.Resource("secrets"), action.GetVerb())
 }
 
 func (c *Cluster) metricsReaction(k8stesting.Action) (bool, runtime.Object, error) {
@@ -813,25 +743,17 @@ func (c *Cluster) exec(ctx context.Context, _, pod string, argv []string, stdin 
 	return c.spawn(ctx, pod, r, argv, stdin, stdout, stderr)
 }
 
-// reaperLocked is pod's reaper, started with its directories and its
-// environment file, written from its Secret, the first time it is asked for.
+// reaperLocked is pod's reaper, started with its directories the first time it is
+// asked for.
 func (c *Cluster) reaperLocked(pod string) (*reaperConn, error) {
 	if r, ok := c.reapers[pod]; ok {
 		return r, nil
 	}
 	dir := filepath.Join(c.root, pod)
-	for _, d := range []string{c.homeLocked(pod), filepath.Join(dir, "run"), filepath.Join(dir, "state"),
-		filepath.Join(dir, "tmp")} {
+	for _, d := range []string{c.homeLocked(pod), filepath.Join(dir, "state"), filepath.Join(dir, "tmp")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
-	}
-	var env []byte
-	if s, ok := c.secrets[pod]; ok {
-		env = s.Data["env"]
-	}
-	if err := os.WriteFile(filepath.Join(dir, "run", "env"), env, 0o600); err != nil {
-		return nil, err
 	}
 	r, err := startReaper()
 	if err != nil {
@@ -900,19 +822,33 @@ func (c *Cluster) endProcesses(name string) {
 	}
 }
 
-// spawn runs argv in pod under r, its first stdin line, the box's script,
-// with the box's paths moved to the pod's directory.
+// spawn runs argv in pod under r, the box's script, which its stdin opens with
+// after how many lines it has, with the box's paths moved to the pod's directory.
 func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []string, stdin io.Reader,
 	stdout, stderr io.Writer) (int, error) {
 	in := bufio.NewReader(stdin)
-	line, _ := in.ReadString('\n')
-	script := unflatten(strings.TrimSuffix(line, "\n"))
+	lines, err := in.ReadString('\n')
+	if err != nil {
+		return 0, fmt.Errorf("kubetest: an exec that names no script: %w", err)
+	}
+	count, err := strconv.Atoi(strings.TrimSuffix(lines, "\n"))
+	if err != nil {
+		return 0, fmt.Errorf("kubetest: an exec that names no script: %w", err)
+	}
+	var script string
+	for range count {
+		line, cut := in.ReadString('\n')
+		if cut != nil {
+			return 0, fmt.Errorf("kubetest: an exec whose script is cut off: %w", cut)
+		}
+		script += line
+	}
 	moves := c.moves(pod)
-	script, err := r.ends.inScript(strings.NewReplacer(moves...).Replace(script))
+	script, err = r.ends.inScript(strings.NewReplacer(moves...).Replace(script))
 	if err != nil {
 		return 0, err
 	}
-	line = strings.NewReplacer(`\`, `\\`, "\n", `\n`).Replace(script) + "\n"
+	script = fmt.Sprintf("%d\n%s", strings.Count(script, "\n"), script)
 
 	var pipes [4][2]*os.File // stdin, stdout, stderr, status: [ours, theirs] read/write as each needs
 	for i := range pipes {
@@ -947,7 +883,7 @@ func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []s
 		return 0, fmt.Errorf("kubetest: the pod's container is gone: %w", err)
 	}
 	go func() {
-		_, _ = io.WriteString(pipes[0][0], line)
+		_, _ = io.WriteString(pipes[0][0], script)
 		_, _ = io.Copy(pipes[0][0], in)
 		_ = pipes[0][0].Close()
 	}()
@@ -977,50 +913,4 @@ func (c *Cluster) spawn(ctx context.Context, pod string, r *reaperConn, argv []s
 		copies.Wait()
 		return 0, ctx.Err()
 	}
-}
-
-// unflatten is the frame's printf %b over a flattened script: \\ and \n.
-func unflatten(line string) string {
-	var b strings.Builder
-	for i := 0; i < len(line); i++ {
-		if line[i] == '\\' && i+1 < len(line) {
-			i++
-			if line[i] == 'n' {
-				b.WriteByte('\n')
-				continue
-			}
-		}
-		b.WriteByte(line[i])
-	}
-	return b.String()
-}
-
-// Env is the environment a box's Secret sets: what a shell that sources it
-// exports beyond what an empty shell does.
-func Env(t testing.TB, secret corev1.Secret) map[string]string {
-	t.Helper()
-	file := filepath.Join(t.TempDir(), "env")
-	if err := os.WriteFile(file, secret.Data["env"], 0o600); err != nil {
-		t.Fatal(err)
-	}
-	exported := func(script string) map[string]string {
-		out, err := exec.Command("env", "-i", "/bin/sh", "-c", script, "sh", file).Output() //nolint:noctx // one short shell
-		if err != nil {
-			t.Fatalf("the Secret's env does not source: %v", err)
-		}
-		env := map[string]string{}
-		for _, kv := range strings.Split(string(out), "\x00") {
-			if k, v, ok := strings.Cut(kv, "="); ok {
-				env[k] = v
-			}
-		}
-		return env
-	}
-	empty, sourced := exported("env -0"), exported(`. "$1" && env -0`)
-	for k, v := range empty {
-		if sourced[k] == v {
-			delete(sourced, k)
-		}
-	}
-	return sourced
 }

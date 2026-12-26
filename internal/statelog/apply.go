@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -137,7 +140,8 @@ type RunnerDeps struct {
 	Log CheckpointLog
 
 	// Removed is what the trim removed of this log, asked where the log starts past the
-	// checkpoint and holds nothing to compare it with. NIL ON A LOG THAT CLAIMS AN IDENTITY: one that lost its
+	// checkpoint and holds nothing to compare it with, and where records are missing right
+	// after it ([Runner.holdsShort]). NIL ON A LOG THAT CLAIMS AN IDENTITY: one that lost its
 	// first records to the trim is replayed from a snapshot, whatever it held.
 	Removed RemovedOf
 
@@ -199,6 +203,12 @@ type RunnerDeps struct {
 	NodeID  string
 	Evicted func(ctx context.Context, node string) (bool, error)
 
+	// Before runs at each start of the loop, once the checkpoint's record is verified
+	// and before any row changes, with that checkpoint. An error is retried as every
+	// other failure of a start is: nothing is applied until it answers nil. Nil runs
+	// nothing.
+	Before func(ctx context.Context, at Position) error
+
 	// OnDrained is told when this loop first reaches the end of its log after it
 	// starts ([Runner.Drained] turns true), not again until it runs again. Nil
 	// tells nobody. A push because a node's snapshot gate waits on it
@@ -256,6 +266,8 @@ type Runner struct {
 	epoch    func() map[string]any
 	nodeID   string
 	evicted  func(ctx context.Context, node string) (bool, error)
+	// before is [RunnerDeps.Before].
+	before func(ctx context.Context, at Position) error
 	// onDrained is [RunnerDeps.OnDrained].
 	onDrained func()
 	// onLevel is [RunnerDeps.OnLevel].
@@ -309,6 +321,11 @@ type Runner struct {
 	// back, not applied, reached or deduplicated ([Runner.Run]'s unwind). A
 	// verification settles only the doubt it was asked under. UNDER mu.
 	doubts uint64
+	// short is what this log lost right after these rows while the loop holds for a
+	// snapshot that has it, nil for nothing, and givenUp the sequence below which it
+	// stopped waiting ([Runner.holdsShort]). UNDER mu; both go with the rows.
+	short   *shortRows
+	givenUp uint64
 	// reanchors are the reanchors these rows stand after, read by
 	// [Runner.loadCursor]: a record one of them made void is consumed into no row
 	// ([reanchorRows.voids]).
@@ -328,6 +345,9 @@ type Runner struct {
 	stoppedIn       uint64
 	stoppedStarting bool
 	runs            uint64
+
+	// lost is why the node has no replicated database open ([Runner.EstateLost]).
+	lost error
 
 	// fault is the transient error the loop is retrying, and faultSince when the
 	// run of failures began; nil between faults ([Runner.Fault]).
@@ -508,6 +528,7 @@ func NewRunner(d RunnerDeps) (*Runner, error) {
 		created:   d.StreamCreatedAt,
 		nodeID:    d.NodeID,
 		evicted:   d.Evicted,
+		before:    d.Before,
 		onDrained: d.OnDrained,
 		onLevel:   d.OnLevel,
 
@@ -750,8 +771,8 @@ func (r *Runner) Reanchored(cp Checkpoint) error {
 	if r.passed != nil && at.Generation >= r.passed.fleet {
 		r.passed = nil
 	}
-	// Whatever stopped the loop was about the checkpoint this left.
-	r.stopped = nil
+	// Whatever stopped the loop, or held it, was about the checkpoint this left.
+	r.stopped, r.short, r.givenUp = nil, nil, 0
 	return nil
 }
 
@@ -1321,9 +1342,9 @@ func (r *Runner) passedLocked(p passedGeneration) bool {
 		switch {
 		case p.fleet > r.passed.fleet:
 		case p.fleet == r.passed.fleet && r.passed.writer == "" && p.writer != "":
-			writer := p.writer
+			shown := p
 			p = *r.passed
-			p.writer = writer
+			p.writer, p.seq, p.stored = shown.writer, shown.seq, shown.stored
 		default:
 			return false
 		}
@@ -1370,6 +1391,9 @@ type GenerationHolders struct {
 	// generations past above ([GenerationOpeners]).
 	Runs    func(ctx context.Context, node string) (bool, error)
 	Openers func(ctx context.Context, above uint32) (map[uint32]string, error)
+
+	// Log reads the record a verdict was read off again.
+	Log LogReader
 }
 
 // RecheckPassed re-derives who holds the generation a passed verdict names, given who
@@ -1379,7 +1403,9 @@ type GenerationHolders struct {
 // eviction, which leaves nothing to adopt, then by whether it runs (one that does not
 // left no row to ask by). ONE THAT NO ROW AND NO RECORD STATES ANY MORE falls to the
 // newest generation one does, and goes where none is past the rows: called evicted, it
-// would ask for a reanchor that finds nothing to do. This node's own attempt stays its
+// would ask for a reanchor that finds nothing to do. THE RECORD THE APPLIER STOPPED AT states
+// it as well as the one that opened it, which a restore can have taken alone: lifted, the
+// applier would stop at the same record again. This node's own attempt stays its
 // own while the log holds its record. A lifted verdict leaves the stop it caused
 // ([Runner.StopLifted]).
 func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (changed, lifted bool, err error) {
@@ -1397,6 +1423,20 @@ func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (chan
 		if err != nil {
 			return false, false, fmt.Errorf("statelog: read who opened the generations of %s past %d: %w",
 				r.spec.Name, own, err)
+		}
+		if _, opened := openers[held.fleet]; !opened && held.seq > 0 {
+			shows, err := HoldsRecord(ctx, now.Log, held.seq, held.stored)
+			if err != nil {
+				return false, false, fmt.Errorf("statelog: read again whether %s went on in generation %d: %w",
+					r.spec.Name, held.fleet, err)
+			}
+			if shows {
+				openers = maps.Clone(openers)
+				if openers == nil {
+					openers = map[uint32]string{}
+				}
+				openers[held.fleet] = held.writer
+			}
 		}
 		if writer, opened := openers[held.fleet]; attempt && opened && writer == r.nodeID {
 			return false, false, nil
@@ -1473,6 +1513,7 @@ func (r *Runner) PassedUnread() {
 // repairs itself while an adoption can come, and waits for somebody once it
 // cannot ([Runner.Halted]).
 func (r *Runner) SnapshotAsked(waits StopCause) {
+	r.shortAsked(waits == StopNoDonor)
 	r.updatePassed(func(p *passedGeneration) {
 		p.waits, p.kept, p.besides, p.unasked, p.coming = waits, "", "", failures{}, time.Time{}
 	})
@@ -1482,6 +1523,7 @@ func (r *Runner) SnapshotAsked(waits StopCause) {
 // every row and only an operator can give up kept ([RowsTheLogLost]). unread is the
 // streams that could not be asked, which may have lost more of them.
 func (r *Runner) SnapshotKeptOut(kept []LostRows, unread []string) {
+	r.shortAsked(false)
 	said, besides := LostRowsSaid(kept), UnreadSaid(unread)
 	r.updatePassed(func(p *passedGeneration) {
 		p.waits, p.kept, p.besides, p.unasked, p.coming = StopUndecided, said, besides, failures{}, time.Time{}
@@ -1507,6 +1549,7 @@ func (r *Runner) SnapshotComing() { r.snapshotDue(r.now()) }
 // this node could not install is not installed by another ask, so [StopNotInstalled]
 // stands: clearing it would raise the alarm afresh on every one.
 func (r *Runner) snapshotDue(at time.Time) {
+	r.shortAsked(false)
 	r.updatePassed(func(p *passedGeneration) {
 		if at.IsZero() || p.coming.IsZero() {
 			p.coming = at
@@ -1588,8 +1631,8 @@ func (r *Runner) Rejoined(at Position, keyed, live time.Time) error {
 		if r.diverged != nil && r.diverged.at != at {
 			r.diverged, r.divergedStored = nil, false
 		}
-		// So does whatever stopped the loop there.
-		r.stopped = nil
+		// So does whatever stopped the loop there, or held it.
+		r.stopped, r.short, r.givenUp = nil, nil, 0
 	}
 	if (r.foreign == nil && errors.Is(r.stopped, ErrStreamRecreated)) ||
 		(r.passed == nil && errors.Is(r.stopped, ErrGenerationPassed)) ||
@@ -1805,6 +1848,8 @@ func (r *Runner) Run(ctx context.Context) error {
 	// that is not a STOP is retried in place, on a pause doubling to a ceiling,
 	// with the same run re-applied. [Runner.Fault] reports it past the budget.
 	var pause time.Duration
+	// waiting is the pause of a loop that holds for a snapshot ([Runner.holdsShort]).
+	var waiting time.Duration
 	// trusted is the doubt ([Runner.doubts]) everything held was delivered under.
 	// Each step that can wait compares it with the runner's count after; a doubt
 	// meanwhile drops what is held, in the unwind at the top.
@@ -1934,6 +1979,23 @@ func (r *Runner) Run(ctx context.Context) error {
 			// A doubt while verifying settled nothing: the run is dropped.
 			continue
 		}
+		holds, shortErr := r.holdsShort(ctx, run)
+		if shortErr != nil {
+			if stopped := r.faulted(ctx, sideGap, shortErr); stopped != nil {
+				return stopped
+			}
+			pause = r.backOff(ctx, pause)
+			continue
+		}
+		if r.recoveredOn(ctx, sideGap) {
+			pause = 0
+		}
+		if holds {
+			// No fault: the ask's answer ends it, which starts this loop again.
+			waiting = r.backOff(ctx, waiting)
+			continue
+		}
+		waiting = 0
 		// Reached as far as the run carries barriers, now that what follows the
 		// checkpoint is verified (the step [Runner.nextRun] skips while one is owed).
 		r.reach(run)
@@ -2052,6 +2114,11 @@ func (r *Runner) ready(ctx context.Context, w *store.Writer) error {
 		return fmt.Errorf("statelog: %s's checkpoint moved while its record "+
 			"was verified at start — verified again", r.spec.Name)
 	}
+	if r.before != nil {
+		if err := r.before(ctx, r.Committed()); err != nil {
+			return err
+		}
+	}
 	// Rows are brought to this build's derivation rules before anything is
 	// applied, retained records included: a reprocess maintains derived columns
 	// incrementally, and an increment on a column the old rules wrote mixes both.
@@ -2088,6 +2155,9 @@ const (
 	// sideBeside is the checkpoint transaction beside the loop, ended by its
 	// next commit ([checkpoints]).
 	sideBeside
+	// sideGap is telling a gap the log lost records in from one of replaced
+	// ones, ended by the next that is told ([Runner.holdsShort]).
+	sideGap
 )
 
 // faulted classifies a failure of side: a STOP is returned to end the loop,
@@ -2377,6 +2447,9 @@ func (r *Runner) reprocess(ctx context.Context, w *store.Writer) error {
 				gated++
 			default:
 				applied++
+				if result.malformed.found() {
+					r.malformedRecord(ctx, rec, result.malformed)
+				}
 				// Nothing retains a trimmed record, but a removal is counted
 				// where its transaction committed, whichever path that was.
 				r.countSwept(result.swept)
@@ -2590,7 +2663,7 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 		if passed || (env.Gen > gen && r.domain.ClaimsIdentity()) {
 			// Who holds it decides the remedy the stop names, so ask before
 			// writing the line an operator is sure to read.
-			observed := passedGeneration{fleet: env.Gen, writer: env.Writer}
+			observed := passedGeneration{fleet: env.Gen, writer: env.Writer, seq: m.Seq, stored: m.StoredAt}
 			if env.Gen > gen && r.domain.ClaimsIdentity() {
 				observed.holder = r.holderOf(ctx, env.Writer)
 			}
@@ -2622,7 +2695,8 @@ func (r *Runner) decode(ctx context.Context, batch []Message) ([]Record, error) 
 // applyRun commits as much of run as the budget allows, then does the four
 // things that must happen after the commit, in order.
 func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([]Record, error) {
-	var consumed, held []Record
+	var consumed []Record
+	var held []consumedName
 	var committedAt Position
 	var committedRecord, newest time.Time
 	var tally results
@@ -2757,13 +2831,26 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 					} else {
 						tally.applied++
 						tally.needs = append(tally.needs, rec.Needs...)
+						if a.malformed.found() {
+							notes = append(notes, applyNote{rec: rec, kind: noteMalformed, malformed: a.malformed})
+						}
 					}
 				}
 			}
 
+			if evicted, again := r.reanchors.evictedAt(rec.Position.Seq, rec.StoredAt); again {
+				// ROWS THAT READ THE LOG AGAIN take from its record who stood evicted there: a
+				// restored log lost the gates that say so.
+				if probe, gated := r.domain.(EvictionProbe); gated {
+					if err := probe.SetEvictions(ctx, tx, r.spec.Name, evicted); err != nil {
+						return err
+					}
+					rows += len(evicted)
+				}
+			}
 			consumed = append(consumed, rec)
 			if r.holdsRecord(rec) {
-				held = append(held, rec)
+				held = append(held, r.nameOf(rec))
 			}
 			highWater = rec.Position
 			switch {
@@ -2904,14 +2991,29 @@ type applyResult struct {
 	// gated is whether a gate dropped the record, and reason which.
 	gated  bool
 	reason Reason
+
+	// malformed is what the domain found wrong with the record itself.
+	malformed malformed
 }
+
+// malformed is what a domain found wrong with one record, in the order it said it
+// ([ApplyOptions.Malformed]).
+type malformed struct {
+	operation string
+	why       []string
+}
+
+func (m *malformed) say(operation, why string) { m.operation, m.why = operation, append(m.why, why) }
+
+func (m *malformed) found() bool { return len(m.why) > 0 }
 
 // applyOne runs the domain's state machine for one record, unless a gate of the domain's
 // says it must produce no rows, reporting which. The reanchors' rules were asked as the
 // record was consumed ([Runner.applyRun]), and one retained then is these rows' history,
 // which no reanchor since makes void. It says NOTHING: it runs inside a
-// body the store may run again, so the caller notes the drop ([applyNote], or
-// the reprocess's answer) for [Runner.gatedRecord] after commit.
+// body the store may run again, so the caller notes the drop, or what the domain
+// found malformed ([applyNote], or the reprocess's answer), for
+// [Runner.gatedRecord] and [Runner.malformedRecord] after commit.
 func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts ApplyOptions) (applyResult, error) {
 	started := r.now()
 	opts.StoredAt = rec.StoredAt
@@ -2922,6 +3024,8 @@ func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts Appl
 	if gated {
 		return applyResult{gated: true, reason: reason}, nil
 	}
+	var out applyResult
+	opts.Malformed = out.malformed.say
 	n, err := r.applier.Apply(ctx, tx, rec, opts)
 	if err != nil {
 		return applyResult{}, fmt.Errorf("statelog: apply %s at %s: %w", rec.Kind, rec.Position, err)
@@ -2930,7 +3034,7 @@ func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts Appl
 		rec.StoredAt, opts.Now); err != nil {
 		return applyResult{}, err
 	}
-	out := applyResult{rows: n}
+	out.rows = n
 	if rec.Subject.Kind == TrimmedKind {
 		// The framework's effect of a trimmed record (ADR-0080), AFTER the domain's
 		// apply, so a domain that forgot the kind faults rather than having
@@ -2956,8 +3060,8 @@ func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts Appl
 }
 
 // applyNote is one thing an apply transaction observed about one record that is
-// SAID rather than written: a warning line, and for two of the three kinds a
-// counter an alarm reads.
+// SAID rather than written: a line, and for all but a deferral a counter an
+// alarm reads.
 //
 // A VALUE, NOT A CALL: the store re-runs a transiently failed body
 // ([store.Writer.Tx]) and rolls back its rows, not a log line or counter, so a
@@ -2970,9 +3074,12 @@ type applyNote struct {
 
 	// gate is the reason a gated record applied nowhere.
 	gate Reason
+
+	// malformed is what the domain found wrong with a malformed one.
+	malformed malformed
 }
 
-// noteKind is which of the three things a note says.
+// noteKind is which of the four things a note says.
 type noteKind int
 
 const (
@@ -2985,6 +3092,10 @@ const (
 
 	// noteGated — consumed, and applied nowhere, because a gate said so.
 	noteGated
+
+	// noteMalformed — consumed, and applied without what its own domain says no
+	// record may hold, which may be all of it.
+	noteMalformed
 )
 
 // announce says what one committed transaction noted, once.
@@ -3008,6 +3119,8 @@ func (r *Runner) announce(ctx context.Context, notes []applyNote) {
 				"kind", rec.Kind, "unread", r.domain.RecordFields().Unread(rec.Needs))
 		case noteGated:
 			r.gatedRecord(ctx, rec, note.gate)
+		case noteMalformed:
+			r.malformedRecord(ctx, rec, note.malformed)
 		}
 	}
 }
@@ -3034,6 +3147,26 @@ func (r *Runner) gatedRecord(ctx context.Context, rec Record, reason Reason) {
 		"kind", rec.Kind, "gate", string(reason), "writer", rec.Writer)
 	r.countWith(metrics.StatelogRecordsGated, metrics.Attrs{
 		"gate": string(reason), "subject_kind": rec.Subject.Kind,
+	})
+}
+
+// malformedWhyMaxBytes bounds what a malformed record's line says is wrong with it.
+// The words may quote what the record holds, a path or a key of any length, since
+// what is wrong with it can be just that. Two KiB hold a fault of every part one
+// record of this build names, at a line of prose each, and stay one line of a log.
+const malformedWhyMaxBytes = 2 << 10
+
+// malformedRecord says that a durable record breaks a rule of its own domain,
+// and what of it, so wrote no rows, or none of the parts named. ONCE A RECORD,
+// however many things are wrong with it, and only once its transaction has
+// committed ([Runner.gatedRecord]).
+func (r *Runner) malformedRecord(ctx context.Context, rec Record, found malformed) {
+	r.logger.ErrorContext(ctx, "statelog_record_malformed",
+		"domain", r.domain.Name(), "position", rec.Position.String(),
+		"operation", found.operation, "subject", rec.Subject.String(), "writer", rec.Writer,
+		"why", textcut.Within(strings.Join(found.why, "; "), malformedWhyMaxBytes))
+	r.countWith(metrics.StatelogRecordsMalformed, metrics.Attrs{
+		"domain": r.domain.Name(), "operation": found.operation,
 	})
 }
 

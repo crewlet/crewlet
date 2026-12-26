@@ -180,7 +180,7 @@ func (e *Engine) startCore(ctx context.Context, boot *config.Bootstrap) error {
 	if err = e.keepHarnessPending(ctx); err != nil {
 		return err
 	}
-	if c.gate, err = newNodeGate(sl, e.backends.Coord); err != nil {
+	if c.gate, err = newNodeGate(sl, e.nodeSeen); err != nil {
 		return err
 	}
 	// The identity estate has no backend setting and no other home, so its
@@ -338,8 +338,9 @@ func (c *core) openIAM(e *Engine, sl *stateLog, nodeID string) error {
 			"stream failed to come up")
 	}
 	reader, err := iamdomain.NewReader(iamdomain.ReaderOptions{
-		DB:      sl.estate().Reader(),
-		Reached: running.runner.Reached,
+		DB:        sl.estate().Reader(),
+		Reached:   running.runner.Reached,
+		ReachedOn: running.runner.ReachedOn,
 		// The lag makes the session table's `stalled` row reachable: past
 		// the stall grace a node answers 503 to every arm, where without it a
 		// node behind answered as caught up.
@@ -503,26 +504,30 @@ func (e *Engine) AnyPerson(ctx context.Context) (bool, error) {
 	return c.iamReader.AnyPerson(ctx, end)
 }
 
-// SessionStanding is who holds one named session and whether this node's rows
-// hold it live (a named sign-out's question), with "nobody holds it" PROVED
-// against the identity log's end, read first ([iamdomain.Reader.SessionStanding]).
+// SessionStanding is who holds one named session, what ends it and how far the
+// rows that say so are vouched for, with "nobody holds it" PROVED
+// against the identity log's end, read first ([iamdomain.Reader.SessionStanding]),
+// from this node's rows or a data node's ([callerRows]).
 //
 // Proved for [Engine.AnyPerson]'s reason: a session opened through a peer is
 // absent here until the applier catches up, and read bare it would tell an
 // administrator a stolen laptop's session had ended. An unreadable log end is
 // unknown too.
-func (e *Engine) SessionStanding(ctx context.Context, lineage string,
-	fleet fleettime.Clock) (string, bool, error) {
+//
+// THE VOUCH IS THE CALLER'S TO WEIGH: a named sign-out ends a session on old
+// rows too, and whoever acts AS the session does not (auth's Lineages).
+func (e *Engine) SessionStanding(ctx context.Context, lineage string) (
+	iamdomain.HeldSession, error) {
 
-	c := e.core.Load()
-	if c == nil {
-		return "", false, errNoCoreRuntime
+	rows, ok := e.callerRows(ctx)
+	if !ok || rows.own == nil {
+		return iamdomain.HeldSession{}, errNoCoreRuntime
 	}
 	end, err := e.IdentityLogEnd(ctx)
 	if err != nil {
-		return "", false, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
+		return iamdomain.HeldSession{}, fmt.Errorf("%w: %w", statelog.ErrUnavailable, err)
 	}
-	return c.iamReader.SessionStanding(ctx, lineage, fleet, end)
+	return rows.standing(ctx, lineage, end)
 }
 
 // SessionsToSignOut is the sessions a back-channel logout ends, proved at the
@@ -735,10 +740,8 @@ func (e *Engine) stateLogOf() (*stateLog, error) {
 // identityDirectory is the identity directory as THIS node reads a login's
 // binding: its own rows on a data node, a data node's through the estate's
 // router on one without `data` ([routedIdentity]); false on an engine with
-// neither, one built by hand. One answer for both, because its callers — a
-// seat's tools ([Engine.HolderRecord]) and the request guard
-// ([Engine.BoundSeat]) — run on either kind; the chart, this node's Tier A
-// tokens and the vouch are applied by the caller, here.
+// neither, one built by hand. For a turn's requester ([turnRequesters]); a
+// request's caller is checked through [Engine.callerRows].
 func (e *Engine) identityDirectory() (bindingDirectory, bool) {
 	if c := e.core.Load(); c != nil && c.iamReader != nil {
 		return c.iamReader, true
@@ -768,8 +771,14 @@ func (r routedIdentity) PersonByLoginVouched(ctx context.Context, login string) 
 	if err != nil {
 		return iamdomain.Sighting{}, iamdomain.Vouch{}, err
 	}
+	return sightingOf(bound), vouch, nil
+}
+
+// sightingOf is a binding as the directory's own row states it, with the
+// credentials and grants a binding does not carry left empty.
+func sightingOf(bound estate.Binding) iamdomain.Sighting {
 	return iamdomain.Sighting{ID: bound.ID, Kind: bound.Kind, Stage: bound.Stage,
-		Login: bound.Login, Seat: bound.Seat}, vouch, nil
+		Login: bound.Login, Seat: bound.Seat}
 }
 
 // SeatHolders is every seat binding the directory holds, in notify's

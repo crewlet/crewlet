@@ -184,6 +184,8 @@ var categories = map[string]placement{
 	// The repair of every damaged repository copy, asked for by a person or by
 	// the Advisor.
 	"code_repair_requested": {"lifecycle", RateAuthenticated},
+	// A node a person told to restart, to drain or to start.
+	"node_ordered": {"lifecycle", RateAuthenticated},
 	// A backup a node took by itself, or failed to, and its test restore of one:
 	// the ENGINE's, on its own schedule, and NOT FED: see [unfed].
 	"scheduled_backup_ended": {"lifecycle", RateEngine},

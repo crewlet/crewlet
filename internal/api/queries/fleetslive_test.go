@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 )
 
@@ -22,7 +21,7 @@ import (
 // in flight says it runs; an idle one says where its next piece would go.
 func TestServingNowIsTheWorkInFlightAlone(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	since := pinned.Add(-3 * time.Minute)
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "max", SignIn: "token", Resolves: true,
@@ -116,7 +115,7 @@ roles:
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{})
 	got := llmFleetsOf(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend),
 		Company: companySource(t, cfg), NodeID: "node-a", Models: fakeModels{}})
@@ -147,7 +146,7 @@ roles:
 // call was refused. One no node has reported yet keeps its chance.
 func TestAMemberWhoseSignInIsBadReadsSignedOut(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{Models: []coord.ModelStatus{
 		{Key: "max", SignIn: "token", Resolves: true},
 		{Key: "team2", SignIn: "none"},

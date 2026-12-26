@@ -431,6 +431,12 @@ func (s runSpend) on(result sandbox.Result) sandbox.Result {
 	return result
 }
 
+// covers reports whether s holds at least o's tokens of every kind, so that o is
+// a part of what s counts.
+func (s runSpend) covers(o runSpend) bool {
+	return s.input >= o.input && s.cacheRead >= o.cacheRead && s.cacheWrite >= o.cacheWrite && s.output >= o.output
+}
+
 // less is result with what base stated taken off: a continued run's own spend
 // where its harness stated the session's. A negative difference passes on for
 // the coordinator to floor and report ([sandbox.Result]'s floor,
@@ -1039,6 +1045,13 @@ func (r *Runner) Start(ctx context.Context, box sandbox.Sandbox, req sandbox.Run
 	if err = box.WriteFile(ctx, paths.Launch(), []byte(script)); err != nil {
 		return sandbox.RunHandle{}, fmt.Errorf("executor: writing the run's script: %w", err)
 	}
+	// NOTHING OF THE JOB HAS RUN until here, whatever failed above ([sandbox.RunRequest.Begin]).
+	if req.Begin != nil {
+		if err = req.Begin(ctx); err != nil {
+			return sandbox.RunHandle{}, err
+		}
+	}
+	// NOT [shellword.Login]: the job's output is the run's own stream, read whole.
 	pid, err := box.StartBackground(ctx, "sh -lc "+shellword.Quote(". "+shellword.Quote(paths.Launch())),
 		sandbox.ExecOptions{Env: req.Env})
 	if err != nil {
@@ -1702,9 +1715,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 	// they began ([sandbox.RunHandle.InPasses]): what is read past here counts
 	// the passes' requests too, and may be written as it is read.
 	turn, turnUnheld := sandbox.RequestCount{Requests: requests, InFlight: inFlight, Undecided: undecided}, unheld
-	// A HARNESS COUNTED OFF SEVERAL RECORDS OR COUNTERS ([countedBeside]) is held
-	// to its cap by the largest, its stream's count of the records it carries
-	// among them; a record that changed while it was read, or that the box
+	// A HARNESS COUNTED OFF MORE THAN ITS STREAM ([countedBeside]) is held to its
+	// cap by them all; a record that changed while it was read, or that the box
 	// refused, counts nothing and is withheld.
 	// ITS SPEND IS THE RECORD'S where the record states one ([chargedSpend]).
 	doubted := 0
@@ -1717,6 +1729,15 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		if got.unread != "" {
 			pieces.withheld = append(pieces.withheld, sandbox.Withholding{Piece: sandbox.WithheldRequestRecord,
 				Reason: got.unread})
+		}
+		if got.unmarked > 0 {
+			log.InfoContext(ctx, "harness_requests_unmarked", "harness", r.harness.Name(), "requests", got.unmarked,
+				"detail", "the run's record does not say whether these requests were agents' steps, so they were "+
+					"charged and not counted as steps")
+		}
+		answered := requests
+		if got.spent != nil {
+			answered = max(answered, got.spent.requests)
 		}
 		var charge spendGap
 		spent, charge = chargedSpend(spent, requests, got.spent)
@@ -1732,7 +1753,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 			if err != nil {
 				return sandbox.Result{}, err
 			}
-			spent, requests, gap, gapWhy = markTotal(spent, requests, total.answered(got.spent), gap, gapWhy)
+			spent, gap, gapWhy = markTotal(spent, answered, total.answered(got.spent), gap, gapWhy)
 		}
 	}
 	// AND ONE WHOSE SESSION STORE DOES ([storeCounted]), asked as its live count

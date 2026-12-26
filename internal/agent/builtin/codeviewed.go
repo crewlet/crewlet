@@ -33,45 +33,38 @@ var _ tools.SeatCallable = (*codeMarkViewed)(nil)
 func (t *codeMarkViewed) Name() string { return CodeMarkViewedTool }
 
 func (t *codeMarkViewed) Description() string {
-	return fmt.Sprintf("Mark files of a change as viewed, or take marks back: your own progress through a "+
-		"change's files. Name the change by `repo` and `change`. `viewed` lists files to mark, each `{path, "+
-		"blob_oid, mode}`: the path as `%s` part=files names it, and that file's `new_oid` and "+
-		"`new_mode` from the same answer; omit both for a file the change deletes, which has no `new_oid`. "+
-		"`unviewed` lists paths whose mark to take back. At most %d files a call. A mark stays while later "+
-		"revisions give the file the same object id and mode, and reads unviewed once one changes either; mark "+
-		"it again then. Only a draft or open change keeps marks, and you hold at most %d, your oldest going "+
-		"first.", CodeGetChangeTool, gitlet.MaxViewedPerMark, gitlet.MaxViewedFiles)
+	return fmt.Sprintf("Mark files of a draft or open change as viewed, or take marks back: your own progress "+
+		"through it, at most %d files a call. A mark goes once a later revision changes the file. You hold at "+
+		"most %d, the oldest going first.", gitlet.MaxViewedPerMark, gitlet.MaxViewedFiles)
 }
 
 func (t *codeMarkViewed) Parameters() map[string]any {
 	return t.deps.ops.param(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"repo": map[string]any{"type": "string", "description": "The repository's name."},
-			"change": map[string]any{"type": "string",
-				"description": "The change's number on `repo`, or its reference (web!42)."},
+			"repo":   codeRepoArg(),
+			"change": changeParam(),
 			"viewed": map[string]any{
 				"type":        "array",
-				"description": "Files to mark viewed, each as the revision you read gives it.",
+				"description": "Each as " + CodeGetChangeTool + "'s files part gives it.",
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"path": map[string]any{"type": "string"},
 						"blob_oid": map[string]any{"type": "string",
-							"description": "The file's `new_oid`; omit it for a file the change deletes."},
+							"description": "Its `new_oid`; none for a file the change deletes."},
 						"mode": map[string]any{"type": "string",
-							"description": "The file's `new_mode`; omit it for a file the change deletes."},
+							"description": "Its `new_mode`; none for a file the change deletes."},
 					},
 					"required": []string{"path"},
 				},
 			},
 			"unviewed": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-				"description": "Paths whose viewed mark to take back."},
+				"description": "Paths whose mark to take back."},
 			"seen": map[string]any{
 				"type": "string",
-				"description": "How far you have read the code log, `<stream>@<generation>:<sequence>`: the " +
-					"`position` " + CodeGetChangeTool + " answered with the files you mark. The change is " +
-					"read at least that far before the mark is made. Omit it to read wherever the call is answered.",
+				"description": "The `position` " + CodeGetChangeTool + " answered, so a node that has not reached " +
+					"it yet waits rather than refuses.",
 			},
 		},
 		"required": []string{"repo", "change"},

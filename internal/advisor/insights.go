@@ -194,7 +194,7 @@ func scheduleLoad(c *config.Company, ev Evidence) []Finding {
 		if fires[f.Seat] == nil {
 			fires[f.Seat] = map[string]int{}
 		}
-		fires[f.Seat][f.Name]++
+		fires[f.Seat][f.Name] = f.Runs
 	}
 	due := map[string]time.Duration{}
 	items := map[string]int{}

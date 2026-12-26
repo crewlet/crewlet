@@ -265,7 +265,8 @@ func TestACheckoutClonedDuringAMuseRunIsHandedOnceToTheMainLoop(t *testing.T) {
 // it delivers nothing, JSON's escapes counted: a file of quotes (9 KB raw, 18
 // KB escaped) and one of U+2028 after a word (12 KB raw, 24 KB escaped) fit
 // the bound raw but not escaped, so each is named by path while a small one is
-// still handed whole; the listings are cut, saying so.
+// still handed whole; a list of skills too long for any answer waits for the next,
+// and is cut there, saying so.
 //
 // Mutation: count the context's bytes unescaped, or hand every checkout whole,
 // and this goes red.
@@ -288,10 +289,14 @@ func TestAMuseAnswerStaysWithinWhatMuseReadsOfAHook(t *testing.T) {
 			work := r.workdir(t)
 			for _, want := range []string{"for `big` with root " + work + "/big: read " + work + "/big/AGENTS.md",
 				"for `small` with root " + work + "/small\n\n<rules-file scope=\"project\" path=\"" + work +
-					"/small/AGENTS.md\">\nSMALL\n", museNestedListingCut} {
+					"/small/AGENTS.md\">\nSMALL\n"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("the answer does not hold %q", want)
 				}
+			}
+			if next := museContext(t, r.museFire(t, "s", "s")); !strings.HasPrefix(next, "# Skills of "+work+"/small\n") ||
+				!strings.HasSuffix(next, "\n"+museNestedListingCut) {
+				t.Errorf("the next answer is not the skills, cut: %.200q", next)
 			}
 			if log := read(t, filepath.Join(r.state, skippedLog)); !strings.Contains(log, "the skills of "+work+
 				"/small are copied but not all listed") {
@@ -307,8 +312,7 @@ func TestAMuseAnswerStaysWithinWhatMuseReadsOfAHook(t *testing.T) {
 // whole and one a byte longer is named; a body's markup is escaped as Muse
 // escapes a rules file's.
 //
-// Mutation: charge the first block a gap before it, or leave the bound a
-// byte short or long, and this goes red.
+// Mutation: leave the bound a byte short or long, and this goes red.
 func TestAMuseAnswerFillsMusesCeilingToTheByte(t *testing.T) {
 	t.Parallel()
 	handed := func(n int) []handedCheckout {
@@ -322,11 +326,6 @@ func TestAMuseAnswerFillsMusesCeilingToTheByte(t *testing.T) {
 		"<rules-file scope=\"project\" path=\"/r/AGENTS.md\">\n&lt;&amp;&gt;aaa") {
 		t.Errorf("an answer of the ceiling is %d bytes, opening %q; want %d, whole and escaped", len(whole),
 			museContext(t, whole)[:80], museAnswerBytes)
-	}
-	// A LISTING ALONE IS CHARGED NO GAP BEFORE IT, a second one the blank line.
-	listing := "# Skills of /r\n- a"
-	if b := (&escapedBudget{left: museEscapedBytes(listing)}); b.take(listing) != listing || b.take("x") != "" {
-		t.Error("a first block that fits the bound exactly was cut, or a second was taken past it")
 	}
 	named, _ := museNestedAnswer(handed(n+1), nil)
 	if want := "for `x` with root /r: read /r/AGENTS.md for its instructions, which pass what this answer holds"; museContext(t, named) != want {

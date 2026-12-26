@@ -704,7 +704,7 @@ func TestKimiWriteConfigWritesTheRunsOwnProfileServersAndDriver(t *testing.T) {
 		t.Errorf("a second, key-signed run without notes was written %+v", second)
 	}
 	quiet, err := box.ReadFile(t.Context(), paths.KimiAgents()+"/"+kimiProfileDir+"/"+second.Profile+".md")
-	if err != nil || strings.Contains(string(quiet), "Notes from a person") {
+	if err != nil || strings.Contains(string(quiet), steerInstructionHead) {
 		t.Errorf("a run wired to no notes is told of them (%v)", err)
 	}
 }
@@ -731,7 +731,7 @@ func readJSON(t *testing.T, box sandbox.Sandbox, file string, v any) {
 // places: the case fails.
 func TestAKimiRunsArtifactsAreItsOwnFiles(t *testing.T) {
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
-	files, dirs := (Kimi{}).artifactFiles(paths), (Kimi{}).artifactDirs(paths)
+	files, dirs := (Kimi{}).artifactFiles(paths), (Kimi{}).homeArtifactDirs(paths)
 	if !slices.Equal(dirs, []string{paths.KimiAgents() + "/crewlet"}) ||
 		!slices.Contains(files, paths.KimiSettings()) || !slices.Contains(files, paths.KimiDriver()) {
 		t.Fatalf("artifacts = %v %v", files, dirs)

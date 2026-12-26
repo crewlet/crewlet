@@ -26,6 +26,14 @@ type keptStore struct {
 	// record landed, and the keep's error.
 	failKeep func() (landed bool, err error)
 	listErr  error
+	// unread, where set, is a box whose record is there and does not read, the others doing.
+	unread string
+	// takeErr, where set, fails each take, which writes nothing.
+	takeErr error
+	// forgetErr, where set, fails each forget, which removes nothing.
+	forgetErr error
+	// onHand, where set, answers each write of what a taken box is handed before it lands.
+	onHand func(sealed string) error
 }
 
 // wipe forgets every record and that there ever was one.
@@ -61,19 +69,56 @@ func (s *keptStore) Keep(_ context.Context, box KeptBox) error {
 	return nil
 }
 
-func (s *keptStore) Take(_ context.Context, box, turn, by string) (executorkeep.BoxLoss, error) {
+func (s *keptStore) Take(_ context.Context, kept KeptBox, by, handed string) (executorkeep.BoxLoss, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch r, ok := s.boxes[box]; {
+	switch r, ok := s.boxes[kept.Box]; {
+	case s.takeErr != nil:
+		return "", s.takeErr
 	case !ok:
 		return executorkeep.BoxUnkept, nil
-	case r.Turn != turn || !r.WaitsFor(by):
+	case r.Turn != kept.Turn || !r.WaitsFor(by) || r.newer() || r.Handed != kept.Handed || r.Cut != kept.Cut:
 		return cmp.Or(r.Gone, executorkeep.BoxTaken), nil
 	default:
-		r.TakenBy = by
-		s.boxes[box] = r
+		r.TakenBy, r.Handed, r.Cut = by, handed, r.Cut+1
+		s.boxes[kept.Box] = r
 		return "", nil
 	}
+}
+
+func (s *keptStore) Change(_ context.Context, read KeptBox, change func(*KeptBox)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	was, ok := s.boxes[read.Box]
+	if !ok {
+		return errNotTaken
+	}
+	r, landed, err := was.changedFrom(read, change)
+	if err != nil || landed {
+		return err
+	}
+	if s.onHand != nil && r.Handed != was.Handed {
+		if err := s.onHand(r.Handed); err != nil {
+			return err
+		}
+	}
+	s.boxes[read.Box] = r
+	return nil
+}
+
+// Return refuses a write whose time is spent, as the host's own record does while another
+// writer holds its lock ([KeptFiles.hold]).
+func (s *keptStore) Return(ctx context.Context, read, back KeptBox) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r, ok := s.boxes[read.Box]; !ok || !r.asRead(read) {
+		return errNotTaken
+	}
+	s.boxes[read.Box] = back
+	return nil
 }
 
 func (s *keptStore) List(context.Context) ([]KeptBox, error) {
@@ -90,7 +135,13 @@ func (s *keptStore) List(context.Context) ([]KeptBox, error) {
 			}
 		}
 	}) {
+		if id == s.unread {
+			continue
+		}
 		out = append(out, s.boxes[id])
+	}
+	if s.unread != "" {
+		return out, &unreadRecords{boxes: []string{s.unread}, err: errors.New("input/output error")}
 	}
 	return out, nil
 }
@@ -98,6 +149,9 @@ func (s *keptStore) List(context.Context) ([]KeptBox, error) {
 func (s *keptStore) Forget(_ context.Context, box KeptBox) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.forgetErr != nil {
+		return s.forgetErr
+	}
 	delete(s.boxes, box.Box)
 	return nil
 }
@@ -173,6 +227,17 @@ type keepingProvider struct {
 	secrets  map[string][]string
 	found    executorkeep.BoxOutcome
 	gone     map[string]bool
+
+	// scrubbed is what each taken box was scrubbed of, in order, onScrub runs as one
+	// is, scrubs are the paths each removes, and scrubErr fails it.
+	scrubbed []string
+	scrubs   []string
+	onScrub  func()
+	scrubErr error
+	// onKeep runs in each keep, which ends with its error; nil for nothing.
+	onKeep func() error
+	// takeErr fails a take, keyErr the reading of the setup key.
+	takeErr, keyErr error
 }
 
 func newKeepingProvider(p *FakeProvider) *keepingProvider {
@@ -193,6 +258,14 @@ func (p *keepingProvider) KeepBox(_ context.Context, id string, secrets []string
 		return KeptFacts{}, errors.New("no such box")
 	}
 	p.mu.Lock()
+	onKeep := p.onKeep
+	p.mu.Unlock()
+	if onKeep != nil {
+		if err := onKeep(); err != nil {
+			return KeptFacts{}, err
+		}
+	}
+	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.secrets[id] = secrets
 	return KeptFacts{SetupKey: p.key, Bytes: p.bytes, Removed: p.removed}, nil
@@ -208,11 +281,24 @@ func (p *keepingProvider) TakeBox(_ context.Context, kept KeptBox, spec Spec) (S
 	p.hosts(kept.Box, spec.TurnID)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.takeErr != nil {
+		return nil, "", p.takeErr
+	}
 	return box, p.found, nil
 }
 
+func (p *keepingProvider) ScrubTaken(_ context.Context, _ KeptBox, secrets []string) ([]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.onScrub != nil {
+		p.onScrub()
+	}
+	p.scrubbed = append(p.scrubbed, secrets...)
+	return p.scrubs, p.scrubErr
+}
+
 func (p *keepingProvider) SetupKey(context.Context, Spec, []SetupStep) (string, int, error) {
-	return p.key, 0, nil
+	return p.key, 0, p.keyErr
 }
 
 func (p *keepingProvider) HoldsBox(id string) bool {
@@ -222,7 +308,11 @@ func (p *keepingProvider) HoldsBox(id string) bool {
 	return p.Box(id) != nil && !gone
 }
 
-func (p *keepingProvider) FreeBytes() (int64, error) { return p.free, nil }
+func (p *keepingProvider) FreeBytes() (int64, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.free, nil
+}
 
 func (p *keepingProvider) BoxBytes(_ context.Context, id string) (int64, error) {
 	if p.Box(id) == nil {
@@ -523,7 +613,7 @@ func TestABoxTakenByANextTurnKeepsItsFirstLaunchsDate(t *testing.T) {
 
 // AN UNREAD RUNS CLOCK NEVER READS A BOX AS YOUNG: a box's age is judged only
 // on the runs bucket's clock, so where it cannot be read the box is not kept,
-// not continued in and not taken by the next turn, which starts in a new box.
+// not continued in and not taken by the next turn, whose launch ends with the box waiting.
 //
 // Mutation: drop the unread check from keepable, from ContinuesIn or from the
 // kept take, and a missing stamp, which has stood for nothing, reads as young.
@@ -563,9 +653,12 @@ func TestAnUnreadRunsClockNeverReadsABoxAsYoung(t *testing.T) {
 			t.Fatal("the first turn's box was not kept")
 		}
 		rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}
-		launchBase(t, rig, m, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"), nil)
-		if got := rig.get("t3").SandboxID; got == run.SandboxID {
-			t.Errorf("the next turn took the kept box %s on an unread runs clock", got)
+		if _, err := rig.coordinator.Launch(t.Context(), m,
+			nextTurn(t, rig, logbook, "t3", logbook.endedTurn(t, "t2", "s-t2", "t2's"))); err == nil {
+			t.Error("the next turn's launch went on with an unread runs clock")
+		}
+		if r, _ := store.record(run.SandboxID); !r.waiting() {
+			t.Errorf("the next turn took the kept box on an unread runs clock: %+v", r)
 		}
 	})
 }
@@ -779,6 +872,155 @@ func TestKeptBoxesStayWithinTheNodesBudgetLongestIdleFirst(t *testing.T) {
 	})
 }
 
+// A KILL REFUSED TAKES NO OTHER KEPT BOX WITH IT: the box it was for has left the budget, and
+// its bytes count as leaving the disk, so the next longest idle one waits on.
+//
+// Mutations: count its room only once it is deleted, in the budget or on the disk.
+func TestARefusedEvictionEvictsNoOtherBox(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ free, need int64 }{
+		"past the budget":      {free: 100 << 30, need: 2 << 30},
+		"a disk short of room": {free: keptFreeFloor - 1<<30},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, provider, store, _, m := keepingNode(t, 3<<30)
+				at := time.Date(2026, 8, 23, 9, 0, 0, 0, time.UTC)
+				for i, id := range []string{"box-1", "box-2"} {
+					if _, err := provider.Create(t.Context(), Spec{}); err != nil {
+						t.Fatalf("Create: %v", err)
+					}
+					_ = store.Keep(t.Context(), KeptBox{Box: id, Turn: "left-" + id, Bytes: 1 << 30,
+						KeptAt: at.Add(time.Duration(i) * time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at), Placement: Direct})
+				}
+				provider.free, provider.KillErr = tc.free, errRefusedCall
+				if !rig.coordinator.roomFor(t.Context(), m, rig.coordinator.diskKeeperOf(Direct), tc.need) {
+					t.Error("no room was made in the budget")
+				}
+				for box, want := range map[string]executorkeep.BoxLoss{"box-1": executorkeep.BoxEvicted, "box-2": ""} {
+					if r, _ := store.record(box); r.Gone != want {
+						t.Errorf("%s is recorded as %+v, want gone %q", box, r, want)
+					}
+				}
+			})
+		})
+	}
+}
+
+// A RUNTIME AWAY FOR PASS AFTER PASS COSTS ONE BOX, NOT ONE A PASS: what the sweep has yet to
+// delete counts as leaving the disk, and once the runtime answers it goes alone. A box that
+// only left files makes no room, so it counts for none.
+//
+// Mutations: count only what this pass was refused; count every box marked gone.
+func TestABoxOwedToTheSweepCountsAsLeavingTheDisk(t *testing.T) {
+	t.Parallel()
+	for name, listed := range map[string]bool{"its kill refused": true, "only its files left": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, provider, store, _, m := keepingNode(t, 3<<30)
+				at := time.Date(2026, 8, 23, 9, 0, 0, 0, time.UTC)
+				for i, id := range []string{"box-1", "box-2"} {
+					if _, err := provider.Create(t.Context(), Spec{}); err != nil {
+						t.Fatalf("Create: %v", err)
+					}
+					_ = store.Keep(t.Context(), KeptBox{Box: id, Turn: "left-" + id, Bytes: 1 << 30,
+						KeptAt: at.Add(time.Duration(i) * time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at), Placement: Direct})
+				}
+				if listed {
+					provider.hosts("box-1", "left-box-1")
+				}
+				provider.hosts("box-2", "left-box-2")
+				provider.free, provider.KillErr = keptFreeFloor-1<<30, errRefusedCall
+				room := func() { rig.coordinator.roomFor(t.Context(), m, rig.coordinator.diskKeeperOf(Direct), 0) }
+				for range 3 {
+					room()
+				}
+				if first, _ := store.record("box-1"); first.Gone != executorkeep.BoxEvicted {
+					t.Fatalf("the premise: the longest idle box is recorded as %+v, want it evicted", first)
+				}
+				if second, _ := store.record("box-2"); second.waiting() != listed {
+					t.Fatalf("after three passes the other box is recorded as %+v, want it waiting: %v", second, listed)
+				}
+				if !listed {
+					return
+				}
+				provider.KillErr = nil
+				sweepAfterRestart(t, rig, m)
+				provider.free += 1 << 30
+				room()
+				if killed := provider.KilledIDs(); killed[len(killed)-1] != "box-1" {
+					t.Errorf("the boxes killed are %v, want the owed one last", killed)
+				}
+				if second, _ := store.record("box-2"); !second.waiting() {
+					t.Errorf("with room enough the other box is recorded as %+v, want it waiting", second)
+				}
+			})
+		})
+	}
+}
+
+// A BOX THAT CANNOT BE DELETED DOES NOT KEEP A FULL DISK FULL: it counts as leaving for
+// [refusedOwedFor], then the next longest idle one goes, whose own refused kill counts as
+// long. One deleted meanwhile counts no more, so a disk still short then takes the next.
+//
+// Mutations: count it for good; stamp no time on its record.
+func TestABoxThatCannotBeDeletedIsOwedForABoundedTime(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		steps []time.Duration // the host's clock moved on before each pass past the first
+		swept bool
+		gone  []int // the boxes gone after each pass
+	}{
+		"its kill refused on": {steps: []time.Duration{refusedOwedFor - time.Second, time.Second,
+			refusedOwedFor - time.Second, time.Second}, gone: []int{1, 1, 2, 2, 3}},
+		"the clock set back":    {steps: []time.Duration{-time.Minute}, gone: []int{1, 2}},
+		"it is deleted in time": {steps: []time.Duration{time.Minute}, swept: true, gone: []int{1, 2}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				rig, _, provider, store, _, m := keepingNode(t, 8<<30)
+				boxes := []string{"box-1", "box-2", "box-3"}
+				for i, id := range boxes {
+					if _, err := provider.Create(t.Context(), Spec{}); err != nil {
+						t.Fatalf("Create: %v", err)
+					}
+					_ = store.Keep(t.Context(), KeptBox{Box: id, Turn: "left-" + id, Bytes: 1 << 30,
+						KeptAt: rig.now.Add(time.Duration(i-5) * time.Minute), BoxSince: coord.StoredOn[coord.InRuns](rig.now),
+						Placement: Direct})
+					provider.hosts(id, "left-"+id)
+				}
+				provider.free, provider.KillErr = keptFreeFloor-1<<30, errRefusedCall
+				pass := func(n int) {
+					t.Helper()
+					rig.coordinator.roomFor(t.Context(), m, rig.coordinator.diskKeeperOf(Direct), 0)
+					var gone []string
+					for _, id := range boxes {
+						if r, _ := store.record(id); r.Gone != "" {
+							gone = append(gone, id)
+						}
+					}
+					if !slices.Equal(gone, boxes[:tc.gone[n]]) {
+						t.Fatalf("after pass %d the boxes %v are gone, want the %d longest idle", n+1, gone, tc.gone[n])
+					}
+				}
+				pass(0)
+				if tc.swept {
+					provider.KillErr = nil
+					sweepAfterRestart(t, rig, m)
+					provider.KillErr = errRefusedCall
+				}
+				for i, step := range tc.steps {
+					rig.now = rig.now.Add(step)
+					pass(i + 1)
+				}
+			})
+		})
+	}
+}
+
 // A LAUNCH WITH NO LEAD FOR THE BOX KEPT HERE TAKES IT NOT: its caller read no
 // box kept on this node (the read failed), so it wrote no in-place lead; the
 // launch starts in a new box, handed the lead for any box, and leaves the
@@ -824,7 +1066,7 @@ func TestANextTurnWhoseKeeperDidNotMoveItsBoxIsToldWhy(t *testing.T) {
 		read.Session.KeptOn = "node-b"
 		req := continuingBase("t2", read)
 		req.Session = runnerWrote(t, rig, read, req.Turn.TurnID, nil)
-		req.Session.Unmoved = executorkeep.BoxArchiveSlow
+		req.Session.Unmoved = executorkeep.BoxKeeperRefused
 		var decided []LaunchDecision
 		req.Decided = func(d LaunchDecision) { decided = append(decided, d) }
 		if _, err := rig.coordinator.Launch(t.Context(), m, req); err != nil {
@@ -834,11 +1076,11 @@ func TestANextTurnWhoseKeeperDidNotMoveItsBoxIsToldWhy(t *testing.T) {
 		if last := started[len(started)-1]; last.Brief != req.Session.Elsewhere {
 			t.Errorf("the run was handed %q, want the lead saying why its box stayed", last.Brief)
 		}
-		if len(decided) != 1 || decided[0].Moved != executorkeep.BoxArchiveSlow || decided[0].InPlace {
+		if len(decided) != 1 || decided[0].Moved != executorkeep.BoxKeeperRefused || decided[0].InPlace {
 			t.Errorf("the launch's caller was told %+v, want a new box, its last box not moved in time", decided)
 		}
-		if got := meter.said(); !slices.Equal(got, []string{"fresh/archive_slow"}) {
-			t.Errorf("the next turn's box was counted %v, want fresh/archive_slow", got)
+		if got := meter.said(); !slices.Equal(got, []string{"fresh/keeper_refused"}) {
+			t.Errorf("the next turn's box was counted %v, want fresh/keeper_refused", got)
 		}
 	})
 }

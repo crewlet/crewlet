@@ -77,12 +77,8 @@ func lateHandout(t *testing.T,
 	t.Helper()
 	ctx := t.Context()
 	topic := "late.handout"
-	var link *linktest.Link
-	q := openLeafAcross(t, Config{MaxDeliver: 3, FetchWait: latePullWait, AckWait: leafAckWait},
-		func(member string) string {
-			link = linktest.Slow(t, member, 1<<30)
-			return link.Addr()
-		})
+	link := linktest.Slow(t, "", 1<<30)
+	q := openLeafAcross(t, Config{MaxDeliver: 3, FetchWait: latePullWait, AckWait: leafAckWait}, link)
 	lefts := make(chan int, 4)
 	if err := subscribe(q, topic, func(hctx context.Context, ev *events.Event) {
 		left, ok := queue.DeliveriesLeftFor(hctx, ev.ID)
@@ -200,6 +196,9 @@ func TestEveryStandingPullHasOneOwnerAndOneEnd(t *testing.T) {
 	ctx := t.Context()
 	q := newQueue(t)
 	topic, group := seatInbox("ends"), seatGroup("ends")
+	if err := q.hearAnswers(); err != nil { // the connection's own, whatever it reads
+		t.Fatalf("hearAnswers: %v", err)
+	}
 	before := q.nc.NumSubscriptions()
 	inHandler, release := make(chan struct{}, 1), make(chan struct{})
 	attach := func() *attachment {

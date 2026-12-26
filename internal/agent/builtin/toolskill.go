@@ -51,11 +51,8 @@ var _ tools.SeatCallable = (*loadToolSkill)(nil)
 func (t *loadToolSkill) Name() string { return LoadToolSkillTool }
 
 func (t *loadToolSkill) Description() string {
-	return "Read the full guidance behind one entry in your tool-skills " +
-		"catalogue: workflow examples, conventions, and the details of how " +
-		"this company uses that tool. Load a skill BEFORE using the tools it " +
-		"covers — entries marked required are enforced, and calls to their " +
-		"tools are refused until you have."
+	return "Read a tool skill from your catalogue: how this company uses the tools it covers. Load it " +
+		"before using them; the tools of a skill marked required are refused until you have."
 }
 
 func (t *loadToolSkill) Parameters() map[string]any {
@@ -64,7 +61,7 @@ func (t *loadToolSkill) Parameters() map[string]any {
 		"properties": map[string]any{
 			"key": map[string]any{
 				"type":        "string",
-				"description": "The skill key, exactly as the catalogue lists it",
+				"description": "As the catalogue lists it.",
 			},
 		},
 		"required": []string{"key"},

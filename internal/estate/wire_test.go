@@ -411,6 +411,8 @@ var floorless = map[string]string{
 	"usage.person_spend":      "reads the usage domain, as usage.spend does",
 	"usage.seat_days":         "reads the usage domain, as usage.spend does",
 	"usage.schedule_runs":     "reads the usage domain, as usage.spend does",
+	"usage.schedule_history":  "reads the usage domain, as usage.spend does",
+	"usage.schedule_skips":    "reads the usage domain, as usage.spend does",
 	"usage.page_reads":        "reads the usage domain, as usage.spend does",
 	"usage.reads_elided":      "reads the usage domain, as usage.spend does",
 	"usage.server_tool_calls": "reads the usage domain, as usage.spend does",

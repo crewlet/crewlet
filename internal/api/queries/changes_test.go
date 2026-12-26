@@ -86,14 +86,24 @@ func everyKind() []endedAt {
 		{"old-start", backupNow.Add(-50 * time.Hour), types.OrgStarted{OrgName: "Acme"}, "node-a"},
 		{"old-setting", backupNow.Add(-49 * time.Hour), setting, "node-a"},
 		{"old-revision", backupNow.Add(-51 * time.Hour), revision("rev-1", ""), "node-a"},
+		{"order", backupNow.Add(-2*time.Hour - time.Minute), ordered("restart", types.AuditApplied), "node-a"},
+		{"refused-order", backupNow.Add(-2*time.Hour - 2*time.Minute), ordered("restart", types.AuditRefused), "node-a"},
+		{"old-order", backupNow.Add(-50*time.Hour - time.Minute), ordered("drain", types.AuditUnknown), "node-a"},
 	}
 }
 
+// ordered is node-b told by ada, through whichever node took it.
+func ordered(action string, outcome types.AuditOutcome) types.NodeOrdered {
+	return types.NewNodeOrdered(types.NodeOrdered{ActorName: "ada", Ordered: "node-b", Action: action, Outcome: outcome})
+}
+
 // WHAT CHANGED IS ONE LIST, newest first: the company's own changes with whose they are,
-// and each node's, by the node. With no window it is the day before now.
+// and each node's, by the node. With no window it is the day before now. An order that
+// was refused changed nothing, and one is of the node that was told, not of the one that
+// took it.
 //
 // Mutations: leave a kind out; keep each kind's own order; read the author or the node
-// off the other; answer the whole log where no window is given.
+// off the other; answer the whole log where no window is given; list a refused order.
 func TestWhatChangedIsOneListOfTheCompanysAndEachNodes(t *testing.T) {
 	t.Parallel()
 	s := changed(t, everyKind()...)
@@ -103,6 +113,8 @@ func TestWhatChangedIsOneListOfTheCompanysAndEachNodes(t *testing.T) {
 		{ID: "setting", At: backupNow.Add(-2*time.Hour + time.Second), Kind: queries.ChangeNode, Node: "node-b",
 			Said: "`backup.dir` went from /srv/a to /srv/b"},
 		{ID: "start", At: backupNow.Add(-2 * time.Hour), Kind: queries.ChangeStart, Node: "node-b", Said: "Started"},
+		{ID: "order", At: backupNow.Add(-2*time.Hour - time.Minute), Kind: queries.ChangeOrder, Node: "node-b", Author: "ada",
+			Said: "ada told node-b to restart"},
 		{ID: "revision", At: backupNow.Add(-3 * time.Hour), Kind: queries.ChangeCompany, Author: "maya", Revision: "rev-2",
 			Said: "Config revision activated: give the writers a bigger model"},
 	}
@@ -130,10 +142,10 @@ func TestAWindowOfChangesIsTheOneAskedFor(t *testing.T) {
 		params map[string]any
 		want   []string
 	}{
-		"up to an instant": {map[string]any{"until": at(2 * time.Hour)}, []string{"revision"}},
+		"up to an instant": {map[string]any{"until": at(2 * time.Hour)}, []string{"order", "revision"}},
 		"from an instant":  {map[string]any{"since": at(2 * time.Hour)}, []string{"setting", "start"}},
 		"between two": {map[string]any{"since": at(51 * time.Hour), "until": at(49 * time.Hour)},
-			[]string{"old-start", "old-revision"}},
+			[]string{"old-start", "old-order", "old-revision"}},
 	} {
 		if got := idsOf(askChanges(t, s, tc.params).Changes); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
@@ -166,7 +178,7 @@ func TestTheNewestChangeOfANodeWhoseClockRunsAheadIsListed(t *testing.T) {
 // A FULL PAGE IS THE NEWEST OF EVERY KIND, and says there is more, of one kind alone too.
 //
 // Mutations: page each kind and join the pages, and a node that restarts all day hides
-// the revision that broke it, or the page holds three times what it says; say there is
+// the revision that broke it, or the page holds several times what it says; say there is
 // more only of what the kinds together pass a page by.
 func TestAFullPageOfChangesIsTheNewestOfEveryKind(t *testing.T) {
 	t.Parallel()
@@ -198,8 +210,8 @@ func TestAFullPageOfChangesIsTheNewestOfEveryKind(t *testing.T) {
 	}
 }
 
-// EVERY KIND IS READ AT ONE INSTANT, the first one's: three a moment apart are three
-// windows, and a change can fall between them.
+// EVERY KIND IS READ AT ONE INSTANT, the first one's: instants a moment apart are windows
+// of their own, and a change can fall between them.
 //
 // Mutation: ask for each kind at its own.
 func TestEveryKindOfChangeIsReadAtOneInstant(t *testing.T) {
@@ -208,7 +220,7 @@ func TestEveryKindOfChangeIsReadAtOneInstant(t *testing.T) {
 	spy := &askedOf{FleetEvents: s.Events}
 	s.Events = spy
 	askChanges(t, s, nil)
-	if len(spy.asked) != 3 {
+	if len(spy.asked) != len(queries.ChangeKinds) {
 		t.Fatalf("it asked %d times, want once a kind", len(spy.asked))
 	}
 	for _, q := range spy.asked[1:] {
@@ -238,7 +250,8 @@ func (a *askedOf) List(ctx context.Context, q store.ListQuery) (eventfan.Listing
 // Mutation: keep one listing's coverage.
 func TestChangesMissingAnyKindNameTheNode(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []events.Payload{types.ConfigRevisionActivated{}, types.NodeChanged{}, types.OrgStarted{}} {
+	for _, kind := range []events.Payload{types.ConfigRevisionActivated{}, types.NodeChanged{}, types.OrgStarted{},
+		types.NodeOrdered{}} {
 		s := changed(t, everyKind()...)
 		s.Events = halfHeard{FleetEvents: s.Events, lost: kind.EventType()}
 		if got := askChanges(t, s, nil).Coverage; got.Complete || !slices.ContainsFunc(got.Nodes,

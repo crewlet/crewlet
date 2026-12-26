@@ -761,6 +761,18 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 			t.Fatalf("%s's evictions = %+v, want %s readmitted", r.domain.Name(), rows, away)
 		}
 	}
+
+	// A FLOOR OF A LATER GENERATION THAN ANY ON THE LOG, whose record the trim took, says the same as
+	// the row of a node that stands there. Mutation: take it for a read that failed.
+	if err := back.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(),
+		Generation: at.Generation + 1, TrimTo: 1, Floor: 1, At: time.Now().UTC(), By: "peer",
+		RemovedFrom: running.runner.StreamCreatedAt()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Readmissible(t.Context(), away); !errors.As(err, &unjudged) || !unjudged.Behind ||
+		!errors.Is(err, statelog.ErrFloorAhead) {
+		t.Fatalf("beside a floor of generation %d a readmission is %v, want it unjudged as behind", at.Generation+1, err)
+	}
 }
 
 // logNames is each running log's domain name, for a message.

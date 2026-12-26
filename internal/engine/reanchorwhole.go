@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -31,10 +32,9 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 	rows, _ := c.log.fleet.Positions(ctx)
 	unread := func(err error, other *runningLog) error {
 		return reanchorUnread(err, "whether a peer already re-anchored %s couldn't be read, "+
-			"and a second node re-anchoring %s would leave the two unable to adopt from each other. "+
-			"Check the broker and re-run", other.spec.Name, on.spec.Name)
+			"and a second node re-anchoring %s would leave the two unable to adopt from each other", other.spec.Name, on.spec.Name)
 	}
-	created := map[string]time.Time{}
+	created, offLog, below := map[string]time.Time{}, map[string]bool{}, map[string]bool{}
 	for _, running := range c.log.running() {
 		if !running.domain.ClaimsIdentity() {
 			continue
@@ -44,6 +44,9 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 			return nil, unread(err, running)
 		}
 		created[running.domain.Name()] = stats.CreatedAt
+		stance := running.runner.Stance()
+		offLog[running.domain.Name()] = leftBehindBy(stats, stance, running.runner.Diverged())
+		below[running.domain.Name()] = beginsPast(stats, stance)
 	}
 	var out []statelog.ReanchoredElsewhere
 	for _, other := range c.log.running() {
@@ -62,15 +65,39 @@ func (e *Engine) reanchoredElsewhere(ctx context.Context, on *runningLog) ([]sta
 			stands := peers[peer]
 			holds, err := peerHoldsPast(ctx, on, rows, peer)
 			if err != nil {
-				return nil, reanchorUnread(err, "whether %s holds records %s lost couldn't be read. "+
-					"Check the broker and re-run", peer, on.spec.Name)
+				return nil, reanchorUnread(err, "whether %s holds records %s lost couldn't be read", peer, on.spec.Name)
 			}
 			out = append(out, statelog.ReanchoredElsewhere{Stream: other.spec.Name, Peer: peer, Needs: holds,
 				Behind: c.log.aheadOf(rows, peer, created), Level: stands.level, Deleted: stands.deleted,
-				Trimmed: rebuilt.Trimmed})
+				Trimmed: rebuilt.Trimmed || below[other.domain.Name()], OffLog: offLog[other.domain.Name()]})
 		}
 	}
 	return out, nil
+}
+
+// replacedElsewhere names in in.Followed every other log that asks what this one does: a node's
+// database holds all its logs, so an operator decides about them together, before the first is
+// re-anchored without what the replaced one held. Read only where this log asks, until by
+// ([walkUntil]).
+func (e *Engine) replacedElsewhere(ctx context.Context, on *runningLog, in *statelog.ReanchorInputs,
+	by time.Time) error {
+
+	if !in.Followed.Asks() {
+		return nil
+	}
+	for _, other := range e.core.Load().log.running() {
+		if other == on || !other.domain.ClaimsIdentity() {
+			continue
+		}
+		theirs, err := e.reanchorFacts(ctx, other, by)
+		if err != nil {
+			return err
+		}
+		if theirs.Followed.Asks() {
+			in.Followed.Also = append(in.Followed.Also, other.spec.Name)
+		}
+	}
+	return nil
 }
 
 // aheadOf is whether this node stands past peer's rows of a log that claims identity, by
@@ -126,7 +153,7 @@ func (s *stateLog) reanchorersOf(ctx context.Context, running *runningLog, rows 
 	for _, peer := range further {
 		candidates = append(candidates, peer.Node)
 	}
-	evicted, err := s.evictedOn(ctx, running.domain, running.spec, running.standing(), candidates)
+	evicted, err := s.goneOn(ctx, running.domain, running.spec, running.standing(), candidates, true)
 	if err != nil {
 		return nil, err
 	}
@@ -174,4 +201,19 @@ func peerHoldsPast(ctx context.Context, on *runningLog, rows []coord.NodePositio
 	}
 	_, _, stored, held, err := on.log.At(ctx, at.Seq)
 	return held && !at.CheckpointStoredAt.IsZero() && !statelog.SameRecord(stored, at.CheckpointStoredAt), err
+}
+
+// beginsPast is whether the log begins past the next record the rows at stance would read, an empty
+// database's among them: it takes no eviction from them.
+func beginsPast(log jetstream.LogStats, stance statelog.Stance) bool {
+	return (stance.KeyedTo.IsZero() || sameStream(stance.KeyedTo, log.CreatedAt)) &&
+		!statelog.Replayable(stance.At.Seq, log.FirstSeq)
+}
+
+// leftBehindBy is whether a restore left the log behind the rows at stance
+// ([statelog.ReanchoredElsewhere.OffLog]): it is the one they came from, and ends before they do
+// or holds another record at their checkpoint, which is diverged.
+func leftBehindBy(log jetstream.LogStats, stance statelog.Stance, diverged bool) bool {
+	return sameStream(stance.KeyedTo, log.CreatedAt) &&
+		(max(stance.At.Seq, stance.Opener.Seq) > log.LastSeq || diverged)
 }

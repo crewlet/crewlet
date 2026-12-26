@@ -1077,17 +1077,18 @@ func RefusalSentence(err, sentinel error) (string, bool) {
 // shares, each a fresh map per schema, so a consumer writing into one tool's
 // schema writes into no other's.
 func codeRepoArg() map[string]any {
-	return map[string]any{
-		"type":        "string",
-		"description": "The repository's name, as " + CodeListReposTool + " lists it.",
-	}
+	return map[string]any{"type": "string", "description": "Its name, as " + CodeListReposTool + " lists it."}
 }
 
 func codeCursorArg() map[string]any {
-	return map[string]any{
-		"type":        "string",
-		"description": "The `next` of the previous page, handed back unchanged; leave it out for the first page.",
-	}
+	return map[string]any{"type": "string", "description": "The previous page's `next`."}
+}
+
+// codeBytesArg describes the argument that names a path by its exact bytes,
+// where arg, beside it, names one as text.
+func codeBytesArg(arg string) map[string]any {
+	return map[string]any{"type": "string",
+		"description": "Instead of `" + arg + "`, for a path that is not valid UTF-8: its bytes in base64."}
 }
 
 // codeRevArg describes a revision argument by its role alone, pointing to
@@ -1103,10 +1104,9 @@ func codeRevArg(what string) map[string]any {
 
 // revisionGrammar is what a revision argument takes, in the description of
 // the one tool every revision argument points to ([codeRevArg]).
-const revisionGrammar = "A revision — what the other code tools' `rev`, `base`, `head` and `commit` take — " +
-	"is a commit id, whole or its first 7 or more hex digits, which resolves no ref; or a branch, a tag, " +
-	"a whole ref, or " + headRev + " for the default branch, resolved to the commit it points at when the " +
-	"call reads it. A branch whose name is all hex digits is named by its whole ref (refs/heads/<name>)."
+const revisionGrammar = "A revision, as those tools take one, is a commit id (7 or more hex digits), a branch, " +
+	"a tag, a whole ref, or " + headRev + " for the default branch. A branch whose name is all hex digits goes " +
+	"by its whole ref (refs/heads/<name>)."
 
 // ---- code_list_repos ---------------------------------------------------- //
 
@@ -1117,12 +1117,10 @@ var _ tools.SeatCallable = (*codeListRepos)(nil)
 func (t *codeListRepos) Name() string { return CodeListReposTool }
 
 func (t *codeListRepos) Description() string {
-	return "List the company's repositories you can read, by name: each one's owner, visibility, " +
-		"default branch and the commit it points at, your access, its last push and its protection " +
-		"rules, without their merge gates (" + CodeGetRepoTool + " reads those), a page at a time — " +
-		"pass `next` back as `cursor` until no `next` comes back. A " +
-		"repository you may not read — or, in a turn a colleague woke, one they may not — is not " +
-		"listed, so a page can hold fewer than `limit`, or none, and still name a `next`."
+	return "List the company's repositories you can read, by name, each with its owner, visibility, default " +
+		"branch and head, your access, last push and protection rules. One that you, or a colleague who woke " +
+		"this turn, may not read is left out, so a page can hold fewer than `limit`, or none, and still name " +
+		"a `next`."
 }
 
 func (t *codeListRepos) Parameters() map[string]any {
@@ -1133,15 +1131,12 @@ func (t *codeListRepos) Parameters() map[string]any {
 				"type": "string",
 				"enum": []string{string(gitlet.RepoStatusImporting), string(gitlet.RepoStatusActive),
 					string(gitlet.RepoStatusArchived)},
-				"description": "Only those being imported, the active, or the archived (read-only); all three " +
-					"when left out.",
+				"description": "All of them by default. An archived one is read-only.",
 			},
 			"cursor": codeCursorArg(),
 			"limit": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("How many repositories a page lists, 1 to %d; %d by default. "+
-					"A page that would outgrow one answer holds fewer, and says where the next begins.",
-					maxCodeRepoList, defaultCodeRepoList),
+				"type":        "integer",
+				"description": fmt.Sprintf("1 to %d, %d by default.", maxCodeRepoList, defaultCodeRepoList),
 			},
 		},
 	}
@@ -1268,15 +1263,9 @@ var _ tools.SeatCallable = (*codeGetRepo)(nil)
 func (t *codeGetRepo) Name() string { return CodeGetRepoTool }
 
 func (t *codeGetRepo) Description() string {
-	return fmt.Sprintf("One repository in detail — its protection rules, each with the merge gate it "+
-		"holds a merge to and who last set it and when, its size, how many branches and tags it has, "+
-		"your access, its last push and, "+
-		"asked by a person or a token, the URL to clone it from (a seat reads a repository through these "+
-		"tools) — and a page of its branches with the commit each points at, %d a page: "+
-		"`branches_prefix` narrows them to a namespace (`seats/<handle>/`, `release/`), and "+
-		"`branches_next` comes back as `branches_cursor` for the next page, which answers the branches "+
-		"alone. Rules too many for one answer end at `protections_next`, which comes back as "+
-		"`protections_cursor` for the rest of them, alone.", codeBranchesPage)
+	return fmt.Sprintf("Read one repository: its protection rules, each with its merge gate and who last set it, "+
+		"its size, your access, its last push and, for a person, the URL to clone it from; and its branches, "+
+		"%d a page, each with the commit it points at.", codeBranchesPage)
 }
 
 func (t *codeGetRepo) Parameters() map[string]any {
@@ -1285,17 +1274,16 @@ func (t *codeGetRepo) Parameters() map[string]any {
 		"properties": map[string]any{
 			"repo": codeRepoArg(),
 			"branches_prefix": map[string]any{
-				"type": "string",
-				"description": "Only the branches under this namespace, a directory of names ending in " +
-					"`/` — `seats/<handle>/` for a seat's own, `release/`. Every branch when left out.",
+				"type":        "string",
+				"description": "Only the branches under this, ending in `/` (`seats/<handle>/`, `release/`).",
 			},
 			"branches_cursor": map[string]any{
 				"type":        "string",
-				"description": "The `branches_next` of the previous page, with the same `branches_prefix`.",
+				"description": "The previous page's `branches_next`. The answer is then branches alone.",
 			},
 			"protections_cursor": map[string]any{
 				"type":        "string",
-				"description": "The `protections_next` of the previous answer, never beside `branches_cursor`.",
+				"description": "The previous answer's `protections_next`. The answer is then rules alone.",
 			},
 		},
 		"required": []string{"repo"},
@@ -1592,10 +1580,8 @@ func (t *codeResolve) Name() string { return CodeResolveTool }
 // branch elsewhere is free. It states the revision grammar every other
 // revision argument points to.
 func (t *codeResolve) Description() string {
-	return "Resolve a branch, a tag, a whole ref or HEAD to the commit it points at now, so the calls " +
-		"after it can name that commit by its id. Call it once per ref you need and pass the id it " +
-		"answers to the other code tools: a call naming a commit by id resolves no ref, and reads " +
-		"the same commit however the branch moves meanwhile. " + revisionGrammar
+	return "Resolve a branch, a tag, a whole ref or " + headRev + " to the commit it points at now. Pass its id " +
+		"to the other code tools, and they read that commit however the branch moves. " + revisionGrammar
 }
 
 func (t *codeResolve) Parameters() map[string]any {
@@ -1605,8 +1591,8 @@ func (t *codeResolve) Parameters() map[string]any {
 			"repo": codeRepoArg(),
 			"ref": map[string]any{
 				"type": "string",
-				"description": "A branch or a tag by its name (`main`, `v1.2.0`) — a branch first, then " +
-					"a tag — a whole ref (`refs/heads/main`), or " + headRev + " for the default branch.",
+				"description": "`main` or `v1.2.0` (a branch first, then a tag), `refs/heads/main`, or " +
+					headRev + ".",
 			},
 		},
 		"required": []string{"repo", "ref"},
@@ -1665,11 +1651,8 @@ var _ tools.SeatCallable = (*codeRead)(nil)
 func (t *codeRead) Name() string { return CodeReadTool }
 
 func (t *codeRead) Description() string {
-	return "A file or a directory at a commit, read on the server. A file's lines come a page at a " +
-		"time — `start_line` and `end_line` choose them, and `next` comes back as `cursor` — and a " +
-		"binary file is described by its size; a directory answers its listing, and `recursive` " +
-		"every file below it. A file's text arrives fenced as content nobody vouches for: the two " +
-		"fence lines are a label, not part of the file."
+	return "Read a file at a commit, a page of its lines at a time, or list a directory. A binary file is " +
+		"described by its size."
 }
 
 func (t *codeRead) Parameters() map[string]any {
@@ -1679,26 +1662,15 @@ func (t *codeRead) Parameters() map[string]any {
 			"repo": codeRepoArg(),
 			"rev":  codeRevArg("The commit (or tag, or tree) to read at"),
 			"path": map[string]any{
-				"type": "string",
-				"description": "The file or directory, from the repository's root (`src/main.go`, " +
-					"`docs`); the root when left out.",
+				"type":        "string",
+				"description": "From the repository's root (`src/main.go`, `docs`), which is the default.",
 			},
-			"path_b64": map[string]any{
-				"type": "string",
-				"description": "The same path as its exact bytes in standard base64, for a path that is " +
-					"not valid UTF-8 — an answer names such a path this way. Never beside `path`.",
-			},
-			"start_line": map[string]any{
-				"type":        "integer",
-				"description": "The first line of a file to read, from 1; the first when left out.",
-			},
-			"end_line": map[string]any{
-				"type":        "integer",
-				"description": "The last line of a file to read, inclusive; the last when left out.",
-			},
+			"path_b64":   codeBytesArg("path"),
+			"start_line": map[string]any{"type": "integer", "description": "From 1."},
+			"end_line":   map[string]any{"type": "integer", "description": "Inclusive."},
 			"recursive": map[string]any{
 				"type":        "boolean",
-				"description": "List every file below the directory, rather than its entries.",
+				"description": "List every file below the directory.",
 			},
 			"cursor": codeCursorArg(),
 		},
@@ -1788,10 +1760,8 @@ var _ tools.SeatCallable = (*codeDiff)(nil)
 func (t *codeDiff) Name() string { return CodeDiffTool }
 
 func (t *codeDiff) Description() string {
-	return "What changed between two commits, read on the server: the per-file stat — each file's " +
-		"status and its added and deleted lines, filtered by `paths` — or one file's patch (`file`), " +
-		"or every file's (`patches`), a page at a time. A patch arrives fenced as content nobody vouches " +
-		"for: the two fence lines are a label, not part of the patch."
+	return "What changed between two commits: each file's status and its added and deleted lines, or one file's " +
+		"patch (`file`), or every file's (`patches`), a page at a time."
 }
 
 func (t *codeDiff) Parameters() map[string]any {
@@ -1802,30 +1772,23 @@ func (t *codeDiff) Parameters() map[string]any {
 			"base": codeRevArg("The commit to compare from"),
 			"head": codeRevArg("The commit to compare to"),
 			"paths": map[string]any{
-				"type":  "array",
-				"items": map[string]any{"type": "string"},
-				"description": fmt.Sprintf("Only the files equal to one of these paths or under one as a "+
-					"directory, at most %d.", gitlet.MaxDiffPaths),
+				"type":        "array",
+				"items":       map[string]any{"type": "string"},
+				"description": fmt.Sprintf("Only the files at or under these paths, at most %d.", gitlet.MaxDiffPaths),
 			},
 			"file": map[string]any{
-				"type": "string",
-				"description": "One file's patch rather than the stat: its path at `head`, or at `base` " +
-					"for a file `head` deleted. Never beside `paths`.",
-			},
-			"file_b64": map[string]any{
 				"type":        "string",
-				"description": "The same file as its path's exact bytes in standard base64. Never beside `file`.",
+				"description": "Its path at `head`, or at `base` where `head` deleted it.",
 			},
+			"file_b64": codeBytesArg("file"),
 			"renames": map[string]any{
-				"type": "boolean",
-				"description": "Read a file moved between the two as one renamed file, rather than one " +
-					"deleted and one added; true when left out.",
+				"type":        "boolean",
+				"description": "Default true: a moved file is one renamed, not one deleted and one added.",
 			},
 			"patches": map[string]any{
 				"type": "boolean",
-				"description": "Every file's patch rather than the stat, a page at a time in the stat's order, " +
-					"each fenced; a file's patch goes on on the next page where it says `continues`, and stops " +
-					"before a line too long for one answer where it says `rest_omitted`. Never beside `file`.",
+				"description": "A patch marked `continues` goes on in the next page; one marked `rest_omitted` " +
+					"stops before a line too long for an answer.",
 			},
 			"cursor": codeCursorArg(),
 		},
@@ -1936,10 +1899,9 @@ var _ tools.SeatCallable = (*codeCompare)(nil)
 func (t *codeCompare) Name() string { return CodeCompareTool }
 
 func (t *codeCompare) Description() string {
-	return "How two commits relate, read on the server: their merge base, whether either contains " +
-		"the other, how many commits each has that the other lacks, and the first page of what " +
-		"`head` changed since the merge base — " + CodeDiffTool + " from the merge base to `head` " +
-		"reads the rest."
+	return "How two commits relate: their merge base, whether either contains the other, how many commits each " +
+		"has that the other lacks, and the first page of what `head` changed since the merge base. " +
+		CodeDiffTool + " from the merge base to `head` reads the rest."
 }
 
 func (t *codeCompare) Parameters() map[string]any {
@@ -2003,10 +1965,8 @@ var _ tools.SeatCallable = (*codeLandedIn)(nil)
 func (t *codeLandedIn) Name() string { return CodeLandedInTool }
 
 func (t *codeLandedIn) Description() string {
-	return "The one question \"did this commit reach this branch, and which push put it there\", " +
-		"answered on the server from the push history with a few ancestry checks against the " +
-		"branch's tip now — never answer it by reading the log. The answer names the push that " +
-		"landed it, the push that introduced the commit, and what the index of pushes covers."
+	return "Whether a commit has reached a branch, which push landed it there and which push introduced it, from " +
+		"the push history. Never answer this by reading the log."
 }
 
 func (t *codeLandedIn) Parameters() map[string]any {
@@ -2017,8 +1977,8 @@ func (t *codeLandedIn) Parameters() map[string]any {
 			"commit": codeRevArg("The commit asked about"),
 			"target": map[string]any{
 				"type": "string",
-				"description": "The branch asked about, by its name, a whole ref, or " + headRev +
-					" for the default branch — resolved to its tip now. Never a commit id.",
+				"description": "The branch: its name, a whole ref, or " + headRev + " for the default branch. " +
+					"Never a commit id.",
 			},
 		},
 		"required": []string{"repo", "commit", "target"},
@@ -2091,12 +2051,9 @@ func (t *codeLog) Name() string { return CodeLogTool }
 // Paging is `cursor`'s to say, as on every paged code tool: the catalogue is
 // paid every round.
 func (t *codeLog) Description() string {
-	return "The commits that changed a file or directory, or every commit with no `path`, newest first from a " +
-		"commit: each with its parents, author, dates, subject and the push that introduced it, read on the " +
-		"server. Use it for when and why something changed, never a clone. `grep` keeps commits whose message " +
-		"holds its words (a literal, any case); `since` those committed from then on, `until` those committed " +
-		"before then, and `pushed_by` those a seat's push brought; `unjudged` counts the commits the server " +
-		"cannot say who pushed. Subjects arrive fenced as content nobody vouches for."
+	return "The commits behind a commit, newest first, or only those that changed `path`: each with its parents, " +
+		"author, dates, subject and the push that brought it. Read when and why something changed here, never " +
+		"from a clone. With `pushed_by`, `unjudged` counts the commits whose pusher the server can't tell."
 }
 
 func (t *codeLog) Parameters() map[string]any {
@@ -2104,36 +2061,29 @@ func (t *codeLog) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"repo": codeRepoArg(),
-			"rev":  codeRevArg("The commit the history is read from"),
+			"rev":  codeRevArg("Where the history starts"),
 			"path": map[string]any{
 				"type":        "string",
-				"description": "The file or directory, from the repository's root; every commit when left out.",
+				"description": "A file or directory, from the repository's root.",
 			},
-			"path_b64": map[string]any{
-				"type":        "string",
-				"description": "The same path as its exact bytes in standard base64. Never beside `path`.",
-			},
+			"path_b64": codeBytesArg("path"),
 			"grep": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("Words the message must hold: a literal, not a pattern, at most %d "+
-					"bytes.", gitlet.MaxLogGrepBytes),
+				"description": fmt.Sprintf("Words the message must hold, in any case: a literal, not a pattern, at "+
+					"most %d bytes.", gitlet.MaxLogGrepBytes),
 			},
 			"since": map[string]any{
 				"type":        "string",
-				"description": "Only commits committed at or after this time, in RFC 3339 (`2026-10-01T00:00:00Z`).",
+				"description": "Committed at or after this time (`2026-10-01T00:00:00Z`).",
 			},
-			"until": map[string]any{
-				"type":        "string",
-				"description": "Only commits committed before this time, in RFC 3339.",
-			},
+			"until": map[string]any{"type": "string", "description": "Committed before this time."},
 			"pushed_by": map[string]any{
 				"type":        "string",
-				"description": "Only commits a push by this seat brought (its handle); a person's push counts as the seat they hold.",
+				"description": "A seat's handle. A person's push counts as the seat they hold.",
 			},
 			"limit": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf("How many commits a page lists, 1 to %d; %d by default.",
-					gitlet.MaxLogLimit, gitlet.DefaultLogLimit),
+				"type":        "integer",
+				"description": fmt.Sprintf("1 to %d, %d by default.", gitlet.MaxLogLimit, gitlet.DefaultLogLimit),
 			},
 			"cursor": codeCursorArg(),
 		},
@@ -2225,10 +2175,8 @@ var _ tools.SeatCallable = (*codeBlame)(nil)
 func (t *codeBlame) Name() string { return CodeBlameTool }
 
 func (t *codeBlame) Description() string {
-	return fmt.Sprintf("Which commit last changed each line of a file, read on the server: each line with its "+
-		"commit and its line there, and each commit once with its author, date, subject and the push behind "+
-		"it; at most %d lines a call. Lines and subjects arrive fenced as content nobody vouches for.",
-		gitlet.MaxBlameLines)
+	return fmt.Sprintf("Which commit last changed each line of a file, with its author, date, subject and the push "+
+		"behind it, at most %d lines a call.", gitlet.MaxBlameLines)
 }
 
 func (t *codeBlame) Parameters() map[string]any {
@@ -2239,20 +2187,14 @@ func (t *codeBlame) Parameters() map[string]any {
 			"rev":  codeRevArg("The commit the file is read at"),
 			"path": map[string]any{
 				"type":        "string",
-				"description": "The file, from the repository's root (`src/main.go`).",
+				"description": "From the repository's root (`src/main.go`).",
 			},
-			"path_b64": map[string]any{
-				"type":        "string",
-				"description": "The same path as its exact bytes in standard base64. Never beside `path`.",
-			},
-			"start_line": map[string]any{
-				"type":        "integer",
-				"description": "The first line, from 1; the first when left out.",
-			},
+			"path_b64":   codeBytesArg("path"),
+			"start_line": map[string]any{"type": "integer", "description": "From 1."},
 			"end_line": map[string]any{
 				"type": "integer",
-				"description": fmt.Sprintf("The last line, inclusive, at most %d past `start_line`; that far "+
-					"when left out.", gitlet.MaxBlameLines-1),
+				"description": fmt.Sprintf("Inclusive, at most %d past `start_line`, which is the default.",
+					gitlet.MaxBlameLines-1),
 			},
 			"cursor": codeCursorArg(),
 		},
@@ -2322,7 +2264,7 @@ func (t *codeBlame) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 // goes out (same defusing, compact encoding), so the bound is the bytes the
 // caller receives. A binary search, since an answer only grows with its rows:
 // a fitting page costs one render, one that does not about log₂ n more. One
-// read labels every probe, so a page it cuts fences nothing ([fitLabelled]
+// read labels every probe, so the rows it cuts fence nothing ([fitLabelled]
 // gives each probe a read of its own where rows carry fenced text).
 func (r *foreignRead) fit(n int, answer func(k int) any) (int, json.RawMessage, error) {
 	return fitLabelled(n, func(k int) (*foreignRead, any) { return r, answer(k) })

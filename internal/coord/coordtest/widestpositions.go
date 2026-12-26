@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/repoconfig"
@@ -104,11 +105,14 @@ func WidestPositionsRecords() []PositionsWidest {
 
 	node := coord.NodePositions{NodeID: plain(coord.MaxNodeIDBytes), At: widestAt,
 		EngineVersion: plain(coord.MaxEngineVersionBytes), Domains: map[string]coord.DomainPosition{},
-		SnapshotBytes: math.MinInt64, SnapshotSkip: plain(coord.MaxSnapshotSkipBytes), AckWithin: math.MaxInt64}
+		SnapshotBytes: math.MinInt64, SnapshotSkip: plain(coord.MaxSnapshotSkipBytes), AckWithin: math.MaxInt64,
+		KeptSince: coord.StoredOn[coord.InPositions](widestAt), KeptTo: coord.StoredOn[coord.InPositions](widestAt)}
 	for i := range coord.MaxLogDomains {
 		node.Domains[numbered(i, coord.MaxDomainNameBytes)] = coord.DomainPosition{
 			Seq: math.MaxUint64, Generation: math.MaxUint32, AppliedThrough: math.MaxUint64,
 			StreamCreatedAt: widestAt, CheckpointStoredAt: widestAt, OpenerSeq: math.MaxUint64, OpenerStoredAt: widestAt,
+			Stood: coord.StoodIn{StreamCreatedAt: widestAt, Generation: math.MaxUint32, Seq: math.MaxUint64,
+				StoredAt: widestAt},
 			SnapshotSeq:        math.MaxUint64,
 			SnapshotGeneration: math.MaxUint32, SnapshotAt: widestAt, Deferred: math.MinInt64,
 			LogDiverged: true}
@@ -139,7 +143,7 @@ func WidestPositionsRecords() []PositionsWidest {
 	floor := coord.TrimFloor{Domain: plain(coord.MaxDomainNameBytes), Generation: math.MaxUint32,
 		TrimTo: math.MaxUint64, Floor: math.MaxUint64, Removed: math.MaxUint64, RemovedFrom: widestAt,
 		RemovedAt: widestAt, BlockedBy: plain(coord.MaxTrimTermNameBytes),
-		BlockedSince: widestAt, At: widestAt, By: plain(coord.MaxNodeIDBytes)}
+		BlockedSince: widestAt, UnpurgedSince: widestAt, At: widestAt, By: plain(coord.MaxNodeIDBytes)}
 	for range coord.MaxTrimTerms {
 		floor.Terms = append(floor.Terms, coord.TrimTerm{Name: plain(coord.MaxTrimTermNameBytes),
 			Seq: math.MaxUint64, Known: true, Absent: true,
@@ -725,6 +729,40 @@ func WidestPositionsRecords() []PositionsWidest {
 			return err
 		},
 	})
+
+	// EVERY NODE AWAY AT ITS WIDEST, the longest reason, state and kind, and an engine that
+	// failed, whose error takes more than what a node could be waiting for; and beside them as
+	// many stopped ones as have room, which say who had each stopped and no more.
+	away := coord.NodesAway{Nodes: make([]coord.NodeAway, coord.MaxNodesAway+coord.MaxNodesStopped)}
+	until := fleettime.New(func() time.Time { return widestAt }, nil).DeadlineIn(0)
+	failed := &coord.NodeFailure{Version: plain(64), Tries: math.MaxInt64, Since: widestAt, NextTry: widestAt,
+		Error: escaped(coord.MaxAwayErrorBytes/6) + plain(coord.MaxAwayErrorBytes%6)}
+	for i := range away.Nodes {
+		n := coord.NodeAway{Node: numbered(i, coord.MaxNodeIDBytes), Boot: plain(coord.MaxIncarnationBytes),
+			Reason: coord.AwayStop, State: coord.AwayStopped, By: plain(coord.MaxActorBytes),
+			ByKind: iam.ActorOperator, OperatorID: plain(coord.MaxActorBytes), Since: widestAt, Until: until}
+		if i < coord.MaxNodesAway {
+			n.Reason, n.State, n.Mode = coord.AwayRestart, coord.AwayStarting, plain(16)
+			n.InFlight, n.Failed, n.Trying = math.MaxInt64, failed, math.MaxInt64
+		}
+		away.Nodes[i] = n
+	}
+	for _, like := range []coord.NodeAway{away.Nodes[0], away.Nodes[coord.MaxNodesAway]} {
+		add(PositionsWidest{Class: coord.NodesAwayClass, Key: coord.NodesAwayKey(),
+			Bound: coord.MaxNodesAwayBytes, Record: away,
+			Write: func(ctx context.Context, f coord.Fleet) error {
+				_, _, err := f.SetNodesAway(ctx, away)
+				return err
+			},
+			Past: func(ctx context.Context, f coord.Fleet) error {
+				past, more := away, like
+				more.Node = numbered(len(away.Nodes), coord.MaxNodeIDBytes)
+				past.Nodes = append(slices.Clone(away.Nodes), more)
+				_, _, err := f.SetNodesAway(ctx, past)
+				return err
+			},
+		})
+	}
 
 	series := coord.UsageTotalsSeries{
 		Source: coord.UsageTotalsMark{Value: escaped(coord.MaxUsageTotalsSource), MintedAt: widestAt},

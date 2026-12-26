@@ -1,7 +1,6 @@
 package prompts
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,17 +30,17 @@ func TestLeadsToldAgainAreOnesTheSessionMayAlreadyShow(t *testing.T) {
 		says, never []string
 	}{
 		"one message": {leads: []string{answer},
-			says:  []string{leadsAgainHeader, "may not show the message below", "ONE message, sent once", answer},
-			never: []string{"messages below", "earlier such", "the later one stands"}},
+			says:  []string{leadsAgainHeader, "the message below is ONE message, sent once", answer},
+			never: []string{"messages below", "earlier message", "the later one stands"}},
 		"two messages, in order": {leads: []string{review, answer},
-			says: []string{leadsAgainHeader, "the 2 messages below", "in the order they were sent",
-				"the later one stands", review + "\n\n" + answer}},
+			says: []string{leadsAgainHeader, "The 2 messages below", "in the order they were sent",
+				"ONE message, sent once", "the later one stands", review + "\n\n" + answer}},
 		"a cut beside them": {leads: []string{answer}, cut: 3,
-			says: []string{"(+3 earlier such messages, which are not kept to tell again.)"}},
+			says: []string{"(+3 earlier messages, not kept to tell again.)"}},
 		"one cut": {leads: []string{answer}, cut: 1,
-			says: []string{"(+1 earlier such message, which is not kept to tell again.)"}},
+			says: []string{"(+1 earlier message, not kept to tell again.)"}},
 		"a cut and nothing left": {cut: 2,
-			says:  []string{leadsAgainHeader, "may not show every message", "(+2 earlier such messages"},
+			says:  []string{leadsAgainHeader, "may not show every message", "(+2 earlier messages"},
 			never: []string{"below"}},
 	} {
 		got := LeadsToldAgain(tc.leads, tc.cut)
@@ -58,7 +57,7 @@ func TestLeadsToldAgainAreOnesTheSessionMayAlreadyShow(t *testing.T) {
 				t.Errorf("%s: the section says %q:\n%s", name, never, got)
 			}
 		}
-		if cutAt, firstAt := strings.Index(got, "earlier such"), strings.Index(got, "###"); tc.cut > 0 &&
+		if cutAt, firstAt := strings.Index(got, "earlier message"), strings.Index(got, "###"); tc.cut > 0 &&
 			len(tc.leads) > 0 && (cutAt < 0 || cutAt > firstAt) {
 			t.Errorf("%s: the cut is not said before the messages it stands beside:\n%s", name, got)
 		}
@@ -82,34 +81,32 @@ func TestATurnToldAgainKeepsItsBoundaryAndNotItsBox(t *testing.T) {
 	ended := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
 	newBox := []string{"new box", "FRESH checkout", "code_checkout", "/boxes/4f2a", "$HOME", "pwd",
 		"begins here", "Everything above", "The session above began", "the session above may not hold"}
-	const where = "Where the session above began as the one your earlier turns left, in full or in a summary:"
+	const where = "Where the session above began as the one those turns left:"
 	for name, tc := range map[string]struct {
 		m             NextTurn
 		says, ofThere []string
 	}{
 		"a turn that ended": {m: NextTurn{BaseTurn: "t-1", EndedAt: ended, Home: "/boxes/4f2a",
 			Checkout: "code_checkout"},
-			says: []string{"### A new turn of this conversation began here", "This turn began after your earlier " +
-				"turns of this conversation, through turn `t-1`, which ended at 2026-11-03T09:00:00Z, and the task " +
-				"below is this turn's.",
-				"**What was read before this turn began may be stale:**",
-				"**Skills loaded before this turn began were set up anew for it:**"},
-			ofThere: []string{"is what the box of the turn it came from held."}},
+			says: []string{"### A new turn of this conversation began here", "It began after your earlier " +
+				"turns of this conversation, through turn `t-1`, which ended at 2026-11-03T09:00:00Z.",
+				"What was read before it began may be stale", "a skill loaded before it is to be loaded again"},
+			ofThere: []string{"files on disk from before this turn is of an earlier box."}},
 		"a turn that went on past its session": {m: NextTurn{BaseTurn: "t-1", WentOn: true, Lost: true,
 			CapturedAt: ended},
-			says: []string{"through turn `t-1`, which was lost, and the task", "How turn `t-1` ended"},
-			ofThere: []string{"**It was kept while turn `t-1` still worked, at 2026-11-03T09:00:00Z:** what that " +
+			says: []string{"through turn `t-1`, which was lost. How they ended is told below"},
+			ofThere: []string{"It was kept while turn `t-1` still worked, at 2026-11-03T09:00:00Z: what that " +
 				"turn did after it is not in it."}},
 		"a lost turn": {m: NextTurn{BaseTurn: "t-1", Lost: true, EndedAt: ended},
 			says:    []string{"which was lost and ended at 2026-11-03T09:00:00Z"},
-			ofThere: []string{"**It may not hold the last of what turn `t-1` did,** which was lost."}},
+			ofThere: []string{"It may not hold the last of what turn `t-1` did, which was lost."}},
 		"a schedule's fire": {m: NextTurn{BaseTurn: "f-9", Fire: true},
-			says: []string{"### A new fire of this schedule began here", "This fire began after your earlier " +
+			says: []string{"### A new fire of this schedule began here", "It began after your earlier " +
 				"fires of this schedule, through fire `f-9`"},
-			ofThere: []string{"Where the session above began as the one your earlier fires left"}},
+			ofThere: []string{"Where the session above began as the one those fires left"}},
 		"a session cut off when it was kept": {m: NextTurn{BaseTurn: "t-1", Interrupted: true},
-			ofThere: []string{"**It was cut off when it was kept,** so before this turn began it may hold a call " +
-				"with no result"}},
+			ofThere: []string{"It was cut off when it was kept: a call in it from before this turn with no result " +
+				"may or may not have run"}},
 	} {
 		got := NextTurnAgain(tc.m)
 		for _, want := range tc.says {
@@ -148,7 +145,7 @@ func TestASendBackToldAgainSaysNothingOfTheSessionAbove(t *testing.T) {
 	t.Parallel()
 	sent := BuildContinuedRound(ContinuedRound{Task: "post the summary", Review: "add a label"})
 	again := BuildContinuedRound(ContinuedRound{Task: "post the summary", Review: "add a label", Again: true})
-	for _, says := range []string{"the same session", "in this session above"} {
+	for _, says := range []string{"the same session", "the work above", "your earlier rounds above"} {
 		if !strings.Contains(sent.Text, says) {
 			t.Errorf("the send-back to the session that did the round does not say %q:\n%s", says, sent.Text)
 		}
@@ -157,10 +154,9 @@ func TestASendBackToldAgainSaysNothingOfTheSessionAbove(t *testing.T) {
 				again.Text)
 		}
 	}
-	for _, says := range []string{"## Your work was reviewed and sent back\nA review of this turn's work sent it " +
-		"back.", "Every call your earlier rounds of this turn made that succeeded ALREADY RAN, whether or not the " +
-		"session above shows it:", "**Everything else** changed something outside the engine: do NOT issue it " +
-		"again", "post the summary", "add a label"} {
+	for _, says := range []string{"## Your work was reviewed and sent back\nThis is the same turn:",
+		"Every call of your earlier rounds that succeeded ALREADY RAN, whether or not the session above shows it:",
+		"**Everything else** is not made again", "post the summary", "add a label"} {
 		if !strings.Contains(again.Text, says) {
 			t.Errorf("the send-back told again does not say %q:\n%s", says, again.Text)
 		}
@@ -170,17 +166,17 @@ func TestASendBackToldAgainSaysNothingOfTheSessionAbove(t *testing.T) {
 	}
 }
 
-// EARLIER ANSWERS ARE TOLD IN THE ORDER THEY CAME. To a fresh session the header
-// says how many, in order, each in its heading's round, the later of two that
-// differ stands, and its session holds none; earlier messages not kept are
-// counted, even with no answer left, never as ones the engine no longer keeps.
-// Told again inside a task, the words hold for any session and carry no cut.
-// Nothing is no section, and it nests by its own headings alone.
+// EARLIER ANSWERS ARE TOLD IN THE ORDER THEY CAME. The header says so, that each
+// is in its heading's round and that the later of two that differ stands, and,
+// to a fresh session, that it holds none; earlier messages not kept are counted,
+// even with no answer left, never as ones the engine no longer keeps. Told again
+// inside a task, the words hold for any session and carry no cut. Nothing is no
+// section, and it nests by its own headings alone.
 //
-// Mutation: drop the count, the order, the rule that the later stands, or the
-// word that the fresh session holds none of them; say it of a session told them
-// again; leave a cut unsaid, or a cut alone, or say one as no longer kept; or
-// nest a line no builder wrote, and a case goes red.
+// Mutation: drop the order, the rule that the later stands, or the word that the
+// fresh session holds none of them; say it of a session told them again; leave a
+// cut unsaid, or a cut alone, or say one as no longer kept; or nest a line no
+// builder wrote, and a case goes red.
 func TestEarlierAnswersAreToldInTheOrderTheyCame(t *testing.T) {
 	t.Parallel()
 	first := "### An answer to a question this work asked (in round 1, which a review sent back)\nfirst"
@@ -191,36 +187,29 @@ func TestEarlierAnswersAreToldInTheOrderTheyCame(t *testing.T) {
 		}
 	}
 	for name, tc := range map[string]struct {
-		answers     []EarlierLead
+		answers     []string
 		cut         int
 		fresh       bool
 		says, never []string
 	}{
-		"one, to a fresh run": {answers: answered(first), fresh: true,
-			says: []string{answersBeforeHeader, "A run before you on this task stopped to ask, and was carried on by " +
-				"the answer below, in the round its heading names. Your session does not hold it.", first},
-			never: []string{"answers below", "the later one stands", "earlier message"}},
-		"two, to a fresh run": {answers: answered(first, second), fresh: true,
-			says: []string{"the 2 answers below, in the order they came",
-				"Your session holds none of them: where two of them differ, the later one stands.",
-				first + "\n\n" + second}},
-		"two, told again": {answers: answered(first, second),
-			says: []string{"Runs of this work stopped to ask",
-				"the 2 answers below, in the order they came, each in the round its heading names: where two of " +
-					"them differ, the later one stands.", first + "\n\n" + second},
-			never: []string{"Your session", "before you"}},
-		"a cut beside them": {answers: answered(first), cut: 2, fresh: true,
-			says: []string{"(+2 earlier messages that carried this work on, which are not kept to tell: any answer " +
-				"among them is not told here.)"}},
-		"one cut beside them": {answers: answered(first), cut: 1, fresh: true,
-			says: []string{"(+1 earlier message that carried this work on, which is not kept to tell"}},
+		"one, to a fresh run": {answers: []string{first}, fresh: true,
+			says: []string{messagesBeforeHeader, "in the round its heading names", "Your session holds none of them.",
+				first},
+			never: []string{"the later one stands", "not kept"}},
+		"two, to a fresh run": {answers: []string{first, second}, fresh: true,
+			says: []string{"In the order they came", "Your session holds none of them.",
+				"Where two answers differ, the later one stands.", first + "\n\n" + second}},
+		"two, told again": {answers: []string{first, second},
+			says: []string{"In the order they came", "Where two answers differ, the later one stands.",
+				first + "\n\n" + second},
+			never: []string{"Your session"}},
+		"a cut beside them": {answers: []string{first}, cut: 2, fresh: true,
+			says: []string{"The 2 earliest are not kept to tell."}},
+		"one cut beside them": {answers: []string{first}, cut: 1, fresh: true,
+			says: []string{"The earliest is not kept to tell."}},
 		"a cut and nothing left": {cut: 3, fresh: true,
-			says: []string{answersBeforeHeader, "the 3 earliest messages that carried this work on are not kept to " +
-				"tell, so any answer among them is not told."},
-			never: []string{"below", "no longer keeps"}},
-		"one cut and nothing left": {cut: 1, fresh: true,
-			says:  []string{"the 1 earliest message that carried this work on is not kept to tell"},
-			never: []string{"below", "no longer keeps"}},
+			says:  []string{messagesBeforeHeader, "The 3 earliest are not kept to tell."},
+			never: []string{"In the order", "holds none", "no longer"}},
 	} {
 		got := EarlierAnswers(tc.answers, tc.cut, tc.fresh)
 		for _, want := range tc.says {
@@ -236,13 +225,13 @@ func TestEarlierAnswersAreToldInTheOrderTheyCame(t *testing.T) {
 		if !got.Valid() {
 			t.Errorf("%s: the section's outline does not tile it: %+v", name, got.Sections)
 		}
-		if cutAt, firstAt := strings.Index(got.Text, "earlier message"), strings.Index(got.Text, "###"); tc.cut > 0 &&
+		if cutAt, firstAt := strings.Index(got.Text, "earliest"), strings.Index(got.Text, "###"); tc.cut > 0 &&
 			len(tc.answers) > 0 && (cutAt < 0 || cutAt > firstAt) {
 			t.Errorf("%s: the cut is not said before the answers it stands beside:\n%s", name, got.Text)
 		}
 	}
-	nested := EarlierAnswers(answered(first, second), 0, false).Nested().Text
-	for _, want := range []string{"### Earlier answers that carried this work on",
+	nested := EarlierAnswers([]string{first, second}, 0, false).Nested().Text
+	for _, want := range []string{"### Earlier messages that carried this work on",
 		"#### An answer to a question this work asked (in round 1", "#### An answer to a question this work asked " +
 			"(in this round)\n# not a heading of ours\nsecond"} {
 		if !strings.Contains(nested, want) {
@@ -251,50 +240,22 @@ func TestEarlierAnswersAreToldInTheOrderTheyCame(t *testing.T) {
 	}
 }
 
-// answered is texts as answers to questions the work asked, for [EarlierAnswers].
-func answered(texts ...string) []EarlierLead {
-	out := make([]EarlierLead, len(texts))
-	for i, text := range texts {
-		out[i] = EarlierLead{Text: text}
-	}
-	return out
-}
-
 // AN ACCOUNT OF WHAT A RUN WAITED FOR IS NEVER INTRODUCED AS AN ANSWER. The
 // engine carries a run on with the calls it parked on or the run it waited for,
-// and nobody was asked anything: the section says what was waited for, under a
-// heading of messages, and only where answers sit beside such accounts that the
-// later of two answers stands, fresh or told again.
+// and nobody was asked anything. So the section introduces every lead as a
+// message, whose own heading says what it is, fresh or told again.
 //
-// Mutation: introduce every lead as an answer to a question the run asked (the
-// old intro, or answersBeforeHeader whatever the kinds), and a case goes red.
+// Mutation: introduce the leads as answers to questions the run asked, and this
+// goes red.
 func TestAnAccountOfWhatARunWaitedForIsNeverIntroducedAsAnAnswer(t *testing.T) {
 	t.Parallel()
-	calls := EarlierLead{Text: "### Calls this work waited for (in this round)\nx", Kind: EarlierCalls}
-	wait := EarlierLead{Text: "### A run this work waited for (in this round)\ny", Kind: EarlierWait}
-	answer := EarlierLead{Text: "### An answer to a question this work asked (in this round)\nz"}
+	calls := "### Calls this work waited for (in this round)\nx"
 	for _, fresh := range []bool{true, false} {
-		for name, tc := range map[string]struct {
-			leads []EarlierLead
-			says  []string
-		}{
-			"calls alone":  {leads: []EarlierLead{calls}, says: []string{"waited for calls of its own"}},
-			"a wait alone": {leads: []EarlierLead{wait}, says: []string{"waited for another run"}},
-			"both":         {leads: []EarlierLead{calls, wait}, says: []string{"calls of their own or other runs"}},
-			"beside an answer": {leads: []EarlierLead{calls, answer},
-				says: []string{"answers to questions a run asked", "Where two answers differ, the later one stands."}},
-		} {
-			got := EarlierAnswers(tc.leads, 0, fresh).Text
-			intro := got[:strings.Index(got, "###")]
-			for _, want := range append(tc.says, messagesBeforeHeader) {
-				if !strings.Contains(intro, want) {
-					t.Errorf("%s, fresh %v: the intro does not say %q:\n%s", name, fresh, want, intro)
-				}
-			}
-			if strings.Contains(intro, "stopped to ask") ||
-				(!slices.Contains(tc.leads, answer) && strings.Contains(intro, "answer")) {
-				t.Errorf("%s, fresh %v: the intro says the run was answered:\n%s", name, fresh, intro)
-			}
+		got := EarlierAnswers([]string{calls}, 0, fresh).Text
+		intro, _, _ := strings.Cut(got, "###")
+		if !strings.HasPrefix(intro, messagesBeforeHeader+"\n") || strings.Contains(intro, "answer") ||
+			strings.Contains(intro, "asked") {
+			t.Errorf("fresh %v: the intro says the run was answered:\n%s", fresh, intro)
 		}
 	}
 }
@@ -322,7 +283,7 @@ func TestAnAnswerNamesTheRoundItCameIn(t *testing.T) {
 			t.Errorf("AnswerRound(%d, %d) = %q, want %q", tc.round, tc.current, got, tc.want)
 		}
 	}
-	listed := "among round 2's calls, under Iteration 2 of the work already done earlier in this turn"
+	listed := "Iteration 2 of the work already done earlier in this turn says how it ended"
 	if got := HeldCallListed(2); !strings.Contains(got, "made once") || !strings.Contains(got, listed) ||
 		!strings.Contains(PriorWorkHeader, "Already done earlier in this turn") {
 		t.Errorf("a held call of round 2 is pointed to as %q, not to its round's calls in the work already done", got)
@@ -332,7 +293,7 @@ func TestAnAnswerNamesTheRoundItCameIn(t *testing.T) {
 // A COUNTED HELD CALL IS ONE OF ITS ENTRY'S CALLS, TOLD HOW IT ENDED. Where an
 // entry may count the approved call rather than list it, the answer names the
 // entry (a round by number, a parked span by first "to" last, never a dash) and
-// says what became of the call is told here, since the entry may not say it.
+// says that it may only count the call.
 //
 // Mutation: name a span by its first round alone, say a round alone as a span,
 // name another round's calls, or leave out that the entry may count it, and a
@@ -343,13 +304,12 @@ func TestACountedHeldCallIsOneOfItsEntrysCalls(t *testing.T) {
 		round, first, last int
 		says, never        []string
 	}{
-		{round: 2, first: 2, last: 0, says: []string{"one of round 2's calls, which Iteration 2 of the work already " +
-			"done earlier in this turn may count rather than list", "what became of it is told here"},
-			never: []string{"Iterations"}},
+		{round: 2, first: 2, last: 0, says: []string{"one of round 2's, which Iteration 2 of the work already " +
+			"done earlier in this turn may only count"}, never: []string{"Iterations"}},
 		{round: 2, first: 2, last: 2, says: []string{"which Iteration 2 of the work already done"},
 			never: []string{"Iterations"}},
-		{round: 3, first: 2, last: 5, says: []string{"one of round 3's calls, which Iterations 2 to 5 of the work " +
-			"already done earlier in this turn may count rather than list"}, never: []string{"\u2013", "\u2014"}},
+		{round: 3, first: 2, last: 5, says: []string{"one of round 3's, which Iterations 2 to 5 of the work " +
+			"already done earlier in this turn may only count"}, never: []string{"\u2013", "\u2014"}},
 	} {
 		got := HeldCallCounted(tc.round, tc.first, tc.last)
 		for _, want := range tc.says {
@@ -367,16 +327,15 @@ func TestACountedHeldCallIsOneOfItsEntrysCalls(t *testing.T) {
 
 // A REVIEW NOT KEPT IS SAID AS GONE, NEVER AS A COPY THE ENGINE HOLDS. A review
 // whose round a park dropped is said in its place, under its own lead-level
-// heading: it sent the work back, its round is not kept on the parked turn, and
-// what it said is not told again. Never as an unreadable copy, which claims the
-// engine holds one.
+// heading: it sent the work back, it is not kept, and what it said is gone.
+// Never as an unreadable copy, which claims the engine holds one.
 //
 // Mutation: say it in LeadUnread's words, or as a send-back, or leave out that
-// its round is not kept, and this goes red.
+// it is not kept, and this goes red.
 func TestAReviewNotKeptIsSaidAsGoneNeverAsACopyTheEngineHolds(t *testing.T) {
 	t.Parallel()
 	for _, want := range []string{"### A review that sent this work back, which is not kept\n",
-		"is not kept on the parked turn", "what its reviewer said is gone", "not told again here"} {
+		"What its reviewer said is gone"} {
 		if !strings.Contains(ReviewNotKept, want) {
 			t.Errorf("a review not kept does not say %q: %q", want, ReviewNotKept)
 		}

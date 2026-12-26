@@ -34,8 +34,8 @@
 // closed under its holder answers [ErrNoEstate] rather than a stale pool, and
 // the close returns only once nothing reads the file ([DB.Close]). Who
 // may write is then a property of the type a holder was given, and
-// TestOnlyTheApplierWritesTheReplicatedEstate has only the short list of
-// those that hold the first to read.
+// internal/storegate's TestOnlyTheApplierWritesTheReplicatedEstate has only the
+// short list of those that hold the first to read.
 //
 // Everything below is true of each file separately.
 //
@@ -199,7 +199,7 @@
 // through one helper (turso.go): a second path skipped the native-library
 // preparation and panicked. The foreign files' and the capability probe's take
 // the same driver and connector (driverfile.go), and nothing outside this
-// package takes the driver at all (TestTheDriverIsReachedOneWay).
+// package takes the driver at all (internal/storegate).
 //
 // # A connection is on the file it was opened for
 //
@@ -498,6 +498,10 @@ type DB struct {
 	// ones holding its write-ahead log now, and what the last to finish held
 	// back — see copies.go.
 	copies copies
+
+	// copying counts the copies being taken of this file and, on a node's own
+	// handle, of the estate it holds ([DB.Copying]).
+	copying atomic.Int32
 
 	// slot is the replicated estate this node holds open, on a node's own
 	// handle, and nil on every other. The node handle owns its lifetime:

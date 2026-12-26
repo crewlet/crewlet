@@ -6,6 +6,11 @@
   - `internal/sandbox.TestAConversationsNextTurnContinuesInTheBoxItsLastTurnLeft`
   - `internal/sandbox.TestABoxIsKeptOnlyForANextTurnThatCanContinueInIt`
   - `internal/sandbox.TestAKeptBoxHoldsNoCredentialItWasHanded`
+  - `internal/sandbox.TestEveryValueIsRecordedBeforeItIsInTheBox`
+  - `internal/sandbox.TestABoxTakenAgainIsScrubbedOfItsUnfinishedLaunchFirst`
+  - `internal/sandbox.TestALaunchInItsTurnsBoxRecordsWhatItHandsItFirst`
+  - `internal/sandbox.TestABoxOfAnUnknownHomeIsNeitherTakenNorSealed`
+  - `internal/sandbox.TestEveryFieldALaunchHandsItsBoxIsAccountedFor`
   - `internal/sandbox.TestNoSweepReclaimsAKeptBox`
   - `internal/sandbox.TestTheWatchReleasesAKeptBoxNoNextTurnCanTake`
   - `internal/sandbox.TestKeptBoxesStayWithinTheNodesBudgetLongestIdleFirst`
@@ -17,6 +22,15 @@
   - `internal/sandbox.TestARecordsWriteThatLandedIsNeverSaidToFail`
   - `internal/sandbox.TestALaunchCutAfterItsTakeTakesItsBoxBack`
   - `internal/sandbox.TestATakenBoxItsTakerLeftIsReleasedByTheWatch`
+  - `internal/sandbox.TestAFailedLaunchGivesItsConversationsBoxBack`
+  - `internal/sandbox.TestABoxIsGivenUpAfterThreeFailedLaunches`
+  - `internal/sandbox.TestABoxNotClearedWaitsWithWhatItWasHanded`
+  - `internal/sandbox.TestABoxLeftInALaunchIsGivenBackByTheNodesPass`
+  - `internal/sandbox.TestALaunchWaitsForItsBoxToBeGivenBack`
+  - `internal/sandbox.TestAnEndingFinishedAfterTheGiveBackLeavesTheBox`
+  - `internal/sandbox.TestAHomeThatCannotBeClearedIsGivenUp`
+  - `internal/sandbox.TestAHomeASetupBeganInIsGivenBackCleared`
+  - `internal/sandbox.TestAHomeNoJobStartedInWaitsAgainHoweverItsPodEnds`
   - `internal/sandbox.TestABoxIsReclaimedOnlyWithNoRecordNamingItKept`
   - `internal/sandbox.TestATurnWhoseBoxALaterOneKeptIsToldItWasTaken`
   - `internal/sandbox.TestNoSweepReclaimsABoxItsEndingMayStillKeep`
@@ -65,10 +79,11 @@
   - `internal/sandbox.TestAnAskWhoseWaitRunsOutWhileItsBoxIsSealedNamesNothing`
   - `internal/sandbox.TestAKeeperWithdrawingAnswersItsWaitingAsksWithdrawn`
   - `internal/sandbox.TestAnAskSealsOnlyUnderItsLicence`
+  - `internal/sandbox.TestABoxAFailedLaunchTookIsGivenBackForATurnElsewhere`
   - `internal/engine.TestAnArchiveAskReplayedAfterTheNodeRestartsSealsNothing`
   - `internal/engine.TestAnArchiveAskThisBuildCannotReadIsRefusedAtOnce`
   - `internal/engine.TestAnArchiveAskIsCarriedOutOnlyForTheSeatsHolder`
-  - `internal/engine.TestAKeeperWhoseBuildServesNoArchiveAskCostsTheLaunchNoWait`
+  - `internal/engine.TestAKeeperNobodyAnswersForIsWaitedFor`
   - `internal/engine.TestANextTurnStartsFromItsKeepersAnswer`
   - `internal/engine.TestANextTurnRestoresOnlyTheRowItsKeeperNamed`
   - `internal/sandbox.TestANextTurnWhoseKeeperDidNotMoveItsBoxIsToldWhy`
@@ -97,11 +112,28 @@
   - `internal/sandbox.TestAHomeThatCannotBeGivenBackIsNotDeleted`
   - `internal/sandbox.TestABoxesEndOutwaitsAStoreThatIsAway`
   - `internal/sandbox.TestANoteOfATakenHomeLeavesTheDeleteHalfTheTeardown`
-  - `internal/sandbox.TestAFailedSetupsDropWritesTheTakenHomeOnce`
+  - `internal/sandbox.TestATakesDropWritesTheTakenHomeOnce`
   - `internal/sandbox.TestAHomeWhoseLastSetupIsUnknownEndsWithTheBoxThatTookIt`
   - `internal/sandbox.TestABoxWaitingOnThisNodeIsLetGoWhenItsConversationMovesToTheCluster`
   - `internal/sandbox.TestABoxKeptOnANodesDiskIsNotAskedOfTheCell`
   - `internal/maintenance.TestWhyAKeptHomeWentIsSweptAtTheAgeItsBoxIsContinuedIn`
+  - `internal/sandbox.TestTheThirdFailedRestoreMakesANewBoxBesideTheSealedOne`
+  - `internal/sandbox.TestWhatSaysNothingOfTheSealedBoxCostsItNoTry`
+  - `internal/sandbox.TestAnEngineThatDiesInARestoreHasTriedIt`
+  - `internal/executordomain.TestOneTakeOfASealedBoxIsCountedOnce`
+  - `internal/engine.TestAMessageWaitsForItsConversationsBoxAsLongAsAnOutageLasts`
+  - `internal/engine.TestAnOutageCostsAWaitingConversationOneTurn`
+  - `internal/executordomain.TestATakeCutShortIsFinishedByItsRelaunch`
+  - `internal/executordomain.TestABoxPassesOnlyFromTheHolderItsTakerRead`
+  - `internal/sandbox.TestWhoHoldsASealedBoxIsItsRunsToSay`
+  - `internal/executordomain.TestTheNewestTurnsWorkWinsOverAnOlderSealedBox`
+  - `internal/sandbox.TestAnUnansweredReleaseIsAskedAgain`
+  - `internal/sandbox.TestAnOutageDeletesNoKeptBox`
+  - `internal/sandbox.TestAShortDiskDoesNotWaitAnOutageOut`
+  - `internal/sandbox.TestABudgetSomebodySetIsNotPassedInAnOutage`
+  - `internal/sandbox.TestABoxBeingNamedIsNeverBothTakenAndRestored`
+  - `internal/sandbox.TestABoxOpensAgainOnlyOnceItsNameCanNoLongerLand`
+  - `internal/executordomain.TestWhatCameOfABoxesNameIsReadOffItsOperation`
 - **Measured:** boxes at their turn's end sealed to delta archives of 184 MB with a checkout only, 293 MB for a Node project and 1,253 MB for a Go build, whose box held 4.08 GB on disk; a Go build's box (1,047 MiB sealed) sealed cold in 62-66 s and a synthetic box at the 1,280 MiB bound in 66-71 s (unpaced, one cold seal 168 s under a disk spike), five runs each on two cores uploading at 22 MB/s, the slowest store pace the seal's codec still outruns; the bound box restored in a median 45 s. A kubernetes home's node-local floor, on kind (Kubernetes v1.37.0, one node, the `local-path` provisioner, no attach) over five rounds with a home of 46,900 files and 3,484 MiB: a new claim bound 2.1-3.4 s after it and its first pod were made, that pod ready at 3.7-4.7 s; a new pod on the kept claim ready in 0.6-0.9 s, every file and byte there; a deleted claim's volume gone in 5.2-10.1 s. A cloud volume's attach, and a force-detach from a lost node, come on top
 - **Cost-when-tried:** a fresh box for every turn (#2213) left the continued session remembering tools, builds and uncommitted work its box no longer held
 - **Tag-status:** unreleased
@@ -184,13 +216,22 @@ box seals to at most 1,280 MiB and a seat's sealed boxes to its
 `max_box_archive_bytes_per_seat`, the oldest released first. Only on `s3`, and
 only once every node applying the executor log reads the record.
 
+**A sealed box is deleted only once the log has said what came of its name.**
+Deleted at a name nobody answered, its work is lost where the name did not
+land; taken in place, it is two copies of one work where it did. So the box's
+own record holds the name before it is asked, closed to every take, and its
+node asks that name again under one operation until the log answers, from its
+operation ledger as much as from the row: a row that is gone says nothing of
+whether it ever was. It opens again only past the time its object may be named
+in, on a ledger that reaches back to the name and holds none.
+
 **A next turn on another node asks the keeper to seal the box**, over a
 fleet-signed channel on the keeper's own subject, naming the keeper's boot so
 a replay after a restart seals nothing. The licence has three parts, each read
 before the seal and the last again before the name: the base turn's row names
 a session of the asked conversation and the keeper as its box's keeper; the
-keeper's own record holds the box waiting for that seat; and the asking
-process holds the seat's lease. The asking turn's run row cannot serve: at a
+keeper's own record holds the box waiting for that seat, given back first where
+a failed launch took it; and the asking process holds the seat's lease. The asking turn's run row cannot serve: at a
 first launch it is written after the probe that asks. The keeper answers once
 the log names the box, with the object the
 asker restores only if the row names it. Asked seals share the node's one seal
@@ -206,15 +247,24 @@ The asker waits a stated bound, two seals at the bound at the slowest
 measured plus the crossings, before its lead is written; an ask nobody serves
 (a keeper gone, or an older build) is answered by nobody at once, so only a
 keeper that is there costs a wait. It restores only the row a `linearizable`
-read after the answer names with the answer's object, and otherwise starts in
-a new box told why: no answer in time (`archive_slow`), or the keeper busy,
-refusing, withdrawing or gone.
+read after the answer names with the answer's object. A keeper that is busy,
+slow, stopping, or starting again, however many of its starts fail, still has the
+box, so the launch ends and its message waits, until the box is past its age or
+somebody evicts the node. A turn whose messages are settled
+and cannot wait, a meet's start or a resumed one, asks for fifteen minutes
+instead and then starts in a new box, as one whose keeper refuses or is gone
+does at once, told why.
 
 **No credential is kept.** Every file the engine wrote from a credential is
 removed at the stop, and the box's home is scanned for every value the run was
 handed by the home cache's own scan (`homecache.Scrub`); a path holding one is
 removed and named to the next turn. The take writes the launch's own
-credentials again. **The session is always restored from its kept copy**, into
+credentials again. **A taken box's record says what it was handed**
+(`KeptBox.Handed`, sealed for that box), each value written there before it is
+in the box and gone from there only once a scan has read the home whole, so
+whoever has the box next scans for all of it first. A launch that goes on in its
+own turn's box does the same, in the run's set too. A box with such a set is
+never sealed. **The session is always restored from its kept copy**, into
 a kept box too, over the box's own copy, so a turn continued in place and one
 restored elsewhere start from the same scrubbed, possibly trimmed, session.
 
@@ -226,15 +276,12 @@ wait) says nothing of the home, and a new box would need what failed, so the
 launch ends with that error and gives the home back, for a later turn to take:
 its trigger, delivered again, runs under a new turn id. The look for the home
 waits once for the whole start, in the one cell the run would land in; a
-person's stop, a seat that moved or a drain ends it. **Only until the setup
-begins**: from its first step on, the home may hold a credential the setup
-wrote, so a launch ended there has it deleted, whatever ended it. So does one
-whose turn had taken the home in an earlier launch, whose setup may have begun.
+person's stop, a seat that moved or a drain ends it. Until the setup begins the
+home goes back as it was; from its first step on, cleared (below).
 The claim is nobody's before the pod goes, or the collector deletes it with the
 pod, and only a claim still this take's is written. A give-back that fails
-deletes nothing and is logged. The home stays its taker's: that turn launched
-again has it, and it goes as a claim left behind, or with a pod that still owns
-it.
+deletes nothing and is logged. The home stays its taker's until that turn is
+launched again, its pod ends or the claims' sweep finds it.
 
 **The take reads the box's state, never what its keep left.** A reboot or a
 daemon restart between turns leaves the box stopped, and a runtime may lose or
@@ -255,6 +302,63 @@ turn ended (the first keep writes when beside them), the whole volume replaced;
 record naming the turns before its own; `not_kept` otherwise. Nothing a turn left running survives a
 keep, which always stops the box, and every lead says so.
 
+**A launch that starts no job in the box it took gives the box back.** Its
+message comes back as a new turn (ADR-0017), and the uncommitted work in the box
+is that turn's: deleting the box for a failed launch would lose it for a fault
+that is seldom the box's. So the box waits again, cleared as a turn's end clears
+one it keeps, and the watch does the same for a box whose taker's engine died in
+the launch. A home on a claim waits again as its pod ends, whichever node ends
+it, since the claim would go with the pod. A box that could not be cleared waits
+with what its record says it was handed. Two launches of one turn may be at a box
+from two nodes, so each take seals a text of its own, and a launch writes or gives
+back the record only as it last knew it. **The bound is three failed launches in
+a row** (`KeptBox.Cut`): one more in each take's own write, since an engine that
+dies in the launch writes nothing after it; taken off where nothing in the box
+failed the launch, which a home that answers that it cannot be cleared did, and
+gone once a job starts. **The count alone deletes nothing**: three launches fail
+as well on what every box would fail on, such as a registry that is down. At three
+the box waits and a new one is made beside it, since a box no job starts in would
+hold its conversation for almost seven days. Only a job started there, on record first,
+shows that the box was at fault: then it goes and the turn is told
+(`unstartable`). Where the new box fails too, the kept one is tried again. A
+relaunch in the box its own turn worked in is not this: that box holds a half-made
+setup over the turn's own job, and goes.
+
+**A sealed box is tried by the same bound, counted on its row**, since each try
+may be another node's. The take counts, so an engine that dies in a restore has
+tried it, and a failure that says nothing of the box takes its try back as it
+gives the box back: the log, the object store or the cell did not answer, or the
+node's restores stayed busy. An object that gave no byte is a store that is out;
+one that began and broke off is counted, since it may never be whole. A launch
+that ends uncounted leaves its message waiting aside on the seat's inbox under a
+key of the conversation. A timer looks whether the box can be reached again, and
+only then does a turn try it: a failed message's own backoff spends its
+deliveries within minutes, a turn at each wait would run some 288 a day to learn
+that a bucket is still down, and a park would hold the seat's other
+conversations, which need nothing of this box. The box's age bounds the wait.
+
+**Not known is neither off nor taken.** Whether the company restores sealed
+boxes has three answers, and one that could not be had waits as above.
+
+**Whose a taken box is, the taker's run says.** The log cannot: a turn's end may
+never reach it, and the later begin proves nothing, since a turn parked on a
+question gives its seat up and the next runs beside it. The run's record is
+opened before a launch takes a box and goes only when the turn is over. So a box
+whose taker has no run is taken over; one whose taker may still restore it is
+waited for; and one whose taker works, there or in another box, is left, since a
+second restore would put two turns to work in copies of one box. The box made of
+an archive is known by the date it takes from the archive's row, which no other
+box of that turn has: a new one is dated at the turn's own launch. Every act names the holder it read, which
+fences what an earlier turn still writes, and an unanswered release is asked
+again, or a box whose work went on would be restored.
+
+**An outage deletes no kept box, but for a limit somebody wrote.** A seal that
+what it needs does not answer leaves its box kept, past the default budget, until
+the disk has no room for a new box. A budget an operator set is never passed: it
+is a promise to what the engine cannot see, such as a volume whose own limit
+evicts the whole pod, every box in it. Which boxes hold uncommitted work is not
+asked: a look at a home's checkouts would miss what lies outside them.
+
 **The record lies beside the boxes, never in the node's database.** Only the
 host whose disk holds a box has to agree that it is kept, and the record must
 live exactly as long as the box does. A node without `data` discards its
@@ -267,12 +371,8 @@ sweep rather than answer "none kept".
 
 **A record and what became of its box never part.** A write that landed is
 never answered as failed, and an ending that cannot write one removes what it
-may have left before it reclaims the box. A launch cut after its take leaves
-the box to nobody: its message comes back as a new turn (ADR-0017), which starts
-from the pushed branch, and the watch deletes a taken box whose taker's row is
-gone or names another. A home on a claim given back before its setup began is the
-exception (above). A box a turn has taken is sealed for no asker, that turn's own
-later launches included. An ending that keeps its box, or lets one go it might
+may have left before it reclaims the box. A box a turn's job has run in is sealed
+for no asker, that turn's own later launches included. An ending that keeps its box, or lets one go it might
 have kept, marks the turn's row before the turn's end is recorded, without which
 no next turn takes the box. So an ending run again never touches a box a later
 turn took or kept, nor keeps one the end names nobody as keeping, and one whose
@@ -308,7 +408,7 @@ never have another turn; a stopped box holds disk alone.
 ## What this does not decide
 
 An object store slower than the asker's wait assumes (22 MB/s per upload):
-its asks end `archive_slow` rather than lengthen every launch's wait, and the
+each ask ends unanswered while the seal goes on for the next to find, and the
 wait is not a setting. A kept box is plaintext on its node's disk, as a
 running box is; the volume under `local.state_dir` is the operator's to
 encrypt.

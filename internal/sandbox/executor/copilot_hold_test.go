@@ -1,0 +1,280 @@
+package executor_test
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/prereqtest"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/executor"
+	"github.com/crewlet/crewlet/internal/shellword"
+)
+
+// copilotHoldSDK is the extension SDK [copilotHoldStandIn] serves the run's
+// extension, a process of its own as Copilot's are: every call goes to the
+// stand-in, whose events and hook calls come back.
+const copilotHoldSDK = `const waits = new Map(), handlers = []
+let hooks = {}, last = 0
+const call = (op, args) => new Promise((done) => { waits.set(++last, done); process.send({ id: last, op, args }) })
+process.on("disconnect", () => process.exit(0))
+process.on("message", async (m) => {
+  if (m.event) for (const h of handlers) h(m.event)
+  if (m.hook) process.send({ hooked: m.id, answer: await hooks[m.hook]?.(m.input) })
+  if (m.done) waits.get(m.done)(m.answer)
+})
+export const joinSession = async (config) => {
+  hooks = config.hooks
+  process.send({ joined: true })
+  const tasks = Object.fromEntries(["list", "register", "update", "cancel"].map((op) => [op, (args) => call(op, args)]))
+  return { on: (h) => handlers.push(h), send: (o) => call("send", o), abort: () => call("abort"), getEvents: async () => [],
+    log: (message, o) => call("log", { message, level: o?.level ?? "info" }), rpc: { tasks } }
+}
+`
+
+// copilotHoldStandIn is a `copilot`, run under node, that runs the run's
+// extension and plays Copilot's events as 1.0.129 and 1.0.130-6 do (measured):
+// its first request starts the shells $HOME/plan.json names, each turn's last
+// answers and calls nothing. It waits at rest for its background shells and for
+// a client task, never for a detached shell; tells its agent of a shell's end by
+// a turn, but nobody of a sub-agent's (`sub`); opens a turn for each message
+// sent at rest, unless the run's extension refuses it; and puts what its agent
+// was handed in $HOME/handed. Once its agent was asked, `busy` has it call a tool
+// in every request. ITS ABORT IS NEVER ANSWERED while a client task runs. A
+// SIGTERM has it wait 4 s for one.
+const copilotHoldStandIn = `import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { fork, spawn } from "node:child_process"
+import { join } from "node:path"
+const args = process.argv.slice(2)
+if (args[0] === "--version") { console.log("GitHub Copilot CLI 1.0.129."); process.exit(0) }
+if (args.includes("--list")) { console.log("{}"); process.exit(0) }
+const home = process.env.HOME
+const plan = JSON.parse(readFileSync(join(home, "plan.json"), "utf8"))
+const sdk = join(process.env.COPILOT_HOME, "extensions", "node_modules", "@microsoft", "copilot-sdk")
+mkdirSync(sdk, { recursive: true })
+writeFileSync(join(sdk, "package.json"), '{"name":"@microsoft/copilot-sdk","type":"module","exports":{"./extension":"./extension.mjs"}}')
+writeFileSync(join(sdk, "extension.mjs"), plan.sdk)
+const tasks = new Map(), queue = [], ended = [], hooked = new Map()
+let wake = () => {}, asked = 0, joined, requests = 0
+const ready = new Promise((done) => (joined = done))
+const ext = fork(join(process.env.COPILOT_HOME, "extensions", process.env.CREWLET_COPILOT_EXTENSION, "extension.mjs"), { stdio: ["ignore", "ignore", "inherit", "ipc"],
+  env: { ...process.env, SESSION_ID: args[args.indexOf("--session-id") + 1] } })
+const tell = (m) => ext.connected && ext.send(m, () => {})
+const out = (type, data = {}) => { process.stdout.write(JSON.stringify({ type, data }) + "\n"); tell({ event: { type, data } }) }
+const aborted = () => { out("abort", { reason: "user_initiated" }); out("assistant.idle", { aborted: true }) }
+const hook = (name, input = {}) => new Promise((done) => { hooked.set(++asked, done); tell({ id: asked, hook: name, input }) })
+const running = (type) => [...tasks.values()].some((t) => t.type === type && t.status === "running" && t.executionMode !== "detached")
+const over = (code) => { process.stdout.write(JSON.stringify({ type: "result", exitCode: code }) + "\n"); process.exit(code) }
+const rpc = {
+  list: () => ({ tasks: [...tasks.values()] }),
+  register: (t) => { const task = { id: "client-1", type: "client", status: "running", sequence: 1, description: t.description }; tasks.set(task.id, task); return { task } },
+  update: ({ id, sequence, update }) => { if (sequence > tasks.get(id).sequence) tasks.get(id).status = update.kind; wake() },
+  cancel: ({ id }) => { const t = tasks.get(id); t.status = "cancelled"; try { process.kill(-t.pid, "SIGKILL") } catch {} wake() },
+  send: (m) => { queue.push(m); wake() },
+  log: ({ message, level }) => out("session." + level, { infoType: "notification", message }),
+  abort: () => { if (running("client")) return new Promise(() => {}); aborted(); over(1) },
+}
+ext.on("message", async (m) => {
+  if (m.joined) joined()
+  if (m.hooked) hooked.get(m.hooked)(m.answer)
+  if (m.op) { const answer = await rpc[m.op](m.args); tell({ done: m.id, answer }) }
+})
+process.on("SIGTERM", () => {
+  aborted()
+  const by = Date.now() + 4000
+  setInterval(() => { if (!running("client") || Date.now() > by) process.exit(143) }, 20)
+})
+const shell = ({ command, detach, sub }) => {
+  const id = String(tasks.size), startedAt = new Date().toISOString()
+  const proc = spawn("/bin/sh", ["-c", command], { detached: true, stdio: "ignore" })
+  const task = { id, type: "shell", status: "running", command, startedAt, executionMode: detach ? "detached" : "background", pid: proc.pid }
+  tasks.set(id, task)
+  proc.on("exit", () => {
+    if (task.status === "running") { task.status = "completed"; if (!sub) ended.push(task) }
+    wake()
+  })
+  out("tool.execution_start", { toolCallId: "c" + id, toolName: "bash", arguments: { command, mode: "async" } })
+  out("tool.execution_complete", { toolCallId: "c" + id, success: true, result: { content: "<command started in background with shellId: " + id + ">", structuredContent: { shellId: id } } })
+}
+const request = (calls, content) => {
+  out("assistant.turn_start", { turnId: String(requests++) })
+  out("assistant.message", { content, toolRequests: calls.map(() => ({ name: "bash" })) })
+  calls.forEach(shell)
+}
+const handed = (words) => appendFileSync(join(home, "handed"), words.replace(/\s+/g, " ") + "\n")
+await ready
+await hook("onSessionStart", { source: "new" })
+await hook("onUserPromptSubmitted")
+if (plan.calls.length > 0) {
+  request(plan.calls, "")
+  await hook("onPostToolUse", { toolName: "bash" })
+  out("assistant.turn_end")
+}
+for (let woken = false; ; woken = true) {
+  while (woken && plan.busy) {
+    request([], "")
+    await hook("onPostToolUse", { toolName: "bash" })
+  }
+  request([], "done")
+  out("assistant.turn_end")
+  await hook("onAgentStop", { stopReason: "end_turn" })
+  let delivery = "queued"
+  if (queue.length === 0) {
+    out("assistant.idle")
+    delivery = "idle"
+    for (;;) {
+      while (queue.length === 0 && ended.length === 0 && (running("shell") || running("client"))) await new Promise((done) => (wake = done))
+      if (queue.length === 0 && ended.length === 0) break
+      if ((await hook("onUserPromptSubmitted"))?.decision !== "block") break
+      if (ended.shift() === undefined) queue.shift()
+    }
+  }
+  if (ended.length > 0) {
+    const t = ended.shift()
+    handed("told " + t.command)
+    out("system.notification", { kind: { type: "shell_completed", shellId: t.id, startedAt: Date.parse(t.startedAt) } })
+  } else if (queue.length > 0) {
+    const m = queue.shift()
+    handed(m.clientTurnId.split(":")[0] + " " + m.prompt)
+    out("user.message", { content: m.prompt, clientTurnId: m.clientTurnId, delivery })
+  } else break
+}
+over(0)
+`
+
+// A COPILOT RUN'S AGENT IS ASKED WHAT BECOMES OF THE WORK IT LEFT RUNNING, in a
+// real box through the note helper, the engine's rule deciding: a detached
+// shell, which Copilot itself does not wait for, holds the run as a background
+// one does; a person's note reaches the agent while the run is held; so does the
+// end of a sub-agent's shell, which Copilot tells nobody of; and however the run
+// ends, its report names what ended with it.
+//
+// Mutations, each red: register no client task; leave the sub-agent's shell
+// untold; close the notes at rest; abort before the client task is completed;
+// complete it with the shells still running; write nothing of what was stopped,
+// or print it nowhere; name a command with a variable's value.
+func TestACopilotRunAsksWhatBecomesOfTheWorkItsAgentLeft(t *testing.T) {
+	t.Parallel()
+	node := prereqtest.OnPath(t, "node", "the Copilot stand-in runs the run's extension under it",
+		"install any current node, as ci.yml does (CONTRIBUTING.md, \"A skip is not a pass\")")
+	keep := func(h sandbox.RunHold, now coord.StoreNow[coord.InRuns]) sandbox.RunHold {
+		return h.Choose(sandbox.HoldKeepOpen, nil, 0, now)
+	}
+	type call struct {
+		Command string `json:"command"`
+		Detach  bool   `json:"detach,omitempty"`
+		Sub     bool   `json:"sub,omitempty"`
+	}
+	const asked = "crewlet-hold asked: unchosen"
+	for name, c := range map[string]struct {
+		calls  []call
+		choose func(sandbox.RunHold, coord.StoreNow[coord.InRuns]) sandbox.RunHold
+		silent bool // the engine never answers
+		note   bool // a person's note comes once the run is held on
+		cap    int  // the run's turn cap
+		busy   bool // once asked, the agent works until it is stopped
+		end    bool // ask the job to end once it has asked the engine
+		capped bool // the run is stopped at its cap
+		// handed is what the agent was put, stopped what ended with the run,
+		// and why the engine's word on its end.
+		handed, stopped []string
+		why             sandbox.HoldWhy
+		says            string
+	}{
+		"a detached shell, the agent silent": {calls: []call{{Command: "sleep 301", Detach: true}},
+			handed: []string{asked, asked}, stopped: []string{"sleep 301"}, why: sandbox.WhyDefault},
+		"a shell kept until it ends": {calls: []call{{Command: "sleep 4"}}, choose: keep,
+			handed: []string{asked, "told sleep 4"}, why: sandbox.WhyFinished},
+		"a sub-agent's shell, its end told nobody": {calls: []call{{Command: "sleep 4", Sub: true}}, choose: keep,
+			handed: []string{asked, "crewlet-ended Background work left running has ended: - shell 0: sleep 4"}, why: sandbox.WhyFinished},
+		"a person's note while it is held": {calls: []call{{Command: "sleep 6"}}, choose: keep, note: true,
+			handed: []string{asked, "crewlet-note " + piHoldNote, "told sleep 6"}, why: sandbox.WhyFinished},
+		"a cap spent as its agent stops": {calls: []call{{Command: "sleep 302", Detach: true}}, cap: 2,
+			stopped: []string{"sleep 302"}, why: sandbox.WhyDefault},
+		"a cap spent while it is held": {calls: []call{{Command: "sleep 3"}, {Command: "sleep 6"}}, choose: keep, cap: 4,
+			handed: []string{asked, "told sleep 3"}, why: sandbox.WhyFinished},
+		"a cap met at work while it is held": {calls: []call{{Command: "sleep 303", Detach: true}}, choose: keep, cap: 4, busy: true,
+			capped: true, handed: []string{asked}, stopped: []string{"sleep 303"}},
+		// WHAT ENDED IS NAMED AS THE AGENT TYPED IT, off its call in the
+		// stream; a report, which leaves the box, has the variable.
+		"a command with a variable's value in it": {calls: []call{{Command: "sleep 304; : planted-306-word", Detach: true}},
+			handed: []string{asked, asked}, stopped: []string{"sleep 304; : planted-306-word"}, why: sandbox.WhyDefault},
+		"nothing left running": {calls: []call{}},
+		"asked to end, the engine answering not": {calls: []call{{Command: "sleep 305", Detach: true}}, silent: true, end: true,
+			stopped: []string{"sleep 305"}},
+		"the last shell over, no answer coming": {calls: []call{{Command: "sleep 3"}}, silent: true,
+			handed: []string{"told sleep 3"}, says: "crewlet: the engine did not answer within"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			engine := newPiHoldEngine(t, c.silent, c.choose)
+			runner, box := standInBox(t, executor.NewCopilot(), nil)
+			p := executor.PathsFor(box)
+			writeBoxStandIn(t, box, p.BinDir()+"/copilot-standin.mjs", copilotHoldStandIn)
+			writeBoxStandIn(t, box, p.BinDir()+"/copilot", "#!/bin/sh\nexec "+shellword.Quote(node)+" "+
+				shellword.Quote(p.BinDir()+"/copilot-standin.mjs")+" \"$@\"\n")
+			plan, _ := json.Marshal(map[string]any{"calls": c.calls, "busy": c.busy, "sdk": copilotHoldSDK})
+			if err := box.WriteFile(t.Context(), box.Home()+"/plan.json", plan); err != nil {
+				t.Fatal(err)
+			}
+			req := sandbox.RunRequest{Brief: "begin", Hold: engine.URL + "/mcp/t/hold", Limits: sandbox.Limits{MaxTurns: c.cap},
+				Env: map[string]string{"SEAT_WORD": "planted-306-word"}}
+			if c.note {
+				req.Steer = sandbox.SteerWiring{Server: "crewlet", Tool: "steer_take", URL: engine.URL + "/mcp/t"}
+			}
+			handle, err := runner.Start(t.Context(), box, req)
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			if c.end {
+				select {
+				case <-engine.asked:
+				case <-time.After(time.Minute): //fixedwait:liveness
+					t.Fatalf("the run never asked the engine:\n%s", boxFile(t, box, p.Err()))
+				}
+				askEnd(t, runner, box, handle)
+			}
+			awaitOver(t, runner, box, handle, 3*time.Minute, "its longest wait is the minute an unanswered end is given")
+			stream := boxFile(t, box, p.Result())
+			res, err := runner.Collect(t.Context(), box, handle, queue.NewAnswerBudget(nil))
+			if err != nil {
+				t.Fatalf("Collect: %v", err)
+			}
+			errs := boxFile(t, box, p.Err())
+			if res.Success == (c.end || c.capped) || res.StoppedAtCap != c.capped || !slices.Equal(res.ShellsStopped, c.stopped) {
+				t.Errorf("the run collects success %v (%s), capped %v, stopped %q, want %q\n%s\n%s", res.Success, res.Error, res.StoppedAtCap,
+					res.ShellsStopped, c.stopped, errs, stream)
+			}
+			handed, _ := box.ReadFile(t.Context(), box.Home()+"/handed")
+			if got := strings.FieldsFunc(string(handed), func(r rune) bool { return r == '\n' }); !slices.Equal(got, c.handed) {
+				t.Errorf("the agent was put %q, want %q\n%s", got, c.handed, errs)
+			}
+			if c.says != "" && strings.Count(stream, c.says) != 1 {
+				t.Errorf("the stream says %q %d times, want once:\n%s", c.says, strings.Count(stream, c.says), stream)
+			}
+			if asking, _ := box.ReadFile(t.Context(), p.CopilotAsking()); asking != nil {
+				t.Errorf("the run is over and still names a process that holds it: %q", asking)
+			}
+			engine.mu.Lock()
+			defer engine.mu.Unlock()
+			if engine.hold.Ended != c.why {
+				t.Errorf("the engine ended the run as %q, want %q", engine.hold.Ended, c.why)
+			}
+			for _, report := range engine.reports {
+				if slices.ContainsFunc(report.Work, func(w sandbox.HeldWork) bool { return strings.Contains(w.Name, "planted-306-word") }) {
+					t.Errorf("the run reported %+v, a variable's value in a name", report)
+				}
+				if !report.Tells || slices.ContainsFunc(report.Work, func(w sandbox.HeldWork) bool { return w.Kind != sandbox.WorkShell }) {
+					t.Errorf("the run reported %+v, want shells, whose ends the run tells its agent of", report)
+				}
+			}
+			if len(c.calls) == 0 && len(engine.reports) > 0 {
+				t.Errorf("a run with nothing left running reported %+v", engine.reports)
+			}
+		})
+	}
+}

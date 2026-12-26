@@ -624,6 +624,51 @@ func TestACompletionAfterTheHostWasFoundGoneCarriesTheRoundOn(t *testing.T) {
 	}
 }
 
+// A JOB ITS NODE'S STOP CUT WAITS FOR ITS NODE ONLY UNTIL THAT IS GONE. The box may still be read while
+// the node is on its way out, so its silence hands the claim back; once the node is judged gone the
+// round goes on without the box, and nobody asks after it again.
+//
+// Mutation: keep the stop's verdict once the node is gone, and every completion asks a host that is
+// not there and hands the run back, until its turn's time is up.
+func TestAJobItsNodesStopCutGoesOnOnceThatNodeIsGone(t *testing.T) {
+	t.Parallel()
+	rig := newCoordRig(t)
+	asks := &boxAsks{err: fmt.Errorf("%w: node-a", ErrBoxHostSilent)}
+	rig.onNode(t, "node-b", asks, nil)
+	run := rig.launchedBy("t1", "node-a")
+	lose := func(cause LossCause) {
+		t.Helper()
+		if marked, err := rig.pending.MarkLost(t.Context(), "t1", run.LaunchID,
+			JobLoss{Cause: cause, Node: "node-a", At: rig.now}); err != nil || !marked {
+			t.Fatalf("MarkLost(%s) = %v, %v", cause, marked, err)
+		}
+	}
+
+	lose(LossNodeStopped)
+	if err := rig.complete("t1"); err != nil {
+		t.Fatalf("OnCompleted, its host silent: %v", err)
+	}
+	if got := rig.get("t1"); got.Status != StatusRunning || len(rig.resumer.calls()) != 0 || len(asks.reads()) != 1 {
+		t.Fatalf("with its host silent the run is %q, resumed %d times after %d reads; want it handed back, "+
+			"its host asked once", got.Status, len(rig.resumer.calls()), len(asks.reads()))
+	}
+
+	lose(LossLaunchNodeGone)
+	if err := rig.complete("t1"); err != nil {
+		t.Fatalf("OnCompleted, its node gone: %v", err)
+	}
+	if got := asks.reads(); len(got) != 1 {
+		t.Errorf("the gone host was asked again: %v", got)
+	}
+	requests := rig.resumer.calls()
+	if len(requests) != 1 {
+		t.Fatalf("the turn was resumed %d times, want once", len(requests))
+	}
+	if lost := requests[0].Lost; lost == nil || lost.Cause != LossLaunchNodeGone || lost.BoxKept || lost.Losses != 1 {
+		t.Errorf("resumed with %+v; want its node gone, no box kept, the round's first loss", lost)
+	}
+}
+
 // AN ENDING MADE ON ANOTHER NODE LEAVES THE BOX TO ITS HOST, and tells the host
 // to look now: killed by id here, the local backend would find no such box and
 // call the kill done, leaving the job running there.
@@ -639,7 +684,7 @@ func TestAnEndingOnAnotherNodeLeavesTheBoxToItsHost(t *testing.T) {
 	if err := rig.pending.SetStatus(t.Context(), "t1", StatusLaunching, rigLease); err != nil {
 		t.Fatalf("SetStatus: %v", err)
 	}
-	if err := rig.coordinator.FailRun(t.Context(), "t1", types.ExecutorFailureSuspensionUnrecorded,
+	if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID, types.ExecutorFailureSuspensionUnrecorded,
 		"the suspended conversation could not be written"); err != nil {
 		t.Fatalf("FailRun: %v", err)
 	}

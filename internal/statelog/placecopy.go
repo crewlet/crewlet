@@ -125,7 +125,7 @@ func placeCopy(ctx context.Context, path string, domains map[string]Registered,
 			}
 			if placeErr := t.reanchorCursor(ctx, tx,
 				Checkpoint{At: place.At, KeyedTo: place.KeyedTo, StoredAt: place.Names},
-				place.From, 0, 0, now); placeErr != nil {
+				reanchorRow{from: place.From}, 0, now); placeErr != nil {
 				return placeErr
 			}
 		}

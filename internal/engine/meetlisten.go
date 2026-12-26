@@ -213,7 +213,7 @@ func (e *Engine) holdInMeet(ctx context.Context, handle, key, turn, job string, 
 			case errors.Is(refused, sandbox.ErrWakesSpent), errors.Is(refused, sandbox.ErrWakeTooLarge):
 				// ITS WRITER SENDS IT AGAIN: the delivery is spent. The engine's own
 				// word has none, and the run's next call in the meet says it.
-				if err := e.tellNotDelivered(context.WithoutCancel(ctx), &h.msg, key); err != nil {
+				if err := e.tellNotDelivered(context.WithoutCancel(ctx), &h.msg, key, meetRunFull); err != nil {
 					log.WarnContext(ctx, "seat_meet_message_lost", "seat", handle, "turn_id", turn, "job", job,
 						"meet_id", id.String(), "wake_id", w.ID, "error", errors.Join(refused, err).Error(),
 						"detail", "a held wait was cut with a message handed to it, its job has no room for "+
@@ -343,20 +343,43 @@ func (m *waitMail) ends(view sandbox.NotesView) bool {
 		m.began = &waitBegan{mail: map[string]bool{}}
 	}
 	m.began.reads = view.Steer.Reads
-	last, ended := m.last.Load(), false
+	ended := false
 	for _, o := range m.steers.waiting(m.turn, view.Steer.Notes, m.job) {
 		awaits := o.held.AwaitsStep(m.job)
 		for _, id := range o.messageIDs() {
 			if first {
 				m.began.mail[id] = awaits
 			}
-			waited := last != nil && last.mail[id] && last.reads == view.Steer.Reads
-			if _, began := m.began.mail[id]; !began || awaits && !waited {
+			if _, began := m.began.mail[id]; !began || awaits && !m.waited(id, view.Steer.Reads) {
 				ended = true
 			}
 		}
 	}
 	return ended
+}
+
+// waited reports whether message id ended the job's last wait to be answered,
+// which began with it, and the record, at its reads now, handed over nothing since.
+func (m *waitMail) waited(id string, reads int) bool {
+	last := m.last.Load()
+	return last != nil && last.mail[id] && last.reads == reads
+}
+
+// owes is the number of each message of meet id on the record that ends a wait
+// beginning now: a step of the job is still to hand it over ([waitMail.ends]).
+func (m *waitMail) owes(id uuid.UUID, record sandbox.RunSteer) []int {
+	var seqs []int
+	for _, o := range m.steers.waiting(m.turn, record.Notes, m.job) {
+		if !o.held.AwaitsStep(m.job) {
+			continue
+		}
+		for _, w := range o.wakes {
+			if w.Meet == id.String() && !m.waited(w.ID, record.Reads) {
+				seqs = append(seqs, w.Seq)
+			}
+		}
+	}
+	return seqs
 }
 
 // answered is the wait's call answered: what it began with has ended the one

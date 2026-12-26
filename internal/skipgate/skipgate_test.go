@@ -803,6 +803,39 @@ func gateOver(t *testing.T, lines ...string) func(producerFlags ...string) (stri
 	}
 }
 
+// UNDER -every-package A PACKAGE THAT RAN NO TEST FAILS THE RUN BY NAME, end
+// to end, and without it the same stream passes: a half of the suite holds
+// packages with no test files, and `make test-gates` holds none. Mutation: drop
+// the flag's reading in main, or the verdict's case, and the run passes.
+func TestAGateThatRanNoTestFailsTheRun(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "stream.json")
+	if err := os.WriteFile(path, []byte(`{"Action":"run","Package":"github.com/crewlet/crewlet/internal/judge","Test":"TestTheTree"}
+{"Action":"pass","Package":"github.com/crewlet/crewlet/internal/judge","Test":"TestTheTree"}
+{"Action":"pass","Package":"github.com/crewlet/crewlet/internal/judge"}
+{"Action":"output","Package":"github.com/crewlet/crewlet/internal/hollow","Output":"testing: warning: no tests to run\n"}
+{"Action":"pass","Package":"github.com/crewlet/crewlet/internal/hollow"}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gate := func(flags ...string) (string, error) {
+		cmd := exec.CommandContext(t.Context(), os.Args[0], append(flags, "--", os.Args[0], emitStream, path)...)
+		cmd.Env = append(os.Environ(), runMain+"=1", "GOFLAGS=")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := gate(); err != nil {
+		t.Errorf("a half with a package of no tests failed (%v):\n%s", err, out)
+	}
+	out, err := gate("-every-package")
+	if err == nil {
+		t.Fatalf("a gate that ran no test passed:\n%s", out)
+	}
+	if want := "1 package(s) ran no test, and -every-package says each must: internal/hollow"; !strings.Contains(out, want) {
+		t.Errorf("the verdict does not say %q:\n%s", want, out)
+	}
+}
+
 // A -timings PATH THAT CANNOT BE WRITTEN FAILS BEFORE THE SUITE RUNS.
 //
 // The file is the run's last product, so a path that cannot take it — a

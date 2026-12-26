@@ -36,7 +36,7 @@ project_name: crewlet
 # -targets MUST NAME EVERY goos/goarch PAIR THE BUILD BELOW PRODUCES: a package
 # imported on one platform only is still in that platform's archive, so a
 # target left out here is one whose notices can be incomplete, and
-# internal/store's TestTheReleaseMatrixIsTheDriversMatrix fails on it.
+# internal/storegate's TestTheReleaseMatrixIsTheDriversMatrix fails on it.
 # The output lands under build/, which is ignored, so the tree stays
 # clean for goreleaser's own checks; dist/ is not used because goreleaser owns
 # and cleans it.

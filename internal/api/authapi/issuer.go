@@ -320,7 +320,7 @@ func issuerUnavailable(w http.ResponseWriter, r *http.Request, err error) {
 
 // The outcomes a callback names where it lands a browser that did not finish,
 // beside the code a gesture's own refusal answers (`sign_in_refused`,
-// `invite_spent`, ...). The dashboard's screens say each in words.
+// `invite_spent`, ...), in the landing address's `issuer_error` ([land]).
 const (
 	// outcomeFlightLost: no flight this node can open, one past its
 	// lifetime, or a state that is not the flight's. Start again.
@@ -352,6 +352,9 @@ const (
 	// outcomeFactorMissing: the company asks a second factor of this person,
 	// who holds none here; an administrator's sign-in link sets one up.
 	outcomeFactorMissing = "issuer_second_factor_missing"
+	// outcomeJoined: the invitation is redeemed and this node has not applied
+	// it yet, so it opened no session. Sign in with single sign-on.
+	outcomeJoined = "issuer_joined"
 )
 
 // The dashboard screens a callback lands a browser on: the screens around the
@@ -538,7 +541,7 @@ func (s *Service) issuerSessionBlind(ctx context.Context, sid string) (string, e
 // engine's own factor ([Service.stepUpWithFactor]).
 func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, under string) {
 
-	held, err := s.directory.PersonByIssuer(r.Context(), blind)
+	held, vouched, err := s.directory.PersonByIssuer(r.Context(), blind)
 	switch {
 	case err != nil:
 		log.WarnContext(r.Context(), "api_issuer_lookup_failed", "error", err)
@@ -555,10 +558,11 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, u
 		nav.refuse(string(httpjson.CodeSignInRefused))
 		return
 	case s.policy().IssuerSecondFactor.Asks(slices.Contains(held.Grants, iam.GrantAdmin)):
-		s.askIssuerFactor(nav, r, held, under)
+		s.askIssuerFactor(nav, r, held, vouched, blind, under)
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, held, signIn{method: types.SignInIssuer, issuer: true,
+		proof:         iamdomain.SessionProof{Issuer: blind, VouchedAt: &vouched},
 		issuerSession: under, provedAt: &fleettime.Proved{}}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
@@ -569,7 +573,7 @@ func (s *Service) signInThroughIssuer(nav *navigation, r *http.Request, blind, u
 // browser where it asks for the code. A person holding no factor is refused
 // and told why: nothing here can enrol one from the issuer's word.
 func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, held iamdomain.Sighting,
-	under string) {
+	vouched iamdomain.Counters, blind, under string) {
 
 	if !holdsSecondFactor(held) {
 		s.issuerRefused(r)
@@ -577,8 +581,8 @@ func (s *Service) askIssuerFactor(nav *navigation, r *http.Request, held iamdoma
 		nav.refuse(outcomeFactorMissing)
 		return
 	}
-	sealed, err := s.flights.seal(flight{Purpose: purposeFactor, Person: held.ID, Under: under,
-		Began: s.flightClock().Started()})
+	sealed, err := s.flights.seal(flight{Purpose: purposeFactor, Person: held.ID, Link: blind, Under: under,
+		Vouched: &vouched, Began: s.flightClock().Started()})
 	if err != nil {
 		log.ErrorContext(r.Context(), "api_issuer_flight_seal_failed", "error", err)
 		nav.refuse(outcomeUnavailable)
@@ -618,12 +622,12 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f, held := s.readFlight(r)
-	if !held || f.Purpose != purposeFactor || f.Person == "" {
+	if !held || !f.provesFactor() {
 		httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused,
 			map[string]string{"detail": "That sign-in has expired. Sign in with single sign-on again."})
 		return
 	}
-	person, ok := s.factorPerson(w, r, f.Person)
+	person, ok := s.factorPerson(w, r, f)
 	if !ok {
 		return
 	}
@@ -633,34 +637,29 @@ func (s *Service) IssuerFactor(w http.ResponseWriter, r *http.Request) {
 	}
 	adm := s.uncounted(r)
 	attempt := authevents.Failure{Source: adm.source, Method: types.FailSecondFactor}
-	factor, factored := s.proveSecondFactor(w, r, adm, attempt, person, in.Code)
+	factor, factored := s.proveSecondFactor(w, r, adm, attempt, iamdomain.SignIn{Person: person}, in.Code)
 	if !factored {
 		return
 	}
 	http.SetCookie(w, flightCookie(""))
 	s.completeSignIn(w, r, person, signIn{method: types.SignInIssuer, factor: factor.factor,
+		proof:  iamdomain.SessionProof{Issuer: f.Link, VouchedAt: f.Vouched, Factor: factor.credential},
 		issuer: true, issuerSession: f.Under})
 }
 
-// factorPerson is the person a factor flight names, read again: one removed,
-// suspended or holding no factor since the issuer's sign-in is refused as a
-// sign-in is.
-func (s *Service) factorPerson(w http.ResponseWriter, r *http.Request, id string) (
+// factorPerson is the person a factor flight names, read again BEFORE A CODE IS
+// SPENT: one the issuer's word no longer signs in (unlinked, signed out everywhere,
+// suspended, or holding no factor since) is refused as a sign-in is. The session's
+// own record still judges the word.
+func (s *Service) factorPerson(w http.ResponseWriter, r *http.Request, f flight) (
 	iamdomain.Sighting, bool) {
 
-	row, err := s.directory.Person(r.Context(), id)
-	var held iamdomain.Sighting
-	switch {
-	case errors.Is(err, iamdomain.ErrNotFound):
-		err = nil
-	case err == nil && row.ID != "":
-		held, err = s.directory.PersonByLogin(r.Context(), row.Login)
-	}
+	held, now, err := s.directory.PersonByIssuer(r.Context(), f.Link)
 	switch {
 	case err != nil:
 		auth.UnavailableIdentity(w, err)
 		return iamdomain.Sighting{}, false
-	case held.ID != id || !stageAdmits(held.Stage) || !holdsSecondFactor(held):
+	case held.ID != f.Person || now.MovedPast(*f.Vouched) || !stageAdmits(held.Stage) || !holdsSecondFactor(held):
 		s.issuerRefused(r)
 		httpjson.Fail(w, http.StatusUnauthorized, httpjson.CodeSignInRefused)
 		return iamdomain.Sighting{}, false
@@ -695,7 +694,7 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 	}
 	// A SUBJECT SOMEBODY HOLDS signs them in, never a second person; asked
 	// first for its own outcome, and decided again by the record.
-	switch holder, err := s.directory.PersonByIssuer(r.Context(), blind); {
+	switch holder, _, err := s.directory.PersonByIssuer(r.Context(), blind); {
 	case err != nil:
 		nav.refuse(outcomeUnavailable)
 		return
@@ -705,12 +704,20 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 		nav.refuse(outcomeTaken)
 		return
 	}
-	person, ok := s.enrolInvited(nav, r, held, invitedAs{secret: f.Secret, login: f.Login,
+	person, redeemed, ok := s.enrolInvited(nav, r, held, invitedAs{secret: f.Secret, login: f.Login,
 		name: f.Name, email: email, issuer: blind})
-	if !ok {
+	switch {
+	case !ok:
+		return
+	case redeemed.Outcome != statelog.OutcomeApplied:
+		// SAVED AND NOT HERE YET, as [Service.RedeemInvite] answers it: on
+		// the sign-in, since the link is spent.
+		s.leaveHeld(nav, r)
+		nav.refuseOn(s.at(landSignIn), outcomeJoined)
 		return
 	}
 	if _, ok := s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
+		proof:  iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At},
 		issuer: true, issuerSession: under, enrol: true}); ok {
 		nav.WriteHeader(http.StatusOK)
 	}
@@ -777,6 +784,8 @@ type navigation struct {
 	status  int
 	body    bytes.Buffer
 	outcome string
+	// screen is where a refusal lands instead of the flight's own, or empty.
+	screen string
 }
 
 // refuse records one of the callback's own outcomes, which no JSON route
@@ -784,6 +793,12 @@ type navigation struct {
 func (n *navigation) refuse(outcome string) {
 	n.WriteHeader(http.StatusUnauthorized)
 	n.outcome = outcome
+}
+
+// refuseOn is [navigation.refuse] landing on a screen of its own.
+func (n *navigation) refuseOn(screen, outcome string) {
+	n.refuse(outcome)
+	n.screen = screen
 }
 
 func newNavigation() *navigation { return &navigation{header: http.Header{}} }
@@ -810,6 +825,9 @@ func (n *navigation) arrive(w http.ResponseWriter, r *http.Request, done, failed
 	if n.status == http.StatusOK {
 		http.Redirect(w, r, done, http.StatusSeeOther)
 		return
+	}
+	if n.screen != "" {
+		failed = n.screen
 	}
 	if n.outcome != "" {
 		land(w, r, failed, n.outcome)

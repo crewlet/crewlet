@@ -325,6 +325,10 @@ type Sources struct {
 	// question unregistered.
 	FleetBroker BrokerLister
 
+	// FleetNodes is the nodes that take no work, for the fleet view. Nil
+	// leaves `away` out of the answer.
+	FleetNodes AwayLister
+
 	// Meets is the fleet's meet record ([MeetRecords]). Nil leaves `meets`
 	// and `meet` unregistered.
 	Meets MeetRecords
@@ -641,8 +645,8 @@ type Sources struct {
 	// newest backup ([coord.NewestBackupOf]). A log not in it goes by time alone.
 	LogGenerations func(ctx context.Context) map[string]uint32
 
-	// GoneNodes is the data nodes the fleet still counts that are not there
-	// ([engine.Engine.GoneNodes]). Nil leaves the Advisor's source of them unread.
+	// GoneNodes is the data nodes that are not there ([engine.Engine.GoneNodes]). Nil leaves
+	// the Advisor's source of them unread.
 	GoneNodes func(ctx context.Context) ([]advisor.GoneNode, error)
 
 	// NodeID names this node in the fleet answer, so a reader can tell
@@ -685,16 +689,16 @@ type Sources struct {
 	// evaluated: false mid-boot and on a node running no state log. Nil says false.
 	AlarmsEvaluated func() bool
 
-	// AlarmMarks is this node's alarms as its heartbeat gives them
+	// AlarmMarks is the alarms that stand on this node, as its heartbeat gives them
 	// ([statelog.Tracker.Marks]), false before an evaluation: what the fleet's
 	// answers say of this node, never its own heartbeat ([Sources.alarmsOf]).
 	// Nil reads the heartbeat, as a peer's.
 	AlarmMarks func() ([]coord.AlarmMark, []coord.AlarmLapse, bool)
 
-	// AlarmEntries is this node's alarms by model entry and MCP server
-	// ([statelog.Tracker.EntryRuns]), false before an evaluation: what the
-	// Advisor finds one by one ([Sources.standingAlarms]). Nil says none.
-	AlarmEntries func() ([]statelog.EntryRun, bool)
+	// AlarmRuns is the company's alarms as this node's table judges them
+	// ([statelog.Tracker.Runs]), nil before an evaluation: its word in what the
+	// fleet says of them ([Sources.companyRuns]). Nil says it has judged none.
+	AlarmRuns func() *coord.AlarmRuns
 
 	// AgentAccess reads what each agent may do and where it runs, the
 	// engine's; nil on a node with no engine.

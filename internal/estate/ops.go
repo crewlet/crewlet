@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/knowledge"
@@ -218,9 +219,9 @@ type BacklinkReader interface {
 // A READ THAT GROWS WITH ITS WINDOW IS ASKED A PAGE AT A TIME, resuming after
 // the group the previous page ended on and cut by [usage.Fill] at a budget
 // ([Backend.pageBytes]): a ninety-day window is tens of megabytes of rows, and
-// a reply is one message. The schedule runs are a page the caller sizes, the
-// elided counts are numbers, and [opUsageServerToolCalls] does not grow with
-// the window.
+// a reply is one message. The schedule runs and their history are pages the
+// caller sizes, the elided counts are numbers, and [opUsageServerToolCalls] and
+// [opUsageScheduleSkips] do not grow with the window.
 type UsageReader interface {
 	SpendPage(ctx context.Context, q usage.SpendQuery, after usage.Group, budget int) (usage.Page[usage.SpendRow], error)
 	SeatTurnsPage(ctx context.Context, q usage.SpendQuery, after usage.Group, budget int) (usage.Page[usage.TurnsRow], error)
@@ -228,6 +229,8 @@ type UsageReader interface {
 	SeatDaysPage(ctx context.Context, q usage.SpendQuery, after usage.Group, budget int) (usage.Page[usage.SeatDay], error)
 	PageReadsPage(ctx context.Context, q usage.PageReadsQuery, after usage.Group, budget int) (usage.Page[usage.PageRead], error)
 	ScheduleRuns(ctx context.Context, q usage.ScheduleRunsQuery) ([]usage.ScheduleRun, bool, error)
+	ScheduleHistory(ctx context.Context, q usage.ScheduleHistoryQuery) ([]usage.ScheduleHistoryRow, bool, error)
+	ScheduleSkips(ctx context.Context, q usage.ScheduleSkipsQuery) ([]usage.ScheduleSkips, error)
 	ReadsElided(ctx context.Context, from, to string) (int64, error)
 	ServerToolCalls(ctx context.Context, q usage.ServerToolCallsQuery) ([]usage.ServerToolCallsRow, error)
 	ToolsElided(ctx context.Context, from, to string) (int64, error)
@@ -237,10 +240,11 @@ type UsageReader interface {
 	RepoReadsElided(ctx context.Context, q usage.RepoReadsQuery) (int64, error)
 }
 
-// IdentityReader is the identity directory's read side as a node holding no
-// data asks it: whose record a login names, who holds the seats (every one for
-// the party registry, ONE for a turn composing the person it acts for), and
-// the row a presented machine token is checked against.
+// IdentityReader is the identity directory's read side as a node asks it that
+// holds no data, or whose own identity copy is out of service: whose record a
+// login names, who holds the seats (every one for the party registry, ONE for a
+// turn composing the person it acts for), and the rows a presented machine
+// token or a session is checked against.
 //
 // FACTS, NOT VERDICTS, as [iamdomain.Reader] answers them. What a stalled
 // applier or a retained record means, the chart a binding resolves against,
@@ -254,6 +258,10 @@ type IdentityReader interface {
 	SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error)
 	Requester(ctx context.Context, seat string) (iamdomain.Requester, bool, error)
 	MachineToken(ctx context.Context, id string) (credential.TokenRow, error)
+	Resolve(ctx context.Context, lineage, person string) (session.Identity, error)
+	SessionStanding(ctx context.Context, lineage string, end uint64) (iamdomain.HeldSession, error)
+	SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error)
+	Through() iamdomain.Through
 }
 
 // ChatReader is the engine's own chat's read side.
@@ -358,7 +366,7 @@ type ChatWriter interface {
 // the viewer, and asks the index's readiness ([search.ChatIndexer.Ready]), on
 // the same node.
 type ChatSearcher interface {
-	SearchMessages(ctx context.Context, q search.ChatQuery) ([]search.ChatHit, error)
+	SearchMessages(ctx context.Context, q search.ChatQuery) (search.ChatFound, error)
 	Ready(ctx context.Context) (bool, error)
 }
 
@@ -395,6 +403,14 @@ type Backend struct {
 	// nil only until the core runtime is up, answered like any half it does
 	// not run.
 	Identity IdentityReader
+
+	// Ends is the identity log's two ending writes ([IdentityEnder]), nil until
+	// the core runtime is up and where the node publishes nothing.
+	Ends IdentityEnder
+
+	// Opens is the identity log's two writes a sign-in makes ([IdentityOpener]),
+	// nil where Ends is.
+	Opens IdentityOpener
 
 	// Artifacts is the artifacts estate, run from boot by every data node
 	// ([ArtifactsHalf]): each side nil until the core runtime is up, and the
@@ -501,8 +517,9 @@ type ServerSeams struct {
 var errNoHalf = errors.New("estate: this node runs no native backend for this operation")
 
 // declined is a half that RAN NOTHING for a reason of its own: a code committer
-// that refused before appending ([ranNothing]), or a node holding no key to MAC
-// a machine token's answer under ([opIdentityMachineToken]). The router and
+// that refused before appending ([ranNothing]), a node holding no key to MAC a
+// machine token's answer under ([opIdentityMachineToken]), or one whose identity
+// rows are older than the asker's own ([callerDirectory]). The router and
 // the server read it as errNoHalf, so every class moves on from it alike, and
 // the walk's account keeps its wording ([ranNothingDetail]).
 type declined struct{ cause error }

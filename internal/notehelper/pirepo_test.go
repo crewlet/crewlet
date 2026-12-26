@@ -207,11 +207,11 @@ func TestAPiFiringInASmallRoomNamesItsFiles(t *testing.T) {
 }
 
 // A PI FIRING IN A SMALL ROOM KEEPS WHAT IT LEFT OUT: where the room holds
-// neither the file nor the clone's whole skills' listing beside the line
-// naming the file, that line comes whole, and the listing is cut with a line
-// naming the room it passed, the answer within the room.
+// neither the file nor the clone's skills' listing beside the line naming the
+// file, that line comes whole and alone, and the skills wait for a firing with
+// room, which lists them whole.
 //
-// Mutation: take the skills first, or name the 64 KiB bound, and this goes red.
+// Mutation: list the skills cut, or never again, and this goes red.
 func TestAPiFiringInASmallRoomKeepsWhatItLeftOut(t *testing.T) {
 	t.Parallel()
 	const room = 6_000
@@ -226,10 +226,11 @@ func TestAPiFiringInASmallRoomKeepsWhatItLeftOut(t *testing.T) {
 	r.add(t, files)
 	out, _ := r.piFireWithin(t, room)
 	left := skippedListing([]string{piLeftOut(filepath.Join(work, "late", "AGENTS.md"))})
-	cut := fmt.Sprintf("\n(The rest of this listing passes the %d bytes this answer had room for and is not shown.)", room)
-	skills, ok := strings.CutSuffix(out, "\n\n"+left)
-	if !ok || !strings.HasPrefix(skills, "# Skills of ") || !strings.HasSuffix(skills, cut) || len(out) > room {
-		t.Errorf("a room of %d printed %d bytes:\n%s\nwant the skills cut with %q, then\n%s", room, len(out), out, cut, left)
+	if out != left {
+		t.Errorf("a room of %d printed %d bytes:\n%s\nwant\n%s", room, len(out), out, left)
+	}
+	if out, _ = r.piFire(t); !strings.HasPrefix(out, "# Skills of ") || strings.Count(out, "\n- late:s") != 30 {
+		t.Errorf("the next firing, with room, printed\n%s\nwant the 30 skills", out)
 	}
 }
 

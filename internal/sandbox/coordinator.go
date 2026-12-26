@@ -43,7 +43,7 @@ var ErrResumeUnavailable = errors.New("sandbox: this node cannot resume the run"
 // kind this build does not read, a seat or company not this node's. An error
 // wrapping it matches both. It is the node's failure on the seat's control
 // topic, neither the run's nor the message's, and counts toward the resume
-// give-up only once no live node may resume the run
+// give-up only once no other node may resume the run
 // ([CoordinatorOptions.ResumableElsewhere]). See the package doc, "Resume
 // routing".
 var ErrResumeElsewhere = fmt.Errorf("%w; another node or build may", ErrResumeUnavailable)
@@ -387,9 +387,9 @@ type CoordinatorOptions struct {
 	// nodesFailure); nil counts every failure as the run's.
 	NodesFailure func(context.Context, error) bool
 
-	// ResumableElsewhere reports whether a live node other than this one may
-	// resume run: one whose build reads the run's parked-state version, or, for
-	// a reply kind this build does not read, one on another build. A failure on
+	// ResumableElsewhere reports whether a node other than this one may resume
+	// run: one whose build reads the run's parked-state version, or, for a reply
+	// kind this build does not read, one on another build. A failure on
 	// [ErrResumeElsewhere] is not counted toward the give-up while one may, nor
 	// while the answer cannot be read; once none may, it is, so a rollback cannot
 	// hold the seat for ever ([Coordinator.runsOwnFailure]). Read above this
@@ -731,8 +731,8 @@ type CoordinatorOptions struct {
 	// paused one, so a token can have expired and a job continued after an answer
 	// ("go ahead and push") would act on it first. A fresh box needs none.
 	// WHAT IT WRITES IS SEALED WITH THE JOB: the job's set does not exist yet, so
-	// the launch's recorder keeps each token for it ([Coordinator.sealHanded]); a
-	// launch failing before reclaims the box. A failing refresh is logged by the
+	// the launch's recorder keeps each token for it ([Coordinator.sealHanded]),
+	// on record for the box first ([launchHanded]). A failing refresh is logged by the
 	// implementation, the job starting with what the box holds. Nil refreshes none.
 	Refresh RefreshFunc
 
@@ -978,6 +978,12 @@ type Coordinator struct {
 	// ([Coordinator.collectionSlot]).
 	collections        chan struct{}
 	collectionsWaiting atomic.Int32
+	// jobReads holds each job's box to one read at a time ([Coordinator.readAlone]).
+	jobReads jobReads
+	// leaving is closed, by leaveReads, once this node waits for no peer's read
+	// ([Coordinator.LeavePeerReads]).
+	leaving    chan struct{}
+	leaveReads func()
 
 	// saves is this node's part in saving its runs' sessions as they work
 	// (save.go).
@@ -1110,6 +1116,9 @@ type Coordinator struct {
 	// id, retried on this node's timer until one lands or this node settles the
 	// run ([refirePublish]). Under mu.
 	republish map[string]*refirePublish
+	// parks is each turn's park the store has not answered, by turn id, made
+	// again until it does (parkowed.go). Under mu.
+	parks map[string]*owedPark
 	// refused are the completions the node's gate refused on a condition, by turn
 	// id, kept so the condition clearing re-fires each at once
 	// ([Coordinator.Readmit]), not a poll later. Under mu.
@@ -1371,6 +1380,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		writing:      map[string]*runWrites{},
 		unsettled:    map[string]hostUnsettled{},
 		republish:    map[string]*refirePublish{},
+		parks:        map[string]*owedPark{},
 		refused:      map[string]refusedCompletion{},
 		refiring:     map[string]int{},
 		liftedDuring: map[string]rowHold{},
@@ -1411,6 +1421,8 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	c.lastCalls, c.endLastCalls = context.WithCancelCause(context.Background())
 	c.life, c.end = context.WithCancel(context.WithValue(context.Background(), stopBoundKey{}, c.lastCalls))
 	c.keepLife, c.endKeeps = context.WithCancel(context.Background())
+	c.leaving = make(chan struct{})
+	c.leaveReads = sync.OnceFunc(func() { close(c.leaving) })
 	// THE TAKER LEASE LAST, once nothing can refuse the coordinator; held until
 	// [Coordinator.Stop] has seen the last keep end.
 	if opts.Takers != nil {
@@ -1424,6 +1436,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	// life (keptbox.go).
 	c.kept.heads, c.kept.meter = opts.Heads, opts.KeptMeter
 	c.kept.keys, c.kept.keeping, c.kept.kick = map[string]launchKey{}, map[string]bool{}, make(chan struct{}, 1)
+	c.kept.returning = map[string]string{}
 	c.kept.parked = map[restingBox]int64{}
 	c.kept.archives, c.kept.sealing, c.kept.sealWake = opts.BoxArchives, map[string]*sealJob{}, make(chan struct{}, 1)
 	c.kept.seals = make(chan struct{}, SealsAtOnce)
@@ -1472,12 +1485,14 @@ func (c *Coordinator) Stop() {
 	for turnID := range c.republish {
 		c.dropRepublishLocked(turnID)
 	}
+	c.dropParksLocked("")
 	// Kept completions' re-fires too: nothing waits for them
 	// ([Coordinator.keepLocked]) and the next holder owes the announcement.
 	for turnID := range c.refused {
 		c.dropKeptLocked(turnID)
 	}
 	c.mu.Unlock()
+	c.leaveReads()
 	c.end()
 	grace := time.AfterFunc(discardGrace, func() { c.endLastCalls(errStopGrace) })
 	// THE LOOPS FIRST: one may still start work.
@@ -1540,6 +1555,15 @@ func (c *Coordinator) SetManager(m *Manager) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.manager = m.carrying(c.manager)
+}
+
+// Retire has the manager reach boxes an earlier process left in cells it does not
+// reach, through their backends ([LeftCells]), as it reaches those of a cell a reload
+// dropped. A cell reached by now keeps the backend it has.
+func (c *Coordinator) Retire(cells map[Placement]Provider) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.manager = c.manager.retiring(cells)
 }
 
 // Manager is the coordinator's current manager, for a caller that needs to
@@ -2418,13 +2442,13 @@ type runOutcome struct {
 // resume reads it again; the pause reaper bounds it ([PendingRun.HeldSince]).
 // end is why the engine ended the job, if it did ([engineEndOf]): its turn's
 // wall-clock cap ([PendingRun.Deadline]) or the node that launched it
-// ([LaunchRecord.beingEnded]). The read ends the job first, its bridge session
+// ([PendingRun.beingEnded]). The read ends the job first, its bridge session
 // closed before ([CoordinatorOptions.Ended]), and the result says what cut it
 // off. DECIDED ONCE, here, and carried: the collection acts on this end, never
 // one judged again. The claim is marked the moment the box answered
 // ([PendingRun.BoxAnswered]). See the package doc, "Collecting a box".
 func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, Result, engineEnd, error) {
-	if c.ended != nil && (run.PastDeadline(c.fleet()) || run.Launch.beingEnded()) {
+	if c.ended != nil && (run.PastDeadline(c.fleet()) || run.beingEnded()) {
 		c.ended(run.TurnID)
 	}
 	// THE BOX IS READ WHERE IT IS ([Coordinator.boxResult]); the rest is this
@@ -2436,7 +2460,7 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	}
 	result, ended, err := Result{}, false, ErrBoxGone
 	if run.HasBox() {
-		result, ended, err = c.boxResult(ctx, run, read)
+		result, ended, err = c.boxResult(ctx, run, read, true)
 	}
 	if errors.Is(err, ErrBoxGone) {
 		// READ BEFORE, and reclaimed for a relaunch that got no box
@@ -2608,6 +2632,10 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		// ([PendingRun.collectsWhole]): ASKED to end, never killed outright, so
 		// its script packs the session and memory the passes wrote.
 		over = c.endJob(ctx, run, box, runner, nil)
+	case run.Lost != nil:
+		// LOST, and at work yet where its node's stop cut it and the node went
+		// before it had ended it ([Coordinator.EndHosted]).
+		over = c.endJob(ctx, run, box, runner, nil)
 	case capped:
 		state, pollErr := runner.Poll(ctx, box, run.Handle())
 		if pollErr == nil && !state.Over() {
@@ -2659,16 +2687,16 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	}
 	// THE JOB'S OWN RECORD THAT A REQUEST ENDED IT ([Result.JobEnd]) is the same
 	// sight where the job's record did not take this read's: only a cap and the
-	// launching node's poll ask a collected job to end (stops and losses are
-	// endings no completion collects), so the script that heard it was still
-	// working, and with no cap the poll asked ([Result.AskedPastHarness]). It
-	// covers a request whose answer was lost and a repeat after a record that did
-	// not land; otherwise the run would be parked on a question asked on its way
-	// out ([Coordinator.collectClaimed]).
+	// launching node's poll ask a collected job to end (a stop is an ending no
+	// completion collects, and a lost job's row says who did), so the script that
+	// heard it was still working, and with no cap the poll asked
+	// ([Result.AskedPastHarness]). It covers a request whose answer was lost and a
+	// repeat after a record that did not land; otherwise the run would be parked on
+	// a question asked on its way out ([Coordinator.collectClaimed]).
 	// NEVER OF A JOB IN ITS PASSES ([PendingRun.JobPasses]): this very read asks
 	// it to end, and it had answered before, so the request cut nothing of the
 	// run's off. An end recorded before its passes stands (recorded, above).
-	if read == BoxReadCollect && result.JobEnd != "" && run.JobPasses() == nil {
+	if read == BoxReadCollect && result.JobEnd != "" && run.JobPasses() == nil && run.Lost == nil {
 		ended, result.AskedPastHarness = true, !capped
 	}
 	if run.Launch.finishedItself(result, working) {
@@ -2677,7 +2705,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// WHETHER THE DEADLINE ENDED IT, judged here once on the clock reading the
 	// cap was judged on ([Result.EndedAtDeadline]).
 	result.EndedAtDeadline = ended && read == BoxReadCollect && (run.Launch.EndedAtDeadline || past)
-	result = result.gapJudged(ended || working)
+	// A JOB ITS NODE'S STOP CUT was ended by the engine too, whoever reads it.
+	cut := run.Lost != nil && run.Lost.Cause == LossNodeStopped
+	result = result.gapJudged(ended || working || cut)
 	// WHAT THE RUN SAYS IT SPENT IS NEVER A REFUND — see [Result.usageFloored].
 	var floored bool
 	if result, floored = result.usageFloored(); floored {
@@ -3184,8 +3214,10 @@ func launchDays(day string, result Result) []types.SpendDay {
 // ([types.ExecutorCollected]). ONCE, like the charge: it rides the release
 // ([LaunchRecord.Published]), a refused publish is NOT recorded so a retry re-offers
 // it, and the one remaining duplicate (reported failed, landed) errs like the
-// charge. Telemetry never fails the tail: a failure is logged.
+// charge. Telemetry never fails the tail: a failure is logged. What the read found
+// spent goes on the record with it ([LaunchRecord.Spent]).
 func (c *Coordinator) publishCollected(ctx context.Context, run PendingRun, result Result) LaunchRecord {
+	run.Launch.Spent = new(spendOf(result))
 	return c.publishLaunch(ctx, run, result, true)
 }
 
@@ -4171,13 +4203,15 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 	ctx := adm.ctx
 	// WHAT THIS ATTEMPT SAYS OF A WAIT FOR THE OPERATOR: a failure only an
 	// operator clears counts the run in [Coordinator.ResumesBlocked] once its
-	// hand-back lands; every other outcome takes it out as the attempt returns.
+	// hand-back lands; every other outcome takes it out, before the claim goes back
+	// or, where it doesn't, as the attempt returns ([Coordinator.unblock]).
 	blockedOn := ""
-	defer func() {
+	unblock := sync.OnceFunc(func() {
 		if blockedOn == "" {
-			c.unblock(run.TurnID)
+			c.unblock(run)
 		}
-	}()
+	})
+	defer unblock()
 	if len(run.ExecuteState) == 0 {
 		// No parked turn to resume, so the run cannot be judged. Unreachable
 		// through any live path ([StatusLaunching] until the parked state is
@@ -4382,26 +4416,8 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 		// uncharged.
 		var held *HeldError
 		if errors.As(err, &held) && !resumedFromWait(run) {
-			// The claim's count moves with the hand-back once its release lands
-			// ([Coordinator.unclaimOwing]). seen is what was signalled before
-			// admission, not at return: a signal after the refusal found no hold to
-			// lift and would leave the job waiting for the hold's instant. See the
-			// package doc, "Holding a refused resume".
-			hold, unclaimErr := c.unclaimHeld(ctx, run, held.Refusal)
-			if unclaimErr != nil {
-				//nolint:nilerr // The run was ended in its place, as on
-				// the retry's path below: nothing is left to come back to.
-				return AnswerNotMine, nil
-			}
-			// THE COMPLETION IS SPENT: the hold is on the row and the poll announces
-			// again when it lifts; where no poll can (the clock on its box's host
-			// running) the caller hands the delivery back (renew.go). AND KEPT HERE,
-			// unheld, for a re-fire at the hold's instant and the lifting signal,
-			// since the poll reads through the host's store, whose silence is
-			// unbounded. The release numbered its hold next after the claimed row's
-			// ([CoordStore.ReleaseClaim]).
-			c.keepHeldOnRow(run, trigger, hold, run.Holds+1, seen, false)
-			return AnswerConsumed, nil
+			unblock()
+			return c.holdResume(ctx, run, trigger, held.Refusal, failure{}, seen)
 		}
 		// Un-claim so a retry can win the flip again, else the redelivered
 		// completion is refused and the conversation lost in resumed. A resume
@@ -4429,6 +4445,7 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 			blockedOn = c.blockedBy(run, err)
 			failed.blocked = blockedOn
 		}
+		unblock()
 		// A FAILURE IS COUNTED AND BOUNDED; a wait is not, nor a node's own
 		// failure or one another node can get past ([Coordinator.resumeGivenUp]).
 		// A completion's only, for the deadline's reason.
@@ -4438,6 +4455,11 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 				return AnswerConsumed, nil
 			}
 			failed.resumeFailed, failed.clock = now, c.incarnation
+		}
+		// AND EVERY FAILURE WAITS, whoever's it is, before the next attempt, on one
+		// schedule for every copy of the completion ([Coordinator.backOffResume]).
+		if !refused && c.backsOff(ctx, run) {
+			return c.backOffResume(ctx, run, trigger, err, failed, seen)
 		}
 		// AND THE WINDOW AN ANSWER'S RELAUNCH WAS REFUSED BELOW ITS FLOOR IN, onto
 		// the job's record ([Release.RelaunchRefusedIn]): the answer's wait is its
@@ -4550,8 +4572,8 @@ func (c *Coordinator) markResumeBegun(ctx context.Context, run PendingRun, carry
 	}
 	ctx, cancel := c.rowContext(ctx, resumeCarryRecordBudget)
 	defer cancel()
-	if _, err := c.pending.MarkResumeBegun(ctx, run.TurnID, run.LaunchID, fenceOf(run), carry,
-		run.RoundSteps); err != nil {
+	if _, err := c.pending.MarkResumeBegun(ctx, run.TurnID, run.LaunchID, fenceOf(run), ResumeBegun{Carry: carry,
+		Steps: run.RoundSteps, Charge: run.Charge, Published: run.Launch.Published, Spent: run.Launch.Spent}); err != nil {
 		log.WarnContext(ctx, "sandbox_resume_carry_unrecorded", "turn_id", run.TurnID,
 			"carry", string(carry), "error", err.Error(),
 			"detail", "what the resumed turn does with its job's round was not recorded on the run; while "+
@@ -4752,14 +4774,16 @@ func (c *Coordinator) unclaim(ctx context.Context, run PendingRun, detail string
 	return c.unclaimAt(ctx, run, detail, failure{}, nil, BudgetWindow{})
 }
 
-// unclaimHeld hands back a claim whose resume the seat's conditions refused,
-// holding its resume until the refusal lifts ([Release.Hold]) and counting the
-// window its relaunch was refused in ([Release.RelaunchRefusedIn]). A refusal
+// unclaimHeld hands back a claim whose resume waits, the seat's conditions
+// having refused it or its last attempt failed, holding it until the refusal
+// lifts ([Release.Hold]) and counting failed and the window its relaunch was
+// refused in ([Release.RelaunchRefusedIn]). A refusal
 // only an event lifts is held until [answerWaitBackstop], or a turn's deadline if
 // no later ([PendingRun.Deadline]), since nothing reaches a held row to end it.
 // Returns the hold the completion is kept for ([Coordinator.keepHeldOnRow]). See
 // the package doc, "Holding a refused resume".
-func (c *Coordinator) unclaimHeld(ctx context.Context, run PendingRun, refusal Refusal) (Refusal, error) {
+func (c *Coordinator) unclaimHeld(ctx context.Context, run PendingRun, refusal Refusal, failed failure,
+) (Refusal, error) {
 	if refusal.Until.IsZero() {
 		refusal.Until = windowClock(c.fleet()).DeadlineIn(answerWaitBackstop)
 	}
@@ -4772,8 +4796,8 @@ func (c *Coordinator) unclaimHeld(ctx context.Context, run PendingRun, refusal R
 		"turn_id", run.TurnID, "agent", run.AgentHandle, "condition", string(refusal.Condition),
 		"reason", refusal.Reason, "until", refusal.Until.Shown().UTC().Format(time.RFC3339),
 		"detail", "the job stays collected in its paused box and its seat held behind it; "+
-			"its completion is announced again when the refusal lifts")
-	return refusal, c.unclaimAt(ctx, run, resumeUnrevertedDetail, failure{}, &refusal, refusal.Window)
+			"its completion is announced again when the hold lifts")
+	return refusal, c.unclaimAt(ctx, run, resumeUnrevertedDetail, failed, &refusal, refusal.Window)
 }
 
 // unclaimAt is [Coordinator.unclaim] for a claim whose collection or following
@@ -4973,25 +4997,38 @@ func (c *Coordinator) reportStopped(ctx context.Context, run PendingRun) {
 	c.stopped(ctx, run.AgentHandle, run.TurnID)
 }
 
-// FailRun settles a run the turn that launched it cannot suspend into. The engine
-// calls it when the conversation a resume would re-enter never reached the record
-// (none recorded, not serializable, write failed): the job already executes in its
-// box, and marking the record alone would leave it running for nobody, since an
-// inactive record is read by no recovery pass. So it is settled like any lost turn while
-// this node owns the seat. ONLY A RUN STILL LAUNCHING is settled, the one state the
-// failed suspension proves nothing else will act on: a gone record was ended by
-// somebody else, a running run carries a conversation after all (a write reported
-// failed can have landed) and the poll resumes it, any other state belongs to a
-// party that moved it on. An unreadable record is returned (the box is unknown).
-func (c *Coordinator) FailRun(ctx context.Context, turnID, reason, detail string) error {
+// FailRun settles a run the turn that launched it cannot suspend into: its job runs
+// in a box, and no recovery pass or poll reads a run left launching. ONLY THE FRAME'S
+// OWN JOB, STILL LAUNCHING, on the row as read and as the ending is decided: a park
+// reported failed can have landed, which the poll resumes, a row gone was ended by
+// somebody else, and one the turn launched again is that launch's. launch is that
+// job, empty where the turn recorded no conversation and so names none: then it is
+// whichever job the row launches, since nothing else says that it is over. A RECORD
+// THE STORE DID NOT READ OUT is ended all the same, on that license, kept until the
+// store answers ([Coordinator.oweEnding]): nothing else on this node looks at one.
+// Where the seat is no longer this node's, [ErrSeatNotHeld].
+func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch, reason, detail string) error {
+	e := ending{whileIn: []string{StatusLaunching}, launch: cmp.Or(launch, EveryLaunch), reclaim: true,
+		note: &failureNote{reason: reason, detail: detail}, counted: true}
 	run, found, err := c.pending.Get(ctx, turnID)
 	if err != nil {
-		return fmt.Errorf("sandbox: reading run %s to settle it: %w", turnID, err)
-	}
-	if !found || run.Status != StatusLaunching {
+		fence, held := c.leaseOf(handle)
+		if !held {
+			return notHeld(ctx, handle, turnID, "ending a run that never parked")
+		}
+		log.WarnContext(ctx, "sandbox_finish_kept", "turn_id", turnID, "error", err.Error(),
+			"detail", "the run's record could not be read to end it; this node ends it once the store answers")
+		e.fence = fence
+		c.oweEndingAfter(ctx, PendingRun{TurnID: turnID, AgentHandle: handle}, e, answerRetrySeed)
 		return nil
 	}
-	c.settleFailed(ctx, run, reason, detail)
+	if !found || run.Status != StatusLaunching || (launch != "" && run.LaunchID != launch) {
+		return nil
+	}
+	e.fence, e.launch = fenceOf(run), run.LaunchID
+	if _, ours := c.finishLicensed(ctx, run, e); !ours {
+		c.syncSeat(ctx, run.AgentHandle)
+	}
 	return nil
 }
 
@@ -5487,8 +5524,9 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 			// continue in it (keptbox.go). One whose kill failed keeps its own
 			// record, and its host's sweep tries again once the row is gone.
 			killCtx, cancel := detached(ctx)
+			c.recordStarted(killCtx, run)
 			kept := c.keepBox(killCtx, run)
-			if !kept {
+			if !kept && !c.returnsUnstarted(killCtx, run) {
 				_ = c.reclaimBox(ctx, killCtx, run)
 			}
 			cancel()
@@ -5797,6 +5835,12 @@ func handBackIDs(owed []HandedBack) []string {
 // sweep reclaims a box no run names. LICENSED FOR EVERY LIVE STATUS AND JOB; the FENCE guards kill and
 // delete, and an untaken reply still goes back first ([ErrAnswerOwed]).
 func (c *Coordinator) finish(ctx context.Context, run PendingRun, e ending) (*RecordedEnding, bool) {
+	e.whileIn, e.launch, e.reclaim = Active, EveryLaunch, true
+	return c.finishLicensed(ctx, run, e)
+}
+
+// finishLicensed is [Coordinator.finish] on the license e carries.
+func (c *Coordinator) finishLicensed(ctx context.Context, run PendingRun, e ending) (*RecordedEnding, bool) {
 	if outranked(run, e.fence) {
 		// A newer lease owns the run, as the snapshot says; the store would refuse
 		// the decision too.
@@ -5804,7 +5848,6 @@ func (c *Coordinator) finish(ctx context.Context, run PendingRun, e ending) (*Re
 			"owner_epoch", run.OwnerEpoch, "epoch", e.fence.Epoch)
 		return nil, false
 	}
-	e.whileIn, e.launch, e.reclaim = Active, EveryLaunch, true
 	endCtx, done := detachedEnding(ctx)
 	defer done()
 	decided, err := c.endRecord(endCtx, run, e)
@@ -5964,8 +6007,8 @@ var errStopGrace = errors.New("sandbox: the node stopped, and the write was held
 
 // reclaimBox kills a run's box under killCtx and closes the run's credentials,
 // logging under ctx. The error is a failed kill, the one outcome a retry can
-// change; a run with no box, or a box whose placement is no longer configured,
-// reports nil (nothing later could reach it).
+// change; a run with no box, or a box whose placement or container runtime this
+// node no longer has, reports nil (nothing later could reach it).
 func (c *Coordinator) reclaimBox(ctx, killCtx context.Context, run PendingRun) error {
 	// BEFORE THE BOX CHECK: a launch that failed at create still opened a bridge
 	// session nothing else closes.
@@ -5995,7 +6038,14 @@ func (c *Coordinator) reclaimBox(ctx, killCtx context.Context, run PendingRun) e
 			"turn_id", run.TurnID, "placement", run.Placement, "error", err.Error())
 		return nil
 	}
-	if err := provider.Kill(killCtx, run.SandboxID); err != nil {
+	err = EndBox(killCtx, provider, run.SandboxID)
+	switch {
+	case errors.Is(err, errRuntimeElsewhere):
+		// AS FOR A CELL NO LONGER CONFIGURED: no retry here reaches it, and it is
+		// said until somebody does ([LeftBoxes]).
+		log.WarnContext(ctx, "sandbox_teardown_out_of_reach",
+			"turn_id", run.TurnID, "sandbox_id", run.SandboxID, "error", err.Error())
+	case err != nil:
 		log.WarnContext(ctx, "sandbox_teardown_failed",
 			"turn_id", run.TurnID, "sandbox_id", run.SandboxID, "error", err.Error())
 		return fmt.Errorf("sandbox: reclaiming box %s of run %s: %w", run.SandboxID, run.TurnID, err)
@@ -6458,6 +6508,9 @@ func (c *Coordinator) reapTail(ctx context.Context, run PendingRun, owner string
 	}
 	detail := "the node that owned this seat stopped mid-run, so its turn cannot be continued by the " +
 		"seat's new owner"
+	if run.Status == StatusLaunching && run.Launch.TookAnswer {
+		detail += relaunchLostHeardDetail
+	}
 	if moved, did, handled := c.reviveWaitOver(ctx, run, fence); handled {
 		return moved, did
 	}
@@ -6486,6 +6539,11 @@ func (c *Coordinator) reapTail(ctx context.Context, run PendingRun, owner string
 				"lost_claims", run.Answer.LostClaims)
 			detail = "the node holding this seat stopped while resuming the run with a person's " +
 				"answer, and " + why + ", so the run is not resumed again"
+		}
+	}
+	if run.relaunching() && run.claimedRound() {
+		if moved, did, handled := c.reviveRound(ctx, run, fence); handled {
+			return moved, did
 		}
 	}
 	unheard := run.answerUnheard()
@@ -6590,6 +6648,37 @@ func (c *Coordinator) reviveAnswer(ctx context.Context, run PendingRun, fence Fe
 		"detail", "the node holding this seat stopped before the resumed turn took the person's "+
 			"answer; the answer is given back to the run, and this node resumes it")
 	return &written, nil, nil
+}
+
+// reviveRound gives back the finished round of a dead claim whose turn had reserved
+// the run's next job and not opened it: that job never ran, and the row holds all
+// the claim took. The run reads running again with its job collected, so its box's
+// host, or this node where the row names no box, announces the job once more
+// ([Waiter]). COUNTED AS A FAILED RESUME ([LaunchRecord.ResumeFailures]) and bounded
+// as one ([Coordinator.resumeGiveUpDue]), so a relaunch that kills its node ends the
+// run. handled is false where the reap goes on and ends it.
+func (c *Coordinator) reviveRound(ctx context.Context, run PendingRun, fence Fence,
+) (moved *PendingRun, did reaped, handled bool) {
+	now := c.now()
+	if c.resumeGiveUpDue(run, now) {
+		log.WarnContext(ctx, "sandbox_round_not_revived", "turn_id", run.TurnID, "agent", run.AgentHandle,
+			"resume_failures", run.Launch.ResumeFailures+1)
+		return nil, reapLeft, false
+	}
+	won, err := c.pending.ReleaseClaim(ctx, run.TurnID, Release{Launch: run.LaunchID, To: StatusRunning,
+		Charge: run.Charge, Published: run.Launch.Published, Collected: true, CollectedAt: now.UTC(),
+		ResumeFailedAt: now, Clock: c.incarnation, Node: c.node, Fence: fence})
+	if err != nil {
+		c.oweRevival(ctx, run, fence, err)
+		return nil, reapOwed, true
+	}
+	if won {
+		log.InfoContext(ctx, "sandbox_round_revived", "turn_id", run.TurnID, "agent", run.AgentHandle,
+			"launch_id", run.LaunchID, "detail", "the node holding this seat stopped before the run's next job "+
+				"started; the finished job is collected again")
+	}
+	moved, did = c.rereadClaim(ctx, run, fence)
+	return moved, did, true
 }
 
 // rereadClaim is a dead claim's row read again after its revival was refused (it
@@ -6786,6 +6875,8 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	// the successor's recovery.
 	c.releaseOwed(handle)
 	c.mu.Lock()
+	// AND ANY PARK STILL OWED, whose run the successor finds launching.
+	c.dropParksLocked(handle)
 	delete(c.runs, handle)
 	// AND THE WRITES OUT ON THE SEAT'S RUNS, same step: a later answer moves
 	// nothing and a recovery here counts each run afresh (countwrite.go).

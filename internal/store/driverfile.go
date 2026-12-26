@@ -45,7 +45,7 @@ type heapDriver struct {
 }
 
 // registeredDriver is the ONE way this package reaches the driver; no other
-// does ([TestTheDriverIsReachedOneWay]).
+// does (internal/storegate's TestTheDriverIsReachedOneWay).
 func registeredDriver(features ...string) (driver.Driver, error) {
 	// Lazy: it validates the driver's name and nothing else, and database/sql
 	// has no other accessor for a registered driver.
@@ -57,12 +57,25 @@ func registeredDriver(features ...string) (driver.Driver, error) {
 	return heapDriver{inner: probe.Driver(), features: features}, nil
 }
 
+// memoryOpens is how often a database in memory is asked for before its error is
+// the caller's: as often as database/sql asks for a connection that was on
+// another file. A short name was misread some 7 times in 90,000 opens, so three
+// failures in a row are something else.
+const memoryOpens = 3
+
 func (d heapDriver) Open(path string) (driver.Conn, error) {
 	dsn, err := d.dsn(path)
 	if err != nil {
 		return nil, err
 	}
-	return d.inner.Open(dsn)
+	conn, err := d.inner.Open(dsn)
+	// A database in memory keeps one short string ([heapDriver.dsn]). Misread, it
+	// fails the open before anything exists, so the open is asked for again. A
+	// file's error is its own.
+	for n := 1; err != nil && inMemory(path) && n < memoryOpens; n++ {
+		conn, err = d.inner.Open(dsn)
+	}
+	return conn, err
 }
 
 // dsn is what the driver is handed to open path: every string in it longer than
@@ -77,7 +90,8 @@ func (d heapDriver) dsn(path string) (string, error) {
 	if inMemory(path) {
 		// A longer name is as much in memory, but only for a connection that
 		// says so. `memory` itself cannot be made longer: misread, it names no
-		// backend and the open fails, so it never opens a file.
+		// backend and the open fails, so it never opens a file, and
+		// [heapDriver.Open] asks again.
 		path = memoryPath + strings.Repeat("-", driverStringMin)
 		options = append(options, "vfs=memory")
 	} else {

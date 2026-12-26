@@ -77,16 +77,10 @@ var _ tools.SeatCallable = (*answerExecutor)(nil)
 func (t *answerExecutor) Name() string { return AnswerExecutorTool }
 
 func (t *answerExecutor) Description() string {
-	return "Answer a seat's executor that stopped to ask a person a question, " +
-		"by naming its turn. Where the question offers options, name the one " +
-		"chosen in `choice`, with any words beside it in `answer`; an open " +
-		"question is answered in `answer`. The answer is recorded on the " +
-		"executor's row at once, and the executor carries on with it as the " +
-		"reply to the question it is waiting on now, on the node that holds its " +
-		"seat, as soon as that seat is free of any other turn's executor. Use " +
-		"this for any parked executor, including one started by a schedule, an " +
-		"assignment or a colleague, which has no conversation to reply in. Find " +
-		"parked executors and their questions on the executors board."
+	return "Answer the question an agent's run stopped to ask a person, as the executors board lists it: `choice` " +
+		"where it offers options, and `answer` for an open question or for words beside a choice. The run goes " +
+		"on with it once its seat is free of any other turn's. A run that a schedule, an assignment or a " +
+		"colleague started has no conversation to reply in, so its question is answered here."
 }
 
 func (t *answerExecutor) Parameters() map[string]any {
@@ -95,26 +89,21 @@ func (t *answerExecutor) Parameters() map[string]any {
 		"properties": map[string]any{
 			"turn_id": map[string]any{
 				"type":        "string",
-				"description": "The turn id of the parked executor — its `turn_id` on the executors board.",
+				"description": "The run's `turn_id` on the executors board.",
 			},
 			"launch_id": map[string]any{
 				"type": "string",
-				"description": "The question you are answering: the executor's `launch_id` on " +
-					"the executors board, read with the question. An executor that has moved " +
-					"on to another question since refuses the answer, so it never answers one " +
-					"you did not see.",
+				"description": "The run's `launch_id` there, read with the question: one that has since asked " +
+					"another refuses the answer.",
 			},
 			"choice": map[string]any{
-				"type": "string",
-				"description": "The id of the option chosen, where the executor's question " +
-					"offers options: one of its `decision.options` on the executors board.",
+				"type":        "string",
+				"description": "The id of one of its `decision.options`.",
 			},
 			"answer": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("Your answer to the executor's question, as "+
-					"its harness should read it: the whole answer to an open question, "+
-					"or what to add to a `choice`. At most %d KiB: put anything longer on "+
-					"a page the executor can read, and say where it is.", sandbox.MaxAnswerTextBytes>>10),
+				"description": fmt.Sprintf("At most %d KiB. Put anything longer on a page the agent can read, and "+
+					"say where.", sandbox.MaxAnswerTextBytes>>10),
 			},
 		},
 		"required": []any{"turn_id", "launch_id"},

@@ -20,8 +20,8 @@ import (
 // start file holds, running the container at 0; `unpause` runs it; `rm`
 // removes it; `run` makes it running and writes its argv, one word a line, to
 // its run file; `exec` runs its command on the host with the container's home
-// read as the box's, so the mount probe passes. Every verb is logged to its
-// calls file.
+// read as the box's, so the mount probe passes; a keep's inspection finds the
+// recorded image. Every verb is logged to its calls file.
 type stateRuntime struct{ keepingRuntime }
 
 func newStateRuntime(t *testing.T, home, state string) stateRuntime {
@@ -50,6 +50,7 @@ exec)
 	for last; do :; done
 	cmd=$(printf '%s' "$last" | sed "s#`+hostbox.ContainerHome+`#"`+shellword.Quote(home)+`"#g")
 	exec /bin/sh -c "$cmd";;
+container) case "$*" in *SizeRw*) echo 'sha256:kept 1024';; esac;;
 info) exit 1;;
 esac
 exit 0
@@ -96,9 +97,9 @@ func TestAKeptBoxIsTakenFromTheStateItIsIn(t *testing.T) {
 		{name: "paused", state: "paused", want: executorkeep.BoxInPlace, asked: []string{"ps", "unpause"}},
 		{name: "stopped", state: "exited", want: executorkeep.BoxInPlace, asked: []string{"ps", "start"}},
 		{name: "its container gone", state: "", want: executorkeep.BoxRecreated,
-			asked: []string{"ps", "info", "run", "exec"}},
+			asked: []string{"ps", "info", "run", "exec", "container"}},
 		{name: "its start refused", state: "exited", start: "1", want: executorkeep.BoxRecreated,
-			asked: []string{"ps", "start", "rm", "info", "run", "exec"}},
+			asked: []string{"ps", "start", "rm", "info", "run", "exec", "container"}},
 		{name: "its home gone", state: "exited", homeGone: true, gone: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -124,6 +125,7 @@ func TestAKeptBoxIsTakenFromTheStateItIsIn(t *testing.T) {
 			}
 			local := &Local{opts: LocalOptions{Placement: Container, Image: "configured:latest"}, root: root,
 				cli: containerCLI{path: runtime.path}}
+			madeBy(t, local, layout)
 			if c.homeGone {
 				if err := os.RemoveAll(layout.home()); err != nil {
 					t.Fatal(err)
@@ -163,12 +165,12 @@ func TestAKeptBoxIsTakenFromTheStateItIsIn(t *testing.T) {
 	}
 }
 
-// A KEPT BOX'S TAKE SWEEPS THE ENV FILES A KILLED EXEC LEFT: the engine that
-// kept the box may have died mid-exec, leaving one in its records holding the
-// run's secrets, which no exec of the taking engine holds.
+// A CONTAINER TAKEN AGAIN IS SCRUBBED RUNNING, THEN STOPPED for its take: every file of
+// its home with a value of the unfinished launch is gone and the rest stands. A box whose
+// home is gone is gone, the runtime never asked.
 //
-// Mutation: take the box without its sweep, and the file is still there.
-func TestAKeptBoxsTakeSweepsTheEnvFilesAKilledExecLeft(t *testing.T) {
+// Mutations, each red: scrub it without running it; leave the file; ask for a home gone.
+func TestAContainerTakenAgainIsScrubbedOfItsUnfinishedLaunch(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	probe := &Local{opts: LocalOptions{Placement: Container}, root: root}
@@ -176,23 +178,41 @@ func TestAKeptBoxsTakeSweepsTheEnvFilesAKilledExecLeft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{layout.home(), layout.records()} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	left := filepath.Join(layout.records(), envRecord+"-00000000000000ff")
-	if err := os.WriteFile(left, []byte("TOKEN=secret\n"), 0o600); err != nil {
+	if err = os.MkdirAll(layout.records(), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	runtime := newStateRuntime(t, layout.home(), "running")
+	if err = writeRecord(layout, setupRecord, []byte("a-setup-key")); err != nil {
+		t.Fatal(err)
+	}
+	left, work := filepath.Join(layout.home(), "conf", "server.json"), filepath.Join(layout.home(), "repo", "main.go")
+	writeFile(t, left, `{"key":"`+deadLaunchs+`"}`)
+	writeFile(t, work, "package main\n")
+	runtime := newStateRuntime(t, layout.home(), "exited")
 	local := &Local{opts: LocalOptions{Placement: Container, Image: "configured:latest"}, root: root,
 		cli: containerCLI{path: runtime.path}}
-	if _, _, err := local.TakeBox(t.Context(), KeptBox{Box: "box1"}, Spec{Placement: Container, TurnID: "t2"}); err != nil {
-		t.Fatalf("TakeBox: %v", err)
+	madeBy(t, local, layout)
+	removed, err := local.ScrubTaken(t.Context(), KeptBox{Box: "box1", ImageID: "sha256:kept"}, []string{deadLaunchs})
+	if err != nil || len(removed) != 1 || !strings.HasSuffix(removed[0], "conf/server.json") {
+		t.Fatalf("ScrubTaken = %q, %v; want the one path it removed", removed, err)
 	}
-	if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the take left the killed exec's env file (%v), want it swept", err)
+	calls := runtime.calls(t)
+	if start, stop := slices.Index(calls, "start"), slices.Index(calls, "stop"); start < 0 || stop < start {
+		t.Errorf("the scrub asked the runtime %v, want the container started, then stopped", calls)
+	}
+	if _, err = os.Lstat(left); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a file with the unfinished launch's value is still there (%v)", err)
+	}
+	if got := readOr(t, work); got != "package main\n" {
+		t.Errorf("the work reads %q, want it untouched", got)
+	}
+	if err = os.RemoveAll(layout.home()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = local.ScrubTaken(t.Context(), KeptBox{Box: "box1"}, []string{deadLaunchs}); !errors.Is(err, ErrBoxGone) {
+		t.Errorf("scrubbing a box whose home is gone = %v, want it gone", err)
+	}
+	if after := runtime.calls(t); len(after) != len(calls) {
+		t.Errorf("a box whose home is gone asked the runtime %v", after[len(calls):])
 	}
 }
 

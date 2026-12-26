@@ -14,7 +14,7 @@ import (
 // [engine.Engine.ChatThreads], which the turn-start prefetch reads a thread
 // through (one reader per surface, matched on the trigger's `transport`), holds
 // Chatlet's reader beside the vendors', or every Chatlet thread reply renders
-// the "could not be read from this node" hint. This reads a real thread back
+// the "could not be read" hint. This reads a real thread back
 // through the engine's own set, as the seat it woke.
 func TestATurnWokenInAChatletThreadIsHandedTheThread(t *testing.T) {
 	t.Parallel()

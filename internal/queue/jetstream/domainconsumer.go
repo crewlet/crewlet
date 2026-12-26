@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
@@ -1212,6 +1213,7 @@ type DomainGroup struct {
 	messages jetstream.MessagesContext
 	stream   string
 	name     string
+	answers  *answers
 
 	// closed ends the context watcher, and once makes a caller's Stop and a
 	// cancelled context's the same Stop. The iterator has no context:
@@ -1287,6 +1289,9 @@ func (l *DomainLog) Group(ctx context.Context, name string, from uint64) (*Domai
 		return nil, false, fmt.Errorf("jetstream: open the group %s on %s: %w",
 			safe, l.name, err)
 	}
+	if err = l.q.hearAnswers(); err != nil {
+		return nil, false, err
+	}
 	// A HEARTBEAT, so a consumer the broker stops serving without a word (its
 	// member restarted or lost it, or it was deleted while no pull stood)
 	// ends the read within two of them and its reader opens the group again.
@@ -1297,7 +1302,7 @@ func (l *DomainLog) Group(ctx context.Context, name string, from uint64) (*Domai
 	}
 	group := &DomainGroup{
 		cons: cons, messages: messages, stream: l.name, name: safe,
-		closed: make(chan struct{}),
+		answers: &l.q.answers, closed: make(chan struct{}),
 	}
 	// ctx becomes a Stop through a goroutine ([DomainGroup.closed] says
 	// why), one per group rather than per read: it exits with the group.
@@ -1355,11 +1360,16 @@ func (g *DomainGroup) Next(ctx context.Context) (*DomainDelivery, error) {
 		// can be derived, and an ack would drop the wake outright.
 		return nil, fmt.Errorf("jetstream: read %s's metadata: %w", g.name, err)
 	}
+	key, once := pullKey{g.stream, g.name}, deliveredFor(domainConsumerAckWait)
 	return &DomainDelivery{
 		Subject: msg.Subject(), Seq: meta.Sequence.Stream,
 		StoredAt: meta.Timestamp, Delivered: meta.NumDelivered, Payload: msg.Data(),
-		Ack: msg.Ack,
-		Nak: func(delay time.Duration) error { return msg.NakWithDelay(delay) },
+		Ack: func() error {
+			return once.first(func(until time.Time) error { return g.answers.settle(key, until, msg.Reply(), server.AckAck) })
+		},
+		Nak: func(delay time.Duration) error {
+			return once.first(func(until time.Time) error { return g.answers.handBack(key, until, msg.Reply(), nakAfter(delay)) })
+		},
 	}, nil
 }
 

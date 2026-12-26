@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // The applier is a PURE FUNCTION of the log, so every node's tables stay
@@ -19,9 +21,9 @@ import (
 //     is the record's or the broker's (the seat's byte budget rides the
 //     capture; a row's own instant is [statelog.ApplyOptions.StoredAt]).
 //  2. A RECORD THE ROWS NO LONGER ADMIT WRITES NOTHING, NEVER AN ERROR (a
-//     capture of an ended turn, a stale or over-budget one, a second end, a
-//     delete of a turn captured since its cutoff): its writer reads the rows
-//     back, and an error would stall every node's log on a merely late record.
+//     capture of an ended turn or a stale one, a second end, a delete of a turn
+//     captured since its cutoff): an error would stall every node's log on it. A
+//     MALFORMED ONE IS SAID ([applyContext.malformed]), and is no error either.
 //  3. EVERY WRITE IS GUARDED by the record's ordinals, the turn's tombstone or
 //     the record's position, so a redelivery writes nothing new.
 
@@ -91,6 +93,30 @@ type applyContext struct {
 	// brokerAt is the broker's own instant for this record, the ONLY
 	// instant a row records of its own.
 	brokerAt time.Time
+
+	// say is [statelog.ApplyOptions.SayMalformed], by [applyContext.malformed].
+	say func(operation, why string)
+}
+
+// malformed says that the record breaks a rule of its own, naming the seat, the
+// turn where it is about one, and what is wrong. The writer holds every record
+// to the same rules, so one on the log is a writer's defect. NEVER for a record
+// the rows no longer admit (rule 2 above), which every fleet has.
+func (c applyContext) malformed(handle, turn, why string) {
+	about := "seat " + strconv.Quote(textcut.Within(handle, namedMaxBytes))
+	if turn != "" {
+		about += ", turn " + strconv.Quote(textcut.Within(turn, namedMaxBytes))
+	}
+	c.say(string(c.record.Op), about+": "+why)
+}
+
+// namedMaxBytes bounds a seat or a turn as a malformed record's line names it.
+const namedMaxBytes = 64
+
+// refused is [applyContext.malformed] for a record that writes nothing at all.
+func (c applyContext) refused(handle, turn, why string) (int, error) {
+	c.malformed(handle, turn, why)
+	return 0, nil
 }
 
 // at is the broker instant as it is stored.
@@ -107,7 +133,7 @@ func (a *Applier) Apply(ctx context.Context, tx *sql.Tx, rec statelog.Record,
 	}
 	c := applyContext{
 		record: record, position: rec.Position, packed: rec.Position.Packed(),
-		brokerAt: opts.StoredAt,
+		brokerAt: opts.StoredAt, say: opts.SayMalformed,
 	}
 	payload, err := DecodeMutation(record)
 	if err != nil {
@@ -180,6 +206,18 @@ func applyGeneration(ctx context.Context, tx *sql.Tx, c applyContext, payload an
 func affected(res sql.Result) int {
 	n, _ := res.RowsAffected()
 	return int(n)
+}
+
+// unnamed is what is wrong with a record that names no seat or no turn, "" for
+// one naming both.
+func unnamed(handle, turn string) string {
+	switch {
+	case !present(handle):
+		return "it names no seat"
+	case !present(turn):
+		return "it names no turn"
+	}
+	return ""
 }
 
 // present reports an id a payload carries, false for an empty one: a record

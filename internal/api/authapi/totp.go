@@ -170,7 +170,7 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 				return nil, errFactorHeld
 			}
 			return append(without(held, iamdomain.MethodTOTP),
-				totpCredential(id, sealed, step)), nil
+				iamdomain.TOTPCredential(id, sealed, step)), nil
 		},
 		OpID:   opID,
 		Reason: reason,
@@ -213,8 +213,16 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 		OperatorID: iam.ActorFor(principal).OperatorID, Reason: reason,
 	})
 	log.InfoContext(r.Context(), "api_totp_enrolled", "person", person)
+	if restricted && stored.Outcome != statelog.OutcomeApplied {
+		// DURABLE AND NOT HERE YET: a replacement would be judged on rows that
+		// don't hold the factor. The restricted session is left as it is, for
+		// the sign-in that is next to end ([Service.openSignIn]).
+		httpjson.Write(w, http.StatusAccepted, totpEnrolled{Status: "enrolled",
+			Detail: "Sign in again with a code from your authenticator app."})
+		return
+	}
 	if restricted {
-		s.completeEnrolment(w, r, principal, replaced)
+		s.completeEnrolment(w, r, principal, replaced, id)
 		return
 	}
 	httpjson.Write(w, http.StatusOK, totpEnrolled{Status: "enrolled"})
@@ -255,6 +263,10 @@ type totpEnrolled struct {
 	// its cookie on this response replacing it. See
 	// [Service.completeEnrolment].
 	Session *loginResponse `json:"session,omitempty"`
+
+	// Detail is what to do next where an enrolment-only session was NOT
+	// replaced, on a 202: this node has not applied the factor yet.
+	Detail string `json:"detail,omitempty"`
 }
 
 // enrolmentSession is the session this request presented when it is one that
@@ -293,15 +305,15 @@ func (s *Service) enrolmentSession(w http.ResponseWriter, r *http.Request,
 //
 // The restriction records what its SIGN-IN proved (a password alone), so the
 // gesture ENDS the restricted session first, as a step-up does (same deadline,
-// one live session), and opens the one the factor earns; lifted in place, a
-// session would prove one thing and be trusted for another.
+// one live session), and opens the one its factor earns: lifted in place, it would
+// prove one thing and be trusted for another.
 //
 // It keeps the restricted session's PROOF: the checked code proves possession
 // of a seed handed over moments earlier, not who holds it, so the replacement
 // is proved when the password was, never now. Dated now, it would restart the
 // step-up window and hand a restricted cookie recovery codes and reveals.
 func (s *Service) completeEnrolment(w http.ResponseWriter, r *http.Request,
-	principal iam.Principal, replaced session.Validation) {
+	principal iam.Principal, replaced session.Validation, factor string) {
 
 	proved := replaced.Session.ProvedAt
 	method := types.SignInPassword
@@ -313,6 +325,7 @@ func (s *Service) completeEnrolment(w http.ResponseWriter, r *http.Request,
 		Login: principal.Login, Seat: principal.Seat,
 	}, signIn{
 		method: method, factor: types.FactorTOTP, issuer: replaced.Bearer.Issuer,
+		proof:         continues(replaced, factor),
 		issuerSession: replaced.Session.IssuerSession,
 		stepUp:        true, replaces: replaced.Bearer.Lineage.String(),
 		signedIn: replaced.Bearer.SignedInAt,
@@ -362,7 +375,7 @@ func (s *Service) RegenerateRecovery(w http.ResponseWriter, r *http.Request) {
 				return nil, errNoAuthenticator
 			}
 			return append(without(held, iamdomain.MethodRecovery),
-				recoveryCredential(id, verifiers)), nil
+				iamdomain.RecoveryCredential(id, verifiers)), nil
 		},
 		OpID:   opID,
 		Reason: reason,
@@ -494,30 +507,4 @@ func without(held []iamdomain.Credential, method iamdomain.CredentialMethod) []i
 		}
 	}
 	return out
-}
-
-// totpCredential builds the stored second factor around a seed ALREADY SEALED
-// ([iamdomain.Sealer.SealCredential] under this id): the one argument that
-// could carry the seed in the clear is named for what it must hold instead.
-func totpCredential(id, sealedSeed string, step int64) iamdomain.Credential {
-	raw, _ := json.Marshal(step)
-	return iamdomain.Credential{
-		V: iamdomain.DocumentVersion, ID: id,
-		Method: iamdomain.MethodTOTP, Verifier: sealedSeed,
-		// THE LAST ACCEPTED STEP RIDES IN Extra, so a replay inside the
-		// same thirty-second window is refused: the enrolment's own code
-		// counts as spent, which is what stops somebody watching the
-		// enrolment from reusing it.
-		Extra: map[string]json.RawMessage{"last_step": raw},
-	}
-}
-
-// recoveryCredential builds the stored code set.
-func recoveryCredential(id string, verifiers []string) iamdomain.Credential {
-	raw, _ := json.Marshal(verifiers)
-	return iamdomain.Credential{
-		V: iamdomain.DocumentVersion, ID: id,
-		Method: iamdomain.MethodRecovery,
-		Extra:  map[string]json.RawMessage{"verifiers": raw},
-	}
 }

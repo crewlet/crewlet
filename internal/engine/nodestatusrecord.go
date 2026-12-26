@@ -111,10 +111,9 @@ func (e *Engine) startStatusRecords(ctx context.Context) {
 	}()
 }
 
-// statusRecordClaimed is the seat host's word that this node's presence was
-// claimed at a new epoch ([seat.Config].PresenceClaimed): the writer's next
-// pass is now. Called on the beat, so it never blocks; a node whose writer
-// has not started, or has stopped, has nothing to wake.
+// statusRecordClaimed is this node's presence having been claimed at a new epoch
+// ([Engine.presenceClaimed]): the writer's next pass is now. It never blocks; a
+// node whose writer has not started, or has stopped, has nothing to wake.
 func (e *Engine) statusRecordClaimed(int64) {
 	e.statusRecords.mu.Lock()
 	w, running := e.statusRecords.writer, e.statusRecords.cancel != nil
@@ -157,18 +156,17 @@ func (e *Engine) removeStatusRecord(ctx context.Context) {
 	w.remove(removeCtx)
 }
 
-// statusRecordRows is this node's rows as its record carries them, each read
-// from memory as the heartbeat once read them: the MCP rows off the bridges'
-// own record, the model rows off each entry's plan, the runner probe's last
-// finding, what the node's file says it runs on, and the runs of its seats
-// waiting for an operator, off the executor coordinator's memory: what every
-// data node raises executor_resume_blocked from, since this node may hold no
-// data and judge only what it measures of itself ([Engine.executorReading]);
-// what its growth products met at their vendors, which every node's notices
-// read; which harness memory that waits it can open; where its backup schedule
-// stands; what its machine is doing, as its meter last read it; on the node that
-// counts them, what the boxes on Kubernetes use together; and what it logged at
-// error within the last hour.
+// statusRecordRows is this node's rows as its record carries them, each read from memory:
+// the MCP rows off the bridges' own record, the model rows off each entry's plan, the runner
+// probe's last finding, what the node's file says it runs on, and the runs of its seats
+// waiting for an operator, off the executor coordinator's memory: what every data node raises
+// executor_resume_blocked from, since this node may hold no data and judge only what it
+// measures of itself ([Engine.executorReading]); what its growth products met at their
+// vendors, which every node's notices read; which harness memory that waits it can open;
+// where its backup schedule stands; what its machine is doing, as its meter last read it; on
+// the node that counts them, what the boxes on Kubernetes use together; what it logged at
+// error within the last hour; and, on a data node, the alarms about the company's models and
+// tool servers.
 func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
 	// AND THE WINDOWS THE MODEL ROWS CARRY, kept in this node's own file, since
 	// a clean stop deletes the record.
@@ -182,7 +180,7 @@ func (e *Engine) statusRecordRows(ctx context.Context) coord.NodeStatusRecord {
 		HarnessReads: e.harnessReads(),
 		Backups:      e.backupStatus(),
 		Machine:      e.machine.latest.Load(), BoxPods: e.boxPods.Load(),
-		Errors: e.errorRows(),
+		Errors: e.errorRows(), Alarms: e.AlarmRuns(),
 	}
 }
 

@@ -243,13 +243,23 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		// AND THAT WRITER WRITING FOR A PERSON, for every gesture a person
 		// makes through these routes: the node only writes it down, and
 		// the trail names who made it — see [iamdomain.Writer.For].
-		Behalf:   func(person iam.Principal) authapi.Writer { return writer.For(person) },
+		Behalf: func(person iam.Principal) authapi.Writer { return writer.For(person) },
+		// A SIGN-OUT ENDS SESSIONS THROUGH ANOTHER DATA NODE while this
+		// node's own identity copy is out of service.
+		Ends:    e.SessionEnds(writer),
+		EndsFor: func(person iam.Principal) authapi.Ender { return e.SessionEnds(writer.For(person)) },
+		// AND A PASSWORD SIGN-IN WRITES THROUGH ONE where its rows came from one.
+		Elsewhere: func(person iam.Principal) authapi.Opener {
+			return e.SignInElsewhere(writer.For(person).Author())
+		},
 		Signer:   signer,
 		Hasher:   credential.NewHasher(credential.Default(), credential.VerifyCap()),
 		Throttle: throttle,
 		Blinder:  e.PersonBlinder(),
 		Sealer:   sealer,
-		Sessions: reader,
+		// THIS NODE'S ROWS, or a data node's while its own copy is out of
+		// service, for the guard and for these routes alike.
+		Sessions: e.SessionRows(),
 		// THE SAME PURE FUNCTION THE GUARD USES over the same Tier A,
 		// which is one PARSER rather than one instance — see
 		// [auth.Clients].
@@ -277,11 +287,11 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 	// separately, which is the shape nobody reproduces.
 	sessions, err := auth.NewSessions(auth.SessionsDeps{
 		Signer:    signer,
-		Directory: reader,
-		// THE SAME READER'S APPLIER, which a write presenting a session
-		// this node has not applied yet waits on — the sign-in above
+		Directory: e.SessionRows(),
+		// AND THE APPLIER BEHIND THOSE ROWS, which a write presenting a
+		// session they do not hold yet waits on — the sign-in above
 		// answers before it does.
-		Applier: reader,
+		Applier: e.SessionRows(),
 		// THE SEAT VIEW over the company this node runs — never nil, which
 		// internal/iam/session reads as the seatless arm; a node running no
 		// company yet answers UNKNOWN. See [engine.SeatViewOf].
@@ -329,10 +339,23 @@ type signInDirectory struct {
 	engine *engine.Engine
 }
 
+// SessionStanding is a named sign-out's question, so how old the rows are is
+// left out: ending a session on old rows harms nobody.
 func (d signInDirectory) SessionStanding(ctx context.Context, lineage string,
 	fleet fleettime.Clock) (string, bool, error) {
 
-	return d.engine.SessionStanding(ctx, lineage, fleet)
+	held, err := d.engine.SessionStanding(ctx, lineage)
+	return held.Owner, held.Live(fleet), err
+}
+
+// SignIn reads this node's rows, or a data node's while its own copy is out of
+// service ([engine.Engine.SignIn]).
+func (d signInDirectory) SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error) {
+	found, err := d.engine.SignIn(ctx, login, emailBlind)
+	if errors.Is(err, engine.ErrNoSignInRows) {
+		err = fmt.Errorf("%w: %w", authapi.ErrNoRows, err)
+	}
+	return found, err
 }
 
 func (d signInDirectory) SessionsToSignOut(ctx context.Context, person, under string,

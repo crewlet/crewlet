@@ -57,6 +57,7 @@ func TestOnlyOnePlaceWritesARunningStreamsConfiguration(t *testing.T) {
 	for _, legitimate := range []string{
 		"internal/queue/jetstream/domainlog.go:310 UpdateStream",
 		"internal/objstore/natsobj/natsobj.go:496 UpdateStream",
+		"internal/shortcopy/refill.go:400 UpdateStream",
 	} {
 		if !allowedStreamWriter(legitimate) {
 			t.Errorf("control: the legitimate writer %q is not allowed, so "+
@@ -227,13 +228,17 @@ func streamConfigWrite(name string) bool {
 //     seal, run only by `crewlet objects migrate -final`, which refuses unless
 //     this node is in maintenance mode and no node holds an admission. The
 //     bucket is made with CreateStream, so no CreateOrUpdateStream is allowed.
+//   - internal/shortcopy/refill.go UpdateStream alone: a stream's replica count
+//     and the mark beside it, from the configuration as it stands, only on a node
+//     that runs publishers, which none does while a capacity operation is open.
 func allowedStreamWriter(site string) bool {
 	if strings.HasPrefix(site, "internal/queue/jetstream/domainlog.go:") {
 		return true
 	}
 	file, call, ok := strings.Cut(site, " ")
 	return ok && call == "UpdateStream" &&
-		strings.HasPrefix(file, "internal/objstore/natsobj/natsobj.go:")
+		(strings.HasPrefix(file, "internal/objstore/natsobj/natsobj.go:") ||
+			strings.HasPrefix(file, "internal/shortcopy/refill.go:"))
 }
 
 // writesStreamConfig parses one expression and reports whether the matcher

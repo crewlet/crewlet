@@ -85,8 +85,8 @@ type copilotGuarded struct {
 }
 
 // copilotGuard refuses req's run where something the run cannot undo switches
-// off its own servers ([crewletServers]) or, for a run with notes or a cap,
-// its notes extension. The box's Copilot is asked about a copy of the home's
+// off its own servers ([crewletServers]) or, for a run with notes, a cap or a
+// question of its end, its extension. The box's Copilot is asked about a copy of the home's
 // settings.json in a home of its own, so the verdict is on the settings the
 // run starts with. A box with no copilot is the script's to refuse; its policy
 // file is still read. A policy Copilot rejects whole refuses every run, one
@@ -94,7 +94,7 @@ type copilotGuarded struct {
 func copilotGuard(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths,
 	policy copilotPolicy) (copilotGuarded, error) {
 	servers := crewletServers(req.MCPServers)
-	notes := req.Steer.Set() || req.Limits.MaxTurns > 0
+	notes := req.Steer.Set() || req.Limits.MaxTurns > 0 || copilotWiredToHold(req)
 	prologue, err := copilotAskPrologue(ctx, req, paths)
 	if err != nil {
 		return copilotGuarded{}, err
@@ -195,14 +195,18 @@ func copilotAskPrologue(ctx context.Context, req sandbox.RunRequest, paths Paths
 // trap leaves where it was killed is removed here.
 func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, paths Paths, script,
 	what string) (map[string]string, error) {
-	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(script),
-		sandbox.ExecOptions{Env: req.Env, TimeoutSec: copilotGuardWait.Seconds()})
-	if err != nil || res.ExitCode != 0 {
+	opts := sandbox.ExecOptions{Env: req.Env, TimeoutSec: copilotGuardWait.Seconds()}
+	res, err := box.Exec(ctx, shellword.Login(script), opts)
+	said, ready := shellword.LoginSaid(res.Stdout)
+	if err != nil || !ready || res.ExitCode != 0 {
 		_, _ = box.Exec(context.WithoutCancel(ctx), "rm -rf "+shellword.Quote(paths.CopilotGuardDir()),
 			sandbox.ExecOptions{})
 	}
 	if err != nil {
 		return nil, fmt.Errorf("executor: asking the box's Copilot %s: %w", what, err)
+	}
+	if !ready {
+		return nil, fmt.Errorf("executor: asking the box's Copilot %s: %s", what, loginShellEnded(ctx, box, paths, res, opts))
 	}
 	if res.ExitCode == copilotNoStart {
 		// ITS LAST WORD, the failure: a notice of a checkout may stand before it.
@@ -216,7 +220,7 @@ func copilotAsk(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest
 		return nil, fmt.Errorf("executor: asking the box's Copilot %s: exit %d: %s (Copilot answers `config --list "+
 			"--json` from %s on)", what, res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit), copilotFloor())
 	}
-	return copilotGuardSections(res.Stdout), nil
+	return copilotGuardSections(said), nil
 }
 
 // copilotNoStart is the guard's exit where the helper could not name the
@@ -417,16 +421,19 @@ func copilotMemoryOff(read copilotRead, paths Paths) string {
 func copilotGuardVerdict(read copilotRead, req sandbox.RunRequest, paths Paths, file string,
 	managed *copilotManaged, servers []string, notes bool) []string {
 	settings := paths.CopilotSettings()
-	extension := "user:" + path.Base(paths.CopilotExtension())
 	var said []string
 	if notes && (string(read.enabled) == "false" || string(read.mode) == `"disabled"`) {
 		said = append(said, fmt.Sprintf(`%s turns extensions off (extensions.enabled false, or a legacy `+
 			"extensions.mode of disabled or load_only), which loads no extension, the run's notes extension among "+
 			"them", settings))
 	}
-	if notes && slices.Contains(read.disabledExtensions, extension) {
-		said = append(said, fmt.Sprintf("%s lists %s, the run's notes extension, in extensions.disabledExtensions",
-			settings, extension))
+	// EITHER NAME: the box's own, which Copilot obeys, or the one every box's begins
+	// with, which a person can list for all of them and keep listed.
+	for _, name := range []string{copilotExtensionName, path.Base(paths.CopilotExtension())} {
+		if notes && slices.Contains(read.disabledExtensions, "user:"+name) {
+			said = append(said, fmt.Sprintf("%s lists user:%s, the run's notes extension, in extensions.disabledExtensions",
+				settings, name))
+		}
 	}
 	// ONLY THE BOOLEAN false LEAVES --yolo ON (measured on 1.0.129).
 	if read.bypass != nil && string(read.bypass) != "false" {

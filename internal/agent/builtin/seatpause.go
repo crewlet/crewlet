@@ -107,14 +107,9 @@ var _ tools.SeatCallable = (*pauseSeat)(nil)
 func (t *pauseSeat) Name() string { return PauseSeatTool }
 
 func (t *pauseSeat) Description() string {
-	return "Pause an agent seat: it starts no new turn until somebody resumes it, its " +
-		"incoming work waits on its inbox in order, and its scheduled runs are skipped. " +
-		"The turn it is on finishes first unless `stop_running` is true, which ends that " +
-		"turn at its next round and the seat's executor in its box at once — the box " +
-		"reclaimed — instead, and refuses every change its executors make — their " +
-		"boxes' pushes and their calls of its tools that write — until it is resumed. " +
-		"Pausing a paused seat changes nothing, except to add `stop_running`. Resume it " +
-		"with " + ResumeSeatTool + "."
+	return "Pause an agent seat: it starts no new turn until somebody resumes it with " + ResumeSeatTool + ". Its " +
+		"incoming work waits in order, and its scheduled runs are skipped. The turn it is on finishes first, " +
+		"unless `stop_running` is true."
 }
 
 func (t *pauseSeat) Parameters() map[string]any {
@@ -127,17 +122,14 @@ func (t *pauseSeat) Parameters() map[string]any {
 			},
 			"reason": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("Why, in a line — shown on the seat and in the "+
-					"feed. At most %d characters.", MaxPauseReasonRunes),
+				"description": fmt.Sprintf("One line, shown on the seat and in the feed. At most %d characters.",
+					MaxPauseReasonRunes),
 			},
 			"stop_running": map[string]any{
 				"type": "boolean",
-				"description": "End the seat's running work rather than letting it " +
-					"finish: the turn it is on at its next round, and its executor in its " +
-					"box at once, the box reclaimed; and refuse every change its " +
-					"executors make — a push from their boxes, a call of the seat's " +
-					"tools that writes — until the seat is resumed. What was stopped is " +
-					"not run again.",
+				"description": "End its running work instead: the turn at its next round, and its runs with their " +
+					"boxes at once. Until it is resumed, every push and write they make is refused. What was " +
+					"stopped is not run again.",
 			},
 		},
 		"required": []any{"handle"},
@@ -251,9 +243,8 @@ var _ tools.SeatCallable = (*resumeSeat)(nil)
 func (t *resumeSeat) Name() string { return ResumeSeatTool }
 
 func (t *resumeSeat) Description() string {
-	return "Resume a paused agent seat: it takes work again, starting with what waited " +
-		"on its inbox while it was paused, in order. Scheduled runs skipped during the " +
-		"pause are not replayed. Resuming a seat that is not paused changes nothing."
+	return "Resume a paused agent seat: it takes work again, starting with what waited on its inbox, in order. " +
+		"Scheduled runs skipped during the pause are not replayed."
 }
 
 func (t *resumeSeat) Parameters() map[string]any {

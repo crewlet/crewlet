@@ -11,22 +11,22 @@ import (
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// A NODE IS GONE WHILE SOMETHING STILL COUNTS IT AND NONE OF IT IS THERE: for how long is
-// the register's to say, never the instant the node wrote in its row; by how many logs, an
-// eviction taken off as it lands and the logs that carry none with the last of them. One
-// that runs without the estate is there. An eviction nobody can read is an error, never a
-// node somebody has already evicted.
+// A NODE IS GONE WHERE NONE OF IT IS THERE, and told with how many logs still count it: for
+// how long is the register's to say, never the instant the node wrote in its row; an eviction
+// is taken off as it lands, and the logs that carry none with the last of them. One that runs
+// without the estate is there. An eviction nobody can read is an error, never a node somebody
+// has already evicted.
 //
 // Mutations: age the row by its own instant; leave the presence out; count a log whose
 // eviction landed, or stop counting the two that carry none at the first; answer nobody
 // where the evictions are unread.
-func TestANodeStillCountedIsGoneUntilEveryLogEvictsIt(t *testing.T) {
+func TestAGoneNodeIsToldWithTheLogsThatStillCountIt(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
 	quietRetention(t, e)
@@ -52,12 +52,6 @@ func TestANodeStillCountedIsGoneUntilEveryLogEvictsIt(t *testing.T) {
 		got, err := e.GoneNodes(t.Context())
 		if err != nil {
 			t.Fatalf("%s: %v", when, err)
-		}
-		if logs == 0 {
-			if len(got) != 0 {
-				t.Errorf("%s: %+v are gone, want nobody", when, got)
-			}
-			return
 		}
 		if len(got) != 1 || got[0].Node != away || got[0].Logs != logs || got[0].Member {
 			t.Fatalf("%s: %+v are gone, want %s alone, counted by %d logs and no broker", when, got, away, logs)
@@ -89,13 +83,14 @@ func TestANodeStillCountedIsGoneUntilEveryLogEvictsIt(t *testing.T) {
 	}
 }
 
-// A VOTE THE BROKER STILL COUNTS KEEPS A NODE GONE after every log has let go of it, and a
-// node nothing counts is nobody's. A group nobody could read is an error: read as no
-// vote, a removal half made would look finished.
+// A GONE NODE IS TOLD WITH THE VOTE THE BROKER STILL COUNTS, after every log has let go of
+// it too, and one that nothing counts as counted by nothing: left out, a node that was removed
+// would read as one that is back. A group nobody could read is an error: read as no vote, a
+// removal half made would look finished.
 //
-// Mutations: go by the logs alone; list every row without a presence; pass over the unread
+// Mutations: go by the logs alone; leave out one that nothing counts; pass over the unread
 // group.
-func TestAVoteTheBrokerStillCountsKeepsANodeGone(t *testing.T) {
+func TestAGoneNodeIsToldWithTheVoteTheBrokerStillCounts(t *testing.T) {
 	t.Parallel()
 	fleet := newBrokerFleet(t)
 	a := fleet.node(t, member("node-a", placement.RoleData),
@@ -112,8 +107,8 @@ func TestAVoteTheBrokerStillCountsKeepsANodeGone(t *testing.T) {
 			StoredAt: coord.StoredOn[coord.InPositions](now.Add(-time.Duration(i+1) * time.Hour))})
 	}
 	want := []advisor.GoneNode{{Node: "node-c", Silent: 3 * time.Hour, Logs: 14, Member: true},
-		{Node: "node-d", Silent: 2 * time.Hour, Member: true}}
-	if got := stillCounted(rows, coord.StoreNowOn[coord.InPositions](now),
+		{Node: "node-d", Silent: 2 * time.Hour, Member: true}, {Node: "node-e", Silent: time.Hour}}
+	if got := goneNodesOf(rows, coord.StoreNowOn[coord.InPositions](now),
 		map[string]int{"node-a": 14, "node-b": 14, "node-c": 14}, view); !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v are gone, want %+v", got, want)
 	}
@@ -124,7 +119,7 @@ func TestAVoteTheBrokerStillCountsKeepsANodeGone(t *testing.T) {
 	if got, err := unread.GoneNodes(t.Context()); err == nil || !strings.Contains(err.Error(), "wedged") {
 		t.Errorf("with the group unread the node answers %+v (%v), want the group's own error", got, err)
 	}
-	if slices.ContainsFunc(want, func(n advisor.GoneNode) bool { return !view.Group.Counts(jetstream.PeerIDOf(n.Node)) }) {
-		t.Error("the premise: the group counts both nodes")
+	if slices.ContainsFunc(want, func(n advisor.GoneNode) bool { return n.Member != view.Group.Counts(raftpeer.IDOf(n.Node)) }) {
+		t.Error("the premise: the group counts both nodes, and no third")
 	}
 }

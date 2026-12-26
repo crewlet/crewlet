@@ -443,24 +443,29 @@ func (s *Service) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop ends what [Service.Start] began that outlives it, the replay, and waits
-// for it to return, or for ctx to end, which it answers with ctx's error
-// wrapped: the replay is then still running. Nothing before Start, and nothing
-// more the second time.
+// Stop leaves the inbound group and ends the replay, waiting for it to return, or
+// for ctx to end, which it answers with ctx's error wrapped: the replay is then
+// still running. Nothing before Start, and nothing more the second time.
 //
-// A REPLAY STOPPED PART WAY LOSES NOTHING: a copy it never reached is still
-// kept, and one it was handling when stopped either settled — its wakes
-// published and its entry dropped — or is kept as a delivery whose wake was not
-// published, for another node's replay or the next start.
+// THE GROUP IS LEFT HERE, not with the queue: the next delivery goes to a peer
+// rather than to a node whose parts are stopping, and this one's last fetch runs out
+// beside the rest of the stop, not after it.
 //
-// The inbound subscription is left as it is: the queue it is on ends it, as it
-// ends every subscription of the node.
+// A REPLAY STOPPED PART WAY LOSES NOTHING: a copy it never reached is still kept,
+// and one it was handling when stopped either settled, its wakes published and its
+// entry dropped, or is kept as a delivery whose wake was not published, for another
+// node's replay or the next start.
 func (s *Service) Stop(ctx context.Context) error {
 	s.mu.Lock()
 	run := s.replaying
 	s.mu.Unlock()
 	if run == nil {
 		return nil
+	}
+	// Without ctx's end, which is often what the caller is cleaning up after.
+	if _, err := s.queue.Detach(context.WithoutCancel(ctx), topics.NotificationsInbound, InboundGroup); err != nil {
+		log.WarnContext(ctx, "notify_inbound_not_left", "error", err.Error(),
+			"detail", "this node's consumer of the inbound group ends with its queue instead")
 	}
 	run.cancel()
 	select {

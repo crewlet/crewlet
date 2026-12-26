@@ -6,10 +6,13 @@ import (
 	"testing"
 	"time"
 
+	_ "github.com/crewlet/crewlet/internal/aws" // registers a lane that takes grants
 	"github.com/crewlet/crewlet/internal/capability"
-	_ "github.com/crewlet/crewlet/internal/cloudflare" // registers the lane that takes grants
+	_ "github.com/crewlet/crewlet/internal/cloudflare" // registers a lane that takes grants
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	_ "github.com/crewlet/crewlet/internal/googlecloud" // registers a lane that takes grants
+	_ "github.com/crewlet/crewlet/internal/scaleway"    // registers a lane that takes grants
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
@@ -91,12 +94,14 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 		want    []string
 	}{
 		"a seat offered it": {[]string{toolname.CommentOnWorkItem, toolname.RequestAccess}, true, []string{
-			"only an administrator changes it: ask one for more with `request_access`. This is current",
-			refused + "ask for that one permission with request_access; never ask a person to change " +
-				"your credential at Cloudflare by hand.",
+			"the grant an administrator sets for you, whatever a vendor's own settings say: ask one for more with " +
+				"`request_access`. This is current",
+			refused + "ask for that one permission with request_access: `permission` is a permission group, " +
+				"such as `Origin Write`, and `scope` zone names, else every zone the company's agents reach.",
 		}},
 		"a seat offered no request_access": {[]string{toolname.SubmitWork}, false, []string{
-			"only an administrator changes it: ask one for more in a message. This is current",
+			"the grant an administrator sets for you, whatever a vendor's own settings say: ask one for more in a " +
+				"message. This is current",
 			refused + "ask an administrator for that one permission in a message; never ask a person to " +
 				"change your credential at Cloudflare by hand.",
 		}},
@@ -108,6 +113,30 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 		for _, want := range tc.want {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s: Your access lacks %q:\n%s", name, want, text)
+			}
+		}
+	}
+}
+
+// A SEAT IS TOLD EACH OF ITS LANES IN THAT VENDOR'S OWN WORDS: what refuses a
+// missing permission, what a grant names and what its scope is, so an agent
+// refused at any of them knows to ask, and in what terms.
+//
+// Mutation: write one vendor's words into the sentence, or leave a term out,
+// and the others go unnamed.
+func TestYourAccessSpeaksEachGrantLanesOwnWords(t *testing.T) {
+	t.Parallel()
+	lanes := seataccess.GrantLanes()
+	if len(lanes) < 4 {
+		t.Fatalf("grant lanes %v, want Cloudflare, Scaleway, AWS and Google Cloud", lanes)
+	}
+	for _, lane := range lanes {
+		terms := seataccess.GrantTermsOf(lane)
+		text := capability.YourAccess(capability.Snapshot{Integrations: []capability.Integration{
+			{Kind: string(lane.Kind()), Lane: string(lane), On: true}}}, []string{toolname.RequestAccess})
+		for _, want := range []string{terms.Refusal, terms.Permission, terms.Scope} {
+			if !strings.Contains(text, want) {
+				t.Errorf("a seat with %s is not told %q:\n%s", lane, want, text)
 			}
 		}
 	}

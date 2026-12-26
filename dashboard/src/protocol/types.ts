@@ -56,6 +56,8 @@ import type { BUDGET_WINDOWS } from "../contract/config.ts";
 import type { SettingRange } from "../contract/limits.ts";
 import type { GrowthChangesAnswer } from "../contract/growth.ts";
 import type {
+  AwayFailure,
+  AwayNode,
   MACHINE_HOLDINGS,
   MACHINE_WINDOWS,
   OBJECT_FINDINGS,
@@ -1877,7 +1879,7 @@ export interface ConfigProblem {
  */
 export interface ConfigWarning {
   kind: "dangling_reference" | "admission" | (string & {});
-  ref: "lead" | "unit" | "manages" | "gitlab_access_level" | "" | (string & {});
+  ref: "lead" | "unit" | "manages" | "" | (string & {});
   path: string;
   /** As on [ConfigProblem]: `null` when it names no place in the document. */
   segments: (string | number)[] | null;
@@ -2273,13 +2275,18 @@ export interface ScheduleRunRow {
     | "skipped_superseded"
     | "";
   trace_id: string;
+  /** How many fires the row stands for, where the schedule skipped several in
+   *  a row for one reason: the row's own fields are the last one's, and
+   *  `since` is when the first was due. Both absent for a fire of its own. */
+  count?: number;
+  since?: string;
 }
 
 export interface SchedulesAnswer {
   schedules: ScheduleRow[];
   /** The cap a schedule that sets none runs to, as the engine holds it. */
   default_timeout_seconds: number;
-  /** The COMPANY's newest fires, capped across every schedule — so a company
+  /** The COMPANY's newest fires by when each was due, capped across every schedule — so a company
    *  with twenty hourly ones fills this in a couple of hours. One schedule's
    *  own history is `schedule_runs`. */
   recent_runs?: ScheduleRunRow[];
@@ -2425,7 +2432,8 @@ export interface FleetNode {
    * The alarms firing on this node, as its own table found them at its last
    * beat — the longest-standing first. ABSENT RATHER THAN EMPTY on a node
    * that has evaluated no table (one running no state log, or mid-boot): an
-   * empty list is a node that looked and found nothing.
+   * empty list is a node that looked and found nothing. One about a model, a
+   * tool server or another node is none of its own: `FleetAnswer.alarms`.
    */
   alarms?: FleetNodeAlarm[];
   /**
@@ -2636,6 +2644,19 @@ export interface FleetNodeAlarm {
   since: string;
 }
 
+/** An alarm about one model, tool server or node, as the fleet answer lists it. */
+export interface FleetCompanyAlarm {
+  kind: string;
+  /** Which one: the model's key, the tool server's name, or the node's id. */
+  name: string;
+  /** When the first node to find it did. */
+  since: string;
+  /** What `name` names, and the kind's words for a company owner; absent for a kind this build does not raise. */
+  about?: "model" | "tool_server" | "node";
+  title?: string;
+  person?: string;
+}
+
 /**
  * The fleet answer's object-store block — `queries.FleetObjects`.
  *
@@ -2759,6 +2780,9 @@ export interface RetentionReport {
    * during.
    */
   register_readable: boolean;
+  /** False means that the node couldn't tell which nodes are live or away: a
+   *  row that says neither is no answer then. */
+  presence_readable: boolean;
   /**
    * The level the node SERVED this document at, which is what keeps a
    * replication answer inside the read-level contract rather than exempt from
@@ -2961,11 +2985,21 @@ export interface RetentionNode {
    *  live-and-not-counted is one inside its eviction fence window. */
   counted: boolean;
   live: boolean;
+  /** What it does where it takes no work and still runs or comes back, or that
+   *  somebody stopped it, ABSENT otherwise. It has the last word over `live`. */
+  away?: RetentionNodeAway;
   /** ABSENT for a node that is live and has never reported, which renders as
    *  "counted, no position yet" rather than as a node at position zero. */
   at?: string;
   domains?: Record<string, RetentionNodeDomain>;
   evicted?: RetentionEviction;
+}
+
+/** The part of its entry in `GET /fleet`'s `away` that says what the node does. */
+export interface RetentionNodeAway {
+  reason: AwayNode["reason"];
+  state: AwayNode["state"];
+  failed?: Pick<AwayFailure, "tries" | "since">;
 }
 
 export interface RetentionNodeDomain {
@@ -3038,6 +3072,11 @@ export interface RetentionAlarm {
    * node-wide condition.
    */
   domains?: RetentionAlarmDomain[];
+  /**
+   * Everything the alarm stands on where it is about one model, tool server or node: which
+   * one, what was measured of it, and since when. Absent for every other alarm.
+   */
+  entries?: { key: string; detail: string; since?: string }[];
 }
 
 /**
@@ -3204,6 +3243,8 @@ export interface FleetAnswer {
   /** Agent seats no live node that runs seats may claim, with the constraint that rules them out. */
   unplaceable: { handle: string; placement?: FleetPlacement }[];
   unmanned_roles: string[];
+  /** The nodes that take no work now, in the order they were told. */
+  away: AwayNode[];
   this_node: string;
   /**
    * The epoch every node is meant to converge on. A number, not an id: which
@@ -3223,6 +3264,14 @@ export interface FleetAnswer {
   objects?: FleetObjects;
   /** Absent where no node counts any, and where none could read them. */
   box_pods?: BoxPods;
+  /**
+   * The alarms about the company's models, tool servers and nodes, each once
+   * whichever nodes found it, the longest-standing first. ABSENT RATHER THAN EMPTY
+   * where no node has judged them: an empty list is one that found nothing.
+   */
+  alarms?: FleetCompanyAlarm[];
+  /** How many more there are than the nodes' records name; absent where they name them all. */
+  alarms_more?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -5269,6 +5318,14 @@ export interface ChatSearchAnswer {
    * building", which a screen must say rather than "nobody said that".
    */
   building?: boolean;
+  /**
+   * What the search left unread, absent for nothing: words said in more
+   * messages than one search reads, and when the newest message one of them
+   * was not looked for in was posted. Every later one that says a word looked
+   * for was weighed; an older one may be missing, which a screen says for the
+   * same reason.
+   */
+  cut?: { words: string[]; since: string };
   /** What the VISIBLE SET was resolved at. */
   read_level: ReadLevel;
   /** This node's applied position, read BEFORE the visible set was resolved,
@@ -7485,6 +7542,12 @@ export interface ViewerDictation {
 export type SessionStatus = "signed_in" | "second_factor_enrolment_required";
 
 /**
+ * What became of the session a browser signed out of: over, still running, or
+ * nobody can say, since a node was asked to end it and its answer was lost.
+ */
+export type SessionEnd = "ended" | "not_ended" | "unknown";
+
+/**
  * What every completed sign-in answers — a password, a redemption, a token
  * exchange, a step-up, an enrolment's replacement session.
  *
@@ -7547,7 +7610,17 @@ export interface SecondFactorEnrolled {
   status: "enrolled";
   /** The whole session that replaced an enrolment-only one, or absent. */
   session?: SignedIn;
+  /** What to do next where this node has not applied the factor yet, so the
+   *  enrolment-only session was not replaced; absent otherwise. */
+  detail?: string;
 }
+
+/**
+ * What redeeming an invitation answers: the session it opened, or, where this
+ * node has not applied the redemption yet, that the person has joined and how
+ * they sign in.
+ */
+export type InvitationRedeemed = SignedIn | { status: "joined"; detail: string };
 
 /** The one and only time a set of recovery codes is readable. */
 export interface RecoveryCodes {

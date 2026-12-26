@@ -153,6 +153,8 @@ type threadWire struct {
 	IsMeta        json.RawMessage `json:"isMeta"`
 	Source        json.RawMessage `json:"sourceToolAssistantUUID"`
 	Version       json.RawMessage `json:"version"`
+	NoRequest     json.RawMessage `json:"answeredWithoutRequest"`
+	Unmetered     json.RawMessage `json:"isUnmetered"`
 }
 
 // decodeThreadLine decodes whole line n, raw (its break dropped), into its head
@@ -203,6 +205,7 @@ func factsOf(w *threadWire, h threadHead, asked []string) *lineFacts {
 		leafUUID: w.LeafUUID, explicit: w.Explicit, rewound: w.Rewound,
 		isVirtual: w.IsVirtual, interruptedByShutdown: w.Shutdown, isCompactSummary: w.Summary,
 		timestamp: w.Timestamp, isMeta: w.IsMeta, sourceToolAssistantUUID: w.Source,
+		answeredWithoutRequest: w.NoRequest, isUnmetered: w.Unmetered,
 		taskDelivery: w.TaskDelivery != nil, estimating: true,
 	}
 	switch h.Type {

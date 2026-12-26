@@ -579,7 +579,7 @@ func (r PendingRun) endOf(n RunNote) (EndedNote, bool) {
 		return EndedNote{}, false
 	}
 	read := n.Read
-	if r.briefNeverRan(n) {
+	if r.BriefNeverRan(n) {
 		read = read.Retold
 	}
 	lost, mayHold := lostServe(n)
@@ -631,9 +631,9 @@ func lostServe(n RunNote) (*HookServed, bool) {
 	return last, mayHold
 }
 
-// briefNeverRan reports whether n was read by the brief of the record's job
-// while that job has not started.
-func (r PendingRun) briefNeverRan(n RunNote) bool {
+// BriefNeverRan reports whether n was read by the brief of the record's job
+// while that job has not started: the brief handed it to nobody.
+func (r PendingRun) BriefNeverRan(n RunNote) bool {
 	return n.Read != nil && !r.Launch.Started && r.LaunchID != "" &&
 		n.Read.Launch == r.LaunchID && n.Read.Boundary == string(types.SteerBoundaryBrief)
 }
@@ -704,16 +704,25 @@ type NoteRead struct {
 	// reader never had the note.
 	Retold *NoteRead `json:"retold,omitempty"`
 
-	// Restarted says the read is a hook's serve its job's session shows taken
-	// BEFORE the session's last restart ([PendingStore.SettleHook]): the
-	// harness took the note, and a resume of that session rebuilds its
-	// conversation from the restart on, which is not known to hold it.
-	// Delivered all the same, and carried; but no capture of the session
-	// counts it held ([notesHeld]), so a launch that continues one tells it
-	// again. A take before a compaction's last boundary is Restarted only where
-	// a reply of the model followed it there (executor's package doc, "A
-	// hook's note").
+	// Restarted says the read is a hook's serve its job's session shows READ,
+	// AND A RESUME OF THAT SESSION IS NOT KNOWN TO HOLD
+	// ([PendingStore.SettleHook]): taken before its last restart, which a
+	// resume rebuilds the conversation from, or answered by the model in a
+	// session whose resume the read cannot place (executor's package doc, "A
+	// hook's note"). Delivered all the same, and carried; but no capture of the
+	// session counts it held ([notesHeld]), so a launch that continues one
+	// tells it again.
 	Restarted bool `json:"restarted,omitempty"`
+
+	// ToldSince is the first launch ([PendingRun.LaunchSeq]) whose brief told a
+	// restarted read again ([PendingRun.ToldAgain]), zero for none. EVERY SESSION
+	// OF THAT LAUNCH OR A LATER ONE HOLDS THE NOTE ([NoteRead.heldSince]): that
+	// brief told it, or it continues one that did, and a continuation of an
+	// earlier launch's is told it again. The read stays the hook's: the note was
+	// delivered there, once, and seen then. A launch whose own session restarted
+	// past its brief is told every note, as any is (internal/agent/runner's
+	// sessionHolds).
+	ToldSince int64 `json:"told_since,omitempty"`
 
 	// Extra is every key of the read this build does not know — see
 	// [RunSteer.Extra].
@@ -889,8 +898,8 @@ type HookSettle struct {
 	// Held are takes the job's session shows taken, after its last restart.
 	Held []string
 
-	// Restarted are takes the job's session shows taken before its last
-	// restart ([NoteRead.Restarted]).
+	// Restarted are takes the job's session shows read, which a resume of it
+	// is not known to hold ([NoteRead.Restarted]).
 	Restarted []string
 
 	// Absent are takes the job's whole session proves it never took.
@@ -1542,9 +1551,9 @@ func (s *CoordStore) SettleHook(ctx context.Context, turnID string, settle HookS
 			if touched {
 				notes[i], changed, placed = next, true, placed || tookPlace
 			}
-			// A LATE CALL THE JOB'S SESSION SHOWS ITS HOOK TOOK AFTER ITS LAST
-			// RESTART, told at this write's own place, never the item's
-			// ([CallTelling.Place]); one shown taken only before it is not.
+			// A LATE CALL THE JOB'S SESSION HOLDS OFF ITS HOOK, told at this
+			// write's own place, never the item's ([CallTelling.Place]); one
+			// shown read and not known held is not.
 			if held.Waiting() && next.LateCall != nil && next.Read != nil && !next.Read.Restarted {
 				tellings, placed = withTelling(tellings, tellingOf(next, settle.Launch, order, true)), true
 			}
@@ -1624,9 +1633,8 @@ func settledServes(n RunNote, settle HookSettle, next int) (RunNote, bool, bool)
 	n, changed := unserved(n, settle.Launch, nil, settle.Unanswered)
 	// THE SESSION OUTRANKS A CANCEL, and an absence the same settle names: a
 	// note one of whose serves its session shows taken is read, from the
-	// EARLIEST such serve, whatever any of them lost. One shown taken only
-	// before the session's last restart is read so, marked, where none is
-	// shown taken after it.
+	// EARLIEST such serve, whatever any of them lost: marked restarted where
+	// none of them is held.
 	for _, restarted := range []bool{false, true} {
 		takes := settle.Held
 		if restarted {
@@ -1664,6 +1672,11 @@ func settledServes(n RunNote, settle HookSettle, next int) (RunNote, bool, bool)
 	}
 	return n, changed, false
 }
+
+// heldSince reports whether a session of the turn's launch'th launch holds r's
+// note though r is restarted: that launch or one before it told it again
+// ([NoteRead.ToldSince]).
+func (r NoteRead) heldSince(launch int64) bool { return r.ToldSince > 0 && launch >= r.ToldSince }
 
 // SeenAt is when r's note was seen ([NoteRead.Seen]), and on whose clock.
 func (r NoteRead) SeenAt() incarnation.Instant {
@@ -1758,15 +1771,18 @@ func (s *CoordStore) WatchNotes(ctx context.Context, turnID string) (<-chan Note
 // openNotes is the write a launch makes of the turn's notes on the record it
 // opens ([PendingStore.BeginLaunch]), in order: every item for one job removed,
 // but a wake item read, whose delivery the turn worked and every later launch
-// tells ([RunNote.Wake]); the brief's notes ([PendingRun.BriefNotes]) recorded
-// read by the job; the notes it tells again ([PendingRun.RetoldNotes])
-// recorded read, told again; then the notes the first segment's box held
-// ([PendingRun.HandedNotes]) filed waiting, whatever the turn's bounds say,
-// since the box accepted each under them. See the package doc, "A turn's notes".
-func openNotes(steer *RunSteer, run PendingRun, launch string, seen incarnation.Instant) {
+// tells ([RunNote.Wake]), or one of a meet's messages the brief tells
+// ([PendingRun.BriefWakes]); the brief's notes ([PendingRun.BriefNotes]) and those
+// items recorded read by the job; the notes it tells again ([PendingRun.RetoldNotes])
+// recorded read, told again, and the restarted reads it tells again
+// ([PendingRun.ToldAgain]) marked told since launch seq; then the notes the
+// first segment's box held ([PendingRun.HandedNotes]) filed waiting, whatever
+// the turn's bounds say, since the box accepted each under them. See the package
+// doc, "A turn's notes".
+func openNotes(steer *RunSteer, run PendingRun, launch string, seq int64, seen incarnation.Instant) {
 	at := seen.At
 	steer.Notes = slices.DeleteFunc(steer.Notes, func(held RunNote) bool {
-		return held.For != "" && (!held.IsWake() || held.Read == nil)
+		return held.For != "" && (!held.IsWake() || (held.Read == nil && !run.briefTells(held)))
 	})
 	order := steer.Reads + 1
 	for _, note := range run.BriefNotes {
@@ -1812,6 +1828,26 @@ func openNotes(steer *RunSteer, run PendingRun, launch string, seen incarnation.
 		})
 		steer.Reads = order
 	}
+	for i, held := range steer.Notes {
+		told := run.briefWake(held)
+		if told == nil {
+			continue
+		}
+		// AS A NOTE OF THE BRIEF ABOVE: at the item's own place where a hook
+		// served it, else at this write's.
+		read := NoteRead{Phase: string(types.PhaseExecute), Round: 1, Boundary: string(types.SteerBoundaryBrief)}
+		if told.Read != nil {
+			read = *told.Read
+		}
+		read.At, read.Launch, read.Order = at, launch, order
+		if held.Place > 0 {
+			read.Order = held.Place
+		} else {
+			steer.Reads = order
+		}
+		read = read.seenAt(seen)
+		steer.Notes[i].Read = &read
+	}
 	for _, note := range run.RetoldNotes {
 		i := slices.IndexFunc(steer.Notes, func(held RunNote) bool { return held.ID == note.ID })
 		if note.ID == "" || i < 0 || steer.Notes[i].Read == nil || !steer.Notes[i].Read.Unanswered {
@@ -1834,6 +1870,15 @@ func openNotes(steer *RunSteer, run PendingRun, launch string, seen incarnation.
 		told.At, told.Launch, told.Order = at, launch, marked.Order
 		told = told.seenAt(seen)
 		told.Take, told.Unanswered, told.Retold = "", false, &marked
+		steer.Notes[i].Read = &told
+	}
+	for i, held := range steer.Notes {
+		if held.Read == nil || !held.Read.Restarted || held.Read.ToldSince > 0 ||
+			!slices.Contains(run.ToldAgain, held.ID) {
+			continue
+		}
+		told := *held.Read
+		told.ToldSince = seq
 		steer.Notes[i].Read = &told
 	}
 	for _, note := range run.HandedNotes {

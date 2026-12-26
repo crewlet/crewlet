@@ -11,7 +11,7 @@ import (
 // background work, which a FIFO inbox drained from its head cannot promise. A
 // laned topic ([HasLane]) is two mailboxes under ONE subscription: a
 // [Prioritize]d event is written to the lane ([SubjectFor]), every drain takes
-// the lane first and again before each partition ([JoinLane]), and
+// the lane first and again before each partition ([Dispatch.Join]), and
 // [OrderForDispatch] dispatches its partition first. Every call naming the
 // topic (EnsureSubscription, Quiesce, PauseTopic, Detach, ...) acts on both, so
 // a paused, parked or handed-off seat holds its lane too. The mark rides the

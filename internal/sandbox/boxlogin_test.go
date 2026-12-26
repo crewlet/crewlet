@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/hostbox"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -118,8 +119,8 @@ func linkOut(t *testing.T, dir, name string) string {
 // setup step put a link in place of the harness's directory: the drop leaves what
 // is there, says so and goes on, and the box may be continued in.
 //
-// Not parallel: it captures the process-wide logger. Mutation: remove the
-// leadsOut check, and the drop fails.
+// Not parallel: it captures the process-wide logger. Mutation: take a place out of
+// the home for one in it, and the drop fails.
 func TestALoginPathLeadingOutOfTheBoxIsLeft(t *testing.T) {
 	logs := captureLogs(t)
 	b := newLoginBox(t, newDirect(t), true)
@@ -282,13 +283,36 @@ func TestADroppedLoginAnswersWhatItHeld(t *testing.T) {
 		t.Errorf("the host's login = %q, want the newer one kept", got)
 	}
 
-	// A LINK WITHIN THE HOME is read through by no one.
-	writeHome(t, b, "elsewhere.json", otherLogin)
-	if err = os.Symlink(filepath.Join(b.Home(), "elsewhere.json"), b.boxs); err != nil {
-		t.Fatal(err)
-	}
+	writeHome(t, b, loginRel, strings.Repeat("x", hostbox.MaxCredentialBytes+1))
 	if dropped, err = b.drop(t, loginRel); err != nil || dropped.unread == nil {
-		t.Errorf("a login that is a link is answered as read: unread %v (%v)", dropped.unread, err)
+		t.Errorf("a login past what is read is answered as read: unread %v (%v)", dropped.unread, err)
+	}
+}
+
+// A HOME WHOSE LOGIN WENT UNREAD IS NOT KEPT: what it held is not known, so the home cannot
+// be scrubbed of it.
+//
+// Mutation: keep it, scrubbed of what was read alone.
+func TestAHomeWhoseLoginWentUnreadIsNotKept(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		content string
+		kept    bool
+	}{
+		"one that reads":        {rotatedLogin, true},
+		"one past what is read": {strings.Repeat("x", hostbox.MaxCredentialBytes+1), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b, nobodys := movedBox(t, "true"), map[string]string{loginRel: filepath.Join(t.TempDir(), "credentials.json")}
+			if held, err := b.Sandbox.(loginHolder).HoldSeeded(t.Context(), nobodys, testRules(nobodys), wholeFiles(loginRel)); err != nil || held.keptOut != "" {
+				t.Fatalf("the premise: HoldSeeded: %+v, %v", held, err)
+			}
+			writeHome(t, b, loginRel, tc.content)
+			if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); (err == nil) != tc.kept {
+				t.Errorf("KeepBox: %v, want it kept: %v", err, tc.kept)
+			}
+		})
 	}
 }
 
@@ -779,6 +803,34 @@ func TestABoxWhoseLoginCannotBeSettledIsNotContinuedIn(t *testing.T) {
 				t.Errorf("the box before it was not reclaimed: %v", rig.provider.KilledIDs())
 			}
 		})
+	}
+}
+
+// A LAUNCH ENDED SINCE ITS BOX'S LOGIN COULD NOT BE RECORDED PAUSES THE BOX AGAIN, which
+// reattaching it resumed, and leaves it its turn's.
+//
+// Mutation: answer the error without the box.
+func TestALaunchEndedByAnUnrecordedLoginPausesItsBox(t *testing.T) {
+	t.Parallel()
+	entrys := map[string]string{loginRel: "/nonexistent/login.json"}
+	rig := newCoordRig(t)
+	if _, err := rig.coordinator.Launch(t.Context(), rig.manager, loginLaunch(entrys, false)); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	ran := rig.get("t1")
+	box := rig.provider.Box(ran.SandboxID)
+	box.ScriptLogin(FakeLogin{Refuse: errUnrecorded})
+	rig.suspend("t1")
+	if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(ran.LaunchID), rigLease); err != nil || !won {
+		t.Fatalf("ClaimForResume = %v, %v", won, err)
+	}
+	rig.coordinator.frameBegins("t1")
+	if _, err := rig.coordinator.Launch(t.Context(), rig.manager, loginLaunch(entrys, true)); !errors.Is(err, errUnrecorded) {
+		t.Fatalf("relaunch = %v, want it ended by the write", err)
+	}
+	if !box.Paused() || slices.Contains(rig.provider.KilledIDs(), box.ID()) || rig.get("t1").SandboxID != box.ID() {
+		t.Errorf("the box is paused: %v, killed: %v, the row names %s; want it paused and its turn's", box.Paused(),
+			rig.provider.KilledIDs(), rig.get("t1").SandboxID)
 	}
 }
 

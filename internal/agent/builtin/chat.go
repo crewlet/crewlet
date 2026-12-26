@@ -690,8 +690,7 @@ func ChatMessage(mentions MentionResolver, body string, links []string) chatlet.
 // linkShape is what each link a chat tool takes is, as its `links` says it:
 // the store refuses any other ([chatlet.LinkSchemes]), and the description is
 // where a model learns the rule before it writes rather than from a refusal.
-const linkShape = "each an absolute http://, https:// or mailto: address written " +
-	"whole, as https://example.com/page or mailto:name@example.com"
+const linkShape = "each an absolute http://, https:// or mailto: address"
 
 // posted is the receipt every posting tool answers with, or for an unknown
 // outcome the unknown answer, never a receipt: a `message_id` reads as the
@@ -772,12 +771,8 @@ var _ tools.SeatCallable = (*postMessage)(nil)
 func (t *postMessage) Name() string { return PostMessageTool }
 
 func (t *postMessage) Description() string {
-	return "Say something new in a room. This starts a TOP-LEVEL message: to " +
-		"answer something somebody said, use " + ReplyInThreadTool + " instead, which " +
-		"puts your answer beside the question where the next reader will " +
-		"find it. @-mention a colleague by handle, with `asks: true`, to wake them; " +
-		"write @channel only when everybody in the room genuinely needs to " +
-		"stop what they are doing."
+	return "Say something new in a room, as a top-level message; answer one in its thread with " +
+		ReplyInThreadTool + ". Write @channel only when the whole room must stop what it is doing."
 }
 
 func (t *postMessage) Parameters() map[string]any {
@@ -785,19 +780,17 @@ func (t *postMessage) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"channel": map[string]any{
-				"type": "string",
-				"description": "The room: its id, or its name (\"#eng\" and " +
-					"\"eng\" are the same room).",
+				"type":        "string",
+				"description": "The room: its id, or its name (\"#eng\" or \"eng\").",
 			},
 			"body": map[string]any{
-				"type": "string",
-				"description": "What to say, in markdown. @handle reaches one " +
-					"colleague; @channel wakes the room.",
+				"type":        "string",
+				"description": "What to say, in markdown.",
 			},
 			"links": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
-				"description": fmt.Sprintf("Up to %d URLs this message points "+
-					"at, %s. There are no file attachments.", chatlet.MaxLinks, linkShape),
+				"description": fmt.Sprintf("Up to %d URLs, %s. There are no file attachments.",
+					chatlet.MaxLinks, linkShape),
 			},
 			"asks": asksParam(chatAsks),
 		},
@@ -859,11 +852,8 @@ func (t *replyInThread) Description() string { return t.DescriptionAmong(nil) }
 // the read that shows a message's id, which `reply_to` takes, named where the
 // reader holds it, as its schema cannot (ADR-0214).
 func (t *replyInThread) DescriptionAmong(offered []string) string {
-	return "Answer a message, under its own thread. This is where an answer " +
-		"belongs: it sits beside the question, and everybody already in that " +
-		"thread hears it. Replying to a reply puts you in the same thread — " +
-		"threads here are one level deep." + ifOffered(offered, ReadChannelTool, " "+ReadChannelTool+
-		" shows each message's id.")
+	return "Answer a message in its thread, beside the question, where everybody in the thread hears it." +
+		ifOffered(offered, ReadChannelTool, " "+ReadChannelTool+" shows each message's id.")
 }
 
 func (t *replyInThread) Parameters() map[string]any {
@@ -876,8 +866,8 @@ func (t *replyInThread) Parameters() map[string]any {
 			},
 			"reply_to": map[string]any{
 				"type": "string",
-				"description": "The id of the message you are answering — the " +
-					"one you were woken about, or one a read of the room returned.",
+				"description": "The id of the message you answer: the one you were woken about, or one " +
+					"you read.",
 			},
 			"body": map[string]any{
 				"type":        "string",
@@ -885,7 +875,7 @@ func (t *replyInThread) Parameters() map[string]any {
 			},
 			"links": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
-				"description": fmt.Sprintf("Up to %d URLs, %s. No file attachments.",
+				"description": fmt.Sprintf("Up to %d URLs, %s. There are no file attachments.",
 					chatlet.MaxLinks, linkShape),
 			},
 			"asks": asksParam(chatAsks),
@@ -942,11 +932,8 @@ var _ tools.SeatCallable = (*sendDM)(nil)
 func (t *sendDM) Name() string { return SendDMTool }
 
 func (t *sendDM) Description() string {
-	return "Say something privately to one colleague, or to a few. Use it for " +
-		"what is genuinely between you — NEVER to answer a question that was " +
-		"asked in the open, where the answer is the thing everybody else in " +
-		"the room is waiting for too. The conversation is opened if it is not " +
-		"open already."
+	return "Message one colleague, or a few, privately. Never answer there a question asked in the open: " +
+		"the rest of the room is waiting for that answer too."
 }
 
 func (t *sendDM) Parameters() map[string]any {
@@ -955,15 +942,14 @@ func (t *sendDM) Parameters() map[string]any {
 		"properties": map[string]any{
 			"to": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
-				"description": fmt.Sprintf("Handles, up to %d including you. "+
-					"Past that a conversation is a room, which has a name "+
-					"people can join by.", chatlet.MaxDMParticipants),
+				"description": fmt.Sprintf("Handles, up to %d including you; more than that need a room.",
+					chatlet.MaxDMParticipants),
 			},
-			"body": map[string]any{"type": "string", "description": "What to say."},
+			"body": map[string]any{"type": "string", "description": "What to say, in markdown."},
 			"links": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
-				"description": fmt.Sprintf("Up to %d URLs this message points "+
-					"at, %s. There are no file attachments.", chatlet.MaxLinks, linkShape),
+				"description": fmt.Sprintf("Up to %d URLs, %s. There are no file attachments.",
+					chatlet.MaxLinks, linkShape),
 			},
 			"asks": asksParam(chatAsks),
 		},
@@ -1104,16 +1090,10 @@ var _ tools.SeatCallable = (*readChannel)(nil)
 func (t *readChannel) Name() string { return ReadChannelTool }
 
 func (t *readChannel) Description() string {
-	return "Read what was said in a room, newest first — or one thread in it, " +
-		"oldest first, by naming the message it hangs off. A room's page holds " +
-		"no replies: a message somebody replied to carries `thread` with how " +
-		"many, and its replies are read by naming it as `thread`. A thread you were " +
-		"woken in is handed to you at turn start under `## The thread so far`; " +
-		"read it here only where that block says it is incomplete. The rest " +
-		"of the room is not handed to you, so read it here when your answer " +
-		"depends on what was said before. A message carrying an `event` is the " +
-		"room's own change (who joined or was added, a new topic or " +
-		"description), not something anybody said, and takes no reply."
+	return "Read a room, newest first, or one thread in it, oldest first. A message with replies carries " +
+		"`thread`, how many it has. One with an `event` is a change to the room that nobody said, and " +
+		"takes no reply. The thread you were woken in is in your prompt already, under `## The thread so " +
+		"far`; read it here only where that says it is incomplete."
 }
 
 func (t *readChannel) Parameters() map[string]any {
@@ -1125,19 +1105,17 @@ func (t *readChannel) Parameters() map[string]any {
 				"description": "The room: its id, or its name.",
 			},
 			"thread": map[string]any{
-				"type": "string",
-				"description": "The id of the message a thread hangs off. " +
-					"Omit for the room itself.",
+				"type":        "string",
+				"description": "The id of the message a thread hangs off; the room itself by default.",
 			},
 			"limit": map[string]any{
 				"type": "integer",
-				"description": fmt.Sprintf("How many messages, 1..%d (default %d).",
+				"description": fmt.Sprintf("1 to %d, %d by default.",
 					chatlet.MaxLimit, chatlet.DefaultLimit),
 			},
 			"cursor": map[string]any{
-				"type": "string",
-				"description": "The `next_cursor` from the previous page, to " +
-					"keep reading.",
+				"type":        "string",
+				"description": "The previous page's `next_cursor`.",
 			},
 		},
 		"required": []any{"channel"},
@@ -1220,10 +1198,8 @@ func (t *searchMessages) Description() string { return t.DescriptionAmong(nil) }
 // DescriptionAmong is the tool for a reader offered the tools named in offered:
 // the read of one room named where the reader holds it (ADR-0214).
 func (t *searchMessages) DescriptionAmong(offered []string) string {
-	return "Find a message by what it SAYS, ranked across every room you can " +
-		"read. Use it when you remember that something was discussed but not " +
-		"where: \"the decision about the retry backoff\"." + ifOffered(offered, ReadChannelTool, " "+
-		ReadChannelTool+" is the other half — it reads one room in order, from a point you name.")
+	return "Find a message by what it says, ranked across every room you can read." +
+		ifOffered(offered, ReadChannelTool, " "+ReadChannelTool+" reads one room in order.")
 }
 
 func (t *searchMessages) Parameters() map[string]any {
@@ -1232,20 +1208,20 @@ func (t *searchMessages) Parameters() map[string]any {
 		"properties": map[string]any{
 			"text": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("What was said, in plain words — at "+
-					"most %d bytes. Not a query language.", knowledge.MaxQueryBytes),
+				"description": fmt.Sprintf("What was said, in plain words, at most %d bytes.",
+					knowledge.MaxQueryBytes),
 			},
 			"channel": map[string]any{
 				"type":        "string",
-				"description": "Narrow to one room. Omit for every room you can read.",
+				"description": "Only this room.",
 			},
 			"author": map[string]any{
 				"type":        "string",
-				"description": "Narrow to one speaker's handle.",
+				"description": "Only what this handle said.",
 			},
 			"limit": map[string]any{
 				"type": "integer",
-				"description": fmt.Sprintf("How many messages, 1..%d (default %d).",
+				"description": fmt.Sprintf("1 to %d, %d by default.",
 					search.MaxChatSearchLimit, search.ChatSearchLimit),
 			},
 		},
@@ -1303,16 +1279,26 @@ func (t *searchMessages) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if err != nil {
 		return chatReadFailure(ctx, SearchMessagesTool, err), nil
 	}
+	// WHAT THE SEARCH LEFT UNREAD, and how to reach it.
+	unread := ""
+	if answer.Cut != nil {
+		unread = answer.Cut.String() + ". Name one `channel` or one `author`, or add a " +
+			"rarer word, to look further back."
+	}
 	if len(answer.Hits) == 0 {
-		if answer.Building {
-			// Not "nothing matched": the index is still catching up, and a
-			// seat told nobody said it acts on that.
-			return tools.Result{Output: "Nothing matched yet — but the chat " +
+		// Never "nothing matched" where a message may be missing: a seat told
+		// nobody said it acts on that.
+		none := "Nothing in the rooms you can read matches that."
+		switch {
+		case answer.Building:
+			none = "Nothing matched yet — but the chat " +
 				"index is still being built, so a message that says this may " +
 				"not be indexed yet. Read the room with " + ReadChannelTool + " if you " +
-				"know where it was said, or search again shortly."}, nil
+				"know where it was said, or search again shortly."
+		case unread != "":
+			none = "Nothing found, but " + unread
 		}
-		return tools.Result{Output: "Nothing in the rooms you can read matches that."}, nil
+		return tools.Result{Output: none}, nil
 	}
 	read := newForeignRead(turn, actor.Name())
 	rows := make([]chatHitRow, 0, len(answer.Hits))
@@ -1331,6 +1317,9 @@ func (t *searchMessages) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if answer.Building {
 		// Said beside the hits too: they are what the index had reached.
 		out["building"] = true
+	}
+	if unread != "" {
+		out["note"] = unread
 	}
 	return read.answer(ctx, SearchMessagesTool, out,
 		"Narrow it with `channel`, `author` or a shorter `limit`.")
@@ -1359,9 +1348,8 @@ var _ tools.SeatCallable = (*listChannels)(nil)
 func (t *listChannels) Name() string { return ListChannelsTool }
 
 func (t *listChannels) Description() string {
-	return "List the rooms you are in, most recently active first, with what " +
-		"each is for and the last thing said in it. Any room you may read is " +
-		"also reached by its name, joined or not."
+	return "List the rooms you are in, most recently active first: what each is for and the last thing " +
+		"said in it. A room you may read is reached by its name, joined or not."
 }
 
 func (t *listChannels) Parameters() map[string]any {
@@ -1369,9 +1357,8 @@ func (t *listChannels) Parameters() map[string]any {
 		"type": "object",
 		"properties": map[string]any{
 			"include_archived": map[string]any{
-				"type": "boolean",
-				"description": "Include rooms that are closed to new messages. " +
-					"They are readable for ever; nothing more can be said in them.",
+				"type":        "boolean",
+				"description": "Include rooms closed to new messages, which are still read.",
 			},
 		},
 	}
@@ -1525,10 +1512,8 @@ var _ tools.SeatCallable = (*reactToMessage)(nil)
 func (t *reactToMessage) Name() string { return ReactToMessageTool }
 
 func (t *reactToMessage) Description() string {
-	return "Put one emoji on a message, or take yours back with `remove`. It " +
-		"is an acknowledgement and NOT an answer: nobody is woken by it, and " +
-		"a question asked of you is still unanswered after it. If you have " +
-		"something to say, reply."
+	return "Put an emoji on a message, or take yours back. It wakes nobody and answers nothing: a question " +
+		"asked of you is still open after it."
 }
 
 func (t *reactToMessage) Parameters() map[string]any {
@@ -1541,15 +1526,15 @@ func (t *reactToMessage) Parameters() map[string]any {
 			},
 			"message_id": map[string]any{
 				"type":        "string",
-				"description": "The id of the message to react to.",
+				"description": "The id of the message.",
 			},
 			"emoji": map[string]any{
 				"type":        "string",
-				"description": "A shortcode, e.g. \":eyes:\" or \":+1:\".",
+				"description": "A shortcode, such as \":eyes:\" or \":+1:\".",
 			},
 			"remove": map[string]any{
 				"type":        "boolean",
-				"description": "True to take your own reaction back.",
+				"description": "True takes yours back.",
 			},
 		},
 		"required": []any{"channel", "message_id", "emoji"},
@@ -1608,11 +1593,8 @@ var _ tools.SeatCallable = (*joinChannel)(nil)
 func (t *joinChannel) Name() string { return JoinChannelTool }
 
 func (t *joinChannel) Description() string {
-	return "Join a room, so that what is said there reaches you. Only yours " +
-		"to change: this adds you and nobody else. A private room is not " +
-		"joinable — somebody already in it adds you — and neither is a " +
-		"unit's own room: its membership is the org chart's, and the next " +
-		"apply would take you back out."
+	return "Join a room, so what is said there reaches you. A private room is joined only when a member " +
+		"adds you; a unit's own room follows the org chart."
 }
 
 func (t *joinChannel) Parameters() map[string]any {
@@ -1659,9 +1641,8 @@ var _ tools.SeatCallable = (*leaveChannel)(nil)
 func (t *leaveChannel) Name() string { return LeaveChannelTool }
 
 func (t *leaveChannel) Description() string {
-	return "Leave a room, so that what is said there stops reaching you. Only " +
-		"yours to change. A unit's own room cannot be left — its membership " +
-		"is the org chart's, and the next apply would put you back."
+	return "Leave a room, so what is said there stops reaching you. A unit's own room follows the org " +
+		"chart and can't be left."
 }
 
 func (t *leaveChannel) Parameters() map[string]any {

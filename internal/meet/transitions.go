@@ -141,7 +141,7 @@ func (m Meet) Join(key string, how How, launchID, turnID string, at time.Time) (
 		return Meet{}, types.MeetJoined{}, ErrNoChange
 	}
 	if p.State != StateJoined {
-		p.Since, p.Waiting = m.Seq, nil
+		p.Since, p.Unread, p.Waiting = m.Seq, 0, nil
 	}
 	p.State, p.How, p.LaunchID, p.TurnID, p.Reason, p.ClaimedBy, p.At = StateJoined, how, launchID, turnID, "",
 		nil, at.UTC()
@@ -196,9 +196,10 @@ func (m Meet) Leave(key string, why Reason, at time.Time) (Meet, types.MeetLeft,
 // Send numbers one message, answering the new seq: from a joined participant,
 // by its key, or the engine's own word where from is empty (only it may be
 // closing). A participant's message counts against the budget
-// ([ErrBudgetSpent] once it is spent) and marks what it spoke; asksAnswer
-// marks each addressee asked (to holds keys), every other participant still
-// in it where to is empty. The caller builds the row with [MessageSent].
+// ([ErrBudgetSpent] once it is spent) and marks what it spoke. Its addressees are
+// to's keys, every other participant still in it where to is empty: it is sent to
+// each joined one, whose wait it ends ([Participant.Unread]), and asksAnswer marks
+// every one asked. The caller builds the row with [MessageSent].
 func (m Meet) Send(from string, to []string, asksAnswer, closing bool, at time.Time) (Meet, int, error) {
 	if !m.Open() {
 		return Meet{}, 0, ErrClosed
@@ -229,12 +230,15 @@ func (m Meet) Send(from string, to []string, asksAnswer, closing bool, at time.T
 		m.Used++
 		m.Participants[sender].Spoke = m.Seq
 	}
-	if asksAnswer {
-		for i, p := range m.Participants {
-			addressed := slices.Contains(to, p.Key()) || (len(to) == 0 && p.Key() != from && p.State.in())
-			if addressed {
-				m.Participants[i].Asked = m.Seq
-			}
+	for i, p := range m.Participants {
+		if !slices.Contains(to, p.Key()) && (len(to) > 0 || p.Key() == from || !p.State.in()) {
+			continue
+		}
+		if asksAnswer {
+			m.Participants[i].Asked = m.Seq
+		}
+		if p.State == StateJoined {
+			m.Participants[i].Unread = m.Seq
 		}
 	}
 	m.LastAt = at.UTC()
@@ -269,8 +273,13 @@ func (m Meet) Close(by string, why CloseReason, at time.Time) (Meet, types.MeetC
 		m.Participants[i].Waiting = nil
 	}
 	m.ClosedAt, m.ClosedBy, m.CloseReason = at, by, why
-	return m, types.MeetClosed{MeetID: m.ID, ClosedBy: by, CloseReason: string(why), MessageCount: m.Seq,
-		DurationMS: at.Sub(m.OpenedAt).Milliseconds()}, nil
+	return m, m.ClosedRow(), nil
+}
+
+// ClosedRow is the row of the closed meet's close, off its record.
+func (m Meet) ClosedRow() types.MeetClosed {
+	return types.MeetClosed{MeetID: m.ID, ClosedBy: m.ClosedBy, CloseReason: string(m.CloseReason),
+		MessageCount: m.Seq, DurationMS: m.ClosedAt.Sub(m.OpenedAt).Milliseconds()}
 }
 
 // Answer records seat's word on the closed meet's outcome, with its row; the

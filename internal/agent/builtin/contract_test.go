@@ -26,24 +26,50 @@ import (
 // is a set of its own.
 func everySchema(t *testing.T) map[string]map[string]any {
 	t.Helper()
+	out := map[string]map[string]any{}
+	for where, tool := range everyTool(t) {
+		out[where] = tool.schema
+	}
+	return out
+}
+
+// servedTool is a builtin as one surface's reader, offered the rest of that
+// surface, reads it.
+type servedTool struct {
+	description string
+	schema      map[string]any
+}
+
+// everyTool is every builtin by where it is served and its name.
+func everyTool(t *testing.T) map[string]servedTool {
+	t.Helper()
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, gated(fullDeps(t))); err != nil {
 		t.Fatal(err)
 	}
-	out := map[string]map[string]any{}
+	seat := make([]tools.Callable, 0, len(reg.Names()))
 	for _, e := range reg.Snapshot().Entries() {
-		out["seat:"+e.Tool.Name()] = e.Tool.Parameters()
-	}
-	for _, tool := range runSurface() {
-		out["run:"+tool.Name()] = tool.Parameters()
+		seat = append(seat, e.Tool)
 	}
 	operator := builtin.OperatorTools(operatorDeps(t))
 	if len(operator) == 0 {
 		t.Fatal("the operator surface serves no tool")
 	}
-	for _, tool := range operator {
-		out["operator:"+tool.Name()] = tool.Parameters()
+	out := map[string]servedTool{}
+	serve := func(where string, served, beside []tools.Callable) {
+		offered := make([]string, 0, len(served)+len(beside))
+		for _, tool := range slices.Concat(served, beside) {
+			offered = append(offered, tool.Name())
+		}
+		for _, tool := range served {
+			out[where+":"+tool.Name()] = servedTool{
+				description: tools.DescriptionAmong(tool, offered), schema: tool.Parameters()}
+		}
 	}
+	run := runSurface()
+	serve("seat", seat, run)
+	serve("run", run, seat)
+	serve("operator", operator, nil)
 	return out
 }
 
@@ -57,9 +83,13 @@ func runSurface() []tools.Callable {
 		builtin.NewCodeCheckout(&checkoutDesk{}),
 		builtin.NewWaitForBrowser(sweepBrowserWaits{}),
 		builtin.NewTrustRepositoryConfig(&trustDesk{}),
+		builtin.NewHandBack(&handBackDesk{}),
 	}
 	for _, tool := range builtin.NewRunTools(sweepRuns{}) {
 		out = append(out, tool)
+	}
+	for _, entry := range builtin.NewMeetTools(sweepMeets{}) {
+		out = append(out, entry.Tool)
 	}
 	return out
 }

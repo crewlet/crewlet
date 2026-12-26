@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -514,5 +515,61 @@ func TestAManifestGitHubCannotDeliverToHasNoWebhook(t *testing.T) {
 	})
 	if on.HookAttributes["active"] != true || on.HookAttributes["url"] == nil {
 		t.Errorf("hook = %v, want it active at its address", on.HookAttributes)
+	}
+}
+
+// A SEAT THE COMPANY RECORDS NO INSTALLED APP FOR HAS NO TOKEN TO KEEP, and one whose
+// key only did not resolve may.
+//
+// Mutation: answer both alike.
+func TestAnAppGoneIsAClearNoAndAKeyUnreadIsNone(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		seat github.SeatApp
+		want bool
+	}{
+		"no app":          {github.SeatApp{Handle: "swe", InstallationID: 7, Key: "k"}, true},
+		"no installation": {github.SeatApp{Handle: "swe", AppID: 1, Key: "k"}, true},
+		"no key":          {github.SeatApp{Handle: "swe", AppID: 1, InstallationID: 7}, false},
+	} {
+		_, err := new(github.Issuer).Token(t.Context(), github.SeatAppOptions{}, tc.seat, time.Minute)
+		if !errors.Is(err, github.ErrNotInstalled) || github.Withdrawn(err) != tc.want {
+			t.Errorf("%s: %v, withdrawn = %v, want %v", name, err, github.Withdrawn(err), tc.want)
+		}
+	}
+}
+
+// A TOKEN WITH NO EXPIRY TO COME IS AN ANSWER NOT READ, one that names none and one
+// already past alike: it's handed to nobody, takes nothing away, and the next ask is
+// GitHub's to answer.
+//
+// Mutation: take what GitHub answered whatever its expiry.
+func TestATokenWithNoExpiryToComeIsNotTaken(t *testing.T) {
+	t.Parallel()
+	c := &clock{at: time.Date(2026, 10, 26, 12, 0, 0, 0, time.UTC)}
+	for name, at := range map[string]time.Time{"none": {}, "past": c.now().Add(-time.Minute), "now": c.now()} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var good atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				answer := map[string]any{"token": "ghs_made_up"}
+				if good.Load() {
+					answer["expires_at"] = c.now().Add(time.Hour)
+				} else if !at.IsZero() {
+					answer["expires_at"] = at
+				}
+				_ = json.NewEncoder(w).Encode(answer)
+			}))
+			t.Cleanup(srv.Close)
+			issuer, opts, seat := &github.Issuer{Now: c.now}, github.SeatAppOptions{APIBase: srv.URL}, installedSeat(t, "senior-engineer", 7)
+			got, err := issuer.Token(t.Context(), opts, seat, github.ToolTokenLife)
+			if got.Token != "" || !errors.Is(err, github.ErrUnread) || github.Withdrawn(err) {
+				t.Errorf("Token = a token: %v, %v; want none, as an answer not read", got.Token != "", err)
+			}
+			good.Store(true)
+			if _, err = issuer.Token(t.Context(), opts, seat, github.ToolTokenLife); err != nil {
+				t.Errorf("the next ask = %v, want a token", err)
+			}
+		})
 	}
 }

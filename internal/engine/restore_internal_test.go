@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -152,10 +153,11 @@ func TestARestoreRefusesACorruptedBackupAndWritesNothing(t *testing.T) {
 	}
 }
 
-// A RESTORE REFUSES A BACKUP A NEWER BUILD TOOK, naming the build: a store copy
+// A RESTORE REFUSES A BACKUP HOLDING WHAT THIS BUILD DOES NOT KNOW: a store copy
 // at a schema version this binary does not carry, a position on a state log it
 // does not register, and a manifest field it does not know. Each would restore
-// something this build cannot read or would leave behind.
+// something this build cannot read or would leave behind. It sends the reader to
+// the build that took the backup and no newer one, which may know it no better.
 func TestARestoreRefusesAnIncompatibleBackup(t *testing.T) {
 	t.Parallel()
 	e := mixedNode(t)
@@ -185,8 +187,9 @@ func TestARestoreRefusesAnIncompatibleBackup(t *testing.T) {
 			})
 			target := restoreTarget(t, boot)
 			_, err := Restore(t.Context(), target, RestoreOptions{From: newer})
-			if !errors.Is(err, backup.ErrIncompatible) || !strings.Contains(err.Error(), "v9.9.9") {
-				t.Fatalf("restore of a backup with %s = %v, want ErrIncompatible naming v9.9.9", name, err)
+			const says = "by engine v9.9.9, so restore it with that build"
+			if !errors.Is(err, backup.ErrIncompatible) || !strings.HasSuffix(err.Error(), says) {
+				t.Fatalf("restore of a backup with %s = %v, want ErrIncompatible ending %q", name, err, says)
 			}
 			wroteNothing(t, target)
 		})
@@ -448,6 +451,13 @@ func TestARestoreOntoAnExternalBrokerTouchesOnlyTheBackupsStreams(t *testing.T) 
 	if _, err := Restore(ctx, target, RestoreOptions{From: dir}); err != nil {
 		t.Fatalf("restore onto the external broker: %v", err)
 	}
+	// THE BACKUP HOLDS WHAT ITS NODE SAID OF ITSELF as it was taken, that it was starting, which
+	// stands for less than a minute.
+	record, err := kv.FindNodesAway(ctx, js, coordinationStoresOf(target).fleet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offTheRecord(ctx, t, record, coverageNodeID)
 	if _, err := js.CreateStream(ctx, natsjs.StreamConfig{Name: "CREWLET_LATER", Subjects: []string{"crewlet.later.>"}}); err != nil {
 		t.Fatalf("create a later timeline's stream: %v", err)
 	}
@@ -480,6 +490,19 @@ func TestARestoreOntoAnExternalBrokerTouchesOnlyTheBackupsStreams(t *testing.T) 
 		if _, err := js.Stream(ctx, s.Name); err != nil {
 			t.Errorf("the backup's stream %s is not on the external broker: %v", s.Name, err)
 		}
+	}
+}
+
+// offTheRecord takes nodes off record, as the time each entry stands does of itself.
+func offTheRecord(ctx context.Context, t *testing.T, record coord.NodesAwayRecords, nodes ...string) {
+	t.Helper()
+	if err := writeAway(ctx, record, clockHere, func(away coord.NodesAway, now fleettime.Clock) (coord.NodesAway, error) {
+		for _, node := range nodes {
+			away = away.Without(node, now)
+		}
+		return away, nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -664,6 +687,7 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 	target := restoreTarget(t, boot)
 	target.Stream = boot.Stream
 	onBucket(target, bucketB.URL)
+	e.StopInstead() // By what runs it, so that nobody waits for it.
 	e.Stop(context.Background())
 
 	// WHILE A NODE HOLDS A PRESENCE LEASE ON THE BROKER it is using the
@@ -693,6 +717,23 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 	if _, err := leases.Release(ctx, lease.Resource, lease.Owner, lease.Epoch); err != nil {
 		t.Fatalf("release the presence lease: %v", err)
 	}
+
+	// AND WHILE ONE IS ONLY AWAY: it runs without a lease, or comes back.
+	record, err := kv.FindNodesAway(ctx, js, coordinationStoresOf(target).fleet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drained, stopped, lapsed := isAway("other-node", coord.AwayDrained), isAway("third-node", coord.AwayGone),
+		isAway("old-node", coord.AwayDrained)
+	drained.Reason, lapsed.Until = coord.AwayDrain, clockHere().DeadlineIn(-time.Hour)
+	writesAway(ctx, t, record, drained, stopped, lapsed)
+	_, err = Restore(ctx, target, RestoreOptions{From: dir, DryRun: true})
+	if !errors.Is(err, ErrNodesRunning) || strings.Contains(err.Error(), "old-node") ||
+		!strings.Contains(err.Error(), "other-node is drained and third-node is restarting (it has stopped, and is "+
+			"waited for until "+stopped.Until.Shown().UTC().Format(time.RFC3339)+")") {
+		t.Fatalf("a restore while nodes are only away = %v, want ErrNodesRunning saying what each does", err)
+	}
+	offTheRecord(ctx, t, record, "other-node", "third-node")
 
 	// A CLUSTER WHOSE STREAMS WERE NOT RESTORED FIRST is refused, naming them.
 	empty := restoreTarget(t, boot)

@@ -34,6 +34,10 @@ func (p Paths) memoryMerge() string      { return p.memorySaves() + "/merge" }
 func (p Paths) memorySavesURL() string      { return p.WorkDir() + "/memory-saves-url" }
 func (p Paths) memorySavesURLFresh() string { return p.memorySavesURL() + "-fresh" }
 
+// memorySavesDir is the file naming the directory the notes are saved from, a line:
+// written by the launch that restored them there, and by none that left it alone.
+func (p Paths) memorySavesDir() string { return p.WorkDir() + "/memory-saves-dir" }
+
 func (p Paths) claudeMemoryPlugin() string { return p.WorkDir() + "/claude-memory-saves" }
 
 // memorySavesConfig is the helper's -config, as internal/notehelper's memoryConfig
@@ -82,7 +86,7 @@ func writeClaudeMemorySaves(ctx context.Context, box sandbox.Sandbox, req sandbo
 	}
 	dir, _ := NewClaudeCode().SavedMemoryDir()
 	files := map[string]any{paths.memorySaves() + "/config.json": memorySavesConfig{Route: paths.memorySavesURL(),
-		Dir: paths.memoryAnnounced(), State: paths.memorySaves(), Merge: paths.memoryMerge(), Capped: req.Limits.MaxTurns > 0}}
+		Dir: paths.memorySavesDir(), State: paths.memorySaves(), Merge: paths.memoryMerge(), Capped: req.Limits.MaxTurns > 0}}
 	texts := []memorySavesText{}
 	for i, t := range req.Memory.Open {
 		rel, in := strings.CutPrefix(t.Path, dir+"/")
@@ -141,16 +145,17 @@ func claudeMemoryHelper(paths Paths) string {
 // that has the helper look at the notes as the run finds them and starts the plugin.
 // WHERE IT CAN'T, THE RUN STARTS WITHOUT IT and its end keeps every note: a release
 // older than the plugin's hooks were measured on, a box with no helper or whose
-// settings run no plugin's hook ([Paths.ClaudeHooksOffBy]), or notes in a directory
-// the launch could not name.
+// settings run no plugin's hook ([Paths.ClaudeHooksOffBy]), or notes in a directory the
+// launch could not name or left alone ([Paths.memorySavesDir]), a checkout's say, or
+// outside the box's home: those are not the seat's.
 func claudeMemorySavesGate(req sandbox.RunRequest, paths Paths) string {
 	if !savesClaudeMemory(req) {
 		return ""
 	}
 	q := shellword.Quote
-	return "if at " + floorArgs(claudeCheckoutsFloor) + " && [ -x " + q(paths.ClaudeNoteHelper()) + " ] && [ ! -s " +
-		q(paths.ClaudeHooksOffBy()) + " ] && [ -s " + q(paths.memoryAnnounced()) + " ] && " +
-		claudeMemoryHelper(paths) + ` -left < /dev/null; then set -- "$@" --plugin-dir ` + q(paths.claudeMemoryPlugin()) +
+	return homeInsideShell(paths.Home) + "if at " + floorArgs(claudeCheckoutsFloor) + " && [ -x " + q(paths.ClaudeNoteHelper()) +
+		" ] && [ ! -s " + q(paths.ClaudeHooksOffBy()) + " ] && [ -s " + q(paths.memorySavesDir()) + " ] && IFS= read -r cmsd < " +
+		q(paths.memorySavesDir()) + ` && crinhome "${cmsd%/*}" && ` + claudeMemoryHelper(paths) + ` -left < /dev/null; then set -- "$@" --plugin-dir ` + q(paths.claudeMemoryPlugin()) +
 		"; fi\n"
 }
 

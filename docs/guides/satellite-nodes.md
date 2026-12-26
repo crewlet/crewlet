@@ -297,8 +297,9 @@ While booting it answers as every starting node does
 provisioned what it uses (a satellite holds no store, so that is all its
 recovery). Each step is bounded: a minute for the link, five minutes for each
 bring-up (the event streams, the coordination buckets, the object store's
-bucket); past any of them it exits. Then `200` with `"phase": "preparing"`
-while its company's tools come up.
+bucket); past any of them the start fails, to be [tried
+again](../reference/cli.md#when-the-engine-fails). Then `200` with
+`"phase": "preparing"` while its company's tools come up.
 
 `/ready` answers whether the node is **doing its work**, since a satellite
 takes no traffic to steer. It is `503` until all of these hold, naming the
@@ -321,13 +322,15 @@ A satellite without `data` runs no state log, so it evaluates only the
 itself: `objective_burn` (its seats' runs carrying their sessions, and their
 artifact publishes), `volume_low`, `wal_large` and `pool_starved` (its scratch
 store), `box_line_short` and `box_room_held` (its room for boxes),
-`box_quota_held` (its agents waiting for the quota of boxes on Kubernetes), and
-`run_hold_turned_away` (a run held open whose reports no node takes). Each reaches you from the satellite: its own `alarm_raised` line and
+`box_quota_held` (its agents waiting for the quota of boxes on Kubernetes),
+`run_hold_turned_away` (a run held open whose reports no node takes), and
+`sealed_box_waits` (its agents' conversations waiting for their box). Each reaches you from the satellite: its own `alarm_raised` line and
 `crewlet.alarm.active` gauge, its row on **Settings › Nodes** and `GET /fleet`,
 and the administrators' notices. `/health` counts them, and no alarm makes a
 probe fail: neither restarting the node nor withdrawing its seats clears one.
 The data nodes raise every other alarm, among them the model, MCP server and
-`executor_resume_blocked` alarms of the satellite's seats.
+`executor_resume_blocked` alarms of the satellite's seats, and the one that [the
+satellite can't start](fleet.md#a-node-that-should-run-and-doesnt).
 
 Two failures to know by sight:
 

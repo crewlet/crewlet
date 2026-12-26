@@ -31,16 +31,15 @@ import (
 const readyLine = "crewlet-browser-ensure/1 ready helper=0123456789abcdef pin=0.0.86 node=22.23.5 " +
 	"chromium=157.0.8103.50 build=expected sandbox=required supervisor=started"
 
-// ENSURE SPEAKS ONLY ITS CLOSED LINES: ParseEnsure reads the last non-empty
-// line of the first 4 KiB, which must be the line's grammar whole. A ready
+// ENSURE SPEAKS ONLY ITS CLOSED LINES: ParseEnsure reads the first line
+// of what ensure said, which must be the line's grammar whole. A ready
 // line carries every field it requires, a node and a pin a prerelease's tag
 // at most, and build, sandbox and supervisor each a value of its type; a
 // withheld one any reason the box prints with any of its causes; an unknown
 // key is ignored, and anything else is unreadable: bad_line, or no_line.
 //
 // Mutations, each red: accept a reason off the list, or one only the engine
-// gives; read the first line, not the last; read past 4 KiB; let ready pass
-// without build; a node grammar with no prerelease's tag.
+// gives; read the last line, not the first; let ready pass without build; a node grammar with no prerelease's tag.
 func TestEnsureSpeaksOnlyItsClosedLines(t *testing.T) {
 	t.Parallel()
 	withheld := func(rest string) string { return "crewlet-browser-ensure/1 withheld " + rest }
@@ -56,7 +55,7 @@ func TestEnsureSpeaksOnlyItsClosedLines(t *testing.T) {
 	}
 	rows := []row{
 		{name: "ready", stdout: readyLine + "\n", want: full},
-		{name: "ready after other output", stdout: "warming up\n" + readyLine + "\n\n", want: full},
+		{name: "ready before a profile's words as the shell ends", stdout: readyLine + "\nbye\n", want: full},
 		{name: "ready with a later build's key", stdout: readyLine + " frames=2\n", want: full},
 		{name: "ready on a Node prerelease", stdout: strings.Replace(readyLine, "node=22.23.5",
 			"node=27.0.0-alpha.0.1.1", 1), want: alpha},
@@ -65,11 +64,10 @@ func TestEnsureSpeaksOnlyItsClosedLines(t *testing.T) {
 		{name: "withheld", stdout: withheld("reason=chromium_missing cause=not_found node=22.23.5\n"),
 			want: boxhelper.Ensure{Verdict: browser.EnsureWithheld, Reason: browser.ReasonChromiumMissing,
 				Cause: browser.CauseNotFound, Node: "22.23.5"}},
-		{name: "the last line read, not the first", stdout: withheld("reason=node_missing cause=not_on_path\n") + readyLine,
-			want: full},
-		{name: "a line past the first 4 KiB is never read",
-			stdout:     readyLine + "\n" + strings.Repeat("x", 5000) + "\n" + withheld("reason=node_missing cause=not_on_path"),
-			unreadable: browser.CauseBadLine},
+		{name: "the first line read, not the last", stdout: withheld("reason=node_missing cause=not_on_path\n") + readyLine,
+			want: boxhelper.Ensure{Verdict: browser.EnsureWithheld, Reason: browser.ReasonNodeMissing,
+				Cause: browser.CauseNotOnPath}},
+		{name: "ready after other output", stdout: "warming up\n" + readyLine + "\n", unreadable: browser.CauseBadLine},
 		{name: "no output", stdout: "", unreadable: browser.CauseNoLine},
 		{name: "blank lines alone", stdout: "\n\n\n", unreadable: browser.CauseNoLine},
 		{name: "ready without build", stdout: strings.Replace(readyLine, " build=expected", "", 1),

@@ -111,8 +111,8 @@ func (h checkoutHome) homeFile(ctx context.Context, box sandbox.Sandbox, req san
 	}
 	// A LOGIN SHELL WITH THE RUN'S ENVIRONMENT, as the run's wrapper starts it
 	// ([codexGuard]).
-	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(`{ `+candidates+`; } | { rf=; while IFS= read -r rc; do `+
-		`[ -n "$rf" ] || rf=$rc; [ ! -e "$rc" ] || { rf=$rc; break; }; done; printf '%s%s\n' `+homeHoldMark+` "$rf"; }`),
+	res, err := box.Exec(ctx, shellword.Login(`{ `+candidates+`; } | { rf=; while IFS= read -r rc; do `+
+		`[ -n "$rf" ] || rf=$rc; [ ! -e "$rc" ] || { rf=$rc; break; }; done; printf '%s\n' "$rf"; }`),
 		sandbox.ExecOptions{Env: req.Env, TimeoutSec: harnessVersionWait.Seconds()})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
@@ -120,13 +120,10 @@ func (h checkoutHome) homeFile(ctx context.Context, box sandbox.Sandbox, req san
 	if err != nil {
 		return "", fmt.Errorf("executor: asking the box which home instruction file the run holds: %w", err)
 	}
-	// AFTER THE MARK, as a login shell's profile may print too.
-	_, live, _ := strings.Cut(res.Stdout, homeHoldMark)
-	return strings.TrimSuffix(live, "\n"), nil
+	said, _ := shellword.LoginSaid(res.Stdout)
+	live, _, _ := strings.Cut(said, "\n") // its one line, before what a profile prints as the shell ends
+	return live, nil
 }
-
-// homeHoldMark comes before the file [checkoutHome.homeFile]'s ask names.
-const homeHoldMark = "crewlet-home-hold:"
 
 // heldLive marks which of several home instruction files a run holds
 // (held+heldLive names it), so the put-back restores the one that existed,
@@ -238,8 +235,8 @@ type checkoutRepoConfig struct {
 
 // repoConfigInstruction is what a run of h is told of its checkouts' own
 // config, what it holds (kinds) and what an untrusted one still brings and
-// where this start's list of them is (until): how to trust one with the note
-// helper at helper, and what no trust can cover and why ([repoconfig.Walk]).
+// where this start's list of them is (until), and how to trust one with the
+// note helper at helper, which says why where no trust can cover a config.
 func repoConfigInstruction(h repoconfig.Harness, helper, kinds, until string) string {
 	var dirs []words.Said
 	for _, d := range repoconfig.Roots(h) {
@@ -247,15 +244,10 @@ func repoConfigInstruction(h repoconfig.Harness, helper, kinds, until string) st
 	}
 	return "## Your repositories' own config\n\nA checkout's own config (every file under its " + words.And(dirs) +
 		": " + kinds + ") loads only at a digest your seat trusts, from the start after you trust it; " + until +
-		". To trust one, read its files first, then run `" + helper + " -adapter repo-config -harness " + string(h) +
-		" -dir <checkout>` in the shell and pass what it prints, with why you trust it, to `" +
-		toolname.TrustRepositoryConfig + "`. The digest covers every file as you read it, so a file changed since " +
-		"loads nothing until you trust it again. No trust can cover a config holding a link that is absolute, " +
-		"leaves those directories or follows more than 40 links, a pipe, device or socket, or a path that is not " +
-		"UTF-8, which its digest could not stand for as you read it, nor one past " +
-		fmt.Sprintf("%d files or %d MiB", repoconfig.MaxFiles, repoconfig.MaxBytes>>20) + ", which every start " +
-		"would pay to check. A Gitlet repository you cloned in the shell, under any URL, cannot be trusted until " +
-		"you check it out with `" + toolname.CodeCheckout + "`."
+		". To trust one, read its files, run `" + helper + " -adapter repo-config -harness " + string(h) +
+		" -dir <checkout>` in the shell, and pass what it prints, with why you trust it, to `" +
+		toolname.TrustRepositoryConfig + "`. A file changed since loads nothing until you trust it again. A " +
+		"Gitlet repository cloned in the shell, not with `" + toolname.CodeCheckout + "`, can't be trusted."
 }
 
 // checkoutRepoTrusts is the helper's launchTrusts: File, where the harness

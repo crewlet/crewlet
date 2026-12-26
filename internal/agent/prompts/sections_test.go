@@ -60,7 +60,7 @@ func TestATitleStandsBesideTheNameWhereverASeatIsIntroduced(t *testing.T) {
 func TestHumanColleaguesNoteAppearsOnlyInMixedOrgs(t *testing.T) {
 	t.Parallel()
 	mixed := BuildExecutor(seatIn(mixedAcme(), "eng"), ExecutorInput{}).Text
-	contains(t, mixed, "## Human colleagues", "never in a meet", "asynchronously",
+	contains(t, mixed, "## Human colleagues", "never in a meet", "They answer later",
 		// Both markers, because the identity line and the roster mark a
 		// person differently, and a note naming one would leave the other
 		// unexplained.
@@ -254,7 +254,7 @@ func TestRosterOffersAPersonsHandleOnChatlet(t *testing.T) {
 	p := BuildExecutor(seat, ExecutorInput{}).Text
 
 	contains(t, p, "**Jane Founder** (jane-founder) — **human teammate**",
-		"  - Chat: @jane-founder", "mention a person by the @handle their profile gives",
+		"  - Chat: @jane-founder", "mention them by the @handle their profile gives",
 		"`send_dm`")
 	excludes(t, p, "nobody to @-mention", "Working with them")
 
@@ -340,7 +340,7 @@ func TestTheUserMessagesBlocksAreAllPeers(t *testing.T) {
 	msg := BuildPhaseUserMessage(UserMessage{
 		TaskDescription: "THE-ASK",
 		PriorWork:       "PRIOR-WORK",
-		Endings:         endingsHeader + "\n\nHOW-EARLIER-TURNS-ENDED",
+		Endings:         turnWords.header + "\n\nHOW-EARLIER-TURNS-ENDED",
 	}).Text
 	var levels []int
 	var texts []string
@@ -413,8 +413,8 @@ func TestTheExecutorIsToldToAskAndStopOnTheBranch(t *testing.T) {
 		"## When a decision is not yours to make",
 		"an `ask` and a `decision`",
 		"`comment_on_work_item`", "`create_work_item`",
-		"END THIS TURN BLOCKED ON THAT BRANCH",
-		"Their answer wakes you with the option")
+		"the answers you expect, the one you recommend and why",
+		"Don't choose for them", "then end the turn. Their answer wakes you.")
 	excludes(t, asking, "Two to four options", "`approver`", "`contributor`")
 	// AFTER THE CONTRACT, which it qualifies, and before the tools.
 	if strings.Index(asking, "## When a decision") < strings.Index(asking, "## Your turn") {

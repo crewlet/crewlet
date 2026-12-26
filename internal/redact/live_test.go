@@ -52,7 +52,7 @@ func readLive(t testing.TB, text string, h int, r *rand.Rand, most int, flush fu
 // whether it is built in a layout that can refuse at that hold
 // ([redact.ErrDecidedEarly]): a run about as long as the hold beside a key's
 // block and a claim decided past it, and whether it is read only flushed in
-// 96 KiB pieces, a layout [TestAStreamThatDecidesEarlySaysSo] reads unflushed.
+// 96 KiB pieces, a layout [TestALayoutThatDecidesEarlyRefuses] reads unflushed.
 type liveText struct {
 	name, text  string
 	hold        int
@@ -113,12 +113,12 @@ func liveTexts(r *rand.Rand) (texts []liveText) {
 }
 
 // A LIVE STREAM WRITES WHAT THE WHOLE TEXT REDACTS TO HOWEVER IT IS FLUSHED:
-// over [liveTexts] cut and flushed at random (past three wholeBytes, in one
-// schedule each in turn, a layout flushed), where Close answers nil it wrote
-// [redact.Secrets], all final; every final count is a prefix of Secrets; a
-// text in no layout that can refuse, flushed around windows decided early,
-// is never refused; never flushed, it answers as a [redact.NewStream]. In a
-// layout that can, a flush may spare, make or move a refusal ([Stream.Flush]).
+// over [liveTexts] cut and flushed at random (past three wholeBytes in one
+// schedule, each in turn), where Close answers nil it wrote [redact.Secrets],
+// all final; every final count is a prefix of Secrets; a text in no layout that
+// can refuse is never refused; never flushed, it answers as a
+// [redact.NewStream]. In a layout that can, a flush may spare, make or move a
+// refusal ([Stream.Flush]); those are the two tests' after it, dealt apart.
 //
 // Mutation: decide each stage to what it was handed, settled or not, or have
 // the end keep what the head's flushes wrote, and a text is written otherwise
@@ -126,6 +126,26 @@ func liveTexts(r *rand.Rand) (texts []liveText) {
 // claims, and a text in no layout that can refuse is refused.
 func TestALiveStreamWritesWhatTheWholeTextRedactsToHoweverItIsFlushed(t *testing.T) {
 	t.Parallel()
+	liveWritesSecrets(t, func(tx liveText) bool { return !tx.flushedOnly })
+}
+
+// A LAYOUT THAT CAN REFUSE IS WRITTEN AS SECRETS WHERE IT IS NOT REFUSED
+// ([TestALiveStreamWritesWhatTheWholeTextRedactsToHoweverItIsFlushed]).
+func TestALiveStreamInALayoutThatCanRefuseWritesSecretsOrRefuses(t *testing.T) {
+	t.Parallel()
+	liveWritesSecrets(t, func(tx liveText) bool { return tx.flushedOnly && tx.canRefuse })
+}
+
+// A NEIGHBOUR OF A LAYOUT THAT CAN REFUSE IS NEVER REFUSED
+// ([TestALiveStreamWritesWhatTheWholeTextRedactsToHoweverItIsFlushed]).
+func TestALiveStreamNeverRefusesANeighbourOfALayoutThatCan(t *testing.T) {
+	t.Parallel()
+	liveWritesSecrets(t, func(tx liveText) bool { return tx.flushedOnly && !tx.canRefuse })
+}
+
+// liveWritesSecrets reads each of [liveTexts] that reads says is t's, each
+// cut from its own place in the whole list, whichever test reads it.
+func liveWritesSecrets(t *testing.T, reads func(liveText) bool) {
 	texts := liveTexts(rand.New(rand.NewPCG(1666, 2)))
 	schedules := []struct {
 		name string
@@ -138,18 +158,25 @@ func TestALiveStreamWritesWhatTheWholeTextRedactsToHoweverItIsFlushed(t *testing
 		{"up to 96 KiB, flushed 1 in 2", 96 << 10, 2},
 	}
 	var mu sync.Mutex
-	refused, plains, differ, early := 0, 0, 0, 0
+	read, refused, plains, differ, early, never := 0, 0, 0, 0, 0, false
 	// Judged once every text ends, as a cleanup: a sequential group around the
 	// texts would take a parallel slot again after them, behind every test queued.
 	t.Cleanup(func() {
-		if early == 0 {
+		if read == 0 {
+			t.Error("this test's part of the texts holds none, so nothing was held to Secrets")
+		}
+		if never && early == 0 {
 			t.Errorf("no flushed reading of a text in no layout that can refuse decided a window early, so none of them could be refused")
 		}
-		t.Logf("%d texts, %d of %d read as a stream refused; %d flushed live readings refused otherwise than it; %d flushed readings of a text in no layout that can refuse decided a window early", len(texts), refused, plains, differ, early)
+		t.Logf("%d of %d texts, %d of %d read as a stream refused; %d flushed live readings refused otherwise than it; %d flushed readings of a text in no layout that can refuse decided a window early", read, len(texts), refused, plains, differ, early)
 	})
 	// Each text is its own subtest, run beside the others, its cuts drawn
 	// from its own source: a layout's run is read and redacted whole.
 	for i, tx := range texts {
+		if !reads(tx) {
+			continue
+		}
+		read, never = read+1, never || !tx.canRefuse
 		t.Run(tx.name, func(t *testing.T) {
 			t.Parallel()
 			r := rand.New(rand.NewPCG(1666, uint64(100+i)))

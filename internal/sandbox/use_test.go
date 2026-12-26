@@ -85,9 +85,7 @@ func recorded(t *testing.T, l *Local, id string, run boxRun) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(layout.records(), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	madeBy(t, l, layout)
 	if err := recordRun(layout, run); err != nil {
 		t.Fatal(err)
 	}

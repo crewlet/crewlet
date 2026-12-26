@@ -430,11 +430,9 @@ const searchUnremovedMax = executorkeep.UnkeptReasonMaxBytes
 // script goes through the standard library's cProfile, whose output is
 // discarded; it keeps no exit status, so the answer is the last line printed.
 //
-// And `unchecked`, which says on the run's error stream what a launch could not
-// check or loses, and keeps it in $unc for the session record: nobody reads the
-// error stream of a run that succeeds.
+// And `unchecked`, for what a launch could not check or loses ([uncheckedShell]).
 func hermesCarryRun(paths Paths) string {
-	return "unc=\nunchecked() { printf 'crewlet: %s\\n' \"$1\" >&2; unc=\"$unc${unc:+; }$1\"; }\n" +
+	return uncheckedShell +
 		fmt.Sprintf("hcarry() { CREWLET_HERMES_OWN_HOME=\"$hhown\" hermes --run-module cProfile -o /dev/null %s \"$@\" < /dev/null 2> %s | tail -n 1; }\n",
 			shellword.Quote(paths.HermesCarry()), shellword.Quote(paths.HermesCarryErrors()))
 }
@@ -482,14 +480,16 @@ func hermesCarryAlone(paths Paths) string {
 // and under the run's own home ([hermesCarryAlone]). An exec's own PATH may hold
 // none, or another. [hermesCarryAnswer] reads it.
 func hermesCarryAsk(paths Paths, args string) string {
-	return "sh -lc " + shellword.Quote("PATH="+shellword.Quote(paths.BinDir())+`:"$PATH"; export PATH`+"\n"+
-		hermesCarryAlone(paths)+"hcarry "+args)
+	return shellword.Login("PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH` + "\n" +
+		hermesCarryAlone(paths) + "hcarry " + args)
 }
 
-// hermesCarryAnswer is what [hermesCarryAsk] answered: its last line, since the
-// profile a login shell reads may print before it.
+// hermesCarryAnswer is what [hermesCarryAsk] answered: the one line `hcarry` prints,
+// past what the login profile printed and before what it prints as the shell ends.
 func hermesCarryAnswer(res sandbox.ExecResult) string {
-	return string(lastLine([]byte(strings.TrimSpace(res.Stdout))))
+	said, _ := shellword.LoginSaid(res.Stdout)
+	answer, _, _ := strings.Cut(said, "\n")
+	return strings.TrimSpace(answer)
 }
 
 // meter is the take's meter of a Hermes archive ([carrier.meter]): no figure.

@@ -34,9 +34,9 @@ func (s *watchedStore) RunsNow(ctx context.Context) (coord.StoreNow[coord.InRuns
 	return s.PendingStore.RunsNow(ctx)
 }
 
-// A TAKEN BOX ITS TAKER LEFT IS RELEASED BY THE WATCH: a record naming a taker
-// whose row is gone, or names another box, holds its box and the budget for
-// nobody, so both go. It stays while the taker's launch is under way or its row
+// A TAKEN BOX ITS TAKER LEFT IS RELEASED BY THE WATCH once a job of the taker ran in
+// it: a record naming a taker whose row is gone, or names another box, holds its box
+// and the budget for nobody, so both go. It stays while the taker's launch is under way or its row
 // names the box, where its row cannot be read, and where the taker kept the box
 // between the watch's two reads.
 //
@@ -75,8 +75,11 @@ func TestATakenBoxItsTakerLeftIsReleasedByTheWatch(t *testing.T) {
 				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 				kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"))
 				logbook.endedTurn(t, "t3", "s-t3", "t3's")
-				if lost, err := store.Take(t.Context(), kept.Box, "t2", "t3"); err != nil || lost != "" {
+				if lost, err := store.Take(t.Context(), KeptBox{Box: kept.Box, Turn: "t2"}, "t3", ""); err != nil || lost != "" {
 					t.Fatalf("Take = %q, %v", lost, err)
+				}
+				if err := store.Change(t.Context(), recordedNow(t, store, kept.Box), func(r *KeptBox) { r.Cut = 0 }); err != nil {
+					t.Fatalf("Change: %v", err)
 				}
 				rig.coordinator.pending = &watchedStore{PendingStore: rig.pending,
 					row: func(string) (PendingRun, bool, error) {
@@ -300,7 +303,7 @@ func TestASealedBoxIsNeverBothTakenAndRestored(t *testing.T) {
 		named := false
 		sealed.naming = func() {
 			named = true
-			if lost, err := store.Take(t.Context(), kept.Box, "t2", "t9"); err != nil || lost != executorkeep.BoxEvicted {
+			if lost, err := store.Take(t.Context(), KeptBox{Box: kept.Box, Turn: "t2"}, "t9", ""); err != nil || lost != executorkeep.BoxEvicted {
 				t.Errorf("a take as the archive is named = %q, %v; want the box evicted", lost, err)
 			}
 		}

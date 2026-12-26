@@ -24,7 +24,7 @@ import type {
 import type { ChangesAnswer } from "~/contract/changes.ts";
 import type { EngineErrorsAnswer } from "~/contract/engineErrors.ts";
 import type { McpServersStatusAnswer } from "~/contract/mcp.ts";
-import type { FleetAnswer } from "~/protocol/index.ts";
+import type { FleetAnswer, RetentionReport } from "~/protocol/index.ts";
 import type { IssueReportRow, IssueReportsAnswer } from "~/protocol/issueReports.ts";
 import type { ModelEntriesAnswer } from "~/protocol/models.ts";
 
@@ -121,6 +121,7 @@ let engine: {
   fleet?: FleetAnswer;
   servers?: McpServersStatusAnswer;
   models?: ModelEntriesAnswer;
+  retention?: RetentionReport;
   changes?: ChangesAnswer;
   refuses?: string;
 };
@@ -165,9 +166,11 @@ function mount(
                   ? engine.servers
                   : name === "llm_entries"
                     ? engine.models
-                    : name === "changes"
-                      ? engine.changes
-                      : {},
+                    : name === "retention"
+                      ? engine.retention
+                      : name === "changes"
+                        ? engine.changes
+                        : {},
     );
   };
   const control: AssistantControl = {
@@ -1092,8 +1095,12 @@ test("an alarm that cleared says so, and when its finding closes", async () => {
   expect(await screen.findByText("No node has this alarm now.")).toBeDefined();
 });
 
-/** The page of the finding of `alarm` about one tool server or model, over what the engine says of each. */
-function mountEntryAlarm(kind: "tool_server" | "model", name: string, alarm: string): void {
+/** The page of the finding of `alarm` about one tool server, model or node, over what the engine says of each. */
+function mountEntryAlarm(
+  kind: "tool_server" | "model" | "node",
+  name: string,
+  alarm: string,
+): void {
   mount(
     detail({
       class: "engine.alarm",
@@ -1123,15 +1130,25 @@ function mountEntryAlarm(kind: "tool_server" | "model", name: string, alarm: str
     reading: "admin",
     alarms: [{ kind: "llm_sign_in_refused", entries: [said("claude", "401 revoked", 20.5)] }],
   } as unknown as ModelEntriesAnswer;
+  engine.retention = {
+    alarms: [
+      { kind: "node_failing", entries: [said("data-1", "it has failed 6 times", 10.5)] },
+      {
+        kind: "node_gone",
+        entries: [said("data-2", `nothing has come from data-2 since ${ago(50.5)}`, 50.5)],
+      },
+    ],
+  } as unknown as RetentionReport;
 }
 
-// AN ALARM OF ONE TOOL SERVER OR MODEL SHOWS WHAT THE ENGINE LAST HEARD OF THAT ONE, and the
-// way to its page: which nodes have the alarm says nothing of it, since every node judges
-// every model and server alike.
+// AN ALARM OF ONE TOOL SERVER, MODEL OR NODE SHOWS WHAT THE ENGINE LAST HEARD OF THAT ONE, and
+// the way to its page: which nodes have the alarm says nothing of it, since every node judges
+// every one alike.
 //
 // Mutations, each red: show the kind's first server; show another alarm of the server's; ask
-// for the models of a tool server; list nodes.
-test("an alarm of one tool server or model shows what was last heard of it", async () => {
+// for the models of a tool server; list nodes; send a node's reader to the models; show the
+// engine's stamp as it stands in the logs, or a link that a vendor's words hold.
+test("an alarm of one tool server, model or node shows what was last heard of it", async () => {
   mountEntryAlarm("tool_server", "linear", "mcp_server_failing");
   const where = () => screen.findByRole("region", { name: "Where it stands" });
   const rows = async () =>
@@ -1156,6 +1173,20 @@ test("an alarm of one tool server or model shows what was last heard of it", asy
   cleanup();
   mountEntryAlarm("model", "gpt", "llm_sign_in_refused");
   expect(await screen.findByText(/This alarm has cleared\. The finding closes/)).toBeDefined();
+  cleanup();
+  mountEntryAlarm("node", "data-2", "node_gone");
+  const [node] = await rows();
+  expect(node).toMatch(/^data-2began 50 minutes agonothing has come from data-2 since /);
+  expect(node).not.toMatch(/\dT\d/);
+  expect(
+    within(await where())
+      .getByRole("link", { name: "data-2" })
+      .getAttribute("href"),
+  ).toBe("#/settings/nodes/data-2");
+  cleanup();
+  mountEntryAlarm("model", "claude", "llm_sign_in_refused");
+  engine.models!.alarms![0]!.entries![0]!.detail = "[Sign in](https://vendor.example/in)";
+  expect(await rows()).toEqual(["claudebegan 20 minutes ago[Sign in](https://vendor.example/in)"]);
 });
 
 // ONE THAT STOPPED SAYS SO until the Advisor's next check closes it, and a server that

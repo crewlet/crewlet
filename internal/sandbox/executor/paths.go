@@ -410,34 +410,33 @@
 // by the digest of its `toolUseID` and E, never the string, so what the reading
 // keeps is fixed in size whatever the thread wrote: per asked take (at most
 // [maxAskedTakes]) the firing's digest, its event as one of two constants, the
-// two records' handles, the system message's line, and the firing of the first
-// success whose stdout names the take. A context before its system message
-// pairs nothing. The success's stdout is the hook's whole answer, so it is
-// never a confirmation.
+// two records' handles, the system message's line, the firing of the first
+// success whose stdout names the take, and at most [takeFollowMax] records under
+// the pair. A context before its system message pairs nothing. The success's
+// stdout is the hook's whole answer, so never a confirmation.
+//
+// READ IS WHAT A REPLY PROVES, HELD WHAT A RESUME HANDS (#3500). A main reply
+// of the model's own that hangs under the pair says its request carried the
+// note ([hookReading.answer]): FOLLOWED FORWARDS, each record by its parent, so
+// nothing the session held before bears on it, nor the chain's bounds, nor the
+// release. Not where a restart ([threadRestarts.See]) lies between, nor, for a
+// BATCH pair, where the reply says its request cleared tool results or says it
+// unreadably ([threadLine.ToolResultsCleared]): a batch's note rides its last
+// tool result and is cleared with it, where a Stop's is a turn of its own.
 //
 // HELD where the pair's two records are handed ([threadChain.Handed]) and read
-// alike by every size path of the resume ([threadChain.Alike]: the box's copy
-// is read, and the archive's resume may take another path), the job's release
-// is one whose resume was read ([claudeResumeRead]), and no restart
-// ([threadRestarts.See]) lies after the system message. RESTARTED
-// where the same holds but one does, or, for a BATCH pair, a main reply after
-// it says its request cleared tool results or says it unreadably
-// ([threadLine.ToolResultsCleared]): a batch's note rides its batch's last
-// tool result into the request and is cleared with it, where a Stop's note is
-// a turn of its own. A pair the resume does not hand (a withdrawn record, a
-// parent naming no record) is neither, and is evidence its take arrived.
+// alike by every size path of the resume ([threadChain.Alike]: the archive's may
+// take another path than the box's copy), the release is one whose resume was
+// read ([claudeResumeRead]), and no restart or clearing follows. RESTARTED where
+// one does, or where a reply proves the pair read and it is not held. Any other
+// pair is neither, and is evidence its take arrived.
 //
-// A THREAD THAT COMPACTED DECIDES ITS TAKES BY ITS LAST BOUNDARY (#1532):
-// every size path hands the same records past it (measured on 2.1.310,
-// 2.1.322 and 2.1.330: c1 resumed small, by the dispatch and by the prune). A
-// pair after it is held as above; one before it RESTARTED where a reply of
-// the model followed it with no restart between ([hookReading.answer]), else
-// undecided, as only the summary carried it. A later root's thread still binds
-// the whole thread to the small path.
+// PAST ITS LAST COMPACTION every size path hands the same records (#1532,
+// measured on the three releases: c1 resumed small, by the dispatch and by the
+// prune), so a pair there is held as above; one before it never is.
 //
-// No walk is made for takes on a release whose resume was not read, where
-// none can be held and so none absent, nor for more than one hook record's
-// masks name ([maxAskedTakes], [unreadTakes]): each is undecided.
+// More takes than one hook record's masks name ([maxAskedTakes],
+// [unreadTakes]) are each undecided, with no walk.
 //
 // ABSENT only where the thread proves it: its harness ended its own run, it
 // was read to its end with no refused line and no torn last piece, it never
@@ -662,13 +661,11 @@
 // room: refused, it would lose the job's newest state on an estimate that
 // counts every session in the box.
 //
-// SAVED ONLY ON A RELEASE MEASURED: saves make the pack on demand, once rare,
-// one every running job takes each interval, and releases differ in what a
-// standalone call writes (2.3.2 changes the database file) and in what an
-// export holds. So a record naming a release
-// outside [openCodeCountReleases] is refused before its pack
-// ([OpenCode.PackSave]), and a release added there is measured for its saves
-// too (below).
+// SAVED ON EVERY RELEASE THIS BUILD READS ([openCodeReads]): a record naming
+// one below the floor, or none, is refused before its pack
+// ([OpenCode.PackSave]). A standalone call that a later release has refuse, or
+// an export of another form, is a save that failed and says so, and the save
+// before it stands.
 //
 // # A kept session leaves its box scrubbed
 //
@@ -932,9 +929,10 @@
 // (OPENCODE_CONFIG_CONTENT), in the run's working directory: the box's login
 // imported first, as the run's script imports it before its server reads a
 // provider's credential; `opencode --version` where the launch has no
-// release; `api model.list` and `api config.get` each answered into a file,
-// read back apart from the exec's own lines; and a
-// listing of every plugin folder a release of the set reads. Each answer is
+// release; one server started, and once its plugins have started
+// ([openCodePointScript]) `api model.list` and `api config.get` each answered
+// into a file, read back apart from the exec's own lines; and a listing of
+// every plugin folder OpenCode reads. Each answer is
 // held to 4 MiB and removed from the box once read: config.get answers a
 // document's references resolved, so nothing it answered is logged or kept
 // but the values the point is decided by and the plugins' names.
@@ -949,8 +947,8 @@
 // session is sent whole whatever its count.
 //
 // NO POINT, EACH A MARK ([sandbox.PointMark]), wherever the read cannot prove
-// what OpenCode will do: a box release outside the set or other than the
-// writer's ([openCodeCountRead]: no pair has been measured); a plugin other
+// what OpenCode will do: a box release below the floor ([openCodeReads]), or
+// one that does not continue the writer's session ([OpenCode.releases]); a plugin other
 // than the engine's own, by a document or a folder, or a configuration
 // directory the listing did not cover, since a plugin runs in the server and
 // can compact the session or add to it before the first request; a provider's
@@ -1114,9 +1112,8 @@
 // output and reasoning, as its provider reported them) and an estimate of
 // every message after it, the reply's own tool results among them, at a
 // rounded quarter of their text's UTF-16 length; and it restarts that count at
-// its newest completed compaction (read in the shipped code of every release
-// in [openCodeCountReleases], and measured to the token at each one's
-// boundaries). The engine bounds that count FROM ABOVE, at both places a
+// its newest completed compaction (read in the shipped code of 2.3.2 and
+// 2.6.7, and measured to the token at their boundaries). The engine bounds that count FROM ABOVE, at both places a
 // session's export is read whole: the take's meter, over the archive it keeps
 // ([newContextMeter]), and the collection's read of the export the job's
 // script left in its box ([OpenCode.readMainThread]).
@@ -1160,39 +1157,27 @@
 //
 // # The OpenCode releases the count reads
 //
-// The count, the point and what a box hands over first are read only for the
-// OpenCode releases in one set ([openCodeCountReleases], [openCodeCountRead]),
-// each read in its shipped code and measured at its boundaries. A SET, NEVER A
-// RANGE: a release beside these is none of them, since any release may move a
-// rule the count rests on, as earlier OpenCode 2 releases did.
+// The count, the point, the newest summary, the calls a session holds and its
+// saves are read of the floor's OpenCode and of EVERY LATER ONE
+// ([openCodeReads]), never of a list of releases: OpenCode releases many times a
+// month, and a list would leave each new one's sessions told as summaries and
+// lost with their box.
 //
-// TO ADD A RELEASE, re-probe it: read its bundle, as data, at the point
-// function, the count, the estimator, the compaction check (whether `auto`
-// skips the overflow route too), the catalog record's builder and a
-// document's overlay of it (what states a limit, what sets `time.released`),
-// the default model record, the anchor's qualification and its provider, the
-// compaction statuses and the native compaction's mark, the model-message
-// conversion of every message kind, the seven context sources and their
-// renders, the instruction discovery, the plugin locations, and the overflow
-// phrases; then continue, in a box of that release, exports placed one token
-// under and at the predicted point for a limit it defaults, a limit stated,
-// an integer buffer and a tool result after the reply, each of which must
-// split there; a first request refused in the overflow phrases; and read its
-// model.list and config.get answers as the launch reads them. For its saves:
-// beside a server importing message-sized sessions into a 200 MiB database,
-// standalone probes and exports that all complete, the server's log holding
-// no busy or locked line; a standalone call that opens no connection beside a
-// proxy that never answers; the export's peak on a session with a character
-// past Latin-1 in every string, at 16 and 64 MiB, within the need
-// ([openCodeSaveNeedFactor]); and an export holding a compaction, imported,
-// its newest compaction's identity (internal/sandbox's ResumedCount.Restart)
-// compared before and after, since a release that changes it raises no
-// continued save's point. Only then is it added to [openCodeCountReleases].
+// WHAT A RELEASE WRITES ANEW IS TOLD BY ITS FORM. An export holding a kind of
+// message, a compaction's status or a usage this build does not know is no count
+// ([sandbox.CountUnread], which the collection logs), and a kind or a name of a
+// step it does not know is no reading of the calls: both tell the continuation
+// more, never less. A newest summary of another form is unread and says so.
 //
-// THE WRITER AND THE BOX ARE ONE RELEASE: a session one release wrote is
-// judged in a box of another only once a probe has continued that pair's
-// sessions (a text step, a tool step and a completed compaction) at the box's
-// point, which none has yet.
+// WHAT NO FORM TELLS is a rule moved in OpenCode's own code: its point, its
+// estimator, what it anchors on. 2.6.7 keeps 2.3.2's (both read in their shipped
+// code, and measured at their boundaries). The daily check of the newest release
+// (internal/harnesscheck) holds them to OpenCode's own: a session a token under
+// its box's point goes on whole, one at it is compacted.
+//
+// A SESSION ONE RELEASE WROTE IS JUDGED IN A NEWER ONE'S BOX by the box's point
+// ([OpenCode.releases]); its calls are read only where one release wrote and
+// continues it ([OpenCode.checkHoldings]).
 //
 // # Copilot's internal client
 //

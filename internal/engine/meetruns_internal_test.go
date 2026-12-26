@@ -10,12 +10,15 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/meet"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -119,7 +122,7 @@ func TestAMessageToAKeyReachesOnlyTheRunItNames(t *testing.T) {
 	if key != "lead/lead-two" {
 		t.Fatalf("lead-two speaks as %q, want lead/lead-two", key)
 	}
-	sent, err := r.e.sendMeet(t.Context(), meetWriterAs(two, key), cur,
+	sent, err := r.e.sendMeet(t.Context(), meetWriterOf(two), cur,
 		cur.Message(0, key, two.TurnID, nil, "the canary is green", false, false))
 	if err != nil {
 		t.Fatalf("sendMeet: %v", err)
@@ -135,6 +138,75 @@ func TestAMessageToAKeyReachesOnlyTheRunItNames(t *testing.T) {
 	}
 	if slices.Contains(r.wakesOn(t, "lead-two"), want) {
 		t.Error("the seat's word reached lead-two, which is in the meet as its own run")
+	}
+}
+
+// A RUN READS ANOTHER RUN OF ITS OWN SEAT AS ONE, NAMED BY ITS KEY, never as
+// somebody outside the company nor as the seat itself: the run it was called by,
+// which speaks by the seat's handle, and a run called with it, which speaks by a
+// key of its own. To a run of another seat the same words are a colleague's,
+// named by the same key.
+//
+// Mutation: decide the relation with no case for the seat's own runs
+// (wakeRelation), name the calling run by the chart's name (meetStamp), or read a
+// colleague's run as one of the reader's, and this goes red.
+func TestARunReadsAnotherRunOfItsSeatAsOne(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	waitHeld(t, r.e, "swe")
+	r.launchSwe(t, "swe-work", "chatlet:c1")
+	r.launchLead(t, "lead-two", "chatlet:c7")
+	r.launchLead(t, "lead-three", "chatlet:c8")
+	called := r.call(t, meetInvite{Seat: "swe", Needed: true}, meetInvite{Seat: "lead", Run: "lead-two", Needed: true},
+		meetInvite{Seat: "lead", Run: "lead-three", Needed: true})
+	if called.Meet == nil {
+		t.Fatalf("the call opened nothing: %+v", called.Seats)
+	}
+	m, err := r.e.meets.Get(t.Context(), called.Meet.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two := r.row(t, "lead-two")
+	said, err := r.e.sendMeet(t.Context(), meetWriterOf(two), m,
+		m.Message(0, meetSpeaker(m, two), two.TurnID, nil, "I have started nothing, the push is yours", false, false))
+	if err != nil {
+		t.Fatalf("sendMeet: %v", err)
+	}
+	for _, tc := range []struct {
+		name     string
+		run, key string
+		seq      int
+		writer   string
+		relation steer.Relation
+	}{
+		{"the calling run's question to a run it called", "lead-two", "lead/lead-two", 1, "lead",
+			steer.RelationOwnRun},
+		{"a called run's word to the calling run", "lead-turn", "lead", said.Seq, "lead/lead-two",
+			steer.RelationOwnRun},
+		{"a called run's word to another", "lead-three", "lead/lead-three", said.Seq, "lead/lead-two",
+			steer.RelationOwnRun},
+		{"a called run's word to another seat's", "swe-work", "swe", said.Seq, "lead/lead-two",
+			steer.RelationColleague},
+	} {
+		id := meetWakeID(m, tc.seq, tc.key)
+		eventually(t, tc.name+" to arrive", func() bool { return slices.Contains(r.wakesOn(t, tc.run), id) })
+		for _, w := range r.wakesOf(t, tc.run) {
+			if w.ID != id {
+				continue
+			}
+			writer := tc.writer
+			if tc.relation == steer.RelationOwnRun {
+				writer = "another run of this seat (" + tc.writer + ")"
+			}
+			if w.Relation != tc.relation || w.Name != tc.writer || w.By != "lead" || w.ByKind != iam.ActorAgent {
+				t.Errorf("%s is from %q, %s, of %s %s, want %q, %s, of the agent lead", tc.name, w.Name, w.Relation,
+					w.ByKind, w.By, tc.writer, tc.relation)
+			}
+			if msg := prompts.WakeMessage(w, provenance.NewBoundary(), ""); !strings.HasPrefix(msg,
+				prompts.WakeHeadOpen+writer+prompts.WakeHeadClose) || strings.Contains(msg, "outside the company") {
+				t.Errorf("%s is not told as from %s:\n%s", tc.name, writer, msg)
+			}
+		}
 	}
 }
 
@@ -161,7 +233,7 @@ func TestARunAskedByItsKeyOwesTheAnswerInTheMeet(t *testing.T) {
 			t.Fatal(err)
 		}
 		lead := r.row(t, "lead-turn")
-		sent, err := r.e.sendMeet(t.Context(), meetWriterAs(lead, meetSpeaker(cur, lead)), cur,
+		sent, err := r.e.sendMeet(t.Context(), meetWriterOf(lead), cur,
 			cur.Message(0, "lead", lead.TurnID, []string{"lead/lead-two"}, "is the canary green?", tc.asks, false))
 		if err != nil {
 			t.Fatalf("sendMeet: %v", err)
@@ -327,8 +399,16 @@ func TestACloseAsksForAnAnswerOnlyOfWhomOneIsTakenFrom(t *testing.T) {
 			}
 			m, desk := *called.Meet, newMeetDesk(r.e)
 			turn, job := r.deskTurn(t, closer)
-			if _, err := desk.Close(t.Context(), turn, job, m.ID, "ship on Friday", 0); err != nil {
-				t.Fatalf("Close: %v", err)
+			heldUp := func() bool {
+				got, err := desk.Close(t.Context(), turn, job, m.ID, "ship on Friday", 0)
+				if err != nil {
+					t.Fatalf("Close: %v", err)
+				}
+				return got.Unread != nil
+			}
+			// lead-two has not read what it was called with, which holds up one close.
+			if held := heldUp(); held != (closer == "lead-two") || held && heldUp() {
+				t.Fatalf("%s's close was held up %v, or twice; want lead-two's, once", closer, held)
 			}
 			final := r.meetOf(t, m.ID)
 			for run, key := range inMeet {

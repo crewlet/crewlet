@@ -15,6 +15,7 @@ import (
 // the cell's own mechanism through the functions its backend uses, so probe
 // and launch cannot disagree about what the cell needs:
 //
+//   - both local cells: this engine's id reads ([EngineID]);
 //   - direct: [BoxRoot] is writable;
 //   - container: the runtime resolves on PATH ([ResolveContainerRuntime]) and
 //     its daemon answers a version read within [CellProbeBudget].
@@ -41,7 +42,10 @@ type CellProbe struct {
 // ProbeDirect probes the direct cell: a box root the engine can write, and a
 // job's supervisor that starts ([supervisionGap]). A host that cannot end
 // everything a run detaches is ready all the same, and its Detail says so.
-func ProbeDirect(stateDir string) CellProbe {
+func ProbeDirect(stateDir string, engine EngineID) CellProbe {
+	if _, err := engine.id(); err != nil {
+		return unknownEngine(err)
+	}
 	root := BoxRoot(stateDir)
 	if err := writable(root); err != nil {
 		return CellProbe{Detail: fmt.Sprintf("the box root %s is not writable: %v", root, err),
@@ -57,6 +61,12 @@ func ProbeDirect(stateDir string) CellProbe {
 		detail += "; " + gap
 	}
 	return CellProbe{Ready: true, Detail: detail}
+}
+
+// unknownEngine is a local cell on a node that cannot read its engine's id.
+func unknownEngine(err error) CellProbe {
+	return CellProbe{Detail: err.Error(),
+		Fix: "Let the engine read and write the file the detail names, or restore it if it is damaged"}
 }
 
 // writable makes dir if it is missing and proves a file can be created in it.
@@ -75,7 +85,10 @@ func writable(dir string) error {
 
 // ProbeContainer probes the container cell: the runtime the backend would
 // drive, and its daemon's answer to a version read.
-func ProbeContainer(ctx context.Context, runtime string) CellProbe {
+func ProbeContainer(ctx context.Context, runtime string, engine EngineID) CellProbe {
+	if _, err := engine.id(); err != nil {
+		return unknownEngine(err)
+	}
 	path, err := ResolveContainerRuntime(runtime)
 	if err != nil {
 		return CellProbe{Detail: err.Error(),

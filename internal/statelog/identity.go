@@ -357,6 +357,12 @@ type passedGeneration struct {
 	writer string
 	holder passedHolder
 
+	// seq and stored name the record that showed it, zero where none did. While the log holds
+	// that one it says who wrote in the generation, whether or not a restore took the record
+	// that opened it ([Runner.RecheckPassed]).
+	seq    uint64
+	stored time.Time
+
 	// waits is why this node's last ask for a snapshot brings none until somebody
 	// acts, and empty while one can still come ([Runner.SnapshotAsked]).
 	waits StopCause
@@ -461,19 +467,20 @@ func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 	switch p.holder {
 	case passedByOwnAttempt:
 		return fmt.Errorf("%w: %s and the log carries this node's own record opening "+
-			"generation %d, appended by a reanchor of it that did not complete — the "+
+			"generation %d, appended by a reanchor of it that did not complete or before "+
+			"this node's database was replaced — the "+
 			"log continues in that generation while these rows' checkpoint is still in "+
 			"the one before, so neither a read nor a write can be answered from them "+
 			"until an operator re-runs the reanchor (`crewlet retention reanchor "+
-			"-stream %s`), which completes it from that record",
+			"-stream %s`), which completes it from that record or says what these rows lack",
 			ErrGenerationPassed, lead, p.fleet, stream)
 	case passedByEvicted:
 		return fmt.Errorf("%w: %s and the log continues in generation %d, which %s "+
 			"opened and only nodes the fleet has evicted hold — there is no snapshot "+
 			"at that generation to adopt, so neither a read nor a write can be answered "+
 			"from these rows until an operator re-anchors this stream (`crewlet "+
-			"retention reanchor -stream %s`), which follows it from this node's own "+
-			"checkpoint with that generation void",
+			"retention reanchor -stream %s`), which goes on in that generation where these "+
+			"rows hold all it was opened over, and past it from their own checkpoint otherwise",
 			ErrGenerationPassed, lead, p.fleet, who, stream)
 	}
 	adopts := fmt.Errorf("%w: %s and %s has re-anchored it to generation %d, so the "+

@@ -3,7 +3,10 @@ package engine
 import (
 	"context"
 	"errors"
+	"io"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/queue"
+	queuememory "github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -41,13 +45,15 @@ type clusterHomes struct {
 	unasked error
 }
 
+var _ sandbox.SelfRecording = clusterHomes{}
+
 func (c clusterHomes) KeptRecords() sandbox.KeptBoxes { return c }
 func (c clusterHomes) TakeRecords() sandbox.KeptBoxes { return c }
 func (clusterHomes) Activated() time.Time             { return time.Time{} }
 
 func (clusterHomes) KeptLoss(context.Context, string) (executorkeep.BoxLoss, error) { return "", nil }
 
-func (clusterHomes) GiveBack(context.Context, sandbox.KeptBox, string) error {
+func (clusterHomes) GiveBack(context.Context, sandbox.KeptBox, sandbox.KeptBox, string) error {
 	return errors.New("no case here gives a home back")
 }
 
@@ -78,7 +84,19 @@ func (c clusterHomes) List(ctx context.Context) ([]sandbox.KeptBox, error) {
 
 func (clusterHomes) Keep(context.Context, sandbox.KeptBox) error { return nil }
 
-func (clusterHomes) Take(context.Context, string, string, string) (executorkeep.BoxLoss, error) {
+func (clusterHomes) Hand(context.Context, string, string, string) error {
+	return errors.New("no case here hands a home anything")
+}
+
+func (clusterHomes) Change(context.Context, sandbox.KeptBox, func(*sandbox.KeptBox)) error {
+	return errors.New("no case here changes a home's record")
+}
+
+func (clusterHomes) Return(context.Context, sandbox.KeptBox, sandbox.KeptBox) error {
+	return errors.New("no case here gives a home back")
+}
+
+func (clusterHomes) Take(context.Context, sandbox.KeptBox, string, string) (executorkeep.BoxLoss, error) {
 	return executorkeep.BoxTaken, nil
 }
 
@@ -131,7 +149,7 @@ func TestAStartWaitingForASilentClusterEndsWithItsTurn(t *testing.T) {
 			k.ctx = ctx
 
 			l := k.launcher("t2", k.read("t2"))
-			l.fence, l.handsBack = k.e.seatFence(k.seat.Handle()), true
+			l.fence, l.messages = k.e.seatFence(k.seat.Handle()), launchMessages{goBack: true, wait: true}
 			basis := l.ProbeSession(k.ctx)
 			if !basis.ContinuesBase() {
 				t.Fatalf("the launch continues %+v, want the conversation's last turn", basis)
@@ -187,8 +205,8 @@ func TestADrainEndsAWaitForRoomOnlyWhereTheTurnsMessagesCanGoBack(t *testing.T) 
 				}
 				l := k.launcher("t1", nil)
 				tc.req.Events = []*events.Event{ev}
-				l.handsBack = handsBack(queue.WithHeadroom(t.Context(), []queue.Headroom{{ID: ev.ID, Left: tc.left}}),
-					tc.req)
+				l.messages = launchMessagesOf(queue.WithHeadroom(t.Context(),
+					[]queue.Headroom{{ID: ev.ID, Left: tc.left}}), tc.req)
 				l.relaunchRefusedIn = tc.resumed
 				// A BOUND FOR A WAIT NOTHING ENDS, which the case then fails by.
 				ctx, cancel := context.WithTimeout(k.ctx, time.Hour)
@@ -228,7 +246,7 @@ func TestADrainEndsAWaitForRoomOnlyWhereTheTurnsMessagesCanGoBack(t *testing.T) 
 // want, with no failure of the seat's counted.
 func (k conversingLaunch) settles(t *testing.T, err error, want queue.Result) {
 	t.Helper()
-	d := &Dispatcher{NoteDeferred: func(string) {},
+	d := &Dispatcher{
 		Turn: func(context.Context, Request) (turn.Result, error) { return turn.Result{}, err },
 		Failure: func(context.Context, string, error) (string, bool, error) {
 			t.Error("the seat was counted a failure")
@@ -242,11 +260,11 @@ func (k conversingLaunch) settles(t *testing.T, err error, want queue.Result) {
 }
 
 // over has k's node run its boxes in homes alone.
-func (k conversingLaunch) over(t *testing.T, homes clusterHomes) {
+func (k conversingLaunch) over(t *testing.T, homes sandbox.Provider) {
 	t.Helper()
 	// AS [buildSandbox] MAKES EVERY NODE'S: one with no records of its own looks
 	// for no kept box at all.
-	files, err := sandbox.NewKeptFiles(t.TempDir())
+	files, err := sandbox.NewKeptFiles(t.TempDir(), nil)
 	if err != nil {
 		t.Fatalf("NewKeptFiles: %v", err)
 	}
@@ -284,7 +302,7 @@ func TestALaunchEndsOnTheHomeItsLeadCouldNotAskFor(t *testing.T) {
 				unasked: sandbox.Because(sandbox.WhyProviderUnavailable, errors.New("the API server is away"))})
 
 			l := k.launcher("t2", k.read("t2"))
-			l.fence, l.handsBack = k.e.seatFence(k.seat.Handle()), true
+			l.fence, l.messages = k.e.seatFence(k.seat.Handle()), launchMessages{goBack: true, wait: true}
 			basis := l.ProbeSession(k.ctx)
 			if !basis.ContinuesBase() || basis.Base.HomeUnread == nil || !basis.Base.HomeUnread.Waited || asked != 1 {
 				t.Fatalf("the premise: the lead read %+v after asking %d times, want its home unread after one wait",
@@ -367,4 +385,156 @@ func TestTheCellALaunchTakesIsAskedForItsHomeFirst(t *testing.T) {
 	if err != nil || !found || !r.WaitsFor("t2") {
 		t.Errorf("the lead reads %+v, %v, %v; want the home that waits where the launch runs", r, found, err)
 	}
+}
+
+// A BOX WHOSE KEEPER STOPS OR CRASHES AS IT IS ASKED COSTS ITS CONVERSATION NOTHING, from the
+// lead to the inbox: the launch ends with no job started, and its message waits aside, with no
+// delivery spent and no failure of the seat counted, rather than start without the work left
+// in that box.
+//
+// Mutations, each red: start in a new box where the keeper withdraws, or where nobody serves
+// the ask; drop the unread keeper on its way to the launch; fail the delivery; leave off what
+// the wait says of the box, for the look to ask by.
+func TestAMessageWaitsWhereItsBoxsKeeperStopsOrCrashes(t *testing.T) {
+	t.Parallel()
+	for name, serves := range map[string]bool{"it stops as it is asked": true, "it crashed, its lease standing": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			k, keeper := newLaunchPastKeeper(t, serves, "")
+			l := k.launcher("t2", k.read("t2"))
+			l.fence, l.messages = k.e.seatFence(k.seat.Handle()), launchMessages{goBack: true, wait: true}
+			_, err := k.launch(t, l, l.ProbeSession(k.ctx), "")
+			if !errors.Is(err, sandbox.ErrSealedWaits) {
+				t.Fatalf("the launch = %v, want it to end for its message to wait", err)
+			}
+			box, _ := errors.AsType[*sandbox.SealedWaitError](err)
+			if ended := k.log.rows["t1"].EndedAt; box == nil || box.Turn != "t1" || box.KeptOn != "node-a" ||
+				box.By != "t2" || ended.IsZero() || !box.Ended.Equal(ended) {
+				t.Errorf("the wait is for %+v, want t1's box on node-a, t1 ended at %v, for t2", box, ended)
+			}
+			if asked := len(keeper.handed) > 0; asked != serves {
+				t.Errorf("the keeper was asked: %v, want %v", asked, serves)
+			}
+			if jobs := k.jobs.Started(); len(jobs) != 0 {
+				t.Errorf("%d jobs started, want none", len(jobs))
+			}
+			t.Cleanup(k.e.stopSealedWaits)
+			d := &Dispatcher{SealedWaits: k.e.waitForSealed,
+				Turn: func(context.Context, Request) (turn.Result, error) { return turn.Result{}, err },
+				Failure: func(context.Context, string, error) (string, bool, error) {
+					t.Error("the seat was counted a failure")
+					return "", false, nil
+				}}
+			got := d.Dispatch(t.Context(), k.seat.Handle(), []*events.Event{
+				events.New(types.TaskAssigned{TaskID: "task-1"}, events.TraceContext{})})
+			if got.Outcome != queue.OutcomeAside {
+				t.Errorf("its message was answered %s, want it set aside", got.Outcome)
+			}
+		})
+	}
+}
+
+// newLaunchPastKeeper is a conversation whose turn t1 left its box on node-a, whose keeper
+// withdraws at each ask, or serves none; or whose box is sealed already, what silent names
+// ([silentArchives]) not answering.
+func newLaunchPastKeeper(t *testing.T, serves bool, silent string) (conversingLaunch, cannedKeeper) {
+	t.Helper()
+	var says atomic.Value
+	says.Store(silent)
+	k := newConversingLaunch(t, 0, 0, func(opts *sandbox.CoordinatorOptions) {
+		if opts.BoxArchives = (unsealedYet{silentArchives{silent: &says}}); silent != "" {
+			opts.BoxArchives = silentArchives{silent: &says}
+		}
+	})
+	k.log.endedTurn("t1", "s-t1", "t1's", 1000)
+	k.log.mu.Lock()
+	k.log.rows["t1"].Ending.KeptOn = "node-a"
+	k.log.mu.Unlock()
+	k.over(t, sealingHomes{clusterHomes{FakeProvider: sandbox.NewFakeProvider(), answers: func() bool { return true }}})
+
+	q := startedQueue(t, queuememory.NewBroker())
+	asker := archiveAsker(t, q, "node-a:1")
+	k.e.id, k.e.incarnation, k.e.archiveAsks = asker.id, asker.incarnation, asker.archiveAsks
+	k.e.backends.Queue, k.e.backends.Coord = q, asker.backends.Coord
+	keeper := cannedKeeper{reply: sandbox.BoxArchiveReply{Code: sandbox.BoxArchiveWithdrawn},
+		handed: make(chan sandbox.ArchiveAsk, 256)}
+	if serves {
+		keeps(t, q, "node-a:1", keeper)
+	}
+	return k, keeper
+}
+
+// A TURN WHOSE MESSAGES CANNOT WAIT IS NOT LOST FOR ITS BOX: a meet's start, or a resumed turn,
+// whose messages are settled, asks the box's keeper for a quarter of an hour and then starts its
+// job in a new box, told that the last one could not be reached.
+//
+// Mutations, each red: end the launch as one whose message can wait; start at the first ask that
+// fails; or start with no word of the box.
+func TestATurnWhoseMessagesCannotWaitStartsWithoutItsBox(t *testing.T) {
+	t.Parallel()
+	for name, silent := range map[string]string{"its keeper stopped": "", "its keeper withdraws": "",
+		"whether sealed boxes are restored is unread": "sealing"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				serves := name == "its keeper withdraws"
+				k, keeper := newLaunchPastKeeper(t, serves, silent)
+				l := k.launcher("t2", k.read("t2"))
+				l.fence = k.e.seatFence(k.seat.Handle())
+				l.messages = launchMessagesOf(t.Context(), Request{})
+				began := time.Now()
+				if _, err := k.launch(t, l, l.ProbeSession(k.ctx), ""); err != nil {
+					t.Fatalf("the launch = %v, want its job started", err)
+				}
+				if waited := time.Since(began); waited < 15*time.Minute || waited > 16*time.Minute {
+					t.Errorf("the turn asked for its box for %v, want 15 minutes", waited)
+				}
+				if serves && len(keeper.handed) < 10 {
+					t.Errorf("the keeper was asked %d times, want again and again", len(keeper.handed))
+				}
+				jobs := k.jobs.Started()
+				if len(jobs) != 1 || !strings.Contains(jobs[0].Brief, "could not be reached") {
+					t.Errorf("the jobs started are %+v, want one, told that its last box could not be reached", jobs)
+				}
+			})
+		})
+	}
+}
+
+// WHAT A TURN'S MESSAGES CAN DO AS ITS LAUNCH ENDS: a message on its last delivery does not go
+// back, which would retire it, and still waits aside for its box, which spends none; one that is
+// settled, a meet's start, does neither.
+//
+// Mutations, each red: have the last delivery not wait; have a settled message wait.
+func TestAMessageOnItsLastDeliveryStillWaitsForItsBox(t *testing.T) {
+	t.Parallel()
+	ev := events.New(types.TaskAssigned{TaskID: "task-1"}, events.TraceContext{})
+	last := queue.WithHeadroom(t.Context(), []queue.Headroom{{ID: ev.ID, Left: 0}})
+	if got := launchMessagesOf(last, Request{HandsBack: true, Events: []*events.Event{ev}}); got !=
+		(launchMessages{wait: true}) {
+		t.Errorf("on its last delivery a message %+v, want it to wait and not go back", got)
+	}
+	if got := launchMessagesOf(t.Context(), Request{Events: []*events.Event{ev}}); got != (launchMessages{}) {
+		t.Errorf("a settled message %+v, want neither", got)
+	}
+}
+
+// sealingHomes is a cell that seals and restores boxes, no case coming to one.
+type sealingHomes struct{ clusterHomes }
+
+func (sealingHomes) SealBox(context.Context, string, io.Writer) (sandbox.SealedHome, error) {
+	return sandbox.SealedHome{}, errors.New("no case here seals a box")
+}
+
+func (sealingHomes) RestoreBox(context.Context, sandbox.Spec, []sandbox.SetupStep, executorkeep.BoxArchiveRow,
+	io.Reader) (sandbox.Sandbox, error) {
+
+	return nil, errors.New("no case here restores a box")
+}
+
+// unsealedYet is a log that names no box sealed yet.
+type unsealedYet struct{ silentArchives }
+
+func (unsealedYet) Read(context.Context, string, string) (executorkeep.BoxArchiveRow, error) {
+	return executorkeep.BoxArchiveRow{}, sandbox.ErrNoBoxArchive
 }

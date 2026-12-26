@@ -18,7 +18,7 @@ What needs one — anything it renders, calls, copies, runs or links:
 - **A credential position** — a field tagged `secret:"true"`, each mapped to a reference field on one of its kinds (a test holds the two lists to each other)
 - **A route or an answer it calls** — `/health`, `/ready`, `/fleet`, `/agents`, `/config`, `/secrets` and the pause tools of `/operator/mcp`: path, method, status, error envelope, the fields it reads, the paths a validation error names, who may call it
 - **A decision it copies** — the engine functions its `internal/render/mirror_test.go` fingerprints by file and name, and the harness profiles (`harnessprofile`)
-- **How the engine runs in a pod** — `crewlet run -config`, the `CREWLET_*` variables, ports, probes, the drain and its grace, and where the engine writes: it runs non-root on a read-only root filesystem, with only a data volume, `/tmp` and the home directory writable
+- **How the engine runs in a pod** — `crewlet engine -config`, the `CREWLET_*` variables, ports, probes, the drain and its grace, and where the engine writes: it runs non-root on a read-only root filesystem, with only a data volume, `/tmp` and the home directory writable
 - **The image and the tag**: `Dockerfile`, `.dockerignore`, `.goreleaser.yaml`, `make image`, `main-image.yml` (its path and name: its release verifies the signature against them), `release.yml`'s build job (a release image's tags and labels), and any `v*` tag
 - **A page or heading it links** — `https://github.com/crewlet/crewlet/blob/main/docs/<page>.md#<heading>`; its docs gate fails when one goes
 

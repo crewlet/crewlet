@@ -193,7 +193,7 @@ func TestAHelperThatSaysItHasJoinedTakesTheTurnStartedAfter(t *testing.T) {
 	if early := app.marked.all(); len(early) != 1 || early[0] {
 		t.Errorf("the mark was there as each list was asked for: %v, want one list, before it", early)
 	}
-	tokens(t, app, "thread-A", "turn-new", 100)
+	calls(t, app, "thread-A", "turn-new", 100)
 	app.interrupts.await(func(c []interruptCall) bool { return len(c) == 1 && c[0].TurnID == "turn-new" })
 }
 
@@ -247,8 +247,8 @@ func TestANotesRouteThatRefusesTheHelperEndsOnlyItsPolls(t *testing.T) {
 		t.Fatalf("the refusal was logged as\n%s\nwant it to say note polling has ended", line)
 	}
 	bridge.add(note{Seq: 1, ID: "note-1", Message: "a note no poll should fetch"})
-	tokens(t, app, "thread-A", "turn-1", 100)
-	tokens(t, app, "thread-A", "turn-1", 200)
+	calls(t, app, "thread-A", "turn-1", 100)
+	calls(t, app, "thread-A", "turn-1", 200)
 	interrupted := make(chan struct{})
 	go func() {
 		app.interrupts.await(func(c []interruptCall) bool { return len(c) == 1 })
@@ -436,9 +436,9 @@ func TestTheHelperRefusesACommandLineItCannotRunWith(t *testing.T) {
 	}
 }
 
-// THE STEP CAP INTERRUPTS THE TURN AT ITS NTH RESPONSE, MARKED FIRST, WITH NO
-// NOTES ROUTE: with -step-cap 2 and no -notes-env the second response of the
-// turn in flight sends turn/interrupt naming the thread and the turn, with
+// THE STEP CAP INTERRUPTS THE TURN AT ITS NTH RESPONSE THAT CALLED A TOOL,
+// MARKED FIRST, WITH NO NOTES ROUTE: with -step-cap 2 and no -notes-env the
+// second response of the turn in flight sends turn/interrupt naming the thread and the turn, with
 // -cap-marker already on disk holding the turn, and no route is ever polled.
 // Every response Codex sends once the helper's list of turns is answered
 // counts: the turn it lists is in flight before the reader reads on.
@@ -456,10 +456,10 @@ func TestTheStepCapInterruptsTheTurnAtItsNthResponse(t *testing.T) {
 	writeThread(t, threadFile, "thread-A")
 	h := startHelperWith(t, bridge, app, threadFile, "-step-cap", "2", "-cap-marker", marker)
 	app.joinedTurn()
-	tokens(t, app, "thread-A", "turn-1", 100)
-	tokens(t, app, "thread-A", "turn-1", 200)
-	calls := app.interrupts.await(func(c []interruptCall) bool { return len(c) == 1 })
-	if c := calls[0]; c.ThreadID != "thread-A" || c.TurnID != "turn-1" || !c.marked {
+	calls(t, app, "thread-A", "turn-1", 100)
+	calls(t, app, "thread-A", "turn-1", 200)
+	asked := app.interrupts.await(func(c []interruptCall) bool { return len(c) == 1 })
+	if c := asked[0]; c.ThreadID != "thread-A" || c.TurnID != "turn-1" || !c.marked {
 		t.Errorf("interrupt %+v: want thread-A and turn-1, the marker written first", c)
 	}
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "turn-1\n" {
@@ -471,6 +471,24 @@ func TestTheStepCapInterruptsTheTurnAtItsNthResponse(t *testing.T) {
 	if v := bridge.verbs.all(); len(v) > 0 {
 		t.Errorf("a cap-only helper asked the notes route %v", v)
 	}
+}
+
+// AN ITEM AFTER THE CAP-TH RESPONSE ENDS THE TURN: that response called no tool
+// the helper knows of, so it may have been the answer until the turn starts
+// something more. Only the item can have asked the interrupt: no response follows.
+//
+// Mutation: wire no item to the cap, and the interrupt never comes.
+func TestTheHelperEndsATurnThatGoesOnPastItsCapByAnItem(t *testing.T) {
+	t.Parallel()
+	bridge := newFakeBridge(t, testToken)
+	app := newFakeAppServer(t, "turn-1", 0)
+	threadFile := filepath.Join(t.TempDir(), "thread.id")
+	writeThread(t, threadFile, "thread-A")
+	startHelperWith(t, bridge, app, threadFile, "-step-cap", "1", "-cap-marker", filepath.Join(t.TempDir(), "capped"))
+	app.joinedTurn()
+	tokens(t, app, "thread-A", "turn-1", 100)
+	item(t, app, "thread-A", "turn-1", "reasoning")
+	app.interrupts.await(func(c []interruptCall) bool { return len(c) == 1 && c[0].TurnID == "turn-1" })
 }
 
 // -INTERRUPT-ONCE EXITS 0 ONLY WHERE IT CUT A TURN SHORT: it interrupts the
@@ -585,12 +603,12 @@ func TestTheStepCapInterruptsATurnOpenedPastTheRunsCap(t *testing.T) {
 	writeThread(t, threadFile, "thread-A")
 	h := startHelperWith(t, bridge, app, threadFile, "-step-cap", "1", "-cap-marker", marker)
 	app.joinedTurn()
-	tokens(t, app, "thread-A", "turn-1", 100)
+	calls(t, app, "thread-A", "turn-1", 100)
 	app.interrupts.await(func(c []interruptCall) bool { return len(c) == 1 })
 	app.completeTurn(t, "thread-A", "turn-1")
 	app.startTurn(t, "thread-A", "turn-2")
-	calls := app.interrupts.await(func(c []interruptCall) bool { return len(c) == 2 })
-	if c := calls[1]; c.ThreadID != "thread-A" || c.TurnID != "turn-2" || !c.marked {
+	asked := app.interrupts.await(func(c []interruptCall) bool { return len(c) == 2 })
+	if c := asked[1]; c.ThreadID != "thread-A" || c.TurnID != "turn-2" || !c.marked {
 		t.Errorf("interrupt %+v: want turn-2 of thread-A as it started, the marker written first", c)
 	}
 	if code := h.stop(); code != exitDone {

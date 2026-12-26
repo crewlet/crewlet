@@ -343,14 +343,13 @@ func (OpenCode) Pack(paths Paths, session, staged, dest string, _ bool) string {
 // PackSave packs a save of rec's session beside its running server ([saver]),
 // by the pack on demand's own export ([openCodePackNow]), into staged and over
 // dest, waiting where its box lacks the room the export takes
-// ([openCodeSaveRoom]). A record naming a release outside [openCodeCountRead]
-// is refused before any script runs: a save beside a running server is made
-// only on a release a probe measured it on (the package doc's "An OpenCode
-// session saved beside its running server").
+// ([openCodeSaveRoom]). A record naming no release this build reads
+// ([openCodeReads]) is refused before any script runs (the package doc's "An
+// OpenCode session saved beside its running server").
 func (OpenCode) PackSave(paths Paths, rec sessionRecord, staged, dest string) (string, error) {
-	if release := releaseOf(rec.release); !openCodeCountRead(release) {
-		return "", fmt.Errorf("executor: OpenCode %q's save beside its running server was never measured, so "+
-			"its session is not saved as it works", release)
+	if release := releaseOf(rec.release); !openCodeReads(release) {
+		return "", fmt.Errorf("executor: OpenCode %q is no release this build reads, %s or newer, so its session "+
+			"is not saved as it works", release, openCodeRelease())
 	}
 	return openCodePackNow(paths, rec.id, staged, dest, true), nil
 }
@@ -483,7 +482,7 @@ func openCodeOlderCheck() string {
 		`[ "$2" -lt %[2]d ] && return 0; [ "$2" -gt %[2]d ] && return 1; `+
 		`[ "$3" -lt %[3]d ]; }; `+
 		`if [ -n "$r" ] && older "$r"; then echo "crewlet: this box runs OpenCode $r; the opencode runner `+
-		`supports OpenCode %[4]s, its newest — install it in the box image" >&2; exit 1; fi`,
+		`supports OpenCode %[4]s or newer — install one in the box image" >&2; exit 1; fi`,
 		maj, mnr, pat, openCodeRelease())
 }
 
@@ -626,7 +625,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 		srv)
 	line(`spid=$!`)
 	line(`wfrom=$(%s)`, times.clock)
-	line(`until grep -q '^server listening on ' %s 2> /dev/null && grep -q '^server password ' %s 2> /dev/null; do`, srv, srv)
+	line(`until %s; do`, openCodeListens(srv))
 	line(`  [ -z "$endasked" ] || endbefore`)
 	line(`  if ! kill -0 "$spid" 2> /dev/null; then echo 'crewlet: opencode serve exited before it listened:' >&2; cat %s >&2; exit 1; fi`, srv)
 	line(`  crewlet_since wfrom; if [ "$ce" -ge %d ]; then`, int(times.listen.Seconds()))
@@ -636,8 +635,7 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	line(`  fi`)
 	line(`  sleep 0.2`)
 	line(`done`)
-	line(`url=$(sed -n 's/^server listening on //p' %s)`, srv)
-	line(`OPENCODE_PASSWORD=$(sed -n 's/^server password //p' %s); export OPENCODE_PASSWORD`, srv)
+	line(`%s`, openCodeAddress(srv))
 	line(`rm -f %s`, srv)
 	// THE LOGIN, where the box was given one ([Paths.CredentialDocument]):
 	// imported through the run's own server, once every login its database
@@ -736,6 +734,18 @@ func openCodeScript(req sandbox.RunRequest, session Session, paths Paths, times 
 	line(`[ ! -e %s ] || printf '%%s\n' '%s'`, shellword.Quote(paths.OpenCodeRequestLost()), lostRequestMark)
 	line(`exit "$code"`)
 	return b.String()
+}
+
+// openCodeListens is the shell's test that the `opencode serve` printing into
+// srv, a quoted path, has said where it listens and its password.
+func openCodeListens(srv string) string {
+	return fmt.Sprintf(`grep -q '^server listening on ' %[1]s 2> /dev/null && grep -q '^server password ' %[1]s 2> /dev/null`, srv)
+}
+
+// openCodeAddress sets url and the exported OPENCODE_PASSWORD, which a client
+// reads first, from what the server printed into srv ([openCodeListens]).
+func openCodeAddress(srv string) string {
+	return fmt.Sprintf(`url=$(sed -n 's/^server listening on //p' %[1]s); OPENCODE_PASSWORD=$(sed -n 's/^server password //p' %[1]s); export OPENCODE_PASSWORD`, srv)
 }
 
 // openCodeRunStart records, for a run that continues its session (`continued
@@ -1098,15 +1108,16 @@ func openCodeBounded(paths Paths, times openCodeTimes) string {
 	// clock is read once in ten polls, since it moves in whole seconds. Calls
 	// beside no server go unbounded: see [openCodeSessionGate].
 	//
-	// THE CALLER OPENS BOTH FILES and the subshell only writes to them, so once
-	// removed they are gone for good, however late it writes: by name, a status
-	// would come back beside the box's login after its caller was killed, or
-	// land on its tag's next call. A .pid there, even empty, says a call may be
+	// THE CALLER OPENS BOTH FILES, so once removed they are gone however late the
+	// subshell writes: by name, a status would come back beside the box's login,
+	// or land on its tag's next call. A .pid there, even empty, says a call may be
 	// in flight, this shell's (bs) or a killed exporter's ([openCodeStops]).
+	// unbound TELLS THE CALL AGAIN each poll: forked while its subshell traps
+	// SIGTERM, a call drops one that lands before it clears that handler.
 	grace := int(times.stop / (100 * time.Millisecond))
 	return sinceShell(times.clock) + fmt.Sprintf(`bcur=
 bounded() { bt=$1 bw=$2 bx=$3; shift 3; bf=%[1]s"$bt"; if [ "$bx" = e ] && [ -n "$endasked" ]; then return 124; fi; rm -f "$bf.pid" "$bf.done"; bcur=$bt bs= bn=0; { ( trap 'trap "" TERM HUP; echo 143 >&8; exit 143' TERM HUP; "$@" < /dev/null 8>&- 9>&- & echo $! >&9; wait $!; bc=$?; trap '' TERM HUP; echo "$bc" >&8 ) & } 8> "$bf.done" 9> "$bf.pid"; bs=$!; bd=$(%[2]s); until [ -s "$bf.done" ]; do if { [ "$bx" = e ] && [ -n "$endasked" ]; } || { [ $((bn %% 10)) = 0 ] && crewlet_since bd && [ "$ce" -ge "$bw" ]; }; then unbound; return 124; fi; sleep 0.1; bn=$((bn + 1)); done; wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; bc=$(cat "$bf.done"); rm -f "$bf.pid" "$bf.done"; bcur=; return "$bc"; }
-unbound() { [ -n "$bcur" ] || return 0; bf=%[1]s"$bcur" bi=0; [ -e "$bf.pid" ] || { rm -f "$bf.done"; bcur=; return 0; }; until [ -s "$bf.pid" ] || [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; bp=$(cat "$bf.pid" 2> /dev/null); [ -z "$bp" ] || [ -s "$bf.done" ] || kill "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; if [ ! -s "$bf.done" ] && [ -n "$bp" ]; then kill -9 "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; fi; [ ! -s "$bf.done" ] || [ -z "$bs" ] || wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; rm -f "$bf.pid" "$bf.done"; bcur=; }
+unbound() { [ -n "$bcur" ] || return 0; bf=%[1]s"$bcur" bi=0; [ -e "$bf.pid" ] || { rm -f "$bf.done"; bcur=; return 0; }; until [ -s "$bf.pid" ] || [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; bp=$(cat "$bf.pid" 2> /dev/null); bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do [ -z "$bp" ] || kill "$bp" 2> /dev/null; sleep 0.1; bi=$((bi + 1)); done; if [ ! -s "$bf.done" ] && [ -n "$bp" ]; then kill -9 "$bp" 2> /dev/null; bi=0; until [ -s "$bf.done" ] || [ "$bi" -ge %[3]d ]; do sleep 0.1; bi=$((bi + 1)); done; fi; [ ! -s "$bf.done" ] || [ -z "$bs" ] || wait "$bs" 2> /dev/null || wait "$bs" 2> /dev/null; rm -f "$bf.pid" "$bf.done"; bcur=; }
 `, shellword.Quote(paths.OpenCodeCall("")), times.clock, grace)
 }
 
@@ -2469,8 +2480,8 @@ func (d *openCodeEvents) Ended() bool { return d.ended }
 // 429 or a 500 it retried. Not a subagent's steps, which are its own
 // session's and which `opencode run` does not print (measured: 4 of a run's
 // 7 requests, a subagent's 3 among them), nor a compaction's summary
-// requests: THE TURN CAP'S COUNT is the larger of it and the count plugin's
-// record, which shows both ([OpenCode.countedRecords]).
+// requests, which are spend: THE TURN CAP'S COUNT is the larger of it and the
+// count plugin's record, which shows a subagent's too ([OpenCode.keptCounters]).
 func (d *openCodeEvents) Requests() int { return d.steps.len() }
 
 // spendGap is how the run's spend falls short of what it spent

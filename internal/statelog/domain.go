@@ -86,15 +86,15 @@ type Domain interface {
 	// OpsTable is the idempotency ledger: the op ids this node's applier
 	// has written, at the positions it wrote them.
 	//
-	// [Divergent] so it TRAVELS with its rows: an adopter answers a retry
-	// from the donor's entries. As [Local] it would be scrubbed, and the
-	// adopter would answer `unknown` for every op minted before the
-	// adoption. Not Replicated only because `applied_at` is this node's
-	// clock, read by its own sweep alone.
+	// [Divergent] so it TRAVELS with its rows: scrubbed as [Local], it left an
+	// adopter answering `unknown` for every op minted before the adoption. Not
+	// Replicated only because its own sweep's `applied_at` is this node's clock.
 	//
 	// EMPTY only for a domain whose apply is total under a monotone version
 	// guard AND whose writer never reports a committed position to a
 	// caller; asserted, since a writer that answers must say if it landed.
+	// Its lost answers are decided again, so a [Request.Decide] that reads the
+	// rows must find its own first copy in them, or refuse rows that moved.
 	OpsTable() string
 
 	// GatesSeatAdmission reports whether a SEAT depends on this domain's
@@ -607,4 +607,24 @@ type ApplyOptions struct {
 	// and falls back to one row per statement, never a statement the
 	// engine refuses.
 	MaxVariables int
+
+	// Malformed says that this record breaks a rule of its own domain, whose
+	// writer broke it: the operation it asked for, one of the domain's own names,
+	// and what is wrong with it, naming the object and the field. The applier
+	// leaves out what it says and returns NO ERROR, which would stop this log on
+	// every node for one bad record. NEVER for a record the rows no longer admit
+	// (late, or a second one), which is ordinary.
+	//
+	// SAID ONCE, after the transaction commits ([Runner.malformedRecord]), and on
+	// every node alike, so it is decided from what the rows are: the record and
+	// the transaction. Nil where nobody listens ([ApplyOptions.SayMalformed]).
+	Malformed func(operation, why string)
+}
+
+// SayMalformed is [ApplyOptions.Malformed], which a test's own options may leave
+// nil.
+func (o ApplyOptions) SayMalformed(operation, why string) {
+	if o.Malformed != nil {
+		o.Malformed(operation, why)
+	}
 }

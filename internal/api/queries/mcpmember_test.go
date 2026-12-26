@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -75,7 +74,7 @@ func TestTheReadingIsTheConfigurationReadersOrAMembers(t *testing.T) {
 func TestTheServersListAdmitsWhomItsRoutesVerbDoes(t *testing.T) {
 	t.Parallel()
 	r := queries.NewRegistry()
-	queries.Register(r, mcpSources(t, coordmemory.New()))
+	queries.Register(r, mcpSources(t, queries.StillLeases()))
 	if posture := r.PostureOf("mcp_servers_status"); !posture.IsEverybody() {
 		t.Errorf("mcp_servers_status is asked as %s, want everybody", posture)
 	}
@@ -154,7 +153,7 @@ func TestAMembersReadingNamesNoLaunchLineHeaderVariableAccountOrCallDetail(t *te
 		t.Fatal("the fixture has no swe seat")
 	}
 	down := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{MCP: []coord.MCPServerStatus{
 		{Server: "github", Started: 1, Failed: 1, Waiting: 1, Tools: 1, ErrorSeat: swe, WaitSeat: swe,
 			Error:      "exec: github-mcp-server not found under /opt/launch-sentinel",

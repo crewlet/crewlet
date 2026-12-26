@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
@@ -28,6 +29,37 @@ type tokenDirectory struct {
 	bound iamdomain.Sighting
 	vouch iamdomain.Vouch
 	err   error
+
+	// session answers one session's facts, and nil answers the zero facts.
+	session func(lineage, person string) session.Identity
+
+	// standing is what a named session's holder reads, and through where the
+	// rows are current to.
+	standing iamdomain.HeldSession
+	through  iamdomain.Through
+
+	// signIn answers a sign-in's look-up, and nil answers nobody.
+	signIn func(ctx context.Context, login string) (iamdomain.SignIn, error)
+}
+
+func (d tokenDirectory) SignIn(ctx context.Context, login, _ string) (iamdomain.SignIn, error) {
+	if d.err != nil || d.signIn == nil {
+		return iamdomain.SignIn{Lag: d.vouch.Lag}, d.err
+	}
+	return d.signIn(ctx, login)
+}
+
+func (d tokenDirectory) Through() iamdomain.Through { return d.through }
+
+func (d tokenDirectory) SessionStanding(context.Context, string, uint64) (iamdomain.HeldSession, error) {
+	return d.standing, d.err
+}
+
+func (d tokenDirectory) Resolve(_ context.Context, lineage, person string) (session.Identity, error) {
+	if d.err != nil || d.session == nil {
+		return session.Identity{}, d.err
+	}
+	return d.session(lineage, person), nil
 }
 
 func (d tokenDirectory) PersonByLoginVouched(_ context.Context, login string) (
@@ -65,10 +97,25 @@ func (d tokenDirectory) MachineToken(_ context.Context, id string) (credential.T
 }
 
 // directoryCopy is a data node's copy serving whichever identity directory a
-// case hands it — none at all for the zero copy.
+// case hands it — none at all for the zero copy — and ending sessions through
+// ends, where the case hands it that.
 type directoryCopy struct {
-	mu  sync.Mutex
-	dir estate.IdentityReader
+	mu    sync.Mutex
+	dir   estate.IdentityReader
+	ends  estate.IdentityEnder
+	opens estate.IdentityOpener
+}
+
+func (c *directoryCopy) openBy(opens estate.IdentityOpener) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.opens = opens
+}
+
+func (c *directoryCopy) endBy(ends estate.IdentityEnder) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ends = ends
 }
 
 func (c *directoryCopy) set(dir estate.IdentityReader) {
@@ -80,13 +127,21 @@ func (c *directoryCopy) set(dir estate.IdentityReader) {
 func (c *directoryCopy) For(context.Context, string) (estate.Backend, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return estate.Backend{Identity: c.dir}, true
+	return estate.Backend{Identity: c.dir, Ends: c.ends, Opens: c.opens}, true
 }
 
 // statelessWithDirectory is a node holding no data whose router asks one data
 // node, data-1, serving the case's directory through the estate's own server,
 // over a shared broker and under one keyring.
 func statelessWithDirectory(t *testing.T, served *directoryCopy) *Engine {
+	t.Helper()
+	return statelessWithDirectoryOver(t, served, func(q estate.Asker) estate.Asker { return q })
+}
+
+// statelessWithDirectoryOver is [statelessWithDirectory] whose router asks over
+// what through makes of its queue.
+func statelessWithDirectoryOver(t *testing.T, served *directoryCopy,
+	through func(estate.Asker) estate.Asker) *Engine {
 	t.Helper()
 	broker := memory.NewBroker()
 	started := func() *memory.Queue {
@@ -106,7 +161,7 @@ func statelessWithDirectory(t *testing.T, served *directoryCopy) *Engine {
 	}
 	t.Cleanup(func() { _ = stop(context.WithoutCancel(t.Context())) })
 	router, err := estate.NewRouter(estate.RouterOptions{
-		Self: "git-1", Queue: started(), Placement: oneDataNode{}, Git: noGitletNodes{},
+		Self: "git-1", Queue: through(started()), Placement: oneDataNode{}, Git: noGitletNodes{},
 		Session: estate.NewSession(), Timing: estate.Production(), Envelopes: envelopes,
 	})
 	if err != nil {

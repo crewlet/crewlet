@@ -531,7 +531,7 @@ func TestAnUnenforcedDecisionSaysWhyAndStaysTrue(t *testing.T) {
 
 // A NAMED TEST EXISTS, IN THE PACKAGE THE RECORD NAMES.
 //
-// `Enforced-by: internal/store.TestOnlyTheApplierWritesTheReplicatedEstate` is
+// `Enforced-by: internal/storegate.TestOnlyTheApplierWritesTheReplicatedEstate` is
 // a claim about the tree. A renamed or deleted test leaves the record
 // asserting a gate that is not there, worse than `nothing` because it reads as
 // covered.

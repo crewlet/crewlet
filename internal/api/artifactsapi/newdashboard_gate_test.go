@@ -20,7 +20,7 @@ var updateCatalogue = flag.Bool("update-catalogue", false,
 // catalogue and the boards it composes from it.
 func newDashboardTestdata(t *testing.T) string {
 	t.Helper()
-	return filepath.Join(clientsource.Tree(t), "routes", "artifacts", "new", "dashboard", "testdata")
+	return filepath.Join(clientsource.Tree(t).Dir(), "routes", "artifacts", "new", "dashboard", "testdata")
 }
 
 // NEW DASHBOARD COMPOSES FROM THE ENGINE'S CATALOGUE, so the fixture its

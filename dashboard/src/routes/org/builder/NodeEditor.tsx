@@ -24,8 +24,10 @@
  * every key it does not model.
  *
  * A FIELD FOR A TOOL IS DRAWN ONLY WHERE THE TOOL IS. A seat's GitHub
- * repositories and GitLab access level mean something only when the company has connected that tool, so each says "<Tool> is not
- * connected" instead of offering a setting that does nothing. A seat's code
+ * repositories mean something only when the company has connected GitHub, so
+ * an unconnected tool is named as not in use instead of offering a setting
+ * that does nothing. A seat's GitLab access is shown and never edited: GitLab's
+ * Agents tab on the Integrations screen sets it. A seat's code
  * access is drawn only where Gitlet reads it (`code.backend: gitlet`): GitHub never
  * reads it, since a seat's app is registered with the seat's own
  * `integrations.github.permissions`, which GitHub's Agents tab on the
@@ -70,7 +72,12 @@ import { useViewer } from "~/lib/viewer.ts";
 import { useHumanSeats } from "~/lib/directory.ts";
 import { SeatHolding, canManagePeople, useSeatGesture } from "~/components/people.tsx";
 import { TOOL_TONE, toolRollup } from "~/lib/toolState.ts";
-import type { IntegrationTool } from "~/contract/integrations.ts";
+import {
+  INTEGRATION_TOOLS,
+  INTEGRATION_TOOL_NAMES,
+  type IntegrationTool,
+} from "~/contract/integrations.ts";
+import { INTEGRATION_VENDORS } from "~/lib/integrationVendors.ts";
 import { AVATAR_CHARACTERS } from "~/contract/avatar.ts";
 import type { HumanContactKey } from "~/protocol/index.ts";
 import { VendorMark, type Vendor } from "@crewlethq/icons";
@@ -139,7 +146,7 @@ import { COMPANY_KEY, isMintedKey, mintKey, type NodeKey } from "./model/keys.ts
 import { kindOf, withoutMasked, type EditPartIntent } from "./model/operations.ts";
 import type { PlacedProblem } from "./model/problems.ts";
 import { recordIntent } from "./model/reducer.ts";
-import { scopeLimit } from "./model/scope.ts";
+import { lanesOn, outsideScope, scopeLimit } from "./model/scope.ts";
 import { CONTACT_IDENTITIES } from "./model/templates.ts";
 import { datadogEnabled, datadogFallback } from "./chartModel.ts";
 import {
@@ -147,10 +154,9 @@ import {
   TOOL_NAMES,
   backendFor,
   currentCheck,
-  defaultGitLabAccessLevel,
   derivedSeatOf,
   derivedUnitOf,
-  gitLabAccessLevel,
+  gitLabAccess,
   hasGitLabProvisioning,
   identityProblemOf,
   isConnected,
@@ -381,7 +387,6 @@ function changedPaths(parts: readonly EditPartIntent[]): Segment[][] {
         break;
       default:
         if ("set" in part) for (const field of part.set) out.push([...field.path]);
-        if ("accessLevel" in part && part.accessLevel !== undefined) out.push(ACCESS_LEVEL);
     }
   }
   return out;
@@ -390,9 +395,6 @@ function changedPaths(parts: readonly EditPartIntent[]): Segment[][] {
 /** What an editor's panel focuses first: its first field, whatever kind of control it is. */
 const FIRST_FIELD =
   "input:not([type=hidden]), textarea, select, [role=combobox], [role=radio][aria-checked=true]";
-
-/** Where a seat's GitLab access level is said to live, for its tab's marker. */
-const ACCESS_LEVEL: Segment[] = ["integrations", "gitlab", "access_level"];
 
 function EditorShell({
   title,
@@ -1199,7 +1201,7 @@ function SeatEditor({
   const handle = handleOf(seat);
   const served = useServedLook();
   const { initial, form, set, dirty } = useForm<SeatForm>(
-    () => seatForm(data, gitLabAccessLevel(company, handle), served(handle)),
+    () => seatForm(data, served(handle)),
     presetProject(preset),
   );
   // AN AGENT NOTHING DRAWS YET (not saved, no look written) opens on the
@@ -1218,6 +1220,7 @@ function SeatEditor({
   // A LEAD'S DRAFT keeps the keys another system finds a seat by
   // (`model/scope.ts`), on a seat it added as on a saved one.
   const keyLimit = scopeLimit(state.scope, state.draft, key, "key");
+  const accessLimit = scopeLimit(state.scope, state.draft, key, "access");
   const handleProblem = minted
     ? identityProblemOf(takenIdentities(state, api.identities), "seat", form.handle, initial.handle)
     : null;
@@ -1564,7 +1567,7 @@ function SeatEditor({
         {
           id: "integrations",
           label: "Integrations",
-          paths: [["integrations"], ACCESS_LEVEL, ["code"]],
+          paths: [["integrations"], ["code"]],
           content: (
             <>
               {/* GITLET'S, NOT A TOOL'S: Gitlet alone reads a seat's code
@@ -1587,14 +1590,17 @@ function SeatEditor({
                   />
                 </EditorSection>
               )}
-              <IntegrationsSection
-                data={data}
-                minted={minted}
-                form={form}
-                set={set}
-                errorFor={errorFor}
-                disabled={disabled}
-              />
+              {accessLimit === null ? (
+                <IntegrationsSection
+                  data={data}
+                  form={form}
+                  set={set}
+                  errorFor={errorFor}
+                  disabled={disabled}
+                />
+              ) : (
+                <HeldAccess data={data} reason={accessLimit} />
+              )}
             </>
           ),
         },
@@ -1688,6 +1694,12 @@ function HandleFact({
   const [refusal, setRefusal] = useState<string | null>(null);
   const taken = takenIdentities(state, api.identities);
   const next = typed ?? mintHandle(seat.data.name, taken);
+  const limit = outsideScope(state.scope, state.draft, {
+    type: "replaceSeat",
+    target: seat.key,
+    key: seat.key,
+    handle: next,
+  });
   const problem = identityProblemOf(taken, "seat", next, "");
   const uncarried = withoutMasked(seat.data).masked;
 
@@ -1715,7 +1727,9 @@ function HandleFact({
         reason={
           dirty
             ? `${IDENTITY_FIXED.seat} Apply or discard the changes in this form before replacing it.`
-            : IDENTITY_FIXED.seat
+            : limit
+              ? `${IDENTITY_FIXED.seat} ${limit}`
+              : IDENTITY_FIXED.seat
         }
       >
         <span className="row wrap">
@@ -1724,6 +1738,7 @@ function HandleFact({
             variant="secondary"
             size="small"
             disabled={dirty || api.readOnly}
+            disabledReason={limit ?? undefined}
             aria-expanded={open}
             onClick={() => setOpen(!open)}
           >
@@ -2124,16 +2139,42 @@ function ceilingHelp(period: BudgetWindow, typed: string): string {
   return `${what} The company limit also applies.`;
 }
 
+/**
+ * What a unit's lead reads of an agent's integrations: the ones it is on, and
+ * who changes that. Their draft holds no company settings, so whether the
+ * company connected a tool is unknown here and never said.
+ */
+function HeldAccess({ data, reason }: { data: ConfigRole; reason: string }) {
+  const lanes = lanesOn(data);
+  const tools = (Object.keys(INTEGRATION_TOOLS) as (keyof typeof INTEGRATION_TOOLS)[]).filter(
+    (tool) => (INTEGRATION_TOOLS[tool] as readonly string[]).some((l) => lanes.includes(l)),
+  );
+  return (
+    <EditorSection title="On for this agent" hint={reason}>
+      {tools.length === 0 ? (
+        <p className="builder-note muted">This agent is on at no integration.</p>
+      ) : (
+        <ul className="node-editor-held" aria-label="Integrations this agent is on at">
+          {tools.map((tool) => (
+            <li key={tool}>
+              <VendorMark vendor={INTEGRATION_VENDORS[tool]} size="sm" />
+              {INTEGRATION_TOOL_NAMES[tool]}
+            </li>
+          ))}
+        </ul>
+      )}
+    </EditorSection>
+  );
+}
+
 function IntegrationsSection({
   data,
-  minted,
   form,
   set,
   errorFor,
   disabled,
 }: {
   data: ConfigRole;
-  minted: boolean;
   form: SeatForm;
   set: (patch: Partial<SeatForm>) => void;
   errorFor: (path: readonly Segment[]) => string | undefined;
@@ -2149,7 +2190,6 @@ function IntegrationsSection({
   // what a raise past the app's registration waits for at GitHub.
   const enrolling = !isRecord(github) && form.githubRepos.length > 0;
   const slack = getPath(data, ["integrations", "slack"]);
-  const gitlabDefault = defaultGitLabAccessLevel(company);
 
   const integrations = useQuery("integrations", undefined, {});
   const tools = integrations.data?.tools;
@@ -2218,23 +2258,13 @@ function IntegrationsSection({
               GitLab isn’t set up. <ScreenLink to="integrations">Open Integrations</ScreenLink>
             </p>
           ) : (
-            <ConfigField
-              label="Access level"
-              kind="choice"
-              choices={[
-                { value: "", label: `Company default (${gitlabDefault})` },
-                { value: "developer", label: "Developer" },
-                { value: "maintainer", label: "Maintainer" },
-              ]}
-              value={form.accessLevel}
-              onChange={(accessLevel) => set({ accessLevel })}
-              disabled={disabled}
-              help={
-                minted
-                  ? "Follows the seat’s handle."
-                  : "The level this seat's GitLab account joins the group with."
-              }
-            />
+            <ReadOnlyFact
+              label="Access"
+              reason="GitLab's Agents tab in Integrations sets what each agent may do."
+              link={{ to: "integrations", label: "Open Integrations" }}
+            >
+              {gitLabAccess(data)}
+            </ReadOnlyFact>
           )}
         </ToolCard>
       )}

@@ -29,9 +29,9 @@ import (
 // or SHA-256 differs from what the backup recorded. Nothing is restored.
 var ErrUnverified = errors.New("restore: the backup does not verify")
 
-// ErrIncompatible refuses a backup a newer build wrote: its manifest carries a
-// field, a store copy a schema version, or a state log this build does not
-// know. Restore it with the build that took it or a newer one.
+// ErrIncompatible refuses a backup holding what this build does not know: a
+// manifest field, a store copy's schema version or a state log. Restore it with
+// the build that took it.
 var ErrIncompatible = errors.New("restore: this build cannot restore the backup")
 
 // Progress receives one line per step a restore finishes, for a person
@@ -123,7 +123,7 @@ func parseManifest(where string, body []byte) (Manifest, error) {
 	var m Manifest
 	if err := dec.Decode(&m); err != nil {
 		return Manifest{}, fmt.Errorf("%w: %s records something this build does not know "+
-			"(%w); it was written by engine %s, so restore it with that build or a newer one",
+			"(%w); it was written by engine %s, so restore it with that build",
 			ErrIncompatible, ManifestName, err, versionOf(loose))
 	}
 	return m, nil
@@ -151,8 +151,8 @@ func versionOf(m Manifest) string {
 }
 
 // compatible refuses a backup carrying a schema version or a state log this
-// build does not. An OLDER backup passes: the engine migrates its copies
-// forward at boot and creates a log it registers and the backup lacks.
+// build does not. Any other passes, an OLDER one too: the engine migrates its
+// copies forward at boot and creates a log it registers and the backup lacks.
 func compatible(m Manifest, logs []string) error {
 	for _, st := range m.Stores {
 		if !st.Estate.Valid() {
@@ -172,15 +172,15 @@ func compatible(m Manifest, logs []string) error {
 		}
 		if len(foreign) > 0 {
 			return fmt.Errorf("%w: its %s store copy is at schema %s, which this build does not "+
-				"carry; it was taken by engine %s, so restore it with that build or a newer one",
+				"carry; it was taken by engine %s, so restore it with that build",
 				ErrIncompatible, st.Estate, words.And(foreign), versionOf(m))
 		}
 	}
 	for domain := range m.Domains {
 		if !slices.Contains(logs, domain) {
 			return fmt.Errorf("%w: it holds a position on the state log %s, which this build "+
-				"does not register; it was taken by engine %s, so restore it with that build "+
-				"or a newer one", ErrIncompatible, domain, versionOf(m))
+				"does not register; it was taken by engine %s, so restore it with that build",
+				ErrIncompatible, domain, versionOf(m))
 		}
 	}
 	return nil

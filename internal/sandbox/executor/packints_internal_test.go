@@ -37,6 +37,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	scripts := map[string]string{"OpenCode's context": openCodeContext(p, openCodeTimes{}),
 		"Copilot's attempts": copilotJournalAtLaunch() + copilotAttempts(p, "copilot", map[string]string{"app": "https://github.com/acme/app.git"}), "a read of a box's files": boxFilesCommand([]string{"a"}),
 		"OpenCode's own capture":           openCodeCapture(p, openCodeTimes{}),
+		"where OpenCode compacts":          openCodePointScript(p, p.OpenCodePoint(), "", openCodePointTimes()),
 		"a harness memory listing's files": memoryListEach(memoryListBounds), "a memory clear's listing": memoryNameEach(),
 		"a harness memory listing": memoryListCommand("/home/user", p.WorkDir(), p.memoryListing(),
 			[]memoryListScope{{dir: "a", stored: "a", enter: true, above: true}}, memoryListEach(memoryListBounds), memoryListBounds),
@@ -52,8 +53,11 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		"a hold of a run's skills":         holdRunSkills([]runSkill{{name: "crewlet:a", file: []byte("a")}}, p.MuseSkills(), p.MuseSkillHeld, p),
 		"a look for dead runs' skills":     dropDeadSkills(p.MuseSkills()),
 		"the helper's lock of the copies":  copyLockShell(), "the helper's lock of Copilot's config": copilotTrustLock(heldWhileRead),
-		"a run's end with the copies":   releaseCopies("/home/user/s", "/home/user/r", "box"),
-		"a run held for Codex's memory": codexPasses(p, codexMemoryWait{bound: codexMemoryBound, settle: codexMemorySettle, quiet: codexMemoryQuiet})}
+		"a look for dead runs' extensions": copilotLeasedExtension(p).look(`rm -rf "$1"`),
+		"a look for dead runs' plugins":    museLeasedPlugin(p).look(museUnplug(p)),
+		"a run's end with its extension":   copilotLeasedExtension(p).release(),
+		"a run's end with the copies":      releaseCopies("/home/user/s", "/home/user/r", "box"),
+		"a run held for Codex's memory":    codexPasses(p, codexMemoryWait{bound: codexMemoryBound, settle: codexMemorySettle, quiet: codexMemoryQuiet})}
 	point, err := copilotPointScript(t.Context(), p, sandbox.PointAsk{Model: "m"}, copilotPointWait)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +65,7 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	scripts["where Copilot compacts"] = point
 	servers := map[string]sandbox.MCPServer{"crewlet": {Name: "crewlet", AlwaysLoaded: true}, "github": {Name: "github"}}
 	// The release a saver that judges its record's saves on; the others read none.
-	savedRelease := map[string]string{OpenCodeName: openCodeCountReleases[0], AntigravityCLIName: agyFloor()}
+	savedRelease := map[string]string{OpenCodeName: openCodeRelease(), AntigravityCLIName: agyFloor()}
 	for _, h := range Registered() {
 		req := sandbox.RunRequest{Brief: "x", Model: "m", MCPServers: servers, Limits: sandbox.Limits{MaxTurns: 3}}
 		scripts[h.Name()+"'s fresh run"] = h.Script(req, h.Session(req), p, "")
@@ -86,6 +90,10 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 		scripts[h.Name()+"'s pack beside a working harness"] = c.Pack(p, id, staged, dest, true)
 		scripts[h.Name()+"'s save"] = save
 	}
+	asking, asks := claudeHeldRequest(), ClaudeCode{}
+	scripts["Claude Code's fresh run that asks"] = asks.Script(asking, asks.Session(asking), p, "")
+	asking.Resume = id
+	scripts["Claude Code's continued run that asks"] = asks.Script(asking, Session{ID: id, Continues: true, Fresh: fresh, Replaces: true}, p, "")
 	for _, which := range slices.Sorted(maps.Keys(scripts)) {
 		for _, unheld := range boxscripttest.Unheld(scripts[which]) {
 			t.Errorf("%s %s", which, unheld)
@@ -94,11 +102,11 @@ func TestEveryBoxScriptHoldsItsNumbersInAShellOf32BitIntegers(t *testing.T) {
 	// The files whose scripts the case reads: a new one whose scripts read a
 	// number joins them, its scripts above.
 	read := map[string]bool{"boxread.go": true, "carry.go": true, "chatcarry.go": true, "checkoutcopies.go": true, "checkouthome.go": true,
-		"chattrim.go": true, "claudecode.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexpasses.go": true, "codexsubagents.go": true,
+		"chattrim.go": true, "claudecode.go": true, "claudehold.go": true, "claudememoryselected.go": true, "claudeguard.go": true, "codex.go": true, "codexcarry.go": true, "codexpasses.go": true, "codexsubagents.go": true,
 		"codexguard.go": true, "copilot.go": true, "copilotpoint.go": true, "copilotrepo.go": true, "end.go": true,
 		"grok.go": true, "grokside.go": true, "harnesscarry.go": true, "hermes.go": true, "homehold.go": true, "hookhold.go": true,
 		"hermesrepo.go": true, "kimi.go": true,
-		"kimicarry.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodedata.go": true, "opencodeended.go": true,
+		"kimicarry.go": true, "lease.go": true, "memoryalso.go": true, "memorystores.go": true, "muse.go": true, "museheldopen.go": true, "musetrim.go": true, "opencode.go": true, "opencodedata.go": true, "opencodeended.go": true, "opencodepoint.go": true,
 		"pi.go": true, "planshed.go": true, "qwen.go": true, "qwenrecall.go": true, "qwenusage.go": true, "releaserule.go": true, "runskills.go": true, "spawned.go": true, "threadscount.go": true, "trim.go": true,
 		"trimwhole.go": true}
 	files, err := os.ReadDir(".")

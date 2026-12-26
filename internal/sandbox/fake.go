@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/redact"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // The in-process test doubles live in the package, not a _test.go file: the
@@ -113,6 +114,9 @@ type FakeSandbox struct {
 	// and a non-nil answer is that read's error — standing in for a box
 	// whose file could not be read back (a transport failure, not a size).
 	ReadErr func(path string) error
+
+	// WriteErr, when set, is the same for every file written whole.
+	WriteErr func(path string) error
 
 	// Streams, when set, wraps every stream the box opens (OpenFile,
 	// OpenTail, OpenRange) with the file's path, and its reader is what the
@@ -236,15 +240,26 @@ func (s *FakeSandbox) Exec(ctx context.Context, cmd string, opts ExecOptions) (E
 		return s.homeWritable(opts.Env), nil
 	}
 	if s.ExecFunc != nil && opts.Stdin != nil {
-		return fakeExecFed(ctx, cmd, opts, s.ExecFunc)
+		res, err := fakeExecFed(ctx, cmd, opts, s.ExecFunc)
+		return loginStarted(cmd, res), err
 	}
 	if s.ExecFunc != nil {
-		return s.ExecFunc(ctx, cmd, opts)
+		res, err := s.ExecFunc(ctx, cmd, opts)
+		return loginStarted(cmd, res), err
 	}
 	s.mu.Lock()
 	s.commands = append(s.commands, cmd)
 	s.mu.Unlock()
-	return ExecResult{}, nil
+	return loginStarted(cmd, ExecResult{}), nil
+}
+
+// loginStarted is res, a double's answer to cmd, with a login shell that said nothing as
+// one that started: silence is its script's, never a profile that ended the shell.
+func loginStarted(cmd string, res ExecResult) ExecResult {
+	if res.Stdout == "" && strings.Contains(cmd, shellword.LoginReady) {
+		res.Stdout = shellword.LoginAnswer("")
+	}
+	return res
 }
 
 // fakeExecFed runs run on a command handed opts.Stdin as a backend runs one:
@@ -363,12 +378,22 @@ func (s *FakeSandbox) JobCalls() []string {
 // ReadFile can see it — replaced whole under the box's lock, so a read never
 // finds a write half done, as no real backend's does ([Sandbox.WriteFile]).
 func (s *FakeSandbox) WriteFile(ctx context.Context, p string, content []byte) error {
+	if s.WriteErr != nil {
+		if err := s.WriteErr(p); err != nil {
+			return err
+		}
+	}
 	return s.WriteStream(ctx, p, bytes.NewReader(content))
 }
 
 // WriteFileStaged is [FakeSandbox.WriteFile] through the staged name stage,
 // which the twin, landing a write at once, never holds a file at.
 func (s *FakeSandbox) WriteFileStaged(ctx context.Context, p string, content []byte, stage string) error {
+	if s.WriteErr != nil {
+		if err := s.WriteErr(p); err != nil {
+			return err
+		}
+	}
 	return s.WriteStreamStaged(ctx, p, bytes.NewReader(content), stage)
 }
 
@@ -408,6 +433,11 @@ func (s *FakeSandbox) ReplaceFileStaged(ctx context.Context, p string, content [
 	s.mu.Unlock()
 	if taken {
 		return fmt.Errorf("sandbox: %s is taken, so a write of %s cannot stage there", stage, p)
+	}
+	if s.WriteErr != nil {
+		if err := s.WriteErr(p); err != nil {
+			return err
+		}
 	}
 	return s.writeStream(ctx, p, bytes.NewReader(content), false)
 }
@@ -955,6 +985,9 @@ type FakeLogin struct {
 	Unread, Refuse error
 }
 
+// TellLogins implements [loginHolder]: a fake box is written no login.
+func (s *FakeSandbox) TellLogins(func(context.Context, []string, error) error) {}
+
 // DropLogin implements [loginHolder]: see [FakeSandbox.Login]. The job's Gitlet
 // credential goes with the login, as in a real box ([dropLogin]).
 func (s *FakeSandbox) DropLogin(_ context.Context, kept map[string]harnessprofile.FileRule) (droppedLogin, error) {
@@ -988,6 +1021,9 @@ func (s *FakeSandbox) HoldLogin(_ context.Context, files map[string]string,
 	s.given = s.login.KeptOut == "" && s.login.Refuse == nil && anyThere(files)
 	return droppedLogin{values: s.login.Values, unread: s.login.Unread, keptOut: s.login.KeptOut}, s.login.Refuse
 }
+
+// LoginsElsewhere implements [loginHolder]: as HoldSeeded, none.
+func (s *FakeSandbox) LoginsElsewhere() ([][]byte, error) { return nil, nil }
 
 // LoginGiven implements [loginHolder].
 func (s *FakeSandbox) LoginGiven() bool {
@@ -1234,6 +1270,9 @@ type FakeRunner struct {
 	// HoldAsks is what [FakeRunner.AsksHold] answers.
 	HoldAsks bool
 
+	// Limit is what [FakeRunner.ShellLimit] answers.
+	Limit string
+
 	// Tries is what [FakeRunner.HoldTries] answers.
 	Tries func() (HoldTries, error)
 
@@ -1252,8 +1291,17 @@ type FakeRunner struct {
 	PassCeiling time.Duration
 	finishes    *PassMark
 
-	// StartErr, when set, fails every Start.
-	StartErr error
+	// Prepare, when set, is every Start's preparation of its box, before anything
+	// of its job runs: an error of its fails the Start.
+	Prepare func(ctx context.Context) error
+	// Begun, when set, is called once every Start's job is begun ([RunRequest.Begin]),
+	// before its process starts.
+	Begun func(ctx context.Context)
+	// StartErr, when set, fails every Start before its job is begun
+	// ([RunRequest.Begin]), and ProcessErr once it is, its process refused.
+	StartErr, ProcessErr error
+	// Unbegun has every Start run its job without beginning it, which no runner may.
+	Unbegun bool
 	// PollErr, when set, fails every Poll — the transient case the waiter
 	// must retry rather than treat as completion.
 	PollErr error
@@ -1575,6 +1623,9 @@ func (r *FakeRunner) CallIDMeta() string { return r.CallIDKey }
 // AsksHold answers [FakeRunner.HoldAsks] ([HoldAsker]).
 func (r *FakeRunner) AsksHold() bool { return r.HoldAsks }
 
+// ShellLimit answers [FakeRunner.Limit] ([ShellLimiter]).
+func (r *FakeRunner) ShellLimit() string { return r.Limit }
+
 // HoldTries answers [FakeRunner.Tries], and a box that never tried where it is
 // unset ([HoldAsker]).
 func (r *FakeRunner) HoldTries(context.Context, Sandbox, RunHandle) (HoldTries, error) {
@@ -1609,10 +1660,40 @@ func (r *FakeRunner) Install(ctx context.Context, box Sandbox) error {
 // until a test calls [FakeRunner.Finish] or the job is played.
 func (r *FakeRunner) Start(ctx context.Context, box Sandbox, req RunRequest) (RunHandle, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.StartErr != nil {
-		return RunHandle{}, r.StartErr
+	prepare, startErr, begins, processErr := r.Prepare, r.StartErr, !r.Unbegun, r.ProcessErr
+	begun, next := r.Begun, req.MemoryNext
+	if !r.MemoryRecords {
+		next = nil
 	}
+	command := fmt.Sprintf("cmd-%d", len(r.started)+1)
+	r.mu.Unlock()
+	if prepare != nil {
+		if err := prepare(ctx); err != nil {
+			return RunHandle{}, err
+		}
+	}
+	if next != nil {
+		if err := next(ctx, FakeMemoryLaunch(command)); err != nil {
+			return RunHandle{}, err
+		}
+	}
+	if startErr != nil {
+		return RunHandle{}, startErr
+	}
+	// UNLOCKED: the write that opens the job may wait for its store.
+	if req.Begin != nil && begins {
+		if err := req.Begin(ctx); err != nil {
+			return RunHandle{}, err
+		}
+	}
+	if begun != nil {
+		begun(ctx)
+	}
+	if processErr != nil {
+		return RunHandle{}, processErr
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	req.Env = maps.Clone(req.Env)
 	// THE CARRIED ARCHIVE IS READ AS THE RUN STARTS, as a runner writes it
 	// into its box: the launch releases what it spooled once Start returns.

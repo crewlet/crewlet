@@ -621,6 +621,7 @@ func newScriptedModelIn(t *testing.T, stateDir string) *scriptedModel {
 	m := &scriptedModel{stateDir: stateDir}
 	m.listen(t, m.serve)
 	m.installShim(t)
+	t.Cleanup(func() { endBoxes(t, filepath.Join(m.stateDir, "boxes")) })
 	return m
 }
 

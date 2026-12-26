@@ -81,6 +81,15 @@ func awsRigIn(t *testing.T, mode string) issuerRig {
 	}))
 	t.Cleanup(srv.Close)
 	to, _ := url.Parse(srv.URL)
+	e, c := awsEngine(t, &http.Client{Transport: toServer{to: to, base: srv.Client().Transport}})
+	return issuerRig{e: e, c: c, kind: integration.KindAWS, ready: "builder", waiting: "planner",
+		says: "Untrusted certificate"}
+}
+
+// awsEngine is an engine on a company whose builder is on at AWS and whose
+// planner is not, reaching AWS through hc.
+func awsEngine(t *testing.T, hc *http.Client) (*Engine, *Company) {
+	t.Helper()
 	c := specCompany(t, `
 name: Acme
 providers:
@@ -119,10 +128,9 @@ roles:
 		t.Fatal(err)
 	}
 	e := &Engine{environ: config.MapSource{"AWS_CERTIFICATE_AUTHORITY": bundle}}
-	e.awsIssuer.HTTP = &http.Client{Transport: toServer{to: to, base: srv.Client().Transport}}
+	e.awsIssuer.HTTP = hc
 	e.epoch.current.Store(c)
-	return issuerRig{e: e, c: c, kind: integration.KindAWS, ready: "builder", waiting: "planner",
-		says: "Untrusted certificate"}
+	return e, c
 }
 
 // A SEAT'S AWS SERVER IS SIGNED WITH ITS OWN SESSION: the seat on at AWS gets a

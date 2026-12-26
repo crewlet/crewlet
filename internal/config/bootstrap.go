@@ -1496,9 +1496,10 @@ type TrackerRetention struct {
 	SnapshotIntervalRaw string `yaml:"snapshot_interval,omitempty" json:"snapshot_interval,omitempty" desc:"How stale a node's newest snapshot may be before it takes another (default 24h, 1h..7d)."`
 
 	// RejoinWindow is the operator's budget for a node to become a complete
-	// replica, what a join is measured against. A SETTING because it is a property
-	// of the operator's disks and network, which differ more than twice over.
-	RejoinWindowRaw string `yaml:"rejoin_window,omitempty" json:"rejoin_window,omitempty" desc:"Budget for a node to become a complete replica (default 30m, 5m..24h)."`
+	// replica, what a join is measured against, and past which one that is still
+	// starting raises an alarm. A SETTING because it is a property of the
+	// operator's disks and network, which differ more than twice over.
+	RejoinWindowRaw string `yaml:"rejoin_window,omitempty" json:"rejoin_window,omitempty" desc:"Budget for a node to become a complete replica (default 30m, 5m..24h). The alarm node_failing names a node that takes longer to start."`
 }
 
 // BackupFloor is whose word the trim takes for what is backed up.

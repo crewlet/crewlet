@@ -3,15 +3,21 @@ package engine
 import (
 	"context"
 	"errors"
+	"slices"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/meet"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask"
@@ -146,6 +152,62 @@ func TestAStartedSeatContinuesTheCallersConversationElseItsTaskElseTheMeets(t *t
 	} {
 		if got := meetConversation(c.run, id); got != c.want {
 			t.Errorf("%s: the meet's conversation is %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// A CALLED SEAT JOINS IN ITS RUN ON THE WORK WHOMEVER EACH RUN WORKS FOR, as a
+// comment on that work joins the run (ADR-3065): for one person under more or fewer
+// of their permissions, or for two people. The call's first message tells the run
+// which.
+//
+// Mutation: keep out a run that works for the caller's requester under another pin
+// ([meetHolder.joined]), and this goes red.
+func TestACalledSeatJoinsInItsRunOnTheWorkWhomeverEachWorksFor(t *testing.T) {
+	t.Parallel()
+	r := newMeetRig(t)
+	waitHeld(t, r.e, "swe")
+	under := func(seat string, grants ...iam.Grant) *types.WorkingFor {
+		return &types.WorkingFor{Kind: types.WorkingForSeat, Seat: seat, Grants: &grants}
+	}
+	few, more := under("boss", iam.GrantWorklet), under("boss", iam.GrantWorklet, iam.GrantDoclet)
+	const apart = " wrote it for whom this turn works for, under other permissions than this run's."
+	for i, tc := range []struct {
+		name        string
+		caller, run *types.WorkingFor
+		says        string
+	}{
+		{"fewer permissions than the run's", few, more, apart},
+		{"more permissions than the run's", more, few, apart},
+		{"the run's permissions", few, few, " wrote it for whom this turn works for, under this run's permissions."},
+		{"another requester", under("cto", iam.GrantWorklet), few, " wrote it for cto."},
+	} {
+		n := strconv.Itoa(i)
+		for seat, by := range map[string]*types.WorkingFor{"lead": tc.caller, "swe": tc.run} {
+			run := sandbox.PendingRun{TurnID: seat + "-" + n, AgentHandle: seat, Role: seat, Harness: "claude-code",
+				ConversationKey: "chatlet:p" + n, WorkingFor: by, CreatedAt: time.Now().UTC()}
+			if _, err := r.rt.pending.BeginLaunch(t.Context(), run, sandbox.Fence{}); err != nil {
+				t.Fatalf("%s: BeginLaunch %s: %v", tc.name, run.TurnID, err)
+			}
+		}
+		got, err := r.e.callMeet(t.Context(), meetCalling{Turn: "lead-" + n, Summary: "the release plan",
+			Message: "Can we ship on Friday?", AsksAnswer: true, Seats: []meetInvite{{Seat: "swe", Needed: true}}})
+		if err != nil || got.Meet == nil {
+			t.Errorf("a call under %s opened nothing: %+v, %v", tc.name, got.Seats, err)
+			continue
+		}
+		if p := r.participant(t, got.Meet.ID, "swe"); p.State != meet.StateJoined || p.TurnID != "swe-"+n {
+			t.Errorf("called under %s, swe takes part as %+v, want joined in its run on the work", tc.name, p)
+			continue
+		}
+		first := meetWakeID(*got.Meet, 1, "swe")
+		eventually(t, "the first message under "+tc.name, func() bool {
+			return slices.Contains(r.wakesOn(t, "swe-"+n), first)
+		})
+		for _, w := range r.wakesOf(t, "swe-"+n) {
+			if msg := prompts.WakeMessage(w, provenance.NewBoundary(), ""); w.ID == first && !strings.Contains(msg, tc.says) {
+				t.Errorf("called under %s, the run is not told %q:\n%s", tc.name, tc.says, msg)
+			}
 		}
 	}
 }

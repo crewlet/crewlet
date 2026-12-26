@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -60,17 +61,23 @@ type executorLogWrites interface {
 // sandbox's words: the sandbox links no state log (its dependency gate), so the
 // author, the operation a record's place derives and the reading of the log's
 // three-valued answer are the engine's, here.
-type executorRecords struct{ log executorLogWrites }
+//
+// AN END THE LOG REFUSES OUTRIGHT IS COUNTED HERE (`records_malformed`), the one
+// place that reads the refusal as final: nothing asks for it again.
+type executorRecords struct {
+	log     executorLogWrites
+	metrics *metrics.Recorder
+}
 
 var _ sandbox.SessionWrites = executorRecords{}
 
 // executorRecordsOf is the sandbox's writes over the router's, or nil on an
 // engine built without them, whose runtime then records nothing.
-func executorRecordsOf(log executorLogWrites) sandbox.SessionWrites {
+func executorRecordsOf(log executorLogWrites, recorder *metrics.Recorder) sandbox.SessionWrites {
 	if log == nil {
 		return nil
 	}
-	return executorRecords{log: log}
+	return executorRecords{log: log, metrics: recorder}
 }
 
 // sandboxAuthor is who every executor record the sandbox runtime makes names:
@@ -191,6 +198,8 @@ func (r executorRecords) End(ctx context.Context, e sandbox.EndRecord) (sandbox.
 	case errors.Is(err, executordomain.ErrTurnEnded):
 		return sandbox.LogLanded, nil
 	case errors.Is(err, executordomain.ErrInvalid):
+		r.metrics.Add(metrics.StatelogRecordsMalformed, 1, metrics.Attrs{
+			"domain": executordomain.Domain{}.Name(), "operation": string(executordomain.OpEnd)})
 		return sandbox.LogRefused, err
 	}
 	return sandbox.LogUnsettled, unsettledRecord(res.Outcome, err)
@@ -633,6 +642,33 @@ func (k executorKeep) OpenHanded(turnID, sealed string) ([]byte, error) {
 	return []byte(plain), nil
 }
 
+// boxHandedAAD is what the secrets a kept box was handed are sealed bound to: the box,
+// whose record keeps them, since launches of several turns add to it.
+func boxHandedAAD(box string) string { return "sandbox/handed-box/" + box }
+
+// SealBoxHanded seals them for the box's record ([sandbox.KeptBox.Handed]), as
+// [executorKeep.SealHanded] does a run's.
+func (k executorKeep) SealBoxHanded(box string, handed []byte) (string, error) {
+	cipher := k.engine.Cipher()
+	if cipher == nil {
+		return "", errors.New("this node has no keyring to seal them under")
+	}
+	return cipher.Encrypt(string(handed), boxHandedAAD(box))
+}
+
+// OpenBoxHanded opens what [executorKeep.SealBoxHanded] sealed.
+func (k executorKeep) OpenBoxHanded(box, sealed string) ([]byte, error) {
+	cipher := k.engine.Cipher()
+	if cipher == nil {
+		return nil, errors.New("this node has no keyring to open them with")
+	}
+	plain, err := cipher.Decrypt(sealed, boxHandedAAD(box))
+	if err != nil {
+		return nil, err
+	}
+	return []byte(plain), nil
+}
+
 // MintedAt is the instant a turn's derived operations are minted at: its
 // work's start, or the instant the turn rebased onto where that start is past
 // the operation ledger's horizon — [rebaseFor], the one rule every operation id
@@ -810,10 +846,11 @@ func telTurnEnd(tel turnTelemetry, ending executorkeep.Ending) sandbox.TurnEnd {
 // ended it or its decision was a failure, COMPLETED otherwise. It records the
 // turn's own decision and breach, never the reviewer's last word (which still
 // reads `done` after the loop overrode it), whether and where its reply was
-// delivered, what the reviewer said landed and what blocked a round.
+// delivered, the run that took its work over, what the reviewer said landed and
+// what blocked a round.
 func endingOf(res turn.Result, reply turn.Reply) executorkeep.Ending {
 	ending := executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Decision: string(res.Decision),
-		Delivered: res.Delivered}
+		HandedTo: res.HandedTo, Delivered: res.Delivered}
 	ending.DeliveredTo, ending.DeliveredAlso = replySurfaces(reply)
 	if res.Breach != nil || res.Decision == phase.Failed {
 		ending.Outcome = executorkeep.OutcomeFailed

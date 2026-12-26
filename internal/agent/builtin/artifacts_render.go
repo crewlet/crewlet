@@ -99,16 +99,10 @@ func (t *renderArtifact) Description() string {
 
 // renderDescription states the render's caps up front, so a call is shaped to
 // them rather than refused for them.
-var renderDescription = "Look at a page artifact (an html page, or a design's artboard) exactly as a " +
-	"viewer sees it, in the engine's browser: the published version in its frame, with " +
-	"the kit, the runtime and its data, at the widths, themes and scroll positions you " +
-	"ask, after any clicks or keys you name. Use it on your own work before you ask " +
-	"anybody to review it. The answer lists CSS custom properties that resolve to " +
-	"nothing, sticky or fixed bars that are see-through or hide content, console errors, " +
-	"requests the page made that failed, links that go nowhere, and writes the page " +
-	"tried; each screenshot is a PNG in your box, which you open to look at. Nothing " +
-	"is written to the artifact. " + fmt.Sprintf("One render takes at most %d shots "+
-	"(widths times themes times scroll positions), and a turn renders at most %d times.",
+var renderDescription = fmt.Sprintf("See an artifact's page, or a design's artboard, as its viewers do, before "+
+	"you ask anybody to review it. Each width, theme and scroll position is one screenshot, a PNG in your "+
+	"box to open: at most %d shots a call, and a turn renders at most %d times. The answer also lists what "+
+	"is broken, such as console errors, failed requests, dead links and bars that hide content.",
 	artifacts.RenderShots, artifacts.TurnRenders)
 
 func (t *renderArtifact) Parameters() map[string]any {
@@ -126,30 +120,26 @@ func (t *renderArtifact) Parameters() map[string]any {
 			"artifact": artifactParam(),
 			"version": map[string]any{
 				"type":        "integer",
-				"description": "A retained version's number. Omit for the head.",
+				"description": "A retained version; the head by default.",
 			},
 			"page": map[string]any{
-				"type": "string",
-				"description": "The HTML page to open: omit for a page's entry; a design " +
-					"names the artboard's file.",
+				"type":        "string",
+				"description": "The HTML page to open: a page's entry by default; for a design, the artboard's file.",
 			},
 			"widths": map[string]any{
 				"type": "array", "items": map[string]any{"type": "integer"},
-				"description": fmt.Sprintf("The frame's widths in CSS pixels, %d..%d "+
-					"(default 1440 and 390). Below %d the page is laid out as a phone "+
-					"lays it out.", artifacts.RenderMinWidth, artifacts.RenderMaxWidth,
+				"description": fmt.Sprintf("In CSS pixels, %d to %d; 1440 and 390 by default. Below %d the "+
+					"page is laid out as on a phone.", artifacts.RenderMinWidth, artifacts.RenderMaxWidth,
 					artifacts.RenderPhoneBelow),
 			},
 			"themes": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string", "enum": themes},
-				"description": "The reader's appearance (default both).",
+				"description": "Both by default.",
 			},
 			"scroll": map[string]any{
 				"type": "array", "items": map[string]any{"type": "string"},
-				"description": "Where each shot is taken: `top` (the default), `bottom`, " +
-					"a number of pixels, or a CSS selector scrolled to as an in-page link " +
-					"scrolls to its target. Every in-page link is also followed and " +
-					"checked without a shot.",
+				"description": "Where each shot is taken: `top` (the default), `bottom`, a number of pixels, " +
+					"or a CSS selector to scroll to.",
 			},
 			"actions": map[string]any{
 				"type": "array",
@@ -158,18 +148,15 @@ func (t *renderArtifact) Parameters() map[string]any {
 					"properties": map[string]any{
 						"kind": map[string]any{"type": "string", "enum": kinds},
 						"selector": map[string]any{"type": "string",
-							"description": "The element a click or a hover lands on, or a " +
-								"press focuses first."},
+							"description": "What a click or a hover lands on, or a press focuses first."},
 						"key": map[string]any{"type": "string",
-							"description": "A press's key: Enter, Tab, Escape, ArrowDown " +
-								"and the like, or one character, after any of Shift+, " +
-								"Control+, Alt+ and Meta+."},
+							"description": "A press's key: Enter, Tab, ArrowDown or one character, after " +
+								"any of Shift+, Control+, Alt+ and Meta+."},
 					},
 					"required": []any{"kind"},
 				},
-				"description": fmt.Sprintf("Up to %d clicks, hovers or key presses played "+
-					"in order after each load and before its shots: a menu opened, a tab "+
-					"chosen.", artifacts.RenderActions),
+				"description": fmt.Sprintf("Up to %d, played in order after each load and before its shots.",
+					artifacts.RenderActions),
 			},
 		},
 		"required": []any{"artifact"},

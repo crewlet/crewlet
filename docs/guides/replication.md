@@ -407,6 +407,23 @@ the installed file. The transfer is verified against a checksum and the position
 the file itself keeps, because a manifest claiming a position the file does not
 hold describes a different artefact.
 
+A running node does the same where the log lost records from between two it still
+holds and a peer applied them before they went (`statelog_records_lost`): no replay
+brings those back, and that peer's rows are where they still are.
+
+On the usage log, which keeps one record a subject, a gap is ordinary: a newer record
+replaced the older one. So before the applier reads past one, it asks whether
+[the trim removed](retention.md#the-trim-floor) what stood there, or age did. If so it applies nothing
+further (`statelog_records_awaited`) until a peer's snapshot brings the records, or
+[no peer has one](retention.md#the-join-runbook) (`statelog_records_given_up`).
+
+An adoption replaces the rows of every log, so **no node takes a copy that stops
+before a record its own rows applied and a log has lost since**: those rows may be
+the last that hold it. The node asks for a copy past every such record, and holds
+the one it is offered to that again before the transfer and before the install. A
+peer whose rows cover them all takes a newer snapshot for it. Where none does, the
+node keeps its rows and logs which records keep it (`statelog_adoption_undecided`).
+
 Every data node runs every state-log domain whatever its other roles, so a
 donor's artefact covers everything the recipient applies and is installed whole:
 
@@ -418,9 +435,9 @@ flowchart TB
     F --> V --> I
 ```
 
-An artefact that names **no** position for a domain the recipient runs (a donor
-on an older build, mid-upgrade) is refused outright, from the manifest, before
-anything is transferred; see
+An artefact that names **no** position for a domain the recipient runs, or one
+for a domain it does not (a donor on another build, mid-upgrade), is refused
+outright, from the manifest, before anything is transferred; see
 [Running a fleet](fleet.md#who-can-donate-to-whom).
 
 ## A node resumes from its rows, never from its reader
@@ -847,9 +864,13 @@ A node without `data` keeps no event log of its own: what its seats did is
 handed to the data node that keeps its events, and counted in that node's day.
 Every data node applies every data node's days, so any data node answers for the
 fleet, a node that leaves takes nothing with it (its days stay in every peer's
-rows) and a node that joins later replays them from the stream. Because the node
-is part of the subject, no two nodes ever write one object and nothing is
-arbitrated; an apply replaces the object's rows.
+rows) and a node that joins later replays them from the stream. The node is part
+of the subject (by one [life](#a-nodes-usage-days-follow-its-file) of its file), so one
+node alone derives an object; another writes it only to
+put back what the log lost (below). An apply replaces the object's rows, so every
+write is refused where the log holds a record of the object its writer has not
+read. This log keeps no operation ledger: a write whose acknowledgement was lost,
+and which finds another write's record newest, is decided again on the rows.
 
 A day is cut on the company's clock (`timezone`). A node re-derives today and
 yesterday every tick, so the turn that ended a second before midnight reaches
@@ -926,8 +947,9 @@ fleet's where it does not, so a seat since removed from the org chart keeps its
 name in the history even where this node's rows of the day (spend alone, which
 carries no handle) name nobody. A handle never changes, so the fleet's is never
 another seat's, and a label carried this way is not a short derivation.
-A join cannot recover what was lost: a figure the fleet held more of counts the
-node's new rows only once its own count passes the fleet's. The node derives no
+A join cannot recover what was lost, and new rows added to a day the node lost rows
+of would vanish behind the fleet's larger record, so they count in days of their own
+([below](#a-nodes-usage-days-follow-its-file)). The node derives no
 day until its usage applier has replayed the log to its end, so the rows it
 joins with are the fleet's and not a restore's.
 
@@ -943,6 +965,58 @@ otherwise collapse them onto a copy the log lost), and logs
 Re-anchoring](retention.md#re-anchoring-a-recreated-or-restored-log). A node that
 adopts a peer's snapshot does the same for its own days, which the donor's rows can
 lack where the log lost them.
+
+What a node cannot derive again it **puts back**: a day of a node that is gone, or
+one older than the event log's 30 days, that its rows hold and the log lost. Before
+those rows can be replaced, by the log's new records or by a peer's snapshot, the
+node copies them into its own file, and after its own days it publishes them on the
+log for every node. Each is joined with the log's last record of that day, the larger
+of every figure, and sent only where that says more, so three nodes that hold the same
+history write it about once. The node logs `usage_days_saved` when it keeps some, and
+`usage_days_put_back` once they are on the log. Limits: a day past the 181 days goes
+unsent, except for its usage totals; a record from a newer build waits for a build that
+reads it; a day whose rows can't be read isn't kept and is named in `usage_day_not_saved`,
+while the others are; and what only one node held is lost with that node's disk until it is on the
+log again.
+
+### A node's usage days follow its file
+
+A node's days are named after its file, not only after its id: each **life** of the file
+is the node id and a random part (`node-a~5f0c9a1e2b3d`), and every total sums them. A
+restart goes on in the same life. A new one begins:
+
+- **When the file isn't the one that ran here last**: a backup was restored, by `crewlet
+  restore` or by hand, or the node starts with an empty store. A random number, new at
+  each start and after each backup, stands in the file and in `<store.path>.start` beside
+  it. No backup takes the second one along, so a restored file doesn't match it. A
+  missing or unreadable one counts as no match: leave it where it is.
+- **When the node id changed**: `node.id` was edited, or the backup was restored with
+  `-rename-node`.
+- **When the log shows a newer file**, as after a whole volume was put back, both numbers
+  with it. Each usage record carries the file's edition, which the node raises in its own
+  file before it publishes. A start whose file is behind its newest record begins a life,
+  and so does one that can't tell: that record is gone from the log, was put back by
+  another node, was trimmed, or needs a newer build.
+
+Every event and schedule fire says which start of the node wrote it, so it counts in
+the life it was written in, once, whatever the file is called later and whatever a clock
+says. A day with rows of two lives is published once for each. The node goes on deriving
+its earlier lives' days too, since work they had not published yet is in its file alone,
+and forgets a life with the last row of it, which its event log keeps for 30 days. The
+node logs `usage_life_began` with the reason.
+
+A life more than needed splits a day into two rows and changes no total. What still
+counts wrong:
+
+| Case | What is wrong |
+|---|---|
+| A whole volume put back with a broker log from the same moment, and another node then puts a later day back | The node's work on that day after its return is hidden, up to what the day held before |
+| Files copied by hand while the engine ran, put back before any other start | The same |
+| A whole volume put back, and a backup taken before the node had caught up with the usage log | The work between the start and that backup can be hidden |
+| The clock was behind when a life began, or at a later start or publish in it | Busy time of a turn that ran or waited across the restore counts twice, by at most as much as the clock was behind |
+| The clock was ahead when a life began | Busy time is missing from the start until the clock is right or the node's first publish, by at most as much as the clock was ahead |
+| One event recorded before the change and again after it | It counts in both lives |
+| A [custody](deployment.md#custody-the-rows-of-a-node-without-data) batch the backup held unsettled | It counts in the earlier life, hidden where that life's day already held more |
 
 History older than 181 days leaves in the same transaction that applies the day
 that makes it old, on every data node alike; there is no sweep.
@@ -1087,20 +1161,24 @@ Every line the state log writes about its own work carries `component=statelog`,
 | Line | Level | What it says |
 |---|---|---|
 | `statelog_apply_retrying` | `WARN` | The applier hit a failure it retries in place. Written once, when the run starts. |
-| `statelog_apply_faulted` | `ERROR` | The failure outlived the retry budget (30 seconds): this node's rows stop moving, its reads refuse and it takes its copy of that domain out of service (that domain's operations go to the other data nodes; its seats stay) until a retry succeeds. Written once per run, when it crosses the budget. Meanwhile the node's status and every refused read name the current error, and `crewlet.statelog.apply.retries` counts the attempts. |
+| `statelog_apply_faulted` | `ERROR` | The failure outlived the retry budget (30 seconds): this node's rows stop moving, its reads refuse and it takes its copy of that domain out of service (that domain's operations go to the other data nodes; its seats stay) until a retry succeeds. Written once per run, when it crosses the budget. Meanwhile `log_stopped` stands on the log, the node's status and every refused read name the current error, and `crewlet.statelog.apply.retries` counts the attempts. |
 | `statelog_apply_recovered` | `INFO` | The run is over, with how long it lasted (`after`) and the last error: every part that failed has succeeded again (a fetch answered, a checkpoint verification settled, the checkpoint transaction committed), or a transaction of the loop's own committed, which ends the run whatever failed. A commit beside the loop does not end a run a failed fetch began. A later failure starts a new run, written again from `statelog_apply_retrying`. |
 | `statelog_apply_unwound` | `INFO` | The applier gave up, unapplied, every record held past its checkpoint (`records`; `position` is the checkpoint), because the log may since be another history: a fetch failed, or the log's end was read below what the node held. The log's reader goes back to the checkpoint, and the node is handed them again from there. The record at the checkpoint is compared with the log's before anything past it applies, so a broker restored from an older copy stops the domain with `statelog_log_diverged` instead of applying two histories into one copy. |
 | `statelog_rows_past_this_build` | `ERROR` | The node opened rows of the `domain` that were applied from records needing fields this build does not read (`unread`): it was started on an older build over a newer one's database. What the newer build wrote for them stays, and this one does not keep it current. Start the node on a build that reads them again. Written at each start. |
-| `statelog_applier_stopped` | `ERROR` | The applier stopped for good (a gate this build cannot read, a hole that will not close, a recreated stream, a record from a generation this node never entered), naming the stream, the position its rows froze at and why. Every read of that domain refuses and the node takes its copy out of service: its operations go to the other data nodes, its seats stay; a domain that gates seat admission (the tracker, the knowledge base, chat) admits a new seat only on a data node whose copies of each are sound. Resumed by a build that can read what this one could not, at its next boot; for a recreated stream by [`crewlet retention reanchor`](retention.md#re-anchoring-a-recreated-or-restored-log) of that stream, in place with no restart; for a log a peer re-anchored by the snapshot this node [adopts on its own](retention.md#a-node-a-peer-re-anchored-past). No command ends a stop at a record that fails its signature under a key this node holds the right material for, at one whose envelope no build can read, or at one the broker lost: every restart and every other data node meets it again, and deleting the log loses everything written after it. Written once per stop. Every stop raises the `log_stopped` [alarm](../reference/alarms.md), which says what to check first, but two this node repairs itself: a log a peer re-anchored, unless the snapshot this node asks for [needs somebody](retention.md#a-node-a-peer-re-anchored-past), and a recreated stream while no heartbeat has confirmed it (a confirmed one waits for that reanchor). |
+| `statelog_applier_stopped` | `ERROR` | The applier stopped for good (a gate this build cannot read, a hole that will not close, a recreated stream, a record from a generation this node never entered), naming the stream, the position its rows froze at and why. Every read of that domain refuses and the node takes its copy out of service: its operations go to the other data nodes, its seats stay; a domain that gates seat admission (the tracker, the knowledge base, chat) admits a new seat only on a data node whose copies of each are sound. Resumed by a build that can read what this one could not, at its next boot; for a recreated stream by [`crewlet retention reanchor`](retention.md#re-anchoring-a-recreated-or-restored-log) of that stream, in place with no restart; for a log a peer re-anchored by the snapshot this node [adopts on its own](retention.md#a-node-a-peer-re-anchored-past). No command ends a stop at a record that fails its signature under a key this node holds the right material for, at one whose envelope no build can read, or at one the broker lost that no peer applied: every restart and every other data node meets it again, and deleting the log loses everything written after it. Written once per stop. Every stop raises the `log_stopped` [alarm](../reference/alarms.md), which says what to check first, but two this node repairs itself: a log a peer re-anchored, unless the snapshot this node asks for [needs somebody](retention.md#a-node-a-peer-re-anchored-past), and a recreated stream while no heartbeat has confirmed it (a confirmed one waits for that reanchor). |
 | `statelog_adopted` | `INFO` | The node replaced its replicated database with a peer's snapshot, naming the donor, the artefact's `sha256` (the donor's `statelog_snapshot_sent` carries the same) and when it was taken (`taken_at`), which is how old the installed history is. |
+| `statelog_rejoined`, `statelog_rejoin_adopted_nothing` | `INFO` | How a running node's rejoin (`statelog_rejoin_started`) ended when nothing failed: on a peer's snapshot, or on the rows it already had, because by then it knew of nothing a snapshot would bring it. The second brings back no lost record: what no peer is known to hold is named by `statelog_records_lost`. |
 | `statelog_copy_placed` | `WARN` | Beside `statelog_adopted`, for each log each node follows from its own rows (the usage log) that was restored from an older copy after the snapshot was made: the log (`domain`), the snapshot's own checkpoint on it (`copy_seq`), and the checkpoint and generation the node follows it from instead (`cursor`, `generation`), one below the first record written since the restore. |
 | `statelog_offer_unweighed` | `WARN` | A log or its trim floor could not be read within the 41 s a join holds its offers against the logs before the first transfer. Nothing is refused for it: the same is asked again once the snapshot has arrived, and then one still unread refuses it. |
 | `statelog_record_gated` | `WARN` | A durable record this node's applier **dropped**: it applies on no node, and this line is its only witness. Each data node's applier writes it once per record, when the dropping transaction commits. Names the `domain`, the record's `position` and `kind`, its publisher (`writer`, empty if none) and the `gate`. The domain's gates: `evicted` (the `writer` was [evicted](retention.md#eviction) below this position and not readmitted); `deleted` (the record is about a task, its turns included, a page or a repository a purge destroyed, whose marker holds every writer's record on it for ever). The framework's: `abandoned` (written in a generation a reanchor skipped: only an evicted peer held it, [retention](retention.md#a-node-a-peer-re-anchored-past), or another node opened it where a restore had taken the re-anchored node's own, [retention](retention.md#re-anchoring-a-recreated-or-restored-log)) and `overtaken` (written by a node in the old generation after a restored reanchor's own record, before it learned of the move, and never an eviction or a readmission; [retention](retention.md#re-anchoring-a-recreated-or-restored-log)). A record held by several gates is logged under the first the applier asks (the framework's two, the writer's eviction, the object's marker), so a refused write can name another (`statelog_write_gated` names the current holder). Counted by `crewlet.statelog.records_gated` under the same `gate`, which the `records_gated` alarm reads. |
+| `statelog_record_malformed` | `ERROR` | A durable record breaks a rule of its own log, so this node leaves out what it says: all of it, or the parts named. Each data node's applier writes the line once per record, when the transaction commits, and every one leaves out the same. Names the `domain`, the record's `position`, `operation`, `subject` and publisher (`writer`, empty if none), and under `why` the seat, the turn and what is wrong. Only the executor log says it today; a record that merely came late (a capture of a turn that ended, a second end) is no such record and says nothing. `crewlet.statelog.records_malformed` counts the lines and `records_malformed` fires. A defect of the build that wrote it: report it with the line. |
 | `statelog_write_gated` | `WARN` | A write **refused** because what it appended applies nowhere. Names the `domain`, `subject`, `op_id`, the `gate`, a `position` and a `writer`. When `writer` is another node, the record at `position` is *that* node's copy of the operation, which this append collapsed onto (not a record this node published), and under every gate but `deleted` the refusal is about that node and names it ([above](#who-a-refusal-names)). When `writer` is this node, `dropped` says which record `position` names: `true`, this write's own, dropped by the gate; `false`, another operation's (the newest on the subject when the write's answer was lost), at which the gate holds this node, so whatever the write appended lies below it and applies nowhere, if it landed. A `false` position may be a healthy peer's record that applied everywhere; only `dropped=true` names a record of the write. The gate is the one holding the record now, which can differ from the applier's: once a task or page is purged, a record an eviction dropped on it is refused `deleted`. A refusal, counted under `crewlet.statelog.publish.refusals` by reason, not a second drop: the drop is the `statelog_record_gated` line, which `crewlet.statelog.records_gated` and the `records_gated` alarm count. |
+| `executor_turn_end_refused` | `ERROR` | The executor log refused a turn's end as malformed, which no retry changes: it names no turn, or another conversation or unit of work than the turn's row. Names the `agent`, the `turn_id` and the `error`. A turn the log holds a row of is ended as `lost` a day after its last record, and `records_malformed` fires. A defect: report it with the line. |
+| `executor_turn_end_shortened` | `WARN` | A turn's end was recorded without the parts named under `left_out`, each with why: a part past its bound is left out alone, and the turn ends as it said. Names the `turn_id`. |
 | `statelog_publish_unknown` | `WARN` | A write could not tell whether its record landed. The operation id is in the line; retry under that id, never a fresh one. |
 | `statelog_resolve_copy_unvouched` | `WARN` | A write collapsed onto another node's copy of its operation was answered `unknown`, not `pending`, because that copy's `writer` could not be shown to stand at the copy's `position`: this node's rows hold it under a gate (the whole answer once this node has applied the copy, the case where a read after the wait failed), or, before it has applied it, the last record on the writer's eviction subject evicts it below the copy, or that record is above both the copy and this node's rows and what held at the copy cannot be read. `why` says which, or names the failed read. Names the `domain`, `subject` and `op_id`; retry under that id once this node has applied the copy, and the writer's own gate answers it. |
 | `statelog_write_unvouched` | `WARN` | A write was answered `unknown` rather than published or refused (a `refusal` field says what the decision refused), because its operation was minted (`minted_at`) before this node's operation ledger may have lost rows to its thirty-day sweep, and the ledger cannot say whether it landed. Retrying here answers the same; a node whose ledger lost nothing that far back can answer it, and the operation's record, if it landed, is on the log. |
-| `statelog_reanchor_started`, `statelog_reanchored` | `WARN` | A generation transition of ONE domain. Both name `domain`, the one `stream` it moved, the new generation, the stream's live creation instant (`stream_created_at`), the case (`case`: `recreated`, followed from its first surviving record; `restored`, from its end, or on the usage log from the first record written since the restore; `abandoned`, from this node's own checkpoint with the records of the generation an evicted peer held void; `repeated`, from this node's own checkpoint too, for a reanchor that a restore undid) and the new checkpoint (`cursor`). The start also names the instant the rows were keyed to (`keyed_to`), this node's checkpoint (`position`), where the log ends (`last_seq`) and the generation its rows stood at (`from_generation`; every generation strictly between it and the new one is abandoned); the completion gives the stream's high-water mark before the reanchor (`prev_last_seq_seen`). A restored or repeated reanchor run with `-discard` names, on the start as `discarding` and the completion as `discarded`, the sequence of the newest record it applied on no node (0 if none), and as `gone` the range of records the trim had taken that its rows never had (empty if none). No other domain's checkpoint moves, and the applier resumes without a restart. |
+| `statelog_reanchor_started`, `statelog_reanchored` | `WARN` | A generation transition of ONE domain. Both name `domain`, the one `stream` it moved, the new generation, the stream's live creation instant (`stream_created_at`), the case (`case`: `recreated`, followed from its first surviving record; `restored`, from its end, or on the usage log from the first record written since the restore; `abandoned`, from this node's own checkpoint with the records of the generation an evicted peer held void; `repeated`, from this node's own checkpoint too, for a reanchor that a restore undid; `replaced`, from where the log and rows from before that generation still agree, which writes no record where they end up as every node's in it, and else opens the next one) and the new checkpoint (`cursor`). The start also names the instant the rows were keyed to (`keyed_to`), this node's checkpoint (`position`), where the log ends (`last_seq`) and the generation its rows stood at (`from_generation`; every generation strictly between it and the new one is abandoned); the completion gives the stream's high-water mark before the reanchor (`prev_last_seq_seen`). A restored or repeated reanchor run with `-discard` names, on the start as `discarding` and the completion as `discarded`, the sequence of the newest record it applied on no node (0 if none), and as `gone` the range of records the trim had taken that its rows never had (empty if none). A replaced one run with `-force` names that range too, and as `lost` on the completion how far rows that these ones lack had read. No other domain's checkpoint moves, and the applier resumes without a restart. |
 
 The snapshotter, the donor and the adopter write under the same component. The lines the engine writes *around* those loops — `statelog_stream_recreated` and `statelog_below_the_floor` among them — carry `component=engine`, because the component names the code that wrote a line.
 
@@ -1109,7 +1187,7 @@ Eight are about a peer's reanchor ([a node a peer re-anchored past](retention.md
 - `statelog_generation_passed` (`WARN`): the heartbeat found a log re-anchored past this node's generation, naming both (`generation`, `fleet_generation`); from then the domain refuses.
 - `statelog_generation_not_passed` (`INFO`): no node's row stands past this node's generation of the log any more (`generation`), and the log holds no record that opened a later one, so the refusal is lifted and that log's applier starts again from this node's own rows, with no restart.
 - `statelog_behind_a_reanchor` (`WARN`): the join asks the fleet for a snapshot at the new generation, naming the domains and the generations.
-- `statelog_adoption_undecided` (`ERROR`): this node adopts nothing, because the snapshot would replace rows nobody is known to hold but this node, and nobody gave them up: what a log lost that no peer re-anchored (it then asks for no snapshot), or, on a log a peer did re-anchor, records that no node that answered holds (it goes on asking). It names the domains that need the snapshot (`domains`) and the records those rows hold (`kept`), and the logs that couldn't be asked whether they lost some too (`unread`): that list may lack theirs. Where a peer re-anchored one of those domains' logs, `log_stopped` says how to choose; a node that is only below its log's first record says it on this line.
+- `statelog_adoption_undecided` (`ERROR`): this node adopts nothing, because the snapshot would replace rows nobody is known to hold but this node, and nobody gave them up: what a log lost off its end that no peer re-anchored (it then asks for no snapshot), or records that no node that answered is shown to hold, on a log a peer did re-anchor or one that lost them from [inside it](#adopting-a-peers-copy) (it goes on asking). It names the domains that need the snapshot (`domains`) and the records those rows hold (`kept`), and the logs that couldn't be asked whether they lost some too (`unread`): that list may lack theirs. Where a peer re-anchored one of those domains' logs, `log_stopped` says how to choose; a node that is only below its log's first record says it on this line.
 - `statelog_logs_unanswered` (`WARN`): before it asks for that snapshot, this node asks each log whether its rows hold records that log lost, and these logs (`domains`) haven't answered within 5 seconds (`waited`). It waits up to 41 seconds for all of them, then the join fails and names every log that didn't answer: a running node tries again by itself, and a starting one ends. Where another log has said that this node's rows hold records it lost, it waits no longer than the 5 seconds and adopts nothing (`statelog_adoption_undecided`).
 - `statelog_snapshot_offer_unanswered` (`WARN`): a node offering its snapshot could not read whether its rows hold the newest records of the node that asked. That node takes no answer for a no: it keeps its rows and asks again.
 - `statelog_generation_holder_unread` (`WARN`): a beat could not read whether the node that opened that generation is evicted, which decides whether the refusal names the adoption or a reanchor, or whether it is still running, which decides whether `log_stopped` says that no snapshot is coming; both stay as they were, and once such beats have gone on for more than a minute `log_stopped` says that this node cannot find out.
@@ -1119,6 +1197,16 @@ Two are about a broker restored from an older copy:
 
 - `statelog_log_diverged` (`ERROR`): the log holds, at this node's checkpoint, another record than the one it consumed there — the restored log was written past this node's rows — or, where the node had still to read the record of its own last reanchor, another node's record in its place. Written once, at boot or by the heartbeat; from then the domain applies nothing past its checkpoint and refuses until it is [re-anchored](retention.md#re-anchoring-a-recreated-or-restored-log) or its rows are replaced.
 - `statelog_checkpoint_unverified` (`WARN`): at boot or on a heartbeat, the record at the checkpoint could not be read to compare it, or a divergence found there could not be recorded in the node's database (the divergence is still logged and refused on). The applier asks again before it applies past the checkpoint, and so does every heartbeat.
+
+Two are about records gone from inside a log, between two it still holds (a damaged file of the broker's, or a purge by subject). The broker's leader for the log answers which: where its copy alone is damaged, a follower may still hold them, and they are back once another member leads:
+
+- `statelog_records_lost` (`WARN`): the heartbeat found the log holding a later record where the one after this node's checkpoint should be. It names the records lost (`from`, `through`) and a peer that applied them all (`applied_by`), whose snapshot this node then [adopts on its own](#adopting-a-peers-copy). With `applied_by` empty no node that reports its position has them: this node's rows for that log stand there until one does. Written again when that peer changes.
+- `statelog_records_lost_unread` (`WARN`): a beat could not read the log, or which nodes are evicted, to tell. The next one asks again.
+
+Two are about records gone from the start of the usage log that this node never applied, removed by the trim while it was evicted or aged out while it was away. Both name the records (`from`, `through`) and the instants they were written between (`written_after`, `written_before`):
+
+- `statelog_records_awaited` (`WARN`): the node applies nothing past them and [adopts a peer's snapshot](#adopting-a-peers-copy). Its reads of usage refuse `below_floor` meanwhile.
+- `statelog_records_given_up` (`WARN`): no peer had a snapshot that holds them, so the node goes on without them after waiting (`waited`). The usage days they held are missing from this node's rows for good, unless it later adopts a snapshot of a peer that has them.
 
 Three are the same restore seen from a node whose rows are the copy's age:
 
@@ -1140,7 +1228,7 @@ A bug that corrupts silently and is noticed after the backup window has rolled c
 
 ## See also
 
-- **[Read consistency](consistency.md)** — the four levels and the fifteen refusals.
+- **[Read consistency](consistency.md)** — the four levels and every refusal.
 - **[Retention](retention.md)** — the trim, the six terms, snapshots and the join runbook.
 - **[Backups & restore](backup.md)** — the artefact, and what its interval actually means.
 - **[Running a fleet](fleet.md)** — topologies, seat placement, rolling upgrades.

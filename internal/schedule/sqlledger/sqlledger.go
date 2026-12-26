@@ -26,15 +26,15 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// DB is the database surface this ledger needs: two statements and one read,
-// no transaction management, no schema.
+// DB is the database surface this ledger needs: statements and reads, no
+// transaction management, no schema.
 //
 // Narrow and consumer-defined so the ledger can be handed a *sql.DB, a
 // *sql.Tx or a *sql.Conn without any of them having to know about it, and so
 // nothing here can reach past the one table it owns.
 type DB interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
 // Ledger is the `scheduled_runs` dispatch ledger.
@@ -56,8 +56,8 @@ var ErrNoDB = errors.New("sqlledger: no database")
 const claimSQL = `
 INSERT INTO scheduled_runs (
 	scope_type, scope_id, schedule_name, fire_label, target_handle,
-	scheduled_at, fired_at, outcome, trace_id
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	scheduled_at, fired_at, outcome, trace_id, usage_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ` + store.UsageStartNow + `)
 ON CONFLICT (scope_type, scope_id, schedule_name, fire_label, target_handle) DO NOTHING`
 
 // Claim atomically records a fire, reporting whether this call wrote the row.
@@ -103,28 +103,42 @@ func (l *Ledger) Record(ctx context.Context, run schedule.Run) error {
 	return err
 }
 
-// minuteClaimedSQL asks for any row of one minute, whatever its runner.
+// minuteRunnersSQL is the runner of every row of one minute.
 //
 // The four columns are the leading columns of the table's primary key, so the
 // read is one probe of that index rather than a scan of the ledger.
-const minuteClaimedSQL = `
-SELECT EXISTS (
-	SELECT 1 FROM scheduled_runs
-	WHERE scope_type = ? AND scope_id = ? AND schedule_name = ? AND fire_label = ?
-)`
+const minuteRunnersSQL = `
+SELECT target_handle FROM scheduled_runs
+ WHERE scope_type = ? AND scope_id = ? AND schedule_name = ? AND fire_label = ?`
 
-// MinuteClaimed reports whether any row holds the minute, for any runner or
-// for none.
-func (l *Ledger) MinuteClaimed(ctx context.Context, minute schedule.FireMinute) (bool, error) {
+// Finish does nothing: the claim is the row.
+func (l *Ledger) Finish(context.Context, schedule.Run) error { return nil }
+
+// MinuteClaims answers who holds a row of the minute, one of no runner for a
+// skip.
+func (l *Ledger) MinuteClaims(ctx context.Context, minute schedule.FireMinute) ([]schedule.Run, error) {
 	if l == nil || l.db == nil {
-		return false, ErrNoDB
+		return nil, ErrNoDB
 	}
-	var held bool
-	if err := l.db.QueryRowContext(ctx, minuteClaimedSQL,
-		string(minute.Scope), minute.ScopeID, minute.ScheduleName, minute.FireLabel,
-	).Scan(&held); err != nil {
-		return false, fmt.Errorf("sqlledger: read %s/%s/%s: %w",
-			minute.ScopeID, minute.ScheduleName, minute.FireLabel, err)
+	unread := func(err error) error {
+		return fmt.Errorf("sqlledger: read %s/%s/%s: %w", minute.ScopeID, minute.ScheduleName, minute.FireLabel, err)
+	}
+	rows, err := l.db.QueryContext(ctx, minuteRunnersSQL,
+		string(minute.Scope), minute.ScopeID, minute.ScheduleName, minute.FireLabel)
+	if err != nil {
+		return nil, unread(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var held []schedule.Run
+	for rows.Next() {
+		run := schedule.Run{FireKey: schedule.FireKey{FireMinute: minute}}
+		if err := rows.Scan(&run.TargetHandle); err != nil {
+			return nil, unread(err)
+		}
+		held = append(held, run)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, unread(err)
 	}
 	return held, nil
 }

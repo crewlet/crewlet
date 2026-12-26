@@ -2,9 +2,12 @@ package node_test
 
 import (
 	"context"
+	"iter"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -125,4 +128,142 @@ func TestADrainWaitsForTheSeatsItCutWithinItsBound(t *testing.T) {
 	if held := n.Host().Held(); len(held) != 0 {
 		t.Errorf("the node still holds %v after the cut seat was given back", held)
 	}
+}
+
+// A DRAIN THAT STOPS WAITING ENDS ITS TURNS, AND HANDS THEIR SEATS ON ONCE THEY HAVE
+// SETTLED, whichever road each turn came by: one left running works beside the next
+// holder of its seat, which runs it again. One that doesn't end holds the drain up no
+// longer than an interval.
+//
+// Mutation: don't cut the turns as the wait ends, and the one no delivery started runs
+// on; don't wait for the cut ones, and their seats are given up under them.
+func TestADrainThatStopsWaitingEndsItsTurnsFirst(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		settles bool
+	}{
+		{name: "the turns end as they are cut", settles: true},
+		{name: "a turn ignores its cut"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				settle := make(chan struct{})
+				var cut atomic.Int32
+				work := func(ctx context.Context) {
+					<-ctx.Done()
+					cut.Add(1)
+					<-settle
+				}
+				g := gatedFleet(t, 2, func(ctx context.Context, _ string, _ []*events.Event) queue.Result {
+					work(ctx)
+					return queue.Ack()
+				}, "ceo", "cto")
+				settled := sync.OnceFunc(func() { close(settle) })
+				t.Cleanup(settled)
+				g.send("ceo", "work")
+				turn, release := admit(t.Context(), t, g.n, "cto")
+				go func() {
+					defer release()
+					work(turn)
+				}()
+				synctest.Wait()
+				if n := g.n.Unfinished(); n != 2 {
+					t.Fatalf("the premise: %d turns run, want 2", n)
+				}
+
+				ctx, stopWaiting := context.WithCancel(t.Context())
+				defer stopWaiting()
+				drained := make(chan struct{})
+				go func() {
+					defer close(drained)
+					g.n.Drain(ctx)
+				}()
+				synctest.Wait()
+				if n := cut.Load(); n != 0 {
+					t.Fatalf("%d turns were ended while the drain waits for them", n)
+				}
+
+				stopWaiting()
+				synctest.Wait()
+				if n := cut.Load(); n != 2 {
+					t.Fatalf("%d of the 2 turns were ended as the drain stopped waiting", n)
+				}
+				if held := g.n.Host().Held(); len(held) != 2 {
+					t.Errorf("the node holds %v with both cut turns still ending, want both seats", held)
+				}
+				if tc.settles {
+					settled()
+				}
+				select {
+				case <-drained:
+				case <-time.After(time.Minute):
+					t.Fatal("the drain never ended")
+				}
+				if held := g.n.Host().Held(); len(held) != 0 {
+					t.Errorf("the node still holds %v after its drain", held)
+				}
+			})
+		})
+	}
+}
+
+// A DRAIN GOES ON HOLDING THE SEATS IT IS TOLD OF, renewed, each until it is named no more, and says
+// for how much work: whoever holds a seat serves the tools of its runs, wherever those run. Every
+// other is given back as soon as the node's turns are over.
+//
+// Mutation: give every seat back at once, or go on holding one that is named no more; say nothing
+// of the work, or go on saying it once the drain is over; ask before the turns are.
+func TestADrainKeepsTheSeatsThatStillHaveWork(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		keeps, asked := make(chan map[string]int), make(chan struct{})
+		g := gatedFleetWith(t, 2, nil, func(cfg *node.Config) {
+			cfg.Keeps = func(context.Context) iter.Seq[map[string]int] {
+				close(asked)
+				return func(yield func(map[string]int) bool) {
+					for kept := range keeps {
+						if !yield(kept) {
+							return
+						}
+					}
+				}
+			}
+		}, func(context.Context, string, []*events.Event) queue.Result { return queue.Ack() }, "ceo", "cto", "eng")
+		_, finish := admit(t.Context(), t, g.n, "eng")
+
+		drained := make(chan struct{})
+		go func() {
+			defer close(drained)
+			g.n.Drain(t.Context())
+		}()
+		synctest.Wait()
+		select {
+		case <-asked:
+			t.Fatal("the seats to keep are asked for while a turn still runs")
+		default:
+		}
+		finish()
+		for _, kept := range []map[string]int{{"ceo": 2, "cto": 1}, {"cto": 1}} {
+			keeps <- kept
+			time.Sleep(10 * fleetTTL)
+			want, work := []string{}, 0
+			for handle, pieces := range kept {
+				want, work = append(want, handle), work+pieces
+			}
+			slices.Sort(want)
+			if held := g.n.Host().Held(); !slices.Equal(held, want) {
+				t.Fatalf("told to keep %v the node holds %v", kept, held)
+			}
+			if got := g.n.Unfinished(); got != work {
+				t.Errorf("told to keep %v the node says that %d pieces of work run, want %d", kept, got, work)
+			}
+		}
+		close(keeps)
+		<-drained
+		if held, work := g.n.Host().Held(), g.n.Unfinished(); len(held) != 0 || work != 0 {
+			t.Errorf("after its drain the node holds %v for %d pieces of work, want nothing", held, work)
+		}
+	})
 }

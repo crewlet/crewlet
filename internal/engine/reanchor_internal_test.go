@@ -151,6 +151,90 @@ func TestAPeerIsOnThisStreamOnlyWhereItsRowSaysSo(t *testing.T) {
 	}
 }
 
+// THE NUMBER A TRIM'S FLOOR STANDS AT IS USED, whoever published it: the trim may have removed the
+// record that opened it. A floor at this node's own generation or of a deleted log uses none, and
+// one that can't be read says so.
+//
+// Mutations: count it only where its publisher is evicted; take an unreadable one for none.
+func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	quietRetention(t, e)
+	running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+	mustEvict(t, e, "a write", "op-1", "node-x")
+	own, live := running.runner.Committed().Generation, running.runner.StreamCreatedAt()
+	for _, tc := range []struct {
+		name, by string
+		gen      uint32
+		of       time.Time
+		next     uint32
+	}{
+		{"this node's own generation", e.core.Load().nodeID, own, live, own + 1},
+		{"a later one, published by this node before", e.core.Load().nodeID, own + 1, live, own + 2},
+		{"a later one of a peer that isn't evicted", "node-gone", own + 3, live, own + 4},
+		{"a later one of a deleted log", "node-gone", own + 3, live.Add(-time.Hour), own + 1},
+	} {
+		if err := e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), Generation: tc.gen,
+			TrimTo: 1, Floor: 1, RemovedFrom: tc.of, At: time.Now().UTC(), By: tc.by}); err != nil {
+			t.Fatalf("%s: publish the floor: %v", tc.name, err)
+		}
+		in, err := e.reanchorInputs(t.Context(), running)
+		if err != nil || in.Next() != tc.next || in.FloorUnread {
+			t.Errorf("over a floor at %s the next generation is %d (%v, unread %v), want %d", tc.name, in.Next(), err,
+				in.FloorUnread, tc.next)
+		}
+	}
+	s := e.core.Load().log
+	s.fleet = &oneFloorUnread{fleetRegister: s.fleet, domain: running.domain.Name()}
+	if in, err := e.reanchorInputs(t.Context(), running); err != nil || !in.FloorUnread {
+		t.Errorf("a floor that can't be read is said to be one that isn't there (%v)", err)
+	}
+}
+
+// WHERE AN EVICTED NODE STOOD IS GIVEN UP ONLY IF NOBODY ELSE OPENED IT: a peer that isn't evicted opened that
+// generation, so it is the fleet's, whether the evicted node's row shows it or a floor that node published.
+//
+// Mutations: give up whatever generation an evicted node's row shows; the same for its floor.
+func TestAnEvictedNodeLeavesTheGenerationAPeerOpened(t *testing.T) {
+	t.Parallel()
+	for name, stands := range map[string]func(*testing.T, *Engine, coord.DomainPosition, string) error{
+		"by its row": func(t *testing.T, e *Engine, at coord.DomainPosition, domain string) error {
+			return e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-gone", At: time.Now().UTC(),
+				Domains: map[string]coord.DomainPosition{domain: at}})
+		},
+		"by its floor": func(t *testing.T, e *Engine, at coord.DomainPosition, domain string) error {
+			return e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: domain, Generation: at.Generation,
+				TrimTo: 1, Floor: 1, RemovedFrom: at.StreamCreatedAt, At: time.Now().UTC(), By: "node-gone"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := aRunningNode(t)
+			quietRetention(t, e)
+			running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+			mustEvict(t, e, "a write", "op-1", "node-x")
+			own := running.runner.Committed().Generation
+			if err := stands(t, e, coord.DomainPosition{Generation: own + 1, Seq: 1,
+				StreamCreatedAt: running.runner.StreamCreatedAt()}, running.domain.Name()); err != nil {
+				t.Fatal(err)
+			}
+			if res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: "node-gone",
+				OpID: statelog.NewOpID(time.Now(), "gone-for-good"), By: gateOperator, Force: true}); err != nil || !res.Complete() {
+				t.Fatalf("the eviction = %+v, %v, want every log to hold it", res, err)
+			}
+			givesUp := func(when string, want uint32) {
+				t.Helper()
+				if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.Abandoned != want {
+					t.Errorf("%s generation %d is given up (%v), want %d", when, in.Abandoned, err, want)
+				}
+			}
+			givesUp("with no record that opens it,", own+1)
+			appendGeneration(t, running, own+1, []uint32{own}, "node-live", nil)
+			givesUp("opened by a peer that isn't evicted,", 0)
+		})
+	}
+}
+
 // ONLY A PEER HOLDING HISTORY THE LOG DOES NOT COUNTS AS AHEAD.
 //
 // "Only the most caught-up node may reanchor" protects history a peer applied
@@ -198,22 +282,25 @@ func TestOnlyAPeerHoldingHistoryTheLogDoesNotCountsAsAhead(t *testing.T) {
 	// ON THE LOG, at this node's own checkpoint and below it: not ahead.
 	publish("on-the-log", coord.DomainPosition{Seq: own.Seq, CheckpointStoredAt: record})
 	publish("behind-on-the-log", coord.DomainPosition{Seq: own.Seq - 1, CheckpointStoredAt: below})
-	if in := read(); in.Highest != 0 || in.HighestPeer != "" {
+	if in := read(); in.Highest != 0 || len(in.Ahead) != 0 {
 		t.Fatalf("peers whose checkpoint records the log holds count as ahead: "+
-			"highest %d from %q, want none", in.Highest, in.HighestPeer)
+			"highest %d from %+v, want none", in.Highest, in.Ahead)
 	}
 	// ANOTHER RECORD AT ITS SEQUENCE: history the log lost.
 	publish("another-record", coord.DomainPosition{Seq: own.Seq - 1,
 		CheckpointStoredAt: below.Add(time.Hour)})
-	if in := read(); in.Highest != own.Seq-1 || in.HighestPeer != "another-record" {
-		t.Fatalf("a peer with another record at its checkpoint reads as highest %d "+
-			"from %q, want %d from another-record", in.Highest, in.HighestPeer, own.Seq-1)
+	if in := read(); in.Highest != own.Seq-1 || len(in.Ahead) != 1 || in.Ahead[0].Node != "another-record" ||
+		in.Ahead[0].Held != statelog.HeldAnother {
+		t.Fatalf("a peer with another record at its checkpoint reads as highest %d from %+v, want %d from "+
+			"another-record, which these rows went past by another one", in.Highest, in.Ahead, own.Seq-1)
 	}
 	// PAST THE END, naming no record: counted, and named as the highest.
 	publish("past-the-end", coord.DomainPosition{Seq: own.Seq + 50})
-	if in := read(); in.Highest != own.Seq+50 || in.HighestPeer != "past-the-end" {
-		t.Fatalf("a peer past the log's end reads as highest %d from %q, want %d "+
-			"from past-the-end", in.Highest, in.HighestPeer, own.Seq+50)
+	if in := read(); in.Highest != own.Seq+50 || !slices.ContainsFunc(in.Ahead, func(p statelog.AheadPeer) bool {
+		return p.Node == "past-the-end" && p.Held == statelog.HeldUntold
+	}) {
+		t.Fatalf("a peer past the log's end reads as highest %d from %+v, want %d from past-the-end, of whose "+
+			"record these rows can't tell", in.Highest, in.Ahead, own.Seq+50)
 	}
 }
 
@@ -294,6 +381,15 @@ func TestALogRecreatedBetweenBootsIsReanchoredWithoutARestart(t *testing.T) {
 	waitUntil(t, 10*time.Second, "the tracker to stop on its recreated log", func() bool {
 		return errors.Is(running.runner.Stopped(), statelog.ErrStreamRecreated)
 	})
+	// A FLOOR OF THE LOST STREAM NUMBERS NOTHING ON THIS ONE, which starts at 1 again.
+	quietRetention(t, e2)
+	if err := e2.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: running.domain.Name(), Generation: 5,
+		TrimTo: 1, Floor: 1, RemovedFrom: lost, At: time.Now().UTC(), By: "node-gone"}); err != nil {
+		t.Fatalf("publish the lost stream's floor: %v", err)
+	}
+	if in, err := e2.reanchorInputs(t.Context(), running); err != nil || in.Next() != 1 {
+		t.Fatalf("beside a floor of the lost stream at 5 the next generation is %d (%v), want 1", in.Next(), err)
+	}
 	// THE POSITION THIS NODE PUBLISHES NAMES THE LOST STREAM, which its rows
 	// came from — not the rebuilt one this runner was built against at boot
 	// — or a peer would compare this node's sequences with the new stream's.
@@ -621,11 +717,16 @@ func TestAFleetsMostCaughtUpNodeCanReanchorALogEveryNodeLost(t *testing.T) {
 	running := s.Domain(worklet.Domain{}.Name())
 	name := running.domain.Name()
 	stream := running.spec.Name
-	for i, node := range []string{"node-p", "node-q"} {
-		mustEvict(t, e, "a write before the rebuild", fmt.Sprintf("op-%d", i), node)
+	addsAProject(t, e, "OLD")
+	for _, id := range []string{"t-1", "t-2"} {
+		addsATask(t, e, id, "OLD", id+" before the rebuild")
 	}
 	lost := running.runner.StreamCreatedAt()
 	own := running.runner.Committed()
+	_, _, below, held, err := running.log.At(t.Context(), own.Seq-1)
+	if err != nil || !held {
+		t.Fatalf("the record below this node's checkpoint: %v (%v)", held, err)
+	}
 
 	rebuildLog(t, js, worklet.Domain{}.Stream())
 	s.publishPositions(t.Context())
@@ -705,18 +806,20 @@ func TestAFleetsMostCaughtUpNodeCanReanchorALogEveryNodeLost(t *testing.T) {
 	moveOn("ahead-on-the-lost-stream")
 
 	// AND THE FLEET AS A REBUILD REALLY LEAVES IT: a peer behind this node on
-	// the lost stream, and one that came up after the rebuild with no rows,
+	// the lost stream, one that had read nothing of it, and one that came up after the rebuild with no rows,
 	// far along the NEW stream at the same generation number. Neither holds
 	// anything this node's reanchor discards.
 	put("behind-on-the-lost-stream", coord.DomainPosition{
 		Generation: own.Generation, Seq: own.Seq - 1, AppliedThrough: own.Seq - 1,
-		StreamCreatedAt: lost,
+		StreamCreatedAt: lost, CheckpointStoredAt: below,
 	})
+	put("nothing-read-of-the-lost-stream", coord.DomainPosition{Generation: own.Generation, StreamCreatedAt: lost})
 	put("fresh-on-the-new-stream", coord.DomainPosition{
 		Generation: own.Generation, Seq: own.Seq + 500, AppliedThrough: own.Seq + 500,
 		StreamCreatedAt: live,
 	})
-	saysItReads(t, e, e.core.Load().log.Domain(name), "behind-on-the-lost-stream", "fresh-on-the-new-stream")
+	saysItReads(t, e, e.core.Load().log.Domain(name), "behind-on-the-lost-stream", "nothing-read-of-the-lost-stream",
+		"fresh-on-the-new-stream")
 	plan, err := reanchor()
 	if err != nil {
 		t.Fatalf("the most caught-up node on the lost stream could not re-anchor it: "+
@@ -1343,13 +1446,24 @@ func appendReadmission(t *testing.T, running *runningLog, opID, node string) uin
 	return appendStanding(t, running, opID, 0, "", worklet.Eviction{NodeID: node, Readmitted: true})
 }
 
+// appendEvictionOf is [appendEviction] saying where the register has node, as the engine's
+// own record does; the others say it has no row.
+func appendEvictionOf(t *testing.T, s *stateLog, running *runningLog, opID, node string) uint64 {
+	t.Helper()
+	stands, err := s.standsOn(running.domain)(t.Context(), node)
+	if err != nil {
+		t.Fatalf("read where %s stands: %v", node, err)
+	}
+	return appendStanding(t, running, opID, 0, "", worklet.Eviction{NodeID: node, Stands: &stands})
+}
+
 // appendEvictionAs is [appendEviction] as a named writer standing in a given
 // generation publishes it: the two stamps a peer's record carries.
 func appendEvictionAs(t *testing.T, running *runningLog, opID, node string,
 	gen uint32, writer string) uint64 {
 
 	t.Helper()
-	return appendStanding(t, running, opID, gen, writer, worklet.Eviction{NodeID: node})
+	return appendStanding(t, running, opID, gen, writer, worklet.Eviction{NodeID: node, Stands: &statelog.PeerStands{}})
 }
 
 // appendStanding appends one record on a node's standing, an eviction or a readmission.

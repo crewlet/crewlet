@@ -1,0 +1,18 @@
+-- A reanchor's row says which records its rows went on without because a trim had taken them.
+--
+-- # What was missing
+--
+-- Rows started where a trimmed log begins lack what the trim took, and nothing said so once the reanchor
+-- was done. A restore can bring those records back. The rows still lack them then, and a node that reads
+-- the log from its start doesn't: two databases under one number held other rows, and nobody was asked.
+--
+-- # The shape
+--
+-- missed is a JSON list of {"from", "to"}, sequences of this log, the lowest first. The newest row says
+-- those of every row before it too. Each record in them is void, on every node of that generation, as the
+-- generation record says. [] is none.
+--
+-- WHAT BOUNDS IT: an operator's hand adds each range, and ranges that touch are one.
+--
+-- A snapshot copies this table with the checkpoint it belongs to.
+ALTER TABLE statelog_reanchored ADD COLUMN missed TEXT NOT NULL DEFAULT '[]';

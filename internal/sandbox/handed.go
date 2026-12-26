@@ -53,6 +53,10 @@ type HandedSecrets struct {
 	// never dropping one.
 	Expires map[string]time.Time `json:"expires,omitempty"`
 
+	// Files is where the credentials issued at use among them are written, for the
+	// record kept BESIDE this set, never in it ([HandedFiles]).
+	Files HandedFiles `json:"-"`
+
 	// Extra is every key of the set this build does not know, kept verbatim
 	// through every write this build makes (a renewal's record, a launch's
 	// carry via [HandedSecrets.union]), so a later build's fact survives this
@@ -120,22 +124,24 @@ const (
 	// handedUnopened: the set the token was to join could not be opened, or
 	// read once opened, on the node that renewed it.
 	handedUnopened = "the set could not be opened on the node that renewed a token in the box"
-	// handedOverflowed: the token took the set past its bound with every
-	// lapsed value dropped.
-	handedOverflowed = "the tokens renewed in the box took the set past the bound a run keeps for its scrub"
+	// handedOverflowed: a token, or what a relaunch hands, took the set past its
+	// bound with every lapsed value dropped.
+	handedOverflowed = "what the box was handed is past the bound a run keeps for its scrub"
+	// handedUnread: a login in the box could not be read before it was taken out.
+	handedUnread = "a login the box held could not be read"
 	// handedUnsealable: the grown set could not be sealed again.
 	handedUnsealable = "the set could not be sealed again on the node that renewed a token in the box"
 )
 
-// handedSecrets is what req hands its box out of a credential position: what
+// handedSecrets is what a job hands its box out of a credential position: what
 // [Given.Secrets] names (every `${...}` it resolved, every variable whose
 // name says credential, the entry's sign-in, and the Gitlet credential the launch
 // writes into the box, [LaunchEnv.GitAccess]), every MCP server's env, headers and
-// resolved references, the strings of each seeded login, and the run's export
-// token in env's telemetry endpoint ([withTelemetry]), minted for this job after
-// the request was built. Each is kept whole and by its JSON strings
-// ([redact.HandedValue]).
-func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
+// resolved references, the strings of each seeded login of logins
+// ([Spec.CredentialFiles]), and the run's export token in env's telemetry endpoint
+// ([withTelemetry]), minted for this job after the request was built. Each is kept
+// whole and by its JSON strings ([redact.HandedValue]).
+func handedSecrets(given Given, logins, env map[string]string) HandedSecrets {
 	var values []string
 	add := func(vs ...string) {
 		for _, v := range vs {
@@ -146,12 +152,12 @@ func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
 			}
 		}
 	}
-	add(req.given.Secrets...)
+	add(given.Secrets...)
 	if _, token, ok := strings.Cut(env[otelBoxEndpointVar], otelTokenPath); ok {
 		add(token)
 	}
-	for _, name := range slices.Sorted(maps.Keys(req.given.MCPServers)) {
-		server := req.given.MCPServers[name]
+	for _, name := range slices.Sorted(maps.Keys(given.MCPServers)) {
+		server := given.MCPServers[name]
 		for _, key := range slices.Sorted(maps.Keys(server.Env)) {
 			add(server.Env[key])
 		}
@@ -160,7 +166,7 @@ func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
 		}
 		add(server.Secrets...)
 	}
-	handed := HandedSecrets{Logins: maps.Clone(req.Spec.CredentialFiles)}
+	handed := HandedSecrets{Logins: maps.Clone(logins)}
 	for _, rel := range slices.Sorted(maps.Keys(handed.Logins)) {
 		// THE LOGIN AS IT WAS SEEDED: read here, where the box's copy
 		// came from, since the host's may be refreshed before a capture
@@ -170,7 +176,13 @@ func handedSecrets(req LaunchRequest, env map[string]string) HandedSecrets {
 			add(loginValues(raw)...)
 		}
 	}
-	handed.Values = dedupe(withoutServerNames(values, req.given.MCPServers))
+	handed.Values = dedupe(withoutServerNames(values, given.MCPServers))
+	holds := setupFiles(given.Setup)
+	for p := range given.IssuedFiles {
+		if content := strings.TrimSpace(holds[homeRel(p)]); slices.Contains(given.Minted, content) {
+			handed.Files.wrote(p, content, time.Time{})
+		}
+	}
 	return handed
 }
 
@@ -195,7 +207,8 @@ func withoutServerNames(values []string, servers map[string]MCPServer) []string 
 // good — one a launch handed — is held for good; one both hold until a lapse
 // lapses at the later of the two.
 func (h HandedSecrets) union(carried HandedSecrets) HandedSecrets {
-	out := HandedSecrets{Values: dedupe(append(slices.Clone(h.Values), carried.Values...))}
+	out := HandedSecrets{Values: dedupe(append(slices.Clone(h.Values), carried.Values...)),
+		Files: h.Files.with(carried.Files)}
 	if len(h.Logins)+len(carried.Logins) > 0 {
 		out.Logins = maps.Clone(carried.Logins)
 		if out.Logins == nil {
@@ -234,10 +247,14 @@ func (h HandedSecrets) union(carried HandedSecrets) HandedSecrets {
 // ([redact.HandedValue]), and reports whether the set changed. Each lapses at
 // expires, or at a later expiry it was recorded with before; a value the set
 // already holds for good — one a launch handed — is never given one, and a
-// zero expires, an issuer that named none, holds the value for good too.
-func (h *HandedSecrets) record(value string, expires time.Time) bool {
+// zero expires, an issuer that named none, holds the value for good too. files are
+// those it is written into.
+func (h *HandedSecrets) record(value string, expires time.Time, files ...string) bool {
 	held := valueSet(h.Values)
 	changed := false
+	for _, p := range files {
+		h.Files.wrote(p, value, expires)
+	}
 	for _, v := range redact.HandedValue(value) {
 		if strings.TrimSpace(v) == "" {
 			continue
@@ -381,46 +398,56 @@ func boxLoginPath(box Sandbox, rel string) string {
 }
 
 // sealHanded is what a launch keeps beside its row ([PendingStore.Handed]): the
-// secrets it handed its box and the tokens its refresh wrote there before the job
+// secrets req and env handed its box, the tokens written there before its job
 // started (renewed, [CoordinatorOptions.Refresh]), sealed, those lapsed past
-// [handedLapse] dropped. A job continuing in its turn's kept box (continues)
-// runs no setup and resumes the previous job's session, which holds that job's
-// lines, so it also carries what prior's job and those before it handed the box
-// ([PriorBox.Handed]), and what the login taken out of that box held (dropped).
-// It is "" where none can be kept: a company that keeps no session
-// ([Coordinator.capturing]) of a harness whose memory is not taken either
-// ([Coordinator.takesMemory]), or, logged and refusing every capture of the job,
-// a continued box whose set is not known or cannot be opened, a login taken out
-// of it unread, secrets past [MaxHandedBytes], or a keyring that cannot seal.
-func (c *Coordinator) sealHanded(ctx context.Context, req LaunchRequest, env map[string]string,
-	prior PriorBox, continues bool, renewed HandedSecrets, dropped droppedLogin) string {
+// [handedLapse] dropped. A job continuing in its turn's kept box (continues) also
+// carries what prior's job and those before it handed the box ([PriorBox.Handed]),
+// whose lines its session holds, and the login taken out of the box (dropped).
+// "" where none can be kept: nothing takes the session or the harness's memory
+// ([Coordinator.capturing], [Coordinator.takesMemory]), or, logged and refusing
+// every capture of the job, a continued box's set or a login taken out is unread,
+// the keyring cannot seal, or the set is short ([BoxRef.HandedShort]). files are kept
+// in every case, and hold no value ([HandedFiles]).
+func (c *Coordinator) sealHanded(ctx context.Context, req LaunchRequest, env map[string]string, prior PriorBox,
+	continues bool, renewed HandedSecrets, dropped droppedLogin) (sealed, short string, files HandedFiles) {
 
-	if !c.capturing() && !c.takesMemory(req.Spec.Harness) {
-		return ""
-	}
-	for _, value := range dropped.values {
+	for _, value := range slices.Concat(dropped.values, dropped.copies) {
 		renewed.record(value, time.Time{})
 	}
-	handed := handedSecrets(req, env).union(renewed)
+	handed := req.handed.union(handedSecrets(req.given, req.Spec.CredentialFiles, env).union(renewed))
+	files = handed.Files
+	files.Whole = true
+	if continues {
+		files = files.with(prior.HandedFiles)
+		files.Whole = prior.HandedFiles.Whole
+	}
+	if !c.capturing() && !c.takesMemory(req.Spec.Harness) {
+		return "", "", files
+	}
 	err := dropped.unread
 	if err == nil && continues {
-		handed, err = c.carryHanded(req.Turn.TurnID, handed, prior.Handed)
+		if short = prior.HandedShort; short != "" {
+			err = fmt.Errorf("%w: %s", ErrHandedIncomplete, short)
+		} else {
+			handed, err = c.carryHanded(req.Turn.TurnID, handed, prior.Handed)
+		}
 	}
 	var raw []byte
 	if err == nil {
 		handed.drop(c.now())
-		raw, err = handed.encode()
+		if raw, err = handed.encode(); err != nil {
+			short = handedOverflowed
+		}
 	}
 	if err == nil {
-		var sealed string
 		if sealed, err = c.keep.SealHanded(req.Turn.TurnID, raw); err == nil {
-			return sealed
+			return sealed, "", files
 		}
 	}
 	log.WarnContext(ctx, "executor_session_scrub_unsealed", "turn_id", req.Turn.TurnID, "error", err.Error(),
 		"detail", "the secrets the launch handed its box could not be kept for its session's scrub, so no "+
 			"capture of this job is kept, nor what it changes of its harness's memory")
-	return ""
+	return "", short, files
 }
 
 // carryHanded is handed with what the jobs before it handed the box it
@@ -444,8 +471,8 @@ func (c *Coordinator) carryHanded(turnID string, handed HandedSecrets, carried s
 
 // RecordHanded records value, a token the engine's poll (internal/engine's
 // issued.go, via [WaiterOptions.Record]) is about to write into run's box,
-// lapsing at expires, in the job's sealed set ([PendingStore.AddHanded]) BEFORE
-// it is written: re-read at a capture it would be a fresh issue, and no shape
+// lapsing at expires, with the files it goes into, in the job's sealed set
+// ([PendingStore.AddHanded]) BEFORE it is written: re-read at a capture it would be a fresh issue, and no shape
 // names a bare AWS secret key. Nil means write it (recorded now or before, or
 // the set already refuses every capture); an error means do not, and the next
 // poll asks again (the store did not answer, or [ErrJobNotRunning]). A set that
@@ -454,7 +481,9 @@ func (c *Coordinator) carryHanded(turnID string, handed HandedSecrets, carried s
 // good token more than a kept session. A still-working job's capture reads the
 // set before its pack ([Coordinator.takeCapture]), so a token renewed mid-pack
 // is caught only by a shape.
-func (c *Coordinator) RecordHanded(ctx context.Context, run PendingRun, value string, expires time.Time) error {
+func (c *Coordinator) RecordHanded(ctx context.Context, run PendingRun, value string, expires time.Time,
+	files ...string) error {
+
 	if strings.TrimSpace(value) == "" {
 		return nil
 	}
@@ -462,9 +491,15 @@ func (c *Coordinator) RecordHanded(ctx context.Context, run PendingRun, value st
 	// write it loses: why the set it answered was marked, and what failed.
 	var why string
 	var cause error
-	recorded, err := c.pending.AddHanded(ctx, run, func(sealed string) (string, string) {
+	var in HandedFiles
+	for _, p := range files {
+		in.wrote(p, value, expires)
+	}
+	recorded, err := c.pending.AddHanded(ctx, run, in, func(sealed string) (string, string) {
 		var next string
-		next, why, cause = c.addHanded(run.TurnID, sealed, value, expires)
+		next, why, cause = c.addHanded(run.TurnID, sealed, func(set *HandedSecrets) bool {
+			return set.record(value, expires)
+		})
 		return next, why
 	})
 	switch {
@@ -487,12 +522,12 @@ func (c *Coordinator) RecordHanded(ctx context.Context, run PendingRun, value st
 }
 
 // addHanded is sealed — run's job's set as it stands beside its row, sealed
-// for turnID — with value recorded in it ([HandedSecrets.record]) and every
-// value lapsed past [handedLapse] dropped, sealed again: or sealed itself where
+// for turnID — grown by grow, which says whether it changed it, and every value
+// lapsed past [handedLapse] dropped, sealed again: or sealed itself where
 // neither changed it, so the store writes nothing; or "", why the set can no
 // longer hold every value its box holds ([handedSet.Incomplete]) and the error
 // that says so, for the log alone.
-func (c *Coordinator) addHanded(turnID, sealed, value string, expires time.Time) (string, string, error) {
+func (c *Coordinator) addHanded(turnID, sealed string, grow func(set *HandedSecrets) bool) (string, string, error) {
 	if c.keep == nil {
 		return "", handedUnopened, errors.New("this coordinator keeps no sessions' seals")
 	}
@@ -504,7 +539,7 @@ func (c *Coordinator) addHanded(turnID, sealed, value string, expires time.Time)
 	if err != nil {
 		return "", handedUnopened, err
 	}
-	recorded := handed.record(value, expires)
+	recorded := grow(&handed)
 	dropped := handed.drop(c.now())
 	if !recorded && !dropped {
 		return sealed, "", nil

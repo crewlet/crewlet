@@ -89,9 +89,6 @@ func (d *Dispatcher) askBeside(ctx context.Context, handle string,
 	}
 	log.WarnContext(ctx, "seat_wake_aside_unread", "seat", handle, "error", err.Error(),
 		"detail", "the delivery is deferred rather than run beside a run that may be doing its work")
-	if d.NoteDeferred != nil {
-		d.NoteDeferred(handle)
-	}
 	return besideAnswer{}, queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: whether the seat's "+
 		"runs work this delivery could not be read: %s", handle, err)), true
 }
@@ -105,10 +102,7 @@ func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events
 		room, known := queue.AsideRoom(ctx)
 		return known && room < len(evs)
 	}
-	if full() && (d.HoldAside == nil || d.HoldAside(ctx, handle, full)) {
-		if d.NoteDeferred != nil {
-			d.NoteDeferred(handle)
-		}
+	if full() && (d.HoldAside == nil || d.HoldAside(ctx, handle, at.Key, full)) {
 		return queue.Defer(queue.DeferExecutorHolds,
 			"the seat's inbox holds as many deliveries aside as it keeps")
 	}
@@ -117,9 +111,6 @@ func (d *Dispatcher) waitAside(ctx context.Context, handle string, evs []*events
 			log.WarnContext(ctx, "seat_wake_aside_unrecorded", "seat", handle, "turn_id", at.Run,
 				"error", err.Error(), "detail", "the delivery is deferred and offered again: the run's "+
 					"harness would otherwise keep it waiting to the end of its passes' own bound")
-			if d.NoteDeferred != nil {
-				d.NoteDeferred(handle)
-			}
 			return queue.Defer(queue.DeferExecutorHolds, fmt.Sprintf("engine: %s: the run's passes could "+
 				"not be told that a message waits on them: %s", handle, err))
 		}
@@ -172,6 +163,9 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 		if work, ok = e.workOf(ctx, handle, listed); !ok {
 			return besideAnswer{}, fmt.Errorf("engine: reading what %s's runs wrote", handle)
 		}
+		if err := e.addHandedOver(ctx, handle, listed, evs, work); err != nil {
+			return besideAnswer{}, err
+		}
 		answered := true
 		route.mu.Lock()
 		route.memo.prune(listed)
@@ -191,7 +185,7 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 			if len(about) == 0 {
 				continue
 			}
-			if tells(ev) {
+			if tells(ev) || about[0].rule == ruleHandedOver {
 				read, _ := e.routeWake(ctx, handle, listed, ev, nil, false, route.memo, work)
 				answered = read && answered
 			}
@@ -245,12 +239,16 @@ func (e *Engine) beside(ctx context.Context, handle string, evs []*events.Event)
 }
 
 // relatedRuns is the runs of runs, every one the seat has listed, ev relates to
-// ([aboutRuns]), WHETHER OR NOT IT CAN JOIN THEM: an event its source does not state, or
-// about a run that takes no message now, still never starts a second turn on
-// work a run is on. work is what each run worked on, by turn ([Engine.workOf]).
+// ([aboutRuns]), or the one a run gave it to ([takerOf]), WHETHER OR NOT IT CAN JOIN
+// THEM: an event its source does not state, or about a run that takes no message now,
+// still never starts a second turn on work a run is on. work is what each run worked
+// on, by turn ([Engine.workOf]).
 func (e *Engine) relatedRuns(ctx context.Context, handle string, runs []sandbox.PendingRun,
 	ev *events.Event, work map[string]runWork) []routed {
 
+	if at, handed := takerOf(runs, ev, work); handed {
+		return []routed{at}
+	}
 	o := e.originOf(handle, ev)
 	if !relates(ev, o) {
 		return nil
@@ -337,6 +335,8 @@ func (e *Engine) setAside(ctx context.Context, handle string, at besideAnswer, e
 		why, news = asideRoomLine, e.waitsTold.tell
 	case at.Rule == ruleQuota:
 		why, news = asideQuotaLine, e.waitsTold.tell
+	case at.Rule == ruleSealed:
+		why, news = asideSealedLine, e.waitsTold.tell
 	case at.Rule == ruleIntakeSaveUsage:
 		why, news = savesUsageLine, e.waitsTold.tell
 	case at.Key == sandbox.AnyRunKey:

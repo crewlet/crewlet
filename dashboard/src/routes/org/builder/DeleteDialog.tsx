@@ -11,9 +11,6 @@
  *   refuses a Datadog block whose `route_to` names no agent seat, and
  *   nowhere else in the builder could fix that refusal. So the dialog asks
  *   for the replacement and writes it with the removal.
- * - A removed seat's GitLab access level is removed with it: the entry is
- *   keyed by handle, and left behind it would grant its level to the next
- *   seat the engine gives that handle.
  * - What exists for the seat at the vendors (a GitHub App, a Slack app, the
  *   GitLab, Datadog or Atlassian account it is enrolled for) and the secret
  *   store entries it references stay until someone decommissions them, and
@@ -151,7 +148,6 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
     ...(fallbackSeat && replacement !== "" ? { routeTo: replacement } : {}),
   };
   const preview = simulate(state, intent);
-  const op = preview.ok && preview.op.type === "remove" ? preview.op : null;
   const after = preview.ok ? preview.after : state.draft;
   const units = preview.ok ? removedUnits(state.draft, after).filter((u) => u.key !== nodeKey) : [];
   const seats = preview.ok ? removedSeats(state.draft, after) : [];
@@ -265,10 +261,7 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
         </EditorSection>
       )}
 
-      <ClearedReferences
-        state={state}
-        cleared={cleared.filter((c) => c.kind !== "gitlab_access_level")}
-      />
+      <ClearedReferences state={state} cleared={cleared} />
 
       <OutsideTheChart
         state={state}
@@ -289,7 +282,6 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
         }))}
         routeTo={replacement}
         onRouteTo={setRouteTo}
-        accessLevels={op?.accessLevels ?? []}
       />
 
       <StrandedNotes stranded={stranded} />
@@ -388,7 +380,6 @@ function OutsideTheChart({
   replacements,
   routeTo,
   onRouteTo,
-  accessLevels,
 }: {
   state: BuilderState;
   agents: readonly DraftSeat[];
@@ -396,7 +387,6 @@ function OutsideTheChart({
   replacements: FieldChoice[];
   routeTo: string;
   onRouteTo: (handle: string) => void;
-  accessLevels: readonly { handle: string; before?: string }[];
 }) {
   // A seat this draft created was never saved: nothing exists for it at a
   // vendor, no entry was written for it, and it has no mailbox.
@@ -443,12 +433,7 @@ function OutsideTheChart({
       ),
     );
   }
-  const facts: ConsequenceFact[] = accessLevels.map((level) => ({
-    kind: "fact",
-    key: `gitlab-${level.handle}`,
-    tone: "danger",
-    text: `${level.handle}’s GitLab access level${level.before ? ` (${level.before})` : ""} is removed.`,
-  }));
+  const facts: ConsequenceFact[] = [];
   if (identities.length > 0) {
     facts.push(
       {

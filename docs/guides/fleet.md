@@ -39,8 +39,8 @@ Nothing else to deploy: the KV lives on the **stream's own NATS broker**, on
 every topology, over the queue's own connection on an external cluster and over
 a second connection to the same server on an embedded one; the node's holds
 ride a lease connection of their own on both. Every one of them is watched: the
-NATS client closing any for good stops the node for its supervisor to
-restart.
+NATS client closing any for good stops the engine, to be
+[started again](../reference/cli.md#when-the-engine-fails).
 
 **One stream every node can reach.** The default embedded server binds no
 socket, so two nodes started side by side are two private brokers, sharing
@@ -80,6 +80,15 @@ arrived, the stream cannot be placed and the node says so
 provisioning deadline: **two minutes** on a member with peers, thirty seconds
 on a solo node (the two creates differ underneath). See
 [Deployment](deployment.md#a-clustered-node-is-given-longer-to-create-them).
+
+**A member restarts beside a lost one.** Making the fleet's streams takes every
+member their copies go to; once they stand, a start needs a majority. A member
+that finds one waits five more seconds for the others, then starts without them
+and says which it reached (`jetstream_member_unreached`). It waits for each
+stream it holds to have a leader too, since its own restart may have taken their
+majority away and they elect one again within ten seconds. What waits for the
+lost member, or for one in its place, is a start that has a stream to add, as an
+upgrade may.
 
 **Credentials go through a node that is running.** The
 [secret store](../concepts/secret-store.md#which-store-the-cli-writes) is on
@@ -264,7 +273,10 @@ crewlet fleet broker list
 puts what each node advertises beside how the group counts it, and names every
 disagreement: a **dead member** (a voter no live node is, or whose node came
 back as a leaf or a client), a node advertising a member the group does not
-count, and a node that does not say. Once a dead member is not coming back:
+count, and a node that does not say. A node that is starting, or that
+[restarts or is drained](#restarting-or-draining-a-node), is none of them, and is
+listed as away; one that [somebody stopped](#stopping-a-node-and-starting-it-again) is a
+dead member until it is started. Once a dead member is not coming back:
 
 ```
 crewlet fleet broker remove node-c -confirm node-c
@@ -284,8 +296,8 @@ crewlet fleet broker remove -peer 9iReXzcw -confirm 9iReXzcw
 
 The node you ask forwards the removal to a live member, never the one being
 removed (a member cannot see itself dropped). It is refused while
-the voter's node still holds a live presence lease **as a member** (a running
-member removed from the group rejoins as a voter at its next restart);
+the voter's node still holds a live presence lease **as a member**, or is away (a
+running member removed from the group rejoins as a voter at its next restart);
 `-force` overrides that for a member wedged in a way that still renews its
 lease. A node that came back as a **leaf** or **client** under the voter's name
 is removed without `-force`: its broker never rejoins. The dead member is often
@@ -594,10 +606,11 @@ get right, which the engine cannot check:
 - A box is polled, collected and reclaimed on the host of the node that
   launched it, whoever holds the seat afterwards. A node that leaves for good
   has its runs' jobs lost with it (`launch_node_gone`) once the `workers` node
-  holding the `launch-node-watch` duty has found it away for
-  `host_grace_seconds`, and their rounds are carried on in fresh boxes by the
-  seats' next holders (see
+  holding the `launch-node-watch` duty has found no engine of it running for
+  `host_grace_seconds` and another node holds their agents' seats, which carries
+  their rounds on in fresh boxes (see
   [Code Sandbox](../concepts/code-sandbox.md#durability-completion-and-observability)).
+  [Stop it](#stopping-a-node-and-starting-it-again) first, and they finish.
 - `CREWLET_SANDBOX_OTEL_RECEIVER_URL` must point at an address the *sandbox*
   can reach, which means an ingress node. It is explicit config, never derived
   from the launching node, so a satellite never advertises itself by accident.
@@ -655,12 +668,203 @@ the same quorum arithmetic as the logs (three members at three replicas keep
 writing files with one down; two members at two replicas cannot write with
 either down), and a returning member is caught up by the broker. On `s3` no node
 holds an object. So between one data node and the next, wait for what the logs
-need and nothing more.
+need, and on an embedded broker of several members for its copies too: two
+minutes, and until no node raises `stream_copy_short`. `/ready` doesn't show a
+short copy, so nothing holds back a rollout that goes by it (see
+[A member whose copy is short](deployment.md#a-member-whose-copy-is-short)).
+[`crewlet fleet restart`](#restarting-or-draining-a-node) checks both itself, so
+one can follow another as soon as the node before is back.
+
+### Restarting or draining a node
+
+An admin restarts or drains any node through any other, with no account on its
+machine: on the node's page in the dashboard (**Settings › Nodes**), or from a
+terminal:
+
+```sh
+crewlet fleet restart node-b -wait
+crewlet fleet drain node-b
+```
+
+- **`restart`**: the node drains, goes down and is started again, by
+  [`crewlet run`](../reference/cli.md#crewlet-run) or by what always starts
+  [`crewlet engine`](../reference/cli.md#crewlet-engine) again (Kubernetes,
+  systemd). `-mode` has it come back in a
+  [maintenance mode](retention.md#the-three-modes), or out of one, for that start
+  alone.
+- **`drain`**: the node drains and stays up, taking no work and serving its
+  dashboard, until somebody restarts it. What its agents had running in boxes
+  there goes on until it is done, and the node keeps the seat of each of them that
+  no other node would take, since a run's tools come from its seat's holder.
+
+**One node goes at a time.** Either is refused while another node is restarting,
+draining, drained or stopping, whoever sent it away, while one is starting, after a
+crash say, and while one [can't run its engine](#a-node-whose-engine-cant-run). A node
+that crashed and is started again at once takes work again after up to a minute, since
+the others count its last process until that one's lease has lapsed.
+
+**A node the broker needs doesn't go down.** On an embedded broker of several
+members a restart is refused:
+
+- **while the metadata group, or a stream the node holds a copy of, would be left
+  without a majority** of its copies, since another member is down, is still
+  catching up or is being given its copy. What is kept in one copy or two stops
+  without any one of them whenever it goes, so a fleet of one or two members is
+  never refused for that;
+- **while another member's copy of a stream lacks messages** that the node's own
+  copy holds, since [a restart now could lose them](deployment.md#a-member-whose-copy-is-short).
+  The member with that copy fills it by itself, and its `stream_copy_short` alarm
+  says how far that is.
+
+A copy that the node's broker [no longer writes](deployment.md#a-stream-that-is-no-longer-written)
+counts for neither, since only a restart mends that.
+
+**A node that wouldn't start again doesn't go down either.** The program installed on
+its machine by now, a new release's where you have just put one there, first [checks
+the start](../reference/cli.md#checking-a-start), and a restart is refused with what it
+finds wrong: a line of the file half edited, a key that is gone from Vault, a setting
+the new release refuses.
+
+A drain can take as long as a turn, so the node asks all of it again once it has
+drained, and waits, still serving, until it may go.
+
+`-force` goes all the same. A stop by the machine itself (`SIGTERM`) is never held
+up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-restarts-when-the-fleet-can-spare-it.md)).
+
+**A drain waits for the turns it runs**, however long they take. `-now` ends them
+where they are, and whichever node takes each seat runs its turn again, so what a
+turn had done outside Crewlet may be done twice. Asked again with `-now`, a node that
+waits for anything stops waiting.
+
+**A node never hangs halfway down.** Once nothing is left to wait for, one that isn't
+down within [150 s](../concepts/agent-runtime.md#graceful-shutdown) ends itself.
+
+**How far a node has got** is on [`GET /fleet`](../reference/api-endpoints.md#get-fleet)
+(`away`) for as long as it takes no work, whoever sent it away or started it. One that
+restarts and isn't back ten minutes after it went down is **overdue**: look at its
+machine and at its log. It holds up no other restart from then on, and stays listed for
+a day.
+
+### Stopping a node, and starting it again
+
+To service a node's machine, to leave it off for the night, or before you
+[remove it](#removing-a-data-node-for-good), have the node go down and stay down: with
+**Stop** on its page, or through any node:
+
+```sh
+crewlet fleet stop node-b -wait
+crewlet fleet start node-b -wait
+```
+
+It drains and goes down when the fleet can spare it, as for a
+[restart](#restarting-or-draining-a-node). Since it isn't back in seconds, it leaves
+nothing that only it can do:
+
+- **Another node has to have its roles.** A stop is refused while the company needs a role
+  of its that no other node at work has.
+- **The broker has to have a majority without it.** A stop is refused where the broker has
+  one or two members, or the node holds one of a stream's only one or two copies: what a
+  restart holds up for seconds would stand still until somebody starts the node.
+- **What its agents run in boxes there finishes first**, and is read by whoever holds the
+  seat by then. `-now` ends it, and it is carried on elsewhere from what it had pushed.
+
+`-force` gets past the first two, which is how a company's only node is stopped: the company
+stands still until it is started.
+
+**While it is stopped** the node is listed with who stopped it and when. It raises no alarm
+and holds no other node up: the others restart, and it can be evicted, or removed from the
+broker, at once. Nobody waits for it, so an agent that goes on elsewhere does so without
+what it left in a box there, uncommitted changes above all. To keep those, drain the node
+first and stop it later: where the company's files are in S3, a drained node still [hands a
+box over](../concepts/code-sandbox.md#a-box-asked-for) when its agent goes on elsewhere. An
+agent that no other node may run goes on where it was once this one is started.
+
+Once a data node was stopped for 30 days with nothing left there that answers, it counts
+as [one that should run](#a-node-that-should-run-and-doesnt).
+
+**Start it** on its page or through any other node. With no other to ask, open the node's
+[own address](../reference/api-endpoints.md#while-a-node-is-stopped) and give the page one of
+its own tokens that holds `admin`. It starts as its command line says, unless you name a
+`-mode`.
+
+**A stop lasts as long as `crewlet run` does.** Whoever starts the node's service again, or
+its machine, starts the node: to keep it down through a reboot, disable the service too.
+And a node whose engine something else always starts again (`crewlet engine`, on Kubernetes
+or under systemd) refuses a stop and says so, since only what runs it can keep it down
+([ADR-3625](https://github.com/crewlet/crewlet/blob/main/adr/3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
+
+### A node whose engine can't run
+
+An engine that failed [is started again by itself](../reference/cli.md#when-the-engine-fails).
+Until it runs, every other node says which node it is, why its engine can't run, how
+often it has failed and when it is tried again: on **Settings › Nodes**, on
+[`GET /fleet`](../reference/api-endpoints.md#get-fleet) (`away`, as `failed`), and to
+whoever waits for it with `-wait`. It holds the other nodes up as one that restarts does.
+
+**Once you have put right what it fails at, start it at once**: its next try can be five
+minutes away. Press **Start now** on the node's page, or tell it through any other node:
+
+```sh
+crewlet fleet start node-b -wait
+```
+
+The node is down already, so nothing holds the start up or is checked first: it says
+itself what is still wrong. A node that is back by then is left as it is. Without `-mode`
+the node comes back in the mode it was last asked for. To have it tried no more, [stop
+it](#stopping-a-node-and-starting-it-again).
+
+**With no other node to ask, open the node's own address in a browser.** Give the page a
+token that holds `admin` from [the node's own file](../reference/api-endpoints.md#while-a-nodes-engine-cant-run):
+it then says why the engine can't run, and starts the next one when you press **Start
+now**. The command works at that address too.
+
+The node tells them itself, over the way to the fleet's broker that its own `stream`
+block gives. So they can't say it of a node whose machine is down, whose Tier A file
+can't be read, or that doesn't reach the broker, only that [nothing comes from
+it](#a-node-that-should-run-and-doesnt). Ask [the node's own
+address](../reference/api-endpoints.md#while-a-nodes-engine-cant-run), or its log.
+
+Where something else starts the engine again (Kubernetes, systemd), each engine that
+fails says so as it ends. No time is given for the next, and nothing there takes an order:
+have what runs the node start it
+([ADR-3487](https://github.com/crewlet/crewlet/blob/main/adr/3487-a-node-whose-engine-cannot-run-tells-the-fleet-itself.md)).
+
+### A node that should run and doesn't
+
+A node that is down can't raise an alarm itself, so every data node judges the others,
+by what the fleet's stores keep of each:
+
+- **`node_gone`** (*A server is gone*): nothing has come from it for ten minutes, though a
+  state log still counts it, or it went down to start again.
+- **`node_failing`** (*A server can't start*): its engine has failed to start six times in a
+  row, which takes a little over five minutes, or its starts together have taken longer than
+  a node may take to rejoin (`stream.tracker_retention.rejoin_window`, 30 minutes unless you
+  set it).
+
+**Settings › Nodes** lists each over the table, and the node's own page says what is known of
+it. A node is under one of them at a time: what failed and then says nothing more is gone.
+Both clear by themselves once the node's engine runs again.
+
+**A data node that its machine stops raises `node_gone`** until it is started again or
+[removed](#removing-a-data-node-for-good), since the state logs keep every change for it:
+[stop it through Crewlet](#stopping-a-node-and-starting-it-again) where it is meant to be
+down. A node without `data` raises it only where it went to start again, and for a day at most: one
+that goes down at its work, or that its machine stops, as an autoscaler does, is waited for by
+nothing.
+
+**After the whole fleet or its broker was down**, each node has the ten minutes again, from
+when the first is back: a node is gone only beside another that was heard all that time. An
+alarm that stood before goes on standing.
+
+**Neither is raised** for a node somebody drained or stopped, for one in a
+[maintenance mode](retention.md#the-three-modes), for one that starts for the first time, or
+for one evicted from every log.
 
 ### Removing a data node for good
 
-There is nothing to drain for the files. Stop the node, then end both things
-that go on counting it:
+There is nothing to drain for the files. [Stop the
+node](#stopping-a-node-and-starting-it-again), then end both things that go on
+counting it:
 
 1. **The broker's membership**, where the node is a member: remove it as
    [A member that is gone for good](#a-member-that-is-gone-for-good) describes,
@@ -671,8 +875,8 @@ that go on counting it:
 2. **The state logs**, which keep every change it has not applied until it is
    [evicted](retention.md#eviction).
 
-The [Advisor](advisor.md) lists a node gone for an hour or more with either left
-to do.
+The second ends the node's `node_gone` alarm. The [Advisor](advisor.md) then lists it for as
+long as the first is left to do.
 
 **Upgrade one node at a time, and let each one finish.** Leases carry a
 protocol version, and a node refuses to claim seats while any live presence or
@@ -884,13 +1088,14 @@ nodes.
 - **What is firing on each node** rides its heartbeat: every
   [alarm](../reference/alarms.md) the node's own table has up, by kind and with
   when it was raised, longest-standing first. `GET /fleet` lists them on each
-  node's row (`alarms`), so one read says what is wrong anywhere, where
-  `/health` counts only the alarms of the node that answered. A node that
-  evaluated its table and found nothing lists none (`[]`); a node with no table
-  to evaluate (any node without `data`, or one whose first evaluation has not
-  run yet) carries no `alarms` at all, which reads as not saying, not as
-  healthy. Read the measurement and remedy on that node's own `alarm_raised`
-  line.
+  node's row (`alarms`). An alarm about one model, tool server or other node is on
+  no row, since every data node judges them all: `GET /fleet` lists each once
+  beside the rows, under its name. So one read says what is wrong
+  anywhere, where `/health` counts only the alarms of the node that answered. A
+  node that evaluated its table and found nothing lists none (`[]`); one whose
+  first evaluation has not run yet carries no `alarms` at all, which reads as not
+  saying, not as healthy. Read the measurement and remedy on a node's own
+  `alarm_raised` line.
 
 A node whose reported config epoch lags the fleet's is not an error on its own;
 every rollout produces lag. See [the control plane](../concepts/control-plane.md)
@@ -957,7 +1162,7 @@ Two read-only tools give an assistant or agent the same view:
 
 | Tool | What it answers |
 |---|---|
-| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held), every alarm its own table has firing, by kind and since, longest first, and [what its machine is doing](#what-each-machine-is-doing): the processors, memory and disk it has and uses in a listing, every figure with `node`. A listing also says what the boxes on Kubernetes use together (`box_pods`). A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node. |
+| `fleet_health` | Every live node as its heartbeat states it (roles, broker participation, running turns, draining, config posture, seats held), every alarm firing on it, by kind and since, longest first, and [what its machine is doing](#what-each-machine-is-doing): the processors, memory and disk it has and uses in a listing, every figure with `node`. A listing also says which models, tool servers and nodes an alarm is about, each once, by kind, name and since (`alarms`), which nodes take no work and why, one whose engine can't run with what it failed at (`away`), and what the boxes on Kubernetes use together (`box_pods`). A node with no table it evaluated says `alarms_evaluated: false`, never an empty list. Nodes by id, paged (`limit` 1 to 100, 25 by default; `next` back as `cursor`), a page cut whole-row where it would outgrow one tool answer. `firing`: only nodes with an alarm firing, plus a count of nodes that cannot say (`unevaluated`) instead of their rows. `node`: that one node, with why where it takes no work. |
 | `code_status` | The Gitlet nodes, each as it states itself: cache bytes against budget, repositories held, copies evicted and repaired over the last hour and day, and the fleet's hottest repositories (each node's own count served and its copy there; the hottest twenty of the hour and of the day). `repo`: one repository on every Gitlet node. Paged by node id as `fleet_health` is (`limit` 1 to 100, 25 by default; `next` back as `cursor`); the hot list rides the first page alone; with `node`, the answer is that Gitlet node with its own hot list. A page asks only its own Gitlet nodes (read off the presence leases) and waits only for them; the first page asks every Gitlet node, for the hot list. A node that does not answer holds up only the pages that list it. A page's `coverage` names each of its nodes that did not answer inside the fleet read budget; `complete` says whether every node it lists answered (on the first page, every Gitlet node). A fleet whose presence cannot be read is refused `unavailable`, as `fleet_health` refuses it. Offered where the company hosts code. |
 
 **They set no thresholds.** What is wrong is the [alarm table's](../reference/alarms.md) to say: `fleet_health` reports each node's alarms as the node raised them, beside its heartbeat facts, and judges nothing else (many turns or draining with nothing firing is reported with nothing firing). `code_status` reports what nodes counted; a cache past its budget is two numbers, never a flag.
@@ -981,7 +1186,7 @@ Every seat's registry holds both tools, but the authority table refuses a seat w
 - `code_status`'s repository reads are code reads made for that somebody ([Reads made for somebody else](../concepts/gitlet.md#reads-made-for-somebody-else)), so in a colleague seat's turn it also leaves out what the colleague may not read.
 - An alarm's wake is nobody's errand: in the turn it starts, both tools read on the seat's own grant.
 
-**A granted seat is also woken by the alarms.** Each time an alarm fires or clears on a node, or a node's first evaluation since start finds one firing, every agent seat whose role carries `health_tools` is notified once, with the alarm, node, what was measured and the table's remedy, and is sent to `fleet_health` with `firing: true` before it acts (the notification is one change on one node; only the heartbeats say what is firing now). One alarm is one conversation, so copies pending when a seat's turn starts are one turn. With `notification_coalesce_window_seconds` at its default `0`, one fleet-wide condition raised by every data node costs each granted seat two turns (the first copy's, then one for copies that arrived during it); a window of ten seconds, the alarm interval, makes it one. Nothing holds a transition back, so an alarm that fires and clears more slowly than a turn runs wakes every granted seat once per fire and once per clear while it flaps. A seat may look and do nothing. See [Alarm wakes](../concepts/event-system.md#alarm-wakes) for how a transition reaches the seats, and why a node that dies mid-alarm loses at most a notification, never the state `fleet_health` reads.
+**A granted seat is also woken by the alarms.** Each time an alarm fires or clears on a node, or a node's first evaluation since start finds one firing, every agent seat whose role carries `health_tools` is notified once, with the alarm, the node it stands on or the model, tool server or node it is about, what was measured and the table's remedy, and is sent to `fleet_health` with `firing: true` before it acts (the notification is one change, as one node saw it; `fleet_health` says what is firing now). One alarm is one conversation, so copies pending when a seat's turn starts are one turn. With `notification_coalesce_window_seconds` at its default `0`, one fleet-wide condition raised by every data node costs each granted seat two turns (the first copy's, then one for copies that arrived during it); a window of ten seconds, the alarm interval, makes it one. Nothing holds a transition back, so an alarm that fires and clears more slowly than a turn runs wakes every granted seat once per fire and once per clear while it flaps. A seat may look and do nothing. See [Alarm wakes](../concepts/event-system.md#alarm-wakes) for how a transition reaches the seats, and why a node that dies mid-alarm loses at most a notification, never the state `fleet_health` reads.
 
 ## How a node that fell behind catches up
 
@@ -999,7 +1204,7 @@ Three things make that work, all per data node (a node without `data` holds no c
 
 **Any data node to any other.** Every data node runs every state-log domain whatever its other roles, so a node holding `data` alone is as good a donor as one running every role. A node without `data` neither donates nor adopts.
 
-A **donor that runs fewer domains than the recipient** is refused: with every data node running all of them, a donor on an older build during a rolling upgrade. It is refused from its manifest alone, before any byte moves, because an artefact naming no position for a domain the recipient runs would leave the recipient believing it was caught up, with a checkpoint and no rows. The joiner moves to the next offer, logging `statelog_adoption_refused` naming the donor, and only if **every** offer was unusable says so, with `statelog_no_snapshot_offered`.
+A **donor that runs other domains than the recipient** is refused: with every data node running all of them, a donor on another build during a rolling upgrade. It is refused from its manifest alone, before any byte moves: an artefact naming no position for a domain the recipient runs would leave the recipient believing it was caught up, with a checkpoint and no rows, and one naming a domain the recipient does not run holds rows nothing there keeps. The joiner moves to the next offer, logging `statelog_adoption_refused` naming the donor, and only if **every** offer was unusable says so, with `statelog_no_snapshot_offered`.
 
 So is a snapshot **from before a broker restore**, where a log that is one history for the fleet holds another record at the snapshot's checkpoint: also before the transfer, and once more after it. The donor's next snapshot is of the restored log. On the usage log, which each node follows from its own rows, such a snapshot is adopted and followed from the first record written since the restore (`statelog_copy_placed`). It is refused where records written since may be gone from the log: where a trim had removed records past the copy the broker came back from, or has removed some since. The refusal says so. [Re-anchor](retention.md#re-anchoring-a-recreated-or-restored-log) that log on the donor, and the next snapshot it takes is adopted.
 

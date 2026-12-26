@@ -142,10 +142,10 @@ func TestAnAskNeitherTakesNorIsRefusedByTheTicksClaim(t *testing.T) {
 		t.Fatalf("ask after the tick = %+v, %v, want fired", runs, err)
 	}
 	e, _ := Find(r.h.org, types.ScheduleScopeRole, "qa", "smoke")
-	held, err := r.h.ledger.MinuteClaimed(t.Context(), FireMinute{Scope: e.Scope, ScopeID: e.ScopeID,
-		ScheduleName: "smoke", FireLabel: FireLabel(tickAt(10, 0, 0), mustZone(t, "UTC"))})
-	if err != nil || held {
-		t.Fatalf("MinuteClaimed(10:00) = %v, %v: an ask must not hold a minute it never stood for", held, err)
+	held, err := r.h.ledger.MinuteClaims(t.Context(), FireMinute{Scope: e.Scope, ScopeID: e.ScopeID,
+		ScheduleName: "smoke", FireLabel: FireLabel(tickAt(10, 0, 0))})
+	if err != nil || len(held) > 0 {
+		t.Fatalf("MinuteClaims(10:00) = %v, %v: an ask must not hold a minute it never stood for", held, err)
 	}
 }
 
@@ -248,13 +248,13 @@ func TestFindResolvesAScheduleByItsScopesIdOrName(t *testing.T) {
 	}
 	// AN ASK'S LABEL IS NO MINUTE'S, whatever the ask: a tick's label is
 	// thirteen characters of digits around a `T`.
-	tick := regexp.MustCompile(`^\d{8}T\d{4}$`)
-	for _, ask := range []string{"", "20260608T0900", "op-1"} {
+	tick := regexp.MustCompile(`^\d{8}T\d{4}Z$`)
+	for _, ask := range []string{"", "20260608T0900Z", "op-1"} {
 		if label := ManualFireLabel(ask); tick.MatchString(label) {
 			t.Fatalf("ManualFireLabel(%q) = %q, which a tick's label could be", ask, label)
 		}
 	}
-	if !tick.MatchString(FireLabel(tickAt(9, 0, 0), mustZone(t, "UTC"))) {
+	if !tick.MatchString(FireLabel(tickAt(9, 0, 0))) {
 		t.Fatal("the tick's label no longer has the shape this case holds an ask's apart from")
 	}
 }

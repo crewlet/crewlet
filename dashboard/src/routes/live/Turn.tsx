@@ -214,12 +214,14 @@ function str(event: EventRecord | undefined, key: string): string {
 /**
  * How a turn ended, in the two words that mean different things.
  *
- * `outcome` is the EXECUTOR's own last word — delivered / no_action / blocked,
- * or the engine-written `incomplete` when it never submitted at all.
+ * `outcome` is the EXECUTOR's own last word — delivered / no_action / blocked /
+ * handed_over, or the engine-written `incomplete` when it never submitted at all.
  * `review_outcome` is the REVIEWER's decision — done / self_iterate / failed —
  * except where a guard ended the turn first, which is exactly when the two
- * disagree. Showing only the second made a turn that delivered nothing and a
- * turn that delivered look identical whenever the reviewer accepted both.
+ * disagree, and where the turn ended on the executor's word with no review
+ * (skipped / handed_over). Showing only the second made a turn that delivered
+ * nothing and a turn that delivered look identical whenever the reviewer
+ * accepted both.
  */
 export function outcomeOf(rec: TurnRecord): {
   word: string;
@@ -348,6 +350,8 @@ export interface TurnView {
   role: string;
   trigger: PhaseRecord["trigger"] | null;
   outcome: ReturnType<typeof outcomeOf>;
+  /** The run of the seat this turn gave its work to as it ended, "" for none. */
+  handedTo: string;
   running: boolean;
   /** The engine's own wall clock, or null where no record carries one. */
   durationMs: number | null;
@@ -695,6 +699,7 @@ export function useTurnView(turnId: string): TurnView {
       (field(opened, "trigger") as PhaseRecord["trigger"] | undefined) ??
       null,
     outcome: outcomeOf(rec),
+    handedTo: str(rec.completed, "handed_to"),
     running,
     durationMs: measured,
     span: turnWindow,
@@ -885,6 +890,17 @@ export function turnFacts(
       value: triggerKind(trigger),
     },
     { label: "Phase", ...phaseFact(view) },
+    // THE RUN THAT OWES THE ANSWER NOW, for a turn that gave its work away: a
+    // reader looking for the reply finds it there, never here.
+    ...(view.handedTo
+      ? [
+          {
+            label: "Handed to",
+            value: "Another run of the seat",
+            path: ["live", "turns", view.handedTo],
+          },
+        ]
+      : []),
     {
       label: "Tokens",
       value: counted ? `${fmtCount(input)} in · ${fmtCount(output)} out` : "",

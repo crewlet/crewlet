@@ -29,7 +29,10 @@ executordomain.BoxArchive.setup
 executordomain.BoxArchive.turn
 executordomain.BoxArchiveAct name
 executordomain.BoxArchiveAct release
+executordomain.BoxArchiveAct return
 executordomain.BoxArchiveAct take
+executordomain.BoxHeld.by
+executordomain.BoxHeld.tries
 executordomain.Capture.absorbs
 executordomain.Capture.archive_format
 executordomain.Capture.capture_seq
@@ -71,6 +74,7 @@ executordomain.Eviction.evicted_at
 executordomain.Eviction.evicted_by
 executordomain.Eviction.node_id
 executordomain.Eviction.readmitted
+executordomain.Eviction.stands
 executordomain.FollowUpCancel.handle
 executordomain.FollowUpCancel.id
 executordomain.FollowUpFired.fire
@@ -171,10 +175,10 @@ executorkeep.BoxRelease corrupt
 executorkeep.BoxRelease mismatch
 executorkeep.BoxRelease missing
 executorkeep.BoxRelease over_budget
-executorkeep.BoxRelease restore_busy
 executorkeep.BoxRelease restored
 executorkeep.BoxRelease session
 executorkeep.BoxRelease setup_changed
+executorkeep.BoxRelease unstartable
 executorkeep.CapturePlace.capture_seq
 executorkeep.CapturePlace.launch_seq
 executorkeep.Ending.blocked_on
@@ -225,7 +229,10 @@ executorkeep.LeftOutReason place_untimed
 executorkeep.LeftOutReason place_unusable
 executorkeep.LeftOutReason rebuilt
 executorkeep.LeftOutReason removal_held
+executorkeep.LeftOutReason setup_link
+executorkeep.LeftOutReason setup_too_large
 executorkeep.LeftOutReason setup_unknown
+executorkeep.LeftOutReason setup_unread
 executorkeep.LeftOutReason state_file
 executorkeep.LeftOutReason still_running
 executorkeep.LeftOutReason store_refused
@@ -343,6 +350,27 @@ statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+statelog.HeldRecord.generation
+statelog.HeldRecord.seq
+statelog.HeldRecord.stored_at
+statelog.HeldRecord.stream_created_at
+statelog.MissedRecords.from
+statelog.MissedRecords.may
+statelog.MissedRecords.to
+statelog.PeerStands.generation
+statelog.PeerStands.opener_seq
+statelog.PeerStands.opener_stored_at
+statelog.PeerStands.seq
+statelog.PeerStands.stored_at
+statelog.PeerStands.stream_created_at
+statelog.ReanchoredRows.from
+statelog.ReanchoredRows.held
+statelog.ReanchoredRows.lacked
+statelog.ReanchoredRows.missed
+statelog.ReanchoredRows.opened
+statelog.ReanchoredRows.restored
+statelog.ReanchoredRows.seq
+statelog.ReanchoredRows.stored_at
 types.WorkBackend github
 types.WorkBackend gitlab
 types.WorkBackend jira

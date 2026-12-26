@@ -13,11 +13,12 @@ import (
 // THE DASHBOARD DECLARES EXACTLY THE HEALTH THE ENGINE REPORTS.
 //
 // `EngineHealth` (`contract/health.ts`) is the dashboard's type for
-// [api.Health], with `HealthAlarms`, `HealthObjects` and `ConfigAttempt` for the
-// nested structs. BOTH WAYS: every JSON tag is a member of the interface and
-// every member is a tag. A field the engine OMITS when empty is optional in the
-// interface: a required member the wire can leave out promises a missing value.
-// Read off the struct by reflection, so a new field is covered when it compiles.
+// [api.Health], with `HealthAlarms`, `HealthObjects`, `ConfigAttempt`, `EngineFailed`
+// and `EngineStopped` for the nested structs. BOTH WAYS: every JSON tag is a member
+// of the interface and every member is a tag. A field the engine OMITS when
+// empty is optional in the interface: a required member the wire can leave out
+// promises a missing value. Read off the struct by reflection, so a new field
+// is covered when it compiles.
 func TestTheDashboardDeclaresExactlyTheHealthTheEngineReports(t *testing.T) {
 	t.Parallel()
 	// The envelope, and the one struct it nests that the contract declares
@@ -32,6 +33,8 @@ func TestTheDashboardDeclaresExactlyTheHealthTheEngineReports(t *testing.T) {
 		{"HealthAlarms", reflect.TypeFor[api.HealthAlarms](), 2},
 		{"HealthObjects", reflect.TypeFor[api.HealthObjects](), 1},
 		{"ConfigAttempt", reflect.TypeFor[api.ConfigAttempt](), 3},
+		{"EngineFailed", reflect.TypeFor[api.EngineFailed](), 3},
+		{"EngineStopped", reflect.TypeFor[api.EngineStopped](), 1},
 	} {
 		t.Run(pair.declaration, func(t *testing.T) {
 			t.Parallel()

@@ -707,7 +707,7 @@
   - `internal/agent/runner.TestAHeldCallLikeALateCallIsListedAgainForEveryHarness`
   - `internal/agent/runner.TestACallTheWordsSayTheSessionLacksBringsNoListing`
   - `internal/agent/runner.TestTheCallsListedAgainTakeTheReadCapLastAndAreNeverOwed`
-  - `internal/agent/runner.TestAnOpenCodeRelaunchWithNoCallsAlikeIsToldAsMainTellsIt`
+  - `internal/agent/runner.TestAnOpenCodeRelaunchWithNoCallsAlikeIsToldNothingMore`
   - `internal/agent/prompts.TestTheCallsListedAgainAreOnesAToldCallCouldBeTakenFor`
   - `internal/agent/runner.TestEveryReasonACallIsListedAgainIsHeadedByTheSameWords`
   - `internal/agent/runner.TestTheApprovedCallTheLeadTellsIsNeverListedAgain`
@@ -789,8 +789,6 @@
   - `internal/agent/runner.TestTheRunsOpeningFrameIsTheBriefToldByTheReadingWhereItWasHanded`
   - `internal/agent/runner.TestAReadingThinsTheCallsOfASessionItsJobRestarted`
   - `internal/agent/runner.TestACallNoRecordNamesIsToldWhetherOrNotAnEarlierBriefToldIt`
-  - `internal/agent/prompts.TestAListAReadingThinnedSaysTheSessionHoldsSomeLeftOut`
-  - `internal/agent/prompts.TestTheReadHeaderIsNoLongerThanTheHeaderItReplaces`
   - `internal/agent/prompts.TestASubagentsCallsAreToldUnderItsName`
   - `internal/e2e.TestACutOffSessionsRelaunchIsToldOnlyTheCallsItsSessionLacks`
   - `internal/e2e.TestARelaunchInABoxOfAnotherReleaseIsToldEveryCallAfterTheSavePoint`
@@ -838,8 +836,9 @@
   - `internal/sandbox/executor.TestAnOpenCodeSessionWithNoReplySinceItsCompactionIsUnanchored`
   - `internal/sandbox/executor.TestAFileAfterTheReplyMarksTheCount`
   - `internal/sandbox/executor.TestAnOpenCodeCountNamesItsReplysProvider`
-  - `internal/sandbox/executor.TestAReleaseOutsideTheSetIsNoCount`
-  - `internal/sandbox/executor.TestTheOpenCodeSetIsTheReleasesProbed`
+  - `internal/sandbox/executor.TestAnOpenCodeBelowTheFloorIsNoCount`
+  - `internal/sandbox/executor.TestAFormThisBuildDoesNotKnowIsNoCount`
+  - `internal/sandbox/executor.TestALaterOpenCodesSessionIsCountedByItsForm`
   - `internal/sandbox/executor.TestTheOpenCodeCountHoldsNoStringOfAnExport`
   - `internal/sandbox/executor.TestAnOpenCodeCopyIsReadOffTheExportItsJobLeft`
   - `internal/sandbox.TestTheCollectionReadsAnOpenCodeCopyItsJobEndedItself`
@@ -866,7 +865,7 @@
   - `internal/sandbox/executor.TestTheShareHoldsBackFifteenHundredths`
   - `internal/sandbox/executor.TestTheLimitIsTheSmallerOfInputAndContext`
   - `internal/sandbox/executor.TestANativeCompactionOrContextManagementIsNoPoint`
-  - `internal/sandbox/executor.TestABoxOfAnotherReleaseThanTheWritersIsNoPoint`
+  - `internal/sandbox/executor.TestABoxsPointIsReadWhereItContinuesTheWritersSession`
   - `internal/agent/runner.TestTheGuardOfASummarizedHandoffArmsNothing`
   - `internal/agent/runner.TestAnOpenCodeRestartInTheJobVoidsWhatItsBriefToldHeld`
   - `internal/sandbox.TestAFreshLaunchKeepsItsTaskLead`
@@ -952,7 +951,7 @@
   - `internal/sandbox/executor.TestACallTheLogCannotStateMakesItsClassWild`
   - `internal/sandbox/executor.TestAPartMatchingTwoClassesCountsForNeither`
   - `internal/sandbox/executor.TestOnlyAPartOpenCodeHandsItsModelVerbatimCounts`
-  - `internal/sandbox/executor.TestAnOpenCodeReadingReadsOnlyReleasesItWasMeasuredOn`
+  - `internal/sandbox/executor.TestAnOpenCodeReadingReadsOneReleasesOwnSession`
   - `internal/sandbox/executor.TestAReadingHoldsNoMessage`
   - `internal/agent/runner.TestAnOpenCodeCallIsKeyedByItsPlaceInItsLog`
   - `internal/sandbox/executor.TestAnOpenCodeSaveIsExportedBesideItsServerToItsTakersOwnPath`
@@ -2329,9 +2328,10 @@ instant it was kept, that what the turn did after it is not above, and that how
 the turn ended is told below — saying too where the turn was then lost; and, of
 a lost turn whose end said nothing of going on, that the session runs through
 it as far as the engine knows and may not hold the last of what it did
-(`prompts.BuildNextTurn`). A cut-off session is said to have been saved while
-its harness was still working, or as or after it was stopped
-(`prompts.InterruptedSession`), which is true of both.
+(`prompts.BuildNextTurn`). A cut-off session is told as cut off, a call in it
+with no result as one that may or may not have run (`prompts.InterruptedSession`):
+true whether it was saved while its harness still worked, or as or after it was
+stopped.
 
 **The alternative**, releasing only where the turn's last launch ran a session
 other than the one the row names and absorbing nothing after a release, keeps
@@ -3054,11 +3054,10 @@ session holds): every continuation of the round built after it landed is told it
 whatever its point, and again by every later one (but one of a session that took
 it, as the amendment on handing a late call to the job working as it lands
 says), in a section of its own under
-words that hold whatever the session's end — it finished only after the run that
-made it was replaced, the session may show it with no outcome or as interrupted,
-or an earlier brief may have told it, and it is one call, made once, whose
-outcome as told stands (internal/agent/prompts' `lateCallsHeader`) — the telling
-counted in the continued launch's floor;
+words that hold whatever the session's end — it is one call, made once, whose
+outcome as told stands whatever the session shows of it: no outcome, an
+interruption, an earlier brief's telling (internal/agent/prompts'
+`lateCallsHeader`) — the telling counted in the continued launch's floor;
 and how many late calls the log dropped from its middle is told under those
 words too, whatever the point (`prompts.AfterSave.LateDropped`): a dropped call
 keeps no mark and no number, and under the words of calls after a save the count
@@ -3228,12 +3227,11 @@ point — a kept session's, and the job's own copy in its box whatever its
 harness's end, which where that harness ended its own run is told only such
 calls, the late ones and the ones still in flight as its round was read — in
 the late calls' section, whose words now say each of its calls is one the run
-that made it stopped waiting for before it finished, having given up on it or
-been cut off or replaced, or one whose outcome is unknown (the amendment on a
-collection's calls in flight, below), so the session may show one with no
-outcome, as still running (the answer an opening's end hands a call it does
-not wait for), as interrupted or as failed (internal/agent/prompts'
-`lateCallsHeader`). No rebuilt skill guard
+that made it stopped waiting for, or one whose outcome is unknown (the amendment
+on a collection's calls in flight, below), and that the outcome told stands
+whatever the session shows of it (internal/agent/prompts' `lateCallsHeader`):
+none, a call still running (the answer an opening's end hands a call it does
+not wait for), an interruption or a failure. No rebuilt skill guard
 counts a load such a call made, whose body never reached the session; and the
 log's dropped middle keeps such a call while an ordinary one is left there and
 counts one it gives up beside the late ones it drops (`BridgeLog.LateElided`,
@@ -3831,7 +3829,7 @@ a park folded into a span, whose calls a park folded into its tally, as every
 park that makes a span does first, whose record dropped calls of the tool or
 of no named tool from its middle, or of which the tool is a read the list's
 read cap may leave out, is told with what became of it, as one of the calls
-that round or span may count rather than list (`prompts.HeldCallCounted`).
+that round or span may only count (`prompts.HeldCallCounted`).
 A base continuation's task lead, told again to a session that may lack
 that brief, carries those answers after the task, in that brief's order
 (`runner.Runner.taskAgain`): every answer lead whose job came before the task's
@@ -4529,7 +4527,7 @@ time, so nothing is matched against it.
 the same message tells is in front of the model already, and listed again it
 would be told twice. So a told call another call of the brief could be taken
 for is marked instead: its line ends with `prompts.ToldApartNote`, "(a call of
-its own: another call this message tells could be taken for it)". Its partners,
+its own, though another told here could be taken for it)". Its partners,
 each read as above: a shown call of the other told list (the late calls, the
 calls after the point), the two each marked; a held call a lead of the brief
 tells what became of (`toldAs.leads`), of the told call's tool, since that call
@@ -4768,10 +4766,10 @@ description, the box's words, every run of whitespace one space, cut to
 token (`runner.subagentName`), its id defused too. Its groups are told groups:
 on the told side of the calls listed again, in the marks against every other
 told group, never among the tools the other calls are named by. The calls
-after the point are headed by words true of a list a reading thinned
-(`prompts.readHeader`: the session may show some of these, less any it found
-the session holds or lists below, never that they are every call since the
-point), 471 bytes, no longer than `calledSinceHeader`, which it replaces. One
+after the point are headed by words true of a list a reading thinned and of
+one it did not (`prompts.calledSinceHeader`: the session may not show them, and
+one shown in both places is one call, never that they are every call since the
+point). One
 read cap still: spent on the late calls, then each subagent's, then the calls
 after the point, then the owed reads, then the calls listed again, the
 subagents' reads left out recorded as reads the next brief owes.
@@ -5314,9 +5312,9 @@ back to it and told so, never from the copy the box holds: the lost path offers
 no copy, by design.
 
 A continuation of a capture taken while its job still worked is TOLD THAT ITS
-RUN WENT ON (`prompts.SavedSession`), when it was taken, and that the session
-ends where it was saved, not where the run stopped, in place of the words that
-say only it was cut off (`InterruptedSession`). The probe answers it off the
+RUN WENT ON after it was saved, and when that was (`prompts.SavedSession`), in
+place of the words that say only it was cut off (`InterruptedSession`). The probe
+answers it off the
 capture (`runner.SessionBasis.WentOn`, a capture that is not final, and
 `CapturedAt`, its stamp's instant), the names and shape the base's basis already
 gives a session its turn went on past, so both say it alike, and the zero
@@ -5535,12 +5533,13 @@ whole, a provider or a compaction's id or status that does not read, a job
 whose harness did not end its own run, whose export may lack what its copy
 holds) and `release`.
 
-**The set.** The count is read only for a session that release wrote
-(`openCodeCountRead`): a set, never a range, since any release may move a rule
-the count rests on (earlier OpenCode 2 releases moved the share of the window
-held back and how a model's limits combine), and a release
-joins it only once it has been read and probed the same way, the procedure
-the set's own doc states.
+**The releases.** The count is read of a session 2.3.2 or any later release
+wrote (`openCodeReads`), by its form: a kind of message, a compaction's status
+or a usage this build does not know is `unread`. A rule moved in OpenCode's own
+code leaves no form (earlier OpenCode 2 releases moved the share of the window
+held back and how a model's limits combine). The daily check of its newest
+release holds the count and the point to what OpenCode does: a session one token
+short of its box's point goes on whole, and one at it is compacted first.
 
 **The identity, and the anchor beside the count.** Where an OpenCode session
 restarts is the id of its newest compaction message, whatever its status, the
@@ -5605,16 +5604,17 @@ Claude Code's.
 it and on its own on the own-copy and in-place branches: one exec in the box,
 under the run's own environment with `OPENCODE_CONFIG_CONTENT` unset (the
 run's script hands its server the engine's document in its place), the box's
-login imported first, `model.list` and `config.get` each answered into a file,
-the plugin folders listed. The point is decided by the box's release: the
+login imported first, one server started and, once its plugins have started,
+`model.list` and `config.get` each answered into a file, the plugin folders
+listed. The point is decided by the box's release: the
 model's limit (the smaller of its input and context limits), less a buffer
 the highest document sets below it (tokens, or a `"N%"` share), else less the
 larger of fifteen hundredths of it and 16,000 tokens once the limit is twice
 that.
 `compaction.auto: false` is a point never reached. No point, each a mark
-(`sandbox.PointMark`): a box release outside the set or other than the
-writer's (no pair has been measured; the writer is the kept capture's stamp,
-or for the copy continued in its box the release the job before's record
+(`sandbox.PointMark`): a box release below the floor, or one that does
+not continue the writer's session (the writer is the kept capture's stamp, or
+for the copy continued in its box the release the job before's record
 names beside its count, `count_release`, which a company that keeps no
 session has too), a plugin other than the engine's own, a
 provider's `contextManagement`, no model, a model the catalog does not list, a native
@@ -5724,11 +5724,10 @@ after the read a job's brief was built from is walked by that job's opening
 where it lands before it, and filed for the log's job where it lands after.
 
 **In the late words, as statements, the outcome first** (`prompts.LateCallArrived`):
-that the run stopped waiting for the call and it finished since, that it reached
-the run while the work was under way and is no new request, that the session may
-show it without its outcome or an earlier message may have told it, that it is
-one call whose outcome stands, a success having run and a failure having taken
-no effect; for a successful `submit_work`, that it is not the work's submission;
+that the run stopped waiting for the call and it finished since, that this is no
+new request, and that the outcome told stands whatever the session shows, a
+success having run and a failure having taken no effect; for a successful
+`submit_work`, that it is not the work's submission;
 and that where it reached a run finishing, the answer it gives next is the
 run's report.
 
@@ -5777,7 +5776,7 @@ the log's round on the record; a fresh run credits none. Credited, the call is h
 Apart, because a call the log drops from its middle keeps no mark: recorded
 among the owed reads, a dropped late call was counted twice in one brief, as an
 owed read dropped and as a late call dropped. Every other continuation tells the
-call, under words that say an earlier message may have told it: a cursor
+call, under words that hold where an earlier message told it too: a cursor
 stopped lower, a session cut off or possibly compacting, a telling past the
 bound, a hook's telling in a box whose release's resume was not read.
 
@@ -5841,13 +5840,9 @@ of 12 x (database + WAL) + 128 MiB (`sandbox.ErrSaveNoRoom`). A room not read
 refuses nothing. A final pack checks no room: refused, it would lose the job's
 newest state on an estimate.
 
-**Saved only on a release measured**: the set OpenCode's count is read on
-(`openCodeCountRead`). A save of a session whose record names another release
-is refused before its pack. Adding a release measures its saves too: a server
-importing at size beside standalone probes and exports, a standalone call
-beside a proxy that never answers, the export's peak within the need, and an
-export holding a compaction, imported, its newest compaction's identity
-compared before and after.
+**Saved on every release whose sessions are read** (`openCodeReads`): a save of
+a session whose record names an older one, or none, is refused before its pack.
+A save a later release fails says so, and the save before it stands.
 
 **A capture no read places is reserved at zero, and raised after its take.**
 This amends the amendment placing a capture whose harness did not end its own
@@ -5960,12 +5955,12 @@ step's `0` items, the slowest, in 10.7 to 11.0 s, inside the 30 s wait; beside a
 person's read of a 64 MiB export, which holds 18 to 19 MiB on the same walk,
 the two hold 18 to 19 MiB.
 
-**The releases.** A session is read only where OpenCode 2.3.2 wrote it
-(`openCodeHoldingsReleases`, a set and never a range, compared whole): it was
-driven, writer and box, through the engine's own
-bridge and render, and every part these rules count, on the export as the take
-keeps it, reached the continuation's first request exactly as the log recorded
-the call, on both of its model routes. The brief told by a reading goes only
+**The releases.** A session is read where OpenCode 2.3.2 or a later release
+wrote it (`openCodeReads`), and a message or a step of a form these rules do not
+know leaves it unread. 2.3.2 was driven, writer and box, through the engine's
+own bridge and render, and every part these rules count, on the export as the
+take keeps it, reached the continuation's first request exactly as the log
+recorded the call, on both of its model routes. The brief told by a reading goes only
 to a box of the writer's release whose first request sends the session whole
 (the box's verdict, above), and no other MCP server may join to the engine's
 prefix (the run's script refuses one).

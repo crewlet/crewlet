@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/colleague"
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/meet"
@@ -31,7 +32,7 @@ import (
 // surface of its own, as the tools for the runs around it are. Each acts
 // through the engine's [MeetDesk], which decides every refusal on the meet's
 // record; the tools check their arguments, word the answer, and fence what a
-// colleague said as that colleague's words (ADR-0040).
+// member said as its seat's words (ADR-0040, [memberLabel]).
 
 // The tools' wire names, each declared once in internal/toolname.
 const (
@@ -73,11 +74,14 @@ type MeetDesk interface {
 	Wait(ctx context.Context, turn *turnctx.Turn, job string, id uuid.UUID, park bool,
 		bound time.Duration) (MeetHeard, error)
 
-	// Leave takes the caller's seat out of the meet, why being its words.
-	Leave(ctx context.Context, turn *turnctx.Turn, job string, id uuid.UUID, why string) error
+	// Leave takes the caller's seat out of the meet, why being its words, and
+	// answers the members who may not have got them.
+	Leave(ctx context.Context, turn *turnctx.Turn, job string, id uuid.UUID, why string) (unheard []string, err error)
 
 	// Close closes the meet with outcome, then waits up to bound until every
-	// joined seat has answered it or left; zero answers at once.
+	// joined seat has answered it or left; zero answers at once. Something said to
+	// the closer that its run has not been handed leaves the meet open
+	// ([MeetAnswered.Unread]).
 	Close(ctx context.Context, turn *turnctx.Turn, job string, id uuid.UUID, outcome string,
 		bound time.Duration) (MeetAnswered, error)
 
@@ -117,10 +121,14 @@ type MeetRun struct {
 }
 
 // MeetCalled is a call's answer: the meet it started, uuid.Nil where it
-// started none, and every seat's answer.
+// started none, and every seat's answer. Closed is a meet nobody else could be
+// reached for, over before the call answered. Unheard is the members in it who may
+// not have got the first message, by key.
 type MeetCalled struct {
-	Meet  uuid.UUID
-	Seats []MeetSeat
+	Meet    uuid.UUID
+	Seats   []MeetSeat
+	Closed  bool
+	Unheard []string
 }
 
 // MeetSeat is one member of a meet as the engine answers it, by its key: a
@@ -144,19 +152,21 @@ type MeetSaid struct {
 }
 
 // MeetSpoken is what a message came to: its number, the members it went to,
-// those out of the meet with why, and whether it was the last the budget
-// allows, after which the engine closed the meet. Whether a member's run takes
-// it is decided later, on that member's node: one that cannot comes back to
-// the speaker as the engine's message in the meet.
+// those called and still to join, told of it as they do, those out of the meet
+// with why, and whether it was the last the budget allows, after which the
+// engine closed the meet. Whether a member's run takes it is decided later, on
+// that member's node: one that cannot comes back to the speaker as the engine's
+// message in the meet.
 type MeetSpoken struct {
 	Seq    int
 	To     []string
+	Called []string
 	Absent []MeetAbsent
 	Closed bool
 }
 
 // MeetAbsent is a member a message did not go to, being out of the meet, and
-// why.
+// why: never one still to join ([MeetSpoken.Called]).
 type MeetAbsent struct {
 	Seat   string      `json:"seat"`
 	Reason meet.Reason `json:"reason"`
@@ -203,10 +213,22 @@ type MeetMessage struct {
 }
 
 // MeetAnswered is a close's answers, as far as they came in, and the joined
-// seats that have not answered.
+// seats that have not answered. Unread, where set, is a close that left the meet
+// OPEN, with neither.
 type MeetAnswered struct {
 	Answers []MeetAnswer
 	Owed    []string
+	Unread  *MeetUnread
+}
+
+// MeetUnread is why a close left its meet open: something was said in it to the
+// closer that its run had not been handed, so the outcome was written without it.
+// Each message does so once. Heard is what came of waiting a moment for it, and
+// After the last message the run had been handed, which a read of the meet starts
+// past.
+type MeetUnread struct {
+	Heard MeetHeard
+	After int
 }
 
 // MeetAnswer is one seat's answer to a meet's outcome.
@@ -414,11 +436,10 @@ func (t *callMeet) Description() string { return t.DescriptionAmong(nil) }
 
 // DescriptionAmong names the colleague lookup only to a run offered it.
 func (t *callMeet) DescriptionAmong(offered []string) string {
-	return fmt.Sprintf("Call a meet: talk with AI colleagues live, each in their own session, without ending "+
-		"your turn. Name up to %d by exact handle%s, or runs of your own seat by turn id%s; say what it "+
-		"is for, and send your first message. The call answers whether each joined; if one you "+
-		"need cannot, nothing starts, and the answer says what to do instead. People are not called: ask "+
-		"them on the work. Then talk with `%s`, naming a run `seat/turn id`.", meet.MaxColleagues,
+	return fmt.Sprintf("Call a meet: talk with AI colleagues live, each in their own session, without ending your "+
+		"turn. Name up to %d by exact handle%s, or runs of your own seat by turn id%s, and send your first "+
+		"message. If one you need cannot join, nothing starts, and the answer says what to do instead. People "+
+		"are not called: ask them on the work. Then talk with `%s`.", meet.MaxColleagues,
 		ifOffered(offered, LookupColleagueTool, " (from `"+LookupColleagueTool+"`)"),
 		ifOffered(offered, ListRunsTool, " (from `"+ListRunsTool+"`)"), SpeakInMeetTool)
 }
@@ -501,16 +522,22 @@ func (t *callMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 		return refused(tools.RefusalNotReady, "Nothing started, and nothing waits: "+seatsSaid(called.Seats, true)+
 			" "+MeetFallback), nil
 	}
+	if called.Closed {
+		return refused(tools.RefusalNotReady, "Nobody could be reached, so the meet is closed: "+seatsSaid(called.Seats, false)+" Now "+meetWrite), nil
+	}
 	return jsonAnswer(meetCalledAnswer{Meet: called.Meet.String(), Seats: called.Seats,
 		Next: calledNext(ctx, called)}, "")
 }
 
 // MeetFallback is what a call some needed seat could not join tells its
-// caller to do instead: the contract's third and fourth sentences
-// (internal/agent/prompts' meet section), each with a person's alternative.
+// caller to do instead: said here, when it matters, and nowhere in the
+// executor's contract (internal/agent/prompts' meet section).
 const MeetFallback = "Either meet those who can, and afterwards post the outcome where the work lives for " +
-	"whoever missed it, with what is still needed from them; or write your question where you would without " +
-	"a meet (the work item, the change, the page, or chat where it belongs to none)."
+	"whoever missed it, with what is still needed from them; or " + meetWrite
+
+// meetWrite is the way on without a meet.
+const meetWrite = "write your question where you would without a meet (the work item, the change, the page, or " +
+	"chat where it belongs to none)."
 
 // meetCalledAnswer is a started meet's answer.
 type meetCalledAnswer struct {
@@ -522,6 +549,10 @@ type meetCalledAnswer struct {
 // calledNext is what a run that started a meet does next.
 func calledNext(ctx context.Context, called MeetCalled) string {
 	next := "The meet has started: " + seatsSaid(called.Seats, false)
+	if len(called.Unheard) > 0 {
+		next += " " + strings.Join(called.Unheard, ", ") + " may not have got your message" + ifOffers(ctx,
+			SpeakInMeetTool, ": say it again to them alone, with `to`") + "."
+	}
 	next += ifOffers(ctx, SpeakInMeetTool, " Talk with `"+SpeakInMeetTool+"`, with `wait` to hear the "+
 		"answer in the same call.")
 	if slices.ContainsFunc(called.Seats, func(s MeetSeat) bool { return !inMeet(s) }) {
@@ -746,21 +777,22 @@ func (t *speakInMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 			"read the meet before you say it again"+ifOffers(ctx, ReadMeetTool, ", with `"+ReadMeetTool+"`")+
 			"."), nil
 	}
-	answer := meetAnswer{Meet: id.String(), Sent: spoken.Seq, To: spoken.To, Absent: spoken.Absent}
+	answer := meetAnswer{Meet: id.String(), Sent: spoken.Seq, To: spoken.To, Called: spoken.Called,
+		Absent: spoken.Absent}
 	switch {
 	case spoken.Closed:
 		answer.Next = "Your message was delivered, and it spent the meet's budget, so Crewlet closed the " +
 			"meet: whoever called it writes the outcome where the work lives, citing it, with what is still open."
 		return answer.render(ctx, turn, SpeakInMeetTool)
 	case !argBool(args, "wait"):
-		answer.Next = "Your message is sent. An answer reaches you as a note at your next step" +
-			ifOffers(ctx, WaitInMeetTool, ", or now with `"+WaitInMeetTool+"`") + "."
+		answer.Next = "Your message is sent." + calledSaid(spoken.Called) + " An answer reaches you as a note at " +
+			"your next step" + ifOffers(ctx, WaitInMeetTool, ", or now with `"+WaitInMeetTool+"`") + "."
 		return answer.render(ctx, turn, SpeakInMeetTool)
 	}
 	heard, err := t.desk.Wait(ctx, turn, job, id, false, waitCallBound)
 	if err != nil {
-		answer.Next = "Your message is sent; the wait after it was not: " + meetRefusal(ctx, SpeakInMeetTool,
-			err, "").Output
+		answer.Next = "Your message is sent." + calledSaid(spoken.Called) + " The wait after it did not start: " +
+			meetRefusal(ctx, SpeakInMeetTool, err, "").Output
 		return answer.render(ctx, turn, SpeakInMeetTool)
 	}
 	answer.heard(ctx, heard)
@@ -773,12 +805,14 @@ func meetIDParam() map[string]any {
 }
 
 // meetAnswer is what `speak_in_meet`, `wait_in_meet` and `close_meet`
-// answer: the message sent, whom it went to and who is out of the meet, what
-// was heard, a close's answers, the seats still owing one, and what to do next.
+// answer: the message sent, whom it went to, who is still to join and who is
+// out of the meet, what was heard, a close's answers, the seats still owing
+// one, and what to do next.
 type meetAnswer struct {
 	Meet     string        `json:"meet_id"`
 	Sent     int           `json:"sent,omitempty"`
 	To       []string      `json:"to,omitempty"`
+	Called   []string      `json:"called,omitempty"`
 	Absent   []MeetAbsent  `json:"absent,omitempty"`
 	Ended    MeetWaitEnd   `json:"wait,omitempty"`
 	Messages []MeetMessage `json:"messages,omitempty"`
@@ -811,11 +845,26 @@ func owedSaid(owed []string) string {
 	if len(owed) == 0 {
 		return ""
 	}
-	said := make([]words.Said, len(owed))
-	for i, seat := range owed {
-		said[i] = words.Said(seat)
+	return " Not answered yet: " + membersSaid(owed) + "."
+}
+
+// calledSaid names the members still to join as a message was said, and that none
+// misses it, "" for none.
+func calledSaid(called []string) string {
+	if len(called) == 0 {
+		return ""
 	}
-	return " Not answered yet: " + words.And(said) + "."
+	return " Still to join, with a run starting for each: " + membersSaid(called) + ". Each is told of your " +
+		"message as it joins."
+}
+
+// membersSaid is keys in a sentence.
+func membersSaid(keys []string) string {
+	said := make([]words.Said, len(keys))
+	for i, key := range keys {
+		said[i] = words.Said(key)
+	}
+	return words.And(said)
 }
 
 // heardNext is what a run that heard messages does next: answer, or, where one of
@@ -834,37 +883,59 @@ func heardNext(ctx context.Context, heard MeetHeard) string {
 		"settled what it was for."
 }
 
-// render answers a, each message fenced as its writer's words and each
-// answer's reason as its seat's.
+// render answers a, each message fenced as its member's words and each
+// answer's reason as its seat's. NONE IS THE READER'S OWN: a wait hears the
+// other members, and a close their answers.
 func (a meetAnswer) render(ctx context.Context, turn *turnctx.Turn, tool string) (tools.Result, error) {
 	read := newForeignRead(turn, turn.Seat.Handle())
-	fenceMessages(read, a.Messages)
-	fenceAnswers(read, a.Answers)
+	fenceMessages(read, a.Messages, "")
+	fenceAnswers(read, a.Answers, "")
 	return read.answer(ctx, tool, a, "")
 }
 
-// fenceMessages fences the text of each message under the answer's
-// `messages` as its writer's words, from a meet: a seat's as an agent's,
-// Crewlet's own as the engine's.
-func fenceMessages(read *foreignRead, messages []MeetMessage) {
+// memberLabel is what the words of the member key names ([meet.Participant.Key],
+// "" for Crewlet) are read as by the member mine names. THE WRITER IS THE
+// MEMBER'S SEAT: a run's key is no seat's handle, and nothing that reads who
+// wrote a text, the turn's memory among it, takes one. EACH MEMBER SPEAKS FOR
+// ITSELF, so mine's words alone are the reader's own: another run of its seat is
+// read as a colleague is, as a note of it is ([types.MeetMessage.Quoted]).
+func memberLabel(read *foreignRead, key, mine string) provenance.Label {
+	switch key {
+	case "":
+		return read.label(provenance.SourceMeetMessage, []provenance.Author{{Kind: iam.ActorSystem}}, false)
+	case mine:
+		return read.label(provenance.SourceMeetMessage,
+			[]provenance.Author{read.writer(types.MeetSeatOf(key), iam.ActorAgent)}, false)
+	}
+	return types.ColleagueLabel(types.MeetSeatOf(key))
+}
+
+// fenceSaid fences the string at path as what the member key names said, for the
+// member mine ([memberLabel]). Empty text is not fenced.
+func fenceSaid(read *foreignRead, path fieldPath, key, mine, text string) {
+	if text == "" {
+		return
+	}
+	label := memberLabel(read, key, mine)
+	read.adopt(label)
+	read.fenceLabelled(path, label, text)
+}
+
+// fenceMessages fences the text of each message under the answer's `messages`
+// as its member's words, for the member mine.
+func fenceMessages(read *foreignRead, messages []MeetMessage, mine string) {
 	at := fieldPath{}.key("messages")
 	for i, m := range messages {
-		writer := provenance.Author{Kind: iam.ActorSystem}
-		if m.From != "" {
-			writer = read.writer(m.From, iam.ActorAgent)
-		}
-		read.fence(at.index(i).key("text"), provenance.SourceMeetMessage, []provenance.Author{writer}, false,
-			m.Text)
+		fenceSaid(read, at.index(i).key("text"), m.From, mine, m.Text)
 	}
 }
 
 // fenceAnswers fences the reason of each answer under the answer's `answers`
-// as its seat's words.
-func fenceAnswers(read *foreignRead, answers []MeetAnswer) {
+// as its seat's words, for the member mine.
+func fenceAnswers(read *foreignRead, answers []MeetAnswer, mine string) {
 	at := fieldPath{}.key("answers")
 	for i, a := range answers {
-		read.fence(at.index(i).key("reason"), provenance.SourceMeetMessage,
-			[]provenance.Author{read.writer(a.Seat, iam.ActorAgent)}, false, a.Reason)
+		fenceSaid(read, at.index(i).key("reason"), a.Seat, mine, a.Reason)
 	}
 }
 
@@ -962,11 +1033,16 @@ func (t *leaveMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	if refusal != nil {
 		return *refusal, nil
 	}
-	if err := t.desk.Leave(ctx, turn, job, id, why); err != nil {
+	unheard, err := t.desk.Leave(ctx, turn, job, id, why)
+	if err != nil {
 		return meetRefusal(ctx, LeaveMeetTool, err, "You may still be in it: call it again."), nil
 	}
-	return tools.Result{Output: "You left meet " + id.String() + ": the others are told, and no later message " +
-		"reaches you."}, nil
+	said := "You left meet " + id.String() + ": the others are told, and no later message reaches you."
+	if len(unheard) > 0 {
+		said += " " + strings.Join(unheard, ", ") + " may not have got your reason: where they need it, write it " +
+			"where the work lives."
+	}
+	return tools.Result{Output: said}, nil
 }
 
 // ---- close_meet -------------------------------------------------------- //
@@ -1024,10 +1100,33 @@ func (t *closeMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	if err != nil {
 		return meetRefusal(ctx, CloseMeetTool, err, "The meet may still be open: call it again."), nil
 	}
+	if answered.Unread != nil {
+		return stillOpen(ctx, id, *answered.Unread).render(ctx, turn, CloseMeetTool)
+	}
 	return meetAnswer{Meet: id.String(), Answers: answered.Answers, Owed: answered.Owed,
 		Next: "The meet is closed. Post its outcome once where the work lives, citing meet " + id.String() +
 			", and naming who confirmed, who objected and why, and who did not answer." +
 			owedSaid(answered.Owed) + unreadObjections(ctx, answered.Answers)}.render(ctx, turn, CloseMeetTool)
+}
+
+// stillOpen answers a close of meet id that left it open: what was said to the
+// closer and had not reached it, or where that is read, and that the close is made
+// again. A meet somebody else closed meanwhile is answered as closed.
+func stillOpen(ctx context.Context, id uuid.UUID, unread MeetUnread) meetAnswer {
+	answer := meetAnswer{Meet: id.String(), Messages: unread.Heard.Messages}
+	where := "It is in `messages`."
+	switch {
+	case slices.ContainsFunc(answer.Messages, func(m MeetMessage) bool { return m.Closing }):
+		answer.Next = heardNext(ctx, unread.Heard)
+		return answer
+	case len(answer.Messages) == 0:
+		where = "It reaches you as a note at your next step" + ifOffers(ctx, ReadMeetTool,
+			fmt.Sprintf(", or read it now with `%s` and `after` %d", ReadMeetTool, unread.After)) + "."
+	}
+	answer.Next = "THE MEET IS STILL OPEN: something was said to you in it that had not reached you as you " +
+		"closed it. " + where + " Weigh it, then answer it or close the meet again, with your outcome as it " +
+		"was or changed."
+	return answer
 }
 
 // unreadObjections names the seats whose objection came without the reason it
@@ -1164,16 +1263,26 @@ func (t *readMeet) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map
 	if err != nil {
 		return meetRefusal(ctx, ReadMeetTool, err, ""), nil
 	}
-	read := newForeignRead(turn, turn.Seat.Handle())
+	read, mine := newForeignRead(turn, turn.Seat.Handle()), got.memberOf(turn)
 	// The summary is a name, the caller's: the envelope says whose.
 	if got.Summary != "" {
-		read.attribute([]provenance.Author{read.writer(got.CalledBy, iam.ActorAgent)}, false)
+		read.adopt(memberLabel(read, got.CalledBy, mine))
 	}
 	if got.ClosedBy != "" {
-		read.fence(fieldPath{}.key("meet_outcome"), provenance.SourceMeetMessage,
-			[]provenance.Author{read.writer(got.ClosedBy, iam.ActorAgent)}, false, got.MeetOutcome)
+		fenceSaid(read, fieldPath{}.key("meet_outcome"), got.ClosedBy, mine, got.MeetOutcome)
 	}
-	fenceMessages(read, got.Messages)
-	fenceAnswers(read, got.Answers)
+	fenceMessages(read, got.Messages, mine)
+	fenceAnswers(read, got.Answers, mine)
 	return read.answer(ctx, ReadMeetTool, got, "")
+}
+
+// memberOf is the key of the member turn's run reads m as: the run's own where
+// it is in the meet as one of the caller's runs, else its seat's, whose place a
+// later run of the seat reads its own words in.
+func (m MeetRead) memberOf(turn *turnctx.Turn) string {
+	run := meet.Participant{Seat: turn.Seat.Handle(), Run: turn.RunID}.Key()
+	if slices.ContainsFunc(m.Participants, func(p MeetSeat) bool { return p.Seat == run }) {
+		return run
+	}
+	return turn.Seat.Handle()
 }

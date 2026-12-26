@@ -48,17 +48,20 @@ func (m *MemoryLedger) Record(ctx context.Context, run Run) error {
 	return err
 }
 
-// MinuteClaimed reports whether any identity of the minute is claimed, for
-// any runner or for none.
-func (m *MemoryLedger) MinuteClaimed(_ context.Context, minute FireMinute) (bool, error) {
+// Finish does nothing: the claim is the record.
+func (m *MemoryLedger) Finish(context.Context, Run) error { return nil }
+
+// MinuteClaims answers who holds the minute, one of no runner for a skip.
+func (m *MemoryLedger) MinuteClaims(_ context.Context, minute FireMinute) ([]Run, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	var held []Run
 	for key := range m.claim {
 		if key.FireMinute == minute {
-			return true, nil
+			held = append(held, Run{FireKey: key})
 		}
 	}
-	return false, nil
+	return held, nil
 }
 
 // Purge drops rows fired strictly before the cutoff, and their claim keys

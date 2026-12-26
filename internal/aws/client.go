@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
+	ststypes "github.com/aws/aws-sdk-go-v2/service/sts/types"
 
 	"github.com/crewlet/crewlet/internal/httpx"
 )
@@ -108,9 +109,35 @@ func (c *Client) SeatSession(ctx context.Context, slug, seatRoleARN string, seco
 	if err != nil {
 		return awssdk.Credentials{}, "", fmt.Errorf("aws: assume %s: %w", slug, err)
 	}
-	return awssdk.Credentials{
+	if out.Credentials == nil {
+		out.Credentials = &ststypes.Credentials{} // the SDK's reading of an empty answer
+	}
+	creds := awssdk.Credentials{
 		AccessKeyID: awssdk.ToString(out.Credentials.AccessKeyId), SecretAccessKey: awssdk.ToString(out.Credentials.SecretAccessKey),
 		SessionToken: awssdk.ToString(out.Credentials.SessionToken), CanExpire: true,
 		Expires: awssdk.ToTime(out.Credentials.Expiration), Source: "crewlet-broker",
-	}, awssdk.ToString(out.SourceIdentity), nil
+	}
+	if err = wholeSession(creds); err != nil {
+		return awssdk.Credentials{}, "", fmt.Errorf("aws: assume %s: %w", slug, err)
+	}
+	return creds, awssdk.ToString(out.SourceIdentity), nil
+}
+
+// wholeSession is [ErrUnread] for a session that lacks one of its four parts, which AWS
+// always sends: held, it would be handed out for as long as it seems good.
+func wholeSession(c awssdk.Credentials) error {
+	var missing string
+	switch {
+	case c.AccessKeyID == "":
+		missing = "access key ID"
+	case c.SecretAccessKey == "":
+		missing = "secret access key"
+	case c.SessionToken == "":
+		missing = "session token"
+	case c.Expires.IsZero():
+		missing = "expiration"
+	default:
+		return nil
+	}
+	return fmt.Errorf("answered a session without its %s: %w", missing, ErrUnread)
 }

@@ -26,14 +26,14 @@ func MemoryOfRun(m RunMemory) string {
 	var text string
 	switch {
 	case m.Project != "":
-		text = "\nThis run's project is `" + m.Project + "`: the name for a note about this project alone."
+		text = "\nThis run's project is `" + m.Project + "`: label a note about it alone with that name."
 	case !m.Unnamed:
-		text = "\nThis run belongs to no project. Leave `project:` out of its notes, unless a note is about one."
+		text = "\nThis run belongs to no project: leave `project:` out of a note unless it is about one."
 	}
 	if m.Unsorted != "" {
-		text += "\nA `MEMORY.md` of yours could not be sorted for this run, because of this line: " + quotedLine(m.Unsorted) +
-			"\nIt is sorted while it holds nothing but one line per note, all at one depth, each naming a file by at " +
-			"most 64 letters, digits and `._-/:~+`."
+		text += "\nA `MEMORY.md` of yours was not sorted for this run, because of this line: " + quotedLine(m.Unsorted) +
+			"\nIt is sorted while it holds only one line per note, all at one depth, each naming a file by at most " +
+			"64 letters, digits and `._-/:~+`."
 	}
 	if text == "" {
 		return ""

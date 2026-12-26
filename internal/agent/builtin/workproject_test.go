@@ -144,10 +144,9 @@ func TestWriteProjectTellsAbsentFromEmpty(t *testing.T) {
 		t.Fatal("an empty default assignee was read as absent, so a project " +
 			"cannot be put back into triage")
 	}
-	// THE ARCHIVE FACET IS A PERSON'S, which is what the human-only bar
-	// on [authz.ActionProjectArchive] says — see
+	// THE ARCHIVE FACET IS A PERSON'S, offered on their tools alone — see
 	// [TestAnAgentNeverArchivesAProject].
-	callWorkAs(personHolding(iam.AllGrants...), t, reg,
+	callWorkAs(personHolding(iam.AllGrants...), t, peoplesProjects(t, trk),
 		worklet.WriteProjectTool, map[string]any{
 			"project": "ENG", "archived": true,
 		})
@@ -157,9 +156,12 @@ func TestWriteProjectTellsAbsentFromEmpty(t *testing.T) {
 	}
 }
 
-// AN AGENT NEVER ARCHIVES A PROJECT, and the bar is the TABLE's ([authz]'s
-// human-only bar on the archive verb alone), never a kind the tool reports: a
-// seat that leads the project is refused it while keeping every other facet.
+// AN AGENT NEVER ARCHIVES A PROJECT: a seat's tool offers no `archived` and
+// refuses one, and on people's own tool the bar is the TABLE's ([authz]'s
+// human-only bar on the archive verb alone), never a kind the tool reports. A
+// seat that leads the project keeps every other facet.
+//
+// Mutation: offer a seat `archived`, or drop the table's bar, and this goes red.
 func TestAnAgentNeverArchivesAProject(t *testing.T) {
 	t.Parallel()
 	trk := newFakeTracker()
@@ -169,6 +171,14 @@ func TestAnAgentNeverArchivesAProject(t *testing.T) {
 	})
 	if !got.Failed {
 		t.Fatal("a seat that leads ENG archived it")
+	}
+	if !strings.Contains(got.Output, `takes no argument "archived"`) {
+		t.Errorf("the seat was refused %q, want an argument its tool does not offer", got.Output)
+	}
+	if got := callWork(t, peoplesProjects(t, trk), worklet.WriteProjectTool, map[string]any{
+		"project": "ENG", "archived": true,
+	}); !got.Failed {
+		t.Fatal("an agent archived ENG with a person's tool")
 	}
 	if len(trk.projectEdits) != 0 {
 		t.Fatal("the refused archive still reached the writer")
@@ -184,21 +194,7 @@ func TestAnAgentNeverArchivesAProject(t *testing.T) {
 
 	// AND A PERSON'S OWN CREDENTIAL DOES ARCHIVE, through the same table.
 	operator := newFakeTracker()
-	opReg := tools.NewRegistry()
-	if _, err := builtin.Register(opReg, builtin.Deps{
-		Work: builtin.WorkDeps{
-			Reader: operator, Writer: operator.as,
-			ProjectWriter:  func(builtin.Actor) builtin.ProjectWriter { return operator },
-			DefaultProject: func(string) string { return "ENG" },
-			Actor: func(context.Context, *turnctx.Turn) (builtin.Actor, error) {
-				return builtin.Actor{Handle: "ops", Kind: worklet.AuthorOperator}, nil
-			},
-		},
-		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
-	}); err != nil {
-		t.Fatalf("register: %v", err)
-	}
-	entry, _ := opReg.Lookup(worklet.WriteProjectTool)
+	entry, _ := peoplesProjects(t, operator).Lookup(worklet.WriteProjectTool)
 	if got, err := entry.Tool.Call(personHolding(iam.AllGrants...),
 		map[string]any{"project": "ENG", "archived": true}); err != nil {
 
@@ -210,6 +206,19 @@ func TestAnAgentNeverArchivesAProject(t *testing.T) {
 		t.Error("the archive answer did not reach the writer, so nothing can " +
 			"ever archive a project")
 	}
+}
+
+// peoplesProjects is write_project as people's own surface serves it, over trk.
+func peoplesProjects(t *testing.T, trk *fakeTracker) *tools.Registry {
+	t.Helper()
+	return peoplesRegistry(t, builtin.WorkDeps{
+		Fleet: fleettime.New(nil, nil), Reader: trk, Writer: trk.as,
+		ProjectWriter:  func(builtin.Actor) builtin.ProjectWriter { return trk },
+		DefaultProject: func(string) string { return "ENG" },
+		Actor: func(context.Context, *turnctx.Turn) (builtin.Actor, error) {
+			return builtin.Actor{Handle: "ops", Kind: worklet.AuthorOperator}, nil
+		},
+	})
 }
 
 // A NEAR-DUPLICATE CAVEAT REACHES BOTH READERS: it is advisory, so useful only

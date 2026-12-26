@@ -41,6 +41,7 @@ import (
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seataccess"
+	"github.com/crewlet/crewlet/internal/shellword"
 	"github.com/crewlet/crewlet/internal/signedask/signedasktest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/toolname/toolnametest"
@@ -260,7 +261,7 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 	provider.(*sandbox.FakeProvider).Made = func(made *sandbox.FakeSandbox) {
 		made.ExecFunc = func(_ context.Context, cmd string, _ sandbox.ExecOptions) (sandbox.ExecResult, error) {
 			if cmd == boxhelper.EnsureCommand(made.Home()) {
-				return sandbox.ExecResult{Stdout: ensureReady(browser.ExpectedChromiumVersion, "expected")}, nil
+				return sandbox.ExecResult{Stdout: shellword.LoginAnswer(ensureReady(browser.ExpectedChromiumVersion, "expected"))}, nil
 			}
 			return sandbox.ExecResult{}, nil
 		}
@@ -517,8 +518,8 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 			instead := map[string]string{
 				sweptAccess:  "ask one for more in a message.",
 				sweptGrant:   "ask an administrator for that one permission in a message; never ask",
-				sweptAsk:     "send whoever owes the answer a message.",
-				sweptBrowser: "ask them with a message, saying what to do",
+				sweptAsk:     "ask whoever owes it with a message,",
+				sweptBrowser: "To have one act in it, ask them with a message, then wait",
 				builtin.AskAndWaitTool + "'s refusal": "give the option another id, or ask an administrator " +
 					"for access in a message",
 				"google_analytics_read's refusal": ", in words: they set it under Settings",
@@ -564,8 +565,8 @@ func boxText(res *mcp.CallToolResult) string {
 // holds the tool and its seat's chain may hold a member whose box asks. A
 // browser seat's run on a box that asks is listed it, reads what to do with it
 // in its standing instructions and ask_and_wait's description, and is told in
-// its browser paragraph and its question's answer that work still running holds
-// the run open; on one that never asks, nothing it is handed says either.
+// its question's answer that work still running holds the run open; on one that
+// never asks, nothing it is handed says either.
 //
 // Mutations, each red: render the bridge's descriptions among the surface's
 // active names, or put the surface's offer on a call in place of what the
@@ -584,8 +585,7 @@ func TestARunIsToldOfFinishRunOnlyWhereItsBridgeListsIt(t *testing.T) {
 			said := map[string]string{
 				"the run's standing instructions": run.job.System, "the run's brief": run.job.Brief,
 				"the run's fresh brief": run.job.FreshBrief, "the run's brief on a refused resume": run.job.RefusedBrief,
-				sweptBrowser: lineWith(run.job.System, "can take control of your browser"),
-				sweptWork:    section(run.job.System, "## Work still running when you finish"),
+				sweptWork: section(run.job.System, "## Work still running when you finish"),
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
@@ -619,8 +619,7 @@ func TestARunIsToldOfFinishRunOnlyWhereItsBridgeListsIt(t *testing.T) {
 			for where, words := range map[string]string{
 				sweptWork: "`" + builtin.FinishRunTool + "`",
 				builtin.AskAndWaitTool + "'s description": "`" + builtin.FinishRunTool + "`",
-				sweptBrowser:                         "unless work still running holds it open",
-				builtin.AskAndWaitTool + "'s answer": "at once while work still running holds it open",
+				builtin.AskAndWaitTool + "'s answer":      "at once while work still running holds it open",
 			} {
 				if strings.Contains(said[where], words) != box.asks {
 					t.Errorf("a run on %s is told %q in %s: %v, want %v:\n%s", name, words, where, !box.asks,

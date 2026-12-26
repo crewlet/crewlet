@@ -109,11 +109,12 @@ func (r *answerResumer) Resume(ctx context.Context, req sandbox.ResumeRequest) e
 		return fmt.Errorf("%w: the runner is still being built on this node", sandbox.ErrResumeUnavailable)
 	}
 	// The resumed executor launches the next job, and it asks again.
-	if _, err := r.store.BeginLaunch(ctx, req.Run, sandbox.Fence{}); err != nil {
+	opened, err := r.store.BeginLaunch(ctx, req.Run, sandbox.Fence{})
+	if err != nil {
 		return err
 	}
 	if _, err := r.store.MarkSuspended(ctx, req.Run.TurnID,
-		sandbox.Suspension{State: json.RawMessage(`{"messages":[]}`)}); err != nil {
+		sandbox.Suspension{Launch: opened.LaunchID, State: json.RawMessage(`{"messages":[]}`)}); err != nil {
 		return err
 	}
 	if err := sandboxtest.RecordAsk(ctx, r.store, req.Run.TurnID,
@@ -142,8 +143,8 @@ func (h inboxHold) Release(ctx context.Context, handle string, at queue.Attachme
 		string(inbox.HoldSandbox))
 }
 
-func (h inboxHold) Readmit(ctx context.Context, handle, key, _ string) (int, error) {
-	return h.q.Readmit(ctx, fixtureInbox(handle), fixtureInboxGroup(handle), key)
+func (h inboxHold) Readmit(ctx context.Context, handle, key, _ string, except ...uuid.UUID) (int, error) {
+	return h.q.Readmit(ctx, fixtureInbox(handle), fixtureInboxGroup(handle), key, except...)
 }
 
 // fixtureAttachment is the attachment of handle's inbox on q that a seat taken
@@ -453,7 +454,8 @@ func runAnswerOrder(t *testing.T, q queue.EventQueue) {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
 	if _, err := store.MarkSuspended(ctx, "t1",
-		sandbox.Suspension{State: json.RawMessage(`{"messages":[]}`)}); err != nil {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, "t1"),
+			State: json.RawMessage(`{"messages":[]}`)}); err != nil {
 		t.Fatalf("MarkSuspended: %v", err)
 	}
 	sandboxtest.Ask(t, store, "t1", sandboxtest.Question("which branch?", sandbox.AskToRequester))
@@ -486,7 +488,6 @@ func runAnswerOrder(t *testing.T, q queue.EventQueue) {
 			}
 			return nil
 		},
-		NoteDeferred: func(string) {},
 	}
 	inboxOf := fixtureInbox("swe")
 	mail := watchAcks(q, inboxOf)

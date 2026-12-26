@@ -178,6 +178,57 @@ func TestALaunchItsLeadAlreadyLostAsksForNoCredentials(t *testing.T) {
 	}
 }
 
+// A HOME ITS LEAD COULD NOT READ IS THERE AT THE TAKE: the launch has no words for it,
+// so it ends, for a later one to take the home; one that must start goes on in a new box,
+// told that the last could not be reached. Either way the home waits, taken by none.
+//
+// Mutations, each red: end a launch that must start; start one that may wait; or take
+// the home without its lead.
+func TestAHomeItsLeadCouldNotReadWaitsWhereTheTakeFindsIt(t *testing.T) {
+	t.Parallel()
+	silent := errors.New("the cluster did not answer")
+	for name, mustStart := range map[string]bool{"it may wait": false, "it must start": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				own := newKeptStore()
+				rig, logbook, _, _, meter, m := keepingNodeOf(t, 32<<30, func(p *keepingProvider) Provider {
+					return &selfRecordingProvider{keepingProvider: p, own: own}
+				})
+				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+				if !rig.coordinator.keepBox(t.Context(), settled(rig, "t2")) {
+					t.Fatal("the box was not kept")
+				}
+				finish(t, rig, "t2")
+				rig.coordinator.syncSeat(t.Context(), "swe")
+
+				read := frozenReadOf(logbook, logbook.endedTurn(t, "t2", "s-t2", "t2's"))
+				req := continuingBase("t3", read)
+				req.Session = runnerWroteFor(t, read, false, true, nil)
+				req.Session.HomeUnread = &HomeUnread{Err: silent}
+				req.MustStart = mustStart
+				before := len(rig.runner.Started())
+				_, err := rig.coordinator.Launch(t.Context(), m, req)
+				started := rig.runner.Started()[before:]
+				switch {
+				case !mustStart && (!errors.Is(err, silent) || len(started) != 0):
+					t.Errorf("the launch = %v with %d jobs, want it ended by what its lead could not read", err, len(started))
+				case mustStart && (err != nil || len(started) != 1):
+					t.Fatalf("the launch = %v with %d jobs, want one in a new box", err, len(started))
+				case mustStart && started[0].Brief != leadWords["Unreachable"]:
+					t.Errorf("the run was handed %q, want the lead of a box not reached", started[0].Brief)
+				case mustStart && !slices.Contains(meter.said(), "fresh/unanswered"):
+					t.Errorf("its box was counted %v, want fresh/unanswered", meter.said())
+				}
+				kept, err := own.List(t.Context())
+				if r, found := recordFor(kept, "t2"); err != nil || !found || !r.WaitsFor("t4") || r.TakenBy != "" {
+					t.Errorf("the home's record is %+v (%v, %v), want it waiting for the next turn", r, found, err)
+				}
+			})
+		})
+	}
+}
+
 // homeOnlyCell is a cell recording its kept boxes itself whose take keeps the
 // home alone, as a kept kubernetes home's new pod does ([homeKeeper]).
 type homeOnlyCell struct {
@@ -185,6 +236,10 @@ type homeOnlyCell struct {
 }
 
 func (*homeOnlyCell) KeepsHomeOnly() {}
+
+func (c *homeOnlyCell) ScrubHome(ctx context.Context, _ Sandbox, secrets []string) ([]string, error) {
+	return c.ScrubTaken(ctx, KeptBox{}, secrets)
+}
 
 // A KEPT HOME TAKEN INTO A NEW BOX IS TOLD WHAT WENT WITH THE OLD ONE: the next
 // turn of a cell keeping only the home continues in it, handed the lead of a

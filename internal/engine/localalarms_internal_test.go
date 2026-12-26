@@ -87,10 +87,12 @@ func TestASeatOnlyNodesObjectiveBurnIsRaisedOnItsOwnTable(t *testing.T) {
 }
 
 // A SEAT-ONLY NODE WITH NOTHING AMISS SAYS SO: its table is evaluated and holds
-// nothing, which a reader reads as a quiet node, never as one not saying.
+// nothing, which a reader reads as a quiet node, never as one not saying. Of the
+// company's models and tool servers, which only the data nodes judge, it says
+// nothing at all.
 //
 // Mutation: publish the tracker only once something fires, and the node reads
-// as not saying.
+// as not saying; or answer for what it never judges, and none reads as down.
 func TestASeatOnlyNodeWithNothingAmissSaysSoAndRaisesNothing(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -104,6 +106,9 @@ func TestASeatOnlyNodeWithNothingAmissSaysSoAndRaisesNothing(t *testing.T) {
 		if got := presenceSaid(t, e); !got.AlarmsEvaluated || len(got.Alarms) != 0 {
 			t.Errorf("the presence beat carries %v (evaluated %v), want an empty list said", got.Alarms,
 				got.AlarmsEvaluated)
+		}
+		if runs := e.AlarmRuns(); runs != nil {
+			t.Errorf("it says of the company's models and tool servers %+v, and judges none", runs)
 		}
 	})
 }

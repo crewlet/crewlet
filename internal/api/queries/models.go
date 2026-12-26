@@ -126,7 +126,7 @@ const ModelUsageDays = 7
 // llmAlarmKinds are the model alarms (statelog's per-entry kinds about one
 // model entry), the ones `llm_entries` carries: read off the table, so a kind
 // it adds is carried, and held to the page's union.
-var llmAlarmKinds = statelog.PerModelKinds()
+var llmAlarmKinds = statelog.KindsAbout(statelog.AboutModel)
 
 // ReadingAdmin and ReadingMember are which reading of a two-reading answer an
 // answer is, named on the answer as `reading`: `llm_entries` ([Sources.llmEntries])

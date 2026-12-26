@@ -340,6 +340,10 @@ type Eviction struct {
 	// Readmitted makes this an inverse commit, not a delete, so a node
 	// evicted, readmitted and evicted again reads correctly.
 	Readmitted bool `json:"readmitted,omitempty"`
+
+	// Stands is where the evicted node stood as this was written ([statelog.Standings.Gone]).
+	// An older build applies the record without it.
+	Stands *statelog.PeerStands `json:"stands,omitempty"`
 }
 
 // Generation is a reanchor's record: this log was recreated, and every
@@ -357,6 +361,9 @@ type Generation struct {
 
 	// Gates is what it says of the node gates on its log ([statelog.Decided]).
 	Gates statelog.DecidedGates `json:"gates,omitzero"`
+
+	// Rows is every reanchor those rows stand after, this one first ([statelog.Decided]).
+	Rows []statelog.ReanchoredRows `json:"rows,omitempty"`
 }
 
 // DecodeMutation reads the typed payload for one record.

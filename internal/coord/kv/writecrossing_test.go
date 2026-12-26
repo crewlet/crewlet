@@ -46,7 +46,8 @@ const slowLinkRate = 96 << 10
 // five seconds.
 func TestAListingAcrossALeafsLinkIsWaitedForAsLongAsItsBytesTakeToCross(t *testing.T) {
 	t.Parallel()
-	link := linktest.Slow(t, fmt.Sprintf("127.0.0.1:%d", leafMember(t)), slowLinkRate)
+	link := linktest.Slow(t, "", slowLinkRate)
+	link.To(fmt.Sprintf("127.0.0.1:%d", leafMemberAt(t, link.Addr())))
 	fleet := openFleetVia(t, leafClientAt(t, link.Addr(), "leaf"), AcrossLink,
 		fmt.Sprintf("x%d", bucketSeq.Add(1)))
 	listing := listingNearTheBound(t)
@@ -756,7 +757,7 @@ func openedHoldings(t *testing.T, nc *nats.Conn) []holding {
 	}
 	for _, want := range []holding{runsHolding, configHolding, positionsHolding, uploadsHolding,
 		chatReadsHolding, harnessPendingHolding, secretsHolding, atlasSourcesHolding, atlasSmallHolding, integrationsHolding,
-		nodeStatusHolding, counterHolding, claimHolding, ledgerHolding, applyStatusHolding, chatterHolding,
+		nodeStatusHolding, counterHolding, claimHolding, firesHolding, ledgerHolding, applyStatusHolding, chatterHolding,
 		objectsHolding, leaseHolding, epochsHolding} {
 		if !slices.ContainsFunc(found, want.same) {
 			t.Fatalf("premise: no opened bucket holds %+v, so the walk read the handles wrong", want)

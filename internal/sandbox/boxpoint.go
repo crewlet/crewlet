@@ -23,12 +23,13 @@ const (
 	// PointUnread is a read that failed, ran past its wait, or answered
 	// something this build cannot read.
 	PointUnread PointMark = "unread"
-	// PointRelease is a box whose harness is a release outside the set whose
-	// rules were read and measured (internal/sandbox/executor's
-	// openCodeCountRead, qwenRelease).
+	// PointRelease is a box whose harness is a release outside those whose
+	// rules this build reads: a set measured (internal/sandbox/executor's
+	// qwenRelease), or a floor and all past it (codexReads, openCodeReads).
 	PointRelease PointMark = "release"
-	// PointPair is a box whose release is not the one that wrote the session:
-	// no pair of differing releases has been measured, so none is judged.
+	// PointPair is a box whose release is not the one that wrote the session,
+	// where no pair of differing ones was measured, or, for Codex and
+	// OpenCode, is older.
 	PointPair PointMark = "pair"
 	// PointPlugin is a plugin other than the engine's own, named by a box
 	// document or found in a plugin folder: a plugin runs in the server and
@@ -157,7 +158,7 @@ type PointAsk struct {
 	// Release is the box's release where the launch already read it
 	// ([CarryCheck.Version]), "" where it did not: the read asks.
 	Release string
-	// Writer is the release that wrote the session: a box of any other is
+	// Writer is the release that wrote the session: a box of another may be
 	// no point ([PointPair]).
 	Writer string
 	// Anchor is what the session's count was made under

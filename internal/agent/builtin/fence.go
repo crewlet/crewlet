@@ -159,9 +159,9 @@ func (r *foreignRead) fenceRepository(path fieldPath, src provenance.Source, tex
 	r.fenceLabelled(path, provenance.Repository(src), text)
 }
 
-// fenceServer registers the string at path in the answer as what a command
-// printed on one of the company's servers, by [provenance.ServerOutput]:
-// naming nobody, at the least trust. Empty text is not fenced.
+// fenceServer registers the string at path in the answer as what was printed
+// on one of the company's servers, by [provenance.ServerOutput]: naming nobody,
+// at the least trust. Empty text is not fenced.
 func (r *foreignRead) fenceServer(path fieldPath, text string) {
 	r.fenceLabelled(path, provenance.ServerOutput(), text)
 }
@@ -248,6 +248,11 @@ func (r *foreignRead) page(ctx context.Context, tool string, v any, narrowWith s
 	if err != nil {
 		return labelFault(ctx, tool, err), nil
 	}
+	return r.sent(rendered, narrowWith)
+}
+
+// sent is rendered, a page r labelled ([foreignRead.fit]), as the tool's answer.
+func (r *foreignRead) sent(rendered json.RawMessage, narrowWith string) (tools.Result, error) {
 	res, err := compactAnswer(rendered, narrowWith)
 	if err == nil && !res.Failed {
 		res.Read = r.read()

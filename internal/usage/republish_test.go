@@ -1,6 +1,7 @@
 package usage_test
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"log/slog"
@@ -34,20 +35,41 @@ type fleetLog struct {
 	held       map[string]bool
 	sent       []string
 	unresolved int
+	// writer is the node that publishes, node-a where it is empty.
+	writer string
 	// onSend runs once, as the next record is sent.
 	onSend func()
 
-	// at is the subject the log holds at each sequence, and first where it starts.
-	at    map[uint64]string
+	// at is the record the log holds at each sequence, and first where it starts.
+	at    map[uint64]heldRecord
 	first uint64
+}
+
+// heldRecord is one record as the log holds it.
+type heldRecord struct {
+	subject string
+	body    []byte
 }
 
 func (l *fleetLog) At(_ context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	subject, held := l.at[seq]
-	return subject, nil, time.Time{}, held, nil
+	rec, held := l.at[seq]
+	return rec.subject, rec.body, time.Time{}, held, nil
 }
+
+func (l *fleetLog) LastSeq(_ context.Context, subject string) (last uint64, found bool, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for seq, rec := range l.at {
+		if rec.subject == subject {
+			last, found = max(last, seq), true
+		}
+	}
+	return last, found, nil
+}
+
+func (*fleetLog) Open(framed []byte) ([]byte, error) { return framed, nil }
 
 func (l *fleetLog) Bounds(context.Context) (uint64, uint64, error) {
 	l.mu.Lock()
@@ -72,7 +94,11 @@ func (l *fleetLog) restore(through uint64) {
 func (l *fleetLog) Publish(ctx context.Context, req statelog.Request) (statelog.Result, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	decision, err := req.Decide(nil, statelog.Stamp{Writer: "node-a", Gen: 1})
+	var decision statelog.Decision
+	err := l.own.Replicated().Read(ctx, func(tx *sql.Tx) (err error) {
+		decision, err = req.Decide(tx, statelog.Stamp{Writer: cmp.Or(l.writer, "node-a"), Gen: 1})
+		return err
+	})
 	if err != nil {
 		return statelog.Result{}, err
 	}
@@ -96,9 +122,10 @@ func (l *fleetLog) Publish(ctx context.Context, req statelog.Request) (statelog.
 	l.held[req.OpID] = true
 	l.seq++
 	if l.at == nil {
-		l.at = map[uint64]string{}
+		l.at = map[uint64]heldRecord{}
 	}
-	l.at[l.seq] = topics.LogSubject(topics.UsageLogPrefix, env.Subject.Kind, env.Subject.ID)
+	l.at[l.seq] = heldRecord{body: decision.Payload,
+		subject: topics.LogSubject(topics.UsageLogPrefix, env.Subject.Kind, env.Subject.ID)}
 	rec := statelog.Record{Envelope: env, Payload: decision.Payload,
 		Position: statelog.Position{Stream: usage.Domain{}.Stream().Name, Generation: 1, Seq: l.seq}}
 	if err := applyRecord(ctx, l.own, rec); err != nil {
@@ -187,6 +214,7 @@ func buildFleetPublisher(t *testing.T, own *store.DB, l *fleetLog, records usage
 	c *clock, seen *seenGenerations, lines *refusalLines) *usage.Publisher {
 
 	t.Helper()
+	started(t, own, "node-a", c.now())
 	p, err := usage.NewPublisher(usage.PublisherDeps{
 		Fleet: fleettime.New(c.now, nil),
 		Store: own, Log: l, Records: records, Estate: own.Replicated(), NodeID: "node-a",

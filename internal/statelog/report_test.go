@@ -581,6 +581,62 @@ func TestALiveNodeWithNoPositionIsCountedAndRendered(t *testing.T) {
 	}
 }
 
+// A NODE THAT IS ONLY AWAY SAYS SO ON ITS ROW, whatever a lease its killed process left says
+// beside it: read as one that is gone, somebody would evict it. Its row says what it does and not
+// what its engine ended on, words of somebody else's; and one that no log counts and no row names
+// gets none for being away.
+//
+// Mutation: leave the entry off the row, or give a row to every node that is away.
+func TestANodeThatIsOnlyAwaySaysSoOnItsRow(t *testing.T) {
+	t.Parallel()
+	failed := reportAt.Add(-time.Hour)
+	rep := statelog.NewReport(statelog.ReportInputs{
+		NodeID: "node-1", At: reportAt, RegisterReadable: true,
+		Domains: []statelog.DomainInputs{healthyDomain("tracker", true)},
+		Register: []coord.NodePositions{
+			{NodeID: "node-1", At: reportAt}, {NodeID: "node-2", At: reportAt}, {NodeID: "node-3", At: reportAt}},
+		Live: []statelog.Presence{{NodeID: "node-1"}, {NodeID: "node-3"}},
+		Away: map[string]coord.NodeAway{
+			"node-2": {Node: "node-2", Reason: coord.AwayDrain, State: coord.AwayDrained},
+			"node-3": {Node: "node-3", Reason: coord.AwayStart, State: coord.AwayFailed,
+				Failed: &coord.NodeFailure{Error: "no such key", Tries: 3, Since: failed}},
+			"seats-only": {Node: "seats-only", Reason: coord.AwayDrain, State: coord.AwayDrained},
+		},
+	})
+	if len(rep.Nodes) != 3 {
+		t.Fatalf("the node block holds %+v, want node-1, node-2 and node-3", rep.Nodes)
+	}
+	for i, want := range []string{
+		`{"node_id":"node-1","counted":false,"live":true,"at":"2031-04-02T03:14:00Z"}`,
+		`{"node_id":"node-2","counted":false,"live":false,"away":{"reason":"drain","state":"drained"},"at":"2031-04-02T03:14:00Z"}`,
+		`{"node_id":"node-3","counted":false,"live":true,"away":{"reason":"start","state":"failed",` +
+			`"failed":{"tries":3,"since":"2031-04-02T02:14:00Z"}},"at":"2031-04-02T03:14:00Z"}`,
+	} {
+		rep.Nodes[i].Counted = false // Which log counts it is another case's.
+		if got, err := json.Marshal(rep.Nodes[i]); err != nil || string(got) != want {
+			t.Errorf("its row is %s (%v), want %s", got, err, want)
+		}
+	}
+}
+
+// NODES NOBODY COULD LOOK FOR AREN'T SAID TO BE GONE: every row then says neither live nor away,
+// as one of a node that is gone does, and only the report can say which it is.
+//
+// Mutation: drop the flag on its way.
+func TestAReportSaysWhetherItsNodeCouldTellWhichNodesAreThere(t *testing.T) {
+	t.Parallel()
+	for _, read := range []bool{true, false} {
+		body, err := json.Marshal(statelog.NewReport(statelog.ReportInputs{NodeID: "node-1", At: reportAt,
+			RegisterReadable: true, PresenceReadable: read}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := fmt.Sprintf(`"presence_readable":%t`, read); !strings.Contains(string(body), want) {
+			t.Errorf("the report of a node that could tell: %t, doesn't hold %s: %s", read, want, body)
+		}
+	}
+}
+
 // THE COUNTED MARK IS THE TRIM'S SET, LOG BY LOG.
 //
 // A node is counted where some log's counted set holds it, each over that
@@ -927,6 +983,9 @@ func TestTheAlarmsRaisedPerLogAreTheOnesTheTableFlags(t *testing.T) {
 	// HOLDING A RECORD PAST THE GRACE, and unable to read its floor.
 	d.DeferredAge = statelog.DeferralGrace + time.Minute
 	d.FloorUnknownFor = statelog.FloorCacheStale + time.Second
+	// ITS READS REFUSED, none served for longer than a heartbeat.
+	d.Refused = statelog.RefusedRun{Level: statelog.ReadStale, Code: statelog.RefuseEvicted, Count: 2,
+		First: reportAt.Add(-time.Minute), Last: reportAt}
 	// ITS WAKE FEED HOLDING A DEAD LETTER.
 	d.FeedDeadLetters = []statelog.FeedDeadLetter{{Age: 2 * time.Hour, ExpiresIn: 29 * 24 * time.Hour}}
 	// AND READ LINEARIZABLY PAST ITS CENSUS, by more than the drift factor.
@@ -1387,38 +1446,51 @@ func nulls(path string, v any) []string {
 	return out
 }
 
-// ON A LOG BUILT AGAIN A ROW OF THE DELETED STREAM IS LEFT BEHIND, whatever its number:
-// numbers start again there, so its 2 is not ahead of the new stream's 1, nor its 1 current
-// with a lag. A node whose own rows are of the deleted one judges nobody by its stream.
+// ON A LOG BUILT AGAIN A ROW IS JUDGED BY ITS STREAM, whatever its number: numbers start again
+// there. One of the deleted stream is left behind, and one on the new stream is ahead of a node
+// whose own rows are of the deleted one, which reads here whether any node still counts there.
 //
-// Mutations: compare the numbers alone; judge by the stream this node's own rows are of.
+// Mutations: compare the numbers alone; judge by the stream this node's own rows are of; say
+// left of another stream's row while the log can't be read.
 func TestARowOfADeletedStreamIsLeftBehindWhateverItsNumber(t *testing.T) {
 	t.Parallel()
-	states := func(rebuilt bool, created time.Time) map[string]statelog.GenerationState {
+	deleted, live := reanchorCreated, reanchorCreated.Add(time.Hour)
+	const own = 2
+	for name, tc := range map[string]struct {
+		rows time.Time
+		read bool
+		want map[string]statelog.GenerationState
+	}{
+		"from the new stream": {live, true, map[string]statelog.GenerationState{
+			"node-1": statelog.GenerationCurrent, "old-at-1": statelog.GenerationLeft, "old-at-3": statelog.GenerationLeft,
+			"new-at-1": statelog.GenerationLeft, "new-at-3": statelog.GenerationAhead}},
+		"from the deleted one": {deleted, true, map[string]statelog.GenerationState{
+			"node-1": statelog.GenerationLeft, "old-at-1": statelog.GenerationLeft, "old-at-3": statelog.GenerationLeft,
+			"new-at-1": statelog.GenerationAhead, "new-at-3": statelog.GenerationAhead}},
+		"from the deleted one, the log unread": {deleted, false, map[string]statelog.GenerationState{
+			"node-1": statelog.GenerationCurrent, "old-at-1": statelog.GenerationLeft, "old-at-3": statelog.GenerationAhead,
+			"new-at-1": statelog.GenerationUnknown, "new-at-3": statelog.GenerationUnknown}},
+	} {
 		d := healthyDomain("tracker", true)
-		d.Generation, d.LastSeq, d.CreatedAt, d.Rebuilt = 1, 40, created, rebuilt
+		d.Generation, d.LastSeq, d.CreatedAt, d.StreamReadable = own, 40, tc.rows, tc.read
+		if tc.read {
+			d.LiveCreatedAt, d.Rebuilt = live, tc.rows.Equal(deleted)
+		}
 		at := func(node string, gen uint32, on time.Time) coord.NodePositions {
 			return coord.NodePositions{NodeID: node, At: reportAt, Domains: map[string]coord.DomainPosition{
 				"tracker": {Generation: gen, Seq: 5, AppliedThrough: 5, StreamCreatedAt: on}}}
 		}
-		out := map[string]statelog.GenerationState{}
+		got := map[string]statelog.GenerationState{}
 		for _, n := range statelog.NewReport(statelog.ReportInputs{
 			NodeID: "node-1", At: reportAt, RegisterReadable: true, Domains: []statelog.DomainInputs{d},
-			Register: []coord.NodePositions{at("node-1", 1, created), at("old-at-2", 2, reanchorCreated),
-				at("old-at-1", 1, reanchorCreated), at("new-at-2", 2, reanchorCreated.Add(time.Hour))},
+			Register: []coord.NodePositions{at("node-1", own, tc.rows), at("old-at-1", 1, deleted), at("old-at-3", 3, deleted),
+				at("new-at-1", 1, live), at("new-at-3", 3, live)},
 		}).Nodes {
-			out[n.NodeID] = n.Domains["tracker"].GenerationState
+			got[n.NodeID] = n.Domains["tracker"].GenerationState
 		}
-		return out
-	}
-	if got, want := states(false, reanchorCreated.Add(time.Hour)), (map[string]statelog.GenerationState{
-		"node-1": statelog.GenerationCurrent, "old-at-2": statelog.GenerationLeft,
-		"old-at-1": statelog.GenerationLeft, "new-at-2": statelog.GenerationAhead,
-	}); !maps.Equal(got, want) {
-		t.Errorf("on the new stream the rows read %v, want %v", got, want)
-	}
-	if got := states(true, reanchorCreated)["new-at-2"]; got != statelog.GenerationAhead {
-		t.Errorf("from rows of the deleted stream a peer on the new one reads %q, want ahead", got)
+		if !maps.Equal(got, tc.want) {
+			t.Errorf("%s the rows read %v, want %v", name, got, tc.want)
+		}
 	}
 }
 

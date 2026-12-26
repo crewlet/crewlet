@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -677,8 +678,8 @@ func OpenFleet(ctx context.Context, js jetstream.JetStream, cfg FleetConfig) (*F
 			"Crewlet per-person chat read state; NO TTL — an expired cursor marks a room unread",
 			0, chatReadsHolding},
 		{&store.fires, firesSuffix,
-			"Crewlet scheduled-fire claims; the bucket TTL outlasts the catchup ceiling",
-			cfg.FireRetention, claimHolding},
+			"Crewlet scheduled-fire claims and how far the schedules are settled; the bucket TTL outlasts the catchup ceiling",
+			cfg.FireRetention, firesHolding},
 		{&store.rebases, rebasesSuffix,
 			"Crewlet operation-id rebases; the bucket TTL outlasts the horizon a rebase is inherited within",
 			cfg.RebaseRetention, claimHolding},
@@ -2106,13 +2107,18 @@ func (f *FleetStore) OpenMeets(ctx context.Context) ([]coord.Meet, error) {
 	return f.listMeets(ctx, coord.Meet.Open)
 }
 
+// UnsettledMeets returns every meet open or owing somebody a word, by id.
+func (f *FleetStore) UnsettledMeets(ctx context.Context) ([]coord.Meet, error) {
+	return f.listMeets(ctx, coord.Meet.Unsettled)
+}
+
 // AllMeets returns every meet this store still holds, by id.
 func (f *FleetStore) AllMeets(ctx context.Context) ([]coord.Meet, error) {
 	return f.listMeets(ctx, func(coord.Meet) bool { return true })
 }
 
-// listMeets walks the bucket and keeps what matches: ONE WALK FOR BOTH
-// LISTINGS, so the decode, the key check and the ordering cannot drift between
+// listMeets walks the bucket and keeps what matches: ONE WALK FOR EVERY
+// LISTING, so the decode, the key check and the ordering cannot drift between
 // them.
 func (f *FleetStore) listMeets(ctx context.Context, keep func(coord.Meet) bool) ([]coord.Meet, error) {
 	var out []coord.Meet
@@ -2263,15 +2269,15 @@ func (f *FleetStore) WatchMeet(ctx context.Context, id uuid.UUID) (<-chan coord.
 // that has just picked up the scheduler duty, reads false and does not dispatch.
 // A HELD KEY IS READ for whose it is: a create whose answer was lost may have
 // landed, and refusing the caller its own claim would lose the fire for good.
-func (f *FleetStore) ClaimFire(ctx context.Context, minute, runner string, claim uuid.UUID, at time.Time) (bool, error) {
-	if minute == "" || claim == uuid.Nil {
+func (f *FleetStore) ClaimFire(ctx context.Context, minute string, claim coord.FireClaim) (bool, error) {
+	if minute == "" || claim.ID == uuid.Nil {
 		return false, errors.New("coord/kv: a fire claim needs a minute and an id")
 	}
-	raw, err := json.Marshal(fireRecord{Claim: claim, At: at.UTC()})
+	raw, err := json.Marshal(fireRecord{Claim: claim.ID, At: claim.At.UTC(), Open: claim.Open})
 	if err != nil {
 		return false, fmt.Errorf("coord/kv: encode the fire claim: %w", err)
 	}
-	key := fireKey(minute, runner)
+	key := fireKey(minute, claim.Runner)
 	_, err = f.create(ctx, f.fires, key, raw)
 	switch {
 	case err == nil:
@@ -2294,34 +2300,87 @@ func (f *FleetStore) ClaimFire(ctx context.Context, minute, runner string, claim
 	if err := json.Unmarshal(held.Value(), &holder); err != nil {
 		return false, nil //nolint:nilerr // the fire is held, and not by this claim
 	}
-	return holder.Claim == claim, nil
+	if !(coord.FireClaim{ID: holder.Claim, Open: holder.Open}).HeldBy(claim) {
+		return false, nil
+	}
+	if claim.Open == nil || *holder.Open == *claim.Open {
+		return true, nil
+	}
+	// AT THE REVISION READ, and a lost race is unknown: a node that took the claim
+	// over has finished it, or is about to.
+	if _, err := f.fires.Update(ctx, key, raw, held.Revision()); err != nil {
+		return false, writeUnknown("say what the claim of a fire is for", err)
+	}
+	return true, nil
 }
 
-// FireMinuteClaimed reports whether any runner, or none, holds the minute.
+// FinishFire takes Open off the runner's claim, at the revision it was read at.
+//
+// A LOST RACE IS UNKNOWN: another node finished it, or its maker said what else it
+// is for ([FleetStore.ClaimFire]), which leaves it open. Asked again, either is read.
+func (f *FleetStore) FinishFire(ctx context.Context, minute, runner string, claim uuid.UUID) error {
+	if minute == "" || claim == uuid.Nil {
+		return errors.New("coord/kv: finishing a fire needs its minute and its claim's id")
+	}
+	key := fireKey(minute, runner)
+	held, err := f.get(ctx, f.fires, key)
+	switch {
+	case errors.Is(err, jetstream.ErrKeyNotFound):
+		return nil
+	case err != nil:
+		return unavailable("read the claim of a fire to finish", err)
+	}
+	var record fireRecord
+	if err = json.Unmarshal(held.Value(), &record); err != nil || record.Claim != claim || record.Open == nil {
+		return nil //nolint:nilerr // held by no claim of this one's, or finished
+	}
+	record.Open = nil
+	raw, err := json.Marshal(record)
+	if err != nil {
+		return fmt.Errorf("coord/kv: encode the finished fire: %w", err)
+	}
+	if _, err := f.fires.Update(ctx, key, raw, held.Revision()); err != nil {
+		return writeUnknown("finish the fire", err)
+	}
+	return nil
+}
+
+// FireMinuteClaims answers every claim on the minute, one of no runner for a
+// skip. The runner is read from the key: a claim whose record does not decode
+// holds its minute all the same.
 //
 // ONE FILTERED LISTING of the minute's own keys ([fireKey]), so the question
 // costs what that minute holds, never every claim of the week.
-func (f *FleetStore) FireMinuteClaimed(ctx context.Context, minute string) (bool, error) {
+func (f *FleetStore) FireMinuteClaims(ctx context.Context, minute string) ([]coord.FireClaim, error) {
 	if minute == "" {
 		// Refused: an empty minute filters nothing, and "nothing matched"
 		// writes a skip into the schedule's history.
-		return false, errors.New("coord/kv: a fire minute read needs a minute")
+		return nil, errors.New("coord/kv: a fire minute read needs a minute")
 	}
-	held := false
+	var held []coord.FireClaim
 	err := f.eachUnder(ctx, f.fires, coord.DocumentFilter(minute), "the fire claims",
-		func(jetstream.KeyValueEntry) error {
-			held = true
+		func(e jetstream.KeyValueEntry) error {
+			segments, ok := coord.DocumentSegments(e.Key())
+			if !ok || len(segments) != 2 {
+				return fmt.Errorf("coord/kv: the fires bucket holds %q under a minute, which names no runner", e.Key())
+			}
+			claim := coord.FireClaim{Runner: strings.TrimPrefix(segments[1], fireRunnerMark)}
+			var holder fireHolder
+			if err := json.Unmarshal(e.Value(), &holder); err == nil {
+				claim.ID, claim.Open = holder.Claim, holder.Open
+			}
+			held = append(held, claim)
 			return nil
 		})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	return held, nil
 }
 
 // fireKey is one runner's claim on a minute: the minute, then the runner, each
 // its own key segment. The minute leads so a minute's claims share a
-// filterable prefix ([FleetStore.FireMinuteClaimed]). The runner segment
+// filterable prefix ([FleetStore.FireMinuteClaims]). The runner segment
 // carries a one-byte mark because a catchup skip names no runner and the
 // grammar refuses an empty segment ([coord.DocumentKey]); the skip's segment
 // is the mark alone, so the mapping stays injective.
@@ -2333,18 +2392,23 @@ func fireKey(minute, runner string) string {
 // literal byte of the key grammar, so it reads as itself in the bucket.
 const fireRunnerMark = "_"
 
-// fireRecord is one claim on the wire: its id, which only its maker knows, and
-// an instant that is diagnostic, for an operator reading the bucket, and nothing
-// branches on.
+// fireClaimKeys is every claim's key: a minute and a runner ([fireKey]).
+const fireClaimKeys = "*.*"
+
+// fireRecord is one claim on the wire: its id, what is still to be done under it,
+// and an instant that is diagnostic, for an operator reading the bucket, and
+// nothing branches on. A claim that says nothing of Open is finished.
 type fireRecord struct {
-	Claim uuid.UUID `json:"claim"`
-	At    time.Time `json:"at"`
+	Claim uuid.UUID       `json:"claim"`
+	At    time.Time       `json:"at"`
+	Open  *coord.OpenFire `json:"open,omitempty"`
 }
 
-// fireHolder is what a claim READS of a record: the id alone, for the reason
+// fireHolder is what is READ of a record: never the instant, for the reason
 // [custodyKeeper] gives.
 type fireHolder struct {
-	Claim uuid.UUID `json:"claim"`
+	Claim uuid.UUID       `json:"claim"`
+	Open  *coord.OpenFire `json:"open"`
 }
 
 // ---- the custody claims ----------------------------------------------- //

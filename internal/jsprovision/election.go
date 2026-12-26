@@ -6,20 +6,22 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 )
 
 // Election is the longest a replicated group goes without a leader it can be
 // heard from once its old one is gone, at the pinned nats-server's raft
-// defaults (v2.15.3, server/raft.go): a follower campaigns when its election
+// defaults (v2.15.4, server/raft.go): a follower campaigns when its election
 // timer fires, at most maxElectionTimeoutDefault after the last heartbeat it
 // heard (9 s, raft.go:329), and the leader it elects is heard within one
-// hbIntervalDefault (1 s, raft.go:331). Package doc, "A group with no leader is
+// hbIntervalDefault (1 s, raft.go:332). Package doc, "A group with no leader is
 // waited out, not answered".
 const Election = 9*time.Second + time.Second
 
 // Leaderless reports a broker ANSWERING that the group a request needs has no
-// leader: 503, err_code 10008, as the client decodes it (*jetstream.APIError;
+// leader: 503, err_code 10008, as either of the client's packages decodes it
+// (*jetstream.APIError, and *nats.APIError where a push consumer was asked for;
 // internal/jsapi's raw reads hand theirs over so, jsapi.ClientError, and an
 // info that names no leader, jsapi.LeaderlessInfo), or a publish nobody
 // heard to a stream its caller found there ([Unheard]). Not
@@ -30,7 +32,11 @@ func Leaderless(err error) bool {
 		return true
 	}
 	var client *jetstream.APIError
-	return errors.As(err, &client) && client.ErrorCode == errCodeNoLeader
+	if errors.As(err, &client) {
+		return client.ErrorCode == errCodeNoLeader
+	}
+	var legacy *nats.APIError
+	return errors.As(err, &legacy) && legacy.ErrorCode == nats.ErrorCode(errCodeNoLeader)
 }
 
 // Unheard is err, a publish's [jetstream.ErrNoStreamResponse], once its caller

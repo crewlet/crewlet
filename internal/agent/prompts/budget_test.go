@@ -70,8 +70,7 @@ func TestTheExecutorPromptStaysUnderBudget(t *testing.T) {
 func TestTheBudgetReferenceRendersEveryGatedSection(t *testing.T) {
 	t.Parallel()
 	p := BuildExecutor(lead(), referenceExecutor(t))
-	for _, key := range []string{"escalation", KeyMeet, KeyCodeHistory, KeyCodeSearch, KeyCodeWrites,
-		KeyCodeMerging} {
+	for _, key := range []string{"escalation", KeyMeet, KeyCode} {
 		if _, ok := slice(p, key); !ok {
 			t.Errorf("the reference executor renders no %q section, so the budgets "+
 				"below are measured on a smaller prompt than production's", key)
@@ -119,9 +118,9 @@ func referenceExecutor(t *testing.T) ExecutorInput {
 	return ExecutorInput{
 		AvailableTools: append([]string{
 			escalationTool, "create_work_item", "submit_work",
-		}, slices.Concat(CodeHistoryTools(), CodeSearchTools(), CodeWriteTools(), CodeMergeTools())...),
-		// Every meet tool offered, call_meet among them: the whole contract.
-		OfferedTools: append(MeetTools(), toolname.CallMeet),
+		}, slices.Concat(CodeReadTools(), CodeWriteTools())...),
+		// call_meet offered: the whole meet contract.
+		OfferedTools: []string{toolname.CallMeet},
 		// The longest "## Your memory": every harness that keeps a seat's
 		// memory named (MemoryKeepersRunes), a member that keeps none and a
 		// keeper's cell where it keeps none, and the two kinds of note at the
@@ -185,9 +184,9 @@ func TestTheWholeTurnStaysUnderBudget(t *testing.T) {
 // number, so the control cannot go on proving the allowance against a budget
 // the assertion left.
 const (
-	executorBudget  = 2300
-	reviewBudget    = 700
-	wholeTurnBudget = 3800
+	executorBudget  = 1500
+	reviewBudget    = 500
+	wholeTurnBudget = 2800
 )
 
 // EVERY BUDGET IS A WHOLE STEP, so none is set to the measure and rewritten by

@@ -123,6 +123,8 @@
 //   - Deadline.Until: the least time left before a deadline, read at the
 //     earliest edge, for a local timer or a context that must not end first,
 //     or a header's max-age that must not outlive this node's Passed.
+//   - Deadline.Past: the least time since a deadline passed, read at the
+//     earliest edge, for an alarm over what was due by then.
 //   - Lapse.Until: the most time left before a lapse, read at the latest
 //     edge, for a local timer that must fire no later than it passes.
 //   - Clock.DeadlinesPassedBy and Clock.LapsesPassedBy: a query's bound for a

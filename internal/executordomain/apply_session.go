@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -558,36 +559,64 @@ func absorbsOf(turns []string, own string, readThrough int64) ([]string, bool) {
 	return turns, true
 }
 
-// checkServed refuses an end's other conversations where they could not be
-// ones it served ([End.Served]): past [MaxServed], a key no row could hold, one
-// twice, or the turn's own. The writer refuses by it and the apply repeats it.
-func checkServed(served []string, own string) error {
-	if len(served) > MaxServed {
-		return invalid("the end names %d other conversations served and the maximum is %d",
-			len(served), MaxServed)
-	}
-	seen := make(map[string]bool, len(served))
+// heldServed is the other conversations an end served that a row can name, in
+// order, and what was left out of served: a key past its bound or none at all,
+// one named twice, the turn's own, and each past [MaxServed]. One bad key never
+// costs the others theirs.
+func heldServed(served []string, own string) ([]string, []executorkeep.Left) {
+	var (
+		held []string
+		left []executorkeep.Left
+	)
 	for _, key := range served {
-		switch {
+		why := ""
+		switch err := checkText("the key", key, ConversationKeyMaxBytes); {
 		case key == "":
-			return invalid("the end names a conversation served with no key")
+			why = "a conversation with no key"
 		case key == own:
-			return invalid("the end names its own conversation among the others it served")
-		case seen[key]:
-			return invalid("the end names conversation %q as served twice", key)
+			why = "the turn's own conversation"
+		case slices.Contains(held, key):
+			why = "a conversation named twice"
+		case err != nil:
+			why = err.Error()
+		case len(held) == MaxServed:
+			why = fmt.Sprintf("a conversation past the %d an end names", MaxServed)
 		}
-		if err := checkText("a conversation served", key, ConversationKeyMaxBytes); err != nil {
-			return err
+		if why != "" {
+			left = append(left, executorkeep.Left{Part: "served", Why: why})
+			continue
 		}
-		seen[key] = true
+		held = append(held, key)
 	}
-	return nil
+	return held, left
 }
 
-// servedValid reports whether served passes [checkServed]: a record the writer
-// would have refused applies as nothing, never as an error, which would stop
-// the applier on a record every node reads alike.
-func servedValid(served []string, own string) bool { return checkServed(served, own) == nil }
+// held is the end as its row can hold it, and each part that had to be left out
+// ([executorkeep.Ending.Held], and the same for what stands beside the ending).
+// READS NOTHING BUT THE RECORD, so every node leaves out the same.
+func (p End) held() (End, []executorkeep.Left) {
+	ending, left := p.Ending.Held()
+	p.Ending = ending
+	if len(p.AskExcerpt) > AskExcerptMaxBytes {
+		left = append(left, executorkeep.Left{Part: "ask_excerpt",
+			Why: fmt.Sprintf("it is %d bytes and the maximum is %d", len(p.AskExcerpt), AskExcerptMaxBytes)})
+		p.AskExcerpt = ""
+	}
+	if !executorkeep.WorkItemWithin(p.WorkItem) {
+		left = append(left, executorkeep.Left{Part: "work_item",
+			Why: fmt.Sprintf("it is no reference of at most %d bytes that JSON writes as themselves",
+				executorkeep.WorkItemMaxBytes)})
+		p.WorkItem = ""
+	}
+	if !p.WorkedFor.Within() {
+		left = append(left, executorkeep.Left{Part: "worked_for",
+			Why: fmt.Sprintf("its kind is no word, or its name is past %d bytes", executorkeep.ActorMaxBytes)})
+		p.WorkedFor = nil
+	}
+	served, more := heldServed(p.Served, p.ConversationKey)
+	p.Served = served
+	return p, append(left, more...)
+}
 
 // splitAbsorbs reads a row's absorbs column back: turn ids a comma apart,
 // which a canonical turn id never holds.
@@ -998,37 +1027,25 @@ func expiredIn(ctx context.Context, tx *sql.Tx, handle, conversationKey, turn st
 // another conversation than the subject it was arbitrated on writes nothing,
 // because the arbitration it passed was about a different object.
 func applyConversation(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (int, error) {
+	on := func(handle, conversationKey, turn string, apply func() (int, error)) (int, error) {
+		if !c.on(ConversationSubject(handle, conversationKey, turn)) {
+			return c.refused(handle, turn, "it was published on another subject than the conversation it names")
+		}
+		return apply()
+	}
 	switch p := payload.(type) {
 	case Begin:
-		if !c.on(ConversationSubject(p.Handle, p.ConversationKey, p.Turn)) {
-			return 0, nil
-		}
-		return applyBegin(ctx, tx, c, p)
+		return on(p.Handle, p.ConversationKey, p.Turn, func() (int, error) { return applyBegin(ctx, tx, c, p) })
 	case Capture:
-		if !c.on(ConversationSubject(p.Handle, p.ConversationKey, p.Turn)) {
-			return 0, nil
-		}
-		return applyCapture(ctx, tx, c, p)
+		return on(p.Handle, p.ConversationKey, p.Turn, func() (int, error) { return applyCapture(ctx, tx, c, p) })
 	case End:
-		if !c.on(ConversationSubject(p.Handle, p.ConversationKey, p.Turn)) {
-			return 0, nil
-		}
-		return applyEnd(ctx, tx, c, p)
+		return on(p.Handle, p.ConversationKey, p.Turn, func() (int, error) { return applyEnd(ctx, tx, c, p) })
 	case Delete:
-		if !c.on(ConversationSubject(p.Handle, p.ConversationKey, p.Turn)) {
-			return 0, nil
-		}
-		return applyDelete(ctx, tx, c, p)
+		return on(p.Handle, p.ConversationKey, p.Turn, func() (int, error) { return applyDelete(ctx, tx, c, p) })
 	case BoxArchive:
-		if !c.on(ConversationSubject(p.Handle, p.ConversationKey, p.Turn)) {
-			return 0, nil
-		}
-		return applyBoxArchive(ctx, tx, c, p)
+		return on(p.Handle, p.ConversationKey, p.Turn, func() (int, error) { return applyBoxArchive(ctx, tx, c, p) })
 	case PlansReset:
-		if !c.on(ConversationSubject(p.Handle, p.ConversationKey, p.Turn)) {
-			return 0, nil
-		}
-		return applyPlansReset(ctx, tx, c, p)
+		return on(p.Handle, p.ConversationKey, p.Turn, func() (int, error) { return applyPlansReset(ctx, tx, c, p) })
 	}
 	return 0, fmt.Errorf("executordomain: the %s record at %s carries a %T",
 		c.record.Op, c.position, payload)
@@ -1045,6 +1062,63 @@ func flag(b bool) int {
 // on reports whether the record was published on subject.
 func (c applyContext) on(subject Subject) bool { return c.record.Subject == subject }
 
+// otherThanItsRow is what is wrong with a record about a turn whose row says
+// otherwise: a turn is of one conversation and one unit of work, first to last.
+const otherThanItsRow = "it names another conversation or unit of work than its turn's row"
+
+// leftOut names the parts an end is kept without, and why.
+func leftOut(left []executorkeep.Left) string {
+	said := make([]string, 0, len(left))
+	for _, l := range left {
+		said = append(said, l.Part+" ("+l.Why+")")
+	}
+	return strings.Join(said, ", ")
+}
+
+// captureFault is what is wrong with a capture no build may record, "" for none.
+func captureFault(p Capture) string {
+	why := unnamed(p.Handle, p.Turn)
+	_, absorbs := absorbsOf(p.Absorbs, p.Turn, p.ReadThrough)
+	switch {
+	case why != "":
+		return why
+	case p.ObjectSize <= 0 || !nameable(p.Object, p.ObjectHash):
+		return "its object, object_hash or object_size names no object a reader can open"
+	case p.SeatBudget <= 0:
+		return "its seat_budget is none"
+	case p.ContextTokens < 0:
+		return "its context_tokens are below none"
+	case !plainSized(p.PlainBytes):
+		return "its plain_bytes are not what a take states"
+	case !absorbs:
+		return "its absorbs are not what a head read hands out"
+	case !mediaWellFormed(p):
+		return "its media or archive_bytes are not what a capture keeps"
+	case !shedWellFormed(p.ShedPlans):
+		return "its shed_plans are not what a pack names"
+	}
+	return ""
+}
+
+// beginFault is what is wrong with a begin no build may record, "" for none.
+func beginFault(p Begin) string {
+	why := unnamed(p.Handle, p.Turn)
+	absorbs, wellFormed := absorbsOf(p.Absorbs, p.Turn, p.ReadThrough)
+	switch {
+	case why != "":
+		return why
+	case p.ConversationKey == "":
+		return "it names no conversation"
+	case p.ReadThrough <= 0:
+		return "its read_through names no read"
+	case !wellFormed:
+		return "its absorbs are not what a head read hands out"
+	case !p.baseShaped(absorbs):
+		return "its base_turn, base_object or base_hash is no session its read handed out"
+	}
+	return ""
+}
+
 // applyCapture names a new object for a live turn, releasing the seat's
 // oldest ended sessions first where its budget needs the room.
 //
@@ -1052,11 +1126,8 @@ func (c applyContext) on(subject Subject) bool { return c.record.Subject == subj
 // [absorbsOf]): the writer refuses it too, and the applier holds a record that
 // skipped the writer to the rule rather than write a row every reader fails on.
 func applyCapture(ctx context.Context, tx *sql.Tx, c applyContext, p Capture) (int, error) {
-	absorbs, wellFormed := absorbsOf(p.Absorbs, p.Turn, p.ReadThrough)
-	if !present(p.Handle) || !present(p.Turn) || p.ObjectSize <= 0 || p.SeatBudget <= 0 ||
-		p.ContextTokens < 0 || !plainSized(p.PlainBytes) || !nameable(p.Object, p.ObjectHash) || !wellFormed ||
-		!mediaWellFormed(p) || !shedWellFormed(p.ShedPlans) {
-		return 0, nil
+	if why := captureFault(p); why != "" {
+		return c.refused(p.Handle, p.Turn, why)
 	}
 	// THE SEAT'S REMOVAL FIRST: a capture decided before a removal it did
 	// not see is a turn of the seat the company removed, whether or not the
@@ -1075,9 +1146,10 @@ func applyCapture(ctx context.Context, tx *sql.Tx, c applyContext, p Capture) (i
 	if err != nil {
 		return 0, err
 	}
-	if found && (row.ended || row.conversationKey != p.ConversationKey ||
-		!sameWork(row.workKey, p.WorkKey) ||
-		!newer(p.LaunchSeq, p.CaptureSeq, row.launchSeq, row.captureSeq)) {
+	if found && (row.conversationKey != p.ConversationKey || !sameWork(row.workKey, p.WorkKey)) {
+		return c.refused(p.Handle, p.Turn, otherThanItsRow)
+	}
+	if found && (row.ended || !newer(p.LaunchSeq, p.CaptureSeq, row.launchSeq, row.captureSeq)) {
 		return 0, nil
 	}
 	// A CARRY IS FOUND BEFORE ANY RELEASE, which may take the base it names.
@@ -1107,7 +1179,7 @@ func applyCapture(ctx context.Context, tx *sql.Tx, c applyContext, p Capture) (i
 	// THE TURN'S FIRST READ AND ITS WORK KEY STAND, decided here from the
 	// row: a relaunch reads the turn's own row, not the head, and the work key
 	// is the first non-empty one any record about the turn carried.
-	readThrough, absorbed, work := p.ReadThrough, strings.Join(absorbs, ","), p.WorkKey
+	readThrough, absorbed, work := p.ReadThrough, strings.Join(p.Absorbs, ","), p.WorkKey
 	var res sql.Result
 	if found {
 		if row.readThrough > 0 {
@@ -1153,10 +1225,8 @@ func applyCapture(ctx context.Context, tx *sql.Tx, c applyContext, p Capture) (i
 // Begins, ends and retention deletes share one subject, so the log's first
 // decides: an end first leaves no base, a begin first holds it ([held]).
 func applyBegin(ctx context.Context, tx *sql.Tx, c applyContext, p Begin) (int, error) {
-	absorbs, wellFormed := absorbsOf(p.Absorbs, p.Turn, p.ReadThrough)
-	if !present(p.Handle) || !present(p.Turn) || p.ConversationKey == "" ||
-		p.ReadThrough <= 0 || !wellFormed || !p.baseShaped(absorbs) {
-		return 0, nil
+	if why := beginFault(p); why != "" {
+		return c.refused(p.Handle, p.Turn, why)
 	}
 	removal, err := readRemoval(ctx, tx, p.Handle)
 	if err != nil {
@@ -1172,8 +1242,10 @@ func applyBegin(ctx context.Context, tx *sql.Tx, c applyContext, p Begin) (int, 
 	if err != nil {
 		return 0, err
 	}
-	if found && (row.ended || row.conversationKey != p.ConversationKey ||
-		!sameWork(row.workKey, p.WorkKey) || row.readThrough > 0) {
+	if found && (row.conversationKey != p.ConversationKey || !sameWork(row.workKey, p.WorkKey)) {
+		return c.refused(p.Handle, p.Turn, otherThanItsRow)
+	}
+	if found && (row.ended || row.readThrough > 0) {
 		return 0, nil
 	}
 	base := p.BaseTurn
@@ -1187,7 +1259,7 @@ func applyBegin(ctx context.Context, tx *sql.Tx, c applyContext, p Begin) (int, 
 			base = ""
 		}
 	}
-	absorbed := strings.Join(absorbs, ",")
+	absorbed := strings.Join(p.Absorbs, ",")
 	var res sql.Result
 	if found {
 		work := p.WorkKey
@@ -1226,6 +1298,30 @@ type endBody struct {
 	Ending json.RawMessage `json:"ending"`
 }
 
+// endingBytes is the ending a record carries as its row keeps it: the record's
+// own bytes, or, where a part of it was left out ([executorkeep.Ending.Held]),
+// the record's own members but those, never the struct encoded again, which
+// would drop what a newer build wrote beside them.
+func endingBytes(mutation json.RawMessage, left []executorkeep.Left) (string, error) {
+	var body endBody
+	if err := json.Unmarshal(mutation, &body); err != nil {
+		return "", err
+	}
+	if len(left) == 0 {
+		return string(body.Ending), nil
+	}
+	members := map[string]json.RawMessage{}
+	if err := json.Unmarshal(body.Ending, &members); err != nil {
+		return "", err
+	}
+	// FOLDED, as the decoder matched the member to the field it was judged as.
+	maps.DeleteFunc(members, func(key string, _ json.RawMessage) bool {
+		return slices.ContainsFunc(left, func(l executorkeep.Left) bool { return strings.EqualFold(l.Part, key) })
+	})
+	kept, err := json.Marshal(members)
+	return string(kept), err
+}
+
 // applyEnd stamps how a turn ended and tombstones it; with a row it absorbs
 // what the turn's first launch was handed and dedupes on the work key.
 //
@@ -1235,13 +1331,12 @@ type endBody struct {
 //
 // THE ROW KEEPS THE SESSION IT NAMES, whatever unkept attempt the end names: it
 // holds the turn up to it, and reads as one the turn went on past
-// ([Session.WentOn]).
+// ([Session.WentOn]). A PART OUTSIDE ITS BOUNDS IS LEFT OUT ALONE ([End.held]).
 func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, error) {
-	if !present(p.Handle) || !present(p.Turn) || !p.Ending.Within() ||
-		len(p.AskExcerpt) > AskExcerptMaxBytes || !executorkeep.WorkItemWithin(p.WorkItem) ||
-		!p.WorkedFor.Within() || !servedValid(p.Served, p.ConversationKey) {
-		return 0, nil
+	if why := unnamed(p.Handle, p.Turn); why != "" {
+		return c.refused(p.Handle, p.Turn, why)
 	}
+	p, left := p.held()
 	if _, tombed, tombErr := readTomb(ctx, tx, p.Handle, p.Turn); tombErr != nil || tombed {
 		return 0, tombErr
 	}
@@ -1249,8 +1344,10 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 	if err != nil {
 		return 0, err
 	}
-	if found && (row.ended || row.conversationKey != p.ConversationKey ||
-		!sameWork(row.workKey, p.WorkKey)) {
+	if found && (row.conversationKey != p.ConversationKey || !sameWork(row.workKey, p.WorkKey)) {
+		return c.refused(p.Handle, p.Turn, otherThanItsRow)
+	}
+	if found && row.ended {
 		return 0, nil
 	}
 	if !found {
@@ -1266,8 +1363,11 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 			return 0, nil
 		}
 	}
-	var body endBody
-	if err = json.Unmarshal(c.record.Mutation, &body); err != nil {
+	if len(left) > 0 {
+		c.malformed(p.Handle, p.Turn, "it ends the turn without "+leftOut(left))
+	}
+	ending, err := endingBytes(c.record.Mutation, left)
+	if err != nil {
 		return 0, fmt.Errorf("executordomain: the end at %s: %w", c.position, err)
 	}
 	work := p.WorkKey
@@ -1298,7 +1398,7 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 	if found {
 		res, err = tx.ExecContext(ctx, endRowStatement,
 			work, c.at(), c.packed, string(p.Ending.Outcome), flag(delivered),
-			string(body.Ending), p.AskExcerpt, p.WorkItem, string(worked.Kind), worked.Name,
+			ending, p.AskExcerpt, p.WorkItem, string(worked.Kind), worked.Name,
 			c.at(), c.packed, p.Handle, p.Turn)
 	} else {
 		// NOTHING WAS CAPTURED OR BEGUN: an ended row naming no object keeps
@@ -1306,7 +1406,7 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 		// nothing, having read nothing to stand in for.
 		res, err = tx.ExecContext(ctx, insertEndingStatement,
 			p.Handle, p.Turn, p.ConversationKey, work, c.at(), c.packed,
-			string(p.Ending.Outcome), flag(delivered), string(body.Ending), p.AskExcerpt,
+			string(p.Ending.Outcome), flag(delivered), ending, p.AskExcerpt,
 			p.WorkItem, string(worked.Kind), worked.Name, c.at(), c.packed, c.packed)
 	}
 	if err != nil {
@@ -1337,13 +1437,13 @@ func applyEnd(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, erro
 }
 
 // nameSummary names on the ending turn's row the newest summary its end names
-// ([executorkeep.Ending.Summary]), where it names one every reader can parse.
+// ([executorkeep.Ending.Summary]), one every reader can parse ([End.held]).
 // A SPENT OR BUDGET-RELEASED SESSION KEEPS IT: a summary is what a run
 // that cannot continue the session starts from, and the seat's budget counts
 // none, so only what deletes the row releases it ([releaseSummary]).
 func nameSummary(ctx context.Context, tx *sql.Tx, c applyContext, p End) (int, error) {
 	summary := p.Ending.Summary
-	if summary == nil || !summary.Within() {
+	if summary == nil {
 		return 0, nil
 	}
 	res, err := tx.ExecContext(ctx, insertSummaryStatement, p.Handle, p.Turn, summary.Object.Key.String(),
@@ -1649,14 +1749,32 @@ func tomb(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn,
 // since the duty nominated it stays. A turn whose row an absorption took
 // already is removed by its tombstone's instant.
 func applyDelete(ctx context.Context, tx *sql.Tx, c applyContext, p Delete) (int, error) {
-	if !present(p.Handle) || !present(p.Turn) {
-		return 0, nil
+	if why := unnamed(p.Handle, p.Turn); why != "" {
+		return c.refused(p.Handle, p.Turn, why)
+	}
+	conversation, found, err := conversationOf(ctx, tx, p.Handle, p.Turn)
+	if err != nil {
+		return 0, err
+	}
+	if found && conversation != p.ConversationKey {
+		return c.refused(p.Handle, p.Turn, otherThanItsRow)
 	}
 	due, err := expiredIn(ctx, tx, p.Handle, p.ConversationKey, p.Turn, store.EncodeTime(p.Cutoff))
 	if err != nil || !due {
 		return 0, err
 	}
 	return removeTurn(ctx, tx, c, p.Handle, p.Turn)
+}
+
+// conversationOf is the conversation a turn is of, by its row or, once that is
+// gone, by its tombstone; false where the seat holds neither.
+func conversationOf(ctx context.Context, tx *sql.Tx, handle, turn string) (string, bool, error) {
+	row, found, err := readSession(ctx, tx, handle, turn)
+	if err != nil || found {
+		return row.conversationKey, found, err
+	}
+	marker, tombed, err := readTomb(ctx, tx, handle, turn)
+	return marker.conversationKey, tombed, err
 }
 
 // removeTurn deletes one turn's row, its tombstone, its summary, what is kept of
@@ -1697,41 +1815,42 @@ func removeTurn(ctx context.Context, tx *sql.Tx, c applyContext, handle, turn st
 // applySeat dispatches a record on a seat's subject: the seat's removal, or the
 // retention of that removal.
 func applySeat(ctx context.Context, tx *sql.Tx, c applyContext, payload any) (int, error) {
+	on := func(handle string, apply func() (int, error)) (int, error) {
+		switch {
+		case !present(handle):
+			return c.refused(handle, "", "it names no seat")
+		case !c.on(SeatSubject(handle)):
+			return c.refused(handle, "", "it was published on another subject than the seat it names")
+		}
+		return apply()
+	}
 	switch p := payload.(type) {
 	case SeatDelete:
-		if !present(p.Handle) || !c.on(SeatSubject(p.Handle)) {
-			return 0, nil
-		}
-		return removeSeat(ctx, tx, c, p.Handle)
+		return on(p.Handle, func() (int, error) { return removeSeat(ctx, tx, c, p.Handle) })
 	case Delete:
-		if !present(p.Handle) || p.Turn != "" || p.ConversationKey != "" ||
-			!c.on(SeatSubject(p.Handle)) {
-			return 0, nil
-		}
-		res, err := tx.ExecContext(ctx, forgetRemovalStatement, p.Handle, store.EncodeTime(p.Cutoff))
-		if err != nil {
-			return 0, fmt.Errorf("executordomain: forget seat %s's removal at %s: %w",
-				p.Handle, c.position, err)
-		}
-		return affected(res), nil
+		return on(p.Handle, func() (int, error) { return forgetRemoval(ctx, tx, c, p) })
 	case FollowUpSet:
-		if !c.on(SeatSubject(p.Handle)) {
-			return 0, nil
-		}
-		return applyFollowUpSet(ctx, tx, c, p)
+		return on(p.Handle, func() (int, error) { return applyFollowUpSet(ctx, tx, c, p) })
 	case FollowUpCancel:
-		if !c.on(SeatSubject(p.Handle)) {
-			return 0, nil
-		}
-		return applyFollowUpCancel(ctx, tx, c, p)
+		return on(p.Handle, func() (int, error) { return applyFollowUpCancel(ctx, tx, c, p) })
 	case FollowUpFired:
-		if !c.on(SeatSubject(p.Handle)) {
-			return 0, nil
-		}
-		return applyFollowUpFired(ctx, tx, c, p)
+		return on(p.Handle, func() (int, error) { return applyFollowUpFired(ctx, tx, c, p) })
 	}
 	return 0, fmt.Errorf("executordomain: the %s record at %s carries a %T",
 		c.record.Op, c.position, payload)
+}
+
+// forgetRemoval takes a seat's removal off past the retention.
+func forgetRemoval(ctx context.Context, tx *sql.Tx, c applyContext, p Delete) (int, error) {
+	if p.Turn != "" || p.ConversationKey != "" {
+		return c.refused(p.Handle, p.Turn, "it names a turn or a conversation on its seat's subject")
+	}
+	res, err := tx.ExecContext(ctx, forgetRemovalStatement, p.Handle, store.EncodeTime(p.Cutoff))
+	if err != nil {
+		return 0, fmt.Errorf("executordomain: forget seat %s's removal at %s: %w",
+			p.Handle, c.position, err)
+	}
+	return affected(res), nil
 }
 
 // removeSeat removes every row a removed seat holds, its harness files and

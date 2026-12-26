@@ -58,40 +58,30 @@ func (t *codeMarkInbox) Description() string { return t.DescriptionAmong(nil) }
 // the work notices' own marks named where the reader holds that tool, which a
 // company on another tracker does not (ADR-0214).
 func (t *codeMarkInbox) DescriptionAmong(offered []string) string {
-	return "Move your own CODE inbox by one gesture — the notices about changes the `inbox` question lists " +
-		"from Gitlet. Name notices by their `record_id`: `read` marks them done, `unread` brings them " +
-		"back, `snooze` puts them off until a time, `unsnooze` brings a snoozed one back now. `read_through` " +
-		"reads everything up to a position on the code log — the newest code notice you have seen, as " +
-		"`<stream>@<generation>:<sequence>` — and never moves your position backwards. Only what you name " +
-		"changes. Pass `seen`, the newest code-log position you read (a notice's own `position`), so the " +
-		"mark waits for the notices you were shown rather than being refused by a node not yet at them." +
+	return "Mark your own code notices, the ones about changes, by their `record_id`: `read` them, bring them " +
+		"back, snooze them, or read everything up to a position. Only what you name changes." +
 		otherMarks(offered, worklet.MarkInboxTool)
 }
 
 func (t *codeMarkInbox) Parameters() map[string]any {
-	ids := func(description string) map[string]any {
-		return map[string]any{
-			"type": "array", "items": map[string]any{"type": "string"},
-			"description": description,
-		}
+	ids := func() map[string]any {
+		return map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
 	}
 	return t.deps.ops.param(map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"read":     ids("Record ids of code notices to mark read — done."),
-			"unread":   ids("Record ids of code notices to mark unread again."),
-			"unsnooze": ids("Record ids of code notices whose snooze to lift now."),
+			"read":     ids(),
+			"unread":   ids(),
+			"unsnooze": ids(),
 			"snooze": map[string]any{
-				"type":        "array",
-				"description": "Code notices to put off, each until an instant.",
+				"type": "array",
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"record_id": map[string]any{"type": "string"},
 						"until": map[string]any{
-							"type": "string",
-							"description": fmt.Sprintf("RFC3339; when it comes back. In the future, and at "+
-								"most %d days away.", int(inbox.MaxSnoozeAhead.Hours()/24)),
+							"type":        "string",
+							"description": fmt.Sprintf("RFC 3339, at most %d days ahead.", int(inbox.MaxSnoozeAhead.Hours()/24)),
 						},
 					},
 					"required": []string{"record_id", "until"},
@@ -99,24 +89,19 @@ func (t *codeMarkInbox) Parameters() map[string]any {
 			},
 			"read_through": map[string]any{
 				"type": "string",
-				"description": "Read every code notice at or before this position on the code log, " +
-					"`<stream>@<generation>:<sequence>` — a code notice's `log_stream`, `log_generation` and " +
-					"`log_seq`. A position at or behind the one you have read to changes nothing.",
+				"description": "`<stream>@<generation>:<sequence>`, a code notice's `log_stream`, " +
+					"`log_generation` and `log_seq`.",
 			},
 			"seen": map[string]any{
 				"type": "string",
-				"description": "How far you have read the code log, `<stream>@<generation>:<sequence>` — the " +
-					"`position` of the newest code notice you were shown, or the code source's `newest`. The mark " +
-					"is decided once its node has applied it, so a notice you were shown is never refused as " +
-					"unknown because the node asked had not reached it yet. Omit it to wait for nothing.",
+				"description": "The newest `position` you were shown, so a node that has not reached it yet " +
+					"waits rather than refuses.",
 			},
 			"primary_reasons": map[string]any{
 				"type":  "array",
-				"items": map[string]any{"type": "string"},
-				"description": "Which code reasons land in the PRIMARY half of your code notices, the rest " +
-					"being context. One of: " + words.Or(gitlet.Reasons()) + ". An empty list takes the " +
-					"shipped default (" + words.And(gitlet.DefaultPrimaryReasons) + ") rather than making " +
-					"nothing primary; omit it to leave your choice as it is.",
+				"items": map[string]any{"type": "string", "enum": spelled(gitlet.Reasons())},
+				"description": "The reasons in the primary half of your code notices. An empty list restores " +
+					"the default.",
 			},
 		},
 	})

@@ -24,7 +24,57 @@ import (
 // stopped applying before it; the rows answer where the trim removed the
 // record or they settled it, but never once a log built again answers alone.
 
-// evictedOn reports which of nodes are evicted from one domain's log.
+// goneOn reports which of nodes this node goes on without on one domain's log
+// ([statelog.Standings.Gone]): what every question about passing a peer, or about the
+// generation or the rows it holds, asks. passing is as it takes it.
+func (s *stateLog) goneOn(ctx context.Context, domain statelog.Domain, spec statelog.StreamSpec,
+	log statelog.StandingLog, nodes []string, passing bool) (map[string]bool, error) {
+
+	return s.goneOver(ctx, domain, spec, log, nodes, statelog.Register{Passing: passing}, 0)
+}
+
+// goneOver is [stateLog.goneOn] with what else by says of who asks, and with below as
+// [statelog.Standings.Gone] takes it.
+func (s *stateLog) goneOver(ctx context.Context, domain statelog.Domain, spec statelog.StreamSpec,
+	log statelog.StandingLog, nodes []string, by statelog.Register, below uint64) (map[string]bool, error) {
+
+	out := make(map[string]bool, len(nodes))
+	if len(nodes) == 0 || !domain.ClaimsIdentity() {
+		return out, nil // as [stateLog.evictedOn] has it
+	}
+	standings, err := statelog.NewStandings(ctx, domain, spec, log, s.estate().Reader())
+	if err != nil {
+		return nil, err
+	}
+	by.Stands, by.Walks = s.standsOn(domain), &s.goneWalks
+	for _, node := range nodes {
+		if out[node], err = standings.Gone(ctx, node, by, below); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// standsOn reads where a node's row stands on domain's log: one key per question, since an
+// eviction asks it on its way to the log and may not wait on a listing of the register.
+func (s *stateLog) standsOn(domain statelog.Domain) statelog.PeerReader {
+	return func(ctx context.Context, node string) (statelog.PeerStands, error) {
+		row, _, err := s.fleet.PositionsOf(ctx, node)
+		if err != nil {
+			return statelog.PeerStands{}, fmt.Errorf("engine: read %s's row of the position register: %w", node, err)
+		}
+		at, runs := row.Domains[domain.Name()]
+		if !runs {
+			return statelog.PeerStands{}, nil
+		}
+		return statelog.PeerStands{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation,
+			Seq: at.Seq, StoredAt: at.CheckpointStoredAt, OpenerSeq: at.OpenerSeq,
+			OpenerStoredAt: at.OpenerStoredAt}, nil
+	}
+}
+
+// evictedOn reports which of nodes are evicted from one domain's log, by its order alone:
+// what a status shows, and what this node asks about itself.
 //
 // A READ THAT FAILS IS AN ERROR, never "nobody is evicted" (which strands a
 // fleet on a dead peer's generation) nor "every one is" (which lets a live
@@ -84,14 +134,14 @@ func (s *stateLog) rebuiltOf(ctx context.Context, running *runningLog) (statelog
 	if err != nil {
 		return statelog.Rebuilt{}, err
 	}
-	return standings.Rebuilt(ctx)
+	return standings.Rebuilt(ctx, s.nodeID)
 }
 
-// evictedPeer is [stateLog.evictedOn] of one node, as a reanchor asks it of a record's
-// writer ([statelog.RepeatVoids.Evicted]).
-func (d *runningLog) evictedPeer(s *stateLog) func(context.Context, string) (bool, error) {
-	return func(ctx context.Context, node string) (bool, error) {
-		out, err := s.evictedOn(ctx, d.domain, d.spec, d.standing(), []string{node})
+// gonePeer is [stateLog.goneOn] of one node, as a reanchor asks it ([statelog.ReanchorDeps.PeerGone]).
+func (d *runningLog) gonePeer(s *stateLog) statelog.PeerGone {
+	return func(ctx context.Context, node string, over uint32, below uint64) (bool, error) {
+		out, err := s.goneOver(ctx, d.domain, d.spec, d.standing(), []string{node},
+			statelog.Register{Passing: true, Over: over}, below)
 		return out[node], err
 	}
 }
@@ -132,7 +182,7 @@ func (e *Engine) readersOf(ctx context.Context, running *runningLog) (statelog.L
 		ids[id] = true
 	}
 	delete(ids, c.nodeID)
-	out, err := c.log.evictedOn(ctx, running.domain, running.spec, running.standing(), slices.Sorted(maps.Keys(ids)))
+	out, err := c.log.goneOn(ctx, running.domain, running.spec, running.standing(), slices.Sorted(maps.Keys(ids)), true)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +271,7 @@ func (s *stateLog) fleetGenerations(ctx context.Context, rows []coord.NodePositi
 			unread[name] = err
 			continue
 		}
-		evicted, err := s.evictedOn(ctx, domain, domain.Stream(), statelog.StandingOf(log, verifier), others)
+		evicted, err := s.goneOn(ctx, domain, domain.Stream(), statelog.StandingOf(log, verifier), others, false)
 		if err != nil {
 			unread[name] = err
 			continue
@@ -252,7 +302,7 @@ func floorStands(floor coord.TrimFloor) coord.DomainPosition {
 // passedHolders is what holds the generation a passed verdict on running names, as one
 // beat read the register ([stateLog.fleetGenerations]).
 func (s *stateLog) passedHolders(running *runningLog, newest, given uint32) statelog.GenerationHolders {
-	return statelog.GenerationHolders{Fleet: newest, Evicted: given, Runs: s.runs,
+	return statelog.GenerationHolders{Fleet: newest, Evicted: given, Runs: s.runs, Log: running.log,
 		Openers: func(ctx context.Context, above uint32) (map[uint32]string, error) {
 			enc, err := generationEncoder(running.domain)
 			if err != nil {

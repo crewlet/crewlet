@@ -51,6 +51,18 @@ var ErrRecordUnverified = errors.New("statelog: the record is signed under a key
 // holds, or bytes that are not a frame at all: not written by this fleet.
 var ErrRecordTampered = errors.New("statelog: the record is not signed by this fleet")
 
+// UnopenedRecord is [ErrRecordUnverified] or [ErrRecordTampered] naming the record and the key
+// its frame claims: asking again reads the same, and a person needs both to do anything about it.
+type UnopenedRecord struct {
+	Seq   uint64
+	KeyID string
+	Err   error
+}
+
+func (e *UnopenedRecord) Error() string { return fmt.Sprintf("sequence %d: %v", e.Seq, e.Err) }
+
+func (e *UnopenedRecord) Unwrap() error { return e.Err }
+
 // At answers the body of the record at seq, or why it cannot.
 func (v VerifiedLog) At(ctx context.Context, seq uint64) (string, []byte, time.Time, bool, error) {
 	if v.Log == nil || v.Verifier == nil {
@@ -61,14 +73,23 @@ func (v VerifiedLog) At(ctx context.Context, seq uint64) (string, []byte, time.T
 	if err != nil || !ok {
 		return subject, nil, storedAt, ok, err
 	}
-	body, verdict := v.Verifier.Open(framed)
+	body, err := OpenRecord(v.Verifier, framed)
+	if err != nil {
+		return subject, nil, storedAt, true, &UnopenedRecord{Seq: seq, KeyID: recordseal.ClaimedKeyID(framed), Err: err}
+	}
+	return subject, body, storedAt, true, nil
+}
+
+// OpenRecord answers the body of a signed record, [ErrRecordUnverified] or
+// [ErrRecordTampered] where it is not one this node may decide from.
+func OpenRecord(v *recordseal.Verifier, framed []byte) ([]byte, error) {
+	body, verdict := v.Open(framed)
 	switch verdict {
 	case recordseal.Verified:
-		return subject, body, storedAt, true, nil
+		return body, nil
 	case recordseal.KeyUnknown:
-		return subject, nil, storedAt, true, fmt.Errorf("%w (sequence %d; this node "+
-			"holds %s)", ErrRecordUnverified, seq, words.And(v.Verifier.KeyIDs()))
+		return nil, fmt.Errorf("%w (this node holds %s)", ErrRecordUnverified,
+			words.And(v.KeyIDs()))
 	}
-	return subject, nil, storedAt, true, fmt.Errorf("%w (sequence %d)",
-		ErrRecordTampered, seq)
+	return nil, ErrRecordTampered
 }

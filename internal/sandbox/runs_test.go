@@ -69,7 +69,7 @@ func TestTwoRunsShareARequesterOnlyWhereTheirCeilingsNameOne(t *testing.T) {
 
 // TWO RUNS SHARE A REQUESTER ONLY UNDER ONE PIN (ADR-0109): runs for one
 // person under two pins, a pin and none, or a pin and their own request are
-// apart ([sandbox.PinApart]), so no words pass between them, while one pin
+// apart ([sandbox.PinApart]), so neither waits on the other, while one pin
 // named in two orders is one. Two people are apart by requester, not by pin.
 //
 // Mutation: leave the pin out of SameRequester, read a pin of none as no pin,

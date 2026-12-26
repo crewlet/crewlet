@@ -92,22 +92,23 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 		logger.Print(err)
 		return exitDone
 	}
+	var left func(context.Context) (*int, error)
+	if f.stream != "" {
+		left = hookLeft(f.stepCap, newAgyStreamCount(f.stream, f.fired).made)
+	}
 	answer, token := "", ""
-	if cfg.Endpoint != "" {
+	if cfg.Endpoint != "" && (boundary != boundaryFinish || !stepsSpent(ctx, left)) {
 		took, cancel := context.WithTimeout(ctx, onceBudget)
-		answer, token, err = take(took, cfg, boundary)
+		answer, token, err = ask.take(took, cfg, boundary)
 		cancel()
 		if err != nil {
 			logger.Printf("no note was taken: %v", err)
 		}
 	}
 	if answer != "" {
-		// THE ANSWER FIRST, then its token: a token on the record stands for an
-		// answer written whole.
-		if _, err := io.WriteString(stdout, answer); err != nil {
+		if !(takenNote{answer: answer, token: token}).write(stdout, stderr) {
 			return exitDone
 		}
-		_, _ = io.WriteString(stderr, token+"\n")
 		if in.Event == "Stop" {
 			ask.given(ctx, f, readSaid(f.say), stderr)
 		}
@@ -120,13 +121,11 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 	// but not while its agent rests in this hook, so the engine says it. Its
 	// `end` needs no mark: the hook answers nothing, the run's script keeps the
 	// rest's record and ends the commands (internal/sandbox/executor's agyOver).
-	var left func(context.Context) (*int, error)
-	if f.stream != "" {
-		left = hookLeft(f.stepCap, newAgyStreamCount(f.stream, f.fired).made)
-	}
-	word, said := ask.ask(ctx, f, stderr, "agy-hook", newAgyWatch(in.Transcript, in.FullyIdle, f.pointer).look,
-		left)
-	if word.Do == "say" && writeBlock(stdout, "continue", word.Say, 0) {
+	word, said := ask.ask(ctx, f, cfg, stderr, "agy-hook", newAgyWatch(in.Transcript, in.FullyIdle, f.pointer).look, left)
+	switch {
+	case word.Do == doNote && word.note.write(stdout, stderr):
+		ask.given(ctx, f, said, stderr)
+	case word.Do == "say" && writeBlock(stdout, "continue", word.Say, 0):
 		ask.handed(ctx, f, word, said, stderr)
 	}
 	return exitDone

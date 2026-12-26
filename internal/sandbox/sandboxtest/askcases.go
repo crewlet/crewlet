@@ -28,6 +28,7 @@ var askCases = []struct {
 	{"AnAskIsRecordedRedacted", testAnAskIsRecordedRedacted},
 	{"AnAskIsRecordedOnlyForTheJobThatIsRunning", testAnAskIsRecordedOnlyForTheJobThatIsRunning},
 	{"AJobAsksOneQuestion", testAJobAsksOneQuestion},
+	{"AnAskTheJobsMailRefusesWritesNothing", testAnAskTheJobsMailRefusesWritesNothing},
 	{"TheNextJobOpensWithNoQuestion", testTheNextJobOpensWithNoQuestion},
 	{"AnInvalidAskIsAnError", testAnInvalidAskIsAnError},
 	{"AnAnswerCutsTheRoundWhereTheAskingJobStopped", testAnAnswerCutsTheRoundWhereTheAskingJobStopped},
@@ -222,6 +223,26 @@ func testAJobAsksOneQuestion(t *testing.T, s sandbox.PendingStore) {
 	}
 	if row := mustGet(t, s, "t1"); !reflect.DeepEqual(questionOf(row), first) {
 		t.Errorf("the row holds %+v, want the first question standing", questionOf(row))
+	}
+}
+
+func testAnAskTheJobsMailRefusesWritesNothing(t *testing.T, s sandbox.PendingStore) {
+	// DECIDED ON THE ROW AS THE WRITE FINDS IT, never on one read before: mail
+	// filed between the two would wait on a run that stopped to wait for it.
+	ctx := t.Context()
+	job := mustLaunched(t, s, run("t1"))
+	ask := branchAsk()
+	ask.Unless = func(steer sandbox.RunSteer) bool { return len(steer.Notes) > 0 }
+	fileWake(t, s, "t1", job, sealedWake("w-1", 64))
+	if got, err := s.RecordAsk(ctx, "t1", job, ask); err != nil || got != sandbox.AskMailWaits {
+		t.Fatalf("an ask the job's mail refuses = %q, %v; want %q", got, err, sandbox.AskMailWaits)
+	}
+	if row := mustGet(t, s, "t1"); !reflect.DeepEqual(questionOf(row), sandbox.Ask{}) {
+		t.Errorf("a refused ask wrote %+v on the row", questionOf(row))
+	}
+	ask.Unless = func(steer sandbox.RunSteer) bool { return len(steer.Notes) > 1 }
+	if got, err := s.RecordAsk(ctx, "t1", job, ask); err != nil || got != sandbox.AskRecorded {
+		t.Errorf("an ask the job's mail does not refuse = %q, %v; want it recorded", got, err)
 	}
 }
 

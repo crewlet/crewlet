@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc"
@@ -43,6 +44,8 @@ type shape struct {
 	// runs are its company's runs on its host, none where its boxes are on
 	// Kubernetes.
 	runs []config.HostRun
+	// pod is whether its engine runs in a pod, which has no parent process.
+	pod bool
 }
 
 // budget is what s's memory lines are computed from.
@@ -50,7 +53,7 @@ func (s shape) budget() nodebudget.Node {
 	boot := &config.Bootstrap{}
 	boot.Node.Roles, boot.Node.MaxConcurrent, boot.Store.Objects.Backend = s.roles, s.maxConcurrent, s.objects
 	n := Node(boot.Profile(""), boot, s.cores)
-	n.Runs = s.runs
+	n.Runs, n.Parent = s.runs, !s.pod
 	return n
 }
 
@@ -141,6 +144,8 @@ func writeLines(b *strings.Builder) {
 				size(store.PageCacheShare(0, 1)), size(store.PageCacheShare(1<<50, 1))), "every one"},
 		{"**Stores' rebuilds**", "The processes that rebuild kept sessions' SQLite stores, which share it",
 			mib(shape{roles: everyRole}.budget().Of(0, 0).Rebuild), "running seats"},
+		{"**Parent process**", "What `crewlet run` stays as beside the engine it starts",
+			mib(engineparent.Memory), "every one but a pod, whose engine runs alone (`crewlet engine`)"},
 		{"**Read lane**", "Gitlet's git processes answering reads", mib(gitproc.ReadMemory) + " a read slot",
 			"serving Gitlet"},
 		{"**Transfers**", "Gitlet's clones, fetches and pushes", "a transfer's memory for each at once",
@@ -215,9 +220,9 @@ func writeTerms(b *strings.Builder) {
 // buffers and seals change of it.
 func writeGitletNodes(b *strings.Builder) {
 	b.WriteString("In MiB, rounded, on the `nats` object store:\n\n")
-	b.WriteString("| Node | Seats | Executor's pools | Answers in flight | Page cache | Stores' rebuilds | Read lane " +
-		"| Transfers | Most `gitlet.max_transfers` | Serving share | Background budget | Largest repository " +
-		"maintained (objects) |\n" + rule(12))
+	b.WriteString("| Node | Seats | Executor's pools | Answers in flight | Page cache | Stores' rebuilds | Parent process " +
+		"| Read lane | Transfers | Most `gitlet.max_transfers` | Serving share | Background budget | Largest repository " +
+		"maintained (objects) |\n" + rule(13))
 	var boots []shape
 	for _, s := range gitletShapes() {
 		d := s.divide()
@@ -226,9 +231,9 @@ func writeGitletNodes(b *strings.Builder) {
 			boots = append(boots, s)
 			most, largest = strconv.FormatInt(d.MostTransfers(), 10), "about "+spaced(maintained(d.Background)/1000*1000)
 		}
-		fmt.Fprintf(b, "%s %s | %s | %s | %s | %s | %d | %s | %s | %s | %s |\n", s.row(), whole(d.Lines.Runtime),
-			whole(d.Lines.Answers), whole(d.Lines.PageCache), whole(d.Lines.Rebuild), whole(d.Lines.ReadLane),
-			d.Lanes.Transfers, most, whole(d.Serving), whole(d.Background), largest)
+		fmt.Fprintf(b, "%s %s | %s | %s | %s | %s | %s | %d | %s | %s | %s | %s |\n", s.row(), whole(d.Lines.Runtime),
+			whole(d.Lines.Answers), whole(d.Lines.PageCache), whole(d.Lines.Rebuild), whole(d.Lines.Parent),
+			whole(d.Lines.ReadLane), d.Lanes.Transfers, most, whole(d.Serving), whole(d.Background), largest)
 	}
 	b.WriteString("\nOn the `s3` object store, whose buffers are larger and where a node running seats also seals " +
 		"and restores boxes, the same nodes' transfers:\n\n| Node | Seats | Transfers | Most " +
@@ -362,8 +367,8 @@ func writeLeast(b *strings.Builder) {
 		says string
 		shape
 	}{
-		{"`data`, `ingress` and `seats` at the default `node.max_concurrent`", shape{roles: withoutGitlet}},
-		{"`seats` alone at `node.max_concurrent` 8", shape{roles: seatsAlone, maxConcurrent: 8}},
+		{"`data`, `ingress` and `seats` at the default `node.max_concurrent`", shape{roles: withoutGitlet, pod: true}},
+		{"`seats` alone at `node.max_concurrent` 8", shape{roles: seatsAlone, maxConcurrent: 8, pod: true}},
 	} {
 		fmt.Fprintf(b, "| %s | %s | %s |\n", row.says, mib(leastHolding(row.budget())),
 			mib(leastHolding(row.on(config.ObjectBackendS3).budget())))
@@ -405,13 +410,14 @@ func writeReadings(b *strings.Builder) {
 		"| Boxes | Memory | Budget of the readings | Of the line | Readings | Bounded by |\n" + rule(6))
 	for _, of := range []struct {
 		says     string
+		pod      bool
 		runs     []config.HostRun
 		memories []int64
 	}{
-		{"on Kubernetes", nil, []int64{7 * gibi, 8 * gibi, 16 * gibi}},
-		{"`direct`, running Claude Code", claudeDirect, []int64{8 * gibi, 16 * gibi, 32 * gibi}},
+		{"on Kubernetes", true, nil, []int64{7 * gibi, 8 * gibi, 16 * gibi}},
+		{"`direct`, running Claude Code", false, claudeDirect, []int64{8 * gibi, 16 * gibi, 32 * gibi}},
 	} {
-		n := shape{roles: withoutGitlet, cores: 2, runs: of.runs}.budget()
+		n := shape{roles: withoutGitlet, cores: 2, pod: of.pod, runs: of.runs}.budget()
 		for _, memory := range of.memories {
 			l := n.WithSets(memory, 0, 0)
 			fmt.Fprintf(b, "| %s | %s | %s | %s | %d | %s |\n", of.says, size(memory), mib(l.ReadingBudget),

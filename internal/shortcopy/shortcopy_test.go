@@ -1,6 +1,9 @@
 package shortcopy
 
 import (
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,7 +14,7 @@ var noon = time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 
 // held is member's copy of a stream of three, msgs messages up to last.
 func held(member string, msgs, first, last uint64) streamCopy {
-	return streamCopy{member: member, group: "S-1", members: []string{"a", "b", "c"},
+	return streamCopy{member: idOf(member), group: "S-1", members: ids("a", "b", "c"),
 		msgs: msgs, first: first, last: last, firstAt: noon.Add(-time.Hour), at: noon}
 }
 
@@ -98,7 +101,7 @@ func TestAShortLeaderHandsOverAtOnceAndNotAgainWithinAMinute(t *testing.T) {
 	whole := func(server string) map[string]streamCopy {
 		return copies(with(held("b", 266, 1, 266), func(c *streamCopy) { c.server = server }), false)
 	}
-	r := newRecord("a")
+	r := recordOf("a")
 	if hand, _ := r.look(copies(short, false), whole("first"), noon); len(hand) != 0 {
 		t.Fatalf("a copy that doesn't lead handed over %+v", hand)
 	}
@@ -110,13 +113,13 @@ func TestAShortLeaderHandsOverAtOnceAndNotAgainWithinAMinute(t *testing.T) {
 		"it wasn't elected":         {"c", "first", relookEvery - time.Second, relookEvery},
 		"it led and then restarted": {"b", "second", -1, time.Second},
 	} {
-		r := newRecord("a")
+		r := recordOf("a")
 		hand, _ := r.look(copies(short, true), whole("first"), noon)
-		if len(hand) != 1 || hand[0].stream != "S" || hand[0].member != "b" || hand[0].missing != 69 {
+		if len(hand) != 1 || hand[0].stream != "S" || hand[0].to != "b" || hand[0].missing != 69 {
 			t.Fatalf("the short leader hands over %+v, want S to b for 69", hand)
 		}
-		r.elected("S", c.winner, noon)
-		r.elected("S", "a", noon)
+		r.elected("S", idOf(c.winner), noon)
+		r.elected("S", idOf("a"), noon)
 		if c.sooner > 0 {
 			if hand, _ = r.look(copies(short, true), whole(c.server), noon.Add(c.sooner)); len(hand) != 0 {
 				t.Errorf("%s: handed over again after %s: %+v", name, c.sooner, hand)
@@ -137,7 +140,7 @@ func TestAShortLeaderHandsOverAtOnceAndNotAgainWithinAMinute(t *testing.T) {
 func TestAHandOverInVainIsTriedEverMoreRarely(t *testing.T) {
 	t.Parallel()
 	short := copies(held("a", 197, 70, 266), true)
-	r, server, now := newRecord("a"), "first", noon
+	r, server, now := recordOf("a"), "first", noon
 	wait := func() time.Duration {
 		whole := copies(with(held("b", 266, 1, 266), func(c *streamCopy) { c.server = server }), false)
 		for since := time.Duration(0); since <= 2*handOverEvery; since += relookEvery {
@@ -159,7 +162,7 @@ func TestAHandOverInVainIsTriedEverMoreRarely(t *testing.T) {
 	first("a first start")
 	server = "second"
 	first("the next start")
-	r.elected("S", "b", now)
+	r.elected("S", idOf("b"), now)
 	if got := wait(); got != handOverEvery {
 		t.Errorf("a member that led gets the lead again after %s, want %s", got, handOverEvery)
 	}
@@ -179,12 +182,12 @@ func TestAFreshCopyIsLookedAtEveryFewSeconds(t *testing.T) {
 		want  bool
 	}{
 		"nothing happened":         {true, func(*record) {}, false},
-		"this member was elected":  {true, func(r *record) { r.elected("S", "a", noon) }, true},
-		"another member was":       {true, func(r *record) { r.elected("S", "b", noon) }, false},
+		"this member was elected":  {true, func(r *record) { r.elected("S", idOf("a"), noon) }, true},
+		"another member was":       {true, func(r *record) { r.elected("S", idOf("b"), noon) }, false},
 		"a member was away":        {true, func(r *record) { clear(r.heard); r.unheard("", noon) }, true},
 		"away, and led by another": {false, func(r *record) { clear(r.heard); r.unheard("", noon) }, true},
 	} {
-		r := newRecord("a")
+		r := recordOf("a")
 		r.look(copies(whole, c.leads), b, noon.Add(-time.Second))
 		c.after(r)
 		r.look(copies(whole, c.leads), b, noon)
@@ -230,7 +233,7 @@ func TestAMailboxesLeadMovesOnceTheDifferenceStands(t *testing.T) {
 		}, 1},
 		"seen again after a silence": {func(time.Duration) *streamCopy { return nil }, 0},
 	} {
-		r, hands := newRecord("a"), 0
+		r, hands := recordOf("a"), 0
 		look := func(own streamCopy, at time.Duration) {
 			hand, _ := r.look(copies(own, true), copies(mailbox("b", 12, 266), false), noon.Add(at))
 			hands += len(hand)
@@ -254,12 +257,12 @@ func TestAMailboxesLeadMovesOnceTheDifferenceStands(t *testing.T) {
 // for a stream it won.
 func TestAnElectionAsksAgainABoundedNumberOfTimes(t *testing.T) {
 	t.Parallel()
-	r := newRecord("a")
+	r := recordOf("a")
 	behind, ahead := held("a", 200, 1, 200), copies(held("b", 266, 1, 266), false)
 	if _, again := r.look(copies(behind, true), ahead, noon); again {
 		t.Fatal("asked again with no election")
 	}
-	r.elected("S", "a", noon)
+	r.elected("S", idOf("a"), noon)
 	if _, again := r.look(copies(behind, false), ahead, noon); again {
 		t.Fatal("asked again for a stream this member doesn't lead")
 	}
@@ -282,17 +285,17 @@ func TestAShortCopyIsReportedUntilItIsWhole(t *testing.T) {
 	short, whole := held("a", 197, 70, 266), held("b", 266, 1, 266)
 	later := noon.Add(lookEvery)
 	start := func(until time.Time) *record {
-		r := newRecord("a")
+		r := recordOf("a")
 		for at := noon; !at.After(until); at = at.Add(relookEvery) { //fixedwait:stated the instants the test looks at
 			r.look(copies(short, false), copies(whole, false), at)
 		}
 		return r
 	}
-	if r := start(later.Add(-relookEvery)); len(r.short()) != 0 || !r.unsettled(later) {
-		t.Errorf("before a minute %+v is reported, unsettled %t; want nothing and true", r.short(), r.unsettled(later))
+	if r := start(later.Add(-relookEvery)); len(r.short(noon)) != 0 || !r.unsettled(later) {
+		t.Errorf("before a minute %+v is reported, unsettled %t; want nothing and true", r.short(noon), r.unsettled(later))
 	}
 	r := start(later)
-	if got := r.short(); len(got) != 1 || got[0] != (Short{Stream: "S", Member: "b", Missing: 69, Since: noon}) {
+	if got := r.short(noon); len(got) != 1 || !reflect.DeepEqual(got[0], Short{Stream: "S", Member: "b", Missing: 69, Since: noon, Whole: []string{"b"}, member: idOf("b")}) {
 		t.Fatalf("after a minute %+v is reported, want S, 69 that b holds", got)
 	}
 	if !r.unsettled(later) {
@@ -306,13 +309,13 @@ func TestAShortCopyIsReportedUntilItIsWhole(t *testing.T) {
 		"the counts are open": {copies(short, false),
 			copies(with(whole, func(c *streamCopy) { c.last, c.msgs = 400, 300 }), false), 1},
 		"it is still short an hour on":   {copies(short, false), copies(whole, false), 1},
-		"it holds as much again":         {copies(with(whole, func(c *streamCopy) { c.member = "a" }), false), copies(whole, false), 0},
+		"it holds as much again":         {copies(with(whole, func(c *streamCopy) { c.member = idOf("a") }), false), copies(whole, false), 0},
 		"the stream is gone from here":   {map[string]streamCopy{}, copies(whole, false), 0},
-		"the member is out of the group": {copies(with(short, func(c *streamCopy) { c.members = []string{"a", "c"} }), false), copies(whole, false), 0},
+		"the member is out of the group": {copies(with(short, func(c *streamCopy) { c.members = ids("a", "c") }), false), copies(whole, false), 0},
 	} {
 		r := start(later)
 		r.look(c.own, c.others, noon.Add(time.Hour))
-		if got := r.short(); len(got) != c.want {
+		if got := r.short(noon); len(got) != c.want {
 			t.Errorf("%s: %+v is reported, want %d", name, got, c.want)
 		}
 	}
@@ -322,17 +325,17 @@ func TestAShortCopyIsReportedUntilItIsWhole(t *testing.T) {
 // stopped at that very moment, and nothing says what a next look had found.
 func TestOneLookRaisesNoAlarm(t *testing.T) {
 	t.Parallel()
-	r := newRecord("a")
+	r := recordOf("a")
 	short, whole := copies(held("a", 197, 70, 266), false), copies(held("b", 266, 1, 266), false)
 	r.look(short, whole, noon)
 	if late := noon.Add(lookEvery); r.unsettled(late) {
 		t.Error("a member silent for a minute is still asked every few seconds")
 	}
-	if got := r.short(); len(got) != 0 {
+	if got := r.short(noon); len(got) != 0 {
 		t.Errorf("one look reports %+v", got)
 	}
 	r.look(short, whole, noon.Add(time.Hour))
-	if got := r.short(); len(got) != 0 {
+	if got := r.short(noon); len(got) != 0 {
 		t.Errorf("two looks an hour apart report %+v", got)
 	}
 }
@@ -342,20 +345,20 @@ func TestOneLookRaisesNoAlarm(t *testing.T) {
 // member's answer names the stream.
 func TestAMemberKnowsWhichCopiesItHasNotCompared(t *testing.T) {
 	t.Parallel()
-	r := newRecord("a")
+	r := recordOf("a")
 	whole := held("a", 266, 1, 266)
 	b, c := copies(held("b", 266, 1, 266), false), copies(held("c", 266, 1, 266), false)
 	r.look(copies(whole, false), b, noon)
-	if !r.unheard("", noon) || !r.unheard("c", noon) {
+	if !r.unheard("", noon) || !r.unheard(idOf("c"), noon) {
 		t.Error("a member that leads nothing waits for no copy, and may be short itself")
 	}
 	r.look(copies(whole, true), b, noon)
-	if !r.unheard("", noon) || !r.unheard("c", noon) || r.unheard("b", noon) || r.unheard("a", noon) || r.unheard("z", noon) {
+	if !r.unheard("", noon) || !r.unheard(idOf("c"), noon) || r.unheard(idOf("b"), noon) || r.unheard(idOf("a"), noon) || r.unheard(idOf("z"), noon) {
 		t.Errorf("after b's answer: any %t, a %t, b %t, c %t, z %t; want c's alone unheard",
-			r.unheard("", noon), r.unheard("a", noon), r.unheard("b", noon), r.unheard("c", noon), r.unheard("z", noon))
+			r.unheard("", noon), r.unheard(idOf("a"), noon), r.unheard(idOf("b"), noon), r.unheard(idOf("c"), noon), r.unheard(idOf("z"), noon))
 	}
 	r.look(copies(whole, true), map[string]streamCopy{}, noon)
-	if !r.unheard("c", noon) {
+	if !r.unheard(idOf("c"), noon) {
 		t.Error("an answer that doesn't name the stream passed for its copy")
 	}
 	r.look(copies(whole, true), c, noon)
@@ -376,14 +379,116 @@ func TestAMemberKnowsWhichCopiesItHasNotCompared(t *testing.T) {
 // The member that holds the most more is the one named, a stream at a time.
 func TestAShortCopyNamesTheMemberThatHoldsTheMost(t *testing.T) {
 	t.Parallel()
-	r := newRecord("a")
+	r := recordOf("a")
 	own := copies(held("a", 100, 1, 266), false)
 	for at := time.Duration(0); at <= lookEvery; at += relookEvery {
 		r.look(own, copies(held("b", 197, 70, 266), false), noon.Add(at))
 		r.look(own, copies(held("c", 266, 1, 266), false), noon.Add(at))
 	}
-	if got := r.short(); len(got) != 1 || got[0].Member != "c" || got[0].Missing != 166 {
+	if got := r.short(noon); len(got) != 1 || got[0].Member != "c" || got[0].Missing != 166 {
 		t.Errorf("%+v is reported, want S once, 166 that c holds", got)
+	}
+}
+
+// The members nobody may stop are named: the one that holds the most, whether it answers
+// or not, and each whose last answer holds as much. One that is short as well, whose
+// counts are open or that holds none isn't.
+func TestAShortCopyNamesTheWholeOnes(t *testing.T) {
+	t.Parallel()
+	other := held("e", 266, 1, 266)
+	other.group = "another"
+	r := recordOf("a")
+	for _, c := range []streamCopy{held("b", 266, 1, 266), held("c", 197, 70, 266), held("d", 270, 1, 270), other, held("f", 260, 1, 260)} {
+		c.members = ids("a", "b", "c", "d", "e", "f")
+		r.said[c.member] = report{at: noon, copies: copies(c, false)}
+	}
+	r.said[idOf("g")] = report{at: noon, copies: map[string]streamCopy{}}
+	r.differs[pair{"S", idOf("b")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
+	own := copies(held("a", 197, 70, 266), false)
+	weighAll(r, own, noon)
+	if got := r.short(noon); len(got) != 1 || !slices.Equal(got[0].Whole, []string{"b", "d"}) {
+		t.Errorf("reported %+v, want b and d named as whole", got)
+	}
+	// An hour later b is away, d has taken more, and c, short as this one, counts more than b did.
+	later := noon.Add(time.Hour)
+	for _, c := range []streamCopy{held("d", 1270, 1, 1270), held("c", 1197, 70, 1266)} {
+		c.members = ids("a", "b", "c", "d", "e", "f")
+		r.said[c.member] = report{at: later, copies: copies(c, false)}
+	}
+	weighAll(r, copies(held("a", 1197, 70, 1266), false), later)
+	if got := r.short(later); len(got) != 1 || !slices.Equal(got[0].Whole, []string{"b", "d"}) {
+		t.Errorf("with b away %+v, want b and d named as before", got)
+	}
+}
+
+// A COPY COUNTED AS WHOLE BESIDE THIS ONE IS WEIGHED ANEW WHEN THIS ONE TURNS OUT TO BE SHORT: as
+// full as a short copy is short, and the member that holds more is the only whole one then.
+func TestACopyAsFullAsAShortOneIsNotWhole(t *testing.T) {
+	t.Parallel()
+	r := recordOf("a")
+	own, fullest := copies(held("a", 197, 70, 266), false), copies(held("b", 266, 1, 266), false)
+	third := copies(held("c", 197, 70, 266), true)
+	hear := func(member string, theirs map[string]streamCopy, now time.Time) {
+		r.hears(idOf(member), "", theirs, now)
+		r.look(own, theirs, now)
+	}
+	hear("c", third, noon)
+	if got := r.full["S"][idOf("c")]; got != copyWhole {
+		t.Fatalf("before anybody held more, c's copy counts as %q", got)
+	}
+	r.known["S"] = known{Stream: "S", Since: noon} // Told of from the first look on.
+	now := noon.Add(time.Hour)                     // c is away by then.
+	hear("b", fullest, now)
+	if b, c := r.full["S"][idOf("b")], r.full["S"][idOf("c")]; b != copyWhole || c != copyLacking || !r.copyFirst("S", idOf("b"), now) || r.copyFirst("S", idOf("c"), now) {
+		t.Errorf("b's copy counts as %q, c's as %q; copied first: b's %t, c's %t", b, c, r.copyFirst("S", idOf("b"), now), r.copyFirst("S", idOf("c"), now))
+	}
+}
+
+// THE ONLY WHOLE COPY STAYS THE ONLY ONE WHILE ITS MEMBER IS AWAY: the others go on taking
+// messages, and a short copy soon counts more than the whole one did. Whoever starts that
+// member is told to copy its store first. Back, it is judged by what it holds then.
+func TestTheOnlyWholeCopyIsStillNamedWhenItsMemberIsAway(t *testing.T) {
+	t.Parallel()
+	r, own := threeCopies(held("a", 197, 70, 266), held("b", 266, 1, 266), leader(held("c", 197, 70, 266)), noon)
+	r.differs[pair{"S", idOf("b")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
+	const start = "copy its stream.store_dir, then start it"
+	whole := func(now time.Time, want ...string) {
+		t.Helper()
+		weighAll(r, own, now)
+		if got := r.short(noon); len(got) != 1 || !slices.Equal(got[0].Whole, want) {
+			t.Errorf("reported %+v, want %q named as whole", got, want)
+		}
+	}
+	whole(noon, "b")
+	later := noon.Add(time.Hour)
+	own["S"] = with(held("a", 1197, 70, 1266), func(c *streamCopy) { c.copies = 3 })
+	c := with(leader(held("c", 1197, 70, 1266)), func(c *streamCopy) { c.copies = 3 })
+	r.said[idOf("c")] = report{at: later, copies: map[string]streamCopy{"S": c}, since: noon, stood: map[string]time.Time{"S": later}}
+	whole(later, "b")
+	if _, why := r.spare("S", own, before(250), later); !strings.HasSuffix(why, start) {
+		t.Errorf("with b away: %q, want %q", why, start)
+	}
+	r.said[idOf("b")] = report{at: later, copies: map[string]streamCopy{"S": with(held("b", 1266, 1, 1266), func(c *streamCopy) { c.copies = 3 })}, since: later}
+	r.said[idOf("c")].copies["S"] = with(c, func(c *streamCopy) { c.msgs, c.first = 1266, 1 })
+	whole(later, "b", "c")
+}
+
+// A MEMBER THAT HOLDS NO MORE THAN THIS SHORT ONE NOW IS NOT CALLED WHOLE any longer, though the
+// one that holds the most is away and there is nothing else to hold it against.
+func TestACopyThatShrankWhileTheFullestIsAwayIsNotCalledWhole(t *testing.T) {
+	t.Parallel()
+	r, own := threeCopies(held("a", 197, 70, 266), held("b", 266, 1, 266), leader(held("c", 266, 1, 266)), noon)
+	r.differs[pair{"S", idOf("b")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
+	for _, c := range []struct {
+		now  time.Time
+		copy streamCopy
+		want []string
+	}{{noon, r.said[idOf("c")].copies["S"], []string{"b", "c"}}, {noon.Add(time.Hour), with(held("c", 197, 70, 266), func(c *streamCopy) { c.copies = 3 }), []string{"b"}}} {
+		r.said[idOf("c")] = report{at: c.now, copies: map[string]streamCopy{"S": c.copy}, since: noon}
+		weighAll(r, own, c.now)
+		if got := r.short(c.now); len(got) != 1 || !slices.Equal(got[0].Whole, c.want) {
+			t.Errorf("c holds %d messages: reported %+v, want %q named as whole", c.copy.msgs, got, c.want)
+		}
 	}
 }
 
@@ -393,24 +498,43 @@ func TestCopiesInReadsTheEnginesReplicatedStreams(t *testing.T) {
 	t.Parallel()
 	stream := func(name, group string) server.StreamDetail {
 		return server.StreamDetail{Name: name, RaftGroup: group,
-			Cluster: &server.ClusterInfo{Leader: "a", Replicas: []*server.PeerInfo{{Name: "b"}, {Name: "c"}}},
+			Cluster: &server.ClusterInfo{RaftGroup: "S-1", Leader: "a", LeaderSince: &noon, Replicas: peers("b", "c")},
 			Config:  &server.StreamConfig{MaxAge: time.Minute, Retention: server.InterestPolicy},
 			State:   server.StreamState{Msgs: 5, FirstSeq: 2, LastSeq: 9, FirstTime: noon}}
 	}
 	info := &server.JSInfo{ID: "started once", Now: noon.Add(time.Second), AccountDetails: []*server.AccountDetail{
-		{Id: server.DEFAULT_GLOBAL_ACCOUNT, Streams: []server.StreamDetail{stream("S", "S-1"), stream("ONE", "")}},
+		{Id: server.DEFAULT_GLOBAL_ACCOUNT, Streams: []server.StreamDetail{stream("S", "S-1"), stream("ONE", ""), stream("NOBODY", "S-3")}},
 		{Id: "OTHER", Streams: []server.StreamDetail{stream("T", "S-2")}},
 	}}
-	got := copiesIn(info, "a")
+	// A member that is listed without its id: nobody can tell who is in that group.
+	info.AccountDetails[0].Streams[2].Cluster.Replicas = []*server.PeerInfo{peers("b")[0], {Name: "c"}}
+	got, _ := copiesIn(info, "a")
 	if len(got) != 1 {
 		t.Fatalf("read %d copies, want S alone: %+v", len(got), got)
 	}
 	s := got["S"]
-	if !s.leads || s.group != "S-1" || len(s.members) != 3 || s.msgs != 5 || s.first != 2 || s.last != 9 ||
+	if !s.leads || s.leader != idOf("a") || s.group != "S-1" || len(s.members) != 3 || s.msgs != 5 || s.first != 2 || s.last != 9 ||
 		!s.firstAt.Equal(noon) || !s.at.Equal(info.Now) || s.server != info.ID || s.keepsFor != time.Minute || !s.dropsOnAcks {
 		t.Errorf("S reads as %+v", s)
 	}
-	if len(copiesIn(nil, "a")) != 0 {
+	// A stream of one copy has no group and a leader all the same. One whose log closed while
+	// it led goes on naming itself, without since when.
+	cluster := info.AccountDetails[0].Streams[0].Cluster
+	for _, c := range []struct {
+		group, leader, member, want string
+	}{{"", "a", "a", "a"}, {"S-1", "a", "a", ""}, {"S-1", "a", "b", "a"}, {"S-1", "", "a", ""}} {
+		cluster.RaftGroup, cluster.Leader, cluster.LeaderSince = c.group, c.leader, nil
+		want := peerID("")
+		if c.want != "" {
+			want = idOf(c.want)
+		}
+		got, _ := copiesIn(info, c.member)
+		if s := got["S"]; s.leader != want || s.leads != (c.want == c.member) {
+			t.Errorf("%s, naming %q in group %q without since when, reads as led by %q, by itself %t; want %q",
+				c.member, c.leader, c.group, s.leader, s.leads, c.want)
+		}
+	}
+	if none, _ := copiesIn(nil, "a"); len(none) != 0 {
 		t.Error("no report read as copies")
 	}
 }

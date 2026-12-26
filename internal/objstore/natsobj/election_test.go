@@ -102,7 +102,10 @@ func TestAReadWaitsOutAMemberAnsweringFromItsOwnCopy(t *testing.T) {
 			return err
 		}},
 		{"the bucket's clock", whole, func(ctx context.Context, b *natsobj.Backend, _, _ string) error {
-			_, err := b.Clock(ctx)
+			at, err := b.Clock(ctx)
+			if err == nil && at.Equal(jsapitest.OwnClock) {
+				return errors.New("the bucket's clock is that member's own")
+			}
 			return err
 		}},
 		{"a listing's count of its names", page(metadata, false),
@@ -245,12 +248,14 @@ func TestAReadOfAStreamThatIsNotThereFailsAtOnce(t *testing.T) {
 	}
 }
 
-// A READ WHOSE CONSUMER'S CREATE A MEMBER DROPS IS ASKED AGAIN, not waited for
-// until its caller's deadline: while the metadata group elects, a member that
-// is not its leader drops the create without a word (on a cluster too young to
-// answer 10008), and the reply never comes once a leader is elected.
+// A READ WHOSE CONSUMER'S CREATE A MEMBER DROPS ASKS FOR ANOTHER inside a
+// write's term, never waiting the first out: a member that is leaving, or that
+// does not lead the metadata group, drops the create without a word, and the
+// reply never comes. The broker here has no peers and is asked as one with peers
+// is.
 //
-// Mutant: the create asked once — the get waits out its whole deadline.
+// Mutant: the create asked as a metadata write is — the get fails at its
+// deadline.
 func TestAReadWhoseConsumerCreateWasDroppedAsksAgain(t *testing.T) {
 	t.Parallel()
 	srv, _, name := accountBucket(t)
@@ -263,17 +268,13 @@ func TestAReadWhoseConsumerCreateWasDroppedAsksAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A TERM OF A SECOND, the production one being a clustered election's
-	// fifteen: what is held is that the create is asked again, not when.
-	timing := jsprovision.Clustered(false).Timing()
-	timing.AskTerm = time.Second
 	b, err := natsobj.OpenAt(t.Context(), client, natsobj.Config{MaxBytes: testCeiling, Replicas: 1},
-		timing)
+		jsprovision.Clustered(true).Timing())
 	if err != nil {
 		t.Fatalf("open the bucket: %v", err)
 	}
 	dropped := jsapitest.DropFirst(t, srv, jsapitest.ConsumerCreate(natsobj.Stream), 1)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), jsprovision.AskTerm(true)-jsprovision.ReadTerm)
 	defer cancel()
 	if err := get(ctx, b, name); err != nil {
 		t.Fatalf("a get whose consumer's first create was dropped failed rather than asking "+
@@ -281,6 +282,33 @@ func TestAReadWhoseConsumerCreateWasDroppedAsksAgain(t *testing.T) {
 	}
 	if n := dropped.Count(); n != 1 {
 		t.Errorf("the broker dropped %d creates, want the 1 the case staged", n)
+	}
+}
+
+// A GET IS DONE ONCE IT HAS ITS OBJECT, not once the broker has said its consumer
+// is gone: the removal is a request to the metadata leader, and one lost with a
+// member that left would hold a download that had every byte.
+//
+// Mutant: the removal asked for and waited on — the get is still closing when it
+// is asked for and unanswered.
+func TestAGetDoesNotWaitForItsConsumersRemoval(t *testing.T) {
+	t.Parallel()
+	srv, b, name := accountBucket(t)
+	removals := jsapitest.Hold(t, srv, jsapitest.ConsumerDelete(natsobj.Stream))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- get(ctx, b, name) }()
+	if _, err := removals.Next(ctx); err != nil {
+		t.Fatalf("the get never had its consumer removed: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("the get = %v", err)
+		}
+	case <-time.After(jsprovision.ReadTerm * 5): //fixedwait:liveness
+		t.Error("the get has its object and still waits for its consumer's removal")
 	}
 }
 

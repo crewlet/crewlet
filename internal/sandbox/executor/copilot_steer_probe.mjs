@@ -12,10 +12,12 @@
 //   {"op":"held","kinds":[...]}         the events session.getEvents answers from now on
 //   {"op":"hold-sends"}                 sends wait, once reported, for…
 //   {"op":"release-sends","fail":F}     …this, failing where F is true
+//   {"op":"tasks","tasks":[...]}        the background work rpc.tasks.list answers from now on
 //
 // Reports, one JSON object a line on stdout: `joined` (the hooks registered),
 // `holding` (hold-sends applied), `send` (the options the extension passed),
-// `abort`, `log` (message, level), `hooked` (name, output), `error`.
+// `abort`, `log` (message, level), `hooked` (name, output), `error`, and
+// `register`, `cancel` (the task's id) and `complete` for the rpc.tasks calls.
 
 import { createInterface } from "node:readline"
 
@@ -24,6 +26,8 @@ const handlers = []
 let hooks = {}
 let held = null
 let kinds = null // null: a Copilot that does not answer what it holds
+let work = []
+let client = null // the client task registered
 
 const session = {
   on(handler) {
@@ -44,6 +48,26 @@ const session = {
   },
   async log(message, options) {
     report({ op: "log", message, level: options?.level ?? "info" })
+  },
+  rpc: {
+    tasks: {
+      async list() {
+        return { tasks: client === null ? work : [...work, client] }
+      },
+      async register(task) {
+        report({ op: "register" })
+        client = { id: "client-1", type: "client", status: "running", sequence: 1, description: task.description }
+        return { task: client }
+      },
+      async cancel({ id }) {
+        report({ op: "cancel", message: id })
+        for (const t of work) if (t.id === id) t.status = "cancelled"
+      },
+      async update({ update }) {
+        report({ op: "complete", message: update.kind })
+        client.status = update.kind
+      },
+    },
   },
 }
 
@@ -74,6 +98,7 @@ function listen() {
         const command = JSON.parse(line)
         if (command.op === "event") for (const h of handlers) h(command.event)
         if (command.op === "held") kinds = command.kinds
+        if (command.op === "tasks") work = command.tasks
         if (command.op === "hold-sends") {
           let open
           held = { promise: new Promise((resolve) => (open = resolve)), open: (pass) => open(pass) }

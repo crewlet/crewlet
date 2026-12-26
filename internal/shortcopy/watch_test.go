@@ -1,18 +1,117 @@
 package shortcopy
 
 import (
+	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 )
+
+// nameOf is the name of one of the tests' members, none for no member.
+func nameOf(member peerID) string { return recordOf("a").names[member] }
+
+// ownCopy is the server of member a, as one that counts this copy of stream S, or none, or that
+// has its streams [switchedOff].
+type ownCopy struct{ *streamCopy }
+
+var switchedOff = &streamCopy{}
+
+func (ownCopy) Name() string { return "a" }
+
+func (c ownCopy) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
+	info := &server.JSInfo{Now: time.Now(), Disabled: c.streamCopy == switchedOff}
+	if c.streamCopy == nil || info.Disabled {
+		return info, nil
+	}
+	s := server.StreamDetail{Name: "S", RaftGroup: c.group, Cluster: &server.ClusterInfo{Leader: nameOf(c.leader)},
+		Config: &server.StreamConfig{Name: "S", Replicas: c.copies},
+		State:  server.StreamState{Msgs: c.msgs, FirstSeq: c.first, LastSeq: c.last, FirstTime: c.firstAt}}
+	for _, member := range c.members {
+		if member != idOf("a") && member != c.leader {
+			s.Cluster.Replicas = append(s.Cluster.Replicas, &server.PeerInfo{Name: nameOf(member), Peer: string(member)})
+		}
+	}
+	info.AccountDetails = []*server.AccountDetail{{Id: server.DEFAULT_GLOBAL_ACCOUNT, Streams: []server.StreamDetail{s}}}
+	return info, nil
+}
+
+// Only another member's answer is taken, never this one's own. A member whose server switched
+// its streams off is still one, by a group held here, by one that another reports, or by what
+// it said before. A server that runs no JetStream answers the same and is none: it may be gone
+// a moment later, and every look would wait for it. What runs a member is what its answer names.
+func TestOnlyAnotherMembersAnswerCounts(t *testing.T) {
+	t.Parallel()
+	off := &server.JSInfo{Disabled: true}
+	for name, c := range map[string]struct {
+		from        *server.ServerInfo
+		data        *server.JSInfo
+		counts, off bool
+	}{
+		"another member":                     {&server.ServerInfo{Name: "b"}, &server.JSInfo{}, true, false},
+		"this one":                           {&server.ServerInfo{Name: "a"}, &server.JSInfo{}, false, false},
+		"one that says no counts":            {&server.ServerInfo{Name: "b"}, nil, false, false},
+		"one that names no server":           {nil, &server.JSInfo{}, false, false},
+		"one of a group here, switched off":  {&server.ServerInfo{Name: "c"}, off, true, true},
+		"one of another group, switched off": {&server.ServerInfo{Name: "d"}, off, true, true},
+		"one heard before, switched off":     {&server.ServerInfo{Name: "e"}, off, true, true},
+		"one without JetStream":              {&server.ServerInfo{Name: "x"}, off, false, false},
+	} {
+		own := held("a", 266, 1, 266)
+		w := &Watch{ns: ownCopy{&own}, record: recordOf("a")}
+		w.record.said[idOf("b")] = report{copies: copies(with(held("b", 9, 1, 9), func(c *streamCopy) { c.members = ids("b", "d") }), false)}
+		w.record.said[idOf("e")] = report{}
+		if c.from != nil {
+			c.from.Metadata = RunBy(c.from.Name + ":1")
+		}
+		body, err := json.Marshal(server.ServerAPIJszResponse{Server: c.from, Data: c.data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.answered(&nats.Msg{Data: body})
+		if c.counts && w.record.processes[idOf(c.from.Name)] != c.from.Name+":1" {
+			t.Errorf("%s: it is run by %q", name, w.record.processes[idOf(c.from.Name)])
+		}
+		counts, off := false, false
+		for member, said := range w.record.said {
+			if !said.at.IsZero() {
+				counts, off = c.from != nil && member == idOf(c.from.Name), said.off
+			}
+		}
+		if counts != c.counts || off != c.off {
+			t.Errorf("%s: counts %t, with its streams off %t; want %t, %t", name, counts, off, c.counts, c.off)
+		}
+	}
+}
+
+// A SERVER THAT HAS SWITCHED ITS STREAMS OFF SHOWS NO COPIES, and what its member's lacked they
+// still lack: the alarm stands, and the note for the next start with it. What the others say
+// counts on.
+func TestAMemberWithItsOwnStreamsOffKeepsWhatItKnows(t *testing.T) {
+	t.Parallel()
+	w := &Watch{ns: brokenServer{}, storeDir: t.TempDir(), record: newRecord("a")}
+	w.record.differs[pair{"S", idOf("b")}] = difference{since: noon.Add(-lookEvery), last: noon, missing: 69}
+	w.remember()
+	body, err := json.Marshal(server.ServerAPIJszResponse{Server: &server.ServerInfo{Name: "c"}, Data: &server.JSInfo{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.answered(&nats.Msg{Data: body})
+	w.remember()
+	noted, err := readKnown(w.storeDir)
+	if got := w.record.short(noon); len(got) != 1 || len(noted) != 1 || err != nil || w.record.said[idOf("c")].at.IsZero() || w.record.names.of(idOf("c")) != "c" {
+		t.Errorf("reported %+v, noted %+v (%v), c's answer taken: %t", got, noted, err, !w.record.said[idOf("c")].at.IsZero())
+	}
+}
 
 // A server that says it is there is asked at once when this member holds a stream whose copy
 // there it hasn't compared since it last asked; the same words from any other server, every
 // ten seconds from each, ask nobody.
 func TestAServerThatJoinsIsAskedAtOnce(t *testing.T) {
 	t.Parallel()
-	w := &Watch{wake: make(chan struct{}, 1), record: newRecord("a")}
+	w := &Watch{wake: make(chan struct{}, 1), record: recordOf("a")}
 	w.record.look(copies(held("a", 266, 1, 266), true), copies(held("b", 266, 1, 266), false), noon)
 	for name, c := range map[string]struct {
 		says string
@@ -38,11 +137,52 @@ func TestAServerThatJoinsIsAskedAtOnce(t *testing.T) {
 	}
 }
 
+// THIS MEMBER'S COPIES ARE READ BEFORE THE OTHERS ARE ASKED, each time everyone is: what one of them
+// answers then is held against a look that is older than its own ([record.madeUp]).
+func TestTheOwnCopiesAreReadBeforeTheOthersAreAsked(t *testing.T) {
+	t.Parallel()
+	w := (&groupOfThree{}).watch(t)
+	w.system, w.answers, w.wake = w.engine, w.engine.NewInbox(), make(chan struct{}, 1)
+	questions, err := w.engine.SubscribeSync(everyServer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type look struct{ asked, before int }
+	reads, looks := 0, make(chan look, 3)
+	w.ns = ownCopyNow(func() *streamCopy {
+		reads++
+		if err := w.engine.Flush(); err != nil { // What was asked by now has come back.
+			t.Error(err)
+		}
+		asked, _, err := questions.Pending()
+		if err != nil {
+			t.Error(err)
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		looks <- look{asked, int(w.record.before["S"].msgs)}
+		return new(held("a", uint64(reads), 1, uint64(reads)))
+	})
+	ctx, stop := context.WithCancel(t.Context())
+	ran := make(chan struct{})
+	go func() { defer close(ran); w.run(ctx) }()
+	for n := range 3 {
+		if got := <-looks; got != (look{n, n}) {
+			t.Errorf("read %d of this member's copies comes after %d questions and finds read %d kept, want %d and %d", n+1, got.asked, got.before, n, n)
+		}
+		if n < 2 {
+			w.askEveryone()
+		}
+	}
+	stop()
+	<-ran
+}
+
 // Everyone is asked again once a minute, and at each tick while a copy this leader waits for
 // hasn't been compared.
 func TestALeaderAsksOnWhileAMemberIsAway(t *testing.T) {
 	t.Parallel()
-	w := &Watch{record: newRecord("a")}
+	w := &Watch{record: recordOf("a")}
 	now := time.Now()
 	if w.due(now) || !w.due(now.Add(-lookEvery)) {
 		t.Errorf("due right after an ask %t, a minute after %t; want false and true", w.due(now), w.due(now.Add(-lookEvery)))

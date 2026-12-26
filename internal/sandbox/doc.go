@@ -103,7 +103,7 @@
 // A save takes its place only while its job runs undecided ([licensesSave]),
 // in one read-decide-write; every final read writes its decision first, so a
 // final take never loses its place to a save. Place, save point and cursor come
-// from ONE read before the pack: the place order is the content order.
+// from ONE read before the pack.
 //
 // # A save taken as its job works
 //
@@ -121,8 +121,7 @@
 //
 // # A save is offered by the poll, from memory
 //
-// The poll reaches every running box; another trigger is a second way in.
-// The offer decides from memory, never blocking the keepalive;
+// The poll reaches every running box. The offer decides from memory, never blocking the keepalive;
 // [maxConcurrentSaves] slots bound packs and uploads.
 //
 // # A save as its node drains
@@ -166,8 +165,8 @@
 //
 // # Never a session that ran out of context
 //
-// Recorded on [PendingRun.SpentSessions] with how it was spent
-// ([sessionSpent]); every path refuses to take it up and says which.
+// Recorded on [PendingRun.SpentSessions] with how ([sessionSpent]); no path
+// takes it up.
 //
 // # Never a failed launch
 //
@@ -183,7 +182,7 @@
 //
 // [ErrResumeUnavailable] is a failure of routing, not of the run: settling it
 // would discard the turn. [ErrResumeElsewhere] counts nothing toward the resume
-// give-up while a live node may resume it ([CoordinatorOptions.ResumableElsewhere]).
+// give-up while another node may resume it ([CoordinatorOptions.ResumableElsewhere]).
 // [Resumer] hands back an opaque blob, so this package imports no agent code.
 //
 // # Seat counts
@@ -197,8 +196,8 @@
 //
 // # Recounting a seat
 //
-// From one listing, the store the arbiter; an unreadable store leaves the
-// counts alone. A recount during which this node moved the seat reads again.
+// From one listing; an unreadable store leaves the counts alone. A recount during
+// which this node moved the seat reads again.
 //
 // # Every write that moves a run between its seat's sets moves the count once
 //
@@ -226,17 +225,19 @@
 //
 // # Launching a run
 //
-// The row comes first and names the box right BEFORE its job starts; one a
-// crash leaves unnamed is its host's ([Waiter.sweep]). A first launch failing once
-// its row may be written ends that job ([UnopenedLaunchError]): nothing claims it.
-// A relaunch's row stays its CLAIM, the new job reserved on it ([RunRelaunch]), so
-// one that gets no box gives it back ([KeptOutcome]). One whose job was opened and
-// never started ends the run, and says what was lost ([launchOpening.lost]).
+// The row comes first and names the box in the last write before the job's process
+// starts ([RunRequest.Begin]); a box a crash leaves unnamed is its host's
+// ([Waiter.sweep]). A first launch failing once its row may be written ends that job
+// ([UnopenedLaunchError]): nothing claims it. A relaunch's row stays its CLAIM, the
+// new job reserved on it ([RunRelaunch]), so one whose job never ran gives it back,
+// by its launch or the seat's next holder ([Coordinator.reviveRound]). One whose job
+// was opened may have run: the run ends, saying what was lost ([launchOpening.lost]).
+// AN OLDER PEER gives a reserved claim back too, or ends it as a tail; it keeps
+// [LaunchRecord.TookAnswer] unread, and a prepared box it leaves named may read lost.
 //
 // # The seat is held from the row, not from the announcement
 //
-// Counted as the row's write is answered: off ExecutorLaunched, the seat's next
-// mail could outrun the count.
+// Off ExecutorLaunched, the seat's next mail could outrun the count.
 //
 // # Keys a later build adds
 //
@@ -295,23 +296,23 @@
 //
 // # Lost jobs
 //
-// A job cut off by something outside it (its engine's restart, its box or node
-// gone) is no result to judge. The waiter records the verdict on the row
+// A job cut off from outside (its engine restarted, its box gone, its node gone
+// or stopped) is no result to judge. The verdict goes on the row
 // ([PendingRun.Lost]), where no forged completion can restart a round, and the
-// seat's holder carries the round on ([Coordinator.carryOnLost]), at most
+// holder carries the round on ([Coordinator.carryOnLost]), at most
 // [MaxRoundLosses] times.
 //
 // # Parking a question
 //
 // Freed and opened as one move: between two, the answer runs as another turn.
 //
-// # A box left on its host
+// # A left box's reclaimer
 //
-// Each box has one reclaimer, by its record, which a kill deletes only with the
-// box ([Provider.Kill]), so a failed kill is retried. One recording its run
-// is its host's sweep's ([Waiter.sweep]), off its row, so a parked box lives
-// to its pause TTL; a check's, its check runner's ([CheckBox]); any other,
-// the orphan reaper's ([Local.reapOrphans]) once it is idle.
+// Each has one, in its engine ([EngineID]), by its record, which a kill
+// deletes only with the box ([Provider.Kill]), to try a failed one again. A
+// run's is its host's sweep ([Waiter.sweep]), off its row, so a parked box lives
+// to its pause TTL; a check's, its check runner ([CheckBox]); any other's, the
+// orphan reaper ([Local.reapOrphans]). What none ends is said ([LeftBoxes]).
 //
 // # Releasing a claim
 //
@@ -353,8 +354,8 @@
 //
 // # Holding a refused resume
 //
-// A refusal of this node's models is held in memory (ADR-0064); a seat's budget
-// on the row, by a fleet-time deadline (ADR-0203).
+// Model limits are held in memory (ADR-0064); a seat's budget and a failed
+// resume's wait on the row, by a fleet-time deadline (ADR-0203).
 //
 // # Holding a run open
 //
@@ -406,8 +407,8 @@
 // item ([PendingStore.FileWake], ADR-3065), sealed in a domain of its own.
 // Wakes between two steps join one unserved item, a meet's in room apart
 // ([MaxMeetWakes]); a hook serves an item once.
-// A read item is the turn's and outlives its job; an unread one goes with it,
-// its delivery left to a turn of its own.
+// A read item is the turn's; an unread one is left to a turn of its own, a
+// meet's to the next job's brief ([PendingRun.BriefWakes]).
 //
 // # Stopping a seat's running work
 //

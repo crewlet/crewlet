@@ -904,10 +904,11 @@ func TestANodeHoldingAShortArtefactIsADonorForNothing(t *testing.T) {
 	}
 }
 
-// TestAnArtefactNamingADomainThisNodeDroppedStillStamps is why the rule is a
-// subset test, not equality: an artefact from an OLDER build may name domains
-// this one no longer registers; it need only cover everything this node runs.
-func TestAnArtefactNamingADomainThisNodeDroppedStillStamps(t *testing.T) {
+// TestAnArtefactNamingADomainThisNodeDoesNotRunStillStamps is why the rule is a
+// subset test, not equality: a node put back to this build may hold an artefact a
+// NEWER one took, which names a domain this one does not register and serves a
+// peer still on that build; it need only cover everything this node runs.
+func TestAnArtefactNamingADomainThisNodeDoesNotRunStillStamps(t *testing.T) {
 	t.Parallel()
 	taken := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
 	row := coord.NodePositions{
@@ -921,7 +922,7 @@ func TestAnArtefactNamingADomainThisNodeDroppedStillStamps(t *testing.T) {
 			Bytes:   1 << 20,
 			Domains: map[string]statelog.DomainPosition{
 				"tracker": {Seq: 850, Generation: 2},
-				"retired": {Seq: 12, Generation: 1},
+				"later":   {Seq: 12, Generation: 1},
 			},
 		},
 	})
@@ -929,7 +930,7 @@ func TestAnArtefactNamingADomainThisNodeDroppedStillStamps(t *testing.T) {
 		t.Errorf("tracker snapshot = seq %d at %s, want 850 at %s", got.SnapshotSeq,
 			got.SnapshotAt, taken)
 	}
-	if _, stamped := row.Domains["retired"]; stamped {
+	if _, stamped := row.Domains["later"]; stamped {
 		t.Error("a domain this node does not run was stamped onto the row, which the " +
 			"trim reads as a node holding that log back at zero")
 	}

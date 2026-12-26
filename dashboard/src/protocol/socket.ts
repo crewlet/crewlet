@@ -52,7 +52,13 @@ import { UNAVAILABLE_RETRY_MS } from "../contract/retry.ts";
 import { MAX_ARTIFACT_ROOMS, QUERY_TIMEOUT_MS } from "../contract/wire.ts";
 import { api } from "./api.ts";
 import { auth } from "./auth.ts";
-import { engineWaitMs, readRefusal, RestError, retryHintOf, whenRequestsSettle } from "./rest.ts";
+import {
+  type EngineDown,
+  engineWaitMs,
+  readRefusal,
+  RestError,
+  whenRequestsSettle,
+} from "./rest.ts";
 import { retryAfterMs } from "./retry.ts";
 import {
   needSession,
@@ -1156,6 +1162,7 @@ export class LiveSocket {
       session = await auth.session();
     } catch (err) {
       this.learning = false;
+      this.store.setEngineDown(err instanceof RestError ? err.engineDown : null);
       if (err instanceof RestError && err.needsSignIn) this.authRejected();
       else this.scheduleReconnect(engineWaitMs(err) ?? undefined);
       return;
@@ -1181,12 +1188,14 @@ export class LiveSocket {
    * Required) means the session was accepted and only the missing header
    * stopped it, a 403 is somebody refused this surface, and a `503` the engine
    * wrote is a node that could not decide the handshake yet, which says in its
-   * `Retry-After` when to dial again (see `redialWhenSaid`). A throw is the
-   * network, which is not an auth problem and must not send anybody to sign
-   * in.
+   * `Retry-After` when to dial again (see `redialWhenSaid`), or one whose
+   * engine is down, which says why (`RestError.engineDown`) until an answer
+   * here doesn't. A throw is the network, which is not an auth problem and must
+   * not send anybody to sign in.
    */
   private async probeRefusal(): Promise<void> {
     if (this.isClosed) return;
+    let down: EngineDown | null = null;
     try {
       // NAMING THE TAB'S READER in the header a plain GET can carry. A dial
       // refused while the browser is somebody else's — for the reader its
@@ -1211,8 +1220,11 @@ export class LiveSocket {
       } else if (res.status === 409) {
         const refusal = await readRefusal(res);
         if (!refusal.unanswered && refusal.code === READER_CHANGED) readerMoved();
-      } else if (res.status === 503) await this.redialWhenSaid(res);
-      else if (res.status === 403) {
+      } else if (res.status === 503) {
+        const refusal = await readRefusal(res);
+        down = refusal.engineDown;
+        this.redialWhenSaid(refusal);
+      } else if (res.status === 403) {
         const refusal = await readRefusal(res);
         if (refusal.unanswered) return;
         // A SESSION THAT MAY ONLY ENROL A SECOND FACTOR is refused this
@@ -1227,6 +1239,8 @@ export class LiveSocket {
     } catch {
       // Offline, or a proxy that refuses the request outright. The reconnect
       // loop already covers it.
+    } finally {
+      this.store.setEngineDown(down);
     }
   }
 
@@ -1234,14 +1248,14 @@ export class LiveSocket {
    * A refused handshake's `503`: dial again when the engine said, in place of
    * the backoff — exactly, and bounded at `RETRY_AFTER_MAX_MS`.
    *
-   * ONLY THE ENGINE'S `503` (`retryHintOf`): a proxy in front of a node that
-   * is down writes one too, and that is the backoff's case. A ZERO keeps the
-   * backoff rather than stopping the loop, because a dial is not a re-ask of
-   * this one node — behind a balancer the next one may reach another — and
-   * the loop is this tab's only way back to any engine.
+   * ONLY THE ENGINE'S `503` (`RestError.retryHint`): a proxy in front of a
+   * node that is down writes one too, and that is the backoff's case. A ZERO
+   * keeps the backoff rather than stopping the loop, because a dial is not a
+   * re-ask of this one node — behind a balancer the next one may reach
+   * another — and the loop is this tab's only way back to any engine.
    */
-  private async redialWhenSaid(res: Response): Promise<void> {
-    const hint = await retryHintOf(res);
+  private redialWhenSaid(refusal: RestError): void {
+    const hint = refusal.retryHint;
     const wait = hint === null ? null : retryAfterMs(hint);
     if (wait !== null) this.scheduleReconnect(wait);
   }

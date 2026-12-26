@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,10 +23,12 @@ import (
 	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/stream"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -52,6 +55,9 @@ import (
 type cluster struct {
 	nodes  []*node
 	relays *jetstreamtest.Relays
+	// boots is what each member was started with, and stops what takes it down.
+	boots []config.Bootstrap
+	stops []teardown
 }
 
 // startCluster stands up n nodes, each an engine and its API, on one clustered
@@ -179,7 +185,8 @@ func startMeshOnce(ctx context.Context, t *testing.T, relays *jetstreamtest.Rela
 	hook []string, tune ...func(*config.Bootstrap)) (*cluster, error) {
 
 	t.Helper()
-	c := &cluster{relays: relays, nodes: make([]*node, n)}
+	boots, stops := make([]config.Bootstrap, n), make([]teardown, n)
+	c := &cluster{relays: relays, nodes: make([]*node, n), boots: boots, stops: stops}
 	// ONE KEYRING FOR THE MESH, minted once and handed to every member.
 	// Every record on every state log is signed under it, so members that
 	// did not share one would refuse each other's records — which is a
@@ -191,7 +198,6 @@ func startMeshOnce(ctx context.Context, t *testing.T, relays *jetstreamtest.Rela
 	// be written fails the test, which a member's goroutine may not do (see
 	// below), and none of it binds anything, so nothing about it has to wait
 	// for the moment a member starts.
-	boots := make([]config.Bootstrap, n)
 	for i := range n {
 		boot, err := memberBootstrap(t, relays, i, n, ringID, ringMaterial, tune...)
 		if err != nil {
@@ -209,7 +215,6 @@ func startMeshOnce(ctx context.Context, t *testing.T, relays *jetstreamtest.Rela
 	// peers this loop has not started yet and then fail naming a cluster
 	// nobody could have formed.
 	errs := make([]error, n)
-	stops := make([]teardown, n)
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Add(1)
@@ -277,7 +282,12 @@ type teardown struct {
 // Within a member each phase runs in REVERSE of build order: the projector
 // reads the queue the engine owns, and the server serves the app.
 func stopAll(members []teardown) {
-	phase := func(of func(teardown) []func()) {
+	phase := func(name string, of func(teardown) []func()) {
+		hung := time.AfterFunc(fleetStopBudget, func() { //fixedwait:liveness ends a hung stop, decides no case
+			_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
+			panic(fmt.Sprintf("the fleet's %s did not stop within %s", name, fleetStopBudget))
+		})
+		defer hung.Stop()
 		var wg sync.WaitGroup
 		for _, m := range members {
 			wg.Add(1)
@@ -288,10 +298,16 @@ func stopAll(members []teardown) {
 		}
 		wg.Wait()
 	}
-	phase(func(m teardown) []func() { return m.api })
-	phase(func(m teardown) []func() { return m.engine })
-	phase(func(m teardown) []func() { return m.backends })
+	phase("APIs", func(m teardown) []func() { return m.api })
+	phase("engines", func(m teardown) []func() { return m.engine })
+	phase("brokers and stores", func(m teardown) []func() { return m.backends })
 }
+
+// fleetStopBudget is the most one phase of a fleet's stop may take: several times
+// the 25 seconds the slowest was seen to, on steps that could not succeed. A PHASE THAT
+// HANGS ENDS THE RUN and names itself, with every goroutine's stack: it would otherwise
+// say nothing until the package's own timeout, three quarters of an hour on.
+const fleetStopBudget = 2 * time.Minute
 
 // clusterStartAttempts is how many times a fleet is stood up before the case
 // gives up.
@@ -408,6 +424,7 @@ func buildMember(ctx context.Context, t *testing.T, boot *config.Bootstrap, i in
 	// ITS HARNESS KEEPS ITS STATE ON THE MEMBER'S OWN DISK, beside its store, as
 	// each machine of a fleet keeps its own: a directory [memberBootstrap]
 	// made on the test's goroutine, since this one may not fail the test.
+	//nolint:contextcheck // its boxes are ended as the test ends, long past this attempt's context
 	model := newScriptedModelIn(t, filepath.Join(filepath.Dir(boot.Store.Path), "llm-harness"))
 	// THE MODEL SERVER IS THIS ATTEMPT'S, not the test's. Its own
 	// constructor registers a t.Cleanup as well, which is right for the
@@ -674,12 +691,12 @@ func (c *cluster) whole(t *testing.T, n *node) func() bool {
 // order it makes them, each a subtest named for its claim.
 //
 // THE ORDER IS PART OF THE CLAIMS, which is what sharing a fleet costs:
-//   - snapshots FIRST: it holds a snapshot taken AT BOOT, and later an
-//     artefact could be one any claim caused;
-//   - agreement LAST: it compares every replicated row of every member
+//   - snapshots FIRST: its snapshot is one taken AT BOOT, not any claim's;
+//   - the node that can't run LAST: it takes a member down for good;
+//   - agreement before it: it compares every replicated row of every member
 //     ([cluster.digestsAtOneEnd]), so every row each earlier claim wrote;
-//   - code just before it: it WRITES THE COMPANY'S CONFIGURATION (PUT /config),
-//     so every claim it could disturb has run, and the last runs no turn;
+//   - code before that: it WRITES THE COMPANY'S CONFIGURATION (PUT /config),
+//     so every claim it could disturb has run, and those two run no turn;
 //   - the rest read only what they wrote, under their own ids and paths, so
 //     another claim's rows only add to what they read.
 var fleetClaims = []struct {
@@ -696,6 +713,7 @@ var fleetClaims = []struct {
 		claimAMessageOnOneNodeWakesASeatOnAnotherAndTheFleetAgrees},
 	{"PersonsPushAndFetchAcrossTheFleet", claimPersonsPushAndFetchAcrossTheFleet},
 	{"AFleetAgreesAboutOneCompany", claimAFleetAgreesAboutOneCompany},
+	{"TheFleetSaysWhyANodesEngineCannotRun", claimTheFleetSaysWhyANodesEngineCannotRun},
 }
 
 // A FLEET OF THREE, AND WHAT ONLY A FLEET CAN SHOW — on ONE fleet, since the
@@ -1240,8 +1258,8 @@ func claimTheFleetAnswersOneSearchBetweenItsMembers(t *testing.T, c *cluster) {
 
 // WHAT A FLEET GUARANTEES A READER, AND THAT ITS MEMBERS AGREE.
 //
-// Three things only a fleet can show, on the same writes. The LAST claim
-// [TestAFleetOfThree] makes, so the twins arm compares every earlier row too.
+// Three things only a fleet can show, on the same writes. The last claim of
+// [TestAFleetOfThree] that writes a row, so the twins arm compares all of them.
 //
 //  1. A linearizable read on another member sees an acknowledged write with no
 //     wait loop (the barrier append; [claimARecordOneNodeWritesReachesEveryNodesRows]
@@ -1640,6 +1658,63 @@ func TestAPartitionedMemberIsSilentRatherThanSlow(t *testing.T) {
 		back, _ := scatter(askEach)
 		return len(back) == len(peers)
 	})
+}
+
+// THE FLEET SAYS WHY A NODE'S ENGINE CAN'T RUN, on each of the others, and either has it started
+// at once: that node holds no lease and no presence, so what stands in for its engine is all that
+// says it is still there. It reaches the record they keep, and hears them, as a guest of their
+// broker, by what the node's own file says.
+//
+// Mutation: open the guest without its account's JetStream, take no order there, or leave the last
+// word unsaid.
+func claimTheFleetSaysWhyANodesEngineCannotRun(t *testing.T, c *cluster) {
+	const down = 2
+	stopAll(c.stops[down : down+1])
+	c.stops[down] = teardown{}
+
+	at := time.Now().UTC()
+	failed := engine.NewFailedNode(&c.boots[down], c.nodes[down].id, "", coord.NodeFailure{
+		Error: "stream.store_dir: no such directory", Tries: 2, Since: at, NextTry: at.Add(5 * time.Minute)})
+	failed.Start(t.Context())
+	defer failed.Leave(t.Context(), false)
+	said := func(state coord.AwayState, right func(engine.AwayNode) bool) {
+		t.Helper()
+		for i, n := range c.nodes[:down] {
+			var away []engine.AwayNode
+			var err error
+			waitFor(t, fmt.Sprintf("member %d to say why member %d is %s", i, down, state), func() bool {
+				away, err = n.engine.FleetNodes().Away(t.Context())
+				return err == nil && len(away) == 1 && away[0].State == state
+			}, func() string { return fmt.Sprintf("%+v (%v)", away, err) })
+			if away[0].Node != c.nodes[down].id || !right(away[0]) {
+				t.Errorf("member %d says %+v of member %d, which is %s", i, away[0], down, state)
+			}
+		}
+	}
+	said(coord.AwayFailed, func(n engine.AwayNode) bool {
+		return n.Failed != nil && n.Failed.Tries == 2 && strings.Contains(n.Failed.Error, "store_dir")
+	})
+	// AS A PERSON DOES WHO HAS PUT IT RIGHT, at the member that isn't the first.
+	by := iam.Actor{Name: "somebody", Kind: iam.ActorHuman, OperatorID: "somebody"}
+	answered := make(chan error, 1)
+	go func() {
+		told, err := c.nodes[1].engine.FleetNodes().Order(t.Context(), c.nodes[down].id,
+			engine.NodeOrder{Op: engine.NodeStart, By: by})
+		if err == nil && (told.State != coord.AwayGone || told.Failed != nil || told.By != by.Name) {
+			err = fmt.Errorf("it says %+v of itself", told)
+		}
+		answered <- err
+	}()
+	select {
+	case <-failed.Asked():
+		failed.Leave(t.Context(), true)
+		if err := <-answered; err != nil {
+			t.Errorf("a node whose engine can't run is told to start, and %v", err)
+		}
+	case err := <-answered:
+		t.Fatalf("a node whose engine can't run took no order: %v", err)
+	}
+	said(coord.AwayGone, func(n engine.AwayNode) bool { return n.Failed == nil && n.By == by.Name })
 }
 
 // A REFUSAL THAT REPEATS ENDS THE CASE; A LOST PORT IS RETRIED.

@@ -57,15 +57,16 @@ func joinedRecords(p *pub) map[uuid.UUID]types.AgentTurnJoined {
 // or another wake's id, one a note's seal holds, and one a node without its key
 // reads never opens; and a wake's seal never opens as a person's note. A
 // meet's message opens naming its meet and its place in the meet's order, and one
-// the run's seat gave it says so.
+// the run's seat gave it, or another of its runs with its work, says so.
 //
 // Mutation: seal wakes in the note's domain, drop the job from openWake's
-// check (wake-any-job), or leave Seq or Given out of the seal, and this goes red.
+// check (wake-any-job), or leave Seq, MeetSince, Given, HandedOver or Brief out of
+// the seal, and this goes red.
 func TestAWakeOpensOnlyUnderItsOwnSealForItsTurnJobAndID(t *testing.T) {
 	t.Parallel()
 	runs, _ := steersOver(t, steerRing, sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet))
 	w := wakeAbout("w-1", "use staging, not production")
-	w.Meet, w.Seq, w.Given = "meet-1", 3, true
+	w.Meet, w.Seq, w.MeetSince, w.Given, w.HandedOver, w.Brief = "meet-1", 3, 5, true, true, "Post the standup."
 	sealed, err := runs.sealWake("run-1", "job-1", w)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +74,8 @@ func TestAWakeOpensOnlyUnderItsOwnSealForItsTurnJobAndID(t *testing.T) {
 	got, ok := runs.openWake("run-1", "job-1", sealed)
 	if !ok || got.Text != w.Text || got.By != "bob" || !got.OwesAnswer || !slices.Equal(got.Keys, w.Keys) ||
 		got.Label.Source != provenance.SourceChatThread || got.Conversation != "chat:C1" ||
-		got.Meet != "meet-1" || got.Seq != 3 || !got.Given {
+		got.Meet != "meet-1" || got.Seq != 3 || got.MeetSince != 5 || !got.Given || !got.HandedOver ||
+		got.Brief != w.Brief {
 		t.Fatalf("the wake opens as %+v, %v, want what was sealed", got, ok)
 	}
 	note, err := runs.seal("run-1", steer.Note{ID: "w-1", Text: "use staging, not production", By: "bob"})
@@ -148,6 +150,42 @@ func TestAWakeItemIsHandedToItsJobAsAWakeAndNeverAsANote(t *testing.T) {
 		return o.held.IsWake()
 	}) {
 		t.Error("a reader inside no job, a review's or a brief's, is handed the wake")
+	}
+}
+
+// A RESTARTED WAKE NAMES ITS ITEM UNTIL A LAUNCH HAS TOLD IT AGAIN, and from
+// then on the launch that did, which is what the runner tells it by; a wake read
+// and held names neither.
+//
+// Mutation: name the item of every read wake, or carry no launch, and a case
+// goes red.
+func TestARestartedWakeNamesItsItemUntilALaunchHasToldIt(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := sandbox.NewCoordStore(coordmem.NewFleet(), unmeasuredFleet)
+	runs, _ := steersOver(t, steerRing, store)
+	launch := workingRun(t, store, runs, "run-1")
+	if err := runs.fileWake(ctx, "run-1", launch, wakeAbout("w-1", "the deploy target is staging")); err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		restarted, names bool
+		since            int64
+	}{
+		"held":                  {},
+		"restarted, not told":   {restarted: true, names: true},
+		"restarted, told again": {restarted: true, since: 2},
+	} {
+		row := mustRow(t, store, "run-1")
+		item := &row.Steer.Notes[0]
+		item.Read = &sandbox.NoteRead{Order: 1, Launch: launch, Boundary: string(types.SteerBoundaryToolBatch),
+			Restarted: tc.restarted, ToldSince: tc.since}
+		held := runs.carriedWakes(row)
+		if len(held) != 1 || !held[0].Read || held[0].Restarted != tc.restarted || held[0].ToldSince != tc.since ||
+			(held[0].Item == item.ID) != tc.names || (held[0].Item != "") != tc.names {
+			t.Errorf("%s: the turn carries %+v, want its item named: %v, told since launch %d", name, held, tc.names,
+				tc.since)
+		}
 	}
 }
 
@@ -295,7 +333,7 @@ func TestAWakeItemShowsEveryMessageItsReadClaims(t *testing.T) {
 		if slices.ContainsFunc(wakes, redirects) && !strings.Contains(msg, stop.Text) {
 			t.Errorf("%s: the requester's word is not shown whole:\n%s", name, msg)
 		}
-		if name != "a lone one" && !strings.Contains(msg, "characters past what is shown here") {
+		if name != "a lone one" && !strings.Contains(msg, "more characters of it are there") {
 			t.Errorf("%s: nothing says words were cut:\n%s", name, msg)
 		}
 		if !strings.HasPrefix(msg, prompts.WakeHeadOpen) {

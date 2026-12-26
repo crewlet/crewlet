@@ -40,9 +40,9 @@
 //
 // A call waiting on an unreachable broker often ends only on a deadline. Every
 // verb that calls the broker therefore marks its failure with the contract's
-// word before returning ([Queue.brokerFailed]): queue.ErrUnavailable for
-// silence, which layers above answer with "try again"; [ErrConnectionLost],
-// which is queue.ErrNotLive, for a connection closed for good. Unmarked, each
+// word before returning ([Queue.brokerFailed]): queue.ErrUnavailable for silence
+// or an election, which layers above answer "try again"; [ErrConnectionLost],
+// queue.ErrNotLive, for a connection closed for good. Unmarked, each
 // reads above the queue as this node's own fault. The domain-log seam (DomainLog,
 // DomainConsumer) is deliberately not marked: internal/statelog classifies its
 // own appends and reads, and a second classification beneath it would be a
@@ -313,16 +313,16 @@
 //
 // [LeastTimeToDeadLetter] is the least time this backend carries a failing
 // message, at its defaults, from its first delivery to its dead letter: its
-// budget's deliveries ([maxDeliver]), every one but the last returned as a
-// failure to one attachment, each return spaced by [Queue.nakBackoff] at the
-// floor of its jitter ([backoff.Jitter]): 1, 2, 4, 8 and 16 s, then nineteen at
-// the 30 s ceiling, about 481 s. A layer above that leans on a failing message
-// outliving a wait of its own (internal/sandbox's waiter) holds its wait under
-// this in a test. It is the least on the failure path only: a hand-back returns
-// at once ([attachment.handBack]), and a failure to an attachment the message had
-// not failed on yet is spaced from the first return again
-// ([attachment.failures]), so a message handed from node to node, or met by a
-// re-attach, is dead-lettered sooner. [Config.MaxDeliver], NakDelay and
+// budget's deliveries ([maxDeliver]), all but the last returned as a failure to
+// one attachment, each spaced by [Queue.nakBackoff] at the floor of its jitter
+// ([backoff.Jitter]): 1, 2, 4, 8 and 16 s, then nineteen at the 30 s ceiling,
+// about 481 s. A layer above that leans on a failing message outliving a wait
+// (internal/sandbox's waiter) holds its wait under this in a test. It is the
+// least on the failure path only: a hand-back returns at once
+// ([attachment.handBack]), and a failure to an attachment the message had not
+// failed on yet is spaced from the first return again ([attachment.failures]),
+// so a message handed from node to node, met by a re-attach or joining a wait
+// (batchwait.go) is dead-lettered sooner. [Config.MaxDeliver], NakDelay and
 // NakCeiling, which only tests set, change it too.
 package jetstream
 

@@ -84,10 +84,27 @@ func PullStatus(msg *nats.Msg) (string, error) {
 // nothing (`404`).
 func NothingWaited(status string) bool { return status == statusTimeout || status == statusNoMsgs }
 
+// HeldNothing reports a status in which the consumer's leader says it had nothing due
+// for the pull: its wait ran out, or a no-wait one found none. NARROWER THAN
+// [NothingWaited]: a `408` also refuses a pull that others stand ahead of ("Requests
+// Pending"), which says nothing of the mail. A consumer at its bound of unacknowledged
+// messages says it truthfully: what is due again goes out ahead of that bound
+// (nats-server v2.15.4, consumer.go's getNextMsg).
+func HeldNothing(msg *nats.Msg) bool {
+	description := msg.Header.Get(descriptionHeader)
+	switch msg.Header.Get(statusHeader) {
+	case statusNoMsgs:
+		return description == "No Messages"
+	case statusTimeout:
+		return description == "Request Timeout"
+	}
+	return false
+}
+
 // pastMaxBytes reports a status that ended a pull because the next record
 // would pass the pull's byte bound — the `409` whose text says so, which the
 // server sends in place of that record rather than deliver it (nats-server
-// v2.15.2, consumer.go's nextWaiting: "Message Size Exceeds MaxBytes").
+// v2.15.4, consumer.go's nextWaiting: "Message Size Exceeds MaxBytes").
 func pastMaxBytes(msg *nats.Msg) bool {
 	return msg.Header.Get(statusHeader) == statusConflict &&
 		strings.Contains(strings.ToLower(msg.Header.Get(descriptionHeader)), "exceeds maxbytes")
@@ -95,7 +112,7 @@ func pastMaxBytes(msg *nats.Msg) bool {
 
 // batchCompleted reports a status that ended a pull because its count was
 // delivered with bytes of its byte bound to spare — the `409` the server sends
-// after the delivery that filled the count (nats-server v2.15.2, consumer.go's
+// after the delivery that filled the count (nats-server v2.15.4, consumer.go's
 // loopAndGatherMsgs: JsPullRequestRemainingBytesT, "Batch Completed").
 func batchCompleted(msg *nats.Msg) bool {
 	return msg.Header.Get(statusHeader) == statusConflict &&
@@ -257,17 +274,18 @@ func (p *Pulls) Stop() { _ = p.sub.Unsubscribe() }
 //
 // A pull with no expiry would stand on the server for good, and one whose
 // heartbeat is more than half its expiry the server refuses (nats-server
-// v2.15.2, consumer.go's nextReqFromMsg), so both are refused here, by name.
+// v2.15.4, consumer.go's nextReqFromMsg), so both are refused here, by name.
 func (p *Pulls) Ask(n, maxBytes int, expires, heartbeat time.Duration) error {
 	return p.ask(n, maxBytes, expires, heartbeat, false)
 }
 
 // AskToEnd is [Pulls.Ask] for a pull the server ends at the consumer's end
-// once it has delivered something there (no_wait, ended with `404`, an
-// [Expired]), rather than holding it for its expiry: a walk that reads what
-// its consumer holds is answered as it gets there, and frees what it took to
-// ask. A pull asked of a consumer holding nothing still waits for its expiry
-// (nats-server v2.15, consumer.go's processWaiting).
+// once it has delivered something there (no_wait, ended with `404`, or with
+// `408` after a delivery its replicas had yet to agree on; both an [Expired]),
+// rather than holding it for its expiry: a walk that reads what its consumer
+// holds is answered as it gets there, and frees what it took to ask. A pull
+// asked of a consumer holding nothing still waits for its expiry (nats-server
+// v2.15.4, consumer.go's processWaiting).
 func (p *Pulls) AskToEnd(n, maxBytes int, expires, heartbeat time.Duration) error {
 	return p.ask(n, maxBytes, expires, heartbeat, true)
 }

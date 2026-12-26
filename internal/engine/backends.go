@@ -117,6 +117,11 @@ type Backends struct {
 	// on an external stream, and on backends a caller lent without one.
 	broker brokerMembership
 
+	// streams lists the streams this node's broker keeps and how their copies
+	// stand, which a restart is judged by (majority.go). Nil on backends a caller
+	// lent without one.
+	streams streamLister
+
 	// death is that same embedded broker declaring it cannot go on — see
 	// [Engine.watchBroker]. Nil on an external stream, whose broker is its
 	// own operator's to keep alive and whose loss the client reconnects
@@ -205,7 +210,7 @@ func (b *Backends) Conn() *nats.Conn { return b.conn }
 // depends on the one before:
 //
 //  1. QUEUE: consumers release unacked messages instead of leaving a peer
-//     to wait out the ack timeout (untested: only the fleet suite could).
+//     to wait out the ack timeout.
 //  2. The LEASE and COORDINATION connections, after the queue and the lease
 //     store's gate view: a node that released its broker while holding
 //     leases looks alive and its seats stay unclaimable for a full TTL.
@@ -408,6 +413,7 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 		return nil, err
 	}
 	nodeID := cfg.ServerName
+	cfg.Process = queue.Resolve(opts...).Process
 	// THE SAME RESOLVED ID NAMES WHAT THIS NODE PUBLISHES. Every event
 	// leaves carrying it as its origin (queue.WithNode), because the event
 	// store is written inline on the publishing node and a reader holding
@@ -435,6 +441,9 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 	if err != nil {
 		return nil, out.abandon(ctx, fmt.Errorf("engine: coordination: %w", err))
 	}
+	if out.streams, err = jsapi.NewMeta(js); err != nil {
+		return nil, out.abandon(ctx, fmt.Errorf("engine: the streams' listing: %w", err))
+	}
 	leases, err := out.api.Client(out.leases)
 	if err != nil {
 		return nil, out.abandon(ctx, fmt.Errorf("engine: lease connection: %w", err))
@@ -454,6 +463,16 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 // ([OpenFleetStore]) both start from — two readings would be two brokers that
 // disagree about a setting, the server's name above all.
 func streamConfig(ctx context.Context, b *config.Bootstrap) (jetstream.Config, error) {
+	cfg, err := brokerOf(b)
+	if err == nil {
+		cfg.StoreMaxBytes = brokerLimit(ctx, b)
+	}
+	return cfg, err
+}
+
+// brokerOf is [streamConfig] less the member's store limit, whose reading measures the
+// node's disk: all that a guest of the fleet's broker takes ([jetstream.OpenGuest]).
+func brokerOf(b *config.Bootstrap) (jetstream.Config, error) {
 	// THROUGH THE RESOLVER, never the raw field. `node.id` is only one of
 	// the three places a node's name comes from — the file, then
 	// CREWLET_NODE_ID, then the default — and the raw field is empty for
@@ -489,7 +508,6 @@ func streamConfig(ctx context.Context, b *config.Bootstrap) (jetstream.Config, e
 	cfg := jetstream.Config{
 		URL:              b.Stream.URL,
 		StoreDir:         b.Stream.StoreDir,
-		StoreMaxBytes:    brokerLimit(ctx, b),
 		ClusterName:      b.Stream.Cluster.Name,
 		ClusterURLs:      b.Stream.Cluster.Peers,
 		ClusterPort:      b.Stream.Cluster.Port,
@@ -1074,7 +1092,11 @@ func floorSeatEpochs(ctx context.Context, epochs *kv.Epochs, fleet coord.Fleet, 
 	// node's own clock, as [Engine.FleetTime]'s is until one does; and reading
 	// the epochs judges no hold.
 	unmeasured := func() fleettime.Clock { return fleettime.New(time.Now, nil) }
-	floors, err := sandbox.NewCoordStore(fleet, unmeasured).OwnerEpochs(ctx)
+	// AN ELECTION IS WAITED OUT, in the bring-up's one ceiling: the listing itself gives
+	// one up at its own bound, and a node that ended on it met the next one it brought
+	// about by starting again.
+	floors, err := jsprovision.ThroughElection(ctx, "sandbox runs",
+		sandbox.NewCoordStore(fleet, unmeasured).OwnerEpochs)
 	if err != nil {
 		return fmt.Errorf("engine: coordination: list the sandbox runs to floor each "+
 			"seat's fencing epoch above them (the sandbox runs bucket, %s, must be "+

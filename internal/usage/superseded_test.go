@@ -53,7 +53,7 @@ func TestAFireItsSeatDidNotRunReadsAsSkipped(t *testing.T) {
 			}{{8, "trace-check-8"}, {13, "trace-check-13"}} {
 				if _, err := ledger.Claim(t.Context(), schedule.Run{
 					FireKey: schedule.FireKey{Scope: types.ScheduleScopeRole, ScopeID: "Sre",
-						ScheduleName: "health-check", FireLabel: fired(f.hour).Format("20060102T1504"),
+						ScheduleName: "health-check", FireLabel: fired(f.hour).Format("20060102T1504Z"),
 						TargetHandle: "sre"},
 					ScheduledAt: fired(f.hour), FiredAt: fleettime.StoredStarted(fired(f.hour)),
 					Outcome: schedule.OutcomeFired, TraceID: f.trace,
@@ -94,17 +94,17 @@ func TestAFireItsSeatDidNotRunReadsAsSkipped(t *testing.T) {
 				t.Fatalf("flush the seat's day: %v", err)
 			}
 
-			for _, q := range []usage.ScheduleRunsQuery{
+			for _, q := range []usage.ScheduleHistoryQuery{
 				{Limit: 10},
 				{ScopeType: "role", ScopeID: "Sre", Name: "health-check", Limit: 10},
 			} {
-				runs, _, err := usage.ScheduleRuns(t.Context(), estate.Replicated(), q)
+				rows, _, err := usage.ScheduleHistory(t.Context(), estate.Replicated(), q)
 				if err != nil {
-					t.Fatalf("ScheduleRuns: %v", err)
+					t.Fatalf("ScheduleHistory: %v", err)
 				}
 				outcomes := map[string]string{}
-				for _, run := range runs {
-					outcomes[run.TraceID] = run.Outcome
+				for _, row := range rows {
+					outcomes[row.TraceID] = row.Outcome
 				}
 				if got := outcomes["trace-check-8"]; got != types.ScheduleOutcomeSuperseded {
 					t.Errorf("%+v: the superseded fire reads %q, want %s", q, got,
@@ -144,7 +144,7 @@ func TestAFiresTickReachesTheHistory(t *testing.T) {
 	ran := due.Add(40 * time.Minute) // a catch-up after a restart
 	if _, err := sqlledger.New(db.SQL()).Claim(t.Context(), schedule.Run{
 		FireKey: schedule.FireKey{Scope: types.ScheduleScopeRole, ScopeID: "Pm",
-			ScheduleName: "standup", FireLabel: "20260923T0900", TargetHandle: "pm"},
+			ScheduleName: "standup", FireLabel: "20260923T0900Z", TargetHandle: "pm"},
 		ScheduledAt: due, FiredAt: fleettime.StoredStarted(ran), Outcome: schedule.OutcomeFired, TraceID: "trace-standup",
 	}); err != nil {
 		t.Fatalf("record a fire: %v", err)
@@ -153,15 +153,15 @@ func TestAFiresTickReachesTheHistory(t *testing.T) {
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("flush: %v", err)
 	}
-	runs, _, err := usage.ScheduleRuns(t.Context(), db.Replicated(),
-		usage.ScheduleRunsQuery{ScopeType: "role", ScopeID: "Pm", Name: "standup", Limit: 1})
+	runs, _, err := usage.ScheduleHistory(t.Context(), db.Replicated(),
+		usage.ScheduleHistoryQuery{ScopeType: "role", ScopeID: "Pm", Name: "standup", Limit: 1})
 	if err != nil {
 		t.Fatalf("ScheduleRuns: %v", err)
 	}
 	if len(runs) != 1 {
 		t.Fatalf("%d runs, want the one fire", len(runs))
 	}
-	if !runs[0].ScheduledAt.Equal(due) || runs[0].FireLabel != "20260923T0900" ||
+	if !runs[0].ScheduledAt.Equal(due) || runs[0].FireLabel != "20260923T0900Z" ||
 		!runs[0].FiredAt.Equal(fleettime.StoredStarted(ran)) {
 		t.Errorf("the fire reads due %v (%q), ran %v; want due %v (20260923T0900), ran %v",
 			runs[0].ScheduledAt, runs[0].FireLabel, runs[0].FiredAt, due, ran)
@@ -190,7 +190,7 @@ func TestARunAPersonAskedForReadsAsOneUntilALaterFireRanInItsPlace(t *testing.T)
 		trace   string
 	}{
 		{8, schedule.ManualFireLabel("ask-8"), schedule.OutcomeFiredManually, "trace-asked-8"},
-		{9, at(9).Format("20060102T1504"), schedule.OutcomeFired, "trace-check-9"},
+		{9, at(9).Format("20060102T1504Z"), schedule.OutcomeFired, "trace-check-9"},
 		{11, schedule.ManualFireLabel("ask-11"), schedule.OutcomeFiredManually, "trace-asked-11"},
 	} {
 		if _, err := ledger.Claim(t.Context(), schedule.Run{
@@ -219,8 +219,8 @@ func TestARunAPersonAskedForReadsAsOneUntilALaterFireRanInItsPlace(t *testing.T)
 	if err := p.Flush(t.Context()); err != nil {
 		t.Fatalf("flush the day: %v", err)
 	}
-	runs, _, err := usage.ScheduleRuns(t.Context(), estate.Replicated(),
-		usage.ScheduleRunsQuery{ScopeType: "role", ScopeID: "Sre", Name: "health-check", Limit: 10})
+	runs, _, err := usage.ScheduleHistory(t.Context(), estate.Replicated(),
+		usage.ScheduleHistoryQuery{ScopeType: "role", ScopeID: "Sre", Name: "health-check", Limit: 10})
 	if err != nil {
 		t.Fatalf("ScheduleRuns: %v", err)
 	}

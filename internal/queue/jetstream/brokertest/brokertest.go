@@ -45,8 +45,8 @@
 // options never reaches the check, so it declares its limit in them —
 // JetStreamMaxStore: StoreMaxBytes, as externaltest's server does, or
 // max_file_store in a configuration it writes for nats-server to read — and
-// TestEveryNATSServerATestBuildsDeclaresItsSize, which reads every Go file of
-// the module and judges an Options value by its type, fails one that does not.
+// internal/brokergate, which reads every Go file of the module and judges an
+// Options value by its type, fails one that does not.
 //
 // A server a NODE dials as its external broker is held one step further,
 // because the node never reads the server's cap: it reads the account's limit,
@@ -128,9 +128,9 @@
 // start an embedded broker whose store directory lies in no directory TempDir
 // made (jetstream.ErrStoreOutsideTempDir), told by the name TempDir gives each
 // one (testbinary.StoreDirPrefix), however the case reached it. A server a
-// case builds from nats-server's own options never gets there, and this
-// package's TestEveryNATSServerATestBuildsKeepsItsStoreInATempDir fails one
-// whose store a testing.TB's TempDir made, on the walk the size gate reads.
+// case builds from nats-server's own options never gets there, and
+// internal/brokergate fails one whose store a testing.TB's TempDir made, on the
+// walk the size gate reads.
 //
 // # Why not jetstreamtest or externaltest
 //

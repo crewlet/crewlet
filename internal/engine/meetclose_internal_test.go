@@ -35,10 +35,10 @@ func TestAnIdleMeetIsClosedByTheEnginesWordUnlessASeatWorksOn(t *testing.T) {
 	}
 	quiet := r.openMeet(t, "lead-gone", map[string]string{"swe": "swe-gone", "qa": "qa-gone"})
 	working := r.quietMeet(t, "swe-work")
-	if n, err := sweep.SweepIdle(t.Context(), time.Now().Add(-time.Hour)); err != nil || n != 0 {
+	if n, err := sweep.Sweep(t.Context(), time.Now().Add(-time.Hour)); err != nil || n != 0 {
 		t.Fatalf("a sweep with every meet spoken in since its cutoff closed %d (%v), want none", n, err)
 	}
-	if n, err := sweep.SweepIdle(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 1 {
+	if n, err := sweep.Sweep(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 1 {
 		t.Fatalf("the sweep closed %d meets (%v), want the quiet one", n, err)
 	}
 	got := r.meetOf(t, quiet.ID)
@@ -49,7 +49,7 @@ func TestAnIdleMeetIsClosedByTheEnginesWordUnlessASeatWorksOn(t *testing.T) {
 	if !r.meetOf(t, working.ID).Open() {
 		t.Error("the meet swe works in was closed idle")
 	}
-	if n, err := sweep.SweepIdle(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 0 {
+	if n, err := sweep.Sweep(t.Context(), time.Now().Add(time.Minute)); err != nil || n != 0 {
 		t.Errorf("a second sweep closed %d (%v), want nothing more", n, err)
 	}
 }

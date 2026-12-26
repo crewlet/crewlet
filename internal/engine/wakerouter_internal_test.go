@@ -366,7 +366,8 @@ func newRouterRigFor(t *testing.T, requester, conversation string) *routerRig {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
 	if ok, err := store.MarkSuspended(ctx, "run-1",
-		sandbox.Suspension{State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, "run-1"),
+			State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
 		t.Fatalf("MarkSuspended = %v, %v", ok, err)
 	}
 	return &routerRig{e: e, q: q, store: store, runs: runs, ledger: ledger, seen: seen, job: opened.LaunchID,
@@ -416,14 +417,20 @@ func (r *routerRig) post(t *testing.T, seat, conversation, words string, seq uin
 func (r *routerRig) publish(t *testing.T, seat, conversation, words string, seq uint64,
 	addressed bool) *events.Event {
 	t.Helper()
+	ev := messageIn(seat, conversation, words, seq, addressed)
+	if err := r.q.Publish(t.Context(), r.subject, ev); err != nil {
+		t.Fatal(err)
+	}
+	return ev
+}
+
+// messageIn is the message [routerRig.publish] publishes.
+func messageIn(seat, conversation, words string, seq uint64, addressed bool) *events.Event {
 	ev := events.New(types.ExternalNotification{NotificationSource: "chatlet", SourceEventType: "post",
 		Sender: seat, Body: words, Addressed: addressed, Comment: &types.NotificationComment{},
 		Writer: &types.NotificationWriter{Kind: iam.ActorHuman, Seat: seat}}, events.TraceContext{})
 	ev.Payload = map[string]any{notify.ConversationField: conversation, notify.PartitionField: conversation,
 		notify.TriggerField: statelog.Position{Stream: "chat", Generation: 1, Seq: seq}.String()}
-	if err := r.q.Publish(t.Context(), r.subject, ev); err != nil {
-		t.Fatal(err)
-	}
 	return ev
 }
 

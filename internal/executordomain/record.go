@@ -40,6 +40,7 @@ const (
 	fieldByPerson          = "HarnessFiles.ByPerson"
 	opBoxArchiveField      = "RecordEnvelope.Op box_archive"
 	fieldBoxArchiveMemory  = "BoxArchive.MemoryLaunch"
+	fieldBoxArchiveHeld    = "BoxArchive.Held"
 	opPlansResetField      = "RecordEnvelope.Op plans_reset"
 	opFollowUpSetField     = "RecordEnvelope.Op followup_set"
 	opFollowUpCancelField  = "RecordEnvelope.Op followup_cancel"
@@ -79,7 +80,9 @@ func HarnessRecordNeeds() []string {
 func HarnessLateRecordNeeds() []string { return append(HarnessRecordNeeds(), fieldHarnessAsOf) }
 
 // BoxArchiveNeeds is what any record of a sealed box may need.
-func BoxArchiveNeeds() []string { return []string{opBoxArchiveField, fieldBoxArchiveMemory} }
+func BoxArchiveNeeds() []string {
+	return []string{opBoxArchiveField, fieldBoxArchiveMemory, fieldBoxArchiveHeld}
+}
 
 // PlanResetNeeds is what a plan reset needs.
 func PlanResetNeeds() []string { return []string{opPlansResetField} }
@@ -146,6 +149,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "ending", "kept_on"}},
 	{Name: "End.Ending.DeliveredAlso", Op: string(OpEnd),
 		Path: []string{"mutation", "ending", "delivered_also"}},
+	{Name: "End.Ending.HandedTo", Op: string(OpEnd),
+		Path: []string{"mutation", "ending", "handed_to"}},
 	{Name: fieldEndItem, Op: string(OpEnd), Path: []string{"mutation", "work_item"}},
 	{Name: fieldWorkedFor, Op: string(OpEnd), Path: []string{"mutation", "worked_for"}},
 	{Name: opHarnessApplyField, Path: []string{"op"},
@@ -179,6 +184,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: fieldByPerson, Path: []string{"mutation", "by_person"}},
 	{Name: fieldBoxArchiveMemory, Op: string(OpBoxArchive),
 		Path: []string{"mutation", "memory_launch"}},
+	{Name: fieldBoxArchiveHeld, Op: string(OpBoxArchive), Path: []string{"mutation", "held"}},
 	{Name: opFollowUpSetField, Path: []string{"op"},
 		Equals: string(OpFollowUpSet)},
 	{Name: opFollowUpCancelField, Path: []string{"op"},
@@ -187,6 +193,7 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(OpFollowUpFired)},
 	{Name: fieldFollowUpItem, Op: string(OpFollowUpSet), Path: []string{"mutation", "work_item"}},
 	statelog.GatesField(string(OpGeneration)),
+	statelog.RowsField(string(OpGeneration)),
 }
 
 // OpKind is what a record does.

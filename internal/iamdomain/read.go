@@ -6,13 +6,16 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -34,9 +37,19 @@ import (
 type Reader struct {
 	db store.ReplicatedReader
 
-	reached func() statelog.Position
-	lag     func() time.Duration
-	await   func(context.Context, statelog.Position) error
+	reached   func() statelog.Position
+	reachedOn func() (statelog.Position, time.Time)
+	lag       func() time.Duration
+	await     func(context.Context, statelog.Position) error
+
+	// passwordKeys is the last answer [usablePasswordsStatement] gave.
+	passwordKeys atomic.Pointer[passwordKeysAt]
+}
+
+// passwordKeysAt is which keys passwords are sealed under, at one checkpoint.
+type passwordKeysAt struct {
+	at   statelog.Position
+	keys []string
 }
 
 // ReaderOptions is what a reader is built from.
@@ -57,6 +70,11 @@ type ReaderOptions struct {
 	Reached func() statelog.Position
 	Lag     func() time.Duration
 
+	// ReachedOn is Reached with the creation instant of the log it is on, in
+	// one reading ([statelog.Runner.ReachedOn]), for [Reader.Through]. Nil
+	// answers Reached on no log it can name, which is unknown.
+	ReachedOn func() (statelog.Position, time.Time)
+
 	// Await blocks until this node's applier has reached a position
 	// ([statelog.Runner.WaitReached]). NIL ANSWERS AN ERROR, never arrival: a
 	// reader with no runner never reaches a position, and reporting arrival would
@@ -70,9 +88,12 @@ func NewReader(opts ReaderOptions) (*Reader, error) {
 		return nil, errors.New("iamdomain: a reader needs the replicated estate")
 	}
 	r := &Reader{db: opts.DB,
-		reached: opts.Reached, lag: opts.Lag, await: opts.Await}
+		reached: opts.Reached, reachedOn: opts.ReachedOn, lag: opts.Lag, await: opts.Await}
 	if r.reached == nil {
 		r.reached = func() statelog.Position { return statelog.Position{} }
+	}
+	if r.reachedOn == nil {
+		r.reachedOn = func() (statelog.Position, time.Time) { return r.reached(), time.Time{} }
 	}
 	if r.lag == nil {
 		r.lag = func() time.Duration { return 0 }
@@ -152,6 +173,9 @@ func (r *Reader) Resolve(ctx context.Context, lineage, person string) (
 // package's, the engine's for a token binding and a login's record); a
 // threshold here would second-guess [statelog.StallGrace]. One value, so no
 // caller asks about the lag and forgets the deferral.
+//
+// THE LAG IS READ BEFORE THE ROWS: read after, a copy that catches up in between
+// would vouch for rows it had not applied.
 type Vouch struct {
 	Lag      time.Duration
 	Deferred bool
@@ -169,10 +193,8 @@ type Vouch struct {
 func (r *Reader) PersonByLoginVouched(ctx context.Context, login string) (
 	Sighting, Vouch, error) {
 
-	var (
-		out   Sighting
-		vouch Vouch
-	)
+	var out Sighting
+	vouch := Vouch{Lag: r.lag()}
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
 		if login != "" {
 			if err := sightingIn(ctx, tx, sightingByLogin, login, &out); err != nil {
@@ -186,7 +208,6 @@ func (r *Reader) PersonByLoginVouched(ctx context.Context, login string) (
 	if err != nil {
 		return Sighting{}, Vouch{}, err
 	}
-	vouch.Lag = r.lag()
 	return out, vouch, nil
 }
 
@@ -332,7 +353,7 @@ func readEpoch(ctx context.Context, tx *sql.Tx, subject string, out *uint64) err
 // ALWAYS THE UNKNOWN ARM: answering a newer peer's row "no such token" would
 // break a pipeline's credential for the length of an upgrade.
 func (r *Reader) MachineToken(ctx context.Context, id string) (credential.TokenRow, error) {
-	out := credential.TokenRow{Applied: uint64(r.reached().Packed())}
+	out := credential.TokenRow{Applied: uint64(r.reached().Packed()), Lag: r.lag()}
 	var owner string
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
 		var (
@@ -379,7 +400,6 @@ func (r *Reader) MachineToken(ctx context.Context, id string) (credential.TokenR
 	if err != nil {
 		return credential.TokenRow{}, err
 	}
-	out.Lag = r.lag()
 	return out, nil
 }
 
@@ -459,22 +479,125 @@ func (r *Reader) PersonByLogin(ctx context.Context, login string) (Sighting, err
 	return r.sighting(ctx, sightingByLogin, login)
 }
 
-// PersonByEmailBlind resolves a keyed address blind to its holder, on
-// [Reader.PersonByLogin]'s three answers and for its reason.
+// SignIn is what a password sign-in is decided on.
+type SignIn struct {
+	// Person is who the name typed belongs to, on [Reader.PersonByLogin]'s
+	// answers.
+	Person Sighting
+
+	// PasswordKeys are the keyring keys that the passwords of everybody who
+	// could sign in with one are sealed under, in order. About the COMPANY,
+	// never this person, so an answer that depends on it is every login's.
+	PasswordKeys []string
+
+	// At is what these rows were current through before they were read, and Lag
+	// how far behind the log they were.
+	At  statelog.Position
+	Lag time.Duration
+
+	// Elsewhere is set by an asker that had another node answer (internal/engine):
+	// what this sign-in writes is written through another node too. No node
+	// states it of its own answer.
+	Elsewhere bool
+}
+
+// ErrRowUnreadable is a name this node's rows can't resolve for a reason about
+// THAT NAME'S ROW alone: two people hold it, or its document doesn't open. It
+// says nothing about any other name, so a sign-in answers it as nobody.
+var ErrRowUnreadable = errors.New("iamdomain: the person this name leads to can't be read here")
+
+// rowFault is a failure [ErrRowUnreadable] is asked of, in its own words.
+type rowFault struct{ error }
+
+func (f rowFault) Unwrap() error        { return f.error }
+func (f rowFault) Is(target error) bool { return target == ErrRowUnreadable }
+
+// SignIn resolves a login or, where that is empty, an address's blind to the
+// person who holds it, with the keys passwords are sealed under in the same
+// snapshot. The keys are answered whatever the name: nobody, two people, none
+// typed.
 //
 // THE BLIND, not the address: the read is unauthenticated and an address is
 // personal data. A surface computes it with iam.NormalizeEmail and this
 // domain's blind, which must agree with the party registry's fold or one
 // address would reach a seat and a different person.
-func (r *Reader) PersonByEmailBlind(ctx context.Context, blind string) (Sighting, error) {
-	return r.sighting(ctx, sightingByBlind, blind)
+func (r *Reader) SignIn(ctx context.Context, login, emailBlind string) (SignIn, error) {
+	var out SignIn
+	at, lag := r.reached(), r.lag()
+	err := r.withTx(ctx, func(tx *sql.Tx) error {
+		out = SignIn{At: at, Lag: lag}
+		var err error
+		if out.PasswordKeys, err = r.passwordKeysIn(ctx, tx); err != nil {
+			return fmt.Errorf("iamdomain: read which keys passwords are sealed under: %w", err)
+		}
+		switch {
+		case login != "":
+			return sightingIn(ctx, tx, sightingByLogin, login, &out.Person)
+		case emailBlind != "":
+			return sightingIn(ctx, tx, sightingByBlind, emailBlind, &out.Person)
+		}
+		return nil
+	})
+	if err != nil {
+		out.Person = Sighting{}
+	}
+	return out, err
 }
+
+// passwordKeysIn is [SignIn.PasswordKeys] in tx's snapshot.
+//
+// READ ONCE PER CHECKPOINT: the statement reads a row per person, and a stranger's
+// tries, which write no record here, would each make this node's one identity
+// connection run it. Rows held back past the checkpoint land without moving it, so
+// a copy that retains a record is read every time.
+func (r *Reader) passwordKeysIn(ctx context.Context, tx *sql.Tx) ([]string, error) {
+	prefix, err := statelog.PrefixIn(ctx, tx, Domain{})
+	if err != nil {
+		return nil, err
+	}
+	if kept := r.passwordKeys.Load(); kept != nil && !prefix.Retains && kept.at == prefix.Settled {
+		return slices.Clone(kept.keys), nil
+	}
+	counted := map[string]int{}
+	if err := secrets.CountKeys(ctx, tx, usablePasswordsStatement, counted,
+		string(iam.StageActive), string(MethodPassword)); err != nil {
+		return nil, err
+	}
+	keys := slices.Sorted(maps.Keys(counted))
+	r.passwordKeys.Store(&passwordKeysAt{at: prefix.Settled, keys: slices.Clone(keys)})
+	return keys, nil
+}
+
+// usablePasswordsStatement is every password somebody could sign in with: a live
+// one of an ACTIVE person's, so nobody suspended or removed is waited for.
+const usablePasswordsStatement = `
+	SELECT c.verifier FROM iam_people p
+	  JOIN iam_credentials c ON c.person_id = p.id
+	 WHERE p.stage = ? AND c.method = ? AND c.revoked_at = 0`
 
 // PersonByIssuer resolves an issuer link's blind ([Blinder.IssuerSubject]) to
 // the person who holds it, on [Reader.PersonByLogin]'s three answers: a
 // subject nobody holds is the zero [Sighting], and signs nobody in (ADR-0185).
-func (r *Reader) PersonByIssuer(ctx context.Context, blind string) (Sighting, error) {
-	return r.sighting(ctx, sightingByIssuer, blind)
+//
+// WITH THEIR COUNTERS, read in the same snapshot: a sign-in the issuer vouched
+// for states them ([SessionProof.VouchedAt]).
+func (r *Reader) PersonByIssuer(ctx context.Context, blind string) (Sighting, Counters, error) {
+	if blind == "" {
+		return Sighting{}, Counters{}, nil
+	}
+	var held Sighting
+	var at Counters
+	err := r.withTx(ctx, func(tx *sql.Tx) (err error) {
+		if err = sightingIn(ctx, tx, sightingByIssuer, blind, &held); err != nil || held.ID == "" {
+			return err
+		}
+		at, err = countersOf(ctx, tx, held.ID)
+		return err
+	})
+	if err != nil {
+		return Sighting{}, Counters{}, err
+	}
+	return held, at, nil
 }
 
 // sightingQuery is one of the three sightings: the holders of one value (LIMIT
@@ -540,9 +663,9 @@ func sightingIn(ctx context.Context, tx *sql.Tx, by sightingQuery, token string,
 	for rows.Next() {
 		found++
 		if found > 1 {
-			return fmt.Errorf("%w: this node has two people with the same "+
+			return rowFault{fmt.Errorf("%w: this node has two people with the same "+
 				"%s. Try again on another node",
-				statelog.ErrUnavailable, by.value)
+				statelog.ErrUnavailable, by.value)}
 		}
 		if err = rows.Scan(&id, &stage, &login, &seat, &document); err != nil {
 			return fmt.Errorf("iamdomain: resolve a person: %w", err)
@@ -559,7 +682,7 @@ func sightingIn(ctx context.Context, tx *sql.Tx, by sightingQuery, token string,
 	out.ID = id
 	doc, err := DecodePerson(document)
 	if err != nil {
-		return fmt.Errorf("iamdomain: open person %q: %w", out.ID, err)
+		return rowFault{fmt.Errorf("iamdomain: open person %q: %w", out.ID, err)}
 	}
 	out.Kind = doc.Kind
 	// THE COLUMN, for [readPersonRow]'s reason: else a suspended person
@@ -750,7 +873,8 @@ func (r *Reader) HoldsBlinds(ctx context.Context, end uint64) (bool, error) {
 // MARKED AS IDENTITY WORK ([store.Identity]), to spend the connection the store
 // holds back for it: from the ordinary pool, a socket storm would queue the
 // lookup that decides those very requests behind them. It belongs there as a
-// keyed lookup, never a scan, asked before a request decides anything.
+// keyed lookup, never a scan per request ([Reader.passwordKeysIn]), asked before a
+// request decides anything.
 func (r *Reader) withTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	// NO GUARD FOR A CLOSED ESTATE: Read answers [store.ErrNoEstate] while no
 	// file is open (an adoption between rename and reopen), the same answer.
@@ -1076,28 +1200,49 @@ func fromMillis(ms int64) time.Time {
 	return time.UnixMilli(ms).UTC()
 }
 
-// SessionStanding is who holds one session (empty for a lineage this node
-// does not hold) and whether its rows hold it LIVE, in ONE snapshot.
+// HeldSession is what a node's rows say of one session held by its NAME: who
+// holds it (empty for nobody), what ends it, and how far the node vouches for
+// its holder's rows. FACTS: the clock [HeldSession.Live] judges on is the
+// caller's.
+type HeldSession struct {
+	Owner      string
+	EndedAt    time.Time
+	ExpiresAt  fleettime.Deadline
+	Superseded bool
+	Vouch      Vouch
+}
+
+// Live reports a session somebody holds that nothing has ended, by the
+// listing's own reading ([SessionRecord.Live]), so the sessions a screen offers
+// to end are the ones this answers live.
+func (h HeldSession) Live(fleet fleettime.Clock) bool {
+	return h.Owner != "" && SessionRecord{EndedAt: h.EndedAt, ExpiresAt: h.ExpiresAt,
+		Superseded: h.Superseded}.Live(fleet)
+}
+
+// SessionStanding is who holds one session (nobody for a lineage this node
+// does not hold) and what ends it, in ONE snapshot.
 //
 // Unlike [Reader.Resolve], which takes the person a bearer names, this asks
 // whose a TYPED lineage is. A lineage is no secret (cookies, proxy logs,
 // screenshots), so comparing this owner with the caller this node resolved is
-// what stops anybody ending anybody's session. LIVE is [SessionRecord.Live],
-// the listing's reading, because ending a session claims it was live until
-// now. An absent row is never live, and is nobody's only where these rows
+// what stops anybody ending anybody's session, and [HeldSession.Live] is asked
+// too because ending a session claims it was live until now. An absent row is
+// never live, and is nobody's only where these rows
 // cover end, the log's last sequence read BEFORE this snapshot ([CoversLog]):
 // otherwise [ErrNotCurrent] under [statelog.ErrUnavailable] ("ask again"),
 // never "ended" for a session whose start this node has not applied.
 func (r *Reader) SessionStanding(ctx context.Context, lineage string,
-	fleet fleettime.Clock, end uint64) (string, bool, error) {
+	end uint64) (HeldSession, error) {
 
 	if lineage == "" {
-		return "", false, nil
+		return HeldSession{}, nil
 	}
 	var (
 		owner string
-		live  bool
+		out   HeldSession
 	)
+	lag := r.lag()
 	err := r.withTx(ctx, func(tx *sql.Tx) error {
 		var epoch, start, expires, ended int64
 		err := tx.QueryRowContext(ctx, `
@@ -1120,20 +1265,20 @@ func (r *Reader) SessionStanding(ctx context.Context, lineage string,
 		if err != nil {
 			return err
 		}
-		// THE LISTING'S OWN READING ([SessionRecord.Live]), so the
-		// sessions a screen offers to end are the ones this answers live.
-		live = SessionRecord{
+		out = HeldSession{Owner: owner,
 			EndedAt:   fromMillis(ended),
 			ExpiresAt: deadlineAt(expires),
 			Superseded: sessionSuperseded(uint64(start), uint64(epoch),
 				invalidated, current),
-		}.Live(fleet)
-		return nil
+		}
+		out.Vouch.Deferred, err = deferredFor(ctx, tx, owner)
+		return err
 	})
 	if err != nil {
-		return "", false, err
+		return HeldSession{}, err
 	}
-	return owner, live, nil
+	out.Vouch.Lag = lag
+	return out, nil
 }
 
 // readInvalidated is the company's session generation — the position of its

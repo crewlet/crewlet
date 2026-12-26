@@ -3,9 +3,9 @@ package executor_test
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -171,6 +171,44 @@ func TestAnInformationalHookNoteBecomesASteerLine(t *testing.T) {
 	)
 	if skipped != "" {
 		t.Errorf("a system line that is no note of the run's own reached the transcript:\n%s", skipped)
+	}
+}
+
+// WHAT A HOOK PRINTED IS NONE OF THE RUN'S ACCOUNT, of any length: a run that asks
+// the engine streams its hooks' starts, output and ends (--include-hook-events),
+// and its transcript, its requests and its result are as without them, the lines
+// past the bound too.
+//
+// Mutation: a hook's line past the bound counted as one the account lost.
+func TestAHooksOutputLeavesTheRunsAccountAlone(t *testing.T) {
+	t.Parallel()
+	printed := strings.Repeat("HOOK-OUTPUT ", 1000)
+	hooks := []string{
+		`{"type":"system","subtype":"hook_started","hook_id":"h1","hook_name":"Stop","hook_event":"Stop"}`,
+		`{"type":"system","subtype":"hook_progress","hook_id":"h1","hook_event":"Stop","stdout":"` + printed + `"}`,
+		`{"type":"system","subtype":"hook_response","hook_id":"h1","hook_event":"Stop","stdout":"` + printed + `","exit_code":2}`,
+	}
+	want := claude().Events()
+	for _, line := range claudeRunStream {
+		want.Line([]byte(line))
+	}
+	for name, bound := range map[string]int{"whole": 1 << 20, "past the bound": 1 << 10} {
+		got := claude().Events()
+		for _, line := range claudeRunStream {
+			for _, hook := range hooks {
+				if len(hook) <= bound {
+					got.Line([]byte(hook))
+					continue
+				}
+				got.Skipped(executor.LongLine{Size: int64(len(hook)), Bound: bound, Head: []byte(hook[:200]),
+					Tail: []byte(hook[len(hook)-200:])})
+			}
+			got.Line([]byte(line))
+		}
+		if got.Requests() != want.Requests() || got.Undecided() != want.Undecided() ||
+			!reflect.DeepEqual(got.Result(), want.Result()) {
+			t.Errorf("%s: the hooks' lines changed the account to\n%+v\nwant\n%+v", name, got.Result(), want.Result())
+		}
 	}
 }
 
@@ -426,20 +464,7 @@ func TestAClaudeRunInARealBoxIsCollectedFromItsStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		state, err := runner.Poll(t.Context(), box, handle)
-		if err != nil {
-			t.Fatalf("Poll: %v", err)
-		}
-		if state.Over() {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the run never finished")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	awaitEnd(t, runner, box, handle)
 
 	result, err := box.ReadFile(t.Context(), p.Result())
 	if err != nil || strings.TrimSpace(string(result)) != claudeRunStream[len(claudeRunStream)-1] {

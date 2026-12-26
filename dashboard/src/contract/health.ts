@@ -57,6 +57,30 @@ export interface ConfigAttempt {
 }
 
 /**
+ * A node's engine that can't run: `api.EngineFailed` in Go, held member for
+ * member by the same gate as `EngineHealth`. Never why it failed, which the
+ * engine tells its own administrators alone.
+ */
+export interface EngineFailed {
+  /** How many engines have failed in a row. */
+  tries: number;
+  /** When the first of them did. */
+  since: string;
+  /** When the next one is started. */
+  next_try: string;
+}
+
+/**
+ * A node that somebody stopped: `api.EngineStopped` in Go, held member for member
+ * by the same gate as `EngineHealth`. Never who did, which the node tells its own
+ * administrators alone.
+ */
+export interface EngineStopped {
+  /** When it was told to stop. */
+  since: string;
+}
+
+/**
  * What a node says about itself: the `health` push, which is `api.Health` in
  * Go, WHOLE — in the snapshot and on every five-second tick. There is no query
  * for it any more; read it with `useEngineHealth()`.
@@ -85,6 +109,18 @@ export interface EngineHealth {
    * that is serving, so its boot is over and this is absent.
    */
   phase?: "recovering" | "preparing" | (string & {});
+  /**
+   * The engine that can't run, beside `status: "engine_failed"`: what stands in
+   * for it answers this body until the next one is started. Absent for the
+   * reason `phase` is.
+   */
+  failed?: EngineFailed;
+  /**
+   * That somebody stopped the node, beside `status: "engine_stopped"`: what stands in
+   * for its engine answers this body until somebody starts one. Absent for the reason
+   * `phase` is.
+   */
+  stopped?: EngineStopped;
   node: string;
   configured: boolean;
   version: string;

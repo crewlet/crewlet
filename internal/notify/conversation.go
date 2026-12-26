@@ -71,12 +71,15 @@
 package notify
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"net/url"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // THE TWO KEYS. THE PARTITION KEY asks "which events is this handled WITH?"
@@ -238,11 +241,52 @@ func Scheduled(key string) bool {
 // a GitLab issue are both plausibly "42"), and an un-namespaced key would
 // merge their events into one trigger. The prompt returns the local half
 // precisely so it never has to know this rule.
+//
+// AT MOST [KeyMaxBytes], since a local key can be somebody's words of any length
+// (an alert's title, where its webhook names no monitor): a longer one keeps its
+// start, its source included, and ends in a digest of the whole ([cutKey]).
 func Namespaced(source, local string) string {
 	if source == "" || local == "" {
 		return ""
 	}
-	return source + ":" + local
+	key := source + ":" + local
+	if len(key) > KeyMaxBytes || cutShaped(key) {
+		return cutKey(key)
+	}
+	return key
+}
+
+// KeyMaxBytes is the longest key a source's event has: the executor log's
+// ConversationKeyMaxBytes, which keeps no session under a longer one.
+// TestALongKeyFitsTheExecutorLog holds the two together.
+const KeyMaxBytes = 512
+
+// cutMark sets a cut key's digest apart from its start, and cutDigestBytes is how
+// much of the SHA-256 it keeps: 128 bits, since the words are a stranger's and
+// two keys that agreed would be one conversation.
+const (
+	cutMark        = "~"
+	cutDigestBytes = 16
+)
+
+// cutKey is key's start, whole characters of it, and the digest of all of it,
+// within [KeyMaxBytes].
+func cutKey(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	digest := cutMark + hex.EncodeToString(sum[:cutDigestBytes])
+	return textcut.Bytes(key, KeyMaxBytes-len(digest)) + digest
+}
+
+// cutShaped reports whether key ends as a cut one does. SUCH A KEY IS CUT TOO, at
+// any length: a short title written to end in another alert's digest would
+// otherwise be that alert's conversation.
+func cutShaped(key string) bool {
+	at := len(key) - len(cutMark) - hex.EncodedLen(cutDigestBytes)
+	if at < 0 || !strings.HasPrefix(key[at:], cutMark) {
+		return false
+	}
+	_, err := hex.DecodeString(key[at+len(cutMark):])
+	return err == nil
 }
 
 // KeyOf is the partition function: the partition key an event carries, split

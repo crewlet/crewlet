@@ -40,7 +40,7 @@ func TestTheBoxMeterCountsTheCellOnlyUnderItsDuty(t *testing.T) {
 		RuntimeClass: "gvisor", DefaultSize: config.BoxSize{CPUMillicores: 500, MemoryMiB: 1024},
 		Ceiling: config.BoxSize{CPUMillicores: 1000, MemoryMiB: 2048}, MaxRunSeconds: 3600,
 	}}
-	provider, err := buildSandboxProvider(spec, nil, config.PlacementKubernetes, nil, nil, "node-1", fleet, time.Time{})
+	provider, err := buildSandboxProvider(spec, nil, config.PlacementKubernetes, nil, nil, boxOwners{fleet: "node-1"}, fleet, time.Time{})
 	if err != nil {
 		t.Fatalf("build the kubernetes cell: %v", err)
 	}
@@ -145,7 +145,7 @@ func TestAKubernetesHomesCellIsBuiltUnderItsRevisionsActivation(t *testing.T) {
 		StorageClass: "gp3-encrypted",
 	}}
 	activated := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
-	provider, err := buildSandboxProvider(spec, nil, config.PlacementKubernetes, nil, nil, "node-1", nil, activated)
+	provider, err := buildSandboxProvider(spec, nil, config.PlacementKubernetes, nil, nil, boxOwners{fleet: "node-1"}, nil, activated)
 	if err != nil {
 		t.Fatalf("build the kubernetes cell: %v", err)
 	}

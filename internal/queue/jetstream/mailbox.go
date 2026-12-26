@@ -11,6 +11,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
@@ -28,6 +29,12 @@ type mail interface {
 	NakWithDelay(delay time.Duration) error
 	InProgress() error
 	Term() error
+	// NakAgain is Nak for a delivery already handed back, which the broker never
+	// took (lostreturn.go).
+	NakAgain() error
+	// CameAgain ends what is still open of its hand-back, a newer delivery of the
+	// message having come.
+	CameAgain()
 }
 
 // mailbox is one consumer an attachment reads: a standing pull its queue lends
@@ -42,21 +49,46 @@ type mailbox interface {
 	// left to deliver, on time or late ([puller.emptiedAfter]).
 	asked() uint64
 	emptiedAfter(asked uint64) bool
+	// emptySince is when the newest request was sent that the broker answered
+	// with nothing to deliver, zero for none ([puller.emptySince]).
+	emptySince() time.Time
+	// consumer is the durable name of the consumer it reads.
+	consumer() string
 	// late is what earlier requests delivered and no take returned, taken
 	// out; held is the same, left in.
 	late() []mail
 	held() []mail
+	// again is, of what late would take out, the deliveries of the message at
+	// stream sequence seq.
+	again(seq uint64) []mail
+	// countFrom has every delivery counted on from what info says was given out before
+	// this attachment reads, and neverArrived is what was given out since and lost on
+	// its way here, owed deliveries of what this attachment hands back aside. accounted
+	// is n lost deliveries of a message that came since (lostdelivery.go).
+	countFrom(info *jetstream.ConsumerInfo)
+	neverArrived(ctx context.Context, owed uint64) ([]returnedMail, error)
+	accounted(n uint64)
 	// lend starts the attachment's reading: a late answer past what one take
 	// hands over goes to handBack. release ends it: everything does. end, for
-	// a stop, unsubscribes first and hands back what it held.
+	// a stop, tells the broker first that nobody reads on ([Queue.endPull]).
 	lend(handBack func(mail))
 	release(handBack func(mail))
 	end(handBack func(mail))
 }
 
-// inboxMail is a record a standing pull took, as [mail]: nats.go's own
-// acknowledgements of a JetStream delivery, on its reply subject.
-type inboxMail struct{ msg *nats.Msg }
+// record is a delivery a standing pull took, and whether it was answered.
+type record struct {
+	*nats.Msg
+	answered *answered
+}
+
+// inboxMail is a record a standing pull took, as [mail]: what settles or returns
+// it is sent until the broker confirms it ([answers]).
+type inboxMail struct {
+	msg     *record
+	key     pullKey
+	answers *answers
+}
 
 func (m inboxMail) Metadata() (*jetstream.MsgMetadata, error) {
 	md, err := m.msg.Metadata()
@@ -70,11 +102,26 @@ func (m inboxMail) Metadata() (*jetstream.MsgMetadata, error) {
 	}, nil
 }
 
-func (m inboxMail) Data() []byte                           { return m.msg.Data }
-func (m inboxMail) Ack() error                             { return m.msg.Ack() }
-func (m inboxMail) NakWithDelay(delay time.Duration) error { return m.msg.NakWithDelay(delay) }
-func (m inboxMail) InProgress() error                      { return m.msg.InProgress() }
-func (m inboxMail) Term() error                            { return m.msg.Term() }
+func (m inboxMail) Data() []byte { return m.msg.Data }
+func (m inboxMail) InProgress() error {
+	return m.msg.answered.progress(func() error { return m.msg.InProgress() })
+}
+func (m inboxMail) Ack() error  { return m.settle(server.AckAck) }
+func (m inboxMail) Term() error { return m.settle(server.AckTerm) }
+
+func (m inboxMail) settle(body []byte) error {
+	return m.msg.answered.first(func(until time.Time) error { return m.answers.settle(m.key, until, m.msg.Reply, body) })
+}
+
+func (m inboxMail) NakWithDelay(delay time.Duration) error {
+	return m.msg.answered.first(func(until time.Time) error {
+		return m.answers.handBackAfter(m.key, until, m.msg.Reply, delay)
+	})
+}
+
+func (m inboxMail) handBack(bodies ...[]byte) error {
+	return m.msg.answered.first(func(until time.Time) error { return m.answers.handBack(m.key, until, m.msg.Reply, bodies...) })
+}
 
 // handBackKept is when a delivery handed back at once is back at the latest,
 // had the broker forgotten its bare Nak ([inboxMail.Nak]). A second: far past
@@ -93,21 +140,17 @@ const handBackKept = time.Second
 // it brings the message back after [handBackKept]; the other order would have
 // it take the bare one back. After a restart, mail never delivered may go out
 // ahead until the broker has looked over what it restored.
-func (m inboxMail) Nak() error {
-	if err := m.msg.NakWithDelay(handBackKept); err != nil {
-		return err
-	}
-	// Respond, not Nak: nats.go refuses a second answer to one delivery.
-	return m.msg.Respond(server.AckNak)
+func (m inboxMail) Nak() error { return m.handBack(nakAfter(handBackKept), server.AckNak) }
+
+func (m inboxMail) NakAgain() error {
+	m.msg.answered.mu.Lock()
+	until := m.msg.answered.until
+	m.msg.answered.mu.Unlock()
+	m.CameAgain()
+	return m.answers.handBack(m.key, until, m.msg.Reply, nakAfter(handBackKept), server.AckNak)
 }
 
-func asMail(msgs []*nats.Msg) []mail {
-	out := make([]mail, len(msgs))
-	for i, msg := range msgs {
-		out[i] = inboxMail{msg}
-	}
-	return out
-}
+func (m inboxMail) CameAgain() { m.answers.superseded(m.msg.Reply) }
 
 // standingMailbox is a standing pull q lent an attachment.
 type standingMailbox struct {
@@ -115,33 +158,49 @@ type standingMailbox struct {
 	p *puller
 }
 
+func (b standingMailbox) mail(msg *record) mail {
+	return inboxMail{msg: msg, key: b.p.key, answers: &b.q.answers}
+}
+
+func (b standingMailbox) mails(msgs []*record) []mail {
+	out := make([]mail, len(msgs))
+	for i, msg := range msgs {
+		out[i] = b.mail(msg)
+	}
+	return out
+}
+
 func (b standingMailbox) take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error) {
+	b.q.awaitReturned(ctx, b.p.key)
 	msgs, answered, err := b.p.ask(ctx, n, wait, b.q.unansweredRead())
-	return asMail(msgs), answered, err
+	return b.mails(msgs), answered, err
 }
 
 func (b standingMailbox) asked() uint64                  { return b.p.asked() }
 func (b standingMailbox) emptiedAfter(asked uint64) bool { return b.p.emptiedAfter(asked) }
-func (b standingMailbox) late() []mail                   { return asMail(b.p.drained()) }
-func (b standingMailbox) held() []mail                   { return asMail(b.p.held()) }
+func (b standingMailbox) emptySince() time.Time          { return b.p.emptySince() }
+func (b standingMailbox) consumer() string               { return b.p.key.consumer }
+func (b standingMailbox) late() []mail                   { return b.mails(b.p.drained()) }
+func (b standingMailbox) held() []mail                   { return b.mails(b.p.held()) }
+func (b standingMailbox) again(seq uint64) []mail        { return b.mails(b.p.drainedOf(seq)) }
 
 func (b standingMailbox) lend(handBack func(mail)) {
 	b.p.mu.Lock()
 	defer b.p.mu.Unlock()
-	b.p.owner, b.p.lent = asOwner(handBack), true
+	b.p.owner, b.p.lent = b.asOwner(handBack), true
 }
 
-func (b standingMailbox) release(handBack func(mail)) { b.q.returnPull(b.p, asOwner(handBack)) }
+func (b standingMailbox) release(handBack func(mail)) { b.q.returnPull(b.p, b.asOwner(handBack)) }
 
 func (b standingMailbox) end(handBack func(mail)) {
-	held := b.p.closed()
-	for _, m := range asMail(held) {
+	b.q.endPull(b.p)
+	for _, m := range b.mails(b.p.givenUp(b.asOwner(handBack))) {
 		handBack(m)
 	}
 }
 
-func asOwner(handBack func(mail)) func(*nats.Msg) {
-	return func(msg *nats.Msg) { handBack(inboxMail{msg}) }
+func (b standingMailbox) asOwner(handBack func(mail)) func(*record) {
+	return func(msg *record) { handBack(b.mail(msg)) }
 }
 
 // pullKey names the consumer a standing pull reads.
@@ -183,15 +242,13 @@ func (q *Queue) mailboxFor(stream, consumer string) (mailbox, error) {
 // returnPull keeps p, STILL SUBSCRIBED, for the consumer's next attachment, and
 // hands what it held and what still arrives to owner; a pull whose consumer was
 // deleted since it was made ends instead.
-func (q *Queue) returnPull(p *puller, owner func(*nats.Msg)) {
-	p.mu.Lock()
-	held := p.buffered
-	p.buffered, p.failure, p.owner, p.lent = nil, nil, owner, false
-	expires := p.lastSent.Add(q.ackWait())
-	p.mu.Unlock()
-	for _, msg := range held {
+func (q *Queue) returnPull(p *puller, owner func(*record)) {
+	for _, msg := range p.givenUp(owner) {
 		owner(msg)
 	}
+	p.mu.Lock()
+	expires := p.lastSent.Add(q.ackWait())
+	p.mu.Unlock()
 	q.idlePulls.mu.Lock()
 	defer q.idlePulls.mu.Unlock()
 	if p.gen != q.idlePulls.deleted[p.key] {
@@ -243,6 +300,7 @@ func (q *Queue) dropPulls(stream string, consumers ...string) {
 	}
 	for _, consumer := range consumers {
 		key := pullKey{stream, consumer}
+		q.answers.dropped(key)
 		q.idlePulls.deleted[key]++
 		for _, p := range q.idlePulls.byKey[key] {
 			p.idle.Stop()
@@ -297,12 +355,33 @@ func (a *attachment) lateMail() []delivery {
 	for _, box := range a.mailboxes() {
 		for _, m := range box.late() {
 			if d, ok := a.toDelivery(m); ok {
-				late = append(late, d)
+				late = inHand(late, d)
 			}
 		}
 	}
 	slices.SortStableFunc(late, func(x, y delivery) int { return cmp.Compare(x.seq, y.seq) })
 	return late
+}
+
+// newest is items as a handler's answer settles them: a message its broker
+// delivered again meanwhile, its ack window lapsed, by the delivery that waits
+// in a's mailboxes, taken out. The broker counts an answer to either for the
+// message (TestTheBrokerTakesAnAnswerToADeliveryItHasRepeated); the newer one's
+// spends the count the broker has, is what is set aside, and reaches no second
+// handler.
+func (a *attachment) newest(items []delivery) []delivery {
+	out := slices.Clone(items)
+	for i := range out {
+		if out[i].seq == 0 {
+			continue
+		}
+		for _, box := range a.mailboxes() {
+			for _, m := range box.again(out[i].seq) {
+				out[i].msg = m
+			}
+		}
+	}
+	return out
 }
 
 // setBackLate hands back what late answers left in a's mailboxes, for a loop
@@ -345,15 +424,34 @@ func (a *attachment) releaseMail() {
 	}
 }
 
-// endPulls ends every idle pull at q's stop, timers and all.
-func (q *Queue) endPulls() {
+// endPull ends p at q's stop with nothing it was handed lost. The broker is told
+// first, so nothing p's owner then hands back comes to p again; what was on its way
+// still reaches the owner, and [Queue.endPulls] waits for it.
+func (q *Queue) endPull(p *puller) {
+	q.ending.Begin()
+	ended := sync.OnceFunc(q.ending.End)
+	p.sub.SetClosedHandler(func(string) { ended() })
+	if err := p.sub.Drain(); err != nil {
+		ended()
+	}
+}
+
+// endPulls ends every idle pull at q's stop, timers and all, and waits until every
+// pull the stop ended has handed back what was on its way to it: for a request's
+// term at most, and not at all with the connection down, which carries nothing.
+func (q *Queue) endPulls(ctx context.Context) {
 	q.idlePulls.mu.Lock()
-	defer q.idlePulls.mu.Unlock()
 	for _, idle := range q.idlePulls.byKey {
 		for _, p := range idle {
 			p.idle.Stop()
-			p.closed()
+			q.endPull(p)
 		}
 	}
 	q.idlePulls.byKey = nil
+	q.idlePulls.mu.Unlock()
+	if q.ending.Count() == 0 || !q.nc.IsConnected() {
+		return
+	}
+	q.waitsFor(waitForPulls)
+	_, _ = q.ending.Wait(ctx, jsapi.RequestTerm)
 }

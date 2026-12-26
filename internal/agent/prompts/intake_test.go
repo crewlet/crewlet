@@ -231,17 +231,18 @@ func TestAnIntakeReasonsFromWhatEachWayCostsNeverFromARule(t *testing.T) {
 		in   Intake
 		says []string
 	}{
-		{Intake{}, []string{"Waiting costs whoever", "Starting takes usage", "Work that waits is kept."}},
+		{Intake{}, []string{"only your decision holds it back", "Waiting costs whoever", "Starting takes usage",
+			"Work that waits is kept:"}},
 		{Intake{Meet: &IntakeMeet{}}, []string{"Staying out costs the caller", "Joining takes usage",
-			"A call is not kept for later."}},
+			"A call is not kept:"}},
 		{Intake{Runs: named}, []string{"Waiting costs whoever", "Starting takes usage", "- run_1 or run_2: the new " +
-			"work is part of what the run of that name below is doing.", "hands it back to run on its own",
+			"work is part of what that run is doing", "hands it back to run on its own",
 			"Two runs on one job each learn it for themselves", "has that much more to do"}},
 		{Intake{Due: true, Runs: named}, []string{"waits no longer", "Starting takes usage",
 			"Two runs on one job each learn it for themselves"}},
 		{Intake{Meet: &IntakeMeet{}, Runs: named}, []string{"Staying out costs the caller", "- run_1 or run_2: what " +
-			"the call is about is part of what the run of that name below is doing",
-			"A new run learns what the call is about for itself"}},
+			"the call is about is part of what that run is doing",
+			"A run already on it knows what a new one would have to learn"}},
 	} {
 		contract := strings.TrimSuffix(c.in.Contract(), provenance.StandingInstruction)
 		for _, want := range c.says {
@@ -287,7 +288,7 @@ func TestAnIntakeSaysWhatTheNewWorkIsAboutAndWhichRunMayHaveIt(t *testing.T) {
 		outside = strings.Replace(outside, f, "", 1)
 	}
 	for _, want := range []string{"It asks for an answer. It is about work item ENG-7.", "\"Pin the parser",
-		"go.mod line 12", "is no part of the message", "It is about work item ENG-8.",
+		"go.mod line 12", "of the item titled", "It is about work item ENG-8.",
 		"Pick this up. It is about work item ENG-9 ## The new work.",
 		"\n- run_1, a run started 9m ago, for lead, on work item ENG-7:\n",
 		"\n- A run started 8m ago, for lead, which was handed a message of the new work's conversation and gave it back:\n"} {
@@ -310,13 +311,13 @@ func TestAnIntakeNamesOnlyTheDecisionsItCanTake(t *testing.T) {
 	t.Parallel()
 	due := Intake{Due: true, Runs: []IntakeRun{{Name: IntakeRunName(0)}}}.Contract()
 	for _, not := range []string{"finish_first", "save_usage", "Work that waits is kept", "Waiting costs",
-		"nothing but your decision holds"} {
+		"only your decision holds"} {
 		if strings.Contains(due, not) {
 			t.Errorf("work that waits no longer is told %q:\n%s", not, due)
 		}
 	}
 	for _, in := range []Intake{{Runs: []IntakeRun{{}}}, {Meet: &IntakeMeet{}, Runs: []IntakeRun{{}}}} {
-		if contract := in.Contract(); strings.Contains(contract, "run_") || strings.Contains(contract, "of that name") {
+		if contract := in.Contract(); strings.Contains(contract, "run_") || strings.Contains(contract, "that run") {
 			t.Errorf("a seat with no run to give the work to is offered one:\n%s", contract)
 		}
 	}

@@ -30,7 +30,7 @@ import type {
 } from "~/contract/mcp.ts";
 import type { StepState } from "@crewlethq/ui";
 import type { BuiltinGate, ToolAnnotations } from "~/contract/tools.ts";
-import { managedSentence, unsettledSentence } from "~/protocol/configAnswer.ts";
+import { managedSentence, notServingSentence, unsettledSentence } from "~/protocol/configAnswer.ts";
 import type { ConfigWriteOutcome } from "~/protocol/configWrite.ts";
 import { configGuardedReason } from "~/lib/useWriteAccess.ts";
 
@@ -208,7 +208,7 @@ export const FAILURE: Record<McpFailureClass, FailureWords> = {
     title: "The server's sign-in points at an address the engine does not follow",
     short: "Address blocked",
     remedy:
-      "Its OAuth metadata sends the engine to a private, loopback or cloud metadata address. The engine follows only public addresses a remote server names; the vendor fixes its metadata.",
+      "Its OAuth metadata sends the engine to an address on a private network, this host or a cloud's inside. The engine follows a server only to its own address or a public one. For a server of your own, serve its sign-in at the server's own address, or give it a header to sign in with instead. Otherwise the vendor fixes its metadata.",
   },
   dns: {
     title: "Host not found",
@@ -454,9 +454,10 @@ export function writeRefusalWords(
         ? "No company is configured any more, so there is no server to change."
         : "The configuration changed while this was open, so nothing was stored. Close this and try again.";
     case "draining":
-      return `This node is draining and stored nothing${outcome.detail ? `: ${outcome.detail}` : "."}`;
     case "starting":
-      return `This node is still starting and stored nothing${outcome.detail ? `: ${outcome.detail}` : "."}`;
+    case "engine_failed":
+    case "engine_stopped":
+      return notServingSentence(outcome);
     case "unavailable":
       return `Nothing was stored${outcome.detail ? `: ${outcome.detail}` : "."} Try again in a moment.`;
     case "unsettled":

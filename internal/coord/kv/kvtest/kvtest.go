@@ -77,17 +77,18 @@ type Across struct {
 // own process and the leaf's across its link. Everything ends with the case.
 func SlowLeaf(t testing.TB, rate int64) Across {
 	t.Helper()
+	link := linktest.SlowEachWay(t, "", rate)
 	// A MEMBER THAT SERVES LEAVES PERSISTS, or it is refused; and every
 	// server a test builds declares its size and keeps its store in a
 	// directory of the case's (brokertest).
 	member, err := js.StartServer(t.Context(), js.Config{ServerName: "member",
-		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, StoreDir: brokertest.TempDir(t),
+		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, LeafAdvertise: link.Addr(), StoreDir: brokertest.TempDir(t),
 		StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: fleetAuth()})
 	if err != nil {
 		t.Fatalf("start a member serving leaves: %v", err)
 	}
 	t.Cleanup(member.Shutdown)
-	link := linktest.SlowEachWay(t, fmt.Sprintf("127.0.0.1:%d", member.LeafPort()), rate)
+	link.To(fmt.Sprintf("127.0.0.1:%d", member.LeafPort()))
 	leaf, err := js.StartServer(t.Context(), js.Config{ServerName: "leaf",
 		LeafURLs: []string{"nats-leaf://" + link.Addr()}, FleetAuth: fleetAuth()})
 	if err != nil {

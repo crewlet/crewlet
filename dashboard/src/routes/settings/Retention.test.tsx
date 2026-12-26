@@ -698,6 +698,7 @@ test("a model alarm is named with a link to Models & Fleets, and not drawn as a 
           remedy: "",
         },
         { kind: "code_commit_busy", title: "", person: "", detail: "busy", remedy: "" },
+        { kind: "node_gone", title: "", person: "", detail: "silent", remedy: "" },
       ]}
       now={NOW}
     />,
@@ -711,8 +712,9 @@ test("a model alarm is named with a link to Models & Fleets, and not drawn as a 
   expect(screen.getByRole("link", { name: "Gitlet" }).getAttribute("href")).toBe(
     "#/settings/gitlet",
   );
+  expect(screen.getByRole("link", { name: "Nodes" }).getAttribute("href")).toBe("#/settings/nodes");
   expect(container.textContent).toContain(
-    "Also standing: LLM limit on Models & Fleets and Code commit busy on Gitlet.",
+    "Also standing: LLM limit on Models & Fleets, Code commit busy on Gitlet and Node gone on Nodes.",
   );
 });
 

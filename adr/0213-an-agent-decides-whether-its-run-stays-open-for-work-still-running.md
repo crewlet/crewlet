@@ -27,6 +27,10 @@
   - `internal/sandbox/executor.TestAHeldQwenRunNamesTheCronFireItsNoteCrossed`
   - `internal/sandbox/executor.TestAQwenNoteQwenCodeHoldsIsNotLost`
   - `internal/sandbox/executor.TestAnOpenCodeNoteQueuedBehindALongTurnIsNotLost`
+  - `internal/notehelper.TestANoteSentWhileTheHookHoldsReachesTheAgentAtOnce`
+  - `internal/sandbox/executor.TestAClaudeRunThatAsksIsGivenAStopHookThatOutlastsItsHold`
+  - `internal/sandbox/executor.TestAClaudeRunEndedWithASubAgentAtWorkEndedWellOnlyByItsMark`
+  - `internal/notehelper.TestANoteThatCrossesTheRunsEndIsReadBeforeIt`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -120,8 +124,9 @@ held for everything.
   resting agent and end its harness cleanly. Until then its run ends as its own
   script and its harness have it, which wait for sub-agents to differing
   degrees, and `finish_run` is not listed to it.
-- A held seat is busy: its next message waits or reaches the run as a note, and
-  a reply answering the question it put is the run's answer, not a message.
+- A held seat is busy: its next message waits or reaches the run as a note, at
+  once though its agent rests in a hook that waits on the engine, and a reply
+  answering the question it put is the run's answer, not a message.
 - A note never costs the harness a turn of its own: one that comes while the
   harness tells its agent of a task's end or fires a job it scheduled waits for
   that turn to end. Its schedulers stay on, so a job still pending as the run

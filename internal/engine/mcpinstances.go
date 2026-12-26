@@ -429,7 +429,7 @@ func (e *Engine) askMCPInstances(ctx context.Context, server string, peers []str
 		}
 		return len(out) < len(peers)
 	})
-	if err != nil {
+	if err != nil && !errors.Is(err, queue.ErrNobodyServes) {
 		if errors.Is(err, queue.ErrUnavailable) {
 			return map[string]mcpPeerAnswer{}, "this node could not reach the broker to ask", nil
 		}

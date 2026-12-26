@@ -302,8 +302,8 @@ func (r *waiterRig) suspend(turnID string) {
 // turn's own work — under that call's context.
 func (r *waiterRig) suspendIn(ctx context.Context, turnID string) {
 	r.t.Helper()
-	suspended, err := r.pending.MarkSuspended(ctx, turnID, Suspension{State: json.RawMessage(
-		`{"version":4,"iteration":1}`),
+	suspended, err := r.pending.MarkSuspended(ctx, turnID, Suspension{Launch: heldJob(ctx, r.t, r.pending, turnID),
+		State:     json.RawMessage(`{"version":4,"iteration":1}`),
 		Iteration: rigIteration})
 	if err != nil {
 		r.t.Fatalf("MarkSuspended: %v", err)
@@ -1365,10 +1365,11 @@ func TestAPassLeavesNoChildOfItsContextBehind(t *testing.T) {
 	waiter, err := NewWaiter(WaiterOptions{
 		Fleet: fleetOf(func() time.Time { return rig.now }),
 		Queue: rig.queue, Pending: rig.pending, Manager: rig.managers, Readings: nodeReadings(t, rig.managers), Node: "node-a",
-		Now:       func() time.Time { return rig.now },
-		Roster:    &roster{},
-		ClaimDuty: func(context.Context) (bool, error) { return true, nil },
-		DutyTTL:   time.Minute,
+		Now:        func() time.Time { return rig.now },
+		Roster:     &roster{},
+		SeatHolder: seatsHeldBy("node-b:1"),
+		ClaimDuty:  func(context.Context) (bool, error) { return true, nil },
+		DutyTTL:    time.Minute,
 	})
 	if err != nil {
 		t.Fatalf("NewWaiter: %v", err)
@@ -1555,7 +1556,7 @@ func TestAWaiterThatRefreshesIsRefusedWithoutARecorderOrAHold(t *testing.T) {
 	if _, err := NewWaiter(opts); err == nil {
 		t.Error("a waiter that refreshes the boxes it polls was built with nothing to record each token in")
 	}
-	opts.Record = func(context.Context, PendingRun, string, time.Time) error { return nil }
+	opts.Record = func(context.Context, PendingRun, string, time.Time, ...string) error { return nil }
 	if _, err := NewWaiter(opts); err == nil {
 		t.Error("a waiter that refreshes the boxes it polls was built with nothing to hold each by meanwhile")
 	}
@@ -1604,7 +1605,7 @@ func TestEveryPollHandsTheRunningBoxToTheRefresh(t *testing.T) {
 		mu     sync.Mutex
 		handed []string
 	)
-	rig.waiter.hold = new(boxClaims).try
+	rig.waiter.hold = (&Coordinator{}).HoldBox
 	rig.waiter.refresh = func(_ context.Context, manager *Manager, run PendingRun, box Sandbox, _ RecordHanded) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -1626,7 +1627,7 @@ func TestEveryPollHandsTheRunningBoxToTheRefresh(t *testing.T) {
 
 	moved := newWaiterRig(t)
 	calls := 0
-	moved.waiter.hold = new(boxClaims).try
+	moved.waiter.hold = (&Coordinator{}).HoldBox
 	moved.waiter.refresh = func(context.Context, *Manager, PendingRun, Sandbox, RecordHanded) { calls++ }
 	listed := moved.launch("t2")
 	moved.runner.Finish(Result{Text: "done", Success: true})
@@ -1640,4 +1641,16 @@ func TestEveryPollHandsTheRunningBoxToTheRefresh(t *testing.T) {
 	if calls != 0 {
 		t.Error("a box its run has moved on from was handed to the refresh")
 	}
+}
+
+// heldJob is the job turnID's run holds, which a park names ([Suspension.Launch]).
+func heldJob(ctx context.Context, t *testing.T, s interface {
+	Get(ctx context.Context, turnID string) (PendingRun, bool, error)
+}, turnID string) string {
+	t.Helper()
+	run, found, err := s.Get(ctx, turnID)
+	if err != nil || !found {
+		t.Fatalf("reading the job of run %s: found=%v err=%v", turnID, found, err)
+	}
+	return run.LaunchID
 }

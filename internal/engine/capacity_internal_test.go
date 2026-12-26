@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -242,12 +244,12 @@ var (
 // THE ADMISSION A CRASHED PROCESS LEFT IS GONE BY THE BOOT THAT ENTERS A
 // WINDOW, and nothing else is touched.
 //
-// A crashed process never withdrew its admission, and the key has no age. Each
-// case boots a new incarnation with nobody holding the presence (no lease
+// Each case boots a new incarnation with nobody holding the presence (no lease
 // store), the evidence the old one is gone: a maintenance mode retires the
 // claim, a data node in service replaces it, and a node without data leaves it
-// to the window's first restart, deliberately: a boot in service makes no
-// coordination read for a rare key, so boot bounds count no such step.
+// to a look once it has booted ([TestANodeTakesBackWhatItsCrashedProcessLeft]):
+// a boot in service makes no coordination read for a rare key, so boot bounds
+// count no such step.
 //
 // Mutation: make supersede return at once and the two maintenance cases, and
 // every case's window restart, fail.
@@ -374,27 +376,39 @@ func TestAnUnreadableAdmissionDoesNotRefuseAMaintenanceBoot(t *testing.T) {
 // A new incarnation is no proof the admission's process is gone: a second
 // process under a live node's id boots exactly like a restart. So the boot
 // reads who holds the node's presence, which a running process renews in every
-// mode: held by the admission's process, the claim stays; lapsed or held by
-// another process, it goes; unreadable, it stays, since nobody can say its
-// process is gone.
+// mode, and the record of the nodes away, which says that one runs on without
+// it: named by either, the claim stays, whatever the other says; unreadable, it
+// stays too, since nobody can say its process is gone.
 //
-// Mutation: drop the presence check from supersede and the first row fails;
-// treat an unreadable presence as nobody's and the last row fails.
+// Mutation: drop either from supersede, or treat one that can't be read as
+// saying nothing, and a row fails.
 func TestAMaintenanceBootLeavesTheAdmissionOfAProcessStillRunning(t *testing.T) {
 	t.Parallel()
+	says := func(process string, state coord.AwayState) []coord.NodeAway {
+		n := isAway("node-a", state)
+		n.Boot = "node-a:" + process
+		return []coord.NodeAway{n}
+	}
 	for _, tc := range []struct {
 		name string
 		// present is the process holding node-a's presence lease: "" for
-		// none.
-		present string
-		blind   bool
+		// none. away is what the record of the nodes away says of it.
+		present             string
+		away                []coord.NodeAway
+		noLeases, noRecords bool
 		// stays is whether node-a:live's admission survives the boot.
 		stays bool
 	}{
 		{name: "the process it names holds the presence", present: "node-a:live", stays: true},
-		{name: "nobody holds the presence", present: "", stays: false},
-		{name: "another process holds the presence", present: "node-a:other", stays: false},
-		{name: "the presence can't be read", present: "node-a:live", blind: true, stays: true},
+		{name: "nobody holds the presence"},
+		{name: "another process holds the presence", present: "node-a:other"},
+		{name: "the presence can't be read", present: "node-a:live", noLeases: true, stays: true},
+		{name: "the process it names was drained", away: says("live", coord.AwayDrained), stays: true},
+		{name: "the process it names has stopped to restart", away: says("live", coord.AwayGone)},
+		{name: "the record names the one after it", away: says("twin", coord.AwayStarting)},
+		{name: "and the presence still the one before", present: "node-a:live",
+			away: says("twin", coord.AwayStarting), stays: true},
+		{name: "the record can't be read", noRecords: true, stays: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -406,15 +420,16 @@ func TestAMaintenanceBootLeavesTheAdmissionOfAProcessStillRunning(t *testing.T) 
 				t.Fatal(err)
 			}
 			if tc.present != "" {
-				if _, _, err := backend.TryAcquire(ctx, coord.NodeResource("node-a"),
-					coord.AcquireOptions{Owner: tc.present, TTL: time.Minute}); err != nil {
-					t.Fatal(err)
-				}
+				holdsPresence(t, backend, "node-a", tc.present)
 			}
+			writesAway(ctx, t, fleet, tc.away...)
 			twin := nodeOn(fleet, "node-a", "twin", statelog.ModeMaintenance, dataNode)
 			twin.backends.Coord = backend
-			if tc.blind {
-				twin.backends.Coord = blindPresence{Backend: backend}
+			if tc.noLeases {
+				twin.backends.Coord = unreachable{backend}
+			}
+			if tc.noRecords {
+				twin.backends.Fleet = noRecord{fleet}
 			}
 			if err := twin.handshake(ctx, []string{"CREWLET_TRACKER_LOG"}); err != nil {
 				t.Fatalf("the maintenance boot was refused: %v", err)
@@ -427,6 +442,67 @@ func TestAMaintenanceBootLeavesTheAdmissionOfAProcessStillRunning(t *testing.T) 
 				t.Errorf("node-a holds %+v (found %v) after the boot, want it held "+
 					"by node-a:live: %v", held, found, tc.stays)
 			}
+			if twin.leftAdmission != tc.stays {
+				t.Errorf("the boot is to look again: %v, want %v", twin.leftAdmission, tc.stays)
+			}
+		})
+	}
+}
+
+// A NODE TAKES BACK ITSELF WHAT ITS CRASHED PROCESS LEFT, once that one's lease
+// has lapsed. A boot straight after the crash still finds the lease, and can't
+// tell a crash from a second process under the id, so the admission stays and
+// the node looks again until it is gone, and then no more. One in service
+// without data has no admission of its own to replace it with, and does so too.
+//
+// Mutation: don't look again; look again only in a maintenance mode; or go on
+// looking once it is gone.
+func TestANodeTakesBackWhatItsCrashedProcessLeft(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		mode    statelog.MaintenanceMode
+		profile placement.NodeProfile
+	}{
+		"restarted into maintenance mode":    {statelog.ModeMaintenance, dataNode},
+		"restarted in service, without data": {statelog.ModeNormal, seatsNode},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				fleet, leases := coordmem.NewFleet(), coordmem.New()
+				streams := []string{"CREWLET_TRACKER_LOG"}
+				crashed := nodeOn(fleet, "node-a", "crashed", statelog.ModeNormal, dataNode)
+				if err := crashed.handshake(t.Context(), streams); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, err := leases.TryAcquire(t.Context(), coord.NodeResource("node-a"),
+					coord.AcquireOptions{Owner: "node-a:crashed", TTL: awayTTL}); err != nil {
+					t.Fatal(err)
+				}
+				restarted := nodeOn(fleet, "node-a", "restarted", tc.mode, tc.profile)
+				restarted.backends.Coord, restarted.leaseTTL = leases, awayTTL
+				if err := restarted.handshake(t.Context(), streams); err != nil {
+					t.Fatal(err)
+				}
+				restarted.goOnSuperseding(t.Context())
+				defer restarted.stopSuperseding()
+
+				time.Sleep(awayTTL - time.Second)
+				synctest.Wait()
+				if held, _, err := heldAdmission(t.Context(), fleet, "node-a"); held.Incarnation != "node-a:crashed" {
+					t.Fatalf("while the crashed process holds the presence, node-a holds %+v (%v)", held, err)
+				}
+				time.Sleep(awayTTL/3 + time.Second)
+				synctest.Wait()
+				if held, found, err := heldAdmission(t.Context(), fleet, "node-a"); err != nil || found {
+					t.Fatalf("once that has lapsed, node-a still holds %+v (%v)", held, err)
+				}
+				select {
+				case <-restarted.superseding.done:
+				default:
+					t.Error("it looks on, with nothing left to look for")
+				}
+			})
 		})
 	}
 }
@@ -1074,7 +1150,7 @@ func TestAReadBackThatIsNotTheTargetSendsOneRequestAndAnswers(t *testing.T) {
 			"the operator is told", err)
 	}
 	for _, want := range []string{"reads back as 4294967296 bytes",
-		"crewlet run -mode seal", "set-capacity CREWLET_TRACKER_LOG 8589934592"} {
+		"crewlet fleet restart <node> -mode seal", "set-capacity CREWLET_TRACKER_LOG 8589934592"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("the refusal %q doesn't say %q", said, want)
 		}
@@ -2163,90 +2239,120 @@ func TestANodeRunningAtTheBaselineIsNamedWithTheWayOut(t *testing.T) {
 	}
 }
 
-// A NODE RESTARTED INSIDE ITS CRASHED PROCESS'S LEASE IS RETIRED ONCE IT HOLDS
-// THE PRESENCE.
+// WHERE A NODE IS SAYS WHAT ITS ADMISSION MEANS TO A WINDOW: made by a process
+// that runs, it may be a publisher's; by one before a node that is coming back,
+// or has, whether it is shows once that has started; and by one that ended, it
+// waits for the operator. A node that can't run its engine isn't coming back,
+// so that a window can still open over it.
 //
-// node-a crashed in service and restarted into maintenance at once, with the
-// crashed process still holding the presence, so its boot left the admission:
-// it can't tell a crash from a duplicate, and a window opened then is closed
-// again. Once the old lease lapses and the restarted process holds the
-// presence, the window withdraws the admission and goes on, with nobody
-// excluding a running node.
+// AND THE WINDOW WITHDRAWS NONE: which of two processes is the later is for the
+// node itself to say, and the later one may publish.
 //
-// Mutation: drop the withdrawal of a replaced admission and the window stays
-// shut on the second open.
-func TestARestartInsideItsCrashedProcesssLeaseIsRetiredByTheWindow(t *testing.T) {
+// Mutation: judge by the presence alone; take a failing node for one that comes
+// back; or withdraw the admission where another process holds the presence.
+func TestAnAdmissionIsJudgedByWhereItsNodeIs(t *testing.T) {
+	t.Parallel()
+	says := func(process string, reason coord.AwayReason, state coord.AwayState) []coord.NodeAway {
+		n := isAway("node-a", state)
+		n.Boot, n.Reason = "node-a:"+process, reason
+		return []coord.NodeAway{n}
+	}
+	lapsed := says("1", coord.AwayDrain, coord.AwayDrained)
+	lapsed[0].Until = clockHere().DeadlineIn(-time.Hour)
+	const runs, returns, ended = "runs", "returns", "ended"
+	for name, tc := range map[string]struct {
+		holds string
+		away  []coord.NodeAway
+		want  string
+	}{
+		"its process is at work":                      {holds: "node-a:1", want: runs},
+		"its process was drained":                     {away: says("1", coord.AwayDrain, coord.AwayDrained), want: runs},
+		"its process is being stopped":                {away: says("1", coord.AwayStop, coord.AwayDraining), want: runs},
+		"its process drains to restart":               {away: says("1", coord.AwayRestart, coord.AwayDraining), want: returns},
+		"its process has stopped to restart":          {away: says("1", coord.AwayRestart, coord.AwayGone), want: returns},
+		"the next one starts":                         {away: says("2", coord.AwayStart, coord.AwayStarting), want: returns},
+		"the next one starts, the old lease standing": {holds: "node-a:1", away: says("2", coord.AwayStart, coord.AwayStarting), want: returns},
+		"the next one is about to take work":          {holds: "node-a:1", away: says("2", coord.AwayStart, coord.AwayJoining), want: returns},
+		"the next one is at work":                     {holds: "node-a:2", want: returns},
+		"the next one can't run its engine":           {away: says("2", coord.AwayRestart, coord.AwayFailed), want: ended},
+		"nothing names its node":                      {want: ended},
+		"its entry lapsed":                            {away: lapsed, want: ended},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fleet, leases := recordsAway(t.Context(), t, tc.away...), coordmem.New()
+			if tc.holds != "" {
+				holdsPresence(t, leases, "node-a", tc.holds)
+			}
+			made := coord.Admission{NodeID: "node-a", Incarnation: "node-a:1"}
+			if err := fleet.PutAdmission(t.Context(), made); err != nil {
+				t.Fatal(err)
+			}
+			e := nodeOn(fleet, "node-b", "1", statelog.ModeMaintenance, dataNode)
+			e.backends.Coord = leases
+			got, err := e.judgeAdmissions(t.Context(), coord.MaintenanceOperation{Stream: "CREWLET_TRACKER_LOG"})
+			node := []string{"node-a"}
+			want := map[string]admissionStanding{runs: {running: node}, returns: {returning: node}, ended: {silent: node}}[tc.want]
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("the window reads %+v (%v), want %+v", got, err, want)
+			}
+			if held, _, err := heldAdmission(t.Context(), fleet, "node-a"); held.Incarnation != made.Incarnation {
+				t.Errorf("node-a holds %+v (%v) once a window has looked, want its process's still, %+v", held, err, made)
+			}
+		})
+	}
+}
+
+// NO WINDOW OPENS OVER A NODE THAT CRASHED AND CAME STRAIGHT BACK: it has admitted
+// itself, and publishes, while its presence still names the process before it.
+// The verb is refused with the node to wait for, its admission stands, and the
+// window is closed again. A window that such a node slips under sends nothing.
+//
+// Mutation: let a window open, or its first request leave, over a node on its
+// way back.
+func TestNoWindowOpensOverANodeThatCameStraightBack(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	fleet := coordmem.NewFleet()
-	backend := coordmem.New()
+	fleet, leases := coordmem.NewFleet(), coordmem.New()
 	streams := []string{"CREWLET_TRACKER_LOG"}
+	coordinator := nodeOn(fleet, "node-b", "1", statelog.ModeMaintenance, dataNode)
+	coordinator.backends.Coord = leases
 
-	crashed := nodeOn(fleet, "node-a", "crashed", statelog.ModeNormal, dataNode)
-	if err := crashed.handshake(ctx, streams); err != nil {
+	// OPENED WITH NOTHING IN ITS WAY, which node-a's admission then lands under.
+	slipped := openWindow(t, coordinator)
+	if err := fleet.PutAdmission(ctx, coord.Admission{NodeID: "node-a", Incarnation: "node-a:2"}); err != nil {
 		t.Fatal(err)
 	}
-	lease, _, err := backend.TryAcquire(ctx, coord.NodeResource("node-a"),
-		coord.AcquireOptions{Owner: "node-a:crashed", TTL: time.Minute})
-	if err != nil {
+	holdsPresence(t, leases, "node-a", "node-a:1")
+	back := isAway("node-a", coord.AwayStarting)
+	back.Boot, back.Reason = "node-a:2", coord.AwayStart
+	writesAway(ctx, t, fleet, back)
+	resized := &ceilingLog{max: 1 << 32}
+	_, err := coordinator.advanceCapacity(ctx, resized, slipped)
+	said := toldRefusal(t, err).Error()
+	if !strings.Contains(said, `"node-a" holds an admission and is restarting, or has just restarted, so whether it `+
+		"may be publishing shows once it has started: run this again then") || strings.Contains(said, "exclude") || resized.sets != 0 {
+		t.Errorf("its first request left (%d sent), or was refused with %q, want node-a to be waited for", resized.sets, said)
+	}
+	if _, err := coordinator.AbandonCapacity(ctx, slipped.Stream, slipped.OperationID, signingJane); err != nil {
 		t.Fatal(err)
-	}
-	restarted := nodeOn(fleet, "node-a", "restarted", statelog.ModeMaintenance, dataNode)
-	restarted.backends.Coord = backend
-	if err := restarted.handshake(ctx, streams); err != nil {
-		t.Fatal(err)
-	}
-	if held, _, _ := heldAdmission(ctx, fleet, "node-a"); held.Incarnation != "node-a:crashed" {
-		t.Fatalf("the premise failed: node-a holds %+v after a restart inside "+
-			"the crashed process's lease", held)
-	}
-
-	coordinator := nodeOn(fleet, "node-b", "boot-1", statelog.ModeMaintenance, dataNode)
-	coordinator.backends.Coord = backend
-	if err := coordinator.handshake(ctx, streams); err != nil {
-		t.Fatal(err)
-	}
-	request := CapacityRequest{Stream: "CREWLET_TRACKER_LOG", TargetMaxBytes: 1 << 33, By: "ops-3"}
-	if _, err := coordinator.openCapacity(ctx, request,
-		jetstream.LogStats{MaxBytes: 1 << 32}, unstatedRoom); err == nil {
-		t.Fatal("a window opened while the process node-a's admission names " +
-			"still held its presence")
 	}
 
-	// THE CRASHED PROCESS'S LEASE LAPSES, and the restarted one takes it.
-	if _, err := backend.Release(ctx, coord.NodeResource("node-a"), "node-a:crashed",
-		lease.Epoch); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := backend.TryAcquire(ctx, coord.NodeResource("node-a"),
-		coord.AcquireOptions{Owner: "node-a:restarted", TTL: time.Minute}); err != nil {
-		t.Fatal(err)
-	}
-	op, err := coordinator.openCapacity(ctx, request,
+	op, err := coordinator.openCapacity(ctx, CapacityRequest{Stream: streams[0], TargetMaxBytes: 1 << 33, By: "ops-3"},
 		jetstream.LogStats{MaxBytes: 1 << 32}, unstatedRoom)
-	if err != nil {
-		t.Fatalf("the window was refused once node-a's restarted process held "+
-			"its presence: %v", err)
+	if err == nil {
+		t.Fatalf("a window opened over a node that may be publishing: %+v", op)
 	}
-	if _, found, _ := heldAdmission(ctx, fleet, "node-a"); found {
-		t.Error("node-a's crashed process still holds an admission the window " +
-			"could see it no longer has")
+	said = toldRefusal(t, err).Error()
+	if !strings.Contains(said, `"node-a" holds an admission and is restarting, or has just restarted. So no window was opened`) ||
+		!strings.Contains(said, "Run this again once it has started") {
+		t.Errorf("the verb was refused with %q, want node-a to be waited for", said)
 	}
-	// AND THE RESTARTED PROCESS ACKNOWLEDGES THE WINDOW, as its next boot
-	// would, so the baseline has a process to record for it.
-	if err := fleet.PutMaintenanceAck(ctx, coord.MaintenanceAck{
-		Stream: "CREWLET_TRACKER_LOG", NodeID: "node-a", OperationID: op.OperationID, Attempt: op.Attempt,
-		Incarnation: "node-a:restarted", Mode: string(statelog.ModeMaintenance),
-		At: time.Now().UTC(),
-	}); err != nil {
-		t.Fatal(err)
+	if _, open, err := fleet.Maintenance(ctx, streams[0]); err != nil || open {
+		t.Errorf("the refused verb left its window open: %v (%v)", open, err)
 	}
-	next, err := coordinator.advanceCapacity(ctx, &ceilingLog{max: 1 << 32}, op)
-	if err != nil {
-		t.Fatalf("the baseline refused once node-a was retired: %v", err)
-	}
-	if next.Phase != coord.PhaseApplied {
-		t.Errorf("the window stands at %s, want its request applied", next.Phase)
+	if held, _, err := heldAdmission(ctx, fleet, "node-a"); held.Incarnation != "node-a:2" {
+		t.Errorf("node-a holds %+v (%v), want its own admission", held, err)
 	}
 }
 
@@ -3484,11 +3590,13 @@ func TestAFleetScaledDownOpensItsWindowOnceItsGoneIDsAreRetired(t *testing.T) {
 // recorded node-x as a participant as its request left, and node-x was then
 // retired. While the retirement stands the seal waits for node-00 alone and the
 // window closes; once node-x runs again, writing its row, the same seal waits
-// for its acknowledgement and closes only once it has given it. Nothing of the
-// retirement is written into the window's exclusions.
+// for its acknowledgement and closes only once it has given it, and it takes
+// part from its start on. Nothing of the retirement is written into the window's
+// exclusions.
 //
 // Mutation: store a retirement in the window's exclusions, or judge it only at
-// a request, and the returning node is never waited for.
+// a request, and the returning node is never waited for; judge it by the
+// presence and the rows alone, and one that starts isn't.
 func TestARetiredParticipantIsWaivedOnlyWhileItsRetirementStands(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -3533,6 +3641,16 @@ func TestARetiredParticipantIsWaivedOnlyWhileItsRetirementStands(t *testing.T) {
 		}
 		if _, open, _ := fleet.Maintenance(ctx, stream); open {
 			t.Error("the window waits on node-x, whose retirement stands")
+		}
+	})
+
+	t.Run("as it starts again", func(t *testing.T) {
+		t.Parallel()
+		fleet, sealer := window(t)
+		writesAway(ctx, t, fleet, isAway("node-x", coord.AwayStarting))
+		state, err := sealer.CapacityStatus(ctx, stream)
+		if err != nil || len(state.Op.Retired) != 0 || !slices.Contains(statelog.SealOutstanding(state.Op, state.Acks), "node-x") {
+			t.Fatalf("with node-x starting the window reads %+v (%v), want its seal waiting on node-x", state.Op, err)
 		}
 	})
 
@@ -3641,9 +3759,9 @@ func TestAnExclusionOfARunningNodeIsRefused(t *testing.T) {
 	e.backends.Coord = backend
 	e.profile.Broker = placement.BrokerMember
 	e.backends.broker = &fakeMember{group: jetstream.MetaGroup{Peers: []jetstream.MetaPeer{
-		{Name: "node-1", Peer: jetstream.PeerIDOf("node-1"), Self: true, Current: true},
-		{Name: "node-4", Peer: jetstream.PeerIDOf("node-4"), Current: true},
-		{Name: "node-5", Peer: jetstream.PeerIDOf("node-5"), Offline: true},
+		{Name: "node-1", Peer: raftpeer.IDOf("node-1"), Self: true, Current: true},
+		{Name: "node-4", Peer: raftpeer.IDOf("node-4"), Current: true},
+		{Name: "node-5", Peer: raftpeer.IDOf("node-5"), Offline: true},
 	}}}
 	if _, _, err := backend.TryAcquire(ctx, coord.NodeResource("node-2"), coord.AcquireOptions{
 		Owner: "node-2:boot-1", TTL: time.Minute, Preferred: "node-2"}); err != nil {
@@ -3674,6 +3792,43 @@ func TestAnExclusionOfARunningNodeIsRefused(t *testing.T) {
 	e.backends.Coord = backend
 	if _, err := e.ExcludeParticipant(ctx, op.Stream, "node-5", signingJane); err != nil {
 		t.Errorf("node-5, an offline voter with no presence, was not excluded: %v", err)
+	}
+}
+
+// A NODE THAT IS ONLY AWAY IS NEITHER EXCLUDED NOR RETIRED: a drained one runs on
+// with no presence, and one that restarts, or can't run its engine yet, comes back.
+// Each gesture says what the node does and changes nothing.
+//
+// Mutation: judge either by the presence alone.
+func TestANodeThatIsOnlyAwayIsNeitherExcludedNorRetired(t *testing.T) {
+	t.Parallel()
+	drained := isAway("node-7", coord.AwayDrained)
+	drained.Reason = coord.AwayDrain
+	for does, away := range map[string]coord.NodeAway{
+		"is drained":           drained,
+		"is restarting":        isAway("node-7", coord.AwayGone),
+		"can't run its engine": isAway("node-7", coord.AwayFailed),
+	} {
+		t.Run(does, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			fleet := recordsAway(ctx, t, away)
+			e := nodeOn(fleet, "node-00", "boot-1", statelog.ModeMaintenance, dataNode)
+			op := openWindow(t, e)
+			_, excludeErr := e.ExcludeParticipant(ctx, op.Stream, "node-7", signingJane)
+			_, retireErr := e.RetireNode(ctx, "node-7", signingJane)
+			for gesture, err := range map[string]error{"exclusion": excludeErr, "retirement": retireErr} {
+				if said := toldRefusal(t, err).Error(); !strings.HasPrefix(said, "node-7 "+does+", and a node that is only away") {
+					t.Errorf("the %s was refused with %q, want what node-7 does", gesture, said)
+				}
+			}
+			retired, err := fleet.NodeRetirements(ctx)
+			if held, _, readErr := fleet.Maintenance(ctx, op.Stream); err != nil || readErr != nil ||
+				len(held.Excluded) != 0 || len(retired) != 0 {
+				t.Errorf("the refused gestures left it excluded from %v, or retired %v (%v, %v)",
+					held.Excluded, retired, readErr, err)
+			}
+		})
 	}
 }
 
@@ -3711,8 +3866,8 @@ func TestANodeOnlyItsBrokerIsHeardForIsNeverToldToRestart(t *testing.T) {
 	e := nodeOn(fleet, "node-00", "boot-1", statelog.ModeMaintenance, dataNode)
 	e.profile.Broker = placement.BrokerMember
 	e.backends.broker = &fakeMember{group: jetstream.MetaGroup{Peers: []jetstream.MetaPeer{
-		{Name: "node-00", Peer: jetstream.PeerIDOf("node-00"), Self: true, Current: true},
-		{Name: "dead-k", Peer: jetstream.PeerIDOf("dead-k"), Current: true},
+		{Name: "node-00", Peer: raftpeer.IDOf("node-00"), Self: true, Current: true},
+		{Name: "dead-k", Peer: raftpeer.IDOf("dead-k"), Current: true},
 	}}}
 	op := openWindow(t, e)
 	_, excludeErr := e.ExcludeParticipant(ctx, stream, "dead-k", signingJane)
@@ -3757,10 +3912,12 @@ func TestAMemberWhoseClusterIsOnlyNamedJudgesAsASoloMember(t *testing.T) {
 
 // A REQUEST MISSING ACKNOWLEDGEMENTS NAMES EVERY NODE HOLDING IT BACK, each
 // with its own answer: node-7 runs and never restarted into maintenance mode,
-// so it is told to; dead-k is only heard by the fleet's broker, so it is told
-// to wait. Named alone, dead-k cost a four-minute wait before node-7 was named.
+// so it is told to; node-8 is restarting, and dead-k only heard by the fleet's
+// broker, so they are waited for. Named alone, dead-k cost a four-minute wait
+// before node-7 was named.
 //
-// Mutation: answer the heard-only nodes alone, and node-7 is not named.
+// Mutation: answer the heard-only nodes alone, and node-7 is not named; tell
+// node-8 to restart, or that it holds no presence.
 func TestARequestNamesEveryParticipantMissingAnAcknowledgement(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -3770,19 +3927,24 @@ func TestARequestNamesEveryParticipantMissingAnAcknowledgement(t *testing.T) {
 	e.backends.Coord = backend
 	e.profile.Broker = placement.BrokerMember
 	e.backends.broker = &fakeMember{group: jetstream.MetaGroup{Peers: []jetstream.MetaPeer{
-		{Name: "node-00", Peer: jetstream.PeerIDOf("node-00"), Self: true, Current: true},
-		{Name: "dead-k", Peer: jetstream.PeerIDOf("dead-k"), Current: true},
+		{Name: "node-00", Peer: raftpeer.IDOf("node-00"), Self: true, Current: true},
+		{Name: "dead-k", Peer: raftpeer.IDOf("dead-k"), Current: true},
 	}}}
 	if _, _, err := backend.TryAcquire(ctx, coord.NodeResource("node-7"), coord.AcquireOptions{
 		Owner: "node-7:boot-1", TTL: time.Minute, Preferred: "node-7"}); err != nil {
 		t.Fatal(err)
 	}
+	writesAway(ctx, t, fleet, isAway("node-8", coord.AwayGone))
+	if err := fleet.PutPositions(ctx, coord.NodePositions{NodeID: "node-8",
+		Domains: map[string]coord.DomainPosition{}}); err != nil {
+		t.Fatal(err)
+	}
 	op := openWindow(t, e)
 	_, err := e.advanceCapacity(ctx, &ceilingLog{max: 1 << 32}, op)
 	said := toldRefusal(t, err).Error()
-	if !strings.Contains(said, `Restart "node-7"`) || strings.Contains(said, `Restart "dead-k"`) ||
-		!strings.Contains(said, `"dead-k" holds no presence`) {
-		t.Errorf("the request refused with %q, want node-7 told to restart and dead-k told to wait", said)
+	if !strings.Contains(said, `. Restart "node-7" with`) || !strings.Contains(said, `. "dead-k" holds no presence`) ||
+		!strings.Contains(said, `. "node-8" is restarting: run this again once it has started`) {
+		t.Errorf("the request refused with %q, want node-7 told to restart, and node-8 and dead-k waited for", said)
 	}
 }
 
@@ -3833,8 +3995,8 @@ func TestAnExcludedNodeWhoseBrokerRejoinedIsRecordedAndWaitedFor(t *testing.T) {
 	coordinator := nodeOn(fleet, "node-00", "boot-1", statelog.ModeMaintenance, dataNode)
 	coordinator.profile.Broker = placement.BrokerMember
 	member := &fakeMember{group: jetstream.MetaGroup{Peers: []jetstream.MetaPeer{
-		{Name: "node-00", Peer: jetstream.PeerIDOf("node-00"), Self: true, Current: true},
-		{Name: "node-x", Peer: jetstream.PeerIDOf("node-x"), Offline: true},
+		{Name: "node-00", Peer: raftpeer.IDOf("node-00"), Self: true, Current: true},
+		{Name: "node-x", Peer: raftpeer.IDOf("node-x"), Offline: true},
 	}}}
 	coordinator.backends.broker = member
 	openWindow(t, coordinator)
@@ -3853,7 +4015,7 @@ func TestAnExcludedNodeWhoseBrokerRejoinedIsRecordedAndWaitedFor(t *testing.T) {
 	member.groupOK = nil
 
 	// ITS BROKER REJOINS, before it acknowledges or claims presence.
-	member.group.Peers[1] = jetstream.MetaPeer{Name: "node-x", Peer: jetstream.PeerIDOf("node-x"), Current: true}
+	member.group.Peers[1] = jetstream.MetaPeer{Name: "node-x", Peer: raftpeer.IDOf("node-x"), Current: true}
 	_, err = coordinator.advanceCapacity(ctx, resized, op)
 	if said := toldRefusal(t, err).Error(); !strings.Contains(said, `"node-x" holds no presence`) ||
 		resized.sets != 0 {

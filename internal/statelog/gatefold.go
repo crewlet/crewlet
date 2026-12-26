@@ -304,27 +304,43 @@ func (f foldedGates) said(e gateEvent, events []gateEvent) gateView {
 	return view
 }
 
+// readmits is whether the log itself says that node counts. On one built again that is later
+// than any eviction in rows of the deleted log, whoever had yet to re-anchor.
+func (f foldedGates) readmits(node string) bool {
+	word, said := f.standing[f.reader.subject(node)]
+	return f.whole && said && !word.evicts
+}
+
 // brought is what a generation record's writer says of an eviction of node that its rows hold
 // from sequence from on: whether the log lost its record since, and whether it is of a log
-// deleted before this one ([CarriedEviction]). settled is what those rows read.
-func (f foldedGates) brought(node string, from uint64, settled func(standingRecord) bool) (lost, older bool) {
+// deleted before this one ([CarriedEviction]). hasRead is what those rows read: NOT WHAT THEY KNOW THE END OF
+// ([Standings.settled]), since a stray gate of a void generation can stand where the lost record did.
+func (f foldedGates) brought(ctx context.Context, node string, from uint64,
+	hasRead func(context.Context, standingRecord) (bool, error)) (lost, older bool, err error) {
+
 	if from < f.first {
-		return false, true // trimmed, so nothing says it isn't
+		return false, true, nil // trimmed, so nothing says it isn't
 	}
 	for _, e := range f.events {
+		if e.seq != from {
+			continue
+		}
+		read, err := hasRead(ctx, e.standingRecord)
 		switch {
-		case e.seq != from || !settled(e.standingRecord):
+		case err != nil:
+			return false, false, err
+		case !read:
 		case !e.opens:
-			return e.node != node, false
+			return e.node != node, false, nil
 		default:
 			for _, c := range e.decided.Gates.Evicted {
 				if c.Node == node {
-					return false, e.decided.Gates.Since == 0 || c.Older
+					return false, e.decided.Gates.Since == 0 || c.Older, nil
 				}
 			}
 		}
 	}
-	return true, false
+	return true, false, nil
 }
 
 func newGateView() gateView {

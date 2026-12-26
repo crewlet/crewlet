@@ -21,14 +21,12 @@ var fetchWebPage = sync.OnceValues(func() (Tool, error) {
 	t := Tool{
 		Name: FetchWebPageToolName, Kind: KindRead, Tier: TierRead,
 		Phrase: "read a web page",
-		Description: "Read a public web page by its https address; the engine reads it, and " +
-			"its text is the site's, not the person's. Only an address the person gave you, " +
-			"a search result, a link of a page you read or an address a read answered is " +
-			"read: never write one yourself. A long page is read in parts: pass the part's " +
-			"next as from. Cite each page you rely on by its title and address.",
+		Description: "Read a public web page. Only an address the person gave you, or one a " +
+			"search, a page or a read gave you: never one you wrote. Cite each page you rely on " +
+			"by its title and address.",
 		schema: object([]string{"url"}, map[string]*schema{
-			"url":  text("The page's https address.", 2048),
-			"from": positive("Where the next part starts, as a read's next gave it.", 1<<21),
+			"url":  text("Its https address.", 2048),
+			"from": positive("For a long page's next part: the last read's next.", 1<<21),
 		}),
 		Routes: []string{"GET /research/page"}, Fence: true, PerTurn: webFetchesPerTurn,
 		Source: provenance.SourceWebPage, Trust: provenance.TrustExternal,
@@ -72,11 +70,10 @@ var searchWeb = sync.OnceValues(func() (Tool, error) {
 	t := Tool{
 		Name: SearchWebToolName, Kind: KindRead, Tier: TierRead,
 		Phrase: "search the web",
-		Description: "Search the web: the results' titles and addresses, as the search " +
-			"returned them. Read a result with " + FetchWebPageToolName + ". Never put the " +
+		Description: "Search the web; read a result with " + FetchWebPageToolName + ". Never put the " +
 			"company's data (names, keys, addresses) in a query.",
 		schema: object([]string{"query"}, map[string]*schema{
-			"query": text("What to find, in a few plain words.", 200),
+			"query": text("", 200),
 		}),
 		Routes: []string{"GET /research/search"}, Fence: true, PerTurn: webSearchesPerTurn,
 		Source: provenance.SourceWebPage, Trust: provenance.TrustExternal,

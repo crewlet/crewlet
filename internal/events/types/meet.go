@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // A meet between agent seats (internal/meet): two WAKES that carry its words
@@ -69,6 +70,11 @@ type MeetMessage struct {
 	AsksAnswer bool `json:"asks_answer"`
 	// Closing marks the engine's message that closes the meet.
 	Closing bool `json:"closing"`
+	// Since is the number the meet had reached as the reader joined it
+	// (internal/meet's Participant.Since), on the message its start brings it
+	// in with, and 0 on every other. Nothing is sent to a seat still called, so
+	// what was said between the two is the reader's to read ([MeetSinceSaid]).
+	Since int `json:"since"`
 	// Conversation, the item with its basis and WorkingFor are what a turn
 	// the message starts continues, is charged to and works for: the
 	// caller's, off the meet's record.
@@ -83,6 +89,13 @@ func (MeetMessage) EventType() string { return MeetMessageType }
 
 // Actor is the seat that wrote the message, or the engine.
 func (e MeetMessage) Actor() string { return MeetSeatOf(e.From) }
+
+// FromRunOf reports whether a run of seat wrote it, in the seat's own place or
+// by its own key. Nobody is handed their own words, so to a reader of seat the
+// writer is ANOTHER RUN OF ITS SEAT, neither a colleague nor an outsider.
+func (e MeetMessage) FromRunOf(seat string) bool {
+	return e.From != "" && MeetSeatOf(e.From) == seat
+}
 
 // TriggerOrigin names the meet the message was said in.
 func (e MeetMessage) TriggerOrigin() TriggerOrigin {
@@ -121,9 +134,20 @@ func MeetSeatOf(key string) string {
 	return seat
 }
 
+// MeetSinceSaid tells the reader of message seq that its meet had reached
+// message since as it joined, and where what was said between is: "" where
+// nothing was.
+func MeetSinceSaid(seq, since int) string {
+	if since <= seq {
+		return ""
+	}
+	return fmt.Sprintf("The meet had reached message %d when you joined, and what was said after message %d is "+
+		"not here: `%s` has it.", since, seq, toolname.ReadMeet)
+}
+
 // MeetStart is the trigger of the turn a call starts for a seat it claimed:
-// the meet, the claim it honours, its title and its first message (seq 1). A
-// later message at or below that seq is never sent to the seat it started.
+// the meet, the claim it honours, its title and its first message (seq 1),
+// whose Since the seat's holder sets as the seat joins.
 type MeetStart struct {
 	MeetID  uuid.UUID   `json:"meet_id"`
 	ClaimID uuid.UUID   `json:"claim_id"`
@@ -166,11 +190,15 @@ func (e MeetStart) FencedBrief(b provenance.Boundary) string {
 }
 
 // Quoted is the call as its parts: the engine's line naming who called the
-// seat to which meet, the caller's words (title, then first message), and
-// the label they are fenced under.
+// seat to which meet, and how far the meet had got by then ([MeetSinceSaid]);
+// the caller's words (title, then first message); and the label they are
+// fenced under.
 func (e MeetStart) Quoted() (lead, words string, label provenance.Label) {
-	lead = fmt.Sprintf("%s called you into meet %s. Its title and first message, in %s's words:",
-		e.Caller, e.MeetID, e.Caller)
+	lead = fmt.Sprintf("%s called you into meet %s.", e.Caller, e.MeetID)
+	if since := MeetSinceSaid(e.Message.Seq, e.Message.Since); since != "" {
+		lead += " " + since
+	}
+	lead += fmt.Sprintf(" Its title and first message, in %s's words:", e.Caller)
 	return lead, e.Summary + "\n\n" + e.Message.Text, ColleagueLabel(e.Caller)
 }
 

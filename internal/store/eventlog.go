@@ -472,10 +472,10 @@ INSERT INTO crewlet_events (
 	calls, spend_stage, answered_by, node, meet_id,
 	read_repo_id, read_principal_kind, read_principal, read_via, read_seat, read_bytes, read_reads,
 	segment_start, segment_ms, work_start, work_ms, wait_from_ms, wait_ms, spend_gap,
-	spend_gap_expected, step_marked
+	spend_gap_expected, step_marked, usage_id
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ` + UsageStartNow + `)
 ON CONFLICT (event_time, event_id) DO NOTHING`
 
 // ErrIncompleteRecord reports a record missing part of its identity.
@@ -840,26 +840,33 @@ func partiesOf(tags map[string]string, handles []string, seats SeatResolver) []s
 
 // meetSeats is every seat a meet's row names, read off its payload: who wrote
 // it (`sender`), the seat it is about (`seat`), who called the meet (`caller`),
-// each addressee (`to`) and each seat called (`seats`). Only on a row carrying
-// `meet_id`, where each is a seat's handle by the meet's own contract; another
-// type's `to` or `seat` may be anything (a fleet member, a node).
+// each addressee (`to`), each seat called (`seats`) and who closed it
+// (`closed_by`). Only on a row carrying `meet_id`, where each is a participant's
+// key by the meet's own contract, a seat's handle or one of its runs', which is
+// the seat's too ([types.MeetSeatOf]); another type's `to` or `seat` may be
+// anything (a fleet member, a node).
 func meetSeats(tags map[string]string, payload []byte) []string {
 	if tags["meet_id"] == "" {
 		return nil
 	}
 	var row struct {
-		Sender string   `json:"sender"`
-		Seat   string   `json:"seat"`
-		Caller string   `json:"caller"`
-		To     []string `json:"to"`
-		Seats  []string `json:"seats"`
+		Sender   string   `json:"sender"`
+		Seat     string   `json:"seat"`
+		Caller   string   `json:"caller"`
+		To       []string `json:"to"`
+		Seats    []string `json:"seats"`
+		ClosedBy string   `json:"closed_by"`
 	}
 	// A payload that does not read names no more than its tags do: the row
 	// is still written, with the parties the tags name.
 	if json.Unmarshal(payload, &row) != nil {
 		return nil
 	}
-	return slices.Concat([]string{row.Sender, row.Seat, row.Caller}, row.To, row.Seats)
+	named := slices.Concat([]string{row.Sender, row.Seat, row.Caller, row.ClosedBy}, row.To, row.Seats)
+	for i, key := range named {
+		named[i] = types.MeetSeatOf(key)
+	}
+	return named
 }
 
 // listColumns is every column a listing reads. `payload` is absent

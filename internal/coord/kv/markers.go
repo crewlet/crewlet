@@ -80,7 +80,7 @@ func createKey(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValu
 	// EACH ROUND READS, THEN WRITES. The first asks the leader's index and reads
 	// only what it names; a refusal says something was there, so a later one reads.
 	// The broker's own check that a key holds nothing passes over a message it
-	// cannot read (nats-server v2.15.3), and a write at zero made on its word alone
+	// cannot read (nats-server v2.15.4), and a write at zero made on its word alone
 	// would replace a value somebody holds. A value stored between the read and the
 	// write is left to that check, in a file written a moment ago.
 	last := read.lastIfNamed
@@ -207,13 +207,13 @@ type leaderPurge struct {
 	pre     string // the subject prefix a key is written under
 	// term is how long a purge whose caller set no deadline waits: a purge
 	// is the stream's file-store work, a metadata write, so its bucket's ask
-	// term ([settledBucket.ask]), never the request term a loaded member
+	// term ([settledBucket.timing]), never the request term a loaded member
 	// outlasts. ONE ask: the sweep's next tick is its re-ask.
 	term time.Duration
 }
 
 // askTermer is a bucket that knows how long one metadata write on its stream
-// waits: one settled where it was opened ([settledBucket.ask]).
+// waits: one settled where it was opened ([settledBucket.timing]).
 type askTermer interface {
 	askTerm() time.Duration
 }

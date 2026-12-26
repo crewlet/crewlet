@@ -68,8 +68,7 @@ func (r *meetRig) meetOf(t *testing.T, id uuid.UUID) meet.Meet {
 func (r *meetRig) closeRecord(t *testing.T, id uuid.UUID, by string) meet.Meet {
 	t.Helper()
 	closed, err := r.e.meets.Update(t.Context(), id, func(cur meet.Meet) (meet.Meet, error) {
-		next, _, err := closeWithWord(cur, by, meet.CloseOutcome, time.Now().UTC())
-		return next, err
+		return cur.CloseSaid(by, meet.CloseOutcome, time.Now().UTC())
 	})
 	if err != nil {
 		t.Fatalf("closing the record of %s: %v", id, err)
@@ -305,7 +304,7 @@ func TestAWaitInAMeetIsRefusedWhereNothingWouldReachIt(t *testing.T) {
 
 	now := time.Now().UTC()
 	if _, err := r.e.meets.Update(t.Context(), m.ID, func(cur meet.Meet) (meet.Meet, error) {
-		return cur.Wait("lead", "job-lead", time.Time{}, now, nil)
+		return cur.Wait("lead", "job-lead", time.Time{}, now, 0, nil)
 	}); err != nil {
 		t.Fatalf("lead parks: %v", err)
 	}

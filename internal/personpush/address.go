@@ -16,10 +16,6 @@ const (
 	artifactAddress  = "#/inbox/artifact/{id}"
 	conditionAddress = "#/inbox/condition/{id}"
 	roomAddress      = "#/chatlet/{id}"
-
-	// toolServersAddress is where a tool server's own alarm is dealt with: the
-	// Inbox lists the server rather than its alarm.
-	toolServersAddress = "#/settings/mcp-tools"
 )
 
 // addressOf is pattern with id in place of its placeholder, which ends it. AN

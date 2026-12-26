@@ -42,13 +42,10 @@ var _ tools.SeatCallable = (*companyBrand)(nil)
 func (t *companyBrand) Name() string { return CompanyBrandTool }
 
 func (t *companyBrand) Description() string {
-	return "Read your company's adopted brand: its colours by role (light and dark, each with " +
-		"the kit token that carries it on a page), its typefaces, its logos (each as the kit's " +
-		"`crewlet-logo` markup and ready to copy into a version with `from_brand`), the colours " +
-		"of the brand slide theme for a slide you write by hand, the artifact kit version to " +
-		"link, and how the company writes. Read it before you write a slide deck, place a logo " +
-		"or choose a typeface. Pages, designs, docs and dashboards take the brand without it. " +
-		"`brand` is null when the company has adopted none."
+	return "Read your company's adopted brand, null where it has none: its colours, typefaces and logos, " +
+		"each ready to paste, the artifact kit's version to link, and how the company writes. Read it " +
+		"before you write a slide deck, place a logo or choose a typeface; pages, designs, docs and " +
+		"dashboards take the brand without it."
 }
 
 // brandReadFailure explains a read of the company's brand that did not

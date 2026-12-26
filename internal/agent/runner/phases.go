@@ -112,6 +112,12 @@ type Config struct {
 	// item; read by the submission check and after every phase.
 	PickupAnswer func(ctx context.Context) (types.PickupAnswer, error)
 
+	// HandOver answers nil where the seat's run to can take over what this turn
+	// was asked, and otherwise why not, in words for the run: what a submission
+	// of [turn.OutcomeHandedOver] is held to while the run can still carry on
+	// itself. Nil refuses every one.
+	HandOver func(ctx context.Context, to string) error
+
 	// TaskLeft reads how the task the turn works on ended for its seat since the
 	// turn's work began, nil where it did not or the read does not show it. Asked as
 	// each launch's brief is written. Nil is a turn on no task of the engine's tracker.
@@ -503,23 +509,34 @@ type Resume struct {
 
 	// Wakes are the wakes on the run's record a session continued from it may
 	// hold (sandbox.RunNote.Wake), in the order filed: each a step read, the
-	// turn's worked, and each its job was served and never shown reading. A
-	// continuation that may lack one tells it again ([Runner.toldWakes]), and a
-	// fresh run is told every one read ([Runner.wakesRead]).
+	// turn's worked, and each its job was served and never shown reading; and each
+	// meet's message no step read ([HeldWake.Item]). A continuation that may lack one
+	// tells it again ([Runner.toldWakes]), and a fresh run is told every one that
+	// starts no turn of its own ([Runner.wakesRead]).
 	Wakes []HeldWake
 }
 
 // HeldWake is a wake a run was handed ([Resume.Wakes]): the wake; its place
 // among the turn's reads, its read's or else its hook serve's, zero for
 // neither; whether a step read it; and whether that read is one no session of
-// its job is known to hold, taken before the session's last restart
-// (Restarted) or at a hook's step (Hook, for a box [UnheldTelling] names).
+// its job is known to hold, marked so (Restarted, steer.Reading's, with its
+// ToldSince) or at a hook's step (Hook, for a box [UnheldTelling] names).
 type HeldWake struct {
 	steer.Wake
 	Place     int
 	Read      bool
 	Restarted bool
+	ToldSince int64
 	Hook      bool
+
+	// Item is the record's item where every brief of the next launch tells the
+	// wake and its launch records so, "" for any other: a meet's message no step
+	// read, whose delivery is spent, recorded read there ([AgentRunRequest.Wakes]),
+	// or a restarted read no launch has told again ([AgentRunRequest.ToldAgain]).
+	// Unserved is whether nothing handed it to the job either, so no session may
+	// show it.
+	Item     string
+	Unserved bool
 }
 
 // ResumeLead is one lead of the turn's, as the resume opened it.
@@ -959,8 +976,8 @@ func (r *Runner) executorBrief(notes string, history []ledger.Iteration,
 		// from the turn as corrected, then the notes this brief is first to read: the
 		// run is a fresh session, so its brief carries them ([Runner.steered]). IN
 		// THE ORDER THE RECORD READ THEM, including a lost take's note and a hook's
-		// served one ([Runner.inReadOrder]). Then every wake a step of the turn's
-		// run read, which the turn worked ([Runner.wakesRead]).
+		// served one ([Runner.inReadOrder]). Then every wake that starts no turn of
+		// its own ([Runner.wakesRead]).
 		Steered: append(r.readFirst(fresh), r.wakesRead()...),
 	})
 }
@@ -1047,6 +1064,7 @@ func (r *Runner) finishWork(phaseCtx context.Context, round int, w work) (turn.W
 		Deliveries:    payload.Deliveries,
 		Evidence:      payload.Evidence,
 		OpenQuestions: payload.OpenQuestions,
+		HandedTo:      r.taker(payload),
 		Text:          w.res.Text,
 		Calls:         calls(w.surface),
 		Refs:          w.run.DeliveredRefs,
@@ -1332,6 +1350,7 @@ func (r *Runner) runPhase(ctx context.Context, in phaseRun) (_ context.Context, 
 	res, err := toolloop.Run(ctx, toolloop.Config{
 		Provider: provider, Messages: messages, Surface: surface,
 		Host: r.cfg.Sessions, ServerTitle: sessionTitle(r.cfg.Seat, ph),
+		Boundary: r.cfg.Turn.Context.FenceBoundary(),
 		// The chain's head, standing in until a completion names the serving member
 		// (toolloop.Config).
 		ProviderKey: members[0].Key,
@@ -1869,6 +1888,27 @@ func (r *Runner) retold() []string {
 	for _, read := range r.steered {
 		if read.Unanswered {
 			out = append(out, read.ID)
+		}
+	}
+	return out
+}
+
+// toldAgain is every restarted read no launch has told again yet, a note's or a
+// wake's item's ([AgentRunRequest.ToldAgain]).
+func (r *Runner) toldAgain() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, read := range r.steered {
+		if read.Restarted && read.ToldSince == 0 {
+			out = append(out, read.ID)
+		}
+	}
+	if r.cfg.Resume != nil {
+		for _, w := range r.cfg.Resume.Wakes {
+			if w.Read && w.Item != "" && !slices.Contains(out, w.Item) {
+				out = append(out, w.Item)
+			}
 		}
 	}
 	return out

@@ -1,6 +1,10 @@
 package engine
 
-import "context"
+import (
+	"context"
+
+	"github.com/crewlet/crewlet/internal/sandbox"
+)
 
 // followCompany brings everything derived from a company up to the one now
 // published, and reports the steps it ran, in order. A boot and a config apply
@@ -79,6 +83,9 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 			e.readmitResumes(waitProvider)
 		}
 		e.readmitResumes(waitBudget)
+		// A resume that keeps failing may have been failing on the company just
+		// replaced: tried now, not at the end of its wait.
+		e.readmitResumes(sandbox.ResumeFailing)
 		// Mail waiting by the choice of a seat that no longer decides what it
 		// takes on (intake.go).
 		e.releaseIntakes(ctx)

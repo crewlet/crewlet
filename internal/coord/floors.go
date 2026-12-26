@@ -80,10 +80,10 @@ type TrimFloor struct {
 
 	// Removed is how far the trim has removed records, exclusive, of the stream
 	// created at RemovedFrom, zero before it removes any; RemovedFrom is stated either
-	// way. APART FROM Floor,
-	// which also rises where the log keeps a newer record of the same subject in
-	// place of its first: a node back on a rebuilt log lacks what was removed, and
-	// nothing of what was replaced. Written before the purge, as Floor is.
+	// way. APART FROM Floor, which also rises where the log keeps a newer record of the
+	// same subject in place of its first: a node short of the log's start lacks what was
+	// removed, and nothing of what was replaced. Written before the purge, as Floor is,
+	// so no row means that nothing was removed.
 	Removed     uint64    `json:"removed,omitempty"`
 	RemovedFrom time.Time `json:"removed_from,omitzero"`
 
@@ -102,6 +102,12 @@ type TrimFloor struct {
 	// memory would reset on every flap and `trim_blocked`, which fires on a
 	// block's duration, would never be reached.
 	BlockedSince time.Time `json:"blocked_since,omitzero"`
+
+	// UnpurgedSince is when a tick first permitted removing records the log has
+	// held at every tick since: a purge the broker keeps refusing, which no term
+	// says. Zero while the log follows what is permitted, and on the row for
+	// BlockedSince's reason.
+	UnpurgedSince time.Time `json:"unpurged_since,omitzero"`
 
 	// Terms is every term's answer, so a blocked trim can be read without
 	// running the tick again.

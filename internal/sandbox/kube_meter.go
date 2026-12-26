@@ -196,11 +196,13 @@ func (k *KubeBoxes) raise(
 }
 
 // removeEnded deletes the ended pod p, whose node left it past
-// [KubeEndedGrace], by its UID; its Secret goes with it, and a home it took is
-// written taken first, as [KubeBoxes.retire] does.
+// [KubeEndedGrace], by its UID, and a home it took is
+// given back or written taken first ([KubeBoxes.givingHome]).
 func (k *KubeBoxes) removeEnded(ctx context.Context, p *corev1.Pod) {
-	k.noteTook(ctx, p, executorkeep.BoxTaken)
-	err := k.delete(ctx, p.Name, p.UID)
+	err := k.givingHome(ctx, p, func(loss executorkeep.BoxLoss) error {
+		k.noteTook(ctx, p, loss)
+		return k.delete(ctx, p.Name, p.UID)
+	})
 	switch {
 	case err == nil:
 		log.InfoContext(ctx, "kubernetes_box_ended_pod_removed", "sandbox_id", p.Name,

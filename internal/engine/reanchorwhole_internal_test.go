@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -21,6 +23,8 @@ import (
 // refusal says what to do by where that peer's rows stand on this log. The peer
 // is found by its row, or by the record it left on the log before it went down;
 // an evicted one counts for nothing.
+//
+// Mutation: say that the other log is trimmed only where it was built again.
 func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -100,7 +104,7 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 	}
 
 	// EVICTED, it is nobody's donor.
-	appendEviction(t, tracker, "op-evict-b", "node-b")
+	appendEvictionOf(t, s, tracker, "op-evict-b", "node-b")
 	if says := splitting("", 0, nil); says != "" {
 		t.Errorf("over an evicted peer the status says %q", says)
 	}
@@ -123,6 +127,54 @@ func TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog(t *testing.T) {
 	}
 	if says := splitting("", 0, nil); !strings.Contains(says, "node-c already re-anchored "+tracker.spec.Name) {
 		t.Errorf("over a record no row names the status says %q, want node-c", says)
+	}
+
+	// THAT LOG TRIMMED PAST WHERE THIS NODE'S ROWS STOPPED takes no eviction from it, which is told along. node-b
+	// counts again then: these rows can't say that nobody took it back in what the trim removed.
+	waitUntil(t, 20*time.Second, "the tracker's rows to stop at node-c's record", func() bool { return tracker.runner.Stopped() != nil })
+	if says := splitting("node-c", next, nil); !strings.Contains(says, "node-c") {
+		t.Fatalf("over node-c's row the status says %q, want node-c", says)
+	}
+	quietRetention(t, e)
+	for _, want := range [][]string{{"node-c"}, {"node-b, trimmed", "node-c, trimmed"}} {
+		others, err := e.reanchoredElsewhere(t.Context(), pages)
+		var got []string
+		for _, other := range others {
+			if got = append(got, other.Peer); other.Trimmed {
+				got[len(got)-1] += ", trimmed"
+			}
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("the tracker's log is re-anchored by %s (%v), want %s", strings.Join(got, "; "), err, strings.Join(want, "; "))
+		}
+		if len(want) == 1 {
+			trimBelow(t, e.backends, tracker, appendEvictionOf(t, s, tracker, "op-evict-d", "node-d"))
+		}
+	}
+}
+
+// A LOG THAT TAKES NO EVICTION FROM THIS NODE is one a restore left behind its rows, by where
+// they end, by the generation record they have yet to consume, or by what stands at their
+// checkpoint. One built again is another log, whatever its sequences.
+//
+// Mutation: leave out any one of the four readings.
+func TestALogARestoreLeftBehindTheseRowsIsTold(t *testing.T) {
+	t.Parallel()
+	born := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		stance   statelog.Stance
+		diverged bool
+		behind   bool
+	}{
+		"at its end":              {stance: statelog.Stance{KeyedTo: born, At: statelog.Position{Seq: 7}}},
+		"rows past its end":       {stance: statelog.Stance{KeyedTo: born, At: statelog.Position{Seq: 8}}, behind: true},
+		"their record past it":    {stance: statelog.Stance{KeyedTo: born, At: statelog.Position{Seq: 5}, Opener: statelog.Opener{Seq: 8}}, behind: true},
+		"another record at them":  {stance: statelog.Stance{KeyedTo: born, At: statelog.Position{Seq: 5}}, diverged: true, behind: true},
+		"built again, rows above": {stance: statelog.Stance{KeyedTo: born.Add(-time.Hour), At: statelog.Position{Seq: 8}}},
+	} {
+		if got := leftBehindBy(jetstream.LogStats{CreatedAt: born, LastSeq: 7}, tc.stance, tc.diverged); got != tc.behind {
+			t.Errorf("%s: left behind = %t, want %t", name, got, tc.behind)
+		}
 	}
 }
 
@@ -216,10 +268,10 @@ func TestANodeEvictsThePeerThatReanchoredARebuiltLogAndGoesOn(t *testing.T) {
 		}
 	}
 
-	// AND B GOES ON, on both logs, past the generation A opened.
-	for name, want := range map[string]uint32{pages: 1, tracker: 2} {
-		if plan, err := reanchor(e, name); err != nil || plan.Generation != want {
-			t.Errorf("B's reanchor of %s once A is evicted = %+v, %v, want generation %d", name, plan, err, want)
+	// AND B GOES ON, on both logs: on the tracker in the generation that A opened over the same rows.
+	for name, want := range map[string]statelog.ReanchorCase{pages: statelog.ReanchorRecreated, tracker: statelog.ReanchorReplaced} {
+		if plan, err := reanchor(e, name); err != nil || plan.Generation != 1 || plan.Case != want {
+			t.Errorf("B's reanchor of %s once A is evicted = %+v, %v, want generation 1 by the %s case", name, plan, err, want)
 		}
 	}
 }

@@ -116,7 +116,7 @@ func (r *Runner) kill(ctx context.Context, boxes Boxes, box sandbox.CheckBox, at
 	why string) {
 	provider, err := boxes.Provider(box.Placement)
 	if err == nil {
-		err = provider.Kill(context.WithoutCancel(ctx), box.SandboxID)
+		err = sandbox.EndBox(context.WithoutCancel(ctx), provider, box.SandboxID)
 	}
 	if err != nil {
 		r.log.WarnContext(ctx, "code_check_box_reclaim_failed", "box", box.SandboxID,

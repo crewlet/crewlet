@@ -51,14 +51,14 @@ func TestAFallbackRoutingExplainsItself(t *testing.T) {
 	body := worklet.Prompt{}.Build(
 		promptNotification(worklet.ReasonLeadFallback, worklet.ChangeCreated), nil)
 	for _, want := range []string{
-		"Why you received this", "FALLBACK", "Delegate", "Escalate",
+		"Why you received this", "names nobody on it", "Delegate", "Escalate",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the fallback prompt does not say %q:\n%s", want, body)
 		}
 	}
 	// And not two sets of steps: a second list makes a lead follow neither.
-	if strings.Contains(body, "How to handle this") {
+	if strings.Contains(body, "If you take the task on") {
 		t.Error("a fallback gets both the decision block and the general " +
 			"handling list, which is two sets of steps for one wake")
 	}
@@ -92,7 +92,11 @@ func TestTheHandlingBlockFitsTheReason(t *testing.T) {
 			continue
 		}
 		body := worklet.Prompt{}.Build(promptNotification(reason, worklet.ChangeComment), nil)
-		if !strings.Contains(body, "## How to handle this") {
+		handling := "If you take the task on"
+		if reason == worklet.ReasonFlow {
+			handling = "Do what moves it"
+		}
+		if !strings.Contains(body, handling) {
 			t.Fatalf("%s renders no handling block, so the case asserts nothing:\n%s",
 				reason, body)
 		}
@@ -120,10 +124,10 @@ func TestARemovedTaskIsNotSentForRecon(t *testing.T) {
 	t.Parallel()
 	n := promptNotification(worklet.ReasonAssignee, worklet.ChangeRemoved)
 	body := worklet.Prompt{}.Build(n, nil)
-	if strings.Contains(body, "Get full context") {
+	if strings.Contains(body, "before deciding anything") {
 		t.Errorf("a removed task sends the seat to read it:\n%s", body)
 	}
-	if !strings.Contains(body, "no longer exists") {
+	if !strings.Contains(body, "A task you were assigned to was removed.") {
 		t.Errorf("the prompt does not say the task is gone:\n%s", body)
 	}
 }
@@ -135,7 +139,7 @@ func TestALateNoticeSaysWhyItIsLate(t *testing.T) {
 	n := promptNotification(worklet.ReasonUnblocked, worklet.ChangeRelations)
 	n.Metadata[worklet.MetaLate] = "true"
 	body := worklet.Prompt{}.Build(n, nil)
-	if !strings.Contains(body, "repair") {
+	if !strings.Contains(body, "this happened earlier") {
 		t.Errorf("a late notice reads as a fresh change:\n%s", body)
 	}
 }
@@ -285,12 +289,13 @@ func TestAnAskedWakeRendersTheOptionsAndTheAnsweringCall(t *testing.T) {
 		"You were asked a question",
 		"## The decision you are asked for",
 		"**Question:** Ship on Friday or hold for the audit?",
-		"approver — your answer IS the decision",
+		"approver: your answer IS the decision",
 		"- `ship` — Ship Friday *(recommended)*",
 		"- `hold` — Hold for the audit: about a week",
 		"The audit reviews last quarter's code.",
 		`{"item":"ENG-1","answers":"c-ask","choice":"ship","body":`,
-		`one of "ship" or "hold"`,
+		`in ` + "`choice`" + ` ("ship" or "hold")`,
+		"leave `choice` out and say in `body` what you would do instead",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the asked wake does not say %q:\n%s", want, prompt)
@@ -363,8 +368,8 @@ func TestAnAnsweredWakeRendersTheChoice(t *testing.T) {
 		Comment: &prose, AnswersDecision: decisionFixture(),
 		Thread: worklet.ThreadParties{AnsweredAuthor: "cy"},
 	})
-	if got := promptFor(t, record); !strings.Contains(got, "answered in prose") ||
-		strings.Contains(got, "They chose") {
+	if got := promptFor(t, record); !strings.Contains(got, "**They chose none of your options:**") ||
+		strings.Contains(got, "**They chose:**") {
 		t.Errorf("an answer in prose renders as:\n%s", got)
 	}
 }

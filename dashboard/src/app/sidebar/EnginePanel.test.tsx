@@ -21,7 +21,10 @@ import { healthFrame } from "~/test/health.ts";
 import { engineAlarms } from "~/test/retentionAlarms.ts";
 import { settled } from "~/test/settle.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const healthy: EngineHealth = healthFrame({ nodes: 3, applied_epoch: 42, alarms: { count: 0 } });
 
@@ -30,10 +33,22 @@ const connected = { connected: true, authRejected: false, lostAt: null, everConn
 const read = (over: Partial<Parameters<typeof engineReading>[0]> = {}) =>
   engineReading({ ...connected, health: healthy, ...over });
 
+const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+
+/** An engine that failed three times and is started again in `seconds`. */
+function cannotRun(seconds = 90) {
+  return { failed: { tries: 3, since: at(-600_000), next_try: at(seconds * 1000) } };
+}
+
+/** One that somebody stopped two and a half hours ago. */
+const wasStopped = () => ({ stopped: { since: at(-9_000_000) } });
+
 /** One reading of every state the row can say. */
 const EVERY: Record<EngineState, EngineReading> = {
   "signed-out": read({ authRejected: true }),
   refused: read({ accessRefused: "seat_unavailable" }),
+  failed: read({ connected: false, lostAt: 1, health: null, engineDown: cannotRun() }),
+  stopped: read({ connected: false, lostAt: 1, health: null, engineDown: wasStopped() }),
   unreachable: read({ connected: false, lostAt: 1, health: null }),
   connecting: read({ connected: false, lostAt: null, everConnected: false, health: null }),
   draining: read({ health: { ...healthy, shutting_down: true } }),
@@ -74,6 +89,28 @@ describe("which state the row says", () => {
   test("a lost engine outranks what the last push claimed", () => {
     const r = read({ connected: false, lostAt: 1, health: { ...healthy, shutting_down: true } });
     expect(r).toMatchObject({ state: "unreachable", tone: "warning", title: "Engine unreachable" });
+  });
+
+  // A SERVER THAT ANSWERS WHY ITS ENGINE IS DOWN IS THERE, and "unreachable"
+  // would send somebody to look for it. Only while nothing is connected: another
+  // server of the fleet may have taken the tab over. That somebody stopped it is
+  // no fault, and waits for whoever starts it.
+  test("why an engine is down is said over a lost one, and never over a live one", () => {
+    const lost = { connected: false, lostAt: 1, health: null };
+    expect(read({ ...lost, engineDown: cannotRun() })).toMatchObject({
+      state: "failed",
+      tone: "danger",
+      title: "Engine can’t run",
+    });
+    expect(read({ ...lost, engineDown: wasStopped() })).toMatchObject({
+      state: "stopped",
+      tone: "warning",
+      title: "Engine stopped",
+      lead: "It stays so until somebody starts it",
+    });
+    for (const engineDown of [cannotRun(), wasStopped()]) {
+      expect(read({ engineDown }).state).toBe("healthy");
+    }
   });
 
   test("draining outranks no configuration, which outranks a diverged posture", () => {
@@ -382,9 +419,53 @@ describe("the row", () => {
     expect(facts(dialog)).toEqual({ "Last update": "2m ago" });
     // Nothing here leads anywhere while the engine cannot answer.
     expect(within(dialog).queryByRole("link")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "See why" })).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Reconnect now" }));
     expect(reconnect).toHaveBeenCalledOnce();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // WHAT A PERSON IS TOLD OF AN ENGINE THAT CAN'T RUN: how often it failed, that
+  // it is tried again by itself and when. The reason is on the server's own page, which
+  // answers at the tab's address until an engine runs, so a reload is the way to it.
+  test("an engine that can't run says when it is tried again, and leads to the reason", () => {
+    // Half a minute inside "in 3m" either way, for the reason above.
+    const lost = { connected: false, health: null, engineDown: cannotRun(150) };
+    const { socket, rerender } = panel(read({ ...lost, lostAt: Date.now() - 150_000 }));
+    const reconnect = vi.spyOn(socket, "reconnect").mockImplementation(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "Engine can’t run" }));
+    const dialog = screen.getByRole("dialog", { name: "Engine" });
+    expect(within(dialog).getByText("The server starts it again by itself")).toBeTruthy();
+    expect(facts(dialog)).toEqual({
+      Failed: "3 times",
+      "Next try": "in 3m",
+      "Last update": "2m ago",
+    });
+    // A tab that never received anything has no last update to date.
+    rerender(read({ ...lost, lostAt: Date.now(), everConnected: false }));
+    expect(facts(dialog)).toEqual({ Failed: "3 times", "Next try": "in 3m" });
+    const reload = vi.fn();
+    vi.stubGlobal("location", { reload });
+    fireEvent.click(within(dialog).getByRole("button", { name: "See why" }));
+    expect(reload).toHaveBeenCalledOnce();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reconnect now" }));
+    expect(reconnect).toHaveBeenCalledOnce();
+  });
+
+  // ONE THAT SOMEBODY STOPPED WAITS FOR NO TRY, and has no reason to be read: the server's own
+  // page is where it is started. Mutation: say when it is tried again, or offer the reason.
+  test("a stopped engine says since when, and leads to where it is started", () => {
+    panel(read({ connected: false, health: null, engineDown: wasStopped(), lostAt: Date.now() }));
+    fireEvent.click(screen.getByRole("button", { name: "Engine stopped" }));
+    const dialog = screen.getByRole("dialog", { name: "Engine" });
+    expect(within(dialog).getByText("It stays so until somebody starts it")).toBeTruthy();
+    expect(facts(dialog)).toMatchObject({ Stopped: "2h ago" });
+    expect(Object.keys(facts(dialog))).toEqual(["Stopped", "Last update"]);
+    expect(within(dialog).queryByRole("button", { name: "See why" })).toBeNull();
+    const reload = vi.fn();
+    vi.stubGlobal("location", { reload });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Open its page" }));
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   test("nobody signed in is the button that goes to the sign-in, and opens no panel", () => {

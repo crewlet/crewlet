@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/uuid"
@@ -225,8 +226,7 @@ func TestALearnedSizeTheClusterDoesNotGrantIsAskedForAtTheDefault(t *testing.T) 
 	for name, arm := range map[string]func(t *testing.T, f *kubeFixture){
 		"a quota with no room for it": func(_ *testing.T, f *kubeFixture) { f.cluster.SetRequestsMemoryMiB(2048) },
 		"no node that takes it": func(_ *testing.T, f *kubeFixture) {
-			f.budget = 50 * time.Millisecond
-			f.start = func(pod corev1.Pod, _ corev1.Secret) {
+			f.start = func(pod corev1.Pod) {
 				if mebis(*pod.Spec.Containers[0].Resources.Requests.Memory()) == "1024Mi" {
 					f.cluster.Ready(pod.Name)
 					return
@@ -240,33 +240,37 @@ func TestALearnedSizeTheClusterDoesNotGrantIsAskedForAtTheDefault(t *testing.T) 
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newKube(t)
-			seat := uuid.New()
-			f.runBox(t, f.boxes, seat, 1200, 3000)
-			arm(t, f)
-			f.boxes = f.engine(t)
-			box, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-g",
-				Seat: seat.String()})
-			if err != nil {
-				t.Fatalf("Create = %v, want the box at the default size", err)
-			}
-			if cpu, memory := f.requested(t, box); cpu != "500m" || memory != "1024Mi" {
-				t.Errorf("the box requests %s and %s, want the default size", cpu, memory)
-			}
-			if pods := f.cluster.Pods(); len(pods) != 1 || pods[0] != box.ID() {
-				t.Errorf("the namespace holds pods %v, want the box's alone", pods)
-			}
+			// ON A BUBBLE'S CLOCK the start budget runs out for the pod no node takes and for
+			// no other, however slow the machine.
+			synctest.Test(t, func(t *testing.T) {
+				f := newKube(t)
+				seat := uuid.New()
+				f.runBox(t, f.boxes, seat, 1200, 3000)
+				arm(t, f)
+				f.boxes = f.engine(t)
+				box, err := f.boxes.Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: "turn-g",
+					Seat: seat.String()})
+				if err != nil {
+					t.Fatalf("Create = %v, want the box at the default size", err)
+				}
+				if cpu, memory := f.requested(t, box); cpu != "500m" || memory != "1024Mi" {
+					t.Errorf("the box requests %s and %s, want the default size", cpu, memory)
+				}
+				if pods := f.cluster.Pods(); len(pods) != 1 || pods[0] != box.ID() {
+					t.Errorf("the namespace holds pods %v, want the box's alone", pods)
+				}
 
-			f.mu.Lock()
-			f.start = nil
-			f.mu.Unlock()
-			f.cluster.SetRequestsMemoryMiB(0)
-			if cpu, memory := f.next(t, f.boxes, sandbox.Spec{Seat: seat.String()}); cpu != "500m" || memory != "1024Mi" {
-				t.Errorf("the seat's next box on this node requests %s and %s, want the default", cpu, memory)
-			}
-			if cpu, memory := f.next(t, f.engine(t), sandbox.Spec{Seat: seat.String()}); cpu != "1400m" || memory != "3456Mi" {
-				t.Errorf("the seat's box on another node requests %s and %s, want its learned size", cpu, memory)
-			}
+				f.mu.Lock()
+				f.start = nil
+				f.mu.Unlock()
+				f.cluster.SetRequestsMemoryMiB(0)
+				if cpu, memory := f.next(t, f.boxes, sandbox.Spec{Seat: seat.String()}); cpu != "500m" || memory != "1024Mi" {
+					t.Errorf("the seat's next box on this node requests %s and %s, want the default", cpu, memory)
+				}
+				if cpu, memory := f.next(t, f.engine(t), sandbox.Spec{Seat: seat.String()}); cpu != "1400m" || memory != "3456Mi" {
+					t.Errorf("the seat's box on another node requests %s and %s, want its learned size", cpu, memory)
+				}
+			})
 		})
 	}
 

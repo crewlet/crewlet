@@ -42,6 +42,9 @@ type rig struct {
 	// the file the profile seeds under a path.
 	hostArgs  []string
 	hostSeeds map[string]string
+	// toolSwitches is where to look for the switch of a tool its newest release
+	// adds, for a harness with no list of the tools a call has.
+	toolSwitches string
 	// wholeNames is an API whose model names an MCP server's tool by its whole
 	// name, where OpenAI's states the server beside it ([wiretest.Tool.Whole]).
 	wholeNames bool
@@ -57,6 +60,13 @@ type rig struct {
 	// handsUnseen is a harness whose stream shows nothing of what it is handed at
 	// work, so a run's transcript has none of a message a colleague sent it there.
 	handsUnseen bool
+	// installsItself is a harness that fetches parts of itself as it first runs
+	// in a home, so it is never given a stand-in for the internet.
+	installsItself bool
+	// edge is how the point its box states is held to what it does, nil for a
+	// harness whose box states none this build reads of its newest release. One
+	// that has it declines neither its count nor its point: gone, each is broken.
+	edge *edge
 }
 
 // spentAccounts is how the vendor of each API refuses a request of an account
@@ -94,11 +104,17 @@ const key = "stand-in-not-a-key"
 // rigs are every harness this build drives, by its providers.llm name.
 var rigs = map[string]rig{
 	executor.ClaudeCodeName: {
-		model: "claude-sonnet-4-5",
+		// Its own word for its newest model of the kind, so no release is named.
+		model: "sonnet",
 		auth:  harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		// Its tool search on, as Anthropic's own host has it and another's does not.
 		env:              map[string]string{"ANTHROPIC_BASE_URL": "{URL}", "ENABLE_TOOL_SEARCH": "true"},
 		receiptsByResume: true,
+		// It counted the brief and what it adds at 87 to 109 tokens, a few more or
+		// fewer from run to run (2.1.358), so a point read some 110 off goes red and
+		// one read nearer does not. The engine leaves 20,000 tokens for it
+		// (claudeBoxBytes) before it takes a session for whole.
+		edge: &edge{slack: 200, counts: claudeCounts},
 	},
 	executor.CodexName: {
 		model:  "stand-in",
@@ -106,9 +122,12 @@ var rigs = map[string]rig{
 		auth:   harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		home: map[string]string{".codex/config.toml": "model_provider = \"standin\"\nmodel_context_window = 100000\n\n" +
 			"[model_providers.standin]\nname = \"standin\"\nbase_url = \"{URL}/v1\"\nwire_api = \"responses\"\n"},
-		hostArgs: []string{"-c", `model_provider="standin"`, "-c",
-			`model_providers.standin={name="standin",base_url="{URL}/v1",wire_api="responses"}`},
-		handsUnseen: true,
+		// Its own provider at another address, not one of a config's: to any but its
+		// own it hands no web search, which its listed models call as `web.run`.
+		hostArgs:     []string{"-c", `openai_base_url="{URL}/v1"`},
+		toolSwitches: "`codex features list`, and the `agents` and `tools` tables of its configuration",
+		handsUnseen:  true,
+		edge:         &edge{},
 	},
 	executor.QwenCodeName: {
 		model: "stand-in",
@@ -120,11 +139,16 @@ var rigs = map[string]rig{
 		home:        map[string]string{".config/opencode/opencode.json": openCodeProvider},
 		hostSeeds:   map[string]string{".crewlet-config/opencode.json": openCodeProvider},
 		handsUnseen: true,
+		edge:        &edge{},
 	},
 	executor.CopilotName: {
 		model: "gpt-4.1",
 		env: map[string]string{"COPILOT_PROVIDER_BASE_URL": "{URL}/v1", "COPILOT_PROVIDER_TYPE": "openai",
 			"COPILOT_PROVIDER_API_KEY": key, "COPILOT_PROVIDER_MAX_PROMPT_TOKENS": "100000"},
+		// 1.0.129 counted the brief and what it adds at 31 to 43 tokens, and two
+		// sessions alike up to 23 apart: a point read some 170 high goes red, or 100
+		// low. The engine leaves 1,024 (copilotBoxBytes).
+		edge: &edge{slack: 200, words: true, spread: 50},
 	},
 	executor.GrokName: {
 		model: "stand-in",
@@ -167,8 +191,9 @@ var rigs = map[string]rig{
 		// its tool search is on, which it is otherwise only past so many tools.
 		home: map[string]string{".hermes/config.yaml": hermesProvider + "tools:\n  tool_search:\n    enabled: \"on\"\n" +
 			"skills:\n  trusted_project_dirs: [\"{HOME}/" + sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
-		hostSeeds:   map[string]string{".hermes/config.yaml": hermesProvider},
-		handsUnseen: true,
+		hostSeeds:      map[string]string{".hermes/config.yaml": hermesProvider},
+		handsUnseen:    true,
+		installsItself: true,
 	},
 	executor.PiName: {
 		model: "standin/stand-in",
@@ -234,15 +259,20 @@ func (r rig) at(url string) rig {
 
 // overrides are the entry's, which put the rig's home on the engine's host:
 // each file seeded beside the profile's own, whose list an override replaces
-// whole, and a login's kept where `crewlet llm login` keeps one, in state.
-func (r rig) overrides(t *testing.T, name, state string) map[string]any {
+// whole, and a login's kept where `crewlet llm login` keeps one, in state. web
+// is the entry's stance.
+func (r rig) overrides(t *testing.T, name, state string, web harnessprofile.WebTools) map[string]any {
 	t.Helper()
 	profile, ok := harnessprofile.Builtin(name)
 	if !ok {
 		t.Fatalf("this build has no profile named %q", name)
 	}
-	home, seeds := maps.Clone(r.home), []any{}
-	for _, seed := range profile.SeedFiles {
+	home, seeds, own := maps.Clone(r.home), []any{}, profile.SeedFiles
+	denial := web == harnessprofile.WebToolsDenied && profile.WebDenial != nil && profile.WebDenial.SeedFiles != nil
+	if denial {
+		own = profile.WebDenial.SeedFiles // the call's whole list, in place of the profile's
+	}
+	for _, seed := range own {
 		content := seed.Content
 		if more := r.hostSeeds[seed.Path]; more != "" {
 			content = joined(t, content, more)
@@ -257,7 +287,11 @@ func (r rig) overrides(t *testing.T, name, state string) map[string]any {
 		}
 		seeds = append(seeds, map[string]any{"path": path, "content": body})
 	}
-	out := map[string]any{"seed_files": seeds}
+	out := map[string]any{"web_tools": string(web), "seed_files": seeds}
+	if denial {
+		delete(out, "seed_files")
+		out["web_denial"] = map[string]any{"seed_files": seeds}
+	}
 	if len(r.hostArgs) > 0 {
 		args := []any{}
 		for _, arg := range slices.Concat(profile.ModelArgs, r.hostArgs) {

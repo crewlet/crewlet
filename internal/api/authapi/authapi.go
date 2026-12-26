@@ -52,7 +52,8 @@
 // A SIGN-IN SURFACE MUST NOT BE A ROSTER. Every failed sign-in answers one
 // code, whatever actually went wrong — no such login, wrong password, wrong
 // second factor, a person suspended, a person removed — and every arm spends
-// the same argon2id derivation before it answers. A caller that could tell
+// the same argon2id derivation before it answers. On a node that lacks a key
+// some password is sealed under, that one code is another, for every login alike. A caller that could tell
 // those apart has a list of who works here and a way to test it.
 //
 // Both halves are needed and neither works alone: a distinguishing code makes
@@ -300,6 +301,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -316,6 +318,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -324,7 +327,7 @@ var log = logging.Get("api.auth")
 // Directory is what this surface reads about people, defined HERE and kept to
 // what signing somebody in needs.
 //
-// THREE METHODS AND NO LISTING. A consumer-defined seam is the tree's
+// NO LISTING. A consumer-defined seam is the tree's
 // convention, and on this surface it is also a boundary: the routes below run
 // before anybody is authenticated, so the widest thing they can reach is the
 // widest thing an unauthenticated caller can reach. A method that enumerated
@@ -336,13 +339,15 @@ type Directory interface {
 	// error.
 	PersonByLogin(ctx context.Context, login string) (iamdomain.Sighting, error)
 
-	// PersonByEmailBlind resolves a keyed address blind, on the same three
-	// answers.
-	PersonByEmailBlind(ctx context.Context, blind string) (iamdomain.Sighting, error)
+	// SignIn resolves what a password sign-in typed, a login or an address's
+	// blind, on the same three answers, with the keys the company's passwords
+	// are sealed under whoever it names ([iamdomain.Reader.SignIn]).
+	SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error)
 
 	// PersonByIssuer resolves an issuer link's blind, on the same three
-	// answers ([iamdomain.Reader.PersonByIssuer]).
-	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, error)
+	// answers, with where the person's counters stood
+	// ([iamdomain.Reader.PersonByIssuer]).
+	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, iamdomain.Counters, error)
 
 	// SessionsToSignOut is the live sessions the issuer's back-channel
 	// logout ends, and whether this node vouches for the list at end, the
@@ -432,13 +437,17 @@ type Writer interface {
 	// is `/iam`'s ([iamdomain.Writer.Create]), and the company's first
 	// person arrives either way onto a human seat, like everybody after
 	// them: invited or created by an administrator or a Tier A token.
-	Redeem(ctx context.Context, in iamdomain.Redemption) (statelog.Result, error)
+	Redeem(ctx context.Context, in iamdomain.Redemption) (iamdomain.Redeemed, error)
 
 	// SetCredentials replaces a person's credential set, forming the new
 	// whole from their own row INSIDE the snapshot — which is what keeps
 	// a two-request enrolment from pairing an old decision with a new
 	// expectation.
 	SetCredentials(ctx context.Context, in iamdomain.CredentialSet) (statelog.Result, error)
+
+	// SpendSecondFactor records a second factor as used, judged in the
+	// record's own snapshot.
+	SpendSecondFactor(ctx context.Context, in iamdomain.FactorSpend) (iamdomain.FactorSpent, error)
 
 	// SetPassword replaces a person's password and moves their revocation
 	// epoch in ONE record, judged by the caller's own proof in its snapshot
@@ -449,6 +458,29 @@ type Writer interface {
 	// link this surface makes: for the person who asked, through the
 	// session they asked from ([iamdomain.Writer.SetIssuerLink]).
 	SetIssuerLink(ctx context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error)
+}
+
+// Opener is what a password sign-in writes through where its rows came from
+// another node ([iamdomain.SignIn.Elsewhere], internal/engine's SignInElsewhere):
+// the same writes [Writer] makes here, judged on that node's rows. CloseSession is
+// the end of the session a step-up replaces, and leaves the time to open the new.
+type Opener interface {
+	OpenSession(ctx context.Context, in iamdomain.SessionStart) (iamdomain.SessionOpened, error)
+	SpendSecondFactor(ctx context.Context, in iamdomain.FactorSpend) (iamdomain.FactorSpent, error)
+	CloseSession(ctx context.Context, lineage, person, reason, opID string) (statelog.Result, error)
+}
+
+// ErrNoRows is a sign-in's look-up no rows answered, this node's own being out of
+// service: it says nothing about the login, and is answered alike for every one.
+var ErrNoRows = errors.New("authapi: no node's rows can say who may sign in")
+
+// Ender is what ending a session writes through, apart from [Writer] because it
+// reaches further: on a node whose own identity copy is out of service it ends
+// one through another data node (internal/engine's SessionEnds).
+type Ender interface {
+	CloseSession(ctx context.Context, lineage, person, reason,
+		opID string) (statelog.Result, error)
+	Revoke(ctx context.Context, personID, opID, reason string) (statelog.Result, error)
 }
 
 // landed reports whether a write's record is durable: applied here, or
@@ -615,9 +647,9 @@ func removed(err error) bool {
 
 // Sealer is the sealing this surface does, and nothing else of the estate's.
 //
-// CONSUMER-DEFINED AND THREE METHODS, like every other seam here: it opens an
-// invitation's address, and seals and opens a second factor's seed — the one
-// credential this estate keeps as a secret rather than a verifier. Nothing
+// CONSUMER-DEFINED, like every other seam here: it opens an invitation's
+// address, and seals and opens a password's digest and a second factor's seed.
+// Nothing
 // here opens a person's name or address, so a sign-in route can reach only
 // the values it was handed.
 //
@@ -636,6 +668,10 @@ type Sealer interface {
 		plaintext string) (string, error)
 	OpenCredential(person, credential string, field iamdomain.Field,
 		sealed string) (string, error)
+
+	// Holds reports whether this node's keyring has the key a sealed value
+	// names ([iamdomain.Sealer.Holds]).
+	Holds(keyID string) bool
 
 	// Open opens one of a person's own sealed values ([iamdomain.Sealer.Open]).
 	Open(person string, field iamdomain.Field, sealed string) (string, error)
@@ -694,6 +730,15 @@ type Options struct {
 	// [iamdomain.Writer.For].
 	Behalf func(person iam.Principal) Writer
 
+	// Ends is what a sign-out writes through as the node, and EndsFor the same
+	// on a person's behalf ([Ender]). REQUIRED.
+	Ends    Ender
+	EndsFor func(person iam.Principal) Ender
+
+	// Elsewhere is what a person's sign-in writes through where another node
+	// answered its look-up ([Opener]). REQUIRED.
+	Elsewhere func(person iam.Principal) Opener
+
 	// Seats is the organisation this node runs, which an invitation's view
 	// names its seat from. Optional: with none, the view names the seat by
 	// the handle the invitation holds and nothing more.
@@ -722,9 +767,9 @@ type Options struct {
 	// sent to. It is sealed under the INVITATION's key, not a person's, because
 	// there is no person yet and a key per address ever typed would leak.
 	//
-	// A SECOND FACTOR'S SEED is the other, sealed at enrolment and opened only
-	// to check a code, so the estate never holds it in the clear on every data
-	// node, snapshot and backup.
+	// A PASSWORD'S DIGEST AND A SECOND FACTOR'S SEED are the others, sealed as
+	// they are set and opened only to check what somebody presents, so the
+	// estate never holds either in the clear.
 	Sealer Sealer
 
 	// Sessions is what one bearer is validated against. REQUIRED.
@@ -780,6 +825,9 @@ type Service struct {
 	directory Directory
 	writer    Writer
 	behalf    func(person iam.Principal) Writer
+	ends      Ender
+	endsFor   func(person iam.Principal) Ender
+	elsewhere func(person iam.Principal) Opener
 	seats     session.Chart
 	signer    *session.Signer
 	hasher    *credential.Hasher
@@ -840,6 +888,9 @@ func New(opts Options) (*Service, error) {
 		{"Directory", opts.Directory == nil},
 		{"Writer", opts.Writer == nil},
 		{"Behalf", opts.Behalf == nil},
+		{"Ends", opts.Ends == nil},
+		{"EndsFor", opts.EndsFor == nil},
+		{"Elsewhere", opts.Elsewhere == nil},
 		{"Signer", opts.Signer == nil},
 		{"Hasher", opts.Hasher == nil},
 		{"Throttle", opts.Throttle == nil},
@@ -862,7 +913,7 @@ func New(opts Options) (*Service, error) {
 	}
 	s := &Service{
 		boot: opts.Bootstrap, policy: opts.SignIn, directory: opts.Directory, writer: opts.Writer,
-		behalf: opts.Behalf,
+		behalf: opts.Behalf, ends: opts.Ends, endsFor: opts.EndsFor, elsewhere: opts.Elsewhere,
 		signer: opts.Signer, hasher: opts.Hasher, throttle: opts.Throttle,
 		blinder: opts.Blinder,
 		// THE GUARD'S READING OF A BEARER'S SUBJECT, built from the same
@@ -929,6 +980,12 @@ func (s *Service) refuseSignIn(w http.ResponseWriter, r *http.Request,
 func (s *Service) refuseSignInWith(w http.ResponseWriter, r *http.Request,
 	in admission, attempt authevents.Failure, why string, detail map[string]string) {
 
+	s.countRefused(r, in, attempt, why)
+	httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused, detail)
+}
+
+// countRefused is a refused sign-in on its curve, the audit trail and the log.
+func (s *Service) countRefused(r *http.Request, in admission, attempt authevents.Failure, why string) {
 	in.ticket.Fail()
 	s.audit.Failed(r.Context(), attempt)
 	log.WarnContext(r.Context(), "api_sign_in_refused",
@@ -938,7 +995,81 @@ func (s *Service) refuseSignInWith(w http.ResponseWriter, r *http.Request,
 		// operator's screen renders.
 		"reason", why, "method", string(attempt.Method), "route", r.URL.Path,
 		logging.Remote(auth.ClientOf(r)))
-	httpjson.FailWith(w, http.StatusUnauthorized, httpjson.CodeSignInRefused, detail)
+}
+
+// refuseUnchecked is a failed attempt on a node that cannot check every password
+// it was asked about: `503`, the attempt counted exactly as [Service.refuseSignIn]
+// counts it. keys are the ones this node's keyring lacks, and detail is what the
+// person reads.
+//
+// NO RETRY-AFTER: the key comes back with a restart on a keyring that has it.
+func (s *Service) refuseUnchecked(w http.ResponseWriter, r *http.Request,
+	in admission, attempt authevents.Failure, why string, keys []string, detail string) {
+
+	in.ticket.Fail()
+	s.audit.Failed(r.Context(), attempt)
+	log.ErrorContext(r.Context(), "api_sign_in_key_missing",
+		"reason", why, "method", string(attempt.Method), "route", r.URL.Path,
+		"keys", keys, logging.Remote(auth.ClientOf(r)),
+		"hint", "Passwords are sealed under a key this node's keyring doesn't "+
+			"hold. Add the key back to secrets.keys. If it's gone, run "+
+			"crewlet iam check to see who it keeps out and what to do for each.")
+	httpjson.UnavailableWith(w, httpjson.CodeIdentityUnavailable, 0,
+		httpjson.Detail{"detail": detail})
+}
+
+// missing is which of a set of keys this node's keyring lacks.
+func (s *Service) missing(keys []string) []string {
+	return slices.DeleteFunc(slices.Clone(keys), s.sealer.Holds)
+}
+
+// openPassword is a stored password's digest, or empty for one that does not
+// open, which [credential.Hasher.Verify] refuses at a derivation's full cost.
+func (s *Service) openPassword(ctx context.Context, person string,
+	held iamdomain.Credential) string {
+
+	digest, err := s.sealer.OpenCredential(person, held.ID, iamdomain.FieldPassword,
+		held.Verifier)
+	// A MISSING KEY IS NOT LOGGED HERE: that would say who is being guessed at,
+	// and [Service.refuseUnchecked] names the key. One this ring has that still
+	// doesn't open is a broken row, which nothing else would name.
+	if key, _ := secrets.EnvelopeKeyID(held.Verifier); err != nil && s.sealer.Holds(key) {
+		log.ErrorContext(ctx, "api_password_unopenable", "person", person,
+			"credential", held.ID, "key", key, "error", err)
+	}
+	return digest
+}
+
+// ownPassword is [Service.openPassword] for somebody signed in proving their own
+// password again, with what is missing to open it. THEIR OWN ROW decides, not
+// the company's as at a sign-in ([Service.Login]): they are told of nobody else.
+func (s *Service) ownPassword(ctx context.Context, person string,
+	held iamdomain.Credential) (digest string, missing []string) {
+
+	if key, ok := secrets.EnvelopeKeyID(held.Verifier); ok {
+		missing = s.missing([]string{key})
+	}
+	return s.openPassword(ctx, person, held), missing
+}
+
+// ownUnchecked is what they read where it can't be opened here.
+const ownUnchecked = "Your password can't be checked on this server. Ask an " +
+	"administrator for a password reset link."
+
+// sealPassword is a new password as person's credential, its digest sealed
+// before it reaches a record, or false once it has answered.
+func (s *Service) sealPassword(w http.ResponseWriter, r *http.Request, person, digest,
+	route string) (iamdomain.Credential, bool) {
+
+	id := uuid.New().String()
+	sealed, err := s.sealer.SealCredential(person, id, iamdomain.FieldPassword, digest)
+	if err != nil {
+		log.ErrorContext(r.Context(), "api_"+route+"_seal_failed", "error", err)
+		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
+		return iamdomain.Credential{}, false
+	}
+	return iamdomain.Credential{V: iamdomain.DocumentVersion, ID: id,
+		Method: iamdomain.MethodPassword, Verifier: sealed}, true
 }
 
 // admission is one attempt the throttle let through: its ticket, and where it
@@ -1002,7 +1133,7 @@ func (s *Service) decoy(w http.ResponseWriter, r *http.Request, presented string
 	return true
 }
 
-// hash is a new password's verifier, derived under the verify cap, or false
+// hash is a new password's digest, derived under the verify cap, or false
 // once it has answered.
 func (s *Service) hash(w http.ResponseWriter, r *http.Request, password, route string) (string,
 	bool) {

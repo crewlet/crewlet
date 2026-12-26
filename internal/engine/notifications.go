@@ -731,7 +731,7 @@ func (e *Engine) admits() bool {
 //
 // A deferral returns the delivery to the broker AND quiesces the attachment.
 // A seat's mailbox is resumed by its own lease admission
-// (seat.Host.noteAdmission); the ingress topic has no lease, so without this
+// (seat.Host.admissionProven); the ingress topic has no lease, so without this
 // a node that shed one webhook would read nothing for the life of the process.
 // A CONVERGENCE, not an edge: the refusal runs on the delivery path and the
 // posture on the reconcile loop, so an edge could fire before the last

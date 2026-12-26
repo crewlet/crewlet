@@ -15,9 +15,9 @@ import (
 )
 
 // RunRelaunch is a job reserved on a claim ([PendingStore.ReserveLaunch]). The
-// row stays the claim it is while the job's box is waited for and made, so
-// whoever finds it given up gives it back as they would any claim; an older
-// build does too, reading no mark.
+// row stays the claim it is until the job is about to start, so whoever finds it
+// given up gives it back as they would any claim; an older build does too, reading
+// no mark.
 type RunRelaunch struct {
 	// Launch is the job's name.
 	Launch string `json:"launch"`
@@ -26,6 +26,11 @@ type RunRelaunch struct {
 	// ([PendingRun.Continues]): what a person answered is then its brief's to
 	// tell, which no job heard before this one starts.
 	Continues bool `json:"continues,omitempty"`
+
+	// Box is the box of an earlier job the launch began to prepare for this one
+	// ([PendingStore.MarkRelaunchBox]), "" for none: what that job left there is
+	// being cleared, so no other job continues in it.
+	Box string `json:"box,omitempty"`
 }
 
 // ErrLaunchWithdrawn refuses a reserved job its claim no longer names: the claim
@@ -44,8 +49,24 @@ func (r PendingRun) launching() bool { return r.Status == StatusLaunching || r.r
 // job: the relaunch that tells it was reserved and not opened.
 func (r PendingRun) answerUnheard() bool { return r.relaunching() && r.Relaunch.Continues }
 
-// withdraw takes a reserved job off the row, with the wait it was in.
+// claimedRound reports whether the run is a claim of its job's completion: no
+// parked answer drove it, nor the end of a wait.
+func (r PendingRun) claimedRound() bool {
+	return r.Status == StatusResumed && !claimedWaitOver(r) && (r.Answer == nil || !r.Answer.parked())
+}
+
+// withdraw takes a reserved job off the row, with the wait it was in and the box
+// the row names where that job's launch had begun to prepare it ([RunRelaunch.Box]).
 func (r *PendingRun) withdraw() {
+	if r.Relaunch != nil && r.Relaunch.Box != "" && r.Relaunch.Box == r.SandboxID {
+		r.boxReclaimed()
+	}
+	r.relaunched()
+}
+
+// relaunched takes the reserved job off the row, its box left as it is named: the
+// job is opened in it, and a box named anew would be dated anew ([PendingRun.nameBox]).
+func (r *PendingRun) relaunched() {
 	if r.Relaunch != nil {
 		r.Relaunch, r.RoomWaitSince = nil, time.Time{}
 	}
@@ -124,6 +145,29 @@ func (s *CoordStore) ReserveLaunch(ctx context.Context, run PendingRun, fence Fe
 		held.OpenedAfter = next.LastSeq()
 	}
 	return held, true, nil
+}
+
+// MarkRelaunchBox records on a claim that its reserved job's launch begins to
+// prepare box, one an earlier job ran in. See the contract on [PendingStore].
+func (s *CoordStore) MarkRelaunchBox(ctx context.Context, turnID, launch, box string, fence Fence) (err error) {
+	defer origin.Stamp(&err)
+	withdrawn := true
+	_, _, err = s.mutateFenced(ctx, turnID, fence, func(run *PendingRun) bool {
+		if withdrawn = !run.relaunching() || run.Relaunch.Launch != launch; withdrawn {
+			return false
+		}
+		next := *run.Relaunch
+		next.Box = box
+		run.Relaunch = &next
+		return true
+	})
+	if err == nil && withdrawn {
+		err = ErrLaunchWithdrawn
+	}
+	if err != nil {
+		return fmt.Errorf("sandbox: record the box run %s's launch prepares: %w", turnID, err)
+	}
+	return nil
 }
 
 // untake has the answer, or the end of a wait, that the row's claim took be the

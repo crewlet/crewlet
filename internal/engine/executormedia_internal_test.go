@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -250,11 +251,14 @@ func TestABoxIsSealedOnlyOnceEveryLogReaderReadsIt(t *testing.T) {
 // A BOX IS SEALED ONLY INTO A BUCKET, AND ONLY ONCE EVERY LOG READER READS ITS
 // RECORD: a company whose objects live on the broker seals none (a sealed
 // box's gigabyte would be replicated by every node of the stream), nor a node
-// with no object store, nor any while a log reader reads no sealed box; else
+// with no object store. WHAT PASSES IS NO SUCH ANSWER: a log reader that does not
+// read the record yet, the nodes' registers or the fleet's revision unread, and a
+// revision this node has yet to apply are each an error, never sealing being off,
+// for a launch that took it as off would leave the box it could restore. Else
 // the seat budget is the revision's, its default where the revision sets none.
 //
-// Mutation: seal on the nats backend, or past the reader gate, and this goes
-// red.
+// Mutations, each red: seal on the nats backend, or past the reader gate; say that
+// sealing is off for any of the four that pass.
 func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
 	t.Parallel()
 	sealed, stamp := executordomain.BoxArchiveNeeds(), sandbox.MediaStampVersion
@@ -263,12 +267,20 @@ func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
 		stream  string
 		noStore bool
 		reader  []string
+		fleet   func(f *fleetAnswers)
 		sealed  bool
+		unknown bool
 	}{
 		"in a bucket, every reader reading it": {reader: sealed, sealed: true},
 		"on the broker":                        {stream: "crewlet-objects", reader: sealed},
 		"with no object store":                 {noStore: true, reader: sealed},
-		"a reader that does not read it":       {reader: readsWithout(sealed...)},
+		"a reader that does not read it":       {reader: readsWithout(sealed...), unknown: true},
+		"the nodes' registers unread": {reader: sealed, unknown: true,
+			fleet: func(f *fleetAnswers) { f.readsErr = errors.New("no answer") }},
+		"the fleet's revision unread": {reader: sealed, unknown: true,
+			fleet: func(f *fleetAnswers) { f.targetErr = errors.New("no answer") }},
+		"a revision this node has yet to apply": {reader: sealed, unknown: true,
+			fleet: func(f *fleetAnswers) { f.ahead = 1 }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -276,15 +288,20 @@ func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
 			mediaRow("data-a", tc.reader).join(t, fleet)
 			sayStamp(t, leases, "data-a", data, stamp)
 			e := mediaNode(t, fleet, leases)
-			e.backends.Fleet = mediaFleet{rosterFleet: fleet}
+			answers := fleetAnswers{mediaFleet: mediaFleet{rosterFleet: fleet}}
+			if tc.fleet != nil {
+				tc.fleet(&answers)
+			}
+			e.backends.Fleet = answers
 			e.backends.objectsStream = tc.stream
 			e.router = &estate.Router{}
 			if tc.noStore {
 				e.objects = nil
 			}
-			budget, off := boxArchives{engine: e}.Sealing(t.Context())
-			if got := off == ""; got != tc.sealed {
-				t.Fatalf("a box is sealed: %v (%q), want %v", got, off, tc.sealed)
+			budget, off, err := boxArchives{engine: e}.Sealing(t.Context())
+			if (err != nil) != tc.unknown || (off != "") != (!tc.sealed && !tc.unknown) {
+				t.Fatalf("sealing is off for %q, unknown for %v; want it on: %v, unknown: %v", off, err, tc.sealed,
+					tc.unknown)
 			}
 			if tc.sealed && budget != config.DefaultBoxArchiveBytesPerSeat {
 				t.Errorf("the seat budget is %d, want the default %d", budget, config.DefaultBoxArchiveBytesPerSeat)
@@ -415,8 +432,8 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		t.Errorf("the gate's reads take %v at the floor and leave %v of its room, %v, want a second at least: "+
 			"make the part that grew cheaper (%s)", reads, spare, sandbox.MediaReadersRoom, strings.Join(parts, ", "))
 	}
-	if got := reads.Round(100 * time.Millisecond).String(); got != "27s" {
-		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 27s: "+
+	if got := reads.Round(100 * time.Millisecond).String(); got != "28.8s" {
+		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 28.8s: "+
 			"restate it", got, strings.Join(parts, ", "))
 	}
 }
@@ -672,6 +689,63 @@ func (f mediaFleet) NodeRecords(ctx context.Context) (coord.NodeRecords, error) 
 	return nodes, err
 }
 
+// SEALING IS NEVER OFF FOR A READ THAT FAILED, whichever of the reads of the fleet's revision
+// it was: the company's policy is read by one, and its seats' budget by another.
+//
+// Mutation: answer that sealing is off where the budget's read fails, and this goes red.
+func TestWhicheverReadFailsSealingIsNotKnownRatherThanOff(t *testing.T) {
+	t.Parallel()
+	fleet, leases := &rosterFleet{memoryFleet: coordmemory.NewFleet()}, coordmemory.New()
+	mediaRow("data-a", executordomain.BoxArchiveNeeds()).join(t, fleet)
+	sayStamp(t, leases, "data-a", placement.Roles(placement.RoleData, placement.RoleSeats), sandbox.MediaStampVersion)
+	e := mediaNode(t, fleet, leases)
+	e.router = &estate.Router{}
+	failed := 0
+	for {
+		var read int
+		e.backends.Fleet = fleetAnswers{mediaFleet: mediaFleet{rosterFleet: fleet}, asked: func() error {
+			if read++; read == failed+1 {
+				return errors.New("no answer")
+			}
+			return nil
+		}}
+		_, off, err := boxArchives{engine: e}.Sealing(t.Context())
+		if read <= failed { // THIS ONE IS READ BY NONE: every read there is has failed once
+			if off != "" || err != nil {
+				t.Fatalf("with every read answered sealing is off for %q, unknown for %v; want it on", off, err)
+			}
+			break
+		}
+		if failed++; off != "" || err == nil {
+			t.Errorf("read %d failed: sealing is off for %q, unknown for %v; want it unknown", failed, off, err)
+		}
+	}
+	if failed < 2 {
+		t.Fatalf("the premise: the revision is read %d times, want the policy's and the budget's", failed)
+	}
+}
+
+// fleetAnswers is a [mediaFleet] whose activation pointer does not answer, as asked says of
+// each read where it is set, or is ahead revisions past what this node serves.
+type fleetAnswers struct {
+	mediaFleet
+	targetErr error
+	asked     func() error
+	ahead     int64
+}
+
+func (f fleetAnswers) Target(ctx context.Context) (coord.Activation, bool, error) {
+	if f.asked != nil {
+		if err := f.asked(); err != nil {
+			return coord.Activation{}, false, err
+		}
+	}
+	target, found, err := f.mediaFleet.Target(ctx)
+	// BOTH, as a later activation has: a node knows its own by the instant.
+	target.Epoch, target.At = target.Epoch+f.ahead, target.At.Add(time.Duration(f.ahead)*time.Minute)
+	return target, found, cmp.Or(f.targetErr, err)
+}
+
 // errListedApart refuses a listing of one class of the register: the gate reads
 // the nodes' records in one, which is all its room is counted for.
 var errListedApart = errors.New("the gate listed one class of the register by itself")
@@ -808,18 +882,10 @@ func TestANodeBelowTheKeptBoundIsLoggedOnceNamingIt(t *testing.T) {
 	}
 }
 
-// AN EVICTED READER IS AGED ON THE EXECUTOR LOG'S CLOCK (ADR-0210): a node an
-// hour ahead of the log still counts a reader the gate evicted moments ago on
-// it, so a reader that does not read media keeps it inline until
-// the fence window has passed on the log; and a node that runs no executor log
-// reads its clock unread, which uncounts nobody, however old the eviction.
-//
-// Mutation: age the tombstones on the node's clock, and this is red.
-func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
-	t.Parallel()
-	e, _ := aRunningNode(t)
+// evictsUnseen has e evict away, a node that reads no media and that nobody sees there, from every log.
+func evictsUnseen(t *testing.T, e *Engine, away string) {
+	t.Helper()
 	s := e.core.Load().log
-	const away = "node-away"
 	row := coord.NodePositions{NodeID: away, At: time.Now().UTC().Add(-time.Hour),
 		Domains: map[string]coord.DomainPosition{}}
 	for _, running := range identityLogs(t, s) {
@@ -837,6 +903,20 @@ func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
 		tombs, _ := logTombstones(t.Context(), e.backends.Store, executordomain.Domain{}, nil, 0)
 		return slices.ContainsFunc(tombs, func(tomb statelog.Tombstone) bool { return tomb.NodeID == away })
 	})
+}
+
+// AN EVICTED READER IS AGED ON THE EXECUTOR LOG'S CLOCK (ADR-0210): a node an
+// hour ahead of the log still counts a reader the gate evicted moments ago on
+// it, so a reader that does not read media keeps it inline until
+// the fence window has passed on the log; and a node that runs no executor log
+// reads its clock unread, which uncounts nobody, however old the eviction.
+//
+// Mutation: age the tombstones on the node's clock, and this is red.
+func TestTheMediaGateAgesAnEvictionOnTheExecutorLogsClock(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	const away = "node-away"
+	evictsUnseen(t, e, away)
 
 	ahead := func() time.Time { return time.Now().Add(time.Hour) }
 	onLog := &Engine{testNode: e.selfNode(), backends: e.backends, clock: ahead}

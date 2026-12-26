@@ -132,12 +132,11 @@ type App struct {
 	// narrow its answers (operate.go).
 	sources queries.Sources
 
-	// operate, operateStaging and operateDrain are the operate surface's,
-	// set where Tier A serves the grant (operate.go).
+	// operate and operateStaging are the operate surface's, set where Tier A
+	// serves the grant (operate.go).
 	operate            OperateSources
 	operateStaging     string
 	operateBackupLimit int
-	operateDrain       *operateDrain
 	// objects moves the company's files to an S3 bucket (see objectsmigrate.go).
 	objects objectsMigrator
 
@@ -181,6 +180,10 @@ type App struct {
 	// fleetBroker reads and changes the fleet broker's membership. See
 	// fleetbroker.go.
 	fleetBroker FleetBrokerControl
+
+	// fleetNodes gives the fleet's nodes an administrator's orders. See
+	// fleetnodes.go.
+	fleetNodes FleetNodeControl
 
 	// deadLetters lists and discards the wake feeds' dead letters. See
 	// feeddeadletters.go. Never nil: see [Options.DeadLetters].
@@ -320,8 +323,8 @@ type guardedMounter interface {
 // Runtime, Inbox, Credentials, Sources.Company, Sources.Chart, Sources.Holders,
 // Sources.WithheldContacts, Sources.Events, Sources.NodeID, Sources.Coord, the
 // Inbound edge's Publisher, Claims, Secrets and AppFlow, Config, Secrets,
-// Setup, Retention, Code, Capacity, FleetBroker, DeadLetters, Backup, Nodes,
-// AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
+// Setup, Retention, Code, Capacity, FleetBroker, FleetNodes, DeadLetters, Backup,
+// Nodes, AuthEvents and Audit are REQUIRED; [New] refuses a missing one by name. The
 // engine beside the API holds each, so a nil is a wiring mistake a narrower
 // answer (a 503, an unregistered /config) would hide. What a node can lack is
 // the Gitlet BACKEND ([CodeSurface] answers per request), Worklet, an operator
@@ -685,6 +688,10 @@ type Options struct {
 	// [FleetBrokerControl].
 	FleetBroker FleetBrokerControl
 
+	// FleetNodes gives the fleet's nodes an administrator's orders, and says which
+	// take no work — see [FleetNodeControl].
+	FleetNodes FleetNodeControl
+
 	// DeadLetters lists and discards the wake feeds' dead letters — see
 	// [FeedDeadLetters].
 	//
@@ -898,6 +905,10 @@ func New(opts Options) (*App, error) {
 	if sources.FleetBroker == nil {
 		sources.FleetBroker = opts.FleetBroker
 	}
+	// WHO IS AWAY, likewise, through the seam a node is told to go through.
+	if sources.FleetNodes == nil {
+		sources.FleetNodes = opts.FleetNodes
+	}
 	// ONE CLOCK PER APP. The questions read [queries.Sources.Now] while the
 	// stream service and the webhook edge read [Options.Now], so a caller
 	// that pinned the app's clock and not the sources' had its pushes and
@@ -929,9 +940,8 @@ func New(opts Options) (*App, error) {
 	// And what the fleet's answers say of this node's alarms, whether or not its
 	// heartbeat still gets out.
 	sources.AlarmMarks = opts.Runtime.AlarmMarks
-	// And which model entry and which tool server each of them is about, for the
-	// Advisor's finding of it.
-	sources.AlarmEntries = opts.Runtime.AlarmEntries
+	// And what it judges of the company.
+	sources.AlarmRuns = opts.Runtime.AlarmRuns
 	// And every seat's pause, which the advisor reads for a failure's.
 	sources.Pauses = opts.Runtime.SeatPauses()
 	// And what each agent may do, for the go-live check's review.
@@ -1162,6 +1172,7 @@ func New(opts Options) (*App, error) {
 	a.listens = opts.OperatorListens
 	a.capacity = opts.Capacity
 	a.fleetBroker = opts.FleetBroker
+	a.fleetNodes = opts.FleetNodes
 	a.deadLetters = opts.DeadLetters
 
 	// ONE TABLE, keeping every pattern it is handed: see [routeTable].
@@ -1545,6 +1556,7 @@ func (o Options) missing() error {
 		{"Code", o.Code == nil},
 		{"Capacity", o.Capacity == nil},
 		{"FleetBroker", o.FleetBroker == nil},
+		{"FleetNodes", o.FleetNodes == nil},
 		{"DeadLetters", o.DeadLetters == nil},
 		{"Backup", o.Backup == nil},
 		{"Objects", o.Objects == nil},
@@ -1613,6 +1625,8 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	// The removal of a member the fleet broker's metadata group still counts,
 	// a change to the quorum every election runs on. See fleetbroker.go.
 	a.mountFleetBroker(mount)
+	// A node told to restart, to drain or to start. See fleetnodes.go.
+	a.mountFleetNodes(mount)
 	// The wake feeds' dead letters: the listing, and an operator's discard
 	// of an entry whose wake they have decided to lose. See
 	// feeddeadletters.go.
@@ -1856,9 +1870,6 @@ func (a *App) Stop(ctx context.Context) {
 		stop()
 	}
 	a.stream.Stop()
-	if a.operateDrain != nil {
-		a.operateDrain.end()
-	}
 	if closer, ok := a.dictation.(interface{ Close() }); ok {
 		closer.Close()
 	}

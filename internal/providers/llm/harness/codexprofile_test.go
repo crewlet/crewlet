@@ -52,7 +52,8 @@ func TestTheCodexProfileKeepsTheHarnessToItsCall(t *testing.T) {
 		"features.shell_snapshot=false":                       "no snapshot of the shell kept in the home",
 		"features.view_image=false":                           "no image viewer",
 		"features.goals=false":                                "no goal tools",
-		"features.multi_agent=false":                          "no sub-agents, and no tool_search with them",
+		"agents.enabled=false":                                "no sub-agents, no list of models, and no tool_search with them",
+		"features.sleep_tool=false":                           "no sleep",
 		"features.image_generation=false":                     "set; its effect not observable on an API-key run",
 		"features.apps=false":                                 "set; its effect not observable on an API-key run",
 		"features.plugins=false":                              "set; its effect not observable on an API-key run",
@@ -60,8 +61,12 @@ func TestTheCodexProfileKeepsTheHarnessToItsCall(t *testing.T) {
 		"features.memories=false":                             "set; its effect not observable on an API-key run",
 		"tools.experimental_request_user_input.enabled=false": "no question put to a user who is not there",
 	} {
-		if !codexSetting(p.CompleteArgs, setting) {
-			t.Errorf("complete_args = %v, want -c %s (%s)", p.CompleteArgs, setting, why)
+		for argv, args := range map[string][]string{"complete_args": p.CompleteArgs, "mcp.complete_args": p.MCP.CompleteArgs,
+			"web_denial.complete_args":     p.WebDenial.CompleteArgs,
+			"web_denial.mcp.complete_args": p.WebDenial.MCP.CompleteArgs} {
+			if !codexSetting(args, setting) {
+				t.Errorf("%s = %v, want -c %s (%s)", argv, args, setting, why)
+			}
 		}
 	}
 	// The databases codex opens on every run hold the thread, so they are the

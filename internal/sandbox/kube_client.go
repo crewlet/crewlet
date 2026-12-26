@@ -11,6 +11,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -35,15 +36,17 @@ type KubeAPI struct {
 }
 
 // KubeExec runs argv in the box container of the pod named pod in namespace,
-// its standard streams wired to stdin, stdout and stderr, and answers the
-// status it exited with. An error is a command that did not run to its exit:
-// the API server or the kubelet refused or dropped the stream, or ctx ended.
+// its standard streams wired to stdin (never nil: a command rides it), stdout
+// and stderr, and answers the status it exited with. An error is a command that
+// did not run to its exit: the API server did not open its exec in time, it or
+// the kubelet refused or dropped the stream, or ctx ended.
 type KubeExec func(ctx context.Context, namespace, pod string, argv []string, stdin io.Reader,
 	stdout, stderr io.Writer) (int, error)
 
 // kubeCallBudget bounds one call to the API server that is not a watch or an
-// exec stream: client-go's rest.Config.Timeout would end those too, so each
-// such call takes its own deadline instead.
+// exec stream, and the opening of one that is an exec ([streamOpened]): client-go's
+// rest.Config.Timeout would end those too, so each such call takes its own
+// deadline instead.
 const kubeCallBudget = 30 * time.Second
 
 // NewKubeAPI is the API of the cluster the engine's pod runs in, through the
@@ -77,13 +80,13 @@ func newKubeAPI(in *rest.Config) (*KubeAPI, error) {
 	if err != nil {
 		return nil, fmt.Errorf("sandbox: the resource metrics API's client: %w", err)
 	}
-	return &KubeAPI{Core: core, Metrics: metrics, Exec: kubeStreamExec(cfg, core)}, nil
+	return &KubeAPI{Core: core, Metrics: metrics, Exec: kubeStreamExec(cfg, core, kubeCallBudget)}, nil
 }
 
 // kubeConfig is in with the engine's settings: no proxy, whatever the
 // environment says, as the engine dials its own cluster; no client-side rate
 // limit (QPS -1); each answer's Date recorded for a timed read ([kubeDating]);
-// the API server's warnings and client-go's own log in the engine's log.
+// the API server's warnings in the engine's log.
 //
 // NO CLIENT-SIDE LIMIT because client-go's default of 5 a second, bursting to
 // 10, throttles a node at about 70 running boxes (two reads and three execs
@@ -96,12 +99,13 @@ func kubeConfig(in *rest.Config) *rest.Config {
 	cfg.UserAgent = "crewlet"
 	cfg.WarningHandlerWithContext = kubeWarnings{}
 	cfg.Wrap(func(rt http.RoundTripper) http.RoundTripper { return kubeDating{next: rt} })
-	kubeLogOnce()
 	return cfg
 }
 
-// kubeLogOnce sends client-go's own log (klog, process-wide) to the engine's.
-var kubeLogOnce = sync.OnceFunc(func() { klog.SetSlogLogger(log) })
+// CLIENT-GO'S OWN LOG GOES TO THE ENGINE'S as the package loads, never as a
+// client is made: klog keeps one logger for the process and sets it with no lock,
+// so none may be set once a goroutine of client-go's could read it.
+func init() { klog.SetSlogLogger(log) }
 
 // kubeWarnings logs the API server's warnings, a deprecation among them.
 type kubeWarnings struct{}
@@ -160,30 +164,26 @@ func (a *KubeAPI) dated(ctx context.Context, read func(ctx context.Context) erro
 	return sink.at, nil
 }
 
-// kubeStreamExec execs over the API server's pods/exec: WebSocket first, and
-// SPDY where the API server cannot upgrade to it (one before 1.29), as kubectl
-// does. The command and its words never ride the URL past argv, which is the
-// cell's one constant frame ([kubeFrame]).
-func kubeStreamExec(cfg *rest.Config, core kubernetes.Interface) KubeExec {
+// kubeStreamExec execs over the API server's pods/exec by WebSocket, which one of
+// Kubernetes 1.30 or later upgrades to, waiting at most opening for it to open the exec
+// ([streamOpened]). NO SPDY BEHIND IT, as kubectl has: nothing ends one whose API server went
+// silent. The command and its words never ride the URL past argv, which is one of the
+// cell's two constant frames ([framed]); its script rides stdin.
+func kubeStreamExec(cfg *rest.Config, core kubernetes.Interface, opening time.Duration) KubeExec {
 	return func(ctx context.Context, namespace, pod string, argv []string, stdin io.Reader,
 		stdout, stderr io.Writer) (int, error) {
 		target := core.CoreV1().RESTClient().Post().Resource("pods").Namespace(namespace).Name(pod).
 			SubResource("exec").VersionedParams(&corev1.PodExecOptions{
-			Container: kubeContainer, Command: argv, Stdin: stdin != nil, Stdout: true, Stderr: true,
+			Container: kubeContainer, Command: argv, Stdin: true, Stdout: true, Stderr: true,
 		}, scheme.ParameterCodec).URL()
-		ws, err := remotecommand.NewWebSocketExecutor(cfg, http.MethodGet, target.String())
+		exec, err := remotecommand.NewWebSocketExecutor(cfg, http.MethodGet, target.String())
 		if err != nil {
 			return 0, err
 		}
-		spdy, err := remotecommand.NewSPDYExecutor(cfg, http.MethodPost, target)
-		if err != nil {
-			return 0, err
-		}
-		exec, err := remotecommand.NewFallbackExecutor(ws, spdy, httpstream.IsUpgradeFailure)
-		if err != nil {
-			return 0, err
-		}
-		err = exec.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: stdout, Stderr: stderr})
+		err = streamOpened(ctx, opening, stdin, stdout, stderr,
+			func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) error {
+				return exec.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: stdout, Stderr: stderr})
+			})
 		var exited utilexec.CodeExitError
 		switch {
 		case err == nil:
@@ -191,6 +191,20 @@ func kubeStreamExec(cfg *rest.Config, core kubernetes.Interface) KubeExec {
 		case errors.As(err, &exited) && exited.Code >= 0 && exited.Code <= 255:
 			return exited.Code, nil
 		}
-		return 0, err
+		return 0, notUpgraded(err)
 	}
+}
+
+// notUpgraded is err, an exec's, naming what to look at where the exec was refused its
+// WebSocket. One answered with a Kubernetes status says itself what is wrong (a right the
+// engine lacks, a pod that is gone); an API server older than 1.30 answers a bare 403.
+func notUpgraded(err error) error {
+	var refused *httpstream.UpgradeFailureError
+	var status apierrors.APIStatus
+	if !errors.As(err, &refused) || errors.As(refused.Cause, &status) {
+		return err
+	}
+	return fmt.Errorf("the exec was refused its WebSocket, so its command did not run: look at the API server's "+
+		"version, which has to be Kubernetes 1.30 or later, and at any proxy or gateway in front of it, which has to "+
+		"pass WebSockets on: %w", err)
 }

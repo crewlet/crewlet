@@ -11,16 +11,18 @@ line when it starts and another when it clears, carrying how long it was up,
 a count on the node's health envelope (`GET /health` and the
 dashboard's health push carry `alarms: {count, worst, worst_title}`, where
 `worst` is the alarm that has been firing longest and `worst_title` its
-title), and the node's row on the fleet view: each node's presence heartbeat
-carries every alarm firing on it with when it was raised, and `GET /fleet`
-lists them per node (`alarms`, each with its `title` and `person`), so
-one read covers every node. And it wakes the agents that may read the
+title), and the fleet view: each node says which alarms fire on it and when
+each was raised, and `GET /fleet` lists them on the node's row, and an alarm
+about one model, tool server or other node once for the fleet, under its name
+(`alarms`, each with its `title` and `person`), so one read covers every node.
+And it wakes the agents that may read the
 deployment's health: each time an alarm fires or clears on a node (a restart
 is neither: a node keeps the alarms it had up and says only what changed while
-it was down, and a model or MCP server alarm whose source a stopping or booting
-node has not read, such as the live tool listings, stands until it is read),
-every agent seat whose role carries `health_tools` is notified once and pointed at `fleet_health` for
-what is firing now (see [Alarm wakes](../concepts/event-system.md#alarm-wakes)).
+it was down, and an alarm about a model, an MCP server or another node stands
+until a stopping or booting node has read what it is judged from, such as the
+live tool listings), every agent seat whose role carries `health_tools` is
+notified once and pointed at `fleet_health` for what is firing now (see
+[Alarm wakes](../concepts/event-system.md#alarm-wakes)).
 Nothing has to be polled for any of them: every data node evaluates the whole
 table on its own position heartbeat, every 10s, and again the moment
 the measurements it takes every 15m (each log's daily intake, the store's
@@ -55,8 +57,8 @@ coming back reaches a person as one that never cleared.
 
 An alarm that has stood for 10m, or that halts work, is a finding of the
 [Advisor's](../guides/advisor.md#what-it-lists), with a fix Crewlet can prepare:
-one for the whole fleet, or one for each model or tool server it is about. One
-whose own words say all there is to know is told and not found. The errors an
+one for the whole fleet, or one for each model, tool server or node it is about.
+One whose own words say all there is to know is told and not found. The errors an
 alarm explains are put down to it rather than found beside it, while it stands
 and for 1h 5m after it clears. The generated part of [Every alarm](#every-alarm)
 lists the alarms that halt work, those whose words say it all, and those that

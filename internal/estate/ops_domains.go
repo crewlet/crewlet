@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -433,6 +434,31 @@ var opUsageScheduleRuns = define("usage.schedule_runs", opRead, usageDomain, fal
 		return scheduleRunsPage{Runs: runs, More: more}, err
 	}).rowsTo(statelog.AnswerBytes).floorless()
 
+// scheduleHistoryPage is [UsageReader.ScheduleHistory]'s two answers, named.
+type scheduleHistoryPage struct {
+	Rows []usage.ScheduleHistoryRow
+	More bool
+}
+
+var opUsageScheduleHistory = define("usage.schedule_history", opRead, usageDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, q usage.ScheduleHistoryQuery) (scheduleHistoryPage, error) {
+		if b.Usage == nil {
+			return scheduleHistoryPage{}, errNoHalf
+		}
+		rows, more, err := b.Usage.ScheduleHistory(ctx, q)
+		return scheduleHistoryPage{Rows: rows, More: more}, err
+	}).rowsTo(statelog.AnswerBytes).floorless()
+
+// ONE ANSWER, NOT PAGED, for [opUsageServerToolCalls]' reason: a line for each
+// schedule and runner a company declares, whatever they skipped.
+var opUsageScheduleSkips = define("usage.schedule_skips", opRead, usageDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, q usage.ScheduleSkipsQuery) ([]usage.ScheduleSkips, error) {
+		if b.Usage == nil {
+			return nil, errNoHalf
+		}
+		return b.Usage.ScheduleSkips(ctx, q)
+	}).rowsTo(statelog.AnswerBytes).floorless()
+
 var opUsagePageReads = define("usage.page_reads", opRead, usageDomain, false,
 	func(ctx context.Context, b Backend, _ *Actor, a usagePageArgs[usage.PageReadsQuery]) (usage.Page[usage.PageRead], error) {
 		if b.Usage == nil {
@@ -551,7 +577,9 @@ var opLinkedFrom = define("knowledge.linked_from", opRead, pagesDomain, false,
 // login names ([iam.OwnerOf]) and who holds each human seat (the party
 // registry's routing, an agent's roster); serving requests, it also asks for a
 // presented machine token's row ([TokenFacts]). It holds no replicated estate
-// (ADR-0025), so each is asked of a data node, floored on the identity log.
+// (ADR-0025), so each is asked of a data node, floored on the identity log. A
+// data node whose own identity copy is out of service asks another one what a
+// request's caller is checked against, a session ([opIdentitySession]) included.
 
 // Binding is the part of a directory row a binding question reads: who holds
 // the login, their kind and enrolment stage, and the seat the row binds.
@@ -577,7 +605,27 @@ func bindingOf(seen iamdomain.Sighting) Binding {
 }
 
 type bindingArgs struct {
-	Login string
+	Login     string
+	NotBefore iamdomain.Through
+}
+
+// callerDirectory is this node's identity directory for a question about a
+// request's CALLER, or why it answers none: it holds no directory, or its rows
+// are not known to cover notBefore, the position the asker's own copy reached
+// before it went out of service. A revocation the asker has honoured is then
+// never answered away, and the router asks the next node. The zero notBefore
+// is an asker that holds no rows.
+//
+// READ BEFORE THE ROWS, so a snapshot taken after holds at least that much.
+func callerDirectory(b Backend, notBefore iamdomain.Through) (IdentityReader, error) {
+	if b.Identity == nil {
+		return nil, errNoHalf
+	}
+	if notBefore == (iamdomain.Through{}) || b.Identity.Through().Covers(notBefore) {
+		return b.Identity, nil
+	}
+	return nil, declined{cause: fmt.Errorf("its identity rows are not known to hold "+
+		"everything the asking node's did, at %s", notBefore.At)}
 }
 
 // bound is a binding question's answer: the row, and how far the serving node
@@ -594,15 +642,16 @@ type bound struct {
 // holds is the zero binding and no error, as the directory answers it.
 var opIdentityBinding = define("identity.binding", opRead, identityDomain, false,
 	func(ctx context.Context, b Backend, _ *Actor, a bindingArgs) (bound, error) {
-		if b.Identity == nil {
-			return bound{}, errNoHalf
+		directory, err := callerDirectory(b, a.NotBefore)
+		if err != nil {
+			return bound{}, err
 		}
-		seen, vouch, err := b.Identity.PersonByLoginVouched(ctx, a.Login)
+		seen, vouch, err := directory.PersonByLoginVouched(ctx, a.Login)
 		if err != nil {
 			return bound{}, err
 		}
 		return bound{Binding: bindingOf(seen), Vouch: vouch}, nil
-	}).oneAnswer()
+	}).oneAnswer().checksACaller()
 
 // WHO HOLDS EACH HUMAN SEAT, read whole in one snapshot — the party registry is
 // rebuilt whole from it, never patched — and refused past the answer's bytes
@@ -667,8 +716,9 @@ var opRequester = define("identity.requester", opRead, identityDomain, false,
 // checked before the row is read.
 var opIdentityMachineToken = define("identity.machine_token", opRead, identityDomain, false,
 	func(ctx context.Context, b Backend, _ *Actor, a machineTokenArgs) (TokenFacts, error) {
-		if b.Identity == nil {
-			return TokenFacts{}, errNoHalf
+		directory, err := callerDirectory(b, a.NotBefore)
+		if err != nil {
+			return TokenFacts{}, err
 		}
 		key, held := b.verifiers.key(a.KeyID)
 		if !held {
@@ -676,9 +726,53 @@ var opIdentityMachineToken = define("identity.machine_token", opRead, identityDo
 				"entry %q to answer a machine token's verifier under (it holds %s)",
 				a.KeyID, words.And(b.verifiers.held()))}
 		}
-		row, err := b.Identity.MachineToken(ctx, a.ID)
+		row, err := directory.MachineToken(ctx, a.ID)
 		if err != nil {
 			return TokenFacts{}, err
 		}
 		return factsOf(row, key, a.Nonce), nil
-	}).oneAnswer()
+	}).oneAnswer().checksACaller()
+
+// sessionArgs names one session and the person its bearer says holds it.
+type sessionArgs struct {
+	Lineage   string
+	Person    string
+	NotBefore iamdomain.Through
+}
+
+// WHAT A SESSION BEARER IS CHECKED AGAINST, read in one snapshot: the session's
+// row, its holder's, the company's session generation, and how far this node
+// vouches for them. The asking node verified the bearer's signature and
+// deadlines and decides ([session.Standing]); the BEARER STAYS THERE, and
+// nothing in the answer signs one. An error is UNKNOWN, never a session that is
+// over, which would sign its holder out.
+var opIdentitySession = define("identity.session", opRead, identityDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a sessionArgs) (session.Identity, error) {
+		directory, err := callerDirectory(b, a.NotBefore)
+		if err != nil {
+			return session.Identity{}, err
+		}
+		return directory.Resolve(ctx, a.Lineage, a.Person)
+	}).oneAnswer().checksACaller()
+
+// sessionStandingArgs names one session, and the identity log's last sequence
+// as the asker read it before asking.
+type sessionStandingArgs struct {
+	Lineage   string
+	End       uint64
+	NotBefore iamdomain.Through
+}
+
+// WHOSE A NAMED SESSION IS AND WHAT ENDS IT, for a caller holding its name
+// alone: a view ticket's, an assistant grant's, a named sign-out's. Nobody's is
+// answered only by rows that hold the log through End, and is an error
+// otherwise. The asker judges its deadline, on its own reading of the fleet's
+// time.
+var opIdentitySessionStanding = define("identity.session_standing", opRead, identityDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a sessionStandingArgs) (iamdomain.HeldSession, error) {
+		directory, err := callerDirectory(b, a.NotBefore)
+		if err != nil {
+			return iamdomain.HeldSession{}, err
+		}
+		return directory.SessionStanding(ctx, a.Lineage, a.End)
+	}).oneAnswer().checksACaller()

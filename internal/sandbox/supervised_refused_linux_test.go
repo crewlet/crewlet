@@ -46,7 +46,7 @@ func TestAHostThatRefusesASubreaperSaysSo(t *testing.T) {
 		t.Fatalf("the premise, a filter that allows the call with 0: %v", err)
 	}
 	logging.Configure(slog.LevelWarn, logging.FormatText, os.Stderr)
-	got := ProbeDirect(t.TempDir())
+	got := ProbeDirect(t.TempDir(), nil)
 	if !got.Ready || !strings.Contains(got.Detail, "refused PR_SET_CHILD_SUBREAPER") {
 		t.Errorf("the cell reads %+v, want it ready and naming the refusal", got)
 	}

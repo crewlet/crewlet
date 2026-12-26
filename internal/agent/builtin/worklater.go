@@ -14,21 +14,18 @@ import (
 func laterSchema() map[string]any {
 	return map[string]any{
 		"type": "object",
-		"description": "A person's answer \"not yet, check back on ...\" to the question " +
-			"`answers` names: it closes the question as put off and sets the item aside " +
-			"until `until`, when its asker is handed it again to ask with up-to-date steps. " +
-			"Only a person answers this way, never with `choice` or `body`; between an hour " +
-			"and 90 days ahead, and at most 3 times in a row on one item.",
+		"description": "Your answer \"not yet\": it closes the question `answers` names and sets " +
+			"the item aside until `until`, when its asker may ask again. In place of `choice` " +
+			"and `body`; at most 3 times in a row.",
 		"properties": map[string]any{
 			"until": map[string]any{
 				"type": "string",
-				"description": "When to check back: a date (2031-04-16), an instant, or a " +
-					"relative word or offset (tomorrow, eow, +2d).",
+				"description": "A date (2031-04-16), an instant, tomorrow, eow or an offset like " +
+					"+2d; an hour to 90 days ahead.",
 			},
 			"reason": map[string]any{
-				"type": "string",
-				"description": "One line on what is not ready yet. Defaults to \"" +
-					worklet.DefaultDeferralReason + "\".",
+				"type":        "string",
+				"description": "What is not ready yet. Defaults to \"" + worklet.DefaultDeferralReason + "\".",
 			},
 		},
 		"required": []any{"until"},

@@ -183,15 +183,15 @@ The lead-fallback exists because a ticket filed into a project nobody watches pr
 
 ### Lead-fallback prompt hint
 
-When a lead receives an event via `project_lead_fallback`, the Jira notification prompt adds a `## Why you received this` section that names the project, tells the lead it owns the issue by fallback and that no one else is following it, and lays out three decisions:
+When a lead receives an event via `project_lead_fallback`, the Jira notification prompt adds a `## Why you received this` section that names the project, says that the issue names nobody and that nobody else is following it, and lays out three decisions:
 
-- **Delegate** — look the right teammate up on the team for their Jira account ID, then set the assignee (later updates route to them, not back to the lead).
-- **Take it yourself** — only if the work clearly falls to the lead: assign the issue to yourself.
-- **Escalate** — if the issue is out of scope or the lead can't tell whose it is, hand it to their own manager by mentioning them in a comment on the issue or reassigning it to them.
+- **Delegate:** assign it to the right teammate, by the Jira account id their team lists for them. Later updates route to them, not back to the lead.
+- **Take it yourself**, only if the work clearly falls to the lead: assign it to yourself.
+- **Escalate**, if it is out of scope or the lead can't tell whose it is: reassign it to their own manager, or mention them in a comment on it.
 
-The hint is suppressed for `watcher` / `assignee` / `mention` routings, which carry their own signal of involvement. The block describes the CAPABILITY ("set the assignee") rather than naming a tool, because the engine cannot know the deployed MCP server's tool names; see [Tool capabilities](../concepts/tool-capabilities.md).
+The hint is suppressed for `watcher` / `assignee` / `mention` routings, which carry their own signal of involvement. The block describes the CAPABILITY ("assign it") rather than naming a tool, because the engine cannot know the deployed MCP server's tool names; see [Tool capabilities](../concepts/tool-capabilities.md).
 
-The `## How to handle this` section also follows the routing, by the same two rules as [Worklet's](../guides/worklet.md#what-wakes-a-seat):
+What the prompt says to do follows the routing too, by the same two rules as [Worklet's](../guides/worklet.md#what-wakes-a-seat):
 
 - **Staying out is for a routing nobody is waiting on.** "If its assignee is neither you nor on your team, stay silent" is rendered for a `watcher` (or a routing with no reason), never for `assignee` or `mention`, which the prompt reads as addressed: the turn engine holds those to an answer.
 - **Reassigning is for the issue's holder.** Only an `assignee` routing is told how an issue is declined here: reassigned to the right teammate (looked up for their Jira account id), or to the seat's manager if it cannot tell. A mentioned seat is asked about an issue that is not its to move; a watcher is not asked at all.
