@@ -93,15 +93,15 @@ type Leader struct {
 	// the API the client speaks.
 	msgGet string
 	info   string
-	// arrival is how long the reply to one of this reader's message reads
+	// handling and crossing are how long the reply to one of this reader's message reads
 	// takes to reach it whole once the leader takes the request, where the
 	// stream's messages may be large ([Leader.Carrying], [Arrival]) — or,
 	// for a reader a writer waits on, the part of that a link costs
 	// ([Leader.Deciding], [Crossing]) — and none for a reader of small ones:
 	// what each request is given beyond the read term before it is presumed
 	// lost, and the read beyond the lookup ceiling
-	// ([jsprovision.Timing.Arriving]).
-	arrival time.Duration
+	// ([jsprovision.Timing.Crossing]).
+	handling, crossing time.Duration
 	// timeout bounds a read whose context has no deadline — the client's
 	// OWN default, taken from the client, the bound the read had while it
 	// was one request ([jsprovision.ReadBoundedWith]): a page's and the
@@ -150,7 +150,7 @@ func NewLeader(js jetstream.JetStream, stream string) (*Leader, error) {
 // In process a megabyte reply is still built and decoded ([Handling], #1153).
 func (l *Leader) Carrying(messageBytes int, pace time.Duration) *Leader {
 	c := *l
-	c.arrival = Arrival(messageBytes, pace)
+	c.handling, c.crossing = Handling(messageBytes), Crossing(messageBytes, pace)
 	return &c
 }
 
@@ -179,12 +179,12 @@ func (l *Leader) Within(bound time.Duration) *Leader {
 // election is re-asked at two. Handling is 3.5 ms a MiB without the race
 // detector ([HandlingPace]): a claim of a 6 MiB run took at most 949 ms in
 // process at six busy goroutines a core, a fifth of the five-second bound
-// (#2175). Its crossing all the same: across a link no byte is heard before the
-// last, so less re-asks while the first reply is on the link, and one past the
-// lookup ceiling is never taken (crewlet/crewlet#1149).
+// (#2175). Its crossing all the same: across a link less re-asks while the first
+// reply is on the link (crewlet/crewlet#1149). There a leader still building the
+// reply after the read term can be asked for it twice ([behind]).
 func (l *Leader) Deciding(messageBytes int, pace time.Duration) *Leader {
 	c := *l
-	c.arrival = Crossing(messageBytes, pace)
+	c.handling, c.crossing = 0, Crossing(messageBytes, pace)
 	return &c
 }
 
@@ -328,7 +328,42 @@ const mebibyte = 1 << 20
 // Term is how long one of l's message reads is given before it is presumed
 // lost and asked again: the read term, and the arrival of a reply as large as
 // l's messages may be ([Leader.Carrying]).
-func (l *Leader) Term() time.Duration { return jsprovision.ReadTerm + l.arrival }
+func (l *Leader) Term() time.Duration { return jsprovision.ReadTerm + l.arrival() }
+
+// arrival is how long a reply may take beyond the read term ([Arrival]).
+func (l *Leader) arrival() time.Duration { return l.handling + l.crossing }
+
+// Timed is t for a read of a message of messageBytes that its caller asks of l's
+// stream itself, on l's connection: given its reply's [Arrival] at pace, and asked
+// again sooner where the leader shows it sent none ([behind]).
+func (l *Leader) Timed(t jsprovision.Timing, messageBytes int, pace time.Duration) jsprovision.Timing {
+	return l.timed(t, Handling(messageBytes), Crossing(messageBytes, pace))
+}
+
+// timed is t for a reply handled and crossing for as long as given.
+func (l *Leader) timed(t jsprovision.Timing, handling, crossing time.Duration) jsprovision.Timing {
+	return t.Crossing(handling, crossing, behind{l, handling + crossing})
+}
+
+// behind asks l for the stream's info behind a reply that arrival brings: an answer
+// heard before the reply means none was sent ([jsprovision.Timing.Crossing]).
+//
+// READ in nats-server v2.15.4 (apiDispatch, processJSAPIRoutedRequests,
+// internalSendLoop): a worker takes an info only while no other request waits, and every
+// answer leaves by one queue, so an info's follows the reply to a request before it. A
+// reply another worker is still building is overtaken, which costs one request more.
+// Held to the broker by TestAnInfoNeverOvertakesARecordOnItsWay (queue/jetstream).
+type behind struct {
+	l       *Leader
+	arrival time.Duration
+}
+
+// Ask is [jsprovision.Question]'s: nil once a leader stated its reading ([refused]).
+func (b behind) Ask(ctx context.Context) error {
+	timing := jsprovision.Clustered(false).Timing().Trailing(b.arrival)
+	_, err := askWith(ctx, b.l.conn, b.l.info, nil, timing, timing.Lookup, stated)
+	return err
+}
 
 // Last answers the newest message on subject, or [ErrNoMessage]. Subject may
 // be a FILTER — `$O.<bucket>.M.>` — and the answer is then the newest message
@@ -458,7 +493,7 @@ func (l *Leader) within(ctx context.Context) (context.Context, context.CancelFun
 	if _, set := ctx.Deadline(); set || l.timeout <= 0 {
 		return context.WithCancel(ctx)
 	}
-	return context.WithTimeout(ctx, l.timeout+l.arrival)
+	return context.WithTimeout(ctx, l.timeout+l.arrival())
 }
 
 // confirmed is the leader's answer to q, [ErrNoMessage] only as [Leader.Confirm]
@@ -573,7 +608,8 @@ func (l *Leader) get(ctx context.Context, q server.JSApiMsgGetRequest) (Message,
 	if err != nil {
 		return Message{}, fmt.Errorf("jsapi: encode the read: %w", err)
 	}
-	reply, err := ask(ctx, l.conn, l.msgGet, req, l.arrival, l.timeout+l.arrival)
+	reply, err := ask(ctx, l.conn, l.msgGet, req,
+		l.timed(jsprovision.Clustered(false).Timing(), l.handling, l.crossing), l.timeout+l.arrival())
 	if err != nil {
 		return Message{}, fmt.Errorf("jsapi: read %s from its leader: %w", l.stream, err)
 	}

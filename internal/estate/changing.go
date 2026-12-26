@@ -1,0 +1,187 @@
+package estate
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// TAKING ACCESS AWAY THROUGH ANOTHER DATA NODE, from the people pages of one
+// whose own identity copy is out of service.
+//
+// THE NODE THAT MAKES THE RECORD DECIDES WHETHER ITS AUTHOR MAY, on its own rows
+// and in the record's own snapshot. What crosses is the NAME of the credential
+// the caller was admitted through ([ChangeAuthor]), beside what the asking
+// node's configuration says of its callers; never a decision.
+//
+// A REFUSAL THERE IS ONE NODE'S while its rows are no newer than those the
+// caller was admitted on: the next is asked, and it is the answer once every
+// node that could be asked said the same ([authz.Refused]).
+
+// ChangeAuthor is who asks for a change to people, as another node judges them.
+type ChangeAuthor struct {
+	// Credential is the credential's name ([iam.Principal.Via], or a Tier A
+	// token's own login), never its secret.
+	Credential string
+
+	// AsOf is the rows the caller was admitted on, zero for a Tier A token's.
+	AsOf iam.RowsAt
+
+	// Admin and StepUp are the asking node's admin posture and step-up window.
+	Admin  iam.AdminPosture
+	StepUp time.Duration
+
+	// Token and TokenGrants are the asking node's Tier A entry the caller's
+	// authority rests on, its id and what it may do; empty for one resting on
+	// none.
+	Token       string
+	TokenGrants []iam.Grant
+}
+
+// PeopleChange is one change: whom or what it is about, why, and the operation
+// it is made under.
+type PeopleChange struct {
+	// Target is the person's id, the credential's or the invitation's; empty
+	// for everybody.
+	Target string
+
+	// Owner is whose credential Target is, empty for every other change.
+	Owner string
+
+	Reason string
+	OpID   string
+}
+
+// PeopleChanger makes the people pages' changes on a data node, each judged on
+// that node's rows as [ChangeAuthor]'s.
+type PeopleChanger interface {
+	EndSessions(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
+	EndEveryone(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
+	Suspend(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
+	Remove(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
+	RevokeCredential(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.CredentialRevoked, error)
+	RemoveIssuerLink(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
+	CancelInvitation(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
+}
+
+type changeArgs struct {
+	By     ChangeAuthor
+	Change PeopleChange
+
+	// NotBefore is what the rows a change is judged on must hold.
+	NotBefore iamdomain.Through
+}
+
+// errUnnamed is a change whose author no node could judge.
+var errUnnamed = errors.New("estate: a change to people made through another node names the " +
+	"credential it was asked through, and the admin posture of the node it was asked on")
+
+// defineChange declares one change, made by whichever data node's rows hold
+// everything the asking node's do.
+func defineChange[T any](name string,
+	run func(PeopleChanger, context.Context, ChangeAuthor, PeopleChange) (T, error)) op[changeArgs, T] {
+
+	return define(name, opIdempotentWrite, identityDomain, false,
+		func(ctx context.Context, b Backend, _ *Actor, a changeArgs) (T, error) {
+			var none T
+			if b.Changes == nil {
+				return none, errNoHalf
+			}
+			if err := holdsPeople(ctx, b, a.NotBefore, false); err != nil {
+				return none, err
+			}
+			return wayInHere(run(b.Changes, statelog.WithResolveBudget(ctx, wayInResolve), a.By, a.Change))
+		}).refusedBeforeAsking(func(a changeArgs) error {
+		if a.By.Credential == "" || !a.By.Admin.Valid() {
+			return errUnnamed
+		}
+		return nil
+	}).byTheWayIn()
+}
+
+var (
+	opPeopleEndSessions  = defineChange("identity.sign_out_person", PeopleChanger.EndSessions)
+	opPeopleEndEveryone  = defineChange("identity.sign_out_everyone", PeopleChanger.EndEveryone)
+	opPeopleSuspend      = defineChange("identity.suspend", PeopleChanger.Suspend)
+	opPeopleRemove       = defineChange("identity.remove", PeopleChanger.Remove)
+	opPeopleRevoke       = defineChange("identity.revoke_credential", PeopleChanger.RevokeCredential)
+	opPeopleUnlink       = defineChange("identity.remove_issuer_link", PeopleChanger.RemoveIssuerLink)
+	opPeopleCancelInvite = defineChange("identity.cancel_invitation", PeopleChanger.CancelInvitation)
+)
+
+// refusedOnRows is a change one node's rows refuse and another's may not
+// ([authz.Refused]): that node ran nothing, so the router asks the next.
+func refusedOnRows(err error) bool {
+	var refused *authz.Refused
+	return errors.As(err, &refused) && !refused.Newer
+}
+
+// Changes makes the people pages' changes on a data node whose rows hold
+// everything a position names. The engine alone holds it ([Router.Changes]).
+type Changes struct {
+	r         *Router
+	by        ChangeAuthor
+	notBefore iamdomain.Through
+}
+
+// Changes asks for by's changes. Each raises this node's floor to what it
+// learned: the record's position, or that of newer rows that refused it, which
+// the caller's next request is then admitted on.
+func (r *Router) Changes(by ChangeAuthor, notBefore iamdomain.Through) Changes {
+	return Changes{r: r, by: by, notBefore: notBefore}
+}
+
+func askChange[T any](ctx context.Context, x Changes, o op[changeArgs, T], c PeopleChange,
+	at func(T) statelog.Position) (T, error) {
+
+	answer, err := call(ctx, x.r, o, nil, changeArgs{By: x.by, Change: c, NotBefore: x.notBefore})
+	x.r.Observe(at(answer))
+	var refused *authz.Refused
+	if errors.As(err, &refused) && refused.Newer {
+		x.r.Observe(iamdomain.ThroughOf(refused.Rows).At)
+	}
+	return answer, err
+}
+
+func endAt(e iamdomain.Ended) statelog.Position { return e.Result.Position }
+
+// EndSessions ends every session and machine token of Target's.
+func (x Changes) EndSessions(ctx context.Context, c PeopleChange) (iamdomain.Ended, error) {
+	return askChange(ctx, x, opPeopleEndSessions, c, endAt)
+}
+
+// EndEveryone ends everybody's.
+func (x Changes) EndEveryone(ctx context.Context, c PeopleChange) (iamdomain.Ended, error) {
+	return askChange(ctx, x, opPeopleEndEveryone, c, endAt)
+}
+
+// Suspend suspends Target.
+func (x Changes) Suspend(ctx context.Context, c PeopleChange) (iamdomain.Ended, error) {
+	return askChange(ctx, x, opPeopleSuspend, c, endAt)
+}
+
+// Remove removes Target from the directory.
+func (x Changes) Remove(ctx context.Context, c PeopleChange) (iamdomain.Ended, error) {
+	return askChange(ctx, x, opPeopleRemove, c, endAt)
+}
+
+// RevokeCredential revokes Target, one of Owner's.
+func (x Changes) RevokeCredential(ctx context.Context, c PeopleChange) (iamdomain.CredentialRevoked, error) {
+	return askChange(ctx, x, opPeopleRevoke, c,
+		func(r iamdomain.CredentialRevoked) statelog.Position { return r.Position })
+}
+
+// RemoveIssuerLink removes Target's single sign-on link, and ends nothing.
+func (x Changes) RemoveIssuerLink(ctx context.Context, c PeopleChange) (iamdomain.Ended, error) {
+	return askChange(ctx, x, opPeopleUnlink, c, endAt)
+}
+
+// CancelInvitation withdraws the invitation Target.
+func (x Changes) CancelInvitation(ctx context.Context, c PeopleChange) (iamdomain.Ended, error) {
+	return askChange(ctx, x, opPeopleCancelInvite, c, endAt)
+}

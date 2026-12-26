@@ -346,10 +346,10 @@ func (c *Coordinator) sayStopUnread(ctx context.Context, run PendingRun, unread 
 }
 
 // readStopped reads what a stopped run's job did off its box, the job ended
-// first ([Coordinator.readBox]), reporting whether there was anything to read
-// or why not yet; [stopUnread] says why nothing was read. Nothing to read for a
-// job never started, a gone box, or a failed local read. Not yet for a read
-// here that never started ([errReadUnstarted]), nor for a silent host
+// first ([Coordinator.readBox]), or takes what an earlier read of it kept,
+// reporting whether there was either or why not yet; [stopUnread] says why
+// neither. None for a job never started, a gone box, or a failed local read. Not
+// yet for a read here that never started ([errReadUnstarted]), nor for a silent host
 // ([ErrBoxHostSilent]) until the host grace of silence by this node's
 // clock ([Coordinator.hostSilence]) or a stop the host grace plus twice
 // [objstore.AssumedClockSkew] old; nor for a store's silence on the row's read
@@ -367,6 +367,19 @@ func (c *Coordinator) readStopped(ctx context.Context, run PendingRun, rowRead b
 	// word in it ([HostHeard]): a stop's read can outlast the host grace alone.
 	asked := c.now()
 	result, _, err := c.boxResult(ctx, run, BoxReadStop, false)
+	if err != nil && !errors.Is(err, errReadUnstarted) && ctx.Err() == nil {
+		// WHAT AN EARLIER READ KEPT is all this one is for, the job over by then, so no box that
+		// can't be read is waited for. Not its turn's answer alone, past which the job worked on.
+		readCtx, readDone := c.endingRead(ctx)
+		kept, found, keptErr := c.pending.Outcome(readCtx, run)
+		readDone()
+		switch {
+		case keptErr != nil:
+			err, rowRead = storeSilent(ctx, keptErr), false
+		case found && !kept.Answer:
+			return stoppedResult(fitText(kept.Result)), true, stopUnread{}, nil
+		}
+	}
 	silent := errors.Is(err, ErrBoxHostSilent)
 	unsettled := errors.Is(err, ErrStoreSilent)
 	switch {
@@ -380,8 +393,8 @@ func (c *Coordinator) readStopped(ctx context.Context, run PendingRun, rowRead b
 		log.InfoContext(ctx, "sandbox_stop_read_waits", "turn_id", run.TurnID,
 			"sandbox_id", run.SandboxID, "node", run.LaunchNode, "waits_for", "store", "shared", true,
 			"error", err.Error(), "detail", "the coordination store did not answer this node: its read of "+
-				"the stopped run's row, or of the verdict on the served notes of a box on its own host; "+
-				"the stop is kept, with its session closed, "+
+				"the stopped run's row, or of what is kept of its job, or the verdict on the served notes of a "+
+				"box on its own host; the stop is kept, with its session closed, "+
 				"and its box asked again until the store answers, whatever the host grace says")
 		return Result{}, false, stopUnread{}, fmt.Errorf("sandbox: reading what stopped run %s had spent: %w",
 			run.TurnID, err)

@@ -171,7 +171,7 @@ func TestTheBoardIsToldWhetherABoxExistsAndWhetherItIsHeld(t *testing.T) {
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	if err := store.MarkBoxPaused(t.Context(), "t1", runBase); err != nil {
+	if err := store.MarkBoxPaused(t.Context(), "t1", sandboxtest.JobOf(t, store, "t1"), runBase); err != nil {
 		t.Fatalf("MarkBoxPaused: %v", err)
 	}
 	rows = askRuns(t, store)
@@ -236,7 +236,7 @@ func TestARunWhoseEndingIsDecidedSaysSoAndItsBoxIsNotItsAnyMore(t *testing.T) {
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	if err := store.MarkBoxPaused(t.Context(), "t1", runBase); err != nil {
+	if err := store.MarkBoxPaused(t.Context(), "t1", sandboxtest.JobOf(t, store, "t1"), runBase); err != nil {
 		t.Fatalf("MarkBoxPaused: %v", err)
 	}
 	rows := askRuns(t, store)

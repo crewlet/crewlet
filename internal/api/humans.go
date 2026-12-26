@@ -183,12 +183,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 	}
 	// THE COMPANY'S SIGN-IN POLICY within this node's limits, read per
 	// request by the signer and the sign-in alike.
-	policy := signInPolicyOf(boot, func() *config.Company {
-		if c := e.Company(); c != nil {
-			return c.Config
-		}
-		return nil
-	})
+	policy := signInPolicyOf(boot, engineCompany(e))
 	material, err := boot.Secrets.TokenMaterial()
 	if err != nil {
 		return nil, nil, fmt.Errorf("api: the session signer: %w", err)
@@ -403,6 +398,9 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		return nil, errors.New("api: the people directory needs a keyring. " +
 			"Set `secrets.keys` in this node's config file")
 	}
+	// WHAT THIS NODE'S CONFIGURATION SAYS OF ITS CALLERS, from the same Tier A and
+	// the same company the request guard reads.
+	guard := auth.New(boot, e.FleetTime()).WithSignIn(signInPolicyOf(boot, engineCompany(e)))
 	surface, err := iamapi.New(iamapi.Options{
 		// THIS NODE'S ROWS OR ANOTHER'S, by whether its own copy is in service.
 		Directory: e.PeopleRows(), Fleet: e.FleetTime(),
@@ -415,9 +413,13 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		// is not an audit trail. The party is the caller's principal,
 		// whole — its name, the credential beside it, its grants and its
 		// id, which a person's own mint is decided on.
+		//
+		// THROUGH ANOTHER NODE while this one's copy is out of service, for
+		// what takes access away, and nothing else then.
 		Authority: func(principal iam.Principal) iamapi.Writer {
-			return writer.As(principal)
+			return e.PeopleWriter(writer, principal, guard.LineageSettings)
 		},
+		Elsewhere:    e.PeopleChangedElsewhere,
 		Opener:       sealer,
 		ExternalBase: boot.API.ExternalBase(),
 		// THIS NODE'S OWN ADMIN POSTURE, which the report reads to say
@@ -441,7 +443,7 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		// A the request guard is: which bearer authenticates is a pure
 		// function of that document, and this surface is built before the
 		// API's own guard exists.
-		TokenIDs: auth.New(boot, e.FleetTime()).TokenIDs,
+		TokenIDs: guard.TokenIDs,
 		// AND WHICH OF THEM ALONE MAY CHANGE A MANAGED COMPANY DOCUMENT
 		// (ADR-0030), from the same Tier A the config surface enforces it
 		// from.

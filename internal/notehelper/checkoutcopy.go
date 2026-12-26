@@ -569,6 +569,26 @@ func readDirBounded(dir string) ([]os.DirEntry, bool, error) {
 	return entries, false, nil
 }
 
+// besideSkill is each entry a harness reads at a skill directory's root as
+// something other than the skill, and what it is there: a copy is the skill
+// alone, so none keeps one. Matched in any case, as a filesystem may.
+var besideSkill = []struct{ name, what string }{
+	// Claude Code 2.1.358, whichever file or link holds it, and only here:
+	// a skill's own templates may hold one deeper (measured).
+	{".claude-plugin", "a plugin's manifest"},
+}
+
+// noSkill is what the entry at, by its path in the skill, is of [besideSkill],
+// "" for none.
+func noSkill(at string) string {
+	for _, b := range besideSkill {
+		if strings.EqualFold(at, b.name) {
+			return b.what
+		}
+	}
+	return ""
+}
+
 // copyWalk is one skill's plan as it walks the checkout whose real root is
 // realRoot: the entries it left out, noted, and how many it looked at.
 type copyWalk struct {
@@ -579,8 +599,9 @@ type copyWalk struct {
 
 // plan is the entries of the directory dir (rel below the skill), links
 // followed while they stay in the checkout, each file by its real path, and
-// the bytes of their files; a link out of the checkout, one that leads nowhere
-// and one back into a directory above it are left out, each noted. A skill
+// the bytes of their files; what is there beside the skill ([noSkill]), a link
+// out of the checkout, one that leads nowhere and one back into a directory
+// above it are left out, each noted. A skill
 // with an entry deeper than [maxCopyDepth], or past one firing's bound, is
 // refused whole, the entry and the bound named: a skill missing a part is a
 // broken one.
@@ -607,6 +628,10 @@ func (w *copyWalk) plan(dir, rel string, depth int, on []os.FileInfo) ([]copyIte
 		path, at := filepath.Join(dir, e.Name()), filepath.Join(rel, e.Name())
 		if at == copyMark || strings.Contains(e.Name(), "\n") {
 			w.notes = append(w.notes, fmt.Sprintf("%q, a name no copy keeps", at))
+			continue
+		}
+		if what := noSkill(at); what != "" {
+			w.notes = append(w.notes, fmt.Sprintf("%s, %s: the copy is the skill alone", at, what))
 			continue
 		}
 		real, err := filepath.EvalSymlinks(path)

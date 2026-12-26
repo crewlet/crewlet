@@ -20,6 +20,13 @@
   - `internal/estate.TestARequesterCrossesAsOneSeatsAnswer`
   - `internal/estate.TestTheRequesterReadCarriesGrantsAndNothingElse`
   - `internal/estate.TestARetiredIdentityQuestionIsLeftUnserved`
+  - `internal/estate.TestAServiceAccountCrossesWithItsAppsAndNothingElse`
+  - `internal/estate.TestAServiceAccountIsAskedOfANodeThatCanVouch`
+  - `internal/engine.TestAServiceAccountsAppsAreReadThroughAnotherNode`
+  - `internal/engine.TestATurnsCredentialIsPlacedWhileTheOwnCopyIsOut`
+  - `internal/estate.TestASeatsHolderIsAskedOfANodeThatCanVouch`
+  - `internal/engine.TestATurnsPersonIsNeverReadBehindTheOwnCopy`
+  - `internal/iamdomain.TestASeatsHolderIsVouchedForOnlyWhereNothingRetainedCoversThem`
   - `internal/iamdomain.TestTheRequesterIsTheSeatHolderWithTheirGrants`
   - `internal/agent/turnctx.TestASeatHoldsEveryAppAndNeverAdmin`
   - `internal/agent/builtin.TestATokensWorkUsesTheAppsItHolds`
@@ -165,10 +172,12 @@
 - A seat's decision with nothing bound is refused as undecidable, the closed end as `CeilingKind`'s zero is: only a path that skipped the gate reaches the authority unbound, and reading it as a turn nobody woke would grant every app in silence. Every call a turn makes passes a gate, which binds it, and a caller deciding a seat's call outside any turn on purpose says so (`builtin.OutsideAnyTurn`): the offering question asked before any call (`builtin.Admits`, and `builtin.Withheld` through it) does.
 - A builtin called outside a turn (the operator's surface, the HTTP write surface, the Dashboard Assistant acting as the person, ADR-0050) is decided for its caller alone, as before: a principal acting through their own credential is no deputy.
 
-**The person's grants are read per call, from one seat's row.**
+**The requester's permissions are read per call, from one row.**
 - `identity.requester` answers one seat's holder with the person's grants, read in one snapshot on a data node, and nothing else of the person: never a credential, a verifier or a sealed field.
 - It costs the seeks the seat's holder cost, plus one decode of one document (Measured), and does not grow with the people the company has hired or removed.
-- It is never cached across calls: an administrator's revocation applies at the turn's next call.
+- `identity.service_account` answers the service account a login names with the apps it uses, never that it holds admin, and nobody for a person's login.
+- A node that holds no data, or whose own identity copy is out of service, asks another one. A data node that can't vouch for its rows, or is behind the asking node's own, leaves either question to the next, so nobody a node knew as suspended is active again there.
+- Neither is cached across calls: an administrator's revocation applies at the turn's next call.
 
 **A node that cannot read the requester refuses,** with a sentence that says to try again.
 - A node that does not know the read leaves it unserved, and an asker no node answers treats it as unknown.

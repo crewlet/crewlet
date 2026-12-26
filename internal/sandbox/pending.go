@@ -2464,9 +2464,11 @@ type PendingStore interface {
 	MarkRelaunchBox(ctx context.Context, turnID, launch, box string, fence Fence) error
 
 	// KeepOutcome keeps what the box of run's job was read to hold beside the row,
-	// for the claim that read it alone; Outcome reads it, false where none of run's
-	// job is kept. A job whose result is kept is never lost ([PendingStore.MarkLost]).
-	KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error
+	// and reports whether it did: not where the row names another job by then, so an
+	// earlier job's late write never replaces what a later one came to. Outcome reads
+	// it, false where none of run's job is kept. A job whose result is kept is never
+	// lost ([PendingStore.MarkLost]).
+	KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) (bool, error)
 	Outcome(ctx context.Context, run PendingRun) (KeptOutcome, bool, error)
 
 	Get(ctx context.Context, turnID string) (PendingRun, bool, error)
@@ -2836,8 +2838,10 @@ type PendingStore interface {
 	AttachSandbox(ctx context.Context, turnID string, box BoxRef, fence Fence) error
 
 	// MarkBoxPaused and ReleaseBox are the two halves of the box record: paused_at
-	// set means a paused box is held, cleared means the box is gone.
-	MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error
+	// set means a paused box is held, cleared means the box is gone. The pause is the
+	// one that a read of the job launch names made: on the row of any other job, whose
+	// box that read never touched, it says nothing.
+	MarkBoxPaused(ctx context.Context, turnID, launch string, at time.Time) error
 	ReleaseBox(ctx context.Context, turnID string) error
 
 	// MarkRoomWait stamps a launching run, or a claim that reserved a job, as
@@ -3510,8 +3514,8 @@ type PendingStore interface {
 
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
-	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefusal],
-	// only ever set), in ONE WRITE, reporting whether
+	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefusal] and
+	// [LaunchRecord.ShortResume], each only ever set), in ONE WRITE, reporting whether
 	// the record changed. CUT OFF ONCE, CUT OFF FOR THE JOB ([HarnessEnd.after]): a cut-off
 	// end is recorded over an own-run end, never the reverse, and nothing over a word this
 	// build does not know. THE MEASURE BY ITS LINEAGE ([LaunchRecord.measured]) and THE
@@ -4623,6 +4627,12 @@ type LaunchRecord struct {
 	// (another harness, a thread not read whole, an older build's job, an unlanded write),
 	// each read as Context.
 	NextRequestTokens int64 `json:"next_request_tokens,omitempty"`
+
+	// ShortResume is how many tokens fewer the job's first request held than the session it
+	// continued had last carried ([PendingRun.shortResume]), recorded in the write that puts
+	// the job's own request in Context: a read made again has nothing left to compare. NEVER
+	// CARRIED, only ever set. Zero where it held them, or nothing says.
+	ShortResume int64 `json:"short_resume,omitempty"`
 
 	// BasisRestart is the newest place the session handed the run restarts at
 	// ([ResumedCount.Restart]), as the launch knew it when opening the job: for the copy

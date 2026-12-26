@@ -98,8 +98,9 @@ func (e *Engine) seatsElsewhere(ctx context.Context) (map[string]bool, error) {
 }
 
 // boxReadsWait is how long a node that isn't to wait goes on answering for the work it has ended:
-// whoever holds each agent's seat reads its box back over this host, for what the run spent and its
-// session, and a box that doesn't answer is given up after as long ([sandbox.ConnectGiveUp]).
+// whoever holds each agent's seat reads its box back over this host, or the node itself where nobody
+// comes, for what the run spent and its session, and a box that doesn't answer is given up after as
+// long ([sandbox.ConnectGiveUp]).
 const boxReadsWait = sandbox.ConnectGiveUp
 
 // hostedJobs is the jobs in the boxes on this node's host, and their end ([sandbox.Waiter],
@@ -125,7 +126,7 @@ func (e *Engine) hosted() hostedJobs {
 type boxesHold struct {
 	node string
 	// atWork are the agents whose runs go on in one, and unread those whose run is over there and
-	// is still to be read by whoever holds the seat now, each named once.
+	// whose result is still to be kept ([sandbox.Waiter.Hosted]), each named once.
 	atWork, unread []string
 }
 
@@ -225,9 +226,10 @@ func (b *boxWait) works(job sandbox.HostedJob) bool {
 
 // holding is what jobs hold the node with, nil for nothing.
 //
-// A RUN THAT IS OVER HOLDS IT WHILE SOMEBODY WILL READ IT: its agent goes on elsewhere at once, and
-// with the node gone the work would be done again. Where no other node may run the agent, nobody
-// does before this one is started again.
+// A RUN THAT IS OVER HOLDS IT UNTIL ITS RESULT IS KEPT: its agent goes on elsewhere, and with the node
+// gone the work would be done again. Whoever holds the seat reads it, or this node itself where nobody
+// comes ([sandbox.WaiterOptions.Keep]). Where no other node may run the agent, nobody goes on with it
+// before this one is started again, and its box is still there then.
 func (b *boxWait) holding(ctx context.Context, jobs []sandbox.HostedJob) error {
 	holds := &boxesHold{node: b.node}
 	var over []string

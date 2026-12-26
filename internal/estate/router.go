@@ -782,7 +782,13 @@ type held struct {
 // A peer's refusal is logged as it becomes the answer ([peerRefused]), here
 // rather than where it was kept, since a refusal another answer replaced was
 // never anybody's answer.
+//
+// A REFUSAL IS NOT THE ANSWER once another node was sent the write and gave
+// none: that one may have made it ([walk.unserved]).
 func (w *walk) heldAnswer(ctx context.Context, spec *opSpec) (any, error) {
+	if len(w.unanswered) > 0 && refusedOnRows(w.fallback.err) {
+		return nil, w.unserved(spec)
+	}
 	if w.fallback.node != "" && w.fallback.err != nil {
 		peerRefused(ctx, spec, w.fallback.node, w.fallback.err)
 	}
@@ -1171,6 +1177,9 @@ func (r *Router) askFor(ctx context.Context, spec *opSpec, actor *Actor, x excha
 		}
 		req.Actor = encoded
 	}
+	if spec.decides {
+		req.Seen = r.session.Seen()
+	}
 	if !spent.IsZero() {
 		req.Spent = &spent
 	}
@@ -1180,6 +1189,7 @@ func (r *Router) askFor(ctx context.Context, spec *opSpec, actor *Actor, x excha
 	}
 	if got.answered() {
 		x.record(rep)
+		r.session.Lower(req.Seen, rep.End)
 	}
 	return rep, got, nil
 }
@@ -1345,6 +1355,7 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 		w.note("%s: unvouched", node)
 		return nil, false, nil
 	}
+	r.session.Saw(rep.Through)
 	return value, true, nil
 }
 
@@ -1412,7 +1423,20 @@ func (r *Router) runLocal(ctx context.Context, spec *opSpec, b Backend, x exchan
 		w.waitedOut(waited)
 		return nil, reason, detail, nil
 	}
+	var rows identityRows
+	if spec.decides {
+		seen := r.session.Seen()
+		rows = sinceSeen(ctx, r.self, b, seen, w.spent)
+		r.session.Lower(seen, rows.end)
+		if rows.why != "" {
+			w.waitedOut(rows.waited)
+			return nil, unservedBehind, rows.why, nil
+		}
+	}
 	value, err = x.local(readSpent(ctx, spec, w.spent), b)
+	if err == nil {
+		r.session.Saw(rows.through)
+	}
 	switch {
 	case errors.Is(err, errNoHalf):
 		return nil, unservedNoBackend, ranNothingDetail(r.self, spec.name, err), nil
@@ -1864,14 +1888,15 @@ func (r *Router) markAnswered(node, copies, op string) {
 // ([statelog.Result.Unvouched]) on any step the answer reports
 // ([worklet.PlaceResult], [doclet.Written]), or a walking gesture stopped at
 // such a step ([worklet.ErrStepUnvouched]). Another node's ledger may hold the
-// row, so the router asks it under the same operation id first. Never true for
+// row, so the router asks it under the same operation id first. So may another's
+// rows admit a change these refuse ([refusedOnRows]). Never true for
 // another class: a read has no ledger, and a once-write is never repeated.
 func unvouched(spec *opSpec, value any, err error) bool {
 	if spec.class != opIdempotentWrite {
 		return false
 	}
 	if err != nil {
-		return errors.Is(err, worklet.ErrStepUnvouched)
+		return errors.Is(err, worklet.ErrStepUnvouched) || refusedOnRows(err)
 	}
 	for _, res := range resultsIn(value) {
 		if res.Outcome == statelog.OutcomeUnknown && res.Unvouched {

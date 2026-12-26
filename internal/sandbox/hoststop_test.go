@@ -43,8 +43,8 @@ func hosted(t *testing.T, w *Waiter) []string {
 // hours.
 //
 // Mutations: list the runs of every node; take any run with a box for one that needs it; let a kept
-// answer stand for what the harness does after its turn; take an announced job, or a claimed one, as
-// at work unasked.
+// answer stand for what the harness does after its turn, or hold the node for what was read with its
+// job; take an announced job, or a claimed one, as at work unasked.
 func TestWhatANodesBoxesHoldBeforeItMayGo(t *testing.T) {
 	t.Parallel()
 	claimed := func(t *testing.T, rig *hostRig, run PendingRun) {
@@ -61,11 +61,20 @@ func TestWhatANodesBoxesHoldBeforeItMayGo(t *testing.T) {
 			t.Fatalf("MarkFinishing = %v, %v", won, err)
 		}
 	}
-	kept := func(t *testing.T, rig *hostRig, run PendingRun) {
+	kept := func(t *testing.T, rig *hostRig, run PendingRun, answer bool) {
 		t.Helper()
-		if err := rig.pending.KeepOutcome(t.Context(), run, KeptOutcome{Launch: run.LaunchID}); err != nil {
-			t.Fatalf("KeepOutcome: %v", err)
+		if ok, err := rig.pending.KeepOutcome(t.Context(), run, KeptOutcome{Launch: run.LaunchID,
+			Answer: answer}); err != nil || !ok {
+			t.Fatalf("KeepOutcome = %v, %v", ok, err)
 		}
+	}
+	passed := func(t *testing.T, rig *hostRig, run PendingRun) {
+		t.Helper()
+		finishing(t, rig, run)
+		if ok, err := rig.pending.EndPasses(t.Context(), run.TurnID, run.LaunchID, PassDone, ""); err != nil || !ok {
+			t.Fatalf("EndPasses = %v, %v", ok, err)
+		}
+		rig.runner.Finish(Result{Success: true})
 	}
 	for _, tc := range []struct {
 		name string
@@ -92,7 +101,7 @@ func TestWhatANodesBoxesHoldBeforeItMayGo(t *testing.T) {
 			then: func(t *testing.T, rig *hostRig, w *Waiter, run PendingRun) {
 				rig.runner.Finish(Result{Success: true})
 				tickOnce(t, w)
-				kept(t, rig, run)
+				kept(t, rig, run, false)
 			}},
 		{name: "a job on its way into the box of the one before it, which its turn waits for",
 			then: func(t *testing.T, rig *hostRig, _ *Waiter, run PendingRun) {
@@ -111,17 +120,18 @@ func TestWhatANodesBoxesHoldBeforeItMayGo(t *testing.T) {
 		{name: "what a harness does after its turn, whose answer is kept",
 			then: func(t *testing.T, rig *hostRig, _ *Waiter, run PendingRun) {
 				finishing(t, rig, run)
-				kept(t, rig, run)
+				kept(t, rig, run, true)
 			}, want: []string{"t1 works"}},
-		{name: "what a harness did after its turn, not read yet",
+		{name: "what a harness did after its turn, the turn's answer alone read",
 			then: func(t *testing.T, rig *hostRig, _ *Waiter, run PendingRun) {
-				finishing(t, rig, run)
-				if ok, err := rig.pending.EndPasses(t.Context(), run.TurnID, run.LaunchID, PassDone, ""); err != nil || !ok {
-					t.Fatalf("EndPasses = %v, %v", ok, err)
-				}
-				rig.runner.Finish(Result{Success: true})
-				kept(t, rig, run)
+				passed(t, rig, run)
+				kept(t, rig, run, true)
 			}, want: []string{"t1 is over, its end decided"}},
+		{name: "what a harness did after its turn, read with its job",
+			then: func(t *testing.T, rig *hostRig, _ *Waiter, run PendingRun) {
+				passed(t, rig, run)
+				kept(t, rig, run, false)
+			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -144,7 +154,7 @@ func TestWhatANodesBoxesHoldBeforeItMayGo(t *testing.T) {
 
 // WHAT A JOB CAME TO NEEDS ITS BOX UNTIL IT IS KEPT, whatever its run's row says of a read: the host of
 // the box writes each mark as it reads, before the node that asked has the answer. A job that was read
-// is over, and its box, asleep perhaps, isn't asked again. And another job's result is not this one's.
+// is over, and its box, asleep perhaps, isn't asked again. And an earlier job's result is not this one's.
 //
 // Mutations: take any of the three marks for the arrival of what was read; ask the box all the same;
 // or go by any result kept beside the row.
@@ -157,7 +167,7 @@ func TestWhatAJobCameToHoldsItsNodeUntilItIsKept(t *testing.T) {
 		},
 		"its box was put to sleep": func(t *testing.T, rig *hostRig, run PendingRun) (bool, error) {
 			t.Helper()
-			return true, rig.pending.MarkBoxPaused(t.Context(), run.TurnID, rig.now)
+			return true, rig.pending.MarkBoxPaused(t.Context(), run.TurnID, run.LaunchID, rig.now)
 		},
 		"its collection was given back": func(t *testing.T, rig *hostRig, run PendingRun) (bool, error) {
 			t.Helper()
@@ -169,6 +179,13 @@ func TestWhatAJobCameToHoldsItsNodeUntilItIsKept(t *testing.T) {
 			t.Parallel()
 			rig := newHostRig(t)
 			w := rig.waiter("node-a", nil)
+			keep := func(run PendingRun) {
+				t.Helper()
+				if ok, err := rig.pending.KeepOutcome(t.Context(), run, KeptOutcome{Launch: run.LaunchID}); err != nil || !ok {
+					t.Fatalf("KeepOutcome = %v, %v", ok, err)
+				}
+			}
+			keep(rig.launchIn("t1", Direct, "node-a"))
 			run := rig.launchIn("t1", Direct, "node-a")
 			if _, won, err := rig.pending.ClaimForResume(t.Context(), "t1", CompletionTail(run.LaunchID),
 				rigLease); err != nil || !won {
@@ -178,15 +195,12 @@ func TestWhatAJobCameToHoldsItsNodeUntilItIsKept(t *testing.T) {
 				t.Fatalf("the premise: the read recorded = %v, %v", ok, err)
 			}
 			if got := hosted(t, w); !slices.Equal(got, []string{"t1 is over"}) {
-				t.Fatalf("read, its result with nobody yet, the node's boxes hold %q; want the job that is over", got)
+				t.Fatalf("read, its result with nobody yet and an earlier job's kept, the node's boxes hold %q; "+
+					"want the job that is over", got)
 			}
-			for launch, want := range map[string][]string{"another": {"t1 is over"}, run.LaunchID: {}} {
-				if err := rig.pending.KeepOutcome(t.Context(), run, KeptOutcome{Launch: launch}); err != nil {
-					t.Fatalf("KeepOutcome: %v", err)
-				}
-				if got := hosted(t, w); !slices.Equal(got, want) {
-					t.Fatalf("with the result of job %q kept, the node's boxes hold %q; want %q", launch, got, want)
-				}
+			keep(run)
+			if got := hosted(t, w); len(got) != 0 {
+				t.Fatalf("its result kept, the node's boxes hold %q; want nothing", got)
 			}
 		})
 	}

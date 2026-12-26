@@ -56,6 +56,51 @@ func TestARetriedInvalidationIsNotAnnouncedAgain(t *testing.T) {
 	}
 }
 
+// AN END ASKED FOR AGAIN STATES WHERE THINGS STAND, which a node whose own rows
+// won't take the record holds what was ended to: asked again at once it is what the
+// first moved to, and after a second end what that one did.
+//
+// Mutation: state what the decide read, and each repeat states zero, which ends
+// nothing there.
+func TestAnEndAskedForAgainStatesWhereThingsStand(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	for _, tc := range []struct {
+		name string
+		end  func(op string) (iamdomain.Ended, error)
+	}{
+		{"one person's sessions", func(op string) (iamdomain.Ended, error) {
+			return rig.writer.EndSessions(t.Context(), rig.writer.Author(), person, "a case", op)
+		}},
+		{"a suspension", func(op string) (iamdomain.Ended, error) {
+			return rig.writer.Suspend(t.Context(), person, op, "a case")
+		}},
+		{"everybody's sessions", func(op string) (iamdomain.Ended, error) {
+			return rig.writer.EndEveryone(t.Context(), op, "a case")
+		}},
+	} {
+		asked := func(op string, again bool) uint64 {
+			t.Helper()
+			var ended iamdomain.Ended
+			err := rig.during(func() (err error) { ended, err = tc.end(op); return err })
+			if err != nil || ended.Result.Collapsed != again || ended.Result.Outcome != statelog.OutcomeApplied {
+				t.Fatalf("%s = %+v, %v, want it applied, collapsed = %v", tc.name, ended, err, again)
+			}
+			return ended.Epoch + ended.Generation // One of the two is always zero.
+		}
+		op := operationKey()
+		first := asked(op, false)
+		if got := asked(op, true); got != first || first == 0 {
+			t.Errorf("%s asked for again states %d, want the %d it moved to", tc.name, got, first)
+		}
+		second := asked(operationKey(), false)
+		if got := asked(op, true); got != second || second <= first {
+			t.Errorf("%s asked for again after another states %d, want %d", tc.name, got, second)
+		}
+	}
+}
+
 // A RETRIED SESSION START HANDS OUT NO COUNTERS.
 //
 // A bearer carries the revocation epoch and session generation its session

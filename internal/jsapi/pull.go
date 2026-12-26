@@ -486,11 +486,11 @@ func (s QuietSays) Valid() bool {
 // waited on, on the same inbox.
 //
 // arrival is how long the answer may take behind what the consumer delivered
-// ahead of it, beyond the read term and ceiling ([jsprovision.Timing.Arriving]):
+// ahead of it, beyond the lookup ceiling ([jsprovision.Timing.Trailing]):
 // it crosses the same link and a message arrives whole only once its last byte
 // is in, so a smaller allowance failed a read whose message was on its way.
 func (p *Pulls) Quiet(ctx context.Context, arrival time.Duration) (QuietSays, *jetstream.ConsumerInfo, error) {
-	info, err := jsprovision.ReadWith(ctx, p.timing.Arriving(arrival),
+	info, err := jsprovision.ReadWith(ctx, p.timing.Trailing(arrival),
 		func(ctx context.Context) (*jetstream.ConsumerInfo, error) { return p.cons.Info(ctx) }, nil)
 	switch {
 	case err != nil:

@@ -175,8 +175,8 @@ func TestANodeBackFromAStopKeepsTheBoxAStoresSilenceLeft(t *testing.T) {
 		rig, logbook, provider, records, _, m := keepingNode(t, 32<<30)
 		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 		run := decideSettled(t, rig, "t2", CaptureLanded)
-		if err := rig.pending.KeepOutcome(t.Context(), run, KeptOutcome{Launch: run.LaunchID}); err != nil {
-			t.Fatalf("KeepOutcome: %v", err)
+		if ok, err := rig.pending.KeepOutcome(t.Context(), run, KeptOutcome{Launch: run.LaunchID}); err != nil || !ok {
+			t.Fatalf("KeepOutcome = %v, %v", ok, err)
 		}
 		first := rig.coordinator
 		first.pending = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}

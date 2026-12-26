@@ -184,6 +184,12 @@ type WaiterOptions struct {
 	// engine. Nil offers nothing.
 	Save SaveFunc
 
+	// Keep is given every job seen over whose completion has brought nobody for an
+	// interval ([Waiter.keeps]), again each time it is announced, and saves what the
+	// job came to: the coordinator's [Coordinator.KeepUnclaimed] in the engine. It
+	// returns at once, since the poll waits for it. Nil saves nothing.
+	Keep func(run PendingRun)
+
 	// HoldCheck is how often the agent of a held run of the seat is asked about
 	// it, read at each judgement: a hold none of whose box's reports landed for
 	// as long is over (heldsilent.go). Nil is a waiter none of whose runs is
@@ -297,6 +303,7 @@ type Waiter struct {
 	// hold is [WaiterOptions.Hold].
 	hold  func(box string) (release func(), ok bool)
 	save  SaveFunc
+	keep  func(run PendingRun)
 	boxes BoxPasser
 	// holdCheck is [WaiterOptions.HoldCheck].
 	holdCheck func(handle string) time.Duration
@@ -420,6 +427,7 @@ func NewWaiter(opts WaiterOptions) (*Waiter, error) {
 		record:    opts.Record,
 		hold:      opts.Hold,
 		save:      opts.Save,
+		keep:      opts.Keep,
 		readings:  opts.Readings,
 		holdCheck: opts.HoldCheck,
 		boxes:     opts.Boxes,
@@ -904,10 +912,14 @@ func (w *Waiter) pollBounded(ctx, taskCtx context.Context, manager *Manager, run
 // keepReading has the node's reading of run advanced where its collection
 // is still to come, so it goes on from there, and forgotten where none here
 // will take it: its box is out of reach or gone, or its job was read back.
+// Left as it is where the job's result is this node's to keep, whose read
+// takes the reading: one begun after that reads the whole stream beside it.
 func (w *Waiter) keepReading(run PendingRun, state pollState) {
 	switch state {
 	case pollUnsaid, pollRunning, pollDone, pollAnswered:
-		w.readings.Advance(run)
+		if !w.keeps(run) {
+			w.readings.Advance(run)
+		}
 	case pollGone, pollLostJob, pollLostBox, pollLostBoxMemory, pollCollected:
 		w.readings.Forget(run.TurnID, run.LaunchID)
 	}
@@ -947,6 +959,9 @@ func (w *Waiter) announceAs(ctx context.Context, run PendingRun, read time.Time,
 		// announcement said so already.
 		log.DebugContext(ctx, "sandbox_waiter_reannounced", "turn_id", run.TurnID,
 			"launch_id", run.LaunchID, "sandbox_id", run.SandboxID)
+		if w.keeps(run) {
+			w.keep(run)
+		}
 		return true
 	}
 	log.InfoContext(ctx, "sandbox_waiter_fired", "turn_id", run.TurnID,
@@ -1300,16 +1315,16 @@ func (w *Waiter) offerer(ctx context.Context) context.Context {
 
 // reach is a running run's box, for the poll: attached WITHOUT resuming it
 // ([Provider.Attach]), and resumed only where a paused box holds the running
-// run's job and no collection has read it back (collected reports one has).
+// run's job and no read has taken it back (collected reports one has).
 // THE POLL'S RECORD IS A MOMENT OLD: a poll listed before a collection claimed
 // the run must not RESUME the box after its pause (Connect wakes it, and only
 // running records are polled, so its job would run on with nothing watching).
-// A paused box under a record still running the same job turns on
-// [LaunchRecord.Collected]. READ BACK: the poll announces the job again and
-// leaves the box asleep for the next collection ([Manager.Reconnect]); woken, a
-// box held for a model's limit ([Coordinator.keepRefused]) would be kept alive
-// every poll for an hour. NOT READ BACK: woken, kept alive, polled. Anything
-// else answers no box and no error.
+// A paused box under a record still running the same job is READ BACK where a
+// claim collected it or a read put it to sleep ([Coordinator.KeepUnclaimed]): the
+// poll announces the job again and leaves the box asleep for the next collection
+// ([Manager.Reconnect]); woken, a box held for a model's limit would be kept alive
+// every poll for an hour. NOT READ BACK: woken, kept alive, polled. Anything else
+// answers no box and no error.
 func (w *Waiter) reach(ctx context.Context, provider Provider, run PendingRun) (box Sandbox, collected bool, err error) {
 	box, err = provider.Attach(ctx, run.SandboxID)
 	if !errors.Is(err, ErrBoxPaused) {
@@ -1329,7 +1344,7 @@ func (w *Waiter) reach(ctx context.Context, provider Provider, run PendingRun) (
 			"sandbox_id", run.SandboxID, "detail", "the box is paused and its run is no "+
 				"longer running it, so the poll leaves it as it is")
 		return nil, false, nil
-	case current.Launch.Collected:
+	case current.Launch.Collected || current.Paused():
 		return nil, true, nil
 	}
 	box, err = provider.Connect(ctx, run.SandboxID)

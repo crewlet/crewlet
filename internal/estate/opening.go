@@ -55,7 +55,7 @@ var opIdentitySignIn = define("identity.sign_in", opRead, identityDomain, false,
 			return iamdomain.SignIn{}, err
 		}
 		return found.Narrowed(), nil
-	}).oneAnswer().checksACaller()
+	}).oneAnswer().checksACaller().decidesWhoMayAct()
 
 type openSessionArgs struct {
 	By    iamdomain.Author

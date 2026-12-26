@@ -433,7 +433,10 @@ machine's clock](../guides/deployment.md#every-machines-clock)). Every request
 carries the asking node's own writes as a floor, so the answering node has
 applied them or says it is behind, as it does when its applier stops while the
 request waits; see [Read
-Consistency](../guides/consistency.md#reading-your-own-write-back). It says so
+Consistency](../guides/consistency.md#reading-your-own-write-back). A question
+about who may act carries the rows the last such answer came from too, and is
+answered by none older ([Identity &
+access](identity-and-access.md#a-stalled-identity-log-does-not-stop-your-agents)). It says so
 **while the asker is still listening**: every wait a data node makes before
 answering (for that floor, for the barrier a `linearizable` read appends and
 the position it established, for a write's own record) ends a second before the

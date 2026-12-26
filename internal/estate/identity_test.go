@@ -38,6 +38,9 @@ type directory struct {
 	// nothing of it.
 	through iamdomain.Through
 
+	// account is a service account's row, beside jane's, where a case holds one.
+	account iamdomain.Sighting
+
 	// signIns, where set, counts the look-ups of a sign-in, and signInAt is what
 	// each says its rows are current through.
 	signIns  *atomic.Int64
@@ -55,7 +58,10 @@ func (d directory) PersonByLoginVouched(_ context.Context, login string) (iamdom
 	if d.err != nil {
 		return iamdomain.Sighting{}, iamdomain.Vouch{}, d.err
 	}
-	if login != "jane.doe" {
+	switch {
+	case d.account.Login != "" && login == d.account.Login:
+		return d.account, d.vouch, nil
+	case login != "jane.doe":
 		return iamdomain.Sighting{}, d.vouch, nil
 	}
 	return iamdomain.Sighting{
@@ -114,13 +120,13 @@ func (d directory) Requester(ctx context.Context, seat string) (iamdomain.Reques
 		if h.Seat != seat {
 			continue
 		}
-		out := iamdomain.Requester{SeatHolder: h}
+		out := iamdomain.Requester{SeatHolder: h, Vouch: d.vouch}
 		if !h.Removed {
 			out.Grants = []iam.Grant{iam.GrantAdmin}
 		}
 		return out, true, nil
 	}
-	return iamdomain.Requester{}, false, nil
+	return iamdomain.Requester{Vouch: d.vouch}, false, nil
 }
 
 // MachineToken is the row held under id: [machineID]'s token, or the absent
@@ -198,7 +204,7 @@ func TestANamedSessionsStandingCrossesWhole(t *testing.T) {
 // such question passes over a data node whose rows are not known to hold what
 // the asker's did, on another log included, and is answered by the next that
 // does. With none left it is unserved, never answered. Mutation: drop the check
-// from any one of the four operations and that one is answered by the old rows.
+// from any one of the operations and that one is answered by the old rows.
 func TestACallersFactsNeverComeFromRowsOlderThanTheAskers(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
@@ -226,6 +232,14 @@ func TestACallersFactsNeverComeFromRowsOlderThanTheAskers(t *testing.T) {
 				_, _, err := c.BindingByLogin(t.Context(), "jane.doe")
 				return err
 			},
+			"service account": func(c Callers) error {
+				_, _, err := c.ServiceAccount(t.Context(), "ci:release")
+				return err
+			},
+			"a seat's holder": func(c Callers) error {
+				_, _, err := c.Requester(t.Context(), "jane")
+				return err
+			},
 		}
 		for _, step := range []struct {
 			name   string
@@ -238,14 +252,17 @@ func TestACallersFactsNeverComeFromRowsOlderThanTheAskers(t *testing.T) {
 		} {
 			f.nodes["data-a"].set(func(n *fakeNode) { n.directory = old })
 			f.nodes["data-b"].set(func(n *fakeNode) { n.directory = step.b })
+			// AN ASKER OF ITS OWN, answered nothing yet: one is never answered from
+			// rows older than its last answer's, and a step's are.
+			asker := f.router(t, "agent-2", nil)
 			for name, ask := range asks {
-				err := ask(f.client.Callers(at(log, 40)))
+				err := ask(asker.Callers(at(log, 40)))
 				var unserved *ErrUnserved
 				if step.served && err != nil || !step.served && !errors.As(err, &unserved) {
 					t.Errorf("%s, %s: %v, want served = %v", step.name, name, err, step.served)
 				}
 				// A NODE HOLDING NO ROWS OF ITS OWN asks for no position.
-				if err := ask(f.client.Callers(iamdomain.Through{})); err != nil {
+				if err := ask(asker.Callers(iamdomain.Through{})); err != nil {
 					t.Errorf("%s, %s asked with no rows of its own: %v", step.name, name, err)
 				}
 			}
@@ -393,7 +410,7 @@ func TestABindingCrossesWithoutItsCredentials(t *testing.T) {
 		vouch := iamdomain.Vouch{Lag: 3 * time.Second, Deferred: true}
 		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
 
-		binding, vouched, err := f.client.Identity().BindingByLogin(t.Context(), "jane.doe")
+		binding, vouched, err := f.client.Callers(iamdomain.Through{}).BindingByLogin(t.Context(), "jane.doe")
 		if err != nil {
 			t.Fatalf("binding: %v", err)
 		}
@@ -420,7 +437,7 @@ func TestABindingCrossesWithoutItsCredentials(t *testing.T) {
 
 		// A LOGIN NOBODY HOLDS is the zero binding and no error, as the
 		// directory answers it.
-		if nobody, _, err := f.client.Identity().BindingByLogin(t.Context(), "nobody"); err != nil ||
+		if nobody, _, err := f.client.Callers(iamdomain.Through{}).BindingByLogin(t.Context(), "nobody"); err != nil ||
 			nobody != (Binding{}) {
 			t.Fatalf("a login nobody holds = (%+v, %v), want the zero binding", nobody, err)
 		}
@@ -469,7 +486,7 @@ func TestARequesterCrossesAsOneSeatsAnswer(t *testing.T) {
 			{"sam", iamdomain.SeatHolder{Seat: "sam", Person: "p-2", Removed: true}, nil, true},
 			{"nobody", iamdomain.SeatHolder{}, nil, false},
 		} {
-			got, held, err := f.client.Identity().Requester(t.Context(), tc.seat)
+			got, held, err := f.client.Callers(iamdomain.Through{}).Requester(t.Context(), tc.seat)
 			if err != nil || held != tc.held || got.SeatHolder != tc.want || !slices.Equal(got.Grants, tc.grants) {
 				t.Errorf("seat %s's requester = (%+v, %v, %v), want (%+v with %v, %v)", tc.seat,
 					got, held, err, tc.want, tc.grants, tc.held)
@@ -479,7 +496,7 @@ func TestARequesterCrossesAsOneSeatsAnswer(t *testing.T) {
 		f.nodes["data-a"].set(func(n *fakeNode) {
 			n.directory = directory{err: store.ErrNoEstate}
 		})
-		if got, held, err := f.client.Identity().Requester(t.Context(), "jane"); !errors.Is(err,
+		if got, held, err := f.client.Callers(iamdomain.Through{}).Requester(t.Context(), "jane"); !errors.Is(err,
 			store.ErrNoEstate) || held || got.SeatHolder != (iamdomain.SeatHolder{}) || got.Grants != nil {
 			t.Fatalf("an unreadable directory's requester = (%+v, %v, %v), want its error",
 				got, held, err)
@@ -495,7 +512,7 @@ func TestARequesterCrossesAsOneSeatsAnswer(t *testing.T) {
 // to it is a decision this test makes somebody take.
 //
 // Mutation: carry the person's credentials on iamdomain.Requester — the
-// answer's fields are more than the five.
+// answer's fields are more than these.
 func TestTheRequesterReadCarriesGrantsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	var fields []string
@@ -513,9 +530,142 @@ func TestTheRequesterReadCarriesGrantsAndNothingElse(t *testing.T) {
 		}
 	}
 	walk(reflect.TypeFor[heldRequester]())
-	want := []string{"Seat", "Person", "Stage", "Removed", "Grants", "Held"}
+	want := []string{"Seat", "Person", "Stage", "Removed", "Grants", "Lag", "Deferred", "Held"}
 	if !slices.Equal(fields, want) {
 		t.Errorf("identity.requester's answer crosses %v, want %v and nothing else", fields, want)
+	}
+}
+
+// releaseBot is a service account's whole row: an administrator's grant and a
+// credential among what it holds.
+func releaseBot() iamdomain.Sighting {
+	return iamdomain.Sighting{ID: "p-9", Kind: iam.KindMachine, Stage: iam.StageActive, Login: "ci:release",
+		Credentials: []iamdomain.Credential{{ID: "c-9", Method: iamdomain.MethodToken, Verifier: verifier}},
+		Grants:      []iam.Grant{iam.GrantAdmin}, IssuerLink: "blind-of-the-issuers-account"}
+}
+
+// A SERVICE ACCOUNT CROSSES WITH THE APPS IT USES AND NOTHING THEY COME FROM:
+// which account, its stage, its seat and its apps, never that it holds admin,
+// nor a verifier or a sealed field. A person's login names no account, so nobody
+// learns a person's permissions by it, and one nobody holds is an answer.
+//
+// Mutations: carry the grants in place of the apps, and admin is on the wire;
+// answer for a person's row, and jane's apps are.
+func TestAServiceAccountCrossesWithItsAppsAndNothingElse(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		vouch := iamdomain.Vouch{Lag: 3 * time.Second}
+		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = directory{vouch: vouch, account: releaseBot()} })
+		callers := f.client.Callers(iamdomain.Through{})
+
+		got, vouched, err := callers.ServiceAccount(t.Context(), "ci:release")
+		want := iamdomain.ServiceAccount{ID: "p-9", Stage: iam.StageActive, Login: "ci:release", Apps: iam.Apps}
+		slices.Sort(got.Apps)
+		want.Apps = slices.Sorted(slices.Values(want.Apps))
+		if err != nil || !reflect.DeepEqual(got, want) || vouched != vouch {
+			t.Errorf("the account = (%+v, %+v, %v), want (%+v, %+v)", got, vouched, err, want, vouch)
+		}
+		for _, login := range []string{"jane.doe", "nobody"} {
+			if got, _, err := callers.ServiceAccount(t.Context(), login); err != nil ||
+				!reflect.DeepEqual(got, iamdomain.ServiceAccount{}) {
+				t.Errorf("%s = (%+v, %v), want no service account", login, got, err)
+			}
+		}
+
+		// THE WIRE ITSELF, not the decoded answer.
+		srv := server{self: "data-a", incarnation: bootOf("data-a"), local: f.nodes["data-a"], env: fleetEnvelopes,
+			now: time.Now, seen: fleetEnvelopes.guard()}
+		req, sealed := signed(t, fleetEnvelopes, request{Op: opServiceAccount.spec.name,
+			To: bootOf("data-a"), Args: json.RawMessage(`{"Login":"ci:release"}`)})
+		rep, why, err := fleetEnvelopes.openReply(srv.answer(t.Context(), laneShared, sealed), req.ID)
+		if err != nil || why != "" || rep.Err != nil || rep.Unserved != "" {
+			t.Fatalf("the account was answered (%+v, %q, %v)", rep, why, err)
+		}
+		if !strings.Contains(string(rep.Result), string(iam.GrantWorklet)) {
+			t.Errorf("the answer carries no app, so what it must not carry proves nothing: %s", rep.Result)
+		}
+		for _, leaked := range []string{verifier, string(iam.GrantAdmin), "Credentials", "Grants", "blind-of"} {
+			if strings.Contains(string(rep.Result), leaked) {
+				t.Errorf("the answer carries %q: %s", leaked, rep.Result)
+			}
+		}
+	})
+}
+
+// A NODE THAT CAN'T VOUCH FOR ITS ROWS SAYS NOTHING ABOUT A SERVICE ACCOUNT, held
+// there or not, and the next one answers. With none left it is unserved: never an
+// account using no app, nor one using apps taken from it since.
+//
+// Mutations: drop either half of the check, and the first node's word is taken.
+func TestAServiceAccountIsAskedOfANodeThatCanVouch(t *testing.T) {
+	t.Parallel()
+	for name, vouch := range map[string]iamdomain.Vouch{
+		"too far behind":      {Lag: statelog.StallGrace + time.Second},
+		"a record unreadable": {Deferred: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				_, first := f.first(t, f.client)
+				second := f.other(first)
+				first.set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
+				sound := releaseBot()
+				sound.Grants = []iam.Grant{iam.GrantDoclet}
+				second.set(func(n *fakeNode) { n.directory = directory{account: sound} })
+				callers := f.client.Callers(iamdomain.Through{})
+				got, _, err := callers.ServiceAccount(t.Context(), "ci:release")
+				if err != nil || !slices.Equal(got.Apps, sound.Grants) {
+					t.Errorf("the account = (%+v, %v), want the second node's", got, err)
+				}
+				second.set(func(n *fakeNode) { n.directory = directory{vouch: vouch, account: sound} })
+				got, _, err = callers.ServiceAccount(t.Context(), "ci:release")
+				var unserved *ErrUnserved
+				if !errors.As(err, &unserved) || got.ID != "" {
+					t.Errorf("with no node to vouch = (%+v, %v), want it unserved", got, err)
+				}
+			})
+		})
+	}
+}
+
+// NOR ABOUT WHO HOLDS A SEAT, the person a turn is worked for: a node that can't
+// vouch leaves it to the next, whether its rows name the holder or nobody, and
+// with none left it is unserved, never a seat the chart alone speaks for.
+//
+// Mutation: drop the check in identity.requester, and the first node's word is
+// taken for both.
+func TestASeatsHolderIsAskedOfANodeThatCanVouch(t *testing.T) {
+	t.Parallel()
+	for name, vouch := range map[string]iamdomain.Vouch{
+		"too far behind":      {Lag: statelog.StallGrace + time.Second},
+		"a record unreadable": {Deferred: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				_, first := f.first(t, f.client)
+				second := f.other(first)
+				first.set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
+				sound := iamdomain.Vouch{Lag: time.Second}
+				second.set(func(n *fakeNode) { n.directory = directory{vouch: sound} })
+				callers := f.client.Callers(iamdomain.Through{})
+				for seat, want := range map[string]bool{"jane": true, "nobody": false} {
+					got, held, err := callers.Requester(t.Context(), seat)
+					if err != nil || held != want || got.Vouch != sound {
+						t.Errorf("seat %s = (%+v, %v, %v), want the second node's word, held = %v", seat, got,
+							held, err, want)
+					}
+				}
+				second.set(func(n *fakeNode) { n.directory = directory{vouch: vouch} })
+				var unserved *ErrUnserved
+				if got, held, err := callers.Requester(t.Context(), "nobody"); !errors.As(err, &unserved) || held {
+					t.Errorf("with no node to vouch = (%+v, %v, %v), want it unserved", got, held, err)
+				}
+			})
+		})
 	}
 }
 
@@ -560,7 +710,7 @@ func TestAnUnreadableDirectoryIsUnknownAndNeverEmpty(t *testing.T) {
 		}
 
 		f.nodes["data-a"].set(func(n *fakeNode) { n.directory = nil })
-		_, _, err = f.client.Identity().BindingByLogin(t.Context(), "jane.doe")
+		_, _, err = f.client.Callers(iamdomain.Through{}).BindingByLogin(t.Context(), "jane.doe")
 		var unserved *ErrUnserved
 		if !errors.As(err, &unserved) || !strings.Contains(unserved.Detail, "no native backend") {
 			t.Fatalf("a node with no directory = %v, want the estate unserved", err)
@@ -597,7 +747,7 @@ func TestADirectoryReadIsFlooredOnTheIdentityLog(t *testing.T) {
 		// (statelog.WithReplyMargin), so it says so while the asker is still
 		// listening.
 		node.set(func(n *fakeNode) { n.behindOn = identityStream })
-		_, _, err := f.client.Identity().BindingByLogin(t.Context(), "jane.doe")
+		_, _, err := f.client.Callers(iamdomain.Through{}).BindingByLogin(t.Context(), "jane.doe")
 		var unserved *ErrUnserved
 		if !errors.As(err, &unserved) || !strings.Contains(unserved.Detail, "has not applied") {
 			t.Fatalf("a directory read behind the identity floor = %v, want it unserved as behind", err)

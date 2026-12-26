@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -270,6 +272,121 @@ func TestReadersThatArriveDuringOneBarrierAreServedByTheNext(t *testing.T) {
 				"want every one served by the one barrier after the first", i, out[i], out[0], first)
 		}
 	}
+}
+
+// MANY QUESTIONS AGAINST ONE LOST END MAKE ONE APPEND: those that wait share it, and
+// one that asked before it started and comes for it later is answered from it. A
+// question that arrived since takes its own.
+//
+// Mutations: append for each; answer a later question from the append before it.
+func TestManyQuestionsAboutTheLogsEndShareOneAppend(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	gate := &gatedBarrier{inner: h.log, started: make(chan struct{}), release: make(chan struct{})}
+	idx, err := statelog.NewReadIndex(probeDomain{}, specOf(probeDomain{}), gate, members(1), testSigner(t, probeDomain{}), noCeiling(t), probeEncode, h.gen.Load, nil)
+	if err != nil {
+		t.Fatalf("NewReadIndex: %v", err)
+	}
+	lost := statelog.Position{Stream: probeStream, Generation: h.gen.Load(), Seq: 1 << 20}
+	asked := time.Now()
+
+	const questions = 15
+	waits := make(chan struct{}, 4*questions)
+	ends := make([]statelog.Position, questions)
+	var wg sync.WaitGroup
+	for i := range questions {
+		wg.Go(func() {
+			end, beyond, err := idx.Beyond(&waitReporter{Context: t.Context(), waits: waits}, lost, asked)
+			if err != nil || !beyond {
+				t.Errorf("question %d = %v, %v, want past the end", i, beyond, err)
+			}
+			ends[i] = end
+		})
+	}
+	<-gate.started
+	for range questions {
+		<-waits // every question is waiting on the one append
+	}
+	gate.release <- struct{}{}
+	wg.Wait()
+	late, beyond, err := idx.Beyond(t.Context(), lost, asked)
+	if err != nil || !beyond {
+		t.Fatalf("one that asked before the append and came after it = %v, %v, want past the end", beyond, err)
+	}
+	for i, end := range append(ends, late) {
+		if end != ends[0] || end.Seq == 0 {
+			t.Fatalf("question %d was answered %s and the first %s, want one end", i, end, ends[0])
+		}
+	}
+
+	next := make(chan statelog.Position, 1)
+	go func() {
+		end, _, err := idx.Beyond(t.Context(), lost, time.Now())
+		if err != nil {
+			t.Errorf("a later question: %v", err)
+		}
+		next <- end
+	}()
+	<-gate.started
+	gate.release <- struct{}{}
+	if end := <-next; end.Seq <= late.Seq {
+		t.Errorf("a later question was answered %s, want an end after %s", end, late)
+	}
+}
+
+// A POSITION THE LOG HOLDS IS NOT PAST ITS END, and a node that only lags appends
+// one barrier in [statelog.EndCheckInterval], however many ask. An append that
+// proves nothing is an error, never an answer.
+//
+// Mutations: call a position before the end past it; append for each question of a
+// lagging node; take a failed append for a lost end.
+func TestAPositionOnTheLogIsNotPastItsEnd(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	index := func(log statelog.Appender) *statelog.ReadIndex {
+		idx, err := statelog.NewReadIndex(probeDomain{}, specOf(probeDomain{}), log, members(1), testSigner(t, probeDomain{}), noCeiling(t), probeEncode, h.gen.Load, nil)
+		if err != nil {
+			t.Fatalf("NewReadIndex: %v", err)
+		}
+		return idx
+	}
+	counted := &countedAppends{inner: h.log}
+	idx := index(counted)
+	held, err := idx.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if end, beyond, err := idx.Beyond(t.Context(), held, time.Now()); err != nil || beyond || end != (statelog.Position{}) {
+			t.Fatalf("a position on the log = %s, %v, %v, want it not past the end", end, beyond, err)
+		}
+	}
+	if n := counted.n.Load(); n != 2 {
+		t.Errorf("%d barriers were appended, want the read's and one for the three questions", n)
+	}
+	lost := statelog.Position{Stream: probeStream, Generation: h.gen.Load(), Seq: 1 << 20}
+	if _, beyond, err := index(duplicating{h.log}).Beyond(t.Context(), lost, time.Now()); err == nil || beyond {
+		t.Errorf("an append that proves nothing = %v, %v, want its error", beyond, err)
+	}
+	later := statelog.Position{Stream: probeStream, Generation: h.gen.Load() + 1, Seq: 1 << 20}
+	if _, beyond, err := index(h.log).Beyond(t.Context(), later, time.Now()); err != nil || beyond {
+		t.Errorf("a position of another generation = %v, %v, want it not past this one's end", beyond, err)
+	}
+}
+
+// countedAppends counts what is appended through it.
+type countedAppends struct {
+	inner statelog.Appender
+	n     atomic.Int64
+}
+
+func (c *countedAppends) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
+	c.n.Add(1)
+	return c.inner.Append(ctx, subject, msgID, expect, body)
+}
+
+func (c *countedAppends) LastSeq(ctx context.Context, subject string) (uint64, bool, error) {
+	return c.inner.LastSeq(ctx, subject)
 }
 
 // waitReporter is a reader's context that reports each time the reader settles

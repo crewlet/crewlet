@@ -1061,7 +1061,7 @@ func (r *waiterRig) park(turnID string) {
 	if err := r.pending.MarkAwaiting(ctx, turnID, questionAt(r.now)); err != nil {
 		r.t.Fatalf("MarkAwaiting: %v", err)
 	}
-	if err := r.pending.MarkBoxPaused(ctx, turnID, r.now); err != nil {
+	if err := r.pending.MarkBoxPaused(ctx, turnID, r.get(turnID).LaunchID, r.now); err != nil {
 		r.t.Fatalf("MarkBoxPaused: %v", err)
 	}
 }
@@ -1193,8 +1193,8 @@ func TestAZeroPauseTtlIsNotADeadlineForTheReaper(t *testing.T) {
 func TestTheReaperTouchesOnlyRunsParkedOnAQuestion(t *testing.T) {
 	t.Parallel()
 	rig := newWaiterRig(t)
-	rig.launch("t1")
-	if err := rig.pending.MarkBoxPaused(t.Context(), "t1", rig.now); err != nil {
+	run := rig.launch("t1")
+	if err := rig.pending.MarkBoxPaused(t.Context(), "t1", run.LaunchID, rig.now); err != nil {
 		t.Fatalf("MarkBoxPaused: %v", err)
 	}
 	if err := rig.pending.SetStatus(t.Context(), "t1", StatusResumed, Fence{}); err != nil {

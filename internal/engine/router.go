@@ -473,7 +473,7 @@ func (l *localEstate) refresh(ctx context.Context, c *core, done chan struct{}) 
 func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	b := estate.Backend{
 		Usage: usage.Reader{Estate: e.usageEstate()}, Current: e.admits,
-		Reached: e.WaitReached,
+		Reached: e.WaitReached, Beyond: e.beyondEnd,
 		Admits: func(ctx context.Context) bool {
 			ok, refusal := c.log.Established(ctx, true)
 			if !ok && refusal != "" {
@@ -492,6 +492,7 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	publishes := e.mode.Publishes()
 	if publishes && c.iamWriter != nil {
 		b.Ends, b.Opens = c.iamWriter, c.iamWriter
+		b.Changes = peopleChanges{writer: c.iamWriter, rows: c.iamReader, fleet: e.FleetTime()}
 	}
 	// THE ARTIFACTS ESTATE, run on every data node from boot, so a node without
 	// `data` reaches it through any data node. Set only where both sides are
