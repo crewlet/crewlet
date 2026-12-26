@@ -1,0 +1,42 @@
+name: owed breaks
+# TEMPORARY, this branch only: each deliberate break of a change, its test expected red.
+on:
+  push:
+    branches: [tmp/own-breaks]
+permissions:
+  contents: read
+concurrency:
+  group: tmp/own-breaks
+  cancel-in-progress: true
+jobs:
+  breaks:
+    name: breaks ${{ strategy.job-index }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        what:
+          - 'own-'
+          - 'split-'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: rig, persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {path: tree, ref: 72e65e5778920cd9c9e88635053ede35568bac70, persist-credentials: false}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: {go-version-file: tree/go.mod, cache: false}
+      - name: break it
+        working-directory: tree
+        env:
+          WHAT: ${{ matrix.what }}
+          MUT_SECONDS: 1500
+          MUTSWITCH: ${{ github.workspace }}/rig/breaks/mutswitch.go
+        run: |
+          set -o pipefail
+          git apply ../rig/files/change.patch
+          export CREWLET_GO=$(command -v go)
+          # shellcheck disable=SC2086 # WHAT is a list
+          python3 ../rig/breaks/switch.py ../rig/breaks/runown.py $WHAT 2>&1 | grep -v downloading | tee ../out.txt
+          if grep -E 'GREEN|NOT CLEAN|NOT BUILT|NO TESTS|: BUILD|NOT RUN|NOT APPLIED' ../out.txt; then exit 1; fi
+          grep -q 'MUTANTS done, 0 not red' ../out.txt
