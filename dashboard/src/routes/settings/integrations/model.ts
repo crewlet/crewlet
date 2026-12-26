@@ -46,7 +46,17 @@ import {
   useSetup,
   type TileAction,
 } from "./catalogue.tsx";
-import { CATALOG, entryState, presentSurfaces, type Entry, type EntryState } from "./entries.ts";
+import {
+  CATALOG,
+  entryState,
+  moduleEntries,
+  presentSurfaces,
+  type Entry,
+  type EntryState,
+} from "./entries.ts";
+import { useInstalled } from "./store/modules.ts";
+import type { ModulesAnswer } from "~/contract/modules.ts";
+import type { RestResult } from "~/lib/useRest.ts";
 import { useRecheck } from "~/routes/settings/recheck.ts";
 import { workspaceRow, type Workspace } from "~/app/nav.ts";
 import { splitFields } from "../SetupForm.tsx";
@@ -532,6 +542,8 @@ export interface Model {
   refusal: ComponentProps<typeof QueryState>["refusal"];
   tools: Tool[];
   byKey: Map<string, Tool>;
+  /** The modules installed, connected or not. */
+  modules: RestResult<ModulesAnswer>;
   /** The `integrations` rows by surface key, for the facts each surface counts. */
   rows: Map<string, IntegrationRow>;
   /** The address vendors deliver to, and whether it is one only this machine reaches. */
@@ -967,11 +979,14 @@ export function useIntegrations(): Model {
   // AN UNCHANGED RE-READ IS THE SAME READING, so no tool is derived again for it.
   const data = useStableValue(read.data);
   const setup = useSetup();
+  const modules = useInstalled(viewer.admin);
+  const reloadModules = modules.reload;
   const { watching, watch } = useRecheck(
     useCallback(() => {
       refetch();
       setup.reload();
-    }, [refetch, setup]),
+      void reloadModules({ quiet: true });
+    }, [refetch, setup, reloadModules]),
   );
   const rows = useMemo(
     () => new Map((data?.integrations ?? []).map((r) => [r.key, r] as [string, IntegrationRow])),
@@ -983,7 +998,7 @@ export function useIntegrations(): Model {
 
   const tools = useMemo<Tool[]>(
     () =>
-      CATALOG.map((entry) =>
+      [...CATALOG, ...moduleEntries(rows, setup.byKey, modules.data?.modules)].map((entry) =>
         deriveTool(entry, {
           rows,
           rollups: data?.tools,
@@ -994,7 +1009,7 @@ export function useIntegrations(): Model {
           avatarOf,
         }),
       ),
-    [rows, data, setup.byKey, setup.guarded, trafficKnown, avatarOf, seatOf],
+    [rows, data, modules.data, setup.byKey, setup.guarded, trafficKnown, avatarOf, seatOf],
   );
   const byKey = useMemo(() => new Map(tools.map((t) => [t.entry.key, t])), [tools]);
 
@@ -1048,6 +1063,7 @@ export function useIntegrations(): Model {
     refusal,
     tools,
     byKey,
+    modules,
     rows,
     base: setup.base ? { value: setup.base.value, loopback: setup.base.loopback === true } : null,
     guarded: setup.guarded,

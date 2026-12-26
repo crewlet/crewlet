@@ -16,24 +16,6 @@ import { useOrgIndex } from "~/lib/seats.ts";
 import { managerOf } from "~/protocol/configAnswer.ts";
 import { snippetOf } from "./modules.ts";
 
-/**
- * A module's logo. ALWAYS THROUGH AN IMAGE, whose document runs no script and
- * loads nothing: the file is its author's, and put into the page it would be
- * the page's own.
- */
-export function ModuleLogo({ logo, size }: { logo: string; size: number }) {
-  if (!logo) return <PlugGlyph size={size} aria-hidden />;
-  return (
-    <img
-      className="int-module-logo"
-      src={`data:image/svg+xml,${encodeURIComponent(logo)}`}
-      width={size}
-      height={size}
-      alt=""
-    />
-  );
-}
-
 function Row({ glyph, title, children }: { glyph: ReactNode; title: string; children: ReactNode }) {
   return (
     <li className="int-asks-row">

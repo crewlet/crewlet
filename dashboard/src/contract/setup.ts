@@ -3,6 +3,7 @@
  * `internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends`.
  */
 
+import type { ModuleCategory } from "./modules.ts";
 import type { VendorTextPart } from "./vendortext.ts";
 
 /** What sort of value a requirement holds (`setup.Kinds`); a toggle is a JSON boolean. */
@@ -231,6 +232,29 @@ interface SetupSSHServers {
   hosts: SetupSSHServer[];
 }
 
+/** The module a connection is to, and what is left to do at its app once it is made. */
+export interface SetupModule {
+  /** Its name under `modules`; more connections than one may be to it. */
+  name: string;
+  version: string;
+  title: string;
+  category: ModuleCategory;
+  /** What a person does at the app once connected, the address its events arrive at among it. */
+  announce?: SetupStep[];
+  kept?: SetupKept[];
+}
+
+/** A value the engine keeps for a connection that nobody typed. */
+export interface SetupKept {
+  label: string;
+  /** The engine made it, for a person to paste at the app. */
+  made: boolean;
+  /** Absent for a secret, which `secret_name` names. */
+  value?: string;
+  secret_name: string;
+  present: boolean;
+}
+
 export interface SetupToolState {
   key: string;
   configured: boolean;
@@ -259,6 +283,8 @@ export interface SetupToolState {
   /** The Crewlet service the document declares in this surface's place, so its block cannot be written beside it. */
   held_by?: "doclet" | "worklet" | (string & {});
   needs_operator?: SetupRequirement | null;
+  /** The installed module this is a connection to; absent for what this build has itself. */
+  module?: SetupModule;
   /** Per-agent setup, for an app whose credentials live on the seat. */
   seats?: SetupSeatState[];
 }

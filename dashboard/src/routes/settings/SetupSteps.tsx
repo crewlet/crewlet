@@ -22,9 +22,10 @@ import { VendorWords } from "~/ui/VendorWords.tsx";
 import { href } from "~/app/router.tsx";
 import { entryOfSurface } from "./integrations/entries.ts";
 
-/** The steps, and the address a step's vendor link opens with the form's values filled in. */
+/** The steps, and what fills the places in their words and links with the answers given. */
 export interface StepsProps {
   steps: SetupStep[];
+  fill: (words: string) => string;
   resolveUrl: (url: string) => string;
 }
 
@@ -74,7 +75,7 @@ export function NeedsFirst({ steps }: { steps: SetupStep[] }) {
  * grants, the state of what it connects first, what shows it worked, and
  * what people hit there, folded.
  */
-function stepWords(step: SetupStep, resolveUrl: StepsProps["resolveUrl"]): ReactNode {
+function stepWords(step: SetupStep, { fill, resolveUrl }: Omit<StepsProps, "steps">): ReactNode {
   return (
     <div className="int-step">
       {step.title && (
@@ -89,7 +90,7 @@ function stepWords(step: SetupStep, resolveUrl: StepsProps["resolveUrl"]): React
         </span>
       )}
       <span>
-        <VendorWords text={step.text} resolveUrl={resolveUrl} />
+        <VendorWords text={step.text} fill={fill} resolveUrl={resolveUrl} />
       </span>
       {step.grants && step.grants.length > 0 && (
         <span className="int-step-grants">
@@ -106,7 +107,7 @@ function stepWords(step: SetupStep, resolveUrl: StepsProps["resolveUrl"]): React
           </span>
           <span>
             <VisuallyHidden>When it worked: </VisuallyHidden>
-            <VendorWords text={step.result} resolveUrl={resolveUrl} />
+            <VendorWords text={step.result} fill={fill} resolveUrl={resolveUrl} />
           </span>
         </span>
       )}
@@ -122,10 +123,10 @@ function stepWords(step: SetupStep, resolveUrl: StepsProps["resolveUrl"]): React
             {step.trouble.map((trouble, i) => (
               <li key={i}>
                 <span className="int-step-sign">
-                  <VendorWords text={trouble.sign} resolveUrl={resolveUrl} />
+                  <VendorWords text={trouble.sign} fill={fill} resolveUrl={resolveUrl} />
                 </span>
                 <span>
-                  <VendorWords text={trouble.fix} resolveUrl={resolveUrl} />
+                  <VendorWords text={trouble.fix} fill={fill} resolveUrl={resolveUrl} />
                 </span>
               </li>
             ))}
@@ -139,13 +140,14 @@ function stepWords(step: SetupStep, resolveUrl: StepsProps["resolveUrl"]): React
 /** The numbered steps: in the box the numbers hang in its icon column, in the sheet in their own gutter. */
 function StepsList({
   steps,
+  fill,
   resolveUrl,
   markers,
 }: StepsProps & { markers: "hanging" | "indented" }) {
   return (
     <List variant="numbered" density="compact" markers={markers}>
       {steps.map((step, i) => (
-        <List.Item key={i}>{stepWords(step, resolveUrl)}</List.Item>
+        <List.Item key={i}>{stepWords(step, { fill, resolveUrl })}</List.Item>
       ))}
     </List>
   );
@@ -156,7 +158,7 @@ function StepsList({
  * given. The numbers hang in the box's icon column, so the steps start where
  * its title does.
  */
-export function StepsBox({ steps, resolveUrl, onClose }: StepsProps & { onClose?: () => void }) {
+export function StepsBox({ steps, fill, resolveUrl, onClose }: StepsProps & { onClose?: () => void }) {
   return (
     <Callout
       variant="neutral"
@@ -177,7 +179,7 @@ export function StepsBox({ steps, resolveUrl, onClose }: StepsProps & { onClose?
         )
       }
     >
-      <StepsList steps={steps} resolveUrl={resolveUrl} markers="hanging" />
+      <StepsList steps={steps} fill={fill} resolveUrl={resolveUrl} markers="hanging" />
     </Callout>
   );
 }
@@ -189,6 +191,7 @@ export function StepsBox({ steps, resolveUrl, onClose }: StepsProps & { onClose?
  */
 export function SetupStepsAside({
   steps,
+  fill,
   resolveUrl,
   open,
   onOpenChange,
@@ -236,14 +239,14 @@ export function SetupStepsAside({
           putAway();
         }}
       >
-        <StepsBox steps={steps} resolveUrl={resolveUrl} onClose={putAway} />
+        <StepsBox steps={steps} fill={fill} resolveUrl={resolveUrl} onClose={putAway} />
       </div>
     </>
   );
 }
 
 /** The narrow pane's title-row button, opening the box in a side sheet only when pressed. */
-export function SetupStepsSheet({ steps, resolveUrl }: StepsProps) {
+export function SetupStepsSheet({ steps, fill, resolveUrl }: StepsProps) {
   const id = useId();
   const [open, setOpen] = useState(false);
   return (
@@ -269,7 +272,7 @@ export function SetupStepsSheet({ steps, resolveUrl }: StepsProps) {
       >
         {/* THE SHEET'S TITLE NAMES THEM, so the box's own would say it twice. */}
         <div id={id}>
-          <StepsList steps={steps} resolveUrl={resolveUrl} markers="indented" />
+          <StepsList steps={steps} fill={fill} resolveUrl={resolveUrl} markers="indented" />
         </div>
       </Modal>
     </>

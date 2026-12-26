@@ -27,12 +27,11 @@ import {
   HELD,
   SetupForm,
   fieldsFor,
-  fillTemplate,
   gateOpen,
   neededField,
   shownField,
-  vendorLink,
 } from "./SetupForm.tsx";
+import { fillTemplate, vendorLink } from "./places.ts";
 import type { SetupRequirement, SetupToolState, SetupVerdict } from "~/protocol/index.ts";
 import { eventually, settled } from "~/test/settle.ts";
 import { engineJson } from "~/test/engineAnswer.ts";

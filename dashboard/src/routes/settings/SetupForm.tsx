@@ -97,8 +97,8 @@ import {
 } from "~/lib/desktop/handoff.ts";
 import { Spotlit } from "~/components/Spotlit.tsx";
 import { SETUP_ASSISTANT_HELP, setupDraftFields } from "./setupDraft.ts";
-import { linkSegment } from "~/lib/segment.ts";
 import { VendorWords } from "~/ui/VendorWords.tsx";
+import { fillTemplate, placesIn, settledBy, vendorLink } from "./places.ts";
 import { LiveBlock, useMintFirst } from "./LiveBlock.tsx";
 import { NeedsFirst, SetupStepsAside, SetupStepsSheet } from "./SetupSteps.tsx";
 import { RedirectStep } from "./RedirectStep.tsx";
@@ -158,56 +158,6 @@ export function fieldsFor(reqs: SetupRequirement[]): SetupRequirement[] {
   // survives. An app that declares no connect fields is one whose every
   // field is part of connecting, and this is then the list unchanged.
   return [...reqs.filter((r) => r.connect), ...reqs.filter((r) => !r.connect)];
-}
-
-/**
- * A place in an app's words that an answer fills: `{region}` is what was
- * answered, and `{region.files}` what else the choice made there settles.
- */
-const PLACE = /\{([a-z][a-z0-9_]*)(?:\.([a-z][a-z0-9_]*))?\}/g;
-
-/** What fills a place, "" where nothing does yet. */
-type Resolve = (field: string, settled?: string) => string;
-
-/**
- * A vendor link with its places filled in, or empty when one of them has no
- * answer yet.
- *
- * EMPTY MEANS NO LINK. Atlassian's API keys live at a per-organization
- * address, so until somebody has typed the organization id there is no page
- * to open — and a link to the console's front door sends them somewhere they
- * then have to navigate out of, which is worse than no link at all.
- */
-export function vendorLink(url: string, resolve: Resolve): string {
-  let whole = true;
-  const filled = url.replace(PLACE, (_, field: string, settled?: string) => {
-    // A VALUE THAT CANNOT BE ONE SEGMENT (dots alone) links nowhere, as an empty one does.
-    const segment = linkSegment(resolve(field, settled).trim());
-    whole &&= segment !== null;
-    return segment ?? "";
-  });
-  return whole ? filled : "";
-}
-
-/**
- * A field's own sentence, with its places filled in from the form.
- *
- * A description that quotes a value is only true while that value is what
- * the form holds. Datadog's tag key is the case: its help gives the example
- * `"crewlet:<seat handle>"`, and somebody who changes the key to `owner` was
- * left reading an example for the key they had just replaced.
- *
- * AN UNANSWERED PLACE STAYS, unlike a link's ([vendorLink]): a sentence is
- * still worth reading. So `resolve` falls back to the field's DEFAULT, which
- * is what the engine uses for a blank optional field. Only a place naming a
- * field with neither is left as it is written, which is an authoring mistake
- * and should look like one.
- */
-export function fillTemplate(text: string, resolve: Resolve): string {
-  return text.replace(
-    PLACE,
-    (whole, field: string, settled?: string) => resolve(field, settled).trim() || whole,
-  );
 }
 
 /**
@@ -1430,7 +1380,7 @@ export function SetupForm({
           beside ? (
             <SetupStepsAside
               steps={steps}
-              resolveUrl={stepUrl}
+              fill={stepFill} resolveUrl={stepUrl}
               open={chosen ?? unfinished}
               onOpenChange={chooseSteps}
             />
@@ -1447,7 +1397,7 @@ export function SetupForm({
                   ? `Connect ${title}`
                   : `${title} settings`}
             </h3>
-            {steps.length > 0 && narrow && <SetupStepsSheet steps={steps} resolveUrl={stepUrl} />}
+            {steps.length > 0 && narrow && <SetupStepsSheet steps={steps} fill={stepFill} resolveUrl={stepUrl} />}
           </div>
           {/* ONE FORM OVER THE WHOLE TOOL.
           Atlassian is Jira and Confluence, and it rendered as two blocks
@@ -1745,37 +1695,50 @@ export function SetupForm({
     return "";
   }
 
+  /** What a place in a section's words is filled with: what the box holds, else the field's default. */
+  function placed(section: SetupSection, field: string, settled?: string): string {
+    const held = values[refKey(section, field)] || defaultOf(section, field);
+    return settled === undefined ? held : settledBy(siblingOf(section, field), held, settled);
+  }
+
   /**
-   * A vendor link's address in a section, once each `{field}` has a value,
-   * typed or what a `${VAR}` reads as (never the reference's name); "" until then.
+   * What a place in an address is filled with. WHAT IS TYPED WINS, so the link
+   * follows the box. But a reference is not an address: `${ATLASSIAN_ORG_ID}`
+   * names the organization rather than being it, so the path takes what the
+   * engine reads for it.
    */
+  function addressed(section: SetupSection, field: string, settled?: string): string {
+    if (settled !== undefined) return placed(section, field, settled);
+    const typed = (values[refKey(section, field)] ?? "").trim();
+    return isWholeReference(typed) ? (siblingOf(section, field)?.resolved_value ?? "") : typed;
+  }
+
+  /** A vendor link's address in a section, once each place has a value; "" until then. */
   function urlIn(section: SetupSection, url: string): string {
-    return vendorLink(url, (field, settled) => {
-      if (settled !== undefined) return settledBy(section, field, settled);
-      // WHAT IS TYPED WINS, so the link follows the box. But a reference is
-      // not an address: `${ATLASSIAN_ORG_ID}` names the organization rather
-      // than being it, so the path takes what the engine reads for it.
-      const typed = (values[refKey(section, field)] ?? "").trim();
-      return isWholeReference(typed) ? (siblingOf(section, field)?.resolved_value ?? "") : typed;
-    });
+    return vendorLink(url, (field, settled) => addressed(section, field, settled));
   }
 
-  /** What else the choice made at `field` settles, by the name the app gives it. */
-  function settledBy(section: SetupSection, field: string, name: string): string {
-    const chosen = values[refKey(section, field)] || defaultOf(section, field);
-    const choice = siblingOf(section, field)?.choices?.find((c) => c.value === chosen);
-    return choice?.with?.[name] ?? "";
+  /** The section whose answers a Setup step's words are about: whichever asks the field they name. */
+  function stepSection(text: string): SetupSection | undefined {
+    const [field] = placesIn(text);
+    if (field === undefined) return sections[0];
+    return sections.find((section) =>
+      (ownBy.get(sectionKey(section)) ?? []).some((x) => x.field === field),
+    );
   }
 
-  /** A Setup step's link, its `{field}`s read from whichever section of the form asks them. */
   function stepUrl(url: string): string {
-    const field = [...url.matchAll(PLACE)][0]?.[1];
-    const owner = field
-      ? sections.find((section) =>
-          (ownBy.get(sectionKey(section)) ?? []).some((x) => x.field === field),
-        )
-      : sections[0];
+    const owner = stepSection(url);
     return owner ? urlIn(owner, url) : "";
+  }
+
+  function stepFill(text: string): string {
+    const owner = stepSection(text);
+    if (!owner) return text;
+    return fillTemplate(
+      text,
+      (field, settled) => addressed(owner, field, settled) || defaultOf(owner, field),
+    );
   }
 
   /** A section's fields in order. */
@@ -1793,15 +1756,8 @@ export function SetupForm({
 
   function renderField(section: SetupSection, r: SetupRequirement) {
     const key = valueKey(section, r);
-    // WHAT THIS FORM CURRENTLY HOLDS, falling back to the field's own
-    // default, which is what the engine reads when it is left blank. See
-    // [fillTemplate].
     const fill = (text: string) =>
-      fillTemplate(text, (field, settled) =>
-        settled !== undefined
-          ? settledBy(section, field, settled)
-          : values[refKey(section, field)] || defaultOf(section, field),
-      );
+      fillTemplate(text, (field, settled) => placed(section, field, settled));
     const shown = publicView(r);
     const help = <FieldHelp r={r} fill={fill} resolveUrl={(url) => urlIn(section, url)} />;
     return (

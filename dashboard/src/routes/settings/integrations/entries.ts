@@ -17,6 +17,8 @@
 
 import type { Vendor } from "@crewlethq/icons";
 import type { Tone } from "@crewlethq/ui";
+import type { ModuleCategory, ModuleRow } from "~/contract/modules.ts";
+import type { SetupToolState } from "~/contract/setup.ts";
 import {
   INTEGRATION_TOOLS,
   type IntegrationRow,
@@ -52,15 +54,19 @@ export interface Entry {
    * own Slack app") said one fact twice on every page.
    */
   description: string;
-  vendor: Vendor;
+  /** The app's mark, for an app this build has itself; a module brings its own logo. */
+  vendor?: Vendor;
+  /** The installed module this is a connection to. */
+  module?: { name: string; category: ModuleCategory; logo: string };
   /** The API rows that together are this tool. Most tools have one. */
   surfaces: Surface[];
   /**
    * This tool's page on docs.crewlet.com, `docs/integrations/<doc>.md` in the
    * engine's tree, for the one tile that has nothing a person can do from
-   * here: Learn more.
+   * here: Learn more. A module has none: what it says of itself is on its own
+   * page in the store.
    */
-  doc: string;
+  doc?: string;
 }
 
 /**
@@ -325,6 +331,42 @@ export interface EntryState {
 }
 
 export type Present = { surface: Surface; row: IntegrationRow };
+
+/**
+ * An entry for each connection to an installed module, and for each module
+ * nobody has connected: what the catalogue says of an app, in the module's own
+ * words. A CONNECTION UNDER A NAME OF ITS OWN SAYS IT, so two accounts of one
+ * app are told apart wherever one is named.
+ */
+export function moduleEntries(
+  rows: ReadonlyMap<string, IntegrationRow>,
+  setup: ReadonlyMap<string, SetupToolState> = new Map(),
+  installed: readonly ModuleRow[] = [],
+): Entry[] {
+  const keys = new Set([
+    ...[...rows.values()].filter((r) => r.module).map((r) => r.key),
+    ...[...setup.values()].filter((t) => t.module).map((t) => t.key),
+  ]);
+  return [...keys].sort().map((key) => {
+    const row = rows.get(key);
+    const state = setup.get(key)?.module;
+    const of = state?.name ?? row?.module ?? key;
+    const module = installed.find((m) => m.name === of);
+    const title = state?.title ?? row?.title ?? module?.title ?? of;
+    const name = key === of ? title : `${title} (${key})`;
+    return {
+      key,
+      name,
+      description: module?.summary ?? "",
+      module: {
+        name: of,
+        category: state?.category ?? module?.category ?? "other",
+        logo: module?.logo ?? "",
+      },
+      surfaces: [{ key, name }],
+    };
+  });
+}
 
 export function presentSurfaces(entry: Entry, rows: Map<string, IntegrationRow>): Present[] {
   return entry.surfaces

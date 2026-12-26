@@ -49,6 +49,7 @@ import {
   integrationFacts,
   seatStepFor,
 } from "./catalogue.tsx";
+import { AtTheApp } from "./AtTheApp.tsx";
 import {
   agentsWaiting,
   connectionUnfinished,
@@ -196,7 +197,11 @@ export function AppPane({
 }) {
   const route = useRoute();
   const nav = useNavigator();
-  const askedTab = tabOf(route.query.get("tab"));
+  // A MODULE'S CONNECTION IS THE COMPANY'S: it has no access of an agent's own
+  // to choose, so its page has no Agents tab and opens on its settings.
+  const module = tool.entry.module;
+  const asked = tabOf(route.query.get("tab"));
+  const askedTab = module && asked === "agents" ? null : asked;
   const askedForm = formOf(route.query.get("edit"));
   // ONE AGENT ON AGENTS (`seat=`) and the sheet of its row asked for (`do=`).
   const askedSeat = route.query.get("seat");
@@ -245,7 +250,7 @@ export function AppPane({
       : defaultForm
         ? "settings"
         : null;
-  const tab: IntegrationTab = open ? "settings" : (askedTab ?? "agents");
+  const tab: IntegrationTab = open ? "settings" : (askedTab ?? (module ? "settings" : "agents"));
   // THE DEFAULT IS WRITTEN INTO THE ADDRESS, so the form stays while the
   // reading moves under it, and a reload lands on it.
   useEffect(() => {
@@ -283,7 +288,7 @@ export function AppPane({
   const [stepsOpen, setStepsOpen] = useState<boolean | null>(null);
   const [checking, setChecking] = useState(false);
   const [refused, setRefused] = useState("");
-  const access = useAccess(tool.configured ? tool.entry.key : null);
+  const access = useAccess(tool.configured && !module ? tool.entry.key : null);
   // STABLE PROPS FOR THE ACCESS TABLE, which is `memo`: a closure made per
   // render drew every row again on each re-read of an unchanged reading.
   const accessReload = access.reload;
@@ -447,6 +452,13 @@ export function AppPane({
       !(data?.notice && i.kind === "credential_shared") &&
       !(googleRow && sharedGoogleIssue(i, googleRow)),
   );
+  const wrong = issues.length > 0 && (
+    <div className="int-issues">
+      {issues.map((issue) => (
+        <IssueRow key={issue.key} tool={tool} issue={issue} onFix={setOpen} />
+      ))}
+    </div>
+  );
   const waitsOnGoogle = googleRow?.state === "waits";
   // ONLY WHERE A PASS RUNS: a tool whose accounts are made by hand has no
   // loop to ask, so the control would only ever be refused.
@@ -462,20 +474,30 @@ export function AppPane({
           value={tab}
           onValueChange={setTab}
           items={[
+            ...(module
+              ? []
+              : [
+                  {
+                    value: "agents",
+                    label: "Agents",
+                    // THE AGENTS THAT ARE ON, said once the access answer has.
+                    ...(counts ? { count: counts.on } : {}),
+                    ...(tool.issues.length > 0 ||
+                    (counts?.waiting ?? 0) > 0 ||
+                    waiting.length > 0 ||
+                    data?.notice
+                      ? { marker: { tone: "warning" as const, label: "Needs attention" } }
+                      : {}),
+                  },
+                ]),
+            { value: "activity", label: "Activity" },
             {
-              value: "agents",
-              label: "Agents",
-              // THE AGENTS THAT ARE ON, said once the access answer has.
-              ...(counts ? { count: counts.on } : {}),
-              ...(tool.issues.length > 0 ||
-              (counts?.waiting ?? 0) > 0 ||
-              waiting.length > 0 ||
-              data?.notice
+              value: "settings",
+              label: "Settings",
+              ...(module && tool.issues.length > 0
                 ? { marker: { tone: "warning" as const, label: "Needs attention" } }
                 : {}),
             },
-            { value: "activity", label: "Activity" },
-            { value: "settings", label: "Settings" },
           ]}
           actions={
             model.guarded || !provisioned ? undefined : (
@@ -541,13 +563,7 @@ export function AppPane({
                 />
               )}
               {googleRow && place && <GoogleStepCallout row={googleRow} place={place} />}
-              {issues.length > 0 && (
-                <div className="int-issues">
-                  {issues.map((issue) => (
-                    <IssueRow key={issue.key} tool={tool} issue={issue} onFix={setOpen} />
-                  ))}
-                </div>
-              )}
+              {wrong}
               {!unfinished && !waitsOnGoogle && (
                 <QueryState
                   error={access.code}
@@ -596,6 +612,8 @@ export function AppPane({
             <div className="int-tab">
               {form || (
                 <>
+                  {module && wrong}
+                  <AtTheApp tool={tool} />
                   {/* A GOOGLE PRODUCT KEEPS ITS OWN SECTIONS; its shared settings are Google's. */}
                   {!googleRow && (
                     <>
@@ -624,6 +642,7 @@ export function AppPane({
                     />
                   )}
                   {googleRow && <GoogleRelated row={googleRow} />}
+                  {module && <Notes notes={tool.notes} />}
                   <DocsLink tool={tool} />
                 </>
               )}

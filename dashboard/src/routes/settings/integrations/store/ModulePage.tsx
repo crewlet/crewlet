@@ -3,14 +3,16 @@
  * who made it, and the way to install, update or remove it.
  */
 
-import { Button, DescriptionList, InlineCode } from "@crewlethq/ui";
+import { Button, ButtonLink, DescriptionList, InlineCode } from "@crewlethq/ui";
 import type { ModuleRow, StoreModule } from "~/contract/modules.ts";
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
+import { href } from "~/app/router.tsx";
 import { renderMarkdown } from "~/lib/markdown.ts";
 import { fmtCivilDay } from "~/lib/format.ts";
 import type { ActivatedRevision } from "~/lib/nodeStanding.ts";
 import { newer } from "./modules.ts";
-import { Managed, ModuleLogo } from "./parts.tsx";
+import { ModuleLogo } from "../EntryMark.tsx";
+import { Managed } from "./parts.tsx";
 import { Nodes } from "./Nodes.tsx";
 
 export function ModulePage({
@@ -77,6 +79,14 @@ export function ModulePage({
                 >
                   {installed ? `Update to ${next.version}` : "Install"}
                 </Button>
+              )}
+              {installed && installed.connections.length === 0 && (
+                <ButtonLink
+                  variant={next ? "secondary" : "primary"}
+                  href={href(["company", "integrations", installed.name], { edit: "settings" })}
+                >
+                  Set up
+                </ButtonLink>
               )}
               {installed && (
                 <Button
