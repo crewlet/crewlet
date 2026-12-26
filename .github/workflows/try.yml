@@ -14,12 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog/... ./internal/coord/...'
-          - 'seeds 9001000-9001500'
-          - 'seeds 9001500-9002000'
-          - 'hist 9001170'
-          - 'hist 9001941'
+          - 'hist 7030068'
+          - 'one TestABackupOfTheLineARestoreCutKeepsBothSides'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f556e3f8af2aca22665c1f00580d3631591d3fda
+          ref: 3fb30a38952b4bba1bff6f9521380d63131818e5
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
