@@ -14,13 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
+          - 'one TestWhatASecondTrimTookAgainIsNamed TestCopiesPutBackKeepTheRules'
           - 'suite ./internal/statelog'
-          - 'cases'
-          - 'seeds 10070175-10070176 10070067-10070068 10090179-10090180 10090111-10090112 10040089-10040090 10060255-10060256 10060366-10060367 10040163-10040164'
-          - 'seeds 10070000-10070500'
-          - 'seeds 10090000-10090500'
-          - 'seeds 10060000-10060500'
-          - 'seeds 10040000-10040500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 41fabbee5056535d7661e503855243454705a78d
+          ref: d46df1b0313edc2fcb99c7ca8c22e30a4edbca74
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
