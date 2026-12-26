@@ -47,14 +47,8 @@ type passwordChanged struct {
 }
 
 // ownPasswordChanged is why a change ended this person's sessions: the
-// reason its epoch move writes on every session it ends, and the reason the
-// close of the session THIS browser held records too.
-//
-// ONE SENTENCE FOR BOTH, because the move has already ended that session by
-// the time the close is written — a row keeps the first reason that ended it —
-// so the person's own session list read the move's reason while the trail's
-// close row read another ("replaced by a password change") about the same
-// session.
+// reason its epoch move writes on every session it ends, the one THIS browser
+// held among them.
 const ownPasswordChanged = "changed their own password"
 
 // ChangePassword is `POST /auth/password`.
@@ -186,7 +180,7 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	how := signIn{
 		adm: adm, method: types.SignInPassword, factor: factor.factor, stepUp: true,
-		because: ownPasswordChanged, elsewhere: who.Elsewhere,
+		elsewhere: who.Elsewhere,
 	}.replacing(replaced)
 	// BEFORE THE PASSWORD IS STORED: whoever is told to try again still has the one
 	// they typed, and the session they typed it in.
@@ -227,8 +221,8 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeFailed(w, r, "api_password_change_failed", opID, err)
 		return
-	case !built(changed):
-		unresolved(w, r, "api_password_change_unresolved", changed)
+	case !landed(changed):
+		unresolvedSaying(w, r, "api_password_change_unresolved", changed, passwordUnresolved)
 		return
 	}
 	s.audit.Emit(r.Context(), types.IAMPasswordChanged{
@@ -246,6 +240,8 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// own doc.
 	// THE NEW PASSWORD, which this record put in the proved one's place.
 	how.proof = iamdomain.SessionProof{Password: fresh.ID, Factor: factor.credential}
+	// THAT RECORD ENDED THE SESSION IT WAS ASKED THROUGH, with every other.
+	how.ended = true
 	if who.Elsewhere {
 		how.after = changed.Position
 	}
@@ -260,6 +256,11 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		s.signedOutByChange(w, adm)
 	}
 }
+
+// passwordUnresolved is what somebody is told whose change nobody can confirm. NEVER TO
+// TRY AGAIN: had it landed, the password they would type as the current one is not.
+const passwordUnresolved = "Couldn't confirm your password was changed. Sign in with the " +
+	"new one. If that doesn't work, use the old one."
 
 // signedOutByChange answers a password change that landed and opened no session:
 // "try again" would ask for a password that is no longer theirs.

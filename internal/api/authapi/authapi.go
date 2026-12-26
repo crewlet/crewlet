@@ -571,6 +571,19 @@ func errText(err error) string {
 func unresolved(w http.ResponseWriter, r *http.Request, event string,
 	result statelog.Result) {
 
+	detail := "Couldn't confirm that change was saved. Try again."
+	if result.Unvouched {
+		detail = "This node can't confirm that change. Try again on another " +
+			"node."
+	}
+	unresolvedSaying(w, r, event, result, detail)
+}
+
+// unresolvedSaying is [unresolved] in detail's words, for a change whose person has
+// something better to do than ask again.
+func unresolvedSaying(w http.ResponseWriter, r *http.Request, event string,
+	result statelog.Result, detail string) {
+
 	log.WarnContext(r.Context(), event, "op_id", result.OpID,
 		"outcome", string(result.Outcome), "collapsed", result.Collapsed,
 		"unvouched", result.Unvouched)
@@ -581,11 +594,6 @@ func unresolved(w http.ResponseWriter, r *http.Request, event string,
 			httpjson.Detail{"detail": collapsedDetail, "op_id": result.OpID})
 		return
 	}
-	detail := "Couldn't confirm that change was saved. Try again."
-	if result.Unvouched {
-		detail = "This node can't confirm that change. Try again on another " +
-			"node."
-	}
 	httpjson.UnknownOutcome(w, auth.RetryIdentity(nil), result.OpID, result.Unvouched,
 		httpjson.Detail{"detail": detail})
 }
@@ -593,6 +601,10 @@ func unresolved(w http.ResponseWriter, r *http.Request, event string,
 // built reports whether a write landed AS THIS CALL'S OWN, so that what its
 // decide computed describes the record that landed: [landed], and not
 // [statelog.Result.Collapsed] — see [unresolved].
+//
+// NOT ASKED OF A CHANGE TO ONE'S OWN PROOF (a password, an authenticator, recovery
+// codes): its operation is minted for the request and all it stores comes with it, so
+// a copy of it that landed is that change.
 func built(result statelog.Result) bool {
 	return landed(result) && !result.Collapsed
 }

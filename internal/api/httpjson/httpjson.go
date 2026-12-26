@@ -980,6 +980,31 @@ const (
 	// CodeNodeOrderFailed is an order that failed otherwise. 500.
 	CodeNodeOrderFailed Code = "node_order_failed"
 
+	// A NODE'S OWN SETTINGS FILE: reading it (GET /fleet/settings/{node}) is refused as an order is, and
+	// the answer's `refusal` says why nothing in the file is changed, with `detail` and `hint`. A change
+	// of it (PATCH) is refused for that, 409 or for an undecided one 503, as a restart is, or for what it asks.
+
+	// CodeNodeSettingsFailed is a node's settings that couldn't be read or changed otherwise. 500.
+	CodeNodeSettingsFailed Code = "node_settings_failed"
+	// CodeNodeSettingsManaged is a file that another tool writes (`node.managed_by`).
+	CodeNodeSettingsManaged Code = "node_settings_managed"
+	// CodeNodeSettingsUnreadable is a file that can't be read as it is now.
+	CodeNodeSettingsUnreadable Code = "node_settings_unreadable"
+	// CodeNodeSettingsUnwritable is a file the node's process can't put another in the place of.
+	CodeNodeSettingsUnwritable Code = "node_settings_unwritable"
+	// CodeNodeSettingsShared is a file that other nodes of the machine read too.
+	CodeNodeSettingsShared Code = "node_settings_shared"
+	// CodeNodeSettingsChanging is a file whose last change the node is trying.
+	CodeNodeSettingsChanging Code = "node_settings_changing"
+	// CodeNodeSettingsEdited is a file that was edited since the node started, and so was never tried.
+	CodeNodeSettingsEdited Code = "node_settings_edited"
+	// CodeNodeSettingsUndecided is a file of which it couldn't be told whether it can be changed.
+	CodeNodeSettingsUndecided Code = "node_settings_undecided"
+	// CodeNodeSettingsByHand is a change that only a person can make in the file, the way that is written.
+	CodeNodeSettingsByHand Code = "node_settings_by_hand"
+	// CodeNodeSettingsProcedure is a change of a setting that takes more than a new value and a restart. 409.
+	CodeNodeSettingsProcedure Code = "node_settings_procedure"
+
 	// THE WAKE FEEDS' DEAD LETTERS: an operator's discard of one entry under
 	// /feeds/dead-letters. Refusals carry `detail` and `hint` (`crewlet feeds
 	// discard` reads them); an unlistable feed is `unavailable`, never read as empty.
@@ -1646,12 +1671,31 @@ var codes = map[Code]string{
 		"The detail says what to put right.",
 	CodeNodeUndecided: "Couldn't read whether that node can go now, so nothing " +
 		"was done. Ask again in a moment.",
-	CodeNodeNotAsked: "The order didn't reach that node, or it didn't take it, " +
+	CodeNodeNotAsked: "That node wasn't reached, or didn't take what it was asked, " +
 		"so nothing was done. Ask again in a moment.",
-	CodeNodeUnanswered: "That node gave no answer, so it may be doing it. Read " +
-		"the fleet view before asking again.",
+	CodeNodeUnanswered: "That node gave no answer. If it was told to do something, " +
+		"it may be doing it: read the fleet view before asking again.",
 	CodeNodeOrderFailed: "The order failed, and this node's log says why. Read " +
 		"the fleet view before asking again.",
+	CodeNodeSettingsFailed: "That node's settings couldn't be read or changed. The detail says why.",
+	CodeNodeSettingsManaged: "Another tool writes that node's settings file, so " +
+		"nothing in it is changed from here.",
+	CodeNodeSettingsUnreadable: "That node's settings file can't be read as it is now, " +
+		"so nothing in it is changed from here.",
+	CodeNodeSettingsUnwritable: "That node can't replace its settings file, so nothing in " +
+		"it is changed from here. The detail says why.",
+	CodeNodeSettingsShared: "Another node reads that node's settings file too, so nothing " +
+		"in it is changed for one of them.",
+	CodeNodeSettingsChanging: "That node's settings were changed just now, and it isn't at " +
+		"work with them yet, so nothing more in them is changed until it is.",
+	CodeNodeSettingsEdited: "Somebody edited that node's settings file since the node " +
+		"started, so nothing in it is changed until the node has started with it.",
+	CodeNodeSettingsUndecided: "Couldn't tell whether that node's settings file can be " +
+		"changed, so nothing in it is.",
+	CodeNodeSettingsByHand: "This change can't be made in that node's settings file from " +
+		"here, so nothing was changed. The detail says why.",
+	CodeNodeSettingsProcedure: "This change takes more than a new value and a restart, so " +
+		"nothing was changed. The detail says where its steps are.",
 
 	CodeDeadLetterInvalid: "That is not a dead letter's id, so nothing was " +
 		"discarded. Name the entry by the id the dead-letter listing shows.",

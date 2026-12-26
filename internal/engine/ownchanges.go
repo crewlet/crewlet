@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/api/auth"
@@ -21,11 +22,19 @@ import (
 //
 // WRITTEN FOR THEM, UNDER THIS NODE'S AUTHORITY, as such a change is on a sound copy
 // ([iamdomain.Writer.For]): it rests on what they proved and no permission of theirs.
+//
+// REFUSED, IT IS LOOKED FOR FIRST: the change may be on these rows already, made for
+// an ask nobody heard the answer of, and may be what ended the session it is asked
+// through. The writer answered then decides nothing, so only the ledger can say yes.
 func (c peopleChanges) own(ctx context.Context, by estate.ChangeAuthor, g gesture, person string,
 	also func(ctx context.Context, rows *iamdomain.Reader) error) (*iamdomain.Writer, error) {
 
 	author, judge, err := c.judged(ctx, by, onOwn(g, person), ofTheirOwn(person, also))
-	if err != nil {
+	var refused *authz.Refused
+	switch {
+	case errors.As(err, &refused):
+		return c.writer.Judged(c.rows, func(context.Context, *iamdomain.Reader) error { return err }), nil
+	case err != nil:
 		return nil, err
 	}
 	return c.writer.For(author).Judged(c.rows, judge), nil

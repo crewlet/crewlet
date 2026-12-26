@@ -348,7 +348,11 @@ func hear(reports io.Reader) (said report) {
 			return said
 		}
 		var r report
-		if !more && json.Unmarshal(line, &r) == nil && (r.Again || r.Failed != nil || r.Stopped != nil) {
+		switch {
+		case more || json.Unmarshal(line, &r) != nil:
+		case r.Unsaid:
+			said = report{}
+		case r.Again || r.Failed != nil || r.Stopped != nil:
 			said = r
 		}
 		for more && err == nil {

@@ -16,6 +16,7 @@ package wiretest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // API is one of the APIs a harness asks its model over.
@@ -255,6 +257,11 @@ type Reply struct {
 	// Broken is a reply that begins and whose connection then drops, before it
 	// says what it took: its provider may have billed it, and no client can tell.
 	Broken bool
+	// Cut is a reply that ends at its length limit, as its API says it.
+	Cut bool
+	// Late is how long the provider takes over the reply, none where its client goes
+	// first ([Asked.Gone]). Other requests are answered meanwhile.
+	Late time.Duration
 }
 
 // Refusal is a provider refusing a request: the status, and the body as sent.
@@ -268,6 +275,8 @@ type Refusal struct {
 type Asked struct {
 	Request Request
 	Reply   Reply
+	// Gone says its client went before a late reply was given.
+	Gone bool
 }
 
 // Server is a stand-in serving until its case ends.
@@ -311,13 +320,27 @@ func (s *Server) Refused() []string {
 	return slices.Clone(s.refused)
 }
 
-// answer is the model's reply to r, kept beside it.
-func (s *Server) answer(r Request) Reply {
+// answer is the model's reply to r, kept beside it, once its time is over; false where
+// its client, whose request ctx is, went first.
+func (s *Server) answer(ctx context.Context, r Request) (Reply, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	reply := s.reply(r)
+	reply, n := s.reply(r), len(s.asked)
 	s.asked = append(s.asked, Asked{Request: r, Reply: reply})
-	return reply
+	s.mu.Unlock()
+	if reply.Late == 0 {
+		return reply, true
+	}
+	late := time.NewTimer(reply.Late) //fixedwait:simulated a provider slow over its reply
+	defer late.Stop()
+	select {
+	case <-late.C:
+		return reply, true
+	case <-ctx.Done():
+		s.mu.Lock()
+		s.asked[n].Gone = true
+		s.mu.Unlock()
+		return reply, false
+	}
 }
 
 // refuse answers a request the server knows nothing of. One for a WebSocket is

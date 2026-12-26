@@ -314,7 +314,7 @@ func TestTheCompanyGoesOnWithoutANodeWhereOthersDoItsWork(t *testing.T) {
 			if tc.company != nil {
 				e.epoch.current.Store(tc.company)
 			}
-			err := e.rolesSpare(t.Context())
+			err := e.rolesSpare(t.Context(), nil)
 			if tc.needs == nil {
 				if err != nil {
 					t.Errorf("the company can't go on without the node: %v", err)
@@ -366,7 +366,7 @@ func TestAFleetThatCannotBeReadSparesNobody(t *testing.T) {
 	t.Parallel()
 	e := besideNodeA(t, nil, nil)
 	e.backends.Coord = unlistedLeases{e.backends.Coord}
-	err := e.rolesSpare(t.Context())
+	err := e.rolesSpare(t.Context(), nil)
 	if _, needed := errors.AsType[*RolesNeedNode](err); needed || !errors.Is(err, errStoreDown) {
 		t.Errorf("whether the company needs the node is answered %v, want what failed", err)
 	}

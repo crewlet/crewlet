@@ -279,10 +279,12 @@ func (t *watchWorkItem) register(ctx context.Context, actor Actor, watcher WorkW
 	waited, err := t.deps.Writer(actor).UpdateTask(ctx, opIDFor(actor, tool, "wait", task.ID, args),
 		task.ID, task.Project, worklet.NoIfMatch, patch, worklet.ChangeFields,
 		worklet.Wake{Kind: worklet.ChangeFields, Before: task, After: patched(task, patch)}.Notify(t.deps.Leads))
-	if err != nil {
+	// NEVER ENDED OVER A WAIT THAT MAY HAVE LANDED: the item would wait with no watch.
+	unanswered := mayHaveLanded(err)
+	if err != nil && !unanswered {
 		return t.rollback(ctx, actor, item, id, args, writeFailure(ctx, actor, tool, err)), nil
 	}
-	if waited.Outcome == statelog.OutcomeUnknown {
+	if unanswered || waited.Outcome == statelog.OutcomeUnknown {
 		return unknownWrite(actor, tool, fmt.Sprintf("%s was set aside for the watch, which "+
 			"started", item.Named()), opIDFor(actor, tool, "wait", task.ID, args), waited.Unvouched,
 			unknownNext(waited.Unvouched, sameCall(actor, tool),

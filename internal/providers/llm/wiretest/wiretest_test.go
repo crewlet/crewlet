@@ -2,13 +2,17 @@ package wiretest_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
@@ -319,6 +323,85 @@ func TestABrokenReplyBeginsAndIsCutOff(t *testing.T) {
 				t.Errorf("kept %+v, want both requests, the first broken", asked)
 			}
 		})
+	}
+}
+
+// A REPLY CUT AT ITS LENGTH LIMIT IS WHOLE BUT FOR ITS END, WHICH SAYS SO, over every
+// API, streamed or not: a harness asks for the rest, or for all of it again, on that word
+// alone.
+func TestACutReplySaysItEndedAtItsLimit(t *testing.T) {
+	t.Parallel()
+	says := map[wiretest.API][2]string{wiretest.Messages: {"stop_reason", "max_tokens"},
+		wiretest.Completions: {"finish_reason", "length"}, wiretest.Responses: {"reason", "max_output_tokens"},
+		wiretest.Gemini: {"finishReason", "MAX_TOKENS"}}
+	for api, s := range spokenAPIs {
+		for _, stream := range []string{"true", "false"} {
+			t.Run(string(api)+", streamed "+stream, func(t *testing.T) {
+				t.Parallel()
+				path := s.path
+				if stream == "true" {
+					path = s.stream
+				}
+				for _, cut := range []bool{true, false} {
+					server := wiretest.Serve(t, "m", func(wiretest.Request) wiretest.Reply {
+						return wiretest.Reply{Text: "the half", In: 11, Out: 5, Cut: cut}
+					})
+					said := post(t, server.URL+path, s.ask(stream))
+					if got := states(said, says[api][0], says[api][1]); got != cut {
+						t.Errorf("a reply cut %t says it ended at its limit: %t, in %v", cut, got, said)
+					}
+					if !states(said, s.out, 5.0) {
+						t.Errorf("a reply cut %t does not say what it took: %v", cut, said)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A LATE REPLY HOLDS UP NO OTHER, AND SAYS WHERE ITS CLIENT WENT FIRST: a harness that
+// ends with a request out is told by that alone.
+//
+// Mutations, each red: hold the server's lock over the wait; keep one gone as answered.
+func TestALateReplyHoldsUpNoOtherAndSaysItsClientWent(t *testing.T) {
+	t.Parallel()
+	s := spokenAPIs[wiretest.Completions]
+	asked := make(chan struct{}, 1)
+	server := wiretest.Serve(t, "m", func(r wiretest.Request) wiretest.Reply {
+		if len(asked) == 0 {
+			asked <- struct{}{}
+			return wiretest.Reply{Text: "late", Late: time.Hour}
+		}
+		return wiretest.Reply{Text: "whole"}
+	})
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	left := make(chan error, 1)
+	go func() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+s.path, strings.NewReader(s.ask("false")))
+		if err == nil {
+			var res *http.Response
+			if res, err = httpxtest.Pool(t).Do(req); err == nil {
+				err = res.Body.Close()
+			}
+		}
+		left <- err
+	}()
+	for len(server.Asked()) == 0 {
+		time.Sleep(time.Millisecond) //fixedwait:liveness
+	}
+	if said := post(t, server.URL+s.path, s.ask("false")); !strings.Contains(fmt.Sprint(said), "whole") {
+		t.Errorf("the request beside a late one reads %q, want it answered", said)
+	}
+	leave()
+	if err := <-left; !errors.Is(err, context.Canceled) {
+		t.Errorf("the late request ended %v, want it still out as its client went", err)
+	}
+	for !server.Asked()[0].Gone {
+		time.Sleep(time.Millisecond) //fixedwait:liveness
+	}
+	if server.Asked()[1].Gone {
+		t.Error("an answered request is said to have been left")
 	}
 }
 

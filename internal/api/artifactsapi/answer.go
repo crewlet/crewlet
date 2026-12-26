@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactupload/lint"
 	"github.com/crewlet/crewlet/internal/artifactupload/vendor"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -327,6 +328,10 @@ func writeFailed(w http.ResponseWriter, r *http.Request, key, verb string, err e
 		unavailable(w, err, say(err))
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		operator.Interrupted(w, r, key, verb, err)
+	case errors.Is(err, estate.ErrOutcomeUnknown):
+		log.WarnContext(r.Context(), "artifacts_write_unconfirmed", "verb", verb, "op_id", key,
+			"error", err.Error())
+		operator.UnknownOutcome(w, key, false, nil)
 	default:
 		// A CONDITION OF THE NODE, in a person's words for it
 		// ([builtin.ConditionSentence]) and its error to the log: it was
