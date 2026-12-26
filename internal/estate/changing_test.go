@@ -93,6 +93,11 @@ func (c *changer) ResetSecondFactor(_ context.Context, by ChangeAuthor, in Peopl
 	return c.end("reset factor", by, in)
 }
 
+func (c *changer) IssuePasswordLink(_ context.Context, by ChangeAuthor, in iamdomain.PasswordLinkIssue) (
+	iamdomain.Ended, error) {
+	return c.end("password link", by, in)
+}
+
 func (c *changer) Invite(_ context.Context, by ChangeAuthor, in iamdomain.SealedInvitation) (
 	iamdomain.InvitedSealed, error) {
 	ended, err := c.end("invite", by, in)
@@ -170,7 +175,9 @@ var (
 		NameSealed: "a name"}
 	aLogin, noSeat = "jane.smith", ""
 	aMove          = iamdomain.IdentityEdit{PersonID: "p-1", Login: &aLogin, Seat: &noSeat, OpID: "op-1", Reason: "married"}
-	anInvitation   = iamdomain.SealedInvitation{ID: "i-1", EmailBlind: "blind", EmailSealed: "sealed", Verifier: "check",
+	aPasswordLink  = iamdomain.PasswordLinkIssue{PersonID: "p-1", CredentialID: "c-1", Verifier: "check", ExpiresAt: linkUntil,
+		OpID: "op-1", Reason: "forgotten"}
+	anInvitation = iamdomain.SealedInvitation{ID: "i-1", EmailBlind: "blind", EmailSealed: "sealed", Verifier: "check",
 		Seat: "jane", Grants: []iam.Grant{iam.GrantWorklet}, ExpiresAt: linkUntil, OpID: "op-1", Reason: "hired"}
 	aCreation = iamdomain.SealedCreation{PersonID: "p-9", Kind: iam.KindPerson, Stage: iam.StageActive,
 		NameSealed: "a name", EmailSealed: "an address", EmailBlind: "blind", Login: "jane.doe", Seat: "jane",
@@ -191,15 +198,16 @@ var (
 // everyChange is each change as the asking node makes it, by the name [changer]
 // records it under.
 var everyChange = map[string]asked{
-	"end sessions": ends(Changes.EndSessions),
-	"end everyone": ends(Changes.EndEveryone),
-	"suspend":      ends(Changes.Suspend),
-	"remove":       ends(Changes.Remove),
-	"unlink":       ends(Changes.RemoveIssuerLink),
-	"cancel":       ends(Changes.CancelInvitation),
-	"reactivate":   ends(Changes.Reactivate),
-	"reset factor": ends(Changes.ResetSecondFactor),
-	"set identity": ownEnds(Changes.SetIdentity, aMove),
+	"end sessions":  ends(Changes.EndSessions),
+	"end everyone":  ends(Changes.EndEveryone),
+	"suspend":       ends(Changes.Suspend),
+	"remove":        ends(Changes.Remove),
+	"unlink":        ends(Changes.RemoveIssuerLink),
+	"cancel":        ends(Changes.CancelInvitation),
+	"reactivate":    ends(Changes.Reactivate),
+	"reset factor":  ends(Changes.ResetSecondFactor),
+	"set identity":  ownEnds(Changes.SetIdentity, aMove),
+	"password link": ownEnds(Changes.IssuePasswordLink, aPasswordLink),
 	"revoke": {aChange, func(x Changes, ctx context.Context) (statelog.Result, error) {
 		r, err := x.RevokeCredential(ctx, aChange)
 		return r.Result, err

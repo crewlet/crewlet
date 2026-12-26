@@ -138,6 +138,16 @@ func (d *directoryOfTwo) invitee(email, seat string) iamdomain.InviteMint {
 		ExpiresAt: d.node.FleetTime().DeadlineIn(time.Hour), OpID: uuid.Must(uuid.NewV7()).String(), Reason: "a case"}
 }
 
+// passwordLink is a new password link for person, as a node issues it, and its secret.
+func (d *directoryOfTwo) passwordLink(person string) (iamdomain.PasswordLinkIssue, string) {
+	d.t.Helper()
+	secret, err := credential.NewResetSecret()
+	d.must("make a link", err)
+	id := uuid.Must(uuid.NewV7()).String()
+	return iamdomain.PasswordLinkIssue{PersonID: person, CredentialID: id, Verifier: credential.ResetVerifier(id, secret),
+		ExpiresAt: d.node.FleetTime().DeadlineIn(time.Hour), OpID: caseOp(), Reason: "a case"}, secret
+}
+
 // changesPeople is each change in an order one directory can take them in: what it
 // is asked with, and what it answers an administrator, nil for a landed one.
 func (d *directoryOfTwo) changesPeople() []struct {
@@ -188,6 +198,11 @@ func (d *directoryOfTwo) changesPeople() []struct {
 		{"change a login", func(by estate.ChangeAuthor) error {
 			_, err := c.SetIdentity(ctx, by, iamdomain.IdentityEdit{PersonID: d.colleague, Login: &login, OpID: caseOp(),
 				Reason: "a case"})
+			return err
+		}, nil},
+		{"issue a password link", func(by estate.ChangeAuthor) error {
+			in, _ := d.passwordLink(d.colleague)
+			_, err := c.IssuePasswordLink(ctx, by, in)
 			return err
 		}, nil},
 		{"remove", ends(c.Remove, d.colleague), nil},
@@ -477,6 +492,10 @@ func (m made) ResetSecondFactor(context.Context, estate.ChangeAuthor, estate.Peo
 	return iamdomain.Ended{Result: m.ended.Result}, nil
 }
 
+func (m made) IssuePasswordLink(context.Context, estate.ChangeAuthor, iamdomain.PasswordLinkIssue) (iamdomain.Ended, error) {
+	return iamdomain.Ended{Result: m.ended.Result}, nil
+}
+
 func (m made) Invite(_ context.Context, _ estate.ChangeAuthor, in iamdomain.SealedInvitation) (
 	iamdomain.InvitedSealed, error) {
 	return iamdomain.InvitedSealed{Result: m.ended.Result, ID: in.ID, ExpiresAt: in.ExpiresAt}, nil
@@ -517,6 +536,11 @@ func (m made) MintToken(_ context.Context, _ estate.ChangeAuthor, in iamdomain.T
 type lateChanger struct{ made }
 
 func (lateChanger) Suspend(context.Context, estate.ChangeAuthor, estate.PeopleChange) (iamdomain.Ended, error) {
+	return iamdomain.Ended{}, context.DeadlineExceeded
+}
+
+func (lateChanger) IssuePasswordLink(context.Context, estate.ChangeAuthor, iamdomain.PasswordLinkIssue) (
+	iamdomain.Ended, error) {
 	return iamdomain.Ended{}, context.DeadlineExceeded
 }
 
@@ -1019,5 +1043,55 @@ func TestANameALoginAndASeatChangedElsewhere(t *testing.T) {
 	}
 	if row, err = d.node.IAM().Person(ctx, d.colleague); err != nil || row.Seat != unheard {
 		t.Errorf("the colleague is on %q (%v), want %q", row.Seat, err, unheard)
+	}
+}
+
+// A PASSWORD LINK ISSUED THROUGH ANOTHER NODE OPENS AS IT WAS SHOWN, and its secret never
+// leaves the node that shows it. The one before it ends. ONE WHOSE ANSWER WAS LOST is
+// asked for again and shown, by the same request; one no longer standing is not, nor one
+// nobody answers for.
+//
+// Mutations: send the secret; answer a repeat without reading back; hold nothing for the
+// next people page.
+func TestAPasswordLinkIssuedElsewhere(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	ctx := t.Context()
+	bus := &carried{}
+	w := d.pagesOver(d.changes(), func(q estate.Asker) estate.Asker { bus.Asker = q; return bus }, nil)
+	issue := func(in iamdomain.PasswordLinkIssue) (statelog.Result, error) {
+		return untilAnswered(func() (statelog.Result, error) { return w.IssuePasswordLink(ctx, in) })
+	}
+	opens := func(id, secret string) bool {
+		t.Helper()
+		row, err := d.node.IAM().ResetByID(ctx, id, 0)
+		d.must("read the link", err)
+		return row.Opens(secret, d.node.FleetTime())
+	}
+
+	first, firstSecret := d.passwordLink(d.colleague)
+	landed, err := issue(first)
+	if err != nil || !durable(landed) || !opens(first.CredentialID, firstSecret) {
+		t.Fatalf("a link = %+v, %v, want one that opens", landed, err)
+	}
+	if shown := w.engine.peopleShown.through(); shown.At.Packed() < landed.Position.Packed() {
+		t.Errorf("the next people page may be read at %v, short of %v", shown.At, landed.Position)
+	}
+	if again, err := issue(first); err != nil || !again.Collapsed {
+		t.Errorf("the same request again = %+v, %v, want the link it made", again, err)
+	}
+	second, secret := d.passwordLink(d.colleague)
+	if _, err := issue(second); err != nil || !opens(second.CredentialID, secret) || opens(first.CredentialID, firstSecret) {
+		t.Errorf("a second link = %v, want it to open and the first not to", err)
+	}
+	if _, err := issue(first); !errors.Is(err, iamdomain.ErrEndedSince) {
+		t.Errorf("the first again, ended since = %v, want %v", err, iamdomain.ErrEndedSince)
+	}
+	if sent := bus.all(); bytes.Contains(sent, []byte(secret)) || !bytes.Contains(sent, []byte(second.CredentialID)) {
+		t.Error("the link's secret crossed, or the questions can't be read off the bus")
+	}
+	late := d.pagesOver(lateChanger{}, func(q estate.Asker) estate.Asker { return q }, nil)
+	if lost, err := late.IssuePasswordLink(ctx, second); err != nil || lost.Outcome != statelog.OutcomeUnknown {
+		t.Errorf("a link nobody answered for = %+v, %v, want it unknown", lost, err)
 	}
 }

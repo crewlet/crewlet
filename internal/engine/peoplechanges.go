@@ -316,6 +316,20 @@ func (c peopleChanges) ResetSecondFactor(ctx context.Context, by estate.ChangeAu
 	return iamdomain.Ended{Result: result}, err
 }
 
+// IssuePasswordLink is `POST /iam/people/{id}/password-reset`: that its author may
+// confer what the person holds is asked where the record is formed
+// ([iamdomain.PasswordLinkIssue.On]).
+func (c peopleChanges) IssuePasswordLink(ctx context.Context, by estate.ChangeAuthor, in iamdomain.PasswordLinkIssue) (
+	iamdomain.Ended, error) {
+
+	w, err := c.as(ctx, by, gesture{action: authz.ActionSignInWrite}, nil)
+	if err != nil {
+		return iamdomain.Ended{}, err
+	}
+	result, err := w.IssuePasswordLink(ctx, in)
+	return iamdomain.Ended{Result: result}, err
+}
+
 // Invite is `POST /iam/invitations`, for an address somebody signed in chose:
 // never one whose link was made elsewhere, nor a company's first.
 func (c peopleChanges) Invite(ctx context.Context, by estate.ChangeAuthor, in iamdomain.SealedInvitation) (
@@ -664,12 +678,20 @@ func (w PeopleWriter) SetIssuerLink(ctx context.Context, in iamdomain.IssuerLink
 }
 
 // IssuePasswordLink gives somebody a one-time password link
-// ([iamdomain.Writer.IssuePasswordLink]), which no other node does for this one.
+// ([iamdomain.Writer.IssuePasswordLink]).
 func (w PeopleWriter) IssuePasswordLink(ctx context.Context, in iamdomain.PasswordLinkIssue) (statelog.Result, error) {
-	if w.out(ctx) {
-		return statelog.Result{}, iamdomain.ErrOwnCopyNeeded
+	if !w.out(ctx) {
+		return w.Writer.IssuePasswordLink(ctx, in)
 	}
-	return w.Writer.IssuePasswordLink(ctx, in)
+	ended, err := changeElsewhere(ctx, w, in.OpID,
+		func(ctx context.Context, x estate.Changes) (iamdomain.Ended, error) {
+			return x.IssuePasswordLink(ctx, in)
+		},
+		unknownEnd)
+	if err == nil && durable(ended.Result) {
+		w.given(ended.Result, iamdomain.Moved{People: []string{in.PersonID}})
+	}
+	return ended.Result, err
 }
 
 // SetIdentity changes a login, a seat or both ([iamdomain.Writer.SetIdentity]), the

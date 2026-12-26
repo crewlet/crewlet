@@ -88,6 +88,7 @@ type PeopleChanger interface {
 	SetGrants(ctx context.Context, by ChangeAuthor, c GrantsChange) (iamdomain.Ended, error)
 	SetIdentity(ctx context.Context, by ChangeAuthor, c iamdomain.IdentityEdit) (iamdomain.Ended, error)
 	ResetSecondFactor(ctx context.Context, by ChangeAuthor, c PeopleChange) (iamdomain.Ended, error)
+	IssuePasswordLink(ctx context.Context, by ChangeAuthor, c iamdomain.PasswordLinkIssue) (iamdomain.Ended, error)
 	Invite(ctx context.Context, by ChangeAuthor, c iamdomain.SealedInvitation) (iamdomain.InvitedSealed, error)
 	CreatePerson(ctx context.Context, by ChangeAuthor, c iamdomain.SealedCreation) (iamdomain.CreatedSealed, error)
 
@@ -141,6 +142,7 @@ var (
 	opPeopleSetGrants    = defineChange("identity.set_grants", PeopleChanger.SetGrants)
 	opPeopleSetIdentity  = defineChange("identity.set_identity", PeopleChanger.SetIdentity)
 	opPeopleResetFactor  = defineChange("identity.reset_second_factor", PeopleChanger.ResetSecondFactor)
+	opPeoplePasswordLink = defineChange("identity.issue_password_link", PeopleChanger.IssuePasswordLink)
 	opPeopleInvite       = defineChange("identity.invite", PeopleChanger.Invite)
 	opPeopleCreate       = defineChange("identity.create_person", PeopleChanger.CreatePerson)
 )
@@ -245,6 +247,12 @@ func (x Changes) SetGrants(ctx context.Context, c GrantsChange) (iamdomain.Ended
 // organisation running here has for it ([iamdomain.Writer.PlaceIdentity]).
 func (x Changes) SetIdentity(ctx context.Context, c iamdomain.IdentityEdit) (iamdomain.Ended, error) {
 	return askChange(ctx, x, opPeopleSetIdentity, c, endAt)
+}
+
+// IssuePasswordLink gives somebody a one-time password link, whose secret stays on the
+// asking node.
+func (x Changes) IssuePasswordLink(ctx context.Context, c iamdomain.PasswordLinkIssue) (iamdomain.Ended, error) {
+	return askChange(ctx, x, opPeoplePasswordLink, c, endAt)
 }
 
 // ResetSecondFactor clears Target's authenticators and recovery codes, and ends

@@ -116,7 +116,7 @@ func TestTheIdentityLogTakesOnlyTheseWritesFromAnotherNode(t *testing.T) {
 	slices.Sort(wayIn)
 	want := []string{"identity.cancel_invitation", "identity.change_own_password", "identity.create_person",
 		"identity.end_session", "identity.end_sessions", "identity.enrol_authenticator", "identity.invite",
-		"identity.link_issuer", "identity.mint_own_token", "identity.open_session", "identity.reactivate",
+		"identity.issue_password_link", "identity.link_issuer", "identity.mint_own_token", "identity.open_session", "identity.reactivate",
 		"identity.remove", "identity.remove_issuer_link", "identity.replace_recovery_codes",
 		"identity.reset_second_factor",
 		"identity.revoke_credential", "identity.set_grants", "identity.set_identity",
