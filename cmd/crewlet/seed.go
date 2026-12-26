@@ -544,8 +544,7 @@ func (s tierBSeed) isFleets(ctx context.Context, plane coord.Plane, configs *sto
 // THIS NODE'S OWN STORE: an offline `crewlet config import`. Not `config activate`
 // (it boots on a revision this check refuses) nor `-import-company` (it replaces
 // what the fleet runs). Refused (ADR-0030), the list leaves Tier A for one start.
-// ITS MODULES ARE READ FROM THIS NODE'S FOLDER ALONE, the one place there is
-// before the engine. Those not there come back named, and refuse nothing.
+// Its modules come from this node's own folder, and those not there come back named.
 func runnableRevision(ctx context.Context, boot *config.Bootstrap, booted storedRevision, over store.Offer,
 	log *slog.Logger) (*config.Company, []config.Path, error) {
 
