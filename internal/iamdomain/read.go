@@ -1078,10 +1078,15 @@ type ResetRow struct {
 // ONE PREDICATE, for [InvitationRow.Spent]'s reason, and because told apart
 // the ways a link fails would tell a secret-guesser which ids exist.
 func (r ResetRow) Opens(secret string, fleet fleettime.Clock) bool {
+	return r.stands(fleet) && credential.VerifyReset(r.Verifier, r.ID, secret)
+}
+
+// stands is [ResetRow.Opens] without the secret: whether the link would open for
+// whoever holds it.
+func (r ResetRow) stands(fleet fleettime.Clock) bool {
 	return r.ID != "" && r.Kind == iam.KindPerson &&
 		slices.Contains(ResetStages, r.Stage) &&
-		r.RevokedAt.IsZero() && !r.Ended && !r.ExpiresAt.Passed(windowClock(fleet)) &&
-		credential.VerifyReset(r.Verifier, r.ID, secret)
+		r.RevokedAt.IsZero() && !r.Ended && !r.ExpiresAt.Passed(windowClock(fleet))
 }
 
 // ResetOf is the reset link id names among a person's credentials as a decide
