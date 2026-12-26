@@ -393,6 +393,106 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 	}
 }
 
+// WHETHER WHAT ONE COPY LACKS IS HELD ELSEWHERE is told only by a member that answered this very time, writes
+// its copy and was seen to hold as much; and who couldn't be compared is named, one that shows no copy among
+// them. A copy whose stream is written all the time goes by the last look that could tell.
+//
+// Mutation: take a copy for whole that is no longer written, or by a look before its member fell silent, or
+// by an earlier asking; leave out who gave no answer, or whose streams are off; or name a copy that is behind
+// though the last look that could tell found it whole.
+func TestWhatAnotherCopyLacksMayBeHeldElsewhere(t *testing.T) {
+	t.Parallel()
+	whole := func(member string) streamCopy { return held(member, 266, 1, 266) }
+	short := func(member string) streamCopy { return held(member, 197, 70, 266) }
+	said := func(c streamCopy) report { return report{copies: copies(c, false)} }
+	behind := held("b", 200, 1, 200)
+	for name, tc := range map[string]struct {
+		// b is what that one says at each asking, false for no answer; before is what the regular looks
+		// found of it, and c lacks messages unless well.
+		b          func(after time.Duration) (report, bool)
+		before     fullness
+		well       bool
+		elsewhere  bool
+		uncompared []string
+	}{
+		"one that holds as much": {elsewhere: true,
+			b: func(time.Duration) (report, bool) { return said(whole("b")), true }},
+		"one that holds as much, and nobody lacks any": {well: true,
+			b: func(time.Duration) (report, bool) { return said(whole("b")), true }},
+		"one that lacks as much": {b: func(time.Duration) (report, bool) { return said(short("b")), true }},
+		"one that is behind":     {uncompared: []string{"b"}, b: func(time.Duration) (report, bool) { return said(behind), true }},
+		"one that is behind, and was whole when a look could tell": {before: copyWhole,
+			b: func(time.Duration) (report, bool) { return said(behind), true }},
+		"one that no longer writes it": {b: func(time.Duration) (report, bool) { return said(stopped(whole("b"))), true }},
+		"one that can't say whether it does": {uncompared: []string{"b"},
+			b: func(time.Duration) (report, bool) { return said(untold(whole("b"))), true }},
+		"one with its streams off": {before: copyWhole, uncompared: []string{"b"},
+			b: func(time.Duration) (report, bool) { return report{off: true}, true }},
+		"one that gives no answer": {before: copyWhole, uncompared: []string{"b"},
+			b: func(time.Duration) (report, bool) { return report{}, false }},
+		"one that falls silent": {before: copyWhole, uncompared: []string{"b"},
+			b: func(after time.Duration) (report, bool) { return said(whole("b")), after == 0 }},
+		"one that stops writing it meanwhile": {b: func(after time.Duration) (report, bool) {
+			if after == 0 {
+				return said(whole("b")), true
+			}
+			return said(stopped(whole("b"))), true
+		}},
+		"one that loses some meanwhile": {b: func(after time.Duration) (report, bool) {
+			if after == 0 {
+				return said(whole("b")), true
+			}
+			return said(short("b")), true
+		}},
+		"one that can't say any more whether it writes it": {uncompared: []string{"b"}, b: func(after time.Duration) (report, bool) {
+			if after == 0 {
+				return said(whole("b")), true
+			}
+			return said(untold(whole("b"))), true
+		}},
+		"one that switches its streams off meanwhile": {uncompared: []string{"b"}, b: func(after time.Duration) (report, bool) {
+			if after == 0 {
+				return said(whole("b")), true
+			}
+			return report{off: true}, true
+		}},
+		"one that is behind at the last look alone": {elsewhere: true, b: func(after time.Duration) (report, bool) {
+			if after == 0 {
+				return said(whole("b")), true
+			}
+			return said(behind), true
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				w := answering(t, func(time.Duration) streamCopy { return whole("a") }, func(after time.Duration) map[string]report {
+					answers := map[string]report{"c": said(short("c"))}
+					if tc.well {
+						answers["c"] = said(whole("c"))
+					}
+					if b, answered := tc.b(after); answered {
+						answers["b"] = b
+					}
+					return answers
+				})
+				w.record.weighed(pair{"S", idOf("b")}, tc.before, lack{})
+				got, err := w.OthersLack(t.Context())
+				var elsewhere []string
+				if tc.elsewhere {
+					elsewhere = []string{"S"}
+				}
+				if err != nil || !slices.Equal(got.Elsewhere, elsewhere) || !slices.Equal(got.Uncompared["S"], tc.uncompared) {
+					t.Errorf("held elsewhere: %q, not compared: %q (%v); want %q and %q", got.Elsewhere, got.Uncompared, err, elsewhere, tc.uncompared)
+				}
+				if lacks := len(got.Lacking["S"]) > 0; lacks == tc.well {
+					t.Errorf("lacking: %v", got.Lacking)
+				}
+			})
+		})
+	}
+}
+
 // A MEMBER THAT HAS JUST STARTED WAITS FOR THE OTHERS, though it has heard none of them yet:
 // for their answers, and for one that is gone no longer than for one it knows.
 //
@@ -444,6 +544,25 @@ func (noCopies) Name() string                                   { return "a" }
 func (noCopies) Raftz(*server.RaftzOptions) *server.RaftzStatus { return nil }
 func (n noCopies) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 	return &server.JSInfo{Meta: &server.MetaClusterInfo{Replicas: n.voters}}, nil
+}
+
+// A MEMBER THAT HAS SWITCHED ITS OWN STREAMS OFF STILL TELLS WHO ANSWERED, and whose list stopped: whether
+// anybody else's start gets on hangs on that. What the others lack it can't.
+//
+// Mutation: call its own copies unread.
+func TestAMemberWithItsStreamsOffTellsWhoAnswered(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := answering(t, func(time.Duration) streamCopy { return held("a", 266, 1, 266) }, func(time.Duration) map[string]report {
+			return map[string]report{"b": {copies: copies(held("b", 197, 70, 266), false)}, "c": {copies: copies(held("c", 266, 1, 266), false)}}
+		}, "c")
+		w.ns, w.record.names[idOf("c")] = ownCopy{switchedOff}, "c"
+		got, err := w.OthersLack(t.Context())
+		heard := map[string]string{string(idOf("b")): processOf(idOf("b")), string(idOf("c")): processOf(idOf("c"))}
+		if err != nil || !maps.Equal(got.Heard, heard) || !slices.Equal(got.Unlisted, []string{"c"}) || len(got.Lacking)+len(got.Elsewhere) > 0 {
+			t.Errorf("found %+v (%v), want an answer from both, c without a list and nothing compared", got, err)
+		}
+	})
 }
 
 // A MEMBER THAT SHARES NO STREAM WITH THIS ONE IS WAITED FOR AS WELL, by a member that has just

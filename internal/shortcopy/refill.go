@@ -384,6 +384,9 @@ func letGo(before, after map[peerID]streamCopy) (members []peerID) {
 	return members
 }
 
+// errSwitchedOff is a member that shows no copy of its own until it is started again.
+var errSwitchedOff = errors.New("its server has switched its streams off")
+
 // ownCopies is this member's copies as its server counts them now, each written unless it is
 // known not to be. A server that has switched its streams off counts none, and what they
 // lacked they still lack.
@@ -391,7 +394,7 @@ func (w *Watch) ownCopies() (map[string]streamCopy, error) {
 	opts := asked
 	info, err := w.ns.Jsz(&opts)
 	if err == nil && info.Disabled {
-		err = errors.New("its server has switched its streams off")
+		err = errSwitchedOff
 	}
 	if err != nil {
 		return nil, fmt.Errorf("shortcopy: read this member's copies: %w", err)

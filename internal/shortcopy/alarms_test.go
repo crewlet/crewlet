@@ -114,17 +114,17 @@ func alarmsOf(t *testing.T, self string, copies map[string]streamCopy, away, off
 			says = append(says, alarm.Detail)
 		}
 	}
-	found, seen := map[pair]difference{}, r.seenLacking()
+	c := comparison{found: map[pair]difference{}, seen: r.seenLacking(), whole: map[pair]bool{}}
 	for _, now := range []time.Time{noon, noon.Add(lacksFor)} {
-		_, still := r.lookAtOthers(found, seen, own, noon, now)
+		r.lookAtOthers(&c, own, noon, now)
 		if now.Equal(noon) {
-			for _, p := range still {
+			for _, p := range c.still {
 				lacking += nameOf(p.member)
 			}
 		}
 	}
-	for p, d := range found {
-		if d.lasts() || seen[p] {
+	for p, d := range c.found {
+		if d.lasts() || c.seen[p] {
 			lacking += nameOf(p.member)
 		}
 	}
