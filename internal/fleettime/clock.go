@@ -157,10 +157,15 @@ var errNoMeasure = errors.New("fleettime: a Happened was minted on a measured cl
 // one: a clock with no offset at all, a process that is no node, mints on
 // its own clock at once; a pinned one answers [ErrUnmeasured] rather than
 // wait.
-func (c Clock) Happened(ctx context.Context) (Happened, error) {
+func (c Clock) Happened(ctx context.Context) (Happened, error) { return c.HappenedAgo(ctx, 0) }
+
+// HappenedAgo is [Clock.Happened] for an event from outside the engine that its
+// receiver dates d ago, converted at receipt (package doc): never stamped earlier
+// than it happened, as far as d is no longer than the time since.
+func (c Clock) HappenedAgo(ctx context.Context, d time.Duration) (Happened, error) {
 	c.mustBeMade()
 	if c.offset == nil {
-		return Happened{at: c.now().UTC()}, nil
+		return Happened{at: c.now().UTC().Add(-d)}, nil
 	}
 	most := WindowClockErr
 	if c.most > 0 {
@@ -177,9 +182,9 @@ func (c Clock) Happened(ctx context.Context) (Happened, error) {
 			next = c.next()
 		}
 		now := c.now().UTC()
-		d, within, ok := c.offset()
+		off, within, ok := c.offset()
 		if ok && within >= 0 && within <= most {
-			return Happened{at: now.Add(-d).Add(within)}, nil
+			return Happened{at: now.Add(-off).Add(within - d)}, nil
 		}
 		if c.pinned {
 			return Happened{}, ErrUnmeasured

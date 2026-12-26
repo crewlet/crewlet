@@ -280,3 +280,77 @@ func mustUTC(t *testing.T, instant time.Time) []byte {
 	}
 	return b
 }
+
+// AN EVENT ITS RECEIVER DATES IN THE PAST IS STAMPED THAT FAR BACK, at the latest it
+// can have been, on the measure a Happened waits for, and on no fleet's clock alike.
+// Mutation: drop the age, or stamp at the earliest edge.
+func TestAnEventDatedInThePastIsStampedThen(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		clock fleettime.Clock
+		want  time.Time
+	}{
+		{"measured", newSource(-40*time.Minute, 2*time.Second, true).clock(when.Add(-40 * time.Minute)),
+			when.Add(2*time.Second - time.Hour)},
+		{"no fleet to measure against", fleettime.New(func() time.Time { return when }, nil), when.Add(-time.Hour)},
+	} {
+		if got, err := tc.clock.HappenedAgo(t.Context(), time.Hour); err != nil || !got.Shown().Equal(tc.want) {
+			t.Errorf("%s: stamped %v (%v), want %v", tc.name, got.Shown(), err, tc.want)
+		}
+	}
+	if _, err := newSource(0, 0, false).clock(when).Pinned().HappenedAgo(t.Context(), time.Hour); !errors.Is(err, fleettime.ErrUnmeasured) {
+		t.Errorf("a pinned clock with no measure answered %v, want ErrUnmeasured", err)
+	}
+}
+
+// THE LATER OF TWO EVENTS IS THE LATER STAMP'S, whichever is asked, and the zero
+// Happened gives way to any. Mutation: answer the receiver.
+func TestTheLaterOfTwoEvents(t *testing.T) {
+	t.Parallel()
+	stamp := func(at time.Time) fleettime.Happened {
+		h, err := fleettime.New(func() time.Time { return at }, nil).Happened(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	early, late, none := stamp(when), stamp(when.Add(time.Second)), fleettime.Happened{}
+	for _, tc := range []struct{ a, b, want fleettime.Happened }{
+		{early, late, late}, {late, early, late}, {none, early, early}, {early, none, early}, {none, none, none},
+	} {
+		if got := tc.a.Later(tc.b); !got.Equal(tc.want) {
+			t.Errorf("%v later of %v is %v, want %v", tc.a.Shown(), tc.b.Shown(), got.Shown(), tc.want.Shown())
+		}
+	}
+}
+
+// A START IS SURELY AFTER AN EVENT AS ANOTHER EVENT WOULD BE: past both stamps'
+// errors, and never where either is missing. Mutation: compare the bare stamps.
+func TestAStartIsSurelyAfterAnEventOnlyPastBothErrors(t *testing.T) {
+	t.Parallel()
+	at := func(d time.Duration) fleettime.Clock {
+		return fleettime.New(func() time.Time { return when.Add(d) }, nil)
+	}
+	event, err := at(0).Happened(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const errs = 2 * fleettime.WindowClockErr
+	for _, tc := range []struct {
+		name  string
+		start fleettime.Started
+		event fleettime.Happened
+		after bool
+	}{
+		{"past both errors", at(errs + 1).Started(), event, true},
+		{"within them", at(errs).Started(), event, false},
+		{"before", at(-time.Hour).Started(), event, false},
+		{"no start", fleettime.Started{}, event, false},
+		{"no event", at(time.Hour).Started(), fleettime.Happened{}, false},
+	} {
+		if got := tc.start.SurelyAfter(tc.event); got != tc.after {
+			t.Errorf("%s: SurelyAfter %v, want %v", tc.name, got, tc.after)
+		}
+	}
+}

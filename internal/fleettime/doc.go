@@ -144,7 +144,8 @@
 // or between two proofs: two stamps compare only through a method naming both types
 // ([Deadline.Sooner], [Deadline.Later], [Lapse.Sooner], [Lapse.After],
 // [Started.Deadline], [Proved.Lapse], [Started.After], [Started.Before],
-// [Proved.After], [Happened.SurelyAfter]), which reads no clock, and a stamp
+// [Started.SurelyAfter], [Proved.After], [Happened.SurelyAfter],
+// [Happened.Later]), which reads no clock, and a stamp
 // judges only against a [Clock]. A raw time.Time edge is not exported either,
 // but the calendar's cut behind its marker: a caller that needs one is a judge
 // this package does not yet name, and gets a method here rather than an escape.
