@@ -524,7 +524,7 @@ func (in ReanchorInputs) splittingFurther() error {
 	}
 	return refuseReanchor("%s %s rows from a later reanchor of %s than this node's, made before that log was "+
 		"deleted, so the history to go on with is there. %s", words.And(peers), hold, in.Stream,
-		furtherRemedy(first, there, in.Stream))
+		furtherRemedy(first, there, in.Stream)+in.pastFurther(peers))
 }
 
 // pastRemedy is how this node's rows go on where peers re-anchored a log built again: by the
@@ -630,9 +630,26 @@ func (in ReanchorInputs) splittingDeleted(first ReanchoredElsewhere) error {
 			"here instead (`crewlet retention evict %s -confirm %s`) and re-run", first.Peer, first.Peer,
 			first.Peer, first.Peer)
 	}
+	remedy += in.pastFurther([]string{first.Peer})
 	return refuseReanchor("%s holds rows from a later reanchor of %s than this node's, made before that log was "+
 		"deleted. A snapshot is adopted whole, so the node whose rows go on re-anchors every log. %s", first.Peer,
 		first.Stream, remedy)
+}
+
+// pastFurther ends either refusal where that eviction is refused too ([ReanchorInputs.goesOn]), or the last
+// node left would be sent back and forth between the two.
+func (in ReanchorInputs) pastFurther(peers []string) string {
+	if !in.goesOn() {
+		return ""
+	}
+	they, their := "it comes", "its"
+	if len(peers) > 1 {
+		they, their = "they come", "their"
+	}
+	return fmt.Sprintf(". A log that was built again and lost its first records, or that begins past this node's "+
+		"rows, takes no eviction from this node. So if no node is left that can evict %s there, stop %s and re-run "+
+		"with the force flag. That gives up what only %s rows hold: when %s back, %s rows are replaced with this "+
+		"node's snapshot", words.And(peers), words.And(peers), their, they, their)
 }
 
 // furtherRemedy is what to do about a peer that stands further on a deleted stream: logs are

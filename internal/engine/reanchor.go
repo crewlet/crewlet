@@ -845,8 +845,8 @@ type ReanchorView struct {
 	Discards   *statelog.TailRecord
 	Discarding string
 
-	// Gone is, for the restored case, the records the log lost to the trim that this
-	// node's rows never had ([statelog.ReanchorInputs.Gone]), nil when none: Discarding
+	// Gone is, for the restored case and a log built again, the records the log lost to the trim
+	// that this node's rows never had ([statelog.ReanchorInputs.Gone]), nil when none: Discarding
 	// then says so, and going on without them takes [ReanchorRequest.Discard] as well.
 	Gone *statelog.GoneRecords
 

@@ -17,16 +17,18 @@ import (
 var evictNamed = regexp.MustCompile("`crewlet retention evict (\\S+) -confirm")
 
 // goesByWord is n's operator once every other node is gone for good, who does only what a refusal
-// itself names, each thing once until n goes on: evict a node, give a flag, start n empty. It answers
+// itself names, each thing once until n goes on: evict a node, give a flag, start n empty. AN EVICTION THAT
+// WAS REFUSED is made once more where it is named again, as is a run that left its record on the log. It answers
 // what n's operator was told, and the refusal that names nothing more, nil where n goes on.
 func (n *fleetNode) goesByWord(spared ...string) (told []string, last error) {
 	w := n.w
-	force, discard, emptied, did := false, false, false, map[string]bool{}
+	force, discard, emptied, did := false, false, false, map[string]int{}
 	for range 16 {
 		w.log.forget() // each try is minutes after the one before
 		if n.sync(); n.up() {
 			return told, nil
 		}
+		landed := len(w.log.recs)
 		_, err := n.reanchorsAs(force, false, discard)
 		if err == nil {
 			force, discard = false, false
@@ -37,7 +39,7 @@ func (n *fleetNode) goesByWord(spared ...string) (told []string, last error) {
 		told = append(told, text)
 		for _, named := range evictNamed.FindAllStringSubmatch(text, -1) {
 			for _, id := range w.known() {
-				if id != n.id && !did[id] && !slices.Contains(spared, id) &&
+				if id != n.id && did[id] < 2 && !slices.Contains(spared, id) &&
 					(named[1] == id || named[1] == "<node>" && strings.Contains(text, strconv.Quote(id))) {
 					evicts = id
 				}
@@ -45,12 +47,15 @@ func (n *fleetNode) goesByWord(spared ...string) (told []string, last error) {
 		}
 		switch {
 		case evicts != "":
-			did[evicts] = true
-			_, _ = n.gates(evicts, false, w.op())
+			did[evicts]++
+			if _, refused := n.gates(evicts, false, w.op()); refused == nil {
+				did[evicts] = 2
+			}
 		case !discard && strings.Contains(text, "discard flag"):
 			discard = true
 		case !force && strings.Contains(text, "force flag"):
 			force = true
+		case force && len(w.log.recs) > landed && strings.Contains(text, "force flag"):
 		case !emptied && strings.Contains(text, statelog.MoveAside):
 			emptied, force, discard = true, false, false
 			clear(did)
@@ -448,7 +453,8 @@ func fleetCopiesLive(t *testing.T, seed int64, pair bool) {
 		p.sameNumber(n)
 		before := len(p.told)
 		if p.writes(n); len(p.told) == before {
-			p.finds("DEAD END: %s is alone and its write isn't applied", n.id)
+			p.finds("DEAD END: %s is alone and its write isn't applied: it stands at %+v and holds %v", n.id, n.stands(),
+				slices.Sorted(maps.Keys(p.holds(n))))
 		}
 	}
 	if len(p.found) > 0 {

@@ -268,3 +268,38 @@ func TestABetterCopyFoundAgainGoesOnUnasked(t *testing.T) {
 		})
 	}
 }
+
+// THE LAST NODE BESIDE A PEER THAT STANDS FURTHER ON A DELETED LOG is told a way on where the new one lost
+// its first records, so that it takes no eviction from this node: b's rows are of the deleted log or empty.
+//
+// Mutation: name the eviction alone.
+func TestTheLastNodeBesideAPeerFurtherOnADeletedLogIsToldAWayOn(t *testing.T) {
+	t.Parallel()
+	for _, trimmed := range []bool{true, false} {
+		for _, empty := range []bool{true, false} {
+			t.Run(fmt.Sprintf("trimmed %v, empty %v", trimmed, empty), func(t *testing.T) {
+				t.Parallel()
+				w := newFleetWorld(t, "a", "b")
+				a, b := w.nodes[0], w.nodes[1]
+				a.opensRoom(1)
+				a.sync()
+				b.sync()
+				w.deleted()
+				a.goesOn(false)
+				a.opensRoom(2)
+				a.sync()
+				w.deleted()
+				b.takes("z-one", false)
+				b.takes("z-two", false)
+				w.nodes = []*fleetNode{b}
+				if trimmed {
+					w.trimmedTo(2)
+				}
+				if empty {
+					b.replaced(nil)
+				}
+				b.goesOnByWord()
+			})
+		}
+	}
+}

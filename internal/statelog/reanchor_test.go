@@ -280,6 +280,21 @@ func TestARefusalOverAReanchoredPeerNamesIt(t *testing.T) {
 		}
 	}
 
+	// WHERE THIS NODE CAN EVICT NOBODY the last one left is told of the flag as well.
+	// Mutation: name the eviction alone and this fails.
+	in.Trimmed, in.FurtherOnDeleted = true, two
+	_, err = statelog.PermitReanchor(in, confirmed())
+	said, _ = statelog.Tell(err)
+	if !strings.Contains(said, `stop "node-3" and "node-2" and re-run with the force flag`) {
+		t.Errorf("over a trimmed log and peers further on the deleted one the refusal says %q, want the flag", said)
+	}
+	guard := confirmed()
+	guard.Force = true
+	if _, err = statelog.PermitReanchor(in, guard); err != nil {
+		t.Errorf("with the flag it says %v, want it to go on", err)
+	}
+	in.Trimmed = false
+
 	// ONE WHOSE REANCHOR OPENS NO HIGHER A NUMBER is adopted from by nobody unasked.
 	// Mutation: say it adopts by itself and this fails.
 	in.FurtherOnDeleted = []statelog.FurtherPeer{{Node: "node-2", Level: true}}
