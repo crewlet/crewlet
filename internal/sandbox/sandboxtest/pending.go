@@ -106,6 +106,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 		{"ACountLandsWhereTheEndIsAlreadyRecorded", testACountLandsWhereTheEndIsAlreadyRecorded},
 		{"TheNextRequestIsNeverCarried", testTheNextRequestIsNeverCarried},
 		{"AHarnessEndWritesTheNextRequest", testAHarnessEndWritesTheNextRequest},
+		{"AShortResumeStands", testAShortResumeStands},
 		{"AHarnessEndWritesTheCountsAnchor", testAHarnessEndWritesTheCountsAnchor},
 		{"TheCopysWriterIsHandedToTheRelaunchAndNeverCarried", testTheCopysWriterIsHandedToTheRelaunchAndNeverCarried},
 		{"ALaunchRecordsWhatTheBriefItHandedLeftOut", testALaunchRecordsWhatTheBriefItHandedLeftOut},

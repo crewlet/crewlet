@@ -3494,8 +3494,8 @@ type PendingStore interface {
 
 	// MarkHarnessEnd records how the job's harness ended and what the newest request of the
 	// session its box ran carried, as a read collecting the job found them
-	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefusal],
-	// only ever set), in ONE WRITE, reporting whether
+	// ([LaunchRecord.HarnessEnd], [LaunchRecord.Context], [LaunchRecord.FellBackRefusal] and
+	// [LaunchRecord.ShortResume], each only ever set), in ONE WRITE, reporting whether
 	// the record changed. CUT OFF ONCE, CUT OFF FOR THE JOB ([HarnessEnd.after]): a cut-off
 	// end is recorded over an own-run end, never the reverse, and nothing over a word this
 	// build does not know. THE MEASURE BY ITS LINEAGE ([LaunchRecord.measured]) and THE
@@ -4607,6 +4607,12 @@ type LaunchRecord struct {
 	// (another harness, a thread not read whole, an older build's job, an unlanded write),
 	// each read as Context.
 	NextRequestTokens int64 `json:"next_request_tokens,omitempty"`
+
+	// ShortResume is how many tokens fewer the job's first request held than the session it
+	// continued had last carried ([PendingRun.shortResume]), recorded in the write that puts
+	// the job's own request in Context: a read made again has nothing left to compare. NEVER
+	// CARRIED, only ever set. Zero where it held them, or nothing says.
+	ShortResume int64 `json:"short_resume,omitempty"`
 
 	// BasisRestart is the newest place the session handed the run restarts at
 	// ([ResumedCount.Restart]), as the launch knew it when opening the job: for the copy

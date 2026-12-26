@@ -2759,14 +2759,14 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		return result, ended, nil
 	}
 	// AGAINST WHAT THE SESSION CARRIED BEFORE THIS JOB, which the write below
-	// replaces on the record with the job's own newest request.
+	// replaces on the record with the job's own newest request, and this with it.
 	result.ShortResume = run.shortResume(result)
 	// AND the copy's newest request size, the harness's count with its provider
 	// and release, its next-request estimate and why its box fell back, in the
 	// same write.
 	c.markHarnessEnd(ctx, run, EndRead{End: result.HarnessEnd, Request: result.LastRequest,
 		Count: result.ResumedCount, CountAnchor: result.CountAnchor, CountRelease: result.HarnessVersion,
-		Next: result.NextRequest, FellBackRefusal: result.FellBackRefusal})
+		Next: result.NextRequest, FellBackRefusal: result.FellBackRefusal, ShortResume: result.ShortResume})
 	if read == BoxReadPasses {
 		// NOTHING PAUSED: the ending keeps or reclaims the box, or the turn's
 		// next launch continues in it.

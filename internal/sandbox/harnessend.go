@@ -222,6 +222,9 @@ type EndRead struct {
 	// FellBackRefusal is the box's word on the loss its script refused the
 	// session chosen under, starting one of its own ([Result.FellBackRefusal]).
 	FellBackRefusal executorkeep.Loss
+	// ShortResume is how much less the job's first request held than the session
+	// it continued had carried ([Result.ShortResume]); zero where it held as much.
+	ShortResume int64
 }
 
 // NextRequest is what l, a job's record, says the copy its box holds sends
