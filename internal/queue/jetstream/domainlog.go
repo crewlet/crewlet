@@ -271,7 +271,8 @@ func appendMsg(subject, msgID string, expect *uint64, body []byte) *nats.Msg {
 // Asked as a read, for [DomainLog.stateInfo]'s reasons, and at the read term even
 // where its reply crosses a slow link, unlike [DomainLog.At]: every create and
 // every rejected append waits on it, and a request dropped across an election must
-// be re-asked in seconds. Across a leaf's link (package doc, "A message too large
+// be re-asked in seconds, though not every two once one is over
+// ([jsprovision.Timing.Easing]). Across a leaf's link (package doc, "A message too large
 // for a leader's reply is read raw") it reads headers ([copyRead.last]).
 func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, error) {
 	if l.copies != nil {
@@ -299,7 +300,10 @@ func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, 
 // newest is [DomainLog.LastSeq] on the word of one read, which finds nothing where
 // the server could not read the message too.
 func (l *DomainLog) newest(ctx context.Context, subject string) (seq uint64, found bool, err error) {
-	msg, err := jsprovision.ReadWith(ctx, l.q.provisioning(),
+	// THE WHOLE RECORD COMES BACK for its sequence, so the asks past an election's
+	// are spaced by what the largest takes to handle ([jsprovision.Timing.Easing]).
+	timing := l.q.provisioning().Easing(jsapi.Handling(l.q.largestMessage(l.stream)))
+	msg, err := jsprovision.ReadWith(ctx, timing,
 		func(ctx context.Context) (*jetstream.RawStreamMsg, error) {
 			return l.stream.GetLastMsgForSubject(ctx, subject)
 		}, nil)

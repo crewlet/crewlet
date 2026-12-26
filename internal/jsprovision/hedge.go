@@ -256,6 +256,14 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 		}
 	}
 
+	// termOf is how long the request just sent is waited for ([Timing.Easing]).
+	termOf := func() time.Duration {
+		if asks > 2 {
+			return t.ReadTerm + t.Heavy
+		}
+		return t.ReadTerm
+	}
+
 	// silence is what the requests nobody answered said, naming the reason
 	// where any of them did ([namedSilence]).
 	var silence error
@@ -342,7 +350,7 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 				continue
 			}
 			send()
-			term.Reset(t.ReadTerm)
+			term.Reset(termOf())
 		case <-watch:
 			owed = renewed() || owed
 			if !owed || overdue(ctx) || time.Since(sent) < pause {
@@ -357,7 +365,7 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 			}
 			reAsk = nil
 			send()
-			term.Reset(t.ReadTerm)
+			term.Reset(termOf())
 		case <-ctx.Done():
 			if late, ok := settled(); ok {
 				return late.v, late.err

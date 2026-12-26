@@ -1609,7 +1609,7 @@ func (e *embeddedServer) reached() nats.InProcessConnProvider {
 // acrossTunnel is a leaf's own server, counting how often its link was made anew by
 // the sockets the tunnel opened. NOTHING ELSE OPENS ONE: no probe goes through the
 // tunnel, so a link that stands counts none. The lease link is counted with the
-// data link, and its drop costs a read under way one request more.
+// data link, so its drop costs a read under way one request more, and no answer.
 type acrossTunnel struct {
 	nats.InProcessConnProvider
 	meter *LinkMeter

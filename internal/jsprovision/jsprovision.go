@@ -334,6 +334,10 @@ type Timing struct {
 	// [Timing.Following]. Required with Progress, and read with nothing else.
 	Beyond time.Duration
 
+	// Heavy is what the third request and each later one is given beyond the
+	// read term before it is presumed lost — see [Timing.Easing]. Zero for a read whose
+	// every request is given the same.
+	Heavy time.Duration
 	// Renewals, when set, is the connection a read's requests go out on, which
 	// tells a request lost with a dropped one — see [Timing.On]. Nil for a read
 	// that hears of no drop, and waits its term out.
@@ -390,6 +394,23 @@ func (t Timing) Unset() error {
 func (t Timing) Arriving(arrival time.Duration) Timing {
 	t.ReadTerm += arrival
 	t.Lookup += arrival
+	return t
+}
+
+// Easing is t for a read that must be asked again in seconds, since a writer
+// waits on it, though its reply may be megabytes. It asks at 0, 2 and 4 s, as every
+// read does: the leader an election makes answers from 2.0 to 2.2 s, so the second
+// request may be lost to it too. Each request from the third is given handling
+// beside the read term, the time such a reply takes to be built and decoded
+// (internal/jsapi's Handling).
+//
+// Asked at the read term throughout, a broker slower than that builds a whole
+// reply every two seconds for one reader, until they are more than a server lets
+// wait for a client and it closes the connection under them all. NOT THE REPLY'S
+// ARRIVAL: across a link that is minutes, and an election past the third request
+// would never be asked on.
+func (t Timing) Easing(handling time.Duration) Timing {
+	t.Heavy = handling
 	return t
 }
 

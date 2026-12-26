@@ -721,6 +721,43 @@ func TestARecordReadAcrossALinkIsGivenItsRecordsArrival(t *testing.T) {
 	}
 }
 
+// A WRITER'S LOOK AT A SUBJECT'S NEWEST RECORD DOES NOT PILE UP WHOLE REPLIES.
+//
+// The leader answers it with the record, which may be megabytes, and a broker
+// slower than the read term builds one for every request: at that cadence to the
+// read's ceiling they were more than a server lets wait for one client, and it
+// closed the connection under them. So it asks as often as any read while an
+// election runs, and then no sooner than the largest reply is handled. The cadence
+// is a hundredth of production's here, the handling the log's own.
+//
+// Mutation: ask at the read term throughout, and dozens are asked.
+func TestALookAtTheNewestRecordPilesUpNoReplies(t *testing.T) {
+	t.Parallel()
+	spec := probeDomain()
+	spec.MaxMessageBytes = queue.MaxPayloadBytes
+	ns, q := accountQueue(t, spec)
+	log, err := q.DomainLog(t.Context(), spec.Name)
+	if err != nil {
+		t.Fatalf("open the log: %v", err)
+	}
+	const subject = "crewlet.probe.log.task.a"
+	appendN(t, log, subject, 1)
+	timing := q.provisioning()
+	timing.ReadTerm, timing.ReAsk = timing.ReadTerm/100, timing.ReAsk/100
+	q.timing = timing
+
+	held := jsapitest.Hold(t, ns, jsapitest.MsgGet(spec.Name), nats.Token(leaderReadsToken))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, _, err = log.LastSeq(ctx, subject); !jsprovision.Unanswered(context.Background(), err) {
+		t.Fatalf("a look nobody answered said %v, want its silence", err)
+	}
+	if n := held.Count(); n < 2 || n > 3 {
+		t.Errorf("a look nobody answered was asked %d times in a second of a hundredth of the cadence, "+
+			"want the three an election is ridden out by", n)
+	}
+}
+
 // A QUEUE'S LINK IS READ OFF HOW ITS OWN CONNECTION WAS MADE, where the queue
 // is built.
 //

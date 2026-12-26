@@ -2,6 +2,7 @@ package jsprovision
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -206,6 +207,39 @@ func TestASecondCutIsAskedForWithinSeconds(t *testing.T) {
 		}
 		if r.err != nil || r.v != 7 {
 			t.Fatalf("the read answered (%d, %v), want the reply on the third connection", r.v, r.err)
+		}
+	})
+}
+
+// A READ EASED ASKS AS OFTEN AS ANY WHILE AN ELECTION RUNS, AND SELDOM AFTER.
+//
+// Its reply may be megabytes, and a broker slower than the read term builds one
+// for every request. Asked every two seconds to its ceiling, fifteen of them wait
+// for one client, which a server closes the connection over.
+//
+// Mutation: give every request the read term, and it asks fifteen times.
+// Mutation: ease from the second request, and one lost to an election at 2 s is
+// not asked again at 4.
+func TestAnEasedReadAsksSeldomOnceAnElectionIsOver(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const handling = 11 * time.Second
+		start := time.Now()
+		var at []time.Duration
+		_, err := ReadWith(t.Context(), Clustered(true).Timing().Easing(handling),
+			func(ctx context.Context) (int, error) {
+				at = append(at, time.Since(start)) // one at a time: seconds apart
+				<-ctx.Done()
+				return 0, ctx.Err()
+			}, nil)
+		if !Unanswered(t.Context(), err) {
+			t.Fatalf("a read nobody answered said %v, want its silence", err)
+		}
+		pace := ReadTerm + ReAsk
+		// The next would be due at the ceiling, past which nothing is asked.
+		want := []time.Duration{0, pace, 2 * pace, 3*pace + handling}
+		if !slices.Equal(at, want) {
+			t.Errorf("the read asked at %v, want %v", at, want)
 		}
 	})
 }
