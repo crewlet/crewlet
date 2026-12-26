@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/oidc/oidctest"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // sinceNotice is long enough after a notice that whatever begins then surely began
@@ -397,6 +398,36 @@ func TestAnUnreadableMarkOpensNothing(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A SESSION OPENED ON ANOTHER NODE AND THEN REFUSED IS ENDED WHEREVER IT CAN BE, as
+// a sign-out ends one: nobody holds it, so there is nothing to lose where only this
+// node can. Its person's account crossed with their row, or no mark would be read.
+//
+// Mutation: end it through this node's own writer alone.
+func TestASessionOpenedElsewhereAndRefusedIsEndedWhereItCanBe(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		there := &writtenElsewhere{}
+		ends := &signOutEnder{answer: func(context.Context, string) (statelog.Result, error) {
+			return applied(statelog.Position{Stream: "CREWLET_IAM_LOG", Seq: 69}), nil
+		}}
+		m := &marks{Fleet: memory.NewFleet(), unread: func(n int) bool { return n > 1 }}
+		r := newSignInRigWith(t, func(o *authapi.Options) {
+			o.Marks, o.Elsewhere = m, there.asPerson
+			o.Directory = answeredElsewhere{estate: o.Directory.(*estate), t: t}
+			o.Ends, o.EndsFor = ends, ends.asPerson
+		})
+		passwordOnly(r.estate)
+		r.estate.person.IssuerLink = "issuer:dana"
+		if rec := r.signIn(t, "jane.doe", password, ""); rec.Code != http.StatusServiceUnavailable || held(rec) {
+			t.Errorf("answered %d %s, a session held: %v; want 503 and none", rec.Code, rec.Body, held(rec))
+		}
+		if len(there.starts) != 1 || len(ends.closed) != 1 || ends.closed[0] != there.starts[0].Lineage || r.estate.closeCalls != 0 {
+			t.Errorf("opened %+v elsewhere and ended %v, %d by this node's own writer; want the one opened ended, none here",
+				there.starts, ends.closed, r.estate.closeCalls)
+		}
+	})
 }
 
 // WHOM NO NOTICE CAN NAME READS NO MARK: a person with no account at the issuer signs

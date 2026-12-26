@@ -83,6 +83,7 @@ func (d directory) SignIn(ctx context.Context, login, _ string) (iamdomain.SignI
 	var err error
 	if found.Person, _, err = d.PersonByLoginVouched(ctx, login); found.Person.ID != "" {
 		found.Person.Credentials = append(found.Person.Credentials, signInCredentials...)
+		found.Person.IssuerLink = "blind-of-the-issuers-account"
 	}
 	return found, err
 }

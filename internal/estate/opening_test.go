@@ -79,10 +79,11 @@ var (
 
 // A SIGN-IN'S ROWS CROSS AS THEY ARE STORED AND NARROWED to what it is decided
 // on: a sealed password and seed, the recovery codes' hashes, the keys the
-// company's passwords are under, and where the rows stand. No grant, no machine
+// company's passwords are under, the issuer's account linked, for its notices, and
+// where the rows stand. No grant, no machine
 // token's or link's hash, and nothing revoked.
 //
-// Mutation: answer the directory's row whole.
+// Mutations: answer the directory's row whole; leave the linked account out.
 func TestASignInsRowsCrossNarrowed(t *testing.T) {
 	t.Parallel()
 	f := newFleet(t, "data-a")
@@ -96,7 +97,7 @@ func TestASignInsRowsCrossNarrowed(t *testing.T) {
 	}
 	want := iamdomain.SignIn{PasswordKeys: []string{"k1", "k2"}, At: at, Lag: 3 * time.Second,
 		Person: iamdomain.Sighting{ID: "p-1", Kind: iam.KindPerson, Stage: iam.StageActive,
-			Login: "jane.doe", Seat: "jane", Credentials: []iamdomain.Credential{
+			Login: "jane.doe", Seat: "jane", IssuerLink: "blind-of-the-issuers-account", Credentials: []iamdomain.Credential{
 				{ID: "c-1", Method: iamdomain.MethodPassword, Verifier: verifier},
 				signInCredentials[0], signInCredentials[1]}}}
 	if !reflect.DeepEqual(got, want) {
