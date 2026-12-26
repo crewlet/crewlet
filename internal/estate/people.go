@@ -103,7 +103,7 @@ func holdsPeople(ctx context.Context, b Backend, notBefore iamdomain.Through, wh
 	}
 	if b.Reached != nil && reader.Through().Behind(notBefore) {
 		// WHAT IT CAME TO is read again below, whatever ended the wait.
-		_, _, _ = waitFloor(ctx, b, notBefore.At, false)
+		_, _ = waitFloor(ctx, b, notBefore.At, false)
 	}
 	if !reader.Through().Covers(notBefore) {
 		return declined{cause: fmt.Errorf("its identity rows are not known to hold "+
