@@ -897,10 +897,11 @@ func TestADisableIsMarkedOnTheFleetsTime(t *testing.T) {
 	}
 }
 
-// A SIGN-IN ONE NODE CAN'T DATE IS OVER WHERE A NOTICE STANDS, and goes through where
-// none does: a node with no measure of the fleet's time can't say it began since.
-// Mutation: take this node's own clock for it.
-func TestASignInWithNoMeasuredBeginningIsOverWhereANoticeStands(t *testing.T) {
+// A SIGN-IN ONE NODE CAN'T DATE IS TOLD TO TRY AGAIN WHERE A NOTICE STANDS, and goes
+// through where none does: a node with no measure of the fleet's time can't say it
+// began since. Nothing was wrong with what the person gave, so it counts against
+// nobody. Mutations: take this node's own clock for it; refuse it as a wrong password.
+func TestASignInWithNoMeasuredBeginningIsAskedAgainWhereANoticeStands(t *testing.T) {
 	t.Parallel()
 	for _, stands := range []bool{false, true} {
 		fleet := memory.NewFleet()
@@ -920,10 +921,17 @@ func TestASignInWithNoMeasuredBeginningIsOverWhereANoticeStands(t *testing.T) {
 		}
 		want := http.StatusOK
 		if stands {
-			want = http.StatusUnauthorized
+			want = http.StatusServiceUnavailable
 		}
-		if rec := r.signIn(t, "jane.doe", password, ""); rec.Code != want {
+		rec := r.signIn(t, "jane.doe", password, "")
+		if rec.Code != want || stands && rec.Header().Get("Retry-After") == "" {
 			t.Errorf("a notice standing %v: answered %d %s, want %d", stands, rec.Code, rec.Body, want)
+		}
+		if _, failed := r.audit.snapshot(); len(failed) != 0 {
+			t.Errorf("a notice standing %v: counted %+v as failed", stands, failed)
+		}
+		if stands && len(r.estate.starts) != 0 {
+			t.Errorf("recorded %d sessions, want none", len(r.estate.starts))
 		}
 	}
 }

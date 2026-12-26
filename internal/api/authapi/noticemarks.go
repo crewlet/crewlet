@@ -75,7 +75,8 @@ func disabledBy(disable oidc.Disable) time.Time {
 
 // begins is now as the beginning of a sign-in a notice is ordered against. ZERO
 // WHERE THIS NODE HAS NO MEASURE of the fleet's time, which waits for none: such a
-// sign-in is not provably since any notice, and is over where a mark stands.
+// sign-in can't be told from one before a notice, and opens nothing where a mark of
+// its account stands ([errUndated]).
 func (s *Service) begins(ctx context.Context) fleettime.Happened {
 	at, err := s.signer.Clock().Pinned().Happened(ctx)
 	if err != nil {
@@ -90,8 +91,10 @@ type nameable struct {
 	// subject and session are the blinds of the issuer's account and session.
 	subject, session string
 
-	// since reports whether the sign-in surely began after a notice.
-	since func(fleettime.Happened) bool
+	// since reports whether the sign-in surely began after a notice, and undated is
+	// a sign-in whose beginning this node could not measure ([Service.begins]).
+	since   func(fleettime.Happened) bool
+	undated bool
 }
 
 // nameable is what a notice can name of held's sign-in: the account it was proved by
@@ -101,9 +104,9 @@ type nameable struct {
 // ends that session, and would never find its replacement.
 func (how signIn) nameable(held iamdomain.Sighting) nameable {
 	n := nameable{subject: cmp.Or(how.proof.Issuer, held.IssuerLink), session: how.issuerSession,
-		since: how.began.SurelyAfter}
+		since: how.began.SurelyAfter, undated: how.began.IsZero()}
 	if how.replaces != "" {
-		n.since = how.signedIn.SurelyAfter
+		n.since, n.undated = how.signedIn.SurelyAfter, false
 	}
 	return n
 }
@@ -111,13 +114,14 @@ func (how signIn) nameable(held iamdomain.Sighting) nameable {
 // nameable is what a notice can name of a flight the issuer answered for subject,
 // under its session.
 func (f flight) nameable(subject, session string) nameable {
-	return nameable{subject: subject, session: session, since: f.Stamped.SurelyAfter}
+	return nameable{subject: subject, session: session, since: f.Stamped.SurelyAfter,
+		undated: f.Stamped.IsZero()}
 }
 
 // noticedOver reports whether a notice ended the sign-in n names: ANY notice of its
 // issuer's session, which never comes back, and one of its subject that the sign-in
-// did not surely begin after. An error is a mark nobody could read, which opens
-// nothing.
+// did not surely begin after. An error opens nothing: a mark nobody could read, or
+// one a sign-in with no measured beginning can't be told from ([errUndated]).
 func (s *Service) noticedOver(ctx context.Context, n nameable) (bool, error) {
 	if n.session != "" {
 		if _, marked, err := s.marks.NoticeMark(ctx, issuerSessionMark(n.session)); err != nil || marked {
@@ -128,7 +132,13 @@ func (s *Service) noticedOver(ctx context.Context, n nameable) (bool, error) {
 		return false, nil
 	}
 	at, marked, err := s.marks.NoticeMark(ctx, issuerSubjectMark(n.subject))
-	return marked && !n.since(at), err
+	if err != nil || !marked {
+		return false, err
+	}
+	if n.undated {
+		return false, errUndated
+	}
+	return !n.since(at), nil
 }
 
 // noticedOverSince is [Service.noticedOver] for a session already recorded, asked
@@ -138,8 +148,8 @@ func (s *Service) noticedOverSince(ctx context.Context, n nameable) (bool, error
 	defer cancel()
 	for {
 		over, err := s.noticedOver(ctx, n)
-		if err == nil {
-			return over, nil
+		if err == nil || errors.Is(err, errUndated) {
+			return over, err
 		}
 		select {
 		case <-ctx.Done():
@@ -151,6 +161,11 @@ func (s *Service) noticedOverSince(ctx context.Context, n nameable) (bool, error
 
 // errNoticed is a sign-in the issuer's notice ended before it was through.
 var errNoticed = errors.New("authapi: the issuer said the sign-in's account or session is over")
+
+// errUndated is a sign-in this node had no measure to date, where a notice of its
+// account stands: it can't say which came first, so the person is told to try again.
+var errUndated = errors.New("authapi: this node had no measure of the fleet's time to date the " +
+	"sign-in by, and a notice of its account stands")
 
 // sparedByNotices answers a sign-in or a replacement that a notice ended, or that
 // can't be told from one, and reports whether it may go on. Asked BEFORE anything is

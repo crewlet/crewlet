@@ -822,8 +822,9 @@ type signIn struct {
 
 	// began is when the sign-in began, for the issuer's notices to be ordered
 	// against ([signIn.nameable]): at the issuer for one through it, and as the
-	// request came for a password's. Zero is over wherever a notice stands. A
-	// replacement states none, being as old as the session it replaces.
+	// request came for a password's. Zero can't be told from one before a notice
+	// ([errUndated]). A replacement states none, being as old as the session it
+	// replaces.
 	began fleettime.Happened
 
 	// enrol opens a session that may only enrol a second factor whatever the
