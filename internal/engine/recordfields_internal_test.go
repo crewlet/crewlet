@@ -180,6 +180,7 @@ var fieldsRead = map[string][]string{
 		"Generation.Gates: (generation) mutation.gates gate",
 		"Identifiers.Issuer: (enrol) mutation.holds.issuer",
 		"RecordEnvelope.Op link: op=link",
+		"Session.IssuerCheck: mutation.issuer_check",
 		"Session.IssuerSession: mutation.issuer_session",
 		"Sweep.Closed: (sweep) mutation.closed",
 	},
