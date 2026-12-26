@@ -252,11 +252,7 @@ func (w *Writer) For(p iam.Principal) *Writer {
 		return nil
 	}
 	actor := iam.ActorFor(p)
-	next := *w
-	next.Actor = actor.Name
-	next.ActorKind = p.Kind
-	next.OperatorID = actor.OperatorID
-	return &next
+	return w.by(Author{Name: actor.Name, Kind: p.Kind, OperatorID: actor.OperatorID})
 }
 
 // announce publishes one decided fact once its record is known to have landed.

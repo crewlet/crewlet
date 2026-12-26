@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -53,7 +52,7 @@ func agentsSources(t *testing.T, doc string, statuses map[string][]coord.MCPServ
 	if err != nil {
 		t.Fatal(err)
 	}
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	for _, node := range []string{"node-a", "node-b"} {
 		presentNode(t, backend, node, &coord.NodeStatusRecord{MCP: statuses[node]})
 	}

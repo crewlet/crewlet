@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"maps"
 	"strconv"
 	"strings"
 	"testing"
@@ -148,5 +149,42 @@ func TestABoxsGitDialsGitletAsTheBoxReachesTheEngineHost(t *testing.T) {
 					GitConfigParametersVar, got, scope)
 			}
 		})
+	}
+}
+
+// GIT'S COUNTED ENTRIES CLOSE UP OVER WHAT WAS LEFT OUT, the rest in their order under
+// new numbers; a hole that is the operator's own stays, for the launch to name.
+//
+// Mutations, each red: leave the entry's key; leave the count, or the numbers; close
+// the operator's hole too.
+func TestGitsCountedEntriesCloseUpOverOneLeftOut(t *testing.T) {
+	t.Parallel()
+	entries := func(count string, pairs ...string) map[string]string {
+		env := map[string]string{"MODE": "strict", GitConfigCountVar: count}
+		for _, pair := range pairs {
+			name, value, _ := strings.Cut(pair, "=")
+			env["GIT_CONFIG_"+name] = value
+		}
+		return env
+	}
+	left := func(name string) bool { return name == gitConfigValue+"1" || name == gitConfigKey+"0" }
+	for name, tc := range map[string]struct {
+		env, want map[string]string
+		moved     map[string]string
+	}{
+		"the middle one": {
+			env:   entries("3", "KEY_0=a", "VALUE_0=1", "KEY_1=b", "KEY_2=c", "VALUE_2=3"),
+			want:  entries("2", "KEY_0=a", "VALUE_0=1", "KEY_1=c", "VALUE_1=3"),
+			moved: map[string]string{gitConfigKey + "2": gitConfigKey + "1", gitConfigValue + "2": gitConfigValue + "1"}},
+		"the only one": {env: entries("1", "VALUE_0=1"), want: entries("0")},
+		"none":         {env: entries("1", "KEY_0=a", "VALUE_0=1"), want: entries("1", "KEY_0=a", "VALUE_0=1")},
+		"and one the operator forgot": {env: entries("3", "KEY_0=a", "VALUE_0=1", "KEY_1=b"),
+			want: entries("3", "KEY_0=a", "VALUE_0=1", "KEY_1=b")},
+		"a count that is none": {env: entries("many", "KEY_1=b"), want: entries("many", "KEY_1=b")},
+	} {
+		moved := CloseGitEntries(tc.env, left)
+		if !maps.Equal(tc.env, tc.want) || !maps.Equal(moved, tc.moved) {
+			t.Errorf("%s: %v, moved %v; want %v, moved %v", name, tc.env, moved, tc.want, tc.moved)
+		}
 	}
 }

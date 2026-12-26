@@ -48,13 +48,13 @@ var openCodeBridgedPrefix = sync.OnceValue(func() string {
 	return p.ModelToolPrefix()
 })
 
-// holdingsFloor is the oldest release of [openCodeHoldingsReleases]
-// ([releaseSetFloor]).
-func (OpenCode) holdingsFloor() string { return releaseSetFloor(openCodeHoldingsReleases) }
+// holdingsFloor is the oldest release whose sessions a box continues
+// ([OpenCode.releases]).
+func (OpenCode) holdingsFloor() string { return openCodeRelease() }
 
 // checkHoldings holds ask, and the archive its row describes, to what an
-// OpenCode reading answers, before anything is opened: a writer the set reads,
-// the archive's and the ask's alike, compared whole; a session id of
+// OpenCode reading answers, before anything is opened: a writer this build reads
+// ([openCodeReads]), the archive's and the ask's alike, compared whole; a session id of
 // OpenCode's shape; a run whose start the capture names; 1 to
 // [sandbox.MaxBridgeCalls] calls, at least one asked, each with its admission
 // place, each asked one keyed by its place in the log alone (callKey's
@@ -62,9 +62,10 @@ func (OpenCode) holdingsFloor() string { return releaseSetFloor(openCodeHoldings
 // not list within the log's own bounds.
 func (OpenCode) checkHoldings(archive sandbox.SessionArchive, ask sandbox.HoldingsAsk) error {
 	switch {
-	case !openCodeHoldingsRead(ask.Resumer) || archive.Version != ask.Resumer:
-		return &holdingsError{why: fmt.Sprintf("OpenCode %.64q wrote the session, and a reading reads only the "+
-			"releases its rules were measured on (openCodeHoldingsRead, internal/sandbox/executor)", archive.Version)}
+	case !openCodeReads(ask.Resumer) || archive.Version != ask.Resumer:
+		return &holdingsError{why: fmt.Sprintf("OpenCode %.64q wrote the session and %.64q continues it, and a "+
+			"reading reads one release's own, %s or newer (openCodeReads, internal/sandbox/executor)",
+			archive.Version, ask.Resumer, openCodeRelease())}
 	case !strings.HasPrefix(archive.SessionID, "ses_") || !sandbox.ValidSessionID(archive.SessionID):
 		return &holdingsError{why: "the session's id names no OpenCode session"}
 	case !archive.RunStart.Known():
@@ -616,10 +617,11 @@ func (w *openCodeHoldingsWalk) messageEnd(keys openCodeKeys) error {
 }
 
 // openCodeAssistantNames are the names an assistant step may hold
-// ([openCodeMessageNames]): those the measured releases write, `metadata` not
-// among them, and none a person's or a compaction's.
+// ([openCodeMessageNames]): those OpenCode's own schema of one gives it (2.3.2,
+// and 2.6.7, which adds `credentialID`, the login a step was answered under),
+// `metadata` not among them, and none a person's or a compaction's.
 var openCodeAssistantNames = namesMask(msgID, msgType, msgAgent, msgModel, msgContent, msgSnapshot, msgFinish,
-	msgRawFinish, msgProviderState, msgNative, msgCost, msgTokens, msgError, msgRetry, msgTime)
+	msgRawFinish, msgProviderState, msgNative, msgCost, msgTokens, msgError, msgRetry, msgTime, msgCredentialID)
 
 // namesMask is the mask of a decode's names of the indexes given ([openCodeKeys]).
 func namesMask(indexes ...int) uint32 {

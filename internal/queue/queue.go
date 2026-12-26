@@ -110,13 +110,14 @@
 //     publishes one row. queuetest holds both backends to it:
 //     publish_mints_a_zero_timestamp_from_the_contracts_mint and
 //     a_set_timestamp_is_kept.
-//   - A failed verb is MARKED with one of four sentinels when the failure is
+//   - A failed verb is MARKED with one of five sentinels when the failure is
 //     one a caller acts on, and nothing else about it may be branched on:
 //     ErrTooLarge (the event can never fit — permanent), ErrNotLive (this
 //     queue consumes and answers nothing until it is started again),
 //     ErrUnavailable (the broker did not answer — a CONDITION, which the
-//     same call made again in a moment may clear) and ErrAttachmentGone (a
-//     hold named an attachment that has ended). An unmarked failure is
+//     same call made again in a moment may clear), ErrNobodyServes (an ask
+//     that was handed to nobody) and ErrAttachmentGone (a hold named an
+//     attachment that has ended). An unmarked failure is
 //     none of those: the caller's own mistake, or a broker answer that
 //     waiting does not change.
 //
@@ -296,9 +297,9 @@ var log = logging.Get("queue.contract")
 
 // ErrTooLarge reports that an event does not fit on the wire.
 //
-// ONE OF THE FOUR SENTINELS THE LAYERS ABOVE MAY BRANCH ON (ErrNotLive,
-// ErrUnavailable and ErrAttachmentGone are the others): each backend
-// translates its own refusal into this.
+// ONE OF THE FIVE SENTINELS THE LAYERS ABOVE MAY BRANCH ON (ErrNotLive,
+// ErrUnavailable, ErrNobodyServes and ErrAttachmentGone are the others): each
+// backend translates its own refusal into this.
 //
 // "Too large" is the one PERMANENT publish failure; a producer unable to tell
 // it from ErrUnavailable must retry everything forever. Sizing input against
@@ -546,7 +547,7 @@ type BatchHandler func(ctx context.Context, evs []*events.Event) Result
 
 // ErrNotLive reports that a verb reached a queue that is not live: never
 // started, stopped, or holding a connection its client closed for good (which
-// stops the node). ONE OF THE FOUR SENTINELS THE LAYERS MAY BRANCH ON (see
+// stops the node). ONE OF THE FIVE SENTINELS THE LAYERS MAY BRANCH ON (see
 // ErrTooLarge): each backend wraps its own error (jetstream.ErrClosed,
 // memory.ErrNotStarted) in this.
 //
@@ -571,11 +572,19 @@ var ErrNotLive = errors.New("queue: not live")
 // disconnected is marked.
 var ErrUnavailable = errors.New("queue: broker unavailable")
 
+// ErrNobodyServes reports an ask whose request WAS HANDED TO NOBODY: the broker this client is on
+// knew of no process serving the subject. So nothing was done about it, and asking again repeats
+// nothing. It proves no process gone: another member hears of a [EventQueue.Serve] a moment after it
+// returns, and a leaf whose link is down of none. Silence is the other thing, an empty answer and no
+// error: whoever was handed the request may have acted. AN OPERATOR'S OWN BROKER ERRS TOWARDS SILENCE:
+// a request passed to a gateway counts as handed over, and a server too old to say so says nothing.
+var ErrNobodyServes = errors.New("queue: nobody serves the subject, so the request was handed to nobody")
+
 // ErrAttachmentGone reports a PauseTopic for an attachment that is not the
 // pair's current one: a Detach has ended it, or it is the zero Attachment,
 // which names none. Nothing was held.
 //
-// ONE OF THE FOUR SENTINELS THE LAYERS ABOVE MAY BRANCH ON, and what it tells
+// ONE OF THE FIVE SENTINELS THE LAYERS ABOVE MAY BRANCH ON, and what it tells
 // a caller is that the seat it decided to hold is no longer attached under
 // the attachment it decided for: the release that ended it dropped every hold
 // it carried, and the holder that attaches next takes its own. So it is an
@@ -1092,14 +1101,14 @@ type EventQueue interface {
 	AddPublishListener(l PublishListener)
 
 	// Ask scatters one request to every process serving subject and collects
-	// replies until want arrive or ctx is done; want of 0 waits out the deadline
-	// UNLESS NOBODY SERVES subject: then it returns at once, no reply, no error.
+	// replies until want arrive or ctx is done; want of 0 waits out the deadline.
+	// WHERE NOBODY SERVES subject it says so at once ([ErrNobodyServes]).
 	// EPHEMERAL, hence a verb of its own: nothing is retained, redelivered or
 	// recorded (durable verbs would make the audit log a function of typing).
 	// FEWER REPLIES THAN want IS NOT AN ERROR: a slow or absent peer is
 	// ordinary. EVERY REPLY HERE WHEN ctx ENDS IS COLLECTED, however late its
-	// asker looks. An error means the ask could not be made, never "nobody
-	// received it". A BROKER THIS NODE CANNOT REACH IS REFUSED BEFORE ANYTHING
+	// asker looks. An error means nobody was handed the request, never "nobody
+	// answered it". A BROKER THIS NODE CANNOT REACH IS REFUSED BEFORE ANYTHING
 	// IS SENT (ErrUnavailable), never buffered to go out after its asker was
 	// told it failed. REPLIES ARE UNORDERED and carry no sender: only the
 	// payload can say who did not answer.
@@ -1107,8 +1116,8 @@ type EventQueue interface {
 
 	// AskEach is [EventQueue.Ask] with each reply handed to each AS IT
 	// ARRIVES rather than collected for the end, until ctx is done or each
-	// answers false. Everything Ask promises holds: an ask nobody serves
-	// returns at once, nothing is retained, fewer replies than hoped for is not
+	// answers false. Everything Ask promises holds: an ask nobody serves is
+	// refused at once as one, nothing is retained, fewer replies than hoped for is not
 	// an error, a broker this node cannot reach is refused before anything is
 	// sent, and the replies are unordered and carry no sender.
 	//

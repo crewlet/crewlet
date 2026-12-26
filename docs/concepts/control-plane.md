@@ -341,7 +341,7 @@ That is the whole exposure, so **the apply does not wait for in-flight turns**: 
 }
 ```
 
-`GET /ready` is what steers traffic, and it fails on `shed` and `stuck` only:
+`GET /ready` is what steers traffic, and `shed` and `stuck` are the only postures that fail it:
 
 | Posture | `/ready` | Why |
 |---|---|---|
@@ -353,7 +353,7 @@ That is the whole exposure, so **the apply does not wait for in-flight turns**: 
 
 That is an ingress node's `/ready`. A node without the `ingress` role takes no traffic, so its `/ready` asks whether it is doing its work: the same postures fail it, beside a broken broker link, a lapsed presence lease and a withheld seat admission; see [Probes on a node without ingress](../reference/api-endpoints.md#probes-on-a-node-without-ingress).
 
-Both probes say *why*. `/health` carries the posture, and `/ready` names in `reason` what took the node out of rotation: `draining`, `unconfigured`, `shed` or `stuck`; `estate_behind` on a node whose own estate copy is out of service and whose view of the fleet has been unreadable over a minute (not a posture; see [the routes table](../reference/api-endpoints.md#routes)); and `starting` before the node serves, or `engine_failed` while [its engine can't run](../reference/api-endpoints.md#while-a-nodes-engine-cant-run). A drain outranks a posture in both, being the operator's own action.
+Both probes say *why*. `/health` carries the posture, and `/ready` names in `reason` what took the node out of rotation: `draining`, `unconfigured`, `shed` or `stuck`; `estate_behind` on a node whose own estate copy is out of service and whose view of the fleet has been unreadable over a minute (not a posture; see [the routes table](../reference/api-endpoints.md#routes)); and `starting` before the node serves, `engine_failed` while [its engine can't run](../reference/api-endpoints.md#while-a-nodes-engine-cant-run), or `engine_stopped` while [it is stopped](../reference/api-endpoints.md#while-a-node-is-stopped). A drain outranks a posture in both, being the operator's own action.
 
 ### Reading a stuck node
 

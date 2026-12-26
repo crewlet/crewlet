@@ -255,7 +255,7 @@ func (k *KeptFiles) List(context.Context) ([]KeptBox, error) {
 		switch {
 		case absent(readErr), errors.Is(readErr, errNotKeptRecord): // forgotten since the listing, or none
 		case readErr != nil:
-			short.boxes, short.err = append(short.boxes, id), errors.Join(short.err, readErr)
+			short.boxes, short.err = append(short.boxes, id), errors.Join(short.err, fmt.Errorf("the record %s: %w", name, readErr))
 		case r.Engine == engine:
 			out = append(out, r)
 		}

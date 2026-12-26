@@ -95,9 +95,15 @@ const (
 
 	// RefuseBrokerUnreachable — the broker did not answer, so no read
 	// index could be established: neither the barrier a linearizable read
-	// appends nor this node's reading of its log's ends and eviction row
-	// ([ReaderDeps.Health]).
+	// appends nor this node's reading of its log's ends ([ReaderDeps.Health]).
 	RefuseBrokerUnreachable ReadRefusal = "broker_unreachable"
+
+	// RefuseStoreUnreadable — this node could not read its own database, where
+	// its eviction row is, so it cannot say whether its rows count
+	// ([ErrStoreUnreadable]). The broker may be fine. Retryable, as the write
+	// refused over the same row is ([ReasonEvictionUnknown]): an adoption's
+	// swap and a table not yet made clear by themselves.
+	RefuseStoreUnreadable ReadRefusal = "store_unreadable"
 
 	// RefuseNoQuorum — the barrier on a log SEVERAL members store did not
 	// commit: in the read index's own budget, or in what a served request's
@@ -153,8 +159,8 @@ const (
 var ReadRefusals = []ReadRefusal{
 	RefuseBehind, RefuseDeferred, RefuseDeferredScopeUnknown, RefuseStalled,
 	RefuseBelowFloor, RefuseFloorUnknown, RefuseEvicted, RefuseBrokerUnreachable,
-	RefuseNoQuorum, RefuseBrokerStalled, RefuseLogFull, RefuseBrokerRefused,
-	RefuseWrongStream, RefuseTooStale, RefuseMaintenance,
+	RefuseStoreUnreadable, RefuseNoQuorum, RefuseBrokerStalled, RefuseLogFull,
+	RefuseBrokerRefused, RefuseWrongStream, RefuseTooStale, RefuseMaintenance,
 }
 
 // Valid reports whether a refusal code off the wire is one this build knows.
@@ -170,11 +176,15 @@ func (r ReadRefusal) Valid() bool { return slices.Contains(ReadRefusals, r) }
 func (r ReadRefusal) Retryable() bool {
 	switch r {
 	case RefuseBehind, RefuseNoQuorum, RefuseBrokerStalled, RefuseBrokerUnreachable,
-		RefuseStalled, RefuseBelowFloor, RefuseFloorUnknown:
+		RefuseStoreUnreadable, RefuseStalled, RefuseBelowFloor, RefuseFloorUnknown:
 		return true
 	}
 	return false
 }
+
+// lag reports whether r is this node's ordinary lag, a wait and no fault: what
+// [KindReadRefusals] never counts.
+func (r ReadRefusal) lag() bool { return r == RefuseBehind || r == RefuseTooStale }
 
 // Elsewhere reports whether ANOTHER node may serve a read this one refused
 // with r: every code but four facts about the whole fleet — `log_full` and
@@ -260,10 +270,11 @@ func RetryHint(code ReadRefusal, lag uint64, recordsPerSecond float64) time.Dura
 		return ElectionRetryHint
 	case RefuseBrokerStalled:
 		return StalledRetryHint
-	case RefuseFloorUnknown, RefuseBelowFloor:
-		// ONE HEARTBEAT, never the drain: neither clears by applying
-		// what is ahead. The floor is read again, and a below-floor
-		// node's rejoin requested, on the position heartbeat.
+	case RefuseFloorUnknown, RefuseBelowFloor, RefuseStoreUnreadable:
+		// ONE HEARTBEAT, never the drain: none clears by applying what is
+		// ahead. The floor is read again, and a below-floor node's rejoin
+		// requested, on the position heartbeat, and a database that did not
+		// answer gains nothing from being asked sooner.
 		return coord.ReconcileInterval
 	}
 	if recordsPerSecond <= 0 || lag == 0 {
@@ -414,7 +425,12 @@ type Reader struct {
 	drain   func() float64
 	namedBy func(Health, ReadRefusal) (Kind, bool)
 	metrics *metrics.Recorder
+	runs    refusalRuns
 }
+
+// RefusedRun is the longest run of refused reads of this log standing at now
+// ([RefusedRun]), zero where none does: what [KindReadRefusals] judges.
+func (r *Reader) RefusedRun(now time.Time) RefusedRun { return r.runs.longest(now) }
 
 // readStore is the database, as narrowly as a read needs it.
 type readStore interface {
@@ -451,11 +467,11 @@ type ReaderDeps struct {
 	// ends ([Health.FirstSeq], [Health.LastSeq], [Health.Lag]) no older than
 	// the provider's refresh (the engine's: re-read each second, at most three
 	// seconds old with the [ReadBudget] that bounds it), past which no health
-	// is served. AN ERROR IS A HEALTH NOBODY COULD READ, refused
-	// [RefuseBrokerUnreachable] at every level; its own return, since folded
-	// into [Health.Err] (an applier's stop) it names the wrong code. Where only
-	// the floor is unread, a provider hands the last one with its instant, and
-	// the read refuses [RefuseFloorUnknown].
+	// is served. AN ERROR IS A HEALTH NOBODY COULD READ, refused with
+	// [UnreadRefusal]'s code (its own database's failure is marked): folded into
+	// [Health.Err], an applier's stop, it names the wrong one. Where only the
+	// floor is unread, a provider hands the last with its instant, and the read
+	// refuses [RefuseFloorUnknown].
 	Health func() (Health, error)
 
 	// Drain is the observed records-per-second every retry hint divides by
@@ -463,8 +479,8 @@ type ReaderDeps struct {
 	Drain func() float64
 
 	// NamedBy is the alarm that already says why a read is refused with a code on
-	// a health ([Runner.NamedBy]), which the refusal is counted under so `read_refusals`
-	// does not say it again. Nil names none.
+	// a health ([Runner.NamedBy]), which the refusal is counted under and kept out of
+	// [Reader.RefusedRun], so `read_refusals` does not say it again. Nil names none.
 	NamedBy func(Health, ReadRefusal) (Kind, bool)
 
 	Metrics *metrics.Recorder
@@ -600,7 +616,7 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 	}
 	h, unread := r.health()
 	if unread != nil {
-		return r.refuse(Health{}, q, RefuseBrokerUnreachable, unreadHealth(unread), started)
+		return r.refuse(Health{}, q, UnreadRefusal(unread), unreadHealth(unread), started)
 	}
 
 	// 1. THE LOCAL REFUSALS, in order.
@@ -709,7 +725,7 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 		// describes another moment.
 		post, unread := r.health()
 		if unread != nil {
-			return r.refusePaid(Health{}, q, RefuseBrokerUnreachable, unreadHealth(unread), started, paid)
+			return r.refusePaid(Health{}, q, UnreadRefusal(unread), unreadHealth(unread), started, paid)
 		}
 		answer.Lag = post.Lag
 		if refusal := r.pastBound(q, post); refusal != nil {
@@ -763,6 +779,7 @@ func (r *Reader) serveRead(ctx context.Context, q Query, fn func(*sql.Tx, Positi
 		return Answer{}, err
 	}
 
+	r.runs.served(q.Level, h.Deferred > 0)
 	r.observeServed(q.Level, started)
 	return answer, nil
 }
@@ -1142,11 +1159,13 @@ func (r *Reader) refusePaid(h Health, q Query, code ReadRefusal, detail string, 
 	if h.Lag != nil {
 		lag = *h.Lag
 	}
+	alarm := "none"
+	if kind, named := r.namedBy(h, code); named {
+		alarm = string(kind)
+	} else {
+		r.runs.refused(q.Level, code, time.Now())
+	}
 	if r.metrics != nil {
-		alarm := "none"
-		if kind, named := r.namedBy(h, code); named {
-			alarm = string(kind)
-		}
 		r.metrics.Add(metrics.StatelogReadRefusals, 1, metrics.Attrs{
 			"domain": r.domain.Name(), "level": string(q.Level), "code": string(code),
 			"alarm": alarm,

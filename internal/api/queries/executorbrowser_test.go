@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/browser/screen"
-	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -248,7 +247,7 @@ func TestARunNoRecordNamesIsNotRunningAndAsksNoHolder(t *testing.T) {
 	}
 	broker := &countingBroker{}
 	reader, err := screen.NewReader(screen.FleetOptions{Node: "node-a", Broker: broker,
-		Leases: coordmemory.New(), Wires: wires})
+		Leases: queries.StillLeases(), Wires: wires})
 	if err != nil {
 		t.Fatal(err)
 	}

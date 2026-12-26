@@ -362,9 +362,9 @@ func (f HarnessPut) Inline() bool { return f.Object == "" }
 // session row still names a session, then releases the seat's oldest archives
 // while they pass Budget together. TAKE records By as the next turn restoring
 // it, where the row names Object, By is live and continues this turn's session
-// (its row's base), and no live turn took it first: a taker whose turn ended
-// without restoring it is taken over. RELEASE removes the row where it names
-// Object, for Reason. Each writes nothing where the rows no longer admit it.
+// (its row's base), and the row is held as Held says: By's launch found that
+// holder over. RELEASE removes the row where it names Object and is held so, for
+// Reason. Each writes nothing where the rows no longer admit it.
 type BoxArchive struct {
 	Handle          string `json:"handle"`
 	Turn            string `json:"turn"`
@@ -397,9 +397,44 @@ type BoxArchive struct {
 	// record ([executorkeep.BoxArchiveRow.MemoryLaunch]).
 	MemoryLaunch string `json:"memory_launch,omitempty"`
 
-	// By is a take's next turn; Reason a release's.
+	// By is a take's next turn, or a return's; Reason a release's.
 	By     string                  `json:"by,omitempty"`
 	Reason executorkeep.BoxRelease `json:"reason,omitempty"`
+
+	// Held is every take's and return's, and a release's of a box some turn holds.
+	Held *BoxHeld `json:"held,omitempty"`
+}
+
+// BoxHeld is who held a sealed box as an act's writer read its row, and what the row
+// counts from the act on: ONE OBJECT, so one row of the field table, for all an act on
+// a held box arrives with. A return is the act no build without it knows, and always
+// carries it.
+type BoxHeld struct {
+	// By is the turn that held the box, "" for none, on a take or a release: held by any
+	// other by then, the act writes nothing, so one that lands late changes nothing of
+	// what a later turn does with the box. A return's holder is its own turn, which it
+	// names already.
+	By string `json:"by,omitempty"`
+
+	// Tries is what the row counts from a take or a return on
+	// ([executorkeep.BoxArchiveRow.Tries]).
+	Tries int `json:"tries,omitempty"`
+}
+
+// holder is the turn the act's writer read as the box's, "" for none.
+func (p BoxArchive) holder() string {
+	if p.Held == nil {
+		return ""
+	}
+	return p.Held.By
+}
+
+// counted is the restores the act leaves counted on the row.
+func (p BoxArchive) counted() int {
+	if p.Held == nil {
+		return 0
+	}
+	return max(p.Held.Tries, 0)
 }
 
 // PlansReset is a person's reset of a conversation's plans, on its
@@ -463,12 +498,15 @@ const (
 	BoxArchiveName BoxArchiveAct = "name"
 	// BoxArchiveTake records the next turn restoring it.
 	BoxArchiveTake BoxArchiveAct = "take"
+	// BoxArchiveReturn gives it back from a turn whose restore came to no job, for
+	// the conversation's next.
+	BoxArchiveReturn BoxArchiveAct = "return"
 	// BoxArchiveRelease takes its row off.
 	BoxArchiveRelease BoxArchiveAct = "release"
 )
 
 // BoxArchiveActs are every act this build names.
-var BoxArchiveActs = []BoxArchiveAct{BoxArchiveName, BoxArchiveTake, BoxArchiveRelease}
+var BoxArchiveActs = []BoxArchiveAct{BoxArchiveName, BoxArchiveTake, BoxArchiveReturn, BoxArchiveRelease}
 
 // Valid reports whether a is one this build names.
 func (a BoxArchiveAct) Valid() bool { return slices.Contains(BoxArchiveActs, a) }

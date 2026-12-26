@@ -31,15 +31,13 @@ import (
 // image the engine starts in the namespace it is given, through the API of the
 // cluster it runs in, and drives through the API server's pods/exec
 // (kube_exec.go). The pod's name is the box's id. The run's environment rides
-// the box's Secret, mounted as a file, never the pod's spec or an exec's URL.
+// each command's stdin, never the pod's spec or an exec's URL.
 // Nothing in the box keeps it alive or ends it: its pod's deadline bounds it,
 // the node that made it deletes it, and the box meter's sweep deletes one
 // whose node left the fleet (kube_sweep.go).
 
 // What the engine and a box pod agree on.
 const (
-	// KubeBoxDir is where the box's Secret is mounted in its pod.
-	KubeBoxDir = "/run/crewlet/box"
 	// KubeBoxStateDir is the engine's own directory in a box, outside its
 	// home: where a job's process group is recorded.
 	KubeBoxStateDir = "/var/lib/crewlet"
@@ -47,7 +45,7 @@ const (
 	KubeBoxUser = 10001
 )
 
-// The labels and annotations of a box pod and its Secret.
+// The labels and annotations of a box pod.
 const (
 	kubeLabelManagedBy = "app.kubernetes.io/managed-by"
 	kubeLabelComponent = "app.kubernetes.io/component"
@@ -267,13 +265,12 @@ func (k *KubeBoxes) startHome(ctx context.Context, spec Spec, seat uuid.UUID, si
 
 // start makes one box for spec at size: its home's claim first where home
 // asks for one (ADR-0204's order, [KubeHomes]), its pod, the claim then owned
-// by the pod, then the Secret its pod mounts and owns (the kubelet waits for a
-// mounted Secret), then the wait for the pod to be ready. Taking a kept home, it
-// makes each call again while the API server is away ([kubeHome.ask]).
+// by the pod, then the wait for the pod to be ready. Taking a kept home, it makes
+// each call again while the API server is away ([kubeHome.ask]).
 func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size KubeSize,
 	home *kubeHome) (_ Sandbox, err error) {
-	env, err := exports(spec.Env)
-	if err != nil {
+	env := spec.boxEnv()
+	if err = handable(env); err != nil {
 		return nil, err
 	}
 	name, err := kubeBoxName()
@@ -320,25 +317,13 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 			}
 		}
 	}
-	immutable := true
-	bounded, cancel := context.WithTimeout(ctx, k.homeWaits.take)
-	defer cancel()
-	err = k.createSecret(bounded, home, &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name, Labels: k.labels(spec),
-			OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: name, UID: made.UID}},
-		},
-		Type: corev1.SecretTypeOpaque, Immutable: &immutable,
-		Data: map[string][]byte{kubeEnvKey: []byte(env)},
-	})
-	if err != nil {
-		return nil, kubeRefusal(ctx, "store the box's Secret", err)
-	}
 	ready, err := k.awaitReady(ctx, made, home, claim)
 	if err != nil {
 		return nil, err
 	}
-	return k.boxOf(ready), nil
+	box := k.boxOf(ready)
+	box.env = env
+	return box, nil
 }
 
 // Connect reaches a box by id, resuming its job where it was paused.
@@ -369,7 +354,7 @@ func (k *KubeBoxes) boxOf(pod *corev1.Pod) *kubeBox {
 	return &kubeBox{id: pod.Name, boxes: k, nodeNetwork: pod.Spec.HostNetwork}
 }
 
-// Kill deletes a box's pod without resuming it; its Secret goes with it. One
+// Kill deletes a box's pod without resuming it. One
 // already gone is no error. The box is counted to its end, and what it used
 // kept for its seat, first. A home the box took and started no job in waits again
 // ([KubeBoxes.unstartedHome]), whoever ends the box.
@@ -474,8 +459,7 @@ func (k *KubeBoxes) getAt(ctx context.Context, name string) (*corev1.Pod, time.T
 }
 
 // reach is the pod of a box this node made and that still runs, as just read;
-// any other id is a box that is gone. A pod that ended is deleted at once, so
-// its Secret goes with it.
+// any other id is a box that is gone. A pod that ended is deleted at once.
 func (k *KubeBoxes) reach(ctx context.Context, id string) (*corev1.Pod, error) {
 	if !kubeBoxID().MatchString(id) {
 		return nil, boxGone{fmt.Errorf("sandbox: %q is no kubernetes box's id", id)}
@@ -503,10 +487,10 @@ func (k *KubeBoxes) reach(ctx context.Context, id string) (*corev1.Pod, error) {
 
 // lost is an exec of box id that did not run to its exit, judged by its pod
 // read again: a pod that ended or went is the box gone; one that runs is a
-// stream the API server dropped, waited on.
+// stream the API server dropped, waited on. One that ran out of time is no answer.
 func (k *KubeBoxes) lost(ctx context.Context, id string, err error) error {
 	if ctx.Err() != nil {
-		return err
+		return unanswered(ctx, err)
 	}
 	if _, gone := k.reach(ctx, id); gone != nil {
 		return gone
@@ -713,7 +697,6 @@ func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize,
 	user := int64(KubeBoxUser)
 	deadline := int64(k.opts.MaxRunSeconds)
 	grace := int64(10)
-	mode := int32(0o440)
 	annotations := map[string]string{kubeLabelOwner: k.opts.Owner}
 	if spec.Check != "" {
 		annotations[kubeAnnotateCheck] = spec.Check
@@ -766,15 +749,12 @@ func (k *KubeBoxes) pod(name string, spec Spec, seat uuid.UUID, size KubeSize,
 					Capabilities: &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
 				},
 				VolumeMounts: []corev1.VolumeMount{
-					{Name: "run", MountPath: KubeBoxDir, ReadOnly: true},
 					{Name: "home", MountPath: DefaultHome},
 					{Name: "tmp", MountPath: "/tmp"},
 					{Name: "state", MountPath: KubeBoxStateDir},
 				},
 			}},
 			Volumes: []corev1.Volume{
-				{Name: "run", VolumeSource: corev1.VolumeSource{
-					Secret: &corev1.SecretVolumeSource{SecretName: name, DefaultMode: &mode}}},
 				homeVolume, empty("tmp"), empty("state"),
 			},
 		},

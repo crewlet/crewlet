@@ -431,6 +431,12 @@ func (s runSpend) on(result sandbox.Result) sandbox.Result {
 	return result
 }
 
+// covers reports whether s holds at least o's tokens of every kind, so that o is
+// a part of what s counts.
+func (s runSpend) covers(o runSpend) bool {
+	return s.input >= o.input && s.cacheRead >= o.cacheRead && s.cacheWrite >= o.cacheWrite && s.output >= o.output
+}
+
 // less is result with what base stated taken off: a continued run's own spend
 // where its harness stated the session's. A negative difference passes on for
 // the coordinator to floor and report ([sandbox.Result]'s floor,

@@ -6,6 +6,7 @@
   - `internal/engine.TestANodeWhoseEngineCannotRunIsAway`
   - `internal/engine.TestTheLastWordOfANodeWhoseEngineFailed`
   - `internal/engine.TestANodeThatRunsElsewhereIsNotSaidToHaveFailed`
+  - `internal/engine.TestWhatTheProcessBeforeItLeftIsNobodys`
   - `internal/engine.TestAFailedNodeGoesByTheFleetsClock`
   - `internal/queue/jetstream.TestAGuestIsNoPeer`
   - `internal/queue/jetstream/jetstreamtest.TestGuestsLowerNoQuorum`
@@ -40,7 +41,8 @@ record says that the node restarts, and no longer what its last engine failed at
 An engine that runs, or is starting already, does nothing for that order, and says
 so. Whoever gives it has read that the node is down, on a screen or in a terminal
 that may be minutes old, and the engine is tried again by itself all the while. A
-failed node takes a restart too, since what it asks for ends in the same start.
+failed node takes a restart too, since what it asks for ends in the same start, and a
+stop, after which it is tried no more ([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
 
 It reaches the record as a guest of the fleet's broker, with the node's own keys and
 over the way that the node's own file gives. For a member of the cluster that is a
@@ -50,7 +52,8 @@ a minority would take itself for a majority. No node counts it as a peer, and it
 takes nothing that the engine's next start needs, the node's name included.
 
 It says nothing of a node that another process answers for, by a presence or by an
-entry of its own that stands: a node moved to another machine runs there.
+entry of its own that stands: a node moved to another machine runs there. What the
+process it follows left is nobody's, since the parent of both saw that one end.
 
 It goes by the clock of the record's own store. The node's own may be what the engine
 fails at, and the data nodes' median
@@ -86,4 +89,5 @@ somebody has half written, and never where a disk or a key was what was wrong.
 
 ## What this does not decide
 
-How a person stops such a node. Who is told of it without asking.
+How a person stops such a node. When it raises an alarm:
+[ADR-3582](3582-a-node-that-should-run-is-judged-by-what-the-stores-keep-of-it.md).

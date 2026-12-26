@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -343,6 +345,9 @@ type Runner struct {
 	stoppedIn       uint64
 	stoppedStarting bool
 	runs            uint64
+
+	// lost is why the node has no replicated database open ([Runner.EstateLost]).
+	lost error
 
 	// fault is the transient error the loop is retrying, and faultSince when the
 	// run of failures began; nil between faults ([Runner.Fault]).
@@ -2442,6 +2447,9 @@ func (r *Runner) reprocess(ctx context.Context, w *store.Writer) error {
 				gated++
 			default:
 				applied++
+				if result.malformed.found() {
+					r.malformedRecord(ctx, rec, result.malformed)
+				}
 				// Nothing retains a trimmed record, but a removal is counted
 				// where its transaction committed, whichever path that was.
 				r.countSwept(result.swept)
@@ -2823,6 +2831,9 @@ func (r *Runner) applyRun(ctx context.Context, w *store.Writer, run []Record) ([
 					} else {
 						tally.applied++
 						tally.needs = append(tally.needs, rec.Needs...)
+						if a.malformed.found() {
+							notes = append(notes, applyNote{rec: rec, kind: noteMalformed, malformed: a.malformed})
+						}
 					}
 				}
 			}
@@ -2980,14 +2991,29 @@ type applyResult struct {
 	// gated is whether a gate dropped the record, and reason which.
 	gated  bool
 	reason Reason
+
+	// malformed is what the domain found wrong with the record itself.
+	malformed malformed
 }
+
+// malformed is what a domain found wrong with one record, in the order it said it
+// ([ApplyOptions.Malformed]).
+type malformed struct {
+	operation string
+	why       []string
+}
+
+func (m *malformed) say(operation, why string) { m.operation, m.why = operation, append(m.why, why) }
+
+func (m *malformed) found() bool { return len(m.why) > 0 }
 
 // applyOne runs the domain's state machine for one record, unless a gate of the domain's
 // says it must produce no rows, reporting which. The reanchors' rules were asked as the
 // record was consumed ([Runner.applyRun]), and one retained then is these rows' history,
 // which no reanchor since makes void. It says NOTHING: it runs inside a
-// body the store may run again, so the caller notes the drop ([applyNote], or
-// the reprocess's answer) for [Runner.gatedRecord] after commit.
+// body the store may run again, so the caller notes the drop, or what the domain
+// found malformed ([applyNote], or the reprocess's answer), for
+// [Runner.gatedRecord] and [Runner.malformedRecord] after commit.
 func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts ApplyOptions) (applyResult, error) {
 	started := r.now()
 	opts.StoredAt = rec.StoredAt
@@ -2998,6 +3024,8 @@ func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts Appl
 	if gated {
 		return applyResult{gated: true, reason: reason}, nil
 	}
+	var out applyResult
+	opts.Malformed = out.malformed.say
 	n, err := r.applier.Apply(ctx, tx, rec, opts)
 	if err != nil {
 		return applyResult{}, fmt.Errorf("statelog: apply %s at %s: %w", rec.Kind, rec.Position, err)
@@ -3006,7 +3034,7 @@ func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts Appl
 		rec.StoredAt, opts.Now); err != nil {
 		return applyResult{}, err
 	}
-	out := applyResult{rows: n}
+	out.rows = n
 	if rec.Subject.Kind == TrimmedKind {
 		// The framework's effect of a trimmed record (ADR-0080), AFTER the domain's
 		// apply, so a domain that forgot the kind faults rather than having
@@ -3032,8 +3060,8 @@ func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts Appl
 }
 
 // applyNote is one thing an apply transaction observed about one record that is
-// SAID rather than written: a warning line, and for two of the three kinds a
-// counter an alarm reads.
+// SAID rather than written: a line, and for all but a deferral a counter an
+// alarm reads.
 //
 // A VALUE, NOT A CALL: the store re-runs a transiently failed body
 // ([store.Writer.Tx]) and rolls back its rows, not a log line or counter, so a
@@ -3046,9 +3074,12 @@ type applyNote struct {
 
 	// gate is the reason a gated record applied nowhere.
 	gate Reason
+
+	// malformed is what the domain found wrong with a malformed one.
+	malformed malformed
 }
 
-// noteKind is which of the three things a note says.
+// noteKind is which of the four things a note says.
 type noteKind int
 
 const (
@@ -3061,6 +3092,10 @@ const (
 
 	// noteGated — consumed, and applied nowhere, because a gate said so.
 	noteGated
+
+	// noteMalformed — consumed, and applied without what its own domain says no
+	// record may hold, which may be all of it.
+	noteMalformed
 )
 
 // announce says what one committed transaction noted, once.
@@ -3084,6 +3119,8 @@ func (r *Runner) announce(ctx context.Context, notes []applyNote) {
 				"kind", rec.Kind, "unread", r.domain.RecordFields().Unread(rec.Needs))
 		case noteGated:
 			r.gatedRecord(ctx, rec, note.gate)
+		case noteMalformed:
+			r.malformedRecord(ctx, rec, note.malformed)
 		}
 	}
 }
@@ -3110,6 +3147,26 @@ func (r *Runner) gatedRecord(ctx context.Context, rec Record, reason Reason) {
 		"kind", rec.Kind, "gate", string(reason), "writer", rec.Writer)
 	r.countWith(metrics.StatelogRecordsGated, metrics.Attrs{
 		"gate": string(reason), "subject_kind": rec.Subject.Kind,
+	})
+}
+
+// malformedWhyMaxBytes bounds what a malformed record's line says is wrong with it.
+// The words may quote what the record holds, a path or a key of any length, since
+// what is wrong with it can be just that. Two KiB hold a fault of every part one
+// record of this build names, at a line of prose each, and stay one line of a log.
+const malformedWhyMaxBytes = 2 << 10
+
+// malformedRecord says that a durable record breaks a rule of its own domain,
+// and what of it, so wrote no rows, or none of the parts named. ONCE A RECORD,
+// however many things are wrong with it, and only once its transaction has
+// committed ([Runner.gatedRecord]).
+func (r *Runner) malformedRecord(ctx context.Context, rec Record, found malformed) {
+	r.logger.ErrorContext(ctx, "statelog_record_malformed",
+		"domain", r.domain.Name(), "position", rec.Position.String(),
+		"operation", found.operation, "subject", rec.Subject.String(), "writer", rec.Writer,
+		"why", textcut.Within(strings.Join(found.why, "; "), malformedWhyMaxBytes))
+	r.countWith(metrics.StatelogRecordsMalformed, metrics.Attrs{
+		"domain": r.domain.Name(), "operation": found.operation,
 	})
 }
 

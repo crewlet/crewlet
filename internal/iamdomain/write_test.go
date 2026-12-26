@@ -559,13 +559,32 @@ func seatOf(address string) string {
 	return strings.ReplaceAll(local, ".", "-") + "-desk"
 }
 
-// aPassword is the one credential a redemption carries: a password, as the
-// verifier the sign-in surface derives — its bytes are opaque to this domain.
-func aPassword() iamdomain.Credential {
+// aPassword is the one credential a redemption carries: a password's digest,
+// opaque to this domain, sealed as person's as the sign-in surface seals it.
+func aPassword(person string) iamdomain.Credential {
+	id := uuid.Must(uuid.NewV7()).String()
 	return iamdomain.Credential{
-		V: iamdomain.DocumentVersion, ID: uuid.Must(uuid.NewV7()).String(),
-		Method: iamdomain.MethodPassword, Verifier: "argon",
+		V: iamdomain.DocumentVersion, ID: id,
+		Method: iamdomain.MethodPassword, Verifier: sealedDigest(person, id, "argon"),
 	}
+}
+
+// sealedDigest is a password's digest sealed under [testKeyring] as one
+// credential of person's.
+func sealedDigest(person, id, digest string) string {
+	cipher, err := secrets.NewCipher(testKeyring)
+	if err != nil {
+		panic(err)
+	}
+	sealer, err := iamdomain.NewSealer(cipher)
+	if err != nil {
+		panic(err)
+	}
+	sealed, err := sealer.SealCredential(person, id, iamdomain.FieldPassword, digest)
+	if err != nil {
+		panic(err)
+	}
+	return sealed
 }
 
 // bind binds one person to a seat through the whole path and applies the
@@ -665,6 +684,10 @@ func (r *writeRig) column(query string, args ...any) []string {
 type rigWaiter struct {
 	mu sync.Mutex
 	at statelog.Position
+
+	// begun, where a case sets it, is what happens once a write has begun and
+	// before its snapshot: whatever a decide reads is read after it.
+	begun func()
 }
 
 func (w *rigWaiter) reach(p statelog.Position) {
@@ -687,8 +710,13 @@ func (w *rigWaiter) Reached() statelog.Position { return w.Committed() }
 
 // StreamIdentity and Truncated are the stream identity the publisher asks
 // before every append: the rig's log is the one its rows came from, always.
-func (w *rigWaiter) StreamIdentity() error { return nil }
-func (w *rigWaiter) Truncated() error      { return nil }
+func (w *rigWaiter) StreamIdentity() error {
+	if w.begun != nil {
+		w.begun()
+	}
+	return nil
+}
+func (w *rigWaiter) Truncated() error { return nil }
 
 // Voided voids nothing: the rig applies by hand and never re-anchors, so no
 // generation is ever abandoned or overtaken under it.
@@ -1343,7 +1371,7 @@ func administrativeGestures(ctx context.Context,
 		"redeem": func(w *iamdomain.Writer) error {
 			_, err := w.Redeem(ctx, iamdomain.Redemption{
 				PersonID: uuid.Must(uuid.NewV7()).String(), Stage: iam.StageActive,
-				Email: "x@example.com", Login: "x.joiner", Password: aPassword(),
+				Email: "x@example.com", Login: "x.joiner", Password: aPassword(who),
 				Invitation: uuid.Must(uuid.NewV7()).String(), InvitationSecret: "s",
 				Seat: "nowhere", OpID: operationKey(), Reason: "redeemed",
 			})

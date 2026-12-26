@@ -380,9 +380,10 @@ does not name, saying which `-force` deletes and which it leaves untouched.
 
 **On an external broker** the streams are shared by every node that dials it:
 stop every one of them before restoring. The restore is refused while any node
-holds a presence lease there or is only [away](fleet.md#restarting-or-draining-a-node)
-(drained, say, or stopped to restart, which it is waited for up to 10 minutes),
-naming it. A backup without streams (taken on such a broker) is refused until the
+holds a presence lease there or is [away](fleet.md#restarting-or-draining-a-node)
+(drained, say, or down for a restart, for which it is waited for up to 10 minutes),
+naming it. One that [somebody stopped](fleet.md#stopping-a-node-and-starting-it-again)
+is in nobody's way. A backup without streams (taken on such a broker) is refused until the
 cluster holds every state log the manifest places, restored there first.
 
 **`-dry-run`** verifies the whole backup (every byte is read and hashed) and
@@ -724,7 +725,9 @@ earlier link, so it is `410 reset_spent` when its person opens it.
 
 Then read `crewlet iam people`: a restore under a different keyring shows every
 person as *can't be read: this node's keyring is missing its key* rather than
-as somebody with no name; putting that key back on the ring ends it. Somebody
+as somebody with no name, and refuses their passwords as [ones it can't
+check](../concepts/identity-and-access.md#what-is-in-the-clear-and-what-is-not);
+putting that key back on the ring ends both. Somebody
 removed **before** the artefact was taken stays removed: its rows hold their
 tombstone and none of their values, though its stream snapshot still holds the
 identity log's records that wrote them if the trim had not passed them, and the

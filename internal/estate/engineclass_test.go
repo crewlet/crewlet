@@ -120,7 +120,7 @@ func engineClassViolations(table map[string]*opSpec) []string {
 	return out
 }
 
-// THE DOMAINS A SURFACE WRITES LEAVE THE ENGINE'S OUT, AND ONLY THE ENGINE'S:
+// THE DOMAINS A SURFACE WRITES LEAVE THE ENGINE'S AND THE WAY IN'S OUT, AND NO MORE:
 // internal/agent/builtin holds its declaration of the domains a person's write
 // surface classes refusals of and names objects of to this list
 // (TestEveryRoutedDomainIsDeclaredToTheSurfaces). Keeping the executor log
@@ -133,10 +133,10 @@ func engineClassViolations(table map[string]*opSpec) []string {
 func TestTheSurfacesWriteDomainsLeaveTheEnginesOut(t *testing.T) {
 	t.Parallel()
 	listed := SurfaceWriteDomains()
-	for _, domain := range engineDomains {
+	for _, domain := range append([]string{identityDomain}, engineDomains...) {
 		if slices.Contains(listed, domain) {
-			t.Errorf("SurfaceWriteDomains lists %v, the %s log among them, whose writes are "+
-				"the engine's alone", listed, domain)
+			t.Errorf("SurfaceWriteDomains lists %v, the %s log among them, which no surface "+
+				"writes", listed, domain)
 		}
 	}
 	for _, domain := range []string{trackerDomain, pagesDomain, artifactsDomain, artifactDataDomain, chatDomain, codeDomain} {
@@ -151,6 +151,7 @@ func TestTheSurfacesWriteDomainsLeaveTheEnginesOut(t *testing.T) {
 		"a surface's write":      {opSpec{class: opIdempotentWrite, domain: trackerDomain}, true},
 		"a surface's once-write": {opSpec{class: opOnceWrite, domain: pagesDomain}, true},
 		"the engine's write":     {opSpec{class: opIdempotentWrite, domain: executorDomain, origin: originEngine}, false},
+		"the way in's write":     {opSpec{class: opIdempotentWrite, domain: identityDomain, origin: originWayIn}, false},
 		"a read":                 {opSpec{class: opRead, domain: pagesDomain}, false},
 		"a read with no floor":   {opSpec{class: opRead}, false},
 	} {

@@ -150,7 +150,7 @@ func everySeam(t *testing.T) queries.Sources {
 		Events:   eventfan.Solo("node-a", &store.EventLog{}, fleettime.New(nil, nil)),
 		Usage:    usage.Reader{Estate: &store.DB{}},
 		Company:  companySource(t, cfg),
-		Coord:    coordmemory.New(),
+		Coord:    queries.StillLeases(),
 		Plane:    coordmemory.NewFleet(),
 		Meets:    meet.NewStore(coordmemory.NewFleet()),
 		Budget:   coordmemory.NewFleet(),

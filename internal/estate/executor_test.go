@@ -355,7 +355,7 @@ func boxOf(handle, turn string) executorkeep.BoxArchiveRow {
 		Object: object, Base: executorkeep.BoxBaseDelta, BaseKey: "home-1", ImageID: "sha256:img",
 		Harness: "claude-code", Cell: "container", Setup: "setup-1", BoxSince: crossedAt,
 		MadeAt: crossedAt.Add(time.Hour), LeftOut: []string{".config/tool/token"}, LeftOutMore: 2,
-		MemoryLaunch: memoryLaunch, TakenBy: liveTurn}
+		MemoryLaunch: memoryLaunch, TakenBy: liveTurn, Tries: 2, Version: 7}
 }
 
 func (l *logbook) BoxArchive(_ context.Context, handle, turn string,
@@ -366,6 +366,17 @@ func (l *logbook) BoxArchive(_ context.Context, handle, turn string,
 			executordomain.ErrNotFound, handle, turn)
 	}
 	return boxOf(handle, turn), nil
+}
+
+// BoxNaming answers that the row's name landed only where it is boxOf's own, whole.
+func (l *logbook) BoxNaming(_ context.Context, row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error) {
+	if row.Turn == liveTurn {
+		return "", fmt.Errorf("%w: what came of naming it", executordomain.ErrIncomplete)
+	}
+	if !reflect.DeepEqual(row, boxOf(row.Handle, row.Turn)) {
+		return executorkeep.BoxNamingMoot, nil
+	}
+	return executorkeep.BoxNamingPassed, nil
 }
 
 func (l *logbook) AgedBoxArchives(_ context.Context, before time.Time,
@@ -388,13 +399,18 @@ func (l *logbook) NameBoxArchive(_ context.Context, c executordomain.Call,
 	return res, nil
 }
 
-func (l *logbook) TakeBoxArchive(_ context.Context, c executordomain.Call, handle, conversationKey,
-	turn string, object objstore.Key, by string) (statelog.Result, error) {
-	if by == endedTurn {
+func (l *logbook) TakeBoxArchive(_ context.Context, c executordomain.Call,
+	t executordomain.BoxTaker) (statelog.Result, error) {
+	if t.By == endedTurn {
 		return statelog.Result{}, fmt.Errorf("%w: %s's box of turn %s", executordomain.ErrBoxArchiveTaken,
-			handle, turn)
+			t.Handle, t.Turn)
 	}
-	return l.wrote(fmt.Sprintf("take_box:%s:%s:%s:%s:%s", handle, conversationKey, turn, object, by), c), nil
+	return l.wrote(fmt.Sprintf("take_box:%+v", t), c), nil
+}
+
+func (l *logbook) ReturnBoxArchive(_ context.Context, c executordomain.Call,
+	t executordomain.BoxTaker) (statelog.Result, error) {
+	return l.wrote(fmt.Sprintf("return_box:%+v", t), c), nil
 }
 
 func (l *logbook) ResetPlans(_ context.Context, c executordomain.Call, handle, conversationKey,
@@ -468,8 +484,8 @@ func (l *logbook) FollowUpFired(_ context.Context, c executordomain.Call, handle
 }
 
 func (l *logbook) ReleaseBoxArchive(_ context.Context, c executordomain.Call, handle, conversationKey,
-	turn string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
-	return l.wrote(fmt.Sprintf("release_box:%s:%s:%s:%s:%s", handle, conversationKey, turn, object, reason),
+	turn, holder string, object objstore.Key, reason executorkeep.BoxRelease) (statelog.Result, error) {
+	return l.wrote(fmt.Sprintf("release_box:%s:%s:%s:%s:%s:%s", handle, conversationKey, turn, holder, object, reason),
 		c), nil
 }
 
@@ -929,6 +945,15 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		executordomain.ErrNotFound) {
 		t.Errorf("a turn with no box crossed as %v", err)
 	}
+	naming, err := reads.BoxNaming(ctx, boxOf("swe", endedTurn))
+	if err != nil || naming != executorkeep.BoxNamingPassed {
+		t.Errorf("a box's naming = (%q, %v)", naming, err)
+	}
+	hereNaming, err := here.BoxNaming(ctx, boxOf("swe", endedTurn))
+	sameHere(t, "a box's naming", naming, hereNaming, err)
+	if got, err := reads.BoxNaming(ctx, boxOf("swe", liveTurn)); !errors.Is(err, executordomain.ErrIncomplete) || got != "" {
+		t.Errorf("a naming the serving node cannot answer crossed as (%q, %v)", got, err)
+	}
 	aged, err := reads.AgedBoxArchives(ctx, crossedAt, 5)
 	if err != nil || len(aged) != 1 || !aged[0].BoxSince.Equal(crossedAt) || aged[0].ConversationKey != "5" {
 		t.Errorf("aged box archives = (%+v, %v)", aged, err)
@@ -1015,6 +1040,9 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		BoxSince: crossedAt, Budget: 4 << 30, LeftOut: []string{".config/tool/token"}, LeftOutMore: 2,
 		MemoryLaunch: memoryLaunch}
 	whole(t, "the case's box", newBox)
+	taker := executordomain.BoxTaker{Handle: "swe", Turn: endedTurn, ConversationKey: conversation, Object: boxKey,
+		By: liveTurn, Held: endedTurn, Seen: 7, Tries: 2}
+	whole(t, "the case's taker", taker)
 	for name, write := range map[string]func() (statelog.Result, error){
 		"end_lost:swe:" + conversation + ":" + liveTurn + ":2023-11-14T22:13:20Z": func() (statelog.Result, error) {
 			return writes.EndLost(ctx, call, "swe", conversation, liveTurn, crossedAt)
@@ -1025,14 +1053,12 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		"expire_removal:cto:2023-11-14T22:13:20Z": func() (statelog.Result, error) {
 			return writes.ExpireRemoval(ctx, call, "cto", crossedAt)
 		},
-		"delete_seat:cto": func() (statelog.Result, error) { return writes.DeleteSeat(ctx, call, "cto") },
-		"take_box:swe:" + conversation + ":" + endedTurn + ":" + boxKey.String() + ":" + liveTurn: func() (
+		"delete_seat:cto":                    func() (statelog.Result, error) { return writes.DeleteSeat(ctx, call, "cto") },
+		fmt.Sprintf("take_box:%+v", taker):   func() (statelog.Result, error) { return writes.TakeBoxArchive(ctx, call, taker) },
+		fmt.Sprintf("return_box:%+v", taker): func() (statelog.Result, error) { return writes.ReturnBoxArchive(ctx, call, taker) },
+		"release_box:swe:" + conversation + ":" + endedTurn + ":" + liveTurn + ":" + boxKey.String() + ":corrupt": func() (
 			statelog.Result, error) {
-			return writes.TakeBoxArchive(ctx, call, "swe", conversation, endedTurn, boxKey, liveTurn)
-		},
-		"release_box:swe:" + conversation + ":" + endedTurn + ":" + boxKey.String() + ":corrupt": func() (
-			statelog.Result, error) {
-			return writes.ReleaseBoxArchive(ctx, call, "swe", conversation, endedTurn, boxKey,
+			return writes.ReleaseBoxArchive(ctx, call, "swe", conversation, endedTurn, liveTurn, boxKey,
 				executorkeep.BoxReleaseCorrupt)
 		},
 		"name_box": func() (statelog.Result, error) { return writes.NameBoxArchive(ctx, call, newBox) },
@@ -1051,8 +1077,9 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 		executordomain.ErrNotDue) {
 		t.Errorf("a delete no longer due crossed as %v", err)
 	}
-	if _, err := writes.TakeBoxArchive(ctx, call, "swe", conversation, endedTurn, boxKey,
-		endedTurn); !errors.Is(err, executordomain.ErrBoxArchiveTaken) {
+	held := taker
+	held.By = endedTurn
+	if _, err := writes.TakeBoxArchive(ctx, call, held); !errors.Is(err, executordomain.ErrBoxArchiveTaken) {
 		t.Errorf("a take another turn holds crossed as %v", err)
 	}
 	if _, err := writes.NameBoxArchive(ctx, call, executordomain.NewBoxArchive{Handle: "swe",
@@ -1459,6 +1486,7 @@ func (c *sessionCopy) apply() {
 // losing, loses the reply on its way back: the write ran, and the asking node
 // never heard.
 type lossy struct {
+	t    *testing.T
 	q    *memory.Queue
 	node *sessionCopy
 }
@@ -1470,7 +1498,7 @@ func (l lossy) Serve(ctx context.Context, subject string, answers int, h queue.A
 		losing := l.node.losing
 		l.node.mu.Unlock()
 		if losing {
-			return nil, errors.New("the reply was lost on its way back")
+			return nil, unanswered(l.t, "the reply was lost on its way back")
 		}
 		return answer, err
 	})
@@ -1486,7 +1514,7 @@ func twoCopies(t *testing.T) (f *fleet, shared *sessionLog, copies map[string]*s
 	copies = map[string]*sessionCopy{}
 	for _, name := range []string{"data-a", "data-b"} {
 		copies[name] = shared.replica()
-		serveExecutor(t, lossy{q: f.start(t), node: copies[name]}, name, copies[name])
+		serveExecutor(t, lossy{t: t, q: f.start(t), node: copies[name]}, name, copies[name])
 	}
 	f.placement.set(func(p *fakePlacement) { p.nodes = []string{"data-a", "data-b"} })
 	firstName, _ := f.first(t, f.client)
@@ -1503,30 +1531,32 @@ func twoCopies(t *testing.T) (f *fleet, shared *sessionLog, copies map[string]*s
 // ErrOutcomeUnknown, the second node never asked.
 func TestAnUnansweredCaptureIsAskedAgainUnderTheSameOperationAndLandsOnce(t *testing.T) {
 	t.Parallel()
-	f, shared, copies, first := twoCopies(t)
-	first.set(func(c *sessionCopy) { c.losing = true })
-	call := engineCall(executordomain.CaptureOpID(crossedAt, "swe", liveTurn, "launch-1", 1))
+	inBubble(t, func(t *testing.T) {
+		f, shared, copies, first := twoCopies(t)
+		first.set(func(c *sessionCopy) { c.losing = true })
+		call := engineCall(executordomain.CaptureOpID(crossedAt, "swe", liveTurn, "launch-1", 1))
 
-	got, err := f.client.ExecutorWrites().Capture(t.Context(), call, captureOf(liveTurn))
-	if err != nil {
-		t.Fatalf("a capture whose first node lost its reply failed: %v", err)
-	}
-	if got.Outcome != statelog.OutcomeApplied || !got.Recorded || !got.Collapsed ||
-		got.Position != atLog(1) {
-		t.Errorf("the capture answered %+v, want the first copy's record, collapsed onto it", got.Result)
-	}
-	for name, c := range copies {
-		if asked := c.asked(); !slices.Equal(asked, []string{"capture:" + call.OpID}) {
-			t.Errorf("%s ran %v, want the one capture under %s", name, asked, call.OpID)
+		got, err := f.client.ExecutorWrites().Capture(t.Context(), call, captureOf(liveTurn))
+		if err != nil {
+			t.Fatalf("a capture whose first node lost its reply failed: %v", err)
 		}
-	}
-	shared.mu.Lock()
-	records, ran := len(shared.ledger), slices.Clone(shared.ran)
-	shared.mu.Unlock()
-	if records != 1 || !slices.Equal(ran, []string{call.OpID, call.OpID}) {
-		t.Errorf("the log holds %d records from the operations %v, want one record from %s asked twice",
-			records, ran, call.OpID)
-	}
+		if got.Outcome != statelog.OutcomeApplied || !got.Recorded || !got.Collapsed ||
+			got.Position != atLog(1) {
+			t.Errorf("the capture answered %+v, want the first copy's record, collapsed onto it", got.Result)
+		}
+		for name, c := range copies {
+			if asked := c.asked(); !slices.Equal(asked, []string{"capture:" + call.OpID}) {
+				t.Errorf("%s ran %v, want the one capture under %s", name, asked, call.OpID)
+			}
+		}
+		shared.mu.Lock()
+		records, ran := len(shared.ledger), slices.Clone(shared.ran)
+		shared.mu.Unlock()
+		if records != 1 || !slices.Equal(ran, []string{call.OpID, call.OpID}) {
+			t.Errorf("the log holds %d records from the operations %v, want one record from %s asked twice",
+				records, ran, call.OpID)
+		}
+	})
 }
 
 // AN UNVOUCHED EXECUTOR WRITE MOVES ON, UNDER THE SAME OPERATION, and the

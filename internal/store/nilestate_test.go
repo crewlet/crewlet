@@ -208,6 +208,11 @@ func TestAHandleThatIsNotOpenAnswersRatherThanPanics(t *testing.T) {
 				t.Errorf("Copies() = %+v, want none: nothing copies a handle that is not open", got)
 			}
 		},
+		"Copying": func(t *testing.T) {
+			if d.Copying() {
+				t.Error("Copying() = true: nothing copies a handle that is not open")
+			}
+		},
 		"CopyHoldsBack": func(t *testing.T) {
 			if got := d.CopyHoldsBack(1 << 30); got != 0 {
 				t.Errorf("CopyHoldsBack() = %d, want nothing measured", got)

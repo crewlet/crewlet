@@ -1315,7 +1315,7 @@ func (s *stateLog) readerFor(domain statelog.Domain, spec statelog.StreamSpec,
 		// [endsStale] ([stateLog.servedHealth]), or every read would queue
 		// on a broker round trip. Under [stateLog.run], since the closure
 		// outlives the boot context. An error is a readiness nobody could
-		// read (`broker_unreachable`); an unrefreshed floor is an aged one
+		// read ([statelog.UnreadRefusal]); an unrefreshed floor is an aged one
 		// (`floor_unknown`).
 		Health: func() (statelog.Health, error) {
 			return s.servedHealth(s.run, running)
@@ -1862,7 +1862,7 @@ func (s *stateLog) Established(ctx context.Context, strict bool) (bool, statelog
 	})
 	for _, read := range s.readHealths(ctx, gating) {
 		if read.err != nil {
-			return false, statelog.RefuseBrokerUnreachable
+			return false, statelog.UnreadRefusal(read.err)
 		}
 		if ok, refusal := read.health.Established(strict); !ok {
 			return false, refusal
@@ -2005,6 +2005,10 @@ func (s *stateLog) observe(ctx context.Context, running *runningLog) (statelog.H
 // records from the log); if it was, the node was ahead of its log and stays so.
 func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	endsOf func(context.Context, statelog.Position) (streamEnds, error)) (statelog.Health, error) {
+	if err := running.runner.Lost(); err != nil {
+		// NO ROWS TO DESCRIBE, though the runner still names a position in them.
+		return statelog.Health{}, fmt.Errorf("%w: %w", statelog.ErrStoreUnreadable, err)
+	}
 	now := time.Now()
 	// The checkpoint's record first, so it is never newer than the position's.
 	consumed := running.runner.Stance().StoredAt
@@ -2038,7 +2042,7 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	if running.evicted != nil {
 		evicted, err := running.evicted(ctx)
 		if err != nil {
-			return health, err
+			return health, fmt.Errorf("%w: %w", statelog.ErrStoreUnreadable, err)
 		}
 		health.Evicted = evicted
 	}
@@ -2749,9 +2753,18 @@ func (s *stateLog) resetConsumers(ctx context.Context, live func(name string) (t
 	}
 }
 
-// requestRejoin is what the heartbeat calls on a node below the floor (a node
-// with no estate reads as below: only a join closes it, and nothing moves the
-// runner's in-memory position meanwhile). It reopens a lost estate on the next
+// tellLost tells every log's runner why this node has no replicated database
+// open, and nil that it has one, for `log_stopped` ([statelog.Runner.EstateLost]).
+// Told by the join that lost it, never read off the file: every adoption closes
+// it for a moment.
+func (s *stateLog) tellLost(why error) {
+	for _, running := range s.running() {
+		running.runner.EstateLost(why)
+	}
+}
+
+// requestRejoin is what the heartbeat calls on a node below the floor, and on
+// one with no replicated estate open. It reopens a lost estate on the next
 // heartbeat whatever the interval says, since that asks nobody and until it
 // opens the node serves no replicated read; a reopen moves no schedule. Asking
 // the fleet costs an offer window of refusals and maybe a whole transfer, so
@@ -2776,11 +2789,16 @@ func (s *stateLog) requestRejoin(now time.Time) {
 		defer s.done.Done()
 		var err error
 		if lost {
-			err = s.restoreEstate(s.run)
+			if err = s.restoreEstate(s.run); err == nil {
+				s.tellLost(nil)
+			}
 		}
 		asked := err == nil && ask
 		if asked {
 			err = rejoin(s.run)
+		}
+		if errors.Is(err, statelog.ErrEstateNotRestored) {
+			s.tellLost(err)
 		}
 		s.rejoinMu.Lock()
 		defer s.rejoinMu.Unlock()
@@ -4150,6 +4168,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	floors := s.readFloors(ctx)
 	generations, given, unreadGen := map[string]uint32(nil), map[string]uint32(nil), map[string]error{}
 	var own *clockRow
+	var before coord.NodePositions
 	var peers []clockRow
 	if rowsErr == nil {
 		s.observeUsageGenerations(rows)
@@ -4158,7 +4177,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 			if c := positionsClock(row); row.NodeID != s.nodeID {
 				peers = append(peers, c)
 			} else {
-				own = &c
+				own, before = &c, row
 			}
 		}
 	}
@@ -4341,7 +4360,9 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 		pos.LogDiverged = running.runner.Diverged()
 		row.Domains[name] = pos
 	}
-	if below {
+	// AND WHILE NO DATABASE IS OPEN, whatever the logs say: a join that lost it may have
+	// run on a verdict lifted since, and nothing else would open it again.
+	if below || !s.estateOpen() {
 		s.requestRejoin(row.At)
 	}
 	stampSnapshot(&row, s.snapshot.Load())
@@ -4351,6 +4372,9 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	// the stamp-to-ack it carries bounds (fleetclock.go).
 	at, ack := s.clock.stamp()
 	row.At, row.AckWithin = at.UTC(), ack
+	// The run of rows this one goes on with, a process before this one's included. Off a
+	// register that couldn't be read it begins another.
+	row.KeptSince, row.KeptTo = before.Kept(keptRowGap), before.StoredAt
 	unpublished := s.fleet.PutPositions(ctx, row)
 	switch {
 	case unpublished == nil:

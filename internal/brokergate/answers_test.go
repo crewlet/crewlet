@@ -32,7 +32,9 @@ type answerDecl struct {
 // never acquires its kind. A NEW REGISTRATION IS DECLARED HERE, payload or
 // small; there is no list of registrations the sweep passes over.
 var answerDecls = map[string]answerDecl{
-	"internal/engine|topics.SandboxBoxRead":            {kind: "AnswerBoxRead", in: "internal/sandbox/executor"},
+	"internal/engine|boxReadSubject(e.id)": {kind: "AnswerBoxRead", in: "internal/sandbox/executor"},
+	"internal/engine|boxReadHeldSubject(e.id)": {small: "whether a box read is in hand (boxReadHeldReply): two " +
+		"ids and a yes or a no, under 1 KiB"},
 	"internal/eventfan|Subject":                        {kind: "AnswerHistory", in: "internal/eventfan"},
 	"internal/assistant/live|s.subject":                {kind: "AnswerReplay", in: "internal/assistant/live"},
 	"internal/engine|liveRelaySubject(r.self)":         {kind: "AnswerLiveRelay", in: "internal/engine"},
@@ -46,7 +48,7 @@ var answerDecls = map[string]answerDecl{
 	"internal/engine|fleetBrokerSubject(e.id)": {small: "the broker's meta group, a row a cluster member " +
 		"(jetstream.MetaGroup), a few hundred bytes a member"},
 	"internal/engine|nodeOrderSubject(d.node)": {small: "what became of one order (nodeReply): a code, a sentence " +
-		"held to nodeDetailMax, and the nodes away, no more than coord.MaxNodesAway, under 16 KiB"},
+		"held to nodeDetailMax, and the nodes away, no more than coord.MaxNodesAway, under 32 KiB"},
 	"internal/engine|topics.HeldRelaunch": {small: "a target a session asked about (relaunchTargetReply, " +
 		"a few short fields), no more rows than the request named"},
 	"internal/engine|topics.ObserveMCPInstances": {small: "a row an MCP instance the node runs " +

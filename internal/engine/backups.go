@@ -222,6 +222,8 @@ func (e *Engine) backupStatus() *coord.BackupSchedule {
 // test restore is in of one: it says so as often as the store's close does. An upload
 // is cut at once, and at most asks the bucket to forget it.
 func (e *Engine) waitCopies(ctx context.Context) {
+	e.awaitsCopy.Store(true)
+	defer e.awaitsCopy.Store(false)
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)

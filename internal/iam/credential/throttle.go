@@ -251,7 +251,12 @@ func (t *Throttle) Admit(ctx context.Context, a Attempt) (*Ticket, error) {
 	if a.Source == "" || a.Subject == "" {
 		return nil, nil
 	}
-	return t.admit(ctx, t.pairOf(a.Subject, SourceKey(a.Source)))
+	source := SourceKey(a.Source)
+	ticket, err := t.admit(ctx, t.pairOf(a.Subject, source))
+	if ticket != nil {
+		ticket.source = source
+	}
+	return ticket, err
 }
 
 // AdmitSecondFactor decides whether a second factor may be checked for person,
@@ -339,6 +344,19 @@ type Ticket struct {
 	at     time.Time
 	pended bool
 	done   atomic.Bool
+
+	// source is where the attempt came from, folded, and about who it turned
+	// out to be at ([Ticket.About]).
+	source, about string
+}
+
+// About says who the subject turned out to be, so that [Throttle.Forget] can take
+// a failure of this attempt off the curve. It moves no wait: the curve is keyed on
+// what was typed, and nobody is told this.
+func (k *Ticket) About(person string) {
+	if k != nil && k.source != "" && person != "" {
+		k.about = k.t.triesOf(person, k.source)
+	}
 }
 
 // Fail resolves the attempt as a credential that did not prove itself, and
@@ -371,6 +389,11 @@ func (k *Ticket) Fail() (reachedCeiling bool) {
 	p.prune(now.Add(-Window))
 	before := len(p.fails)
 	p.fail(at)
+	if k.about != "" || before == 0 {
+		// A try whose lookup found nobody, or could not be made, leaves the
+		// failures beside it whose they were.
+		p.about = k.about
+	}
 	return before < CurveSteps && len(p.fails) >= CurveSteps
 }
 
@@ -388,6 +411,24 @@ func (k *Ticket) Succeed() {
 	defer t.mu.Unlock()
 	k.unpend()
 	t.pairs.drop(k.pair)
+}
+
+// Forget takes one source's failures at one person off the curve, whatever name
+// was typed, for a caller whose own credential proved who they are and replaced
+// what the failures were at: a password reset link, spent. THEIRS ONLY, for
+// [Ticket.Succeed]'s reason. A walk of the pairs, at most [MaxPairs], per link.
+func (t *Throttle) Forget(source, person string) {
+	if source == "" || person == "" {
+		return
+	}
+	about := t.triesOf(person, SourceKey(source))
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for pair, el := range t.pairs.byKey {
+		if el.Value.(*entry).val.about == about {
+			t.pairs.drop(pair)
+		}
+	}
 }
 
 // Release resolves an attempt that never reached a verdict — a body that did
@@ -498,6 +539,17 @@ func (t *Throttle) factorOf(person string) string {
 	mac := hmac.New(sha256.New, t.key)
 	mac.Write([]byte("factor\x00"))
 	mac.Write([]byte(person))
+	return hex.EncodeToString(mac.Sum(nil)[:16])
+}
+
+// triesOf names one source's failures at one person: a keyed digest, in a domain of
+// its own.
+func (t *Throttle) triesOf(person, source string) string {
+	mac := hmac.New(sha256.New, t.key)
+	mac.Write([]byte("tries\x00"))
+	mac.Write([]byte(person))
+	mac.Write([]byte{0})
+	mac.Write([]byte(source))
 	return hex.EncodeToString(mac.Sum(nil)[:16])
 }
 
@@ -615,6 +667,9 @@ type standing struct {
 	// fails are the pair's failures inside the window, in the order they
 	// were recorded, the latest [pairKeep] of them.
 	fails []time.Time
+
+	// about is whose failures from where these are ([Ticket.About]), or empty.
+	about string
 }
 
 // weight is how many failures count against this pair at now, and the latest

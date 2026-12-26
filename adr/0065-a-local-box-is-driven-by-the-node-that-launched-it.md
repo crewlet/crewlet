@@ -42,6 +42,12 @@
   - `internal/sandbox.TestAStopsRetryOnANodeAheadOfItsDeciderStillAsksItsHost`
   - `internal/sandbox.TestAStopIsGivenUpByItsAbsoluteBoundWhereNoFrameCountsItsSilence`
   - `internal/sandbox.TestAnAskThatOutlivesItsSeatWritesNothingOffShortOfTheHostGrace`
+  - `internal/engine.TestAReadWaitsOnlyWhileItsHostHasItInHand`
+  - `internal/engine.TestASlowHostHasItsReadsInHandUntilTheyAreAnswered`
+  - `internal/engine.TestADrainGivesBackAClaimThatWaitsOnAnotherNodesHost`
+  - `internal/sandbox.TestAJobsBoxIsReadByOneReadAtATime`
+  - `internal/sandbox.TestALostRunsSilentHostIsAskedAgainUntilItsGrace`
+  - `internal/sandbox.TestTheRunsOfAnAgentNobodyElseHoldsWaitForTheirNode`
 - **Cost-when-tried:** the fleet's one waiter polled every running job from whichever node held its duty. A box on another node's host is not there to reconnect to, so the duty's node failed every tick, gave the box up after `ConnectGiveUp` (60 s), and settled a job that was still working as lost; its keepalive never reached the box either. An ending or a relaunch on a node the seat had moved to reached for the box the same way, and found nothing.
 - **Tag-status:** unreleased
 
@@ -68,7 +74,10 @@ lease and drives its boxes all the same, so the lease alone doesn't say
 `launch-node-watch` duty, which one `workers` node's waiter claims, records on a running job's row that it was lost with the node (`launch_node_gone`), and the seat's
 holder carries the job's round on in a box of its own; a parked run loses only
 its box, and waits for its answer. A node that comes back inside that time
-keeps its runs.
+keeps its runs. So does one whose agents no other node holds, however long it is
+gone: nobody could go on with them, and what they left is in its boxes. A node that
+somebody stops leaves no job at work
+([ADR-3625](3625-a-stopped-node-stays-down-until-somebody-starts-it.md)).
 
 **A job lost with its host is carried on, never collected.** A `direct` job is
 a process tree of its node's host, and the restart that replaces the engine —
@@ -272,7 +281,9 @@ bound holds, judged as each such ask returns (`Coordinator.hostGivenUp`):
 
 - ONE CLOCK: this node has heard nothing from the host for the host grace, by
   its own clock, since the START of its first ask under this ending that
-  reached the broker and came back with nothing (`Coordinator.hostSilence`).
+  reached the broker and came back with nothing, or since the host last said, in
+  an ask, that it had the read in hand (`Coordinator.hostSilence`): a read may
+  outlast the grace.
   The silence is kept on the stop's retry series (`answerRetry.silent`), keyed
   by the ending. A host that answered busy (`sandbox.ErrBoxHostBusy`) is there,
   and the silence is cleared; an ask this node could not make
@@ -343,6 +354,47 @@ its own silence on one clock, which is the evidence the rule asks for.
   of real time after the decision and, on clocks within the bound, no later
   than the host grace and four times `objstore.AssumedClockSkew` after it,
   plus one ask's wait. On the deciding node nothing changes.
+
+## Amendment: a box read is waited for only while its host has it in hand
+
+A box read's wait allows for all a slow host may do, over an hour, and an asker
+could not tell a slow host from one that was gone. A read asked just before its
+host stopped held the run's claim, and a slot of the asking node, for all of
+that wait: the seat's next launch waited behind it, and so did the asking node's
+own drain.
+
+**The decision.**
+
+- EACH NODE SERVES THE READS OF ITS OWN BOXES, on a subject of its own
+  (`topics.SandboxBoxReadPrefix`), so the broker says at once that a node is not
+  there.
+- THE ASKER CHECKS THAT THE HOST STILL HAS THE READ, every 15 seconds, on a
+  second signed subject (`sandbox.box_read_held`): the request names the read's
+  id and the reply is a yes or a no. The host has a read in hand from its arrival
+  until its answer is written to the broker, one that waits for a slot included.
+  Three checks in a row that say no, or that find nobody there, end the wait. An
+  unanswered check does not: the answer may be crossing a slow link ahead of it.
+- A JOB'S BOX IS READ BY ONE READ AT A TIME on its host
+  (`Coordinator.readAlone`), whoever asks, since an asker may now ask again while
+  its first read still works. The second waits, then reads the box itself; a
+  newer one takes its place in the wait.
+- A DRAINING NODE WAITS FOR NO PEER'S READ THAT SOMEBODY ASKS FOR AGAIN
+  (`Coordinator.LeavePeerReads`): the claim goes back uncounted before the seat
+  does. A relaunch's read of its last job's passes is asked by nobody again and
+  the drain waits for its turn, so it isn't cut.
+- A HOST'S STORE IS NOT HEARD BY A YES: a host whose store alone is silent is
+  given up on the first bound of the amendment above however often it says yes.
+- A LOST RUN'S LAST READ KEEPS A SILENT HOST AS A STOP'S DOES, until either bound
+  of the amendment above: the reclaim behind it deletes the session, and a silent
+  host is now heard of within a minute.
+
+**Mixed builds.** A host without this rule serves neither subject, so it is
+silent to an asker with it: a collection is asked again until the host is updated,
+and a stop's, a loss's and a frame's passes' reads are given up after the host
+grace.
+
+**Why the asker doesn't go by whether the node is there.** A node that came back
+at once is, and knows nothing of the read.
 
 ## Amendment: a seat runs up to its cap of runs
 

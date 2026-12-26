@@ -31,7 +31,7 @@ func TestTheSessionsALogoutEndsAreReadAtTheLogsEnd(t *testing.T) {
 		lineage := uuid.Must(uuid.NewV7()).String()
 		if err := rig.draining(func() error {
 			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
-				Lineage: lineage, Person: person, IssuerSession: under,
+				Lineage: lineage, Person: person, IssuerSession: under, Proof: rig.proved(person),
 				AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
 				OpID:              "session:" + lineage,
 			})
@@ -127,7 +127,7 @@ func TestALogoutEndsSessionsFromBeforeAReanchor(t *testing.T) {
 		lineage := uuid.Must(uuid.NewV7()).String()
 		if err := rig.draining(func() error {
 			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
-				Lineage: lineage, Person: person,
+				Lineage: lineage, Person: person, Proof: rig.proved(person),
 				AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
 				OpID:              "session:" + lineage,
 			})
@@ -240,7 +240,7 @@ func TestALogoutEndsASessionAnotherNodeStillHonours(t *testing.T) {
 	if err := rig.draining(func() error {
 		_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person, AbsoluteExpiresAt: fleettime.StoredDeadline(deadline),
-			OpID: "session:" + lineage,
+			OpID: "session:" + lineage, Proof: rig.proved(person),
 		})
 		return err
 	}); err != nil {

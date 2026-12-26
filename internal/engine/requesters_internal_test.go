@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/store"
@@ -62,6 +63,20 @@ type oneSeatDirectory struct {
 func (d oneSeatDirectory) PersonByLoginVouched(context.Context, string) (iamdomain.Sighting,
 	iamdomain.Vouch, error) {
 	return iamdomain.Sighting{}, iamdomain.Vouch{}, errors.New("not asked here")
+}
+
+func (d oneSeatDirectory) SignIn(context.Context, string, string) (iamdomain.SignIn, error) {
+	return iamdomain.SignIn{}, errors.New("not asked here")
+}
+
+func (d oneSeatDirectory) Through() iamdomain.Through { return iamdomain.Through{} }
+
+func (d oneSeatDirectory) SessionStanding(context.Context, string, uint64) (iamdomain.HeldSession, error) {
+	return iamdomain.HeldSession{}, errors.New("not asked here")
+}
+
+func (d oneSeatDirectory) Resolve(context.Context, string, string) (session.Identity, error) {
+	return session.Identity{}, errors.New("not asked here")
 }
 
 func (d oneSeatDirectory) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {

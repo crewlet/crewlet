@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -9,7 +10,11 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/nodestart"
+	"github.com/crewlet/crewlet/internal/sandbox"
 )
+
+// The boxes on this node's own disk past the engine or the cell that made them
+// (docs/concepts/code-sandbox.md, "A sandbox provider").
 
 // boxOwners is whose boxes this node makes: fleet where every node reaches them
 // ([fleetBoxOwner]), host on its own disk, nil for an engine alone on it.
@@ -67,6 +72,78 @@ func boxStateDir(c *config.Company) string {
 		return spec.Local.StateDir
 	}
 	return ""
+}
+
+// leftCells is a retired backend for each local cell that left boxes on this host
+// and that nothing here reaches ([sandbox.LeftCells]).
+func (e *Engine) leftCells(ctx context.Context, c *config.Company) (map[sandbox.Placement]sandbox.Provider, error) {
+	opts := sandbox.LocalOptions{StateDir: boxStateDir(c), Engine: e.boxOwner.host.id}
+	if spec := c.Providers.Sandbox; spec != nil {
+		if spec.Fake {
+			return nil, nil // Its boxes are the double's, and the host's disk is not its business.
+		}
+		if opts.HostGrace = spec.HostGrace(); spec.Local != nil {
+			opts = localOptions(spec, e.resolver(), config.PlacementDirect, nil, e.boxOwner.host.id)
+		}
+	}
+	return sandbox.LeftCells(ctx, opts, e.sandboxManager().Reaches)
+}
+
+// takeUpLeftBoxes has this node reach the boxes a local cell of its own left before a
+// restart, as it reaches those of a cell an apply dropped. NEVER A REASON TO REFUSE A
+// START OR A REVISION, which need none of them: it is said, and the node's sweep tries
+// again ([Engine.tendHostBoxes]).
+func (e *Engine) takeUpLeftBoxes(ctx context.Context, c *config.Company) {
+	if err := e.tryLeftBoxes(ctx, c); err != nil {
+		log.WarnContext(ctx, "sandbox_left_boxes_unread", "error", err.Error(), "detail",
+			"boxes an earlier configuration left on this node may be neither ended nor removed; the next sweep tries again")
+	}
+}
+
+// tryLeftBoxes gives those cells to the runtime this node has, or to one brought up for
+// them alone; those that could be told, beside an error for the rest.
+func (e *Engine) tryLeftBoxes(ctx context.Context, c *config.Company) error {
+	cells, untold := e.leftCells(ctx, c)
+	if len(cells) == 0 {
+		return untold
+	}
+	if e.sandbox.Load() == nil {
+		opts := sandbox.ManagerOptions{Retired: cells, Runners: sandboxRunners()}
+		if spec := c.Providers.Sandbox; spec != nil {
+			opts.HostGrace = spec.HostGrace()
+		}
+		var err error
+		if opts.KeptBoxes, err = sandbox.NewKeptFiles(boxStateDir(c), e.boxOwner.host.id); err != nil {
+			return err
+		}
+		var manager *sandbox.Manager
+		if manager, err = sandbox.NewManager(opts); err != nil {
+			return err
+		}
+		var started bool
+		if started, err = e.startSandbox(ctx, manager); started || err != nil {
+			return errors.Join(err, untold)
+		}
+	}
+	// There is one, an apply's beside this sweep perhaps.
+	e.sandbox.Load().coordinator.Retire(cells)
+	return untold
+}
+
+// tendHostBoxes is the node's sweep of the boxes on its own disk: the cells whose boxes
+// lie there are looked for again, what a crash left with no run and no check is removed,
+// and what nothing here ends is said ([sandbox.LeftBoxes]).
+func (e *Engine) tendHostBoxes(ctx context.Context, now time.Time) error {
+	c := e.Company()
+	if c == nil {
+		return nil
+	}
+	err := e.tryLeftBoxes(ctx, c.Config)
+	if manager := e.sandboxManager(); manager != nil {
+		manager.ReapOrphans(ctx)
+	}
+	e.sayLeftBoxes(ctx, now)
+	return errors.Join(err, ctx.Err())
 }
 
 // sayLeftBoxes says the boxes on this node's disk that nothing here removes

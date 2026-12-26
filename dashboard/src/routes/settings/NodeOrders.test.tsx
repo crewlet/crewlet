@@ -1,5 +1,5 @@
 /**
- * Telling a node to restart, to drain or to start, on the screens that offer it: what is sent,
+ * Telling a node to restart, to drain, to stop or to start, on the screens that offer it: what is sent,
  * what a refusal leaves to do, and how far each node that takes no work has got.
  */
 
@@ -166,10 +166,11 @@ afterEach(() => {
 describe("an order to a node", () => {
   // THE NAME IS SENT TWICE because the engine asks for it, and what nobody chose is not
   // sent: a restart naming a mode comes back in it, and one that waits for nothing ends turns.
-  // A node that works is offered no start, which would do nothing.
+  // A node that works is offered no start, which would do nothing, and one that stops is asked
+  // what to start as when it is started.
   //
-  // Mutations: send a drain to the restart's route, `now` whether it is ticked or not, or a
-  // restart without the mode chosen; offer every order there is.
+  // Mutations: send a drain or a stop to the restart's route, `now` whether it is ticked or not,
+  // or a restart without the mode chosen; offer every order there is, or a stop its next mode.
   test("goes to its own route with what was chosen and nothing else", async () => {
     let sent = engine([202, away()], [202, away({ mode: "maintenance" })]);
     mount(<Fleet node="core-1" />, two);
@@ -196,6 +197,16 @@ describe("an order to a node", () => {
     expect(within(dialog).queryByLabelText("Start it")).toBeNull();
     await give(dialog, "Drain");
     expect(sent).toEqual([{ to: "POST /fleet/drain/core-1", with: { confirm: "core-1" } }]);
+
+    sent = engine([202, away({ reason: "stop" })]);
+    dialog = await open("Stop");
+    expect(within(dialog).queryByLabelText("Start it")).toBeNull();
+    fireEvent.click(within(dialog).getByText("Don’t wait for its work"));
+    await give(dialog, "Stop");
+    expect(sent).toEqual([
+      { to: "POST /fleet/stop/core-1", with: { confirm: "core-1", now: "true" } },
+    ]);
+    expect(toastText()).toContain("core-1 is stopping");
   });
 
   // THE ENGINE SAYS WHAT FORCING GETS PAST. Offered beside every refusal, it would be ticked
@@ -311,7 +322,7 @@ describe("an order to a node", () => {
     const seats = node("core-1");
     const alone = "No other node can take its seats";
     expect(orderWords("restart", seats, fleet([seats, node("core-2")]))).toBe(
-      "It finishes the turns it runs and hands its seats to the other nodes. Then it goes down and starts again.",
+      "It finishes the turns it runs, and hands its seats to the other nodes. Then it goes down and starts again.",
     );
     expect(orderWords("drain", seats, fleet([seats, node("core-2")]))).toContain(
       "takes no work until it’s restarted",
@@ -327,6 +338,95 @@ describe("an order to a node", () => {
     expect(orderWords("restart", node("core-1", { roles: ["data"] }), fleet([seats]))).toBe(bare);
     const drained = away({ reason: "drain", state: "drained" });
     expect(orderWords("restart", seats, fleet([seats], [drained]))).toBe(bare);
+
+    // A STOP WAITS FOR ITS BOXES TOO, and nobody has it back but whoever starts it.
+    const stays = "it goes down, and stays down until somebody starts it.";
+    expect(orderWords("stop", seats, fleet([seats, node("core-2")]))).toBe(
+      `It finishes its turns and what agents run in boxes there, and hands its seats to the other nodes. Then ${stays}`,
+    );
+    expect(orderWords("stop", seats, fleet([seats]))).toContain(alone);
+    expect(orderWords("stop", seats, fleet([seats], [drained]))).toBe(
+      "It goes down, and stays down until somebody starts it.",
+    );
+    const failed = away({ state: "failed", failed: FAILED });
+    expect(orderWords("stop", seats, fleet([], [failed]))).toBe(
+      "It’s tried no more, and stays down until somebody starts it.",
+    );
+  });
+
+  // WHAT A STOP CAN COST ISN'T WHAT A RESTART'S IS: it may be for days, so what the node alone does
+  // stays undone, and what its agents left in boxes there can’t be reached. That there is something
+  // in one the fleet's answer doesn't count, so not to wait is offered whatever it says.
+  //
+  // Mutations: offer that only of a node with turns; leave out what stays there, or say it of a
+  // node that runs no agents, or of a restart; say of either what the other costs.
+  test("a stop says what can’t be reached while the node is stopped", async () => {
+    const kept = /^What agents keep in boxes there/;
+    const idle =
+      (over: Partial<FleetNode> = {}) =>
+      () =>
+        Promise.resolve(fleet([node("core-1", { in_flight: 0, ...over }), node("core-2")]));
+    engine([
+      409,
+      {
+        error: "node_needed",
+        detail: "no other node takes work",
+        hint: "have another node do that first, or force the order",
+        actions: ["wait", "force"],
+      },
+    ]);
+    mount(<Fleet node="core-1" />, idle());
+    let dialog = await open("Restart");
+    expect(within(dialog).queryByText(/^Don’t wait/)).toBeNull();
+    expect(within(dialog).queryByText(kept)).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    dialog = await open("Stop");
+    expect(within(dialog).getByText("Don’t wait for its work")).toBeDefined();
+    expect(within(dialog).getByText(kept)).toBeDefined();
+    await give(dialog, "Stop");
+    expect(within(dialog).getByText("no other node takes work")).toBeDefined();
+    expect(
+      within(dialog).getByText(/^What only this node does isn’t done.*stop writing/),
+    ).toBeDefined();
+
+    cleanup();
+    mount(<Fleet node="core-1" />, idle({ roles: ["data"] }));
+    dialog = await open("Stop");
+    expect(within(dialog).queryByText(kept)).toBeNull();
+
+    cleanup();
+    const waits = '"ceo" still works in a box on core-1';
+    const waiting = away({ reason: "stop", state: "waiting", in_flight: 0, waits });
+    mount(<Fleet node="core-1" />, () => Promise.resolve(fleet([node("core-1")], [waiting])));
+    dialog = await open("Stop");
+    expect(
+      within(dialog).getByText(new RegExp(`waits before it goes down: ${waits}$`)),
+    ).toBeDefined();
+    expect(within(dialog).getByText("Go down without waiting")).toBeDefined();
+    expect(within(dialog).getByText(/in boxes there ends, and runs again/)).toBeDefined();
+    expect(within(dialog).queryByText(/it stays down\.$/)).toBeNull();
+  });
+
+  // THE PAGE GOES WITH THE NODE THAT SERVES IT, and comes back with a restart alone.
+  //
+  // Mutations: say it of any node, or of a drain; send whoever stops the only one that serves
+  // people to another.
+  test("says what becomes of the page that the node serves", async () => {
+    const serves = /^It serves this page/;
+    const said = async (verb: string, id: string, others: FleetNode[]) => {
+      cleanup();
+      mount(<NodePeek id={id} />, () => Promise.resolve(fleet([node("core-2"), ...others])));
+      const dialog = await open(verb);
+      return within(dialog).queryByText(serves)?.textContent;
+    };
+    const other = node("core-1");
+    expect(await said("Restart", "core-2", [other])).toContain("comes back with it");
+    expect(await said("Drain", "core-2", [other])).toBeUndefined();
+    expect(await said("Stop", "core-1", [other])).toBeUndefined();
+    expect(await said("Stop", "core-2", [other])).toContain("from another node");
+    expect(await said("Stop", "core-2", [node("core-1", { roles: ["data"] })])).toContain(
+      "no other node can",
+    );
   });
 });
 
@@ -335,19 +435,30 @@ describe("a node that takes no work", () => {
   // restart out of a drain; offer a drain to a node that goes down, or nothing to one that is back.
   test("can be told only what it can still follow, and says why not the rest", async () => {
     const can = (over: Partial<AwayNode>) =>
-      (["restart", "drain"] as WorkingNodeOp[]).filter((op) => notNow(op, away(over)) === "");
-    expect(notNow("restart", undefined) + notNow("drain", undefined)).toBe("");
-    expect(can({ state: "draining" })).toEqual(["restart"]);
-    expect(can({ state: "waiting" })).toEqual(["restart"]);
+      (["restart", "drain", "stop"] as WorkingNodeOp[]).filter(
+        (op) => notNow(op, away(over)) === "",
+      );
+    expect(
+      ["restart", "drain", "stop"].map((op) => notNow(op as WorkingNodeOp, undefined)),
+    ).toEqual(["", "", ""]);
+    expect(can({ state: "draining" })).toEqual(["restart", "stop"]);
+    expect(can({ state: "waiting" })).toEqual(["restart", "stop"]);
     expect(can({ state: "gone" })).toEqual([]);
     expect(can({ state: "starting" })).toEqual([]);
-    expect(can({ state: "joining" })).toEqual(["restart", "drain"]);
-    expect(can({ state: "gone", overdue: true })).toEqual(["restart", "drain"]);
-    expect(can({ state: "failed", failed: FAILED })).toEqual(["restart"]);
+    expect(can({ state: "joining" })).toEqual(["restart", "drain", "stop"]);
+    expect(can({ state: "gone", overdue: true })).toEqual(["restart", "drain", "stop"]);
+    expect(can({ state: "failed", failed: FAILED })).toEqual(["restart", "stop"]);
     expect(can({ state: "gone", failed: FAILED })).toEqual([]);
-    expect(can({ reason: "drain", state: "draining" })).toEqual(["restart", "drain"]);
-    expect(can({ reason: "drain", state: "drained" })).toEqual(["restart"]);
-    expect(can({ reason: "stop", state: "draining" })).toEqual([]);
+    expect(can({ reason: "drain", state: "draining" })).toEqual(["restart", "drain", "stop"]);
+    expect(can({ reason: "drain", state: "drained" })).toEqual(["restart", "stop"]);
+    // ONE THAT SOMEBODY STOPS can be told to come back instead, and one that its machine stops,
+    // which nobody is named for, can be told nothing.
+    expect(can({ reason: "stop", state: "draining" })).toEqual(["restart", "stop"]);
+    expect(can({ reason: "stop", state: "waiting" })).toEqual(["restart", "stop"]);
+    expect(can({ reason: "stop", state: "stopped" })).toEqual(["restart", "stop"]);
+    expect(can({ reason: "stop", state: "gone" })).toEqual([]);
+    expect(can({ reason: "stop", state: "draining", by: undefined })).toEqual([]);
+    expect(notNow("drain", away({ reason: "stop" }))).toBe("It’s stopping.");
 
     const drained = away({ reason: "drain", state: "drained", in_flight: 0 });
     mount(<Fleet node="core-1" />, () => Promise.resolve(fleet([node("core-1")], [drained])));
@@ -472,7 +583,7 @@ describe("a node that takes no work", () => {
         { to: "POST /fleet/start/core-1", with: { confirm: "core-1", mode: "maintenance" } },
       ]);
       expect(screen.queryByRole("dialog")).toBeNull();
-      expect(toastText()).toContain("core-1 is restarting");
+      expect(toastText()).toContain("core-1 is starting");
       cleanup();
       for (const nobody of [{ state: "gone" }, { state: "failed", overdue: true }]) {
         mount(ui, gone(nobody));
@@ -481,6 +592,63 @@ describe("a node that takes no work", () => {
         expect(screen.queryByRole("button", { name: "Start now" })).toBeNull();
         cleanup();
       }
+    }
+  });
+
+  // SOMEBODY MAY WANT IT TRIED NO MORE, while they mend its machine: it runs nothing to wait for,
+  // and keeps nothing of its agents that a stop puts out of reach.
+  //
+  // Mutations: leave the stop to nodes that work; ask what its next start runs as, or offer not to
+  // wait for work it hasn't got.
+  test("has an engine that can't run tried no more", async () => {
+    const failed = away({ by: undefined, state: "failed", in_flight: 0, failed: FAILED });
+    const sent = engine([202, away({ reason: "stop", state: "stopped", in_flight: 0 })]);
+    mount(<Fleet node="core-1" />, () => Promise.resolve(fleet([node("core-2")], [failed])));
+    const dialog = await open("Stop");
+    expect(within(dialog).getByText(/^It’s tried no more/)).toBeDefined();
+    expect(within(dialog).queryByLabelText("Start it")).toBeNull();
+    expect(within(dialog).queryByText(/^Don’t wait|^What agents keep/)).toBeNull();
+    await give(dialog, "Stop");
+    expect(sent).toEqual([{ to: "POST /fleet/stop/core-1", with: { confirm: "core-1" } }]);
+    expect(toastText()).toContain("core-1 is stopped");
+  });
+
+  // NO FAULT, AND NO WAY BACK BUT A START: who stopped it and since when, in a quiet tag, and the one
+  // thing it can be told, for as long as anything there answers. After that its machine is where it
+  // is started, and it is no node that should be back by now.
+  //
+  // Mutations: warn of it; say that it starts again, or isn't back; offer it a stop, a start as the
+  // last try was, or either once nothing answers for it.
+  test("that somebody stopped says so, and is started from where it is listed", async () => {
+    const stopped = away({ reason: "stop", state: "stopped", in_flight: 0 });
+    const quiet = () => {
+      const tag = screen.getByText("stopped").closest(".crewlet-tag");
+      expect(tag?.classList.contains("crewlet-tag--neutral")).toBe(true);
+      expect(document.querySelector(".crewlet-callout--warning")).toBeNull();
+    };
+    mount(<Fleet />, () => Promise.resolve(fleet([node("core-2")], [stopped])));
+    expect(await screen.findByText("It’s down until somebody starts it.")).toBeDefined();
+    quiet();
+    for (const ui of [<Fleet key="page" node="core-1" />, <NodePeek key="peek" id="core-1" />]) {
+      cleanup();
+      const starts = away({ state: "gone", in_flight: 0 });
+      const sent = engine([202, starts]);
+      mount(ui, () => Promise.resolve(fleet([node("core-2")], [stopped])));
+      expect(await screen.findByText(/^Stopped by ada, /)).toBeDefined();
+      quiet();
+      expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+      const dialog = await open("Start");
+      expect(within(dialog).getByText("Start core-1?")).toBeDefined();
+      expect(within(dialog).getByLabelText("Start it").textContent).toBe("As usual");
+      await give(dialog, "Start");
+      expect(sent).toEqual([{ to: "POST /fleet/start/core-1", with: { confirm: "core-1" } }]);
+      expect(toastText()).toContain("core-1 is starting");
+
+      cleanup();
+      mount(ui, () => Promise.resolve(fleet([node("core-2")], [{ ...stopped, overdue: true }])));
+      expect(await screen.findByText(/nothing there answers any longer/)).toBeDefined();
+      quiet();
+      expect(screen.queryByRole("button", { name: /^Start/ })).toBeNull();
     }
   });
 
@@ -533,6 +701,7 @@ describe("a node that takes no work", () => {
     expect(await readsIn([away({ reason: "drain", state: "drained" })], 14_000)).toBe(0);
     expect(await readsIn([away({ state: "gone", overdue: true })], 14_000)).toBe(0);
     expect(await readsIn([away({ state: "failed", failed: FAILED })], 14_000)).toBe(0);
+    expect(await readsIn([away({ reason: "stop", state: "stopped" })], 14_000)).toBe(0);
     expect(await readsIn([], 16_000)).toBe(1);
   });
 });

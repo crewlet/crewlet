@@ -118,6 +118,20 @@ func tryBuild(t *testing.T, b config.Bootstrap,
 		writer := opts.Writer
 		opts.Behalf = func(iam.Principal) authapi.Writer { return writer }
 	}
+	if opts.Ends == nil {
+		// A SIGN-OUT THROUGH THE SAME WRITER, as on a node whose own copy is
+		// in service, and as whoever the case records its gestures under.
+		opts.Ends = opts.Writer
+	}
+	if opts.EndsFor == nil {
+		behalf := opts.Behalf
+		opts.EndsFor = func(p iam.Principal) authapi.Ender { return behalf(p) }
+	}
+	if opts.Elsewhere == nil {
+		// NO CASE HERE LOOKS UP ELSEWHERE unless it says so, and one that did
+		// by mistake is a panic rather than a write nobody counts.
+		opts.Elsewhere = func(iam.Principal) authapi.Opener { return nil }
+	}
 	svc, err := authapi.New(opts)
 	if err != nil {
 		return nil, err
@@ -169,12 +183,14 @@ func (stubDirectory) PersonByLogin(context.Context, string) (iamdomain.Sighting,
 	return iamdomain.Sighting{}, nil
 }
 
-func (stubDirectory) PersonByEmailBlind(context.Context, string) (iamdomain.Sighting, error) {
-	return iamdomain.Sighting{}, nil
+func (stubDirectory) SignIn(context.Context, string, string) (iamdomain.SignIn, error) {
+	return iamdomain.SignIn{}, nil
 }
 
-func (stubDirectory) PersonByIssuer(context.Context, string) (iamdomain.Sighting, error) {
-	return iamdomain.Sighting{}, nil
+func (stubDirectory) PersonByIssuer(context.Context, string) (iamdomain.Sighting,
+	iamdomain.Counters, error) {
+
+	return iamdomain.Sighting{}, iamdomain.Counters{}, nil
 }
 
 // InvitationByID answers nobody issued it, on rows that vouch for that — as a
@@ -224,8 +240,12 @@ func (stubWriter) Revoke(context.Context, string, string, string) (statelog.Resu
 	return applied(statelog.Position{}), nil
 }
 
-func (stubWriter) Redeem(context.Context, iamdomain.Redemption) (statelog.Result, error) {
-	return applied(statelog.Position{}), nil
+func (stubWriter) Redeem(context.Context, iamdomain.Redemption) (iamdomain.Redeemed, error) {
+	return iamdomain.Redeemed{Result: applied(statelog.Position{})}, nil
+}
+
+func (stubWriter) SpendSecondFactor(context.Context, iamdomain.FactorSpend) (iamdomain.FactorSpent, error) {
+	return iamdomain.FactorSpent{Result: applied(statelog.Position{})}, nil
 }
 
 func (stubWriter) SetCredentials(context.Context, iamdomain.CredentialSet) (statelog.Result, error) {
@@ -278,6 +298,8 @@ func (stubSealer) Open(person string, field iamdomain.Field, sealed string) (str
 	return fixtureSealer.Open(person, field, sealed)
 }
 
+func (stubSealer) Holds(keyID string) bool { return fixtureSealer.Holds(keyID) }
+
 // fixtureSealer is the domain's sealer over the one key [stubSealer] seals
 // under.
 var fixtureSealer = func() *iamdomain.Sealer {
@@ -304,6 +326,28 @@ func sealedSeed(t *testing.T, person, credentialID, seed string) string {
 		t.Fatalf("seal a seed: %v", err)
 	}
 	return sealed
+}
+
+// sealedPassword is a password's digest sealed as a person's credential, as
+// every write of one stores it.
+func sealedPassword(person, credentialID, digest string) string {
+	sealed, err := fixtureSealer.SealCredential(person, credentialID,
+		iamdomain.FieldPassword, digest)
+	if err != nil {
+		panic(err)
+	}
+	return sealed
+}
+
+// openedPassword is the digest [sealedPassword] sealed.
+func openedPassword(t *testing.T, person string, held iamdomain.Credential) string {
+	t.Helper()
+	digest, err := fixtureSealer.OpenCredential(person, held.ID,
+		iamdomain.FieldPassword, held.Verifier)
+	if err != nil {
+		t.Fatalf("open the password %s holds: %v", person, err)
+	}
+	return digest
 }
 
 type stubSessions struct{}

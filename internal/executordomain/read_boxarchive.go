@@ -18,7 +18,8 @@ import (
 const (
 	// archiveColumns are an archive's columns as [scanArchive] reads them.
 	archiveColumns = `agent_handle, turn_id, conversation_key, object, object_hash, object_size, base_kind,
-		base_key, image_id, harness, cell, setup, box_since, made_at, left_out, left_out_more, memory_launch, taken_by`
+		base_key, image_id, harness, cell, setup, box_since, made_at, left_out, left_out_more, memory_launch, taken_by,
+		tries, version`
 
 	// boxArchiveStatement is one turn's archive.
 	boxArchiveStatement = `SELECT ` + archiveColumns + `
@@ -41,7 +42,7 @@ func scanArchive(rows interface{ Scan(...any) error }) (executorkeep.BoxArchiveR
 	)
 	if err := rows.Scan(&row.Handle, &row.Turn, &row.ConversationKey, &key, &hash, &size, &base,
 		&row.BaseKey, &row.ImageID, &row.Harness, &row.Cell, &row.Setup, &since, &madeAt, &leftOut,
-		&row.LeftOutMore, &row.MemoryLaunch, &row.TakenBy); err != nil {
+		&row.LeftOutMore, &row.MemoryLaunch, &row.TakenBy, &row.Tries, &row.Version); err != nil {
 		return executorkeep.BoxArchiveRow{}, err
 	}
 	if err := json.Unmarshal([]byte(leftOut), &row.LeftOut); err != nil {
@@ -118,6 +119,63 @@ func (r *Reader) BoxArchive(ctx context.Context, handle, turn string,
 	case !found:
 		return executorkeep.BoxArchiveRow{}, fmt.Errorf("%w: %s's box archive of turn %s", ErrNotFound,
 			handle, turn)
+	}
+	return out, nil
+}
+
+// BoxNaming answers what came of naming row's box, `linearizable`. THE OPERATION IS ASKED,
+// never the row alone: no row is also what a box restored and released since leaves, and
+// taking that for a name that never landed would open the box a second time. Ledger and
+// rows are read in one transaction, so any node may answer.
+func (r *Reader) BoxNaming(ctx context.Context, row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error) {
+	if err := checkTurn(row.Handle, row.Turn, row.ConversationKey, ""); err != nil {
+		return "", err
+	}
+	if row.ConversationKey == "" || row.Object.Key.IsZero() {
+		return "", invalid("a sealed box's name is asked of by its conversation and its object")
+	}
+	op := BoxArchiveOpID(row.Handle, row.Turn, BoxArchiveName, row.Object.Key, "")
+	var out executorkeep.BoxNaming
+	fresh := statelog.Freshness{Level: statelog.ReadLinearizable}
+	answer, err := r.log.Read(ctx, fresh.Query(SeatScope(row.Handle), false), func(tx *sql.Tx) error {
+		named, found, err := readArchive(ctx, tx, row.Handle, row.Turn)
+		switch {
+		case err != nil:
+			return err
+		case found && named.Object.Key == row.Object.Key:
+			out = executorkeep.BoxNamingNamed
+			return nil
+		}
+		standing, err := statelog.OperationIn(ctx, tx, Domain{}, string(KindConversation), op)
+		switch {
+		case err != nil:
+			return err
+		case standing == statelog.OpApplied:
+			out = executorkeep.BoxNamingPassed
+			return nil
+		case found:
+			out = executorkeep.BoxNamingMoot
+			return nil
+		}
+		session, kept, err := readSession(ctx, tx, row.Handle, row.Turn)
+		switch {
+		case err != nil:
+			return err
+		case !kept || !session.hasObject || session.conversationKey != row.ConversationKey:
+			out = executorkeep.BoxNamingMoot
+		case standing == statelog.OpAbsent:
+			out = executorkeep.BoxNamingOpen
+		default:
+			out = executorkeep.BoxNamingUnknown
+		}
+		return nil
+	})
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("executordomain: read what came of naming %s's box of turn %s: %w",
+			row.Handle, row.Turn, err)
+	case out != executorkeep.BoxNamingNamed && out != executorkeep.BoxNamingPassed && !answer.Complete:
+		return "", fmt.Errorf("%w: what came of naming %s's box of turn %s", ErrIncomplete, row.Handle, row.Turn)
 	}
 	return out, nil
 }

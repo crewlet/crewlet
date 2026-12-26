@@ -741,7 +741,7 @@ describe("signing out", () => {
   // a builder draft kept for the person leaving would otherwise be offered to
   // whoever signs in here next, as theirs.
   test("posts, forgets the tab's storage, and reloads into the sign-in", async () => {
-    const sent = engine({ "POST /auth/logout": { status: 200, body: {} } });
+    const sent = engine({ "POST /auth/logout": { status: 200, body: { session: "ended" } } });
     sessionStorage.setItem("crewlet_org_draft", "{}");
     // AND THE BROWSER'S LISTS, which outlive the tab: a key per reader kept
     // them out of the next person's sidebar and not out of their browser.
@@ -761,6 +761,20 @@ describe("signing out", () => {
       expect(localStorage.getItem(key), key).toBeNull();
     }
   });
+
+  // THE BROWSER IS SIGNED OUT AND THE SESSION MAY NOT BE: the sign-in the tab
+  // reloads into is the one place left to say so. Mutation: reload into the
+  // plain sign-in whatever the engine answered.
+  test.each(["not_ended", "unknown"])(
+    "a session the engine answers %s for is said on the sign-in",
+    async (session) => {
+      engine({ "POST /auth/logout": { status: 200, body: { session } } });
+      actions(signedIn);
+      fireEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+      await waitFor(() => expect(reloads).toHaveBeenCalledWith("#/login?after=still-open"));
+      expect(sessionStorage.length).toBe(0);
+    },
+  );
 
   // NOTHING ANSWERED, so nothing cleared the cookie: reloading would put the
   // person back where they were while telling them they had left — and the

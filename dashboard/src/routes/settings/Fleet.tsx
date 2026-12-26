@@ -88,7 +88,8 @@ import { MachineHistoryCard } from "./MachineHistory.tsx";
 import { BoxPodsCard } from "./BoxPods.tsx";
 import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { AwayTag } from "./AwayTag.tsx";
-import { AwayNodes, AwayNote, NodeOrders, NodeStart } from "./NodeOrders.tsx";
+import { NodeAlarms } from "./NodeAlarms.tsx";
+import { AwayNodes, AwayNote, DownNodeOrders, NodeOrders } from "./NodeOrders.tsx";
 import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
 
 /**
@@ -324,6 +325,7 @@ function FleetScreen() {
                 }
           }
         >
+          <NodeAlarms answer={data} />
           <AwayNodes away={data.away} now={now} />
 
           <Card padding="none">
@@ -861,6 +863,7 @@ export function NodeScreen({ id }: { id: string }) {
                 actions={<NodeOrders node={node} answer={data} onTold={told} />}
               />
               {away && <AwayNote away={away} now={now} />}
+              <NodeAlarms answer={data} node={id} />
               <NodePanels
                 node={node}
                 answer={data}
@@ -895,8 +898,9 @@ export function NodeScreen({ id }: { id: string }) {
             <GoneNode
               key={id}
               id={id}
+              answer={data}
               away={away}
-              actions={away && <NodeStart away={away} answer={data} onTold={told} />}
+              actions={away && <DownNodeOrders away={away} answer={data} onTold={told} />}
               now={now}
               none={<NoSuchNode id={id} />}
             />
@@ -946,6 +950,7 @@ export function NodePeek({ id }: { id: string }) {
               />
               <div className="col gap-3">
                 {away && <AwayNote away={away} now={now} />}
+                <NodeAlarms answer={data} node={id} />
                 <NodePanels node={node} answer={data} now={now} />
               </div>
             </>
@@ -957,12 +962,16 @@ export function NodePeek({ id }: { id: string }) {
                 icon="server"
                 title={id}
                 status={<AwayTag away={away} />}
-                actions={<NodeStart away={away} answer={data} onTold={told} />}
+                actions={<DownNodeOrders away={away} answer={data} onTold={told} />}
               />
               <AwayNote away={away} now={now} />
+              <NodeAlarms answer={data} node={id} />
             </>
           ) : (
-            <NoSuchNode id={id} inline />
+            <>
+              <NodeAlarms answer={data} node={id} />
+              <NoSuchNode id={id} inline />
+            </>
           ))}
       </QueryState>
     </>

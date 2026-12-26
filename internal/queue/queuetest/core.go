@@ -10,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -1251,13 +1250,12 @@ func lifecycleVerbs(ctx context.Context, q queue.EventQueue, ns string) []verbRe
 	if stopServing != nil {
 		_ = stopServing(ctx)
 	}
-	// BOUNDED, because a live queue with nobody serving would otherwise
-	// wait out a context this probe never gave a deadline. What is being
-	// read here is whether the verb REFUSED, which it answers immediately
-	// either way.
-	asking, cancelAsk := context.WithTimeout(ctx, 100*time.Millisecond)
-	defer cancelAsk()
-	_, askErr := q.Ask(asking, topic, []byte("probe"), 1)
+	// NOBODY SERVES IT BY NOW, which a live queue says at once and is no
+	// refusal of the verb.
+	_, askErr := q.Ask(ctx, topic, []byte("probe"), 1)
+	if errors.Is(askErr, queue.ErrNobodyServes) {
+		askErr = nil
+	}
 	stopListening, listenErr := q.Listen(ctx, ns+".>", func(string, []byte) {})
 	if stopListening != nil {
 		_ = stopListening(ctx)

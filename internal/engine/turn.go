@@ -138,13 +138,22 @@ type Dispatcher struct {
 	// room again, which it answers false to. Nil starts every one.
 	Beside    func(ctx context.Context, handle string, evs []*events.Event) (besideAnswer, error)
 	SetAside  func(ctx context.Context, handle string, at besideAnswer, evs []*events.Event) error
-	HoldAside func(ctx context.Context, handle string, full func() bool) bool
+	HoldAside func(ctx context.Context, handle, key string, full func() bool) bool
 
 	// Room takes what the run of a delivery's turn needs of the node, once nothing
 	// else keeps the turn from starting, held until the turn's launch takes it, or
 	// answers what the delivery waits aside under until the node has it
 	// (turnroom.go). Nil asks for none.
 	Room func(ctx context.Context, handle string, evs []*events.Event) (*sandbox.RoomClaim, besideAnswer)
+
+	// SealedWaits answers what a delivery waits aside under whose turn could not restore
+	// its conversation's box yet, for why ([sandbox.ErrSealedWaits]), an empty key where nothing
+	// would hand it back; SealedBehind what a newer one of its conversation waits under with
+	// it, empty where none waits; SealedOver is told every other end of a conversation's turn
+	// (sealedwait.go). Nil sends it back as any failed one.
+	SealedWaits  func(handle, conversation string, evs []*events.Event, why error) besideAnswer
+	SealedBehind func(handle, conversation string, evs []*events.Event) besideAnswer
+	SealedOver   func(handle, conversation string)
 
 	// Intake is asked last, of a delivery about to start a turn: whether a
 	// seat that decides what it takes on starts it now, an answer naming no
@@ -862,6 +871,12 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	if settled {
 		return outcome
 	}
+	// BEHIND THE CONVERSATION'S OLDER MAIL that waits for its box, before it takes any room.
+	if d.SealedBehind != nil && !calledIntoMeet(surviving) {
+		if at := d.SealedBehind(handle, conversationIdentityOf(surviving), surviving); at.Key != "" {
+			return d.waitAside(ctx, handle, surviving, at, "its conversation's box cannot be restored yet")
+		}
+	}
 	// ROOM FOR ITS RUN, held for the turn until its launch takes it: before the
 	// seat is asked, so that what it takes on has room to start. A meet's turn was
 	// given its own as it was decided, and never stands in line.
@@ -1010,6 +1025,9 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 	ctx = llm.WithSeat(ctx, handle)
 
 	result, err := d.Turn(ctx, req)
+	if d.SealedOver != nil && !errors.Is(err, sandbox.ErrSealedWaits) {
+		d.SealedOver(handle, req.ConversationKey)
+	}
 	if err != nil {
 		// A PERSON ENDED IT, which is neither a broken phase nor a retry:
 		// see [Dispatcher.stopped]. First, because the stop is the account
@@ -1090,6 +1108,15 @@ func (d *Dispatcher) dispatch(ctx context.Context, handle string, evs []*events.
 					log.InfoContext(ctx, "turn_fleet_empty_held", "seat", handle,
 						"run_id", req.RunID, "work_key", req.WorkKey, "fleet", empty.Fleet)
 					return result
+				}
+			}
+			// AND A SEALED BOX THAT COULD NOT BE RESTORED YET: waited for with
+			// no delivery spent, the seat's other conversations going on.
+			if errors.Is(err, sandbox.ErrSealedWaits) && d.SealedWaits != nil {
+				if at := d.SealedWaits(handle, req.ConversationKey, req.Events, err); at.Key != "" {
+					log.InfoContext(ctx, "turn_sealed_box_waits", "seat", handle,
+						"run_id", req.RunID, "work_key", req.WorkKey, "error", err.Error())
+					return d.waitAside(ctx, handle, req.Events, at, "its conversation's box cannot be restored yet")
 				}
 			}
 			// AND A FAILURE A RETRY CANNOT CURE, the second time in a row:
@@ -1211,14 +1238,16 @@ func (d *Dispatcher) abandon(ctx context.Context, handle string, req Request, ca
 // goesBack reports whether the messages of req go back to its seat's inbox once
 // its turn ended on res and err, as [Dispatcher.Dispatch] decides when the turn
 // returns: it broke, nobody stopped it, [turn.Abandon] leaves it its retry, and they
-// can go back ([handsBack]). SAID HERE TOO because the
-// turn's completion is published before that decision, and no later record says it.
+// can go back ([handsBack]), or it waits for its conversation's sealed box, which spends no
+// delivery, the last one neither. SAID HERE TOO because the turn's completion is published
+// before that decision, and no later record says it.
 func goesBack(ctx context.Context, req Request, res turn.Result, err error) bool {
 	if err == nil || turn.Stopped(err) {
 		return false
 	}
 	_, abandon := turn.Abandon(res, err)
-	return !abandon && handsBack(ctx, req)
+	waits := req.HandsBack && errors.Is(err, sandbox.ErrSealedWaits)
+	return !abandon && (waits || handsBack(ctx, req))
 }
 
 // handsBack reports whether the messages of req can go back to its seat's inbox at
@@ -1226,6 +1255,18 @@ func goesBack(ctx context.Context, req Request, res turn.Result, err error) bool
 // its last delivery, which going back would retire ([onLastDelivery]).
 func handsBack(ctx context.Context, req Request) bool {
 	return req.HandsBack && !onLastDelivery(ctx, req.Events)
+}
+
+// launchMessages is what becomes of a turn's messages where its launch ends with no job: they
+// go back to its seat's inbox (goBack), so that a drain may end what the launch waits for, or
+// wait aside for its conversation's box (wait). NEITHER WHERE THEY ARE SETTLED before the
+// launch, a meet's start and a resumed turn's: ending that launch would lose the turn.
+type launchMessages struct{ goBack, wait bool }
+
+// launchMessagesOf is what becomes of req's: one on its last delivery still waits aside, which
+// spends none.
+func launchMessagesOf(ctx context.Context, req Request) launchMessages {
+	return launchMessages{goBack: handsBack(ctx, req), wait: req.HandsBack}
 }
 
 // recordUnrun records evs worked without a turn, so a redelivery is dropped.

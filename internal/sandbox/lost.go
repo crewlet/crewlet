@@ -12,13 +12,13 @@ import (
 )
 
 // A run whose job was lost with the host it ran on, and the round carried on. A
-// job cut off by its engine's restart, its box root, a departed node
-// ([Waiter.goneAfter]), or a host cut off from the store for the host grace
-// ([Coordinator.loseWithHost]) neither finished nor failed. Its round
-// is carried on ([ResumeRequest.Lost]), in the same box where it is left, its
-// spend read and charged once; at most [MaxRoundLosses] times, since a round
-// whose jobs keep being lost takes its host down. See the package doc, "Lost
-// jobs".
+// job cut off by its engine's restart, its node's stop ([Coordinator.EndHosted]),
+// its box root, a departed node ([Waiter.goneAfter]), or a host cut off from the
+// store for the host grace ([Coordinator.loseWithHost]) neither finished nor
+// failed. Its round is carried on ([ResumeRequest.Lost]), in the same box where
+// it is left, its spend read and charged once; at most [MaxRoundLosses] times,
+// since a round whose jobs keep being lost takes its host down. See the package
+// doc, "Lost jobs".
 
 // MaxRoundLosses is how many of one round's jobs may be lost with their hosts
 // and the round still carried on: the next loss ends the turn.
@@ -73,11 +73,16 @@ const (
 	// kubernetes box at its ceiling. A build that does not know it reads it in
 	// general terms.
 	LossBoxOutOfMemory LossCause = "box_out_of_memory"
+	// LossNodeStopped is a job cut short because its node was stopped without
+	// waiting for it ([Coordinator.EndHosted]). Its box is still there. THE ONE
+	// CAUSE RECORDED WHILE THE JOB WORKS, before it is asked to end: whoever
+	// reaches the box next ends one its node went without ending.
+	LossNodeStopped LossCause = "node_stopped"
 )
 
-// LossCauses are the five.
+// LossCauses are the six.
 var LossCauses = []LossCause{LossEngineRestarted, LossBoxGone, LossLaunchNodeGone, LossLaunchNodeStoreSilent,
-	LossBoxOutOfMemory}
+	LossBoxOutOfMemory, LossNodeStopped}
 
 // Valid reports whether this build knows c.
 func (c LossCause) Valid() bool { return slices.Contains(LossCauses, c) }
@@ -98,6 +103,8 @@ func (c LossCause) Why() string {
 			"which left its box unreadable"
 	case LossBoxOutOfMemory:
 		return "its box reached its memory ceiling (providers.sandbox.kubernetes.ceiling), and the kernel ended it"
+	case LossNodeStopped:
+		return "the node it ran on was stopped, which ended it"
 	}
 	return "it was lost with the host it ran on"
 }
@@ -106,7 +113,14 @@ func (c LossCause) Why() string {
 // it did up to then can still be read off it. A box only a node cut off from
 // the coordination store can read ([LossLaunchNodeStoreSilent]) is still where
 // it was, but nothing reads it.
-func (c LossCause) LeavesBox() bool { return c == LossEngineRestarted }
+func (c LossCause) LeavesBox() bool { return c == LossEngineRestarted || c == LossNodeStopped }
+
+// boxWentSince reports whether a loss to cause takes the box that this one left: its node came to
+// be gone for good before anybody read it. Read as still there, a box that nothing can answer for
+// is asked after for as long as the turn has.
+func (l JobLoss) boxWentSince(cause LossCause) bool {
+	return cause == LossLaunchNodeGone && l.Cause.LeavesBox()
+}
 
 // JobLoss is the verdict that a running job was lost with its host — see
 // [PendingRun.Lost].
@@ -154,7 +168,7 @@ func (c *Coordinator) carryOnLost(ctx context.Context, run PendingRun) (*lostCar
 		unread = errors.New(loss.Cause.Why())
 	)
 	if loss.Cause.LeavesBox() {
-		boxed, _, err := c.boxResult(ctx, run, BoxReadCollect)
+		boxed, _, err := c.boxResult(ctx, run, BoxReadCollect, true)
 		// ONE VERDICT ON A READ THAT FAILED, at one reading of the clock, and
 		// the hand-back below acts on that verdict rather than judging the
 		// failure again ([collectVerdict]).

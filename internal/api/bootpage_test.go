@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/api"
 	"github.com/crewlet/crewlet/internal/api/pagepolicy"
 	"github.com/crewlet/crewlet/internal/browser/chromiumtest"
 	"github.com/crewlet/crewlet/internal/config"
@@ -59,10 +60,11 @@ func TestAPersonWhoOpensANodeThatServesNothingGetsAPage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		refuses := threeListeners()
 		refuses.API.Auth.Admin = iam.AdminRefuse
-		starting, stopping, stopped, failed, adminless := bootFor(t, threeListeners()), bootFor(t, threeListeners()),
+		starting, stopping, ending, failed, adminless := bootFor(t, threeListeners()), bootFor(t, threeListeners()),
 			standInFor(t, threeListeners()), standInFor(t, threeListeners()), standInFor(t, refuses)
+		stopped := stoppedNode(t, threeListeners(), &fakeDownNode{})
 		stopping.Stopping()
-		stopped.Stopping()
+		ending.Stopping()
 		landing := "/webhooks/slack/oauth?code=c"
 		page := func(listener http.Handler, path, says, asks, retry string) {
 			t.Helper()
@@ -90,9 +92,10 @@ func TestAPersonWhoOpensANodeThatServesNothingGetsAPage(t *testing.T) {
 		page(starting.Public(), landing, "Crewlet is starting", "10", "10")
 		page(stopping.Handler(), "/", "Crewlet is stopping on this server", "30", "30")
 		page(stopping.Public(), landing, "Crewlet is stopping on this server", "30", "30")
-		page(stopped.Handler(), "/", "Crewlet is stopping on this server", "30", "30")
+		page(ending.Handler(), "/", "Crewlet is stopping on this server", "30", "30")
 		page(failed.Public(), landing, "failed 3 times. The next try is in 5 minutes", "10", "300")
 		page(adminless.Handler(), "/", "failed 3 times. The next try is in 5 minutes", "10", "300")
+		page(stopped.Public(), landing, "It stays so until an administrator starts it.", "10", "60")
 		time.Sleep(4*time.Minute + 55*time.Second)
 		page(failed.Public(), landing, "The next try is in 5 seconds", "15", "5")
 
@@ -119,21 +122,20 @@ func shownIn(page string) string {
 	return html.UnescapeString(body)
 }
 
-// THE PAGE OF A NODE WHOSE ENGINE CAN'T RUN TAKES A TOKEN OF THE NODE'S OWN, where the node takes
-// an order, and tells its holder alone why, with a button that starts the next one: the address it
-// asks is one the node takes that order at. It runs its one script, which may ask this node and
-// nobody else, and without scripts it asks again as every other such page does.
-//
-// Mutation: tell whoever asks, or any token the node knows; have the script unhashed, or let it
-// ask anybody; name another node or route in the order.
-func TestAFailedNodesPageIsForItsOwnAdmins(t *testing.T) {
-	t.Parallel()
-	b := threeListeners()
+// pageForAdmins holds the page of a node whose engine is down, as stands makes it, to taking a token of
+// the node's own: it shows each part to whoever shows says may see it, and gives an admin alone an
+// order, which the node takes at the address it names. It runs its one script, which may ask this node
+// and nobody else, and without scripts it asks again as every other such page does.
+func pageForAdmins(t *testing.T, stands func(*testing.T, config.Bootstrap, *fakeDownNode) *api.Boot,
+	shows func(admin bool) map[string]bool) {
+	t.Helper()
+	b, node := threeListeners(), &fakeDownNode{}
 	b.API.Auth.Tokens = append(b.API.Auth.Tokens,
 		config.APIToken{ID: "reader", Token: "reads-alone", Grants: []iam.Grant{iam.GrantWorklet}})
-	node := &fakeFailedNode{}
-	boot := standInTold(t, b, node)
-	for bearer, admin := range map[string]bool{"secret": true, "reads-alone": false, "nobody's": false, "": false} {
+	boot := stands(t, b, node)
+	// The admin last: the order that the page gives them has the node start.
+	for _, bearer := range []string{"", "nobody's", "reads-alone", "secret"} {
+		admin := bearer == "secret"
 		rec := opened(boot.Handler(), "/a%20page/below", bearer)
 		page := rec.Body.String()
 		if !strings.Contains(page, `<html lang="en" data-at="/a%20page/below">`) ||
@@ -142,9 +144,7 @@ func TestAFailedNodesPageIsForItsOwnAdmins(t *testing.T) {
 				bearer, page)
 		}
 		shown := shownIn(page)
-		for part, want := range map[string]bool{"Its engine has failed 3 times.": true, engineError: admin,
-			"Why v9.9.9 failed": admin, "Start now": admin, "Crewlet is starting": admin,
-			`<form id="token">`: !admin, "The server's log says why.": !admin} {
+		for part, want := range shows(admin) {
 			if strings.Contains(shown, part) != want {
 				t.Errorf("the page for bearer %q holds %q: %t, want %t:\n%s", bearer, part, !want, want, shown)
 			}
@@ -173,6 +173,35 @@ func TestAFailedNodesPageIsForItsOwnAdmins(t *testing.T) {
 				node.orders)
 		}
 	}
+}
+
+// THE PAGE OF A NODE WHOSE ENGINE CAN'T RUN TAKES A TOKEN OF THE NODE'S OWN, where the node takes
+// an order, and tells its holder alone why, with a button that starts the next one: the address it
+// asks is one the node takes that order at.
+//
+// Mutation: tell whoever asks, or any token the node knows; have the script unhashed, or let it
+// ask anybody; name another node or route in the order.
+func TestAFailedNodesPageIsForItsOwnAdmins(t *testing.T) {
+	t.Parallel()
+	pageForAdmins(t, standInTold, func(admin bool) map[string]bool {
+		return map[string]bool{"Its engine has failed 3 times.": true, engineError: admin,
+			"Why v9.9.9 failed": admin, "Start now": admin, "Crewlet is starting": admin,
+			`<form id="token">`: !admin, "Show why": !admin, "The server's log says why.": !admin}
+	})
+}
+
+// SO DOES THE PAGE OF ONE THAT SOMEBODY STOPPED: it tells an admin alone who did, and when, and has the
+// node started again there, where a company's only node can be. There is nothing it failed at to show.
+//
+// Mutation: name who stopped it to whoever asks; give the button to anybody; head an empty reason.
+func TestAStoppedNodesPageIsForItsOwnAdmins(t *testing.T) {
+	t.Parallel()
+	pageForAdmins(t, stoppedNode, func(admin bool) map[string]bool {
+		return map[string]bool{"Crewlet is stopped on this server": true, stopper + " stopped it 3 hours ago.": admin,
+			stopper: admin, "Start now": admin, "Crewlet is starting": admin, "It stays so until somebody starts it.": admin,
+			"It stays so until an administrator starts it.": !admin, `<form id="token">`: !admin,
+			"It lets you start this server again.": !admin, "failed": false, "<pre>": false, "<h2": false}
+	})
 }
 
 // front is what a browser reaches at an address: whatever answers there now, and each request
@@ -346,7 +375,7 @@ func (d *driver) wants(js, want string) {
 func TestAPersonPutsAFailedNodeRightOnItsOwnPage(t *testing.T) {
 	chromiumtest.Each(t, func(t *testing.T, chrome string) {
 		const title, landing = `page.document.title`, "/webhooks/slack/oauth?code=c"
-		node := &fakeFailedNode{asked: make(chan struct{}), refuse: engine.ErrNodeStopping}
+		node := &fakeDownNode{asked: make(chan struct{}), refuse: engine.ErrNodeStopping}
 		at := newFront(standInTold(t, closedPosture(), node).Handler())
 		d := drive(t, chrome, at)
 		d.does(`page = window.open("` + landing + `")`)
@@ -374,7 +403,7 @@ func TestAPersonPutsAFailedNodeRightOnItsOwnPage(t *testing.T) {
 		d.wants(`text("h2") + ", " + $("#token") + ", " + page.document.activeElement.id`, "Why v9.9.9 failed, null, act")
 
 		d.does(`$("#act button").click()`)
-		d.wants(`text("#said")`, "That node is being stopped by what runs it, so it takes no order.")
+		d.wants(`text("#said")`, "That node is stopping, so it takes no order now.")
 		node.takes()
 		nobody := func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
 		at.serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -398,7 +427,7 @@ func TestAPersonPutsAFailedNodeRightOnItsOwnPage(t *testing.T) {
 		d.wants(title, "Crewlet is starting")
 
 		const next = "engine: api.port 8080 is taken"
-		at.serve(standInAfter(t, closedPosture(), &fakeFailedNode{}, 5, next).Handler())
+		at.serve(standInAfter(t, closedPosture(), &fakeDownNode{}, 5, next).Handler())
 		d.wants(`text("pre")`, next)
 
 		serving := http.NewServeMux()
@@ -436,7 +465,7 @@ func TestAPersonPutsAFailedNodeRightOnItsOwnPage(t *testing.T) {
 //
 // Mutation: ask the root of the host.
 func TestAFailedNodesPageTellsTheNodeAlone(t *testing.T) {
-	stranger, node := newFront(http.NotFoundHandler()), &fakeFailedNode{refuse: engine.ErrNodeStopping}
+	stranger, node := newFront(http.NotFoundHandler()), &fakeDownNode{refuse: engine.ErrNodeStopping}
 	boot := standInTold(t, closedPosture(), node).Handler()
 	host := http.NewServeMux()
 	host.Handle("/", stranger)
@@ -453,7 +482,7 @@ func TestAFailedNodesPageTellsTheNodeAlone(t *testing.T) {
 		d.does(`$("#bearer").value = "secret"; $("#token").requestSubmit()`)
 		d.wants(`text("pre")`, engineError)
 		d.does(`$("#act button").click()`)
-		d.wants(`text("#said")`, "That node is being stopped by what runs it, so it takes no order.")
+		d.wants(`text("#said")`, "That node is stopping, so it takes no order now.")
 		if orders := node.told(); len(orders) != i+1 {
 			t.Errorf("%s: the node was told %+v, want %d orders", address, orders, i+1)
 		}

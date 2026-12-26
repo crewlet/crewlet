@@ -2432,8 +2432,8 @@ export interface FleetNode {
    * The alarms firing on this node, as its own table found them at its last
    * beat — the longest-standing first. ABSENT RATHER THAN EMPTY on a node
    * that has evaluated no table (one running no state log, or mid-boot): an
-   * empty list is a node that looked and found nothing. One about a model or a
-   * tool server is no node's: `FleetAnswer.alarms`.
+   * empty list is a node that looked and found nothing. One about a model, a
+   * tool server or another node is none of its own: `FleetAnswer.alarms`.
    */
   alarms?: FleetNodeAlarm[];
   /**
@@ -2644,15 +2644,15 @@ export interface FleetNodeAlarm {
   since: string;
 }
 
-/** An alarm about one model or tool server, as the fleet answer lists it. */
+/** An alarm about one model, tool server or node, as the fleet answer lists it. */
 export interface FleetCompanyAlarm {
   kind: string;
-  /** Which one: the model's key, or the tool server's name. */
+  /** Which one: the model's key, the tool server's name, or the node's id. */
   name: string;
   /** When the first node to find it did. */
   since: string;
   /** What `name` names, and the kind's words for a company owner; absent for a kind this build does not raise. */
-  about?: "model" | "tool_server";
+  about?: "model" | "tool_server" | "node";
   title?: string;
   person?: string;
 }
@@ -2985,8 +2985,8 @@ export interface RetentionNode {
    *  live-and-not-counted is one inside its eviction fence window. */
   counted: boolean;
   live: boolean;
-  /** What it does where it takes no work and still runs or comes back, ABSENT
-   *  otherwise. It has the last word over `live`. */
+  /** What it does where it takes no work and still runs or comes back, or that
+   *  somebody stopped it, ABSENT otherwise. It has the last word over `live`. */
   away?: RetentionNodeAway;
   /** ABSENT for a node that is live and has never reported, which renders as
    *  "counted, no position yet" rather than as a node at position zero. */
@@ -3072,6 +3072,11 @@ export interface RetentionAlarm {
    * node-wide condition.
    */
   domains?: RetentionAlarmDomain[];
+  /**
+   * Everything the alarm stands on where it is about one model, tool server or node: which
+   * one, what was measured of it, and since when. Absent for every other alarm.
+   */
+  entries?: { key: string; detail: string; since?: string }[];
 }
 
 /**
@@ -3260,9 +3265,9 @@ export interface FleetAnswer {
   /** Absent where no node counts any, and where none could read them. */
   box_pods?: BoxPods;
   /**
-   * The alarms about the company's models and tool servers, each once whichever
-   * nodes found it, the longest-standing first. ABSENT RATHER THAN EMPTY where
-   * no node has judged them: an empty list is one that found nothing.
+   * The alarms about the company's models, tool servers and nodes, each once
+   * whichever nodes found it, the longest-standing first. ABSENT RATHER THAN EMPTY
+   * where no node has judged them: an empty list is one that found nothing.
    */
   alarms?: FleetCompanyAlarm[];
   /** How many more there are than the nodes' records name; absent where they name them all. */
@@ -7537,6 +7542,12 @@ export interface ViewerDictation {
 export type SessionStatus = "signed_in" | "second_factor_enrolment_required";
 
 /**
+ * What became of the session a browser signed out of: over, still running, or
+ * nobody can say, since a node was asked to end it and its answer was lost.
+ */
+export type SessionEnd = "ended" | "not_ended" | "unknown";
+
+/**
  * What every completed sign-in answers — a password, a redemption, a token
  * exchange, a step-up, an enrolment's replacement session.
  *
@@ -7599,7 +7610,17 @@ export interface SecondFactorEnrolled {
   status: "enrolled";
   /** The whole session that replaced an enrolment-only one, or absent. */
   session?: SignedIn;
+  /** What to do next where this node has not applied the factor yet, so the
+   *  enrolment-only session was not replaced; absent otherwise. */
+  detail?: string;
 }
+
+/**
+ * What redeeming an invitation answers: the session it opened, or, where this
+ * node has not applied the redemption yet, that the person has joined and how
+ * they sign in.
+ */
+export type InvitationRedeemed = SignedIn | { status: "joined"; detail: string };
 
 /** The one and only time a set of recovery codes is readable. */
 export interface RecoveryCodes {

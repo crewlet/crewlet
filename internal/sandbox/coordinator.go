@@ -978,6 +978,12 @@ type Coordinator struct {
 	// ([Coordinator.collectionSlot]).
 	collections        chan struct{}
 	collectionsWaiting atomic.Int32
+	// jobReads holds each job's box to one read at a time ([Coordinator.readAlone]).
+	jobReads jobReads
+	// leaving is closed, by leaveReads, once this node waits for no peer's read
+	// ([Coordinator.LeavePeerReads]).
+	leaving    chan struct{}
+	leaveReads func()
 
 	// saves is this node's part in saving its runs' sessions as they work
 	// (save.go).
@@ -1110,6 +1116,9 @@ type Coordinator struct {
 	// id, retried on this node's timer until one lands or this node settles the
 	// run ([refirePublish]). Under mu.
 	republish map[string]*refirePublish
+	// parks is each turn's park the store has not answered, by turn id, made
+	// again until it does (parkowed.go). Under mu.
+	parks map[string]*owedPark
 	// refused are the completions the node's gate refused on a condition, by turn
 	// id, kept so the condition clearing re-fires each at once
 	// ([Coordinator.Readmit]), not a poll later. Under mu.
@@ -1371,6 +1380,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		writing:      map[string]*runWrites{},
 		unsettled:    map[string]hostUnsettled{},
 		republish:    map[string]*refirePublish{},
+		parks:        map[string]*owedPark{},
 		refused:      map[string]refusedCompletion{},
 		refiring:     map[string]int{},
 		liftedDuring: map[string]rowHold{},
@@ -1411,6 +1421,8 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 	c.lastCalls, c.endLastCalls = context.WithCancelCause(context.Background())
 	c.life, c.end = context.WithCancel(context.WithValue(context.Background(), stopBoundKey{}, c.lastCalls))
 	c.keepLife, c.endKeeps = context.WithCancel(context.Background())
+	c.leaving = make(chan struct{})
+	c.leaveReads = sync.OnceFunc(func() { close(c.leaving) })
 	// THE TAKER LEASE LAST, once nothing can refuse the coordinator; held until
 	// [Coordinator.Stop] has seen the last keep end.
 	if opts.Takers != nil {
@@ -1473,12 +1485,14 @@ func (c *Coordinator) Stop() {
 	for turnID := range c.republish {
 		c.dropRepublishLocked(turnID)
 	}
+	c.dropParksLocked("")
 	// Kept completions' re-fires too: nothing waits for them
 	// ([Coordinator.keepLocked]) and the next holder owes the announcement.
 	for turnID := range c.refused {
 		c.dropKeptLocked(turnID)
 	}
 	c.mu.Unlock()
+	c.leaveReads()
 	c.end()
 	grace := time.AfterFunc(discardGrace, func() { c.endLastCalls(errStopGrace) })
 	// THE LOOPS FIRST: one may still start work.
@@ -1541,6 +1555,15 @@ func (c *Coordinator) SetManager(m *Manager) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.manager = m.carrying(c.manager)
+}
+
+// Retire has the manager reach boxes an earlier process left in cells it does not
+// reach, through their backends ([LeftCells]), as it reaches those of a cell a reload
+// dropped. A cell reached by now keeps the backend it has.
+func (c *Coordinator) Retire(cells map[Placement]Provider) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.manager = c.manager.retiring(cells)
 }
 
 // Manager is the coordinator's current manager, for a caller that needs to
@@ -2419,13 +2442,13 @@ type runOutcome struct {
 // resume reads it again; the pause reaper bounds it ([PendingRun.HeldSince]).
 // end is why the engine ended the job, if it did ([engineEndOf]): its turn's
 // wall-clock cap ([PendingRun.Deadline]) or the node that launched it
-// ([LaunchRecord.beingEnded]). The read ends the job first, its bridge session
+// ([PendingRun.beingEnded]). The read ends the job first, its bridge session
 // closed before ([CoordinatorOptions.Ended]), and the result says what cut it
 // off. DECIDED ONCE, here, and carried: the collection acts on this end, never
 // one judged again. The claim is marked the moment the box answered
 // ([PendingRun.BoxAnswered]). See the package doc, "Collecting a box".
 func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, Result, engineEnd, error) {
-	if c.ended != nil && (run.PastDeadline(c.fleet()) || run.Launch.beingEnded()) {
+	if c.ended != nil && (run.PastDeadline(c.fleet()) || run.beingEnded()) {
 		c.ended(run.TurnID)
 	}
 	// THE BOX IS READ WHERE IT IS ([Coordinator.boxResult]); the rest is this
@@ -2437,7 +2460,7 @@ func (c *Coordinator) collect(ctx context.Context, run PendingRun) (PendingRun, 
 	}
 	result, ended, err := Result{}, false, ErrBoxGone
 	if run.HasBox() {
-		result, ended, err = c.boxResult(ctx, run, read)
+		result, ended, err = c.boxResult(ctx, run, read, true)
 	}
 	if errors.Is(err, ErrBoxGone) {
 		// READ BEFORE, and reclaimed for a relaunch that got no box
@@ -2609,6 +2632,10 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 		// ([PendingRun.collectsWhole]): ASKED to end, never killed outright, so
 		// its script packs the session and memory the passes wrote.
 		over = c.endJob(ctx, run, box, runner, nil)
+	case run.Lost != nil:
+		// LOST, and at work yet where its node's stop cut it and the node went
+		// before it had ended it ([Coordinator.EndHosted]).
+		over = c.endJob(ctx, run, box, runner, nil)
 	case capped:
 		state, pollErr := runner.Poll(ctx, box, run.Handle())
 		if pollErr == nil && !state.Over() {
@@ -2660,16 +2687,16 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	}
 	// THE JOB'S OWN RECORD THAT A REQUEST ENDED IT ([Result.JobEnd]) is the same
 	// sight where the job's record did not take this read's: only a cap and the
-	// launching node's poll ask a collected job to end (stops and losses are
-	// endings no completion collects), so the script that heard it was still
-	// working, and with no cap the poll asked ([Result.AskedPastHarness]). It
-	// covers a request whose answer was lost and a repeat after a record that did
-	// not land; otherwise the run would be parked on a question asked on its way
-	// out ([Coordinator.collectClaimed]).
+	// launching node's poll ask a collected job to end (a stop is an ending no
+	// completion collects, and a lost job's row says who did), so the script that
+	// heard it was still working, and with no cap the poll asked
+	// ([Result.AskedPastHarness]). It covers a request whose answer was lost and a
+	// repeat after a record that did not land; otherwise the run would be parked on
+	// a question asked on its way out ([Coordinator.collectClaimed]).
 	// NEVER OF A JOB IN ITS PASSES ([PendingRun.JobPasses]): this very read asks
 	// it to end, and it had answered before, so the request cut nothing of the
 	// run's off. An end recorded before its passes stands (recorded, above).
-	if read == BoxReadCollect && result.JobEnd != "" && run.JobPasses() == nil {
+	if read == BoxReadCollect && result.JobEnd != "" && run.JobPasses() == nil && run.Lost == nil {
 		ended, result.AskedPastHarness = true, !capped
 	}
 	if run.Launch.finishedItself(result, working) {
@@ -2678,7 +2705,9 @@ func (c *Coordinator) readBoxFor(ctx context.Context, run PendingRun, read BoxRe
 	// WHETHER THE DEADLINE ENDED IT, judged here once on the clock reading the
 	// cap was judged on ([Result.EndedAtDeadline]).
 	result.EndedAtDeadline = ended && read == BoxReadCollect && (run.Launch.EndedAtDeadline || past)
-	result = result.gapJudged(ended || working)
+	// A JOB ITS NODE'S STOP CUT was ended by the engine too, whoever reads it.
+	cut := run.Lost != nil && run.Lost.Cause == LossNodeStopped
+	result = result.gapJudged(ended || working || cut)
 	// WHAT THE RUN SAYS IT SPENT IS NEVER A REFUND — see [Result.usageFloored].
 	var floored bool
 	if result, floored = result.usageFloored(); floored {
@@ -4968,25 +4997,38 @@ func (c *Coordinator) reportStopped(ctx context.Context, run PendingRun) {
 	c.stopped(ctx, run.AgentHandle, run.TurnID)
 }
 
-// FailRun settles a run the turn that launched it cannot suspend into. The engine
-// calls it when the conversation a resume would re-enter never reached the record
-// (none recorded, not serializable, write failed): the job already executes in its
-// box, and marking the record alone would leave it running for nobody, since an
-// inactive record is read by no recovery pass. So it is settled like any lost turn while
-// this node owns the seat. ONLY A RUN STILL LAUNCHING is settled, the one state the
-// failed suspension proves nothing else will act on: a gone record was ended by
-// somebody else, a running run carries a conversation after all (a write reported
-// failed can have landed) and the poll resumes it, any other state belongs to a
-// party that moved it on. An unreadable record is returned (the box is unknown).
-func (c *Coordinator) FailRun(ctx context.Context, turnID, reason, detail string) error {
+// FailRun settles a run the turn that launched it cannot suspend into: its job runs
+// in a box, and no recovery pass or poll reads a run left launching. ONLY THE FRAME'S
+// OWN JOB, STILL LAUNCHING, on the row as read and as the ending is decided: a park
+// reported failed can have landed, which the poll resumes, a row gone was ended by
+// somebody else, and one the turn launched again is that launch's. launch is that
+// job, empty where the turn recorded no conversation and so names none: then it is
+// whichever job the row launches, since nothing else says that it is over. A RECORD
+// THE STORE DID NOT READ OUT is ended all the same, on that license, kept until the
+// store answers ([Coordinator.oweEnding]): nothing else on this node looks at one.
+// Where the seat is no longer this node's, [ErrSeatNotHeld].
+func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch, reason, detail string) error {
+	e := ending{whileIn: []string{StatusLaunching}, launch: cmp.Or(launch, EveryLaunch), reclaim: true,
+		note: &failureNote{reason: reason, detail: detail}, counted: true}
 	run, found, err := c.pending.Get(ctx, turnID)
 	if err != nil {
-		return fmt.Errorf("sandbox: reading run %s to settle it: %w", turnID, err)
-	}
-	if !found || run.Status != StatusLaunching {
+		fence, held := c.leaseOf(handle)
+		if !held {
+			return notHeld(ctx, handle, turnID, "ending a run that never parked")
+		}
+		log.WarnContext(ctx, "sandbox_finish_kept", "turn_id", turnID, "error", err.Error(),
+			"detail", "the run's record could not be read to end it; this node ends it once the store answers")
+		e.fence = fence
+		c.oweEndingAfter(ctx, PendingRun{TurnID: turnID, AgentHandle: handle}, e, answerRetrySeed)
 		return nil
 	}
-	c.settleFailed(ctx, run, reason, detail)
+	if !found || run.Status != StatusLaunching || (launch != "" && run.LaunchID != launch) {
+		return nil
+	}
+	e.fence, e.launch = fenceOf(run), run.LaunchID
+	if _, ours := c.finishLicensed(ctx, run, e); !ours {
+		c.syncSeat(ctx, run.AgentHandle)
+	}
 	return nil
 }
 
@@ -5793,6 +5835,12 @@ func handBackIDs(owed []HandedBack) []string {
 // sweep reclaims a box no run names. LICENSED FOR EVERY LIVE STATUS AND JOB; the FENCE guards kill and
 // delete, and an untaken reply still goes back first ([ErrAnswerOwed]).
 func (c *Coordinator) finish(ctx context.Context, run PendingRun, e ending) (*RecordedEnding, bool) {
+	e.whileIn, e.launch, e.reclaim = Active, EveryLaunch, true
+	return c.finishLicensed(ctx, run, e)
+}
+
+// finishLicensed is [Coordinator.finish] on the license e carries.
+func (c *Coordinator) finishLicensed(ctx context.Context, run PendingRun, e ending) (*RecordedEnding, bool) {
 	if outranked(run, e.fence) {
 		// A newer lease owns the run, as the snapshot says; the store would refuse
 		// the decision too.
@@ -5800,7 +5848,6 @@ func (c *Coordinator) finish(ctx context.Context, run PendingRun, e ending) (*Re
 			"owner_epoch", run.OwnerEpoch, "epoch", e.fence.Epoch)
 		return nil, false
 	}
-	e.whileIn, e.launch, e.reclaim = Active, EveryLaunch, true
 	endCtx, done := detachedEnding(ctx)
 	defer done()
 	decided, err := c.endRecord(endCtx, run, e)
@@ -6828,6 +6875,8 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	// the successor's recovery.
 	c.releaseOwed(handle)
 	c.mu.Lock()
+	// AND ANY PARK STILL OWED, whose run the successor finds launching.
+	c.dropParksLocked(handle)
 	delete(c.runs, handle)
 	// AND THE WRITES OUT ON THE SEAT'S RUNS, same step: a later answer moves
 	// nothing and a recovery here counts each run afresh (countwrite.go).

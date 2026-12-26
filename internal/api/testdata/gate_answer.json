@@ -850,7 +850,7 @@
         ],
         "detail": "node-4 may not be evicted: it holds a live presence lease, so it's still reaching coordination and almost certainly running. An eviction drops every record it writes on every node and takes its copy of every log it is evicted from out of service, which is the gesture for a node that isn't coming back.",
         "error": "eviction_refused",
-        "hint": "Stop node-4 if it still runs, and wait until the retention report shows it neither live nor away before you run the eviction again; or, if it won't stop or isn't coming back, force the eviction.",
+        "hint": "Stop node-4 if it still runs, and run the eviction again once the retention report shows it stopped, or neither live nor away; or, if it won't stop or isn't coming back, force the eviction.",
         "message": "That node still runs or comes back, so it was not evicted and nothing was written. The hint says what to do.",
         "node": "node-4",
         "op_id": "01a0c450-6c00-749b-896e-5d411f840a8f.evict-node-4"
@@ -865,7 +865,7 @@
         ],
         "detail": "node-4 may not be evicted: it is drained, and a node that is only away still runs or comes back. An eviction drops every record it writes on every node and takes its copy of every log it is evicted from out of service, which is the gesture for a node that isn't coming back.",
         "error": "eviction_refused",
-        "hint": "Stop node-4 if it still runs, and wait until the retention report shows it neither live nor away before you run the eviction again; or, if it won't stop or isn't coming back, force the eviction.",
+        "hint": "Stop node-4 if it still runs, and run the eviction again once the retention report shows it stopped, or neither live nor away; or, if it won't stop or isn't coming back, force the eviction.",
         "message": "That node still runs or comes back, so it was not evicted and nothing was written. The hint says what to do.",
         "node": "node-4",
         "op_id": "01a0c450-6c00-7d83-a17c-dceeca858867.evict-node-4"

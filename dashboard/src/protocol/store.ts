@@ -44,8 +44,9 @@ import {
   MAX_EVENTS,
   RECORDED_EVENT_TYPE,
 } from "../contract/wire.ts";
-import type { EngineFailed, EngineHealth } from "../contract/health.ts";
+import type { EngineHealth } from "../contract/health.ts";
 import type { ToolRow } from "../contract/tools.ts";
+import type { EngineDown } from "./rest.ts";
 import { APPLIED_REVISION, comparePositions, session, type LogPosition } from "./session.ts";
 
 /**
@@ -473,11 +474,11 @@ export interface StoreState {
    */
   accessRefused: string | null;
   /**
-   * The server's engine that can't run, where that is what refused this tab's
-   * last dial, or null. The server is there then and starts its engine again by
-   * itself, which "unreachable" can't say. Null while connected.
+   * Why the server's engine is down, where that is what refused this tab's last dial,
+   * or null. The server is there then, and starts its engine again by itself or once
+   * somebody says so, which "unreachable" can't say. Null while connected.
    */
-  engineFailed: EngineFailed | null;
+  engineDown: EngineDown | null;
   /**
    * How many `inbox_changed` frames this socket has delivered, per seat.
    *
@@ -572,7 +573,7 @@ function emptyState(): StoreState {
     everConnected: false,
     authRejected: false,
     accessRefused: null,
-    engineFailed: null,
+    engineDown: null,
     inboxMoves: {},
     recorded: null,
     chat: { rooms: {}, frames: 0, dropped: 0, gap: 0 },
@@ -877,7 +878,7 @@ export class Store {
 
   /**
    * The transport's state, and what the frame reads of its history (`lostAt`,
-   * `everConnected`, `engineFailed`), written in ONE place so a health frame
+   * `everConnected`, `engineDown`), written in ONE place so a health frame
    * and the socket's own open and close cannot disagree about them.
    */
   private link(connected: boolean): void {
@@ -885,7 +886,7 @@ export class Store {
     if (connected) {
       this.state.everConnected = true;
       this.state.lostAt = null;
-      this.state.engineFailed = null;
+      this.state.engineDown = null;
     } else if (this.state.lostAt === null) {
       this.state.lostAt = Date.now();
     }
@@ -1166,14 +1167,13 @@ export class Store {
   }
 
   /**
-   * Why the last dial was refused, where that is an engine that can't run. An
+   * Why the last dial was refused, where that is an engine that is down. An
    * answer that lands once a socket is open is about the engine before it.
    */
-  setEngineFailed(failed: EngineFailed | null): void {
-    const was = this.state.engineFailed;
-    const next = this.state.connected ? null : failed;
-    if (was?.tries === next?.tries && was?.next_try === next?.next_try) return;
-    this.state.engineFailed = next;
+  setEngineDown(down: EngineDown | null): void {
+    const next = this.state.connected ? null : down;
+    if (JSON.stringify(this.state.engineDown) === JSON.stringify(next)) return;
+    this.state.engineDown = next;
     this.emit("health");
   }
 

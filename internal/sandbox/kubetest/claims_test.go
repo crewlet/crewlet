@@ -46,18 +46,11 @@ func boxPod(name, claim string) *corev1.Pod {
 	}}
 }
 
-// start creates pod and its Secret, as the cell does, and answers the pod as
-// stored then.
+// start creates pod and answers it as stored then.
 func start(t *testing.T, core kubernetes.Interface, cluster *Cluster, pod *corev1.Pod) corev1.Pod {
 	t.Helper()
-	made, err := core.CoreV1().Pods(ns).Create(t.Context(), pod, metav1.CreateOptions{})
-	if err != nil {
+	if _, err := core.CoreV1().Pods(ns).Create(t.Context(), pod, metav1.CreateOptions{}); err != nil {
 		t.Fatalf("creating pod %s: %v", pod.Name, err)
-	}
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: pod.Name, Namespace: ns,
-		OwnerReferences: []metav1.OwnerReference{{APIVersion: "v1", Kind: "Pod", Name: made.Name, UID: made.UID}}}}
-	if _, err := core.CoreV1().Secrets(ns).Create(t.Context(), secret, metav1.CreateOptions{}); err != nil {
-		t.Fatalf("creating secret %s: %v", pod.Name, err)
 	}
 	p, _ := cluster.Pod(pod.Name)
 	return p
@@ -81,7 +74,7 @@ func unschedulable(p corev1.Pod) string {
 // A CLAIM OF A WAITFORFIRSTCONSUMER CLASS BINDS WHERE ITS FIRST POD IS
 // PLACED: Pending, with the pvc-protection finalizer, until a pod mounting it
 // is placed on the first node taking pods, which the claim then names; its
-// pod starts once placed and its Secret is stored. A provisioner that holds
+// pod starts once placed. A provisioner that holds
 // the claim leaves the pod unplaced and unstarted until it binds.
 //
 // Mutation: bind at the claim's create, skip a full node, drop the selected

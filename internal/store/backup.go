@@ -474,6 +474,7 @@ func (d *DB) vacuumInto(ctx context.Context, part string) (held int64, err error
 		return 0, err
 	}
 	defer release()
+	defer d.copyRuns()()
 	copying := d.copies.begin(d.path, part)
 	_, err = conn.ExecContext(ctx, "VACUUM INTO "+sqlStringLiteral(part))
 	// MEASURED HERE, before the deferred release ends the hold and lets a

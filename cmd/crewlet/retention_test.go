@@ -483,6 +483,40 @@ func TestRetentionStatusPrintsTheLogsAnAlarmStandsOn(t *testing.T) {
 	}
 }
 
+// AN ALARM NAMES EACH NODE IT IS ABOUT, and each model or MCP server alike: an operator told of
+// one that is gone doesn't look for the second. One alone is the headline, and is said once.
+//
+// Mutations, each red: print the headline alone; give one alone a line of its own as well.
+func TestRetentionStatusNamesEachThingAnAlarmIsAbout(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	silent := func(node string) statelog.NodeCondition {
+		return statelog.NodeCondition{Node: node, Silent: time.Hour, Listened: time.Hour, Heard: at.Add(-time.Hour)}
+	}
+	for name, down := range map[string][]statelog.NodeCondition{
+		"one":     {silent("node-b")},
+		"several": {silent("node-b"), silent("node-c")},
+	} {
+		node := newFakeRetentionNode(t)
+		report := blockedReport()
+		report.Alarms = statelog.Evaluate(statelog.Reading{Nodes: down, NodesAt: at})
+		node.report = report
+		_, stderr, err := cli(t, "retention", "status", bootstrapForURL(t, node.server.URL))
+		if err == nil {
+			t.Fatalf("%s: an active alarm exited zero", name)
+		}
+		if want := "node_gone: nothing has come from node-b since 2026-12-25T11:00:00Z\n"; !strings.Contains(stderr, want) {
+			t.Errorf("%s: stderr never says %q:\n%s", name, want, stderr)
+		}
+		for _, n := range down {
+			want := "  " + n.Node + ": nothing has come from " + n.Node + " since 2026-12-25T11:00:00Z\n"
+			if strings.Contains(stderr, want) != (len(down) > 1) {
+				t.Errorf("%s: %q is on a line of its own: %v:\n%s", name, want, len(down) <= 1, stderr)
+			}
+		}
+	}
+}
+
 // A MEASUREMENT TAKEN ALIKE ON EVERY LOG IS PRINTED ONCE, naming them.
 //
 // A fleet that never backed itself up has no backup of any log, and the report

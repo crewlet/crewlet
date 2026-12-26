@@ -983,6 +983,9 @@ func TestTheAlarmsRaisedPerLogAreTheOnesTheTableFlags(t *testing.T) {
 	// HOLDING A RECORD PAST THE GRACE, and unable to read its floor.
 	d.DeferredAge = statelog.DeferralGrace + time.Minute
 	d.FloorUnknownFor = statelog.FloorCacheStale + time.Second
+	// ITS READS REFUSED, none served for longer than a heartbeat.
+	d.Refused = statelog.RefusedRun{Level: statelog.ReadStale, Code: statelog.RefuseEvicted, Count: 2,
+		First: reportAt.Add(-time.Minute), Last: reportAt}
 	// ITS WAKE FEED HOLDING A DEAD LETTER.
 	d.FeedDeadLetters = []statelog.FeedDeadLetter{{Age: 2 * time.Hour, ExpiresIn: 29 * 24 * time.Hour}}
 	// AND READ LINEARIZABLY PAST ITS CENSUS, by more than the drift factor.

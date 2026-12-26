@@ -1050,7 +1050,8 @@ func TestALaunchStoppedBeforeItsParkIsRefusedThePark(t *testing.T) {
 	if err := rig.coordinator.StopSeat(t.Context(), "swe", stopper); err != nil {
 		t.Fatalf("StopSeat: %v", err)
 	}
-	_, err := rig.pending.MarkSuspended(t.Context(), "t1", Suspension{State: []byte(`{"v":3}`)})
+	_, err := rig.pending.MarkSuspended(t.Context(), "t1", Suspension{Launch: heldJob(t.Context(), t, rig.pending, "t1"),
+		State: []byte(`{"v":3}`)})
 	if !errors.Is(err, ErrRunEnding) {
 		t.Fatalf("MarkSuspended on a stopped launch = %v, want ErrRunEnding", err)
 	}

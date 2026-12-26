@@ -46,7 +46,7 @@ func redeemLinked(t *testing.T, rig *writeRig, issued iamdomain.InviteIssued,
 		OpID: "invite:" + issued.ID, Reason: "redeemed an invitation",
 	}
 	if password {
-		in.Password = aPassword()
+		in.Password = aPassword(person)
 	}
 	return person, rig.draining(func() error {
 		_, err := nodeWriter(rig).Redeem(t.Context(), in)
@@ -77,14 +77,14 @@ func TestARedemptionThroughTheIssuerHoldsItsLink(t *testing.T) {
 		t.Fatalf("redeem through the issuer: %v", err)
 	}
 	rig.drain()
-	held, err := rig.reader(t).PersonByIssuer(t.Context(), blind)
+	held, _, err := rig.reader(t).PersonByIssuer(t.Context(), blind)
 	if err != nil || held.ID != priya {
 		t.Fatalf("the subject resolves to %+v (%v), want the redeemer", held, err)
 	}
 	if len(held.Credentials) != 0 {
 		t.Errorf("the redeemer holds %v, want no credential: no password was chosen", held.Credentials)
 	}
-	if other, err := rig.reader(t).PersonByIssuer(t.Context(), issuerBlind(t, "subject-other")); err != nil ||
+	if other, _, err := rig.reader(t).PersonByIssuer(t.Context(), issuerBlind(t, "subject-other")); err != nil ||
 		other.ID != "" {
 		t.Errorf("another subject resolves to %+v (%v), want nobody", other, err)
 	}
@@ -138,7 +138,7 @@ func TestALinkIsADirectoryValueWithOneHolder(t *testing.T) {
 	resolves := func(want string) {
 		t.Helper()
 		rig.drain()
-		held, err := rig.reader(t).PersonByIssuer(t.Context(), blind)
+		held, _, err := rig.reader(t).PersonByIssuer(t.Context(), blind)
 		if err != nil || held.ID != want {
 			t.Errorf("the subject resolves to %q (%v), want %q", held.ID, err, want)
 		}
@@ -279,8 +279,54 @@ func TestTheFoundersInvitationIsRefusedThroughTheIssuerOnceSomebodyJoined(t *tes
 		t.Fatalf("the founder's invitation through the issuer answered %v, want refused", err)
 	}
 	rig.drain()
-	if held, err := rig.reader(t).PersonByIssuer(t.Context(), issuerBlind(t, "subject-founder")); err != nil ||
+	if held, _, err := rig.reader(t).PersonByIssuer(t.Context(), issuerBlind(t, "subject-founder")); err != nil ||
 		held.ID != "" {
 		t.Errorf("the refused founder's subject resolves to %+v (%v), want nobody", held, err)
+	}
+}
+
+// AN ISSUER'S WORD IS READ WITH WHERE THE PERSON'S COUNTERS STOOD, by the
+// lookup that finds them and by the redemption that creates them, and the
+// session it opens is held to those. Mutation: read either counter as zero and
+// a session opened now is refused as one that has ended.
+func TestAnIssuersWordIsReadWithThePersonsCounters(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	seat := rig.vacantSeat("platform-lead")
+	issued, err := inviteFor(t, rig, "priya@example.com", seat)
+	if err != nil {
+		t.Fatalf("invite: %v", err)
+	}
+	rig.does(func() error {
+		_, err := rig.writer.InvalidateAll(t.Context(), operationKey(), "a restore's last step")
+		return err
+	})
+	blind := issuerBlind(t, "subject-priya")
+	in := redemptionOf(issued, "priya@example.com", issued.Secret, seat)
+	in.Password, in.Issuer = iamdomain.Credential{}, blind
+	var redeemed iamdomain.Redeemed
+	rig.does(func() (err error) {
+		redeemed, err = nodeWriter(rig).Redeem(t.Context(), in)
+		return err
+	})
+	if want := (iamdomain.Counters{Generation: 1}); redeemed.At != want {
+		t.Errorf("the redemption was decided at %+v, want %+v", redeemed.At, want)
+	}
+	if err := rig.opens(in.PersonID, iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At}); err != nil {
+		t.Errorf("the redemption's session was refused: %v", err)
+	}
+	rig.does(func() error {
+		_, err := rig.writer.Revoke(t.Context(), in.PersonID, operationKey(), "signed out everywhere")
+		return err
+	})
+	held, at, err := rig.reader(t).PersonByIssuer(t.Context(), blind)
+	if err != nil || held.ID != in.PersonID {
+		t.Fatalf("the subject resolves to %+v (%v), want the redeemer", held, err)
+	}
+	if want := (iamdomain.Counters{Epoch: 1, Generation: 1}); at != want {
+		t.Errorf("their counters stand at %+v, want %+v", at, want)
+	}
+	if err := rig.opens(in.PersonID, iamdomain.SessionProof{Issuer: blind, VouchedAt: &at}); err != nil {
+		t.Errorf("a sign-in vouched for since was refused: %v", err)
 	}
 }

@@ -29,7 +29,10 @@ executordomain.BoxArchive.setup
 executordomain.BoxArchive.turn
 executordomain.BoxArchiveAct name
 executordomain.BoxArchiveAct release
+executordomain.BoxArchiveAct return
 executordomain.BoxArchiveAct take
+executordomain.BoxHeld.by
+executordomain.BoxHeld.tries
 executordomain.Capture.absorbs
 executordomain.Capture.archive_format
 executordomain.Capture.capture_seq
@@ -172,10 +175,10 @@ executorkeep.BoxRelease corrupt
 executorkeep.BoxRelease mismatch
 executorkeep.BoxRelease missing
 executorkeep.BoxRelease over_budget
-executorkeep.BoxRelease restore_busy
 executorkeep.BoxRelease restored
 executorkeep.BoxRelease session
 executorkeep.BoxRelease setup_changed
+executorkeep.BoxRelease unstartable
 executorkeep.CapturePlace.capture_seq
 executorkeep.CapturePlace.launch_seq
 executorkeep.Ending.blocked_on

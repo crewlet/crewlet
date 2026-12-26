@@ -28,9 +28,11 @@ import type {
   PasswordChanged,
   PasswordSet,
   RecoveryCodes,
+  InvitationRedeemed,
   SecondFactorEnrolled,
   SecondFactorSeed,
   SessionAnswer,
+  SessionEnd,
   SignedIn,
 } from "./types.ts";
 
@@ -84,11 +86,12 @@ export const auth = {
       })
     ).body as InvitationView,
 
-  /** Redeem an invitation, which creates the person and signs them in. */
+  /** Redeem an invitation, which creates the person and signs them in, or says how they do. */
   redeemInvite: async (
     id: string,
     body: { secret: string; login: string; name: string; password: string },
-  ): Promise<SignedIn> => (await rest.post(`/auth/invite/${pathSegment(id)}`, body)) as SignedIn,
+  ): Promise<InvitationRedeemed> =>
+    (await rest.post(`/auth/invite/${pathSegment(id)}`, body)) as InvitationRedeemed,
 
   /** Say whose password a reset link sets, without spending it; `signal` ends the read. */
   viewReset: async (id: string, secret: string, signal?: AbortSignal): Promise<ResetView> =>
@@ -182,11 +185,11 @@ export const auth = {
 
   /**
    * End this browser's session. The engine clears the cookie whatever its
-   * own write did, so an answer at all means this browser holds no session.
+   * own write did, so an answer at all means this browser holds no session;
+   * what it says is whether the session itself is over.
    */
-  logout: async (): Promise<void> => {
-    await rest.post("/auth/logout", {});
-  },
+  logout: async (): Promise<SessionEnd> =>
+    ((await rest.post("/auth/logout", {})) as { session: SessionEnd }).session,
 
   /**
    * End ONE named session of yours — a laptop left signed in somewhere —

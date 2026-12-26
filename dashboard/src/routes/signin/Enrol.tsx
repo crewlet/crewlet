@@ -24,7 +24,7 @@ import { useState } from "react";
 import { Button, useToast } from "@crewlethq/ui";
 import { useRoute } from "~/app/router.tsx";
 import { refusalText } from "~/lib/refusal.ts";
-import { signOut, useSignedIn, type SignedInAs } from "~/lib/session.ts";
+import { goSignIn, signOut, useSignedIn, type SignedInAs } from "~/lib/session.ts";
 import { useClient } from "~/lib/store-hooks.ts";
 import { FirstRecoveryCodes, SecondFactorSetup } from "./SecondFactor.tsx";
 import { SignInPage } from "./SignInPage.tsx";
@@ -36,7 +36,19 @@ export function Enrol() {
   // that led here recorded the same person, and what carries on is decided
   // against it like any other sign-in's answer.
   const [enrolled, setEnrolled] = useState<SignedInAs | null>(null);
+  // THE FACTOR IS SET AND THIS NODE HAS NOT APPLIED IT, so the session is still
+  // the one that may only enrol: signing in with the code is the way on.
+  const [signInAgain, setSignInAgain] = useState<string | null>(null);
 
+  if (signInAgain) {
+    return (
+      <SignInPage title="Two-step verification is set up" lede={signInAgain}>
+        <Button variant="primary" onClick={goSignIn}>
+          Sign in again
+        </Button>
+      </SignInPage>
+    );
+  }
   return (
     <SignInPage
       title={enrolled ? "Save your recovery codes" : "Set up two-step verification"}
@@ -47,7 +59,11 @@ export function Enrol() {
       ) : (
         <>
           <SecondFactorSetup
-            onEnrolled={(answer) => setEnrolled(answer.session ?? { status: "signed_in" })}
+            onEnrolled={(answer) =>
+              answer.detail
+                ? setSignInAgain(answer.detail)
+                : setEnrolled(answer.session ?? { status: "signed_in" })
+            }
           />
           <SignOutInstead />
         </>

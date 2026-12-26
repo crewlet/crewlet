@@ -120,26 +120,56 @@ func (Codex) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally, 
 	return &codexRolloutCount{}, nil
 }
 
-// codexRolloutCount counts a rollout's responses as the collection counts the lines
+// codexRolloutCount counts a rollout's steps as the collection counts the lines
 // the script appends of it ([codexEvents.keepRollout], [codexRolloutSkipped]):
 // skipped, those of lines past the bound. session is what a sub-agent's line
 // holds to be the run's, nil for the run's own thread's.
+//
+// held is the newest response until the thread's next line says what it was: a
+// `compacted` follows its summary's within 100 ms, a token_count between them
+// (measured on 0.171.0 and 0.180.0), and a count never goes down.
 type codexRolloutCount struct {
 	responses       codexResponses
+	held            *codexResponse
 	skipped, unread int
 	session         []byte
 }
 
-// Line counts a response the script would append ([codexKept]).
+// codexTokenCount matches the one kind of line Codex writes between a summary's
+// record and its `compacted`.
+var codexTokenCount = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"event_msg","payload":[{]"type":"token_count"`)
+})
+
+// settle counts the held response, now a line opening with head and ending with
+// tail follows it, less one that line says made a summary.
+func (c *codexRolloutCount) settle(head, tail []byte) {
+	if codexTokenCount().Match(head) {
+		return
+	}
+	if c.held != nil {
+		c.responses.step(*c.held)
+		c.held = nil
+	}
+	if id, ok := codexCompactionOf(head, tail); ok {
+		c.responses.compacted(id)
+	}
+}
+
+// Line holds a response the script would append ([codexKept]).
 func (c *codexRolloutCount) Line(line []byte) {
+	c.settle(line, line)
 	if codexKept().Match(line) && bytes.Contains(line, c.session) {
-		c.responses.add(line)
+		if at, ok := codexResponseOf(line); ok {
+			c.held = &at
+		}
 	}
 }
 
 // Skipped judges the line as the script wraps it, and only where the script
 // would append it: its kind opens it ([codexRolloutKinds]).
 func (c *codexRolloutCount) Skipped(line LongLine) {
+	c.settle(line.Head, line.Tail)
 	if !codexKept().Match(line.Head) || !bytes.Contains(line.Head, c.session) {
 		return
 	}
@@ -178,10 +208,9 @@ func (Copilot) recordTally(context.Context, sandbox.Sandbox, Paths) (recordTally
 const copilotUsagePrefix = `{"type":"session.usage_record"`
 
 // copilotJournalCount is a journal's count. A CHECKPOINT, the copy of an earlier
-// record a rotation writes into a new head, is no request of its own, nor is
-// the record of a cancelled compaction's summary, which its start counts
-// ([copilotEvents.Requests]).
-type copilotJournalCount struct{ n, compactions, unread int }
+// record a rotation writes into a new head, is no step of its own, nor is a
+// cancelled compaction's summary ([copilotEvents.Requests]).
+type copilotJournalCount struct{ n, unread int }
 
 func (c *copilotJournalCount) Line(line []byte) {
 	var ev struct {
@@ -195,28 +224,29 @@ func (c *copilotJournalCount) Line(line []byte) {
 	if json.Unmarshal(line, &ev) != nil || ev.Checkpoint {
 		return
 	}
-	switch {
-	case ev.Type == "session.compaction_start":
-		c.compactions++
-	case bytes.HasPrefix(line, []byte(copilotUsagePrefix)) && wireObject(ev.Data.Usage) && ev.Data.CompactionAttempt == "":
+	if bytes.HasPrefix(line, []byte(copilotUsagePrefix)) && wireObject(ev.Data.Usage) && ev.Data.CompactionAttempt == "" {
 		c.n++
 	}
+}
+
+// copilotAttemptNamed reports whether a usage record too long to read names the
+// compaction whose summary it is of, at its end, where Copilot writes it.
+func copilotAttemptNamed(line LongLine) bool {
+	return bytes.Contains(line.Tail, []byte(`"compactionAttemptId":"`))
 }
 
 func (c *copilotJournalCount) Skipped(line LongLine) {
 	switch t := lineType(line); {
 	case bytes.Contains(line.Head, []byte(`"checkpoint":true`)):
-	case t == "session.compaction_start":
-		c.compactions++
 	case t == "session.usage_record" && bytes.HasPrefix(line.Head, []byte(copilotUsagePrefix)) &&
-		!bytes.Contains(line.Tail, []byte(`"compactionAttemptId":"`)):
+		!copilotAttemptNamed(line):
 		c.n++
 	case t == "":
 		c.unread++
 	}
 }
 
-func (c *copilotJournalCount) requests() int  { return c.n + c.compactions }
+func (c *copilotJournalCount) requests() int  { return c.n }
 func (c *copilotJournalCount) undecided() int { return c.unread }
 
 // liveRecord implements [recordCounted]: the main thread's session.jsonl the

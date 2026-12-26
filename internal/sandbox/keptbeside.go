@@ -25,7 +25,7 @@ func (c *Coordinator) besideKept(ctx context.Context, req LaunchRequest, store K
 	}
 	r, found, readErr := recordOf(waiting, store, turn)
 	switch {
-	case readErr != nil || !found:
+	case readErr != nil || !found || r.naming():
 		return ends
 	case r.Gone != "": // NOT TO BE CLEARED, so it is lost whatever a new box does
 		return keptTake{reason: r.Gone}
@@ -63,6 +63,10 @@ type keptWait struct {
 	failed int
 	// both says a new box failed beside it as well.
 	both bool
+	// asks says the launch ended for nothing its conversation's sealed box is at fault for,
+	// so its message waits for it ([ErrSealedWaits]), which turn left.
+	asks bool
+	turn string
 }
 
 // said is err with what becomes of the work in the box and of the next launch.
@@ -71,6 +75,9 @@ func (w *keptWait) said(err error) error {
 	switch {
 	case w == nil || err == nil:
 		return err
+	case w.asks:
+		return &SealedWaitError{Turn: w.turn,
+			Err: fmt.Errorf("%w: %w; %s, which the next launch tries again", ErrSealedWaits, err, kept)}
 	case w.both:
 		return fmt.Errorf("%w; a new box failed as well, so %s, which the next launch tries again", err, kept)
 	case w.failed == 0:
@@ -111,13 +118,14 @@ func (c *Coordinator) dropBeside(ctx context.Context, m *Manager, r *KeptBox) {
 
 // retryBeside gives the kept box this launch made a new one beside one more try, where the
 // new box failed on something of its own as well: the fault is not the kept one's. A launch
-// cut short, or one whose cell did not answer, says nothing of either.
+// cut short, one whose cell did not answer, or one that could not be handed its credentials
+// says nothing of either.
 func (o *launchOpening) retryBeside(ctx context.Context, cause error) {
 	if o.beside == nil {
 		return
 	}
 	o.waits = &keptWait{failed: maxKeptCuts}
-	if !o.fault || unasked(ctx, cause) || o.c.launchOver(ctx, o.req) != nil {
+	if !o.fault || unasked(ctx, cause) || notHanded(cause) || o.c.launchOver(ctx, o.req) != nil {
 		return
 	}
 	_, store := keeperAndRecordsIn(o.m, o.beside.Placement)

@@ -46,7 +46,7 @@ func TestAnAlarmsKeyIsNotItsName(t *testing.T) {
 // Mutations: read this node's off its lease; read every node's off this one's table.
 func TestANodesOwnAlarmsAreNotReadOffItsHeartbeat(t *testing.T) {
 	t.Parallel()
-	backend := coordmemory.New()
+	backend := queries.StillLeases()
 	for _, node := range []string{"node-a", "node-b"} {
 		if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{
 			Owner: node, TTL: time.Minute,
@@ -101,7 +101,7 @@ func TestTheFleetListsAnAlarmAboutAModelOrAToolServerOnce(t *testing.T) {
 	// ask is what node says of the fleet, by its own table and the records of the others.
 	ask := func(node string, own *coord.AlarmRuns, records map[string]*coord.AlarmRuns) map[string]any {
 		t.Helper()
-		backend, fleet := coordmemory.New(), coordmemory.NewFleet()
+		backend, fleet := queries.StillLeases(), coordmemory.NewFleet()
 		for _, id := range []string{"node-a", "node-b", "node-c"} {
 			if _, _, err := backend.TryAcquire(t.Context(), coord.NodeResource(id), coord.AcquireOptions{
 				Owner: id, TTL: time.Minute,

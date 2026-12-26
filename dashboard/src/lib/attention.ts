@@ -342,22 +342,23 @@ const NOTICE_FIXES: Readonly<
 /** The class of an alarm's notice, and of the Advisor's finding of it. */
 const ENGINE_ALARM = "engine.alarm";
 
-/** What the button to one model or tool server says, by its subject's kind. */
+/** What the button to the one thing an alarm is about says, by its subject's kind. */
 const OPEN_ENTRY: Readonly<Record<string, { path: string[]; action: string }>> = {
   model: { path: ["settings", "models"], action: "Open the model" },
   tool_server: { path: ["settings", "mcp-tools", "servers"], action: "Open the server" },
+  node: { path: ["settings", "nodes"], action: "Open the node" },
 };
 
 /**
  * A standing alarm's row: where it is fixed, its nodes and since when. One the Advisor
  * has found opens its finding, which says where it stands, what it explains and has Ask
- * Crewlet look for the cause; the others open the model or the tool server they are about,
- * or the section that draws them.
+ * Crewlet look for the cause; the others open the one thing they are about, or the section
+ * that draws them.
  */
 function alarmRow(kind: string, n: AdvisorNoticesAnswer["notices"][number]): Attention {
   const home = alarmHome(kind);
   const fix = NOTICE_FIXES[kind];
-  // ONE MODEL'S OR TOOL SERVER'S, a row of its own: another may have the same alarm.
+  // ONE THING'S (a model's, say), a row of its own: another may have the same alarm.
   const entry = n.class === ENGINE_ALARM ? OPEN_ENTRY[n.subject.kind] : undefined;
   const name = entry ? (n.subject.name ?? "") : "";
   return {

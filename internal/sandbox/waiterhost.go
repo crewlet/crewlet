@@ -27,10 +27,18 @@ const (
 	// relaunch that does not continue in it — so that host's waiter looks
 	// at once for a box no run names ([Waiter.sweep]).
 	NudgeReleased NudgeWhy = "released"
+	// NudgeEnded is a run whose job its node has just ended, to stop
+	// ([Coordinator.EndHosted]): polled as a submitted one is, so that it is
+	// announced, and read by its seat's holder, while the node is still there.
+	NudgeEnded NudgeWhy = "ended"
 )
 
-// NudgeWhys are the two.
-var NudgeWhys = []NudgeWhy{NudgeSubmitted, NudgeReleased}
+// NudgeWhys are the three.
+var NudgeWhys = []NudgeWhy{NudgeSubmitted, NudgeReleased, NudgeEnded}
+
+// follows reports whether the nudge has its run polled on [nudgeOffsets], rather than the host
+// swept for its box.
+func (why NudgeWhy) follows() bool { return why == NudgeSubmitted || why == NudgeEnded }
 
 // Valid reports whether this build knows why.
 func (why NudgeWhy) Valid() bool { return slices.Contains(NudgeWhys, why) }
@@ -87,11 +95,11 @@ func (w *Waiter) Nudge(n Nudge) {
 	w.mu.Lock()
 	life := w.life
 	if life == nil || w.closed || life.Err() != nil ||
-		(n.Why == NudgeSubmitted && w.following[n.TurnID]) {
+		(n.Why.follows() && w.following[n.TurnID]) {
 		w.mu.Unlock()
 		return
 	}
-	if n.Why == NudgeSubmitted {
+	if n.Why.follows() {
 		w.following[n.TurnID] = true
 	}
 	// COUNTED UNDER THE LOCK the loop's end closes, so a task is counted
@@ -100,7 +108,7 @@ func (w *Waiter) Nudge(n Nudge) {
 	w.mu.Unlock()
 	go func() {
 		defer w.tasks.Done()
-		if n.Why == NudgeReleased {
+		if !n.Why.follows() {
 			if manager := w.manager(); manager != nil {
 				w.sweep(life, manager, nil, n.TurnID)
 			}
@@ -190,10 +198,10 @@ func (w *Waiter) pollNow(ctx context.Context, manager *Manager, run PendingRun, 
 // passes after its turn are recorded lost ([PendingStore.EndPasses]) and their
 // end announced where an ending waits on them (again, where a verdict was written
 // before the node went and nobody has collected them), and a run on a question has its
-// box released ([PendingStore.ExpirePause]). Never while a
-// node merely restarts; an unanswering roster changes nothing; the clock is
-// this waiter's own ([Waiter.forgetAbsences]). See the package doc, "Lost
-// jobs". listed is when the store was asked for runs.
+// box released ([PendingStore.ExpirePause]). Never while a node merely restarts,
+// nor where nobody goes on without it ([Waiter.heldElsewhere]); an unanswering roster
+// changes nothing; the clock is this waiter's own ([Waiter.forgetAbsences]). See the
+// package doc, "Lost jobs". listed is when the store was asked for runs.
 func (w *Waiter) goneAfter(ctx context.Context, manager *Manager, runs []PendingRun, listed time.Time) {
 	now := w.now()
 	byNode := map[string][]PendingRun{}
@@ -242,9 +250,29 @@ func (w *Waiter) goneAfter(ctx context.Context, manager *Manager, runs []Pending
 			continue
 		}
 		for _, run := range byNode[node] {
-			w.endGone(ctx, run, listed, since, now)
+			if w.heldElsewhere(ctx, run) {
+				w.endGone(ctx, run, listed, since, now)
+			}
 		}
 	}
+}
+
+// heldElsewhere reports whether a node other than the one run was launched on holds its agent's
+// seat, and so goes on without what is on that one's host.
+//
+// WHERE NONE DOES THE RUN STAYS AS IT IS. Its node may be the only one the agent is allowed on, and
+// is then who goes on with it once it is back, from the box it finds there. Whoever takes the seat
+// sooner has the run judged on the next pass.
+func (w *Waiter) heldElsewhere(ctx context.Context, run PendingRun) bool {
+	holder, err := w.holderOf(ctx, run.AgentHandle)
+	if err != nil {
+		log.WarnContext(ctx, "sandbox_seat_holder_unknown", "turn_id", run.TurnID,
+			"agent", run.AgentHandle, "node", run.LaunchNode, "error", err.Error(),
+			"detail", "who holds the seat of the run's agent couldn't be read, so nothing is decided about "+
+				"the run this pass, though its launch node is gone")
+		return false
+	}
+	return holder != "" && nodeOf(holder) != run.LaunchNode
 }
 
 // endGone ends what one run of a gone launch node was waiting on — see
@@ -300,7 +328,7 @@ func (w *Waiter) endGone(ctx context.Context, run PendingRun, listed, since, now
 		// ending — and what it holds now was not judged.
 		return
 	}
-	if run.Lost == nil {
+	if run.Lost == nil || run.Lost.boxWentSince(LossLaunchNodeGone) {
 		log.WarnContext(ctx, "sandbox_launch_node_gone", "turn_id", run.TurnID,
 			"agent", run.AgentHandle, "node", run.LaunchNode, "sandbox_id", run.SandboxID,
 			"absent_for_s", now.Sub(since).Seconds(),

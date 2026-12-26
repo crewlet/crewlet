@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/pprof"
 	"slices"
 	"strconv"
 	"strings"
@@ -281,7 +282,12 @@ type teardown struct {
 // Within a member each phase runs in REVERSE of build order: the projector
 // reads the queue the engine owns, and the server serves the app.
 func stopAll(members []teardown) {
-	phase := func(of func(teardown) []func()) {
+	phase := func(name string, of func(teardown) []func()) {
+		hung := time.AfterFunc(fleetStopBudget, func() { //fixedwait:liveness ends a hung stop, decides no case
+			_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
+			panic(fmt.Sprintf("the fleet's %s did not stop within %s", name, fleetStopBudget))
+		})
+		defer hung.Stop()
 		var wg sync.WaitGroup
 		for _, m := range members {
 			wg.Add(1)
@@ -292,10 +298,16 @@ func stopAll(members []teardown) {
 		}
 		wg.Wait()
 	}
-	phase(func(m teardown) []func() { return m.api })
-	phase(func(m teardown) []func() { return m.engine })
-	phase(func(m teardown) []func() { return m.backends })
+	phase("APIs", func(m teardown) []func() { return m.api })
+	phase("engines", func(m teardown) []func() { return m.engine })
+	phase("brokers and stores", func(m teardown) []func() { return m.backends })
 }
+
+// fleetStopBudget is the most one phase of a fleet's stop may take: several times
+// the 25 seconds the slowest was seen to, on steps that could not succeed. A PHASE THAT
+// HANGS ENDS THE RUN and names itself, with every goroutine's stack: it would otherwise
+// say nothing until the package's own timeout, three quarters of an hour on.
+const fleetStopBudget = 2 * time.Minute
 
 // clusterStartAttempts is how many times a fleet is stood up before the case
 // gives up.
@@ -1661,7 +1673,7 @@ func claimTheFleetSaysWhyANodesEngineCannotRun(t *testing.T, c *cluster) {
 	c.stops[down] = teardown{}
 
 	at := time.Now().UTC()
-	failed := engine.NewFailedNode(&c.boots[down], c.nodes[down].id, coord.NodeFailure{
+	failed := engine.NewFailedNode(&c.boots[down], c.nodes[down].id, "", coord.NodeFailure{
 		Error: "stream.store_dir: no such directory", Tries: 2, Since: at, NextTry: at.Add(5 * time.Minute)})
 	failed.Start(t.Context())
 	defer failed.Leave(t.Context(), false)
@@ -1694,7 +1706,7 @@ func claimTheFleetSaysWhyANodesEngineCannotRun(t *testing.T, c *cluster) {
 		answered <- err
 	}()
 	select {
-	case <-failed.StartAsked():
+	case <-failed.Asked():
 		failed.Leave(t.Context(), true)
 		if err := <-answered; err != nil {
 			t.Errorf("a node whose engine can't run is told to start, and %v", err)

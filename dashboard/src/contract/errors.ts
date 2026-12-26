@@ -122,6 +122,8 @@ export const ACT_ERRORS = {
   draining: "This node is draining and takes no changes now. Try again in a moment.",
   starting: "This node is still starting and takes no changes yet. Try again in a moment.",
   engine_failed: "This node’s engine can’t run, so nothing changed. It is started again by itself.",
+  engine_stopped:
+    "This node was stopped, so nothing changed. It stays so until somebody starts it.",
   // The tool's own refusal classes. `internal_error` is one of them — a fault
   // of the node, which no retry clears — and is also what a failure that
   // carried no class at all is answered with.

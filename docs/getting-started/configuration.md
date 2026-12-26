@@ -478,7 +478,8 @@ providers:
       # kept_boxes_max_bytes: 34359738368  # 32 GiB, 0 or 5 GiB..16 TiB: the most the boxes this
                                         #   node keeps for their conversations' next turns
                                         #   and its parked runs' boxes hold together;
-                                        #   0 keeps none (code-sandbox.md)
+                                        #   0 keeps none; set, an outage never passes it,
+                                        #   unset, one may (code-sandbox.md)
       # image: ""                       # required where a run is placed in a container; a
                                         #   company hosting code runs its checks in it
       # runtime: auto                   # auto | docker | podman
@@ -1094,7 +1095,9 @@ stream:
                                     #   nothing to resume from
   #   rejoin_window: 30m            #   the budget for a node to become a
                                     #   complete replica (5m..24h) — what a join
-                                    #   is measured against and reported on, and
+                                    #   is measured against and reported on, what
+                                    #   a node may take to start before the others
+                                    #   raise `node_failing`, and
                                     #   what a fleet's data nodes size their
                                     #   startup probe by, since a join at boot
                                     #   runs inside the recovery. A setting

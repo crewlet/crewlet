@@ -3195,10 +3195,10 @@ func (c *Coordinator) overBudget(ctx context.Context, run PendingRun, size, budg
 // is not woken. Made by the ending's own retry ([Coordinator.finishEnding]).
 //
 // THE STORE'S SILENCE ([ErrStoreSilent]) keeps the ending, as a read here that
-// never started does ([errReadUnstarted]); only its silence to another node's
-// host, rowRead answered, is given up as a stop's is. Any other failure is
-// logged and answers nil, the memory of a box unread or gone named on the run
-// ([Coordinator.memoryUnread]).
+// never started does ([errReadUnstarted]), and a silent host's does until the
+// host grace is over ([Coordinator.hostGivenUp]), as is the store's to another
+// node's host alone, rowRead answered. Any other failure is logged and answers nil,
+// the memory of a box unread or gone named on the run ([Coordinator.memoryUnread]).
 func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRead bool) error {
 	if !c.capturesLoss(run) {
 		if c.memoryGone(run) {
@@ -3216,7 +3216,7 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 			return c.memoryUnread(ctx, run, errors.New("the box is on another node's host, which this node cannot ask"))
 		}
 		var result Result
-		result, _, err = c.boxes.ReadBox(ctx, run, BoxReadLoss)
+		result, _, err = c.askPeer(ctx, run, BoxReadLoss, false)
 		if kept := result.Kept; err == nil && kept != nil && kept.NotKept != "" {
 			sayNotKept(ctx, slog.LevelInfo, kept.Loss, run.TurnID, "point", string(BoxReadLoss),
 				"node", run.LaunchNode, "detail", kept.NotKept)
@@ -3227,11 +3227,16 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 		return nil
 	case errors.Is(err, errReadUnstarted):
 		return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
+	case errors.Is(err, ErrBoxHostSilent) && !c.hostGivenUp(run, c.hostSilence(run, asked, err)):
+		// NOT YET, as a stop's: the reclaim behind this read deletes the session.
+		return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
 	case !errors.Is(err, ErrStoreSilent):
-		sayNotKept(ctx, slog.LevelInfo, executorkeep.LossBoxLost, run.TurnID, "point", string(BoxReadLoss),
-			"node", run.LaunchNode, "error", err.Error(),
-			"detail", "the lost run's box is on another node's host, which did not read it before "+
-				"its ending reclaims it")
+		if !c.lossSettledSince(ctx, run, err) {
+			sayNotKept(ctx, slog.LevelInfo, executorkeep.LossBoxLost, run.TurnID, "point", string(BoxReadLoss),
+				"node", run.LaunchNode, "error", err.Error(),
+				"detail", "the lost run's box is on another node's host, which did not read it before "+
+					"its ending reclaims it")
+		}
 		return c.memoryUnread(ctx, run, fmt.Errorf("the box's host did not read it: %w", err))
 	case rowRead && !local && c.hostGivenUp(run, c.hostSilence(run, asked, err)):
 		log.WarnContext(ctx, "steer_receipt_unsettled", "turn_id", run.TurnID, "launch_id", run.LaunchID,
@@ -3247,10 +3252,26 @@ func (c *Coordinator) keepLostSession(ctx context.Context, run PendingRun, rowRe
 	return fmt.Errorf("sandbox: reading lost run %s's box: %w", run.TurnID, err)
 }
 
+// lossSettledSince reports whether err is the host refusing a lost run's read as one
+// before it, whose answer this node never heard, settled the session since run was
+// read: nothing was lost, so nothing says so.
+func (c *Coordinator) lossSettledSince(ctx context.Context, run PendingRun, err error) bool {
+	if !errors.Is(err, ErrBoxNotHosted) {
+		return false
+	}
+	now, found, readErr := c.pending.Get(ctx, run.TurnID)
+	return readErr == nil && found && now.LaunchID == run.LaunchID && !c.capturesLoss(now)
+}
+
 // readLostHere is keepLostSession's read of a box this node reaches itself
 // ([Coordinator.hosts]), holding one of the node's collections for the read
 // alone ([Coordinator.collectionSlot]), its session kept later.
 func (c *Coordinator) readLostHere(ctx context.Context, run PendingRun) error {
+	alone, err := c.readAlone(ctx, run)
+	if err != nil {
+		return err
+	}
+	defer alone()
 	collecting, err := c.collectionSlot(ctx, run.TurnID)
 	if err != nil {
 		return err
@@ -4615,7 +4636,7 @@ func (c *Coordinator) turnEndOf(ctx context.Context, run PendingRun, ending exec
 func (c *Coordinator) OweEnd(ctx context.Context, turnID string, ending executorkeep.Ending,
 	facts EndFacts) (bool, error) {
 
-	raw, err := owedEnd(turnID, ending)
+	raw, err := owedEnd(ctx, turnID, ending)
 	if err != nil {
 		return false, err
 	}
@@ -4629,16 +4650,16 @@ func (c *Coordinator) OweEnd(ctx context.Context, turnID string, ending executor
 }
 
 // owedEnd is ending as the run's row owes it ([PendingRun.OwedEnd]): fitted to
-// the executor log's bounds, and refused where even fitted it is outside them
-// ([executorkeep.Ending.Within]) — an engine word past its bound, which the
-// log refuses rather than cuts, an outcome it does not know, an unkept capture
-// placed nowhere — so the row never carries an end the log cannot record, nor
-// one past what its budget measured.
-func owedEnd(turnID string, ending executorkeep.Ending) (json.RawMessage, error) {
-	fitted := ending.Fit()
-	if !fitted.Within() {
-		return nil, fmt.Errorf("sandbox: the end of turn %s is not one the executor log records: %w", turnID,
-			fitted.Validate())
+// the executor log's bounds, a part no cut makes fit left out and said
+// ([executorkeep.Ending.Fitted]), so the row never carries more than its budget
+// measured. NEVER REFUSED FOR A PART: the run's own ending would ask again what
+// no retry changes, with the seat's messages waiting behind its row.
+func owedEnd(ctx context.Context, turnID string, ending executorkeep.Ending) (json.RawMessage, error) {
+	fitted, left := ending.Fitted()
+	if len(left) > 0 {
+		log.WarnContext(ctx, "executor_turn_end_shortened", "turn_id", turnID, "left_out", left,
+			"detail", "the turn's end is kept without the parts named, each outside what a record of the "+
+				"executor log holds")
 	}
 	raw, err := json.Marshal(fitted)
 	if err != nil {
@@ -4651,7 +4672,7 @@ func owedEnd(turnID string, ending executorkeep.Ending) (json.RawMessage, error)
 // after the write, owing the end it decided or one decided before it, or
 // having recorded one already.
 func (c *Coordinator) oweEnd(ctx context.Context, run PendingRun, ending executorkeep.Ending) (PendingRun, error) {
-	raw, err := owedEnd(run.TurnID, ending)
+	raw, err := owedEnd(ctx, run.TurnID, ending)
 	if err != nil {
 		return PendingRun{}, err
 	}
@@ -4766,18 +4787,11 @@ func (c *Coordinator) EndTurn(ctx context.Context, end TurnEnd) error {
 //
 // THE RUN'S ENDING CALLS IT for every turn that has a row
 // ([Coordinator.publishEnd]), after the turn's captures settle; a frame whose
-// turn has no row left reaches it through [Coordinator.EndTurn]. Its failure
-// is fit as the log keeps it ([executorkeep.Excerpt]).
+// turn has no row left reaches it through [Coordinator.EndTurn]. The log fits
+// the end to its own bounds (internal/executordomain's Writer.End).
 func (c *Coordinator) recordEnd(ctx context.Context, end TurnEnd) error {
 	if !c.keepsSessions() {
 		return nil
-	}
-	end.Ending.Failure = executorkeep.Excerpt(end.Ending.Failure, executorkeep.FailureMaxBytes)
-	var left int
-	if end.Ending, left = end.Ending.NameableSessions(); left > 0 {
-		log.WarnContext(ctx, "executor_turn_end_sessions_unnamed", "turn_id", end.TurnID, "sessions", left,
-			"detail", "the end leaves out each session whose id is not letters, digits, - and _ within its bound, "+
-				"since the executor log would refuse the whole end")
 	}
 	minted, err := c.keep.MintedAt(ctx, end.TurnID, end.WorkKey, end.WorkSince)
 	if err != nil {
@@ -4801,8 +4815,9 @@ func (c *Coordinator) recordEnd(ctx context.Context, end TurnEnd) error {
 			ended = true
 			return true, nil
 		case LogRefused:
-			log.ErrorContext(ctx, "executor_turn_end_refused", "turn_id", end.TurnID, "error", fmt.Sprint(err),
-				"detail", "the executor log refused the turn's end as malformed, which no retry changes")
+			log.ErrorContext(ctx, "executor_turn_end_refused", "agent", end.Handle, "turn_id", end.TurnID,
+				"error", fmt.Sprint(err), "detail", "the executor log refused the turn's end as malformed, which no "+
+					"retry changes: a turn the log holds a row of is ended as lost a day after its last record")
 			ended = true
 			return true, nil
 		}

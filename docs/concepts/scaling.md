@@ -339,7 +339,8 @@ flowchart TD
     knowledge-base or chat write carrying its caller's key (a seat's always
     does), a chat erase or prune under its own operation. A knowledge-base or
     chat write with no key that went unanswered is reported unknown and never
-    sent twice. A write one data node answered *unvouched* (its ledger cannot
+    sent twice. A node with no process there to take the request, one that died a
+    moment ago, was handed nothing, so every write moves on from it. A write one data node answered *unvouched* (its ledger cannot
     say whether the operation landed) is asked of the next under the same id
     before the caller is told the outcome is unknown.
 - **The executor log is written by the engine alone.** Its writes are the
@@ -420,20 +421,21 @@ flowchart TD
   mode and covers none of the corpus, rendered as "could not be searched" rather
   than "nothing matched".
 
-A read waits up to fifteen seconds on one data node before the next is asked, a
-write up to a minute (or the caller's own deadline); none is ever longer than
-the caller's deadline. The request carries that wait, and the data node counts
-it from the request's arrival on its own clock, so a node whose clock stands
-ahead of the asker's still has all of it; it takes the request until the
+A read waits up to fifteen seconds on one data node before the next is asked
+(three for what a request's caller is checked against, since a page waits for
+it), a write up to a minute (or the caller's own deadline; four seconds for a
+sign-out); none is ever longer than the caller's deadline. The request carries that wait, and the data node
+counts it from the request's arrival on its own clock, so a node whose clock
+stands ahead of the asker's still has all of it; it takes the request until the
 asker's deadline by the asker's clock and two hours more by its own, so only
-one ahead by more than those two hours and the wait refuses it
-([Every machine's clock](../guides/deployment.md#every-machines-clock)).
-Every request carries the asking node's own writes as a floor, so the
-answering node has applied them or says it is behind; see
-[Read Consistency](../guides/consistency.md#reading-your-own-write-back). It says
-so **while the asker is still listening**: every wait a data node makes before
-answering (for that floor, for the barrier a `linearizable` read appends and the
-position it established, for a write's own record) ends a second before the
+one ahead by more than those two hours and the wait refuses it ([Every
+machine's clock](../guides/deployment.md#every-machines-clock)). Every request
+carries the asking node's own writes as a floor, so the answering node has
+applied them or says it is behind; see [Read
+Consistency](../guides/consistency.md#reading-your-own-write-back). It says so
+**while the asker is still listening**: every wait a data node makes before
+answering (for that floor, for the barrier a `linearizable` read appends and
+the position it established, for a write's own record) ends a second before the
 asker stops waiting, so a merely-behind node is heard saying so and only a node
 that says nothing is asked last as silent.
 

@@ -316,12 +316,51 @@ func (s *suite) runScatter(t *testing.T) {
 		}
 	})
 
-	// AN ASK NOBODY SERVES RETURNS AT ONCE: an asker that would wait minutes
-	// for one process's answer (a next turn asking for its kept box) learns
-	// that no process serves the subject, an older build or a node gone, from
-	// the ask itself. Asked under hangFor, which a healthy ask never spends, so
+	// A SERVER THAT REFUSES A REQUEST IS NOT NOBODY. Its asker waits its deadline out,
+	// since only an ask that no process serves ends at once, on which an asker says that
+	// nothing was done. The ask must still be waiting when
+	// its server's refusal is known to have reached whoever it would.
+	//
+	// Mutation: end an ask once every server has answered or failed, and this goes red.
+	t.Run("an_ask_its_only_server_refuses_waits_its_deadline_out", func(t *testing.T) {
+		t.Parallel()
+		q := s.start(ctx, t)
+		subject := ns(t) + ".ask"
+		broken, failed := reported(func(context.Context, []byte) ([]byte, error) {
+			return nil, errors.New("this answerer refuses")
+		})
+		serve(ctx, t, q, subject, broken)
+		deadline, pass := passable(ctx)
+		defer pass()
+		var passedFirst atomic.Bool
+		watched := make(chan struct{})
+		go func() {
+			defer close(watched)
+			// MANY ROUND TRIPS, room for an ask that ends at the refusal to be seen to.
+			for range 20 {
+				delivered(deadline, q, subject, failed)
+			}
+			passedFirst.Store(true)
+			pass()
+		}()
+		replies, err := q.Ask(deadline, subject, []byte("q"), 1)
+		waited := passedFirst.Load()
+		pass()
+		<-watched
+		if err != nil || len(replies) != 0 {
+			t.Fatalf("an ask its only server refuses answered %q, %v, want nothing and no error", replies, err)
+		}
+		if !waited {
+			t.Fatal("an ask its only server refuses ended before its deadline, as one nobody serves does")
+		}
+	})
+
+	// AN ASK NOBODY SERVES SAYS SO AT ONCE, apart from one nobody answers: the
+	// first was handed to nobody, so nothing was done about it, and an asker
+	// told only of silence says that something may have been. Asked under
+	// hangFor, which a healthy ask never spends, so
 	// the deadline still unspent is the signal, never a clock's "soon".
-	t.Run("an_ask_nobody_serves_returns_at_once_with_no_replies_and_no_error", func(t *testing.T) {
+	t.Run("an_ask_nobody_serves_says_so_at_once", func(t *testing.T) {
 		t.Parallel()
 		q := s.start(ctx, t)
 		subject := ns(t) + ".unserved"
@@ -330,8 +369,8 @@ func (s *suite) runScatter(t *testing.T) {
 		for _, want := range []int{1, 0} {
 			replies, err := q.Ask(deadline, subject, []byte("q"), want)
 			switch {
-			case err != nil:
-				t.Fatalf("an ask (want %d) nobody serves failed: %v, want no error", want, err)
+			case !errors.Is(err, queue.ErrNobodyServes):
+				t.Fatalf("an ask (want %d) nobody serves = %v, want %v", want, err, queue.ErrNobodyServes)
 			case len(replies) != 0:
 				t.Fatalf("an ask (want %d) nobody serves was answered %d times", want, len(replies))
 			case deadline.Err() != nil:
@@ -342,8 +381,8 @@ func (s *suite) runScatter(t *testing.T) {
 		handed := 0
 		err := q.AskEach(deadline, subject, []byte("q"), func([]byte) bool { handed++; return true })
 		switch {
-		case err != nil:
-			t.Fatalf("an ask each nobody serves failed: %v, want no error", err)
+		case !errors.Is(err, queue.ErrNobodyServes):
+			t.Fatalf("an ask each nobody serves = %v, want %v", err, queue.ErrNobodyServes)
 		case handed != 0:
 			t.Fatalf("an ask each nobody serves was handed %d replies", handed)
 		case deadline.Err() != nil:
@@ -358,7 +397,9 @@ func (s *suite) runScatter(t *testing.T) {
 
 		// ASKED BEFORE ANYBODY SERVES. On a durable transport this
 		// request would be waiting in a stream; here it must be gone.
-		ask(ctx, t, q, subject, []byte("early"), 1)
+		if _, err := q.Ask(ctx, subject, []byte("early"), 1); !errors.Is(err, queue.ErrNobodyServes) {
+			t.Fatalf("an ask before anybody serves = %v, want %v", err, queue.ErrNobodyServes)
+		}
 
 		seen := make(chan []byte, 4)
 		serve(ctx, t, q, subject, func(_ context.Context, req []byte) ([]byte, error) {

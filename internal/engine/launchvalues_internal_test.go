@@ -40,6 +40,7 @@ func (v *vendorIssuer) variable(*Company, string) string { return v.name }
 
 // refusal knows no error of its own, so it reads each as a person's to fix.
 func (v *vendorIssuer) refusal(err error) (string, bool) { return err.Error(), false }
+func (v *vendorIssuer) withdrawn(error) bool             { return false }
 func (v *vendorIssuer) words() issuedWords {
 	return issuedWords{retried: "it is asked again", refused: "somebody has to fix it"}
 }
@@ -79,6 +80,11 @@ mcp_servers:
     transport: http
     url: "https://mcp.example.com/"
     headers: {Authorization: "Bearer ${TRACKER_TOKEN}"}
+    tools: {default: allow}
+  - name: vendor
+    transport: http
+    url: "https://vendor.example.com/"
+    headers: {Authorization: "Bearer ${VENDOR}"}
     tools: {default: allow}
 roles:
   - name: Builder
@@ -308,9 +314,9 @@ roles:
 	}
 }
 
-// A LAUNCH ISSUES ITS SEAT'S CREDENTIALS ONCE THE JOB IS NAMED, by the launch's
-// own read ([sandbox.LaunchRequest.Given]), never as its request is built: they
-// would run out while it waits.
+// A LAUNCH ISSUES ITS SEAT'S CREDENTIALS ONLY ONCE THE JOB IS NAMED, by the launch's
+// own reads ([sandbox.LaunchRequest.Given], [sandbox.Given.Renew]), never as its
+// request is built: they would run out while it waits.
 //
 // Mutation: read what the box is given before [sandbox.Coordinator.Launch],
 // and it goes red.
@@ -319,18 +325,20 @@ func TestALaunchIssuesItsSeatsCredentialsAfterItsJobIsNamed(t *testing.T) {
 	c, seat := chainCompany(t, chainMember{key: "api", agent: "claude-code", model: "claude-golden"})
 	seat.Sandbox = &org.RoleSandbox{Env: map[string]string{"VENDOR_TOKEN": "${VENDOR}"}}
 	e := launchReadyEngine(t, c)
-	asked, named := 0, false
+	asked, first := 0, false
 	e.issuers = []seatIssuer{&vendorIssuer{name: "VENDOR", token: "vendor-token", asked: func() {
-		asked++
-		_, found, err := e.sandbox.Load().pending.Get(t.Context(), "t1")
-		named = found && err == nil
+		if asked++; asked == 1 {
+			_, found, err := e.sandbox.Load().pending.Get(t.Context(), "t1")
+			first = found && err == nil
+		}
 	}}}
 	l := launcherOn(e, c, seat, "t1")
 	if _, err := l.LaunchExecutor(t.Context(), launchRequest(l, nil)); err != nil {
 		t.Fatalf("LaunchExecutor: %v", err)
 	}
-	if asked != 1 || !named {
-		t.Errorf("the credential was issued %d times, its job on record then %v; want once, after it", asked, named)
+	if asked != 2 || !first {
+		t.Errorf("the credential was issued %d times, its job on record at the first: %v; want it issued for the box "+
+			"and again right before the job, each after it", asked, first)
 	}
 }
 

@@ -858,6 +858,9 @@ func (h *Hub) ask(ctx context.Context, id Room) {
 		}
 		return true
 	})
+	if errors.Is(err, queue.ErrNobodyServes) {
+		err = nil // A room with nobody else in it is whole.
+	}
 	if err != nil {
 		log.DebugContext(ctx, "presence_ask_failed", "room", id.String(),
 			"error", err.Error(),

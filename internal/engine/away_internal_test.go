@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"reflect"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -80,7 +82,8 @@ func TestANodeIsAwayForAsLongAsItsProcessSaysSo(t *testing.T) {
 // can't go on, and any other nothing, one of those included that was stopped on the way.
 //
 // Mutation: leave a stop on the record, or take a restart off it; say of an engine that can't
-// go on that it was stopped.
+// go on that it was stopped, or of a stop by what runs the node that whoever had it restart asked
+// for it.
 func TestOnlyANodeThatRestartsIsOwedBack(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -111,15 +114,19 @@ func TestOnlyANodeThatRestartsIsOwedBack(t *testing.T) {
 				fleet := coordmem.NewFleet()
 				a := awayOn(t, fleet, "node-a", "1")
 				tc.does(a)
-				if _, away := standsAs(t, fleet, "node-a"); !away {
+				entry, away := standsAs(t, fleet, "node-a")
+				if !away {
 					t.Fatal("the premise: the node isn't on the record while it drains")
+				}
+				if entry.Reason == coord.AwayStop && entry.Ordered() {
+					t.Errorf("a stop by what runs the node is said to be what %s asked for", entry.By)
 				}
 				a.at(coord.AwayDrained, "")
 				a.halt()
 				if err := a.leave(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-				entry, away := standsAs(t, fleet, "node-a")
+				entry, away = standsAs(t, fleet, "node-a")
 				if tc.owed == 0 {
 					if away {
 						t.Fatalf("a node that owes no return is on the record: %+v", entry)
@@ -142,17 +149,98 @@ func TestOnlyANodeThatRestartsIsOwedBack(t *testing.T) {
 	}
 }
 
-// startsOn is node-a's next process as it begins to start, whatever records says of the node.
-func startsOn(t *testing.T, records coord.NodesAwayRecords) *awayKept {
+// WHAT IS LEFT OF A NODE THAT SOMEBODY STOPPED IS WHO DID, AND WHEN, and nothing of what it did on
+// its way down: for as long as what stands in for its engine needs to take the word over, and as
+// the word of nobody where what runs the node stops that as well. It holds nobody up.
+//
+// Mutation: take the entry off, or leave it as it was; have it stand where nothing answers for the
+// node any longer, or lapse where something is about to.
+func TestWhatIsLeftOfANodeThatSomebodyStopped(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		does func(a *awayKept, says coord.NodeAway)
+		// answered is whether something is to answer for the node from here on.
+		answered bool
+	}{
+		"told to stop":                {func(a *awayKept, says coord.NodeAway) { a.put(says) }, true},
+		"and stopped by its machine":  {func(a *awayKept, says coord.NodeAway) { a.put(says); a.stop() }, false},
+		"its machine stopped it then": {func(a *awayKept, says coord.NodeAway) { a.stop(); a.put(says) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				fleet := coordmem.NewFleet()
+				a, says := awayOn(t, fleet, "node-a", "1"), ordered("node-a", "1", coord.AwayStop)
+				tc.does(a, says)
+				a.at(coord.AwayWaiting, "a copy of 1 stream is still being made")
+				if entry, away := standsAs(t, fleet, "node-a"); !away || entry.State != coord.AwayWaiting || entry.By != "ada" {
+					t.Fatalf("the premise: the record says %+v (standing: %v) while the node goes", entry, away)
+				}
+				a.halt()
+				if err := a.leave(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				entry, stands := standsAs(t, fleet, "node-a")
+				want := coord.NodeAway{Node: "node-a", Reason: coord.AwayStop, State: coord.AwayStopped, By: "ada",
+					ByKind: iam.ActorHuman, OperatorID: "op-1", Since: says.Since, Until: entry.Until}
+				if !reflect.DeepEqual(entry, want) || stands != tc.answered {
+					t.Errorf("the record says %+v (standing: %v), want %+v (%v)", entry, stands, want, tc.answered)
+				}
+				if others, err := awayOn(t, fleet, "node-b", "1").others(t.Context()); err != nil || len(others) > 0 {
+					t.Errorf("a node that was stopped holds another up: %+v (%v)", others, err)
+				}
+				time.Sleep(awayTTL + time.Second)
+				if entry, stands = standsAs(t, fleet, "node-a"); entry.State != coord.AwayStopped || stands {
+					t.Errorf("the record says %+v (standing: %v) once nothing has answered for it for a while", entry, stands)
+				}
+			})
+		})
+	}
+}
+
+// A NODE IS STOPPED ONLY WHERE THE RECORD HAS ROOM TO GO ON SAYING SO, which is judged before it
+// goes: once it is down, nobody could tell it from one that is gone.
+//
+// Mutation: look for room among the nodes on their way alone.
+func TestANodeIsNotStoppedWithoutRoomToSaySo(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fleet, stopped := coordmem.NewFleet(), make([]coord.NodeAway, coord.MaxNodesStopped)
+		for i := range stopped {
+			stopped[i] = isStopped("down-" + strconv.Itoa(i))
+		}
+		writesAway(t.Context(), t, fleet, stopped...)
+		a := awayOn(t, fleet, "node-a", "1")
+		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayStop)); !errors.Is(err, coord.ErrNodesAwayFull) {
+			t.Errorf("a stop with no room to say so is answered %v", err)
+		}
+		if entry, says := a.current(); says {
+			t.Errorf("the node says %+v of itself after a stop that was refused", entry)
+		}
+		if err := a.claim(t.Context(), ordered("node-a", "1", coord.AwayRestart)); err != nil {
+			t.Errorf("a restart, which needs none of it, is refused: %v", err)
+		}
+	})
+}
+
+// startsAs is node-a's process called boot as it begins to start, whatever records says of the
+// node, which ran before or never did.
+func startsAs(t *testing.T, records coord.NodesAwayRecords, boot string, ran bool) *awayKept {
 	t.Helper()
-	next := newAwayKept("node-a", "node-a:2", records, clockHere, awayTTL, func() int { return 0 },
+	next := newAwayKept("node-a", "node-a:"+boot, records, clockHere, awayTTL, func() int { return 0 },
 		func() bool { return true })
-	if err := next.takeOver(t.Context(), time.Now().UTC()); err != nil && !errors.Is(err, errStoreDown) {
+	if err := next.takeOver(t.Context(), time.Now().UTC(), ran); err != nil && !errors.Is(err, errStoreDown) {
 		t.Fatal(err)
 	}
 	next.start(t.Context())
 	t.Cleanup(next.halt)
 	return next
+}
+
+// startsOn is node-a's next process as it begins to start, after one that ran.
+func startsOn(t *testing.T, records coord.NodesAwayRecords) *awayKept {
+	t.Helper()
+	return startsAs(t, records, "2", true)
 }
 
 // fails ends a, whose engine couldn't start, as [Engine.Stop] ends one.
@@ -168,21 +256,27 @@ func (a *awayKept) fails(t *testing.T) {
 
 // THE NEXT PROCESS ANSWERS FOR THE RETURN, however long its start takes, and has paid it
 // once it has started. One that fails gives nobody more time than the node had, which is all
-// of it from the start on where the one before was killed and couldn't say.
+// of it from the start on where the one before was killed and couldn't say: as it went where
+// somebody had told it to, or at work, where nobody had.
 //
 // Mutation: don't take the entry over, or count a failed start's return from its end; give the
-// node of one that was killed what its last beat left.
+// node of one that was killed what its last beat left; have one that crashed at work owe none.
 func TestAStartAnswersForTheReturnItsNodeOwes(t *testing.T) {
 	t.Parallel()
-	for name, tc := range map[string]struct{ killed, starts bool }{
+	for name, tc := range map[string]struct{ killed, crashed, starts bool }{
 		"it starts": {starts: true}, "it fails": {}, "it fails after one that was killed": {killed: true},
+		"it starts after a crash": {killed: true, crashed: true, starts: true},
+		"it fails after a crash":  {killed: true, crashed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				fleet := coordmem.NewFleet()
-				before := awayOn(t, fleet, "node-a", "1")
-				before.put(ordered("node-a", "1", coord.AwayRestart))
+				before, by := awayOn(t, fleet, "node-a", "1"), ""
+				if !tc.crashed {
+					by = "ada"
+					before.put(ordered("node-a", "1", coord.AwayRestart))
+				}
 				synctest.Wait()
 				before.halt()
 				if !tc.killed {
@@ -200,8 +294,8 @@ func TestAStartAnswersForTheReturnItsNodeOwes(t *testing.T) {
 				time.Sleep(5 * time.Minute)
 				entry, away := standsAs(t, fleet, "node-a")
 				if !away || entry.Reason != coord.AwayRestart || entry.State != coord.AwayStarting ||
-					entry.Boot != "node-a:2" || entry.By != "ada" {
-					t.Fatalf("the record says %+v (standing: %v), want the new process starting for ada", entry, away)
+					entry.Boot != "node-a:2" || entry.By != by || entry.Failed != nil {
+					t.Fatalf("the record says %+v (standing: %v), want the new process starting for %q", entry, away, by)
 				}
 
 				if tc.starts {
@@ -296,8 +390,8 @@ func TestAStartedNodeThatGoesSaysThatItGoes(t *testing.T) {
 	}{
 		"stopped":                  {true, coord.AwayStop, coord.AwayStop, coord.AwayDraining},
 		"its engine can't go on":   {true, coord.AwayRestart, coord.AwayRestart, coord.AwayDraining},
-		"stopped before it is up":  {false, coord.AwayStop, coord.AwayStart, coord.AwayStarting},
-		"it fails before it is up": {false, coord.AwayRestart, coord.AwayStart, coord.AwayStarting},
+		"stopped before it is up":  {false, coord.AwayStop, coord.AwayRestart, coord.AwayStarting},
+		"it fails before it is up": {false, coord.AwayRestart, coord.AwayRestart, coord.AwayStarting},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -318,22 +412,26 @@ func TestAStartedNodeThatGoesSaysThatItGoes(t *testing.T) {
 }
 
 // A START THAT NOBODY ORDERED IS ON THE RECORD AS WELL, for as long as it takes: until it has
-// started, a node that crashed works no more than one that was told to restart. It is nobody's
-// but its own, whatever the process before it was doing, and whether or not that can be read.
+// started, a node that crashed works no more than one that was told to restart, and one that ran
+// before is taken for one that restarts. It is nobody's but its own, whatever the process before it
+// was doing, and whether or not that can be read.
 //
 // Mutation: say nothing of it, or not where the record can't be read; take the drain over that
-// it ended.
+// it ended; say of a node that never ran that it restarts, or of one that did that it doesn't.
 func TestAStartNobodyOrderedIsOnTheRecord(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		killed coord.AwayReason // what the process before it was away for as it was killed, if it was
 		down   time.Duration    // for how long the record can't be read
+		ran    bool
 	}{
-		"after nothing":         {},
-		"after a drain":         {killed: coord.AwayDrain},
-		"after a stop":          {killed: coord.AwayStop},
-		"after a start":         {killed: coord.AwayStart},
-		"after nobody can tell": {down: time.Second},
+		"after nothing":                        {},
+		"after another first start":            {killed: coord.AwayStart},
+		"after nobody can tell":                {down: time.Second},
+		"of one that ran, after a crash":       {ran: true},
+		"of one that ran, after a drain":       {ran: true, killed: coord.AwayDrain},
+		"of one that ran, after a stop":        {ran: true, killed: coord.AwayStop},
+		"of one that ran, and nobody can tell": {ran: true, down: time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -347,14 +445,18 @@ func TestAStartNobodyOrderedIsOnTheRecord(t *testing.T) {
 				}
 				began := time.Now()
 				back := began.Add(c.down)
-				next := startsOn(t, unreachableFor{fleet, func() bool { return time.Now().Before(back) }})
+				next := startsAs(t, unreachableFor{fleet, func() bool { return time.Now().Before(back) }}, "2", c.ran)
+				reason := coord.AwayStart
+				if c.ran {
+					reason = coord.AwayRestart
+				}
 				for range 5 {
 					time.Sleep(awayTTL)
 					entry, away := standsAs(t, fleet, "node-a")
-					if !away || entry.Reason != coord.AwayStart || entry.State != coord.AwayStarting ||
+					if !away || entry.Reason != reason || entry.State != coord.AwayStarting || entry.Failed != nil ||
 						entry.Boot != "node-a:2" || entry.By != "" || !entry.Since.Equal(began) {
-						t.Fatalf("the record says %+v (standing: %v), want the new process starting for nobody since %v",
-							entry, away, began)
+						t.Fatalf("the record says %+v (standing: %v), want the new process's %s, for nobody, since %v",
+							entry, away, reason, began)
 					}
 				}
 				next.started()
@@ -366,13 +468,11 @@ func TestAStartNobodyOrderedIsOnTheRecord(t *testing.T) {
 	}
 }
 
-// NOBODY WAITS FOR A START THAT NOBODY WAS TOLD OF: one that fails holds the others up for as
-// long as any process that says no more, in which what stands in for the engine takes the word
-// over ([FailedNode]), and one that was stopped, or came off, not at all.
+// NOBODY WAITS FOR A NODE THAT NEVER RAN, however its first start ends: somebody is adding it, and
+// nothing that stands in for its engine says more of it.
 //
-// Mutation: take it off the record as it fails, or have the node owe its return; keep a start
-// that was stopped, before it was over or after, or one whose engine ran.
-func TestAStartNobodyOrderedOwesNoReturn(t *testing.T) {
+// Mutation: have it owe its return, or leave its last word on the record until that lapses.
+func TestAFirstStartOwesNoReturn(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct{ started, stopped bool }{
 		"it fails":                     {},
@@ -384,46 +484,128 @@ func TestAStartNobodyOrderedOwesNoReturn(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				fleet := coordmem.NewFleet()
-				next := startsOn(t, fleet)
+				next := startsAs(t, fleet, "1", false)
 				next.present = func() bool { return false }
 				if tc.started {
 					next.started()
 				}
-				if _, away := standsAs(t, fleet, "node-a"); !away {
-					t.Fatal("the premise: the node isn't on the record as it comes back")
+				if entry, away := standsAs(t, fleet, "node-a"); !away || entry.Reason != coord.AwayStart {
+					t.Fatalf("the premise: the record says %+v (standing: %v) as the node starts", entry, away)
 				}
 				if tc.stopped {
 					next.stop()
-					if entry, away := standsAs(t, fleet, "node-a"); away {
-						t.Errorf("a node that was stopped as it came back is on the record: %+v", entry)
-					}
+				} else {
+					next.fails(t)
 				}
-				next.fails(t)
-				entry, away := standsAs(t, fleet, "node-a")
-				if tc.stopped || tc.started {
-					if away {
-						t.Errorf("a node that owes nothing is on the record: %+v", entry)
-					}
-					return
-				}
-				if !away || entry.Reason != coord.AwayStart || entry.State != coord.AwayGone {
-					t.Fatalf("the record says %+v (standing: %v), want a start that failed", entry, away)
-				}
-				time.Sleep(awayTTL - time.Second)
-				if _, away := standsAs(t, fleet, "node-a"); !away {
-					t.Error("its word lapsed before what stands in for the engine can be counted on to have said its own")
-				}
-				time.Sleep(2 * time.Second)
+				synctest.Wait()
 				record, err := fleet.NodesAway(t.Context())
 				if err != nil {
 					t.Fatal(err)
 				}
-				if now := record.Now(clockHere()); len(now) != 0 {
-					t.Errorf("after %v the record still says %+v", awayTTL, now)
+				if len(record.Nodes) != 0 {
+					t.Errorf("the record still says %+v", record.Nodes)
 				}
 			})
 		})
 	}
+}
+
+// EACH START COUNTS THE ONE BEFORE IT THAT WAS KILLED, which could say nothing of that itself: how
+// many in a row, since when, and for how long the node has been starting in all. However long
+// it takes to be started again, and whatever another node writes meanwhile, it goes on, and a
+// restart that somebody ordered stays theirs. A start that comes off ends the row.
+//
+// Mutation: don't count one, or count it as the first; date the row by the latest, or by the start
+// that finds it; let each start tell its own time alone; keep the row, or the time, of a node that
+// has started.
+func TestEachStartCountsTheOneKilledBeforeIt(t *testing.T) {
+	t.Parallel()
+	const beat = awayTTL / 3
+	for name, tc := range map[string]struct {
+		by    string
+		joins bool // the start that comes off doesn't hold its presence at once
+	}{
+		"after a crash":                   {},
+		"told to restart":                 {by: "ada"},
+		"and joins the others in the end": {joins: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				fleet := coordmem.NewFleet()
+				if tc.by != "" {
+					before := awayOn(t, fleet, "node-a", "0")
+					before.put(ordered("node-a", "0", coord.AwayRestart))
+					before.halt()
+					if err := before.leave(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				first := time.Now().Add(beat) // The last word of the first that is killed.
+				says := func(tries int, trying time.Duration) {
+					t.Helper()
+					entry, away := standsAs(t, fleet, "node-a")
+					if !away || entry.Reason != coord.AwayRestart || entry.By != tc.by || entry.Trying != trying ||
+						(entry.Failed != nil) != (tries > 0) {
+						t.Fatalf("the record says %+v (standing: %v), want a restart for %q, tried for %v, after %d that failed",
+							entry, away, tc.by, trying, tries)
+					}
+					if f := entry.Failed; f != nil && (f.Tries != tries || !f.Since.Equal(first) || f.Error == "") {
+						t.Fatalf("the record says that it failed as %+v, want %d tries since %v", *f, tries, first)
+					}
+				}
+				starts := func(n int) *awayKept { return startsAs(t, fleet, strconv.Itoa(n), true) }
+				for n := range 4 {
+					next := starts(n + 1)
+					says(n, time.Duration(n)*beat)
+					time.Sleep(beat + time.Second)
+					says(n, time.Duration(n+1)*beat)
+					next.halt()
+					time.Sleep(3 * awayTTL)
+					if _, away := standsAs(t, fleet, "node-a"); away {
+						t.Fatal("the premise: the word of the one that was killed still stands")
+					}
+					other := awayOn(t, fleet, "node-b", strconv.Itoa(n))
+					other.put(ordered("node-b", "1", coord.AwayDrain))
+					synctest.Wait()
+					other.stop()
+					other.halt()
+				}
+				up := starts(5)
+				says(4, 4*beat)
+				up.present = func() bool { return !tc.joins }
+				up.started()
+				entry, away := standsAs(t, fleet, "node-a")
+				if away != tc.joins || entry.Failed != nil || entry.Trying != 0 {
+					t.Errorf("once it has started the record says %+v (standing: %v)", entry, away)
+				}
+				up.halt() // It crashes, and is started again.
+				tc.by = ""
+				starts(6)
+				says(0, 0)
+			})
+		})
+	}
+}
+
+// A NODE THAT NEVER RAN HAS NO ROW OF FAILED STARTS: nobody waits for it, so nobody has to be told how
+// often it was tried.
+//
+// Mutation: count a first start that was killed.
+func TestAFirstStartCountsNone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fleet := coordmem.NewFleet()
+		first := startsAs(t, fleet, "1", false)
+		if entry, away := standsAs(t, fleet, "node-a"); !away || entry.State != coord.AwayStarting {
+			t.Fatalf("the premise: the record says %+v (standing: %v) as the node starts", entry, away)
+		}
+		first.halt() // Its process is killed.
+		startsAs(t, fleet, "2", false)
+		if entry, away := standsAs(t, fleet, "node-a"); !away || entry.Reason != coord.AwayStart || entry.Failed != nil {
+			t.Errorf("the record says %+v (standing: %v), want a first start and nothing that failed", entry, away)
+		}
+	})
 }
 
 // OF NODES TOLD AT ONCE, ONE GOES, and who isn't told why by the one that does.

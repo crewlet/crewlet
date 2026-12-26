@@ -653,7 +653,7 @@ func TestAnUnrecordableSuspensionReclaimsTheRunsBox(t *testing.T) {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
 
-	e.failSuspension(t.Context(), e.sandbox.Load(), "t1", "sandbox_suspension_missing",
+	e.failSuspension(t.Context(), e.sandbox.Load(), "t1", "swe", "", "sandbox_suspension_missing",
 		"the turn suspended but recorded no conversation", nil)
 
 	if got, found, err := store.Get(t.Context(), "t1"); err != nil || found {
@@ -824,8 +824,9 @@ func newChargeRig(t *testing.T, tokens, orgCap, seatCap int, resume sandbox.Resu
 	}, sandbox.Fence{}); err != nil {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
-	if suspended, err := store.MarkSuspended(ctx, "t1", sandbox.Suspension{State: json.RawMessage(
-		`{"version":4,"iteration":1}`)}); err != nil || !suspended {
+	if suspended, err := store.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, "t1"),
+		State: json.RawMessage(
+			`{"version":4,"iteration":1}`)}); err != nil || !suspended {
 		t.Fatalf("MarkSuspended = %v, %v", suspended, err)
 	}
 	runner.Finish(sandbox.Result{Success: true, Text: "done", InputTokens: tokens})
@@ -1094,22 +1095,41 @@ func TestAResumedRunCarriesEveryFieldTheLoopGatesOn(t *testing.T) {
 // asked. What gives way in a parked state is its closed rounds
 // (execstate.EncodeWithin), down to one count of calls per tool for the lot,
 // and what is left past [sandbox.ExecuteStateBytes] is the turn's own context —
-// here an ask of three MiB, a trigger's own words — which no resume can do
-// without and no row can carry. So the run is ended as
-// a suspension nothing recorded, and the park answers that nothing can resume
-// it, with no error: nothing was sent that may have landed.
+// here an ask of three MiB — which no resume can do without and no row can carry.
+// So the run is ended as a suspension nothing recorded, and the park answers that
+// nothing can resume it, with no error: nothing was sent that may have landed.
 //
 // Mutation: encode the state whole (execstate.Encode), and the store's own
 // refusal reads as a write that may have landed; skip both refusals, and three
-// MiB of state land on a row whose share of it is two.
+// MiB of state land on a row whose share of it is two. Name no job to the
+// ending, and it ends the launch the turn made since.
 func TestAParkPastItsShareOfTheRowIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	for name, relaunched := range map[string]bool{"its own launch": false, "the turn launched again since": true} {
+		t.Run(name, func(t *testing.T) { refusesAParkPastItsShare(t, relaunched) })
+	}
+}
+
+func refusesAParkPastItsShare(t *testing.T, relaunched bool) {
+	t.Helper()
 	t.Parallel()
 	e, _ := starting(t, refusingModels(t))
 	rigRuns(t, e, nil)
+	// THE ROW THE LAUNCH WOULD HAVE OPENED, which the stub opens none of.
+	opened, err := e.sandbox.Load().pending.BeginLaunch(t.Context(), sandbox.PendingRun{
+		TurnID: "run-code", AgentHandle: "swe", Role: "SWE",
+	}, sandbox.Fence{})
+	if err != nil {
+		t.Fatalf("BeginLaunch: %v", err)
+	}
+	job := opened.LaunchID
+	if relaunched {
+		job = "the job before"
+	}
 	company := e.Company()
 	seat := company.Org.AgentSeatByHandle("swe")
 	r, err := company.RunnerFor(t.Context(), "swe", nil, RunnerInput{Fleet: fleettime.New(nil, nil),
-		Reply: turn.NoReply(), Launcher: launcherStub{}, Sessions: e.sessions,
+		Reply: turn.NoReply(), Launcher: launcherStub{job: job}, Sessions: e.sessions,
 		Turn: runner.Turn{RunID: "run-code", Context: &turnctx.Turn{RunID: "run-code", Seat: seat,
 			Org: company.Org}},
 	})
@@ -1122,12 +1142,6 @@ func TestAParkPastItsShareOfTheRowIsRefusedByName(t *testing.T) {
 		t.Fatalf("turn.Run = %+v, %v; the turn did not park", res, err)
 	}
 	pending := e.sandbox.Load().pending
-	// THE ROW THE LAUNCH WOULD HAVE OPENED, which the stub opened none of.
-	if _, err := pending.BeginLaunch(t.Context(), sandbox.PendingRun{
-		TurnID: "run-code", AgentHandle: "swe", Role: "SWE",
-	}, sandbox.Fence{}); err != nil {
-		t.Fatalf("BeginLaunch: %v", err)
-	}
 	resumable, err := e.persistSuspension(t.Context(), r, "run-code", turnTelemetry{
 		written: &turnctx.Written{}, ask: strings.Repeat("a", 3<<20),
 	}, segmentCharge{})
@@ -1137,6 +1151,13 @@ func TestAParkPastItsShareOfTheRowIsRefusedByName(t *testing.T) {
 	row, found, err := pending.Get(t.Context(), "run-code")
 	if err != nil {
 		t.Fatalf("Get: %v", err)
+	}
+	if relaunched {
+		if !found || row.Status != sandbox.StatusLaunching || row.Ending != nil {
+			t.Errorf("the job before's refused park left the new launch found=%v, %s, ending %+v; want it launching",
+				found, row.Status, row.Ending)
+		}
+		return
 	}
 	if found && (row.Status == sandbox.StatusRunning || len(row.ExecuteState) > 0) {
 		t.Errorf("the refused park left the run %s with %d bytes of state", row.Status, len(row.ExecuteState))
@@ -1391,7 +1412,9 @@ func TestTheEnginesCoordinatorCountsAReplyNoBuildLiveReads(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			backend := coordtest.NewFaulty(memory.New())
-			presentOnBuild(live, t, backend, "node-self", version.String())
+			if tc.away != "node-self" { // One that drains has given its presence up.
+				presentOnBuild(live, t, backend, "node-self", version.String())
+			}
 			for i, build := range tc.builds {
 				presentOnBuild(live, t, backend, "node-"+strconv.Itoa(i), build)
 			}
@@ -1560,7 +1583,7 @@ func TestADeliveryAsTheSeatsControlTopicIsAttachedWaitsForItsRecovery(t *testing
 		t.Fatalf("BeginLaunch: %v", openErr)
 	}
 	if suspended, err := rt.pending.MarkSuspended(live, "t1", sandbox.Suspension{
-		State: json.RawMessage(`{"version":4,"iteration":1}`), Iteration: 1}); err != nil || !suspended {
+		Launch: sandboxtest.JobOf(t, rt.pending, "t1"), State: json.RawMessage(`{"version":4,"iteration":1}`), Iteration: 1}); err != nil || !suspended {
 		t.Fatalf("MarkSuspended = %v, %v", suspended, err)
 	}
 	finished := types.ExecutorFinished{Agent: agent.String(), AgentHandle: seat.Handle(), RoleName: seat.Name,

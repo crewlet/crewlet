@@ -169,7 +169,7 @@ export function useOrgBudget() {
 /** What [useConnection] says. */
 export type Connection = Pick<
   StoreState,
-  "connected" | "lostAt" | "everConnected" | "engineFailed" | "authRejected" | "accessRefused"
+  "connected" | "lostAt" | "everConnected" | "engineDown" | "authRejected" | "accessRefused"
 >;
 
 /**
@@ -181,8 +181,8 @@ export type Connection = Pick<
  * person the engine knows (only an administrator repairs it). Unreachable
  * carries when the engine was lost (`lostAt`), which is also what tells it
  * from a first dial still out, whether it ever answered this tab
- * (`everConnected`), and the engine that can't run where the server says that
- * is why (`engineFailed`).
+ * (`everConnected`), and why the server's engine is down where the server says
+ * so (`engineDown`).
  *
  * ONE VALUE WHILE IT STANDS. The health push arrives every five seconds and
  * leaves the posture as it was, and this is read by every query, every control
@@ -195,7 +195,7 @@ export function useConnection(): Connection {
   const subscribe = useCallback((fn: () => void) => store.subscribe(["health"], fn), [store]);
   const held = useRef<Connection | null>(null);
   const read = () => {
-    const { connected, lostAt, everConnected, engineFailed, authRejected, accessRefused } =
+    const { connected, lostAt, everConnected, engineDown, authRejected, accessRefused } =
       store.state;
     const was = held.current;
     if (
@@ -203,7 +203,7 @@ export function useConnection(): Connection {
       was.connected === connected &&
       was.lostAt === lostAt &&
       was.everConnected === everConnected &&
-      was.engineFailed === engineFailed &&
+      was.engineDown === engineDown &&
       was.authRejected === authRejected &&
       was.accessRefused === accessRefused
     ) {
@@ -213,7 +213,7 @@ export function useConnection(): Connection {
       connected,
       lostAt,
       everConnected,
-      engineFailed,
+      engineDown,
       authRejected,
       accessRefused,
     };

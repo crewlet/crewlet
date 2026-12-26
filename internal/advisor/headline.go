@@ -141,13 +141,8 @@ func headlines() map[Class]headlineFunc {
 			}
 			return fmt.Sprintf("The only backups Crewlet knows of are on the company's own %s.", servers)
 		},
-		ClassNodeGone: func(_ Finding, who string, n func(string) int64) string {
-			counts := "the message broker still counts it as a member"
-			if logs := n("waiting_logs"); logs > 0 {
-				counts = countSaid(int(logs), "log still keeps", "logs still keep") + " every change for it"
-			}
-			return fmt.Sprintf("%s has been gone for %s, and %s.", who,
-				hoursOrDays(time.Duration(n("gone_hours"))*time.Hour), counts)
+		ClassRemovalUnfinished: func(_ Finding, who string, _ func(string) int64) string {
+			return fmt.Sprintf("%s was evicted from the logs, and the message broker still counts it as a member.", who)
 		},
 		ClassEngineDefect: func(f Finding, _ string, n func(string) int64) string {
 			first := "in the last hour"

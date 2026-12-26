@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -56,6 +57,11 @@ type ManagerOptions struct {
 	// resolved, not where the box is created, after a turn spent its rounds.
 	Providers map[Placement]Provider
 
+	// Retired are the cells the company does not configure and boxes on this host
+	// were made in ([LeftCells]): reached only by those, never provisioned through.
+	// With them a company may configure no provider at all.
+	Retired map[Placement]Provider
+
 	// DefaultPlacement is where a seat that names none runs. It MUST be a
 	// key of Providers, checked here rather than at the first launch.
 	DefaultPlacement Placement
@@ -96,6 +102,9 @@ type ManagerOptions struct {
 	// config): the bytes its boxes kept for their conversation's next turn
 	// may hold (keptbox.go). Zero keeps none.
 	KeptBoxesMaxBytes int64
+	// KeptBoxesOutageMaxBytes is what the kept boxes may hold while their seals meet an
+	// outage: the budget somebody set, or nil, none set, for no bound but the disk's.
+	KeptBoxesOutageMaxBytes *int64
 
 	// KeptBoxes is the host's record of those boxes ([KeptFiles]), of the one
 	// box root the local cells' boxes are under. The manager's, so that an
@@ -114,9 +123,9 @@ type Manager struct {
 	runners   map[string]Runner
 
 	// retired are the cells an EARLIER catalogue configured and this one
-	// does not, with that catalogue's backend: reached only by boxes already
-	// on them ([Manager.Provider], [Manager.carrying]), never provisioned
-	// through.
+	// does not, with that catalogue's backend, or one made from what lies on this
+	// host ([LeftCells]): reached only by boxes already on them
+	// ([Manager.Provider], [Manager.carrying]), never provisioned through.
 	retired map[Placement]Provider
 
 	hostGrace time.Duration
@@ -130,6 +139,8 @@ type Manager struct {
 
 	// keptBytes is [ManagerOptions.KeptBoxesMaxBytes].
 	keptBytes int64
+	// keptOutageBytes is [ManagerOptions.KeptBoxesOutageMaxBytes].
+	keptOutageBytes *int64
 
 	// kept is [ManagerOptions.KeptBoxes].
 	kept NodeKeptBoxes
@@ -138,23 +149,34 @@ type Manager struct {
 // KeptBoxesMaxBytes is the node's kept-box budget ([ManagerOptions.KeptBoxesMaxBytes]).
 func (m *Manager) KeptBoxesMaxBytes() int64 { return m.keptBytes }
 
+// KeptBoxesOutageMaxBytes is [ManagerOptions.KeptBoxesOutageMaxBytes], [math.MaxInt64] for
+// no bound.
+func (m *Manager) KeptBoxesOutageMaxBytes() int64 {
+	if m.keptOutageBytes == nil {
+		return math.MaxInt64
+	}
+	return max(*m.keptOutageBytes, m.keptBytes)
+}
+
 // KeptBoxes is the host's record of its kept boxes ([ManagerOptions.KeptBoxes]),
 // nil where it keeps none.
 func (m *Manager) KeptBoxes() NodeKeptBoxes { return m.kept }
 
 // NewManager validates the options and returns the manager.
 func NewManager(opts ManagerOptions) (*Manager, error) {
-	if len(opts.Providers) == 0 {
+	if len(opts.Providers) == 0 && len(opts.Retired) == 0 {
 		return nil, &ConfigError{msg: "providers.sandbox: no provider configured"}
 	}
-	for placement, provider := range opts.Providers {
-		if !placement.Valid() {
-			return nil, &ConfigError{msg: fmt.Sprintf(
-				"providers.sandbox: %q is not a placement (have: %s)", placement, words.And(Placements))}
-		}
-		if provider == nil {
-			return nil, &ConfigError{msg: fmt.Sprintf(
-				"providers.sandbox: placement %q has no backend", placement)}
+	for _, cells := range []map[Placement]Provider{opts.Providers, opts.Retired} {
+		for placement, provider := range cells {
+			if !placement.Valid() {
+				return nil, &ConfigError{msg: fmt.Sprintf(
+					"providers.sandbox: %q is not a placement (have: %s)", placement, words.And(Placements))}
+			}
+			if provider == nil {
+				return nil, &ConfigError{msg: fmt.Sprintf(
+					"providers.sandbox: placement %q has no backend", placement)}
+			}
 		}
 	}
 	if len(opts.Runners) == 0 {
@@ -171,7 +193,10 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 
 		attributes: opts.AttributeCommits,
 		keptBytes:  max(opts.KeptBoxesMaxBytes, 0),
-		kept:       opts.KeptBoxes,
+
+		keptOutageBytes: opts.KeptBoxesOutageMaxBytes,
+
+		kept: opts.KeptBoxes,
 	}
 	if m.placement == "" && len(m.providers) == 1 {
 		// One backend is not a choice. More than one without a default is a
@@ -199,6 +224,9 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		m.pauseTTL = *opts.DefaultPauseTTL
 	} else {
 		m.pauseTTL = DefaultPauseTTL
+	}
+	if len(opts.Retired) > 0 {
+		return m.retiring(opts.Retired), nil
 	}
 	return m, nil
 }
@@ -458,9 +486,9 @@ func (m *Manager) Placements() []Placement {
 //
 // A RUN'S PLACEMENT IS ON ITS ROW and a revision changes only where the NEXT
 // run goes, so boxes still running or paused stay reachable through the newest
-// backend that configured their cell. Held for this process's life: after a
-// restart, a row naming an unconfigured cell is settled failed by its poller,
-// naming the cell ([Waiter]).
+// backend that configured their cell. Held for this process's life: a restart
+// makes a local cell's again from its box root ([LeftCells]), and a row naming a
+// cell nothing reaches is settled failed by its poller, naming it ([Waiter]).
 //
 // A COPY, never a write through the receiver: a caller already holding the
 // manager must not read two revisions at once.
@@ -698,14 +726,18 @@ func (m *Manager) provision(ctx context.Context, spec Spec, setup []SetupStep, r
 		return nil, err
 	}
 	var box Sandbox
+	still := func(setup []SetupStep) []SetupStep { return setup }
 	if homes, ok := provider.(homeProvider); ok && runner != nil {
 		// A RUN'S BOX MAY START FROM ITS NODE'S CACHED HOME, holding the
 		// first cached of the steps that are not the launch's credentials;
 		// those go first and the rest after, as they would have run.
-		credentials, rest := splitCredentials(setup)
+		_, rest := splitCredentials(setup)
 		var cached int
 		box, cached, err = homes.CreateProvisioned(ctx, spec, rest)
-		setup = slices.Concat(credentials, rest[cached:])
+		still = func(setup []SetupStep) []SetupStep {
+			credentials, rest := splitCredentials(setup)
+			return slices.Concat(credentials, rest[cached:])
+		}
 	} else {
 		box, err = provider.Create(ctx, spec)
 	}
@@ -716,14 +748,25 @@ func (m *Manager) provision(ctx context.Context, spec Spec, setup []SetupStep, r
 	// keepalive stamp into a just-removed box directory.
 	stopKeepalive := keepProvisioning(ctx, box)
 	if runner != nil {
-		if err := runner.Install(ctx, box); err != nil {
+		if err = runner.Install(ctx, box); err != nil {
 			stopKeepalive()
 			log.ErrorContext(ctx, "sandbox_install_failed", "sandbox_id", box.ID(), "error", err.Error())
 			m.discard(ctx, box)
 			return nil, err
 		}
 	}
-	if err := ApplySetup(ctx, box, setup, spec.Env); err != nil {
+	// WITH ITS CREDENTIALS READ ANEW, now that the box runs: a cell may have taken
+	// longer to start it than one lasts.
+	env := spec.Env
+	if spec.Renewing != nil && len(setup) > 0 {
+		if setup, env, err = spec.Renewing(ctx); err != nil {
+			stopKeepalive()
+			m.discard(ctx, box)
+			return nil, err
+		}
+	}
+	setup = still(setup)
+	if err := ApplySetup(ctx, box, setup, env); err != nil {
 		stopKeepalive()
 		// Apart from an install failure: this one is the operator's config,
 		// or the box's git.

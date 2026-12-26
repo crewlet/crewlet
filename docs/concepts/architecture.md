@@ -192,7 +192,7 @@ and write this node's own copy of the replicated estate.
 | Lease | Duty |
 |---|---|
 | `worker:scheduler` | Role- and unit-scoped cron; a fire is published to the stream. |
-| `worker:launch-node-watch` | Ends the runs of a launch node gone for good: records each of its running jobs lost with it (`launch_node_gone`), or releases a parked run's box. Each node polls, keeps alive and reaps the boxes on its own host itself, with no duty. |
+| `worker:launch-node-watch` | Ends the runs of a launch node gone for good, where another node holds their agent's seat: records each running job lost with it (`launch_node_gone`), or releases a parked run's box. Each node polls, keeps alive and reaps the boxes on its own host itself, with no duty. |
 | `worker:maintenance` | The retention sweep over the records that answer "recently" rather than "ever", the retirement of a removed seat's mailbox, open work, executor and executor sessions, and forgetting the chat read state, Home board and Ask Crewlet instructions of a human seat the company no longer has, and applying the harness memory that waits. |
 | `worker:integration-reconcile` | The [integration reconcile](integration-reconcile.md) loop: every connected third-party app's pass, on a cadence set by who has to act. |
 | `worker:atlas-collect` | The [atlas collect](atlas.md#what-integrations-read) duty: each connected integration's vendor read whole for the atlas, hourly by default, with only what changed recorded on the atlas log, and the deploy and dependency files of each GitHub and GitLab repository Gitlet does not mirror, read when its default branch moved. |
@@ -836,7 +836,8 @@ taking work early, hand the seat over late. See
 **`/health` and `/ready` answer different questions.** `/health` stays 200
 through a drain (killing a node for reporting unhealthy mid-drain would destroy
 the turns the drain exists to finish) and is where the posture is visible.
-`/ready` steers traffic and fails on `shed` and `stuck` **only**. `wait` and
+`/ready` steers traffic, and `shed` and `stuck` are the only postures that fail
+it ([what else does](control-plane.md#operator-surface)). `wait` and
 `isolated` stay ready: failing on ordinary rollout lag makes the fastest node
 the cause of a fleet-wide outage, and leaving rotation when *no* peer has the
 epoch is stopping, not shedding.

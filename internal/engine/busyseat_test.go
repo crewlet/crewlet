@@ -170,7 +170,7 @@ func runBusySeat(t *testing.T, q queue.EventQueue) {
 		t.Fatal("the launched job does not hold its seat until its start is announced")
 	}
 	if _, err := store.MarkSuspended(ctx, "t1",
-		sandbox.Suspension{State: []byte(`{"messages":[]}`)}); err != nil {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, "t1"), State: []byte(`{"messages":[]}`)}); err != nil {
 		t.Fatalf("MarkSuspended: %v", err)
 	}
 

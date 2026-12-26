@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -952,6 +953,38 @@ func TestARecordKeptUnreadOutlivesARestoredReanchor(t *testing.T) {
 	}
 }
 
+// A MALFORMED RECORD IS SAID ONCE, whatever reanchor stands between its commit and the next
+// start: one applied before is behind the checkpoint the rows go on from, and one kept
+// unread leaves its table in the transaction that applies it.
+//
+// Mutation: leave a kept record where it is once it is applied, and the second start says it
+// again.
+func TestAMalformedRecordIsSaidOnceAcrossAReanchor(t *testing.T) {
+	t.Parallel()
+	h, f := newApplyHarness(t, probeDomain{}), newReanchorFixture(t)
+	seedCursor(t, h.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 10}, reanchorCreated)
+	h.rebuild(probeDomain{}, reanchorCreated)
+	wrong := map[uint64][]string{11: {"it names no turn"}, 12: {"it names no seat"}}
+	h.applier.malformed = wrong
+	offerUnread(t, h, f, 11, 1)
+	offerWritten(t, h, f, 12, 1)
+	if err := h.run(12); err != nil {
+		t.Fatal(err)
+	}
+	if said := h.counter(metrics.StatelogRecordsMalformed); said != 1 {
+		t.Fatalf("%d malformed records were counted, want the one applied: the other is kept unread", said)
+	}
+	restoredFrom(t, h, 1, 12, 5)
+	for i, want := range []uint64{1, 0} {
+		h.rebuild(upgradedDomain{reads: needsLater}, reanchorCreated)
+		h.applier.malformed = wrong
+		readsNext(t, h)
+		if said := h.counter(metrics.StatelogRecordsMalformed); said != want {
+			t.Errorf("start %d after the reanchor counted %d malformed records, want %d", i+1, said, want)
+		}
+	}
+}
+
 // offerWritten hands h's applier the record at seq, written in gen, under the instant f's
 // log has for it.
 func offerWritten(t *testing.T, h *applyHarness, f *reanchorFixture, seq uint64, gen uint32) {
@@ -1000,6 +1033,12 @@ func restoredFrom(t *testing.T, h *applyHarness, gen uint32, seq, last uint64) {
 func upgradedReads(t *testing.T, h *applyHarness) {
 	t.Helper()
 	h.rebuild(upgradedDomain{reads: needsLater}, reanchorCreated)
+	readsNext(t, h)
+}
+
+// readsNext runs h over one more record of its rows' generation.
+func readsNext(t *testing.T, h *applyHarness) {
+	t.Helper()
 	at, _ := cursorOf(t, h.estate, probeStream)
 	e := env(at.Seq+1, "edit", "z", "op-z", nil)
 	e.Gen = at.Generation

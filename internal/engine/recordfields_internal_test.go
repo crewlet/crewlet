@@ -134,6 +134,7 @@ var fieldsRead = map[string][]string{
 		"Revise.MeasuredAt: (revise) mutation.measured_at",
 	},
 	"executor": {
+		"BoxArchive.Held: (box_archive) mutation.held",
 		"BoxArchive.MemoryLaunch: (box_archive) mutation.memory_launch",
 		"Capture.ArchiveBytes: (capture) mutation.archive_bytes",
 		"Capture.ContextTokens: (capture) mutation.context_tokens",

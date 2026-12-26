@@ -2787,7 +2787,9 @@ type PendingStore interface {
 
 	// MarkLost records on a RUNNING job the verdict that it was lost with its host
 	// ([PendingRun.Lost]), reporting whether the row carries a verdict for the job
-	// now, from this call or an earlier one, which stands.
+	// now, from this call or an earlier one, which stands. BUT ONE THAT LEFT THE BOX
+	// gives way to its node gone for good, which took the box: only the cause
+	// changes, the job having been lost when it was.
 	//
 	// PINNED TO THE JOB the caller judged (launch) and to the node whose host its
 	// box is on (loss.Node, the row's [PendingRun.LaunchNode]): after a relaunch,
@@ -2838,13 +2840,15 @@ type PendingStore interface {
 	// MarkSuspended writes the parked turn's state AND flips launching to running in ONE
 	// compare-and-swap: resumable and pollable at the same instant, since two writes expose
 	// a `running` row with no conversation on which the poll fires ([StatusLaunching]).
-	// FALSE IS NOT AN ERROR: the run is no longer launching and is left alone (re-arming a
+	// FALSE IS NOT AN ERROR: the run is no longer launching, or launches another job than
+	// the park names ([Suspension.Launch]), and is left alone (re-arming a
 	// claimed tail would hand a redelivered completion a second resume), so the caller,
 	// holding a conversation with nowhere to put it, must fail the run rather than keep a
 	// box. A RUN WHOSE ENDING IS DECIDED IS REFUSED WITH [ErrRunEnding], since a stop
-	// ended the launch under it ([Coordinator.StopSeat]). A STATE PAST ITS SHARE OF THE
-	// ROW ([ExecuteStateBytes]) IS REFUSED with [ErrStateTooLarge] before any write: the
-	// park condenses to fit (internal/agent/execstate's EncodeWithin).
+	// ended the launch under it ([Coordinator.StopSeat]), and one a newer lease owns with
+	// [ErrSeatNotHeld] ([Suspension.Fence]). A STATE NO ROW CAN TAKE IS REFUSED before
+	// any write: past its share ([ExecuteStateBytes]) with [ErrStateTooLarge], and one
+	// that is no JSON with [ErrRunUnencodable].
 	MarkSuspended(ctx context.Context, turnID string, s Suspension) (bool, error)
 
 	// AppendBridgeCall makes one step of a bridged call onto the run's log
@@ -2921,15 +2925,17 @@ type PendingStore interface {
 	// beside it: a stale poll. An error is the store's; the next poll asks again. ONE
 	// COMPARE-AND-SWAP OF THE PART decides the set, so an opening or capture never misses a
 	// recorded token. Unfenced, like a code hold: what a box holds is true whoever holds
-	// the seat.
-	AddHanded(ctx context.Context, run PendingRun, add func(sealed string) (next, incomplete string)) (bool, error)
+	// the seat. files, where the token goes, join WHATEVER BECOMES OF THE SET.
+	AddHanded(ctx context.Context, run PendingRun, files HandedFiles,
+		add func(sealed string) (next, incomplete string)) (bool, error)
 
 	// JoinHanded grows the same set, that of job, the last to run in turnID's box, by what
 	// a relaunch that continues there is about to write into it, BEFORE it does: until the
 	// relaunch opens its own job the set is what a keep, a capture and the next relaunch
 	// read. A job with no set, or one marked, refuses all three already and is left so. An
-	// error is a set not grown: nothing may be written.
-	JoinHanded(ctx context.Context, turnID, job string, add func(sealed string) (next, incomplete string)) error
+	// error is a set not grown: nothing may be written. files join as in AddHanded.
+	JoinHanded(ctx context.Context, turnID, job string, files HandedFiles,
+		add func(sealed string) (next, incomplete string)) error
 
 	// Leads reads the turn's leads kept beside run's row as the row expects: every lead the
 	// part keeps, oldest first, and how many earlier ones it does not (its own cut plus
@@ -2941,18 +2947,18 @@ type PendingStore interface {
 	// and kept by every relaunch ([Coordinator.leadsAt]).
 	Leads(ctx context.Context, run PendingRun) (TurnLeads, error)
 
-	// RecordAsk records the question job `launch` asked a person through its bridge
-	// (ADR-0068) onto the fields a parked question is read from
-	// ([PendingRun.Question], [PendingRun.QuestionContext], [PendingRun.Decision],
-	// [PendingRun.Audience], [PendingRun.Branch]), as [Ask.Redacted] has it. The run
-	// parks on it when its harness ends and the job is collected.
+	// RecordAsk records the question job `launch` asked a person through its bridge (ADR-0068)
+	// onto the fields a parked question is read from ([PendingRun]'s Question, QuestionContext,
+	// Decision, Audience and Branch), as [Ask.Redacted] has it. The run parks on it when its
+	// harness ends and the job is collected.
 	//
 	// PINNED TO THE JOB AND ITS RUNNING, like a bridged call: recorded only while the row holds
 	// that job launching or running ([AskNotRunning]), so a call outliving its job never parks
 	// the next. ONE QUESTION AT A TIME PER JOB ([AskAlreadyAsked]): the first stands until its
 	// answer is said to the job held ([PendingRun.AnswerSaidWhileHeld]), which a new one spends
-	// (ADR-0213). An invalid ask ([Ask.Validate]) is an error, as is a held call whose sealed
-	// arguments exceed their share of the row ([ErrHeldCallTooLarge], [HeldArgsFit]).
+	// (ADR-0213). One the job's mail refuses in that write ([Ask.Unless]) is [AskMailWaits]. An
+	// invalid ask ([Ask.Validate]) is an error, as is a held call whose sealed arguments exceed
+	// their share of the row ([ErrHeldCallTooLarge], [HeldArgsFit]).
 	RecordAsk(ctx context.Context, turnID, launch string, ask Ask) (AskOutcome, error)
 
 	// ClaimPut claims putting the question job `launch` asked a person while its
@@ -3951,6 +3957,10 @@ type BoxRef struct {
 	// hold, for whoever is refused by it to say ([ErrHandedIncomplete]).
 	HandedShort string
 
+	// HandedFiles is where in the box an issued credential was written, kept beside
+	// the record whatever Handed is.
+	HandedFiles HandedFiles
+
 	// SignInID is what the job's harness signs in as ([LaunchRecord.SignInID]),
 	// written with the command as Handed is: it is read with those secrets,
 	// right before the box is made.
@@ -4043,6 +4053,9 @@ type PriorBox struct {
 	Handed string
 	// HandedShort is why that job's set names less than its box holds, Handed then "".
 	HandedShort string
+	// HandedFiles is where in the box that job and those before it had an issued
+	// credential written.
+	HandedFiles HandedFiles
 	// Context is what the session left in the box carried at its newest measured
 	// request, as that job's record held it ([LaunchRecord.Context]): a job
 	// continuing that copy carries it forward on its own record, saying where from, so
@@ -4152,6 +4165,14 @@ func (f Fence) Fenced() bool { return f.Epoch > 0 }
 // reaching into it would be a second reader of a format this package does not own.
 // Each launch's own record is keyed on it ([LaunchRecord]).
 type Suspension struct {
+	// Launch is the job the turn parked on: the write is taken only while the run
+	// still holds it. NEVER EMPTY, which is refused: a park made again after the
+	// store was silent could otherwise land on another launch of the same turn.
+	Launch string
+
+	// Fence is the seat's lease the job was launched under ([LaunchResult.Fence]).
+	Fence Fence
+
 	// State is the serialized loop, [PendingRun.ExecuteState].
 	State json.RawMessage
 
