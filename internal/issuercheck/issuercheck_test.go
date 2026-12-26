@@ -50,10 +50,11 @@ type issuer struct {
 	loses, mute bool
 	good        map[string]oidc.RefreshToken
 	asked       []string
-	// idle is how long a token lives unused, stated unless unstated; zero for ever.
+	// idle is how long a token given now lives unused, stated unless unstated; zero for
+	// ever. dies is when each at hand does.
 	idle     time.Duration
 	unstated bool
-	used     map[string]time.Time
+	dies     map[string]time.Time
 	client   string
 }
 
@@ -69,17 +70,25 @@ func (i *issuer) Renew(_ context.Context, held oidc.RefreshToken, subject string
 			return oidc.Refresh{Token: held}, err
 		}
 	}
-	if i.good[subject] != held || i.idle > 0 && time.Since(i.used[subject]) >= i.idle {
+	if dies := i.dies[subject]; i.good[subject] != held || !dies.IsZero() && !time.Now().Before(dies) {
 		if i.mute {
 			return oidc.Refresh{Token: held}, down()
 		}
 		return oidc.Refresh{Token: held}, fmt.Errorf("%w (invalid_grant)", oidc.ErrEnded)
 	}
-	i.good[subject], i.used[subject] = held+"+", time.Now()
+	i.give(subject, held+"+")
 	if i.loses {
 		return oidc.Refresh{Token: held}, down()
 	}
 	return i.token(subject), nil
+}
+
+// give makes token subject's, alive from here on.
+func (i *issuer) give(subject string, token oidc.RefreshToken) {
+	i.good[subject], i.dies[subject] = token, time.Time{}
+	if i.idle > 0 {
+		i.dies[subject] = time.Now().Add(i.idle)
+	}
 }
 
 func (i *issuer) token(subject string) oidc.Refresh {
@@ -121,7 +130,7 @@ type rig struct {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{t: t, fleet: coordmemory.NewFleet(), whole: true, grace: 4 * time.Hour,
-		issuer:   &issuer{good: map[string]oidc.RefreshToken{}, used: map[string]time.Time{}},
+		issuer:   &issuer{good: map[string]oidc.RefreshToken{}, dies: map[string]time.Time{}},
 		sessions: map[string]iamdomain.IssuerCheckedSession{}, ended: map[string]Why{}}
 	r.duty = r.node(r.issuer, binding{})
 	return r
@@ -195,7 +204,7 @@ func (r *rig) DeleteIssuerCheck(ctx context.Context, id uuid.UUID, version uint6
 func (r *rig) signIn(subject string, token oidc.RefreshToken) uuid.UUID {
 	r.t.Helper()
 	id, asked := uuid.New(), fleettime.New(nil, nil).Proved()
-	r.issuer.good[subject], r.issuer.used[subject] = token, time.Now()
+	r.issuer.give(subject, token)
 	who := oidc.Identity{Issuer: issuerURL, ClientID: clientID, Subject: subject}
 	if token != "" {
 		who.Refresh = r.issuer.token(subject)
@@ -318,6 +327,21 @@ func TestATokenIsAskedWithBeforeItDies(t *testing.T) {
 			})
 		})
 	}
+}
+
+// THE LIFE THE LAST TOKEN CAME WITH COUNTS, not the first one's.
+func TestATokenThatLivesShorterIsAskedWithSooner(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.issuer.idle = 24 * time.Hour
+		r.signInAll(6)
+		r.issuer.idle = 30 * time.Minute
+		r.stepFor(r.duty, 5*time.Hour)
+		if len(r.ended) != 0 {
+			t.Errorf("ended %v", r.ended)
+		}
+	})
 }
 
 // AN ISSUER IS NEVER ASKED ABOUT ONE SIGN-IN MORE OFTEN THAN [askApart], however short
@@ -756,7 +780,11 @@ func TestAHolderWithoutAnAnswerHandsOn(t *testing.T) {
 				if r.holder != nil || !cut.Standing().Held {
 					t.Fatalf("after %v without an answer: %v holds the lease, standing %+v", handsOnAfter, r.holder, cut.Standing())
 				}
-				r.stepFor(cut, stayOff+Tick)
+				r.stepFor(cut, stayOff-Tick)
+				if r.holder != nil {
+					t.Fatalf("the lease is taken again within %v", stayOff)
+				}
+				r.stepFor(cut, 2*Tick)
 				if r.holder != cut {
 					t.Fatal("a lone node didn't take the lease again")
 				}
@@ -775,7 +803,7 @@ func TestAHolderWithoutAnAnswerHandsOn(t *testing.T) {
 // withoutAWayOut are the nodes that get no answer while others may.
 var withoutAWayOut = map[string]func(r *rig) *Duty{
 	"no way to the issuer": func(r *rig) *Duty {
-		return r.node(&issuer{answer: silent, good: r.issuer.good, used: r.issuer.used}, binding{})
+		return r.node(&issuer{answer: silent, good: r.issuer.good, dies: r.issuer.dies}, binding{})
 	},
 	"no key to the tokens": func(r *rig) *Duty { return r.node(r.issuer, keyless{}) },
 }
@@ -796,11 +824,10 @@ func TestAStoreThatTakesNoAnswerCostsNobody(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				r := newRig(t)
 				r.signInAll(400)
-				r.stepFor(r.duty, askAfter)
-				r.issuer.all()
+				r.stepFor(r.duty, askAfter-Tick)
 				r.noWritesUntil = time.Now().Add(Tick + long)
 				r.stepFor(r.duty, Tick)
-				if asked := r.issuer.all(); long >= time.Minute && len(asked) > asksAtOnce {
+				if asked := r.issuer.all(); len(asked) == 0 || long >= time.Minute && len(asked) > asksAtOnce {
 					t.Errorf("%d were asked about with nothing kept", len(asked))
 				}
 				r.stepFor(r.duty, long+2*time.Hour)
@@ -872,7 +899,7 @@ func TestATokenGoesOnlyToTheClientItWasGivenTo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t)
 		r.signInAll(3)
-		moved := &issuer{client: "another", good: r.issuer.good, used: r.issuer.used}
+		moved := &issuer{client: "another", good: r.issuer.good, dies: r.issuer.dies}
 		d := r.node(moved, binding{})
 		r.stepFor(d, 5*time.Hour-Tick)
 		if s := d.Standing(); s.Unasked != 3 || s.Unanswered != 3 || len(r.ended) != 0 {
