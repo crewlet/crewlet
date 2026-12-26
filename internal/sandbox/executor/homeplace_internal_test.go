@@ -1275,6 +1275,29 @@ func TestAPutBackAsksNoDirname(t *testing.T) {
 	}
 }
 
+// THE LOOK FOR A DEAD RUN'S HOLD FINDS IT WHERE THE LINK ENDS, the file there gone too, whatever
+// `readlink -f` names then ([homeTarget]).
+//
+// Mutation: ask `readlink -f` for an end that is missing.
+func TestADeadRunsHoldIsFoundWhereALinkLeadingNowhereEnds(t *testing.T) {
+	t.Parallel()
+	for by, named := range endsNamed {
+		t.Run("a link"+by, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h := newPlacedHome(t, argv, "a link")
+				h.aliveAt(time.Now().Add(-10 * time.Minute))
+				h.do(os.RemoveAll(filepath.Dir(h.held)))
+				h.do(os.Remove(h.target))
+				code, said := h.runs(named + dropDeadHold(shellword.Quote(h.live)))
+				if got := readAt(h.target); code != 0 || got != h.own {
+					t.Errorf("the look exited %d saying %q, the file reads %q, want %q", code, said, got, h.own)
+				}
+			})
+		})
+	}
+}
+
 // A RECORD OF THE PLACE THAT IS NO FILE OF THE RUN'S IS NOT READ: the file goes back to where
 // its hold stands, and the path is said to be as it was found.
 //
@@ -1975,20 +1998,25 @@ func underLock(t *testing.T, ready func(argv []string) (h *placedHome, path, cmd
 
 // ONE RUN'S END AND ANOTHER'S START, AT WHATEVER STEP THEY MEET, LEAVE THE PERSON'S FILE AS IT
 // WAS, once both have ended: two homes over one linked directory, in it a linked file, or a link
-// leading nowhere, the first run having saved by a rename. So do two starts, and a rename by a
-// run at work while the other starts. Where the path stays a file, a run says where the person's
-// own is; and where the first run's shared hold is gone, or there was none, it is kept and named
-// where it can't go back under the other's.
+// leading nowhere, whatever `readlink -f` names there, the first run having saved by a rename. So do
+// two starts, and a rename by a run at work while the other starts. Where the path stays a file, a
+// run says where the person's own is; and where the first run's shared hold is gone, or there was
+// none, it is kept and named where it can't go back under the other's.
 //
 // Mutations, each red: make the link again, or move one aside, or give back a file nobody holds
-// any more, or a copy of the run's own, without the lock beside the path.
+// any more, or a copy of the run's own, without the lock beside the path; or take a run that holds
+// the path for one that holds the file its link led to.
 func TestARunsEndMeetsAnothersStartAtAnyStep(t *testing.T) {
 	t.Parallel()
 	shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
-	for _, layout := range []string{"a linked file", "a link leading nowhere", "a file, its hold gone", "a file, no shared hold"} {
+	for _, layout := range []string{
+		"a linked file", "a link leading nowhere", "a link to itself", "a link leading nowhere" + byItsApplet, "a link into no directory",
+		"a file, its hold gone", "a file, no shared hold",
+	} {
 		links := !strings.HasPrefix(layout, "a file")
 		for _, meets := range []string{"the start within the end", "the end within the start", "a save within the start", "a start within the start"} {
-			if !links && !strings.Contains(meets, "end") {
+			base := layout == "a linked file" || layout == "a link leading nowhere" || layout == "a link to itself"
+			if !base && !strings.Contains(meets, "end") {
 				continue
 			}
 			t.Run(layout+", "+meets, func(t *testing.T) {
@@ -2000,24 +2028,37 @@ func TestARunsEndMeetsAnothersStartAtAnyStep(t *testing.T) {
 						t.Fatal(err)
 					}
 					path, target, own := root+"/dotfiles/settings.json", root+"/elsewhere/tool.json", ""
+					leads, says := "../elsewhere/tool.json", "Your own is "+target
+					kind, by, _ := strings.Cut(layout, ",")
+					named := ""
+					if links && by != "" {
+						named = endsNamed[","+by]
+					}
+					switch kind {
+					case "a link into no directory":
+						leads, target = "../nowhere/at/all/tool.json", root+"/nowhere/at/all/tool.json"
+						says = "Your own is " + target
+					case "a link to itself":
+						leads, says = "settings.json", "another run holds it as a file.\n"
+					}
 					h := &placedHome{t: t, argv: argv, root: root}
 					h.do(os.MkdirAll(root+"/elsewhere", 0o700))
 					if !links {
 						target = path
 					}
-					if layout != "a link leading nowhere" {
+					if layout == "a linked file" || !links {
 						own = placedOwn
 						putAt(t, target, own)
 					}
 					if links {
-						linkTo(t, "../elsewhere/tool.json", path)
+						linkTo(t, leads, path)
 					}
 					var live, hold, back [2]string
 					for i, home := range []string{"/one", "/two"} {
 						live[i] = root + home + "/.tool/settings.json"
 						held := root + home + "/.crewlet/held.json"
 						linkTo(t, "../dotfiles", filepath.Dir(live[i]))
-						hold[i], back[i] = holdHomeShell(live[i], held, home[1:]), putBackHome(live[i], held, home[1:], sandbox.HomeLeftSettings)
+						hold[i], back[i] = named+holdHomeShell(live[i], held, home[1:]), named+putBackHome(live[i], held, home[1:], sandbox.HomeLeftSettings)
 					}
 					must := func(cmd string) string {
 						code, _, said := saidUnder(t, argv, "", cmd)
@@ -2059,7 +2100,7 @@ func TestARunsEndMeetsAnothersStartAtAnyStep(t *testing.T) {
 					if got := readAt(target); got != own && (links || !isKept || !strings.Contains(all, keptAt)) {
 						t.Errorf("the person's file holds %q, want %q; its own is kept at %q", got, own, keptAt)
 					}
-					if to, _ := os.Readlink(path); links && to != "../elsewhere/tool.json" && !strings.Contains(all, "Your own is "+target) {
+					if to, _ := os.Readlink(path); links && to != leads && !strings.Contains(all, says) {
 						t.Errorf("the path leads to %q, and nothing says where the person's own is", to)
 					}
 					for _, at := range []string{path, target} {
@@ -2072,6 +2113,88 @@ func TestARunsEndMeetsAnothersStartAtAnyStep(t *testing.T) {
 						t.Fatalf("met at program %d of %d; said %q", n, steps, all)
 					}
 				}
+			})
+		}
+	}
+}
+
+// endsNamed is what `readlink -f` answers where the end is missing, by the box's own, by one that
+// names nothing, and by busybox's, which only some builds' sh prefers to the one on PATH.
+var endsNamed = map[string]string{
+	"":          "",
+	unnamed:     `readlink() { case $1 in -f) [ -e "$3" ] || return 1;; esac; command readlink "$@"; }; `,
+	byItsApplet: `readlink() { busybox readlink "$@"; }; `,
+}
+
+const unnamed, byItsApplet = ", its end not named", ", its end as busybox names it"
+
+// A HOLD RECORDS WHERE A LINK LEADING NOWHERE ENDS, whatever `readlink -f` names there, each link
+// counted from the directory it is in, never the home's: the put-back looks there for another run,
+// and makes the link again. One whose end can't be told, links in a ring, is recorded without.
+//
+// Mutations, each red: ask `readlink -f` for that end; count a link from another directory; stop at
+// the first link; let a link gone as it is read end the script.
+func TestAHoldRecordsWhereALinkLeadingNowhereEnds(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		links map[string]string // what each link in the root reads
+		ends  string            // in the root
+		taken bool              // the second link goes as it is read
+	}{
+		"a missing file":             {map[string]string{"dotfiles/settings.json": "../elsewhere/tool.json"}, "/elsewhere/tool.json", false},
+		"a missing file beside it":   {map[string]string{"dotfiles/settings.json": "tool.json"}, "/dotfiles/tool.json", false},
+		"a missing directory":        {map[string]string{"dotfiles/settings.json": "../nowhere/at/all/tool.json"}, "/nowhere/at/all/tool.json", false},
+		"a link to a link":           {map[string]string{"dotfiles/settings.json": "../elsewhere/next.json", "elsewhere/next.json": "deep/tool.json"}, "/elsewhere/deep/tool.json", false},
+		"a link taken as it is read": {map[string]string{"dotfiles/settings.json": "../elsewhere/next.json", "elsewhere/next.json": "tool.json"}, "/elsewhere/next.json", true},
+		"a ring further on":          {map[string]string{"dotfiles/settings.json": "../elsewhere/a", "elsewhere/a": "b", "elsewhere/b": "a"}, "", false},
+		"by way of a linked home":    {map[string]string{"dotfiles/settings.json": "ROOT/linked/tool.json", "linked": "elsewhere"}, "/elsewhere/tool.json", false},
+		"a link to itself":           {map[string]string{"dotfiles/settings.json": "settings.json"}, "", false},
+		"two links in a ring":        {map[string]string{"dotfiles/settings.json": "../elsewhere/next.json", "elsewhere/next.json": "../dotfiles/settings.json"}, "", false},
+	} {
+		for by, named := range endsNamed {
+			t.Run(name+by, func(t *testing.T) {
+				t.Parallel()
+				underEveryShell(t, func(t *testing.T, argv []string) {
+					root, err := filepath.EvalSymlinks(t.TempDir())
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, dir := range []string{"/dotfiles", "/elsewhere"} {
+						if err = os.Mkdir(root+dir, 0o700); err != nil {
+							t.Fatal(err)
+						}
+					}
+					for at, to := range c.links {
+						linkTo(t, strings.Replace(to, "ROOT", root, 1), root+"/"+at)
+					}
+					named := named
+					if c.taken {
+						named = `readlink() { case $1 in */next.json) rm -f "$1"; return 1;; esac; command readlink "$@"; }; `
+					}
+					live, held := root+"/one/.tool/settings.json", root+"/one/.crewlet/held.json"
+					linkTo(t, "../dotfiles", filepath.Dir(live))
+					was, err := os.Readlink(live)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if code, _, said := saidUnder(t, argv, "", named+holdHomeShell(live, held, "one")); code != 0 || said != "" {
+						t.Fatalf("the hold exited %d saying %q", code, said)
+					}
+					ends := c.ends
+					if ends != "" {
+						ends = root + ends
+					}
+					if got, want := readAt(held+heldPlace), root+"/dotfiles/settings.json\n"+was+"\n"+ends+"\n"; got != want {
+						t.Errorf("the record reads %q, want %q", got, want)
+					}
+					putAt(t, live, placedRuns)
+					if code, _, said := saidUnder(t, argv, "", named+putBackHome(live, held, "one", sandbox.HomeLeftSettings)); code != 0 || said != "" {
+						t.Errorf("the put-back exited %d saying %q", code, said)
+					}
+					if to, _ := os.Readlink(live); to != was {
+						t.Errorf("the path leads to %q, want %q", to, was)
+					}
+				})
 			})
 		}
 	}
