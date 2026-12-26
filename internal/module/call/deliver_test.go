@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -69,11 +70,11 @@ func TestARedirectTakesNoKeyAlong(t *testing.T) {
 		if len(all) < 2 {
 			continue
 		}
-		carried := fmt.Sprint(all[1].header, all[1].body)
-		if other := strings.HasPrefix(c.want[1], "https://files."); other && strings.Contains(carried, "key-of") {
-			t.Errorf("%s took the key along: %s", name, carried)
-		} else if !other && all[1].body != all[0].body {
-			t.Errorf("%s sent %q first and %q then", name, all[0].body, all[1].body)
+		first, then := fmt.Sprint(all[0].header, all[0].body), fmt.Sprint(all[1].header, all[1].body)
+		if other := strings.HasPrefix(c.want[1], "https://files."); other && strings.Contains(then, "key-of") {
+			t.Errorf("%s took the key along: %s", name, then)
+		} else if !other && first != then {
+			t.Errorf("%s sent\n%s\nfirst and then\n%s", name, first, then)
 		}
 	}
 	b := newBench(t)
@@ -108,6 +109,14 @@ func TestADefinitionsHostIsReachedOnThePublicInternetAlone(t *testing.T) {
 	b.stored.set("company.url", "http://"+httpxtest.Refusing(t))
 	if _, err := b.tool(t, "own", "ada", nil); err == nil || errors.Is(err, httpx.ErrNotPublic) {
 		t.Errorf("an address the company gave said %v, and it is only not there", err)
+	}
+	// A server of the company's own that sends the engine on is no longer an
+	// address the company gave.
+	srv := httptest.NewServer(http.RedirectHandler("https://127.0.0.1:1/secrets", http.StatusFound))
+	defer srv.Close()
+	b.stored.set("company.url", srv.URL)
+	if _, err := b.tool(t, "own", "ada", nil); !errors.Is(err, httpx.ErrNotPublic) {
+		t.Errorf("sent on to this machine by a server of the company's, it said %v", err)
 	}
 	for name, o := range map[string]Options{
 		"no definition": {Connection: "desk", Stored: b.stored.get},

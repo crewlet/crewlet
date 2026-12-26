@@ -2,6 +2,8 @@ package call
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -90,8 +92,8 @@ func TestACredentialsEndIsWhatTheAnswerSays(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, h := range b.fetches.held {
-			if got := h.until.Sub(b.clock.Now()); got != want {
-				t.Errorf("a credential answered with %q is used for %s, want %s", expires, got, want)
+			if !h.until.Equal(b.clock.Now().Add(want)) {
+				t.Errorf("a credential answered with %q is used until %s, want %s from now", expires, h.until, want)
 			}
 		}
 		if len(b.fetches.held) != 1 || len(b.fetches.turns) != 0 {
@@ -155,10 +157,11 @@ func TestALateNoLeavesTheNextCredentialAlone(t *testing.T) {
 func TestAFetchThatFailsSaysWhatFailed(t *testing.T) {
 	b := newBench(t)
 	status, body := http.StatusBadRequest, `{"error": {"message": "The refresh token is revoked"}}`
-	b.vendor.answer = func(w http.ResponseWriter, _ seen, _ int) {
+	plain := func(w http.ResponseWriter, _ seen, _ int) {
 		w.WriteHeader(status)
 		fmt.Fprint(w, body)
 	}
+	b.vendor.answer = plain
 	read := func() error {
 		_, err := b.tool(t, "read", "ada", map[string]any{"id": "1"})
 		return err
@@ -180,6 +183,19 @@ func TestAFetchThatFailsSaysWhatFailed(t *testing.T) {
 	if err := read(); err == nil || !strings.Contains(err.Error(), "the answer has nothing at access_token") {
 		t.Errorf("an answer without the credential said %v", err)
 	}
+
+	// What signed the fetch is not in what is said of it.
+	b.stored.set("agent.refresh", "refresh-quoted")
+	b.vendor.answer = func(w http.ResponseWriter, r seen, _ int) {
+		quoted, _ := json.Marshal(fmt.Sprint(r.header, r.body))
+		w.WriteHeader(http.StatusBadRequest)
+		fmt.Fprintf(w, `{"error": {"message": %s}}`, quoted)
+	}
+	both := base64.StdEncoding.EncodeToString([]byte("key-of-the-company:"))
+	if err := read(); err == nil || strings.Contains(err.Error(), both) || strings.Contains(err.Error(), "refresh-quoted") || strings.Count(err.Error(), "[withheld]") != 2 {
+		t.Errorf("a vendor that quotes the fetch said %v", err)
+	}
+	b.vendor.answer = plain
 
 	// The vendor's own fault is nobody else's answer.
 	b.stored.set("agent.refresh", "another")
