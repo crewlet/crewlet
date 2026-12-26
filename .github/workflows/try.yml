@@ -14,8 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'hist 10000491'
-          - 'hist 10000016'
+          - 'one TestACopyThatBeganPastATrimIsToldWhatItLacks'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: c35eb0e772170e362918ca59032ae2fd74263f80
+          ref: 1eb22461803ab15f529d9f12857a2c101989ca55
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
