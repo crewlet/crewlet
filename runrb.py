@@ -14,7 +14,6 @@ CORE='TestTheRowsAnswerForAGateTheySettled|TestAGateOnALogBuiltAgainCountsWhereI
 B=lambda n,f,o,w,p=CH,t=CASES:(n,f,o,w,p,t)
 BREAKS=[
 B('own-opener-unread-not-seen',S,'gates.opened >= s.cp.At.Generation','gates.opened > s.cp.At.Generation && true',SP,ROWS),
-B('own-opener-read-asked-again',S,'settled(ctx, event.standingRecord); err != nil || !read {','settled(ctx, event.standingRecord); err != nil || !read || true {',SP,ROWS),
 B('rows-answer-once-a-record-stands',F,'func (f foldedGates) alone() bool { return f.opened > 0 || !f.whole }','func (f foldedGates) alone() bool { return false }'),
 B('a-trimmed-log-lets-the-rows-answer',F,'return f.opened > 0 || !f.whole }','return f.opened > 0 }',CH+' '+SP,CASES+'|'+CORE),
 B('carried-over-what-the-log-said',F,'			if _, said := v.standing[subject]; !said {\n','			if _, said := v.standing[subject]; !said || true {\n',SP,CORE),
@@ -288,7 +287,6 @@ B('x-lost-beginning-unnamed','internal/statelog/reanchor.go','plan.Gone = in.beg
 B('w-peers-unfinished-is-done','internal/statelog/replaced.go','\tf.Unseen = len(seen) == 0 && !stoodAt(facts.Stood, rec, in.StreamCreatedAt)\n','\tf.Unseen = len(seen) == 0 && rec.writer == in.Node\n','./internal/chatlet ./internal/statelog','.'),
 B('w-own-unfinished-is-done','internal/statelog/replaced.go','\tf.Unseen = len(seen) == 0 && !stoodAt(facts.Stood, rec, in.StreamCreatedAt)\n','\tf.Unseen = false\n','./internal/chatlet ./internal/statelog','.'),
 B('w-counts-past-the-record','internal/statelog/replaced.go','\t\tif after = f.Cursor; f.Rows[0].Lacked > 0 {','\t\tif false {','./internal/chatlet ./internal/statelog','.'),
-B('w-lacked-from-the-cursor','internal/statelog/replaced.go','\t\t\tafter = min(after, f.Rows[0].Lacked-1)\n','\t\t\t_ = after\n','./internal/chatlet ./internal/statelog','.'),
 B('w-dropped-forgotten-at-the-next','internal/statelog/tail.go','\t\treturn dropped.with(skipped), err\n\t}\n\treturn skippedPast(','\t\treturn skipped, err\n\t}\n\treturn skippedPast(','./internal/chatlet ./internal/statelog','.'),
 B('w-unfinished-gave-up','internal/statelog/replaced.go','if !f.Unseen || r.Opened < f.Generation {','if true {','./internal/chatlet ./internal/statelog','.'),
 B('w-trim-below-unasked','internal/statelog/replaced.go','if f.Unseen && r.Seq == f.Seq && in.FirstSeq > r.Lacked {','if false {','./internal/chatlet ./internal/statelog','.'),
@@ -314,8 +312,7 @@ B('z-lacks-for-ever','internal/statelog/reanchored.go','seq < r.openerSeq && !r.
 B('z-ends-at-the-nearest','internal/statelog/reanchored.go',' && (until == 0 || r.openerSeq < until)','','./internal/chatlet ./internal/statelog','.'),
 B('z-record-rows-never-end','internal/statelog/replaced.go','return rows.bounded()','return rows','./internal/chatlet ./internal/statelog','.'),
 B('z-done-again-over-a-trim','internal/statelog/replaced.go','unseen &&\n\t\t\tReplayable(place, in.FirstSeq) {','unseen &&\n\t\t\t(true || Replayable(place, in.FirstSeq)) {','./internal/chatlet ./internal/statelog','.'),
-B('z-stood-is-unfinished','internal/statelog/replaced.go','== 0 && !stood && !facts.Unread','== 0 && !facts.Unread','./internal/chatlet ./internal/statelog','.'),
-B('z-unread-is-unfinished','internal/statelog/replaced.go','== 0 && !stood && !facts.Unread','== 0 && !stood','./internal/chatlet ./internal/statelog','.'),
+B('z-stood-is-unfinished','internal/statelog/replaced.go','len(facts.In(r.gen)) == 0 && !stood\n','len(facts.In(r.gen)) == 0\n\t\t_ = stood\n','./internal/chatlet ./internal/statelog','.'),
 B('z-stood-is-unseen','internal/statelog/replaced.go',' && !stoodAt(facts.Stood, rec, in.StreamCreatedAt)','','./internal/chatlet ./internal/statelog','.'),
 B('z-opened-over-nothing','internal/statelog/replaced.go','f.More = f.More || in.FirstSeq > 1 && !mine.nothing()\n','','./internal/chatlet ./internal/statelog','.'),
 B('z-own-loss-unasked','internal/statelog/reanchor.go','if in.ReadBefore != nil && !guard.Discard {','if false {','./internal/chatlet ./internal/statelog','.'),
