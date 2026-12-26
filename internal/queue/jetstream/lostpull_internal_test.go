@@ -28,6 +28,8 @@ type lossyPull struct {
 type sentPull struct {
 	reply string
 	batch int
+	// wait is the expiry it states, zero for none.
+	wait time.Duration
 }
 
 func newLossyPull(t *testing.T, lost func(ctx context.Context, question int) bool) *lossyPull {
@@ -40,7 +42,7 @@ func newLossyPull(t *testing.T, lost func(ctx context.Context, question int) boo
 		if err := json.Unmarshal(body, &request); err != nil {
 			t.Errorf("decode a pull: %v", err)
 		}
-		l.sent <- sentPull{reply, request.Batch}
+		l.sent <- sentPull{reply, request.Batch, request.Expires}
 		return nil
 	}
 	p.loss = func() lossOf {
@@ -57,9 +59,13 @@ func newLossyPull(t *testing.T, lost func(ctx context.Context, question int) boo
 
 func (l *lossyPull) mail(to sentPull) { l.deliver(&nats.Msg{Subject: to.reply, Data: []byte("{}")}) }
 
-func (l *lossyPull) nothing(to sentPull) {
+func (l *lossyPull) nothing(to sentPull) { l.status(to, "404", "No Messages") }
+
+func (l *lossyPull) ranOut(to sentPull) { l.status(to, "408", "Request Timeout") }
+
+func (l *lossyPull) status(to sentPull, code, description string) {
 	l.deliver(&nats.Msg{Subject: to.reply, Header: nats.Header{
-		"Status": []string{"404"}, "Description": []string{"No Messages"}}})
+		"Status": []string{code}, "Description": []string{description}}})
 }
 
 // stillReading fails t when the read has returned.

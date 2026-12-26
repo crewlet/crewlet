@@ -52,6 +52,18 @@ const pullGrace = time.Second
 // pull's count shows ([puller.outOfStep]).
 const lateEnd = 100 * time.Millisecond
 
+// waitsInVain is how many pulls the broker ends with nothing, none answered between
+// them, before the next carries no expiry ([puller.standFor]). It looks at an expiry only
+// once it has loaded the message (nats-server v2.15.4, consumer.go's nextWaiting), so one
+// that loads slower than a poll was never handed out, and nothing said so: the next poll
+// may load it anew, as the broker's copy lasts until its garbage is collected.
+//
+// TEN: an idle reader asks a tenth more often, and one behind such a broker waits ten
+// polls for a batch, not for each message, since what is behind the first is read with no
+// expiry too ([drained.readNow]). At once where the broker's word came a whole wait late
+// ([puller.late]): never by lateness alone, as a load just over a poll is hardly late.
+const waitsInVain = 10
+
 // puller is one consumer's standing pull.
 type puller struct {
 	// send publishes a request on subject, answered on reply: the queue's
@@ -104,6 +116,9 @@ type puller struct {
 	// empty is when the newest request was sent the broker answered as
 	// [jsapi.HeldNothing] has it ([puller.emptySince]).
 	empty time.Time
+	// vain is how many pulls the broker let run out since it last handed over a
+	// record or said it held none ([waitsInVain]).
+	vain int
 	// failure is a status that ended a request as a failure, for the next
 	// fetch to report, dropping what the buffer held.
 	failure error
@@ -161,6 +176,7 @@ type standingRequest struct {
 	pastBytes bool
 	until     time.Time
 	sent      time.Time
+	wait      time.Duration
 }
 
 // newPuller subscribes the standing inbox of one consumer.
@@ -362,10 +378,33 @@ func (p *puller) request(batch, maxBytes int, wait time.Duration) (*standingRequ
 	p.lastSent = time.Now()
 	r := &standingRequest{
 		reply: reply, batch: batch, bytesLeft: maxBytes, bounded: maxBytes > 0,
-		until: p.lastSent.Add(max(wait, 0) + pullGrace), sent: p.lastSent,
+		until: p.lastSent.Add(max(wait, 0) + pullGrace), sent: p.lastSent, wait: wait,
 	}
 	p.requests = append(p.requests, r)
 	return r, nil
+}
+
+// standFor is what the next pull stands for in place of wait: nothing, which the broker
+// answers however long it loads, once [waitsInVain] ran out. ONE SHORT OF THEM AGAIN
+// until that answer: one lost or refused is asked for again behind one more wait, neither
+// forgotten nor at once. Held under p.mu.
+func (p *puller) standFor(wait time.Duration) time.Duration {
+	if wait <= 0 || p.vain < waitsInVain {
+		return wait
+	}
+	p.vain--
+	return 0
+}
+
+// late reports whether the request answered on reply has stood twice the wait it stated or
+// more, or is counted no longer: its reader gave it up. Held under p.mu.
+func (p *puller) late(reply string) bool {
+	i := slices.IndexFunc(p.requests, func(r *standingRequest) bool { return r.reply == reply })
+	if i < 0 {
+		return true
+	}
+	stood := p.requests[i]
+	return stood.wait > 0 && time.Since(stood.sent) >= 2*stood.wait
 }
 
 // deliver is the inbox's callback: one delivery, or one status about the
@@ -402,6 +441,7 @@ func (p *puller) deliver(delivered *nats.Msg) {
 			}
 			p.tally.arrived(meta.Sequence.Consumer, meta.Sequence.Stream, meta.NumDelivered)
 		}
+		p.vain = 0
 		if len(p.requests) > 0 {
 			// A record names no request, and the server fills the
 			// requests it holds in turn, so it is counted against
@@ -430,6 +470,15 @@ func (p *puller) deliver(delivered *nats.Msg) {
 	default:
 		if n, ours := p.requestNumber(msg.Subject); ours && jsapi.NothingWaited(status) {
 			p.emptied = max(p.emptied, n)
+			switch {
+			case jsapi.RanOut(delivered):
+				p.vain = min(p.vain+1, waitsInVain)
+				if p.late(msg.Subject) {
+					p.vain = waitsInVain
+				}
+			case jsapi.HeldNothing(delivered):
+				p.vain = 0
+			}
 		}
 		// THE REQUEST THE STATUS NAMES, wherever it stands, and none if it
 		// names one no longer counted. Matching the oldest was wrong: a
@@ -499,7 +548,7 @@ func (p *puller) fetch(ctx context.Context, maxMessages, maxBytes int,
 			p.mu.Unlock()
 			return nil, failure
 		}
-		for len(p.requests) > 0 && now.After(p.requests[0].until) {
+		for len(p.requests) > 0 && !now.Before(p.requests[0].until) {
 			// Presumed gone — see [pullGrace]. What it still
 			// delivers lands in the buffer all the same.
 			p.requests = p.requests[1:]
@@ -522,7 +571,7 @@ func (p *puller) fetch(ctx context.Context, maxMessages, maxBytes int,
 			if wait <= 0 {
 				ask = 0
 			}
-			if _, err := p.request(maxMessages, maxBytes, ask); err != nil {
+			if _, err := p.request(maxMessages, maxBytes, p.standFor(ask)); err != nil {
 				p.mu.Unlock()
 				return nil, err
 			}
@@ -595,6 +644,7 @@ func (p *puller) ask(ctx context.Context, n, maxBytes int, wait, unanswered time
 	if err := ctx.Err(); err != nil {
 		return got, pullUnanswered, err
 	}
+	wait = p.standFor(wait)
 	readNow := wait <= 0
 	judge := func() lossOf { return nil }
 	if readNow && p.loss != nil {
