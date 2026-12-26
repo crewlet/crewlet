@@ -432,6 +432,16 @@ type Reader struct {
 // ([RefusedRun]), zero where none does: what [KindReadRefusals] judges.
 func (r *Reader) RefusedRun(now time.Time) RefusedRun { return r.runs.longest(now) }
 
+// Beyond reports whether at lies past this log's end, and where that end is
+// ([ReadIndex.Beyond]). A node that appends nothing cannot say.
+func (r *Reader) Beyond(ctx context.Context, at Position, asked time.Time) (Position, bool, error) {
+	if r.index == nil {
+		return Position{}, false, fmt.Errorf("statelog: %s: this node appends no barrier, so it can't say where "+
+			"the log ends", r.stream)
+	}
+	return r.index.Beyond(ctx, at, asked)
+}
+
 // readStore is the database, as narrowly as a read needs it.
 type readStore interface {
 	Read(ctx context.Context, fn func(*sql.Tx) error) error
