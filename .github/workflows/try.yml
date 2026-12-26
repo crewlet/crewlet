@@ -14,9 +14,17 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog'
-          - 'brkset zx-brought-back-is-given-up zx-never-given-up zx-fewer-rows-held-it zx-goes-past-later-ones zx-asks-between w-below-is-theirs zw-an-earlier-match-takes-all-back'
+          - 'seeds 0-500'
+          - 'seeds 1000000-1000500'
+          - 'seeds 2000000-2000500'
+          - 'seeds 3000000-3000500'
+          - 'seeds 4000000-4000500'
+          - 'seeds 5000000-5000500'
+          - 'seeds 6000000-6000500'
+          - 'seeds 7000000-7000500'
+          - 'seeds 8000000-8000500'
+          - 'seeds 9000000-9000500'
+          - 'seeds 10000000-10000500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 36056bbf9e4a3d5cba8a05268c4db2749e9acd68
+          ref: f5edb09282ebac29a92abcc157a1316a2d912585
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
