@@ -337,7 +337,7 @@ const (
 // bridge cannot tell apart.
 func codexInstallConfig(paths Paths, config string) string {
 	q := shellword.Quote
-	return fmt.Sprintf("mkdir -p %s && cat %s > %s && rm -f %s || { echo 'crewlet: the Codex configuration of the run could not be installed, so the run does not start' >&2; exit 1; }\n",
+	return fmt.Sprintf("mkdir -p %s && cat < %s > %s && rm -f %s || { echo 'crewlet: the Codex configuration of the run could not be installed, so the run does not start' >&2; exit 1; }\n",
 		q(paths.CodexHome()), q(config), q(paths.CodexLiveConfig()), q(config))
 }
 

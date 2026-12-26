@@ -123,7 +123,7 @@ func TestAPiThatLoadsNoExtensionRunsItsSessionOn(t *testing.T) {
 	writeHostProgram(t, filepath.Join(bin, "pi"), []byte("#!/bin/sh\nif [ \"$1\" = --version ]; then echo "+
 		piSupported()+"; exit; fi\necho \"ran $*\"\n"), 0o700)
 	session := Session{ID: id, Continues: true, Fresh: "fresh-1"}.by(piSupported())
-	cmd := exec.Command("sh", "-c", piScript(sandbox.RunRequest{}, session, paths, "/e.mjs", time.Second)) //nolint:gosec // the runner's own script
+	cmd := exec.Command("sh", scriptFile(t, piScript(sandbox.RunRequest{}, session, paths, "/e.mjs", time.Second))) //nolint:gosec // the runner's own script
 	cmd.Dir = t.TempDir()
 	cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "HOME="+paths.Home)
 	out, err := cmd.CombinedOutput()
