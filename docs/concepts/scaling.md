@@ -339,7 +339,8 @@ flowchart TD
     knowledge-base or chat write carrying its caller's key (a seat's always
     does), a chat erase or prune under its own operation. A knowledge-base or
     chat write with no key that went unanswered is reported unknown and never
-    sent twice. A write one data node answered *unvouched* (its ledger cannot
+    sent twice. A node with no process there to take the request, one that died a
+    moment ago, was handed nothing, so every write moves on from it. A write one data node answered *unvouched* (its ledger cannot
     say whether the operation landed) is asked of the next under the same id
     before the caller is told the outcome is unknown.
 - **The executor log is written by the engine alone.** Its writes are the

@@ -177,7 +177,7 @@ func (q *Queue) AskEach(ctx context.Context, subject string, request []byte, eac
 	}
 	q.broker.mu.Unlock()
 	if len(servers) == 0 {
-		return nil
+		return fmt.Errorf("memory: ask %s: %w", subject, queue.ErrNobodyServes)
 	}
 
 	// THE REQUEST REACHES EVERY SERVER NOW, and its arrival is stamped

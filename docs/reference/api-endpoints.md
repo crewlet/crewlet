@@ -9662,7 +9662,7 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 | `409` | `node_kept_running` | A stop of a node whose engine something else always starts again (`crewlet engine`): stop it there |
 | `409` | `node_restarted` | The node restarted while it was asked: nothing was done |
 | `503` | `node_undecided` | Who else is away, what the broker needs, or whether the node would start again could not be told: nothing was done |
-| `503` | `node_not_asked` | The order did not reach the node, or the node did not take it: nothing was done |
+| `503` | `node_not_asked` | The order did not reach the node, no process there takes orders though it still counts as running, or the node did not take it: nothing was done |
 | `504` | `node_unanswered` | The node gave no answer within 22 seconds and may be doing it: read `GET /fleet` first |
 | `500` | `node_order_failed` | Anything else |
 
@@ -9734,7 +9734,7 @@ A removal is **refused while the voter's node holds a live presence lease as a m
 | `409` | `membership_changing` | Another membership change is still committing; ask again once it has |
 | `409` | `external_broker` | The fleet's broker is an external cluster, whose membership is its operator's |
 | `503` | `no_leader` | Nobody answered as leader for the whole wait. The request is retried every second, so an election alone does not end here: the group has lost quorum and can change nothing about itself. A removal whose answer was lost may still have committed, so read the group first |
-| `503` | `no_member` | No live member could carry the removal: including when the only live member is the one being removed (it never carries its own), and when every member asked holds no key the request is signed under (bring `secrets.keys` into agreement across the fleet) |
+| `503` | `no_member` | No live member could carry the removal: including when the only live member is the one being removed (it never carries its own), when no process of a member asked is there to take the request, and when every member asked holds no key the request is signed under (bring `secrets.keys` into agreement across the fleet) |
 | `504` | `outcome_unknown` | The carrying member did not answer, answered with nothing this node can believe (not signed by the fleet, or not the answer to this request), or proposed the removal and then couldn't read its own view of the group to confirm it (its JetStream went off); it may have committed first, so read the group before asking again, and no other member proposes it meanwhile |
 | `500` | `broker_remove_failed` | Anything else; read the group before asking again |
 

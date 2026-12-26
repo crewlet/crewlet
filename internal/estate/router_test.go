@@ -759,9 +759,9 @@ func (f *fleet) start(t *testing.T) *memory.Queue {
 // Production's [ReadAttempt] rather than [minReadAttempt]: a shorter attempt
 // would let a busy suite machine make an answering node look silent, or a
 // slow-but-healthy holder look `behind`; no write attempt is shorter than
-// [minWriteAttempt]. A node nobody serves costs no attempt; one that is silent or
-// HANGS costs a whole one, up to a minute, so a case with one runs [inBubble] or
-// uses [fleet.routerTimed].
+// [minWriteAttempt]. A gone node costs no attempt ([queue.ErrNobodyServes]); one
+// that is silent or HANGS costs a whole one, up to a minute, so a case with one
+// runs [inBubble] or uses [fleet.routerTimed].
 func (f *fleet) router(t *testing.T, self string, local *fakeNode) *Router {
 	t.Helper()
 	return f.routerTimed(t, self, local, Production())
@@ -1459,6 +1459,89 @@ func TestANodeThatRanNothingIsPassedOverForEveryClass(t *testing.T) {
 	}
 	if first.askedFor("comment") {
 		t.Error("the node that was not serving ran the write")
+	}
+}
+
+// A NODE THAT WAS HANDED NOTHING RAN NOTHING: one that died a moment ago is still placed, and
+// nobody serves it. Even a write that is never repeated moves on from it, and one that finds no
+// other is unserved, never unknown: its caller is told that nothing was done.
+//
+// Mutation: read it as silence, end the walk on it, or leave the node unsuspected.
+func TestANodeNobodyServesRanNothing(t *testing.T) {
+	t.Parallel()
+	dead := []string{"dead-0", "dead-1", "dead-2", "dead-3", "dead-4", "dead-5", "dead-6", "dead-7"}
+	f := newFleet(t, "live")
+	f.placement.nodes = append(slices.Clone(dead), "live")
+	comment := func(f *fleet) error {
+		_, _, err := f.client.Pages().Comment(t.Context(), doclet.Actor{}, "p1", doclet.NewComment{Body: "hi"})
+		return err
+	}
+	create := func(f *fleet) error {
+		_, err := f.client.WriterAs(swe).CreateTask(t.Context(), "op-7", worklet.Task{Project: "ENG"}, nil)
+		return err
+	}
+	if err := comment(f); err != nil {
+		t.Errorf("a page write with a live node = %v", err)
+	}
+	if err := create(f); err != nil {
+		t.Errorf("a tracker write with a live node = %v", err)
+	}
+	if len(f.client.suspect) == 0 {
+		t.Error("no node nobody serves is asked last from now on")
+	}
+
+	none := newFleet(t)
+	none.placement.nodes = dead
+	push := func(f *fleet) error {
+		_, err := f.client.Code().Propose(t.Context(), proposalTo("repo", "push-1"))
+		return err
+	}
+	for name, write := range map[string]func(*fleet) error{"a page write": comment, "a tracker write": create,
+		"a push": push} {
+		var unserved *ErrUnserved
+		if err := write(none); !errors.As(err, &unserved) || unserved.Silent() || errors.Is(err, ErrOutcomeUnknown) {
+			t.Errorf("%s nobody was handed = %v, want it unserved and no node silent", name, err)
+		}
+	}
+}
+
+// ONE NODE THAT WAS HANDED THE WRITE AND SAID NOTHING LEAVES IT UNKNOWN, whichever other nodes were
+// handed nothing: that one may have run it.
+//
+// Mutation: have a node nobody serves clear what the walk knows of the silent one.
+func TestASilentNodeBesideOnesNobodyServesLeavesAWriteUnknown(t *testing.T) {
+	t.Parallel()
+	for name, write := range map[string]func(context.Context, *Router) error{
+		"a page write": func(ctx context.Context, r *Router) error {
+			_, _, err := r.Pages().Comment(ctx, doclet.Actor{}, "p1", doclet.NewComment{Body: "hi"})
+			return err
+		},
+		"a tracker write": func(ctx context.Context, r *Router) error {
+			_, err := r.WriterAs(swe).CreateTask(ctx, "op-7", worklet.Task{Project: "ENG"}, nil)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a")
+				first, _ := f.first(t, f.client)
+				f.nodes[first].set(func(n *fakeNode) { n.silent = true })
+				// Named so that the silent node is asked FIRST, and the rest after it.
+				for i := 0; len(f.placement.nodes) < 3; i++ {
+					f.placement.nodes = append(f.placement.nodes, fmt.Sprintf("dead-%d", i))
+					if asked, _ := f.first(t, f.client); asked != first {
+						f.placement.nodes = f.placement.nodes[:len(f.placement.nodes)-1]
+					}
+				}
+				err := write(t.Context(), f.client)
+				var unserved *ErrUnserved
+				if !errors.Is(err, ErrOutcomeUnknown) || errors.As(err, &unserved) || !strings.Contains(err.Error(), first) {
+					t.Errorf("a write %s never answered and nobody else was handed = %v, want it unknown, naming %s",
+						first, err, first)
+				}
+			})
+		})
 	}
 }
 
