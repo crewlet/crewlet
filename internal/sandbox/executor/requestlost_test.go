@@ -3,6 +3,7 @@
 package executor_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -96,7 +98,13 @@ var lostRows = map[string]lostRow{
 		"2026-12-16T21:26:37.690Z [ERROR] API error (attempt 10/11): undefined Connection error.",
 		"2026-12-16T18:36:22.514Z [WARN] Stream connection error (ECONNRESET) — retrying streaming (1/10)",
 		"2026-12-16T19:08:05.324Z [ERROR] Error streaming, falling back to non-streaming mode: Stream idle timeout - no chunks received",
+		"2026-12-16T18:36:22.514Z [WARN] Stream broken off by a cause of next year — retrying streaming (1/10)",
+		"2026-12-16T18:36:22.514Z [ERROR] API error (attempt 1/11): API returned an empty or malformed response (HTTP 200) — check for a proxy",
+		`2026-12-16T18:36:22.514Z [ERROR] "API error (attempt 1/11): undefined Connection error.\nand its cause"`,
 	}, refused: []string{
+		`2026-12-16T18:36:21.101Z [ERROR] "API error (attempt 1/11): 502 502 <html>\n2026-12-16T18:36:22.514Z [WARN] Stream connection error (ECONNRESET) — retrying streaming (1/10)\n</html>"`,
+		`2026-12-16T18:36:21.101Z [ERROR] "API error (attempt 11/11): undefined Connection error.\nand its cause"`,
+		"2026-12-16T18:36:21.101Z [WARN] Mid-stream 529 before content — retrying streaming (1/3)",
 		"2026-12-16T21:29:46.893Z [ERROR] API error (attempt 11/11): undefined Connection error.",
 		"2026-12-16T21:29:46.893Z [ERROR] API error (attempt 1/11): undefined Request was aborted.",
 		"2026-12-16T19:08:05.321Z [ERROR] Streaming idle timeout (byte-level): stream idle: no bytes for 300000ms, aborting stream",
@@ -611,14 +619,66 @@ func TestATeardownReadsAndRemovesClaudeCodesLog(t *testing.T) {
 	}
 }
 
-// CLAUDE CODE KEEPS ITS LOG ONLY ON A RELEASE IT WAS MEASURED ON: another's may
-// hold a request's own text, or word a lost one otherwise.
+// A BOX SEALED FOR ANOTHER NODE HOLDS NO LOG OF CLAUDE CODE'S: a run killed outright
+// leaves the one it had, and a server's own words may stand in it. The next launch in
+// the box it lies in clears it.
 //
-// Mutation: gate on a floor, or start every release with it, and a row goes red.
-func TestClaudeCodeKeepsItsLogOnAMeasuredReleaseAlone(t *testing.T) {
+// Mutation: keep the log in the work directory, or out of the clear, and this goes red.
+func TestASealedBoxHoldsNoLogOfClaudeCodes(t *testing.T) {
 	t.Parallel()
-	for version, want := range map[string]bool{"2.1.310 (Claude Code)": true, "2.1.330 (Claude Code)": true,
-		"2.1.311 (Claude Code)": false, "2.1.3300 (Claude Code)": false, "2.1.71 (Claude Code)": false, "2.2.0 (Claude Code)": false, "": false} {
+	local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, _, err := local.CreateProvisioned(t.Context(), sandbox.Spec{TurnID: "t1", Placement: sandbox.Direct}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, kept := executor.PathsFor(box).ClaudeDebugLog(), executor.PathsFor(box).ClaudeMarks()
+	for _, file := range []string{log, kept} {
+		if err = box.WriteFile(t.Context(), file, []byte("a server's words\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = local.KeepBox(t.Context(), box.ID(), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	var sealed bytes.Buffer
+	home, err := local.SealBox(t.Context(), box.ID(), &sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := local.RestoreBox(t.Context(), sandbox.Spec{TurnID: "t2", Placement: sandbox.Direct}, nil,
+		executorkeep.BoxArchiveRow{Handle: "swe", Turn: "t1", Base: home.Base, BaseKey: home.BaseKey}, bytes.NewReader(sealed.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { restored.Close(t.Context()) })
+	at := executor.PathsFor(restored)
+	if _, err = os.Stat(at.ClaudeMarks()); err != nil {
+		t.Fatalf("the box came back without its work directory, so the case says nothing: %v", err)
+	}
+	if _, err = os.Stat(at.ClaudeDebugLog()); !os.IsNotExist(err) {
+		t.Errorf("the sealed box holds the log (%v)", err)
+	}
+	if out, err := exec.Command("sh", "-c", executor.PathsFor(box).ClaudeClear()).CombinedOutput(); err != nil { //nolint:gosec // the clear under test
+		t.Fatalf("the clear: %v\n%s", err, out)
+	}
+	if _, err = os.Stat(log); !os.IsNotExist(err) {
+		t.Errorf("the next launch's clear leaves the log (%v)", err)
+	}
+}
+
+// CLAUDE CODE KEEPS ITS LOG ON EVERY RELEASE THAT TAKES THE OPTION, one no list could
+// name yet among them: an older one would end at an option it doesn't know. A RUN WITH
+// NOTHING TO LOG IS NO LOG LOST: the harness writes no file then.
+//
+// Mutation: start every release with it, or those of a list alone, or leave the file to
+// the harness to make, and a row goes red.
+func TestClaudeCodeKeepsItsLogOnEveryReleaseThatTakesIt(t *testing.T) {
+	t.Parallel()
+	for version, want := range map[string]bool{"2.1.143 (Claude Code)": true, "2.1.358 (Claude Code)": true,
+		"2.1.3300 (Claude Code)": true, "2.2.0 (Claude Code)": true, "": true, "2.1.142 (Claude Code)": false, "2.1.71 (Claude Code)": false} {
 		p := executor.Paths{Home: t.TempDir()}
 		if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil {
 			t.Fatal(err)
@@ -626,6 +686,9 @@ func TestClaudeCodeKeepsItsLogOnAMeasuredReleaseAlone(t *testing.T) {
 		args, _ := scriptArgv(t, boxShell{}, scriptFor(claude(), sandbox.RunRequest{Brief: "x"}, p, ""), version)
 		if got := strings.Contains(strings.Join(args, " "), "--debug-file "+p.ClaudeDebugLog()); got != want {
 			t.Errorf("%q: the log is kept %t, want %t (argv %q)", version, got, want, args)
+		}
+		if marks, err := os.ReadFile(p.ClaudeMarks()); err != nil || strings.Contains(string(marks), executor.LostUnreadMark) { //nolint:gosec // the case's own file
+			t.Errorf("%q: a run with nothing to log left the marks %q (%v), want none of a log not read", version, marks, err)
 		}
 	}
 }
@@ -709,11 +772,9 @@ func TestACodexRunsFailureHoldsNoRetrysWords(t *testing.T) {
 func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 	t.Parallel()
 	const lost, unread = types.SpendWhyRequestLost, types.SpendWhyLostUnread
-	// What a run says there with no mark, and with its script's: Claude Code's
-	// stream states its main thread's alone, so a mark its script cannot have
-	// written there says nothing of it.
+	// What a run says there with no mark, and with its script's.
 	elsewhere := map[string][2]types.SpendGapWhy{
-		executor.AntigravityCLIName: {unread, unread}, executor.ClaudeCodeName: {"", ""},
+		executor.AntigravityCLIName: {unread, unread}, executor.ClaudeCodeName: {"", lost},
 		executor.CodexName: {"", lost}, executor.CopilotName: {"", lost},
 		executor.HermesName: {unread, lost}, executor.MuseName: {"", lost}, executor.PiName: {unread, lost},
 	}
@@ -726,8 +787,7 @@ func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 			res, _ := collectedFrom(t, runner, b, nil)
 			return res.SpendGap, res.SpendGapWhy
 		}
-		releases := executor.LostReleases[name]
-		measured := releases[len(releases)-1]
+		measured := executor.LostMeasured(name)
 		ownGap, own := marked(measured, "")
 		says, whole := elsewhere[name]
 		if whole != (ownGap == "") {
@@ -760,7 +820,7 @@ func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 	}
 }
 
-// CLAUDE CODE ON A RELEASE NOT MEASURED is short only where its stream cannot
+// CLAUDE CODE ON A RELEASE THAT KEEPS NO LOG is short only where its stream cannot
 // state every lost request: its sub-agents', which only its log words, one whose
 // reply went quiet, the answer to which came without streaming, a compaction's
 // summary, a web tool's own and one of a model no line named. The main thread's
@@ -768,7 +828,7 @@ func TestARunOnAReleaseNotMeasuredSaysItsLostRequestsWereNotRead(t *testing.T) {
 //
 // Mutation: gate Claude Code's field by its release, or hold its stream to state
 // every lost request, and a row goes red.
-func TestClaudeCodeOnAReleaseNotMeasuredSaysWhatItsStreamCannot(t *testing.T) {
+func TestClaudeCodeWithNoLogSaysWhatItsStreamCannot(t *testing.T) {
 	t.Parallel()
 	charged := func(models ...string) string {
 		spend := `{"inputTokens":2,"outputTokens":2}`
@@ -785,7 +845,7 @@ func TestClaudeCodeOnAReleaseNotMeasuredSaysWhatItsStreamCannot(t *testing.T) {
 		return `{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m1","model":"claude-sonnet-4-5","stop_reason":null,` +
 			`"content":[{"type":"tool_use","id":"toolu_2","name":"` + tool + `","input":{}}],"usage":{"input_tokens":2,"output_tokens":2}}}`
 	}
-	const streamed = "null"
+	const streamed, unlogged = "null", "2.1.142"
 	for name, c := range map[string]struct {
 		lines []string // its result's line last, where it names other models than its answer's
 		want  types.SpendGapWhy
@@ -813,7 +873,7 @@ func TestClaudeCodeOnAReleaseNotMeasuredSaysWhatItsStreamCannot(t *testing.T) {
 			c.lines = append(c.lines, charged(sonnet))
 		}
 		runner, b := reportedRun(t, harnessOf(t, executor.ClaudeCodeName), strings.Join(c.lines, "\n")+"\n")
-		b.Put(executor.PathsFor(b).SessionRecord(), "id 9a8b7c6d-0000-4000-8000-000000000001\ncontinued no\nwhy \nrelease 99.0.0\n")
+		b.Put(executor.PathsFor(b).SessionRecord(), "id 9a8b7c6d-0000-4000-8000-000000000001\ncontinued no\nwhy \nrelease "+unlogged+"\n")
 		wantGap := types.SpendCut
 		if c.want == "" {
 			wantGap = ""

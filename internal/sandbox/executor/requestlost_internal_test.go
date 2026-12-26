@@ -49,10 +49,15 @@ func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 			t.Errorf("%s's decoder says a lost request: %v, want %v", h.Name(), loser, stream)
 		}
 		measured := lostReleases[h.Name()]
+		if formed := lostWords[h.Name()].floor != ""; formed == (len(measured) != 0) {
+			t.Errorf("%s's lost requests are read by their form %v, and on the releases %v: one of the two", h.Name(), formed, measured)
+		} else if formed {
+			continue
+		}
 		if len(measured) == 0 {
 			t.Errorf("%s's lost requests are read on no release: measure them, then add it to lostReleases", h.Name())
 		}
-		worded := slices.Contains([]string{AntigravityCLIName, ClaudeCodeName, GrokName, HermesName, PiName}, h.Name())
+		worded := slices.Contains([]string{AntigravityCLIName, GrokName, HermesName, PiName}, h.Name())
 		if got := lostOn(h.Name(), chargedOn("99.0.0"), true, lostSigns{}); (got == types.SpendWhyLostUnread) != worded || !worded && got != "" {
 			t.Errorf("%s on a release not measured says %q of its lost requests, read by its words %v", h.Name(), got, worded)
 		}
@@ -86,7 +91,15 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{AntigravityCLIName, recorded, lost, notRead},
 		{ClaudeCodeName, lostSigns{streamed: true, stated: true}, lost, lost},
 		{ClaudeCodeName, lostSigns{stated: true}, "", ""},
-		{ClaudeCodeName, recorded, lost, notRead},
+		{ClaudeCodeName, recorded, lost, lost},
+		// Claude Code's log is read by its form too, and its stream is the log's witness.
+		{ClaudeCodeName, lostSigns{}, "", ""},
+		{ClaudeCodeName, lostSigns{unworded: true}, notRead, notRead},
+		{ClaudeCodeName, lostSigns{unworded: true, stated: true}, "", ""},
+		{ClaudeCodeName, lostSigns{resent: true}, notRead, notRead},
+		{ClaudeCodeName, lostSigns{resent: true, stated: true}, "", ""},
+		{ClaudeCodeName, lostSigns{resent: true, heard: true}, "", ""},
+		{ClaudeCodeName, lostSigns{resent: true, unread: true}, refused, refused},
 		{CodexName, streamed, lost, lost},
 		{CodexName, recorded, lost, lost},
 		{CodexName, unread, refused, refused},
@@ -132,13 +145,18 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 		{QwenCodeName, lostSigns{recallLogMissing: true, unanswered: true}, noLog, noLog},
 		{KimiName, lostSigns{unanswered: true, dropped: true}, cut, cut},
 	} {
-		if got := lostOn(c.harness, chargedOn(lostReleases[c.harness][0]), true, c.signs); got != c.measured {
+		if got := lostOn(c.harness, chargedOn(lostMeasured(c.harness)), true, c.signs); got != c.measured {
 			t.Errorf("%s, %+v, on a release measured: %q, want %q", c.harness, c.signs, got, c.measured)
 		}
 		if got := lostOn(c.harness, chargedOn("99.0.0"), true, c.signs); got != c.elsewhere {
 			t.Errorf("%s, %+v, on another release: %q, want %q", c.harness, c.signs, got, c.elsewhere)
 		}
 	}
+}
+
+// lostMeasured is a release harness's lost requests are read on.
+func lostMeasured(harness string) string {
+	return cmp.Or(lostWords[harness].floor, append(slices.Clone(lostReleases[harness]), "")[0])
 }
 
 // chargedOn is a run on release charged a token.
@@ -181,10 +199,12 @@ func TestNoExpectedGapHidesOneThatRaises(t *testing.T) {
 			"one out alone":                  {"", "", lostSigns{unanswered: true}, types.SpendWhyInterrupted, false, false},
 			"cut, on a release not measured": {"", "99.0.0", lostSigns{unanswered: true, subagentCut: true}, types.SpendWhyLostUnread, true, true},
 		} {
-			if _, worded := lostWords[harness]; c.release != "" && !worded {
+			if words, worded := lostWords[harness]; c.release != "" && !worded {
 				continue
+			} else if c.release != "" && words.floor != "" {
+				c.release = "2.1.142"
 			}
-			res := chargedOn(cmp.Or(c.release, lostReleases[harness][0]))
+			res := chargedOn(cmp.Or(c.release, lostMeasured(harness)))
 			c.signs.heard = c.release == ""
 			if c.own != "" {
 				res.SpendGap, res.SpendGapWhy = types.SpendCut, c.own
@@ -197,24 +217,6 @@ func TestNoExpectedGapHidesOneThatRaises(t *testing.T) {
 				t.Errorf("%s, %s: raises %v stopped and %v finished, want %v and %v", harness, name, stopped, finished, c.stopped, c.finished)
 			}
 		}
-	}
-}
-
-// CLAUDE CODE'S LOG IS READ ONLY ON RELEASES WHOSE RESUME IS, and on the one its
-// runner pins: it is a set, since another release's log may hold a request's own
-// text, where the resume's model answers by a session's form.
-//
-// Mutation: name a release older than the resume's in the set, or drop the
-// pinned one, and it goes red.
-func TestClaudeCodesLostRequestsAreReadWhereItsResumeIs(t *testing.T) {
-	t.Parallel()
-	for _, release := range lostReleases[ClaudeCodeName] {
-		if !claudeResumeRead(release) {
-			t.Errorf("%s: its lost requests are read, its resume is not", release)
-		}
-	}
-	if pinned := "2.1.330"; !slices.Contains(lostReleases[ClaudeCodeName], pinned) {
-		t.Errorf("%s: its lost requests are not read", pinned)
 	}
 }
 
@@ -347,7 +349,7 @@ func TestALostRequestsLogThatCannotBeReadIsSaid(t *testing.T) {
 	p := Paths{Home: t.TempDir()}
 	agyBefore, agyAfter := agyLost(p)
 	for name, c := range map[string]struct{ link, script string }{
-		"claude":     {p.ClaudeDebugLog(), lostRequestRead(p.ClaudeDebugLog(), claudeLostLine, claudeLastAttempt)},
+		"claude":     {p.ClaudeDebugLog(), "dl=1\n" + claudeLostRead(p)},
 		"codex":      {p.CodexServerLog(), lostRequestRead(p.CodexServerLog(), codexLostLine, codexRefusedLine)},
 		"agy, a log": {p.AgyLogs() + "/cli-1.log", agyBefore + "ln -s /dev/null " + shellword.Quote(p.AgyLogs()+"/cli-1.log") + "\n" + agyAfter},
 		"qwen":       {p.WorkDir() + "/chat.jsonl", "cf=" + shellword.Quote(p.WorkDir()+"/chat.jsonl") + " n=0\n" + qwenLost()},

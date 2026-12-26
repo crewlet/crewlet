@@ -329,7 +329,8 @@ type claudeEvents struct {
 
 	// retried is whether the main thread lost a request and sent it again
 	// ([requestLoser]); a sub-agent's is the debug log's alone ([claudeLostLine]).
-	retried bool
+	// again is whether it sent any again, a refused one too ([resender]).
+	retried, again bool
 	// unsaid is whether the main thread made a request whose loss no `api_retry`
 	// is known to say ([claudeEvents.statesLost]).
 	unsaid bool
@@ -337,7 +338,7 @@ type claudeEvents struct {
 	// ([claudeVersionOf]), at most [claudeResultModelsMax]: one the result names
 	// and none did made a request the stream never showed ([claudeEvents.state]).
 	// BY VERSION, since a line names the dated id the answer did and the result
-	// the one asked for (measured on [lostReleases]).
+	// the one asked for (measured on 2.1.310, 2.1.322 and 2.1.330).
 	models map[string]bool
 }
 
@@ -457,6 +458,9 @@ func (d *claudeEvents) unresulted() bool { return !d.ended || d.since }
 // lostRequest implements [requestLoser].
 func (d *claudeEvents) lostRequest() bool { return d.retried }
 
+// resent implements [resender].
+func (d *claudeEvents) resent() bool { return d.again }
+
 // claudeAskingTools is the tools that make a model request of their own, which
 // the stream shows as the call alone.
 var claudeAskingTools = []string{"WebFetch", "WebSearch"}
@@ -533,8 +537,9 @@ func (d *claudeEvents) Line(line []byte) {
 			d.unsaid = true
 		}
 		d.task(ev)
-		if looseString(ev.Subtype) == "api_retry" && string(ev.ErrorStatus) == "null" {
-			d.retried = true
+		if looseString(ev.Subtype) == "api_retry" {
+			d.again = true
+			d.retried = d.retried || string(ev.ErrorStatus) == "null"
 		}
 		if said, ok := claudeSteerSaid(looseString(ev.Subtype), ev.Content); ok {
 			d.transcript.handed(said)
