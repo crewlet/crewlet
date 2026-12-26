@@ -15,7 +15,7 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'seeds 8000000-8000500'
+          - 'suite ./internal/statelog/ ./cmd/crewlet/ ./internal/queue/jetstream/ ./internal/worklet/'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: c3cdc4107a735c9f1cedbad179585b5ab2dffc07
+          ref: adf2bcefba50e509941f9024d5dce8fd1716021c
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
