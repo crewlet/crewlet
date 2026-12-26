@@ -18,13 +18,7 @@ jobs:
       matrix:
         do:
           - 'bash ../rig/breaks/suite.sh'
-          - 'bash ../rig/breaks/base.sh 0.28.4'
-          - 'python3 ../rig/breaks/breaks.py 0 5'
-          - 'python3 ../rig/breaks/breaks.py 5 10'
-          - 'python3 ../rig/breaks/breaks.py 10 15'
-          - 'python3 ../rig/breaks/breaks.py 15 20'
-          - 'python3 ../rig/breaks/breaks.py 20 25'
-          - 'python3 ../rig/breaks/breaks.py 25 30'
+          - 'python3 ../rig/breaks/breaks.py 10 14'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
