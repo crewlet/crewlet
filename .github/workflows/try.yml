@@ -14,7 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestTheJudgeGoesBackWithTheLog TestWhatABackupBroughtBackIsAskedAboutOverAnyRows'
+          - 'cases'
+          - 'histp 10060255'
+          - 'histp 10060366'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 117602be3235af24372f04f9dc445fad6f764bf0
+          ref: 2272363f2154f7fdbd56cf36fd24f9dcc19c58b7
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
