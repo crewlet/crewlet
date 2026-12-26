@@ -561,3 +561,91 @@ func endsWithoutForce(t *testing.T, stopped string, b, c trioState, asked []stri
 			n.short, on, says.State, says.Reason, says.Waits, refused[id])
 	}
 }
+
+// ONE THAT WAITED SAYS THAT IT GOES BEFORE ANYTHING OF IT ENDS, whatever ends the wait: another node may go
+// past one that only waits, and would be down with it for as long as its engine takes to end.
+//
+// Mutation: say it for one that claims its turn alone, or leave it to the next beat.
+func TestANodeThatWaitsNoMoreSaysSoBeforeItGoes(t *testing.T) {
+	t.Parallel()
+	hurried, forced := restart, restart
+	hurried.Now, forced.Force = true, true
+	for name, ends := range map[string]func(t *testing.T, e *Engine){
+		"told not to wait":        func(t *testing.T, e *Engine) { mustTake(t, e, hurried) },
+		"forced":                  func(t *testing.T, e *Engine) { mustTake(t, e, forced) },
+		"stopped by what runs it": func(_ *testing.T, e *Engine) { e.StopInstead() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newTrio(t)
+				a, b := f.nodes["node-a"], f.nodes["node-b"]
+				if err := f.told(a, restart); err != nil {
+					t.Fatal(err)
+				}
+				f.is(func() { b.list = true })
+				f.runsFor(time.Minute)
+				if says, on := f.says(t, a.id); !on || says.State != coord.AwayWaiting {
+					t.Fatalf("it says %+v of itself (%t), want that it waits", says, on)
+				}
+				// WHAT THE RECORD SAYS THE MOMENT THE WAIT IS OVER is all that holds another then.
+				said := make(chan coord.AwayState, 1)
+				go func() {
+					<-a.goes
+					away, err := f.record.NodesAway(t.Context())
+					if err != nil {
+						t.Error(err)
+					}
+					entry, _ := away.Of(a.id)
+					said <- entry.State
+				}()
+				ends(t, a.engine)
+				if state := <-said; state != coord.AwayDrained {
+					t.Errorf("it goes, and is %s on the record", state)
+				}
+				if err := f.told(b, restart); !heldFor(err, a.id) {
+					t.Errorf("another is told to go meanwhile and answers %v, want it held for the one that goes", err)
+				}
+			})
+		})
+	}
+}
+
+// TWO THAT BOTH WAIT, EACH WITH A STOPPED LIST AND WITHOUT HEARING THE OTHER'S BROKER, are the one pair that
+// hold each other for as long as both run: neither can tell whether the other goes on running. One that is
+// told not to wait goes, and the other follows it once its broker is heard again.
+//
+// Mutation: go past one that waits unheard, or wait on for one that has gone.
+func TestTwoThatWaitUnheardAreEndedByOneThatDoesNot(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newTrio(t)
+		a, b := f.nodes["node-a"], f.nodes["node-b"]
+		for _, n := range []*trioNode{a, b} {
+			if err := f.told(n, restart); err != nil {
+				t.Fatal(err)
+			}
+			// The one whose list stopped goes past the other, which only waits for it.
+			f.is(func() { b.list = true })
+			if n == a {
+				f.runsFor(time.Minute)
+			}
+		}
+		f.is(func() { a.list, a.unheard, b.unheard = true, true, true })
+		f.runsFor(5 * time.Hour)
+		for _, n := range []*trioNode{a, b} {
+			if says, _ := f.says(t, n.id); n.boots != 1 || says.State != coord.AwayWaiting {
+				t.Fatalf("%s was started %d times and says %+v, want both to wait", n.id, n.boots, says)
+			}
+		}
+		hurried := restart
+		hurried.Now = true
+		if err := f.told(a, hurried); err != nil {
+			t.Fatal(err)
+		}
+		f.runsFor(5 * time.Minute)
+		if a.boots != 2 || b.boots != 2 || !f.over() {
+			t.Errorf("node-a was started %d times and node-b %d times, and it is over: %t; want both back", a.boots, b.boots, f.over())
+		}
+	})
+}

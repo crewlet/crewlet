@@ -720,14 +720,40 @@ func TestAClaimWhoseAnswerIsLostIsReadBack(t *testing.T) {
 	}
 }
 
+// ONE THAT WAITED CLAIMS ITS TURN AS ONE THAT GOES, in the one write: another may go past whom the record
+// calls waiting ([Engine.holdsGoing]), and both would be down.
+//
+// Mutation: claim the turn as one that waits, and say after it that the node goes.
+func TestAClaimedTurnIsNotOneThatWaits(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fleet := coordmem.NewFleet()
+		e := &Engine{id: "node-a", orders: newNodeOrders(), away: awayOn(t, fleet, "node-a", "1")}
+		waits := ordered("node-a", "1", coord.AwayRestart)
+		waits.State, waits.Waits = coord.AwayWaiting, "node-b is restarting"
+		e.away.put(waits)
+		goes := &goesFor{reason: coord.AwayRestart, replaced: make(chan struct{})}
+		e.orders.goes.Store(goes)
+		if err := e.goesNow(t.Context(), goes, standsAway); err != nil {
+			t.Fatal(err)
+		}
+		if entry, on := standsAs(t, fleet, "node-a"); !on || entry.State != coord.AwayDrained || entry.Waits != "" {
+			t.Errorf("the record says %+v (standing: %t), want it drained and waiting for nothing", entry, on)
+		}
+	})
+}
+
 // unreachableFor is a store whose record of the nodes away can't be read, nor so written,
-// for as long as down says.
+// for as long as down says. Like any store it answers nobody whose context has ended.
 type unreachableFor struct {
 	wholeFleet
 	down func() bool
 }
 
 func (u unreachableFor) NodesAway(ctx context.Context) (coord.NodesAway, error) {
+	if err := ctx.Err(); err != nil {
+		return coord.NodesAway{}, err
+	}
 	if u.down() {
 		return coord.NodesAway{}, errStoreDown
 	}

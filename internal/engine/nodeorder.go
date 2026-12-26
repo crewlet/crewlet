@@ -585,6 +585,7 @@ func (e *Engine) AwaitSpared(ctx context.Context) {
 	}
 	ctx, done := until(ctx, errNotToWait, o.stopped.done, e.Fatal())
 	defer done()
+	defer e.away.waitsNoMore(ctx)
 	boxes := e.boxWait() //nolint:contextcheck // what a nudge starts runs on the waiter's own lifetime
 	for ctx.Err() == nil {
 		goes := o.goes.Load()

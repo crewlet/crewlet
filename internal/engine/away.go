@@ -180,6 +180,17 @@ func (a *awayKept) at(state coord.AwayState, waits string) {
 	})
 }
 
+// waitsNoMore has the record say of a node that waited to go that it goes, before anything of it ends:
+// another may go past one that waits ([Engine.holdsGoing]), and both would be down. One whose turn was
+// claimed says so already. One that was told not to wait claims none, so this is the first that the
+// others hear of it.
+func (a *awayKept) waitsNoMore(ctx context.Context) {
+	if says, on := a.current(); on && says.State == coord.AwayWaiting {
+		a.at(coord.AwayDrained, "")
+		a.tell(context.WithoutCancel(ctx))
+	}
+}
+
 // drains has a node that drains be on the record, for reason where nobody told it
 // anything: what runs it stopped it, or it can't go on and is to be started again.
 func (a *awayKept) drains(reason coord.AwayReason, since time.Time) {
