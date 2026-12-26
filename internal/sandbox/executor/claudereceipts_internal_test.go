@@ -480,6 +480,100 @@ func TestNoReplyButOneTheMessagesOwnRequestBroughtProvesItRead(t *testing.T) {
 	}
 }
 
+// A MESSAGE A COMPACTION KEPT WHOLE IS READ BY A REPLY AFTER IT, AND NO OTHER
+// (#3526): one whose words the boundary names, a batch's with the tool result it
+// rides, since every request after that boundary carries them (measured on
+// 2.1.330 and 2.1.358, compacted by count, for a refused prompt and by hand).
+// Where the boundary names it in part or in a form not known, or a later restart
+// or clearing may have dropped it, it stays undecided and is told again.
+//
+// Mutation: drop any one condition of [hookReading.keep], or follow the boundary
+// for a pair it does not name, and a case goes red.
+func TestAMessageACompactionKeptWholeIsReadByAReplyAfterIt(t *testing.T) {
+	t.Parallel()
+	for _, event := range []struct {
+		name, hook, firing, take string
+		ask                      sandbox.AskedTake
+	}{{"a batch's", rhBatch, rhBatchFire, rhBatchTake, rhAskBatch}, {"a Stop's", rhStop, rhStopFire, rhStopTake, rhAskStop}} {
+		stop := event.hook == rhStop
+		job := rhOn(rcPlain, rhCall("j1"), rhPair(event.hook, event.firing, event.take))
+		// The call is record 3, its result 4, the pair's context 7, the next n.
+		const call, result, context, n = 3, 4, 7, 8
+		if len(job) != context {
+			t.Fatalf("the job is %d records; want its pair's context last, record %d", len(job), context)
+		}
+		whole := []int{call, result, context}
+		done := func(parent, n int) string { return rcReply(parent, n, fmt.Sprintf("msg_%d", n), n*100, rcSaid("done")) }
+		// compacted is a compaction of metadata at record at, its summary after it.
+		compacted := func(at int, metadata string) []string {
+			return []string{rcBoundary(at, at*100, metadata), rcSummary(at, at+1, (at+1)*100)}
+		}
+		restart := func(parent, n int) string { return rcSystem(parent, n, n*100, "microcompact_boundary", "") }
+		cleared := rhCleared(`{"applied_edits":[{"type":"clear_tool_uses_20250919","cleared_tool_uses":3}]}`)
+		const none = `{"trigger":"auto"}`
+		for name, tc := range map[string]struct {
+			after [][]string
+			read  bool
+		}{
+			"kept, then a reply":    {[][]string{compacted(n, rcKeeping(n+1, whole...)), {done(n+1, n+2)}}, true},
+			"kept, and no reply":    {[][]string{compacted(n, rcKeeping(n+1, whole...))}, false},
+			"kept, named by a list": {[][]string{compacted(n, rcListing(n+1, whole...)), {done(n+1, n+2)}}, true},
+			"kept, the thread going on under the records kept, as after a person's": {[][]string{
+				compacted(n, rcKeeping(n+1, whole...)), {rcPrompt(context, n+2, (n+2)*100), done(n+2, n+3)}}, true},
+			"kept by two compactions, then a reply": {[][]string{compacted(n, rcKeeping(n+1, whole...)),
+				compacted(n+2, rcKeeping(n+3, whole...)), {done(n+3, n+4)}}, true},
+			"kept, a reply on no branch of the compaction's": {[][]string{compacted(n, rcKeeping(n+1, whole...)),
+				{done(call, n+2)}}, false},
+			"nothing kept": {[][]string{compacted(n, none), {done(n+1, n+2)}}, false},
+			"a list of none": {[][]string{compacted(n, `{"preservedMessages":{"anchorUuid":"`+rcUUID(n+1)+`","uuids":[]}}`),
+				{done(n+1, n+2)}}, false},
+			// As a `/compact` of its own leaves it (measured on 2.1.330 and 2.1.358).
+			"a later record kept alone, the thread going on under it and so under the message": {[][]string{
+				{rcAttach(context, n, n*100, rcNote)}, compacted(n+1, rcKeeping(n+2, n)), {done(n, n+3)}}, false},
+			"its tool result kept, its words not": {[][]string{compacted(n, rcKeeping(n+1, call, result)),
+				{done(n+1, n+2)}}, false},
+			"its words kept, its tool result not": {[][]string{compacted(n, rcKeeping(n+1, call, context)),
+				{done(n+1, n+2)}}, stop},
+			"kept, an entry of the list no record's": {[][]string{compacted(n, ctReplace(t, rcListing(n+1, whole...),
+				rcQuoted(call), `"x"`)), {done(n+1, n+2)}}, false},
+			"kept, the list unreadable past them": {[][]string{compacted(n, ctReplace(t, rcListing(n+1, whole...),
+				`]}}`, `,7]}}`)), {done(n+1, n+2)}}, false},
+			"kept, named by a segment alone": {[][]string{compacted(n, rcSegment(n+1, call, context)),
+				{done(n+1, n+2)}}, false},
+			"kept, then a compaction that names nothing": {[][]string{compacted(n, rcKeeping(n+1, whole...)),
+				compacted(n+2, none), {done(n+3, n+4)}}, false},
+			"kept, then a compaction that keeps another record": {[][]string{compacted(n, rcKeeping(n+1, whole...)),
+				compacted(n+2, rcKeeping(n+3, n+1)), {done(n+3, n+4)}}, false},
+			"nothing kept, then a compaction that names it": {[][]string{compacted(n, none),
+				compacted(n+2, rcKeeping(n+3, whole...)), {done(n+3, n+4)}}, false},
+			"kept, then a restart": {[][]string{compacted(n, rcKeeping(n+1, whole...)),
+				{restart(n+1, n+2), done(n+2, n+3)}}, false},
+			"a restart, then kept": {[][]string{{restart(context, n)}, compacted(n+1, rcKeeping(n+2, whole...)),
+				{done(n+2, n+3)}}, false},
+			// Built by hand, never seen: no scene brought Claude Code to clear results
+			// after a compaction, so this is no recording of what it writes there.
+			"kept, then tool results cleared": {[][]string{compacted(n, rcKeeping(n+1, whole...)),
+				{cleared(n+1, n+2, (n+2)*100), done(n+2, n+3)}}, stop},
+			"kept, then withdrawn": {[][]string{compacted(n, rcKeeping(n+1, whole...)),
+				{rcFallback(n+1, n+2, (n+2)*100, rcQuoted(context)), done(n+2, n+3)}}, false},
+		} {
+			var restarted []string
+			if tc.read {
+				restarted = []string{event.take}
+			}
+			lines := append(slices.Clone(job), slices.Concat(tc.after...)...)
+			rhWant(t, event.name+" pair, "+name, rhRead(t, "2.1.358", true, lines, event.ask), nil, restarted, nil)
+		}
+	}
+	// ONE BOUNDARY, TWO PAIRS: the one it names is read, the one it does not is not.
+	both := rhOn(rcPlain, rhCall("j1"), rhPair(rhBatch, rhBatchFire, rhBatchTake), rhPair(rhStop, rhStopFire, rhStopTake))
+	n := len(both) + 1
+	both = append(both, rcBoundary(n, n*100, rcKeeping(n+1, n-1)), rcSummary(n, n+1, (n+1)*100),
+		rcReply(n+1, n+2, "msg_after", (n+2)*100, rcSaid("done")))
+	rhWant(t, "two pairs, the later kept", rhRead(t, "2.1.358", true, both, rhAskBatch, rhAskStop), nil,
+		[]string{rhStopTake}, nil)
+}
+
 // A READING FOLLOWS A BOUNDED NUMBER OF RECORDS UNDER A MESSAGE, whatever the
 // thread hangs there, and drops no other message's.
 //

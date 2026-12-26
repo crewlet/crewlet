@@ -4403,15 +4403,19 @@ pin of what a resume loads](#a-claude-code-runs-session) in an `env` block. The 
     release. Not where a restart lies between them or, for a batch's note, where
     the reply says the server cleared tool results; and a reply Claude Code or one
     of its plugins wrote, with no answer of the model in it, one marked an API's
-    error or one withdrawn proves nothing.
+    error or one withdrawn proves nothing. One restart loses no note it names: a
+    compaction whose boundary lists the note's own record among those it kept
+    (`preservedMessages`), and a batch's note's tool result with it. Every request
+    after it carries the note (measured on 2.1.330 and 2.1.358), until another
+    restart that does not name it.
   - One read but not known to be held is recorded read **restarted**: the note is
     delivered and starts no turn of its own, and the next launch tells it again,
     once: the sessions of that launch and of every later one hold it, unless one
     restarts in its turn. So is one whose records a resume hands over with a
     restart, or for a batch's note a clearing of tool results, after them. A note
-    before a compaction's last boundary that no reply followed there decides
-    nothing: the compaction often keeps it whole, and it is told again all the
-    same.
+    before the last compaction that no reply proves read decides nothing: one the
+    boundary does not name, or in part, or in a form the engine does not know, is
+    told again.
   - One the thread proves never taken is lost, which needs a harness that ended
     its own run, a thread read whole and never restarted, and another note of the
     same hook event held in it.
