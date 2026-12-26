@@ -81,14 +81,20 @@ type traceBlock struct {
 
 func parseCrash(text string) (crash, bool) {
 	lines := strings.Split(text, "\n")
-	first := ""
-	for _, line := range lines {
+	first, next := "", ""
+	for i, line := range lines {
 		if strings.TrimSpace(line) != "" {
 			first = line
+			if i+1 < len(lines) {
+				next = lines[i+1]
+			}
 			break
 		}
 	}
 	if first == "" {
+		return crash{}, false
+	}
+	if signalFromOutside(first, next) {
 		return crash{}, false
 	}
 	var c crash
@@ -122,6 +128,21 @@ func parseCrash(text string) (crash, bool) {
 		c.frames = crashing.module
 	}
 	return c, true
+}
+
+// signalFromOutside reports output the runtime wrote for a signal another process
+// sent, which is no crash of this process. SIGQUIT is the request for a goroutine
+// dump, and the runtime raises it on no one's behalf. A SIGABRT is one only when
+// sigcode is 0 (SI_USER, sent by kill): a native library's abort() raises it in its
+// own thread, sigcode -6 (SI_TKILL) on Linux, and stays a crash.
+func signalFromOutside(header, sigline string) bool {
+	switch strings.TrimSpace(header) {
+	case "SIGQUIT: quit":
+		return true
+	case "SIGABRT: abort":
+		return slices.Contains(strings.Fields(sigline), "sigcode=0")
+	}
+	return false
 }
 
 // fatalKindOf reads a fatal error's kind from the runtime frames that raised it.

@@ -1,10 +1,12 @@
 package issuereport
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -56,6 +59,11 @@ func crashChild(mode, path string) {
 		os.Exit(recursesForever(0))
 	case "sync":
 		unlocksAnUnlockedMutex()
+	case "wait":
+		// Blocked in a read, not asleep to the runtime, so no deadlock is raised
+		// while the parent sends the signal it is waiting for.
+		fmt.Fprintln(os.Stdout, "armed")
+		_, _ = io.ReadAll(os.Stdin)
 	}
 	os.Exit(4)
 }
@@ -147,6 +155,84 @@ func TestTheCrashThisToolchainWritesIsRead(t *testing.T) {
 			}
 			if strings.Contains(string(body), "Acme") || strings.Contains(read.frames[0].File, "Acme") {
 				t.Errorf("a value reached the record: %s", body)
+			}
+		})
+	}
+}
+
+// signalled runs the child, waits until it is armed and blocked, sends it sig, and
+// reads what the runtime wrote. The child must end by that signal.
+func signalled(t *testing.T, sig syscall.Signal) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "crash")
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	cmd.Env = append(os.Environ(), crashChildEnv+"=wait", crashFileEnv+"="+path)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(stdout).ReadString('\n'); err != nil || line != "armed\n" {
+		t.Fatalf("the child did not arm: %q, %v", line, err)
+	}
+	if err := cmd.Process.Signal(sig); err != nil {
+		t.Fatal(err)
+	}
+	var exit *exec.ExitError
+	if err := cmd.Wait(); !errors.As(err, &exit) {
+		t.Fatalf("the child was not ended by the signal: %v", err)
+	}
+	_ = stdin.Close()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// A SIGNAL ANOTHER PROCESS SENDS IS NO CRASH: a SIGQUIT asks for the goroutines and
+// a kill's SIGABRT is SI_USER, so their output goes to stderr and is never reported.
+// A native library's abort() is a SIGABRT of its own thread (sigcode -6), a crash.
+func TestASignalSentFromOutsideIsNoCrash(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		sig  syscall.Signal
+		head string
+	}{
+		{"a SIGQUIT asking for the goroutines", syscall.SIGQUIT, "SIGQUIT: quit"},
+		{"a SIGABRT sent by kill", syscall.SIGABRT, "SIGABRT: abort"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			raw := signalled(t, c.sig)
+			if !strings.HasPrefix(raw, c.head+"\n") {
+				t.Fatalf("the runtime did not write %q first:\n%s", c.head, raw)
+			}
+			if read, ok := parseCrash(raw); ok {
+				t.Errorf("read a crash %+v from a signal another process sent:\n%s", read, raw)
+			}
+		})
+	}
+	for _, c := range []struct {
+		name, head string
+		read       bool
+	}{
+		{"a native abort on its own thread", "SIGABRT: abort\nPC=0x1 m=0 sigcode=-6", true},
+		{"a kill's abort", "SIGABRT: abort\nPC=0x1 m=0 sigcode=0", false},
+		{"a quit with a sigcode", "SIGQUIT: quit\nPC=0x1 m=0 sigcode=-6", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			read, ok := parseCrash(moduleTrace(c.head, modulePrefix+"internal/x.f"))
+			if ok != c.read {
+				t.Fatalf("read %v, want %v: %+v", ok, c.read, read)
 			}
 		})
 	}
