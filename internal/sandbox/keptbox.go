@@ -268,11 +268,11 @@ func (k KeptBox) WaitsFor(turn string) bool {
 
 // asRead reports whether k is still the record read was, taken by the same launch or waiting
 // as it did ([KeptBoxes.Return]), and of a build this one may write over.
-func (k KeptBox) asRead(read KeptBox) bool { return !k.newer() && k.stands(read) }
+func (k KeptBox) asRead(read KeptBox) bool { return !k.newer() && k.Gone == "" && k.stands(read) }
 
-// stands is asRead of a record of any build.
+// stands is asRead of a record of any build, its box there or closed.
 func (k KeptBox) stands(read KeptBox) bool {
-	return k.Gone == "" && k.Turn == read.Turn && k.TakenBy == read.TakenBy && k.Handed == read.Handed &&
+	return k.Turn == read.Turn && k.TakenBy == read.TakenBy && k.Handed == read.Handed &&
 		k.Cut == read.Cut
 }
 
@@ -1387,7 +1387,7 @@ func (c *Coordinator) dropAsRead(ctx context.Context, m *Manager, r KeptBox, rea
 		return false, false
 	}
 	now, found, err := recordOf(ctx, store, r.Turn)
-	if err != nil || !found || now.Box != r.Box || !now.stands(r) {
+	if err != nil || !found || now.Box != r.Box || now.Gone != r.Gone || !now.stands(r) {
 		log.InfoContext(ctx, "sandbox_kept_left", "sandbox_id", r.Box, "turn_id", r.Turn, "error", errText(err),
 			"detail", "the box is not as it was read when it was to go, so it is left alone")
 		return false, false
