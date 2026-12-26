@@ -81,8 +81,8 @@ var boxHeldTraceLive = regexp.MustCompile(`^gc (\d+) @.*, \d+->\d+->(\d+) MB, `)
 
 // holdsAtMost runs t again in a child of this binary, which runs stage there
 // ([boxHeldStage]) against a stand-in bucket kept here, and fails t where what
-// the stage held, with what one GC step hides, passes figure, or where its
-// transfer never reached its full width, which the figure counts.
+// the stage held, with what one GC step hides, passes figure, or where it held
+// less than its transfer's parts at full width, which the figure counts.
 func holdsAtMost(t *testing.T, stage string, figure int64) {
 	if os.Getenv(boxHeldChild) != "" {
 		boxHeldStage(t, stage)
@@ -119,20 +119,18 @@ func holdsAtMost(t *testing.T, stage string, figure int64) {
 		t.Fatalf("the child measuring the %s did not pass (%v):\n%s", stage, err, stdout.String())
 	}
 	before, high := boxHeldHigh(t, stdout.String(), stderr.String())
-	width, most := int64(s3obj.TransferBufferBytes/s3obj.PartBytes), srv.MostPartsAtOnce()
-	if stage == "restore" {
-		most = srv.MostGetsAtOnce()
-	}
-	if most < width {
-		t.Fatalf("the %s's transfer had %d parts at the bucket at once, short of its width %d: the case "+
-			"measures nothing the figure counts", stage, most, width)
+	// BY WHAT IT HELD, never by its requests at the bucket: a read asks for
+	// ranges it has no buffer for yet.
+	if high < s3obj.TransferBufferBytes {
+		t.Fatalf("the %s held %d bytes at most, short of the %d its transfer's parts take at full width: the "+
+			"case measures nothing the figure counts", stage, high, s3obj.TransferBufferBytes)
 	}
 	// THE MISS: between two marks the heap grows by at most boxHeldGOGC percent
 	// of what the last one found, at most the heap before and the figure on
 	// it; a peak that rises and falls inside that step is never marked.
 	miss := (before + figure) * boxHeldGOGC / 100
-	t.Logf("the %s held %d KiB, %d KiB unseen at most, of a figure of %d KiB (%d parts at once)", stage,
-		high>>10, miss>>10, figure>>10, most)
+	t.Logf("the %s held %d KiB, %d KiB unseen at most, of a figure of %d KiB", stage, high>>10, miss>>10,
+		figure>>10)
 	if high+miss > figure {
 		t.Errorf("the %s held %d bytes, and %d more can rise unseen, past the %d its figure states", stage, high,
 			miss, figure)
@@ -197,28 +195,31 @@ func boxHeldStage(t *testing.T, stage string) {
 		t.Fatalf("the child measures only with GOMAXPROCS=1, and it has %d", n)
 	}
 	ctx := t.Context()
-	backend, err := s3obj.Open(ctx, s3obj.Config{Endpoint: os.Getenv(boxHeldURL), Region: "us-east-1",
-		Bucket: "files", Prefix: "held/", PathStyle: true, AccessKeyID: "AKIAEXAMPLE",
-		SecretAccessKey: "example-secret"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	objects, err := objstore.NewStore(backend)
-	if err != nil {
-		t.Fatal(err)
-	}
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 	sealer, err := secrets.NewStreamSealer(secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{"k1": key}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := executordomain.NewSessionStore(objects, sealer)
-	if err != nil {
-		t.Fatal(err)
+	open := func() *executordomain.SessionStore {
+		backend, err := s3obj.Open(ctx, s3obj.Config{Endpoint: os.Getenv(boxHeldURL), Region: "us-east-1",
+			Bucket: "files", Prefix: "held/", PathStyle: true, AccessKeyID: "AKIAEXAMPLE",
+			SecretAccessKey: "example-secret"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		objects, err := objstore.NewStore(backend)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := executordomain.NewSessionStore(objects, sealer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
 	}
 	turn := uuid.NewString()
-	seal := func() objstore.Object {
+	seal := func(store *executordomain.SessionStore) objstore.Object {
 		pr, pw := io.Pipe()
 		made := make(chan error, 1)
 		go func() {
@@ -235,9 +236,14 @@ func boxHeldStage(t *testing.T, stage string) {
 	var run func()
 	switch stage {
 	case "seal":
-		run = func() { seal() }
+		store := open()
+		run = func() { seal(store) }
 	case "restore":
-		object := seal()
+		// THROUGH A STORE OF ITS OWN: a store keeps the spare buffers its
+		// upload took, so through the seal's the restore would take buffers
+		// already in the heap it is weighed over.
+		object := seal(open())
+		store := open()
 		staging := t.TempDir()
 		root, err := os.OpenRoot(staging)
 		if err != nil {
@@ -256,8 +262,8 @@ func boxHeldStage(t *testing.T, stage string) {
 		}
 	}
 	defer debug.SetGCPercent(debug.SetGCPercent(boxHeldGOGC))
-	// A POOL'S BUFFERS go at the second collection, so the seal's part
-	// buffers are not live before a restore that would take them again.
+	// A POOL'S BUFFERS go at the second collection, so what the seal's codec
+	// pooled is not live before a restore that would take it again.
 	runtime.GC()
 	before := boxHeldLiveNow()
 	fmt.Printf("%s %d %d\n", boxHeldMark, before, boxHeldCycles())
