@@ -182,8 +182,8 @@ func TestASignInElsewhereNeverWritesHere(t *testing.T) {
 	must("create the person", err)
 	password, app := uuid.NewString(), uuid.NewString()
 	seal := func(id string, method iamdomain.CredentialMethod, field iamdomain.Field) iamdomain.Credential {
-		sealed, err := node.PersonSealer().SealCredential(person, id, field, "stored")
-		must("seal a credential", err)
+		sealed, sealErr := node.PersonSealer().SealCredential(person, id, field, "stored")
+		must("seal a credential", sealErr)
 		return iamdomain.Credential{V: iamdomain.DocumentVersion, ID: id, Method: method, Verifier: sealed}
 	}
 	_, err = own.SetCredentials(t.Context(), iamdomain.CredentialSet{PersonID: person, OpID: opID(), Reason: "a case",
@@ -235,7 +235,7 @@ func TestASignInElsewhereNeverWritesHere(t *testing.T) {
 // the data nodes stay silent: an end never answered is unknown, not "not made".
 // One a data node made holds here at once, as every end made elsewhere does.
 //
-// Mutation: ask on the caller's own time.
+// Mutations: ask on the caller's own time; ask with none left.
 func TestTheEndOfAReplacedSessionLeavesTimeToOpenTheNewOne(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -251,8 +251,10 @@ func TestTheEndOfAReplacedSessionLeavesTimeToOpenTheNewOne(t *testing.T) {
 			got, err := in.CloseSession(ctx, callerLineage, callerPerson, "replaced", "op-1")
 			took := time.Since(begun)
 			cancel()
-			if err == nil && got.Outcome != statelog.OutcomeUnknown {
-				t.Errorf("an end nobody answered = %+v, want it unknown", got)
+			// WITH NO TIME BEYOND THE OPEN'S, nobody is asked and nothing can stand.
+			asked := given > estate.WayInAttempt
+			if asked && (err != nil || got.Outcome != statelog.OutcomeUnknown) || !asked && err == nil {
+				t.Errorf("an end given %s that nobody answered = %+v, %v; want it unknown = %v", given, got, err, asked)
 			}
 			if left := given - took; left < min(estate.WayInAttempt, given) {
 				t.Errorf("an end given %s left %s to open a session in, want %s", given, left, estate.WayInAttempt)

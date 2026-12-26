@@ -51,7 +51,6 @@ func (d answeredElsewhere) SignIn(ctx context.Context, login, blind string) (iam
 
 // writtenElsewhere is another node's writer as a sign-in's writes reach it.
 type writtenElsewhere struct {
-	estate *estate
 	mu     sync.Mutex
 	as     []string
 	spends []iamdomain.FactorSpend

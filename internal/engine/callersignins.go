@@ -123,6 +123,10 @@ func (s SignInElsewhere) CloseSession(ctx context.Context, lineage, person, reas
 	if due, bounded := ctx.Deadline(); bounded {
 		budget = min(budget, time.Until(due)-estate.WayInAttempt)
 	}
+	if budget <= 0 {
+		// NOBODY IS ASKED, so no end can stand: never "couldn't be confirmed".
+		return statelog.Result{}, fmt.Errorf("no time to end the replaced session: %w", context.DeadlineExceeded)
+	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	ended, err := s.engine.router.Ends().Session(ctx, s.by, lineage, person, reason, opID)
