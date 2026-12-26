@@ -44,6 +44,7 @@ type Packages interface {
 	config.ModuleReader
 	Look(ctx context.Context, address string) (config.Module, *module.Definition, error)
 	Take(ctx context.Context, archive []byte) (config.Module, *module.Definition, error)
+	Page(ctx context.Context, m config.Module) (modulekeep.Page, error)
 }
 
 // Store lists what there is to install ([storeindex.Reader]).
@@ -101,11 +102,33 @@ type Module struct {
 	Digest  string `json:"digest"`
 
 	Asks asks.Asks `json:"asks"`
+
+	Page
 }
 
-func moduleOf(name string, m config.Module, d *module.Definition) Module {
-	return Module{Name: name, Title: d.Title, Summary: d.Summary, Category: d.Category,
+// Page is what a person is shown of a module beside what it asks for.
+type Page struct {
+	// Logo is an SVG file, somebody else's: shown as an image, never put
+	// into a page.
+	Logo string `json:"logo"`
+
+	// Readme is Markdown, and Licence its licence's name.
+	Readme  string `json:"readme"`
+	Licence string `json:"licence"`
+}
+
+func (s *Service) moduleOf(ctx context.Context, name string, m config.Module, d *module.Definition) Module {
+	out := Module{Name: name, Title: d.Title, Summary: d.Summary, Category: d.Category,
 		Source: m.Source, Version: m.Version, Digest: m.Digest, Asks: asks.Of(d)}
+	page, err := s.Packages.Page(ctx, m)
+	if err != nil {
+		// THE LIST STANDS WITHOUT ITS PICTURES: what is installed is what the
+		// settings say, whether or not its package can be read just now.
+		log.WarnContext(ctx, "module_page_unread", "module", name, "error", err)
+		return out
+	}
+	out.Page = Page(page)
+	return out
 }
 
 // Installed is what the list answers, by name.
@@ -130,11 +153,11 @@ type Offer struct {
 	Reworded []asks.Rewording `json:"reworded"`
 }
 
-func (s *Service) list(w http.ResponseWriter, _ *http.Request) {
-	httpjson.Write(w, http.StatusOK, Installed{Modules: s.installed()})
+func (s *Service) list(w http.ResponseWriter, r *http.Request) {
+	httpjson.Write(w, http.StatusOK, Installed{Modules: s.installed(r.Context())})
 }
 
-func (s *Service) installed() []Module {
+func (s *Service) installed(ctx context.Context) []Module {
 	out := []Module{}
 	company := s.Company()
 	if company == nil {
@@ -143,7 +166,7 @@ func (s *Service) installed() []Module {
 	for _, name := range slices.Sorted(maps.Keys(company.Modules)) {
 		// A COMPANY THAT RUNS HAS EVERY DEFINITION, so none is missing.
 		if d, ok := company.Module(name); ok {
-			out = append(out, moduleOf(name, company.Modules[name], d))
+			out = append(out, s.moduleOf(ctx, name, company.Modules[name], d))
 		}
 	}
 	return out
@@ -172,13 +195,7 @@ type Offered struct {
 	Category  module.Category `json:"category"`
 	Publisher string          `json:"publisher"`
 
-	// Logo is an SVG file, somebody else's: shown as an image, never put
-	// into a page.
-	Logo string `json:"logo"`
-
-	// Readme is Markdown, and Licence its licence's name.
-	Readme  string `json:"readme"`
-	Licence string `json:"licence"`
+	Page
 
 	// Newest is the newest version this engine can run, and null where every
 	// one needs a newer engine.
@@ -200,7 +217,7 @@ func (s *Service) store(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, e := range listing.Modules {
 			o := Offered{Name: e.Name, Title: e.Title, Summary: e.Summary, Category: e.Category, Publisher: e.Publisher,
-				Logo: e.Logo, Readme: e.Readme, Licence: e.Licence}
+				Page: Page{Logo: e.Logo, Readme: e.Readme, Licence: e.Licence}}
 			if v, ok := e.Newest(); ok {
 				o.Newest = &v
 			}
@@ -290,9 +307,9 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, m config.Module
 			map[string]string{"detail": err.Error()})
 		return
 	}
-	offer := Offer{Module: moduleOf(d.Name, m, d)}
+	offer := Offer{Module: s.moduleOf(r.Context(), d.Name, m, d)}
 	var held asks.Asks
-	for _, one := range s.installed() {
+	for _, one := range s.installed(r.Context()) {
 		if one.Name == offer.Module.Name {
 			offer.Installed, held = &one, one.Asks
 		}
