@@ -2561,6 +2561,39 @@ func TestACopyIsOpenedBeforeTheHomeFileItIsWrittenTo(t *testing.T) {
 	}
 }
 
+// WHAT A HOLD COULD NOT GIVE BACK STAYS HELD, as it says: what a dead run's file led to is a
+// directory by the time the hold gives the person's own back, at whatever step it became one.
+//
+// Mutation: drop the shared copy where the file's place is a link, whatever came of the put-back.
+func TestAHoldKeepsTheCopyItSaysItKeeps(t *testing.T) {
+	t.Parallel()
+	kept := 0
+	underLock(t, func(argv []string) (*placedHome, string, string) {
+		h := newPlacedHome(t, argv, "a link")
+		died := time.Now().Add(-2 * heldLapseSeconds * time.Second)
+		h.aliveAt(died)
+		h.do(os.Chtimes(h.target, time.Time{}, died.Add(-time.Minute)))
+		h.do(os.RemoveAll(filepath.Dir(h.held))) // the dead run's box is gone
+		return h, h.target, holdHomeShell(h.live, h.root+"/two/.crewlet/held.json", "two")
+	}, func(h *placedHome, n int, path, cmd string) {
+		at := h.root + "/a-directory"
+		codes, said, _ := whileProgram(t, h.argv, n, cmd, "mkdir "+at+" && rm -f "+path+" && ln -s "+at+" "+path, false, true)
+		if codes[1] != 0 {
+			t.Fatalf("behind program %d the other exited %d saying %q", n, codes[1], said[1])
+		}
+		if !strings.Contains(said[0], "Move that away for the next launch to put your own back") {
+			return
+		}
+		kept++
+		if got := readAt(path + heldShared); got != h.own {
+			t.Errorf("behind program %d, exited %d: the shared copy holds %q, want the person's own; said %q", n, codes[0], got, said[0])
+		}
+	})
+	if kept == 0 {
+		t.Error("no hold met a directory as it gave the file back")
+	}
+}
+
 // A PUT-BACK WHOSE RECORD OF WHAT GOES ASIDE CANNOT BE WRITTEN, on a full disk, says so and leaves
 // what stands there, and no name it took: however often it is tried, and once there is room it is
 // finished.
