@@ -184,20 +184,29 @@ const flightBytes = 32
 // answered 5xx or 429, or answered what this engine cannot read.
 var ErrUnreachable = errors.New("oidc: the issuer could not be reached")
 
-// ErrUnusable is a discovery document this engine will not sign in with. It
-// wraps [ErrUnreachable], so it is answered as one; it is the operator's to fix.
-var ErrUnusable = fmt.Errorf("%w: its discovery document is not one this engine signs in with",
-	ErrUnreachable)
+// waits is a fault answered as an [ErrUnreachable] is, though the issuer was reached
+// or never asked: it says what is wrong in words of its own, or whoever reads the log
+// looks at the issuer or the network for it.
+type waits string
+
+func (w waits) Error() string { return string(w) }
+
+// Unwrap makes it an [ErrUnreachable] to errors.Is.
+func (w waits) Unwrap() error { return ErrUnreachable }
+
+// ErrUnusable is a discovery document this engine will not sign in with: answered
+// as an [ErrUnreachable], and the operator's to fix.
+var ErrUnusable error = waits("oidc: the issuer's discovery document is not one this engine signs in with")
 
 // ErrUndated is a token refused for its time alone by a node with no measure of the
 // fleet's: its own clock may be what is off, so it is no [Refusal]. A measure comes
-// with the node's next beat or two, so it wraps [ErrUnreachable].
-var ErrUndated = fmt.Errorf("%w in time to be judged: this node has no measure of the fleet's "+
-	"time, and on its own clock the token is too old or still to come", ErrUnreachable)
+// with the node's next beat or two, so it is answered as an [ErrUnreachable].
+var ErrUndated error = waits("oidc: this node has no measure of the fleet's time, and on its own " +
+	"clock the token is too old or still to come")
 
 // ErrBusy is a code exchange past the node's bounds ([ExchangeConcurrency],
-// [ExchangeRate]): a fault waiting clears, so it wraps [ErrUnreachable].
-var ErrBusy = fmt.Errorf("%w: this node is exchanging as many codes as it allows", ErrUnreachable)
+// [ExchangeRate]): a fault waiting clears, so it is answered as an [ErrUnreachable].
+var ErrBusy error = waits("oidc: this node is exchanging as many codes as it allows")
 
 // The bounds on the code exchanges one node makes, node-wide and never per
 // caller: a caller can mint flights at will, and each matched return is an

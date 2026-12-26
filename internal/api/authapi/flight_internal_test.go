@@ -2,6 +2,8 @@ package authapi
 
 import (
 	"errors"
+	"fmt"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -113,6 +115,23 @@ func TestAFactorFlightNamesEverythingItsSessionIsProvedBy(t *testing.T) {
 		without(&f)
 		if f.provesFactor() {
 			t.Errorf("a flight with %s was taken", name)
+		}
+	}
+}
+
+// THE LOG'S EVENT NAMES WHAT IS WRONG, wrapped or not: this node's clock or its room for
+// exchanges is not an issuer nobody can reach. Mutation: leave one to the last event.
+func TestAnUnavailableIssuerIsLoggedAsWhatIsWrong(t *testing.T) {
+	t.Parallel()
+	for err, want := range map[error]string{
+		oidc.ErrUndated:     "api_issuer_token_undated",
+		oidc.ErrBusy:        "api_issuer_exchanges_full",
+		oidc.ErrUnusable:    "api_issuer_unusable",
+		oidc.ErrUnreachable: "api_issuer_unreachable",
+	} {
+		level, event := unavailableEvent(fmt.Errorf("a read: %w", err))
+		if event != want || (level == slog.LevelError) != errors.Is(err, oidc.ErrUnusable) {
+			t.Errorf("%v is logged as %s at %s, want %s", err, event, level, want)
 		}
 	}
 }

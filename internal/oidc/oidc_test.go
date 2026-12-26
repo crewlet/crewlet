@@ -891,3 +891,21 @@ func TestExchangesStartAtABoundedRate(t *testing.T) {
 		t.Errorf("an exchange past the second's rate answered %v, want ErrBusy", err)
 	}
 }
+
+// A FAULT THAT IS NOT THE ISSUER'S SAYS WHOSE IT IS: each is answered as an issuer that
+// can't be reached is, and none says it is one. Mutation: word one as ErrUnreachable's.
+func TestAFaultElsewhereDoesNotBlameTheIssuersConnection(t *testing.T) {
+	t.Parallel()
+	for err, says := range map[error]string{
+		oidc.ErrUndated:  "this node has no measure of the fleet's time",
+		oidc.ErrBusy:     "this node is exchanging as many codes",
+		oidc.ErrUnusable: "discovery document",
+	} {
+		if !errors.Is(err, oidc.ErrUnreachable) {
+			t.Errorf("%q is not answered as an ErrUnreachable", err)
+		}
+		if got := err.Error(); !strings.Contains(got, says) || strings.Contains(got, "reached") {
+			t.Errorf("it says %q, want %q and nothing of reaching the issuer", got, says)
+		}
+	}
+}

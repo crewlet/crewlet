@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -306,17 +307,34 @@ func noIssuer(w http.ResponseWriter) {
 		map[string]string{"detail": "This deployment doesn't offer single sign-on."})
 }
 
-// issuerUnavailable answers an issuer this node could not read, or whose
-// discovery document it will not sign in with (the operator's to fix, so
-// logged at ERROR): a 503 a person may retry once the issuer is back.
+// issuerUnavailable answers an [oidc.ErrUnreachable]: a 503 a person may retry
+// once what it says is wrong is over.
 func issuerUnavailable(w http.ResponseWriter, r *http.Request, err error) {
-	if errors.Is(err, oidc.ErrUnusable) {
-		log.ErrorContext(r.Context(), "api_issuer_unusable", "error", err)
-	} else {
-		log.WarnContext(r.Context(), "api_issuer_unreachable", "error", err)
-	}
+	logUnavailable(r.Context(), err)
 	httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),
 		httpjson.Detail{"detail": "Single sign-on isn't answering. Try again in a moment."})
+}
+
+// logUnavailable logs an [oidc.ErrUnreachable] under the event of what is wrong.
+func logUnavailable(ctx context.Context, err error) {
+	level, event := unavailableEvent(err)
+	log.Log(ctx, level, event, "error", err)
+}
+
+// unavailableEvent is what an [oidc.ErrUnreachable] is logged as. "UNREACHABLE" IS
+// SAID OF THE ISSUER ALONE: a node with no measure of the fleet's time, or with no
+// room for another exchange, is where to look for those, and a discovery document
+// this engine won't sign in with is the operator's to fix, so an ERROR.
+func unavailableEvent(err error) (slog.Level, string) {
+	switch {
+	case errors.Is(err, oidc.ErrUnusable):
+		return slog.LevelError, "api_issuer_unusable"
+	case errors.Is(err, oidc.ErrUndated):
+		return slog.LevelWarn, "api_issuer_token_undated"
+	case errors.Is(err, oidc.ErrBusy):
+		return slog.LevelWarn, "api_issuer_exchanges_full"
+	}
+	return slog.LevelWarn, "api_issuer_unreachable"
 }
 
 // The outcomes a callback names where it lands a browser that did not finish,
@@ -417,11 +435,7 @@ func (s *Service) IssuerCallback(w http.ResponseWriter, r *http.Request) {
 		s.refuseReturn(w, r, landing, outcomeRefused, string(refused.Reason)+" "+refused.IssuerError)
 		return
 	case err != nil:
-		if errors.Is(err, oidc.ErrUnusable) {
-			log.ErrorContext(r.Context(), "api_issuer_unusable", "error", err)
-		} else {
-			log.WarnContext(r.Context(), "api_issuer_unreachable", "error", err)
-		}
+		logUnavailable(r.Context(), err)
 		land(w, r, landing, outcomeUnavailable)
 		return
 	}
