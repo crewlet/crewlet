@@ -196,15 +196,13 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 		writeFailed(w, r, "api_totp_enrol_failed", opID, err)
 		return
 	}
-	if !built(stored) {
-		// NOT "enrolled": nothing can say the factor is on the log — or it
-		// landed as a copy this call cannot prove is its own, whose set is
-		// not this call's to report. The second leg carries its secret, so
-		// presenting it again with a fresh code enrols it — the same
-		// factor whichever attempt lands. Through a session that may only
-		// enrol, a retry that finds the first attempt landed after all is
-		// refused as [iamdomain.ErrFactorHeld]: the factor it holds is the seed in
-		// hand, so signing in with it is the way on.
+	if !landed(stored) {
+		// NOT "enrolled": nothing can say the factor is on the log. The second
+		// leg carries its secret, so presenting it again with a fresh code
+		// enrols it — the same factor whichever attempt lands. Through a session
+		// that may only enrol, a retry that finds the first attempt landed after
+		// all is refused as [iamdomain.ErrFactorHeld]: the factor it holds is the
+		// seed in hand, so signing in with it is the way on.
 		unresolved(w, r, "api_totp_enrol_unresolved", stored)
 		return
 	}
@@ -389,12 +387,10 @@ func (s *Service) RegenerateRecovery(w http.ResponseWriter, r *http.Request) {
 		writeFailed(w, r, "api_recovery_store_failed", opID, err)
 		return
 	}
-	if !built(stored) {
+	if !landed(stored) {
 		// THE CODES ARE NOT SHOWN: a set nothing can say is stored is a
-		// set that may not work, handed out as the one way back in — and a
-		// set that landed as a copy this call cannot prove is its own is
-		// not the set in hand. A retry mints a fresh set, which replaces
-		// whichever landed.
+		// set that may not work, handed out as the one way back in. A retry
+		// mints a fresh set, which replaces whichever landed.
 		unresolved(w, r, "api_recovery_store_unresolved", stored)
 		return
 	}

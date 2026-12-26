@@ -169,6 +169,58 @@ func TestAnOwnChangeIsJudgedInItsRecord(t *testing.T) {
 	}
 }
 
+// A CHANGE OF THEIR OWN ASKED FOR AGAIN IS FOUND WHERE IT LANDED, though the session it
+// is asked through is over: a new password ended it itself, and a first factor's was
+// signed out meanwhile. The epoch answered is the one the first ask ended at, and
+// another change through that session is refused and writes nothing.
+//
+// Mutations: refuse before the ledger is asked; let the change found be made.
+func TestAnOwnChangeThatLandedIsFoundThoughItsSessionIsOver(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	d.admin, d.proof = d.colleague, d.password
+	d.signInTo(func(in *iamdomain.SessionStart) { in.EnrolmentOnly = true })
+	enrolling, restricted := d.asker(), d.lineage
+	enrol := func(op string) (iamdomain.Ended, error) {
+		return d.changes().EnrolAuthenticator(t.Context(), enrolling, iamdomain.AuthenticatorEnrolment{
+			PersonID: d.admin, CredentialID: uuid.NewString(), SealedSeed: "sealed", Step: 7, OpID: op, Reason: "a case"})
+	}
+	d.signIn()
+	changing, in := d.asker(), d.passwordOf(d.admin, d.proof)
+	change := func(op string) (iamdomain.Ended, error) {
+		in.OpID = op
+		return d.changes().ChangePassword(t.Context(), changing, in)
+	}
+	for _, own := range []struct {
+		name string
+		make func(op string) (iamdomain.Ended, error)
+		over func() error
+	}{
+		{"a first factor", enrol, func() error {
+			_, err := d.node.IAMWriter().CloseSession(t.Context(), restricted, d.admin, "signed out", caseOp())
+			return err
+		}},
+		{"a password", change, func() error { return nil }},
+	} {
+		op := caseOp()
+		made, err := own.make(op)
+		d.must(own.name, err)
+		d.must("end the session of "+own.name, own.over())
+		before := d.node.IAM().Through()
+		again, err := own.make(op)
+		if err != nil || !durable(again.Result) || again.Result.Position != made.Result.Position || again.Epoch != made.Epoch {
+			t.Errorf("%s asked for again = %+v, %v, want what the first ask made, %+v", own.name, again, err, made)
+		}
+		var refused *authz.Refused
+		if _, err := own.make(caseOp()); !errors.As(err, &refused) || !refused.Over {
+			t.Errorf("%s of another operation = %v, want it nobody's", own.name, err)
+		}
+		if now := d.node.IAM().Through(); now != before {
+			t.Errorf("%s asked for again moved the rows to %v, want %v", own.name, now, before)
+		}
+	}
+}
+
 // THE TIME SOMEBODY TOOK AT THE ISSUER IS THEIRS: the step-up was asked for as they
 // set out to link their account, and is judged as it stood then. One that had lapsed
 // before they set out is refused. Mutation: judge it as it stands on their return.

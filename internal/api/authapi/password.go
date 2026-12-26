@@ -221,8 +221,8 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		writeFailed(w, r, "api_password_change_failed", opID, err)
 		return
-	case !built(changed):
-		unresolved(w, r, "api_password_change_unresolved", changed)
+	case !landed(changed):
+		unresolvedSaying(w, r, "api_password_change_unresolved", changed, passwordUnresolved)
 		return
 	}
 	s.audit.Emit(r.Context(), types.IAMPasswordChanged{
@@ -256,6 +256,11 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		s.signedOutByChange(w, adm)
 	}
 }
+
+// passwordUnresolved is what somebody is told whose change nobody can confirm. NEVER TO
+// TRY AGAIN: had it landed, the password they would type as the current one is not.
+const passwordUnresolved = "Couldn't confirm your password was changed. Sign in with the " +
+	"new one. If that doesn't work, use the old one."
 
 // signedOutByChange answers a password change that landed and opened no session:
 // "try again" would ask for a password that is no longer theirs.
