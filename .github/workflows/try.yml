@@ -14,7 +14,16 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestABackupOfAGenerationWithoutItsOpenerIsTaken'
+          - 'brkset zv-number-is-the-record zv-earlier-is-no-sign'
+          - 'seeds 1000000-1000500'
+          - 'seeds 2000000-2000500'
+          - 'seeds 3000000-3000500'
+          - 'seeds 4000000-4000500'
+          - 'seeds 5000000-5000500'
+          - 'seeds 6000000-6000500'
+          - 'seeds 8000000-8000500'
+          - 'seeds 9001500-9002000'
+          - 'suite ./internal/statelog'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 0f2c0b290c1234e6e31f6cd5a798863554b6b2b9
+          ref: a567dec49331ae2e6aad5fb96128eff9d9fa7c23
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
