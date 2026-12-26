@@ -25,7 +25,8 @@ func init() {
 // unsigned delivery at the edge, and nothing downstream checks again. The raw
 // bytes are kept because a parser needs the delivery exactly as sent.
 type RawWebhook struct {
-	// Body is the delivery's JSON, always an object.
+	// Body is the delivery's JSON where that is an object. A module's vendor
+	// may send a list, which is in BodyRaw alone.
 	Body map[string]any `json:"body"`
 
 	// Headers are the request's, with the credential-bearing ones
@@ -33,6 +34,11 @@ type RawWebhook struct {
 	// X-GitHub-Event, X-Gitlab-Event, and the signature that proves who
 	// sent it.
 	Headers map[string]string `json:"headers"`
+
+	// Query is what the address carried beyond its path, where a module's
+	// file may read an event from it, WITHOUT the value that proves the
+	// delivery. Absent from every built-in vendor's.
+	Query map[string]string `json:"query,omitempty"`
 
 	// BodyRaw is the exact bytes signed. Marshals as base64.
 	BodyRaw []byte `json:"body_raw"`

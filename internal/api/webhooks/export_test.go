@@ -1,6 +1,14 @@
 package webhooks
 
-import "github.com/crewlet/crewlet/internal/events/types"
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/deliver"
+)
 
 // BodyKeyForTest exposes the payload-derived delivery key.
 //
@@ -41,4 +49,15 @@ func DatadogSummaryForTest(body map[string]any) string { return datadogSummary(b
 func DeliveryRecordForTest(route, label, handle, key string, raw []byte) types.InboundDelivery {
 	return deliveryRecord(route,
 		delivery{label: label, handle: handle, key: key, raw: raw})
+}
+
+// DecoyForTest checks an unsigned delivery with the decoy an unknown agent's
+// is checked with, and reports a decoy the check cannot use. From a route the
+// two refusals are one answer, which is the point of them.
+func DecoyForTest(p module.Proof) error {
+	err := deliver.Verify(p, deliver.Delivery{}, moduleDecoy(p), time.Time{})
+	if errors.Is(err, deliver.ErrUnproven) {
+		return nil
+	}
+	return fmt.Errorf("the decoy cannot do the check: %w", err)
 }
