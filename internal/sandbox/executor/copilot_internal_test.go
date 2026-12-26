@@ -1346,18 +1346,20 @@ func TestACopilotRunIsPinnedToItsHomeAndTrustsByNoSwitch(t *testing.T) {
 	}
 }
 
-// A BOX HOME WHOSE PATH HOLDS A COMMA REFUSES A RUN WITH STANDING INSTRUCTIONS: a comma
-// parts the directories Copilot loads instructions from, so the run would start
-// without them; one with none to load runs.
+// A BOX HOME WHOSE PATH HOLDS A COMMA REFUSES EVERY RUN, one without standing instructions
+// too: a comma parts the directories Copilot loads instructions from, so the run would
+// start without its checkouts'.
 //
-// Mutation: leave out the check.
+// Mutations, each red: leave out the check; ask it of a run with standing instructions alone.
 func TestACopilotRunsInstructionDirectoryHoldsNoComma(t *testing.T) {
 	t.Parallel()
-	for system, refused := range map[string]bool{"Work well.": true, "": false} {
-		_, err := (Copilot{}).WriteConfig(t.Context(), sandbox.NewFakeSandbox("b"), sandbox.RunRequest{System: system},
-			Session{}, Paths{Home: "/home/one,two"})
-		if said := err != nil && strings.Contains(err.Error(), "holds a comma"); said != refused || err != nil && !said {
-			t.Errorf("with the instructions %q the launch said %v, want it refused for the comma: %v", system, err, refused)
+	for home, refused := range map[string]bool{"/home/one,two": true, "/home/one": false} {
+		for _, system := range []string{"Work well.", ""} {
+			_, err := (Copilot{}).WriteConfig(t.Context(), sandbox.NewFakeSandbox("b"), sandbox.RunRequest{System: system},
+				Session{}, Paths{Home: home})
+			if said := err != nil && strings.Contains(err.Error(), "holds a comma"); said != refused || err != nil && !said {
+				t.Errorf("in %s with the instructions %q the launch said %v, want it refused for the comma: %v", home, system, err, refused)
+			}
 		}
 	}
 }
@@ -1480,7 +1482,7 @@ func TestACopilotRunRefusesAConfigItCouldNotRead(t *testing.T) {
 		_, err := runner.WriteConfig(t.Context(), box, sandbox.RunRequest{Placement: placement}, Session{}, paths)
 		return err
 	}
-	t.Run("no helper, a linked config", func(t *testing.T) {
+	t.Run("a linked config and no helper", func(t *testing.T) {
 		box, paths, target := linked(t, "")
 		content := `{"a":1,"trustedFolders":["/srv/mine","` + box.Home() + "/" + sandbox.WorkspaceSubdir + `/app","` +
 			box.Home() + `"]}`
@@ -1505,7 +1507,7 @@ func TestACopilotRunRefusesAConfigItCouldNotRead(t *testing.T) {
 			t.Errorf("the write left its stage %v beside the file", left)
 		}
 	})
-	t.Run("no helper, a config kept outside the home", func(t *testing.T) {
+	t.Run("a config kept outside the home and no helper", func(t *testing.T) {
 		box, paths, _ := linked(t, "")
 		if err := os.Remove(paths.CopilotConfig()); err != nil {
 			t.Fatal(err)

@@ -792,13 +792,13 @@ func (c Copilot) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandb
 	if req.Steer.Set() {
 		system = withNoteInstruction(system, c.NoteInstruction())
 	}
+	// A COMMA PARTS COPILOT'S INSTRUCTION DIRECTORIES, with no escape, so a run whose
+	// own lies past one would start without its checkouts' instructions and its standing ones.
+	if strings.Contains(paths.CopilotInstructionsDir(), ",") {
+		return "", fmt.Errorf("executor: Copilot reads no instruction directory whose path holds a comma, and the run's "+
+			"own is %s: give the box a home without one", paths.CopilotInstructionsDir())
+	}
 	if system != "" {
-		// A COMMA PARTS COPILOT'S INSTRUCTION DIRECTORIES, with no escape, so a run
-		// whose own lies past one would start without its standing instructions.
-		if strings.Contains(paths.CopilotInstructionsDir(), ",") {
-			return "", fmt.Errorf("executor: Copilot reads no instruction directory whose path holds a comma, and the run's "+
-				"own is %s: give the box a home without one", paths.CopilotInstructionsDir())
-		}
 		if err = box.WriteFile(ctx, paths.CopilotRunInstructions(), []byte(system)); err != nil {
 			return "", fmt.Errorf("executor: writing Copilot's standing instructions: %w", err)
 		}
