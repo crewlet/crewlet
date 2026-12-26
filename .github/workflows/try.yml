@@ -15,10 +15,9 @@ jobs:
       matrix:
         what:
           - 'cases'
-          - 'suite ./internal/statelog/... ./internal/chatlet'
-          - 'seeds 9001500-9002000 10000000-10000500 7000000-7000500'
-          - 'seeds 10040000-10040500 7030000-7030500'
-          - 'hist 10040089 10040163 10000213 10000187 10000056'
+          - 'suite ./internal/statelog/...'
+          - 'seeds 10040000-10040500 10050000-10050500 10060000-10060500'
+          - 'seeds 0-500 7000000-7000500 7030000-7030500 10000000-10000500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f133ea58cda8899da15e839ca1f29623b15f6572
+          ref: 1a32270f3a6af416323117754fc9879cf88b5617
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
