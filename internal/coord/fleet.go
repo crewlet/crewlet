@@ -1703,6 +1703,7 @@ type Fleet interface {
 	Claims
 	SpendClaims
 	NoticeMarks
+	IssuerChecks
 	Ledger
 	SeenMarks
 	Budgets
