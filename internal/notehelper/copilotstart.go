@@ -206,78 +206,81 @@ func readStart(config string) (c launchConfig, work string, err error) {
 	return c, work, err
 }
 
-// copilotTrustedWord is all copilot-held prints for a checkout Copilot may go on
-// trusting; the run's extension takes any other answer for a no.
-const copilotTrustedWord = "trusted"
+// copilotTrustedWord is all copilot-held prints for a checkout the seat trusts as it
+// stands; the run's extension takes any other answer for a no, copilotKeptWord for one
+// under which Copilot trusts it all the same, by an entry no run may take out.
+const (
+	copilotTrustedWord = "trusted"
+	copilotKeptWord    = "kept"
+)
 
 // runCopilotHeld takes the digest of the checkout a run started in again, during
-// the run, and sets the trusted folders to it as a start does
-// ([heldStart]): what the run's extension asks once a server file of that
+// the run ([heldStart]): what the run's extension asks once a server file of that
 // checkout changed (copilot_servers.mjs).
-func runCopilotHeld(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
-	trusted, err := heldStart(ctx, f.config, getenv(gitURLVar), stderr)
+func runCopilotHeld(_ context.Context, f flags, _ io.Reader, stdout, stderr io.Writer, getenv func(string) string) int {
+	word, err := heldStart(f.config, getenv(gitURLVar), stderr)
 	if err != nil {
 		fmt.Fprintf(stderr, "notehelper: taking the digest of the checkout the run started in again: %v\n", err)
 		return exitError
 	}
-	if trusted {
-		fmt.Fprintln(stdout, copilotTrustedWord)
+	if word != "" {
+		fmt.Fprintln(stdout, word)
 	}
 	return exitDone
 }
 
-// heldStart sets the trusted folders, under the launch config at config, for the
-// checkout the run started in as it stands now, and is whether they trust it. An
-// entry above it that no start may take out still does, and is counted as what it
-// is: Copilot goes on loading the checkout's config by it. FOLDERS THAT STAND AS
-// THEY SHOULD ARE NOT WRITTEN: [launchRepoConfig.setTrusts] takes out what a start
-// added before it adds it again, which a Copilot reading in between would see.
-func heldStart(ctx context.Context, config, gitlet string, stderr io.Writer) (bool, error) {
+// heldStart is the word for the checkout the run started in as it stands now, under
+// the launch config at config, "" for one nothing trusts. IT WRITES NO TRUSTED FOLDERS:
+// what it judged may have changed as it would, so the extension puts its entry back
+// itself. An entry the run's end has to take out is recorded first, as at a start
+// ([recordAdded]).
+func heldStart(config, gitlet string, stderr io.Writer) (string, error) {
 	c, work, err := readStart(config)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	dir, err := readBounded(filepath.Join(c.State, copilotStartFile), maxConfig)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	name, err := filepath.Rel(work, string(dir))
 	if err != nil || len(dir) == 0 || !filepath.IsLocal(name) || name == "." {
-		return false, fmt.Errorf("the run started in %q, which is no checkout of %s", dir, work)
+		return "", fmt.Errorf("the run started in %q, which is no checkout of %s", dir, work)
 	}
 	run, _ := c.RepoConfig.startTrust(work, name, gitlet, stderr)
-	if run.Trusted {
-		listed, d, werr := c.RepoConfig.wouldTrust(run)
-		if werr != nil {
-			return false, werr
-		}
-		if slices.Equal(listed, d.Folders) {
-			return true, nil
-		}
+	file, d, err := c.RepoConfig.wouldTrust(run)
+	switch {
+	case err != nil:
+		return "", err
+	case run.Trusted && d.Added != "":
+		return copilotTrustedWord, recordAdded(c.RepoConfig.Trusts.Added, addedTrust{File: file, Folder: d.Added})
+	case run.Trusted:
+		return copilotTrustedWord, nil
+	case d.Untrusted != "" || copilottrust.Trusts(d.Folders, run.Start):
+		return copilotKeptWord, nil
 	}
-	d, err := c.RepoConfig.setTrusts(ctx, run, replaceUnchanged, stderr)
-	return err == nil && copilottrust.Trusts(d.Folders, run.Start), err
+	return "", nil
 }
 
-// wouldTrust is the folders the file of the trusted folders lists and what a
-// start r makes of them, writing nothing.
-func (rc *launchRepoConfig) wouldTrust(r copilottrust.Run) ([]string, copilottrust.Decision, error) {
+// wouldTrust is what a start r makes of the trusted folders, and the file that lists
+// them, writing nothing.
+func (rc *launchRepoConfig) wouldTrust(r copilottrust.Run) (string, copilottrust.Decision, error) {
 	var none copilottrust.Decision
 	file, _, err := rc.trustsFile()
 	if err != nil {
-		return nil, none, err
+		return "", none, err
 	}
 	raw, err := readTrusts(file)
 	if err != nil {
-		return nil, none, err
+		return "", none, err
 	}
 	listed, err := copilottrust.Folders(raw)
 	if err != nil {
-		return nil, none, fmt.Errorf("%s %w", file, err)
+		return "", none, fmt.Errorf("%s %w", file, err)
 	}
 	r.Shared = !inHome(rc.Trusts.Home, file)
 	d, err := rc.decideTrusts(file, listed, r)
-	return listed, d, err
+	return file, d, err
 }
 
 // decideTrusts is what a start r makes of listed, the folders of the config.json
@@ -513,7 +516,7 @@ func runCopilotUntrust(ctx context.Context, f flags, stdin io.Reader, _, stderr 
 // and keeps its workspace at the same path: it recorded nothing, and loses the
 // entry here. Its run goes on: a subagent it starts later loads no hook of the
 // checkout's, and its servers stop where their file changes, until its extension's
-// next look puts the entry back (1.0.129; copilot_servers.mjs).
+// next look puts the entry back (1.0.129; copilot_servers.mjs), recorded then ([heldStart]).
 //
 // A RECORD THAT DOES NOT READ IS DROPPED, and said: a start puts it there whole
 // before it adds the folder ([recordAdded]), so this one names none, and kept, it

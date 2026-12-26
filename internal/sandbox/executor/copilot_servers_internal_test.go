@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,11 +15,12 @@ import (
 // copilotServersRig is a run's trusted start checkout, app, beside the config.json
 // that trusts it, and the probe of the extension that holds its servers. Its note
 // helper trusts app where its .mcp.json reads as in the file good, or neither is
-// there, and then writes config.json as a start does.
+// there, and where it does not and the file kept is, says that another's entry does.
 type copilotServersRig struct {
 	*copilotProbe
 	dir, app, config string
 	reloads          int
+	logs             []string
 }
 
 // copilotServersConfig is a config.json listing entries, in a layout and beside a
@@ -54,7 +56,6 @@ func newCopilotServers(t *testing.T, files map[string]string, own bool, first st
 	}
 	r.write(t, "trusted", string(raw))
 	r.write(t, "home/config.json", copilotServersConfig(r.app, copilotServersElse))
-	r.write(t, "whole.json", copilotServersConfig(r.app, copilotServersElse))
 	for name, body := range files {
 		r.write(t, "app/"+name, body)
 		if name == ".mcp.json" {
@@ -68,8 +69,7 @@ cd '`+dir+`' && [ "$*" = "-adapter copilot-held -config launch.json" ] || exit 1
 waits() { echo $$ > asked.new && mv asked.new asked; while [ ! -e "go.$$" ]; do sleep 0.01; done; }
 if [ -e gate ]; then waits; fi
 `+first+`
-if [ -e good ]; then cmp -s good app/.mcp.json; else [ ! -e app/.mcp.json ]; fi || exit 0
-cp whole.json home/next && mv home/next home/config.json || exit 1
+if [ -e good ]; then cmp -s good app/.mcp.json; else [ ! -e app/.mcp.json ]; fi || { [ ! -e kept ] || echo kept; exit 0; }
 if [ -e late ]; then waits; fi
 echo trusted
 `), 0o700); err != nil {
@@ -99,20 +99,23 @@ func (r *copilotServersRig) write(t *testing.T, name, body string) {
 	}
 }
 
-// until waits for config.json to list app, or not to, with nothing else of it
-// changed, and no hook of the extension called.
+// until waits for config.json to list app, as at the start or put back after the
+// others, or not to, with nothing else of it changed, and no hook of the extension
+// called.
 func (r *copilotServersRig) until(t *testing.T, listed bool, when string) {
 	t.Helper()
 	want := copilotServersConfig(r.app, copilotServersElse)
+	other := strings.Replace(want, `["`+r.app+"\",\n    \""+copilotServersElse+`"]`, `["`+copilotServersElse+`","`+r.app+`"]`, 1)
 	if !listed {
-		want = strings.Replace(want, `["`+r.app+"\",\n    \""+copilotServersElse+`"]`, `["`+copilotServersElse+`"]`, 1)
+		want = strings.Replace(other, `,"`+r.app+`"]`, `]`, 1)
+		other = want
 	}
 	giveUp := time.After(8 * time.Second) //fixedwait:liveness
 	for got := ""; ; {
 		if raw, err := os.ReadFile(r.config); err == nil {
 			got = string(raw)
 		}
-		if got == want {
+		if got == want || got == other {
 			return
 		}
 		select {
@@ -139,6 +142,9 @@ func (r *copilotServersRig) call(name, agent string) string {
 			case ok && got.Op == "reload":
 				r.reloads++
 				continue
+			case ok && got.Op == "log":
+				r.logs = append(r.logs, got.Message)
+				continue
 			case !ok || got.Op != "hooked":
 				r.t.Fatalf("the probe reported %+v (open %t), want its hook answered", got, ok)
 			}
@@ -151,27 +157,54 @@ func (r *copilotServersRig) call(name, agent string) string {
 	}
 }
 
-// told is what the main agent is told at one of its next tool calls, waited for.
-func (r *copilotServersRig) told(want string) {
+// toldNext is what the main agent is told at the first of its next tool calls that
+// tells it anything.
+func (r *copilotServersRig) toldNext() string {
 	r.t.Helper()
 	giveUp := time.After(8 * time.Second) //fixedwait:liveness
 	for {
-		if got := r.call("onPostToolUse", ""); strings.Contains(got, want) {
-			return
-		} else if got != "" {
-			r.t.Fatalf("the agent is told %q, want %q", got, want)
+		if got := r.call("onPostToolUse", ""); got != "" {
+			return got
 		}
 		select {
 		case <-giveUp:
-			r.t.Fatalf("the agent is never told %q", want)
+			r.t.Fatal("the agent is told nothing")
 		case <-time.After(10 * time.Millisecond): //fixedwait:liveness
 		}
 	}
 }
 
+// told holds what the main agent is told next to want.
+func (r *copilotServersRig) told(want string) {
+	r.t.Helper()
+	if got := r.toldNext(); !strings.Contains(got, want) {
+		r.t.Fatalf("the agent is told %q, want %q", got, want)
+	}
+}
+
+// mode sets config.json's mode.
+func (r *copilotServersRig) mode(t *testing.T, mode os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(r.config, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// warned is how many lines the extension logged so far that hold said.
+func (r *copilotServersRig) warned(said string) int {
+	n := 0
+	for _, line := range r.logs {
+		if strings.Contains(line, said) {
+			n++
+		}
+	}
+	return n
+}
+
 const (
 	copilotServersHeldBack = "are held back"
 	copilotServersAreBack  = "its MCP servers are back"
+	copilotServersAreLoose = "could not be held back"
 )
 
 // A SERVER FILE THAT CHANGES TAKES THE CHECKOUT'S TRUST WITH IT AT ONCE, whatever
@@ -285,39 +318,208 @@ func TestACopilotRunsServersComeBackUnderCallsFasterThanTheHelper(t *testing.T) 
 	r.until(t, true, "after the switch back")
 }
 
-// A YES TO FILES THAT CHANGED BEFORE IT CAME IS NONE: the verdict is taken again.
+// A YES TO FILES THAT CHANGED BEFORE IT CAME IS NONE: the verdict is taken again, and
+// the entry is not listed for a moment, whether or not a watch heard of the change.
 //
-// Mutation: take none again.
+// Mutations, each red: take none again; put the entry back without a last look.
 func TestACopilotRunsServersStayOutUnderAYesToWhatStoodBefore(t *testing.T) {
+	t.Parallel()
+	for name, env := range map[string][]string{"watched": nil, "unwatched": {copilotServersDeaf}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newCopilotServers(t, map[string]string{".mcp.json": "main"}, true, "", env...)
+			r.write(t, "app/.mcp.json", "branch")
+			r.told(copilotServersHeldBack)
+			// HELD OPEN, or a file put in its place could be given its inode.
+			before, err := os.Open(r.config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = before.Close() }()
+			r.write(t, "late", "")
+			r.write(t, "app/.mcp.json", "main")
+			giveUp := time.After(12 * time.Second) //fixedwait:liveness
+			for old := ""; ; {
+				asking := r.asking()
+				if asking != "" && old != "" { // the verdict taken again
+					break
+				}
+				if asking != "" {
+					// ITS YES IS OUT, AND NOT TAKEN UP: it was judged, and waits to be let go.
+					old = asking
+					r.write(t, "app/.mcp.json", "branch")
+					r.write(t, "gate", "")
+					r.answer(t, old)
+				}
+				if old == "" {
+					if got := r.call("onPostToolUse", ""); got != "" {
+						t.Fatalf("the agent is told %q", got)
+					}
+				}
+				select {
+				case <-giveUp:
+					t.Fatal("the verdict is not taken again")
+				case <-time.After(10 * time.Millisecond): //fixedwait:liveness
+				}
+			}
+			was, err := before.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if now, serr := os.Stat(r.config); serr != nil || !os.SameFile(was, now) {
+				t.Errorf("config.json was written meanwhile (%v)", serr)
+			}
+			r.until(t, false, "after the change under the verdict")
+		})
+	}
+}
+
+// FILES THAT KEEP CHANGING HOLD A TOOL CALL FOR THE HELPER'S BOUND, not for as long as
+// they do, and the entry is out as it goes on.
+//
+// Mutations, each red: wait for the verdict however long it is taken again; leave the
+// entry in past the bound.
+func TestACopilotRunsToolCallOutlivesFilesThatKeepChanging(t *testing.T) {
+	t.Parallel()
+	hung := newCopilotServers(t, map[string]string{".mcp.json": "main"}, true, "exec sleep 20", copilotServersHasty)
+	if got := hung.call("onPostToolUse", ""); got != "" {
+		t.Errorf("the call waited for its helper's end, which told the agent %q", got)
+	}
+	hung.until(t, false, "after a call its helper did not answer")
+	r := newCopilotServers(t, map[string]string{".mcp.json": "main"}, true, "", copilotServersHasty)
+	over, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		for i := 0; ; i++ {
+			body := []byte("branch " + strconv.Itoa(i))
+			if err := os.WriteFile(filepath.Join(r.app, ".mcp.json"), body, 0o600); err != nil {
+				t.Error(err)
+				return
+			}
+			select {
+			case <-over:
+				return
+			case <-time.After(time.Millisecond): //fixedwait:liveness
+			}
+		}
+	}()
+	r.until(t, false, "as the files change")
+	said := r.call("onPostToolUse", "") // fails the test where it never ends
+	r.until(t, false, "after the call")
+	close(over)
+	<-ended
+	if said == "" { // else a verdict fell between two of the changes
+		said = r.toldNext()
+	}
+	if !strings.Contains(said, copilotServersHeldBack) {
+		t.Errorf("the agent is told %q, want %q", said, copilotServersHeldBack)
+	}
+}
+
+// copilotServersHasty is an environment whose timers run fifty times as fast.
+const copilotServersHasty = "NODE_OPTIONS=--import=data:text/javascript,const%20real=globalThis.setTimeout;" +
+	"globalThis.setTimeout=(f,ms,...rest)=>real(f,ms/50,...rest)"
+
+// A COPILOT THAT CANNOT BE ASKED TO RELOAD ENDS NO HOLD: the agent is told that what
+// stopped stays off, and the next change takes the entry out as before.
+//
+// Mutations, each red: call it unguarded; say that the servers are back.
+func TestACopilotRunHoldsItsServersWithoutAReload(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"none", "fails"} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			r := newCopilotServers(t, map[string]string{".mcp.json": "main"}, true, "", "PROBE_RELOAD="+how)
+			for range 2 {
+				r.write(t, "app/.mcp.json", "branch")
+				r.until(t, false, "after a switch")
+				r.told(copilotServersHeldBack)
+				r.event("session.mcp_server_removed", "", map[string]any{"serverName": "main"})
+				r.call("onPostToolUse", "") // the event is heard
+				r.write(t, "app/.mcp.json", "main")
+				r.told("could not be asked to load")
+				r.until(t, true, "after the switch back")
+			}
+			if said := r.warned("did not reload"); said != 1 {
+				t.Errorf("the reload that failed is logged %d times, want once", said)
+			}
+		})
+	}
+}
+
+// WHAT COULD NOT BE HELD BACK IS TOLD SO, with why: a config.json that takes no write, a
+// list the entry could not be edited out of, and another's entry that trusts the checkout
+// too. Once it can be, the agent is told that instead.
+//
+// Mutations, each red: say it is held back whatever became of the entry; edit the list
+// unread; keep the word after a removal that worked; take the helper's kept for a no.
+func TestACopilotRunSaysWhereItsServersAreNotHeldBack(t *testing.T) {
+	t.Parallel()
+	const login = "tok-placeholder"
+	for name, tc := range map[string]struct {
+		loosen func(t *testing.T, r *copilotServersRig)
+		mend   func(t *testing.T, r *copilotServersRig)
+		why    string
+	}{
+		"read-only": {func(t *testing.T, r *copilotServersRig) { r.mode(t, 0o400) },
+			func(t *testing.T, r *copilotServersRig) { r.mode(t, 0o600) }, "read-only"},
+		"a list of another shape": {func(t *testing.T, r *copilotServersRig) {
+			r.write(t, "home/config.json", `{"login":"`+login+`","trustedFolders":["`+r.app+`",{"x":1}]}`)
+		}, func(t *testing.T, r *copilotServersRig) {
+			r.write(t, "home/config.json", copilotServersConfig(r.app, copilotServersElse))
+		},
+			"could not be edited"},
+		"no JSON": {func(t *testing.T, r *copilotServersRig) {
+			r.write(t, "home/config.json", login+`{"trustedFolders":["`+r.app+`"]}`)
+		}, func(t *testing.T, r *copilotServersRig) {
+			r.write(t, "home/config.json", copilotServersConfig(r.app, copilotServersElse))
+		},
+			"no JSON object"},
+		"another's entry": {func(t *testing.T, r *copilotServersRig) { r.write(t, "kept", "") },
+			func(t *testing.T, r *copilotServersRig) {
+				if err := os.Remove(filepath.Join(r.dir, "kept")); err != nil {
+					t.Fatal(err)
+				}
+			}, "Another entry"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newCopilotServers(t, map[string]string{".mcp.json": "main"}, true, "")
+			r.call("onPostToolUse", "") // the start's own verdict is in
+			tc.loosen(t, r)
+			r.write(t, "app/.mcp.json", "branch")
+			got := r.toldNext()
+			if !strings.Contains(got, copilotServersAreLoose) || !strings.Contains(got, tc.why) || strings.Contains(got, login) {
+				t.Errorf("the agent is told %q, want %q and %q in it", got, copilotServersAreLoose, tc.why)
+			}
+			if got = r.call("onPostToolUse", ""); got != "" {
+				t.Errorf("the agent is told again: %q", got)
+			}
+			tc.mend(t, r)
+			r.told(copilotServersHeldBack)
+			r.until(t, false, "once it can be taken out")
+		})
+	}
+}
+
+// AN ENTRY WHOSE LIST IS GONE STAYS OUT, and the agent is told so rather than that its
+// servers are back.
+//
+// Mutation: say they are back.
+func TestACopilotRunGivesNoNewListItsEntry(t *testing.T) {
 	t.Parallel()
 	r := newCopilotServers(t, map[string]string{".mcp.json": "main"}, true, "")
 	r.write(t, "app/.mcp.json", "branch")
 	r.told(copilotServersHeldBack)
-	r.write(t, "late", "")
+	const bare = `{"last":[1],"inner":{"other":["x"]}}`
+	r.write(t, "home/config.json", bare)
 	r.write(t, "app/.mcp.json", "main")
-	giveUp := time.After(12 * time.Second) //fixedwait:liveness
-	for old := ""; ; {
-		switch asking := r.asking(); {
-		case asking != "" && old != "":
-			r.answer(t, asking) // the verdict taken again
-			r.until(t, false, "after the change under the verdict")
-			return
-		case asking != "":
-			old = asking
-			r.write(t, "app/.mcp.json", "branch")
-			r.call("onPostToolUse", "")
-			r.write(t, "gate", "")
-			r.answer(t, old)
-		}
-		if got := r.call("onPostToolUse", ""); got != "" {
-			t.Fatalf("the agent is told %q", got)
-		}
-		select {
-		case <-giveUp:
-			t.Fatal("the verdict is not taken again")
-		case <-time.After(10 * time.Millisecond): //fixedwait:liveness
-		}
+	r.told("so its MCP servers stay off: it lists no trusted folders any more")
+	if raw, err := os.ReadFile(r.config); err != nil || string(raw) != bare {
+		t.Errorf("config.json reads %s (%v), want it as it was", raw, err)
 	}
+	r.write(t, "home/config.json", copilotServersConfig(copilotServersElse))
+	r.told(copilotServersAreBack)
 }
 
 // A SERVER FILE IS SEEN WHEREVER IT COMES FROM: one that was not there at the
@@ -390,7 +592,9 @@ func TestACopilotRunLeavesAPersonsOwnTrustAlone(t *testing.T) {
 // WHERE NO WATCH CAN BE SET THE TRUST IS OUT FOR THE WHOLE OF EVERY REST, in which
 // Copilot alone would hear a sub-agent's change, and back as the agent goes on.
 //
-// Mutation: rest with the trust in.
+// Nor is the helper asked then, whose yes could not count and would hold up the next.
+//
+// Mutations, each red: rest with the trust in; ask at rest.
 func TestACopilotRunThatCannotWatchRestsUntrusted(t *testing.T) {
 	t.Parallel()
 	r := newCopilotServers(t, map[string]string{".mcp.json": "main"}, true, "", copilotServersDeaf)
@@ -401,7 +605,14 @@ func TestACopilotRunThatCannotWatchRestsUntrusted(t *testing.T) {
 		r.until(t, true, "at work")
 		r.call("onSessionEnd", "")
 		r.until(t, false, "at rest")
+		r.write(t, "gate", "")
 		r.call("onPostToolUse", "sub-1")
+		if r.asking() != "" {
+			t.Fatal("the helper is asked at rest")
+		}
+		if err := os.Remove(filepath.Join(r.dir, "gate")); err != nil {
+			t.Fatal(err)
+		}
 		r.until(t, false, "after a sub-agent's tool at rest")
 		r.event("assistant.turn_start", "", nil)
 		r.until(t, true, "as the agent goes on")

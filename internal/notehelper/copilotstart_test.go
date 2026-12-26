@@ -1116,13 +1116,14 @@ func TestCheckoutStartNamesTheStartWhoseConfigLoads(t *testing.T) {
 }
 
 // THE CHECKOUT A RUN STARTED IN IS JUDGED AGAIN DURING IT, by the trusts it was
-// launched with: a config that changed loses its entry, one that is back gets it
-// again, and everybody else's stays. A verdict that changes nothing writes nothing,
-// since a Copilot reading the list in between would find the entry gone.
+// launched with, AND WRITES NONE OF THE TRUSTED FOLDERS: what it judged may have changed
+// by then. An entry of a person's that trusts what the seat does not is told apart from
+// a no, and the run's end takes out what was put back.
 //
 // Mutations, each red: judge the first checkout rather than the one started in;
-// set the folders where they stand as they should; answer the word whatever the
-// verdict; leave the start's mark without its entry, or with a person's own.
+// set the folders as a start does; answer the word whatever the verdict, or a no for
+// a person's entry; record nothing; leave the start's mark without its entry, or with
+// a person's own.
 func TestTheCheckoutARunStartedInIsJudgedAgainDuringIt(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
@@ -1191,6 +1192,21 @@ func TestTheCheckoutARunStartedInIsJudgedAgainDuringIt(t *testing.T) {
 			if err = os.WriteFile(config, raw, 0o600); err != nil {
 				t.Fatal(err)
 			}
+			// edit takes the checkout's entry out, or puts add in, as the run's extension does.
+			edit := func(add string) {
+				t.Helper()
+				raw, oerr := os.ReadFile(r.config)
+				if oerr != nil {
+					t.Fatal(oerr)
+				}
+				next, _, oerr := copilottrust.Edit(raw, []string{app}, add)
+				if oerr != nil {
+					t.Fatal(oerr)
+				}
+				if oerr = os.WriteFile(r.config, next, 0o600); oerr != nil {
+					t.Fatal(oerr)
+				}
+			}
 			held := func(when, word string, folders []string) {
 				t.Helper()
 				var out, errs bytes.Buffer
@@ -1224,13 +1240,23 @@ func TestTheCheckoutARunStartedInIsJudgedAgainDuringIt(t *testing.T) {
 			}
 			word := ""
 			if tc.away {
-				word = "trusted\n" // the person's answer
+				word = "kept\n" // the person's answer
 			}
-			held("changed", word, tc.changed)
+			held("changed", word, tc.trusted) // it judges, and writes none of them
+			edit("")
+			held("changed, its entry out", word, tc.changed)
 			if err = os.WriteFile(servers, []byte(main), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			held("back", "trusted\n", tc.trusted)
+			// ANOTHER BOX'S END TOOK THE START'S RECORD'S PART: this run's end still takes
+			// out what its extension puts back.
+			if err = os.Remove(r.trusts(tc.person).Added); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			held("back", "trusted\n", tc.changed)
+			if !tc.away {
+				edit(app)
+			}
 			if tc.linked {
 				if code, said := r.untrust(t); code != exitDone {
 					t.Errorf("the run's end exits %d: %s", code, said)

@@ -9,8 +9,12 @@
 // folders again as it does. So at the first sign of a change this process takes
 // the checkout's entry out of them AT ONCE, AND BY ITSELF: a helper started for
 // it could come too late, or not at all. Only then is the note helper asked for
-// the digest (copilot-held, internal/notehelper), which puts the entry back
-// where the seat trusts it. Anything but its clean yes leaves the entry out.
+// the digest (copilot-held, internal/notehelper). Anything but its clean yes
+// leaves the entry out.
+//
+// THIS PROCESS PUTS IT BACK ITSELF TOO, in one step with a last look at the files:
+// the helper, writing it after its digest, could put it over files changed since,
+// while the main agent rests and Copilot reads.
 //
 // THE FILES ARE WATCHED BY THEIR DIRECTORIES, since git replaces a file rather
 // than writing into it, and each directory is watched again where git replaced
@@ -29,8 +33,8 @@ import { basename, dirname, join } from "node:path"
 // reads again on a change: of its other config a change alone starts nothing.
 const serverFiles = [".mcp.json", ".github/mcp.json"]
 
-// askMs bounds the note helper's answer: it digests a few files, and may wait
-// for another run's hold of config.json.
+// askMs bounds the note helper's answer, which digests a few files, and what one
+// tool call or rest waits for it.
 const askMs = 10_000
 
 // settleMs is when a refused digest is taken once more: git writes a server file
@@ -53,7 +57,20 @@ const heldMessage = (folder) =>
   "trusts. To have this one load from the next run on, trust it with `trust_repository_config`"
 const backMessage = (folder) =>
   `crewlet: the Copilot config of ${folder} is one your seat trusts again, so its MCP servers are back`
+const looseMessage = (folder, why) =>
+  `crewlet: the MCP servers of ${folder} could not be held back: as it stands now, its Copilot config is none your seat ` +
+  `is known to trust, and Copilot goes on trusting it, so the servers it names may start. ${why}`
+const unloadedMessage = (folder) =>
+  `crewlet: the Copilot config of ${folder} is one your seat trusts again, but Copilot could not be asked to load its ` +
+  "MCP servers again: those that stopped come back with the next run"
+const lostMessage = (folder, why) =>
+  `crewlet: the Copilot config of ${folder} is one your seat trusts again, but its folder could not be put back into ` +
+  `those Copilot trusts, so its MCP servers stay off: ${why}`
 const stuckMessage = "crewlet: the repository's folder could not be taken out of the folders Copilot trusts: "
+const keptMessage = "Another entry of its trusted folders, which no run may take out, trusts it"
+
+// reason is error's first line.
+const reason = (error) => String(error?.message ?? error).split("\n")[0]
 
 // holdingServers is the hold of the run whose start left its checkout, and then
 // the entries of the engine's that trust it, as one JSON list in the file mark;
@@ -67,14 +84,19 @@ export function holdingServers({ file, mark, helper, launch, session, warn }) {
   } catch {}
   const [folder, ...entries] = marked
   if (entries.length === 0) return null
+  const own = entries[entries.length - 1] // the start's own spelling
 
   let seen = content(folder)
   let out = false // the entry is taken out
   let held = false // the seat trusts none of what stands there
-  let told = false // the main agent was told so
+  let kept = false // an entry no run may take out trusts what the seat does not
+  let told = "" // what the main agent was told last, "" for servers as at the start
   let resting = false // the main agent rests
   let dropped = false // Copilot stopped a server while the entry was out
-  let stuck = false
+  let stuck = "" // why the entry could not be taken out
+  let lost = "" // why it could not be put back
+  let unloaded = false // servers Copilot stopped, and could not be asked to load again
+  let refused = false // a reload failed, which was said
   let asking = null
   let again = false
   let settle = null
@@ -82,25 +104,41 @@ export function holdingServers({ file, mark, helper, launch, session, warn }) {
   const takeOut = () => {
     out = true
     try {
-      drop(file, entries)
+      rewrite(file, (raw) => without(raw, entries))
+      stuck = ""
     } catch (error) {
-      if (stuck) return
-      stuck = true
-      warn(stuckMessage + String(error?.message ?? error).split("\n")[0])
+      if (stuck === "") warn(stuckMessage + reason(error))
+      stuck = reason(error)
     }
   }
 
-  // verdict is the helper's: whether Copilot may trust the folder as it stands.
+  // putIn puts the entry back, false where it could not be: it then stays out.
+  const putIn = () => {
+    try {
+      rewrite(file, (raw) => withEntry(raw, own))
+      lost = ""
+      return true
+    } catch (error) {
+      if (lost === "") {
+        warn("crewlet: the repository's folder could not be put back into the folders Copilot trusts: " + reason(error))
+      }
+      lost = reason(error)
+      return false
+    }
+  }
+
+  // verdict is the helper's: "trusted" where the seat trusts the folder as it
+  // stands, "kept" where another's entry trusts it all the same, or anything else.
   const verdict = () =>
     new Promise((resolve) => {
       const options = { encoding: "utf8", timeout: askMs, killSignal: "SIGKILL" }
       try {
         const child = execFile(helper, ["-adapter", "copilot-held", "-config", launch], options, (error, answer) =>
-          resolve(error === null && answer === "trusted\n"),
+          resolve(error === null ? answer : ""),
         )
         child.stdin?.end()
       } catch {
-        resolve(false)
+        resolve("")
       }
     })
 
@@ -126,14 +164,18 @@ export function holdingServers({ file, mark, helper, launch, session, warn }) {
       do {
         again = false
         const wasOut = out
-        yes = await verdict()
+        const answer = await verdict()
+        yes = answer === "trusted\n"
+        kept = answer === "kept\n"
+        // FROM HERE TO THE ENTRY'S RETURN NOTHING ELSE RUNS: a change after this look
+        // is one the watch hears of, and look takes the entry out for.
         const now = content(folder)
         if (now !== seen) {
           seen = now
           again = true
         }
-        if (again || !yes || exposed()) takeOut()
-        else if (wasOut) back()
+        if (again || !yes || exposed() || !putIn()) takeOut()
+        else void back(wasOut)
       } while (again)
       held = !yes
     })().finally(() => {
@@ -142,11 +184,21 @@ export function holdingServers({ file, mark, helper, launch, session, warn }) {
     return asking
   }
 
-  const back = () => {
+  // back is the entry in again. A COPILOT WITH NO reload, or whose reload fails, ends
+  // no hold: it is said once, and the agent is told what stays off.
+  const back = async (wasOut) => {
     out = false
-    if (!dropped && !resting) return
+    if (!wasOut || (!dropped && !resting)) return
+    const stopped = dropped
     dropped = false
-    session.rpc.mcp.reload().catch((error) => warn("crewlet: Copilot did not reload the repository's servers: " + error))
+    try {
+      await session.rpc.mcp.reload()
+      unloaded = false
+    } catch (error) {
+      if (!refused) warn("crewlet: Copilot did not reload the repository's servers: " + reason(error))
+      refused = true
+      unloaded ||= stopped
+    }
   }
 
   // look is one look at the files: a change takes the entry out before
@@ -167,11 +219,21 @@ export function holdingServers({ file, mark, helper, launch, session, warn }) {
   const watched = watching(folder, look)
 
   // settled is a look, an entry that is out asked for anew. ONLY A CHANGE NOT YET
-  // JUDGED IS WAITED FOR, so a helper that hangs holds one tool call, not each.
+  // JUDGED IS WAITED FOR, so a helper that hangs holds one tool call, not each; and
+  // for askMs, since files that keep changing keep it asked. The entry is out then.
   const settled = async () => {
     look()
     if (out) void ask()
-    if (!held) await asking
+    if (held || asking === null) return
+    let late
+    const over = new Promise((resolve) => {
+      late = setTimeout(() => {
+        if (asking !== null) takeOut()
+        resolve()
+      }, askMs)
+    })
+    await Promise.race([asking, over])
+    clearTimeout(late)
   }
 
   // THE START'S OWN VERDICT, for a change between the launch's look and this
@@ -198,9 +260,15 @@ export function holdingServers({ file, mark, helper, launch, session, warn }) {
     },
     // line is what the main agent is to be told now, "" for nothing.
     line() {
-      if (held === told) return ""
-      told = held
-      return held ? heldMessage(folder) : backMessage(folder)
+      let now = ""
+      if (held && stuck !== "") now = looseMessage(folder, "Its folder could not be taken out of those Copilot trusts: " + stuck)
+      else if (held && kept) now = looseMessage(folder, keptMessage)
+      else if (held) now = heldMessage(folder)
+      else if (lost !== "") now = lostMessage(folder, lost)
+      else if (unloaded) now = unloadedMessage(folder)
+      if (now === told) return ""
+      told = now
+      return now === "" ? backMessage(folder) : now
     },
   }
 }
@@ -280,21 +348,22 @@ function watching(folder, changed) {
   }
 }
 
-// drop takes entries out of the trusted folders config.json at file lists, the rest
-// of the file as it stands, and replaces the file whole where its links lead.
+// rewrite puts what change makes of the config.json at file in its place, replacing
+// the file whole where its links lead; one that is not there trusts nothing.
 // It takes no lock, which could be held longer than Copilot waits: what another
 // run's start writes in the same instant the next look sets right.
-function drop(file, entries) {
+function rewrite(file, change) {
   for (let i = 0; i < writeTries; i++) {
     let at, raw
     try {
       at = realpathSync(file)
       raw = readFileSync(at, "utf8")
     } catch (error) {
-      if (error?.code === "ENOENT") return
-      throw error
+      if (error?.code !== "ENOENT") throw error
+      change("{}")
+      return
     }
-    const next = without(raw, entries)
+    const next = change(raw)
     if (next === raw) return
     const mode = statSync(at).mode & 0o777
     if ((mode & 0o222) === 0) throw new Error(at + " is read-only")
@@ -317,17 +386,50 @@ function drop(file, entries) {
 // name, the list, and what stands between them.
 const folderList = /("(?:[^"\\]|\\.)*")(\s*:\s*)(\[(?:[\s,]|"(?:[^"\\]|\\.)*")*\])/g
 
-// without is raw, a config.json, with none of entries in its lists of trusted
-// folders, whichever spelling of their name Copilot takes (copilottrust, isKey).
-function without(raw, entries) {
+// listsFolders is whether Copilot takes name for its lists of trusted folders
+// (copilottrust, isKey).
+const listsFolders = (name) => name.replace(/[_-]/g, "").toLowerCase() === "trustedfolders"
+
+// listed is the folders raw, a config.json, trusts, as a JSON reader takes it past
+// the comment lines it opens with (copilottrust, commentLines).
+function listed(raw) {
+  let config = null
+  try {
+    config = JSON.parse(raw.replace(/^(?:[^\S\r\n]*\/\/[^\r\n]*(?:\r\n|\r|\n|$))*/, "") || "{}")
+  } catch {
+    // SAID WITHOUT THE PARSER'S WORDS, which quote the file, and it holds the login.
+  }
+  if (config === null) throw new Error("Copilot's config.json holds no JSON object")
+  return Object.keys(config).filter(listsFolders).flatMap((name) => config[name] ?? [])
+}
+
+// relisted is raw with change made of each of its lists of trusted folders.
+function relisted(raw, change) {
   return raw.replace(folderList, (member, name, colon, value) => {
+    let folders
     try {
-      if (JSON.parse(name).replace(/[_-]/g, "").toLowerCase() !== "trustedfolders") return member
-      const folders = JSON.parse(value)
-      const left = folders.filter((f) => !entries.includes(f))
-      return left.length < folders.length ? name + colon + JSON.stringify(left) : member
+      if (!listsFolders(JSON.parse(name))) return member
+      folders = JSON.parse(value)
     } catch {
       return member // no member's name, but the text between two strings
     }
+    const next = change(folders)
+    return next.length === folders.length ? member : name + colon + JSON.stringify(next)
   })
+}
+
+// without is raw with none of entries listed, AS A JSON READER THEN FINDS IT, since a
+// list written in a way folderList does not take would go on trusting them.
+function without(raw, entries) {
+  const next = relisted(raw, (folders) => folders.filter((f) => !entries.includes(f)))
+  if (listed(next).some((f) => entries.includes(f))) throw new Error("its list of trusted folders could not be edited")
+  return next
+}
+
+// withEntry is raw with entry listed; one whose list is gone is not given another.
+function withEntry(raw, entry) {
+  if (listed(raw).includes(entry)) return raw
+  const next = relisted(raw, (folders) => [...folders, entry])
+  if (!listed(next).includes(entry)) throw new Error("it lists no trusted folders any more")
+  return next
 }

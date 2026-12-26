@@ -76,6 +76,10 @@ const session = {
   },
 }
 
+// A COPILOT WITH NO rpc.mcp, or one whose reload fails.
+if (process.env.PROBE_RELOAD === "none") delete session.rpc.mcp
+if (process.env.PROBE_RELOAD === "fails") session.rpc.mcp.reload = async () => Promise.reject(new Error("no reload"))
+
 async function hook(name, input) {
   try {
     const output = await hooks[name]?.(input, { sessionId: "probe" })
