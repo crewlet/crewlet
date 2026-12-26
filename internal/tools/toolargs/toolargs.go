@@ -51,7 +51,9 @@
 // a string's escapes are spellings and key equal; `1.0` and `1` are two texts
 // and key apart; a key written twice reads its last value, as [Decode] does.
 // Never the canonical form [Of] makes: the log keeps the arguments as sent, and
-// a reader outside the tool's schema cannot rebuild that form.
+// a reader outside the tool's schema cannot rebuild that form. A tool the arguments
+// cite is the one exception, logged under its own name (internal/tools.Citing): a
+// harness that wrote its own name for it keys such a call apart.
 package toolargs
 
 import (

@@ -15,16 +15,17 @@ import (
 )
 
 // Walk is the manifest of h's config in the checkout fsys, in path byte order:
-// every file under each of h's [Roots] that exists, never following a link
+// every file under each of h's [Roots], and of the folders of plugins its config
+// names ([AllRoots]), that exists, never following a link
 // (package doc). It refuses, before hashing past them, a config beyond
 // [MaxFiles] or [MaxBytes], and one holding a link out of the roots, a file
 // that is neither regular nor a link, or a path that is not UTF-8. fsys's
 // Open must not wait on what it opens: the checkout's writer may swap a FIFO
 // in where a listing found a file or a directory.
-func Walk(fsys fs.ReadLinkFS, h Harness) ([]File, error) {
-	roots := Roots(h)
-	if roots == nil {
-		return nil, fmt.Errorf("%w: %q", ErrUnknownHarness, h)
+func Walk(fsys fs.ReadLinkFS, h Harness, plugins ...string) ([]File, error) {
+	roots, err := AllRoots(h, plugins...)
+	if err != nil {
+		return nil, err
 	}
 	w := walker{fsys: fsys, roots: roots, buf: make([]byte, copyBufferBytes)}
 	for _, root := range roots {
@@ -158,7 +159,7 @@ func (w *walker) resolve(p, target string) error {
 		}
 		at = append(at, name)
 		here := strings.Join(at, "/")
-		if !underRoots(w.roots, here) {
+		if !UnderRoots(w.roots, here) {
 			return refuse("passes " + strconv.Quote(here) + ", outside the config directories")
 		}
 		if !found {

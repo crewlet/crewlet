@@ -221,7 +221,9 @@ func (s *Service) PostCredentials(w http.ResponseWriter, r *http.Request) {
 		// was never shown and is gone — beside this attempt's value, a
 		// token that verifies against nothing. A mint that answered
 		// `unknown` is retried as a new mint; the one that may have
-		// landed is a token nobody holds, and it expires.
+		// landed is a token nobody holds, and it expires. An answer lost
+		// INSIDE this request is another matter: the secret is still at
+		// hand, and the domain reads the record back.
 		OpID:   opID,
 		Reason: reason,
 	})
@@ -246,6 +248,9 @@ func (s *Service) PostCredentials(w http.ResponseWriter, r *http.Request) {
 				"unvouched", minted.Result.Unvouched)
 			httpjson.UnknownOutcome(w, auth.RetryIdentity(nil), opID,
 				minted.Result.Unvouched, httpjson.Detail{"detail": mintUnknown})
+			return
+		}
+		if s.answerUnshown(w, r, err, id, mintEnded, mintUnshown) {
 			return
 		}
 		s.answerWrite(w, r, opID, minted.Result, err, nil)
@@ -288,6 +293,35 @@ func (s *Service) PostCredentials(w http.ResponseWriter, r *http.Request) {
 // operation it names finds the attempt in the trail, and is no retry.
 const mintUnknown = "Couldn't confirm the token was created. Create another " +
 	"one."
+
+// What a mint is answered whose token was created and can't be shown: it has ended
+// since, or this node can't read it back.
+const (
+	mintEnded = "The token was created and has since been revoked or ended. " +
+		"Create another one."
+	mintUnshown = "The token was created, but this server can't show it. Revoke " +
+		"it and create another one."
+)
+
+// answerUnshown answers a credential that was created under id and whose value nobody
+// will be shown, with ended or unshown, and reports whether err is one. THE ID GOES TO
+// WHO ASKED, to revoke it by.
+func (s *Service) answerUnshown(w http.ResponseWriter, r *http.Request, err error,
+	id, ended, unshown string) bool {
+
+	switch {
+	case errors.Is(err, iamdomain.ErrEndedSince):
+		httpjson.FailWithFields(w, http.StatusConflict, httpjson.CodeStale,
+			httpjson.Detail{"detail": ended, "credential": id})
+	case errors.Is(err, iamdomain.ErrCollapsed):
+		log.WarnContext(r.Context(), "api_iam_credential_unshown", "path", r.URL.Path, "error", err)
+		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, 0,
+			httpjson.Detail{"detail": unshown, "credential": id})
+	default:
+		return false
+	}
+	return true
+}
 
 // DeleteCredential is `DELETE /iam/credentials/{id}`.
 //
