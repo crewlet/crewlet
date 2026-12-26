@@ -13,8 +13,8 @@ jobs:
         include:
           - {n: close-1, retry: ''}
           - {n: close-2, retry: ''}
-          - {n: retry-1, retry: '1'}
-          - {n: retry-2, retry: '1'}
+          - {n: close-3, retry: ''}
+          - {n: close-4, retry: ''}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

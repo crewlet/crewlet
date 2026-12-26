@@ -1,5 +1,6 @@
 # The whole package's race build beside five copies of the one case, for nine minutes.
 cp rig/zz_lost_internal_test.go.txt tree/internal/queue/jetstream/zz_lost_internal_test.go
+(cd tree && git apply ../rig/a.patch && python3 ../rig/count.py) || exit 1
 cd tree && go test -race -c -o /tmp/j.test ./internal/queue/jetstream || exit 1
 cd internal/queue/jetstream; mkdir -p /tmp/o; end=$((SECONDS+540))
 (i=0; while [ $SECONDS -lt $end ]; do i=$((i+1)); timeout 600 /tmp/j.test -test.skip '^TestZZLost$' -test.timeout 590s > /tmp/whole-$i 2>&1; done) &
@@ -14,6 +15,8 @@ n() { echo "$1" | grep -c .; }
 echo "retry='$ZZ_RETRY' runs $(ls /tmp/o/*.x | wc -l) over $(grep -l 'EXTERNAL over' /tmp/o/*.x | wc -l) failed $(n "$bad") cut $(n "$cut") failed-and-cut $(n "$(echo "$bad" | xargs -r grep -l 'CLIENT disconnected')")"
 grep -h '^ *--- FAIL\|copyread_test.go' /tmp/whole-* | head -n 10; ls /tmp/whole-* | wc -l
 grep -h 'NOTICE' /tmp/o/*.x | sed 's/^ZZ [0-9]* *[0-9.]* //; s/cid:[0-9]*/cid/; s/127.0.0.1:[0-9]*/addr/; s/with .*//' | sort | uniq -c | sort -rn | head -n 12
+echo "asked before the cut, by kind, in the runs that were cut (external half's log only)"
+for f in $cut; do sed '/CLIENT disconnected/q' "$f" | grep -o 'ZZASK external [a-z]*' | sort | uniq -c | tr '\n' ' '; echo " $f last-asks-after: $(sed '1,/CLIENT disconnected/d' "$f" | grep -o 'ZZASK external [a-z]*' | cut -d' ' -f3 | tr '\n' ' ') $(grep -o 'over failed=.*' "$f")"; done
 for f in $(echo "$bad" | head -n 4) $(echo "$cut" | head -n 3); do
-  echo "=== $f"; grep '^ZZ\|_test.go:\|--- ' "$f" | grep -v 'JetStream connection closed' | cut -c1-300 | tail -n 170
+  echo "=== $f"; grep '^ZZ\|ZZASK\|_test.go:\|--- ' "$f" | grep -v 'JetStream connection closed' | cut -c1-300 | tail -n 170
 done
