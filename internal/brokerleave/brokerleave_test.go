@@ -111,7 +111,8 @@ func TestTheFirstInTheOrderGoesAtOnce(t *testing.T) {
 					})
 				}
 				asks.Wait()
-				// One that asked alone, before the other began, goes whatever its place.
+				// One that asked alone, before the other began, goes whatever its place; beside a broken one
+				// it is kept by that one's list then.
 				if got[c.first] != nil {
 					if got[c.second] != nil {
 						t.Fatalf("neither went: %v; %v", got[c.first], got[c.second])
@@ -119,7 +120,9 @@ func TestTheFirstInTheOrderGoesAtOnce(t *testing.T) {
 					if c.broken != "" {
 						t.Fatalf("the ordered one went beside a broken one: %v", got[c.first])
 					}
-				} else if no := kept(t, got[c.second]); !slices.Equal(no.Leaving, []string{c.first}) {
+				} else if no := kept(t, got[c.second]); !slices.Equal(no.Leaving, []string{c.first}) &&
+					(c.broken == "" || !slices.Equal(no.Stopped, []string{c.broken})) {
+
 					t.Fatalf("the other is kept by %+v, want %s leaving", no, c.first)
 				}
 				for _, leave := range leaves {
