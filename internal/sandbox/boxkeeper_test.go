@@ -220,7 +220,7 @@ func TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt(t *testing.T) {
 	runs := func(boot string) func(*movedSeat) {
 		return func(s *movedSeat) { s.at, s.atErr = BoxHost{Boot: boot}, nil }
 	}
-	starting := func(s *movedSeat) { s.at, s.atErr = BoxHost{Returns: true}, nil }
+	starting := func(s *movedSeat) { s.at, s.atErr = BoxHost{Awaited: "is starting again"}, nil }
 	unread := func(s *movedSeat) { s.at, s.atErr = BoxHost{}, errors.New("no answer") }
 	gone := func(s *movedSeat) { s.at, s.atErr = BoxHost{}, nil }
 	says := func(boot string) func(*movedSeat) {
@@ -326,7 +326,7 @@ func TestAWaitForABoxsHostIsSaidOnce(t *testing.T) {
 	logs := captureLogs(t)
 	inBubble(t, func(t *testing.T) {
 		s := newMovedSeat(t)
-		for _, at := range []BoxHost{{Boot: hostBoot}, {Returns: true}, {Returns: true}, {Boot: "node-a:2"}} {
+		for _, at := range []BoxHost{{Boot: hostBoot}, {Awaited: "is starting again"}, {Awaited: "is starting again"}, {Boot: "node-a:2"}} {
 			s.at = at
 			if s.look(boxHostLook); !s.waits() {
 				t.Fatalf("the holder let the box go with its host %+v", at)
@@ -891,7 +891,7 @@ func TestARetirementLetsItsRunsBoxGo(t *testing.T) {
 		}
 	}
 	for name, at := range map[string]BoxHost{
-		"its host starting again": {Returns: true},
+		"its host starting again": {Awaited: "is starting again"},
 		"its host yet to begin":   {Boot: hostBoot},
 	} {
 		t.Run(name, func(t *testing.T) {

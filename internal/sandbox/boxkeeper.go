@@ -54,8 +54,9 @@ var errHostKeeps = errors.New("sandbox: the run's box is its host's to keep, whi
 type BoxHost struct {
 	// Boot is the process running its engine, "" where none does.
 	Boot string
-	// Returns says that the node is started again, however many of its starts failed.
-	Returns bool
+	// Awaited is why the node is waited for though none does, as said after its name: it is
+	// started again, however many of its starts failed, or has not been silent for long.
+	Awaited string
 }
 
 // hostWait is a holder's wait for a box's host: whether it was said, and the count of a living process
@@ -106,8 +107,8 @@ func (c *Coordinator) awaitHost(ctx context.Context, run PendingRun) error {
 	switch {
 	case run.BoxSince.StoodFor(now, KeptBoxMaxAge):
 		why = "the box is past the age a box is continued in"
-	case host.Boot == "" && host.Returns:
-		return c.hostStill(ctx, run, fmt.Errorf("node %s is starting again", run.LaunchNode))
+	case host.Boot == "" && host.Awaited != "":
+		return c.hostStill(ctx, run, fmt.Errorf("node %s %s", run.LaunchNode, host.Awaited))
 	case host.Boot == "":
 		why = "its node, which alone keeps it, is gone"
 	case keeper != nil && keeper.Boot == host.Boot && !keeper.At.StoodFor(now, boxKeeperSilent):

@@ -72,6 +72,17 @@ type movedBox struct {
 	unread error
 }
 
+// keeperAwaited is a node that keeps a box and is waited for, with no engine to ask: why, and in
+// how long one that is silent is given up, zero for one that is started again.
+type keeperAwaited struct {
+	node string
+	awaitedNode
+}
+
+func (k *keeperAwaited) Error() string {
+	return fmt.Sprintf("node %s, which keeps the box, %s (evicting it ends the wait, without the box)", k.node, k.why)
+}
+
 // boxMover asks the node keeping a box to seal it to move here ([Engine.moveKept]), unless
 // the box is past its age ([Engine.boxPastAge]).
 type boxMover interface {
@@ -114,9 +125,9 @@ const (
 // ([Engine.whereIs]), to seal it to move here: nothing where it is kept here or
 // nowhere, or this node has no channel to ask on. A NODE THAT DRAINS IS ASKED
 // TOO: its seats move because of it, and their next turns want its boxes. ONE THAT IS DOWN AND
-// STARTED AGAIN IS WAITED FOR, for as long as the record of the nodes away holds it, however many
-// of its starts fail: its boxes are on its disk, and a new one would leave their work there. ONE
-// SOMEBODY EVICTED IS NOT, whatever it does: nothing it says of a box reaches the log.
+// STARTED AGAIN IS WAITED FOR, however many of its starts fail, and one that is silent for the host
+// grace ([Engine.awaited]): its boxes are on its disk, and a new one would leave their work there.
+// ONE SOMEBODY EVICTED IS NOT, whatever it does: nothing it says of a box reaches the log.
 func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 	if ask.keptOn == "" || ask.keptOn == e.id || e.archiveAsks == nil || e.backends == nil ||
 		e.backends.Queue == nil || e.backends.Coord == nil {
@@ -133,21 +144,21 @@ func (e *Engine) moveKept(ctx context.Context, ask keptAsk) movedBox {
 	// replies name and its serve admits asks to.
 	at, err := e.whereIs(ctx, ask.keptOn)
 	keeper, runs := at.engine()
+	var awaited awaitedNode
+	if err == nil && !runs {
+		awaited, err = e.awaited(ctx, ask.keptOn, at)
+	}
 	switch {
 	case err != nil:
 		log.WarnContext(ctx, "executor_box_keeper_unread", "turn_id", ask.asker.turn, "base_turn", ask.baseTurn,
 			"node", ask.keptOn, "error", err.Error(), "detail", "the turn waits, and the box is asked for later")
 		return movedBox{unread: fmt.Errorf("whether an engine runs on node %s, which keeps the box, could not be read: %w",
 			ask.keptOn, err)}
-	case !runs && at.startsAgain():
-		why := "is starting again"
-		if failed := at.away.Failed; failed != nil {
-			why = fmt.Sprintf("has yet to get its engine started (failed starts in a row: %d)", failed.Tries)
-		}
+	case !runs && awaited.why != "":
 		log.InfoContext(ctx, "executor_box_archive_unasked", "turn_id", ask.asker.turn, "base_turn",
-			ask.baseTurn, "node", ask.keptOn, "detail", "the node keeping the box "+why+", so the "+
-				"turn waits, and the box is asked for later")
-		return movedBox{unread: fmt.Errorf("node %s, which keeps the box, %s", ask.keptOn, why)}
+			ask.baseTurn, "node", ask.keptOn, "detail", "the node keeping the box "+awaited.why+", so the "+
+				"turn waits, and the box is asked for later; evicting the node ends the wait")
+		return movedBox{unread: &keeperAwaited{node: ask.keptOn, awaitedNode: awaited}}
 	case !runs:
 		log.InfoContext(ctx, "executor_box_archive_unasked", "turn_id", ask.asker.turn, "base_turn",
 			ask.baseTurn, "node", ask.keptOn, "detail", "no engine runs on the node keeping the box, so the "+

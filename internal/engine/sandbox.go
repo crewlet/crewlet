@@ -3396,6 +3396,7 @@ func (e *Engine) stopSandbox() {
 	if rt := e.sandbox.Load(); rt != nil {
 		rt.coordinator.Stop()
 	}
+	e.stopSilences() // LAST: what waits for a node asks about it until here.
 }
 
 // sandboxSeatRuns is the inbox screening's two sandbox answers for a seat, read

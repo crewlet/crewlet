@@ -375,6 +375,8 @@ type Engine struct {
 	// sealedWaits is every conversation whose messages wait for its sealed box
 	// (sealedwait.go).
 	sealedWaits sealedWaits
+	// silences is the nodes found without an engine, and for how long (silence.go).
+	silences silences
 
 	// providerParks is every seat inbox held because every model of the
 	// seat's chain is limited, each with the alarm that lifts it for a probe

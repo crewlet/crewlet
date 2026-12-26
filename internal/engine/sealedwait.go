@@ -88,12 +88,22 @@ func (e *Engine) waitForSealed(handle, conversation string, evs []*events.Event,
 	}
 	if held := w.waits[key]; held != nil {
 		held.alarm.Stop()
-		next.since, next.wait, next.wakes = held.since, min(2*held.wait, sealedWaitMost), held.wakes
+		next.since, next.wait, next.wakes = held.since, sealedWaitNext(held.wait, why), held.wakes
 		next.ended = cmp.Or(next.ended, held.ended)
 	}
 	next.ended = cmp.Or(next.ended, next.since) // NOT KNOWN IS NOT FOR EVER
 	e.armSealedLocked(key, next)
 	return next.behind(conversation, evs)
+}
+
+// sealedWaitNext is the wait after one of last that ended in why: twice as long, and no longer
+// than until a silent node that keeps the box is given up.
+func sealedWaitNext(last time.Duration, why error) time.Duration {
+	next := min(2*last, sealedWaitMost)
+	if keeper, silent := errors.AsType[*keeperAwaited](why); silent && keeper.left > 0 {
+		next = min(next, keeper.left)
+	}
+	return next
 }
 
 // behindSealed is [Dispatcher.SealedBehind]: a newer message of a conversation whose older
@@ -152,7 +162,7 @@ func (e *Engine) sealedAgain(key sealedWaitKey, held *sealedWait) {
 			w.mu.Unlock()
 			return
 		case away != nil:
-			held.why, held.wait = textcut.Within(away.Error(), sealedWhyMost), min(2*held.wait, sealedWaitMost)
+			held.why, held.wait = textcut.Within(away.Error(), sealedWhyMost), sealedWaitNext(held.wait, away)
 			e.armSealedLocked(key, held)
 			w.mu.Unlock()
 			return

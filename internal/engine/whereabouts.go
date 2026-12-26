@@ -273,7 +273,8 @@ func (r nodeRoster) Present(ctx context.Context, node string) (bool, error) {
 
 // boxHost is node as the holder of a seat asks about it whose settled run left its box there
 // ([sandbox.CoordinatorOptions.BoxHost]). ONE SOMEBODY EVICTED IS GONE, whatever it does, as for a
-// kept box that is to move ([Engine.moveKept]).
+// kept box that is to move ([Engine.moveKept]), and one that runs no engine is waited for by the
+// same rule ([Engine.awaited]).
 func (e *Engine) boxHost(ctx context.Context, node string) (sandbox.BoxHost, error) {
 	if e.evictedKeeper(ctx, node) {
 		return sandbox.BoxHost{}, nil
@@ -282,6 +283,9 @@ func (e *Engine) boxHost(ctx context.Context, node string) (sandbox.BoxHost, err
 	if err != nil {
 		return sandbox.BoxHost{}, err
 	}
-	boot, _ := at.engine()
-	return sandbox.BoxHost{Boot: boot, Returns: at.startsAgain()}, nil
+	if boot, runs := at.engine(); runs {
+		return sandbox.BoxHost{Boot: boot}, nil
+	}
+	awaited, err := e.awaited(ctx, node, at)
+	return sandbox.BoxHost{Awaited: awaited.why}, err
 }
