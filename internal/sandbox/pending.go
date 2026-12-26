@@ -2456,9 +2456,11 @@ type PendingStore interface {
 	MarkRelaunchBox(ctx context.Context, turnID, launch, box string, fence Fence) error
 
 	// KeepOutcome keeps what the box of run's job was read to hold beside the row,
-	// for the claim that read it alone; Outcome reads it, false where none of run's
-	// job is kept. A job whose result is kept is never lost ([PendingStore.MarkLost]).
-	KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error
+	// and reports whether it did: not where the row names another job by then, so an
+	// earlier job's late write never replaces what a later one came to. Outcome reads
+	// it, false where none of run's job is kept. A job whose result is kept is never
+	// lost ([PendingStore.MarkLost]).
+	KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) (bool, error)
 	Outcome(ctx context.Context, run PendingRun) (KeptOutcome, bool, error)
 
 	Get(ctx context.Context, turnID string) (PendingRun, bool, error)

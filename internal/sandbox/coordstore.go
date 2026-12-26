@@ -2300,9 +2300,10 @@ func (s *CoordStore) ExpirePause(ctx context.Context, turnID string) (bool, erro
 // holder's carrying on, under that holder's lease. The job, status and judged
 // node guard it.
 //
-// WHETHER ITS RESULT IS KEPT IS READ IN THE DECISION: one is kept under a claim
-// alone, whose release changes the row, so a decision it was kept behind is made
-// again. Not of a job lost already: what was kept then is of the lost job.
+// WHETHER ITS RESULT IS KEPT IS READ IN THE DECISION: a claim that keeps one changes
+// the row too, so a decision it came behind is made again, and the box's own host
+// ([Coordinator.KeepUnclaimed]) is who finds its jobs lost, or is gone. Not of a job
+// lost already: what was kept then is of the lost job.
 func (s *CoordStore) MarkLost(ctx context.Context, turnID, launch string, loss JobLoss) (bool, error) {
 	if launch == "" {
 		return false, nil

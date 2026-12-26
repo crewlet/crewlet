@@ -483,8 +483,8 @@ func TestTheWidestResultAJobCanComeToIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("the widest result is kept in %d bytes of the %d a value may weigh", len(raw), RowBytes)
-	if err := rig.pending.KeepOutcome(t.Context(), run, kept); err != nil {
-		t.Fatalf("KeepOutcome: %v", err)
+	if ok, err := rig.pending.KeepOutcome(t.Context(), run, kept); err != nil || !ok {
+		t.Fatalf("KeepOutcome = %v, %v", ok, err)
 	}
 	back, found, err := rig.pending.Outcome(t.Context(), run)
 	if err != nil || !found || !reflect.DeepEqual(back, kept) {

@@ -280,8 +280,8 @@ func TestANodeThatStopsServesABoxUntilItsRunsResultIsKept(t *testing.T) {
 			if _, won, err := store.ClaimForResume(ctx, "t1", sandbox.CompletionTail(run.LaunchID), sandbox.Fence{}); err != nil || !won {
 				t.Fatal(won, err)
 			}
-			if err := store.KeepOutcome(ctx, run, sandbox.KeptOutcome{Launch: run.LaunchID}); err != nil {
-				t.Fatal(err)
+			if kept, err := store.KeepOutcome(ctx, run, sandbox.KeptOutcome{Launch: run.LaunchID}); err != nil || !kept {
+				t.Fatal(kept, err)
 			}
 			select {
 			case <-gone:

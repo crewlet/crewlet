@@ -1943,7 +1943,8 @@ func (c *Coordinator) OnCompleted(ctx context.Context, ev types.ExecutorFinished
 	}
 	// ADMITTED BEFORE THE CLAIM, held through the resume ([TurnGate]). A refusal
 	// leaves the run unclaimed and running, and the waiter announces again
-	// (reannounce.go); its condition decides what the caller does with this
+	// (reannounce.go), its box's node keeping what the job came to meanwhile
+	// ([Coordinator.KeepUnclaimed]); its condition decides what the caller does with this
 	// delivery, unless no waiter can announce the job (the clock on its box's
 	// host running), when it is handed back whatever the condition (renew.go).
 	// An acknowledged one is first written on the job's record
