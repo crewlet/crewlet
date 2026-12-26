@@ -138,7 +138,7 @@ func TestClaudeCodesBridgeCannotBeSwitchedOffUnseen(t *testing.T) {
 // none says so and ends as its harness did.
 //
 // Mutations, each red: read the first line alone; take an event by how its line opens; look
-// once; say nothing where there is none.
+// once; say nothing where there is none; look on once the harness has answered.
 func TestAStartHookDoesNotHideWhatClaudeCodeStartedWith(t *testing.T) {
 	t.Parallel()
 	const (
@@ -159,7 +159,8 @@ func TestAStartHookDoesNotHideWhatClaudeCodeStartedWith(t *testing.T) {
 		AlwaysLoaded: true, Tools: []string{"report"}}}
 	for name, tc := range map[string]struct {
 		lines []string
-		// ends is what the stand-in does after its lines: one the check is to end waits.
+		// ends is what the stand-in does after its lines, ERR standing for the run's error
+		// stream: one the check is to end waits.
 		ends string
 		switchOffCase
 	}{
@@ -169,6 +170,10 @@ func TestAStartHookDoesNotHideWhatClaudeCodeStartedWith(t *testing.T) {
 		"its fields in another order": {lines: []string{started, turned}, switchOffCase: switchOffCase{fails: missing}},
 		"nothing missing":             {lines: []string{started, answered, prompted, with, result}, ends: "exit 0"},
 		"no event at all": {lines: []string{started, answered, result}, ends: "exit 0",
+			switchOffCase: switchOffCase{says: []string{untold + "no init event was read in its stream"}}},
+		// It works on until it is told that the run has said so.
+		"an answer before any event": {lines: []string{started, `{"type":"assistant","message":{"content":[]}}`},
+			ends:          `until grep -q 'could not tell whether' ERR; do sleep 0.1; done; echo '` + result + "'",
 			switchOffCase: switchOffCase{says: []string{untold + "no init event was read in its stream"}}},
 		"an event listing no servers": {lines: []string{`{"type":"system","subtype":"init","session_id":"s"}`, result}, ends: "exit 0",
 			switchOffCase: switchOffCase{says: []string{untold + "the init event of its stream lists no servers"}}},
@@ -183,7 +188,7 @@ func TestAStartHookDoesNotHideWhatClaudeCodeStartedWith(t *testing.T) {
 				script += "printf '%s\\n' " + shellword.Quote(line) + "\n"
 			}
 			writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/claude",
-				script+cmp.Or(tc.ends, "while :; do sleep 1; done")+"\n")
+				script+strings.ReplaceAll(cmp.Or(tc.ends, "while :; do sleep 1; done"), "ERR", shellword.Quote(executor.PathsFor(box).Err()))+"\n")
 			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge})
 			checkSwitchOff(t, box, res, tc.switchOffCase)
 			if said := strings.Contains(boxFile(t, box, executor.PathsFor(box).Err()), untold); said != (len(tc.says) > 0) {
@@ -191,6 +196,26 @@ func TestAStartHookDoesNotHideWhatClaudeCodeStartedWith(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A BOX WITH NO NOTE HELPER CANNOT READ THE EVENT, AND THE RUN SAYS THAT, not that Claude
+// Code wrote none. Under every sh a box may have.
+//
+// Mutation, red: give the one reason for the other.
+func TestABoxWithNoHelperSaysWhyItCannotTell(t *testing.T) {
+	t.Parallel()
+	forEachShell(t, func(t *testing.T, sh boxShell) {
+		p := executor.Paths{Home: t.TempDir()}
+		if err := os.MkdirAll(p.WorkDir(), 0o700); err != nil { // as a launch leaves it
+			t.Fatal(err)
+		}
+		bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL, AlwaysLoaded: true}}
+		_, stderr := scriptArgv(t, sh, scriptFor(claude(), sandbox.RunRequest{Brief: "x", MCPServers: bridge}, p, ""), "2.1.358 (Claude Code)")
+		const why = "could not tell whether Claude Code started with Crewlet's tools: this box has no build of Crewlet's helper"
+		if !strings.Contains(stderr, why) {
+			t.Errorf("the run's error stream said %q, want %q in it", stderr, why)
+		}
+	})
 }
 
 // THE STATE FILE A SWITCHED-OFF BRIDGE NAMES IS THE ONE THE RUN READ, over a
