@@ -285,10 +285,14 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// THE RUN'S OWN SERVER CONNECTED AS IT STARTS, or the run ended saying
 	// what switched it off ([claudeGuard]).
 	watch, unwatch := claudeEnds(paths, req.Hold != "")
+	b.WriteString(claudeInit(paths))
 	if servers := crewletServers(req.MCPServers); len(servers) > 0 {
 		b.WriteString(claudeGuard(paths, servers, req.MCPServers))
 		watch += "\nclaudeguard"
 	}
+	// AND THE PLUGINS OF A RUN IN A CHECKOUT FROM WHERE ITS DIGEST COVERS ([claudePluginsGuard]).
+	b.WriteString(claudePluginsGuard(paths))
+	watch += "\nclaudeplugins"
 	// THE BRIDGE'S CALL GUARD, where it is on: a call it refused fails the run
 	// in its words, the harness's result kept inside them ([claudeGuardLines]).
 	guardBefore, guardAfter := "", ""

@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -58,6 +57,11 @@ func (rc *launchRepoConfig) startInside(state, work string, first []string, gete
 	at, where := "", "the workspace"
 	if len(names) > 0 && loads[0] {
 		real, why := startDir(work, names[0], getenv(claudeStartAbove))
+		if why == "" {
+			if err := rc.listMarkets(claudePlugins(real), getenv); err != nil {
+				why = "its folder of plugins could not be put into Claude Code's list of marketplaces: " + err.Error()
+			}
+		}
 		if why != "" {
 			loads[0], reasons[0] = false, fmt.Sprintf("its %s config is trusted but not loaded: %s", rc.Harness, why)
 		} else {
@@ -132,7 +136,8 @@ func startDir(work, name, above string) (real, why string) {
 // takes a name of the run's own, or what the run works by away. The run would
 // otherwise end as it started, or go on with no guard over a changed checkout
 // ([changedConfig]), its notes unread; the seat's trust covers the config, not that.
-func (rc *launchRepoConfig) claudeOwn(fsys fs.FS) (file, what string) {
+func (rc *launchRepoConfig) claudeOwn(root string, plugins ownPlugins) (file, what string) {
+	fsys := checkoutFiles(root)
 	if raw, found, err := checkoutFile(fsys, ".mcp.json"); err != nil {
 		return ".mcp.json", err.Error()
 	} else if found {
@@ -151,11 +156,18 @@ func (rc *launchRepoConfig) claudeOwn(fsys fs.FS) (file, what string) {
 		if err != nil {
 			return file, err.Error()
 		}
-		if what := rc.claudeTakes(fsys, settings); what != "" {
+		if what := rc.claudeTakes(fsys, settings, plugins); what != "" {
 			return file, what
 		}
 	}
-	return "", ""
+	for _, plugin := range plugins.active() {
+		for _, main := range plugin.mains {
+			if what := rc.claudeMain(fsys, main.agent, plugins); what != "" {
+				return main.file, what
+			}
+		}
+	}
+	return rc.claudeMarkets(plugins)
 }
 
 // checkoutFile is the file name of fsys, whole within [repoconfig.MaxBytes], and
@@ -196,7 +208,7 @@ func claudeSettings(fsys fs.FS, file string) (map[string]json.RawMessage, error)
 // "" for nothing: every hook, one of the run's plugins, its MCP server, the skill
 // tool or its skills and tools, by a deny entry or by an agent of the checkout's
 // for the main thread whose definition limits its tools.
-func (rc *launchRepoConfig) claudeTakes(fsys fs.FS, settings map[string]json.RawMessage) string {
+func (rc *launchRepoConfig) claudeTakes(fsys fs.FS, settings map[string]json.RawMessage, own ownPlugins) string {
 	if string(settings["disableAllHooks"]) == "true" {
 		return "sets disableAllHooks to true, which switches the run's own hooks off with the checkout's"
 	}
@@ -207,9 +219,9 @@ func (rc *launchRepoConfig) claudeTakes(fsys fs.FS, settings map[string]json.Raw
 		return "sets autoMemoryDirectory, which would keep the seat's memory in a place of the checkout's"
 	}
 	plugins, permissions := members(settings["enabledPlugins"]), members(settings["permissions"])
-	if name := rc.claudeLocalMarket(settings, plugins); name != "" {
-		return "brings plugins from the marketplace " + name + ", which is not known to be a repository or an address, and its " +
-			"digest covers no folder of plugins"
+	if name := rc.claudeLocalMarket(plugins, own); name != "" {
+		return "switches on a plugin of the marketplace " + name + ", which it does not add itself and the box does not know to be a " +
+			"repository or an address, so its digest covers no folder of that one's"
 	}
 	for name, on := range plugins {
 		if own := strings.TrimSuffix(name, "@inline"); own != name && string(on) == "false" &&
@@ -233,26 +245,19 @@ func (rc *launchRepoConfig) claudeTakes(fsys fs.FS, settings map[string]json.Raw
 	if what := rc.claudeServersOff(settings); what != "" {
 		return what
 	}
-	var agent string
-	_ = json.Unmarshal(settings["agent"], &agent)
-	if agent == "" {
-		return ""
-	}
-	switch found, limited := claudeAgent(fsys, agent); {
-	case limited:
-		return "runs the main thread as the agent " + agent + ", whose definition limits its tools, the run's own among them"
-	case !found:
-		return "runs the main thread as the agent " + agent + ", which its .claude/agents does not define, so whether it keeps the " +
-			"run's own tools is not known"
-	}
-	return ""
+	return rc.claudeMain(fsys, settingText(settings["agent"]), own)
 }
 
-// homeMarkets are the marketplaces a run's home knows, each list by name, and whether
-// one could not be read whole.
+// homeMarkets are the marketplaces a run's home knows, each list by name; whether one
+// could not be read whole; those the machine's settings add, by name; the plugin folder
+// whose list Claude Code keeps; and those that seed it, where any does.
 type homeMarkets struct {
-	lists  []map[string]json.RawMessage
-	unread bool
+	lists   []map[string]json.RawMessage
+	unread  bool
+	managed []string
+	folders []string
+	seeds   []string
+	seeded  bool
 }
 
 // readHomeMarkets reads what the home of a run under getenv knows of marketplaces: those
@@ -263,19 +268,29 @@ type homeMarkets struct {
 func (rc *launchRepoConfig) readHomeMarkets(getenv func(string) string) *homeMarkets {
 	dir, settings, value := claudeHome(getenv)
 	known := &homeMarkets{lists: []map[string]json.RawMessage{members(settings["extraKnownMarketplaces"])}}
-	folders, seeds := []string{value("CLAUDE_CODE_PLUGIN_CACHE_DIR")}, value("CLAUDE_CODE_PLUGIN_SEED_DIR")
-	if folders[0] == "" {
-		folders[0] = filepath.Join(dir, "plugins")
+	home, seeds := value("CLAUDE_CODE_PLUGIN_CACHE_DIR"), value("CLAUDE_CODE_PLUGIN_SEED_DIR")
+	if home == "" {
+		home = filepath.Join(dir, "plugins")
 	}
+	known.seeds, known.seeded = filepath.SplitList(seeds), seeds != ""
 	for _, file := range rc.SignIn.managedFiles() {
 		machine, env := looseSettings(file)
-		known.lists = append(known.lists, members(machine["extraKnownMarketplaces"]))
+		added := members(machine["extraKnownMarketplaces"])
+		known.lists, known.managed = append(known.lists, added), slices.AppendSeq(known.managed, maps.Keys(added))
 		if folder := settingText(env["CLAUDE_CODE_PLUGIN_CACHE_DIR"]); folder != "" {
-			folders = append(folders, folder)
+			known.folders = append(known.folders, folder)
 		}
-		folders = append(folders, filepath.SplitList(settingText(env["CLAUDE_CODE_PLUGIN_SEED_DIR"]))...)
+		if seeds = settingText(env["CLAUDE_CODE_PLUGIN_SEED_DIR"]); seeds != "" {
+			known.seeds, known.seeded = append(known.seeds, filepath.SplitList(seeds)...), true
+		}
 	}
-	for _, folder := range append(folders, filepath.SplitList(seeds)...) {
+	// THE HOME'S OWN COUNTS ONLY WHERE THE MACHINE PLACES NONE, but what it lists is read
+	// all the same: which of several machine files wins is not known here.
+	lists := append([]string{home}, known.folders...)
+	if len(known.folders) == 0 {
+		known.folders = []string{home}
+	}
+	for _, folder := range append(lists, known.seeds...) {
 		if !filepath.IsAbs(folder) {
 			known.unread = true
 			continue
@@ -290,21 +305,29 @@ func (rc *launchRepoConfig) readHomeMarkets(getenv func(string) string) *homeMar
 	return known
 }
 
-// claudeLocalMarket is a marketplace settings add, or enable one of plugins from that the
-// home knows, whose source is not known to be remote, "" for none: the plugins of a folder
-// change with a branch, their hooks and servers too, while the digest stays as it was.
-func (rc *launchRepoConfig) claudeLocalMarket(settings, plugins map[string]json.RawMessage) string {
-	added := members(settings["extraKnownMarketplaces"])
-	for _, name := range slices.Sorted(maps.Keys(added)) {
-		if !remoteMarket(added[name]) {
-			return name
+// places is where a plugin of a marketplace on another machine is kept: the plugin
+// folders and their seeds, links followed.
+func (k *homeMarkets) places() (dirs []string) {
+	for _, dir := range slices.Concat(k.folders, k.seeds) {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			dirs = append(dirs, real)
 		}
 	}
+	return dirs
+}
+
+// claudeLocalMarket is a marketplace that settings enable one of plugins from, not one of
+// own's, that the home knows by a source not known to be remote, "" for none: the plugins
+// of a folder change with no change of the digest, their hooks and servers too.
+func (rc *launchRepoConfig) claudeLocalMarket(plugins map[string]json.RawMessage, own ownPlugins) string {
 	for _, plugin := range slices.Sorted(maps.Keys(plugins)) {
 		if string(plugins[plugin]) == "false" {
 			continue
 		}
 		_, name, _ := strings.Cut(plugin, "@")
+		if _, ours := own.markets[name]; ours {
+			continue
+		}
 		if rc.markets == nil || rc.markets.unread || slices.ContainsFunc(rc.markets.lists, func(list map[string]json.RawMessage) bool {
 			market, ok := list[name]
 			return ok && !remoteMarket(market)
@@ -378,29 +401,4 @@ func (rc *launchRepoConfig) claudeServersOff(settings map[string]json.RawMessage
 		}
 	}
 	return ""
-}
-
-// claudeAgent reports whether fsys's agents define the agent name, and whether a
-// definition gives it a list of tools, `*` being all of them, or of tools it goes without.
-func claudeAgent(fsys fs.FS, name string) (found, limited bool) {
-	_ = fs.WalkDir(fsys, ".claude/agents", func(at string, e fs.DirEntry, err error) error {
-		if err != nil || e.IsDir() || path.Ext(at) != ".md" {
-			return nil //nolint:nilerr // what does not read defines no agent
-		}
-		raw, _, err := checkoutFile(fsys, at)
-		if err != nil {
-			return nil //nolint:nilerr // likewise
-		}
-		front, _ := frontmatter(raw)
-		named, tools := false, false
-		for _, l := range front {
-			key, value, _ := strings.Cut(strings.TrimSuffix(l, "\r"), ":")
-			value = strings.Trim(strings.TrimSpace(value), `"'`)
-			named = named || key == "name" && value == name
-			tools = tools || key == "tools" && value != "*" || key == "disallowedTools"
-		}
-		found, limited = found || named, limited || named && tools
-		return nil
-	})
-	return found, limited
 }

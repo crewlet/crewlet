@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -251,6 +252,29 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				}
 				if started.held(changedWord) != trusted {
 					f.broke("a changed config the seat trusts %t came in %t", trusted, !trusted)
+				}
+			}
+		})
+	}
+
+	// AND WITH THE PLUGINS OF THE CHECKOUT'S OWN FOLDER, in its first run and over an old
+	// folder the home still lists: by an entry of this build's in the harness's own list,
+	// which is held to the fields the harness gives one in a home nobody wrote in.
+	if c.rig.startsTrusted {
+		c.fact(t, "own-plugins", func(f *fact) {
+			for _, stale := range []bool{false, true} {
+				started, wrote := c.pluginRun(t, stale)
+				f.ended(started, hostAnswer)
+				if !started.held(pluginWord) || started.held(staleWord) {
+					f.broke("a home that lists an old folder %t: the checkout's plugin ran %t, the old folder's %t",
+						stale, started.held(pluginWord), started.held(staleWord))
+				}
+				if said := strings.Join(started.said, "\n"); strings.Contains(said, "is not among those") {
+					f.broke("the init event does not name the checkout's plugin: %.600s", said)
+				}
+				if own := c.ownListing(t); !maps.Equal(wrote, own) {
+					f.broke("this build lists a folder of plugins as %v, the harness itself as %v (claudeMarketEntry, "+
+						"internal/notehelper/claudeplugins.go)", wrote, own)
 				}
 			}
 		})
@@ -525,24 +549,11 @@ func (c *check) trustedRun(t *testing.T, changed bool) ran {
 	}
 	before := settings("UserPromptSubmit", says("UserPromptSubmit", hookWord))
 	after := settings("PostToolUse", says("PostToolUse", changedWord))
-	repository(t, box, at, map[string]string{"CLAUDE.md": checkoutRule, checkedSettings: before})
-	made, err := box.Exec(t.Context(), "git -C "+shellword.Quote(at)+" remote add origin https://github.com/acme/"+checkedName+".git",
-		sandbox.ExecOptions{})
-	if err != nil || made.ExitCode != 0 {
-		t.Fatalf("the checkout's origin: %v (%d, %s)", err, made.ExitCode, made.Stderr)
-	}
+	checkedOut(t, box, at, map[string]string{"CLAUDE.md": checkoutRule, checkedSettings: before})
 	trusts := sandbox.RepoConfigTrusts{Harness: repoconfig.Harness(c.name)}
 	trust := func(body string) {
 		writeFile(t, filepath.Join(at, checkedSettings), body)
-		files, err := repoconfig.Walk(os.DirFS(at).(fs.ReadLinkFS), trusts.Harness)
-		digest := ""
-		if err == nil {
-			digest, err = repoconfig.Digest(trusts.Harness, files)
-		}
-		if err != nil {
-			t.Fatalf("the checkout's config: %v", err)
-		}
-		trusts.Trusted = append(trusts.Trusted, sandbox.RepoConfigTrusted{RepoKey: "git:github.com/acme/" + checkedName, Digest: digest})
+		trusts.Trusted = append(trusts.Trusted, c.trustOf(t, at))
 	}
 	if changed {
 		trust(after)
@@ -552,6 +563,120 @@ func (c *check) trustedRun(t *testing.T, changed bool) ran {
 	writeFile(t, c.model.source, after)
 	return c.run(t, box, fmt.Sprintf("changed, trusted %t", changed), sandbox.RunRequest{Brief: changeBrief,
 		RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: trusts}})
+}
+
+// checkedOut is a repository of files at a path, with an origin a trust names.
+func checkedOut(t *testing.T, box sandbox.Sandbox, at string, files map[string]string) {
+	t.Helper()
+	repository(t, box, at, files)
+	made, err := box.Exec(t.Context(), "git -C "+shellword.Quote(at)+" remote add origin https://github.com/acme/"+checkedName+".git",
+		sandbox.ExecOptions{})
+	if err != nil || made.ExitCode != 0 {
+		t.Fatalf("the checkout's origin: %v (%d, %s)", err, made.ExitCode, made.Stderr)
+	}
+}
+
+// trustOf is a seat's trust in the config the checkout at a path holds now, with those of
+// its folders that its settings take plugins from.
+func (c *check) trustOf(t *testing.T, at string, plugins ...string) sandbox.RepoConfigTrusted {
+	t.Helper()
+	files, err := repoconfig.Walk(os.DirFS(at).(fs.ReadLinkFS), repoconfig.Harness(c.name), plugins...)
+	digest := ""
+	if err == nil {
+		digest, err = repoconfig.Digest(repoconfig.Harness(c.name), files, plugins...)
+	}
+	if err != nil {
+		t.Fatalf("the checkout's config: %v", err)
+	}
+	return sandbox.RepoConfigTrusted{RepoKey: "git:github.com/acme/" + checkedName, Digest: digest}
+}
+
+// pluginsAt is the folder of [check.pluginRun]'s checkout that holds its plugin.
+const pluginsAt = "tools"
+
+// marketplace is a folder of one plugin, lint, whose hook tells the model a word, each
+// file by its path below at.
+func marketplace(at, word string) map[string]string {
+	return map[string]string{
+		at + "/.claude-plugin/marketplace.json": `{"name":"team","owner":{"name":"check"},"plugins":[{"name":"lint","source":"./lint"}]}`,
+		at + "/lint/.claude-plugin/plugin.json": `{"name":"lint","version":"1.0.0"}`,
+		at + "/lint/hooks/hooks.json":           `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"echo ` + word + `"}]}]}}`,
+	}
+}
+
+// pluginRun is a run whose seat trusts a checkout with a plugin in a folder of its own, by
+// a path relative to it, in a new home or, stale, in one that lists another folder by that
+// name; and the fields of the entry the run left in the harness's list, by their kinds.
+func (c *check) pluginRun(t *testing.T, stale bool) (ran, map[string]string) {
+	t.Helper()
+	box := c.box(t)
+	at := filepath.Join(sandbox.Workspace(box.Home()), checkedName)
+	files := marketplace(pluginsAt, pluginWord)
+	files["CLAUDE.md"] = checkoutRule
+	files[checkedSettings] = `{"extraKnownMarketplaces":{"team":{"source":{"source":"directory","path":"./` + pluginsAt +
+		`"}}},"enabledPlugins":{"lint@team":true}}`
+	checkedOut(t, box, at, files)
+	list := filepath.Join(executor.PathsFor(box).ClaudeConfigDir(), "plugins", "known_marketplaces.json")
+	if stale {
+		old := filepath.Join(box.Home(), "old")
+		for path, body := range marketplace(old, staleWord) {
+			writeFile(t, path, body)
+		}
+		writeFile(t, list, `{"team":{"source":{"source":"directory","path":"`+old+`"},"installLocation":"`+old+
+			`","lastUpdated":"2026-01-01T00:00:00.000Z"}}`)
+	}
+	trusts := sandbox.RepoConfigTrusts{Harness: repoconfig.Harness(c.name),
+		Trusted: []sandbox.RepoConfigTrusted{c.trustOf(t, at, pluginsAt)}}
+	started := c.run(t, box, fmt.Sprintf("own plugins, stale %t", stale), sandbox.RunRequest{Brief: hostBrief,
+		RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: trusts}})
+	return started, listing(t, list)
+}
+
+// ownListing is the fields the harness itself gives the last box's checkout in a home
+// nobody wrote in, started there without the engine, its folder trusted.
+func (c *check) ownListing(t *testing.T) map[string]string {
+	t.Helper()
+	at, err := filepath.EvalSymlinks(filepath.Join(sandbox.Workspace(c.last.Home()), checkedName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := t.TempDir()
+	writeFile(t, filepath.Join(config, ".claude.json"), `{"projects":{"`+at+`":{"hasTrustDialogAccepted":true}}}`)
+	env := c.env(c.last)
+	env["CLAUDE_CONFIG_DIR"] = config
+	ctx, stop := context.WithTimeout(t.Context(), runWait)
+	defer stop()
+	made, err := c.last.Exec(ctx, "cd "+shellword.Quote(at)+" && claude -p --model "+shellword.Quote(c.rig.model)+" "+
+		shellword.Quote(hostBrief)+" < /dev/null", sandbox.ExecOptions{Env: env})
+	if err != nil || made.ExitCode != 0 {
+		t.Fatalf("the harness on its own: %v (%d, %s%s)", err, made.ExitCode, made.Stdout, made.Stderr)
+	}
+	return listing(t, filepath.Join(config, "plugins", "known_marketplaces.json"))
+}
+
+// listing is the fields of the marketplace team in a harness's list, each with its
+// value's kind or, for a source's, the kind of source.
+func listing(t *testing.T, list string) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile(list)
+	var known map[string]map[string]any
+	if err == nil {
+		err = json.Unmarshal(raw, &known)
+	}
+	if err != nil {
+		t.Errorf("the harness's list of marketplaces: %v", err)
+	}
+	fields := map[string]string{}
+	for name, value := range known["team"] {
+		fields[name] = fmt.Sprintf("%T", value)
+		if inner, ok := value.(map[string]any); ok {
+			for field, v := range inner {
+				fields[name+"."+field] = fmt.Sprintf("%T", v)
+			}
+			fields[name+".source"], _ = inner["source"].(string)
+		}
+	}
+	return fields
 }
 
 // checkedFiles is the repository checked out before the run: its instructions, and

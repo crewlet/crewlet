@@ -145,7 +145,8 @@ func claudeRepoConfig(req sandbox.RunRequest, paths Paths) *checkoutRepoConfig {
 func claudeRepoConfigInstruction(paths Paths) string {
 	return repoConfigInstruction(repoconfig.ClaudeCode, paths.ClaudeNoteHelper(), "hooks, `.mcp.json` servers, settings, "+
 		"skills, commands, agents, output styles and workflows",
-		"it loads of the checkout you start in alone. You start in the first one where its config is trusted, and in `"+
+		"it loads of the checkout you start in alone. A folder of the checkout's that its settings add as a marketplace "+
+			"of plugins counts too, with every plugin in it. You start in the first one where its config is trusted, and in `"+
 			sandbox.Workspace(paths.Home)+"` otherwise, so look where you are before you use a relative path. Until then its "+
 			"instructions load, and its skills under its name. Your repositories' instructions end with a list of each "+
 			"checkout whose config did not load at this start, and why")
@@ -253,6 +254,20 @@ func claudeStartAgain(paths Paths) string {
 	q := shellword.Quote
 	return `if [ -n "${cst-}" ]; then csl=$(` + q(paths.ClaudeNoteHelper()) + ` -adapter claude-change -config ` + q(paths.ClaudeCheckoutLaunch()) +
 		` < /dev/null) && [ "$csl" = let-in ] || { echo 'crewlet: the config of the repository this run starts in changed as the run started, so the run does not start' >&2; exit 1; }; fi
+`
+}
+
+// claudePluginsGuard is the part of a run's script that defines `claudeplugins`, which
+// [launchWatched] runs once the harness has started: in a run that started in a checkout it
+// hands the init event to the note helper (internal/notehelper's strayPlugins), and ends the
+// harness where that names a plugin loaded from a folder the trusted digest does not cover.
+func claudePluginsGuard(paths Paths) string {
+	q := shellword.Quote
+	return `claudeplugins() {
+[ -n "${cst-}" ] && [ -z "${gw-}" ] && claudeinit || return 0
+gw=$(printf '%s\n' "$gl" | ` + q(paths.ClaudeNoteHelper()) + ` -adapter claude-plugins -config ` + q(paths.ClaudeCheckoutLaunch()) + `)
+[ -z "$gw" ] || { printf 'crewlet: the run was ended as it started: %s\n' "$gw" >&2; end "$harness"; }
+}
 `
 }
 

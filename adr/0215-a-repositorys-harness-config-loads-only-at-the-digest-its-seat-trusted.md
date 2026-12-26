@@ -18,6 +18,11 @@
   - `internal/notehelper.TestAClaudeRunStartsInItsFirstCheckoutOnlyWhereTrusted`
   - `internal/notehelper.TestATrustedCheckoutThatTakesFromTheRunIsNotStartedIn`
   - `internal/notehelper.TestAChangedCheckoutComesInOnlyAtATrustedDigest`
+  - `internal/notehelper.TestAFolderOfPluginsIsPartOfWhatItsSeatTrusts`
+  - `internal/notehelper.TestAMarketplaceNoDigestCoversKeepsTheRunOut`
+  - `internal/notehelper.TestAPluginFromAFolderNobodyTrustedEndsTheRun`
+  - `internal/notehelper.TestAPluginThatTakesTheRunsToolsKeepsItOut`
+  - `internal/sandbox/executor.TestAClaudeRunEndsOnAPluginItsSeatDidNotTrust`
   - `internal/sandbox/executor.TestAClaudeRunStartsInItsCheckoutOnlyWhileItsSeatTrustsIt`
   - `internal/sandbox/executor.TestTheCheckoutARunStartsInDecidesNothingOfItsSignIn`
   - `internal/sandbox/executor.TestAChangeDuringAClaudeRunComesInAtATrustedDigestAlone`
@@ -103,9 +108,13 @@ workspace, above every checkout, which loads none of their config. No setting
 does instead: the folder's trust in Claude Code's own state gates nothing
 there, so a start records it for the run alone, for what waits on it. A trusted
 checkout that would take the run's own server, tools, hooks or memory from it is
-not started in, nor one whose settings bring plugins from a folder, which no root
-covers. A remote marketplace's plugins do load as it has them: the digest covers
-the settings that name it.
+not started in. A folder of the checkout's own that its settings add as a
+marketplace of plugins is one of its roots, so the digest covers its plugins; one
+whose plugins no root can cover keeps the run out. Claude Code's list of
+marketplaces is the home's, not the checkout's, so a start puts the checkout's folder into
+it, and a run whose init event names a plugin from a folder the digest does not
+cover is ended there. A remote marketplace's plugins do load as it has them: the
+digest covers the settings that name it.
 
 **A trust covers what a checkout loads, never where the run signs in.** Claude
 Code lets a checkout's settings name an address, a key or a proxy, so the run's

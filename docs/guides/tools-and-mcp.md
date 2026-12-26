@@ -594,7 +594,8 @@ workflows). It records the seat's trust in
 one digest of a repository's config for one `harness`: `repo` (a Gitlet name
 the run checked out, kept by the repository's id, or a remote URL of another
 host; a URL of the company's own Gitlet is refused with the name to pass
-instead), the `digest` and `roots` (each config directory with its file and
+instead), the `digest` and `roots` (each config directory, or folder of
+plugins Claude Code's settings add from the checkout, with its file and
 byte counts), `reason`, and optionally `commit` and `branch`. The box's note
 helper prints all but `reason` as one JSON object, run in the checkout as
 `-adapter repo-config -harness <harness>`: a Gitlet clone named by its name,

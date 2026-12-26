@@ -40,6 +40,22 @@ func crewletServers(servers map[string]sandbox.MCPServer) []string {
 	return names
 }
 
+// claudeInit is the part of a run's script that defines `claudeinit`: once the harness has
+// started, it waits for the stream's first line and leaves it as gl, failing where the
+// harness ended without one, the run was stopped, or it is no init event. gw is why a look
+// at it ends the run, none yet.
+func claudeInit(paths Paths) string {
+	stream := shellword.Quote(paths.Stream())
+	return `gw=
+claudeinit() {
+while [ -z "$endhalted" ] && kill -0 "$harness" 2> /dev/null; do case $(wc -l < ` + stream + ` 2> /dev/null) in *[1-9]*) break ;; esac; sleep 0.1; done
+[ -z "$endhalted" ] || return 1
+gl=$(head -n 1 ` + stream + ` 2> /dev/null)
+case "$gl" in '{"type":"system","subtype":"init",'*) ;; *) return 1 ;; esac
+}
+`
+}
+
 // claudeGuard is the part of a run's script that defines `claudeguard`, which
 // [launchWatched] runs once the harness has started: once the stream's first
 // line is the init event, it ends the harness unless each of servers is
@@ -54,7 +70,6 @@ func crewletServers(servers map[string]sandbox.MCPServer) []string {
 // the init event's, so an entry is named, never judged), or the state file (chs).
 func claudeGuard(paths Paths, servers []string, mcp map[string]sandbox.MCPServer) string {
 	q := shellword.Quote
-	stream := q(paths.Stream())
 	agents := q(paths.ClaudeConfigDir() + "/agents")
 	lists := strings.Join([]string{"/etc/claude-code/managed-settings.json",
 		"/etc/claude-code/managed-settings.d/*.json", q(paths.ClaudeConfigDir() + "/settings.json"),
@@ -71,10 +86,8 @@ claudeagent() { for gf in ` + lists + `; do [ -f "$gf" ] || continue; ` +
 		`grep -q -x -F -e "name: $ga" -e "name: \"$ga\"" -e "name: '$ga'" "$gx" 2> /dev/null && { gd=$gx; break; }; done; ` +
 		`gn="$gn${gn:+, }$gf (agent: $ga, ${gd:-an agent of that name})"; done; }
 claudeguard() {
-while [ -z "$endhalted" ] && kill -0 "$harness" 2> /dev/null; do case $(wc -l < ` + stream + ` 2> /dev/null) in *[1-9]*) break ;; esac; sleep 0.1; done
-[ -z "$endhalted" ] || return 0
-gl=$(head -n 1 ` + stream + ` 2> /dev/null)
-case "$gl" in '{"type":"system","subtype":"init",'*'"mcp_servers":'*) ;; *) return 0 ;; esac
+claudeinit || return 0
+case "$gl" in *'"mcp_servers":'*) ;; *) return 0 ;; esac
 gw=
 `)
 	for _, name := range servers {

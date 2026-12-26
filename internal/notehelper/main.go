@@ -196,7 +196,7 @@
 // (checkoutrepoconfig.go), or a start in a checkout (copilotstart.go:
 // checkout-start prints it if its config loads, copilot-held judges it mid-run,
 // copilot-untrust ends its trust; claudestart.go: claude-sign-in, claude-change,
-// claude-distrust). It keeps what it handed in state/launched.json, for
+// claude-distrust, claude-plugins). It keeps what it handed in state/launched.json, for
 // copilot-launch (copilotrepo.go). It writes state/nested.json, the -config of
 // the harness's nested adapter, which the run's post-tool hook runs after each
 // of the main loop's tool calls: it claims each checkout that appeared since,
