@@ -77,9 +77,15 @@ __pycache__/
 # Dependabot entry and nothing reports the omission. This is exactly as
 # broad as the `*.db` above it, which is the thing it shadows.
 *.db.lock
-# What a node keeps beside its settings file, `.<file>@<node id>.lock`: a node
-# started from an example leaves one in examples/. See internal/settingsfile.
+# What a node keeps beside its settings file, `.<file>@<node id>.<what>`: a node
+# started from an example leaves some in examples/, and what the file held before
+# a change can hold credentials. See internal/settingsfile.
 .*@*.lock
+.*@*.change
+.*@*.change-next
+.*@*.next
+.*@*.before
+.*@*.before-tried
 /crewlet-data/
 /nimbus-data/
 /acme-data/

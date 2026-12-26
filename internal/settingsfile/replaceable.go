@@ -94,6 +94,32 @@ func (l lying) why() string {
 	return ""
 }
 
+// sameAccess makes to whose as is, its group's, and open to whom that is.
+func sameAccess(as, to *os.File) error {
+	is, err := as.Stat()
+	if err != nil {
+		return err
+	}
+	made, err := to.Stat()
+	if err != nil {
+		return err
+	}
+	whose, ok := is.Sys().(*syscall.Stat_t)
+	ours, known := made.Sys().(*syscall.Stat_t)
+	if !ok || !known {
+		return errors.New("whose they are can't be told on this system")
+	}
+	if whose.Uid != ours.Uid || whose.Gid != ours.Gid {
+		if err = to.Chown(int(whose.Uid), int(whose.Gid)); err != nil {
+			return err
+		}
+	}
+	if err = sameAccessList(as, to); err != nil {
+		return err
+	}
+	return to.Chmod(is.Mode().Perm()) // Last, because both of the others change it.
+}
+
 // userName is what the machine calls the user id is, and the number where it has no name for it.
 func userName(id int) string {
 	if known, err := user.LookupId(strconv.Itoa(id)); err == nil {

@@ -1,6 +1,7 @@
 package settingsfile_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -131,6 +132,43 @@ func TestALockThatCannotBeLookedAtIsAnError(t *testing.T) {
 	}
 	if others, err := file.Others("node-a"); err == nil {
 		t.Errorf("finds %v, want an error", others)
+	}
+}
+
+// A PROCESS THAT DIDN'T GET ITS OWN LOCK can't tell who else goes by the file, and changes nothing in it, until it has
+// it: nobody else sees that one either, and nothing says that the process before it has ended.
+//
+// Mutation: pass over the failure to tell the others, or to make the change.
+func TestAProcessWithoutItsLockChangesNothing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	before, next := settingsAt(t, dir, "crewlet.yaml"), settingsAt(t, dir, "crewlet.yaml")
+	if err := before.Hold(t.Context(), "node-a"); err != nil {
+		t.Fatal(err)
+	}
+	at, stop := context.WithCancel(t.Context())
+	stop()
+	if err := next.Hold(at, "node-a"); err == nil {
+		t.Fatal("two processes of one node have its lock")
+	}
+	if others, err := next.Others("node-a"); err == nil {
+		t.Errorf("without its lock it finds %v, want an error", others)
+	}
+	if err := next.Make("node-a", next.Text(), []byte("node:\n  id: b\n"), byAda()); err == nil {
+		t.Error("without its lock it changes the file")
+	}
+	if now, err := next.Now(); err != nil || !now.Same(next) {
+		t.Errorf("the file holds %q (%v), want it as it was", now.Text(), err)
+	}
+	before.Release()
+	if err := next.Hold(t.Context(), "node-a"); err != nil {
+		t.Fatal(err)
+	}
+	if others, err := next.Others("node-a"); err != nil || len(others) != 0 {
+		t.Errorf("with its lock it finds %v (%v), want nobody", others, err)
+	}
+	if err := next.Make("node-a", next.Text(), []byte("node:\n  id: b\n"), byAda()); err != nil {
+		t.Errorf("with its lock it doesn't change the file: %v", err)
 	}
 }
 
