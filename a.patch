@@ -1,14 +1,15 @@
 diff --git a/internal/jsapi/jsapi.go b/internal/jsapi/jsapi.go
-index 7496acc932..be6ccde780 100644
+index 7496acc932..84ab99db39 100644
 --- a/internal/jsapi/jsapi.go
 +++ b/internal/jsapi/jsapi.go
-@@ -210,6 +210,20 @@ func Across(t jsprovision.Timing) jsprovision.Timing {
+@@ -210,6 +210,27 @@ func Across(t jsprovision.Timing) jsprovision.Timing {
  	return t
  }
  
 +// Renewing is nc as a read's timing watches it ([jsprovision.Timing.On]): by how
-+// often the client made it anew after a drop. Nil for no connection, whose reads
-+// hear of none.
++// often the client made it anew after a drop, and, where the server it dials in
++// process counts one, the link behind that server too (a leaf's, which drops with
++// nc still up). Nil for no connection, whose reads hear of none.
 +func Renewing(nc *nats.Conn) jsprovision.Renewals {
 +	if nc == nil {
 +		return nil
@@ -18,7 +19,13 @@ index 7496acc932..be6ccde780 100644
 +
 +type renewing struct{ nc *nats.Conn }
 +
-+func (r renewing) Renewals() uint64 { return r.nc.Stats().Reconnects }
++func (r renewing) Renewals() uint64 {
++	n := r.nc.Stats().Reconnects
++	if behind, ok := r.nc.Opts.InProcessServer.(jsprovision.Renewals); ok {
++		n += behind.Renewals()
++	}
++	return n
++}
 +
  // Client is a JetStream client over nc that speaks this API, its every
  // request held to [RequestTerm] where its caller set no deadline.
@@ -38,7 +45,7 @@ index 4f54577882..69ef98e96a 100644
  		start := time.Now()
  		reply, err := conn.RequestWithContext(ctx, subject, req)
 diff --git a/internal/jsprovision/hedge.go b/internal/jsprovision/hedge.go
-index 48cacb8942..8af376ac56 100644
+index 48cacb8942..5bae970d77 100644
 --- a/internal/jsprovision/hedge.go
 +++ b/internal/jsprovision/hedge.go
 @@ -153,7 +153,8 @@ func MakeOwn[T any](ctx context.Context, t Timing, one func(ctx context.Context,
@@ -93,7 +100,22 @@ index 48cacb8942..8af376ac56 100644
  		asks++
  		ask := asks
  		running.Go(func() {
-@@ -303,6 +332,9 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
+@@ -227,6 +256,14 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
+ 		}
+ 	}
+ 
++	// termOf is how long the request just sent is waited for ([Timing.Easing]).
++	termOf := func() time.Duration {
++		if asks > 2 {
++			return t.ReadTerm + t.Heavy
++		}
++		return t.ReadTerm
++	}
++
+ 	// silence is what the requests nobody answered said, naming the reason
+ 	// where any of them did ([namedSilence]).
+ 	var silence error
+@@ -303,6 +340,9 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
  				// already out comes first, and is taken.
  				continue
  			}
@@ -103,10 +125,12 @@ index 48cacb8942..8af376ac56 100644
  			if asking > 0 && !time.Now().Before(askedUntil) {
  				// PAST THE SPAN IT IS ASKED FOR, while a moving link
  				// holds ctx open ([ReadBoundedWith]): the requests
-@@ -311,6 +343,21 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
+@@ -310,7 +350,22 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
+ 				continue
  			}
  			send()
- 			term.Reset(t.ReadTerm)
+-			term.Reset(t.ReadTerm)
++			term.Reset(termOf())
 +		case <-watch:
 +			owed = renewed() || owed
 +			if !owed || overdue(ctx) || time.Since(sent) < pause {
@@ -121,19 +145,23 @@ index 48cacb8942..8af376ac56 100644
 +			}
 +			reAsk = nil
 +			send()
-+			term.Reset(t.ReadTerm)
++			term.Reset(termOf())
  		case <-ctx.Done():
  			if late, ok := settled(); ok {
  				return late.v, late.err
 diff --git a/internal/jsprovision/jsprovision.go b/internal/jsprovision/jsprovision.go
-index c81309549b..cad30e5f0b 100644
+index c81309549b..0fd4836878 100644
 --- a/internal/jsprovision/jsprovision.go
 +++ b/internal/jsprovision/jsprovision.go
-@@ -333,6 +333,11 @@ type Timing struct {
+@@ -333,6 +333,15 @@ type Timing struct {
  	// Beyond is the most a moving link holds a ceiling past its span — see
  	// [Timing.Following]. Required with Progress, and read with nothing else.
  	Beyond time.Duration
 +
++	// Heavy is what the third request and each later one is given beyond the
++	// read term before it is presumed lost — see [Timing.Easing]. Zero for a read whose
++	// every request is given the same.
++	Heavy time.Duration
 +	// Renewals, when set, is the connection a read's requests go out on, which
 +	// tells a request lost with a dropped one — see [Timing.On]. Nil for a read
 +	// that hears of no drop, and waits its term out.
@@ -141,8 +169,32 @@ index c81309549b..cad30e5f0b 100644
  }
  
  // Timing is every provisioning duration for a broker of this topology.
+@@ -388,6 +397,23 @@ func (t Timing) Arriving(arrival time.Duration) Timing {
+ 	return t
+ }
+ 
++// Easing is t for a read that must be asked again in seconds, since a writer
++// waits on it, though its reply may be megabytes. It asks at 0, 2 and 4 s, as every
++// read does: the leader an election makes answers from 2.0 to 2.2 s, so the second
++// request may be lost to it too. Each request from the third is given handling
++// beside the read term, the time such a reply takes to be built and decoded
++// (internal/jsapi's Handling).
++//
++// Asked at the read term throughout, a broker slower than that builds a whole
++// reply every two seconds for one reader, until they are more than a server lets
++// wait for a client and it closes the connection under them all. NOT THE REPLY'S
++// ARRIVAL: across a link that is minutes, and an election past the third request
++// would never be asked on.
++func (t Timing) Easing(handling time.Duration) Timing {
++	t.Heavy = handling
++	return t
++}
++
+ // refuseUnset names the first of spans that is not a positive duration.
+ func refuseUnset(spans ...span) error {
+ 	for _, s := range spans {
 diff --git a/internal/jsprovision/jsprovision_test.go b/internal/jsprovision/jsprovision_test.go
-index 3fd7a9a997..e81026f183 100644
+index 3fd7a9a997..757a95ee9f 100644
 --- a/internal/jsprovision/jsprovision_test.go
 +++ b/internal/jsprovision/jsprovision_test.go
 @@ -206,10 +206,10 @@ func TestATimingWithAnyFieldUnsetIsRefused(t *testing.T) {
@@ -153,10 +205,10 @@ index 3fd7a9a997..e81026f183 100644
 -	// alone), so a field added to Timing and to nothing here fails rather
 -	// than going unchecked.
 -	if fields := reflect.TypeFor[Timing]().NumField(); len(unset)+1 != fields {
-+	// EVERY FIELD BUT Progress AND Renewals, whose zeros are settings (a read
-+	// on time alone, and one that hears of no drop), so a field added to Timing
-+	// and to nothing here fails rather than going unchecked.
-+	if fields := reflect.TypeFor[Timing]().NumField(); len(unset)+2 != fields {
++	// EVERY FIELD BUT Progress, Renewals AND Heavy, whose zeros are settings (a
++	// read on time alone, one that hears of no drop, one asked at one pace), so a
++	// field added to Timing and to nothing here fails rather than going unchecked.
++	if fields := reflect.TypeFor[Timing]().NumField(); len(unset)+3 != fields {
  		t.Fatalf("Timing has %d fields and this case unsets %d", fields, len(unset))
  	}
  	for field, take := range unset {
@@ -200,14 +252,15 @@ index 0000000000..0f248a103b
 +}
 diff --git a/internal/jsprovision/renewal_test.go b/internal/jsprovision/renewal_test.go
 new file mode 100644
-index 0000000000..88cd0d0b96
+index 0000000000..e17bef2a1e
 --- /dev/null
 +++ b/internal/jsprovision/renewal_test.go
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,245 @@
 +package jsprovision
 +
 +import (
 +	"context"
++	"slices"
 +	"sync/atomic"
 +	"testing"
 +	"testing/synctest"
@@ -415,6 +468,312 @@ index 0000000000..88cd0d0b96
 +		}
 +	})
 +}
++
++// A READ EASED ASKS AS OFTEN AS ANY WHILE AN ELECTION RUNS, AND SELDOM AFTER.
++//
++// Its reply may be megabytes, and a broker slower than the read term builds one
++// for every request. Asked every two seconds to its ceiling, fifteen of them wait
++// for one client, which a server closes the connection over.
++//
++// Mutation: give every request the read term, and it asks fifteen times.
++// Mutation: ease from the second request, and one lost to an election at 2 s is
++// not asked again at 4.
++func TestAnEasedReadAsksSeldomOnceAnElectionIsOver(t *testing.T) {
++	t.Parallel()
++	synctest.Test(t, func(t *testing.T) {
++		const handling = 11 * time.Second
++		start := time.Now()
++		var at []time.Duration
++		_, err := ReadWith(t.Context(), Clustered(true).Timing().Easing(handling),
++			func(ctx context.Context) (int, error) {
++				at = append(at, time.Since(start)) // one at a time: seconds apart
++				<-ctx.Done()
++				return 0, ctx.Err()
++			}, nil)
++		if !Unanswered(t.Context(), err) {
++			t.Fatalf("a read nobody answered said %v, want its silence", err)
++		}
++		pace := ReadTerm + ReAsk
++		// The next would be due at the ceiling, past which nothing is asked.
++		want := []time.Duration{0, pace, 2 * pace, 3*pace + handling}
++		if !slices.Equal(at, want) {
++			t.Errorf("the read asked at %v, want %v", at, want)
++		}
++	})
++}
+diff --git a/internal/queue/jetstream/domainlog.go b/internal/queue/jetstream/domainlog.go
+index fd1d094d58..c57259d594 100644
+--- a/internal/queue/jetstream/domainlog.go
++++ b/internal/queue/jetstream/domainlog.go
+@@ -271,7 +271,8 @@ func appendMsg(subject, msgID string, expect *uint64, body []byte) *nats.Msg {
+ // Asked as a read, for [DomainLog.stateInfo]'s reasons, and at the read term even
+ // where its reply crosses a slow link, unlike [DomainLog.At]: every create and
+ // every rejected append waits on it, and a request dropped across an election must
+-// be re-asked in seconds. Across a leaf's link (package doc, "A message too large
++// be re-asked in seconds, though not every two once one is over
++// ([jsprovision.Timing.Easing]). Across a leaf's link (package doc, "A message too large
+ // for a leader's reply is read raw") it reads headers ([copyRead.last]).
+ func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool, error) {
+ 	if l.copies != nil {
+@@ -299,7 +300,10 @@ func (l *DomainLog) LastSeq(ctx context.Context, subject string) (uint64, bool,
+ // newest is [DomainLog.LastSeq] on the word of one read, which finds nothing where
+ // the server could not read the message too.
+ func (l *DomainLog) newest(ctx context.Context, subject string) (seq uint64, found bool, err error) {
+-	msg, err := jsprovision.ReadWith(ctx, l.q.provisioning(),
++	// THE WHOLE RECORD COMES BACK for its sequence, so the asks past an election's
++	// are spaced by what the largest takes to handle ([jsprovision.Timing.Easing]).
++	timing := l.q.provisioning().Easing(jsapi.Handling(l.q.largestMessage(l.stream)))
++	msg, err := jsprovision.ReadWith(ctx, timing,
+ 		func(ctx context.Context) (*jetstream.RawStreamMsg, error) {
+ 			return l.stream.GetLastMsgForSubject(ctx, subject)
+ 		}, nil)
+diff --git a/internal/queue/jetstream/embedded.go b/internal/queue/jetstream/embedded.go
+index e52434a5d4..305df0ea44 100644
+--- a/internal/queue/jetstream/embedded.go
++++ b/internal/queue/jetstream/embedded.go
+@@ -1584,7 +1584,7 @@ func (e *embeddedServer) connect(at watched, as processUser) (*nats.Conn, error)
+ 	opts = append(opts, watchClose(at, true, "")...)
+ 	// With a key minted at this start: the authenticator admits nothing
+ 	// that presents none, in process or not.
+-	opts = append(opts, nats.InProcessServer(e.ns), as.option())
++	opts = append(opts, nats.InProcessServer(e.reached()), as.option())
+ 	nc, err := nats.Connect("", opts...)
+ 	if err != nil {
+ 		return nil, err
+@@ -1596,6 +1596,27 @@ func (e *embeddedServer) connect(at watched, as processUser) (*nats.Conn, error)
+ 	return nc, nil
+ }
+ 
++// reached is this server as a connection in its process dials it: a member's as
++// it is, and a leaf's with the link behind it, whose drop takes the answers on it
++// though the connection stays ([jsapi.Renewing]).
++func (e *embeddedServer) reached() nats.InProcessConnProvider {
++	if meter := e.linkMeter(); meter != nil {
++		return acrossTunnel{InProcessConnProvider: e.ns, meter: meter}
++	}
++	return e.ns
++}
++
++// acrossTunnel is a leaf's own server, counting how often its link was made anew by
++// the sockets the tunnel opened. NOTHING ELSE OPENS ONE: no probe goes through the
++// tunnel, so a link that stands counts none. The lease link is counted with the
++// data link, so its drop costs a read under way one request more, and no answer.
++type acrossTunnel struct {
++	nats.InProcessConnProvider
++	meter *LinkMeter
++}
++
++func (a acrossTunnel) Renewals() uint64 { return uint64(a.meter.Opened()) }
++
+ // shutdown stops the server, then lets its store directory go.
+ //
+ // The lock outlives the server: released earlier, the next broker could start
+diff --git a/internal/queue/jetstream/leaderreads_test.go b/internal/queue/jetstream/leaderreads_test.go
+index 7371e5b02e..8000c748e8 100644
+--- a/internal/queue/jetstream/leaderreads_test.go
++++ b/internal/queue/jetstream/leaderreads_test.go
+@@ -721,6 +721,43 @@ func TestARecordReadAcrossALinkIsGivenItsRecordsArrival(t *testing.T) {
+ 	}
+ }
+ 
++// A WRITER'S LOOK AT A SUBJECT'S NEWEST RECORD DOES NOT PILE UP WHOLE REPLIES.
++//
++// The leader answers it with the record, which may be megabytes, and a broker
++// slower than the read term builds one for every request: at that cadence to the
++// read's ceiling they were more than a server lets wait for one client, and it
++// closed the connection under them. So it asks as often as any read while an
++// election runs, and then no sooner than the largest reply is handled. The cadence
++// is a hundredth of production's here, the handling the log's own.
++//
++// Mutation: ask at the read term throughout, and dozens are asked.
++func TestALookAtTheNewestRecordPilesUpNoReplies(t *testing.T) {
++	t.Parallel()
++	spec := probeDomain()
++	spec.MaxMessageBytes = queue.MaxPayloadBytes
++	ns, q := accountQueue(t, spec)
++	log, err := q.DomainLog(t.Context(), spec.Name)
++	if err != nil {
++		t.Fatalf("open the log: %v", err)
++	}
++	const subject = "crewlet.probe.log.task.a"
++	appendN(t, log, subject, 1)
++	timing := q.provisioning()
++	timing.ReadTerm, timing.ReAsk = timing.ReadTerm/100, timing.ReAsk/100
++	q.timing = timing
++
++	held := jsapitest.Hold(t, ns, jsapitest.MsgGet(spec.Name), nats.Token(leaderReadsToken))
++	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
++	defer cancel()
++	if _, _, err = log.LastSeq(ctx, subject); !jsprovision.Unanswered(context.Background(), err) {
++		t.Fatalf("a look nobody answered said %v, want its silence", err)
++	}
++	if n := held.Count(); n < 2 || n > 3 {
++		t.Errorf("a look nobody answered was asked %d times in a second of a hundredth of the cadence, "+
++			"want the three an election is ridden out by", n)
++	}
++}
++
+ // A QUEUE'S LINK IS READ OFF HOW ITS OWN CONNECTION WAS MADE, where the queue
+ // is built.
+ //
+diff --git a/internal/queue/jetstream/linkmeter_test.go b/internal/queue/jetstream/linkmeter_test.go
+index 2e7f735320..70eff614c8 100644
+--- a/internal/queue/jetstream/linkmeter_test.go
++++ b/internal/queue/jetstream/linkmeter_test.go
+@@ -16,6 +16,8 @@ import (
+ 	"github.com/nats-io/nats.go"
+ 
+ 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
++	"github.com/crewlet/crewlet/internal/jsapi"
++	"github.com/crewlet/crewlet/internal/jsprovision"
+ 	"github.com/crewlet/crewlet/internal/queue"
+ 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+ 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
+@@ -123,13 +125,6 @@ func (m *LinkMeter) written() uint64 {
+ 	return n
+ }
+ 
+-// openedSockets is how many sockets the link has opened.
+-func (m *LinkMeter) openedSockets() int {
+-	m.mu.Lock()
+-	defer m.mu.Unlock()
+-	return m.opened
+-}
+-
+ // heldSockets is how many sockets the meter holds open.
+ func (m *LinkMeter) heldSockets() int {
+ 	m.mu.Lock()
+@@ -424,14 +419,14 @@ func TestALeafsDataLinkCrossesItsTunnel(t *testing.T) {
+ 	}
+ 	until(t, "the leaf's link to a member", func() bool { return on() >= 0 })
+ 	first := on()
+-	opened := meter.openedSockets()
++	opened := meter.Opened()
+ 	if opened == 0 {
+ 		t.Fatalf("the leaf linked to member %d and its tunnel opened no socket to it", first)
+ 	}
+ 	members[first].stop()
+ 	other := 1 - first
+ 	until(t, "the leaf's link to the other member, through its tunnel", func() bool {
+-		return holdsData(members[other]) && meter.openedSockets() > opened
++		return holdsData(members[other]) && meter.Opened() > opened
+ 	})
+ }
+ 
+@@ -454,7 +449,7 @@ const relinkLag = 700 * time.Millisecond
+ func TestALeafLinksAgainAcrossALinkWhoseQueueIsDeep(t *testing.T) {
+ 	t.Parallel()
+ 	f := newMeterFleet(t, linktest.Lagging)
+-	opened := f.meter.openedSockets()
++	opened := f.meter.Opened()
+ 	f.link.Lag(relinkLag)
+ 	f.link.Drop(server.DEFAULT_GLOBAL_ACCOUNT)
+ 
+@@ -464,19 +459,84 @@ func TestALeafLinksAgainAcrossALinkWhoseQueueIsDeep(t *testing.T) {
+ 		// A REQUEST'S WAIT HOLDS ITS ROUND TRIP AND ONE MORE, so an answer
+ 		// that crosses is never lost to it.
+ 		_, err := f.up.Request("meter.member.echo", []byte("again"), 4*relinkLag)
+-		if err == nil && f.meter.openedSockets() > opened {
++		if err == nil && f.meter.Opened() > opened {
+ 			return
+ 		}
+ 		select {
+ 		case <-bound.C:
+ 			t.Fatalf("the leaf never linked again across a link lagging %v each way: the last "+
+ 				"request said %v, and the tunnel opened %d sockets to the members (%d before the drop)",
+-				relinkLag, err, f.meter.openedSockets(), opened)
++				relinkLag, err, f.meter.Opened(), opened)
+ 		default:
+ 		}
+ 	}
+ }
+ 
++// A READ LOST WITH A LEAF'S LINK IS ASKED AGAIN ON THE LINK MADE ANEW.
++//
++// The leaf's own connection is to the server in its process and stays up as the
++// link drops, so the client's reconnects never count it. The member keeps the
++// first request and answers the next, the read's term is longer than the case, and
++// a link that stands counts no drop, or every large read would be asked twice.
++//
++// Mutation: count the client's reconnects alone, and the read waits its term out.
++func TestAReadLostWithALeafsLinkIsAskedAgain(t *testing.T) {
++	t.Parallel()
++	f := newMeterFleet(t, func(t testing.TB, target string) *linktest.Link {
++		return linktest.Slow(t, target, 1<<30)
++	})
++	const subject = "meter.member.kept"
++	asked := make(chan *nats.Msg, 16)
++	if _, err := f.down.ChanSubscribe(subject, asked); err != nil {
++		t.Fatal(err)
++	}
++	if err := f.down.Flush(); err != nil {
++		t.Fatal(err)
++	}
++	conn := jsapi.Renewing(f.up)
++	stood := conn.Renewals()
++	until(t, "a request on it to reach the member", func() bool {
++		if _, err := f.up.Request(subject, nil, time.Second); errors.Is(err, nats.ErrNoResponders) {
++			return false
++		}
++		return len(asked) > 0
++	})
++	for len(asked) > 0 {
++		<-asked
++	}
++	if n := conn.Renewals(); n != stood {
++		t.Fatalf("a link that stands counts %d drops, want none", n-stood)
++	}
++
++	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
++	defer cancel()
++	read := make(chan error, 1)
++	go func() {
++		timing := jsprovision.Clustered(true).Timing().Arriving(10 * time.Minute).On(conn)
++		_, err := jsprovision.ReadWith(ctx, timing, func(ctx context.Context) (*nats.Msg, error) {
++			return f.up.RequestWithContext(ctx, subject, []byte("read"))
++		}, nil)
++		read <- err
++	}()
++	select {
++	case <-asked: // kept: its answer goes with the link
++	case <-ctx.Done():
++		t.Fatal("the read's first request never reached the member")
++	}
++	f.link.Drop(server.DEFAULT_GLOBAL_ACCOUNT)
++	select {
++	case again := <-asked:
++		if err := again.Respond([]byte("answered")); err != nil {
++			t.Fatal(err)
++		}
++	case <-ctx.Done():
++		t.Fatal("the link was made anew and the read never asked on it")
++	}
++	if err := <-read; err != nil {
++		t.Errorf("the read answered %v, want the member's answer on the link made anew", err)
++	}
++}
++
+ // A LEAF WHOSE TUNNEL STOPS ACCEPTING IS A DEAD BROKER: the tunnel declares
+ // the death the broker's own, which the engine ends the node on
+ // ([Server.Death]), rather than leave a leaf that can never link again.
+diff --git a/internal/queue/jetstream/meter.go b/internal/queue/jetstream/meter.go
+index b0a7a01cd8..069199f270 100644
+--- a/internal/queue/jetstream/meter.go
++++ b/internal/queue/jetstream/meter.go
+@@ -154,6 +154,13 @@ func (m *LinkMeter) Carried() (acked, read uint64) {
+ 	return acked, m.read.Load()
+ }
+ 
++// Opened is how many sockets the link has opened, each redial's included.
++func (m *LinkMeter) Opened() int {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	return m.opened
++}
++
+ // Moving reports whether the link carried, in at least one direction, at
+ // least [movingShare] of what the floor carries over the last d, read off
+ // readings the newest of which is at most a [meterPeriod] old. A meter younger
 diff --git a/internal/queue/jetstream/queue.go b/internal/queue/jetstream/queue.go
 index d1481c8562..725b09ec1d 100644
 --- a/internal/queue/jetstream/queue.go
