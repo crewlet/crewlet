@@ -63,7 +63,7 @@ func TestZZLost(t *testing.T) {
 	q.nc.SetDisconnectErrHandler(func(_ *nats.Conn, err error) { zzSay("CLIENT disconnected: %v", err) })
 	q.nc.SetReconnectHandler(func(*nats.Conn) { zzSay("CLIENT reconnected") })
 	done := make(chan struct{})
-	defer close(done)
+	t.Cleanup(func() { close(done) })
 	go func() {
 		var was string
 		for {
@@ -85,5 +85,14 @@ func TestZZLost(t *testing.T) {
 			was = now
 		}
 	}()
-	readWholeFromTheLeader(t, q)
+	if err := q.EnsureDomainStream(t.Context(), probeDomain()); err != nil {
+		t.Fatal(err)
+	}
+	member := openForTest(t, Config{})
+	t.Run("member", func(t *testing.T) { t.Parallel(); readWholeFromTheLeader(t, member); zzSay("MEMBER done") })
+	t.Run("external", func(t *testing.T) {
+		t.Parallel()
+		defer func() { zzSay("EXTERNAL over failed=%t", t.Failed()) }()
+		readWholeFromTheLeader(t, q)
+	})
 }

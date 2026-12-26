@@ -10,7 +10,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        n: [1, 2, 3, 4]
+        include:
+          - {n: close-1, retry: ''}
+          - {n: close-2, retry: ''}
+          - {n: retry-1, retry: '1'}
+          - {n: retry-2, retry: '1'}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,3 +28,5 @@ jobs:
           go-version-file: tree/go.mod
           cache: false
       - run: bash rig/run.sh
+        env:
+          ZZ_RETRY: ${{ matrix.retry }}

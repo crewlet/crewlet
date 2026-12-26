@@ -7,9 +7,13 @@ for n in 1 2 3 4 5; do
   (i=0; while [ $SECONDS -lt $end ]; do i=$((i+1)); timeout 200 /tmp/j.test -test.run '^TestZZLost$' -test.v > /tmp/o/$n-$i 2>&1; done) &
 done
 wait
-echo "runs $(ls /tmp/o | wc -l) failed $(grep -l '^--- FAIL' /tmp/o/* | wc -l) cut $(grep -l 'CLIENT disconnected' /tmp/o/* | wc -l) failed-and-cut $(grep -l '^--- FAIL' /tmp/o/* | xargs -r grep -l 'CLIENT disconnected' | wc -l)"
-grep -h '^ *--- FAIL\|copyread_test.go' /tmp/whole-* | head -n 10
-grep -h '^ZZ.*NOTICE' /tmp/o/* | sed 's/^ZZ [0-9]* *[0-9.]* //; s/cid:[0-9]*/cid/; s/127.0.0.1:[0-9]*/addr/; s/with .*//' | sort | uniq -c | sort -rn | head -n 12
-for f in $(grep -l '^--- FAIL' /tmp/o/* | head -n 5) $(grep -l 'CLIENT disconnected' /tmp/o/* | head -n 2); do
-  echo "=== $f"; grep '^ZZ\|_test.go:\|^---' "$f" | cut -c1-330 | tail -n 150
+# only what happened before the external half was over counts: the shutdown cuts every connection
+for f in /tmp/o/*; do sed '/EXTERNAL over/q' "$f" > "$f.x"; done
+bad=$(grep -l 'EXTERNAL over failed=true' /tmp/o/*.x); cut=$(grep -l 'CLIENT disconnected' /tmp/o/*.x)
+n() { echo "$1" | grep -c .; }
+echo "retry='$ZZ_RETRY' runs $(ls /tmp/o/*.x | wc -l) over $(grep -l 'EXTERNAL over' /tmp/o/*.x | wc -l) failed $(n "$bad") cut $(n "$cut") failed-and-cut $(n "$(echo "$bad" | xargs -r grep -l 'CLIENT disconnected')")"
+grep -h '^ *--- FAIL\|copyread_test.go' /tmp/whole-* | head -n 10; ls /tmp/whole-* | wc -l
+grep -h 'NOTICE' /tmp/o/*.x | sed 's/^ZZ [0-9]* *[0-9.]* //; s/cid:[0-9]*/cid/; s/127.0.0.1:[0-9]*/addr/; s/with .*//' | sort | uniq -c | sort -rn | head -n 12
+for f in $(echo "$bad" | head -n 4) $(echo "$cut" | head -n 3); do
+  echo "=== $f"; grep '^ZZ\|_test.go:\|--- ' "$f" | grep -v 'JetStream connection closed' | cut -c1-300 | tail -n 170
 done
