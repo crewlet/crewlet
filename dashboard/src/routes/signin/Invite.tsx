@@ -46,6 +46,14 @@
  * only that message, with no form, since a form that can only be refused is
  * wasted work.
  *
+ * # Joining through single sign-on spends no password
+ *
+ * A company that names an issuer offers it under the form, with the login and
+ * the name typed above it. The secret goes in that request's body and comes
+ * back in nothing: a return that did not join lands on the link's id alone,
+ * which says why and asks for the link to be opened again rather than keeping
+ * a credential in the browser for the way back.
+ *
  * # A browser already signed in is told so
  *
  * The view names the login this browser's session is signed in as, and
@@ -64,9 +72,11 @@ import { loginProblem } from "~/lib/login.ts";
 import { handleLabel } from "~/lib/seats.ts";
 import { LANDING, useSignedIn } from "~/lib/session.ts";
 import { auth, readThroughWaits, RestError, type InvitationView } from "~/protocol/index.ts";
+import { issuerWords } from "./issuerWords.ts";
 import { parseLink } from "./link.ts";
 import { NewPasswordFields, newPasswordReady } from "./NewPassword.tsx";
 import { SignInPage } from "./SignInPage.tsx";
+import { SingleSignOn, useIssuerError, useIssuerSignIn } from "./SingleSignOn.tsx";
 
 type Read =
   | { state: "loading" }
@@ -78,6 +88,8 @@ type Read =
 export function Invite({ link }: { link: string }) {
   const nav = useNavigator();
   const parsed = parseLink(link);
+  const issuerError = useIssuerError();
+  if (!parsed && issuerError !== null) return <NotJoined code={issuerError} />;
   if (!parsed) {
     return (
       <SignInPage title="This invitation link is incomplete" lede="Copy the whole link.">
@@ -185,6 +197,35 @@ function Spent({ sentence }: { sentence: string }) {
   );
 }
 
+/**
+ * Back from the issuer without having joined. The address holds the link's id
+ * and never its secret, so there is no form to go on with: the link itself
+ * opens one, as often as it takes until somebody has joined.
+ */
+function NotJoined({ code }: { code: string }) {
+  const nav = useNavigator();
+  if (code === "invite_spent") {
+    return (
+      <Spent sentence="This invitation is no longer valid. Ask whoever sent it for a new one." />
+    );
+  }
+  return (
+    <SignInPage title="You haven’t joined yet">
+      <Callout variant="warning" role="alert" title="Single sign-on didn’t finish">
+        {issuerWords("invitation", code)}
+      </Callout>
+      <Text as="p" variant="body">
+        To try again, open your invitation link.
+      </Text>
+      <div>
+        <Button variant="secondary" onClick={() => nav.to(["login"])}>
+          Go to sign in
+        </Button>
+      </div>
+    </SignInPage>
+  );
+}
+
 /** Joined on a node that has not applied it yet, so no session was opened: the
  *  link is spent, and signing in is the way on. */
 function Joined({ sentence }: { sentence: string }) {
@@ -220,6 +261,9 @@ function Redeem({
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [tried, setTried] = useState(false);
+  // TRIED THROUGH THE ISSUER, which takes the login and asks for no password.
+  const [loginTried, setLoginTried] = useState(false);
+  const offersIssuer = useIssuerSignIn();
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
 
@@ -324,7 +368,13 @@ function Redeem({
         <FormField
           label="Login"
           helper="Lowercase words with dots, like jane.doe."
-          error={tried ? (loginMissing ? "Choose a login." : (loginWrong ?? undefined)) : undefined}
+          error={
+            tried || loginTried
+              ? loginMissing
+                ? "Choose a login."
+                : (loginWrong ?? undefined)
+              : undefined
+          }
         >
           {(field) => (
             <Input
@@ -369,6 +419,22 @@ function Redeem({
           {busy ? "Joining" : "Join"}
         </Button>
       </form>
+      {offersIssuer && (
+        <SingleSignOn
+          label="Join with single sign-on"
+          next={null}
+          start={() => {
+            setLoginTried(true);
+            if (loginMissing || loginWrong) return null;
+            return auth.startIssuer({ id, secret, login: login.trim(), name: name.trim() });
+          }}
+          onRefused={(err) => {
+            const spent = err instanceof RestError && err.status === 410 && !err.unanswered;
+            if (spent) onSpent(err.sentence || refusalText(err));
+            return spent;
+          }}
+        />
+      )}
     </SignInPage>
   );
 }

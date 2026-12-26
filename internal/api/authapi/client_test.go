@@ -2,12 +2,20 @@ package authapi_test
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/webpush/webpushtest"
@@ -141,5 +149,78 @@ func TestTheDashboardSendsALinksSecretInTheHeaderItsViewReads(t *testing.T) {
 		if got != want {
 			t.Errorf("the dashboard sends %s as %q and the view reads %q", name, got, want)
 		}
+	}
+}
+
+// THE SIGN-IN PAGE READS WHAT THE ENGINE OFFERS: whether there is an issuer to
+// continue with, and the address a press goes to. A key renamed on one side alone
+// draws no button, or sends the browser nowhere.
+//
+// Mutation: rename `issuer_sign_in` or `authorization_url` on either side.
+func TestTheSignInPageReadsWhatTheEngineOffers(t *testing.T) {
+	t.Parallel()
+	r := newIssuerRig(t, nil)
+	for declaration, answer := range map[string]*httptest.ResponseRecorder{
+		"AuthConfig":    first(send(t, r.handler, http.MethodGet, auth.PathAuthConfig, "", "")),
+		"IssuerStarted": r.post(t, auth.PathAuthOIDCStart, "{}", ""),
+	} {
+		var body map[string]any
+		if err := json.Unmarshal(answer.Body.Bytes(), &body); err != nil || answer.Code != http.StatusOK {
+			t.Fatalf("%s answered %d (%s): %v", declaration, answer.Code, answer.Body, err)
+		}
+		heldBothWays(t, declaration, 1, body)
+	}
+}
+
+// first is the recorder of a [send] whose cookie the case doesn't read.
+func first(rec *httptest.ResponseRecorder, _ string) *httptest.ResponseRecorder { return rec }
+
+// THE DASHBOARD KNOWS EVERY WAY BACK FROM THE ISSUER: `ISSUER_RETURNS`
+// (`contract/identity.ts`) is every outcome the callback names of its own and the
+// two refusals it hands on by name, so none lands a person on a page with no words
+// for it. The outcomes are read off the callback's source, so a new one is found.
+//
+// Mutation: add an `outcome…` constant to issuer.go, or drop a row there.
+func TestTheDashboardKnowsEveryWayBackFromTheIssuer(t *testing.T) {
+	t.Parallel()
+	file, err := parser.ParseFile(token.NewFileSet(), "issuer.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{string(httpjson.CodeSignInRefused), string(httpjson.CodeInviteSpent)}
+	ast.Inspect(file, func(n ast.Node) bool {
+		spec, ok := n.(*ast.ValueSpec)
+		if !ok || len(spec.Names) != 1 || !strings.HasPrefix(spec.Names[0].Name, "outcome") {
+			return true
+		}
+		if len(spec.Values) != 1 {
+			t.Errorf("%s has no value of its own to read", spec.Names[0].Name)
+			return true
+		}
+		value, ok := spec.Values[0].(*ast.BasicLit)
+		if !ok {
+			t.Errorf("%s is no literal, so this gate can't read it", spec.Names[0].Name)
+			return true
+		}
+		code, err := strconv.Unquote(value.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, code)
+		return true
+	})
+	if len(want) < 10 {
+		t.Fatalf("read %v off the callback, too few to be its outcomes", want)
+	}
+	body, err := clientsource.Literal(clientsource.Tree(t), "ISSUER_RETURNS")
+	if err != nil {
+		t.Fatalf("%v — this gate cannot run without the dashboard's declaration, "+
+			"and skipping would certify nothing", err)
+	}
+	got := clientsource.Strings(body)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("the dashboard has words for %v and the callback names %v", got, want)
 	}
 }

@@ -346,6 +346,7 @@ describe("signing in with a password", () => {
     const sent = engine({
       "GET /health": CLAIMED,
       "GET /auth/session": NOBODY,
+      "GET /auth/config": { status: 200, body: { issuer_sign_in: false } },
       "POST /auth/login": [{ status: 401, body: { error: "second_factor_required" } }, SIGNED_IN],
     });
     const logins = () => sent.filter((s) => s.method === "POST" && s.path === "/auth/login");

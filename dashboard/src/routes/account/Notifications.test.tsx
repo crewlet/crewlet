@@ -35,6 +35,7 @@ const ADA: SessionAnswer = {
   expires_at: "2026-10-07T00:00:00Z",
   lineage: "s-1",
   status: "signed_in",
+  opened_by_issuer: false,
 };
 
 let browser: PushBrowser;

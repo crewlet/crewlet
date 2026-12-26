@@ -261,6 +261,52 @@ export interface ResetView {
 }
 
 /**
+ * What a client reads before anybody signs in (`GET /auth/config`).
+ *
+ * HELD BY `internal/api/authapi.TestTheSignInPageReadsWhatTheEngineOffers`.
+ */
+export interface AuthConfig {
+  /** The floor every password is held to, in characters. */
+  min_password_length: number;
+  /** Whether a person signing in with a password must hold a second factor. */
+  second_factor: "required" | "optional";
+  /** Whether this company signs people in through an issuer (ADR-0185). */
+  issuer_sign_in: boolean;
+}
+
+/**
+ * What a sign-in through the issuer starts with (`POST /auth/oidc/start`): the
+ * issuer's address the browser goes to next. Held by the same gate.
+ */
+export interface IssuerStarted {
+  authorization_url: string;
+}
+
+/**
+ * Why a browser came back from the issuer without a session, as the callback
+ * names it in the landing address's `issuer_error`: every outcome of the
+ * callback's own, and the two refusals a gesture inside it answers most.
+ *
+ * HELD BY `internal/api/authapi.TestTheDashboardKnowsEveryWayBackFromTheIssuer`,
+ * so an outcome the engine grew has words here (`routes/signin/issuerWords.ts`).
+ */
+export const ISSUER_RETURNS = [
+  "issuer_flight_lost",
+  "issuer_cancelled",
+  "issuer_refused",
+  "issuer_invitation_refused",
+  "issuer_unavailable",
+  "issuer_not_member",
+  "issuer_address_mismatch",
+  "issuer_taken",
+  "issuer_second_factor",
+  "issuer_second_factor_missing",
+  "issuer_joined",
+  "sign_in_refused",
+  "invite_spent",
+] as const;
+
+/**
  * The header an invitation's secret travels in to its view:
  * `authapi.InviteSecretHeader`, held by
  * `internal/api/authapi.TestTheDashboardSendsALinksSecretInTheHeaderItsViewReads`.
