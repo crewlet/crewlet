@@ -1339,6 +1339,32 @@
         "null"
       ]
     },
+    "NodeModules": {
+      "additionalProperties": false,
+      "properties": {
+        "store": {
+          "anyOf": [
+            {
+              "maxLength": 512
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Container registry address of the signed list of modules the Integrations page offers. Empty = ghcr.io/crewlet/integrations/store. Name your own copy of the list for a node with no route to it, or none to offer none: modules are then added by address or as files. An installed module never needs the list.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "Operate": {
       "additionalProperties": false,
       "properties": {
@@ -2887,6 +2913,9 @@
     },
     "logging": {
       "$ref": "#/$defs/Logging"
+    },
+    "modules": {
+      "$ref": "#/$defs/NodeModules"
     },
     "node": {
       "$ref": "#/$defs/Node"

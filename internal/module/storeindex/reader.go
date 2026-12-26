@@ -27,8 +27,9 @@ const (
 	answerWithin = 30 * time.Second
 )
 
-// ErrNone is a node whose settings name no list.
-var ErrNone = errors.New("this node is set to read no list of modules")
+// ErrNone is a node that reads no list: its settings name none, or its engine
+// has no key to check one with.
+var ErrNone = errors.New("this node reads no list of modules")
 
 // Listing is what a page shows.
 type Listing struct {
@@ -69,7 +70,7 @@ const None = "none"
 // NewReader reads the list published at address through from.
 func NewReader(address string, keys []ed25519.PublicKey, from Registry) (*Reader, error) {
 	r := &Reader{keys: keys, from: from, now: time.Now}
-	if address == None {
+	if address == None || len(keys) == 0 {
 		return r, nil
 	}
 	at, err := registry.ParseReference(address)

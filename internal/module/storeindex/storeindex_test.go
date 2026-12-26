@@ -313,3 +313,19 @@ func TestKeysAreReadAsOpenSSLWritesThem(t *testing.T) {
 		}
 	}
 }
+
+// AN ENGINE WITHOUT A KEY ASKS NOBODY for a list it could not check, and the
+// file it ships always reads.
+func TestAnEngineWithoutAKeyReadsNoList(t *testing.T) {
+	t.Parallel()
+	if _, err := storeindex.Keys(); err != nil {
+		t.Errorf("the keys this engine ships: %v", err)
+	}
+	r, err := storeindex.NewReader("registry.example.com/acme/store", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Read(t.Context()); !errors.Is(err, storeindex.ErrNone) {
+		t.Errorf("without a key: %v", err)
+	}
+}
