@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module/pack"
@@ -30,9 +31,18 @@ type shelf struct {
 	files   map[string][]byte
 	away    error
 	fetched int
+	// answers holds every question until it is closed, where there is one.
+	answers chan struct{}
 }
 
-func (s *shelf) Resolve(_ context.Context, r registry.Reference) (string, error) {
+func (s *shelf) Resolve(ctx context.Context, r registry.Reference) (string, error) {
+	if s.answers != nil {
+		select {
+		case <-s.answers:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
 	if digest, ok := s.tags[r.String()]; ok || s.away != nil {
 		return digest, s.away
 	}
@@ -158,6 +168,22 @@ func TestAStoreThatListsWhatIsNotThereIsNotBuilt(t *testing.T) {
 	}
 }
 
+// A LIST NO PAGE COULD SHOW is refused where it is made and where it is read.
+func TestAListAPageCannotShowIsNoList(t *testing.T) {
+	t.Parallel()
+	_, private := newKey(t)
+	for says, spoil := range map[string]func(*storeindex.Index){
+		"listed twice":   func(x *storeindex.Index) { x.Modules = append(x.Modules, x.Modules[0]) },
+		"in no category": func(x *storeindex.Index) { x.Modules[0].Category = "toys" },
+	} {
+		index := built(t, newShelf(), monday, "1.4.0")
+		spoil(index)
+		if _, err := storeindex.Seal(index, private); err == nil || !strings.Contains(err.Error(), says) {
+			t.Errorf("a list with a module %s says %v", says, err)
+		}
+	}
+}
+
 // NOTHING OF AN UNSIGNED LIST IS READ, whatever part of it was changed.
 func TestOnlyASignedListIsRead(t *testing.T) {
 	t.Parallel()
@@ -258,6 +284,59 @@ func TestAListIsKeptForAnHourAndOutlivesItsRegistry(t *testing.T) {
 	now = now.Add(time.Hour)
 	s.put(listAt+":latest", sealed(t, built(t, s, monday.Add(9*time.Hour), "9.9.9"), strangers))
 	read("1.5.0", "isn't signed")
+}
+
+// WHOEVER ASKED FIRST MAY LEAVE: the list still arrives for the next, who waits
+// on the same question.
+func TestAListArrivesThoughItsAskerLeft(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		public, private := newKey(t)
+		s := newShelf()
+		s.put(listAt+":latest", sealed(t, built(t, s, monday, "1.4.0"), private))
+		s.answers = make(chan struct{})
+		r, err := storeindex.NewReader(listAt, []ed25519.PublicKey{public}, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ask := func(ctx context.Context) chan error {
+			answered := make(chan error, 1)
+			go func() {
+				_, err := r.Read(ctx)
+				answered <- err
+			}()
+			synctest.Wait()
+			return answered
+		}
+		leaving, leave := context.WithCancel(t.Context())
+		first := ask(leaving)
+		leave()
+		if err := <-first; !errors.Is(err, context.Canceled) {
+			t.Errorf("the one who left is told %v", err)
+		}
+		second := ask(t.Context())
+		close(s.answers)
+		if err := <-second; err != nil {
+			t.Errorf("the one who stayed is told %v", err)
+		}
+	})
+}
+
+// A REGISTRY THAT NEVER ANSWERS holds nobody for good.
+func TestARegistryThatHangsIsGivenUpOn(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		public, _ := newKey(t)
+		s := newShelf()
+		s.answers = make(chan struct{})
+		r, err := storeindex.NewReader(listAt, []ed25519.PublicKey{public}, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.Read(t.Context()); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("a registry that never answers says %v", err)
+		}
+	})
 }
 
 func TestANodeThatReadsNoListSaysWhy(t *testing.T) {

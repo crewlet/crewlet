@@ -411,6 +411,7 @@ func TestThePackagesTheSettingsNameAreKept(t *testing.T) {
 		t.Error("a package named again is still let go")
 	}
 	settle(current, c.now.Add(-time.Hour), 0)
+	settle(current, c.now.Add(-time.Hour), 0)
 	settle(current, c.now, 1)
 	if _, ok := row(dropped); ok {
 		t.Error("a package let go long ago is still kept")
@@ -418,6 +419,13 @@ func TestThePackagesTheSettingsNameAreKept(t *testing.T) {
 	if _, ok := row(named); !ok {
 		t.Error("the package the settings name was removed")
 	}
+	// HOWEVER MANY THERE ARE: a page of them is one here.
+	for _, version := range []string{"3.0.0", "4.0.0"} {
+		m, _ := c.publish(version)
+		keeps(t, n, m)
+	}
+	settle(current, c.now.Add(-time.Hour), 0)
+	settle(current, c.now, 2)
 	c.rowsAway = errors.New("no route to it")
 	if _, err := n.Settle(t.Context(), current, c.now); !errors.Is(err, c.rowsAway) {
 		t.Errorf("rows that can't be read settle with %v", err)
