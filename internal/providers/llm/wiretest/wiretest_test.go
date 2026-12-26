@@ -322,6 +322,39 @@ func TestABrokenReplyBeginsAndIsCutOff(t *testing.T) {
 	}
 }
 
+// A REPLY CUT AT ITS LENGTH LIMIT IS WHOLE BUT FOR ITS END, WHICH SAYS SO, over every
+// API, streamed or not: a harness asks for the rest, or for all of it again, on that word
+// alone.
+func TestACutReplySaysItEndedAtItsLimit(t *testing.T) {
+	t.Parallel()
+	says := map[wiretest.API][2]string{wiretest.Messages: {"stop_reason", "max_tokens"},
+		wiretest.Completions: {"finish_reason", "length"}, wiretest.Responses: {"reason", "max_output_tokens"},
+		wiretest.Gemini: {"finishReason", "MAX_TOKENS"}}
+	for api, s := range spokenAPIs {
+		for _, stream := range []string{"true", "false"} {
+			t.Run(string(api)+", streamed "+stream, func(t *testing.T) {
+				t.Parallel()
+				path := s.path
+				if stream == "true" {
+					path = s.stream
+				}
+				for _, cut := range []bool{true, false} {
+					server := wiretest.Serve(t, "m", func(wiretest.Request) wiretest.Reply {
+						return wiretest.Reply{Text: "the half", In: 11, Out: 5, Cut: cut}
+					})
+					said := post(t, server.URL+path, s.ask(stream))
+					if got := states(said, says[api][0], says[api][1]); got != cut {
+						t.Errorf("a reply cut %t says it ended at its limit: %t, in %v", cut, got, said)
+					}
+					if !states(said, s.out, 5.0) {
+						t.Errorf("a reply cut %t does not say what it took: %v", cut, said)
+					}
+				}
+			})
+		}
+	}
+}
+
 // A REQUEST NO CASE EXPECTED IS REFUSED AND NAMED: answered as something else,
 // a release asking for something new would go unseen.
 func TestARequestItHasNoAnswerForIsNamed(t *testing.T) {

@@ -378,6 +378,26 @@ type enforcerReporter interface {
 	unheld() string
 }
 
+// repliesAsked is a decoder whose harness asks again for a reply that was cut
+// short, in a stream that does not say whether it was started over or continued.
+type repliesAsked interface {
+	askedReplies() askedReplies
+}
+
+// askedReplies is what an answer is joined of: what an earlier prompt's reply
+// left of it, and the words of each request for the last one, in order.
+type askedReplies struct {
+	before string
+	parts  []string
+}
+
+// replyRecorder is a harness whose session record tells the two apart: askedAgain
+// is which of streamed the answer is made of, or an error where the record does
+// not show it, and then the answer stays joined.
+type replyRecorder interface {
+	askedAgain(ctx context.Context, box sandbox.Sandbox, session string, streamed []string) ([]string, error)
+}
+
 // limitReporter is a decoder that keeps its run's last limit report line
 // ([sandbox.Result.Limits]): Claude Code's `rate_limit_event`.
 type limitReporter interface {
@@ -1671,6 +1691,8 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		told string
 		// storeBehind is [decodedStream.storeBehind].
 		storeBehind bool
+		// replies is [decodedStream.replies].
+		replies askedReplies
 		// stepsUnknown is a count that could not tell the agents' steps
 		// ([errGrokUnmarked]).
 		stepsUnknown bool
@@ -1701,6 +1723,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		unheld, inFlight = streamed.unheld, streamed.inFlight
 		undecided, last, lost = streamed.undecided, streamed.last, streamed.lost
 		noneAnswered, told, storeBehind = streamed.noneAnswered, streamed.told, streamed.storeBehind
+		replies = streamed.replies
 		if n, s := streamed.unheard, streamed.unheardSpent; n > 0 {
 			log.InfoContext(ctx, "harness_spend_unheard", "harness", r.harness.Name(), "requests", n, "input_tokens", s.input,
 				"output_tokens", s.output, "cache_read_tokens", s.cacheRead, "cache_write_tokens", s.cacheWrite)
@@ -1931,6 +1954,7 @@ func (r *Runner) Collect(ctx context.Context, box sandbox.Sandbox, handle sandbo
 		}
 		result.SessionID, rec.id = minted, minted
 	}
+	result = r.saidOnce(ctx, box, result, replies)
 	result.Continued, result.HarnessVersion = rec.continued, releaseOf(rec.release)
 	result.FellBack = sandbox.BoundFellBack(rec.why)
 	if result.FellBack != "" {
@@ -2630,6 +2654,39 @@ func (r *Runner) decodeLines(stream io.Reader, events *eventReading, whole func(
 	return *events.account, nil
 }
 
+// saidOnce is result with its answer less what its harness started over
+// ([replyRecorder]), which the transcript's last line says: its entries were
+// shown as the run went, so none is taken back. A record that does not show it
+// takes nothing out.
+func (r *Runner) saidOnce(ctx context.Context, box sandbox.Sandbox, result sandbox.Result,
+	replies askedReplies) sandbox.Result {
+
+	recorder, ok := r.harness.(replyRecorder)
+	if !ok || len(replies.parts) < 2 || result.Text == "" {
+		return result
+	}
+	kept, err := recorder.askedAgain(ctx, box, result.SessionID, replies.parts)
+	if err != nil {
+		log.WarnContext(ctx, "harness_reply_asked_again_unread", "harness", r.harness.Name(), "replies", len(replies.parts),
+			"error", err, "detail", "the answer keeps every part of a reply its harness asked for again, so it may "+
+				"say some of it twice")
+		return result
+	}
+	if len(kept) == len(replies.parts) {
+		return result
+	}
+	result.Text = strings.TrimSpace(replies.before + strings.Join(kept, ""))
+	result.DeliveredRefs = deliveredRefs(result.Text)
+	result.Transcript = strings.TrimSpace(result.Transcript + "\n" + replyAgainNote())
+	return result
+}
+
+// replyAgainNote says that the answer leaves out a reply the transcript shows.
+func replyAgainNote() string {
+	return activityline.Words(activityline.TagNote, "the model's reply was cut short, at its length limit or by a "+
+		"broken stream, and asked for again: the answer holds the later reply, not the one before it")
+}
+
 // checkpoint is a live reading's event stream as its collection goes on from
 // it ([sandbox.RunHandle.Reading]): its decoding, and the file it read as the
 // reading's last open found it.
@@ -2730,6 +2787,8 @@ type decodedStream struct {
 	unheard      int
 	unheardSpent runSpend
 	storeBehind  bool
+	// replies is what the answer is joined of ([repliesAsked]).
+	replies askedReplies
 }
 
 // streamLast is where an event stream's last line, as `tail -n 1` would copy

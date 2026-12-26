@@ -51,6 +51,9 @@ type rig struct {
 	// spent is what its provider refuses a spent account with, where that is not
 	// what most serving its API say ([spentAccounts]).
 	spent wiretest.Refusal
+	// cutReplies is a harness that asks again for a reply cut at its length limit in a
+	// stream that joins the two, so its answer is held to say it once.
+	cutReplies bool
 	// staysPut is a harness that continues a session only at the path it began
 	// at: its boxes all have one path, as a container's and a pod's do.
 	staysPut bool
@@ -142,6 +145,8 @@ var rigs = map[string]rig{
 		model: "stand-in",
 		auth:  harness.Auth{Mode: harness.AuthAPIKey, APIKey: key},
 		env:   map[string]string{"OPENAI_BASE_URL": "{URL}/v1"},
+
+		cutReplies: true,
 	},
 	executor.OpenCodeName: {
 		model:       "standin/stand-in",
