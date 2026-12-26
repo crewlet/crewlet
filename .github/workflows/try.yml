@@ -14,9 +14,12 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'histp 9000007 9000024'
-          - 'histp 9000033 9000411'
-          - 'histp 9002378 9002994'
+          - 'cases'
+          - 'suite ./internal/statelog'
+          - 'seeds 10000000-10000500'
+          - 'brk zt-backup-unasked 10000000-10000500'
+          - 'brkset a-peer-judged-by-the-whole-log zv-behind-by-number zv-untold-is-behind zv-held-is-asked zv-untold-says-another zv-number-is-the-record'
+          - 'brkset zv-ledger-by-number zv-ledger-any-generation zv-later-is-no-sign zv-earlier-is-no-sign zv-unshown-is-held'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +28,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 484b772402a26b483b72f7766d97802fe1b1d11b
+          ref: 6670778d6e212d10b1449edb1068535a0bde039c
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
