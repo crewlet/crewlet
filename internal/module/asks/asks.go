@@ -10,11 +10,11 @@ package asks
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -102,20 +102,17 @@ func eventOf(e module.Event) Event {
 	if e.Do != "" {
 		out.Told = append(out.Told, e.Do)
 	}
-	when := ""
+	when := []any{}
 	for _, t := range e.When {
-		present := "unasked"
-		if t.Present != nil {
-			present = strconv.FormatBool(*t.Present)
-		}
-		when += fmt.Sprintf("%q %q %q %q %s;", t.Path.String(), t.Is, t.Not, t.Has, present)
+		when = append(when, t.Path.String(), t.Is, t.Not, t.Has, t.Present)
 	}
 	for _, f := range e.For {
 		if f.Because != "" {
 			out.Told = append(out.Told, f.Because)
 		}
-		sum := sha256.Sum256(fmt.Appendf(nil, "%s%q %q %q %q %q %t %t %t", when, f.Account.String(), f.Mention.String(),
-			f.As.String(), f.Except.String(), f.Agent.String(), f.Followers, f.Addressee, f.Otherwise))
+		way, _ := json.Marshal([]any{when, f.Account.String(), f.Mention.String(), f.As.String(), f.Except.String(),
+			f.Agent.String(), f.Followers, f.Addressee, f.Otherwise}) // Words and flags always encode.
+		sum := sha256.Sum256(way)
 		out.Wakes = append(out.Wakes, hex.EncodeToString(sum[:8]))
 	}
 	return out
