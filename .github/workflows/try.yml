@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/chatlet TestTheRowsAGenerationWasOpenedOver 1'
+          - 'say ./internal/chatlet TestProbeUntold 1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: cd564743ea2490d9c1bca6402d10bbd8d5a6c7a7
+          ref: 925ff020655e6ca6ea558b3b2bfcc36985fed63a
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
