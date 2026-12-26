@@ -14,13 +14,15 @@ import (
 // claudePluginsView is a stand-in `claude` whose init event names the plugins of
 // $HOME/plugins, after a start hook's, and which then answers, or, where $HOME/waits is,
 // waits for good, so that only the script ends it. Where $HOME/blinds is, what the start
-// judged is gone by then; where $HOME/breaks is, the note helper; and where $HOME/mute is,
-// there is no init event.
+// judged is gone by then; where $HOME/gone is, the note helper; where $HOME/breaks is, that
+// one fails when it is asked for the init event; and where $HOME/mute is, there is none.
 const claudePluginsView = `#!/bin/sh
 case "$1" in --version) echo '2.1.358 (Claude Code)'; exit 0;; esac
 cat > /dev/null
 [ ! -f "$HOME/blinds" ] || find "$HOME/.crewlet" -name start-plugins.json -exec rm {} +
-[ ! -f "$HOME/breaks" ] || find "$HOME/.crewlet" -name claude-notehelper -exec rm {} +
+[ ! -f "$HOME/gone" ] || find "$HOME/.crewlet" -name claude-notehelper -exec rm {} +
+[ ! -f "$HOME/breaks" ] || { h=$(find "$HOME/.crewlet" -name claude-notehelper); cp -p "$h" "$h.real"
+printf '%s\n' '#!/bin/sh' 'case "$*" in *claude-init*) exit 1;; esac' 'exec "$0.real" "$@"' > "$h.next"; chmod 700 "$h.next"; mv "$h.next" "$h"; }
 printf '%s\n' '{"type":"system","subtype":"hook_started","hook_event":"SessionStart"}'
 [ -f "$HOME/mute" ] || printf '{"type":"system","subtype":"init","cwd":"/w","session_id":"s","tools":["Bash"],"mcp_servers":[],"model":"m","plugins":%s}\n' "$(cat "$HOME/plugins")"
 while [ -f "$HOME/waits" ]; do sleep 1; done
@@ -33,7 +35,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 // stream does not say, which says that; and a run started in the workspace is asked nothing.
 //
 // Mutations, each red: leave the look at the plugins out of the run's script; take one that
-// says nothing for a yes, or a helper that is gone; end a run whose stream has no event, or
+// says nothing for a yes, or a helper that fails; end a run whose stream has no event, or
 // say nothing of it.
 func TestAClaudeRunEndsOnAPluginItsSeatDidNotTrust(t *testing.T) {
 	t.Parallel()
@@ -49,8 +51,10 @@ func TestAClaudeRunEndsOnAPluginItsSeatDidNotTrust(t *testing.T) {
 			fails: `it loaded the plugin "lint@team" from "HOME/old/lint"`},
 		"a look that fails": {plugins: `[{"name":"lint","path":"HERE/tools/lint","source":"lint@team"}]`, with: "/blinds",
 			fails: "the plugins Claude Code started with could not be held to the trusted config"},
-		"a helper that is gone": {plugins: `[{"name":"lint","path":"HERE/tools/lint","source":"lint@team"}]`, with: "/breaks",
+		"a helper that is gone": {plugins: `[{"name":"lint","path":"HERE/tools/lint","source":"lint@team"}]`, with: "/gone",
 			fails: "could not be held to the trusted config of the checkout it starts in: "},
+		"a helper that fails": {plugins: `[{"name":"lint","path":"HERE/tools/lint","source":"lint@team"}]`, with: "/breaks",
+			fails: "Crewlet's helper could not read what it started with"},
 		"no init event": {plugins: `[]`, with: "/mute",
 			say: "could not tell which plugins Claude Code started with: no init event was read in its stream"},
 		"none": {plugins: `[]`, say: `the plugin "lint@team", which the repository's .claude/settings.json switches on`},
