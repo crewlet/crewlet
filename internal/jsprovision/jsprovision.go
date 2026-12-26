@@ -333,6 +333,11 @@ type Timing struct {
 	// Beyond is the most a moving link holds a ceiling past its span — see
 	// [Timing.Following]. Required with Progress, and read with nothing else.
 	Beyond time.Duration
+
+	// Renewals, when set, is the connection a read's requests go out on, which
+	// tells a request lost with a dropped one — see [Timing.On]. Nil for a read
+	// that hears of no drop, and waits its term out.
+	Renewals Renewals
 }
 
 // Timing is every provisioning duration for a broker of this topology.

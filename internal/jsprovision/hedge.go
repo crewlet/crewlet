@@ -153,7 +153,8 @@ func MakeOwn[T any](ctx context.Context, t Timing, one func(ctx context.Context,
 // [ReadTerm] replaces the dropped one but also queues a duplicate a term behind
 // the late one; once the queue answers slower than the term no read is ever
 // taken, a cliff rather than a slowdown. Kept outstanding, a late reply is
-// taken when it comes and a dropped one costs a term and a [ReAsk].
+// taken when it comes and a dropped one costs a term and a [ReAsk]. One case
+// never comes: a reply to a connection since dropped ([Renewals]).
 func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 	one func(context.Context) (T, error), again func(asks int)) (T, error) {
 
@@ -173,6 +174,33 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 	// NOTHING PAST asking when above zero: requests out are waited for under
 	// ctx and no re-ask is sent. Zero means as long as ctx allows.
 	askedUntil := time.Now().Add(asking)
+	// renewed reports that the connection was made anew since it was last asked,
+	// which lost every request sent before ([Renewals]): the time for asking
+	// begins afresh, or a read past it would wait for what cannot come.
+	seen := t.renewals()
+	renewed := func() bool {
+		now := t.renewals()
+		if now == seen {
+			return false
+		}
+		seen, askedUntil = now, time.Now().Add(asking)
+		return true
+	}
+	var watch <-chan time.Time
+	if t.Renewals != nil {
+		ticker := time.NewTicker(stillPeriod)
+		defer ticker.Stop()
+		watch = ticker.C
+	}
+	// owed is that the newest request went with a dropped connection, and sent
+	// when it left. The first lost is asked for at once, each later one pause
+	// after the request before it, doubling: at the cadence of a read no arrival
+	// lengthens at first, so a connection cut in a loop, which large replies
+	// themselves cut, is asked no faster than one nobody answers on. NOT AT THE
+	// TERM: across a link that is minutes, and a second cut is as silent.
+	var owed bool
+	var pause time.Duration
+	var sent time.Time
 	// Every request runs on one context cancelled as hedge returns, which waits
 	// for each and hears every reply: no request outlives the call, so one may
 	// run more than once at a time and returns its answer, never writing it.
@@ -188,6 +216,7 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 	replies := make(chan reply)
 	asks := 0
 	send := func() {
+		sent, owed = time.Now(), false
 		asks++
 		ask := asks
 		running.Go(func() {
@@ -303,12 +332,30 @@ func hedge[T any](ctx context.Context, t Timing, asking time.Duration,
 				// already out comes first, and is taken.
 				continue
 			}
+			// Read here too, so that a drop this request is sent after
+			// is not answered with a second one.
+			renewed()
 			if asking > 0 && !time.Now().Before(askedUntil) {
 				// PAST THE SPAN IT IS ASKED FOR, while a moving link
 				// holds ctx open ([ReadBoundedWith]): the requests
 				// already out are waited for, and none is added.
 				continue
 			}
+			send()
+			term.Reset(t.ReadTerm)
+		case <-watch:
+			owed = renewed() || owed
+			if !owed || overdue(ctx) || time.Since(sent) < pause {
+				continue
+			}
+			// EVERY REQUEST OUT IS LOST, so the next goes with no term to
+			// wait out: beside them, since one sent while the connection was
+			// down was only buffered, and is answered too.
+			pause = max(2*pause, 2*t.ReAsk)
+			if again != nil && reAsk == nil {
+				again(asks)
+			}
+			reAsk = nil
 			send()
 			term.Reset(t.ReadTerm)
 		case <-ctx.Done():

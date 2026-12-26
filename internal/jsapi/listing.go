@@ -133,6 +133,9 @@ func askTimed[T any](ctx context.Context, conn requester, subject string, req []
 func askWith[T any](ctx context.Context, conn requester, subject string, req []byte,
 	timing jsprovision.Timing, bound time.Duration, read func(*nats.Msg) (T, error)) (answer[T], error) {
 
+	if nc, ok := conn.(*nats.Conn); ok {
+		timing = timing.On(Renewing(nc))
+	}
 	return jsprovision.ReadBoundedWith(ctx, timing, bound, func(ctx context.Context) (answer[T], error) {
 		start := time.Now()
 		reply, err := conn.RequestWithContext(ctx, subject, req)
