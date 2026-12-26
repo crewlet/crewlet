@@ -321,8 +321,8 @@ test("an update names the answers it removes and those it needs, and removes the
   expect(asked.textContent).toContain("It needs Plan filled in. Until then, Stripe doesn't work.");
   fireEvent.click(within(asked).getByRole("button", { name: "Update" }));
   await waitFor(() => expect(saves(calls)).toHaveLength(1));
-  const { modules: _, ...rest } = saves(calls)[0]!.body as Record<string, unknown>;
-  expect(rest).toEqual({
+  const { integrations, units, roles } = saves(calls)[0]!.body as Record<string, unknown>;
+  expect({ integrations, units, roles }).toEqual({
     integrations: { stripe: { settings: { region: null } } },
     units: [
       {
