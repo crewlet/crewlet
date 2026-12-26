@@ -288,7 +288,8 @@ func TestAPutBackThatFailsOtherwiseFailsTheClear(t *testing.T) {
 
 // A HOME FILE THE CLEAR CANNOT LOOK AT FAILS ITS OWN HARNESS'S LAUNCH ALONE: Kimi Code's
 // mcp.json in a closed directory is neither absent nor another's, so its held copy is kept
-// for the next try, and the clear, which every harness's launch makes, goes on.
+// for the next try, and the clear, which every harness's launch makes, goes on. Kimi Code's
+// own says which file it could not hold, and the held copy goes back once the directory opens.
 //
 // Mutations, each red: remove the held copy where the put-back could not look; hold the file
 // of a closed directory all the same.
@@ -296,8 +297,9 @@ func TestAHomeFileTheClearCannotLookAtFailsItsOwnHarnessAlone(t *testing.T) {
 	t.Parallel()
 	r, box, _ := memoryBox(t)
 	p := PathsFor(box)
-	putAt(t, p.KimiMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
-	putAt(t, p.KimiHomeMCPConfig(), `{"mcpServers":{"home":{"command":"h"}}}`)
+	const own, runs = `{"mcpServers":{"home":{"command":"h"}}}`, `{"mcpServers":{"run":{"command":"r"}}}`
+	putAt(t, p.KimiMCPConfig(), runs)
+	putAt(t, p.KimiHomeMCPConfig(), own)
 	if err := os.Chmod(p.KimiHome(), 0); err != nil {
 		t.Fatal(err)
 	}
@@ -305,11 +307,21 @@ func TestAHomeFileTheClearCannotLookAtFailsItsOwnHarnessAlone(t *testing.T) {
 	if _, err := r.ClearArtifacts(t.Context(), box); err != nil {
 		t.Errorf("the clear answered %v with the home's Kimi Code mcp.json out of its reach, want it to go on", err)
 	}
-	if _, err := holdHomeBytes(t.Context(), box, p.KimiMCPConfig(), p.KimiHomeMCPConfig()); err == nil {
-		t.Error("Kimi Code's launch held a mcp.json it cannot reach")
+	if _, err := holdHomeBytes(t.Context(), box, p.KimiMCPConfig(), p.KimiHomeMCPConfig()); err == nil ||
+		!strings.Contains(err.Error(), "the box home's "+p.KimiMCPConfig()+" cannot be held and put back: ") {
+		t.Errorf("Kimi Code's launch answered %v, want it refused for the mcp.json it cannot reach", err)
 	}
-	if got := readAt(p.KimiHomeMCPConfig()); got == "" {
-		t.Error("the held copy is gone after a clear that could not put the home's file back")
+	if got := readAt(p.KimiHomeMCPConfig()); got != own {
+		t.Errorf("the held copy reads %q after a clear that could not look, want %q", got, own)
+	}
+	if err := os.Chmod(p.KimiHome(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.ClearArtifacts(t.Context(), box); err != nil {
+		t.Fatalf("the clear once the directory is open: %v", err)
+	}
+	if got, held := readAt(p.KimiMCPConfig()), readAt(p.KimiHomeMCPConfig()); got != own || held != "" {
+		t.Errorf("once the directory is open the file reads %q and %q is held, want %q back", got, held, own)
 	}
 }
 
