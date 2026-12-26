@@ -133,7 +133,7 @@ test("another account asks for a name, then the same form under it", async () =>
   const name = await screen.findByRole("textbox", { name: "Name" });
   fireEvent.change(name, { target: { value: "taken" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  expect(await screen.findByText(/is a connection already/)).toBeTruthy();
+  expect(await screen.findByText(/is a connection already/i)).toBeTruthy();
 
   fireEvent.change(name, { target: { value: "desk_eu" } });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
