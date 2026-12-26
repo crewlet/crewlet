@@ -17,12 +17,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: 'engine-own', pkg: './internal/engine/', run: 'Own|Change|Link|Token', extra: '-race'}
+          - {name: 'engine-own', pkg: './internal/engine/', run: 'Own|Change|Link|Token|SignIn|Session|Caller|Access|Peer|Ends|Permission|Elsewhere', extra: '-race'}
+          - {name: 'estate', pkg: './internal/estate/', run: '.', extra: '-race'}
+          - {name: 'authapi', pkg: './internal/api/authapi/', run: '.', extra: '-race'}
+          - {name: 'iamdomain', pkg: './internal/iamdomain/', run: '.', extra: '-race'}
+          - {name: 'auth', pkg: './internal/api/auth/', run: '.', extra: ''}
+          - {name: 'iamapi', pkg: './internal/api/iamapi/', run: '.', extra: ''}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: rig, persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: tree, ref: 74ec3bb01ccb535d8db01c7288b67016688e0468, persist-credentials: false}
+        with: {path: tree, ref: 56a3518d81e6a377f25baca8b766a8da22e2c3af, persist-credentials: false}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: tree/go.mod, cache: false}
       - name: run

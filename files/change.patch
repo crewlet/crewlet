@@ -1,8 +1,8 @@
 diff --git a/docs/concepts/identity-and-access.md b/docs/concepts/identity-and-access.md
-index 7d23fe3ccf..784e072400 100644
+index 452e41b65d..34e477e71b 100644
 --- a/docs/concepts/identity-and-access.md
 +++ b/docs/concepts/identity-and-access.md
-@@ -1822,2 +1822,12 @@ to. The first verdict that finds the copy sound again ends it.
+@@ -1824,2 +1824,12 @@ to. The first verdict that finds the copy sound again ends it.
    attempt.
 +- **Signing in with single sign-on goes the same way.** The issuer returns the
 +  browser to this node, which reads and verifies the ID token itself, then asks
@@ -15,7 +15,7 @@ index 7d23fe3ccf..784e072400 100644
 +  sign-on isn't available right now, never that you are no member. This node's own
 +  settings decide whether there is an issuer at all.
  - **A sign-in through another node takes 15 seconds at most.** This node looks up
-@@ -1872,2 +1882,11 @@ to. The first verdict that finds the copy sound again ends it.
+@@ -1874,2 +1884,11 @@ to. The first verdict that finds the copy sound again ends it.
    too**, for sessions, tokens and what agents do for that person.
 +- **You change your own account the same way**: your password, your authenticator
 +  app, your recovery codes, your own access tokens, and the link to your single
@@ -27,7 +27,7 @@ index 7d23fe3ccf..784e072400 100644
 +  issuer. A new password's session is opened there too; where none can be, the
 +  answer says the password was changed and to sign in with it.
  - **This node never makes such a change on its own copy.** With no other node to
-@@ -1882,5 +1901,3 @@ to. The first verdict that finds the copy sound again ends it.
+@@ -1884,5 +1903,3 @@ to. The first verdict that finds the copy sound again ends it.
  
 -Single sign-on, confirming who you are after it included, redeeming invitations
 -and password links, and changing how you sign in yourself still need this node's
@@ -35,7 +35,7 @@ index 7d23fe3ccf..784e072400 100644
 +Redeeming invitations and password links still needs this node's own copy.
  
 diff --git a/docs/reference/api-endpoints.md b/docs/reference/api-endpoints.md
-index e07e027cde..a579bbc0cd 100644
+index cd69c07008..a127d4b18c 100644
 --- a/docs/reference/api-endpoints.md
 +++ b/docs/reference/api-endpoints.md
 @@ -398,3 +398,3 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
@@ -1602,7 +1602,7 @@ index 630df68bb2..fe4eefb3f5 100644
 +	answer, err := throughPeer(ctx, rows, iamdomain.Through{}, ask)
  	if err == nil {
 diff --git a/internal/engine/callersignins.go b/internal/engine/callersignins.go
-index 45732a2054..aeaae1c400 100644
+index 45732a2054..b1f72d62a0 100644
 --- a/internal/engine/callersignins.go
 +++ b/internal/engine/callersignins.go
 @@ -16,4 +16,5 @@ import (
@@ -1665,12 +1665,12 @@ index 45732a2054..aeaae1c400 100644
 +		return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, err)
 +	}
 +	if rows.peers == nil {
-+		if err := holdsFrom(ctx, rows.own, from); err != nil {
++		if err = holdsFrom(ctx, rows.own, from); err != nil {
 +			return iamdomain.IssuerSignIn{}, fmt.Errorf("%w: %w", ErrNoSignInRows, err)
 +		}
-+		found, err := rows.own.SignInByIssuer(ctx, blind, end)
-+		if !errors.Is(err, iamdomain.ErrNotCurrent) {
-+			return found, err
++		mine, failed := rows.own.SignInByIssuer(ctx, blind, end)
++		if !errors.Is(failed, iamdomain.ErrNotCurrent) {
++			return mine, failed
 +		}
 +		// NOBODY, SAID BY ROWS SHORT OF THE LOG'S END, is asked again once they
 +		// hold it: a copy in service is a few records behind as a matter of course.
@@ -2765,7 +2765,7 @@ index b5c562670c..f6a72d115c 100644
 +
  func (d directory) SeatHoldersHeld(ctx context.Context) ([]iamdomain.SeatHolder, error) {
 diff --git a/internal/estate/opening.go b/internal/estate/opening.go
-index badc0bb723..3881260e0d 100644
+index badc0bb723..18abdba56e 100644
 --- a/internal/estate/opening.go
 +++ b/internal/estate/opening.go
 @@ -3,2 +3,3 @@ package estate
@@ -2876,7 +2876,7 @@ index badc0bb723..3881260e0d 100644
 +// session it replaces. A token's and any mixture need the asking node's own rows.
 +// Exported for a fake of the asked node.
  //
-@@ -94,11 +147,21 @@ var opIdentityOpenSession = define("identity.open_session", opIdempotentWrite, i
+@@ -94,11 +147,22 @@ var opIdentityOpenSession = define("identity.open_session", opIdempotentWrite, i
  // it names one more logout that ends the session, and a step-up by password keeps it.
 -//
 -// Exported for a fake of the asked node, which refuses what a real one does.
@@ -2897,7 +2897,8 @@ index badc0bb723..3881260e0d 100644
 +			return "issuer", nil
 +		}
 +	case iamdomain.SessionProof{Continues: p.Continues, Factor: p.Factor}:
-+		if p.Continues != nil && p.Factor != "" {
++		// A factor beside no counters is the first case's, and refused there.
++		if p.Factor != "" {
 +			return "continued", nil
 +		}
  	}
@@ -2906,7 +2907,7 @@ index badc0bb723..3881260e0d 100644
 +		"an issuer's word and the counters it was given at, or on a second factor and the "+
 +		"counters of the session it replaces", iamdomain.ErrProofUnstated)
  }
-@@ -127,2 +190,9 @@ func (c Callers) SignIn(ctx context.Context, login, emailBlind string) (iamdomai
+@@ -127,2 +191,9 @@ func (c Callers) SignIn(ctx context.Context, login, emailBlind string) (iamdomai
  
 +// SignInByIssuer is who the issuer's account under blind is linked to, with nobody
 +// proved at end, the identity log's end read before.
@@ -2916,7 +2917,7 @@ index badc0bb723..3881260e0d 100644
 +}
 +
  // Opens asks a data node to make a sign-in's writes. The engine alone holds it
-@@ -142,2 +212,7 @@ func (x Opens) Session(ctx context.Context, by iamdomain.Author, in iamdomain.Se
+@@ -142,2 +213,7 @@ func (x Opens) Session(ctx context.Context, by iamdomain.Author, in iamdomain.Se
  	x.r.Observe(opened.Result.Position)
 +	if _, unstated := ProvedElsewhere(in); unstated == nil && errors.Is(err, iamdomain.ErrProofUnstated) {
 +		// A PROOF THIS BUILD TAKES, REFUSED AS NONE, is an older build's answer
@@ -3402,7 +3403,7 @@ index ccba82ccf7..ece613efaa 100644
 +// nine gave it. A node that is only behind is waited for; rows of a later
  // generation, or of a log made since, answer; those of a log made before, or of
 diff --git a/internal/iamdomain/decide.go b/internal/iamdomain/decide.go
-index 2aa6efa3c3..a245a38764 100644
+index 2aa6efa3c3..8748cbaf74 100644
 --- a/internal/iamdomain/decide.go
 +++ b/internal/iamdomain/decide.go
 @@ -1140,2 +1140,6 @@ type IssuerLinkEdit struct {
@@ -3449,13 +3450,13 @@ index 2aa6efa3c3..a245a38764 100644
 @@ -2846,4 +2859,9 @@ func (w *Writer) SetPassword(ctx context.Context, in PasswordSet) (
  	}
 -	return w.publish(ctx,
-+	result, err := w.publish(ctx,
++	result, unwritten := w.publish(ctx,
  		w.request(ctx, &rec, in.OpID, statelog.PatternArbitrated, decide))
 +	ended := Ended{Result: result, Epoch: current + 1}
 +	if result.Collapsed {
 +		ended.Epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, in.PersonID) })
 +	}
-+	return ended, err
++	return ended, unwritten
  }
 diff --git a/internal/iamdomain/issuerlink_test.go b/internal/iamdomain/issuerlink_test.go
 index 8c71d99544..d312d6d046 100644
@@ -3809,14 +3810,14 @@ index 3213e15189..424111f619 100644
 +	// judged by its close, which comes first ([Writer.CloseSession]), and not here.
  	Continues *Counters
 diff --git a/internal/iamdomain/signout_test.go b/internal/iamdomain/signout_test.go
-index d4728c7d48..a96a6a1138 100644
+index d4728c7d48..2047bc0ecc 100644
 --- a/internal/iamdomain/signout_test.go
 +++ b/internal/iamdomain/signout_test.go
 @@ -3,2 +3,3 @@ package iamdomain_test
  import (
 +	"context"
  	"database/sql"
-@@ -225,2 +226,26 @@ func TestASessionIsClosedOnce(t *testing.T) {
+@@ -225,2 +226,30 @@ func TestASessionIsClosedOnce(t *testing.T) {
  
 +// A SESSION SIGNED OUT ON THE LOG IS NOT CLOSED ON ROWS THAT DON'T HOLD IT YET: the
 +// close a replacement begins with is decided while the sign-out is on its way here,
@@ -3829,14 +3830,18 @@ index d4728c7d48..a96a6a1138 100644
 +	person := enrolForSessions(t, rig)
 +	lineage := rig.openSession(person, time.Now().UTC().Add(time.Hour))
 +	asked := 0
-+	meanwhile := func(context.Context, *iamdomain.Reader) error {
-+		if asked++; asked == 1 {
-+			rig.closeSession(person, lineage, "signed out")
++	meanwhile := func(ctx context.Context, _ *iamdomain.Reader) error {
++		if asked++; asked > 1 {
++			return nil
 +		}
-+		return nil
++		_, err := rig.writer.CloseSession(ctx, lineage, person, "signed out", operationKey())
++		return err
 +	}
-+	_, err := rig.writer.Judged(rig.reader(t), meanwhile).CloseSession(t.Context(), lineage, person,
-+		"replaced after confirming it's them", operationKey())
++	err := rig.during(func() error {
++		_, err := rig.writer.Judged(rig.reader(t), meanwhile).CloseSession(t.Context(), lineage, person,
++			"replaced after confirming it's them", operationKey())
++		return err
++	})
 +	if !errors.Is(err, iamdomain.ErrSessionEnded) || asked != 2 {
 +		t.Errorf("the close = %v after %d snapshots, want it refused as ended on the second", err, asked)
 +	}
