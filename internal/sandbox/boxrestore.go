@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"math"
 	"time"
@@ -442,7 +443,10 @@ func (c *Coordinator) sealKept(ctx, sealCtx context.Context, job *sealJob) {
 	if r.naming() && !errors.Is(out.err, ErrBoxNameRefused) {
 		out.loss = "" // NO RECORD STAYS TO SAY IT IS LOST: the log may name its archive yet
 	}
-	if _, gone := c.dropKept(ctx, job.manager, r, out.loss); !gone && out.loss == "" {
+	if !job.committing {
+		// NOT OUT OF REACH YET: a take that began before the seal was queued may have it by now.
+		c.dropAsRead(ctx, job.manager, r, out.loss)
+	} else if _, gone := c.dropKept(ctx, job.manager, r, out.loss); !gone && out.loss == "" {
 		// ITS ARCHIVE IS THE BOX NOW, so no record may stand beside it: the box
 		// left behind, recorded by nothing, is the sweep's.
 		c.forgetKept(ctx, job.manager, r)
@@ -641,9 +645,14 @@ func (c *Coordinator) trySeal(ctx context.Context, job *sealJob) sealOutcome {
 	// another to restore. Not written, nothing is asked, and the box stays as it was.
 	naming := r.sealNamed(SealName{Row: sealed, Budget: budget})
 	closing, cancel := detached(ctx)
-	err = store.Keep(closing, naming)
+	err = store.Return(closing, r, naming) // ONLY AS IT WAS READ: a take that began before the seal may have landed
 	cancel()
-	if err != nil {
+	switch {
+	case errors.Is(err, errNotTaken) || errors.Is(err, fs.ErrNotExist):
+		log.InfoContext(ctx, "sandbox_kept_seal_stopped", "sandbox_id", r.Box, "turn_id", r.Turn,
+			"detail", "the box was taken here as it was sealed, so its archive is not named")
+		return sealOutcome{stopped: true}
+	case err != nil:
 		return unanswered("its record could not be closed before its archive was named", err)
 	}
 	c.kept.mu.Lock()

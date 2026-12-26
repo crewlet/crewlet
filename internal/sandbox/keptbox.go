@@ -1674,15 +1674,15 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	case runsErr != nil: // AS THE LIST UNREAD ABOVE: nothing is known of the box, which waits
 		return c.boxUnread(ctx, req, r.Box, fmt.Errorf("reading its age: %w", runsErr))
 	case r.BoxSince.IsZero() || r.BoxSince.StoodFor(runsNow, KeptBoxMaxAge):
-		c.dropKept(ctx, m, r, executorkeep.BoxAged)
+		c.dropAsRead(ctx, m, r, executorkeep.BoxAged) // ANOTHER TURN OF THE SAME BASE may take it now
 		return keptTake{reason: executorkeep.BoxAged}
 	case keyErr != nil: // A NEW BOX WOULD NEED THE SAME IMAGE
 		return c.boxUnread(ctx, req, r.Box, fmt.Errorf("reading what a box is set up with now: %w", keyErr))
 	case c.unfitBox(r.Box): // An earlier launch of this turn took it.
-		c.dropKept(ctx, m, r, executorkeep.BoxFailed)
+		c.dropAsRead(ctx, m, r, executorkeep.BoxFailed)
 		return keptTake{reason: executorkeep.BoxFailed}
 	case r.Harness != req.Spec.Harness || r.Placement != req.Spec.Placement || r.SetupKey != key:
-		c.dropKept(ctx, m, r, executorkeep.BoxMismatch)
+		c.dropAsRead(ctx, m, r, executorkeep.BoxMismatch)
 		return keptTake{reason: executorkeep.BoxMismatch}
 	case r.Cut >= maxKeptCuts && r.waiting(): // TRIED AS OFTEN AS IT IS: a new box says whose fault it is
 		if own != nil {
