@@ -4073,8 +4073,10 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		Skills:  e.skills,
 		Fleet:   e.FleetTime(),
 		Reply:   reply,
+		// What joins its run while it works binds its submission too (ADR-3065).
+		Joined: e.runSteers.joinedTo(req.RunID),
 		// The seat's own writes since the turn began answer a pickup (ADR-0122).
-		PickupAnswer: e.pickupAnswerFor(req.Handle, tel.startedAt, reply),
+		PickupAnswer: e.pickupAnswerFor(req.Handle, tel.startedAt),
 		HandOver:     e.takeOverCheck(req.Handle, req.RunID),
 		TaskLeft: e.taskLeftFor(req.Handle, req.RunID, tel.workItem,
 			cmp.Or(tel.workSince, tel.startedAt), tel.wakeIDs),

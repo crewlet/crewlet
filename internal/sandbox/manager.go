@@ -560,6 +560,9 @@ func (m *Manager) JobTerms(harness string) JobTerms {
 		terms.AsksHold = asker.AsksHold()
 	}
 	terms.ShellLimit = shellLimitOf(runner)
+	if namer, ok := runner.(ToolNamer); ok {
+		terms.NamesTool = namer.NamesTool
+	}
 	if saver, ok := runner.(MemorySaver); ok {
 		terms.SavedMemoryDir, _ = saver.SavedMemoryDir()
 	}

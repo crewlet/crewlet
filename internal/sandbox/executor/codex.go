@@ -45,6 +45,14 @@ func (Codex) Name() string { return CodexName }
 // set to 1050, a 1040-second call was answered whole (measured on 0.171.0).
 func (Codex) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `mcp__<server>__<tool>` as Codex's stream and hooks name a call
+// ([codexToolName]) or with each of the two as its model is shown them, [underscored]
+// and with no prefix where the server's then opens with one (measured on 0.171.0).
+func (Codex) NamesTool(name, server, tool string) bool {
+	shown := strings.TrimPrefix(underscored(server), "mcp__")
+	return name == mcpToolName(server, tool) || name == mcpToolName(shown, underscored(tool))
+}
+
 // ResidentPeak is measured on 0.171.0, its git helpers included (residentpeak.go): MiB at
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (Codex) ResidentPeak() ResidentPeak { return measuredPeak("0.171.0", 192, 254, 503, 843, 1474) }

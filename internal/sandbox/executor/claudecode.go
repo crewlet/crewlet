@@ -56,6 +56,11 @@ func (ClaudeCode) Name() string { return ClaudeCodeName }
 // answered whole under a 1050-second bound).
 func (ClaudeCode) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `mcp__<server>__<tool>`, each cleaned by [claudeMCPName].
+func (ClaudeCode) NamesTool(name, server, tool string) bool {
+	return name == claudeToolPrefix(server)+"__"+claudeMCPName(tool)
+}
+
 // ResidentPeak is measured on 2.1.358 (residentpeak.go): MiB at one turn, then
 // resuming 16, 64, 128 and 256 MiB of session. SERIES-WIDE, as the runner is
 // (its profile's executor series): Claude Code ships too often to pin one
@@ -285,10 +290,14 @@ func claudeScript(req sandbox.RunRequest, session Session, paths Paths, configPa
 	// THE RUN'S OWN SERVER CONNECTED AS IT STARTS, or the run ended saying
 	// what switched it off ([claudeGuard]).
 	watch, unwatch := claudeEnds(paths, req.Hold != "")
+	b.WriteString(claudeInit(paths))
 	if servers := crewletServers(req.MCPServers); len(servers) > 0 {
 		b.WriteString(claudeGuard(paths, servers, req.MCPServers))
 		watch += "\nclaudeguard"
 	}
+	// AND THE PLUGINS OF A RUN IN A CHECKOUT FROM WHERE ITS DIGEST COVERS ([claudePluginsGuard]).
+	b.WriteString(claudePluginsGuard(paths))
+	watch += "\nclaudeplugins"
 	// THE BRIDGE'S CALL GUARD, where it is on: a call it refused fails the run
 	// in its words, the harness's result kept inside them ([claudeGuardLines]).
 	guardBefore, guardAfter := "", ""

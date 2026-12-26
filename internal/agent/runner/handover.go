@@ -11,17 +11,19 @@ import (
 )
 
 // liveWork is the submission tool of a run at work, over the turn's record and
-// surface: [decodeWork]'s rules, and what only a run that can still act is held
-// to. That is what its record keeps whole ([keptWhole]), an act a no_action
-// would leave unsaid ([makingWork]) and, once everything else about the
-// submission stands, a run that can take the work over ([Runner.handingOver]).
+// surface: what a submission says ([readWork]), held to all a run that can still
+// act is held to. That is the answers its turn owes ([typedPickup],
+// [decodeWork]), what its record keeps whole ([keptWhole]), an act a no_action
+// would leave unsaid ([makingWork]), the answers the messages that joined it are
+// owed ([Runner.answeringJoined]) and, once everything else about the submission
+// stands, a run that can take the work over ([Runner.handingOver]).
 //
-// The collection replays the recorded submission without these
-// ([Runner.resumeAgentRun]).
+// WHAT IT TAKES STANDS: the collection reads the recorded submission by what it
+// says alone ([replaySubmission]).
 func (r *Runner) liveWork(called func() []ledger.Call, surface func() turn.Surface) *structured.Tool[workPayload] {
 	return structured.NewContext(SubmitWorkTool, submitWorkDescription, workSchema,
-		r.handingOver(typedPickup(r.cfg.Reply, r.pickupAnswer,
-			keptWhole(makingWork(r.cfg.Reply, called, surface)))))
+		r.handingOver(r.answeringJoined(typedPickup(r.cfg.Reply, r.pickupAnswer,
+			keptWhole(makingWork(r.cfg.Reply, called, surface))), called, surface))).Citing("deliveries")
 }
 
 // handingOver is decode with a handed_over held to a run that can take the work

@@ -993,22 +993,23 @@ func (e *Engine) runDelivered(ctx context.Context, c *Company, run sandbox.Pendi
 	calls = append(calls, ledger.Called(identitiesOf(dropped))...)
 	delivered = turn.Answered(calls, deliverySurface(e.seatRegistry(c, run.AgentHandle)), reply)
 	incomplete := logged.PriorCallsElided || !logged.ElisionKnown() || len(logged.InFlight) > 0
-	delivered, known = heldToItem(ctx, run.TurnID, itemsOwed(reply), delivered, delivered || !incomplete,
-		e.pickupAnswerFor(run.AgentHandle, run.CreatedAt, reply))
+	delivered, known = heldToItem(ctx, run.TurnID, reply, delivered, delivered || !incomplete,
+		e.pickupAnswerFor(run.AgentHandle, run.CreatedAt))
 	return reply, delivered, known
 }
 
 // heldToItem is an ended run's delivery held to its work pickups' items, every
-// one it owes, read by read, nil for a turn no pickup handed an item: a
-// delivery the calls show stands only where each item was answered typed or
-// left the seat, and is unknown where a read fails.
-func heldToItem(ctx context.Context, turnID string, items []string, delivered, known bool,
-	read func(context.Context) (types.PickupAnswer, error)) (bool, bool) {
+// one reply owes, read by read: a delivery the calls show stands only where each
+// item was answered typed or left the seat, and is unknown where a read fails. A
+// turn no pickup handed an item is held to none.
+func heldToItem(ctx context.Context, turnID string, reply turn.Reply, delivered, known bool,
+	read func(context.Context, turn.Reply) (types.PickupAnswer, error)) (bool, bool) {
 
-	if read == nil || !delivered {
+	items := itemsOwed(reply)
+	if len(items) == 0 || !delivered {
 		return delivered, known
 	}
-	answer, err := read(ctx)
+	answer, err := read(ctx, reply)
 	if err == nil && !answer.Valid() {
 		err = fmt.Errorf("the read answered %q, which this build does not know", answer)
 	}

@@ -59,6 +59,7 @@ type Tool[T any] struct {
 	desc   string
 	schema map[string]any
 	drops  []string
+	cites  []string
 	decode func(context.Context, map[string]any) (T, error)
 
 	mu     sync.Mutex
@@ -96,6 +97,17 @@ func (t *Tool[T]) Dropping(args ...string) *Tool[T] {
 
 // Drops implements [tools.Dropping].
 func (t *Tool[T]) Drops() []string { return t.drops }
+
+// Citing names the arguments that name tools the caller called, each handed to the
+// decoder as the tool's own name whatever its harness shows it as ([tools.Citing]),
+// and returns the tool.
+func (t *Tool[T]) Citing(args ...string) *Tool[T] {
+	t.cites = args
+	return t
+}
+
+// Cites implements [tools.Citing].
+func (t *Tool[T]) Cites() []string { return t.cites }
 
 // Name is the tool's wire name, which is also what a terminator matches on.
 func (t *Tool[T]) Name() string { return t.name }
