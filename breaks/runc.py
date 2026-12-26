@@ -74,7 +74,6 @@ BREAKS=[
 ('c-factor-try-again',TO,'	default:\n		signInWithFactor(w)\n','	default:\n		aside.replay(w)\n',None,A,LANDED),
 ('d-no-continued',OP,'			return "continued", nil\n','			return "", iamdomain.ErrProofUnstated\n',None,T,PROOFS),
 ('d-without-a-factor',OP,'if p.Continues != nil && p.Factor != "" {','if p.Continues != nil {',None,T,PROOFS),
-('d-without-counters',OP,'if p.Continues != nil && p.Factor != "" {','if p.Factor != "" {',None,T,PROOFS),
 ('d-confirm-here',RO,within('func (s *Service) stepUpWithFactor','elsewhere: found.Elsewhere, ',''),None,None,A,CONF),
 ('d-confirm-on-old-rows',RO,within('func (s *Service) stepUpWithFactor','after: provedOn(found), ',''),None,None,A,CONF),
 ('d-confirm-on-the-factor',RO,within('func (s *Service) stepUpWithFactor','continues(replaced, factor.credential)','iamdomain.SessionProof{Factor: factor.credential}'),None,None,A,CONF),

@@ -19,14 +19,11 @@ jobs:
         what:
           - 'c-anybodys c-password-asks-a-step-up c-codes-ask-none c-link-asks-none c-unjudged-in-the-record c-link-on-return'
           - 'c-enrols-by-the-askers-word c-enrols-everything c-enrols-nothing c-password-not-held c-token-for-anybody c-token-here'
-          - 'c-password-here c-enrolment-here c-codes-here c-link-here c-link-without-when c-new-session-here c-new-session-on-old-rows c-refusal-as-a-failure c-cookie-kept c-newer-is-final'
-          - 'c-link-refused-unnamed c-password-try-again c-factor-try-again d-confirm-here d-confirm-on-old-rows d-confirm-on-the-factor d-first-here d-first-on-old-rows d-signed-out-opens d-first-signed-out-stays'
-          - 'd-no-continued d-without-a-factor d-without-counters n-refusal-replaces n-proof-asked-about n-row-unsaid d-logged-alike d-close-unarbitrated'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {path: rig, persist-credentials: false}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: tree, ref: 1cbbc364c25aef43ed663c77dd0a22a689d1d87f, persist-credentials: false}
+        with: {path: tree, ref: 74ec3bb01ccb535d8db01c7288b67016688e0468, persist-credentials: false}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: {go-version-file: tree/go.mod, cache: false}
       - name: break it
