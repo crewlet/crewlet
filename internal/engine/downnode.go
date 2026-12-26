@@ -480,7 +480,7 @@ func (n *DownNode) beat(ctx context.Context) error {
 func (n *DownNode) takeOrders(ctx context.Context) (err error) {
 	if n.fleet.withdraw == nil {
 		n.fleet.withdraw, err = nodeOrderDesk{node: n.id, process: n.process, wire: n.fleet.wire, held: idsHeld(nil),
-			take: n.take, settings: n.Settings}.serve(ctx, n.fleet.orders)
+			take: n.take, settings: n.Settings, change: n.changeSettings}.serve(ctx, n.fleet.orders)
 	}
 	return err
 }
