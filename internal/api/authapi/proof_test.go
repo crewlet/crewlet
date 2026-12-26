@@ -2,6 +2,7 @@ package authapi_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -322,13 +323,6 @@ func TestAnIssuersWordHoldsWhereItWasGiven(t *testing.T) {
 			_, outcome := landedOn(t, rec)
 			return r, rec, outcome
 		}},
-		{"a redemption", func(t *testing.T) (*issuerRig, *httptest.ResponseRecorder, string) {
-			r := newIssuerRig(t, invited)
-			r.estate.sinceProved = func() { signedOut(r.estate) }
-			rec := r.redeemThroughIssuer(t)
-			_, outcome := landedOn(t, rec)
-			return r, rec, outcome
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -343,6 +337,57 @@ func TestAnIssuersWordHoldsWhereItWasGiven(t *testing.T) {
 			if _, failures := r.audit.snapshot(); len(failures) != 1 || failures[0].Method != types.FailIssuer {
 				t.Errorf("counted %+v, want one failed sign-in through the issuer", failures)
 			}
+		})
+	}
+}
+
+// SOMEBODY WHO JOINED IS TOLD SO WHATEVER KEPT THEIR SESSION FROM OPENING, by either
+// way in: their link is spent, so the way on is the sign-in, and the session this
+// browser held is ended, as joining said it would be. Mutation: answer the session's
+// own refusal.
+func TestSomebodyWhoJoinedIsToldSoWhateverTheirSessionCameTo(t *testing.T) {
+	t.Parallel()
+	refusing := func(err error) func(*estate) {
+		return func(e *estate) { e.refuse = map[string]error{"OpenSession": err} }
+	}
+	for name, since := range map[string]func(*estate){
+		"a proof that was over":       refusing(iamdomain.ErrProofOver),
+		"an outage":                   refusing(&statelog.Unavailable{Reason: statelog.ReasonBehind}),
+		"a lost race":                 refusing(fmt.Errorf("publish: %w", statelog.ErrConflict)),
+		"this surface's own mistake":  refusing(iamdomain.ErrProofUnstated),
+		"a session nobody can say of": func(e *estate) { e.unresolved = map[string]bool{"OpenSession": true} },
+	} {
+		left := func(t *testing.T, r *issuerRig, rec *httptest.ResponseRecorder) {
+			t.Helper()
+			if len(r.estate.closes) != 1 {
+				t.Errorf("closed %v, want the session this browser held", r.estate.closes)
+			}
+			if c := cookieOf(rec, session.HostCookieName); c == nil || c.Value != "" || c.MaxAge >= 0 {
+				t.Errorf("the session cookie is %+v, want it cleared", c)
+			}
+		}
+		t.Run("the issuer: "+name, func(t *testing.T) {
+			t.Parallel()
+			r := newIssuerRig(t, invited)
+			cookie := r.issuerSession(t, false, false, clock)
+			since(r.estate)
+			rec := r.redeemThroughIssuerIn(t, cookie)
+			if screen, outcome := landedOn(t, rec); screen != "/dashboard#/login" || outcome != "issuer_joined" {
+				t.Errorf("landed on %q naming %q, want the sign-in naming issuer_joined", screen, outcome)
+			}
+			left(t, r, rec)
+		})
+		t.Run("a password: "+name, func(t *testing.T) {
+			t.Parallel()
+			r := newIssuerRig(t, invited)
+			cookie := r.issuerSession(t, false, false, clock)
+			since(r.estate)
+			rec := r.post(t, "/auth/invite/"+invitationID, `{"secret":"`+invitationSecret+
+				`","login":"dana.lee","name":"Dana Lee","password":"a-perfectly-fine-passphrase"}`, cookie)
+			if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"joined"`) {
+				t.Errorf("answered %d %s, want 202 joined", rec.Code, rec.Body)
+			}
+			left(t, r, rec)
 		})
 	}
 }

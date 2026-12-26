@@ -371,8 +371,9 @@ const (
 	// outcomeFactorMissing: the company asks a second factor of this person,
 	// who holds none here; an administrator's sign-in link sets one up.
 	outcomeFactorMissing = "issuer_second_factor_missing"
-	// outcomeJoined: the invitation is redeemed and this node has not applied
-	// it yet, so it opened no session. Sign in with single sign-on.
+	// outcomeJoined: the invitation is redeemed and no session was opened, this
+	// node not having applied it yet or its sign-in refused. Sign in with single
+	// sign-on.
 	outcomeJoined = "issuer_joined"
 )
 
@@ -734,21 +735,23 @@ func (s *Service) redeemThroughIssuer(nav *navigation, r *http.Request, f flight
 	}
 	person, redeemed, ok := s.enrolInvited(nav, r, held, invitedAs{secret: f.Secret, login: f.Login,
 		name: f.Name, email: email, issuer: blind})
-	switch {
-	case !ok:
+	if !ok {
 		return
-	case redeemed.Outcome != statelog.OutcomeApplied:
-		// SAVED AND NOT HERE YET, as [Service.RedeemInvite] answers it: on
-		// the sign-in, since the link is spent.
+	}
+	opened := redeemed.Outcome == statelog.OutcomeApplied
+	if opened {
+		_, opened = s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
+			proof:  iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At},
+			issuer: true, issuerSession: under, enrol: true, began: f.Stamped})
+	}
+	if !opened {
+		// JOINED, WHATEVER KEPT THE SESSION FROM OPENING, as [Service.RedeemInvite]
+		// answers it: on the sign-in, since the link is spent.
 		s.leaveHeld(nav, r)
 		nav.refuseOn(s.at(landSignIn), outcomeJoined)
 		return
 	}
-	if _, ok := s.openSignIn(nav, r, person, signIn{method: types.SignInIssuer,
-		proof:  iamdomain.SessionProof{Issuer: blind, VouchedAt: &redeemed.At},
-		issuer: true, issuerSession: under, enrol: true, began: f.Stamped}); ok {
-		nav.WriteHeader(http.StatusOK)
-	}
+	nav.WriteHeader(http.StatusOK)
 }
 
 // linkThroughIssuer links the subject to the person who began the flight,

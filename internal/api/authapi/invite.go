@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -238,10 +239,20 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if redeemed.Outcome != statelog.OutcomeApplied {
-		// DURABLE AND NOT HERE YET: the session would be judged on rows that
-		// don't hold its person, and the link is spent, so "try again" would
-		// find nothing to try.
+	// NO SESSION on a redemption not applied here yet: it would be judged on rows
+	// that don't hold its person.
+	var answer loginResponse
+	aside := newNavigation()
+	opened := redeemed.Outcome == statelog.OutcomeApplied
+	if opened {
+		// THE PASSWORD THIS REDEMPTION SET is what was proved.
+		password, _ := firstCredential(person.Credentials, iamdomain.MethodPassword)
+		answer, opened = s.openSignIn(aside, r, person, signIn{method: types.SignInInvite,
+			proof: iamdomain.SessionProof{Password: password.ID}})
+	}
+	if !opened {
+		// JOINED, WHATEVER KEPT THE SESSION FROM OPENING: the link is spent, so its
+		// refusal's "try again" would find nothing to try.
 		s.leaveHeld(w, r)
 		httpjson.Write(w, http.StatusAccepted, inviteRedeemed{
 			Status: "joined",
@@ -249,10 +260,8 @@ func (s *Service) RedeemInvite(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// THE PASSWORD THIS REDEMPTION SET is what was proved.
-	password, _ := firstCredential(person.Credentials, iamdomain.MethodPassword)
-	s.completeSignIn(w, r, person, signIn{method: types.SignInInvite,
-		proof: iamdomain.SessionProof{Password: password.ID}})
+	maps.Copy(w.Header(), aside.Header())
+	httpjson.Write(w, http.StatusOK, answer)
 }
 
 // inviteRedeemed answers a redemption that is saved and opened no session here.
