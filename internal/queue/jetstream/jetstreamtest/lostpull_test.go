@@ -273,14 +273,17 @@ func TestASeatHearsItsMailAfterALinkBreaksWithItsRead(t *testing.T) {
 // Mutations: send no lost read again, or repeat no hand-back, and the message waits out
 // its ack window, half an hour, or a third of it.
 func TestFailedMailComesBackAfterALinkBreaksWithItsReturn(t *testing.T) {
-	for name, through := range map[string]int{"with the read the return waits for": 1, "with the return": 2} {
-		t.Run(name, func(t *testing.T) { comesBackAfterItsReturn(t, through) })
-	}
+	t.Run("with the read the return waits for", func(t *testing.T) {
+		comesBackAfterItsReturn(t, func(read string) (string, int) { return read, 2 })
+	})
+	t.Run("with the return", func(t *testing.T) {
+		comesBackAfterItsReturn(t, func(string) (string, int) { return "-NAK {", 1 })
+	})
 }
 
-// comesBackAfterItsReturn breaks the link once through of the seat's reads after the
-// failed turn have passed.
-func comesBackAfterItsReturn(t *testing.T, through int) {
+// comesBackAfterItsReturn breaks the link at what breaks names, given the subject of the
+// seat's reads: a text and which time the seat's member sends it after the failed turn.
+func comesBackAfterItsReturn(t *testing.T, breaks func(read string) (mark string, nth int)) {
 	c := StartPartitionableCluster(t, 3, js.Config{})
 	q, ctx := c.Client(t, 0), t.Context()
 	seat := uuid.New() // Only a seat's own inbox has one reader.
@@ -312,25 +315,9 @@ func comesBackAfterItsReturn(t *testing.T, through int) {
 		t.Fatalf("publish: %v", err)
 	}
 	<-running
-	next := "$JS.API.CONSUMER.MSG.NEXT." + stream + "." + inbox
-	reads, err := nc.SubscribeSync(next)
-	if err != nil {
-		t.Fatalf("listen for the seat's reads: %v", err)
-	}
-	if err := nc.Flush(); err != nil {
-		t.Fatalf("flush: %v", err)
-	}
+	gone, nth := breaks("$JS.API.CONSUMER.MSG.NEXT." + stream + "." + inbox)
+	lost := c.LoseFrom(t, 0, leader, gone, nth)
 	endTurn()
-	for n := range through {
-		if _, err := reads.NextMsg(time.Minute); err != nil {
-			t.Fatalf("read %d of the seat after the failed turn: %v", n+1, err)
-		}
-	}
-	gone := next
-	if through > 1 {
-		gone = "-NAK {"
-	}
-	lost := c.Lose(t, 0, leader)
 	retry(t, gone+" to be on the wire", func() error {
 		if !lost(gone) {
 			return errors.New("none has been sent yet")
