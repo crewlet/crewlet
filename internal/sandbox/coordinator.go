@@ -5194,6 +5194,10 @@ type ending struct {
 	// ([Coordinator.finish]).
 	reclaim bool
 
+	// retires is a retirement's ([Coordinator.RetireSeat]), which waits for no keep of the box: no
+	// turn of the seat comes to continue in it.
+	retires bool
+
 	// note is what the ending announces, nil for none ([Coordinator.announceEnding]).
 	note *failureNote
 
@@ -5294,6 +5298,11 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 	c.reportWakes(ctx, decided, e.wakes)
 	e.wakes = nil // Said: an ending kept from here says them no second time.
 	ending := *decided.Ending
+	if e.retires && decided.KeepingBox() {
+		if decided, err = c.letGoRetired(ctx, decided); err != nil {
+			return &ending, c.keepEnding(ctx, decided, e, err)
+		}
+	}
 	finished, err := c.finishOnce(ctx, decided, e.fence, mayAsk, e.counted)
 	switch {
 	case !finished && !mayAsk:
@@ -5356,6 +5365,21 @@ func (c *Coordinator) endRun(ctx context.Context, run PendingRun, e ending, mayA
 // ([Coordinator.finishOnce]): left to it, and asked again by this node's retry
 // the moment it returns.
 var errEndingBusy = errors.New("sandbox: another attempt on this node is finishing the run's ending")
+
+// letGoRetired says on run's row that nobody keeps its box, whose seat left the company. Here, where
+// the retirement has reclaimed it already, its record goes too, or the turn's end would name it. A
+// keep at work on its host finds the row marked, and drops what it kept ([Coordinator.sayBoxDone]).
+func (c *Coordinator) letGoRetired(ctx context.Context, run PendingRun) (PendingRun, error) {
+	said, err := c.sayBoxDone(ctx, run, false)
+	if err != nil {
+		return run, fmt.Errorf("sandbox: ending run %s, whose row does not say yet that its box is let go: %w",
+			run.TurnID, err)
+	}
+	if m := c.mgr(); m != nil && c.hosts(run) {
+		c.forgetKept(ctx, m, KeptBox{Box: run.SandboxID, Placement: Placement(run.Placement)})
+	}
+	return said, nil
+}
 
 // errAwaitsFrame is a decided ending whose turn's end is still its resumed
 // frame's to decide, that frame running on this node ([Coordinator.framing]).
@@ -6884,7 +6908,7 @@ func (c *Coordinator) RetireSeat(ctx context.Context, seat uuid.UUID, handle, ow
 		// AND THE SAME ANNOUNCEMENT through the ending's note: a held reply goes
 		// back to the seat's inbox before the record, like every ending's.
 		decided, err := c.endRun(ctx, run, ending{
-			fence: fence, whileIn: Active, launch: EveryLaunch,
+			fence: fence, whileIn: Active, launch: EveryLaunch, retires: true,
 			note: &failureNote{reason: types.ExecutorFailureSeatRemoved,
 				detail: "the seat left the company's agent seats — removed from the chart, or " +
 					"made a person's and not an agent's again within the retirement grace — so " +

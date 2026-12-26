@@ -660,6 +660,119 @@ func TestABoxIsDroppedOnlyAsItWasRead(t *testing.T) {
 	}
 }
 
+// A REMOVED SEAT'S RUN ENDS THOUGH ITS BOX IS ANOTHER NODE'S TO KEEP: no turn comes to continue in the
+// box, so the retirement lets it go. Answered as ended while it waited, the run was never ended: the
+// retirement gives the seat up, and with it the retry that would have.
+//
+// Mutations: wait for the host, as for a seat that goes on; take an unanswered mark, or another attempt
+// at the ending, for one ended; leave a box's record behind, and the end names a box that is gone.
+func TestARetirementLetsItsRunsBoxGo(t *testing.T) {
+	t.Parallel()
+	retire := func(t *testing.T, c *Coordinator) error {
+		t.Helper()
+		_, err := c.RetireSeat(t.Context(), sweSeat(), "swe", "retirement:1", rigLease.Epoch+2)
+		return err
+	}
+	ended := func(t *testing.T, s *movedSeat) {
+		t.Helper()
+		row, _ := s.logbook.row("t2")
+		if !s.gone("t2") || row.EndedAt.IsZero() || row.KeptOn != "" {
+			t.Errorf("the row is gone %v, the turn ended at %v and its end names %q; want it ended, naming nobody",
+				s.gone("t2"), row.EndedAt, row.KeptOn)
+		}
+	}
+	for name, at := range map[string]BoxHost{
+		"its host starting again": {Returns: true},
+		"its host yet to begin":   {Boot: hostBoot},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				s := newMovedSeat(t)
+				s.at = at
+				if err := retire(t, s.holder); err != nil {
+					t.Errorf("RetireSeat: %v", err)
+				}
+				ended(t, s)
+				s.pass(t)
+				if s.recorded() {
+					t.Error("the host kept the box after its run ended")
+				}
+			})
+		})
+	}
+	t.Run("its host at the keep", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			s := newMovedSeat(t)
+			s.provider.onKeep = func(context.Context) error {
+				if err := retire(t, s.holder); err != nil {
+					t.Errorf("RetireSeat: %v", err)
+				}
+				return nil
+			}
+			s.pass(t)
+			ended(t, s)
+			s.pass(t)
+			if s.recorded() || !s.killed() {
+				t.Errorf("the box is recorded %v and deleted %v; want it gone", s.recorded(), s.killed())
+			}
+		})
+	})
+	t.Run("the mark not answered", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			s := newMovedSeat(t)
+			s.holder.pending = &refusingStore{inner: s.pending, refuse: []string{"MarkBoxDone"}}
+			if err := retire(t, s.holder); err == nil || s.gone("t2") {
+				t.Fatalf("RetireSeat: %v, the row gone %v; want an error and the row", err, s.gone("t2"))
+			}
+			s.holder.pending = s.pending
+			if err := retire(t, s.holder); err != nil {
+				t.Errorf("the next tick's RetireSeat: %v", err)
+			}
+			ended(t, s)
+		})
+	})
+	t.Run("another attempt at the ending", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			s := newMovedSeat(t)
+			if !s.holder.beginHosted("t2") {
+				t.Fatal("the premise: the ending is not to be had")
+			}
+			if err := retire(t, s.holder); err == nil || s.gone("t2") {
+				t.Errorf("RetireSeat: %v, the row gone %v; want an error and the row", err, s.gone("t2"))
+			}
+			s.holder.endFinishing("t2")
+			s.holder.inflight.Done()
+			if err := retire(t, s.holder); err != nil {
+				t.Errorf("the next tick's RetireSeat: %v", err)
+			}
+			ended(t, s)
+		})
+	})
+	t.Run("kept on this node, which could not say so", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			s := newMovedSeat(t)
+			s.host.pending = &refusingStore{inner: s.pending, refuse: []string{"MarkBoxDone"}}
+			s.pass(t)
+			if !s.recorded() {
+				t.Fatal("the premise: the host kept no box")
+			}
+			s.host.pending = s.pending
+			if err := retire(t, s.host); err != nil {
+				t.Errorf("RetireSeat: %v", err)
+			}
+			ended(t, s)
+			if s.recorded() || !s.killed() {
+				t.Errorf("the box is recorded %v and deleted %v; want it gone", s.recorded(), s.killed())
+			}
+		})
+	})
+}
+
 // A HOST SAYS IT IS AT THE KEEP BEFORE ANYTHING ELSE, AND AGAIN WHILE IT IS, once: a holder lets the
 // box of a silent host go. A seat that comes back meets the keep at work and makes no second one.
 //
