@@ -2,6 +2,7 @@ package module
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -136,10 +137,10 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"a kept credential not secret": {[]string{"signing_secret: {secret: true, make: token}", "signing_secret: {make: token}"}, "is a credential: write secret: true"},
 
 		// Where a request may go, and as whom.
-		"a host not listed":         {[]string{"get: https://{company.workspace}.tracker.example.com/api/team", "get: https://elsewhere.example.com/api/team"}, "goes to elsewhere.example.com, which hosts does not list"},
-		"a host with a login":       {[]string{"get: https://{company.workspace}.tracker.example.com/api/team", "get: https://a@mcp.tracker.example.com/api/team"}, "must begin with https://"},
-		"a plain http address":      {[]string{"get: https://{company.workspace}.tracker.example.com/api/team", "get: http://{company.workspace}.tracker.example.com/api/team"}, "must begin with https://"},
-		"a host nothing goes to":    {[]string{"  - mcp.tracker.example.com\n", "  - mcp.tracker.example.com\n  - more.example.com\n"}, "hosts[2] is a host no request goes to"},
+		"a host not listed":      {[]string{"get: https://{company.workspace}.tracker.example.com/api/team", "get: https://elsewhere.example.com/api/team"}, "goes to elsewhere.example.com, which hosts does not list"},
+		"a host with a login":    {[]string{"get: https://{company.workspace}.tracker.example.com/api/team", "get: https://a@mcp.tracker.example.com/api/team"}, "must begin with https://"},
+		"a plain http address":   {[]string{"get: https://{company.workspace}.tracker.example.com/api/team", "get: http://{company.workspace}.tracker.example.com/api/team"}, "must begin with https://"},
+		"a host nothing goes to": {[]string{"  - mcp.tracker.example.com\n", "  - mcp.tracker.example.com\n  - more.example.com\n"}, "hosts[2] is a host no request goes to"},
 		"a host of many choices": {[]string{"        - {value: us, label: United States, with: {files: files}}\n", manyRegions(33)},
 			"hosts[3] comes to more than 64 hosts"},
 		"a host typed freely":       {[]string{"      shape: {pattern: \"[a-z0-9-]{2,40}\", says: \"small letters, digits and dashes\"}\n", ""}, "may hold a choice, a text with a shape"},
