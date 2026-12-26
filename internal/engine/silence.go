@@ -35,8 +35,10 @@ func (e *Engine) silentFor(ctx context.Context, node string, at whereabouts) (ti
 // may have given up `data` or taken it on. NOBODY IS SILENT FOR LONGER THAN ANOTHER WAS HEARD
 // ([registerKept]): after the whole company was down every other node's row is as old as that
 // lasted. One with neither row has been silent for as long as that, and one that never got its first
-// engine started since its first row. Stamp against stamp, all of
-// them the store's.
+// engine started since its first row. Stamp against stamp, all of them the store's.
+//
+// A STORE'S CLOCK SET BACK BY NEARLY THE GRACE may count a node too long that died since, where the
+// newest row is another's that died before: accepted, as it takes both.
 func ranBefore(rows []coord.NodePositions, clocks []coord.NodeClock, node string) time.Duration {
 	newest, listened := registerKept(rows)
 	var last coord.Stored[coord.InPositions]
