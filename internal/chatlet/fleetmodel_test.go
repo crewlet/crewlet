@@ -51,6 +51,8 @@ func fleetSeeds(t *testing.T) (seeds []int) {
 			// A trim had taken the record that opened a skipped generation, and nobody was told that what
 			// its rows held goes too.
 			7000428,
+			// A backup brought back a room that the trim had taken, and later rows without it were told nothing.
+			7030068,
 			// The rules held, and the model took two generation records with one id for the same one.
 			3000326,
 			// No rule failed on these: the broker's answer lost on a trimmed log, a restored log

@@ -484,7 +484,7 @@ func (in ReanchorInputs) splittingPassed(which ReanchorCase) error {
 				final = " THAT MAKES THE LOSS FINAL."
 			}
 			missing := in.Followed.missing(in)
-			if in.Followed.Gone != nil {
+			if in.Followed.gone() != nil {
 				missing += fmt.Sprintf(" What that took and only the rows of %s hold may be lost with them.",
 					words.And(in.ReanchoredPeers))
 			}
@@ -1025,6 +1025,17 @@ func (g *GoneRecords) String() string {
 	return fmt.Sprintf("%d-%d", g.From, g.To)
 }
 
+// with is the one range over g's records and more's, either of them nil or empty for none.
+func (g *GoneRecords) with(more *GoneRecords) *GoneRecords {
+	switch {
+	case more == nil || more.From > more.To:
+		return g
+	case g == nil:
+		return more
+	}
+	return &GoneRecords{From: min(g.From, more.From), To: max(g.To, more.To)}
+}
+
 // Gone is, for the RESTORED case of a domain that claims identity, what was written past
 // these rows' checkpoint and trimmed before anybody looked: following the log from its end
 // goes on without it, and nothing on the log can name it any more. Nil where the log begins
@@ -1463,7 +1474,7 @@ func (in ReanchorInputs) permitFollowing(guard ReanchorGuard) (ReanchorPlan, err
 		return ReanchorPlan{}, refuseReanchor("%s is at generation %d, the last the packed position can carry",
 			in.Stream, plan.Generation-1)
 	}
-	plan.Gone, plan.Lost = in.Followed.Gone, in.Followed.lost()
+	plan.Gone, plan.Lost = in.Followed.gone(), in.Followed.lost()
 	plan.HoldsMore, plan.GivenUp = !in.Followed.Asks(), in.givenUp()
 	return plan, nil
 }

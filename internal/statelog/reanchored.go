@@ -72,6 +72,42 @@ func (rows reanchorRows) bounded() reanchorRows {
 	return rows
 }
 
+// wentWithout is what rows never read of a log that has lost it since: sure is what a restored log's reanchor of theirs
+// says that they lacked, and maybe what they may have, nil for none.
+type wentWithout struct{ sure, maybe *GoneRecords }
+
+func (w wentWithout) all() *GoneRecords { return w.sure.with(w.maybe) }
+
+// without is what rows through these at generation at went on without, of the log created at live that begins at first,
+// where rows that had read up to held may have read it. EACH REANCHOR WENT ON FROM WHERE ITS ROWS HAD READ, so a trim
+// that had taken what comes next by then left it out, and no row says so. Nothing where held's rows went through the
+// same reanchor, since they lack the same.
+func (rows reanchorRows) without(at uint32, held HeldRecord, live time.Time, first uint64) (out wentWithout) {
+	for _, r := range rows {
+		if r.opened > at {
+			continue // another copy went through it
+		}
+		if held.Generation >= r.opened {
+			break
+		}
+		same, read := SameRecord(r.held.StreamCreatedAt, live), r.held.Seq
+		if !same {
+			read = 0
+		}
+		last := min(held.Seq, max(first, 1)-1, max(r.openerSeq, 1)-1)
+		if r.lacked > 0 {
+			out.sure = out.sure.with(&GoneRecords{From: r.lacked, To: last})
+			last = min(last, r.lacked-1)
+		}
+		out.maybe = out.maybe.with(&GoneRecords{From: read + 1, To: last})
+		if !same || r.held.nothing() {
+			break
+		}
+		at = r.held.Generation
+	}
+	return out
+}
+
 // voids is whether a reanchor made a record of generation gen at seq void, and which rule
 // did. EVERY ROW IS ASKED: a reanchor that left the checkpoint where it was has the same
 // records still to come as the one before it.

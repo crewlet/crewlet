@@ -468,6 +468,238 @@ func TestWhatABackupBroughtBackIsAskedAboutAgain(t *testing.T) {
 	}
 }
 
+// WHAT A BACKUP BROUGHT BACK IS NAMED THOUGH THE TRIM TOOK IT, and though these rows stand past that: they began on a
+// log that had lost its first records, an older backup which held those was gone on with since, and nothing else
+// says that they lack them. The answer names them. ROWS THAT LACK THE SAME are told nothing of it.
+//
+// Mutations: leave it to what a trim took past these rows; take rows that read the same record for ones that hold all
+// before it; ask it of rows that went through the same reanchor.
+func TestWhatATrimTookFromABackupIsNamed(t *testing.T) {
+	t.Parallel()
+	for name, onIt := range map[string]bool{"the backup's own record is gone": false, "it is on the log": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a")
+			a := w.nodes[0]
+			for z := range 3 {
+				a.opensRoom(z)
+			}
+			first := uint64(4)
+			if onIt {
+				first = 3
+			}
+			a.sync()
+			held := a.copied() // rooms 0 to 2, at 1 to 3
+			a.opensRoom(10)
+			a.sync()
+			w.trimmedTo(first)
+			a.replaced(nil)
+			a.goesOn(true)
+			a.opensRoom(11)
+			a.sync()
+			lacks := a.copied()
+			a.replaced(held)
+			a.goesOn(true)
+			a.hasRooms("room-0", "room-1", "room-2", "room-10", "room-11")
+			a.opensRoom(12)
+			a.sync()
+			a.replaced(lacks)
+			a.staysOutUnasked(fmt.Sprintf("records of 1 to %d", first-1), "or may have", "force flag")
+			plan, err := a.reanchorsAs(true, false, false)
+			if a.sync(); err != nil || !a.up() || plan.HoldsMore || plan.Gone == nil || plan.Gone.From != 1 || plan.Gone.To < 2 {
+				w.fails("with the force flag a goes on: %v (%v), with %+v, want records 1 and 2 named", a.up(), err, plan)
+			}
+			a.hasRooms("room-10", "room-11", "room-12")
+			w.agrees()
+		})
+	}
+}
+
+// EVERY REANCHOR THESE ROWS DON'T KNOW COUNTS, not the newest alone: the better backup was gone on with, and then a
+// restore parted the generation after it from both. What that backup held is still named.
+//
+// Mutation: ask the newest of them only.
+func TestWhatABackupHeldIsNamedPastALaterReanchor(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a, lacks, held := beganPastATrim(w)
+	a.replaced(held)
+	a.goesOn(true)
+	a.opensRoom(14)
+	a.sync()
+	w.again(len(w.log.recs) - 1)
+	a.goesOnAsTold()
+	a.opensRoom(15)
+	a.sync()
+	a.replaced(lacks)
+	a.staysOutUnasked("records of 1 to 2", "or may have", "force flag")
+	plan, err := a.reanchorsAs(true, false, false)
+	if a.sync(); err != nil || !a.up() || plan.HoldsMore || plan.Gone == nil || plan.Gone.From != 1 || plan.Gone.To < 2 {
+		w.fails("with the force flag a goes on: %v (%v), with %+v, want records 1 and 2 named", a.up(), err, plan)
+	}
+	w.agrees()
+}
+
+// WHAT A RESTORED LOG'S REANCHOR GAVE UP IS SAID FOR CERTAIN, since its record names it. a gave up what was written
+// after a restore, and a trim took the record that says so. a went on from a backup that held those rooms, and is put
+// back to the rows that don't.
+//
+// Mutations: say nothing of it; say that these rows may lack it.
+func TestWhatARestoredLogsRowsGaveUpIsNamedForCertain(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	for z := range 3 {
+		a.opensRoom(z)
+	}
+	a.sync()
+	fewer := a.copied()
+	a.opensRoom(3)
+	a.opensRoom(4)
+	a.sync()
+	ahead := a.copied()
+	w.restored(3)
+	a.replaced(fewer)
+	a.opensRoom(10)
+	a.opensRoom(11) // at 4 and 5
+	a.sync()
+	better := a.copied()
+	a.replaced(ahead)
+	if _, err := a.reanchorsAs(false, false, true); err != nil {
+		w.fails("a can't give up what was written since the restore: %v", err)
+	}
+	a.sync()
+	a.opensRoom(12)
+	a.sync()
+	lacks := a.copied()
+	w.trimmedTo(7)
+	a.replaced(better)
+	a.goesOn(true)
+	a.hasRooms("room-0", "room-10", "room-11", "room-12")
+	a.opensRoom(13)
+	a.sync()
+	a.replaced(lacks)
+	a.staysOutUnasked("Records 4 to 5 are gone from the log", "went on without them", "force flag")
+	a.goesOnAsTold()
+	w.agrees()
+}
+
+// beganPastATrim is a, whose database was lost once a trim had taken the rooms 0 and 1, with a copy of the empty one it
+// went on from in generation 1, and a copy from before, which held those two.
+func beganPastATrim(w *fleetWorld) (a, lacks, held *fleetNode) {
+	a = w.nodes[0]
+	for z := range 3 {
+		a.opensRoom(z)
+	}
+	a.sync()
+	held = a.copied()
+	a.opensRoom(10)
+	a.sync()
+	w.trimmedTo(3)
+	a.replaced(nil)
+	a.goesOn(true)
+	a.opensRoom(11)
+	a.opensRoom(12)
+	a.sync()
+	lacks = a.copied()
+	a.opensRoom(13)
+	a.sync()
+	return a, lacks, held
+}
+
+// WHAT BOTH SIDES LACKED IS NOBODY'S LOSS: a copy from after an empty start is told nothing of the records before it,
+// where the open generation's rows lacked them too.
+//
+// Mutation: name what these rows lack, whatever the others had read.
+func TestWhatBothSidesLackedIsNotAsLost(t *testing.T) {
+	t.Parallel()
+	for name, opens := range map[string]func(w *fleetWorld, a, lacks, held *fleetNode) *fleetNode{
+		"re-anchored after a restore": func(w *fleetWorld, a, lacks, _ *fleetNode) *fleetNode {
+			w.again(len(w.log.recs) - 1)
+			a.goesOnAsTold()
+			return lacks
+		},
+		"began empty again": func(_ *fleetWorld, a, lacks, _ *fleetNode) *fleetNode {
+			a.replaced(nil)
+			a.goesOn(true)
+			return lacks
+		},
+		"given up in between": func(_ *fleetWorld, a, lacks, held *fleetNode) *fleetNode {
+			a.replaced(held)
+			a.goesOn(true)
+			a.opensRoom(14)
+			a.sync()
+			a.replaced(lacks)
+			a.goesOn(true)
+			return lacks
+		},
+		"a copy of the open generation": func(w *fleetWorld, a, _, _ *fleetNode) *fleetNode {
+			w.again(len(w.log.recs) - 1)
+			a.goesOnAsTold()
+			a.opensRoom(14)
+			a.sync()
+			return a.copied()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a")
+			a, lacks, held := beganPastATrim(w)
+			older := opens(w, a, lacks, held)
+			a.opensRoom(20)
+			a.sync()
+			a.replaced(older)
+			for _, flags := range [][2]bool{{false, false}, {true, false}, {true, true}} {
+				if a.sync(); a.up() {
+					break
+				}
+				plan, err := a.reanchorsAs(flags[0], false, flags[1])
+				if err == nil && plan.Gone != nil || err != nil && strings.Contains(err.Error(), "are gone from the log") {
+					w.fails("a is told of records %v that nobody gave up here: %v", plan.Gone, err)
+				}
+			}
+			if a.sync(); !a.up() {
+				w.fails("a is still out")
+			}
+			w.agrees()
+		})
+	}
+}
+
+// WHERE BOTH LACK THE SAME nothing is lost, but no row says where either database began. So the question says that
+// these rows may lack it, and asks for nothing that it didn't ask for before: a reanchor that opens a generation over
+// a log without its beginning takes the force flag anyway. On the force flag alone everything is there.
+//
+// Mutation: say for certain what these rows only may lack.
+func TestTwoDatabasesThatBeganAlikeAreAskedNothingMore(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	for z := range 4 {
+		a.opensRoom(z)
+	}
+	a.sync()
+	w.trimmedTo(3)
+	var began []*fleetNode
+	for z := range 2 { // each its own generation
+		a.replaced(nil)
+		a.goesOn(true)
+		a.opensRoom(10 + z)
+		a.sync()
+		began = append(began, a.copied())
+	}
+	a.replaced(began[0])
+	a.goesOnAsTold()
+	a.replaced(began[1])
+	a.staysOutUnasked("went on without some of them, or may have", "force flag")
+	plan, err := a.reanchorsAs(true, false, false)
+	if a.sync(); err != nil || !a.up() || plan.HoldsMore || plan.Discarded != nil {
+		w.fails("with the force flag a goes on: %v (%v), with %+v", a.up(), err, plan)
+	}
+	a.hasRooms("room-2", "room-3", "room-10", "room-11")
+	w.agrees()
+}
+
 // BUT NOT WHERE THE LATER ONE WENT ON FROM FEWER ROWS: what a's rows had held was given up over the older copy, and
 // an even older one had none of it either.
 //

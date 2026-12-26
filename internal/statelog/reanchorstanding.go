@@ -285,12 +285,12 @@ func (in ReanchorInputs) lostBeginning(node string, evicts bool) error {
 	lost, never, wrote := "", "", ""
 	gone := in.beginning()
 	if in.Followed != nil {
-		gone = in.Followed.Gone
+		gone = in.Followed.gone()
 	}
 	if gone != nil {
 		lost, never = fmt.Sprintf(" (%d to %d)", gone.From, gone.To), ", which this node's rows never had"
 		wrote = ", and what the removed records wrote"
-		if in.Followed != nil && in.Followed.Trimmed && !in.Followed.Anew && in.Position > 0 {
+		if in.Followed.mayHold(in) {
 			never = ", which this node's rows may lack"
 		}
 	}

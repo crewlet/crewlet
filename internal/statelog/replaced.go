@@ -223,6 +223,10 @@ type Followed struct {
 	Lost []ReanchoredRows
 	Gone *GoneRecords
 
+	// without is, below the log's first record, what these rows never read of it and the rows of a reanchor they don't
+	// know may have ([reanchorRows.without]). It takes that flag too.
+	without wentWithout
+
 	// More is that these rows hold, or may hold, records that the ones it was opened over never
 	// had: of a log deleted, of a tail lost, or that a database replaced before them had given up.
 	// Nothing is lost by that, so nothing is asked.
@@ -273,7 +277,15 @@ type standsThere struct {
 }
 
 // Asks is whether something is lost for good, so that following it takes the operator's word.
-func (f *Followed) Asks() bool { return f != nil && (len(f.Lost) > 0 || f.Gone != nil) }
+func (f *Followed) Asks() bool { return f != nil && (len(f.Lost) > 0 || f.gone() != nil) }
+
+// gone is every record that is gone from the log and that these rows lack, or may lack.
+func (f *Followed) gone() *GoneRecords { return f.Gone.with(f.without.all()) }
+
+// mayHold is whether these rows can hold some of what [Followed.gone] says.
+func (f *Followed) mayHold(in ReanchorInputs) bool {
+	return f != nil && (f.Trimmed && !f.Anew && in.Position > 0 || f.without.maybe != nil)
+}
 
 // Differs is whether these rows end up other than every node's in that generation. Two nodes never
 // hold other rows under one number, so they go on in the next one, opened over it.
@@ -521,7 +533,7 @@ func followInto(ctx context.Context, log StandingLog, cp Checkpoint, own reancho
 	f.Holders = slices.DeleteFunc(slices.Compact(f.Holders), func(node string) bool {
 		return node == in.Node || node == "" // a record can name no writer
 	})
-	return f, f.loses(ctx, log, mine, in, at, holds)
+	return f, f.loses(ctx, log, mine, own, in, at, holds)
 }
 
 // weigh is who counts in f, and by the gates of rows at generation at.
@@ -754,15 +766,15 @@ func (f *Followed) unknown(at uint32) []ReanchoredRows {
 	return slices.DeleteFunc(slices.Clone(f.Rows), func(r ReanchoredRows) bool { return r.Opened <= at })
 }
 
-// loses fills in Lost and More, for rows that had read up to mine. EVERY REANCHOR IS ASKED, not
-// the newest alone: rows that lost a log's tail and were re-anchored went on along it, so the
-// record they had read by the next one is on it, and what they kept before is not. BUT NOT ONE THAT
-// A LATER WAS OPENED WITHOUT ([ReanchorPlan.Opens]): what its rows held was given up there, so
-// nobody in this generation has it, and rows that stand after it hold more. One nobody was seen in
-// gave nothing up: what its operator accepted then was never carried out. holds is whether these rows
-// have read a record, whichever log it is of.
-func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, in ReanchorInputs, at uint32,
-	holds func(HeldRecord) (bool, error)) error {
+// loses fills in Lost, More and what they went on without, for rows that had read up to mine. EVERY REANCHOR IS
+// ASKED, not the newest alone: rows that lost a log's tail and were re-anchored went on along it, so the record they
+// had read by the next one is on it, and what they kept before is not. BUT NOT ONE THAT A LATER WAS OPENED WITHOUT
+// ([ReanchorPlan.Opens]): what its rows held was given up there, so nobody in this generation has it, and rows that
+// stand after it hold more. One nobody was seen in gave nothing up: what its operator accepted then was never carried
+// out. WHAT THESE NEVER READ OF THEIR OWN LINE is lost as well, whether they hold the record the others stood at or
+// the log does. holds is whether these rows have read a record, whichever log it is of.
+func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, own reanchorRows, in ReanchorInputs,
+	at uint32, holds func(HeldRecord) (bool, error)) error {
 
 	// OFF THE LOG only the very record says that both hold the same. That takes back this guess, and
 	// nothing that a later reanchor's rows show: those had less than these.
@@ -798,6 +810,10 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 			} else {
 				back = r.Held.Generation
 			}
+		}
+		if live {
+			lack := own.without(at, r.Held, in.StreamCreatedAt, in.FirstSeq)
+			f.without.sure, f.without.maybe = f.without.sure.with(lack.sure), f.without.maybe.with(lack.maybe)
 		}
 		switch {
 		case !r.Held.StreamCreatedAt.IsZero() && r.Held.nothing():
@@ -868,7 +884,7 @@ func (f *Followed) held() string {
 // missing says what the log lacks of the rows f was opened over.
 func (f *Followed) missing(in ReanchorInputs) string {
 	missing := ""
-	if f.Trimmed && !f.Anew && in.Position > 0 {
+	if f.Trimmed && f.mayHold(in) {
 		return fmt.Sprintf(" A trim removed records %d to %d, and with them the one that opened generation %d. So nothing says "+
 			"which rows it was opened with, nor which of the removed records the rows this node has now hold. What they lack of "+
 			"either is lost, and so is any eviction among the removed records.", f.Gone.From, f.Gone.To, f.Generation)
@@ -884,6 +900,15 @@ func (f *Followed) missing(in ReanchorInputs) string {
 	if f.Gone != nil {
 		missing += fmt.Sprintf(" The log begins at %d now, so what stood between them and that is gone from it.",
 			in.FirstSeq)
+	}
+	if sure := f.without.sure; sure != nil {
+		missing += fmt.Sprintf(" Records %d to %d are gone from the log, and the rows this node has now went on without them "+
+			"in an earlier generation. The rows it was opened over had read further.", sure.From, sure.To)
+	}
+	if maybe := f.without.maybe; maybe != nil {
+		missing += fmt.Sprintf(" The rows it was opened over had read records of %d to %d, which are gone from the log. The "+
+			"rows this node has now went on without some of them, or may have: nothing says which they hold. An eviction of "+
+			"this node can be among them.", maybe.From, maybe.To)
 	}
 	return missing
 }
