@@ -147,18 +147,14 @@ func (e *Engine) picker() *pickup.Picker {
 }
 
 // pickupAnswerFor is the read of how the seat handle has left the items work
-// pickups handed its turn since the turn began (ADR-0122), and nil where reply
-// names none: at a level that has the turn's own writes, from whichever node
+// pickups handed its turn since the turn began (ADR-0122), those the reply it is
+// asked of names: at a level that has the turn's own writes, from whichever node
 // serves them. Read by the seat's rows rather than the turn's id, so a merge
 // queue's close of the item, made as the seat outside any turn, answers it.
 // Every item owed is read ([answerOfEvery]).
 func (e *Engine) pickupAnswerFor(handle string, since time.Time,
-	reply turn.Reply) func(context.Context) (types.PickupAnswer, error) {
-
-	if reply.Item == "" {
-		return nil
-	}
-	return func(ctx context.Context) (types.PickupAnswer, error) {
+) func(context.Context, turn.Reply) (types.PickupAnswer, error) {
+	return func(ctx context.Context, reply turn.Reply) (types.PickupAnswer, error) {
 		if e.router == nil {
 			return "", errors.New("engine: no estate router to read the pickup's answer through")
 		}

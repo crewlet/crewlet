@@ -163,7 +163,13 @@ type atlasAgentWrite struct {
 	read    atlasReader
 }
 
-var _ tools.SeatCallable = (*atlasAgentWrite)(nil)
+var (
+	_ tools.SeatCallable = (*atlasAgentWrite)(nil)
+	_ tools.Citing       = (*atlasAgentWrite)(nil)
+)
+
+// Cites implements [tools.Citing]: the call that showed the agent what it records.
+func (t *atlasAgentWrite) Cites() []string { return []string{"seen_in"} }
 
 func (t *atlasAgentWrite) Name() string {
 	if t.dispute {
