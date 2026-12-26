@@ -14,16 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkset every-pending-gate-finishes-by-itself left-behind-learns-it-waiting one-that-came-back-is-not-named r-peer-blamed-for-own-opener r-blames-a-replaced-database o-over-unset z-out-whole-log zt-died-is-in-the-way'
-          - 'brkset a-left-behind-gate-not-asked left-behind-asked-again-lands-again an-eviction-says-nothing-of-the-peer r-key-not-named r-record-leaves-the-reason-out o-later-counts z-out-rebuilt-unsaid zo-lands-anywhere'
-          - 'brkset a-left-behind-gate-over-a-later-word asked-again-by-the-peers-word-alone a-repeat-answers-for-one-that-went-on r-tampered-asked-again r-floor-ahead-does-not-cross n-lost-unsaid z-out-rebuilt-left zo-unnamed-goes'
-          - 'brkset any-later-gate-over-the-peers-word no-generation-is-void a-repeat-says-it-went-on-over-what-came-later r-status-counts-for-ever r-unopened-does-not-cross n-trim-meanwhile z-floor-uncounted zo-void-meanwhile-uncounted'
-          - 'brkset a-dropped-gate-not-taken void-what-the-log-lost open-below-its-own-unfinished-one r-status-hides-uncounted f-same-number n-two-open-one z-floor-evicted-only zo-stops-at-any'
-          - 'brkset a-void-gate-not-taken anothers-of-that-number-counts evicted-since-its-unfinished-record r-status-key-is-a-blip f-next-always n-zero-unsaid z-floor-of-any-log zo-writer-unsaid'
-          - 'brkset a-drop-forgotten-at-a-restore through-what-it-passed a-newcomer-asks-the-last-gate-alone r-engine-out-of-time-is-none f-asks-nothing w-own-of-other-rows-again z-floor-unread-is-none zo-end-uncompared'
-          - 'brkset a-left-behind-gate-its-rows-settled force-weighs-nobody shared-history-taken-for-news r-command-asks-for-part f-trim-unasked x-engine-own-of-other-rows-again z-floor-unread-opens zo-floor-of-before'
-          - 'brkset a-later-generations-gate-taken-for-its-own force-weighs-everybody evicted-since-by-one-nobody-can-place r-command-status-impatient f-asks-always x-further-evict-alone z-floor-unread-opens-over zh-parted-unsaid'
-          - 'brkset a-pending-gate-not-asked-of-the-log force-weighs-a-peers-later-record stuck-where-another-node-has-to-evict r-readmission-blames-a-read f-wrote-only x-lost-beginning-unnamed z-out-came-back zh-asks-for-half'
+          - 'step 61b4ada32f59dea8b6cd50abf7cb3038f36f4f97 cac6118879a26bd22e66f805055a2e742560ccb1'
+          - 'step 0f215f7a87ef9857f55ce664670a503c5039f3dc adb4d0c36765c9d72abe363d80e6806296eb043d'
+          - 'step b676ef9e6f62cc1a692abe17bd7347d6a61f19ab df9476b78fac8d9fcfe8466d812cd35b95a0b31d'
+          - 'step 76d635bf59718bee02d0e4bace42ec3f71607f0d 8fbd1ec6a6a6e0b3a042fd9a99202511d35954d3'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: a073ab276ae5cbe68b22f796bfad05c018e0625b
+          ref: a95a31bfeee428bc5fcd46af86814238073fe54d
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
