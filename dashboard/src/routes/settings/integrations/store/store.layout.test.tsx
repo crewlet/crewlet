@@ -4,7 +4,7 @@
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
-import type { ModuleAsks, StoreModule } from "~/contract/modules.ts";
+import type { ModuleAsks, ModuleCategory, StoreModule } from "~/contract/modules.ts";
 import { useRoute } from "~/app/router.tsx";
 import { overflowing } from "~/test/layout.tsx";
 import { engineAnswer, mountSettings, stubEngine } from "~/test/settingsScreen.tsx";
@@ -31,7 +31,7 @@ const ASKS: ModuleAsks = {
   servers: ["payments-docs"],
 };
 
-const listed = (name: string, title: string, category: string, summary: string): StoreModule => ({
+const listed = (name: string, title: string, category: ModuleCategory, summary: string): StoreModule => ({
   name,
   title,
   summary,
