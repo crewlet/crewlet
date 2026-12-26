@@ -208,11 +208,11 @@ type dueAgain struct {
 	msg mail
 }
 
-func (b *clockedBox) take(ctx context.Context, n int, wait time.Duration) (got []mail, answered bool, err error) {
+func (b *clockedBox) take(ctx context.Context, n, _ int, wait time.Duration) (got []mail, end pullEnd, err error) {
 	if n < 1 {
 		b.t.Errorf("the %s was asked for %d messages", b.name, n)
 	}
-	for end := time.Now().Add(wait); ; {
+	for until := time.Now().Add(wait); ; {
 		b.out = slices.DeleteFunc(b.out, func(o dueAgain) bool {
 			due := len(got) < n && !o.at.After(time.Now()) //fixedwait:measure the broker played here hands out by the bubble's clock
 			if due {
@@ -220,18 +220,18 @@ func (b *clockedBox) take(ctx context.Context, n int, wait time.Duration) (got [
 			}
 			return due
 		})
-		left := time.Until(end) //fixedwait:measure the broker played here hands out by the bubble's clock
+		left := time.Until(until) //fixedwait:measure the broker played here hands out by the bubble's clock
 		if len(got) == n || left <= 0 {
-			return got, true, nil
+			return got, pullAnswered, nil
 		}
 		for _, o := range b.out {
 			left = min(left, time.Until(o.at)) //fixedwait:measure the broker played here hands out by the bubble's clock
 		}
 		if stops := time.Until(b.stall); stops > 0 && stops <= left { //fixedwait:measure the broker played here hands out by the bubble's clock
-			return got, true, sleep(ctx, stops+returnLate)
+			return got, pullAnswered, sleep(ctx, stops+returnLate)
 		}
 		if err := sleep(ctx, left); err != nil {
-			return got, false, err
+			return got, pullUnanswered, err
 		}
 	}
 }

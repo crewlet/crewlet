@@ -201,7 +201,8 @@ func blockedByLocked(m *consumer) string {
 // ([Broker.restoreLocked]).
 const blockedByHold = "held"
 
-// takeChunkLocked removes up to max_batch events from the head of the mailbox.
+// takeChunkLocked removes from the head of the mailbox what one drain takes, up to
+// max_batch events and [queue.MaxDrainBytes] of them ([queue.Filling]).
 //
 // Draining everything waiting into ONE delivery per partition is what inbox
 // batching is for: events queued while an agent was busy arrive as one turn.
@@ -212,49 +213,69 @@ const blockedByHold = "held"
 // topic's order are both the slice's order: a hand-back to the front keeps
 // either kind ahead of its own kind, as the broker's redelivery does.
 func takeChunkLocked(sub *subscription, m *consumer) []*events.Event {
-	n := min(m.options.EffectiveMaxBatch(), len(sub.mail))
-	if !queue.HasLane(sub.topic) {
-		chunk := make([]*events.Event, n)
-		copy(chunk, sub.mail[:n])
-		sub.mail = sub.mail[n:]
-		return chunk
-	}
-	chunk := make([]*events.Event, 0, n)
-	rest := make([]*events.Event, 0, len(sub.mail))
-	for _, ev := range sub.mail {
-		if len(chunk) < n && queue.Prioritized(ev) {
-			chunk = append(chunk, ev)
-			continue
-		}
-		rest = append(rest, ev)
-	}
-	take := n - len(chunk)
-	chunk = append(chunk, rest[:take]...)
-	sub.mail = rest[take:]
-	return chunk
+	t := taking{room: queue.NewFilling(m.options.EffectiveMaxBatch())}
+	chunk := takeLaneLocked(sub, &t)
+	return append(chunk, t.takeLocked(sub, func(*events.Event) bool { return true })...)
 }
 
-// takeLaneLocked removes up to max_batch of the lane's events from the mailbox,
-// in the order it holds them: what a drain already under way asks the broker's
-// lane for between partitions. A topic with no lane has none.
-func takeLaneLocked(sub *subscription, m *consumer) []*events.Event {
+// takeLaneLocked removes the lane's events from the mailbox while t has room for
+// them, in the order it holds them: the lane's read of a drain that starts, and of one
+// under way between partitions. A topic with no lane has none.
+func takeLaneLocked(sub *subscription, t *taking) []*events.Event {
 	if !queue.HasLane(sub.topic) {
 		return nil
 	}
-	n := m.options.EffectiveMaxBatch()
-	var lane []*events.Event
+	return t.takeLocked(sub, queue.Prioritized)
+}
+
+// taking is one drain as it takes its events: its room, and the failed partitions it
+// holds an event of ([subscription.together]).
+type taking struct {
+	room    *queue.Filling
+	batches map[uint64]struct{}
+}
+
+// takeLocked removes the mailbox's events that match, in order, until the room refuses
+// one; past it, only what is still to come of a failed partition t holds an event of.
+func (t *taking) takeLocked(sub *subscription, match func(*events.Event) bool) []*events.Event {
+	var taken []*events.Event
 	rest := make([]*events.Event, 0, len(sub.mail))
 	for _, ev := range sub.mail {
-		if len(lane) < n && queue.Prioritized(ev) {
-			lane = append(lane, ev)
+		if !match(ev) || !t.fitsLocked(sub, ev) {
+			rest = append(rest, ev)
 			continue
 		}
-		rest = append(rest, ev)
+		taken = append(taken, ev)
+		delete(sub.together, ev)
 	}
-	if len(lane) > 0 {
-		sub.mail = rest
+	sub.mail = rest
+	return taken
+}
+
+func (t *taking) fitsLocked(sub *subscription, ev *events.Event) bool {
+	batch, failed := sub.together[ev]
+	if _, held := t.batches[batch]; failed && held {
+		return t.room.Returns(sub.bytesOf(ev))
 	}
-	return lane
+	if more, _ := t.room.Room(); more == 0 {
+		return false
+	}
+	owed := 0
+	for other, of := range sub.together {
+		if _, held := t.batches[of]; other != ev && (held || failed && of == batch) {
+			owed += sub.bytesOf(other)
+		}
+	}
+	if !t.room.Takes(sub.bytesOf(ev), owed) {
+		return false
+	}
+	if failed {
+		if t.batches == nil {
+			t.batches = map[uint64]struct{}{}
+		}
+		t.batches[batch] = struct{}{}
+	}
+	return true
 }
 
 // takeOneLocked removes the event a single-event consumer is handed next: the
@@ -269,6 +290,7 @@ func takeOneLocked(sub *subscription) *events.Event {
 	}
 	ev := sub.mail[i]
 	sub.mail = append(sub.mail[:i:i], sub.mail[i+1:]...)
+	delete(sub.together, ev)
 	return ev
 }
 
@@ -289,12 +311,19 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 	if len(chunk) == 0 {
 		return
 	}
+	// The bytes of each event this drain holds, its own so that no lock is needed.
+	bytes := make(map[*events.Event]int, len(chunk))
+	b.mu.Lock()
+	for _, ev := range chunk {
+		bytes[ev] = sub.bytesOf(ev)
+	}
+	b.mu.Unlock()
 	// WHICH MESSAGES SHARE A TURN is the contract's to decide ([queue.Dispatch]).
 	left := queue.NewDispatch(chunk, m.batchKey, sameEvent, func(ev *events.Event) queue.Attempt {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		return queue.Attempt{Nth: sub.redeliveries[ev.ID] + 1, Budget: m.client.maxRedeliveries + 1}
-	}, &m.tried)
+	}, func(ev *events.Event) int { return bytes[ev] }, &m.tried)
 
 	// The identities of this chunk's events, so a mid-batch quiesce can
 	// tell what a deferral pushed back to the FRONT from what was already
@@ -315,9 +344,10 @@ func (b *Broker) deliverBatch(ctx context.Context, sub *subscription, m *consume
 		var lane []*events.Event
 		if !first && deliverableLocked(m) {
 			// THE LANE BEFORE EVERY PARTITION, as the broker's drain asks it.
-			lane = takeLaneLocked(sub, m)
+			lane = takeLaneLocked(sub, &taking{room: left.LaneRoom(m.options.EffectiveMaxBatch())})
 			for _, ev := range lane {
 				sub.drained[ev], inChunk[ev] = struct{}{}, struct{}{}
+				bytes[ev] = sub.bytesOf(ev)
 				delete(sub.keptBy, ev)
 			}
 		}
@@ -666,6 +696,16 @@ func (b *Broker) retryLaterLocked(sub *subscription, evs []*events.Event, budget
 
 	keep, dead := b.chargeLocked(sub, evs, budget, spent, reason)
 	sub.mail = append(sub.mail, keep...)
+	if spent == queue.OutcomeNak && len(keep) > 1 {
+		// ONE TURN AGAIN: what is taken with one of them leaves the others room.
+		if sub.together == nil {
+			sub.together = map[*events.Event]uint64{}
+		}
+		sub.lastBatch++
+		for _, ev := range keep {
+			sub.together[ev] = sub.lastBatch
+		}
+	}
 	return dead
 }
 

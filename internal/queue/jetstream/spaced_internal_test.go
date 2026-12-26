@@ -234,7 +234,7 @@ func TestAReturnOwedWhenItsProcessDiesIsDeliveredAgain(t *testing.T) {
 	var md *jetstream.MsgMetadata
 	taker := &attachment{cons: cons, fetching: ctx}
 	for range 4 {
-		if _, err := taker.fetch(1, 5*time.Second, func(msg mail) {
+		if _, err := taker.fetch(1, 0, 5*time.Second, func(msg mail) {
 			md, _ = msg.Metadata()
 			_ = msg.Ack()
 		}); err != nil {
@@ -363,11 +363,11 @@ type slowPull struct {
 	wait func()
 }
 
-func (c *slowPull) take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error) {
+func (c *slowPull) take(ctx context.Context, n, maxBytes int, wait time.Duration) ([]mail, pullEnd, error) {
 	if len(c.fetches) > 0 {
 		c.wait()
 	}
-	return c.scriptedConsumer.take(ctx, n, wait)
+	return c.scriptedConsumer.take(ctx, n, maxBytes, wait)
 }
 
 // pullWitness is a scripted broker that reads, at each pull, how many spaced
@@ -378,9 +378,9 @@ type pullWitness struct {
 	sent     []int
 }
 
-func (c *pullWitness) take(ctx context.Context, n int, wait time.Duration) ([]mail, bool, error) {
+func (c *pullWitness) take(ctx context.Context, n, maxBytes int, wait time.Duration) ([]mail, pullEnd, error) {
 	c.sent = append(c.sent, len(c.returned.delays))
-	return c.scriptedConsumer.take(ctx, n, wait)
+	return c.scriptedConsumer.take(ctx, n, maxBytes, wait)
 }
 
 // deliveredEvent is the first delivery of an event of type typ, stored at seq.

@@ -68,7 +68,7 @@ func deferAcrossStall(t *testing.T, defers, calls int) ([]string, int) {
 	topic := "defer.behind"
 	link := linktest.Slow(t, "", 1<<30)
 	var q *Queue
-	q = openLeafAcross(t, Config{MaxDeliver: deferBudget, FetchWait: latePullWait, AckWait: leafAckWait,
+	q = openLeafAcross(t, Config{MaxDeliver: deferBudget, FetchWait: latePullWait, AckWait: conformanceAckWait,
 		beforeGate: func() { _, _ = q.Unquiesce(ctx, topic, "grp") }}, link)
 	type call struct {
 		label string

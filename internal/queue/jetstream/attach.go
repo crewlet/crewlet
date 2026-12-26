@@ -433,31 +433,31 @@ func (a *attachment) stop() {
 	}
 }
 
-// fetch asks the broker for up to n messages, waiting at most wait, hands each
-// to take and reports whether the broker answered (sent, and not refused); the
-// one way every loop fetches, so a stop reaches it ([attachment.fetching]).
+// fetch asks the broker for up to n messages and maxBytes of them (zero: no byte
+// bound), waiting at most wait, hands each to take and reports how the read ended;
+// the one way every loop fetches, so a stop reaches it ([attachment.fetching]).
 //
 // One request stands for exactly wait ([puller.ask]); an answer that comes later
 // reaches a later fetch, and a refusal (jsapi.PullStatus) fails this one.
-func (a *attachment) fetch(n int, wait time.Duration, take func(mail)) (bool, error) {
+func (a *attachment) fetch(n, maxBytes int, wait time.Duration, take func(mail)) (pullEnd, error) {
 	a.spacedMu.Lock()
 	if len(a.spaced) > 0 && !a.spacedMarked {
 		a.spacedFrom, a.spacedMarked = a.cons.asked(), true
 	}
 	a.spacedMu.Unlock()
-	return a.readFrom(a.cons, n, wait, take)
+	return a.readFrom(a.cons, n, maxBytes, wait, take)
 }
 
 // readFrom is one read of box, waiting up to wait, that hands each message to take and
 // then looks after what box should have handed out.
-func (a *attachment) readFrom(box mailbox, n int, wait time.Duration, take func(mail)) (bool, error) {
-	msgs, answered, err := box.take(a.fetching, n, wait)
+func (a *attachment) readFrom(box mailbox, n, maxBytes int, wait time.Duration, take func(mail)) (pullEnd, error) {
+	msgs, end, err := box.take(a.fetching, n, maxBytes, wait)
 	for _, msg := range msgs {
 		take(msg)
 	}
 	a.repeatLost(box)
 	a.awaitLost(box)
-	return answered, err
+	return end, err
 }
 
 // endLoops ends loops at q's stop, each handing back what it holds as it returns.
@@ -963,7 +963,7 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 	}); took {
 		return
 	}
-	if err := a.fetchLane(readLane, 1, func(msg mail) {
+	if err := a.fetchLane(func(msg mail) {
 		took = true
 		a.dispatchOne(ctx, msg, false, h)
 	}); err != nil {
@@ -976,12 +976,12 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 		return
 	}
 	//nolint:contextcheck // a fetch runs on the attachment's fetch scope, never the loop's: see [attachment.fetching]
-	answered, err := a.fetch(1, a.q.fetchWait(), func(msg mail) {
+	end, err := a.fetch(1, 0, a.q.fetchWait(), func(msg mail) {
 		took = true
 		a.dispatchOne(ctx, msg, false, h)
 	})
 	switch {
-	case answered && !took:
+	case end.answered() && !took:
 		a.sendSpaced()
 		a.readmitBehind()
 	case !took:
@@ -992,17 +992,19 @@ func (a *attachment) takeOne(ctx context.Context, h queue.Handler) {
 	}
 }
 
-// fetchLane takes what the priority lane holds now, up to n, and hands each to
-// take ([attachment.readNow]); on a topic with no lane it does nothing.
+// fetchLane takes the next message the priority lane holds now, for a cycle of one
+// ([attachment.readNow]); on a topic with no lane it does nothing. A drain's lane
+// read is [drained.readLane].
 //
 // Without waiting for arrivals: the lane is asked first on every cycle and is
 // almost always empty, so a wait would be added to every delivery the topic
 // makes. One landing after the broker answered is taken by the next read.
-func (a *attachment) fetchLane(read drainRead, n int, take func(mail)) error {
-	if a.lane == nil || n < 1 {
+func (a *attachment) fetchLane(take func(mail)) error {
+	if a.lane == nil {
 		return nil
 	}
-	return a.readNow(read, a.lane, n, take)
+	_, err := a.readNow(readLane, a.lane, 1, 0, take)
+	return err
 }
 
 // drainRead names a read of what a mailbox holds now, for [Config.readFault].
@@ -1019,17 +1021,16 @@ const (
 	readLate drainRead = "late"
 )
 
-// readNow takes what box holds now, up to n, and hands each to take: one read
-// ended by the broker's answer, or failing with [errUnanswered] once its bound
-// passes without one ([Queue.unansweredRead]).
-func (a *attachment) readNow(read drainRead, box mailbox, n int, take func(mail)) error {
+// readNow takes what box holds now, up to n and maxBytes of them, and hands each to
+// take: one read ended by the broker's answer, or failing with [errUnanswered] once
+// its bound passes without one ([Queue.unansweredRead]).
+func (a *attachment) readNow(read drainRead, box mailbox, n, maxBytes int, take func(mail)) (pullEnd, error) {
 	if fault := a.q.cfg.readFault; fault != nil {
 		if err := fault(read); err != nil {
-			return err
+			return pullUnanswered, err
 		}
 	}
-	_, err := a.readFrom(box, n, 0, take)
-	return err
+	return a.readFrom(box, n, maxBytes, 0, take)
 }
 
 // logLaneFetchErr reports a priority lane that could not be read, and does

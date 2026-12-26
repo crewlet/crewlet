@@ -63,7 +63,7 @@ type pullAnswer struct {
 // inside the loop rather than hanging.
 const spunPulls = 64
 
-func (c *scriptedConsumer) take(context.Context, int, time.Duration) ([]mail, bool, error) {
+func (c *scriptedConsumer) take(context.Context, int, int, time.Duration) ([]mail, pullEnd, error) {
 	c.fetches = append(c.fetches, time.Now())
 	if len(c.fetches) > spunPulls {
 		c.t.Fatalf("the broker was asked %d times and the loop never rested", len(c.fetches))
@@ -72,14 +72,17 @@ func (c *scriptedConsumer) take(context.Context, int, time.Duration) ([]mail, bo
 		c.clock.Advance(c.step)
 	}
 	answer := c.answers[min(len(c.fetches), len(c.answers))-1]
-	answered := answer.refusal == nil && !answer.presumed
-	if answered && len(answer.delivered) == 0 {
+	end := pullUnanswered
+	if answer.refusal == nil && !answer.presumed {
+		end = pullAnswered
+	}
+	if end.answered() && len(answer.delivered) == 0 {
 		c.emptied = uint64(len(c.fetches))
 	}
 	if answer.lateEmpty {
 		c.emptied = max(c.emptied, uint64(len(c.fetches)-1))
 	}
-	return append(c.late(), answer.delivered...), answered, answer.refusal
+	return append(c.late(), answer.delivered...), end, answer.refusal
 }
 
 func (c *scriptedConsumer) asked() uint64                   { return uint64(len(c.fetches)) }
@@ -173,11 +176,11 @@ func TestAFetchTheBrokerRefusedIsAFailure(t *testing.T) {
 			}}
 			a := &attachment{cons: cons, fetching: t.Context()}
 			taken := 0
-			answered, err := a.fetch(1, time.Second, func(mail) { taken++ })
+			end, err := a.fetch(1, 0, time.Second, func(mail) { taken++ })
 			if !errors.Is(err, refusal) {
 				t.Errorf("a fetch the broker refused with %v returned %v", refusal, err)
 			}
-			if answered {
+			if end.answered() {
 				t.Errorf("a fetch the broker refused with %v reads as answered: the loop "+
 					"would send what it owes ahead of the mail still waiting", refusal)
 			}

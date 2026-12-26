@@ -38,17 +38,10 @@ func TestConformanceThroughALeaf(t *testing.T) {
 func openLeafConformance(t *testing.T, cfg Config, opts ...queue.Option) *Queue {
 	t.Helper()
 	if cfg.AckWait == 0 {
-		cfg.AckWait = leafAckWait
+		cfg.AckWait = conformanceAckWait
 	}
 	return openLeafForTest(t, cfg, opts...)
 }
-
-// leafAckWait is the leaf run's ack window, in place of testTimings' two
-// seconds, which a member stalled under -race outlasts (2.7 to 6.2 s in CI):
-// mail the client holds, renewed every third of the window, was redelivered.
-// A lapse now takes a pause of two thirds of it, 13 s, twice queuetest's worst
-// measured (6.59 s).
-const leafAckWait = 20 * time.Second
 
 // openLeafForTest starts a member with a leaf listener and a leaf joined to
 // it, and returns a client of the LEAF — inspected through the member, which

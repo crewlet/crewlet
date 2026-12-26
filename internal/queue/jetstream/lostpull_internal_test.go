@@ -161,7 +161,7 @@ func TestMailOfAPullSentAgainIsTheNextReads(t *testing.T) {
 			t.Fatalf("the read returned %d record(s), answered %v, %v; want it answered empty", len(r.got), r.answered, r.err)
 		}
 		p.mail(first)
-		got, _, err := p.ask(t.Context(), 1, 0, time.Hour)
+		got, _, err := p.ask(t.Context(), 1, 0, 0, time.Hour)
 		if len(got) != 1 || err != nil {
 			t.Fatalf("the next read returned %d record(s), %v; want the late one", len(got), err)
 		}

@@ -27,10 +27,10 @@ func TestAPullPresumedGoneIsNoAnswerUntilTheBrokerSaysSo(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p, sent := scriptedPuller()
 		const wait = time.Second
-		got, answered, err := p.ask(t.Context(), 1, wait, time.Hour)
-		if len(got) != 0 || answered || err != nil {
+		got, end, err := p.ask(t.Context(), 1, 0, wait, time.Hour)
+		if len(got) != 0 || end.answered() || err != nil {
 			t.Fatalf("a pull the broker never answered returned %d record(s), answered %v, %v; "+
-				"want it unanswered", len(got), answered, err)
+				"want it unanswered", len(got), end.answered(), err)
 		}
 		first := <-sent
 		owedAt := p.asked()
@@ -43,7 +43,7 @@ func TestAPullPresumedGoneIsNoAnswerUntilTheBrokerSaysSo(t *testing.T) {
 			t.Fatal("the late empty answer of a pull presumed gone was dropped")
 		}
 
-		if _, answered, _ := p.ask(t.Context(), 1, wait, time.Hour); answered {
+		if _, end, _ := p.ask(t.Context(), 1, 0, wait, time.Hour); end.answered() {
 			t.Fatal("a second pull the broker never answered was answered")
 		}
 		p.deliver(&nats.Msg{Subject: <-sent, Header: empty})
