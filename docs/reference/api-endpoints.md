@@ -1954,11 +1954,11 @@ Assistant never takes it, so it may remove a server and never its values),
 
 What the company installed is [`modules`](../getting-started/configuration.md#modules) in its settings, so installing, updating and removing one is a `PATCH /config`. These routes say what there is to install.
 
-| Route | Needs | Answer |
-|---|---|---|
-| `GET /modules` | `config.read` | `{modules}`: every installed module, by name; empty on a node that runs no company |
-| `POST /modules/look` `{"address": "ghcr.io/acme/crewlet-stripe:2.1.0"}` | `config.write` | The node fetches the package from its public registry and answers an offer. Without a version it takes the highest one that is three plain numbers |
-| `POST /modules`, the package file as the body, at most 32 MiB | `config.write` | The node checks the file, has the company keep it, and answers an offer |
+| Method | Path | Needs | Answer |
+|---|---|---|---|
+| `GET` | `/modules` | `config.read` | `{modules}`: every installed module, by name; empty on a node that runs no company |
+| `POST` | `/modules/look` | `config.write` | The body is `{"address": "ghcr.io/acme/crewlet-stripe:2.1.0"}`. The node fetches the package from its public registry and answers an offer. Without a version it takes the highest one that is three plain numbers |
+| `POST` | `/modules` | `config.write` | The body is the package file, at most 32 MiB. The node checks the file, has the company keep it, and answers an offer |
 
 A module is `{name, title, summary, category, source, version, digest, asks}`, `source` empty for one added as a file. `asks` is what it asks of the company, every list always present: `hosts` it sends requests to; `secrets` as `{name, label, agents}`, `agents` true where each agent has its own; `box`, the names of the variables and files it puts in an agent's box; `events` as `{did, told, wakes}`, what wakes agents and every sentence they are told with it (`wakes` stands for the deliveries it takes and whom each wakes, to compare two versions by); `tools` as `{name, about, writes}`; and `servers`, the vendor tool servers it connects agents to.
 
