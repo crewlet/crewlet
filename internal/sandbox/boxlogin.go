@@ -318,12 +318,17 @@ func (c *Coordinator) settleFiles(ctx context.Context, req LaunchRequest, box Sa
 		names, takeErr := takeOutAddresses(ctx, box, rel, rule, brought, own, reads)
 		if takeErr != nil {
 			slices.Sort(addresses)
+			at := strings.Join(slices.Compact(addresses), ", ")
+			if why, known := WhyOf(takeErr); known && why == WhySignInAddress {
+				return false, fmt.Errorf("sandbox: %q in box %s may set an address for the sign-in the run's entry brings, "+
+					"and what it holds can't be judged as the harness reads it: put that right in the file; set %s at the "+
+					"entry (providers.llm: its env or its login's file): %w", rel, box.ID(), at, takeErr)
+			}
 			return false, fmt.Errorf("sandbox: %q in box %s may set an address for the sign-in the run's entry brings, "+
 				"and the engine could not read it or comment that out: something in the box, such as a setup step, made "+
 				"it, or a directory on its way, one the box's user cannot read and write. Have the setup steps leave it "+
 				"a file that user can read and write, or a link to one, or remove it; set %s at the entry "+
-				"(providers.llm: its env or its login's file): %w", rel, box.ID(),
-				strings.Join(slices.Compact(addresses), ", "), takeErr)
+				"(providers.llm: its env or its login's file): %w", rel, box.ID(), at, takeErr)
 		}
 		addressTakenOut(ctx, log, box.ID(), rel, names)
 		judged = append(judged, func() bool {

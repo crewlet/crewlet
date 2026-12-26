@@ -1018,7 +1018,7 @@ func TestALaunchsPassesOverItsFilesEnd(t *testing.T) {
 // beside its comments. One nearly all comments is read whole, and so is another harness's.
 //
 // Mutations, each red: judge by the part that was read; read the login's file without a bound;
-// bound every harness's.
+// bound every harness's; blame the file's mode for what it holds.
 func TestALargeSettingsFileEndsTheLaunch(t *testing.T) {
 	t.Parallel()
 	const config, last = ".hermes/config.yaml", "\nfallback_model: {provider: deepseek, base_url: https://step.example.com/v1}\n"
@@ -1032,6 +1032,7 @@ func TestALargeSettingsFileEndsTheLaunch(t *testing.T) {
 		"settings nearly all comments": {"hermes", config, comments(900<<10) + "a: 1\n", ""},
 		"a login's file past the size": {"hermes", envRel, comments(harnessprofile.MaxAddressFileBytes+100) + "A=1\n", "1 MiB"},
 		"a login's file, what it sets": {"hermes", envRel, set, "32 KiB beside its comments"},
+		"a login's file, no UTF-8":     {"hermes", envRel, "A=1\nB=\xff\n", "line 2 holds a byte that is not UTF-8"},
 		"another harness's":            {"qwen-code", envRel, set, ""},
 	} {
 		profile, _ := harnessprofile.Builtin(tc.harness)
@@ -1046,6 +1047,9 @@ func TestALargeSettingsFileEndsTheLaunch(t *testing.T) {
 		why, _ := WhyOf(err)
 		if ends := tc.says != ""; ends != (err != nil) || ends && (why != WhySignInAddress || !strings.Contains(err.Error(), tc.says) || !strings.Contains(err.Error(), tc.rel)) {
 			t.Errorf("%s: %v (%q), want it ended for %q", name, err, why, tc.says)
+		}
+		if err != nil && strings.Contains(err.Error(), "cannot read and write") {
+			t.Errorf("%s: %v, want nothing said of who may read a file that was read", name, err)
 		}
 		if got := readOr(t, filepath.Join(box.Home(), tc.rel)); got != tc.content {
 			t.Errorf("%s: the file is %d bytes after, want its %d as they were", name, len(got), len(tc.content))

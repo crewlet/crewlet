@@ -60,7 +60,7 @@ const (
 // whyOther is why a person's own key goes that signs in to a provider the launch's key in
 // signer does ([AddressNames.others]).
 func whyOther(signer string) string {
-	return "the keys of a provider all go to one address, and the entry signs in to this one: to use your own, set " + signer + " to it" + setIt
+	return "the keys of a provider all go to one address, and the entry signs in to this one: to sign in by another, set " + signer + " to it" + setIt
 }
 
 // whyUnset is why a setting goes that names a key by variable, which has no value.
