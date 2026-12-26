@@ -1381,6 +1381,34 @@ type Requester struct {
 	// the asker composes the apps they use from them (iam.Expand) and never
 	// carries admin into a ceiling. Nil for a removal.
 	Grants []iam.Grant
+
+	// Vouch is how far the node whose rows these are can vouch for them, stated
+	// where nobody holds the seat too.
+	Vouch Vouch
+}
+
+// ServiceAccount is a service account as a turn worked for it reads it
+// (internal/engine's turnRequesters, the requester ceiling): who it is, at what
+// stage, the seat it is bound to and the apps it uses. The zero value is nobody.
+//
+// THE APPS, NEVER THE GRANTS THEY COME FROM: admin is in no ceiling
+// ([iam.AppsOf]), so that an account holds it stays on the node that read it.
+type ServiceAccount struct {
+	ID    string
+	Stage iam.Stage
+	Login string
+	Seat  string
+	Apps  []iam.Grant
+}
+
+// ServiceAccountOf is the service account a directory row holds, and nobody for
+// a person's: whoever asks by login learns no person's permissions.
+func ServiceAccountOf(seen Sighting) ServiceAccount {
+	if seen.ID == "" || seen.Kind != iam.KindMachine {
+		return ServiceAccount{}
+	}
+	return ServiceAccount{ID: seen.ID, Stage: seen.Stage, Login: seen.Login, Seat: seen.Seat,
+		Apps: iam.AppsOf(seen.Grants)}
 }
 
 // Requester is who holds ONE seat, the [Reader.SeatHolders] answer for that
@@ -1391,8 +1419,8 @@ type Requester struct {
 //
 // TWO SEEKS AT MOST, whatever the directory's size: `iam_people_seat_lookup_idx`
 // (its row carries the document, so grants cost one decode), then only where
-// unbound `iam_removed_seat_idx` (replicated migration 0122). Every tool call
-// deciding an app or relation pays it (BenchmarkRequester). An error is
+// unbound `iam_removed_seat_idx` (replicated migration 0122), beside the deferral
+// index's. Every tool call deciding an app or relation pays it (BenchmarkRequester). An error is
 // UNKNOWN, never nobody. An empty seat is refused: every unbound row holds it.
 func (r *Reader) Requester(ctx context.Context, seat string) (Requester, bool, error) {
 	if seat == "" {
@@ -1402,65 +1430,83 @@ func (r *Reader) Requester(ctx context.Context, seat string) (Requester, bool, e
 		out  Requester
 		held bool
 	)
-	err := r.withTx(ctx, func(tx *sql.Tx) error {
-		out, held = Requester{}, false
-		// EVERY ROW ON THE SEAT, THE LOWEST ID KEPT HERE, not by ORDER BY id:
-		// under a LIMIT that walks the primary key over every person (`SCAN
-		// iam_people USING INDEX sqlite_autoindex_…`), where the bare equality
-		// seeks the seat index. A second row is a retained record's residue.
-		rows, err := tx.QueryContext(ctx, seatBindingStatement, seat)
-		if err != nil {
-			return fmt.Errorf("iamdomain: read seat %s's binding: %w", seat, err)
+	vouch := Vouch{Lag: r.lag()}
+	err := r.withTx(ctx, func(tx *sql.Tx) (err error) {
+		if out, held, err = requesterIn(ctx, tx, seat); err != nil {
+			return err
 		}
-		var document []byte
-		for rows.Next() {
-			var (
-				person, stage string
-				doc           []byte
-			)
-			if err = rows.Scan(&person, &stage, &doc); err != nil {
-				_ = rows.Close()
-				return fmt.Errorf("iamdomain: read seat %s's binding: %w", seat, err)
-			}
-			if !held || person < out.Person {
-				out = Requester{SeatHolder: SeatHolder{Seat: seat, Person: person, Stage: iam.Stage(stage)}}
-				held, document = true, doc
-			}
+		// WHERE NO CURRENT HOLDER SPEAKS FOR THE SEAT, any record this node could
+		// not decode may be the one that binds it.
+		person := out.Person
+		if !held || out.Removed {
+			person = ""
 		}
-		if err = rows.Close(); err != nil {
-			return fmt.Errorf("iamdomain: read seat %s's binding: %w", seat, err)
-		}
-		if err = rows.Err(); err != nil {
-			return fmt.Errorf("iamdomain: read seat %s's binding: %w", seat, err)
-		}
-		if held {
-			// THE HOLDER'S GRANTS: an unreadable document is no answer, never a
-			// person holding nothing, whom the asker would read as using no app.
-			var p Person
-			if p, err = DecodePerson(document); err != nil {
-				return fmt.Errorf("iamdomain: open seat %s's holder %s: %w", seat, out.Person, err)
-			}
-			out.Grants = p.Grants
-			return nil
-		}
-		// A REMOVAL'S SEAT, UNTIL IT IS BOUND AGAIN: [Reader.SeatHolders]'
-		// rule, read only where no current holder speaks for the seat.
-		var person string
-		err = tx.QueryRowContext(ctx, seatRemovedHolderStatement, seat).Scan(&person)
-		switch {
-		case err == nil:
-			out = Requester{SeatHolder: SeatHolder{Seat: seat, Person: person, Removed: true}}
-			held = true
-			return nil
-		case errors.Is(err, sql.ErrNoRows):
-			return nil
-		}
-		return fmt.Errorf("iamdomain: read seat %s's removed holder: %w", seat, err)
+		vouch.Deferred, err = deferredFor(ctx, tx, person)
+		return err
 	})
 	if err != nil {
 		return Requester{}, false, err
 	}
+	out.Vouch = vouch
 	return out, held, nil
+}
+
+// requesterIn is [Reader.Requester]'s rows, inside the caller's snapshot.
+func requesterIn(ctx context.Context, tx *sql.Tx, seat string) (Requester, bool, error) {
+	// EVERY ROW ON THE SEAT, THE LOWEST ID KEPT HERE, not by ORDER BY id: under
+	// a LIMIT that walks the primary key over every person (`SCAN iam_people
+	// USING INDEX sqlite_autoindex_…`), where the bare equality seeks the seat
+	// index. A second row is a retained record's residue.
+	rows, err := tx.QueryContext(ctx, seatBindingStatement, seat)
+	if err != nil {
+		return Requester{}, false, fmt.Errorf("iamdomain: read seat %s's binding: %w", seat, err)
+	}
+	var (
+		out      Requester
+		held     bool
+		document []byte
+	)
+	for rows.Next() {
+		var (
+			person, stage string
+			doc           []byte
+		)
+		if err = rows.Scan(&person, &stage, &doc); err != nil {
+			_ = rows.Close()
+			return Requester{}, false, fmt.Errorf("iamdomain: read seat %s's binding: %w", seat, err)
+		}
+		if !held || person < out.Person {
+			out = Requester{SeatHolder: SeatHolder{Seat: seat, Person: person, Stage: iam.Stage(stage)}}
+			held, document = true, doc
+		}
+	}
+	if err = rows.Close(); err != nil {
+		return Requester{}, false, fmt.Errorf("iamdomain: read seat %s's binding: %w", seat, err)
+	}
+	if err = rows.Err(); err != nil {
+		return Requester{}, false, fmt.Errorf("iamdomain: read seat %s's binding: %w", seat, err)
+	}
+	if held {
+		// THE HOLDER'S GRANTS: an unreadable document is no answer, never a
+		// person holding nothing, whom the asker would read as using no app.
+		p, unread := DecodePerson(document)
+		if unread != nil {
+			return Requester{}, false, fmt.Errorf("iamdomain: open seat %s's holder %s: %w", seat, out.Person, unread)
+		}
+		out.Grants = p.Grants
+		return out, true, nil
+	}
+	// A REMOVAL'S SEAT, UNTIL IT IS BOUND AGAIN: [Reader.SeatHolders]' rule, read
+	// only where no current holder speaks for the seat.
+	var person string
+	err = tx.QueryRowContext(ctx, seatRemovedHolderStatement, seat).Scan(&person)
+	switch {
+	case err == nil:
+		return Requester{SeatHolder: SeatHolder{Seat: seat, Person: person, Removed: true}}, true, nil
+	case errors.Is(err, sql.ErrNoRows):
+		return Requester{}, false, nil
+	}
+	return Requester{}, false, fmt.Errorf("iamdomain: read seat %s's removed holder: %w", seat, err)
 }
 
 // The statements [Reader.SeatHolders] reads in one snapshot (every binding in

@@ -357,6 +357,14 @@ func (v endedView) binding(row iamdomain.Sighting) iamdomain.Sighting {
 	return row
 }
 
+// requester corrects who holds a seat: somebody gone may not act, and holds
+// nothing a turn could use.
+func (v endedView) requester(held *iamdomain.Requester) {
+	if v.people[held.Person].gone {
+		held.Stage, held.Grants = iam.StageSuspended, nil
+	}
+}
+
 // standing corrects a named session's, whose own epoch the answer does not
 // carry and own is asked for.
 func (v endedView) standing(ctx context.Context, own ownCallerRows, lineage string,

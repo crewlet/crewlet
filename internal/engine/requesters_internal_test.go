@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -158,6 +160,109 @@ func TestAPersonRequesterIsComposedFromThatSeatsHolderAlone(t *testing.T) {
 		served.set(oneSeatDirectory{whole: whole, err: store.ErrNoEstate})
 		if p, err := r.Requester(t.Context(), "jane"); !errors.Is(err, store.ErrNoEstate) {
 			t.Errorf("an unreadable directory composed (%+v, %v), want its error", p, err)
+		}
+	})
+}
+
+// janeAt is a directory whose rows, current through at, hold Jane on her seat at
+// stage with Doclet's permission.
+func janeAt(at uint64, stage iam.Stage) tokenDirectory {
+	return rowsAt(at, tokenDirectory{holder: &iamdomain.Requester{Grants: []iam.Grant{iam.GrantDoclet},
+		SeatHolder: iamdomain.SeatHolder{Seat: "jane", Person: callerPerson, Stage: stage}}})
+}
+
+// THE PERSON A TURN IS WORKED FOR IS NEVER READ FROM ROWS BEHIND THIS NODE'S OWN:
+// while its copy is out of service another node's answer them, and one behind
+// where the copy had got to is passed over, so somebody this node knew as
+// suspended is not active again. With nobody else to ask, that is unknown.
+//
+// Mutation: ask with no position in callerRows.requester, and the node behind
+// answers.
+func TestATurnsPersonIsNeverReadBehindTheOwnCopy(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		served := &directoryCopy{}
+		e := engineWhoseCopyIsOut(t, served, 40)
+		o := &org.Organization{Name: "Acme", Roles: []*org.Role{
+			{Name: "Jane", DeclaredHandle: "jane", Kind: org.KindHuman}}}
+		o.Normalize()
+		e.epoch.current.Store(&Company{Org: o})
+		r := turnRequesters{engine: e}
+
+		served.set(janeAt(50, iam.StageActive))
+		if p, err := r.Requester(t.Context(), "jane"); err != nil || !slices.Equal(p.Grants, []iam.Grant{iam.GrantDoclet}) {
+			t.Errorf("a node holding as much = (%+v, %v), want Jane using Doclet", p, err)
+		}
+		served.set(janeAt(39, iam.StageActive))
+		if p, err := r.Requester(t.Context(), "jane"); err == nil {
+			t.Errorf("a node behind this one's rows was gone by: %+v", p)
+		}
+	})
+}
+
+// WITH NO OTHER NODE ANSWERING, THE COPY THAT IS OUT SAYS WHO HOLDS A SEAT, as it
+// says whose a session is: held to its own vouch and to who was taken away
+// through another node, and a seat it holds nobody on is unknown, never one the
+// chart alone speaks for.
+//
+// Mutations, each in callerRows.requester: drop the vouch, and rows too far
+// behind place Jane; leave the ends held here out, and she acts again; answer
+// the absent row, and her seat is nobody's.
+func TestACopyOutOfServiceSaysWhoHoldsASeatWhenNobodyElseDoes(t *testing.T) {
+	t.Parallel()
+	lagging := janeAt(40, iam.StageActive)
+	lagging.vouch.Lag = statelog.StallGrace + time.Second
+	for name, tc := range map[string]struct {
+		own     tokenDirectory
+		gone    string
+		want    iam.Stage
+		unknown bool
+	}{
+		"held here":                     {own: janeAt(40, iam.StageActive), want: iam.StageActive},
+		"suspended here":                {own: janeAt(40, iam.StageSuspended), want: iam.StageSuspended},
+		"taken away elsewhere":          {own: janeAt(40, iam.StageActive), gone: callerPerson, want: iam.StageSuspended},
+		"somebody else taken away":      {own: janeAt(40, iam.StageActive), gone: callerLineage, want: iam.StageActive},
+		"too far behind":                {own: lagging, unknown: true},
+		"nobody on the seat, says this": {own: rowsAt(40, tokenDirectory{}), unknown: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				router := statelessWithDirectory(t, &directoryCopy{}).router
+				rows := callerRows{own: &ownRows{tokenDirectory: tc.own}, peers: router, over: &endedThrough{}}
+				if tc.gone != "" {
+					at := tc.own.through.At
+					at.Seq = 41
+					rows.over.gone(tc.gone, 3, at)
+				}
+				got, held, err := rows.requester(t.Context(), router, "jane")
+				if (err != nil) != tc.unknown || held == tc.unknown || got.Stage != tc.want {
+					t.Fatalf("seat jane = (%+v, %v, %v), want stage %q, unknown = %v", got, held, err, tc.want, tc.unknown)
+				}
+				if tc.gone == callerPerson && got.Grants != nil {
+					t.Errorf("somebody taken away still holds %v", got.Grants)
+				}
+			})
+		})
+	}
+}
+
+// WHILE THE COPY IS IN SERVICE THE ROUTER IS STILL ASKED, which reads this copy
+// where it can vouch and moves on where it can't: rows catching up after a start
+// leave the person to a node that is current. Mutation: read this node's own rows
+// in callerRows.requester whenever they are in service.
+func TestARequesterIsAskedOfANodeThatIsCurrent(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		served := &directoryCopy{}
+		served.set(janeAt(50, iam.StageSuspended))
+		router := statelessWithDirectory(t, served).router
+		behind := janeAt(40, iam.StageActive)
+		behind.vouch.Lag = statelog.StallGrace + time.Second
+		rows := callerRows{own: &ownRows{tokenDirectory: behind}}
+		got, held, err := rows.requester(t.Context(), router, "jane")
+		if err != nil || !held || got.Stage != iam.StageSuspended {
+			t.Errorf("seat jane = (%+v, %v, %v), want the current node's word", got, held, err)
 		}
 	})
 }

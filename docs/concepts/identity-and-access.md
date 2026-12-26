@@ -1769,6 +1769,14 @@ to. The first verdict that finds the copy sound again ends it.
   refuse what they cannot vouch for, so one record a node cannot read does not
   sign everybody out of a company with one data node. A row missing from that
   copy is `503`, never "not signed in".
+- **A turn is held to the apps of whoever it is worked for the same way**, a
+  person, a token or a service account. Where neither another node nor this copy
+  can answer for them, the agent is told to try again: they are never read as
+  using no app.
+  A seat nobody holds is no exception: while the only data node holds a change to
+  somebody it can't read, that change may be the one that gives the seat its
+  holder, so a turn worked for such a seat is told to try again too, until the
+  node can read it.
 - **It costs one round trip to that node on each request**, and nothing while
   the copy is in service. A node that has gone silent costs the request three
   seconds and is asked last for the next thirty; after six with no answer from
@@ -2620,9 +2628,10 @@ from its own rows while they are in service, which is why the `ingress` role req
 without data holds no copy and runs no applier, but still routes inbound
 deliveries by who holds each human seat. So it asks a data node, through the
 [estate router](scaling.md#how-a-request-reaches-the-estate), for a login's
-binding row and for who holds each seat, floored on the identity log so an answer
-is never older than a reading it already had. The request and reply are signed
-under the fleet keyring in a key domain of their own
+binding row, for the apps a service account uses and for who holds each seat,
+floored on the identity log so an answer is never from before a change it made
+itself. The request and reply are signed under the fleet keyring in a key domain
+of their own
 ([ADR-0031](../../adr/0031-every-state-log-record-is-signed.md)); the chart and
 that node's own Tier A tokens are applied on the asking side. Its party registry
 rereads the directory every thirty seconds, and until its first read it
