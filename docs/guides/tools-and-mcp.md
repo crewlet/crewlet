@@ -897,17 +897,18 @@ Two more are an agent's alone, and record in the atlas
 | `atlas_dispute` | `atlas_entry`, `reason` (`gone`, `wrong_value` with `fact` and for a fact that holds several a `value`, or `wrong_link` with `relation` and `to`), and `seen_in` | That the entry, fact or relation is not as the atlas holds it. Nothing is removed |
 
 `seen_in` is required on both: the name of a tool the agent called in the same
-turn. The engine refuses a record whose values that call's answer does not
-show, and sets trust from that tool: a read of a server or of a vendor through
-the agent's own credential makes it likely, a repository file likely as
-declared in code, anything else unconfirmed and hidden until a person confirms
-it. The answer says which (`evidence`, `shown_as`), how many claims were
-`recorded`, and how many the atlas `already_known`. An agent cannot record a
-purpose, environment, importance, owner or dependency, and a value shaped like
-a credential is refused. A turn records at most 20 times and an agent at most
-200 a day; past either the call is refused as `quota_exceeded`. Neither tool is
-offered to a person, and both are refused in a turn woken by somebody without
-`atlas`. `atlas.agent_records: false` turns both off for the company.
+turn, its own or the one its harness shows it under. The engine refuses a
+record whose values that call's answer does not show, and sets trust from that
+tool: a read of a server or of a vendor through the agent's own credential
+makes it likely, a repository file likely as declared in code, anything else
+unconfirmed and hidden until a person confirms it. The answer says which
+(`evidence`, `shown_as`), how many claims were `recorded`, and how many the
+atlas `already_known`. An agent cannot record a purpose, environment,
+importance, owner or dependency, and a value shaped like a credential is
+refused. A turn records at most 20 times and an agent at most 200 a day; past
+either the call is refused as `quota_exceeded`. Neither tool is offered to a
+person, and both are refused in a turn woken by somebody without `atlas`.
+`atlas.agent_records: false` turns both off for the company.
 
 **An agent reads an internal address only within its own reach.** A private IP
 address or private-network host name is shown to an agent only on an entry its

@@ -61,6 +61,9 @@ func (Grok) Name() string { return GrokName }
 // off, and with none an 8-second call finished (measured).
 func (Grok) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `<server>_<nonce>__<tool>` ([grokServerName]).
+func (Grok) NamesTool(name, server, tool string) bool { return noncedTool(name, server+"_", "__"+tool) }
+
 // ResidentPeak is measured on 2.0.15 (residentpeak.go) as its whole tree:
 // the agent-host daemon a run starts is summed with grok's own process, and
 // the daemon holds the most (2,374 of 2,505 MiB at 256 MiB). Each resume sent

@@ -59,7 +59,7 @@ func (r *Runner) Resume(ctx context.Context, history []ledger.Iteration) (_ turn
 	defer origin.Stamp(&err)
 	work, surface, err := r.resume(ctx, history)
 	if err == nil && !work.Suspended && r.cfg.Reply.Item != "" {
-		work.Answer = r.pickupAnswer(ctx)
+		work.Answer = r.pickupAnswer(ctx, r.cfg.Reply)
 	}
 	return work, surface, err
 }

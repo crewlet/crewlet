@@ -194,6 +194,11 @@
   - `internal/engine.TestAHandedBackMessageJoinsNoUnrelatedRunAfterIt`
   - `internal/engine.TestAGivenBackMessageJoinsOnlyTheRunItIsAbout`
   - `internal/sandbox.TestWhatWaitsOnARunIsHandedBackThoughItWorksOn`
+  - `internal/engine.TestARunIsHeldToEveryMessageItWasHanded`
+  - `internal/engine.TestAMessageThatJoinedARunIsAnsweredBeforeItsSubmissionIsTaken`
+  - `internal/engine.TestASubmissionMadeBeforeAMessageJoinedIsCollected`
+  - `internal/agent/runner.TestASubmissionIsHeldToEveryMessageThatJoinedTheRun`
+  - `internal/agent/runner.TestAnAcceptedSubmissionIsCollectedThoughTheTurnOwesMoreByThen`
 - **Cost-when-tried:** two narrower rules ran before this one. With the requester's messages alone joining, a colleague's fact about the running work ("the customer is on the EU region"), a lead's "stop, roll back" and an outsider's correction all waited for the run to end: it worked on without them, and each then started a turn over a finished result. With a small model weighing the rest, every such message cost a model call, a wrong label dropped it or left it waiting, and anybody who was neither the requester nor a lead still waited.
 - **Tag-status:** unreleased
 
@@ -248,7 +253,7 @@ Of several equally close, the first listed takes it, and the next only where the
 
 **The claim is the read.** Once a step of the run is shown to have read the wake, its keys are recorded worked by the run's turn, and its delivery is skipped `joined`, naming that turn. The read speaks for that wake alone: it moves no seen-through mark, which only a completed turn moves ([ADR-0120](0120-a-wake-a-completed-turn-already-read-past-starts-no-turn.md)), since a wake the run's record had no room for can stand below the one it read. A wake filed and never read, or refused, runs as a turn of its own.
 
-**A read wake binds the turn as its own trigger would**: every answer it owes, one per surface or item, is held by the delivery check and the review. The run is told so of each: an assignment it read and did nothing about still runs as a turn of its own.
+**A read wake binds the turn as its own trigger would**: every answer it owes, one per surface or item, is held by the delivery check and the review. The run is told so of each: an assignment it read and did nothing about still runs as a turn of its own. And its submission is held to them while it can still answer, those served whose read is not shown yet among them; one taken stands, so a wake read after it costs the turn another round and never the report.
 
 **A waiting person is told why, once per message**, on the conversation's queued line: that the seat is on other work, that the run takes no more messages, or that the seat is paused. At the cap, whoever writes to a parked run is told the first, the person who answers its question included: the run needs a slot to go on. A person's message a run took says so on its Chatlet receipt (`joined`, `handed_back`, `stopped`).
 
