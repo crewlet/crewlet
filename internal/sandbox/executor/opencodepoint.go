@@ -179,9 +179,9 @@ func openCodePointScript(paths Paths, dir, version string, times openCodeTimes) 
 	line(`c=${XDG_CONFIG_HOME:-$HOME/.config}/opencode`)
 	line(`for g in "$c" ${OPENCODE_CONFIG_DIR:+"$OPENCODE_CONFIG_DIR"}; do echo "dir $g"; ` +
 		`for p in "$g"/plugins/* "$g"/plugin/*; do [ -e "$p" ] && echo "plugin $p"; done; done`)
-	line(`w=$PWD; while :; do echo "dir $w/.opencode"; ` +
-		`for p in "$w"/.opencode/plugins/* "$w"/.opencode/plugin/*; do [ -e "$p" ] && echo "plugin $p"; done; ` +
-		`[ "$w" = / ] && break; w=$(dirname "$w"); done`)
+	line(`%sw=$PWD; while :; do echo "dir $w/.opencode"; `+
+		`for p in "$w"/.opencode/plugins/* "$w"/.opencode/plugin/*; do [ -e "$p" ] && echo "plugin $p"; done; `+
+		`[ "$w" = / ] && break; dirup "$w"; w=$dru; done`, dirUp)
 	line(`echo end; exit 0`)
 	return b.String()
 }

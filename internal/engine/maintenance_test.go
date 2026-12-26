@@ -139,6 +139,11 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// closed, as the channels'.
 		"meets",
 		"meets_idle",
+		// The packages of modules no revision names: this node's own files
+		// after a week, the company's copies as long after as a revision is
+		// kept.
+		"module_files",
+		"module_packages",
 		"pages_consumed",
 		// Every registered domain's `<domain>_ops` ledger, a row per applied
 		// record. Per node, because the rows record what THIS applier
