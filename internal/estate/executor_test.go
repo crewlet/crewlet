@@ -1738,10 +1738,11 @@ func methodSet(ty reflect.Type) map[string]string {
 // THE FACADES ASK EXACTLY THE EXECUTOR LOG'S OPERATIONS, one per method: every
 // executor read through the reader, every engine write through the writer, and
 // nothing else, so a method wired to a surface's operation, or asking nothing,
-// is named.
+// is named. Whom the log has evicted is the one read beside the reader's: the
+// engine answers it, and the router asks it ([Router.ExecutorEvicted]).
 //
 // Mutation: point ExecutorWrites.End at opExecutorEndLost and the writer's
-// operations lack executor.end.
+// operations lack executor.end; point ExecutorEvicted at opExecutorHandles.
 func TestTheExecutorFacadesAskExactlyTheExecutorOperations(t *testing.T) {
 	t.Parallel()
 	asker := &recordingAsker{answer: reply{Node: "data-a", Unserved: unservedNoBackend,
@@ -1756,7 +1757,9 @@ func TestTheExecutorFacadesAskExactlyTheExecutorOperations(t *testing.T) {
 		facade any
 		want   func(*opSpec) bool
 	}{
-		{r.ExecutorReads(), func(s *opSpec) bool { return s.domain == executorDomain && s.class == opRead }},
+		{r.ExecutorReads(), func(s *opSpec) bool {
+			return s.domain == executorDomain && s.class == opRead && s != opExecutorEvicted.spec
+		}},
 		{r.ExecutorWrites(), func(s *opSpec) bool { return s.origin == originEngine && s.domain == executorDomain }},
 	} {
 		v := reflect.ValueOf(tc.facade)
@@ -1787,5 +1790,12 @@ func TestTheExecutorFacadesAskExactlyTheExecutorOperations(t *testing.T) {
 			t.Errorf("%s asks %v, want exactly %v", v.Type().Name(),
 				slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
 		}
+	}
+	before := len(asker.requests())
+	if _, err := r.ExecutorEvicted(t.Context()); err == nil {
+		t.Error("whom the log evicted was answered by a node that runs nothing for it")
+	}
+	if sent := asker.requests()[before:]; len(sent) != 1 || opened(sent[0].payload).Op != opExecutorEvicted.spec.name {
+		t.Errorf("whom the log evicted was asked in %d requests, want one of %s", len(sent), opExecutorEvicted.spec.name)
 	}
 }
