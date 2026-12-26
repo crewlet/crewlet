@@ -62,9 +62,10 @@ func (e *estate) PersonByIssuer(_ context.Context, blind string) (iamdomain.Sigh
 
 // IssuerHolder answers who a link names, vouched unless the case says this node is
 // behind.
-func (e *estate) IssuerHolder(_ context.Context, blind string, _ uint64) (string, bool, error) {
+func (e *estate) IssuerHolder(_ context.Context, blind string, end uint64) (string, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.holderEnds = append(e.holderEnds, end)
 	if e.linksUnseen {
 		return "", !e.behind, nil
 	}

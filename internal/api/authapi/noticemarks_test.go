@@ -565,7 +565,8 @@ func happenedAt(t time.Time) fleettime.Happened {
 }
 
 // A NOTICE MARKS BEFORE IT LOOKS FOR WHAT TO END: a session recorded up to the mark
-// is one its list holds. Mutation: read the log's end first, or move the epoch first.
+// is one its list holds, and a person linked up to it one it finds. Mutation: read the
+// log's end first, or move the epoch first.
 func TestANoticeMarksBeforeItLooksForSessions(t *testing.T) {
 	t.Parallel()
 	t.Run("a logout", func(t *testing.T) {
@@ -586,10 +587,16 @@ func TestANoticeMarksBeforeItLooksForSessions(t *testing.T) {
 			if got := r.revoked(); len(got) != 0 {
 				t.Errorf("ended what %v hold before the mark", got)
 			}
+			r.issuerSession(t, false, false, clock) // the log's one record
 		}
 		r.deliver(t, auth.PathAuthOIDCEvents, r.disableFor(t, dana, nil), http.StatusAccepted)
 		if got := r.revoked(); len(got) != 1 {
 			t.Errorf("revoked %v, want dana's alone", got)
+		}
+		r.estate.mu.Lock()
+		defer r.estate.mu.Unlock()
+		if ends := r.estate.holderEnds; !slices.Equal(ends, []uint64{1}) {
+			t.Errorf("asked who holds the account at the log's ends %v, want past the record from before the mark", ends)
 		}
 	})
 }

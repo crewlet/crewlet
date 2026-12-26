@@ -166,6 +166,8 @@ type estate struct {
 	links map[string]string
 	// linksUnseen is a node behind from before anybody was linked.
 	linksUnseen bool
+	// holderEnds is the log's end each question of who holds a link was asked at.
+	holderEnds  []uint64
 	linkEdits   []iamdomain.IssuerLinkEdit
 	redemptions []iamdomain.Redemption
 }
