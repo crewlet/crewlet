@@ -41,6 +41,7 @@ subcommand below is served by it.
 | `crewlet fleet stop <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, go down and stay down until it is started. Refused while another node is away, or the company or the broker needs this one, unless `-force`. Token takes `admin` |
 | `crewlet fleet start <node> [config] [-mode MODE] [-wait]` | Start a node that was stopped, or that can't run its engine now, rather than at its next try, through any running node or at its own address. An engine that runs is left as it is. Token takes `admin` |
 | `crewlet fleet settings <node> [config] [-all] [-json]` | What a node runs with, what gives each value (its file, its command line, its environment or a default), and what would keep Crewlet from changing its file, through any running node or at its own address while its engine is down. Token takes `admin` |
+| `crewlet fleet set <node> <setting>=<value> … [config] [-check] [-now] [-force] [-wait]` | Change settings in a node's file and have the node restart with it, through any running node. It goes back to the file it had where it isn't at work with the new one within 10 minutes. Token takes `admin` |
 | `crewlet fleet broker list [config] [-json]` | Each live node's broker kind (`member`, `leaf`, `client`, or `unknown` for a kind this build does not know) beside how the JetStream metadata group counts it (read through a member), and every disagreement in words: a member gone for good that the group still counts in every election, with the command that removes it. Token takes `admin` |
 | `crewlet fleet broker remove <node> -confirm <node> [-force]`, or `-peer <peer> -confirm <peer>` | Stop the metadata group counting a member gone for good, through a live member's system account, by node id or by the peer id `list` shows for a voter no member can name. Refused while the node holds a live presence lease as a member, or is away and expected back; `-force` is for a member wedged yet still renewing it. Token takes `admin` |
 | `crewlet fleet broker credential [config] -o FILE` | Write the operator key a clustered member's broker admits on its loopback client listener, derived from this host's `secrets.keys`, to a `0600` file (never the terminal), and print the `nats` invocation that reaches the broker with it, from this host only. Token takes `admin` |
@@ -1927,6 +1928,27 @@ crewlet fleet settings <node> [-all] [-json] [<config.yaml>] [-api URL]
 |---|---|
 | `-all` | Lists what nobody gave too, which is at its default |
 | `-json` | Prints the answer as JSON, for a script. It has what the file says now as well |
+
+## `crewlet fleet set`
+
+```
+crewlet fleet set <node> <setting>=<value> … [-check] [-now] [-force] [-wait] [<config.yaml>] [-api URL]
+```
+
+[Change settings in a node's file](../guides/node-settings.md#changing-a-setting), by the paths that [`crewlet fleet settings`](#crewlet-fleet-settings) lists. All that are named in one command are one change, and the node restarts once. Any running node takes it for any other ([the route](api-endpoints.md#changing-a-nodes-settings)). The token in `CREWLET_API_TOKEN` takes `admin`.
+
+A value that reads as JSON is sent as that, so `4` is a number, `null` takes the setting out of the file, and `'["data","seats"]'` is a list. Anything else is text. Every setting stands before the flags.
+
+It prints what each setting was and is, then whatever the change makes worth knowing.
+
+| Flag | |
+|---|---|
+| `-check` | Prints that, or why the change is refused, and changes nothing |
+| `-now` | Doesn't wait for the work the node runs, as for [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain) |
+| `-force` | Goes although another node is away, or the company or the broker needs this one. It doesn't get past a file the node wouldn't start with |
+| `-wait` | Goes on until the node has kept the change or gone back to the file it had, and fails where it went back, saying why |
+
+Where Crewlet can't change the file, the command fails and prints what to write there by hand.
 
 ## `crewlet fleet broker`
 

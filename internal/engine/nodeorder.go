@@ -284,77 +284,128 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	if err := order.check(); err != nil {
 		return coord.NodeAway{}, err
 	}
-	o := e.orders
+	done, err := e.orders.take(ctx)
+	if err != nil {
+		return coord.NodeAway{}, err
+	}
+	defer done()
+	t, err := e.takes(order)
+	if err != nil || t.does {
+		return t.entry, err
+	}
+	if !t.again && !order.Force {
+		starts := func(context.Context) error { return nil }
+		if order.Op == NodeRestart {
+			starts = e.startsAgain
+		}
+		if err = e.mayGo(ctx, t.entry.Reason, starts); err != nil {
+			return coord.NodeAway{}, err
+		}
+	}
+	return e.carryOut(ctx, t, from, func() error { return nil })
+}
+
+// take is this node's to judge an order and to take it, until what it answers is called.
+func (o *nodeOrders) take(ctx context.Context) (done func(), err error) {
 	select {
 	case o.taking <- struct{}{}:
-		defer func() { <-o.taking }()
+		return func() { <-o.taking }, nil
 	case <-ctx.Done():
-		return coord.NodeAway{}, fmt.Errorf("%w: another order was still being judged: %w",
-			ErrNodeUndecided, ctx.Err())
+		return nil, fmt.Errorf("%w: another order was still being judged: %w", ErrNodeUndecided, ctx.Err())
 	}
+}
+
+// taken is an order that this node is in a state to take.
+type taken struct {
+	order NodeOrder
+	// before is what the node said of itself as it was told, nil for nothing, and entry what it says from then on.
+	before *coord.NodeAway
+	entry  coord.NodeAway
+	// again is an order for what the node carries out already, and does one that leaves nothing to do.
+	again, does bool
+	// settings are those that a change moves which is what the node goes down for, by path.
+	settings []string
+}
+
+// takes is order as this node turns to it from what it does now, or why it can't. Under taking.
+func (e *Engine) takes(order NodeOrder) (taken, error) {
+	o := e.orders
 	before, says := e.away.current()
 	told := says && before.State != coord.AwayJoining // What that is left of is over.
-	entry := e.awayFor(order)
-	again := told && before.Reason == entry.Reason
+	t := taken{order: order, entry: e.awayFor(order)}
+	if says {
+		t.before = &before
+	}
+	t.again = told && before.Reason == t.entry.Reason
 	// ON ITS WAY DOWN A NODE CAN BE TOLD OTHERWISE, to come back or to stay down, until it has
 	// waited for everything. Nothing has it stay up.
-	holds := told && !again && (!order.Op.goesDown() || o.going)
+	holds := told && !t.again && (!order.Op.goesDown() || o.going)
 	switch {
 	case o.stopped.is() || told && before.Reason == coord.AwayStop && !before.Ordered():
-		return coord.NodeAway{}, ErrNodeStopping
+		return taken{}, ErrNodeStopping
 	case told && before.State == coord.AwayStarting && order.Op == NodeStart && order.Mode == "":
-		return before, nil // It does so already.
+		return taken{entry: before, does: true}, nil
 	case !o.started.is():
-		return coord.NodeAway{}, ErrNodeStarting
+		return taken{}, ErrNodeStarting
 	case order.Op == NodeStop && !e.hasParent:
-		return coord.NodeAway{}, ErrNodeKeptRunning
+		return taken{}, ErrNodeKeptRunning
 	case holds && before.Reason == coord.AwayStop:
-		return coord.NodeAway{}, ErrNodeStopping
+		return taken{}, ErrNodeStopping
 	case holds && before.Reason == coord.AwayRestart:
-		return coord.NodeAway{}, ErrNodeRestarting
+		return taken{}, ErrNodeRestarting
 	case told && order.Op == NodeStart:
-		return coord.NodeAway{}, ErrNodeDrained
+		return taken{}, ErrNodeDrained
 	case order.Op == NodeStart:
-		return coord.NodeAway{}, ErrNodeRunning
+		return taken{}, ErrNodeRunning
 	}
-
 	switch {
-	case again:
-		entry = before
-		entry.Mode = string(order.Mode)
+	case t.again:
+		t.entry = before
+		t.entry.Mode = string(order.Mode)
 	case told && before.State == coord.AwayWaiting:
-		entry.State = coord.AwayDrained // What held it as it was told before needn't hold it now.
+		t.entry.State = coord.AwayDrained // What held it as it was told before needn't hold it now.
 	case told:
-		entry.State = before.State
+		t.entry.State = before.State
 	}
-	if again || order.Force {
+	return t, nil
+}
+
+// carryOut puts what this node says of itself with t on the record and has it do that. last is what
+// only then can fail, and where it does nothing was ordered. Under taking.
+func (e *Engine) carryOut(ctx context.Context, t taken, from string, last func() error) (coord.NodeAway, error) {
+	o, order, entry := e.orders, t.order, t.entry
+	if t.again || order.Force {
 		e.away.put(entry)
-	} else if err := e.claimAway(ctx, entry); err != nil {
+	} else if err := undecided(e.away.claim(ctx, entry)); err != nil {
 		return coord.NodeAway{}, err
 	}
 	if order.Op.goesDown() {
 		// BEFORE THE NODE IS TOLD TO GO, or it comes back at work where somebody asked for
 		// maintenance, or in maintenance, once it is started, where a stop took a restart's place.
 		if err := e.starts.AskMode(order.Mode); err != nil {
-			e.away.set(func(*coord.NodeAway) *coord.NodeAway {
-				if !says {
-					return nil
-				}
-				return &before
-			})
+			e.away.takeBack(entry, t.before)
 			return coord.NodeAway{}, fmt.Errorf("engine: %w", err)
 		}
 	}
 	if o.stopped.is() {
 		return coord.NodeAway{}, ErrNodeStopping
 	}
-	log.WarnContext(ctx, "node_ordered", "node", e.id, "op", string(order.Op), "mode", string(order.Mode),
-		"now", order.Now, "force", order.Force, "by", order.By.Name, "by_kind", string(order.By.Kind),
-		"operator_id", order.By.OperatorID, "asked_by", from)
+	if err := last(); err != nil {
+		e.away.takeBack(entry, t.before)
+		e.asksModeOf(ctx, t.before)
+		return coord.NodeAway{}, err
+	}
+	op := order.Op
+	if len(t.settings) > 0 {
+		op = nodeChangesSettings
+	}
+	log.WarnContext(ctx, "node_ordered", "node", e.id, "op", string(op), "mode", string(order.Mode),
+		"now", order.Now, "force", order.Force, "settings", t.settings, "by", order.By.Name,
+		"by_kind", string(order.By.Kind), "operator_id", order.By.OperatorID, "asked_by", from)
 	if order.Now {
 		o.hurry.say()
 	}
-	o.carriesOut(order, entry.Reason, again)
+	o.carriesOut(order, entry.Reason, t.again)
 	if order.Op.goesDown() {
 		e.goDown(entry)
 	} else {
@@ -362,6 +413,19 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	}
 	entry, _ = e.away.current()
 	return entry, nil
+}
+
+// asksModeOf has the next start run as before says, what this node said of itself before an order that
+// wasn't taken after all.
+func (e *Engine) asksModeOf(ctx context.Context, before *coord.NodeAway) {
+	mode := statelog.MaintenanceMode("")
+	if before != nil && before.Reason == coord.AwayRestart {
+		mode = statelog.MaintenanceMode(before.Mode)
+	}
+	if err := e.starts.AskMode(mode); err != nil {
+		log.WarnContext(ctx, "start_mode_not_put_back", "node", e.id, "mode", string(mode), "error", err.Error(),
+			"detail", "the next start of this node runs in the mode of a restart that it didn't take")
+	}
 }
 
 // goDown has whoever runs this engine end it, once they know what is to become of the node: it
@@ -407,29 +471,20 @@ func (e *Engine) DrainAtOnce(ctx context.Context, by iam.Actor) {
 	e.drainOrdered(ctx)
 }
 
-// claimAway puts entry on the record where the fleet can spare this node and, for one that
-// restarts, where it would come back.
-func (e *Engine) claimAway(ctx context.Context, entry coord.NodeAway) error {
+// mayGo is nil where the fleet can spare this node, which goes for reason, and starts says that it
+// would come back.
+func (e *Engine) mayGo(ctx context.Context, reason coord.AwayReason, starts func(context.Context) error) error {
 	everybody := func(coord.NodeAway) bool { return true }
-	starts := make(chan error, 1)
+	would := make(chan error, 1)
 	// AT THE SAME TIME, so that whoever asked waits for the slower alone.
-	go func() {
-		var err error
-		if entry.Reason == coord.AwayRestart {
-			err = e.startsAgain(ctx)
-		}
-		starts <- err
-	}()
-	spared, err := e.spared(ctx, entry.Reason, everybody), <-starts
+	go func() { would <- starts(ctx) }()
+	spared, err := e.spared(ctx, reason, everybody), <-would
 	// WHAT SOMEBODY HAS TO PUT RIGHT is said before what has only to be waited for, and
 	// either before what couldn't be told.
 	if _, fails := errors.AsType[*WouldNotStart](err); !fails && spared != nil {
 		err = spared
 	}
-	if err != nil {
-		return undecided(err)
-	}
-	return undecided(e.away.claim(ctx, entry))
+	return undecided(err)
 }
 
 // spared is nil where the rest of the fleet goes on without this node, which goes for reason:
@@ -445,7 +500,7 @@ func (e *Engine) spared(ctx context.Context, reason coord.AwayReason, holds func
 		return &OthersAway{Nodes: others}
 	}
 	if reason == coord.AwayStop {
-		if err = e.rolesSpare(ctx); err != nil {
+		if err = e.rolesSpare(ctx, nil); err != nil {
 			return undecided(err)
 		}
 	}
