@@ -459,7 +459,7 @@ func TestAMomentIsReadByItsForm(t *testing.T) {
 	}
 	for s, want := range map[string]time.Duration{"3600": time.Hour, "0.5": time.Second / 2, "1798279260": time.Minute, "0": -1, "-1": -1, "never": -1} {
 		got, ok := Ends(s, now)
-		if ok != (want >= 0) || ok && got.Sub(now) != want {
+		if ok != (want >= 0) || ok && !got.Equal(now.Add(want)) {
 			t.Errorf("%q ends %s, %t, want %s from now", s, got, ok, want)
 		}
 	}
