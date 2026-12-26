@@ -135,6 +135,7 @@
   - `internal/sandbox.TestABoxOpensAgainOnlyOnceItsNameCanNoLongerLand`
   - `internal/executordomain.TestWhatCameOfABoxesNameIsReadOffItsOperation`
   - `internal/sandbox.TestABoxIsKeptByItsHostWhenItsSeatHasMoved`
+  - `internal/engine.TestASilentNodeIsGoneOnceTheHostGraceIsOver`
   - `internal/sandbox.TestAHolderWaitsForABoxsHostAsLongAsItMayKeepIt`
   - `internal/sandbox.TestAHostAsksWhoseABoxIsBeforeItDropsIt`
   - `internal/sandbox.TestAHostSaysThatItIsAtTheKeep`

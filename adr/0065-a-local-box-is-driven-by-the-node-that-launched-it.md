@@ -14,6 +14,7 @@
   - `internal/sandbox.TestAStopOfARunWhoseBoxIsOnAnotherHostIsReadThere`
   - `internal/sandbox.TestAHostReclaimsTheBoxesNoRunNamesAnyMore`
   - `internal/sandbox.TestALaunchNodeGoneForTheHostGraceHasItsJobLost`
+  - `internal/engine.TestASilentNodeIsGoneOnceTheHostGraceIsOver`
   - `internal/sandbox.TestALaunchNodeBackWithinTheHostGraceKeepsItsRuns`
   - `internal/sandbox.TestAJobKilledWithItsEngineIsLost`
   - `internal/sandbox.TestAJobFoundRunningAfterARestartIsWatchedByTheNewEngine`
