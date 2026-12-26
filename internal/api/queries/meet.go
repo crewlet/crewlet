@@ -68,8 +68,10 @@ type MeetRow struct {
 	Status       string            `json:"status"`
 	Budget       int               `json:"budget"`
 	Used         int               `json:"used"`
-	// ClosedBy is the key of the participant that closed it (its seat's
-	// handle, or `<seat>/<turn id>` for a run), empty when the engine did.
+	// Outcome is where the outcome put to the meet is, absent until one is.
+	Outcome *MeetOutcome `json:"outcome,omitempty"`
+	// ClosedBy is the key of the participant that closed it on the others (its
+	// seat's handle, or `<seat>/<turn id>` for a run), empty when the engine did.
 	ClosedBy      string     `json:"closed_by"`
 	CloseReason   string     `json:"close_reason"`
 	OutcomePosted *named.Ref `json:"outcome_posted,omitempty"`
@@ -86,9 +88,15 @@ type MeetCaller struct {
 	WorksFor string `json:"works_for"`
 }
 
-// MeetParticipant is one called seat, or one run of the caller's seat, with a
-// seat's answer to the outcome folded in from the record's confirmations: a
-// run gives none (meet.ErrRunAnswers).
+// MeetOutcome is the outcome standing in a meet: the number of the message that puts
+// it, the key of the participant that did, and when.
+type MeetOutcome struct {
+	Seq int    `json:"seq"`
+	By  string `json:"by"`
+	At  string `json:"at"`
+}
+
+// MeetParticipant is one called seat, or one run of the caller's seat.
 type MeetParticipant struct {
 	Seat string `json:"seat"`
 	// Run is a run participant's turn id, empty for a seat's own place.
@@ -100,11 +108,11 @@ type MeetParticipant struct {
 	At     string `json:"at"`
 	// Waiting is `held` while its run holds a wait on the meet, `parked`
 	// while it is parked on one, and empty otherwise.
-	Waiting   string `json:"waiting"`
-	TurnID    string `json:"turn_id"`
-	LaunchID  string `json:"launch_id"`
-	Verdict   string `json:"verdict"`
-	VerdictAt string `json:"verdict_at"`
+	Waiting  string `json:"waiting"`
+	TurnID   string `json:"turn_id"`
+	LaunchID string `json:"launch_id"`
+	// Done is whether it is done with the outcome standing in the meet.
+	Done bool `json:"done"`
 }
 
 // MeetAnswer is `meet{id}`: one meet's record and what crossed it.
@@ -115,9 +123,7 @@ type MeetAnswer struct {
 	Available bool     `json:"available"`
 	Note      string   `json:"note,omitempty"`
 	// Messages are oldest first, in the meet's own order (`seq`).
-	Messages   []MeetMessage   `json:"messages"`
-	Objections []MeetObjection `json:"objections"`
-	Outcome    string          `json:"outcome" untrusted:"fence"`
+	Messages []MeetMessage `json:"messages"`
 	// Cut is true when the log held more of the meet than one read carries.
 	Cut      bool              `json:"cut"`
 	Coverage eventfan.Coverage `json:"coverage"`
@@ -131,20 +137,15 @@ type MeetMessage struct {
 	// for the engine's own word.
 	From string `json:"from"`
 	// To is the keys it was addressed to, empty for everyone in the meet.
-	To         []string `json:"to"`
-	Words      string   `json:"words" untrusted:"fence"`
-	AsksAnswer bool     `json:"asks_answer"`
-	Closing    bool     `json:"closing"`
-	EventID    string   `json:"event_id"`
-	TurnID     string   `json:"turn_id"`
-}
-
-// MeetObjection is a seat's objection to the outcome, with its reason, which
-// only its `meet_confirmed` row holds.
-type MeetObjection struct {
-	Seat   string `json:"seat"`
-	Reason string `json:"reason" untrusted:"fence"`
-	At     string `json:"at"`
+	To    []string `json:"to"`
+	Words string   `json:"words" untrusted:"fence"`
+	// Kind is what the message does toward the meet's end, empty for one that only
+	// says something ([types.MeetMessageKind]): the last `outcome` is the one that
+	// stands, which a purged record no longer names.
+	Kind       string `json:"kind"`
+	AsksAnswer bool   `json:"asks_answer"`
+	EventID    string `json:"event_id"`
+	TurnID     string `json:"turn_id"`
 }
 
 // meets answers the record's meets, by state and by seat.
@@ -195,7 +196,7 @@ func (s Sources) meetByID(ctx context.Context, p Params) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: the id parameter is a meet's id", ErrBadParams)
 	}
-	ans := MeetAnswer{Available: true, Messages: []MeetMessage{}, Objections: []MeetObjection{}}
+	ans := MeetAnswer{Available: true, Messages: []MeetMessage{}}
 	switch m, readErr := s.Meets.Get(ctx, id); {
 	case errors.Is(readErr, meet.ErrNoMeet):
 	case readErr != nil:
@@ -217,8 +218,8 @@ func (s Sources) meetByID(ctx context.Context, p Params) (any, error) {
 	return ans, nil
 }
 
-// add files one of the meet's rows: a message, an objection or the outcome.
-// The rest (the call, joins, leaves) are the record's to state.
+// add files one of the meet's rows: a message, or where its outcome was posted. The
+// rest (the call, joins, leaves, who is done, the close) are the record's to state.
 func (a *MeetAnswer) add(rec store.EventRecord) error {
 	at := isoOrEmpty(rec.Time)
 	switch rec.Type {
@@ -229,22 +230,8 @@ func (a *MeetAnswer) add(rec store.EventRecord) error {
 		}
 		a.Messages = append(a.Messages, MeetMessage{
 			Seq: e.Seq, At: at, From: e.Sender, To: nonNil(e.To), Words: e.Content,
-			AsksAnswer: e.AsksAnswer, Closing: e.Closing, EventID: rec.ID, TurnID: e.TurnID,
+			Kind: string(e.Kind), AsksAnswer: e.AsksAnswer, EventID: rec.ID, TurnID: e.TurnID,
 		})
-	case types.MeetConfirmed{}.EventType():
-		var e types.MeetConfirmed
-		if err := json.Unmarshal(rec.Payload, &e); err != nil {
-			return err
-		}
-		if e.Verdict == string(meet.VerdictObject) {
-			a.Objections = append(a.Objections, MeetObjection{Seat: e.Seat, Reason: e.Reason, At: at})
-		}
-	case types.MeetClosed{}.EventType():
-		var e types.MeetClosed
-		if err := json.Unmarshal(rec.Payload, &e); err != nil {
-			return err
-		}
-		a.Outcome = e.Outcome
 	case types.MeetOutcomePosted{}.EventType():
 		var e types.MeetOutcomePosted
 		if err := json.Unmarshal(rec.Payload, &e); err != nil {
@@ -262,25 +249,21 @@ func (a *MeetAnswer) add(rec store.EventRecord) error {
 // meetRow is the record as the wire carries it: the one place this surface
 // reads the record's fields.
 func meetRow(m meet.Meet) MeetRow {
-	verdicts := make(map[string]meet.Confirmation, len(m.Confirmations))
-	for _, c := range m.Confirmations {
-		verdicts[c.Seat] = c
-	}
 	parts := make([]MeetParticipant, 0, len(m.Participants))
 	for _, p := range m.Participants {
-		var v meet.Confirmation
-		if p.Run == "" {
-			v = verdicts[p.Seat]
-		}
 		parts = append(parts, MeetParticipant{
 			Seat: p.Seat, Run: p.Run, Needed: p.Needed, State: string(p.State), How: string(p.How),
 			Reason: string(p.Reason), At: isoOrEmpty(p.At), Waiting: waitingOf(p.Waiting),
-			TurnID: p.TurnID, LaunchID: p.LaunchID, Verdict: string(v.Verdict), VerdictAt: isoOrEmpty(v.At),
+			TurnID: p.TurnID, LaunchID: p.LaunchID, Done: m.IsDone(p),
 		})
 	}
 	status := "closed"
 	if m.Open() {
 		status = "open"
+	}
+	var outcome *MeetOutcome
+	if o := m.Outcome; o != nil {
+		outcome = &MeetOutcome{Seq: o.Seq, By: o.By, At: isoOrEmpty(o.At)}
 	}
 	worksFor := ""
 	if m.WorkingFor != nil {
@@ -289,7 +272,7 @@ func meetRow(m meet.Meet) MeetRow {
 	return MeetRow{
 		ID: m.ID.String(), Summary: m.Summary, Work: placeOf(m, &m.Work), Depth: m.Depth,
 		Caller:       MeetCaller{Seat: m.Caller.Seat, TurnID: m.Caller.TurnID, LaunchID: m.Caller.LaunchID, WorksFor: worksFor},
-		Participants: parts, Status: status, Budget: m.Budget, Used: m.Used,
+		Participants: parts, Status: status, Budget: m.Budget, Used: m.Used, Outcome: outcome,
 		ClosedBy: m.ClosedBy, CloseReason: string(m.CloseReason), OutcomePosted: placeOf(m, m.OutcomePosted),
 		OpenedAt: isoOrEmpty(m.OpenedAt), LastAt: isoOrEmpty(m.LastAt), ClosedAt: isoOrEmpty(m.ClosedAt),
 	}

@@ -867,9 +867,10 @@ type Engine struct {
 
 	// nextStart is [Options.NextStart].
 	nextStart *issuereport.NextStart
-	// hasParent is [Options.HasParent], and goesDown [Options.GoesDown].
+	// hasParent is [Options.HasParent], goesDown [Options.GoesDown], and closes [Options.Closes].
 	hasParent bool
 	goesDown  func(stays *engineparent.Stopped)
+	closes    func(watched func() bool)
 	// settingsFile is [Options.SettingsFile], and askedMode [Options.AskedMode].
 	settingsFile *SettingsFile
 	askedMode    statelog.MaintenanceMode
@@ -1464,6 +1465,11 @@ type Options struct {
 	// though it was long ago: however this process ends from there, that is what somebody asked.
 	GoesDown func(stays *engineparent.Stopped)
 
+	// Closes is told as the engine begins to hold its stop to a limit ([Engine.Closing]), that of
+	// a boot that failed included, and is given what says whether it still does: whoever holds
+	// this process to a limit too leaves the stop to the engine for as long. Nil is told nothing.
+	Closes func(watched func() bool)
+
 	// SettingsFile is the file the node was started with, which whoever runs the node is told of, and by which its next
 	// start is judged. Nil for an engine that was started with none, as a test's is.
 	SettingsFile *SettingsFile
@@ -2041,7 +2047,8 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 		// nil channel would block every send forever on the apply loop.
 		directoryNudge: make(chan struct{}, 1),
 	}
-	e.nextStart, e.hasParent, e.goesDown = opts.NextStart, opts.HasParent, opts.GoesDown
+	e.nextStart, e.hasParent = opts.NextStart, opts.HasParent
+	e.goesDown, e.closes = opts.GoesDown, opts.Closes
 	e.settingsFile, e.askedMode = opts.SettingsFile, opts.AskedMode
 	// On the engine's clock, which a test may pin after New.
 	e.ledger = fleet.NewLedger(e.now)
@@ -2577,8 +2584,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// ordering that watches anything. At the host's own TTL, the lease its seats
 	// are held under ([seat.Watchdog] argues the two are one number): asked of
 	// the host, which resolved it, not e.leaseTTL.
-	e.watchdog = seat.NewWatchdog(n.Host().TTL())
-	e.watchdog.Watch("seat-host", n.Host())
+	e.watchSeats(n.Host())
 	// And the broker, whose death ends the process through the same exit as soon
 	// as there is a watchdog to end it ([Engine.watchBroker]).
 	e.watchBroker(ctx, backends.death)

@@ -55,8 +55,7 @@ function meet(over: Partial<MeetRow> = {}): MeetRow {
         waiting: "",
         turn_id: "t-2",
         launch_id: "l-2",
-        verdict: "",
-        verdict_at: "",
+        done: false,
       },
     ],
     status: "open",
@@ -79,7 +78,7 @@ function message(seq: number, words: string): MeetMessage {
     to: [],
     words,
     asks_answer: false,
-    closing: false,
+    kind: "",
     event_id: `e-${seq}`,
     turn_id: "t-1",
   };
@@ -90,8 +89,6 @@ function answer(over: Partial<MeetAnswer> = {}): MeetAnswer {
     meet: meet(),
     available: true,
     messages: [],
-    objections: [],
-    outcome: "",
     cut: false,
     coverage: { nodes: [], complete: true },
     ...over,
@@ -282,40 +279,156 @@ test("a seat that could not join says why in a sentence", async () => {
   expect(screen.queryByText("at_capacity")).toBeNull();
 });
 
-test("an objection is drawn with its reason under the outcome", async () => {
+/** The outcome's card, once the page is drawn. */
+const outcomeCard = async () => {
+  const head = await screen.findByText("Outcome", { selector: ".crewlet-card__title" });
+  return head.closest<HTMLElement>(".crewlet-card")!;
+};
+
+/** A meet of pm, swe and cto in which pm put the outcome in message 2 and `done` are done. */
+function withOutcome(done: string[], over: Partial<MeetRow> = {}): MeetRow {
+  const joined = meet().participants[0]!;
+  return meet({
+    participants: ["pm", "swe", "cto"].map((seat) => ({
+      ...joined,
+      seat,
+      done: done.includes(seat),
+    })),
+    outcome: { seq: 2, by: "pm", at: "2026-12-20T10:02:00Z" },
+    ...over,
+  });
+}
+
+const closedBy = (closed_by: string, close_reason = "outcome"): Partial<MeetRow> => ({
+  status: "closed",
+  closed_by,
+  close_reason,
+  closed_at: "2026-12-20T10:05:00Z",
+});
+
+// HOW THE MEET ENDED, OR WHAT IT STILL WAITS FOR, WITH THE OUTCOME PUT TO IT: whose it
+// is, its words, and who was not done with it. Mutation: name one that is done or one
+// that left among those not done, say another's close as Crewlet's, or draw an open
+// meet's outcome as if it had closed on it, and a case fails.
+test.each([
+  {
+    name: "nobody put one yet",
+    row: meet(),
+    says: "Still open: nobody has put an outcome to it yet.",
+  },
+  {
+    name: "open, and one is not done",
+    row: withOutcome(["pm", "swe"]),
+    says:
+      "It closes once everyone in it is done with the outcome. Not done yet: cto." +
+      "pm put it in message 2:Launch on Friday.",
+  },
+  {
+    name: "everyone was done",
+    row: withOutcome(["pm", "swe", "cto"], closedBy("")),
+    says:
+      "Crewlet closed it. Everyone in it was done with its outcome." +
+      "pm put it in message 2:Launch on Friday.",
+  },
+  {
+    name: "closed without the others",
+    row: withOutcome(["pm"], closedBy("pm")),
+    says:
+      "pm closed it before everyone was done with the outcome. Not done: swe and cto." +
+      "pm put it in message 2:Launch on Friday.",
+  },
+  {
+    name: "closed idle, one having left",
+    row: {
+      ...withOutcome(["pm"], closedBy("", "idle")),
+      participants: withOutcome(["pm"]).participants.map((p) =>
+        p.seat === "cto" ? { ...p, state: "left", reason: "ended" } : p,
+      ),
+    },
+    says:
+      "Crewlet closed it. Nobody spoke in it for too long. Not done: swe." +
+      "pm put it in message 2:Launch on Friday.",
+  },
+  {
+    name: "closed with none put",
+    row: meet(closedBy("", "everyone_left")),
+    says: "Crewlet closed it. Everyone left.",
+  },
+])(
+  "the outcome's card says how the meet ended or what it waits for: $name",
+  async ({ row, says }) => {
+    const put = { ...message(2, "Launch on Friday."), from: "pm", kind: "outcome" };
+    mount({ meet: () => answer({ meet: row, messages: [message(1, "Friday?"), put] }) });
+    expect((await outcomeCard()).textContent).toBe("Outcome" + says);
+  },
+);
+
+// AN OUTCOME WHOSE MESSAGE IS NOT HERE IS SAID TO BE MISSING: the record says that one
+// stands, and only its words are the log's. Mutation: draw the card without the line, and
+// a meet with an outcome reads as one that has none.
+test("an outcome whose message the log no longer holds is said", async () => {
+  mount({ meet: () => answer({ meet: withOutcome(["pm"]), messages: [message(1, "Friday?")] }) });
+  expect((await outcomeCard()).textContent).toContain(
+    "pm put it in message 2, which is not here. A node may not have answered, or the log no longer holds it.",
+  );
+});
+
+// WHO IS DONE IS ON EACH ONE'S ROW ONCE THERE IS AN OUTCOME TO BE DONE WITH. Mutation:
+// draw "not done" before one is put, or on the row of a seat that is out of the meet.
+test("each row says whether its seat is done with the outcome", async () => {
+  const rows = async (row: MeetRow) => {
+    mount({ meet: () => answer({ meet: row }) });
+    await outcomeCard();
+    const cells = screen.getAllByRole("row").map((r) => r.textContent ?? "");
+    const said = ["pm", "swe", "cto"].map((seat) => {
+      const text = cells.find((cell) => cell.includes(`${seat}`) && !cell.includes("Needed")) ?? "";
+      return /not done yet|not done|done/.exec(text)?.[0] ?? "";
+    });
+    cleanup();
+    return said;
+  };
+  const left = (row: MeetRow): MeetRow => ({
+    ...row,
+    participants: row.participants.map((p) => (p.seat === "cto" ? { ...p, state: "left" } : p)),
+  });
+  expect(await rows(left(withOutcome(["pm"])))).toEqual(["done", "not done yet", ""]);
+  expect(await rows(left(withOutcome(["pm"], closedBy("pm"))))).toEqual(["done", "not done", ""]);
+  expect(await rows({ ...withOutcome([]), outcome: undefined })).toEqual(["", "", ""]);
+});
+
+// WHAT A MESSAGE DOES TOWARD THE END IS SAID BESIDE IT, in a word a person knows, and a
+// kind this build has none for as its own word. Mutation: draw the kind's code, or drop it.
+test("a message says what it is in the meet", async () => {
   mount({
     meet: () =>
       answer({
-        meet: meet({
-          status: "closed",
-          closed_by: "pm",
-          close_reason: "outcome",
-          closed_at: "2026-12-20T10:05:00Z",
-        }),
-        outcome: "Launch on Friday.",
-        objections: [{ seat: "swe", reason: "The migration needs Monday.", at: "" }],
+        messages: [
+          { ...message(1, "Friday?"), kind: "outcome" },
+          { ...message(2, "Not without the rollback."), kind: "missing" },
+          { ...message(3, "Everyone is done."), kind: "closing" },
+          { ...message(4, "Later."), kind: "adjourned" },
+          message(5, "Yes."),
+        ],
       }),
   });
-  expect(await screen.findByText("Launch on Friday.")).toBeTruthy();
-  expect(screen.getByText("The migration needs Monday.")).toBeTruthy();
+  expect(await screen.findByText("Yes.")).toBeTruthy();
+  const tags = [...document.querySelectorAll("[data-seq]")].map((li) =>
+    [...li.querySelectorAll(".crewlet-tag")].map((tag) => tag.textContent),
+  );
+  expect(tags).toEqual([["outcome"], ["still missing"], ["closing"], ["adjourned"], []]);
 });
 
 // WHERE THE OUTCOME WAS POSTED IS SAID ONCE IT WAS, by the words the engine
 // names the place with. Mutation: draw the place's id, or the line without one.
 test("the outcome says where it was posted, once it was", async () => {
-  const closed = meet({
-    status: "closed",
-    closed_by: "pm",
-    close_reason: "outcome",
-    closed_at: "2026-12-20T10:05:00Z",
-  });
-  mount({ meet: () => answer({ meet: closed, outcome: "Launch on Friday." }) });
-  expect(await screen.findByText("Launch on Friday.")).toBeTruthy();
+  const closed = withOutcome(["pm", "swe", "cto"], closedBy(""));
+  mount({ meet: () => answer({ meet: closed }) });
+  await outcomeCard();
   expect(screen.queryByText(/Posted on/)).toBeNull();
   cleanup();
 
   const posted = { ...closed, outcome_posted: { kind: "work_item", id: "t-7", text: "ENG-7" } };
-  mount({ meet: () => answer({ meet: posted, outcome: "Launch on Friday." }) });
+  mount({ meet: () => answer({ meet: posted }) });
   expect((await screen.findByText(/Posted on/)).textContent).toBe("Posted on Task: ENG-7.");
 });
 
@@ -338,20 +451,20 @@ test("a run of the caller's seat is its seat with a link to its run", async () =
       answer({
         meet: meet({
           participants: [meet().participants[0]!, run],
-          status: "closed",
-          closed_by: "pm/t-9",
-          close_reason: "outcome",
-          closed_at: "2026-12-20T10:05:00Z",
+          outcome: { seq: 1, by: "pm/t-9", at: "2026-12-20T10:02:00Z" },
+          ...closedBy("pm/t-9"),
         }),
-        messages: [{ ...message(1, "The rollback is merged."), from: "pm/t-9", to: ["swe"] }],
-        outcome: "Launch on Friday.",
+        messages: [
+          { ...message(1, "The rollback is merged."), from: "pm/t-9", to: ["swe", "pm/t-9"] },
+        ],
       }),
   });
-  expect(await screen.findByText("The rollback is merged.")).toBeTruthy();
+  expect((await screen.findAllByText("The rollback is merged.")).length).toBeGreaterThan(0);
   const runPage = "#/live/turns/t-9?tab=transcript";
   const named = screen.getAllByRole("link", { name: "its run" });
-  // The message's writer, then the meet's closer.
-  expect(named.map((a) => a.getAttribute("href"))).toEqual([runPage, runPage]);
+  // The message's writer and one it is to; then the meet's closer, among those not done,
+  // and as the outcome's writer.
+  expect(named.map((a) => a.getAttribute("href"))).toEqual(Array(5).fill(runPage));
   const row = screen.getByRole("link", { name: "pm’s transcript, another of its runs" });
   expect(row.getAttribute("href")).toBe(runPage);
   expect(screen.getByText("another run")).toBeTruthy();

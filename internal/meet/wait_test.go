@@ -64,7 +64,7 @@ func TestAWaitThatWouldLeaveEverySeatInTheMeetWaitingIsRefused(t *testing.T) {
 // empty; an empty from is Crewlet's own word.
 func said(t *testing.T, m meet.Meet, from string, to ...string) meet.Meet {
 	t.Helper()
-	next, _, err := m.Send(from, to, false, false, opened)
+	next, _, err := m.Send(from, to, false, "", opened)
 	if err != nil {
 		t.Fatalf("%q speaks: %v", from, err)
 	}
@@ -154,23 +154,23 @@ func TestNobodyIsRefusedAWaitThatAMessageOnItsWayWillEnd(t *testing.T) {
 	}
 }
 
-// A CLOSE OVER A MESSAGE ITS CLOSER HAS NOT BEEN HANDED LEAVES THE MEET OPEN, ONCE
-// FOR EACH MESSAGE: the outcome was written without it. The close made again goes
-// on, as does one by a seat handed everything said to it, whatever was said to the
-// others.
+// ENDING A MEET OVER A MESSAGE THE CALLER HAS NOT BEEN HANDED IS HELD, ONCE FOR EACH
+// MESSAGE: its outcome, its word that it is done and its close were all decided without
+// it. The call made again goes on, as does one by a seat handed everything said to it,
+// whatever was said to the others.
 //
-// Mutation: hold every close, hold one again for the same message, or go by what was
+// Mutation: hold every call, hold one again for the same message, or go by what was
 // said to anybody, and a verdict flips.
-func TestAClosesUnreadMessageHoldsItUpOnce(t *testing.T) {
+func TestAnUnreadMessageHoldsUpACallThatWouldEndTheMeetOnce(t *testing.T) {
 	t.Parallel()
 	at := opened.Add(time.Minute)
 	m := said(t, joined(t), "eng")
-	held, err := m.HoldClose("lead", 0, at)
+	held, err := m.HoldUnread("lead", 0, at)
 	if err != nil {
-		t.Fatalf("lead's close over eng's unread message = %v, want it held", err)
+		t.Fatalf("lead's call over eng's unread message = %v, want it held", err)
 	}
 	if p, _ := held.Participant("lead"); !held.Open() || p.Unread != 0 || !p.At.Equal(at) {
-		t.Fatalf("the held close left %+v (open %v), want nothing unread and the meet open", p, held.Open())
+		t.Fatalf("the held call left %+v (open %v), want nothing unread and the meet open", p, held.Open())
 	}
 	for name, c := range map[string]struct {
 		m    meet.Meet
@@ -178,14 +178,14 @@ func TestAClosesUnreadMessageHoldsItUpOnce(t *testing.T) {
 		read int
 		want error
 	}{
-		"the close made again":            {held, "lead", 0, meet.ErrNoChange},
+		"the call made again":             {held, "lead", 0, meet.ErrNoChange},
 		"one handed the message":          {m, "lead", m.Seq, meet.ErrNoChange},
 		"the message's own writer":        {m, "eng", 0, meet.ErrNoChange},
 		"a seat not in the meet":          {m, "qa", 0, meet.ErrNotParticipant},
 		"a second message since the hold": {said(t, held, "eng"), "lead", m.Seq, nil},
 	} {
-		if _, err := c.m.HoldClose(c.key, c.read, at); !errors.Is(err, c.want) {
-			t.Errorf("%s: HoldClose = %v, want %v", name, err, c.want)
+		if _, err := c.m.HoldUnread(c.key, c.read, at); !errors.Is(err, c.want) {
+			t.Errorf("%s: HoldUnread = %v, want %v", name, err, c.want)
 		}
 	}
 }
@@ -272,30 +272,81 @@ func TestAWaitIsClearedByItsOwnJobOnly(t *testing.T) {
 	}
 }
 
-// A WAIT THAT HEARD NOTHING NAMES WHO OWES AN ANSWER: every seat still in the
-// meet asked after it last spoke, never the waiter, nor a seat that left.
+// owing is the key of everybody in m that owes an answer.
+func owing(m meet.Meet) (keys []string) {
+	for _, p := range m.Participants {
+		if p.Owes() {
+			keys = append(keys, p.Key())
+		}
+	}
+	return keys
+}
+
+// WHOEVER WAS ASKED OWES AN ANSWER UNTIL IT GIVES ONE, by a message or by saying it is
+// done, and one that left owes none: what a wait that heard nothing tells its waiter.
 //
-// Mutation: drop the in-meet check, or compare with >=, and the list differs.
-func TestAWaitNamesWhoWasAskedAndHasNotAnswered(t *testing.T) {
+// Mutation: drop the in-meet check, compare with >=, or go by messages alone, and the
+// list differs.
+func TestWhoeverWasAskedOwesAnAnswerUntilItGivesOne(t *testing.T) {
 	t.Parallel()
 	m := joined(t)
-	if got := m.Owed("lead"); len(got) != 0 {
-		t.Errorf("before anyone is asked, owed %v, want none", got)
+	if got := owing(m); len(got) != 0 {
+		t.Errorf("before anyone is asked, %v owe an answer, want none", got)
 	}
-	m, _, _ = m.Send("lead", nil, true, false, opened) // asks eng (and qa, declined)
-	if got := m.Owed("lead"); !slices.Equal(got, []string{"eng"}) {
-		t.Errorf("after lead asks, owed %v, want [eng]", got)
+	m, _, _ = m.Send("lead", nil, true, "", opened) // asks eng (and qa, declined)
+	if got := owing(m); !slices.Equal(got, []string{"eng"}) {
+		t.Errorf("after lead asks, %v owe an answer, want [eng]", got)
 	}
-	if left, _, err := m.Leave("eng", meet.ReasonEnded, opened); err != nil || len(left.Owed("lead")) != 0 {
-		t.Errorf("after eng leaves unanswered, owed %v (%v), want none", left.Owed("lead"), err)
+	if left, _, err := m.Leave("eng", meet.ReasonEnded, opened); err != nil || len(owing(left)) != 0 {
+		t.Errorf("after eng leaves unanswered, %v owe an answer (%v), want none", owing(left), err)
 	}
-	m, _, _ = m.Send("eng", nil, false, false, opened)
-	if got := m.Owed("lead"); len(got) != 0 {
-		t.Errorf("after eng answers, owed %v, want none", got)
+	m, _, _ = m.Send("eng", nil, false, "", opened)
+	if got := owing(m); len(got) != 0 {
+		t.Errorf("after eng answers, %v owe an answer, want none", got)
 	}
-	m, _, _ = m.Send("eng", []string{"lead"}, true, false, opened)
-	if got := m.Owed("lead"); len(got) != 0 {
-		t.Errorf("the waiter names itself: owed %v", got)
+	m = outcome(t, m, "lead")
+	if got := owing(m); !slices.Equal(got, []string{"eng"}) {
+		t.Errorf("after lead puts an outcome, %v owe an answer, want [eng]", got)
+	}
+	m, _, _ = m.SayDone("eng", opened)
+	if got := owing(m); len(got) != 0 {
+		t.Errorf("after eng says it is done, %v owe an answer, want none", got)
+	}
+}
+
+// WHILE AN OUTCOME STANDS NOBODY WAITS FOR ONE THAT IS DONE, which has nothing left to
+// say: of the seats that are not, the last to wait is refused, and told that the meet
+// waits for it, whoever else is at work. A seat that is done itself waits for them.
+//
+// Mutation: let a done seat count as one that may speak, or refuse with the word a meet
+// of no outcome gives, and a verdict flips.
+func TestWhileAnOutcomeStandsNobodyWaitsForOneThatIsDone(t *testing.T) {
+	t.Parallel()
+	wait := func(m meet.Meet, key string) (meet.Meet, error) {
+		return m.Wait(key, "job-"+key, time.Time{}, opened, m.Seq, nil)
+	}
+	m := outcome(t, threeIn(t), "lead")
+	eng, err := wait(m, "eng")
+	if err != nil {
+		t.Fatalf("eng's wait while ops may speak = %v, want it waiting", err)
+	}
+	if _, err := wait(eng, "ops"); !errors.Is(err, meet.ErrAwaited) {
+		t.Errorf("ops's wait beside eng's, lead done and at work = %v, want ErrAwaited", err)
+	}
+	if _, err := wait(eng, "lead"); err != nil {
+		t.Errorf("lead's wait, done with its outcome, while ops may speak = %v, want it waiting", err)
+	}
+	done, _, err := m.SayDone("ops", opened)
+	if err != nil {
+		t.Fatalf("ops says it is done: %v", err)
+	}
+	if _, err := wait(done, "eng"); !errors.Is(err, meet.ErrAwaited) {
+		t.Errorf("eng's wait where everybody else is done = %v, want ErrAwaited", err)
+	}
+	mute := func(p meet.Participant) bool { return p.Seat != "eng" }
+	if _, err := done.Wait("lead", "job-lead", time.Time{}, opened, done.Seq, mute); !errors.Is(err,
+		meet.ErrEveryoneWaits) {
+		t.Errorf("lead's wait for an eng whose run cannot speak = %v, want ErrEveryoneWaits", err)
 	}
 }
 

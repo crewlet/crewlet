@@ -193,12 +193,11 @@
 // spec names none). Its `budget` (Hermes's, hermesrepo.go, needing `gated`;
 // Muse's, checkoutmuse.go) bounds the sections with what loads beside them;
 // `skipped` lines go to the skip log; `repoConfig` gates roots
-// (checkoutrepoconfig.go), or sets the folders a harness that starts in a
-// checkout trusts (copilotstart.go; checkout-start prints it if its config
-// loads, copilot-held judges it mid-run, copilot-untrust takes out at the end
-// the folder a start added to a file not the box's). It keeps what it handed
-// in state/launched.json, for copilot-launch (copilotrepo.go). It writes
-// state/nested.json, the -config of
+// (checkoutrepoconfig.go), or a start in a checkout (copilotstart.go:
+// checkout-start prints it if its config loads, copilot-held judges it mid-run,
+// copilot-untrust ends its trust; claudestart.go: claude-sign-in, claude-change,
+// claude-distrust). It keeps what it handed in state/launched.json, for
+// copilot-launch (copilotrepo.go). It writes state/nested.json, the -config of
 // the harness's nested adapter, which the run's post-tool hook runs after each
 // of the main loop's tool calls: it claims each checkout that appeared since,
 // once, under state's lock, copies its skills, and writes in its harness's
@@ -338,7 +337,8 @@ const (
 	exitError = 1
 	exitUsage = 2
 	// exitNothing is -interrupt-once finding no turn in flight: nothing was
-	// cut short, so the next turn would start with no helper bounding it.
+	// cut short, so the next turn would start with no helper bounding it; and
+	// claude-init finding a stream past where its init event stands.
 	exitNothing = 3
 	// exitLost is codex-hold or codex-alive finding the harness's server gone:
 	// the work the run held went with it, so nothing the engine says can be

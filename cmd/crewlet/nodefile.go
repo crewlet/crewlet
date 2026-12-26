@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -37,6 +38,9 @@ type nodeFile struct {
 	stop   func()
 	alarm  *time.Timer
 	forced *seat.Watchdog
+	// watched says whether the engine holds its own stop to a limit, nil until it first does.
+	// NOT UNDER mu, which whoever ends forced holds as it waits for it.
+	watched atomic.Pointer[func() bool]
 }
 
 // trial is how far a process has got with a change that it tries.
@@ -199,6 +203,9 @@ func (f *nodeFile) endBy(stop func()) {
 
 // timeIsUp ends a run whose node isn't at work in time. WHAT HANGS IN THAT IS ENDED BY FORCE, after as long as a host is
 // told to allow a stop. It costs nothing: the next start puts the old file back however this one ended.
+//
+// THE ENGINE'S OWN STOP IS LEFT TO THE ENGINE, which knows what that waits for and leaves the next start word of one that
+// hangs ([engine.Engine.Closing]). What is ended here leaves none: a start that takes long to end may wait for something.
 func (f *nodeFile) timeIsUp() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -209,18 +216,33 @@ func (f *nodeFile) timeIsUp() {
 	f.log.Error("settings_change_late", f.about("error", errLate.Error(),
 		"detail", "this engine stops, and the next one goes by the settings the node had before")...)
 	f.forced = seat.NewStopWatchdog(engine.StopLimit(seat.SeatLeaseTTL))
-	f.forced.Watch("the end of an engine that didn't get to work", endsSince(time.Now()))
+	f.forced.Watch("the end of an engine that didn't get to work", &endPulse{last: time.Now(), file: f})
 	f.forced.Start(context.Background())
 	if f.stop != nil {
 		f.stop()
 	}
 }
 
-// endsSince is an end as its watchdog sees it: it began then, and nothing is heard of it until it is over.
-type endsSince time.Time
+// closes is [engine.Options.Closes].
+func (f *nodeFile) closes(watched func() bool) { f.watched.Store(&watched) }
+
+// endPulse is an end as its watchdog sees it: nothing is heard of it until it is over, but for as long as the engine
+// watches its own stop.
+type endPulse struct {
+	file *nodeFile
+	mu   sync.Mutex
+	last time.Time
+}
 
 // Beat is [seat.Pulse].
-func (e endsSince) Beat() (last time.Time, live bool) { return time.Time(e), true }
+func (p *endPulse) Beat() (last time.Time, live bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if watched := p.file.watched.Load(); watched != nil && (*watched)() {
+		p.last = time.Now()
+	}
+	return p.last, true
+}
 
 // errLate is a node that isn't at work in time.
 var errLate = fmt.Errorf("it wasn't at work within %.0f minutes of being started with changed settings",

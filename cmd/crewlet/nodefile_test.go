@@ -5,6 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"log/slog"
 	"net"
 	"net/http"
@@ -530,35 +534,88 @@ func TestOnlyAChangeThatIsSettledIsKept(t *testing.T) {
 }
 
 // hangsEnv names the file that the process of [TestAStartThatHangsOnTrialIsEnded] starts with, which is this test in
-// another one.
-const hangsEnv = "CREWLET_CLI_TEST_HANGS_WITH"
+// another one, and watchedEnv is set where the engine watches its own stop there.
+const (
+	hangsEnv   = "CREWLET_CLI_TEST_HANGS_WITH"
+	watchedEnv = "CREWLET_CLI_TEST_WATCHES_ITS_STOP"
+)
+
+// leftAlone is what that process says once the engine watches its stop no more.
+const leftAlone = "the engine's stop was left to the engine"
 
 // A START THAT HANGS ON ITS CHANGED SETTINGS IS ENDED BY FORCE once it was told to end and doesn't, or the node would
-// never come back from them.
+// never come back from them. BUT NOT WHILE THE ENGINE WATCHES ITS OWN STOP, which may wait for a copy of a database, and
+// which leaves word where it hangs: ended from here, that would be lost.
 //
-// Mutation: wait for it.
+// Mutations: wait for it; never ask whether the engine watches its stop; or leave the process alone once it doesn't any more.
 func TestAStartThatHangsOnTrialIsEnded(t *testing.T) {
 	if path := os.Getenv(hangsEnv); path != "" {
 		synctest.Test(t, func(t *testing.T) {
 			file := engineFile(t.Context(), configFlags{bootstrap: &path}, slog.New(slog.NewTextHandler(os.Stderr, nil)))
-			file.endBy(func() {})
-			time.Sleep(engine.NodeReturnWait() + 2*engine.StopLimit(seat.SeatLeaseTTL))
+			watched, limit := 0*time.Second, engine.StopLimit(seat.SeatLeaseTTL)
+			if os.Getenv(watchedEnv) != "" {
+				watched = 3 * limit
+			}
+			file.endBy(func() {
+				if watched == 0 {
+					return
+				}
+				began := time.Now()
+				file.closes(func() bool { return time.Since(began) < watched })
+				time.AfterFunc(watched, func() { fmt.Fprintln(os.Stderr, leftAlone) })
+			})
+			time.Sleep(engine.NodeReturnWait() + watched + 2*limit)
 		})
 		return // It was never ended, and passes.
 	}
 	t.Parallel()
-	path := bootstrapForURL(t, "http://127.0.0.1:1")
-	was := changesFile(t, path, "node:\n", "node:\n  labels:\n    disk: fast\n")
-	child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAStartThatHangsOnTrialIsEnded$")
-	child.Env = append(os.Environ(), hangsEnv+"="+path)
-	said, err := child.CombinedOutput()
-	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != seat.WatchdogExitCode {
-		t.Fatalf("it ended with %v, want status %d; it said\n%s", err, seat.WatchdogExitCode, said)
+	for name, watched := range map[string]bool{"no stop of the engine's": false, "a stop that the engine watches": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := bootstrapForURL(t, "http://127.0.0.1:1")
+			was := changesFile(t, path, "node:\n", "node:\n  labels:\n    disk: fast\n")
+			child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestAStartThatHangsOnTrialIsEnded$")
+			child.Env = append(os.Environ(), hangsEnv+"="+path)
+			if watched {
+				child.Env = append(child.Env, watchedEnv+"=1")
+			}
+			said, err := child.CombinedOutput()
+			if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != seat.WatchdogExitCode ||
+				strings.Contains(string(said), leftAlone) != watched {
+				t.Fatalf("it ended with %v, want status %d, and after the engine's own watch where there is one; it said\n%s",
+					err, seat.WatchdogExitCode, said)
+			}
+			next := engineFile(t.Context(), configFlags{bootstrap: &path}, slog.New(slog.DiscardHandler))
+			defer next.end()
+			if is, holds := theChange(t, path); is.State != settingsfile.ChangePutBack || holds != was {
+				t.Errorf("the next one finds the change as %+v, and the file holds\n%s", is, holds)
+			}
+		})
 	}
-	next := engineFile(t.Context(), configFlags{bootstrap: &path}, slog.New(slog.DiscardHandler))
-	defer next.end()
-	if is, holds := theChange(t, path); is.State != settingsfile.ChangePutBack || holds != was {
-		t.Errorf("the next one finds the change as %+v, and the file holds\n%s", is, holds)
+}
+
+// `crewlet run` LEAVES ITS ENGINE'S STOP TO THE ENGINE, by [engine.Options.Closes]: read from the source, since only a
+// stop that hangs in a whole node shows it.
+//
+// Mutation: hand the engine anything else, or nothing.
+func TestRunLeavesTheEnginesStopToTheEngine(t *testing.T) {
+	t.Parallel()
+	file, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handed := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		if set, ok := n.(*ast.AssignStmt); ok && len(set.Lhs) == len(set.Rhs) {
+			for i, to := range set.Lhs {
+				handed = handed || types.ExprString(to) == "opts.Closes" && types.ExprString(set.Rhs[i]) == "start.file.closes"
+			}
+		}
+		return true
+	})
+	if !handed {
+		t.Error("runEngine doesn't have its engine say that it watches its own stop, so one that hangs on changed " +
+			"settings is ended before it leaves word of where")
 	}
 }
 

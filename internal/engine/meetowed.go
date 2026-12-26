@@ -73,12 +73,10 @@ func closedAt(by string, at time.Time) func(meet.Meet) bool {
 }
 
 // wordSaid is what only the writer of the change made at an instant knows of its
-// word: the turn it is recorded under and, for a close, its outcome, which no record
-// holds. The zero value is anybody else sending the word.
+// word: the turn it is recorded under. The zero value is anybody else sending the word.
 type wordSaid struct {
-	at      time.Time
-	by      meetWriter
-	outcome string
+	at time.Time
+	by meetWriter
 }
 
 // sayOwed is [Engine.sendOwed] for a writer, carried through whatever cuts its
@@ -108,12 +106,12 @@ func (e *Engine) sendOwed(ctx context.Context, m meet.Meet, said wordSaid) error
 			by = said
 		}
 		s := meet.Sent{Seq: w.Seq}
-		if !w.Recorded && e.closeMayRecord(ctx, m, w, by) {
+		if !w.Recorded {
 			err := e.recordWord(ctx, m, w, by)
 			s.Recorded, errs = err == nil, append(errs, err)
 		}
 		for _, key := range w.To {
-			msg := m.Message(w.Seq, "", "", nil, text, false, false)
+			msg := m.Message(w.Seq, "", "", nil, text, false, "")
 			if w.Kind == meet.WordClosing {
 				msg = closingWord(m, key)
 			}
@@ -137,8 +135,8 @@ func (e *Engine) sendOwed(ctx context.Context, m meet.Meet, said wordSaid) error
 	return errors.Join(errs...)
 }
 
-// meetWordText is what w says, read off m; false for a kind this build does not
-// know. A closing word adds what its reader owes ([closingWord]).
+// meetWordText is what w says, read off m, as its row has it; false for a kind this
+// build does not know. A closing word is told each reader as its own ([closingWord]).
 func meetWordText(m meet.Meet, w meet.Word) (string, bool) {
 	switch w.Kind {
 	case meet.WordLeft:
@@ -147,11 +145,18 @@ func meetWordText(m meet.Meet, w meet.Word) (string, bool) {
 		return meetDeclinedWord(w.About, w.Reason), true
 	case meet.WordFreshSession:
 		return meetFreshSessionWord(w.About), true
+	case meet.WordAwaited:
+		return meetAwaitedWord, true
 	case meet.WordClosing:
-		return meetCloseSaid(m), true
+		return meetCloseSaid(m, ""), true
 	}
 	return "", false
 }
+
+// meetAwaitedWord is the engine's word to those a meet waits for while each of them waits
+// in it ([meet.WordAwaited]). What it asks of each is said over it, as over every message
+// of a meet that waits for its reader ([types.MeetAwaits.Said]).
+const meetAwaitedWord = "Nobody is left to speak in this meet: everyone in it is done with its outcome, or waits."
 
 // meetSeatGone reports that key's seat is no seat of the company any more: it has
 // no inbox and no run, so nobody is left to tell. Judged only on a word a sweep
@@ -164,18 +169,6 @@ func (e *Engine) meetSeatGone(key string, w meet.Word) bool {
 	}
 	_, seated := c.Org.AgentIDFor(c.Org.AgentSeatByHandle(seat))
 	return !seated
-}
-
-// closeMayRecord reports whether w's rows may be published by whoever sends it. A
-// close with an outcome is its closer's to record while its run is there, since
-// the outcome is on that row alone and the closer's next close brings it.
-func (e *Engine) closeMayRecord(ctx context.Context, m meet.Meet, w meet.Word, by wordSaid) bool {
-	if w.Kind != meet.WordClosing || m.CloseReason != meet.CloseOutcome || by.at.Equal(w.At) {
-		return true
-	}
-	p, _ := m.Participant(m.ClosedBy)
-	run, found, err := e.runSteers.store.Get(ctx, p.TurnID)
-	return err == nil && (!found || run.Ending != nil)
 }
 
 // recordWord publishes w's rows: who is out by it, the word itself and, for the
@@ -194,15 +187,18 @@ func (e *Engine) recordWord(ctx context.Context, m meet.Meet, w meet.Word, said 
 		errs = append(errs, publish(said.by, row))
 	}
 	text, _ := meetWordText(m, w)
-	word := meet.MessageSent(m.ID, w.Seq, "", nil, text, false, w.Kind == meet.WordClosing)
+	kind := types.MeetMessageKind("")
+	if w.Kind == meet.WordClosing {
+		kind = types.MeetKindClosing
+	}
+	word := meet.MessageSent(m.ID, w.Seq, "", nil, text, false, kind)
 	errs = append(errs, publish(meetWriter{}, &word))
 	if w.Kind == meet.WordClosing {
 		by := said.by
 		if m.ClosedBy == "" {
-			by = meetWriter{} // THE ENGINE'S CLOSE, whoever's going it followed.
+			by = meetWriter{} // THE ENGINE'S CLOSE, whoever's word or going it followed.
 		}
 		closed := m.ClosedRow()
-		closed.Outcome = said.outcome
 		errs = append(errs, publish(by, &closed))
 	}
 	if err := errors.Join(errs...); err != nil {
