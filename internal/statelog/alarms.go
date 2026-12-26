@@ -772,12 +772,14 @@ type Reading struct {
 
 	// IssuerSignIns is how many live sign-ins the OpenID Connect issuer is asked about
 	// again, on the node that asks; IssuerUnanswered how many of them had no good answer
-	// for the hour, and IssuerUnasked how many have no refresh token to be asked with.
+	// for the hour, IssuerUnasked how many have no refresh token to be asked with, and
+	// IssuerUnkept how many answers the coordination store hasn't taken.
 	// IssuerRefusal is what the issuer last refused with, empty for none, and
 	// IssuerOffline whether it is asked for `offline_access`. Zero on every other node.
 	IssuerSignIns    int
 	IssuerUnanswered int
 	IssuerUnasked    int
+	IssuerUnkept     int
 	IssuerRefusal    string
 	IssuerOffline    bool
 
@@ -2357,6 +2359,10 @@ var table = []rule{
 				if r.IssuerRefusal != "" {
 					one += "; it last refused with " + r.IssuerRefusal
 				}
+				if r.IssuerUnkept > 0 {
+					one += fmt.Sprintf("; the coordination store takes no write of %d answer(s) of the issuer's, "+
+						"and nobody else is asked about until it does", r.IssuerUnkept)
+				}
 				said = append(said, one)
 			}
 			if r.IssuerUnasked > 0 {
@@ -2372,7 +2378,8 @@ var table = []rule{
 		remedy: "Each session opened through the issuer ends an hour and `sign_in.issuer_grace_seconds` after its " +
 			"last confirmation, and the person signs in again. Read the issuer_check_unanswered lines on this " +
 			"node: silence is the issuer or the network to it, and a refusal is this client's registration " +
-			"there (`api.auth.oidc.client_id`, the refresh token grant, no client secret). Where no refresh token " +
+			"there (`api.auth.oidc.client_id`, the refresh token grant, no client secret). Answers the store " +
+			"doesn't take end nobody's session: read the issuer_check_answers_unkept lines. Where no refresh token " +
 			"comes, look for api_issuer_check_not_filed lines. See docs/concepts/identity-and-access.md, The " +
 			"issuer is asked again every hour.",
 	},

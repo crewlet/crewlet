@@ -145,5 +145,5 @@ func (e *Engine) issuerReading(out *statelog.Reading) {
 	stands := held.duty.Standing()
 	out.IssuerSignIns, out.IssuerUnanswered = stands.SignIns, stands.Unanswered
 	out.IssuerUnasked, out.IssuerRefusal = stands.Unasked, stands.Refusal
-	out.IssuerOffline = held.offline
+	out.IssuerOffline, out.IssuerUnkept = held.offline, stands.Unkept
 }

@@ -55,8 +55,9 @@
 // An issuer that rotates its tokens takes a spent one presented again as stolen, and
 // ends the sign-in. So a token is asked with by one node at a time, inside its lease,
 // its successor is written at the version read, and a stopping node waits [stopsWithin]
-// for an answer under way. While the store takes no successor nobody is asked, and those
-// at hand are written first, by a node that has lost the lease too, at the version they
-// were asked at: a later write of another node's stands. An answer lost all the same makes that person sign in once
-// more.
+// for an answer under way. An answer lost all the same makes that person sign in again.
+//
+// While the store takes no successor nobody is asked, and NOBODY ENDS FOR THAT: the
+// issuer has answered. Those at hand are written first, by a node that has lost the
+// lease too, at the version they were asked at: a later write of another node's stands.
 package issuercheck

@@ -363,6 +363,7 @@ func TestAShortLivedTokenIsNotAskedWithAtEveryTick(t *testing.T) {
 func TestALongStopAndOneBadAnswerEndNobody(t *testing.T) {
 	t.Parallel()
 	refuse := func(int, string) error { return about("temporarily_unavailable") }
+	const always = 2 * time.Hour
 	nth := func(bad ...int) func(int, string) error {
 		return func(n int, _ string) error {
 			if slices.Contains(bad, n) {
@@ -373,15 +374,18 @@ func TestALongStopAndOneBadAnswerEndNobody(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		answer func(int, string) error
-		first  bool // the answer holds for the first pass alone
+		long   time.Duration // until when it holds
 	}{
-		"silent once":                       {silent, true},
-		"the first ask":                     {nth(1), false},
-		"the second ask":                    {nth(2), false},
-		"the ninth ask":                     {nth(9), false},
-		"a whole batch":                     {nth(2, 3, 4, 5), false},
-		"refused for a reason about nobody": {refuse, true},
-		"nine minutes of silence":           {nth(1, 2, 3, 4, 5, 6, 7, 8, 9), false},
+		"silent once":                       {silent, Tick},
+		"the first ask":                     {nth(1), always},
+		"the second ask":                    {nth(2), always},
+		"the ninth ask":                     {nth(9), always},
+		"a whole batch":                     {nth(2, 3, 4, 5), always},
+		"refused for a reason about nobody": {refuse, Tick},
+		"refused for nine minutes":          {refuse, 9 * Tick},
+		"refused for twelve minutes":        {refuse, 12 * Tick},
+		"silent for twelve minutes":         {silent, 12 * Tick},
+		"nine minutes of silence":           {nth(1, 2, 3, 4, 5, 6, 7, 8, 9), always},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -390,10 +394,8 @@ func TestALongStopAndOneBadAnswerEndNobody(t *testing.T) {
 				r.signInAll(40)
 				time.Sleep(12 * time.Hour)
 				r.issuer.answer = c.answer
-				r.stepFor(r.duty, Tick)
-				if c.first {
-					r.issuer.answer = nil
-				}
+				r.stepFor(r.duty, c.long)
+				r.issuer.answer = nil
 				r.stepFor(r.duty, 2*time.Hour)
 				if len(r.ended) != 0 {
 					t.Errorf("%d of 40 are signed out: %v", len(r.ended), r.ended)
@@ -494,6 +496,46 @@ func TestALongStopAndOneNodeCutOffEndNobody(t *testing.T) {
 	}
 }
 
+// WITH NO GRACE NOBODY ENDS FOR ONE NODE'S TROUBLE in ordinary running either, though
+// their time is over ten minutes after the first ask, nor for refusals that stop by then.
+func TestWithNoGraceAMinutesTroubleEndsNobody(t *testing.T) {
+	t.Parallel()
+	refusing := func(r *rig) *Duty {
+		stops := time.Now().Add(askAfter + 9*Tick)
+		return r.node(&issuer{good: r.issuer.good, dies: r.issuer.dies, answer: func(int, string) error {
+			if time.Now().Before(stops) {
+				return about("temporarily_unavailable")
+			}
+			return nil
+		}}, binding{})
+	}
+	for name, c := range map[string]struct {
+		node  func(r *rig) *Duty
+		alone bool
+	}{
+		"cut off beside a sound node": {withoutAWayOut["no way to the issuer"], false},
+		"keyless beside a sound node": {withoutAWayOut["no key to the tokens"], false},
+		"refused for nine minutes":    {refusing, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				r.grace = 0
+				r.signInAll(40)
+				all := []*Duty{c.node(r)}
+				if !c.alone {
+					all = append(all, r.duty)
+				}
+				r.stepAll(6*time.Hour, all...)
+				if len(r.ended) != 0 {
+					t.Errorf("%d of 40 are signed out", len(r.ended))
+				}
+			})
+		})
+	}
+}
+
 // WHETHER ANOTHER NODE HAD AN ANSWER IS READ FROM THE STORE, and what can't be read isn't
 // known, which ends nobody; nor does a list that is behind. Mutations: go by the list
 // alone; take a failed read for no answer.
@@ -508,8 +550,8 @@ func TestAnotherNodesAnswerThatCantBeReadEndsNobody(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				r := newRig(t)
-				id := r.signIn("jane", "rt")
-				r.signIn("omar", "rt")
+				r.signIn("jane", "rt") // whom the ask is about
+				id := r.signIn("omar", "rt")
 				time.Sleep(12 * time.Hour)
 				r.issuer.answer = silent
 				r.stepFor(r.duty, handsOnAfter+stayOff)
@@ -523,12 +565,12 @@ func TestAnotherNodesAnswerThatCantBeReadEndsNobody(t *testing.T) {
 				}
 				broken.IssuerChecks, broken.id, broken.old = r.fleet, id, old
 				r.duty.o.Records = broken
-				jane, _, err := r.fleet.IssuerCheck(t.Context(), id)
+				omar, _, err := r.fleet.IssuerCheck(t.Context(), id)
 				if err != nil {
 					t.Fatal(err)
 				}
-				jane.Answered = r.duty.o.Fleet.Proved()
-				if _, won, err := r.fleet.UpdateIssuerCheck(t.Context(), jane); err != nil || !won {
+				omar.Answered = r.duty.o.Fleet.Proved()
+				if _, won, err := r.fleet.UpdateIssuerCheck(t.Context(), omar); err != nil || !won {
 					t.Fatalf("the other node's answer isn't written: %t, %v", won, err)
 				}
 				for range 3 {
@@ -537,12 +579,49 @@ func TestAnotherNodesAnswerThatCantBeReadEndsNobody(t *testing.T) {
 						t.Errorf("Step: %v", err)
 					}
 				}
-				if _, gone := r.ended["jane"]; gone {
-					t.Error("jane is signed out, whom another node had an answer about")
+				if _, gone := r.ended["omar"]; gone {
+					t.Error("omar is signed out, whom another node had an answer about")
 				}
 			})
 		})
 	}
+}
+
+// A NODE THAT HAS THE LEASE AGAIN ENDS NOBODY BEFORE IT HAS ASKED AGAIN, as where it
+// couldn't read what to ask with. Mutation: go by the run alone.
+func TestALeaseThatComesBackEndsNobodyUnasked(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.signIn("jane", "rt")
+		time.Sleep(12 * time.Hour)
+		r.issuer.answer = silent
+		r.stepFor(r.duty, handsOnAfter+stayOff)
+		r.issuer.all()
+		r.duty.o.Records = &unreadOnce{IssuerChecks: r.fleet}
+		r.stepFor(r.duty, Tick)
+		if asked := r.issuer.all(); len(asked) != 0 || len(r.ended) != 0 {
+			t.Fatalf("asked about %v, ended %v, with nothing to ask with", asked, r.ended)
+		}
+		r.stepFor(r.duty, Tick)
+		if len(r.ended) != 1 {
+			t.Error("jane stands, though the issuer was asked again and silent")
+		}
+	})
+}
+
+// unreadOnce is a store whose first read of one record fails.
+type unreadOnce struct {
+	coord.IssuerChecks
+	read bool
+}
+
+func (u *unreadOnce) IssuerCheck(ctx context.Context, id uuid.UUID) (coord.IssuerCheck, bool, error) {
+	if !u.read {
+		u.read = true
+		return coord.IssuerCheck{}, false, errors.New("the store can't be reached")
+	}
+	return u.IssuerChecks.IssuerCheck(ctx, id)
 }
 
 // behind is a store whose list is old, or fails, and whose record id may not be read.
@@ -660,19 +739,25 @@ func TestASessionEndsAfterTheHourAndTheGraceUnanswered(t *testing.T) {
 }
 
 // A PERSON REFUSED FOR GOOD ENDS ALONE beside a company the issuer answers for, once
-// their time is over. Mutation: end one only while nobody has a good answer.
+// their time is over: also one so large that somebody else's good answer always comes
+// within minutes. Mutation: end one only while nobody has a good answer.
 func TestAPersonRefusedForGoodEndsAlone(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t)
-		r.signInAll(6)
 		r.issuer.answer = func(_ int, subject string) error {
 			if subject == "p0" {
 				return about("consent_required")
 			}
 			return nil
 		}
-		r.stepFor(r.duty, 5*time.Hour-Tick)
+		const others = 10
+		apart := askAfter / others
+		for i := range others {
+			r.signIn(fmt.Sprint("p", i), "rt")
+			r.stepFor(r.duty, apart)
+		}
+		r.stepFor(r.duty, 5*time.Hour-askAfter-Tick)
 		if len(r.ended) != 0 {
 			t.Fatalf("ended inside the grace: %v", r.ended)
 		}
@@ -709,9 +794,10 @@ func TestASilentIssuerIsAskedAboutOneAtATime(t *testing.T) {
 	})
 }
 
-// LOST ANSWERS COST FEW PEOPLE THEIR SIGN-IN, since each spends a token: of four hundred
-// one in ten minutes, and one in two where the issuer's word that a sign-in is over still
-// comes. Mutations: ask about another one at each tick; go on with a batch after that word.
+// WHERE EVERY ANSWER IS LOST FEW PEOPLE LOSE THEIR SIGN-IN, since each spends a token: of
+// four hundred one in ten minutes, and one in two where the issuer's word that a sign-in
+// is over still comes. Mutations: ask about another one at each tick; go on with a batch
+// after that word.
 func TestLostAnswersSpendFewTokens(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -735,6 +821,25 @@ func TestLostAnswersSpendFewTokens(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A HOLDER WHOSE ANSWERS ARE LOST HANDS ON, though the issuer's word that a sign-in is
+// over still comes: that may be all a spent token says. Mutation: take it for a good
+// answer, and the holder never hands on beside a sound node.
+func TestAHolderWhoseAnswersAreLostHandsOn(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.signInAll(400)
+		losing := r.node(&issuer{loses: true, good: r.issuer.good, dies: r.issuer.dies}, binding{})
+		r.stepAll(askAfter+3*time.Hour, losing, r.duty)
+		if r.holder != r.duty {
+			t.Error("the sound node doesn't have the lease")
+		}
+		if most := int(handsOnAfter/Tick)/2 + 1; len(r.ended) > most {
+			t.Errorf("%d of 400 are signed out in three hours, want at most %d", len(r.ended), most)
+		}
+	})
 }
 
 // ONE REFUSED PERSON HOLDS UP NOBODY, and rests before being asked about again.
@@ -830,9 +935,47 @@ func TestAStoreThatTakesNoAnswerCostsNobody(t *testing.T) {
 				if asked := r.issuer.all(); len(asked) == 0 || long >= time.Minute && len(asked) > asksAtOnce {
 					t.Errorf("%d were asked about with nothing kept", len(asked))
 				}
-				r.stepFor(r.duty, long+2*time.Hour)
+				// A SECOND NODE, which would ask with the tokens these answers spent.
+				peer := r.node(r.issuer, binding{})
+				for time.Until(r.noWritesUntil) > 2*Tick { // a step waits for the store, too
+					r.stepAll(Tick, r.duty, peer)
+				}
+				if asked := r.issuer.all(); long > time.Minute && len(asked) != 0 {
+					t.Errorf("%d more were asked about with answers at hand", len(asked))
+				}
+				r.stepAll(2*time.Hour, r.duty, peer)
 				if len(r.ended) != 0 {
 					t.Errorf("%d of 400 are signed out", len(r.ended))
+				}
+			})
+		})
+	}
+}
+
+// A STORE THAT TAKES NO WRITE IS NO SILENCE OF THE ISSUER'S: with everybody past their
+// time after a long stop nobody ends for it, however long it lasts, also where the issuer
+// was silent first. Mutations: count such an answer as none; let the run go on over it.
+func TestALongStopAndAStoreThatTakesNoAnswerEndNobody(t *testing.T) {
+	t.Parallel()
+	for _, quiet := range []time.Duration{0, 9 * Tick} {
+		t.Run(fmt.Sprint("silent for ", quiet), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newRig(t)
+				r.signInAll(40)
+				time.Sleep(12 * time.Hour)
+				all := []*Duty{r.duty, r.node(r.issuer, binding{})}
+				r.issuer.answer = silent
+				r.stepAll(quiet, all...)
+				r.issuer.answer = nil
+				r.noWritesUntil = time.Now().Add(3 * time.Hour)
+				r.stepAll(2*time.Hour, all...)
+				if s := r.duty.Standing(); len(r.ended) != 0 || !s.Held || s.Unkept != 1 || s.Unanswered < 39 {
+					t.Errorf("%d are signed out while the store takes nothing, standing %+v", len(r.ended), s)
+				}
+				r.stepAll(2*time.Hour, all...)
+				if s := r.duty.Standing(); len(r.ended) != 0 || s.Unkept != 0 || s.Unanswered != 0 {
+					t.Errorf("%d are signed out once it does, standing %+v", len(r.ended), s)
 				}
 			})
 		})

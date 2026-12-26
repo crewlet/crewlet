@@ -247,6 +247,9 @@ type HealthIssuerChecks struct {
 	// Unasked is how many the issuer can't be asked about, no refresh token of its being
 	// kept.
 	Unasked int `json:"unasked"`
+	// Unkept is how many of its answers the coordination store hasn't taken, for which
+	// nobody else is asked about.
+	Unkept int `json:"unkept"`
 	// Detail says what to do where some can't be asked about.
 	Detail string `json:"detail,omitempty"`
 }
@@ -266,7 +269,8 @@ func (a *App) issuerChecksHealth() *HealthIssuerChecks {
 	if !stands.Held {
 		return nil
 	}
-	out := &HealthIssuerChecks{SignIns: stands.SignIns, Unanswered: stands.Unanswered, Unasked: stands.Unasked}
+	out := &HealthIssuerChecks{SignIns: stands.SignIns, Unanswered: stands.Unanswered, Unasked: stands.Unasked,
+		Unkept: stands.Unkept}
 	if out.Unasked > 0 {
 		out.Detail = issuerUnaskedDetail
 	}

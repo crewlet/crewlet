@@ -183,10 +183,12 @@ type Duty struct {
 
 // try is the last ask about one sign-in: when, and whether it was refused or couldn't
 // be made, since this node can't open the token. refusals is how many times in a row the
-// ISSUER refused it, and first when it began to.
+// ISSUER refused it, and first when it began to. silent is an answer that didn't come,
+// after which an over may be all that the issuer says of the token it spent.
 type try struct {
 	at       time.Time
 	refused  bool
+	silent   bool
 	refusals int
 	first    fleettime.Proved
 }
@@ -254,12 +256,7 @@ func (d *Duty) Step(ctx context.Context) error {
 		}
 		err = errors.Join(err, passed)
 	}
-	switch {
-	case d.without() < handsOnAfter:
-	case len(d.unkept) > 0:
-		// WITH AN ANSWER AT HAND IT STAYS: the next holder would ask with a spent token.
-		d.handed = true
-	default:
+	if d.without() >= handsOnAfter {
 		err = errors.Join(err, d.handOn(ctx))
 	}
 	return err
@@ -294,7 +291,9 @@ func (d *Duty) without() time.Duration {
 // handOn gives the lease back for [stayOff]. WHAT WAS FOUND STANDS MEANWHILE, or a lone
 // node's alarm would clear while nothing is better.
 func (d *Duty) handOn(ctx context.Context) error {
-	log.WarnContext(ctx, "issuer_check_handed_on", "without_an_answer", d.without().String())
+	// NO WARNING, since one person refused for good moves it every few minutes. Each ask
+	// without an answer has one ([Duty.ask]).
+	log.DebugContext(ctx, "issuer_check_handed_on", "without_an_answer", d.without().String())
 	found := d.Standing()
 	d.forget()
 	d.publish(found)
@@ -391,6 +390,7 @@ func (d *Duty) pass(ctx context.Context, taken bool) error {
 		}
 		failed = errors.Join(failed, d.end(ctx, s, why))
 	}
+	standing.Unkept = len(d.unkept)
 	d.publish(standing)
 	return failed
 }
@@ -512,18 +512,21 @@ func nextAfter(c coord.IssuerCheck) time.Duration {
 }
 
 // tellShort says once a holding that the issuer's tokens live for less than twice
-// [askApart], so one may die before it is asked with.
+// [askApart], so one may die before it is asked with. BY THE LONGEST LIFE of any, since
+// one sign-in's shrinks as it nears the issuer's longest session.
 func (d *Duty) tellShort(ctx context.Context, all []*signIn) {
+	var lives time.Duration
 	for _, s := range all {
-		lives := time.Duration(s.record.LastsSeconds) * time.Second
-		if d.told || lives <= 0 || lives >= 2*askApart {
-			continue
-		}
-		d.told = true
-		log.WarnContext(ctx, "issuer_check_tokens_short", "sign_in", s.id, "lives", lives.String(),
-			"detail", "the issuer says its refresh token lives for "+lives.String()+" unused, and it is asked every "+
-				askApart.String()+" at most, so sessions may end early. Let its sessions idle for longer there")
+		lives = max(lives, time.Duration(s.record.LastsSeconds)*time.Second)
 	}
+	if d.told || lives <= 0 || lives >= 2*askApart {
+		return
+	}
+	d.told = true
+	log.WarnContext(ctx, "issuer_check_tokens_short", "lives", lives.String(),
+		"detail", "the issuer says its refresh tokens live for "+lives.String()+" unused at most, and it is asked every "+
+			askApart.String()+" at most, so sessions may end early. Unless they near the longest session it allows, "+
+			"let its sessions idle for longer there")
 }
 
 // due is the sign-ins to ask about now, the longest untried first and then the
@@ -601,14 +604,18 @@ func (d *Duty) ask(ctx context.Context, due []*signIn) (string, error) {
 			// A STOPPING NODE CUTS ITS ASKS SHORT, which is no silence of the issuer's.
 			return refusal, ctx.Err()
 		}
-		heard, unheard := map[word]bool{}, d.probe
+		heard, spent := map[word]bool{}, false
+		var gone error
 		for i, s := range batch {
 			said, issuers := wordOf(became[i])
 			refusal = cmp.Or(issuers, refusal)
-			t := try{at: d.o.Now()}
+			lost := d.tried[s.id].silent // and stands until a good answer
+			t := try{at: d.o.Now(), silent: said == wordSilent || lost && said == wordNone}
 			switch {
 			case errors.Is(became[i], errLost):
-				return refusal, became[i]
+				gone = became[i] // once the batch's answers at hand are taken in
+			case said == wordOver && lost:
+				spent, said = true, wordNone
 			case said == wordRefused:
 				t = d.tried[s.id]
 				t.at, t.refused = d.o.Now(), true
@@ -627,16 +634,14 @@ func (d *Duty) ask(ctx context.Context, due []*signIn) (string, error) {
 				d.probed++
 			}
 			heard[said], d.tried[s.id] = true, t
-			if became[i] != nil && said != wordOver && !errors.Is(became[i], errNothingAsked) {
+			if became[i] != nil && !errors.Is(became[i], oidc.ErrEnded) && !errors.Is(became[i], errNothingAsked) {
 				log.WarnContext(ctx, "issuer_check_unanswered", "sign_in", s.id, "error", became[i].Error())
 			}
 		}
-		d.count(heard)
-		if heard[wordOver] && n == 1 && batch[0].id == unheard {
-			// OVER, AFTER AN ANSWER THAT DIDN'T COME, may be what the issuer says of the
-			// token that answer spent, and doesn't show that the next will come.
-			d.alone = true
+		if gone != nil {
+			return refusal, gone
 		}
+		d.count(heard, spent)
 		if d.alone {
 			return refusal, nil
 		}
@@ -665,16 +670,19 @@ func wordOf(err error) (word, string) {
 }
 
 // count takes in what one batch heard: whether the next ask is about one alone, and
-// since when no answer was good.
-func (d *Duty) count(heard map[word]bool) {
-	d.alone = heard[wordSilent] || heard[wordLost]
+// since when no answer was good. ONE THE STORE DIDN'T TAKE WAS THE ISSUER'S ALL THE SAME,
+// so it ends the run too: that this company's store takes no writes signs nobody out.
+// spent is an over that may only be about a lost answer's token: it says nothing of the
+// run, nor that the next answer will come.
+func (d *Duty) count(heard map[word]bool, spent bool) {
+	d.alone = heard[wordSilent] || heard[wordLost] || spent && !heard[wordGood]
 	if !heard[wordSilent] {
 		d.probe, d.probed = uuid.Nil, 0
 	}
 	switch {
-	case heard[wordGood] || heard[wordOver]:
+	case heard[wordGood] || heard[wordOver] || heard[wordLost]:
 		d.good()
-	case d.alone || heard[wordRefused]:
+	case heard[wordSilent] || heard[wordRefused]:
 		if d.since.IsZero() {
 			d.since = d.o.Now()
 		}
@@ -747,14 +755,12 @@ func lingering(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // keepLeft writes the answers the store didn't take when they came, and reports whether
-// it has them all now. A store that takes none counts as no good answer, or a sign-in
-// past its time would stand for as long as that lasts.
+// it has them all now.
 func (d *Duty) keepLeft(ctx context.Context) bool {
 	for len(d.unkept) > 0 {
 		switch _, err := d.keep(ctx, d.unkept[0]); {
 		case errors.Is(err, errUnkept):
 			log.WarnContext(ctx, "issuer_check_answers_unkept", "sign_ins", len(d.unkept), "error", err.Error())
-			d.count(map[word]bool{wordLost: true})
 			return false
 		case err != nil:
 			log.InfoContext(ctx, "issuer_check_answer_superseded", "sign_in", d.unkept[0].ID, "error", err.Error())
@@ -825,6 +831,8 @@ type Standing struct {
 	// have had no good answer for [coord.IssuerCheckEvery], and Unasked how many have
 	// nothing this issuer can be asked with.
 	SignIns, Unanswered, Unasked int
+	// Unkept is how many answers the store hasn't taken, for which nobody else is asked.
+	Unkept int
 	// Refusal is the last refusal of the last pass: the issuer's code, or what its
 	// answer failed on. Empty for none.
 	Refusal string
