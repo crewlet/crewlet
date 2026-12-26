@@ -14,7 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/chatlet TestProbeAnother 1'
+          - 'cases'
+          - 'suite ./internal/statelog/... ./internal/api ./cmd/crewlet'
+          - 'hist 3000326 5000478 7000428'
+          - 'suite ./internal/engine'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 1d15f2d7ce52dbc93e3406bbf9ef65ffd0d60bcb
+          ref: 9e27e33419f7f15bc5f43a5320375218f36f2c03
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

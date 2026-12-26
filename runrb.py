@@ -286,7 +286,7 @@ B('y-row-forgets','internal/engine/statelog.go','s.stood[name] = at.Stood','_, _
 B('x-lost-beginning-unnamed','internal/statelog/reanchor.go','plan.Gone = in.beginning()','plan.Gone = nil','./internal/chatlet ./internal/statelog','.'),
 B('w-peers-unfinished-is-done','internal/statelog/replaced.go','\tf.Unseen = len(seen) == 0 && !stoodAt(facts.Stood, rec, in.StreamCreatedAt)\n','\tf.Unseen = len(seen) == 0 && rec.writer == in.Node\n','./internal/chatlet ./internal/statelog','.'),
 B('w-own-unfinished-is-done','internal/statelog/replaced.go','\tf.Unseen = len(seen) == 0 && !stoodAt(facts.Stood, rec, in.StreamCreatedAt)\n','\tf.Unseen = false\n','./internal/chatlet ./internal/statelog','.'),
-B('w-counts-past-the-record','internal/statelog/replaced.go','\t\tif after = f.Cursor; f.Rows[0].Lacked > 0 {','\t\tif false {','./internal/chatlet ./internal/statelog','.'),
+B('w-counts-past-the-record','internal/statelog/replaced.go','\t\tafter = f.Cursor\n','\t\t_ = f.Cursor\n','./internal/chatlet ./internal/statelog','.'),
 B('w-dropped-forgotten-at-the-next','internal/statelog/tail.go','\t\treturn dropped.with(skipped), err\n\t}\n\treturn skippedPast(','\t\treturn skipped, err\n\t}\n\treturn skippedPast(','./internal/chatlet ./internal/statelog','.'),
 B('w-unfinished-gave-up','internal/statelog/replaced.go','if !f.Unseen || r.Opened < f.Generation {','if true {','./internal/chatlet ./internal/statelog','.'),
 B('w-trim-below-unasked','internal/statelog/replaced.go','if f.Unseen && r.Seq == f.Seq && in.FirstSeq > r.Lacked {','if false {','./internal/chatlet ./internal/statelog','.'),
