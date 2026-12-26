@@ -157,15 +157,25 @@ var errNoMeasure = errors.New("fleettime: a Happened was minted on a measured cl
 // one: a clock with no offset at all, a process that is no node, mints on
 // its own clock at once; a pinned one answers [ErrUnmeasured] rather than
 // wait.
-func (c Clock) Happened(ctx context.Context) (Happened, error) { return c.HappenedAgo(ctx, 0) }
+func (c Clock) Happened(ctx context.Context) (Happened, error) {
+	return c.HappenedBy(ctx, time.Time{})
+}
 
-// HappenedAgo is [Clock.Happened] for an event from outside the engine that its
-// receiver dates d ago, converted at receipt (package doc): never stamped earlier
-// than it happened, as far as d is no longer than the time since.
-func (c Clock) HappenedAgo(ctx context.Context, d time.Duration) (Happened, error) {
+// HappenedBy is [Clock.Happened] for an event from outside the engine that had
+// happened by the instant by, on the fleet's time (package doc, "Converting at
+// receipt"): stamped then, or now where that is still to come. A zero by bounds
+// nothing. It takes the INSTANT and never its age, which a caller has only this
+// node's own clock to work out on, and which is off by all that clock is.
+func (c Clock) HappenedBy(ctx context.Context, by time.Time) (Happened, error) {
 	c.mustBeMade()
+	stamped := func(latest time.Time) Happened {
+		if !by.IsZero() && by.Before(latest) {
+			latest = by.UTC()
+		}
+		return Happened{at: latest}
+	}
 	if c.offset == nil {
-		return Happened{at: c.now().UTC().Add(-d)}, nil
+		return stamped(c.now().UTC()), nil
 	}
 	most := WindowClockErr
 	if c.most > 0 {
@@ -184,7 +194,7 @@ func (c Clock) HappenedAgo(ctx context.Context, d time.Duration) (Happened, erro
 		now := c.now().UTC()
 		off, within, ok := c.offset()
 		if ok && within >= 0 && within <= most {
-			return Happened{at: now.Add(-off).Add(within - d)}, nil
+			return stamped(now.Add(-off).Add(within)), nil
 		}
 		if c.pinned {
 			return Happened{}, ErrUnmeasured

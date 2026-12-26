@@ -244,13 +244,13 @@ func (s *Service) markLogout(ctx context.Context, p *pendingLogout) error {
 		if err != nil {
 			return err
 		}
-		return s.markNotice(ctx, issuerSessionMark(under), 0)
+		return s.markNotice(ctx, issuerSessionMark(under), time.Time{})
 	}
 	blind, err := s.issuerBlind(ctx, oidc.Identity{Issuer: s.issuer.Issuer(), Subject: p.subject})
 	if err != nil {
 		return err
 	}
-	return s.markNotice(ctx, issuerSubjectMark(blind), 0)
+	return s.markNotice(ctx, issuerSubjectMark(blind), time.Time{})
 }
 
 // resolveLogout finds the person and the issuer session a logout names.
@@ -444,7 +444,7 @@ func (s *Service) revokeForIssuer(w http.ResponseWriter, r *http.Request, disabl
 	}
 	// THE MARK BEFORE THE EPOCH, and whether or not anybody holds the subject yet:
 	// a sign-in the epoch comes too early for reads it.
-	if err = s.markNotice(r.Context(), issuerSubjectMark(blind), s.sinceDisable(disable)); err != nil {
+	if err = s.markNotice(r.Context(), issuerSubjectMark(blind), disabledBy(disable)); err != nil {
 		log.WarnContext(r.Context(), "api_issuer_notice_unmarked", "error", err)
 		s.releaseNotice(r.Context(), key)
 		httpjson.UnavailableWith(w, httpjson.CodeUnavailable, httpjson.RetrySeconds(oidc.RetryFloor),

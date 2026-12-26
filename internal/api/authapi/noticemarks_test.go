@@ -653,6 +653,77 @@ func TestALateDisableSparesASignInBegunSince(t *testing.T) {
 	}
 }
 
+// beside is another node of r's company: the same estate, marks and issuer, on a clock
+// ahead of the fleet's, which it has measured or not.
+func (r *issuerRig) beside(t *testing.T, fleet *memory.Fleet, ahead time.Duration, measured bool) *issuerRig {
+	t.Helper()
+	node := newIssuerRigFor(t, r.issuer, issuerClient, func(o *authapi.Options) {
+		o.Marks, o.Claims = fleet, fleet
+		o.Directory, o.Writer, o.Sessions = r.estate, r.estate, r.estate
+		o.Signer = signerWith(t, fleettime.New(o.Now, func() (time.Duration, time.Duration, bool) {
+			return ahead, time.Second, measured
+		}).WithMeasured(func() <-chan struct{} { return nil }))
+	})
+	node.advance(ahead)
+	return node
+}
+
+// A DISABLE IS MARKED ON THE FLEET'S TIME, WHATEVER THE CLOCK OF THE NODE IT COMES TO.
+// It ends a sign-in begun on another node before it, five minutes or a moment, and one
+// delivered again hours later spares what the person began since. A node with no measure
+// of the fleet's time takes no disable, so the issuer sends it again.
+//
+// Mutation: work the disable's age out on the node's own clock.
+func TestADisableIsMarkedOnTheFleetsTime(t *testing.T) {
+	t.Parallel()
+	for name, node := range map[string]struct {
+		ahead    time.Duration
+		measured bool
+	}{
+		"half an hour ahead":    {30 * time.Minute, true},
+		"two minutes ahead":     {2 * time.Minute, true},
+		"on the fleet's time":   {0, true},
+		"half a minute behind":  {-30 * time.Second, true},
+		"no measure of its own": {0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var fleet *memory.Fleet
+			one := newIssuerRig(t, func(o *authapi.Options) { fleet = o.Marks.(*memory.Fleet) })
+			one.link(t, dana)
+			two := one.beside(t, fleet, node.ahead, node.measured)
+			pass := func(d time.Duration) { one.advance(d); two.advance(d) }
+
+			long := one.goAway(t, dana)
+			pass(5 * time.Minute)
+			just := one.goAway(t, dana)
+			pass(time.Second)
+			disabled := one.disableFor(t, dana, nil)
+			pass(time.Second)
+			if !node.measured {
+				two.deliver(t, auth.PathAuthOIDCEvents, disabled, http.StatusServiceUnavailable)
+				if got := one.revoked(); len(got) != 0 {
+					t.Errorf("revoked %v on a node that can't mark the disable", got)
+				}
+				return
+			}
+			two.deliver(t, auth.PathAuthOIDCEvents, disabled, http.StatusAccepted)
+			for begun, a := range map[string]away{"five minutes": long, "a moment": just} {
+				if rec := one.comeBack(t, a); held(rec) {
+					t.Errorf("a sign-in begun %s before the disable opened a session", begun)
+				}
+			}
+			pass(20 * time.Hour)
+			since := one.goAway(t, dana)
+			two.deliver(t, auth.PathAuthOIDCEvents, disabled, http.StatusAccepted)
+			if rec := one.comeBack(t, since); !held(rec) {
+				t.Errorf("a sign-in begun hours after the disable landed on %q with no session",
+					rec.Header().Get("Location"))
+			}
+		})
+	}
+}
+
 // A SIGN-IN ONE NODE CAN'T DATE IS OVER WHERE A NOTICE STANDS, and goes through where
 // none does: a node with no measure of the fleet's time can't say it began since.
 // Mutation: take this node's own clock for it.

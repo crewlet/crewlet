@@ -281,25 +281,35 @@ func mustUTC(t *testing.T, instant time.Time) []byte {
 	return b
 }
 
-// AN EVENT ITS RECEIVER DATES IN THE PAST IS STAMPED THAT FAR BACK, at the latest it
-// can have been, on the measure a Happened waits for, and on no fleet's clock alike.
-// Mutation: drop the age, or stamp at the earliest edge.
-func TestAnEventDatedInThePastIsStampedThen(t *testing.T) {
+// AN EVENT OUTSIDE THE ENGINE THAT HAPPENED BY AN INSTANT IS STAMPED THEN, whatever
+// this node's own clock is off by, and now where that instant is still to come or
+// says nothing. Now is the fleet's latest, the same reading's.
+// Mutations: stamp now whatever the instant; stamp the instant though it is to come;
+// read the instant on this node's own clock.
+func TestAnEventIsStampedByTheInstantItHappenedBy(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name  string
-		clock fleettime.Clock
-		want  time.Time
+	for name, clock := range map[string]struct {
+		fleettime.Clock
+		latest time.Time
 	}{
-		{"measured", newSource(-40*time.Minute, 2*time.Second, true).clock(when.Add(-40 * time.Minute)),
-			when.Add(2*time.Second - time.Hour)},
-		{"no fleet to measure against", fleettime.New(func() time.Time { return when }, nil), when.Add(-time.Hour)},
+		"a node ahead": {newSource(40*time.Minute, 2*time.Second, true).clock(when.Add(40 * time.Minute)),
+			when.Add(2 * time.Second)},
+		"a node behind": {newSource(-40*time.Minute, 2*time.Second, true).clock(when.Add(-40 * time.Minute)),
+			when.Add(2 * time.Second)},
+		"no fleet to measure against": {fleettime.New(func() time.Time { return when }, nil), when},
 	} {
-		if got, err := tc.clock.HappenedAgo(t.Context(), time.Hour); err != nil || !got.Shown().Equal(tc.want) {
-			t.Errorf("%s: stamped %v (%v), want %v", tc.name, got.Shown(), err, tc.want)
+		for by, want := range map[time.Time]time.Time{
+			when.Add(-time.Hour):   when.Add(-time.Hour),
+			when.Add(-time.Second): when.Add(-time.Second),
+			when.Add(time.Minute):  clock.latest,
+			{}:                     clock.latest,
+		} {
+			if got, err := clock.HappenedBy(t.Context(), by); err != nil || !got.Shown().Equal(want) {
+				t.Errorf("%s: an event by %v is stamped %v (%v), want %v", name, by, got.Shown(), err, want)
+			}
 		}
 	}
-	if _, err := newSource(0, 0, false).clock(when).Pinned().HappenedAgo(t.Context(), time.Hour); !errors.Is(err, fleettime.ErrUnmeasured) {
+	if _, err := newSource(0, 0, false).clock(when).Pinned().HappenedBy(t.Context(), when); !errors.Is(err, fleettime.ErrUnmeasured) {
 		t.Errorf("a pinned clock with no measure answered %v, want ErrUnmeasured", err)
 	}
 }

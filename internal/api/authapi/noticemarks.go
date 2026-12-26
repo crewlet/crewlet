@@ -49,24 +49,23 @@ const closeUnheldBudget = 5 * time.Second
 func issuerSessionMark(under string) string   { return "oidc-session|" + under }
 func issuerSubjectMark(subject string) string { return "oidc-subject|" + subject }
 
-// markNotice stamps and records that the issuer said key is over, noticed ago.
-func (s *Service) markNotice(ctx context.Context, key string, ago time.Duration) error {
+// markNotice stamps and records that the issuer said key is over, by the instant
+// by, or now where by is zero or still to come.
+func (s *Service) markNotice(ctx context.Context, key string, by time.Time) error {
 	bounded, cancel := context.WithTimeout(ctx, noticeStampWait)
 	defer cancel()
-	at, err := s.signer.Clock().HappenedAgo(bounded, ago)
+	at, err := s.signer.Clock().HappenedBy(bounded, by)
 	if err != nil {
 		return err
 	}
 	return s.marks.MarkNotice(ctx, key, at)
 }
 
-// sinceDisable is how long before now a disable is marked at: AT ITS OWN `iat`, at
-// the latest the issuer's clock may mean ([oidc.Skew]), since a transmitter
-// delivers one again for days, and a mark at the delivery would end what the
-// person began after the account was enabled again.
-func (s *Service) sinceDisable(disable oidc.Disable) time.Duration {
-	return max(0, s.now().Sub(disable.IssuedAt.Add(oidc.Skew)))
-}
+// disabledBy is what a disable is marked by: ITS OWN `iat`, at the latest the
+// issuer's clock may mean ([oidc.Skew]), since one delivered again is taken for
+// [oidc.EventLifetime], and a mark at the delivery would end what the person began
+// after the account was enabled again.
+func disabledBy(disable oidc.Disable) time.Time { return disable.IssuedAt.Add(oidc.Skew) }
 
 // begins is now as the beginning of a sign-in a notice is ordered against. ZERO
 // WHERE THIS NODE HAS NO MEASURE of the fleet's time, which waits for none: such a
