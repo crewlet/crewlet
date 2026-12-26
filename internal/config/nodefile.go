@@ -47,6 +47,16 @@ func ParseNodeFile(text []byte) (*NodeFile, error) {
 // Shown is what the file gives as a person may read it: a credential masked, a ${VAR} by its name.
 func (f *NodeFile) Shown() map[string]any { return wholeFile().shown(f.given).(map[string]any) }
 
+// ManagedBy is the tool that writes the file, as it says ([Node.ManagedBy]), "" for none. r answers for the
+// node's environment, nil for this process's.
+func (f *NodeFile) ManagedBy(r *Resolver) string {
+	if r == nil {
+		r = EnvOnly()
+	}
+	node, _ := f.given["node"].(map[string]any)
+	return textFrom(node["managed_by"], r)
+}
+
 // writtenValue is a value of a YAML document with each scalar still the node it was read from, so that a
 // field of text can take what was written: `id: 0123` is the text and no number. What repeats another part
 // of the document, or merges one in, is the decoder's to follow.

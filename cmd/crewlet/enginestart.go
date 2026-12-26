@@ -110,7 +110,7 @@ func (s *engineStart) tellFleet(failure engineparent.Failure, log *slog.Logger) 
 			return err
 		}
 		return engine.NewFailedNode(boot, nodeID, failure.Process, coord.NodeFailure{Error: failure.Error,
-			Version: failure.Version, Tries: 1, Since: time.Now().UTC()}).TellOnce(context.Background())
+			Version: failure.Version, Tries: 1, Since: time.Now().UTC()}, nil).TellOnce(context.Background())
 	}
 	if err := tell(); err != nil {
 		log.Warn("node_failure_not_told", "error", err.Error(),
@@ -127,7 +127,7 @@ var errStoreLeftAlone = errors.New("a check opens no store")
 // and opens no store, which another release would migrate. NOR IS IT THE NODE: what it fails
 // at is told whoever runs, and no engine is started after it.
 func checkStart(ctx context.Context, flags *nodeFlags, log *slog.Logger) error {
-	boot, _, err := flags.cfg.loadForRun(ctx, flags.set, *flags.importCompany,
+	read, _, err := flags.cfg.loadForRun(ctx, flags.set, *flags.importCompany,
 		func(context.Context) (storedState, heldStore, error) {
 			return storedState{}, heldStore{}, errStoreLeftAlone
 		})
@@ -136,7 +136,7 @@ func checkStart(ctx context.Context, flags *nodeFlags, log *slog.Logger) error {
 	if err != nil && !masked {
 		return err
 	}
-	planned, err := flags.plan(boot)
+	planned, err := flags.plan(read.boot)
 	if err != nil {
 		return err
 	}

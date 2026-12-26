@@ -28,14 +28,15 @@ import (
 const engineError = "config: /etc/crewlet/crewlet.yaml: store.path is not writable"
 
 // fakeDownNode is the seam a node whose engine is down is told through: the orders it was
-// given, the refusal it answers them with, what the first it takes closes, and who has it stay
-// down, until it takes one.
+// given, the refusal it answers them with, what the first it takes closes, who has it stay
+// down, until it takes one, and how often its settings were read.
 type fakeDownNode struct {
 	mu      sync.Mutex
 	orders  []engine.NodeOrder
 	refuse  error
 	asked   chan struct{}
 	stopped *engineparent.Stopped
+	read    int
 }
 
 func (n *fakeDownNode) Asked() <-chan struct{} { return n.asked }
@@ -59,6 +60,16 @@ func (n *fakeDownNode) Order(_ context.Context, order engine.NodeOrder) (engine.
 	}
 	return engine.AwayNode{Node: "core-1", Reason: coord.AwayRestart, State: coord.AwayGone, Mode: string(order.Mode),
 		By: order.By.Name, ByKind: order.By.Kind, OperatorID: order.By.OperatorID, Since: clock}, nil
+}
+
+// Settings is of a file that ansible writes and that gives nothing.
+func (n *fakeDownNode) Settings() (engine.NodeSettings, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.read++
+	return engine.NodeSettings{Node: "core-1", File: "/etc/crewlet/crewlet.yaml",
+		Effective: []config.SettingInForce{{Path: "api.port", Value: 8080, From: config.FromDefault}},
+		Refusal:   &engine.SettingsRefusal{Code: engine.SettingsManaged, Tool: "ansible"}}, nil
 }
 
 // takes has it take what it is told from here on.
@@ -352,7 +363,7 @@ func TestAnAdminHasAFailedNodeStartedAtItsOwnAddress(t *testing.T) {
 // no traffic, nor once it is told to stop.
 //
 // Mutation: take any token the node knows, judge the order before who gives it, or take one for
-// another node as its own.
+// another node as its own; read its settings to any of them.
 func TestNobodyElseHasAFailedNodeStarted(t *testing.T) {
 	t.Parallel()
 	b := threeListeners()
@@ -365,34 +376,55 @@ func TestNobodyElseHasAFailedNodeStarted(t *testing.T) {
 	stopping.Stopping()
 	for name, tc := range map[string]struct {
 		http.Handler
-		bearer, path string
-		status       int
-		code         httpjson.Code
+		bearer, node, confirms string
+		status                 int
+		code                   httpjson.Code
 	}{
-		"a token without admin": {standInTold(t, b, node).Handler(), "reads-alone", "/fleet/start/core-1?confirm=core-1",
+		"a token without admin": {standInTold(t, b, node).Handler(), "reads-alone", "core-1", "?confirm=core-1",
 			http.StatusServiceUnavailable, httpjson.CodeEngineFailed},
-		"nobody's, unconfirmed": {standInTold(t, b, node).Handler(), "", "/fleet/start/core-1",
+		"nobody's, unconfirmed": {standInTold(t, b, node).Handler(), "", "core-1", "",
 			http.StatusServiceUnavailable, httpjson.CodeEngineFailed},
-		"an admin, for another node": {standInTold(t, b, node).Handler(), "secret", "/fleet/start/core-2?confirm=core-2",
+		"an admin, for another node": {standInTold(t, b, node).Handler(), "secret", "core-2", "?confirm=core-2",
 			http.StatusServiceUnavailable, httpjson.CodeEngineFailed},
-		"an admin, on api.public": {standInTold(t, b, node).Public(), "secret", "/fleet/start/core-1?confirm=core-1",
+		"an admin, on api.public": {standInTold(t, b, node).Public(), "secret", "core-1", "?confirm=core-1",
 			http.StatusNotFound, httpjson.CodeNoRoute},
-		"an admin, of a node that serves no traffic": {standInTold(t, seats, node).Handler(), "secret",
-			"/fleet/start/core-1?confirm=core-1", http.StatusNotFound, httpjson.CodeNoRoute},
-		"an admin, of a node that stops": {stopping.Handler(), "secret", "/fleet/start/core-1?confirm=core-1",
+		"an admin, of a node that serves no traffic": {standInTold(t, seats, node).Handler(), "secret", "core-1",
+			"?confirm=core-1", http.StatusNotFound, httpjson.CodeNoRoute},
+		"an admin, of a node that stops": {stopping.Handler(), "secret", "core-1", "?confirm=core-1",
 			http.StatusServiceUnavailable, httpjson.CodeDraining},
 	} {
-		r := httptest.NewRequest(http.MethodPost, tc.path, nil)
-		if tc.bearer != "" {
-			r.Header.Set("Authorization", "Bearer "+tc.bearer)
+		for _, r := range []*http.Request{
+			httptest.NewRequest(http.MethodPost, "/fleet/start/"+tc.node+tc.confirms, nil),
+			httptest.NewRequest(http.MethodGet, "/fleet/settings/"+tc.node, nil),
+		} {
+			if tc.bearer != "" {
+				r.Header.Set("Authorization", "Bearer "+tc.bearer)
+			}
+			rec := httptest.NewRecorder()
+			tc.ServeHTTP(rec, r)
+			if rec.Code != tc.status || !strings.Contains(rec.Body.String(), `"error":"`+string(tc.code)+`"`) {
+				t.Errorf("%s: %s %s answered %d %s, want %d %s", name, r.Method, r.URL, rec.Code, rec.Body, tc.status, tc.code)
+			}
+			if len(node.orders) != 0 || node.read != 0 {
+				t.Fatalf("%s: the node was told %+v, and its settings were read %d times", name, node.orders, node.read)
+			}
 		}
-		rec := httptest.NewRecorder()
-		tc.ServeHTTP(rec, r)
-		if rec.Code != tc.status || !strings.Contains(rec.Body.String(), `"error":"`+string(tc.code)+`"`) {
-			t.Errorf("%s: answered %d %s, want %d %s", name, rec.Code, rec.Body, tc.status, tc.code)
-		}
-		if len(node.orders) != 0 {
-			t.Fatalf("%s: the node was told %+v", name, node.orders)
+	}
+}
+
+// AN ADMIN READS THE SETTINGS OF A NODE THAT IS DOWN AT ITS OWN ADDRESS, as any other node would answer them: on
+// a company's only node it is the one place to ask, and what the engine failed at may be in them.
+//
+// Mutation: read them on a node that runs alone; answer in another shape.
+func TestAnAdminReadsADownNodesSettingsAtItsOwnAddress(t *testing.T) {
+	t.Parallel()
+	for name, boot := range map[string]*api.Boot{"can't run": standInFor(t, threeListeners()),
+		"is stopped": stoppedNode(t, threeListeners(), &fakeDownNode{})} {
+		rec, body := askBoot(t, boot.Handler(), http.MethodGet, "/fleet/settings/core-1?defaults=false")
+		refusal, _ := body["refusal"].(map[string]any)
+		if rec.Code != http.StatusOK || body["node"] != "core-1" || refusal["error"] != "node_settings_managed" ||
+			!reflect.DeepEqual(body["effective"], []any{}) {
+			t.Errorf("a node whose engine %s answers %d %v, want what its file says", name, rec.Code, body)
 		}
 	}
 }

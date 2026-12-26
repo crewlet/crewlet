@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,8 +12,10 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -113,7 +116,7 @@ func (f *nodeFlags) logAsFlagged(log *slog.Logger) {
 // everything reading Tier A's `logging:` block reads what this run applies (the advisory
 // about a verbose broker included, which `-debug` would otherwise trip).
 func (f *nodeFlags) logAsConfigured(boot *config.Bootstrap) (detach func(), err error) {
-	if err = overrideLogging(boot, f.set, *f.logLevel, *f.logFormat, *f.debug, *f.logFile); err != nil {
+	if err = f.foldLogging(boot); err != nil {
 		return func() {}, err
 	}
 	logging.SetVerbosity(boot.LogSettings())
@@ -123,6 +126,10 @@ func (f *nodeFlags) logAsConfigured(boot *config.Bootstrap) (detach func(), err 
 		return func() {}, err
 	}
 	return detach, nil
+}
+
+func (f *nodeFlags) foldLogging(boot *config.Bootstrap) error {
+	return overrideLogging(boot, f.set, *f.logLevel, *f.logFormat, *f.debug, *f.logFile)
 }
 
 // fold puts the node's flags over boot and judges what comes of it.
@@ -181,6 +188,50 @@ func (f *nodeFlags) plan(boot *config.Bootstrap) (startPlan, error) {
 		return startPlan{}, err
 	}
 	return startPlan{nodeID: nodeID, mode: mode, dev: dev}, nil
+}
+
+// settingFlags is the setting that each flag gives in place of the node's file. The two of them that give
+// something else by their value are [nodeFlags.gives]'s to tell.
+var settingFlags = map[string]string{
+	"roles": "node.roles", "api-host": "api.host", "api-port": "api.port",
+	"log-level": "logging.level", "debug": "logging.level", "log-format": "logging.format",
+	"log-file": "logging.file.path",
+}
+
+// gives is what the command line gives in place of the node's file.
+func (f *nodeFlags) gives() config.FlagSettings {
+	out := config.FlagSettings{}
+	f.set.Visit(func(given *flag.Flag) {
+		setting, over := settingFlags[given.Name]
+		switch {
+		case !over, given.Name == "debug" && !*f.debug, given.Name == "log-level" && *f.debug:
+		case given.Name == "log-file" && strings.TrimSpace(*f.logFile) == "":
+			out["logging.file"] = "-" + given.Name // No file, whatever the node's says of one.
+		default:
+			out[setting] = "-" + given.Name
+		}
+	})
+	return out
+}
+
+// settingsFile is file as the engine, or what stands in for it, answers for it.
+func (f *nodeFlags) settingsFile(file *settingsfile.File) *engine.SettingsFile {
+	return &engine.SettingsFile{File: file, Flags: f.gives(), Over: func(boot *config.Bootstrap) error {
+		if err := f.foldLogging(boot); err != nil {
+			return err
+		}
+		return f.fold(boot)
+	}}
+}
+
+// goBy has the other nodes of this machine see that node goes by file, until what it returns is called. THAT
+// THEY CAN'T is no reason not to start: whoever changes the file for one of them isn't told of this one then.
+func goBy(ctx context.Context, file *settingsfile.File, node string, log *slog.Logger) (release func()) {
+	if err := file.Hold(ctx, node); err != nil {
+		log.WarnContext(ctx, "settings_file_not_held", "error", err.Error(),
+			"detail", "another node of this machine that reads the same file isn't told that this one does")
+	}
+	return file.Release
 }
 
 // importCompanyFlag names the flag that makes a file the company, once.

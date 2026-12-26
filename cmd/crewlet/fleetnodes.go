@@ -164,7 +164,7 @@ func fleetOrder(environ config.Source, op engine.NodeOp, args []string, stdout, 
 	}
 	if node == "" {
 		fmt.Fprintln(stderr, fleetNodesUsage)
-		return errors.New("name the node: `crewlet fleet broker list` and the dashboard's Settings › Nodes list them")
+		return errUnnamedNode
 	}
 	query := url.Values{"confirm": {node}}
 	if mode != "" {

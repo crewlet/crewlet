@@ -1625,7 +1625,7 @@ func (a *App) deploymentRoutes(mount func(string, authz.Effect, http.HandlerFunc
 	// The removal of a member the fleet broker's metadata group still counts,
 	// a change to the quorum every election runs on. See fleetbroker.go.
 	a.mountFleetBroker(mount)
-	// A node told to restart, to drain or to start. See fleetnodes.go.
+	// A node told to restart, to drain or to start, and asked for its settings. See fleetnodes.go.
 	a.mountFleetNodes(mount)
 	// The wake feeds' dead letters: the listing, and an operator's discard
 	// of an entry whose wake they have decided to lose. See

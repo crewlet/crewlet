@@ -36,6 +36,8 @@ type EngineStopped struct {
 // administrator orders: see [engine.DownNode].
 type DownNode interface {
 	Order(ctx context.Context, order engine.NodeOrder) (engine.AwayNode, error)
+	// Settings is what the node's settings file says.
+	Settings() (engine.NodeSettings, error)
 	// Asked is closed once it was told to start its engine, or to start none any more, whoever
 	// told it, and Stays is who has it start none.
 	Asked() <-chan struct{}
@@ -102,22 +104,29 @@ func (b *Boot) down() whyDown {
 	return failed
 }
 
-// mountOrders has the node take the orders of [App.mountFleetNodes] for itself.
+// mountOrders has the node take the orders of [App.mountFleetNodes] for itself, and say its settings.
 func (b *Boot) mountOrders(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+nodeSettingsPath, b.serveNodeSettings)
 	for _, op := range engine.NodeOps {
 		mux.HandleFunc("POST "+fleetNodePath(op)+"{node}",
 			func(w http.ResponseWriter, r *http.Request) { b.serveNodeOrder(w, r, op) })
 	}
 }
 
-// serveNodeOrder answers an administrator who tells this node what to do. IT PASSES ON NO ORDER
-// TO ANOTHER, which takes an engine, and says no more to anybody else than every other route.
-func (b *Boot) serveNodeOrder(w http.ResponseWriter, r *http.Request, op engine.NodeOp) {
+// ownAdmin is the administrator that r asks this node's process as, for the node it answers for. IT
+// PASSES NOTHING ON TO ANOTHER NODE, which takes an engine; and once it is told to go, or its engine is
+// started, whoever comes after it is to be asked.
+func (b *Boot) ownAdmin(r *http.Request) (iam.Principal, bool) {
 	if b.down() == nil || b.stopping.Load() || r.PathValue("node") != b.node {
-		b.refuse(w, r, true)
-		return
+		return iam.Principal{}, false
 	}
-	caller, admin := b.standIn.admins.Caller(r)
+	return b.standIn.admins.Caller(r)
+}
+
+// serveNodeOrder answers an administrator who tells this node what to do, and says no more to anybody
+// else than every other route.
+func (b *Boot) serveNodeOrder(w http.ResponseWriter, r *http.Request, op engine.NodeOp) {
+	caller, admin := b.ownAdmin(r)
 	if !admin {
 		b.refuse(w, r, true)
 		return
@@ -130,6 +139,16 @@ func (b *Boot) serveNodeOrder(w http.ResponseWriter, r *http.Request, op engine.
 	// WithoutCancel, as [App.serveNodeOrder] has it.
 	says, err := b.standIn.node.Order(context.WithoutCancel(r.Context()), order)
 	answerNodeOrder(w, r, node, order, says, err)
+}
+
+// serveNodeSettings answers an administrator with this node's settings.
+func (b *Boot) serveNodeSettings(w http.ResponseWriter, r *http.Request) {
+	if _, admin := b.ownAdmin(r); !admin {
+		b.refuse(w, r, true)
+		return
+	}
+	says, err := b.standIn.node.Settings()
+	answerNodeSettings(w, r, says, err)
 }
 
 // engineFailure is an engine that can't run.

@@ -255,3 +255,31 @@ func TestTheStampNamesTheProgramAndNotItsArguments(t *testing.T) {
 		}
 	}
 }
+
+// WHO LOOKS WHETHER A LOCK IS HELD TAKES IT FROM NOBODY: its holder still has it after, and one that nobody
+// holds is there for the next taker. No file is no holder.
+//
+// Mutation: look by locking it exclusively and keep that; answer a missing file with an error.
+func TestLookingWhetherALockIsHeldTakesItFromNobody(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "x.lock")
+	held := func(want bool) {
+		t.Helper()
+		if is, err := Held(path); err != nil || is != want {
+			t.Fatalf("held %t (%v), want %t", is, err, want)
+		}
+	}
+	held(false)
+	lock, err := tryWithin(t, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held(true)
+	held(true)
+	lock.Release()
+	held(false)
+	if lock, err = tryWithin(t, path); err != nil {
+		t.Fatalf("looking left it held: %v", err)
+	}
+	lock.Release()
+}

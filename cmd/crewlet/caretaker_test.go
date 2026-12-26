@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/nodestart"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -404,7 +405,11 @@ func TestAStoppedNodesFileIsReadAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		changed := fileChanged(ctx, path, written, time.Minute)
+		file, err := settingsfile.Read(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		changed := fileChanged(ctx, configFlags{bootstrap: &path}, file, time.Minute)
 		write := func(content []byte) {
 			t.Helper()
 			if err := os.WriteFile(path, content, 0o600); err != nil {

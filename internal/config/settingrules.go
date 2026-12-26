@@ -85,6 +85,8 @@ var personSettings = []string{
 	"backup.offsite.s3", "platform_mail", "artifacts.render.browser_url", "gitlet.import_allow_private",
 	// A library the engine loads, and a file it appends to and renames, whatever that file is.
 	"dictation.recognizer_dir", "logging.file.path",
+	// Whether the engine leaves the file to a tool.
+	"node.managed_by",
 }
 
 // dataRole is `node.roles` where a change gives the node the data role or takes it away, the one role that
@@ -138,13 +140,22 @@ func SettingRules() iter.Seq2[string, SettingRule] { return maps.All(settingRule
 // RuleOf is what a change of the setting at path is held to: its own rule, or that of the nearest block
 // above it. WHERE THERE IS NONE, for a name this build doesn't know, it is a person's.
 func RuleOf(path string) SettingRule {
+	if rule, ok := nearest(settingRules, path); ok {
+		return rule
+	}
+	return SettingRule{Class: SettingPerson}
+}
+
+// nearest is what said has for path, or else for the nearest block above it.
+func nearest[V any](said map[string]V, path string) (V, bool) {
 	for {
-		if rule, ok := settingRules[path]; ok {
-			return rule
+		if v, ok := said[path]; ok {
+			return v, true
 		}
 		above := strings.LastIndexByte(path, '.')
 		if above < 0 {
-			return SettingRule{Class: SettingPerson}
+			var none V
+			return none, false
 		}
 		path = path[:above]
 	}
