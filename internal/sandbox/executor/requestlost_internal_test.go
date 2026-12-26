@@ -49,7 +49,7 @@ func TestEveryRegisteredRunnerSaysALostRequest(t *testing.T) {
 			t.Errorf("%s's decoder says a lost request: %v, want %v", h.Name(), loser, stream)
 		}
 		measured := lostReleases[h.Name()]
-		if formed := lostWords[h.Name()].floor != ""; formed == (len(measured) != 0) {
+		if formed := lostWords()[h.Name()].floor != ""; formed == (len(measured) != 0) {
 			t.Errorf("%s's lost requests are read by their form %v, and on the releases %v: one of the two", h.Name(), formed, measured)
 		} else if formed {
 			continue
@@ -160,7 +160,7 @@ func TestALostRequestsWordsAreReadOnAMeasuredReleaseAlone(t *testing.T) {
 
 // lostMeasured is a release harness's lost requests are read on.
 func lostMeasured(harness string) string {
-	return cmp.Or(lostWords[harness].floor, append(slices.Clone(lostReleases[harness]), "")[0])
+	return cmp.Or(lostWords()[harness].floor, append(slices.Clone(lostReleases[harness]), "")[0])
 }
 
 // chargedOn is a run on release charged a token.
@@ -203,7 +203,7 @@ func TestNoExpectedGapHidesOneThatRaises(t *testing.T) {
 			"one out alone":                  {"", "", lostSigns{unanswered: true}, types.SpendWhyInterrupted, false, false},
 			"cut, on a release not measured": {"", "99.0.0", lostSigns{unanswered: true, subagentCut: true}, types.SpendWhyLostUnread, true, true},
 		} {
-			if words, worded := lostWords[harness]; c.release != "" && !worded {
+			if words, worded := lostWords()[harness]; c.release != "" && !worded {
 				continue
 			} else if c.release != "" && words.floor != "" {
 				c.release = "2.1.142"

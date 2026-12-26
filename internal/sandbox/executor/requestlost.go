@@ -2,6 +2,7 @@ package executor
 
 import (
 	"slices"
+	"sync"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -132,15 +133,21 @@ var lostReleases = map[string][]string{
 // release's place. floor is one whose record is read by its form from that release on,
 // and not kept before it ([claudeLostFloor]). QWEN CODE IS NOT HERE: it words its
 // recall's end alone, which its script reads or says unread (qwenrecall.go). NOR IS
-// CODEX: its script says a log in no form it knows ([codexLostRead]).
-var lostWords = map[string]struct {
+// CODEX: its script says a log in no form it knows ([codexLostRead]). Built at first use:
+// a floor reads the harness profiles, which a push's hook must not pay for at its start.
+var lostWords = sync.OnceValue(func() map[string]lostWording {
+	return map[string]lostWording{
+		AntigravityCLIName: {record: true, floor: agyFloor()},
+		ClaudeCodeName:     {record: true, floor: claudeLostFloor},
+		GrokName:           {record: true, ended: true},
+		HermesName:         {record: true, asked: true},
+	}
+})
+
+// lostWording is what [lostWords] holds of one runner.
+type lostWording struct {
 	record, ended, asked bool
 	floor                string
-}{
-	AntigravityCLIName: {record: true, floor: agyFloor()},
-	ClaudeCodeName:     {record: true, floor: claudeLostFloor},
-	GrokName:           {record: true, ended: true},
-	HermesName:         {record: true, asked: true},
 }
 
 // lostOn is why the spend of a run of harness, charged result, is short by its lost
@@ -154,7 +161,7 @@ var lostWords = map[string]struct {
 // ([types.SpendGapWhy.Expected]), a sub-agent cut with a request out, a request out with
 // none at work, a side request given up, and a reply dropped.
 func lostOn(harness string, result sandbox.Result, started bool, signs lostSigns) types.SpendGapWhy {
-	words, worded := lostWords[harness]
+	words, worded := lostWords()[harness]
 	unmeasured := worded && started && !slices.Contains(lostReleases[harness], result.HarnessVersion)
 	if words.asked {
 		unmeasured = started && !signs.heard
