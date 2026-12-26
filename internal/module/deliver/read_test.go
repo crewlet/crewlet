@@ -299,6 +299,8 @@ func TestAHandshakeIsAnsweredAndNothingElse(t *testing.T) {
 	open := tracker(t, was, "  handshakes: {when: {type: ping}, echo: 'data[\"the.challenge\"]', unsigned: true}\n").Webhook
 	brings := tracker(t, was, "  handshakes: {when: {header.X-Hook-Secret: {present: true}}, echo: header.X-Hook-Secret, header: X-Hook-Secret, unsigned: true, keep: hook}\n",
 		keeps, keeps+"    hook: {label: Hook, secret: true}\n").Webhook
+	text := tracker(t, was, "  handshakes: {when: {type: ping}, echo: challenge, text: true}\n").Webhook
+	named := tracker(t, was, "  handshakes: {when: {type: ping}, echo: challenge, key: answer}\n").Webhook
 	none := func(string) bool { return false }
 	all := func(string) bool { return true }
 
@@ -311,12 +313,14 @@ func TestAHandshakeIsAnsweredAndNothingElse(t *testing.T) {
 		want   deliver.Reply
 	}{
 		"signed":                        {signedOnly, ping, true, none, deliver.Reply{Value: "c-1", Key: "challenge"}},
+		"as the whole body":             {text, ping, true, none, deliver.Reply{Value: "c-1", Text: true}},
+		"under a key of its own":        {named, ping, true, none, deliver.Reply{Value: "c-1", Key: "answer"}},
 		"not signed":                    {signedOnly, ping, false, none, deliver.Reply{}},
 		"unsigned, from anybody":        {open, ping, false, none, deliver.Reply{Value: "c-2", Key: "the.challenge"}},
 		"another delivery":              {open, `{"type": "issue", "data": {"the.challenge": "c-2"}}`, false, none, deliver.Reply{}},
 		"nothing to send back":          {open, `{"type": "ping"}`, false, none, deliver.Reply{}},
 		"more than a challenge":         {open, `{"type": "ping", "data": {"the.challenge": "` + strings.Repeat("x", 1025) + `"}}`, false, none, deliver.Reply{}},
-		"a secret, while there is none": {brings, `{}`, false, none, deliver.Reply{Value: "s-1", Header: "X-Hook-Secret", Key: "X-Hook-Secret", Keep: "hook"}},
+		"a secret, while there is none": {brings, `{}`, false, none, deliver.Reply{Value: "s-1", Header: "X-Hook-Secret", Keep: "hook"}},
 		"a secret, where one is held":   {brings, `{}`, false, all, deliver.Reply{}},
 	}
 	for name, c := range cases {

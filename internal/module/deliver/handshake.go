@@ -1,10 +1,6 @@
 package deliver
 
-import (
-	"strings"
-
-	"github.com/crewlet/crewlet/internal/module"
-)
+import "github.com/crewlet/crewlet/internal/module"
 
 // maxEcho bounds what a handshake sends back. An unsigned one answers anybody,
 // and the longest a vendor is known to send is under a hundred characters.
@@ -12,10 +8,11 @@ const maxEcho = 1024
 
 // Reply is the answer to a delivery that only tries the address.
 type Reply struct {
-	// Value is what is sent back: in Header where that is set, and otherwise
-	// as JSON under Key.
+	// Value is what is sent back: in Header where that is set, as the whole
+	// body where Text is, and otherwise as JSON under Key.
 	Value  string
 	Header string
+	Text   bool
 	Key    string
 
 	// Keep names the kept secret that Value is, to be sealed BEFORE this is
@@ -42,7 +39,7 @@ func Handshake(w *module.Webhook, d module.Doc, proven bool, held func(name stri
 		if !ok || v == "" || len(v) > maxEcho {
 			continue
 		}
-		return Reply{Value: v, Header: h.Header, Key: lastKey(h.Echo), Keep: h.Keep}, true
+		return Reply{Value: v, Header: h.Header, Text: h.Text, Key: h.Key, Keep: h.Keep}, true
 	}
 	return Reply{}, false
 }
@@ -56,14 +53,4 @@ func TriesUnsigned(w *module.Webhook) bool {
 		}
 	}
 	return false
-}
-
-// lastKey is the key a body's echo stands under: the message's own, so
-// `event.challenge` answers `{"challenge": …}`.
-func lastKey(v module.Value) string {
-	s := v.String()
-	if inner, ok := strings.CutSuffix(s, `"]`); ok {
-		return inner[strings.LastIndex(inner, `["`)+2:]
-	}
-	return s[strings.LastIndex(s, ".")+1:]
 }

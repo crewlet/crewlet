@@ -2,7 +2,6 @@ package deliver
 
 import (
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -89,27 +88,8 @@ func ID(w *module.Webhook, d module.Doc) string {
 }
 
 // instant reads a moment, zero for one that is not there or is none.
-func instant(i *module.Instant, d module.Doc) time.Time {
-	if i == nil {
-		return time.Time{}
-	}
-	text, ok := i.From.First(d)
-	if !ok {
-		return time.Time{}
-	}
-	if i.Unit == module.InstantRFC3339 {
-		at, err := time.Parse(time.RFC3339, text)
-		if err != nil {
-			return time.Time{}
-		}
-		return at.UTC()
-	}
-	n, err := strconv.ParseInt(text, 10, 64)
-	switch {
-	case err != nil || n <= 0:
-		return time.Time{}
-	case i.Unit == module.InstantUnixMS:
-		return time.UnixMilli(n).UTC()
-	}
-	return time.Unix(n, 0).UTC()
+func instant(p module.Path, d module.Doc) time.Time {
+	text, _ := p.First(d)
+	at, _ := module.Moment(text)
+	return at
 }

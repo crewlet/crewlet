@@ -34,6 +34,16 @@ func (v Value) String() string {
 	return strings.Join(out, ", ")
 }
 
+// key is the name of what the value reads: the last key of its path. A
+// template, a list of ways and an item of a list have none.
+func (v Value) key() string {
+	if len(v.ways) != 1 || v.ways[0].path.IsZero() {
+		return ""
+	}
+	steps := v.ways[0].path.steps
+	return steps[len(steps)-1].key
+}
+
 // Read is the value in d, and false where the message does not have it.
 func (v Value) Read(d Doc) (string, bool) {
 	if all := v.All(d); len(all) > 0 {
