@@ -684,7 +684,7 @@ func TestAnEndingOnAnotherNodeLeavesTheBoxToItsHost(t *testing.T) {
 	if err := rig.pending.SetStatus(t.Context(), "t1", StatusLaunching, rigLease); err != nil {
 		t.Fatalf("SetStatus: %v", err)
 	}
-	if err := rig.coordinator.FailRun(t.Context(), "t1", types.ExecutorFailureSuspensionUnrecorded,
+	if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", types.ExecutorFailureSuspensionUnrecorded,
 		"the suspended conversation could not be written"); err != nil {
 		t.Fatalf("FailRun: %v", err)
 	}

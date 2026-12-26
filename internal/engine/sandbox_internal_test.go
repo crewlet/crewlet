@@ -653,7 +653,7 @@ func TestAnUnrecordableSuspensionReclaimsTheRunsBox(t *testing.T) {
 		t.Fatalf("AttachSandbox: %v", err)
 	}
 
-	e.failSuspension(t.Context(), e.sandbox.Load(), "t1", "sandbox_suspension_missing",
+	e.failSuspension(t.Context(), e.sandbox.Load(), "t1", "swe", "sandbox_suspension_missing",
 		"the turn suspended but recorded no conversation", nil)
 
 	if got, found, err := store.Get(t.Context(), "t1"); err != nil || found {

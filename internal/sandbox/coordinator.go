@@ -1116,6 +1116,9 @@ type Coordinator struct {
 	// id, retried on this node's timer until one lands or this node settles the
 	// run ([refirePublish]). Under mu.
 	republish map[string]*refirePublish
+	// parks is each turn's park the store has not answered, by turn id, made
+	// again until it does (parkowed.go). Under mu.
+	parks map[string]*owedPark
 	// refused are the completions the node's gate refused on a condition, by turn
 	// id, kept so the condition clearing re-fires each at once
 	// ([Coordinator.Readmit]), not a poll later. Under mu.
@@ -1377,6 +1380,7 @@ func NewCoordinator(opts CoordinatorOptions) (*Coordinator, error) {
 		writing:      map[string]*runWrites{},
 		unsettled:    map[string]hostUnsettled{},
 		republish:    map[string]*refirePublish{},
+		parks:        map[string]*owedPark{},
 		refused:      map[string]refusedCompletion{},
 		refiring:     map[string]int{},
 		liftedDuring: map[string]rowHold{},
@@ -1481,6 +1485,7 @@ func (c *Coordinator) Stop() {
 	for turnID := range c.republish {
 		c.dropRepublishLocked(turnID)
 	}
+	c.dropParksLocked("")
 	// Kept completions' re-fires too: nothing waits for them
 	// ([Coordinator.keepLocked]) and the next holder owes the announcement.
 	for turnID := range c.refused {
@@ -4993,19 +4998,31 @@ func (c *Coordinator) reportStopped(ctx context.Context, run PendingRun) {
 }
 
 // FailRun settles a run the turn that launched it cannot suspend into. The engine
-// calls it when the conversation a resume would re-enter never reached the record
-// (none recorded, not serializable, write failed): the job already executes in its
-// box, and marking the record alone would leave it running for nobody, since an
-// inactive record is read by no recovery pass. So it is settled like any lost turn while
-// this node owns the seat. ONLY A RUN STILL LAUNCHING is settled, the one state the
-// failed suspension proves nothing else will act on: a gone record was ended by
-// somebody else, a running run carries a conversation after all (a write reported
-// failed can have landed) and the poll resumes it, any other state belongs to a
-// party that moved it on. An unreadable record is returned (the box is unknown).
-func (c *Coordinator) FailRun(ctx context.Context, turnID, reason, detail string) error {
+// calls it when the conversation a resume would re-enter never reached the record:
+// the job already executes in its box, and marking the record alone would leave it
+// running for nobody, since no recovery pass reads an inactive record. So it is
+// settled like any lost turn while this node owns the seat. ONLY A RUN STILL
+// LAUNCHING is settled, the one state the failed suspension proves nothing else will
+// act on: a gone record was ended by somebody else, a running run carries a
+// conversation after all (a write reported failed can have landed) and the poll
+// resumes it, any other state belongs to a party that moved it on. A RECORD THE
+// STORE DID NOT READ OUT IS ENDED ALL THE SAME, licensed for a launching run alone
+// and kept until the store answers ([Coordinator.oweEnding]): nothing else on this
+// node looks at one. Where the seat is no longer this node's, [ErrSeatNotHeld].
+func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, reason, detail string) error {
 	run, found, err := c.pending.Get(ctx, turnID)
 	if err != nil {
-		return fmt.Errorf("sandbox: reading run %s to settle it: %w", turnID, err)
+		fence, held := c.leaseOf(handle)
+		if !held {
+			return notHeld(ctx, handle, turnID, "ending a run that never parked")
+		}
+		log.WarnContext(ctx, "sandbox_finish_kept", "turn_id", turnID, "error", err.Error(),
+			"detail", "the run's record could not be read to end it; this node ends it once the store answers")
+		c.oweEndingAfter(ctx, PendingRun{TurnID: turnID, AgentHandle: handle}, ending{
+			fence: fence, whileIn: []string{StatusLaunching}, launch: EveryLaunch, reclaim: true,
+			note: &failureNote{reason: reason, detail: detail}, counted: true,
+		}, answerRetrySeed)
+		return nil
 	}
 	if !found || run.Status != StatusLaunching {
 		return nil
@@ -6852,6 +6869,8 @@ func (c *Coordinator) ReleaseSeat(handle string) {
 	// the successor's recovery.
 	c.releaseOwed(handle)
 	c.mu.Lock()
+	// AND ANY PARK STILL OWED, whose run the successor finds launching.
+	c.dropParksLocked(handle)
 	delete(c.runs, handle)
 	// AND THE WRITES OUT ON THE SEAT'S RUNS, same step: a later answer moves
 	// nothing and a recovery here counts each run afresh (countwrite.go).
