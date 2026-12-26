@@ -1,0 +1,51 @@
+name: breaks
+# TEMPORARY, this branch only: a change's tests, and each deliberate break of it, its test expected red.
+on:
+  push:
+    branches: [tmp/large-read]
+permissions:
+  contents: read
+concurrency:
+  group: extraction-breaks
+  cancel-in-progress: true
+jobs:
+  breaks:
+    name: ${{ matrix.do }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        do:
+          - 'bash ../rig/breaks/suite.sh'
+          - 'bash ../rig/breaks/real.sh 0.32.0'
+          - 'bash ../rig/breaks/real.sh 0.28.4'
+          - 'python3 ../rig/breaks/breaks.py 0 5'
+          - 'python3 ../rig/breaks/breaks.py 5 10'
+          - 'python3 ../rig/breaks/breaks.py 10 15'
+          - 'python3 ../rig/breaks/breaks.py 15 20'
+          - 'python3 ../rig/breaks/breaks.py 20 25'
+          - 'python3 ../rig/breaks/breaks.py 25 30'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: rig
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tree
+          ref: d62e1402deea9a130e087bd6c8511f1a51bf9910
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tree/go.mod
+          cache: false
+      - name: run it
+        working-directory: tree
+        env:
+          DO: ${{ matrix.do }}
+        run: |
+          node --version
+          git apply ../rig/breaks/change.patch
+          $DO 2>&1 | tee ../out.txt
+          if grep -qE '^GREEN|^BUILD|^BAD|UNBROKEN' ../out.txt; then exit 1; fi
