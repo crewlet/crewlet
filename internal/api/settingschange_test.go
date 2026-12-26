@@ -65,8 +65,8 @@ func patchSettings(t *testing.T, a *api.App, path, body string, header map[strin
 // status as well; only a change that restarts it is on the record, by the settings it names and nothing else that it says.
 //
 // Mutations: read the patch into floats; make a check a change; leave the tag out, or its quotes in; answer 202 to a change
-// that does nothing, or say nothing of one that somebody has to have it keep; record a check, what a setting holds, or what
-// is none.
+// that does nothing, or say nothing of one that somebody has to have it keep, or of when the node tries it; record a check,
+// what a setting holds, or what is none.
 func TestAChangeReachesTheNodeAsItWasAskedFor(t *testing.T) {
 	t.Parallel()
 	var out engine.SettingsChanged
@@ -90,13 +90,13 @@ func TestAChangeReachesTheNodeAsItWasAskedFor(t *testing.T) {
 		status  int
 		changed bool
 	}{
-		{"", nil, engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings, NeedsKeeping: true, Away: away},
-			change(engine.SettingsChange{}), http.StatusAccepted, true},
+		{"", nil, engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings, NeedsKeeping: true,
+			TriedBy: engine.TriedByRestart, Away: away}, change(engine.SettingsChange{}), http.StatusAccepted, true},
 		{"&now=true&force=true", map[string]string{"If-Match": `"abc123"`, "Content-Type": "application/json"},
-			engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings, Away: away},
+			engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings, TriedBy: engine.TriedByStart, Away: away},
 			change(engine.SettingsChange{Now: true, Force: true, Base: "abc123"}), http.StatusAccepted, true},
 		{"&dry_run=true&now=false", map[string]string{"If-Match": "abc123"},
-			engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings},
+			engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings, TriedBy: engine.TriedByNextStart},
 			change(engine.SettingsChange{Check: true, Base: "abc123"}), http.StatusOK, true},
 		{"&dry_run=false", map[string]string{"If-Match": "*"},
 			engine.SettingsChanged{Node: "node-b", Moves: []config.SettingMove{}, Warnings: []config.CheckedWarning{}},
@@ -111,6 +111,9 @@ func TestAChangeReachesTheNodeAsItWasAskedFor(t *testing.T) {
 		if _, said := body["away"].(map[string]any); rec.Code != tc.status || said != restarts || body["node"] != "node-b" ||
 			body["changed"] != tc.changed || body["needs_keeping"] != tc.out.NeedsKeeping || rec.Header().Get("Cache-Control") != "no-store" {
 			t.Errorf("%q is answered %d %v, want %d and what the node says of itself", tc.query, rec.Code, body, tc.status)
+		}
+		if tried, _ := body["tried_by"].(string); tried != string(tc.out.TriedBy) {
+			t.Errorf("%q is answered as tried by %q, want by %q", tc.query, tried, tc.out.TriedBy)
 		}
 		moved, warned := []any{}, []any{}
 		if tc.changed {
@@ -176,7 +179,7 @@ func TestARequestThatDoesNotSayWhatItChangesIsRefused(t *testing.T) {
 		"settings that are a list": {node, `{"settings": []}`, nil, http.StatusBadRequest, "invalid_body"},
 		"a key beside them":        {node, `{"settings": {}, "dry_run": true}`, nil, http.StatusBadRequest, "invalid_body"},
 		"a body cut short":         {node, `{"settings": {`, nil, http.StatusBadRequest, "invalid_body"},
-		"a body past the bound": {node, `{"settings": {"node": {"owner": "` + strings.Repeat("a", 256<<10) + `"}}}`, nil,
+		"a body past the bound": {node, `{"settings": {"node": {"managed_by": "` + strings.Repeat("a", 256<<10) + `"}}}`, nil,
 			http.StatusRequestEntityTooLarge, "body_too_large"},
 		"a JSON patch": {node, fine, map[string]string{"Content-Type": "application/json-patch+json"},
 			http.StatusUnsupportedMediaType, "unsupported_patch_media_type"},

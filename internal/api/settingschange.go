@@ -46,7 +46,9 @@ type nodeSettingsChanged struct {
 	Warnings []config.CheckedWarning `json:"warnings"`
 	// NeedsKeeping is whether the node, once it is at work with that, goes back unless somebody has it keep it.
 	NeedsKeeping bool `json:"needs_keeping"`
-	// Away is the node's entry of GET /fleet's `away`, null where it restarts for nothing.
+	// TriedBy is what has the node try it, left out where nothing changes.
+	TriedBy engine.SettingsTriedBy `json:"tried_by,omitempty"`
+	// Away is the node's entry of GET /fleet's `away`, null where it does nothing.
 	Away *engine.AwayNode `json:"away"`
 }
 
@@ -54,8 +56,9 @@ type nodeSettingsChanged struct {
 type settingsAsked struct {
 	node   string
 	change engine.SettingsChange
-	// patch is [engine.SettingsChange.Patch] read.
-	patch map[string]any
+	// patch is [engine.SettingsChange.Patch] read, and settings what that names, by path.
+	patch    map[string]any
+	settings []string
 }
 
 func (a *App) changeNodeSettings(w http.ResponseWriter, r *http.Request) {
@@ -68,36 +71,40 @@ func (a *App) changeNodeSettings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	change := asked.change
-	change.By = iam.ActorFor(caller)
 	trusted := a.trusts(r.Context(), caller)
-	change.Trusted = trusted.Allowed
+	change := &asked.change
+	change.By, change.Trusted = iam.ActorFor(caller), trusted.Allowed
 	// WithoutCancel, as [App.serveNodeOrder] has it.
-	out, err := a.fleetNodes.Change(context.WithoutCancel(r.Context()), asked.node, change)
+	out, err := a.fleetNodes.Change(context.WithoutCancel(r.Context()), asked.node, *change)
 	refusal := renderChangeRefusal(err, asked.patch, trusted)
-	settings := config.SettingsNamed(asked.patch)
+	if !change.Check && (err != nil || out.Away != nil) {
+		a.auditNodeOrder(r, change.By, types.NodeOrdered{Ordered: asked.node, Action: opSettingsChange,
+			Settings: asked.settings, Now: change.Now, Force: change.Force}, err, refusal)
+	}
+	answerSettingsChange(w, r, asked, out, err, refusal)
+}
+
+// answerSettingsChange logs what a node made of the change that r asks for, and answers it: out, or refusal, which is err
+// rendered.
+func answerSettingsChange(w http.ResponseWriter, r *http.Request, asked settingsAsked, out engine.SettingsChanged,
+	err error, refusal FleetRefusal) {
+
+	change := asked.change
 	said := []any{"by", change.By.Name, "operator", change.By.OperatorID, "node", asked.node, "op", opSettingsChange,
-		"settings", settings, "now", change.Now, "force", change.Force}
+		"settings", asked.settings, "now", change.Now, "force", change.Force}
 	if err != nil {
 		log.WarnContext(r.Context(), "api_node_order_refused", append(said, "check", change.Check, "code", refusal.Code,
 			"error", err)...)
-	} else if out.Away != nil {
-		log.WarnContext(r.Context(), "api_node_ordered", said...)
-	}
-	if !change.Check && (err != nil || out.Away != nil) {
-		a.auditNodeOrder(r, change.By, types.NodeOrdered{Ordered: asked.node, Action: opSettingsChange,
-			Settings: settings, Now: change.Now, Force: change.Force}, err, refusal)
-	}
-	if err != nil {
 		refusal.Write(w)
 		return
 	}
 	status := http.StatusOK
 	if out.Away != nil {
+		log.WarnContext(r.Context(), "api_node_ordered", said...)
 		status = http.StatusAccepted
 	}
 	writeJSON(w, status, nodeSettingsChanged{Node: out.Node, Changed: len(out.Moves) > 0, Moves: out.Moves,
-		Warnings: out.Warnings, NeedsKeeping: out.NeedsKeeping, Away: out.Away})
+		Warnings: out.Warnings, NeedsKeeping: out.NeedsKeeping, TriedBy: out.TriedBy, Away: out.Away})
 }
 
 // trusts is whether caller may change what only a person changes. WHAT THAT IS the node with the file alone can say, so
@@ -215,7 +222,7 @@ func settingsAskedOf(w http.ResponseWriter, r *http.Request) (settingsAsked, boo
 				"change and null for what is to go"})
 		return out, false
 	}
-	out.change.Patch = sent.Settings
+	out.change.Patch, out.settings = sent.Settings, config.SettingsNamed(out.patch)
 	return out, true
 }
 

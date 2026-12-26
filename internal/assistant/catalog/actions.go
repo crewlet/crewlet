@@ -200,7 +200,8 @@ var resources = []resource{
 				"back, lose for good the messages that only this node's copy holds, or leave undone what "+
 				"only this node did."),
 		Note: "A node that isn't at work with it within 10 minutes goes back to the file it had. Where the " +
-			"change may keep everybody out, so does one that nobody then has keep it."},
+			"change may keep everybody out, so does one that nobody then has keep it. A node whose engine " +
+			"can't run is started with it at once, and one that is stopped tries it once it is started."},
 	{Path: "/fleet/settings/{node}/keep", Action: "keep the changed settings of", Noun: "node",
 		Summary: "It goes on with the settings it was changed to last, and doesn't go back to those it had."},
 	{Path: "/fleet/start/{node}", Says: func(subject) wire.Phrase {
