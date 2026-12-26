@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 )
 
@@ -128,48 +129,56 @@ const maxStateLinks = 40
 
 // distrustStart takes out what a start put in, as the record at record names it, each
 // marketplace's entry before it back in its place ([marketUnlisted]), and then the record;
-// nothing where there is none. One that does not read names nothing to take out, and is
-// dropped, said.
-func distrustStart(record string, stderr io.Writer) error {
-	raw, err := readBounded(record, maxConfig)
+// nothing where there is none. EACH ON ITS OWN: a list that cannot be written keeps no
+// folder trusted. left is what is still in, on record for the next start, nil with an error
+// where the record could not be read. One that is no record names nothing to take out, and
+// is dropped, said.
+func distrustStart(record string, stderr io.Writer) (left *claudeAdded, err error) {
+	raw, err := readWhole(record, claudeStateMax) // it holds entries of lists read to as much
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return &claudeAdded{}, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var added claudeAdded
-	if err = json.Unmarshal(raw, &added); err != nil {
-		fmt.Fprintf(stderr, "notehelper: the record of the folder a run trusted, %s, does not read and is dropped: %v\n", record, err)
-		return os.Remove(record)
+	left = &claudeAdded{}
+	if err = json.Unmarshal(raw, left); err != nil {
+		fmt.Fprintf(stderr, "notehelper: the record of what a run put into Claude Code's own files, %s, does not read and is dropped: %v\n",
+			record, err)
+		return &claudeAdded{}, os.Remove(record)
 	}
-	for _, m := range added.Markets {
-		err = editState(m.List, func(raw []byte) ([]byte, error) { return marketUnlisted(raw, m) })
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+	var failed []error
+	out := func(file string, next func(raw []byte) ([]byte, error)) bool {
+		oerr := editState(file, next)
+		if oerr == nil || errors.Is(oerr, fs.ErrNotExist) {
+			return true
 		}
+		failed = append(failed, fmt.Errorf("%s: %w", file, oerr))
+		return false
 	}
-	if added.Folder == "" {
-		return os.Remove(record)
-	}
-	err = editState(added.File, func(raw []byte) ([]byte, error) {
-		next, changed, unread := claudeTrusted(raw, added.Folder, false)
+	left.Markets = slices.DeleteFunc(left.Markets, func(m addedMarket) bool {
+		return out(m.List, func(raw []byte) ([]byte, error) { return marketUnlisted(raw, m) })
+	})
+	if left.Folder != "" && out(left.File, func(raw []byte) ([]byte, error) {
+		next, changed, unread := claudeTrusted(raw, left.Folder, false)
 		if !changed {
 			return nil, unread
 		}
 		return next, unread
-	})
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	}) {
+		left.addedTrust = addedTrust{}
 	}
-	return os.Remove(record)
+	if len(failed) == 0 {
+		return left, os.Remove(record)
+	}
+	return left, errors.Join(append(failed, left.write(record))...)
 }
 
 // runClaudeDistrust is [distrustStart] for the record at -config: a run's end, and the
 // next clear after one that was killed.
 func runClaudeDistrust(_ context.Context, f flags, _ io.Reader, _, stderr io.Writer, _ func(string) string) int {
-	if err := distrustStart(f.config, stderr); err != nil {
-		fmt.Fprintf(stderr, "notehelper: taking out the folder the run's start trusted: %v\n", err)
+	if _, err := distrustStart(f.config, stderr); err != nil {
+		fmt.Fprintf(stderr, "notehelper: taking out what the run's start put into Claude Code's own files: %v\n", err)
 		return exitError
 	}
 	return exitDone

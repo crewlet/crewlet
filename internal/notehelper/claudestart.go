@@ -45,9 +45,9 @@ var claudeSettingsFiles = []string{".claude/settings.json", ".claude/settings.lo
 // state goes with the start ([trustStart]); an earlier run's goes first.
 func (rc *launchRepoConfig) startInside(state, work string, first []string, getenv func(string) string,
 	stderr io.Writer) (start *checkoutStart, listed string, err error) {
-	stale := distrustStart(rc.TrustAdded, stderr)
+	left, stale := distrustStart(rc.TrustAdded, stderr)
 	if stale != nil {
-		fmt.Fprintf(stderr, "notehelper: taking out the folder an earlier run trusted: %v\n", stale)
+		fmt.Fprintf(stderr, "notehelper: taking out what an earlier run put into Claude Code's own files: %v\n", stale)
 	}
 	names, err := finishedCheckouts(work, first)
 	if err != nil {
@@ -64,8 +64,6 @@ func (rc *launchRepoConfig) startInside(state, work string, first []string, gete
 	if len(names) > 0 && loads[0] {
 		real, why := startDir(work, names[0], getenv(claudeStartAbove))
 		if why == "" {
-			// THE RECORD OF AN EARLIER RUN'S STAYS while what that one put in is still there:
-			// written over, nothing would take it out.
 			own := claudePlugins(real)
 			if added, judged, err = rc.listMarkets(own, stale, getenv); err != nil {
 				why = "its folder of plugins could not be put into Claude Code's list of marketplaces: " + err.Error()
@@ -76,7 +74,10 @@ func (rc *launchRepoConfig) startInside(state, work string, first []string, gete
 		} else {
 			start = &checkoutStart{name: names[0], trusted: true}
 			at, where = filepath.Join(work, start.name), "`"+start.name+"`"
-			if err = stale; err == nil {
+			// WHAT AN EARLIER RUN PUT IN STAYS ON RECORD while it is still there: written
+			// over, nothing would take it out. The record has room for one folder.
+			if err = stale; left != nil && left.Folder == "" {
+				added.Markets = append(added.Markets, left.Markets...)
 				err = trustStart(rc.TrustAdded, real, added, getenv)
 			}
 			if err != nil {

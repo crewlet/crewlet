@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/repoconfig"
@@ -314,7 +315,8 @@ const claudeMarketTime = "2006-01-02T15:04:05.000Z"
 // CODE, a run would load the old folder's plugins and only the next one the checkout's,
 // and none at all in a home that is new, for a path relative to the checkout (measured on
 // 2.1.358). One that names the folder already stays as it is, and so do all others. A list
-// outside the home is another's, and is not written.
+// outside the home is another's, and is not written: one a link leads to, and one on a disk
+// mounted into it, which other boxes may share, each with a record of its own.
 //
 // FOR THE RUN ALONE, as the folder's trust is: added is what it put in, on record at
 // rc.TrustAdded before it was, and gone again on an error. Left there, a run that nothing
@@ -334,7 +336,8 @@ func (rc *launchRepoConfig) listMarkets(own ownPlugins, stale error, getenv func
 		}
 	}
 	if err != nil {
-		return claudeAdded{}, nil, errors.Join(err, distrustStart(rc.TrustAdded, io.Discard))
+		_, undone := distrustStart(rc.TrustAdded, io.Discard)
+		return claudeAdded{}, nil, errors.Join(err, undone)
 	}
 	return added, judged, nil
 }
@@ -352,6 +355,9 @@ func (rc *launchRepoConfig) listIn(home, folder string, markets map[string]ownMa
 	if !within(home, file) {
 		return fmt.Errorf("%s is outside the home", file)
 	}
+	if one, err := sameDisk(home, filepath.Dir(file)); err != nil || !one {
+		return cmp.Or(err, fmt.Errorf("%s is on another disk than the home, which other boxes may share", file))
+	}
 	return editState(file, func(raw []byte) ([]byte, error) {
 		next, put, err := marketsListed(raw, markets, time.Now())
 		if err != nil || len(put) == 0 {
@@ -363,6 +369,17 @@ func (rc *launchRepoConfig) listIn(home, folder string, markets map[string]ownMa
 		}
 		return next, added.write(rc.TrustAdded)
 	})
+}
+
+// sameDisk reports whether the directories a and b are on one file system.
+func sameDisk(a, b string) (bool, error) {
+	var on [2]syscall.Stat_t
+	for i, dir := range []string{a, b} {
+		if err := syscall.Stat(dir, &on[i]); err != nil {
+			return false, &fs.PathError{Op: "stat", Path: dir, Err: err}
+		}
+	}
+	return on[0].Dev == on[1].Dev, nil
 }
 
 // madeUnder is the directory dir, links followed, made with those above it where there is

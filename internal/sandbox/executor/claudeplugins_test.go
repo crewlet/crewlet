@@ -14,38 +14,45 @@ import (
 // claudePluginsView is a stand-in `claude` whose init event names the plugins of
 // $HOME/plugins, after a start hook's, and which then answers, or, where $HOME/waits is,
 // waits for good, so that only the script ends it. Where $HOME/blinds is, what the start
-// judged is gone by then.
+// judged is gone by then; where $HOME/breaks is, the note helper; and where $HOME/mute is,
+// there is no init event.
 const claudePluginsView = `#!/bin/sh
 case "$1" in --version) echo '2.1.358 (Claude Code)'; exit 0;; esac
 cat > /dev/null
 [ ! -f "$HOME/blinds" ] || find "$HOME/.crewlet" -name start-plugins.json -exec rm {} +
+[ ! -f "$HOME/breaks" ] || find "$HOME/.crewlet" -name claude-notehelper -exec rm {} +
 printf '%s\n' '{"type":"system","subtype":"hook_started","hook_event":"SessionStart"}'
-printf '{"type":"system","subtype":"init","cwd":"/w","session_id":"s","tools":["Bash"],"mcp_servers":[],"model":"m","plugins":%s}\n' "$(cat "$HOME/plugins")"
+[ -f "$HOME/mute" ] || printf '{"type":"system","subtype":"init","cwd":"/w","session_id":"s","tools":["Bash"],"mcp_servers":[],"model":"m","plugins":%s}\n' "$(cat "$HOME/plugins")"
 while [ -f "$HOME/waits" ]; do sleep 1; done
 echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'
 `
 
 // A CLAUDE CODE RUN IN A CHECKOUT ENDS WHERE IT LOADED A PLUGIN FROM A FOLDER ITS SEAT DID
 // NOT TRUST, its failure naming both; one that lacks a plugin the checkout switches on says
-// so and works on; one whose plugins could not be looked at ends too; and a run started in
-// the workspace is asked nothing.
+// so and works on; one whose plugins could not be looked at ends too, but for one whose
+// stream does not say, which says that; and a run started in the workspace is asked nothing.
 //
 // Mutations, each red: leave the look at the plugins out of the run's script; take one that
-// says nothing for a yes.
+// says nothing for a yes, or a helper that is gone; end a run whose stream has no event, or
+// say nothing of it.
 func TestAClaudeRunEndsOnAPluginItsSeatDidNotTrust(t *testing.T) {
 	t.Parallel()
 	const settings = `{"extraKnownMarketplaces":{"team":{"source":{"source":"directory","path":"./tools"}}},"enabledPlugins":{"lint@team":true}}`
 	for name, tc := range map[string]struct {
 		plugins    string // HERE standing for the checkout, HOME for the box's home
 		untrusted  bool
-		blind      bool
+		with       string // the file of the box's home that has the stand-in do otherwise
 		fails, say string
 	}{
 		"the trusted folder's": {plugins: `[{"name":"lint","path":"HERE/tools/lint","source":"lint@team"}]`},
 		"another folder's": {plugins: `[{"name":"lint","path":"HOME/old/lint","source":"lint@team"}]`,
 			fails: `it loaded the plugin "lint@team" from "HOME/old/lint"`},
-		"a look that fails": {plugins: `[{"name":"lint","path":"HERE/tools/lint","source":"lint@team"}]`, blind: true,
+		"a look that fails": {plugins: `[{"name":"lint","path":"HERE/tools/lint","source":"lint@team"}]`, with: "/blinds",
 			fails: "the plugins Claude Code started with could not be held to the trusted config"},
+		"a helper that is gone": {plugins: `[{"name":"lint","path":"HERE/tools/lint","source":"lint@team"}]`, with: "/breaks",
+			fails: "could not be held to the trusted config of the checkout it starts in: "},
+		"no init event": {plugins: `[]`, with: "/mute",
+			say: "could not tell which plugins Claude Code started with: no init event was read in its stream"},
 		"none": {plugins: `[]`, say: `the plugin "lint@team", which the repository's .claude/settings.json switches on`},
 		"a run in the workspace": {plugins: `[{"name":"lint","path":"HOME/old/lint","source":"lint@team"}]`,
 			untrusted: true},
@@ -63,8 +70,8 @@ func TestAClaudeRunEndsOnAPluginItsSeatDidNotTrust(t *testing.T) {
 			if tc.fails != "" {
 				plantFile(t, box.Home()+"/waits", "")
 			}
-			if tc.blind {
-				plantFile(t, box.Home()+"/blinds", "")
+			if tc.with != "" {
+				plantFile(t, box.Home()+tc.with, "")
 			}
 			trusts := &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: repoconfig.ClaudeCode}}
 			if !tc.untrusted {

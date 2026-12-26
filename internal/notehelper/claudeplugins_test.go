@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -341,6 +343,86 @@ func TestAnEntryWrittenDuringTheRunStays(t *testing.T) {
 	}
 	if got := read(t, r.knownList()); got != theirs {
 		t.Errorf("the list is %s, want %s", got, theirs)
+	}
+}
+
+// WHAT CANNOT BE TAKEN OUT KEEPS NOTHING ELSE IN: a list that became read-only keeps no
+// folder trusted, and no later start from its folder's trust, in a checkout without plugins
+// of its own. What is still in stays on record, beside what such a start puts in, and goes
+// once it can; until then a checkout with plugins of its own is started above.
+//
+// Mutations, each red: end the undo at the first that fails; drop the record; write a later
+// start's over it; or trust no folder while one is there.
+func TestAListThatCannotBeWrittenKeepsNothingElseIn(t *testing.T) {
+	t.Parallel()
+	r := newClaudeRig(t, "api", "web")
+	r.team(t, teamMarket("./tools"), teamFiles("tools"))
+	r.trust(t, "api")
+	r.trust(t, "web")
+	const before = `{"team":{"source":{"source":"directory","path":"/gone"},"installLocation":"/gone"}}`
+	writeTree(t, r.home, map[string]string{".claude/plugins/known_marketplaces.json": before})
+	trusted := func() bool { return strings.Contains(read(t, filepath.Join(r.home, ".claude.json")), claudeTrustKey) }
+	undo := func() int {
+		return runClaudeDistrust(t.Context(), flags{config: r.record()}, nil, nil, io.Discard, r.getenv)
+	}
+
+	if start, list, said := r.launch(t, "api"); start != "api" || !trusted() {
+		t.Fatalf("the run starts in %q\n%s\n%s", start, list, said)
+	}
+	writable := func(mode fs.FileMode) {
+		if err := os.Chmod(r.knownList(), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writable(0o400)
+	if code := undo(); code == exitDone || trusted() {
+		t.Errorf("the end exits %d with the list read-only, and the folder is trusted: %t", code, trusted())
+	}
+	if start, list, _ := r.launch(t, "api"); start != "" || !strings.Contains(listed(list, "api"), "an earlier run") {
+		t.Errorf("a start with a list still read-only is in %q, told %q", start, listed(list, "api"))
+	}
+	if start, list, said := r.launch(t, "web"); start != "web" || !trusted() {
+		t.Errorf("the checkout without plugins starts in %q, its folder trusted: %t\n%s\n%s", start, trusted(), list, said)
+	}
+
+	writable(0o600)
+	if code := undo(); code != exitDone || trusted() {
+		t.Errorf("the end exits %d with the list writable again, and a folder is trusted: %t", code, trusted())
+	}
+	if got := read(t, r.knownList()); !reflect.DeepEqual(entriesOf(t, got), entriesOf(t, before)) {
+		t.Errorf("the list is left as %s, want %s", got, before)
+	}
+	if _, err := os.Stat(r.record()); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the record is still there: %v", err)
+	}
+}
+
+// A RUN KILLED BETWEEN ITS RECORD AND ITS LIST PUT NOTHING IN, and its undo takes nothing
+// out; one record undoes every marketplace it names, each with the entry before it.
+func TestARecordIsUndoneByWhatTheListHolds(t *testing.T) {
+	t.Parallel()
+	entry := func(at string) string {
+		return `{"source":{"source":"directory","path":"` + at + `"},"installLocation":"` + at + `"}`
+	}
+	for name, tc := range map[string]struct{ list, want string }{
+		"both put in":    {`{"a":` + entry("/ours/a") + `,"b":` + entry("/ours/b") + `,"c":1}`, `{"a":` + entry("/was") + `,"c":1}`},
+		"neither yet":    {`{"a":` + entry("/was") + `,"c":1}`, `{"a":` + entry("/was") + `,"c":1}`},
+		"one of the two": {`{"a":` + entry("/ours/a") + `}`, `{"a":` + entry("/was") + `}`},
+	} {
+		dir := t.TempDir()
+		list, record := filepath.Join(dir, "known.json"), filepath.Join(dir, "added.json")
+		added := claudeAdded{Markets: []addedMarket{{List: list, Name: "a", Folder: "/ours/a", Was: json.RawMessage(entry("/was"))},
+			{List: list, Name: "b", Folder: "/ours/b"}}}
+		if err := errors.Join(os.WriteFile(list, []byte(tc.list), 0o600), added.write(record)); err != nil {
+			t.Fatal(err)
+		}
+		left, err := distrustStart(record, io.Discard)
+		if err != nil || len(left.Markets) != 0 {
+			t.Errorf("%s: %v, with %+v still in", name, err, left)
+		}
+		if got := read(t, list); !reflect.DeepEqual(entriesOf(t, got), entriesOf(t, tc.want)) {
+			t.Errorf("%s: the list is %s, want %s", name, got, tc.want)
+		}
 	}
 }
 
