@@ -1973,7 +1973,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		return nil, errors.New("api: the engine opened no access estate: " +
 			"engine.New opens it beside the identity estate on every node holding the estate")
 	}
-	moduleSurface, err := api.NewModuleSurface(e)
+	moduleSurface, err := api.NewModuleSurface(e, boot.Modules)
 	if err != nil {
 		return nil, err
 	}

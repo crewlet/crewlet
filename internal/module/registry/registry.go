@@ -130,6 +130,10 @@ type Client struct{ http *http.Client }
 // New is a client over the public-address guard.
 func New() *Client { return over(httpx.Guarded(0)) }
 
+// Own is a client for an address the node's operator wrote, which may be a
+// registry inside their own network.
+func Own() *Client { return over(httpx.Client(0)) }
+
 // over takes a client's transport and holds every redirect to https: the
 // digest would catch changed bytes, and nothing would catch a changed manifest.
 func over(c *http.Client) *Client {

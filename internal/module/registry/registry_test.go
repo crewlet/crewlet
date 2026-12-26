@@ -502,6 +502,10 @@ func TestAPublishedModuleIsFetchedAndNeverReplaced(t *testing.T) {
 	if err := c.Push(t.Context(), stripe, []byte("other bytes"), login); !errors.Is(err, registry.ErrPublished) || len(h.puts) != 3 {
 		t.Errorf("other bytes under one version: %v, stored %q", err, h.puts)
 	}
+	// A STORE'S LIST is always replaced.
+	if err := c.Replace(t.Context(), stripe, []byte("the next list"), login); err != nil || len(h.puts) != 6 {
+		t.Errorf("the next list: %v, stored %q", err, h.puts)
+	}
 }
 
 func TestAPublishWithoutTheRightSignInSaysSo(t *testing.T) {
