@@ -128,6 +128,37 @@ func TestAnUnansweredKeepLeavesItsBox(t *testing.T) {
 	}
 }
 
+// A SILENT STORE LETS NO BOX GO ON THE COUNT OF WHAT WAS SILENT BEFORE IT: the node's records did
+// not answer, then the runs bucket's clock for longer than the records are asked for. The box
+// stays, and is kept once both answer.
+//
+// Mutation: bound every silence by the first look that got no answer, and the clock's deletes it.
+func TestAStoresSilenceAfterTheRecordsLeavesTheBox(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		rig, logbook, provider, records, _, m := keepingNode(t, 32<<30)
+		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
+		run := decideSettled(t, rig, "t2", CaptureLanded)
+		records.listErr = errors.New("no answer")
+		endUnanswered(t, rig, run)
+		if rig.coordinator.unlookedSince(run).IsZero() {
+			t.Fatal("the premise: the records' silence is not counted")
+		}
+		records.listErr = nil
+		rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"RunsNow"}}
+		rig.now = rig.now.Add(2 * keepUnlookedFor)
+		rig.fireRetries()
+		if slices.Contains(provider.KilledIDs(), run.SandboxID) || rig.gone("t2") {
+			t.Fatal("the box went on the clock's silence, counted from the records'")
+		}
+		rig.coordinator.pending = rig.pending
+		rig.fireRetries()
+		if _, kept := records.record(run.SandboxID); !kept || !rig.gone("t2") {
+			t.Errorf("once both answered the box is recorded %v, its ending finished %v; want it kept", kept, rig.gone("t2"))
+		}
+	})
+}
+
 // A STORE'S SILENCE HOLDS A BOX NO LONGER THAN ITS AGE, nor one nothing would keep. Mutation: ask
 // for the head, or the clock, before the box's own refusals, and it waits for no use.
 func TestABoxNobodyWouldKeepWaitsForNoStore(t *testing.T) {
