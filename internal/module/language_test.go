@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
 // message is a delivery as the engine hands one to a definition.
@@ -263,6 +266,43 @@ func TestWordsHaveThreePartsAndNoMore(t *testing.T) {
 	}
 }
 
+// TestATextIsFilledForWhoReadsIt holds that a place with no value keeps its
+// name among words, where it says what is still to come, and that a link
+// holding one leads nowhere: with a hole in it, it leads somewhere else.
+func TestATextIsFilledForWhoReadsIt(t *testing.T) {
+	text := vendortext.Text{
+		vendortext.W("In "), vendortext.W("{company.title}'s settings").At("https://acme.example.com/{company.path}/x"),
+		vendortext.W(" paste "), vendortext.UI("Webhooks", "{company.path}"),
+	}
+	fill := func(values map[string]string) vendortext.Text {
+		return Words(text, func(place string, link bool) (string, bool) {
+			v, ok := values[place]
+			if link {
+				v = url.PathEscape(v)
+			}
+			return v, ok
+		})
+	}
+	whole := fill(map[string]string{"company.title": "Acme", "company.path": "a b"})
+	if whole[1].Text != "Acme's settings" || whole[1].URL != "https://acme.example.com/a%20b/x" {
+		t.Errorf("filled it is %+v", whole)
+	}
+	// A name on the vendor's screen is the vendor's, and stays as it was written.
+	if !slices.Equal(whole[3].UI, []string{"Webhooks", "{company.path}"}) {
+		t.Errorf("the vendor's own words became %q", whole[3].UI)
+	}
+	half := fill(map[string]string{"company.title": "Acme"})
+	if half[1].Text != "Acme's settings" || half[1].URL != "" {
+		t.Errorf("without the path the link is %+v", half[1])
+	}
+	if none := fill(nil); none[1].Text != "{company.title}'s settings" || none[0].Text != "In " {
+		t.Errorf("without a value it is %+v", none)
+	}
+	if text[1].Text != "{company.title}'s settings" || !strings.Contains(text[1].URL, "{company.path}") {
+		t.Errorf("filling a text changed the definition's own: %+v", text[1])
+	}
+}
+
 // TestTheClosedSetsKnowTheirOwn holds each set's Valid to its list.
 func TestTheClosedSetsKnowTheirOwn(t *testing.T) {
 	check := func(name string, valid bool, unknown bool) {
@@ -389,11 +429,11 @@ func TestASettingsValueIsWorkedOut(t *testing.T) {
 		{"company.workspace", map[string]any{"company.workspace": ""}, nil},
 		{"company.plan", nil, "team"},
 		{"company.plan", map[string]any{"company.plan": "enterprise"}, "enterprise"},
-		{"company.region", map[string]any{"company.region": "eu"}, nil},
-		{"company.region", map[string]any{"company.region": "eu", "company.plan": "enterprise"}, "eu"},
-		{"company.region.files", map[string]any{"company.region": "eu", "company.plan": "enterprise"}, "files-eu"},
-		{"company.region.mcp", map[string]any{"company.region": "us", "company.plan": "enterprise"}, nil},
-		{"company.region.files", map[string]any{"company.region": "eu", "company.plan": "team"}, nil},
+		{"company.region.files", nil, "files-eu"},
+		{"company.region.files", map[string]any{"company.region": "us"}, "files"},
+		{"company.region.mcp", map[string]any{"company.region": "us"}, nil},
+		{"company.audit_key", map[string]any{"company.audit_key": "k"}, nil},
+		{"company.audit_key", map[string]any{"company.audit_key": "k", "company.plan": "enterprise"}, "k"},
 		{"company.quiet", nil, false},
 		{"company.quiet", map[string]any{"company.quiet": true}, true},
 		{"company.loud", nil, true},
@@ -416,9 +456,21 @@ func TestASettingsValueIsWorkedOut(t *testing.T) {
 		t.Errorf("an answer the form no longer offers says %v", err)
 	}
 	down := errors.New("the store did not answer")
-	for _, place := range []string{"company.workspace", "company.region", "company.team"} {
+	for _, place := range []string{"company.workspace", "company.audit_key", "company.team"} {
 		if _, _, err := d.Value(place, func(string) (any, bool, error) { return nil, false, down }); !errors.Is(err, down) {
 			t.Errorf("{%s} from a store that is down says %v", place, err)
+		}
+	}
+	for _, c := range []struct {
+		place, plan string
+		want        bool
+	}{
+		{"company.audit_key", "team", false}, {"company.audit_key", "enterprise", true},
+		{"company.workspace", "team", true}, {"company.team", "team", true}, {"agent.handle", "team", true}, {"jwt", "team", true},
+	} {
+		asked, err := d.Asked(c.place, func(place string) (any, bool, error) { return c.plan, place == "company.plan", nil })
+		if err != nil || asked != c.want {
+			t.Errorf("on the plan %s, {%s} is asked for: %t, %v, want %t", c.plan, c.place, asked, err, c.want)
 		}
 	}
 	for place, want := range map[string]bool{"company.api_key": true, "company.signing_secret": true, "agent.token": true, "company.team": false, "company.workspace": false, "agent.handle": false, "args.issue": false} {
