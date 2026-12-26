@@ -14,10 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog/... ./internal/worklet'
-          - 'seeds 10040000-10040500 10060000-10060500'
-          - 'seeds 0-500 7000000-7000500 10000000-10000500'
+          - 'one TestAStoppedPeerIsPassedOnlyWhereNoEvictionCounts TestNobodyIsSentToEvictWhereTheFloorCantBeRead TestTwoRunningNodesThatBothStoppedAreToldOneWay'
+          - 'one TestWhatTwoCopiesOfALostTailNeverReadIsNotNamed TestTheJudgeGoesBackWithTheLog TestWhatAPeersBackupBroughtBackIsAskedAbout TestWhatABackupBroughtBackIsAskedAboutAgain TestWhatABackupBroughtBackIsAskedAboutOverAnyRows'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 55854974e4a3aa91b53f9cfdd7be2b929eb15d29
+          ref: a61cb627986128eb4ac30c35d0c8521b98046347
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
