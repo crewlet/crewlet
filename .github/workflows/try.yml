@@ -14,10 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'step 0de36e1fd951794990b287ed385873e5b6f8519b 22b6947776eb694b840cff0c9df3d4df62dcd7dd'
-          - 'step 72c1b85a4a73de4779debb4188279bc36cc23028 c7a9ba23cfa5ab6eb66150a9892c04cf743999c8'
-          - 'step 7799ac30db0c86f92272cb2a3f08dde98c327acd 996dd28874a98e8404a8984e4f2be21504d936dc'
-          - 'step 7a5ec873490f9f3ffd8d68d1c3038225b5b691f5 3c36e53dbbfcfee6d75fd04e3aca1e125280e6f4'
+          - 'one TestTheAnswerCountsWhatAnEvictedPeerWrote'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: f34343e687c9899823b8427cd778e416590621ac
+          ref: 1dc61d90d3a65d32e94baa0ab25394c90217ab6c
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
