@@ -1111,12 +1111,27 @@ func (w *Writer) revoke(ctx context.Context, personID, opID, reason string) (End
 		w.request(ctx, &rec, opID, statelog.PatternArbitrated, decide))
 	ended := Ended{Result: result, Epoch: current + 1}
 	if result.Collapsed {
-		// AN EARLIER ASK'S RECORD LANDED, so this decision's epoch was never
-		// published. The one before it is stated: at most what that record
-		// moved the person to, so no later session is taken for an ended one.
-		ended.Epoch = current
+		ended.Epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, personID) })
 	}
 	return ended, err
+}
+
+// standsAt is the counter an end asked for again states: what read finds in these
+// rows NOW. The ledger answers a repeat before its decide ([statelog.Result.Collapsed]),
+// so decided comes from a round nothing published, or from none.
+//
+// TRUE WHICHEVER RECORD MOVED IT: what was opened below the counter is over, and
+// what was opened since is not below it. Rows that can't be read leave decided,
+// which is at most what the landed record moved to.
+func (w *Writer) standsAt(ctx context.Context, decided uint64, read func(*sql.Tx) (uint64, error)) uint64 {
+	var now uint64
+	if err := w.db.Read(ctx, func(tx *sql.Tx) (err error) {
+		now, err = read(tx)
+		return err
+	}); err != nil {
+		return decided
+	}
+	return max(now, decided)
 }
 
 // InvalidateAll ends every session in the company at once, and every machine
@@ -1173,8 +1188,7 @@ func (w *Writer) invalidateAll(ctx context.Context, opID, reason string) (Ended,
 	})
 	ended := Ended{Result: result, Generation: generation}
 	if result.Collapsed {
-		// THE ONE BEFORE IT, for [Writer.revoke]'s reason.
-		ended.Generation = current
+		ended.Generation = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return generationOf(ctx, tx) })
 	}
 	return ended, err
 }
@@ -1223,8 +1237,7 @@ func (w *Writer) setStage(ctx context.Context, personID string, stage iam.Stage,
 	result, err := w.publish(ctx,
 		w.request(ctx, &rec, opID, statelog.PatternArbitrated, decide))
 	if result.Collapsed {
-		// THE ONE BEFORE IT, for [Writer.revoke]'s reason.
-		epoch = current
+		epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, personID) })
 	}
 	return Ended{Result: result, Epoch: epoch}, err
 }

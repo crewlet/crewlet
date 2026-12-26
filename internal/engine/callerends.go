@@ -268,12 +268,17 @@ func (t *endedThrough) credential(id string, at statelog.Position) {
 	t.held.credentials = next
 }
 
+// everybody is [endedThrough.revoke] for the whole company, the furthest of each
+// kind too: an end asked for again states where the company stands at the first
+// ask's position.
 func (t *endedThrough) everybody(generation uint64, at statelog.Position) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if generation >= t.held.everybody.epoch {
-		t.held.everybody = endedEpoch{epoch: generation, at: at}
+	held := t.held.everybody
+	if held.at.Packed() > at.Packed() {
+		at = held.at
 	}
+	t.held.everybody = endedEpoch{epoch: max(generation, held.epoch), at: at}
 }
 
 // before is what own's next read is corrected by, taken BEFORE that read, so

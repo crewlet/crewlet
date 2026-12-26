@@ -26,21 +26,16 @@ type directoryOfTwo struct {
 	t    *testing.T
 	node *Engine
 
-	admin, lineage             string
+	admin, lineage, proof      string
 	colleague, token, password string
 }
 
 func newDirectoryOfTwo(t *testing.T) *directoryOfTwo {
 	t.Helper()
 	d := &directoryOfTwo{t: t, node: bootDirectoryNode(t, nil)}
-	var proof string
-	d.admin, proof = d.enrol("dana.founder", founderSeat, iam.GrantAdmin)
+	d.admin, d.proof = d.enrol("dana.founder", founderSeat, iam.GrantAdmin)
 	d.colleague, d.password = d.enrol("priya.shah", colleagueSeat)
-	d.lineage = uuid.Must(uuid.NewV7()).String()
-	_, err := d.node.IAMWriter().OpenSession(t.Context(), iamdomain.SessionStart{Lineage: d.lineage, Person: d.admin,
-		OpID: statelog.StepOpID(d.lineage, "session"), AbsoluteExpiresAt: d.node.FleetTime().DeadlineIn(time.Hour),
-		ProvedAt: d.node.FleetTime().Proved(), Proof: iamdomain.SessionProof{Password: proof}})
-	d.must("open the administrator's session", err)
+	d.signIn()
 	secret, err := credential.NewTokenSecret()
 	d.must("make a token", err)
 	d.token = uuid.Must(uuid.NewV7()).String()
@@ -52,6 +47,16 @@ func newDirectoryOfTwo(t *testing.T) *directoryOfTwo {
 		OpID: caseOp(), Reason: "a case"})
 	d.must("mint the colleague's token", err)
 	return d
+}
+
+// signIn opens the administrator a session, the one every later ask is made under.
+func (d *directoryOfTwo) signIn() {
+	d.t.Helper()
+	d.lineage = uuid.Must(uuid.NewV7()).String()
+	_, err := d.node.IAMWriter().OpenSession(d.t.Context(), iamdomain.SessionStart{Lineage: d.lineage, Person: d.admin,
+		OpID: statelog.StepOpID(d.lineage, "session"), AbsoluteExpiresAt: d.node.FleetTime().DeadlineIn(time.Hour),
+		ProvedAt: d.node.FleetTime().Proved(), Proof: iamdomain.SessionProof{Password: d.proof}})
+	d.must("open the administrator's session", err)
 }
 
 func caseOp() string { return statelog.NewOpID(time.Now(), "case") }
@@ -397,19 +402,64 @@ func TestACopyOutOfServiceChangesNobodyItself(t *testing.T) {
 	if now := d.node.IAM().Through(); now != before {
 		t.Errorf("the own rows moved to %v, want %v: something was written here", now, before)
 	}
-	// ASKED AGAIN WHILE NOBODY ANSWERED, under one operation: that node is a real one,
-	// on the machine's clock.
 	through, op := d.pages(false, nil), caseOp()
-	result := statelog.Result{Outcome: statelog.OutcomeUnknown}
-	var err error
-	for ask := 0; ask < 10 && err == nil && result.Outcome == statelog.OutcomeUnknown; ask++ {
-		result, err = through.SetStage(t.Context(), d.colleague, iam.StageSuspended, op, "a case")
-	}
-	if err != nil || !durable(result) {
+	if result, err := untilAnswered(func() (statelog.Result, error) {
+		return through.SetStage(t.Context(), d.colleague, iam.StageSuspended, op, "a case")
+	}); err != nil || !durable(result) {
 		t.Errorf("through a data node = %+v, %v, want them suspended", result, err)
 	}
 	if row, err := d.node.IAM().Person(t.Context(), d.colleague); err != nil || row.Stage != iam.StageSuspended {
 		t.Errorf("the colleague is %q (%v), want suspended", row.Stage, err)
+	}
+}
+
+// untilAnswered asks for one change again while nobody answered, as a person does:
+// the node asked is a real one, on the machine's clock.
+func untilAnswered(ask func() (statelog.Result, error)) (result statelog.Result, err error) {
+	for range 10 {
+		if result, err = ask(); err != nil || result.Outcome != statelog.OutcomeUnknown {
+			return result, err
+		}
+	}
+	return result, err
+}
+
+// A SIGN-OUT ASKED FOR AGAIN HOLDS HERE AS THE FIRST WOULD HAVE: its answer was
+// lost, and once the other data nodes are gone too, this node's own rows let nobody
+// back in on the token they still hold. Mutation: hold what the repeat's own decision
+// read, and both are served.
+func TestASignOutAskedForAgainHoldsHere(t *testing.T) {
+	t.Parallel()
+	d := newDirectoryOfTwo(t)
+	stood, err := d.node.IAM().MachineToken(t.Context(), d.token)
+	d.must("read the token", err)
+	for name, tc := range map[string]struct {
+		lost  func(context.Context, estate.ChangeAuthor, estate.PeopleChange) (iamdomain.Ended, error)
+		again func(w PeopleWriter, op string) (statelog.Result, error)
+	}{
+		"one person's": {d.changes().EndSessions, func(w PeopleWriter, op string) (statelog.Result, error) {
+			return w.Revoke(t.Context(), d.colleague, op, "a case")
+		}},
+		"everybody's": {d.changes().EndEveryone, func(w PeopleWriter, op string) (statelog.Result, error) {
+			return w.InvalidateAll(t.Context(), op, "a case")
+		}},
+	} {
+		in := about(d.colleague, "")
+		if first, err := tc.lost(t.Context(), d.asker(), in); err != nil || !durable(first.Result) {
+			t.Fatalf("%s = %+v, %v, want it to land", name, first, err)
+		}
+		d.signIn() // Everybody's end ended the session it was asked under.
+		w := d.pages(false, nil)
+		if result, err := untilAnswered(func() (statelog.Result, error) { return tc.again(w, in.OpID) }); err != nil ||
+			!durable(result) || !result.Collapsed {
+			t.Fatalf("%s asked for again = %+v, %v, want the one that landed", name, result, err)
+		}
+		row := stood
+		w.engine.endedThrough.before(nil, true).token(d.token, &row)
+		if row.Owner.Epoch <= row.Epoch && row.FleetGeneration <= row.Generation {
+			t.Errorf("%s: the token is served on this node's own rows, at epoch %d and generation %d", name,
+				row.Owner.Epoch, row.FleetGeneration)
+		}
 	}
 }
 

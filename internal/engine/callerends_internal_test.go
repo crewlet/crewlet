@@ -296,3 +296,18 @@ func TestWhatWasEndedEverywhereIsHeldToItsEpoch(t *testing.T) {
 		t.Errorf("the token's owner is at epoch %d and it at %d, want 3 and 2", row.Owner.Epoch, row.Epoch)
 	}
 }
+
+// EVERYBODY'S END IS HELD UNTIL THE ROWS HAVE THE FURTHEST RECORD OF IT: the first
+// ask made again states the later generation at its own, earlier position. Mutation:
+// keep the last one told, and rows between the two let everybody back in.
+func TestEverybodysEndIsHeldToTheFurthestRecord(t *testing.T) {
+	t.Parallel()
+	later := endAt
+	later.Seq++
+	var ended endedThrough
+	ended.everybody(2, later)
+	ended.everybody(2, endAt)
+	if got := ended.held.everybody; got.epoch != 2 || got.at != later {
+		t.Errorf("held to generation %d until %v, want 2 until %v", got.epoch, got.at, later)
+	}
+}
