@@ -104,6 +104,7 @@
 | `oidc` | The OpenID Connect relying party for the one issuer a node configures (ADR-0185): discovery, PKCE S256, the code exchange and every ID token check. Holds no session; `api/authapi` signs the person in |
 | `oidc/oidctest` | An OpenID Connect issuer a test serves itself over https: discovery, keys, PKCE-checked codes and ID tokens a test reshapes to prove each refusal |
 | `mcp/catalogue` | The MCP servers this build knows: the curated table, the one recognition of a configured server by address or command, and the search of a community registry |
+| `module/kept` | Finds the package of a module the settings name: this node's folder, then the company's object store, then its registry; and has the company keep it. |
 | `module/pack` | A module as one file: the archive its author publishes, written the same each time and read with every bound held before a byte is unpacked, and the digest that names it. |
 | `module/registry` | Fetches a module's package from the container registry it was published to: one request for a pinned digest, the manifest only for a version somebody typed, public packages only. |
 | `meet` | A meet between agent seats: its record (who is in it and in which run, its budget, how it closed; no words but its title), the transitions that return each change with its row, and the store over the fleet's. |
