@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -268,4 +269,19 @@ func (r nodeRoster) Present(ctx context.Context, node string) (bool, error) {
 	at, err := r.e.whereIs(ctx, node)
 	_, runs := at.engine()
 	return runs, err
+}
+
+// boxHost is node as the holder of a seat asks about it whose settled run left its box there
+// ([sandbox.CoordinatorOptions.BoxHost]). ONE SOMEBODY EVICTED IS GONE, whatever it does, as for a
+// kept box that is to move ([Engine.moveKept]).
+func (e *Engine) boxHost(ctx context.Context, node string) (sandbox.BoxHost, error) {
+	if e.evictedKeeper(ctx, node) {
+		return sandbox.BoxHost{}, nil
+	}
+	at, err := e.whereIs(ctx, node)
+	if err != nil {
+		return sandbox.BoxHost{}, err
+	}
+	boot, _ := at.engine()
+	return sandbox.BoxHost{Boot: boot, Returns: at.startsAgain()}, nil
 }

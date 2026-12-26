@@ -137,6 +137,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 		{"AStopIsRecordedWithTheDecisionThatMakesIt", testAStopIsRecordedWithTheDecisionThatMakesIt},
 		{"AStopsCollectionIsRecordedOnceAsAStepOfItsEnding", testAStopsCollectionIsRecordedOnceAsAStepOfItsEnding},
 		{"ABoxDoneWithIsRecordedOnceAsAStepOfItsEnding", testABoxDoneWithIsRecordedOnceAsAStepOfItsEnding},
+		{"ABoxsKeeperIsItsHostsProcess", testABoxsKeeperIsItsHostsProcess},
 		{"AStopOfAJobACollectionReadIsRefused", testAStopOfAJobACollectionReadIsRefused},
 		{"AJobKeepsTheInstantItWasFirstCollected", testAJobKeepsTheInstantItWasFirstCollected},
 		{"AReleaseCountsAFailedResumeOntoTheJob", testAReleaseCountsAFailedResumeOntoTheJob},

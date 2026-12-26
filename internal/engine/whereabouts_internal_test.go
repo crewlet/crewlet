@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -116,6 +117,39 @@ func TestWhatRunsANodeIsWhatItsLeaseOrTheRecordNames(t *testing.T) {
 			}
 			if present, err := (nodeRoster{e}).Present(t.Context(), "node-a"); err != nil || present != (tc.runs != "") {
 				t.Errorf("the sandbox is told %v (%v) of a node whose engine is run by %q", present, err, tc.runs)
+			}
+		})
+	}
+}
+
+// A BOX'S HOST IS WAITED FOR WHILE IT RUNS OR IS STARTED AGAIN, however its starts fail: the box is on
+// its disk. One that was stopped, or that nothing names, keeps no box.
+//
+// Mutation: take a node that is down to start again, or that fails to, for one that is gone, or a
+// stopped one for one that comes back.
+func TestABoxsHostIsWaitedForWhileItRunsOrStartsAgain(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		holds string
+		away  []coord.NodeAway
+		want  sandbox.BoxHost
+	}{
+		"it takes work":     {holds: "node-a:1", want: sandbox.BoxHost{Boot: "node-a:1"}},
+		"it is down":        {away: []coord.NodeAway{isAway("node-a", coord.AwayGone)}, want: sandbox.BoxHost{Returns: true}},
+		"it starts":         {away: []coord.NodeAway{isAway("node-a", coord.AwayStarting)}, want: sandbox.BoxHost{Returns: true}},
+		"it fails to start": {away: []coord.NodeAway{isAway("node-a", coord.AwayFailed)}, want: sandbox.BoxHost{Returns: true}},
+		"it was stopped":    {away: []coord.NodeAway{isStopped("node-a")}},
+		"it is nowhere":     {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			leases := coordmem.New()
+			if tc.holds != "" {
+				holdsPresence(t, leases, "node-a", tc.holds)
+			}
+			e := &Engine{id: "node-b", backends: &Backends{Coord: leases, Fleet: recordsAway(t.Context(), t, tc.away...)}}
+			if got, err := e.boxHost(t.Context(), "node-a"); err != nil || got != tc.want {
+				t.Errorf("the box's holder is told %+v (%v), want %+v", got, err, tc.want)
 			}
 		})
 	}
@@ -369,6 +403,7 @@ func TestAnUnreachableStoreNeverSaysThatANodeIsGone(t *testing.T) {
 			"who drives its boxes": func(e *Engine) (any, error) { return nodeRoster{e}.Present(t.Context(), "node-a") },
 			"where they all are":   func(e *Engine) (any, error) { return e.whereAll(t.Context()) },
 			"may it be evicted":    func(e *Engine) (any, error) { return e.nodeSeen(t.Context(), "node-a") },
+			"may it keep a box":    func(e *Engine) (any, error) { return e.boxHost(t.Context(), "node-a") },
 		} {
 			if said, err := ask(&Engine{id: "node-b", backends: stores()}); !errors.Is(err, errStoreDown) {
 				t.Errorf("%s, asked %s: answered %+v (%v), want what failed", name, question, said, err)

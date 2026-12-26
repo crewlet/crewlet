@@ -1650,6 +1650,9 @@ func (c *Coordinator) unlookedSince(run PendingRun) time.Time {
 	if r := c.retries[run.TurnID]; r != nil {
 		return r.unlooked
 	}
+	if h := c.hosted[run.TurnID]; h != nil {
+		return h.unlooked
+	}
 	return time.Time{}
 }
 
@@ -2318,7 +2321,8 @@ func (c *Coordinator) releaseOwed(handle string) {
 		}
 	}
 	delete(c.owed, handle)
-	maps.DeleteFunc(c.scanned, func(_ string, s keptScan) bool { return s.handle == handle })
+	// WHAT A SCAN HERE MADE OF A BOX STAYS: the box is still this host's to keep (boxkeeper.go).
+	maps.DeleteFunc(c.hostWaits, func(_ string, w hostWait) bool { return w.handle == handle })
 }
 
 // dropOwed forgets one owed answer's series on a seat this node does not hold,
@@ -2336,7 +2340,7 @@ func (c *Coordinator) dropOwed(ctx context.Context, handle, turnID string) {
 		}
 		delete(c.retries, turnID)
 	}
-	delete(c.scanned, turnID)
+	delete(c.hostWaits, turnID)
 	if cr := c.releases[turnID]; cr != nil {
 		// ITS WRITE IN THE RUN'S ENTRY GOES WITH IT, answered as one that did
 		// not land: no answer of it is taken here again (countwrite.go). The

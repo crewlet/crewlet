@@ -229,6 +229,9 @@ type RunReadings interface {
 // its turn's row, zero for none ([Coordinator.KeepsBox]).
 type KeptHost interface {
 	KeepsBox(ctx context.Context, m *Manager, box HostBox, run PendingRun) (bool, error)
+	// KeepHosted makes the keeps this host owes for seats other nodes hold: of every run listed,
+	// or with whole false of the one named ([Coordinator.KeepHosted]).
+	KeepHosted(ctx context.Context, runs []PendingRun, whole bool)
 }
 
 // BoxPasser is the node's box budget as each pass of the waiter keeps it: the
@@ -621,6 +624,9 @@ func (w *Waiter) pass(ctx context.Context) (*round, error) {
 	// more, and, while this node holds the watch, the launch nodes gone for
 	// good — that one BOUNDED BY THE CLAIM, past which a peer may judge.
 	w.spawn(r, func() { w.sweep(ctx, manager, runs, "") })
+	if w.kept != nil {
+		w.spawn(r, func() { w.kept.KeepHosted(ctx, runs, true) })
+	}
 	if w.boxes != nil {
 		w.spawn(r, func() { w.boxes.BoxPass(ctx, mark, runs) })
 	}

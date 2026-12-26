@@ -111,6 +111,9 @@ func (w *Waiter) Nudge(n Nudge) {
 		defer w.tasks.Done()
 		if !n.Why.follows() {
 			if manager := w.manager(); manager != nil {
+				if run, found, err := w.pending.Get(life, n.TurnID); err == nil && found && w.kept != nil {
+					w.kept.KeepHosted(life, []PendingRun{run}, false)
+				}
 				w.sweep(life, manager, nil, n.TurnID)
 			}
 			return
