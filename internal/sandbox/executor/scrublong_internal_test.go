@@ -601,7 +601,7 @@ var _ = holdsScrubTerm("streams", "TestOneStreamHoldsNoMoreThanItsShareOfTheFigu
 // spool and plan blocks. In live bytes ([atLiveBytes]), off a child's GC trace
 // under GODEBUG=gcstoptheworld=1,gctrace=1.
 //
-// Mutation: count the streams' term at 8 MiB a stream.
+// Mutation: count the streams' term at 4 MiB a stream.
 func TestTheScrubHoldsNoMoreThanItsStatedFigure(t *testing.T) {
 	t.Parallel()
 	holdsLiveBytes(t, boundShape{
