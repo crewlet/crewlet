@@ -332,7 +332,7 @@ var coordinatorEntries = map[string][]entryDrive{
 	"FailRun": {{
 		name: "a suspension that never reached the row",
 		call: func(t *testing.T, rig *coordRig) {
-			if err := rig.coordinator.FailRun(t.Context(), "t1",
+			if err := rig.coordinator.FailRun(t.Context(), "swe", "t1", rig.get("t1").LaunchID,
 				types.ExecutorFailureSuspensionUnrecorded,
 				"the suspended conversation could not be written"); err != nil {
 				t.Logf("FailRun: %v", err)
@@ -449,6 +449,25 @@ var coordinatorEntries = map[string][]entryDrive{
 				Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}}); err != nil {
 				t.Logf("EndTurn: %v", err)
 			}
+		},
+	}},
+	"Park": {{
+		name: "a launched turn parking on its job",
+		call: func(t *testing.T, rig *coordRig) {
+			end, cause := rig.coordinator.Park(t.Context(), parkOf(t, rig, &[]parkedLate{}))
+			t.Logf("Park: %s, %v", end, cause)
+			rig.fireRetries()
+		},
+	}},
+	"LastParks": {{
+		name: "a seat let go with a park its store refused",
+		call: func(t *testing.T, rig *coordRig) {
+			park := parkOf(t, rig, &[]parkedLate{})
+			store := rig.coordinator.pending
+			rig.coordinator.pending = &parkAnswers{PendingStore: store, silent: true}
+			rig.coordinator.Park(t.Context(), park)
+			rig.coordinator.pending = store
+			rig.coordinator.LastParks(t.Context(), "swe")
 		},
 	}},
 	"ReleaseSeat": {{

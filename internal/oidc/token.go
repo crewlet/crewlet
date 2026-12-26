@@ -149,6 +149,9 @@ func (rp *RelyingParty) verify(ctx context.Context, doc *document, raw string, f
 	if reason := rp.judge(c, f); reason != "" {
 		return Identity{}, &Refusal{Reason: reason}
 	}
+	if err := rp.dated(c, f); err != nil {
+		return Identity{}, err
+	}
 	return Identity{Issuer: rp.issuer, Subject: c.Subject, Email: c.Email, SessionID: c.SessionID}, nil
 }
 
@@ -198,9 +201,9 @@ func (rp *RelyingParty) checkSignature(ctx context.Context, doc *document, t jws
 }
 
 // judge holds a signed token's claims to the package doc's list, answering
-// the first reason it is refused, or none.
+// the first reason it is refused, or none; its instants are [RelyingParty.dated]'s,
+// asked after.
 func (rp *RelyingParty) judge(c claims, f Flight) Reason {
-	now := rp.now()
 	switch {
 	case c.Issuer != rp.issuer:
 		return ReasonIssuer
@@ -210,15 +213,10 @@ func (rp *RelyingParty) judge(c claims, f Flight) Reason {
 		return ReasonAuthorizedParty
 	case c.Nonce == "" || subtle.ConstantTimeCompare([]byte(c.Nonce), []byte(f.Nonce)) != 1:
 		return ReasonNonce
-	case c.Expires == nil || c.Expires.time().Add(Skew).Before(now):
+	case c.Expires == nil:
 		return ReasonExpired
-	// The issuer's `iat` is on its clock, not the fleet's: Skew is all that
-	// holds it to the flight's start.
-	case c.IssuedAt == nil || c.IssuedAt.time().After(now.Add(Skew)) ||
-		c.IssuedAt.time().Before(f.Began.Add(-Skew)):
+	case c.IssuedAt == nil:
 		return ReasonIssuedAt
-	case c.NotBefore != nil && c.NotBefore.time().After(now.Add(Skew)):
-		return ReasonNotYetValid
 	case !printable(c.Subject):
 		return ReasonSubject
 	case !bytes.Equal(c.EmailVerified, []byte("true")):
@@ -229,6 +227,26 @@ func (rp *RelyingParty) judge(c claims, f Flight) Reason {
 		return ReasonMalformed
 	}
 	return ""
+}
+
+// dated holds an ID token's instants to the fleet's time and to the flight's start.
+// The issuer's `iat` is on its clock, not the fleet's: [Skew] is all that holds it to
+// the start.
+func (rp *RelyingParty) dated(c claims, f Flight) error {
+	at, issued := rp.fleet.Outside(), c.IssuedAt.time()
+	switch {
+	case at.Past(c.Expires.time().Add(Skew)):
+		return late(at, ReasonExpired)
+	case at.ToCome(issued.Add(-Skew)):
+		return late(at, ReasonIssuedAt)
+	case issued.Before(f.Began.Add(-Skew)) && f.Undated:
+		return ErrUndated
+	case issued.Before(f.Began.Add(-Skew)):
+		return &Refusal{Reason: ReasonIssuedAt}
+	case c.NotBefore != nil && at.ToCome(c.NotBefore.time().Add(-Skew)):
+		return late(at, ReasonNotYetValid)
+	}
+	return nil
 }
 
 // addressText reports whether s can be an address: 1 to [maxEmail] bytes of

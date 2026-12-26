@@ -75,6 +75,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 		{"ARelaunchsBoxMovesTheRowToItsCell", testARelaunchsBoxMovesTheRowToItsCell},
 		{"EveryLaunchRecordsTheNodeThatLaunchedIt", testEveryLaunchRecordsTheNodeThatLaunchedIt},
 		{"ALossIsRecordedOnlyOnTheJobItWasJudgedOn", testALossIsRecordedOnlyOnTheJobItWasJudgedOn},
+		{"AJobWhoseResultIsKeptIsNotLost", testAJobWhoseResultIsKeptIsNotLost},
 		{"AClaimsCollectionRecordsItsJobLostOnItsClaimAlone", testAClaimsCollectionRecordsItsJobLostOnItsClaimAlone},
 		{"ARoundCountsItsLostJobsAcrossTheRelaunchesThatCarryItOn", testARoundCountsItsLostJobsAcrossTheRelaunchesThatCarryItOn},
 		{"AHeldReleaseHoldsTheResumeUntilItsConditionLifts", testAHeldReleaseHoldsTheResumeUntilItsConditionLifts},
@@ -114,6 +115,8 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 		{"ALaunchingRunIsNotClaimable", testALaunchingRunIsNotClaimable},
 		{"SuspendingOpensTheRunToTheTail", testSuspendingOpensTheRunToTheTail},
 		{"OnlyALaunchingRunCanSuspend", testOnlyALaunchingRunCanSuspend},
+		{"ALateParkNeverLandsOnAnotherLaunch", testALateParkNeverLandsOnAnotherLaunch},
+		{"ALateParkIsRefusedUnderANewerLease", testALateParkIsRefusedUnderANewerLease},
 		{"AttachingABoxClearsThePauseStamp", testAttachingABoxClearsThePauseStamp},
 		{"ALaunchWaitsForRoomUntilItsBoxIsAttached", testALaunchWaitsForRoomUntilItsBoxIsAttached},
 		{"ALaunchingRunIsActive", testALaunchingRunIsActive},
@@ -301,7 +304,7 @@ func Run(t *testing.T, newRuns func(t *testing.T) (node func() coord.SandboxRuns
 			tc.fn(t, staged, over(staged, nil))
 		})
 	}
-	for _, tc := range noteStagedCases {
+	for _, tc := range slices.Concat(noteStagedCases, lossStagedCases) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			overtaking := &overtakingRuns{records: newRuns(t)()}
@@ -410,7 +413,7 @@ func mustBeginLaunch(t *testing.T, s sandbox.PendingStore, r sandbox.PendingRun)
 func mustLaunched(t *testing.T, s sandbox.PendingStore, r sandbox.PendingRun) string {
 	t.Helper()
 	launch := mustBeginLaunch(t, s, r)
-	suspended, err := s.MarkSuspended(t.Context(), r.TurnID, suspension())
+	suspended, err := s.MarkSuspended(t.Context(), r.TurnID, suspension(t, s, r.TurnID))
 	if err != nil {
 		t.Fatalf("mark suspended %s: %v", r.TurnID, err)
 	}
@@ -428,9 +431,28 @@ const suspendedState = `{"version":4,"iteration_history":[{"Calls":[{"Name":"tra
 	`"Args":{"row":1234567890123456789}}]}],` +
 	`"active_tool_names":["tracker_update","slack_post"],"iteration":2}`
 
-// suspension is the write that parks [suspendedState].
-func suspension() sandbox.Suspension {
-	return sandbox.Suspension{State: json.RawMessage(suspendedState), Iteration: 2}
+// parkedIteration is the turn iteration [suspension] parks in.
+const parkedIteration = 2
+
+// suspension is the write that parks [suspendedState] on the job turnID's run
+// holds in s.
+func suspension(t testing.TB, s sandbox.PendingStore, turnID string) sandbox.Suspension {
+	t.Helper()
+	return sandbox.Suspension{Launch: JobOf(t, s, turnID), State: json.RawMessage(suspendedState),
+		Iteration: parkedIteration}
+}
+
+// JobOf is the job turnID's run holds in s, which a park names
+// ([sandbox.Suspension.Launch]).
+func JobOf(t testing.TB, s interface {
+	Get(ctx context.Context, turnID string) (sandbox.PendingRun, bool, error)
+}, turnID string) string {
+	t.Helper()
+	run, found, err := s.Get(context.WithoutCancel(t.Context()), turnID)
+	if err != nil || !found {
+		t.Fatalf("reading the job of run %s: found=%v err=%v", turnID, found, err)
+	}
+	return run.LaunchID
 }
 
 // everyJob is an ending's license for the given statuses under fence, on

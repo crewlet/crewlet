@@ -1,0 +1,313 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/estate"
+	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// endingWriter is an identity writer answering every end alike, this node's own
+// or a data node's, and counting them.
+type endingWriter struct {
+	author iamdomain.Author
+	answer iamdomain.Ended
+	err    error
+	ran    []iamdomain.Author
+}
+
+func (w *endingWriter) end(by iamdomain.Author) (iamdomain.Ended, error) {
+	w.ran = append(w.ran, by)
+	return w.answer, w.err
+}
+
+func (w *endingWriter) Author() iamdomain.Author { return w.author }
+
+func (w *endingWriter) CloseSession(context.Context, string, string, string, string) (statelog.Result, error) {
+	ended, err := w.end(w.author)
+	return ended.Result, err
+}
+
+func (w *endingWriter) Revoke(context.Context, string, string, string) (statelog.Result, error) {
+	ended, err := w.end(w.author)
+	return ended.Result, err
+}
+
+func (w *endingWriter) EndSession(_ context.Context, by iamdomain.Author, _, _, _, _ string) (iamdomain.Ended, error) {
+	return w.end(by)
+}
+
+func (w *endingWriter) EndSessions(_ context.Context, by iamdomain.Author, _, _, _ string) (iamdomain.Ended, error) {
+	return w.end(by)
+}
+
+func endOutcome(outcome statelog.Outcome) iamdomain.Ended {
+	return iamdomain.Ended{Epoch: 3, Result: statelog.Result{Outcome: outcome, OpID: "op-1", Position: endAt}}
+}
+
+// endAt is where the end these cases make stands, past every row they begin with.
+var endAt = statelog.Position{Stream: iamdomain.Domain{}.Stream().Name, Seq: 60}
+
+func unavailableFor(reason statelog.Reason) error { return &statelog.Unavailable{Reason: reason} }
+
+// A SIGN-OUT ON A COPY OUT OF SERVICE HAS THREE ANSWERS: ended, not ended, and
+// not known, where an ask was never answered or either refusal may have a record
+// behind it. One node's refusal settles nothing about the other's record, and
+// this node's own success settles the end whatever became of the ask.
+//
+// Mutations: read a lost answer as a refusal, or ask of either refusal alone
+// whether it leaves a doubt, and an unknown row says "not ended"; try no own
+// end, and a stalled copy ends nothing.
+func TestAnEndOnACopyOutOfServiceSaysWhatIsKnown(t *testing.T) {
+	t.Parallel()
+	const none statelog.Outcome = ""
+	gated := func(dropped bool) error {
+		return &statelog.Unavailable{Reason: statelog.ReasonEvicted, Position: endAt, Dropped: dropped}
+	}
+	served := func(o statelog.Outcome) func(context.Context) (iamdomain.Ended, error) {
+		return func(context.Context) (iamdomain.Ended, error) { return endOutcome(o), nil }
+	}
+	refused := func(err error) func(context.Context) (iamdomain.Ended, error) {
+		return func(context.Context) (iamdomain.Ended, error) { return iamdomain.Ended{}, err }
+	}
+	for name, tc := range map[string]struct {
+		peers, own func(context.Context) (iamdomain.Ended, error)
+		want       statelog.Outcome
+		err        error
+		ownRan     bool
+	}{
+		"a data node ended it":       {peers: served(statelog.OutcomeApplied), want: statelog.OutcomeApplied},
+		"a data node says it's over": {peers: refused(iamdomain.ErrSessionEnded), err: iamdomain.ErrSessionEnded},
+		"no node, this one can": {peers: refused(&estate.ErrUnserved{}), own: served(statelog.OutcomePending),
+			want: statelog.OutcomePending, ownRan: true},
+		"no node, nor this one": {peers: refused(&estate.ErrUnserved{}), own: refused(unavailableFor(statelog.ReasonDeferred)),
+			err: statelog.ErrUnavailable, ownRan: true},
+		"an answer lost, this one can": {peers: refused(estate.ErrOutcomeUnknown), own: served(statelog.OutcomePending),
+			want: statelog.OutcomePending, ownRan: true},
+		"an answer lost, not this one": {peers: refused(estate.ErrOutcomeUnknown),
+			own: refused(unavailableFor(statelog.ReasonEvicted)), want: statelog.OutcomeUnknown, ownRan: true},
+		"an answer lost and a node that refused, not this one": {
+			peers: refused(fmt.Errorf("%w: %w", estate.ErrOutcomeUnknown, unavailableFor(statelog.ReasonBehind))),
+			own:   refused(unavailableFor(statelog.ReasonEvicted)), want: statelog.OutcomeUnknown, ownRan: true},
+		"an answer unknown, not this one": {peers: served(statelog.OutcomeUnknown),
+			own: refused(unavailableFor(statelog.ReasonEvicted)), want: statelog.OutcomeUnknown, ownRan: true},
+		"no node, this one's in doubt": {peers: refused(&estate.ErrUnserved{}), own: refused(gated(false)),
+			want: statelog.OutcomeUnknown, ownRan: true},
+		"a data node's in doubt, not this one": {peers: refused(gated(false)),
+			own: refused(unavailableFor(statelog.ReasonBehind)), want: statelog.OutcomeUnknown, ownRan: true},
+		"a data node's dropped, nor this one": {peers: refused(gated(true)),
+			own: refused(unavailableFor(statelog.ReasonBehind)), err: statelog.ErrUnavailable, ownRan: true},
+		"no node, this one's lost": {peers: refused(&estate.ErrUnserved{}), own: served(statelog.OutcomeUnknown),
+			want: statelog.OutcomeUnknown, ownRan: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ran := false
+			got, err := endThrough(t.Context(), "op-1", tc.peers, func(ctx context.Context) (iamdomain.Ended, error) {
+				ran = true
+				return tc.own(ctx)
+			})
+			if got.Result.Outcome != tc.want || !errors.Is(err, tc.err) || tc.err == nil && err != nil {
+				t.Errorf("the end = %q, %v, want %q, %v", got.Result.Outcome, err, tc.want, tc.err)
+			}
+			if tc.want != none && got.Result.OpID != "op-1" {
+				t.Errorf("the end names operation %q, want op-1", got.Result.OpID)
+			}
+			if ran != tc.ownRan {
+				t.Errorf("this node tried it itself = %v, want %v", ran, tc.ownRan)
+			}
+		})
+	}
+}
+
+// PEERS SILENT TO THE END LEAVE THIS NODE'S OWN ATTEMPT ITS TIME, and the whole
+// end keeps to the one deadline it was given.
+//
+// Mutation: ask the peers on the caller's own context, and the attempt here
+// begins with nothing left.
+func TestSilentPeersLeaveTheOwnEndItsTime(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		for _, whole := range []time.Duration{ownEndBudget + estate.WayInAttempt, ownEndBudget + 2*peerEndBudget} {
+			ctx, cancel := context.WithTimeout(t.Context(), whole)
+			begun, left := time.Now(), time.Duration(0)
+			_, err := endThrough(ctx, "op-1",
+				func(ctx context.Context) (iamdomain.Ended, error) {
+					<-ctx.Done()
+					return iamdomain.Ended{}, estate.ErrOutcomeUnknown
+				},
+				func(ctx context.Context) (iamdomain.Ended, error) {
+					due, _ := ctx.Deadline()
+					left = time.Until(due)
+					<-ctx.Done()
+					return iamdomain.Ended{}, ctx.Err()
+				})
+			cancel()
+			if err != nil || left != ownEndBudget {
+				t.Errorf("of %s, this node's own attempt had %s (%v), want %s", whole, left, err, ownEndBudget)
+			}
+			if took := time.Since(begun); took > whole || took > peerEndBudget+ownEndBudget {
+				t.Errorf("an end given %s took %s", whole, took)
+			}
+		}
+	})
+}
+
+// A SIGN-OUT MADE THROUGH A DATA NODE HOLDS HERE AT ONCE: it names the person
+// who made it, the session's open connections are let go before it returns, and
+// this node's own rows, which may never take the record, stop serving the
+// session when every other node has gone silent. A copy back in service and
+// still behind the end goes on refusing it, and answers from its rows alone
+// once they reach the end.
+//
+// Mutations: drop identityMoved, and the connection stays; drop the correction
+// from callerRows.session, and the session is served again; correct a copy out
+// of service alone, and the copy that is back serves it; keep what the rows
+// reached, and it is refused on rows that hold the end.
+func TestAnEndMadeThroughADataNodeHoldsHereAtOnce(t *testing.T) {
+	t.Parallel()
+	who := iamdomain.Author{Name: "platform-lead", Kind: iam.KindPerson,
+		OperatorID: iam.SessionName(callerLineage)}
+	for name, end := range map[string]func(context.Context, SessionEnds) (statelog.Result, error){
+		"this session": func(ctx context.Context, s SessionEnds) (statelog.Result, error) {
+			return s.CloseSession(ctx, callerLineage, callerPerson, "signed out", "op-1")
+		},
+		"every session": func(ctx context.Context, s SessionEnds) (statelog.Result, error) {
+			return s.Revoke(ctx, callerPerson, "op-1", "signed out everywhere")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				rig := newOpenRig(t)
+				live := answering(liveCaller(40))
+				live.standing = iamdomain.HeldSession{Owner: callerPerson}
+				rig.own = live
+				rig.served.set(answering(liveCaller(50)))
+				if rig.decide(t.Context()); rig.closed != "" {
+					t.Fatalf("the connection is let go (%s) before anything ended it", rig.closed)
+				}
+				peer := &endingWriter{answer: endOutcome(statelog.OutcomeApplied)}
+				rig.served.endBy(peer)
+				own := &endingWriter{author: who, err: unavailableFor(statelog.ReasonBehind)}
+				ends := SessionEnds{engine: rig.engine, own: own, out: func(context.Context) bool { return rig.out }}
+
+				// THE PEER'S READS ARE GONE from here: the end alone says it.
+				rig.served.set(nil)
+				rig.engine.openRounds.next()
+				if result, err := end(t.Context(), ends); err != nil || result.Outcome != statelog.OutcomeApplied {
+					t.Fatalf("the end = %+v, %v, want it applied", result, err)
+				}
+				if len(peer.ran) != 1 || peer.ran[0] != who || len(own.ran) != 0 {
+					t.Errorf("the data node ran %+v and this one %+v, want one by %+v there", peer.ran, own.ran, who)
+				}
+				if rig.closed == "" {
+					t.Error("the connection outlived the sign-out that ended its session")
+				}
+				rows := rig.rows()
+				rows.round = nil
+				if got := rowOfBearer(t, rows); got == session.RowValid {
+					t.Error("this node's own rows serve the session again once no other node answers")
+				}
+				if held, err := rows.standing(t.Context(), callerLineage, 0); err != nil || !held.Superseded {
+					t.Errorf("the session reads %+v, %v by its name, want it over", held, err)
+				}
+				for _, back := range []struct {
+					through uint64
+					served  bool
+				}{{endAt.Seq - 1, false}, {endAt.Seq, true}} {
+					rig.out, rig.own = false, answering(liveCaller(back.through))
+					if got := rowOfBearer(t, rig.rows()); (got == session.RowValid) != back.served {
+						t.Errorf("a copy back in service with its rows through %d, the end at %d, puts the session on row %v; want them alone to answer = %v",
+							back.through, endAt.Seq, got, back.served)
+					}
+				}
+			})
+		})
+	}
+}
+
+// rowOfBearer is the row [openBearer] is on over rows.
+func rowOfBearer(t *testing.T, rows callerRows) session.Row {
+	t.Helper()
+	identity, err := rows.session(t.Context(), callerLineage, callerPerson)
+	return session.Standing(openBearer, identity, err).Row
+}
+
+// A SOUND COPY MAKES ITS OWN ENDS and asks nobody, and an end that did not land
+// is remembered nowhere. Mutation: route whatever the copy's standing, and the
+// first asks the data node.
+func TestASoundCopyMakesItsOwnEnds(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		for _, out := range []bool{false, true} {
+			rig := newOpenRig(t)
+			peer := &endingWriter{err: unavailableFor(statelog.ReasonBehind)}
+			rig.served.endBy(peer)
+			own := &endingWriter{author: iamdomain.Author{Name: "sarah-chen", Kind: iam.KindPerson},
+				answer: endOutcome(statelog.OutcomeApplied)}
+			if out {
+				own.answer, own.err = iamdomain.Ended{}, unavailableFor(statelog.ReasonBehind)
+			}
+			ends := SessionEnds{engine: rig.engine, own: own, out: func(context.Context) bool { return out }}
+			_, err := ends.CloseSession(t.Context(), callerLineage, callerPerson, "signed out", "op-1")
+			if (err != nil) != out || len(own.ran) != 1 || (len(peer.ran) > 0) != out {
+				t.Errorf("out %v: the end = %v, run %d times here and %d there", out, err, len(own.ran), len(peer.ran))
+			}
+			if closed, _ := rig.engine.endedThrough.held.of(callerLineage, callerPerson); closed {
+				t.Errorf("out %v: the node remembers a session it did not end through another as ended", out)
+			}
+		}
+	})
+}
+
+// A MACHINE TOKEN AND A SESSION OPENED LATER ARE HELD TO THE EPOCH everything
+// was ended at: the token of a person signed out everywhere stops, and a session
+// opened under the new epoch is served. Mutation: mark a person rather than
+// their epoch, and the new session is refused.
+func TestWhatWasEndedEverywhereIsHeldToItsEpoch(t *testing.T) {
+	t.Parallel()
+	var ended endedThrough
+	ended.revoke(callerPerson, 3, endAt)
+	for epoch, want := range map[uint64]bool{2: false, 3: true} {
+		facts := liveCaller(50)
+		facts.Session.Epoch, facts.Person.Epoch = epoch, epoch
+		ended.held.session(callerLineage, callerPerson, &facts)
+		bearer := openBearer
+		bearer.Epoch, bearer.Lineage = epoch, uuid.MustParse(callerLineage)
+		if got := session.Standing(bearer, facts, nil).Row == session.RowValid; got != want {
+			t.Errorf("a session opened at epoch %d is served = %v, want %v", epoch, got, want)
+		}
+	}
+	row := routedToken()
+	ended.revoke(row.Owner.ID, 3, endAt)
+	ended.held.token(routedTokenID, &row)
+	if row.Owner.Epoch != 3 || row.Epoch != 2 {
+		t.Errorf("the token's owner is at epoch %d and it at %d, want 3 and 2", row.Owner.Epoch, row.Epoch)
+	}
+}
+
+// EVERYBODY'S END IS HELD UNTIL THE ROWS HAVE THE FURTHEST RECORD OF IT: the first
+// ask made again states the later generation at its own, earlier position. Mutation:
+// keep the last one told, and rows between the two let everybody back in.
+func TestEverybodysEndIsHeldToTheFurthestRecord(t *testing.T) {
+	t.Parallel()
+	later := endAt
+	later.Seq++
+	var ended endedThrough
+	ended.everybody(2, later)
+	ended.everybody(2, endAt)
+	if got := ended.held.everybody; got.epoch != 2 || got.at != later {
+		t.Errorf("held to generation %d until %v, want 2 until %v", got.epoch, got.at, later)
+	}
+}

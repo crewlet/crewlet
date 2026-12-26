@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/rendezvous"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -396,6 +397,15 @@ func NewRouter(opts RouterOptions) (*Router, error) {
 // ReadDeadline and SlotWait fit inside one (TestAGitReadFitsInsideOneReadAttempt).
 const ReadAttempt = 15 * time.Second
 
+// CallerAttempt bounds the wait on one node for the facts one request's caller
+// is checked against ([op.checksACaller]), under [Timing.ReadAttempt] where a
+// router's is shorter. THREE SECONDS, the waits such a read makes at their
+// whole budgets: the floor's [statelog.ReadBudget] and gitlet.ReplyMargin. It
+// takes no barrier, which is most of [ReadAttempt], and a person's page waits
+// for it: a node gone silent costs one page three seconds, not fifteen, and is
+// asked last after that.
+const CallerAttempt = statelog.ReadBudget + gitlet.ReplyMargin
+
 // writeAttempt bounds one write's wait on one node for a caller with no
 // deadline of its own: [Production]'s [Timing.WriteAttempt], read by nothing
 // else.
@@ -772,7 +782,13 @@ type held struct {
 // A peer's refusal is logged as it becomes the answer ([peerRefused]), here
 // rather than where it was kept, since a refusal another answer replaced was
 // never anybody's answer.
+//
+// A REFUSAL IS NOT THE ANSWER once another node was sent the write and gave
+// none: that one may have made it ([walk.unserved]).
 func (w *walk) heldAnswer(ctx context.Context, spec *opSpec) (any, error) {
+	if len(w.unanswered) > 0 && refusedOnRows(w.fallback.err) {
+		return nil, w.unserved(spec)
+	}
 	if w.fallback.node != "" && w.fallback.err != nil {
 		peerRefused(ctx, spec, w.fallback.node, w.fallback.err)
 	}
@@ -889,9 +905,8 @@ func (w *walk) paid(err error) {
 	}
 }
 
-// waitedOut is a node behind the floors it was handed ([unservedBehind]):
-// its one way to say so is a floor wait that ran its whole bound, so every
-// node asked after it waits for none of them.
+// waitedOut is a node that waited its whole bound for floors in vain
+// ([reply.Waited]), so every node asked after it only checks them.
 func (w *walk) waitedOut(floors []statelog.Position) {
 	w.spent = w.spent.Merge(statelog.Spent{Waited: floors})
 }
@@ -1093,7 +1108,7 @@ func (r *Router) tryLocal(ctx context.Context, spec *opSpec, x exchange, acceptL
 	}
 	b.ServerSeams = r.seams
 	b.verifiers = r.env.verifiers
-	value, refusal, why, ran := r.runLocal(ctx, spec, b, x, acceptLagging, w.spent)
+	value, refusal, why, ran := r.runLocal(ctx, spec, b, x, acceptLagging, w)
 	unread := unreadHere(spec, x, r.self, ran)
 	switch {
 	case why != "":
@@ -1106,8 +1121,6 @@ func (r *Router) tryLocal(ctx context.Context, spec *opSpec, x exchange, acceptL
 			w.lagging = append(w.lagging, r.self)
 		case unservedBehindConfig:
 			w.behindConfig = append(w.behindConfig, r.self)
-		case unservedBehind:
-			w.waitedOut(r.floorsFor(spec))
 		}
 		w.note("%s: %s", r.self, why)
 	case unread != nil:
@@ -1145,16 +1158,14 @@ func refusedHere(spec *opSpec, err error) bool {
 }
 
 // askFor asks one data node, as owner names it running ([Holder.Owner]), to run
-// the operation, carrying this node's floor on the operation's log, and stops
-// carrying every floor the node says is on a generation its log abandoned. err
-// is set only where the request could not be made at all.
+// the operation, carrying this node's floor on the operation's log. err is set
+// only where the request could not be made at all.
 func (r *Router) askFor(ctx context.Context, spec *opSpec, actor *Actor, x exchange,
 	node, owner string, budget time.Duration, acceptLagging bool, spent statelog.Spent) (reply, heard, error) {
 
-	floors := r.floorsFor(spec)
 	req := request{
 		Op: spec.name, Args: x.encoded,
-		Floors: floors, From: r.self, AcceptLagging: acceptLagging,
+		Floors: r.floorsFor(spec), From: r.self, AcceptLagging: acceptLagging,
 	}
 	if actor != nil {
 		// AN INPUT OF THE OPERATION, as its arguments are: it crosses under
@@ -1174,7 +1185,6 @@ func (r *Router) askFor(ctx context.Context, spec *opSpec, actor *Actor, x excha
 		return reply{}, got, fmt.Errorf("estate: %s: %w", spec.name, err)
 	}
 	if got.answered() {
-		r.session.Forget(named(floors, rep.Obsolete)...)
 		x.record(rep)
 	}
 	return rep, got, nil
@@ -1190,6 +1200,10 @@ type heard struct {
 	// for another request, or undecodable — and empty for a reply that
 	// verified, decoded and answers this request ([Envelopes.openReply]).
 	unbelieved string
+
+	// unserved is whether the request was handed to nobody
+	// ([queue.ErrNobodyServes]): the node ran nothing.
+	unserved bool
 }
 
 // answered reports a reply this node believes.
@@ -1208,6 +1222,15 @@ func (h heard) answered() bool { return h.replied && h.unbelieved == "" }
 // another request is what somebody would replay to run a once-write twice. Its
 // node is up, so not suspected, but recorded [walk.silent]: it may have run it.
 func (r *Router) unheard(ctx context.Context, spec *opSpec, node string, h heard, w *walk) error {
+	if h.unserved {
+		// HANDED NOTHING, IT RAN NOTHING, whatever the class: the walk goes on, as after
+		// a node that said so.
+		if ctx.Err() != nil {
+			return w.askFailed(spec, fmt.Errorf("estate: %s: %w", spec.name, ctx.Err()))
+		}
+		w.note("%s: no process of it takes requests now", node)
+		return nil
+	}
 	if h.replied {
 		log.WarnContext(ctx, "estate_reply_refused", "node", node, "op", spec.name,
 			"detail", h.unbelieved)
@@ -1256,7 +1279,7 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 			w.behindConfig = append(w.behindConfig, node)
 			r.markBehindConfig(node)
 		case unservedBehind:
-			w.waitedOut(r.floorsFor(spec))
+			w.waitedOut(rep.Waited)
 		case unservedOutOfService:
 			r.markOutOfService(node, spec.copies)
 		case unservedNoBackend:
@@ -1350,12 +1373,14 @@ func (x exchange) record(rep reply) {
 // deadline, that deadline (zero), since a gesture given five minutes must not
 // be abandoned after one.
 //
-// Never for a GIT write, which keeps the router's own attempt
+// Never for a write that declares an attempt of its own
+// ([op.byTheWayIn]), whose caller's deadline has time for more than one
+// node. And never for a GIT write, which keeps the router's own attempt
 // ([GitWriteAttempt]): its Gitlet node fits every stage into that attempt, so
 // one silent through it is wedged rather than slow, and the walk's next Gitlet
 // node builds the same push rather than the turn waiting out its deadline.
 func (r *Router) budgetFor(ctx context.Context, spec *opSpec, x exchange) time.Duration {
-	if _, bounded := ctx.Deadline(); bounded && spec.class != opRead && !spec.git {
+	if _, bounded := ctx.Deadline(); bounded && spec.class != opRead && !spec.git && x.attempt == nil {
 		return 0
 	}
 	return r.wholeAttempt(spec, x)
@@ -1381,19 +1406,19 @@ func (r *Router) wholeAttempt(spec *opSpec, x exchange) time.Duration {
 }
 
 // runLocal runs one operation in-process on this node's own copy, held to
-// what the walk has already paid for on the nodes it asked first (spent) as a
-// remote node is. why is set, and nothing ran, when the copy could not take it
+// what the walk has already paid for on the nodes it asked first ([walk.spent])
+// as a remote node is. why is set, and nothing ran, when the copy could not take it
 // — the same answers a remote node gives, and the router moves on from each —
 // with refusal the reason a remote node would have answered.
 func (r *Router) runLocal(ctx context.Context, spec *opSpec, b Backend, x exchange,
-	acceptLagging bool, spent statelog.Spent) (value any, refusal unservedReason, why string, err error) {
+	acceptLagging bool, w *walk) (value any, refusal unservedReason, why string, err error) {
 
-	reason, detail, obsolete := ready(ctx, r.self, spec, b, r.floorsFor(spec), acceptLagging, spent)
-	r.session.Forget(obsolete...)
+	reason, detail, waited := ready(ctx, r.self, spec, b, r.floorsFor(spec), acceptLagging, w.spent)
 	if reason != "" {
+		w.waitedOut(waited)
 		return nil, reason, detail, nil
 	}
-	value, err = x.local(readSpent(ctx, spec, spent), b)
+	value, err = x.local(readSpent(ctx, spec, w.spent), b)
 	switch {
 	case errors.Is(err, errNoHalf):
 		return nil, unservedNoBackend, ranNothingDetail(r.self, spec.name, err), nil
@@ -1422,7 +1447,7 @@ func (r *Router) floorsFor(spec *opSpec) []statelog.Position {
 // and bound to an id of its own, on its lane's subject, waiting budget. heard
 // says whether a reply came back and is believed; err only that the request
 // could not be made. A SILENT NODE IS SUSPECTED ([Router.markSuspect]) only
-// where its silence shows it gone rather than slow: nothing serves its subject,
+// where that shows it gone rather than slow: nothing serves its subject,
 // a budget of the router's own ran out ([errAttemptSpent]), or it stayed silent
 // a whole attempt of its class (whole); a caller that hung up says nothing about
 // it. A node that RESTARTED since its placement read it ran nothing and is no
@@ -1452,14 +1477,18 @@ func (r *Router) ask(ctx context.Context, node, owner, subject string, req reque
 		}
 		sent := r.now()
 		replies, err := r.queue.Ask(attempt, subject, sealed, 1)
+		if errors.Is(err, queue.ErrNobodyServes) && !followed {
+			// NOBODY WAS HANDED IT, so the node ran nothing, and is asked last from now on.
+			r.markSuspect(node)
+			return reply{}, heard{unserved: true}, nil
+		}
 		if err != nil {
 			// THE ASK COULD NOT BE MADE AT ALL: a queue that is not live,
 			// a request over the size limit.
 			return unsent(node, owner, followed, err)
 		}
 		if len(replies) == 0 {
-			if attempt.Err() == nil || errors.Is(context.Cause(attempt), errAttemptSpent) ||
-				r.now().Sub(sent) >= whole {
+			if errors.Is(context.Cause(attempt), errAttemptSpent) || r.now().Sub(sent) >= whole {
 				r.markSuspect(node)
 			}
 			return reply{}, heard{}, nil
@@ -1841,14 +1870,15 @@ func (r *Router) markAnswered(node, copies, op string) {
 // ([statelog.Result.Unvouched]) on any step the answer reports
 // ([worklet.PlaceResult], [doclet.Written]), or a walking gesture stopped at
 // such a step ([worklet.ErrStepUnvouched]). Another node's ledger may hold the
-// row, so the router asks it under the same operation id first. Never true for
+// row, so the router asks it under the same operation id first. So may another's
+// rows admit a change these refuse ([refusedOnRows]). Never true for
 // another class: a read has no ledger, and a once-write is never repeated.
 func unvouched(spec *opSpec, value any, err error) bool {
 	if spec.class != opIdempotentWrite {
 		return false
 	}
 	if err != nil {
-		return errors.Is(err, worklet.ErrStepUnvouched)
+		return errors.Is(err, worklet.ErrStepUnvouched) || refusedOnRows(err)
 	}
 	for _, res := range resultsIn(value) {
 		if res.Outcome == statelog.OutcomeUnknown && res.Unvouched {

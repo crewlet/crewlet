@@ -992,8 +992,10 @@ func (r LaunchRequest) toldBounded() error {
 // LaunchResult reports what a launch produced.
 type LaunchResult struct {
 	// LaunchID is the job the launch opened, as the store named it
-	// ([PendingRun.LaunchID]).
+	// ([PendingRun.LaunchID]), and Fence the seat's lease it was launched under,
+	// which its turn's park is written under ([Suspension.Fence]).
 	LaunchID string
+	Fence    Fence
 
 	SandboxID string
 	CommandID string
@@ -1896,6 +1898,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	}
 
 	return LaunchResult{
+		Fence:    fence,
 		LaunchID: opened.LaunchID, SandboxID: box.ID(), CommandID: handle.CommandID,
 		Harness: req.Spec.Harness, Reused: reused, Read: read,
 		Continues: continued.session, Brief: continued.kind,

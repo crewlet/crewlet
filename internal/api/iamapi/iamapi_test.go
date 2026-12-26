@@ -225,6 +225,9 @@ type fakeDirectory struct {
 	claimsErr   error
 	claimedAt   time.Time
 
+	// alone answers [fakeDirectory.Holdings] one person to a page.
+	alone bool
+
 	// invitations is every invitation the estate holds, and invited the
 	// last query `GET /iam/invitations` asked of it.
 	invitations []iamdomain.InvitationRow
@@ -300,6 +303,31 @@ func (d *fakeDirectory) People(_ context.Context, q iamdomain.PeopleQuery) (
 	return out, nil
 }
 
+// Holdings is the whole directory in one page, or one person to a page where
+// alone is set, as a page held to its bytes comes.
+func (d *fakeDirectory) Holdings(ctx context.Context, after string) (iamdomain.HoldingPage, error) {
+	page, err := d.People(ctx, iamdomain.PeopleQuery{})
+	if err != nil {
+		return iamdomain.HoldingPage{}, err
+	}
+	var out iamdomain.HoldingPage
+	for i, row := range page.People {
+		if row.ID <= after {
+			continue
+		}
+		held := iamdomain.PersonHolding{Person: row}
+		if row.Stage == iam.StageActive {
+			held.Credentials = d.creds[row.ID]
+		}
+		out.People = append(out.People, held)
+		if d.alone && i+1 < len(page.People) {
+			out.Next = row.ID
+			break
+		}
+	}
+	return out, nil
+}
+
 func (d *fakeDirectory) Person(_ context.Context, id string) (
 	iamdomain.PersonRow, error) {
 
@@ -370,10 +398,12 @@ type fakeWriter struct {
 	calls   []string
 	created iamdomain.Creation
 	invited iamdomain.InviteMint
-	updated iamdomain.PersonUpdate
-	creds   iamdomain.CredentialSet
-	minted  iamdomain.TokenMint
-	err     error
+	updated struct {
+		OpID string
+		Name *string
+	}
+	minted iamdomain.TokenMint
+	err    error
 
 	// identity is every identity change the surface asked for.
 	identity []iamdomain.IdentityEdit
@@ -384,15 +414,15 @@ type fakeWriter struct {
 	// reasons is the reason the last call of each kind carried.
 	reasons map[string]string
 
-	// held is the credential set a SetCredentials call's Apply is run
+	// held is the credential set a credential write's rule is run
 	// against, the way the real decide runs it against the snapshot.
 	held []iamdomain.Credential
 
-	// document, when a case sets it, is the person an UpdatePerson call's
-	// Apply is run against, and what it formed afterwards.
+	// document, when a case sets it, is the person a document write's
+	// rule is run against, and what it formed afterwards.
 	document *iamdomain.Person
 
-	// rerun, when set, is a SECOND snapshot the Apply is run against
+	// rerun, when set, is a SECOND snapshot the rule is run against
 	// after the first — the real decide's round after a lost race, whose
 	// verdict is the one that lands.
 	rerun []iamdomain.Credential
@@ -412,7 +442,7 @@ type fakeWriter struct {
 
 	// collapsed names the calls the framework answers from its ledger, as
 	// a retry of an operation that had already landed: applied, with
-	// nothing this call's decide computed — a credential set's Apply is
+	// nothing this call's decide computed — a credential write's rule is
 	// never run.
 	collapsed map[string]bool
 
@@ -510,16 +540,36 @@ func fixtureBlinder() (*iamdomain.Blinder, error) {
 		iamdomain.MinBlindKeyBytes)))
 }
 
-func (w *fakeWriter) UpdatePerson(_ context.Context, in iamdomain.PersonUpdate) (
+func (w *fakeWriter) EditPerson(_ context.Context, in iamdomain.PersonEdit) (
 	statelog.Result, error) {
 
-	w.updated = in
 	w.reason("update", in.Reason)
-	w.op("update", in.OpID)
-	if w.document != nil && in.Apply != nil {
+	w.updated.Name = in.Name
+	return w.update(in.OpID, func(p iamdomain.Person) (iamdomain.Person, error) {
+		p.Grants, _ = in.Grants.On(p.Grants)
+		return p, nil
+	})
+}
+
+func (w *fakeWriter) IssuePasswordLink(_ context.Context,
+	in iamdomain.PasswordLinkIssue) (statelog.Result, error) {
+
+	w.reason("update", in.Reason)
+	return w.update(in.OpID, func(p iamdomain.Person) (iamdomain.Person, error) {
+		return in.On(p, at, w.MayConfer)
+	})
+}
+
+// update is one record of the person's own document.
+func (w *fakeWriter) update(opID string,
+	form func(iamdomain.Person) (iamdomain.Person, error)) (statelog.Result, error) {
+
+	w.updated.OpID = opID
+	w.op("update", opID)
+	if w.document != nil {
 		// THE DECIDE'S OWN ROUND, against the document a case set: a
 		// refusal publishes nothing and comes back unwrapped.
-		formed, err := in.Apply(*w.document)
+		formed, err := form(*w.document)
 		if err != nil {
 			w.calls = append(w.calls, "update")
 			return statelog.Result{}, err
@@ -537,19 +587,44 @@ func (w *fakeWriter) SetStage(_ context.Context, _ string, _ iam.Stage,
 	return w.did("stage")
 }
 
-func (w *fakeWriter) SetCredentials(_ context.Context, in iamdomain.CredentialSet) (
+func (w *fakeWriter) RevokeCredential(_ context.Context,
+	in iamdomain.CredentialRevocation) (iamdomain.CredentialRevoked, error) {
+
+	var ended []iamdomain.EndedCredential
+	result, err := w.credentials(in.OpID,
+		func(held []iamdomain.Credential) (left []iamdomain.Credential, err error) {
+			left, ended, err = in.Of(held, at)
+			return left, err
+		})
+	if err != nil || result.Collapsed || result.Outcome == statelog.OutcomeUnknown {
+		return iamdomain.CredentialRevoked{Result: result}, err
+	}
+	return iamdomain.CredentialRevoked{Result: result, Ended: ended}, nil
+}
+
+func (w *fakeWriter) ResetSecondFactor(_ context.Context,
+	in iamdomain.SecondFactorReset) (statelog.Result, error) {
+
+	return w.credentials(in.OpID,
+		func(held []iamdomain.Credential) ([]iamdomain.Credential, error) {
+			return iamdomain.WithoutSecondFactor(held), nil
+		})
+}
+
+// credentials is one record of the person's credential set.
+func (w *fakeWriter) credentials(opID string,
+	form func([]iamdomain.Credential) ([]iamdomain.Credential, error)) (
 	statelog.Result, error) {
 
-	w.creds = in
-	w.op("credentials", in.OpID)
-	if in.Apply != nil && !w.collapsed["credentials"] {
-		held, err := in.Apply(w.held)
+	w.op("credentials", opID)
+	if !w.collapsed["credentials"] {
+		held, err := form(w.held)
 		if err != nil {
 			return statelog.Result{}, err
 		}
 		w.held = held
 		if w.rerun != nil {
-			if w.held, err = in.Apply(w.rerun); err != nil {
+			if w.held, err = form(w.rerun); err != nil {
 				return statelog.Result{}, err
 			}
 		}
@@ -1673,6 +1748,29 @@ func TestTheCheckNamesACompanyWithNoAdmin(t *testing.T) {
 	}
 }
 
+// THE REPORT GOES BY THE CURSOR, NOT BY HOW MANY PEOPLE A PAGE HELD. A page ends
+// at the bytes one answer takes as well as at its row count, so one short of its
+// limit is not the last. Here each holds one person, and the finding is about
+// the last. Mutation: stop at a page shorter than MaxPageSize and bob is missed.
+func TestTheCheckReadsPastAShortPage(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.directory.alone = true
+	ids := slices.Sorted(maps.Keys(r.directory.people))
+	last := ids[len(ids)-1]
+	r.directory.creds = map[string][]iamdomain.CredentialRow{}
+	for _, id := range ids[:len(ids)-1] {
+		r.directory.creds[id] = []iamdomain.CredentialRow{{ID: "pw-" + id, PersonID: id,
+			Method: iamdomain.MethodPassword}}
+	}
+	got := r.as(administrator(), http.MethodGet, "/iam/check", nil)
+	finding := findingOf(got.body, string(iamapi.KindNoCredential))
+	if len(ids) < 2 || finding == nil || finding["person"] != last {
+		t.Errorf("the report names %v without a credential, want %s, on the last page: %v",
+			finding, last, got.body)
+	}
+}
+
 // A SERVICE ACCOUNT HOLDING ADMIN LEAVES THE COMPANY WITH NO ADMIN.
 //
 // A service account may hold admin (ADR-0033), and its live token is a way in
@@ -2300,6 +2398,26 @@ func TestALoginAndASeatMoveInOneRecord(t *testing.T) {
 			!strings.Contains(detail, "not cleared") {
 			t.Errorf("%s answered %q, want it told a login is never cleared",
 				name, detail)
+		}
+	}
+}
+
+// A NEW NAME REACHES THE RECORD, and an edit of the grants alone sends none: a
+// nil name leaves the one the person has. Mutation: leave the name out of the
+// edit.
+func TestANewNameReachesTheRecord(t *testing.T) {
+	t.Parallel()
+	for body, want := range map[string]string{"name": "Robert", "add_grants": ""} {
+		r := newRig(t)
+		sent := map[string]any{body: "Robert"}
+		if want == "" {
+			sent = map[string]any{body: []string{"doclet"}}
+		}
+		if got := r.as(administrator(), http.MethodPatch, "/iam/people/"+bob.String(), sent); got.status != http.StatusOK {
+			t.Fatalf("a change of %s answered %d (%v)", body, got.status, got.body)
+		}
+		if name := r.writer.updated.Name; (name != nil) != (want != "") || name != nil && *name != want {
+			t.Errorf("a change of %s sent the name %v, want %q", body, name, want)
 		}
 	}
 }

@@ -186,9 +186,9 @@ func TestATimingWithAnyFieldUnsetIsRefused(t *testing.T) {
 		"ReadWith":   func(tm Timing) error { return read(t.Context(), tm, ask) },
 		"Place":      func(tm Timing) error { return tm.Place(t.Context(), ask, nil) },
 		"MakeOwn": func(tm Timing) error {
-			_, err := MakeOwn(t.Context(), tm, func(ctx context.Context) (struct{}, error) {
+			_, err := MakeOwn(t.Context(), tm, func(ctx context.Context, _ string) (struct{}, error) {
 				return struct{}{}, ask(ctx)
-			}, func(struct{}) {})
+			}, func(string, struct{}) {})
 			return err
 		},
 	}
@@ -206,10 +206,11 @@ func TestATimingWithAnyFieldUnsetIsRefused(t *testing.T) {
 		// link moves and capped at nothing past its span.
 		"Beyond": func(tm *Timing) { tm.Progress, tm.Beyond = stillLink, 0 },
 	}
-	// EVERY FIELD BUT Progress, whose zero is a setting (a read on time
-	// alone), so a field added to Timing and to nothing here fails rather
-	// than going unchecked.
-	if fields := reflect.TypeFor[Timing]().NumField(); len(unset)+1 != fields {
+	// EVERY FIELD BUT Progress, Renewals, Heavy, Behind AND Handled, whose zeros are
+	// settings (a read on time alone, one that hears of no drop, one asked at one
+	// pace, one whose term is waited out), so a field added to Timing and to nothing
+	// here fails rather than going unchecked.
+	if fields := reflect.TypeFor[Timing]().NumField(); len(unset)+5 != fields {
 		t.Fatalf("Timing has %d fields and this case unsets %d", fields, len(unset))
 	}
 	for field, take := range unset {

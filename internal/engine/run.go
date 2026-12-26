@@ -755,6 +755,11 @@ type Engine struct {
 	// the core, so a boot that failed before publishing its core joins them too.
 	storeCopies sync.WaitGroup
 
+	// awaitsCopy is whether the teardown is in that join, and stopGuard ends the process
+	// where the rest of the stop hangs ([Engine.Closing]).
+	awaitsCopy atomic.Bool
+	stopGuard  stopGuard
+
 	// backups is this node's backup service, ownBackups the schedule it backs
 	// itself up on and backupLoop that schedule's, both nil on a node that runs
 	// none ([Engine.Backups]).
@@ -788,6 +793,22 @@ type Engine struct {
 	// node's own copy, nil without data.
 	router *estate.Router
 	local  *localEstate
+
+	// openRounds is what connections held open are decided on while this
+	// node's identity copy is out of service (openchecks.go).
+	openRounds openRounds
+
+	// endedThrough is what was ended here while this node's identity copy was
+	// out of service (callerends.go).
+	endedThrough endedThrough
+
+	// peopleShown is what the last people page read through another node held
+	// ([PeopleRows]).
+	peopleShown peopleShown
+
+	// signInLookups is how many sign-ins are being looked up on another node
+	// now, held to [maxSignInLookups].
+	signInLookups atomic.Int64
 
 	// executorLog is the executor log's writes the sandbox runtime records
 	// every capture of a launch's session and every turn's end through: the
@@ -3207,7 +3228,8 @@ func (e *Engine) ShuttingDown() bool { return e.shuttingDown.Load() }
 // redelivers half-finished turns: it stops claiming, hands back every seat and
 // waits for in-flight handlers before anything closes. Once, like the drain: a
 // second call (a failed start's cleanup after the ordinary one) waits for the
-// first and does nothing more ([Engine.stopOnce]).
+// first and does nothing more ([Engine.stopOnce]). One that hangs once the drain
+// is over ends the process ([Engine.Closing]).
 func (e *Engine) Stop(ctx context.Context) {
 	e.Drain(ctx)
 	e.stopOnce.Do(func() {
@@ -3407,6 +3429,10 @@ func (e *Engine) LeaseTTL() time.Duration {
 // and never-started-safe: the boot path reaches it with any suffix of this
 // list undone, and with no node where the failure preceded [node.New].
 func (e *Engine) teardown(ctx context.Context) {
+	// Held to its limit from here where nothing before it was ([Engine.Closing]),
+	// a boot's that failed included.
+	e.Closing(ctx)
+	defer e.stopGuard.end()
 	// The stop's one allowance, the drain's if there was one
 	// ([Engine.stopping]), and from here the one a hold given back by a loop
 	// stopped below is charged to ([Engine.tearingDown]).

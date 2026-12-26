@@ -1584,10 +1584,29 @@ def connects():
     return "connects " + ", ".join(said).replace("\n", " ")
 
 
+# The staged overlay's key for the leaves of Crewlet's own servers (hermesconfig.go's hermesOwnLeavesKey).
+OWN_LEAVES = "crewlet_own_leaves"
+
+
+def stated(run, box):
+    """The staged overlay run as this box's Hermes is given it: a leaf under OWN_LEAVES is stated on its server only
+    where the entry of that very name in box, the box's whole configuration as Hermes merges it without the run's
+    managed scope, holds that key, whatever its value. What the overlay installs and what `servers` holds Hermes to
+    are both this, so neither can state a leaf the other does not."""
+    run = dict(run)
+    leaves, held = run.pop(OWN_LEAVES, None) or {}, box.get("mcp_servers")
+    for name, own in leaves.items():
+        theirs = held.get(name) if isinstance(held, dict) else None
+        if isinstance(theirs, dict):
+            run["mcp_servers"] = {**run["mcp_servers"],
+                                  name: {**run["mcp_servers"][name], **{k: v for k, v in own.items() if k in theirs}}}
+    return run
+
+
 def overlay(staged_path, managed_dir, hosts, kept_path):
     """The run's HERMES_MANAGED_DIR hides the box's own managed scope (Hermes's default, /etc/hermes: an
     administrator's config.yaml and .env), so MANAGED holds that scope, read through Hermes's loader as
-    Hermes reads it, with STAGED's keys over its config.yaml. A list is one leaf, so a run that disables
+    Hermes reads it, with STAGED's keys ([stated]) over its config.yaml. A list is one leaf, so a run that disables
     toolsets disables the box's effective list (its config.yaml under that scope), the linked home's
     ([linked_toolsets]), what a save dropped of the home's ([last_word], said as `short`) and its own. Hermes loads
     the managed .env last, over the home's .env and the process's environment (0.23.3's load_hermes_dotenv,
@@ -1597,11 +1616,11 @@ def overlay(staged_path, managed_dir, hosts, kept_path):
     os.environ.pop("CREWLET_HERMES_PLUGIN", None)  # a plugin Hermes loads while answering registers nothing
     from hermes_cli import managed_scope
     from hermes_cli.config import load_config
+    effective = load_config()
     with open(staged_path, encoding="utf-8") as f:
-        run = json.load(f)
+        run = stated(json.load(f), effective)
     managed = managed_scope.load_managed_config()
     config = merged(managed, run)
-    effective = load_config()
     deny = (run.get("agent") or {}).get("disabled_toolsets")
     linked = linked_toolsets(managed)
     back, search, said = last_word(kept_path, run, managed, linked)
@@ -1683,7 +1702,8 @@ def servers(staged_path, guarded):
     only a server named exactly as the run's can name a tool of the bridge's (code-sandbox.md, "The tool
     bridge")."""
     with open(staged_path, encoding="utf-8") as f:
-        run = json.load(f).get("mcp_servers") or {}
+        staged = json.load(f)
+    run = staged.get("mcp_servers") or {}
     looked = not run or "hermes_bootstrap" in sys.modules
     if run and looked and importlib.util.find_spec("mcp") is None:
         return "refused the box's Hermes Agent has no Python package mcp, without which it runs none of the run's MCP " \
@@ -1696,7 +1716,7 @@ def servers(staged_path, guarded):
         return {k: v for k, v in entry.items() if k not in GUARDED_LEAVES}
 
     from hermes_cli import managed_scope
-    from hermes_cli.config import get_config_path, read_user_config_raw
+    from hermes_cli.config import get_config_path, load_config, read_user_config_raw
     from hermes_cli.plugins import get_plugin_manager
     resolved = mcp_config()._load_mcp_config()
     owners = get_plugin_manager().get_portable_mcp_server_plugins()
@@ -1705,6 +1725,7 @@ def servers(staged_path, guarded):
     managed_scope.invalidate_managed_cache()
     system = managed_scope.load_managed_config().get("mcp_servers") or {}
     system_dir = managed_scope.get_managed_dir()
+    run = stated(staged, load_config()).get("mcp_servers") or {}
     for name in sorted(run):
         if name not in owners and judged(name, resolved.get(name)) == judged(name, run[name]):
             continue

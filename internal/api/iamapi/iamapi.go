@@ -118,6 +118,10 @@ var log = logging.Get("api.iam")
 type Directory interface {
 	People(ctx context.Context, q iamdomain.PeopleQuery) (iamdomain.PeoplePage, error)
 	Person(ctx context.Context, id string) (iamdomain.PersonRow, error)
+
+	// Holdings is a page of the directory with what each active person proves
+	// themselves with, in one snapshot, which `GET /iam/check` walks.
+	Holdings(ctx context.Context, after string) (iamdomain.HoldingPage, error)
 	Credentials(ctx context.Context, personID string) ([]iamdomain.CredentialRow, error)
 	Sessions(ctx context.Context, personID string) ([]iamdomain.SessionRecord, error)
 	History(ctx context.Context, q iamdomain.HistoryQuery) (iamdomain.HistoryPage, error)
@@ -158,10 +162,13 @@ type Writer interface {
 	// derived under the company's key, which this surface does not hold, so
 	// the domain is the only party that can hand it back.
 	Create(ctx context.Context, in iamdomain.Creation) (iamdomain.Created, error)
-	UpdatePerson(ctx context.Context, in iamdomain.PersonUpdate) (statelog.Result, error)
+	EditPerson(ctx context.Context, in iamdomain.PersonEdit) (statelog.Result, error)
 	SetStage(ctx context.Context, personID string, stage iam.Stage,
 		opID, reason string) (statelog.Result, error)
-	SetCredentials(ctx context.Context, in iamdomain.CredentialSet) (statelog.Result, error)
+	RevokeCredential(ctx context.Context, in iamdomain.CredentialRevocation) (
+		iamdomain.CredentialRevoked, error)
+	ResetSecondFactor(ctx context.Context, in iamdomain.SecondFactorReset) (statelog.Result, error)
+	IssuePasswordLink(ctx context.Context, in iamdomain.PasswordLinkIssue) (statelog.Result, error)
 	MintToken(ctx context.Context, in iamdomain.TokenMint) (iamdomain.TokenMinted, error)
 
 	// SetIdentity changes a person's login, their seat binding, or both,
@@ -311,6 +318,12 @@ type Options struct {
 	// Now is the clock, injectable so a case can pin an expiry.
 	Now func() time.Time
 
+	// Elsewhere reports that this node's own copy of the directory is out of
+	// service, so [Authority]'s writer makes the changes that take access away
+	// through another node and refuses every other
+	// ([iamdomain.ErrOwnCopyNeeded]). Nil never is.
+	Elsewhere func(context.Context) bool
+
 	// Fleet is the fleet's time every window this surface mints or judges is
 	// on: a session's liveness, and a reset link's, a first password link's,
 	// an invitation's and a token's expiry (ADR-0203), held to
@@ -348,6 +361,7 @@ type Service struct {
 	now       func() time.Time
 	fleet     fleettime.Clock
 	withheld  func(coord.Feature) error
+	elsewhere func(context.Context) bool
 }
 
 // New builds it, or says which half is missing.
@@ -391,6 +405,10 @@ func New(opts Options) (*Service, error) {
 		mail:    opts.Mail,
 		now:     opts.Now,
 		fleet:   opts.Fleet.WithinAtMost(fleettime.WindowClockErr), withheld: opts.Withheld,
+		elsewhere: opts.Elsewhere,
+	}
+	if s.elsewhere == nil {
+		s.elsewhere = func(context.Context) bool { return false }
 	}
 	if s.now == nil {
 		s.now = func() time.Time { return time.Now().UTC() }

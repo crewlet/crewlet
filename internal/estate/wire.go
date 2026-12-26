@@ -257,8 +257,9 @@ const (
 	opOnceWrite
 )
 
-// opOrigin is who originates a write: a SURFACE, on somebody's behalf, or the
-// ENGINE, recording what its own runs did. A different question from the
+// opOrigin is who originates a write: a SURFACE, on somebody's behalf, the
+// ENGINE, recording what its own runs did, or the WAY IN, ending what it let
+// in. A different question from the
 // class: it says who may make the write at all (package doc, "Who originates a
 // write: a surface, or the engine").
 type opOrigin int
@@ -272,6 +273,12 @@ const (
 	// facade only the engine is handed ([ExecutorWrites]): the executor
 	// log's, which records what a seat's box did.
 	originEngine
+
+	// originWayIn is a write a person waits on whom the asking node's own
+	// identity copy can't serve: the sign-in surface's ([Ends], [Opens]) and the
+	// people pages' ([Changes]). No tool makes one, so no tool's surface classes
+	// its refusals: the surface says them itself.
+	originWayIn
 )
 
 // request is one operation, as the asking node sends it — signed whole
@@ -468,10 +475,11 @@ type reply struct {
 	Result json.RawMessage `json:"result,omitempty"`
 	Err    *wireError      `json:"error,omitempty"`
 
-	// Obsolete names the streams whose floor this node could never reach —
-	// a position on a generation the log has since abandoned — so the
-	// asker drops them rather than carrying a floor nobody can satisfy.
-	Obsolete []string `json:"obsolete,omitempty"`
+	// Waited is the floor this node waited its whole bound for and did not
+	// reach, on an [unservedBehind] reply, so the nodes the walk asks next only
+	// check it ([statelog.Spent.Waited]). Empty where it was behind for another
+	// reason: a full answer budget, or an applier that stopped meanwhile.
+	Waited []statelog.Position `json:"waited,omitempty"`
 
 	// Written is every work item the operation's writes COMMITTED to on this
 	// node, for a request whose actor asked ([Actor.Records]): what a writer
@@ -585,8 +593,10 @@ type opSpec struct {
 
 	// attempt is a git write's attempt on one Gitlet node FOR ITS ARGUMENTS
 	// ([op.attemptBy]) — an engine write's, which follows its kind's build
-	// (Timing.GitWriteAttemptFor) — and nil for every operation whose
-	// attempt is its class's alone ([Router.wholeAttempt]).
+	// (Timing.GitWriteAttemptFor) — a caller check's [CallerAttempt]
+	// ([op.checksACaller]) or a way-in write's [WayInAttempt]
+	// ([op.byTheWayIn]), and nil for every operation whose attempt is its
+	// class's alone ([Router.wholeAttempt]).
 	attempt func(args any, t Timing) time.Duration
 }
 
@@ -640,6 +650,13 @@ func (o op[A, R]) attemptBy(of func(A, Timing) time.Duration) op[A, R] {
 	return o
 }
 
+// checksACaller declares a read a request waits on before it is admitted: it
+// waits [CallerAttempt] on one node, not a whole read's attempt.
+func (o op[A, R]) checksACaller() op[A, R] {
+	o.spec.attempt = func(_ any, t Timing) time.Duration { return min(t.ReadAttempt, CallerAttempt) }
+	return o
+}
+
 func (s *opSpec) takesAttempt() {
 	if !s.git || s.class == opRead {
 		panic(fmt.Sprintf("estate: %s declares an attempt of its own, which only a git write takes", s.name))
@@ -660,8 +677,9 @@ var registry = map[string]*opSpec{}
 // EXPORTED for the gates covering every domain a surface writes:
 // internal/agent/builtin's WriterClass and ObjectArgs declare each, and one
 // missing there answers a person's content refusal as a fault. The engine's
-// own writes ([originEngine]) are not in it: no surface makes one, so none has
-// a refusal of them to class or an object of them to name.
+// own writes ([originEngine]) and the way in's ([originWayIn]) are not in it:
+// no tool makes one, so none has a refusal of them to class or an object of
+// them to name.
 func SurfaceWriteDomains() []string {
 	seen := map[string]bool{}
 	for _, spec := range registry {
@@ -892,6 +910,18 @@ func (s *opSpec) originatedByEngine() {
 			"a read the engine makes is an ordinary read", s.name))
 	}
 	s.origin = originEngine
+}
+
+// byTheWayIn declares a write a person waits on ([originWayIn]): it waits
+// [WayInAttempt] on one node, whatever its caller's own deadline, so a silent
+// node leaves time to ask another.
+func (o op[A, R]) byTheWayIn() op[A, R] {
+	if o.spec.class == opRead {
+		panic(fmt.Sprintf("estate: %s is a read, and only a write has an originator", o.spec.name))
+	}
+	o.spec.origin = originWayIn
+	o.spec.attempt = func(_ any, t Timing) time.Duration { return min(t.WriteAttempt, WayInAttempt) }
+	return o
 }
 
 // repeatableWhen declares a once-write IDEMPOTENT for the calls whose

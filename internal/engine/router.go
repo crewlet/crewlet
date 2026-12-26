@@ -487,11 +487,16 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	// present.
 	if c.iamReader != nil {
 		b.Identity = c.iamReader
+		b.People = estate.PeopleHalf{Reader: c.iamReader, Fleet: e.FleetTime()}
+	}
+	publishes := e.mode.Publishes()
+	if publishes && c.iamWriter != nil {
+		b.Ends, b.Opens = c.iamWriter, c.iamWriter
+		b.Changes = peopleChanges{writer: c.iamWriter, rows: c.iamReader, fleet: e.FleetTime()}
 	}
 	// THE ARTIFACTS ESTATE, run on every data node from boot, so a node without
 	// `data` reaches it through any data node. Set only where both sides are
 	// (a typed nil reads as present); its WRITER only while this node publishes.
-	publishes := e.mode.Publishes()
 	if c.artifactsReader != nil && c.artifactsWriter != nil {
 		b.Artifacts = estate.ArtifactsHalf{Reader: c.artifactsReader}
 		if publishes {

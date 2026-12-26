@@ -627,7 +627,7 @@ A suspension is ONE record on the identity log (`crewlet iam suspend`, or a `PAT
 |---|---|---|
 | Signing in | refused from the apply on | the stage is read from the row, and only `active` may act |
 | Every session and machine token they hold | ended, and refused at the next request, `401 session_revoked` | the record moves their revocation epoch as a `crewlet iam revoke` does, so reactivating them revives none: they sign in again and mint new tokens; a browser told `401` has dropped its cookie |
-| An open dashboard tab | closed `4401` as the record applies, or `1013` on a node that cannot read the record yet, whose reconnect answers that person `503` until it can | each node's identity applier says whose credentials a committed batch moved (the person, their login, the session it ended) and the node decides again exactly the sockets opened with one; a move that can name nobody (the company's session generation, a record the node retains instead of applying, its identity log passing the stall grace) closes every open tab `1013` without reading anything, and each reconnect's handshake decides |
+| An open dashboard tab | closed `4401` as the record applies, or `1013` on a node that cannot read the record yet, whose reconnect answers that person `503` until it can | each node's identity applier says whose credentials a committed batch moved (the person, their login, the session it ended) and the node decides again exactly the sockets opened with one; a node whose identity copy is [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) checks every open tab again on a clock; a move that can name nobody (the company's session generation, a record the node retains instead of applying, its identity log passing the stall grace) closes every open tab `1013` without reading anything, and each reconnect's handshake decides |
 | Their seat's contact identities — the Slack member, the Jira account, the GitHub login | withdrawn within one apply on a data node, with a 30-second re-read behind it; within that 30-second re-read on a node holding no data | a data node's identity applier signals after the commit and the node rebuilds its party registry for the same company from a fresh directory read; a node without `data` has no applier, so it re-reads the directory through a data node every thirty seconds and rebuilds from that |
 | What agents are shown of them — a lead's roster, `lookup_colleague` | their accounts left out from the next turn once the node's registry has moved | every turn pins the registry's reading beside its org, so the prompt and the tools leave out the same people |
 | Their `inbox_changed` watch | gone with the socket | a watch needs a resolved caller |
@@ -790,7 +790,9 @@ the directory refuses (a taken login) writes nothing and the person chooses
 another. The link stays single-use: a redeemed or expired invitation is refused
 before anything is written, the record that creates the person spends it, and an
 address somebody is already enrolled under is refused in that record's own
-snapshot.
+snapshot. Of two submissions of one link at once, one is signed in and the other
+is told the link is spent. A redemption that is saved but not applied on this node
+yet opens no session: the person is told they have joined and signs in.
 
 Absent, redeemed, expired and wrong-secret are **one refusal**: the remedy is
 the same, and telling them apart would send somebody whose link merely aged out
@@ -1268,7 +1270,8 @@ the snapshot that checked them:
 
 Two sign-ins presenting the same code at once are arbitrated like any write to
 the same person: one lands, the other finds it spent and gets the same generic
-error as a wrong code. A sign-in whose spend cannot be recorded (the identity log
+error as a wrong code. So does one whose app or codes were replaced, or whose
+person was suspended, since the code was checked. A sign-in whose spend cannot be recorded (the identity log
 is unreachable) or whose outcome nobody can establish (the broker took the append
 and never answered) is answered 503 rather than opening a session on a code that
 would still work. Presenting the code again decides afresh: a spend that landed
@@ -1279,6 +1282,27 @@ The same holds for every write the sign-in surface and the directory make: an
 can confirm mints no cookie, an invitation no link, a machine token no value, and
 a logout, revocation, removal or reset says nothing on the audit feed until its
 record is durable.
+
+### A session opens only while what was proved for it still holds
+
+Opening a session states what was proved for it, and the write that records the
+session judges that on the rows it is decided from:
+
+| The session opens on | Recorded only while |
+|---|---|
+| a password, or an invitation that set one | it is still that person's password, and they hold no second factor that was not checked |
+| a second factor beside it | that authenticator app or set of recovery codes still stands |
+| the company's identity provider | the account it vouched for is still linked to them, and they have not been signed out everywhere, nor every session invalidated, since it did |
+| a session already open (a step-up on single sign-on, a required enrolment) | they have not been signed out everywhere, nor every session invalidated, since it opened |
+
+In every case the person must be one who may act. Otherwise nothing is recorded:
+a sign-in gets the generic refusal, and a step-up, a password change or an
+enrolment `401 session_revoked`. Either counts as a failed sign-in. A password
+rewritten [at a higher cost](#raising-the-cost-re-hashes-on-the-next-sign-in) is
+still the same password. Where this node cannot write a session's record yet, the
+answer is 503, never a refusal. A Tier A token's session is its config entry's, so
+there is nothing here to judge.
+
 ### A sign-in endpoint is not a roster
 
 The failure to close is an attacker learning **who works here**, in unlimited requests, from which requests were throttled or how long each took. Two mechanisms:
@@ -1444,7 +1468,7 @@ api:
 
 Register the client at the issuer as a **public client with no secret**, whose one redirect URI is `api.external_url` followed by `/auth/oidc/callback`, matched exactly, and whose `jwks_uri` is `api.external_url` followed by `/auth/oidc/jwks` (see [An invitation is handed to the issuer signed](#an-invitation-is-handed-to-the-issuer-signed)). The issuer is written exactly as its ID tokens name it, in printable ASCII: an internationalized host is refused unless written in its ASCII form. The external address must be https, because the session and sign-in cookies carry the `__Host-` prefix, and with an issuer `api.auth.limits.max_session_lifetime` defaults to, and may not exceed, 7 days, so no issuer sign-in outlives a week without the person returning to the issuer.
 
-**The flow** is the authorization code flow with PKCE (S256, never `plain`). `POST /auth/oidc/start` seals a state, a nonce and the PKCE verifier in a short-lived `__Host-` cookie and answers where to send the browser; the issuer returns it to `/auth/oidc/callback`, which compares the state first (a return that is not the flight's leaves the flight in place, and counts for nothing: any page can send one), exchanges the code and refuses the ID token unless its signature verifies under an asymmetric key the issuer publishes (never `none` or an HMAC), its `iss` is the configured issuer exactly, its `aud` names this client (and its `azp`, where present or where there are several audiences), its `nonce` is the flight's, it is unexpired, it was issued during this sign-in (60 seconds of clock skew either way) and its `email_verified` is true. A node runs at most 16 code exchanges at once and starts at most 10 a second (30 at once), node-wide, so nobody can make it flood the issuer; past either, the person is asked to try again. The discovery document and keys are read on first use, never at start, so a node whose issuer is down still starts and serves every other way in. See [API Endpoints](../reference/api-endpoints.md#routes) for each route's answers.
+**The flow** is the authorization code flow with PKCE (S256, never `plain`). `POST /auth/oidc/start` seals a state, a nonce and the PKCE verifier in a short-lived `__Host-` cookie and answers where to send the browser; the issuer returns it to `/auth/oidc/callback`, which compares the state first (a return that is not the flight's leaves the flight in place, and counts for nothing: any page can send one), exchanges the code and refuses the ID token unless its signature verifies under an asymmetric key the issuer publishes (never `none` or an HMAC), its `iss` is the configured issuer exactly, its `aud` names this client (and its `azp`, where present or where there are several audiences), its `nonce` is the flight's, it is unexpired, it was issued during this sign-in (60 seconds of clock skew either way) and its `email_verified` is true. The issuer's instants, a notice's too, are judged on the time the fleet agrees on, not this node's own clock. A node that has no measure of that time yet refuses none for its time alone: the sign-in lands on `issuer_unavailable`, to be tried again, and a notice is answered `503`, so the issuer sends it again. A node runs at most 16 code exchanges at once and starts at most 10 a second (30 at once), node-wide, so nobody can make it flood the issuer; past either, the person is asked to try again. The discovery document and keys are read on first use, never at start, so a node whose issuer is down still starts and serves every other way in. See [API Endpoints](../reference/api-endpoints.md#routes) for each route's answers.
 
 **A subject is linked to a person, never found by an address.** The engine keys a link on the pair (`iss`, `sub`), stores only a keyed blind of it, and expects the issuer to give each company its own subject for one person (pairwise subjects), so two companies cannot join their directories on it. A subject no person holds is told it is not a member and nothing is created: there is no sign-up through the issuer. A link is made only by a credential the engine minted:
 
@@ -1459,9 +1483,11 @@ An administrator removes a link with `DELETE /iam/people/{id}/issuer-link`, whic
 
 **The company decides who also gives their own second factor after the issuer's sign-in**, `sign_in.issuer_second_factor`: `none` (the default), `admins` (every person holding `admin`) or `everyone`, never below the node's `api.auth.limits.issuer_second_factor`. The factor asked is the engine's own (an authenticator code, or one of the person's recovery codes), never the issuer's word about its factors. A person it asks lands on the sign-in screen with `?issuer_error=issuer_second_factor` and a short-lived sealed cookie holding the issuer's sign-in; `POST /auth/oidc/factor` with their code opens the session, as fresh a proof as a step-up. A person it asks who holds no factor here is refused with `issuer_second_factor_missing`, and an administrator's [one-time link](#a-forgotten-password-is-a-one-time-link-from-an-administrator) sets one up. Lowering the setting warns, as weakening any sign-in value does.
 
-**Disabling an account at the issuer ends everything its person holds here at once.** Register `api.external_url` (or `api.public.external_url`, on a node with a public listener) followed by `/auth/oidc/events` as the issuer's push endpoint for OpenID RISC events. An `account-disabled` event, verified as an ID token is and taken once fleet-wide, moves the revocation epoch of the person who holds the subject: every session and machine token they hold ends together and their live sockets close, as an administrator's suspension ends them. Re-enabling the account at the issuer revives none of them; the person signs in again and mints new tokens. See [API Endpoints](../reference/api-endpoints.md#routes) for what the route answers.
+**Disabling an account at the issuer ends everything its person holds here at once.** Register `api.external_url` (or `api.public.external_url`, on a node with a public listener) followed by `/auth/oidc/events` as the issuer's push endpoint for OpenID RISC events. An `account-disabled` event, verified as an ID token is and taken once fleet-wide, moves the revocation epoch of the person who holds the subject: every session and machine token they hold ends together and their live sockets close, as an administrator's suspension ends them. Re-enabling the account at the issuer revives none of them; the person signs in again and mints new tokens. A node that hasn't applied the identity log to its end ends what the person it finds there holds, and answers `503` so the issuer sends the event again, in case the account is linked to somebody else since. See [API Endpoints](../reference/api-endpoints.md#routes) for what the route answers.
 
-**Signing out at the issuer signs the person out here.** Register `api.external_url` (or `api.public.external_url`) followed by `/auth/oidc/logout` as the client's back-channel logout URI, with the session required. A session an issuer's sign-in opens remembers the issuer's session (`sid`) it was opened under, as a keyed blind, and a step-up's or enrolment's replacement keeps it. A logout token naming that `sid` ends those sessions; one naming only the subject ends every session its person holds here. Live sockets close with them; machine tokens are not sessions and keep working. Each token is taken once fleet-wide, and a node that has not applied every sign-in the identity log holds asks the issuer to deliver again rather than miss one.
+**Signing out at the issuer signs the person out here.** Register `api.external_url` (or `api.public.external_url`) followed by `/auth/oidc/logout` as the client's back-channel logout URI, with the session required. A session an issuer's sign-in opens remembers the issuer's session (`sid`) it was opened under, as a keyed blind, and a step-up's, a password change's or an enrolment's replacement keeps it. A logout token naming that `sid` ends those sessions; one naming only the subject ends every session its person holds here. Live sockets close with them; machine tokens are not sessions and keep working. Each token is taken once fleet-wide, and a node that has not applied every sign-in the identity log holds finishes the logout once it has, for up to an hour.
+
+**An issuer's notice ends a sign-in still under way, too**, on whichever node it is: one at the issuer, one waiting for its code, an invitation being redeemed, and a step-up, password change or enrolment that would put a new session in the place of one the notice ends. A logout naming a `sid` ends what is under way under that session of the issuer's alone. One naming only the subject, and a disable, end what the person began before it; what they begin since goes through, though a sign-in begun right after the notice may be refused at first. A disable delivered again hours later doesn't end what the person began since. The person sees an ordinary refusal and signs in again. A server that can't learn whether a notice came opens nothing: the sign-in lands on `issuer_unavailable`, a password sign-in or a step-up of somebody linked to an issuer's account answers `503`, and the session they hold stays as it is. Only when that happens after the new session was already recorded is a step-up's old session closed as well, and the person signs in again. A session opened on a server that had no measure of the fleet's time says so (`undated`, [below](#the-session-cookie)): where a notice of the person's account is held, a step-up, password change or enrolment on it answers `403` telling them to sign in again, which works. Nobody without a link to an issuer's account is asked about.
 
 **Not served yet** (each follows in its own change, [tracked here](https://github.com/crewlet/crewlet/issues/2287)): the dashboard's screens for it (signing in through the issuer, joining an invitation through it, linking from the Account page, and the screens a return lands on), so these routes are reached directly for now; and password sign-in stays open to everybody who holds a password, so an issuer is an added way in, not yet the only one.
 
@@ -1475,14 +1501,14 @@ Every other invitation goes with plain parameters, and the engine compares the a
 
 **The request is signed under the keyring.** Each keyring entry derives its own P-256 key, never stored, so every node with the same keyring signs and publishes the same keys; the active entry's key signs, and every entry's is published at `GET /auth/oidc/jwks`, each named by its thumbprint. [Rotating the keyring](secret-store.md#rotating-the-keyring-with-nothing-in-flight-lost) rotates it: the new key is published from the first restart, signs from the flip, and is withdrawn when the old entry is dropped, long after the five minutes a request lives. The engine publishes at most four keys, so a node with an issuer holds at most **four keyring entries** (`crewlet validate` refuses a fifth in `secrets.keys`, and the node refuses one a Vault keyring unwraps at start).
 
-**What the issuer answers** lands an invitation back on its screen, `/dashboard#/invite/<id>` (the link's id, never its secret), and a sign-in on the sign-in, naming why ([API Endpoints](../reference/api-endpoints.md#routes) lists each): the person cancelled or the company is full (`issuer_cancelled`), the issuer refused the signed request (`issuer_invitation_refused`, only for a flight that sent one: this node's clock or the request's claims, for the operator to look into), the issuer is down (`issuer_unavailable`), or it refused the request (`issuer_refused`).
+**What the issuer answers** lands an invitation back on its screen, `/dashboard#/invite/<id>` (the link's id, never its secret), and a sign-in on the sign-in, naming why ([API Endpoints](../reference/api-endpoints.md#routes) lists each): the person cancelled or the company is full (`issuer_cancelled`), the issuer refused the signed request (`issuer_invitation_refused`, only for a flight that sent one: this node's clock or the request's claims, for the operator to look into), the issuer is down (`issuer_unavailable`), or it refused the request (`issuer_refused`). An invitation redeemed on a node that has not applied it yet lands on the sign-in instead (`issuer_joined`): the person signs in through the issuer.
 
 ## The session cookie
 
 A signed-in browser holds one cookie, **signature-stateless and row-stateful** because neither half works alone. A purely stateless cookie cannot be revoked before it expires, so off-boarding would be impossible. A purely stateful one (an opaque id into a table) costs a database read for every forged cookie and has nothing to say until the row it names has been applied on the node the request reached.
 
 ```
-__Host-crewlet_session=v4.<key tag>.<generation>.<lineage>~<person>.<epoch>.<start position>.<signed in>.<absolute expiry>.<issued>.<idle expiry>[.<scope>].<mac>
+__Host-crewlet_session=v4.<key tag>.<generation>.<lineage>~<person>.<epoch>.<start position>.<signed in>.<absolute expiry>.<issued>.<idle expiry>[.<scope>][.undated][.issuer].<mac>
                         Path=/; HttpOnly; Secure; SameSite=Lax
 ```
 
@@ -1511,10 +1537,12 @@ Every field is there because a node has to answer with it and has no other way t
 | issued | When this cookie was signed: every re-issue moves it, so a lowered idle limit is measured from the last use |
 | idle expiry | The idle limit it was issued under. Moved by every re-issue, with no store write, never past the window it was issued with |
 | scope | **Present only on a session that may do less than everything**: `enrol`, one that may only [enrol a second factor](#a-required-second-factor-is-enrolled-before-anything-else). Signed with the rest and carried through every re-issue, so a node that has not applied the session's row still knows what it may reach. Absent on a whole session, so an ordinary cookie is the same eleven fields every build reads; a scoped one, or a scope a build cannot name, is refused by any build that does not know it rather than served whole |
+| `undated` | **Present only where the server that signed the person in had no measure of the fleet's time** ([Signed on one node, judged on another](../guides/deployment.md#signed-on-one-node-judged-on-another)), so its `signed in` can't be compared with an [issuer's notice](#signing-in-through-an-issuer). Carried through every re-issue and replacement; a new sign-in leaves it behind |
+| `issuer` | **Present only on a session an issuer's sign-in proved**, or the replacement of one: a step-up on it asks for the engine's own second factor, never a password |
 
-Nothing in it is secret and nothing grants anything alone: a bearer in a proxy log discloses a lineage, a person id, two deadlines and whether the session may only enrol a second factor, and is worthless without the mac. It carries nothing *about* the person (no login, address or permissions), because a cookie is the value most likely to end up somewhere unintended.
+Nothing in it is secret and nothing grants anything alone: a bearer in a proxy log discloses a lineage, a person id, two deadlines, whether the session may only enrol a second factor and how it was opened, and is worthless without the mac. It carries nothing *about* the person (no login, address or permissions), because a cookie is the value most likely to end up somewhere unintended.
 
-**There is no validation cache**: the lookup is a local read of a replicated row and a map lookup on the running organization, and the store is never on a network path from the request.
+**There is no validation cache**: the lookup is a local read of a replicated row and a map lookup on the running organization, and the store is on a network path from the request only while this node's own identity copy is [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another).
 
 ### The dashboard is the browser half
 
@@ -1650,7 +1678,7 @@ within seconds of the activation pointer moving.
 | Row ended, the person's epoch ahead of the bearer's, the person suspended, or the generation moved | 401 `session_revoked` | 401 | 401 |
 | Row absent, and this node's iam position covers the bearer's start position | 401 `session_revoked` | 401 | 401 |
 | Row absent, this node below the bearer's start position, applier lag under 60 s | serve: the signature and the epoch are the proof, and the cookie's own scope what it may reach | wait up to 5 s for this node to apply the bearer's start position, then decide on the rows; 503 `identity_unavailable` if it has not | the same wait, then the same answer |
-| The iam applier stalled past 60 s, the person's bucket deferred, or the replicated store answers `ErrNoEstate` | 503 | 503 | 503 |
+| The iam applier stalled past 60 s, the person's bucket deferred, the replicated store answers `ErrNoEstate`, or a row is absent from a copy [out of service](#a-node-whose-identity-copy-is-out-of-service-asks-another) that no other node could answer for | 503 | 503 | 503 |
 | Not a bearer of this format at all | 401 | 401 | 401 |
 
 | What the company this node runs says about the seat | Answer |
@@ -1718,6 +1746,125 @@ request; a node that does not arrive in time is behind for real and answers
 once, such as `crewlet iam token -login`, was refused on every real run. The
 position is the one inside the signed cookie, so no caller can name one to park
 a request on.
+
+### A node whose identity copy is out of service asks another
+
+A data node's identity copy goes out of service when its rows cannot become
+right by applying more records: its applier stopped, its file would not open, it
+was evicted ([ADR-0079](../../adr/0079-a-domains-fault-takes-only-its-own-copy-out-of-service.md)).
+While it is, a request that reaches the node is checked against another data
+node's rows, asked through the [estate router](scaling.md#how-a-request-reaches-the-estate):
+a cookie's session, a machine token's row, and the seat a Tier A token is bound
+to. The first verdict that finds the copy sound again ends it.
+
+- **The other node answers facts and this node decides**, by the tables above,
+  on the answering node's lag and the records it could not apply. The cookie and
+  a token's secret stay on the node they were presented to. A ticket that opens
+  a live view, and what the Dashboard Assistant acts through, are checked the
+  same way.
+- **An answer older than this node's own rows is not used**, nor one from
+  another history of the identity log, so a revocation this node has honoured
+  once holds whichever node answers.
+- **Where no other node answers, this node's own rows are read** and the tables
+  refuse what they cannot vouch for, so one record a node cannot read does not
+  sign everybody out of a company with one data node. A row missing from that
+  copy is `503`, never "not signed in".
+- **A turn is held to the apps of whoever it is worked for the same way**, a
+  person, a token or a service account. Where neither another node nor this copy
+  can answer for them, the agent is told to try again: they are never read as
+  using no app.
+  A seat nobody holds is no exception: while the only data node holds a change to
+  somebody it can't read, that change may be the one that gives the seat its
+  holder, so a turn worked for such a seat is told to try again too, until the
+  node can read it.
+- **It costs one round trip to that node on each request**, and nothing while
+  the copy is in service. A node that has gone silent costs the request three
+  seconds and is asked last for the next thirty; after six with no answer from
+  any node, this node's own rows are read.
+- **An open dashboard tab, and a view of an agent's browser, is checked again
+  every ten seconds**, since this node's own applier may never hear what ends
+  it, and once more as the copy comes back. All the tabs of one session cost one
+  question. One the check cannot answer for is closed `1013` and reconnects, and
+  rows more than 30 seconds behind, another node's or this one's own, keep none
+  open, so a sign-out, a suspension or a revocation reaches an open tab here
+  within the 60 seconds it takes on a node behind its log.
+- **A sign-out is written by another data node too**: of this session, of one
+  you name, and everywhere. It is written under the name of whoever signed out,
+  and only for a session that node's rows hold as that person's. The open tabs
+  it ends on this node close at once, and it holds here until this node's own
+  rows have it. Where no other node writes it, this node tries, since a copy
+  that only stopped can still end what it holds.
+- **`POST /auth/logout` says what became of the session** (`session`): `ended`,
+  `not_ended`, or `unknown` when a node was asked and its answer was lost. The
+  cookie is cleared whichever it is. After either of the last two the dashboard
+  says the session may still be open, and to sign in again and use
+  **Sign out everywhere**. A sign-out everywhere, or of a named session, that
+  nobody can confirm is a `503`.
+- **A sign-out takes 15 seconds at most**, the other nodes and this one's own
+  attempt together, after the check every request gets.
+
+- **A password sign-in, and confirming who you are, go through another data node
+  too.** It answers the person's row, and this node checks what was typed
+  against it: no password, code or address leaves the node it was typed on. The
+  login does, unless what was typed can't be one. Passwords and authenticator
+  secrets cross sealed, as they are stored. The code is recorded as used and the
+  session opened by a node that judges both on its own rows, so one code opens
+  one session wherever it is typed, and a session opens only while what was
+  proved for it still holds.
+- **A password sign-in is not checked on this node's own rows while the copy is
+  out.** With no other node's rows to go by (none answers, or only one that is
+  behind this node's rows or more than 60 seconds behind the log), every password
+  sign-in is `503`, "This server can't sign
+  anyone in right now", the same for every login and counted as no failed
+  attempt.
+- **A sign-in through another node takes 15 seconds at most.** This node looks up
+  sixteen at a time and answers the rest that same `503`, so tries at the
+  sign-in page leave room for the checks of everybody signed in. Confirming who
+  you are counts among the sixteen.
+- **Confirming who you are ends the session it replaces through the same nodes**,
+  so with none to open the new session the old one stays. A node that ends it and
+  then can't open the new one leaves you to sign in again.
+
+- **The people pages are read through another data node too**: the people, what
+  each holds and is signed in with, the invitations, who holds which seat, the
+  checks and the audit trail, with `crewlet iam`'s reads and `/operate/v1/members`.
+  Names and email addresses cross sealed, as they are stored; a session's row
+  carries its browser and the network address it was opened from, which are stored
+  in the clear. Nothing a password, a token or a link is checked against crosses.
+- **A node whose copy is out never shows its own people**, not even one part of a
+  page: a list is read for what it lacks too, and that copy may lack somebody
+  without knowing it. With no other node's rows to go by, the page is `503`.
+- **No page is older than the one before it on this node**, nor than the rows
+  you were let in on, so nobody you removed comes back on the next page. This
+  node's own copy answers again once it holds as much.
+- **A call held for a person's approval is put to the administrators those pages
+  show.** Where they can't be read it is put to the ones on this node's own copy,
+  and the log says so: who may answer is decided again on the answer. A node
+  without `data` holds no copy and reads them from a data node, also from one
+  whose rows are older when no other answers.
+
+- **Taking somebody's access away is written by another data node too**: signing
+  out one person or everybody, suspending or removing a person, revoking a
+  machine token or a password, removing a single sign-on link, withdrawing an
+  invitation. That node decides on its own rows whether you may, in the
+  transaction it writes the record from, by the permission and the recent
+  confirmation the change always needs. What it ended closes on this node at once
+  and stays ended here.
+- **A refusal is that node's, with its reason**, once no other node makes the
+  change. Where its rows are newer than those you were let in on, the answer is
+  `503` with the operation's id, and the same request sent again is decided on
+  rows as new.
+- **This node never makes such a change on its own copy.** With no other node to
+  make it, it is `503` and nothing is changed; one whose answer was lost is
+  `503` with `outcome: unknown`, and is sent again under its operation's id.
+- **An edit that suspends somebody and changes anything else is refused whole**,
+  before its first record, and so are a reactivation, revoking an authenticator
+  app or recovery codes, and any change the Dashboard Assistant makes to people.
+  The answer says to sign in to another server or to try again later.
+
+Single sign-on, confirming who you are after it included, redeeming invitations
+and password links, and giving somebody access or changing what they may do still
+need this node's own copy.
 
 ### The three credential shapes meet at one frame
 
@@ -2468,20 +2615,23 @@ it holds as correctly as a current node; shedding seats because a human cannot
 sign in would be an outage caused by the wrong subsystem.
 
 A stall gates the request path, one request at a time: a node that has not yet
-applied a revocation answers a session with **503**, never 401. A 401 tells a
+applied a revocation, and that [no other node could answer
+for](#a-node-whose-identity-copy-is-out-of-service-asks-another), answers a
+session with **503**, never 401. A 401 tells a
 browser to sign in again, and one stalled applier would sign everybody on that
 node out at once.
 
 **Every data node runs this domain, whatever its other roles; a node without
 `data` runs none.** A data node applies every state log, the identity directory
 included, from boot, company or none, so it answers sign-ins, sessions and tokens
-from its own rows, which is why the `ingress` role requires `data`. A seats node
+from its own rows while they are in service, which is why the `ingress` role requires `data`. A seats node
 without data holds no copy and runs no applier, but still routes inbound
 deliveries by who holds each human seat. So it asks a data node, through the
 [estate router](scaling.md#how-a-request-reaches-the-estate), for a login's
-binding row and for who holds each seat, floored on the identity log so an answer
-is never older than a reading it already had. The request and reply are signed
-under the fleet keyring in a key domain of their own
+binding row, for the apps a service account uses and for who holds each seat,
+floored on the identity log so an answer is never from before a change it made
+itself. The request and reply are signed under the fleet keyring in a key domain
+of their own
 ([ADR-0031](../../adr/0031-every-state-log-record-is-signed.md)); the chart and
 that node's own Tier A tokens are applied on the asking side. Its party registry
 rereads the directory every thirty seconds, and until its first read it

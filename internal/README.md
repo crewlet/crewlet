@@ -317,6 +317,7 @@
 | `jsprovision` | The one place that decides how long a replicated JetStream create gets, how a forming cluster is re-asked, and how metadata reads are hedged; shared by `queue/jetstream` and `coord/kv`. |
 | `raftpeer` | How nats-server's raft groups count a member: the peer id, derived from the server's name. |
 | `stoppedwrites` | Tells which streams the embedded broker no longer writes, after a disk error it doesn't recover from without a restart. |
+| `brokerleave` | Decides, among the embedded broker's members, whether one of them can leave the cluster now. |
 | `shortcopy` | Finds an embedded member's copy of a stream that holds fewer messages than another member's, takes every lead off it, and refills and reports it until whole. |
 | `jsinflight` | Waits out a conditional JetStream publish refused as in flight (10164), which decides nothing, so it is never read as a lost compare-and-set race (10071). |
 | `jsapi` | Which JetStream API a connection speaks (embedded fleet domain vs external cluster), decided once; leader reads, hedged listings, pulls and write budgets for the JetStream clients. |
@@ -333,6 +334,7 @@
 | `wordsgate` | Test-only: refuses a set printed in brackets or joined by hand in the module's text, and an em dash in person-facing text |
 | `prereqtest` | Test support: the one rule for a program or directory a machine may lack (fail under the make targets, skip in a bare `go test`), plus pin-file reading. |
 | `harnesscheck` | TEST-ONLY: the daily check of each harness's newest release: drives the one on `PATH` as the engine does, against a stand-in model, and says which facts this build no longer reads of it. |
+| `harnesscheck/resumes` | TEST-ONLY: Claude Code sessions with what the engine's model of its resume answers of each record and what each measured release sent, held by the model's suite and the daily check. |
 | `programtest` | Test support: writes a program a case then runs, under the fork lock, so no child forked meanwhile holds it open and has the kernel refuse it (`WriteFile`). |
 | `imagetest` | Test support: a container image a case runs, built from its Dockerfile once a process, held by the runtime, or loaded from a cache directory CI keeps between runs (`Provide`). |
 | `e2e` | The gates only a whole running node can answer: a real engine, API and scripted-model turn, with the dashboard's own protocol module reading the frames that come out; no exported surface, runs in `make test-solo` |

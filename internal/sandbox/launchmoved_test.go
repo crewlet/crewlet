@@ -177,10 +177,12 @@ func movedInAnOutage(t *testing.T, lands bool, lasts, offset time.Duration) {
 						return nil
 					}
 				}
-				if _, err := on.Launch(ctx, rig.manager, launch); err != nil {
+				launched, err := on.Launch(ctx, rig.manager, launch)
+				if err != nil {
 					return err
 				}
-				_, err := rig.pending.MarkSuspended(ctx, req.Run.TurnID, Suspension{State: []byte(`{"messages":[]}`)})
+				_, err = rig.pending.MarkSuspended(ctx, req.Run.TurnID, Suspension{Launch: launched.LaunchID,
+					State: []byte(`{"messages":[]}`)})
 				return err
 			})
 		})

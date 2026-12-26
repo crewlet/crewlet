@@ -341,6 +341,9 @@ func (q *Queue) AskEach(ctx context.Context, subject string, request []byte, eac
 	}
 	for {
 		msg, err := replies.NextMsgWithContext(ctx)
+		if errors.Is(err, nats.ErrNoResponders) {
+			return unserved(subject)
+		}
 		if err != nil {
 			break
 		}
@@ -359,9 +362,20 @@ func (q *Queue) AskEach(ctx context.Context, subject string, request []byte, eac
 	here, _, _ := replies.Pending()
 	for range here {
 		msg, err := replies.NextMsg(0)
+		if errors.Is(err, nats.ErrNoResponders) {
+			return unserved(subject)
+		}
 		if err != nil || !got(msg) {
 			break
 		}
 	}
 	return nil
 }
+
+// unserved is an ask the broker answered itself, having handed the request to nobody.
+//
+// THAT ANSWER COMES FROM THE ASKER'S OWN SERVER ALONE, and only where it passed the request to no
+// subscription, no route and no leaf link (nats-server v2.15.4, processInboundClientMsg): one that
+// passed it on says nothing, whatever became of it there. So a subscription the server hasn't heard
+// of yet is never one that got the request (jetstreamtest holds it to that across both).
+func unserved(subject string) error { return fmt.Errorf("ask %s: %w", subject, queue.ErrNobodyServes) }

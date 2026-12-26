@@ -420,61 +420,63 @@ func TestAPageAnsweredAfterADroppedRequestTookWhatItsOwnRequestTook(t *testing.T
 	}
 }
 
-// A PAGE A MEMBER ANSWERED WITHOUT A LEADER IS NO PAGE, AND AN ELECTION.
+// AN INFO ANSWERED WITHOUT A LEADER IS ASKED AGAIN, never taken and never the
+// read's end.
 //
 // A stream's info is the leader's except while its group has none, when every
 // member answers from its own copy — one that had not applied the last writes
-// names less than the quorum holds. A listing during an election is the third
-// answer, never a short one. It is refused AS THE ELECTION IT IS, so a caller
-// asking through [jsprovision.ThroughElection] asks again, and AT ONCE, since
-// one that does not (the dead letters' count, a bucket's key index) answers its
-// own caller without waiting. A member's refusal is never taken for such a page.
+// names less than the quorum holds. The group elects in a moment as a server leaves
+// or comes back, so a read that ended on that answer failed for want of one more
+// request. A listing asks again for that page alone.
 //
-// Mutation: refuse the page with [jsapi.ErrLeaderless] alone, and none is an
-// election; wait one out in the listing, and each asks twice.
-func TestAnInfoAnsweredWithoutALeaderIsRefusedAsAnElection(t *testing.T) {
+// Mutation: read the info once the asking is over ([jsapi.Leader]'s answerTo), and
+// every case ends on its first answer; take what names no leader, and each answers a
+// member's copy.
+func TestAnInfoAnsweredWithoutALeaderIsAskedAgain(t *testing.T) {
 	t.Parallel()
 	list := []string{"log.a", "log.b", "log.c", "log.d", "log.e", "log.f", "log.g"}
-	none := func(map[string]uint64) error { return nil }
+	listed := func(ctx context.Context, l *jsapi.Leader) (any, error) {
+		got, err := listWith(ctx, l)
+		return got, err
+	}
 	for name, c := range map[string]struct {
-		// alone is which request a member answers without a leader.
-		alone int
-		read  func(context.Context, *jsapi.Leader) error
+		// alone is which request a member answers without a leader, and asked
+		// how many the read makes.
+		alone, asked int
+		read         func(context.Context, *jsapi.Leader) (any, error)
+		want         any
 	}{
-		"a listing's first page": {1, func(ctx context.Context, l *jsapi.Leader) error {
-			return l.Subjects(ctx, "log.>", none)
-		}},
-		"a listing's second page": {2, func(ctx context.Context, l *jsapi.Leader) error {
-			return l.Subjects(ctx, "log.>", none)
-		}},
-		"a listing with its sequence": {1, func(ctx context.Context, l *jsapi.Leader) error {
-			_, err := l.SubjectsSince(ctx, "log.>", none)
-			return err
-		}},
-		"a count": {1, func(ctx context.Context, l *jsapi.Leader) error {
-			_, _, err := l.SubjectCount(ctx, "log.>")
-			return err
-		}},
-		"who leads": {1, func(ctx context.Context, l *jsapi.Leader) error {
-			_, _, err := l.Leading(ctx)
-			return err
-		}},
+		"a listing's first page":  {alone: 1, asked: 4, read: listed, want: list},
+		"a listing's second page": {alone: 2, asked: 4, read: listed, want: list},
+		"a listing's last sequence": {alone: 1, asked: 4, read: func(ctx context.Context, l *jsapi.Leader) (any, error) {
+			return l.SubjectsSince(ctx, "log.>", func(map[string]uint64) error { return nil })
+		}, want: uint64(9)},
+		"a count": {alone: 1, asked: 2, read: func(ctx context.Context, l *jsapi.Leader) (any, error) {
+			held, _, err := l.SubjectCount(ctx, "log.>")
+			return held, err
+		}, want: len(list)},
+		"who leads": {alone: 1, asked: 2, read: func(ctx context.Context, l *jsapi.Leader) (any, error) {
+			leader, _, err := l.Leading(ctx)
+			return leader, err
+		}, want: "leader"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := fakeBroker(t, jsapitest.StreamInfo("OBJ"), func(n int, req []byte) any {
 				page := subjectsPage(list, offsetOf(req), 3)
+				page.State.LastSeq = 9
 				if n == c.alone {
-					page.Cluster.Leader = ""
+					page = subjectsPage(list[:1], offsetOf(req), 3)
+					page.State.LastSeq, page.Cluster.Leader = 1, ""
 				}
 				return page
 			})
-			err := c.read(t.Context(), mustLeader(t, f.js))
-			if !errors.Is(err, jsapi.ErrLeaderless) || !jsprovision.Leaderless(err) {
-				t.Errorf("answered with no leader = %v, want jsapi.ErrLeaderless, and an election", err)
+			got, err := c.read(t.Context(), mustLeader(t, f.js))
+			if err != nil || !reflect.DeepEqual(got, c.want) {
+				t.Errorf("a read that met an election = %v, %v; want %v", got, err, c.want)
 			}
-			if asked := len(f.offsets(t)); asked != c.alone {
-				t.Errorf("it asked %d times, want %d: whether to wait is its caller's to say", asked, c.alone)
+			if asked := len(f.offsets(t)); asked != c.asked {
+				t.Errorf("it asked %d times, want %d: one more than it has pages", asked, c.asked)
 			}
 		})
 	}
@@ -549,11 +551,10 @@ func TestASubjectListingAnswersItsFirstPagesLastSequence(t *testing.T) {
 
 // A SUBJECT COUNT IS ONE PAGE, whatever the subjects, with the sequence that
 // page states: a listing of a million objects takes one, where the names are
-// ten pages and as many sorts of them all. And a member with no leader counts
-// nothing: its own copy can hold less than the quorum.
+// ten pages and as many sorts of them all.
 //
 // Mutation: ask the page at the listing's start, and the leader sends the names
-// too; take the leaderless answer, and a count of three passes for the stream's.
+// too.
 func TestASubjectCountIsOnePagePastTheNames(t *testing.T) {
 	t.Parallel()
 	list := []string{"log.a", "log.b", "log.c", "log.d", "log.e", "log.f", "log.g"}
@@ -574,53 +575,68 @@ func TestASubjectCountIsOnePagePastTheNames(t *testing.T) {
 	if offsets := f.offsets(t); len(offsets) != 1 || offsets[0] < len(list) {
 		t.Errorf("the count asked the pages at %v, want one past the last name", offsets)
 	}
+}
 
-	alone := fakeBroker(t, subject, func(int, []byte) any {
-		page := subjectsPage(list[:3], 3, 3)
-		page.Cluster.Leader = ""
-		return page
-	})
-	if leader, err = jsapi.NewLeader(alone.js, "LOG"); err != nil {
-		t.Fatal(err)
-	}
-	if held, _, err = leader.SubjectCount(t.Context(), "log.>"); !errors.Is(err, jsapi.ErrLeaderless) {
-		t.Errorf("a member without a leader counted %d (%v), want %v", held, err, jsapi.ErrLeaderless)
+// NAMES ARE ASKED A PAGE AT A TIME, the streams' and a stream's consumers' alike, a
+// dropped page asked again (only the metadata leader answers them), and every one there
+// throughout is named once.
+//
+// Mutation: page on by what a page held, and the two that move back are stepped over.
+func TestNamesAreAskedAPageAtATime(t *testing.T) {
+	t.Parallel()
+	for listing, tc := range map[string]struct {
+		subject string
+		answer  func(paged server.ApiPaged, names []string) any
+		list    func(*jsapi.Meta, context.Context, func(string) error) error
+	}{
+		"the streams": {server.JSApiStreams, func(paged server.ApiPaged, names []string) any {
+			return server.JSApiStreamNamesResponse{ApiPaged: paged, Streams: names,
+				ApiResponse: server.ApiResponse{Type: server.JSApiStreamNamesResponseType}}
+		}, (*jsapi.Meta).StreamNames},
+		"a stream's consumers": {jsapitest.ConsumerNames("S"), func(paged server.ApiPaged, names []string) any {
+			return server.JSApiConsumerNamesResponse{ApiPaged: paged, Consumers: names,
+				ApiResponse: server.ApiResponse{Type: server.JSApiConsumerNamesResponseType}}
+		}, func(m *jsapi.Meta, ctx context.Context, visit func(string) error) error {
+			return m.ConsumerNames(ctx, "S", visit)
+		}},
+	} {
+		t.Run(listing, func(t *testing.T) {
+			t.Parallel()
+			askedAPageAtATime(t, tc.subject, tc.answer, tc.list)
+		})
 	}
 }
 
-// THE STREAM NAMES ARE ASKED A PAGE AT A TIME, a dropped page asked again —
-// only the metadata leader answers them, and the backup and the mailbox sweep
-// list them — and every stream there throughout is named once.
-func TestTheStreamNamesAreAskedAPageAtATime(t *testing.T) {
-	t.Parallel()
+// askedAPageAtATime is one listing of [TestNamesAreAskedAPageAtATime]: its pages are asked on
+// subject and answered as answer encodes them, and list reads it whole.
+func askedAPageAtATime(t *testing.T, subject string, answer func(server.ApiPaged, []string) any,
+	list func(*jsapi.Meta, context.Context, func(string) error) error) {
+
+	t.Helper()
 	names := []string{"A", "B", "C", "D", "E", "F", "G"}
 	var mu sync.Mutex
 	current := slices.Clone(names)
 	pages := 0
 	var dropped sync.Once
-	f := fakeBroker(t, server.JSApiStreams, func(_ int, req []byte) any {
+	f := fakeBroker(t, subject, func(_ int, req []byte) any {
 		offset := offsetOf(req)
-		answer := true
+		drop := false
 		if offset > 0 {
-			dropped.Do(func() { answer = false })
+			dropped.Do(func() { drop = true })
 		}
-		if !answer {
+		if drop {
 			return nil
 		}
 		mu.Lock()
 		defer mu.Unlock()
 		list := slices.Clone(current)
 		if pages++; pages == 1 {
-			// TWO STREAMS DELETED behind the first page: offset paging
-			// would step over the two that move back across the
-			// boundary.
+			// TWO DELETED behind the first page: offset paging would step
+			// over the two that move back across the boundary.
 			current = current[2:]
 		}
-		return server.JSApiStreamNamesResponse{
-			ApiResponse: server.ApiResponse{Type: server.JSApiStreamNamesResponseType},
-			ApiPaged:    server.ApiPaged{Total: len(list), Offset: offset, Limit: 3},
-			Streams:     list[min(offset, len(list)):min(offset+3, len(list))],
-		}
+		return answer(server.ApiPaged{Total: len(list), Offset: offset, Limit: 3},
+			list[min(offset, len(list)):min(offset+3, len(list))])
 	})
 	meta, err := jsapi.NewMeta(f.js)
 	if err != nil {
@@ -629,7 +645,7 @@ func TestTheStreamNamesAreAskedAPageAtATime(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 4*(jsprovision.ReadTerm+jsprovision.ReAsk))
 	defer cancel()
 	var got []string
-	if err := meta.StreamNames(ctx, func(name string) error {
+	if err := list(meta, ctx, func(name string) error {
 		got = append(got, name)
 		return nil
 	}); err != nil {
@@ -637,7 +653,7 @@ func TestTheStreamNamesAreAskedAPageAtATime(t *testing.T) {
 	}
 	if !slices.Equal(got, names) {
 		t.Errorf("named %v, want %v once each, in order: the first page's and every "+
-			"stream there throughout", got, names)
+			"one there throughout", got, names)
 	}
 	if offsets := f.offsets(t); len(offsets) < 3 || offsets[0] != 0 || offsets[1] != offsets[2] {
 		t.Errorf("the listing asked pages from %v, want the first once and the dropped "+

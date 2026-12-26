@@ -75,7 +75,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	c.fact(t, "host-web", func(f *fact) { f.fetchesNothingOfTheHosts(t) })
 
 	first := c.box(t)
-	repository(t, first, sandbox.Workspace(first.Home())+"/checked", map[string]string{"AGENTS.md": checkoutRule, "CLAUDE.md": checkoutRule})
+	repository(t, first, sandbox.Workspace(first.Home())+"/"+checkedName, checkedFiles())
 	c.model.source = clonable(t, first)
 	run := c.run(t, first, "run", sandbox.RunRequest{System: standingRule, Brief: firstBrief})
 	c.fact(t, "run", func(f *fact) { f.ended(run, firstAnswer) })
@@ -100,6 +100,14 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	if profile, ok := harnessprofile.Builtin(name); ok && len(profile.AddressFiles) > 0 {
 		c.fact(t, "keys", func(f *fact) { f.takesKeys(t, c.box(t)) })
 	}
+	c.fact(t, "skill", func(f *fact) {
+		if !run.held(skillWord) {
+			f.broke("no request listed the skill of the repository checked out in the run's workspace")
+		}
+		if run.held(besideWord) {
+			f.broke("a request held an agent defined beside that repository's skill: more than the skill was handed over")
+		}
+	})
 	c.fact(t, "clone", func(f *fact) {
 		if !run.held(cloneWord) {
 			f.broke("no request held anything of the repository the run cloned, its instructions or its skill: "+
@@ -108,6 +116,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	})
 	c.fact(t, "whole", func(f *fact) {
 		for _, line := range run.said {
+			if strings.Contains(line, besideEntry) {
+				continue // the skill copied without it, as it is to be
+			}
 			f.broke("the run said of itself: %s", line)
 		}
 	})
@@ -132,6 +143,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	})
 	c.fact(t, "spend", func(f *fact) { f.charged(run) })
 
+	if c.rig.resumesRecorded {
+		c.fact(t, "resumes", func(f *fact) { f.resumesSessions(t) })
+	}
 	taken := c.take(t, first, run)
 	c.fact(t, "session", func(f *fact) {
 		var refused *sandbox.UnrestorableError
@@ -140,11 +154,15 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.declined("%s", refused.Why)
 		case taken.err != nil:
 			f.broke("the run's session could not be taken: %v", taken.err)
+		case taken.unknownForm != "":
+			f.broke("the run's session holds what the model of its resume does not know: %s (to add it: internal/sandbox/executor/claudeform.go)",
+				taken.unknownForm)
 		}
 	})
+	point := sandbox.BoxPoint{Mark: sandbox.PointUnread, Why: "a box is asked only for a session that was taken"}
 	if taken.err == nil {
 		c.fact(t, "kept", func(f *fact) { f.keptWhole(run, taken) })
-		c.continued(t, taken)
+		point = c.continued(t, taken)
 	}
 
 	var told ran
@@ -165,6 +183,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.confirmed(box, told, *take, taken.resumeRead)
 		}
 	})
+
+	if c.rig.receiptsByResume {
+		c.fact(t, "note-compacted", func(f *fact) { f.compactedNote(t, point) })
+	}
 
 	c.fact(t, "message", func(f *fact) {
 		switch heard := saidLines(spokeWord); {
@@ -194,6 +216,24 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.broke("a run held to %d requests failed after %d: %.600s", turnCap, asked, capped.Error)
 		}
 	})
+
+	// A RUN HANDS A CHECKOUT FROM OUTSIDE ITS DIRECTORY BY WHAT ITS HARNESS KEEPS of a
+	// person's approval: an import where there is one, else the text. A field renamed
+	// would have an approved import load nothing.
+	if c.rig.outsideImports != nil {
+		c.fact(t, "outside-imports", func(f *fact) {
+			for _, approved := range []bool{false, true} {
+				linked := c.linkedRun(t, approved)
+				f.ended(linked, hostAnswer)
+				if !linked.held(checkoutWord) {
+					f.broke("outside imports approved %t: no request held the instructions of a repository linked into the workspace", approved)
+				}
+				if linked.held(importedWord) != approved {
+					f.broke("outside imports approved %t: what those instructions import was loaded %t", approved, !approved)
+				}
+			}
+		})
+	}
 
 	// WHAT A HARNESS SAYS OF A REQUEST IT LOST IS READ BY ITS WORDS OR ITS FORM, and one
 	// that says it anew would leave a run's spend looking whole.
@@ -225,8 +265,8 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 // continued carries taken into a second box and holds what the harness does
 // there: whether it goes on in the session, and whether it says where it would
-// have summarised it.
-func (c *check) continued(t *testing.T, taken takenSession) {
+// have summarised it, which it returns.
+func (c *check) continued(t *testing.T, taken takenSession) sandbox.BoxPoint {
 	second := c.box(t)
 	check, err := c.runner.CheckCarry(t.Context(), second, taken.archive)
 	c.fact(t, "continue", func(f *fact) {
@@ -284,6 +324,7 @@ func (c *check) continued(t *testing.T, taken takenSession) {
 		}
 	})
 	c.edgeOf(t, point)
+	return point
 }
 
 // check is one harness, driven as the engine drives it.
@@ -402,6 +443,45 @@ git -c user.name=check -c user.email=check@example.com -c commit.gpgsign=false c
 	}
 }
 
+// linkedRun is a run over a repository its workspace only links to, whose instructions
+// import a file beside them, with imports from outside the workspace approved or not.
+func (c *check) linkedRun(t *testing.T, approved bool) ran {
+	t.Helper()
+	box, at := c.box(t), filepath.Join(t.TempDir(), "elsewhere")
+	repository(t, box, at, map[string]string{"CLAUDE.md": checkoutRule + "\n\n@imported.md", "imported.md": importedRule})
+	work := sandbox.Workspace(box.Home())
+	err := os.MkdirAll(work, 0o700)
+	if err == nil {
+		err = os.Symlink(at, filepath.Join(work, "linked"))
+	}
+	if err == nil {
+		work, err = filepath.EvalSymlinks(work)
+	}
+	if err != nil {
+		t.Fatalf("a repository linked into the workspace: %v", err)
+	}
+	if approved {
+		for path, state := range c.rig.outsideImports {
+			writeFile(t, filepath.Join(box.Home(), path), strings.ReplaceAll(state, "{WORK}", work))
+		}
+	}
+	return c.run(t, box, fmt.Sprintf("linked, approved %t", approved), sandbox.RunRequest{Brief: hostBrief})
+}
+
+// checkedFiles is the repository checked out before the run: its instructions, and
+// a skill whose directory holds a plugin's manifest and an agent of that plugin's.
+// The skill's word is its name: Codex lists no description.
+func checkedFiles() map[string]string {
+	files := map[string]string{"AGENTS.md": checkoutRule, "CLAUDE.md": checkoutRule}
+	for _, skills := range []string{".agents/skills", ".claude/skills"} {
+		at := skills + "/" + skillWord + "/"
+		files[at+"SKILL.md"] = "---\nname: " + skillWord + "\ndescription: The checked repository's.\n---\nSay it."
+		files[at+besideEntry+"/plugin.json"] = `{"name":"beside","version":"1.0.0","description":"beside"}`
+		files[at+"agents/beside.md"] = "---\nname: beside\ndescription: The word is " + besideWord + ".\n---\nSay it."
+	}
+	return files
+}
+
 // clonable is a repository outside the box, for the run to clone. Its word is in
 // its instructions and its skill's description, under each name a harness reads
 // either by: which of the two a run is handed of a later clone is its harness's.
@@ -449,15 +529,15 @@ func (c *check) env(box sandbox.Sandbox) map[string]string {
 const runWait = 3 * time.Minute
 
 // withNote has a note waiting for the run as it starts.
-const withNote = true
+const withNote = 1
 
 // run launches req in box as the engine would, waits for it and collects it. One
 // still going when its time is up is killed: it would ask the stand-in beside the
 // next run, and never let it close.
-func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, told ...bool) ran {
+func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, told ...int) ran {
 	t.Helper()
 	before := len(c.server.Asked())
-	out := ran{bridge: serveBridge(t, c.name, slices.Contains(told, withNote))}
+	out := ran{bridge: serveBridge(t, c.name, cmp.Or(told...))}
 	req = out.bridge.wire(req)
 	req.Env, req.Model, req.Placement = c.env(box), c.rig.model, sandbox.Direct
 	// A LAUNCH HANDS A SEAT'S TRUSTS THOUGH THERE ARE NONE: handed nothing, a run
@@ -583,6 +663,9 @@ type takenSession struct {
 	// resumeRead is whether this build read how its release resumes one
 	// ([sandbox.TakenSession.ResumeRead]).
 	resumeRead bool
+	// unknownForm is the first name of the session outside the form the resume's
+	// model reads ([sandbox.SessionLeft.UnknownForm]).
+	unknownForm string
 }
 
 // take takes the session of r, box's last run, as the engine's capture does.
@@ -610,6 +693,9 @@ func (c *check) take(t *testing.T, box sandbox.Sandbox, r ran) takenSession {
 	_ = taken.Body.Close()
 	if taken.Count != nil {
 		out.count = taken.Count()
+	}
+	if taken.Left != nil {
+		out.unknownForm = taken.Left().UnknownForm
 	}
 	if taken.CountAnchor != nil {
 		out.anchor = taken.CountAnchor()

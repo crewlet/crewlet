@@ -173,7 +173,7 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		coded := attempt
 		coded.Method = types.FailSecondFactor
 		var factored bool
-		if factor, factored = s.proveSecondFactor(w, r, adm, coded, held,
+		if factor, factored = s.proveSecondFactor(w, r, adm, coded, iamdomain.SignIn{Person: held},
 			in.Code); !factored {
 			return
 		}
@@ -182,7 +182,15 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	adm.ticket.Succeed()
+	how := signIn{
+		adm: adm, method: types.SignInPassword, factor: factor.factor, stepUp: true,
+		because: ownPasswordChanged,
+	}.replacing(replaced)
+	// BEFORE THE PASSWORD IS STORED: whoever is told to try again still has the one
+	// they typed, and the session they typed it in.
+	if !s.sparedByNotices(w, r, held, how) {
+		return
+	}
 	digest, hashed := s.hash(w, r, in.NewPassword, "password")
 	if !hashed {
 		return
@@ -237,6 +245,7 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	if changed.Outcome != statelog.OutcomeApplied {
 		// DURABLE AND NOT HERE YET: a session opened now would be opened at
 		// the epoch this change ended — see the file's own doc.
+		adm.ticket.Succeed()
 		s.clearSession(w)
 		httpjson.Write(w, http.StatusAccepted, passwordChanged{
 			Status: "password_changed",
@@ -247,16 +256,9 @@ func (s *Service) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	// PROVED HERE AND NOW, as a step-up's replacement is — see the file's
 	// own doc.
-	s.completeSignIn(w, r, held, signIn{
-		method: types.SignInPassword, factor: factor.factor, stepUp: true,
-		// UNDER THE ISSUER'S SESSION the replaced one was, so its logout
-		// still ends this browser's session.
-		issuerSession: replaced.Session.IssuerSession,
-		replaces:      replaced.Bearer.Lineage.String(),
-		signedIn:      replaced.Bearer.SignedInAt,
-		absolute:      replaced.Bearer.AbsoluteExpiresAt,
-		because:       ownPasswordChanged,
-	})
+	// THE NEW PASSWORD, which this record put in the proved one's place.
+	how.proof = iamdomain.SessionProof{Password: fresh.ID, Factor: factor.credential}
+	s.completeSignIn(w, r, held, how)
 }
 
 // mayChangeOwnPassword refuses a request that may not change its own password:

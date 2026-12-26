@@ -990,7 +990,7 @@ type FakeLogin struct {
 }
 
 // TellLogins implements [loginHolder]: a fake box is written no login.
-func (s *FakeSandbox) TellLogins(func(context.Context, []string, error) error) {}
+func (s *FakeSandbox) TellLogins(Handing) {}
 
 // DropLogin implements [loginHolder]: see [FakeSandbox.Login]. The job's Gitlet
 // credential goes with the login, as in a real box ([dropLogin]).
@@ -2203,6 +2203,10 @@ type FakeSession struct {
 	// ([TakenSession.ResumeRead]).
 	ResumeRead bool
 
+	// Left is what the take says the session's resume leaves out
+	// ([TakenSession.Left]).
+	Left SessionLeft
+
 	// Fallback and FellBackTo are what the take says came of a whole archive
 	// its scrub refused ([TakenSession.Fallback]): "" for none.
 	Fallback   CarryFallback
@@ -2340,6 +2344,7 @@ func (r *FakeRunner) TakeSession(ctx context.Context, box Sandbox, take SessionT
 		ResumeRead: session.ResumeRead,
 		Context:    func() int64 { return session.ContextTokens },
 		Next:       func() NextRequest { return session.NextRequest },
+		Left:       func() SessionLeft { return session.Left },
 		Count:      count,
 		CountAnchor: func() string {
 			return session.CountAnchor

@@ -165,7 +165,7 @@ func TestAKeptBoxsNextTurnSignsInWhereItsEntrySays(t *testing.T) {
 	if err = writeRecord(layout, setupRecord, []byte("setup")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = local.KeepBox(t.Context(), b.ID(), nil); err != nil {
+	if _, err = local.KeepBox(t.Context(), b.ID(), nil, nil); err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
 	if got := b.holds(t); !maps.Equal(got, map[string]string{"TOOL_LIMIT": "7"}) {
@@ -221,7 +221,7 @@ func TestAStepRunAgainInAKeptBoxDoesNotMoveItsLogin(t *testing.T) {
 	if err = writeRecord(layout, setupRecord, []byte("setup")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = local.KeepBox(t.Context(), b.ID(), nil); err != nil {
+	if _, err = local.KeepBox(t.Context(), b.ID(), nil, nil); err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
 	if got := b.holds(t); !maps.Equal(got, map[string]string{"GEMINI_API_KEY": "own", "GEMINI_BASE_URL": "https://own.example.com"}) {

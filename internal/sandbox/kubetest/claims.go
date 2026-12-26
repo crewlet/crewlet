@@ -648,27 +648,16 @@ func (c *Cluster) classReaction(action k8stesting.Action) (bool, runtime.Object,
 	return true, class.DeepCopy(), nil
 }
 
-// kubelet starts each pod placed whose Secret is already stored, as the
-// pod's kubelet does once it may mount it ([Cluster.OnSecret]).
+// kubelet starts each pod placed ([Cluster.OnPod]).
 func (c *Cluster) kubelet(placed []corev1.Pod) {
+	c.mu.Lock()
+	on := c.OnPod
+	c.mu.Unlock()
 	for _, pod := range placed {
-		c.mu.Lock()
-		s, ok := c.secrets[pod.Name]
-		owned := ok && slices.ContainsFunc(s.OwnerReferences, func(ref metav1.OwnerReference) bool {
-			return ref.UID == pod.UID
-		})
-		var secret corev1.Secret
-		if owned {
-			secret = *s.DeepCopy()
+		if on != nil {
+			c.hooks.Go(func() { on(pod) })
+			continue
 		}
-		on := c.OnSecret
-		c.mu.Unlock()
-		switch {
-		case !owned:
-		case on != nil:
-			c.hooks.Go(func() { on(pod, secret) })
-		default:
-			c.Ready(pod.Name)
-		}
+		c.Ready(pod.Name)
 	}
 }

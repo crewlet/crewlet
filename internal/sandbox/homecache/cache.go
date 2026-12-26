@@ -209,7 +209,7 @@ func (c *Cache) ensure(ctx context.Context, key Key, steps []Step, secrets []str
 		cut = &Cut{Step: cut.Step, Name: cut.Name, Paths: cut.Paths}
 	default:
 		var secret *secretAt
-		if err = c.publish(b.Home, key, secrets); errors.As(err, &secret) {
+		if err = c.publish(ctx, b.Home, key, secrets); errors.As(err, &secret) {
 			// An engine bug, or a credential that is also ordinary text:
 			// either way not kept, and every step runs in each box.
 			cut = &Cut{Step: 0, Secret: secret.path}

@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/chain"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // A CHECK DIAGNOSES THE ENTRY AS IT RUNS, OR THE DRAFT AS IT WOULD: the active
@@ -75,7 +76,8 @@ func TestTheRunsOutOnAnEntryAreCounted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
-	if ok, err := pending.MarkSuspended(ctx, "t1", sandbox.Suspension{State: json.RawMessage(`{}`)}); err != nil || !ok {
+	if ok, err := pending.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, pending, "t1"),
+		State: json.RawMessage(`{}`)}); err != nil || !ok {
 		t.Fatalf("MarkSuspended = %v, %v", ok, err)
 	}
 	if _, won, err := pending.MarkFinishing(ctx, "t1", row.LaunchID, []sandbox.HarnessPass{sandbox.PassMemory},

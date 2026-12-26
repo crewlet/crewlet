@@ -72,6 +72,10 @@ type Limits struct {
 	MaxTurns int
 }
 
+// Handing is told of a box's login, its values and why one could not be read, before it
+// goes into the box or out of it: see [Spec.Handing].
+type Handing func(ctx context.Context, values []string, unread error) error
+
 // Spec is what it takes to mint and drive one box.
 //
 // AN EXTERNAL HOST'S REPOSITORY IS NOT HERE. Which repository on GitHub or
@@ -204,7 +208,7 @@ type Spec struct {
 	// about to be taken out; unread is why one of those could not be read, which leaves
 	// what the box was handed unknown. On an error the box is left as it is. Set by [Coordinator.Launch] ([launchHanded]); nil for a box no
 	// launch makes.
-	Handing func(ctx context.Context, values []string, unread error) error
+	Handing Handing
 
 	// Repos are the repositories on Gitlet this run is
 	// given, each resolved at launch ([RunRepo]), at most [MaxRunRepos]. Empty
@@ -742,6 +746,18 @@ type Result struct {
 	// collection reads none, which leaves the record the measure carried along
 	// the copy's lineage.
 	LastRequest RequestMeasure
+
+	// FirstRequest is what the run's own first request carried, off the same
+	// account: what the session a continued run was handed came to, its message
+	// with it ([PendingRun.shortResume]). Zero where it was not measured, for
+	// every harness but Claude Code, and from a host of an older build.
+	FirstRequest int64 `json:"first_request,omitempty"`
+
+	// ShortResume is how many tokens fewer than the session had last carried that
+	// first request held, zero where it held as many or nothing says
+	// ([PendingRun.shortResume]). Set by the read of the job's box, never by a
+	// runner, and handed to the node that collects the run, which may be another.
+	ShortResume int64 `json:"short_resume,omitempty"`
 
 	// ReportedWindow is the context window the run's harness reported holding
 	// its model to: Claude Code's main thread's model's, any other's least. 0

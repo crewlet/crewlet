@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -191,7 +192,7 @@ func TestEveryRefusalCrossesAsItWasMade(t *testing.T) {
 		got.Nodes[0].Node != "node-b" || got.Why() != "node-b is restarting" {
 		t.Errorf("the nodes away crossed as %v", got)
 	}
-	needs := &BrokerNeedsNode{Node: "node-a", Down: []string{"node-c"}, Behind: []string{"node-b"}, Streams: 2,
+	needs := &BrokerNeedsNode{Node: "node-a", Down: []string{"node-c"}, Aside: []string{"node-e"}, Behind: []string{"node-b"}, Streams: 2,
 		Moving: 3, Short: []string{"node-d"}, ShortStreams: 4, Unanswered: 1, FewMembers: true, FewCopies: 5}
 	if got, is := errors.AsType[*BrokerNeedsNode](crossed(needs)); !is || !reflect.DeepEqual(got, needs) {
 		t.Errorf("what the broker needs crossed as %+v, want %+v", got, needs)
@@ -286,6 +287,69 @@ func TestAnOrderTheFleetDidNotSignDoesNothing(t *testing.T) {
 			t.Error("the node goes")
 		}
 	})
+}
+
+// AN ORDER REACHES A NODE THIS ONE'S BROKER HEARS OF LATE: the record says that a node takes
+// orders a moment before every member of the broker knows where, and an ask in between finds
+// nobody. It is carried out once all the same. One that never takes them was told nothing, and
+// whoever asked hears that, not that the node may be doing it.
+//
+// Mutation: ask once, ask on for as long as a node has to answer, read nobody there as silence, or
+// ask again after an answer.
+func TestAnOrderNobodyIsThereForYetIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		takes  time.Duration
+		cancel time.Duration
+		want   error
+		within time.Duration
+	}{
+		"it takes them a moment later":  {takes: 120 * time.Millisecond, within: 120*time.Millisecond + nodeServedAgain},
+		"it never takes them":           {want: ErrNodeNotAsked, within: nodeServedWait + nodeServedAgain},
+		"whoever asked is gone by then": {cancel: 70 * time.Millisecond, want: ErrNodeNotAsked, within: 70 * time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				a, b := f.started(t, "node-a", nil), f.started(t, "node-b", nil)
+				a.stopServingNodeOrders(t.Context())
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var carried atomic.Int32
+				if tc.takes > 0 {
+					serving := make(chan struct{})
+					defer func() { <-serving }()
+					time.AfterFunc(tc.takes, func() {
+						defer close(serving)
+						var err error
+						a.stopNodeOrders, err = nodeOrderDesk{node: a.id, process: a.incarnation, wire: a.nodeWire,
+							held: idsHeld(nil), take: func(ctx context.Context, order NodeOrder, from string) (coord.NodeAway, error) {
+								carried.Add(1)
+								return a.orderSelf(ctx, order, from)
+							}}.serve(t.Context(), a.backends.Queue)
+						if err != nil {
+							t.Error(err)
+						}
+					})
+				}
+				if tc.cancel > 0 {
+					time.AfterFunc(tc.cancel, cancel)
+				}
+				before := time.Now()
+				_, err := b.FleetNodes().Order(ctx, "node-a", restart)
+				if !errors.Is(err, tc.want) || errors.Is(err, ErrNodeUnanswered) {
+					t.Errorf("answered %v, want %v", err, tc.want)
+				}
+				if waited := time.Since(before); waited > tc.within {
+					t.Errorf("answered after %v, want within %v", waited, tc.within)
+				}
+				if goes := a.orders.down.is(); goes != (tc.want == nil) || goes != (carried.Load() == 1) {
+					t.Errorf("the node goes: %v, told %d times, answered %v", goes, carried.Load(), err)
+				}
+			})
+		})
+	}
 }
 
 // AN ORDER NOBODY ANSWERS IS NOT ONE THAT WASN'T TAKEN: the node may have, and whoever

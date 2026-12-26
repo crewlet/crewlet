@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -436,6 +437,11 @@ func (t *steerTurn) ask(ctx context.Context, req steer.Request) (steer.Reply, bo
 			SteerTurnTool+" could not sign its request: "+faultSaid+". Nothing was sent."))
 	}
 	replies, err := t.deps.Asker.Ask(askCtx, topics.SeatSteer, request, 1)
+	if errors.Is(err, queue.ErrNobodyServes) {
+		return steer.Reply{}, false, refusalOf(refusedBy(tools.RefusalUnavailable, waits(), fmt.Sprintf("No node "+
+			"takes notes for running turns right now, so turn %s wasn't told. Nothing was sent; try again.",
+			clip(req.TurnID))))
+	}
 	if err != nil {
 		// THE ASK COULD NOT BE MADE, so nothing was sent: `unavailable`, not
 		// `unknown`, since no note is in flight.

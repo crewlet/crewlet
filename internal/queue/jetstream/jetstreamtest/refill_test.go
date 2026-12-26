@@ -84,7 +84,8 @@ func TestAShortCopyIsRefilledWhileItsMemberRuns(t *testing.T) {
 					want[name] = []string{c.Configs[short].ServerName}
 				}
 			}
-			got, heard, err := q.OthersLack(t.Context())
+			others, err := q.OthersLack(t.Context())
+			got, heard := others.Lacking, others.Heard
 			if err != nil || !maps.Equal(heard, c.runsOthers(member)) || !maps.EqualFunc(got, want, slices.Equal) {
 				t.Errorf("%s member %d finds that the others lack %v (%v), having heard %v; want %v from %v",
 					when, member, got, err, heard, want, c.runsOthers(member))

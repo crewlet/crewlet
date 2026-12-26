@@ -80,7 +80,8 @@ func testAFinishedRunIsNotRecreatedByALateWrite(t *testing.T, s sandbox.PendingS
 			return s.MarkAwaiting(ctx, "t1", sandbox.Clarification{AskedAt: time.Now().UTC()})
 		},
 		"MarkSuspended": func() error {
-			_, err := s.MarkSuspended(ctx, "t1", suspension())
+			_, err := s.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: launch,
+				State: json.RawMessage(suspendedState)})
 			return err
 		},
 		"ClaimOwnership": func() error {
@@ -296,7 +297,8 @@ func testADecidedRunTakesNoOtherWrite(t *testing.T, s sandbox.PendingStore) {
 		// two — and its turn reports itself stopped rather than as a
 		// suspension that failed.
 		"MarkSuspended": func() error {
-			_, err := s.MarkSuspended(ctx, "t1", suspension())
+			_, err := s.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: launch,
+				State: json.RawMessage(suspendedState), Iteration: parkedIteration})
 			return err
 		},
 	}

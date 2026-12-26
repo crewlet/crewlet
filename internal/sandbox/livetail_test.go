@@ -77,7 +77,8 @@ func newTailRigOn(t *testing.T, launchNode string) *tailRig {
 	if _, err := rig.pending.BeginLaunch(ctx, run, Fence{}); err != nil {
 		t.Fatalf("begin launch: %v", err)
 	}
-	if ok, err := rig.pending.MarkSuspended(ctx, "t1", Suspension{State: json.RawMessage(`{"x":1}`)}); err != nil || !ok {
+	if ok, err := rig.pending.MarkSuspended(ctx, "t1", Suspension{Launch: heldJob(ctx, t, rig.pending, "t1"),
+		State: json.RawMessage(`{"x":1}`)}); err != nil || !ok {
 		t.Fatalf("mark suspended: %v %v", ok, err)
 	}
 	if ok, err := rig.pending.ClaimOwnership(ctx, "t1", seatHolder, 1); err != nil || !ok {

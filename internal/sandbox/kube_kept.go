@@ -110,18 +110,6 @@ const kubeClaimOrphanAge = kubeClaimTakeWait + // a take's write, landed at once
 	kubeUndoWait + // the claim's write
 	KubeMeterInterval
 
-// kubeKeepScanTimeout bounds a scan of a home: the largest turn-end home measured
-// (4.08 GB, a cold Go build) at 25 MB/s is under three minutes, so five leaves a
-// slower volume room. A home it runs out for is not kept, nor continued in where
-// a take scans it, whose turn starts in a new box told so. MEASURED on two cores
-// with 40 values: 200 MiB takes GNU's tools a second and busybox's five,
-// and 10,000 small files each under one, as with 12 private keys. Longer where a
-// value's longest run of letters and digits ([redact.Core]) is there, to be read
-// by every pattern: for 10,000 names with one in each batch and 12 keys, 10 s and
-// 20 to 30; for 20 MiB of a file holding one that is an ordinary word, busybox's
-// 29. And busybox's take 58 s for 200 MiB with a NUL at every other byte (UTF-16).
-const kubeKeepScanTimeout = 5 * time.Minute
-
 // kubeHomeWaits are a kept home's waits: a take's ([kubeClaimTakeWait]), a
 // new claim's provisioning ([kubeClaimProvisionWait]) and its look before
 // that starts ([kubeHomeLook]), the sweep's ([kubeClaimOrphanAge]), and the one
@@ -982,8 +970,9 @@ func (h *KubeHomes) Activated() time.Time { return h.opts.Activated }
 // every file of its home holding one of secrets removed by the scan
 // ([kubeKeepScan]), its claim given back to no owner, then its pod deleted,
 // counted to its end as any box's. An error keeps nothing the caller may rely
-// on: it reclaims the box, and the claim goes with its pod.
-func (h *KubeHomes) KeepBox(ctx context.Context, id string, secrets []string) (KeptFacts, error) {
+// on: it reclaims the box, and the claim goes with its pod. No [Handing]: the box was given
+// no login file ([refuseHostLogin]), so none is taken out.
+func (h *KubeHomes) KeepBox(ctx context.Context, id string, secrets []string, _ Handing) (KeptFacts, error) {
 	pod, err := h.reach(ctx, id)
 	if err != nil {
 		return KeptFacts{}, err
@@ -1023,7 +1012,7 @@ func (h *KubeHomes) KeepBox(ctx context.Context, id string, secrets []string) (K
 // answering each it removed and the bytes the home holds.
 func scanHome(ctx context.Context, box Sandbox, secrets []string) ([]string, int64, error) {
 	script, values := kubeKeepScan(secrets)
-	res, err := box.Exec(ctx, script, ExecOptions{Cwd: DefaultHome, TimeoutSec: kubeKeepScanTimeout.Seconds(),
+	res, err := box.Exec(ctx, script, ExecOptions{Cwd: DefaultHome, TimeoutSec: keepScanTimeout.Seconds(),
 		Stdin: strings.NewReader(values)})
 	if err == nil && res.ExitCode != 0 {
 		err = fmt.Errorf("exit %d: %s", res.ExitCode, withoutValues(strings.TrimSpace(res.Stderr), secrets))

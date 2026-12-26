@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/toolname"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -235,7 +236,7 @@ func launchRecoverable(t *testing.T, extra ...tools.Callable) recoverableRun {
 		t.Fatalf("Encode: %v", err)
 	}
 	if ok, err := e.sandbox.Load().pending.MarkSuspended(t.Context(), "t1",
-		sandbox.Suspension{State: blob, Iteration: 1}); err != nil || !ok {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, e.sandbox.Load().pending, "t1"), State: blob, Iteration: 1}); err != nil || !ok {
 		t.Fatalf("MarkSuspended: %v %v", ok, err)
 	}
 	started := jobs.Started()

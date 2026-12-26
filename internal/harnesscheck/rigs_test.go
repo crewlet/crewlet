@@ -57,9 +57,16 @@ type rig struct {
 	// receiptsByResume is a harness whose session shows a note only as this
 	// build knows its release to rebuild one ([takenSession.resumeRead]).
 	receiptsByResume bool
+	// resumesRecorded is a harness whose resume this build models, held to the
+	// recorded sessions (internal/harnesscheck/resumes).
+	resumesRecorded bool
 	// handsUnseen is a harness whose stream shows nothing of what it is handed at
 	// work, so a run's transcript has none of a message a colleague sent it there.
 	handsUnseen bool
+	// outsideImports is the state, by path below the home, in which a harness keeps that a
+	// person approved imports from outside {WORK}, the run's directory: what a run reads to
+	// know whether one loads. None for a harness whose run reads no such thing.
+	outsideImports map[string]string
 	// installsItself is a harness that fetches parts of itself as it first runs
 	// in a home, so it is never given a stand-in for the internet.
 	installsItself bool
@@ -110,11 +117,13 @@ var rigs = map[string]rig{
 		// Its tool search on, as Anthropic's own host has it and another's does not.
 		env:              map[string]string{"ANTHROPIC_BASE_URL": "{URL}", "ENABLE_TOOL_SEARCH": "true"},
 		receiptsByResume: true,
+		resumesRecorded:  true,
 		// It counted the brief and what it adds at 87 to 109 tokens, a few more or
 		// fewer from run to run (2.1.358), so a point read some 110 off goes red and
 		// one read nearer does not. The engine leaves 20,000 tokens for it
 		// (claudeBoxBytes) before it takes a session for whole.
-		edge: &edge{slack: 200, counts: claudeCounts},
+		edge:           &edge{slack: 200, counts: claudeCounts},
+		outsideImports: map[string]string{".claude.json": `{"projects":{"{WORK}":{"hasClaudeMdExternalIncludesApproved":true}}}`},
 	},
 	executor.CodexName: {
 		model:  "stand-in",
@@ -187,10 +196,11 @@ var rigs = map[string]rig{
 		model:    "openrouter/stand-in",
 		env:      map[string]string{"OPENROUTER_API_KEY": key},
 		staysPut: true,
-		// It loads the skills of a repository its person trusts, by its path; and
+		// It loads the skills of the repositories its person trusts, by their paths; and
 		// its tool search is on, which it is otherwise only past so many tools.
 		home: map[string]string{".hermes/config.yaml": hermesProvider + "tools:\n  tool_search:\n    enabled: \"on\"\n" +
-			"skills:\n  trusted_project_dirs: [\"{HOME}/" + sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
+			"skills:\n  trusted_project_dirs: [\"{HOME}/" + sandbox.WorkspaceSubdir + "/" + checkedName + "\", \"{HOME}/" +
+			sandbox.WorkspaceSubdir + "/" + cloneName + "\"]\n"},
 		hostSeeds:      map[string]string{".hermes/config.yaml": hermesProvider},
 		handsUnseen:    true,
 		installsItself: true,

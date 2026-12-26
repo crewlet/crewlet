@@ -462,7 +462,7 @@ func TestAKeptBoxSaysItsRunIsOver(t *testing.T) {
 		}
 	}
 	says("at work,", "t1", false)
-	if _, err := local.KeepBox(t.Context(), box.ID(), nil); err != nil {
+	if _, err := local.KeepBox(t.Context(), box.ID(), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	says("kept,", "t1", true)

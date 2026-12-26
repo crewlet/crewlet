@@ -141,7 +141,8 @@ type FailureMethod string
 
 const (
 	// FailPassword is a sign-in or a step-up whose first proof failed —
-	// no such login, a wrong password, a person who may not act. One
+	// no such login, a wrong password, a person who may not act, a proof that
+	// was over by the time its session was to open. One
 	// method for all of them on purpose: the arms are distinguishable in
 	// the node's own log line, and a count keyed on which arm fired is a
 	// roster read back out of the metrics.
@@ -176,8 +177,8 @@ const (
 	FailBearer FailureMethod = "bearer"
 
 	// FailIssuer is a sign-in through the issuer (ADR-0185) that did not
-	// open a session: a flight that did not hold, an ID token refused, or a
-	// subject no person here holds.
+	// open a session: a flight that did not hold, an ID token refused, a
+	// subject no person here holds, or a proof that was over by then.
 	FailIssuer FailureMethod = "issuer"
 )
 

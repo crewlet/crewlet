@@ -65,6 +65,7 @@ type ExecutorReader interface {
 		fresh statelog.Freshness) (executordomain.HarnessOpenTexts, error)
 	BoxArchive(ctx context.Context, handle, turn string,
 		fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error)
+	BoxNaming(ctx context.Context, row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error)
 	AgedBoxArchives(ctx context.Context, cutoff time.Time, limit int) ([]executorkeep.BoxArchiveRow, error)
 	FollowUps(ctx context.Context, handle string, fresh statelog.Freshness) ([]executordomain.FollowUp, error)
 	DueFollowUps(ctx context.Context, at time.Time,
@@ -463,6 +464,16 @@ var opExecutorBoxArchive = define("executor.box_archive", opRead, executorDomain
 			return executorkeep.BoxArchiveRow{}, err
 		}
 		return r.BoxArchive(ctx, a.Handle, a.Turn, a.Fresh)
+	}).oneAnswer()
+
+// What came of naming a sealed box, for the node that asked and was not answered.
+var opExecutorBoxNaming = define("executor.box_naming", opRead, executorDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error) {
+		r, err := b.executorReader()
+		if err != nil {
+			return "", err
+		}
+		return r.BoxNaming(ctx, row)
 	}).oneAnswer()
 
 var opExecutorAgedBoxArchives = define("executor.aged_box_archives", opRead, executorDomain, false,
@@ -1024,6 +1035,13 @@ func (x ExecutorReads) BoxArchive(ctx context.Context, handle, turn string,
 	fresh statelog.Freshness) (executorkeep.BoxArchiveRow, error) {
 	return call(ctx, x.r, opExecutorBoxArchive, nil, executorBoxArchiveArgs{Handle: handle, Turn: turn,
 		Fresh: fresh})
+}
+
+// BoxNaming answers what came of naming row's box, `linearizable`.
+func (x ExecutorReads) BoxNaming(ctx context.Context,
+	row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error) {
+
+	return call(ctx, x.r, opExecutorBoxNaming, nil, row)
 }
 
 // AgedBoxArchives answers at most limit sealed boxes the log named strictly

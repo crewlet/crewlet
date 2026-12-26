@@ -159,10 +159,6 @@ type Release struct {
 	// ([LaunchRecord.Published]).
 	Published bool
 
-	// Spent is what the claim's collection read the job had spent
-	// ([LaunchRecord.Spent]), nil where it read nothing.
-	Spent *ReadSpend
-
 	// BoxGone says the box the row names was reclaimed for a relaunch given back
 	// whose own write did not say so ([PendingStore.WithdrawLaunch]), so it goes
 	// off the row here.
@@ -353,11 +349,9 @@ type ResumeBegun struct {
 
 	// Charge and Published are what the claim's collection charged and published
 	// ([Release.Charge]), so a next holder that has the job collected again
-	// ([Coordinator.reviveRound]) does neither twice, and Spent what it read
-	// ([Release.Spent]), for one that can't read its box.
+	// ([Coordinator.reviveRound]) does neither twice.
 	Charge    ChargedMark
 	Published bool
-	Spent     *ReadSpend
 }
 
 // Withdrawal is a reserved job taken off its claim ([PendingStore.WithdrawLaunch]).
@@ -594,11 +588,9 @@ type PassCollection struct {
 	Over PassOutcome
 	Why  string
 	// Charge is what the charges made so far have counted ([PendingRun.Charge]),
-	// and Published [LaunchRecord.Published], both made before the write. Spent is
-	// what the collection read the whole job had spent, nil where it read nothing.
+	// and Published [LaunchRecord.Published], both made before the write.
 	Charge    ChargedMark
 	Published bool
-	Spent     *ReadSpend
 	// Collector is the claim the collection was made under
 	// ([PendingStore.ClaimPasses]).
 	Collector string
@@ -2463,10 +2455,9 @@ type PendingStore interface {
 	// that box off the row too. Refused as BeginLaunch is.
 	MarkRelaunchBox(ctx context.Context, turnID, launch, box string, fence Fence) error
 
-	// KeepOutcome keeps what the box of run's collected job was read to hold,
-	// beside the row, for a claim given back after that box was reclaimed for a
-	// relaunch that got none; Outcome reads it, false where none of run's job is
-	// kept.
+	// KeepOutcome keeps what the box of run's job was read to hold beside the row,
+	// for the claim that read it alone; Outcome reads it, false where none of run's
+	// job is kept. A job whose result is kept is never lost ([PendingStore.MarkLost]).
 	KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error
 	Outcome(ctx context.Context, run PendingRun) (KeptOutcome, bool, error)
 
@@ -2787,16 +2778,16 @@ type PendingStore interface {
 
 	// MarkLost records on a RUNNING job the verdict that it was lost with its host
 	// ([PendingRun.Lost]), reporting whether the row carries a verdict for the job
-	// now, from this call or an earlier one, which stands. BUT ONE THAT LEFT THE BOX
-	// gives way to its node gone for good, which took the box: only the cause
-	// changes, the job having been lost when it was.
+	// now, from this call or an earlier one, which stands: but one that left the box
+	// gives way to its node gone for good, which took the box, and only the cause
+	// changes. A JOB WHOSE RESULT IS KEPT IS NOT LOST ([PendingStore.KeepOutcome]):
+	// [ErrOutcomeKept], with nothing recorded.
 	//
-	// PINNED TO THE JOB the caller judged (launch) and to the node whose host its
-	// box is on (loss.Node, the row's [PendingRun.LaunchNode]): after a relaunch,
-	// claim of its completion, park or ending moved the row on, a verdict about a
-	// job the row no longer holds, or a box on another node, is about nothing. False with no error is
-	// that, or a gone row. A zero loss.At is stamped by the writing store handle's
-	// clock.
+	// PINNED TO THE JOB the caller judged (launch) and to the node whose host its box
+	// is on (loss.Node, the row's [PendingRun.LaunchNode]): once a relaunch, a claim of
+	// its completion, a park or an ending moved the row on, a verdict is about nothing,
+	// false with no error, as on a gone row. A zero loss.At is stamped by the writing
+	// store handle's clock.
 	MarkLost(ctx context.Context, turnID, launch string, loss JobLoss) (bool, error)
 
 	// MarkClaimLost records on a job claimed for its collection the verdict that it
@@ -2840,13 +2831,15 @@ type PendingStore interface {
 	// MarkSuspended writes the parked turn's state AND flips launching to running in ONE
 	// compare-and-swap: resumable and pollable at the same instant, since two writes expose
 	// a `running` row with no conversation on which the poll fires ([StatusLaunching]).
-	// FALSE IS NOT AN ERROR: the run is no longer launching and is left alone (re-arming a
+	// FALSE IS NOT AN ERROR: the run is no longer launching, or launches another job than
+	// the park names ([Suspension.Launch]), and is left alone (re-arming a
 	// claimed tail would hand a redelivered completion a second resume), so the caller,
 	// holding a conversation with nowhere to put it, must fail the run rather than keep a
 	// box. A RUN WHOSE ENDING IS DECIDED IS REFUSED WITH [ErrRunEnding], since a stop
-	// ended the launch under it ([Coordinator.StopSeat]). A STATE PAST ITS SHARE OF THE
-	// ROW ([ExecuteStateBytes]) IS REFUSED with [ErrStateTooLarge] before any write: the
-	// park condenses to fit (internal/agent/execstate's EncodeWithin).
+	// ended the launch under it ([Coordinator.StopSeat]), and one a newer lease owns with
+	// [ErrSeatNotHeld] ([Suspension.Fence]). A STATE NO ROW CAN TAKE IS REFUSED before
+	// any write: past its share ([ExecuteStateBytes]) with [ErrStateTooLarge], and one
+	// that is no JSON with [ErrRunUnencodable].
 	MarkSuspended(ctx context.Context, turnID string, s Suspension) (bool, error)
 
 	// AppendBridgeCall makes one step of a bridged call onto the run's log
@@ -4163,6 +4156,14 @@ func (f Fence) Fenced() bool { return f.Epoch > 0 }
 // reaching into it would be a second reader of a format this package does not own.
 // Each launch's own record is keyed on it ([LaunchRecord]).
 type Suspension struct {
+	// Launch is the job the turn parked on: the write is taken only while the run
+	// still holds it. NEVER EMPTY, which is refused: a park made again after the
+	// store was silent could otherwise land on another launch of the same turn.
+	Launch string
+
+	// Fence is the seat's lease the job was launched under ([LaunchResult.Fence]).
+	Fence Fence
+
 	// State is the serialized loop, [PendingRun.ExecuteState].
 	State json.RawMessage
 
@@ -4408,12 +4409,6 @@ type LaunchRecord struct {
 	// WRITTEN BY THE RELEASE ([Release.Published]), the one write a retry reaches the
 	// publish through.
 	Published bool `json:"published,omitempty"`
-
-	// Spent is what the newest collection that read the job's box found it had spent, written
-	// with Published. FOR A JOB COLLECTED AND THEN LOST with its box before its round went
-	// on ([Coordinator.reviveRound]): the segment that carries the round on states it to its
-	// work item ([ResumeRequest.InputTokens]) rather than an unknown spend.
-	Spent *ReadSpend `json:"spent,omitempty"`
 
 	// CollectFailures is how many collections of this job failed to read its box back
 	// SINCE THE LAST ONE THAT DID, CollectFailingSince when the first failed and

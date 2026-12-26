@@ -51,7 +51,9 @@ neither stream nor coordination bucket, and nothing says so. Either:
   `stream.cluster.peers`; or
 - point all at an external cluster with `stream.type: nats` and `stream.url`.
   Its servers must all set `max_payload: 8MB` (events and node answers may be
-  that large; company files cross in 128 KiB messages). Refused at connect, by name: a server at nats-server's 1 MiB
+  that large; company files cross in 128 KiB messages) and lift
+  [the consumer limit](deployment.md#the-consumer-limit-every-server-must-lift).
+  Refused at connect, by name: a server at nats-server's 1 MiB
   default, one whose `jetstream { limits { duplicate_window } }` is below the
   events' and dead letters' 15 minutes, and one that authenticates nobody (every node must
   present a credential it checks;
@@ -714,7 +716,11 @@ members a restart is refused:
 - **while another member's copy of a stream lacks messages** that the node's own
   copy holds, since [a restart now could lose them](deployment.md#a-member-whose-copy-is-short).
   The member with that copy fills it by itself, and its `stream_copy_short` alarm
-  says how far that is.
+  says how far that is;
+- **while another member is about to go as well, or has [stepped
+  aside](deployment.md#when-it-is-the-list-of-streams)**, and too few would be left. The
+  members ask each other last of all, so of two nodes told at the same moment only as
+  many go as the others can spare. A node that waits says for whom.
 
 A copy that the node's broker [no longer writes](deployment.md#a-stream-that-is-no-longer-written)
 counts for neither, since only a restart mends that.
@@ -735,6 +741,9 @@ up ([ADR-3395](https://github.com/crewlet/crewlet/blob/main/adr/3395-a-node-rest
 where they are, and whichever node takes each seat runs its turn again, so what a
 turn had done outside Crewlet may be done twice. Asked again with `-now`, a node that
 waits for anything stops waiting.
+
+**A node never hangs halfway down.** Once nothing is left to wait for, one that isn't
+down within [150 s](../concepts/agent-runtime.md#graceful-shutdown) ends itself.
 
 **How far a node has got** is on [`GET /fleet`](../reference/api-endpoints.md#get-fleet)
 (`away`) for as long as it takes no work, whoever sent it away or started it. One that
@@ -762,8 +771,9 @@ nothing that only it can do:
 - **The broker has to have a majority without it.** A stop is refused where the broker has
   one or two members, or the node holds one of a stream's only one or two copies: what a
   restart holds up for seconds would stand still until somebody starts the node.
-- **What its agents run in boxes there finishes first**, and is read by whoever holds the
-  seat by then. `-now` ends it, and it is carried on elsewhere from what it had pushed.
+- **What its agents run in boxes there finishes first**, and its result is kept for their
+  turns to go on with elsewhere. `-now` ends it, and it is carried on elsewhere from what it
+  had pushed.
 
 `-force` gets past the first two, which is how a company's only node is stopped: the company
 stands still until it is started.

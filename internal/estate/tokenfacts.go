@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
@@ -58,6 +59,8 @@ type machineTokenArgs struct {
 	ID    string
 	Nonce [nonceBytes]byte
 	KeyID string
+
+	NotBefore iamdomain.Through
 }
 
 // verifierKeys are the keys a verifier's MAC is derived under, one per keyring

@@ -257,6 +257,31 @@ describe("enrolling", () => {
     await waitFor(() => expect(location.hash).toBe(`#/login?next=${encodeURIComponent(NEXT)}`));
   });
 
+  // SAVED, AND THE NODE HAS NOT APPLIED IT: the session is still the one that
+  // may only enrol, so no codes are asked for on it.
+  test("a factor saved with no session sends the reader to sign in with it", async () => {
+    const sent = engine({
+      "POST /auth/totp": [
+        SEED,
+        {
+          status: 202,
+          body: {
+            status: "enrolled",
+            detail: "Sign in again with a code from your authenticator app.",
+          },
+        },
+      ],
+    });
+    await mount();
+    await confirmCode("123456");
+    expect(
+      await screen.findByText("Sign in again with a code from your authenticator app."),
+    ).toBeDefined();
+    expect(sent.filter((s) => s.path === "/auth/totp/recovery")).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+    await waitFor(() => expect(location.hash).toBe(`#/login?next=${encodeURIComponent(NEXT)}`));
+  });
+
   test("codes that cannot be issued are said, and the reader may go on without them", async () => {
     engine({
       "POST /auth/totp": [SEED, ENROLLED],

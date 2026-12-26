@@ -270,7 +270,7 @@ func TestATreeHandsItsFilesInClaudeCodesWalk(t *testing.T) {
 		t.Fatal(err)
 	}
 	var said bytes.Buffer
-	got := rootImports(root, append(names([]string{"CLAUDE.md"}), claudeRules()), &skips{stderr: &said})
+	got, _ := importedInstructions(filepath.Dir(root), root, append(names([]string{"CLAUDE.md"}), claudeRules()), false, &skips{stderr: &said})
 	var want []string
 	for _, rel := range []string{"CLAUDE.md", ".claude/rules/.dot.md", ".claude/rules/.hidden/in.md",
 		".claude/rules/a/b/c/deep.md", "elsewhere/dir/viadir.md", "elsewhere/linked.md", ".claude/rules/plain.md",
@@ -359,7 +359,7 @@ func TestALinkedRulesDirectoryIsWalkedAsClaudeCodeWalksIt(t *testing.T) {
 				want = "@" + filepath.Join(real, "root.md")
 			}
 			var said bytes.Buffer
-			if got := rootImports(root, []instructionSlot{claudeRules()}, &skips{stderr: &said}); got != want {
+			if got, _ := importedInstructions(filepath.Dir(root), root, []instructionSlot{claudeRules()}, false, &skips{stderr: &said}); got != want {
 				t.Errorf("the linked tree imports %q, want %q (saying %q)", got, want, said.String())
 			}
 		})

@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/incarnation"
+	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -223,6 +224,9 @@ func (e *Engine) askKeeper(ctx context.Context, keeper string, ask keptAsk, wait
 		}
 		replies, err := e.backends.Queue.Ask(waiting, boxArchiveSubject(ask.keptOn), body, 1)
 		switch {
+		case errors.Is(err, queue.ErrNobodyServes):
+			return sandbox.BoxArchiveReply{Detail: "no process of " + ask.keptOn + " serves the ask"},
+				answerUnserved
 		case err != nil:
 			return sandbox.BoxArchiveReply{Detail: err.Error()}, answerUnsent
 		case len(replies) == 0 && ctx.Err() != nil:
@@ -230,9 +234,6 @@ func (e *Engine) askKeeper(ctx context.Context, keeper string, ask keptAsk, wait
 			// lost says nothing of how slow its keeper is.
 			return sandbox.BoxArchiveReply{Detail: "the launch ended while it waited: " + ctx.Err().Error()},
 				answerUnsent
-		case len(replies) == 0 && waiting.Err() == nil:
-			return sandbox.BoxArchiveReply{Detail: "no process of " + ask.keptOn + " serves the ask"},
-				answerUnserved
 		case len(replies) == 0:
 			return sandbox.BoxArchiveReply{Detail: fmt.Sprintf("no answer within %s", wait)},
 				answerNone

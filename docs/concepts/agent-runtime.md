@@ -641,23 +641,27 @@ flowchart TD
 
 Also off the allowance, because they carry records rather than give a lease back (what they cannot publish is lost, not lapsed), each with its own named budget: the ledgers' flush and the usage publisher's last flush in step 8, the custody flush of step 9, and the custody keeper's second for a batch in hand. Likewise the last attempts at the settles of note takes whose answers were lost ([Notes to a running run](code-sandbox.md#notes-to-a-running-run)): one that runs out leaves a take unsettled rather than a lease lapsing, and the run records are a bucket of their own that can lose its quorum alone, which is when settles are held. They run in a window of their own, five seconds from the start of step 8, beside the give-backs; the teardown waits for them once the bridge's relay has stopped, so a stop ends their wait within that window.
 
-**A member that has lost both stores can take about 136 s after the drain.** A lone member of an embedded fleet whose peers have gone loses the event stream and the coordination buckets together, so it spends the whole allowance and, wherever nothing overlaps them, every bound above:
-- the leases' share of the allowance (10 s at the shipped TTL), spent by the presence give-back in step 2 when the stores were already gone, or by the seats' give-backs in step 6, each after its 5 s last event, when they went during the drain;
-- the ledgers' flush (5 s, the two at once);
-- the usage publisher's last flush when its day moved since its last tick (5 s);
-- the admission's share (5 s);
-- up to one second more on a data node whose custody keeper had a batch in hand.
+**Once nothing is left to wait for, a stop has a limit.** Steps 5 to 7 wait for what the node runs and serves for as long as it takes. Each step after them has a time of its own:
 
-Those are the stop's own steps, about 30 s at the shipped TTL. On a node that runs seats, step 8 adds the sandbox coordinator's, none on the allowance:
-- a retry still running, whose every coordination-store call on the coordinator's lifetime ends as the stop begins, and everything it makes on a context of its own (a teardown's write, a capture's stamp, a box's kill) within one thirty-second grace from the stop;
-- a session keep still uploading, given thirty seconds to end;
-- each keep cut there, whose stamp of what came of it is held to thirty seconds.
+| What | At most |
+|---|---|
+| Ask Crewlet's answers still being written | 5 s |
+| The requests still running at each listener: the artifacts', the public one where `api.public` is set, then `api.port`'s. An open [sandbox bridge](code-sandbox.md) session spends it whole | 5 s each |
+| The live projection and the sign-in surface's background writes | 5 s together |
+| The sandbox coordinator, on a node that runs seats: a retry still running, with all it makes on a context of its own; then a session keep still uploading; then the stamp of what came of each keep cut there, [its reason alone](code-sandbox.md#what-a-runs-record-and-its-log-keep) | 30 s each |
+| Gitlet's reads and git processes | 15 s |
+| The stop's coordination, the allowance above | 15 s |
+| The last records of the ledgers, of the usage publisher and of Gitlet's committer | 5 s each |
+| A batch in the custody keeper's hand | 1 s |
+| On a node without `data`, its custody batches | 10 s |
+| A [short copy](../guides/deployment.md#a-member-whose-copy-is-short) of a stream being taken anew: to see the old copy let go, then to put the stream's replica count back | 5 s each |
+| The stream connection's last fetches and answers | 3 s |
 
-That is up to 90 s in all, each write held to its reason alone once the coordinator stops and never given the minutes a record of megabytes takes to cross a slow link ([What a run's record and its log keep](code-sandbox.md#what-a-runs-record-and-its-log-keep)); the taker lease is given back after them on the allowance. Step 7 adds five seconds of grace per listener (the public one first when `api.public` is set, then `api.port`), which an open [sandbox bridge](code-sandbox.md) session spends whole, and five more shared by the live projection and the sign-in surface's background writes.
+On a healthy fleet all of it takes about a second. What needs neither store can take 130 s, and the allowance adds 15 s. The rest waits out its time only where the event stream takes nothing, and then what it holds is lost anyway. So the engine gives all of it **150 s** at the shipped TTL: the allowance and 135 s.
 
-So what follows step 5 can take about 136 s on a member that runs seats (15 for the seats' last events and give-backs, 15 for the listeners, 16 for the ledgers', keeper, usage and admission bounds, 90 for the sandbox coordinator), about 126 s when the stores were gone before the stop began, and about 46 s and 36 s on a member that runs no seats. A data node that is taking a [short copy](../guides/deployment.md#a-member-whose-copy-is-short) of a stream anew as it stops adds up to ten seconds in step 9: five to see the old copy let go, five to put the stream's replica count back. A node without `data` runs no keeper and no usage publisher but flushes its custody batches in step 9 on a ten-second budget of their own: about 140 s. That alone exceeds Kubernetes' 30 s default grace. The settles' window adds nothing to either figure.
+A stop that isn't over by then hangs, and the node ends itself as a [wedged one](seat-ownership.md#the-wedged-node-and-why-it-leaves) does: with status 75, and with what every goroutine was doing on stderr. Otherwise a node told to stop or restart from another one would be neither up nor down until somebody killed it on its own machine. A copy of a database, which nothing can cut, doesn't count: the limit starts again when it ends.
 
-All of it comes AFTER step 5, whose wait for running turns has no bound of the engine's own, so a grace sized to the longest turn alone still kills such a member before its store closes. Give every pod a `terminationGracePeriodSeconds` of at least the longer of its longest turn and 30 s, plus 150 s, plus any `preStop` sleep the pod has, since Kubernetes counts the hook inside the grace (see [Probes](../guides/deployment.md#probes)). A pod that runs no seats needs its longest turn plus 60 s. A deployment whose turns finish in seconds needs the same 150 s, or 180 s on a pod that runs `direct` executors, whose drain saves their sessions for up to 30 s.
+The waits themselves have no limit of the engine's, so a grace sized to the longest turn alone kills a node before its store closes. Give every pod a `terminationGracePeriodSeconds` of at least the longer of its longest turn and 30 s, plus 150 s, plus any `preStop` sleep the pod has, since Kubernetes counts the hook inside the grace (see [Probes](../guides/deployment.md#probes)). A pod that runs no seats needs 60 s. A deployment whose turns finish in seconds needs the same 150 s, or 180 s on a pod that runs `direct` executors, whose drain saves their sessions for up to 30 s.
 
 **Let LLMs finish their rounds, but only the running ones.** Turns already past the concurrency gate (model rounds under way) run to completion: they may have fired side effects, and abandoning nearly done work only buys a faster deploy. Turns delivered before the quiesce but still *waiting* for a slot abort immediately: they have called no model and fired nothing, so their trigger is simply deferred. Otherwise a backlog parked behind `max_concurrent` would run full multi-minute executor → reviewer turns one after another during a shutdown that waits indefinitely.
 
@@ -668,7 +672,7 @@ All of it comes AFTER step 5, whose wait for running turns has no bound of the e
 - **systemd:** `TimeoutStopSec` (default 90 s), same SIGKILL fallback. Too short for a node that runs seats, whatever its turns: raise it to the longer of your longest turn and 30 s, plus 150 s.
 - **Docker / Compose:** `docker stop -t`, `docker run --stop-timeout`, or Compose's `stop_grace_period` (default 10 s), same SIGKILL fallback, too short for any turn: set it to the longer of your longest turn and 30 s, plus 150 s.
 
-The rule: at least the longer of your longest turn and 30 s, plus 150 s (a multi-tool executor → reviewer turn can take 2-5 minutes). The drain needs the longest turn, or the 30 s its session saves take where longer, and what follows needs up to about 140 s on a node that runs seats and has lost both stores (see "A member that has lost both stores" above, and [Probes](../guides/deployment.md#probes)).
+The rule: at least the longer of your longest turn and 30 s, plus 150 s (a multi-tool executor → reviewer turn can take 2-5 minutes). The drain needs the longest turn, or the 30 s its session saves take where longer, and what follows its waits is held to 150 s (above, and [Probes](../guides/deployment.md#probes)).
 - On a node that serves Gitlet, the grace must also cover the longest clone or push you want a restart to finish rather than cut, which runs at the client's pace: a gigabyte at 10 MB/s is under two minutes. This overlaps the turns' wait, so the grace covers the longer of the two, not their sum.
 - On a node whose seats' executors make long tool calls through the bridge, the grace must also cover the longest such call you want a stop to finish rather than cut, which the drain waits for once the seats are given back: a call of a seat's MCP server runs up to its `request_timeout_seconds`. That wait overlaps the others too.
 
@@ -692,7 +696,7 @@ A turn killed that way leaves its trigger **unacknowledged** rather than NAK'd, 
 7. `api_stopped`;
 8. on a node still copying a database, for a snapshot or a scheduled backup, or checking the copy a test restore opened: `store_copy_stop_waiting` every 10 seconds, with how long it has waited;
 9. on a node whose store is still read as it closes, by the copy of a backup somebody asked for above all: `store_close_waiting` every 10 seconds, with the file and how many connections are open on it;
-10. `engine_stopped`.
+10. `engine_stopped`. A stop that hangs says so on stderr instead, past the log.
 
 Set [`logging.file`](../guides/deployment.md#the-log-file) to keep that record past the terminal: the file is closed last of everything, after the drain and the trace flush, so `engine_stopped` is in it.
 

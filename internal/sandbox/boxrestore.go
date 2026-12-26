@@ -224,6 +224,9 @@ func (c *Coordinator) evictKept(ctx context.Context, m *Manager, keeper boxKeepe
 
 	if why := c.sealOff(ctx, keeper); why != "" {
 		log.DebugContext(ctx, "sandbox_kept_unsealed", "sandbox_id", r.Box, "turn_id", r.Turn, "detail", why)
+		if r.naming() {
+			c.stopSealing(r.Box)
+		}
 		return c.dropKept(ctx, m, r, executorkeep.BoxEvicted)
 	}
 	c.kept.mu.Lock()
@@ -234,13 +237,18 @@ func (c *Coordinator) evictKept(ctx context.Context, m *Manager, keeper boxKeepe
 	}
 	job.evicted, job.pressed = true, job.pressed || pressed
 	c.kept.mu.Unlock()
+	c.wakeSealer()
+	log.InfoContext(ctx, "sandbox_kept_sealing", "sandbox_id", r.Box, "turn_id", r.Turn, "bytes", r.Bytes,
+		"detail", "the box leaves the node's kept-box budget and is sealed for its conversation's next turn")
+	return true, true
+}
+
+// wakeSealer has the sealer look for a job.
+func (c *Coordinator) wakeSealer() {
 	select {
 	case c.kept.sealWake <- struct{}{}:
 	default:
 	}
-	log.InfoContext(ctx, "sandbox_kept_sealing", "sandbox_id", r.Box, "turn_id", r.Turn, "bytes", r.Bytes,
-		"detail", "the box leaves the node's kept-box budget and is sealed for its conversation's next turn")
-	return true, true
 }
 
 // runSealer seals the node's evicted kept boxes in their order ([Coordinator.nextSeal]) until ctx
@@ -374,8 +382,8 @@ func (c *Coordinator) stopSealing(box string) bool {
 		return true
 	}
 	committing := job.committing
-	if !committing {
-		job.cancel()
+	if !committing || job.record.naming() {
+		job.cancel() // A NAME ASKED IS WAITED OUT, and not asked again: its record says so
 	}
 	c.kept.mu.Unlock()
 	<-job.done
@@ -401,9 +409,13 @@ func (c *Coordinator) sealKept(ctx, sealCtx context.Context, job *sealJob) {
 		c.kept.mu.Unlock()
 		close(job.done)
 	}()
-	r := job.record
 	out = c.sealBox(sealCtx, job)
+	r := job.record
 	switch {
+	case out.stopped:
+		return
+	case sealCtx.Err() != nil && out.left:
+		return // STOPPED, its name asked or not: the record says which
 	case sealCtx.Err() != nil && !job.committing:
 		out = sealOutcome{stopped: true}
 		log.InfoContext(ctx, "sandbox_kept_seal_stopped", "sandbox_id", r.Box, "turn_id", r.Turn,
@@ -411,6 +423,12 @@ func (c *Coordinator) sealKept(ctx, sealCtx context.Context, job *sealJob) {
 		return
 	case out.left && out.err != nil:
 		c.putOffSeals(ctx, job, out)
+		return
+	case out.left && job.record.naming():
+		log.WarnContext(ctx, "sandbox_kept_seal_unnamed", "sandbox_id", r.Box, "turn_id", r.Turn,
+			"detail", "the log never took the sealed box's name and no longer can, so the box waits again, to "+
+				"be taken here or sealed anew")
+		c.KickKeptWatch()
 		return
 	case out.left:
 		log.InfoContext(ctx, "sandbox_kept_seal_unasked", "sandbox_id", r.Box, "turn_id", r.Turn,
@@ -420,6 +438,9 @@ func (c *Coordinator) sealKept(ctx, sealCtx context.Context, job *sealJob) {
 		log.WarnContext(ctx, "sandbox_kept_seal_failed", "sandbox_id", r.Box, "turn_id", r.Turn,
 			"reason", string(out.loss), "error", out.err.Error(), "detail", "the box is deleted, and its "+
 				"conversation's next turn starts in a new one")
+	}
+	if r.naming() && !errors.Is(out.err, ErrBoxNameRefused) {
+		out.loss = "" // NO RECORD STAYS TO SAY IT IS LOST: the log may name its archive yet
 	}
 	if _, gone := c.dropKept(ctx, job.manager, r, out.loss); !gone && out.loss == "" {
 		// ITS ARCHIVE IS THE BOX NOW, so no record may stand beside it: the box
@@ -459,7 +480,7 @@ func (c *Coordinator) putOffSeals(ctx context.Context, job *sealJob, out sealOut
 func (c *Coordinator) sealsWaitLocked(job *sealJob, why error) (boxes int, bytes int64) {
 	var first KeptBox
 	for _, j := range c.kept.sealing {
-		if !j.evicted || j != job && j.cancel != nil {
+		if !j.evicted && !j.record.naming() || j != job && j.cancel != nil {
 			continue
 		}
 		if boxes == 0 || j.record.KeptAt.Before(first.KeptAt) {
@@ -487,8 +508,8 @@ func (c *Coordinator) sealBox(ctx context.Context, job *sealJob) sealOutcome {
 		tried := time.Now()
 		out := c.trySeal(ctx, job)
 		outage := out.left && out.err != nil
-		if ctx.Err() != nil {
-			return out // CUT, which says nothing of what it asked
+		if ctx.Err() != nil || out.stopped {
+			return out // CUT, or settled by another, which says nothing of what it asks
 		}
 		failing := c.sealMet(job.record.Box, tried, outage)
 		switch {
@@ -519,6 +540,17 @@ var errUploadEnded = errors.New("the sealed box's upload ended")
 func (c *Coordinator) trySeal(ctx context.Context, job *sealJob) sealOutcome {
 	r := job.record
 	keeper, store := keeperAndRecordsIn(job.manager, r.Placement)
+	// SEALED BEFORE, its name not answered, which the job may have been queued without
+	// knowing: sealed anew, its first archive and its second could both be restored.
+	if now, found, err := recordOf(ctx, store, r.Turn); err == nil && found && now.Box == r.Box && now.naming() {
+		r = now
+	}
+	c.kept.mu.Lock()
+	job.record, job.committing = r, r.naming()
+	c.kept.mu.Unlock()
+	if r.naming() {
+		return c.nameBox(ctx, job)
+	}
 	sealer, _ := keeper.(boxSealer)
 	evicted := func(err error) sealOutcome { return sealOutcome{loss: executorkeep.BoxEvicted, err: err} }
 	unanswered := func(what string, err error) sealOutcome {
@@ -600,27 +632,26 @@ func (c *Coordinator) trySeal(ctx context.Context, job *sealJob) sealOutcome {
 	}
 	job.committing = true
 	c.kept.mu.Unlock()
-	removed := r.Removed
 	sealed := executorkeep.BoxArchiveRow{Handle: r.Handle, Turn: r.Turn, ConversationKey: row.ConversationKey,
 		Object: obj, Base: home.Base, BaseKey: home.BaseKey, ImageID: r.ImageID, Harness: r.Harness,
-		Cell: string(r.Placement), Setup: r.SetupKey, BoxSince: r.BoxSince.Shown(), LeftOut: removed,
+		Cell: string(r.Placement), Setup: r.SetupKey, BoxSince: r.BoxSince.Shown(), LeftOut: r.Removed,
 		LeftOutMore: r.RemovedMore, MemoryLaunch: r.MemoryLaunch}
-	name, cancel := detached(ctx)
-	defer cancel()
-	// THE BOX OUT OF REACH BEFORE ITS ARCHIVE IS IN IT: from here it is deleted
-	// whatever the name's answer, and a process that dies between the two would
-	// leave it for one turn to take in place and another to restore.
-	leaving := r
-	leaving.Gone, leaving.Bytes = executorkeep.BoxEvicted, 0
-	if err = store.Keep(name, leaving); err != nil {
-		return evicted(fmt.Errorf("its record could not be closed before its archive was named: %w", err))
+	// THE BOX OUT OF REACH, AND ITS NAME ON RECORD, BEFORE ITS ARCHIVE IS IN IT: a process
+	// that dies between the two would else leave it for one turn to take in place and
+	// another to restore. Not written, nothing is asked, and the box stays as it was.
+	naming := r.sealNamed(SealName{Row: sealed, Budget: budget})
+	closing, cancel := detached(ctx)
+	err = store.Keep(closing, naming)
+	cancel()
+	if err != nil {
+		return unanswered("its record could not be closed before its archive was named", err)
 	}
-	err = c.kept.archives.Name(name, sealed, budget)
-	switch {
-	case errors.Is(err, ErrNoBoxArchive):
-		return sealOutcome{} // its session released meanwhile, or already named
-	case err != nil:
-		return evicted(fmt.Errorf("the sealed box could not be named on the log: %w", err))
+	c.kept.mu.Lock()
+	job.record = naming
+	c.kept.mu.Unlock()
+	out := c.nameBox(ctx, job)
+	if out.object.Key.IsZero() {
+		return out
 	}
 	if c.kept.meter != nil {
 		c.kept.meter.BoxSealed(home.Base, obj.Size)
@@ -629,7 +660,7 @@ func (c *Coordinator) trySeal(ctx context.Context, job *sealJob) sealOutcome {
 		"sealed_bytes", obj.Size, "home_bytes", home.End.Bytes, "entries", home.End.Entries,
 		"left_out_sockets", home.End.Sockets, "left_out_pipes", home.End.Pipes,
 		"left_out_devices", home.End.Devices, "detail", "the box's home moves with its conversation's next turn")
-	return sealOutcome{object: obj}
+	return out
 }
 
 // sealedSetup is a launch's setup as a restore needs it ([boxKeeper.SetupKey]): its key, or

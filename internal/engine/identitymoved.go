@@ -37,6 +37,8 @@ func (e *Engine) identityMoved(moved iamdomain.Moved) {
 	if !moved.Credentials() {
 		return
 	}
+	// A DECISION THIS MOVE CAUSES READS ITS ROWS AFRESH ([openRounds.next]).
+	e.openRounds.next()
 	fn := e.onIdentity.Load()
 	if fn == nil || *fn == nil {
 		return

@@ -33,6 +33,13 @@ func (f fakeBindings) PersonByLoginVouched(_ context.Context, login string) (
 	return f.rows[login], iamdomain.Vouch{Lag: f.lag, Deferred: f.deferred}, nil
 }
 
+func (f fakeBindings) serviceAccount(ctx context.Context, login string) (
+	iamdomain.ServiceAccount, iamdomain.Vouch, error) {
+
+	row, vouch, err := f.PersonByLoginVouched(ctx, login)
+	return iamdomain.ServiceAccountOf(row), vouch, err
+}
+
 // boundMachine is an active machine under a Tier A token's login, bound to a
 // seat.
 func boundMachine() iamdomain.Sighting {

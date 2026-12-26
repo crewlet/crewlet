@@ -1253,13 +1253,16 @@ export interface ElidedCall {
 /**
  * A run's decided ending, as the `executors` board carries it: when it was
  * decided, the reason it announces (empty for a run whose turn came back,
- * which announces nothing) and who stopped it, for a person's stop (empty
- * otherwise).
+ * which announces nothing), who stopped it, for a person's stop (empty
+ * otherwise), and whether the engine is still keeping its box's files for the
+ * conversation's next turn, minutes for a large home: absent on a row from an
+ * engine that does not say.
  */
 export interface ExecutorEnding {
   at: string;
   reason: string;
   stopped_by: string;
+  keeping_box?: boolean;
 }
 
 /**
@@ -7542,6 +7545,12 @@ export interface ViewerDictation {
 export type SessionStatus = "signed_in" | "second_factor_enrolment_required";
 
 /**
+ * What became of the session a browser signed out of: over, still running, or
+ * nobody can say, since a node was asked to end it and its answer was lost.
+ */
+export type SessionEnd = "ended" | "not_ended" | "unknown";
+
+/**
  * What every completed sign-in answers — a password, a redemption, a token
  * exchange, a step-up, an enrolment's replacement session.
  *
@@ -7604,7 +7613,17 @@ export interface SecondFactorEnrolled {
   status: "enrolled";
   /** The whole session that replaced an enrolment-only one, or absent. */
   session?: SignedIn;
+  /** What to do next where this node has not applied the factor yet, so the
+   *  enrolment-only session was not replaced; absent otherwise. */
+  detail?: string;
 }
+
+/**
+ * What redeeming an invitation answers: the session it opened, or, where this
+ * node has not applied the redemption yet, that the person has joined and how
+ * they sign in.
+ */
+export type InvitationRedeemed = SignedIn | { status: "joined"; detail: string };
 
 /** The one and only time a set of recovery codes is readable. */
 export interface RecoveryCodes {

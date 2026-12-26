@@ -289,14 +289,16 @@ func TestARequestNoDataNodeCanReadWholeSaysWhatWouldServeIt(t *testing.T) {
 // walk.unserved and the caller is told nothing ran.
 func TestARefusalNeverHidesAWriteThatMayHaveLanded(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a", "data-b")
-	_, first := f.first(t, f.client)
-	first.set(func(n *fakeNode) { n.olderBuild = declaresLess("went_on", "Task") })
-	f.other(first).set(func(n *fakeNode) { n.silent = true })
-	_, err := f.client.WriterAs(swe).CreateTask(t.Context(), "op-1", worklet.Task{Project: "ENG"}, nil)
-	if !errors.Is(err, ErrOutcomeUnknown) || errors.As(err, new(*ErrUnknownKeys)) {
-		t.Fatalf("err = %v, want the outcome unknown: the silent node may have run it", err)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		_, first := f.first(t, f.client)
+		first.set(func(n *fakeNode) { n.olderBuild = declaresLess("went_on", "Task") })
+		f.other(first).set(func(n *fakeNode) { n.silent = true })
+		_, err := f.client.WriterAs(swe).CreateTask(t.Context(), "op-1", worklet.Task{Project: "ENG"}, nil)
+		if !errors.Is(err, ErrOutcomeUnknown) || errors.As(err, new(*ErrUnknownKeys)) {
+			t.Fatalf("err = %v, want the outcome unknown: the silent node may have run it", err)
+		}
+	})
 }
 
 // A ONCE-WRITE A NODE REFUSED UNREAD IS ASKED OF THE NEXT: a page comment with
@@ -827,6 +829,9 @@ var zeroByMethod = map[string]string{
 	"fleettime.Deadline": "the zero instant, as time.Time's: its IsZero is its time's, so a value " +
 		"field's absence decodes as the zero Deadline, which every reader asks IsZero of before it " +
 		"judges one (an advisor move's effect check, which its writer requires on an applied move)",
+	"fleettime.Proved": "the zero instant, as time.Time's: its IsZero is its time's, so a value " +
+		"field's absence decodes as the zero Proved, a session opened on no proof, which is never " +
+		"fresh and which the session's record states as nothing",
 	"statelog.Position": "a position that names nothing (statelog's own definition): its absence " +
 		"decodes as Go's zero, which names nothing too",
 	"statelog.Position.Stream": "a zero position names nothing, so no reader judges its stream: " +
@@ -1079,6 +1084,8 @@ var decodesItself = map[string]string{
 	"fleettime.Started": "time.Time's RFC 3339 string, decoded by time.Time's own method and " +
 		"made UTC: it holds no member to drop",
 	"fleettime.Deadline": "time.Time's RFC 3339 string, decoded by time.Time's own method and " +
+		"made UTC: it holds no member to drop",
+	"fleettime.Proved": "time.Time's RFC 3339 string, decoded by time.Time's own method and " +
 		"made UTC: it holds no member to drop",
 	"jsontext.Value": "json.RawMessage: the bytes as their writer wrote them — a datastore " +
 		"document, a canonical snapshot — which are data, and which nothing on the wire decodes",

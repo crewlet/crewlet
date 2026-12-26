@@ -309,7 +309,7 @@ func TestAHomeWhoseLoginWentUnreadIsNotKept(t *testing.T) {
 				t.Fatalf("the premise: HoldSeeded: %+v, %v", held, err)
 			}
 			writeHome(t, b, loginRel, tc.content)
-			if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); (err == nil) != tc.kept {
+			if _, err := b.local.KeepBox(t.Context(), b.ID(), nil, nil); (err == nil) != tc.kept {
 				t.Errorf("KeepBox: %v, want it kept: %v", err, tc.kept)
 			}
 		})

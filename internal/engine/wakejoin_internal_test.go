@@ -43,7 +43,8 @@ func (r *routerRig) startRunFor(t *testing.T, turn, conversation, requester stri
 		t.Fatal(err)
 	}
 	if ok, err := r.store.MarkSuspended(ctx, turn,
-		sandbox.Suspension{State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
+		sandbox.Suspension{Launch: sandboxtest.JobOf(t, r.store, turn),
+			State: json.RawMessage(`{"version":4}`), Iteration: 1}); err != nil || !ok {
 		t.Fatalf("MarkSuspended = %v, %v", ok, err)
 	}
 }

@@ -44,9 +44,13 @@ type BoxArchives interface {
 	// [executorkeep.BoxArchiveMaxBytes] sealed it is [ErrBoxArchiveTooLarge].
 	Put(ctx context.Context, handle, turn string, archive io.ReadCloser) (objstore.Object, error)
 
-	// Name names row's sealed box on the log under budget. A turn whose row
-	// keeps no session, or already names a box, is [ErrNoBoxArchive].
+	// Name names row's sealed box on the log under budget, asked again under one
+	// operation however often. nil is a name known to stand and [ErrBoxNameRefused]
+	// one no log takes, now or later; what came of any other is Naming's to say.
 	Name(ctx context.Context, row executorkeep.BoxArchiveRow, budget int64) error
+
+	// Naming is what came of naming row's box, as the log stands now.
+	Naming(ctx context.Context, row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error)
 
 	// Read is the sealed box turn left, `linearizable`; [ErrNoBoxArchive]
 	// where none is named.
@@ -78,6 +82,9 @@ type BoxArchives interface {
 var (
 	// ErrNoBoxArchive is a turn that left no sealed box the log names.
 	ErrNoBoxArchive = errors.New("sandbox: the log names no sealed box for the turn")
+	// ErrBoxNameRefused is a sealed box the log can name under no try: what the name
+	// says is not one it takes.
+	ErrBoxNameRefused = errors.New("sandbox: the log can never name the sealed box")
 	// ErrBoxArchiveTaken is a sealed box another turn is restoring, or whose
 	// taker the log does not hold yet. Both pass: a box another turn's job started
 	// in is [ErrNoBoxArchive].

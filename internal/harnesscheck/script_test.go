@@ -20,8 +20,14 @@ const (
 	standingRule = "The standing word is " + standingWord + "."
 	checkoutWord = "avocet-in-the-repository"
 	checkoutRule = "The repository's word is " + checkoutWord + "."
+	importedWord = "godwit-in-the-import"
+	importedRule = "The imported file's word is " + importedWord + "."
 	cloneWord    = "plover-in-the-clone"
 	cloneRule    = "The cloned repository's word is " + cloneWord + "."
+	skillWord    = "dunlin-the-skill" // its name
+	besideWord   = "whimbrel-beside-the-skill"
+	besideEntry  = ".claude-plugin"
+	checkedName  = "checked"
 	cloneName    = "cloned" // in the workspace, and its skill's
 	firstBrief   = "check-brief-one: read the check's word, then say it"
 	firstAnswer  = "check-answer-one"
@@ -32,6 +38,8 @@ const (
 	sizedAnswer  = "check-answer-sized"
 	noteBrief    = "check-brief-note: work until you are told the word, then say it"
 	noteAnswer   = "check-answer-note"
+	fullBrief    = "check-brief-full: work until your session is full, then answer"
+	fullAnswer   = "check-answer-full"
 	capBrief     = "check-brief-cap: go on until you are stopped"
 	limitBrief   = "check-brief-limit: answer at once"
 	lostBrief    = "check-brief-lost: answer at once, once you are heard out"
@@ -58,6 +66,12 @@ const (
 	// one token.
 	sizedSteps = 4
 	sizedWord  = " a"
+
+	// fullSteps is how many commands a session works before it is at its harness's
+	// point, a note handed with the last one's result ([fact.compactedNote]), and
+	// fullStep each command, by its number: one spelled apart from what it prints.
+	fullSteps = 3
+	fullStep  = "echo full-step-$((40+%d))"
 
 	// turnCap is the requests the capped run is held to, and capSlack those an
 	// engine-side stop lets by: the one in flight as it fires, and one its
@@ -129,6 +143,17 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		reply := answered(sizedAnswer)
 		reply.In = int(s.size) - reply.Out
 		return reply
+	case r.Prompted(fullBrief):
+		// WORDS ALONE ONCE IT IS FULL: the next request may be for a summary, and a
+		// harness whose summary comes as a call compacts nothing.
+		if shell, ok := r.Shell(); ok && s.size > 0 && len(r.Results) < fullSteps {
+			reply := called(shell.Run(fmt.Sprintf(fullStep, len(r.Results))))
+			if len(r.Results) == fullSteps-1 {
+				reply.In, s.size = int(s.size)-reply.Out, 0
+			}
+			return reply
+		}
+		return answered(fullAnswer)
 	case r.Prompted(noteBrief):
 		shell, ok := r.Shell()
 		switch told := r.Holds(noteWord) && r.Holds(spokeWord); {

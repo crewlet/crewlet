@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sync"
 	"testing"
 )
 
@@ -97,6 +98,53 @@ func logDir(t testing.TB, storeDir string) string {
 		t.Fatalf("brokertest: %s names %v (%v), want the log of one stream", pattern, found, err)
 	}
 	return found[0]
+}
+
+// UnwritableVote has the broker with its store under storeDir unable to write its next vote for a
+// leader of the cluster's list of streams, until mend: it writes that list no more until it starts
+// again, whatever becomes of its disk. It votes once the member that leads the list stops.
+func UnwritableVote(t testing.TB, storeDir string) (mend func()) {
+	t.Helper()
+	vote := filepath.Join(storeDir, "jetstream", "$SYS", "_js_", "_meta_", "tav.idx.tmp")
+	if err := os.Symlink(filepath.Base(vote), vote); err != nil {
+		t.Fatalf("brokertest: link %s to itself: %v", vote, err)
+	}
+	mend = sync.OnceFunc(func() {
+		if err := os.Remove(vote); err != nil {
+			t.Errorf("brokertest: remove the link: %v", err)
+		}
+	})
+	t.Cleanup(mend)
+	return mend
+}
+
+// FillDisk has the broker with its store under storeDir find its disk full at its next vote for a
+// leader, of whichever stream or of their list, until mend: the server then switches all its
+// streams off, by itself, until it starts again.
+func FillDisk(t testing.TB, storeDir string) (mend func()) {
+	t.Helper()
+	groups, err := filepath.Glob(filepath.Join(storeDir, "jetstream", "$SYS", "_js_", "*", "msgs"))
+	if err != nil || len(groups) == 0 {
+		t.Fatalf("brokertest: %s holds no raft group (%v)", storeDir, err)
+	}
+	var votes []string
+	mend = sync.OnceFunc(func() {
+		for _, vote := range votes {
+			// The server removes each one that it tried.
+			if err := os.Remove(vote); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("brokertest: remove the link: %v", err)
+			}
+		}
+	})
+	t.Cleanup(mend)
+	for _, msgs := range groups {
+		vote := filepath.Join(filepath.Dir(msgs), "tav.idx.tmp")
+		if err := os.Symlink("/dev/full", vote); err != nil {
+			t.Fatalf("brokertest: link %s to a full device: %v", vote, err)
+		}
+		votes = append(votes, vote)
+	}
+	return mend
 }
 
 // UnopenableBlock is [Unopenable] for one file of stream's messages, its block'th

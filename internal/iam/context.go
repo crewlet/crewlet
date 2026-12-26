@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 )
 
 // Resolution is what a resolver managed to say about a request.
@@ -85,6 +86,24 @@ func WithUnresolved(ctx context.Context, why error) context.Context {
 		why = ErrUnresolved
 	}
 	return context.WithValue(ctx, principalKey{}, resolution{how: Unknown, why: why})
+}
+
+// openKey marks a decision about a connection already open.
+type openKey struct{}
+
+// WithOpenConnection marks ctx as deciding, from began on, a credential whose
+// connection is already open: nobody will ask again for it, so a reader may hold
+// it to fresher rows than it holds a request to, and answer every connection of
+// one credential at once.
+func WithOpenConnection(ctx context.Context, began time.Time) context.Context {
+	return context.WithValue(ctx, openKey{}, began)
+}
+
+// OpenConnection is when the decision ctx carries began, and false for a request
+// deciding itself ([WithOpenConnection]).
+func OpenConnection(ctx context.Context) (began time.Time, ok bool) {
+	began, ok = ctx.Value(openKey{}).(time.Time)
+	return began, ok
 }
 
 // From returns the principal a resolver attached and HOW it got there.

@@ -11,7 +11,7 @@ import (
 )
 
 // A BOX CANNOT SWITCH A HERMES RUN'S OWN SERVER OR PLUGIN OFF UNSEEN. The
-// overlay states its servers' leaves ([hermesOwnLeaves]); Hermes's own loader
+// overlay takes its servers' leaves back ([hermesOwnLeaves]); Hermes's own loader
 // and gates judge the rest before it starts (the carry script's `guard`,
 // measured on 0.23.3): a sticky `active_profile`; HERMES_SAFE_MODE or
 // HERMES_IGNORE_USER_CONFIG set; a disabled toolset or a cli toolset list

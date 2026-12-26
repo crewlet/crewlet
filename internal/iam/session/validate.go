@@ -42,6 +42,9 @@ type Identity struct {
 	// against.
 	Applied uint64
 
+	// AppliedOn is when the log Applied is a position on was created.
+	AppliedOn time.Time
+
 	// Lag is how far behind the log this node is, as a duration. The
 	// threshold it is compared against is [statelog.StallGrace] and is
 	// NOT this package's to choose — an alarm fires at the threshold
@@ -59,6 +62,12 @@ type Identity struct {
 	// caught up and still be holding one record from a newer peer — the
 	// lag is zero and the answer is still unknown.
 	Deferred bool
+
+	// Unproven reports that these rows are a copy OUT OF SERVICE, read
+	// because no other node answered: what they hold is judged as ever, and
+	// an ABSENCE is unknown rather than somebody who is gone, since the
+	// position beside it may cover records the rows never took.
+	Unproven bool
 
 	// Session and Person are the rows, each three-valued in its own right
 	// through its Found field.
@@ -120,6 +129,10 @@ type PersonRow struct {
 	// Seat is the seat handle this person is bound to. seat.go is what it
 	// is for.
 	Seat string
+
+	// IssuerLink is the blind of the issuer's account linked to this person
+	// (ADR-0185), empty for none: what an issuer's notice names them by.
+	IssuerLink string
 }
 
 // Row is which row of the session table a bearer landed on.
@@ -288,6 +301,10 @@ type Validation struct {
 	// [Validation.EnrolmentOnly].
 	Session LineageRow
 
+	// AsOf is which rows Person and Session were read from, zero where they
+	// are.
+	AsOf iam.RowsAt
+
 	// Detail says which fact decided, for a log line. It is NEVER sent to
 	// the caller: the code is, and the code is the same for every refusal.
 	Detail string
@@ -424,8 +441,7 @@ func (s *Signer) validate(ctx context.Context, directory Directory,
 	case v.Row != RowValid && v.Row != RowBehind:
 		return v
 	case open:
-		v.Person, v.Session = identity.Person, identity.Session
-		return v
+		return v.filled(identity)
 	}
 	// THROUGH served, BOTH OF THEM. Both serve reads on the bearer's own
 	// proof, so both must move the idle deadline: an arm that served
@@ -470,6 +486,9 @@ func Standing(b Bearer, identity Identity, err error) Validation {
 	// different subjects, so a node can hold one without the other.
 	if !identity.Person.Found {
 		if identity.Applied >= b.StartPosition {
+			if identity.Unproven {
+				return unprovenAbsence(b)
+			}
 			return Validation{Row: RowGone, Bearer: b,
 				Detail: "this node has no row for the person the bearer names"}
 		}
@@ -499,6 +518,8 @@ func Standing(b Bearer, identity Identity, err error) Validation {
 	case identity.Session.Found && identity.Session.Epoch != b.Epoch:
 		return Validation{Row: RowEnded, Bearer: b, Person: identity.Person,
 			Detail: "the session row was opened at a different epoch"}
+	case !identity.Session.Found && identity.Applied >= b.StartPosition && identity.Unproven:
+		return unprovenAbsence(b)
 	case !identity.Session.Found && identity.Applied >= b.StartPosition:
 		return Validation{Row: RowGone, Bearer: b, Person: identity.Person,
 			Detail: "this node covers the session's start and has no row for it"}
@@ -507,6 +528,14 @@ func Standing(b Bearer, identity Identity, err error) Validation {
 			Detail: "this node has not applied the session's start record yet"}
 	}
 	return Validation{Row: RowValid, Bearer: b}
+}
+
+// unprovenAbsence is a row missing from a copy that is out of service
+// ([Identity.Unproven]): 503, never a sign-out.
+func unprovenAbsence(b Bearer) Validation {
+	return Validation{Row: RowStalled, Bearer: b,
+		Detail: "this node's identity data is out of service and doesn't hold " +
+			"a row the session needs"}
 }
 
 // StandingByName is the row one read of the estate puts a session on for a
@@ -533,8 +562,15 @@ func StandingByName(lineage uuid.UUID, person string, identity Identity, err err
 		Generation: identity.Generation}
 	v := Standing(b, identity, err)
 	if v.Row == RowValid {
-		v.Person, v.Session = identity.Person, identity.Session
+		v = v.filled(identity)
 	}
+	return v
+}
+
+// filled is a serving row with what its principal is composed from.
+func (v Validation) filled(identity Identity) Validation {
+	v.Person, v.Session = identity.Person, identity.Session
+	v.AsOf = iam.RowsAt{Position: identity.Applied, Log: identity.AppliedOn}
 	return v
 }
 
@@ -572,8 +608,7 @@ func StandingOf(person string, since uint64, identity Identity, err error) Valid
 func (s *Signer) served(v Validation, identity Identity, limits Limits) Validation {
 
 	b := v.Bearer
-	out := Validation{Row: v.Row, Bearer: b, Ends: v.Ends, Person: identity.Person,
-		Session: identity.Session, Detail: v.Detail}
+	out := Validation{Row: v.Row, Bearer: b, Ends: v.Ends, Detail: v.Detail}.filled(identity)
 	window := min(b.idle, limits.Idle)
 	if b.IssuedAt.Age(s.clock) < reissueAfter(window) {
 		return out

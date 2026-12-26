@@ -2,7 +2,6 @@ package estate
 
 import (
 	"context"
-	"slices"
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -32,7 +31,7 @@ func NewSession() *Session {
 // Observe raises the floor on at's stream to at, where at is further than
 // what the session holds — every write result, local or remote, and every
 // position a caller is told to wait for. A position with no stream or no
-// sequence names nothing to wait for and is ignored.
+// sequence names nothing to wait for and is ignored. Nothing lowers a floor.
 func (s *Session) Observe(at statelog.Position) {
 	if s == nil || at.Stream == "" || at.Seq == 0 {
 		return
@@ -62,38 +61,6 @@ func (s *Session) Floors(streams []string) []statelog.Position {
 	var out []statelog.Position
 	for _, stream := range streams {
 		if at, ok := s.highWater[stream]; ok {
-			out = append(out, at)
-		}
-	}
-	return out
-}
-
-// Forget drops floors no data node will ever reach, positions on a generation
-// their log abandoned as a node reported ([reply.Obsolete]), which would
-// otherwise refuse every read of that log.
-//
-// BY POSITION, NOT BY STREAM, only while the session holds exactly the floor
-// reported: a write observed since the request went out raised the floor onto
-// the new generation, which a node CAN reach, and dropping the stream would
-// lose that write from the next read.
-func (s *Session) Forget(floors ...statelog.Position) {
-	if s == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, floor := range floors {
-		if held, ok := s.highWater[floor.Stream]; ok && held == floor {
-			delete(s.highWater, floor.Stream)
-		}
-	}
-}
-
-// named is the floors among sent whose stream is one of streams.
-func named(sent []statelog.Position, streams []string) []statelog.Position {
-	var out []statelog.Position
-	for _, at := range sent {
-		if slices.Contains(streams, at.Stream) {
 			out = append(out, at)
 		}
 	}
