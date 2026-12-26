@@ -95,7 +95,7 @@ func (r *meetRig) startOnWork(t *testing.T) (meet.Meet, func(left int) queue.Res
 		Summary: "the release plan", Conversation: "chatlet:c1"},
 		[]meet.Participant{{Seat: "swe", State: meet.StateCalled}}, time.Now())
 	if err == nil {
-		m, _, err = m.Send("lead", []string{"swe"}, true, false, time.Now()) // As a call numbers its first message.
+		m, _, err = m.Send("lead", []string{"swe"}, true, "", time.Now()) // As a call numbers its first message.
 	}
 	if err == nil {
 		err = r.e.meets.Create(t.Context(), m)
@@ -104,7 +104,7 @@ func (r *meetRig) startOnWork(t *testing.T) (meet.Meet, func(left int) queue.Res
 		t.Fatalf("the meet: %v", err)
 	}
 	start := m.Start(uuid.New(), "swe", m.Message(m.Seq, "lead", "lead-turn", []string{"swe"},
-		"Can we ship on Friday?", true, false))
+		"Can we ship on Friday?", true, ""))
 	ev := events.New(start, tracing.TraceOf(t.Context()))
 	return m, func(left int) queue.Result {
 		ctx := queue.WithHeadroom(t.Context(), []queue.Headroom{{ID: ev.ID, Left: left}})
@@ -298,9 +298,9 @@ func TestACallAndALeaveNameWhoDidNotGetTheirWords(t *testing.T) {
 			if err != nil || called.Closed || !slices.Equal(called.Unheard, want) {
 				t.Fatalf("the call answered %+v (%v), want an open meet and %v not reached", called, err, want)
 			}
-			unheard, err := desk.Leave(t.Context(), lead, job, called.Meet, "the release moved")
-			if err != nil || !slices.Equal(unheard, want) {
-				t.Errorf("the leave answered %v (%v), want %v not reached", unheard, err, want)
+			gone, err := desk.Leave(t.Context(), lead, job, called.Meet, "the release moved")
+			if err != nil || !slices.Equal(gone.Unheard, want) || gone.Closing != nil {
+				t.Errorf("the leave answered %+v (%v), want %v not reached", gone, err, want)
 			}
 			if p := r.participant(t, called.Meet, "lead"); p.State != meet.StateLeft {
 				t.Errorf("lead is %s after its leave, want left", p.State)
@@ -320,9 +320,9 @@ func TestAJoinWhoseAnswerWasLostStillStartsItsTurn(t *testing.T) {
 	r.meets.mu.Lock()
 	r.meets.unsure = true
 	r.meets.mu.Unlock()
-	place, joined, err := r.e.joinMeetSeat(t.Context(), r.m.ID, "qa", meet.HowStarted, "", "qa-started")
-	if err != nil || !joined || place.TurnID != "qa-started" {
-		t.Errorf("the join was answered %+v, %v, %v, want joined in its started turn", place, joined, err)
+	got, joined, err := r.e.joinMeetSeat(t.Context(), r.m.ID, "qa", meet.HowStarted, "", "qa-started")
+	if place, _ := got.Participant("qa"); err != nil || !joined || place.TurnID != "qa-started" {
+		t.Errorf("the join was answered %+v, %v, %v, want joined in its started turn", got, joined, err)
 	}
 	if p, _ := r.stored(t).Participant("qa"); p.State != meet.StateJoined || p.TurnID != "qa-started" {
 		t.Errorf("qa is %+v, want joined in its started turn", p)

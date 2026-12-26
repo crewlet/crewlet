@@ -820,9 +820,10 @@ function changeRefusal(err: unknown, coded: boolean): string {
       return "Wrong password or code. Try again.";
     }
   }
-  // NOBODY KNOWS whether a change nothing confirmed landed: the next sign-in
-  // with the new password is what says.
-  if (err instanceof RestError && (err.unanswered || err.status === 503)) {
+  // NOBODY KNOWS whether a change the engine never answered landed: the next
+  // sign-in with the new password is what says. The engine's own `503` says
+  // itself whether it is known.
+  if (err instanceof RestError && err.unanswered) {
     return `${refusalText(err)} Couldn’t confirm the change. Try your new password.`;
   }
   return refusalText(err);

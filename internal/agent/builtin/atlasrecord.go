@@ -2,7 +2,6 @@ package builtin
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -752,9 +750,8 @@ func (t *atlasAgentWrite) write(ctx context.Context, actor Actor, o *observing, 
 	for i, g := range o.claims {
 		opID := opIDFor(actor, t.Name(), "atlas-observe", stepObject(g.claim.Subject, g.claim.Slot()), args)
 		res, err := t.deps.Log.Observe(ctx, atlasdomain.Call{By: by, OpID: opID}, g.claim, seen)
-		var unserved *estate.ErrUnserved
 		switch {
-		case errors.Is(err, estate.ErrOutcomeUnknown) || errors.As(err, &unserved) && unserved.Silent(),
+		case mayHaveLanded(err),
 			err == nil && res.Outcome == statelog.OutcomeUnknown:
 			return unknownWrite(actor, t.Name(), "the atlas was changed", opID, res.Unvouched,
 				unknownNext(res.Unvouched, sameCall(actor, t.Name()), "Read the entry in the atlas again",

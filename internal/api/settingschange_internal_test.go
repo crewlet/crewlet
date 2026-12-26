@@ -18,9 +18,10 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 )
 
-// trustingNode is a node that takes a change of who gets in from somebody trusted with that alone.
+// trustingNode is a node that takes a change of who gets in, and the word to keep it, from somebody trusted with that alone.
 type trustingNode struct {
 	FleetNodeControl
 	changed int
@@ -37,13 +38,18 @@ func (n *trustingNode) Change(_ context.Context, node string, c engine.SettingsC
 	return engine.SettingsChanged{Node: node}, nil
 }
 
+func (n *trustingNode) KeepSettings(ctx context.Context, node string, k engine.SettingsKeep) (*settingsfile.Change, error) {
+	_, err := n.Change(ctx, node, engine.SettingsChange{Trusted: k.Trusted})
+	return &settingsfile.Change{State: settingsfile.ChangeKept}, err
+}
+
 // WHO GETS IN TO A NODE AND WHAT IT TRUSTS IS A PERSON'S TO CHANGE, whatever else a credential of theirs may do: their
 // machine token and Ask Crewlet, with their approval too, are refused as whoever changes what the Advisor may do unasked
-// is, for each setting it would have changed, and so is a check of theirs. The person at a keyboard changes it, and so
-// does the token that the node's own file gives.
+// is, for each setting it would have changed, and so are a check of theirs and their word that a node keep such a change.
+// The person at a keyboard changes it, and so does the token that the node's own file gives.
 //
-// Mutations: trust whoever may operate a node; trust a check; leave the settings out of the refusal; tell a model something
-// else than what its person is to do.
+// Mutations: trust whoever may operate a node; trust a check, or whoever says to keep it; leave the settings out of the
+// refusal; tell a model something else than what its person is to do.
 func TestWhoGetsInToANodeIsAPersonsToChange(t *testing.T) {
 	t.Parallel()
 	node, clock, b := &trustingNode{}, fleettime.New(nil, nil), config.DefaultBootstrap()
@@ -64,18 +70,21 @@ func TestWhoGetsInToANodeIsAPersonsToChange(t *testing.T) {
 		"a machine token":              {token, "token_refused", authz.ReasonTokenRefused},
 		"Ask Crewlet with an approval": {assisted, "unauthorized", authz.ReasonAssistRefused},
 	} {
-		for _, query := range []string{"", "&dry_run=true"} {
+		for _, query := range []string{"", "&dry_run=true", " and keeps it"} {
 			node.changed = 0
-			r := httptest.NewRequest(http.MethodPatch, "/fleet/settings/node-b?confirm=node-b"+query,
-				strings.NewReader(`{"settings": {"api": {"host": "0.0.0.0"}}}`))
+			serve, method, path := a.changeNodeSettings, http.MethodPatch, "/fleet/settings/node-b?confirm=node-b"+query
+			if query == " and keeps it" {
+				serve, method, path = a.keepNodeSettings, http.MethodPost, "/fleet/settings/node-b/keep"
+			}
+			r := httptest.NewRequest(method, path, strings.NewReader(`{"settings": {"api": {"host": "0.0.0.0"}}}`))
 			r.SetPathValue("node", "node-b")
 			r.Header.Set("Content-Type", "application/merge-patch+json")
 			ctx := iam.WithPrincipal(r.Context(), tc.p)
-			if query != "" {
+			if query == "&dry_run=true" {
 				ctx = authz.WithCheck(ctx)
 			}
 			rec := httptest.NewRecorder()
-			a.changeNodeSettings(rec, r.WithContext(ctx))
+			serve(rec, r.WithContext(ctx))
 			var body map[string]any
 			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 				t.Fatal(err)

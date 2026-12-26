@@ -222,6 +222,8 @@ func (t *codeRevertChange) mergeStep(ctx context.Context, turn *turnctx.Turn, cv
 	}
 	m := got.Merge
 	switch {
+	case mayHaveLanded(err):
+		notMerged(fmt.Sprintf("nobody can say whether its merge landed; read it with %s", CodeGetChangeTool))
 	case err != nil:
 		notMerged(fmt.Sprintf("its merge failed (%v)", err))
 	case m != nil && m.Refusal == gitlet.MergeRefusalGateUnmet:

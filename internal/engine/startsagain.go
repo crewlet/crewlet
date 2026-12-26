@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/engineparent"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/textcut"
 	"github.com/crewlet/crewlet/internal/version"
 )
@@ -48,7 +49,36 @@ func (w *WouldNotStart) Why() string {
 // startsAgain is nil where this node's next start would be one, as far as that can be told
 // beside it, and a [*WouldNotStart] where it wouldn't; any other error is one that couldn't
 // be asked.
-func (e *Engine) startsAgain(ctx context.Context) error { return e.startsBy(ctx, "") }
+func (e *Engine) startsAgain(ctx context.Context) error {
+	if e.checkStart == nil {
+		return nil
+	}
+	before, err := e.settingsFile.goesBackTo(e.id)
+	switch {
+	case err != nil:
+		return fmt.Errorf("engine: what the next start of %s goes by: %w", e.id, err)
+	case before != nil:
+		return e.startsWith(ctx, before)
+	}
+	return e.startsBy(ctx, "")
+}
+
+// goesBackTo is what the file held before the change that this engine tries, which its next start puts back, and nil where
+// the file stays as it is.
+func (s *SettingsFile) goesBackTo(node string) ([]byte, error) {
+	if s == nil {
+		return nil, nil
+	}
+	last, err := s.File.Change(node)
+	if err != nil || last == nil || last.State != settingsfile.ChangeTrying {
+		return nil, err
+	}
+	before, err := s.File.Proven(node)
+	if err != nil {
+		return nil, err
+	}
+	return before.Text(), nil
+}
 
 // startsWith is [Engine.startsAgain] once the node's settings file holds text.
 func (e *Engine) startsWith(ctx context.Context, text []byte) error {

@@ -2,13 +2,17 @@ package wiretest_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
@@ -352,6 +356,52 @@ func TestACutReplySaysItEndedAtItsLimit(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A LATE REPLY HOLDS UP NO OTHER, AND SAYS WHERE ITS CLIENT WENT FIRST: a harness that
+// ends with a request out is told by that alone.
+//
+// Mutations, each red: hold the server's lock over the wait; keep one gone as answered.
+func TestALateReplyHoldsUpNoOtherAndSaysItsClientWent(t *testing.T) {
+	t.Parallel()
+	s := spokenAPIs[wiretest.Completions]
+	asked := make(chan struct{}, 1)
+	server := wiretest.Serve(t, "m", func(r wiretest.Request) wiretest.Reply {
+		if len(asked) == 0 {
+			asked <- struct{}{}
+			return wiretest.Reply{Text: "late", Late: time.Hour}
+		}
+		return wiretest.Reply{Text: "whole"}
+	})
+	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
+	left := make(chan error, 1)
+	go func() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+s.path, strings.NewReader(s.ask("false")))
+		if err == nil {
+			var res *http.Response
+			if res, err = httpxtest.Pool(t).Do(req); err == nil {
+				err = res.Body.Close()
+			}
+		}
+		left <- err
+	}()
+	for len(server.Asked()) == 0 {
+		time.Sleep(time.Millisecond) //fixedwait:liveness
+	}
+	if said := post(t, server.URL+s.path, s.ask("false")); !strings.Contains(fmt.Sprint(said), "whole") {
+		t.Errorf("the request beside a late one reads %q, want it answered", said)
+	}
+	leave()
+	if err := <-left; !errors.Is(err, context.Canceled) {
+		t.Errorf("the late request ended %v, want it still out as its client went", err)
+	}
+	for !server.Asked()[0].Gone {
+		time.Sleep(time.Millisecond) //fixedwait:liveness
+	}
+	if server.Asked()[1].Gone {
+		t.Error("an answered request is said to have been left")
 	}
 }
 

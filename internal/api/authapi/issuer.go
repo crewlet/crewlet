@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -802,21 +803,24 @@ func (s *Service) linkThroughIssuer(nav *navigation, r *http.Request, f flight,
 		nav.refuse(outcomeFlightLost)
 		return
 	}
-	row, err := s.directory.Person(r.Context(), f.Person)
-	if err != nil {
-		log.WarnContext(r.Context(), "api_issuer_link_lookup_failed", "error", err)
-		nav.refuse(outcomeUnavailable)
-		return
-	}
-	who := madeBy(iamdomain.Sighting{ID: row.ID, Kind: row.Kind, Login: row.Login,
-		Seat: row.Seat}, f.Lineage)
+	// AS THE SESSION'S OWN ROWS NAME THEM, which another node may have answered. A
+	// link is only ever begun by a person ([Service.mayChangeProof]).
+	who := madeBy(iamdomain.Sighting{ID: f.Person, Kind: iam.KindPerson, Login: v.Person.Login,
+		Seat: v.Person.Seat}, f.Lineage)
+	who.AsOf = v.AsOf
 	opID := statelog.NewOpID(s.now(), "issuer-link")
-	result, err := s.behalf(who).SetIssuerLink(r.Context(), iamdomain.IssuerLinkEdit{
-		PersonID: f.Person, Issuer: blind, OpID: opID,
+	result, err := s.account(s.outOfService(r.Context()), who).SetIssuerLink(r.Context(), iamdomain.IssuerLinkEdit{
+		PersonID: f.Person, Issuer: blind, Began: f.Began, OpID: opID,
 		Reason: "linked their single sign-on account",
 	})
 	var taken *iamdomain.ErrTaken
 	switch {
+	case s.refusedThere(nav, r, "api_issuer_link_refused", opID, err):
+		if nav.status == http.StatusUnauthorized {
+			// AS THIS NODE ANSWERS A SESSION THAT ENDED BEFORE THE RETURN.
+			nav.refuse(outcomeFlightLost)
+		}
+		return
 	case errors.As(err, &taken):
 		log.InfoContext(r.Context(), "api_issuer_link_refused", "reason", "the subject is linked to somebody else")
 		nav.refuse(outcomeTaken)
@@ -886,6 +890,13 @@ func (n *navigation) WriteHeader(status int) {
 func (n *navigation) Write(b []byte) (int, error) {
 	n.WriteHeader(http.StatusOK)
 	return n.body.Write(b)
+}
+
+// replay answers w as this was answered.
+func (n *navigation) replay(w http.ResponseWriter) {
+	maps.Copy(w.Header(), n.header)
+	w.WriteHeader(n.status)
+	_, _ = w.Write(n.body.Bytes())
 }
 
 // arrive lands the browser: on done when the gesture answered 200, else on

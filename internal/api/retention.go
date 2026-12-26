@@ -463,7 +463,7 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	if view.Case != "" {
 		answer["case"], answer["cursor"] = view.Case, view.Cursor
-	} else {
+	} else if view.Refusal != "" {
 		answer["nothing_to_reanchor"] = view.Refusal
 	}
 	if view.Discarding != "" {
@@ -533,7 +533,7 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 	}
 	log.WarnContext(r.Context(), "reanchored", "by", by.Name, "operator", by.OperatorID,
 		"stream", stream, "generation", plan.Generation, "case", string(plan.Case),
-		"cursor", plan.Cursor, "discarded", plan.Discarded != nil, "gone", plan.Gone.String(),
+		"cursor", plan.Cursor, "discarded", plan.Discarded != nil, "opener_gone", plan.OpenerGone, "gone", plan.Gone.String(), "lost", plan.Lost.String(),
 		"given_up", words.And(givenUpNodes(plan.GivenUp)))
 	answer := map[string]any{
 		"stream": stream, "generation": plan.Generation, "case": plan.Case,
@@ -544,11 +544,36 @@ func (a *App) serveReanchor(w http.ResponseWriter, r *http.Request) {
 		// audit row: the newest record it left applied on no node.
 		answer["discarded"] = plan.Discarded
 	}
+	if plan.OpenerGone > 0 {
+		answer["opener_gone"] = plan.OpenerGone
+	}
 	if plan.Gone != nil {
 		answer["gone"] = plan.Gone
 	}
+	if len(plan.Lost) > 0 {
+		// WHAT THE REFUSAL ASKED ABOUT, as it stood when the reanchor ran.
+		answer["lost"] = plan.Lost
+	}
 	if plan.VoidOfEvicted > 0 {
 		answer["void_of_evicted"] = plan.VoidOfEvicted
+	}
+	if len(plan.Evicted) > 0 {
+		// WHO STAYS OUT of the generation it goes on in, which its own rows didn't say.
+		answer["evicted"] = plan.Evicted
+	}
+	if plan.HoldsMore {
+		answer["holds_more"] = true
+	}
+	if plan.Opens {
+		// THE GENERATION IT IS OPENED OVER: the same case without it goes on in the open one.
+		answer["over"] = plan.From
+		if len(plan.Holders) > 0 {
+			answer["holders"] = plan.Holders
+		}
+	}
+	if plan.Then > 0 {
+		// THE APPLIER STOPS THERE, so the operator hears of the second step from the first.
+		answer["then"] = plan.Then
 	}
 	if len(plan.GivenUp) > 0 {
 		// WHOM IT WENT PAST, as it stood when the reanchor ran: one can have come after the

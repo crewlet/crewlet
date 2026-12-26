@@ -3,6 +3,7 @@ package authapi
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 
@@ -166,11 +167,15 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 	// again is a new enrolment of the same seed. It was `totp:<person>:<id>`,
 	// which carries no instant and read as minted at the epoch.
 	opID := statelog.NewOpID(s.now(), "totp-enrol")
-	stored, err := s.behalf(principal).EnrolAuthenticator(r.Context(),
+	elsewhere := s.outOfService(r.Context())
+	stored, err := s.account(elsewhere, principal).EnrolAuthenticator(r.Context(),
 		iamdomain.AuthenticatorEnrolment{
 			PersonID: person, CredentialID: id, SealedSeed: sealed, Step: step,
 			FirstFactor: restricted, OpID: opID, Reason: reason,
 		})
+	if s.refusedThere(w, r, "api_totp_enrol_refused", opID, err) {
+		return
+	}
 	if errors.Is(err, iamdomain.ErrFactorHeld) {
 		log.WarnContext(r.Context(), "api_totp_enrol_refused_factor_held",
 			"person", person, "lineage", replaced.Bearer.Lineage.String())
@@ -191,15 +196,13 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 		writeFailed(w, r, "api_totp_enrol_failed", opID, err)
 		return
 	}
-	if !built(stored) {
-		// NOT "enrolled": nothing can say the factor is on the log — or it
-		// landed as a copy this call cannot prove is its own, whose set is
-		// not this call's to report. The second leg carries its secret, so
-		// presenting it again with a fresh code enrols it — the same
-		// factor whichever attempt lands. Through a session that may only
-		// enrol, a retry that finds the first attempt landed after all is
-		// refused as [iamdomain.ErrFactorHeld]: the factor it holds is the seed in
-		// hand, so signing in with it is the way on.
+	if !landed(stored) {
+		// NOT "enrolled": nothing can say the factor is on the log. The second
+		// leg carries its secret, so presenting it again with a fresh code
+		// enrols it — the same factor whichever attempt lands. Through a session
+		// that may only enrol, a retry that finds the first attempt landed after
+		// all is refused as [iamdomain.ErrFactorHeld]: the factor it holds is the
+		// seed in hand, so signing in with it is the way on.
 		unresolved(w, r, "api_totp_enrol_unresolved", stored)
 		return
 	}
@@ -211,14 +214,17 @@ func (s *Service) EnrolTOTP(w http.ResponseWriter, r *http.Request) {
 	log.InfoContext(r.Context(), "api_totp_enrolled", "person", person)
 	if restricted && stored.Outcome != statelog.OutcomeApplied {
 		// DURABLE AND NOT HERE YET: a replacement would be judged on rows that
-		// don't hold the factor. The restricted session is left as it is, for
-		// the sign-in that is next to end ([Service.openSignIn]).
-		httpjson.Write(w, http.StatusAccepted, totpEnrolled{Status: "enrolled",
-			Detail: "Sign in again with a code from your authenticator app."})
+		// don't hold the factor.
+		signInWithFactor(w)
 		return
 	}
 	if restricted {
-		s.completeEnrolment(w, r, principal, replaced, id)
+		who, how := enrolled(principal, replaced)
+		how.proof = continues(replaced, id)
+		if elsewhere {
+			how.elsewhere, how.after = true, stored.Position
+		}
+		s.completeEnrolment(w, r, who, how)
 		return
 	}
 	httpjson.Write(w, http.StatusOK, totpEnrolled{Status: "enrolled"})
@@ -294,16 +300,25 @@ func (s *Service) enrolmentSession(w http.ResponseWriter, r *http.Request,
 // of a seed handed over moments earlier, not who holds it, so the replacement
 // is proved when the password was, never now. Dated now, it would restart the
 // step-up window and hand a restricted cookie recovery codes and reveals.
-func (s *Service) completeEnrolment(w http.ResponseWriter, r *http.Request,
-	principal iam.Principal, replaced session.Validation, factor string) {
-
-	who, how := enrolled(principal, replaced)
-	how.proof = continues(replaced, factor)
-	answer, ok := s.openSignIn(w, r, who, how)
-	if !ok {
-		return
+func (s *Service) completeEnrolment(w http.ResponseWriter, r *http.Request, who iamdomain.Sighting, how signIn) {
+	answer, aside, opened := s.openAside(r, who, how)
+	switch {
+	case opened:
+		maps.Copy(w.Header(), aside.Header())
+		httpjson.Write(w, http.StatusOK, totpEnrolled{Status: "enrolled", Session: &answer})
+	case aside.status == http.StatusUnauthorized:
+		aside.replay(w)
+	default:
+		signInWithFactor(w)
 	}
-	httpjson.Write(w, http.StatusOK, totpEnrolled{Status: "enrolled", Session: &answer})
+}
+
+// signInWithFactor answers an enrolment that landed and opened no session: "try
+// again" would be refused, as the factor is held. The restricted session is left as
+// it is, for the sign-in that is next to end ([Service.openSignIn]).
+func signInWithFactor(w http.ResponseWriter) {
+	httpjson.Write(w, http.StatusAccepted, totpEnrolled{Status: "enrolled",
+		Detail: "Sign in again with a code from your authenticator app."})
 }
 
 // enrolled is who an enrolment made through the enrolment-only session replaced
@@ -350,11 +365,14 @@ func (s *Service) RegenerateRecovery(w http.ResponseWriter, r *http.Request) {
 	// A FRESH OPERATION PER SET, for the enrolment's reason: a retry mints
 	// a fresh set, which is a new operation replacing whichever landed.
 	opID := statelog.NewOpID(s.now(), "recovery-codes")
-	stored, err := s.behalf(principal).ReplaceRecoveryCodes(r.Context(),
+	stored, err := s.account(s.outOfService(r.Context()), principal).ReplaceRecoveryCodes(r.Context(),
 		iamdomain.RecoveryCodes{
 			PersonID: person, CredentialID: id, Verifiers: verifiers,
 			OpID: opID, Reason: reason,
 		})
+	if s.refusedThere(w, r, "api_recovery_refused", opID, err) {
+		return
+	}
 	if errors.Is(err, iamdomain.ErrNoAuthenticator) {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalid,
 			map[string]string{"detail": "Set up an authenticator app first. " +
@@ -369,12 +387,10 @@ func (s *Service) RegenerateRecovery(w http.ResponseWriter, r *http.Request) {
 		writeFailed(w, r, "api_recovery_store_failed", opID, err)
 		return
 	}
-	if !built(stored) {
+	if !landed(stored) {
 		// THE CODES ARE NOT SHOWN: a set nothing can say is stored is a
-		// set that may not work, handed out as the one way back in — and a
-		// set that landed as a copy this call cannot prove is its own is
-		// not the set in hand. A retry mints a fresh set, which replaces
-		// whichever landed.
+		// set that may not work, handed out as the one way back in. A retry
+		// mints a fresh set, which replaces whichever landed.
 		unresolved(w, r, "api_recovery_store_unresolved", stored)
 		return
 	}

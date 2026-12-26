@@ -738,10 +738,13 @@ func (r *issuerRig) sessionDated(t *testing.T, issuer, restricted, undated bool,
 }
 
 // A PASSWORD CHANGED FROM AN ISSUER'S SESSION KEEPS ITS REPLACEMENT UNDER THE
-// ISSUER'S SESSION, so a logout naming it still ends this browser's session.
-// Mutation: open the replacement without the replaced one's issuer session
-// and it is under none.
-func TestAPasswordChangedFromAnIssuersSessionStaysUnderIt(t *testing.T) {
+// ISSUER'S SESSION, so a logout naming it still ends this browser's session; and
+// under the replaced one's deadline, on this node before it is answered, though the
+// change ended the replaced one itself.
+//
+// Mutations: open the replacement without the replaced one's issuer session; date it
+// anew; open it without waiting.
+func TestAPasswordChangedFromAnIssuersSessionKeepsWhatHangsOnIt(t *testing.T) {
 	t.Parallel()
 	r := newIssuerRig(t, nil)
 	cookie := r.issuerSession(t, true, false, clock.Add(-2*time.Hour))
@@ -755,6 +758,11 @@ func TestAPasswordChangedFromAnIssuersSessionStaysUnderIt(t *testing.T) {
 	if replacement.IssuerSession == "" || replacement.IssuerSession != replaced.IssuerSession {
 		t.Errorf("the replacement is under the issuer's session %q, want the replaced one's %q",
 			replacement.IssuerSession, replaced.IssuerSession)
+	}
+	if deadline := fleettime.StoredDeadline(clock.Add(72 * time.Hour)); !replacement.AbsoluteExpiresAt.Equal(deadline) ||
+		replacement.NoWait {
+		t.Errorf("the replacement ends at %v (without waiting: %t), want the replaced one's %v and a wait",
+			replacement.AbsoluteExpiresAt.Shown(), replacement.NoWait, deadline.Shown())
 	}
 }
 

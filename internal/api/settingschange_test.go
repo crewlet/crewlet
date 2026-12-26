@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/settingsfile"
 )
 
 // askedChange is a change as the engine was asked for it.
@@ -64,7 +65,8 @@ func patchSettings(t *testing.T, a *api.App, path, body string, header map[strin
 // status as well; only a change that restarts it is on the record, by the settings it names and nothing else that it says.
 //
 // Mutations: read the patch into floats; make a check a change; leave the tag out, or its quotes in; answer 202 to a change
-// that does nothing; record a check, what a setting holds, or what is none.
+// that does nothing, or say nothing of one that somebody has to have it keep; record a check, what a setting holds, or what
+// is none.
 func TestAChangeReachesTheNodeAsItWasAskedFor(t *testing.T) {
 	t.Parallel()
 	var out engine.SettingsChanged
@@ -88,7 +90,7 @@ func TestAChangeReachesTheNodeAsItWasAskedFor(t *testing.T) {
 		status  int
 		changed bool
 	}{
-		{"", nil, engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings, Away: away},
+		{"", nil, engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings, NeedsKeeping: true, Away: away},
 			change(engine.SettingsChange{}), http.StatusAccepted, true},
 		{"&now=true&force=true", map[string]string{"If-Match": `"abc123"`, "Content-Type": "application/json"},
 			engine.SettingsChanged{Node: "node-b", Moves: moves, Warnings: warnings, Away: away},
@@ -107,7 +109,7 @@ func TestAChangeReachesTheNodeAsItWasAskedFor(t *testing.T) {
 		}
 		restarts := tc.out.Away != nil
 		if _, said := body["away"].(map[string]any); rec.Code != tc.status || said != restarts || body["node"] != "node-b" ||
-			body["changed"] != tc.changed || rec.Header().Get("Cache-Control") != "no-store" {
+			body["changed"] != tc.changed || body["needs_keeping"] != tc.out.NeedsKeeping || rec.Header().Get("Cache-Control") != "no-store" {
 			t.Errorf("%q is answered %d %v, want %d and what the node says of itself", tc.query, rec.Code, body, tc.status)
 		}
 		moved, warned := []any{}, []any{}
@@ -282,6 +284,92 @@ func TestEveryRefusalOfAChangeIsAnsweredAsItIs(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// A NODE IS TOLD TO KEEP ITS CHANGED SETTINGS BY WHOEVER ASKED, with whether they may change what only a person may, and what
+// became of the change is answered. It is on record with the settings that it is about; so is one that was refused, each of
+// which sends a person somewhere of its own.
+//
+// Mutations: ask another node, or for nobody; leave it off the record, or the settings out; answer what the node has nothing
+// of as a failure.
+func TestANodeIsToldToKeepItsSettings(t *testing.T) {
+	t.Parallel()
+	type told struct {
+		node string
+		keep engine.SettingsKeep
+	}
+	var asked []told
+	var refuses error
+	audit, b := &operateAudit{}, closedPosture()
+	a := newApp(t, api.Options{Bootstrap: &b, Audit: audit, FleetNodes: &fakeFleetNodes{
+		keep: func(node string, k engine.SettingsKeep) (*settingsfile.Change, error) {
+			if asked = append(asked, told{node, k}); refuses != nil {
+				return nil, refuses
+			}
+			return &settingsfile.Change{Asked: settingsfile.Asked{By: "ada", Settings: []string{"api.port"}, NeedsKeeping: true},
+				State: settingsfile.ChangeKept}, nil
+		}}})
+	by := iam.Actor{Name: "token:founder", Kind: iam.ActorOperator, OperatorID: "token:founder"}
+	hints := map[any]string{}
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{nil, http.StatusOK, ""},
+		{engine.ErrNothingToKeep, http.StatusConflict, "node_settings_nothing_to_keep"},
+		{fmt.Errorf("%w (node-b)", engine.ErrNodeStarting), http.StatusConflict, "node_starting"},
+		{fmt.Errorf("%w (node-b)", engine.ErrNodeRestarting), http.StatusConflict, "node_restarting"},
+		{fmt.Errorf("%w (node-b)", engine.ErrNodeNotRunning), http.StatusNotFound, "node_not_running"},
+		{errors.New("the disk is full"), http.StatusInternalServerError, "node_settings_failed"},
+	} {
+		refuses, asked, audit.records = tc.err, nil, nil
+		rec := send(t, a, http.MethodPost, "/fleet/settings/node-b/keep")
+		var body map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if want := []told{{"node-b", engine.SettingsKeep{Trusted: true, By: by}}}; !reflect.DeepEqual(asked, want) {
+			t.Errorf("the engine was asked %+v, want %+v", asked, want)
+		}
+		record := types.NodeOrdered{ActorName: by.Name, ActorKind: string(by.Kind), OperatorID: by.OperatorID, Ordered: "node-b",
+			Action: "keep", Remote: "192.0.2.1", Outcome: types.AuditRefused, Refusal: tc.code}
+		if tc.err == nil {
+			change, _ := body["change"].(map[string]any)
+			if rec.Code != tc.status || body["node"] != "node-b" || change["state"] != "kept" || change["by"] != "ada" ||
+				rec.Header().Get("Cache-Control") != "no-store" {
+				t.Errorf("it is answered %d %v, want what became of the change", rec.Code, body)
+			}
+			record.Outcome, record.Settings = types.AuditApplied, []string{"api.port"}
+		} else {
+			if rec.Code != tc.status || body["error"] != tc.code || body["message"] == nil || body["detail"] == nil || body["hint"] == nil {
+				t.Errorf("%v is answered %d %v, want %d %s", tc.err, rec.Code, body, tc.status, tc.code)
+			}
+			if other, said := hints[body["hint"]]; said {
+				t.Errorf("%s and %s have a person do the same: %q", other, tc.code, body["hint"])
+			}
+			hints[body["hint"]] = tc.code
+			if tc.status == http.StatusInternalServerError {
+				record.Outcome, record.Refusal = types.AuditFailed, ""
+			}
+		}
+		recorded := make([]types.NodeOrdered, len(audit.records))
+		for i, said := range audit.records {
+			recorded[i] = *said.(*types.NodeOrdered)
+		}
+		if want := []types.NodeOrdered{types.NewNodeOrdered(record)}; !reflect.DeepEqual(recorded, want) {
+			t.Errorf("%v is recorded as %+v, want %+v", tc.err, recorded, want)
+		}
+	}
+	asked = nil
+	anonymous := httptest.NewRecorder()
+	a.ServeHTTP(anonymous, httptest.NewRequest(http.MethodPost, "/fleet/settings/node-b/keep", nil))
+	if anonymous.Code != http.StatusUnauthorized {
+		t.Errorf("a word nobody signed in for is answered %d", anonymous.Code)
+	}
+	if rec := send(t, a, http.MethodPost, "/fleet/settings/-b/keep"); rec.Code != http.StatusBadRequest || len(asked) > 0 {
+		t.Errorf("a word for no node is answered %d %s, and has the engine asked %+v", rec.Code, rec.Body, asked)
 	}
 }
 

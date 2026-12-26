@@ -30,6 +30,10 @@ type LineageSettings struct {
 	// Token is the Tier A entry the caller's authority rests on, by its id and
 	// grants alone, zero for a caller resting on none.
 	Token config.APIToken
+
+	// Enrolling lets a session that may only enrol a second factor stand for its
+	// person, for that enrolment and nothing else.
+	Enrolling bool
 }
 
 // LineageSettings is this node's, for the caller of one request, whose Tier A
@@ -58,7 +62,7 @@ func LineagesOver(rows LineageRows, settings LineageSettings, fleet fleettime.Cl
 	if settings.Token.ID != "" {
 		tokens[settings.Token.ID] = settings.Token
 	}
-	return &Lineages{standing: rows, guard: &Guard{
+	return &Lineages{standing: rows, enrolling: settings.Enrolling, guard: &Guard{
 		tokens: tokens, admin: settings.Admin, fleet: clock,
 		proof:    func() time.Duration { return settings.StepUp },
 		bindings: SeatBindings{Directory: rows, Chart: boundSeats{}},

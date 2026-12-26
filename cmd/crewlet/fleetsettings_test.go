@@ -150,9 +150,11 @@ func TestANodesSettingsArePrinted(t *testing.T) {
 	for _, tc := range []struct{ change, became string }{
 		{`"untried"`, "The node's next start tries that."},
 		{`"trying"`, "The node is starting with that, and goes back to what it had where it isn't at work within 10 minutes."},
-		{`"kept"`, "The node got to work with that."},
+		{`"trying", "keep_by": "2026-04-01T09:12:00Z"`, "The node is at work with that, and goes back to what it had at " +
+			at.Add(12*time.Minute).Local().Format(time.TimeOnly) + " unless somebody has it keep that: crewlet fleet set node-b -keep"},
+		{`"kept"`, "The node got to work with that, and keeps it."},
 		{`"put_back", "why": "no such folder"`,
-			"The node didn't get to work with that, so the file is as it was before. It says why: no such folder"},
+			"The node didn't keep that, so the file is as it was before. It says why: no such folder"},
 		{`"overwritten"`, "Somebody edited the file before that was tried out, so it is as they left it."},
 		{`"halved"`, "This build doesn't know what became of that: halved"},
 	} {

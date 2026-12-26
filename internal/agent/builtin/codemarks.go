@@ -2,13 +2,11 @@ package builtin
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
-	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/inbox"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -141,8 +139,7 @@ func (t *codeMarkInbox) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	res, err := t.deps.Writer.Mark(ctx, gitlet.MarkWrite{OpID: opID, Asker: c.asker, Handle: handle,
 		Gesture: gitlet.MarkGestureOf(gesture), Seen: seen})
 	if err != nil {
-		var unserved *estate.ErrUnserved
-		if errors.Is(err, estate.ErrOutcomeUnknown) || errors.As(err, &unserved) && unserved.Silent() {
+		if mayHaveLanded(err) {
 			return unknownWrite(actor, t.Name(), fmt.Sprintf("%s's code inbox was marked", handle), opID, false,
 				unknownNext(false, sameCall(actor, t.Name()), "Read your inbox again",
 					"it marks the same notices again, which changes nothing")), nil

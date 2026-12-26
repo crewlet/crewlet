@@ -446,9 +446,13 @@ export function NodeOrderDialog({
   );
 }
 
+/** Who the engine says sent a node away where the node did so itself: it takes changed settings back. */
+const ITSELF = "engine";
+
 /** Who sent a node away and when, or that its engine failed, or what runs it stopped or started it. */
 function askedBy(a: AwayNode, now: number): string {
   const when = relTime(a.since, now);
+  if (a.by === ITSELF && a.by_kind === "system") return `By itself, ${when}.`;
   if (a.by) {
     const who = authorLabel(a.by, a.operator_id, calledAuthor(a.by));
     return `${isStopped(a) ? "Stopped" : "Asked"} by ${who}, ${when}.`;

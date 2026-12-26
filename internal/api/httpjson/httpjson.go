@@ -994,7 +994,7 @@ const (
 	CodeNodeSettingsUnwritable Code = "node_settings_unwritable"
 	// CodeNodeSettingsShared is a file that other nodes of the machine read too.
 	CodeNodeSettingsShared Code = "node_settings_shared"
-	// CodeNodeSettingsChanging is a file whose last change the node is trying.
+	// CodeNodeSettingsChanging is a file whose last change isn't settled.
 	CodeNodeSettingsChanging Code = "node_settings_changing"
 	// CodeNodeSettingsEdited is a file that was edited since the node started, and so was never tried.
 	CodeNodeSettingsEdited Code = "node_settings_edited"
@@ -1004,6 +1004,8 @@ const (
 	CodeNodeSettingsByHand Code = "node_settings_by_hand"
 	// CodeNodeSettingsProcedure is a change of a setting that takes more than a new value and a restart. 409.
 	CodeNodeSettingsProcedure Code = "node_settings_procedure"
+	// CodeNodeSettingsNothingToKeep is a node that waits for nobody to have it keep a change. 409.
+	CodeNodeSettingsNothingToKeep Code = "node_settings_nothing_to_keep"
 
 	// THE WAKE FEEDS' DEAD LETTERS: an operator's discard of one entry under
 	// /feeds/dead-letters. Refusals carry `detail` and `hint` (`crewlet feeds
@@ -1686,8 +1688,8 @@ var codes = map[Code]string{
 		"it is changed from here. The detail says why.",
 	CodeNodeSettingsShared: "Another node reads that node's settings file too, so nothing " +
 		"in it is changed for one of them.",
-	CodeNodeSettingsChanging: "That node's settings were changed just now, and it isn't at " +
-		"work with them yet, so nothing more in them is changed until it is.",
+	CodeNodeSettingsChanging: "The last change of that node's settings isn't settled yet, " +
+		"so nothing more in them is changed until it is.",
 	CodeNodeSettingsEdited: "Somebody edited that node's settings file since the node " +
 		"started, so nothing in it is changed until the node has started with it.",
 	CodeNodeSettingsUndecided: "Couldn't tell whether that node's settings file can be " +
@@ -1696,6 +1698,8 @@ var codes = map[Code]string{
 		"here, so nothing was changed. The detail says why.",
 	CodeNodeSettingsProcedure: "This change takes more than a new value and a restart, so " +
 		"nothing was changed. The detail says where its steps are.",
+	CodeNodeSettingsNothingToKeep: "That node isn't waiting to be told to keep a change of " +
+		"its settings.",
 
 	CodeDeadLetterInvalid: "That is not a dead letter's id, so nothing was " +
 		"discarded. Name the entry by the id the dead-letter listing shows.",

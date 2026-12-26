@@ -223,18 +223,22 @@ func agyLost(paths Paths) (before, after string) {
 	q := shellword.Quote
 	logs := q(paths.AgyLogs())
 	before = `al=" $(ls ` + logs + ` 2> /dev/null | tr '\n' ' ')"` + "\n"
-	after = unreadRecordShell + lostRequestShell + `{ ! crroot ` + logs + ` || for f in ` + logs + `/cli-*.log; do case $al in *" ${f##*/} "*) continue;; esac; ` +
-		`! crrecord "$f" || crpast 0 "$f"; done; } | crlost ` + q(agyLostLine) + ` ` + q(agyRefusedLine) + "\n"
+	after = unreadRecordShell + lostRequestShell + `agylogs() { ! crroot ` + logs + ` || for f in ` + logs + `/cli-*.log; do case $al in *" ${f##*/} "*) continue;; esac; ` +
+		`! crrecord "$f" || crpast 0 "$f"; done; }` + "\n" +
+		`agylogs | crlost ` + q(agyLostLine) + ` ` + q(agyRefusedLine) + "\n" +
+		`if agylogs | LC_ALL=C grep -a -e ` + q(agyLostLine) + ` > /dev/null; then printf '\n%s\n' ` + q(lostHeardMark) + "; fi\n"
 	return before, after
 }
 
 // agyLostLine matches the log's line for a request Antigravity CLI sends again,
 // and agyRefusedLine the one of a request a status refused, or whose connection
-// was never made. The stream says neither apart: both are an `error_message` step
-// with no word of why, but for a reply cut off part-way, whose prompt it states
-// ([agyEvents.step]). Measured on 1.5.30: `unexpected EOF` for that one, `read:
-// connection reset by peer` for one dropped before its reply, `Error 429, …` for
-// a 429, and `dial tcp …` for a refused port or an unknown host.
+// was never made. THE LOG IS READ BY THIS FORM ON EVERY RELEASE from the oldest the
+// runner drives, and the stream is its witness: it says that a request failed (an
+// `error_message` step) and never why ([agyEvents.failed]), so one the log has no
+// line of is told there in a form this build doesn't know. Measured on 1.5.30 and
+// 1.6.4: `unexpected EOF` for a reply that broke off, `read: connection reset by
+// peer` for one dropped before it, `Error 429, …` for a 429, and `dial tcp …` for a
+// refused port or an unknown host.
 const (
 	agyLostLine    = `^[A-Z][0-9]* [0-9:.]* *[0-9]* [a-z_]*\.go:[0-9]*\] Run: attempt [0-9]* failed (.*), retrying in `
 	agyRefusedLine = `failed (Error [0-9]\|: dial tcp`
