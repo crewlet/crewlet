@@ -35,6 +35,14 @@
 // An answer or a question that is lost only makes somebody stay. The orders of events between
 // two and three members are walked through by this package's tests.
 //
+// # Who goes in the end
+//
+// The first in the order, if the rest can spare it. One that comes later and isn't spared at its
+// first look ([askAgain]) ends its asking, whoever is still silent, and the first finds it staying
+// within the same asking. Where the first is kept for a reason of its own, it stops asking for a
+// while too, and the later one goes then. This rests on time, unlike the rule: on answers that come
+// while the asking lasts. Without that somebody asks once more.
+//
 // # Who can ask and answer
 //
 // The membership code of a member's own process, alone: no other key is let onto the system
@@ -70,8 +78,9 @@ const (
 	// refuses everybody's requests meanwhile, and has some 45 s before its agents' seats lapse.
 	AnswerWithin = 4 * time.Second
 
-	// askAgain is the time between two questions to a member that asks too and comes later in the
-	// order. It ends its own asking once it has everybody's answer, which takes milliseconds.
+	// askAgain is the time between two looks at who else asks: one that comes later in the order is
+	// asked again, and one that comes earlier has this member end its own asking. An answer takes
+	// milliseconds, so by then the others' are here.
 	askAgain = 50 * time.Millisecond
 )
 
@@ -151,7 +160,7 @@ type Stream struct {
 // round is one asking, from the question to the decision.
 type round struct {
 	me rank
-	// said is what the others answered since it began.
+	// said is what the others answered since it began. Only the asking itself touches it.
 	said map[string]answer
 }
 
@@ -167,6 +176,16 @@ func (r *round) later() (peers []string) {
 		}
 	}
 	return peers
+}
+
+// yields reports whether one that comes before this member asks too.
+func (r *round) yields() bool {
+	for _, a := range r.said {
+		if a.State == Asking && a.before(r.me) {
+			return true
+		}
+	}
+	return false
 }
 
 // judge is nil where the rest go on without this member.
@@ -251,12 +270,34 @@ func (n *NotSpared) Why() string {
 	return words.And(why)
 }
 
+// wire takes a question to every member, and their answers back.
+type wire interface {
+	// opens has got take what is sent to an address of its own, until shut.
+	opens(got func(answer []byte)) (address string, shut func(), err error)
+	// asks sends question to every member that answers, itself among them, the answers to address.
+	asks(address string, question []byte) error
+}
+
+// systemWire is a broker's system account.
+type systemWire struct{ conn *nats.Conn }
+
+func (w systemWire) opens(got func([]byte)) (string, func(), error) {
+	inbox := w.conn.NewInbox()
+	sub, err := w.conn.Subscribe(inbox, func(msg *nats.Msg) { got(msg.Data) })
+	return inbox, func() { _ = sub.Unsubscribe() }, err
+}
+
+func (w systemWire) asks(address string, question []byte) error {
+	return w.conn.PublishRequest(subject, address, question)
+}
+
 // Member is one member's part in it: it answers the others, and asks them.
 type Member struct {
 	me   rank
 	own  func() Own
-	conn *nats.Conn
-	subs []*nats.Subscription
+	wire wire
+	// ends stops the answers.
+	ends func()
 	// asks is held by the one asking at a time.
 	asks chan struct{}
 
@@ -271,10 +312,14 @@ type Member struct {
 // broker's system account that stays the caller's. own is asked for each answer.
 func Join(system *nats.Conn, name, peer string, own func() Own) (*Member, error) {
 	m := newMember(name, peer, own)
-	m.conn = system
-	sub, err := system.Subscribe(subject, m.asked)
+	m.wire = systemWire{system}
+	sub, err := system.Subscribe(subject, func(msg *nats.Msg) {
+		if body := m.answers(msg.Data); body != nil {
+			_ = msg.Respond(body) // Lost, it counts as silence.
+		}
+	})
 	if err == nil {
-		m.subs = append(m.subs, sub)
+		m.ends = func() { _ = sub.Unsubscribe() }
 		err = system.Flush()
 	}
 	if err != nil {
@@ -284,20 +329,22 @@ func Join(system *nats.Conn, name, peer string, own func() Own) (*Member, error)
 }
 
 func newMember(name, peer string, own func() Own) *Member {
-	return &Member{me: rank{Peer: peer, Name: name}, own: own, asks: make(chan struct{}, 1)}
+	return &Member{me: rank{Peer: peer, Name: name}, own: own, asks: make(chan struct{}, 1), ends: func() {}}
 }
 
-// asked answers one question.
-func (m *Member) asked(msg *nats.Msg) {
+// answers is the answer to body, or nil for a question that isn't this member's to answer.
+func (m *Member) answers(body []byte) []byte {
 	var q question
-	if json.Unmarshal(msg.Data, &q) != nil || q.Peer == m.me.Peer || q.To != "" && q.To != m.me.Peer {
-		return
+	if json.Unmarshal(body, &q) != nil || q.Peer == m.me.Peer || q.To != "" && q.To != m.me.Peer {
+		return nil
 	}
 	a := m.stands()
 	a.Own = m.own()
-	if body, err := json.Marshal(a); err == nil {
-		_ = msg.Respond(body) // Lost, it counts as silence.
+	said, err := json.Marshal(a)
+	if err != nil {
+		return nil
 	}
+	return said
 }
 
 // stands is this member's answer as far as its memory goes.
@@ -397,10 +444,9 @@ func (m *Member) put(ctx context.Context, r *round, need Need) error {
 	over, done := context.WithTimeout(ctx, AnswerWithin)
 	defer done()
 	// OF THIS ASKING ALONE: an answer to the last one can be older than its member's own asking.
-	inbox := m.conn.NewInbox()
-	sub, err := m.conn.Subscribe(inbox, func(msg *nats.Msg) {
+	address, shut, err := m.wire.opens(func(body []byte) {
 		var a answer
-		if json.Unmarshal(msg.Data, &a) != nil || a.Peer == "" {
+		if json.Unmarshal(body, &a) != nil || a.Peer == "" {
 			return
 		}
 		select {
@@ -411,8 +457,8 @@ func (m *Member) put(ctx context.Context, r *round, need Need) error {
 	if err != nil {
 		return fmt.Errorf("brokerleave: ask the other members: %w", err)
 	}
-	defer func() { _ = sub.Unsubscribe() }()
-	if err = m.publish(inbox, question{Peer: r.me.Peer}); err != nil {
+	defer shut()
+	if err = m.publish(address, question{Peer: r.me.Peer}); err != nil {
 		return err
 	}
 	tick := time.NewTicker(askAgain)
@@ -422,15 +468,18 @@ func (m *Member) put(ctx context.Context, r *round, need Need) error {
 		if no == nil {
 			return nil
 		}
-		if len(no.Silent)+len(again) == 0 {
+		if len(again) == 0 && len(no.Silent) == 0 {
 			return no
 		}
 		select {
 		case a := <-answers:
 			m.take(r, a)
 		case <-tick.C:
+			if r.yields() {
+				return no
+			}
 			for _, peer := range again {
-				if err = m.publish(inbox, question{Peer: r.me.Peer, To: peer}); err != nil {
+				if err = m.publish(address, question{Peer: r.me.Peer, To: peer}); err != nil {
 					return err
 				}
 			}
@@ -443,10 +492,10 @@ func (m *Member) put(ctx context.Context, r *round, need Need) error {
 	}
 }
 
-func (m *Member) publish(inbox string, q question) error {
+func (m *Member) publish(address string, q question) error {
 	body, err := json.Marshal(q)
 	if err == nil {
-		err = m.conn.PublishRequest(subject, inbox, body)
+		err = m.wire.asks(address, body)
 	}
 	if err != nil {
 		return fmt.Errorf("brokerleave: ask the other members: %w", err)
@@ -464,10 +513,7 @@ func (m *Member) Goes() *Leave {
 
 // Close ends the answers.
 func (m *Member) Close() {
-	if m == nil {
-		return
-	}
-	for _, sub := range m.subs {
-		_ = sub.Unsubscribe()
+	if m != nil {
+		m.ends()
 	}
 }
