@@ -14,11 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'seeds 9000500-9001000'
-          - 'seeds 9001000-9001500'
-          - 'seeds 9001500-9002000'
-          - 'seeds 9002000-9002500'
-          - 'seeds 9002500-9003000'
+          - 'one TestWhatANodeReadInAGenerationWithoutItsOpenerIsAskedAbout TestAnEvictedPeersGenerationIsKeptWhereTheNodeStoodThere TestWhatAReplacedDatabaseHadReadIsAskedAbout TestAnEvictedPeersGenerationIsPassedUnaskedWhereNothingSaysTheNodeStoodThere'
+          - 'suite ./internal/chatlet'
+          - 'suite ./cmd/crewlet ./internal/statelog/...'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 55294cbe547e65a149e090c30440e480f2dbfb45
+          ref: 9c0f09a94044e632c54e8b63aed8981ba4559929
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
