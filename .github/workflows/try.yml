@@ -14,16 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'brkset own-opener-unread-not-seen the-gates-below-it-not-asked it-is-back-on-a-whole-log the-record-read-by-the-clock r-force-goes-past-it f-back-unsaid w-says-as-another zt-unread-floor-is-fine zv-unshown-is-held'
-          - 'brkset rows-answer-once-a-record-stands a-lost-one-stays-lost its-rows-dont-hold-it-back below-the-oldest-name-by-the-clock r-asks-before-the-peers f-asks-over-the-newest w-peers-as-far-only zt-later-floor-is-fine'
-          - 'brkset a-trimmed-log-lets-the-rows-answer its-own-gate-not-found the-fold-reads-no-back back-by-what-the-rows-hold r-old-rows-are-told-nothing-to-do f-more-off-unsaid w-off-lacks-unasked zt-evicted-gave-up'
-          - 'brkset carried-over-what-the-log-said nothing-is-lost a-trimmed-log-forgets-the-rows-evictions kept-names-cut-the-page r-old-rows-told-beside-a-peer f-more-than-the-line-unsaid w-off-evicted-gave-up zt-opener-gone-unsaid'
-          - 'brkset a-second-reanchor-forgets-what-the-first-carried nothing-is-older its-own-record-evicts-it a-gates-name-is-swept r-plan-names-nothing-given-up f-asks-again-what-was-given-up w-off-says-unfinished zt-backup-of-no-generation'
-          - 'brkset carry-nothing everything-is-older its-own-rows-refuse-force-too an-openers-name-is-swept r-counted-short-is-given-out f-evicted-from-its-old-number w-below-is-theirs zt-backup-unasked'
-          - 'brkset carry-over-the-new-logs-word gates-since-a-restore-dropped set-forgets-that-one-is-back every-name-is-kept r-plan-counts-no-evicted f-start-is-empty x-holder-only-where-unseen zt-unstood-unsaid'
-          - 'brkset carry-a-readmitted-one gates-since-a-restore-read-again the-tracker-forgets-that-one-is-back gone-by-the-eviction-alone r-status-names-no-record f-any-node-whatever-is-lost x-between-unweighed zt-unsure-unasked'
-          - 'brkset its-own-records-verdict-not-asked gates-since-a-restore-of-a-void-generation gone-by-the-log-alone gone-though-its-row-vanished r-command-says-restored f-any-node-never x-below-has-no-way zr-past-a-running'
-          - 'brkset its-record-dropped-and-it-goes-on reanchor-though-the-log-evicts-this-node gone-by-an-eviction-that-names-nothing left-behind-by-another-log r-command-leaves-the-evicted-out f-unnamed-holder x-below-elsewhere-unsaid zr-trimmed-unweighed'
+          - 'histp 3000074'
+          - 'histp 6000330'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: a739f73baa42082833913391bd38a41c6a80f4cf
+          ref: e328b387542406c906d3b579e0eeeec567de97f2
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
