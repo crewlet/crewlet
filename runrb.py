@@ -16,6 +16,7 @@ BREAKS=[
 B('w-model-never-excuses-a-copy','internal/chatlet/fleetcopies_test.go','\treturn back\n}','\treturn back && false\n}','./internal/chatlet ./internal/statelog','.'),
 B('zv-back-again-unsaid','internal/statelog/reanchorstanding.go','stays = after.keepOut(g, plan.GivenUp)','stays = after.keepOut(g, nil)','./internal/chatlet ./internal/statelog','.'),
 B('zv-unplaced-unsaid','internal/statelog/reanchorstanding.go','		if !untold {\n','		if untold = false; !untold {\n','./internal/chatlet ./internal/statelog','.'),
+B('zo-own-snapshot-refused','internal/statelog/adopt.go','len(logs) > 0 {\n\t\t\tout[i].refusal = &lost','len(logs) > 0 || offer.Manifest.NodeID == a.deps.NodeID {\n\t\t\tout[i].refusal = &lost','./internal/engine','^TestANodeWithASnapshotOfItsOwnNeedsNoReanchor$'),
 B('zv-named-below-the-log','internal/statelog/reanchor.go','!in.evictsNobody() || in.belowFloor() && !in.Trimmed','!in.evictsNobody() || !in.Trimmed','./internal/chatlet ./internal/statelog','.'),
 B('zt-reads-past-the-first','internal/statelog/replaced.go','if cp.At.Seq >= in.FirstSeq {','if true {','./internal/chatlet ./internal/statelog','.'),
 B('zv-none-evicted-below-the-floor','internal/statelog/reanchor.go','return !in.evictsNobody() || in.belowFloor() &&','return !in.evictsNobody() || false && in.belowFloor() &&','./internal/chatlet ./internal/statelog','.'),
