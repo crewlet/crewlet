@@ -19,7 +19,7 @@ func skippingInputs(f *reanchorFixture) statelog.ReanchorInputs {
 		FirstSeq: 1, LastSeq: f.log.seq, Generation: 1, Abandoned: 2, ClaimsIdentity: true, RegisterReadable: true}
 }
 
-func nodeXIsGone(_ context.Context, node string, _ uint64) (bool, error) {
+func nodeXIsGone(_ context.Context, node string, _ uint32, _ uint64) (bool, error) {
 	return node == "node-x", nil
 }
 
@@ -28,7 +28,10 @@ func nodeXIsGone(_ context.Context, node string, _ uint64) (bool, error) {
 // case that skips nothing, or asks by itself, reads none.
 //
 // Mutations: leave this node's own out; count an evicted node's with the others; count past
-// this node's own opener; ask in the restored case as well.
+// this node's own opener; ask in the restored case as well; count one past a stopped reanchor
+// among what that drops too; take a generation whose opening record is there for one whose isn't;
+// ask that of one only evicted nodes wrote in; take an evicted node's for given up where a trim took the
+// record that opened its generation, which this node may have read too.
 func TestAReanchorCountsWhatItSkips(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -38,6 +41,8 @@ func TestAReanchorCountsWhatItSkips(t *testing.T) {
 		records int
 		writers []string
 		evicted int
+
+		openerGone, unstood uint32
 	}{
 		"this node's and another's": {write: func(t *testing.T, f *reanchorFixture) {
 			openedBy(t, f, 2, "node-x")
@@ -49,20 +54,48 @@ func TestAReanchorCountsWhatItSkips(t *testing.T) {
 			openedBy(t, f, 2, "node-x")
 			writtenIn(t, f, 2, "node-x")
 		}, evicted: 2},
+		"where an evicted node wrote in a later one without its opener": {write: func(t *testing.T, f *reanchorFixture) {
+			openedBy(t, f, 2, "node-x")
+			writtenIn(t, f, 2, "node-c")
+			writtenIn(t, f, 3, "node-x")
+		}, in: func(in *statelog.ReanchorInputs) { in.Abandoned = 3 },
+			newest: 2, records: 1, writers: []string{"node-c"}, evicted: 2},
 		"up to its own opener": {write: func(t *testing.T, f *reanchorFixture) {
 			writtenIn(t, f, 2, "node-a")
 			openedBy(t, f, 3, "node-a")
 			writtenIn(t, f, 2, "node-c")
-		}, newest: 1, records: 1, writers: []string{"node-a"}},
+		}, newest: 1, records: 1, writers: []string{"node-a"}, openerGone: 2},
 		"on a log built again, from its first generation": {write: func(t *testing.T, f *reanchorFixture) {
 			writtenIn(t, f, 1, "node-a")
 		}, in: func(in *statelog.ReanchorInputs) {
 			in.KeyedTo = in.KeyedTo.Add(-time.Hour)
 			in.Abandoned, in.OwnOpened = 0, 2
 		},
-			newest: 1, records: 1, writers: []string{"node-a"}},
+			newest: 1, records: 1, writers: []string{"node-a"}, openerGone: 1},
 		"none between": {write: func(t *testing.T, f *reanchorFixture) { writtenIn(t, f, 2, "node-a") },
 			in: func(in *statelog.ReanchorInputs) { in.KeyedTo, in.Abandoned = time.Time{}, 0; in.Generation = 0 }},
+		"past one of its own that was stopped, each once": {write: func(t *testing.T, f *reanchorFixture) {
+			openedBy(t, f, 2, "node-a")
+			writtenIn(t, f, 3, "node-c")
+		}, in: func(in *statelog.ReanchorInputs) {
+			in.Abandoned, in.Followed = 3, &statelog.Followed{Opener: statelog.Opener{Generation: 2, Seq: 1, From: 1},
+				Writer: "node-a", Rows: []statelog.ReanchoredRows{{Opened: 2, From: 1, Seq: 1}}, More: true, Unseen: true}
+		},
+			newest: 2, records: 1, writers: []string{"node-c"}, openerGone: 3},
+		"an evicted node's, in a generation whose opener a trim took": {write: func(t *testing.T, f *reanchorFixture) {
+			openedBy(t, f, 2, "node-x")
+			writtenIn(t, f, 2, "node-x")
+			f.log.forget(1)
+		}, in: func(in *statelog.ReanchorInputs) {
+			in.FirstSeq, in.Position, in.Trim = 2, 1, statelog.TrimmedAt{Known: true, Generation: 2}
+		}, newest: 2, records: 1, writers: []string{"node-x"}, openerGone: 2, unstood: 2},
+		"and in one whose opener a restore took": {write: func(t *testing.T, f *reanchorFixture) {
+			openedBy(t, f, 2, "node-x")
+			writtenIn(t, f, 2, "node-x")
+			f.log.forget(1)
+		}, in: func(in *statelog.ReanchorInputs) {
+			in.FirstSeq, in.Position, in.Trim = 2, 1, statelog.TrimmedAt{Known: true, Generation: 1}
+		}, evicted: 1},
 		"a restored log asks by itself": {write: func(t *testing.T, f *reanchorFixture) { writtenIn(t, f, 2, "node-a") },
 			in: func(in *statelog.ReanchorInputs) { in.Position = 9 }},
 		"and so does one it re-anchors again": {write: func(t *testing.T, f *reanchorFixture) { writtenIn(t, f, 2, "node-a") },
@@ -83,6 +116,12 @@ func TestAReanchorCountsWhatItSkips(t *testing.T) {
 			newest := uint64(0)
 			if got.Newest != nil {
 				newest = got.Newest.Seq
+			}
+			if got.OpenerGone != tc.openerGone {
+				t.Errorf("SkippedBy names generation %d as one whose opening record is gone, want %d", got.OpenerGone, tc.openerGone)
+			}
+			if got.Unstood != tc.unstood {
+				t.Errorf("SkippedBy names generation %d as one this node may have stood in, want %d", got.Unstood, tc.unstood)
 			}
 			if newest != tc.newest || got.Records != tc.records || !slices.Equal(got.Writers, tc.writers) ||
 				got.Evicted != tc.evicted || got.AtLeast {
@@ -123,11 +162,9 @@ func TestAReanchorDoesNotGuessWhatItSkips(t *testing.T) {
 }
 
 // WHAT LANDED SINCE THE COUNT IS COUNTED BY ITSELF, up to the record that opens the generation:
-// what was asked about before isn't asked again. A log that came back shorter meanwhile holds
-// others below that record, so all of it is.
+// what was asked about before isn't asked again.
 //
-// Mutations: count everything again; leave out the one right after the first count; skip a log
-// that got shorter.
+// Mutations: count everything again; leave out the one right after the first count.
 func TestAReanchorCountsWhatLandedSince(t *testing.T) {
 	t.Parallel()
 	f := newReanchorFixture(t)
@@ -143,7 +180,7 @@ func TestAReanchorCountsWhatLandedSince(t *testing.T) {
 	writtenIn(t, f, 2, "node-c")
 	writtenIn(t, f, 2, "node-x")
 	openedBy(t, f, 3, "node-a")
-	for opened, want := range map[uint64][3]uint64{6: {4, 1, 1}, 4: {0, 0, 0}, 3: {2, 2, 0}} {
+	for opened, want := range map[uint64][3]uint64{6: {4, 1, 1}, 4: {0, 0, 0}} {
 		got, err := statelog.SkippedMeanwhile(t.Context(), probeDomain{}, specOf(probeDomain{}), probeGeneration{keeps: true},
 			f.log, in, 3, opened, nodeXIsGone)
 		newest := uint64(0)
@@ -154,6 +191,54 @@ func TestAReanchorCountsWhatLandedSince(t *testing.T) {
 			t.Errorf("opened at %d SkippedMeanwhile = %+v (newest at %d, %v), want the newest at %d, %d records and %d of evicted nodes",
 				opened, got, newest, err, want[0], want[1], want[2])
 		}
+	}
+}
+
+// WHAT LANDS MEANWHILE IS NAMED BEFORE IT IS GIVEN UP, also under the operator's word, which was given before it:
+// the reanchor commits nothing, and the next one's question holds it. What this one gives up none of only moves
+// its record on, past an evicted node's say.
+//
+// Mutations: take the word for what landed since; stop at whatever landed; try at the old end again.
+func TestWhatLandsMeanwhileIsNamedBeforeItIsGivenUp(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		writer string
+		stops  bool
+	}{"a peer that counts": {"node-c", true}, "one that is evicted": {"node-x", false}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newReanchorFixture(t)
+			seedCursor(t, f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 4}, keyedCreated)
+			for range 4 {
+				writtenIn(t, f, 1, "node-b")
+			}
+			in := reanchorInputs()
+			in.Position, in.Highest, in.Abandoned, in.Through = 4, 4, 2, []uint32{0}
+			in.LastSeq, in.Skipped.Through = 4, 4
+			deps, landed := f.deps(evictingProbe{}), 0
+			deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
+			deps.PeerGone = nodeXIsGone
+			deps.Stream = landsBefore{landsAfter{f.log, func() {}}, func() {
+				if landed++; landed <= 2 {
+					writtenIn(t, f, 2, tc.writer)
+				}
+			}}
+			guard := confirmed()
+			guard.Discard = true
+			plan, err := statelog.Reanchor(t.Context(), deps, in, guard)
+			if tc.stops {
+				if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), "node-c wrote to") ||
+					!strings.Contains(err.Error(), "nothing was committed") || f.log.seq != 5 {
+					t.Fatalf("Reanchor = %+v (%v) on a log that ends at %d, want node-c's record named and nothing past it",
+						plan, err, f.log.seq)
+				}
+				return
+			}
+			if err != nil || plan.Generation != 3 || plan.Discarded != nil || plan.VoidOfEvicted != 2 || f.log.seq != 7 {
+				t.Fatalf("Reanchor = %+v (%v) on a log that ends at %d, want it open at 7 over two records of node-x's",
+					plan, err, f.log.seq)
+			}
+		})
 	}
 }
 
@@ -226,14 +311,54 @@ func TestAReanchorThatSkipsRecordsAsksForTheWord(t *testing.T) {
 	}
 }
 
+// THE WORD FOR ONE GENERATION NAMES THE OWN ONE THAT GOES WITH IT: this node was evicted since its record, by one
+// that a trimmed log can't place, so the run opens the next and gives up what its own earlier generation holds
+// as well. The question that asks for the flag has it, since with the flag nobody is asked again.
+//
+// Mutation: ask about the generations below alone.
+func TestTheWordForOneGenerationNamesTheOwnOneThatGoesWithIt(t *testing.T) {
+	t.Parallel()
+	f := newReanchorFixture(t)
+	seedCursor(t, f.estate, probeStream, statelog.Position{Stream: probeStream, Generation: 1, Seq: 4}, keyedCreated)
+	writtenIn(t, f, 0, "node-b")
+	writtenIn(t, f, 1, "node-c")
+	openedBy(t, f, 2, "node-a")
+	writtenIn(t, f, 2, "node-a")
+	f.log.put(probePrefix+".eviction.node-a", "gate-a", []byte(`{"writer":"node-e","evicts":true}`))
+	f.log.forget(1)
+	deps := f.deps(evictingProbe{})
+	deps.PeerGone = nodeXIsGone
+	deps.Evictions = func(context.Context) ([]statelog.EvictionRow, error) { return nil, nil }
+	in := reanchorInputs()
+	in.Position, in.Highest, in.Through = 4, 4, []uint32{0}
+	in.FirstSeq, in.LastSeq, in.Trimmed, in.OwnOpened, in.Node = 2, 5, true, 2, "node-a"
+	var err error
+	if in.Skipped, err = statelog.SkippedBy(t.Context(), deps.Domain, deps.Spec, deps.Record, f.log, in, nodeXIsGone); err != nil ||
+		in.Skipped.Newest == nil || in.Skipped.Newest.Seq != 2 {
+		t.Fatalf("SkippedBy = %+v (%v), want node-c's record at 2 alone", in.Skipped, err)
+	}
+	guard := confirmed()
+	guard.Force = true
+	_, err = statelog.Reanchor(t.Context(), deps, in, guard)
+	if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), "discard flag") ||
+		!strings.Contains(err.Error(), "at sequence 4,") || !strings.Contains(err.Error(), `by "node-a" and "node-c"`) {
+		t.Fatalf("Reanchor = %v, want the newest of both generations named", err)
+	}
+	guard.Discard = true
+	plan, err := statelog.Reanchor(t.Context(), deps, in, guard)
+	if err != nil || plan.Generation != 3 || plan.Discarded == nil || plan.Discarded.Seq != 4 {
+		t.Fatalf("on the word Reanchor = %+v (%v), want it into 3, without the record at 4", plan, err)
+	}
+}
+
 // ROWS OLDER THAN THIS NODE'S OWN REANCHOR ARE TOLD SO, where the log is the one they are keyed
 // to and nobody else is on it: the applier has stopped, so nothing "follows" it.
 //
-// TOLD TO START EMPTY only over a log that still holds its first record: on a trimmed one an
-// empty database goes on nowhere, and the copy is all that is left.
+// TOLD TO START EMPTY on a trimmed log too, where an empty database goes on with the force flag and
+// what the trim took is lost with the copy: that is said, or the last node would think it has no way.
 //
-// Mutations: answer that there is nothing to re-anchor and the applier follows the log; tell it
-// to start empty over a trimmed log.
+// Mutations: answer that there is nothing to re-anchor and the applier follows the log; say nothing of
+// what an empty database loses on a trimmed log.
 func TestRowsOlderThanTheNodesOwnReanchorAreToldSo(t *testing.T) {
 	t.Parallel()
 	in := skippingInputs(newReanchorFixture(t))
@@ -249,14 +374,50 @@ func TestRowsOlderThanTheNodesOwnReanchorAreToldSo(t *testing.T) {
 		}
 	}
 	in.FirstSeq = 2
-	if _, _, err = in.Case(); err == nil || strings.Contains(err.Error(), "start it empty") ||
-		!strings.Contains(err.Error(), "KEEP THIS COPY") || !strings.Contains(err.Error(), "put the replaced database back") {
-		t.Errorf("on a trimmed log Case = %v, want the copy kept and no empty database", err)
+	if _, _, err = in.Case(); err == nil || !strings.Contains(err.Error(), "start it empty") ||
+		!strings.Contains(err.Error(), "with the force flag") || !strings.Contains(err.Error(), "LOSES what the trim took below 2") ||
+		!strings.Contains(err.Error(), "put the replaced database back") {
+		t.Errorf("on a trimmed log Case = %v, want an empty database named as the way on, and what it costs", err)
 	}
 	in.ReanchoredPeers = []string{"node-c"}
-	if _, _, err = in.Case(); err == nil || !strings.Contains(err.Error(), "Adopt its snapshot") ||
-		!strings.Contains(err.Error(), "this node opened generation 2 itself") {
-		t.Errorf("beside a peer that re-anchored it Case = %v, want its snapshot named and whose generation it is", err)
+	for first, evicts := range map[uint64]bool{2: false, 1: true} {
+		in.FirstSeq = first
+		if _, _, err = in.Case(); err == nil || !strings.Contains(err.Error(), "Adopt its snapshot") ||
+			!strings.Contains(err.Error(), "this node opened generation 2 itself") ||
+			strings.Contains(err.Error(), "or evict a peer") != evicts {
+			t.Errorf("beside a peer that re-anchored it, on a log from %d, Case = %v, want its snapshot named, whose "+
+				"generation it is, and an eviction where the log takes one: %t", first, err, evicts)
+		}
+	}
+}
+
+// ROWS THAT GO ON IN AN OPEN GENERATION MEET MORE PEERS than those at their own: one left between the
+// two holds more than they do. Who stands in the open one, or above it, is past them, and one below it
+// is not, unless nobody was ever seen in it: then it made nothing void.
+//
+// Mutations: weigh the peers at the rows' own generation alone; call a generation nobody was seen in
+// the one that others are past them from.
+func TestRowsThatGoOnInAnOpenGenerationMeetThePeersBelowIt(t *testing.T) {
+	t.Parallel()
+	in := statelog.ReanchorInputs{Generation: 1}
+	beside := func() (at []uint32) {
+		for gen := range uint32(6) {
+			if in.Beside(gen) {
+				at = append(at, gen)
+			}
+		}
+		return at
+	}
+	if got := beside(); !slices.Equal(got, []uint32{1}) || in.Followed.PassesFrom() != 0 {
+		t.Errorf("rows that follow nothing are weighed beside generations %v, passed from %d, want 1 and 0", got, in.Followed.PassesFrom())
+	}
+	in.Followed = &statelog.Followed{Opener: statelog.Opener{Generation: 4}}
+	if got := beside(); !slices.Equal(got, []uint32{1, 2, 3}) || in.Followed.PassesFrom() != 4 {
+		t.Errorf("rows that go on in 4 are weighed beside generations %v, passed from %d, want 1 to 3 and 4", got, in.Followed.PassesFrom())
+	}
+	in.Followed.Unseen = true
+	if got := in.Followed.PassesFrom(); got != 0 {
+		t.Errorf("a generation nobody was seen in passes these rows from %d, want 0", got)
 	}
 }
 

@@ -193,6 +193,7 @@ var versionedFields = statelog.RecordFields{
 		Equals: string(OpFollowUpFired)},
 	{Name: fieldFollowUpItem, Op: string(OpFollowUpSet), Path: []string{"mutation", "work_item"}},
 	statelog.GatesField(string(OpGeneration)),
+	statelog.RowsField(string(OpGeneration)),
 }
 
 // OpKind is what a record does.

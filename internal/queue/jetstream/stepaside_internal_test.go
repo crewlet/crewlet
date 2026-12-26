@@ -31,13 +31,13 @@ func TestAMemberThatReportsNoGroupYetIsKept(t *testing.T) {
 		t.Fatalf("have it answer the others: %v", err)
 	}
 	q := &Queue{embedded: e}
-	if _, err := q.LeaveCluster(t.Context(), false); !errors.Is(err, ErrMetaGroupDown) {
+	if _, err := q.LeaveCluster(t.Context(), brokerleave.Spared); !errors.Is(err, ErrMetaGroupDown) {
 		t.Errorf("a member that can't report its group yet leaves with %v, want ErrMetaGroupDown", err)
 	}
 	if err := e.ns.ShutdownJetStream(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := q.LeaveCluster(t.Context(), false); err != nil {
+	if _, err := q.LeaveCluster(t.Context(), brokerleave.Spared); err != nil {
 		t.Errorf("a member with its streams off is kept: %v", err)
 	}
 }

@@ -41,7 +41,7 @@ func (GenerationRecord) GenerationDecided(payload []byte) (statelog.Decided, err
 		return statelog.Decided{}, err
 	}
 	body, err := decodePayload[Generation](rec)
-	return statelog.Decided{From: body.From, GivenUp: body.GivenUp, Gates: body.Gates}, err
+	return statelog.Decided{From: body.From, GivenUp: body.GivenUp, Gates: body.Gates, Rows: body.Rows}, err
 }
 
 // GenerationRecord encodes the reanchor's record for the NEW generation,
@@ -74,6 +74,7 @@ func (GenerationRecord) GenerationRecord(f statelog.GenerationFacts) (statelog.G
 		From:            f.Inputs.Through,
 		GivenUp:         f.GivenUp,
 		Gates:           f.Gates,
+		Rows:            f.Rows,
 		StreamCreatedAt: f.Inputs.StreamCreatedAt.UTC(),
 	})
 	if err != nil {

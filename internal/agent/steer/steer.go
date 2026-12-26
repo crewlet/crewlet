@@ -553,12 +553,15 @@ type Wake struct {
 	Earlier []EarlierRun
 
 	// Meet and Seq are the meet it was said in and its place in the meet's one
-	// order, "" and 0 for a wake from no meet; MeetSince is the number the meet
-	// had reached as the run joined it, on the message it joined with
-	// ([types.MeetMessage.Since]).
-	Meet      string
-	Seq       int
-	MeetSince int
+	// order, "" and 0 for a wake from no meet, and MeetKind what it is there;
+	// MeetSince is the number the meet had reached as the run joined it, on the
+	// message it joined with ([types.MeetMessage.Since]), and MeetAwaits the outcome
+	// the meet waited for the run's word on as it was sent.
+	Meet       string
+	Seq        int
+	MeetKind   types.MeetMessageKind
+	MeetSince  int
+	MeetAwaits types.MeetAwaits
 
 	// MeetNow is how that meet stands for the run as a brief tells w, read then and
 	// never sealed: zero for a message a step is handed, whose meet is open.
