@@ -143,6 +143,13 @@ func refusedOnRows(err error) bool {
 	return errors.As(err, &refused) && !refused.Newer
 }
 
+// anothersToGive is a refusal that is the asked node's own, so another may still do
+// what it refused: one on its rows ([refusedOnRows]), or a session's proof its build
+// doesn't know, which the asker's does ([Opens.Session]).
+func anothersToGive(err error) bool {
+	return refusedOnRows(err) || errors.Is(err, iamdomain.ErrProofUnstated)
+}
+
 // Changes makes the people pages' changes on a data node whose rows hold
 // everything a position names. The engine alone holds it ([Router.Changes]).
 type Changes struct {

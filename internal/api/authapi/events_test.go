@@ -166,6 +166,9 @@ type estate struct {
 	links map[string]string
 	// linksUnseen is a node behind from before anybody was linked.
 	linksUnseen bool
+	// issuerFrom is what each look-up by an issuer's account was asked to be no
+	// older than.
+	issuerFrom []iamdomain.Through
 	// holderEnds is the log's end each question of who holds a link was asked at.
 	holderEnds  []uint64
 	linkEdits   []iamdomain.IssuerLinkEdit

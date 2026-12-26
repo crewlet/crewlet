@@ -87,14 +87,17 @@ type flight struct {
 	Person  string `json:"person,omitempty"`
 	Lineage string `json:"lineage,omitempty"`
 
-	// Link, Under and Vouched are a factor's: the issuer link the issuer vouched for,
-	// and the blind of the issuer's session the sign-in opens under
+	// Link, Under, Vouched and Rows are a factor's: the issuer link the issuer
+	// vouched for, and the blind of the issuer's session the sign-in opens under
 	// ([iamdomain.Session.IssuerSession]).
 	Link  string `json:"link,omitempty"`
 	Under string `json:"under,omitempty"`
 	// Vouched is where the person's counters stood when the issuer vouched
 	// for the link ([iamdomain.SessionProof.VouchedAt]).
 	Vouched *iamdomain.Counters `json:"vouched,omitempty"`
+	// Rows is what the rows that found the person were current through, and on
+	// which log: the code may reach another node, whose answer is never older.
+	Rows iamdomain.Through `json:"rows,omitzero"`
 
 	// Request is whether the flight went as a signed request object.
 	Request bool `json:"request"`

@@ -361,10 +361,10 @@ type Directory interface {
 	// are sealed under whoever it names ([iamdomain.Reader.SignIn]).
 	SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error)
 
-	// PersonByIssuer resolves an issuer link's blind, on the same three
-	// answers, with where the person's counters stood
-	// ([iamdomain.Reader.PersonByIssuer]).
-	PersonByIssuer(ctx context.Context, blind string) (iamdomain.Sighting, iamdomain.Counters, error)
+	// SignInByIssuer resolves an issuer link's blind, on the same three answers,
+	// with where the person's counters stood ([iamdomain.Reader.SignInByIssuer]),
+	// on rows that hold everything from does, zero for whatever they hold.
+	SignInByIssuer(ctx context.Context, blind string, from iamdomain.Through) (iamdomain.IssuerSignIn, error)
 
 	// IssuerHolder is who holds an issuer link's blind for a notice about it,
 	// empty for nobody, and whether this node vouches for that at end, the
@@ -492,8 +492,8 @@ type Writer interface {
 	SetIssuerLink(ctx context.Context, in iamdomain.IssuerLinkEdit) (statelog.Result, error)
 }
 
-// Opener is what a password sign-in writes through where its rows came from
-// another node ([iamdomain.SignIn.Elsewhere], internal/engine's SignInElsewhere):
+// Opener is what a sign-in writes through where its rows came from another node
+// ([iamdomain.SignIn.Elsewhere], internal/engine's SignInElsewhere):
 // the same writes [Writer] makes here, judged on that node's rows. CloseSession is
 // the end of the session a step-up replaces, and leaves the time to open the new.
 type Opener interface {

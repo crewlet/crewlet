@@ -6,9 +6,9 @@ import (
 )
 
 // OPENING A SESSION FOR ANOTHER NODE, beside ending one (ending.go): a node whose
-// own identity copy is out of service checks a password itself, on the row a data
-// node answered, and that data node publishes what the sign-in writes
-// (internal/estate). JUDGED HERE LIKE THIS NODE'S OWN, in the record's snapshot
+// own identity copy is out of service checks a password or an issuer's word itself,
+// on the row a data node answered, and a data node publishes what the sign-in
+// writes (internal/estate). JUDGED HERE LIKE THIS NODE'S OWN, in the record's snapshot
 // ([Writer.OpenSession], [Writer.SpendSecondFactor]): the asking node says what
 // was proved and by whom, never that it still holds.
 
@@ -28,9 +28,22 @@ var signInMethods = append([]CredentialMethod{MethodPassword}, SecondFactorMetho
 // Narrowed is s with only what a sign-in is decided on, as it crosses to another
 // node: no grant, no revoked credential, and no machine token's or link's hash.
 func (s SignIn) Narrowed() SignIn {
-	s.Person.Grants = nil
-	s.Person.Credentials = slices.DeleteFunc(slices.Clone(s.Person.Credentials), func(c Credential) bool {
-		return !c.RevokedAt.IsZero() || !slices.Contains(signInMethods, c.Method)
+	s.Person = s.Person.narrowedTo(signInMethods)
+	return s
+}
+
+// Narrowed is [SignIn.Narrowed] for a sign-in the issuer vouched for, which reads no
+// password: the second factors alone, and of the grants whether Admin is one.
+func (s IssuerSignIn) Narrowed() IssuerSignIn {
+	s.Person = s.Person.narrowedTo(SecondFactorMethods)
+	return s
+}
+
+// narrowedTo is s with no grant and only its live credentials of methods.
+func (s Sighting) narrowedTo(methods []CredentialMethod) Sighting {
+	s.Grants = nil
+	s.Credentials = slices.DeleteFunc(slices.Clone(s.Credentials), func(c Credential) bool {
+		return !c.RevokedAt.IsZero() || !slices.Contains(methods, c.Method)
 	})
 	return s
 }

@@ -1822,6 +1822,16 @@ to. The first verdict that finds the copy sound again ends it.
   sign-in is `503`, "This server can't sign
   anyone in right now", the same for every login and counted as no failed
   attempt.
+- **Signing in with single sign-on goes the same way.** The issuer returns the
+  browser to this node, which reads and verifies the ID token itself, then asks
+  another node whose account it is, by the blind the link is stored under. The
+  company's second factor is asked for as anywhere else, and the code is looked up
+  on rows no older than the ones the sign-in began on, whichever node it reaches.
+  The answer says whether the person holds `admin`, which that policy may ask, and
+  carries no other permission and no password. A node that can't prove an account is
+  nobody's doesn't say so: with no node that can answer, the sign-in page says single
+  sign-on isn't available right now, never that you are no member. This node's own
+  settings decide whether there is an issuer at all.
 - **A sign-in through another node takes 15 seconds at most.** This node looks up
   sixteen at a time and answers the rest that same `503`, so tries at the
   sign-in page leave room for the checks of everybody signed in. Confirming who
@@ -1882,9 +1892,9 @@ to. The first verdict that finds the copy sound again ends it.
   refused whole, before its first record. The answer says to sign in to another
   server or to try again later.
 
-Single sign-on, confirming who you are after it included, redeeming invitations
-and password links, and changing how you sign in yourself still need this node's
-own copy.
+Confirming who you are after single sign-on, linking your account to it, redeeming
+invitations and password links, and changing how you sign in yourself still need
+this node's own copy.
 
 ### The three credential shapes meet at one frame
 

@@ -243,7 +243,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		// node's own identity copy is out of service.
 		Ends:    e.SessionEnds(writer),
 		EndsFor: func(person iam.Principal) authapi.Ender { return e.SessionEnds(writer.For(person)) },
-		// AND A PASSWORD SIGN-IN WRITES THROUGH ONE where its rows came from one.
+		// AND A SIGN-IN WRITES THROUGH ONE where its rows came from one.
 		Elsewhere: func(person iam.Principal) authapi.Opener {
 			return e.SignInElsewhere(writer.For(person).Author())
 		},
@@ -354,6 +354,14 @@ func (d signInDirectory) SignIn(ctx context.Context, login, emailBlind string) (
 		err = fmt.Errorf("%w: %w", authapi.ErrNoRows, err)
 	}
 	return found, err
+}
+
+// SignInByIssuer is [signInDirectory.SignIn] for the issuer's account under blind
+// ([engine.Engine.SignInByIssuer]).
+func (d signInDirectory) SignInByIssuer(ctx context.Context, blind string, from iamdomain.Through) (
+	iamdomain.IssuerSignIn, error) {
+
+	return d.engine.SignInByIssuer(ctx, blind, from)
 }
 
 func (d signInDirectory) SessionsToSignOut(ctx context.Context, person, under string,

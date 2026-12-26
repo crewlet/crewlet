@@ -9,18 +9,18 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// SIGNING IN THROUGH ANOTHER DATA NODE, for a data node whose own identity copy
-// is out of service: one read of the rows a password sign-in is decided on, and
-// the two writes it makes. THE ASKING NODE CHECKS WHAT WAS TYPED, against rows
-// that cross as they are stored. What crosses of what a person typed is their
-// login, as typed, where it could be one, an address's blind, and for a recovery
-// code used, its stored digest: never a password, a code or an address.
+// SIGNING IN THROUGH ANOTHER DATA NODE, for a data node whose own identity copy is
+// out of service: a read of the rows a sign-in is decided on, by password or through
+// the company's issuer, and the two writes either makes. THE ASKING NODE CHECKS WHAT
+// WAS TYPED AND WHAT THE ISSUER SAID, against rows that cross as they are stored. Of
+// it cross the login, as typed, where it could be one, the blind of an address or of
+// an issuer's account, and a used recovery code's stored digest: never a password, a
+// code, an address or the issuer's token.
 //
-// THESE TWO GIVE ACCESS, where an end only takes it away (ending.go). The node
-// that publishes one judges it on its own rows, in the record's snapshot: a
-// session opens only while what the asker says was proved still holds there
-// ([iamdomain.SessionProof]). An asker holds the fleet keyring, or its request
-// is not answered at all, and with it could already sign a session's cookie.
+// THE TWO WRITES GIVE ACCESS, where an end only takes it away (ending.go). The node
+// that publishes one judges it on its own rows, in the record's snapshot: a session
+// opens only while what was proved still holds there ([iamdomain.SessionProof]). Only
+// an asker with the fleet keyring is answered, which could already sign a cookie.
 
 // IdentityOpener is the identity log's two writes a sign-in makes, as a data
 // node with sound rows makes them for another.
@@ -57,6 +57,44 @@ var opIdentitySignIn = define("identity.sign_in", opRead, identityDomain, false,
 		return found.Narrowed(), nil
 	}).oneAnswer().checksACaller().decidesWhoMayAct()
 
+type issuerSignInArgs struct {
+	Blind string
+
+	// End is the identity log's last sequence as the asker read it before asking.
+	End       uint64
+	NotBefore iamdomain.Through
+}
+
+// WHO THE ISSUER'S ACCOUNT IS LINKED TO. Nobody's is answered only by rows that hold
+// the log through End ([iamdomain.Reader.SignInByIssuer]), and a node that can't
+// vouch for its rows, or can't read them, runs nothing: the next is asked. An
+// unreadable row is no "nobody" here, as it is to [opIdentitySignIn]: the issuer has
+// vouched for somebody, who guesses no name.
+//
+// A NAME OF ITS OWN, never a third way to ask [opIdentitySignIn]: a node that
+// doesn't know it leaves it unserved, where it would answer the other as nobody.
+var opIdentitySignInByIssuer = define("identity.sign_in_by_issuer", opRead, identityDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a issuerSignInArgs) (iamdomain.IssuerSignIn, error) {
+		directory, err := callerDirectory(b, a.NotBefore)
+		if err != nil {
+			return iamdomain.IssuerSignIn{}, err
+		}
+		found, err := directory.SignInByIssuer(ctx, a.Blind, a.End)
+		if errors.Is(err, iamdomain.ErrNotCurrent) && b.Reached != nil {
+			// A FEW RECORDS BEHIND IS ORDINARY: nobody is asked again once these rows
+			// hold the end, inside what the asker left.
+			end := directory.Through().At
+			end.Seq = a.End
+			if _, behind := waitFloor(ctx, b, end, false); behind == nil {
+				found, err = directory.SignInByIssuer(ctx, a.Blind, a.End)
+			}
+		}
+		if err != nil {
+			return iamdomain.IssuerSignIn{}, declined{cause: err}
+		}
+		return found.Narrowed(), cannotVouch(found.Vouch)
+	}).oneAnswer().checksACaller().decidesWhoMayAct()
+
 type openSessionArgs struct {
 	By    iamdomain.Author
 	Start iamdomain.SessionStart
@@ -70,7 +108,8 @@ var opIdentityOpenSession = define("identity.open_session", opIdempotentWrite, i
 		if b.Opens == nil {
 			return iamdomain.SessionOpened{}, errNoHalf
 		}
-		if err := OnAPassword(a.Start); err != nil {
+		proved, err := ProvedElsewhere(a.Start)
+		if err != nil {
 			return iamdomain.SessionOpened{}, err
 		}
 		opened, err := wayInHere(b.Opens.OpenSessionBy(
@@ -79,28 +118,35 @@ var opIdentityOpenSession = define("identity.open_session", opIdempotentWrite, i
 			// WHICH NODE ASKED, on the one that made the record: the record
 			// itself names the person, as a sign-in's always does.
 			log.InfoContext(ctx, "identity_session_opened_for_a_node", "asked_by", a.Node,
-				"person", a.Start.Person, "lineage", a.Start.Lineage,
+				"proved_by", proved, "person", a.Start.Person, "lineage", a.Start.Lineage,
 				"position", opened.Result.Position.String())
 		}
 		return opened, err
 	}).refusedBeforeAsking(func(a openSessionArgs) error { return authored(a.By) }).
 	byTheWayIn()
 
-// OnAPassword refuses a session opened for another node on anything but a password,
-// with the second factor proved beside it or none. A token's, an issuer's and a
-// continued sign-in are each made on the asking node's own rows or not at all.
+// ProvedElsewhere is how a session another node asks for was proved, "password" or
+// "issuer", or why none is opened on it. TWO PROOFS ARE TAKEN, each whole, with the
+// second factor proved beside it or none: a password, or an issuer's word with the
+// counters it was given at. A token's, a continued sign-in's and any mixture need the
+// asking node's own rows. Exported for a fake of the asked node.
 //
 // THE ISSUER'S SESSION IT STANDS UNDER IS NO PROOF ([iamdomain.SessionStart.IssuerSession]):
 // it names one more logout that ends the session, and a step-up by password keeps it.
-//
-// Exported for a fake of the asked node, which refuses what a real one does.
-func OnAPassword(in iamdomain.SessionStart) error {
-	if in.Proof.Password == "" ||
-		in.Proof != (iamdomain.SessionProof{Password: in.Proof.Password, Factor: in.Proof.Factor}) {
-		return fmt.Errorf("%w: another node's sign-in opens a session on a password",
-			iamdomain.ErrProofUnstated)
+func ProvedElsewhere(in iamdomain.SessionStart) (string, error) {
+	p := in.Proof
+	switch p {
+	case iamdomain.SessionProof{Password: p.Password, Factor: p.Factor}:
+		if p.Password != "" {
+			return "password", nil
+		}
+	case iamdomain.SessionProof{Issuer: p.Issuer, VouchedAt: p.VouchedAt, Factor: p.Factor}:
+		if p.Issuer != "" && p.VouchedAt != nil {
+			return "issuer", nil
+		}
 	}
-	return nil
+	return "", fmt.Errorf("%w: another node's sign-in opens a session on a password, or "+
+		"on an issuer's word and the counters it was given at", iamdomain.ErrProofUnstated)
 }
 
 type spendFactorArgs struct {
@@ -125,6 +171,13 @@ func (c Callers) SignIn(ctx context.Context, login, emailBlind string) (iamdomai
 		NotBefore: c.notBefore})
 }
 
+// SignInByIssuer is who the issuer's account under blind is linked to, with nobody
+// proved at end, the identity log's end read before.
+func (c Callers) SignInByIssuer(ctx context.Context, blind string, end uint64) (iamdomain.IssuerSignIn, error) {
+	return call(ctx, c.r, opIdentitySignInByIssuer, nil, issuerSignInArgs{Blind: blind, End: end,
+		NotBefore: c.notBefore})
+}
+
 // Opens asks a data node to make a sign-in's writes. The engine alone holds it
 // ([Router.Opens]), for the way in. Each raises this node's floor to its record, so
 // whichever node answers for the person next holds it.
@@ -140,6 +193,11 @@ func (x Opens) Session(ctx context.Context, by iamdomain.Author, in iamdomain.Se
 	opened, err := call(ctx, x.r, opIdentityOpenSession, nil,
 		openSessionArgs{By: by, Start: in, Node: x.r.self})
 	x.r.Observe(opened.Result.Position)
+	if _, unstated := ProvedElsewhere(in); unstated == nil && errors.Is(err, iamdomain.ErrProofUnstated) {
+		// A PROOF THIS BUILD TAKES, REFUSED AS NONE, is an older build's answer
+		// ([anothersToGive]), and no other node was left: nothing ran anywhere.
+		return iamdomain.SessionOpened{}, &ErrUnserved{Detail: err.Error()}
+	}
 	return opened, err
 }
 
