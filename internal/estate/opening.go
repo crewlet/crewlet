@@ -1,6 +1,7 @@
 package estate
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -89,6 +90,11 @@ var opIdentitySignInByIssuer = define("identity.sign_in_by_issuer", opRead, iden
 				found, err = directory.SignInByIssuer(ctx, a.Blind, a.End)
 			}
 		}
+		if errors.Is(err, iamdomain.ErrRowUnreadable) {
+			// SAID HERE, where the row is: the next node may answer, and nothing else
+			// says that this one can't.
+			log.WarnContext(ctx, "identity_sign_in_row_unreadable", "error", err)
+		}
 		if err != nil {
 			return iamdomain.IssuerSignIn{}, declined{cause: err}
 		}
@@ -122,14 +128,20 @@ var opIdentityOpenSession = define("identity.open_session", opIdempotentWrite, i
 				"position", opened.Result.Position.String())
 		}
 		return opened, err
-	}).refusedBeforeAsking(func(a openSessionArgs) error { return authored(a.By) }).
+	}).refusedBeforeAsking(func(a openSessionArgs) error {
+	// A PROOF NO NODE WOULD TAKE IS THE ASKER'S OWN MISTAKE, said before a node that
+	// is silent makes it an unknown.
+	_, unstated := ProvedElsewhere(a.Start)
+	return cmp.Or(authored(a.By), unstated)
+}).
 	byTheWayIn()
 
-// ProvedElsewhere is how a session another node asks for was proved, "password" or
-// "issuer", or why none is opened on it. TWO PROOFS ARE TAKEN, each whole, with the
-// second factor proved beside it or none: a password, or an issuer's word with the
-// counters it was given at. A token's, a continued sign-in's and any mixture need the
-// asking node's own rows. Exported for a fake of the asked node.
+// ProvedElsewhere is how a session another node asks for was proved, "password",
+// "issuer" or "continued", or why none is opened on it. THREE PROOFS ARE TAKEN, each
+// whole: a password, or an issuer's word with the counters it was given at, with the
+// second factor proved beside it or none; and a factor beside the counters of the
+// session it replaces. A token's and any mixture need the asking node's own rows.
+// Exported for a fake of the asked node.
 //
 // THE ISSUER'S SESSION IT STANDS UNDER IS NO PROOF ([iamdomain.SessionStart.IssuerSession]):
 // it names one more logout that ends the session, and a step-up by password keeps it.
@@ -144,9 +156,15 @@ func ProvedElsewhere(in iamdomain.SessionStart) (string, error) {
 		if p.Issuer != "" && p.VouchedAt != nil {
 			return "issuer", nil
 		}
+	case iamdomain.SessionProof{Continues: p.Continues, Factor: p.Factor}:
+		// A factor beside no counters is the first case's, and refused there.
+		if p.Factor != "" {
+			return "continued", nil
+		}
 	}
-	return "", fmt.Errorf("%w: another node's sign-in opens a session on a password, or "+
-		"on an issuer's word and the counters it was given at", iamdomain.ErrProofUnstated)
+	return "", fmt.Errorf("%w: another node's sign-in opens a session on a password, on "+
+		"an issuer's word and the counters it was given at, or on a second factor and the "+
+		"counters of the session it replaces", iamdomain.ErrProofUnstated)
 }
 
 type spendFactorArgs struct {

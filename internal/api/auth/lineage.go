@@ -78,6 +78,8 @@ type SessionStandings interface {
 type Lineages struct {
 	guard    *Guard
 	standing SessionStandings
+	// enrolling is [LineageSettings.Enrolling].
+	enrolling bool
 }
 
 // NewLineages builds the resolver over a guard wired exactly as the API's is:
@@ -178,7 +180,7 @@ func (l *Lineages) session(ctx context.Context, name string, need session.Need) 
 	default:
 		return iam.Principal{}, iam.Anonymous
 	}
-	if v.Session.EnrolmentOnly {
+	if v.Session.EnrolmentOnly && !l.enrolling {
 		// A SESSION THAT MAY ONLY ENROL A SECOND FACTOR reaches nothing a
 		// ticket opens.
 		return iam.Principal{}, iam.Anonymous

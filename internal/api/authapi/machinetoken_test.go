@@ -154,10 +154,9 @@ func (c *credentialCounter) ReplaceRecoveryCodes(ctx context.Context, _ iamdomai
 	return c.SetCredentials(ctx, iamdomain.CredentialSet{})
 }
 
-func (c *credentialCounter) ChangeOwnPassword(ctx context.Context, _ iamdomain.OwnPassword) (
-	statelog.Result, error) {
-
-	return c.SetCredentials(ctx, iamdomain.CredentialSet{})
+func (c *credentialCounter) ChangeOwnPassword(ctx context.Context, _ iamdomain.OwnPassword) (iamdomain.Ended, error) {
+	result, err := c.SetCredentials(ctx, iamdomain.CredentialSet{})
+	return iamdomain.Ended{Result: result}, err
 }
 
 func (c *credentialCounter) count() int {

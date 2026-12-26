@@ -37,6 +37,10 @@ var _ estate.PeopleChanger = peopleChanges{}
 type gesture struct {
 	action authz.Action
 	object authz.Object
+
+	// proves is a change whose request carried its author's proof, which needs no
+	// step-up before it, and enrols the one a session that may only enrol makes.
+	proves, enrols bool
 }
 
 func onPerson(action authz.Action, person string) gesture {
@@ -51,8 +55,21 @@ func onPerson(action authz.Action, person string) gesture {
 func (c peopleChanges) as(ctx context.Context, by estate.ChangeAuthor, g gesture,
 	also func(ctx context.Context, rows *iamdomain.Reader, p iam.Principal) error) (*iamdomain.Writer, error) {
 
+	author, judge, err := c.judged(ctx, by, g, also)
+	if err != nil {
+		return nil, err
+	}
+	return c.writer.As(author).Judged(c.rows, judge), nil
+}
+
+// judged is whom by stands for, who may take g as [peopleChanges.as] says, and what
+// judges it again in a record's snapshot.
+func (c peopleChanges) judged(ctx context.Context, by estate.ChangeAuthor, g gesture,
+	also func(ctx context.Context, rows *iamdomain.Reader, p iam.Principal) error) (
+	iam.Principal, iamdomain.Judge, error) {
+
 	may := func(ctx context.Context, rows *iamdomain.Reader) (iam.Principal, error) {
-		p, err := c.author(ctx, rows, by)
+		p, err := c.author(ctx, rows, by, g.enrols)
 		if err == nil {
 			err = c.judge(ctx, rows, by, p, g)
 		}
@@ -63,15 +80,15 @@ func (c peopleChanges) as(ctx context.Context, by estate.ChangeAuthor, g gesture
 	}
 	author, err := may(ctx, c.rows)
 	if err != nil {
-		return nil, err
+		return iam.Principal{}, nil, err
 	}
-	return c.writer.As(author).Judged(c.rows, func(ctx context.Context, rows *iamdomain.Reader) error {
+	return author, func(ctx context.Context, rows *iamdomain.Reader) error {
 		now, err := may(ctx, rows)
 		if err == nil && iam.ActorFor(now) != iam.ActorFor(author) {
 			return cannotJudge("the change's author goes by another name since it was asked")
 		}
 		return err
-	}), nil
+	}, nil
 }
 
 // cannotJudge is this node unable to say whether a change's author may make it:
@@ -81,12 +98,12 @@ func cannotJudge(why string) error {
 }
 
 // author is whom by's credential stands for on rows, under the asking node's
-// settings.
-func (c peopleChanges) author(ctx context.Context, rows *iamdomain.Reader, by estate.ChangeAuthor) (
-	iam.Principal, error) {
+// settings; enrolling is [auth.LineageSettings.Enrolling].
+func (c peopleChanges) author(ctx context.Context, rows *iamdomain.Reader, by estate.ChangeAuthor,
+	enrolling bool) (iam.Principal, error) {
 
 	lineages, err := auth.LineagesOver(judgedRows{rows}, auth.LineageSettings{Admin: by.Admin, StepUp: by.StepUp,
-		Token: config.APIToken{ID: by.Token, Grants: by.TokenGrants}}, c.fleet)
+		Token: config.APIToken{ID: by.Token, Grants: by.TokenGrants}, Enrolling: enrolling}, c.fleet)
 	if err != nil {
 		return iam.Principal{}, err
 	}
@@ -104,6 +121,9 @@ func (c peopleChanges) author(ctx context.Context, rows *iamdomain.Reader, by es
 func (c peopleChanges) judge(ctx context.Context, rows *iamdomain.Reader, by estate.ChangeAuthor,
 	p iam.Principal, g gesture) error {
 
+	if g.proves {
+		p.ReauthAt = c.fleet.Proved().Lapse(by.StepUp)
+	}
 	d := authz.Decide(ctx, p, g.action, g.object, authz.NoChart{}, c.fleet)
 	switch {
 	case d.Unknown():

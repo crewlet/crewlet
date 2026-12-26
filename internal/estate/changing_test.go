@@ -101,6 +101,29 @@ func (c *changer) CreatePerson(_ context.Context, by ChangeAuthor, in iamdomain.
 	return iamdomain.CreatedSealed{Result: ended.Result, LinkExpiresAt: in.Link.ExpiresAt, LinkClosed: true}, err
 }
 
+func (c *changer) ChangePassword(_ context.Context, by ChangeAuthor, in iamdomain.OwnPassword) (iamdomain.Ended, error) {
+	return c.end("own password", by, in)
+}
+
+func (c *changer) EnrolAuthenticator(_ context.Context, by ChangeAuthor, in iamdomain.AuthenticatorEnrolment) (
+	iamdomain.Ended, error) {
+	return c.end("own authenticator", by, in)
+}
+
+func (c *changer) ReplaceRecoveryCodes(_ context.Context, by ChangeAuthor, in iamdomain.RecoveryCodes) (
+	iamdomain.Ended, error) {
+	return c.end("own recovery codes", by, in)
+}
+
+func (c *changer) LinkIssuer(_ context.Context, by ChangeAuthor, in iamdomain.IssuerLinkEdit) (iamdomain.Ended, error) {
+	return c.end("own link", by, in)
+}
+
+func (c *changer) MintToken(_ context.Context, by ChangeAuthor, in iamdomain.TokenMint) (iamdomain.TokenMinted, error) {
+	ended, err := c.end("own token", by, in)
+	return iamdomain.TokenMinted{Result: ended.Result, Grants: in.Grants, ExpiresAt: linkUntil, Epoch: 3, Generation: 2}, err
+}
+
 // anAdministrator is who asks in these cases, admitted on rows through 50.
 var anAdministrator = ChangeAuthor{Credential: iam.SessionName(sessionLineage),
 	AsOf:  iam.RowsAt{Position: uint64(peopleAt(50).At.Packed()), Log: peopleLog},
@@ -122,6 +145,18 @@ func ends(ask func(Changes, context.Context, PeopleChange) (iamdomain.Ended, err
 	}}
 }
 
+// ownEnds is one change somebody makes to their own account, whose answer says at
+// which epoch it stands.
+func ownEnds[C any](ask func(Changes, context.Context, C) (iamdomain.Ended, error), c C) asked {
+	return asked{c, func(x Changes, ctx context.Context) (statelog.Result, error) {
+		r, err := ask(x, ctx, c)
+		if err == nil && r != endedAt {
+			err = fmt.Errorf("answered as %+v", r)
+		}
+		return r.Result, err
+	}}
+}
+
 // linkUntil is when the links of these cases stop opening.
 var linkUntil = fleettime.StoredDeadline(time.Unix(9000, 0).UTC())
 
@@ -134,6 +169,16 @@ var (
 		NameSealed: "a name", EmailSealed: "an address", EmailBlind: "blind", Login: "jane.doe", Seat: "jane",
 		Grants: []iam.Grant{iam.GrantWorklet}, OpID: "op-1", Reason: "hired", Link: &iamdomain.Credential{
 			V: iamdomain.DocumentVersion, ID: "c-1", Method: iamdomain.MethodReset, Verifier: "check", ExpiresAt: linkUntil}}
+
+	aPassword = iamdomain.OwnPassword{PersonID: "p-1", Proved: "c-1", CredentialID: "c-2", Verifier: "sealed",
+		OpID: "op-1", Reason: "their own"}
+	anAuthenticator = iamdomain.AuthenticatorEnrolment{PersonID: "p-1", CredentialID: "c-3", SealedSeed: "sealed",
+		Step: 7, FirstFactor: true, OpID: "op-1", Reason: "their own"}
+	recoveryCodes = iamdomain.RecoveryCodes{PersonID: "p-1", CredentialID: "c-4", Verifiers: []string{"one", "two"},
+		OpID: "op-1", Reason: "their own"}
+	aLink  = iamdomain.IssuerLinkEdit{PersonID: "p-1", Issuer: "blind", OpID: "op-1", Reason: "their own"}
+	aToken = iamdomain.TokenMint{PersonID: "p-1", ID: "c-5", Verifier: "check", Label: "laptop",
+		Grants: []iam.Grant{}, Lifetime: 90 * time.Minute, OpID: "op-1", Reason: "their own"}
 )
 
 // everyChange is each change as the asking node makes it, by the name [changer]
@@ -165,6 +210,17 @@ var everyChange = map[string]asked{
 	"create": {aCreation, func(x Changes, ctx context.Context) (statelog.Result, error) {
 		r, err := x.CreatePerson(ctx, aCreation)
 		if err == nil && (r.LinkExpiresAt != linkUntil || !r.LinkClosed) {
+			err = fmt.Errorf("answered as %+v", r)
+		}
+		return r.Result, err
+	}},
+	"own password":       ownEnds(Changes.ChangePassword, aPassword),
+	"own authenticator":  ownEnds(Changes.EnrolAuthenticator, anAuthenticator),
+	"own recovery codes": ownEnds(Changes.ReplaceRecoveryCodes, recoveryCodes),
+	"own link":           ownEnds(Changes.LinkIssuer, aLink),
+	"own token": {aToken, func(x Changes, ctx context.Context) (statelog.Result, error) {
+		r, err := x.MintToken(ctx, aToken)
+		if err == nil && (r.ExpiresAt != linkUntil || r.Epoch != 3 || r.Generation != 2 || r.Grants == nil) {
 			err = fmt.Errorf("answered as %+v", r)
 		}
 		return r.Result, err

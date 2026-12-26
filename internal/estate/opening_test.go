@@ -326,13 +326,13 @@ func TestASignInsWritesCrossWhole(t *testing.T) {
 
 // A SESSION OPENS FOR ANOTHER NODE ON A PASSWORD, OR ON AN ISSUER'S WORD WITH WHERE
 // THE PERSON'S COUNTERS STOOD, each with the second factor proved beside it or none,
-// and on nothing else: no node that answers makes one, the next is not asked, and the
+// or on a factor beside the counters of the session it replaces, and on nothing else: no node that answers makes one, the next is not asked, and the
 // refusal is the one for a proof stated wrong. The issuer's session it stands under is
 // no proof, and refuses nothing.
 //
 // Mutation: drop ProvedElsewhere, or any arm of it; refuse one under an issuer's
 // session.
-func TestASessionOpensForAnotherNodeOnTwoProofsAlone(t *testing.T) {
+func TestASessionOpensForAnotherNodeOnThreeProofsAlone(t *testing.T) {
 	t.Parallel()
 	at := &iamdomain.Counters{Epoch: 3, Generation: 2}
 	for name, tc := range map[string]struct {
@@ -346,12 +346,15 @@ func TestASessionOpensForAnotherNodeOnTwoProofsAlone(t *testing.T) {
 		"an issuer's word":              {proof: iamdomain.SessionProof{Issuer: "blind", VouchedAt: at}, opens: true},
 		"an issuer's word and a factor": {proof: iamdomain.SessionProof{Issuer: "blind", VouchedAt: at, Factor: "c-app"},
 			under: "blind", opens: true},
+		"a continued sign-in": {proof: iamdomain.SessionProof{Continues: at, Factor: "c-app"},
+			under: "blind", opens: true},
 		"nothing":                         {},
 		"a factor alone":                  {proof: iamdomain.SessionProof{Factor: "c-app"}},
 		"a config token":                  {proof: iamdomain.SessionProof{Token: true}},
 		"an issuer, no counters":          {proof: iamdomain.SessionProof{Issuer: "blind"}},
 		"counters, no issuer":             {proof: iamdomain.SessionProof{VouchedAt: at}},
-		"a continued sign-in":             {proof: iamdomain.SessionProof{Continues: at, Factor: "c-app"}},
+		"a continued sign-in, no factor":  {proof: iamdomain.SessionProof{Continues: at}},
+		"a continued sign-in and a token": {proof: iamdomain.SessionProof{Continues: at, Factor: "c-app", Token: true}},
 		"a password and a token":          {proof: iamdomain.SessionProof{Password: "c-1", Token: true}},
 		"a password, a continuation":      {proof: iamdomain.SessionProof{Password: "c-1", Continues: at}},
 		"a password and an issuer":        {proof: iamdomain.SessionProof{Password: "c-1", Issuer: "blind", VouchedAt: at}},
@@ -391,6 +394,8 @@ func TestASessionOpensForAnotherNodeOnTwoProofsAlone(t *testing.T) {
 func TestAProofAnOlderBuildDoesNotKnowIsAskedOfTheNextNode(t *testing.T) {
 	t.Parallel()
 	unknown := &opener{err: fmt.Errorf("open a session: %w", iamdomain.ErrProofUnstated)}
+	at := &iamdomain.Counters{Epoch: 3}
+	proofs := []iamdomain.SessionProof{{Issuer: "blind", VouchedAt: at}, {Continues: at, Factor: "c-app"}}
 	for name, tc := range map[string]struct {
 		next   *opener
 		silent bool
@@ -402,27 +407,91 @@ func TestAProofAnOlderBuildDoesNotKnowIsAskedOfTheNextNode(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			inBubble(t, func(t *testing.T) {
-				f := newFleet(t, "data-a", "data-b")
-				_, first := f.first(t, f.client)
-				first.set(func(n *fakeNode) { n.opens = unknown })
-				f.other(first).set(func(n *fakeNode) { n.opens, n.silent = tc.next, tc.silent })
-				in := aSignIn
-				in.Proof = iamdomain.SessionProof{Issuer: "blind", VouchedAt: &iamdomain.Counters{Epoch: 3}}
-				ctx, cancel := context.WithTimeout(t.Context(), 2*WayInAttempt)
-				defer cancel()
-				_, err := f.client.Opens().Session(ctx, janeHerself, in)
-				if !tc.want(err) || errors.Is(err, iamdomain.ErrProofUnstated) {
-					t.Errorf("the session = %v", err)
-				}
-			})
+			for _, proof := range proofs {
+				inBubble(t, func(t *testing.T) {
+					f := newFleet(t, "data-a", "data-b")
+					_, first := f.first(t, f.client)
+					first.set(func(n *fakeNode) { n.opens = unknown })
+					f.other(first).set(func(n *fakeNode) { n.opens, n.silent = tc.next, tc.silent })
+					in := aSignIn
+					in.Proof = proof
+					ctx, cancel := context.WithTimeout(t.Context(), 2*WayInAttempt)
+					defer cancel()
+					_, err := f.client.Opens().Session(ctx, janeHerself, in)
+					if !tc.want(err) || errors.Is(err, iamdomain.ErrProofUnstated) {
+						t.Errorf("the session on %+v = %v", proof, err)
+					}
+				})
+			}
 		})
 	}
 }
 
-// THE NODE THAT RECORDS A SESSION FOR ANOTHER LOGS WHICH OF THE TWO PROOFS IT TOOK,
+// A SESSION THAT MAY HAVE BEEN OPENED STAYS UNKNOWN whatever the node asked after it
+// refuses: a node that ran nothing says nothing of the one that can't vouch for what
+// it did. Mutation: let the later refusal be the answer.
+func TestALaterRefusalNeverReplacesAnUnknown(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		_, first := f.first(t, f.client)
+		doubtful := statelog.Result{Outcome: statelog.OutcomeUnknown, Unvouched: true}
+		older := &opener{err: fmt.Errorf("open a session: %w", iamdomain.ErrProofUnstated)}
+		first.set(func(n *fakeNode) { n.opens = &opener{answer: doubtful} })
+		f.other(first).set(func(n *fakeNode) { n.opens = older })
+		got, err := f.client.Opens().Session(t.Context(), janeHerself, aSignIn)
+		if ran, _ := older.ran(); err != nil || got.Result.Outcome != statelog.OutcomeUnknown || len(ran) != 1 {
+			t.Errorf("the session = %+v, %v after the second node ran %d, want it unknown after both", got, err, len(ran))
+		}
+	})
+}
+
+// A PROOF NO NODE WOULD TAKE IS ASKED OF NONE, so the asker's own mistake is said at
+// once, and not as an unknown beside a node that is silent. Mutation: drop the check
+// from refusedBeforeAsking.
+func TestAProofNoNodeWouldTakeIsAskedOfNone(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		f.nodes["data-a"].set(func(n *fakeNode) { n.silent = true })
+		in, begun := aSignIn, time.Now()
+		in.Proof = iamdomain.SessionProof{Factor: "c-app"}
+		_, err := f.client.Opens().Session(t.Context(), janeHerself, in)
+		if took := time.Since(begun); !errors.Is(err, iamdomain.ErrProofUnstated) || took != 0 {
+			t.Errorf("the session = %v after %s, want its proof refused at once", err, took)
+		}
+	})
+}
+
+// THE NODE THAT CAN'T READ SOMEBODY'S ROW SAYS SO, though the next one answers for
+// it. Not parallel: it installs the process's log. Mutation: say nothing there.
+func TestANodeThatCannotReadARowLogsItWhereTheNextAnswers(t *testing.T) {
+	logs := &lockedLog{}
+	logging.Configure(slog.LevelInfo, logging.FormatText, logs)
+	t.Cleanup(func() { logging.Configure(slog.LevelInfo, logging.FormatConsole, os.Stderr) })
+
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		_, first := f.first(t, f.client)
+		through := iamdomain.Through{KeyedTo: time.Unix(1000, 0).UTC(),
+			At: statelog.Position{Stream: identityStream, Seq: 40}}
+		first.set(func(n *fakeNode) {
+			n.directory = directory{through: through, err: fmt.Errorf("open a row: %w", iamdomain.ErrRowUnreadable)}
+		})
+		f.other(first).set(func(n *fakeNode) { n.directory = directory{through: through} })
+		got, err := f.client.Callers(iamdomain.Through{}).SignInByIssuer(t.Context(), "blind-of-the-issuers-account", 40)
+		if err != nil || got.Person.ID != "p-1" {
+			t.Fatalf("the look-up = %+v, %v, want the next node's answer", got, err)
+		}
+		if said := strings.Count(logs.String(), "identity_sign_in_row_unreadable"); said != 1 {
+			t.Errorf("the unreadable row was logged %d times, want once:\n%s", said, logs)
+		}
+	})
+}
+
+// THE NODE THAT RECORDS A SESSION FOR ANOTHER LOGS WHICH OF THE THREE PROOFS IT TOOK,
 // since its record doesn't say. Not parallel: it installs the process's log.
-// Mutation: log one word for both.
+// Mutation: log one word for all.
 func TestTheRecordingNodeLogsHowASessionWasProved(t *testing.T) {
 	logs := &lockedLog{}
 	logging.Configure(slog.LevelInfo, logging.FormatText, logs)
@@ -432,8 +501,9 @@ func TestTheRecordingNodeLogsHowASessionWasProved(t *testing.T) {
 		f := newFleet(t, "data-a")
 		f.nodes["data-a"].set(func(n *fakeNode) { n.opens = &opener{answer: openedAt} })
 		for want, proof := range map[string]iamdomain.SessionProof{
-			"password": {Password: "c-1", Factor: "c-app"},
-			"issuer":   {Issuer: "blind", VouchedAt: &iamdomain.Counters{Epoch: 3}},
+			"password":  {Password: "c-1", Factor: "c-app"},
+			"issuer":    {Issuer: "blind", VouchedAt: &iamdomain.Counters{Epoch: 3}},
+			"continued": {Continues: &iamdomain.Counters{Epoch: 3}, Factor: "c-app"},
 		} {
 			in, before := aSignIn, len(logs.String())
 			in.Proof = proof

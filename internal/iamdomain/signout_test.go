@@ -1,6 +1,7 @@
 package iamdomain_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"slices"
@@ -220,6 +221,34 @@ func TestASessionIsClosedOnce(t *testing.T) {
 	}
 	if after, err := rig.end(t.Context()); err != nil || after != before+1 {
 		t.Errorf("three closes of one session left the log at %d (%v), want one record past %d", after, err, before)
+	}
+}
+
+// A SESSION SIGNED OUT ON THE LOG IS NOT CLOSED ON ROWS THAT DON'T HOLD IT YET: the
+// close a replacement begins with is decided while the sign-out is on its way here,
+// and is refused as ended, so nothing replaces a session its person signed out of.
+//
+// Mutation: publish a close without arbitrating it on the session.
+func TestAReplacedSessionSignedOutMeanwhileIsNotClosedAgain(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	lineage := rig.openSession(person, time.Now().UTC().Add(time.Hour))
+	asked := 0
+	meanwhile := func(ctx context.Context, _ *iamdomain.Reader) error {
+		if asked++; asked > 1 {
+			return nil
+		}
+		_, err := rig.writer.CloseSession(ctx, lineage, person, "signed out", operationKey())
+		return err
+	}
+	err := rig.during(func() error {
+		_, err := rig.writer.Judged(rig.reader(t), meanwhile).CloseSession(t.Context(), lineage, person,
+			"replaced after confirming it's them", operationKey())
+		return err
+	})
+	if !errors.Is(err, iamdomain.ErrSessionEnded) || asked != 2 {
+		t.Errorf("the close = %v after %d snapshots, want it refused as ended on the second", err, asked)
 	}
 }
 
