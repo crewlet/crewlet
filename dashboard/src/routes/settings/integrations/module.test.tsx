@@ -148,6 +148,11 @@ async function open(
       const tools = keys.map((key) => setup(key, connected.includes(key)));
       return engineAnswer({ tools, external_url: null }, 200);
     }
+    if (path === "/setup/integrations/taken") {
+      const problems = [{ path: "integrations.taken", message: "is a connection already" }];
+      return engineAnswer({ error: "validation_error", problems }, 400);
+    }
+    if (path === "/setup/integrations/desk_eu") return engineAnswer(setup("desk_eu", false), 200);
     if (path?.startsWith("/secrets/")) return secret();
     if (path?.endsWith("/inputs")) return engineAnswer({ revision_id: "r2" }, 200);
     return engineAnswer({}, 200);
@@ -213,7 +218,7 @@ test("a refused reading of the secret is said beside it", async () => {
     engineAnswer({ error: "forbidden", message: "Only an administrator may read it." }, 403),
   );
   fireEvent.click(await screen.findByRole("button", { name: "Show Signing secret" }));
-  expect((await screen.findByRole("alert")).textContent).not.toBe("");
+  expect(await screen.findByText(/administrator|Admin/)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Show Signing secret" })).toBeTruthy();
 });
 
@@ -229,4 +234,24 @@ test("the list says Not set up until the module is connected, then how each conn
   expect(lines.map((l) => l.getAttribute("href"))).toEqual([PAGE, `${PAGE}_eu`]);
   expect(lines[0]!.textContent).toContain("Connected");
   expect(lines[1]!.textContent).toContain("Acme Desk (desk_eu)");
+});
+
+// A SECOND ACCOUNT IS A CONNECTION OF ITS OWN, and the engine judges its name.
+test("another account asks for a name, then the same form under it", async () => {
+  const calls = await open(PAGE, ["desk"]);
+  fireEvent.click(await screen.findByRole("button", { name: "Connect another" }));
+  const name = await screen.findByRole("textbox", { name: "Name" });
+  fireEvent.change(name, { target: { value: "taken" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  expect(await screen.findByText(/is a connection already/)).toBeTruthy();
+
+  fireEvent.change(name, { target: { value: "desk_eu" } });
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
+  await waitFor(() => {
+    const saved = calls.find((c) => c.path.includes("/inputs"));
+    expect(saved?.path).toBe("/setup/integrations/desk_eu/inputs?module=desk");
+    expect(saved?.body).toMatchObject({ values: { "connection.module": "desk" } });
+  });
+  await waitFor(() => expect(location.hash).toBe(`${PAGE}_eu?module=desk`));
 });

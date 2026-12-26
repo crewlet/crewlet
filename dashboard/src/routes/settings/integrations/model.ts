@@ -981,6 +981,7 @@ export function useIntegrations(): Model {
   const setup = useSetup();
   const modules = useInstalled(viewer.admin);
   const reloadModules = modules.reload;
+  const installed = useStableValue(modules.data);
   const { watching, watch } = useRecheck(
     useCallback(() => {
       refetch();
@@ -998,7 +999,7 @@ export function useIntegrations(): Model {
 
   const tools = useMemo<Tool[]>(
     () =>
-      [...CATALOG, ...moduleEntries(rows, setup.byKey, modules.data?.modules)].map((entry) =>
+      [...CATALOG, ...moduleEntries(rows, setup.byKey, installed?.modules)].map((entry) =>
         deriveTool(entry, {
           rows,
           rollups: data?.tools,
@@ -1009,7 +1010,7 @@ export function useIntegrations(): Model {
           avatarOf,
         }),
       ),
-    [rows, data, modules.data, setup.byKey, setup.guarded, trafficKnown, avatarOf, seatOf],
+    [rows, data, installed, setup.byKey, setup.guarded, trafficKnown, avatarOf, seatOf],
   );
   const byKey = useMemo(() => new Map(tools.map((t) => [t.entry.key, t])), [tools]);
 

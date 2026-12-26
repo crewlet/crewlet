@@ -64,7 +64,7 @@ import {
 import { ObjectHeader } from "~/app/frame/ObjectHeader.tsx";
 import { VendorMark } from "@crewlethq/icons";
 import { ChevronLeftGlyph, KeyGlyph, PlusGlyph } from "@crewlethq/icons/glyphs";
-import { href } from "~/app/router.tsx";
+import { href, useRoute } from "~/app/router.tsx";
 import { useFillScreen } from "~/app/fill.tsx";
 import { PHONE_BREAKPOINT } from "~/app/layout.ts";
 import { usePageLabels } from "~/app/Shell.tsx";
@@ -84,6 +84,7 @@ import {
   type Model,
   type Tool,
 } from "./model.ts";
+import { NewConnection } from "./Another.tsx";
 import { AppPane } from "./AppPane.tsx";
 import { SHOWN, entryOf, type Group, type Line } from "./categories.ts";
 import { active, Landing } from "./Landing.tsx";
@@ -302,6 +303,8 @@ function Directory({
   const services = useBuiltIns();
   const installed = model?.modules.data?.modules;
   const store = kind === STORE;
+  // A CONNECTION NOBODY HAS MADE YET, named by its address with the module it is to.
+  const ofModule = useRoute().query.get("module");
   const service = services.find((s) => s.key === kind);
   const tool = model ? toolFor(model, kind) : undefined;
   const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
@@ -358,6 +361,8 @@ function Directory({
         onDisconnect={() => disconnect(tool)}
       />
     );
+  } else if (kind && model && ofModule) {
+    pane = <NewConnection key={kind} name={kind} module={ofModule} model={model} />;
   } else if (entry) {
     pane = <HeldPane key={entry.key} entry={entry} />;
   } else if (kind) {

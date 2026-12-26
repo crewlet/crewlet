@@ -517,6 +517,7 @@ export function SetupForm({
   stepsOpen,
   onStepsOpen,
   rotate,
+  ofModule,
   onClose,
   onDone,
 }: {
@@ -550,6 +551,11 @@ export function SetupForm({
    * the toast says the credentials were rotated.
    */
   rotate?: string;
+  /**
+   * The installed module the connection being made is to, where its name is not
+   * the module's: until it is made, the engine is told which on every request.
+   */
+  ofModule?: string;
   onClose: () => void;
   /**
    * The write landed. A returned promise is the wait for the page's readings
@@ -1219,7 +1225,7 @@ export function SetupForm({
         // refusal over ten closed blocks names nothing a reader can act on.
         refused.current = section;
         const answer = (await rest.post(
-          `/setup/integrations/${pathSegment(section.tool.key)}/inputs`,
+          requestPath(section, "inputs"),
           {
             ...body,
             ...(section.seat ? { seat: section.seat } : {}),
@@ -1695,6 +1701,11 @@ export function SetupForm({
     return "";
   }
 
+  function requestPath(section: SetupSection, what: "inputs" | "verify"): string {
+    const path = `/setup/integrations/${pathSegment(section.tool.key)}/${what}`;
+    return ofModule ? `${path}?module=${encodeURIComponent(ofModule)}` : path;
+  }
+
   /** What a place in a section's words is filled with: what the box holds, else the field's default. */
   function placed(section: SetupSection, field: string, settled?: string): string {
     const held = values[refKey(section, field)] || defaultOf(section, field);
@@ -1985,7 +1996,7 @@ export function SetupForm({
     setVerdicts((was) => ({ ...was, [key]: "checking" }));
     try {
       const answer = (await rest.post(
-        `/setup/integrations/${pathSegment(section.tool.key)}/verify`,
+        requestPath(section, "verify"),
         {
           field: r.field,
           value,

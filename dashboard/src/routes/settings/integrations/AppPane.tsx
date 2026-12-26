@@ -49,6 +49,7 @@ import {
   integrationFacts,
   seatStepFor,
 } from "./catalogue.tsx";
+import { AnotherDialog } from "./Another.tsx";
 import { AtTheApp } from "./AtTheApp.tsx";
 import {
   agentsWaiting,
@@ -287,6 +288,7 @@ export function AppPane({
   // here so it lasts the page view rather than one opening of the form.
   const [stepsOpen, setStepsOpen] = useState<boolean | null>(null);
   const [checking, setChecking] = useState(false);
+  const [another, setAnother] = useState(false);
   const [refused, setRefused] = useState("");
   const access = useAccess(tool.configured && !module ? tool.entry.key : null);
   // STABLE PROPS FOR THE ACCESS TABLE, which is `memo`: a closure made per
@@ -370,6 +372,16 @@ export function AppPane({
             <GoogleAction row={googleRow} place={place} model={model} />
           ) : (
             !open && <PrimaryAction tool={tool} model={model} onOpen={setOpen} />
+          )}
+          {module && tool.configured && (
+            <Button
+              size="small"
+              variant="secondary"
+              disabledReason={model.managed ?? undefined}
+              onClick={() => !model.managed && setAnother(true)}
+            >
+              Connect another
+            </Button>
           )}
           {/* A GOOGLE PRODUCT IS TURNED OFF ON THE GOOGLE PAGE, and Google Cloud
               disconnects with Google itself. */}
@@ -466,6 +478,13 @@ export function AppPane({
   return (
     <>
       {header}
+      {another && module && (
+        <AnotherDialog
+          module={module.name}
+          app={tool.sections[0]?.tool.module?.title ?? tool.entry.name}
+          onClose={() => setAnother(false)}
+        />
+      )}
       {/* THE TAB BAR AND ITS PANEL, one step apart (`.tab-detail`). */}
       <div className="tab-detail">
         <Tabs
