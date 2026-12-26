@@ -246,3 +246,48 @@ func TestAMemberStaysWhileAnotherNodeGoes(t *testing.T) {
 	back()
 	f.stepsAside(still)
 }
+
+// A MEMBER WHOSE SERVER SWITCHED ITS STREAMS OFF BY ITSELF, on a full disk, goes with its node at once:
+// no copy that anybody reads goes with it, and its restart is what brings its own back. It never
+// stepped aside, the others count it as gone from then on, and it comes back as any other does.
+//
+// Mutation: only a member that stepped aside goes without asking.
+func TestAMemberTurnedOffByItsServerGoesWithItsNode(t *testing.T) {
+	f := newSteppingFleet(t, 3)
+	off, well := f.order[1], f.order[2]
+	conn, _ := memberAPI(t, f.Cluster, well)
+	mend := brokertest.FillDisk(t, f.Configs[off].StoreDir)
+	looks := 0
+	eventually(t, stepping, f.name(off)+" off", func() bool {
+		if looks++; looks%100 == 1 { // Every two seconds: one asked during an election is lost.
+			// Never the one that leads already: that is refused, nobody votes, and no disk is found full.
+			to := off
+			if f.Servers[off].LeadsStream(keptStream) {
+				to = well
+			}
+			askToLead(t, conn, keptStream, f.name(to))
+		}
+		return slices.ContainsFunc(f.clients[off].StoppedWrites(), func(s stoppedwrites.Stop) bool { return s.Scope == stoppedwrites.Broker })
+	})
+	if no := notSpared(t, f.clients[well]); !slices.Equal(no.Unlisted, []string{f.name(off)}) {
+		t.Errorf("another member is kept by %+v, want %s, which writes no list", no, f.name(off))
+	}
+
+	if _, err := f.clients[off].LeaveCluster(t.Context(), false); err != nil {
+		t.Fatalf("a member with its streams off is kept from its restart: %v", err)
+	}
+	if is := f.clients[off].SteppedAside(); is != (js.StepAside{}) {
+		t.Errorf("it says %+v of itself, though it never stepped aside", is)
+	}
+	if no := notSpared(t, f.clients[well]); !slices.Equal(no.Leaving, []string{f.name(off)}) {
+		t.Errorf("another member is kept by %+v, want %s gone", no, f.name(off))
+	}
+
+	f.StopMember(off)
+	mend()
+	f.clients[off] = f.RestartMember(t, off)
+	eventually(t, stepping, "the member back", func() bool {
+		_, err := f.Servers[off].StoredThrough(keptStream)
+		return err == nil && len(f.clients[off].StoppedWrites()) == 0
+	})
+}

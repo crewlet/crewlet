@@ -855,6 +855,8 @@ From then on the fleet has one copy of each stream fewer, and in a fleet of thre
 
 `crewlet fleet restart` refuses another node meanwhile and names the one that is aside. What rolls the fleet by itself, a StatefulSet for example, doesn't ask: mend and restart the node that is aside first, then roll.
 
+**On a full disk the broker switches all of its streams off by itself**, whether or not the others can spare it, and the alarm says only that they are off. The same three steps hold, and `crewlet fleet restart` takes that node without `-force`.
+
 **Where the others can't spare it, the member stays**, logs `broker_member_stays`, and asks again every few seconds. The alarm then says what keeps it: another member is down, is behind, gives no answer, is about to go itself or has stepped aside already, or a stream would have too few whole copies left. Deal with that first, or restart the node with the alarm once its volume is well. A cluster of two has nobody to spare, and a single node has no cluster.
 
 ##### Where to look when it's the leases

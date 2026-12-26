@@ -34,7 +34,8 @@ const stepEvery = 6 * time.Second
 
 // StepAside is how a member that no longer writes its list of streams stands.
 type StepAside struct {
-	// Off is whether it has switched its streams off, so that the others go on without it.
+	// Off is whether it has switched its streams off, so that the others go on without it. A
+	// broker whose server did so by itself, on a full disk, never stepped aside.
 	Off bool
 	// Kept is what keeps it otherwise, in a sentence's words. Empty while nobody was asked yet.
 	Kept string
@@ -120,6 +121,10 @@ func (a *stepper) stops() (list bool, streams map[string]bool) {
 	}
 	return list, streams
 }
+
+// off is whether this member's streams are switched off, whoever did it: [stepper.goes], or
+// nats-server itself on a full disk. One that is still starting can't report its group, and isn't off.
+func (a *stepper) off() bool { return !a.e.ns.JetStreamEnabled() }
 
 // need is what has to go on without this member.
 func (a *stepper) need(ctx context.Context, broken bool) (brokerleave.Need, error) {
@@ -234,13 +239,15 @@ func (q *Queue) SteppedAside() StepAside {
 // LeaveCluster asks the other members whether they go on without this node's, as it is about to go
 // down, and has them count it as gone from then on. A [*brokerleave.NotSpared] says who keeps it.
 // Where nobody could take over whoever goes, with fewer than three members or copies, there is
-// nothing to ask. A forced leave asks nobody. back is for a node that stays after all.
+// nothing to ask (a list that stopped before the fleet grew counts too few, and its member isn't
+// held either); and none has a copy to lose where this one's streams are off already: only its
+// restart brings those back. A forced leave asks nobody. back is for a node that stays after all.
 func (q *Queue) LeaveCluster(ctx context.Context, forced bool) (back func(), err error) {
 	if q.embedded == nil || q.embedded.steps == nil {
 		return func() {}, nil
 	}
 	a := q.embedded.steps
-	if forced || q.SteppedAside().Off {
+	if forced || a.off() {
 		return a.member.Goes().Back, nil
 	}
 	list, _ := a.stops()

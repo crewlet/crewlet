@@ -14,7 +14,8 @@
 // A member leaves when a majority of ALL voters, itself not counted, answered, write their list
 // and stay, and the same holds of the copies of each stream it holds. "All" is the largest
 // number that anybody names: a stopped list doesn't hear of a change. Silence is no yes. So with
-// one or two voters nobody leaves by it.
+// one or two voters nobody leaves by it. A member whose streams are off already has nothing to ask:
+// it writes no list, so nobody counts it as staying ([Member.Goes]).
 //
 // # Several at once
 //
