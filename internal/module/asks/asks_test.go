@@ -81,7 +81,7 @@ func TestAnUpdateAsksOnlyForWhatIsNew(t *testing.T) {
 	}{
 		"nothing":            {[]string{"version: 1.4.0", "version: 1.5.0"}, nil, nil},
 		"a host":             {[]string{"files-eu", "files-de"}, []string{"files-de.example.com"}, nil},
-		"a secret":           {[]string{"    api_key: {kind: secret, label: API key}", "    api_key: {kind: secret, label: API key}\n    admin_key: {kind: secret, label: Admin key}"}, []string{"admin_key"}, nil},
+		"a secret":           {[]string{"api_key", "admin_key"}, []string{"admin_key"}, nil},
 		"a secret's label":   {[]string{"label: API key", "label: Admin key"}, nil, nil},
 		"a variable":         {[]string{"TRACKER_TOKEN:", "TRACKER_KEY:"}, []string{"TRACKER_KEY"}, nil},
 		"a server":           {[]string{"    regional: {url", "    local: {url"}, []string{"local"}, nil},
