@@ -1,0 +1,340 @@
+package deliver_test
+
+import (
+	"errors"
+	"net/url"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/deliver"
+)
+
+func doc(t *testing.T, w *module.Webhook, body string, header ...string) module.Doc {
+	t.Helper()
+	d, err := deliver.Delivery{Body: []byte(body), Header: headers(header...)}.Doc(w.Proof)
+	if err != nil {
+		t.Fatalf("the delivery cannot be read: %v", err)
+	}
+	return d
+}
+
+// TestAMessageWithTwoMeaningsIsRefused is every body that is not one JSON
+// object or list which all readers read alike.
+func TestAMessageWithTwoMeaningsIsRefused(t *testing.T) {
+	t.Parallel()
+	p := tracker(t).Webhook.Proof
+	for name, body := range map[string]string{
+		"nothing":                 "",
+		"no JSON":                 "a=1&b=2",
+		"half an object":          `{"a": 1`,
+		"a word":                  `"ping"`,
+		"null":                    `null`,
+		"two objects":             `{"a": 1} {"a": 2}`,
+		"a key twice":             `{"user": 1, "user": 2}`,
+		"a key twice, written so": `{"user": 1, "\u0075ser": 2}`,
+		"a key twice, deep":       `{"a": [{"user": 1, "user": 2}]}`,
+	} {
+		if _, err := (deliver.Delivery{Body: []byte(body)}).Doc(p); !errors.Is(err, deliver.ErrMalformed) {
+			t.Errorf("%s is read: %v", name, err)
+		}
+	}
+	for name, body := range map[string]string{
+		"an object": `{"a": 1}`, "a list": `[{"a": 1}, {"a": 2}]`, "a letter cut in two": "{\"a\": \"caf\xc3\"}",
+	} {
+		if _, err := (deliver.Delivery{Body: []byte(body)}).Doc(p); err != nil {
+			t.Errorf("%s is refused: %v", name, err)
+		}
+	}
+}
+
+var crew = deliver.Company{
+	Agents: []deliver.Agent{
+		{Handle: "ana", IDs: []string{"101", "legacy-1"}, Name: "Ana"},
+		{Handle: "ben", IDs: []string{"102"}, Name: "ben"},
+		{Handle: "cleo", IDs: []string{"123456789012345678"}, Name: "cleo"},
+		{Handle: "dan"},
+	},
+	Setting: func(place string) (string, bool) { return "cleo", place == "company.triage" },
+}
+
+func read(t *testing.T, w *module.Webhook, body string) deliver.Reading {
+	t.Helper()
+	r, ok := deliver.Read(w, doc(t, w, body, "X-Tracker-Delivery", "d-1"))
+	if !ok {
+		t.Fatalf("no event fits %s", body)
+	}
+	return r
+}
+
+// TestAnEventSaysWhatItsFileSays reads one comment whole.
+func TestAnEventSaysWhatItsFileSays(t *testing.T) {
+	t.Parallel()
+	w := tracker(t).Webhook
+	r := read(t, w, `{"type": "comment", "action": "created", "created_at": "2026-12-26T21:00:00+01:00",
+		"project": {"key": "ENG"},
+		"issue": {"number": 7, "id": 123456789012345678, "title": "", "url": "https://acme.tracker.example.com/7"},
+		"comment": {"body": "@ana please look", "user": {"id": 900, "login": "zoe"}}}`)
+	got := map[string]string{
+		"did": r.Event.Did, "id": r.ID, "at": r.At.Format(time.RFC3339), "by": r.By, "about": r.About,
+		"link": r.Link, "text": r.Text, "writer": r.Writer, "with": r.Answer.With,
+	}
+	want := map[string]string{
+		"did": "Somebody commented", "id": "d-1", "at": "2026-12-26T20:00:00Z", "by": "900", "about": "ENG#7",
+		"link": "https://acme.tracker.example.com/7", "text": "@ana please look", "writer": "zoe", "with": "comment",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %v\nwant %v", got, want)
+	}
+	if args := []deliver.Fact{{Name: "issue", Value: "123456789012345678"}}; !reflect.DeepEqual(r.Answer.Args, args) {
+		t.Errorf("the answer's arguments are %v, want %v", r.Answer.Args, args)
+	}
+}
+
+// TestADeliveryThatIsNoEventIsOrdinary holds that what a module has no use
+// for is neither an error nor the nearest event.
+func TestADeliveryThatIsNoEventIsOrdinary(t *testing.T) {
+	t.Parallel()
+	w := tracker(t).Webhook
+	for _, body := range []string{
+		`{}`, `[]`, `{"type": "star"}`, `{"type": "comment", "action": "deleted"}`,
+		`{"type": "issue", "action": "opened", "issue": {"state": "closed"}}`,
+		`{"type": "issue", "action": "opened", "issue": {"state": "open", "draft": false}}`,
+	} {
+		if r, ok := deliver.Read(w, doc(t, w, body)); ok {
+			t.Errorf("%s is read as %q", body, r.Event.Did)
+		}
+	}
+}
+
+// TestAThingWithHalfItsNameHasNone holds that events are never grouped under a
+// name that is another thing's too.
+func TestAThingWithHalfItsNameHasNone(t *testing.T) {
+	t.Parallel()
+	r := read(t, tracker(t).Webhook, `{"type": "comment", "action": "created", "issue": {"number": 7}}`)
+	if r.About != "" {
+		t.Errorf("an issue of no project is grouped as %q", r.About)
+	}
+}
+
+// TestWhomAnEventWakes is the rules of `for`, one delivery each.
+func TestWhomAnEventWakes(t *testing.T) {
+	t.Parallel()
+	const (
+		comment = `{"type": "comment", "action": "created", `
+		issue   = `{"type": "issue", "action": "edited", `
+		named   = "You were named"
+		tagged  = "The issue is labelled with you"
+		given   = "You were assigned"
+		orphan  = "Nobody owns it"
+	)
+	cases := map[string]struct {
+		body      string
+		followers []deliver.Follower
+		want      []deliver.Wake
+	}{
+		"nobody": {body: comment + `"comment": {"body": "looks good"}}`},
+		"two, with a reason each": {
+			body: comment + `"comment": {"body": "@ana see this"}, "issue": {"labels": ["bug", "agent:dan"]}}`,
+			want: []deliver.Wake{{Handle: "ana", Because: named, Waits: true, Joins: true}, {Handle: "dan", Because: tagged, Joins: true}},
+		},
+		"one named twice, for the first reason": {
+			body: comment + `"comment": {"body": "@ben"}, "issue": {"labels": ["agent:ben"]}}`,
+			want: []deliver.Wake{{Handle: "ben", Because: named, Waits: true, Joins: true}},
+		},
+		"an edit that names one more": {
+			body: comment + `"comment": {"body": "@ana and @ben"}, "was": {"body": "@ana"}}`,
+			want: []deliver.Wake{{Handle: "ben", Because: named, Waits: true, Joins: true}},
+		},
+		"those already there": {
+			body:      comment + `"comment": {"body": "@ana"}}`,
+			followers: []deliver.Follower{{Handle: "ana", Awaited: true}, {Handle: "ben"}, {Handle: "gone"}},
+			want:      []deliver.Wake{{Handle: "ana", Because: named, Waits: true, Joins: true}, {Handle: "ben"}},
+		},
+		"by an id it had before": {
+			body: issue + `"issue": {"assignees": [{"id": "legacy-1"}]}}`,
+			want: []deliver.Wake{{Handle: "ana", Because: given, Waits: true, Joins: true}},
+		},
+		"by an id of eighteen digits, and not its neighbour": {
+			body: issue + `"issue": {"assignees": [{"id": 123456789012345679}, {"id": 123456789012345678}]}}`,
+			want: []deliver.Wake{{Handle: "cleo", Because: given, Waits: true, Joins: true}},
+		},
+		"one more assigned": {
+			body: issue + `"issue": {"assignees": [{"id": 101}, {"id": 102}]}, "was": {"assignees": [{"id": 101}]}}`,
+			want: []deliver.Wake{{Handle: "ben", Because: given, Waits: true, Joins: true}},
+		},
+		"nobody owns it": {
+			body: issue + `"issue": {"assignees": []}}`,
+			want: []deliver.Wake{{Handle: "cleo", Because: orphan, Joins: true}},
+		},
+		"only strangers own it": {
+			body: issue + `"issue": {"assignees": [{"id": 555}]}}`,
+			want: []deliver.Wake{{Handle: "cleo", Because: orphan, Joins: true}},
+		},
+	}
+	w := tracker(t).Webhook
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			company := crew
+			company.Followers = c.followers
+			if got := read(t, w, c.body).Wakes(company); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got  %+v\nwant %+v", got, c.want)
+			}
+		})
+	}
+}
+
+// TestAFollowerWhoOnlySpokeOwesNoAnswer holds that an entry which waits asks
+// it only of those somebody waited for before.
+func TestAFollowerWhoOnlySpokeOwesNoAnswer(t *testing.T) {
+	t.Parallel()
+	w := tracker(t, "- {followers: true}", "- {followers: true, waits: true}").Webhook
+	company := crew
+	company.Followers = []deliver.Follower{{Handle: "ana"}, {Handle: "ben", Awaited: true}}
+	r := read(t, w, `{"type": "comment", "action": "created", "comment": {"body": "and now?"}}`)
+	if !r.AsksFollowers() {
+		t.Fatal("the event does not say that it needs the followers")
+	}
+	want := []deliver.Wake{{Handle: "ana"}, {Handle: "ben", Waits: true}}
+	if got := r.Wakes(company); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+// TestAChosenAgentHasToBeOne holds that a setting nobody filled in, or that
+// names one who has left, wakes nobody.
+func TestAChosenAgentHasToBeOne(t *testing.T) {
+	t.Parallel()
+	r := read(t, tracker(t).Webhook, `{"type": "audit", "audit": {"id": "a-1"}}`)
+	for name, setting := range map[string]func(string) (string, bool){
+		"not filled in": func(string) (string, bool) { return "", false },
+		"gone":          func(string) (string, bool) { return "zed", true },
+		"no settings":   nil,
+	} {
+		company := crew
+		company.Setting = setting
+		if got := r.Wakes(company); len(got) > 0 {
+			t.Errorf("%s: wakes %+v", name, got)
+		}
+	}
+	if got := r.Wakes(crew); len(got) != 1 || got[0].Handle != "cleo" {
+		t.Errorf("the chosen agent is not woken: %+v", got)
+	}
+	if by, ok := r.Actor(crew); ok {
+		t.Errorf("an event that names nobody is by %q", by)
+	}
+}
+
+// TestAnAgentsOwnActIsItsOwn holds the actor to every id the account has, or
+// an agent would wake itself by its other one.
+func TestAnAgentsOwnActIsItsOwn(t *testing.T) {
+	t.Parallel()
+	w := tracker(t).Webhook
+	for id, want := range map[string]string{`101`: "ana", `"legacy-1"`: "ana", `102`: "ben", `900`: "", `""`: "", `null`: ""} {
+		r := read(t, w, `{"type": "comment", "action": "created", "comment": {"body": "hi", "user": {"id": `+id+`}}}`)
+		if got, ok := r.Actor(crew); got != want || ok != (want != "") {
+			t.Errorf("an act of the account %s is by %q, want %q", id, got, want)
+		}
+	}
+}
+
+// TestAMentionHasEdges is the rule for every app, on the texts that broke
+// simpler ones.
+func TestAMentionHasEdges(t *testing.T) {
+	t.Parallel()
+	at, tag, word := `as: "@{account}"`, `as: "<@{account}>"`, `as: "agent:{handle}"`
+	labels := `mention: "issue.labels[]", as: "agent:{handle}"`
+	cases := []struct {
+		as, text string
+		want     bool
+	}{
+		{at, "@ana", true},
+		{at, "@ANA, please", true},
+		{at, "ask @ana.", true},
+		{at, "(@ana)", true},
+		{at, "@ana's plan", true},
+		{at, "**@ana**", true},
+		{at, "@ana_", true},
+		{at, "请@ana看", true},
+		{at, "@ana님", true},
+		{at, "not @anabel, but @ana", true},
+		{at, "@anabel", false},
+		{at, "@ana-maria", false},
+		{at, "@ana.maria", false},
+		{at, "@ana_maria", false},
+		{at, "@anaïs", false},
+		{at, "deploy@ana.example.com", false},
+		{at, "docs/@ana", false},
+		{at, "ana", false},
+		{at, "@", false},
+		{at, "", false},
+		{tag, "hey<@ana>there", true},
+		{tag, "<@anabel>", false},
+		{word, "agent:ana", true},
+		{word, "Agent:Ana now", true},
+		{word, "subagent:ana", false},
+		{word, "sub-agent:ana", false},
+		{word, "agent:anabel", false},
+	}
+	for _, c := range cases {
+		w := tracker(t, `mention: comment.body, as: "@{account}"`, "mention: comment.body, "+c.as,
+			labels, strings.Replace(labels, "issue.labels[]", "never", 1)).Webhook
+		r := read(t, w, `{"type": "comment", "action": "created", "comment": {"body": "`+c.text+`"}}`)
+		got := r.Wakes(crew)
+		if (len(got) == 1 && got[0].Handle == "ana") != c.want || len(got) > 1 {
+			t.Errorf("%s in %q: woke %+v, want ana: %v", c.as, c.text, got, c.want)
+		}
+	}
+}
+
+// TestAHandshakeIsAnsweredAndNothingElse is who gets an answer before a
+// delivery is proven, and what a secret that comes in one may replace.
+func TestAHandshakeIsAnsweredAndNothingElse(t *testing.T) {
+	t.Parallel()
+	const was, keeps = "  handshakes: {when: {type: ping}, echo: challenge}\n", "    team: {label: Team}\n"
+	signedOnly := tracker(t).Webhook
+	open := tracker(t, was, "  handshakes: {when: {type: ping}, echo: 'data[\"the.challenge\"]', unsigned: true}\n").Webhook
+	brings := tracker(t, was, "  handshakes: {when: {header.X-Hook-Secret: {present: true}}, echo: header.X-Hook-Secret, header: X-Hook-Secret, unsigned: true, keep: hook}\n",
+		keeps, keeps+"    hook: {label: Hook, secret: true}\n").Webhook
+	none := func(string) bool { return false }
+	all := func(string) bool { return true }
+
+	ping := `{"type": "ping", "challenge": "c-1", "data": {"the.challenge": "c-2"}}`
+	cases := map[string]struct {
+		w      *module.Webhook
+		body   string
+		proven bool
+		held   func(string) bool
+		want   deliver.Reply
+	}{
+		"signed":                        {signedOnly, ping, true, none, deliver.Reply{Value: "c-1", Key: "challenge"}},
+		"not signed":                    {signedOnly, ping, false, none, deliver.Reply{}},
+		"unsigned, from anybody":        {open, ping, false, none, deliver.Reply{Value: "c-2", Key: "the.challenge"}},
+		"another delivery":              {open, `{"type": "issue", "data": {"the.challenge": "c-2"}}`, false, none, deliver.Reply{}},
+		"nothing to send back":          {open, `{"type": "ping"}`, false, none, deliver.Reply{}},
+		"more than a challenge":         {open, `{"type": "ping", "data": {"the.challenge": "` + strings.Repeat("x", 1025) + `"}}`, false, none, deliver.Reply{}},
+		"a secret, while there is none": {brings, `{}`, false, none, deliver.Reply{Value: "s-1", Header: "X-Hook-Secret", Key: "X-Hook-Secret", Keep: "hook"}},
+		"a secret, where one is held":   {brings, `{}`, false, all, deliver.Reply{}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := doc(t, c.w, c.body, "X-Hook-Secret", "s-1")
+			got, ok := deliver.Handshake(c.w, d, c.proven, c.held)
+			if got != c.want || ok != (c.want != deliver.Reply{}) {
+				t.Errorf("got %+v (%v), want %+v", got, ok, c.want)
+			}
+		})
+	}
+	asks := tracker(t, was, "  handshakes: {when: {query.mode: subscribe}, echo: query.challenge, unsigned: true}\n").Webhook
+	get := deliver.Delivery{Query: url.Values{"mode": {"subscribe"}, "challenge": {"c-3"}}}
+	if got, ok := deliver.Handshake(asks, get.Bare(asks.Proof), false, none); !ok || got.Value != "c-3" {
+		t.Errorf("a GET that tries the address is answered with %+v (%v)", got, ok)
+	}
+	if deliver.TriesUnsigned(signedOnly) || !deliver.TriesUnsigned(open) {
+		t.Error("a caller is told wrongly whether it may decode before the proof")
+	}
+}
