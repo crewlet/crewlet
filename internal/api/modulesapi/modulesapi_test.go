@@ -67,6 +67,12 @@ func (p *packages) Take(_ context.Context, archive []byte) (config.Module, *modu
 // ask sends one request as a caller with every grant, or as one with none.
 func ask(t *testing.T, p *packages, company *config.Company, grants []iam.Grant, route, body string, into any) *httptest.ResponseRecorder {
 	t.Helper()
+	return askSignedIn(t, p, company, grants, time.Hour, route, body, into)
+}
+
+// askSignedIn is [ask] by a caller whose sign-in is fresh for that much longer.
+func askSignedIn(t *testing.T, p *packages, company *config.Company, grants []iam.Grant, fresh time.Duration, route, body string, into any) *httptest.ResponseRecorder {
+	t.Helper()
 	s, err := modulesapi.New(modulesapi.Options{Packages: p, Store: p, Clock: fleettime.New(nil, nil),
 		Company: func() *config.Company { return company }})
 	if err != nil {
@@ -80,7 +86,7 @@ func ask(t *testing.T, p *packages, company *config.Company, grants []iam.Grant,
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	caller := iam.Principal{ID: uuid.NewSHA1(auth.TokenNamespace, []byte("ops")), Login: iam.TokenLogin("ops"),
 		Kind: iam.KindMachine, Stage: iam.StageActive, Grants: grants,
-		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
+		ReauthAt: fleettime.New(nil, nil).LapseIn(fresh)}
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r.WithContext(iam.WithPrincipal(r.Context(), caller)))
 	if into != nil {
@@ -210,6 +216,17 @@ func TestOnlyWhoChangesTheSettingsLooksAModuleUp(t *testing.T) {
 		if w := ask(t, p, nil, nil, route, `{"address":"ghcr.io/acme/tracker"}`, nil); w.Code != http.StatusForbidden || p.asked != "" {
 			t.Errorf("%s answers a caller with no grant %d %s", route, w.Code, w.Body)
 		}
+	}
+
+	// LOOKING IS THE FIRST HALF OF A CHANGE, so it asks for the sign-in a
+	// change asks for, and reading what is installed doesn't.
+	p := &packages{definition: tracker(t)}
+	if w := askSignedIn(t, p, nil, iam.AllGrants, -time.Hour, "POST /modules/look",
+		`{"address":"ghcr.io/acme/tracker"}`, nil); w.Code < 400 || p.asked != "" {
+		t.Errorf("a look on an old sign-in answers %d %s", w.Code, w.Body)
+	}
+	if w := askSignedIn(t, p, nil, iam.AllGrants, -time.Hour, "GET /modules", "", nil); w.Code != http.StatusOK {
+		t.Errorf("the list on an old sign-in answers %d %s", w.Code, w.Body)
 	}
 }
 
