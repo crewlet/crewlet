@@ -10,6 +10,40 @@ What the company is made of (its agents, models and integrations) isn't in this 
 
 ## Changing a setting
 
+From any machine that reaches one of the nodes:
+
+```sh
+crewlet fleet set node-b node.max_concurrent=4 logging.level=debug -wait
+```
+
+The node changes that in its file, leaves the rest as it was written, comments too, and
+[restarts](fleet.md#restarting-or-draining-a-node). It refuses what it wouldn't start with.
+
+**It keeps the change once it is at work with it.** If it isn't within 10 minutes, or can't run
+its engine, it goes back to the file it had. `-wait` tells you which of the two it was, and
+[`crewlet fleet settings`](#seeing-what-a-node-runs-with) says so later, with what went wrong.
+
+- **To see what a change would do**, add `-check`. Nothing is changed.
+- **To take a setting out of the file**, give it `null`: `node.owner=null` puts it back at its
+  default.
+- **A list is given whole, as JSON**: `'node.roles=["seats"]'`. A map takes one key at a time,
+  `node.labels.zone=eu`, or JSON where a key has a dot in it: `'node.labels={"example.com/zone": "eu"}'`.
+- **A credential is given as the `${VAR}` that holds it**, never itself: single-quote it, or the
+  shell fills it in.
+
+**An administrator may change most settings.** Who gets in to the node and at what address, what
+the engine trusts, and where credentials or the company's data go take one who is signed in as
+themselves, or a [token of the node's own file](../getting-started/configuration.md#tier-a): never
+a person's machine token, or Ask Crewlet.
+
+**The whole fleet should have some settings alike**: `api.external_url`,
+`api.public.external_url`, `api.artifacts.external_url`, `api.auth.tokens`, `api.auth.oidc`,
+`artifacts.limits`, `platform_mail`, `stream.tracker_retention.min_age`,
+`stream.tracker_retention.backup_max_age` and `stream.tracker_retention.backup_floor`. Change one
+node, wait until it keeps the change, then change the next.
+
+### In the file itself
+
 1. **Edit the file on the node** and check it: `crewlet validate crewlet.yaml`.
 2. **Restart that node**, on its page in the dashboard or with
    `crewlet fleet restart node-b -wait`. One that couldn't start with the file [doesn't go
@@ -17,11 +51,20 @@ What the company is made of (its agents, models and integrations) isn't in this 
 3. **See what changed.** The start puts it in the event log as `node_changed` events, a
    credential masked.
 
-A setting the whole fleet should have alike is changed on one node after another.
+Nothing puts the old file back here, so keep a copy.
 
 **A `${VAR}` in the file is read from the environment `crewlet run` was started in**, which a
 restart from the dashboard or by command keeps. After you add or change a variable, start
 `crewlet run` itself again.
+
+### Files beside it
+
+While a change is tried, what the file held before lies beside it, in
+`.crewlet.yaml@node-b.before-tried`. Leave it there: the node puts it back or takes it away.
+`.crewlet.yaml@node-b.change` says what the last change was, and holds no setting's value.
+
+The changed file is a new one, with the old one's owner, group and mode, and on Linux its access
+list. A link to the file stays a link.
 
 ## Seeing what a node runs with
 

@@ -330,6 +330,10 @@ Usage:
                               that can't run it now, rather than at its next try
   crewlet fleet settings <node>  What a node runs with, what gives each value, and
                               whether something keeps its file from being changed
+  crewlet fleet set <node> <setting>=<value> …
+                              Change a node's settings file and restart it with that,
+                              which it keeps once it is at work again (-check says
+                              only what would change)
   crewlet fleet broker <cmd>  The fleet broker's members, as the nodes advertise them
                               and as its metadata group counts them: list, and
                               remove a member that is gone for good
