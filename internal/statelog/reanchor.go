@@ -237,6 +237,9 @@ type ReanchorInputs struct {
 	// such a one loses nothing but where a trim took what it read and these didn't.
 	OnLog []GivenUp
 
+	// Peers is where the register has every peer that counts ([ReanchorInputs.Weigh]).
+	Peers []PeerStanding
+
 	// Running is each of [ReanchorInputs.Passes] that the fleet still sees, and RunningUnread why nobody
 	// could tell. ANY REFUSES, force or no force ([ReanchorInputs.pastRunning]).
 	Running       []SeenPeer
@@ -1259,6 +1262,9 @@ func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
 	// WHICH CASE, BEFORE THE FLEET: a stream holding every record the rows
 	// are missing leaves no guard below anything to weigh.
 	which, cursor, err := in.Case()
+	if refusal := in.apart(); refusal != nil {
+		return ReanchorPlan{}, refusal // the rest would send each to the other
+	}
 	if err != nil {
 		return ReanchorPlan{}, in.withCameBack(err)
 	}

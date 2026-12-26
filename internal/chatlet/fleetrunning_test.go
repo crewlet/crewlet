@@ -47,7 +47,7 @@ func TestNoFlagGoesPastANodeThatRuns(t *testing.T) {
 			held, landed := a.rooms(), len(w.log.recs)
 			for _, discard := range []bool{false, true} {
 				if _, err := b.reanchorsAs(true, false, discard); err == nil || !strings.Contains(err.Error(), "a is running") ||
-					!strings.Contains(err.Error(), "takes its snapshot by itself") {
+					!strings.Contains(err.Error(), `takes a snapshot of "a" by itself`) {
 					w.fails("b re-anchors beside a, which runs (discard %v): %v, want refused, saying so", discard, err)
 				}
 			}
@@ -136,5 +136,137 @@ func TestWhatARunningPeerWritesMeanwhileIsNeverGivenUpUnnamed(t *testing.T) {
 	b.sync()
 	if last := w.rooms[len(w.rooms)-1]; last.name != "room-6" || last.applied {
 		w.fails("b was told that %s is applied: %v, after the record that gave its generation up", last.name, last.applied)
+	}
+}
+
+// THE ROWS OF THE LATER GENERATION GO ON where the log was restored from before its record and the other node's
+// database is a backup of before it too: those rows hold what the restore took, and the backup only what the log
+// has. Whichever node is asked, it is the same one.
+//
+// Mutation: weigh the peers of these rows' own generation alone.
+func TestTheRowsOfTheLaterGenerationGoOnWhereBothStopped(t *testing.T) {
+	t.Parallel()
+	for _, first := range []string{"a", "b"} {
+		t.Run("asked on "+first, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b")
+			a, b := w.nodes[0], w.nodes[1]
+			for room := range 5 {
+				a.opensRoom(room + 1)
+			}
+			a.sync()
+			b.sync()
+			older := b.copied()
+			a.opensRoom(6)
+			a.sync()
+			w.again(5)
+			a.goesOn(false)
+			a.opensRoom(7)
+			a.sync()
+			held := a.rooms()
+			w.again(5)
+			b.replaced(older)
+			w.runs = map[string]bool{"a": true, "b": true}
+			for _, n := range w.nodes {
+				n.beat(true, w.runs)
+			}
+			if _, err := b.reanchorsAs(false, false, false); err == nil || !strings.Contains(err.Error(), `run the verb on "a"`) {
+				w.fails("b, whose rows are the older, says %v, want a named", err)
+			}
+			if err := w.goOnTogether(map[string]*fleetNode{"a": a, "b": b}[first]); err != nil {
+				w.fails("no way on is named: %v", err)
+			}
+			for _, n := range w.nodes {
+				for _, room := range held {
+					if !slices.Contains(n.rooms(), room) {
+						w.fails("%s goes on with %v, without %s of a's %v", n.id, n.rooms(), room, held)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TWO NODES THAT RUN AND BOTH STOPPED ON THE LOG are told one way on, whichever is asked, with a flag or
+// without: neither has a snapshot to give, so none is promised. The one that holds more goes on, and nothing
+// it holds is lost.
+//
+// Mutations: promise the snapshot of any peer that re-anchored; go on with the rows that reach less far; name an
+// eviction where the log takes none.
+func TestTwoRunningNodesThatBothStoppedAreToldOneWay(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		loses func(w *fleetWorld, a, b *fleetNode)
+		says  string // what a, which holds more, answers
+	}{
+		"a restored log, whose opener lost its database": {says: `evict "b" on "b" itself`,
+			loses: func(w *fleetWorld, _, b *fleetNode) {
+				w.again(2)
+				b.goesOn(false)
+				b.replaced(nil)
+			}},
+		"a log that was deleted, whose opener lost its database": {says: `evict "b" on this node`,
+			loses: func(w *fleetWorld, _, b *fleetNode) {
+				w.deleted()
+				b.goesOn(false)
+				b.replaced(nil)
+			}},
+		"backups of before the reanchor, one below a trim": {says: `evict "b" on this node`,
+			loses: func(w *fleetWorld, a, b *fleetNode) {
+				older := b.copied()
+				a.opensRoom(6)
+				a.sync()
+				b.sync()
+				old := a.copied()
+				a.opensRoom(7)
+				a.opensRoom(8)
+				a.sync()
+				b.sync()
+				w.trimmedTo(7)
+				w.again(7)
+				b.goesOn(false)
+				a.beat(true, map[string]bool{"a": true, "b": true})
+				a.replaced(old)
+				b.replaced(older)
+			}},
+	} {
+		for _, first := range []string{"a", "b"} {
+			t.Run(name+", asked on "+first, func(t *testing.T) {
+				t.Parallel()
+				w := newFleetWorld(t, "a", "b")
+				a, b := w.nodes[0], w.nodes[1]
+				for room := range 5 {
+					a.opensRoom(room + 1)
+				}
+				a.sync()
+				b.sync()
+				tc.loses(w, a, b)
+				a.sync()
+				w.runs = map[string]bool{"a": true, "b": true}
+				held := a.rooms()
+				for _, n := range w.nodes {
+					for _, flags := range [][2]bool{{false, false}, {true, false}, {false, true}, {true, true}} {
+						_, err := n.reanchorsAs(flags[0], false, flags[1])
+						if err == nil || !strings.Contains(err.Error(), "none has a snapshot to give") {
+							w.fails("%s re-anchors beside one that stopped too (force, discard %v): %v, want that said", n.id, flags, err)
+						}
+						if says := map[string]string{"a": tc.says, "b": `run the verb on "a"`}[n.id]; !strings.Contains(err.Error(), says) {
+							w.fails("%s says %v, want %q", n.id, err, says)
+						}
+					}
+				}
+				asked := map[string]*fleetNode{"a": a, "b": b}[first]
+				if err := w.goOnTogether(asked); err != nil {
+					w.fails("no way on is named: %v", err)
+				}
+				for _, n := range w.nodes {
+					for _, room := range held {
+						if !slices.Contains(n.rooms(), room) {
+							w.fails("%s goes on with %v, without %s of a's %v", n.id, n.rooms(), room, held)
+						}
+					}
+				}
+			})
+		}
 	}
 }

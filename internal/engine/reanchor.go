@@ -597,12 +597,33 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			in.Abandon(gen)
 		}
 	}
+	if err = in.Weigh(ctx, running.log, standingPeers(rows, domain, self, in.StreamCreatedAt, evicted), openers,
+		evicted); err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether the other nodes follow %s couldn't be read, "+
+			"and only one that does has a snapshot to give", stream)
+	}
 	if in.Through, err = statelog.WentThrough(ctx, c.log.estate().Reader(), running.domain, running.spec, enc,
 		running.standing(), in.Generation); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which generations of %s this node's rows went "+
 			"through couldn't be read, and a node of one it leaves out would wait for a decision made here", stream)
 	}
 	return in, nil
+}
+
+// standingPeers is where the register has every peer of self's in domain that counts.
+func standingPeers(rows []coord.NodePositions, domain, self string, created time.Time,
+	evicted map[string]bool) (peers []statelog.PeerStanding) {
+
+	for _, row := range rows {
+		at, runs := row.Domains[domain]
+		if !runs || row.NodeID == self || evicted[row.NodeID] {
+			continue
+		}
+		at = at.Judged()
+		peers = append(peers, statelog.PeerStanding{Live: sameStream(at.StreamCreatedAt, created),
+			GivenUp: statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}})
+	}
+	return peers
 }
 
 // weighEvictions fills in who the reanchor goes past because an eviction lets it, and which

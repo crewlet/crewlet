@@ -1,6 +1,7 @@
 package chatlet_test
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand"
@@ -74,6 +75,74 @@ func (n *fleetNode) goesByWord(spared ...string) (told []string, last error) {
 		}
 	}
 	return told, fmt.Errorf("%s does as it is told and is told again", n.id)
+}
+
+var (
+	apartEvicts = regexp.MustCompile("evict \"(\\w+)\" on (this node|\"\\w+\" itself) \\(`crewlet retention evict \\w+ -confirm \\w+ -force`\\), re-run here, and readmit")
+	apartRuns   = regexp.MustCompile(`run the verb on "(\w+)"`)
+	apartStops  = regexp.MustCompile(`so stop "(\w+)", re-run here with the force flag, and start`)
+)
+
+// goOnTogether is the operator of two nodes that both run and both stopped on the log, who asks one of them and
+// then does only what the answers name, in their order. It answers what is missing for both to go on. NOBODY IS
+// STOPPED but where an answer about the two says so.
+func (w *fleetWorld) goOnTogether(asked *fleetNode) error {
+	by := func(id string) *fleetNode {
+		return w.nodes[slices.IndexFunc(w.nodes, func(m *fleetNode) bool { return m.id == id })]
+	}
+	var back []func()
+	force, discard, sent := false, false, map[string]bool{}
+	for range 24 {
+		w.log.forget()
+		for _, m := range w.nodes {
+			if w.runs[m.id] {
+				m.beat(true, w.runs)
+			}
+		}
+		if asked.up() {
+			for _, then := range back {
+				then()
+			}
+			back, force, discard = nil, false, false
+			at := slices.IndexFunc(w.nodes, func(m *fleetNode) bool { m.beat(true, w.runs); return !m.up() })
+			if at < 0 {
+				return nil
+			}
+			asked = w.nodes[at]
+		}
+		_, err := asked.reanchorsAs(force, false, discard)
+		if err == nil {
+			asked.sync()
+			continue
+		}
+		text, on := err.Error(), asked
+		if named := apartEvicts.FindStringSubmatch(text); named != nil && !sent[text] {
+			gone, where := by(named[1]), on
+			if named[2] != "this node" {
+				where = gone
+			}
+			if _, refused := where.gates(gone.id, false, w.op()); refused != nil {
+				return fmt.Errorf("%s is told to evict %s on %s, which refuses it: %w", on.id, gone.id, where.id, refused)
+			}
+			back = append(back, func() {
+				_, _ = on.gates(gone.id, true, w.op())
+				on.sync()
+			})
+		} else if named := apartRuns.FindStringSubmatch(text); named != nil && !sent[text] {
+			asked, force, discard = by(named[1]), false, false
+		} else if named := apartStops.FindStringSubmatch(text); named != nil && !sent[text] {
+			w.runs[named[1]], force = false, true
+			back = append(back, func() { w.runs[named[1]] = true })
+		} else if !discard && strings.Contains(text, "discard flag") {
+			discard = true
+		} else if !force && strings.Contains(text, "force flag") {
+			force = true
+		} else {
+			return err
+		}
+		sent[text] = true
+	}
+	return errors.New("they do as they are told and are told again")
 }
 
 // known is every node the operator can name.
@@ -442,6 +511,47 @@ func (p *fleetCopies) takes(m *fleetNode) {
 	}
 }
 
+// together is two nodes that run and both stopped on the log: their operator is told a way on which stops
+// nobody that serves, and what one of them held of what the log lost isn't given up unasked.
+func (p *fleetCopies) together() {
+	w := p.w
+	if len(w.nodes) != 2 || w.nodes[0].up() || w.nodes[1].up() {
+		return
+	}
+	had := []map[string]bool{p.holds(w.nodes[0]), p.holds(w.nodes[1])}
+	landed := len(w.log.recs)
+	w.say("  BOTH STOPPED: %+v and %+v", w.nodes[0].stands(), w.nodes[1].stands())
+	if err := w.goOnTogether(w.nodes[p.next%2]); err != nil {
+		p.finds("NO WAY ON IS NAMED: both nodes run and each refuses: %v", err)
+	}
+	for _, m := range w.nodes {
+		w.runs[m.id] = true
+	}
+	p.opened(landed, had[0])
+	has := p.holds(w.nodes[0])
+	for name, spot := range p.told {
+		if has[name] {
+			continue
+		}
+		// WHAT ONE OF THEM ALONE HELD goes only where the other held what that one didn't.
+		if !p.given[name] && !p.on(spot) && (had[0][name] && p.within(had[1], had[0]) || had[1][name] && p.within(had[0], had[1])) {
+			p.finds("THE WRONG ONE: both go on without %s, which the one that held more had", name)
+		}
+		p.given[name] = true
+	}
+	p.voids(w.nodes[0], true)
+}
+
+// within is whether some holds no room that somebody was told of and all doesn't.
+func (p *fleetCopies) within(some, all map[string]bool) bool {
+	for name := range some {
+		if _, told := p.told[name]; told && !all[name] {
+			return false
+		}
+	}
+	return true
+}
+
 // leaves is one node gone for good and evicted by the other, which gives up what only its rows held.
 func (p *fleetCopies) leaves() { p.leavesAt(p.r.Intn(len(p.w.nodes))) }
 
@@ -674,6 +784,9 @@ func fleetCopiesLive(t *testing.T, seed int64, pair, alone bool) {
 			if !m.up() && r.Intn(10) < 7 {
 				p.goesOn(m)
 			}
+		}
+		if seed%4 == 1 || alone && seed%4 == 2 {
+			p.together()
 		}
 	}
 	for len(w.nodes) > 1 {

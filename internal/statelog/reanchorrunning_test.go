@@ -52,7 +52,7 @@ func TestAReanchorNeverGoesPastARunningNode(t *testing.T) {
 			in.Running = []statelog.SeenPeer{{Node: "node-b", NodeSeen: tc.seen}}
 			_, err := statelog.PermitReanchor(in, flags)
 			if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), tc.says) ||
-				strings.Contains(err.Error(), "takes its snapshot by itself") != tc.keeps {
+				strings.Contains(err.Error(), `takes a snapshot of "node-b" by itself`) != tc.keeps {
 				t.Errorf("past one that is not: %v, want it refused, saying %q", err, tc.says)
 			}
 

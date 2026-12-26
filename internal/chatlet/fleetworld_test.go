@@ -544,11 +544,11 @@ func (r fleetWaiter) WaitApplied(ctx context.Context, _ statelog.ScopeSet, p sta
 	return r.WaitReached(ctx, p)
 }
 
-// publish is the node's row on the register.
+// publish is the node's row on the register, an empty database's at 0 and keyed to no log.
 func (n *fleetNode) publish() {
-	cp, found, err := statelog.CheckpointOf(n.w.t.Context(), n.estate, chatlet.Domain{}.Stream().Name)
+	cp, _, err := statelog.CheckpointOf(n.w.t.Context(), n.estate, chatlet.Domain{}.Stream().Name)
 	n.w.must(err)
-	if found && !n.w.quiet[n.id] {
+	if !n.w.quiet[n.id] {
 		n.w.register[n.id] = fleetStands{cp.At.Generation, cp.At.Seq, cp.StoredAt, cp.KeyedTo, cp.Opener}
 	}
 }
@@ -1197,6 +1197,16 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 			return in, err
 		}
 		in.Passed = append(in.Passed, statelog.GivenUp{Node: id, Generation: unlisted[id], Seq: in.LastSeq, StoredAt: at})
+	}
+	var peers []statelog.PeerStanding
+	for _, id := range slices.Sorted(maps.Keys(w.register)) {
+		if at := w.register[id]; id != n.id && !evicted[id] {
+			peers = append(peers, statelog.PeerStanding{Live: sameLog(at.created, created),
+				GivenUp: statelog.GivenUp{Node: id, Generation: at.gen, Seq: at.seq, StoredAt: at.stored}})
+		}
+	}
+	if err = in.Weigh(ctx, w.log, peers, openers, evicted); err != nil {
+		return in, err
 	}
 	if in.Through, err = statelog.WentThrough(ctx, db, d, spec, enc, w.standing(), in.Generation); err != nil {
 		return in, err
