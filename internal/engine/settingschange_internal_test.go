@@ -413,57 +413,63 @@ func TestAChangeIsJudgedAsARestartIs(t *testing.T) {
 		says *coord.NodeAway
 		// unread is that no lease is read before whoever asks gives up.
 		unread bool
-		// goes is whether a restart does, and lacking whose copies a refusal names.
-		goes    bool
+		// why is what a restart is refused for, "" for one that goes, and lacking whose copies it names besides.
+		why     string
 		lacking []string
 	}{
-		"another's copy lacks messages":            {queue: comparedQueue{lacking: lack}, lacking: []string{"node-c"}},
-		"another is to be restarted first":         {queue: comparedQueue{unlisted: []string{"node-b"}}},
-		"the copies can't be compared":             {queue: comparedQueue{fail: errStoreDown}},
-		"another goes, and a copy lacks messages":  {queue: comparedQueue{lacking: lack}, says: away(coord.AwayDraining), lacking: []string{"node-c"}},
-		"another only waits":                       {says: away(coord.AwayWaiting)},
-		"another waits for this one's list":        {queue: comparedQueue{stopped: alone}, says: away(coord.AwayWaiting), goes: true},
-		"its list stopped, and no lease is read":   {queue: comparedQueue{stopped: alone}, unread: true, goes: true},
-		"nothing holds it, and no lease is listed": {unread: true, goes: true},
+		"another's copy lacks messages": {queue: comparedQueue{lacking: lack}, why: `on "node-c" lack`, lacking: []string{"node-c"}},
+		"another is to be restarted first": {queue: comparedQueue{unlisted: []string{"node-b"}},
+			why: "no longer writes its list of streams and has to be restarted first"},
+		"the copies can't be compared": {queue: comparedQueue{fail: errStoreDown}, why: errStoreDown.Error()},
+		"another goes, and a copy lacks messages": {queue: comparedQueue{lacking: lack}, says: away(coord.AwayDraining),
+			why: "node-b is restarting", lacking: []string{"node-c"}},
+		"another only waits":                         {says: away(coord.AwayWaiting), why: "node-b is restarting"},
+		"another waits, and this one's list stopped": {queue: comparedQueue{stopped: alone}, says: away(coord.AwayWaiting)},
+		"no lease is read":                           {unread: true, why: errStoreDown.Error()},
+		"no lease is read, and its list stopped":     {queue: comparedQueue{stopped: alone}, unread: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				// of is what a fleet as it is says to ask, and whose copies it names.
-				of := func(ask func(*Engine) error) (said string, lacking []string) {
+				of := func(ask func(context.Context, *Engine) error) (said string, lacking []string) {
 					f := newToldFleet()
 					group := groupOf("node-a", "node-b", "node-c")
 					group.Peers[0].Self = true
-					e := f.started(t, "node-a", &fakeMember{group: group})
+					e, other := f.started(t, "node-a", &fakeMember{group: group}), f.started(t, "node-b", nil)
+					f.started(t, "node-c", nil)
 					goesBy(t, e, "")
 					queue := tc.queue
 					queue.EventQueue, queue.heard = e.backends.Queue, heardFrom(group)
 					e.backends.Queue = &queue
 					if tc.says != nil {
-						f.started(t, "node-b", nil).away.put(*tc.says)
+						other.away.put(*tc.says)
 						synctest.Wait()
 					}
 					if tc.unread {
 						e.backends.Coord = slowLeases{e.backends.Coord}
 					}
-					err := ask(e)
+					ctx, done := context.WithTimeout(t.Context(), nodeJudgeWait)
+					defer done()
+					err := ask(ctx, e)
 					more, is := errors.AsType[*HoldsMore](err)
 					if is {
 						lacking = more.Lacking
 					}
 					return fmt.Sprintf("%v (its copies may be the only ones: %t)", err, is), lacking
 				}
-				restarts, lacking := of(func(e *Engine) error { return orderOf(t, e) })
-				if goes := strings.HasPrefix(restarts, "<nil>"); goes != tc.goes || !slices.Equal(lacking, tc.lacking) {
-					t.Fatalf("a restart says %s, beside the copies of %v; want it to go: %t, or beside those of %v",
-						restarts, lacking, tc.goes, tc.lacking)
+				restarts, lacking := of(func(ctx context.Context, e *Engine) error {
+					_, err := e.orderSelf(ctx, restart, "node-a")
+					return err
+				})
+				if goes := strings.HasPrefix(restarts, "<nil>"); goes != (tc.why == "") || !strings.Contains(restarts, tc.why) ||
+					!slices.Equal(lacking, tc.lacking) {
+					t.Fatalf("a restart says %s, beside the copies of %v; want %q beside those of %v", restarts, lacking, tc.why, tc.lacking)
 				}
 				for _, check := range []bool{true, false} {
 					c := changes(`{"api": {"external_url": "https://crewlet.example.com"}}`) // Which every node has alike.
 					c.Check = check
-					said, beside := of(func(e *Engine) error {
-						ctx, done := context.WithTimeout(t.Context(), nodeJudgeWait)
-						defer done()
+					said, beside := of(func(ctx context.Context, e *Engine) error {
 						_, err := e.changeSettings(ctx, c, "node-a")
 						return err
 					})

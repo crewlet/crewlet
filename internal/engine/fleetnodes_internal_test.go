@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -224,17 +225,23 @@ func TestAnOrderFindsANodeThatLostItsPresence(t *testing.T) {
 	}
 }
 
-// slowLeases answers no read before whoever asks gives up.
+// slowLeases answers no read before whoever asks gives up, or the store does by itself.
 type slowLeases struct{ coord.Backend }
 
-func (slowLeases) Get(ctx context.Context, _ string) (*coord.Lease, error) {
-	<-ctx.Done()
-	return nil, errStoreDown
+func (slowLeases) unread(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+	case <-time.After(jsprovision.LookupBudget): //fixedwait:simulated a store that asks on for as long as it may, on the bubble's clock
+	}
+	return errStoreDown
 }
 
-func (slowLeases) ListLive(ctx context.Context, _ coord.Class) ([]coord.Lease, error) {
-	<-ctx.Done()
-	return nil, errStoreDown
+func (l slowLeases) Get(ctx context.Context, _ string) (*coord.Lease, error) {
+	return nil, l.unread(ctx)
+}
+
+func (l slowLeases) ListLive(ctx context.Context, _ coord.Class) ([]coord.Lease, error) {
+	return nil, l.unread(ctx)
 }
 
 // EVERY REFUSAL REACHES THE ONE WHO ASKED AS IT WAS MADE, whichever node made it: a
