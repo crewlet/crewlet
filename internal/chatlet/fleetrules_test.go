@@ -756,6 +756,37 @@ func TestAnOlderCopyThatATrimPassedIsToldItsWayOn(t *testing.T) {
 	a.hasRooms("room-4", "room-5", "room-6")
 }
 
+// SO IS A COPY FROM THE OPEN GENERATION, and it's told that one from before that generation goes on too: with the
+// force flag over the generation whose record the trim took, with its own rooms and those that the log still holds.
+//
+// Mutation: name the empty database alone.
+func TestACopyThatATrimPassedIsToldThatAnOlderOneGoesOn(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	for z := range 4 {
+		a.opensRoom(z)
+	}
+	a.sync()
+	before := a.copied()
+	w.again(3)
+	a.goesOn(false)
+	a.opensRoom(10)
+	a.sync()
+	open := a.copied()
+	for z := range 4 {
+		a.opensRoom(20 + z)
+	}
+	a.sync()
+	w.trimmedTo(8)
+	a.replaced(open)
+	a.staysOutUnasked("put that one back", "from before generation 1", "with the force flag", statelog.MoveAside)
+	a.replaced(before)
+	a.staysOutUnasked("force flag")
+	a.goesOn(true)
+	a.hasRooms("room-0", "room-1", "room-2", "room-3", "room-22", "room-23")
+}
+
 // WHAT AN EVICTED PEER WROTE IS GIVEN UP WITH IT, and the answer counts it, though the reanchor's own record
 // makes that eviction void: the operator decided while it stood. e starts with an empty database once both
 // others are gone.

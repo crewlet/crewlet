@@ -967,6 +967,12 @@ func (in ReanchorInputs) Case() (ReanchorCase, uint64, error) {
 	}
 	if in.ClaimsIdentity && in.below() {
 		onward += ". " + putBack + ". " + in.withoutReplaced()
+		if in.Generation > 0 {
+			// ROWS FROM BEFORE THE GENERATION go on over its record that the trim took ([trimmedOpener]), these don't.
+			onward += fmt.Sprintf(". Or put a backup from before generation %d back. Where the log still holds a record that "+
+				"this node wrote in that generation, it goes on with the force flag, with what it and the log hold. That "+
+				"gives up what the trim took and that backup lacks", in.Generation)
+		}
 	}
 	// ROWS BELOW THE LOG'S FIRST RECORD are not promised what it may have removed.
 	holds := "on the record the checkpoint names. It still holds every record the rows are missing"
