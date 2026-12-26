@@ -230,27 +230,25 @@ func TestSilentPeersLeaveTheOwnRowsTheirRead(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		rows := newOpenRig(t).rows()
-		synctest.Test(t, func(t *testing.T) {
-			rows.round = &openRound{asks: map[any]*roundAsk{}}
-			var left time.Duration
-			got, err := orOwn(iam.WithOpenConnection(t.Context(), time.Now()), rows, "a caller", "a caller's rows",
-				func(string) time.Duration { return 0 },
-				func(ctx context.Context, _ estate.Callers) (string, error) {
-					<-ctx.Done()
-					return "", ctx.Err()
-				},
-				func(ctx context.Context, _ bool) (string, error) {
-					deadline, _ := ctx.Deadline()
-					left = time.Until(deadline)
-					return "own", ctx.Err()
-				})
-			if err != nil || got != "own" {
-				t.Errorf("two silent peers = (%q, %v), want this node's own rows", got, err)
-			}
-			if left < requestReadBudget {
-				t.Errorf("the own rows had %s to be read in, want a request's %s", left, requestReadBudget)
-			}
-		})
+		rows.round = &openRound{asks: map[any]*roundAsk{}}
+		var left time.Duration
+		got, err := orOwn(iam.WithOpenConnection(t.Context(), time.Now()), rows, "a caller", "a caller's rows",
+			func(string) time.Duration { return 0 },
+			func(ctx context.Context, _ estate.Callers) (string, error) {
+				<-ctx.Done()
+				return "", ctx.Err()
+			},
+			func(ctx context.Context, _ bool) (string, error) {
+				deadline, _ := ctx.Deadline()
+				left = time.Until(deadline)
+				return "own", ctx.Err()
+			})
+		if err != nil || got != "own" {
+			t.Errorf("two silent peers = (%q, %v), want this node's own rows", got, err)
+		}
+		if left < requestReadBudget {
+			t.Errorf("the own rows had %s to be read in, want a request's %s", left, requestReadBudget)
+		}
 	})
 }
 
