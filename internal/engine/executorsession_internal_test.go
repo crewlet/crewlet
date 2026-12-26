@@ -362,9 +362,11 @@ func TestAStopsAccountReadsEveryRoundsCalls(t *testing.T) {
 // silence lets the delivery stand.
 func TestARunIsHeldToEveryItemItOwes(t *testing.T) {
 	t.Parallel()
-	answers := func(by map[string]types.PickupAnswer, failing string) func(context.Context) (types.PickupAnswer, error) {
-		return func(ctx context.Context) (types.PickupAnswer, error) {
-			return answerOfEvery(ctx, []string{"w-1", "w-2"}, func(_ context.Context, item string) (types.PickupAnswer, error) {
+	two := turn.ParseReply("tool@w-1").WithAlso([]string{"tool@w-2"})
+	answers := func(by map[string]types.PickupAnswer, failing string,
+	) func(context.Context, turn.Reply) (types.PickupAnswer, error) {
+		return func(ctx context.Context, reply turn.Reply) (types.PickupAnswer, error) {
+			return answerOfEvery(ctx, itemsOwed(reply), func(_ context.Context, item string) (types.PickupAnswer, error) {
 				if item == failing {
 					return "", errors.New("no data node answered")
 				}
@@ -373,15 +375,15 @@ func TestARunIsHeldToEveryItemItOwes(t *testing.T) {
 		}
 	}
 	typedThenSilent := map[string]types.PickupAnswer{"w-1": types.PickupTyped, "w-2": types.PickupUnanswered}
-	if delivered, known := heldToItem(t.Context(), "turn-1", []string{"w-1", "w-2"}, true, true,
+	if delivered, known := heldToItem(t.Context(), "turn-1", two, true, true,
 		answers(typedThenSilent, "")); delivered || !known {
 		t.Errorf("a run that answered one of two items: delivered %v known %v, want unmet", delivered, known)
 	}
 	both := map[string]types.PickupAnswer{"w-1": types.PickupTyped, "w-2": types.PickupFinished}
-	if got, err := answers(both, "")(t.Context()); err != nil || got != types.PickupTyped {
+	if got, err := answers(both, "")(t.Context(), two); err != nil || got != types.PickupTyped {
 		t.Errorf("both items answered read %q, %v, want the head's typed answer", got, err)
 	}
-	if _, err := answers(both, "w-2")(t.Context()); err == nil || !strings.Contains(err.Error(), "w-2") {
+	if _, err := answers(both, "w-2")(t.Context(), two); err == nil || !strings.Contains(err.Error(), "w-2") {
 		t.Errorf("a failed read of the second item = %v, want an error naming w-2", err)
 	}
 }
@@ -398,9 +400,10 @@ func TestARunIsHeldToEveryItemItOwes(t *testing.T) {
 func TestALostPickupsRunIsHeldToItsItem(t *testing.T) {
 	t.Parallel()
 	reads := 0
-	read := func(a types.PickupAnswer, err error) func(context.Context) (types.PickupAnswer, error) {
-		return func(context.Context) (types.PickupAnswer, error) { reads++; return a, err }
+	read := func(a types.PickupAnswer, err error) func(context.Context, turn.Reply) (types.PickupAnswer, error) {
+		return func(context.Context, turn.Reply) (types.PickupAnswer, error) { reads++; return a, err }
 	}
+	pickup := turn.ParseReply("tool@w-1")
 	for _, c := range []struct {
 		name             string
 		answer           types.PickupAnswer
@@ -415,21 +418,22 @@ func TestALostPickupsRunIsHeldToItsItem(t *testing.T) {
 		{"a read that failed", "", errors.New("no data node answered"), false, false},
 		{"an answer this build does not know", "pondered", nil, false, false},
 	} {
-		delivered, known := heldToItem(t.Context(), "turn-1", []string{"w-1"}, true, true, read(c.answer, c.err))
+		delivered, known := heldToItem(t.Context(), "turn-1", pickup, true, true, read(c.answer, c.err))
 		if delivered != c.delivered || known != c.known {
 			t.Errorf("%s: delivered %v known %v, want %v and %v", c.name, delivered, known,
 				c.delivered, c.known)
 		}
 	}
 	before := reads
-	if delivered, known := heldToItem(t.Context(), "turn-1", []string{"w-1"}, false, true,
+	if delivered, known := heldToItem(t.Context(), "turn-1", pickup, false, true,
 		read(types.PickupTyped, nil)); delivered || !known || reads != before {
 		t.Errorf("a run whose calls delivered nothing: delivered %v known %v after %d reads",
 			delivered, known, reads-before)
 	}
-	if delivered, known := heldToItem(t.Context(), "turn-1", nil, true, true, nil); !delivered || !known {
-		t.Errorf("a turn with no pickup's item: delivered %v known %v, want its calls' answer",
-			delivered, known)
+	if delivered, known := heldToItem(t.Context(), "turn-1", turn.ToolReply("slack"), true, true,
+		read(types.PickupUnanswered, nil)); !delivered || !known || reads != before {
+		t.Errorf("a turn with no pickup's item: delivered %v known %v after %d reads, want its calls' answer unread",
+			delivered, known, reads-before)
 	}
 }
 

@@ -14,16 +14,16 @@ import (
 
 // ---- the one way a tool is called (ADR-0059) ------------------------------ //
 //
-// EVERY CALLER CALLS A TOOL THROUGH [Invoke]: a phase's surface, the operator
-// surface (an operator's assistant over /operator/mcp and the work API's
-// dispatch), and a replay of a run's submission. So a first-party call is
-// held to its tool's schema whoever makes it, and a caller added later
-// inherits the check by calling a tool at all: a test walks the tree and
-// refuses a tool's Call or CallForTurn invoked anywhere else (a tool
-// delegating to its own variant, and a wrapper forwarding to the tool it
-// wraps, excepted). A seat's executor run is a phase's surface too: every call
-// its harness makes over the tool bridge (internal/api/mcpbridge) is admitted to
-// the run's surface and comes here, with no check of the bridge's own.
+// EVERY CALLER CALLS A TOOL THROUGH [Invoke]: a phase's surface, and the
+// operator surface (an operator's assistant over /operator/mcp and the work
+// API's dispatch). So a first-party call is held to its tool's schema whoever
+// makes it, and a caller added later inherits the check by calling a tool at
+// all: a test walks the tree and refuses a tool's Call or CallForTurn invoked
+// anywhere else (a tool delegating to its own variant, and a wrapper forwarding
+// to the tool it wraps, excepted). A seat's executor run is a phase's surface
+// too: every call its harness makes over the tool bridge (internal/api/mcpbridge)
+// is admitted to the run's surface and comes here, with no check of the bridge's
+// own.
 
 // Invocation is one call of a tool, as its caller makes it.
 type Invocation struct {

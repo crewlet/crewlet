@@ -881,10 +881,9 @@ func (r *Runner) executeAsAgentRun(ctx context.Context, round int, notes string,
 	// The submission tool is on the surface because it is how the executor
 	// says what it did. The harness calls it over the bridge, and the value it
 	// captures here is NEVER READ: every collection, in this process or
-	// another, replays submit_work from the run's durable bridged-call log
-	// into a fresh decoder ([Runner.resumeAgentRun]). What this tool decides
-	// is only what the run is told, and whether the log records the call as
-	// failed, which the replay skips.
+	// another, reads submit_work off the run's durable bridged-call log
+	// ([replaySubmission]). What this tool decides is what the run is told, and
+	// whether the log records the call as failed, which the collection skips.
 	var surface *tools.Surface
 	submit := r.liveWork(func() []ledger.Call { return turn.Record(history, calls(surface)) },
 		func() turn.Surface { return describe(surface) })
@@ -1102,11 +1101,11 @@ func (r *Runner) continueAgentRun(ctx context.Context, history []ledger.Iteratio
 	snapshot := r.seatSnapshot()
 	var surface *tools.Surface
 	// A SUBMISSION CITES THE CARRIED RUN'S CALLS TOO: the relaunched run is
-	// the same round, and the collection judges its submission against
-	// every call the round made ([Runner.resumeAgentRun]) — so the check it
-	// gets as it submits reads them as well, its record's dropped middle
-	// included, or a delivery made before the question, or before the loss,
-	// would be refused here and accepted there.
+	// the same round, and the turn's check judges what it submits against
+	// every call the round made ([turn.Check]) — so the check it gets as it
+	// submits reads them as well, its record's dropped middle included, or a
+	// delivery made before the question, or before the loss, would be refused
+	// here and accepted there.
 	submit := r.liveWork(
 		func() []ledger.Call {
 			carried := append(slices.Clone(logged), ledger.Called(elided)...)
@@ -1521,9 +1520,9 @@ func (r *Runner) ReopenAgentRun(ctx context.Context, state execstate.State,
 
 	snapshot := r.seatSnapshot()
 	var surface *tools.Surface
-	// THE SUBMISSION IT CAPTURES IS NEVER READ: every collection replays
-	// submit_work from the durable log ([Runner.resumeAgentRun]), which skips a
-	// call recorded as failed.
+	// THE SUBMISSION IT CAPTURES IS NEVER READ: every collection reads
+	// submit_work off the durable log ([replaySubmission]), which skips a call
+	// recorded as failed.
 	submit := r.liveWork(
 		func() []ledger.Call {
 			return turn.Record(history, append(slices.Clone(called), calls(surface)...))
@@ -1657,10 +1656,10 @@ func thawed(f execstate.Frozen) (prefetch.Blocks, dispatched) {
 // THE RUN'S OWN TOOL CALLS ARE THE RECORD, replayed from the bridge's durable
 // log, not the surface: the resuming process may not be the launching one, so
 // its surface ([Runner.rebuiltSurface]) has served no call. The submission is
-// in that log too; replaying submit_work through a fresh tool recovers the
-// declared outcome. An absent submission is NOT a value: a run that stopped
-// silent is rescued as incomplete and judged on its record, never given a
-// delivery inferred from its closing prose.
+// in that log too, and is read off it as the run made it ([replaySubmission]).
+// An absent submission is NOT a value: a run that stopped silent is rescued as
+// incomplete and judged on its record, never given a delivery inferred from its
+// closing prose.
 //
 // `history` is the closed rounds ([turn.Record]); `bridged` the run's calls in
 // admission order ([inAdmissionOrder]).
@@ -1676,36 +1675,21 @@ func (r *Runner) resumeAgentRun(ctx context.Context, history []ledger.Iteration,
 	// types.ExecutorCollected. See types.AgentPhaseCompleted.
 	began := time.Now()
 	snapshot := r.seatSnapshot()
-	logged := bridgedLedger(bridged)
 	elided := r.cfg.Resume.Elided
 	unfinished := inAdmissionOrder(r.cfg.Resume.Unfinished)
 
-	// THE REPLAY'S DECODER IS NOT HELD TO WHAT THE LOG KEEPS WHOLE
-	// ([keptWhole]), NOR DOES IT REFUSE A NO_ACTION AFTER AN ACT
-	// ([makingWork]) OR ASK AGAIN WHETHER A RUN CAN TAKE THE WORK OVER
-	// ([Runner.handingOver]): the submission is already made. One a build
-	// before that bound recorded whole is replayed as it stands, and a
-	// no_action the run made before it acted is collected as the run's own
-	// account, which [turn.Check] corrects from the same record.
-	var surface *tools.Surface
-	submit := structured.NewContext(SubmitWorkTool, submitWorkDescription, workSchema,
-		typedPickup(r.cfg.Reply, r.pickupAnswer, decodeWork(r.cfg.Reply,
-			func() []ledger.Call {
-				return turn.Record(history, append(slices.Clone(logged), ledger.Called(elided)...))
-			},
-			func() turn.Surface { return describe(surface) })))
-
 	// THE SURFACE THE RUN LEFT, which the round's record states as what the
-	// run held ([Runner.finishWork]); and the turn's call log, which starts
-	// from what the turn already called.
-	built, err := r.rebuiltSurface(state, snapshot, submit, history,
+	// run held ([Runner.finishWork]), its submission tool among it, which
+	// nothing calls here; and the turn's call log, which starts from what the
+	// turn already called.
+	submit := structured.New(SubmitWorkTool, submitWorkDescription, workSchema, readWork)
+	surface, err := r.rebuiltSurface(state, snapshot, submit, history,
 		roundCalls{of: state.Round, bridged: bridged, unfinished: unfinished, elided: elided})
 	if err != nil {
 		return turn.Work{}, turn.Surface{}, err
 	}
-	surface = built
 
-	replaySubmission(ctx, submit, sinceAnswer(bridged, r.cfg.Resume.Answered))
+	payload, submitted := replaySubmission(ctx, submit, state.Round, sinceAnswer(bridged, r.cfg.Resume.Answered))
 
 	// THE ROUND'S RECORD LISTS ITS CALLS WHOSE OUTCOME IS UNKNOWN after its
 	// calls ([Resume.Unfinished]): the reviewer reads them, and the turn's
@@ -1723,10 +1707,11 @@ func (r *Runner) resumeAgentRun(ctx context.Context, history []ledger.Iteration,
 	res.StartedAt = began.UTC()
 	res.Elapsed = time.Duration(state.LaunchMS)*time.Millisecond + time.Since(began)
 	work, described := r.finishWork(ctx, state.Round, work{
-		submit:  submit,
-		res:     res,
-		surface: surface,
-		run:     run,
+		payload:   payload,
+		submitted: submitted,
+		res:       res,
+		surface:   surface,
+		run:       run,
 	})
 	// The RUN's calls, not this process's surface's — see the doc above —
 	// and every one an EARLIER ATTEMPT's ([turn.Work.Inherited]): the run
@@ -1888,39 +1873,42 @@ func inAdmissionOrder(bridged []BridgedCall) []BridgedCall {
 	return out
 }
 
-// replaySubmission feeds the run's own submit_work call back through a fresh
-// submission tool, so the outcome the harness declared is the one reported.
-// LAST WRITE WINS: a second call is a correction, so calls replay in admission
-// order ([sinceAnswer]'s). A call the decoder rejects is skipped: a malformed
-// submission is the "said nothing" case the rescue path is for.
+// replaySubmission is the report a run made, read off its record by what it says
+// alone ([readWork]), and whether it made one this build reads whole. THE NEWEST
+// SUCCESSFUL CALL ONLY, in admission order ([sinceAnswer]'s): a second call is a
+// correction, so an older one never stands in for it.
 //
-// A SUBMISSION THE RECORD DID NOT KEEP WHOLE IS NEVER REPLAYED, and where it is
-// the newest, nothing is (rescued as incomplete): its marker would read as the
-// whole summary, and an older submission would report a corrected outcome. The
-// log keeps the newest successful one whole (sandbox's MaxSubmissionArgsBytes)
-// and the live tool refuses one past that ([keptWhole]), so this is a run
-// whose own spelling slipped past what the log holds.
-func replaySubmission(ctx context.Context, submit *structured.Tool[workPayload], bridged []BridgedCall) {
-	newest := -1
-	for i, call := range bridged {
-		if call.Name == SubmitWorkTool && !call.Failed {
-			newest = i
-		}
-	}
-	if newest >= 0 && bridged[newest].ArgsBytes > 0 {
-		log.WarnContext(ctx, "agent_run_submission_not_kept", "seq", bridged[newest].Seq,
-			"args_bytes", bridged[newest].ArgsBytes,
-			"detail", "the run's newest submission is not on its record whole, so it is not replayed "+
-				"and the round is collected as one that submitted nothing")
-		return
-	}
-	for _, call := range bridged {
-		if call.Name != SubmitWorkTool || call.Failed || call.ArgsBytes > 0 {
+// NEVER HELD TO WHAT THE TURN OWES: the live tool held it to that and took it
+// ([Runner.liveWork]), and a message the run read since, still unanswered, is
+// [turn.Check]'s and [turn.OverrideDone]'s to find.
+//
+// ONE IT CANNOT REPORT IS LOGGED: one not kept whole leaves nothing, for its
+// marker would read as the whole summary, and one this build cannot read, a
+// later build's shape, leaves the words it can ([wordsOf]).
+func replaySubmission(ctx context.Context, submit tools.Callable, round int, bridged []BridgedCall,
+) (_ workPayload, submitted bool) {
+	for _, call := range slices.Backward(bridged) {
+		if call.Name != SubmitWorkTool || call.Failed {
 			continue
 		}
-		if _, _, err := tools.Invoke(ctx, tools.Invocation{Name: SubmitWorkTool, Tool: submit,
-			Args: tools.ArgsOf(submit, false, call.Args), Where: "replay"}); err != nil {
-			log.WarnContext(ctx, "agent_run_submission_replay_failed", "error", err.Error())
+		if call.ArgsBytes > 0 {
+			log.WarnContext(ctx, "agent_run_submission_not_kept", "round", round, "seq", call.Seq,
+				"args_bytes", call.ArgsBytes,
+				"detail", "the run's newest submission is not on its record whole, so the round is "+
+					"collected as one that submitted nothing")
+			return workPayload{}, false
 		}
+		args := tools.ArgsOf(submit, false, call.Args).Map()
+		w, err := readWork(args)
+		if err != nil {
+			log.WarnContext(ctx, "agent_run_submission_unreadable", "round", round, "seq", call.Seq,
+				"error", err.Error(),
+				"detail", "this build cannot read the submission the run made, so the round is collected "+
+					"as incomplete, with what the submission says that this build can read")
+			return wordsOf(args), false
+		}
+		return w, true
 	}
+	log.WarnContext(ctx, "work_never_submitted", "round", round)
+	return workPayload{}, false
 }
