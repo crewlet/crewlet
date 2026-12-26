@@ -160,8 +160,8 @@ func TestAMemberWhoseListStoppedStepsAside(t *testing.T) {
 	})
 	f.serves()
 
-	if no := notSpared(t, f.clients[well], brokerleave.Spared); !slices.Equal(no.Leaving, []string{f.name(still)}) {
-		t.Errorf("another member is kept by %+v, want %s gone", no, f.name(still))
+	if no := notSpared(t, f.clients[well], brokerleave.Spared); !slices.Equal(no.Off, []string{f.name(still)}) || len(no.Leaving) > 0 {
+		t.Errorf("another member is kept by %+v, want %s, whose streams are off", no, f.name(still))
 	}
 
 	// It goes on hearing the others, by which its node's own restart is judged.
@@ -215,10 +215,10 @@ func TestAMemberWhoseListStoppedStepsAside(t *testing.T) {
 
 // TWO WHOSE LISTS STOPPED AT ONCE: of three neither goes, and each is told by the other's name; of
 // five both do, since the other three go on. Of the three one is let go for its own start all the same, and
-// the other one only once the first is back.
+// the other one only once the first is back; of the five a third one is, past the two that are aside.
 //
 // Mutations: whoever answers counted as staying; a majority asked for by one that goes for its own start, or
-// nothing at all.
+// nothing at all; one that is aside taken for one that is about to go.
 func TestTwoWhoseListsStoppedAtOnce(t *testing.T) {
 	t.Run("of three", func(t *testing.T) {
 		f := newSteppingFleet(t, 3)
@@ -253,9 +253,10 @@ func TestTwoWhoseListsStoppedAtOnce(t *testing.T) {
 			return slices.ContainsFunc(f.Servers, func(s *js.Server) bool { return s.LeadsStream(keptStream) })
 		})
 		f.serves()
-		if no := notSpared(t, f.clients[f.order[3]], brokerleave.Spared); len(no.Leaving) != 2 {
+		if no := notSpared(t, f.clients[f.order[3]], brokerleave.Spared); len(no.Off) != 2 || len(no.Leaving) > 0 {
 			t.Errorf("a third of five is kept by %+v, want the two that are aside", no)
 		}
+		f.goesAlone(f.order[3])() // They have nothing left to take away.
 	})
 }
 
@@ -314,8 +315,8 @@ func TestAMemberTurnedOffByItsServerGoesWithItsNode(t *testing.T) {
 	if is := f.clients[off].SteppedAside(); is != (js.StepAside{}) {
 		t.Errorf("it says %+v of itself, though it never stepped aside", is)
 	}
-	if no := notSpared(t, f.clients[well], brokerleave.Spared); !slices.Equal(no.Leaving, []string{f.name(off)}) {
-		t.Errorf("another member is kept by %+v, want %s gone", no, f.name(off))
+	if no := notSpared(t, f.clients[well], brokerleave.Spared); !slices.Equal(no.Off, []string{f.name(off)}) || len(no.Leaving) > 0 {
+		t.Errorf("another member is kept by %+v, want %s still, as its node goes", no, f.name(off))
 	}
 
 	f.StopMember(off)

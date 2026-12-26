@@ -74,6 +74,11 @@ func (f *fleet) need(name string, broken bool) brokerleave.Need {
 	return n
 }
 
+func withStreams(need brokerleave.Need, streams ...brokerleave.Stream) brokerleave.Need {
+	need.Streams = streams
+	return need
+}
+
 func kept(t *testing.T, err error) *brokerleave.NotSpared {
 	t.Helper()
 	no, ok := errors.AsType[*brokerleave.NotSpared](err)
@@ -137,6 +142,9 @@ func TestTheFirstInTheOrderGoesAtOnce(t *testing.T) {
 
 // WHO KEEPS A MEMBER IS SAID BY NAME AND CAUSE: another one that goes, one that no longer writes
 // its list, one that is silent, a fleet too small, and a stream whose other copies aren't enough.
+//
+// Mutation: take one whose streams are off for one that is about to go; or count a copy that couldn't be
+// compared as whole, or as one that lacks messages.
 func TestAMemberIsKeptByName(t *testing.T) {
 	well := brokerleave.Own{Voters: 3, List: brokerleave.ListLevel}
 	ask := func(t *testing.T, f *fleet, need brokerleave.Need) error {
@@ -164,6 +172,28 @@ func TestAMemberIsKeptByName(t *testing.T) {
 		back.Back()
 		if err := ask(t, f, f.need("a", true)); err != nil {
 			t.Error(err)
+		}
+	})
+	// ONE THAT HAS STEPPED ASIDE says that it leaves for as long as it runs, hours maybe, and is told of by
+	// what ends that. It has nothing left to take away, and keeps none that goes for its own start.
+	t.Run("one that has stepped aside", func(t *testing.T) {
+		f := newFleet(t, "abcde").up("a")
+		f.members["c"].Close()
+		f.joins("c", brokerleave.Own{List: brokerleave.ListOff}).Goes()
+		f.members["e"].Close()
+		need := f.need("a", true)
+		if no := kept(t, ask(t, f, withStreams(need, brokerleave.Stream{Name: "MAIL", Copies: 5, Whole: []string{"b", "c", "d"}}))); len(no.Leaving) > 0 || !strings.Contains(no.Why(), `"c"'s broker has its streams switched off`) {
+			t.Errorf("%+v: %s", no, no.Why())
+		}
+		need.Alone = true
+		leave, err := f.members["a"].Ask(t.Context(), need)
+		if err != nil {
+			t.Fatalf("one that goes for its own start is kept: %v", err)
+		}
+		leave.Back()
+		f.members["d"].Goes()
+		if no := kept(t, ask(t, f, need)); !slices.Equal(no.Leaving, []string{"d"}) {
+			t.Errorf("one that goes for its own start is kept by %+v, want the one that is about to go", no)
 		}
 	})
 	// WHAT IS WRONG WITH EACH, since two lists that stopped leave the third member without a leader:

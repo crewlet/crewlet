@@ -44,10 +44,11 @@
 // found that nothing is lost by its going, it asks only whether ANOTHER ONE GOES ([Alone]). Whoever
 // leaves holds it, and whoever asks, in the order above: one that comes later until it has ended its
 // asking, since it may rely on an answer from before this one asked. One that is silent for the whole
-// time doesn't, nor does one that is broken: that is what it goes in spite of. So a member that goes
-// and can't be heard is not seen here, but on the fleet's record of who is away (internal/coord).
+// time doesn't, nor does one that is broken or whose streams are off: that is what it goes in spite of.
+// So a member that goes and can't be heard is not seen here, but on the fleet's record of who is away
+// (internal/coord).
 //
-// An answer or a question that is lost only makes somebody stay. The orders of events between
+// Else an answer or a question that is lost only makes somebody stay. The orders of events between
 // two and three members are walked through by this package's tests.
 //
 // # Who goes in the end
@@ -124,7 +125,7 @@ const (
 	Here State = "here"
 	// Asking is one that waits for the others' answers.
 	Asking State = "asking"
-	// Leaving is one that goes, or has gone aside: its answers still come.
+	// Leaving is one that goes, or has gone aside ([ListOff]): its answers still come.
 	Leaving State = "leaving"
 )
 
@@ -271,12 +272,14 @@ func (r *round) judge(need Need) *NotSpared {
 		switch {
 		case a.stays():
 			staying[peer] = a
+		case a.List == ListOff:
+			// BEFORE WHETHER IT LEAVES, as one that has stepped aside says for as long as it runs: it has
+			// nothing left to take away, so it keeps none that goes [Alone].
+			no.Off = append(no.Off, a.Name)
 		case a.State != Here:
 			no.Leaving = append(no.Leaving, a.Name)
 		case a.List == ListStopped:
 			no.Stopped = append(no.Stopped, a.Name)
-		case a.List == ListOff:
-			no.Off = append(no.Off, a.Name)
 		default:
 			no.Behind = append(no.Behind, a.Name)
 		}
@@ -336,8 +339,8 @@ func (n *NotSpared) sorted() *NotSpared {
 type NotSpared struct {
 	// Staying is how many of the Voters stay, the member itself not counted.
 	Staying, Voters int
-	// Leaving is the members that go themselves or ask to; Stopped, Off and Behind those whose copy of
-	// the list of streams stands so ([List]); and Silent those that gave no answer.
+	// Leaving is the members that go themselves or ask to, except those in Off; Stopped, Off and Behind
+	// those whose copy of the list of streams stands so ([List]); and Silent those that gave no answer.
 	Leaving, Stopped, Off, Behind, Silent []string
 	// Streams is those that would be left with too few whole copies, and Uncompared those that would only
 	// be where the copies that couldn't be compared lack messages.
