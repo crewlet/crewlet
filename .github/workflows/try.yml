@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/chatlet TestProbeOff 1'
+          - 'one TestAnAttemptThatDiedOverAnEvictionNobodyCanPlaceOpensTheNext'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 3ef7f7da51424ce419e755b5bca9a61431a13f91
+          ref: 5963be04a6d700e6e38b66fb48f3878848170735
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
