@@ -29,7 +29,7 @@
  * single place it is read and the rule that keeps it honest.
  */
 
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import { uiletTone } from "~/ui/primitives.tsx";
 
 import {
@@ -64,7 +64,6 @@ import { usePeekNeighbours } from "~/app/frame/PeekHost.tsx";
 import { PageActions } from "~/app/frame/PageActions.tsx";
 import { href } from "~/app/router.tsx";
 import { useQuery } from "~/lib/useQuery.ts";
-import { underWay } from "~/lib/nodeAway.ts";
 import { dutyName } from "~/lib/duties.ts";
 import { usePublishFleet } from "~/app/Shell.tsx";
 import { useEngineHealth } from "~/lib/store-hooks.ts";
@@ -73,7 +72,6 @@ import { fmtCount, fmtDuration, plural } from "~/lib/format.ts";
 import { useNow } from "~/lib/clock.ts";
 import { configStanding, offRevision, type ConfigStanding } from "~/lib/configStanding.ts";
 import { standingCaption, standingWords } from "./standingWords.ts";
-import type { AwayNode } from "~/contract/fleet.ts";
 import type {
   FleetAnswer,
   FleetDutyLease,
@@ -90,53 +88,8 @@ import { GoneNode, GoneNodes } from "./GoneNodes.tsx";
 import { AwayTag } from "./AwayTag.tsx";
 import { NodeAlarms } from "./NodeAlarms.tsx";
 import { AwayNodes, AwayNote, DownNodeOrders, NodeOrders } from "./NodeOrders.tsx";
+import { FLEET_POLL_MS, useFleet } from "./useFleet.ts";
 import { ROLE_LABELS, LABEL_LABELS } from "~/lib/listNouns.ts";
-
-/**
- * The lease table has no push behind it, so it polls — at 15 seconds, chosen
- * against the lease TTL rather than picked: a poll slower than the TTL would
- * show a node as alive after its lease had already expired somewhere else.
- */
-export const FLEET_POLL_MS = 15_000;
-const POLL_MS = FLEET_POLL_MS;
-
-/**
- * And how often while a node restarts, drains or stops: a restart is over in seconds, so
- * the ordinary poll would show one step of it. The command line's `-wait` asks as often.
- */
-const UNDER_WAY_POLL_MS = 2_000;
-
-/**
- * The fleet as this screen reads it, and `told` for a node's own answer to an order: what
- * it says of itself, where it says anything, stands on screen until the next reading, which
- * is asked for at once.
- */
-function useFleet(enabled = true) {
-  const [moving, setMoving] = useState(false);
-  const read = useQuery("fleet", undefined, {
-    enabled,
-    pollMs: moving ? UNDER_WAY_POLL_MS : POLL_MS,
-  });
-  const [said, setSaid] = useState<{ over: FleetAnswer; by: AwayNode } | null>(null);
-  const { refetch } = read;
-  const data = useMemo(
-    () =>
-      read.data && said?.over === read.data
-        ? {
-            ...read.data,
-            away: [...read.data.away.filter((a) => a.node !== said.by.node), said.by],
-          }
-        : read.data,
-    [read.data, said],
-  );
-  const some = data?.away.some(underWay) ?? false;
-  useEffect(() => setMoving(some), [some]);
-  const told = (by?: AwayNode) => {
-    if (read.data && by) setSaid({ over: read.data, by });
-    refetch();
-  };
-  return { ...read, data, told };
-}
 
 /** The apply status the control plane reports, as a [Tag] variant. */
 const STATUS_TONE: Record<string, "success" | "warning" | "danger" | "neutral"> = {
@@ -241,7 +194,7 @@ function FleetScreen() {
   const { data, loading, error, refusal } = useFleet();
   // THE BROKER'S MEMBERSHIP, polled beside the lease table on the same
   // cadence: a member that died is noticed on both at once.
-  const broker = useQuery("fleet_broker", undefined, { pollMs: POLL_MS });
+  const broker = useQuery("fleet_broker", undefined, { pollMs: FLEET_POLL_MS });
   // THE COLUMN'S "n behind on config" IS THIS READING, not a second poll.
   usePublishFleet(data);
   const { open: openPeek } = usePeekControls();
