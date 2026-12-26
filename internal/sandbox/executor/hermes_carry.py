@@ -1662,6 +1662,8 @@ GUARDED_LEAVES = ("enabled", "disabled", "tools", "headers")
 MCP_PLACES = ("tools.mcp.transport", "tools.mcp.config", "tools.mcp_tool_config")
 MCP_NAMES = ("_load_mcp_config", "_suspicious_mcp_issues", "_malformed_cost_table")
 BUDGET_PLACES = ("tools.results", "tools.budget_config")
+# Where the registry of background commands is, by release: 1.1's place, then 0.23's.
+REGISTRY_PLACES = ("terminal_backends.process_registry", "tools.process_registry")
 
 
 def mcp_config():
@@ -2056,6 +2058,12 @@ PLUGIN_INTERNALS = (
      (("hermes_cli.plugins", "'post_tool_call'"),)),
     ("a repository cloned during the run is not handed its instructions and skills",
      (("hermes_cli.plugins", "'transform_tool_result'"),)),
+    ("a command the run leaves running ends with it",
+     ((REGISTRY_PLACES, "process_registry"), (REGISTRY_PLACES, "ProcessRegistry.list_sessions"))),
+    ("a turn Hermes opens itself and that ends with no answer holds the run open",
+     (("hermes_cli.plugins", "'on_session_end'"), ("hermes_cli.plugins", "'api_request_error'"))),
+    ("the agent may be told twice of a command's end",
+     ((REGISTRY_PLACES, "ProcessRegistry.is_completion_consumed"),)),
 )
 
 
@@ -2111,10 +2119,13 @@ def lost_to_plugin():
     for loses, entries in PLUGIN_INTERNALS:
         gone = []
         for module, name in entries if loses else ():
-            try:
-                spec = importlib.util.find_spec(module)
-            except ModuleNotFoundError:  # its package is gone
-                spec = None
+            spec = None
+            for place in (module,) if isinstance(module, str) else module:
+                try:
+                    spec = spec or importlib.util.find_spec(place)
+                except ModuleNotFoundError:  # its package is gone
+                    continue
+            module = module if isinstance(module, str) else spec.name if spec else module[0]
             if spec is None:
                 gone.append(module)
             elif name is not None and not has(spec, name):

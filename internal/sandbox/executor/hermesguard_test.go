@@ -861,6 +861,13 @@ func TestAHermesCheckThatCannotBeMadeIsSaidAndTakesNoOtherWithIt(t *testing.T) {
 				"def collect_directory_manifests():\n    return []\n")
 		}, said: []string{"Hermes Agent does not list the run's plugin crewlet-runner, so its responses are not recorded, no note reaches it " +
 			"while it works and no skill it loads is reported"}},
+		"the registry of commands gone": {moved: gone("tools/process_registry.py"),
+			said: []string{"a command the run leaves running ends with it, since this Hermes Agent has no terminal_backends.process_registry",
+				"the agent may be told twice of a command's end, since this Hermes Agent has no terminal_backends.process_registry"}},
+		"the registry's word on an end renamed": {moved: func(t *testing.T, bin string) {
+			executor.HermesRenamed(t, bin, "tools/process_registry.py", "is_completion_consumed")
+		}, said: []string{"the agent may be told twice of a command's end, since this Hermes Agent has no " +
+			"tools.process_registry.ProcessRegistry.is_completion_consumed"}},
 		"a logger gone": {moved: gone("agent/stream_diag.py"),
 			said: []string{"a model request Hermes loses and sends again is not counted, since this Hermes Agent has no agent.stream_diag"}},
 		"a loss's warning renamed": {moved: func(t *testing.T, bin string) {

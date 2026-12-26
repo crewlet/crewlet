@@ -24,8 +24,9 @@ import (
 // the route's contract: when a report goes out, what is asked again and how
 // soon, which answers end the run, and the record of each try the engine reads
 // when none reaches it. An adapter only says what its run is doing now
-// ([holdSource]) and acts on the word it is given: codex-hold for one turn's
-// end, hold-stdio for a plugin's whole run, by the lines [runHoldStdio] names.
+// ([holdSource]) and acts on the word it is given: codex-hold and hermes-hold
+// for one turn's end, hold-stdio for a plugin's whole run, by the lines
+// [runHoldStdio] names.
 
 // holdConfig is one adapter's way into the client: the route, read from the
 // environment and never a command line's; the record of its tries; the last

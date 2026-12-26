@@ -38,6 +38,9 @@ type holdRoute struct {
 	got     chan heldReportBody
 	url     string
 	beat    string
+	// seen, where set before the run, is called with each report and its number,
+	// from 1, before it is answered.
+	seen func(n int, r heldReportBody)
 }
 
 func newHoldRoute(t *testing.T, answers ...string) *holdRoute {
@@ -50,8 +53,11 @@ func newHoldRoute(t *testing.T, answers ...string) *holdRoute {
 		h.mu.Lock()
 		h.reports = append(h.reports, report)
 		answer := answers[min(len(h.reports), len(answers))-1]
-		beat := h.beat
+		beat, n := h.beat, len(h.reports)
 		h.mu.Unlock()
+		if h.seen != nil {
+			h.seen(n, report)
+		}
 		if report.Working && beat != "" {
 			_ = os.WriteFile(beat, nil, 0o600)
 		}
