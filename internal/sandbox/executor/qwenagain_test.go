@@ -61,9 +61,9 @@ func qwenSized(tokens string) string { return `,"usageMetadata":{"promptTokenCou
 // Mutations, each red: drop on any two records, or on none; take a size of 0 or
 // none for an equal one; allow sizes one apart; drop a record that makes a call;
 // read past a record that does not read, or past a compaction within the reply;
-// match without the last reply; hold an earlier prompt's words to the rule; join
-// the replies in one transcript entry; end one at a subagent's request; leave the
-// note out.
+// match without the last reply; go by a record only part of whose words were
+// streamed; hold an earlier prompt's words to the rule; join the replies in one
+// transcript entry; end one at a subagent's request; leave the note out.
 func TestAQwenReplyStartedOverIsInTheAnswerOnceAndOneContinuedIsWhole(t *testing.T) {
 	t.Parallel()
 	const half, more, whole, end = "All checks ", "All checks but two ", "All checks passed.", "passed."
@@ -111,6 +111,8 @@ func TestAQwenReplyStartedOverIsInTheAnswerOnceAndOneContinuedIsWhole(t *testing
 			half + end, false},
 		"the last reply not recorded": {one(half, whole), opened + qwenReplied(half, qwenSized("5790")), half + whole,
 			false},
+		"a record of words not streamed": {one(half, whole), opened + qwenReplied("Before. ", qwenSized("5700")) +
+			qwenReplied(whole, qwenSized("5790")), half + whole, false},
 		"no chat file": {one(half, whole), "", half + whole, false},
 		"an earlier prompt's reply": {[]qwenAsked{{"p1", "First. "}, {"p2", half}, {"p2", whole}},
 			opened + qwenReplied("First. ", qwenSized("5790")) + brief + qwenReplied(half, qwenSized("6000")) +
@@ -160,11 +162,21 @@ func TestAQwenReplyStartedOverIsInTheAnswerOnceAndOneContinuedIsWhole(t *testing
 func TestAQwenAnswerCollectedEarlyHoldsAReplyStartedOverOnce(t *testing.T) {
 	t.Parallel()
 	const half, whole = "All checks ", "All checks passed."
-	runner := executor.NewQwenCode()
-	stream := strings.ReplaceAll(qwenAskedStream(qwenAsked{"p1", half}, qwenAsked{"p1", whole}), "SID", fixtureSession)
-	b := qwenChargeBox(t, runner, []byte(qwenReplied(half, qwenSized("5790"))+qwenReplied(whole, qwenSized("5790"))),
-		0, stream, "")
-	b.Put(executor.PathsFor(b).Finishing(), `{"v":1,"code":0,"passes":["memory"],"bound_s":300}`)
+	// A box with a shell, which finds the chat file, and no report, which would
+	// stand in the answer's place.
+	runner, b := qwenBoxAt(t, "0.32.0", "exit 2\n")
+	p := executor.PathsFor(b)
+	for file, holds := range map[string]string{
+		executor.QwenCode{}.Output(p).Stdout: strings.ReplaceAll(qwenAskedStream(qwenAsked{"p1", half},
+			qwenAsked{"p1", whole}), "SID", fixtureSession),
+		p.QwenDir() + "/projects/-w/chats/" + fixtureSession + ".jsonl": qwenReplied(half, qwenSized("5790")) +
+			qwenReplied(whole, qwenSized("5790")),
+		p.Finishing(): `{"v":1,"code":0,"passes":["memory"],"bound_s":300}`,
+	} {
+		if err := b.WriteFile(t.Context(), file, []byte(holds)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{SessionID: fixtureSession, InPasses: true,
 		Finishing: true}, queue.NewAnswerBudget(nil))
 	if err != nil || !res.Success || res.Text != whole {
