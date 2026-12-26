@@ -14,10 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog ./internal/worklet'
-          - 'suite ./internal/engine'
-          - 'seeds 10070000-10070500 10080000-10080500'
+          - 'seeds 10090179-10090180 10090111-10090112 10070175-10070176 10070067-10070068'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 2229bee39f01e4b314e1f40a88060a5fa4365b93
+          ref: 233a21faaea0bcbc1b922b87d7cb204cfe7ab879
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
