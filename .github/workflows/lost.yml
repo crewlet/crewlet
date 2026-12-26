@@ -1,0 +1,26 @@
+name: large-read
+on: push
+permissions:
+  contents: read
+jobs:
+  read:
+    name: read ${{ matrix.n }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: rig
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 60fbbbc4afabd98c45e2280a237a8bffbbb7b010
+          path: tree
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tree/go.mod
+          cache: false
+      - run: bash rig/run.sh

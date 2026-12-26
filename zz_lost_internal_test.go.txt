@@ -1,0 +1,89 @@
+package jetstream
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
+)
+
+var zzBegan = time.Now()
+
+func zzSay(format string, args ...any) {
+	fmt.Fprintf(os.Stdout, "ZZ %d %7.2f %s\n", os.Getpid(), time.Since(zzBegan).Seconds(), fmt.Sprintf(format, args...))
+}
+
+// zzLog is the broker's own words, notices too.
+type zzLog struct{}
+
+func (zzLog) Noticef(f string, a ...any) {
+	if s := fmt.Sprintf(f, a...); strings.Contains(s, "low") || strings.Contains(s, "clos") || strings.Contains(s, "tale") {
+		zzSay("NOTICE %s", s)
+	}
+}
+func (zzLog) Warnf(f string, a ...any)  { zzSay("WARN %s", fmt.Sprintf(f, a...)) }
+func (zzLog) Errorf(f string, a ...any) { zzSay("ERROR %s", fmt.Sprintf(f, a...)) }
+func (zzLog) Fatalf(f string, a ...any) { zzSay("FATAL %s", fmt.Sprintf(f, a...)) }
+func (zzLog) Debugf(f string, a ...any) {
+	if s := fmt.Sprintf(f, a...); strings.Contains(s, "losed") {
+		zzSay("DEBUG %s", s)
+	}
+}
+func (zzLog) Tracef(string, ...any) {}
+
+func TestZZLost(t *testing.T) {
+	var policy server.WriteTimeoutPolicy = server.WriteTimeoutPolicyDefault
+	if os.Getenv("ZZ_RETRY") != "" {
+		policy = server.WriteTimeoutPolicyRetry
+	}
+	ns, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, NoSigs: true, JetStream: true,
+		StoreDir: brokertest.TempDir(t), JetStreamMaxStore: brokertest.StoreMaxBytes, WriteTimeout: policy,
+		MaxPayload: int32(queue.MaxPayloadBytes), Authorization: leaderReadsToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ns.SetLogger(zzLog{}, true, false)
+	go ns.Start()
+	t.Cleanup(func() { ns.Shutdown(); ns.WaitForShutdown() })
+	if !ns.ReadyForConnections(30 * time.Second) {
+		t.Fatal("not ready")
+	}
+	q, err := Open(t.Context(), Config{URL: ns.ClientURL(), Token: leaderReadsToken, ServerName: accountNode, Process: accountProcess})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { zzSay("END failed=%t", t.Failed()) })
+	q.nc.SetDisconnectErrHandler(func(_ *nats.Conn, err error) { zzSay("CLIENT disconnected: %v", err) })
+	q.nc.SetReconnectHandler(func(*nats.Conn) { zzSay("CLIENT reconnected") })
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		var was string
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(time.Second):
+			}
+			s := q.nc.Stats()
+			c, _ := ns.Connz(&server.ConnzOptions{})
+			pending := ""
+			for _, one := range c.Conns {
+				pending += fmt.Sprintf(" cid %d waits %d KiB out %d", one.Cid, one.Pending>>10, one.OutMsgs)
+			}
+			now := fmt.Sprintf("in %d msgs %d KiB, out %d msgs, reconnects %d;%s; slow %d", s.InMsgs, s.InBytes>>10, s.OutMsgs, s.Reconnects, pending, ns.NumSlowConsumers())
+			if now != was {
+				zzSay("STAT %s", now)
+			}
+			was = now
+		}
+	}()
+	readWholeFromTheLeader(t, q)
+}
