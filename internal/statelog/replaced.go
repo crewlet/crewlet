@@ -297,9 +297,9 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		return nil, err
 	}
 	anew := !held || IdentityOf(cp.KeyedTo, in.StreamCreatedAt, !cp.KeyedTo.IsZero()) != StreamSame
-	at := cp.At.Generation
+	at, place := cp.At.Generation, cp.At.Seq
 	if anew {
-		at, own = 0, nil // its number is of another log
+		at, place, own = 0, 0, nil // its number is of another log
 	}
 	records, err := openersOn(ctx, d, spec, enc, log, 0)
 	if err != nil || len(records) == 0 {
@@ -336,8 +336,11 @@ func FollowOf(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEnco
 		if err != nil {
 			return nil, fmt.Errorf("statelog: decode over which rows %s's generation %d was opened: %w", spec.Name, r.gen, err)
 		}
-		if r.writer == in.Node && len(says.Rows) > 0 && says.Rows[0].Held.is(mine) && unseen {
-			continue // that reanchor died before it committed, and is done again
+		if r.writer == in.Node && len(says.Rows) > 0 && says.Rows[0].Held.is(mine) && unseen &&
+			Replayable(place, in.FirstSeq) {
+			// THAT REANCHOR DIED before it committed, and is done again. Not where a trim took what comes next:
+			// had it committed, its rows read that, and these would stand under one number without it.
+			continue
 		}
 		newest = followable{r, says}
 		if r.writer == in.Node || facts.belongs(gates, subject, r.gen) {
@@ -646,7 +649,10 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 		}
 		switch {
 		case !r.Held.StreamCreatedAt.IsZero() && r.Held.nothing():
-			continue // they held nothing
+			// THEY HELD NOTHING, and read the log from where it began then. Once a trim took its first records, that
+			// may be after what these rows had read of it.
+			f.More = f.More || in.FirstSeq > 1 && !mine.nothing()
+			continue
 		case !r.Restored && live:
 			onIt, err := HoldsRecord(ctx, log, r.Held.Seq, r.Held.StoredAt)
 			if err != nil {

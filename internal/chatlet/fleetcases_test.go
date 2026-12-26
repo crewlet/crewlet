@@ -1389,6 +1389,9 @@ func TestAReanchorMeanwhileStopsOneUnderTheForceFlag(t *testing.T) {
 			}
 			d.says(err.Error(), named+" opened generation", "stop "+named+" and re-run with the force flag")
 			d.goesOn(true)
+			if tc.behind {
+				opened++ // its record can be of a database that read what the trim took
+			}
 			if at := d.stands(); at.gen != opened {
 				w.fails("d stands at %d, want %d", at.gen, opened)
 			}

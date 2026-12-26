@@ -353,3 +353,95 @@ func TestWhatLandsAfterASecondRestoreIsApplied(t *testing.T) {
 		})
 	}
 }
+
+// A REANCHOR THAT MAY HAVE BEEN FINISHED ISN'T DONE AGAIN UNDER ITS NUMBER where a trim took what its rows
+// read next: b's older database, put back, would stand beside this one under the same number with rows that
+// these can't have.
+//
+// Mutation: do it again wherever its record says the very rows that these are.
+func TestAReanchorIsntDoneAgainOverATrim(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	a.opensRoom(1)
+	a.opensRoom(2)
+	a.sync()
+	b.sync()
+	w.again(1)
+	a.goesOn(false)
+	b.replaced(nil)
+	w.nodes = []*fleetNode{b}
+	b.takes("a", false)
+	b.goesOnAsTold()
+	at := b.stands()
+	kept := b.copied()
+	w.trimmedTo(at.seq)
+	b.replaced(nil)
+	b.staysOutUnasked()
+	b.goesOnByWord()
+	if now := b.stands(); now.gen <= at.gen {
+		w.fails("b goes on in generation %d with %v, want one past %d, in which it had %v", now.gen, b.rooms(), at.gen,
+			kept.rooms())
+	}
+}
+
+// ROWS THAT HOLD A BEGINNING THAT WAS TRIMMED OFF ARE OTHERS THAN AN EMPTY DATABASE'S: b opened a generation
+// without any rows, from where the log began by then, and an older copy of its database, with the first room, is
+// put back. It opens the next one, unasked, since it loses nothing.
+//
+// Mutation: take a generation that was opened over nothing for one that any rows go on in.
+func TestACopyWithATrimmedBeginningOpensItsOwnGeneration(t *testing.T) {
+	t.Parallel()
+	for name, first := range map[string]uint64{"the log as it stood": 2, "trimmed again since": 3} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "b")
+			b := w.nodes[0]
+			b.opensRoom(1)
+			b.opensRoom(2)
+			b.sync()
+			kept := b.copied()
+			b.opensRoom(3)
+			b.sync()
+			w.trimmedTo(2)
+			b.replaced(nil)
+			b.goesOnAsTold()
+			at, without := b.stands(), b.rooms()
+			if slices.Contains(without, "room-1") || !slices.Contains(without, "room-3") {
+				w.fails("b holds %v, want what the trimmed log still has and no more", without)
+			}
+			w.trimmedTo(first)
+			b.replaced(kept)
+			b.staysOutUnasked("lost its first records, and an eviction of this node can be among them", "force flag")
+			b.goesOnAsTold()
+			if now := b.stands(); now.gen <= at.gen || !slices.Contains(b.rooms(), "room-1") || !slices.Contains(b.rooms(), "room-3") {
+				w.fails("b goes on in generation %d with %v, want one past %d, in which it had %v", now.gen,
+					b.rooms(), at.gen, without)
+			}
+		})
+	}
+}
+
+// AND THE OTHER WAY ROUND: the generation was opened over rows that hold a beginning trimmed off since, and an
+// empty database comes after. It is asked about that beginning, and opens the next one.
+//
+// Mutation: let an empty database go on in a generation whose rows had read what the log no longer has.
+func TestAnEmptyDatabaseAfterATrimmedBeginningOpensItsOwnGeneration(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "b")
+	b := w.nodes[0]
+	b.opensRoom(1)
+	b.opensRoom(2)
+	b.opensRoom(3)
+	b.sync()
+	w.again(2)
+	b.goesOn(false)
+	at, with := b.stands(), b.rooms()
+	w.trimmedTo(2)
+	b.replaced(nil)
+	b.staysOutUnasked("force flag")
+	b.goesOnAsTold()
+	if now := b.stands(); now.gen <= at.gen || slices.Contains(b.rooms(), "room-1") {
+		w.fails("b goes on in generation %d with %v, want one past %d, in which it had %v", now.gen, b.rooms(), at.gen, with)
+	}
+}
