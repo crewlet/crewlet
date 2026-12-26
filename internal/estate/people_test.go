@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -178,6 +179,70 @@ func TestAPeoplePageComesFromRowsHoldingWhatItMust(t *testing.T) {
 			}
 			if want := map[string]iamdomain.Through{"first": tc.first, "next": tc.next}[tc.from]; held != want {
 				t.Errorf("the page's rows are said to hold %+v, want %+v", held, want)
+			}
+		})
+	}
+}
+
+// A DATA NODE OF THE BUILD BEFORE THE PEOPLE READS IS PASSED OVER by every one of them,
+// as one without rows is: it ran nothing and doesn't know the name. With no other
+// node a read is refused as nobody's to serve. Mutation: declare a read that isn't
+// idempotent, or answer an unknown name as a failure.
+func TestANodeBeforeThePeopleReadsIsPassedOver(t *testing.T) {
+	t.Parallel()
+	reads := map[string]func(context.Context, People) error{
+		"identity.people": func(ctx context.Context, p People) error {
+			_, err := p.People(ctx, iamdomain.PeopleQuery{})
+			return err
+		},
+		"identity.holdings":        func(ctx context.Context, p People) error { _, err := p.Holdings(ctx, ""); return err },
+		"identity.person":          func(ctx context.Context, p People) error { _, err := p.Person(ctx, "p-1"); return err },
+		"identity.person_by_login": func(ctx context.Context, p People) error { _, err := p.PersonByLogin(ctx, "jane.doe"); return err },
+		"identity.credentials":     func(ctx context.Context, p People) error { _, err := p.Credentials(ctx, "p-1"); return err },
+		"identity.sessions":        func(ctx context.Context, p People) error { _, err := p.Sessions(ctx, "p-1"); return err },
+		"identity.invitations": func(ctx context.Context, p People) error {
+			_, err := p.Invitations(ctx, iamdomain.InvitationsQuery{})
+			return err
+		},
+		"identity.seat_claims": func(ctx context.Context, p People) error { _, err := p.SeatClaims(ctx); return err },
+		"identity.history": func(ctx context.Context, p People) error {
+			_, err := p.History(ctx, iamdomain.HistoryQuery{})
+			return err
+		},
+		"identity.position_at": func(ctx context.Context, p People) error { _, err := p.PositionAt(ctx, peopleLog); return err },
+	}
+	if have := reflect.TypeFor[People]().NumMethod(); have != len(reads) {
+		t.Fatalf("People has %d reads and this case asks %d", have, len(reads))
+	}
+	for name, read := range reads {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFleet(t, "data-a", "data-b")
+			_, first := f.first(t, f.client)
+			met := make(chan struct{}, 4)
+			before := func(n *fakeNode) {
+				n.people = &peopleRows{through: peopleAt(50)}
+				n.olderBuild = func(r request) request {
+					if r.Op == name {
+						r.Op += ".undeclared"
+						met <- struct{}{}
+					}
+					return r
+				}
+			}
+			first.set(before)
+			f.other(first).set(func(n *fakeNode) { n.people = &peopleRows{through: peopleAt(50)} })
+			people := f.client.People(peopleAt(50), nil)
+			if err := read(t.Context(), people); err != nil {
+				t.Errorf("with one node of the older build: %v, want the other node's answer", err)
+			}
+			if len(met) != 1 {
+				t.Errorf("the older node was asked %d times, want once before the other", len(met))
+			}
+			f.other(first).set(before)
+			var unserved *ErrUnserved
+			if err := read(t.Context(), people); !errors.As(err, &unserved) {
+				t.Errorf("with both of the older build: %v, want it unserved", err)
 			}
 		})
 	}
