@@ -65,6 +65,12 @@ func (Kimi) Name() string { return KimiName }
 // tool run again, and its model read "fetch failed" (measured on 2.7.2).
 func (Kimi) MCPCallCeiling() time.Duration { return kimiMCPCallCeiling }
 
+// NamesTool is `mcp__<server>__<tool>` (measured on 2.7.2), cut past 64 characters;
+// whether it writes a `-` of either as `_` was not measured, so both are read.
+func (Kimi) NamesTool(name, server, tool string) bool {
+	return name == mcpToolName(server, tool) || name == mcpToolName(underscored(server), underscored(tool))
+}
+
 // ResidentPeak is measured on 2.7.2 (residentpeak.go): MiB at
 // one turn, then resuming 16, 64, 128 and 256 MiB of session.
 func (Kimi) ResidentPeak() ResidentPeak { return measuredPeak("2.7.2", 378, 667, 915, 1317, 1581) }

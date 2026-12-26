@@ -62,6 +62,10 @@ func (AntigravityCLI) Name() string { return AntigravityCLIName }
 // 3m0s, and with 250 a 200-second call finished (measured).
 func (AntigravityCLI) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is none: its model is told a server's tools by their own names and calls
+// one through [agyCallMCPTool], naming its server apart (measured on 1.5.30).
+func (AntigravityCLI) NamesTool(string, string, string) bool { return false }
+
 // ResidentPeak is measured on 1.5.30 (residentpeak.go), the session sized by
 // its conversation file, the archive's one member, which holds about 4.2
 // times the replies' text. Each point is the nearest size measured at or

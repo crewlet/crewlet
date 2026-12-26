@@ -56,6 +56,11 @@ func (ClaudeCode) Name() string { return ClaudeCodeName }
 // answered whole under a 1050-second bound).
 func (ClaudeCode) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `mcp__<server>__<tool>`, each cleaned by [claudeMCPName].
+func (ClaudeCode) NamesTool(name, server, tool string) bool {
+	return name == claudeToolPrefix(server)+"__"+claudeMCPName(tool)
+}
+
 // ResidentPeak is measured on 2.1.330 (residentpeak.go): MiB at one turn, then
 // resuming 16, 64, 128 and 256 MiB of session. SERIES-WIDE, as the runner is
 // (its profile's executor series): Claude Code ships too often to pin one

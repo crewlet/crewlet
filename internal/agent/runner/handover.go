@@ -23,7 +23,7 @@ import (
 func (r *Runner) liveWork(called func() []ledger.Call, surface func() turn.Surface) *structured.Tool[workPayload] {
 	return structured.NewContext(SubmitWorkTool, submitWorkDescription, workSchema,
 		r.handingOver(r.answeringJoined(typedPickup(r.cfg.Reply, r.pickupAnswer,
-			keptWhole(makingWork(r.cfg.Reply, called, surface))), called, surface)))
+			keptWhole(makingWork(r.cfg.Reply, called, surface))), called, surface))).Citing("deliveries")
 }
 
 // handingOver is decode with a handed_over held to a run that can take the work
