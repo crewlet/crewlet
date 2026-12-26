@@ -45,6 +45,7 @@ type Connection struct {
 // part is one agent's.
 type part struct {
 	name    string
+	on      bool
 	answers map[string]any
 }
 
@@ -60,17 +61,32 @@ func Of(c *config.Company, name string) (*Connection, error) {
 	if _, ok := c.Modules[installed]; !ok {
 		return nil, fmt.Errorf("%w: %q", ErrNone, name)
 	}
+	return build(c, name, installed, held.Settings, made)
+}
+
+// New is what connects the module installed as installed under a name of the
+// caller's choice, which a second account at the same app needs. It fails with
+// what is wrong with the name ([config.Company.CanConnect]), and as [Of] does.
+func New(c *config.Company, name, installed string) (*Connection, error) {
+	if err := c.CanConnect(name, installed); err != nil {
+		return nil, err
+	}
+	return build(c, name, installed, nil, false)
+}
+
+func build(c *config.Company, name, installed string, answers map[string]any, made bool) (*Connection, error) {
 	d, read := c.Module(installed)
 	if !read {
 		return nil, config.ModuleUnavailable(installed, errors.New("this node has not read its package"))
 	}
 	out := &Connection{
-		Name: name, Module: d, Installed: installed, Made: made, answers: held.Settings, agents: map[string]part{},
+		Name: name, Module: d, Installed: installed, Made: made, answers: answers, agents: map[string]part{},
 	}
 	for role := range c.EachRole() {
 		if role.Kind != org.KindHuman {
+			own := role.Integrations.Connections[name]
 			out.agents[role.IdentityKey()] = part{
-				name: role.Name, answers: role.Integrations.Connections[name].Settings,
+				name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings,
 			}
 		}
 	}
@@ -182,3 +198,6 @@ func (c *Connection) HasAgent(handle string) bool {
 	_, ok := c.agents[handle]
 	return ok
 }
+
+// On reports whether the agent with this handle is turned on at the connection.
+func (c *Connection) On(handle string) bool { return c.agents[handle].on }
