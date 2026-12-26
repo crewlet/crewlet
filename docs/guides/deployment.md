@@ -975,7 +975,17 @@ A listing, a watch, a live feed and a download each read the broker through a co
 
 A node that was killed can't, so its next start has the broker remove what its earlier processes left, and logs `left_consumers_removed` with their number. It spares those of the process holding the node's presence, so a second server given the same id by mistake never deafens the one at work.
 
-The broker removes an idle one by itself, a live feed's after a minute. But only the member holding it counts that minute, and it starts again whenever that member does. Left to that, a server that failed soon after every start would leave a few more each time, until a stream held as many as its server allows and no node of the fleet could start.
+The broker removes an idle one by itself, a live feed's after a minute. But only the member holding it counts that minute, and it starts again whenever that member does. Left to that, a server that failed soon after every start would leave a few more each time, until a stream held as many as [its server allows](#the-consumer-limit-every-server-must-lift) and no node of the fleet could start.
+
+#### The consumer limit every server must lift
+
+Every agent has two consumers on the one stream `CREWLET_AGENT`, and two more while it works; every node has some on the others. From 2.15 on, nats-server allows a stream **1,000** where nothing sets a limit, and it reads an unlimited stream or account as nothing set. That is 250 agents all at work. The next consumer is refused: a new agent's mailbox, or a live feed, without which a node doesn't start. The refusal names the stream and the setting:
+
+```text
+create a stream consumer on crewlet.events.>: nats: API error: code=400 err_code=10026 description=maximum consumers limit reached — CREWLET_EVENTS holds as many consumers as its server or the account allows, fewer than this company needs: set jetstream { limits { default_max_consumers: -1 } } in the configuration of every server stream.url reaches (unset, nats-server allows 1000), and leave the account's max_consumers unlimited. An embedded broker never answers this
+```
+
+Set `default_max_consumers: -1` in `jetstream { limits { … } }` on every server `stream.url` reaches. An embedded broker is started with it.
 
 #### The largest message every server must carry
 
