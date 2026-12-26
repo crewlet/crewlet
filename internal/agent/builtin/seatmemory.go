@@ -291,7 +291,7 @@ func seatMemoryRefusal(ctx context.Context, t SeatMemoryTarget, err error) (tool
 		return refusedBy(tools.RefusalInvalid, err, fmt.Sprintf("Nothing of %s's harness memory was "+
 			"deleted: %v", t.Handle, err)), true
 	}
-	return nodeFailure(ctx, DeleteSeatMemoryTool, err, "Deleting "+t.Handle+
+	return nodeWriteFailure(ctx, DeleteSeatMemoryTool, err, "Deleting "+t.Handle+
 		"'s harness memory failed", "Whether it was deleted is unknown; sending the same request again is safe."), true
 }
 

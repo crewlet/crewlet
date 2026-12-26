@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/caveat"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/incarnation"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/rendezvous"
@@ -795,6 +796,16 @@ func (w *walk) heldAnswer(ctx context.Context, spec *opSpec) (any, error) {
 	return w.fallback.value, w.fallback.err
 }
 
+// answers reports whether a node's err may be the walk's answer. A REFUSAL IS NONE
+// once another node was sent the write and said nothing: that one may have made it,
+// and may be why this one refuses. What says that something landed still is, and so is
+// a session that is over: the ledger answers for the end the silent node was sent.
+func (w *walk) answers(err error) bool {
+	return err == nil || len(w.unanswered) == 0 || errors.As(err, new(*iamdomain.NotReadBack)) ||
+		errors.As(err, new(*worklet.MoveStopped)) || errors.As(err, new(*worklet.SubtreeStopped)) ||
+		errors.Is(err, iamdomain.ErrSessionEnded)
+}
+
 // peerRefused logs the data node whose condition failure is, as it is handed
 // back as this node's answer, at the level the surface logs the condition at
 // ([statelog.ConditionLevel]). This is the one place that knows whose it was:
@@ -1134,6 +1145,8 @@ func (r *Router) tryLocal(ctx context.Context, spec *opSpec, x exchange, acceptL
 		w.fallback = &held{err: ran}
 		w.paid(ran)
 		w.note("%s: %v", r.self, ran)
+	case !w.answers(ran):
+		w.note("%s: %v", r.self, ran)
 	default:
 		return value, true, ran
 	}
@@ -1332,6 +1345,10 @@ func (r *Router) settle(ctx context.Context, spec *opSpec, x exchange, node stri
 		if unvouched(spec, nil, failure) {
 			w.fallback = &held{err: failure, node: node}
 			w.note("%s: unvouched", node)
+			return nil, false, nil
+		}
+		if !w.answers(failure) {
+			w.note("%s: %v", node, failure)
 			return nil, false, nil
 		}
 		peerRefused(ctx, spec, node, failure)
