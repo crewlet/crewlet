@@ -127,7 +127,8 @@ func TestTheEnginesOwnRequestTakesReadsAndItsListAlone(t *testing.T) {
 			"certifies too little", len(taken), len(refusedToItAlone))
 	}
 	for _, a := range []authz.Action{authz.ActionSecretReveal, authz.ActionConfigWrite, authz.ActionToolsRestart,
-		authz.ActionModelsClear, authz.ActionToolsDraft, authz.ActionFleetOperate, authz.ActionAdvisorAlone} {
+		authz.ActionModelsClear, authz.ActionToolsDraft, authz.ActionFleetOperate, authz.ActionFleetTrust,
+		authz.ActionAdvisorAlone} {
 		if !refusedToItAlone[a] {
 			t.Errorf("%s was not refused to the engine where a person is admitted", a)
 		}
@@ -167,13 +168,14 @@ func TestTheEnginesOwnRequestSendsAWriteOnlyOnItsList(t *testing.T) {
 	}
 }
 
-// WHAT THE ADVISOR MAY DO UNASKED IS A PERSON'S TO CHANGE: an administrator at
-// a fresh proof, and never a machine token, Ask Crewlet with an approved
-// request, an agent's seat or the engine itself, each holding everything.
+// WHAT THE ADVISOR MAY DO UNASKED IS A PERSON'S TO CHANGE, AND SO IS WHAT A NODE
+// TRUSTS: an administrator's at a fresh proof, and never a machine token's, Ask
+// Crewlet's with an approved request, an agent's seat's or the engine's itself,
+// each holding everything.
 //
-// Mutation: drop the row's presence, take it off the human-only list, or drop
-// `humanOnly`, and a case here is admitted.
-func TestWhatTheAdvisorMayDoUnaskedIsAPersonsToChange(t *testing.T) {
+// Mutation: drop either row's presence, take it off the human-only list, or drop
+// its `humanOnly`, and a case here is admitted.
+func TestWhatHoldsItsOwnAIInIsAPersonsToChange(t *testing.T) {
 	t.Parallel()
 	present := person("ana.admin", iam.GrantAdmin)
 	stale := present
@@ -190,10 +192,11 @@ func TestWhatTheAdvisorMayDoUnaskedIsAPersonsToChange(t *testing.T) {
 		"an agent's seat holding every permission": {proved(seat("cto", iam.AllGrants...)), authz.ReasonSeatRefused},
 		"the engine itself":                        {engineItself(), authz.ReasonNotAlone},
 	} {
-		got := authz.Decide(t.Context(), c.p, authz.ActionAdvisorAlone, authz.Object{Kind: authz.KindCompany},
-			authz.NoChart{}, decidedOn)
-		if got.Allowed != (c.want == authz.ReasonGrant) || got.Reason != c.want {
-			t.Errorf("%s decided %+v, want %q", name, got, c.want)
+		for _, verb := range []authz.Action{authz.ActionAdvisorAlone, authz.ActionFleetTrust} {
+			got := authz.Decide(t.Context(), c.p, verb, authz.Object{Kind: authz.KindCompany}, authz.NoChart{}, decidedOn)
+			if got.Allowed != (c.want == authz.ReasonGrant) || got.Reason != c.want {
+				t.Errorf("%s decided %+v on %s, want %q", name, got, verb, c.want)
+			}
 		}
 	}
 }

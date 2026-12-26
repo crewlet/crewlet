@@ -69,8 +69,9 @@ verb and no other:
   commands' text can carry a credential typed into one.
 - **What Crewlet's own AI decides about itself:** every `assistant.*` verb, so the
   assistant can never approve, decline or read its own conversations (the request
-  guard refuses a grant `/assistant/` besides), and what the Advisor may do with
-  nobody asked (`advisor.alone`, ADR-3361).
+  guard refuses a grant `/assistant/` besides), what the Advisor may do with
+  nobody asked (`advisor.alone`, ADR-3361), and what a node trusts and who gets in
+  to it (`fleet.trust`).
 - **An effect a grant would falsify or hide:** an open frame's render report
   (`artifacts.ready`, which a grant that renders nothing would falsify), a
   CI's report of a check (`code_report_check`, a measurement the row records
