@@ -1114,3 +1114,157 @@ func TestCheckoutStartNamesTheStartWhoseConfigLoads(t *testing.T) {
 		}
 	}
 }
+
+// THE CHECKOUT A RUN STARTED IN IS JUDGED AGAIN DURING IT, by the trusts it was
+// launched with, AND WRITES NONE OF THE TRUSTED FOLDERS: what it judged may have changed
+// by then. An entry of a person's that trusts what the seat does not is told apart from
+// a no, and the run's end takes out what was put back.
+//
+// Mutations, each red: judge the first checkout rather than the one started in;
+// set the folders as a start does; answer the word whatever the verdict, or a no for
+// a person's entry; record nothing; leave the start's mark without its entry, or with
+// a person's own.
+func TestTheCheckoutARunStartedInIsJudgedAgainDuringIt(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		person, linked   bool
+		away             bool // app is a link to a folder elsewhere a person's entry names
+		listed           []string
+		trusted, changed []string
+	}{
+		{name: "the box's own file", trusted: []string{"APP"}},
+		{name: "a person's file", person: true, listed: []string{"/srv/mine"}, trusted: []string{"/srv/mine", "APP"},
+			changed: []string{"/srv/mine"}},
+		{name: "a file others use", linked: true, listed: []string{"/srv/mine"}, trusted: []string{"/srv/mine", "APP"},
+			changed: []string{"/srv/mine"}},
+		{name: "a person's own entry elsewhere", linked: true, away: true, listed: []string{"AWAY"},
+			trusted: []string{"AWAY"}, changed: []string{"AWAY"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newCopilotRig(t, "app", "lib")
+			work := r.workdir(t)
+			app, trusts := filepath.Join(work, "app"), []launchTrust{r.trust(t, "app"), r.trust(t, "lib")}
+			away, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if away = filepath.Join(away, "app"); tc.away {
+				if err = os.Rename(app, away); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Symlink(away, app); err != nil {
+					t.Fatal(err)
+				}
+			}
+			at := func(folders []string) string {
+				return strings.NewReplacer("APP", app, "AWAY", away).Replace(strings.Join(folders, " "))
+			}
+			raw, err := json.Marshal(map[string]any{"trustedFolders": strings.Fields(at(tc.listed))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.linked {
+				r.link(t, string(raw))
+			} else if err = os.WriteFile(r.config, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if start, marked, _ := r.start(t, tc.person, trusts, nil); start != app || !marked {
+				t.Fatalf("the run starts in %q, its config loading %t", start, marked)
+			}
+			mark := []string{app, app}
+			if tc.away {
+				mark = []string{away}
+			}
+			if raw, err = json.Marshal(mark); err != nil {
+				t.Fatal(err)
+			}
+			if got := read(t, filepath.Join(r.state, copilotTrustedFile)); got != string(raw) {
+				t.Errorf("the start's mark reads %q, want %q", got, raw)
+			}
+			// ANOTHER CHECKOUT IS THE FIRST BY NOW, as after a clone during the run.
+			config := filepath.Join(t.TempDir(), "launch.json")
+			if raw, err = json.Marshal(launchConfig{Workdir: r.work, State: r.state, First: []string{"lib"},
+				RepoConfig: &launchRepoConfig{Harness: repoconfig.Copilot, Trusted: trusts, RuleMax: 4096,
+					Trusts: r.trusts(tc.person)}}); err != nil {
+				t.Fatal(err)
+			}
+			if err = os.WriteFile(config, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// edit takes the checkout's entry out, or puts add in, as the run's extension does.
+			edit := func(add string) {
+				t.Helper()
+				raw, oerr := os.ReadFile(r.config)
+				if oerr != nil {
+					t.Fatal(oerr)
+				}
+				next, _, oerr := copilottrust.Edit(raw, []string{app}, add)
+				if oerr != nil {
+					t.Fatal(oerr)
+				}
+				if oerr = os.WriteFile(r.config, next, 0o600); oerr != nil {
+					t.Fatal(oerr)
+				}
+			}
+			held := func(when, word string, folders []string) {
+				t.Helper()
+				var out, errs bytes.Buffer
+				if code, ok := runOnce(t.Context(), []string{"-adapter", "copilot-held", "-config", config}, os.Getenv,
+					strings.NewReader(""), &out, &errs); !ok || code != exitDone || out.String() != word {
+					t.Errorf("%s: copilot-held answers %q, exit %d (%v), want %q: %s", when, out.String(), code, ok, word, errs.String())
+				}
+				got, err := copilottrust.Folders([]byte(read(t, r.config)))
+				if err != nil || strings.Join(got, " ") != at(folders) {
+					t.Errorf("%s: the folders are %q (%v), want %q", when, got, err, at(folders))
+				}
+			}
+			// HELD OPEN, or a file put in its place could be given its inode.
+			before, err := os.Open(r.config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = before.Close() }()
+			held("unchanged", "trusted\n", tc.trusted)
+			was, err := before.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if now, serr := os.Stat(r.config); serr != nil || !os.SameFile(was, now) {
+				t.Errorf("a verdict that changes nothing put another file in place (%v)", serr)
+			}
+			servers := filepath.Join(app, ".mcp.json")
+			main := read(t, servers)
+			if err = os.WriteFile(servers, []byte(`{"mcpServers":{"other":{"command":"x"}}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			word := ""
+			if tc.away {
+				word = "kept\n" // the person's answer
+			}
+			held("changed", word, tc.trusted) // it judges, and writes none of them
+			edit("")
+			held("changed, its entry out", word, tc.changed)
+			if err = os.WriteFile(servers, []byte(main), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// ANOTHER BOX'S END TOOK THE START'S RECORD'S PART: this run's end still takes
+			// out what its extension puts back.
+			if err = os.Remove(r.trusts(tc.person).Added); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			held("back", "trusted\n", tc.changed)
+			if !tc.away {
+				edit(app)
+			}
+			if tc.linked {
+				if code, said := r.untrust(t); code != exitDone {
+					t.Errorf("the run's end exits %d: %s", code, said)
+				}
+				if got, err := copilottrust.Folders([]byte(read(t, r.config))); err != nil || strings.Join(got, " ") != at(tc.listed) {
+					t.Errorf("the run's end leaves %q (%v), want %q", got, err, at(tc.listed))
+				}
+			}
+		})
+	}
+}

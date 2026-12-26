@@ -93,7 +93,8 @@ func TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow(t *testing.T) {
 //
 // Mutations, each red: drop an entry elsewhere, or one that is no absolute path;
 // keep one below the workspace; add a start an entry trusts; add one the seat does
-// not trust; read a direct box as any other, or the other way round.
+// not trust; read a direct box as any other, or the other way round; count an entry
+// outside the workspace as the engine's own, or leave out one spelled otherwise.
 func TestAStartEditsOnlyItsWorkspacesEntriesOfAFileNotItsOwn(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -121,11 +122,14 @@ func TestAStartEditsOnlyItsWorkspacesEntriesOfAFileNotItsOwn(t *testing.T) {
 		{"no checkout", []string{"/srv/a", app, "rel"}, Run{}, Decision{Folders: []string{"/srv/a", "rel"}, Dropped: []string{app}},
 			Decision{Folders: []string{"/srv/a", "rel"}, Dropped: []string{app}}},
 		{"a trusted start", []string{"/srv/a", work}, Run{Start: app, Trusted: true},
-			Decision{Folders: []string{"/srv/a", app}, Dropped: []string{work}, Added: app},
-			Decision{Folders: []string{"/srv/a", app}, Dropped: []string{work}, Added: app}},
+			Decision{Folders: []string{"/srv/a", app}, Dropped: []string{work}, Added: app, Own: []string{app}},
+			Decision{Folders: []string{"/srv/a", app}, Dropped: []string{work}, Added: app, Own: []string{app}}},
 		{"one listed first", []string{app, "/srv/a", app + "/sub"}, Run{Start: app, Trusted: true},
-			Decision{Folders: []string{app, "/srv/a"}, Dropped: []string{app + "/sub"}},
-			Decision{Folders: []string{app, "/srv/a"}, Dropped: []string{app + "/sub"}}},
+			Decision{Folders: []string{app, "/srv/a"}, Dropped: []string{app + "/sub"}, Own: []string{app}},
+			Decision{Folders: []string{app, "/srv/a"}, Dropped: []string{app + "/sub"}, Own: []string{app}}},
+		{"one listed by another spelling", []string{app + "/../app"}, Run{Start: app, Trusted: true},
+			Decision{Folders: []string{app + "/../app"}, Own: []string{app + "/../app", app}},
+			Decision{Folders: []string{app + "/../app"}, Own: []string{app + "/../app", app}}},
 		{"the home, a start not trusted", []string{home}, Run{Start: app},
 			Decision{Folders: []string{home}, Untrusted: home, Above: home}, Decision{Folders: []string{home}}},
 		{"the home, a start trusted", []string{home}, Run{Start: app, Trusted: true},
@@ -136,8 +140,8 @@ func TestAStartEditsOnlyItsWorkspacesEntriesOfAFileNotItsOwn(t *testing.T) {
 			Decision{Folders: []string{repo}}},
 		{"above a linked start's folder", []string{above}, Run{Start: linked}, Decision{Folders: []string{above}, Untrusted: above},
 			Decision{Folders: []string{above}}},
-		{"a linked start, trusted", nil, Run{Start: linked, Trusted: true}, Decision{Folders: []string{repo}, Added: repo},
-			Decision{Folders: []string{repo}, Added: repo}},
+		{"a linked start, trusted", nil, Run{Start: linked, Trusted: true}, Decision{Folders: []string{repo}, Added: repo, Own: []string{repo}},
+			Decision{Folders: []string{repo}, Added: repo, Own: []string{repo}}},
 	} {
 		tc.run.Workspace, tc.run.Shared = work, true
 		for person, want := range map[bool]Decision{false: tc.other, true: tc.direct} {

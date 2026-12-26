@@ -306,7 +306,7 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 	for _, h := range handed {
 		l := launched{Name: h.name, Root: h.root, Text: h.text}
 		if start != nil && start.name == h.name {
-			l.Start, l.Trusted = true, start.trusted
+			l.Start, l.Trusted, l.Own = true, start.trusted, start.own
 		}
 		kept = append(kept, l)
 		switch {
@@ -387,13 +387,14 @@ const launchedFile = "launched.json"
 
 // launched is one checkout checkout-launch handed: its name, root and
 // instructions ("" for none), and whether it is the one the harness starts in
-// ([checkoutStart]) and trusts.
+// ([checkoutStart]) and trusts, by which entries of the engine's.
 type launched struct {
-	Name    string `json:"name"`
-	Root    string `json:"root"`
-	Text    string `json:"text"`
-	Start   bool   `json:"start,omitempty"`
-	Trusted bool   `json:"trusted,omitempty"`
+	Name    string   `json:"name"`
+	Root    string   `json:"root"`
+	Text    string   `json:"text"`
+	Start   bool     `json:"start,omitempty"`
+	Trusted bool     `json:"trusted,omitempty"`
+	Own     []string `json:"own,omitempty"`
 }
 
 // writeLaunched writes kept to state's [launchedFile].

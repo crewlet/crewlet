@@ -67,6 +67,7 @@ var oneShots = map[string]oneShot{
 	"copilot-launch":    {run: runCopilotLaunch, config: true},
 	"copilot-nested":    {run: runCopilotNested, config: true},
 	"copilot-untrust":   {run: runCopilotUntrust, config: true},
+	"copilot-held":      {run: runCopilotHeld, config: true},
 }
 
 // oneShot is one adapter run once: its run, and whether it reads -config,

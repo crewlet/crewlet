@@ -16,7 +16,7 @@
 //
 // Reports, one JSON object a line on stdout: `joined` (the hooks registered),
 // `holding` (hold-sends applied), `send` (the options the extension passed),
-// `abort`, `log` (message, level), `hooked` (name, output), `error`, and
+// `reload` (rpc.mcp.reload), `abort`, `log` (message, level), `hooked` (name, output), `error`, and
 // `register`, `cancel` (the task's id) and `complete` for the rpc.tasks calls.
 
 import { createInterface } from "node:readline"
@@ -50,6 +50,11 @@ const session = {
     report({ op: "log", message, level: options?.level ?? "info" })
   },
   rpc: {
+    mcp: {
+      async reload() {
+        report({ op: "reload" })
+      },
+    },
     tasks: {
       async list() {
         return { tasks: client === null ? work : [...work, client] }
@@ -70,6 +75,10 @@ const session = {
     },
   },
 }
+
+// A COPILOT WITH NO rpc.mcp, or one whose reload fails.
+if (process.env.PROBE_RELOAD === "none") delete session.rpc.mcp
+if (process.env.PROBE_RELOAD === "fails") session.rpc.mcp.reload = async () => Promise.reject(new Error("no reload"))
 
 async function hook(name, input) {
   try {
