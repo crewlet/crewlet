@@ -14,7 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestAnAttemptThatDiedOverAnEvictionNobodyCanPlaceOpensTheNext'
+          - 'one TestTheRowsAGenerationWasOpenedOverAreOffALogTrimmedPastItsRecord TestAnAttemptThatDiedOverAnEvictionNobodyCanPlaceOpensTheNext'
+          - 'brkset x-trim-left-nothing-to-compare b-opener-gone-of-evicted'
+          - 'suite ./internal/statelog'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 5963be04a6d700e6e38b66fb48f3878848170735
+          ref: f6e6c96618e50f95df69048d1ccbf757319ac2a5
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
