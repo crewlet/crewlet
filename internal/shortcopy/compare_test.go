@@ -79,14 +79,14 @@ func TestAShortCopyIsReportedWhileItsStreamIsWritten(t *testing.T) {
 	} {
 		w := &written{record: recordOf("a"), lost: c.lost, last: 1000}
 		for look := range 61 { // Five minutes.
-			at := noon.Add(time.Duration(look) * relookEvery)
-			w.looks(at, c.since(look), 0)
+			after := time.Duration(look) * relookEvery
+			w.looks(noon.Add(after), c.since(look), 0)
 			got, want := w.short(noon), 0
-			if at.Sub(noon) >= lookEvery {
+			if after >= lookEvery {
 				want = 1
 			}
 			if len(got) != want || want == 1 && (got[0].Missing != c.lost || !got[0].Since.Equal(noon)) {
-				t.Errorf("%s: %v after the first look %+v is reported, want %d of %d lost", name, at.Sub(noon), got, want, c.lost)
+				t.Errorf("%s: %v after the first look %+v is reported, want %d of %d lost", name, after, got, want, c.lost)
 				break
 			}
 		}
