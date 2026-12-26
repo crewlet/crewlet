@@ -14,13 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestABackupOfTheLineARestoreCutKeepsBothSides'
-          - 'hist 7030068'
-          - 'cases'
+          - 'histp 7030068'
           - 'seeds 7030000-7030500'
-          - 'seeds 10000000-10000500'
-          - 'seeds 7000000-7000500'
-          - 'suite ./internal/statelog/...'
+          - 'seeds 7030500-7031000'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: c7e987b866ed2d966c647f5390019c1f5447057c
+          ref: 4a5273cb638344e128f91ba846c80937dbf99987
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
