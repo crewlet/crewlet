@@ -173,7 +173,7 @@ func (d ReanchorDeps) stood(ctx context.Context, gates foldedGates, in ReanchorI
 			continue
 		}
 		from := Unpack(g.stream, int64(row.From))
-		lost, older, err := gates.brought(ctx, row.NodeID, from.Seq, read.settled)
+		lost, older, err := gates.brought(ctx, row.NodeID, from.Seq, read.hasRead)
 		if err != nil {
 			return says, err
 		}

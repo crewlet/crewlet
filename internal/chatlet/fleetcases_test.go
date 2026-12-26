@@ -3,6 +3,7 @@ package chatlet_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -2185,6 +2186,69 @@ func TestANodeThatWentOnAloneOutlivesARestoreOfItsRecord(t *testing.T) {
 			d.runs()
 			d.reads()
 		})
+	}
+}
+
+// A STRAY GATE WHERE A LOST EVICTION STOOD IS NOT THAT EVICTION. c evicted b, a restore took the record, and
+// a, whose generation b's re-anchor made void, writes a gate on b on the log again. b was never told of c's, so
+// it counts, and its eviction of c does: it was told that this is applied. Whatever place a's gate has.
+//
+// Mutation: take any gate on the node whose end these rows know for the record that they read.
+func TestAStrayGateIsNotTheEvictionThatARestoreTook(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ before, after int }{
+		"in its place": {}, "one place before it": {before: 1}, "one place after it": {after: 1},
+	} {
+		for _, meanwhile := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, b evicts c while c re-anchors %v", name, meanwhile), func(t *testing.T) {
+				t.Parallel()
+				w, a, b, c := fleetOf(t)
+				b.opensRoom(1)
+				for _, m := range w.nodes {
+					m.sync()
+				}
+				a.opensRoom(2)
+				a.sync()
+				w.restored(1)
+				a.goesOn(false)
+				if _, err := b.gates("a", false, w.op()); err != nil {
+					w.fails("b can't evict a: %v", err)
+				}
+				b.goesOn(false)
+				b.sync()
+				c.adoptsFrom("b")
+				read := len(w.log.recs)
+				for z := range tc.before {
+					c.opensRoom(3 + z)
+				}
+				c.sync()
+				c.takes("b", false)
+				lost := len(w.log.recs)
+				w.restored(read)
+				b.sync()
+				for z := range tc.after {
+					b.opensRoom(5 + z)
+				}
+				a.refusedGate("b", statelog.ReasonEvicted)
+				if at := len(w.log.recs); at != lost-tc.before+tc.after {
+					w.fails("a's gate landed at %d and c's stood at %d, want it as the case says", at, lost)
+				}
+				b.sync()
+				evicts := func() { b.takes("c", false) }
+				if meanwhile {
+					w.log.before = evicts
+				} else {
+					evicts()
+				}
+				c.build()
+				c.sync()
+				c.staysOut(false, "b evicted this node")
+				w.log.before = nil
+				if c.up() {
+					w.fails("c goes on, though b was told that its eviction is applied")
+				}
+			})
+		}
 	}
 }
 

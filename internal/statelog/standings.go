@@ -358,12 +358,8 @@ func (s *Standings) word(ctx context.Context, node string) (standingRecord, bool
 	return standingRecord{}, false, nil
 }
 
-// settled is whether the rows know what became of gate: they consumed that very record, a
-// reanchor of theirs took it over, or one makes it void whenever they come to it.
-//
-// THE RECORD ITSELF, by its position and the broker's instant, since a log restored from an
-// older copy gives the positions these rows consumed to others. NEVER BY WHICH INSTANT IS
-// LATER: the restored broker's clock can be behind. The rows name every gate they read for good.
+// settled is whether the rows know what became of gate: they read it ([Standings.hasRead]), or a
+// reanchor of theirs makes it void whenever they come to it.
 func (s *Standings) settled(ctx context.Context, gate standingRecord) (bool, error) {
 	if !s.held {
 		return false, nil
@@ -371,7 +367,16 @@ func (s *Standings) settled(ctx context.Context, gate standingRecord) (bool, err
 	if _, void := s.reanchors.voids(gate.gen, gate.seq, true); void {
 		return true, nil
 	}
-	if gate.seq > s.cp.At.Seq {
+	return s.hasRead(ctx, gate)
+}
+
+// hasRead is whether the rows consumed that very record, or a reanchor of theirs took it over.
+//
+// THE RECORD ITSELF, by its position and the broker's instant, since a log restored from an
+// older copy gives the positions these rows consumed to others. NEVER BY WHICH INSTANT IS
+// LATER: the restored broker's clock can be behind. The rows name every gate they read for good.
+func (s *Standings) hasRead(ctx context.Context, gate standingRecord) (bool, error) {
+	if !s.held || gate.seq > s.cp.At.Seq {
 		return false, nil
 	}
 	if s.reanchors.tookOver(gate.seq, gate.at) {
