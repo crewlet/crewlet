@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/brokerleave"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/engineparent"
@@ -25,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/node"
 	"github.com/crewlet/crewlet/internal/nodestart"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
@@ -1390,5 +1392,128 @@ func TestAStopBoundsTheDrainItFindsRunning(t *testing.T) {
 	}
 	if turn.Err() == nil {
 		t.Error("the stop went on with the turn still running")
+	}
+}
+
+// leavingQueue is an embedded broker whose other members spare this one from the asking after keeps
+// of them on, and what it was asked: "asks", or "goes" where nobody else was; and "back". asked is
+// when it asked.
+type leavingQueue struct {
+	hearsAll
+	keeps  int
+	spared func()
+	said   []string
+	asked  []time.Time
+}
+
+func (*leavingQueue) SteppedAside() jetstream.StepAside { return jetstream.StepAside{} }
+
+func (q *leavingQueue) LeaveCluster(_ context.Context, forced bool) (func(), error) {
+	back := func() { q.said = append(q.said, "back") }
+	if forced {
+		q.said = append(q.said, "goes")
+		return back, nil
+	}
+	q.said, q.asked = append(q.said, "asks"), append(q.asked, time.Now())
+	if q.keeps--; q.keeps >= 0 {
+		return nil, &brokerleave.NotSpared{Voters: 3, Staying: 1, Leaving: []string{"node-c"}}
+	}
+	if q.spared != nil {
+		q.spared()
+	}
+	return back, nil
+}
+
+// A NODE THAT IS KEPT ASKS AGAIN AFTER A PAUSE THAT IS DRAWN EACH TIME: another that is told to go, or
+// whose broker member steps aside, asks beside it, and two that pause equally long can meet every time.
+//
+// Mutations: five seconds each time; one draw for good.
+func TestAKeptNodePausesAsItIsDrawn(t *testing.T) {
+	t.Parallel()
+	draws := map[time.Duration]bool{}
+	for range 100 {
+		pause := newNodeOrders().pause()
+		if draws[pause] = true; pause < 3*time.Second || pause >= 7*time.Second {
+			t.Fatalf("a pause of %v, want one between three seconds and seven", pause)
+		}
+	}
+	if len(draws) < 50 {
+		t.Errorf("%d different pauses of 100, want each drawn", len(draws))
+	}
+	synctest.Test(t, func(t *testing.T) {
+		f := newToldFleet()
+		e := f.started(t, "node-a", nil)
+		f.started(t, "node-b", nil)
+		q := &leavingQueue{hearsAll: e.backends.Queue.(hearsAll), keeps: 3}
+		e.backends.Queue = q
+		drawn, given := []time.Duration{6 * time.Second, 4 * time.Second, 3 * time.Second}, 0
+		e.orders.pause = func() time.Duration { given++; return drawn[given-1] }
+		mustTake(t, e, restart)
+		e.Drain(t.Context())
+		e.AwaitSpared(t.Context())
+		var paused []time.Duration
+		for i := 1; i < len(q.asked); i++ {
+			paused = append(paused, q.asked[i].Sub(q.asked[i-1]))
+		}
+		if !slices.Equal(paused, drawn) {
+			t.Errorf("it paused for %v between its askings, want %v", paused, drawn)
+		}
+	})
+}
+
+// A NODE ASKS ITS BROKER'S OTHER MEMBERS LAST OF ALL, waits for as long as they keep it, saying for
+// whom, and takes its leave back where it doesn't go by that order after all. However it goes in the
+// end, they have been told; one that asks nobody else's leave tells them at once.
+//
+// Mutations: go without asking; a leave that isn't taken back; a node its machine stops that tells
+// nobody.
+func TestANodeLeavesTheBrokersMembersAsItGoes(t *testing.T) {
+	t.Parallel()
+	forced := NodeOrder{Op: NodeRestart, Force: true, By: ada}
+	for name, tc := range map[string]struct {
+		order *NodeOrder
+		keeps int
+		// forcedAs has the node forced in the moment in which the others spare it.
+		forcedAs bool
+		waits    string
+		said     []string
+	}{
+		"spared at once":          {order: &restart, said: []string{"asks", "goes"}},
+		"kept, then spared":       {order: &restart, keeps: 2, waits: `"node-c" is about to leave the broker's cluster itself`, said: []string{"asks", "asks", "asks", "goes"}},
+		"told otherwise as it is": {order: &restart, forcedAs: true, said: []string{"asks", "back", "goes", "goes"}},
+		"forced":                  {order: &forced, said: []string{"goes", "goes"}},
+		"stopped by its machine":  {said: []string{"goes"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := newToldFleet()
+				e := f.started(t, "node-a", nil)
+				f.started(t, "node-b", nil)
+				q := &leavingQueue{hearsAll: e.backends.Queue.(hearsAll), keeps: tc.keeps}
+				if tc.forcedAs {
+					q.spared = func() {
+						if _, err := e.orderSelf(t.Context(), forced, "node-a"); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				e.backends.Queue = q
+				if tc.order != nil {
+					mustTake(t, e, *tc.order)
+				}
+				e.Drain(t.Context())
+				goes := make(chan struct{})
+				go func() { defer close(goes); e.AwaitSpared(t.Context()) }()
+				synctest.Wait()
+				if entry, _ := f.says(t, "node-a"); entry.Waits != tc.waits {
+					t.Errorf("the record says it waits for %q, want %q", entry.Waits, tc.waits)
+				}
+				<-goes
+				if !slices.Equal(q.said, tc.said) {
+					t.Errorf("the other members heard %v, want %v", q.said, tc.said)
+				}
+			})
+		})
 	}
 }

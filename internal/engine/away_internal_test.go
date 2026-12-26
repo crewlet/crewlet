@@ -733,7 +733,7 @@ func TestAClaimedTurnIsNotOneThatWaits(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		fleet := coordmem.NewFleet()
-		e := &Engine{id: "node-a", orders: newNodeOrders(), away: awayOn(t, fleet, "node-a", "1")}
+		e := &Engine{id: "node-a", orders: newNodeOrders(), away: awayOn(t, fleet, "node-a", "1"), backends: &Backends{}}
 		waits := ordered("node-a", "1", coord.AwayRestart)
 		waits.State, waits.Waits = coord.AwayWaiting, "node-b is restarting"
 		e.away.put(waits)

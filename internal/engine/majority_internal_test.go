@@ -78,9 +78,10 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 		reads int
 		// idle are the nodes that hold no presence, each as away has it, quiet the ones
 		// whose broker gives no answer, and restarted the ones where another process runs
-		// it than the one that holds the presence.
-		idle, quiet, restarted []string
-		away                   []coord.NodeAway
+		// it than the one that holds the presence, and aside the ones whose broker answers with its
+		// streams switched off.
+		idle, quiet, restarted, aside []string
+		away                          []coord.NodeAway
 	}{
 		"everything level": {group: three, reads: 1,
 			readings: [][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), up("node-c")),
@@ -150,6 +151,16 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 			readings: [][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), up("node-c"))}}, waits: `"node-c" isn't running`},
 		"a stream led by one that was": {group: five, restarted: []string{"node-c"}, reads: 1,
 			readings: [][]shortcopy.Stream{{kept("A", "node-c", up("node-a"), up("node-b"))}}, waits: `"node-c" isn't running`},
+		"a voter that has stepped aside": {group: three, aside: []string{"node-c"}, reads: 1,
+			readings: [][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), behind("node-c"))}},
+			waits:    `the broker of "node-c" has its streams switched off until it restarts`},
+		"a voter that has, lost to the others": {group: voters("node-c", "node-a", "node-b", "node-c"), aside: []string{"node-c"}, reads: 1,
+			readings: [][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), down("node-c"))}},
+			waits:    `the broker of "node-c" has its streams switched off until it restarts`},
+		"a voter that had, and was started again by now": {group: three, aside: []string{"node-c"}, restarted: []string{"node-c"},
+			waits: `"node-c" isn't running`, reads: 1},
+		"one of five that has": {group: five, aside: []string{"node-e"}, reads: 1,
+			readings: [][]shortcopy.Stream{{kept("A", "node-a", up("node-b"), up("node-c"), up("node-d"), behind("node-e"))}}},
 		"one that joins": {group: three, idle: []string{"node-c"}, reads: 1, away: []coord.NodeAway{isAway("node-c", coord.AwayJoining)}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -158,6 +169,9 @@ func TestANodeGoesOnlyWhileTheBrokerGoesOnWithoutIt(t *testing.T) {
 				others := &comparedQueue{readings: tc.readings, heard: heardFrom(tc.group, tc.quiet...)}
 				for _, node := range tc.restarted {
 					others.heard[raftpeer.IDOf(node)] = node + ":2"
+				}
+				for _, node := range tc.aside {
+					others.aside = append(others.aside, raftpeer.IDOf(node))
 				}
 				e := &Engine{id: "node-a", backends: &Backends{Queue: others,
 					broker: &fakeMember{group: tc.group, groupOK: tc.groupErr},
@@ -368,10 +382,11 @@ type comparedQueue struct {
 	heard  map[string]string
 	untold []string
 	// unlisted is who no longer writes the list of streams, fuller who of them holds what this
-	// node's copies lack, and first whose store is to be copied before it starts.
-	unlisted, fuller, first []string
-	fail                    error
-	stopped                 []stoppedwrites.Stop
+	// node's copies lack, first whose store is to be copied before it starts, and aside who has
+	// its streams switched off.
+	unlisted, fuller, first, aside []string
+	fail                           error
+	stopped                        []stoppedwrites.Stop
 	// during runs while the copies are compared.
 	during func()
 	asked  int
@@ -397,7 +412,7 @@ func (q *comparedQueue) OthersLack(context.Context) (shortcopy.Others, error) {
 		q.during()
 	}
 	return shortcopy.Others{Lacking: q.lacking, Stopped: q.still, Unlisted: q.unlisted, Fuller: q.fuller, CopyFirst: q.first,
-		Heard: q.heard, Untold: q.untold}, q.fail
+		Heard: q.heard, Untold: q.untold, Aside: q.aside}, q.fail
 }
 
 func (q *comparedQueue) StoppedWrites() []stoppedwrites.Stop { return q.stopped }

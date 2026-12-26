@@ -146,6 +146,29 @@ func TestAMakerThatIsRefusedLeavesNoConsumer(t *testing.T) {
 	})
 }
 
+// "NO LEADER" DOESN'T SAY THAT NONE WAS MADE: a member that can't write its list of streams answers so
+// for a leader that makes the consumer all the same. So an ask refused with it is given up too.
+//
+// Mutation: take it for a refusal like any other, and what the leader made stays.
+func TestAnAskNoLeaderWasFoundForIsGivenUp(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var m maker
+		got, err := MakeOwn(t.Context(), Clustered(true).Timing(), func(_ context.Context, id string) (consumer, error) {
+			if n := m.ask(id); n > 2 {
+				return n, nil
+			}
+			return 0, &jetstream.APIError{Code: 503, ErrorCode: errCodeNoLeader}
+		}, m.drop)
+		if err != nil || got != 3 {
+			t.Errorf("made consumer %d, %v, want the third ask's", got, err)
+		}
+		if want := map[consumer]consumer{1: 0, 2: 0}; !maps.Equal(m.dropped, want) {
+			t.Errorf("the asks given up and what each had made are %v, want %v: both that were refused", m.dropped, want)
+		}
+	})
+}
+
 // A BROKER WITH NO PEERS IS ASKED ONCE: it has no member to lose a request
 // with, so an unanswered one is its file store at work, which a second consumer
 // loads more. Its answer is taken for as long as a write's is.

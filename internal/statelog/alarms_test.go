@@ -416,7 +416,13 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"its copy of where consumer c of stream S stands",
 		},
 		"a broker whose list of streams is no longer written": {
-			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1}, "its copy of the list of streams",
+			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesKept: `"node-c"'s broker gave no answer`},
+			`its copy of the list of streams, and refuses nearly every request about streams and consumers for the whole fleet: ` +
+				`turns stand still on every node, and no short copy is refilled. It can't step aside: "node-c"'s broker gave no answer`,
+		},
+		"a broker that stepped aside": {
+			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true, StoppedWritesAside: true},
+			"switched its streams off: the fleet goes on without it, with one copy fewer",
 		},
 		"a broker that switched its streams off": {
 			statelog.KindStreamWritesStopped, statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true},

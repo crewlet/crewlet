@@ -108,6 +108,10 @@ type Backends struct {
 	// verdict ([jetstream.Queue.ProveDataPath]), which a hold of the KV
 	// lease store waits on (ADR-0173). Nil on backends a caller lent.
 	carrier func() func() error
+	// dataWrites and leaseWrites have a client's acknowledged writes prove the link they
+	// crossed ([jetstream.Queue.DataWrites], [jetstream.Queue.LeaseWrites]).
+	dataWrites  func(natsjs.JetStream) jetstream.DataWriter
+	leaseWrites func(natsjs.JetStream) jetstream.LeaseWriter
 
 	// api is the JetStream API this node's broker is addressed in.
 	api jsapi.API
@@ -440,7 +444,7 @@ func openNATS(ctx context.Context, b *config.Bootstrap, rec *metrics.Recorder, o
 	if err != nil {
 		return nil, out.abandon(ctx, fmt.Errorf("engine: lease connection: %w", err))
 	}
-	if err = attachCoordination(ctx, b, out, js, leases); err != nil {
+	if err = attachCoordination(ctx, b, out, out.dataWrites(js), out.leaseWrites(leases)); err != nil {
 		return nil, out.abandon(ctx, err)
 	}
 	clearLeftConsumers(ctx, out.Coord, js, nodeID)
@@ -816,7 +820,7 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 		// owns this connection, so Close must not close it a second time
 		// underneath the client that is still shutting down.
 		out := &Backends{Queue: q, link: meterOf(q), window: q.LinkWindow(),
-			carrier: q.ProveDataPath}
+			carrier: q.ProveDataPath, dataWrites: q.DataWrites, leaseWrites: q.LeaseWrites}
 		if err := dialLeases(ctx, q, out); err != nil {
 			return nil, nil, err
 		}
@@ -837,7 +841,7 @@ func openStream(ctx context.Context, b *config.Bootstrap, cfg jetstream.Config,
 	q.OnFeedRestart(countFeedRestarts(rec))
 	out := &Backends{Queue: q, stopServer: server.Shutdown, broker: server,
 		death: server.Death(), link: meterOf(q), window: q.LinkWindow(),
-		carrier: q.ProveDataPath}
+		carrier: q.ProveDataPath, dataWrites: q.DataWrites, leaseWrites: q.LeaseWrites}
 	// WATCHED, through the queue: the fleet store and every lease read ride
 	// it, so NATS closing it for good is the node's loss exactly
 	// as the queue's own connection closing is, and the queue reports both
@@ -927,7 +931,7 @@ func countFeedRestarts(rec *metrics.Recorder) func(jetstream.FeedRestart) {
 // (an executor row's owner_epoch), so a single node mints from the persistent
 // counter a fleet does (coord/kv.Epochs).
 func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
-	js, leases natsjs.JetStream) error {
+	js jetstream.DataWriter, leases jetstream.LeaseWriter) error {
 	// ONE CEILING OVER THE WHOLE BRING-UP, because this is where the
 	// sequence actually is: every replicated bucket of both coordination
 	// stores, across two calls, each of which would otherwise discover a

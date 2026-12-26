@@ -45,6 +45,9 @@ type Others struct {
 	// time has said nothing.
 	Heard  map[string]string
 	Untold []string
+	// Aside is those of Heard, by peer id, whose servers have switched their streams off, until
+	// they are started again. They show no copy, and refuse nobody's requests any more.
+	Aside []string
 }
 
 // OthersLack is what the other members' copies lack of this one's, for whoever wants to stop
@@ -104,8 +107,12 @@ func (w *Watch) OthersLack(ctx context.Context) (Others, error) {
 	for member, said := range r.said {
 		if !said.at.Before(asked) {
 			out.Heard[string(member)] = r.processes[member]
+			if said.off {
+				out.Aside = append(out.Aside, string(member))
+			}
 		}
 	}
+	slices.Sort(out.Aside)
 	if len(r.refusing(now)) > 0 {
 		out.Fuller = r.names.list(r.fuller())
 	}

@@ -238,6 +238,12 @@ type client struct {
 	api API
 }
 
+func (c client) API() (API, error) { return c.api, nil }
+
+// speaker is a client that says which API it speaks and for whom: one [API.Client] built, or one
+// around it.
+type speaker interface{ API() (API, error) }
+
 // Push is the client's legacy JetStream context over nc in this API, the one
 // a push consumer is subscribed through (the jetstream package has none), its
 // every request held to wait where its caller set no deadline: what the

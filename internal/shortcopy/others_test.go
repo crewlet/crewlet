@@ -89,11 +89,11 @@ func justStarted(t *testing.T, takes time.Duration, mine func(after time.Duratio
 			w.mu.Lock()
 			for member, said := range says(time.Since(began)) {
 				r.processes[idOf(member)] = processOf(idOf(member))
+				r.healths[idOf(member)] = health{list: slices.Contains(unlisted, member)}
 				if said.off {
 					r.hearsOff(idOf(member), "", nil, time.Now())
 					continue
 				}
-				r.healths[idOf(member)] = health{list: slices.Contains(unlisted, member)}
 				r.hears(idOf(member), "", said.copies, time.Now())
 				r.look(own, said.copies, time.Now())
 			}
@@ -132,7 +132,8 @@ func silentOf(t *testing.T, mine streamCopy, heard map[string]string) (silent []
 // Mutation: compare a copy that is no longer written, or take one that can't be told for whole;
 // count the first look, or a copy here that is behind; forget what was seen before, or never
 // forget it; let an open count end what was found; look the other way round; begin a look
-// past the three seconds; or tell of everyone that ever answered.
+// past the three seconds; tell of everyone that ever answered; not say whose streams are off, or
+// have one of those refuse everybody's requests still.
 func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 	t.Parallel()
 	whole := func(member string) streamCopy { return held(member, 266, 1, 266) }
@@ -172,6 +173,8 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		unlisted []string
 		fuller   []string
 		first    []string
+		// aside is whether c has its streams switched off.
+		aside bool
 		// within is how long it takes at most.
 		within time.Duration
 	}{
@@ -228,7 +231,7 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		"one that lacked what this one lacked too": {before: copyLacking, short: "b",
 			says: always(said(whole("b")), said(held("c", 200, 1, 200)))},
 		"one that lacked some, its streams off now": {before: copyLacking,
-			says: always(said(whole("b")), report{off: true}), lacks: []string{"c"}, within: 3 * time.Second},
+			says: always(said(whole("b")), report{off: true}), lacks: []string{"c"}, aside: true, within: 3 * time.Second},
 		"this one still catching up": {mine: func(time.Duration) streamCopy { return held("a", 266, 1, 266) },
 			says: always(said(held("b", 100, 201, 300)), said(held("c", 100, 201, 300)))},
 		"written and dropped at once": {
@@ -267,6 +270,8 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 			short: "b", mine: func(time.Duration) streamCopy { return short("a") }, says: always(said(whole("b")), said(short("c")))},
 		"one whose list of streams stopped, beside a third that holds more at this look": {unlisted: []string{"c"},
 			mine: func(time.Duration) streamCopy { return short("a") }, says: always(said(whole("b")), said(short("c")))},
+		"one whose list of streams stopped, and that switched them off since": {unlisted: []string{"c"}, aside: true, short: "b",
+			mine: func(time.Duration) streamCopy { return short("a") }, says: always(said(whole("b")), report{off: true})},
 		"one whose list of streams stopped, and its fuller copy": {unlisted: []string{"c"}, compared: true, first: []string{"c"},
 			short: "c", mine: func(time.Duration) streamCopy { return short("a") }, says: always(said(short("b")), said(stopped(whole("c")))), stops: []string{"c"}},
 		"one that holds more, and every list is written": {short: "b",
@@ -337,7 +342,7 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 		"one that gives no answer": {says: func(time.Duration) map[string]report {
 			return map[string]report{"b": said(whole("b"))}
 		}, silent: []string{"c"}, within: hearWait + askSpacing},
-		"one with its streams off": {says: always(said(whole("b")), report{off: true})},
+		"one with its streams off": {says: always(said(whole("b")), report{off: true}), aside: true},
 		"one that shows no copy":   {says: always(said(whole("b")), report{})},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -369,7 +374,14 @@ func TestWhatTheOthersLackIsFoundAtOnce(t *testing.T) {
 					t.Errorf("found %+v with %q silent, want %q lacking, %q stopped, %q silent and %q untold", got, silent,
 						tc.lacks, tc.stops, tc.silent, tc.untold)
 				}
-				others := slices.DeleteFunc(slices.Clone(tc.unlisted), func(member string) bool { return member == "a" })
+				var aside []string
+				if tc.aside {
+					aside = []string{string(idOf("c"))}
+				}
+				if !slices.Equal(got.Aside, aside) {
+					t.Errorf("%v have their streams switched off, want %v", got.Aside, aside)
+				}
+				others := slices.DeleteFunc(slices.Clone(tc.unlisted), func(member string) bool { return member == "a" || tc.aside && member == "c" })
 				if !slices.Equal(got.Unlisted, others) || !slices.Equal(got.Fuller, tc.fuller) || !slices.Equal(got.CopyFirst, tc.first) {
 					t.Errorf("found %+v, want %q without a list, %q of them fuller, and the stores of %q copied first", got, others, tc.fuller, tc.first)
 				}

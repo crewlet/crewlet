@@ -844,22 +844,14 @@ While other members still write the stream, the node with the failed copy does t
 - **What is read there goes elsewhere.** The copy gets nothing new, so within seconds the node hands the consumers it leads on that stream, an agent's mail among them, to a member that still writes it, and logs `consumer_leads_handed_over`. A watch or a feed that the broker keeps on this node alone is removed (`consumers_removed`), and whoever reads through it opens another. If every other copy that answers [lacks messages](#a-member-whose-copy-is-short), the node keeps the consumers, because there they'd step over what is missing for good. That mail waits until the node is restarted.
 - **No other copy is measured by it.** The copy goes on holding what the others have dropped since. So it's never given the stream's lead, no other copy counts as short or whole by it, and none is refilled from it.
 
-**The list of streams can stop too.** It's a file like the others, and each member keeps a copy. The alarm then says that this node's broker no longer writes its copy of the list. The node goes on writing its streams, and what is read there goes on. But until it restarts, it costs the whole fleet:
-
-- **Its broker refuses nearly every request about streams and consumers at once**, whichever node asks, and mostly before the member that could answer does. Each node then sees the refusal alone. So reading a single message, which decisions rest on, is slow or fails on every node, and always fails for a stream that this node leads. Making or removing a stream or a consumer, opening a watch again, or listing the streams for a backup nearly always fails. Watches and consumers that are already open go on.
-- **No node that starts gets up.** It logs `broker_member_refuses` with the name of this node, gives up after about five minutes with the same name in its error, and is started again by whatever runs it.
-- **Nodes lose their presence** within `coordination.lease_ttl_seconds`, though they run: this one, and all of them while it leads the leases' stream. The fleet's screens then show them as gone. An agent on this node can end within minutes, and no other node takes it up before the restart.
-- **No short copy is refilled**, since the broker refuses that too. A node with a short copy says in its alarm that it's to be restarted itself, and its copy is filled as it starts.
-- **If one of its streams stops as well**, a watch or a feed of that stream that the broker keeps on this node alone stays there, because the broker refuses to remove it. It hears nothing new until the restart.
-
-So restart that node soon.
+**The list of streams can stop too**, which costs the whole fleet: see [below](#when-it-is-the-list-of-streams).
 
 What to do: look at the volume under `stream.store_dir`, and once it is well, restart that node. With several members, restart one at a time, each once the one before it raises no [`stream_copy_short`](#a-member-whose-copy-is-short). [`crewlet fleet restart`](fleet.md#restarting-or-draining-a-node) refuses the other members where this one has to go first, and names it, and says so where its `store_dir` has to be copied before.
 
 - **Another node raises `stream_copy_short`**: don't wait for that alarm on a node that you haven't restarted, because its refill can be waiting for this restart, even one that is under way. If that alarm says to restart the node that raises it, do that first: this node may hold the only whole copy. Where two nodes say so, go on to the second as soon as the first one's broker answers again: until then the order is refused, so repeat it. Don't wait for the first one's engine, which gets up only after this node's restart.
 - **That alarm says to copy this node's `store_dir` first**: copy it while the node is stopped. Have its machine stop it then, since `crewlet fleet restart` starts it again at once.
 - **Two nodes no longer write something**: neither waits for the other to be well again, and they go one after the other. The first one to restart logs `node_restart_leaves_one_copy` with the streams that the other no longer writes, the list among them: they take no writes until the first is back.
-- **Another node is down or can't get up while a list is stopped**: restart the node with the stopped list all the same. It waits only for what can finish without its restart, so not for the other one, which gets up only after it, nor for one that somebody drained, whose own restart comes after this one. Where that one was restarted just now, the order is refused until its broker answers again, for ten minutes at most: repeat it. The node that goes logs `node_restart_leaves_one_copy` with the streams that take no writes meanwhile.
+- **Another node is down or can't get up while a [list of streams](#when-it-is-the-list-of-streams) is stopped**: restart the node with the stopped list all the same. It waits only for what can finish without its restart, so not for the other one, which gets up only after it, nor for one that somebody drained, whose own restart comes after this one. Where that one was restarted just now, the order is refused until its broker answers again, for ten minutes at most: repeat it. The node that goes logs `node_restart_leaves_one_copy` with the streams that take no writes meanwhile.
 
 What this doesn't cover:
 
@@ -867,7 +859,35 @@ What this doesn't cover:
 - **A copy that fails right after another one lost messages.** A loss is told of once it has lasted a minute, or half a minute where the copy that showed it fails then. A shorter one goes unnoticed until this node is back.
 - **A single read that the broker places on the failed copy**, such as a listing of the dead letters. It can miss what is new, or fail. Repeat it.
 
-**Where to look when it's the leases.** The stream that fails may be the one that holds the leases (`KV_crewlet_leases`), on a single node or once two of three copies have failed. Then no heartbeat gets out, and each node drops its agents within `coordination.lease_ttl_seconds`, logged as `seat_dropped_unrenewable`. The alarm still stands wherever a node speaks for itself:
+##### When it is the list of streams
+
+Every member of a cluster also keeps a copy of the list of its streams and consumers. One that can no longer write that list does more harm than one that is down: its broker refuses nearly every request about streams and consumers at once, whichever node asks, and mostly before the member that could answer does. So turns stand still on every node.
+
+So where the others can go on without it, the member **steps aside**: it switches all of its streams off, within about twenty seconds, and logs `broker_member_stepped_aside`. Its node runs on as a client of the others, keeps its agents and answers `/ready`. Turns that wait for the broker meanwhile take that much longer, and one can fail and be run again. The alarm says that the member has stepped aside.
+
+From then on the fleet has one copy of each stream fewer, and in a fleet of three the next member that fails stops it. Nor can a stream with three copies be made there until the member is back, which the start of a newer release may need. So don't leave it that way:
+
+1. Look at the volume under `stream.store_dir` of the node with the alarm.
+2. Once the volume is well, restart **that node first**, before any other. Only a new process brings the member back: its start tries the volume and compares its copies, and a volume that works for a moment would have the member come and go otherwise.
+3. Wait until no node raises `stream_copy_short` before you restart another one.
+
+`crewlet fleet restart` refuses another node meanwhile and names the one that is aside. What rolls the fleet by itself, a StatefulSet for example, doesn't ask: mend and restart the node that is aside first, then roll.
+
+**On a full disk the broker switches all of its streams off by itself**, whether or not the others can spare it, and the alarm says only that they are off. The same three steps hold, and `crewlet fleet restart` takes that node without `-force`. With two such nodes of three nothing is written any more, orders included: give each one its order at the node itself, with `-force`, or restart its process.
+
+**Where the others can't spare it, the member stays**, logs `broker_member_stays`, and asks again every few seconds. The alarm then says what keeps it: another member is down, is behind, gives no answer, is about to go itself or has stepped aside already, or a stream would have too few whole copies left. The node goes on writing its streams, and what is read there goes on. But until it steps aside or restarts:
+
+- **Reading a single message**, which decisions rest on, is slow or fails on every node, and always fails for a stream that this node leads. Making or removing a stream or a consumer, opening a watch again, or listing the streams for a backup nearly always fails. Watches and consumers that are already open go on.
+- **No node that starts gets up.** It logs `broker_member_refuses` with the name of this node, gives up after about five minutes with the same name in its error, and is started again by whatever runs it.
+- **Nodes lose their presence** within `coordination.lease_ttl_seconds`, though they run: this one, and all of them while it leads the leases' stream. The fleet's screens then show them as gone. An agent on this node can end within minutes, and no other node takes it up before.
+- **No short copy is refilled**, since the broker refuses that too. A node with a short copy says in its alarm that it's to be restarted itself, and its copy is filled as it starts.
+- **If one of its streams stops as well**, a watch or a feed of that stream that the broker keeps on this node alone stays there, because the broker refuses to remove it. It hears nothing new until the restart.
+
+So deal with what the alarm names, or restart the node with the alarm soon, once its volume is well. `crewlet fleet restart` takes it although the list is refused, and has it wait only for what can finish without its restart. Restart no healthy node before that: one that starts while the member still answers can lose its agents after half a minute, and gets them back once the member is well. Where two nodes no longer write the list, the alarm of each names the other: restart either one first, and the other as soon as the first one's broker answers again, since its engine gets up only then. A cluster of two has nobody to spare, and a single node has no cluster.
+
+##### Where to look when it's the leases
+
+The stream that fails may be the one that holds the leases (`KV_crewlet_leases`), on a single node or once two of three copies have failed. Then no heartbeat gets out, and each node drops its agents within `coordination.lease_ttl_seconds`, logged as `seat_dropped_unrenewable`. The alarm still stands wherever a node speaks for itself:
 
 - its own `/health`, as `worst`, and its row of `/fleet` where it is the node that answers;
 - the dashboard's retention page and `crewlet retention status`, with the stream's name;

@@ -118,6 +118,35 @@ func UnwritableVote(t testing.TB, storeDir string) (mend func()) {
 	return mend
 }
 
+// FillDisk has the broker with its store under storeDir find its disk full at its next vote for a
+// leader, of whichever stream or of their list, until mend: the server then switches all its
+// streams off, by itself, until it starts again.
+func FillDisk(t testing.TB, storeDir string) (mend func()) {
+	t.Helper()
+	groups, err := filepath.Glob(filepath.Join(storeDir, "jetstream", "$SYS", "_js_", "*", "msgs"))
+	if err != nil || len(groups) == 0 {
+		t.Fatalf("brokertest: %s holds no raft group (%v)", storeDir, err)
+	}
+	var votes []string
+	mend = sync.OnceFunc(func() {
+		for _, vote := range votes {
+			// The server removes each one that it tried.
+			if err := os.Remove(vote); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("brokertest: remove the link: %v", err)
+			}
+		}
+	})
+	t.Cleanup(mend)
+	for _, msgs := range groups {
+		vote := filepath.Join(filepath.Dir(msgs), "tav.idx.tmp")
+		if err := os.Symlink("/dev/full", vote); err != nil {
+			t.Fatalf("brokertest: link %s to a full device: %v", vote, err)
+		}
+		votes = append(votes, vote)
+	}
+	return mend
+}
+
 // UnopenableBlock is [Unopenable] for one file of stream's messages, its block'th
 // from 1, every other one left as it is: a bad stretch of a disk.
 func UnopenableBlock(t testing.TB, storeDir, stream string, block int) (mend func()) {

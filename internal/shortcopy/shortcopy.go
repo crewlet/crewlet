@@ -1016,10 +1016,11 @@ func (r *record) lacksSome(stream string, member peerID, now time.Time) bool {
 	return r.told(pair{stream, member}) == copyLacking
 }
 
-// unlisted is the members whose servers no longer wrote their list of streams when last heard.
+// unlisted is the members whose servers no longer wrote their list of streams when last heard. One
+// that has switched its streams off since refuses nothing any more (internal/brokerleave).
 func (r *record) unlisted() (members []peerID) {
 	for member, h := range r.healths {
-		if h.list && h.server == r.said[member].server {
+		if said := r.said[member]; h.list && h.server == said.server && !said.off {
 			members = append(members, member)
 		}
 	}

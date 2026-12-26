@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"context"
+
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/stoppedwrites"
 )
@@ -9,6 +12,14 @@ import (
 // caller and satisfied by the JetStream queue ([jetstream.Queue.StoppedWrites]).
 type brokerWrites interface {
 	StoppedWrites() []stoppedwrites.Stop
+}
+
+// brokerLeaver is this node's embedded broker as a member that can leave its cluster: by itself once
+// its list of streams stopped ([jetstream.Queue.SteppedAside]), and with its node
+// ([jetstream.Queue.LeaveCluster]).
+type brokerLeaver interface {
+	SteppedAside() jetstream.StepAside
+	LeaveCluster(ctx context.Context, forced bool) (back func(), err error)
 }
 
 // unwritten is which copies this node's embedded broker no longer writes. They stand still
@@ -51,6 +62,10 @@ func (e *Engine) stoppedWritesReading(out *statelog.Reading) {
 	}
 	if b, ok := e.backends.Queue.(brokerWrites); ok {
 		stoppedWrites(b.StoppedWrites(), out)
+	}
+	if b, ok := e.backends.Queue.(brokerLeaver); ok {
+		aside := b.SteppedAside()
+		out.StoppedWritesAside, out.StoppedWritesKept = aside.Off, aside.Kept
 	}
 }
 

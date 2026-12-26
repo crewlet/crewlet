@@ -414,8 +414,9 @@ func (w *Watch) writes(m *nats.Msg) {
 	w.mu.Unlock()
 	if is.list && (!was.list || was.server != is.server) {
 		logging.Get("shortcopy").Warn("broker_member_refuses", "member", resp.Server.Name, "detail", "that member no longer writes its "+
-			"list of streams. Until its node restarts, its broker refuses nearly every request about streams and "+
-			"consumers, whichever node asks, and no node that starts meanwhile gets up. Restart that node first")
+			"list of streams. Until it switches them off, which it does where the others can spare it, or its node "+
+			"restarts, its broker refuses nearly every request about streams and consumers, whichever node asks, and no "+
+			"node that starts meanwhile gets up. Restart that node first")
 	}
 }
 

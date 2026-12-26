@@ -46,6 +46,9 @@ type BrokerNeedsNode struct {
 	// id for one nobody has heard from. Off are those that somebody stopped, so that nothing but
 	// their start has them back.
 	Down, Off []string
+	// Aside are those whose engine runs on while their broker has switched its streams off: only
+	// a restart of theirs brings their copies back.
+	Aside []string
 	// Behind are those still catching up, and Streams how many streams wait for them.
 	Behind  []string
 	Streams int
@@ -87,8 +90,8 @@ func (b *BrokerNeedsNode) Error() string {
 
 // nothing reports whether the node may go.
 func (b *BrokerNeedsNode) nothing() bool {
-	return len(b.Down) == 0 && len(b.Off) == 0 && len(b.Behind) == 0 && len(b.Stopped) == 0 && len(b.Unlisted) == 0 && b.Moving == 0 &&
-		len(b.Short) == 0 && b.Unanswered == 0 && !b.TooFew()
+	return len(b.Down)+len(b.Off)+len(b.Aside)+len(b.Behind)+len(b.Stopped)+len(b.Unlisted)+len(b.Short) == 0 &&
+		b.Moving == 0 && b.Unanswered == 0 && !b.TooFew()
 }
 
 // TooFew reports whether it is for the number of members or copies, which no waiting changes.
@@ -107,6 +110,10 @@ func (b *BrokerNeedsNode) Why() string {
 	if len(b.Off) > 0 {
 		why = append(why, words.Said(words.AndMore(b.Off, namesSaid)+oneOr(b.Off, " is stopped and has", " are stopped and have")+
 			" to be started first"))
+	}
+	if len(b.Aside) > 0 {
+		why = append(why, words.Said("the "+oneOr(b.Aside, "broker of ", "brokers of ")+words.AndMore(b.Aside, namesSaid)+
+			oneOr(b.Aside, " has its streams switched off until it restarts", " have their streams switched off until they restart")))
 	}
 	if len(b.Behind) > 0 {
 		why = append(why, words.Said(fmt.Sprintf("%s %s still catching up on %s", words.AndMore(b.Behind, namesSaid),
@@ -165,12 +172,12 @@ type others struct {
 	// size is how many copies it is kept in, this node's among them, and 0 where
 	// this node holds none.
 	size int
-	// up is how many of the others run and are level, down, behind and stopped name the
-	// members whose copies aren't or are no longer written, and moving is whether one is on
-	// its way to a member.
-	up                    int
-	down, behind, stopped []string
-	moving                bool
+	// up is how many of the others run and are level, down, aside, behind and stopped name the
+	// members whose copies aren't or are no longer written ([BrokerNeedsNode]), and moving is
+	// whether one is on its way to a member.
+	up                           int
+	down, aside, behind, stopped []string
+	moving                       bool
 	// silent are those among up and behind that gave no answer, or not the whole of it, and
 	// pending those among behind that the stream's leader is still to take in.
 	silent, pending []string
@@ -206,7 +213,8 @@ type copyOf struct {
 }
 
 // count takes in c. stopped are the members that no longer write theirs, and untold those that
-// didn't say so of a copy they were asked for.
+// didn't say so of a copy they were asked for. One that has stepped aside is said to be so by
+// itself alone: the others call it behind, or lost.
 func (o *others) count(c copyOf, by told, stopped, untold []string) {
 	among := func(members []string) bool {
 		return slices.Contains(members, c.member) || slices.Contains(members, c.peer)
@@ -214,6 +222,9 @@ func (o *others) count(c copyOf, by told, stopped, untold []string) {
 	engine, runs := by.engines[c.peer]
 	broker, answered := by.Heard[c.peer]
 	switch {
+	case runs && answered && broker == engine && slices.Contains(by.Aside, c.peer):
+		o.aside = append(o.aside, c.member)
+		return
 	case c.offline || !runs || answered && broker != engine:
 		o.down = append(o.down, c.member)
 		return
@@ -448,7 +459,8 @@ func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]strin
 		}
 	}
 	needs := &BrokerNeedsNode{Node: e.id}
-	down, behind, still, silent := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
+	down, aside, behind := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	still, silent := map[string]bool{}, map[string]bool{}
 	missing := func(o others) {
 		for _, member := range o.silent {
 			silent[member] = true
@@ -458,6 +470,9 @@ func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]strin
 		}
 		for _, member := range o.down {
 			down[member] = true
+		}
+		for _, member := range o.aside {
+			aside[member] = true
 		}
 		for _, member := range o.behind {
 			behind[member] = true
@@ -471,7 +486,7 @@ func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]strin
 		switch {
 		case len(o.behind) > 0:
 			needs.Streams++
-		case o.moving && len(o.down) == 0:
+		case o.moving && len(o.down)+len(o.aside) == 0:
 			// NOT A STREAM WITH A COPY GONE FOR GOOD: nothing brings that one back.
 			needs.Moving++
 		}
@@ -548,7 +563,7 @@ func (e *Engine) brokerNeeds(ctx context.Context, stays bool, level map[[2]strin
 		}
 	}
 	slices.Sort(needs.Off)
-	needs.Down, needs.Behind = slices.Sorted(maps.Keys(down)), slices.Sorted(maps.Keys(behind))
+	needs.Down, needs.Aside, needs.Behind = slices.Sorted(maps.Keys(down)), slices.Sorted(maps.Keys(aside)), slices.Sorted(maps.Keys(behind))
 	needs.Stopped = slices.Sorted(maps.Keys(still))
 	needs.Unlisted = slices.DeleteFunc(needs.Unlisted, func(member string) bool { return still[member] }) // Said once.
 	return needs, slices.Sorted(maps.Keys(silent)), nil
