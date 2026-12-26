@@ -41,33 +41,41 @@ func crewletServers(servers map[string]sandbox.MCPServer) []string {
 }
 
 // claudeInit is the part of a run's script that defines `claudeinit`: once the harness has
-// started, it waits for the stream's first line and leaves it as gl, failing where the
-// harness ended without one, the run was stopped, or it is no init event. gw is why a look
-// at it ends the run, none yet.
+// started, it waits for the stream's init event and leaves it as gl, failing where the
+// harness ended without one, the run was stopped, or the box has no note helper to read it
+// (internal/notehelper's claudeInitEvent). gw is why a look at it ends the run, none yet.
+//
+// THE EVENT IS LOOKED FOR, NOT TAKEN FROM THE FIRST LINE: what a SessionStart hook does is
+// written before it, whoever set the hook (measured on 2.1.358). The helper looks again only
+// once the stream has more lines, and a last time when the harness is gone.
 func claudeInit(paths Paths) string {
-	stream := shellword.Quote(paths.Stream())
+	stream, helper := shellword.Quote(paths.Stream()), shellword.Quote(paths.ClaudeNoteHelper())
 	return `gw=
 claudeinit() {
-while [ -z "$endhalted" ] && kill -0 "$harness" 2> /dev/null; do case $(wc -l < ` + stream + ` 2> /dev/null) in *[1-9]*) break ;; esac; sleep 0.1; done
-[ -z "$endhalted" ] || return 1
-gl=$(head -n 1 ` + stream + ` 2> /dev/null)
-case "$gl" in '{"type":"system","subtype":"init",'*) ;; *) return 1 ;; esac
+gn= ga=1
+[ -f ` + helper + ` ] && chmod 700 ` + helper + ` || return 1
+while [ -z "$endhalted" ] && [ -n "$ga" ]; do kill -0 "$harness" 2> /dev/null || ga=
+gm=$(wc -l < ` + stream + ` 2> /dev/null)
+if [ "$gm" != "$gn" ]; then gn=$gm; gl=$(` + helper + ` -adapter claude-init -stream ` + stream + ` < /dev/null)
+[ -z "$gl" ] || return 0; fi
+[ -z "$ga" ] || sleep 0.1; done
+return 1
 }
 `
 }
 
 // claudeGuard is the part of a run's script that defines `claudeguard`, which
-// [launchWatched] runs once the harness has started: once the stream's first
-// line is the init event, it ends the harness unless each of servers is
-// `pending` in it, or `connected` with every tool mcp names for it listed (a
-// tool of its own, where it names none), saying why on the error stream.
+// [launchWatched] runs once the harness has started: on the stream's init event
+// ([claudeInit]) it ends the harness unless each of servers is `pending` in it, or
+// `connected` with every tool mcp names for it listed (a tool of its own, where it names
+// none), saying why on the error stream.
 //
-// AN INIT EVENT IT CANNOT FIND, OR ONE LISTING NO TOOLS, IS NO VERDICT: every
-// release measured opens its stream with one. The reason names what switched
-// the server off: a refused tool schema, a settings file with a deny or allow
-// list, each file and entry that can take the missing tools away (`claudedenies`,
-// and each `agent` setting with its definition, `claudeagent`: the verdict is
-// the init event's, so an entry is named, never judged), or the state file (chs).
+// NO INIT EVENT, OR ONE LISTING NO SERVERS, IS NO VERDICT, and is said: a run without one
+// ended for a reason of its own. The reason names what switched the server off: a refused
+// tool schema, a settings file with a deny or allow list, each file and entry that can take
+// the missing tools away (`claudedenies`, and each `agent` setting with its definition,
+// `claudeagent`: the verdict is the init event's, so an entry is named, never judged), or
+// the state file (chs).
 func claudeGuard(paths Paths, servers []string, mcp map[string]sandbox.MCPServer) string {
 	q := shellword.Quote
 	agents := q(paths.ClaudeConfigDir() + "/agents")
@@ -86,8 +94,10 @@ claudeagent() { for gf in ` + lists + `; do [ -f "$gf" ] || continue; ` +
 		`grep -q -x -F -e "name: $ga" -e "name: \"$ga\"" -e "name: '$ga'" "$gx" 2> /dev/null && { gd=$gx; break; }; done; ` +
 		`gn="$gn${gn:+, }$gf (agent: $ga, ${gd:-an agent of that name})"; done; }
 claudeguard() {
-claudeinit || return 0
-case "$gl" in *'"mcp_servers":'*) ;; *) return 0 ;; esac
+claudeinit || gl=
+[ -z "$endhalted" ] || return 0
+case "$gl" in *'"mcp_servers":'*) ;; *) gm='no init event was read in its stream'; [ -z "$gl" ] || gm='the init event of its stream lists no servers'
+echo "crewlet: the run could not tell whether Claude Code started with Crewlet's tools: $gm" >&2; return 0 ;; esac
 gw=
 `)
 	for _, name := range servers {

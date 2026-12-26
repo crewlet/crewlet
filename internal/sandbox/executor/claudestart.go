@@ -259,14 +259,16 @@ func claudeStartAgain(paths Paths) string {
 
 // claudePluginsGuard is the part of a run's script that defines `claudeplugins`, which
 // [launchWatched] runs once the harness has started: in a run that started in a checkout it
-// hands the init event to the note helper (internal/notehelper's strayPlugins), and ends the
-// harness where that names a plugin loaded from a folder the trusted digest does not cover.
+// has the note helper judge the plugins of the init event (internal/notehelper's
+// strayPlugins), and ends the harness where one came from a folder the trusted digest does
+// not cover, or where the helper does not say that none did.
 func claudePluginsGuard(paths Paths) string {
 	q := shellword.Quote
 	return `claudeplugins() {
 [ -n "${cst-}" ] && [ -z "${gw-}" ] && claudeinit || return 0
-gw=$(printf '%s\n' "$gl" | ` + q(paths.ClaudeNoteHelper()) + ` -adapter claude-plugins -config ` + q(paths.ClaudeCheckoutLaunch()) + `)
-[ -z "$gw" ] || { printf 'crewlet: the run was ended as it started: %s\n' "$gw" >&2; end "$harness"; }
+gw=$(` + q(paths.ClaudeNoteHelper()) + ` -adapter claude-plugins -config ` + q(paths.ClaudeCheckoutLaunch()) + ` -stream ` + q(paths.Stream()) + ` < /dev/null)
+case "$gw" in kept) gw=; return 0 ;; '') gw='the plugins Claude Code started with could not be held to the trusted config of the checkout it starts in (above)' ;; esac
+printf 'crewlet: the run was ended as it started: %s\n' "$gw" >&2; end "$harness"
 }
 `
 }

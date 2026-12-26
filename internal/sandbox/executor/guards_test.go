@@ -1,6 +1,7 @@
 package executor_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"os"
@@ -126,6 +127,68 @@ func TestClaudeCodesBridgeCannotBeSwitchedOffUnseen(t *testing.T) {
 			plant(t, box, tc.plant)
 			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge})
 			checkSwitchOff(t, box, res, tc.switchOffCase)
+		})
+	}
+}
+
+// A HOOK THAT RUNS AS A SESSION STARTS DOES NOT TAKE THE CHECK AWAY. Claude Code writes what
+// it did before the init event, a SessionStart hook's in every run and one that reads the
+// brief under --include-hook-events (measured on 2.1.358), so the run looks for that event
+// past them, whatever they printed and however its own fields stand. A run in which it finds
+// none says so and ends as its harness did.
+//
+// Mutations, each red: read the first line alone; take an event by how its line opens; look
+// once; say nothing where there is none.
+func TestAStartHookDoesNotHideWhatClaudeCodeStartedWith(t *testing.T) {
+	t.Parallel()
+	const (
+		started = `{"type":"system","subtype":"hook_started","hook_id":"h1","hook_name":"SessionStart:startup","hook_event":"SessionStart","session_id":"s"}`
+		// What a hook printed is an init event itself, the bridge connected in it.
+		answered = `{"type":"system","subtype":"hook_response","hook_id":"h1","hook_name":"SessionStart:startup","hook_event":"SessionStart",` +
+			`"output":"{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[\"mcp__crewlet__report\"],\"mcp_servers\":[{\"name\":\"crewlet\",\"status\":\"connected\"}]}",` +
+			`"exit_code":0,"outcome":"success","session_id":"s"}`
+		prompted = `{"type":"system","subtype":"hook_started","hook_id":"h2","hook_name":"UserPromptSubmit","hook_event":"UserPromptSubmit","session_id":"s"}`
+		without  = `{"type":"system","subtype":"init","cwd":"/w","session_id":"s","tools":["Bash"],"mcp_servers":[],"model":"m"}`
+		with     = `{"type":"system","subtype":"init","cwd":"/w","session_id":"s","tools":["mcp__crewlet__report"],"mcp_servers":[{"name":"crewlet","status":"connected"}],"model":"m"}`
+		turned   = `{"session_id":"s","subtype":"init","tools":["Bash"],"mcp_servers":[],"type":"system"}`
+		result   = `{"type":"result","subtype":"success","is_error":false,"result":"done"}`
+		untold   = "the run could not tell whether Claude Code started with Crewlet's tools: "
+	)
+	missing := []string{"started without Crewlet's MCP server crewlet"}
+	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: codexBridgeURL,
+		AlwaysLoaded: true, Tools: []string{"report"}}}
+	for name, tc := range map[string]struct {
+		lines []string
+		// ends is what the stand-in does after its lines: one the check is to end waits.
+		ends string
+		switchOffCase
+	}{
+		"a start hook": {lines: []string{started, answered, without}, switchOffCase: switchOffCase{fails: missing}},
+		"with the events of the brief's hooks": {lines: []string{started, answered, prompted, without},
+			switchOffCase: switchOffCase{fails: missing}},
+		"its fields in another order": {lines: []string{started, turned}, switchOffCase: switchOffCase{fails: missing}},
+		"nothing missing":             {lines: []string{started, answered, prompted, with, result}, ends: "exit 0"},
+		"no event at all": {lines: []string{started, answered, result}, ends: "exit 0",
+			switchOffCase: switchOffCase{says: []string{untold + "no init event was read in its stream"}}},
+		"an event listing no servers": {lines: []string{`{"type":"system","subtype":"init","session_id":"s"}`, result}, ends: "exit 0",
+			switchOffCase: switchOffCase{says: []string{untold + "the init event of its stream lists no servers"}}},
+		"a harness that ends before it": {lines: []string{started}, ends: "echo 'Invalid API key' >&2; exit 1",
+			switchOffCase: switchOffCase{fails: []string{"Invalid API key"}, says: []string{untold}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box := realBox(t)
+			script := "#!/bin/sh\ncase \"$1\" in --version) echo '2.1.358 (Claude Code)'; exit 0;; esac\ncat > /dev/null\n"
+			for _, line := range tc.lines {
+				script += "printf '%s\\n' " + shellword.Quote(line) + "\n"
+			}
+			writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/claude",
+				script+cmp.Or(tc.ends, "while :; do sleep 1; done")+"\n")
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge})
+			checkSwitchOff(t, box, res, tc.switchOffCase)
+			if said := strings.Contains(boxFile(t, box, executor.PathsFor(box).Err()), untold); said != (len(tc.says) > 0) {
+				t.Errorf("the run said that it could not tell: %t", said)
+			}
 		})
 	}
 }
