@@ -20,7 +20,7 @@
 // A change that passes every rule can still keep the node from coming up: a port that is taken, a
 // folder it can't write to, a broker that isn't there. So what the file held before lies beside it
 // until an engine of the node has got to work with the change, and is put back where none does
-// ([File.Make], [File.Begin], [File.Kept]).
+// (ADR-3714; [File.Make], [File.Begin], [File.Kept]).
 //
 // THE NAME OF THE OLD TEXT SAYS HOW FAR THE CHANGE IS, as a boot loader counts its tries in the
 // name of an entry: `.before` until an engine is started with the change, `.before-tried` from
