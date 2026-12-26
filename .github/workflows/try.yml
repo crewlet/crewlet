@@ -14,13 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'cases'
-          - 'suite ./internal/statelog'
-          - 'say ./internal/engine TestOnlyAPeerHoldingHistoryTheLogDoesNotCountsAsAhead 1'
-          - 'seeds 9001000-9001500'
-          - 'seeds 7000000-7000500'
-          - 'seeds 10000000-10000500'
-          - 'seeds 0-500'
+          - 'seeds 9000000-9000500'
+          - 'seeds 9002000-9002500'
+          - 'seeds 9002500-9003000'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: dbcdf8302dcb0519a69279c675e72ae27b0824bc
+          ref: e7d8490c7cb435f3736364f6545c70541a64cf29
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
