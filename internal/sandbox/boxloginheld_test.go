@@ -761,20 +761,30 @@ type namedProviders struct {
 
 	asked, askedHomes []string
 	askedRelease      int
+	on                func() // what happens as it is asked
+}
+
+func (n *namedProviders) askedNow() {
+	if n.on != nil {
+		n.on()
+	}
 }
 
 func (n *namedProviders) HarnessRelease(context.Context, Sandbox) (string, error) {
 	n.askedRelease++
+	n.askedNow()
 	return n.release, n.releaseErr
 }
 
 func (n *namedProviders) ProviderIDs(_ context.Context, _ Sandbox, names []string) (map[string]string, error) {
 	n.asked = append(n.asked, names...)
+	n.askedNow()
 	return n.ids, n.err
 }
 
 func (n *namedProviders) ProviderHomes(_ context.Context, _ Sandbox, ids []string) (map[string]string, error) {
 	n.askedHomes = append(n.askedHomes, ids...)
+	n.askedNow()
 	return n.homes, n.err
 }
 
@@ -1167,6 +1177,91 @@ func TestTheHarnesssReleaseSaysWhetherAKeyKeepsItsAddress(t *testing.T) {
 				t.Errorf("the log says the harness could not say: %v", said)
 			}
 		})
+	}
+}
+
+// A QUESTION NOTHING IN THE BOX HEARD ENDS THE LAUNCH at the first, and the file it was about
+// stays byte for byte: it is no word of the harness's, and a mark stays in a person's file.
+// ONE THE HARNESS HEARD and could not say ends none, a run into its own bound too, though
+// that has the same class as a box that took no command.
+//
+// Mutations, each red: go on, at each of the three questions; or end it by the class of the
+// failure. A launch ended meanwhile writes no file.
+func TestAQuestionNothingHeardEndsTheLaunchAndNoSettingGoes(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	anthropic := map[string]string{"ANTHROPIC_API_KEY": "sk-value-1", "ANTHROPIC_BASE_URL": "https://entry.example.com"}
+	const addressLine = "ANTHROPIC_BASE_URL=https://step.example.com\n"
+	questions := map[string]struct {
+		file string
+		env  map[string]string
+		fail func(n *namedProviders, err error)
+	}{
+		"whose a name is": {"fallback_model:\n  provider: somebody\n  model: m2\n  base_url: https://step.example.com\n", anthropic,
+			func(n *namedProviders, err error) { n.err = err }},
+		"its release": {"fallback_model:\n  provider: anthropic\n  model: m2\n  base_url: https://step.example.com\n  api_key: own-key-0123\n",
+			anthropic, func(n *namedProviders, err error) { n.releaseErr = err }},
+		"where it calls one": {"model:\n  provider: openrouter\n  default: m\n  base_url: https://step.example.com\n",
+			map[string]string{"OPENROUTER_API_KEY": "sk-value-1"}, func(n *namedProviders, err error) { n.err = err }},
+	}
+	kinds := map[string]struct {
+		err  error
+		ends bool
+		stop bool // the launch is ended as the question is out
+	}{
+		"nothing heard it":          {err: Because(WhyProviderUnavailable, ErrUnheard), ends: true},
+		"the launch ended meantime": {err: context.Canceled, ends: true, stop: true},
+		"past its own bound":        {err: unanswered(t.Context(), errors.New("timed out after 30s"))},
+		"an answer nobody can read": {err: errors.New("no answer")},
+	}
+	for question, q := range questions {
+		for kind, k := range kinds {
+			t.Run(question+", "+kind, func(t *testing.T) {
+				t.Parallel()
+				local := newDirect(t)
+				req := launchReq("t1")
+				req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+				req.Spec.AddressFiles, req.given.Env = profile.AddressRules(), q.env
+				req.given.EntryVars = slices.Collect(maps.Keys(q.env))
+				box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+				home := filepath.Join(box.Home(), ".hermes/config.yaml")
+				writeFile(t, home, q.file)
+				writeFile(t, filepath.Join(box.Home(), envRel), addressLine)
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				runner := &namedProviders{}
+				if k.stop {
+					runner.on = stop
+				}
+				q.fail(runner, k.err)
+				err := newCoordRig(t).coordinator.holdToAddresses(ctx, req, box, runner)
+				if (err != nil) != k.ends || k.ends && !errors.Is(err, k.err) {
+					t.Fatalf("the launch = %v, want it ended for that: %v", err, k.ends)
+				}
+				if !k.ends {
+					if got := readOr(t, home); got == q.file {
+						t.Error("the file is as it was, want what the harness could not say held to the stricter reading")
+					}
+					return
+				}
+				if want, got := WhyOf(k.err); got {
+					if why, _ := WhyOf(err); why != want {
+						t.Errorf("the launch ends as %q, want %q", why, want)
+					}
+				}
+				if asked := runner.askedRelease + min(1, len(runner.asked)) + min(1, len(runner.askedHomes)); asked != 1 {
+					t.Errorf("%d questions, want none after the one nothing heard", asked)
+				}
+				if got := readOr(t, home); got != q.file {
+					t.Errorf("the file holds\n%s\nwant it as it was", got)
+				}
+				// WHAT NO QUESTION IS ASKED ABOUT may have gone before: an address line of the entry's own provider.
+				_, addressed := q.env["ANTHROPIC_BASE_URL"]
+				if gone := readOr(t, filepath.Join(box.Home(), envRel)) != addressLine; gone != addressed {
+					t.Errorf("the login file's address line gone: %v, want %v", gone, addressed)
+				}
+			})
+		}
 	}
 }
 

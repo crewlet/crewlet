@@ -619,8 +619,9 @@ func keyValues(ctx context.Context, box Sandbox, holder loginHolder, rules map[s
 // namesBetween is what the files of rules name between them, with whose each name is that
 // the profile does not know, asked of the box's own harness ([ProviderNamer]): a list of
 // this build's would be behind at its next release. ONE THAT CANNOT SAY is no reason to
-// end the launch: each such name is then held to the stricter reading. So it is asked where
-// it calls a provider the launch gives no address ([homesBetween]).
+// end the launch: each such name is then held to the stricter reading. ONE NOBODY COULD ASK
+// is ([ErrUnheard]). So it is asked where it calls a provider the launch gives no address
+// ([homesBetween]).
 func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harnessprofile.AddressRule,
 	by harnessprofile.Launched) (*harnessprofile.AddressNames, error) {
 	between := &harnessprofile.AddressNames{}
@@ -650,7 +651,9 @@ func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harne
 	namer, names := runner.(ProviderNamer)
 	if asks := between.Asks(); names && len(asks) > 0 {
 		var ids map[string]string
-		if ids, err = namer.ProviderIDs(ctx, box, asks); err != nil {
+		if ids, err = namer.ProviderIDs(ctx, box, asks); errors.Is(err, ErrUnheard) {
+			return nil, neverAsked(box, err)
+		} else if err != nil {
 			log.InfoContext(ctx, "sandbox_provider_names_unknown", "sandbox_id", box.ID(), "error", err.Error(),
 				"detail", "the harness in the box could not say which provider a name in its settings is, so an "+
 					"address beside one stays only where the entry names it")
@@ -658,7 +661,9 @@ func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harne
 		between.Answered(ids)
 	}
 	if names && between.AsksRelease() {
-		if between.Release, err = namer.HarnessRelease(ctx, box); err != nil {
+		if between.Release, err = namer.HarnessRelease(ctx, box); errors.Is(err, ErrUnheard) {
+			return nil, neverAsked(box, err)
+		} else if err != nil {
 			log.InfoContext(ctx, "sandbox_harness_release_unknown", "sandbox_id", box.ID(), "error", err.Error(),
 				"detail", "the harness in the box did not say its release, so a key and its address in its settings that "+
 					"stay from a release on are commented out, as on an older one")
@@ -674,9 +679,17 @@ func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harne
 		return nil, err
 	}
 	if names {
-		homesBetween(ctx, box, namer, rules, contents, by, between)
+		if err = homesBetween(ctx, box, namer, rules, contents, by, between); err != nil {
+			return nil, err
+		}
 	}
 	return between, nil
+}
+
+// neverAsked is err, of a question nothing in box heard ([ErrUnheard]), as the launch's end: the
+// next one would fare no better, and a mark stays in a person's file, so none may come of it.
+func neverAsked(box Sandbox, err error) error {
+	return fmt.Errorf("sandbox: the harness in box %s could not be asked about its settings: %w", box.ID(), err)
 }
 
 // ownBetween asks box's login shell what it has in each variable of names, a key's, and of
@@ -772,7 +785,7 @@ func ownVariables(ctx context.Context, box Sandbox, names, addresses []string, b
 // whose address is to be written in. ONLY WHERE contents NEED IT: the ask is a start of the
 // harness.
 func homesBetween(ctx context.Context, box Sandbox, namer ProviderNamer, rules []harnessprofile.AddressRule, contents [][]byte,
-	by harnessprofile.Launched, between *harnessprofile.AddressNames) {
+	by harnessprofile.Launched, between *harnessprofile.AddressNames) error {
 	var asks []string
 	for i, rule := range rules {
 		asks = append(asks, rule.AsksUsual(contents[i], by, between)...)
@@ -784,15 +797,18 @@ func homesBetween(ctx context.Context, box Sandbox, namer ProviderNamer, rules [
 		}
 	}
 	if len(asks) == 0 {
-		return
+		return nil
 	}
 	slices.Sort(asks)
 	var err error
-	if between.Homes, err = namer.ProviderHomes(ctx, box, slices.Compact(asks)); err != nil {
+	if between.Homes, err = namer.ProviderHomes(ctx, box, slices.Compact(asks)); errors.Is(err, ErrUnheard) {
+		return neverAsked(box, err)
+	} else if err != nil {
 		log.InfoContext(ctx, "sandbox_provider_homes_unknown", "sandbox_id", box.ID(), "error", err.Error(),
 			"detail", "the harness in the box could not say where it calls the providers of the run's keys, so an "+
 				"address in its settings stays only where the entry names it")
 	}
+	return nil
 }
 
 // takeOutAddresses comments out each address of a key of brought in box's file at

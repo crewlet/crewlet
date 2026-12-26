@@ -82,14 +82,14 @@ func askProviders(ctx context.Context, box sandbox.Sandbox, what string, names [
 	}
 	paths := PathsFor(box)
 	if err = box.WriteFile(ctx, paths.HermesProviders(), hermesProvidersScript); err != nil {
-		return nil, fmt.Errorf("executor: writing what asks Hermes Agent for its providers: %w", err)
+		return nil, fmt.Errorf("executor: %w: writing what asks Hermes Agent for its providers: %w", sandbox.ErrUnheard, err)
 	}
 	q := shellword.Quote
 	wait := Hermes{}.releaseWait()
 	res, err := box.Exec(ctx, sandbox.BoundedInBox(shellword.Login("PATH="+q(paths.BinDir())+`:"$PATH"; export PATH`+"\n"+
 		hermesInRunHome(paths)+"hermes --run-module cProfile -o /dev/null "+q(paths.HermesProviders())+" "+q(string(asked))+what+
 		" < /dev/null"), wait), sandbox.ExecOptions{TimeoutSec: wait.Seconds()})
-	if err != nil {
+	if err = heard(ctx, box, paths, res, err); err != nil {
 		return nil, fmt.Errorf("executor: asking Hermes Agent for its providers: %w", err)
 	}
 	said, ok := strings.CutPrefix(hermesCarryAnswer(res), "crewlet-providers ")
