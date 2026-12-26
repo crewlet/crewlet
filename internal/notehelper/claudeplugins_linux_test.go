@@ -14,7 +14,7 @@ import (
 // Mutation, red: go by the path alone.
 func TestAListOnADiskMountedIntoTheHomeIsNotWritten(t *testing.T) {
 	t.Parallel()
-	dir, err := os.MkdirTemp("/dev/shm", "crewlet-plugins-")
+	dir, err := os.MkdirTemp("/dev/shm", "crewlet-plugins-") //nolint:usetesting // on this disk, where t.TempDir is not
 	if err != nil {
 		t.Fatal(err)
 	}
