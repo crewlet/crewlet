@@ -26,7 +26,6 @@ import (
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/nodestart"
-	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -394,7 +393,7 @@ func addTo(t *testing.T, path, more string) {
 // that is being written is, or is gone: it would answer for the node no more, over a slip.
 //
 // Mutation: go by a file that can't be read, or that no node starts from; by one that was only written
-// again; or by nothing after the first that was wrong.
+// again, or changed for the node and not tried; or by nothing after the first that was wrong.
 func TestAStoppedNodesFileIsReadAgain(t *testing.T) {
 	t.Parallel()
 	path := bootstrapForURL(t, "http://127.0.0.1:1")
@@ -405,11 +404,9 @@ func TestAStoppedNodesFileIsReadAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		file, err := settingsfile.Read(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		changed := fileChanged(ctx, configFlags{bootstrap: &path}, file, time.Minute)
+		file := standInFile(t.Context(), configFlags{bootstrap: &path}, slog.New(slog.DiscardHandler))
+		defer file.end()
+		changed := fileChanged(ctx, file, time.Minute)
 		write := func(content []byte) {
 			t.Helper()
 			if err := os.WriteFile(path, content, 0o600); err != nil {
@@ -423,6 +420,7 @@ func TestAStoppedNodesFileIsReadAgain(t *testing.T) {
 		}{
 			{"left as it was", func() {}, false},
 			{"written again", func() { write(written) }, false},
+			{"changed, for its next engine to try", func() { changesFile(t, path, "node:\n", "node:\n  owner: ada\n") }, false},
 			{"half written", func() { write(written[:len(written)/2]) }, false},
 			{"gone", func() { _ = os.Remove(path) }, false},
 			{"a setting nobody knows", func() { write(append(slices.Clone(written), "nonsense: {}\n"...)) }, false},

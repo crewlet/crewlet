@@ -5,10 +5,10 @@ import (
 	"errors"
 	"flag"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
@@ -24,6 +24,7 @@ type parentTold interface {
 	Again(next ...string) error
 	StayDown(by engineparent.Stopped, next ...string) error
 	Failed(failure engineparent.Failure, next ...string) error
+	Unsay() error
 }
 
 // engineStart is what one start of the engine has come to, for its parent process to hear
@@ -35,6 +36,8 @@ type engineStart struct {
 	// ([checkStart]).
 	flags *nodeFlags
 	node  nodestart.Files
+	// file is the node's as this start goes by it, nil for one that is only asked.
+	file *nodeFile
 	// process is what the fleet knows this engine by, empty until it is about to be started.
 	process string
 	// kept reports that this process has taken the node, imported that the company it
@@ -43,6 +46,56 @@ type engineStart struct {
 	signals                 *interrupts
 	// staysDown is its parent process having been told to start no other for now.
 	staysDown atomic.Bool
+
+	// telling is held for a word to the parent process, and told is that one was said which stands
+	// whatever becomes of a trial.
+	telling sync.Mutex
+	told    bool
+}
+
+// tell says word, which stands, to the parent process.
+func (s *engineStart) tell(word func() error) error {
+	s.telling.Lock()
+	defer s.telling.Unlock()
+	s.told = true
+	return word()
+}
+
+// comesBack has the parent process start another engine HOWEVER THIS ONE ENDS, for as long as it
+// tries changed settings: they may be what ends it, without a word.
+func (s *engineStart) comesBack(log *slog.Logger) {
+	if !s.file.tries() {
+		return
+	}
+	if err := s.parent.Again(s.flags.startedAgain(s.imported)...); err != nil {
+		log.Error("parent_not_told", "error", err.Error(),
+			"detail", "the process beside the engine couldn't be told that the node tries changed settings, so "+
+				"the node ends with its engine, and the next start by what runs it takes them back")
+	}
+}
+
+// follow keeps the settings that this start tries once the engine is at work, and takes back what its
+// parent process was told until then. NOT WHAT IT WAS TOLD SINCE: a person may have had the node go
+// down by now.
+func (s *engineStart) follow(ctx context.Context, atWork <-chan struct{}, log *slog.Logger) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-atWork:
+	}
+	if !s.file.kept() {
+		return
+	}
+	s.telling.Lock()
+	defer s.telling.Unlock()
+	if s.told {
+		return
+	}
+	if err := s.parent.Unsay(); err != nil {
+		log.Error("parent_not_told", "error", err.Error(),
+			"detail", "the process beside the engine couldn't be told that the node is at work with its changed "+
+				"settings, so it starts another engine should this one end")
+	}
 }
 
 // goesDown is [engine.Options.GoesDown]: it has the parent process start the next engine, or none
@@ -50,12 +103,12 @@ type engineStart struct {
 // it ends from there, that is what somebody asked for.
 func (s *engineStart) goesDown(stays *engineparent.Stopped) {
 	next := s.flags.startedAgain(true) // The engine runs, so what it was told to import has landed.
-	tell := func() error { return s.parent.Again(next...) }
+	word := func() error { return s.parent.Again(next...) }
 	if stays != nil {
-		tell = func() error { return s.parent.StayDown(*stays, next...) }
+		word = func() error { return s.parent.StayDown(*stays, next...) }
 	}
 	s.staysDown.Store(stays != nil)
-	if err := tell(); err != nil {
+	if err := s.tell(word); err != nil {
 		logging.Get("cli").Error("parent_not_told", "error", err.Error(),
 			"detail", "the process beside the engine couldn't be told what this node was, so the node ends "+
 				"with its engine and is started again by what runs it, or not at all")
@@ -65,9 +118,12 @@ func (s *engineStart) goesDown(stays *engineparent.Stopped) {
 // over says of an engine that ends with err that it failed: to its parent process, or to the
 // rest of the fleet where it has none, since what starts the next engine then says nothing to
 // anybody. Not of one that was told to stop, whoever told it, nor of one whose node is another
-// process's already.
+// process's already; nor to the parent process of one that tried changed settings, which has
+// the next one started at once, with those from before.
 func (s *engineStart) over(err error, log *slog.Logger) {
-	if err == nil || errors.Is(err, flag.ErrHelp) || s.signals.toldToStop() || s.staysDown.Load() || s.anothers() {
+	told := s.signals.toldToStop() || s.staysDown.Load()
+	tried := s.file.failed(err, told)
+	if err == nil || errors.Is(err, flag.ErrHelp) || told || s.anothers() || tried && s.parent.Beside() {
 		return
 	}
 	ran := s.started
@@ -91,7 +147,7 @@ func (s *engineStart) over(err error, log *slog.Logger) {
 	if s.flags != nil {
 		next = s.flags.startedAgain(s.imported)
 	}
-	if err := s.parent.Failed(failure, next...); err != nil {
+	if err := s.tell(func() error { return s.parent.Failed(failure, next...) }); err != nil {
 		log.Error("engine_failure_not_told", "error", err.Error(),
 			"detail", "the process that starts the engine again couldn't be told why this one failed, so "+
 				"this node stops and doesn't come back by itself")
@@ -101,10 +157,11 @@ func (s *engineStart) over(err error, log *slog.Logger) {
 // tellFleet has the rest of the fleet know that this node's engine failed, once.
 func (s *engineStart) tellFleet(failure engineparent.Failure, log *slog.Logger) {
 	tell := func() error {
-		boot, err := config.LoadBootstrap(*s.flags.cfg.bootstrap, config.EnvOnly())
+		read, err := s.file.proven()
 		if err != nil {
 			return err
 		}
+		boot := read.boot
 		nodeID, err := s.flags.nodeOf(boot)
 		if err != nil {
 			return err
@@ -127,7 +184,7 @@ var errStoreLeftAlone = errors.New("a check opens no store")
 // and opens no store, which another release would migrate. NOR IS IT THE NODE: what it fails
 // at is told whoever runs, and no engine is started after it.
 func checkStart(ctx context.Context, flags *nodeFlags, log *slog.Logger) error {
-	read, _, err := flags.cfg.loadForRun(ctx, flags.set, *flags.importCompany,
+	read, _, err := flags.cfg.loadForRun(ctx, flags.cfg.loadTierA, flags.set, *flags.importCompany,
 		func(context.Context) (storedState, heldStore, error) {
 			return storedState{}, heldStore{}, errStoreLeftAlone
 		})

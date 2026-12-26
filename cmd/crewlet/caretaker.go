@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/nodestart"
-	"github.com/crewlet/crewlet/internal/settingsfile"
 )
 
 // runCaretaker is `crewlet caretaker`, which answers for a node from an engine that failed, or was
@@ -60,7 +59,7 @@ func runCaretaker(args []string, told io.Reader, stderr io.Writer, bind bindFunc
 			"detail", "this node was stopped. Its engine is started once somebody has it started, or what runs "+
 				"the node starts it again; until then /health and /ready answer 503 engine_stopped, and so does "+
 				"every route the node serves")...)
-		changed = fileChanged(ctx, flags.cfg, c.file, every)
+		changed = fileChanged(ctx, c.file, every)
 	}
 	if err != nil {
 		log.Warn("engine_down_not_answered", "error", err.Error(),
@@ -95,10 +94,10 @@ func runCaretaker(args []string, told io.Reader, stderr io.Writer, bind bindFunc
 // within the minute whether the node goes by it, and reading a small file costs nothing.
 const fileReadAgain = time.Minute
 
-// fileChanged is closed once the node's file is another than file, nil for none, which what stands in for a
-// stopped node goes by, maybe for weeks: where it answers, the tokens it believes and the way to the fleet. NOT
-// WHILE THE FILE IS WRONG, as one that somebody is editing is.
-func fileChanged(ctx context.Context, cfg configFlags, file *settingsfile.File, every time.Duration) <-chan struct{} {
+// fileChanged is closed once the node's file is another than what stands in for a stopped node goes by, maybe for
+// weeks: where it answers, the tokens it believes and the way to the fleet. NOT WHILE THE FILE IS WRONG, as one that
+// somebody is editing is.
+func fileChanged(ctx context.Context, file *nodeFile, every time.Duration) <-chan struct{} {
 	changed := make(chan struct{})
 	go func() {
 		again := time.NewTicker(every)
@@ -109,8 +108,8 @@ func fileChanged(ctx context.Context, cfg configFlags, file *settingsfile.File, 
 				return
 			case <-again.C:
 			}
-			now, err := settingsfile.Read(*cfg.bootstrap)
-			if err != nil || now.Same(file) {
+			now, err := file.moved()
+			if err != nil || now == nil {
 				continue
 			}
 			if _, err = config.ParseBootstrap(now.Text(), config.EnvOnly()); err == nil {
@@ -134,9 +133,9 @@ type caretakerParent interface {
 // there, and on the fleet's record of the nodes away.
 type caretaker struct {
 	listeners *nodeListeners
-	// file is the node's, nil where it can't be read, and node nil where nothing goes by it. stopped is
-	// who had the node stopped, nil for one whose engine failed.
-	file    *settingsfile.File
+	// file is the node's, and node nil where nothing goes by it. stopped is who had the node stopped, nil for
+	// one whose engine failed.
+	file    *nodeFile
 	node    *engine.DownNode
 	stopped *engineparent.Stopped
 	// ends undo what was taken for the two, the last of them first.
@@ -175,12 +174,13 @@ func (c *caretaker) leave(followed bool) {
 func standIn(ctx context.Context, flags *nodeFlags, down engineparent.Waiting, bind bindFunc, log *slog.Logger) (
 	*caretaker, error,
 ) {
-	c := &caretaker{listeners: &nodeListeners{}, stopped: down.Stopped}
 	// THE NODE'S FILE AS IT IS NOW, which may be what the engine failed at, and what
 	// somebody is putting right.
-	read, err := flags.cfg.loadTierA()
-	c.file = read.file
+	c := &caretaker{listeners: &nodeListeners{}, stopped: down.Stopped, file: standInFile(ctx, flags.cfg, log)}
+	c.ends = append(c.ends, c.file.end)
+	read, err := c.file.tierA()
 	if err != nil {
+		c.file.say()
 		return c, err
 	}
 	boot := read.boot
@@ -193,6 +193,7 @@ func standIn(ctx context.Context, flags *nodeFlags, down engineparent.Waiting, b
 		log.Warn("log_file_unopened", "error", unopened.Error(),
 			"detail", "what stands in for this node's engine logs to stderr alone")
 	}
+	c.file.say()
 	nodeID, err := flags.nodeOf(boot)
 	if err != nil {
 		return c, err
@@ -206,8 +207,7 @@ func standIn(ctx context.Context, flags *nodeFlags, down engineparent.Waiting, b
 		log.Warn("node_unkept", "error", unkept.Error(),
 			"detail", "what stands in for this node's engine does so without the lock beside its store")
 	}
-	c.ends = append(c.ends, goBy(ctx, c.file, nodeID, log))
-	settings := flags.settingsFile(c.file)
+	settings := flags.settingsFile(c.file.at)
 	if by := down.Stopped; by != nil {
 		c.node = engine.NewStoppedNode(boot, nodeID, *by, settings)
 	} else {
