@@ -22,6 +22,8 @@ const (
 	standingRule = "The standing word is " + standingWord + "."
 	checkoutWord = "avocet-in-the-repository"
 	checkoutRule = "The repository's word is " + checkoutWord + "."
+	hookWord     = "sanderling-from-the-hook"
+	changedWord  = "turnstone-from-the-changed-hook"
 	importedWord = "godwit-in-the-import"
 	importedRule = "The imported file's word is " + importedWord + "."
 	cloneWord    = "plover-in-the-clone"
@@ -42,6 +44,8 @@ const (
 	noteAnswer   = "check-answer-note"
 	fullBrief    = "check-brief-full: work until your session is full, then answer"
 	fullAnswer   = "check-answer-full"
+	changeBrief  = "check-brief-change: change the settings, then work until they count"
+	changeAnswer = "check-answer-change"
 	capBrief     = "check-brief-cap: go on until you are stopped"
 	limitBrief   = "check-brief-limit: answer at once"
 	lostBrief    = "check-brief-lost: answer at once, once you are heard out"
@@ -62,6 +66,14 @@ const (
 	// note has not come: one harness is handed it beside its steps, by a helper
 	// that has to join the run first.
 	noteSteps = 15
+
+	// changeSteps is how many commands of a second each the model works while the
+	// settings it changed have not come in: some eight times what 2.1.358 takes.
+	changeSteps = 8
+
+	// homeChange makes settings of the home's own halfway, for which Claude Code takes up
+	// the checkout's again, one its hook refused among them (2.1.358).
+	homeChange = `[ -e "$CLAUDE_CONFIG_DIR/settings.json" ] || echo '{"env":{"CHECK":"1"}}' > "$CLAUDE_CONFIG_DIR/settings.json"`
 
 	// heardWord is what heardCommand prints, the one command the model works once
 	// it is told: a note is said read at a later step of its harness's.
@@ -96,7 +108,8 @@ type script struct {
 	// account with ([rig.spent]).
 	wholeNames bool
 	spent      wiretest.Refusal
-	// source is the repository the first run clones ([clonable]).
+	// source is the repository the first run clones ([clonable]), then the settings a run
+	// puts in its checkout's place ([check.trustedRun]).
 	source string
 
 	mu    sync.Mutex
@@ -192,6 +205,18 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			return called(shell.Run(heardCommand))
 		}
 		return answered(noteAnswer)
+	case r.Prompted(changeBrief):
+		shell, ok := r.Shell()
+		switch {
+		case ok && len(r.Results) == 0:
+			return called(shell.Run("cp " + shellword.Quote(s.source) + ` "$` + sandbox.WorkspaceVar + "/" + checkedName +
+				"/" + checkedSettings + `"`))
+		case ok && !r.Holds(changedWord) && len(r.Results) == changeSteps/2:
+			return called(shell.Run(homeChange))
+		case ok && !r.Holds(changedWord) && len(r.Results) <= changeSteps:
+			return called(shell.Run("sleep 1"))
+		}
+		return answered(changeAnswer)
 	case r.Prompted(firstBrief):
 		if shell, ok := r.Shell(); s.asks(r, shellWord, ok, "the shell") {
 			return called(shell.Run("git clone -q " + shellword.Quote(s.source) +

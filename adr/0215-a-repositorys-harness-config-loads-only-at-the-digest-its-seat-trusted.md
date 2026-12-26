@@ -15,6 +15,13 @@
   - `internal/notehelper.TestACopilotRunIsRefusedAWorkspaceItsFileTrustsWithConfigOfItsOwn`
   - `internal/notehelper.TestTheCheckoutARunStartedInIsJudgedAgainDuringIt`
   - `internal/sandbox/executor.TestACopilotRunsServersLoseTheirTrustAsTheirFileChanges`
+  - `internal/notehelper.TestAClaudeRunStartsInItsFirstCheckoutOnlyWhereTrusted`
+  - `internal/notehelper.TestATrustedCheckoutThatTakesFromTheRunIsNotStartedIn`
+  - `internal/notehelper.TestAChangedCheckoutComesInOnlyAtATrustedDigest`
+  - `internal/sandbox/executor.TestAClaudeRunStartsInItsCheckoutOnlyWhileItsSeatTrustsIt`
+  - `internal/sandbox/executor.TestTheCheckoutARunStartsInDecidesNothingOfItsSignIn`
+  - `internal/sandbox/executor.TestAChangeDuringAClaudeRunComesInAtATrustedDigestAlone`
+  - `internal/sandbox/executor.TestWhatACheckoutMayNotDecideCoversEverySignInRoute`
   - `internal/copilottrust.TestAStartKeepsOnlyTheEntriesItsSeatTrustsNow`
   - `internal/copilottrust.TestAStartEditsOnlyItsWorkspacesEntriesOfAFileNotItsOwn`
   - `internal/sandbox/executor.TestACopilotRunTakesOutTheFolderItAddedToALinkedConfig`
@@ -89,9 +96,32 @@ helper's clean yes to the digest as it then stands, by the trusts the run was
 launched with. What the agent itself has Copilot reload (`extensions_reload`)
 after switching a branch loads as that branch has it.
 
+**Claude Code starts in the run's first checkout only where the seat trusts it.**
+In print mode it asks nobody and loads all a directory it starts in holds
+(measured on 2.1.358), so the start is its gate: anywhere else it is the
+workspace, above every checkout, which loads none of their config. No setting
+does instead: the folder's trust in Claude Code's own state gates nothing
+there, so a start records it for the run alone, for what waits on it. A trusted
+checkout that would take the run's own server, tools, hooks or memory from it is
+not started in, nor one whose settings bring plugins from a folder, which no root
+covers. A remote marketplace's plugins do load as it has them: the digest covers
+the settings that name it.
+
+**A trust covers what a checkout loads, never where the run signs in.** Claude
+Code lets a checkout's settings name an address, a key or a proxy, so the run's
+own settings, which come before them, name each of those the checkout does, with
+the value the run has without it.
+
+**A Claude Code run's checkout is held to its digest until it ends** by a hook
+that Claude Code asks before it takes up a changed file: anything but the
+helper's clean yes to the digest as it then stands keeps the change out. The
+helper is asked once more right before the harness starts; what changes in the
+moment between that and Claude Code's own first read is not seen.
+
 **The run is told whose config did not load, and why.** An untrusted
 checkout's instructions and skills are text, and still reach the run: handed
-as rules and copies, or read by a harness that starts there. A start whose trusts the coordination
+as rules and copies, or read by a harness that starts there. What a skill's own file names, its
+hooks and commands, comes with the skill. A start whose trusts the coordination
 store could not answer loads no checkout's config and says so, never reading
 the silence as "trusts nothing". A config holding what no digest can stand for
 (a link leaving its roots, a pipe or device, a path that is not UTF-8, or one

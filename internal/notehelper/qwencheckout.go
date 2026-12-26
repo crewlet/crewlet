@@ -13,7 +13,7 @@ import (
 // ([qwenNestedContext]).
 func runQwenNested(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer,
 	_ func(string) string) int {
-	return runHookNested(ctx, f, stdin, stdout, stderr, "PostToolUse", qwenNestedContext)
+	return runHookNested(ctx, f, stdin, stdout, stderr, "PostToolUse", hookRender{handed: qwenNestedContext})
 }
 
 // qwenNestedContext is the checkouts handed in Qwen Code's own shape: each

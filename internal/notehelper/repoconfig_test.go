@@ -273,7 +273,7 @@ func TestRepoConfigPrintsNothingItCannotStandFor(t *testing.T) {
 		stderr string
 	}{
 		{"no harness", []string{"-dir", t.TempDir()}, exitUsage, "takes -harness"},
-		{"a harness it does not gate", []string{"-harness", "claude-code"}, exitUsage, "takes -harness"},
+		{"a harness it does not gate", []string{"-harness", "codex"}, exitUsage, "takes -harness"},
 		{"a take config", []string{"-harness", agy, "-config", "x"}, exitUsage, "reads no -config"},
 		{"an argument", []string{"-harness", agy, "extra"}, exitUsage, "no other arguments"},
 		{"no checkout", []string{"-harness", agy, "-dir", t.TempDir()}, exitError, "not inside a git checkout"},
