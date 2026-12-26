@@ -191,6 +191,50 @@ func TestAReanchorOpensNoGenerationAFloorStandsAt(t *testing.T) {
 	}
 }
 
+// WHERE AN EVICTED NODE STOOD IS GIVEN UP ONLY IF NOBODY ELSE OPENED IT: a peer that isn't evicted opened that
+// generation, so it is the fleet's, whether the evicted node's row shows it or a floor that node published.
+//
+// Mutations: give up whatever generation an evicted node's row shows; the same for its floor.
+func TestAnEvictedNodeLeavesTheGenerationAPeerOpened(t *testing.T) {
+	t.Parallel()
+	for name, stands := range map[string]func(*testing.T, *Engine, coord.DomainPosition, string) error{
+		"by its row": func(t *testing.T, e *Engine, at coord.DomainPosition, domain string) error {
+			return e.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-gone", At: time.Now().UTC(),
+				Domains: map[string]coord.DomainPosition{domain: at}})
+		},
+		"by its floor": func(t *testing.T, e *Engine, at coord.DomainPosition, domain string) error {
+			return e.backends.Fleet.PutFloor(t.Context(), coord.TrimFloor{Domain: domain, Generation: at.Generation,
+				TrimTo: 1, Floor: 1, RemovedFrom: at.StreamCreatedAt, At: time.Now().UTC(), By: "node-gone"})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e, _ := aRunningNode(t)
+			quietRetention(t, e)
+			running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+			mustEvict(t, e, "a write", "op-1", "node-x")
+			own := running.runner.Committed().Generation
+			if err := stands(t, e, coord.DomainPosition{Generation: own + 1, Seq: 1,
+				StreamCreatedAt: running.runner.StreamCreatedAt()}, running.domain.Name()); err != nil {
+				t.Fatal(err)
+			}
+			if res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: "node-gone",
+				OpID: statelog.NewOpID(time.Now(), "gone-for-good"), By: gateOperator, Force: true}); err != nil || !res.Complete() {
+				t.Fatalf("the eviction = %+v, %v, want every log to hold it", res, err)
+			}
+			givesUp := func(when string, want uint32) {
+				t.Helper()
+				if in, err := e.reanchorInputs(t.Context(), running); err != nil || in.Abandoned != want {
+					t.Errorf("%s generation %d is given up (%v), want %d", when, in.Abandoned, err, want)
+				}
+			}
+			givesUp("with no record that opens it,", own+1)
+			appendGeneration(t, running, own+1, []uint32{own}, "node-live", nil)
+			givesUp("opened by a peer that isn't evicted,", 0)
+		})
+	}
+}
+
 // ONLY A PEER HOLDING HISTORY THE LOG DOES NOT COUNTS AS AHEAD.
 //
 // "Only the most caught-up node may reanchor" protects history a peer applied
