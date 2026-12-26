@@ -129,6 +129,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	})
 	c.fact(t, "spend", func(f *fact) { f.charged(run) })
 
+	if c.rig.resumesRecorded {
+		c.fact(t, "resumes", func(f *fact) { f.resumesSessions(t) })
+	}
 	taken := c.take(t, first, run)
 	c.fact(t, "session", func(f *fact) {
 		var refused *sandbox.UnrestorableError
@@ -137,6 +140,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.declined("%s", refused.Why)
 		case taken.err != nil:
 			f.broke("the run's session could not be taken: %v", taken.err)
+		case taken.unknownForm != "":
+			f.broke("the run's session holds what the model of its resume does not know: %s (to add it: internal/sandbox/executor/claudeform.go)",
+				taken.unknownForm)
 		}
 	})
 	if taken.err == nil {
@@ -580,6 +586,9 @@ type takenSession struct {
 	// resumeRead is whether this build read how its release resumes one
 	// ([sandbox.TakenSession.ResumeRead]).
 	resumeRead bool
+	// unknownForm is the first name of the session outside the form the resume's
+	// model reads ([sandbox.SessionLeft.UnknownForm]).
+	unknownForm string
 }
 
 // take takes the session of r, box's last run, as the engine's capture does.
@@ -607,6 +616,9 @@ func (c *check) take(t *testing.T, box sandbox.Sandbox, r ran) takenSession {
 	_ = taken.Body.Close()
 	if taken.Count != nil {
 		out.count = taken.Count()
+	}
+	if taken.Left != nil {
+		out.unknownForm = taken.Left().UnknownForm
 	}
 	if taken.CountAnchor != nil {
 		out.anchor = taken.CountAnchor()

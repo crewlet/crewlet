@@ -22,6 +22,10 @@
 // and every kind of call a phase makes, offered only the tools of its harness's
 // own that its profile states (harnessprofile.HostTools), whose web fetch reaches
 // nothing of that host, by its address, by name or by a redirect.
+// And a harness whose resume this build models (Claude Code) resumes every recorded
+// session, under every set of its flags, and its first request is held to what the
+// model answers and to what each older release sent (internal/harnesscheck/resumes);
+// a session of its own holds no name the model does not know.
 // What one harness alone does is its runner's suite's. What a runner reads of its
 // harness's own code is held by a run that says it went without nothing: each
 // says what it did without on its error stream, a name gone from that code among
