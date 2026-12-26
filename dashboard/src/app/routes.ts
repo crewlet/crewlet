@@ -424,7 +424,8 @@ export type FramedScreen =
   | { screen: "structure-moved"; was: MovedOrgPage; unit?: string }
   | { screen: "seat"; handle: string }
   | { screen: "schedules"; scope: string[] }
-  | { screen: "integrations"; kind?: string }
+  /** An integration by its kind, or the store and one module in it. */
+  | { screen: "integrations"; kind?: string; module?: string }
   /** The atlas, its map over its catalogue, and one entry's page by its id. */
   | { screen: "atlas" }
   | { screen: "atlas-changes" }
@@ -751,7 +752,11 @@ function company(rest: string[], screen: Make, under: Under): Route {
       if (tail.length !== 0 && tail.length !== 3) return none("schedules", "Schedules");
       return screen({ screen: "schedules", scope: tail });
     case "integrations":
-      // ONE SEGMENT UNDER IT, an integration's kind: its own page.
+      // ONE SEGMENT UNDER IT, an integration's kind: its own page. The store
+      // has one more, a module's name.
+      if (tail.length === 2 && tail[0] === "store" && tail[1]) {
+        return screen({ screen: "integrations", kind: "store", module: tail[1] });
+      }
       if (tail.length > 1) return none("integrations", "Integrations");
       return screen(
         tail[0] ? { screen: "integrations", kind: tail[0] } : { screen: "integrations" },

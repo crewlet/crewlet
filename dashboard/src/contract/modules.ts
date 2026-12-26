@@ -1,0 +1,131 @@
+/**
+ * The modules a company installed and what the store offers, as `/modules`
+ * answers them: `GET /modules`, `GET /modules/store`, and an offer, which
+ * `POST /modules/look` and `POST /modules` answer alike.
+ *
+ * EXACTLY WHAT THE ENGINE SENDS, held in both directions by
+ * `TestThePageReadsWhatTheRoutesSend` in `internal/api/modulesapi`.
+ */
+
+/** Where the Integrations page lists a module (`module.Categories`). */
+export type ModuleCategory =
+  | "chat"
+  | "work"
+  | "docs"
+  | "code"
+  | "alerts"
+  | "cloud"
+  | "mobile"
+  | "design"
+  | "support"
+  | "sales"
+  | "payments"
+  | "analytics"
+  | "advertising"
+  | "ad_revenue"
+  | "other";
+
+/** One credential a person hands over. */
+export interface ModuleSecret {
+  name: string;
+  label: string;
+  /** One for each agent, and false for one of the company's. */
+  agents: boolean;
+}
+
+/** One thing that wakes agents: what happened, and what else each reads with it. */
+export interface ModuleEvent {
+  did: string;
+  told: string[];
+  /** Tells two versions of an event apart. Never shown. */
+  wakes: string[];
+}
+
+/** One tool an agent gets. */
+export interface ModuleTool {
+  name: string;
+  about: string;
+  writes: boolean;
+}
+
+/** What a version of a module asks of the company that installs it. */
+export interface ModuleAsks {
+  hosts: string[];
+  secrets: ModuleSecret[];
+  box: string[];
+  events: ModuleEvent[];
+  tools: ModuleTool[];
+  servers: string[];
+}
+
+/** One version of a module, and how the settings name it. */
+export interface ModuleRow {
+  name: string;
+  title: string;
+  summary: string;
+  category: ModuleCategory;
+  /** Empty for one added as a file. */
+  source: string;
+  version: string;
+  digest: string;
+  asks: ModuleAsks;
+  /** An SVG file, its author's: shown as an image, never put into the page. */
+  logo: string;
+  /** Markdown. */
+  readme: string;
+  licence: string;
+}
+
+export interface ModulesAnswer {
+  modules: ModuleRow[];
+}
+
+/** A tool or an event whose words an update changes. */
+export interface ModuleRewording {
+  of: string;
+  was: string[];
+  now: string[];
+}
+
+/** A module that was looked up or handed over, and what installing it would ask for. */
+export interface ModuleOffer {
+  module: ModuleRow;
+  /** The version installed under the same name. */
+  installed: ModuleRow | null;
+  /** What it asks for that `installed` does not; everything where none is. */
+  new: ModuleAsks;
+  reworded: ModuleRewording[];
+}
+
+/** One version in the store's list. */
+export interface StoreVersion {
+  version: string;
+  source: string;
+  digest: string;
+  published: string;
+  format: number;
+  asks: ModuleAsks;
+}
+
+/** One module in the store's list. */
+export interface StoreModule {
+  name: string;
+  title: string;
+  summary: string;
+  category: ModuleCategory;
+  publisher: string;
+  logo: string;
+  readme: string;
+  licence: string;
+  /** The newest version this engine runs, null where every one needs a newer engine. */
+  newest: StoreVersion | null;
+}
+
+export interface StoreAnswer {
+  /** The node reads no list. */
+  off: boolean;
+  /** Why there is no list, or why the one shown is not the newest. */
+  problem: string;
+  read_at: string | null;
+  modules: StoreModule[];
+}

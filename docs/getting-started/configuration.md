@@ -1930,7 +1930,7 @@ What there is to install comes from a signed list, the store, which each node re
 - **An installed module needs no registry.** Every node reads the package from the object store and saves a copy in `modules/` beside its database, which is what it starts from while the object store is still coming up. A node with neither starts without its company, says so in its log (`module_not_on_this_node`) and applies the company once it has read the package.
 - **Going back works for as long as revisions are kept.** A package stays until 400 days after the settings stopped naming it. Later than that the engine fetches it from `source` again, by its digest.
 - **Only public registries**, over https. A package from anywhere else is added as a file and has no `source`: the company's nodes hold the only copies.
-- **A name** is small letters, digits and single underscores, beginning with a letter, at most 40 characters, and not that of an integration the engine has itself. A company names at most 100 modules.
+- **A name** is small letters, digits and single underscores, beginning with a letter, at most 40 characters, and neither `store` nor that of an integration the engine has itself. A company names at most 100 modules.
 
 ## Knowledge
 
