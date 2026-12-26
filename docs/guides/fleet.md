@@ -808,8 +808,10 @@ often it has failed and when it is tried again: on **Settings › Nodes**, on
 [`GET /fleet`](../reference/api-endpoints.md#get-fleet) (`away`, as `failed`), and to
 whoever waits for it with `-wait`. It holds the other nodes up as one that restarts does.
 
-Where a setting is what it fails at, [what its file says](node-settings.md#seeing-what-a-node-runs-with)
-can be read through them too.
+Where a setting is what it fails at, you can [see what its file
+says](node-settings.md#seeing-what-a-node-runs-with) and [change
+it](node-settings.md#changing-a-setting) through them too. The node then starts its engine with the
+change at once.
 
 **Once you have put right what it fails at, start it at once**: its next try can be five
 minutes away. Press **Start now** on the node's page, or tell it through any other node:

@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -19,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/programtest"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 )
@@ -92,11 +95,26 @@ func onTrial(t *testing.T, log *slog.Logger, more ...func(*settingsfile.Asked)) 
 // portOf is the line of a settings file that has the node answer at addr.
 func portOf(addr string) string { return "  port: " + addr[strings.LastIndexByte(addr, ':')+1:] + "\n" }
 
-// atWork is a node that is.
-func atWork() <-chan struct{} {
+// followed is the engine of a start, as what that tries is followed there.
+type followed struct {
+	at <-chan struct{}
+	// mayShut is whether a change of settings may keep everybody out, nil for one that nothing should ask of, and back
+	// hears that the node is to go back.
+	mayShut func(settings []string) bool
+	back    func()
+}
+
+func (f followed) AtWork() <-chan struct{} { return f.at }
+
+func (f followed) MayShutOut(_ context.Context, settings []string) bool { return f.mayShut(settings) }
+
+func (f followed) GoBack(context.Context) { f.back() }
+
+// atWork is a node that is, whose changes keep nobody out.
+func atWork() followed {
 	is := make(chan struct{})
 	close(is)
-	return is
+	return followed{at: is, mayShut: func([]string) bool { return false }}
 }
 
 // CHANGED SETTINGS STAY ONCE THE NODE IS AT WORK WITH THEM. Until then another engine follows this one however it ends,
@@ -126,14 +144,14 @@ func TestChangedSettingsStayOnceTheNodeIsAtWork(t *testing.T) {
 			}
 			over, cancel := context.WithCancel(t.Context())
 			cancel()
-			start.follow(over, nil, nil, quiet) // The run ends before the node is at work.
+			start.follow(over, followed{}, quiet) // The run ends before the node is at work.
 			if is, _ := theChange(t, path); parent.unsaid != 0 || is.State != settingsfile.ChangeTrying {
 				t.Fatalf("before the node is at work the change is %+v and its parent process heard %+v", is, parent)
 			}
 			if tc.since != nil {
 				tc.since(start)
 			}
-			start.follow(t.Context(), atWork(), nil, quiet)
+			start.follow(t.Context(), atWork(), quiet)
 			is, holds := theChange(t, path)
 			if is.State != settingsfile.ChangeKept || holds == was || start.file.tries() {
 				t.Errorf("once the node is at work the change is %+v, and the file holds\n%s", is, holds)
@@ -293,7 +311,7 @@ func TestANodeThatIsNotAtWorkInTimeGoesBack(t *testing.T) {
 					t.Fatalf("with a second left the run was ended %d times: %v", ended.Load(), err)
 				}
 				if tc.works {
-					start.follow(t.Context(), atWork(), nil, quiet)
+					start.follow(t.Context(), atWork(), quiet)
 				}
 				time.Sleep(time.Second)
 				synctest.Wait()
@@ -330,13 +348,24 @@ func TestANodeThatIsNotAtWorkInTimeGoesBack(t *testing.T) {
 
 // A CHANGE THAT MAY SHUT EVERYBODY OUT STAYS ONCE SOMEBODY HAS IT KEPT, and not as the node is at work with it: until when
 // they can is said, and counts from there. Where nobody has by then, the node is to go back, and it is still not too late
-// until it does. However the engine ends before that, the next one goes by the old settings, and says why.
+// until it does. However the engine ends before that, the next one goes by the old settings, and says why. That it may is
+// said as the change is made, and stands, or only once the node is at work with it: it was stopped, and is alone by now.
 //
 // Mutations: keep it as the node is at work, or never; count the time from the start; end the run as the time for getting to
 // work is over; go back once it was kept, before the time is over, or more than once; refuse it once that is over; tell the
-// parent process of a failure that the next one doesn't share.
+// parent process of a failure that the next one doesn't share; go by what was said as it was made alone, or by what is so
+// now; ask of other settings than it changed.
 func TestAChangeThatMayShutEverybodyOutWaitsForSomebody(t *testing.T) {
 	t.Parallel()
+	for _, saidAsMade := range []bool{true, false} {
+		t.Run(fmt.Sprintf("said as it was made: %v", saidAsMade), func(t *testing.T) {
+			t.Parallel()
+			waitsForSomebody(t, saidAsMade)
+		})
+	}
+}
+
+func waitsForSomebody(t *testing.T, saidAsMade bool) {
 	const starts, never = 3 * time.Minute, -time.Second
 	lost := errors.New("the broker is lost")
 	for name, tc := range map[string]struct {
@@ -360,8 +389,11 @@ func TestAChangeThatMayShutEverybodyOutWaitsForSomebody(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				quiet := slog.New(slog.DiscardHandler)
-				start, parent, path, was := onTrial(t, quiet, toBeKept)
+				start, parent, path, was := onTrial(t, quiet, func(asked *settingsfile.Asked) { asked.NeedsKeeping = saidAsMade })
 				var back atomic.Int32
+				node := atWork()
+				node.back = func() { back.Add(1) }
+				node.mayShut = func(settings []string) bool { return !saidAsMade && slices.Equal(settings, []string{"node.labels"}) }
 				start.file.endBy(func() {
 					t.Error("the time for getting to work ends the run of a node that is at work")
 					go start.file.end() // Or what ends such a run by force ends this process.
@@ -369,7 +401,7 @@ func TestAChangeThatMayShutEverybodyOutWaitsForSomebody(t *testing.T) {
 				time.Sleep(starts)
 				run, over := context.WithCancel(t.Context())
 				defer over()
-				go start.follow(run, atWork(), func(context.Context) { back.Add(1) }, quiet)
+				go start.follow(run, node, quiet)
 				synctest.Wait()
 				began := time.Now()
 				is, err := start.file.at.Change(start.file.node)
@@ -426,6 +458,31 @@ func TestAChangeThatMayShutEverybodyOutWaitsForSomebody(t *testing.T) {
 	}
 }
 
+// SOMEBODY MAY HAVE THE NODE KEEP IT WHILE IT IS STILL READ WHO ELSE TAKES REQUESTS. From then on it waits for nobody, nothing says
+// that it does, and the node stays.
+//
+// Mutation: say that it waits, whatever became of it meanwhile.
+func TestAChangeKeptBeforeItWaitsForSomebody(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		said := &lockedBuffer{}
+		log := slog.New(slog.NewTextHandler(said, nil))
+		start, _, path, _ := onTrial(t, log)
+		node := atWork()
+		node.mayShut = func([]string) bool {
+			if err := start.keep(); err != nil {
+				t.Errorf("somebody has the node keep it: %v", err)
+			}
+			return true
+		}
+		node.back = func() { t.Error("the node goes back from a change that it keeps") }
+		start.follow(t.Context(), node, log)
+		if is, _ := theChange(t, path); is.State != settingsfile.ChangeKept || strings.Contains(said.String(), "awaits_keeping") {
+			t.Errorf("the change is %+v, and the node said\n%s", is, said)
+		}
+	})
+}
+
 // WHAT LIES BESIDE THE FILE SAYS WHETHER A CHANGE STAYS. One that can't be settled isn't kept, whoever says so, and can be
 // once that is put right; one that is settled is, though not all of that could be written down.
 //
@@ -442,7 +499,7 @@ func TestOnlyAChangeThatIsSettledIsKept(t *testing.T) {
 		works func(*engineStart)
 	}{
 		"somebody says so": {toBeKept, func(s *engineStart) { s.file.isAtWork() }},
-		"it is at work":    {func(*settingsfile.Asked) {}, func(s *engineStart) { s.follow(t.Context(), atWork(), nil, quiet) }},
+		"it is at work":    {func(*settingsfile.Asked) {}, func(s *engineStart) { s.follow(t.Context(), atWork(), quiet) }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -549,6 +606,36 @@ func TestWhatStandsInForAnEngineGoesByProvenSettings(t *testing.T) {
 				t.Errorf("it finds the file to be another (%v) than what it goes by", err)
 			}
 		})
+	}
+}
+
+// A CHANGE THAT IT TAKES IS JUDGED BY THE START THAT WILL TRY IT: by the program that lies where the node's is installed, which
+// may be another release than its own by now, and with the company file that one is still to import.
+//
+// Mutations: ask its own program, or leave the company file out.
+func TestWhatStandsInForAnEngineAsksTheNextStart(t *testing.T) {
+	path, program := bootstrapForURL(t, "http://"+lastingAddr(t)), filepath.Join(t.TempDir(), "crewlet")
+	if err := programtest.WriteFile(program, []byte("#!/bin/sh\necho \"asked to $*\" >&2\nexit 3\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	args := os.Args
+	t.Cleanup(func() { os.Args = args })
+	os.Args = append([]string{program}, args[1:]...)
+	t.Setenv(mainProbeEnv, "1") // Were its own program asked, that would run every case here instead.
+	flags, err := parseNodeFlags("run", []string{path, "-import-company", "b.yaml"}, t.Output())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := standIn(t.Context(), flags, engineparent.Waiting{Failure: engineparent.Failure{Error: "no broker"}, Tries: 1},
+		bindTCP, slog.New(slog.DiscardHandler))
+	t.Cleanup(func() { c.leave(false) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.node.Change(t.Context(), engine.SettingsChange{Patch: json.RawMessage(`{"node": {"max_concurrent": 4}}`)})
+	would, _ := errors.AsType[*engine.WouldNotStart](err)
+	if want := "asked to engine -check -config=" + path + " -import-company=b.yaml"; would == nil || !strings.HasSuffix(would.Reason, want) {
+		t.Errorf("a change is refused with %v, want what the next start answers to:\n%s", err, want)
 	}
 }
 

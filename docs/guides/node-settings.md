@@ -31,6 +31,12 @@ its engine, it goes back to the file it had. `-wait` tells you which of the two 
 - **A credential is given as the `${VAR}` that holds it**, never itself: single-quote it, or the
   shell fills it in.
 
+**A node whose engine is down takes a change too**, through another node or at its own address
+(`-api`). One that [can't run its engine](fleet.md#a-node-whose-engine-cant-run) starts it with the
+change at once, which is how you put right a setting that it fails at. One that was
+[stopped](fleet.md#stopping-a-node-and-starting-it-again) stays so, and tries the change once you
+start it.
+
 **A change of who gets in, or where, may need your word as well.** Where it moves `api.auth`,
 `api.external_url`, `api.host`, `api.port` or `api.trusted_proxies` and no other node is known to
 take requests, the node can't tell whether it shut everybody out. So 10 minutes after it is at work

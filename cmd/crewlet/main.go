@@ -1315,7 +1315,7 @@ func runEngine(args []string, stderr io.Writer, bind bindFunc, parent enginepare
 		return err
 	}
 	start.started = true
-	go start.follow(ctx, e.AtWork(), e.GoBack, log)
+	go start.follow(ctx, e, log)
 
 	// Started only once serving: a mid-boot reconcile would apply an epoch to
 	// a node that has claimed nothing.
