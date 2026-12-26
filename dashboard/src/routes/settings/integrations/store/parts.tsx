@@ -101,7 +101,10 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
         </Row>
       )}
       {told.length > 0 && (
-        <Row glyph={<MessageSquareGlyph size="sm" aria-hidden />} title={title("Tells your agents")}>
+        <Row
+          glyph={<MessageSquareGlyph size="sm" aria-hidden />}
+          title={title("Tells your agents")}
+        >
           {told.map((e) => (
             <p key={e.wakes.join()}>{said([e.did, ...e.told])}</p>
           ))}

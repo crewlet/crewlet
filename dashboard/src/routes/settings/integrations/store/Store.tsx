@@ -66,9 +66,7 @@ function builtIn(
     mark: <VendorMark vendor={entry.vendor} size={MARK} />,
     title: line.kind === "product" ? line.name : entry.name,
     summary: entry.description,
-    status: active(line, model, [])
-      ? BUCKET_WORDS[model.byKey.get(entry.key)!.bucket]
-      : undefined,
+    status: active(line, model, []) ? BUCKET_WORDS[model.byKey.get(entry.key)!.bucket] : undefined,
   };
 }
 
@@ -81,20 +79,18 @@ export function offersOf(
 ): Offer[] {
   return [
     ...SHOWN.flatMap((g) => g.lines.map((line) => builtIn(g.key, line, model, services))),
-    ...listed.map(
-      (m): Offer => ({
-        key: `module:${m.name}`,
-        category: m.category,
-        href: storeHref(m.name),
-        mark: <ModuleLogo logo={m.logo} size={MARK} />,
-        title: m.title,
-        summary: m.summary,
-        publisher: m.publisher,
-        status: installed.some((i) => i.name === m.name)
-          ? { tone: "success", label: "Installed" }
-          : undefined,
-      }),
-    ),
+    ...listed.map((m): Offer => ({
+      key: `module:${m.name}`,
+      category: m.category,
+      href: storeHref(m.name),
+      mark: <ModuleLogo logo={m.logo} size={MARK} />,
+      title: m.title,
+      summary: m.summary,
+      publisher: m.publisher,
+      status: installed.some((i) => i.name === m.name)
+        ? { tone: "success", label: "Installed" }
+        : undefined,
+    })),
   ];
 }
 
@@ -130,7 +126,10 @@ export function Store({
   // alone.
   const [done, setDone] = useState<{ name: string; write: ActivatedRevision } | null>(null);
   const inflight = useRef<AbortController | null>(null);
-  const write = useSettingWrite({ reread: REREAD, onApplied: () => void modules.reload({ quiet: true }) });
+  const write = useSettingWrite({
+    reread: REREAD,
+    onApplied: () => void modules.reload({ quiet: true }),
+  });
 
   // A LOOK AND WHAT IT WAS REFUSED belong to the page that asked.
   useEffect(() => {

@@ -48,7 +48,9 @@ export function InstallDialog({
   const nothingNew = asksNothing(offer.new);
   const install = () => write.submit(() => installChange(m, was));
   const title =
-    was === null ? `Install ${m.title}?` : `${verb} ${m.title} from ${was.version} to ${m.version}?`;
+    was === null
+      ? `Install ${m.title}?`
+      : `${verb} ${m.title} from ${was.version} to ${m.version}?`;
   const subtitle = same
     ? "It is installed already."
     : was !== null
@@ -93,7 +95,11 @@ export function InstallDialog({
         )}
         {!same && <Reworded words={offer.reworded} />}
         {!same && managedBy && <Managed by={managedBy} module={m} update={was !== null} />}
-        <SettingWriteStatus write={write} onReload={onReload} unchanged="It is installed already." />
+        <SettingWriteStatus
+          write={write}
+          onReload={onReload}
+          unchanged="It is installed already."
+        />
       </div>
     </Modal>
   );

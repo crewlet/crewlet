@@ -244,13 +244,7 @@ export function Integrations({
  * An Admin's page: the model the directory's states and the apps' panes read.
  * A reader without Admin never builds one.
  */
-function AdminPage({
-  kind,
-  module,
-}: {
-  kind?: string | undefined;
-  module?: string | undefined;
-}) {
+function AdminPage({ kind, module }: { kind?: string | undefined; module?: string | undefined }) {
   const model = useIntegrations();
   if (model.loading) return <Skeleton variant="text" rows={8} label="Loading integrations" />;
   return (

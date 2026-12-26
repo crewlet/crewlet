@@ -71,7 +71,10 @@ function open(hash: string) {
     }
     if (path === "/modules") return engineAnswer({ modules: [] }, 200);
     if (path === "/modules/store") {
-      return engineAnswer({ off: false, problem: "", read_at: "2026-12-26T09:00:00Z", modules: SHELF }, 200);
+      return engineAnswer(
+        { off: false, problem: "", read_at: "2026-12-26T09:00:00Z", modules: SHELF },
+        200,
+      );
     }
     if (path === "/setup/integrations") return engineAnswer({ tools: [], external_url: null }, 200);
     if (path === "/config") return engineAnswer({ name: "Example" }, 200, { ETag: '"r1"' });

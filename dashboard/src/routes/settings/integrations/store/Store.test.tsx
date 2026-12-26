@@ -238,7 +238,11 @@ test("each node says for itself whether it has the module, and why not", async (
   fireEvent.click(await screen.findByRole("button", { name: "Install" }));
   fireEvent.click(within(await dialog()).getByRole("button", { name: "Install" }));
   const nodes = await screen.findByRole("region", { name: "Installing on 3 nodes" });
-  expect(within(nodes).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+  expect(
+    within(nodes)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent),
+  ).toEqual([
     "node-1 Ready",
     "node-2 Getting it",
     "node-3 Couldn't get itthe object store is away",
@@ -286,9 +290,7 @@ test("a module is removed by taking its entry out", async () => {
 test("a module from an address is looked up, shown, and said to be nobody's the store knows", async () => {
   const stranger = { ...STRIPE, name: "crm", title: "Example CRM", digest: digest("c") };
   const calls = await open(STORE, { offer: { ...FRESH, module: stranger } });
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Add one from an address or a file" }),
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Add one from an address or a file" }));
   const add = await dialog();
   const address = within(add).getByLabelText("Address");
   fireEvent.change(address, { target: { value: "ghcr.io/example/crm:2.1.0" } });
@@ -331,7 +333,11 @@ test("without the store, what is installed and what comes with Crewlet stand", a
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "Slack" })).toBeTruthy();
   const list = screen.getByRole("navigation", { name: "Integrations" });
-  expect(within(list).getByRole("link", { name: /Stripe/ }).getAttribute("href")).toBe(PAGE);
+  expect(
+    within(list)
+      .getByRole("link", { name: /Stripe/ })
+      .getAttribute("href"),
+  ).toBe(PAGE);
 });
 
 // WHERE A TOOL HOLDS THE SETTINGS the page can't save, so it hands over what
