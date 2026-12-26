@@ -1878,6 +1878,7 @@ func TestAFirstHoldWhoseLockWasBrokenMakesNoSharedCopy(t *testing.T) {
 			// stood beside, the none mark last, and before it makes its own.
 			dropped, look := "", ""
 			if c.early {
+				putAt(t, k+heldNone, "") // which no entry stands beside
 				dropped = "case \"$*\" in *" + q(k+heldNone) + ") " + broke + ";; esac\n"
 			} else {
 				look = "if [ -e " + reaped + " ] && [ \"$1\" = " + q(k+".lock") + " ]; then echo >> " + reaped +

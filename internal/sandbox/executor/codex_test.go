@@ -740,15 +740,12 @@ func TestACodexRunLoadsTheHomesConfigurationWithItsOwnOverIt(t *testing.T) {
 			t.Parallel()
 			runner, box, record := codexBox(t, "0.171.0")
 			p := executor.PathsFor(box)
-			live := own
-			if leftInstalled {
-				live = "[mcp_servers.stale]\nurl = \"http://127.0.0.1:9/mcp/stale-token\"\n"
-				if err := box.WriteFile(t.Context(), p.CodexHomeConfig(), []byte(own)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := box.WriteFile(t.Context(), p.CodexLiveConfig(), []byte(live)); err != nil {
+			if err := box.WriteFile(t.Context(), p.CodexLiveConfig(), []byte(own)); err != nil {
 				t.Fatal(err)
+			}
+			if leftInstalled {
+				executor.KilledHold(t, p, p.CodexLiveConfig(), p.CodexHomeConfig(),
+					"[mcp_servers.stale]\nurl = \"http://127.0.0.1:9/mcp/stale-token\"\n")
 			}
 			runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", System: seatSystem,
 				MCPServers: map[string]sandbox.MCPServer{

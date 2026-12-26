@@ -274,14 +274,11 @@ func dropDeadSkills(dir string) string {
 }
 
 // skillRecord reports whether name is of a record a hold of a skill's file
-// keeps beside it ([heldShared], [heldLock], [skillMade]), of what a put-back set
-// aside there ([heldAside]) or of the link it makes again ([homePut]).
+// keeps beside it ([heldShared], [heldLock], [skillMade]), or of what a put-back set
+// aside there ([heldAside]).
 func skillRecord(name string) bool {
 	if aside, is := strings.CutPrefix(name, executorkeep.SkillFile+heldAside); is {
 		return strings.Trim(aside, ".0123456789") == ""
-	}
-	if name == executorkeep.SkillFile+heldRelink {
-		return true
 	}
 	rest, is := strings.CutPrefix(name, executorkeep.SkillFile+heldShared)
 	return is && (slices.Contains([]string{"", heldNone, heldDirs, ".d", ".lock", skillMade}, rest) ||

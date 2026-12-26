@@ -99,7 +99,7 @@ func museLookOver(ctx context.Context, box sandbox.Sandbox, p Paths) error {
 		`PATH=BIN:"$PATH"; export PATH
 UNPLUG
 musedead=$( LOOK; [ ! -e MARK ] || echo OWN)
-[ -z "$musedead" ] || ( HELD; for musedead in $musedead; do museunplug "${musedead%.crewlet}"; done )
+[ -z "$musedead" ] || ( HELD; for musedead in $musedead; do hstays || exit 0; museunplug "${musedead%.crewlet}"; done )
 exit 0`)
 	return execOK(ctx, box, shellword.Login(script), "looking over "+own.dir+" for what dead runs left")
 }
@@ -132,12 +132,13 @@ func saidOnce(said []string) []string {
 // musePlugged is the shell functions `museplug`, which installs and approves the
 // run's plugin "$mn", and `museunplugged`, which says why it could not. OUT OF THE
 // HOME ITS MARKER COMES FIRST, so a script killed before its install leaves nothing
-// that no marker speaks for.
+// that no marker speaks for. Muse writes the settings at each step, so each asks for
+// their lock first ([underHold]).
 func musePlugged(p Paths) string {
 	own := museLeasedPlugin(p)
 	return strings.NewReplacer("RECORD", shellword.Quote(own.record), "DIR", shellword.Quote(own.dir), "MARKED", museMarked,
 		"PACKAGE", shellword.Quote(p.MuseNotesPlugin()), "ANSWER", shellword.Quote(p.MuseNotesInstall()), "ERRS", shellword.Quote(p.MuseWiringError())).Replace(
-		`museplug() { { [ ! -f RECORD ] || { mkdir -p DIR && touch DIR/"$mn"MARKED; }; } 2> ERRS && muse plugins install PACKAGE --scope user --json < /dev/null > ANSWER 2>> ERRS && muse plugins approve "$mn" --json < /dev/null > /dev/null 2>> ERRS; }
+		`museplug() { { [ ! -f RECORD ] || { mkdir -p DIR && touch DIR/"$mn"MARKED; }; } 2> ERRS && { hstays || exit 1; } && muse plugins install PACKAGE --scope user --json < /dev/null > ANSWER 2>> ERRS && { hstays || exit 1; } && muse plugins approve "$mn" --json < /dev/null > /dev/null 2>> ERRS; }
 museunplugged() { echo "crewlet: the run's notes plugin could not be installed, so the run takes no notes between its steps and hands a repository cloned during it nothing: $(head -c 400 ERRS 2> /dev/null)" >&2; }
 `)
 }
@@ -152,7 +153,7 @@ func musePluginStands(p Paths) string {
 		"STORE", shellword.Quote(p.MuseInstalled()), "SETTINGS", shellword.Quote(p.MuseSettings()),
 		"WROTE", shellword.Quote(p.LaunchedSettings()), "OWN", p.MuseOwnPlugin()).Replace(
 		`musestands() { grep -qF '"OWN"' STORE 2> /dev/null && grep -qF '"plugin:OWN:hook:' SETTINGS 2> /dev/null; }
-museagain() { mn=OWN; museplug; cat WROTE > "$l"; }
+museagain() { mn=OWN; museplug; hstays && cat WROTE > "$l"; }
 if [ -f RECORD ] && [ -f ANSWER ] && ! musestands; then ownhome museagain; musestands || { museunplugged; rm -f ANSWER; }; fi
 `)
 }

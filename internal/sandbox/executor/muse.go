@@ -1177,7 +1177,7 @@ func museWiring(paths Paths) string {
 	off := q(paths.MusePluginOff())
 	own := museLeasedPlugin(paths)
 	line(`if [ -f %s ]; then mn=%s; else mn=%s; fi`, q(own.record), paths.MuseOwnPlugin(), museNotesPlugin)
-	line(`[ -e %s ] || muse plugins remove "$mn" --json < /dev/null > /dev/null 2>&1; rm -f %s`, off, installed)
+	line(`hstays || exit 1; [ -e %s ] || muse plugins remove "$mn" --json < /dev/null > /dev/null 2>&1; rm -f %s`, off, installed)
 	line(`if [ ! -e %s ] && [ -f %s ]; then`, off, q(plugin+"/.muse-plugin/plugin.json"))
 	line(`  chmod 0755 %s %s 2> /dev/null`, q(paths.MuseNoteHelper()), q(paths.MuseOwnHook()))
 	line(`  museplug || { museunplugged; rm -f %s; }`, installed)
@@ -1185,8 +1185,8 @@ func museWiring(paths Paths) string {
 	line(`for f in %s/*.json; do`, q(paths.MuseServers()))
 	line(`  [ -f "$f" ] || continue`)
 	line(`  n=${f##*/}; n=${n%%.json}`)
-	line(`  printf '%%s\n' "$n" >> %s`, added)
-	line(`  muse mcp add-json "$n" "$(cat "$f")" --user < /dev/null > /dev/null 2> %s || { echo "crewlet: the MCP server $n could not be added to the run's settings, so the run does not start: $(head -c 400 %s 2> /dev/null)" >&2; exit 1; }`,
+	line(`  printf '%%s\n' "$n" >> %s; mj=$(cat "$f"); hstays || exit 1`, added)
+	line(`  muse mcp add-json "$n" "$mj" --user < /dev/null > /dev/null 2> %s || { echo "crewlet: the MCP server $n could not be added to the run's settings, so the run does not start: $(head -c 400 %s 2> /dev/null)" >&2; exit 1; }`,
 		errs, errs)
 	line(`done`)
 	line(`rm -f %s`, errs)

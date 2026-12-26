@@ -660,7 +660,7 @@ func (h checkoutHome) putBack() string {
 	// copy nowhere to go: never written over a file the harness does not read.
 	// The made record goes with it, as no later live may be judged by it.
 	lost := homeLost(strings.Join([]string{at, q(h.held), q(h.held + heldNone), q(h.held + heldLink),
-		q(h.held + heldMade), q(h.held + heldTarget), q(h.held + heldToken), q(h.held + heldBegun), q(h.held + heldPlace)}, " "),
+		q(h.held + heldMade), q(h.held + heldTarget), q(h.held + heldToken), q(h.held + heldBegun), q(h.held + heldMoved), q(h.held + heldPlace)}, " "),
 		sandbox.HomeLeftInstructions, at)
 	return fmt.Sprintf(`{ if %[3]s; then %[4]s; elif [ -f %[1]s ]; then rhl=$(cat %[1]s) && if %[5]s; then %[2]s && { [ -n "$crkp" ] || rm -f %[1]s; }; `+
 		`else %[4]s; fi; fi; }`, at, putBackHomeAt(`"$rhl"`, h.held, h.box, sandbox.HomeLeftInstructions),
