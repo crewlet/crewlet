@@ -349,15 +349,16 @@ func unsaidOf(run PendingRun) unsaidKeep {
 }
 
 // settleUnsaid drops each unsaid box the turn's end leaves to nobody, and forgets those that are
-// settled or gone. NOT ONE WHOSE ROW, among runs, has yet to say so: its keep is made again, and says
-// it. One of a cell that records its boxes itself is named by no end, and none is while a reader of
-// the log reads no such name.
+// settled or gone. THE RUN'S ROW, among runs, DECIDES BEFORE THE LOG, which may hold nothing of the
+// turn yet: one still to say has its keep made again, which says it, and one that names this node is
+// what the turn's end will name. The log settles both once the row is gone. One of a cell that records
+// its boxes itself is named by no end, and none is while a reader of the log reads no such name.
 func (c *Coordinator) settleUnsaid(ctx context.Context, runs []PendingRun) {
 	c.mu.Lock()
 	asked := maps.Clone(c.unsaid)
 	c.mu.Unlock()
 	for _, run := range runs {
-		if run.KeepingBox() {
+		if run.KeepingBox() || run.BoxDone && run.BoxKeptOn == c.node {
 			delete(asked, run.TurnID)
 		}
 	}

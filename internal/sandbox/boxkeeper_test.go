@@ -348,8 +348,8 @@ func (s *lostMark) MarkBoxDone(ctx context.Context, turn, ending, keptOn string)
 // turn's end does; what isn't read, or isn't there yet, decides nothing.
 //
 // Mutations: drop the box on a refused mark, and the one the turn's end names is deleted; or on an
-// end not read; never ask, or not after a mark that failed, and a box nobody is told of lies on the
-// node until its age.
+// end not read, or on a log without the turn while the row names this node; never ask, or not after a
+// mark that failed, and a box nobody is told of lies on the node until its age.
 func TestAHostAsksWhoseABoxIsBeforeItDropsIt(t *testing.T) {
 	t.Parallel()
 	for name, answer := range map[string]error{"answered with an error": errRefusedCall, "answered as marked": nil} {
@@ -381,6 +381,34 @@ func TestAHostAsksWhoseABoxIsBeforeItDropsIt(t *testing.T) {
 			if !s.recorded() || s.killed() || len(s.host.unsaid) != 0 {
 				t.Errorf("the box is recorded %v and deleted %v, and %d are still asked for; want it kept and none",
 					s.recorded(), s.killed(), len(s.host.unsaid))
+			}
+		})
+	})
+	t.Run("its own mark, landed and lost, and the log without the turn yet", func(t *testing.T) {
+		t.Parallel()
+		inBubble(t, func(t *testing.T) {
+			s := newMovedSeat(t)
+			s.host.pending = &lostMark{PendingStore: s.pending, err: errRefusedCall}
+			s.pass(t)
+			if on := s.get("t2").BoxKeptOn; on != "node-a" || len(s.host.unsaid) != 1 {
+				t.Fatalf("the premise: the row names %q and %d are asked for, want node-a and one", on, len(s.host.unsaid))
+			}
+			s.logbook.mu.Lock()
+			begun := s.logbook.rows["t2"]
+			delete(s.logbook.rows, "t2")
+			s.logbook.mu.Unlock()
+			s.pass(t)
+			if !s.recorded() || s.killed() {
+				t.Fatalf("the box is recorded %v and deleted %v; want the one its row names kept", s.recorded(), s.killed())
+			}
+			s.logbook.mu.Lock()
+			s.logbook.rows["t2"] = begun
+			s.logbook.mu.Unlock()
+			s.look(boxHostLook)
+			s.pass(t)
+			if !s.gone("t2") || !s.recorded() || s.killed() || len(s.host.unsaid) != 0 {
+				t.Errorf("the row gone %v, the box recorded %v and deleted %v, %d still asked for; want it kept and none",
+					s.gone("t2"), s.recorded(), s.killed(), len(s.host.unsaid))
 			}
 		})
 	})
