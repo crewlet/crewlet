@@ -248,9 +248,6 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 //	           replay, never a deliberate re-send later
 //	spends     past a setup state's last honouring on any clock: its TTL, both
 //	           sides' error and twice AssumedClockSkew (ADR-0210)
-//	notices    past the longest sign-in under way when the issuer's notice came,
-//	           and its follow-up, on any leader's clock (coord)
-
 //	ledger     days: outlasts the redelivery horizon and the catchup floor
 //	status     a minute: a node that stops reporting leaves the fleet view
 //	nodeStatus the same minute: rows rewritten every reconcile interval, so
@@ -270,6 +267,8 @@ func createKeyValue(ctx context.Context, js jetstream.JetStream, clustered bool,
 //	           busiest record the fleet writes stays off the trim's raft group
 //	           and leader (coord's chatread.go)
 
+//	notices    past the longest sign-in under way when the issuer's notice came,
+//	           and its follow-up, on any leader's clock (coord)
 //	fires      the catchup ceiling, days: an earlier expiry runs a fire twice
 //	rebases    a month, the operation ledger's: a rebase is inherited only
 //	           within the mint horizon, so it goes when none can inherit it;
