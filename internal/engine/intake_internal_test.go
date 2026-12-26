@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -71,7 +72,8 @@ func anotherRun(t *testing.T, r *routerRig, coordinator *sandbox.Coordinator, tu
 		Steer: sandbox.RunSteer{Seat: r.runs.anchor(turn, sweAgent, "swe")}}, sandbox.Fence{}); err != nil {
 		t.Fatalf("BeginLaunch: %v", err)
 	}
-	if ok, err := r.store.MarkSuspended(ctx, turn, sandbox.Suspension{State: json.RawMessage(`{"version":4}`),
+	if ok, err := r.store.MarkSuspended(ctx, turn, sandbox.Suspension{Launch: sandboxtest.JobOf(t, r.store, turn),
+		State:     json.RawMessage(`{"version":4}`),
 		Iteration: 1}); err != nil || !ok {
 		t.Fatalf("MarkSuspended = %v, %v", ok, err)
 	}

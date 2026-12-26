@@ -43,7 +43,7 @@ func testALaunchStampsTheLeaseThatLaunchedIt(t *testing.T, s sandbox.PendingStor
 	if got := mustGet(t, s, "t1"); got.Owner != lease.Owner || got.OwnerEpoch != lease.Epoch {
 		t.Fatalf("owner %q epoch %d, want the launching lease %+v", got.Owner, got.OwnerEpoch, lease)
 	}
-	if ok, err := s.MarkSuspended(ctx, "t1", suspension()); err != nil || !ok {
+	if ok, err := s.MarkSuspended(ctx, "t1", suspension(t, s, "t1")); err != nil || !ok {
 		t.Fatalf("MarkSuspended = %v, %v", ok, err)
 	}
 	launch := mustGet(t, s, "t1").LaunchID

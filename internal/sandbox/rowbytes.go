@@ -542,6 +542,10 @@ func RowReadBudget(store PendingStore, reason time.Duration) time.Duration {
 // the store: a row that big would refuse every write after it.
 var ErrStateTooLarge = errors.New("sandbox: the parked turn's state is past its share of the run's row")
 
+// ErrRunUnencodable is a change of a run whose record cannot be written as JSON.
+// The same change fails the same way each time, so it is never the store's silence.
+var ErrRunUnencodable = errors.New("sandbox: the run's record cannot be written as JSON")
+
 // ErrAnswerTooLarge is a reply past its share of the row ([MaxAnswerBytes]) as
 // the answer it would be recorded as — its seal and its deliveries — or as the
 // copies letting it go would owe the seat: refused by

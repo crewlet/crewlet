@@ -2840,13 +2840,15 @@ type PendingStore interface {
 	// MarkSuspended writes the parked turn's state AND flips launching to running in ONE
 	// compare-and-swap: resumable and pollable at the same instant, since two writes expose
 	// a `running` row with no conversation on which the poll fires ([StatusLaunching]).
-	// FALSE IS NOT AN ERROR: the run is no longer launching and is left alone (re-arming a
+	// FALSE IS NOT AN ERROR: the run is no longer launching, or launches another job than
+	// the park names ([Suspension.Launch]), and is left alone (re-arming a
 	// claimed tail would hand a redelivered completion a second resume), so the caller,
 	// holding a conversation with nowhere to put it, must fail the run rather than keep a
 	// box. A RUN WHOSE ENDING IS DECIDED IS REFUSED WITH [ErrRunEnding], since a stop
-	// ended the launch under it ([Coordinator.StopSeat]). A STATE PAST ITS SHARE OF THE
-	// ROW ([ExecuteStateBytes]) IS REFUSED with [ErrStateTooLarge] before any write: the
-	// park condenses to fit (internal/agent/execstate's EncodeWithin).
+	// ended the launch under it ([Coordinator.StopSeat]), and one a newer lease owns with
+	// [ErrSeatNotHeld] ([Suspension.Fence]). A STATE NO ROW CAN TAKE IS REFUSED before
+	// any write: past its share ([ExecuteStateBytes]) with [ErrStateTooLarge], and one
+	// that is no JSON with [ErrRunUnencodable].
 	MarkSuspended(ctx context.Context, turnID string, s Suspension) (bool, error)
 
 	// AppendBridgeCall makes one step of a bridged call onto the run's log
@@ -4163,6 +4165,14 @@ func (f Fence) Fenced() bool { return f.Epoch > 0 }
 // reaching into it would be a second reader of a format this package does not own.
 // Each launch's own record is keyed on it ([LaunchRecord]).
 type Suspension struct {
+	// Launch is the job the turn parked on: the write is taken only while the run
+	// still holds it. NEVER EMPTY, which is refused: a park made again after the
+	// store was silent could otherwise land on another launch of the same turn.
+	Launch string
+
+	// Fence is the seat's lease the job was launched under ([LaunchResult.Fence]).
+	Fence Fence
+
 	// State is the serialized loop, [PendingRun.ExecuteState].
 	State json.RawMessage
 

@@ -33,6 +33,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // A DRAINING NODE STARTS NO TURN THROUGH A LAUNCH'S COMPLETION. The drain
@@ -385,7 +386,8 @@ func (r *drainRig) seedRunOn(t *testing.T, e *Engine, turnID, node string) {
 	if err != nil {
 		t.Fatalf("Encode: %v", err)
 	}
-	if suspended, err := store.MarkSuspended(ctx, turnID, sandbox.Suspension{State: blob, Iteration: 1}); err != nil || !suspended {
+	if suspended, err := store.MarkSuspended(ctx, turnID, sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, turnID),
+		State: blob, Iteration: 1}); err != nil || !suspended {
 		t.Fatalf("MarkSuspended = (%v, %v), want the run open to the poll", suspended, err)
 	}
 }
