@@ -291,7 +291,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `POST` | `/fleet/drain/{node}` | Have a node finish its work, take no more and go on serving, until it is restarted. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/stop/{node}` | Have a node finish its work and go down until somebody starts it. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
 | `POST` | `/fleet/start/{node}` | Start a node that was stopped, or that can't run its engine now, rather than at its next try. An engine that runs is left as it is. `?confirm=` repeats the node id. **Takes `admin`** and a recent proof |
-| `GET` | `/fleet/settings` | Every setting a node's file can hold, and what each takes. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
+| `GET` | `/fleet/settings` | Every setting a node's file can hold, and what each takes. `?q=` finds some of them. **Takes `admin`** (see [The settings there are](#the-settings-there-are)) |
 | `GET` | `/fleet/settings/{node}` | What a node runs with and what gives each value, what its settings file says now, and what would keep Crewlet from changing that file. `?defaults=false` leaves out what is at its default. **Takes `admin`** (see [A node's settings](#a-nodes-settings)) |
 | `PATCH` | `/fleet/settings/{node}` | Change a node's settings file and have the node restart with it. `?confirm=` repeats the node id; `?dry_run=true` judges the change and does nothing. **Takes `admin`** and a recent proof (see [Changing a node's settings](#changing-a-nodes-settings)) |
 | `POST` | `/fleet/settings/{node}/keep` | Have a node keep a change of its settings that it would go back from. No body. **Takes `admin`** and a recent proof (see [Keeping a change of a node's settings](#keeping-a-change-of-a-nodes-settings)) |
@@ -9682,10 +9682,10 @@ Asked again of a node that does it already, an order changes `mode`, `now` and `
 ### The settings there are
 
 ```
-GET /fleet/settings
+GET /fleet/settings[?q=]
 ```
 
-Every setting that a node's file can hold, one by one, for a client that offers to [change them](#changing-a-nodes-settings). [`crewlet schema bootstrap`](cli.md#crewlet-schema) prints the same as a JSON Schema for the whole file.
+Every setting that a node's file can hold, one by one, for a client that offers to [change them](#changing-a-nodes-settings). `q` keeps those whose `path` or `description` has every word of it, in any case. [`crewlet schema bootstrap`](cli.md#crewlet-schema) prints the same as a JSON Schema for the whole file.
 
 ```json
 {
