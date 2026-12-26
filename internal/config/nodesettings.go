@@ -123,19 +123,33 @@ func valuesUnder(path string, held, shown any, out *[]NodeSetting) {
 		}
 		said := Redacted
 		if shown != nil {
-			said = shownText(fmt.Sprint(shown))
+			setting, _, _ := strings.Cut(path, "[") // A list is one setting.
+			said = shownText(setting, fmt.Sprint(shown))
 		}
 		*out = append(*out, NodeSetting{Path: path, Shown: said, Held: is})
 	}
 }
 
-// shownText is a value as a person may read it, in a field that declares no credential:
-// an address can carry one all the same, so each of a list's loses what it signs in with
-// ([withoutUserinfo]), and the patterns have their word on the rest.
-func shownText(value string) string {
+// brokerAddresses are the settings whose address may sign in by one bare name, a token before its `@`.
+// Anywhere else a bare name before one is an e-mail address, or part of a path.
+var brokerAddresses = []string{"stream.url", "stream.leaf.urls", "stream.cluster.peers"}
+
+// signsIn is what entry, one of the addresses setting gives, signs in with, and "" where it doesn't.
+func signsIn(setting, entry string) string {
+	scheme, userinfo, _ := cutUserinfo(entry)
+	if scheme != "" || strings.Contains(userinfo, ":") || slices.Contains(brokerAddresses, setting) {
+		return userinfo
+	}
+	return ""
+}
+
+// shownText is a value of setting as a person may read it, in a field that declares no credential: an
+// address can carry one all the same, so each of a list's loses what it signs in with ([withoutUserinfo]),
+// and the patterns have their word on the rest.
+func shownText(setting, value string) string {
 	entries := strings.Split(value, ",")
 	for i, entry := range entries {
-		if strings.Contains(entry, "@") {
+		if signsIn(setting, entry) != "" {
 			entries[i] = withoutUserinfo(entry)
 		}
 	}

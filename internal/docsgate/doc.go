@@ -68,6 +68,13 @@
 // inventory to them both ways, because the atlas's buckets and the uploads
 // bucket each shipped missing from one of them with nothing to notice.
 //
+// # A refusal that sends a reader to a page is held to it
+//
+// The engine doesn't change every setting of a node's file: some take a procedure, and
+// the refusal names the page and heading that has its steps (internal/config's
+// SettingRule.How), for a person to open and for Ask Crewlet to read.
+// TestEverySettingsProcedureIsWritten holds each to a heading there is.
+//
 // # What publishes the pages is held to what it waits for
 //
 // docs-publish.yml asks the docs site to rebuild after other workflows, which

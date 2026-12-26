@@ -33,14 +33,22 @@ func LoadBootstrap(path string, r *Resolver) (*Bootstrap, error) {
 	return cfg, nil
 }
 
-// ParseBootstrap decodes, resolves and validates Tier A from bytes.
+// ParseBootstrap decodes, resolves and validates Tier A from bytes, and logs each reference nothing
+// answered for.
 func ParseBootstrap(data []byte, r *Resolver) (*Bootstrap, error) {
+	cfg, missing, err := readBootstrap(data, r)
+	LogUnresolved("bootstrap", missing)
+	return cfg, err
+}
+
+// readBootstrap is [ParseBootstrap] for a file that isn't being started with, which says nothing in the log.
+func readBootstrap(data []byte, r *Resolver) (*Bootstrap, []Unresolved, error) {
 	if r == nil {
 		r = EnvOnly()
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, syntaxFault(err)
+		return nil, nil, syntaxFault(err)
 	}
 	if empty(&doc) {
 		// An empty Tier A file takes every default — and the keyring has
@@ -48,29 +56,28 @@ func ParseBootstrap(data []byte, r *Resolver) (*Bootstrap, error) {
 		// deployment shares. So it decodes, and Validate refuses it
 		// naming secrets.keys, as it refuses any file without one.
 		cfg := DefaultBootstrap()
-		return &cfg, cfg.Validate()
+		return &cfg, nil, cfg.Validate()
 	}
 	if err := requireMapping(&doc); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	missing, err := r.Document(&doc, reflect.TypeFor[Bootstrap]())
-	LogUnresolved("bootstrap", missing)
 	if err != nil {
-		return nil, err
+		return nil, missing, err
 	}
 
 	cfg := DefaultBootstrap()
 	if err := decodeDocument(&doc, &cfg); err != nil {
-		return nil, err
+		return nil, missing, err
 	}
 	if err := cfg.Validate(); err != nil {
-		return nil, err
+		return nil, missing, err
 	}
 	if err := refuseUnresolvedLogFile(missing); err != nil {
-		return nil, err
+		return nil, missing, err
 	}
-	return &cfg, nil
+	return &cfg, missing, nil
 }
 
 // refuseUnresolvedLogFile stops a boot whose log file was named by a `${VAR}`
