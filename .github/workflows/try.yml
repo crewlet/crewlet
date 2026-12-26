@@ -14,10 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'histp 7000280 10000442'
-          - 'seeds 9002000-9002500'
-          - 'brk zt-evicted-gave-up 10000000-10000500 9000000-9000500'
-          - 'brkset r-reopens-uncounted'
+          - 'one TestTheWordForOneGeneration'
+          - 'suite ./internal/statelog/'
+          - 'brkset zh-asks-for-half'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 11b081846f1df43faf2ec61a86b8662c1b50874d
+          ref: fc0a2dd2e47f4469be7e750f83a553919b02d3dd
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
