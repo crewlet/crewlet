@@ -9,6 +9,8 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -935,3 +937,22 @@ var ClaudeAWSPins = claudeAWSPins
 
 // MuseOwnHookScript is the script a run's plugin's hooks go through ([museOwnHook]).
 func MuseOwnHookScript(p Paths) string { return museOwnHook(p) }
+
+// KilledHold leaves live as a run killed while it held it does, whatever stood there held at held
+// by the hold every launch makes: runs in its place, written before the run's last sign of life.
+func KilledHold(t *testing.T, p Paths, live, held, runs string) {
+	t.Helper()
+	if out, err := exec.CommandContext(t.Context(), "sh", "-c", holdHomeShell(live, held, p.Box)).CombinedOutput(); err != nil { //nolint:gosec // the test's own paths
+		t.Fatalf("the killed run's hold: %v (%s)", err, out)
+	}
+	if err := os.MkdirAll(filepath.Dir(live), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(live, []byte(runs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(live, before, before); err != nil {
+		t.Fatal(err)
+	}
+}
