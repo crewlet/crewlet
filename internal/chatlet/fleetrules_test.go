@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -319,6 +320,98 @@ func TestABetterCopyFoundAgainGoesOnUnasked(t *testing.T) {
 			if got := a.rooms(); !slices.Equal(got, want) {
 				w.fails("a holds %v, want %v", got, want)
 			}
+			w.agrees()
+		})
+	}
+}
+
+// THE ROWS A GENERATION WAS OPENED OVER ARE THE BETTER COPY once a later one was opened over an older copy.
+// They open the next: gone on in under the later one's number, they would hold what no other node there has.
+//
+// Mutation: say that rows hold no more once a reanchor's own had read the same record, whatever came after.
+func TestTheRowsOfAnEarlierGenerationOpenTheNext(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a", "b")
+	a, b := w.nodes[0], w.nodes[1]
+	a.opensRoom(1)
+	a.sync()
+	older := a.copied()
+	a.opensRoom(2)
+	a.sync()
+	first := a.copied()
+	w.deleted()
+	a.goesOn(false)
+	a.replaced(older)
+	a.staysOutUnasked("force flag")
+	a.goesOn(true)
+	b.adoptsFrom("a")
+	w.agrees()
+	a.replaced(first)
+	w.nodes = []*fleetNode{a}
+	if _, err := a.gates("b", false, w.op()); err != nil {
+		t.Fatal(err)
+	}
+	if plan := a.goesOnUnasked(); plan.Generation != 3 || !plan.HoldsMore {
+		w.fails("the rows generation 1 was opened over go on in generation %d (hold more: %v), want 3, with more",
+			plan.Generation, plan.HoldsMore)
+	}
+	a.hasRooms("room-1", "room-2")
+}
+
+// SO DO THEY OVER ONE THAT A NODE HOLDING NOTHING OPENED, on that log or on one built again since, and over one
+// whose reanchor stopped after its record: nothing is lost by any of them, so nothing is asked.
+//
+// Mutation: say that rows hold no more once a reanchor's own had read the same record, whatever came after.
+func TestTheBetterRowsOpenTheNextOverEveryWorseGeneration(t *testing.T) {
+	t.Parallel()
+	for name, over := range map[string]struct{ empty, twice, stopped bool }{
+		"an empty database":                           {empty: true},
+		"an empty database on a log built twice":      {empty: true, twice: true},
+		"an older copy, stopped after its record":     {stopped: true},
+		"an empty database, stopped after its record": {empty: true, stopped: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a")
+			a := w.nodes[0]
+			a.opensRoom(1)
+			a.sync()
+			older := a.copied()
+			a.opensRoom(2)
+			a.sync()
+			first := a.copied()
+			if over.empty {
+				older = nil
+			}
+			w.deleted()
+			a.goesOn(false)
+			if over.twice {
+				a.opensRoom(3)
+				a.sync()
+				w.deleted()
+			}
+			if a.replaced(older); over.stopped {
+				if _, err := a.reanchorsAs(true, true, false); err == nil {
+					w.fails("a's reanchor was to stop after its record")
+				}
+			} else if a.sync(); !a.up() {
+				a.goesOn(true)
+			}
+			opened := a.stands().gen
+			for _, rec := range w.log.recs {
+				if gen, opens := strings.CutPrefix(rec.subject, openerSubject); opens {
+					number, _ := strconv.ParseUint(gen, 10, 32)
+					opened = max(opened, uint32(number))
+				}
+			}
+			a.replaced(first)
+			if a.sync(); !a.up() {
+				if plan := a.goesOnUnasked(); plan.Generation <= opened {
+					w.fails("the better rows go on in generation %d (hold more: %v), want one past %d", plan.Generation,
+						plan.HoldsMore, opened)
+				}
+			}
+			a.hasRooms("room-1", "room-2")
 			w.agrees()
 		})
 	}

@@ -763,8 +763,10 @@ func (f *Followed) unknown(at uint32) []ReanchoredRows {
 func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, in ReanchorInputs, at uint32,
 	holds func(HeldRecord) (bool, error)) error {
 
-	// OFF THE LOG only the very record says that both hold the same.
-	f.More = f.Off || f.Anew && !mine.nothing()
+	// OFF THE LOG only the very record says that both hold the same. That takes back this guess, and
+	// nothing that a later reanchor's rows show: those had less than these.
+	guess, shown := f.Off || f.Anew && !mine.nothing(), false
+	defer func() { f.More = shown || guess }()
 	for _, r := range f.Rows {
 		if r.Opened == at && r.StoredAt.IsZero() {
 			f.Lost = append(f.Lost, r) // nobody can say that it is the very one these stand in
@@ -776,13 +778,13 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 			continue
 		}
 		if r.Held.is(mine) {
-			f.More = f.More && lower
+			guess = guess && lower
 			return nil // the very rows it was opened over, and f too if nothing between went on from others
 		}
 		live := SameRecord(r.Held.StreamCreatedAt, in.StreamCreatedAt)
 		if live && r.Held.Generation < r.From {
 			lower = true
-			f.More = f.More || r.Held.Generation < at
+			shown = shown || r.Held.Generation < at
 			if !f.Unseen || r.Opened < f.Generation {
 				line = r.Held.Generation
 			}
@@ -791,7 +793,7 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 		case !r.Held.StreamCreatedAt.IsZero() && r.Held.nothing():
 			// THEY HELD NOTHING, and read the log from where it began then. Once a trim took its first records, that
 			// may be after what these rows had read of it.
-			f.More = f.More || in.FirstSeq > 1 && !mine.nothing()
+			shown = shown || in.FirstSeq > 1 && !mine.nothing()
 			continue
 		case !r.Restored && live:
 			onIt, err := HoldsRecord(ctx, log, r.Held.Seq, r.Held.StoredAt)
@@ -807,7 +809,7 @@ func (f *Followed) loses(ctx context.Context, log StandingLog, mine HeldRecord, 
 			return err
 		}
 		if has {
-			f.More = true // these are a better copy than the one it was opened over
+			shown = true // these are a better copy than the one it was opened over
 			continue
 		}
 		f.Lost = append(f.Lost, r)
