@@ -1117,17 +1117,22 @@ func (r *Router) Callers(notBefore iamdomain.Through) Callers {
 // A login nobody holds is the zero binding and no error. The vouch is the
 // answering node's, whose rows the binding was read from, and the caller's
 // table weighs it as it would its own.
-func (i Identity) BindingByLogin(ctx context.Context, login string) (Binding,
-	iamdomain.Vouch, error) {
-	return i.r.Callers(iamdomain.Through{}).BindingByLogin(ctx, login)
-}
-
-// BindingByLogin is [Identity.BindingByLogin] for a request's caller.
 func (c Callers) BindingByLogin(ctx context.Context, login string) (Binding,
 	iamdomain.Vouch, error) {
 	out, err := call(ctx, c.r, opIdentityBinding, nil, bindingArgs{Login: login,
 		NotBefore: c.notBefore})
 	return out.Binding, out.Vouch, err
+}
+
+// ServiceAccount answers the service account a login names, with the apps it
+// uses, and how far the node that answered could vouch for it. A login that
+// names none, a person's included, is the zero account and no error. A node that
+// can't vouch answers nothing, and none answering is an error.
+func (c Callers) ServiceAccount(ctx context.Context, login string) (iamdomain.ServiceAccount,
+	iamdomain.Vouch, error) {
+	out, err := call(ctx, c.r, opServiceAccount, nil, bindingArgs{Login: login,
+		NotBefore: c.notBefore})
+	return out.Account, out.Vouch, err
 }
 
 // SeatHolders answers every seat binding the directory holds, read in one

@@ -1383,6 +1383,30 @@ type Requester struct {
 	Grants []iam.Grant
 }
 
+// ServiceAccount is a service account as a turn worked for it reads it
+// (internal/engine's turnRequesters, the requester ceiling): who it is, at what
+// stage, the seat it is bound to and the apps it uses. The zero value is nobody.
+//
+// THE APPS, NEVER THE GRANTS THEY COME FROM: admin is in no ceiling
+// ([iam.AppsOf]), so that an account holds it stays on the node that read it.
+type ServiceAccount struct {
+	ID    string
+	Stage iam.Stage
+	Login string
+	Seat  string
+	Apps  []iam.Grant
+}
+
+// ServiceAccountOf is the service account a directory row holds, and nobody for
+// a person's: whoever asks by login learns no person's permissions.
+func ServiceAccountOf(seen Sighting) ServiceAccount {
+	if seen.ID == "" || seen.Kind != iam.KindMachine {
+		return ServiceAccount{}
+	}
+	return ServiceAccount{ID: seen.ID, Stage: seen.Stage, Login: seen.Login, Seat: seen.Seat,
+		Apps: iam.AppsOf(seen.Grants)}
+}
+
 // Requester is who holds ONE seat, the [Reader.SeatHolders] answer for that
 // seat alone in one snapshot, with the holder's grants, and whether anybody
 // holds it: by the same rule, the bound person (lowest id where rows name

@@ -15,11 +15,12 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// WHICH IDENTITY ROWS A REQUEST'S CALLER IS CHECKED AGAINST: this node's own,
-// or a data node's through the estate's router where this node holds none, or
-// where its own copy is OUT OF SERVICE (ADR-0079). Without the second case a
-// node whose identity copy is out refused every signed-in request while its
-// peers held sound rows. FACTS cross and the verdict is formed here, by the
+// WHICH IDENTITY ROWS A REQUEST'S CALLER IS CHECKED AGAINST, and the credential
+// a turn is worked for ([turnRequesters.Credential]): this node's own, or a data
+// node's through the estate's router where this node holds none, or where its
+// own copy is OUT OF SERVICE (ADR-0079). Without the second case a node whose
+// identity copy is out refused every signed-in request while its peers held
+// sound rows. FACTS cross and the verdict is formed here, by the
 // tables a node's own rows are read through.
 
 // ownCallerRows is this node's own identity reader as [callerRows] reads it.
@@ -184,7 +185,8 @@ type (
 		lineage string
 		end     uint64
 	}
-	loginKey string
+	loginKey   string
+	accountKey string
 )
 
 // errAbsentWhileOut is a row a copy out of service does not hold, which says
@@ -282,8 +284,15 @@ type vouchedBinding struct {
 	vouch iamdomain.Vouch
 }
 
+// sightingOf is a binding as the directory's own row states it, with the
+// credentials and grants a binding does not carry left empty.
+func sightingOf(bound estate.Binding) iamdomain.Sighting {
+	return iamdomain.Sighting{ID: bound.ID, Kind: bound.Kind, Stage: bound.Stage,
+		Login: bound.Login, Seat: bound.Seat}
+}
+
 // PersonByLoginVouched is the row a login binds, narrowed to the binding where a
-// data node answered ([routedIdentity]). A login no row binds is served from a
+// data node answered ([estate.Binding]). A login no row binds is served from a
 // copy out of service too: unbound is the narrower answer, and the one a
 // break-glass token needs on the node it came to fix ([boundRowOf]).
 func (r callerRows) PersonByLoginVouched(ctx context.Context, login string) (
@@ -312,7 +321,42 @@ func (r callerRows) PersonByLoginVouched(ctx context.Context, login string) (
 	return bound.row, bound.vouch, err
 }
 
-var _ bindingDirectory = callerRows{}
+var _ credentialDirectory = callerRows{}
+
+// vouchedAccount is the service account a login names, and how far whoever
+// answered can vouch for it.
+type vouchedAccount struct {
+	account iamdomain.ServiceAccount
+	vouch   iamdomain.Vouch
+}
+
+// serviceAccount is the service account a login names, with the apps it uses.
+// Apart from the binding above, whose answer from a data node carries none
+// ([estate.Binding]): read off that, every account would use no app.
+func (r callerRows) serviceAccount(ctx context.Context, login string) (
+	iamdomain.ServiceAccount, iamdomain.Vouch, error) {
+
+	held, err := orOwn(ctx, r, accountKey(login), "the service account "+login,
+		func(a vouchedAccount) time.Duration { return a.vouch.Lag },
+		func(ctx context.Context, peer estate.Callers) (vouchedAccount, error) {
+			account, vouch, err := peer.ServiceAccount(ctx, login)
+			return vouchedAccount{account: account, vouch: vouch}, err
+		},
+		func(ctx context.Context, out bool) (vouchedAccount, error) {
+			bounded, cancel := context.WithTimeout(ctx, requestReadBudget)
+			defer cancel()
+			over := r.over.before(r.own, out)
+			row, vouch, err := r.own.PersonByLoginVouched(bounded, login)
+			switch {
+			case err != nil:
+				return vouchedAccount{}, err
+			case out && row.ID == "":
+				return vouchedAccount{}, errAbsentWhileOut
+			}
+			return vouchedAccount{account: iamdomain.ServiceAccountOf(over.binding(row)), vouch: vouch}, nil
+		})
+	return held.account, held.vouch, err
+}
 
 // awaitApplied waits until the rows a session is checked against hold the
 // position its bearer states. Where a data node answers for this one it raises

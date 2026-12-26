@@ -2,6 +2,7 @@ package estate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -588,8 +589,9 @@ var opLinkedFrom = define("knowledge.linked_from", opRead, pagesDomain, false,
 // and grants; the asking node decides nothing on either (a credential is
 // verified only where it is presented), and a verifier on the broker is of use
 // only to an observer. This type makes the narrowing a property of the wire,
-// not of every caller's restraint. Only [opRequester]'s answer carries grants,
-// since the asker decides a turn's ceiling on them, and never a verifier.
+// not of every caller's restraint. Only [opRequester]'s answer carries grants
+// and [opServiceAccount]'s the apps of them, since the asker decides a turn's
+// ceiling on them, and never a verifier.
 type Binding struct {
 	ID    string
 	Kind  iam.Kind
@@ -703,6 +705,42 @@ var opRequester = define("identity.requester", opRead, identityDomain, false,
 		}
 		return heldRequester{Requester: requester, Held: held}, nil
 	}).oneAnswer()
+
+// heldAccount is a service account question's answer, read in one snapshot with
+// how far the serving node could vouch for it.
+type heldAccount struct {
+	Account iamdomain.ServiceAccount
+	Vouch   iamdomain.Vouch
+}
+
+// WHICH SERVICE ACCOUNT A LOGIN NAMES, AND THE APPS IT USES
+// ([iamdomain.ServiceAccount]): what a turn woken by one is held to, asked on
+// every call that decides for it. A person's login, like one nobody holds, is
+// the zero account.
+//
+// A NODE THAT CAN'T VOUCH FOR ITS ROWS RUNS NOTHING, whatever they hold, and the
+// next is asked: apps an administrator has since taken away, or an account not
+// enrolled there yet, would each read as an answer. A NAME OF ITS OWN, for
+// [opRequester]'s reason.
+var opServiceAccount = define("identity.service_account", opRead, identityDomain, false,
+	func(ctx context.Context, b Backend, _ *Actor, a bindingArgs) (heldAccount, error) {
+		directory, err := callerDirectory(b, a.NotBefore)
+		if err != nil {
+			return heldAccount{}, err
+		}
+		seen, vouch, err := directory.PersonByLoginVouched(ctx, a.Login)
+		switch {
+		case err != nil:
+			return heldAccount{}, err
+		case vouch.Lag > statelog.StallGrace:
+			return heldAccount{}, declined{cause: fmt.Errorf("it is %s behind on identity "+
+				"changes (limit %s)", vouch.Lag, statelog.StallGrace)}
+		case vouch.Deferred:
+			return heldAccount{}, declined{cause: errors.New("it holds an identity change " +
+				"it can't read that may be about this account")}
+		}
+		return heldAccount{Account: iamdomain.ServiceAccountOf(seen), Vouch: vouch}, nil
+	}).oneAnswer().checksACaller()
 
 // WHAT A PRESENTED MACHINE TOKEN IS CHECKED AGAINST, read in one snapshot (the
 // credential, its owner, how far this node vouches for both) and answered
