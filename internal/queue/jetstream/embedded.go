@@ -717,6 +717,12 @@ func embeddedOptions(cfg Config, auth *brokerAuth) (*server.Options, string, err
 		// either as [BudgetServerStore] for [Queue.StreamBudget].
 		JetStreamMaxStore: cfg.StoreMaxBytes,
 
+		// AS MANY CONSUMERS ON A STREAM AS THE COMPANY NEEDS: one stream holds two
+		// for every agent, and two more while it works. Unset, nats-server stops at
+		// 1,000 (v2.15.0 on), a company of 500 agents, and no stream or account can
+		// lift that (server/consumer.go). The agents are the operator's to count.
+		JetStreamLimits: server.JSLimitOpts{DefaultMaxConsumers: -1},
+
 		// Every connection presents a key (package doc, "Every connection
 		// presents a key"); this authenticator decides clients and leaf
 		// links, which a leaf listener without its own authorization hands it.

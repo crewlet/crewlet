@@ -1802,7 +1802,7 @@ func (q *Queue) ensureDurableConsumer(ctx context.Context, stream string,
 		// request alone — so there is nothing to read back: the same
 		// gate the stream create takes, through the one predicate
 		// [jsprovision.Refused] for every create site.
-		return nil, false, createErr
+		return nil, false, fmt.Errorf("%w%s", createErr, jsprovision.ConsumerLimitCause(stream, createErr))
 	}
 	// RE-ASKED, like the stream and bucket read-backs: a peer's create is
 	// visible to this member only on its next metadata update, so one
