@@ -27,7 +27,7 @@ func restartedFleet(t *testing.T, seen string) (*fleet, *fakeNode) {
 	f.nodes["data-a"] = node
 	f.placement.set(func(p *fakePlacement) { p.nodes = []string{"data-a"} })
 	f.placement.boot("data-a", seen)
-	stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
+	stop, err := Serve(t.Context(), silencer{t: t, q: f.start(t), node: node}, ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: "data-a:boot-2", Local: node, Seams: node.seams(),
 		Envelopes: fleetEnvelopes})
 	if err != nil {
@@ -240,7 +240,7 @@ func TestARequestIsTakenOnlyByTheNodeItNamesAsItRunsNow(t *testing.T) {
 		f := newFleet(t)
 		node := &fakeNode{name: "data-a", units: chartOf("data-a")}
 		held := &signedasktest.Held{}
-		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
+		stop, err := Serve(t.Context(), silencer{t: t, q: f.start(t), node: node}, ServerOptions{
 			Held: held.Meter, Incarnation: bootOf("data-a"), Local: node, Seams: node.seams(),
 			Envelopes: fleetEnvelopes})
 		if err != nil {

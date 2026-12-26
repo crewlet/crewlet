@@ -707,7 +707,7 @@ func newFleet(t *testing.T, names ...string) *fleet {
 	for _, name := range names {
 		node := &fakeNode{name: name, units: chartOf(name)}
 		f.nodes[name] = node
-		stop, err := Serve(t.Context(), silencer{q: f.start(t), node: node}, ServerOptions{
+		stop, err := Serve(t.Context(), silencer{t: t, q: f.start(t), node: node}, ServerOptions{
 			Held: signedasktest.Uncounted, Incarnation: bootOf(name), Local: node, Seams: node.seams(), Envelopes: fleetEnvelopes,
 		})
 		if err != nil {
@@ -722,13 +722,24 @@ func newFleet(t *testing.T, names ...string) *fleet {
 // inBubble runs f in a synctest bubble, where a timer fires at exactly its time
 // and time moves only once every goroutine of the case is blocked.
 //
-// For the cases that hold a node's answer inside its asker's attempt by
+// For the cases with a silent node, whose asker waits a whole attempt out, and
+// those that hold a node's answer inside its asker's attempt by
 // gitlet.ReplyMargin: on the machine's clock the margin would have to cover a
 // loaded race run's scheduling, which it was never sized for. In the bubble the
 // trip takes no time, so a case fails only on the deadline's arithmetic.
 func inBubble(t *testing.T, f func(*testing.T)) {
 	t.Helper()
 	synctest.Test(t, f)
+}
+
+// unanswered is a server's error that leaves its asker without an answer, which
+// costs the asker a whole attempt: REFUSED ON THE MACHINE'S CLOCK, where one case
+// waits up to a minute for each. A bubble's clock starts in the year 2000.
+func unanswered(t *testing.T, why string) error {
+	if time.Now().Year() > 2020 {
+		t.Errorf("%s, and its asker waits a whole attempt for real: run the case inBubble", why)
+	}
+	return errors.New(why)
 }
 
 // start is one more client of the fleet's broker.
@@ -748,9 +759,9 @@ func (f *fleet) start(t *testing.T) *memory.Queue {
 // Production's [ReadAttempt] rather than [minReadAttempt]: a shorter attempt
 // would let a busy suite machine make an answering node look silent, or a
 // slow-but-healthy holder look `behind`; no write attempt is shorter than
-// [minWriteAttempt]. A gone node costs no attempt (the twin's ask ends once
-// every answerer has answered or failed); only a node that HANGS waits one out,
-// and such a case uses [fleet.routerTimed].
+// [minWriteAttempt]. A node nobody serves costs no attempt; one that is silent or
+// HANGS costs a whole one, up to a minute, so a case with one runs [inBubble] or
+// uses [fleet.routerTimed].
 func (f *fleet) router(t *testing.T, self string, local *fakeNode) *Router {
 	t.Helper()
 	return f.routerTimed(t, self, local, Production())
@@ -774,6 +785,7 @@ func (f *fleet) routerTimed(t *testing.T, self string, local *fakeNode, timing T
 // silencer registers an answerer that answers nothing while its node is
 // silent — a node that died after the placement last saw it.
 type silencer struct {
+	t    *testing.T
 	q    *memory.Queue
 	node *fakeNode
 }
@@ -816,7 +828,7 @@ func (s silencer) Serve(ctx context.Context, subject string, answers int,
 		}
 		if silent {
 			s.node.note("silent")
-			return nil, errors.New("this node is gone")
+			return nil, unanswered(s.t, "this node is gone")
 		}
 		if held := heldOf(req, undeclared); len(held) > 0 {
 			// Refused as an older data node refuses it
@@ -993,24 +1005,30 @@ func TestAReadACopyRefusesAboutItselfIsAskedOfTheNextNode(t *testing.T) {
 // its suspicion lapses: a dead node costs one attempt per router, not per request.
 func TestAnUnansweredReadMovesOnAndTheSilentNodeIsAskedLast(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a", "data-b")
-	firstName, first := f.first(t, f.client)
-	first.set(func(n *fakeNode) { n.silent = true })
-	if _, err := f.client.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); err != nil {
-		t.Fatalf("a read with a live second node failed: %v", err)
-	}
-	if next, _ := f.first(t, f.client); next == firstName {
-		t.Errorf("the silent node %s is still asked first", firstName)
-	}
-	// And the placement is told, so a cleanly stopped node leaves its next
-	// answer rather than one a heartbeat later.
-	f.placement.mu.Lock()
-	told := slices.Clone(f.placement.unanswered)
-	f.placement.mu.Unlock()
-	if !slices.Contains(told, firstName) {
-		t.Errorf("the placement was told %v went unanswered, want %s among them",
-			told, firstName)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		firstName, first := f.first(t, f.client)
+		first.set(func(n *fakeNode) { n.silent = true })
+		asked := time.Now()
+		if _, err := f.client.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); err != nil {
+			t.Fatalf("a read with a live second node failed: %v", err)
+		}
+		if waited := time.Since(asked); waited != ReadAttempt {
+			t.Errorf("the silent node cost the read %v, want its whole attempt, %v", waited, ReadAttempt)
+		}
+		if next, _ := f.first(t, f.client); next == firstName {
+			t.Errorf("the silent node %s is still asked first", firstName)
+		}
+		// And the placement is told, so a cleanly stopped node leaves its next
+		// answer rather than one a heartbeat later.
+		f.placement.mu.Lock()
+		told := slices.Clone(f.placement.unanswered)
+		f.placement.mu.Unlock()
+		if !slices.Contains(told, firstName) {
+			t.Errorf("the placement was told %v went unanswered, want %s among them",
+				told, firstName)
+		}
+	})
 }
 
 // A CALLER THAT STOPS WAITING SUSPECTS NO NODE: silence is evidence only
@@ -1448,16 +1466,22 @@ func TestANodeThatRanNothingIsPassedOverForEveryClass(t *testing.T) {
 // repeat could be collapsed on, so a second node would write a second comment.
 func TestAnUnansweredPageWriteIsUnknownAndNotRepeated(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a", "data-b")
-	_, first := f.first(t, f.client)
-	first.set(func(n *fakeNode) { n.silent = true })
-	_, _, err := f.client.Pages().Comment(t.Context(), doclet.Actor{}, "p1", doclet.NewComment{Body: "hi"})
-	if !errors.Is(err, ErrOutcomeUnknown) {
-		t.Fatalf("err = %v, want ErrOutcomeUnknown", err)
-	}
-	if second := f.other(first); second.askedFor("comment") {
-		t.Errorf("%s was asked after an unanswered page write", second.name)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		_, first := f.first(t, f.client)
+		first.set(func(n *fakeNode) { n.silent = true })
+		asked := time.Now()
+		_, _, err := f.client.Pages().Comment(t.Context(), doclet.Actor{}, "p1", doclet.NewComment{Body: "hi"})
+		if !errors.Is(err, ErrOutcomeUnknown) {
+			t.Fatalf("err = %v, want ErrOutcomeUnknown", err)
+		}
+		if waited := time.Since(asked); waited != writeAttempt {
+			t.Errorf("the silent node cost the write %v, want its whole attempt, %v", waited, writeAttempt)
+		}
+		if second := f.other(first); second.askedFor("comment") {
+			t.Errorf("%s was asked after an unanswered page write", second.name)
+		}
+	})
 }
 
 // A TRACKER WRITE NOBODY ANSWERED IS ASKED AGAIN, UNDER THE SAME OPERATION ID:
@@ -1465,24 +1489,26 @@ func TestAnUnansweredPageWriteIsUnknownAndNotRepeated(t *testing.T) {
 // the lost acknowledgement the id exists for.
 func TestAnUnansweredTrackerWriteRepeatsUnderTheSameOperation(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a", "data-b")
-	_, first := f.first(t, f.client)
-	first.set(func(n *fakeNode) { n.silent = true })
-	written, err := f.client.WriterAs(swe).CreateTask(t.Context(), "op-7",
-		worklet.Task{Project: "ENG"}, nil)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if written.Key != "ENG-1" {
-		t.Errorf("key = %q", written.Key)
-	}
-	second := f.other(first)
-	if got := second.ops(); !slices.Equal(got, []string{"op-7"}) {
-		t.Errorf("the second node ran op ids %v, want [op-7]", got)
-	}
-	if len(second.actors) != 1 || second.actors[0].Handle != "swe" {
-		t.Errorf("the write acted as %+v, want the seat that asked", second.actors)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		_, first := f.first(t, f.client)
+		first.set(func(n *fakeNode) { n.silent = true })
+		written, err := f.client.WriterAs(swe).CreateTask(t.Context(), "op-7",
+			worklet.Task{Project: "ENG"}, nil)
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		if written.Key != "ENG-1" {
+			t.Errorf("key = %q", written.Key)
+		}
+		second := f.other(first)
+		if got := second.ops(); !slices.Equal(got, []string{"op-7"}) {
+			t.Errorf("the second node ran op ids %v, want [op-7]", got)
+		}
+		if len(second.actors) != 1 || second.actors[0].Handle != "swe" {
+			t.Errorf("the write acted as %+v, want the seat that asked", second.actors)
+		}
+	})
 }
 
 // A REPEATABLE WRITE NO NODE ANSWERED IS UNKNOWN, NEVER UNSERVED.
@@ -1492,70 +1518,76 @@ func TestAnUnansweredTrackerWriteRepeatsUnderTheSameOperation(t *testing.T) {
 // nobody answered is still unserved, as is a write every node REFUSED.
 func TestARepeatableWriteNoNodeAnsweredIsUnknown(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a", "data-b")
-	for _, node := range f.nodes {
-		node.set(func(n *fakeNode) { n.silent = true })
-	}
-	_, err := f.client.WriterAs(swe).CreateTask(t.Context(), "op-9",
-		worklet.Task{Project: "ENG"}, nil)
-	var unserved *ErrUnserved
-	if !errors.Is(err, ErrOutcomeUnknown) || errors.As(err, &unserved) {
-		t.Fatalf("a write no node answered = %v, want ErrOutcomeUnknown and not "+
-			"ErrUnserved", err)
-	}
-	for _, name := range []string{"data-a", "data-b"} {
-		if !strings.Contains(err.Error(), name) {
-			t.Errorf("the unknown write %q does not name %s, which it was sent to", err, name)
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		for _, node := range f.nodes {
+			node.set(func(n *fakeNode) { n.silent = true })
 		}
-	}
+		asked := time.Now()
+		_, err := f.client.WriterAs(swe).CreateTask(t.Context(), "op-9",
+			worklet.Task{Project: "ENG"}, nil)
+		if waited := time.Since(asked); waited != 2*writeAttempt {
+			t.Errorf("two silent nodes cost the write %v, want an attempt each, %v", waited, 2*writeAttempt)
+		}
+		var unserved *ErrUnserved
+		if !errors.Is(err, ErrOutcomeUnknown) || errors.As(err, &unserved) {
+			t.Fatalf("a write no node answered = %v, want ErrOutcomeUnknown and not "+
+				"ErrUnserved", err)
+		}
+		for _, name := range []string{"data-a", "data-b"} {
+			if !strings.Contains(err.Error(), name) {
+				t.Errorf("the unknown write %q does not name %s, which it was sent to", err, name)
+			}
+		}
 
-	if _, err := f.client.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); !errors.As(err, &unserved) || errors.Is(err, ErrOutcomeUnknown) {
-		t.Errorf("a read no node answered = %v, want ErrUnserved", err)
-	}
+		if _, err := f.client.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); !errors.As(err, &unserved) || errors.Is(err, ErrOutcomeUnknown) {
+			t.Errorf("a read no node answered = %v, want ErrUnserved", err)
+		}
 
-	refusing := newFleet(t, "data-a", "data-b")
-	for _, node := range refusing.nodes {
-		node.set(func(n *fakeNode) { n.outOfService = true })
-	}
-	_, err = refusing.client.WriterAs(swe).CreateTask(t.Context(), "op-10",
-		worklet.Task{Project: "ENG"}, nil)
-	if !errors.As(err, &unserved) || errors.Is(err, ErrOutcomeUnknown) {
-		t.Errorf("a write every node refused to run = %v, want ErrUnserved", err)
-	}
-
-	// One silent node is enough: the other's refusal says nothing about it.
-	mixed := newFleet(t, "data-a", "data-b")
-	silentName, silent := mixed.first(t, mixed.client)
-	silent.set(func(n *fakeNode) { n.silent = true })
-	for name, node := range mixed.nodes {
-		if name != silentName {
+		refusing := newFleet(t, "data-a", "data-b")
+		for _, node := range refusing.nodes {
 			node.set(func(n *fakeNode) { n.outOfService = true })
 		}
-	}
-	_, err = mixed.client.WriterAs(swe).CreateTask(t.Context(), "op-13",
-		worklet.Task{Project: "ENG"}, nil)
-	if !errors.Is(err, ErrOutcomeUnknown) || errors.As(err, &unserved) ||
-		!strings.Contains(err.Error(), silentName) {
-		t.Errorf("a write one node never answered and the other refused = %v, want "+
-			"ErrOutcomeUnknown naming %s", err, silentName)
-	}
+		_, err = refusing.client.WriterAs(swe).CreateTask(t.Context(), "op-10",
+			worklet.Task{Project: "ENG"}, nil)
+		if !errors.As(err, &unserved) || errors.Is(err, ErrOutcomeUnknown) {
+			t.Errorf("a write every node refused to run = %v, want ErrUnserved", err)
+		}
 
-	// And a write whose caller stopped listening: the request was sent, so
-	// whether it ran is unknown.
-	wedged := newFleet(t, "data-a")
-	hang := make(chan struct{})
-	t.Cleanup(func() { close(hang) })
-	// Production's write attempt outlasts the caller's deadline, so the
-	// caller ends the wait.
-	wedged.nodes["data-a"].set(func(n *fakeNode) { n.hang = hang })
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
-	_, err = wedged.client.WriterAs(swe).CreateTask(ctx, "op-12",
-		worklet.Task{Project: "ENG"}, nil)
-	if !errors.Is(err, ErrOutcomeUnknown) || !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("a write whose caller's deadline ended while a node held it = %v, "+
-			"want ErrOutcomeUnknown carrying the deadline", err)
-	}
+		// One silent node is enough: the other's refusal says nothing about it.
+		mixed := newFleet(t, "data-a", "data-b")
+		silentName, silent := mixed.first(t, mixed.client)
+		silent.set(func(n *fakeNode) { n.silent = true })
+		for name, node := range mixed.nodes {
+			if name != silentName {
+				node.set(func(n *fakeNode) { n.outOfService = true })
+			}
+		}
+		_, err = mixed.client.WriterAs(swe).CreateTask(t.Context(), "op-13",
+			worklet.Task{Project: "ENG"}, nil)
+		if !errors.Is(err, ErrOutcomeUnknown) || errors.As(err, &unserved) ||
+			!strings.Contains(err.Error(), silentName) {
+			t.Errorf("a write one node never answered and the other refused = %v, want "+
+				"ErrOutcomeUnknown naming %s", err, silentName)
+		}
+
+		// And a write whose caller stopped listening: the request was sent, so
+		// whether it ran is unknown.
+		wedged := newFleet(t, "data-a")
+		hang := make(chan struct{})
+		t.Cleanup(func() { close(hang) })
+		// Production's write attempt outlasts the caller's deadline, so the
+		// caller ends the wait.
+		wedged.nodes["data-a"].set(func(n *fakeNode) { n.hang = hang })
+		ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancel()
+		_, err = wedged.client.WriterAs(swe).CreateTask(ctx, "op-12",
+			worklet.Task{Project: "ENG"}, nil)
+		if !errors.Is(err, ErrOutcomeUnknown) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("a write whose caller's deadline ended while a node held it = %v, "+
+				"want ErrOutcomeUnknown carrying the deadline", err)
+		}
+	})
 }
 
 // A WRITE STOPPED BEFORE ITS NEXT ASK IS STILL ONE A SILENT NODE MAY HAVE RUN.
@@ -1565,35 +1597,37 @@ func TestARepeatableWriteNoNodeAnsweredIsUnknown(t *testing.T) {
 // what stopped it, never the bare failure a caller would retry under a fresh id.
 func TestAWriteWhoseNextAskFailsAfterASilentNodeIsUnknown(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a", "data-b")
-	firstName, first := f.first(t, f.client)
-	first.set(func(n *fakeNode) { n.silent = true })
-	broken := errors.New("the queue went down between two asks")
-	// The shortest attempts, so the silent node is given up on quickly.
-	timing := Production()
-	timing.ReadAttempt = minReadAttempt + 100*time.Millisecond
-	timing.WriteAttempt = minWriteAttempt + 100*time.Millisecond
-	r, err := NewRouter(RouterOptions{Self: "agent-1", Placement: f.placement, Git: f.git,
-		Session: NewSession(), Envelopes: fleetEnvelopes, Timing: timing,
-		Queue: &failingAfter{Asker: f.start(t), first: Subject(firstName), err: broken}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		firstName, first := f.first(t, f.client)
+		first.set(func(n *fakeNode) { n.silent = true })
+		broken := errors.New("the queue went down between two asks")
+		// The shortest attempts, so the silent node is given up on quickly.
+		timing := Production()
+		timing.ReadAttempt = minReadAttempt + 100*time.Millisecond
+		timing.WriteAttempt = minWriteAttempt + 100*time.Millisecond
+		r, err := NewRouter(RouterOptions{Self: "agent-1", Placement: f.placement, Git: f.git,
+			Session: NewSession(), Envelopes: fleetEnvelopes, Timing: timing,
+			Queue: &failingAfter{Asker: f.start(t), first: Subject(firstName), err: broken}})
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	_, err = r.WriterAs(swe).CreateTask(t.Context(), "op-11", worklet.Task{Project: "ENG"}, nil)
-	if !errors.Is(err, ErrOutcomeUnknown) || !errors.Is(err, broken) {
-		t.Fatalf("a write sent to a silent node and then stopped = %v, want "+
-			"ErrOutcomeUnknown carrying what stopped it", err)
-	}
-	if !strings.Contains(err.Error(), firstName) {
-		t.Errorf("the unknown write %q does not name %s, which it was sent to", err, firstName)
-	}
+		_, err = r.WriterAs(swe).CreateTask(t.Context(), "op-11", worklet.Task{Project: "ENG"}, nil)
+		if !errors.Is(err, ErrOutcomeUnknown) || !errors.Is(err, broken) {
+			t.Fatalf("a write sent to a silent node and then stopped = %v, want "+
+				"ErrOutcomeUnknown carrying what stopped it", err)
+		}
+		if !strings.Contains(err.Error(), firstName) {
+			t.Errorf("the unknown write %q does not name %s, which it was sent to", err, firstName)
+		}
 
-	// A read stopped the same way ran nothing that matters: the failure as is.
-	if _, err := r.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); !errors.Is(err, broken) ||
-		errors.Is(err, ErrOutcomeUnknown) {
-		t.Errorf("a read stopped by its next ask = %v, want the ask's own failure", err)
-	}
+		// A read stopped the same way ran nothing that matters: the failure as is.
+		if _, err := r.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); !errors.Is(err, broken) ||
+			errors.Is(err, ErrOutcomeUnknown) {
+			t.Errorf("a read stopped by its next ask = %v, want the ask's own failure", err)
+		}
+	})
 }
 
 // failingAfter asks the node on first through the fleet, and refuses every
@@ -1852,18 +1886,20 @@ func TestAnUnservedWalkSaysWhetherANodeWentSilent(t *testing.T) {
 	}{{name: "every node refused"}, {name: "a node went silent", silent: true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			f := newFleet(t, "data-a", "data-b")
-			f.nodes["data-a"].set(func(n *fakeNode) { n.outOfService = true })
-			f.nodes["data-b"].set(func(n *fakeNode) { n.outOfService, n.silent = !tc.silent, tc.silent })
-			_, err := f.client.Work().Tasks(t.Context(), worklet.Query{}, time.Now())
-			var unserved *ErrUnserved
-			if !errors.As(err, &unserved) {
-				t.Fatalf("err = %v, want ErrUnserved", err)
-			}
-			if unserved.Silent() != tc.silent {
-				t.Fatalf("Silent() = %v for a walk where %s (%v), want %v", unserved.Silent(),
-					tc.name, err, tc.silent)
-			}
+			inBubble(t, func(t *testing.T) {
+				f := newFleet(t, "data-a", "data-b")
+				f.nodes["data-a"].set(func(n *fakeNode) { n.outOfService = true })
+				f.nodes["data-b"].set(func(n *fakeNode) { n.outOfService, n.silent = !tc.silent, tc.silent })
+				_, err := f.client.Work().Tasks(t.Context(), worklet.Query{}, time.Now())
+				var unserved *ErrUnserved
+				if !errors.As(err, &unserved) {
+					t.Fatalf("err = %v, want ErrUnserved", err)
+				}
+				if unserved.Silent() != tc.silent {
+					t.Fatalf("Silent() = %v for a walk where %s (%v), want %v", unserved.Silent(),
+						tc.name, err, tc.silent)
+				}
+			})
 		})
 	}
 }
@@ -1876,30 +1912,32 @@ func TestAnUnservedWalkSaysWhetherANodeWentSilent(t *testing.T) {
 // for an operation it has not applied.
 func TestATurnsSpendCrossesAndRepeatsUnderItsOperation(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a", "data-b")
-	_, first := f.first(t, f.client)
-	first.set(func(n *fakeNode) { n.silent = true })
-	turn := worklet.TurnRecord{
-		Task: "task-1", Seat: "swe", TurnID: "run-1", Outcome: "delivered",
-		Phases: []string{"execute"},
-		Spend: worklet.TurnSpend{Turns: 1, Rounds: 2, Input: 900, Output: 100,
-			CacheRead: 400, WallMs: 3100},
-	}
-	if _, err := f.client.WriterAs(swe).RecordTurn(t.Context(), "op-turn", turn); err != nil {
-		t.Fatalf("record the turn: %v", err)
-	}
-	second := f.other(first)
-	second.mu.Lock()
-	defer second.mu.Unlock()
-	if !slices.Equal(second.opIDs, []string{"op-turn"}) {
-		t.Fatalf("the next node was asked under %v, want the same operation", second.opIDs)
-	}
-	if len(second.turns) != 1 || !reflect.DeepEqual(second.turns[0], turn) {
-		t.Fatalf("the turn arrived as %+v, want %+v", second.turns, turn)
-	}
-	if got := second.actors[len(second.actors)-1]; got.Handle != "swe" {
-		t.Fatalf("the spend was written as %q, want the seat", got.Handle)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		_, first := f.first(t, f.client)
+		first.set(func(n *fakeNode) { n.silent = true })
+		turn := worklet.TurnRecord{
+			Task: "task-1", Seat: "swe", TurnID: "run-1", Outcome: "delivered",
+			Phases: []string{"execute"},
+			Spend: worklet.TurnSpend{Turns: 1, Rounds: 2, Input: 900, Output: 100,
+				CacheRead: 400, WallMs: 3100},
+		}
+		if _, err := f.client.WriterAs(swe).RecordTurn(t.Context(), "op-turn", turn); err != nil {
+			t.Fatalf("record the turn: %v", err)
+		}
+		second := f.other(first)
+		second.mu.Lock()
+		defer second.mu.Unlock()
+		if !slices.Equal(second.opIDs, []string{"op-turn"}) {
+			t.Fatalf("the next node was asked under %v, want the same operation", second.opIDs)
+		}
+		if len(second.turns) != 1 || !reflect.DeepEqual(second.turns[0], turn) {
+			t.Fatalf("the turn arrived as %+v, want %+v", second.turns, turn)
+		}
+		if got := second.actors[len(second.actors)-1]; got.Handle != "swe" {
+			t.Fatalf("the spend was written as %q, want the seat", got.Handle)
+		}
+	})
 }
 
 // A DATA NODE ANSWERS ITS OWN SEATS IN-PROCESS, and asks nobody.
@@ -2447,19 +2485,21 @@ func TestTheLastResortAsksALaggingCopyBeforeANodeBehindTheConfiguration(t *testi
 // searched, not "nothing is written down" (it would write a duplicate).
 func TestASearchThatReachedNothingSaysItDidNotRun(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a")
-	f.nodes["data-a"].set(func(n *fakeNode) { n.silent = true })
-	got := f.client.Knowledge().Search(t.Context(), knowledge.Query{Text: "deploys", Limit: 5})
-	if len(got.Hits) != 0 || got.Coverage.Searched() ||
-		got.Coverage.BucketsMissing != search.SearchShards || got.Coverage.Nodes == nil {
-		t.Fatalf("a search nothing answered = %+v, want nothing searched and every "+
-			"bucket missing", got)
-	}
-	// And the item search is an error, never an empty list.
-	if answer, err := f.client.Work().Search(t.Context(),
-		worklet.SearchQuery{Text: "deploys", Limit: 5}); err == nil {
-		t.Fatalf("an item search nothing answered = %+v, want its error", answer)
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a")
+		f.nodes["data-a"].set(func(n *fakeNode) { n.silent = true })
+		got := f.client.Knowledge().Search(t.Context(), knowledge.Query{Text: "deploys", Limit: 5})
+		if len(got.Hits) != 0 || got.Coverage.Searched() ||
+			got.Coverage.BucketsMissing != search.SearchShards || got.Coverage.Nodes == nil {
+			t.Fatalf("a search nothing answered = %+v, want nothing searched and every "+
+				"bucket missing", got)
+		}
+		// And the item search is an error, never an empty list.
+		if answer, err := f.client.Work().Search(t.Context(),
+			worklet.SearchQuery{Text: "deploys", Limit: 5}); err == nil {
+			t.Fatalf("an item search nothing answered = %+v, want its error", answer)
+		}
+	})
 }
 
 // A SEARCH ON A FLEET A BURST PUT BEHIND RUNS ON ONE NODE: its last resort asks
@@ -2646,65 +2686,67 @@ func TestTheRouterAsksInTheRendezvousOrderOfItsOwnID(t *testing.T) {
 // every domain would make each call pay a round trip that ran nothing.
 func TestEachDomainSettlesOnANodeWhoseCopyOfItServes(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a", "data-b", "data-c")
-	r := f.router(t, "agent-1", nil)
-	o := rendezvous.Order("agent-1", []string{"data-a", "data-b", "data-c"})
-	f.nodes[o[0]].set(func(n *fakeNode) { n.outOfServiceOn = map[string]bool{trackerDomain: true} })
-	f.nodes[o[1]].set(func(n *fakeNode) { n.outOfServiceOn = map[string]bool{pagesDomain: true} })
-	requests := func() int {
-		total := 0
-		for _, n := range f.nodes {
-			n.mu.Lock()
-			total += n.requests
-			n.mu.Unlock()
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b", "data-c")
+		r := f.router(t, "agent-1", nil)
+		o := rendezvous.Order("agent-1", []string{"data-a", "data-b", "data-c"})
+		f.nodes[o[0]].set(func(n *fakeNode) { n.outOfServiceOn = map[string]bool{trackerDomain: true} })
+		f.nodes[o[1]].set(func(n *fakeNode) { n.outOfServiceOn = map[string]bool{pagesDomain: true} })
+		requests := func() int {
+			total := 0
+			for _, n := range f.nodes {
+				n.mu.Lock()
+				total += n.requests
+				n.mu.Unlock()
+			}
+			return total
 		}
-		return total
-	}
-	work := func() {
-		t.Helper()
-		if _, err := r.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); err != nil {
-			t.Fatalf("tasks: %v", err)
+		work := func() {
+			t.Helper()
+			if _, err := r.Work().Tasks(t.Context(), worklet.Query{}, time.Now()); err != nil {
+				t.Fatalf("tasks: %v", err)
+			}
 		}
-	}
-	wiki := func() {
-		t.Helper()
-		if found := r.Knowledge().Search(t.Context(), knowledge.Query{Text: "runbook"}); len(found.Hits) != 1 {
-			t.Fatalf("search = %+v", found)
+		wiki := func() {
+			t.Helper()
+			if found := r.Knowledge().Search(t.Context(), knowledge.Query{Text: "runbook"}); len(found.Hits) != 1 {
+				t.Fatalf("search = %+v", found)
+			}
 		}
-	}
-	work()
-	wiki()
-	for i := range 6 {
-		before := requests()
-		if i%2 == 0 {
-			work()
-		} else {
-			wiki()
+		work()
+		wiki()
+		for i := range 6 {
+			before := requests()
+			if i%2 == 0 {
+				work()
+			} else {
+				wiki()
+			}
+			if asked := requests() - before; asked != 1 {
+				t.Fatalf("call %d asked %d nodes — it should reach a node whose copy of its "+
+					"domain serves on its first ask", i, asked)
+			}
 		}
-		if asked := requests() - before; asked != 1 {
-			t.Fatalf("call %d asked %d nodes — it should reach a node whose copy of its "+
-				"domain serves on its first ask", i, asked)
-		}
-	}
 
-	// Once a domain's sticky node is gone, a node that said its copy is out
-	// of service is asked after the rest, not first again.
-	f.nodes[o[1]].set(func(n *fakeNode) { n.silent = true })
-	winner := f.nodes[o[0]]
-	winner.mu.Lock()
-	asked := winner.requests
-	winner.mu.Unlock()
-	work()
-	winner.mu.Lock()
-	asked = winner.requests - asked
-	winner.mu.Unlock()
-	if asked != 0 {
-		t.Fatalf("the tracker call asked %s, whose tracker copy said it is out of service, "+
-			"%d times once its sticky node went silent", o[0], asked)
-	}
-	if !f.nodes[o[2]].askedFor("tasks") {
-		t.Fatal("the one node left whose tracker copy serves was never asked")
-	}
+		// Once a domain's sticky node is gone, a node that said its copy is out
+		// of service is asked after the rest, not first again.
+		f.nodes[o[1]].set(func(n *fakeNode) { n.silent = true })
+		winner := f.nodes[o[0]]
+		winner.mu.Lock()
+		asked := winner.requests
+		winner.mu.Unlock()
+		work()
+		winner.mu.Lock()
+		asked = winner.requests - asked
+		winner.mu.Unlock()
+		if asked != 0 {
+			t.Fatalf("the tracker call asked %s, whose tracker copy said it is out of service, "+
+				"%d times once its sticky node went silent", o[0], asked)
+		}
+		if !f.nodes[o[2]].askedFor("tasks") {
+			t.Fatal("the one node left whose tracker copy serves was never asked")
+		}
+	})
 }
 
 // THE DATA NODE THAT ANSWERED LAST IS ASKED FIRST NEXT TIME, ahead of the
@@ -2712,48 +2754,50 @@ func TestEachDomainSettlesOnANodeWhoseCopyOfItServes(t *testing.T) {
 // loses that place for good the moment it goes silent.
 func TestTheNodeThatAnsweredLastIsAskedFirstUntilItGoesSilent(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t, "data-a", "data-b")
-	r := f.router(t, "agent-2", nil)
-	var clock atomic.Int64
-	clock.Store(time.Now().UnixNano())
-	r.now = func() time.Time { return time.Unix(0, clock.Load()) }
-	winnerName, winner := f.first(t, r)
-	runnerUp := f.other(winner)
-	read := func() error {
-		_, err := r.Work().Tasks(t.Context(), worklet.Query{}, time.Now())
-		return err
-	}
+	inBubble(t, func(t *testing.T) {
+		f := newFleet(t, "data-a", "data-b")
+		r := f.router(t, "agent-2", nil)
+		var clock atomic.Int64
+		clock.Store(time.Now().UnixNano())
+		r.now = func() time.Time { return time.Unix(0, clock.Load()) }
+		winnerName, winner := f.first(t, r)
+		runnerUp := f.other(winner)
+		read := func() error {
+			_, err := r.Work().Tasks(t.Context(), worklet.Query{}, time.Now())
+			return err
+		}
 
-	// The runner-up answers once, because the winner ran nothing...
-	winner.set(func(n *fakeNode) { n.outOfService = true })
-	if err := read(); err != nil {
-		t.Fatalf("tasks: %v", err)
-	}
-	winner.set(func(n *fakeNode) { n.outOfService = false })
-	// ...and is asked first from then on.
-	for range 3 {
+		// The runner-up answers once, because the winner ran nothing...
+		winner.set(func(n *fakeNode) { n.outOfService = true })
 		if err := read(); err != nil {
 			t.Fatalf("tasks: %v", err)
 		}
-	}
-	if winner.askedFor("tasks") {
-		t.Fatal("the rendezvous winner was asked ahead of the node that answered last")
-	}
+		winner.set(func(n *fakeNode) { n.outOfService = false })
+		// ...and is asked first from then on.
+		for range 3 {
+			if err := read(); err != nil {
+				t.Fatalf("tasks: %v", err)
+			}
+		}
+		if winner.askedFor("tasks") {
+			t.Fatal("the rendezvous winner was asked ahead of the node that answered last")
+		}
 
-	// A node that goes silent loses its place: once its suspicion lapses it
-	// is back in the rendezvous order, not first.
-	runnerUp.set(func(n *fakeNode) { n.silent = true })
-	winner.set(func(n *fakeNode) { n.outOfService = true })
-	if err := read(); err == nil {
-		t.Fatal("a read nobody could answer was answered")
-	}
-	runnerUp.set(func(n *fakeNode) { n.silent = false })
-	winner.set(func(n *fakeNode) { n.outOfService = false })
-	clock.Add(int64(2 * suspectFor))
-	if got, _ := f.first(t, r); got != winnerName {
-		t.Fatalf("%s is asked first after the node that answered last went silent, want "+
-			"the rendezvous winner %s", got, winnerName)
-	}
+		// A node that goes silent loses its place: once its suspicion lapses it
+		// is back in the rendezvous order, not first.
+		runnerUp.set(func(n *fakeNode) { n.silent = true })
+		winner.set(func(n *fakeNode) { n.outOfService = true })
+		if err := read(); err == nil {
+			t.Fatal("a read nobody could answer was answered")
+		}
+		runnerUp.set(func(n *fakeNode) { n.silent = false })
+		winner.set(func(n *fakeNode) { n.outOfService = false })
+		clock.Add(int64(2 * suspectFor))
+		if got, _ := f.first(t, r); got != winnerName {
+			t.Fatalf("%s is asked first after the node that answered last went silent, want "+
+				"the rendezvous winner %s", got, winnerName)
+		}
+	})
 }
 
 // A COPY OUT OF SERVICE is never asked in-process, and answers another node's
@@ -3459,34 +3503,36 @@ func TestAKeyedOpAsksTheKeysRendezvousOrder(t *testing.T) {
 // committer have decided it after all.
 func TestAKeyedWriteMovesOnWithTheSameArguments(t *testing.T) {
 	t.Parallel()
-	holders := []string{"data-a", "data-b", "data-c"}
-	f := newFleet(t, holders...)
-	const repo = "repo-moves"
-	o := rendezvous.Order(repo, holders)
-	f.nodes[o[0]].set(func(n *fakeNode) { n.silent = true })
-	sent := richProposal(repo)
-	got, err := f.client.Code().Propose(t.Context(), sent)
-	if err != nil {
-		t.Fatalf("propose with the committer silent: %v", err)
-	}
-	if got.OpID != o[1] {
-		t.Fatalf("the push was answered by %q, want the runner-up %s", got.OpID, o[1])
-	}
-	runnerUp := f.nodes[o[1]]
-	runnerUp.mu.Lock()
-	arrived := slices.Clone(runnerUp.proposals)
-	runnerUp.mu.Unlock()
-	if len(arrived) != 1 || !reflect.DeepEqual(arrived[0], sent) {
-		t.Fatalf("the runner-up was proposed %+v, want exactly what was sent: %+v", arrived, sent)
-	}
-	silent := f.nodes[o[0]]
-	silent.mu.Lock()
-	asked, decided := silent.requests, len(silent.proposals)
-	silent.mu.Unlock()
-	if asked == 0 || decided != 0 {
-		t.Fatalf("the committer was asked %d times and decided %d pushes, want it asked first "+
-			"and silent", asked, decided)
-	}
+	inBubble(t, func(t *testing.T) {
+		holders := []string{"data-a", "data-b", "data-c"}
+		f := newFleet(t, holders...)
+		const repo = "repo-moves"
+		o := rendezvous.Order(repo, holders)
+		f.nodes[o[0]].set(func(n *fakeNode) { n.silent = true })
+		sent := richProposal(repo)
+		got, err := f.client.Code().Propose(t.Context(), sent)
+		if err != nil {
+			t.Fatalf("propose with the committer silent: %v", err)
+		}
+		if got.OpID != o[1] {
+			t.Fatalf("the push was answered by %q, want the runner-up %s", got.OpID, o[1])
+		}
+		runnerUp := f.nodes[o[1]]
+		runnerUp.mu.Lock()
+		arrived := slices.Clone(runnerUp.proposals)
+		runnerUp.mu.Unlock()
+		if len(arrived) != 1 || !reflect.DeepEqual(arrived[0], sent) {
+			t.Fatalf("the runner-up was proposed %+v, want exactly what was sent: %+v", arrived, sent)
+		}
+		silent := f.nodes[o[0]]
+		silent.mu.Lock()
+		asked, decided := silent.requests, len(silent.proposals)
+		silent.mu.Unlock()
+		if asked == 0 || decided != 0 {
+			t.Fatalf("the committer was asked %d times and decided %d pushes, want it asked first "+
+				"and silent", asked, decided)
+		}
+	})
 }
 
 // A COMMITTER THAT RAN NOTHING HANDS THE REPOSITORY ON: one that refuses before
