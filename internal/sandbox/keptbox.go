@@ -94,6 +94,10 @@ type KeptBox struct {
 	TakenBy string
 	Gone    executorkeep.BoxLoss
 
+	// Naming is the name its seal asked the executor log for and was not answered yet
+	// (boxnaming.go), nil for none. Its box stands, closed to every turn until then.
+	Naming *SealName `json:",omitempty"`
+
 	// GoneAt is when Gone was written, which bounds how long the box, its kill
 	// refused, counts as leaving the disk ([refusedOwedFor]).
 	//fleettime:local stamped and judged by this host, in its own record.
@@ -868,8 +872,10 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 	evicted, leaving := c.leavingKept()
 	owed := owedBytes(ctx, keeper, records, c.now())
 	total = parked
+	naming := false
 	for _, r := range records {
-		if r.Gone == "" && !evicted[r.Box] {
+		naming = naming || r.naming()
+		if r.onNode() && !evicted[r.Box] {
 			total += r.Bytes
 		}
 	}
@@ -885,7 +891,9 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 	if resting {
 		most = m.KeptBoxesOutageMaxBytes()
 	}
-	idle := slices.DeleteFunc(slices.Clone(records), func(r KeptBox) bool { return !r.waiting() || evicted[r.Box] })
+	idle := slices.DeleteFunc(slices.Clone(records), func(r KeptBox) bool {
+		return !r.waiting() && !r.naming() || evicted[r.Box]
+	})
 	asked := map[string]bool{} // FIRST with no outage, their seals under way
 	if !resting {
 		asked = c.sealing()
@@ -920,7 +928,7 @@ func (c *Coordinator) roomFor(ctx context.Context, m *Manager, keeper diskKeeper
 			}
 		}
 	}
-	if total <= budget && leaving == 0 {
+	if total <= budget && leaving == 0 && !naming {
 		c.noSealWaits()
 	}
 	return total <= most-need
@@ -937,7 +945,7 @@ func owedBytes(ctx context.Context, keeper diskKeeper, records []KeptBox, now ti
 	marked := map[string]int64{}
 	for _, r := range records {
 		since := now.Sub(r.GoneAt) // NEGATIVE after the host's clock was set back: counted no more
-		if r.Gone != "" && r.Bytes > 0 && since >= 0 && since < refusedOwedFor {
+		if !r.onNode() && r.Bytes > 0 && since >= 0 && since < refusedOwedFor {
 			marked[r.Box] = r.Bytes
 		}
 	}
@@ -1111,7 +1119,7 @@ func closeKept(ctx context.Context, store KeptBoxes, r KeptBox, reason executork
 	if reason == "" {
 		return store.Forget(ctx, r)
 	}
-	r.Gone, r.Handed = reason, "" // ITS BYTES STAY, for as long as its box does ([owedBytes])
+	r.Gone, r.Naming, r.Handed = reason, nil, "" // ITS BYTES STAY, for as long as its box does ([owedBytes])
 	err := store.Keep(ctx, r)
 	if errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EDQUOT) {
 		return store.Forget(ctx, r)
@@ -1146,7 +1154,7 @@ func (c *Coordinator) meterKept(ctx context.Context) {
 	}
 	var total int64
 	for _, r := range records {
-		if r.Gone == "" {
+		if r.onNode() {
 			total += r.Bytes
 		}
 	}
@@ -1288,6 +1296,9 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 		return keptTake{reason: executorkeep.BoxFailed}
 	}
 	r, recorded := recordFor(records, base)
+	if recorded && r.naming() {
+		return c.untakenName(ctx, req, base)
+	}
 	waits := recorded && r.WaitsFor(req.Turn.TurnID)
 	// NO LEAD FOR A BOX WAITING HERE: its caller read none (kept after that
 	// read, or the read failed), so it takes none. One taken or gone is still
@@ -1296,6 +1307,16 @@ func (c *Coordinator) takeKeptBox(ctx context.Context, m *Manager, req LaunchReq
 	// SEALED AND NAMED meanwhile, its archive is restored instead. A seal of
 	// the box for a later turn that left it is never stopped.
 	sealed := waits && !unled && !c.stopSealing(r.Box)
+	if sealed {
+		// ITS NAME MAY STILL BE OPEN, or the box its own again.
+		now, found, unread := recordOf(asking, store, base)
+		switch {
+		case unread != nil || found && now.naming():
+			return c.untakenName(ctx, req, base)
+		case found && now.WaitsFor(req.Turn.TurnID):
+			r, sealed = now, false
+		}
+	}
 	if !recorded || unled || sealed {
 		setup := sealedSetup{key: key, err: keyErr, credentials: steps, rest: rest, uncached: prefix}
 		if took, tried := c.restoreAsked(ctx, m, req, keeper, base, setup); tried {
@@ -1800,7 +1821,9 @@ func (c *Coordinator) KeepsBox(ctx context.Context, m *Manager, box HostBox, run
 	return slices.ContainsFunc(records, func(r KeptBox) bool {
 		// OR A LATER TURN'S LAUNCH MADE THE BOX ITS OWN and started no job there: given
 		// back, or for the watch to give back ([Coordinator.returnTaken]).
-		return r.Box == box.SandboxID && r.Gone == "" && (r.Turn == box.TurnID || r.waiting() || r.unstarted())
+		// One being named stands until the log has said whether its archive does.
+		return r.Box == box.SandboxID && (r.naming() ||
+			r.Gone == "" && (r.Turn == box.TurnID || r.waiting() || r.unstarted()))
 	}), nil
 }
 
@@ -1812,7 +1835,8 @@ func (c *Coordinator) KeepsBox(ctx context.Context, m *Manager, box HostBox, run
 // read. A box such a cell let go is answered gone, by why; one whose cell did
 // not answer by is a [*HomeUnread] (kept_unread.go). One a failed launch has yet
 // to give back is given back first ([Coordinator.settleReturn], [Coordinator.settleDead]),
-// within [heldBound] and while by's launch is not over ([HomeUnread.Over]).
+// within [heldBound] and while by's launch is not over ([HomeUnread.Over]); one whose
+// seal's name is open is settled first ([Coordinator.nameSettled]).
 func (c *Coordinator) KeptBoxOf(ctx context.Context, turn, keptOn string, by HomeReader) (KeptBox, bool, error) {
 	waiting, end := c.whileWaiting(ctx, by.launch())
 	defer end()
@@ -1828,7 +1852,12 @@ func (c *Coordinator) KeptBoxOf(ctx context.Context, turn, keptOn string, by Hom
 	case err != nil:
 		return KeptBox{}, false, notLetGo(waiting, err)
 	case settled:
-		return c.leftBy(ctx, turn, keptOn, by)
+		if r, found, err = c.leftBy(ctx, turn, keptOn, by); err != nil || !found {
+			return r, found, err
+		}
+	}
+	if r.naming() {
+		return c.nameSettled(waiting, r)
 	}
 	return r, true, nil
 }
@@ -1981,6 +2010,15 @@ func (c *Coordinator) watchKept(ctx context.Context, m *Manager, r KeptBox, now 
 			}
 		default:
 			c.dropKept(ctx, m, r, "")
+		}
+		return
+	}
+	if r.naming() {
+		if !now.IsZero() && r.BoxSince.StoodFor(now, KeptBoxMaxAge) {
+			c.stopSealing(r.Box) // ELSE its job could open the record again
+			c.dropKept(ctx, m, r, executorkeep.BoxAged)
+		} else {
+			c.queueName(m, r)
 		}
 		return
 	}

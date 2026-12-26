@@ -45,11 +45,20 @@ type sealedLog struct {
 	opened                                                                int
 	// naming, where set, is called as a box is named, before it is.
 	naming func()
+	// ledger is each object a name landed for. nameErr fails a name, which lands all the
+	// same where nameLands; namingErr fails the read of what came of one, and lost is a
+	// ledger that no longer reaches back to it. names counts the names asked for.
+	ledger             map[string]bool
+	nameErr, namingErr error
+	nameLands, lost    bool
+	names              int
+	// minted dates an object's key, where a case needs it on the rig's clock.
+	minted time.Time
 }
 
 func newSealedLog() *sealedLog {
 	return &sealedLog{objects: map[string][]byte{}, rows: map[string]executorkeep.BoxArchiveRow{},
-		unbegun: map[string]bool{}}
+		unbegun: map[string]bool{}, ledger: map[string]bool{}}
 }
 
 func (l *sealedLog) Sealing(context.Context) (int64, string, error) {
@@ -89,7 +98,11 @@ func (l *sealedLog) Put(ctx context.Context, _, turn string, archive io.ReadClos
 	case l.tooLarge:
 		return objstore.Object{}, ErrBoxArchiveTooLarge
 	}
-	key := objstore.KeyAt(time.Now())
+	at := l.minted
+	if at.IsZero() {
+		at = time.Now()
+	}
+	key := objstore.KeyAt(at)
 	l.objects[key.String()] = body
 	return objstore.Object{Key: key, Size: int64(len(body))}, nil
 }
@@ -100,11 +113,40 @@ func (l *sealedLog) Name(_ context.Context, row executorkeep.BoxArchiveRow, _ in
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, named := l.rows[row.Turn]; named {
-		return ErrNoBoxArchive
+	l.names++
+	object := row.Object.Key.String()
+	held, named := l.rows[row.Turn]
+	switch {
+	case l.nameErr != nil && !l.nameLands:
+		return l.nameErr
+	case l.ledger[object] && held.Object.Key != row.Object.Key:
+		return errors.New("the name landed, and its row is gone")
+	case named && held.Object.Key != row.Object.Key:
+		return errors.New("the turn names another box")
+	case !l.ledger[object]:
+		l.rows[row.Turn], l.ledger[object] = row, true
 	}
-	l.rows[row.Turn] = row
-	return nil
+	return l.nameErr
+}
+
+// Naming is what the log says of row's name, as the domain's reader answers it.
+func (l *sealedLog) Naming(_ context.Context, row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	held, named := l.rows[row.Turn]
+	switch {
+	case l.namingErr != nil:
+		return "", l.namingErr
+	case named && held.Object.Key == row.Object.Key:
+		return executorkeep.BoxNamingNamed, nil
+	case l.ledger[row.Object.Key.String()]:
+		return executorkeep.BoxNamingPassed, nil
+	case named:
+		return executorkeep.BoxNamingMoot, nil
+	case l.lost:
+		return executorkeep.BoxNamingUnknown, nil
+	}
+	return executorkeep.BoxNamingOpen, nil
 }
 
 func (l *sealedLog) Read(_ context.Context, _, turn string) (executorkeep.BoxArchiveRow, error) {

@@ -368,6 +368,17 @@ func (l *logbook) BoxArchive(_ context.Context, handle, turn string,
 	return boxOf(handle, turn), nil
 }
 
+// BoxNaming answers that the row's name landed only where it is boxOf's own, whole.
+func (l *logbook) BoxNaming(_ context.Context, row executorkeep.BoxArchiveRow) (executorkeep.BoxNaming, error) {
+	if row.Turn == liveTurn {
+		return "", fmt.Errorf("%w: what came of naming it", executordomain.ErrIncomplete)
+	}
+	if !reflect.DeepEqual(row, boxOf(row.Handle, row.Turn)) {
+		return executorkeep.BoxNamingMoot, nil
+	}
+	return executorkeep.BoxNamingPassed, nil
+}
+
 func (l *logbook) AgedBoxArchives(_ context.Context, before time.Time,
 	limit int) ([]executorkeep.BoxArchiveRow, error) {
 	box := boxOf("swe", endedTurn)
@@ -933,6 +944,15 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	if _, err := reads.BoxArchive(ctx, "swe", liveTurn, linearizable); !errors.Is(err,
 		executordomain.ErrNotFound) {
 		t.Errorf("a turn with no box crossed as %v", err)
+	}
+	naming, err := reads.BoxNaming(ctx, boxOf("swe", endedTurn))
+	if err != nil || naming != executorkeep.BoxNamingPassed {
+		t.Errorf("a box's naming = (%q, %v)", naming, err)
+	}
+	hereNaming, err := here.BoxNaming(ctx, boxOf("swe", endedTurn))
+	sameHere(t, "a box's naming", naming, hereNaming, err)
+	if got, err := reads.BoxNaming(ctx, boxOf("swe", liveTurn)); !errors.Is(err, executordomain.ErrIncomplete) || got != "" {
+		t.Errorf("a naming the serving node cannot answer crossed as (%q, %v)", got, err)
 	}
 	aged, err := reads.AgedBoxArchives(ctx, crossedAt, 5)
 	if err != nil || len(aged) != 1 || !aged[0].BoxSince.Equal(crossedAt) || aged[0].ConversationKey != "5" {
