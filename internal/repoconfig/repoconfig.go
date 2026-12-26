@@ -19,9 +19,15 @@
 // run may execute anyway, and the trust gates what the harness enables, as a
 // person's folder trust does.
 //
+// A Claude Code checkout's settings may name folders of the repository's own as
+// marketplaces of plugins, which it runs from where they lie. Those are roots
+// too ([AllRoots]): the note helper reads them out of the settings and the
+// marketplace's list, both digested, each time it takes a digest, so a config
+// that names another folder digests to another one.
+//
 // # The digest
 //
-// [Digest] is SHA-256 over "crewlet.repo-config.v1\n", the harness and "\n",
+// [Digest] is SHA-256 over "crewlet.repo-config.v2\n", the harness and "\n",
 // then one line per file in path byte order: path, NUL, kind, NUL, size in
 // decimal, NUL, the hex SHA-256 of its content, "\n". A path holds no NUL and
 // what follows it is fixed vocabulary, digits and hex, so no two manifests
@@ -107,9 +113,9 @@ func Roots(h Harness) []string {
 	return nil
 }
 
-// underRoots reports whether the clean, relative path p lies under one of
+// UnderRoots reports whether the clean, relative path p lies under one of
 // roots, or is one.
-func underRoots(roots []string, p string) bool {
+func UnderRoots(roots []string, p string) bool {
 	for _, r := range roots {
 		if p == r || len(p) > len(r) && p[len(r)] == '/' && p[:len(r)] == r {
 			return true

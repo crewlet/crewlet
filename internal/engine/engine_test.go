@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
@@ -125,10 +126,18 @@ func TestARunnerIsBuiltPerSeat(t *testing.T) {
 	}
 	if _, err := c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil), Task: "pick it up", Reply: pickup,
 		Launcher: noLaunch{}, Sessions: toolSessions(t),
-		PickupAnswer: func(context.Context) (types.PickupAnswer, error) {
+		PickupAnswer: func(context.Context, turn.Reply) (types.PickupAnswer, error) {
 			return types.PickupTyped, nil
 		}}); err != nil {
 		t.Errorf("a pickup's runner with its answer read: %v", err)
+	}
+	// NOR ONE A MESSAGE MAY JOIN, which may hand its run an item: without the read
+	// its submission is held to nothing on it.
+	_, err = c.RunnerFor(t.Context(), "ceo", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil), Task: "post it",
+		Reply: turn.NoReply(), Launcher: noLaunch{}, Sessions: toolSessions(t),
+		Joined: func(context.Context) ([]steer.Wake, error) { return nil, nil }})
+	if err == nil || !strings.Contains(err.Error(), "PickupAnswer") {
+		t.Errorf("a runner messages may join with no answer read = %v, want it refused naming it", err)
 	}
 	// A human seat has no runner, and the refusal names the seat.
 	_, err = c.RunnerFor(t.Context(), "founder", nil, engine.RunnerInput{Fleet: fleettime.New(nil, nil)})

@@ -160,7 +160,7 @@ func TestAStartHookDoesNotHideWhatClaudeCodeStartedWith(t *testing.T) {
 	for name, tc := range map[string]struct {
 		lines []string
 		// ends is what the stand-in does after its lines, ERR standing for the run's error
-		// stream: one the check is to end waits.
+		// stream and HELPER for its note helper: one the check is to end waits.
 		ends string
 		switchOffCase
 	}{
@@ -168,7 +168,13 @@ func TestAStartHookDoesNotHideWhatClaudeCodeStartedWith(t *testing.T) {
 		"with the events of the brief's hooks": {lines: []string{started, answered, prompted, without},
 			switchOffCase: switchOffCase{fails: missing}},
 		"its fields in another order": {lines: []string{started, turned}, switchOffCase: switchOffCase{fails: missing}},
-		"nothing missing":             {lines: []string{started, answered, prompted, with, result}, ends: "exit 0"},
+		// The helper leaves word that it was asked, and the event comes after that.
+		"an event that comes once it was looked for": {lines: []string{started},
+			ends: `cp -p HELPER HELPER.real; printf '%s\n' '#!/bin/sh' 'case "$*" in *claude-init*) : > "$0.asked";; esac' 'exec "$0.real" "$@"' > HELPER.next
+chmod 700 HELPER.next; mv HELPER.next HELPER; echo '` + prompted + `'
+until [ -e HELPER.asked ]; do sleep 0.1; done; echo '` + without + `'; while :; do sleep 1; done`,
+			switchOffCase: switchOffCase{fails: missing}},
+		"nothing missing": {lines: []string{started, answered, prompted, with, result}, ends: "exit 0"},
 		"no event at all": {lines: []string{started, answered, result}, ends: "exit 0",
 			switchOffCase: switchOffCase{says: []string{untold + "no init event was read in its stream"}}},
 		// It works on until it is told that the run has said so.
@@ -188,7 +194,8 @@ func TestAStartHookDoesNotHideWhatClaudeCodeStartedWith(t *testing.T) {
 				script += "printf '%s\\n' " + shellword.Quote(line) + "\n"
 			}
 			writeBoxStandIn(t, box, executor.PathsFor(box).BinDir()+"/claude",
-				script+strings.ReplaceAll(cmp.Or(tc.ends, "while :; do sleep 1; done"), "ERR", shellword.Quote(executor.PathsFor(box).Err()))+"\n")
+				script+strings.NewReplacer("ERR", shellword.Quote(executor.PathsFor(box).Err()), "HELPER", shellword.Quote(executor.PathsFor(box).ClaudeNoteHelper())).
+					Replace(cmp.Or(tc.ends, "while :; do sleep 1; done"))+"\n")
 			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "go", MCPServers: bridge})
 			checkSwitchOff(t, box, res, tc.switchOffCase)
 			if said := strings.Contains(boxFile(t, box, executor.PathsFor(box).Err()), untold); said != (len(tc.says) > 0) {

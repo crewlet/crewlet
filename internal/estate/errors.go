@@ -205,6 +205,7 @@ var sentinels = []sentinel{
 	{"iamdomain.ErrAssistRefused", iamdomain.ErrAssistRefused},
 	{"iamdomain.ErrClaimed", iamdomain.ErrClaimed},
 	{"iamdomain.ErrCollapsed", iamdomain.ErrCollapsed},
+	{"iamdomain.ErrEndedSince", iamdomain.ErrEndedSince},
 	{"iamdomain.ErrFactorHeld", iamdomain.ErrFactorHeld},
 	{"iamdomain.ErrFactorSpent", iamdomain.ErrFactorSpent},
 	{"iamdomain.ErrInvalid", iamdomain.ErrInvalid},
