@@ -237,7 +237,7 @@ func TestAnAskThatOutlastsAGiveBackIsToldToAskAgain(t *testing.T) {
 		rig, logbook, provider, store, _, m, _ := sealingNode(t, 32<<30)
 		kept := askedBox(t, rig, m, logbook, "t2", "b1")
 		cleared := make(chan struct{})
-		provider.onKeep = func() error { <-cleared; return nil }
+		provider.onKeep = func(context.Context) error { <-cleared; return nil }
 		takenBefore(t, rig, store, kept, "t3", deadLaunchs)
 		if reply := <-asking(t.Context(), t, rig.coordinator, askOf(kept, nil)); reply.Code != BoxArchiveReturning {
 			t.Fatalf("the ask was answered %+v, want the box said to be given back", reply)
@@ -298,7 +298,7 @@ func TestABoxClearedPastItsBoundWaits(t *testing.T) {
 			inBubble(t, func(t *testing.T) {
 				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 				kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
-				provider.onKeep = func() error {
+				provider.onKeep = func(context.Context) error {
 					time.Sleep(returnBound + time.Second)
 					return tc.err
 				}
@@ -340,7 +340,7 @@ func TestABoxWhoseKillIsRefusedIsTheSweeps(t *testing.T) {
 				kept, base := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
 				provider.hosts(kept.Box, "t2")
 				var cleared atomic.Int32
-				provider.onKeep = func() error { cleared.Add(1); return clears(kept.Box) }
+				provider.onKeep = func(context.Context) error { cleared.Add(1); return clears(kept.Box) }
 				refuses := errors.New("the runtime refuses")
 				provider.KillFunc = func(context.Context, string) error { return refuses }
 				takenBefore(t, rig, store, kept, "t3", deadLaunchs)
@@ -462,7 +462,7 @@ func TestABoxGivenBackThatLeavesFilesIsGone(t *testing.T) {
 	inBubble(t, func(t *testing.T) {
 		rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 		kept, _ := keptFor(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-b1", "b1's"))
-		provider.onKeep = func() error { return fmt.Errorf("%w: box %s", errMarkedBox, kept.Box) }
+		provider.onKeep = func(context.Context) error { return fmt.Errorf("%w: box %s", errMarkedBox, kept.Box) }
 		provider.KillErr = fmt.Errorf("%w: another user's", ErrBoxFilesLeft)
 		takenBefore(t, rig, store, kept, "t3", deadLaunchs)
 		rig.coordinator.leftUnfit(kept.Box)

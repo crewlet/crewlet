@@ -261,7 +261,7 @@ func TestABoxIsNamedByWhoseItIs(t *testing.T) {
 		}
 		t.Cleanup(func() { _ = local.Kill(context.WithoutCancel(t.Context()), box.ID()) })
 		if made.of.TurnID == "kept" {
-			if _, err := local.KeepBox(t.Context(), box.ID(), nil); err != nil {
+			if _, err := local.KeepBox(t.Context(), box.ID(), nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			kept = box.ID()

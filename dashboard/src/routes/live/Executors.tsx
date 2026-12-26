@@ -382,6 +382,9 @@ function endingLine(ending: ExecutorEnding): string {
     "the engine is recording how its turn ended, and the seat takes its next work after.";
   if (ending.stopped_by) return `Stopped by ${ending.stopped_by}; ${after}`;
   if (ending.reason) return `The executor was lost; ${after}`;
+  if (ending.keeping_box) {
+    return "Its turn is over; the engine is keeping this run's files for its conversation's next message, which waits until they are kept.";
+  }
   return `Its turn is over; ${after}`;
 }
 

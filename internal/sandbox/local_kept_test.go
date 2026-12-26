@@ -55,7 +55,7 @@ func TestAKeptBoxHoldsNoCredentialItWasHanded(t *testing.T) {
 	// The harness rotates its login mid-run: the keep writes it back first.
 	writeHome(t, box, ".claude/.credentials.json", `{"token":"rotated"}`)
 
-	facts, err := local.KeepBox(t.Context(), box.ID(), []string{handed})
+	facts, err := local.KeepBox(t.Context(), box.ID(), []string{handed}, nil)
 	if err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
@@ -154,7 +154,7 @@ func TestABoxWithNoSetupKeyIsNotKept(t *testing.T) {
 	t.Parallel()
 	local := newDirect(t)
 	box := mustCreate(t, local, Spec{TurnID: "t1", Placement: Direct})
-	if _, err := local.KeepBox(t.Context(), box.ID(), nil); err == nil {
+	if _, err := local.KeepBox(t.Context(), box.ID(), nil, nil); err == nil {
 		t.Fatal("a box made with no recorded setup key was kept")
 	}
 }
@@ -185,7 +185,7 @@ func TestAParkedBoxIsMeasuredAsAKeepCountsIt(t *testing.T) {
 			t.Errorf("measuring the box removed %s", rel)
 		}
 	}
-	facts, err := local.KeepBox(t.Context(), box.ID(), nil)
+	facts, err := local.KeepBox(t.Context(), box.ID(), nil, nil)
 	if err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}

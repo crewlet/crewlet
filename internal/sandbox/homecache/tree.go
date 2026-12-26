@@ -1,6 +1,7 @@
 package homecache
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,11 +11,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/crewlet/crewlet/internal/redact"
 )
@@ -23,26 +27,34 @@ import (
 // to hundreds of megabytes (a harness's binary), never read whole.
 const scanChunk = 1 << 20
 
+// scanReadsMost is how many files of its homes a node reads at once at the most, and a node
+// of few CPUs only as many as half of them. Measured on four CPUs with 1 GB in 40,000 files,
+// cached: 4.0 s one at a time, 2.5 s two, 1.8 s four; two homes at once in its two places
+// took 4.7 s and 1.9 CPUs, and 3 CPUs in four.
+const scanReadsMost = 4
+
+// scanReads holds one place for each file this NODE's scans read at once, of however many
+// homes: several turns may end together, and the engine works on the same CPUs. By the file
+// rather than the scan, so a small home beside a large one is not kept waiting for all of it.
+var scanReads = make(chan struct{}, max(1, min(scanReadsMost, runtime.GOMAXPROCS(0)/2)))
+
 // linkPrefix names a link being swapped into a tree, beside the objects.
 const linkPrefix = ".link-"
 
 // publish makes home key's tree: the box's own paths dropped, every credential
-// value looked for ([walk], stopping at the first), identical files shared, and
-// the whole renamed into place.
-func (c *Cache) publish(home string, key Key, secrets []string) error {
+// value looked for ([walk]), identical files shared, and the whole renamed into place.
+func (c *Cache) publish(ctx context.Context, home string, key Key, secrets []string) error {
 	for _, rel := range c.exclude {
 		if err := removeTree(filepath.Join(home, rel)); err != nil {
 			return fmt.Errorf("homecache: dropping %s from a built home: %w", rel, err)
 		}
 	}
-	dirs, files, err := walk(home, knownOf(secrets), true, func(_, said string) error {
-		return &secretAt{path: said}
-	})
+	dirs, files, hits, err := walk(ctx, home, knownOf(secrets), true)
 	if err != nil {
-		if se := (*secretAt)(nil); errors.As(err, &se) {
-			return se
-		}
 		return fmt.Errorf("homecache: reading a built home: %w", err)
+	}
+	if len(hits) > 0 {
+		return &secretAt{path: hits[0].said}
 	}
 	// A shared file replaces its copy by a rename into its directory, which a
 	// directory without write permission (Go's module cache) refuses: each is
@@ -75,35 +87,17 @@ func (c *Cache) publish(home string, key Key, secrets []string) error {
 // told it, never the value (a name holding one is said as "(a name in it)" in
 // its directory), and the bytes of the regular files that stay. A directory
 // without write permission is opened for a removal in it and given its mode
-// back after.
-func Scrub(home string, secrets []string) (removed []string, kept int64, err error) {
-	_, files, err := walk(home, knownOf(secrets), false, func(rel, said string) error {
-		path := filepath.Join(home, rel)
-		info, lerr := os.Lstat(path)
-		if lerr != nil {
-			return lerr
+// back after. ONE CUT BY ctx REMOVED NOTHING, its error ctx's cause.
+func Scrub(ctx context.Context, home string, secrets []string) (removed []string, kept int64, err error) {
+	_, files, hits, err := walk(ctx, home, knownOf(secrets), false)
+	for _, h := range hits {
+		if err != nil {
+			break
 		}
-		parent := filepath.Dir(path)
-		pinfo, perr := os.Stat(parent)
-		if perr != nil {
-			return perr
+		if err = removeFrom(home, h.rel); err == nil {
+			removed = append(removed, h.said)
 		}
-		if cerr := os.Chmod(parent, pinfo.Mode().Perm()|0o700); cerr != nil {
-			return cerr
-		}
-		rerr := removeTree(path)
-		if cerr := os.Chmod(parent, pinfo.Mode().Perm()); cerr != nil && rerr == nil {
-			rerr = cerr
-		}
-		if rerr != nil {
-			return rerr
-		}
-		removed = append(removed, said)
-		if info.IsDir() {
-			return fs.SkipDir
-		}
-		return nil
-	})
+	}
 	if err != nil {
 		return removed, 0, fmt.Errorf("homecache: scrubbing %s of credential values: %w", home, err)
 	}
@@ -113,24 +107,62 @@ func Scrub(home string, secrets []string) (removed []string, kept int64, err err
 	return removed, kept, nil
 }
 
+// removeFrom removes the path rel of home, its directory opened for it and closed after.
+func removeFrom(home, rel string) error {
+	path := filepath.Join(home, rel)
+	parent := filepath.Dir(path)
+	info, err := os.Stat(parent)
+	if err != nil {
+		return err
+	}
+	if err = os.Chmod(parent, info.Mode().Perm()|0o700); err != nil {
+		return err
+	}
+	return errors.Join(removeTree(path), os.Chmod(parent, info.Mode().Perm()))
+}
+
 // homeFile is a regular file of a home: its path, its object name where the
-// walk named it ([digest]), and its size.
+// walk named it ([fileReader.read]), and its size.
 type homeFile struct {
 	rel, name string
 	size      int64
 }
 
+// holder is a path of a home that holds a credential value, and what a reader is told of it.
+type holder struct{ rel, said string }
+
+// scanned is a path a walk met, and what its reader found of it.
+type scanned struct {
+	homeFile
+	holds, regular bool
+	said           string
+}
+
 // walk reads home once, for a publish and a [Scrub] alike: every directory and
 // every regular file, each file read in [scanChunk] pieces, never whole, and
-// named where name says ([digest]); each path whose name, link target or
-// contents hold a value of known handed to hit with what a reader is told of it
-// (a name holding the value as its directory's "(a name in it)"). hit's error
-// ends the walk, but [fs.SkipDir] for a directory it removed. A socket, pipe or
-// device a process left is removed: nothing a copy can make.
-func walk(home string, known *redact.Known, name bool, hit func(rel, said string) error) ([]dirMode, []homeFile, error) {
-	var files []homeFile
-	var dirs []dirMode
-	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+// named where name says; hits are the paths whose name, link target or contents
+// hold a value of known (of a name holding it, "(a name in it)" in its directory is
+// said). All three are in the walk's order, whichever file was read first. NOTHING IS
+// REMOVED while files are read but a socket, pipe or device a process left: nothing a
+// copy can make. Up to [scanReads] files are read at once.
+func walk(ctx context.Context, home string, known *redact.Known, name bool) (
+	dirs []dirMode, files []homeFile, hits []holder, err error) {
+
+	var met []*scanned
+	next := make(chan *scanned)
+	readers, reading := errgroup.WithContext(ctx)
+	for range cap(scanReads) {
+		readers.Go(func() error {
+			r := fileReader{known: known, name: name}
+			for f := range next {
+				if ferr := r.readInTurn(reading, home, f); ferr != nil {
+					return ferr
+				}
+			}
+			return nil
+		})
+	}
+	err = filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -140,7 +172,12 @@ func walk(home string, known *redact.Known, name bool, hit func(rel, said string
 		}
 		if known.Within([]byte(rel)) {
 			// The name itself holds the value, so only its directory is said.
-			return hit(rel, filepath.Join(filepath.Dir(rel), "(a name in it)"))
+			met = append(met, &scanned{homeFile: homeFile{rel: rel}, holds: true,
+				said: filepath.Join(filepath.Dir(rel), "(a name in it)")})
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		switch t := d.Type(); {
 		case t.IsDir():
@@ -152,28 +189,38 @@ func walk(home string, known *redact.Known, name bool, hit func(rel, said string
 			return nil
 		case t&fs.ModeSymlink != 0:
 			target, lerr := os.Readlink(path)
-			if lerr != nil {
-				return lerr
+			if lerr == nil && known.Within([]byte(target)) {
+				met = append(met, &scanned{homeFile: homeFile{rel: rel}, holds: true, said: rel})
 			}
-			if known.Within([]byte(target)) {
-				return hit(rel, rel)
-			}
-			return nil
+			return lerr
 		case t.IsRegular():
-			object, size, found, derr := digest(path, known, name)
-			if derr != nil {
-				return derr
+			f := &scanned{homeFile: homeFile{rel: rel}, regular: true, said: rel}
+			met = append(met, f)
+			select {
+			case next <- f:
+				return nil
+			case <-reading.Done():
+				return context.Cause(reading)
 			}
-			if found {
-				return hit(rel, rel)
-			}
-			files = append(files, homeFile{rel: rel, name: object, size: size})
-			return nil
 		default:
 			return os.Remove(path)
 		}
 	})
-	return dirs, files, err
+	close(next)
+	if rerr := readers.Wait(); rerr != nil {
+		err = rerr // WHAT ENDED THE WALK TOO, where both ended
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, f := range met {
+		if f.holds {
+			hits = append(hits, holder{rel: f.rel, said: f.said})
+		} else if f.regular {
+			files = append(files, f.homeFile)
+		}
+	}
+	return dirs, files, hits, nil
 }
 
 // dirMode is a directory of a home and its permissions.
@@ -229,47 +276,72 @@ func knownOf(secrets []string) *redact.Known {
 	}), spelledMost)
 }
 
-// digest reads the file at path once: its object name where name says (its
-// content's digest and its permissions, which every hard link of it shares),
-// its size, and whether it holds a value of known, across chunk boundaries too.
-func digest(path string, known *redact.Known, name bool) (string, int64, bool, error) {
+// fileReader reads one file after another for a [walk], in buffers of its own: a home may
+// hold a hundred thousand small files.
+type fileReader struct {
+	known  *redact.Known
+	name   bool
+	buf    []byte
+	window []byte
+}
+
+// readInTurn is [fileReader.read] of f in home, in one of the node's places ([scanReads]).
+func (r *fileReader) readInTurn(ctx context.Context, home string, f *scanned) error {
+	select {
+	case scanReads <- struct{}{}:
+		defer func() { <-scanReads }()
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+	return r.read(ctx, filepath.Join(home, f.rel), f)
+}
+
+// read reads the file at path once into f: its object name where the reader names
+// (its content's digest and its permissions, which every hard link of it shares), its
+// size, and whether it holds a value of known, across chunk boundaries too.
+func (r *fileReader) read(ctx context.Context, path string, f *scanned) error {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return "", 0, false, err
+		return err
 	}
-	f, err := os.Open(path)
+	file, err := os.Open(path)
 	if err != nil {
-		return "", 0, false, err
+		return err
 	}
-	defer func() { _ = f.Close() }()
-	keep := max(0, known.Longest()-1)
+	defer func() { _ = file.Close() }()
+	keep := max(0, r.known.Longest()-1)
+	if r.buf == nil {
+		r.buf, r.window = make([]byte, scanChunk), make([]byte, 0, scanChunk+keep)
+	}
 	h := sha256.New()
-	buf := make([]byte, scanChunk)
-	window := make([]byte, 0, scanChunk+keep)
-	var tail []byte
+	tail := 0 // how much of the window's start is the end of what was read before
 	for {
-		n, rerr := f.Read(buf)
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
+		n, rerr := file.Read(r.buf)
 		if n > 0 {
-			if name {
-				h.Write(buf[:n])
+			if r.name {
+				h.Write(r.buf[:n])
 			}
-			window = append(append(window[:0], tail...), buf[:n]...)
-			if known.Within(window) {
-				return "", 0, true, nil
+			r.window = append(r.window[:tail], r.buf[:n]...)
+			if r.known.Within(r.window) {
+				f.holds = true
+				return nil
 			}
-			tail = append(tail[:0], window[max(0, len(window)-keep):]...)
+			tail = copy(r.window, r.window[max(0, len(r.window)-keep):])
 		}
 		if errors.Is(rerr, io.EOF) {
 			break
 		} else if rerr != nil {
-			return "", 0, false, rerr
+			return rerr
 		}
 	}
-	if !name {
-		return "", info.Size(), false, nil
+	f.size = info.Size()
+	if r.name {
+		f.name = hex.EncodeToString(h.Sum(nil)) + "-" + strconv.FormatUint(uint64(info.Mode().Perm()), 8)
 	}
-	object := hex.EncodeToString(h.Sum(nil)) + "-" + strconv.FormatUint(uint64(info.Mode().Perm()), 8)
-	return object, info.Size(), false, nil
+	return nil
 }
 
 // share makes the file at path one inode with every other tree's file of the

@@ -1253,13 +1253,16 @@ export interface ElidedCall {
 /**
  * A run's decided ending, as the `executors` board carries it: when it was
  * decided, the reason it announces (empty for a run whose turn came back,
- * which announces nothing) and who stopped it, for a person's stop (empty
- * otherwise).
+ * which announces nothing), who stopped it, for a person's stop (empty
+ * otherwise), and whether the engine is still keeping its box's files for the
+ * conversation's next turn, minutes for a large home: absent on a row from an
+ * engine that does not say.
  */
 export interface ExecutorEnding {
   at: string;
   reason: string;
   stopped_by: string;
+  keeping_box?: boolean;
 }
 
 /**

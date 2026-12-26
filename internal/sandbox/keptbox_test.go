@@ -51,7 +51,10 @@ func (s *keptStore) Began(context.Context) (time.Time, bool, error) {
 
 func newKeptStore() *keptStore { return &keptStore{boxes: map[string]KeptBox{}} }
 
-func (s *keptStore) Keep(_ context.Context, box KeptBox) error {
+func (s *keptStore) Keep(ctx context.Context, box KeptBox) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failKeep != nil {
@@ -235,7 +238,7 @@ type keepingProvider struct {
 	onScrub  func()
 	scrubErr error
 	// onKeep runs in each keep, which ends with its error; nil for nothing.
-	onKeep func() error
+	onKeep func(context.Context) error
 	// takeErr fails a take, keyErr the reading of the setup key.
 	takeErr, keyErr error
 }
@@ -253,7 +256,7 @@ func (p *keepingProvider) homeGone(box string) {
 	p.gone[box] = true
 }
 
-func (p *keepingProvider) KeepBox(_ context.Context, id string, secrets []string) (KeptFacts, error) {
+func (p *keepingProvider) KeepBox(ctx context.Context, id string, secrets []string, _ Handing) (KeptFacts, error) {
 	if p.Box(id) == nil {
 		return KeptFacts{}, errors.New("no such box")
 	}
@@ -261,7 +264,7 @@ func (p *keepingProvider) KeepBox(_ context.Context, id string, secrets []string
 	onKeep := p.onKeep
 	p.mu.Unlock()
 	if onKeep != nil {
-		if err := onKeep(); err != nil {
+		if err := onKeep(ctx); err != nil {
 			return KeptFacts{}, err
 		}
 	}
@@ -560,7 +563,7 @@ func TestABoxIsKeptOnlyForANextTurnThatCanContinueInIt(t *testing.T) {
 				if tc.change != nil {
 					tc.change(&run)
 				}
-				if rig.coordinator.keepBox(t.Context(), run) {
+				if keeps(t, rig.coordinator, run) {
 					t.Fatal("the box was kept")
 				}
 				if _, ok := store.record(run.SandboxID); ok {
@@ -673,7 +676,7 @@ func TestNoSweepReclaimsAKeptBox(t *testing.T) {
 		rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 		run := settled(rig, "t2")
-		if !rig.coordinator.keepBox(t.Context(), run) {
+		if !keeps(t, rig.coordinator, run) {
 			t.Fatal("the box was not kept")
 		}
 		provider.hosts(run.SandboxID, "t2")
@@ -727,7 +730,7 @@ func TestTheWatchReleasesAKeptBoxNoNextTurnCanTake(t *testing.T) {
 				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 				run := settled(rig, "t2")
-				if !rig.coordinator.keepBox(t.Context(), run) {
+				if !keeps(t, rig.coordinator, run) {
 					t.Fatal("the box was not kept")
 				}
 				logbook.endedTurn(t, "t2", "s-t2", "t2's")
@@ -805,7 +808,7 @@ func TestTheWatchAsksTheLogOfAKeptBoxOnlyBeforeItGoes(t *testing.T) {
 				rig, logbook, provider, store, _, m := keepingNode(t, 32<<30)
 				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 				run := settled(rig, "t2")
-				if !rig.coordinator.keepBox(t.Context(), run) {
+				if !keeps(t, rig.coordinator, run) {
 					t.Fatal("the box was not kept")
 				}
 				logbook.endedTurn(t, "t2", "s-t2", "t2's")
@@ -854,7 +857,7 @@ func TestKeptBoxesStayWithinTheNodesBudgetLongestIdleFirst(t *testing.T) {
 				KeptAt: at.Add(time.Duration(i) * time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at),
 				Placement: Direct})
 		}
-		if !rig.coordinator.roomFor(t.Context(), rig.coordinator.mgr(), keeper, 2<<30) {
+		if !fits(t, rig.coordinator, rig.coordinator.mgr(), keeper, 2<<30) {
 			t.Fatal("no room was made for a box the budget holds")
 		}
 		if r, _ := store.record("box-1"); r.Gone != executorkeep.BoxEvicted {
@@ -895,7 +898,7 @@ func TestARefusedEvictionEvictsNoOtherBox(t *testing.T) {
 						KeptAt: at.Add(time.Duration(i) * time.Hour), BoxSince: coord.StoredOn[coord.InRuns](at), Placement: Direct})
 				}
 				provider.free, provider.KillErr = tc.free, errRefusedCall
-				if !rig.coordinator.roomFor(t.Context(), m, rig.coordinator.diskKeeperOf(Direct), tc.need) {
+				if !fits(t, rig.coordinator, m, rig.coordinator.diskKeeperOf(Direct), tc.need) {
 					t.Error("no room was made in the budget")
 				}
 				for box, want := range map[string]executorkeep.BoxLoss{"box-1": executorkeep.BoxEvicted, "box-2": ""} {
@@ -1127,7 +1130,7 @@ func TestANextTurnWhoseSetupChangedStartsInANewBox(t *testing.T) {
 		rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
 		launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 		run := settled(rig, "t2")
-		if !rig.coordinator.keepBox(t.Context(), run) {
+		if !keeps(t, rig.coordinator, run) {
 			t.Fatal("the box was not kept")
 		}
 		finish(t, rig, "t2")
@@ -1175,7 +1178,7 @@ func TestANextTurnIsToldWhatTheTakeFoundOfItsBox(t *testing.T) {
 				rig, logbook, provider, store, meter, m := keepingNode(t, 32<<30)
 				launchBase(t, rig, m, logbook, "t2", logbook.endedTurn(t, "b1", "s-base", "b1's"), nil)
 				run := settled(rig, "t2")
-				if !rig.coordinator.keepBox(t.Context(), run) {
+				if !keeps(t, rig.coordinator, run) {
 					t.Fatal("the box was not kept")
 				}
 				finish(t, rig, "t2")
@@ -1245,7 +1248,7 @@ func TestAnEndNamesItsKeepingNodeOnlyOnceEveryReaderReadsIt(t *testing.T) {
 			t.Errorf("the next turn's box was counted %v, want fresh/unknown_host", got)
 		}
 		run := settled(rig, "t2")
-		if !rig.coordinator.keepBox(t.Context(), run) {
+		if !keeps(t, rig.coordinator, run) {
 			t.Fatal("the box was not kept")
 		}
 		if on := rig.coordinator.keptOn(t.Context(), run); on != "" {
