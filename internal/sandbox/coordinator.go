@@ -5495,6 +5495,9 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 		return nil
 	default:
 		run, rowRead = current, true
+		if run.BoxDone {
+			c.forgetHostWait(run.TurnID) // OVER, however long the end's other steps take
+		}
 	}
 	var handed []string
 	reclaimed, announced, withdrawn, ended, named, leftMeets := false, false, false, false, false, false

@@ -660,6 +660,53 @@ func TestABoxIsDroppedOnlyAsItWasRead(t *testing.T) {
 	}
 }
 
+// failingEnds is the executor log, which takes no turn's end.
+type failingEnds struct{ SessionWrites }
+
+func (failingEnds) End(context.Context, EndRecord) (LogAnswer, error) {
+	return "", errRefusedCall
+}
+
+// A WAIT IS OVER ONCE ITS HOST HAS SPOKEN, or its run is gone: what is held of it goes, however long
+// the ending's other steps take.
+//
+// Mutations: leave it until the seat goes, or until the end is recorded.
+func TestAWaitForABoxsHostIsForgottenOnceItIsOver(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ over func(*testing.T, *movedSeat) }{
+		"the box kept": {over: func(t *testing.T, s *movedSeat) { s.pass(t) }},
+		"the box kept, the turn's end not recorded yet": {over: func(t *testing.T, s *movedSeat) {
+			s.holder.sessions = failingEnds{s.holder.sessions}
+			s.pass(t)
+		}},
+		"the run ended by somebody else": {over: func(t *testing.T, s *movedSeat) {
+			owed := s.get("t2").OwedEnd
+			if _, err := s.pending.ClearEnd(t.Context(), "t2", owed); err != nil {
+				t.Fatalf("ClearEnd: %v", err)
+			}
+			if _, _, err := s.pending.Finish(t.Context(), "t2", s.run.Ending.ID); err != nil {
+				t.Fatalf("Finish: %v", err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			inBubble(t, func(t *testing.T) {
+				s := newMovedSeat(t)
+				s.look(boxHostLook)
+				if len(s.holder.hostWaits) != 1 {
+					t.Fatalf("the premise: %d waits, want one", len(s.holder.hostWaits))
+				}
+				tc.over(t, s)
+				s.look(boxHostLook)
+				if len(s.holder.hostWaits) != 0 {
+					t.Errorf("%d waits are still held, want none", len(s.holder.hostWaits))
+				}
+			})
+		})
+	}
+}
+
 // A REMOVED SEAT'S RUN ENDS THOUGH ITS BOX IS ANOTHER NODE'S TO KEEP: no turn comes to continue in the
 // box, so the retirement lets it go. Answered as ended while it waited, the run was never ended: the
 // retirement gives the seat up, and with it the retry that would have.

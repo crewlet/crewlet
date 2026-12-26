@@ -2290,6 +2290,7 @@ func (c *Coordinator) settleOwed(ctx context.Context, handle, turnID string) {
 		}
 		delete(c.retries, turnID)
 	}
+	delete(c.hostWaits, turnID)
 	c.unoweLocked(handle, turnID)
 	c.mu.Unlock()
 	c.reconcileHold(ctx, handle)
