@@ -3074,7 +3074,7 @@ These names are **reserved** as Gitlet's are: `code.checks.env`, `role.sandbox.e
 
 **In a pod**, a check's box is a [kubernetes box](#kubernetes-boxes) labelled as a check's: its environment rides each command, its bases are written as `CREWLET_BOX_GIT_URL` names them (a pod has no name for the engine host, so that address must be one the pods route to), its root filesystem is read only, so its build writes under its home and `/tmp`, and `activeDeadlineSeconds` ends it at `max_run_seconds`, which the config holds to at least `code.checks.max_timeout_seconds` plus twelve minutes: ten for its box to be made and two for its runner to see its timeout and read its ending.
 
-**A box nothing named is still reclaimed.** A check's box records its attempt when it is made, before its runner holds a handle to it, so one the attempt's row never names (its create's answer lost, its teardown refused, or its runner gone before naming it) is reclaimed by its node's check runner once the attempt has ended ([Who runs a check](gitlet.md#who-runs-a-check)), a pod and its Secret deleted as a container is removed.
+**A box nothing named is still reclaimed.** A check's box records its attempt when it is made, before its runner holds a handle to it, so one the attempt's row never names (its create's answer lost, its teardown refused, or its runner gone before naming it) is reclaimed by its node's check runner once the attempt has ended ([Who runs a check](gitlet.md#who-runs-a-check)), a pod deleted as a container is removed.
 
 ---
 
