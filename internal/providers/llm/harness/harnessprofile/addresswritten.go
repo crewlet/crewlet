@@ -68,19 +68,20 @@ func (r AddressRule) Settle(content []byte, by Launched, between *AddressNames) 
 		}
 	}
 	var unknown []string
+	place := r.placing(out.Content)
 	for _, add := range adds {
 		value := add.value
 		if value == "" {
 			value, unknown = "<the address of "+add.usual+">", append(unknown, add.usual)
 		}
-		out.Written = append(out.Written, pathText(append(slices.Clone(add.in), add.name))+`: "`+value+`"`)
+		out.Written = append(out.Written, place(append(slices.Clone(add.in), add.name))+`: "`+value+`"`)
 	}
 	if len(unknown) > 0 {
 		return out, fmt.Errorf("the harness in the box does not say where it calls %s", strings.Join(unknown, ", "))
 	}
 	if len(unset) > 0 {
 		for _, one := range unset {
-			out.TakenOut = append(out.TakenOut, TakenOut{Setting: pathText(one.path), Why: one.why})
+			out.TakenOut = append(out.TakenOut, TakenOut{Setting: place(one.path), Why: one.why})
 		}
 		out.TakenOut = out.TakenOut.sorted()
 		if out.Content, err = settingsOut(out.Content, unset); err != nil {
@@ -241,7 +242,7 @@ func (r AddressRule) lacks(entry map[string]any, in []any, part AddressPart, key
 		case id == "" && !slices.Contains(part.Key, name):
 			unset[name] = whyUnread
 		case isKey && key.holding(by, between) < needs:
-			unset[name] = whyNone(key.variable, key.holding(by, between))
+			unset[name] = whyNone(key.variable != "", key.holding(by, between))
 		default:
 			own = true
 		}
@@ -336,9 +337,8 @@ func (r AddressRule) AsksKeys(by Launched, between *AddressNames) []string {
 			names = append(names, key)
 		}
 		for _, route := range r.routesOf(key) {
-			names = append(names, between.takenFor(route, by)...)
 			for _, other := range between.keysOf(route, by) {
-				names = append(names, numberedNext(other)) // The harness looks for none past one that is missing.
+				names = append(names, other, numberedNext(other)) // The harness looks for none past one that is missing.
 			}
 		}
 	}
@@ -572,7 +572,7 @@ func settingsAdded(content []byte, provider string, adds []addedSetting) ([]byte
 				in.Content = append(in.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}, next)
 			}
 			if next == nil {
-				return nil, fmt.Errorf("%s is set in a way that cannot be put right", pathText(add.in))
+				return nil, errNotRight
 			}
 			if next.ShortTag() == "!!null" {
 				*next = yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", HeadComment: next.HeadComment, FootComment: next.FootComment}

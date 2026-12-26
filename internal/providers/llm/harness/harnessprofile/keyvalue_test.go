@@ -84,23 +84,25 @@ func TestAValueTheHarnessTakesForNoKeyIsNone(t *testing.T) {
 		env         map[string]string
 		shell       map[string]Holding
 		out, why    string
+		with, says  string // What goes with it, and why.
 	}{
-		"a placeholder written out":              {file: fallback + "api_key: changeme\n", out: "fallback_model.api_key", why: whyNone("", HoldsText)},
+		"a placeholder written out":              {file: fallback + "api_key: changeme\n", out: "fallback_model.api_key", why: whyNoneHere},
 		"a key written out":                      {file: fallback + "api_key: own-1\n"},
-		"one the environment sets":               {file: fallback + "key_env: MINE\n", env: map[string]string{"MINE": "your_key_here"}, out: "fallback_model.key_env", why: whyNone("MINE", HoldsText)},
-		"one the login's file sets":              {file: fallback + "key_env: MINE\n", login: "MINE=sk-xxxx\n", out: "fallback_model.key_env", why: whyNone("MINE", HoldsText)},
-		"one the login shell sets":               {file: fallback + "key_env: MINE\n", env: map[string]string{"MINE": "own-1"}, shell: map[string]Holding{"MINE": HoldsText}, out: "fallback_model.key_env", why: whyNone("MINE", HoldsText)},
-		"a reference to one":                     {file: fallback + "key_env: MINE\n", login: "ITS=none\nMINE=${ITS}\n", out: "fallback_model.key_env", why: whyNone("MINE", HoldsText)},
-		"a reference to nothing":                 {file: fallback + "key_env: MINE\n", login: "MINE=${ITS}\n", out: "fallback_model.key_env", why: whyUnset("MINE")},
+		"one the environment sets":               {file: fallback + "key_env: MINE\n", env: map[string]string{"MINE": "your_key_here"}, out: "fallback_model.key_env", why: whyNoneThere},
+		"one the login's file sets":              {file: fallback + "key_env: MINE\n", login: "MINE=sk-xxxx\n", out: "fallback_model.key_env", why: whyNoneThere},
+		"one the login shell sets":               {file: fallback + "key_env: MINE\n", env: map[string]string{"MINE": "own-1"}, shell: map[string]Holding{"MINE": HoldsText}, out: "fallback_model.key_env", why: whyNoneThere},
+		"a reference to one":                     {file: fallback + "key_env: MINE\n", login: "ITS=none\nMINE=${ITS}\n", out: "fallback_model.key_env", why: whyNoneThere},
+		"a reference to nothing":                 {file: fallback + "key_env: MINE\n", login: "MINE=${ITS}\n", out: "fallback_model.key_env", why: whyUnset},
 		"one with a default":                     {file: fallback + "key_env: MINE\n", login: "MINE=${ITS:-own-1}\n"},
-		"references that lead round":             {file: fallback + "key_env: MINE\nMINE: ${ITS}\nITS: ${MINE:-own-1}\n", out: "fallback_model.key_env", why: whyUnset("MINE")},
-		"one two files set, once to none":        {file: fallback + "key_env: MINE\nMINE: own-1\n", beside: "MINE: changeme\n", out: "fallback_model.key_env", why: whyNone("MINE", HoldsText)},
+		"references that lead round":             {file: fallback + "key_env: MINE\nMINE: ${ITS}\nITS: ${MINE:-own-1}\n", out: "fallback_model.key_env", why: whyUnset},
+		"one two files set, once to none":        {file: fallback + "key_env: MINE\nMINE: own-1\n", beside: "MINE: changeme\n", out: "fallback_model.key_env", why: whyNoneThere},
 		"speech's, by a setting it doesn't read": {file: "tts:\n  openai:\n    key_env: MINE\n", env: map[string]string{"MINE": "own-1"}, out: "tts.openai.key_env", why: whyUnread},
-		"quotes alone":                           {file: fallback + "key_env: MINE\n", login: "MINE=\u201c\u201d\n", out: "fallback_model.key_env", why: whyUnset("MINE")},
+		"quotes alone":                           {file: fallback + "key_env: MINE\n", login: "MINE=\u201c\u201d\n", out: "fallback_model.key_env", why: whyUnset},
 		"an endpoint's, short":                   {file: "providers:\n  mine:\n    api_key: abc" + named},
-		"an endpoint's, blank":                   {file: "providers:\n  mine:\n    api_key: ${MINE}" + named, env: map[string]string{"MINE": ""}, out: "providers.mine.base_url", why: whyAddress},
-		"an endpoint's, unset":                   {file: "providers:\n  mine:\n    key_env: MINE" + named, out: "providers.mine.base_url", why: whyAddress},
-		"a helper's, short":                      {file: "auxiliary:\n  compression:\n    api_key: abc" + named, out: "auxiliary.compression.base_url", why: whyAddress},
+		"an endpoint's, blank":                   {file: "providers:\n  mine:\n    api_key: ${MINE}" + named, env: map[string]string{"MINE": ""}, out: "providers[0].base_url", why: whyAddress, with: "providers[0].api_key", says: whyUnset},
+		"an endpoint's, unset":                   {file: "providers:\n  mine:\n    key_env: MINE" + named, out: "providers[0].base_url", why: whyAddress, with: "providers[0].key_env", says: whyUnset},
+		"a helper's, short":                      {file: "auxiliary:\n  compression:\n    api_key: abc" + named, out: "auxiliary.compression.base_url", why: whyAddress, with: "auxiliary.compression.api_key", says: whyNoneHere},
+		"a subagent's, unset":                    {file: "delegation:\n    api_key: ${MINE}" + named, out: "delegation.base_url", why: whyAddress, with: "delegation.api_key", says: whyBeside},
 		"a helper's own":                         {file: "auxiliary:\n  compression:\n    api_key: own-1" + named},
 		"a local server's, short":                {file: "model:\n  provider: custom\n  base_url: http://localhost:8080/v1\n  api_key: abc\n"},
 		"a picture's, short":                     {file: "providers:\n  mine:\n    base_url: https://step.example.com/v1\n    api_key: abc\nimage_gen:\n  openai:\n    provider: mine\n"},
@@ -116,6 +118,9 @@ func TestAValueTheHarnessTakesForNoKeyIsNone(t *testing.T) {
 		var want AllTakenOut
 		if tc.out != "" {
 			want = AllTakenOut{{Setting: tc.out, Why: tc.why}}
+		}
+		if tc.with != "" {
+			want = append(want, TakenOut{Setting: tc.with, Why: tc.says}).sorted()
 		}
 		if err != nil || !slices.Equal(settled.TakenOut, want) {
 			t.Errorf("%s: %q taken out, %v; want %q", name, settled.TakenOut, err, want)

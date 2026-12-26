@@ -7,8 +7,10 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
@@ -32,17 +34,17 @@ func parseYAML(content []byte) (map[string]any, *yaml.Node, error) {
 	case errors.Is(err, io.EOF):
 		return map[string]any{}, nil, nil
 	case err != nil:
-		return nil, nil, err
+		return nil, nil, unworded(err)
 	}
 	if err := dec.Decode(new(yaml.Node)); !errors.Is(err, io.EOF) {
-		return nil, nil, errors.Join(errors.New("it holds more than one document"), err)
+		return nil, nil, errors.Join(errors.New("it holds more than one document"), unworded(err))
 	}
 	if err := fits(&root); err != nil {
 		return nil, nil, err
 	}
 	var value any
 	if err := root.Decode(&value); err != nil {
-		return nil, nil, err
+		return nil, nil, unworded(err)
 	}
 	if value == nil {
 		return map[string]any{}, &root, nil
@@ -56,6 +58,24 @@ func parseYAML(content []byte) (map[string]any, *yaml.Node, error) {
 	}
 	return doc, &root, nil
 }
+
+// unworded is err, of the parser's, with no word of the file's: one it repeats may be a key,
+// and the lines it names say where it stands.
+func unworded(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.New(repeated().ReplaceAllString(err.Error(), "…"))
+}
+
+// repeated is what the parser repeats of a file: each in quotes of its own.
+var repeated = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile("\"(?:[^\"\\\\]|\\\\.)*\"|'.*'|(?s:`.*`)")
+})
+
+// errNotRight says that a setting stands where no line can be put for it. WHICH ONE is its
+// caller's to say, by its place.
+var errNotRight = errors.New("it is set in a way that cannot be put right")
 
 // readAlike refuses what a harness's parser reads and this one reads as something else: a
 // byte order mark past the start, part of the name after it here and passed over there, and
@@ -241,7 +261,7 @@ func settingsEmptied(content []byte, settings []goneSetting) ([]byte, error) {
 		in, name := nodes.at(whole, path[:len(path)-1]), path[len(path)-1].(string)
 		at := nodes.keyIndex(in, name)
 		if at < 0 {
-			return nil, fmt.Errorf("%s is set in a way that cannot be put right", pathText(path))
+			return nil, errNotRight
 		}
 		in = bodyOf(in)
 		unflowed(in)

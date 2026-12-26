@@ -7,16 +7,17 @@ import (
 	"testing"
 )
 
-// A PROVIDER'S KEYS HAVE ONE OWNER WHERE SOMEBODY NAMES AN ADDRESS OF IT, since the harness
-// sends each in turn to the one address: the entry's where its key is among them, so a
-// person's others go with the address they name, from every file. Where the person's own takes
+// A PROVIDER'S KEYS HAVE ONE OWNER WHERE SOMEBODY NAMES AN ADDRESS OF IT, since the harness may
+// sign its calls in with any of them: the entry where its key is among them, so a person's
+// others go with the address they name, from every file. Where the person's own takes
 // the entry's variable over, and where nobody names an address, all stay as they are.
 //
 // Mutations, each red: go by the order of the keys; pass over a numbered key, a file of
 // variables, a setting at the file's top, an address in the settings, or one a step has
 // commented out already; take a key where nobody names an address, one of another provider,
-// one the harness takes for none, or the launch's own under another name; pass over one named
-// beside the provider, by either name of that setting; take one named beside another provider.
+// one the harness takes for none, or the launch's own under another name; pass over a setting
+// that names one beside the provider, by either name of it, or take the variable it names too;
+// take one named beside another provider.
 func TestAProvidersKeysHaveOneOwnerWhereAnAddressIsNamed(t *testing.T) {
 	t.Parallel()
 	const at, own = "GLM_BASE_URL=https://mine.example.com/v1\n", "=own-key-1\n"
@@ -24,6 +25,7 @@ func TestAProvidersKeysHaveOneOwnerWhereAnAddressIsNamed(t *testing.T) {
 	const sister = "model:\n  provider: alibaba-coding-plan\n  default: m\n"
 	entry := map[string]string{"ZAI_API_KEY": "sk-launch-1"}
 	both := map[string]string{"ZAI_API_KEY": "sk-launch-1", "GLM_BASE_URL": "https://entry.example.com/v1"}
+	seat := map[string]string{"ZAI_API_KEY": "sk-launch-1", "GLM_BASE_URL": "https://entry.example.com/v1", "MINE": "own-key-1"}
 	two := map[string]string{"ZAI_API_KEY": "sk-launch-1", "GLM_API_KEY": "sk-launch-2", "GLM_BASE_URL": "https://entry.example.com/v1"}
 	plan := map[string]string{"DASHSCOPE_API_KEY": "sk-launch-1", "DASHSCOPE_BASE_URL": "https://entry.example.com/v1"}
 	for name, tc := range map[string]struct {
@@ -44,11 +46,14 @@ func TestAProvidersKeysHaveOneOwnerWhereAnAddressIsNamed(t *testing.T) {
 		"at the settings' top":              {env: both, settings: "GLM_API_KEY: own-key-1\n" + model, goes: []string{"GLM_API_KEY"}},
 		"an address commented out before":   {env: entry, login: markOf(whyAddress) + at + "GLM_API_KEY" + own, goes: []string{"GLM_API_KEY"}},
 		"one of the entry's two taken over": {env: two, login: "GLM_API_KEY" + own, goes: []string{"GLM_API_KEY"}},
-		"named beside the provider":         {env: both, login: "MINE" + own, settings: model + "  key_env: MINE\n", goes: []string{"MINE"}},
-		"by its other name":                 {env: both, op: "MINE" + own, settings: model + "  api_key_env: MINE\n", goes: []string{"MINE"}},
-		"so named, at the settings' top":    {env: both, settings: "MINE: own-key-1\n" + model + "  key_env: MINE\n", goes: []string{"MINE"}},
-		"so named, the provider at the top": {env: both, login: "MINE" + own, settings: "provider: ZAI\nmodel: {default: m, key_env: MINE}\n", goes: []string{"MINE"}},
-		"so named, an address of theirs":    {env: entry, login: "MINE" + own + at, settings: model + "  key_env: MINE\n", goes: []string{"GLM_BASE_URL", "MINE"}},
+		"named beside the provider":         {env: both, login: "MINE" + own, settings: model + "  key_env: MINE\n", goes: []string{"model.key_env"}},
+		"by its other name":                 {env: both, op: "MINE" + own, settings: model + "  api_key_env: MINE\n", goes: []string{"model.api_key_env"}},
+		"so named, at the settings' top":    {env: both, settings: "MINE: own-key-1\n" + model + "  key_env: MINE\n", goes: []string{"model.key_env"}},
+		"so named, the provider at the top": {env: both, login: "MINE" + own, settings: "provider: ZAI\nmodel: {default: m, key_env: MINE}\n", goes: []string{"model.key_env"}},
+		"so named, an address of theirs":    {env: entry, login: "MINE" + own + at, settings: model + "  key_env: MINE\n", goes: []string{"GLM_BASE_URL", "model.key_env"}},
+		"so named, by the seat":             {env: seat, settings: model + "  key_env: MINE\n", goes: []string{"model.key_env"}},
+		"so named, by a reference":          {env: both, login: "WHICH=MINE\nMINE" + own, settings: model + "  key_env: ${WHICH}\n", goes: []string{"model.key_env"}},
+		"so named, for an endpoint too":     {env: both, login: "MINE" + own, settings: model + "  key_env: MINE\nproviders: {mine: {base_url: \"https://mine.example.com/v1\", key_env: MINE}}\n", goes: []string{"model.key_env"}},
 		"of a sister provider":              {env: plan, login: "ALIBABA_CODING_PLAN_API_KEY" + own + "ALIBABA_CODING_PLAN_BASE_URL=https://mine.example.com/v1\n", settings: sister, goes: []string{"ALIBABA_CODING_PLAN_API_KEY", "ALIBABA_CODING_PLAN_BASE_URL"}},
 
 		"no address":                        {env: entry, login: "GLM_API_KEY" + own + "ZAI_API_KEY_2" + own, settings: model},
@@ -108,8 +113,8 @@ func TestAProvidersKeysHaveOneOwnerWhereAnAddressIsNamed(t *testing.T) {
 // the launch's, where an address is at play, and no launch takes it out there.
 //
 // Mutations, each red: tell one of another provider, the launch's own, one where nobody names
-// an address, or one the login's file sets over it; pass over a numbered one, or one the
-// settings name beside the provider.
+// an address, one the login's file sets over it, or one the settings name beside the provider,
+// whose setting goes; pass over a numbered one.
 func TestAKeyBesideTheLaunchsIsToldWhereNoFileSetsIt(t *testing.T) {
 	t.Parallel()
 	p, _ := Builtin("hermes")
@@ -128,8 +133,8 @@ func TestAKeyBesideTheLaunchsIsToldWhereNoFileSetsIt(t *testing.T) {
 		"the seat's, numbered":            {env: map[string]string{"ZAI_API_KEY_2": "own-key-1"}, want: []string{"ZAI_API_KEY_2"}},
 		"a profile's":                     {own: map[string]Holding{"GLM_API_KEY": HoldsKey, "Z_AI_API_KEY": HoldsText}, want: []string{"GLM_API_KEY"}},
 		"a profile's, numbered":           {own: map[string]Holding{"GLM_API_KEY_2": HoldsKey}, want: []string{"GLM_API_KEY_2"}},
-		"the seat's, by the settings":     {env: map[string]string{"MINE": "own-key-1"}, names: "model: {provider: zai, key_env: MINE}\n", want: []string{"MINE"}},
-		"a profile's, by the settings":    {own: map[string]Holding{"MINE": HoldsKey}, names: "model: {provider: zai, api_key_env: MINE}\n", want: []string{"MINE"}},
+		"the seat's, by the settings":     {env: map[string]string{"MINE": "own-key-1"}, names: "model: {provider: zai, key_env: MINE}\n"},
+		"a profile's, by the settings":    {own: map[string]Holding{"MINE": HoldsKey}, names: "model: {provider: zai, api_key_env: MINE}\n"},
 		"named beside another provider":   {env: map[string]string{"MINE": "own-key-1"}, names: "model: {provider: deepseek, key_env: MINE}\n"},
 		"of another provider":             {env: map[string]string{"DEEPSEEK_API_KEY": "own-key-1"}},
 		"the launch's under another name": {env: map[string]string{"GLM_API_KEY": "sk-launch-1"}},

@@ -245,7 +245,7 @@ func keysBeside(ctx context.Context, box Sandbox, names []string) {
 	if len(names) > 0 {
 		log.WarnContext(ctx, "sandbox_sign_in_key_beside", "sandbox_id", box.ID(), "variables", names,
 			"detail", "the seat's environment or a shell profile sets another key of a provider the run's entry signs in to, and "+
-				"the harness sends each key it has of one to that provider's one address: take it out, or, to sign in by it "+
+				"the harness may sign that provider's calls in with any key it has for it: take it out, or, to sign in by it "+
 				"alone, set it under the name of the entry's own variable")
 	}
 }
@@ -391,7 +391,7 @@ func (c *Coordinator) settleFiles(ctx context.Context, req LaunchRequest, box Sa
 	if anew {
 		return true, nil
 	}
-	stands := &harnessprofile.AddressNames{IDs: between.IDs, Homes: between.Homes, Own: between.Own, Shell: between.Shell}
+	stands := &harnessprofile.AddressNames{IDs: between.IDs, Homes: between.Homes, Release: between.Release, Own: between.Own, Shell: between.Shell}
 	contents := make([][]byte, len(rules))
 	for i, rule := range rules {
 		contents[i] = left[rule.Path]
@@ -647,6 +647,13 @@ func namesBetween(ctx context.Context, box Sandbox, runner Runner, rules []harne
 			log.InfoContext(ctx, "sandbox_provider_names_unknown", "sandbox_id", box.ID(), "error", err.Error(),
 				"detail", "the harness in the box could not say which provider a name in its settings is, so an "+
 					"address beside one stays only where the entry names it")
+		}
+	}
+	if names && between.AsksRelease() {
+		if between.Release, err = namer.HarnessRelease(ctx, box); err != nil {
+			log.InfoContext(ctx, "sandbox_harness_release_unknown", "sandbox_id", box.ID(), "error", err.Error(),
+				"detail", "the harness in the box did not say its release, so a key and its address in its settings that "+
+					"stay from a release on are commented out, as on an older one")
 		}
 	}
 	var asks, addresses []string
@@ -1032,9 +1039,9 @@ func takeOutMixed(ctx context.Context, layout boxLayout, home *os.Root, places m
 // wrote them, since the file may be a person's own behind a link.
 func addressTakenOut(ctx context.Context, to *slog.Logger, box, file string, names []string) {
 	takenOut(ctx, to, box, file, names, "a file of the harness's names another address for a sign-in the run's entry "+
-		"brings, so those lines are commented out in it, with each other key of that provider's, since all of "+
-		"one's keys go to one address; a run signs in only at the address that sign-in was configured with: set it at the entry (providers.llm: its login's file or its env), or, for a sign-in of "+
-		"the agent's own, in role.sandbox.env or the step's env")
+		"brings, so those lines are commented out in it, with each other key of that provider's, since the harness may "+
+		"use any of them; to use an address of your own, set it at the entry (providers.llm: its login's file or its env), "+
+		"or, for a sign-in of the agent's own, in role.sandbox.env or the step's env")
 }
 
 // endpointsOwnKey is the way to keep a setting of the harness's that calls an endpoint of
@@ -1042,17 +1049,11 @@ func addressTakenOut(ctx context.Context, to *slog.Logger, box, file string, nam
 const endpointsOwnKey = "give an endpoint of your own a key of its own, written out beside its address or in a " +
 	"variable that the entry's env, role.sandbox.env or the harness's .env sets"
 
-// takenOut says that names, settings or variables of file, were commented out in it, and
-// in detail why and what keeps them; for none nothing. A NAME IS THE FILE'S OWN WORDS, and may
-// be a key that somebody wrote in a name's place, so each is redacted.
+// takenOut says that names, settings of file by their places or variables the profile knows,
+// were commented out in it, and in detail why and what keeps them; for none nothing.
 func takenOut(ctx context.Context, to *slog.Logger, box, file string, names []string, detail string) {
 	if len(names) > 0 {
-		said := make([]string, len(names))
-		for i, name := range names {
-			said[i] = redact.Secrets(name)
-		}
-		to.WarnContext(ctx, "sandbox_sign_in_address_taken_out", "sandbox_id", box, "file", file, "variables", said,
-			"detail", redact.Secrets(detail))
+		to.WarnContext(ctx, "sandbox_sign_in_address_taken_out", "sandbox_id", box, "file", file, "variables", names, "detail", detail)
 	}
 }
 

@@ -21,7 +21,7 @@ func (r AddressRule) LessAll(content []byte, by Launched) (rest []byte, taken Al
 		if readErr != nil {
 			return nil, nil, readErr
 		}
-		rest, taken = read.less(content, func(set envSet) string {
+		rest, taken = read.less(content, r.knowsVariable, func(set envSet) string {
 			if by.Login[set.name] == digestOf(set.raw) || !r.saysWho(set.name) && !refersOrHolds(set.raw, by) {
 				return ""
 			}
@@ -78,8 +78,9 @@ func (r AddressRule) LessAll(content []byte, by Launched) (rest []byte, taken Al
 	if len(out) == 0 {
 		return content, nil, nil
 	}
+	place := r.placing(content)
 	for _, one := range out {
-		taken = append(taken, TakenOut{Setting: pathText(one.path), Why: one.why})
+		taken = append(taken, TakenOut{Setting: place(one.path), Why: one.why})
 	}
 	taken = taken.sorted()
 	if rest, err = settingsOut(content, out); err != nil {

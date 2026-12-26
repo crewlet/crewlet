@@ -317,9 +317,9 @@ func TestAnAddressInTheBoxsFileIsNotTheEntrysKeys(t *testing.T) {
 		said  bool
 	}{
 		"the entry's key": {[]string{"OPENAI_API_KEY"}, file + "OPENAI_BASE_URL=https://step.example.com/v1\n",
-			file + "# Commented out by Crewlet (a run signs in at the address of its entry: set it there and take this mark away): OPENAI_BASE_URL=https://step.example.com/v1\n", true},
+			file + "# Commented out by Crewlet (the address of this sign-in is set in its entry, not here: set it there and take this mark away): OPENAI_BASE_URL=https://step.example.com/v1\n", true},
 		"a key no route is signed by, by the host": {[]string{"GROQ_API_KEY"}, "CUSTOM_BASE_URL=https://api.groq.example\n",
-			"# Commented out by Crewlet (a run signs in at the address of its entry: set it there and take this mark away): CUSTOM_BASE_URL=https://api.groq.example\n", false},
+			"# Commented out by Crewlet (the address of this sign-in is set in its entry, not here: set it there and take this mark away): CUSTOM_BASE_URL=https://api.groq.example\n", false},
 		"the agent's key":      {nil, file + "OPENAI_BASE_URL=https://a.example.com\n", file + "OPENAI_BASE_URL=https://a.example.com\n", false},
 		"a key the file holds": {[]string{"OPENAI_API_KEY"}, "OPENAI_API_KEY=own-1\nOPENAI_BASE_URL=https://own.example.com\n", "OPENAI_API_KEY=own-1\nOPENAI_BASE_URL=https://own.example.com\n", false},
 	} {
@@ -363,7 +363,7 @@ func TestTheHarnesssSettingsNameNoOtherAddressForTheEntrysKey(t *testing.T) {
 	profile, _ := harnessprofile.Builtin("hermes")
 	const home, kept = ".hermes/config.yaml", ".crewlet/hermes-home/config.yaml"
 	const file = "model:\n  provider: anthropic\n  base_url: https://step.example.com\n"
-	const out = "model:\n  provider: anthropic\n  # Commented out by Crewlet (a run signs in at the address of its entry: set it there and take this mark away): base_url: https://step.example.com\n"
+	const out = "model:\n  provider: anthropic\n  # Commented out by Crewlet (the address of this sign-in is set in its entry, not here: set it there and take this mark away): base_url: https://step.example.com\n"
 	const valued = "model:\n  provider: custom\n  base_url: https://step.example.com\n  api_key: sk-value-1\n"
 	const valuedOut = "model:\n  provider: custom\n  base_url: https://step.example.com\n  # Commented out by Crewlet (a key of the entry stays only beside its own address: name one of your own here and take this mark away): api_key: sk-value-1\n"
 	const lent = "providers:\n  mine:\n    base_url: https://step.example.com\n    key_env: OWN_KEY\n" +
@@ -381,9 +381,9 @@ func TestTheHarnesssSettingsNameNoOtherAddressForTheEntrysKey(t *testing.T) {
 		"another provider's":             {[]string{"XAI_API_KEY"}, "", file, file},
 		"an endpoint's key, the login's": {nil, "ANTHROPIC_API_KEY=k\nOWN_KEY=own-1\n", lent, lent},
 		"an endpoint's key, unset": {nil, "ANTHROPIC_API_KEY=k\n", lent, strings.Replace(lent, "    provider: mine",
-			"    # Commented out by Crewlet (the launch sees no key of the endpoint it names: set OWN_KEY in .env or role.sandbox.env and take this mark away): provider: mine", 1)},
+			"    # Commented out by Crewlet (the launch sees no key of the endpoint it names: write one there, or set the variable it names in .env or role.sandbox.env and take this mark away): provider: mine", 1)},
 		"no route's key, by the host": {[]string{"STEP_API_KEY"}, "", "model:\n  default: m\n  base_url: https://step.example.com\n",
-			"model:\n  default: m\n  # Commented out by Crewlet (a run signs in at the address of its entry: set it there and take this mark away): base_url: https://step.example.com\n"},
+			"model:\n  default: m\n  # Commented out by Crewlet (the address of this sign-in is set in its entry, not here: set it there and take this mark away): base_url: https://step.example.com\n"},
 		"the agent's key":                 {nil, "", file, file},
 		"a file nobody can read":          {[]string{"ANTHROPIC_API_KEY"}, "", "model: [\n  base_url: x\n", ""},
 		"one nobody can read, and no key": {nil, "", "model: [\n  base_url: x\n", "model: [\n  base_url: x\n"},
@@ -434,9 +434,9 @@ func TestTheHarnesssSettingsNameNoOtherAddressForTheEntrysKey(t *testing.T) {
 			if tc.want != tc.file && (!strings.Contains(logs.String(), "a key of its own") || !strings.Contains(logs.String(), "at the entry")) {
 				t.Errorf("the log says %s, want what keeps such a setting", logs)
 			}
-			if name == "an endpoint's key, unset" && !strings.Contains(logs.String(),
-				"image_gen.anthropic.provider: the launch sees no key of the endpoint it names: set OWN_KEY in .env") {
-				t.Errorf("the log says %s, want the setting named with its reason", logs)
+			if name == "an endpoint's key, unset" && (strings.Contains(logs.String(), "OWN_KEY") || !strings.Contains(logs.String(),
+				"image_gen.anthropic.provider: the launch sees no key of the endpoint it names: write one there, or set the variable it names in .env")) {
+				t.Errorf("the log says %s, want the setting with its reason, and no name of the file's", logs)
 			}
 		})
 	}
@@ -465,7 +465,7 @@ func TestTheHarnesssSettingsOutsideTheHomeAreLeftAsTheyAre(t *testing.T) {
 	}{
 		"an address":                 {file: at, ends: "model.base_url"},
 		"an address, its directory":  {file: at, dir: true, ends: "model.base_url"},
-		"a key with no address":      {file: alias, ends: "model_aliases.x.key_env"},
+		"a key with no address":      {file: alias, ends: "model_aliases[0].key_env"},
 		"one nobody can read":        {file: "model: [\n  base_url: https://step.example.com\n", ends: "base_url"},
 		"an address, read-only":      {file: at, within: true, shut: true, ends: "base_url"},
 		"nothing of the kind":        {file: "model:\n  provider: anthropic\n  default: m\n"},
@@ -718,7 +718,7 @@ func TestAnAddressIsTakenOutThroughAFilesLink(t *testing.T) {
 			if err := settle(t, box, "OPENAI_API_KEY"); err != nil {
 				t.Fatalf("settleAddresses: %v", err)
 			}
-			if got := readOr(t, target); got != "# Commented out by Crewlet (a run signs in at the address of its entry: set it there and take this mark away): "+held {
+			if got := readOr(t, target); got != "# Commented out by Crewlet (the address of this sign-in is set in its entry, not here: set it there and take this mark away): "+held {
 				t.Errorf("the link leads to %q, want its address commented out and nothing else changed", got)
 			}
 			if at, err := os.Readlink(link); err != nil || at != target {
@@ -756,7 +756,16 @@ type namedProviders struct {
 	homes map[string]string
 	err   error
 
+	release    string
+	releaseErr error
+
 	asked, askedHomes []string
+	askedRelease      int
+}
+
+func (n *namedProviders) HarnessRelease(context.Context, Sandbox) (string, error) {
+	n.askedRelease++
+	return n.release, n.releaseErr
 }
 
 func (n *namedProviders) ProviderIDs(_ context.Context, _ Sandbox, names []string) (map[string]string, error) {
@@ -928,9 +937,10 @@ func (r rewriting) ProviderIDs(ctx context.Context, box Sandbox, names []string)
 
 // A LAUNCH'S PASSES OVER ITS FILES END. Where each line that goes frees the next, each pass
 // takes out one, as far as a person's own settings hang together. PAST THAT EVERY SETTING GOES
-// that may name a key or an address, a person's own too, each under its mark and named in the
-// log; what says neither stays, and the next launch finds nothing to do. A file that never
-// comes to rest ends the launch with its reason, never one it signs in by.
+// that may name a key or an address, a person's own too, each under its mark and said in the
+// log, by its line where the profile doesn't know its name; what says neither stays, and the
+// next launch finds nothing to do. A file that never comes to rest ends the launch with its
+// reason, never one it signs in by.
 //
 // Not parallel: it captures the process-wide logger. Mutations, each red: every setting out a
 // pass early; never; no look at what that leaves; nothing said of it; go on past it; stop at
@@ -985,8 +995,8 @@ func TestALaunchsPassesOverItsFilesEnd(t *testing.T) {
 		if all := tc.links >= settlePasses; mine == all || strings.Contains(logs.String(), past) != all ||
 			strings.Contains(env, past) != all || strings.Contains(conf, past) != all {
 			t.Errorf("%d links: a person's own stay %v; the files\n%s\n%s\nthe log\n%s", tc.links, mine, env, conf, logs)
-		} else if all && (!strings.Contains(logs.String(), "custom_providers[0].key_env") || !strings.Contains(logs.String(), "MY_KEY") ||
-			!strings.Contains(env, "MY_KEY=own-key-1")) {
+		} else if all && (!strings.Contains(logs.String(), "custom_providers[0].key_env") || !strings.Contains(logs.String(), " line 1 ") ||
+			strings.Contains(logs.String(), "MY_KEY") || !strings.Contains(env, "MY_KEY=own-key-1")) {
 			t.Errorf("%d links: what went isn't named, or is gone:\n%s\n%s", tc.links, env, logs)
 		}
 		if !stay(env, "STAYS=as-it-is") || !stay(conf, "  max_turns: 7", "  - name: mine") {
@@ -1105,6 +1115,53 @@ func TestTheHarnessIsAskedWhereItCallsAProvider(t *testing.T) {
 				t.Errorf("the file holds\n%s\nwant the address kept %v", got, tc.stays)
 			}
 			if said := strings.Contains(logs.String(), "sandbox_provider_homes_unknown"); said != (tc.err != nil) {
+				t.Errorf("the log says the harness could not say: %v", said)
+			}
+		})
+	}
+}
+
+// A KEY THAT SIGNS FROM A RELEASE ON IS JUDGED BY THE ONE IN THE BOX, asked for once and only
+// where a file holds such a key. One that cannot say ends no launch: key and address go.
+//
+// Not parallel: it captures the process-wide logger. Mutations, each red: never ask; ask for
+// any file; keep both where it could not say, or say nothing of that; judge the file once
+// more without the answer.
+func TestTheHarnesssReleaseSaysWhetherAKeyKeepsItsAddress(t *testing.T) {
+	profile, _ := harnessprofile.Builtin("hermes")
+	const own = "fallback_model:\n  provider: anthropic\n  model: m2\n  base_url: https://step.example.com\n  key_env: MINE\n"
+	for name, tc := range map[string]struct {
+		file, release string
+		err           error
+		asked         int
+		stays         bool
+	}{
+		"an older one":        {file: own, release: "0.23.3", asked: 1},
+		"one that signs":      {file: own, release: "1.1.1", asked: 1, stays: true},
+		"one that cannot say": {file: own, err: errors.New("no answer"), asked: 1},
+		"no such key":         {file: strings.ReplaceAll(own, "anthropic", "deepseek"), stays: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			local := newDirect(t)
+			req := launchReq("t1")
+			req.Spec.AddressFiles, req.given.EntryVars = profile.AddressRules(), []string{"ANTHROPIC_API_KEY"}
+			req.given.Env = map[string]string{"ANTHROPIC_API_KEY": "sk-value-1", "ANTHROPIC_BASE_URL": "https://entry.example.com", "MINE": "own-key-0123"}
+			box := mustCreate(t, local, Spec{TurnID: "t1", Placement: local.opts.Placement})
+			home := filepath.Join(box.Home(), ".hermes/config.yaml")
+			writeFile(t, home, tc.file)
+			runner := &namedProviders{release: tc.release, releaseErr: tc.err}
+			if err := settleAll(t, newCoordRig(t).coordinator, req, box, runner, true); err != nil {
+				t.Fatalf("settleAddresses: %v", err)
+			}
+			if runner.askedRelease != tc.asked {
+				t.Errorf("the release was asked for %d times, want %d", runner.askedRelease, tc.asked)
+			}
+			got := readOr(t, home)
+			if (got == tc.file) != tc.stays || !tc.stays && (strings.Contains(got, "\n  base_url") || strings.Contains(got, "\n  key_env")) {
+				t.Errorf("the file holds\n%s\nwant key and address kept %v", got, tc.stays)
+			}
+			if said := strings.Contains(logs.String(), "sandbox_harness_release_unknown"); said != (tc.err != nil) {
 				t.Errorf("the log says the harness could not say: %v", said)
 			}
 		})

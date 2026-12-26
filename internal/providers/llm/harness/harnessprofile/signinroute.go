@@ -244,7 +244,7 @@ func (n ProviderNaming) LessAuto(rule AddressRule, content []byte) (rest []byte,
 		if readErr != nil {
 			return nil, nil, readErr
 		}
-		less, taken := read.less(content, func(set envSet) string {
+		less, taken := read.less(content, nil, func(set envSet) string {
 			if set.name == n.Variable && picks(set.raw) {
 				return whyOpen
 			}

@@ -1490,6 +1490,9 @@ type ProviderNamer interface {
 	// harness in box knows, an alias's too; a name it does not know is not in it.
 	ProviderIDs(ctx context.Context, box Sandbox, names []string) (map[string]string, error)
 
+	// HarnessRelease is the release of the harness in box, as [ValidRelease] holds one.
+	HarnessRelease(ctx context.Context, box Sandbox) (string, error)
+
 	// ProviderHomes is where the harness itself calls each provider of ids, by its id,
 	// AS NOTHING OF THE BOX'S SAYS IT: no setting, variable or plugin of a person's has
 	// a word in the answer.

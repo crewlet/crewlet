@@ -573,8 +573,8 @@ type Given struct {
 
 	// NoLogin is a run its entry's login ([Spec.CredentialFiles]) has no part
 	// in signing in, since its agent signs in itself, or nothing does: its box
-	// is seeded with none and keeps none. A run signs in only at the address that
-	// sign-in was configured with.
+	// is seeded with none and keeps none. A sign-in's address comes from where it
+	// was configured, not from a file of the box.
 	NoLogin bool
 
 	// EntryVars is the names of the variables of Env the run's entry brings, the

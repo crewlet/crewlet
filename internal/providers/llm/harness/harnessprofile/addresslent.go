@@ -174,10 +174,10 @@ func (l Launched) isAstray(set envSet) bool {
 }
 
 // others is each variable of n's files that may hold a key of a person's own ([Launched.isOther]
-// says of which value) for a provider one of by's signs in to, with by's variable there. ONE PROVIDER'S KEYS HAVE ONE OWNER where an
-// address is at play: the harness takes them in turn, each to the provider's one address, so
-// beside the launch's a person's would go where it isn't meant. WHERE NOBODY NAMES AN
-// ADDRESS several keys are as the person has them.
+// says of which value) for a provider one of by's signs in to, with by's variable there. ONE
+// OWNER FOR A PROVIDER'S VARIABLES where an address is at play, since the harness may sign that
+// provider's calls in with any of them. WHERE NOBODY NAMES AN ADDRESS several keys are as the
+// person has them.
 func (n *AddressNames) others(r AddressRule, by Launched) map[string]string {
 	others := map[string]string{}
 	for _, id := range slices.Sorted(maps.Keys(r.Routes)) {
@@ -186,7 +186,7 @@ func (n *AddressNames) others(r AddressRule, by Launched) map[string]string {
 		if signer == "" || !n.placed(route, by) {
 			continue
 		}
-		for _, name := range n.takenFor(route, by) {
+		for _, name := range n.keysOf(route, by) {
 			if others[name] == "" && slices.ContainsFunc(n.sets[name], maySign) {
 				others[name] = signer
 			}
@@ -241,7 +241,7 @@ func (r AddressRule) Beside(by Launched, between *AddressNames) []string {
 		if by.signerOf(route) == "" || !between.placed(route, by) {
 			continue
 		}
-		for _, name := range between.takenFor(route, by) {
+		for _, name := range between.keysOf(route, by) {
 			if !between.over[name].sure && between.outside(name, by) == HoldsKey && len(by.carries(name)) == 0 {
 				names = append(names, name)
 			}

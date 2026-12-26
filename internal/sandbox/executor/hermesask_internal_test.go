@@ -224,3 +224,41 @@ func TestWhereHermesCallsAProviderIsReadWhereNothingSetsIt(t *testing.T) {
 		t.Errorf("the names are %v (%v), want an alias's provider and a provider's own id", ids, err)
 	}
 }
+
+// THE BOX'S HERMES SAYS ITS OWN RELEASE, whatever a login profile prints before it, and one
+// that names none or doesn't start is said to be unknown, never taken for a release.
+//
+// Mutations, each red: read what the profile prints; answer nothing with no error.
+func TestHermessReleaseIsItsOwnWordOrUnknown(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ prints, want string }{
+		"a release":       {prints: "echo 'Hermes Agent v1.1.1 (2026.12.20)'", want: "1.1.1"},
+		"no release":      {prints: "echo 'Hermes Agent dev'"},
+		"one that failed": {prints: "exit 3"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			local, err := sandbox.NewLocal(sandbox.LocalOptions{Placement: sandbox.Direct, StateDir: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			box, err := local.Create(t.Context(), sandbox.Spec{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = box.Close(t.Context()) })
+			paths := PathsFor(homeFiles(box))
+			if err = os.MkdirAll(paths.BinDir(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			writeHostProgram(t, filepath.Join(paths.BinDir(), "hermes"), []byte("#!/bin/sh\n"+tc.prints+"\n"), 0o700)
+			if err = homeFiles(box).WriteFile(t.Context(), paths.Home+"/.profile", []byte("echo welcome to 9.9.9\n")); err != nil {
+				t.Fatal(err)
+			}
+			got, err := (&Runner{harness: Hermes{}}).HarnessRelease(t.Context(), box)
+			if got != tc.want || (err == nil) != (tc.want != "") {
+				t.Errorf("the release is %q (%v), want %q", got, err, tc.want)
+			}
+		})
+	}
+}

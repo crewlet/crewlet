@@ -70,6 +70,11 @@ type AddressPart struct {
 	// TO SEND NO OTHER THERE.
 	KeySigns bool `yaml:"key_signs,omitempty"`
 
+	// KeySignsSince is, by a provider's id, the first release on which KeySigns holds for it,
+	// where that isn't every one, or [SignsNever]. On an older release, or where the box's
+	// isn't known, such a key keeps no address beside that provider ([AddressNames.Release]).
+	KeySignsSince map[string]string `yaml:"key_signs_since,omitempty"`
+
 	// WriteAddress is each provider, or each vendor for a part whose entries are, whose
 	// entries there get the launch's address written in where they have none
 	// ([AddressRule.Settle]). ONLY WHERE EVERY RELEASE IS KNOWN TO USE ONE WRITTEN THERE.
@@ -87,6 +92,10 @@ type AddressPart struct {
 	// AsTop says that the harness reads the part's own settings and the top's as one.
 	AsTop bool `yaml:"as_top,omitempty"`
 }
+
+// SignsNever is [AddressPart.KeySignsSince] of a provider for which KeySigns holds on no
+// release known.
+const SignsNever = "never"
 
 // AddressEntries is what the name of an entry in an [AddressPart] is.
 type AddressEntries string
@@ -342,13 +351,13 @@ func numberedNext(name string) string {
 // with why, and content itself and none otherwise. between is what the launch's files name
 // between them ([AddressNames.Gather]).
 //
-// A KEY OF THE LAUNCH'S STAYS NAMED ONLY WHERE ITS CALLS ARE KNOWN TO GO TO THE LAUNCH'S
-// OWN ADDRESS ([AddressRule.goesHome]), in whichever mapping of the file it is. An address
+// A KEY OF THE LAUNCH'S STAYS NAMED AT THE LAUNCH'S OWN ADDRESS, or with none beside it at
+// the key's own provider ([AddressRule.goesHome]), in whichever mapping of the file it is. An address
 // is held to the keys that stay and to every provider its mapping names, or the file does.
+// A KEY OF A PERSON'S OWN GOES WITH ITS ADDRESS ([AddressRule.keysAstray]).
 //
-// EVERY OTHER BYTE STAYS where each setting is a line of its own beside others. Elsewhere
-// (the only one, a flow mapping, an anchor's) the file is written anew, the setting empty
-// and what it was in a comment.
+// EVERY OTHER BYTE STAYS where each setting is a line of its own beside others; else (a flow
+// mapping, an anchor's) the file is written anew, the setting empty, what it was in a comment.
 func (r AddressRule) LessAddress(content []byte, by Launched, between *AddressNames) (rest []byte, taken AllTakenOut, err error) {
 	by = r.Knowing(by, between)
 	if r.dotenv() {
@@ -380,7 +389,13 @@ func (r AddressRule) LessAddress(content []byte, by Launched, between *AddressNa
 			if !r.keeps(p.addresses[name], p, signed, stays, named, by, between) {
 				goes(append(slices.Clone(p.path), name), whyAddress)
 				delete(p.addresses, name)
+				p.lost = true
 			}
+		}
+	}
+	for _, key := range slices.Concat(r.keysAstray(places, by, between), r.keysMore(places, by, between)) {
+		if !gone[pathKey(key.path)] {
+			goes(key.path, key.why)
 		}
 	}
 	for _, p := range places { // BY THE ADDRESSES THAT STAY.
@@ -391,8 +406,8 @@ func (r AddressRule) LessAddress(content []byte, by Launched, between *AddressNa
 		}
 		if len(p.addresses) == 0 {
 			for _, ref := range p.refers {
-				if unset, lends := r.lendsKey(p, ref.name, by, between); lends {
-					goes(ref.path, whyNoKey(unset))
+				if r.lendsKey(p, ref.name, by, between) {
+					goes(ref.path, whyNoKey)
 				}
 			}
 		}
@@ -411,14 +426,78 @@ func (r AddressRule) LessAddress(content []byte, by Launched, between *AddressNa
 	if len(out) == 0 {
 		return content, nil, nil
 	}
+	place := r.placing(content)
 	for _, one := range out {
-		taken = append(taken, TakenOut{Setting: pathText(one.path), Why: one.why})
+		taken = append(taken, TakenOut{Setting: place(one.path), Why: one.why})
 	}
 	taken = taken.sorted()
 	if rest, err = settingsOut(content, out); err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", someOf(taken.Settings()), err)
 	}
 	return rest, taken, nil
+}
+
+// keysAstray is each setting of places by which a key of a person's own would be left without
+// the address it belongs to: one of its mapping's goes, or, where that has none, one of an
+// endpoint it names. The launch's own keys are [AddressRule.goesHome]'s. Where a key would have
+// kept the address, had it been set, that is what each says.
+func (r AddressRule) keysAstray(places []*addressPlace, by Launched, between *AddressNames) []goneSetting {
+	lost := map[string]bool{} // Each endpoint, by its name.
+	for _, p := range places {
+		for _, name := range p.endpoint {
+			lost[name] = lost[name] || p.lost
+		}
+	}
+	var astray []goneSetting
+	for _, p := range places {
+		beside := p.lost || p.asOne != nil && p.asOne.lost ||
+			len(p.at()) == 0 && slices.ContainsFunc(p.names(), func(name string) bool { return lost[name] })
+		for _, key := range p.keys {
+			own := len(key.path) == len(p.path)+1
+			if own && !beside || !own && !lost[endpointName(key.provider)] ||
+				key.byName && between.holding(key.text, by) < HoldsKey ||
+				slices.ContainsFunc(p.named, func(named namedKey) bool { return pathKey(named.path) == pathKey(key.path) }) {
+				continue
+			}
+			why, needs := whyBeside, HoldsKey
+			if p.entries != "" {
+				needs = HoldsText // Sent as it is.
+			}
+			name, _ := lastName(key.path)
+			its := ownKey{variable: r.variable(name, key.text), text: key.text}
+			if held := its.holding(by, between); held < needs && (p.keySigns || p.entries == EntriesEndpoint) {
+				why = whyNone(its.variable != "", held)
+			}
+			astray = append(astray, goneSetting{path: key.path, why: why})
+		}
+	}
+	return astray
+}
+
+// keysMore is each setting that names one more key for a provider the launch's signs in to
+// ([AddressPart.ProviderKey]), where somebody names an address of it ([AddressNames.placed]),
+// with why it goes. THE VARIABLE IT NAMES STAYS, wherever it is set: an endpoint or a
+// fallback of a person's own may be called by the same one.
+func (r AddressRule) keysMore(places []*addressPlace, by Launched, between *AddressNames) []goneSetting {
+	var more []goneSetting
+	for _, p := range places {
+		for _, name := range p.providers {
+			if id, known := between.id(name); known {
+				name = id
+			}
+			route := r.Routes[name]
+			signer := by.signerOf(route)
+			if len(p.more) == 0 || signer == "" || !between.placed(route, by) {
+				continue
+			}
+			for _, key := range p.more {
+				if len(by.carries(key.variable)) == 0 {
+					more = append(more, goneSetting{path: key.path, why: whyOther(signer)})
+				}
+			}
+		}
+	}
+	return more
 }
 
 // lessVariables is [AddressRule.LessAddress] of a file of variables.
@@ -436,7 +515,7 @@ func (r AddressRule) lessVariables(content []byte, by Launched, between *Address
 	if read = between.resolve(r, read, by); read.past != nil {
 		return nil, nil, read.past
 	}
-	rest, taken = read.less(content, func(set envSet) string {
+	rest, taken = read.less(content, r.knowsVariable, func(set envSet) string {
 		if between.unalike[lineSet{r.Path, set.from, set.name, set.raw}] {
 			return whyUnalike
 		}
@@ -534,9 +613,9 @@ func (r AddressRule) signsAlone(p *addressPlace, by Launched, between *AddressNa
 	return signed, stays
 }
 
-// goesHome reports whether the calls of p, which names keys of the launch's, are KNOWN to
-// go where each of them was configured for: to an address by names for it, or, with none
-// there, to its own provider, or one it may sign in whose address the launch says.
+// goesHome reports whether p, which names keys of the launch's, may go on naming them: at an
+// address by names for each of them, or, with none there, at the key's own provider or at one
+// it may sign in whose address the launch says.
 func (r AddressRule) goesHome(p *addressPlace, keys []string, by Launched, between *AddressNames) bool {
 	return every(keys, func(key string) bool {
 		named := func(address string) bool { return r.isHome(address, key, by, between) }
@@ -571,12 +650,9 @@ func (r AddressRule) isHome(address, key string, by Launched, between *AddressNa
 // lendsKey reports whether the vendor's key may sign the calls of p, a vendor's entry with no
 // address of its own, at the endpoint name: one that has no key of its own, or only one whose
 // variable nothing sets, at an address by doesn't name. ONLY THE REFERENCE GOES, since no
-// other setting that calls the endpoint is signed by that key. unset is that variable.
-func (r AddressRule) lendsKey(p *addressPlace, name string, by Launched, between *AddressNames) (unset string, lends bool) {
-	if every(p.signed, func(key string) bool { return between.allHome(name, key, r, by) }) {
-		return "", false
-	}
-	return between.unkeyed(name, by)
+// other setting that calls the endpoint is signed by that key.
+func (r AddressRule) lendsKey(p *addressPlace, name string, by Launched, between *AddressNames) bool {
+	return !every(p.signed, func(key string) bool { return between.allHome(name, key, r, by) }) && between.unkeyed(name, by)
 }
 
 func every(all []string, is func(string) bool) bool {
@@ -946,6 +1022,12 @@ func (p *Profile) addressFileFaults(add func(format string, args ...any)) {
 			}
 			if part.KeySigns && len(part.Key) == 0 {
 				add("address_files[%d] part %q has key_signs and no key: name each setting that holds one there, or leave it out", i, part.Part)
+			}
+			for provider, since := range part.KeySignsSince {
+				if !part.KeySigns || provider != strings.ToLower(provider) || since != SignsNever && (since == "" || Release(since) != since) {
+					add("address_files[%d] part %q has key_signs_since %q for %q: set it beside key_signs, a release as "+
+						"MAJOR.MINOR.PATCH or never, by a provider's id in small letters", i, part.Part, since, provider)
+				}
 			}
 			if len(part.KeyNeedsAddress) > 0 && (part.Part == "" || part.Entries != "" || len(part.Key) == 0) {
 				add("address_files[%d] part %q has key_needs_address: set it on a part of its own that names its provider "+

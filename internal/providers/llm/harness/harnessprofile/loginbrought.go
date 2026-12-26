@@ -290,7 +290,7 @@ func (r FileRule) LessAddresses(content []byte, keys, own []string) (rest []byte
 		}
 	}
 	others := r.others(slices.DeleteFunc(slices.Collect(maps.Keys(goes)), func(name string) bool { return !goes[name] }), brought, beside)
-	rest, taken := read.less(content, func(set envSet) string {
+	rest, taken := read.less(content, nil, func(set envSet) string {
 		switch {
 		case set.bare:
 		case goes[set.name]:
@@ -314,14 +314,19 @@ func linesOf(content []byte) ([]envLine, error) {
 
 // less is content with each line commented out of an assignment that why
 // gives a reason for, saying none twice, and taken each variable; content for none. OF ONE
-// ALONE its line goes, and the value around it keeps the comment.
-func (f readings) less(content []byte, why func(envSet) string) (rest []byte, taken AllTakenOut) {
+// ALONE its line goes, and the value around it keeps the comment. One that known, where it is
+// given, says no to is said by its line.
+func (f readings) less(content []byte, known func(name string) bool, why func(envSet) string) (rest []byte, taken AllTakenOut) {
 	goes, whys := map[int]int{}, map[int]string{} // To the line after the last of each, by its first.
 	for _, set := range f.sets {
 		if says := why(set); says != "" {
 			goes[set.from] = max(goes[set.from], set.to)
 			whys[set.from] = cmp.Or(whys[set.from], says)
-			taken = append(taken, TakenOut{Setting: set.name, Why: says})
+			name := set.name
+			if known != nil && !known(name) {
+				name = fmt.Sprintf("line %d", set.from+1) // It may be a key, as [AddressRule.placing] has it.
+			}
+			taken = append(taken, TakenOut{Setting: name, Why: says})
 		}
 	}
 	if taken == nil {

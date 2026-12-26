@@ -94,7 +94,7 @@ func TestALineThatGoesLeavesTheRestAsItIsRead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rest, names := read.resolve(noEnv, true, noneGone).less([]byte(content), func(set envSet) string {
+			rest, names := read.resolve(noEnv, true, noneGone).less([]byte(content), nil, func(set envSet) string {
 				if set.name == "GO" && !set.bare {
 					return whyAddress
 				}

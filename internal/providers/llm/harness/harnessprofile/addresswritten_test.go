@@ -351,8 +351,8 @@ func TestAKeyTheLoginShellSetsAnewIsAPersonsOwn(t *testing.T) {
 		"and the launch's again":  {own: map[string]Holding{"OPENROUTER_API_KEY": HoldsKey}, login: "OPENROUTER_API_KEY=sk-launch-1\n", file: file, launchs: true},
 		"another variable":        {own: map[string]Holding{"OWN_KEY": HoldsKey}, file: file, launchs: true},
 		"what refers to it":       {own: map[string]Holding{"OPENROUTER_API_KEY": HoldsKey}, login: "MY_KEY=${OPENROUTER_API_KEY}\n", file: mine},
-		"what has the launch's":   {own: map[string]Holding{"OPENROUTER_API_KEY": HoldsKey}, login: "MY_KEY=sk-launch-1\n", file: mine, out: "providers.mine.key_env"},
-		"what refers to launch's": {login: "MY_KEY=${OPENROUTER_API_KEY}\n", file: mine, launchs: true, out: "providers.mine.key_env"},
+		"what has the launch's":   {own: map[string]Holding{"OPENROUTER_API_KEY": HoldsKey}, login: "MY_KEY=sk-launch-1\n", file: mine, out: "providers[0].key_env"},
+		"what refers to launch's": {login: "MY_KEY=${OPENROUTER_API_KEY}\n", file: mine, launchs: true, out: "providers[0].key_env"},
 	} {
 		between := AddressNames{Own: tc.own}
 		between.Gather([]AddressRule{settings, settings.OfLogin(".hermes/.env")}, [][]byte{[]byte(tc.file), []byte(tc.login)}, by)
@@ -380,7 +380,7 @@ func TestAKeyTheLoginShellSetsAnewIsAPersonsOwn(t *testing.T) {
 	// The harness counts on from a numbered one of the launch's, which the file holds.
 	for name, tc := range map[string]struct{ file, login, want string }{
 		"past the launch's second": {login: "GLM_API_KEY_2=sk-launch-1\n", want: "GLM_API_KEY,GLM_API_KEY_3,ZAI_API_KEY,ZAI_API_KEY_2,Z_AI_API_KEY,Z_AI_API_KEY_2"},
-		"one the settings name":    {file: "model: {provider: zai, key_env: MINE}\n", want: "GLM_API_KEY,GLM_API_KEY_2,MINE,ZAI_API_KEY,ZAI_API_KEY_2,Z_AI_API_KEY,Z_AI_API_KEY_2"},
+		"one the settings name":    {file: "model: {provider: zai, key_env: MINE}\n", want: "GLM_API_KEY,GLM_API_KEY_2,ZAI_API_KEY,ZAI_API_KEY_2,Z_AI_API_KEY,Z_AI_API_KEY_2"},
 		"what is no variable":      {file: "model: {provider: zai, key_env: a-b}\n", want: "GLM_API_KEY,GLM_API_KEY_2,ZAI_API_KEY,ZAI_API_KEY_2,Z_AI_API_KEY,Z_AI_API_KEY_2"},
 	} {
 		by := Launched{Keys: []string{"GLM_API_KEY"}, Env: map[string]string{"GLM_API_KEY": "sk-launch-1", "GLM_BASE_URL": "https://entry.example.com"}}

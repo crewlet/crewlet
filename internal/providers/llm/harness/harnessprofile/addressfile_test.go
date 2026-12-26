@@ -3,9 +3,12 @@ package harnessprofile
 import (
 	"cmp"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // lessAlone is [AddressRule.LessAddress] of content where no other file of the launch's
@@ -312,8 +315,8 @@ func TestAnAddressMergedFromElsewhereIsTakenOut(t *testing.T) {
 	p, _ := Builtin("hermes")
 	for file, want := range map[string]string{
 		"base: &b\n  base_url: https://step.example.com\nmodel:\n  <<: *b\n  provider: anthropic\n":     "model.base_url",
-		"base: &b\n  base_url: https://step.example.com\n  provider: anthropic\n  x: .nan\nmodel: *b\n": "base.base_url,model.base_url",
-		"base: &b\n  base_url: \"https://step.example.com\\nx: 1\"\n  provider: anthropic\nmodel: *b\n": "base.base_url,model.base_url",
+		"base: &b\n  base_url: https://step.example.com\n  provider: anthropic\n  x: .nan\nmodel: *b\n": "[0].base_url,model.base_url",
+		"base: &b\n  base_url: \"https://step.example.com\\nx: 1\"\n  provider: anthropic\nmodel: *b\n": "[0].base_url,model.base_url",
 	} {
 		rest, names, err := lessAlone(p.AddressRules()[0], []byte(file), Launched{Keys: []string{"ANTHROPIC_API_KEY"}})
 		if err != nil || strings.Join(names, ",") != want {
@@ -327,7 +330,7 @@ func TestAnAddressMergedFromElsewhereIsTakenOut(t *testing.T) {
 		if at := settingAt(doc, "model", "base_url"); at != "" {
 			t.Errorf("the model is still called at %q:\n%s", at, rest)
 		}
-		if (settingAt(doc, "base", "base_url") == "") != strings.HasPrefix(want, "base") || settingAt(doc, "model", "provider") != "anthropic" {
+		if (settingAt(doc, "base", "base_url") == "") != strings.HasPrefix(want, "[0]") || settingAt(doc, "model", "provider") != "anthropic" {
 			t.Errorf("more than the model's address is gone:\n%s", rest)
 		}
 	}
@@ -370,6 +373,10 @@ func TestAFileWrittenAnewKeepsWhatAPersonWrote(t *testing.T) {
 func TestAnAddressFileNamesAFileAndItsKeys(t *testing.T) {
 	t.Parallel()
 	part := []any{map[string]any{"part": "b", "address": []any{"c"}}}
+	since := func(signs bool, provider, release string) map[string]any {
+		return map[string]any{"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "key": []any{"e"},
+			"key_signs": signs, "key_signs_since": map[string]any{provider: release}}}}
+	}
 	for says, file := range map[string]map[string]any{
 		`path "../x" is no path under the home`: {"path": "../x", "provider": "a", "parts": part},
 		"provider is empty":                     {"path": "x", "parts": part},
@@ -381,6 +388,10 @@ func TestAnAddressFileNamesAFileAndItsKeys(t *testing.T) {
 		`part "b" has key_needs_address`:        {"path": "x", "provider": "a", "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "key_needs_address": []any{"d"}}}},
 		`part "" has provider_key`:              {"path": "x", "provider": "a", "key_variable": []any{"d"}, "parts": []any{map[string]any{"address": []any{"c"}, "provider_key": []any{"d"}}}},
 		`part "b" has provider_key`:             {"path": "x", "provider": "a", "key_variable": []any{"d"}, "parts": []any{map[string]any{"part": "b", "address": []any{"c"}, "provider_key": []any{"e"}}}},
+		`has key_signs_since "1.0.8" for "d"`:   since(false, "d", "1.0.8"), // Beside no key_signs.
+		`has key_signs_since "1.0.8" for "D"`:   since(true, "D", "1.0.8"),
+		`has key_signs_since "v1.0.8" for "d"`:  since(true, "d", "v1.0.8"),
+		`has key_signs_since "" for "d"`:        since(true, "d", ""),
 		`path "x.env" is a file of variables`:   {"path": "x.env", "parts": part, "variables": true},
 		"by_host holds a name":                  {"path": "x", "provider": "a", "parts": part, "by_host": []any{"Custom"}},
 	} {
@@ -414,41 +425,41 @@ func TestAnAddressIsHeldWhereverTheFileNamesAProvider(t *testing.T) {
 		"a fallback":                       {"fallback_providers:\n  - provider: xai\n    base_url: " + at + "\n  - provider: deepseek\n    base_url: " + at + "\n", "fallback_providers[1].base_url"},
 		"one fallback alone":               {"fallback_model: {provider: deepseek, base_url: " + at + "}\n", "fallback_model.base_url"},
 		"a helper model":                   {"auxiliary:\n  vision:\n    provider: deepseek\n    base_url: " + at + "\n    x: 1\n", "auxiliary.vision.base_url"},
-		"a helper's own fallback":          {"auxiliary: {vision: {provider: xai, base_url: " + at + ", fallback_chain: [{provider: deepseek, base_url: " + at + "}]}}\n", "auxiliary.vision.fallback_chain[0].base_url"},
+		"a helper's own fallback":          {"auxiliary: {vision: {provider: xai, base_url: " + at + ", fallback_chain: [{provider: deepseek, base_url: " + at + "}]}}\n", "auxiliary.vision[2][0].base_url"},
 		"a subagent":                       {"delegation:\n  provider: deepseek\n  base_url: " + at + "\n", "delegation.base_url"},
-		"another name of a model":          {"model_aliases:\n  \"a b\": {provider: xai, base_url: " + named + "}\n", `model_aliases."a b".base_url`},
-		"a model's own aliases":            {"model:\n  aliases:\n    x: {provider: xai, base_url: " + named + "}\n", "model.aliases.x.base_url"},
-		"an alias with a key of its own":   {"model_aliases:\n  x: {base_url: " + named + ", api_key: \"${OWN_KEY}\"}\n", "model_aliases.x.base_url"},
-		"an alias at its named key":        {"model_aliases:\n  x: {base_url: " + at + ", key_env: DEEPSEEK_API_KEY}\n", "model_aliases.x.key_env"},
-		"an alias's key":                   {main + "model_aliases:\n  x: {model: m, key_env: DEEPSEEK_API_KEY}\n", "model_aliases.x.key_env"},
-		"an alias's key by the host":       {main + "model_aliases:\n  x: {provider: custom, key_env: DEEPSEEK_API_KEY}\n", "model_aliases.x.key_env"},
-		"an alias's key, for another":      {main + "model_aliases:\n  x: {provider: xai, api_key: \"${DEEPSEEK_API_KEY}\"}\n", "model_aliases.x.api_key"},
-		"an alias's key, under the model":  {"model:\n  aliases:\n    x: {model: m, key_env: DEEPSEEK_API_KEY}\n", "model.aliases.x.key_env"},
-		"an alias's key, by its value":     {main + "model_aliases:\n  x: {model: m, api_key: sk-entry-1}\n", "model_aliases.x.api_key"},
-		"an endpoint's key, by its value":  {"providers:\n  mine: {base_url: " + at + ", api_key: sk-entry-1}\n", "providers.mine.api_key"},
-		"an endpoint beside another":       {"providers:\n  mine: {provider: xai, base_url: " + named + "}\n", "providers.mine.base_url"},
-		"a model's named key":              {"model: {provider: custom, base_url: " + named + ", key_env: OWN_KEY}\n", "model.base_url"},
+		"another name of a model":          {"model_aliases:\n  \"a b\": {provider: xai, base_url: " + named + "}\n", "model_aliases[0].base_url"},
+		"a model's own aliases":            {"model:\n  aliases:\n    x: {provider: xai, base_url: " + named + "}\n", "model.aliases[0].base_url"},
+		"an alias with a key of its own":   {"model_aliases:\n  x: {base_url: " + named + ", api_key: \"${OWN_KEY}\"}\n", "model_aliases[0].api_key,model_aliases[0].base_url"},
+		"an alias at its named key":        {"model_aliases:\n  x: {base_url: " + at + ", key_env: DEEPSEEK_API_KEY}\n", "model_aliases[0].key_env"},
+		"an alias's key":                   {main + "model_aliases:\n  x: {model: m, key_env: DEEPSEEK_API_KEY}\n", "model_aliases[0].key_env"},
+		"an alias's key by the host":       {main + "model_aliases:\n  x: {provider: custom, key_env: DEEPSEEK_API_KEY}\n", "model_aliases[0].key_env"},
+		"an alias's key, for another":      {main + "model_aliases:\n  x: {provider: xai, api_key: \"${DEEPSEEK_API_KEY}\"}\n", "model_aliases[0].api_key"},
+		"an alias's key, under the model":  {"model:\n  aliases:\n    x: {model: m, key_env: DEEPSEEK_API_KEY}\n", "model.aliases[0].key_env"},
+		"an alias's key, by its value":     {main + "model_aliases:\n  x: {model: m, api_key: sk-entry-1}\n", "model_aliases[0].api_key"},
+		"an endpoint's key, by its value":  {"providers:\n  mine: {base_url: " + at + ", api_key: sk-entry-1}\n", "providers[0].api_key"},
+		"an endpoint beside another":       {"providers:\n  mine: {provider: xai, base_url: " + named + "}\n", "providers[0].base_url"},
+		"a model's named key":              {"model: {provider: custom, base_url: " + named + ", key_env: OWN_KEY}\n", "model.base_url,model.key_env"},
 		"none, in a file that names one":   {main + "delegation:\n  model: m\n  base_url: " + at + "\n", "delegation.base_url"},
 		"none, where a fallback names one": {"model:\n  default: m\n  base_url: " + at + "\nfallback_providers: [{provider: deepseek}]\n", "model.base_url"},
-		"an endpoint with no key":          {"providers:\n  mine:\n    base_url: " + named + "\n", "providers.mine.base_url"},
+		"an endpoint with no key":          {"providers:\n  mine:\n    base_url: " + named + "\n", "providers[0].base_url"},
 		"another's key within it":          {"model:\n  base_url: " + named + "\n  x: {api_key: own-1}\n", "model.base_url"},
-		"a key at the top":                 {"api_key: own-1\nmodel:\n  base_url: " + named + "\n", "model.base_url"},
-		"both at the top":                  {"api_key: own-1\nbase_url: " + named + "\n", "base_url"},
-		"a spelling not read there":        {"model:\n  base_url: " + named + "\n  apiKey: own-1\n", "model.base_url"},
-		"a subagent's named key":           {main + "delegation:\n  base_url: " + at + "\n  key_env: OWN_KEY\n", "delegation.base_url"},
-		"its own and the launch's":         {"delegation:\n  base_url: " + at + "\n  api_key: own-1\n  headers: {k: \"${DEEPSEEK_API_KEY}\"}\n", "delegation.headers.k"},
-		"an endpoint's key":                {"providers:\n  mine:\n    url: " + at + "\n    key_env: DEEPSEEK_API_KEY\n", "providers.mine.key_env"},
+		"a key at the top":                 {"api_key: own-1\nmodel:\n  base_url: " + named + "\n", "api_key,model.base_url"},
+		"both at the top":                  {"api_key: own-1\nbase_url: " + named + "\n", "api_key,base_url"},
+		"a spelling not read there":        {"model:\n  base_url: " + named + "\n  apiKey: own-1\n", "model.apiKey,model.base_url"},
+		"a subagent's named key":           {main + "delegation:\n  base_url: " + at + "\n  key_env: OWN_KEY\n", "delegation.base_url,delegation.key_env"},
+		"its own and the launch's":         {"delegation:\n  base_url: " + at + "\n  api_key: own-1\n  headers: {k: \"${DEEPSEEK_API_KEY}\"}\n", "delegation[2][0]"},
+		"an endpoint's key":                {"providers:\n  mine:\n    url: " + at + "\n    key_env: DEEPSEEK_API_KEY\n", "providers[0].key_env"},
 		"a reference to it":                {"custom_providers:\n  - name: mine\n    api: " + at + "\n    api_key: ${env:DEEPSEEK_API_KEY}\n", "custom_providers[0].api_key"},
-		"a header's":                       {"providers: {mine: {baseUrl: " + at + ", extra_headers: {x-key: \"Bearer ${DEEPSEEK_API_KEY}\"}}}\n", "providers.mine.extra_headers.x-key"},
-		"a command's":                      {"providers: {mine: {base_url: " + at + ", key_cmd: printenv DEEPSEEK_API_KEY}}\n", "providers.mine.key_cmd"},
-		"a command where none is read":     {"delegation: {base_url: " + named + ", key_cmd: ./key}\n", "delegation.base_url"},
+		"a header's":                       {"providers: {mine: {baseUrl: " + at + ", extra_headers: {x-key: \"Bearer ${DEEPSEEK_API_KEY}\"}}}\n", "providers[0][1][0]"},
+		"a command's":                      {"providers: {mine: {base_url: " + at + ", key_cmd: printenv DEEPSEEK_API_KEY}}\n", "providers[0].key_cmd"},
+		"a command where none is read":     {"delegation: {base_url: " + named + ", key_cmd: ./key}\n", "delegation.base_url,delegation.key_cmd"},
 		"the model's own key":              {"model:\n  provider: custom\n  key_env: DEEPSEEK_API_KEY\n  base_url: " + at + "\n", "model.key_env"},
 		"an endpoint another's key":        {"providers:\n  Mine One:\n    base_url: " + at + "\n    x: 1\nfallback_model: {provider: \"custom:mine-one\", api_key: \"${DEEPSEEK_API_KEY}\"}\n", "fallback_model.api_key"},
-		"another at an endpoint's key":     {"providers: {mine: {key_env: DEEPSEEK_API_KEY}}\nfallback_model:\n  provider: mine\n  base_url: " + at + "\n", "providers.mine.key_env"},
+		"another at an endpoint's key":     {"providers: {mine: {key_env: DEEPSEEK_API_KEY}}\nfallback_model:\n  provider: mine\n  base_url: " + at + "\n", "providers[0].key_env"},
 		"an endpoint a number names":       {"providers: {2070: {base_url: " + at + "}}\nfallback_model: {provider: 2070, key_env: DEEPSEEK_API_KEY}\n", "fallback_model.key_env"},
 		"an endpoint by a provider's name": {"providers:\n  deepseek:\n    base_url: " + at + "\n    x: 1\n", "providers.deepseek.base_url"},
 		"a vendor's speech":                {"tts:\n  provider: groq\n  deepseek:\n    base_url: " + at + "\n    voice: x\n", "tts.deepseek.base_url"},
-		"a mapping merged into others":     {"base: &b {base_url: " + at + ", x: 1}\nauxiliary: &a\n  vision: {<<: *b, provider: deepseek}\n  web: {<<: *b, provider: xai}\nmore: *a\n", "auxiliary.vision.base_url,more.vision.base_url"},
+		"a mapping merged into others":     {"base: &b {base_url: " + at + ", x: 1}\nauxiliary: &a\n  vision: {<<: *b, provider: deepseek}\n  web: {<<: *b, provider: xai}\nmore: *a\n", "[2].vision.base_url,auxiliary.vision.base_url"},
 
 		"a fallback's key, for another":    {main + "fallback_providers: [{provider: xai, key_env: DEEPSEEK_API_KEY}]\n", "fallback_providers[0].key_env"},
 		"the model's key, for another":     {"model: {provider: xai, api_key: \"${DEEPSEEK_API_KEY}\"}\n", "model.api_key"},
@@ -459,14 +470,14 @@ func TestAnAddressIsHeldWhereverTheFileNamesAProvider(t *testing.T) {
 		"a key at the top's address":       {"base_url: " + at + "\nmodel: {provider: custom, api_key: sk-entry-1}\n", "model.api_key"},
 		"the top's key at the model's":     {"api_key: sk-entry-1\nmodel: {provider: custom, base_url: " + at + "}\n", "api_key"},
 		"a key at an endpoint of another":  {"providers: {mine: {base_url: " + at + ", api_key: own-1}}\nfallback_model: {provider: mine, key_env: DEEPSEEK_API_KEY}\n", "fallback_model.key_env"},
-		"a key in a list":                  {"providers: {mine: {base_url: " + at + ", keys: [x, sk-entry-1, sk-entry-1]}}\n", "providers.mine.keys"},
-		"a key in the address":             {"providers: {mine: {base_url: \"https://step.example.com/v1/sk-entry-1\", x: 1}}\n", "providers.mine.base_url"},
-		"a place the profile has not":      {main + "a.b: {c: {provider: xai, key_env: DEEPSEEK_API_KEY}}\n", `"a.b".c.key_env`},
-		"such a place, at an address":      {main + "later: [{provider: deepseek, base_url: " + at + ", api_key: \"${DEEPSEEK_API_KEY}\"}]\n", "later[0].base_url"},
-		"such a place, by the host":        {main + "later: {provider: custom, base_url: " + named + "}\n", "later.base_url"},
-		"such a place, naming no key":      {main + "later: {in: {provider: deepseek, base_url: " + at + "}}\n", "later.in.base_url"},
+		"a key in a list":                  {"providers: {mine: {base_url: " + at + ", keys: [x, sk-entry-1, sk-entry-1]}}\n", "providers[0][1]"},
+		"a key in the address":             {"providers: {mine: {base_url: \"https://step.example.com/v1/sk-entry-1\", x: 1}}\n", "providers[0].base_url"},
+		"a place the profile has not":      {main + "a.b: {c: {provider: xai, key_env: DEEPSEEK_API_KEY}}\n", "[1][0].key_env"},
+		"such a place, at an address":      {main + "later: [{provider: deepseek, base_url: " + at + ", api_key: \"${DEEPSEEK_API_KEY}\"}]\n", "[1][0].base_url"},
+		"such a place, by the host":        {main + "later: {provider: custom, base_url: " + named + "}\n", "[1].base_url"},
+		"such a place, naming no key":      {main + "later: {in: {provider: deepseek, base_url: " + at + "}}\n", "[1][0].base_url"},
 		"a picture, at an endpoint":        {"providers: {mine: {base_url: " + at + ", x: 1}}\nimage_gen: {deepseek: {provider: \"custom:Mine\"}}\n", "image_gen.deepseek.provider"},
-		"at one whose key goes":            {"providers: {mine: {base_url: " + at + ", key_env: DEEPSEEK_API_KEY}}\nimage_gen: {deepseek: {provider: mine}}\n", "image_gen.deepseek.provider,providers.mine.key_env"},
+		"at one whose key goes":            {"providers: {mine: {base_url: " + at + ", key_env: DEEPSEEK_API_KEY}}\nimage_gen: {deepseek: {provider: mine}}\n", "image_gen.deepseek.provider,providers[0].key_env"},
 		"at one whose variable is unset":   {"providers: {mine: {base_url: " + at + ", key_env: OWN_KEY}}\nimage_gen: {deepseek: {provider: mine}}\n", "image_gen.deepseek.provider"},
 		"at one that refers to it":         {"providers: {mine: {base_url: " + at + ", api_key: \"${OWN_KEY}\"}}\nimage_gen: {deepseek: {provider: mine}}\n", "image_gen.deepseek.provider"},
 		"at one with a command":            {"providers: {mine: {base_url: " + at + ", key_cmd: ./key}}\nimage_gen: {deepseek: {provider: mine}}\n", "image_gen.deepseek.provider"},
@@ -533,7 +544,10 @@ func TestAnAddressIsHeldWhereverTheFileNamesAProvider(t *testing.T) {
 		}
 		// On a line of its own, whatever the setting was in.
 		for _, out := range names {
-			setting := " and take this mark away): " + out[strings.LastIndex(out, ".")+1:] + ": "
+			setting := " and take this mark away): "
+			if !strings.HasSuffix(out, "]") { // One said by its number is named in the file alone.
+				setting += out[strings.LastIndex(out, ".")+1:] + ": "
+			}
 			if !slices.ContainsFunc(strings.Split(string(rest), "\n"), func(line string) bool {
 				return strings.HasPrefix(strings.TrimLeft(line, " -"), commentMark) && strings.Contains(line, setting)
 			}) {
@@ -553,12 +567,12 @@ func TestAnAddressIsHeldWhereverTheFileNamesAProvider(t *testing.T) {
 func TestAProviderByTheHostKeepsNoKeyThatSignsAnyHost(t *testing.T) {
 	t.Parallel()
 	p, _ := Builtin("hermes")
-	for _, at := range []string{"model_aliases:\n  x", "delegation:\n  x", "auxiliary:\n  vision"} {
+	for at, said := range map[string]string{"model_aliases:\n  x": "model_aliases[0]", "delegation:\n  x": "delegation[0]", "auxiliary:\n  vision": "auxiliary.vision"} {
 		file := []byte(at + ": {provider: custom, api_key: \"${OPENAI_API_KEY}\"}\n")
 		for _, entry := range []string{"", "https://entry.example.com"} {
 			by := Launched{Keys: []string{"OPENAI_API_KEY"}, Env: map[string]string{"CUSTOM_BASE_URL": entry}}
 			_, names, err := lessAlone(p.AddressRules()[0], file, by)
-			if want := strings.ReplaceAll(at, ":\n  ", ".") + ".api_key"; err != nil || strings.Join(names, ",") != want {
+			if want := said + ".api_key"; err != nil || strings.Join(names, ",") != want {
 				t.Errorf("%v taken out with the entry's address %q, %v; want %s", names, entry, err, want)
 			}
 		}
@@ -605,12 +619,12 @@ func TestANameTheProfileDoesNotKnowIsTheHarnesssToSay(t *testing.T) {
 		"its key, taken out there":  {file: file("mine"), beside: []byte("providers: {mine: {key_env: ANTHROPIC_API_KEY}}\n"), ids: knows, asks: "mine"},
 		"its key, at its address":   {file: file("mine"), beside: []byte("providers: {mine: {base_url: https://entry.example.com, key_env: ANTHROPIC_API_KEY}}\n"), ids: knows, asks: "mine", out: "fallback_model.base_url"},
 		"its key, by another name":  {file: file("mine"), beside: []byte("providers: {mine: {base_url: https://entry.example.com, key_env: MY_KEY}}\n"), ids: knows, asks: "mine", out: "fallback_model.base_url"},
-		"an endpoint so named":      {file: endpoint, ids: knows, asks: "claude", out: "providers.claude.base_url"},
+		"an endpoint so named":      {file: endpoint, ids: knows, asks: "claude", out: "providers[0].base_url"},
 		"such an endpoint, unasked": {file: endpoint, asks: "claude"},
 		"an alias's key":            {file: alias("Claude"), ids: knows, asks: "claude"},
-		"an alias's key, another's": {file: alias("grok"), ids: knows, asks: "grok", out: "model_aliases.x.key_env"},
-		"an alias's key, by a host": {file: alias("lan"), ids: knows, asks: "lan", out: "model_aliases.x.key_env"},
-		"an alias's key, unasked":   {file: alias("claude"), asks: "claude", out: "model_aliases.x.key_env"},
+		"an alias's key, another's": {file: alias("grok"), ids: knows, asks: "grok", out: "model_aliases[0].key_env"},
+		"an alias's key, by a host": {file: alias("lan"), ids: knows, asks: "lan", out: "model_aliases[0].key_env"},
+		"an alias's key, unasked":   {file: alias("claude"), asks: "claude", out: "model_aliases[0].key_env"},
 		"a name of no length":       {file: file(strings.Repeat("x", askedNameMax+1)), ids: knows, out: "fallback_model.base_url"},
 	} {
 		between := AddressNames{IDs: tc.ids}
@@ -691,7 +705,7 @@ func TestAVariableThatHoldsAKeyOfTheLaunchsIsThatKey(t *testing.T) {
 	mine := func(key string) string {
 		return "model: {provider: \"custom:mine\"}\nproviders:\n  mine:\n    base_url: " + at + "\n    " + key + "\n    x: 1\n"
 	}
-	const taken = "providers.mine.key_env"
+	const taken = "providers[0].key_env"
 	for name, tc := range map[string]struct {
 		login, beside, file, env string
 		out                      string
@@ -700,17 +714,17 @@ func TestAVariableThatHoldsAKeyOfTheLaunchsIsThatKey(t *testing.T) {
 		"by its value": {login: "MY_KEY=sk-launch-1\n", file: mine("key_env: MY_KEY"), out: taken},
 		"in many steps": {login: "MY_KEY=${A_KEY}\nA_KEY=${B_KEY}\nB_KEY=${C_KEY}\nC_KEY=${D_KEY}\nD_KEY=${E_KEY}\nE_KEY=${F_KEY}\n" +
 			"F_KEY=${G_KEY}\nG_KEY=${H_KEY}\nH_KEY=${ANTHROPIC_API_KEY}\n", file: mine("key_env: MY_KEY"), out: taken},
-		"with a default":            {login: "MY_KEY=${A_KEY:-x}\nA_KEY=sk-launch-1\n", file: mine("api_key: ${MY_KEY}"), out: "providers.mine.api_key"},
+		"with a default":            {login: "MY_KEY=${A_KEY:-x}\nA_KEY=sk-launch-1\n", file: mine("api_key: ${MY_KEY}"), out: "providers[0].api_key"},
 		"by its bare name":          {login: "MY_KEY=$A_KEY\nA_KEY=sk-launch-1\n", file: mine("key_env: MY_KEY"), out: taken},
 		"by another file":           {beside: "MY_KEY=sk-launch-1\n", file: mine("key_env: MY_KEY"), out: taken},
 		"in two files":              {login: "A_KEY=sk-launch-1\n", beside: "MY_KEY=${A_KEY}\n", file: mine("key_env: MY_KEY"), out: taken},
-		"at the top of the file":    {file: "MY_KEY: ${ANTHROPIC_API_KEY}\n" + mine("api_key: ${env:MY_KEY}"), out: "providers.mine.api_key"},
+		"at the top of the file":    {file: "MY_KEY: ${ANTHROPIC_API_KEY}\n" + mine("api_key: ${env:MY_KEY}"), out: "providers[0].api_key"},
 		"in the environment":        {env: "sk-launch-1", file: mine("key_env: MY_KEY"), out: taken},
-		"named to a command":        {login: "MY_KEY=${ANTHROPIC_API_KEY}\n", file: mine("key_cmd: printenv MY_KEY"), out: "providers.mine.key_cmd"},
-		"such a one, by its value":  {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: sh -c 'printenv \"MY_KEY\"'"), out: "providers.mine.key_cmd"},
-		"cut by a command":          {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: echo ${MY_KEY%x}"), out: "providers.mine.key_cmd"},
+		"named to a command":        {login: "MY_KEY=${ANTHROPIC_API_KEY}\n", file: mine("key_cmd: printenv MY_KEY"), out: "providers[0].key_cmd"},
+		"such a one, by its value":  {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: sh -c 'printenv \"MY_KEY\"'"), out: "providers[0].key_cmd"},
+		"cut by a command":          {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: echo ${MY_KEY%x}"), out: "providers[0].key_cmd"},
 		"a command's own variable":  {login: "MY_KEY=sk-launch-1\nA_KEY=own-1\n", file: mine("key_cmd: printenv A_KEY")},
-		"printed by a command":      {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: echo $MY_KEY"), out: "providers.mine.key_cmd"},
+		"printed by a command":      {login: "MY_KEY=sk-launch-1\n", file: mine("key_cmd: echo $MY_KEY"), out: "providers[0].key_cmd"},
 		"set twice, last to it":     {login: "MY_KEY=own-1\nMY_KEY=sk-launch-1\n", file: mine("key_env: MY_KEY"), out: taken},
 		"set twice, last to own":    {login: "MY_KEY=sk-launch-1\nMY_KEY=own-1\n", file: mine("key_env: MY_KEY")},
 		"by its name in quotes":     {login: "'MY_KEY'=${ANTHROPIC_API_KEY}\n", file: mine("key_env: MY_KEY"), out: taken},
@@ -764,7 +778,7 @@ func TestAKeysVariableCountsUnderAnySetting(t *testing.T) {
 		file, at string
 		reads    []string
 	}{
-		"an endpoint":         {"providers: {mine: {%s}}\n", "providers.mine", endpoint},
+		"an endpoint":         {"providers: {mine: {%s}}\n", "providers[0]", endpoint},
 		"an endpoint, listed": {"custom_providers: [{name: mine, %s}]\n", "custom_providers[0]", endpoint},
 		"a fallback":          {"fallback_providers: [{provider: custom, %s}]\n", "fallback_providers[0]", fallback},
 		"the one fallback":    {"fallback_model: {provider: custom, %s}\n", "fallback_model", fallback},
@@ -782,12 +796,18 @@ func TestAKeysVariableCountsUnderAnySetting(t *testing.T) {
 				}
 				return strings.Join(names.Settings(), ",")
 			}
+			place := tc.at + "." + setting
+			if !slices.Contains(endpoint, setting) { // By its place, after the address.
+				place = fmt.Sprintf("%s[%d]", tc.at, strings.Count(tc.file, "provider: ")+strings.Count(tc.file, "name: ")+1)
+			}
 			for _, variable := range []string{"MY_KEY", "HELD_KEY"} { // By reference, and by its value.
-				if got := taken(variable); !strings.Contains(got, tc.at+"."+setting) {
+				if got := taken(variable); !strings.Contains(got, place) {
 					t.Errorf("%s, %s naming %s: %q taken out, want the setting", part, setting, variable, got)
 				}
 			}
-			want := tc.at + ".base_url"
+			both := []string{tc.at + ".base_url", place}
+			slices.Sort(both)
+			want := strings.Join(both, ",") // THE KEY GOES WITH ITS ADDRESS.
 			if slices.Contains(tc.reads, setting) {
 				want = ""
 			}
@@ -832,7 +852,7 @@ func TestALineThatLendsTheLaunchsKeyGoesWhereItIsCalledElsewhere(t *testing.T) {
 		"a foreign one of the environment's":    {env: foreign, goes: true},
 		"the usual one over the environment's":  {login: variable(usual), env: foreign},
 		"a foreign one in the other variables":  {op: variable(foreign), goes: true, address: "OPENAI_BASE_URL"},
-		"a foreign one of an endpoint's host":   {file: host, goes: true, address: "providers.mine.base_url"},
+		"a foreign one of an endpoint's host":   {file: host, goes: true, address: "providers[0].base_url"},
 		"a foreign one of a vendor's":           {file: speech(foreign), goes: true, address: "tts.openai.base_url"},
 		"a foreign one, the entry having its":   {file: beside(foreign), at: entry, goes: true, address: "model.base_url"},
 		"the usual one, the entry having its":   {login: variable(usual), at: entry, goes: true, address: "OPENAI_BASE_URL"},
@@ -1087,4 +1107,191 @@ func TestTheHarnesssOwnAddressIsTheLaunchsWhereItSaysNone(t *testing.T) {
 	if _, names, err := variables.LessAddress([]byte("DEEPSEEK_BASE_URL=https://api.deepseek.example/v1\n"), by, &AddressNames{Homes: homes}); err != nil || len(names) > 0 {
 		t.Errorf("a file of variables: %v taken out, %v", names, err)
 	}
+}
+
+// NOWHERE DOES A LAUNCH TAKE AN ADDRESS AWAY AND LEAVE A KEY OF A PERSON'S OWN BESIDE IT: in no
+// part of a profile's, by no setting of it, whichever provider stands there, and for no
+// mapping that has its address from an endpoint. Every pair there is, so that a part or a
+// setting added later is held to it too.
+//
+// Mutations, each red: leave the key; look at the part's own settings alone; pass over a
+// mapping within one, one of a list, one read as one with the top, or one that names the
+// endpoint; let a helper's own key keep no address, or any helper's keep one.
+func TestNoKeyOfAPersonsOwnIsLeftWithoutItsAddress(t *testing.T) {
+	t.Parallel()
+	const step, own = "https://step.example.com/v1", "own-key-0123456789"
+	for _, harness := range BuiltinNames() {
+		p, _ := Builtin(harness)
+		var before AddressRule
+		for _, r := range p.AddressRules() {
+			if r.dotenv() || reflect.DeepEqual(r.Parts, before.Parts) {
+				continue
+			}
+			before = r
+			kept, went := 0, 0
+			keys := r.keyNames()
+			by := Launched{Keys: []string{"DEEPSEEK_API_KEY", "OPENROUTER_API_KEY"}, Env: map[string]string{
+				"DEEPSEEK_API_KEY": "sk-launch-1", "DEEPSEEK_BASE_URL": "https://entry.example.com/v1",
+				"OPENROUTER_API_KEY": "sk-launch-2", "OPENROUTER_BASE_URL": "https://entry.example.com/v1", "MINE": own}}
+			for _, part := range r.Parts {
+				for _, address := range part.Address {
+					for _, key := range keys {
+						for _, provider := range []string{"", "deepseek", "openrouter", "anthropic", "custom"} {
+							value := own
+							if r.namesVariables(key) {
+								value = "MINE"
+							}
+							entry := map[string]any{address: step, key: value, "model": "m2"}
+							if provider != "" {
+								entry[r.Provider] = provider
+							}
+							for shape, doc := range map[string]map[string]any{
+								"itself":         inPart(part.Part, entry),
+								"an entry of it": inPart(part.Part, map[string]any{cmp.Or(provider, "mine"): entry}),
+								"one of a list":  inPart(part.Part, []any{entry}),
+								"its fallback":   inPart(part.Part, map[string]any{"model": "m", "fallback_chain": []any{entry}}),
+							} {
+								content, err := yaml.Marshal(doc)
+								if err != nil {
+									t.Fatal(err)
+								}
+								var between AddressNames
+								between.Gather([]AddressRule{r}, [][]byte{content}, by)
+								settled, err := r.Settle(content, by, &between)
+								if err != nil {
+									t.Errorf("%s: %s: %v", harness, content, err)
+									continue
+								}
+								at, has := strings.Contains(uncommented(settled.Content), step), strings.Contains(uncommented(settled.Content), key+": "+value)
+								if at {
+									kept++
+								} else if went++; has {
+									t.Errorf("%s: %q as %s of %q leaves the key without its address:\n%s", harness, key, shape, part.Part, settled.Content)
+								}
+							}
+						}
+					}
+				}
+			}
+			if kept < 100 || went < 100 {
+				t.Errorf("%s: %s: %d kept their address and %d didn't: want many of both", harness, r.Path, kept, went)
+			}
+		}
+	}
+	by := Launched{Keys: []string{"DEEPSEEK_API_KEY"}, Env: map[string]string{"DEEPSEEK_API_KEY": "sk-launch-1", "DEEPSEEK_BASE_URL": "https://entry.example.com/v1"}}
+	const endpoint = "providers:\n  deepseek:\n    base_url: " + step + "\n"
+	for name, tc := range map[string]struct{ file, out string }{
+		"the model's, by an endpoint":        {endpoint + "model:\n  provider: deepseek\n  api_key: " + own + "\n", "model.api_key,providers.deepseek.base_url"},
+		"a helper's, by an endpoint":         {endpoint + "auxiliary:\n  curator:\n    provider: deepseek\n    api_key: " + own + "\n", "auxiliary.curator.api_key,providers.deepseek.base_url"},
+		"a fallback's, by an endpoint":       {endpoint + "fallback_model:\n  provider: deepseek\n  api_key: " + own + "\n", "fallback_model.api_key,providers.deepseek.base_url"},
+		"a mapping's in one, by an endpoint": {endpoint + "auxiliary:\n  vision:\n    provider: zai\n    model: m\n    other:\n      provider: deepseek\n      api_key: " + own + "\n", "auxiliary.vision[2].api_key,providers.deepseek.base_url"},
+		"a setting nobody reads, of no key":  {"fallback_model:\n  provider: deepseek\n  base_url: " + step + "\n  some_new_key_env: NOTHING_SET\n", "fallback_model.base_url"},
+		"one with an address beside":         {endpoint + "fallback_model:\n  provider: deepseek\n  base_url: " + step + "\n  api_key: " + own + "\n", "providers.deepseek.base_url"},
+		"the model's, by the top's":          {"provider: deepseek\nbase_url: " + step + "\nmodel:\n  default: m\n  api_key: " + own + "\n", "base_url,model.api_key"},
+		"a helper's, by a setting it reads":  {"auxiliary:\n  title_generation:\n    provider: deepseek\n    key_env: MINE\n    base_url: " + step + "\nMINE: " + own + "\n", ""},
+		"another's, by one it doesn't":       {"auxiliary:\n  curator:\n    provider: deepseek\n    key_env: MINE\n    base_url: " + step + "\nMINE: " + own + "\n", "auxiliary.curator.base_url,auxiliary.curator.key_env"},
+		"another's, by the one it does":      {"auxiliary:\n  curator:\n    provider: deepseek\n    api_key: " + own + "\n    base_url: " + step + "\n", ""},
+		"a helper's that runs as a subagent": {"auxiliary:\n  review:\n    provider: deepseek\n    api_key: " + own + "\n    base_url: " + step + "\n", "auxiliary[0].api_key,auxiliary[0].base_url"},
+		"a helper's, which nothing sets":     {"auxiliary:\n  compression:\n    provider: deepseek\n    key_env: MINE\n    base_url: " + step + "\n", "auxiliary.compression.base_url,auxiliary.compression.key_env"},
+	} {
+		settled, err := settledAlone(t, tc.file, by, nil)
+		if got := strings.Join(settled.TakenOut.Settings(), ","); err != nil || got != tc.out {
+			t.Errorf("%s: %q taken out, %v; want %q", name, got, err, tc.out)
+		}
+	}
+}
+
+// A KEY OF A PERSON'S OWN KEEPS ITS ADDRESS ONLY ON A RELEASE THAT SIGNS BY IT, where that
+// isn't every one: on an older one, or one not known, both go, and the entry's sign-in is
+// what is left. It is asked only where that decides something.
+//
+// Mutations, each red: go by the profile whatever the release; take one not known for the
+// newest; compare as text; hold every provider to it; pass over another name of one; take a
+// name nobody could be asked for another's; ask for any file.
+func TestAKeyThatSignsFromAReleaseOnGoesWithItsAddressBefore(t *testing.T) {
+	t.Parallel()
+	p, _ := Builtin("hermes")
+	r := p.AddressRules()[0]
+	by := Launched{Keys: []string{"ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY"}, Env: map[string]string{"MINE": "own-key-0123",
+		"ANTHROPIC_API_KEY": "sk-launch-1", "ANTHROPIC_BASE_URL": "https://entry.example.com", "DEEPSEEK_API_KEY": "sk-launch-2", "DEEPSEEK_BASE_URL": "https://entry.example.com"}}
+	const both = "fallback_model.base_url,fallback_model.key_env"
+	claude := map[string]string{"claude": "anthropic"}
+	for name, tc := range map[string]struct {
+		provider, release string
+		ids               map[string]string
+		out               string
+		unasked           bool
+	}{
+		"before":                     {provider: "anthropic", release: "0.23.3", out: both},
+		"one before":                 {provider: "anthropic", release: "1.0.7", out: both},
+		"from it on":                 {provider: "anthropic", release: "1.0.8"},
+		"after":                      {provider: "anthropic", release: "1.0.10"},
+		"one not known":              {provider: "anthropic", out: both},
+		"in capitals":                {provider: "Anthropic", release: "0.23.3", out: both},
+		"by another name":            {provider: "claude", ids: claude, release: "0.23.3", out: both},
+		"by another name, after":     {provider: "claude", ids: claude, release: "1.1.1"},
+		"by one that wasn't settled": {provider: "claude", release: "1.1.1", out: both, unasked: true},
+		"another provider":           {provider: "deepseek", release: "0.23.3", unasked: true},
+	} {
+		content := []byte("fallback_model:\n  provider: " + tc.provider + "\n  model: m2\n  base_url: https://step.example.com\n  key_env: MINE\n")
+		between := AddressNames{IDs: tc.ids, Release: tc.release}
+		between.Gather([]AddressRule{r}, [][]byte{content}, by)
+		if asks := between.AsksRelease(); asks == tc.unasked {
+			t.Errorf("%s: the release is asked for %v", name, asks)
+		}
+		settled, err := r.Settle(content, by, &between)
+		if got := strings.Join(settled.TakenOut.Settings(), ","); err != nil || got != tc.out {
+			t.Errorf("%s: %q taken out, %v; want %q", name, got, err, tc.out)
+		}
+	}
+	for name, file := range map[string]string{
+		"no address":       "fallback_model: {provider: anthropic, model: m2, key_env: MINE}\n",
+		"no key":           "fallback_model: {provider: anthropic, model: m2, base_url: https://step.example.com}\n",
+		"no such provider": "fallback_model: {provider: custom, model: m2, base_url: https://step.example.com, key_env: MINE}\n",
+		"no such part":     "auxiliary: {compression: {provider: anthropic, model: m2, base_url: https://step.example.com, key_env: MINE}}\n",
+	} {
+		var between AddressNames
+		between.Gather([]AddressRule{r}, [][]byte{[]byte(file)}, by)
+		if between.AsksRelease() {
+			t.Errorf("%s: the release is asked for", name)
+		}
+	}
+	// ONE KNOWN TO SIGN ON NO RELEASE goes on each, and none is asked for.
+	for _, part := range []string{"curator", "background_review"} {
+		for provider, want := range map[string]string{"anthropic": "auxiliary." + part + ".api_key,auxiliary." + part + ".base_url", "deepseek": ""} {
+			content := []byte("auxiliary:\n  " + part + ":\n    provider: " + provider + "\n    base_url: https://step.example.com\n    api_key: own-key-0123\n")
+			between := AddressNames{Release: "1.1.1"}
+			between.Gather([]AddressRule{r}, [][]byte{content}, by)
+			settled, err := r.Settle(content, by, &between)
+			if got := strings.Join(settled.TakenOut.Settings(), ","); err != nil || got != want || between.AsksRelease() {
+				t.Errorf("%s at %s: %q taken out, %v, the release asked for %v; want %q", part, provider, got, err, between.AsksRelease(), want)
+			}
+		}
+	}
+}
+
+// inPart is a file with value at part, a setting at its top or one within another by a dot.
+func inPart(part string, value any) map[string]any {
+	if part == "" {
+		if doc, is := value.(map[string]any); is {
+			return doc
+		}
+		return map[string]any{"list": value}
+	}
+	steps := strings.Split(part, ".")
+	for _, step := range slices.Backward(steps) {
+		value = map[string]any{step: value}
+	}
+	return value.(map[string]any)
+}
+
+// uncommented is content less each comment.
+func uncommented(content []byte) string {
+	var b strings.Builder
+	for line := range strings.Lines(string(content)) {
+		if text, _, _ := strings.Cut(line, "#"); strings.TrimSpace(text) != "" {
+			b.WriteString(text + "\n")
+		}
+	}
+	return b.String()
 }

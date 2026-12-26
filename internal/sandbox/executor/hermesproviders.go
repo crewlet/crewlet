@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -34,6 +35,19 @@ func (r *Runner) ProviderIDs(ctx context.Context, box sandbox.Sandbox, names []s
 		return h.providerIDs(ctx, box, names)
 	}
 	return nil, nil
+}
+
+// HarnessRelease is [sandbox.ProviderNamer]: "" for a harness whose release is not read.
+func (r *Runner) HarnessRelease(ctx context.Context, box sandbox.Sandbox) (string, error) {
+	carries, ok := r.harness.(carrier)
+	if !ok {
+		return "", nil
+	}
+	release, silent, err := r.boxRelease(ctx, homeFiles(box), carries)
+	if err == nil && release == "" {
+		err = errors.New("executor: " + cmp.Or(silent, "the box's "+r.harness.Name()+" named no release"))
+	}
+	return release, err
 }
 
 // ProviderHomes is [sandbox.ProviderNamer]: none known for a harness that cannot be asked.
