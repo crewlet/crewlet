@@ -14,8 +14,15 @@ jobs:
       fail-fast: false
       matrix:
         what:
+          - 'cases'
+          - 'suite ./internal/statelog/... ./internal/store ./internal/coord'
+          - 'suite ./internal/engine'
+          - 'suite ./internal/worklet ./internal/iamdomain ./internal/doclet ./internal/gitlet ./internal/executordomain ./internal/usagedomain'
+          - 'seeds 9000000-9000500'
+          - 'seeds 10000000-10000500'
+          - 'seeds 7000000-7000500'
+          - 'hist 10000491'
           - 'hist 9002224'
-          - 'hist 9001941'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 1023605bfdb16b99a56e9e6c721fc757c9a92273
+          ref: 3ccfa9cd124cdd33e8488e99ef3ee05bead8f4bf
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
