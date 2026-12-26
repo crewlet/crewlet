@@ -130,7 +130,7 @@ func keepOneOf(t *testing.T, homes *sandbox.KubeHomes, record sandbox.KeptBox) (
 		t.Fatalf("CreateProvisioned: %v", err)
 	}
 	run(t, box, "printf kept > notes.txt")
-	facts, err := homes.KeepBox(t.Context(), box.ID(), nil)
+	facts, err := homes.KeepBox(t.Context(), box.ID(), nil, nil)
 	if err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
@@ -173,7 +173,7 @@ func TestAConversationsKubernetesHomeIsKeptOnAClaimAnotherNodeTakes(t *testing.T
 	}
 	run(t, box, "printf kept > notes.txt && printf 'sk-test-abcdefgh' > token && mkdir -p cache && "+
 		"printf x > 'cache/sk-test-abcdefgh'")
-	facts, err := a.KeepBox(t.Context(), box.ID(), []string{"sk-test-abcdefgh"})
+	facts, err := a.KeepBox(t.Context(), box.ID(), []string{"sk-test-abcdefgh"}, nil)
 	if err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestAKeptHomesClaimHoldsWhatItWasHandedAndItsTakeScrubsIt(t *testing.T) {
 		t.Fatalf("CreateProvisioned: %v", err)
 	}
 	run(t, box, "printf kept > notes.txt && printf 'key "+handed+"' > server.json")
-	facts, err := a.KeepBox(t.Context(), box.ID(), nil)
+	facts, err := a.KeepBox(t.Context(), box.ID(), nil, nil)
 	if err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}
@@ -349,7 +349,7 @@ func TestAFailedKeepNamesTheDirectoryAndNoValue(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = box.Exec(context.WithoutCancel(t.Context()), "chmod 700 "+handed+"/closed", sandbox.ExecOptions{})
 	})
-	_, err = homes.KeepBox(t.Context(), box.ID(), []string{handed})
+	_, err = homes.KeepBox(t.Context(), box.ID(), []string{handed}, nil)
 	if err == nil || !strings.Contains(err.Error(), "/closed cannot be entered") ||
 		strings.Contains(err.Error(), handed) {
 		t.Errorf("the failed keep says %v, want the directory named and no value", err)
@@ -372,7 +372,7 @@ func TestABoxServingNoConversationKeepsItsHomeOnItsPod(t *testing.T) {
 	if claim := claimOfPod(t, f, box.ID()); claim != "" || len(f.cluster.Claims()) != 0 {
 		t.Fatalf("the box mounts %q among claims %v, want none", claim, f.cluster.Claims())
 	}
-	if _, err := homes.KeepBox(t.Context(), box.ID(), nil); err == nil {
+	if _, err := homes.KeepBox(t.Context(), box.ID(), nil, nil); err == nil {
 		t.Error("a box on its pod's own home was kept")
 	}
 }
@@ -962,7 +962,7 @@ func TestAHomeKeptAgainNamesNoLease(t *testing.T) {
 		t.Errorf("its taker's pod names lease %q, want 9", p.Annotations[epoch])
 	}
 	f.cluster.SetPod(box.ID(), func(p *corev1.Pod) { p.Finalizers = []string{"test/held"} })
-	facts, err := homes.KeepBox(t.Context(), box.ID(), nil)
+	facts, err := homes.KeepBox(t.Context(), box.ID(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1128,7 +1128,7 @@ func TestAKeptHomeRecordsTheSetupKeyAnotherNodesLaunchCompares(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProvisioned: %v", err)
 	}
-	facts, err := a.KeepBox(t.Context(), box.ID(), nil)
+	facts, err := a.KeepBox(t.Context(), box.ID(), nil, nil)
 	if err != nil {
 		t.Fatalf("KeepBox: %v", err)
 	}

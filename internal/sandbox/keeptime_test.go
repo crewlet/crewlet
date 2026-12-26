@@ -58,9 +58,9 @@ type stoppingProvider struct {
 	stopped atomic.Bool
 }
 
-func (p *stoppingProvider) KeepBox(ctx context.Context, id string, secrets []string) (KeptFacts, error) {
+func (p *stoppingProvider) KeepBox(ctx context.Context, id string, secrets []string, handing Handing) (KeptFacts, error) {
 	p.stopped.Store(true)
-	return p.keepingProvider.KeepBox(ctx, id, secrets)
+	return p.keepingProvider.KeepBox(ctx, id, secrets, handing)
 }
 
 func (p *stoppingProvider) Connect(ctx context.Context, id string) (Sandbox, error) {

@@ -70,7 +70,7 @@ exit 0
 		_, _ = os.ReadFile(pipe) // until the runtime is asked past the stop
 		cut()
 	}()
-	if _, err = local.KeepBox(ctx, "box1", []string{handed}); err == nil {
+	if _, err = local.KeepBox(ctx, "box1", []string{handed}, nil); err == nil {
 		t.Fatal("the premise: a keep cut before its scan was kept")
 	}
 	if err = os.Remove(pipe); err != nil {
@@ -86,7 +86,7 @@ exit 0
 	if !runs() {
 		t.Fatal("no command runs in the box of a keep made again")
 	}
-	facts, err := local.KeepBox(t.Context(), "box1", []string{handed})
+	facts, err := local.KeepBox(t.Context(), "box1", []string{handed}, nil)
 	if err != nil || !slices.Equal(facts.Removed, []string{"repo/.env"}) {
 		t.Errorf("the keep made again = %+v, %v; want it kept, the handed value's file removed", facts, err)
 	}

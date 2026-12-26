@@ -1464,3 +1464,77 @@ func TestAKeepRecordsWhatItReadBeforeItTakesTheLoginOut(t *testing.T) {
 		}
 	})
 }
+
+// cutKeeper is a direct cell whose first keep is cut once the box's login is out of it.
+type cutKeeper struct {
+	*Local
+	cut func() // what goes on until the next keep, nil once it was cut
+}
+
+func (k *cutKeeper) KeepBox(ctx context.Context, id string, secrets []string, handing Handing) (KeptFacts, error) {
+	if k.cut == nil {
+		return k.Local.KeepBox(ctx, id, secrets, handing)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	k.loginStep = func(step string) {
+		if step == loginRecordRemoved {
+			cancel()
+		}
+	}
+	_, err := k.Local.KeepBox(ctx, id, secrets, handing)
+	k.loginStep = nil
+	k.cut()
+	k.cut = nil
+	return KeptFacts{}, Because(WhyProviderUnavailable, err)
+}
+
+// A LOGIN RENEWED AS THE KEEP BEGAN IS KNOWN TO THE KEEP MADE AGAIN: the box renews it after the
+// turn's end read it, the login goes, and the keep is cut before its scan; the next keep still
+// removes each copy of the renewed value, the host's login having moved on since or not.
+//
+// Mutation: leave what the login held as it went in the cut keep's memory.
+func TestAKeepMadeAgainKnowsTheLoginTheLastOneTookOut(t *testing.T) {
+	t.Parallel()
+	const late = "renewed-as-the-keep-began"
+	for name, moved := range map[string]bool{"the host's login as it was written back": false, "it moved on since": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			l := newLinkedLaunch(t, Direct, linkedLogins["no link"])
+			inBubble(t, func(t *testing.T) {
+				at := l.ranIn(t, false)
+				cell := &cutKeeper{Local: at.m.providers[Direct].(*Local)}
+				cell.cut = func() {
+					if got := readOr(t, l.shared); !strings.Contains(got, late) {
+						t.Errorf("the premise: the host's login is %q, not the one written back", got)
+					}
+					if moved {
+						writeFile(t, l.shared, `{"token":"of-another-renewal"}`)
+					}
+				}
+				at.m.providers[Direct] = cell
+				copied := filepath.Join(at.home, "notes", "copy.txt")
+				at.rig.coordinator.pending = &joinsNth{PendingStore: at.rig.pending, at: func(n int32) error {
+					if n == 1 {
+						writeFile(t, filepath.Join(at.home, loginRel), `{"token":"`+late+`"}`)
+						writeFile(t, copied, "Authorization: Bearer "+late+"\n")
+					}
+					return nil
+				}}
+				run := settled(at.rig, at.turn)
+				if kept, err := at.rig.coordinator.keepBox(t.Context(), run); kept || !errors.Is(err, errKeepUnlooked) {
+					t.Fatalf("the premise: the first keep = %v, %v, want it cut", kept, err)
+				}
+				if _, err := os.Lstat(filepath.Join(at.home, loginRel)); !errors.Is(err, fs.ErrNotExist) || readOr(t, copied) == "" {
+					t.Fatalf("the premise: the login is out (%v), and the copy of it still there", err)
+				}
+				if !keeps(t, at.rig.coordinator, run) {
+					t.Fatal("the box was not kept")
+				}
+				if _, err := os.Lstat(copied); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the kept home has a copy of the login the cut keep took out (%v)", err)
+				}
+			})
+		})
+	}
+}

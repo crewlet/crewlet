@@ -72,6 +72,10 @@ type Limits struct {
 	MaxTurns int
 }
 
+// Handing is told of a box's login, its values and why one could not be read, before it
+// goes into the box or out of it: see [Spec.Handing].
+type Handing func(ctx context.Context, values []string, unread error) error
+
 // Spec is what it takes to mint and drive one box.
 //
 // AN EXTERNAL HOST'S REPOSITORY IS NOT HERE. Which repository on GitHub or
@@ -196,7 +200,7 @@ type Spec struct {
 	// about to be taken out; unread is why one of those could not be read, which leaves
 	// what the box was handed unknown. On an error the box is left as it is. Set by [Coordinator.Launch] ([launchHanded]); nil for a box no
 	// launch makes.
-	Handing func(ctx context.Context, values []string, unread error) error
+	Handing Handing
 
 	// Repos are the repositories on Gitlet this run is
 	// given, each resolved at launch ([RunRepo]), at most [MaxRunRepos]. Empty

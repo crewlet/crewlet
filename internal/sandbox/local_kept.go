@@ -92,11 +92,12 @@ func (l *Local) recordSetup(ctx context.Context, layout boxLayout, spec Spec, st
 // bytes each) removed by the home cache's scan ([homecache.Scrub]). In that
 // order: nothing runs in the box while it is read. An error keeps nothing the
 // caller may rely on: it reclaims the box.
-func (l *Local) KeepBox(ctx context.Context, id string, secrets []string) (KeptFacts, error) {
+func (l *Local) KeepBox(ctx context.Context, id string, secrets []string, handing Handing) (KeptFacts, error) {
 	layout, err := l.layout(id)
 	if err != nil {
 		return KeptFacts{}, err
 	}
+	layout.handing = handing
 	if _, err = os.Stat(layout.root); err != nil {
 		return KeptFacts{}, fmt.Errorf("sandbox: box %s cannot be kept: %w", id, err)
 	}
@@ -357,7 +358,7 @@ func (l *Local) ScrubTaken(ctx context.Context, kept KeptBox, secrets []string) 
 			return nil, err
 		}
 	}
-	facts, err := l.KeepBox(ctx, kept.Box, secrets)
+	facts, err := l.KeepBox(ctx, kept.Box, secrets, nil)
 	return facts.Removed, err
 }
 

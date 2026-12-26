@@ -256,7 +256,7 @@ func (p *keepingProvider) homeGone(box string) {
 	p.gone[box] = true
 }
 
-func (p *keepingProvider) KeepBox(ctx context.Context, id string, secrets []string) (KeptFacts, error) {
+func (p *keepingProvider) KeepBox(ctx context.Context, id string, secrets []string, _ Handing) (KeptFacts, error) {
 	if p.Box(id) == nil {
 		return KeptFacts{}, errors.New("no such box")
 	}

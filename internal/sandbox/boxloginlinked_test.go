@@ -732,7 +732,10 @@ const ended = "ended"
 
 // loginWays are the ways a box's login goes.
 var loginWays = map[string]func(*testing.T, loginBox) error{
-	"kept":                   func(t *testing.T, b loginBox) error { _, err := b.local.KeepBox(t.Context(), b.ID(), nil); return err },
+	"kept": func(t *testing.T, b loginBox) error {
+		_, err := b.local.KeepBox(t.Context(), b.ID(), nil, nil)
+		return err
+	},
 	"an agent's own sign-in": func(t *testing.T, b loginBox) error { _, err := b.drop(t); return err },
 	"another sign-in's":      func(t *testing.T, b loginBox) error { _, err := b.hold(t, anotherLogin(t), true); return err },
 	ended:                    func(t *testing.T, b loginBox) error { return b.local.Kill(t.Context(), b.ID()) },
@@ -986,7 +989,7 @@ func TestAPlaceLeavesTheRecordCleanOrTheBoxIsNotKept(t *testing.T) {
 					slices.ContainsFunc(found, func(one []byte) bool { return string(one) == holds }) != inHome(b, "dot.json") {
 					t.Errorf("a session is scrubbed of %q (%v), want what dot.json holds where it is there: %v", found, err, inHome(b, "dot.json"))
 				}
-				_, err := b.local.KeepBox(t.Context(), b.ID(), nil)
+				_, err := b.local.KeepBox(t.Context(), b.ID(), nil, nil)
 				if refused := holds == atOld; (err != nil) != refused {
 					t.Errorf("the box is refused: %v, want %v", err, refused)
 				} else if !refused && (inHome(b, "dot.json") || inHome(b, loginRel)) {
@@ -1069,7 +1072,7 @@ func TestABoxMarkedForAFileItsStepsLeftIsNotKept(t *testing.T) {
 					_, held := b.hold(t, others, false)
 					_, none := b.hold(t, nil, false)
 					_, dropped := b.drop(t)
-					_, kept := b.local.KeepBox(t.Context(), b.ID(), nil)
+					_, kept := b.local.KeepBox(t.Context(), b.ID(), nil, nil)
 					if held == nil || none == nil || dropped == nil || kept == nil {
 						t.Errorf("after %s the box is continued in with its login (%v), with none (%v), its login dropped (%v), or kept (%v)",
 							change, held, none, dropped, kept)
@@ -1129,7 +1132,7 @@ func TestALoginAtItsOldPlaceIsNamedWhereItsPathIsShut(t *testing.T) {
 	if found, err := b.Sandbox.(loginHolder).LoginsElsewhere(); err != nil || len(found) != 1 || string(found[0]) != atOld {
 		t.Errorf("a session is scrubbed of %q (%v), want what the old place holds", found, err)
 	}
-	if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); err == nil {
+	if _, err := b.local.KeepBox(t.Context(), b.ID(), nil, nil); err == nil {
 		t.Error("the box is kept, and its path may lead to a login")
 	}
 }
@@ -1156,7 +1159,7 @@ func TestAnOldPlaceStaysOnRecordWhileItsPathHasNone(t *testing.T) {
 		}
 	}
 	writeHome(t, b, "old.json", atOld)
-	if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); err == nil {
+	if _, err := b.local.KeepBox(t.Context(), b.ID(), nil, nil); err == nil {
 		t.Error("the box is kept with what may be a login where its path led")
 	}
 }
@@ -1296,7 +1299,7 @@ func TestALoginMovedOnAsItIsTakenOutIsNotGone(t *testing.T) {
 func TestALoginByAnotherNameIsNoCopyOfItself(t *testing.T) {
 	const respelled = `[ -e DOT.json ] || ln dot.json DOT.json; ln -sf ../DOT.json ` + loginRel
 	for way, launch := range map[string]func(loginBox) error{
-		"kept":           func(b loginBox) error { _, err := b.local.KeepBox(t.Context(), b.ID(), nil); return err },
+		"kept":           func(b loginBox) error { _, err := b.local.KeepBox(t.Context(), b.ID(), nil, nil); return err },
 		"launched again": func(b loginBox) error { _, err := b.hold(t, b.files, false); return err },
 		"after setup steps": func(b loginBox) error {
 			held, err := b.Sandbox.(loginHolder).HoldSeeded(t.Context(), b.files, testRules(b.files), wholeFiles(loginRel))
@@ -1315,7 +1318,7 @@ func TestALoginByAnotherNameIsNoCopyOfItself(t *testing.T) {
 			if got := readOr(t, filepath.Join(b.Home(), loginRel)); got != firstLogin {
 				t.Errorf("the box's login = %q, want the one in use left in", got)
 			}
-			if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); err == nil {
+			if _, err := b.local.KeepBox(t.Context(), b.ID(), nil, nil); err == nil {
 				t.Error("the box is kept with its login under another name")
 			}
 		})
@@ -1388,7 +1391,7 @@ func TestABoxEndedAsAPlaceLeavesItsRecordForgetsNone(t *testing.T) {
 				if left, err := b.layout.leftLogins(); err != nil || holds == firstLogin && left != nil {
 					t.Errorf("ended as it was %v, going on with the login %v: the box is marked for the seed: %v (%v)", ended, same, left, err)
 				}
-				if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); err == nil && inHome(b, "dot.json") {
+				if _, err := b.local.KeepBox(t.Context(), b.ID(), nil, nil); err == nil && inHome(b, "dot.json") {
 					t.Errorf("ended as it was %v, going on with the login %v: the box is kept with %s at dot.json", ended, same, holds)
 				} else if err != nil && holds == firstLogin {
 					t.Errorf("ended as it was %v, going on with the login %v: the box is refused over the seed: %v", ended, same, err)
@@ -1408,7 +1411,7 @@ func TestAMarkedBoxsKeepSaysSo(t *testing.T) {
 	if err := writeRecord(b.layout, leftLoginsRecord, []byte(`{"dot.json":""}`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.local.KeepBox(t.Context(), b.ID(), nil); !errors.Is(err, errMarkedBox) {
+	if _, err := b.local.KeepBox(t.Context(), b.ID(), nil, nil); !errors.Is(err, errMarkedBox) {
 		t.Errorf("KeepBox = %v, want %v", err, errMarkedBox)
 	}
 }
@@ -2379,7 +2382,7 @@ func TestALoginThatCannotBeTakenOutStaysAndIsSaidSo(t *testing.T) {
 				if found, err := b.Sandbox.(loginHolder).LoginsElsewhere(); err != nil || len(found) != 1 || string(found[0]) != tc.holds {
 					t.Errorf("a session is scrubbed of %q (%v), want the login that stayed", found, err)
 				}
-				if _, err = b.local.KeepBox(t.Context(), b.ID(), nil); err == nil {
+				if _, err = b.local.KeepBox(t.Context(), b.ID(), nil, nil); err == nil {
 					t.Error("the box is kept with a login the entry does not sign in by")
 				}
 				if _, err = b.Sandbox.(loginHolder).HoldLogin(t.Context(), brought, rules, rules, false); err == nil {
@@ -2466,7 +2469,7 @@ func TestALoginThatStaysIsNamedBeforeAnyIsTakenOut(t *testing.T) {
 			if found, err := b.Sandbox.(loginHolder).LoginsElsewhere(); err != nil || len(found) != 1 || string(found[0]) != theirs {
 				t.Errorf("a session is scrubbed of %q (%v), want the login that stayed", found, err)
 			}
-			if _, err = b.local.KeepBox(t.Context(), b.ID(), nil); err == nil {
+			if _, err = b.local.KeepBox(t.Context(), b.ID(), nil, nil); err == nil {
 				t.Error("the box is kept with a login that stayed")
 			}
 		})

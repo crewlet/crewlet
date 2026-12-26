@@ -24,7 +24,7 @@ type loginHolder interface {
 	// TellLogins has the box tell handing of each login it is about to be given, or to
 	// have taken out ([Spec.Handing]), as the box a launch makes or takes does from the
 	// start.
-	TellLogins(handing func(ctx context.Context, values []string, unread error) error)
+	TellLogins(handing Handing)
 
 	// DropLogin takes out every login the box was seeded with, and every one at a
 	// path of kept, a harness's login paths, each by its rule.
@@ -832,7 +832,7 @@ func (b *containerBox) DropLogin(ctx context.Context, kept map[string]harnesspro
 }
 
 // TellLogins implements [loginHolder].
-func (b *directBox) TellLogins(handing func(context.Context, []string, error) error) {
+func (b *directBox) TellLogins(handing Handing) {
 	b.layout.handing = handing
 }
 
@@ -857,7 +857,7 @@ func (b *directBox) HoldLogin(ctx context.Context, files map[string]string,
 }
 
 // TellLogins implements [loginHolder].
-func (b *containerBox) TellLogins(handing func(context.Context, []string, error) error) {
+func (b *containerBox) TellLogins(handing Handing) {
 	b.layout.handing = handing
 }
 

@@ -370,7 +370,10 @@ type KeptMeter interface {
 // where it ran ([Local], a [diskKeeper]), or on a claim every node reaches
 // ([KubeHomes]).
 type boxKeeper interface {
-	KeepBox(ctx context.Context, id string, secrets []string) (KeptFacts, error)
+	// KeepBox keeps box id, each file of its home holding one of secrets removed. handing is
+	// told what a login held as it is taken out ([Spec.Handing]): nil where no job ran in the
+	// box since its login was recorded, which alone renews one.
+	KeepBox(ctx context.Context, id string, secrets []string, handing Handing) (KeptFacts, error)
 	TakeBox(ctx context.Context, kept KeptBox, spec Spec) (Sandbox, executorkeep.BoxOutcome, error)
 	SetupKey(ctx context.Context, spec Spec, steps []SetupStep) (string, int, error)
 }
@@ -715,7 +718,9 @@ func (c *Coordinator) keepBox(ctx context.Context, run PendingRun) (bool, error)
 		return false, c.notKept(whole, run, err)
 	}
 	keeping, kept := context.WithTimeout(whole, keepTimeout)
-	facts, err := keeper.KeepBox(keeping, run.SandboxID, values)
+	facts, err := keeper.KeepBox(keeping, run.SandboxID, values, func(ctx context.Context, held []string, _ error) error {
+		return c.joinScrubbed(ctx, run, held) // as they are now; one not read ends the keep itself
+	})
 	kept()
 	if err != nil {
 		return false, c.notKept(whole, run, err)
