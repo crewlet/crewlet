@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/google/uuid"
 
@@ -108,55 +109,57 @@ func (d oneSeatDirectory) MachineToken(context.Context, string) (credential.Toke
 // holds.
 func TestAPersonRequesterIsComposedFromThatSeatsHolderAlone(t *testing.T) {
 	t.Parallel()
-	o := &org.Organization{Name: "Acme", Roles: []*org.Role{
-		{Name: "Jane", DeclaredHandle: "jane", Kind: org.KindHuman},
-		{Name: "Priya", DeclaredHandle: "priya", Kind: org.KindHuman},
-		{Name: "Omar", DeclaredHandle: "omar", Kind: org.KindHuman},
-		{Name: "Lena", DeclaredHandle: "lena", Kind: org.KindHuman},
-	}}
-	o.Normalize()
-	jane := uuid.Must(uuid.NewV7())
-	priya := uuid.Must(uuid.NewV7())
-	whole := &atomic.Int64{}
-	served := &directoryCopy{}
-	served.set(oneSeatDirectory{whole: whole, holders: map[string]iamdomain.Requester{
-		"jane":  {SeatHolder: iamdomain.SeatHolder{Seat: "jane", Person: jane.String(), Stage: iam.StageActive}},
-		"priya": {SeatHolder: iamdomain.SeatHolder{Seat: "priya", Person: priya.String(), Stage: iam.StageSuspended}},
-		"omar":  {SeatHolder: iamdomain.SeatHolder{Seat: "omar", Person: uuid.NewString(), Removed: true}},
-	}})
-	e := statelessWithDirectory(t, served)
-	e.epoch.current.Store(&Company{Org: o})
-	r := turnRequesters{engine: e}
+	synctest.Test(t, func(t *testing.T) {
+		o := &org.Organization{Name: "Acme", Roles: []*org.Role{
+			{Name: "Jane", DeclaredHandle: "jane", Kind: org.KindHuman},
+			{Name: "Priya", DeclaredHandle: "priya", Kind: org.KindHuman},
+			{Name: "Omar", DeclaredHandle: "omar", Kind: org.KindHuman},
+			{Name: "Lena", DeclaredHandle: "lena", Kind: org.KindHuman},
+		}}
+		o.Normalize()
+		jane := uuid.Must(uuid.NewV7())
+		priya := uuid.Must(uuid.NewV7())
+		whole := &atomic.Int64{}
+		served := &directoryCopy{}
+		served.set(oneSeatDirectory{whole: whole, holders: map[string]iamdomain.Requester{
+			"jane":  {SeatHolder: iamdomain.SeatHolder{Seat: "jane", Person: jane.String(), Stage: iam.StageActive}},
+			"priya": {SeatHolder: iamdomain.SeatHolder{Seat: "priya", Person: priya.String(), Stage: iam.StageSuspended}},
+			"omar":  {SeatHolder: iamdomain.SeatHolder{Seat: "omar", Person: uuid.NewString(), Removed: true}},
+		}})
+		e := statelessWithDirectory(t, served)
+		e.epoch.current.Store(&Company{Org: o})
+		r := turnRequesters{engine: e}
 
-	for _, tc := range []struct {
-		seat  string
-		id    uuid.UUID
-		stage iam.Stage
-	}{
-		{"jane", jane, iam.StageActive},
-		{"priya", priya, iam.StageSuspended},
-		{"omar", uuid.Nil, iam.StageRetired},
-		{"lena", uuid.Nil, iam.StageActive},
-	} {
-		p, err := r.Requester(t.Context(), tc.seat)
-		if err != nil {
-			t.Errorf("seat %s: %v", tc.seat, err)
-			continue
+		for _, tc := range []struct {
+			seat  string
+			id    uuid.UUID
+			stage iam.Stage
+		}{
+			{"jane", jane, iam.StageActive},
+			{"priya", priya, iam.StageSuspended},
+			{"omar", uuid.Nil, iam.StageRetired},
+			{"lena", uuid.Nil, iam.StageActive},
+		} {
+			p, err := r.Requester(t.Context(), tc.seat)
+			if err != nil {
+				t.Errorf("seat %s: %v", tc.seat, err)
+				continue
+			}
+			if p.Kind != iam.KindPerson || p.Seat != tc.seat || p.ID != tc.id ||
+				p.Stage != tc.stage || p.Can(iam.GrantAdmin) {
+				t.Errorf("seat %s composed as %+v, want the person %s at %s", tc.seat, p,
+					tc.id, tc.stage)
+			}
 		}
-		if p.Kind != iam.KindPerson || p.Seat != tc.seat || p.ID != tc.id ||
-			p.Stage != tc.stage || p.Can(iam.GrantAdmin) {
-			t.Errorf("seat %s composed as %+v, want the person %s at %s", tc.seat, p,
-				tc.id, tc.stage)
+		if n := whole.Load(); n != 0 {
+			t.Errorf("composing four requesters read the whole directory %d times", n)
 		}
-	}
-	if n := whole.Load(); n != 0 {
-		t.Errorf("composing four requesters read the whole directory %d times", n)
-	}
 
-	served.set(oneSeatDirectory{whole: whole, err: store.ErrNoEstate})
-	if p, err := r.Requester(t.Context(), "jane"); !errors.Is(err, store.ErrNoEstate) {
-		t.Errorf("an unreadable directory composed (%+v, %v), want its error", p, err)
-	}
+		served.set(oneSeatDirectory{whole: whole, err: store.ErrNoEstate})
+		if p, err := r.Requester(t.Context(), "jane"); !errors.Is(err, store.ErrNoEstate) {
+			t.Errorf("an unreadable directory composed (%+v, %v), want its error", p, err)
+		}
+	})
 }
 
 // A PERSON REQUESTER USES THE APPS THEIR GRANTS NAME, AND NO MORE (ADR-0109):
@@ -169,56 +172,58 @@ func TestAPersonRequesterIsComposedFromThatSeatsHolderAlone(t *testing.T) {
 // using Doclet.
 func TestTheRequesterCarriesTheirApps(t *testing.T) {
 	t.Parallel()
-	o := &org.Organization{Name: "Acme", Roles: []*org.Role{
-		{Name: "Analyst", DeclaredHandle: "analyst"},
-		{Name: "Jane", DeclaredHandle: "jane", Kind: org.KindHuman},
-		{Name: "Priya", DeclaredHandle: "priya", Kind: org.KindHuman},
-		{Name: "Omar", DeclaredHandle: "omar", Kind: org.KindHuman},
-		{Name: "Noor", DeclaredHandle: "noor", Kind: org.KindHuman},
-		{Name: "Lena", DeclaredHandle: "lena", Kind: org.KindHuman},
-	}}
-	o.Normalize()
-	served := &directoryCopy{}
-	served.set(oneSeatDirectory{whole: &atomic.Int64{}, holders: map[string]iamdomain.Requester{
-		"jane": {SeatHolder: iamdomain.SeatHolder{Seat: "jane", Person: uuid.NewString(), Stage: iam.StageActive},
-			Grants: []iam.Grant{iam.GrantWorklet, "a-later-build's-app"}},
-		"priya": {SeatHolder: iamdomain.SeatHolder{Seat: "priya", Person: uuid.NewString(), Stage: iam.StageActive},
-			Grants: []iam.Grant{iam.GrantAdmin}},
-		"omar": {SeatHolder: iamdomain.SeatHolder{Seat: "omar", Person: uuid.NewString(), Stage: iam.StageSuspended},
-			Grants: []iam.Grant{iam.GrantWorklet}},
-		"noor": {SeatHolder: iamdomain.SeatHolder{Seat: "noor", Person: uuid.NewString(), Removed: true}},
-	}})
-	e := statelessWithDirectory(t, served)
-	e.epoch.current.Store(&Company{Org: o})
-	r := turnRequesters{engine: e}
+	synctest.Test(t, func(t *testing.T) {
+		o := &org.Organization{Name: "Acme", Roles: []*org.Role{
+			{Name: "Analyst", DeclaredHandle: "analyst"},
+			{Name: "Jane", DeclaredHandle: "jane", Kind: org.KindHuman},
+			{Name: "Priya", DeclaredHandle: "priya", Kind: org.KindHuman},
+			{Name: "Omar", DeclaredHandle: "omar", Kind: org.KindHuman},
+			{Name: "Noor", DeclaredHandle: "noor", Kind: org.KindHuman},
+			{Name: "Lena", DeclaredHandle: "lena", Kind: org.KindHuman},
+		}}
+		o.Normalize()
+		served := &directoryCopy{}
+		served.set(oneSeatDirectory{whole: &atomic.Int64{}, holders: map[string]iamdomain.Requester{
+			"jane": {SeatHolder: iamdomain.SeatHolder{Seat: "jane", Person: uuid.NewString(), Stage: iam.StageActive},
+				Grants: []iam.Grant{iam.GrantWorklet, "a-later-build's-app"}},
+			"priya": {SeatHolder: iamdomain.SeatHolder{Seat: "priya", Person: uuid.NewString(), Stage: iam.StageActive},
+				Grants: []iam.Grant{iam.GrantAdmin}},
+			"omar": {SeatHolder: iamdomain.SeatHolder{Seat: "omar", Person: uuid.NewString(), Stage: iam.StageSuspended},
+				Grants: []iam.Grant{iam.GrantWorklet}},
+			"noor": {SeatHolder: iamdomain.SeatHolder{Seat: "noor", Person: uuid.NewString(), Removed: true}},
+		}})
+		e := statelessWithDirectory(t, served)
+		e.epoch.current.Store(&Company{Org: o})
+		r := turnRequesters{engine: e}
 
-	for _, tc := range []struct {
-		seat string
-		uses []iam.Grant
-	}{
-		{"analyst", iam.Apps},
-		{"jane", []iam.Grant{iam.GrantWorklet}},
-		{"priya", iam.Apps},
-		{"omar", nil},
-		{"noor", nil},
-		{"lena", nil},
-	} {
-		p, err := r.Requester(t.Context(), tc.seat)
-		if err != nil {
-			t.Errorf("seat %s: %v", tc.seat, err)
-			continue
-		}
-		for _, app := range iam.Apps {
-			if got, want := p.Can(app), slices.Contains(tc.uses, app); got != want {
-				t.Errorf("seat %s's requester uses %s: %v, want %v (grants %v)", tc.seat, app, got, want,
-					p.Grants)
+		for _, tc := range []struct {
+			seat string
+			uses []iam.Grant
+		}{
+			{"analyst", iam.Apps},
+			{"jane", []iam.Grant{iam.GrantWorklet}},
+			{"priya", iam.Apps},
+			{"omar", nil},
+			{"noor", nil},
+			{"lena", nil},
+		} {
+			p, err := r.Requester(t.Context(), tc.seat)
+			if err != nil {
+				t.Errorf("seat %s: %v", tc.seat, err)
+				continue
+			}
+			for _, app := range iam.Apps {
+				if got, want := p.Can(app), slices.Contains(tc.uses, app); got != want {
+					t.Errorf("seat %s's requester uses %s: %v, want %v (grants %v)", tc.seat, app, got, want,
+						p.Grants)
+				}
+			}
+			if p.Can(iam.GrantAdmin) || slices.Contains(p.Grants, iam.GrantAdmin) {
+				t.Errorf("seat %s's requester carries admin: %v", tc.seat, p.Grants)
+			}
+			if slices.ContainsFunc(p.Grants, func(g iam.Grant) bool { return !g.Valid() }) {
+				t.Errorf("seat %s's requester carries a grant this build does not know: %v", tc.seat, p.Grants)
 			}
 		}
-		if p.Can(iam.GrantAdmin) || slices.Contains(p.Grants, iam.GrantAdmin) {
-			t.Errorf("seat %s's requester carries admin: %v", tc.seat, p.Grants)
-		}
-		if slices.ContainsFunc(p.Grants, func(g iam.Grant) bool { return !g.Valid() }) {
-			t.Errorf("seat %s's requester carries a grant this build does not know: %v", tc.seat, p.Grants)
-		}
-	}
+	})
 }

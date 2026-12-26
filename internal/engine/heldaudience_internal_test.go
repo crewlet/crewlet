@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -163,7 +164,7 @@ func TestAHeldCallsAdministratorsAreThePeoplePages(t *testing.T) {
 		t.Fatal(err)
 	}
 	served := &directoryCopy{}
-	e := statelessWithDirectory(t, served)
+	e := statelessWithDirectoryOver(t, served, func(q estate.Asker) estate.Asker { return q })
 	e.core.Store(node.core.Load())
 	asks := func(want string) {
 		t.Helper()

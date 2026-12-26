@@ -65,20 +65,22 @@ func TestACopyOutOfServiceLooksASignInUpThroughAPeer(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			served := &directoryCopy{}
-			served.set(tc.peer)
-			e := statelessWithDirectory(t, served)
-			rows := callerRows{own: &ownRows{tokenDirectory: tc.own}, over: &e.endedThrough}
-			if !tc.in {
-				rows.peers = e.router
-			}
-			got, err := e.signInThrough(t.Context(), rows, "jane.doe", "")
-			if errors.Is(err, ErrNoSignInRows) != tc.fails || !tc.fails && err != nil {
-				t.Fatalf("the look-up failed with %v, want this server's own refusal = %v", err, tc.fails)
-			}
-			if got.Person.ID != tc.want || got.Elsewhere != (!tc.in && !tc.fails) {
-				t.Errorf("found %q, elsewhere = %v, want %q", got.Person.ID, got.Elsewhere, tc.want)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				served := &directoryCopy{}
+				served.set(tc.peer)
+				e := statelessWithDirectory(t, served)
+				rows := callerRows{own: &ownRows{tokenDirectory: tc.own}, over: &e.endedThrough}
+				if !tc.in {
+					rows.peers = e.router
+				}
+				got, err := e.signInThrough(t.Context(), rows, "jane.doe", "")
+				if errors.Is(err, ErrNoSignInRows) != tc.fails || !tc.fails && err != nil {
+					t.Fatalf("the look-up failed with %v, want this server's own refusal = %v", err, tc.fails)
+				}
+				if got.Person.ID != tc.want || got.Elsewhere != (!tc.in && !tc.fails) {
+					t.Errorf("found %q, elsewhere = %v, want %q", got.Person.ID, got.Elsewhere, tc.want)
+				}
+			})
 		})
 	}
 }
@@ -106,46 +108,48 @@ func (a *asksTapped) Ask(ctx context.Context, subject string, request []byte, wa
 // Mutations: ask with whatever was typed; don't ask at all.
 func TestWhatCannotBeALoginIsNotSentToAPeer(t *testing.T) {
 	t.Parallel()
-	served := &directoryCopy{}
-	peer := knowing("there", 50)
-	found := peer.signIn
-	peer.signIn = func(ctx context.Context, login string) (iamdomain.SignIn, error) {
-		answer, err := found(ctx, login)
-		if login != "jane.doe" && login != "ci:release" {
-			answer.Person = iamdomain.Sighting{}
+	synctest.Test(t, func(t *testing.T) {
+		served := &directoryCopy{}
+		peer := knowing("there", 50)
+		found := peer.signIn
+		peer.signIn = func(ctx context.Context, login string) (iamdomain.SignIn, error) {
+			answer, err := found(ctx, login)
+			if login != "jane.doe" && login != "ci:release" {
+				answer.Person = iamdomain.Sighting{}
+			}
+			return answer, err
 		}
-		return answer, err
-	}
-	served.set(peer)
-	tap := &asksTapped{}
-	e := statelessWithDirectoryOver(t, served, func(q estate.Asker) estate.Asker {
-		tap.Asker = q
-		return tap
+		served.set(peer)
+		tap := &asksTapped{}
+		e := statelessWithDirectoryOver(t, served, func(q estate.Asker) estate.Asker {
+			tap.Asker = q
+			return tap
+		})
+		rows := callerRows{own: &ownRows{tokenDirectory: knowing("here", 40)}, over: &e.endedThrough, peers: e.router}
+		nobody, err := e.signInThrough(t.Context(), rows, "nobody.here", "")
+		if err != nil || nobody.Person.ID != "" || len(nobody.PasswordKeys) != 1 {
+			t.Fatalf("a login nobody holds = %+v, %v", nobody, err)
+		}
+		typedIn := map[string]bool{"jane.doe": true, "ci:release": true,
+			"a-perfectly-fine-passphrase": false, "Jane.Doe": false, "correct horse battery": false}
+		for typed, login := range typedIn {
+			tap.sent = nil
+			got, err := e.signInThrough(t.Context(), rows, typed, "")
+			if err != nil || (got.Person.ID != "") != login || !login && !reflect.DeepEqual(got, nobody) {
+				t.Errorf("%q = %+v (%v), want one held = %v, and else %+v", typed, got, err, login, nobody)
+			}
+			if len(tap.sent) != 1 || bytes.Contains(tap.sent[0], []byte(typed)) != login {
+				t.Errorf("%q crossed = %v in %d requests, want %v in one", typed, !login, len(tap.sent), login)
+			}
+		}
+		served.set(nil)
+		_, none := e.signInThrough(t.Context(), rows, "nobody.here", "")
+		for typed := range typedIn {
+			if _, err := e.signInThrough(t.Context(), rows, typed, ""); !errors.Is(none, ErrNoSignInRows) || !errors.Is(err, ErrNoSignInRows) {
+				t.Errorf("with no node to ask, %q = %v and a login nobody holds = %v, want %v for both", typed, err, none, ErrNoSignInRows)
+			}
+		}
 	})
-	rows := callerRows{own: &ownRows{tokenDirectory: knowing("here", 40)}, over: &e.endedThrough, peers: e.router}
-	nobody, err := e.signInThrough(t.Context(), rows, "nobody.here", "")
-	if err != nil || nobody.Person.ID != "" || len(nobody.PasswordKeys) != 1 {
-		t.Fatalf("a login nobody holds = %+v, %v", nobody, err)
-	}
-	typedIn := map[string]bool{"jane.doe": true, "ci:release": true,
-		"a-perfectly-fine-passphrase": false, "Jane.Doe": false, "correct horse battery": false}
-	for typed, login := range typedIn {
-		tap.sent = nil
-		got, err := e.signInThrough(t.Context(), rows, typed, "")
-		if err != nil || (got.Person.ID != "") != login || !login && !reflect.DeepEqual(got, nobody) {
-			t.Errorf("%q = %+v (%v), want one held = %v, and else %+v", typed, got, err, login, nobody)
-		}
-		if len(tap.sent) != 1 || bytes.Contains(tap.sent[0], []byte(typed)) != login {
-			t.Errorf("%q crossed = %v in %d requests, want %v in one", typed, !login, len(tap.sent), login)
-		}
-	}
-	served.set(nil)
-	_, none := e.signInThrough(t.Context(), rows, "nobody.here", "")
-	for typed := range typedIn {
-		if _, err := e.signInThrough(t.Context(), rows, typed, ""); !errors.Is(none, ErrNoSignInRows) || !errors.Is(err, ErrNoSignInRows) {
-			t.Errorf("with no node to ask, %q = %v and a login nobody holds = %v, want %v for both", typed, err, none, ErrNoSignInRows)
-		}
-	}
 }
 
 // AN ENGINE WITH NO DIRECTORY YET LOOKS NOBODY UP, as a node no other answers:
@@ -207,7 +211,7 @@ func TestASignInElsewhereNeverWritesHere(t *testing.T) {
 	_, err = own.SpendSecondFactor(t.Context(), use(7))
 	must("the own writer records a code", err)
 
-	alone := statelessWithDirectory(t, &directoryCopy{})
+	alone := statelessWithDirectoryOver(t, &directoryCopy{}, servedByNobody)
 	alone.core.Store(node.core.Load())
 	in := alone.SignInElsewhere(iamdomain.Author{Name: "dana.founder", Kind: iam.KindPerson,
 		OperatorID: iam.SessionName(replaced.Lineage)})
@@ -364,48 +368,50 @@ func (w *openingWriter) SpendSecondFactorBy(_ context.Context, by iamdomain.Auth
 // Mutations: answer a refusal as "no node"; answer a lost answer as a failure.
 func TestASignInElsewhereWritesThroughADataNode(t *testing.T) {
 	t.Parallel()
-	jane := iamdomain.Author{Name: "jane.doe", Kind: iam.KindPerson, OperatorID: iam.SessionName(callerLineage)}
-	served := &directoryCopy{}
-	served.set(knowing("there", 50))
-	e := statelessWithDirectory(t, served)
-	in := e.SignInElsewhere(jane)
-	open := func() (iamdomain.SessionOpened, error) {
-		return in.OpenSession(t.Context(), iamdomain.SessionStart{Lineage: callerLineage,
-			Person: callerPerson, OpID: "op-1", Proof: iamdomain.SessionProof{Password: "pw"}})
-	}
-	spend := func() (iamdomain.FactorSpent, error) {
-		return in.SpendSecondFactor(t.Context(), iamdomain.FactorSpend{PersonID: callerPerson,
-			Credential: "app", Step: 3, OpID: "op-2"})
-	}
-	var unserved *estate.ErrUnserved
-	if _, err := open(); !errors.As(err, &unserved) {
-		t.Errorf("a session no node could open = %v, want it unserved", err)
-	}
-	there := &openingWriter{answer: statelog.Result{Outcome: statelog.OutcomeApplied, OpID: "op-1", Position: endAt}}
-	served.openBy(there)
-	if got, err := spend(); err != nil || got.Remaining != 4 || got.Result != there.answer {
-		t.Errorf("the spend = %+v, %v", got, err)
-	}
-	if got, err := open(); err != nil || got.Epoch != 3 || got.Result != there.answer {
-		t.Errorf("the session = %+v, %v", got, err)
-	}
-	if len(there.by) != 2 || there.by[0] != jane || there.by[1] != jane {
-		t.Errorf("the data node wrote as %+v, want jane twice", there.by)
-	}
-	there.err = iamdomain.ErrProofOver
-	if _, err := open(); !errors.Is(err, iamdomain.ErrProofOver) {
-		t.Errorf("a session whose proof is over = %v", err)
-	}
-	there.err = iamdomain.ErrFactorSpent
-	if _, err := spend(); !errors.Is(err, iamdomain.ErrFactorSpent) {
-		t.Errorf("a code used already = %v", err)
-	}
-	// ONE THAT WAS SENT AND NEVER ANSWERED may stand: neither made nor refused.
-	there.err = estate.ErrOutcomeUnknown
-	if got, err := open(); err != nil || got.Result != (statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: "op-1"}) {
-		t.Errorf("a session nobody answered for = %+v, %v, want it unknown", got.Result, err)
-	}
-	if got, err := spend(); err != nil || got.Result != (statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: "op-2"}) {
-		t.Errorf("a code nobody answered for = %+v, %v, want it unknown", got.Result, err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		jane := iamdomain.Author{Name: "jane.doe", Kind: iam.KindPerson, OperatorID: iam.SessionName(callerLineage)}
+		served := &directoryCopy{}
+		served.set(knowing("there", 50))
+		e := statelessWithDirectory(t, served)
+		in := e.SignInElsewhere(jane)
+		open := func() (iamdomain.SessionOpened, error) {
+			return in.OpenSession(t.Context(), iamdomain.SessionStart{Lineage: callerLineage,
+				Person: callerPerson, OpID: "op-1", Proof: iamdomain.SessionProof{Password: "pw"}})
+		}
+		spend := func() (iamdomain.FactorSpent, error) {
+			return in.SpendSecondFactor(t.Context(), iamdomain.FactorSpend{PersonID: callerPerson,
+				Credential: "app", Step: 3, OpID: "op-2"})
+		}
+		var unserved *estate.ErrUnserved
+		if _, err := open(); !errors.As(err, &unserved) {
+			t.Errorf("a session no node could open = %v, want it unserved", err)
+		}
+		there := &openingWriter{answer: statelog.Result{Outcome: statelog.OutcomeApplied, OpID: "op-1", Position: endAt}}
+		served.openBy(there)
+		if got, err := spend(); err != nil || got.Remaining != 4 || got.Result != there.answer {
+			t.Errorf("the spend = %+v, %v", got, err)
+		}
+		if got, err := open(); err != nil || got.Epoch != 3 || got.Result != there.answer {
+			t.Errorf("the session = %+v, %v", got, err)
+		}
+		if len(there.by) != 2 || there.by[0] != jane || there.by[1] != jane {
+			t.Errorf("the data node wrote as %+v, want jane twice", there.by)
+		}
+		there.err = iamdomain.ErrProofOver
+		if _, err := open(); !errors.Is(err, iamdomain.ErrProofOver) {
+			t.Errorf("a session whose proof is over = %v", err)
+		}
+		there.err = iamdomain.ErrFactorSpent
+		if _, err := spend(); !errors.Is(err, iamdomain.ErrFactorSpent) {
+			t.Errorf("a code used already = %v", err)
+		}
+		// ONE THAT WAS SENT AND NEVER ANSWERED may stand: neither made nor refused.
+		there.err = estate.ErrOutcomeUnknown
+		if got, err := open(); err != nil || got.Result != (statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: "op-1"}) {
+			t.Errorf("a session nobody answered for = %+v, %v, want it unknown", got.Result, err)
+		}
+		if got, err := spend(); err != nil || got.Result != (statelog.Result{Outcome: statelog.OutcomeUnknown, OpID: "op-2"}) {
+			t.Errorf("a code nobody answered for = %+v, %v, want it unknown", got.Result, err)
+		}
+	})
 }

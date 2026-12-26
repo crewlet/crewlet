@@ -220,10 +220,16 @@ func TestAChangeIsJudgedUnderTheAskersSettings(t *testing.T) {
 }
 
 // pages is the administrator's people pages on a node whose own copy is out of
-// service, and whose router asks served.
-func (d *directoryOfTwo) pages(served *directoryCopy, amend func(*iam.Principal)) (*Engine, PeopleWriter) {
+// service, and whose router asks the directory's own node, or nobody.
+func (d *directoryOfTwo) pages(alone bool, amend func(*iam.Principal)) PeopleWriter {
 	d.t.Helper()
-	e := statelessWithDirectory(d.t, served)
+	served, through := &directoryCopy{}, servedByNobody
+	if !alone {
+		served.changeBy(d.changes())
+		served.listBy(d.node.IAM())
+		through = func(q estate.Asker) estate.Asker { return q }
+	}
+	e := statelessWithDirectoryOver(d.t, served, through)
 	e.core.Store(d.node.core.Load())
 	p := iam.Principal{ID: uuid.MustParse(d.admin), Kind: iam.KindPerson, Login: "dana.founder", Seat: founderSeat,
 		Stage: iam.StageActive, Grants: []iam.Grant{iam.GrantAdmin}, Via: iam.SessionName(d.lineage), AsOf: d.asker().AsOf}
@@ -234,7 +240,7 @@ func (d *directoryOfTwo) pages(served *directoryCopy, amend func(*iam.Principal)
 		return auth.LineageSettings{Admin: iam.AdminServe, StepUp: 15 * time.Minute, Token: config.APIToken{}}
 	})
 	w.out = func(context.Context) bool { return true }
-	return e, w
+	return w
 }
 
 // WHAT ANOTHER NODE TOOK AWAY IS GONE HERE AT ONCE, whatever this node's own rows
@@ -247,69 +253,71 @@ func TestWhatIsTakenAwayElsewhereIsGoneHere(t *testing.T) {
 	token := routedToken()
 	type seen struct{ session, named, token, binding bool }
 	for name, tc := range map[string]struct {
-		change func(PeopleWriter) (statelog.Result, error)
+		change func(context.Context, PeopleWriter) (statelog.Result, error)
 		want   seen
 	}{
-		"suspended": {want: seen{}, change: func(w PeopleWriter) (statelog.Result, error) {
-			return w.SetStage(t.Context(), callerPerson, iam.StageSuspended, "op-1", "a case")
+		"suspended": {want: seen{}, change: func(ctx context.Context, w PeopleWriter) (statelog.Result, error) {
+			return w.SetStage(ctx, callerPerson, iam.StageSuspended, "op-1", "a case")
 		}},
-		"removed": {want: seen{}, change: func(w PeopleWriter) (statelog.Result, error) {
-			return w.Remove(t.Context(), callerPerson, "op-1", "a case")
+		"removed": {want: seen{}, change: func(ctx context.Context, w PeopleWriter) (statelog.Result, error) {
+			return w.Remove(ctx, callerPerson, "op-1", "a case")
 		}},
-		"signed out": {want: seen{binding: true}, change: func(w PeopleWriter) (statelog.Result, error) {
-			return w.Revoke(t.Context(), callerPerson, "op-1", "a case")
+		"signed out": {want: seen{binding: true}, change: func(ctx context.Context, w PeopleWriter) (statelog.Result, error) {
+			return w.Revoke(ctx, callerPerson, "op-1", "a case")
 		}},
-		"everybody": {want: seen{binding: true}, change: func(w PeopleWriter) (statelog.Result, error) {
-			return w.InvalidateAll(t.Context(), "op-1", "a case")
+		"everybody": {want: seen{binding: true}, change: func(ctx context.Context, w PeopleWriter) (statelog.Result, error) {
+			return w.InvalidateAll(ctx, "op-1", "a case")
 		}},
 		"one token": {want: seen{session: true, named: true, binding: true},
-			change: func(w PeopleWriter) (statelog.Result, error) {
-				revoked, err := w.RevokeCredential(t.Context(), iamdomain.CredentialRevocation{PersonID: callerPerson,
+			change: func(ctx context.Context, w PeopleWriter) (statelog.Result, error) {
+				revoked, err := w.RevokeCredential(ctx, iamdomain.CredentialRevocation{PersonID: callerPerson,
 					CredentialID: routedTokenID, OpID: "op-1", Reason: "a case"})
 				return revoked.Result, err
 			}},
 		"somebody else": {want: seen{session: true, named: true, token: true, binding: true},
-			change: func(w PeopleWriter) (statelog.Result, error) {
-				return w.Remove(t.Context(), uuid.NewString(), "op-1", "a case")
+			change: func(ctx context.Context, w PeopleWriter) (statelog.Result, error) {
+				return w.Remove(ctx, uuid.NewString(), "op-1", "a case")
 			}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			served := &directoryCopy{}
-			served.changeBy(made{endOutcome(statelog.OutcomeApplied)})
-			served.listBy(listed{through: peopleThrough(50)})
-			e := statelessWithDirectory(t, served)
-			var moved []iamdomain.Moved
-			e.SetOnIdentityMoved(func(m iamdomain.Moved) { moved = append(moved, m) })
-			w := PeopleWriter{engine: e, caller: iam.Principal{Kind: iam.KindPerson, Via: iam.SessionName(callerLineage)},
-				settings: func(context.Context) auth.LineageSettings { return auth.LineageSettings{Admin: iam.AdminServe} },
-				rows:     listed{through: peopleThrough(40)},
-				out:      func(context.Context) bool { return true }}
-			if got, err := tc.change(w); err != nil || got.Outcome != statelog.OutcomeApplied {
-				t.Fatalf("the change = %+v, %v, want it applied", got, err)
-			}
-			if len(moved) != 1 {
-				t.Errorf("what is open here was told %d times, want once", len(moved))
-			}
-			over := e.endedThrough.before(nil, true)
-			facts, standing, row := liveCaller(50), iamdomain.HeldSession{Owner: callerPerson}, token
-			row.Owner.ID = callerPerson
-			over.session(callerLineage, callerPerson, &facts)
-			if err := over.standing(t.Context(), &ownRows{tokenDirectory: answering(liveCaller(50))}, callerLineage,
-				&standing); err != nil {
-				t.Fatal(err)
-			}
-			over.token(routedTokenID, &row)
-			got := seen{
-				session: session.Standing(openBearer, facts, nil).Row == session.RowValid,
-				named:   !standing.Superseded,
-				token: row.Owner.Stage.MayAct() && row.RevokedAt.IsZero() && row.Owner.Epoch <= row.Epoch &&
-					row.FleetGeneration <= row.Generation,
-				binding: over.binding(iamdomain.Sighting{ID: callerPerson}).ID != "",
-			}
-			if got != tc.want {
-				t.Errorf("still served here: %+v, want %+v", got, tc.want)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				served := &directoryCopy{}
+				served.changeBy(made{endOutcome(statelog.OutcomeApplied)})
+				served.listBy(listed{through: peopleThrough(50)})
+				e := statelessWithDirectory(t, served)
+				var moved []iamdomain.Moved
+				e.SetOnIdentityMoved(func(m iamdomain.Moved) { moved = append(moved, m) })
+				w := PeopleWriter{engine: e, caller: iam.Principal{Kind: iam.KindPerson, Via: iam.SessionName(callerLineage)},
+					settings: func(context.Context) auth.LineageSettings { return auth.LineageSettings{Admin: iam.AdminServe} },
+					rows:     listed{through: peopleThrough(40)},
+					out:      func(context.Context) bool { return true }}
+				if got, err := tc.change(t.Context(), w); err != nil || got.Outcome != statelog.OutcomeApplied {
+					t.Fatalf("the change = %+v, %v, want it applied", got, err)
+				}
+				if len(moved) != 1 {
+					t.Errorf("what is open here was told %d times, want once", len(moved))
+				}
+				over := e.endedThrough.before(nil, true)
+				facts, standing, row := liveCaller(50), iamdomain.HeldSession{Owner: callerPerson}, token
+				row.Owner.ID = callerPerson
+				over.session(callerLineage, callerPerson, &facts)
+				if err := over.standing(t.Context(), &ownRows{tokenDirectory: answering(liveCaller(50))}, callerLineage,
+					&standing); err != nil {
+					t.Fatal(err)
+				}
+				over.token(routedTokenID, &row)
+				got := seen{
+					session: session.Standing(openBearer, facts, nil).Row == session.RowValid,
+					named:   !standing.Superseded,
+					token: row.Owner.Stage.MayAct() && row.RevokedAt.IsZero() && row.Owner.Epoch <= row.Epoch &&
+						row.FleetGeneration <= row.Generation,
+					binding: over.binding(iamdomain.Sighting{ID: callerPerson}).ID != "",
+				}
+				if got != tc.want {
+					t.Errorf("still served here: %+v, want %+v", got, tc.want)
+				}
+			})
 		})
 	}
 }
@@ -363,10 +371,9 @@ func (lateChanger) Suspend(context.Context, estate.ChangeAuthor, estate.PeopleCh
 func TestACopyOutOfServiceChangesNobodyItself(t *testing.T) {
 	t.Parallel()
 	d := newDirectoryOfTwo(t)
-	served := &directoryCopy{}
-	_, w := d.pages(served, nil)
-	_, assistant := d.pages(served, func(p *iam.Principal) { p.Via = iam.AssistName(uuid.New()) })
-	_, developer := d.pages(served, func(p *iam.Principal) {
+	w := d.pages(true, nil)
+	assistant := d.pages(true, func(p *iam.Principal) { p.Via = iam.AssistName(uuid.New()) })
+	developer := d.pages(true, func(p *iam.Principal) {
 		p.Via, p.Kind, p.Login = "", iam.KindMachine, auth.DevPrincipalLoginPrefix+"laptop"
 	})
 	before := d.node.IAM().Through()
@@ -390,10 +397,16 @@ func TestACopyOutOfServiceChangesNobodyItself(t *testing.T) {
 	if now := d.node.IAM().Through(); now != before {
 		t.Errorf("the own rows moved to %v, want %v: something was written here", now, before)
 	}
-	served.changeBy(d.changes())
-	served.listBy(d.node.IAM())
-	if err := stage(w, iam.StageSuspended); err != nil {
-		t.Errorf("through a data node = %v, want them suspended", err)
+	// ASKED AGAIN WHILE NOBODY ANSWERED, under one operation: that node is a real one,
+	// on the machine's clock.
+	through, op := d.pages(false, nil), caseOp()
+	result := statelog.Result{Outcome: statelog.OutcomeUnknown}
+	var err error
+	for ask := 0; ask < 10 && err == nil && result.Outcome == statelog.OutcomeUnknown; ask++ {
+		result, err = through.SetStage(t.Context(), d.colleague, iam.StageSuspended, op, "a case")
+	}
+	if err != nil || !durable(result) {
+		t.Errorf("through a data node = %+v, %v, want them suspended", result, err)
 	}
 	if row, err := d.node.IAM().Person(t.Context(), d.colleague); err != nil || row.Stage != iam.StageSuspended {
 		t.Errorf("the colleague is %q (%v), want suspended", row.Stage, err)
@@ -405,33 +418,35 @@ func TestACopyOutOfServiceChangesNobodyItself(t *testing.T) {
 // drop any one of the three from the floor.
 func TestAChangeIsMadeOnRowsHoldingWhatTheCallerSaw(t *testing.T) {
 	t.Parallel()
-	asOf := func(seq uint64) iam.RowsAt {
-		at := peopleThrough(seq)
-		return iam.RowsAt{Position: uint64(at.At.Packed()), Log: at.KeyedTo}
-	}
-	for name, tc := range map[string]struct {
-		own, admitted, shown uint64
-		made                 bool
-	}{
-		"rows holding all three":     {50, 50, 50, true},
-		"short of this node's own":   {51, 40, 40, false},
-		"short of the caller's":      {40, 51, 40, false},
-		"short of the page they saw": {40, 40, 51, false},
-	} {
-		served := &directoryCopy{}
-		served.changeBy(made{endOutcome(statelog.OutcomeApplied)})
-		served.listBy(listed{through: peopleThrough(50)})
-		e := statelessWithDirectory(t, served)
-		e.peopleShown.saw(peopleThrough(tc.shown))
-		w := PeopleWriter{engine: e, rows: listed{through: peopleThrough(tc.own)},
-			caller:   iam.Principal{Kind: iam.KindPerson, Via: iam.SessionName(callerLineage), AsOf: asOf(tc.admitted)},
-			settings: func(context.Context) auth.LineageSettings { return auth.LineageSettings{Admin: iam.AdminServe} },
-			out:      func(context.Context) bool { return true }}
-		_, err := w.CancelInvitation(t.Context(), uuid.NewString(), "op-1", "a case")
-		if (err == nil) != tc.made || err != nil && !errors.Is(err, statelog.ErrUnavailable) {
-			t.Errorf("%s: the change = %v, want it made = %v", name, err, tc.made)
+	synctest.Test(t, func(t *testing.T) {
+		asOf := func(seq uint64) iam.RowsAt {
+			at := peopleThrough(seq)
+			return iam.RowsAt{Position: uint64(at.At.Packed()), Log: at.KeyedTo}
 		}
-	}
+		for name, tc := range map[string]struct {
+			own, admitted, shown uint64
+			made                 bool
+		}{
+			"rows holding all three":     {50, 50, 50, true},
+			"short of this node's own":   {51, 40, 40, false},
+			"short of the caller's":      {40, 51, 40, false},
+			"short of the page they saw": {40, 40, 51, false},
+		} {
+			served := &directoryCopy{}
+			served.changeBy(made{endOutcome(statelog.OutcomeApplied)})
+			served.listBy(listed{through: peopleThrough(50)})
+			e := statelessWithDirectory(t, served)
+			e.peopleShown.saw(peopleThrough(tc.shown))
+			w := PeopleWriter{engine: e, rows: listed{through: peopleThrough(tc.own)},
+				caller:   iam.Principal{Kind: iam.KindPerson, Via: iam.SessionName(callerLineage), AsOf: asOf(tc.admitted)},
+				settings: func(context.Context) auth.LineageSettings { return auth.LineageSettings{Admin: iam.AdminServe} },
+				out:      func(context.Context) bool { return true }}
+			_, err := w.CancelInvitation(t.Context(), uuid.NewString(), "op-1", "a case")
+			if (err == nil) != tc.made || err != nil && !errors.Is(err, statelog.ErrUnavailable) {
+				t.Errorf("%s: the change = %v, want it made = %v", name, err, tc.made)
+			}
+		}
+	})
 }
 
 // A CHANGE NOBODY ANSWERED IS UNKNOWN, NEVER "NOT MADE", under the operation it

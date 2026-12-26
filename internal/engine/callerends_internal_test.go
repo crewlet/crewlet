@@ -188,49 +188,51 @@ func TestAnEndMadeThroughADataNodeHoldsHereAtOnce(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			rig := newOpenRig(t)
-			live := answering(liveCaller(40))
-			live.standing = iamdomain.HeldSession{Owner: callerPerson}
-			rig.own = live
-			rig.served.set(answering(liveCaller(50)))
-			if rig.decide(t.Context()); rig.closed != "" {
-				t.Fatalf("the connection is let go (%s) before anything ended it", rig.closed)
-			}
-			peer := &endingWriter{answer: endOutcome(statelog.OutcomeApplied)}
-			rig.served.endBy(peer)
-			own := &endingWriter{author: who, err: unavailableFor(statelog.ReasonBehind)}
-			ends := SessionEnds{engine: rig.engine, own: own, out: func(context.Context) bool { return rig.out }}
-
-			// THE PEER'S READS ARE GONE from here: the end alone says it.
-			rig.served.set(nil)
-			rig.engine.openRounds.next()
-			if result, err := end(t.Context(), ends); err != nil || result.Outcome != statelog.OutcomeApplied {
-				t.Fatalf("the end = %+v, %v, want it applied", result, err)
-			}
-			if len(peer.ran) != 1 || peer.ran[0] != who || len(own.ran) != 0 {
-				t.Errorf("the data node ran %+v and this one %+v, want one by %+v there", peer.ran, own.ran, who)
-			}
-			if rig.closed == "" {
-				t.Error("the connection outlived the sign-out that ended its session")
-			}
-			rows := rig.rows()
-			rows.round = nil
-			if got := rowOfBearer(t, rows); got == session.RowValid {
-				t.Error("this node's own rows serve the session again once no other node answers")
-			}
-			if held, err := rows.standing(t.Context(), callerLineage, 0); err != nil || !held.Superseded {
-				t.Errorf("the session reads %+v, %v by its name, want it over", held, err)
-			}
-			for _, back := range []struct {
-				through uint64
-				served  bool
-			}{{endAt.Seq - 1, false}, {endAt.Seq, true}} {
-				rig.out, rig.own = false, answering(liveCaller(back.through))
-				if got := rowOfBearer(t, rig.rows()); (got == session.RowValid) != back.served {
-					t.Errorf("a copy back in service with its rows through %d, the end at %d, puts the session on row %v; want them alone to answer = %v",
-						back.through, endAt.Seq, got, back.served)
+			synctest.Test(t, func(t *testing.T) {
+				rig := newOpenRig(t)
+				live := answering(liveCaller(40))
+				live.standing = iamdomain.HeldSession{Owner: callerPerson}
+				rig.own = live
+				rig.served.set(answering(liveCaller(50)))
+				if rig.decide(t.Context()); rig.closed != "" {
+					t.Fatalf("the connection is let go (%s) before anything ended it", rig.closed)
 				}
-			}
+				peer := &endingWriter{answer: endOutcome(statelog.OutcomeApplied)}
+				rig.served.endBy(peer)
+				own := &endingWriter{author: who, err: unavailableFor(statelog.ReasonBehind)}
+				ends := SessionEnds{engine: rig.engine, own: own, out: func(context.Context) bool { return rig.out }}
+
+				// THE PEER'S READS ARE GONE from here: the end alone says it.
+				rig.served.set(nil)
+				rig.engine.openRounds.next()
+				if result, err := end(t.Context(), ends); err != nil || result.Outcome != statelog.OutcomeApplied {
+					t.Fatalf("the end = %+v, %v, want it applied", result, err)
+				}
+				if len(peer.ran) != 1 || peer.ran[0] != who || len(own.ran) != 0 {
+					t.Errorf("the data node ran %+v and this one %+v, want one by %+v there", peer.ran, own.ran, who)
+				}
+				if rig.closed == "" {
+					t.Error("the connection outlived the sign-out that ended its session")
+				}
+				rows := rig.rows()
+				rows.round = nil
+				if got := rowOfBearer(t, rows); got == session.RowValid {
+					t.Error("this node's own rows serve the session again once no other node answers")
+				}
+				if held, err := rows.standing(t.Context(), callerLineage, 0); err != nil || !held.Superseded {
+					t.Errorf("the session reads %+v, %v by its name, want it over", held, err)
+				}
+				for _, back := range []struct {
+					through uint64
+					served  bool
+				}{{endAt.Seq - 1, false}, {endAt.Seq, true}} {
+					rig.out, rig.own = false, answering(liveCaller(back.through))
+					if got := rowOfBearer(t, rig.rows()); (got == session.RowValid) != back.served {
+						t.Errorf("a copy back in service with its rows through %d, the end at %d, puts the session on row %v; want them alone to answer = %v",
+							back.through, endAt.Seq, got, back.served)
+					}
+				}
+			})
 		})
 	}
 }
@@ -247,24 +249,26 @@ func rowOfBearer(t *testing.T, rows callerRows) session.Row {
 // first asks the data node.
 func TestASoundCopyMakesItsOwnEnds(t *testing.T) {
 	t.Parallel()
-	for _, out := range []bool{false, true} {
-		rig := newOpenRig(t)
-		peer := &endingWriter{err: unavailableFor(statelog.ReasonBehind)}
-		rig.served.endBy(peer)
-		own := &endingWriter{author: iamdomain.Author{Name: "sarah-chen", Kind: iam.KindPerson},
-			answer: endOutcome(statelog.OutcomeApplied)}
-		if out {
-			own.answer, own.err = iamdomain.Ended{}, unavailableFor(statelog.ReasonBehind)
+	synctest.Test(t, func(t *testing.T) {
+		for _, out := range []bool{false, true} {
+			rig := newOpenRig(t)
+			peer := &endingWriter{err: unavailableFor(statelog.ReasonBehind)}
+			rig.served.endBy(peer)
+			own := &endingWriter{author: iamdomain.Author{Name: "sarah-chen", Kind: iam.KindPerson},
+				answer: endOutcome(statelog.OutcomeApplied)}
+			if out {
+				own.answer, own.err = iamdomain.Ended{}, unavailableFor(statelog.ReasonBehind)
+			}
+			ends := SessionEnds{engine: rig.engine, own: own, out: func(context.Context) bool { return out }}
+			_, err := ends.CloseSession(t.Context(), callerLineage, callerPerson, "signed out", "op-1")
+			if (err != nil) != out || len(own.ran) != 1 || (len(peer.ran) > 0) != out {
+				t.Errorf("out %v: the end = %v, run %d times here and %d there", out, err, len(own.ran), len(peer.ran))
+			}
+			if closed, _ := rig.engine.endedThrough.held.of(callerLineage, callerPerson); closed {
+				t.Errorf("out %v: the node remembers a session it did not end through another as ended", out)
+			}
 		}
-		ends := SessionEnds{engine: rig.engine, own: own, out: func(context.Context) bool { return out }}
-		_, err := ends.CloseSession(t.Context(), callerLineage, callerPerson, "signed out", "op-1")
-		if (err != nil) != out || len(own.ran) != 1 || (len(peer.ran) > 0) != out {
-			t.Errorf("out %v: the end = %v, run %d times here and %d there", out, err, len(own.ran), len(peer.ran))
-		}
-		if closed, _ := rig.engine.endedThrough.held.of(callerLineage, callerPerson); closed {
-			t.Errorf("out %v: the node remembers a session it did not end through another as ended", out)
-		}
-	}
+	})
 }
 
 // A MACHINE TOKEN AND A SESSION OPENED LATER ARE HELD TO THE EPOCH everything
