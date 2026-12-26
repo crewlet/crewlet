@@ -14,9 +14,21 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'one TestARoomThatLandsWhileANodeGoesPastItsStoppedReanchorIsAskedAbout TestAStrayGateIsNotTheEvictionThatARestoreTook TestAFleetAgreesWhoIsEvicted TestWhatASkippedGenerationWasOpenedWithIsAskedAbout'
-          - 'say ./internal/engine TestAReanchorIsRefusedWhileAPeerReanchoredAnotherLog 1'
-          - 'say ./internal/chatlet TestARoomThatLandsWhileANodeGoes 1'
+          - 'cases'
+          - 'suite ./internal/statelog/... ./internal/coord/... ./internal/api ./cmd/crewlet'
+          - 'suite ./internal/engine'
+          - 'brkset b-stray-gate-is-its-own b-opener-gone-of-evicted w-meanwhile-unasked evicted-since-by-one-nobody-can-place x-trim-left-nothing-to-compare x-below-elsewhere-unsaid'
+          - 'say ./internal/coord TestProbeWidth 1'
+          - 'seeds 0-250 250-500'
+          - 'seeds 1000000-1000250 1000250-1000500'
+          - 'seeds 2000000-2000250 2000250-2000500'
+          - 'seeds 3000000-3000250 3000250-3000500'
+          - 'seeds 4000000-4000250 4000250-4000500'
+          - 'seeds 5000000-5000250 5000250-5000500'
+          - 'seeds 6000000-6000250 6000250-6000500'
+          - 'seeds 7000000-7000250 7000250-7000500'
+          - 'seeds 8000000-8000250 8000250-8000500'
+          - 'seeds 9000000-9000250 9000250-9000500'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 50672802f1acb5dd0b17b0f225a392cfa6885b1c
+          ref: 9bcbcd0b270b2dc4bde4fcd552691541d98314fb
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
