@@ -70,7 +70,7 @@ const None = "none"
 // NewReader reads the list published at address through from.
 func NewReader(address string, keys []ed25519.PublicKey, from Registry) (*Reader, error) {
 	r := &Reader{keys: keys, from: from, now: time.Now}
-	if address == None || len(keys) == 0 {
+	if address == None {
 		return r, nil
 	}
 	at, err := registry.ParseReference(address)
@@ -80,7 +80,11 @@ func NewReader(address string, keys []ed25519.PublicKey, from Registry) (*Reader
 	if at.Version == "" {
 		at.Version = Tag
 	}
-	r.at = &at
+	// AN ADDRESS IS READ BEFORE THE KEYS ARE COUNTED, so a wrong one is said on
+	// an engine that has none too.
+	if len(keys) > 0 {
+		r.at = &at
+	}
 	return r, nil
 }
 
