@@ -51,6 +51,14 @@
  * below the fold at 1280×720 and on a phone, so a person looking for two-step
  * verification found a password form and concluded there was none.
  *
+ * # Single sign-on opens a session that changes no proof
+ *
+ * The engine lets no session the company's single sign-on opened set up or
+ * replace two-step verification, or link an account (ADR-0185), so none of them
+ * is offered on one: the card says why once, and the way on. The line itself is
+ * drawn where the company has single sign-on. A link is made here by the person
+ * it is for and removed by an admin.
+ *
  * # A credential that is not a person's sees what it is
  *
  * A Tier A token exchanged for a session is the deployment's credential, with
@@ -101,7 +109,7 @@ import { href } from "~/app/router.tsx";
 import { peekHref } from "~/app/frame/peekAddress.ts";
 import { ADMIN, holds } from "~/lib/access.ts";
 import { useNow } from "~/lib/clock.ts";
-import { fmtDate, fmtDateTime } from "~/lib/format.ts";
+import { fmtDate, fmtDateTime, fmtWait } from "~/lib/format.ts";
 import { SessionDevice } from "~/components/SessionDevice.tsx";
 import { deviceOf } from "~/lib/userAgent.ts";
 import { useIamGesture } from "~/lib/iamWrite.ts";
@@ -118,6 +126,13 @@ import { auth, pathSegment, rest, RestError, type SessionAnswer } from "~/protoc
 import type { CredentialRow, DirectoryRow, SessionRow } from "~/routes/settings/Access.tsx";
 import { AuthenticatorDialog, RecoveryCodesDialog } from "~/routes/signin/SecondFactor.tsx";
 import { NewPasswordFields, newPasswordReady } from "~/routes/signin/NewPassword.tsx";
+import { issuerWords } from "~/routes/signin/issuerWords.ts";
+import {
+  useIssuerError,
+  useIssuerLinked,
+  useIssuerSignIn,
+  useIssuerStart,
+} from "~/routes/signin/SingleSignOn.tsx";
 import { Notifications } from "./Notifications.tsx";
 
 /** How the page's reads are kept current: the tab coming back asks again. */
@@ -260,7 +275,12 @@ function PersonAccount({
   return (
     <Stack gap={4}>
       <Profile session={session} profile={profile} />
-      <Security credentials={credentials} onChanged={moved} />
+      <Security
+        credentials={credentials}
+        linked={profile.data?.issuer_linked ?? null}
+        byIssuer={session.opened_by_issuer}
+        onChanged={moved}
+      />
       <Notifications session={session} onChanged={moved} />
       <Sessions session={session} sessions={sessions} onChanged={moved} />
       <Tokens
@@ -407,9 +427,15 @@ function SeatFact({ handle }: { handle: string }) {
  */
 function Security({
   credentials,
+  linked,
+  byIssuer,
   onChanged,
 }: {
   credentials: RestResult<CredentialRow[]>;
+  /** Whether the reader can sign in with single sign-on, null while unread. */
+  linked: boolean | null;
+  /** Whether single sign-on opened this session, which then changes no proof. */
+  byIssuer: boolean;
   onChanged: () => void;
 }) {
   const [dialog, setDialog] = useState<"factor" | "codes" | "password" | null>(null);
@@ -419,6 +445,10 @@ function Security({
   // WHAT THE ENGINE ASKS A CODE OF: any second factor held, the app or the
   // recovery codes — its own reading — and unknown while the list is.
   const holdsFactor = credentials.data === null ? null : app || codes;
+  // A CHANGE IS PROVED BY THE PASSWORD IT REPLACES, so somebody without one has
+  // no change to make: an admin's link sets their first.
+  const password = credentials.data === null || live.some((c) => c.method === "password");
+  const offersIssuer = useIssuerSignIn();
   const close = () => {
     setDialog(null);
     onChanged();
@@ -429,6 +459,7 @@ function Security({
         <Card.Title>Security</Card.Title>
       </Card.Header>
       <Stack gap={4}>
+        <IssuerReturned />
         {credentials.data === null ? (
           <Stack as="section" gap={1} aria-label="Two-step verification">
             <Text variant="label">Two-step verification</Text>
@@ -444,12 +475,14 @@ function Security({
             <SecurityLine
               label="Two-step verification"
               action={
-                <Button size="small" variant="secondary" onClick={() => setDialog("factor")}>
-                  {app ? "Replace app…" : "Set up…"}
-                </Button>
+                byIssuer ? undefined : (
+                  <Button size="small" variant="secondary" onClick={() => setDialog("factor")}>
+                    {app ? "Replace app…" : "Set up…"}
+                  </Button>
+                )
               }
             >
-              {app ? "On." : "Off. Password only."}
+              {app ? "On." : byIssuer ? "Off." : "Off. Password only."}
             </SecurityLine>
             {/* ONLY BESIDE AN APP: held alone, recovery codes are a second
                 factor of their own, and the engine refuses to issue them. */}
@@ -457,14 +490,18 @@ function Security({
               <SecurityLine
                 label="Recovery codes"
                 action={
-                  <Button size="small" variant="secondary" onClick={() => setDialog("codes")}>
-                    Create new codes…
-                  </Button>
+                  byIssuer ? undefined : (
+                    <Button size="small" variant="secondary" onClick={() => setDialog("codes")}>
+                      Create new codes…
+                    </Button>
+                  )
                 }
               >
                 {codes
                   ? "For when you don’t have your app."
-                  : "None yet. Create a set for when you don’t have your app."}
+                  : byIssuer
+                    ? "None yet."
+                    : "None yet. Create a set for when you don’t have your app."}
               </SecurityLine>
             )}
           </>
@@ -472,13 +509,23 @@ function Security({
         <SecurityLine
           label="Password"
           action={
-            <Button size="small" variant="secondary" onClick={() => setDialog("password")}>
-              Change password…
-            </Button>
+            password ? (
+              <Button size="small" variant="secondary" onClick={() => setDialog("password")}>
+                Change password…
+              </Button>
+            ) : undefined
           }
         >
           {passwordState(credentials.data)}
         </SecurityLine>
+        {offersIssuer && <SingleSignOnLine linked={linked} byIssuer={byIssuer} />}
+        {byIssuer && (
+          <Text as="p" variant="caption">
+            {password
+              ? "Two-step verification can’t be changed after single sign-on. Sign in with your password, or ask an admin for a sign-in link."
+              : "Two-step verification can’t be changed after single sign-on. Ask an admin for a sign-in link."}
+          </Text>
+        )}
       </Stack>
       {dialog === "password" && (
         <LayerBoundary title="Change password" onClose={() => setDialog(null)}>
@@ -503,6 +550,56 @@ function Security({
   );
 }
 
+/** Why the browser came back from single sign-on, once: linked, or what stopped it. */
+function IssuerReturned() {
+  const linked = useIssuerLinked();
+  const error = useIssuerError();
+  if (linked) {
+    return (
+      <Callout variant="success" role="status">
+        Single sign-on is linked. You can sign in with it from now on.
+      </Callout>
+    );
+  }
+  if (error === null) return null;
+  return (
+    <Callout variant="warning" role="alert" title="Linking didn’t finish">
+      {issuerWords("account", error)}
+    </Callout>
+  );
+}
+
+/** Whether the reader signs in with single sign-on, and the press that links it. */
+function SingleSignOnLine({ linked, byIssuer }: { linked: boolean | null; byIssuer: boolean }) {
+  const { busy, left, refusal, go } = useIssuerStart({ next: null });
+  return (
+    <>
+      <SecurityLine
+        label="Single sign-on"
+        action={
+          linked === false && !byIssuer ? (
+            <Button
+              size="small"
+              variant="secondary"
+              disabled={busy || left > 0}
+              onClick={() => void go(() => auth.linkIssuer())}
+            >
+              {busy ? "Opening…" : left > 0 ? `Try again ${fmtWait(left)}` : "Link…"}
+            </Button>
+          ) : undefined
+        }
+      >
+        {linked === null ? "" : linked ? "Linked." : "Not linked."}
+      </SecurityLine>
+      {refusal && (
+        <Callout variant="danger" role="alert">
+          {refusal}
+        </Callout>
+      )}
+    </>
+  );
+}
+
 /**
  * What is true of the password now, as the other lines say what is true of
  * theirs: when it was last set, read off its credential, which a change
@@ -515,7 +612,7 @@ function Security({
 export function passwordState(credentials: CredentialRow[] | null): string {
   if (credentials === null) return "";
   const held = credentials.find((c) => c.method === "password" && !c.revoked);
-  if (!held) return "Not set.";
+  if (!held) return "Not set. An admin can send you a link to set one.";
   return held.created_at ? `Last set ${fmtDate(held.created_at)}.` : "Set.";
 }
 

@@ -79,14 +79,15 @@ func (w *Waiter) hosted(ctx context.Context, manager *Manager, run PendingRun) (
 	default:
 		job.AtWork = w.worksOn(ctx, manager, run)
 	}
-	if job.AtWork || run.passesRunning() || run.Ending != nil {
+	if job.AtWork || run.Ending != nil {
 		return job, nil
 	}
-	_, kept, err := w.pending.Outcome(ctx, run)
+	kept, found, err := w.pending.Outcome(ctx, run)
 	switch {
 	case err != nil:
 		return nil, fmt.Errorf("sandbox: whether the result of run %s's job is kept: %w", run.TurnID, err)
-	case kept:
+	case found && (!kept.Answer || !run.passesRunning()):
+		// THE TURN'S ANSWER ALONE leaves out what its harness's passes did, which are still to be read.
 		return nil, nil
 	}
 	return job, nil

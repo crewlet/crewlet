@@ -255,6 +255,8 @@ type Reply struct {
 	// Broken is a reply that begins and whose connection then drops, before it
 	// says what it took: its provider may have billed it, and no client can tell.
 	Broken bool
+	// Cut is a reply that ends at its length limit, as its API says it.
+	Cut bool
 }
 
 // Refusal is a provider refusing a request: the status, and the body as sent.

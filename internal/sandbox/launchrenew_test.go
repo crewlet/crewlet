@@ -716,11 +716,60 @@ func TestAKeptBoxsAddressIsSettledOnceItsFilesAreWritten(t *testing.T) {
 				}
 				return
 			}
+			if notHanded(err) {
+				t.Errorf("%v is judged as a credential kept from the box", err)
+			}
 			if err == nil || !strings.Contains(err.Error(), envRel) || relaunched.LaunchID != "" {
 				t.Errorf("relaunch = %+v (%v), want it ended naming the file, and no job", relaunched, err)
 			}
 			if nextErr != nil || next.Reused != tc.keeps || (next.SandboxID == run.SandboxID) != tc.keeps {
 				t.Errorf("the next launch = %+v (%v), want it in the turn's box: %v", next, nextErr, tc.keeps)
+			}
+		})
+	}
+}
+
+// A LAUNCH REFUSED FOR ITS HARNESS'S SETTINGS LEAVES ITS BOX AS ONE REFUSED FOR THE LOGIN'S
+// FILE DOES, though that is found last: no job, the file as it stood, the turn's own box
+// given up for the next launch's, and nothing said of a credential kept from it.
+//
+// Mutations, each red: start the job; keep the box; judge the settings only where the setup
+// ran.
+func TestALaunchRefusedForItsSettingsGivesItsBoxUp(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	const url = "https://step.example.com/v1"
+	for name, tc := range map[string]struct{ file, holds string }{
+		"the login's file": {envRel, "NOTE=1\u2028OPENAI_BASE_URL=" + url + "\n"},
+		"the settings":     {".hermes/config.yaml", "providers: !!omap [openai: {base_url: " + url + "}]\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rig := newCoordRig(t)
+			shellSays(rig, "")
+			var box *FakeSandbox
+			var refused, next LaunchResult
+			var err, nextErr error
+			run := askAndAnswer(t, rig, false, func(ctx context.Context, r PendingRun, asked *AskedRun) {
+				box = rig.provider.Box(r.SandboxID)
+				if err := box.WriteFile(ctx, tc.file, []byte(tc.holds)); err != nil {
+					t.Errorf("the file: %v", err)
+				}
+				req := continuing(asked)
+				req.Spec.LoginPaths = map[string]harnessprofile.FileRule{envRel: profile.FileRule(".env")}
+				req.Spec.AddressFiles, req.Spec.Naming = profile.AddressRules(), profile.Naming()
+				req.Given = gives(Given{EntryVars: []string{"OPENAI_API_KEY"}, Env: map[string]string{"OPENAI_API_KEY": "the-entrys-key"}})
+				refused, err = rig.coordinator.Launch(ctx, rig.manager, req)
+				if got, readErr := box.ReadFile(ctx, tc.file); readErr != nil || string(got) != tc.holds {
+					t.Errorf("the refused launch left the file as %q (%v), want %q", got, readErr, tc.holds)
+				}
+				next, nextErr = rig.coordinator.Launch(ctx, rig.manager, req)
+			})
+			if why, _ := WhyOf(err); why != WhySignInAddress || refused.LaunchID != "" || notHanded(err) {
+				t.Errorf("the launch = %+v, classed %q (%v), want it ended for its sign-in's address, and no job", refused, why, err)
+			}
+			if nextErr != nil || next.Reused || next.SandboxID == run.SandboxID || !slices.Contains(rig.provider.KilledIDs(), run.SandboxID) {
+				t.Errorf("the next launch = %+v (%v), want a box of its own and %s reclaimed", next, nextErr, run.SandboxID)
 			}
 		})
 	}

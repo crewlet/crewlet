@@ -259,6 +259,7 @@ func headlines() map[Class]headlineFunc {
 				turnsOfAgents(n("turns"), n("seats")), pointedTo(n("setup_turns"), n("agent_turns"), n("bug_turns"), n("seats")))
 		},
 		ClassSandboxUnstartable: paused,
+		ClassSignInAddress:      paused,
 		ClassModelsCredential:   paused,
 		ClassAtlasOwnerGone:     atlasCounted,
 		ClassAtlasUnmonitored:   atlasCounted,

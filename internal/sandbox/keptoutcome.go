@@ -71,7 +71,7 @@ func (c *Coordinator) jobResult(ctx context.Context, run PendingRun, read BoxRea
 	case err == nil:
 		kept := outcomeOf(run.LaunchID, result, ended)
 		kept.Answer = read == BoxReadAnswer
-		if err = c.pending.KeepOutcome(ctx, run, kept); err != nil {
+		if _, err = c.pending.KeepOutcome(ctx, run, kept); err != nil {
 			return jobOutcome{}, &boxAnsweredError{err: storeSilent(ctx, err), end: result.HarnessEnd}
 		}
 		return jobOutcome{result: result, ended: ended, answered: true}, nil
@@ -92,21 +92,31 @@ func (c *Coordinator) jobResult(ctx context.Context, run PendingRun, read BoxRea
 }
 
 // KeepOutcome keeps a job's result beside its run's row. See the contract on [PendingStore].
-func (s *CoordStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error {
+//
+// THE ROW IS READ IN THE DECISION: a job's box may be read with no claim of its run
+// ([Coordinator.KeepUnclaimed]), so nothing of the job in the row may be taken for granted. A later
+// job's result that lands after that read moves the part on, and the decision is made again.
+func (s *CoordStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) (bool, error) {
 	raw, err := json.Marshal(kept)
 	switch {
 	case err != nil:
-		return fmt.Errorf("sandbox: encode run %s's result: %w", run.TurnID, err)
+		return false, fmt.Errorf("sandbox: encode run %s's result: %w", run.TurnID, err)
 	case len(raw) > RowBytes:
-		return fmt.Errorf("sandbox: run %s's result is %d bytes, past the %d the store holds", run.TurnID,
+		return false, fmt.Errorf("sandbox: run %s's result is %d bytes, past the %d the store holds", run.TurnID,
 			len(raw), RowBytes)
 	}
-	_, _, err = s.runs.MutateSandboxRunPart(ctx, run.TurnID, coord.RunResult,
-		func(coord.Record, bool) ([]byte, error) { return raw, nil })
+	_, landed, err := s.runs.MutateSandboxRunPart(ctx, run.TurnID, coord.RunResult,
+		func(coord.Record, bool) ([]byte, error) {
+			row, found, rowErr := s.Get(ctx, run.TurnID)
+			if rowErr != nil || !found || row.LaunchID != kept.Launch {
+				return nil, rowErr
+			}
+			return raw, nil
+		})
 	if err != nil {
-		return fmt.Errorf("sandbox: keep run %s's result: %w", run.TurnID, err)
+		return false, fmt.Errorf("sandbox: keep run %s's result: %w", run.TurnID, err)
 	}
-	return nil
+	return landed, nil
 }
 
 // Outcome reads the result kept of run's job. See the contract on [PendingStore].

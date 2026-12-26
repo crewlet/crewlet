@@ -3,6 +3,8 @@ package executor
 import (
 	"context"
 	"fmt"
+	"strings"
+	"syscall"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -32,4 +34,27 @@ func loginShellEnded(ctx context.Context, box sandbox.Sandbox, paths Paths, res 
 	return fmt.Sprintf("the box's login shell ended in %s (exit %d%s), so no harness can start there: that file "+
 		"exits, does not parse, or sources a file that is missing. A setup step, the image or an earlier run may have "+
 		"written it; correct it there", at, res.ExitCode, why)
+}
+
+// heard is err or, where res, of a question put to box through [shellword.Login], says that
+// its shell never began it, why: [sandbox.ErrUnheard] either way. THE SHELL'S OWN WORD
+// DECIDES ([shellword.LoginSaid]), never the exit: a container's runtime that takes no exec
+// (no daemon, a container paused or stopped) exits as a command does. A shell killed at the
+// question's bound says neither: the harness may have been at it.
+func heard(ctx context.Context, box sandbox.Sandbox, paths Paths, res sandbox.ExecResult, err error) error {
+	if err != nil {
+		return fmt.Errorf("%w: %w", sandbox.ErrUnheard, err)
+	}
+	if _, ready := shellword.LoginSaid(res.Stdout); ready || res.ExitCode == 124 || res.ExitCode == 128+int(syscall.SIGKILL) {
+		return nil
+	}
+	opts := sandbox.ExecOptions{TimeoutSec: sandbox.ControlTimeout.Seconds()}
+	if plain, plainErr := box.Exec(ctx, "echo "+shellword.LoginReady, opts); plainErr == nil && strings.TrimSpace(plain.Stdout) == shellword.LoginReady {
+		again, againErr := box.Exec(ctx, shellword.Login(":"), opts)
+		if _, ready := shellword.LoginSaid(again.Stdout); againErr == nil && !ready {
+			return fmt.Errorf("%w: %s", sandbox.ErrUnheard, loginShellEnded(ctx, box, paths, res, opts))
+		}
+	}
+	return sandbox.Because(sandbox.WhyProviderUnavailable, fmt.Errorf("%w: the box ran no command (exit %d: %s)",
+		sandbox.ErrUnheard, res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit)))
 }

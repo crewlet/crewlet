@@ -47,17 +47,17 @@ const flightCookie = "__Host-crewlet_oidc_flight"
 // dana is somebody who signs in at the issuer.
 var dana = oidctest.Person{Key: "dana", Email: "dana@example.com"}
 
-// PersonByIssuer answers the estate's person where a link names them, and where
-// their counters stand.
-func (e *estate) PersonByIssuer(_ context.Context, blind string) (iamdomain.Sighting,
-	iamdomain.Counters, error) {
-
+// SignInByIssuer answers the estate's person where a link names them, and where
+// their counters stand, noting which rows it was asked to be no older than.
+func (e *estate) SignInByIssuer(_ context.Context, blind string, from iamdomain.Through) (iamdomain.IssuerSignIn, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.issuerFrom = append(e.issuerFrom, from)
 	if id := e.links[blind]; id != "" && id == e.person.ID {
-		return e.person, iamdomain.Counters{Epoch: e.counters.Epoch, Generation: e.counters.Generation}, nil
+		return iamdomain.IssuerSignIn{Person: e.person, Admin: slices.Contains(e.person.Grants, iam.GrantAdmin),
+			Counters: iamdomain.Counters{Epoch: e.counters.Epoch, Generation: e.counters.Generation}}, nil
 	}
-	return iamdomain.Sighting{}, iamdomain.Counters{}, nil
+	return iamdomain.IssuerSignIn{}, nil
 }
 
 // IssuerHolder answers who a link names, vouched unless the case says this node is
@@ -918,6 +918,36 @@ func TestANodeWithNoIssuerOffersNone(t *testing.T) {
 	}
 	if !posture(t, newIssuerRig(t, nil).handler) {
 		t.Error("a node with an issuer does not say so")
+	}
+}
+
+// A SESSION SAYS WHAT OPENED IT, so whoever confirms it's them is asked for what
+// the step-up takes: a code from an issuer's session, whole or one that may only
+// enrol, and that no issuer opened any other. SAID EITHER WAY, never left out.
+//
+// Mutations: say it of every session; read it off the request's whole issuer
+// session alone; omit it where false.
+func TestASessionSaysWhetherAnIssuerOpenedIt(t *testing.T) {
+	t.Parallel()
+	r := newIssuerRig(t, nil)
+	for _, tc := range []struct {
+		name               string
+		issuer, restricted bool
+	}{
+		{"an issuer's", true, false},
+		{"an issuer's that may only enrol", true, true},
+		{"a password's", false, false},
+		{"a password's that may only enrol", false, true},
+	} {
+		rec, _ := send(t, r.handler, http.MethodGet, "/auth/session", "",
+			r.issuerSession(t, tc.issuer, tc.restricted, clock))
+		var answer map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code != http.StatusOK {
+			t.Fatalf("%s session answered %d (%s): %v", tc.name, rec.Code, rec.Body, err)
+		}
+		if said := answer["opened_by_issuer"]; said != tc.issuer {
+			t.Errorf("%s session said opened_by_issuer %v, want %v", tc.name, said, tc.issuer)
+		}
 	}
 }
 

@@ -845,8 +845,8 @@ func worstRow(t *testing.T) PendingRun {
 		At: worstAt, Harness: plain(32), HarnessVersion: plain(64), Entry: plain(executorkeep.EntryMaxBytes),
 		SessionID: plain(128), ArchiveFormat: 99, ArchiveSize: executorkeep.SessionKeptMaxBytes, KeptBound: true,
 		RunAfter: plain(MaxMessageIDBytes), Object: plain(256), ObjectHash: plain(64), ObjectSize: math.MaxInt64,
-		ContentKey: plain(256), Home: markup(1024), Workspace: markup(1024), Final: true, Interrupted: true,
-		Trimmed: true, SeatBudget: math.MaxInt64, Minted: worstAt, Taker: plain(maxIncarnationBytes),
+		ContentKey: plain(256), Home: markup(1024), Workspace: markup(1024), Final: true, TakerStopped: true,
+		Interrupted: true, Trimmed: true, SeatBudget: math.MaxInt64, Minted: worstAt, Taker: plain(maxIncarnationBytes),
 		TakerEpoch: math.MaxInt64, StandbyTaker: plain(maxIncarnationBytes), StandbyTakerEpoch: math.MaxInt64,
 		StandbyAt: worstAt, ResumedCount: worstCount(), CountAnchor: plain(MaxCountAnchorBytes),
 		OwnCalls: slices.Repeat([]string{plain(ownCallNameMax)}, OwnCallsMax)}
@@ -1100,8 +1100,9 @@ func worstRow(t *testing.T) PendingRun {
 			Build: browser.ChromiumBuild(plain(32)), Sandbox: browser.ChromiumSandbox(plain(32)),
 			Node: plain(64), Helper: plain(16), Pin: plain(64)},
 		// AND WHAT THE HARNESS ESTIMATES ITS NEXT REQUEST AT, nineteen digits
-		// at each rate ([LaunchRecord.NextRequestTokens]).
-		NextRequestTokens: math.MaxInt64}
+		// at each rate ([LaunchRecord.NextRequestTokens]), and as many on how much
+		// its first one lacked ([LaunchRecord.ShortResume]).
+		NextRequestTokens: math.MaxInt64, ShortResume: math.MaxInt64}
 	// THE PARKED STATE AT ITS SHARE, whatever it holds: the park condenses a
 	// state's closed rounds to fit and refuses one still past it
 	// (internal/agent/execstate's EncodeWithin), and what no park condenses —

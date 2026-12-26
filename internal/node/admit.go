@@ -84,6 +84,8 @@ type admission struct {
 	hold  string
 	seat  uuid.UUID
 	inbox queue.Attachment
+	// free gives the node's slot back.
+	free func()
 	// contended is set when another turn was refused for the seat while this
 	// admission held it ([ErrSeatFull], [ErrConversationBusy]): somebody is
 	// waiting for the seat, and its release says so ([Config.SeatTurnEnded]).
@@ -190,7 +192,7 @@ func (n *Node) AdmitTurnHolding(ctx context.Context, handle, conversation string
 		}
 		// THE SEAT, once the turn has a slot: a turn past the seat's cap,
 		// or a second of one conversation, gives its slot straight back.
-		held := &admission{node: n, handle: handle, conversation: conversation,
+		held := &admission{node: n, handle: handle, conversation: conversation, free: free,
 			hold: fmt.Sprintf("%s:%d", HoldSeatTurn, n.admissions.Add(1))}
 		n.mu.Lock()
 		seat := n.running[handle]
@@ -233,7 +235,7 @@ func (n *Node) AdmitTurnHolding(ctx context.Context, handle, conversation string
 			}
 			continue
 		}
-		admitted, release := n.admitted(ctx, held, fromMailbox), held.release(free, fromMailbox)
+		admitted, release := n.admitted(ctx, held, fromMailbox), held.release(fromMailbox)
 		// ASKED AGAIN, NOW THAT THE TURN COUNTS as at work: the wait for a slot can
 		// outlast the renew that let it in, and a seat given up meanwhile
 		// ([seat.Host.Release]) found no turn here to wait for.
@@ -313,19 +315,22 @@ func (n *Node) admitted(ctx context.Context, held *admission, fromMailbox bool) 
 }
 
 // release is the admission's release: idempotent, and in this order, the
-// context ended, the slot freed, the seat freed, the inbox hold lifted, and
+// context ended, the seat freed, the slot freed, the inbox hold lifted, and
 // the seat's turn announced as ended ([Config.SeatTurnEnded]) where another
 // turn was refused behind it.
 //
-// THE SEAT IS FREED BEFORE THE HOLD IS LIFTED: lifting it can dispatch the
-// held mail on this very goroutine (the in-memory broker delivers inline), and
-// a delivery that found the seat still taken would wait on this release.
-func (held *admission) release(free func(), fromMailbox bool) func() {
+// THE SEAT BEFORE THE SLOT: a turn waiting for the slot asks for the seat the
+// moment it has one, and would be refused a seat that is being freed.
+//
+// BOTH BEFORE THE HOLD IS LIFTED: lifting it can dispatch the held mail on this
+// very goroutine (the in-memory broker delivers inline), and a delivery that
+// found either still taken would wait on this release.
+func (held *admission) release(fromMailbox bool) func() {
 	return func() {
 		if held.released.CompareAndSwap(false, true) {
 			held.cancel()
-			free()
 			held.node.freeSeat(held)
+			held.free()
 			if !fromMailbox {
 				held.node.holdInbox(context.Background(), held, false)
 			}

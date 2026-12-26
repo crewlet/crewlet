@@ -2300,9 +2300,10 @@ func (s *CoordStore) ExpirePause(ctx context.Context, turnID string) (bool, erro
 // holder's carrying on, under that holder's lease. The job, status and judged
 // node guard it.
 //
-// WHETHER ITS RESULT IS KEPT IS READ IN THE DECISION: one is kept under a claim
-// alone, whose release changes the row, so a decision it was kept behind is made
-// again. Not of a job lost already: what was kept then is of the lost job.
+// WHETHER ITS RESULT IS KEPT IS READ IN THE DECISION: a claim that keeps one changes
+// the row too, so a decision it came behind is made again, and the box's own host
+// ([Coordinator.KeepUnclaimed]) is who finds its jobs lost, or is gone. Not of a job
+// lost already: what was kept then is of the lost job.
 func (s *CoordStore) MarkLost(ctx context.Context, turnID, launch string, loss JobLoss) (bool, error) {
 	if launch == "" {
 		return false, nil
@@ -2929,10 +2930,13 @@ func (s *CoordStore) MarkRoomWait(ctx context.Context, turnID string, at time.Ti
 	return err
 }
 
-// MarkBoxPaused stamps the box as paused, with the instant the pause TTL runs
-// from.
-func (s *CoordStore) MarkBoxPaused(ctx context.Context, turnID string, at time.Time) error {
+// MarkBoxPaused stamps the box as paused by the read of its job, with the instant
+// the pause TTL runs from. See the contract on [PendingStore].
+func (s *CoordStore) MarkBoxPaused(ctx context.Context, turnID, launch string, at time.Time) error {
 	_, _, err := s.mutate(ctx, turnID, func(run *PendingRun) bool {
+		if run.LaunchID != launch {
+			return false
+		}
 		if at.IsZero() {
 			at = s.clock()
 		}
@@ -3874,14 +3878,15 @@ func (s *CoordStore) MarkHarnessEnd(ctx context.Context, turnID, launch string, 
 		count, anchor, release := run.Launch.counted(read.Count, read.CountAnchor, read.CountRelease)
 		estimate := run.Launch.nextRequested(read.Next)
 		refused := cmp.Or(run.Launch.FellBackRefusal, read.FellBackRefusal)
+		short := cmp.Or(run.Launch.ShortResume, read.ShortResume)
 		if next == run.Launch.HarnessEnd && measure.same(run.Launch.Context) &&
 			count.same(run.Launch.ResumedCount) && anchor == run.Launch.CountAnchor &&
 			release == run.Launch.CountRelease && estimate == run.Launch.NextRequest() &&
-			refused == run.Launch.FellBackRefusal {
+			refused == run.Launch.FellBackRefusal && short == run.Launch.ShortResume {
 			return false
 		}
 		run.Launch.HarnessEnd, run.Launch.Context, run.Launch.ResumedCount = next, measure, count
-		run.Launch.FellBackRefusal = refused
+		run.Launch.FellBackRefusal, run.Launch.ShortResume = refused, short
 		run.Launch.CountAnchor, run.Launch.CountRelease = anchor, release
 		run.Launch.setNextRequest(estimate)
 		return true

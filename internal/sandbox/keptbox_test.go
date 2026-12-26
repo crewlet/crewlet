@@ -169,11 +169,14 @@ func (s *keptStore) record(box string) (KeptBox, bool) {
 	return r, ok
 }
 
-// headsSpy answers whether a later-reading turn ended with a session.
-type headsSpy struct{ later bool }
+// headsSpy answers whether a later-reading turn ended with a session, or fails.
+type headsSpy struct {
+	later bool
+	err   error
+}
 
 func (h headsSpy) ReadAfter(context.Context, string, string, int64) (bool, error) {
-	return h.later, nil
+	return h.later, h.err
 }
 
 // keptMeterSpy records each next turn's box, and each box sealed.

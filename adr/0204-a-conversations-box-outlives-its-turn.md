@@ -375,9 +375,11 @@ may have left before it reclaims the box. A box a turn's job has run in is seale
 for no asker, that turn's own later launches included. An ending that keeps its box, or lets one go it might
 have kept, marks the turn's row before the turn's end is recorded, without which
 no next turn takes the box. So an ending run again never touches a box a later
-turn took or kept, nor keeps one the end names nobody as keeping, and one whose
-records cannot be read reclaims a box nobody else has. From the settled decision
-to that mark, the row holds the box from the sweep. A box's record is closed
+turn took or kept, nor keeps one the end names nobody as keeping. A read or write
+that gets no answer decides nothing: the box stays and the ending is tried again,
+for eight minutes where the box's cell or its node's records are silent, and for
+as long as they are where the coordination store or the executor log is. From the
+settled decision to that mark, the row holds the box from the sweep. A box's record is closed
 before the log names its archive, so no box is both taken in place and restored.
 
 **Bounded:** a node's kept boxes, with the boxes of its runs parked on a

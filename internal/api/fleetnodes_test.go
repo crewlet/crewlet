@@ -20,12 +20,13 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// fakeFleetNodes is the seam a node is told through: the orders it was given, and the
-// refusal it answers them with.
+// fakeFleetNodes is the seam a node is told through: the orders it was given, the
+// refusal it answers them with, and what a node asked for its settings says.
 type fakeFleetNodes struct {
-	orders []toldNode
-	refuse error
-	away   []engine.AwayNode
+	orders   []toldNode
+	refuse   error
+	away     []engine.AwayNode
+	settings func(node string) (engine.NodeSettings, error)
 }
 
 type toldNode struct {
@@ -43,6 +44,13 @@ func (f *fakeFleetNodes) Order(_ context.Context, node string, order engine.Node
 }
 
 func (f *fakeFleetNodes) Away(context.Context) ([]engine.AwayNode, error) { return f.away, nil }
+
+func (f *fakeFleetNodes) Settings(_ context.Context, node string) (engine.NodeSettings, error) {
+	if f.settings == nil {
+		return engine.NodeSettings{Node: node}, nil
+	}
+	return f.settings(node)
+}
 
 // AN ORDER REACHES THE ENGINE AS IT WAS ASKED, for the node the path names and by whoever
 // asked, once the node was named twice: a person's slip on a list of nodes hands back

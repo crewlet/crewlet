@@ -675,7 +675,7 @@ func (q *Queue) provisioning() jsprovision.Timing {
 	if q.link.pace > 0 {
 		timing = jsapi.Across(timing)
 	}
-	return timing
+	return timing.On(jsapi.Renewing(q.nc))
 }
 
 // Clustered is whether this queue's broker has peers, which is the fact every

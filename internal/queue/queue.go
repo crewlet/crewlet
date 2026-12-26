@@ -983,14 +983,13 @@ type EventQueue interface {
 	// is locally available (plus a linger window), partition by [BatchKeyFunc]
 	// preserving arrival order, dispatch one call per partition oldest first,
 	// ack per partition. A failing partition never blocks or replays another.
+	// A drain ends at opts' count or [MaxDrainBytes], and nothing overtakes what
+	// it had no room for ([Filling]), which is delivered later, exactly once.
+	//
 	// On a laned topic a drain takes the lane's mail first and again before each
 	// partition ([Dispatch.Join]), and a partition holding a priority event goes
-	// first ([OrderForDispatch]). Each read ends on the broker's answer, so an
-	// event [Waiting] counts on the lane while a partition runs is the next
-	// partition; an event deeper than the drain's cap is delivered in its own
-	// turn, exactly once; a read the broker does not answer ends the drain (all
-	// in lane.go). opts is read live each cycle, so a reload changes linger and
-	// batch size without resubscribing.
+	// first ([OrderForDispatch]); how each read ends is in lane.go. opts is read
+	// live each cycle, so a reload needs no resubscribing.
 	SubscribeBatch(ctx context.Context, topic, group string, h BatchHandler, key BatchKeyFunc, opts *BatchOptions) error
 
 	// Quiesce stops taking NEW work on topic/group while staying

@@ -80,3 +80,32 @@ func TestRowsAreBehindOnlyWhatMoreOfTheirLogHolds(t *testing.T) {
 		t.Errorf("a principal composed from no rows names %+v", got)
 	}
 }
+
+// AN ANSWER MAY STAND AFTER ANOTHER on rows that cover the other's, or on another
+// log's made later in the same generation: never on one made before, nor on rows
+// whose log nobody can name. Mutation: take any other log for a later one.
+func TestAnAnswerSupersedesOneFromALogMadeBefore(t *testing.T) {
+	t.Parallel()
+	log, remade := time.Unix(1000, 0).UTC(), time.Unix(2000, 0).UTC()
+	on := func(keyedTo time.Time, generation uint32, seq uint64) iamdomain.Through {
+		return iamdomain.Through{KeyedTo: keyedTo, At: statelog.Position{
+			Stream: iamdomain.Domain{}.Stream().Name, Generation: generation, Seq: seq}}
+	}
+	for name, tc := range map[string]struct {
+		rows, earlier iamdomain.Through
+		want          bool
+	}{
+		"the same position":               {on(log, 1, 40), on(log, 1, 40), true},
+		"one record short":                {on(log, 1, 39), on(log, 1, 40), false},
+		"a log made since":                {on(remade, 1, 3), on(log, 1, 40), true},
+		"a log made before":               {on(log, 1, 900), on(remade, 1, 3), false},
+		"a later generation":              {on(log, 2, 3), on(remade, 1, 40), true},
+		"made since, a generation behind": {on(remade, 1, 900), on(log, 2, 3), false},
+		"rows unknown":                    {on(time.Time{}, 1, 41), on(log, 1, 40), false},
+		"the earlier unknown":             {on(log, 1, 41), on(time.Time{}, 1, 40), false},
+	} {
+		if got := tc.rows.Supersedes(tc.earlier); got != tc.want {
+			t.Errorf("%s: supersedes = %v, want %v", name, got, tc.want)
+		}
+	}
+}

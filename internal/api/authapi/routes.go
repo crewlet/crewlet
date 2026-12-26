@@ -310,8 +310,9 @@ func (s *Service) StepUp(w http.ResponseWriter, r *http.Request) {
 	}
 	if found.Elsewhere {
 		if auth.IssuerProved(r.Context()) {
-			// NO PASSWORD IS CHECKED HERE: single sign-on, its confirming
-			// included, is made on this node's own copy or not at all.
+			// ITS SIGN-IN GOES THROUGH ANOTHER NODE AND ITS CONFIRMING DOESN'T:
+			// what that states continues a session, and no node opens one for
+			// another on that (internal/estate's ProvedElsewhere).
 			auth.UnavailableIdentity(w, nil)
 			return
 		}

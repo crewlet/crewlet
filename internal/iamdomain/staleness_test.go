@@ -64,7 +64,7 @@ func TestAVouchIsTheLagAndNoDeferralWhereNothingIsRetained(t *testing.T) {
 // THE LAG IS READ BEFORE THE ROWS IT VOUCHES FOR, in every read a caller decides
 // on. The copy here catches up as its lag is asked: rows read after hold the
 // record it just applied, and rows read before would be vouched for as current
-// without it. Mutation: read the lag after the snapshot in any of the four, and
+// without it. Mutation: read the lag after the snapshot in any of them, and
 // its case answers what was true before that record at a lag of nothing.
 func TestALagNeverVouchesForRowsReadBeforeIt(t *testing.T) {
 	t.Parallel()
@@ -113,6 +113,13 @@ func TestALagNeverVouchesForRowsReadBeforeIt(t *testing.T) {
 				func(r *iamdomain.Reader) (time.Duration, bool, error) {
 					seen, vouch, err := r.PersonByLoginVouched(t.Context(), "sarah.chen")
 					return vouch.Lag, narrowed(seen.Grants), err
+				}
+		},
+		"a seat's holder": func(t *testing.T, rig *writeRig, person string) (func(), read) {
+			return func() { narrow(rig, person) },
+				func(r *iamdomain.Reader) (time.Duration, bool, error) {
+					holder, held, err := r.Requester(t.Context(), "sarah-chen")
+					return holder.Vouch.Lag, held && narrowed(holder.Grants), err
 				}
 		},
 		"a machine token": func(t *testing.T, rig *writeRig, person string) (func(), read) {

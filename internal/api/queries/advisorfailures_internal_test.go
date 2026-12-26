@@ -326,6 +326,7 @@ func TestEveryKindOfFailureIsSortedOnce(t *testing.T) {
 		llm.KindRateLimit.String():                                   advisor.ClassModelLimit,
 		llm.KindAuth.String():                                        advisor.ClassModelsCredential,
 		builtin.SandboxKindPrefix + string(sandbox.WhyConfiguration): advisor.ClassSandboxUnstartable,
+		builtin.SandboxKindPrefix + string(sandbox.WhySignInAddress): advisor.ClassSignInAddress,
 	}
 	reports := map[string]issuereport.Class{
 		types.ErrorKindUnclassified:               issuereport.ClassFailureLoop,

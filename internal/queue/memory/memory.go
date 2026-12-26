@@ -311,10 +311,25 @@ type subscription struct {
 	// arrived is when this subscription received each event it holds, by
 	// lastArrival's count, forgotten as the event leaves: the order a
 	// readmitted aside delivery goes back in ([Queue.Readmit]), the stream
-	// sequence's twin.
-	arrived     map[*events.Event]uint64
+	// sequence's twin. With it, what the event encodes to, which a drain counts
+	// ([queue.Filling]).
+	arrived     map[*events.Event]arrival
 	lastArrival uint64
+
+	// together is which failed partition each event waiting to come back was in,
+	// by lastBatch's count, forgotten as a drain takes it.
+	together  map[*events.Event]uint64
+	lastBatch uint64
 }
+
+// arrival is an event as a subscription received it ([subscription.arrived]).
+type arrival struct {
+	nth   uint64
+	bytes int
+}
+
+// bytesOf is what ev, which s holds, encodes to. Read under the broker's lock.
+func (s *subscription) bytesOf(ev *events.Event) int { return s.arrived[ev].bytes }
 
 func (s *subscription) membersOf(client *Queue) []*consumer {
 	var out []*consumer
@@ -711,7 +726,7 @@ func (q *Queue) Publish(ctx context.Context, topic string, ev *events.Event) err
 		if sub.topic == topic {
 			copied := decodeWire(wire, &received)
 			sub.lastArrival++
-			sub.arrived[copied] = sub.lastArrival
+			sub.arrived[copied] = arrival{nth: sub.lastArrival, bytes: len(wire)}
 			sub.mail = append(sub.mail, copied)
 			targets = append(targets, sub)
 		}
@@ -871,7 +886,7 @@ func (b *Broker) ensureLocked(topic, group string) *subscription {
 		return sub
 	}
 	sub := &subscription{topic: topic, group: group, redeliveries: map[uuid.UUID]int{},
-		failed: map[uuid.UUID]struct{}{}, arrived: map[*events.Event]uint64{}}
+		failed: map[uuid.UUID]struct{}{}, arrived: map[*events.Event]arrival{}}
 	b.subs[key] = sub
 	return sub
 }

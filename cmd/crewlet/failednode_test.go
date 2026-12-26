@@ -96,14 +96,22 @@ func failedNodesFile(t *testing.T, dir, broker, addr string) string {
 }
 
 // WHAT SAYS OF AN ENGINE THAT IT FAILED SAYS WHICH ONE: where that one's last word never landed, the
-// record goes on saying that it is starting, and what failed there is this failure and no other.
+// record goes on saying that it is starting, and what failed there is this failure and no other. It says
+// so BY THE SETTINGS THE NODE CAME UP WITH LAST: the ones it tries may be the wrong way to the fleet.
 //
-// Mutation: leave out which engine it was, as what stands in for it, or as the engine on its own.
+// Mutation: leave out which engine it was, as what stands in for it, or as the engine on its own; or go by
+// the node's file as it lies there.
 func TestAnEngineThatFailedIsCountedOnce(t *testing.T) {
 	// Not parallel, as every case that boots a whole node here.
 	broker, fleet, said := aFleetsRecord(t)
 	const failed = "failed-node:1"
 	quiet := slog.New(slog.DiscardHandler)
+	byItself := func(t *testing.T, flags *nodeFlags, node nodestart.Files) {
+		start := &engineStart{parent: &hearsEngine{}, flags: flags, node: node, kept: true, process: failed,
+			file: engineFile(t.Context(), flags.cfg, quiet)}
+		t.Cleanup(start.file.end)
+		start.over(errors.New("no such key"), quiet)
+	}
 	for name, tells := range map[string]func(t *testing.T, flags *nodeFlags, node nodestart.Files){
 		"by what stands in for it": func(t *testing.T, flags *nodeFlags, _ nodestart.Files) {
 			at := time.Now().UTC()
@@ -114,9 +122,12 @@ func TestAnEngineThatFailedIsCountedOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"by itself, with nothing beside it": func(_ *testing.T, flags *nodeFlags, node nodestart.Files) {
-			(&engineStart{parent: &hearsEngine{}, flags: flags, node: node, kept: true, process: failed}).over(
-				errors.New("no such key"), quiet)
+		"by itself, with nothing beside it": func(t *testing.T, flags *nodeFlags, node nodestart.Files) {
+			byItself(t, flags, node)
+		},
+		"by itself, as it tries another broker": func(t *testing.T, flags *nodeFlags, node nodestart.Files) {
+			changesFile(t, *flags.cfg.bootstrap, broker, "nats://127.0.0.1:1")
+			byItself(t, flags, node)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

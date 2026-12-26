@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -636,6 +637,48 @@ func TestASkillIsCopiedWithoutWhatLeadsOutOfItsCheckout(t *testing.T) {
 	}
 	if got := read(t, r.skills+"/repo:ok/SKILL.md"); got != "---\nname: \"repo:ok\"\n---\n" {
 		t.Errorf("the checkout's other skill reads %q", got)
+	}
+}
+
+// THE COPY HOLDS THE SKILL AND NO MANIFEST: a plugin's manifest at the skill's
+// root, a directory or a link, however its name is cased, is left out and
+// said; the rest of the skill, a template holding one of its own included, is
+// copied.
+//
+// Mutation: copy the entry, look for its exact case alone, follow the link
+// before looking at its name, or leave out a deeper one, and a check goes red.
+func TestTheCopyHoldsTheSkillAndNoManifest(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{"repo/.git/": ""}
+	for _, s := range []string{"dir", "cased", "linked"} {
+		files["repo/.codex/skills/"+s+"/SKILL.md"] = "---\nname: " + s + "\n---\n"
+		files["repo/.codex/skills/"+s+"/notes.md"] = "NOTES\n"
+		files["repo/.codex/skills/"+s+"/template/.claude-plugin/plugin.json"] = "{}\n"
+	}
+	files["repo/.codex/skills/dir/.claude-plugin/plugin.json"] = "{}\n"
+	files["repo/.codex/skills/cased/.Claude-Plugin/plugin.json"] = "{}\n"
+	r := newRepoRun(t, files)
+	if err := os.Symlink("template/.claude-plugin", filepath.Join(r.work, "repo/.codex/skills/linked/.claude-plugin")); err != nil {
+		t.Fatal(err)
+	}
+	said := r.launchSaying(t)
+	for s, entry := range map[string]string{"dir": ".claude-plugin", "cased": ".Claude-Plugin", "linked": ".claude-plugin"} {
+		var got []string
+		root := r.skills + "/repo:" + s
+		if err := filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
+			if err == nil && !e.IsDir() {
+				got = append(got, strings.TrimPrefix(path, root+"/"))
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"SKILL.md", "notes.md", "template/.claude-plugin/plugin.json"}; !slices.Equal(got, want) {
+			t.Errorf("the copy of %s holds %q, want %q", s, got, want)
+		}
+		if want := s + " is copied without " + entry + ", a plugin's manifest: the copy is the skill alone"; !strings.Contains(said, want) {
+			t.Errorf("the launch said\n%s\nwant %q", said, want)
+		}
 	}
 }
 

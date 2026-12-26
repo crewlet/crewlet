@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os/exec"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -39,7 +38,7 @@ func (p *Provider) executorRelease(ctx context.Context, opts DiagnoseOptions, ve
 			"refused: a direct box runs this host's own, so install a release at or past %s before a seat "+
 			"launches on providers.llm.%s", p.profile.Binary, version, runner.Floor, p.key)
 	}
-	if runner.Floor != "" && !releaseAtLeast(version, runner.Floor) {
+	if runner.Floor != "" && !harnessprofile.ReleaseAtLeast(version, runner.Floor) {
 		return "release: " + version, fmt.Sprintf("this host's %s is %s, and its executor runner drives %s "+
 			"or later: a direct box runs this host's own, so upgrade it before a seat launches on "+
 			"providers.llm.%s", p.profile.Binary, version, runner.Floor, p.key)
@@ -60,7 +59,7 @@ func (p *Provider) executorRelease(ctx context.Context, opts DiagnoseOptions, ve
 				"release at or past %s", said, failed, p.profile.Binary, p.key, orNone(runner.Floor))
 		}
 	}
-	if runner.Floor != "" && !releaseAtLeast(runner.Floor, version) {
+	if runner.Floor != "" && !harnessprofile.ReleaseAtLeast(runner.Floor, version) {
 		return fmt.Sprintf("release: %s, newer than the runner's %s: it runs", version, runner.Floor), ""
 	}
 	return fmt.Sprintf("release: %s, the runner's %s", version, orNone(runner.Floor)), ""
@@ -155,37 +154,4 @@ func (p *Provider) probe(ctx context.Context, args []string, limit time.Duration
 		env: p.probeEnv(), timeout: limit,
 		grace: p.termGrace, outDir: captures, setting: p.stateSetting(), hooks: p.hooks, janitor: &p.janitor,
 	})
-}
-
-// releaseAtLeast reports whether version, as a harness printed it, is at or
-// past floor, MAJOR.MINOR.PATCH, each read as the run's script reads it
-// ([harnessprofile.Release]); one that names no release meets no floor.
-func releaseAtLeast(version, floor string) bool {
-	have, ok := releaseParts(version)
-	if !ok {
-		return false
-	}
-	want, ok := releaseParts(floor)
-	if !ok {
-		return false
-	}
-	return slices.Compare(have[:], want[:]) >= 0
-}
-
-// releaseParts is the three numbers of the bare release s names, false where
-// it names none.
-func releaseParts(s string) ([3]int, bool) {
-	var out [3]int
-	release := harnessprofile.Release(s)
-	if release == "" {
-		return out, false
-	}
-	for i, field := range strings.SplitN(release, ".", 3) {
-		n, err := strconv.Atoi(field)
-		if err != nil {
-			return out, false
-		}
-		out[i] = n
-	}
-	return out, true
 }

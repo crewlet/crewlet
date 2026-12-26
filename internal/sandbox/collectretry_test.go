@@ -322,9 +322,9 @@ func (s *silentStore) MarkUnstarted(ctx context.Context, turnID string, mark Uns
 	return s.PendingStore.MarkUnstarted(ctx, turnID, mark)
 }
 
-func (s *silentStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) error {
+func (s *silentStore) KeepOutcome(ctx context.Context, run PendingRun, kept KeptOutcome) (bool, error) {
 	if s.isSilent("KeepOutcome") {
-		return fmt.Errorf("sandbox: keeping what run %s's job came to: %w", run.TurnID, errStoreUnanswered)
+		return false, fmt.Errorf("sandbox: keeping what run %s's job came to: %w", run.TurnID, errStoreUnanswered)
 	}
 	return s.PendingStore.KeepOutcome(ctx, run, kept)
 }

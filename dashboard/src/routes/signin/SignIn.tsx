@@ -84,6 +84,15 @@
  * session, which the engine has already said — asking `GET /auth/session`
  * again was one more refused request on every way a session ends.
  *
+ * # Single sign-on waits below the form, and says why it did not finish
+ *
+ * A company that names an issuer has a button for it under the password form
+ * (`SingleSignOn.tsx`). A sign-in through it that did not finish lands here
+ * with a code in the address, said in this screen's own words
+ * (`issuerWords.ts`), and one the company asks a second factor of draws the
+ * code field alone. The page never goes to the issuer by itself, after a
+ * sign-out least of all.
+ *
  * # The console carries the engine's 401s, and nothing of ours
  *
  * A signed-out load's `GET /auth/session` answers `401`, and so does a
@@ -110,7 +119,10 @@ import {
   throttledWaitMs,
   type SessionAnswer,
 } from "~/protocol/index.ts";
+import { issuerWords } from "./issuerWords.ts";
 import { SignInPage } from "./SignInPage.tsx";
+import { IssuerFactor, SingleSignOn, useIssuerError, useIssuerSignIn } from "./SingleSignOn.tsx";
+import { useWait } from "./useWait.ts";
 
 export function SignIn() {
   const query = useRoute().query;
@@ -132,6 +144,9 @@ export function SignIn() {
   );
   // AS THE PAGE OPENED: a sign-in records the next reader before it moves on.
   const [read] = useState(() => currentReader() !== null);
+  const issuerError = useIssuerError();
+  const offersIssuer = useIssuerSignIn();
+  const [startedAgain, setStartedAgain] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -159,6 +174,23 @@ export function SignIn() {
     };
   }, [routed]);
 
+  if (issuerError === "issuer_second_factor" && !startedAgain) {
+    return (
+      <IssuerFactor
+        onSignedIn={(answer) => signedIn(answer, next)}
+        onStartAgain={() => setStartedAgain(true)}
+      />
+    );
+  }
+  // NOBODY HAS JOINED, so nobody is linked: only somebody who just came back
+  // from the issuer is offered it, on a node yet to hear that they joined.
+  const singleSignOn = offersIssuer && (!unclaimed || issuerError !== null) && (
+    <SingleSignOn
+      label="Continue with single sign-on"
+      next={next}
+      start={() => auth.startIssuer()}
+    />
+  );
   return (
     <SignInPage
       title="Sign in to Crewlet"
@@ -175,7 +207,19 @@ export function SignIn() {
           Your session may still be open. Sign in again and use Sign out everywhere.
         </Callout>
       )}
-      {read && current === null && (
+      {issuerError === "issuer_joined" ? (
+        <Callout variant="neutral" title="You’ve joined">
+          Continue with single sign-on to sign in.
+        </Callout>
+      ) : (
+        issuerError !== null &&
+        !startedAgain && (
+          <Callout variant="warning" role="alert" title="Single sign-on didn’t finish">
+            {issuerWords("sign-in", issuerError)}
+          </Callout>
+        )
+      )}
+      {read && current === null && issuerError === null && (
         <Callout variant="warning" title="You were signed out">
           Your session ended. Sign in again.
         </Callout>
@@ -208,45 +252,17 @@ export function SignIn() {
               onSignedIn={(answer) => signedIn(answer, next)}
             />
           </Disclosure>
+          {singleSignOn}
         </>
       ) : (
         <>
           <PasswordForm focus typed={typed} onSignedIn={(answer) => signedIn(answer, next)} />
+          {singleSignOn}
           <TokenForm open={false} onSignedIn={(answer) => signedIn(answer, next)} />
         </>
       )}
     </SignInPage>
   );
-}
-
-/**
- * The whole seconds until a throttled attempt is looked at again, 0 when there
- * is no wait, and the way to hold the next attempt for a wait in milliseconds.
- * It ticks once a second, so the button can count it down.
- */
-function useWait(): [number, (ms: number) => void] {
-  const [until, setUntil] = useState(0);
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (until === 0) return;
-    const timer = setInterval(() => {
-      const tick = Date.now();
-      setNow(tick);
-      if (tick >= until) setUntil(0);
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [until]);
-  const left = until === 0 ? 0 : Math.max(0, Math.ceil((until - now) / 1000));
-  return [
-    left,
-    (ms) => {
-      // A ZERO IS "NOW" (`throttledWaitMs`): nothing to hold.
-      if (!(ms > 0)) return;
-      const start = Date.now();
-      setNow(start);
-      setUntil(start + ms);
-    },
-  ];
 }
 
 function PasswordForm({
