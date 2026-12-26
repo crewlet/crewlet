@@ -1827,7 +1827,9 @@ to. The first verdict that finds the copy sound again ends it.
   node's own copy answers again once it holds as much.
 - **A call held for a person's approval is put to the administrators those pages
   show.** Where they can't be read it is put to the ones on this node's own copy,
-  and the log says so: who may answer is decided again on the answer.
+  and the log says so: who may answer is decided again on the answer. A node
+  without `data` holds no copy and reads them from a data node, also from one
+  whose rows are older when no other answers.
 
 Single sign-on, confirming who you are after it included, invitations, password
 links and changing people still need this node's own copy.

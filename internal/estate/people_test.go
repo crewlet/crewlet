@@ -138,17 +138,20 @@ func lineages(rows []iamdomain.SessionRecord) []string {
 // position is waited for and then passed over, one on another log is passed over
 // at once whatever its number, and with nobody else the page is refused, never
 // answered from rows that are older. A page that names no position is answered by
-// nobody, and what the answer's rows held comes back with it.
+// nobody, save one asked of any rows ([Router.AnyPeople]), which any node answers that
+// can say what it holds. What the answer's rows held comes back with it.
 //
 // Mutations: drop the Covers check from holdsPeople and "behind" and "another
 // log" are answered by the first node; ask it of a known position alone and the
-// page that names none is.
+// page that names none is; answer a page asked of any rows without asking whether the
+// node can say what it holds.
 func TestAPeoplePageComesFromRowsHoldingWhatItMust(t *testing.T) {
 	t.Parallel()
 	otherLog := peopleAt(900)
 	otherLog.KeyedTo = peopleLog.Add(time.Hour)
 	for name, tc := range map[string]struct {
 		first, next, asked iamdomain.Through
+		whatever           bool
 		from               string
 	}{
 		"the first holds it":         {first: peopleAt(50), next: peopleAt(60), asked: peopleAt(50), from: "first"},
@@ -158,6 +161,9 @@ func TestAPeoplePageComesFromRowsHoldingWhatItMust(t *testing.T) {
 		"neither holds it":           {first: peopleAt(49), next: peopleAt(48), asked: peopleAt(50)},
 		"no position is asked for":   {first: peopleAt(50), next: peopleAt(50)},
 		"a position on no known log": {first: peopleAt(50), next: peopleAt(50), asked: iamdomain.Through{At: peopleAt(1).At}},
+		"any rows":                   {first: peopleAt(1), next: peopleAt(50), whatever: true, from: "first"},
+		"any, and one can't say":     {next: peopleAt(1), whatever: true, from: "next"},
+		"any, and neither can say":   {whatever: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -166,8 +172,12 @@ func TestAPeoplePageComesFromRowsHoldingWhatItMust(t *testing.T) {
 			first.set(func(n *fakeNode) { n.people = &peopleRows{name: "first", through: tc.first} })
 			f.other(first).set(func(n *fakeNode) { n.people = &peopleRows{name: "next", through: tc.next} })
 			var held iamdomain.Through
-			page, err := f.client.People(tc.asked, func(at iamdomain.Through) { held = at }).
-				People(t.Context(), iamdomain.PeopleQuery{})
+			saw := func(at iamdomain.Through) { held = at }
+			people := f.client.People(tc.asked, saw)
+			if tc.whatever {
+				people = f.client.AnyPeople(saw)
+			}
+			page, err := people.People(t.Context(), iamdomain.PeopleQuery{})
 			if tc.from == "" {
 				if err == nil {
 					t.Fatalf("the page was answered as %+v, want it refused", page)
